@@ -21,6 +21,9 @@ type dispatchRequest struct {
 	WorkspaceRunID                                    string
 	Rerun                                             bool
 	TriggerUserID                                     int64
+	// ScheduleExecutionID is server-derived attribution for scheduled
+	// dispatches only. Public manual dispatch never sets it.
+	ScheduleExecutionID string
 	// ChatOrigin is the IM conversation the start was requested in; the
 	// run's progress goes back there.
 	ChatOrigin *domain.BotChatOrigin
@@ -169,6 +172,7 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 		Language:  req.Language,
 		ProjectID: issue.ProjectID, IssueID: issue.ID, TAPDID: issue.RequirementTAPDID(), ResponsibleUserID: runUserID, IssueNumber: issue.Number,
 		ScheduleJobID: strings.TrimSpace(req.ScheduleJobID), WorkspaceRunID: req.WorkspaceRunID,
+		ScheduleExecutionID: req.ScheduleExecutionID,
 	}
 	return issueDispatchPlan{
 		project: project, workflowID: workflowID, repositories: repositories, execution: execution,
@@ -293,7 +297,7 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	if len(repositories) > 0 {
 		displayRepository = repositories[0]
 	}
-	task := domain.Task{ID: taskID, IssueID: issue.ID, AgentID: issue.AssigneeID, WorkflowID: workflowID, Status: "queued", Repository: displayRepository, DispatchMode: dispatchMode, ScheduleJobID: strings.TrimSpace(req.ScheduleJobID), TriggerOrigin: triggerOrigin}
+	task := domain.Task{ID: taskID, IssueID: issue.ID, AgentID: issue.AssigneeID, WorkflowID: workflowID, Status: "queued", Repository: displayRepository, DispatchMode: dispatchMode, ScheduleJobID: strings.TrimSpace(req.ScheduleJobID), ScheduleExecutionID: req.ScheduleExecutionID, TriggerOrigin: triggerOrigin}
 	stored, created, err := d.repo.ReserveIssueDispatch(task)
 	if err != nil {
 		if errors.Is(err, repo.ErrIssueNotFound) {
