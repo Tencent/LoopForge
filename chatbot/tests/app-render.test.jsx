@@ -786,6 +786,11 @@ describe("App", () => {
     const view = render(<App />);
 
     expect(screen.getByText("项目快速接入")).toBeInTheDocument();
+    expect(screen.getByRole("note")).toHaveTextContent("个人对话，未绑定项目");
+    expect(screen.getByRole("note")).toHaveTextContent("选择项目");
+    expect(screen.getByRole("note")).toHaveTextContent("LOOP");
+    expect(screen.getByRole("note")).not.toHaveTextContent("SOP");
+    expect(screen.getByRole("note")).toHaveTextContent("「项目快速接入」不受影响");
     await user.click(screen.getByRole("button", { name: "查看交付示例" }));
     expect(screen.getByRole("dialog", { name: "查看交付示例" })).toHaveTextContent("无需配置执行器");
     fireEvent.keyDown(document, { key: "Escape" });
