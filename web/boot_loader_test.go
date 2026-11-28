@@ -69,8 +69,22 @@ func TestBootLoaderClosesAfterShellOrChatReady(t *testing.T) {
 	if !regexp.MustCompile(`(?s)message\.type==='agentflow-chat-ready'\)\{\s*nativeChatReady=true;.*?finishBootLoader\(\);`).MatchString(app) {
 		t.Error("agentflow-chat-ready should record readiness and close the loader")
 	}
-	if !regexp.MustCompile(`(?s)function finishBootLoader\(\)\{\s*clearTimeout\(bootLoaderTimer\).*classList\.remove\('booting'\)`).MatchString(app) {
+	// The English cold start keeps the mask until the dictionary has been applied, so
+	// the function may return early; what matters is that once it proceeds it clears
+	// the fallback timer and drops body.booting, and that the dictionary guard comes
+	// before that point.
+	finish := regexp.MustCompile(`(?s)function finishBootLoader\(\)\{(.*?)\n\}`).FindStringSubmatch(app)
+	if finish == nil {
+		t.Fatal("app.js should define finishBootLoader")
+	}
+	body := finish[1]
+	clearAt := strings.Index(body, "clearTimeout(bootLoaderTimer)")
+	dropAt := strings.Index(body, "classList.remove('booting')")
+	if clearAt < 0 || dropAt < 0 || dropAt < clearAt {
 		t.Error("finishBootLoader should clear the fallback timer and drop body.booting")
+	}
+	if guardAt := strings.Index(body, "if(window.lfI18nWait&&!window.lfI18nReady){"); guardAt < 0 || guardAt > clearAt {
+		t.Error("finishBootLoader should hold the mask until the English dictionary is applied")
 	}
 	if !strings.Contains(app, "addEventListener('pageshow',event=>{if(event.persisted)finishBootLoader()})") {
 		t.Error("a bfcache restore should not leave the loader on screen")
