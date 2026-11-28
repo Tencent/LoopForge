@@ -77,6 +77,9 @@ test('finishBootLoader waits for the English dictionary, then lifts the mask', a
       finishBootLoader();
     `);
     assert.equal(app.evaluate(`document.body.classList.contains('booting')`), true, 'mask stays');
+    // settleBootLoader and pageshow both call back into finishBootLoader.
+    app.evaluate(`finishBootLoader();finishBootLoader()`);
+    assert.equal(app.evaluate(`document.body.classList.contains('booting')`), true, 'repeated calls keep the mask');
     assert.equal(app.evaluate(`document.getElementById('bootLoader').getAttribute('aria-busy')`), null);
     app.evaluate(`window.lfI18nReady=true;window.dispatchEvent(new Event('lf-i18n-ready'))`);
     assert.equal(app.evaluate(`document.body.classList.contains('booting')`), false, 'mask lifts');

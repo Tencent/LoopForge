@@ -1088,7 +1088,9 @@ const BOOT_LOADER_CHAT_TIMEOUT_MS=8000;
 const BOOT_I18N_WAIT_MS=3000;
 let nativeChatReady=false,bootLoaderTimer=0,bootI18nTimer=0;
 function finishBootLoader(){
-  if(window.lfI18nWait&&!window.lfI18nReady&&!bootI18nTimer){
+  if(window.lfI18nWait&&!window.lfI18nReady){
+    // A second call while the dictionary is still loading must not lift the mask.
+    if(bootI18nTimer)return;
     const proceed=()=>{window.lfI18nReady=true;bootI18nTimer=0;finishBootLoader()};
     window.addEventListener('lf-i18n-ready',proceed,{once:true});
     bootI18nTimer=setTimeout(proceed,BOOT_I18N_WAIT_MS);
