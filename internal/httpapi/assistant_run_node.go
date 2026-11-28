@@ -165,11 +165,11 @@ func runNodeConversationHistory(run domain.Run, index int, node *domain.NodeRun)
 	var files []string
 	for _, artifact := range run.Artifacts {
 		if artifact.NodeID == definition.ID && artifact.Attempt == node.Attempt {
-			files = append(files, "- "+strings.ReplaceAll(artifact.Path, "\n", " "))
+			files = append(files, nodeArtifactLine(artifact))
 		}
 	}
 	if len(files) > 0 {
-		fmt.Fprintf(&output, "\n\n本次产物\n\n%s", strings.Join(files, "\n"))
+		fmt.Fprintf(&output, "\n\n本次产物（只属于第 %d 次执行的这个节点；读取内容用 runs_artifact_get 并传下面的 artifactId，不要把路径当 ID，也不要读其他运行或已回收工作区里的同名文件）\n\n%s", node.Attempt, strings.Join(files, "\n"))
 	}
 	if reply := strings.TrimSpace(output.String()); reply != "" {
 		content, _ := json.Marshal(map[string]string{"message": truncateRunes(gitwork.Redact(reply), 24000)})
@@ -181,3 +181,39 @@ func runNodeConversationHistory(run domain.Run, index int, node *domain.NodeRun)
 	}
 	return history
 }
+
+// nodeArtifactLine tells the chat model which artifact this attempt produced and
+// how to open it, so it does not guess an ID or read a twin run's workspace.
+func nodeArtifactLine(artifact domain.Artifact) string {
+	path := strings.ReplaceAll(strings.TrimSpace(artifact.Path), "\n", " ")
+	if path == "" {
+		path = strings.ReplaceAll(strings.TrimSpace(artifact.Name), "\n", " ")
+	}
+	line := "- " + path
+	if id := strings.TrimSpace(strings.ReplaceAll(artifact.ID, "\n", " ")); id != "" {
+		line += "（artifactId: " + id + "）"
+	}
+	if preview := nodeArtifactPreview(artifact); preview != "" {
+		line += "\n\n" + preview
+	}
+	return line
+}
+
+// nodeArtifactPreview inlines a short text deliverable so the answer does not
+// depend on another tool call, and stays silent for images and large files.
+func nodeArtifactPreview(artifact domain.Artifact) string {
+	content := strings.TrimSpace(artifact.Content)
+	if content == "" || len(content) > nodeArtifactPreviewBytes {
+		return ""
+	}
+	mediaType := strings.ToLower(strings.TrimSpace(artifact.MediaType))
+	if mediaType != "" && !strings.HasPrefix(mediaType, "text/") && mediaType != "application/json" {
+		return ""
+	}
+	return "```\n" + truncateRunes(content, nodeArtifactPreviewRunes) + "\n```"
+}
+
+const (
+	nodeArtifactPreviewBytes = 4000
+	nodeArtifactPreviewRunes = 1200
+)

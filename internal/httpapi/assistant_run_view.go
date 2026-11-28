@@ -80,9 +80,22 @@ type assistantRunView struct {
 	RecentEvents     []domain.RunEvent        `json:"recentEvents,omitempty"`
 	Usage            domain.TokenUsage        `json:"usage"`
 	ArtifactCount    int                      `json:"artifactCount,omitempty"`
+	Artifacts        []assistantRunArtifact   `json:"artifacts,omitempty"`
 	CreatedAt        time.Time                `json:"createdAt"`
 	UpdatedAt        time.Time                `json:"updatedAt"`
 	Note             string                   `json:"note"`
+}
+
+// assistantRunArtifact lets runs_get answer which deliverable belongs to which
+// node attempt; the content itself stays behind runs_artifact_get.
+type assistantRunArtifact struct {
+	ID       string `json:"id"`
+	NodeID   string `json:"nodeId,omitempty"`
+	Attempt  int    `json:"attempt,omitempty"`
+	Path     string `json:"path,omitempty"`
+	Name     string `json:"name,omitempty"`
+	Size     int64  `json:"size,omitempty"`
+	MediaTyp string `json:"mediaType,omitempty"`
 }
 
 type assistantRunBrief struct {
@@ -97,6 +110,8 @@ type assistantRunBrief struct {
 	CreatedAt    time.Time             `json:"createdAt"`
 	UpdatedAt    time.Time             `json:"updatedAt"`
 }
+
+const assistantRunArtifactLimit = 40
 
 var assistantCredentialRules = []struct {
 	field, label string
@@ -209,7 +224,17 @@ func (h *assistantHandlers) assistantRunDetail(run domain.Run) assistantRunView 
 		ArtifactCount:    run.ArtifactCount,
 		CreatedAt:        run.CreatedAt,
 		UpdatedAt:        run.UpdatedAt,
-		Note:             "已省略 workflowSnapshot 等大字段。problems 列出失败 / 等待人工确认的节点与原因；credential 表示需要运行责任人本人配置的个人凭证及步骤。节点执行日志用 runs_logs_list，遥测用 runs_telemetry_list。",
+		Note:             "已省略 workflowSnapshot 等大字段。problems 列出失败 / 等待人工确认的节点与原因；credential 表示需要运行责任人本人配置的个人凭证及步骤。节点执行日志用 runs_logs_list，遥测用 runs_telemetry_list。artifacts 列出产物所属节点与执行次数，内容用 runs_artifact_get 并传 id。",
+	}
+	for _, artifact := range run.Artifacts {
+		if len(view.Artifacts) >= assistantRunArtifactLimit {
+			break
+		}
+		item := assistantRunArtifact{ID: artifact.ID, NodeID: artifact.NodeID, Attempt: artifact.Attempt, Path: artifact.Path, Name: artifact.Name, Size: artifact.Size, MediaTyp: artifact.MediaType}
+		if item.Path == "" {
+			item.Path = item.Name
+		}
+		view.Artifacts = append(view.Artifacts, item)
 	}
 	for _, rc := range run.RepositoryContexts() {
 		view.Repositories = append(view.Repositories, assistantRunRepository{Name: rc.Name, CloneURL: rc.CloneURL, BaseBranch: repositoryBaseBranchName(rc), WorkBranch: rc.WorkBranch})

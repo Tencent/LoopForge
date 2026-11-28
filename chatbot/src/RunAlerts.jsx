@@ -28,6 +28,31 @@ function readDismissed() {
     return [];
   }
 }
+// Two runs of the same LOOP waiting at once would show identical cards. Add
+// what tells them apart: the start of the input, else the start time.
+export function runLabel(run, runs) {
+  const name = run.workflowSnapshot?.name || "";
+  if (!name) return "";
+  const twins = runs.filter((other) => other.workflowSnapshot?.name === name);
+  if (twins.length < 2) return name;
+  const summary = (value) => {
+    const line = String(value || "").trim().split("\n")[0].trim();
+    return line.length > 24 ? `${line.slice(0, 24)}…` : line;
+  };
+  const input = summary(run.input);
+  if (input && twins.every((other) => other === run || summary(other.input) !== input))
+    return `${name} · ${input}`;
+  const started = (value) => {
+    const at = new Date(value?.createdAt || "");
+    return Number.isNaN(at.getTime())
+      ? ""
+      : at.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
+  };
+  const stamp = started(run);
+  if (stamp && twins.every((other) => other === run || started(other) !== stamp))
+    return `${name} · ${stamp}`;
+  return `${name} · ${String(run.id || "").slice(-6)}`;
+}
 const prefersReducedMotion = () =>
   !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
@@ -98,7 +123,7 @@ export default function RunAlerts({
       {items.map((item) => {
         if (item.kind !== "failed") {
           const actionable = !readOnly && !item.run.pauseRequested && item.run.reviewAccess?.canOperate !== false;
-          const runName = runs.length > 1 ? item.run.workflowSnapshot?.name : "";
+          const runName = runs.length > 1 ? runLabel(item.run, runs) : "";
           const paused = !!item.run.pauseRequested;
           const nodeTitle = runName ? `${runName} · ${item.nodeName}` : item.nodeName;
           const description = paused

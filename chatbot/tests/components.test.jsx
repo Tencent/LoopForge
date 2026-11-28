@@ -1310,6 +1310,29 @@ describe("content and panels", () => {
     expect(screen.getByText("流程B · 审批二")).toBeInTheDocument();
   });
 
+  test("two waiting runs of the same LOOP are told apart", () => {
+    const waiting = (id, input, createdAt) => ({
+      id,
+      status: "waiting",
+      input,
+      createdAt,
+      workflowSnapshot: { name: "多节点流程", nodes: [{ id: "g", name: "人工门禁", type: "approval" }] },
+      nodes: { g: { nodeId: "g", status: "waiting_approval", attempt: 0 } },
+    });
+    const props = { user: { id: 1 }, users: [], readOnly: false, onOpenNode: vi.fn(), onAsk: vi.fn(), onChanged: vi.fn() };
+    const { unmount } = render(
+      <RunAlerts runs={[waiting("r1", "修复登录页", "2026-11-28T10:00:00Z"), waiting("r2", "补充导出功能", "2026-11-28T10:05:00Z")]} {...props} />,
+    );
+    expect(screen.getByText("多节点流程 · 修复登录页 · 人工门禁")).toBeInTheDocument();
+    expect(screen.getByText("多节点流程 · 补充导出功能 · 人工门禁")).toBeInTheDocument();
+    unmount();
+    render(
+      <RunAlerts runs={[waiting("r1", "同一需求", "2026-11-28T10:00:00Z"), waiting("r2", "同一需求", "2026-11-28T11:30:00Z")]} {...props} />,
+    );
+    const labels = screen.getAllByText(/^多节点流程 · .* · 人工门禁$/).map((el) => el.textContent);
+    expect(new Set(labels).size).toBe(2);
+  });
+
   test("renders Codex-style deliverables inline at generation sites, at the end of turn, and opens preview on click", async () => {
     const user = userEvent.setup();
     const fallbackApi = apiMock.getMockImplementation();

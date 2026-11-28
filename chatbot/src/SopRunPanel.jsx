@@ -944,12 +944,20 @@ function NodeConversation({
         run.nodes?.[source.id]?.attempt,
       ),
     }));
+  // files and reviewFiles are derived on every render of the node view, so key
+  // the memo on their contents rather than the array identities.
+  const artifactFilesKey = JSON.stringify([files, reviewFiles]);
+  const previewRef = useRef(onPreview);
+  previewRef.current = onPreview;
   const artifactLinksValue = useMemo(
     () => ({
-      artifacts: [...files, ...reviewFiles].map((file) => runArtifact(run, file)),
-      open: onPreview,
+      artifacts: [
+        ...files.map((file) => ({ ...runArtifact(run, file), own: true })),
+        ...reviewFiles.map((file) => runArtifact(run, file)),
+      ],
+      open: (artifact) => previewRef.current?.(artifact),
     }),
-    [run, files, reviewFiles, onPreview],
+    [run.id, artifactFilesKey],
   );
   const [highlightedCite, setHighlightedCite] = useState(null);
   const sourcesRef = useRef(null);
