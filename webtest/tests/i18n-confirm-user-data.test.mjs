@@ -134,3 +134,20 @@ test('English requirement delete prompts keep sentence spacing and English name 
   assert.match(opt.message, /\("需求 0", "需求 1", "需求 2", "需求 3", "需求 4", and more\)\? The requirement/);
   assert.doesNotMatch(opt.message, /[、等]|\.\S/);
 });
+
+test('project switcher keeps user project names but translates the built-in demo project', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    state.data.projects=[{id:'welcome',key:'LF',name:'LoopForge 体验项目'},{id:'p1',key:'P1',name:${JSON.stringify(NAME)}}];
+    state.projectFilter='p1';
+    renderProjectSwitcher();
+  `);
+  const html = app.evaluate(`document.getElementById('projectSwitcher').innerHTML`);
+  const window = await englishPage();
+  t.after(() => window.close());
+  const host = await rendered(window, `<select>${html}</select>`);
+  const options = [...host.querySelectorAll('option')].map((o) => o.textContent);
+  assert.equal(options[0], 'LF · LoopForge demo project', 'the demo project name is product copy');
+  assert.equal(options[1], `P1 · ${NAME}`, 'a user project name is not rewritten fragment by fragment');
+});

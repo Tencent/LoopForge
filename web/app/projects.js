@@ -1,7 +1,8 @@
 function renderProjectSwitcher(){
   const projects=state.data.projects||[];
   const switcher=$('#projectSwitcher');if(!switcher)return;
-  switcher.innerHTML=projects.map(p=>`<option value="${escapeHTML(p.id)}" data-i18n-data ${p.id===state.projectFilter?'selected':''}>${escapeHTML(p.key||'PROJECT')} · ${escapeHTML(p.name)}</option>`).join('')||'<option value="">暂无项目</option>';
+  // Project names are user data, except the built-in demo project whose name is product copy.
+  switcher.innerHTML=projects.map(p=>`<option value="${escapeHTML(p.id)}"${p.id==='welcome'?'':' data-i18n-data'} ${p.id===state.projectFilter?'selected':''}>${escapeHTML(p.key||'PROJECT')} · ${escapeHTML(p.name)}</option>`).join('')||'<option value="">暂无项目</option>';
   window.enhanceSelect?.(switcher);
   if(!projects.some(p=>p.id===state.projectFilter))state.projectFilter=defaultProjectId(projects,state.currentUser?.id);
 }
