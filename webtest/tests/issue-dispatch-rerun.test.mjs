@@ -24,6 +24,12 @@ test('dispatch rerun is decided per LOOP, not by any earlier task', async (t) =>
       none: issueTaskForWorkflow(issue,'flow-c')?.id || '',
       blank: issueTaskForWorkflow({...issue,workflowId:''},'')?.id || '',
       missingIssue: issueTaskForWorkflow({id:'nope'},'flow-a')?.id || '',
+      legacy: (() => {
+        state.data.tasks=[
+          {id:'t-legacy',issueId:'i-1',workflowId:'',status:'failed',createdAt:'2026-01-04T00:00:00Z'},
+        ];
+        return issueTaskForWorkflow(issue,'flow-b')?.id || '';
+      })(),
     };
   })()`);
   assert.equal(result.other, 't-a');
@@ -31,6 +37,7 @@ test('dispatch rerun is decided per LOOP, not by any earlier task', async (t) =>
   assert.equal(result.none, '', 'a LOOP that never ran must not report an earlier task');
   assert.equal(result.blank, 't-b', 'without a bound LOOP keep the latest task fallback');
   assert.equal(result.missingIssue, '');
+  assert.equal(result.legacy, 't-legacy', 'legacy tasks without workflowId count as already run, matching the server');
 });
 
 test('drawer dispatch sends rerun=false when only another LOOP ran', async (t) => {
