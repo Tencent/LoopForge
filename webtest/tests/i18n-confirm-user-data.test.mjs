@@ -151,3 +151,27 @@ test('project switcher keeps user project names but translates the built-in demo
   assert.equal(options[0], 'LF · LoopForge demo project', 'the demo project name is product copy');
   assert.equal(options[1], `P1 · ${NAME}`, 'a user project name is not rewritten fragment by fragment');
 });
+
+test('switching projects with unsaved LOOP edits asks in English without leaking Chinese', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.evaluate(`
+    window.__captured=[];
+    afConfirm=(options)=>{window.__captured.push(options);return Promise.resolve(false)};
+    state.data.projects=[{id:'p1',name:'Alpha'},{id:'p2',name:'Beta'}];
+    state.projectFilter='p1';
+    state.workflow={id:'wf-1',name:'LOOP',projectId:'p1',nodes:[]};
+    state.workflowSaved=JSON.parse(JSON.stringify(state.workflow));
+    state.workflowDirty=true;
+  `);
+  const switched = await app.evaluate(`selectProject('p2')`);
+  assert.equal(switched, false, 'keeping the edits must abort the switch');
+  const [opt] = app.evaluate(`window.__captured`);
+  assert.ok(opt, 'the unsaved LOOP edits must be confirmed');
+  assert.equal(opt.danger, true);
+  for (const text of [opt.title, opt.message, opt.confirmText, opt.cancelText]) {
+    assert.ok(text, 'every dialog string is provided');
+    assert.doesNotMatch(text, /[一-鿿]/, `Chinese leaked into the English dialog: ${text}`);
+  }
+  assert.equal(app.evaluate(`state.projectFilter`), 'p1', 'the project stays selected after cancelling');
+});

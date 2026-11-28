@@ -2080,7 +2080,7 @@ async function selectProject(projectId){
   const select=$('#projectSwitcher');
   if(!await confirmAssetLeave()){renderProjectSwitcher();return false}
   if(state.workflowDirty&&!workflowKeptForProject(projectId)){
-    const discard=await afConfirm({title:'放弃修改并切换项目？',message:'当前流程有未保存修改，切换项目后将丢弃这些修改。',danger:true,confirmText:'放弃修改并切换',cancelText:'继续编辑'});
+    const discard=await afConfirm({title:lfT('放弃修改并切换项目？','Discard changes and switch project?'),message:lfT('当前流程有未保存修改，切换项目后将丢弃这些修改。','The current LOOP has unsaved changes that will be discarded when you switch projects.'),danger:true,confirmText:lfT('放弃修改并切换','Discard and switch'),cancelText:lfT('继续编辑','Keep editing')});
     if(!discard){renderProjectSwitcher();return false}
   }
   if(select)select.value=projectId;
