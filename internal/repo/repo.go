@@ -304,27 +304,41 @@ func (s *Store) StorageInfo() map[string]any {
 }
 
 func IssueBoundToTracker(issue domain.Issue) bool {
-	if issue.Source != "gongfeng" && issue.Source != "tapd" {
-		return false
-	}
-	if issue.ExternalRef == nil {
-		return false
-	}
-	return strings.TrimSpace(issue.ExternalRef.ExternalID) != "" || issue.ExternalRef.ExternalIID != 0
+	return (issue.Source == "gongfeng" || issue.Source == "tapd") && hasExternalLink(issue.ExternalRef)
 }
 
-// RestoreTrackerBinding fills Source/ExternalRef from a still-bound snapshot, or
-// from a stable local id (tapd-… / gf-…) after a save wiped the pointer.
+func hasExternalLink(ref *domain.ExternalRef) bool {
+	return ref != nil && (strings.TrimSpace(ref.ExternalID) != "" || ref.ExternalIID != 0)
+}
+
+// issueSyncedFromTracker reports whether a stored issue is linked to an
+// external work item that a tracker sync owns (工蜂, TAPD or GitHub).
+// GitHub issues only enter through the sync, unlike 工蜂 / TAPD ones that a
+// save can create, so IssueBoundToTracker leaves them out.
+func issueSyncedFromTracker(issue domain.Issue) bool {
+	return IssueBoundToTracker(issue) || (issue.Source == "github" && hasExternalLink(issue.ExternalRef))
+}
+
+// RestoreTrackerBinding keeps Source/ExternalRef of an issue that is already
+// linked to an external work item, or rebuilds them from a stable local id
+// (tapd-… / gf-…) after a save wiped the pointer.
+//
+// The link and its sync bookkeeping (state, sync time, imported body hash)
+// belong to the tracker sync. Editors and the AI assistant echo them back,
+// often partially, so an edit never replaces a stored link.
 func RestoreTrackerBinding(issue *domain.Issue, existing domain.Issue) {
-	if issue == nil || IssueBoundToTracker(*issue) {
+	if issue == nil {
 		return
 	}
-	if IssueBoundToTracker(existing) {
+	if issueSyncedFromTracker(existing) {
 		issue.Source = existing.Source
 		issue.ExternalRef = existing.ExternalRef
 		if strings.TrimSpace(issue.ID) == "" {
 			issue.ID = existing.ID
 		}
+		return
+	}
+	if IssueBoundToTracker(*issue) {
 		return
 	}
 	id := strings.TrimSpace(issue.ID)
