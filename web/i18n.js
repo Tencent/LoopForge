@@ -106,11 +106,16 @@
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const UNITS = {次: ['time', 'times'], 步: ['step', 'steps'], 个: ['', ''], 台: ['', ''], 条: ['', ''], 篇: ['doc', 'docs']};
   // Translate counted nouns before a fragment such as 个任务 can hide the number.
+  // Only a count that stands apart from other Chinese text is UI copy ("3 个模型",
+  // "每 10 次"). One inside a name such as "每 2 次重试的修复 LOOP（3 个模型）" is
+  // what the user typed, and rewriting it would leave "Every 2 runs重试的修复…".
+  const CJK = '[\\u3000-\\u303f\\u3400-\\u9fff\\uf900-\\ufaff\\uff00-\\uffef]';
+  const counted = body => new RegExp(`(?<!${CJK}\\s*)${body}(?!\\s*${CJK})`, 'g');
   const countedNouns = [
-    [/(?:共\s*)?(\d+)\s*个自定义模型/g, (_, n) => `${n} custom model${n === '1' ? '' : 's'}`],
-    [/(?:共\s*)?(\d+)\s*个模型/g, (_, n) => `${n} model${n === '1' ? '' : 's'}`],
-    [/(?:共\s*)?(\d+)\s*个任务/g, (_, n) => `${n} task${n === '1' ? '' : 's'}`],
-    [/每\s*(\d+)\s*次/g, (_, n) => `Every ${n} run${n === '1' ? '' : 's'}`],
+    [counted('(?:共\\s*)?(\\d+)\\s*个自定义模型'), (_, n) => `${n} custom model${n === '1' ? '' : 's'}`],
+    [counted('(?:共\\s*)?(\\d+)\\s*个模型'), (_, n) => `${n} model${n === '1' ? '' : 's'}`],
+    [counted('(?:共\\s*)?(\\d+)\\s*个任务'), (_, n) => `${n} task${n === '1' ? '' : 's'}`],
+    [counted('每\\s*(\\d+)\\s*次'), (_, n) => `Every ${n} run${n === '1' ? '' : 's'}`],
   ];
   const patterns = [
     [/第\s*(\d+)\s*(?:阶段|Stage)/g, 'Stage $1'],
