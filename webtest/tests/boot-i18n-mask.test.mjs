@@ -20,30 +20,18 @@ async function bootPage(lang) {
 }
 
 // English mode imports i18n-en.js from i18n.js after the page already parses, so a
-// cold cache used to paint Chinese until the dictionary arrived. boot.js now starts
-// that fetch in <head> and flags the wait; app.js keeps the boot mask until done.
-test('boot.js preloads the English dictionary and flags the wait', async () => {
+// cold cache used to paint Chinese until the dictionary arrived. boot.js flags the
+// wait and app.js keeps the boot mask until the rewrite has happened.
+test('boot.js flags the English dictionary wait', async () => {
   const { window } = await bootPage('en');
-  const preload = window.document.querySelector('link[data-i18n-dictionary]');
-  assert.ok(preload, 'preload link');
-  assert.equal(preload.rel, 'preload');
-  assert.equal(preload.as, 'script');
-  assert.equal(preload.href, 'http://127.0.0.1/i18n-en.js');
   assert.equal(window.lfI18nWait, true);
   assert.equal(window.document.documentElement.dataset.lang, 'en');
 });
 
-test('Chinese mode neither preloads nor waits', async () => {
+test('Chinese mode does not wait', async () => {
   const { window } = await bootPage('');
-  assert.equal(window.document.querySelector('link[data-i18n-dictionary]'), null);
   assert.equal(window.lfI18nWait, false);
   assert.equal(window.document.documentElement.dataset.lang, 'zh');
-});
-
-test('boot.js preloads the dictionary only once', async () => {
-  const { window, context } = await bootPage('en');
-  new vm.Script(await read('boot.js'), { filename: 'boot.js' }).runInContext(context);
-  assert.equal(window.document.querySelectorAll('link[data-i18n-dictionary]').length, 1);
 });
 
 async function i18nPage(lang) {
