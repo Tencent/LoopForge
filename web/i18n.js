@@ -83,7 +83,13 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startLangMotion, { once: true });
   else startLangMotion();
 
-  if (lang !== 'en') return;
+  // Tells app.js the mask may be lifted; English mode waits for the rewrite.
+  const markReady = () => {
+    if (window.lfI18nReady) return;
+    window.lfI18nReady = true;
+    window.dispatchEvent(new Event('lf-i18n-ready'));
+  };
+  if (lang !== 'en') { markReady(); return; }
 
   const dictionaryURL = document.currentScript?.dataset.dictionarySrc;
   if (!window.LF_I18N_EN && dictionaryURL) {
@@ -260,6 +266,7 @@
   }
   if (document.body) start();
   else document.addEventListener('DOMContentLoaded', start, {once: true});
+  markReady();
 
   const nativeConfirm = window.confirm.bind(window);
   const nativeAlert = window.alert.bind(window);

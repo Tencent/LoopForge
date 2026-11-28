@@ -1083,8 +1083,17 @@ async function boot(){
   deferShellActions=false;
 }
 const BOOT_LOADER_CHAT_TIMEOUT_MS=8000;
-let nativeChatReady=false,bootLoaderTimer=0;
+// English mode rewrites the page once i18n-en.js arrives; lifting the mask first
+// would flash Chinese on a slow cold cache. The cap keeps a failed fetch harmless.
+const BOOT_I18N_WAIT_MS=3000;
+let nativeChatReady=false,bootLoaderTimer=0,bootI18nTimer=0;
 function finishBootLoader(){
+  if(window.lfI18nWait&&!window.lfI18nReady&&!bootI18nTimer){
+    const proceed=()=>{window.lfI18nReady=true;bootI18nTimer=0;finishBootLoader()};
+    window.addEventListener('lf-i18n-ready',proceed,{once:true});
+    bootI18nTimer=setTimeout(proceed,BOOT_I18N_WAIT_MS);
+    return;
+  }
   clearTimeout(bootLoaderTimer);bootLoaderTimer=0;
   document.body.classList.remove('booting');
   const loader=document.getElementById('bootLoader');
