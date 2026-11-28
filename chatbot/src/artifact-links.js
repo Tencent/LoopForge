@@ -39,20 +39,33 @@ export function matchArtifactForPath(raw, artifacts = []) {
   return null;
 }
 
+// Transcript text is not a path list: "cp plan.md.bak x" or "cat drafts/old-plan.md"
+// must not light up plan.md. Split the text into shell-ish tokens on separators that
+// really separate a path argument (whitespace, quotes, brackets, pipes, ...) so a
+// match has to be the whole token, never a substring of a longer name.
+function stepTextTokens(raw) {
+  return String(raw || "")
+    .split(/[\s"'`()[\]{}<>=;:|,，。：；、（）【】「」《》]+/)
+    .map(normalizePath)
+    .filter((token) => token && !/\s/.test(token));
+}
+
 export function matchArtifactForStep(step, artifacts = []) {
   if (!step || !artifacts?.length) return null;
-  const raw = [step.detail, step.text, step.output]
-    .filter(Boolean)
-    .join(" ");
-  if (!raw) return null;
+  const tokens = new Set(
+    stepTextTokens([step.detail, step.text, step.output].filter(Boolean).join(" ")),
+  );
+  if (!tokens.size) return null;
+  const tokenHits = (want) =>
+    tokens.has(want) || [...tokens].some((token) => token.endsWith(`/${want}`));
   for (const artifact of artifacts) {
     const path = normalizePath(artifact.path || artifact.name);
-    if (path && raw.includes(path)) return artifact;
+    if (path && tokenHits(path)) return artifact;
   }
   const baseMatches = [];
   for (const artifact of artifacts) {
     const base = basename(artifact.path || artifact.name);
-    if (base && base.includes(".") && raw.includes(base)) baseMatches.push(artifact);
+    if (base && base.includes(".") && tokenHits(base)) baseMatches.push(artifact);
   }
   return baseMatches.length === 1 ? baseMatches[0] : null;
 }
