@@ -277,6 +277,46 @@ test('boot follows a LOOP link to its project unless the URL names a project', a
   assert.equal(pinned.window.location.hash, '#/flow/flow-1');
 });
 
+test('switching projects moves the ?projectId pin, so a reload or copied URL stays in the chosen project', async (t) => {
+  const shell = sampleBootstrap();
+  shell.projects.push({ id: 'project-2', name: 'Beta', key: 'BETA' });
+  shell.workflows.push({ id: 'flow-2', projectId: 'project-2', name: 'Beta Flow', nodes: [], edges: [] });
+  const routes = [{ path: '/api/bootstrap', body: shell }];
+
+  // Opened from a link that names project-1, then the user switches to project-2.
+  const app = await loadApp({ routes, dispatchReady: false });
+  t.after(app.close);
+  app.window.history.replaceState({ keep: 1 }, '', '/?projectId=project-1&chatSession=s-1#/issues');
+  await app.evaluate(`boot()`);
+  assert.equal(app.evaluate(`state.projectFilter`), 'project-1');
+  assert.equal(await app.evaluate(`selectProject('project-2')`), true);
+  const url = new URL(app.window.location.href);
+  assert.equal(url.searchParams.get('projectId'), 'project-2');
+  assert.equal(url.searchParams.get('chatSession'), 's-1', 'other parameters are kept');
+  assert.equal(url.hash, '#/issues');
+  assert.deepEqual(app.window.history.state, { keep: 1 }, 'history state is kept');
+  assert.equal(app.window.localStorage.getItem('agentflow.activeProject'), 'project-2');
+
+  // Reloading that address, now showing a project-2 LOOP, lands back in project-2 without a warning.
+  const reloaded = await loadApp({ routes, dispatchReady: false });
+  t.after(reloaded.close);
+  reloaded.window.localStorage.setItem('agentflow.activeProject', 'project-2');
+  reloaded.window.history.replaceState({}, '', url.pathname + url.search + '#/flow/flow-2');
+  await reloaded.evaluate(`boot()`);
+  assert.equal(reloaded.evaluate(`state.projectFilter`), 'project-2');
+  assert.equal(reloaded.evaluate(`state.workflow.id`), 'flow-2');
+  assert.doesNotMatch(reloaded.document.querySelector('#toastContainer').textContent, /属于另一个项目/);
+
+  // Without a pin in the address bar, switching does not add one.
+  const plain = await loadApp({ routes, dispatchReady: false });
+  t.after(plain.close);
+  plain.window.history.replaceState({}, '', '/#/issues');
+  await plain.evaluate(`boot()`);
+  assert.equal(await plain.evaluate(`selectProject('project-2')`), true);
+  assert.equal(plain.window.location.search, '');
+  assert.equal(plain.window.localStorage.getItem('agentflow.activeProject'), 'project-2');
+});
+
 test('a LOOP link to a platform template opens the template without switching projects', async (t) => {
   const shell = sampleBootstrap();
   shell.projects.push({ id: 'project-2', name: 'Beta', key: 'BETA' });
