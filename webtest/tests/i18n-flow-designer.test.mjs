@@ -95,3 +95,15 @@ test('the palette search empty state keeps the query as typed', async (t) => {
   assert.equal(empty.hidden, false);
   assert.equal(empty.textContent, 'No nodes match “代码审查”');
 });
+
+test('a role gate without commands reads "Human approval" in the check order', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const html = app.evaluate(`(() => {
+    const agent = {...clone(state.data.agents[0]), id: 'gate-role', verification: [{id: 'g1', name: 'Sign-off', commands: []}]};
+    state.data.agents.push(agent);
+    return nodeGatePane({id: 'n1', name: 'Plan', type: 'agent', agentId: 'gate-role', artifactOutputs: []});
+  })()`);
+  assert.match(html, /<code>Human approval<\/code>/);
+  assert.doesNotMatch(html, /<code>人工确认<\/code>/);
+});
