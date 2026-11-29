@@ -998,7 +998,7 @@ async function boot(){
   renderProjectSwitcher(); updateApprovalBadge();
   ensureMCPMarketCatalog().then(()=>{if(activeViewName()==='sops')renderSOPCatalog()});
   listenForGongfengOAuth();
-  window.addEventListener('hashchange',async()=>{
+  const applyHashRoute=async()=>{
     const name=restoredView();
     const assetDetailHash=state.selectedAsset&&isProjectSharedAsset(activeViewName())?assetViewHash(state.assetType,state.selectedAsset):'';
     if(assetDetailHash&&location.hash!==assetDetailHash&&!(await confirmAssetLeave())){
@@ -1027,6 +1027,25 @@ async function boot(){
       const id=routePart(1);
       if(id){const url=new URL(location.href);url.searchParams.set('chatSession',id);history.replaceState({},'',url);const frame=$('#chatNextFrame');if(frame){frame.dataset.src='';mountNativeChat()}}
     }
+  };
+  // Switching projects rewrites ?projectId on the current history entry only.
+  // Back / Forward to an entry from before the switch changes the query as
+  // well as the hash, and browsers then fire popstate without hashchange.
+  // Keep the active project in the address bar (Back moves between pages, it
+  // does not switch projects) and route the hash here instead.
+  let poppedRoute='';
+  window.addEventListener('popstate',()=>{
+    poppedRoute='';
+    const pinned=pinnedProjectId();
+    if(!pinned||pinned===state.projectFilter)return;
+    rememberActiveProject(state.projectFilter);
+    poppedRoute=location.href;
+    applyHashRoute();
+  });
+  window.addEventListener('hashchange',()=>{
+    const routed=poppedRoute===location.href;
+    poppedRoute='';
+    if(!routed)applyHashRoute();
   });
   const view=restoredView();
   if(view==='projects')syncProjectAdminRouteState();

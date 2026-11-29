@@ -317,6 +317,44 @@ test('switching projects moves the ?projectId pin, so a reload or copied URL sta
   assert.equal(plain.window.localStorage.getItem('agentflow.activeProject'), 'project-2');
 });
 
+test('Back to a page from before a project switch routes the page and keeps the chosen project', async (t) => {
+  const shell = sampleBootstrap();
+  shell.projects.push({ id: 'project-2', name: 'Beta', key: 'BETA' });
+  shell.workflows.push({ id: 'flow-2', projectId: 'project-2', name: 'Beta Flow', nodes: [], edges: [] });
+  const app = await loadApp({ routes: [{ path: '/api/bootstrap', body: shell }], dispatchReady: false });
+  t.after(app.close);
+  app.window.history.replaceState(null, '', '/?projectId=project-1#/issues');
+  await app.evaluate(`boot()`);
+  app.evaluate(`switchView('approvals')`);
+  await settle(2);
+  assert.equal(await app.evaluate(`selectProject('project-2')`), true);
+  assert.equal(app.window.location.search, '?projectId=project-2');
+
+  // Browsers fire only popstate when the entry's query differs, as it does
+  // for every entry from before the switch.
+  app.window.history.replaceState(null, '', '/?projectId=project-1#/issues');
+  app.window.dispatchEvent(new app.window.PopStateEvent('popstate', { state: null }));
+  await settle(3);
+  assert.equal(app.evaluate(`state.currentView`), 'issues', 'the page from that entry is shown');
+  assert.equal(app.evaluate(`state.projectFilter`), 'project-2', 'Back does not switch projects');
+  assert.equal(app.window.location.search, '?projectId=project-2', 'the address keeps the chosen project');
+  assert.equal(app.window.location.hash, '#/issues');
+
+  // A browser that also fires hashchange for that entry does not route it twice.
+  const before = app.router.calls.length;
+  app.window.dispatchEvent(new app.window.HashChangeEvent('hashchange'));
+  await settle(2);
+  assert.equal(app.evaluate(`state.currentView`), 'issues');
+  assert.equal(app.router.calls.length, before, 'the duplicate hashchange is ignored');
+
+  // Entries that already name the active project still route through hashchange.
+  app.window.history.replaceState(null, '', '/?projectId=project-2#/approvals');
+  app.window.dispatchEvent(new app.window.PopStateEvent('popstate', { state: null }));
+  app.window.dispatchEvent(new app.window.HashChangeEvent('hashchange'));
+  await settle(3);
+  assert.equal(app.evaluate(`state.currentView`), 'approvals');
+});
+
 test('a LOOP link to a platform template opens the template without switching projects', async (t) => {
   const shell = sampleBootstrap();
   shell.projects.push({ id: 'project-2', name: 'Beta', key: 'BETA' });
