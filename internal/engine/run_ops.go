@@ -605,11 +605,11 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 	if explicitNode {
 		retryLabel = "从指定节点重跑"
 	}
-	e.event(&r, nodeID, "node.retry_requested", retryLabel+"："+note)
+	e.event(&r, nodeID, "node.retry_requested", labelRetryMessage(retryLabel, note))
 	if len(revived) > 0 {
 		e.event(&r, "", "node.retry_requested", "一并恢复被取消的并行分支："+strings.Join(revived, "、"))
 	}
-	appendControlTelemetry(&r, nodeID, "node.retry_requested", retryLabel+"："+strings.TrimSpace(reason))
+	appendControlTelemetry(&r, nodeID, "node.retry_requested", labelRetryMessage(retryLabel, reason))
 	r.CancelRequested = false
 	r.PauseRequested = false
 	r.Status = "running"
@@ -629,6 +629,18 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 	}
 	e.cancelLiveChildRuns(stale)
 	return e.persistControlDecision(runID, r, expected...)
+}
+
+// labelRetryMessage prefixes a retry note with how the run was resumed. The
+// web and chatbot send that same wording as the reason, and Retry falls back
+// to it when none is given, so a note that already opens with the label is
+// kept as is rather than reading "从中断处继续：从中断处继续".
+func labelRetryMessage(label, note string) string {
+	note = strings.TrimSpace(note)
+	if note == label || strings.HasPrefix(note, label+"\n") {
+		return note
+	}
+	return label + "：" + note
 }
 
 // ResumePaused continues every node interrupted by an operator pause. It is a
