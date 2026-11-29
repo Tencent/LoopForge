@@ -107,7 +107,9 @@ async function api(path, options={}) {
   }
 }
 const toastActions=new Map();
-function toast(message, type='info', duration=2600){
+// opts.data: the message already quotes user data (a step or LOOP name) in the
+// current language, so English mode must not re-translate pieces of it.
+function toast(message, type='info', duration=2600, opts={}){
   const container=$('#artifactModal[open] #artifactToastContainer')||$('#toastContainer');
   const legacy=$('#toast');
   if(!container&&legacy){
@@ -125,7 +127,7 @@ function toast(message, type='info', duration=2600){
   const item=document.createElement('div');
   item.className=`toast-item toast-${kind}`;
   item.setAttribute('role','status');
-  item.innerHTML=`<span class="toast-item-icon"><svg class="agent-icon harness-icon" data-icon="${icons[kind]}" width="16" height="16" aria-hidden="true" focusable="false"></svg></span><span class="toast-item-msg">${escapeHTML(message)}</span><button type="button" class="toast-item-close" title="关闭" aria-label="关闭"><svg class="agent-icon harness-icon" data-icon="close" width="14" height="14" aria-hidden="true" focusable="false"></svg></button>`;
+  item.innerHTML=`<span class="toast-item-icon"><svg class="agent-icon harness-icon" data-icon="${icons[kind]}" width="16" height="16" aria-hidden="true" focusable="false"></svg></span><span class="toast-item-msg"${opts.data?' data-i18n-data':''}>${escapeHTML(message)}</span><button type="button" class="toast-item-close" title="关闭" aria-label="关闭"><svg class="agent-icon harness-icon" data-icon="close" width="14" height="14" aria-hidden="true" focusable="false"></svg></button>`;
   const action=toastActions.get(message);
   if(action){
     const button=document.createElement('button');button.type='button';button.className='button primary small toast-item-action';button.textContent=action.label;
@@ -303,7 +305,11 @@ function afPrompt(options, defaultVal=''){
   return afOpenDialog(()=>{
     const title=opt.title||'请输入内容';
     $('#confirmTitle').textContent=title;
-    $('#confirmMessage').textContent=opt.message||'';
+    // messageData: same as afConfirm — the message quotes user data, so English
+    // mode takes whole-message dictionary hits only.
+    const promptMessage=$('#confirmMessage');
+    if(opt.messageData)promptMessage.setAttribute('data-i18n-data','');
+    promptMessage.textContent=opt.message||'';
     const single=$('#confirmPromptInput'),multi=$('#confirmPromptMultiline');
     const promptInput=opt.multiline?multi:single;
     single.hidden=!!opt.multiline;
