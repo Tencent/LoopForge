@@ -134,13 +134,17 @@ func TestFixedProvidersAndSafetyBounds(t *testing.T) {
 			Package: "@anthropic-ai/claude-code", Binary: "claude", Help: []string{"--help"},
 			Flags: []string{"--print", "--output-format", "--verbose", "--permission-mode", "--setting-sources", "--system-prompt-file", "--mcp-config", "--settings", "--resume", "--plugin-dir"},
 		},
+		"qoder": {
+			Package: "@qoder-ai/qodercli", Binary: "qoder", Help: []string{"--help"},
+			Flags: []string{"--print", "--output-format", "--input-format", "--model", "--reasoning-effort", "--permission-mode", "--dangerously-skip-permissions", "--resume", "--attachment", "--mcp-config", "--strict-mcp-config", "--setting-sources", "--settings", "--tools", "--allowed-tools", "--disallowed-tools"},
+		},
 	}
 	for provider, spec := range want {
 		if !reflect.DeepEqual(providerSpecs[provider], spec) {
 			t.Fatalf("official package or compatibility arguments changed for %s", provider)
 		}
 	}
-	all := []string{"agy", "claude-code", "codebuddy", "codex", "cursor", "dsh", "kimi", "opencode", "pi"}
+	all := []string{"agy", "claude-code", "codebuddy", "codex", "cursor", "dsh", "kimi", "opencode", "pi", "qoder"}
 	if !reflect.DeepEqual(providerNames(), all) || Supports("zcode") {
 		t.Fatal("managed CLI scope changed")
 	}

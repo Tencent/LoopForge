@@ -50,6 +50,7 @@ func onDemandCLICatalog() map[string]onDemandCLI {
 		"kimi":        {Engine: "kimi", Binary: "kimi", Package: "@moonshot-ai/kimi-code"},
 		"pi":          {Engine: "pi", Binary: "pi", Package: "@earendil-works/pi-coding-agent"},
 		"dsh":         {Engine: "dsh", Binary: "dsh", Package: "@deepseek-ai/dsh@" + DeepSeekHarnessVersion, RelaxEngines: true, Bundled: true},
+		"qoder":       {Engine: "qoder", Binary: "qoder", InstallerURL: "https://qoder.com/install"},
 	}
 }
 

@@ -10,7 +10,7 @@
 
 原生 HOME 和工作目录路径在模式间保持稳定。配置、技能、可执行资产与二进制附件由平台准备；原生会话日志保留在执行机器，错误或取消后继续原会话。远程 Runner 通过已认证的控制连接同步资产、运行 CLI 和转发会话工具请求，不在持久任务行中保存进程输入或密钥。
 
-会话支持 PNG、JPEG、WebP 和 GIF 图片输入。CodeBuddy、Codex、Claude Code、OpenCode、Pi 和 ZCode 在当前用户消息中接收原生图片。ZCode 通过 `--attach` 传图，已验证 CLI 0.17.1。Kimi Code 用 `ReadMediaFile`，DeepSeek Harness 用 `read_image` 读取会话目录中的附件。Claude Code 使用 Runner 登录时，如果内嵌图片的消息超过桥接输入帧上限，会通过 `Read` 读取附件路径。识别需要所选模型支持视觉输入，或由 CLI 提供识图能力。续聊只内嵌当轮新增的图片，历史附件仍保留在会话目录中。远程 OpenCode、Pi、Kimi Code 和 DeepSeek Harness 的自定义模型配置由 Runner 生成，使用这些 CLI 传图时需要更新 Runner。
+会话支持 PNG、JPEG、WebP 和 GIF 图片输入。CodeBuddy、Codex、Claude Code、OpenCode、Pi、ZCode 和 Qoder CLI 在当前用户消息中接收原生图片。ZCode 通过 `--attach` 传图，已验证 CLI 0.17.1；Qoder CLI 通过 `--attachment` 传图。Kimi Code 用 `ReadMediaFile`，DeepSeek Harness 用 `read_image` 读取会话目录中的附件。Claude Code 使用 Runner 登录时，如果内嵌图片的消息超过桥接输入帧上限，会通过 `Read` 读取附件路径。识别需要所选模型支持视觉输入，或由 CLI 提供识图能力。续聊只内嵌当轮新增的图片，历史附件仍保留在会话目录中。远程 OpenCode、Pi、Kimi Code 和 DeepSeek Harness 的自定义模型配置由 Runner 生成，使用这些 CLI 传图时需要更新 Runner。
 
 ZCode 恢复时通过官方会话协议应用当前选择的模型，再启动原生 prompt 命令；保留同一 session 和历史，不直接改写 CLI 数据库。协议不兼容或模型不可用时中止，保留日志供重试。
 
@@ -36,7 +36,9 @@ CLI 菜单中的「模型列表」与个人配置共用当前用户的模型目�
 
 Antigravity 的账号登录读取运行 Runner 的系统账号已有的凭据库或远程会话认证文件。对话工作区和 LOOP 的 native、Docker 沙箱使用私有 HOME 中的认证副本，由官方 CLI 自动刷新，结束时保存回原来源并清理副本。Docker 镜像需要安装官方 agy CLI。共享对话中，只有机器所有者发言时使用该登录。实测版本为 agy 1.5.10。
 
-其他 CLI 使用个人配置中保存的 API Key。Antigravity 也可切换为 API Key，读取个人配置里的 Gemini API Key，用量按 Gemini API 单独计费。详见 [Antigravity CLI 认证](https://antigravity.google/docs/install?tab=cli)和 [Gemini API 计费](https://ai.google.dev/gemini-api/docs/billing)。
+除 Antigravity 的账号登录和 Qoder CLI 的 PAT 外，其他 CLI 使用个人配置中保存的 API Key。Antigravity 也可切换为 API Key，读取个人配置里的 Gemini API Key，用量按 Gemini API 单独计费。详见 [Antigravity CLI 认证](https://antigravity.google/docs/install?tab=cli)和 [Gemini API 计费](https://ai.google.dev/gemini-api/docs/billing)。
+
+Qoder CLI 使用个人访问令牌（PAT）连接官方服务。在 [Qoder 账户集成设置](https://qoder.com/account/integrations)创建 PAT，保存到「个人配置 → Qoder CLI PAT」。LoopForge 只把 PAT 注入隔离的 Qoder 子进程，并清理宿主继承的 `QODER_*`、`QODERCN_*` 变量，不复用 Qoder Desktop 登录状态或桌面配置。MCP、审批 hook 和模型选择写入每次运行的私有 HOME；原生会话日志仍保留在执行机器。
 
 ZCode 可通过 GLM Coding Plan 的 API Key 和套餐专用端点使用订阅额度。Start Plan 的额度需要登录 ZCode 账号，无法通过 API Key 使用。详见 [ZCode 模型配置](https://zcode.z.ai/cn/docs/configuration)。
 

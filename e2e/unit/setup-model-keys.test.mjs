@@ -45,7 +45,7 @@ test('updates each test account with its own model keys, CodeBuddy edition, and 
       login: 'e2e-models', passwordEnv, codeBuddyInternetEnvironment: 'ioa', gitToken: 'fake-github-token',
       apiKeys: {
         dsh: ' fake-dsh ', codebuddy: 'fake-ioa', cursor: 'fake-cursor',
-        kimi: 'fake-kimi', zcode: 'fake-zcode', codex: '', 'claude-code': 'fake-claude',
+        kimi: 'fake-kimi', qoder: 'fake-qoder-pat', zcode: 'fake-zcode', codex: '', 'claude-code': 'fake-claude',
       },
     },
     {
@@ -76,7 +76,7 @@ test('updates each test account with its own model keys, CodeBuddy edition, and 
       codeBuddyApiKey: 'fake-ioa', codeBuddyInternetEnvironment: 'ioa', claudeCodeApiKey: 'fake-claude',
       agentCliCredentials: {
         dsh: { apiKey: 'fake-dsh' }, cursor: { apiKey: 'fake-cursor' },
-        kimi: { apiKey: 'fake-kimi' }, zcode: { apiKey: 'fake-zcode' },
+        kimi: { apiKey: 'fake-kimi' }, qoder: { apiKey: 'fake-qoder-pat' }, zcode: { apiKey: 'fake-zcode' },
       },
     }],
     ['GET', base + '/api/users/41/git-http-credentials', 'agentflow_user=session-41', undefined],

@@ -156,7 +156,7 @@ function runnerStatusLabel(status,lastSeen){
   const seen=lastSeen?` title="${escapeHTML(runnerLastSeen(lastSeen))}"`:'';
   return `<span class="runner-status${style}"${seen}><i aria-hidden="true"></i>${escapeHTML(label)}</span>`;
 }
-const runnerCLILabels={'claude-code':'Claude Code','codex':'Codex','codebuddy':'CodeBuddy',opencode:'OpenCode',cursor:'Cursor CLI',agy:'Antigravity',kimi:'Kimi Code',pi:'Pi',dsh:'DeepSeek Harness',zcode:'ZCode'};
+const runnerCLILabels={'claude-code':'Claude Code','codex':'Codex','codebuddy':'CodeBuddy',opencode:'OpenCode',cursor:'Cursor CLI',agy:'Antigravity',kimi:'Kimi Code',pi:'Pi',dsh:'DeepSeek Harness',zcode:'ZCode',qoder:'Qoder CLI'};
 // Getters: the page language is read when the copy is shown, not when this file loads.
 const runnerAuthLabel={get local(){return lfT('账号登录','Account login')},personal:'API Key'};
 const runnerAuthDescription={
@@ -165,6 +165,7 @@ const runnerAuthDescription={
 };
 const runnerOSLabels={darwin:'macOS',linux:'Linux',windows:'Windows'};
 function runnerKeyDescription(provider){
+  if(provider==='qoder')return lfT('Qoder CLI 连接官方服务，使用个人访问令牌（PAT）。请在「个人配置 → Qoder CLI PAT」中填写；不会复用 Desktop 登录状态。','Qoder CLI uses the official service with a personal access token (PAT). Set it under Personal settings → Qoder CLI PAT; Desktop sign-in is not reused.');
   if(provider==='zcode')return lfT('GLM Coding Plan 的 API Key 配合套餐专用地址可使用订阅额度，请在「个人配置」中填写。Start Plan 额度需要登录 ZCode 账号，无法通过 API Key 使用。','Enter the GLM Coding Plan API key and its dedicated endpoint in Personal Settings to use your subscription allowance. Start Plan allowance requires signing in to ZCode.');
   return lfT('该 CLI 支持 API Key。使用服务商订阅套餐提供的 Key，执行用量会计入对应的套餐额度。请在「个人配置」中填写 API Key。','This CLI supports API keys. With a key included in your provider\'s subscription, usage counts toward that plan\'s allowance. Enter the API key in Personal Settings.');
 }
@@ -185,13 +186,14 @@ function runnerAuthHTML(runtime,key,busy,shared){
   const supportsLogin=runnerRuntimeSupportsLogin(runtime);
   const mode=shared?'personal':runnerAuthChanges.get(key)||runnerRuntimeAuthMode(runtime);
   const missing=mode==='personal'&&!runnerPersonalCredentialConfigured(runtime.provider);
-  const title=missing?` title="${lfT('请在个人配置中填写 API Key','Enter an API Key in Personal settings')}"`:'';
+  const credential=runtime.provider==='qoder'?'PAT':runnerAuthLabel.personal;
+  const title=missing?` title="${runtime.provider==='qoder'?lfT('请在个人配置中填写 Qoder CLI PAT','Enter the Qoder CLI PAT in Personal settings'):lfT('请在个人配置中填写 API Key','Enter an API Key in Personal settings')}"`:'';
   if(!shared&&supportsLogin)return `<select class="runner-auth-select${mode==='personal'?' is-personal':''}" data-runner-auth="${escapeHTML(key)}" aria-label="${runnerCLILabels[runtime.provider]} ${lfT('认证方式','authentication')}"${title} ${busy?'disabled':''}>
     <option value="local" ${mode==='local'?'selected':''}>${runnerAuthLabel.local}</option>
     <option value="personal" ${mode==='personal'?'selected':''}>${runnerAuthLabel.personal}</option>
   </select>`;
-  const keyHelp=supportsLogin?'':`<button class="runner-auth-tip" type="button" data-runner-key-help="${runtime.provider}" aria-label="${runnerCLILabels[runtime.provider]} ${lfT('API Key 说明','API Key help')}" aria-haspopup="dialog" title="${escapeHTML(runnerKeyDescription(runtime.provider))}"><span aria-hidden="true">?</span></button>`;
-  return `<span class="runner-auth-fixed"${title}><span>${runnerAuthLabel[mode]}</span>${keyHelp}</span>`;
+  const keyHelp=supportsLogin?'':`<button class="runner-auth-tip" type="button" data-runner-key-help="${runtime.provider}" aria-label="${runnerCLILabels[runtime.provider]} ${credential} ${lfT('说明','help')}" aria-haspopup="dialog" title="${escapeHTML(runnerKeyDescription(runtime.provider))}"><span aria-hidden="true">?</span></button>`;
+  return `<span class="runner-auth-fixed"${title}><span>${mode==='personal'?credential:runnerAuthLabel[mode]}</span>${keyHelp}</span>`;
 }
 function runnerRuntimeHTML(runner,runtime,shared){
   const provider=runtime.provider,label=runnerCLILabels[provider];
@@ -203,7 +205,7 @@ function runnerRuntimeHTML(runner,runtime,shared){
   return `<div class="runner-runtime-row ${disabled?'off':''}">
     <label class="runner-runtime-label">
       <input type="checkbox" data-runner-cli="${safeKey}" ${disabled?'':'checked'} ${shared?'disabled':''} aria-label="${lfT('启用','Enable')} ${label}">
-      <span class="runner-runtime-icon ${provider}" aria-hidden="true">${icon?`<img src="${icon}" alt="">`:''}</span>
+      <span class="runner-runtime-icon ${provider}" aria-hidden="true">${icon?`<img src="${icon}" alt="">`:huiIcon('terminal')}</span>
       <span class="runner-runtime-name"><b>${label}</b><small title="${escapeHTML(runtime.binaryPath||'')}">${escapeHTML(runtime.version||runtime.binaryPath||lfT('已发现','Detected'))}</small></span>
     </label>
     ${runnerAuthHTML(runtime,key,busy,shared)}

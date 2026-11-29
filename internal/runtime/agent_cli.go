@@ -28,6 +28,7 @@ const (
 	AgentCLIPi          = "pi"
 	AgentCLIDeepSeek    = "dsh"
 	AgentCLIZCode       = "zcode"
+	AgentCLIQoder       = "qoder"
 )
 
 // AgentCLIKinds is the display order of the agent CLIs.
@@ -64,11 +65,11 @@ func AgentCLINeedsBaseURL(kind, protocol string) bool {
 }
 
 // agentCLIModelOptional reports whether a CLI picks its own model when
-// neither the executor nor the chat names one: Cursor and Antigravity always
-// can, DeepSeek Harness on the official endpoint.
+// neither the executor nor the chat names one: Cursor, ZCode and Qoder always
+// can, Antigravity and DeepSeek Harness can on the official endpoint.
 func agentCLIModelOptional(kind, baseURL string) bool {
 	switch kind {
-	case AgentCLICursor, AgentCLIZCode:
+	case AgentCLICursor, AgentCLIZCode, AgentCLIQoder:
 		// ZCode resolves an unset model itself (applyZCodeCredential).
 		return true
 	case AgentCLIAntigravity, AgentCLIDeepSeek:
@@ -122,6 +123,7 @@ var agentCLIMCPPaths = map[string]string{
 	AgentCLIPi:          ".pi/agent/mcp.json",
 	AgentCLIDeepSeek:    ".dsh/agentflow-mcp.json",
 	AgentCLIZCode:       zcodeConfigPath,
+	AgentCLIQoder:       qoderMCPPath,
 }
 
 // AgentCLIMCPOptions shapes the MCP configuration of one invocation.
@@ -161,6 +163,8 @@ func WriteAgentCLIMCPConfig(kind string, home AgentCLIHome, entries map[string]a
 			servers[id] = openCodeMCPServer(entry)
 		case kind == AgentCLIZCode && (url != "" || command != ""):
 			servers[id] = zcodeMCPServer(entry)
+		case kind == AgentCLIQoder && (url != "" || command != ""):
+			servers[id] = qoderMCPServer(entry)
 		case kind == AgentCLIDeepSeek && (url != "" || command != ""):
 			dshInserts = append(dshInserts, deepSeekMCPInsert(id, entry))
 		case url != "":
@@ -380,7 +384,7 @@ func openAgentCLIHome(home AgentCLIHome) (*os.Root, error) {
 func ApplyAgentCLICredential(kind string, cred ProviderCredential, options AgentCLIOptions, home AgentCLIHome, homeEnv string, argv []string) ([]string, map[string]string, error) {
 	key := strings.TrimSpace(cred.APIKey)
 	if key == "" {
-		return nil, nil, fmt.Errorf("需求责任人未配置 %s API Key，请在个人配置中配置", AgentCLILabel(kind))
+		return nil, nil, fmt.Errorf("需求责任人未配置 %s %s，请在个人配置中配置", AgentCLILabel(kind), AgentCLICredentialName(kind))
 	}
 	if kind == AgentCLIAntigravity {
 		// A crashed account-login invocation may leave a credential copy.
@@ -536,6 +540,8 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 		return applyDeepSeekCredential(home, homeEnv, key, baseURL, protocol, model, strings.TrimSpace(options.Effort), options.ImageInput, argv)
 	case AgentCLIZCode:
 		return applyZCodeCredential(home, homeEnv, key, baseURL, protocol, model, strings.TrimSpace(options.Effort), argv)
+	case AgentCLIQoder:
+		return applyQoderCredential(home, homeEnv, key, argv)
 	default:
 		return nil, nil, fmt.Errorf("unknown agent CLI %q", kind)
 	}
@@ -678,8 +684,18 @@ func AgentCLILabel(kind string) string {
 		return "DeepSeek Harness"
 	case AgentCLIZCode:
 		return "ZCode"
+	case AgentCLIQoder:
+		return "Qoder CLI"
 	}
 	return kind
+}
+
+// AgentCLICredentialName is the personal credential label shown in errors.
+func AgentCLICredentialName(kind string) string {
+	if kind == AgentCLIQoder {
+		return "PAT"
+	}
+	return "API Key"
 }
 
 // AgentCLIBinary is the executable each agent CLI installs.

@@ -117,7 +117,7 @@ func assistantEngineCredential(user domain.User, engine string) (apiKey, baseURL
 		return strings.TrimSpace(user.CodeBuddyAPIKey), strings.TrimSpace(user.CodeBuddyBaseURL)
 	}
 	cred := user.AgentCLICredentials[engine]
-	if runtime.IsAgentCLI(engine) && engine != runtime.AgentCLICursor {
+	if runtime.IsAgentCLI(engine) && engine != runtime.AgentCLICursor && engine != runtime.AgentCLIQoder {
 		baseURL = strings.TrimSpace(cred.BaseURL)
 	}
 	return strings.TrimSpace(cred.APIKey), baseURL
@@ -253,6 +253,9 @@ func assistantEngineSwitchRefusal(locked, model string) string {
 }
 
 func assistantEngineMissingKey(engine string) string {
+	if engine == runtime.AgentCLIQoder {
+		return "请先在个人配置中配置 Qoder CLI PAT 后再使用 Qoder CLI 模型"
+	}
 	return fmt.Sprintf("请先在个人配置中配置 %s API Key 后再使用 %s 模型", assistantEngineLabel(engine), assistantEngineLabel(engine))
 }
 

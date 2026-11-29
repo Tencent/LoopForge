@@ -1,8 +1,17 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
-import { conversationEngine } from "../src/engines.js";
+import { conversationEngine, engineDetail, engineMissingKeyMessage, EXECUTORS } from "../src/engines.js";
 
 const reply = [{ role: "user", content: "hi" }, { role: "assistant", model: "gpt-5.4", content: "ok" }];
+
+test("Qoder CLI uses PAT wording and stays locked to its native sessions", () => {
+  const qoder = EXECUTORS.find(engine => engine.id === "qoder");
+  assert.equal(qoder.label, "Qoder CLI");
+  assert.match(qoder.detail, /PAT/);
+  assert.match(engineMissingKeyMessage(qoder), /Qoder CLI PAT/);
+  assert.match(engineDetail({...qoder, configured:false}, []), /PAT/);
+  assert.equal(conversationEngine([{role:"assistant", model:"qoder:Auto", content:"ok"}], [], "codex"), "qoder");
+});
 
 test("an unprefixed reply stays on the session executor saved before model prefixes", () => {
   assert.equal(conversationEngine(reply, [], "codex"), "codex");

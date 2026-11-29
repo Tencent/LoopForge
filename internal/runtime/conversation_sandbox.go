@@ -71,7 +71,7 @@ var conversationGuardFiles = []string{
 	"home/.kimi-code/config.toml", "home/.config/opencode/opencode.json",
 	"home/.config/opencode/plugins/loopforge-approval.js",
 	"home/.pi/agent/extensions/loopforge-approval.ts",
-	"home/.zcode/cli/config.json",
+	"home/.zcode/cli/config.json", "home/.qoder/settings.json",
 }
 
 func conversationGuardMounts(root string) ([]string, error) {
