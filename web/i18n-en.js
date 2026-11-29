@@ -1257,7 +1257,7 @@ Object.assign(window.LF_I18N_EN, {
   "失败、暂停、待确认的 LOOP 空闲 1 小时后自动归档工作区并释放名额，继续或重试时自动恢复。已开始的 LOOP 取消后，工作区清理完成即释放名额。": "A failed, paused or pending-confirmation LOOP archives its workspace and frees its slot after 1 hour idle, and restores it on resume or retry. A cancelled LOOP frees its slot once workspace cleanup finishes.",
   "平台执行机器默认同时运行 10 条顶层 LOOP，所有项目共用，平台管理员可调整。": "Platform runners run 10 top-level LOOPs at a time by default, shared by all projects and adjustable by platform admins.",
   "暂无进行中的运行": "No runs in progress",
-  "实时更新中": "Live updating",
+  "实时更新中": "Live updates",
   "换个关键词，或到需求列表查看对应需求的执行结果。": "Try another keyword, or open Requirements to see the result of each requirement.",
   "项目是需求、仓库、团队和默认 LOOP 的统一边界。点击项目进入详情配置。": "A project is the shared boundary for requirements, repositories, the team and the default LOOP. Open a project to configure it.",
   "项目是需求、仓库与团队的统一边界，先创建第一个项目。": "A project is the shared boundary for requirements, repositories and the team. Create the first one.",

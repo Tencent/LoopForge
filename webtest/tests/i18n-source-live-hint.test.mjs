@@ -39,10 +39,11 @@ test('English mode translates the new-issue markdown hint and the runs live stat
     assert.ok(!HAN.test(el.textContent), `left Chinese in ${el.outerHTML}`);
   }
 
-  // runs.js flips the same node to 实时更新中 while a run is active.
+  // runs.js flips the same node to 实时更新中 while a run is active; worded like
+  // 详情实时更新 (Live updates) so the runs list and run detail read the same.
   live.textContent = '实时更新中';
   await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
-  assert.equal(live.textContent.trim(), 'Live updating');
+  assert.equal(live.textContent.trim(), 'Live updates');
   dom.window.close();
 });
 
