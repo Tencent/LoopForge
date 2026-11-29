@@ -495,7 +495,7 @@ function obsFilteredRuns(){
   return runs;
 }
 function obsProjectName(id){
-  if(!id||id==='unassigned')return '未归属项目';
+  if(!id||id==='unassigned')return lfT('未归属项目','Unassigned project');
   const project=(state.data.projects||[]).find(p=>p.id===id);
   return project?.name||project?.key||id;
 }
@@ -1070,7 +1070,7 @@ function obsActivityUsageCard(a,collaborative){
     ?lfT(`${missing} 条回复未采集 · 仅含已记录部分`,`${missing} replies missing usage · reported usage only`)
     :lfT(`输入 ${input} / 输出 ${output}`,`Input ${input} / Output ${output}`);
   return {
-    label:collaborative?'协作会话 Token':'会话 Token',
+    label:collaborative?lfT('协作会话 Token','Collaborative session tokens'):lfT('会话 Token','Session tokens'),
     value:!usage?'—':(!reported&&missing?lfT('未采集','Not recorded'):formatTokens(usage.tokens||0)),
     foot:usage?foot:lfT('暂无用量统计','No usage recorded'),
     tip:[
@@ -1409,9 +1409,10 @@ function obsMRIsPR(mr) {
   if (!mr?.url) return false;
   try {
     const url = new URL(mr.url, window.location.origin);
+    // Match the request at the end, including GitHub file and commit views.
+    // A namespace such as /g/pull/8/-/merge_requests/3 still identifies an MR.
     return (url.protocol === 'http:' || url.protocol === 'https:') &&
-      !/\/-\/merge_requests\//i.test(url.pathname) &&
-      /\/pull\/\d+\/?$/i.test(url.pathname);
+      /\/pull\/\d+(?:\/(?:files|changes|commits|checks)(?:\/[a-f\d]+)?)?\/?$/i.test(url.pathname);
   } catch {
     return false;
   }
@@ -1564,7 +1565,7 @@ function obsReportScope(){
   const dim=obsScope()==='project'?lfT('项目','Project'):lfT('个人','Personal');
   const who=obsScope()==='project'?(project?.name||project?.id||lfT('当前项目','Current project')):(state.obsUserFilter?obsUserName(state.obsUserFilter):lfT('全部成员','All members'));
   const source=(state.obsSourceFilter?obsSourceLabel(state.obsSourceFilter):lfT('全部需求来源','All requirement sources'))+' · '+(state.obsOriginFilter?({internal:lfT('平台内执行','In-platform runs'),external:lfT('外部工作流','External workflows')}[state.obsOriginFilter]||''):lfT('全部执行','All runs'));
-  return {project:project?.name||project?.id||lfT('全部项目','All projects'), dim, who, source, at:new Date().toLocaleString()};
+  return {project:project?.name||project?.id||lfT('全部项目','All projects'), dim, who, source, at:new Date().toLocaleString(lfT('zh-CN','en'))};
 }
 function obsReportTable(title,headers,rows){
   if(!rows)return `<section class="block"><h2>${title}</h2><p class="empty">${lfT('暂无数据','No data')}</p></section>`;
@@ -1604,7 +1605,7 @@ function buildObsReportHTML(){
   const memberRows=obsUserTotals().map(u=>`<tr><td>${escapeHTML(obsUserName(u.userId))}</td><td>${u.runs}</td><td>${u.success||0}</td><td>${u.failed||0}</td><td>${formatTokens(u.tokens)}</td><td>${formatTokens(u.inputTokens)} / ${formatTokens(u.outputTokens)}</td><td>${obsPlain(costLabel(u.costCny,u.costKnown))}</td></tr>`).join('');
   const srcRows=(state.analytics?.issueSources||[]).map(s=>`<tr><td>${obsSourceLabel(s.key)}</td><td>${s.runs}</td><td>${s.succeeded||0}</td><td>${s.completedIssues||0}</td><td>${formatTokens(s.tokens)}</td><td>${obsPlain(costLabel(s.costCny,!s.costUnknownRuns))}</td></tr>`).join('');
   const versionRows=(state.analytics?.workflowVersions||[]).map(v=>`<tr><td>${escapeHTML(v.name||v.workflowId)}</td><td>v${v.version}</td><td>${v.runs}</td><td>${percent(v.successRate)}</td><td>${formatTokens(v.tokens)}</td><td>${obsPlain(costLabel(v.costCny,!v.costUnknownRuns))}</td></tr>`).join('');
-  const trendRows=obsTrendWindow(state.analytics?.trend||[]).slice().reverse().map(t=>`<tr><td>${escapeHTML(obsTrendLabel(t))}</td><td>${t.runs}</td><td>${t.issues||0}</td><td>${t.succeeded}</td><td>${t.failed||0}</td><td>${formatTokens(t.tokens)}</td><td>${obsPlain(costLabel(t.costCny,obsCostKnown(t)))}</td><td>${t.executionDurationMs?duration(t.executionDurationMs):'—'}</td></tr>`).join('');
+  const trendRows=obsTrendWindow(state.analytics?.trend||[]).slice().reverse().map(t=>`<tr><td>${escapeHTML(lfT(obsTrendLabel(t),t.date||obsTrendLabel(t)))}</td><td>${t.runs}</td><td>${t.issues||0}</td><td>${t.succeeded}</td><td>${t.failed||0}</td><td>${formatTokens(t.tokens)}</td><td>${obsPlain(costLabel(t.costCny,obsCostKnown(t)))}</td><td>${t.executionDurationMs?duration(t.executionDurationMs):'—'}</td></tr>`).join('');
   const projectRows=(state.obsCrossProject?.projectUsage||state.analytics?.projectUsage||[]).map(r=>`<tr><td>${escapeHTML(obsProjectName(r.projectId))}</td><td>${r.runs||0}</td><td>${r.uniqueIssues||0}</td><td>${formatTokens(r.tokens)}</td><td>${obsPlain(costLabel(r.costCny,r.costKnown))}</td></tr>`).join('');
   const deliveryRows=(state.analytics?.deliveries||[]).slice(0,80).map(it=>`<tr><td>${obsSourceLabel(it.source)} ${escapeHTML(obsDeliveryIssueKey(it))}</td><td>${escapeHTML(it.title||it.issueId)}</td><td>${escapeHTML(it.workflowName||it.workflowId)}</td><td>${escapeHTML(obsDeliveryStatusText(it))}</td><td>${escapeHTML(obsUserName(it.userId))}</td><td>${formatTokens(it.tokens)}</td><td>${obsPlain(costLabel(it.costCny,it.costKnown))}</td><td>${obsDeliveryMRHTML(it)}</td><td>${it.delivered?lfT('已交付','Delivered'):lfT('未交付','Not delivered')}</td></tr>`).join('');
   const kpis=[

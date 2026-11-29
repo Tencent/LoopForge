@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const ctx = {
+  URL, window: {location: {origin: 'https://example.com'}},
   lfT: zh => zh,
   formatTokens: x => String(x),
   state: {obsScope:'project',obsTrendGrain:'all',obsOriginFilter:'external',data:{users:[]}},
@@ -137,6 +138,6 @@ assert.equal(ctx.obsMRIsPR({project:'github:o/r',iid:3,url:'https://github.com/o
 assert.equal(ctx.obsMRIsPR({project:'g',iid:9,url:'https://git.example.com/g/pull/3/-/merge_requests/9'}),false);
 assert.equal(ctx.obsMRIsPR({project:'g',iid:9,url:'https://gitlab.com/o/pull-requests/repo/-/merge_requests/9'}),false);
 assert.equal(ctx.obsMRIsPR({project:'g',iid:9,url:'https://git.example.com/g/repo/merge_requests/9'}),false);
-assert.equal(ctx.obsMRIsPR({url:'https://github.com/o/r/pull/3/files'}),false);
+assert.equal(ctx.obsMRIsPR({url:'https://github.com/o/r/pull/3/files'}),true);
 assert.equal(ctx.obsMRRefText({project:'g',iid:9,url:'https://git.example.com/g/pull/3/-/merge_requests/9'}),'g !9');
 assert.equal(ctx.obsMRRefText({project:'github:o/r',iid:3,url:'https://github.com/o/r/pull/3'}),'o/r #3');

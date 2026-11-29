@@ -136,9 +136,49 @@ test('delivery references use the request path when an MR links back to a PR', a
     ['https://git.example.test/team/shop/-/merge_requests/3?back=/acme/shop/pull/4', 'team/shop !3'],
     ['https://git.example.test/team/shop/-/merge_requests/3#/acme/shop/pull/4', 'team/shop !3'],
     ['https://git.example.test/team/shop/pull/3?view=files', 'team/shop #3'],
+    ['https://git.example.test/g/pull/8/-/merge_requests/3', 'team/shop !3'],
+    ['https://git.example.test/g/pull/8/merge_requests/3/diffs', 'team/shop !3'],
+    ['https://git.example.test/merge_requests/8/pull/3/files', 'team/shop #3'],
+    ['https://git.example.test/team/shop/pull/3/commits', 'team/shop #3'],
+    ['ftp://git.example.test/team/shop/pull/3', 'team/shop !3'],
   ];
   for (const [url, expected] of cases) {
     const mr = { project: 'team/shop', iid: 3, url };
     assert.equal(app.evaluate(`obsMRRefText(${JSON.stringify(mr)})`), expected);
   }
 });
+
+for (const lang of ['en', 'zh']) {
+  test(`delivery CSV and standalone HTML report use the selected language (${lang})`, async t => {
+    const app = await deliveryPage(t, { lang });
+    app.evaluate(`
+      state.analytics.projectUsage=[{projectId:'unassigned',runs:1}];
+      state.analytics.trend=[{date:'2026-10',runs:2,succeeded:1}];
+      Object.assign(state.analytics.deliveries[0], { sopSucceeded: false, runStatus: 'failed', costKnown: false, costCny: 0 });
+      Object.assign(state.analytics.deliveries[1], { sopSucceeded: false, runStatus: 'cancelled', costKnown: false, costCny: 2 });
+    `);
+    const en = lang === 'en';
+    const csv = app.evaluate('obsCsvContent(obsDeliveryTableDef(true).tables)');
+    const doc = new app.window.DOMParser().parseFromString(app.evaluate('buildObsReportHTML()'), 'text/html');
+    const row = [...doc.querySelectorAll('tbody tr')].find(tr => tr.cells[1]?.textContent === TITLE);
+    assert.ok(row, 'the exported report contains the original issue title');
+    const headers = [...row.closest('table').querySelectorAll('th')].map(th => th.textContent);
+    assert.deepEqual(headers, en
+      ? ['ID', 'Title', 'LOOP', 'Flow', 'Owner', 'Tokens', 'Cost', 'PR', 'Delivery']
+      : ['单号', '标题', 'LOOP', '流程', '责任人', 'Tokens', '成本', 'PR', '交付']);
+    assert.equal(doc.documentElement.lang, en ? 'en' : 'zh-CN');
+    assert.equal(row.cells[3].textContent, en ? 'Failed' : '失败');
+    assert.equal(row.cells[6].textContent, en ? 'Unknown' : '未识别');
+    assert.equal(row.cells[8].textContent, en ? 'Not delivered' : '未交付');
+    for (const value of [TITLE, LOOP, en ? 'Failed' : '失败', en ? 'Cancelled' : '已取消',
+      en ? 'Unknown' : '未识别', en ? 'partially unrecognized' : '部分未识别']) {
+      assert.ok(csv.includes(value), `CSV missing ${value}`);
+      assert.ok(doc.body.textContent.includes(value), `report missing ${value}`);
+    }
+    if (en) {
+      let copy = doc.body.textContent;
+      for (const name of [TITLE, LOOP, OWNER, PROJECT]) copy = copy.replaceAll(name, '');
+      assert.doesNotMatch(copy, HAN, 'report labels, summaries and empty states use English');
+    }
+  });
+}
