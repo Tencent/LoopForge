@@ -38,6 +38,11 @@ test('English mode translates the new-issue markdown hint and the runs live stat
   for (const el of doc.querySelectorAll('#reqMarkdownHint, #runsLiveState')) {
     assert.ok(!HAN.test(el.textContent), `left Chinese in ${el.outerHTML}`);
   }
+
+  // runs.js flips the same node to 实时更新中 while a run is active.
+  live.textContent = '实时更新中';
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
+  assert.equal(live.textContent.trim(), 'Live updating');
   dom.window.close();
 });
 
