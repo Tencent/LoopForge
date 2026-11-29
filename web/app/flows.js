@@ -1079,7 +1079,7 @@ function renderPreviewBuildProperties(host,n){
     </div>
     <div class="fd-df"><span class="fd-df-hint">从左侧「成功」出口连到下一步；预览节点没有失败出口</span></div>`;
   const executor=$('#previewNodeExecutor'),sel=$('#previewNodeModel');
-  paintExecutorSelect(executor,workflowPreviewExecutor(state.workflow),flowReadOnly());
+  paintExecutorSelect(executor,workflowPreviewExecutor(state.workflow),flowReadOnly(),false);
   const fill=()=>{
     const model=fillPreviewModelSelect(sel,workflowPreviewModel(state.workflow),executor.value);
     if(!sel.disabled&&model&&state.workflow.preview?.model===''){
@@ -1090,7 +1090,7 @@ function renderPreviewBuildProperties(host,n){
   fill();
   refreshModels.then(()=>{
     if(!executor.isConnected||modelUser!==state.currentUser?.id)return;
-    paintExecutorSelect(executor,workflowPreviewExecutor(state.workflow),flowReadOnly());
+    paintExecutorSelect(executor,workflowPreviewExecutor(state.workflow),flowReadOnly(),false);
     fill();
   });
   executor.onchange=()=>{

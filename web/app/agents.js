@@ -139,8 +139,8 @@ function executorOptions(selected,includeWorkBuddy=false){
     ?`<option value="${escapeHTML(selected)}" selected disabled>${escapeHTML(savedName)}（${executorModelCatalogRequest?'检查配置中':'未配置'}）</option>`:'';
   return inherited+unavailable+items.map(executor=>`<option value="${escapeHTML(executor.id)}" ${executor.id===selected?'selected':''}>${escapeHTML(executor.name||executor.id)}</option>`).join('');
 }
-function paintExecutorSelect(select,selected,readOnly=false){
-  select.innerHTML=executorOptions(selected,!!agentWorkBuddyProject());
+function paintExecutorSelect(select,selected,readOnly=false,includeWorkBuddy=workBuddyAvailable(agentWorkBuddyProject())){
+  select.innerHTML=executorOptions(selected,includeWorkBuddy);
   const loading=!!executorModelCatalogRequest;
   const hasConfigured=[...select.options].some(option=>option.value&&!option.disabled);
   select.disabled=loading||readOnly||(!selected&&!hasConfigured);
@@ -188,8 +188,30 @@ function executorModelCatalogs(){
   return executorModelCatalogUser===executorModelCatalogKey()?(window.AgentFlowExecutorModels||{}):{};
 }
 function executorConfigured(id){
-  if(id===AGENT_WMA_EXECUTOR)return !!agentWorkBuddyProject();
+  if(id===AGENT_WMA_EXECUTOR)return workBuddyAvailable(agentWorkBuddyProject());
   return !executorModelCatalogRequest&&executorModelCatalogs()[id]?.configured===true;
+}
+// WorkBuddy runs on a project-scoped AK/SK credential, so the role editor only
+// offers it once the project actually has a usable AK/SK. The lookup is cached
+// per project and painted asynchronously; an unknown project stays unavailable.
+const workBuddyAvailability=new Map();
+let workBuddyAvailabilityRequest=null;
+function workBuddyAvailable(project){return !!project&&workBuddyAvailability.get(project)===true}
+function loadWorkBuddyAvailability(project){
+  if(!project)return Promise.resolve(false);
+  // A positive answer stays cached; a missing AK/SK is re-checked next time so
+  // credentials added in project settings show up without a reload.
+  if(workBuddyAvailability.get(project)===true)return Promise.resolve(true);
+  if(workBuddyAvailabilityRequest?.project!==project){
+    workBuddyAvailabilityRequest={project,pending:api(projectCredentialsPath(project),{silent:true})
+      .then(({credentials})=>{
+        const usable=(credentials||[]).some(item=>item.kind==='aksk'&&!item.disabled);
+        workBuddyAvailability.set(project,usable);
+        return usable;
+      },()=>false)};
+  }
+  const request=workBuddyAvailabilityRequest;
+  return request.pending.finally(()=>{if(workBuddyAvailabilityRequest===request)workBuddyAvailabilityRequest=null});
 }
 function loadExecutorModelCatalogs(){
   const user=executorModelCatalogKey(),project=state.projectFilter||'';
@@ -407,6 +429,11 @@ function selectAgent(a,rerender=true){
   const modelUser=state.currentUser?.id;
   const refreshModels=loadExecutorModelCatalogs();
   if(executor)paintExecutorSelect(executor,selectedId);
+  const workBuddyProject=agentWorkBuddyProject();
+  if(executor&&workBuddyProject)loadWorkBuddyAvailability(workBuddyProject).then(usable=>{
+    if(!usable||modelRevision!==agentModelRevision||agentWorkBuddyProject()!==workBuddyProject)return;
+    paintExecutorSelect(executor,executor.value||selectedId);
+  });
   const personalModel=!a.id&&preferredId===selectedId&&!a.model?prefs?.model:'';
   const model=a.model||personalModel||'';
   const effort=a.effort||(personalModel?prefs.effort:'');
