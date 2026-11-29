@@ -326,6 +326,24 @@ func agentCLICommand(kind string, o AgentCLICommandOptions, input *AgentCLIConve
 			argv = append(argv, "--attach", path)
 		}
 		argv = append(argv, extra...)
+	case AgentCLIQoder:
+		argv = []string{binary, "-p", "--output-format", "stream-json", "--setting-sources", "user", "--dangerously-skip-permissions", "--disallowed-tools", qoderDisallowedTools}
+		if readOnly {
+			argv = append(argv, "--tools", "Read,Grep,Glob")
+		}
+		if model != "" && model != "default" {
+			argv = append(argv, "--model", model)
+		}
+		if effort != "" {
+			argv = append(argv, "--reasoning-effort", effort)
+		}
+		if resume != "" {
+			argv = append(argv, "--resume", resume)
+		}
+		for _, path := range o.ImagePaths {
+			argv = append(argv, "--attachment", path)
+		}
+		argv = append(append(argv, extra...), promptArgs...)
 	}
 	return CommandSpec{Argv: argv, Stdin: stdin, Provider: kind, AgentCLI: options}, nil
 }
@@ -347,6 +365,16 @@ func agentCLIPromptInput(kind, prompt string, input *AgentCLIConversationInput, 
 				})
 				return []string{"--input-format", "stream-json"}, bytes.NewReader(append(message, '\n')), nil
 			}
+		case AgentCLIQoder:
+			message, err := json.Marshal(map[string]any{
+				"type":               "user",
+				"message":            map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": prompt}}},
+				"parent_tool_use_id": nil,
+			})
+			if err != nil {
+				return nil, nil, err
+			}
+			return []string{"--input-format", "stream-json"}, bytes.NewReader(append(message, '\n')), nil
 		case AgentCLIZCode:
 			if input != nil {
 				// ZCode previews files above its per-file token budget.
@@ -372,6 +400,8 @@ func agentCLIPromptInput(kind, prompt string, input *AgentCLIConversationInput, 
 	switch kind {
 	case AgentCLIAntigravity, AgentCLIKimi:
 		return []string{"-p", prompt}, nil, nil
+	case AgentCLIQoder:
+		return []string{"--", prompt}, nil, nil
 	case AgentCLIZCode:
 		return []string{"--prompt", prompt}, nil, nil
 	default:

@@ -52,7 +52,26 @@ Object.assign(window.LF_I18N_EN,{
 "AI 对话的 Kimi Code 模型与以 Kimi Code 运行的 LOOP 节点":"Kimi Code models in AI chat, and LOOP steps that run on Kimi Code",
 "AI 对话的 Pi 模型与以 Pi 运行的 LOOP 节点":"Pi models in AI chat, and LOOP steps that run on Pi",
 "AI 对话的 DeepSeek Harness 模型与以 DeepSeek Harness 运行的 LOOP 节点":"DeepSeek Harness models in AI chat, and LOOP steps that run on DeepSeek Harness",
-"AI 对话的 ZCode 模型与以 ZCode 运行的 LOOP 节点":"ZCode models in AI chat, and LOOP steps that run on ZCode"
+"AI 对话的 ZCode 模型与以 ZCode 运行的 LOOP 节点":"ZCode models in AI chat, and LOOP steps that run on ZCode",
+"AI 对话的 Qoder CLI 模型与以 Qoder CLI 运行的 LOOP 节点":"Qoder CLI models in AI chat, and LOOP steps that run on Qoder CLI",
+"Qoder CLI PAT":"Qoder CLI PAT",
+"选择账号所在站点，创建个人访问令牌（PAT）":"Choose your account's site and create a personal access token (PAT)",
+"前往国际站获取 PAT":"Get a PAT from the international site",
+"前往国内站获取 PAT":"Get a PAT from the China site",
+"PAT 只能在创建它的站点使用":"A PAT only works on the site where it was created",
+"连接 Qoder 官方服务，使用个人访问令牌（PAT）认证；不会复用 Desktop 登录状态。":"Uses Qoder's official service with a personal access token (PAT); Desktop sign-in is not reused.",
+"前往 Qoder 创建 PAT":"Create a Qoder PAT",
+"打开 Qoder 账户的集成设置，创建个人访问令牌（PAT）":"Open Integrations in your Qoder account and create a personal access token (PAT)",
+"复制 PAT":"Copy the PAT",
+"粘贴到下方并保存；保存后可在模型目录里挑选 AI 对话的模型":"Paste it below and save. You can then choose an AI chat model from the catalog.",
+"请输入 Qoder 个人访问令牌（PAT）":"Enter your Qoder personal access token (PAT)",
+"未配置 Qoder CLI PAT，选择后去个人配置填写":"Qoder CLI PAT is not configured. Add it in Personal settings after selecting Qoder CLI.",
+"请先在个人配置中配置 Qoder CLI PAT 后再使用 Qoder CLI 模型":"Configure your Qoder CLI PAT in Personal settings before using Qoder CLI models.",
+"请先在个人配置中配置 Qoder CLI 凭据后再使用 Qoder CLI 模型":"Configure your Qoder CLI credentials in Personal settings before using Qoder CLI models.",
+"请在个人配置中填写 Qoder CLI PAT":"Enter the Qoder CLI PAT in Personal settings",
+"Qoder CLI PAT 说明":"Qoder CLI PAT help",
+"说明":"Help",
+"Qoder CLI 连接官方服务，使用个人访问令牌（PAT）。请在「个人配置 → Qoder CLI PAT」中填写；不会复用 Desktop 登录状态。":"Qoder CLI uses the official service with a personal access token (PAT). Set it under Personal settings → Qoder CLI PAT; Desktop sign-in is not reused."
 });
 Object.assign(window.LF_I18N_EN,{
 "继续回答关键问题，进度已经保存；不影响直接触发 LOOP":"Keep answering the key questions. Progress is saved and does not block starting the LOOP",

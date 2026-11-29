@@ -117,6 +117,18 @@ func InstallConversationApproval(root, provider string, command CommandSpec) (Co
 			return command, err
 		}
 		command.Argv = append(append(append([]string{}, command.Argv[:3]...), "--patch", patchFile), command.Argv[3:]...)
+	case AgentCLIQoder:
+		if err := updateQoderSettings(home, func(document map[string]any) {
+			hooks := qoderSettingsSection(document, "hooks")
+			hooks["PreToolUse"] = []any{map[string]any{
+				"matcher": ".*",
+				"hooks": []any{map[string]any{
+					"type": "command", "command": launch + " || exit 2", "timeout": conversationApprovalHookWatchdog,
+				}},
+			}}
+		}); err != nil {
+			return command, err
+		}
 	default:
 		return command, fmt.Errorf("CLI %s 缺少原生审批适配", provider)
 	}

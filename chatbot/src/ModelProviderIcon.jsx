@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import HarnessIcon from "./HarnessIcon";
 import kimiCodeLogo from "./assets/provider-logos/kimi-code.png";
-import { engineBrand } from "./engines.js";
+import { EXECUTORS } from "./engines.js";
 import "./model-provider-icon.css";
 
 // Trusted, bundled brand artwork from Grasp and local assets. Source and
@@ -12,6 +12,7 @@ const brandSources = import.meta.glob("./assets/provider-logos/*.svg", {
   import: "default",
 });
 
+const executorIds = new Set(EXECUTORS.map(({ id }) => id));
 const modelBrands = [
 	[/^(?:claude|anthropic|opus|sonnet|haiku|fable)(?:$|[-_.\s:\d])/i, "claude"],
   [/^(?:gpt|chatgpt|codex|openai)(?:$|[-_.\s:\d])|^o[1-9]\d?(?:$|[-_.\s:])/i, "openai"],
@@ -48,7 +49,7 @@ export function modelProviderFor(model) {
   for (const value of values) {
     const text = String(value || "").trim();
     const prefix = /^([a-z-]+):/i.exec(text)?.[1];
-    const id = engineBrand(prefix) ? text.slice(prefix.length + 1) : text;
+    const id = executorIds.has(prefix) ? text.slice(prefix.length + 1) : text;
     if ((prefix === "cursor" || model?.engine === "cursor") && /^auto(?:-smart)?$/i.test(id)) return "cursor";
     for (const part of id.split("/").reverse()) {
       const match = modelBrands.find(([pattern]) => pattern.test(part.trim()));

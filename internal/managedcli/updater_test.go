@@ -324,7 +324,7 @@ func TestUpdateFailuresAndCandidateReuse(t *testing.T) {
 					t.Fatal("complete candidate was downloaded again")
 				}
 			}
-			if mode == "integrity-before-hook" && f.rebuildCalls != 7 {
+			if mode == "integrity-before-hook" && f.rebuildCalls != 8 {
 				t.Fatal("hooks executed before integrity check")
 			}
 		})

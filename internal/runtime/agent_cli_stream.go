@@ -177,6 +177,8 @@ func NewAgentCLITranslator(kind string) func(string) []string {
 		translate = (&dshStream{}).translate
 	case AgentCLIZCode:
 		translate = (&zcodeStream{}).translate
+	case AgentCLIQoder:
+		translate = (&qoderStream{}).translate
 	default:
 		return nil
 	}
@@ -227,6 +229,16 @@ func errorText(value any) string {
 	switch v := value.(type) {
 	case string:
 		return v
+	case []any:
+		var parts []string
+		for _, item := range v {
+			if text := errorText(item); text != "" {
+				parts = append(parts, text)
+			}
+		}
+		return strings.Join(parts, "\n")
+	case []string:
+		return strings.Join(v, "\n")
 	case map[string]any:
 		for _, key := range []string{"message", "error"} {
 			if text := errorText(v[key]); text != "" {

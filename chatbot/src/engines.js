@@ -14,12 +14,13 @@ export const EXECUTORS = [
   { id: "pi", icon: "terminal", label: "Pi", detail: "使用 Pi 与个人 API Key。" },
   { id: "dsh", icon: "terminal", label: "DeepSeek Harness", detail: "使用 DeepSeek Harness 与个人 API Key。" },
   { id: "zcode", icon: "terminal", label: "ZCode", detail: "使用 ZCode 与个人 API Key。" },
+  { id: "qoder", icon: "terminal", label: "Qoder CLI", detail: "使用 Qoder CLI 与个人访问令牌（PAT）。" },
 ];
 
 // Bundled logo per CLI; an unknown CLI falls back to its model's brand.
 const brands = {
   codebuddy: "codebuddy", codex: "codex", "claude-code": "claude",
-  opencode: "opencode", cursor: "cursor", agy: "antigravity", kimi: "kimi-code", pi: "pi", dsh: "deepseek", zcode: "zhipu",
+  opencode: "opencode", cursor: "cursor", agy: "antigravity", kimi: "kimi-code", pi: "pi", dsh: "deepseek", zcode: "zhipu", qoder: "qoder",
 };
 export const engineBrand = (id) => Object.hasOwn(brands, id) ? brands[id] : "";
 
@@ -54,7 +55,7 @@ export const engineModels = (models, engine) =>
 // credentialHint turns it into a "去配置" button.
 export function engineMissingKeyMessage(engine) {
   if (engine.id === defaultEngine) return "请先在个人配置中配置自己的 CodeBuddy API Key";
-  return `请先在个人配置中配置 ${engine.name} API Key 后再使用 ${engine.name} 模型`;
+  return `请先在个人配置中配置 ${engine.name} 凭据后再使用 ${engine.name} 模型`;
 }
 
 const executorLabels = new Map(EXECUTORS.map(({ id, label }) => [id, label]));
@@ -92,7 +93,7 @@ export function conversationEngine(messages, models = [], legacyExecutor = "") {
 }
 
 export function engineDetail(engine, models) {
-  if (!engine.configured) return `未配置 ${engine.name} API Key，选择后去个人配置填写`;
+  if (!engine.configured) return `未配置 ${engine.name} 凭据，选择后去个人配置填写`;
   const count = engineModels(models, engine.id).length;
   return count ? `${count} 个可用模型` : "暂无可用模型";
 }

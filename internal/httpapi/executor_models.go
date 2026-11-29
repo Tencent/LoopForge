@@ -102,6 +102,25 @@ var builtinExecutorModels = func() map[string][]builtinExecutorModel {
 			{"glm-5.3", "GLM-5.3", lowHighMax},
 			{"glm-5.3-flash", "GLM-5.3 Flash", lowHighMax},
 		},
+		runtime.AgentCLIQoder: {
+			{"Auto", "Auto", nil},
+			{"Ultimate", "Ultimate", max},
+			{"Fast", "Fast", max},
+			{"Efficient", "Efficient", nil},
+			{"Sonus", "Sonus", nil},
+			{"Cantus", "Cantus", nil},
+			{"Qwen4-Max", "Qwen4 Max", nil},
+			{"Qwen3.8-Max", "Qwen3.8 Max", []string{"low", "medium", "xhigh"}},
+			{"Qwen3.8-Flash", "Qwen3.8 Flash", nil},
+			{"Kimi-K3.1-Pro", "Kimi K3.1 Pro", lowHighMax},
+			{"Kimi-K2.8-Preview", "Kimi K2.8 Preview", nil},
+			{"GLM-5.4", "GLM-5.4", nil},
+			{"GLM-5.3", "GLM-5.3", lowHighMax},
+			{"GLM-5.3-Flash", "GLM-5.3 Flash", lowHighMax},
+			{"DeepSeek-V4-Pro", "DeepSeek V4 Pro", []string{"high", "max"}},
+			{"DeepSeek-Flash", "DeepSeek Flash", lowHighMax},
+			{"MiniMax-M3.1-Flash", "MiniMax M3.1 Flash", nil},
+		},
 	}
 }()
 
@@ -179,6 +198,7 @@ func executorModelCatalogs(kimiBaseURL string, codebuddy assistantModelCatalog) 
 		"pi":    {CustomModel: true, Efforts: effortOptions(domain.ExecutorEffortLevels["pi"])},
 		"dsh":   {CustomModel: true, Efforts: effortOptions(domain.ExecutorEffortLevels["dsh"])},
 		"zcode": {CustomModel: true, Efforts: effortOptions(domain.ExecutorEffortLevels["zcode"])},
+		"qoder": {Default: "Auto", CustomModel: true, Efforts: effortOptions(domain.ExecutorEffortLevels["qoder"])},
 	}
 	for engine, catalog := range catalogs {
 		modelEngine := engine

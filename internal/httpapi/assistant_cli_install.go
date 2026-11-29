@@ -55,6 +55,13 @@ func (h *assistantHandlers) cliInstallStatus(c *gin.Context) {
 
 func (h *assistantHandlers) answerCLIInstall(c *gin.Context, raw string, start bool) {
 	engine := assistantInstallEngine(raw)
+	if engine == runtime.AgentCLIQoder && h.repo != nil {
+		if current, ok := h.requestUser(c.Request, true); ok {
+			if user, found := h.repo.User(current.ID); found && user.AgentCLICredentials[engine].Environment == "cn" {
+				engine = "qodercn"
+			}
+		}
+	}
 	if !runtime.OnDemandInstallable(engine) && (start || engine != runtime.AgentCLIZCode) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "这个 CLI 不能从对话里安装"})
 		return

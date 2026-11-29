@@ -928,6 +928,18 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 	}
 	argv := prepared.Command.Argv
 	if sandbox == nil || !strings.EqualFold(task.Sandbox.Profile.Driver, "docker") {
+		if prepared.Command.Provider == runtime.AgentCLIQoder && inv.AgentCLIEnvironment == "cn" && len(argv) > 0 {
+			argv = append([]string(nil), argv...)
+			binary, ok := lookupCLI("qodercn")
+			if !ok {
+				binary, ok = lookupCLI("qoderclicn")
+			}
+			if ok {
+				argv[0] = binary
+			} else {
+				argv[0] = "qodercn"
+			}
+		}
 		argv = resolveCommandPath(argv)
 	}
 	argv, credentialEnv, err := bindInvocationCredentials(inv, prepared.Command.CredentialBindings, argv)
@@ -947,7 +959,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 				}()
 			}
 		} else {
-			cred := runtime.ProviderCredential{APIKey: inv.AgentCLIAPIKey, BaseURL: inv.AgentCLIBaseURL, Protocol: inv.AgentCLIProtocol, Models: inv.AgentCLIModels}
+			cred := runtime.ProviderCredential{APIKey: inv.AgentCLIAPIKey, BaseURL: inv.AgentCLIBaseURL, Protocol: inv.AgentCLIProtocol, Environment: inv.AgentCLIEnvironment, Models: inv.AgentCLIModels}
 			argv, agentEnv, err = runtime.BindAgentCLICommand(sandbox, workspace, prepared.Command, cred, argv)
 		}
 		if err != nil {
@@ -1476,7 +1488,7 @@ func (d *Daemon) defaultWorkspace(taskID string) string {
 }
 
 // runnerVersion is reported at registration; it matches the module build.
-var runnerVersion = domain.RunnerVersionPrivilegedSandbox
+var runnerVersion = domain.RunnerVersionQoderChina
 
 // Version returns the runner build version reported at registration.
 func Version() string { return runnerVersion }

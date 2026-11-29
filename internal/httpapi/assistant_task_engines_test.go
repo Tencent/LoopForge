@@ -90,7 +90,7 @@ func TestScheduledTaskRunsOnTaskCLI(t *testing.T) {
 	}
 
 	task.Model = "claude-code:opus"
-	if err := h.executeAssistantTask(context.Background(), user, &task); err == nil || !strings.Contains(task.LastError, "Claude Code API Key") {
+	if err := h.executeAssistantTask(context.Background(), user, &task); err == nil || !strings.Contains(task.LastError, "Claude Code 凭据") {
 		t.Fatalf("missing claude key = %v %q", err, task.LastError)
 	}
 	task.Model = ""
@@ -98,7 +98,7 @@ func TestScheduledTaskRunsOnTaskCLI(t *testing.T) {
 		t.Fatalf("unset scheduled model did not use Codex: %v %q", err, task.Model)
 	}
 	task.Model = "codebuddy:default"
-	if err := h.executeAssistantTask(context.Background(), user, &task); err == nil || !strings.Contains(task.LastError, "CodeBuddy API Key") {
+	if err := h.executeAssistantTask(context.Background(), user, &task); err == nil || !strings.Contains(task.LastError, "CodeBuddy 凭据") {
 		t.Fatalf("missing codebuddy key = %v %q", err, task.LastError)
 	}
 }

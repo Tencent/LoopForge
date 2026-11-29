@@ -53,6 +53,17 @@ func (h *usersHandlers) user(c *gin.Context) {
 		}
 		body.CodeBuddyInternetEnvironment = &environment
 	}
+	for kind, cred := range body.AgentCLICredentials {
+		if cred.Environment != nil {
+			environment := strings.TrimSpace(*cred.Environment)
+			if kind != "qoder" || (environment != "" && environment != "cn") {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "不支持的 CLI 网络环境"})
+				return
+			}
+			cred.Environment = &environment
+			body.AgentCLICredentials[kind] = cred
+		}
+	}
 	baseURLs := []*string{body.CodeBuddyBaseURL, body.CodexBaseURL, body.ClaudeCodeBaseURL}
 	for _, cred := range body.AgentCLICredentials {
 		baseURLs = append(baseURLs, cred.BaseURL)

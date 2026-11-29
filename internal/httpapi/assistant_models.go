@@ -302,9 +302,13 @@ func (h *assistantHandlers) models(c *gin.Context) {
 		if !cloudPool {
 			for i := range catalog.Engines {
 				option := &catalog.Engines[i]
-				if _, err := resolveAssistantEngineBin(option.ID); errors.Is(err, errAssistantCLIMissing) {
+				provider := option.ID
+				if provider == runtime.AgentCLIQoder && user.AgentCLICredentials[provider].Environment == "cn" {
+					provider = "qodercn"
+				}
+				if _, err := resolveAssistantEngineBin(provider); errors.Is(err, errAssistantCLIMissing) {
 					option.ServerMissing = true
-					option.ServerInstallable = runtime.OnDemandInstallable(option.ID)
+					option.ServerInstallable = runtime.OnDemandInstallable(provider)
 				}
 			}
 		}

@@ -28,8 +28,9 @@
   const CLI_ICON = {
     codebuddy:'codebuddy.svg', codex:'codex.svg', 'claude-code':'claude.svg',
     opencode:'opencode.svg', cursor:'cursor.svg', agy:'antigravity.svg',
-    kimi:'kimi-code.png', pi:'pi.svg', dsh:'deepseek.svg', zcode:'glm.svg'
+    kimi:'kimi-code.png', pi:'pi.svg', dsh:'deepseek.svg', zcode:'glm.svg', qoder:'qoder.svg'
   };
+  const CLI_ENGINES = new Set([...Object.keys(CLI_ICON), 'qoder']);
   let catalog = {
     default: DEFAULT_MODEL,
     models: []
@@ -38,7 +39,7 @@
 
   function familyOf(id) {
     const raw = String(id || '').toLowerCase();
-    const v = raw.replace(/^(?:codebuddy|codex|claude-code|opencode|cursor|agy|kimi|pi|dsh|zcode):/, '').split('/').at(-1);
+    const v = raw.replace(/^(?:codebuddy|codex|claude-code|opencode|cursor|agy|kimi|pi|dsh|zcode|qoder):/, '').split('/').at(-1);
     if (/^(?:claude|anthropic|opus|sonnet|haiku|fable)(?:$|[-_.\s:\d])/.test(v)) return 'claude';
     if (/^composer(?:$|[-_.\s:\d])/.test(v) || (raw.startsWith('cursor:') && /^auto(?:-smart)?$/.test(v))) return 'cursor';
     if (v.startsWith('gpt') || v.includes('codex')) return 'gpt';
@@ -65,7 +66,7 @@
     if (listed) return listed.engine || 'codebuddy';
     const value = String(id || '');
     const prefix = value.slice(0, Math.max(0, value.indexOf(':')));
-    return Object.hasOwn(CLI_ICON, prefix) ? prefix : 'codebuddy';
+    return CLI_ENGINES.has(prefix) ? prefix : 'codebuddy';
   }
   function modelMeta(id) {
     const value = id || DEFAULT_MODEL;
@@ -77,7 +78,7 @@
     const value = String(id || '').trim();
     const separator = value.indexOf(':');
     const prefix = value.slice(0, Math.max(0, separator));
-    const qualified = Object.hasOwn(CLI_ICON, prefix);
+    const qualified = CLI_ENGINES.has(prefix);
     const engine = qualified ? prefix : 'codebuddy';
     const model = qualified ? value.slice(separator + 1) : value;
     return model === DEFAULT_MODEL || (engine === 'codebuddy' && model === 'default-model') || !model ? '' : value;

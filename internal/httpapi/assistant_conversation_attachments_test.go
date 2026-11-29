@@ -139,6 +139,15 @@ func TestConversationImageRoutingAcrossEngines(t *testing.T) {
 					if !slices.Contains(inv.command.Argv, "@"+imagePath) || !inv.command.AgentCLI.ImageInput {
 						t.Fatalf("wrong Pi file input: %v", inv.command.Argv)
 					}
+				case runtime.AgentCLIQoder:
+					index := slices.Index(inv.command.Argv, "--attachment")
+					if index < 0 || !slices.Equal(inv.command.Argv[index:], []string{"--attachment", imagePath, "--", prompt}) {
+						t.Fatalf("wrong Qoder attachment input: %v", inv.command.Argv)
+					}
+					attached, err := os.ReadFile(inv.command.Argv[index+1])
+					if err != nil || !bytes.Equal(attached, pngData) {
+						t.Fatalf("Qoder attachment did not preserve the PNG: %v", err)
+					}
 				case runtime.AgentCLIZCode:
 					index := slices.Index(inv.command.Argv, "--attach")
 					if index < 0 || !slices.Equal(inv.command.Argv[index:], []string{"--attach", imagePath}) {

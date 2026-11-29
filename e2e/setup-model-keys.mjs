@@ -7,7 +7,7 @@ const keyFields = new Map([
   ['codex', 'codexApiKey'],
   ['claude-code', 'claudeCodeApiKey'],
 ]);
-const agentCLIs = new Set(['agy', 'cursor', 'dsh', 'kimi', 'opencode', 'pi', 'zcode']);
+const agentCLIs = new Set(['agy', 'cursor', 'dsh', 'kimi', 'opencode', 'pi', 'qoder', 'zcode']);
 const codeBuddyEnvironments = new Set(['', 'internal', 'ioa']);
 const githubHost = 'github.com';
 

@@ -12,7 +12,7 @@ func TestConversationAssetDirectoryOnlyWalksAssetAncestors(t *testing.T) {
 		"home/.claude/skills/review/projects", "home/.agents/skills/sessions/tmp",
 		"attachments", "attachments/a",
 		// Ancestors of generated config files are walked so the file is reached.
-		"home/.cursor", "home/.zcode/cli", "home/.gemini/config",
+		"home/.cursor", "home/.zcode/cli", "home/.gemini/config", "home/.qoder",
 	} {
 		if !ConversationAssetDirectory(rel) {
 			t.Errorf("asset directory %q skipped", rel)
@@ -39,6 +39,7 @@ func TestConversationAssetFilesAndRewrites(t *testing.T) {
 		{"attachments/a/source.pdf", true, false},
 		{"current-mcp.json", true, true},
 		{"home/.zcode/cli/config.json", true, true},
+		{"home/.qoder/settings.json", true, true},
 		{"codebuddy-system.md", true, true},
 		{"nested/codebuddy-system.md", false, false},
 		{"home/.claude/skills", false, false},

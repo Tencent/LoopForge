@@ -91,6 +91,10 @@ vm.runInContext(moduleSource, ctx);
   assert.equal(api.cliIcon('agy'), '/images/credentials/antigravity.svg');
   assert.equal(api.cliIcon('kimi'), '/images/credentials/kimi-code.png');
   assert.equal(api.cliIcon('pi'), '/images/credentials/pi.svg');
+  assert.equal(api.cliIcon('qoder'), '');
+  assert.equal(api.engineOf('qoder:Auto'), 'qoder');
+  assert.equal(api.concreteModelId('qoder:Auto'), 'qoder:Auto');
+  assert.equal(api.familyOf('qoder:glm-5.4'), 'glm');
   api.paintItem(toggle, {id: 'kimi:k3.1-pro', family: 'other'});
   assert.match(icon.innerHTML, /\/images\/credentials\/kimi\.svg/);
   api.paintItem(toggle, {id: 'agy:gemini-4-neon-high'});
@@ -157,6 +161,14 @@ vm.runInContext(moduleSource, ctx);
   assert.equal(codexOnly.executor.value, 'codex');
   assert.deepEqual(codexOnly.executor.options.map(item => item.value), ['codex']);
   assert.equal(codexOnly.model.value, 'codex:gpt-5.5');
+
+  const qoder = pickerFixture();
+  await api.bindFeaturePicker(qoder.host, {model: 'qoder:Auto', loadCatalog: async () => ({
+    engines: [{id: 'qoder', name: 'Qoder CLI', configured: true, personal: true}],
+    models: [{id: 'qoder:Auto', name: 'Auto', engine: 'qoder'}],
+  })});
+  assert.equal(qoder.executor.value, 'qoder');
+  assert.equal(qoder.model.value, 'qoder:Auto');
 
   const saved = pickerFixture();
   await api.bindFeaturePicker(saved.host, {model: 'claude-code:old-model', keepSaved: true, loadCatalog: async () => ({
