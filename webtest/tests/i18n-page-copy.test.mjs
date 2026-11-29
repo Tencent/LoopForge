@@ -52,7 +52,7 @@ test('English mode translates the page copy and empty states of every tested pag
   const window = dom.window;
   const untranslated = COPY.filter(zh => HAN.test(window.lfTranslate(zh)));
   assert.deepEqual(untranslated, []);
-  assert.equal(window.lfTranslate('暂无进行中的运行'), 'No LOOPs in progress');
+  assert.equal(window.lfTranslate('暂无进行中的运行'), 'No runs in progress');
   assert.equal(window.lfTranslate('批量操作'), 'Bulk actions');
   assert.equal(window.lfTranslate('我参与的'), "I'm in");
   window.close();
