@@ -190,6 +190,24 @@ function renderWorkflowMeta(){
   renderFlowHeader();
   if(typeof flowPalette!=='undefined')flowPalette.render();
 }
+async function syncWorkflowFromServer(id,{applyIfClean=true}={}){
+  if(!id)return null;
+  try{
+    const fresh=await api(`/api/workflows/${encodeURIComponent(id)}`,{silent:true});
+    if(!fresh||fresh.id!==id)return null;
+    if(Array.isArray(state.data?.workflows)){
+      const i=state.data.workflows.findIndex(w=>w.id===id);
+      if(i>=0)state.data.workflows[i]=clone(fresh);
+      else state.data.workflows.unshift(clone(fresh));
+    }
+    if(applyIfClean&&state.workflow?.id===id&&!state.workflowDirty&&((fresh.revision||0)!==(state.workflow.revision||0)||fresh.updatedAt!==state.workflow.updatedAt)){
+      state.workflow=clone(fresh);
+      markWorkflowClean();
+      renderWorkflowMeta();renderCanvas();renderProperties();
+    }
+    return fresh;
+  }catch{return null}
+}
 async function switchFlowWorkflow(id){
   if(!id||id===state.workflow?.id)return false;
   const next=(state.data?.workflows||[]).find(w=>w.id===id);
@@ -197,6 +215,7 @@ async function switchFlowWorkflow(id){
   if(state.workflowDirty&&!(await afConfirm({title:'放弃修改并切换流程？',message:'当前流程有未保存修改。切换后将丢弃这些修改。',danger:true,confirmText:'放弃修改并切换',cancelText:'继续编辑'}))){renderWorkflowMeta();return false}
   state.workflow=clone(next);state.selectedNode=null;state.connectFrom=null;state.connectCursor=null;state.renamingNode=null;
   markWorkflowClean();flowHistory.clear();rememberOpenWorkflow();renderAll();refreshGenericWorkflowRoles();
+  void syncWorkflowFromServer(id);
   return true;
 }
 function sopWorkflowChoices(exceptId){
@@ -1207,7 +1226,7 @@ async function saveWorkflow(){
       workflow.preview.model=model;
     }
   }
-  try{const saved=await api('/api/workflows',{method:'PUT',body:JSON.stringify(state.workflow)});state.workflow=clone(saved);const i=state.data.workflows.findIndex(w=>w.id===saved.id);if(i>=0)state.data.workflows[i]=clone(saved);else state.data.workflows.unshift(clone(saved));markWorkflowClean();renderWorkflowMeta();renderSOPCatalog();renderCanvas();renderProperties();toast('LOOP 草稿已保存');return saved}catch(e){if(e.message.includes('revision conflict')){toast('保存冲突：其他人已更新该 LOOP，请重新选择后合并')}else if(e.message!=='shared LOOP is read-only'&&e.message!=='generic LOOP is read-only')toast(e.message);throw e}}
+  try{const saved=await api('/api/workflows',{method:'PUT',body:JSON.stringify(state.workflow)});state.workflow=clone(saved);const i=state.data.workflows.findIndex(w=>w.id===saved.id);if(i>=0)state.data.workflows[i]=clone(saved);else state.data.workflows.unshift(clone(saved));markWorkflowClean();renderWorkflowMeta();renderSOPCatalog();renderCanvas();renderProperties();toast('LOOP 草稿已保存');return saved}catch(e){if(e.message.includes('revision conflict')){if(state.workflow?.id)void syncWorkflowFromServer(state.workflow.id,{applyIfClean:false});toast('保存冲突：其他人已更新该 LOOP，请重新选择后合并')}else if(e.message!=='shared LOOP is read-only'&&e.message!=='generic LOOP is read-only')toast(e.message);throw e}}
 function sopSandboxChoices(){
   return (state.data.sandboxes||[]).filter(s=>s.id&&catalogVisible(s.projectId,s.shared));
 }
