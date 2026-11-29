@@ -1018,7 +1018,7 @@ async function boot(){
       else if(state.selectedRun)showRunList();
       return;
     }
-    if(name==='flow')applyFlowRoute();
+    if(name==='flow')await applyFlowRoute();
     if(name==='evolution'&&typeof evoApplyRoute==='function')evoApplyRoute();
     if(name==='agents')applyAgentRoute();
     if(isProjectSharedAsset(name))applyAssetRoute();
@@ -1032,15 +1032,21 @@ async function boot(){
   // Back / Forward to an entry from before the switch changes the query as
   // well as the hash, and browsers then fire popstate without hashchange.
   // Keep the active project in the address bar (Back moves between pages, it
-  // does not switch projects) and route the hash here instead.
+  // does not switch projects) and route the hash here instead. The exception
+  // is a #/flow/<id> entry for a LOOP of the pinned project (a shared LOOP
+  // link): like the same link without ?projectId, it opens that LOOP in its
+  // project, so the pin stays and applyFlowRoute switches to it.
   let poppedRoute='';
-  window.addEventListener('popstate',()=>{
+  window.addEventListener('popstate',async()=>{
     poppedRoute='';
     const pinned=pinnedProjectId();
     if(!pinned||pinned===state.projectFilter)return;
-    rememberActiveProject(state.projectFilter);
+    const followLoop=restoredView()==='flow'&&linkedWorkflowProjectId(flowRouteId())===pinned;
+    if(!followLoop)rememberActiveProject(state.projectFilter);
     poppedRoute=location.href;
-    applyHashRoute();
+    await applyHashRoute();
+    // The user kept the current project (unsaved edits, failed switch): the address follows it.
+    if(followLoop&&pinnedProjectId()!==state.projectFilter)rememberActiveProject(state.projectFilter);
   });
   window.addEventListener('hashchange',()=>{
     const routed=poppedRoute===location.href;

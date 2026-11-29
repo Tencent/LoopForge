@@ -355,6 +355,59 @@ test('Back to a page from before a project switch routes the page and keeps the 
   assert.equal(app.evaluate(`state.currentView`), 'approvals');
 });
 
+test('Back to a pinned LOOP link from before a project switch reopens that LOOP in its project', async (t) => {
+  const shell = sampleBootstrap();
+  shell.projects.push({ id: 'project-2', name: 'Beta', key: 'BETA' });
+  shell.workflows.push({ id: 'flow-2', projectId: 'project-2', name: 'Beta Flow', nodes: [], edges: [] });
+  const app = await loadApp({ routes: [{ path: '/api/bootstrap', body: shell }], dispatchReady: false });
+  t.after(app.close);
+  // Opened from a shared LOOP link that names its project, then the user moves on and switches projects.
+  app.window.history.replaceState(null, '', '/?projectId=project-2#/flow/flow-2');
+  await app.evaluate(`boot()`);
+  assert.equal(app.evaluate(`state.projectFilter`), 'project-2');
+  assert.equal(app.evaluate(`state.workflow.id`), 'flow-2');
+  app.evaluate(`switchView('issues')`);
+  await settle(2);
+  assert.equal(await app.evaluate(`selectProject('project-1')`), true);
+  assert.equal(app.window.location.search, '?projectId=project-1');
+  const toasts = () => app.document.querySelector('#toastContainer').textContent;
+  const toastsBefore = toasts();
+
+  // Back to the LOOP entry: like the same link without ?projectId, it opens the LOOP in its project.
+  app.window.history.replaceState(null, '', '/?projectId=project-2#/flow/flow-2');
+  app.window.dispatchEvent(new app.window.PopStateEvent('popstate', { state: null }));
+  await settle(6);
+  assert.equal(app.evaluate(`state.currentView`), 'flow');
+  assert.equal(app.evaluate(`state.projectFilter`), 'project-2');
+  assert.equal(app.evaluate(`state.workflow.id`), 'flow-2');
+  assert.equal(app.window.location.search, '?projectId=project-2');
+  assert.equal(app.window.location.hash, '#/flow/flow-2');
+  assert.equal(toasts(), toastsBefore, 'no "LOOP belongs to another project" warning');
+
+  // A pinned entry whose LOOP is in the current project, not the pinned one, keeps the current project.
+  assert.equal(await app.evaluate(`selectProject('project-1')`), true);
+  await settle(4);
+  app.window.history.replaceState(null, '', '/?projectId=project-2#/flow/flow-1');
+  app.window.dispatchEvent(new app.window.PopStateEvent('popstate', { state: null }));
+  await settle(6);
+  assert.equal(app.evaluate(`state.projectFilter`), 'project-1');
+  assert.equal(app.evaluate(`state.workflow.id`), 'flow-1');
+  assert.equal(app.window.location.search, '?projectId=project-1');
+
+  // Keeping unsaved LOOP edits keeps the current project, and the address follows it.
+  app.evaluate(`state.workflowDirty=true`);
+  app.window.history.replaceState(null, '', '/?projectId=project-2#/flow/flow-2');
+  app.window.dispatchEvent(new app.window.PopStateEvent('popstate', { state: null }));
+  await settle(4);
+  assert.ok(app.document.querySelector('#confirmModal').classList.contains('open'), 'unsaved-changes prompt is shown');
+  app.document.querySelector('#confirmCancelBtn').click();
+  await settle(6);
+  assert.equal(app.evaluate(`state.projectFilter`), 'project-1');
+  assert.equal(app.evaluate(`state.workflow.id`), 'flow-1');
+  assert.equal(app.window.location.search, '?projectId=project-1');
+  assert.equal(app.window.location.hash, '#/flow/flow-1');
+});
+
 test('a LOOP link to a platform template opens the template without switching projects', async (t) => {
   const shell = sampleBootstrap();
   shell.projects.push({ id: 'project-2', name: 'Beta', key: 'BETA' });
