@@ -294,6 +294,13 @@ func TestRequirementOverallIgnoresFinishedOrphanLanes(t *testing.T) {
 	if snap := BuildRequirementSnapshot(issue, domain.Project{}, []domain.Run{liveOld, done}, nil, workflows, now.Add(2*time.Minute)); snap.Overall.Status != "active" {
 		t.Fatalf("running orphan lane must keep the requirement active: %q %#v", snap.Overall.Status, snap.Lanes)
 	}
+	// A dispatch that never produced a run (a rejected dispatch leaves a failed
+	// task) marks the bound lane started/active, but the console still shows the
+	// orphan lane's failure; the two must agree.
+	failedTask := domain.Task{ID: "task-new", IssueID: issue.ID, WorkflowID: bound.ID, Status: "failed", CreatedAt: now.Add(time.Minute)}
+	if snap := BuildRequirementSnapshot(issue, domain.Project{}, []domain.Run{failedOld}, []domain.Task{failedTask}, workflows, now.Add(2*time.Minute)); snap.Overall.Status != "attention" {
+		t.Fatalf("a bound lane without a run must not hide the orphan failure: %q %#v", snap.Overall.Status, snap.Lanes)
+	}
 }
 
 func TestRequirementSnapshotHTTPStore(t *testing.T) {

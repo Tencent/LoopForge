@@ -591,15 +591,20 @@ func overallRequirementStatus(issue domain.Issue, lanes []domain.RequirementLane
 // start before the requirement was switched to another one. Orphans that are
 // still running or waiting are live work and keep counting. The console's
 // issueStatusLanes applies the same rule.
+//
+// A bound lane only counts once it has a run. A dispatch that never produced a
+// run (a failed enqueue leaves a failed task) marks the lane started/active
+// but has nothing to override the orphan lane with; the console only counts
+// queued/dispatched/running tasks as started, and the two must agree.
 func requirementStatusLanes(lanes []domain.RequirementLane) []domain.RequirementLane {
-	boundStarted := false
+	boundRun := false
 	for _, lane := range lanes {
-		if lane.Started && !lane.Orphan {
-			boundStarted = true
+		if lane.Started && !lane.Orphan && lane.LatestRunID != "" {
+			boundRun = true
 			break
 		}
 	}
-	if !boundStarted {
+	if !boundRun {
 		return lanes
 	}
 	out := make([]domain.RequirementLane, 0, len(lanes))

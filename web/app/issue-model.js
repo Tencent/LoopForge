@@ -612,10 +612,11 @@ function bindIssueRowActions(root=document){
 // longer binds (orphan) is history once it has finished: the drawer lists it
 // under 「还跑过」, and it must not override the bound LOOP that ran after it.
 // Orphans still running or waiting are live work and keep counting. Mirrors
-// requirementStatusLanes on the server.
+// requirementStatusLanes on the server: a bound lane only counts once it has a
+// run, so a dispatch that never produced one cannot hide the orphan lane.
 function issueStatusLanes(i){
   const lanes=clientIssueLanes(i).filter(l=>l.started);
-  if(!lanes.some(l=>!l.orphan))return lanes;
+  if(!lanes.some(l=>!l.orphan&&l.latestRunId))return lanes;
   return lanes.filter(l=>!l.orphan||l.status==='active'||l.status==='waiting');
 }
 function issueLaneStage(i){
