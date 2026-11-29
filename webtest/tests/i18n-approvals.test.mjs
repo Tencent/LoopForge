@@ -143,6 +143,13 @@ test('sending a run back prompts and toasts in English, with the step name as ty
   const message = app.document.querySelector('#confirmMessage');
   assert.equal(message.textContent, 'This resets “开发实现” and everything after it. Enter the reason:');
   assert.ok(message.hasAttribute('data-i18n-data'));
+  // The title quotes the step name too: 开发实现 is a dictionary word, and the fragment pass
+  // used to turn the title into “Implementation” while the message kept “开发实现”.
+  assert.ok(app.document.querySelector('#confirmTitle').hasAttribute('data-i18n-data'));
+  const { dom: header, card: translatedHeader } = await translatedInEnglish(app.document.querySelector('.confirm-header-text').outerHTML);
+  t.after(() => header.window.close());
+  assert.equal(translatedHeader.querySelector('#confirmTitle').textContent, 'Send work back to “开发实现”');
+  assert.equal(translatedHeader.querySelector('#confirmMessage').textContent, 'This resets “开发实现” and everything after it. Enter the reason:');
   app.document.querySelector('#confirmOkBtn').click();
   await pending;
   await new Promise(r => setTimeout(r, 50));
@@ -189,4 +196,87 @@ test('bulk approve and bulk reject report counts in English', async (t) => {
   assert.equal(toasts().pop(), 'Sent back 2 runs');
   const last = [...app.document.querySelectorAll('.toast-item-msg')].pop();
   assert.ok(last.hasAttribute('data-i18n-data'));
+});
+
+test('the next dialog after a reject prompt translates its own title again', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const prompt = app.evaluate(`afPrompt({title:'退回上游「开发实现」重做',titleData:true,message:'x',messageData:true})`);
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(app.document.querySelector('#confirmTitle').hasAttribute('data-i18n-data'));
+  app.document.querySelector('#confirmCancelBtn').click();
+  await prompt;
+  const confirm = app.evaluate(`afConfirm({title:'操作确认',message:'确定要继续吗？'})`);
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(!app.document.querySelector('#confirmTitle').hasAttribute('data-i18n-data'), 'title marker leaked into the next dialog');
+  assert.ok(!app.document.querySelector('#confirmMessage').hasAttribute('data-i18n-data'), 'message marker leaked into the next dialog');
+  app.document.querySelector('#confirmCancelBtn').click();
+  await confirm;
+});
+
+test('bulk bar reads in English and keeps the count in sync', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const runs = ['run-a', 'run-b', 'run-c'].map(id => ({ ...run, id, events: [] }));
+  app.evaluate(`
+    state.currentUser={id:7,loginName:'reviewer'};
+    state.data.projects=[{id:'p1',key:'SWP',name:'Sweep',ownerId:7,members:[]}];
+    state.data.runs=${JSON.stringify(runs)};state.approvalItems=state.data.runs;
+  `);
+  const bar = app.evaluate(`approvalBatchBarHTML(state.approvalItems)`);
+  const host = app.document.createElement('div');host.innerHTML = bar;
+  assert.equal(squash(host.querySelector('.ap-batch-all').textContent), 'Select all 3 approvable');
+  assert.equal(host.querySelector('[data-ap-batch-count]').textContent, '0 selected');
+  assert.equal(host.querySelector('.ap-batch-tip').textContent, 'Each run is approved in turn; results are summed up');
+  assert.equal(host.querySelector('[data-ap-batch-reject]').textContent, 'Send back upstream');
+  assert.equal(host.querySelector('[data-ap-batch-approve]').textContent, 'Approve selected');
+  assert.ok(!HAN.test(host.textContent), squash(host.textContent));
+  app.document.querySelector('#approvalBatch')?.remove();
+  host.id = 'approvalBatch';app.document.body.appendChild(host);
+  app.evaluate(`approvalSelection().add(approvalKey('run-a','accept'));approvalSelection().add(approvalKey('run-c','accept'));refreshApprovalBatchUI()`);
+  assert.equal(host.querySelector('[data-ap-batch-count]').textContent, '2 selected');
+});
+
+// The failure summary is marked as user data (it quotes LOOP names), so the server's
+// Chinese error has to be translated before it is joined in, or English mode shows it raw.
+test('bulk approve failures keep the LOOP name and translate the server error in English', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.router.post('/api/runs/run-a/approve', { ok: true });
+  app.router.post('/api/runs/run-b/approve', { status: 409, body: { error: '工作项已交付闭环，请先重新打开后再触发 LOOP' } });
+  const runs = ['run-a', 'run-b'].map(id => ({ ...run, id, events: [] }));
+  app.evaluate(`
+    state.currentUser={id:7,loginName:'reviewer'};
+    state.data.projects=[{id:'p1',key:'SWP',name:'Sweep',ownerId:7,members:[]}];
+    state.data.runs=${JSON.stringify(runs)};state.approvalItems=state.data.runs;
+    approvalSelection().add(approvalKey('run-a','accept'));approvalSelection().add(approvalKey('run-b','accept'));
+  `);
+  const approve = app.evaluate(`batchApproveApprovals()`);
+  await new Promise(r => setTimeout(r, 50));
+  app.document.querySelector('#confirmOkBtn').click();
+  await approve;
+  await new Promise(r => setTimeout(r, 50));
+  const last = [...app.document.querySelectorAll('.toast-item-msg')].pop();
+  assert.equal(last.textContent, `Approved 1, 1 failed: ${LOOP_NAME}: Work item is delivered. Reopen it before triggering a LOOP`);
+  assert.ok(last.hasAttribute('data-i18n-data'));
+});
+
+test('bulk approve failures stay in Chinese in Chinese mode', async (t) => {
+  const app = await loadApp({ lang: '' });
+  t.after(app.close);
+  app.router.post('/api/runs/run-a/approve', { status: 409, body: { error: '工作项已交付闭环，请先重新打开后再触发 LOOP' } });
+  const runs = [{ ...run, id: 'run-a', events: [] }];
+  app.evaluate(`
+    state.currentUser={id:7,loginName:'reviewer'};
+    state.data.projects=[{id:'p1',key:'SWP',name:'Sweep',ownerId:7,members:[]}];
+    state.data.runs=${JSON.stringify(runs)};state.approvalItems=state.data.runs;
+    approvalSelection().add(approvalKey('run-a','accept'));
+  `);
+  const approve = app.evaluate(`batchApproveApprovals()`);
+  await new Promise(r => setTimeout(r, 50));
+  app.document.querySelector('#confirmOkBtn').click();
+  await approve;
+  await new Promise(r => setTimeout(r, 50));
+  const last = [...app.document.querySelectorAll('.toast-item-msg')].pop();
+  assert.equal(last.textContent, `已通过 0 条，1 条失败：${LOOP_NAME}：工作项已交付闭环，请先重新打开后再触发 LOOP`);
 });

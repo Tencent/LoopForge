@@ -215,9 +215,10 @@ function afNextDialog(){
   if(rerunFields)rerunFields.hidden=true;
   const okBtn=$('#confirmOkBtn'),cancelBtn=$('#confirmCancelBtn');
   cancelBtn.hidden=false;
-  // afConfirm({messageData}) marks the shared message node for one dialog; clear it first so afPrompt,
-  // afAlert and other setups that write #confirmMessage directly translate normally.
+  // afConfirm/afPrompt({messageData,titleData}) mark the shared title and message nodes for one
+  // dialog; clear them first so afAlert and other setups that write them directly translate normally.
   $('#confirmMessage')?.removeAttribute('data-i18n-data');
+  $('#confirmTitle')?.removeAttribute('data-i18n-data');
   let opened;
   try{opened=job.setup(modal)||{}}catch(err){job.resolve(null);console.error(err);return afNextDialog()}
   window.HuiPopover?.closeAll?.();
@@ -304,6 +305,8 @@ function afPrompt(options, defaultVal=''){
   const opt=typeof options==='string'?{message:options, defaultValue:defaultVal}:(options||{});
   return afOpenDialog(()=>{
     const title=opt.title||'请输入内容';
+    // titleData: the title quotes user data (a step name), so English mode takes whole-title hits only.
+    if(opt.titleData)$('#confirmTitle').setAttribute('data-i18n-data','');
     $('#confirmTitle').textContent=title;
     // messageData: same as afConfirm — the message quotes user data, so English
     // mode takes whole-message dictionary hits only.
