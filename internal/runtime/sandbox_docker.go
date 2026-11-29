@@ -281,7 +281,11 @@ fi
 // retain their original argv.
 func (s *dockerSandbox) prepareSOPCLI(ctx context.Context, command CommandSpec) (CommandSpec, string, error) {
 	spec, ok := onDemandCLICatalog()[command.Provider]
-	if !ok || len(command.Argv) == 0 || command.Argv[0] != spec.Binary {
+	if !ok {
+		return command, "", nil
+	}
+	binaryIndex := sopCLIBinaryIndex(command, spec.Binary)
+	if binaryIndex < 0 {
 		return command, "", nil
 	}
 	// Probe with the normal command user's PATH. This also finds installs
@@ -313,8 +317,23 @@ func (s *dockerSandbox) prepareSOPCLI(ctx context.Context, command CommandSpec) 
 	if err != nil {
 		return command, "", err
 	}
-	command.Argv = append([]string{binary}, command.Argv[1:]...)
+	command.Argv = append([]string(nil), command.Argv...)
+	command.Argv[binaryIndex] = binary
 	return command, "", nil
+}
+
+// Credential binding wraps Qoder in a fixed shell script; retain the same
+// default-binary restriction while locating its executable inside the wrapper.
+func sopCLIBinaryIndex(command CommandSpec, binary string) int {
+	if len(command.Argv) > 0 && command.Argv[0] == binary {
+		return 0
+	}
+	if command.Provider == AgentCLIQoder && len(command.Argv) > 4 &&
+		command.Argv[0] == "sh" && command.Argv[1] == "-c" &&
+		command.Argv[2] == qoderCleanupScript && command.Argv[3] == "qoder" && command.Argv[4] == binary {
+		return 4
+	}
+	return -1
 }
 
 func isDockerCLIMissing(err error) bool {
@@ -331,7 +350,7 @@ func (s *dockerSandbox) onDemandCLIPath(ctx context.Context, command CommandSpec
 		return "", nil
 	}
 	spec, ok := onDemandCLICatalog()[command.Provider]
-	if !ok || spec.Bundled || spec.InstallerURL != "" || command.Argv[0] != spec.Binary {
+	if !ok || spec.Bundled || spec.InstallerURL != "" || sopCLIBinaryIndex(command, spec.Binary) < 0 {
 		return "", nil
 	}
 	if spec.Engine == "claude-code" {

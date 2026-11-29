@@ -123,7 +123,7 @@ func InstallConversationApproval(root, provider string, command CommandSpec) (Co
 			hooks["PreToolUse"] = []any{map[string]any{
 				"matcher": ".*",
 				"hooks": []any{map[string]any{
-					"type": "command", "command": launch, "timeout": conversationApprovalHookWatchdog,
+					"type": "command", "command": launch + " || exit 2", "timeout": conversationApprovalHookWatchdog,
 				}},
 			}}
 		}); err != nil {

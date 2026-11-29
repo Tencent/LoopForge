@@ -287,6 +287,20 @@ func TestQoderConversationApprovalPreservesSettings(t *testing.T) {
 	if doc["custom"] != float64(1) || hooks["Stop"] == nil || guard["type"] != "command" || guard["timeout"] != float64(conversationApprovalHookWatchdog) {
 		t.Fatalf("approval settings: %v", doc)
 	}
+	launch, _ := guard["command"].(string)
+	if !strings.HasSuffix(launch, " || exit 2") {
+		t.Fatalf("Qoder hook must block if the interpreter fails: %q", launch)
+	}
+	if _, err := exec.LookPath("sh"); err == nil {
+		// Simulate a missing interpreter through a restricted PATH.
+		cmd := exec.Command("sh", "-c", launch)
+		cmd.Env = append(os.Environ(), "PATH="+t.TempDir())
+		err := cmd.Run()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 2 {
+			t.Fatalf("missing interpreter must exit 2: %v", err)
+		}
+	}
 	if _, _, err := ApplyAgentCLICredential(AgentCLIQoder, ProviderCredential{APIKey: "pat"}, AgentCLIOptions{}, home, filepath.Join(root, "home"), []string{"qoder"}); err != nil {
 		t.Fatal(err)
 	}
