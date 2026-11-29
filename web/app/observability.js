@@ -921,6 +921,8 @@ function obsCsvContent(tables){
 }
 function obsCsvFileName(title){
   const project=currentProject();
+  // Detail tables keep their built-in Chinese titles; the page shows them through the i18n pass, so the file name does the same.
+  if(window.lfLang?.()==='en'&&typeof window.lfTranslate==='function')title=window.lfTranslate(String(title||''));
   const clean=s=>String(s||'').replace(/<[^>]+>/g,'').replace(/[\\/:*?"<>|\s]+/g,'_').replace(/^_+|_+$/g,'');
   return `${clean(title)||lfT('明细','details')}-${clean(project?.name||project?.id||lfT('全部项目','all-projects'))}-${new Date().toISOString().slice(0,10)}.csv`;
 }
