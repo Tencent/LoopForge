@@ -59,7 +59,7 @@ func (h *usersHandlers) platformAccounts(c *gin.Context) {
 
 func validAccountPassword(c *gin.Context, password string) bool {
 	if len(password) < repo.MinPasswordLength || len(password) > repo.MaxPasswordLength {
-		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("密码需 %d–%d 个字符", repo.MinPasswordLength, repo.MaxPasswordLength)})
+		c.JSON(http.StatusBadRequest, gin.H{"error": passwordLengthMessage})
 		return false
 	}
 	return true

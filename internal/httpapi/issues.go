@@ -287,6 +287,14 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			return
 		}
 		h.bindRequirementPlaybook(&v)
+		// Check a new binding, or a kept one when the requirement moves to
+		// another project; an unchanged legacy binding is reported on dispatch.
+		if !found || v.WorkflowID != existing.WorkflowID || v.ProjectID != existing.ProjectID {
+			if err := requireWorkflowInIssueProject(h.repo, v.WorkflowID, v.ProjectID); err != nil {
+				respond(c, err)
+				return
+			}
+		}
 		if v.AssigneeUserID > 0 {
 			if _, ok := h.repo.User(v.AssigneeUserID); !ok {
 				c.JSON(400, map[string]string{"error": "assignee must reference an existing user"})
@@ -832,12 +840,31 @@ func normalizeSOPBindings(store *repo.Store, projectID string, in []domain.Issue
 				return nil, fmt.Errorf("步骤责任人必须是有效用户")
 			}
 		}
-		if wf, ok := store.Workflow(binding.WorkflowID); ok && strings.TrimSpace(wf.ProjectID) != "" && wf.ProjectID != projectID && !wf.Shared && !wf.Generic {
-			return nil, fmt.Errorf("LOOP %s 不属于当前项目", binding.WorkflowID)
+		if err := requireWorkflowInIssueProject(store, binding.WorkflowID, projectID); err != nil {
+			return nil, err
 		}
 		bindings[i] = binding
 	}
 	return bindings, nil
+}
+
+// requireWorkflowInIssueProject rejects binding or running a requirement of
+// projectID on a LOOP that belongs to another project and is not shared with
+// it. Generic templates, shared LOOPs and legacy LOOPs without a project stay
+// usable, the same LOOPs the project's own lists offer. Running such a LOOP
+// would use the other project's roles, sandbox environment and credentials,
+// which POST /api/runs already refuses to non-members. Unknown ids are left to
+// the caller's existence checks.
+func requireWorkflowInIssueProject(store *repo.Store, workflowID, projectID string) error {
+	wf, ok := store.Workflow(strings.TrimSpace(workflowID))
+	if !ok || wf.Generic || domain.CatalogVisible(wf.ProjectID, wf.Shared, projectID) {
+		return nil
+	}
+	name := strings.TrimSpace(wf.Name)
+	if name == "" {
+		name = wf.ID
+	}
+	return HTTPError{http.StatusBadRequest, fmt.Sprintf("LOOP「%s」不属于当前项目且未共享", name)}
 }
 
 func (h issuesHandlers) bindRequirementPlaybook(issue *domain.Issue) {
@@ -880,6 +907,9 @@ func (h issuesHandlers) assignIssueWorkflow(issue *domain.Issue, workflowID stri
 	}
 	if !knownWorkflow(h.repo, workflowID) {
 		return fmt.Errorf("workflow not found")
+	}
+	if err := requireWorkflowInIssueProject(h.repo, workflowID, issue.ProjectID); err != nil {
+		return err
 	}
 	issue.WorkflowID = workflowID
 	return nil

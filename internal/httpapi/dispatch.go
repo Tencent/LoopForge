@@ -102,6 +102,12 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	if workflowID == "" {
 		return domain.Task{}, HTTPError{http.StatusBadRequest, "issue requires a workflow (bind to LOOP first)"}
 	}
+	// Every start of a requirement (manual, scheduled, chat, Bot) passes here,
+	// so a binding stored before the check existed cannot run another
+	// project's private LOOP either.
+	if err := requireWorkflowInIssueProject(d.repo, workflowID, issue.ProjectID); err != nil {
+		return domain.Task{}, err
+	}
 	if issue.SOPBindings != nil {
 		if binding, ok := domain.ResolveSOPBinding(issue, project, workflowID); ok && binding.AssigneeUserID > 0 {
 			if user, found := d.repo.User(binding.AssigneeUserID); found && user.ID > 0 {

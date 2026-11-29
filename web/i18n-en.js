@@ -1600,3 +1600,7 @@ Object.assign(window.LF_I18N_EN, {
   "放大查看": "Expand view",
   "关闭放大窗口": "Close expanded view",
 });
+// 账号密码长度按字节计（bcrypt 最多 72 字节），服务端报错原样展示。
+Object.assign(window.LF_I18N_EN, {
+  "密码需 6–72 个字节（一个汉字占 3 个字节）": "Passwords must be 6–72 bytes (a Chinese character takes 3 bytes)",
+});
