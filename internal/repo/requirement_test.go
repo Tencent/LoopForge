@@ -240,6 +240,62 @@ func TestBuildRequirementSnapshotFollowsBoundWorkflow(t *testing.T) {
 	}
 }
 
+func TestRequirementOverallIgnoresFinishedOrphanLanes(t *testing.T) {
+	now := time.Now().UTC()
+	old := domain.WorkflowDefinition{ID: "generic-backend-delivery", Name: "通用后端交付 LOOP", Nodes: []domain.WorkflowNode{{ID: "clarify", Name: "需求定型"}}}
+	bound := domain.WorkflowDefinition{ID: "sw-mix", Name: "混排 LOOP", Nodes: []domain.WorkflowNode{{ID: "code", Name: "实现"}, {ID: "accept", Name: "人工验收"}}}
+	workflows := map[string]domain.WorkflowDefinition{old.ID: old, bound.ID: bound}
+	// The default LOOP failed to start, then the requirement was switched to
+	// another LOOP and run again.
+	failedOld := domain.Run{ID: "run-old", WorkflowID: old.ID, WorkflowSnapshot: old, Status: "failed",
+		Nodes: map[string]*domain.NodeRun{"clarify": {NodeID: "clarify", Status: "failed"}}, CreatedAt: now}
+	boundRun := func(status string, nodes map[string]*domain.NodeRun) domain.Run {
+		return domain.Run{ID: "run-new", WorkflowID: bound.ID, WorkflowSnapshot: bound, Status: status, Nodes: nodes, CreatedAt: now.Add(time.Minute)}
+	}
+	issue := domain.Issue{ID: "iss-switch", Kind: "issue", WorkflowID: bound.ID}
+	cases := []struct {
+		name string
+		runs []domain.Run
+		want string
+	}{
+		{"bound LOOP waits for approval", []domain.Run{failedOld, boundRun("waiting", map[string]*domain.NodeRun{
+			"code": {NodeID: "code", Status: "succeeded"}, "accept": {NodeID: "accept", Status: "waiting_approval"}})}, "waiting"},
+		{"bound LOOP running", []domain.Run{failedOld, boundRun("running", map[string]*domain.NodeRun{
+			"code": {NodeID: "code", Status: "running"}})}, "active"},
+		{"bound LOOP succeeded", []domain.Run{failedOld, boundRun("succeeded", map[string]*domain.NodeRun{
+			"code": {NodeID: "code", Status: "succeeded"}, "accept": {NodeID: "accept", Status: "succeeded"}})}, "succeeded"},
+		{"bound LOOP failed itself", []domain.Run{failedOld, boundRun("failed", map[string]*domain.NodeRun{
+			"code": {NodeID: "code", Status: "failed"}})}, "attention"},
+		{"bound LOOP not run yet", []domain.Run{failedOld}, "attention"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			snap := BuildRequirementSnapshot(issue, domain.Project{}, tc.runs, nil, workflows, now.Add(2*time.Minute))
+			if snap.Overall.Status != tc.want {
+				t.Fatalf("overall status=%q want %q; lanes=%#v", snap.Overall.Status, tc.want, snap.Lanes)
+			}
+			if len(tc.runs) == 2 {
+				var orphan *domain.RequirementLane
+				for i := range snap.Lanes {
+					if snap.Lanes[i].WorkflowID == old.ID {
+						orphan = &snap.Lanes[i]
+					}
+				}
+				if orphan == nil || !orphan.Orphan || orphan.Status != "attention" {
+					t.Fatalf("the failed default LOOP must stay listed as orphan history: %#v", snap.Lanes)
+				}
+			}
+		})
+	}
+	// An orphan LOOP that is still running is live work, not history.
+	liveOld := domain.Run{ID: "run-old", WorkflowID: old.ID, WorkflowSnapshot: old, Status: "running",
+		Nodes: map[string]*domain.NodeRun{"clarify": {NodeID: "clarify", Status: "running"}}, CreatedAt: now}
+	done := boundRun("succeeded", map[string]*domain.NodeRun{"code": {NodeID: "code", Status: "succeeded"}, "accept": {NodeID: "accept", Status: "succeeded"}})
+	if snap := BuildRequirementSnapshot(issue, domain.Project{}, []domain.Run{liveOld, done}, nil, workflows, now.Add(2*time.Minute)); snap.Overall.Status != "active" {
+		t.Fatalf("running orphan lane must keep the requirement active: %q %#v", snap.Overall.Status, snap.Lanes)
+	}
+}
+
 func TestRequirementSnapshotHTTPStore(t *testing.T) {
 	s, err := OpenTest()
 	if err != nil {

@@ -570,7 +570,7 @@ func overallRequirementStatus(issue domain.Issue, lanes []domain.RequirementLane
 	rank := map[string]int{"attention": 0, "waiting": 1, "active": 2, "succeeded": 3, "closed": 4, "not_started": 5}
 	best := "not_started"
 	started := 0
-	for _, lane := range lanes {
+	for _, lane := range requirementStatusLanes(lanes) {
 		if lane.Started {
 			started++
 		}
@@ -582,6 +582,34 @@ func overallRequirementStatus(issue domain.Issue, lanes []domain.RequirementLane
 		return "not_started"
 	}
 	return best
+}
+
+// requirementStatusLanes returns the lanes that decide a requirement's current
+// status. An orphan lane is a LOOP the requirement no longer binds; once it has
+// finished it is history (the drawer lists it under 「还跑过」) and must not
+// override the bound LOOP that ran after it, e.g. a default LOOP that failed to
+// start before the requirement was switched to another one. Orphans that are
+// still running or waiting are live work and keep counting. The console's
+// issueStatusLanes applies the same rule.
+func requirementStatusLanes(lanes []domain.RequirementLane) []domain.RequirementLane {
+	boundStarted := false
+	for _, lane := range lanes {
+		if lane.Started && !lane.Orphan {
+			boundStarted = true
+			break
+		}
+	}
+	if !boundStarted {
+		return lanes
+	}
+	out := make([]domain.RequirementLane, 0, len(lanes))
+	for _, lane := range lanes {
+		if lane.Orphan && lane.Status != "active" && lane.Status != "waiting" {
+			continue
+		}
+		out = append(out, lane)
+	}
+	return out
 }
 
 func requirementLifecycle(issue domain.Issue, lanes []domain.RequirementLane) []domain.RequirementStage {
