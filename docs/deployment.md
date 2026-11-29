@@ -18,7 +18,7 @@ npm install --global @qoder-ai/qodercli
 qoder --version
 ```
 
-Create a PAT in [Qoder account integrations](https://qoder.com/account/integrations), then save it under **Personal configuration → Qoder CLI PAT**. LoopForge passes it to an isolated Qoder process and does not reuse Qoder Desktop sign-in or saved Desktop state. The platform also supports the [official Qoder installer](https://qoder.com/install) for on-demand installation.
+Choose the account's site in **Personal configuration → Qoder CLI PAT** and create the PAT at the [international site](https://qoder.com/account/integrations) or [China site](https://qoder.cn/account/integrations). The international CLI is `qoder`; the China CLI is `qodercn` (install with the [official China installer](https://docs.qoder.cn/cli/installation)). Install the appropriate CLI on connected runners. Docker workspaces can install either on demand.
 
 Configure the CLI's credential in personal settings. If you select CodeBuddy, use its network environment and put its binary on PATH or set `AGENTFLOW_CODEBUDDY_BIN`. The production image bundles Codex, DeepSeek Harness and, by default, CodeBuddy. If an on-demand CLI is missing, the conversation shows the installation action. LOOP sandboxes that use the published image share the first-use installation for Claude Code, OpenCode, Kimi Code, Pi and Qoder CLI. Connected runners manage their own CLI installations.
 

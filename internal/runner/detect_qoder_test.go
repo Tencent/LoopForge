@@ -39,3 +39,26 @@ echo 1.1.81
 	}
 	t.Fatal("Qoder CLI was not detected")
 }
+
+func TestDetectQoderChinaWhenInternationalIsMissing(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", "/usr/bin:/bin")
+	bin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(bin, 0755); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\n[ -d \"$QODERCN_CONFIG_DIR\" ] || exit 1\necho 1.0\n"
+	if err := os.WriteFile(filepath.Join(bin, "qodercn"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, rt := range DetectRuntimes(context.Background(), nil) {
+		if rt.Provider == "qoder" {
+			if filepath.Base(rt.BinaryPath) != "qodercn" || rt.Version != "1.0" {
+				t.Fatalf("runtime: %+v", rt)
+			}
+			return
+		}
+	}
+	t.Fatal("Qoder China CLI was not detected")
+}

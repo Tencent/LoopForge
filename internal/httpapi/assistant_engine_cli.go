@@ -73,7 +73,7 @@ func resolveAssistantEngineBin(engine string) (string, error) {
 	binary, override, managed := "codex", "AGENTFLOW_CODEX_BIN", "codex"
 	if engine == assistantEngineClaude {
 		binary, override, managed = "claude", "AGENTFLOW_CLAUDE_BIN", "claude-code"
-	} else if runtime.IsAgentCLI(engine) {
+	} else if runtime.IsAgentCLI(engine) || engine == "qodercn" {
 		binary, override, managed = runtime.AgentCLIBinary(engine), "AGENTFLOW_"+strings.ToUpper(strings.ReplaceAll(engine, "-", "_"))+"_BIN", engine
 	}
 	if path := strings.TrimSpace(os.Getenv(override)); path != "" && fileExecutable(path) {

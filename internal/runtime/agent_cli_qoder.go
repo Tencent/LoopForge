@@ -26,9 +26,15 @@ for entry in $(env); do
 done
 IFS=$saved_ifs
 set +f
-export QODER_PERSONAL_ACCESS_TOKEN="$AGENTFLOW_CLI_API_KEY"
-export QODER_CONFIG_DIR="$HOME/.qoder"
+if [ "$AGENTFLOW_QODER_SITE" = cn ]; then
+  export QODERCN_PERSONAL_ACCESS_TOKEN="$AGENTFLOW_CLI_API_KEY"
+  export QODERCN_CONFIG_DIR="$HOME/.qoder"
+else
+  export QODER_PERSONAL_ACCESS_TOKEN="$AGENTFLOW_CLI_API_KEY"
+  export QODER_CONFIG_DIR="$HOME/.qoder"
+fi
 unset AGENTFLOW_CLI_API_KEY
+unset AGENTFLOW_QODER_SITE
 exec "$@"`
 
 func qoderMCPServer(entry map[string]any) map[string]any {
@@ -83,7 +89,14 @@ func qoderSettingsSection(document map[string]any, name string) map[string]any {
 	return section
 }
 
-func applyQoderCredential(home AgentCLIHome, homeEnv, key string, argv []string) ([]string, map[string]string, error) {
+func applyQoderCredential(home AgentCLIHome, homeEnv, key, environment string, argv []string) ([]string, map[string]string, error) {
+	if environment != "" && environment != "cn" {
+		return nil, nil, fmt.Errorf("Qoder 网络环境无效：%s", environment)
+	}
+	if environment == "cn" && len(argv) > 0 && filepath.Base(argv[0]) != "qodercn" && filepath.Base(argv[0]) != "qoderclicn" {
+		argv = append([]string(nil), argv...)
+		argv[0] = "qodercn"
+	}
 	if err := updateQoderSettings(home, func(document map[string]any) {
 		qoderSettingsSection(document, "general")["enableAutoUpdate"] = false
 		qoderSettingsSection(document, "privacy")["usageStatisticsEnabled"] = false
@@ -95,11 +108,11 @@ func applyQoderCredential(home AgentCLIHome, homeEnv, key string, argv []string)
 	for i, arg := range argv {
 		if arg == "--" {
 			argv = append(append(append([]string{}, argv[:i]...), "--mcp-config", config, "--strict-mcp-config"), argv[i:]...)
-			return append([]string{"sh", "-c", qoderCleanupScript, "qoder"}, argv...), map[string]string{agentCLIKeyEnv: key}, nil
+			return append([]string{"sh", "-c", qoderCleanupScript, "qoder"}, argv...), map[string]string{agentCLIKeyEnv: key, "AGENTFLOW_QODER_SITE": environment}, nil
 		}
 	}
 	argv = append(argv, "--mcp-config", config, "--strict-mcp-config")
-	return append([]string{"sh", "-c", qoderCleanupScript, "qoder"}, argv...), map[string]string{agentCLIKeyEnv: key}, nil
+	return append([]string{"sh", "-c", qoderCleanupScript, "qoder"}, argv...), map[string]string{agentCLIKeyEnv: key, "AGENTFLOW_QODER_SITE": environment}, nil
 }
 
 type qoderStream struct{}

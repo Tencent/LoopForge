@@ -148,6 +148,9 @@ export const CREDENTIAL_GUIDES = {
 // the credential owner has selected.
 export function credentialGuide(field, owner) {
   const guide = CREDENTIAL_GUIDES[field];
+  if (field === "agentCli.qoder" && owner?.agentCliCredentials?.qoder?.environment === "cn") {
+    return { ...guide, url: "https://qoder.cn/account/integrations", link: "打开 Qoder 国内站创建 PAT" };
+  }
   if (!guide || field !== "codeBuddyApiKey") return guide || null;
   const env =
     codeBuddyEnvironmentIntent(owner?.codeBuddyInternetEnvironment) ||

@@ -2,6 +2,8 @@
 
 The interface uses these bundled assets in both chat and configuration.
 
+- `qoder.svg` comes from [Lobe Icons](https://github.com/lobehub/lobe-icons/blob/58eb19c6d4437f362588c05a50581f177059db9e/packages/static-svg/icons/qoder.svg), under the included MIT license.
+
 - `claude.svg`, `codebuddy.svg`, `cursor.svg`, `trae.svg`, `opencode.svg`,
   `github.svg`, `gitlab.svg`, `deepseek.svg`, `openrouter.svg`, `google.svg`
   (slug `googlegemini`), `moonshot.svg` (slug `moonshotai`), and

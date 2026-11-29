@@ -708,13 +708,24 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 		}
 	}
 	if spec != nil {
-		binary, err := ensureConversationCLI(procCtx, sb, command.Provider, filepath.Join(root, "home"))
+		provider := command.Provider
+		if provider == AgentCLIQoder && req.Command.Credentials.AgentCLI[provider].Environment == "cn" {
+			provider = "qodercn"
+		}
+		binary, err := ensureConversationCLI(procCtx, sb, provider, filepath.Join(root, "home"))
 		if err != nil {
 			return ConversationProcessResult{}, &ConversationWorkspaceSetupError{Cause: err}
 		}
 		command.Argv[0] = binary
 	}
 	if sb == nil {
+		if command.Provider == AgentCLIQoder && req.Command.Credentials.AgentCLI[command.Provider].Environment == "cn" && filepath.Base(command.Argv[0]) == "qoder" {
+			if binary, lookupErr := resolveNativeConversationBinary("qodercn"); lookupErr == nil {
+				command.Argv[0] = binary
+			} else {
+				return ConversationProcessResult{}, lookupErr
+			}
+		}
 		binary, lookupErr := exec.LookPath(command.Argv[0])
 		if lookupErr != nil {
 			return ConversationProcessResult{}, fmt.Errorf("执行机器未安装 CLI %s：%w", command.Provider, lookupErr)

@@ -7,7 +7,7 @@ for the existing artwork attribution. Brand names and marks belong to their
 respective owners.
 
 `antigravity.svg`, `doubao.svg`, `gemini.svg`, `kimi-code.png`, `kimi.svg`, `kimi-dark.svg`,
-`meta.svg`, `moonshot.svg`, `pi.svg`, `qianfan.svg`, `qwen.svg`, and `xai.svg` are the same
+`meta.svg`, `moonshot.svg`, `pi.svg`, `qianfan.svg`, `qoder.svg`, `qwen.svg`, and `xai.svg` are the same
 artwork as in `chatbot/src/assets/provider-logos/`.
 The [provider-logo README](../../../chatbot/src/assets/provider-logos/README.md)
 records the upstream sources and notices.

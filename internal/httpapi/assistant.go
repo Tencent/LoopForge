@@ -1663,7 +1663,11 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 	if req.RemoteBinary {
 		bin = assistantEngineBinary(engine)
 	} else {
-		bin, err = resolveAssistantEngineBin(engine)
+		provider := engine
+		if engine == runtime.AgentCLIQoder && user.AgentCLICredentials[engine].Environment == "cn" {
+			provider = "qodercn"
+		}
+		bin, err = resolveAssistantEngineBin(provider)
 	}
 	if err != nil {
 		log.Printf("assistant CLI resolve failed: %v", err)

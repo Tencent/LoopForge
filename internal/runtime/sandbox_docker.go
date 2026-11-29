@@ -280,7 +280,11 @@ fi
 // Explicit executable paths, shell tasks and already prepared chat commands
 // retain their original argv.
 func (s *dockerSandbox) prepareSOPCLI(ctx context.Context, command CommandSpec) (CommandSpec, string, error) {
-	spec, ok := onDemandCLICatalog()[command.Provider]
+	provider := command.Provider
+	if provider == AgentCLIQoder && len(command.Argv) > 4 && command.Argv[4] == "qodercn" {
+		provider = "qodercn"
+	}
+	spec, ok := onDemandCLICatalog()[provider]
 	if !ok {
 		return command, "", nil
 	}
@@ -313,7 +317,7 @@ func (s *dockerSandbox) prepareSOPCLI(ctx context.Context, command CommandSpec) 
 	if err != nil || cliPath != "" {
 		return command, cliPath, err
 	}
-	binary, err := s.ensureDockerCLI(ctx, command.Provider, "/workspace")
+	binary, err := s.ensureDockerCLI(ctx, provider, "/workspace")
 	if err != nil {
 		return command, "", err
 	}

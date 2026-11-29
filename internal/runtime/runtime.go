@@ -85,9 +85,10 @@ type RunCredentials struct {
 }
 
 type ProviderCredential struct {
-	APIKey   string
-	BaseURL  string
-	Protocol string
+	APIKey      string
+	BaseURL     string
+	Protocol    string
+	Environment string
 	// Models is the user's saved model catalog for an agent CLI; Cursor
 	// resolves folded families from it (CursorModelID).
 	Models []domain.CLIModel

@@ -158,6 +158,23 @@ func (h *assistantHandlers) assistantRunOwner(run domain.Run) string {
 	return ""
 }
 
+func (h *assistantHandlers) assistantRunProblemsForRun(run domain.Run, owner string, limit int) []assistantRunProblem {
+	problems := assistantRunProblems(run, owner, limit)
+	if h == nil || h.deps == nil || h.repo == nil || run.ExecutionContext.ResponsibleUserID <= 0 {
+		return problems
+	}
+	user, ok := h.repo.User(run.ExecutionContext.ResponsibleUserID)
+	if !ok || user.AgentCLICredentials["qoder"].Environment != "cn" {
+		return problems
+	}
+	for i := range problems {
+		if fix := problems[i].Credential; fix != nil && fix.Field == "agentCli.qoder" {
+			fix.HelpURL = "https://qoder.cn/account/integrations"
+		}
+	}
+	return problems
+}
+
 // assistantRunResult reshapes Run payloads returned to the assistant. Other
 // operations and unparsable bodies pass through unchanged.
 func (h *assistantHandlers) assistantRunResult(op string, body []byte) []byte {
@@ -220,7 +237,7 @@ func (h *assistantHandlers) assistantRunDetail(run domain.Run) assistantRunView 
 		view.Repositories = append(view.Repositories, assistantRunRepository{Name: rc.Name, CloneURL: rc.CloneURL, BaseBranch: repositoryBaseBranchName(rc), WorkBranch: rc.WorkBranch})
 	}
 	problems := map[string]bool{}
-	for _, item := range assistantRunProblems(run, owner, assistantRunErrorLimit) {
+	for _, item := range h.assistantRunProblemsForRun(run, owner, assistantRunErrorLimit) {
 		problems[item.NodeID] = true
 		view.Problems = append(view.Problems, item)
 	}
@@ -291,7 +308,7 @@ func (h *assistantHandlers) assistantRunBrief(run domain.Run) assistantRunBrief 
 	}
 	brief.Progress = strconv.Itoa(done) + "/" + strconv.Itoa(len(order))
 	if run.Status != "succeeded" && run.Status != "canceled" && run.Status != "cancelled" {
-		brief.Problems = assistantRunProblems(run, h.assistantRunOwner(run), 300)
+		brief.Problems = h.assistantRunProblemsForRun(run, h.assistantRunOwner(run), 300)
 	}
 	return brief
 }

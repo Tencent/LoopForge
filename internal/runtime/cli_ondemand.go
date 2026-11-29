@@ -51,6 +51,7 @@ func onDemandCLICatalog() map[string]onDemandCLI {
 		"pi":          {Engine: "pi", Binary: "pi", Package: "@earendil-works/pi-coding-agent"},
 		"dsh":         {Engine: "dsh", Binary: "dsh", Package: "@deepseek-ai/dsh@" + DeepSeekHarnessVersion, RelaxEngines: true, Bundled: true},
 		"qoder":       {Engine: "qoder", Binary: "qoder", InstallerURL: "https://qoder.com/install"},
+		"qodercn":     {Engine: "qodercn", Binary: "qodercn", InstallerURL: "https://static.qoder.com.cn/qoder-cli-cn/install.sh"},
 	}
 }
 
@@ -85,6 +86,13 @@ func onDemandBinary(spec onDemandCLI) string {
 		home, err := os.UserHomeDir()
 		if err != nil || strings.TrimSpace(home) == "" {
 			return ""
+		}
+		if spec.Engine == "qodercn" {
+			for _, candidate := range []string{filepath.Join(home, ".local", "bin", "qodercn"), filepath.Join(home, ".local", "bin", "qoderclicn")} {
+				if fileIsExecutable(candidate) {
+					return candidate
+				}
+			}
 		}
 		return filepath.Join(home, ".local", "bin", spec.Binary)
 	}
@@ -211,6 +219,9 @@ func installScriptCLI(ctx context.Context, spec onDemandCLI, home string) (strin
 		return "", errors.New(installCommandError(ctx, err, out))
 	}
 	path := filepath.Join(home, ".local", "bin", spec.Binary)
+	if spec.Engine == "qodercn" && !fileIsExecutable(path) {
+		path = filepath.Join(home, ".local", "bin", "qoderclicn")
+	}
 	if !fileIsExecutable(path) {
 		return "", fmt.Errorf("安装后没有找到可执行文件 %s", spec.Binary)
 	}

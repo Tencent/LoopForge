@@ -541,7 +541,7 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 	case AgentCLIZCode:
 		return applyZCodeCredential(home, homeEnv, key, baseURL, protocol, model, strings.TrimSpace(options.Effort), argv)
 	case AgentCLIQoder:
-		return applyQoderCredential(home, homeEnv, key, argv)
+		return applyQoderCredential(home, homeEnv, key, cred.Environment, argv)
 	default:
 		return nil, nil, fmt.Errorf("unknown agent CLI %q", kind)
 	}
@@ -662,7 +662,7 @@ func AgentCLIUserCredentials(user domain.User) map[string]ProviderCredential {
 	}
 	out := make(map[string]ProviderCredential, len(user.AgentCLICredentials))
 	for kind, cred := range user.AgentCLICredentials {
-		out[kind] = ProviderCredential{APIKey: cred.APIKey, BaseURL: cred.BaseURL, Protocol: cred.Protocol, Models: cred.Models}
+		out[kind] = ProviderCredential{APIKey: cred.APIKey, BaseURL: cred.BaseURL, Protocol: cred.Protocol, Environment: cred.Environment, Models: cred.Models}
 	}
 	return out
 }

@@ -79,6 +79,9 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 			}
 			baseURL, protocol = storedURL, assistantEngineProtocol(stored, engine)
 			environment = stored.CodeBuddyInternetEnvironment
+			if engine == runtime.AgentCLIQoder {
+				environment = stored.AgentCLICredentials[engine].Environment
+			}
 		}
 	}
 	if req.BaseURL != nil {
@@ -126,7 +129,14 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 		return
 	}
 	if engine == runtime.AgentCLIQoder {
-		h.probeQoderModels(c, apiKey)
+		if req.Environment != nil {
+			environment = strings.TrimSpace(*req.Environment)
+		}
+		if environment != "" && environment != "cn" {
+			c.JSON(http.StatusBadRequest, cliModelProbeResult{Error: "Qoder 网络环境无效"})
+			return
+		}
+		h.probeQoderModels(c, apiKey, environment)
 		return
 	}
 	if baseURL == "" && apiKey == "" {
@@ -256,14 +266,14 @@ func (h *usersHandlers) probeCursorModels(c *gin.Context, apiKey string) {
 	c.JSON(http.StatusOK, cliModelProbeResult{Models: cliModelsWithEfforts(runtime.AgentCLICursor, models, ""), Source: "official"})
 }
 
-func (h *usersHandlers) probeQoderModels(c *gin.Context, apiKey string) {
+func (h *usersHandlers) probeQoderModels(c *gin.Context, apiKey, environment string) {
 	if apiKey == "" {
 		c.JSON(http.StatusOK, cliModelProbeResult{Error: "请先填写 " + assistantEngineLabel(runtime.AgentCLIQoder) + " 个人访问令牌（PAT）"})
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 	defer cancel()
-	models, err := qoderAgentModels(ctx, apiKey)
+	models, err := qoderAgentModels(ctx, apiKey, environment)
 	if errors.Is(err, errAssistantCLIMissing) {
 		c.JSON(http.StatusOK, cliModelProbeResult{Models: cliModelsWithEfforts(runtime.AgentCLIQoder, cliModelsOf(assistantEngineBuiltinModels(runtime.AgentCLIQoder)), ""), Source: "builtin"})
 		return
@@ -279,8 +289,12 @@ func (h *usersHandlers) probeQoderModels(c *gin.Context, apiKey string) {
 	c.JSON(http.StatusOK, cliModelProbeResult{Models: cliModelsWithEfforts(runtime.AgentCLIQoder, models, ""), Source: "official"})
 }
 
-func qoderAgentModels(ctx context.Context, apiKey string) ([]domain.CLIModel, error) {
-	bin, err := resolveAssistantEngineBin(runtime.AgentCLIQoder)
+func qoderAgentModels(ctx context.Context, apiKey string, environments ...string) ([]domain.CLIModel, error) {
+	provider, prefix := runtime.AgentCLIQoder, "QODER"
+	if len(environments) > 0 && environments[0] == "cn" {
+		provider, prefix = "qodercn", "QODERCN"
+	}
+	bin, err := resolveAssistantEngineBin(provider)
 	if err != nil {
 		return nil, err
 	}
@@ -293,7 +307,7 @@ func qoderAgentModels(ctx context.Context, apiKey string) ([]domain.CLIModel, er
 	if err := os.MkdirAll(config, 0o700); err != nil {
 		return nil, err
 	}
-	env := []string{"HOME=" + home, "QODER_CONFIG_DIR=" + config, "QODER_PERSONAL_ACCESS_TOKEN=" + apiKey, "NO_COLOR=1", "CI=1", "TERM=dumb"}
+	env := []string{"HOME=" + home, prefix + "_CONFIG_DIR=" + config, prefix + "_PERSONAL_ACCESS_TOKEN=" + apiKey, "NO_COLOR=1", "CI=1", "TERM=dumb"}
 	for _, key := range []string{"PATH", "LANG", "LC_ALL", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "all_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
 		if value, ok := os.LookupEnv(key); ok {
 			env = append(env, key+"="+value)

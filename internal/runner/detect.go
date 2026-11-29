@@ -129,6 +129,12 @@ func detectRuntimes(ctx context.Context, extraBinaries map[string]string, invent
 			binary, managed = explicit, false
 		}
 		path, ok := lookupCLI(binary)
+		if !ok && spec.Kind == "qoder" {
+			path, ok = lookupCLI("qodercn")
+			if !ok {
+				path, ok = lookupCLI("qoderclicn")
+			}
+		}
 		if !ok {
 			continue
 		}
@@ -227,7 +233,7 @@ func probeVersion(ctx context.Context, path string, flags []string, isolateQoder
 			}
 			clean = append(clean, entry)
 		}
-		cmd.Env = append(clean, "HOME="+home, "QODER_CONFIG_DIR="+config)
+		cmd.Env = append(clean, "HOME="+home, "QODER_CONFIG_DIR="+config, "QODERCN_CONFIG_DIR="+config)
 	}
 	if len(environments) > 0 && len(environments[0]) > 0 {
 		for key, value := range environments[0] {

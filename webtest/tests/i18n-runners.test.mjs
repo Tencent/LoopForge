@@ -81,7 +81,7 @@ test('English 执行机器 page renders whole English phrases, not mixed fragmen
   assert.equal(document.querySelector('.runner-platform-card .runner-load').textContent, 'Running 0 · Occupied 1 / 10');
   assert.equal(document.querySelector('.runner-platform-card .runner-card-name b').textContent, 'Platform runner (cloud)');
   assert.equal(document.querySelector('#runnerPoolStatus').textContent, 'Personal default · mac-mini');
-  assert.ok(document.querySelector('.runner-runtime-icon.qoder [data-icon="terminal"]'));
+  assert.ok(document.querySelector('.runner-runtime-icon.qoder img[src="/images/credentials/qoder.svg"]'));
   assert.equal(app.evaluate(`runnerConcurrencyLabel({runLimit:1})`), 'Up to 1 concurrent run');
   assert.equal(app.evaluate(`runnerDefaultBlocker({status:'online',runnerVersion:'0.1.0'})`), 'Runner version 0.1.0 is too old; upgrade to 0.8.0 or later');
   assert.equal(app.evaluate(`runnerLastSeen(new Date(Date.now()-120000).toISOString())`), '2 min ago');

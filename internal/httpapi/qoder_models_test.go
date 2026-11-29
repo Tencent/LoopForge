@@ -61,6 +61,25 @@ func TestQoderAgentModelsAuthenticationFailure(t *testing.T) {
 	}
 }
 
+func TestQoderChinaAgentModelsUsesChinaEnvironment(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "qodercn")
+	script := `#!/bin/sh
+[ "$*" = "--list-models" ] || exit 3
+[ "$QODERCN_PERSONAL_ACCESS_TOKEN" = "cn-pat" ] || exit 4
+[ -d "$QODERCN_CONFIG_DIR" ] || exit 5
+[ "${QODER_PERSONAL_ACCESS_TOKEN+x}" != x ] || exit 6
+printf 'Auto\n'
+`
+	if err := os.WriteFile(bin, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTFLOW_QODERCN_BIN", bin)
+	models, err := qoderAgentModels(context.Background(), "cn-pat", "cn")
+	if err != nil || len(models) != 1 || models[0].ID != "Auto" {
+		t.Fatalf("models = %+v, error = %v", models, err)
+	}
+}
+
 func TestProbeQoderModelsFallbackAndMissingPAT(t *testing.T) {
 	h, owner := workbenchFixture(t)
 	handlers := &usersHandlers{deps: h.deps}
@@ -84,5 +103,28 @@ func TestProbeQoderModelsFallbackAndMissingPAT(t *testing.T) {
 	missingCode, missingBody := request(`{"engine":"qoder","apiKey":""}`)
 	if missingCode != http.StatusOK || !strings.Contains(missingBody, "个人访问令牌（PAT）") {
 		t.Fatalf("missing PAT: %d %s", missingCode, missingBody)
+	}
+}
+
+func TestQoderCredentialSiteIsSavedAndValidated(t *testing.T) {
+	h, owner := workbenchFixture(t)
+	handlers := &usersHandlers{deps: h.deps}
+	request := func(body string) (int, string) {
+		c, w := workbenchContext(owner, http.MethodPut, "/", bytes.NewBufferString(body))
+		c.Params = gin.Params{{Key: "id", Value: strconv.FormatInt(owner.ID, 10)}}
+		handlers.user(c)
+		return w.Code, w.Body.String()
+	}
+	code, body := request(`{"agentCliCredentials":{"qoder":{"apiKey":"cn-secret","environment":"cn"}}}`)
+	if code != http.StatusOK || !strings.Contains(body, `"environment":"cn"`) || strings.Contains(body, "cn-secret") {
+		t.Fatalf("save: %d %s", code, body)
+	}
+	saved, ok := h.repo.User(owner.ID)
+	if !ok || saved.AgentCLICredentials["qoder"].Environment != "cn" {
+		t.Fatalf("stored: %+v", saved.AgentCLICredentials)
+	}
+	code, _ = request(`{"agentCliCredentials":{"qoder":{"environment":"invalid"}}}`)
+	if code != http.StatusBadRequest {
+		t.Fatalf("invalid environment status %d", code)
 	}
 }

@@ -38,7 +38,7 @@ Antigravity 的账号登录读取运行 Runner 的系统账号已有的凭据库
 
 除 Antigravity 的账号登录和 Qoder CLI 的 PAT 外，其他 CLI 使用个人配置中保存的 API Key。Antigravity 也可切换为 API Key，读取个人配置里的 Gemini API Key，用量按 Gemini API 单独计费。详见 [Antigravity CLI 认证](https://antigravity.google/docs/install?tab=cli)和 [Gemini API 计费](https://ai.google.dev/gemini-api/docs/billing)。
 
-Qoder CLI 使用个人访问令牌（PAT）连接官方服务。在 [Qoder 账户集成设置](https://qoder.com/account/integrations)创建 PAT，保存到「个人配置 → Qoder CLI PAT」。LoopForge 只把 PAT 注入隔离的 Qoder 子进程，并清理宿主继承的 `QODER_*`、`QODERCN_*` 变量，不复用 Qoder Desktop 登录状态或桌面配置。MCP、审批 hook 和模型选择写入每次运行的私有 HOME；原生会话日志仍保留在执行机器。
+Qoder CLI 在「个人配置」中选择账号所属站点，并使用该站点的 PAT：[国际站](https://qoder.com/account/integrations)使用 `qoder`，[国内站](https://qoder.cn/account/integrations)使用 `qodercn`。执行机器上的对应 CLI 需要事先安装；国内站需要 Runner 0.13.3 或更新版本。Docker 工作区可按需安装。原生会话日志保留在执行机器。
 
 ZCode 可通过 GLM Coding Plan 的 API Key 和套餐专用端点使用订阅额度。Start Plan 的额度需要登录 ZCode 账号，无法通过 API Key 使用。详见 [ZCode 模型配置](https://zcode.z.ai/cn/docs/configuration)。
 

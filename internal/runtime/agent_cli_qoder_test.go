@@ -138,6 +138,33 @@ exit 7
 	}
 }
 
+func TestQoderChinaUsesItsOwnBinaryAndCredential(t *testing.T) {
+	home, bin := t.TempDir(), t.TempDir()
+	path := filepath.Join(bin, "qodercn")
+	script := `#!/bin/sh
+printf '%s|%s|%s|%s' "$QODERCN_PERSONAL_ACCESS_TOKEN" "$QODERCN_CONFIG_DIR" "${QODER_PERSONAL_ACCESS_TOKEN-unset}" "${AGENTFLOW_CLI_API_KEY-unset}"
+`
+	if err := os.WriteFile(path, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	argv, env, err := ApplyAgentCLICredential(AgentCLIQoder, ProviderCredential{APIKey: "cn-pat", Environment: "cn"}, AgentCLIOptions{}, HostAgentCLIHome(home), home, []string{"qoder", "--", "hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if argv[4] != "qodercn" {
+		t.Fatalf("wrong binary: %q", argv)
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Env = append(os.Environ(), "HOME="+home, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "QODER_PERSONAL_ACCESS_TOKEN=old")
+	for key, value := range env {
+		cmd.Env = append(cmd.Env, key+"="+value)
+	}
+	out, err := cmd.Output()
+	if err != nil || string(out) != "cn-pat|"+filepath.ToSlash(home)+"/.qoder|unset|unset" {
+		t.Fatalf("child: %q %v", out, err)
+	}
+}
+
 func TestWriteAgentCLIMCPConfigQoder(t *testing.T) {
 	home := t.TempDir()
 	entries := map[string]any{

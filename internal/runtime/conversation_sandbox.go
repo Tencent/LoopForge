@@ -277,6 +277,9 @@ func dockerCLISetup(provider, binary string) (string, error) {
 		installer = "npm install --no-audit --no-fund " + flags + "--prefix /opt/loopforge/conversation-cli " + shellSingleQuote(spec.Package) + " >&2\nln -sf ../node_modules/.bin/" + shellSingleQuote(binary) + " /opt/loopforge/conversation-cli/bin/" + shellSingleQuote(binary)
 	} else if spec.InstallerURL != "" {
 		installer = "export HOME=/opt/loopforge/conversation-cli\n" + scriptCLIInstaller(spec.InstallerURL)
+		if provider == "qodercn" {
+			installer += "\nif [ ! -x /opt/loopforge/conversation-cli/.local/bin/qodercn ] && [ -x /opt/loopforge/conversation-cli/.local/bin/qoderclicn ]; then ln -sf qoderclicn /opt/loopforge/conversation-cli/.local/bin/qodercn; fi\n"
+		}
 	} else {
 		switch provider {
 		case AgentCLIZCode:
