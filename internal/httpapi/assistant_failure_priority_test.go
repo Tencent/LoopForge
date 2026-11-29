@@ -93,3 +93,28 @@ func TestAssistantDiagnosticCheckpointSkipsUnchangedEvidence(t *testing.T) {
 		t.Fatal("final checkpoint skipped")
 	}
 }
+
+// Only the platform's own "Base URL not filled in" errors mean the CLI setup is
+// incomplete; a configured Base URL that is malformed or unreachable keeps its
+// own classification.
+func TestAssistantFailureMissingBaseURL(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"runtime missing base url", errors.New("OpenCode 需要在个人配置中填写 Base URL"), "MODEL_CONFIG_INCOMPLETE"},
+		{"model probe missing base url", errors.New("请先在个人配置中填写模型服务的 Base URL"), "MODEL_CONFIG_INCOMPLETE"},
+		{"missing base url in stderr", fmt.Errorf("%w; stderr=Error: missing base URL for provider", errors.New("exit status 1")), "MODEL_CONFIG_INCOMPLETE"},
+		{"unreachable configured base url", errors.New("request to base url https://llm.example/v1 failed: dial tcp 10.0.0.1:443: connection refused"), "NETWORK_ERROR"},
+		{"base_url in stderr of a network failure", fmt.Errorf("%w; stderr=provider base_url=https://llm.example/v1: tls handshake timeout", errors.New("exit status 1")), "NETWORK_ERROR"},
+		{"malformed base url", errors.New("Base URL 必须以 http:// 或 https:// 开头"), "GENERATION_FAILED"},
+		{"other personal config hint", errors.New("项目共享执行机器需要当前责任人的 Codex API Key，请在个人配置中填写"), "GENERATION_FAILED"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := classifyAssistantFailure(context.Background(), tc.err).Code; got != tc.want {
+				t.Fatalf("code=%s want %s", got, tc.want)
+			}
+		})
+	}
+}

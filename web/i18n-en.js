@@ -1606,5 +1606,4 @@ Object.assign(window.LF_I18N_EN, {
   "仅展示你有权限访问的会话。私人会话仍仅自己可见。": "Only conversations you can access are shown. Private conversations stay visible to you alone.",
   "围绕此需求新建会话": "Start a conversation about this requirement",
   "还没有可见的关联会话": "No related conversations yet",
-  "确定删除项目": "Delete project?",
 });

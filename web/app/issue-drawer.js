@@ -14,9 +14,14 @@ function closeIssueDrawer(){
   const d=$('#issueDetailDrawer');if(d){d.classList.remove('open');d.setAttribute('aria-hidden','true')}
   if(running)toast('澄清继续在后台进行');
 }
+// Each openIssueDetail call takes a sequence number; only the latest call may
+// write the drawer, so a slower earlier response (or its failure) for another
+// requirement — or an older load of the same one — cannot overwrite it.
+let issueDetailRequestSeq=0;
 async function openIssueDetail(id,tab){
   if(!id)return;
-  const issueId=String(id);
+  const issueId=String(id),seq=++issueDetailRequestSeq;
+  const stale=()=>seq!==issueDetailRequestSeq||String(state.selectedIssue)!==issueId;
   state.drawerOpen=true;state.selectedIssue=issueId;state.issueDetailData=null;
   const drawer=$('#issueDetailDrawer');
   if(drawer&&drawer.parentElement!==document.body)document.body.appendChild(drawer);
@@ -49,9 +54,9 @@ async function openIssueDetail(id,tab){
       try{deletionTask=await api(`/api/tasks/${encodeURIComponent(issue.deletionBlock.taskId)}`,{silent:true})}catch(e){}
       if(deletionTask?.issueId!==issueId)deletionTask=null;
     }
-    // 用户在等待期间点了别的需求时，这次响应已过期：丢弃，避免把抽屉内容
-    // 覆盖成上一次点击的需求（三处 await 期间都可能已经切走）。
-    if(String(state.selectedIssue)!==issueId)return;
+    // 用户在等待期间点了别的需求（或切了项目、重新打开）时，这次响应已过期：
+    // 丢弃，避免把抽屉内容覆盖成上一次点击的需求（三处 await 期间都可能已经切走）。
+    if(stale())return;
     state.issueDetailData={issue,comments,run,task,requirement,deletionTask,images:detail.images||[]};
     const health=issueRunHealth(issue),stage=issueCurrentStage(issue),needsConfirm=clarificationNeedsConfirm(issue);
     state.issueDetailTab=tab||(issueClarifying(issueId)||needsConfirm?'clarify':((health==='attention'||health==='active'||stage.key==='waiting')?'sop':'overview'));
@@ -61,7 +66,11 @@ async function openIssueDetail(id,tab){
       restoreIssueClarifyThinking(issueId);
       attachIssueClarifyStream(issueId);
     }
-  }catch(e){$('#issueDetailBody').innerHTML=`<div class="detail-empty">加载失败：${escapeHTML(e.message)}</div>`}
+  }catch(e){
+    // 过期请求的失败同样不能把「加载失败」写进当前需求的抽屉。
+    if(stale())return;
+    $('#issueDetailBody').innerHTML=`<div class="detail-empty">加载失败：${escapeHTML(e.message)}</div>`;
+  }
 }
 function issueClarifyViewKey(issue,project){
   const c=issue?.clarification||{};

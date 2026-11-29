@@ -296,10 +296,12 @@ func (s *Service) pullGitHubIssues(store IssueStoreAdapter, repo domain.Reposito
 					issue.Description = old.Description
 				}
 			}
-			// PutSyncedIssue (not PutIssue): a scheduled pull must not take the
-			// local status over (a platform issue moved to in_progress stays
-			// there when GitHub closes it), and the write reloads under the
-			// issues write lock so an edit made during the pull survives.
+			// PutSyncedIssue (not PutIssue), as Gongfeng and TAPD do: a pull
+			// refreshes tracker data but keeps the local lifecycle, so an issue
+			// moved to in_progress stays there when GitHub closes it; the raw
+			// ExternalState=closed still blocks dispatch. Status, CloseSource and
+			// AutomationState are re-read under the issues write lock; other
+			// fields come from the snapshot read above.
 			if err := store.PutSyncedIssue(issue); err != nil {
 				return count, err
 			}

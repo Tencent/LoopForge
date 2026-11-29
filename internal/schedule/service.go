@@ -530,7 +530,9 @@ func (s *Service) eligibleIssues(job domain.ScheduleJob, matched []domain.Issue)
 		if job.ResolveWorkflow(issue) == "" {
 			continue
 		}
-		if s.repo.IssueHasTask(issue.ID) || issue.DeliveryLocked() || issue.GongfengClosed() || issue.Status == "done" || issue.Status == "closed" || issue.Status == "cancelled" || issue.AutomationState == "ignored" {
+		// TrackerClosed covers Gongfeng, TAPD and GitHub: a synced pull keeps
+		// the local status, so an externally closed item can still read todo.
+		if s.repo.IssueHasTask(issue.ID) || issue.DeliveryLocked() || issue.TrackerClosed() || issue.Status == "done" || issue.Status == "closed" || issue.Status == "cancelled" || issue.AutomationState == "ignored" {
 			continue
 		}
 		eligible = append(eligible, issue)
