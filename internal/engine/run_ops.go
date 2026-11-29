@@ -536,7 +536,10 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 	if strings.TrimSpace(reason) == "" {
 		if waitingRetry {
 			reason = "对话轮次用尽后人工确认重试"
-		} else if replaySucceeded {
+		} else if replaySucceeded || explicitNode {
+			// The chatbot's retry card names the failed node without a
+			// reason; falling back to "从中断处继续" there would label the
+			// event "从指定节点重跑：从中断处继续".
 			reason = "从指定节点重跑"
 		} else {
 			reason = "从中断处继续"
