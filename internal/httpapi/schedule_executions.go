@@ -21,7 +21,9 @@ func (h *scheduleHandlers) scheduleJobExecutions(c *gin.Context) {
 	jobID := strings.TrimSpace(c.Query("jobId"))
 	ids := []string{}
 	for _, job := range h.visibleScheduleJobs(c.Request, h.repo.ScheduleJobs()) {
-		if projectID != "" && job.ProjectID != projectID {
+		// 个人配置里保存、未选项目的 AI 定时任务以 "platform" 落库；
+		// 它们的执行历史要在当前项目下也能查到，否则列表永远为空。
+		if projectID != "" && job.ProjectID != projectID && job.ProjectID != "platform" {
 			continue
 		}
 		if jobID != "" && job.ID != jobID {
@@ -88,7 +90,7 @@ func (h *scheduleHandlers) scheduleJobExecutionDashboard(c *gin.Context) {
 	project := []string{}
 	scoped := []string{}
 	for _, job := range h.visibleScheduleJobs(c.Request, h.repo.ScheduleJobs()) {
-		if job.ProjectID != projectID {
+		if job.ProjectID != projectID && job.ProjectID != "platform" {
 			continue
 		}
 		project = append(project, job.ID)

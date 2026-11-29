@@ -296,7 +296,11 @@ func (s *Service) pullGitHubIssues(store IssueStoreAdapter, repo domain.Reposito
 					issue.Description = old.Description
 				}
 			}
-			if err := store.PutIssue(issue); err != nil {
+			// PutSyncedIssue (not PutIssue): a scheduled pull must not take the
+			// local status over (a platform issue moved to in_progress stays
+			// there when GitHub closes it), and the write reloads under the
+			// issues write lock so an edit made during the pull survives.
+			if err := store.PutSyncedIssue(issue); err != nil {
 				return count, err
 			}
 			count++

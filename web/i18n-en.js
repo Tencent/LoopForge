@@ -1600,3 +1600,11 @@ Object.assign(window.LF_I18N_EN, {
   "放大查看": "Expand view",
   "关闭放大窗口": "Close expanded view",
 });
+Object.assign(window.LF_I18N_EN, {
+  "全选本页可删除的需求": "Select all deletable requirements on this page",
+  "正在加载关联会话…": "Loading related conversations…",
+  "仅展示你有权限访问的会话。私人会话仍仅自己可见。": "Only conversations you can access are shown. Private conversations stay visible to you alone.",
+  "围绕此需求新建会话": "Start a conversation about this requirement",
+  "还没有可见的关联会话": "No related conversations yet",
+  "确定删除项目": "Delete project?",
+});

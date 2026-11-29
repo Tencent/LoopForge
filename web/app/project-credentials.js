@@ -463,7 +463,7 @@ function editProjectCredential(host, projectID, item, onClose) {
       `已绑定「${item.name}」的执行在重新选择凭据后才能启动。`,
       `Runs that use “${item.name}” need a replacement credential before they can start.`,
     );
-    const confirmed = await afConfirm({ title: '删除凭据？', message, danger: true, confirmText: '删除' });
+    const confirmed = await afConfirm({ title: '删除凭据？', message, messageData: true, danger: true, confirmText: '删除' });
     if (!confirmed || !form.isConnected) return;
     try {
       await api(endpoint, { method: 'DELETE', silent: true });
