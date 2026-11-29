@@ -149,6 +149,10 @@
     return HAN.test(cause) ? translate(cause) : cause;
   };
   const wrapped = [
+    // Issue LOOP scope (internal/httpapi/issues.go requireWorkflowInIssueProject). Names in
+    // 「」 are user data; only the built-in 默认流程 playbook name is translated.
+    [/流程「(.+?)」里的 LOOP「(.+?)」不属于当前项目且未共享，请在项目设置里调整该流程，或为需求直接选择 LOOP(?=\s*$)/, (_, book, loop) => `LOOP "${loop}" in the flow "${book === '默认流程' ? translate(book) : book}" isn't in this project and isn't shared. Adjust the flow in project settings, or choose a LOOP for the requirement`],
+    [/LOOP「(.+?)」不属于当前项目且未共享(?=\s*$)/, (_, loop) => `LOOP "${loop}" isn't in this project and isn't shared`],
     // First, so a cause ending in 不存在 etc. is not taken for a reference by the rules below.
     [new RegExp(`共享任务引用资产不可用：共享 ${REF} 失败：(.+?)(?=\\s*$)`), (_, ref, cause) => `${SHARED_REF}failed to share ${ref}: ${shareCause(cause)}`],
     [new RegExp(`共享任务引用资产不可用：${REF} 不存在或尚未共享(?=\\s*$)`), (_, ref) => `${SHARED_REF}${ref} doesn't exist or isn't shared yet`],

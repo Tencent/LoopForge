@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadApp } from '../lib/load-app.mjs';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import vm from 'node:vm';
+import { JSDOM } from 'jsdom';
+import { loadApp, WEB_ROOT } from '../lib/load-app.mjs';
 
 // A requirement only offers the LOOPs its own project can run: its own, shared
 // ones and generic templates. Moving it to another project in the editor
@@ -47,4 +51,21 @@ test('issue LOOP choices follow the project the requirement is saved to', async 
   const pane = app.evaluate(`noSOPPaneHTML({id:'iss-b',projectId:'scope-b',kind:'requirement',sopMode:'none'})`);
   assert.match(pane, /value="b-own"/);
   assert.doesNotMatch(pane, /value="a-private"/);
+});
+
+// The server refuses another project's LOOP with an error the English UI shows
+// whole; LOOP and flow names are user data and stay as written.
+test('issue LOOP scope errors read in English', async () => {
+  const dom = new JSDOM('<html data-lang="en"><body></body></html>', { runScripts: 'outside-only', url: 'http://127.0.0.1/' });
+  for (const file of ['i18n-en.js', 'i18n.js']) {
+    new vm.Script(await readFile(path.join(WEB_ROOT, file), 'utf8'), { filename: file }).runInContext(dom.getInternalVMContext());
+  }
+  const t = (text) => dom.window.lfTranslate(text);
+  assert.equal(t('LOOP「甲 私有部署」不属于当前项目且未共享'), 'LOOP "甲 私有部署" isn\'t in this project and isn\'t shared');
+  assert.equal(t('流程「完整交付」里的 LOOP「甲 共享后取消」不属于当前项目且未共享，请在项目设置里调整该流程，或为需求直接选择 LOOP'),
+    'LOOP "甲 共享后取消" in the flow "完整交付" isn\'t in this project and isn\'t shared. Adjust the flow in project settings, or choose a LOOP for the requirement');
+  assert.equal(t('流程「默认流程」里的 LOOP「代码审查」不属于当前项目且未共享，请在项目设置里调整该流程，或为需求直接选择 LOOP'),
+    'LOOP "代码审查" in the flow "Default LOOP" isn\'t in this project and isn\'t shared. Adjust the flow in project settings, or choose a LOOP for the requirement');
+  assert.equal(t('保存失败：LOOP「代码审查」不属于当前项目且未共享'), 'Save failed: LOOP "代码审查" isn\'t in this project and isn\'t shared');
+  assert.equal(t('密码需 6–72 个字节（一个汉字占 3 个字节）'), 'Passwords must be 6–72 bytes (a Chinese character takes 3 bytes)');
 });

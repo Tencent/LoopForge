@@ -130,3 +130,77 @@ func TestIssueWorkflowMustBeVisibleInIssueProject(t *testing.T) {
 		t.Fatalf("own LOOP dispatch: %+v", task)
 	}
 }
+
+// A project's default playbook may point at another project's LOOP that was
+// shared and later unshared. Creating a requirement without a LOOP is still
+// refused, but the error says the LOOP came from the playbook instead of
+// naming a LOOP the caller never picked; a visible playbook LOOP keeps being
+// filled in, and opting out of LOOPs or picking one explicitly still works.
+func TestIssuePlaybookLoopNoLongerVisibleNamesThePlaybook(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	approval := []domain.WorkflowNode{{ID: "approval", Name: "Approval", Type: "approval", MaxAttempts: 1}}
+	for _, wf := range []domain.WorkflowDefinition{
+		{ID: "pb-a-unshared", Name: "A 取消共享", ProjectID: "pb-a"},
+		{ID: "pb-a-shared", Name: "A 共享", ProjectID: "pb-a", Shared: true},
+		{ID: "pb-b-own", Name: "B 自有", ProjectID: "pb-b"},
+	} {
+		wf.Version, wf.SandboxProfileID, wf.Nodes = 1, "test-native", approval
+		if err := st.PutWorkflow(wf); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range []domain.Project{
+		{ID: "pb-a", Name: "A", OwnerID: 1},
+		{ID: "pb-b", Name: "B", OwnerID: 1, WorkflowID: "pb-a-unshared", SOPPlaybooks: []domain.SOPPlaybook{{ID: "full", Name: "完整交付", Default: true, Bindings: []domain.IssueSOPBinding{{WorkflowID: "pb-a-unshared", Order: 1}}}}},
+		{ID: "pb-c", Name: "C", OwnerID: 1, WorkflowID: "pb-a-shared", SOPPlaybooks: []domain.SOPPlaybook{{ID: "full", Name: "完整交付", Default: true, Bindings: []domain.IssueSOPBinding{{WorkflowID: "pb-a-shared", Order: 1}}}}},
+		// Only a default LOOP: it is offered as the 默认流程 playbook.
+		{ID: "pb-d", Name: "D", OwnerID: 1, WorkflowID: "pb-a-unshared"},
+	} {
+		if err := st.PutProject(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := engine.New(st, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces")))
+	h := New(st, e, tracker.NewService(), "", "")
+
+	for project, want := range map[string]string{
+		"pb-b": "流程「完整交付」里的 LOOP「A 取消共享」不属于当前项目且未共享，请在项目设置里调整该流程，或为需求直接选择 LOOP",
+		"pb-d": "流程「默认流程」里的 LOOP「A 取消共享」不属于当前项目且未共享，请在项目设置里调整该流程，或为需求直接选择 LOOP",
+	} {
+		body := requestJSON[map[string]string](t, h, http.MethodPost, "/api/issues", map[string]any{
+			"projectId": project, "title": "没选 LOOP", "kind": "requirement",
+		}, http.StatusBadRequest)
+		if body["error"] != want {
+			t.Fatalf("%s error = %q", project, body["error"])
+		}
+	}
+	// Picking the unshared LOOP explicitly keeps the plain message.
+	body := requestJSON[map[string]string](t, h, http.MethodPost, "/api/issues", map[string]any{
+		"projectId": "pb-b", "title": "显式选取消共享的 LOOP", "kind": "requirement", "workflowId": "pb-a-unshared",
+	}, http.StatusBadRequest)
+	if body["error"] != "LOOP「A 取消共享」不属于当前项目且未共享" {
+		t.Fatalf("explicit error = %q", body["error"])
+	}
+	own := requestJSON[domain.Issue](t, h, http.MethodPost, "/api/issues", map[string]any{
+		"projectId": "pb-b", "title": "显式选自有 LOOP", "kind": "requirement", "workflowId": "pb-b-own",
+	}, http.StatusOK)
+	if own.WorkflowID != "pb-b-own" {
+		t.Fatalf("explicit own LOOP: %+v", own)
+	}
+	none := requestJSON[domain.Issue](t, h, http.MethodPost, "/api/issues", map[string]any{
+		"projectId": "pb-b", "title": "不使用 LOOP", "kind": "requirement", "sopMode": "none",
+	}, http.StatusOK)
+	if none.WorkflowID != "" {
+		t.Fatalf("sopMode none got a LOOP: %+v", none)
+	}
+	visible := requestJSON[domain.Issue](t, h, http.MethodPost, "/api/issues", map[string]any{
+		"projectId": "pb-c", "title": "默认组合里是共享 LOOP", "kind": "requirement",
+	}, http.StatusOK)
+	if visible.WorkflowID != "pb-a-shared" {
+		t.Fatalf("visible playbook LOOP not filled in: %+v", visible)
+	}
+}

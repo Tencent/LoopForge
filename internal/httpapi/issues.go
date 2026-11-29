@@ -286,11 +286,16 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			c.JSON(400, map[string]string{"error": "project not found"})
 			return
 		}
-		h.bindRequirementPlaybook(&v)
+		playbook := h.bindRequirementPlaybook(&v)
 		// Check a new binding, or a kept one when the requirement moves to
 		// another project; an unchanged legacy binding is reported on dispatch.
 		if !found || v.WorkflowID != existing.WorkflowID || v.ProjectID != existing.ProjectID {
 			if err := requireWorkflowInIssueProject(h.repo, v.WorkflowID, v.ProjectID); err != nil {
+				// The caller did not pick this LOOP: the playbook did, after
+				// another project unshared it. Say where it came from.
+				if playbook != "" {
+					err = HTTPError{http.StatusBadRequest, fmt.Sprintf("流程「%s」里的 %s，请在项目设置里调整该流程，或为需求直接选择 LOOP", playbook, err.Error())}
+				}
 				respond(c, err)
 				return
 			}
@@ -867,13 +872,16 @@ func requireWorkflowInIssueProject(store *repo.Store, workflowID, projectID stri
 	return HTTPError{http.StatusBadRequest, fmt.Sprintf("LOOP「%s」不属于当前项目且未共享", name)}
 }
 
-func (h issuesHandlers) bindRequirementPlaybook(issue *domain.Issue) {
+// bindRequirementPlaybook fills the playbook of a requirement and, when it
+// names no LOOP, the playbook's first LOOP. It returns the playbook's name
+// when that LOOP was filled in, so errors about it can say where it came from.
+func (h issuesHandlers) bindRequirementPlaybook(issue *domain.Issue) string {
 	if issue == nil || !domain.IsRequirementWorkItem(*issue) || issue.WithoutSOP() {
-		return
+		return ""
 	}
 	project, ok := h.repo.Project(issue.ProjectID)
 	if !ok {
-		return
+		return ""
 	}
 	if id := strings.TrimSpace(issue.PlaybookID); id != "" {
 		if _, found := project.Playbook(id); !found {
@@ -889,12 +897,14 @@ func (h issuesHandlers) bindRequirementPlaybook(issue *domain.Issue) {
 	if !found {
 		book, found = project.DefaultPlaybook()
 	}
-	if !found || len(book.Bindings) == 0 {
-		return
+	if !found || len(book.Bindings) == 0 || strings.TrimSpace(issue.WorkflowID) != "" {
+		return ""
 	}
-	if strings.TrimSpace(issue.WorkflowID) == "" {
-		issue.WorkflowID = book.Bindings[0].WorkflowID
+	issue.WorkflowID = book.Bindings[0].WorkflowID
+	if name := strings.TrimSpace(book.Name); name != "" {
+		return name
 	}
+	return book.ID
 }
 
 func (h issuesHandlers) assignIssueWorkflow(issue *domain.Issue, workflowID string) error {
