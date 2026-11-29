@@ -41,6 +41,7 @@ test('Qoder credential errors open the matching personal setting', async t => {
   const app = await settings(t);
   assert.equal(app.evaluate(`credentialHint('Qoder CLI 拒绝了你的个人访问令牌（PAT）').field`), 'agentCli.qoder');
   assert.equal(app.evaluate(`credentialHint('请先在个人配置中配置 Qoder CLI PAT 后再使用 Qoder CLI 模型').field`), 'agentCli.qoder');
+  assert.equal(app.evaluate(`credentialHint('请先在个人配置中配置 Qoder CLI 凭据后再使用 Qoder CLI 模型').field`), 'agentCli.qoder');
 });
 
 test('English Qoder credential and runner copy is translated', async t => {

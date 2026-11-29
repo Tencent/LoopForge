@@ -82,9 +82,9 @@ function gotoCredential(name,sshRemote){
 // sync with chatbot/src/credentials.js.
 const CREDENTIAL_FIELDS={codeBuddyApiKey:'CodeBuddy API Key',codexApiKey:'Codex API Key',claudeCodeApiKey:'Claude Code API Key',gitToken:'GitHub Git Token',gitSshKey:'Git SSH 密钥',gitHttpCredentials:'Git 访问令牌','agentCli.qoder':'Qoder CLI PAT'};
 const CREDENTIAL_RULES=[
-  ['agentCli.qoder',/Qoder(?: CLI)?[^。\n]{0,24}(?:PAT|个人访问令牌)|Qoder[^。\n]{0,24}拒绝了你的/i],
-  ['codexApiKey',/Codex[^。\n]{0,16}API Key/i],
-  ['claudeCodeApiKey',/Claude Code[^。\n]{0,16}API Key/i],
+  ['agentCli.qoder',/Qoder(?: CLI)?[^。\n]{0,24}(?:PAT|个人访问令牌|凭据)|Qoder[^。\n]{0,24}拒绝了你的/i],
+  ['codexApiKey',/Codex[^。\n]{0,16}(?:API Key|凭据)/i],
+  ['claudeCodeApiKey',/Claude Code[^。\n]{0,16}(?:API Key|凭据)/i],
   ['codeBuddyApiKey',/CodeBuddy[^。\n]{0,20}(API Key|Key|凭据)|拒绝了你的 API Key/i],
   ['gitSshKey',/Git SSH (?:密钥|私钥)/i],
   ['gitToken',/Git Token|工蜂[^。\n]{0,12}令牌|could not read Username|Authentication failed|HTTP Basic: Access denied|terminal prompts disabled|requested URL returned error: 40[13]/i],

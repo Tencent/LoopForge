@@ -63,6 +63,7 @@ Object.assign(window.LF_I18N_EN,{
 "请输入 Qoder 个人访问令牌（PAT）":"Enter your Qoder personal access token (PAT)",
 "未配置 Qoder CLI PAT，选择后去个人配置填写":"Qoder CLI PAT is not configured. Add it in Personal settings after selecting Qoder CLI.",
 "请先在个人配置中配置 Qoder CLI PAT 后再使用 Qoder CLI 模型":"Configure your Qoder CLI PAT in Personal settings before using Qoder CLI models.",
+"请先在个人配置中配置 Qoder CLI 凭据后再使用 Qoder CLI 模型":"Configure your Qoder CLI credentials in Personal settings before using Qoder CLI models.",
 "请在个人配置中填写 Qoder CLI PAT":"Enter the Qoder CLI PAT in Personal settings",
 "Qoder CLI PAT 说明":"Qoder CLI PAT help",
 "说明":"Help",

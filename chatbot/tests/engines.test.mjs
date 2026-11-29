@@ -8,8 +8,10 @@ test("Qoder CLI uses PAT wording and stays locked to its native sessions", () =>
   const qoder = EXECUTORS.find(engine => engine.id === "qoder");
   assert.equal(qoder.label, "Qoder CLI");
   assert.match(qoder.detail, /PAT/);
-  assert.match(engineMissingKeyMessage(qoder), /Qoder CLI PAT/);
-  assert.match(engineDetail({...qoder, configured:false}, []), /PAT/);
+  const engine = {...qoder, name:qoder.label, configured:false};
+  assert.equal(engineMissingKeyMessage(engine), "请先在个人配置中配置 Qoder CLI 凭据后再使用 Qoder CLI 模型");
+  assert.equal(engineDetail(engine, []), "未配置 Qoder CLI 凭据，选择后去个人配置填写");
+  assert.equal(engineMissingKeyMessage({id:"cursor", name:"Cursor CLI"}), "请先在个人配置中配置 Cursor CLI 凭据后再使用 Cursor CLI 模型");
   assert.equal(conversationEngine([{role:"assistant", model:"qoder:Auto", content:"ok"}], [], "codex"), "qoder");
 });
 

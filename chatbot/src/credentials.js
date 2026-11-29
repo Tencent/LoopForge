@@ -156,9 +156,9 @@ export function credentialGuide(field, owner) {
 }
 
 const RULES = [
-  ["agentCli.qoder", /Qoder(?: CLI)?[^。\n]{0,24}(?:PAT|个人访问令牌)|Qoder[^。\n]{0,24}拒绝了你的/i],
-  ["codexApiKey", /Codex[^。\n]{0,16}API Key/i],
-  ["claudeCodeApiKey", /Claude Code[^。\n]{0,16}API Key/i],
+  ["agentCli.qoder", /Qoder(?: CLI)?[^。\n]{0,24}(?:PAT|个人访问令牌|凭据)|Qoder[^。\n]{0,24}拒绝了你的/i],
+  ["codexApiKey", /Codex[^。\n]{0,16}(?:API Key|凭据)/i],
+  ["claudeCodeApiKey", /Claude Code[^。\n]{0,16}(?:API Key|凭据)/i],
   [
     "codeBuddyApiKey",
     /CodeBuddy[^。\n]{0,20}(API Key|Key|凭据)|拒绝了你的 API Key/i,

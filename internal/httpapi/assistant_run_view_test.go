@@ -133,6 +133,9 @@ func TestAssistantCredentialProblemPointsQoderAtPATPage(t *testing.T) {
 	if fix := assistantCredentialProblem("请先在个人配置中配置 Qoder CLI PAT 后再使用 Qoder CLI 模型", ""); fix == nil || fix.Field != "agentCli.qoder" {
 		t.Fatalf("missing Qoder PAT must route to the credential field: %+v", fix)
 	}
+	if fix := assistantCredentialProblem(assistantEngineMissingKey("qoder"), ""); fix == nil || fix.Field != "agentCli.qoder" {
+		t.Fatalf("missing Qoder credential must route to the credential field: %+v", fix)
+	}
 }
 
 func TestAssistantCredentialProblemPointsCodeBuddyAtEveryKeyPage(t *testing.T) {

@@ -104,16 +104,16 @@ var assistantCredentialRules = []struct {
 	help         string
 	steps        []string
 }{
-	{"agentCli.qoder", "Qoder CLI PAT", regexp.MustCompile(`(?i)Qoder(?: CLI)?[^。\n]{0,24}(?:PAT|个人访问令牌)|Qoder[^。\n]{0,24}拒绝了你的`), "https://qoder.com/account/integrations", []string{
+	{"agentCli.qoder", "Qoder CLI PAT", regexp.MustCompile(`(?i)Qoder(?: CLI)?[^。\n]{0,24}(?:PAT|个人访问令牌|凭据)|Qoder[^。\n]{0,24}拒绝了你的`), "https://qoder.com/account/integrations", []string{
 		"打开 Qoder 账户的集成设置，创建个人访问令牌（PAT）",
 		"到 LoopForge「个人配置 → Qoder CLI PAT」粘贴 PAT 并保存",
 		"回到运行重试失败节点",
 	}},
-	{"codexApiKey", "Codex API Key", regexp.MustCompile(`(?i)Codex[^。\n]{0,16}API Key`), "", []string{
+	{"codexApiKey", "Codex API Key", regexp.MustCompile(`(?i)Codex[^。\n]{0,16}(?:API Key|凭据)`), "", []string{
 		"到 LoopForge「个人配置 → Codex API Key」填写 Key（及 Base URL）并保存，或把执行机器的认证方式切回本机登录",
 		"回到运行重试失败节点",
 	}},
-	{"claudeCodeApiKey", "Claude Code API Key", regexp.MustCompile(`(?i)Claude Code[^。\n]{0,16}API Key`), "", []string{
+	{"claudeCodeApiKey", "Claude Code API Key", regexp.MustCompile(`(?i)Claude Code[^。\n]{0,16}(?:API Key|凭据)`), "", []string{
 		"到 LoopForge「个人配置 → Claude Code API Key」填写 Key（及 Base URL）并保存，或把执行机器的认证方式切回本机登录",
 		"回到运行重试失败节点",
 	}},

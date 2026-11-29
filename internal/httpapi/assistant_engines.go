@@ -253,10 +253,7 @@ func assistantEngineSwitchRefusal(locked, model string) string {
 }
 
 func assistantEngineMissingKey(engine string) string {
-	if engine == runtime.AgentCLIQoder {
-		return "请先在个人配置中配置 Qoder CLI PAT 后再使用 Qoder CLI 模型"
-	}
-	return fmt.Sprintf("请先在个人配置中配置 %s API Key 后再使用 %s 模型", assistantEngineLabel(engine), assistantEngineLabel(engine))
+	return fmt.Sprintf("请先在个人配置中配置 %s 凭据后再使用 %s 模型", assistantEngineLabel(engine), assistantEngineLabel(engine))
 }
 
 // assistantTurnUser checks personal credentials or the chosen runner login.
