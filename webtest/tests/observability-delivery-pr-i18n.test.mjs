@@ -175,6 +175,11 @@ for (const lang of ['en', 'zh']) {
       assert.ok(csv.includes(value), `CSV missing ${value}`);
       assert.ok(doc.body.textContent.includes(value), `report missing ${value}`);
     }
+    assert.ok(app.evaluate(`obsCsvFileName('')`).startsWith(en ? 'details-' : '明细-'), 'CSV file name fallback follows the language');
+    const reportName = await app.evaluate(`(async()=>{let name='';URL.createObjectURL=()=>'blob:report';URL.revokeObjectURL=()=>{};
+      const click=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){name=this.download};
+      try{await exportObsReport()}finally{HTMLAnchorElement.prototype.click=click}return name})()`);
+    assert.ok(reportName.startsWith(en ? 'LoopForge-usage-report-' : 'LoopForge用量报告-'), `report file name ${reportName}`);
     if (en) {
       let copy = doc.body.textContent;
       for (const name of [TITLE, LOOP, OWNER, PROJECT]) copy = copy.replaceAll(name, '');
