@@ -1584,6 +1584,92 @@ Object.assign(window.LF_I18N_EN, {
   "自动分配失败": "Auto-assign failed",
 });
 
+// LOOP designer chrome (palette, canvas, flow settings, step properties), the
+// Runs live indicator and filters, and the Requirements source label. These
+// were rendered in Chinese or came out half-translated from fragments.
+Object.assign(window.LF_I18N_EN, {
+  // Node palette (index.html, flow-palette.js).
+  "节点库": "Node library",
+  "搜索角色或节点": "Search roles or nodes",
+  "收起节点库": "Collapse node library",
+  "控制": "Control",
+  "协作": "Collaboration",
+  "Shell / Python 命令": "Shell / Python commands",
+  "跑完另一条流程再继续": "Run another LOOP, then continue",
+  "构建静态站点并归档": "Build a static site and archive it",
+  "停下等待人工确认": "Pause for human approval",
+  "拖到画布放置，或点击添加": "Drag onto the canvas, or click to add",
+  // Canvas, toolbar and step cards (index.html, flows.js).
+  "从左侧节点库拖入第一个步骤": "Drag your first step in from the node library",
+  "用 AI 对话辅助编排": "Design with AI chat",
+  "AI 编排": "AI design",
+  "从模板创建": "From template",
+  "运行沙箱 · 点击修改": "Run sandbox · click to change",
+  "放弃修改，恢复到上次保存": "Discard changes and restore the last save",
+  "所有修改已保存": "All changes saved",
+  "当前内容已发布，修改后可发布新版本": "Published. Make changes to publish a new version",
+  "发布为新版本": "Publish as a new version",
+  "正在发布": "Publishing",
+  "拖到下一步": "Drag to the next step",
+  "拖到失败时要打回的步骤": "Drag to the step to send back to on failure",
+  "缩小": "Zoom out",
+  "放大": "Zoom in",
+  "重置为 100%": "Reset to 100%",
+  "步骤属性": "Step properties",
+  "重命名步骤": "Rename step",
+  "编辑属性": "Edit properties",
+  // Edge tooltips read "<step> → <step> · 点击删除"; step names stay as written.
+  "点击删除": "click to delete",
+  "点击取消": "click to remove",
+  // LOOP settings panel and notification editor (index.html, notification-editor.js).
+  "本次运行的所有节点共用所选沙箱。选「由 Agent 选择」后，每次运行按项目和任务决定。": "All steps in a run share the selected sandbox. With \u201cLet the agent choose\u201d, each run picks one based on the project and task.",
+  "沙箱提供运行工具与依赖。模型和 Git 根据任务责任人的执行凭据认证。": "The sandbox provides runtime tools and dependencies. Models and Git authenticate with the task owner's execution credentials.",
+  "LOOP 通知": "LOOP notifications",
+  "选一个 Bot，自动接收提醒与完成汇报": "Pick a Bot to receive alerts and completion reports",
+  "通知 Bot": "Notification Bot",
+  "不启用通知": "No notifications",
+  "选中后自动提醒失败、待人工处理，并在 LOOP 完成后发送汇报。": "Once selected, it alerts on failures and pending human actions, and sends a report when the LOOP finishes.",
+  "仅在需要介入时发送标准提醒": "Sends a standard alert only when someone needs to step in",
+  "整个 LOOP 完成后，汇总所有节点的状态与结果": "When the whole LOOP finishes, summarises the status and result of every step",
+  "刷新 Bot": "Refresh Bots",
+  "Bot 管理": "Manage Bots",
+  "正在获取本项目机器人…": "Loading this project's Bots…",
+  // Step properties drawer (flows.js).
+  "主配置": "Main settings",
+  "角色配置": "Role settings",
+  "校验顺序": "Check order",
+  "高级": "Advanced",
+  "平台内建": "Built-in",
+  "执行器": "Executor",
+  "还没写职责，可在角色定义里补": "No responsibilities yet. Add them in Roles",
+  "关联知识库": "Linked knowledge",
+  "重试用尽后标记失败；运行页可以人工通过该节点继续下游。": "Marked failed after retries run out; you can pass the step by hand on the Run page to continue downstream.",
+  "运行到该节点时用所选模型构建静态站点，不必再手写脚本节点；Run 成功后平台归档预览。它只有成功出口。": "Builds a static site with the selected model when the run reaches this step, so no script step is needed; the platform archives the preview after the run succeeds. It only has a success outlet.",
+  "跟随责任人默认执行器": "Owner's default executor",
+  "运行时跟随责任人默认执行器": "Uses the owner's default executor at run time",
+  "跟随责任人默认模型": "Owner's default model",
+  "从左侧「成功」出口连到下一步；预览节点没有失败出口": "Connect the \u201cSuccess\u201d outlet to the next step; preview steps have no failure outlet",
+  "需要确认什么（可选）": "What to confirm (optional)",
+  "例如：检查 MR 的改动范围和测试结果，确认可以上线": "e.g. Check the MR's scope and test results, and confirm it can ship",
+  "确认步骤会停在「待我确认」，批准后才继续；这段说明会和上下游一起展示给确认人。": "The approval step waits in \u201cNeeds review\u201d and continues once approved; the approver sees this note with the upstream and downstream context.",
+  "重置目标步骤及其下游后重跑。也可以从节点的「失败打回」出口直接拖线。": "Resets the target step and its downstream, then reruns. You can also drag a line from the step's \u201cSend back on failure\u201d outlet.",
+  "工作区重建时先执行（脚本需可重复执行）": "Runs first when the workspace is rebuilt (the script must be safe to rerun)",
+  "Agent 完成任务后必须先调用 submit_gate_result 提交终态；缺失时自动恢复同一会话重试。": "After its task the Agent must call submit_gate_result with the final state; if it doesn't, the same session resumes and retries.",
+  // Runs list (index.html, runs.js).
+  "实时更新中": "Live updates",
+  "运行指标": "Run metrics",
+  "运行列表": "Run list",
+  "按状态筛选": "Filter by status",
+  "按 LOOP 筛选": "Filter by LOOP",
+  "查看详情": "View details",
+  // Requirements list (index.html, issues.js, issue-model.js).
+  "平台新建": "Platform",
+  "工蜂": "Gongfeng",
+  "已提 MR 但还没合入的 MR 数（按 MR 计，点击只看涉及的需求）": "Open MRs not merged yet (counted per MR; click to show the requirements involved)",
+  "这条需求不使用 LOOP": "This requirement uses no LOOP",
+  "这条需求不使用 LOOP，在对话里澄清和改代码": "This requirement uses no LOOP; clarify and change code in chat",
+});
+
 // These sentences cross markup boundaries. Keep separators and spaces in
 // the translated text nodes so emphasis, listeners and other markup survive.
 window.LF_I18N_INLINE_EN = {

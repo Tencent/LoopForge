@@ -162,7 +162,8 @@ test('English mode keeps styled sibling blocks on their own lines', async () => 
 
   const sec = d.getElementById('sec');
   assert.equal(sec.children.length, 3, `section head collapsed into: ${sec.innerHTML}`);
-  assert.equal(sec.querySelector('b').textContent, 'LOOP 通知');
+  assert.equal(sec.querySelector('b').textContent, 'LOOP notifications');
+  assert.equal(sec.querySelector('small').textContent, 'Pick a Bot to receive alerts and completion reports');
   assert.ok(sec.querySelector('span.sec-dot'));
 
   const label = d.getElementById('label');
