@@ -150,6 +150,13 @@ test('sending a run back prompts and toasts in English, with the step name as ty
   t.after(() => header.window.close());
   assert.equal(translatedHeader.querySelector('#confirmTitle').textContent, 'Send work back to “开发实现”');
   assert.equal(translatedHeader.querySelector('#confirmMessage').textContent, 'This resets “开发实现” and everything after it. Enter the reason:');
+  // The input label defaults to the title, so it must keep the step name as typed as well.
+  const label = app.document.querySelector('#confirmPromptLabel');
+  assert.equal(label.textContent, 'Send work back to “开发实现”');
+  assert.ok(label.hasAttribute('data-i18n-data'), 'prompt label must not be re-translated piecewise');
+  const { dom: promptWrap, card: translatedWrap } = await translatedInEnglish(app.document.querySelector('#confirmPromptWrap').outerHTML);
+  t.after(() => promptWrap.window.close());
+  assert.equal(translatedWrap.querySelector('#confirmPromptLabel').textContent, 'Send work back to “开发实现”');
   app.document.querySelector('#confirmOkBtn').click();
   await pending;
   await new Promise(r => setTimeout(r, 50));
@@ -204,6 +211,7 @@ test('the next dialog after a reject prompt translates its own title again', asy
   const prompt = app.evaluate(`afPrompt({title:'退回上游「开发实现」重做',titleData:true,message:'x',messageData:true})`);
   await new Promise(r => setTimeout(r, 20));
   assert.ok(app.document.querySelector('#confirmTitle').hasAttribute('data-i18n-data'));
+  assert.ok(app.document.querySelector('#confirmPromptLabel').hasAttribute('data-i18n-data'));
   app.document.querySelector('#confirmCancelBtn').click();
   await prompt;
   const confirm = app.evaluate(`afConfirm({title:'操作确认',message:'确定要继续吗？'})`);
@@ -212,6 +220,18 @@ test('the next dialog after a reject prompt translates its own title again', asy
   assert.ok(!app.document.querySelector('#confirmMessage').hasAttribute('data-i18n-data'), 'message marker leaked into the next dialog');
   app.document.querySelector('#confirmCancelBtn').click();
   await confirm;
+  // A later prompt with its own label (or no titleData) translates that label normally.
+  const next = app.evaluate(`afPrompt({title:'重命名',label:'新名称'})`);
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(!app.document.querySelector('#confirmPromptLabel').hasAttribute('data-i18n-data'), 'label marker leaked into the next prompt');
+  app.document.querySelector('#confirmCancelBtn').click();
+  await next;
+  const own = app.evaluate(`afPrompt({title:'退回上游「开发实现」重做',titleData:true,label:'返工原因'})`);
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(app.document.querySelector('#confirmTitle').hasAttribute('data-i18n-data'));
+  assert.ok(!app.document.querySelector('#confirmPromptLabel').hasAttribute('data-i18n-data'), 'an explicit label is not user data');
+  app.document.querySelector('#confirmCancelBtn').click();
+  await own;
 });
 
 test('bulk bar reads in English and keeps the count in sync', async (t) => {

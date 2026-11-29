@@ -215,10 +215,10 @@ function afNextDialog(){
   if(rerunFields)rerunFields.hidden=true;
   const okBtn=$('#confirmOkBtn'),cancelBtn=$('#confirmCancelBtn');
   cancelBtn.hidden=false;
-  // afConfirm/afPrompt({messageData,titleData}) mark the shared title and message nodes for one
-  // dialog; clear them first so afAlert and other setups that write them directly translate normally.
-  $('#confirmMessage')?.removeAttribute('data-i18n-data');
-  $('#confirmTitle')?.removeAttribute('data-i18n-data');
+  // afConfirm/afPrompt({messageData,titleData}) mark the shared title, message and prompt
+  // label nodes for one dialog; clear them first so afAlert and other setups that write them directly
+  // translate normally.
+  for(const sel of ['#confirmMessage','#confirmTitle','#confirmPromptLabel'])$(sel)?.removeAttribute('data-i18n-data');
   let opened;
   try{opened=job.setup(modal)||{}}catch(err){job.resolve(null);console.error(err);return afNextDialog()}
   window.HuiPopover?.closeAll?.();
@@ -319,6 +319,8 @@ function afPrompt(options, defaultVal=''){
     multi.hidden=!opt.multiline;
     const promptLabel=$('#confirmPromptLabel');
     $('#confirmPromptWrap').hidden=false;
+    // The label repeats the title when no label is given, so it carries the same user data.
+    if(opt.titleData&&!opt.label)promptLabel.setAttribute('data-i18n-data','');
     promptLabel.textContent=opt.label||title;
     promptLabel.htmlFor=promptInput.id;
     promptInput.value=opt.defaultValue||'';
