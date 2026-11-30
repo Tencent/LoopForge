@@ -215,3 +215,11 @@ test('Escape in the requirement composer asks in English before discarding', asy
   assertEnglishDialog(app.evaluate(`window.__captured[0]`));
   assert.equal(app.evaluate(`document.getElementById('requirementModal').classList.contains('open')`), true);
 });
+
+test('a restricted project card keeps the user-provided name in English', async (t) => {
+  const app = await loadApp(); t.after(app.close);
+  const window = await englishPage(); t.after(() => window.close());
+  const html = app.evaluate(`projectCardHTML({id:'external',key:'EX',name:${JSON.stringify(NAME)},restricted:true})`);
+  const card = await rendered(window, html);
+  assert.equal(card.querySelector('h3 span').textContent, NAME);
+});
