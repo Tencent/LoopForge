@@ -375,7 +375,8 @@ function liveSOPCards(root){return [...root.querySelectorAll('.sop-card:not(.is-
 function openSOPDesigner(id,missing='LOOP 不存在或已删除'){
   const wf=(state.data.workflows||[]).find(x=>x.id===id);
   if(!wf)return toast(missing);
-  state.workflow=clone(wf);state.selectedNode=null;renderWorkflowMeta();renderCanvas();renderProperties();switchView('flow');
+  state.workflow=clone(wf);state.selectedNode=null;if(typeof markWorkflowClean==='function')markWorkflowClean();renderWorkflowMeta();renderCanvas();renderProperties();switchView('flow');
+  if(typeof syncWorkflowFromServer==='function')void syncWorkflowFromServer(id);
 }
 function activateSOPCard(card){
   if(card.dataset.genericId)openGenericTemplateModal(card.dataset.genericId);
@@ -476,11 +477,8 @@ async function adoptGenericTemplate(){
   const button=$('#confirmGenericTemplate');button.disabled=true;button.textContent='复制中…';
   try{
     const copied=await api(`/api/workflows/${encodeURIComponent(src.id)}/clone`,{method:'POST',body:JSON.stringify({id:uid('sop'),name:src.name.replace(/^通用/,''),owner:src.owner||'',projectId:state.projectFilter})});
-    state.data.workflows.unshift(copied);
+    await reloadCatalogAfterAdoption(copied);
     state.workflow=clone(copied);state.selectedNode=null;state.sopScope='project';markWorkflowClean();
-    // The clone endpoint also copies the template roles into the project; the
-    // canvas resolves node roles from this list, so refresh it before drawing.
-    try{const agents=await api('/api/agents',{silent:true});if(Array.isArray(agents))state.data.agents=agents}catch{}
     $('#genericTemplateModal').classList.remove('open');
     renderAll();switchView('flow');
     const missing=genericRequirementRows(copied).filter(r=>!r.ok);
@@ -511,5 +509,5 @@ function renderSOPCatalog(){
   restoreSOPCatalogFocus(sopCatalog,focus);
   syncSOPCardMenu(sopCatalog);
 }
-async function refreshWorkflowMetrics(){try{const opt={silent:true};const [metrics,runs]=await Promise.all([api('/api/workflow-metrics'+projectQuery(),opt),api('/api/runs',opt)]);state.data.workflowMetrics=metrics;state.data.runs=runs;updateApprovalBadge();renderSOPCatalog()}catch(e){toast(e.message)}}
+async function refreshWorkflowMetrics(){try{const opt={silent:true};const [metrics,runs,workflows]=await Promise.all([api('/api/workflow-metrics'+projectQuery(),opt),api('/api/runs',opt),api('/api/workflows',opt).catch(()=>null)]);state.data.workflowMetrics=metrics;if(Array.isArray(workflows)){state.data.workflows=workflows;if(state.workflow?.id&&!state.workflowDirty){const fresh=workflows.find(w=>w.id===state.workflow.id);if(fresh&&(fresh.revision||0)>(state.workflow.revision||0)){state.workflow=clone(fresh);state.workflowSaved=clone(fresh)}}}state.data.runs=runs;updateApprovalBadge();renderSOPCatalog()}catch(e){toast(e.message)}}
 

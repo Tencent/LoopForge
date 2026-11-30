@@ -11,7 +11,7 @@ const state = {
   data:null, currentUser:null, authRequired:false, currentView:'', analytics:null, workflow:null, workflowSaved:null, workflowDirty:false, selectedNode:null, connectFrom:null, connectCursor:null, activeRun:null,
   selectedAgent:null, selectedRun:null, selectedRunNode:null, runFilter:'all', runQuery:'', runWorkflowFilter:'',
   selectedIssue:null, projectFilter:'', projectDraft:null, requirementIssueId:null, sourceFilter:'',
-  projectAdminDetailId:null, projectAdminTab:'basic', projectAdminQuery:'', projectAdminFilter:'all', projectDraftFor:'', projectDraftBase:null, projectIdentCustom:false, projectIdentSeed:'', projectAdminErrors:{},
+  projectAdminDetailId:null, projectAdminTab:'basic', projectAdminQuery:'', projectAdminFilter:'', projectDraftFor:'', projectDraftBase:null, projectIdentCustom:false, projectIdentSeed:'', projectAdminErrors:{},
   sopScope:'project', agentScope:'project', ruleScope:'project', skillScope:'project', sandboxScope:'project',
   issueRunFilter:'', issueStatusFilter:'', issueAssigneeFilter:'', issueQuery:'', issueView:localStorage.getItem('agentflow.issueView')||'table',
   assetType:'sandboxes', selectedAsset:null, assetQuery:'', assetDirty:false, mcpTab:'installed', mcpScope:'project', mcpMarket:[], mcpQuery:'', editingMCPId:'', poll:null, runStream:null,
@@ -213,6 +213,9 @@ function afNextDialog(){
   if(rerunFields)rerunFields.hidden=true;
   const okBtn=$('#confirmOkBtn'),cancelBtn=$('#confirmCancelBtn');
   cancelBtn.hidden=false;
+  // afConfirm({messageData}) marks the shared message node for one dialog; clear it first so afPrompt,
+  // afAlert and other setups that write #confirmMessage directly translate normally.
+  $('#confirmMessage')?.removeAttribute('data-i18n-data');
   let opened;
   try{opened=job.setup(modal)||{}}catch(err){job.resolve(null);console.error(err);return afNextDialog()}
   window.HuiPopover?.closeAll?.();
@@ -280,7 +283,10 @@ function afConfirm(options){
   return afOpenDialog(()=>{
     const danger=!!opt.danger;
     $('#confirmTitle').textContent=opt.title||(danger?'危险操作确认':'操作确认');
-    $('#confirmMessage').textContent=opt.message||'确定要继续吗？';
+    // messageData: the message quotes user data (a name), so English mode only takes whole-message dictionary hits.
+    const message=$('#confirmMessage');
+    if(opt.messageData)message.setAttribute('data-i18n-data','');
+    message.textContent=opt.message||'确定要继续吗？';
     const okBtn=$('#confirmOkBtn');
     okBtn.textContent=opt.confirmText||(danger?'确定执行':'确定');
     okBtn.className=`button ${danger?'danger-btn':'primary'}`;
@@ -978,6 +984,13 @@ async function boot(){
   state.data = Object.assign(state.data, shell);
   const savedProject=urlParams.get('projectId')||localStorage.getItem('agentflow.activeProject');
   state.projectFilter=(state.data.projects||[]).some(p=>p.id===savedProject)?savedProject:defaultProjectId(state.data.projects,state.currentUser?.id);
+  const linkedWorkflow=flowRouteId();
+  if(linkedWorkflow&&!openableWorkflow(linkedWorkflow)&&!catalogGeneric((state.data?.workflows||[]).find(w=>w.id===linkedWorkflow))){
+    // An explicit ?projectId wins; otherwise follow the LOOP to its project.
+    const linkedProject=urlParams.get('projectId')?'':linkedWorkflowProjectId(linkedWorkflow);
+    if(linkedProject){state.projectFilter=linkedProject;localStorage.setItem('agentflow.activeProject',linkedProject)}
+    else missingWorkflowLinkToast();
+  }
   state.workflow = clone(restoreOpenWorkflow());
   state.workflowSaved = clone(state.workflow);
   state.workflowDirty = false;
@@ -1096,6 +1109,11 @@ function bind(){
   $('#workflowName').oninput=e=>{if(!state.workflow)return;state.workflow.name=e.target.value;dirty()};
   $('#workflowOwner').oninput=e=>{if(!state.workflow)return;state.workflow.owner=e.target.value;dirty()};
   $('#workflowSandbox').onchange=e=>{if(!state.workflow)return;setSOPSandboxChoice(state.workflow,e.target.value);dirty()};
+  $('#workflowBrowserVerification').onchange=e=>{
+    if(flowReadOnly())return;
+    state.workflow.browserVerification=e.target.checked;
+    dirty();
+  };
   $('#workflowStatus').onchange=e=>{if(!state.workflow)return;state.workflow.status=e.target.value;dirty()};
   $('#workflowTags').oninput=e=>{if(!state.workflow)return;state.workflow.tags=e.target.value.split(',').map(x=>x.trim()).filter(Boolean);dirty()};
   $('#workflowMetricCategory').onchange=e=>{if(!state.workflow)return;state.workflow.metricCategory=e.target.value;dirty()};
@@ -1433,28 +1451,7 @@ function bind(){
   const issueDrawer=$('#issueDetailDrawer');
   if(issueDrawer&&issueDrawer.parentElement!==document.body)document.body.appendChild(issueDrawer);
   $$('[data-close-drawer]').forEach(el=>el.onclick=closeIssueDrawer);
-  $('#projectSwitcher').onchange=async e=>{
-    if(!await confirmAssetLeave()){e.target.value=state.projectFilter||'';return}
-    const frame=$('#chatNextFrame');
-    if(frame?.contentWindow)frame.contentWindow.postMessage({type:'agentflow-project-context',projectId:e.target.value},location.origin);
-    closeScheduleJobModal();
-    state.projectFilter=e.target.value;state.selectedIssue=null;
-    if(state.currentView==='aiSchedules')refreshAISchedules();
-    if(state.currentView==='runners')refreshRunners(true);
-    localStorage.setItem('agentflow.activeProject',state.projectFilter);
-    if($('#botsView')?.classList.contains('active'))loadBots();
-    if(state.currentView==='projectCredentials')loadProjectCredentialsPage();
-    resetListPages();
-    syncWorkflowToProject();
-    renderProjectSwitcher();renderIssues();renderSync();renderProjectAdmin();
-    renderSOPCatalog();renderAgents();renderAssets();renderMCPManagement();renderRuns();renderWorkflowMeta();
-    renderApprovals(true);
-    renderObsTabs();
-    if($('#dashboardView').classList.contains('active'))renderDashboard();
-    if($('#observabilityView').classList.contains('active'))refreshObs();
-    if($('#evolutionView')?.classList.contains('active')&&typeof renderEvolutionView==='function')renderEvolutionView();
-    if($('#sopsView').classList.contains('active'))refreshWorkflowMetrics();
-  };
+  $('#projectSwitcher').onchange=e=>selectProject(e.target.value);
   document.querySelectorAll('[data-scope-for]').forEach(bar=>{
     bar.querySelectorAll('[data-scope]').forEach(btn=>btn.onclick=()=>{
       const key=bar.dataset.scopeFor==='agent'?'agentScope':'sopScope';
@@ -1634,6 +1631,20 @@ function openIssueInChat(issue,opts){
 function reloadShellProjects(){
   return api('/api/bootstrap',{silent:true}).then(shell=>{Object.assign(state.data,shell);renderAll();return state.data.projects||[]});
 }
+// Adopting a built-in template copies its roles, rules, skills and default MCPs
+// into the project on the server. Reload the catalog lists the designer and the
+// role editor read from: otherwise every node of the new SOP shows an
+// unavailable role, and saving one of the new roles drops the project rules it
+// cannot see. The adopted SOP is kept even if the reload fails.
+async function reloadCatalogAfterAdoption(adopted){
+  try{
+    const shell=await api('/api/bootstrap',{silent:true});
+    for(const key of ['workflows','agents','rules','skills','mcpServers'])if(Array.isArray(shell?.[key]))state.data[key]=shell[key];
+  }catch{}
+  const workflows=state.data.workflows||(state.data.workflows=[]);
+  const index=workflows.findIndex(w=>w.id===adopted?.id);
+  if(index>=0)workflows[index]=adopted;else if(adopted?.id)workflows.unshift(adopted);
+}
 function mountNativeChat(){
   const frame=$('#chatNextFrame');
   if(!frame)return;
@@ -1650,6 +1661,10 @@ function mountNativeChat(){
         postNativeChatProject(frame);
         postQuickAccessReturn(frame);
         finishBootLoader();
+      }
+      if(message.type==='agentflow-chat-layout'){
+        const view=$('#collaborationView');
+        if(view)view.dataset.chatLayout=message.layout==='home'?'home':'conversation';
       }
       if(message.type==='agentflow-chat-session'){
         const id=message.sessionId||'';
@@ -2014,13 +2029,47 @@ async function applyAgentRoute(){
 }
 // Only LOOPs visible in the active project can be restored from the URL or localStorage.
 function openableWorkflow(id){return id?catalogWorkflows().find(w=>w.id===id)||null:null}
+// A #/flow/<id> link names one LOOP. It may be a platform template, which is
+// readable from any project and needs no project switch, or a LOOP owned by
+// another project the user can open, which the link follows. Anything else is
+// left alone so a wrong id never silently opens a different LOOP.
+function linkedWorkflowRoute(id){
+  if(!id)return null;
+  const visible=openableWorkflow(id);
+  if(visible)return {workflow:visible,project:''};
+  const wf=(state.data?.workflows||[]).find(w=>w.id===id);
+  if(!wf)return null;
+  if(catalogGeneric(wf))return {workflow:wf,project:''};
+  const pinned=pinnedProjectId();
+  if(pinned&&wf.projectId!==pinned)return null;
+  return wf.projectId&&(state.data?.projects||[]).some(p=>p.id===wf.projectId)?{workflow:wf,project:wf.projectId}:null;
+}
+function linkedWorkflowProjectId(id){return linkedWorkflowRoute(id)?.project||''}
+// ?projectId= pins the project a #/flow/<id> link must open in.
+function pinnedProjectId(){return new URLSearchParams(window.location.search).get('projectId')||''}
+// A LOOP that exists but is pinned out by an explicit ?projectId is not
+// missing; say which project holds it so the user can drop the pin.
+function missingWorkflowLinkToast(){
+  const wf=(state.data?.workflows||[]).find(w=>w.id===flowRouteId());
+  const pinned=pinnedProjectId();
+  if(wf&&pinned&&wf.projectId&&wf.projectId!==pinned&&!catalogGeneric(wf)){
+    const name=(state.data?.projects||[]).find(p=>p.id===wf.projectId)?.name||wf.projectId;
+    toast(lfT(`链接中的 LOOP 属于另一个项目（${name}），地址里指定了项目，已保留当前项目的 LOOP；去掉地址里的 projectId 可打开它`,`The linked LOOP belongs to another project (${name}); the URL pins a project, so the current LOOP is kept`),'warn');
+    return;
+  }
+  toast(lfT('链接中的 LOOP 不存在，或不在你可访问的项目中','The linked LOOP does not exist or is not in a project you can access'),'warn');
+}
 function savedWorkflowId(){
   const id=state.workflow?.id||'';
   return id&&(state.data?.workflows||[]).some(w=>w.id===id)?id:'';
 }
 function flowViewHash(){const id=savedWorkflowId();return id?`#/flow/${encodeURIComponent(id)}`:'#/flow'}
 function restoreOpenWorkflow(){
-  return openableWorkflow(flowRouteId())||openableWorkflow(localStorage.getItem('agentflow.activeWorkflow')||'')||preferredWorkflow();
+  const id=flowRouteId();
+  // An explicit ?projectId pins the project, so only a LOOP visible there is
+  // restored; otherwise the link may follow a template or another project.
+  const route=linkedWorkflowRoute(id);
+  return route?.workflow||openableWorkflow(localStorage.getItem('agentflow.activeWorkflow')||'')||preferredWorkflow();
 }
 function rememberOpenWorkflow(){
   const id=savedWorkflowId();
@@ -2029,13 +2078,52 @@ function rememberOpenWorkflow(){
   const next=flowViewHash();
   if(location.hash!==next)history.replaceState(null,'',next);
 }
+// Switches the active project like the project switcher does. Resolves false
+// when the user keeps unsaved asset edits instead.
+async function selectProject(projectId){
+  const select=$('#projectSwitcher');
+  if(!await confirmAssetLeave()){if(select)select.value=state.projectFilter||'';return false}
+  if(select)select.value=projectId;
+  const frame=$('#chatNextFrame');
+  if(frame?.contentWindow)frame.contentWindow.postMessage({type:'agentflow-project-context',projectId},location.origin);
+  closeScheduleJobModal();
+  state.projectFilter=projectId;state.selectedIssue=null;
+  if(state.currentView==='aiSchedules')refreshAISchedules();
+  if(state.currentView==='runners')refreshRunners(true);
+  localStorage.setItem('agentflow.activeProject',state.projectFilter);
+  if($('#botsView')?.classList.contains('active'))loadBots();
+  if(state.currentView==='projectCredentials')loadProjectCredentialsPage();
+  resetListPages();
+  syncWorkflowToProject();
+  renderProjectSwitcher();renderIssues();renderSync();renderProjectAdmin();
+  renderSOPCatalog();renderAgents();renderAssets();renderMCPManagement();renderRuns();renderWorkflowMeta();
+  renderApprovals(true);
+  renderObsTabs();
+  if($('#dashboardView').classList.contains('active'))renderDashboard();
+  if($('#observabilityView').classList.contains('active'))refreshObs();
+  if($('#evolutionView')?.classList.contains('active')&&typeof renderEvolutionView==='function')renderEvolutionView();
+  if($('#sopsView').classList.contains('active'))refreshWorkflowMetrics();
+  return true;
+}
 async function applyFlowRoute(){
   const id=flowRouteId();
   if(!id||state.workflow?.id===id)return;
-  const wf=openableWorkflow(id);
-  if(!wf){rememberOpenWorkflow();return}
+  const route=linkedWorkflowRoute(id);
+  const project=route?.project||'';
+  const wf=route?.workflow||null;
+  if(!wf){missingWorkflowLinkToast();rememberOpenWorkflow();return}
   if(state.workflowDirty&&!(await afConfirm({title:'未保存更改',message:'当前流程有未保存修改，切换将放弃这些修改。继续？',danger:true}))){rememberOpenWorkflow();return}
   if(flowRouteId()!==id)return;
+  if(project){
+    // Open the linked LOOP first so the project switch keeps it instead of
+    // falling back to that project's default LOOP.
+    const previous={workflow:state.workflow,saved:state.workflowSaved,dirty:state.workflowDirty};
+    state.workflow=clone(wf);state.workflowSaved=clone(wf);state.workflowDirty=false;
+    if(!(await selectProject(project))){
+      state.workflow=previous.workflow;state.workflowSaved=previous.saved;state.workflowDirty=previous.dirty;
+      rememberOpenWorkflow();return;
+    }
+  }
   state.workflow=clone(wf);
   state.workflowSaved=clone(wf);
   state.workflowDirty=false;

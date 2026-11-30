@@ -1066,7 +1066,7 @@ func (h *runnersHandlers) runnerTaskClaim(c *gin.Context) {
 			switch {
 			case profile.Privileged && c.GetHeader(domain.RunnerPrivilegedSandboxHeader) != "1":
 				err = errors.New(domain.RunnerPrivilegedSandboxUpgradeMessage)
-			case profile.HasResourceLimits() && !input.SupportsDockerSandboxLimits:
+			case profile.HasCPUMemoryLimits() && !input.SupportsDockerSandboxLimits:
 				err = errors.New(domain.RunnerDockerSandboxLimitsUpgradeMessage)
 			case task.RunID != "" && task.Action == "":
 				err = domain.ValidateFrozenSandbox(profile)

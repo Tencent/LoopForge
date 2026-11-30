@@ -33,6 +33,7 @@ import {
   visibleText,
   elapsedSeconds,
   formatElapsed,
+  formatFileSize,
   confirmationCaption,
   isProposalTimeout,
   canChatInProject,
@@ -59,7 +60,7 @@ import { runProblems, useConversationRuns } from "./runs.js";
 import { reconcileOperation, visibleSidebarArtifact } from "./platform.js";
 import { isGeneratedArtifact, shouldRevealArtifactPanel } from "./artifact-autoreveal.js";
 import { IconButton, Dialog, Menu, SelectMenu, CredentialAction } from "./ui";
-import { CLIInstallAction } from "./cli-install.jsx";
+import { CLIInstallAction, isCLIInstallNotice } from "./cli-install.jsx";
 import { openCredentialSettings } from "./credentials";
 import { groupSessionHistory, scheduledSession, sessionProjectName } from "./session-history.js";
 import { runSessionState, sessionReplyStatus, sessionTooltip, sidebarReplyStatus } from "./session-status.js";
@@ -659,6 +660,7 @@ export default function App() {
   const sessionLoading = !!chat.activeId && chat.session?.id !== chat.activeId;
   const composerLoading = sessionLoading || chat.replyStatePending;
   const hasComposerExecutor = !!chat.executor || chat.local;
+  const cliInstalled = isCLIInstallNotice(chat.error);
   const needsExecutor = chat.ready && chat.user && !chat.user.isGuest && !chat.readOnly &&
     !hasComposerExecutor && !composerLoading && (chat.machinesReady || chat.machineError);
   const selectedModel = chat.models.find((m) => m.id === chat.model) || (!chat.local ? chat.modelDetails : null);
@@ -726,6 +728,14 @@ export default function App() {
     url.searchParams.delete("quickAccess");
     history.replaceState(history.state, "", url);
   }
+  // The workbench lifts its toasts over the composer only when the composer
+  // sits at the bottom (an open conversation). On the home page the composer
+  // is centred and grows downward, so a lifted toast would land on 发送.
+  const layout = chat.activeId ? "conversation" : "home";
+  useEffect(() => {
+    if (window.parent !== window)
+      window.parent.postMessage({ type: "agentflow-chat-layout", layout }, location.origin);
+  }, [layout]);
   useEffect(() => {
     const wide = sidebarViewport().matchMedia("(min-width:1001px)");
     const apply = () => setSidebarWidth(readSidebarWidth());
@@ -2503,8 +2513,8 @@ export default function App() {
         <div className="composer-region">
           <div className="composer-column">
             {chat.error && !(chat.generation?.failure && chat.error === chat.generation.error) ? (
-              <div role="alert" className="chat-error">
-                <span>{chat.error}</span>
+              <div className={cliInstalled ? "chat-error cli-install-success" : "chat-error"}>
+                <span role={cliInstalled ? "status" : "alert"}>{chat.error}</span>
                 <CredentialAction text={chat.error} />
                 <CLIInstallAction text={chat.error} onResult={chat.adoptCLIInstall} />
                 <IconButton label="关闭提示" onClick={() => chat.setError("")}>
@@ -2512,15 +2522,15 @@ export default function App() {
                 </IconButton>
               </div>
             ) : null}
-            {chat.missingServerCLI && !chat.busy && !chat.error && !chat.readOnly ? (
-              <div className="runtime-cli-notice" role="status">
+            {chat.missingServerCLI && !chat.busy && (!chat.error || cliInstalled) && !chat.readOnly ? (
+              <div className="runtime-cli-notice">
                 <HarnessIcon name="terminal" size={16} aria-hidden="true" />
-                <span>{chat.missingServerCLI.name} 未安装在平台服务器上。{chat.missingServerCLI.serverInstallable ? "" : "请联系管理员安装。"}</span>
+                <span role="status">{chat.missingServerCLI.name} 未安装在平台服务器上。{chat.missingServerCLI.serverInstallable ? "" : "请联系管理员安装。"}</span>
                 {chat.missingServerCLI.serverInstallable ? (
                   <CLIInstallAction
                     key={chat.missingServerCLI.id}
                     executor={{ engine: chat.missingServerCLI.id, label: chat.missingServerCLI.name }}
-                    onResult={() => chat.refreshCredentials()}
+                    onResult={chat.adoptCLIInstall}
                   />
                 ) : null}
               </div>
@@ -3146,10 +3156,4 @@ function ChevronRightSmall() {
   return (
     <HarnessIcon name="chevron-right" size={14} className="small-chevron" />
   );
-}
-function formatFileSize(size) {
-  const n = Number(size) || 0;
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
