@@ -123,7 +123,7 @@ function projectCardHTML(p,ctx={}){
   if(p.restricted){
     const owner=p.ownerId?userById(p.ownerId):null;
     const ownerAvatar=p.ownerId?`<span class="pa-av" title="${escapeHTML(owner?userDisplay(owner):String(p.ownerId))}">${userAvatarHTML(owner||p.ownerId,48)}</span>`:'';
-    return `<article class="pa-card is-restricted" data-project-restricted="${escapeHTML(p.id)}" aria-label="未加入的项目 ${escapeHTML(p.name||p.id)}">
+    return `<article class="pa-card is-restricted" data-project-restricted="${escapeHTML(p.id)}" data-i18n-data-attrs="aria-label" aria-label="${escapeHTML(lfT('未加入的项目 ','Project you have not joined: ')+(p.name||p.id))}">
     <div class="pa-card-top"><span class="pa-mark" style="background:${safeColor(p.color)}">${escapeHTML(key.slice(0,2).toUpperCase())}</span><div class="pa-card-m"><h3><span title="${escapeHTML(p.name||'')}">${escapeHTML(p.name||p.id)}</span></h3><div class="pa-card-sub" title="${escapeHTML(p.id)} · ${escapeHTML(p.key||'')}">${escapeHTML(p.id)} · ${escapeHTML(p.key||'—')}</div></div></div>
     <p class="pa-card-desc none">仅项目成员可见项目详情</p>
     <div class="pa-facts"><span class="pa-fact"><span>未加入 · 申请通过后可见详情</span></span>${join.fact}</div>
@@ -137,7 +137,7 @@ function projectCardHTML(p,ctx={}){
     :`<span class="pa-fact warn">${paIcon('alert',12)}<span>未绑定代码仓库</span></span>`;
   const sop=ctx.workflowName?ctx.workflowName(p.workflowId):'';
   const avatars=people.slice(0,3).map(id=>{const u=userById(id);return `<span class="pa-av" title="${escapeHTML(u?userDisplay(u):String(id))}">${userAvatarHTML(u||id,48)}</span>`}).join('')+(people.length>3?`<span class="pa-av more">+${people.length-3}</span>`:'');
-  return `<article class="pa-card" tabindex="0" role="link" data-project-open="${escapeHTML(p.id)}" aria-label="打开项目 ${escapeHTML(p.name||p.id)}">
+  return `<article class="pa-card" tabindex="0" role="link" data-project-open="${escapeHTML(p.id)}" data-i18n-data-attrs="aria-label" aria-label="${escapeHTML(lfT('打开项目 ','Open project ')+(p.name||p.id))}">
     <div class="pa-card-top"><span class="pa-mark" style="background:${safeColor(p.color)}">${escapeHTML(key.slice(0,2).toUpperCase())}</span><div class="pa-card-m"><h3><span title="${escapeHTML(p.name||'')}">${escapeHTML(p.name||p.id)}</span>${p.id===ctx.currentId?'<span class="pa-chip cur">当前</span>':''}</h3><div class="pa-card-sub" title="${escapeHTML(p.id)} · ${escapeHTML(p.key||'')}">${escapeHTML(p.id)} · ${escapeHTML(p.key||'—')}</div></div><span class="pa-go">${paIcon('arrow',16)}</span></div>
     <p class="pa-card-desc${p.description?'':' none'}">${escapeHTML(p.description||'暂无项目说明')}</p>
     <div class="pa-facts">${repoFact}${sop?`<span class="pa-fact" title="默认 LOOP">${paIcon('flow',12)}<span>${escapeHTML(sop)}</span></span>`:''}${p.tapdWorkspaceId?`<span class="pa-fact" title="TAPD Workspace ${escapeHTML(p.tapdWorkspaceId)}">${paIcon('tapd',12)}<span>TAPD</span></span>`:''}${join.fact}</div>
@@ -538,6 +538,9 @@ async function loadProjectJoinRequests(force){
     }
     // Fetch the authoritative roster: an old approval must not re-add a user who was later removed.
     await Promise.all([...approved].map(id=>refreshProjectJoinMembers(id,{allowAdd:true})));
+    // A project missing from the list was unreadable until this approval: its
+    // repositories, LOOPs and requirements were never loaded either.
+    if([...approved].some(id=>!projects.has(id)))await reloadMembershipScopedData();
     if(approved.size){state.projectDirectoryLoadedAt=0;renderProjectSwitcher()}
     if(projectJoinRequestsRefresh!==refresh)return;
     if(refresh.stale)return loadProjectJoinRequests(true);

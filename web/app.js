@@ -1626,6 +1626,19 @@ function openIssueInChat(issue,opts){
 function reloadShellProjects(){
   return api('/api/bootstrap',{silent:true}).then(shell=>{Object.assign(state.data,shell);renderAll();return state.data.projects||[]});
 }
+// /api/bootstrap only returns the repositories, LOOPs and AI schedules of
+// projects the caller has joined, and /api/issues only their requirements.
+// When a join request is approved while the page is open, the new project
+// arrives through its roster alone; reload these lists so the project shows
+// its repositories, LOOPs and requirements without a page refresh.
+const MEMBERSHIP_SCOPED_SHELL_KEYS=['repositories','workflows','scheduleJobs'];
+async function reloadMembershipScopedData(){
+  try{
+    const shell=await api('/api/bootstrap',{silent:true});
+    for(const key of MEMBERSHIP_SCOPED_SHELL_KEYS)if(Array.isArray(shell?.[key]))state.data[key]=shell[key];
+  }catch{}
+  if(typeof refreshIssues==='function')await refreshIssues();
+}
 // Adopting a built-in template copies its roles, rules, skills and default MCPs
 // into the project on the server. Reload the catalog lists the designer and the
 // role editor read from: otherwise every node of the new SOP shows an

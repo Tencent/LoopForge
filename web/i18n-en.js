@@ -1692,3 +1692,15 @@ Object.assign(window.LF_I18N_EN, {
   "放大查看": "Expand view",
   "关闭放大窗口": "Close expanded view",
 });
+// 项目配置列表：未加入项目的受限卡片、「我参与的」和搜索的空状态，以及只读接口的无权限提示（projects.js、project_write_access.go）。
+Object.assign(window.LF_I18N_EN, {
+  "仅项目成员可见项目详情": "Only project members can see the details",
+  "未加入 · 申请通过后可见详情": "Not joined · Details appear once your request is approved",
+  "还没有加入任何项目": "You haven't joined any projects yet",
+  "你可以新建一个项目，或切换到「全部」申请加入已有项目。": "Create a project, or switch to \u201cAll\u201d to request to join an existing one.",
+  "浏览全部项目": "Browse all projects",
+  "没有匹配的项目": "No matching projects",
+  "换个关键词试试，或者新建一个项目。": "Try a different keyword, or create a project.",
+  "清除筛选": "Clear filters",
+  "只有项目成员、项目 Owner 或平台管理员可以查看该项目的内容": "Only project members, the project owner or a platform administrator can view this project's content",
+});
