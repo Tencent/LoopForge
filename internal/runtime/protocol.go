@@ -411,7 +411,12 @@ func (a *protocolAdapter) handleAnthropicEvent(event map[string]any, sessionID, 
 		delta, _ := event["delta"].(map[string]any)
 		switch stringValue(delta["type"]) {
 		case "thinking_delta":
-			a.reasoningBuf.WriteString(stringValue(delta["thinking"]))
+			text := stringValue(delta["thinking"])
+			if a.ex.Kind == AgentCLIDeepSeek {
+				a.emit(domain.TelemetryEvent{Category: "reasoning", Name: "agent.reasoning", Phase: "progress", Message: text, SessionID: sessionID, ParentID: parentID})
+			} else {
+				a.reasoningBuf.WriteString(text)
+			}
 		case "input_json_delta":
 			a.appendToolJSON(stringValue(delta["partial_json"]))
 			// Accumulate in memory only; emit once on content_block_stop.
