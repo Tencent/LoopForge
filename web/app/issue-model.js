@@ -611,8 +611,19 @@ function bindIssueRowActions(root=document){
   root.querySelectorAll('[data-rerun-from-here]').forEach(button=>button.onclick=e=>{e.stopPropagation();openRerunFromNode(state.issueDetailData?.run,button.dataset.rerunFromHere)});
   root.querySelectorAll('[data-close-issue]').forEach(button=>button.onclick=e=>{e.stopPropagation();closeIssueById(button.dataset.closeIssue)});
 }
-function issueLaneStage(i){
+// Lanes that decide a requirement's current stage. A LOOP the requirement no
+// longer binds (orphan) is history once it has finished: the drawer lists it
+// under 「还跑过」, and it must not override the bound LOOP that ran after it.
+// Orphans still running or waiting are live work and keep counting. Mirrors
+// requirementStatusLanes on the server: a bound lane only counts once it has a
+// run, so a dispatch that never produced one cannot hide the orphan lane.
+function issueStatusLanes(i){
   const lanes=clientIssueLanes(i).filter(l=>l.started);
+  if(!lanes.some(l=>!l.orphan&&l.latestRunId))return lanes;
+  return lanes.filter(l=>!l.orphan||l.status==='active'||l.status==='waiting');
+}
+function issueLaneStage(i){
+  const lanes=issueStatusLanes(i);
   if(lanes.length<2)return null;
   const attn=lanes.find(l=>l.status==='attention');
   if(attn)return{key:'attention',label:`失败 · ${attn.label}`,hint:`${attn.label}需要介入`};

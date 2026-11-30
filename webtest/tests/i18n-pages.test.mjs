@@ -121,3 +121,21 @@ test('English mode translates a run cancelled before it starts', async (t) => {
   t.after(() => window.close());
   assert.equal(window.lfTranslate('已取消排队'), 'Removed from queue');
 });
+
+test('English mode translates the queued run detail and its cancel confirmation', async (t) => {
+  const window = await englishPage();
+  t.after(() => window.close());
+  const runs = await readFile(path.join(WEB_ROOT, 'app', 'runs.js'), 'utf8');
+  const callout = runs.match(/function queuedRunCalloutHTML[\s\S]*?\n}/)?.[0] || '';
+  const notes = [...callout.matchAll(/queue='([^']+)'/g)].map(m => m[1]);
+  const tail = callout.match(/\$\{queue\}([^<]+)<\/p>/)?.[1] || '';
+  const heading = callout.match(/<b>([^<]+)<\/b>/)?.[1] || '';
+  assert.equal(notes.length, 3);
+  assert.ok(tail && heading, 'queued run callout copy moved; update this test');
+  const confirm = runs.match(/r\.status==='queued'\?'([^']+)'/)?.[1] || '';
+  assert.ok(confirm.startsWith('确定取消排队'), 'queued cancel confirmation moved; update this test');
+  for (const text of ['取消排队', confirm, heading, ...notes.map(note => note + tail)]) {
+    const english = window.lfTranslate(text);
+    assert.doesNotMatch(english, HAN, `${text} -> ${english}`);
+  }
+});

@@ -1472,12 +1472,28 @@ Object.assign(window.LF_I18N_EN, {
 Object.assign(window.LF_I18N_EN, {
   "已取消排队": "Removed from queue",
   "正在取消运行，正在终止执行中的节点": "Canceling the run. Stopping the steps in progress",
+  // Queued run detail: cancel button, confirmation and the waiting callout.
+  "取消排队": "Remove from queue",
+  "确定取消排队？此运行将不会启动，之后可删除记录。": "Remove this run from the queue? It will not start, and you can delete the record afterwards.",
+  "排队中，获得运行名额后自动启动": "Queued. Starts automatically when a run slot frees up",
+  "平台所有项目共用名额，默认 10 条，平台管理员可调整。失败、暂停、待确认的 LOOP 空闲 1 小时后归档并释放名额。排队期间可以取消运行。": "All projects on the platform share the run slots, 10 by default, adjustable by platform admins. Failed, paused and awaiting-review LOOPs are archived after 1 hour idle and free their slots. You can cancel the run while it is queued.",
+  "系统会选择兼容且有空余名额的执行机器。失败、暂停、待确认的 LOOP 空闲 1 小时后归档并释放名额。排队期间可以取消运行。": "The system picks a compatible execution machine with a free slot. Failed, paused and awaiting-review LOOPs are archived after 1 hour idle and free their slots. You can cancel the run while it is queued.",
+  "此机器的所有共享项目共用本机名额。失败、暂停、待确认的 LOOP 空闲 1 小时后归档并释放名额。排队期间可以取消运行。": "All projects shared on this machine use its run slots. Failed, paused and awaiting-review LOOPs are archived after 1 hour idle and free their slots. You can cancel the run while it is queued.",
 });
 
 Object.assign(window.LF_I18N_EN, {
   "对话处理": "Handled in chat",
   "在对话里澄清和改代码": "Clarify and change code in chat",
   "这条需求不使用 LOOP，在对话里澄清需求、直接改代码；定时任务不会自动认领它。": "This requirement uses no LOOP: clarify and change code in chat; scheduled jobs won't pick it up.",
+});
+// Approvals ("Needs review") gate brief: section labels. The wait reason, the
+// stuck-at line, toasts and dialog copy are generated per language in
+// approvals.js; only static attribute text is left for this dictionary.
+Object.assign(window.LF_I18N_EN, {
+  "为什么需要人工确认": "Why approval is needed",
+  "Agent 判断依据": "Agent's reasoning",
+  "选中后可批量处理": "Select to handle in bulk",
+  "选中这条待确认": "Select this waiting item",
 });
 Object.assign(window.LF_I18N_EN, {
   "共享任务市场": "Shared task market",
@@ -1628,6 +1644,8 @@ Object.assign(window.LF_I18N_EN, {
   "点击删除": "click to delete",
   "点击取消": "click to remove",
   // LOOP settings panel and notification editor (index.html, notification-editor.js).
+  "浏览器验证": "Browser verification",
+  "开启后为 LOOP 中的 Agent 准备 Chromium 和 Playwright MCP。": "Prepare Chromium and Playwright MCP for agents in this LOOP.",
   "本次运行的所有节点共用所选沙箱。选「由 Agent 选择」后，每次运行按项目和任务决定。": "All steps in a run share the selected sandbox. With \u201cLet the agent choose\u201d, each run picks one based on the project and task.",
   "沙箱提供运行工具与依赖。模型和 Git 根据任务责任人的执行凭据认证。": "The sandbox provides runtime tools and dependencies. Models and Git authenticate with the task owner's execution credentials.",
   "LOOP 通知": "LOOP notifications",
@@ -1691,4 +1709,19 @@ Object.assign(window.LF_I18N_EN, {
   "统计分类": "Statistics sections",
   "放大查看": "Expand view",
   "关闭放大窗口": "Close expanded view",
+});
+// 项目配置列表：未加入项目的受限卡片、「我参与的」和搜索的空状态、搜索框与筛选的无障碍文案，以及只读接口的无权限提示（projects.js、index.html、project_write_access.go）。
+Object.assign(window.LF_I18N_EN, {
+  "仅项目成员可见项目详情": "Only project members can see the details",
+  "未加入 · 申请通过后可见详情": "Not joined · Details appear once your request is approved",
+  "还没有加入任何项目": "You haven't joined any projects yet",
+  "你可以新建一个项目，或切换到「全部」申请加入已有项目。": "Create a project, or switch to \u201cAll\u201d to request to join an existing one.",
+  "浏览全部项目": "Browse all projects",
+  "没有匹配的项目": "No matching projects",
+  "换个关键词试试，或者新建一个项目。": "Try a different keyword, or create a project.",
+  "清除筛选": "Clear filters",
+  "只有项目成员、项目 Owner 或平台管理员可以查看该项目的内容": "Only project members, the project owner or a platform administrator can view this project's content",
+  "搜索项目": "Search projects",
+  "搜索项目名称、标识、Key 或仓库": "Search by project name, ID, key or repository",
+  "项目筛选": "Project filter",
 });
