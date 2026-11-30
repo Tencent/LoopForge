@@ -175,6 +175,19 @@ for (const lang of ['en', 'zh']) {
       assert.ok(csv.includes(value), `CSV missing ${value}`);
       assert.ok(doc.body.textContent.includes(value), `report missing ${value}`);
     }
+    assert.ok(app.evaluate(`obsCsvFileName('')`).startsWith(en ? 'details-' : '明细-'), 'CSV file name fallback follows the language');
+    // Every detail table's CSV is named after the title shown on the page, in the selected language.
+    const names = JSON.parse(app.evaluate(`JSON.stringify(obsDetailItems().map(i=>[i.title,obsCsvFileName(i.title)]))`));
+    assert.ok(names.length >= 5, `detail tables: ${names.length}`);
+    for (const [title, name] of names) {
+      const head = name.split('-')[0];
+      if (en) assert.doesNotMatch(head, HAN, `CSV for “${title}” is named ${name}`);
+      else assert.equal(head, title.replace(/[\\/:*?"<>|\s]+/g, '_'), `CSV for “${title}” keeps its Chinese title`);
+    }
+    const reportName = await app.evaluate(`(async()=>{let name='';URL.createObjectURL=()=>'blob:report';URL.revokeObjectURL=()=>{};
+      const click=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){name=this.download};
+      try{await exportObsReport()}finally{HTMLAnchorElement.prototype.click=click}return name})()`);
+    assert.ok(reportName.startsWith(en ? 'LoopForge-usage-report-' : 'LoopForge用量报告-'), `report file name ${reportName}`);
     if (en) {
       let copy = doc.body.textContent;
       for (const name of [TITLE, LOOP, OWNER, PROJECT]) copy = copy.replaceAll(name, '');

@@ -12,6 +12,15 @@ const maxHumanContextBytes = 8000
 func composeHumanFeedback(reason, context string) string {
 	reason = strings.TrimSpace(reason)
 	context = strings.TrimSpace(context)
+	// The web sends context both separately and folded into the reason. Strip
+	// that copy before applying the byte limit and composing the note once.
+	if context != "" {
+		if reason == context {
+			reason = ""
+		} else {
+			reason = strings.TrimSuffix(reason, "\n\n人工补充上下文：\n"+context)
+		}
+	}
 	context = domain.ClipUTF8(context, maxHumanContextBytes)
 	switch {
 	case context == "":

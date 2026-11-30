@@ -37,6 +37,18 @@ func TestHumanContextCapKeepsWholeCharacters(t *testing.T) {
 	}
 }
 
+func TestFoldedHumanContextIsClippedOnce(t *testing.T) {
+	ctx := longChineseContext()
+	const label = "人工补充上下文：\n"
+	clipped := domain.ClipUTF8(ctx, maxHumanContextBytes)
+	if got, want := composeHumanFeedback("请返工\n\n"+label+ctx, ctx), "请返工\n\n"+label+clipped; got != want {
+		t.Error("folded context should appear once at the byte limit")
+	}
+	if got := composeHumanFeedback(ctx, ctx); got != label+clipped {
+		t.Error("a context-only web payload should appear once at the byte limit")
+	}
+}
+
 // A strict MySQL/MariaDB utf8mb4 column rejects a half character with
 // "Error 1366: Incorrect string value", which failed the whole approve,
 // reject or retry request. SQLite accepts the bytes, so the MySQL backend is
