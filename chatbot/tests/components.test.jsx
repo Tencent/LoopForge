@@ -908,11 +908,10 @@ describe("content and panels", () => {
         models: [], preferences: { executor: "codex" },
         engines: [{ id: "codex", name: "Codex", configured: true, serverInstallable: true }],
       };
+      // The install control reads the server status through api() since #1583.
+      if (path.startsWith("/api/assistant/cli-install")) return { engine: "codex", status: "missing" };
       return fallback(path);
     });
-    vi.stubGlobal("fetch", vi.fn(async () => ({
-      ok: true, status: 200, json: async () => ({ engine: "codex", status: "missing" }),
-    })));
     try {
       render(<SopRunPanel runs={[{
         ...run, reviewAccess: { canDiscuss: true },
