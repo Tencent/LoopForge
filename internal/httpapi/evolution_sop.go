@@ -534,22 +534,27 @@ func (h *evolutionHandlers) workflowPreferredModel(wf domain.WorkflowDefinition)
 	return ""
 }
 
-// sopModelCredentials only borrows a shared key for an eligible CodeBuddy
-// selection. A missing credential for another CLI must reach the caller.
+// sopModelCredentials resolves the CLI model an SOP optimization runs with.
+// A model chosen in the request, policy or project is strict: a missing
+// credential for its CLI reaches the caller. A model inherited from the
+// LOOP's first pinned role is only a preference; when the user cannot run
+// it, the optimization falls back to the user's default executor (or the
+// shared CodeBuddy key's default model) instead of failing.
 func (h *evolutionHandlers) sopModelCredentials(user domain.User, requested string, wf domain.WorkflowDefinition, allowSharedKey bool) (domain.User, string, error) {
-	if strings.TrimSpace(requested) == "" {
-		requested = h.workflowPreferredModel(wf)
-		// A role's model is a preference. When the actor cannot use its
-		// executor, choose from the actor's own configured executors.
-		if requested != "" {
-			engine, _ := assistantModelEngine(requested)
-			if key, _ := assistantEngineCredential(user, engine); key == "" {
-				if personal, err := resolveFeatureModel(user, ""); err == nil {
-					return user, personal, nil
-				}
-			}
+	if strings.TrimSpace(requested) != "" {
+		return h.sopModelCredentialsFor(user, requested, allowSharedKey)
+	}
+	if inherited := h.workflowPreferredModel(wf); inherited != "" {
+		if actor, model, err := h.sopModelCredentialsFor(user, inherited, allowSharedKey); err == nil {
+			return actor, model, nil
 		}
 	}
+	return h.sopModelCredentialsFor(user, "", allowSharedKey)
+}
+
+// sopModelCredentialsFor only borrows a shared key for an eligible CodeBuddy
+// selection. A missing credential for another CLI must reach the caller.
+func (h *evolutionHandlers) sopModelCredentialsFor(user domain.User, requested string, allowSharedKey bool) (domain.User, string, error) {
 	model, err := resolveFeatureModel(user, requested)
 	if err == nil {
 		return user, model, nil
@@ -601,6 +606,19 @@ func (h *evolutionHandlers) resolveSOPActorUser(policy domain.EvoSOPPolicy, wf d
 	}
 	actor, model, err := h.sopModelCredentials(user, reqModel, wf, evoAutoAllowSharedKey())
 	return actor, model, err == nil
+}
+
+// sopActorCredentialError reports why the policy owner's credentials cannot
+// run an automated SOP job, or nil when they can.
+func (h *evolutionHandlers) sopActorCredentialError(user domain.User, policy domain.EvoSOPPolicy, wf domain.WorkflowDefinition) error {
+	reqModel := strings.TrimSpace(policy.Model)
+	if reqModel == "" {
+		if proj, ok := h.repo.Project(policy.ProjectID); ok && proj.SOPDetection != nil {
+			reqModel = strings.TrimSpace(proj.SOPDetection.Model)
+		}
+	}
+	_, _, err := h.sopModelCredentials(user, reqModel, wf, evoAutoAllowSharedKey())
+	return err
 }
 
 // hasSOPPreferenceNote reports whether a finding summary already carries the
@@ -1348,13 +1366,16 @@ func (h *evolutionHandlers) diagnoseSOPAutoBlockReason(
 	if !isAdmin && !h.projectMemberWrites(projectID, user.ID) {
 		return "开启自动进化的账号已失去项目写权限，请由具备写权限的成员重新保存策略"
 	}
-	if _, _, credOK := h.resolveSOPActorUser(policy, wf); !credOK {
-		if !evoAutoAllowSharedKey() {
-			if key, found := h.repo.SharedCodeBuddyKey(); found && strings.TrimSpace(key.APIKey) != "" {
-				return "策略配置人未配置个人模型 Key（后台自动任务默认不使用平台共享 Key）；请配置个人 Key 后自动生效，或点击右侧按钮手动发起"
+	if credErr := h.sopActorCredentialError(user, policy, wf); credErr != nil {
+		if errors.Is(credErr, errFeatureCredentials) {
+			if !evoAutoAllowSharedKey() {
+				if key, found := h.repo.SharedCodeBuddyKey(); found && strings.TrimSpace(key.APIKey) != "" {
+					return "策略配置人未配置个人模型 Key（后台自动任务默认不使用平台共享 Key）；请配置个人 Key 后自动生效，或点击右侧按钮手动发起"
+				}
 			}
+			return "策略配置人尚未配置可用的 AI 模型凭据（CodeBuddy / Codex / Claude 等），请先在个人配置中填写后再开启自动优化"
 		}
-		return "策略配置人尚未配置可用的 AI 模型凭据（CodeBuddy / Codex / Claude 等），请先在个人配置中填写后再开启自动优化"
+		return "策略配置人的模型不可用：" + strings.TrimRight(credErr.Error(), "。") + "。可在进化策略里改选已配置凭据的模型"
 	}
 	// Check whether at least one private evolvable role exists and whether it is occupied.
 	var privateAssets []evoAsset

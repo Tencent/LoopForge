@@ -844,3 +844,124 @@ func TestEvolutionSOPRollbackHashFallbackPreservesPreRollbackRuns(t *testing.T) 
 		t.Fatalf("P2-9: pre-rollback runs must stay on v1 and not bleed into v3 rollback row: v0=%+v v1=%+v", detail.Versions[0], detail.Versions[1])
 	}
 }
+
+// A model inherited from the LOOP's pinned role is only a preference: when
+// the policy owner lacks that CLI's credential, SOP optimization falls back
+// to the owner's default executor (or the shared key's default model)
+// instead of refusing, while an explicitly chosen model stays strict.
+func TestEvolutionSOPInheritedRoleModelFallsBack(t *testing.T) {
+	env := newEvoTestEnv(t)
+	user := env.user
+	proj, _ := env.store.Project("evo-p")
+	proj.OwnerID = user.ID
+	proj.Members = []domain.ProjectMember{{UserID: user.ID, Role: "owner"}}
+	if err := env.store.PutProject(proj); err != nil {
+		t.Fatal(err)
+	}
+	policy := domain.EvoSOPPolicy{ProjectID: "evo-p", WorkflowID: env.wf.ID, Enabled: true, BatchSize: 5, UpdatedBy: user.ID}
+	if err := env.store.PutEvoSOPPolicy(policy); err != nil {
+		t.Fatal(err)
+	}
+	pinRole := func(executor, model string) {
+		t.Helper()
+		role := env.agent
+		role.ExecutorID, role.Model = executor, model
+		if err := env.store.PutAgent(role); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reload := func() domain.User {
+		t.Helper()
+		u, ok := env.store.User(user.ID)
+		if !ok {
+			t.Fatal("user missing")
+		}
+		return u
+	}
+
+	// Personal CodeBuddy key only; roles pinned to CLIs without credentials.
+	for _, tc := range []struct{ executor, model, inherited string }{
+		{"codex", "gpt-x", "codex:gpt-x"},
+		{"claude", "sonnet", "claude-code:sonnet"},
+	} {
+		pinRole(tc.executor, tc.model)
+		if got := env.h.workflowPreferredModel(env.wf); got != tc.inherited {
+			t.Fatalf("inherited model = %q, want %q", got, tc.inherited)
+		}
+		u := reload()
+		actor, model, err := env.h.sopModelCredentials(u, "", env.wf, false)
+		if err != nil || actor.CodeBuddyAPIKey != "ck_evo_test" || !strings.HasPrefix(model, "codebuddy:") {
+			t.Fatalf("%s role: fallback = %q, key=%q, err=%v", tc.executor, model, actor.CodeBuddyAPIKey, err)
+		}
+		if _, _, ok := env.h.resolveSOPActorUser(policy, env.wf); !ok {
+			t.Fatalf("%s role: automated SOP actor must fall back to the personal CodeBuddy key", tc.executor)
+		}
+		if reason := env.h.sopActorCredentialError(u, policy, env.wf); reason != nil {
+			t.Fatalf("%s role: unexpected credential block %v", tc.executor, reason)
+		}
+		// Manual optimize passes the credential check and reaches the sample check.
+		resp := requestJSONAuthed[map[string]any](t, env.router, u, http.MethodPost, "/api/evolution/sops/"+env.wf.ID+"/optimize", map[string]any{"projectId": "evo-p"}, http.StatusConflict)
+		if msg, _ := resp["error"].(string); strings.Contains(msg, "API Key") {
+			t.Fatalf("%s role: optimize still asks for a CLI key: %q", tc.executor, msg)
+		}
+		// An explicit selection of the missing CLI stays strict.
+		if _, _, err := env.h.sopModelCredentials(u, tc.inherited, env.wf, false); err == nil {
+			t.Fatalf("%s role: explicit %q must still require its credential", tc.executor, tc.inherited)
+		}
+	}
+
+	// Explicit policy model the owner cannot run: the block reason names the
+	// actual missing credential instead of claiming no credential exists.
+	strict := policy
+	strict.Model = "codex:gpt-x"
+	reasonErr := env.h.sopActorCredentialError(reload(), strict, env.wf)
+	if reasonErr == nil || errors.Is(reasonErr, errFeatureCredentials) {
+		t.Fatalf("explicit codex policy error = %v", reasonErr)
+	}
+	if err := env.store.PutEvoSOPPolicy(strict); err != nil {
+		t.Fatal(err)
+	}
+	if reason := env.h.diagnoseSOPAutoBlockReason("evo-p", env.wf, strict, domain.EvoBudgetStatus{}, nil, nil, time.Now().UTC()); !strings.Contains(reason, "Codex") || strings.Contains(reason, "尚未配置可用的 AI 模型凭据") {
+		t.Fatalf("explicit codex policy block reason = %q", reason)
+	}
+	if err := env.store.PutEvoSOPPolicy(policy); err != nil {
+		t.Fatal(err)
+	}
+
+	// Shared key only: a role pinned to an unlisted CodeBuddy model falls back
+	// to the whitelist default, but only when shared keys are allowed.
+	if _, err := env.store.UpdateUserCredentials(user.ID, repo.UserCredentialUpdate{CodeBuddyAPIKeyClear: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.PutUser(domain.User{StaffID: 3109, LoginName: "evo-sponsor", ChineseName: "赞助"}); err != nil {
+		t.Fatal(err)
+	}
+	sponsor, _ := env.store.UserByLoginName("evo-sponsor")
+	if err := env.store.SetPlatformCodeBuddyKey(repo.PlatformCodeBuddyKeyUpdate{APIKey: "shared-fixture", Models: []string{"allowed-flash"}}, sponsor.ID); err != nil {
+		t.Fatal(err)
+	}
+	pinRole("codebuddy", "deepseek-v4-flash-ioa")
+	u := reload()
+	actor, model, err := env.h.sopModelCredentials(u, "", env.wf, true)
+	if err != nil || model != "allowed-flash" || actor.CodeBuddyAPIKey != "shared-fixture" {
+		t.Fatalf("shared fallback = %q, key=%q, err=%v", model, actor.CodeBuddyAPIKey, err)
+	}
+	if _, _, err := env.h.sopModelCredentials(u, "codebuddy:deepseek-v4-flash-ioa", env.wf, true); err == nil {
+		t.Fatal("explicit unlisted shared model must stay refused")
+	}
+	resp := requestJSONAuthed[map[string]any](t, env.router, u, http.MethodPost, "/api/evolution/sops/"+env.wf.ID+"/optimize", map[string]any{"projectId": "evo-p"}, http.StatusConflict)
+	if msg, _ := resp["error"].(string); strings.Contains(msg, "共享 CodeBuddy") {
+		t.Fatalf("manual optimize refused the inherited model: %q", msg)
+	}
+	t.Setenv("AGENTFLOW_EVOLUTION_AUTO_ALLOW_SHARED_KEY", "false")
+	if _, _, ok := env.h.resolveSOPActorUser(policy, env.wf); ok {
+		t.Fatal("automated jobs must not borrow the shared key without opt-in")
+	}
+	if reason := env.h.diagnoseSOPAutoBlockReason("evo-p", env.wf, policy, domain.EvoBudgetStatus{}, nil, nil, time.Now().UTC()); !strings.Contains(reason, "平台共享 Key") {
+		t.Fatalf("no-personal-key block reason = %q", reason)
+	}
+	t.Setenv("AGENTFLOW_EVOLUTION_AUTO_ALLOW_SHARED_KEY", "true")
+	if _, model, ok := env.h.resolveSOPActorUser(policy, env.wf); !ok || model != "allowed-flash" {
+		t.Fatalf("opted-in automated actor = %q, %t", model, ok)
+	}
+}
