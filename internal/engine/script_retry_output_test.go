@@ -2,8 +2,6 @@ package engine
 
 import (
 	"context"
-	"fmt"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -30,9 +28,11 @@ func TestScriptRetryReplacesPreviousAttemptOutput(t *testing.T) {
 			}
 			t.Cleanup(st.Close)
 			e := leaseEngine(t, st, "retry-output-executor")
-			counter := filepath.Join(t.TempDir(), "attempts")
-			script := fmt.Sprintf("if [ -f %q ]; then %s; fi; touch %q; echo OLD-ATTEMPT-1; exit 5", counter, tc.second, counter)
-			node := domain.WorkflowNode{ID: "check", Name: "Check", Type: "script", ScriptLanguage: "shell", Script: script, MaxAttempts: 2}
+			// The sandbox keeps host paths read-only, so the second attempt gets
+			// its own script instead of counting attempts in a shared file.
+			node := domain.WorkflowNode{ID: "check", Name: "Check", Type: "script", ScriptLanguage: "shell", Script: "echo OLD-ATTEMPT-1; exit 5", MaxAttempts: 2}
+			retried := node
+			retried.Script = tc.second
 			wf := domain.WorkflowDefinition{ID: "wf-retry-output", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{node}}
 			run := domain.Run{
 				ID: "retry-output-" + strings.ReplaceAll(tc.name, " ", "-"), Status: "running", WorkflowID: wf.ID, WorkflowSnapshot: wf,
@@ -50,7 +50,7 @@ func TestScriptRetryReplacesPreviousAttemptOutput(t *testing.T) {
 			if nr.Status != "pending" || nr.Attempt != 1 || !strings.Contains(nr.Output, "OLD-ATTEMPT-1") || !strings.Contains(nr.Error, "exit status 5") {
 				t.Fatalf("first attempt=%+v", nr)
 			}
-			e.executeNode(context.Background(), run.ID, wf, node)
+			e.executeNode(context.Background(), run.ID, wf, retried)
 			second, _ := st.RunState(run.ID)
 			nr = second.Nodes[node.ID]
 			if nr.Status != "failed" || nr.Attempt != 2 || !strings.Contains(nr.Error, "exit status 6") {
