@@ -542,6 +542,17 @@ func (r *RunsRepo) SupersededIssueRunIDs(issueID, keepRunID string) []string {
 	return ids
 }
 
+// CancelledRunIDsCleanedSince lists the cancelled runs whose workspace
+// cleanup was claimed at or after since.
+func (r *RunsRepo) CancelledRunIDsCleanedSince(since time.Time) []string {
+	var ids []string
+	if err := r.DB.Model(&runRow{}).Where("status = ? AND workspace_cleaned_at >= ?", "cancelled", since.UTC()).
+		Order("workspace_cleaned_at").Pluck("id", &ids).Error; err != nil {
+		return nil
+	}
+	return ids
+}
+
 // LiveSandboxRunIDs protects existing workspaces and those being restored
 // before the restoration can clear the cleanup marker.
 func (r *RunsRepo) LiveSandboxRunIDs() []string {

@@ -110,13 +110,29 @@ func (g *githubClient) request(method, suffix string, input, output any) error {
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("GitHub returned HTTP %d; check the project owner's Git token and repository permissions", res.StatusCode)
+		return githubStatusError{status: res.StatusCode, rateLimited: res.Header.Get("X-RateLimit-Remaining") == "0" || res.Header.Get("Retry-After") != ""}
 	}
 	if output == nil {
 		_, err = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<20))
 		return err
 	}
 	return json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(output)
+}
+
+// githubStatusError is a GitHub response outside 2xx.
+type githubStatusError struct {
+	status      int
+	rateLimited bool
+}
+
+func (e githubStatusError) Error() string {
+	return fmt.Sprintf("GitHub returned HTTP %d; check the project owner's Git token and repository permissions", e.status)
+}
+
+// identityRefused reports a refusal that lasts until the token or its
+// repository access changes. Rate limits and server errors pass with time.
+func (e githubStatusError) identityRefused() bool {
+	return !e.rateLimited && (e.status == http.StatusUnauthorized || e.status == http.StatusForbidden || e.status == http.StatusNotFound)
 }
 
 type githubPull struct {

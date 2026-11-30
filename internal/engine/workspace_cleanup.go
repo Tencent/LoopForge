@@ -5,6 +5,7 @@ import (
 	"agentflow/internal/gitwork"
 	"agentflow/internal/repo"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -94,6 +95,7 @@ func (e *Engine) sandboxSweep(ctx context.Context) {
 				e.preview.Reconcile()
 			}
 			e.reconcileTerminalWorkspaceCleanup()
+			e.kickCancelledBranchRetries(time.Now().UTC())
 			e.reclaimSandboxes()
 		}
 	}
@@ -287,18 +289,34 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 	log.Printf("cleaned workspace %s", run.ID)
 }
 
+// cleanupCancelledRunBranches deletes the remote work branches a cancelled run
+// leaves without an MR/PR. A branch whose review state the code host could
+// not report this time is kept and checked again by the background sweep; see
+// cancelled_branch_retry.go.
 func (e *Engine) cleanupCancelledRunBranches(run domain.Run) {
+	run, pass := e.deleteCancelledRunBranches(run, false)
+	e.settleCancelledBranchRetry(run, pass, time.Now().UTC())
+}
+
+// deleteCancelledRunBranches returns the stored run and what the pass left.
+// A retry skips the local branch of a shared checkout: it runs long after the
+// cancel, when that checkout belongs to the runs still using it.
+func (e *Engine) deleteCancelledRunBranches(run domain.Run, retry bool) (domain.Run, cancelledBranchPass) {
+	var pass cancelledBranchPass
 	// The terminal sweep passes a row-and-nodes snapshot without artifacts;
 	// MR links live in the MR-bearing artifacts' bodies.
 	if stored, ok := e.repo.RunProgress(run.ID); ok {
 		run = stored
 	}
 	if len(domain.ResolveRunDeliveryMRs(e.withMRArtifactBodies(run), nil)) > 0 {
-		return
+		if retry {
+			pass.outcomes = append(pass.outcomes, "运行产物里已有 MR/PR 链接，工作分支保留")
+		}
+		return run, pass
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	shared := sharesWorkspace(run)
+	shared := sharesWorkspace(run) && !retry
 	ownerRoot := ""
 	if shared {
 		if e.sandboxes != nil {
@@ -333,37 +351,84 @@ func (e *Engine) cleanupCancelledRunBranches(run domain.Run) {
 		if remote == "" {
 			continue
 		}
-		if e.workBranchHasReview(run.ID, rc, branch) {
+		label := strings.TrimSpace(rc.Name)
+		if label == "" {
+			label = rc.RepositoryID
+		}
+		mr, hasReview, err := e.workBranchReview(ctx, run, rc, branch)
+		if err != nil {
+			// An unknown review state is not "no review": deleting the branch
+			// would close a review that cannot be reopened without it.
+			if errors.Is(err, domain.ErrMRLookupUnavailable) {
+				e.noteCancelledBranchKept(run.ID, label, branch, fmt.Sprintf("无法确认它是否已有 MR/PR（%v）", err))
+			} else {
+				pass.failures = append(pass.failures, cancelledBranchLookupFailure{repository: label, branch: branch, err: err})
+			}
+			continue
+		}
+		if hasReview {
+			if retry {
+				pass.outcomes = append(pass.outcomes, fmt.Sprintf("工作分支 %s（%s）已有 MR/PR %s，已保留", branch, label, mr.URL))
+			}
 			continue
 		}
 		gitCtx := e.gitContextForRepository(ctx, run.ExecutionContext.ResponsibleUserID, rc, remote)
-		if deleted, err := gitwork.DeleteRemoteWorkBranch(gitCtx, remote, branch); err != nil {
+		deleted, err := gitwork.DeleteRemoteWorkBranch(gitCtx, remote, branch)
+		switch {
+		case err != nil:
 			log.Printf("cleanup cancelled remote branch %s on %s: %v", branch, rc.Name, err)
-		} else if deleted {
+			if retry {
+				pass.outcomes = append(pass.outcomes, fmt.Sprintf("确认工作分支 %s（%s）没有 MR/PR，但删除失败：%v", branch, label, err))
+			}
+		case deleted:
 			log.Printf("cleaned cancelled remote branch %s on %s", branch, rc.Name)
+			if retry {
+				pass.outcomes = append(pass.outcomes, fmt.Sprintf("已确认工作分支 %s（%s）没有 MR/PR，已删除", branch, label))
+			}
+		case retry:
+			pass.outcomes = append(pass.outcomes, fmt.Sprintf("工作分支 %s（%s）已不在远端", branch, label))
 		}
 	}
+	return run, pass
 }
 
-// workBranchHasReview asks the code host whether branch already backs an MR/PR.
+// workBranchReview asks the code host whether branch already backs an MR/PR.
 // Deleting such a branch closes the review, and an MR opened by a custom node,
 // a person, or an agent cancelled before writing its artifact is not quoted by
-// any artifact. A failed lookup also keeps the branch: a leftover branch can
-// be removed later, a closed review cannot be reopened without its branch.
-func (e *Engine) workBranchHasReview(runID string, rc domain.RepositoryContext, branch string) bool {
+// any artifact. It reads as the run did (its project and the responsible
+// user's token), so a project Owner without a token does not hide the PR.
+func (e *Engine) workBranchReview(ctx context.Context, run domain.Run, rc domain.RepositoryContext, branch string) (domain.DeliveryMR, bool, error) {
 	project := strings.TrimSpace(rc.GongfengProjectID)
-	if e.FindBranchMR == nil || project == "" {
-		return false
+	if project == "" {
+		return domain.DeliveryMR{}, false, nil
 	}
-	mr, found, err := e.FindBranchMR(project, branch)
+	var (
+		mr    domain.DeliveryMR
+		found bool
+		err   error
+	)
+	switch {
+	case e.FindRunBranchMR != nil:
+		query := domain.BranchMRQuery{ProjectID: run.ExecutionContext.ProjectID, RemoteProject: project, SourceBranch: branch, ResponsibleUserID: run.ExecutionContext.ResponsibleUserID}
+		if strings.HasPrefix(project, "github:") && run.ExecutionContext.ResponsibleUserID > 0 {
+			if credential, ok := e.repo.GitHTTPCredentialForHost(ctx, run.ExecutionContext.ResponsibleUserID, "github.com"); ok {
+				query.GitToken = credential.Token
+			}
+		}
+		mr, found, err = e.FindRunBranchMR(query)
+	case e.FindBranchMR != nil:
+		mr, found, err = e.FindBranchMR(project, branch)
+	default:
+		return domain.DeliveryMR{}, false, nil
+	}
 	if err != nil {
-		log.Printf("keep cancelled run %s branch %s on %s: MR lookup failed: %v", runID, branch, rc.Name, err)
-		return true
+		log.Printf("keep cancelled run %s branch %s on %s: MR lookup failed: %v", run.ID, branch, rc.Name, err)
+		return domain.DeliveryMR{}, false, err
 	}
 	if found {
-		log.Printf("keep cancelled run %s branch %s on %s: it backs %s", runID, branch, rc.Name, mr.URL)
+		log.Printf("keep cancelled run %s branch %s on %s: it backs %s", run.ID, branch, rc.Name, mr.URL)
 	}
-	return found
+	return mr, found, nil
 }
 
 func (e *Engine) gitContextForRepository(ctx context.Context, userID int64, repository domain.RepositoryContext, remote string) context.Context {

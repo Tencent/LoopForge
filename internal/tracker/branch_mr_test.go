@@ -1,6 +1,8 @@
 package tracker
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -101,5 +103,73 @@ func TestFindBranchMRsIntoReadsWithTheRunCredentials(t *testing.T) {
 	gf := domain.BranchMRQuery{ProjectID: "run", RemoteProject: "group/r", SourceBranch: "feat", TargetBranch: "main", ResponsibleUserID: 9}
 	if _, err := s.FindBranchMRsInto(gf); err == nil || !strings.Contains(err.Error(), "本轮责任人 9") {
 		t.Fatalf("Gongfeng lookups run as the run's responsible user: %v", err)
+	}
+}
+
+func TestFindRunBranchMRReadsAnyTargetWithTheRunCredentials(t *testing.T) {
+	var auth []string
+	status := http.StatusOK
+	rateLimited := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth = append(auth, r.Header.Get("Authorization"))
+		if r.URL.Path != "/repos/o/r/pulls" || r.URL.Query().Get("head") != "o:feat" || r.URL.Query().Has("base") {
+			t.Errorf("unexpected request %s", r.URL)
+		}
+		if rateLimited {
+			w.Header().Set("X-RateLimit-Remaining", "0")
+		}
+		if status != http.StatusOK {
+			w.WriteHeader(status)
+			return
+		}
+		_, _ = w.Write([]byte(`[{"number":4,"state":"open","html_url":"https://github.com/o/r/pull/4","head":{"ref":"feat","sha":"tip"},"base":{"ref":"release"}}]`))
+	}))
+	defer srv.Close()
+	s := NewService()
+	s.githubAPIBase = srv.URL
+	s.projectAuth = projectAuthFixture{
+		credentials: map[int64]map[string]domain.GitHTTPCredentialSecret{2: {"github.com": {Token: "run-owner"}}},
+		projects:    map[string]domain.Project{"first": {ID: "first", OwnerID: 1}, "run": {ID: "run", OwnerID: 2}},
+		users:       map[int64]domain.User{1: {ID: 1}, 2: {ID: 2}},
+		repos: []domain.Repository{
+			{ID: "a", ProjectID: "first", Provider: "github", GongfengProjectID: "github:o/r"},
+			{ID: "b", ProjectID: "run", Provider: "github", GongfengProjectID: "github:o/r"},
+		},
+	}
+	q := domain.BranchMRQuery{ProjectID: "run", RemoteProject: "github:o/r", SourceBranch: "feat", GitToken: "pushed-with"}
+	mr, found, err := s.FindRunBranchMR(q)
+	if err != nil || !found || mr.IID != 4 || mr.TargetBranch != "release" {
+		t.Fatalf("a PR into another target still backs the branch: %+v %v %v", mr, found, err)
+	}
+	q.GitToken = ""
+	if _, _, err := s.FindRunBranchMR(q); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(auth, ",") != "Bearer pushed-with,Bearer run-owner" {
+		t.Fatalf("the run's push token comes first, then the Owner of the run's project, got %v", auth)
+	}
+
+	for _, c := range []struct {
+		status      int
+		rateLimited bool
+		unavailable bool
+	}{{http.StatusNotFound, false, true}, {http.StatusUnauthorized, false, true}, {http.StatusForbidden, false, true}, {http.StatusForbidden, true, false}, {http.StatusBadGateway, false, false}} {
+		status, rateLimited = c.status, c.rateLimited
+		_, found, err := s.FindRunBranchMR(q)
+		if err == nil || found || errors.Is(err, domain.ErrMRLookupUnavailable) != c.unavailable {
+			t.Fatalf("HTTP %d rate-limited=%v: found=%v err=%v, want unavailable=%v", c.status, c.rateLimited, found, err, c.unavailable)
+		}
+		if !strings.Contains(err.Error(), fmt.Sprintf("HTTP %d", c.status)) {
+			t.Fatalf("error lost the status: %v", err)
+		}
+	}
+
+	gf := domain.BranchMRQuery{ProjectID: "run", RemoteProject: "group/r", SourceBranch: "feat"}
+	if _, _, err := s.FindRunBranchMR(gf); err == nil || !errors.Is(err, domain.ErrMRLookupUnavailable) || !strings.Contains(err.Error(), "未配置") {
+		t.Fatalf("a project without a Gongfeng MCP cannot be asked: %v", err)
+	}
+	gf.ProjectID = ""
+	if _, _, err := s.FindRunBranchMR(gf); err == nil || !errors.Is(err, domain.ErrMRLookupUnavailable) || !strings.Contains(err.Error(), "未绑定本地项目") {
+		t.Fatalf("an unbound Gongfeng repository cannot be asked: %v", err)
 	}
 }
