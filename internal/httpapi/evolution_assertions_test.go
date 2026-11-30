@@ -148,4 +148,125 @@ func TestSOPAssertionsGenerateSaveAndAutoReleaseGuard(t *testing.T) {
 	if len(evolution.ActiveSOPAssertions(pol.Assertions)) == 0 {
 		t.Fatalf("expected assertions preserved after baseline reset, got %+v", pol.Assertions)
 	}
+
+	// 6. P3: resetSOPBaseline works even when batchSize < 3 if >=3 clean runs exist.
+	pol.BatchSize = 2
+	if err := env.store.PutEvoSOPPolicy(pol); err != nil {
+		t.Fatal(err)
+	}
+	w = doJSON(http.MethodPost, "/api/evolution/sops/"+env.wf.ID+"/baseline/reset", map[string]any{"projectId": projectID})
+	if w.Code != http.StatusOK {
+		t.Fatalf("reset baseline with batchSize=2: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestEvolutionReviewFixesBudgetPreservationAuthAndSharedRoleConflict(t *testing.T) {
+	env := newEvoTestEnv(t)
+	now := time.Now().UTC()
+	const projectID = "evo-p"
+
+	// P1-1: Saving general project settings via PutProject / PUT /api/projects must preserve EvolutionBudget.
+	budgetCfg := domain.EvoBudgetConfig{DailyTokenLimit: 2_000_000, MonthlyTokenLimit: 20_000_000, UpdatedAt: now}
+	if err := env.store.PutEvolutionBudget(projectID, budgetCfg); err != nil {
+		t.Fatalf("PutEvolutionBudget: %v", err)
+	}
+	proj, ok := env.store.Project(projectID)
+	if !ok {
+		t.Fatal("missing test project")
+	}
+	proj.Description = "updated description without evolutionBudget"
+	proj.EvolutionBudget = nil // simulates stale frontend project form payload
+	if err := env.store.PutProject(proj); err != nil {
+		t.Fatalf("PutProject: %v", err)
+	}
+	afterProj, ok := env.store.Project(projectID)
+	if !ok || afterProj.EvolutionBudget == nil || afterProj.EvolutionBudget.DailyTokenLimit != 2_000_000 || afterProj.EvolutionBudget.MonthlyTokenLimit != 20_000_000 {
+		t.Fatalf("P1-1 regression: PutProject cleared EvolutionBudget: %+v", afterProj.EvolutionBudget)
+	}
+
+	// P2-5: Plain member must get 403 on PUT /api/evolution/budget, while project owner succeeds.
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	member := domain.User{ID: 900101, LoginName: "plain-member", ChineseName: "Member"}
+	if err := env.store.PutUser(member); err != nil {
+		t.Fatal(err)
+	}
+	afterProj.OwnerID = env.user.ID
+	afterProj.Members = []domain.ProjectMember{{UserID: member.ID, Role: "member"}}
+	if err := env.store.PutProject(afterProj); err != nil {
+		t.Fatal(err)
+	}
+	requestJSONAuthed[map[string]any](t, env.router, member, http.MethodPut, "/api/evolution/budget?projectId="+projectID,
+		map[string]any{"dailyTokenLimit": 0, "monthlyTokenLimit": 0}, http.StatusForbidden)
+	ownerBudget := requestJSONAuthed[domain.EvoBudgetStatus](t, env.router, env.user, http.MethodPut, "/api/evolution/budget?projectId="+projectID,
+		map[string]any{"dailyTokenLimit": 3_000_000, "monthlyTokenLimit": 30_000_000}, http.StatusOK)
+	if ownerBudget.DailyTokenLimit != 3_000_000 {
+		t.Fatalf("expected owner to update budget, got %+v", ownerBudget)
+	}
+
+	// P2-5: Waking a sleeping SOP preserves existing policy.UpdatedBy instead of hijacking it.
+	pol := domain.DefaultEvoSOPPolicy(projectID, env.wf.ID)
+	pol.Enabled = true
+	pol.UpdatedBy = env.user.ID
+	pol.SleepingUntil = now.Add(24 * time.Hour)
+	pol.ConsecutiveNoGain = 3
+	if err := env.store.PutEvoSOPPolicy(pol); err != nil {
+		t.Fatal(err)
+	}
+	woken := requestJSONAuthed[domain.EvoSOPPolicy](t, env.router, member, http.MethodPost, "/api/evolution/sops/"+env.wf.ID+"/wake",
+		map[string]any{"projectId": projectID}, http.StatusOK)
+	if woken.UpdatedBy != env.user.ID {
+		t.Fatalf("expected wakeSOP to preserve original policy owner %d, got %d", env.user.ID, woken.UpdatedBy)
+	}
+
+	// P2-A: Two SOPs sharing the same private role: optimizing sop-b while sop-a owns the open
+	// proposal on that role must return 409 Conflict instead of returning sop-a's proposal as 200.
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "false")
+	wfB := env.wf
+	wfB.ID = "wf-shared-role-b"
+	wfB.Name = "Shared Role SOP B"
+	if err := env.store.PutWorkflow(wfB); err != nil {
+		t.Fatal(err)
+	}
+	polB := domain.DefaultEvoSOPPolicy(projectID, wfB.ID)
+	polB.Enabled = true
+	polB.UpdatedBy = env.user.ID
+	if err := env.store.PutEvoSOPPolicy(polB); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.PutRun(domain.Run{
+		ID: "run-shared-b-1", WorkflowID: wfB.ID, WorkflowSnapshot: wfB, Status: "succeeded",
+		ExecutionContext: domain.TelemetryContext{ProjectID: projectID},
+		Usage: domain.TokenUsage{TotalTokens: 100_000}, ToolCalls: 5, Timing: &domain.RunTiming{ExecutionMs: 30_000},
+		Nodes: map[string]*domain.NodeRun{"code": {NodeID: "code", Status: "succeeded", Attempt: 1}},
+		CreatedAt: now.Add(-10 * time.Minute), UpdatedAt: now.Add(-9 * time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sharedFinding := domain.EvoFinding{
+		ID: "evf-shared-role", ProjectID: projectID, AssetKind: domain.EvoAssetAgent, AssetID: env.agent.ID,
+		AssetName: env.agent.Name, WorkflowIDs: []string{env.wf.ID, wfB.ID}, Title: "shared role finding",
+		Severity: "medium", Status: domain.EvoFindingOpen, SampleRunIDs: []string{"run-shared-b-1"},
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := env.store.PutEvoFinding(sharedFinding); err != nil {
+		t.Fatal(err)
+	}
+	openPropA := domain.EvoProposal{
+		ID: "evp-owned-by-a", ProjectID: projectID, FindingID: sharedFinding.ID,
+		AssetKind: domain.EvoAssetAgent, AssetID: env.agent.ID, AssetName: env.agent.Name,
+		WorkflowID: env.wf.ID, Title: "SOP A 正在优化", BaseContent: env.agent.Prompt,
+		BaseHash: domain.ContentHash(env.agent.Prompt), Status: domain.EvoProposalCanary,
+		Canary: &domain.EvoCanary{Percent: 50, MinRuns: 5, Status: domain.EvoCanaryRunning, StartedAt: now},
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := env.store.PutEvoProposal(openPropA); err != nil {
+		t.Fatal(err)
+	}
+	env.user.CodeBuddyAPIKey = "test-key"
+	_ = env.store.PutUser(env.user)
+	conflictResp := requestJSONAuthed[map[string]any](t, env.router, env.user, http.MethodPost, "/api/evolution/sops/"+wfB.ID+"/optimize",
+		map[string]any{"projectId": projectID}, http.StatusConflict)
+	if conflictResp["status"] != "busy" || conflictResp["workflowId"] != env.wf.ID {
+		t.Fatalf("P2-A regression: expected busy conflict referencing %s, got %+v", env.wf.ID, conflictResp)
+	}
 }

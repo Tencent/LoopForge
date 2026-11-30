@@ -243,7 +243,7 @@ func measurementValue(m *domain.EvoReplayMeasurements, metric string) (float64, 
 			return float64(*m.Tokens), true
 		}
 	case domain.EvoPrefTools:
-		if m.ToolCalls != nil && *m.ToolCalls > 0 {
+		if m.ToolCalls != nil && *m.ToolCalls >= 0 {
 			return float64(*m.ToolCalls), true
 		}
 	case domain.EvoPrefDuration:

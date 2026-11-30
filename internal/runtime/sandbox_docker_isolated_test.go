@@ -11,6 +11,7 @@ import (
 
 func TestDockerNetworkIsolatedRunArgs(t *testing.T) {
 	args := dockerNetworkIsolatedRunArgs(
+		"agentflow-gate-t1",
 		"/tmp/ws",
 		"loopforge:local",
 		domain.SandboxProfile{Driver: domain.SandboxDriverDocker, ReadOnlyRootFS: true},
@@ -25,6 +26,8 @@ func TestDockerNetworkIsolatedRunArgs(t *testing.T) {
 	joined := strings.Join(args, " ")
 	for _, want := range []string{
 		"run --rm --init",
+		"--name agentflow-gate-t1",
+		"--label agentflow.managed=true",
 		"--network none",
 		"--cap-drop=ALL",
 		"--security-opt no-new-privileges",

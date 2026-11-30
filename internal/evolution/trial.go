@@ -124,7 +124,7 @@ func (a *ArmMetricAcc) Add(tokens int64, tools int, durMs int64) {
 		a.tokenRuns++
 		a.totalTokens += tokens
 	}
-	if tools > 0 {
+	if tools > 0 || (tools == 0 && (tokens > 0 || durMs > 0)) {
 		a.toolRuns++
 		a.totalTools += tools
 	}

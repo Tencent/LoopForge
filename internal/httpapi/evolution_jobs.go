@@ -133,7 +133,9 @@ func (h *evolutionHandlers) failProposal(p domain.EvoProposal, msg string) {
 		log.Printf("evolution proposal %s fail persist: %v", p.ID, err)
 		return
 	}
-	h.recordSOPProposalOutcome(p, false, msg, time.Now().UTC())
+	// Do NOT record a no-gain strike for pre-generation, config, or infrastructure
+	// failures (e.g., non-replayable sandbox, queue timeout, missing asset). Only
+	// validated candidate no-gain/regression failures and manual rejections count.
 }
 
 func (h *evolutionHandlers) runProposalJob(p domain.EvoProposal, finding domain.EvoFinding, user domain.User) {
@@ -177,7 +179,7 @@ func (h *evolutionHandlers) runProposalJob(p domain.EvoProposal, finding domain.
 		}
 	}
 	if len(evidence) == 0 {
-		h.failProposal(p, "没有可回放的样本（样本运行可能已删除、仍在运行，或不属于可回放的 SOP）")
+		h.failProposal(p, "没有可回放的样本（样本运行可能已删除、仍在运行，或不属于可回放的 LOOP）")
 		return
 	}
 	system, prompt := evolution.BuildImproverPrompt(asset.Kind, asset.Name, asset.Content, finding, evidence, h.experienceLines(p))
@@ -841,10 +843,20 @@ func (h *evolutionHandlers) sweepProposal(p domain.EvoProposal, now time.Time) d
 					break
 				}
 				// Layer 2 hard gate: evaluate SOP outcome assertions first.
+				srcRun, okSrc := h.repo.RunState(r.SourceRunID)
 				if len(sopAssertions) > 0 {
 					rep := evolution.EvaluateRunAssertionsForSource(run, r.SourceRunID, sopAssertions)
 					r.AssertionReport = &rep
 					if rep.Configured && !rep.AllPassed {
+						// Distinguish candidate regression from an unsatisfiable rule that the
+						// original source run itself never passed (avoid wasting a reflect round).
+						if okSrc {
+							srcRep := evolution.EvaluateRunAssertionsForSource(srcRun, r.SourceRunID, sopAssertions)
+							if srcRep.Configured && !srcRep.AllPassed {
+								blockReplay(r, now, "结果验收规则在原运行上同样未通过（请检查规则配置）："+formatFailedAssertionReasons(rep))
+								break
+							}
+						}
 						r.Score = 0
 						r.Outcome = domain.EvoOutcomeRegressed
 						r.Error = "结果验收未通过：" + formatFailedAssertionReasons(rep)
@@ -854,7 +866,7 @@ func (h *evolutionHandlers) sweepProposal(p domain.EvoProposal, now time.Time) d
 				// Layer 1 deterministic process score for paired comparison.
 				repPS := evolution.ScoreRunProcess(run, sopBaseline)
 				r.ReplayProcessScore = &repPS
-				if srcRun, okSrc := h.repo.RunState(r.SourceRunID); okSrc {
+				if okSrc {
 					srcPS := evolution.ScoreRunProcess(srcRun, sopBaseline)
 					r.SourceProcessScore = &srcPS
 				}
@@ -969,24 +981,24 @@ func (h *evolutionHandlers) sweepProposal(p domain.EvoProposal, now time.Time) d
 			go h.refineProposalJob(p, replaysCopy, refineActor)
 			return p
 		}
-		if p.Status == domain.EvoProposalFailed {
+		if p.Status == domain.EvoProposalFailed && p.Summary.Total > p.Summary.Blocked {
 			h.recordSOPProposalOutcome(p, false, p.Error, now)
 		}
-		if p.Status == domain.EvoProposalPending && p.SemanticJudge == nil && p.Summary.AssertionsFailed == 0 && p.Summary.ProcessDelta > -5 && p.Summary.ProcessDelta < 5 {
-			if actor, ok := h.resolveRefineActor(p); ok {
-				replaysCopy := append([]domain.EvoReplay(nil), replays...)
-				go h.attachSemanticJudge(p.ID, replaysCopy, actor)
-			}
-		}
+		shouldSemanticJudge := p.Status == domain.EvoProposalPending && p.SemanticJudge == nil && p.Summary.AssertionsFailed == 0 && p.Summary.ProcessDelta > -5 && p.Summary.ProcessDelta < 5
 		if p.Status == domain.EvoProposalPending && assetOK && h.autoEvolution(asset) {
 			if allowed, reason := h.proposalAllowsAutoRelease(p); !allowed {
 				p.AutoReleaseBlocked = reason
 				_ = h.repo.PutEvoProposal(p)
 			} else if started, err := h.startCanary(p, asset, 0, 0, 0, "L3 自动开始试用", true); err == nil {
-				started.Replays = replays
-				return started
+				p = started
 			} else {
 				log.Printf("evolution proposal %s auto trial: %v", p.ID, err)
+			}
+		}
+		if shouldSemanticJudge {
+			if actor, ok := h.resolveRefineActor(p); ok {
+				replaysCopy := append([]domain.EvoReplay(nil), replays...)
+				go h.attachSemanticJudge(p.ID, replaysCopy, actor)
 			}
 		}
 	}

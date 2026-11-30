@@ -172,19 +172,6 @@ func (p SandboxProfile) HasResourceLimits() bool {
 	return p.CPUMillicores != 0 || p.MemoryMiB != 0
 }
 
-// IsNetworkIsolated reports whether this sandbox guarantees outbound network
-// isolation: a non-privileged Docker sandbox with NetworkDisabled enabled or
-// deployment-level AGENTFLOW_DOCKER_NETWORK=none.
-func (p SandboxProfile) IsNetworkIsolated(defaultDockerNetwork string) bool {
-	if !p.SupportsIsolatedCommandGate() {
-		return false
-	}
-	if p.NetworkDisabled {
-		return true
-	}
-	return strings.EqualFold(strings.TrimSpace(defaultDockerNetwork), "none")
-}
-
 // SupportsIsolatedCommandGate reports whether this sandbox can execute
 // evolution-replay command verification gates inside an ephemeral
 // `--network none` Docker container while keeping the Agent container's own

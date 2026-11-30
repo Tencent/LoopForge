@@ -188,7 +188,7 @@ func TestEvolutionP0ToolTraceAndReflectRefineLoop(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	var p2 domain.EvoProposal
 	for time.Now().Before(deadline) {
-		if cur, ok := env.store.EvoProposal(refID); ok && cur.RefineRound == 1 && cur.CandidateContent == draft2 && cur.Status != domain.EvoProposalDrafting {
+		if cur, ok := env.store.EvoProposal(refID); ok && cur.RefineRound == 1 && cur.CandidateContent == draft2 && cur.Status != domain.EvoProposalDrafting && len(env.store.EvoReplays(refID)) == 2 {
 			p2 = cur
 			break
 		}

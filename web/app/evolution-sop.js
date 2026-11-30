@@ -1,4 +1,4 @@
-// SOP 维度 RSI 工作台：首页按 SOP 展示状态/偏好/核心指标/开关；详情页展示核心指标、版本与灰度趋势、本次修改与问题。
+// LOOP 维度 RSI 工作台：首页按 LOOP 展示状态/偏好/核心指标/开关；详情页展示核心指标、版本与灰度趋势、本次修改与问题。
 // 视觉令牌与图标沿用 Harness UI（MIT），见 harness-ui-LICENSE.txt。
 
 const EVO_SOP_PREFS = [
@@ -21,7 +21,7 @@ const EVO_SOP_STAGES = {
   sleeping: ['休眠中', 'warn'],
 };
 const EVO_SOP_METRICS = [
-  { key: 'score', label: 'SOP 评分', higherBetter: true, format: v => v == null ? '—' : `${Math.round(v)}`, unit: '分' },
+  { key: 'score', label: 'LOOP 评分', higherBetter: true, format: v => v == null ? '—' : `${Math.round(v)}`, unit: '分' },
   { key: 'tokens', label: '平均 Token', higherBetter: false, format: v => evoSOPFormatTokens(v), unit: '' },
   { key: 'tools', label: '平均工具调用', higherBetter: false, format: v => v == null ? '—' : `${evoSOPNum(v, 1)}`, unit: '次' },
   { key: 'duration', label: '平均执行耗时', higherBetter: false, format: v => evoSOPFormatSec(v), unit: '' },
@@ -117,7 +117,7 @@ function evoSOPIsEnabledView() {
   return Array.isArray(evo.overview?.sops) && evoSOPState.mode !== 'assets';
 }
 
-// ---------- 首页（SOP 维度） ----------
+// ---------- 首页（LOOP 维度） ----------
 
 function evoSOPBudgetButtonHTML() {
   const b = evo.overview?.budget || {};
@@ -142,6 +142,15 @@ function evoSOPBudgetBannerHTML() {
   return `<div class="evo-sop-callout is-warn" role="status">
     <div><strong>已暂停后台自动进化</strong><p>${escapeHTML(b.reason || '项目 RSI Token 预算已用尽')}，可调高预算或等待下个周期自动恢复。</p></div>
     <div class="evo-sop-callout-actions"><button type="button" class="kb-btn small" data-evo-budget-open>调整预算</button></div>
+  </div>`;
+}
+
+function evoSOPAutoGuardNoticeHTML() {
+  if (!evo.overview?.autoEnabled) return '';
+  const missing = (evo.overview?.sops || []).filter(s => s.enabled && !s.autoReleaseAllowed && !(Number(s.assertionCount) > 0));
+  if (!missing.length) return '';
+  return `<div class="evo-sop-callout is-muted" role="status">
+    <div><strong>${missing.length} 条已开启进化的 LOOP 未配置结果验收</strong><p>按安全策略已降为仅人工确认发布；进入对应 LOOP 详情点「结果验收」用一句话配置即可解锁自动发布。</p></div>
   </div>`;
 }
 
@@ -265,16 +274,17 @@ function evoSOPHomeHTML() {
   return `<div class="evo-sop-home">
     ${evoHomeStatusHTML()}
     ${evoSOPBudgetBannerHTML()}
-    <section class="evo-sop-panel" aria-label="SOP 进化列表">
+    ${evoSOPAutoGuardNoticeHTML()}
+    <section class="evo-sop-panel" aria-label="LOOP 进化列表">
       <div class="evo-sop-toolbar">
-        <div class="evo-sop-filters" role="group" aria-label="按 SOP 状态筛选">
+        <div class="evo-sop-filters" role="group" aria-label="按 LOOP 状态筛选">
           ${filters.map(([k, label, n]) => `<button type="button" class="evo-sop-filter-btn" data-evo-sop-filter="${k}" aria-pressed="${evoSOPState.filter === k}">${label}<span>${n}</span></button>`).join('')}
         </div>
         <div class="evo-sop-toolbar-right">
           ${evoSOPBudgetButtonHTML()}
           <label class="evo-home-search">
             ${evoReviewIcon('search')}
-            <input class="kb-input" type="search" data-evo-sop-search data-evo-key="sop-search" aria-label="搜索 SOP" placeholder="搜索 SOP 名称或说明" value="${escapeHTML(evoSOPState.q)}">
+            <input class="kb-input" type="search" data-evo-sop-search data-evo-key="sop-search" aria-label="搜索 LOOP" placeholder="搜索 LOOP 名称或说明" value="${escapeHTML(evoSOPState.q)}">
           </label>
         </div>
       </div>
@@ -294,16 +304,16 @@ function evoSOPListHTML(sops) {
   if (!sops.length) {
     return `<section class="evo-home-empty" aria-labelledby="evoSopEmptyTitle">
       <div class="evo-home-empty-mark">${evoReviewIcon('workflow')}</div>
-      <h2 id="evoSopEmptyTitle">当前项目暂无 SOP</h2>
-      <p>创建并运行 SOP 后，这里会按 SOP 持续统计核心消耗与评分，并按偏好自动沉淀优化建议。</p>
+      <h2 id="evoSopEmptyTitle">当前项目暂无 LOOP</h2>
+      <p>创建并运行 LOOP 后，这里会按 LOOP 持续统计核心消耗与评分，并按偏好自动沉淀优化建议。</p>
       <div class="evo-home-empty-actions">${evoHomeButton(`${evoReviewIcon('play')}查看运行`, 'data-evo-home-runs')}</div>
     </section>`;
   }
   if (!filtered.length) {
-    return `<div class="evo-home-filter-empty">暂无匹配的 SOP ${evoHomeButton('清除筛选', 'data-evo-sop-reset')}</div>`;
+    return `<div class="evo-home-filter-empty">暂无匹配的 LOOP ${evoHomeButton('清除筛选', 'data-evo-sop-reset')}</div>`;
   }
   const head = `<div class="evo-sop-columns" aria-hidden="true">
-    <span>SOP 与最近分析</span>
+    <span>LOOP 与最近分析</span>
     <span>优化偏好 · 周期</span>
     <span>近批指标（Token / 工具 / 评分）</span>
     <span>状态</span>
@@ -317,7 +327,7 @@ function evoSOPListHTML(sops) {
 function evoSOPRowHTML(s) {
   const m = s.latestMetrics || {};
   const busy = evoSOPState.busyIds.has(s.workflowId) ? ' disabled' : '';
-  const score = m.score != null ? `${m.score} 分` : '—';
+  const score = m.score != null ? lfT(`${m.score} 分`, `${m.score} pts`) : '—';
   const metricsHTML = m.runs > 0
     ? `<span class="evo-sop-cell-metrics"><b>${escapeHTML(evoSOPFormatTokens(m.avgTokens))}</b><small>Token</small><i>·</i><b>${escapeHTML(evoSOPNum(m.avgTools, 1))}</b><small>工具</small><i>·</i><b class="is-score">${escapeHTML(score)}</b></span>`
     : '<span class="evo-muted">暂无运行数据</span>';
@@ -607,7 +617,7 @@ async function evoSOPSavePolicy(workflowId, patch, control) {
         evoSOPUpdateList();
       }
     }
-    toast('SOP 进化配置已更新', 'ok');
+    toast('LOOP 进化配置已更新', 'ok');
     return saved;
   } catch (err) {
     evoSOPState.busyIds.delete(workflowId);
@@ -623,7 +633,7 @@ async function evoSOPSavePolicy(workflowId, patch, control) {
   }
 }
 
-// ---------- SOP 详情页 ----------
+// ---------- LOOP 详情页 ----------
 
 function evoCloseSOP(restore = false) {
   evoSOPState.view = null;
@@ -678,7 +688,7 @@ async function evoSOPLoadDetail(view) {
   } catch (err) {
     if (evoSOPState.view !== view || view.seq !== seq || pid !== evoProjectId()) return;
     view.loading = false;
-    view.error = err.message || '读取 SOP 详情失败';
+    view.error = err.message || '读取 LOOP 详情失败';
     evoSOPRenderDetail();
   }
 }
@@ -920,12 +930,12 @@ async function evoSOPSaveAssertions(btn) {
 
 function evoSOPDetailHTML(view) {
   const d = view.detail;
-  const back = `<button type="button" class="evo-back" data-evo-sop-back>‹ 返回 SOP 列表</button>`;
+  const back = `<button type="button" class="evo-back" data-evo-sop-back>‹ 返回 LOOP 列表</button>`;
   if (view.error) {
-    return `<section id="evoSopDetailPage" class="evo-sop-detail">${back}<div class="evo-home-check-error" role="alert">读取 SOP 详情失败：${escapeHTML(view.error)} <button type="button" class="kb-btn small" data-evo-sop-reload>重试</button></div></section>`;
+    return `<section id="evoSopDetailPage" class="evo-sop-detail">${back}<div class="evo-home-check-error" role="alert">读取 LOOP 详情失败：${escapeHTML(view.error)} <button type="button" class="kb-btn small" data-evo-sop-reload>重试</button></div></section>`;
   }
   if (!d) {
-    return `<section id="evoSopDetailPage" class="evo-sop-detail">${back}<div class="kb-empty">正在读取 SOP 详情…</div></section>`;
+    return `<section id="evoSopDetailPage" class="evo-sop-detail">${back}<div class="kb-empty">正在读取 LOOP 详情…</div></section>`;
   }
 
   const busy = evoSOPState.busyIds.has(d.workflowId) ? ' disabled' : '';
@@ -981,7 +991,7 @@ function evoSOPDetailHTML(view) {
     ${evoSOPMetricsGridHTML(curM, prevM, primaryPref, d.latestScoreTrace || curM.deductions || [], !!view.traceOpen)}
     ${view.traceOpen ? evoSOPScoreTraceHTML(d.latestScoreTrace || curM.deductions || [], curM) : ''}
 
-    <div class="evo-sop-tabs" role="tablist" aria-label="SOP 详情视图">
+    <div class="evo-sop-tabs" role="tablist" aria-label="LOOP 详情视图">
       <button type="button" role="tab" data-evo-sop-tab="trend" aria-selected="${view.tab === 'trend'}">历史版本趋势</button>
       <button type="button" role="tab" data-evo-sop-tab="change" aria-selected="${view.tab === 'change'}">本次修改与问题${d.problems?.length ? `<span class="kb-count">${d.problems.length}</span>` : ''}</button>
     </div>
@@ -995,7 +1005,7 @@ function evoSOPDetailHTML(view) {
 function evoSOPCalloutHTML(d) {
   if (!d.enabled) {
     return `<div class="evo-sop-callout is-muted" role="status">
-      <div><strong>已关闭此 SOP 的自动进化</strong><p>仍会记录每次运行的消耗与评分，但不会自动生成新的优化提案。</p></div>
+      <div><strong>已关闭此 LOOP 的自动进化</strong><p>仍会记录每次运行的消耗与评分，但不会自动生成新的优化提案。</p></div>
     </div>`;
   }
   const p = d.activeProposal;
@@ -1157,10 +1167,10 @@ function evoSOPMetricsGridHTML(cur, prev, primaryPref = '', deductions = [], tra
     {
       key: 'score',
       primary: true,
-      label: 'SOP 评分',
+      label: 'LOOP 评分',
       value: cur.score != null ? `${cur.score}` : '—',
       unit: cur.score != null ? '/ 100' : '',
-      delta: evoSOPDeltaHTML(evoSOPMetricValue(cur, 'score'), evoSOPMetricValue(prev, 'score'), true, d => `${d > 0 ? '+' : ''}${Math.round(d)} 分`),
+      delta: evoSOPDeltaHTML(evoSOPMetricValue(cur, 'score'), evoSOPMetricValue(prev, 'score'), true, d => lfT(`${d > 0 ? '+' : ''}${Math.round(d)} 分`, `${d > 0 ? '+' : ''}${Math.round(d)} pts`)),
       note: scoreNote,
       extraHTML: traceBtn,
     },
@@ -1222,7 +1232,7 @@ function evoSOPTrendTabHTML(view, d) {
     </div>
 
     <div class="evo-sop-chart-box">
-      <canvas id="evoSopTrendCanvas" height="220" aria-label="SOP 核心指标趋势图"></canvas>
+      <canvas id="evoSopTrendCanvas" height="220" aria-label="LOOP 核心指标趋势图"></canvas>
       <div id="evoSopChartEmpty" class="evo-sop-chart-empty" hidden></div>
     </div>
 
@@ -1231,8 +1241,8 @@ function evoSOPTrendTabHTML(view, d) {
     <details class="evo-sop-method">
       <summary>指标与三层衡量器是怎么算出来的？</summary>
       <ul>
-        <li><b>L1 过程分（纯规则 0–100 · v1.0）</b>：直接由运行数据计算 6 维（返工重试、耗时、重复/失败工具调用、Token、重复错误、产物完整），相对本 SOP 自己的冻结基线加减分，同一次运行永远得同一分，且每笔加减分均可溯源到具体事件；AI 评测结果永不覆盖主评分曲线。</li>
-        <li><b>L2 结果验收（硬门槛 · 可选）</b>：点击右上角「结果验收」可用一句话生成确定性规则并用历史样本回测。断言未通过的候选版本直接淘汰；未配置任何验收规则的 SOP 仅支持人工确认发布，不允许自动发布。</li>
+        <li><b>L1 过程分（纯规则 0–100 · v1.0）</b>：直接由运行数据计算 6 维（返工重试、耗时、重复/失败工具调用、Token、重复错误、产物完整），相对本 LOOP 自己的冻结基线加减分，同一次运行永远得同一分，且每笔加减分均可溯源到具体事件；AI 评测结果永不覆盖主评分曲线。</li>
+        <li><b>L2 结果验收（硬门槛 · 可选）</b>：点击右上角「结果验收」可用一句话生成确定性规则并用历史样本回测。断言未通过的候选版本直接淘汰；未配置任何验收规则的 LOOP 仅支持人工确认发布，不允许自动发布。</li>
         <li><b>L3 语义质量（AI 换序双评 · 仅参考）</b>：仅在过程分接近时以固定低温 + 是/否清单进行 A/B 换序双评，两次一致才展示为旁栏参考，不单独决定发布。</li>
       </ul>
     </details>
@@ -1271,7 +1281,7 @@ function evoSOPVersionsTableHTML(versions, assets = []) {
     return `<tr>
       <td><span class="mono">${escapeHTML(v.version)}</span>${v.current ? ` ${kbBadge('生效中', 'ok')}` : ''}${srcBadge ? ` ${srcBadge}` : ''}${v.changeNote ? `<small class="evo-sop-cell-sub">${escapeHTML(v.changeNote)}</small>` : ''}</td>
       <td class="num">${m.runs || 0}</td>
-      <td class="num"><b>${m.score != null ? `${m.score} 分` : '—'}</b></td>
+      <td class="num"><b>${m.score != null ? lfT(`${m.score} 分`, `${m.score} pts`) : '—'}</b></td>
       <td class="num">${escapeHTML(evoSOPFormatTokens(m.avgTokens))}</td>
       <td class="num">${m.runs > 0 ? `${escapeHTML(evoSOPNum(m.avgTools, 1))} 次` : '—'}</td>
       <td class="num">${escapeHTML(evoSOPFormatSec(m.avgDuration))}</td>
@@ -1280,7 +1290,7 @@ function evoSOPVersionsTableHTML(versions, assets = []) {
     </tr>`;
   }).join('');
   return `<div class="evo-sop-table-wrap"><table class="evo-sop-data-table">
-    <thead><tr><th>版本</th><th class="num">统计运行数</th><th class="num">SOP 评分</th><th class="num">平均 Token</th><th class="num">平均工具调用</th><th class="num">平均耗时</th><th class="num">一次成功率</th>${hasActions ? '<th class="num">版本回滚</th>' : ''}</tr></thead>
+    <thead><tr><th>版本</th><th class="num">统计运行数</th><th class="num">LOOP 评分</th><th class="num">平均 Token</th><th class="num">平均工具调用</th><th class="num">平均耗时</th><th class="num">一次成功率</th>${hasActions ? '<th class="num">版本回滚</th>' : ''}</tr></thead>
     <tbody>${rows}</tbody>
   </table></div>`;
 }
@@ -1641,7 +1651,7 @@ function evoSOPChangeTabHTML(view, d) {
   </div>`;
 }
 
-// ---------- SOP 详情操作 ----------
+// ---------- LOOP 详情操作 ----------
 
 async function evoSOPStartGray(proposalId, btn) {
   const view = evoSOPState.view;
@@ -1728,10 +1738,10 @@ async function evoSOPTriggerOptimize(workflowId, btn) {
       body: JSON.stringify({ projectId: pid }),
     });
     evoSOPState.busyIds.delete(workflowId);
-    if (res?.status === 'queued') {
-      const msg = res.message || '该 SOP 关联角色当前已有进行中的优化或处于发布后观察期，已加入排队。';
+    if (res?.status === 'queued' || res?.status === 'busy') {
+      const msg = res.message || '该 LOOP 关联角色当前已有进行中的优化或处于发布后观察期，请等待其结束后再试。';
       if (view && evoSOPState.view === view) {
-        view.actionNotice = { title: '已加入优化排队', text: msg, tone: 'warn' };
+        view.actionNotice = { title: res?.status === 'busy' ? '关联角色正被其他优化占用' : '已加入优化排队', text: msg, tone: 'warn' };
       }
       toast(msg, 'warn');
     } else if (res?.status === 'failed') {
@@ -1740,9 +1750,15 @@ async function evoSOPTriggerOptimize(workflowId, btn) {
         view.actionNotice = { title: '优化发起失败', text: msg, tone: 'warn' };
       }
       toast(msg, 'err');
+    } else if (res?.workflowId && res.workflowId !== workflowId) {
+      const msg = `关联角色正被另一条 LOOP（${res.workflowId}）的进行中提案占用，当前 LOOP 未启动新优化。`;
+      if (view && evoSOPState.view === view) {
+        view.actionNotice = { title: '关联角色正被其他优化占用', text: msg, tone: 'warn' };
+      }
+      toast(msg, 'warn');
     } else {
       if (view && evoSOPState.view === view) view.actionNotice = null;
-      toast('已发起 SOP 优化，正在生成修改稿并回放验证', 'ok');
+      toast('已发起 LOOP 优化，正在生成修改稿并回放验证', 'ok');
     }
     await evoRefresh();
     if (evoSOPState.view === view) await evoSOPLoadDetail(view);

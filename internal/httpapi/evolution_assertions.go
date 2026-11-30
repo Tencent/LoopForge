@@ -176,6 +176,12 @@ func (h *evolutionHandlers) putSOPAssertions(c *gin.Context) {
 	pol.Preferences = evolution.NormalizeSOPPreferences(pol.Preferences)
 	pol.BatchSize = evolution.NormalizeSOPBatchSize(pol.BatchSize)
 	pol.Assertions = validated
+	if pol.ScoreBaseline == nil || !pol.ScoreBaseline.BaselineReady {
+		runs := h.loadWindowRuns(req.ProjectID, evoDefaultWindowDays, evoSOPWindowLimit)
+		if b := evolution.ComputeSOPScoreBaseline(filterRunsByWorkflow(runs, wf.ID), pol.BatchSize); b != nil && b.BaselineReady {
+			pol.ScoreBaseline = b
+		}
+	}
 	pol.UpdatedBy = h.currentUserID(c)
 	pol.UpdatedAt = time.Now().UTC()
 	if err := h.repo.PutEvoSOPPolicy(pol); err != nil {
@@ -219,17 +225,22 @@ func (h *evolutionHandlers) resetSOPBaseline(c *gin.Context) {
 	pol.Preferences = evolution.NormalizeSOPPreferences(pol.Preferences)
 	pol.BatchSize = evolution.NormalizeSOPBatchSize(pol.BatchSize)
 	sopRuns := filterRunsByWorkflow(runs, wf.ID)
-	// Take the latest clean runs when explicitly resetting baseline.
-	latestClean := make([]domain.Run, 0, pol.BatchSize)
+	// Always sample at least MinBaselineCleanRuns so small batchSize (e.g. 2) can still freeze a ready baseline.
+	window := max(pol.BatchSize, evolution.MinBaselineCleanRuns)
+	latestClean := make([]domain.Run, 0, window)
 	for _, r := range sopRuns {
 		if evolution.RunScore(r) == 2 {
 			latestClean = append(latestClean, r)
-			if len(latestClean) >= pol.BatchSize {
+			if len(latestClean) >= window {
 				break
 			}
 		}
 	}
-	pol.ScoreBaseline = evolution.ComputeSOPScoreBaseline(latestClean, pol.BatchSize)
+	if len(latestClean) < evolution.MinBaselineCleanRuns {
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("至少需要 %d 次一次成功的运行才能冻结过程分基线（当前仅 %d 次）", evolution.MinBaselineCleanRuns, len(latestClean))})
+		return
+	}
+	pol.ScoreBaseline = evolution.ComputeSOPScoreBaseline(latestClean, window)
 	pol.UpdatedBy = h.currentUserID(c)
 	pol.UpdatedAt = time.Now().UTC()
 	if err := h.repo.PutEvoSOPPolicy(pol); err != nil {
