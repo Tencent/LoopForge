@@ -252,6 +252,7 @@ var assistantProviderStatusRe = regexp.MustCompile(`^[45][0-9]{2}\s`)
 // `503 Service Unavailable: upstream overloaded`). Prose that runs on after
 // the phrase stays narration.
 var (
+	assistantStatusExplanationRe   = regexp.MustCompile(`(?i)^(?:也就是|即是|意思是|这(?:意味|表示)|which (?:means|indicates)\b|meaning\b|i\.e\.)`)
 	assistantProviderSocketErrorRe = regexp.MustCompile(`\b(?:connect|getaddrinfo|read|write|socket)\s+E[A-Z]{3,}\b`)
 	assistantProviderStatusLineRe  = regexp.MustCompile(`(?i)^[45][0-9]{2}\s+(?:` +
 		`bad gateway|service unavailable|service temporarily unavailable|temporarily unavailable|gateway time-?out|internal server error|` +
@@ -273,8 +274,12 @@ func assistantProviderRejectionText(text string) bool {
 	}
 	if assistantProviderStatusRe.MatchString(text) {
 		firstLine, _, _ := strings.Cut(text, "\n")
-		if assistantProviderSocketErrorRe.MatchString(text) || assistantProviderStatusLineRe.MatchString(strings.TrimSpace(firstLine)) {
+		if assistantProviderSocketErrorRe.MatchString(text) {
 			return true
+		}
+		line := strings.TrimSpace(firstLine)
+		if end := assistantProviderStatusLineRe.FindStringIndex(line); end != nil {
+			return !assistantStatusExplanationRe.MatchString(strings.TrimSpace(line[end[1]:]))
 		}
 	}
 	return assistantModelMissingRe.MatchString(text) || assistantAuthFailureText(text)
