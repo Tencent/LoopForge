@@ -85,6 +85,18 @@ func TestSharedScheduleSubscriptionUsesPinnedVersionAndTargetOwner(t *testing.T)
 	if subscribed.AssistantPrompt != "" || subscribed.OwnerUserID != owner.ID || subscribed.IntervalSec != 3600 || subscribed.TimeoutMinutes != 90 || subscribed.SharedTaskVersion != 1 || subscribed.ParameterValues["days"] != "5" || !sameScheduleReferenceIDs(subscribed.References, v1.References) {
 		t.Fatalf("invalid binding %+v", subscribed)
 	}
+	clientIDBinding := map[string]any{"id": "client-sub-id", "projectId": "subscriber", "skipDispatch": true, "sharedTaskId": v1.ID, "sharedTaskVersion": 1, "parameterValues": map[string]string{"days": "5"}, "enabled": true}
+	clientSubscribed := requestJSONAuthed[domain.ScheduleJob](t, server, owner, http.MethodPost, "/api/schedule-jobs", clientIDBinding, 200)
+	if clientSubscribed.ID != "client-sub-id" || clientSubscribed.IntervalSec != 3600 || clientSubscribed.TimeoutMinutes != 90 {
+		t.Fatalf("client-id new subscription did not inherit schedule defaults: %+v", clientSubscribed)
+	}
+	overrideBinding := map[string]any{"id": "client-sub-override", "projectId": "subscriber", "skipDispatch": true, "sharedTaskId": v1.ID, "sharedTaskVersion": 1, "parameterValues": map[string]string{"days": "5"}, "timeoutMinutes": 45, "enabled": true}
+	overrideSubscribed := requestJSONAuthed[domain.ScheduleJob](t, server, owner, http.MethodPost, "/api/schedule-jobs", overrideBinding, 200)
+	if overrideSubscribed.TimeoutMinutes != 45 {
+		t.Fatalf("explicit timeoutMinutes override was lost: %+v", overrideSubscribed)
+	}
+	requestJSONAuthed[map[string]any](t, server, owner, http.MethodDelete, "/api/schedule-jobs/client-sub-id", nil, 200)
+	requestJSONAuthed[map[string]any](t, server, owner, http.MethodDelete, "/api/schedule-jobs/client-sub-override", nil, 200)
 	requestJSONAuthed[map[string]any](t, server, owner, http.MethodPost, "/api/schedule-jobs/"+subscribed.ID+"/publish", publish, 400)
 	for _, actor := range []domain.User{sourceOwner, outsider, viewer} {
 		for _, route := range []struct{ method, path string }{{http.MethodDelete, "/api/schedule-jobs/" + subscribed.ID}, {http.MethodPost, "/api/schedule-jobs/" + subscribed.ID + "/run"}} {

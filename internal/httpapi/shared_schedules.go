@@ -244,11 +244,11 @@ func (h *scheduleHandlers) bindSharedSchedule(c *gin.Context, job *domain.Schedu
 	if job.AssistantModel == "" {
 		job.AssistantModel = v.Model
 	}
-	if job.ID == "" && job.Cron == "" && job.IntervalSec == 0 {
+	if prior.ID == "" && job.Cron == "" && job.IntervalSec == 0 {
 		job.Cron = v.Cron
 		job.IntervalSec = v.IntervalSec
 	}
-	if job.ID == "" && job.TimeoutMinutes == 0 && v.TimeoutMinutes > 0 {
+	if prior.ID == "" && job.TimeoutMinutes == 0 && v.TimeoutMinutes > 0 {
 		job.TimeoutMinutes = v.TimeoutMinutes
 	}
 	return true
