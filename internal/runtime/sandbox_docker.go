@@ -194,17 +194,13 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 	for _, name := range command.credentialEnvKeys {
 		secretEnv[name] = command.environment[name]
 	}
-	for _, environment := range appendEnvironment(nil, s.profile.Environment, command.environment) {
+	for _, environment := range appendEnvironment(nil, s.profile.Environment, command.environment, command.projectCredentialEnv) {
 		name, _, _ := strings.Cut(environment, "=")
 		if _, secret := secretEnv[name]; secret {
-			continue
+			// Docker reads the value from its own environment when given just the name.
+			environment = name
 		}
 		args = append(args, "-e", environment)
-	}
-	for name := range secretEnv {
-		// Docker CLI reads the value from its own environment. Its command
-		// line and the long-lived container config only see variable names.
-		args = append(args, "-e", name)
 	}
 	if cliPath != "" {
 		args = append(args, "-e", "AGENTFLOW_RUNTIME_CLI_PATH="+cliPath)
