@@ -7,13 +7,13 @@
       "order": 1,
       "id": "skillhub-ranking",
       "state": "partial",
-      "reason": "1,000-row 2026-11-25 third-party SkillHub download snapshot parsed, 42 manually screened, 20 prioritized, 10 direct/30 adjacent/10 gaps. Official live API score ranking not available; no final selected packages."
+      "reason": "Official SkillHub API collection 2026-11-30: 113/113 queries, all 50 target capabilities have candidates, 1,359 unique identities and 1,945 valid rows. 39 keyword results not monotonic by requested metric; only 4 targets overlap category top results. Ranking evidence collected, final relevance selection pending."
     },
     {
       "order": 2,
       "id": "skill-review",
       "state": "partial",
-      "reason": "Full source review of two Tencent official GitHub skill directories completed; 7 actual Python TRACE validator tests, 3 policy failures. Neither marketplace ZIP verified; no approved package."
+      "reason": "Prior two source directory reviews plus four exact-version official manifest probes; one downloaded systematic-debugging ZIP quarantined for unlisted _meta.json. No approved marketplace package."
     },
     {
       "order": 3,
@@ -37,7 +37,7 @@
       "order": 6,
       "id": "runtime-test",
       "state": "blocked",
-      "reason": "No LoopForge instance/Runner access."
+      "reason": "Live staging MCP protocol and CRUD verified, but certified resources have not run model-backed scenarios; Runner gate remains incomplete."
     },
     {
       "order": 7,
@@ -69,7 +69,14 @@
     "manualScreened": 42,
     "primaryCandidates": 20,
     "sourceDirectoryReviews": 2,
-    "marketplaceZipVerified": 0
+    "marketplaceZipVerified": 0,
+    "officialQueriesCompleted": 113,
+    "officialQueriesPlanned": 113,
+    "officialDistinctIdentities": 1359,
+    "officialTargetsWithCandidates": 50,
+    "officialManifestProbes": 4,
+    "officialDownloadedQuarantined": 1,
+    "officialIntegrityRejected": 1
   },
   "notes": "Status ledger is informational; human verification and actual evidence required. No self-certification."
 }
