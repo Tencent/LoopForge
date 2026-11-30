@@ -2811,6 +2811,7 @@ export default function App() {
                       disabled={composerLoading || !hasComposerExecutor}
                       value={chat.model}
                       label={modelLabel}
+                      onCustomModel={chat.canEnterCustomModel ? (id) => chat.setModel(`${chat.executor}:${id}`) : undefined}
                       open={menu?.type === "model"}
                       onOpenChange={(open) => setMenu(open ? { type: "model" } : null)}
                       onSelect={(id) => {

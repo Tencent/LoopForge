@@ -156,7 +156,7 @@ func assistantEngineCustomModels(user domain.User, engine string) []domain.CLIMo
 }
 
 // assistantEngineBuiltinModels is the executor catalog for a CLI, used on the
-// official endpoint (no Base URL) or when the Base URL lists no model.
+// official endpoint or a runner using local CLI authentication.
 func assistantEngineBuiltinModels(engine string) []assistantDiscoveredModel {
 	catalogKey := engine
 	if engine == assistantEngineClaude {
@@ -363,38 +363,56 @@ func assistantSavedModels(user domain.User, engine string) []assistantDiscovered
 	return listed
 }
 
-func assistantEngineModels(ctx context.Context, user domain.User, runnerLogin map[string]bool) (models []assistantModel, cursorModelsPending bool) {
-	for _, engine := range assistantCLIEngines() {
-		key, baseURL := assistantEngineCredential(user, engine)
-		listed := assistantSavedModels(user, engine)
-		if key == "" && !runnerLogin[engine] && len(listed) == 0 {
+// A custom gateway owns its model names. Its catalog may be empty even when
+// it accepts completions for a model supplied by the user.
+func assistantUsesBuiltinModels(user domain.User, engine string) bool {
+	_, baseURL := assistantEngineCredential(user, engine)
+	return baseURL == "" && !(engine == runtime.AgentCLIAntigravity && antigravityUsesCustomEndpoint(user))
+}
+
+// assistantModelsForEngine returns unprefixed IDs for the single-CLI picker.
+// The combined catalog prefixes those same IDs to identify their executor.
+func assistantModelsForEngine(ctx context.Context, user domain.User, engine string, runnerLogin bool) ([]assistantModel, bool) {
+	var listed []assistantDiscoveredModel
+	var pending bool
+	if runnerLogin {
+		listed = assistantSavedModels(user, engine)
+	} else {
+		listed, pending = assistantDiscoveredModelsFor(ctx, user, engine)
+	}
+	if len(listed) == 0 && (runnerLogin || assistantUsesBuiltinModels(user, engine)) {
+		listed = assistantEngineBuiltinModels(engine)
+	}
+	_, baseURL := assistantEngineCredential(user, engine)
+	catalog := cliModelsOf(listed)
+	models := make([]assistantModel, 0, len(listed))
+	for _, item := range listed {
+		if item.ID == assistantDefaultModel {
 			continue
 		}
-		if !runnerLogin[engine] {
-			var pending bool
-			listed, pending = assistantDiscoveredModelsFor(ctx, user, engine)
-			cursorModelsPending = cursorModelsPending || pending
+		name := strings.TrimSpace(item.Name)
+		if name == "" {
+			name = item.ID
 		}
-		if len(listed) == 0 && (engine != runtime.AgentCLIAntigravity || runnerLogin[engine] || !antigravityUsesCustomEndpoint(user)) {
-			listed = assistantEngineBuiltinModels(engine)
+		models = append(models, assistantModel{
+			ID: item.ID, Name: name, Family: assistantModelFamily(item.ID, engine), Engine: engine,
+			Efforts: assistantModelEffortsForBaseURL(engine+":"+item.ID, catalog, baseURL),
+		})
+	}
+	return models, pending
+}
+
+func assistantEngineModels(ctx context.Context, user domain.User, runnerLogin map[string]bool) (models []assistantModel, cursorModelsPending bool) {
+	for _, engine := range assistantCLIEngines() {
+		key, _ := assistantEngineCredential(user, engine)
+		if key == "" && !runnerLogin[engine] && len(assistantSavedModels(user, engine)) == 0 {
+			continue
 		}
-		catalog := cliModelsOf(listed)
+		listed, pending := assistantModelsForEngine(ctx, user, engine, runnerLogin[engine])
+		cursorModelsPending = cursorModelsPending || pending
 		for _, model := range listed {
-			if model.ID == assistantDefaultModel {
-				continue
-			}
-			name := strings.TrimSpace(model.Name)
-			if name == "" {
-				name = model.ID
-			}
-			id := engine + ":" + model.ID
-			models = append(models, assistantModel{
-				ID:      id,
-				Name:    name,
-				Family:  assistantModelFamily(model.ID, engine),
-				Engine:  engine,
-				Efforts: assistantModelEffortsForBaseURL(id, catalog, baseURL),
-			})
+			model.ID = engine + ":" + model.ID
+			models = append(models, model)
 		}
 	}
 	return models, cursorModelsPending

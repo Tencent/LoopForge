@@ -17,7 +17,7 @@ import { cliFailureSettles } from "./cli-install.jsx";
 import { useExecutionMachines } from "./useExecutionMachines.js";
 import { executionLocked } from "./execution-target.js";
 import { knownEffort, modelEffort } from "./effort.js";
-import { EXECUTORS, concreteModel, conversationEngine, engineModels, engineOfModel, personalEngineConfigured } from "./engines.js";
+import { EXECUTORS, concreteModel, conversationEngine, engineModels, engineOfModel, personalEngineConfigured, validCustomModelID } from "./engines.js";
 import { readComposerPreference, useComposerOptions, writeComposerPreference } from "./composer-preferences.js";
 import {
   enqueue,
@@ -834,17 +834,19 @@ export function useChat() {
     const useLogin = usesRunnerLogin(personalMachine, executor);
     const agyAccountKey = useLogin && executor === "agy"
       ? `agy-account:${user.id}:${personalMachine.id}` : "";
-    const providerCatalog = catalogs[agyAccountKey || executor];
     const codeBuddy = executor === "codebuddy";
     const runnerCatalog = useLogin && executor !== "agy";
+    const catalogKey = agyAccountKey || (runnerCatalog ? `builtin:${executor}` : executor);
+    const providerCatalog = catalogs[catalogKey];
     const listed = runnerCatalog
       ? runnerModelEntries(personalMachine.loginModels?.[executor], executor)
       : engineModels(models, executor);
     const usesProviderCatalog = !!executor && !codeBuddy && (!!agyAccountKey || !listed.length);
-    const catalogToLoad = usesProviderCatalog && !providerCatalog ? agyAccountKey || executor : "";
+    const catalogToLoad = usesProviderCatalog && !providerCatalog ? catalogKey : "";
     const executorModels = usesProviderCatalog
       ? (providerCatalog?.models || []).filter((model) => concreteModel(model, executor))
       : listed;
+    const canEnterCustomModel = usesProviderCatalog && !useLogin && !!providerCatalog?.customModel && !executorModels.length;
     const sponsored = codeBuddy && missingKey && !user.isGuest && !!sponsoredModel;
     const listedModel = findExecutorModel(executorModels, executor, model);
     const concrete = concreteModel({ id: model }, executor);
@@ -885,13 +887,13 @@ export function useChat() {
       : undefined);
     const activeEffort = modelEffort(activeModelEntry, preferredEffort || legacyEffort);
     return {
-      personalMachineId, agyAccountKey, catalogToLoad, codeBuddy, executorModels,
+      personalMachineId, agyAccountKey, catalogToLoad, codeBuddy, executorModels, canEnterCustomModel,
       sponsored, activeModelEntry, activeModel, activeEffort, unavailableAgyVariant,
     };
   }
   const composerModel = resolveComposerModel({ executor, model, effort }, session, !activeId);
   const {
-    personalMachineId, agyAccountKey, catalogToLoad, codeBuddy, executorModels,
+    personalMachineId, agyAccountKey, catalogToLoad, codeBuddy, executorModels, canEnterCustomModel,
     sponsored, activeModelEntry, activeModel, activeEffort,
   } = composerModel;
   const loadProviderCatalog = useCallback((key, executor, runnerId) => {
@@ -899,7 +901,7 @@ export function useChat() {
     if (existing) return existing;
     const request = runnerId
       ? write(`/api/runners/${encodeURIComponent(runnerId)}/models/probe`, { provider: executor, useSaved: true })
-      : api(`/api/assistant/models?executor=${encodeURIComponent(executor)}`);
+      : api(`/api/assistant/models?executor=${encodeURIComponent(executor)}${key.startsWith("builtin:") ? "&builtin=1" : ""}`);
     const loading = request
       .then((catalog) => {
         if (catalogRequests.current.get(key) !== loading)
@@ -1010,7 +1012,8 @@ export function useChat() {
       return false;
     }
     const entry = executorModels.find((item) => item.id === id);
-    if (!entry || entry.disabled || entry.unavailable) return false;
+    const manual = canEnterCustomModel && id?.startsWith(executor + ":") && validCustomModelID(unprefixedModel(executor, id));
+    if ((!entry && !manual) || entry?.disabled || entry?.unavailable) return false;
     const savedLevel = readComposerPreference(effortPreference(executor, id));
     const level = id === activeModel ? activeEffort : modelEffort(entry, savedLevel ?? activeEffort);
     setSelection({ executor, model: id, effort: level });
@@ -1801,6 +1804,7 @@ export function useChat() {
       if(currentId.current===id){sessionRef.current=saved;setSession(saved)}
     },
     models: executorModels,
+    canEnterCustomModel,
     executor,
     executors: user ? availableExecutors : [],
     missingServerCLI,

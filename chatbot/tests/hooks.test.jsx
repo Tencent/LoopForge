@@ -575,7 +575,7 @@ describe("conversation hooks", () => {
       if (path === "/api/runners?mine=1") return [
         { id: "codex-runner", ownerUserId: 1, runtimes: [{ provider: "codex", authMode: "local" }] },
       ];
-      if (path === "/api/assistant/models?executor=codex") return new Promise((resolve) => {
+      if (path === "/api/assistant/models?executor=codex&builtin=1") return new Promise((resolve) => {
         loadCatalog = () => resolve({ models: [{ id: "gpt-5.5", efforts: ["low", "medium", "high", "xhigh"] }] });
       });
       return original(path, options);
@@ -631,7 +631,7 @@ describe("conversation hooks", () => {
         const catalog = await original(path, options);
         return { ...catalog, engines: [{ id: executor, configured: true }], models: [gatewayModel] };
       }
-      if (path === `/api/assistant/models?executor=${executor}`)
+      if (path === `/api/assistant/models?executor=${executor}&builtin=1`)
         return { models: [{ id: accountID, efforts: ["high"] }] };
       return original(path, options);
     });
@@ -874,6 +874,35 @@ describe("conversation hooks", () => {
       expect(apiMock).not.toHaveBeenCalledWith("/api/assistant/sessions/s1/generation");
     } finally {
       rejectCatalog?.(Error("目录加载失败"));
+      apiMock.mockImplementation(original);
+    }
+  });
+
+  test("sends the exact manual OpenCode model when its gateway has no catalog", async () => {
+    const original = apiMock.getMockImplementation();
+    apiMock.mockImplementation(async (path, options) => {
+      if (path === "/api/assistant/models") return { models: [], engines: [{ id: "opencode", configured: true }] };
+      if (path === "/api/assistant/models?executor=opencode") return { models: [], customModel: true };
+      return original(path, options);
+    });
+    const view = renderHook(useChat);
+    try {
+      await waitFor(() => expect(view.result.current.ready).toBe(true));
+      act(() => view.result.current.setExecutor("opencode"));
+      await waitFor(() => expect(view.result.current.canEnterCustomModel).toBe(true));
+      act(() => {
+        for (const id of ["opencode:default", "opencode:-bad", "opencode:two words", "claude-code:other"]) {
+          expect(view.result.current.setModel(id)).toBe(false);
+        }
+        expect(view.result.current.setModel("opencode:gateway/flash")).toBe(true);
+      });
+      expect(view.result.current.model).toBe("opencode:gateway/flash");
+      await act(async () => expect(await view.result.current.send({ text: "Hello" })).toBe(true));
+      expect(writeMock).toHaveBeenCalledWith("/api/assistant/generations", expect.objectContaining({
+        executor: "opencode", model: "opencode:gateway/flash", requireExactModel: true,
+      }));
+    } finally {
+      view.unmount();
       apiMock.mockImplementation(original);
     }
   });
