@@ -25,6 +25,8 @@ type compiledConfig struct {
 	// SystemPrompt is the agent-system.md body for providers that send it
 	// with the task.
 	SystemPrompt string
+
+	codexMCPHeaderEnv map[string]string
 }
 
 func materialize(workspace, invocationID string, ex domain.ExecutorDefinition, a domain.AgentDefinition, assets domain.AgentAssetBundle) (compiledConfig, error) {
@@ -115,6 +117,11 @@ func materializeInvocationForDriver(workspace, invocationID string, ex domain.Ex
 		return compiled, err
 	}
 	lines := append([]string{"# " + a.Name, "", "## Rules"}, ruleLines...)
+	if ex.Kind == "codebuddy" {
+		lines = append(lines, "", "## Background Agent results",
+			CodeBuddyBackgroundAgentInstructions,
+			"Collect results required by this step before submitting the gate decision.")
+	}
 	selectedSkills := make([]selectedSkill, 0, len(assets.Skills))
 	for _, skill := range assets.Skills {
 		item, err := compileSelectedSkill(agentRel, skill, assets.SkillFiles[skill.ID])
@@ -448,7 +455,10 @@ func mcpConfigEntries(servers []domain.MCPServerDefinition) (map[string]any, err
 			}
 		} else {
 			entry["command"] = m.Command
-			entry["args"] = m.Args
+			// Some MCP clients reject null for this optional field.
+			if len(m.Args) > 0 {
+				entry["args"] = m.Args
+			}
 			if cwd := MCPRuntimeWorkingDirectory(m); cwd != "" {
 				entry["cwd"] = cwd
 			}

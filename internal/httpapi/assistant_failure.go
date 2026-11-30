@@ -17,6 +17,7 @@ import (
 
 var errAssistantMissingResult = errors.New("CLI did not return a non-empty answer in type=result")
 var errAssistantExecutionUnavailable = errors.New("conversation execution machine unavailable")
+var errAssistantRunnerAccessRevoked = errors.New("当前无法使用会话绑定的执行机器，请新建对话或联系机器绑定人恢复共享")
 
 func assistantCLIMaxTurns(text string) bool {
 	text = strings.ToLower(strings.TrimSpace(text))
@@ -70,6 +71,8 @@ func assistantGenerationFailure(ctx context.Context, err error) (int, string) {
 	failure := classifyAssistantFailure(ctx, err)
 	status := http.StatusBadGateway
 	switch failure.Code {
+	case "EXECUTION_MACHINE_ACCESS_REVOKED":
+		status = http.StatusForbidden
 	case "SHARED_SESSION_BUSY":
 		status = http.StatusConflict
 	case "CONVERSATION_STATE_ERROR":
@@ -108,6 +111,10 @@ func classifyAssistantFailure(ctx context.Context, err error) domain.AssistantFa
 		f.Code, f.Phase, f.Message, f.Suggestion = "CONVERSATION_STATE_ERROR", "setup", stateErr.Error(), "请联系管理员检查提示中的会话路径。"
 		return f
 	}
+	if errors.Is(err, errAssistantRunnerAccessRevoked) {
+		f.Code, f.Phase, f.Message, f.Suggestion = "EXECUTION_MACHINE_ACCESS_REVOKED", "setup", errAssistantRunnerAccessRevoked.Error(), ""
+		return f
+	}
 	if errors.Is(err, errAssistantExecutionUnavailable) {
 		f.Code, f.Phase, f.Message, f.Suggestion = "EXECUTION_MACHINE_UNAVAILABLE", "setup", "会话绑定的执行机器暂不可用，请等待原机器恢复后重试", "会话已固定在原执行机器上，请确认该 Runner 在线后再重试。"
 		return f
@@ -132,6 +139,10 @@ func classifyAssistantFailure(ctx context.Context, err error) domain.AssistantFa
 	// error itself first so unrelated stderr words (an earlier retry warning,
 	// sandbox notices) cannot outrank the real cause; stderr is the fallback.
 	f, _ = classifyAssistantFailureParts(f, err)
+	var compacted assistantContextCompactedError
+	if f.Code == "CONTEXT_LIMIT_EXCEEDED" && errors.As(err, &compacted) {
+		f.Suggestion = "系统已尝试压缩早期历史但仍超出上限，请缩短本轮输入、切换上下文更大的模型，或开启新对话。"
+	}
 	return f
 }
 

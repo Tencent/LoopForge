@@ -216,6 +216,51 @@ describe("content and panels", () => {
     globalThis.fetch = originalFetch;
   });
 
+  test("offers oversized text artifacts for download instead of loading them", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async () => ({ ok: true, text: async () => "body" }));
+    render(
+      <>
+        <ArtifactPreview artifact={{
+          id: "big",
+          name: "big.log",
+          mimeType: "text/plain",
+          url: "/big.log",
+          size: 6 * 1024 * 1024,
+        }} />
+        <ArtifactPreview artifact={{
+          id: "small",
+          name: "small.log",
+          mimeType: "text/plain",
+          url: "/small.log",
+          size: 1024,
+        }} />
+      </>,
+    );
+    expect(await screen.findByText("body")).toBeInTheDocument();
+    expect(screen.getByText("文件较大，不在页面内预览，可通过右上角下载查看。")).toBeInTheDocument();
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(globalThis.fetch).toHaveBeenCalledWith("/small.log");
+    globalThis.fetch = originalFetch;
+  });
+
+  test("offers binary content declared as Markdown for download", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async () => ({ ok: true, text: async () => "PK\u0003\u0004\u0000\u0000garbage" }));
+    render(
+      <ArtifactPreview artifact={{
+        id: "zip",
+        name: "pkg.zip",
+        mimeType: "text/markdown",
+        url: "/pkg.zip",
+        size: 2048,
+      }} />,
+    );
+    expect(await screen.findByText("此类型文件可通过右上角下载查看。")).toBeInTheDocument();
+    expect(screen.queryByText(/garbage/)).not.toBeInTheDocument();
+    globalThis.fetch = originalFetch;
+  });
+
   test("previews an attached HTML file in the script-only sandbox", async () => {
     const user = userEvent.setup();
     const originalFetch = globalThis.fetch;
@@ -359,10 +404,10 @@ describe("content and panels", () => {
     );
     expect(await screen.findByText("流程一")).toBeInTheDocument();
     await user.type(screen.getByPlaceholderText("新流程或这次要做的事"), "新任务");
-    await user.click(screen.getByText("派发 SOP"));
+    await user.click(screen.getByText("派发 LOOP"));
     await waitFor(() => expect(writeMock).toHaveBeenCalled());
     await user.type(screen.getByPlaceholderText("新流程或这次要做的事"), "复制流程");
-    await user.click(screen.getByText("创建 SOP"));
+    await user.click(screen.getByText("创建 LOOP"));
     const runRow = await screen.findByRole("button", { name: /交付流程/ });
     await user.click(runRow);
     expect(await screen.findByText("完成任务")).toBeInTheDocument();
@@ -404,10 +449,10 @@ describe("content and panels", () => {
         />
       </div>,
     );
-    expect(screen.getByLabelText("SOP 运行过程")).toBeInTheDocument();
+    expect(screen.getByLabelText("LOOP 运行过程")).toBeInTheDocument();
   });
 
-  test("renders file artifacts and validates SOP actions without a project", async () => {
+  test("renders file artifacts and validates LOOP actions without a project", async () => {
     const user = userEvent.setup();
     const select = vi.fn();
     const artifactChat = {
@@ -450,7 +495,7 @@ describe("content and panels", () => {
       />,
     );
     await user.type(screen.getByPlaceholderText("新流程或这次要做的事"), "任务");
-    await user.click(screen.getByText("派发 SOP"));
+    await user.click(screen.getByText("派发 LOOP"));
     expect(screen.getByRole("alert")).toHaveTextContent("请先点右上角的项目名称选择或绑定项目");
   });
 
@@ -540,6 +585,62 @@ describe("content and panels", () => {
     expect(screen.getByLabelText("会话产物")).toBeInTheDocument();
   });
 
+  test("scopes artifact knowledge reads to the selected run", () => {
+    const otherRunReads = [
+      {
+        id: "kr_other",
+        serverId: "srv",
+        tool: "search_knowledge",
+        status: "hit",
+        evidences: [{ id: "ev_other_1", title: "另一轮的文档.md", cited: true }],
+      },
+    ];
+    const artifact = {
+      id: "kb-art",
+      name: "报告.md",
+      kind: "code",
+      mimeType: "text/markdown",
+      content: "端口配置见 [[knowledge:ev_other_1]]。",
+      runId: "r-target",
+      nodeId: "n1",
+    };
+    const runs = [
+      { id: "r-target", nodes: { n1: { status: "succeeded" } } },
+      {
+        id: "r-other",
+        nodes: { n1: { status: "succeeded", knowledgeReads: otherRunReads } },
+      },
+    ];
+    const panel = (selected) => (
+      <div className="chat-shell">
+        <header className="conversation-header" />
+        <main className="conversation-main" />
+        <ArtifactPanel
+          artifacts={[artifact]}
+          runs={runs}
+          selected={selected}
+          setSelected={vi.fn()}
+          chat={chat}
+          onClose={vi.fn()}
+          open
+        />
+      </div>
+    );
+    const { container, rerender } = render(panel(artifact));
+    expect(container.textContent).toContain("端口配置见");
+    // The selected run has no reads for this node: never borrow another run's.
+    expect(screen.queryByText("产物引用来源")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /引用 \[1\] 另一轮的文档\.md/ }),
+    ).not.toBeInTheDocument();
+    // Without a runId the nodeId fallback keeps working.
+    rerender(panel({ ...artifact, runId: undefined }));
+    expect(screen.getByText("产物引用来源")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /引用 \[1\] 另一轮的文档\.md/ }),
+    ).toBeInTheDocument();
+  });
+
   test("loads repository choices and applies an import draft", async () => {
     const user = userEvent.setup();
     apiMock.mockResolvedValueOnce([
@@ -572,7 +673,75 @@ describe("content and panels", () => {
     expect(screen.getByText("导入前请检查")).toBeInTheDocument();
   });
 
-  test("an SOP proposal is declined or muted from its card", async () => {
+  test("an existing project edited from another chat shows its private LOOP name", async () => {
+    const previous = apiMock.getMockImplementation();
+    apiMock.mockImplementation(async (path) => {
+      const url = new URL(path, "http://localhost");
+      const match = url.pathname === "/api/assistant/references" &&
+        url.searchParams.get("projectId") === "target-project" && url.searchParams.get("q") === "private-sop";
+      return match ? [{ type: "sop", id: "private-sop", name: "Target-only LOOP" }] : [];
+    });
+    try {
+      render(<DraftCard artifact={{ id: "edit-project", kind: "operation", name: "Edit project",
+        draft: { tool: "projects_save", body: { id: "target-project", name: "Target", workflowId: "private-sop" } },
+      }} context={{ projectId: "chat-project", projects: [{ id: "target-project", name: "Target" }] }} />);
+      expect(await screen.findByText("Target-only LOOP")).toBeInTheDocument();
+      expect(screen.queryByText("private-sop")).not.toBeInTheDocument();
+    } finally { apiMock.mockImplementation(previous); }
+  });
+
+  test("a confirmation card shows LOOP, repository and requirement names, not IDs", async () => {
+    const defaultApi = apiMock.getMockImplementation();
+    apiMock.mockImplementation(async (path) => {
+      if (!path.startsWith("/api/assistant/references?")) return [];
+      const q = new URLSearchParams(path.split("?")[1]);
+      const rows = {
+        "sop:sop-mx2wdu0t-00nl": { type: "sop", id: "sop-mx2wdu0t-00nl", name: "后端交付 LOOP" },
+        "repository:repo-1796": { type: "repository", id: "repo-1796", name: "loopforge-sweep" },
+        "issue:gh-3": { type: "issue", id: "gh-3", name: "wrap_words 强制断行" },
+      };
+      const row = q.get("projectId") === "p1" && rows[`${q.get("type")}:${q.get("q")}`];
+      return row ? [row] : [];
+    });
+    try {
+      render(
+        <DraftCard
+          artifact={{
+            id: "named1",
+            messageIndex: 1,
+            draftIndex: 0,
+            name: "wrap_words 强制断行",
+            kind: "operation",
+            draft: {
+              tool: "issues_save",
+              body: { id: "gh-3", projectId: "p1", title: "wrap_words 强制断行", repositoryId: "repo-1796", workflowId: "sop-mx2wdu0t-00nl" },
+            },
+          }}
+          onApply={vi.fn()}
+          onPreview={vi.fn()}
+          context={{ projectId: "p1", projects: chat.projects, references: [] }}
+        />,
+      );
+      expect(await screen.findByText("后端交付 LOOP")).toBeInTheDocument();
+      expect(screen.getByText("loopforge-sweep")).toBeInTheDocument();
+      // The resolved target only repeats the title, so it is not listed again.
+      expect(screen.queryByText("目标")).not.toBeInTheDocument();
+      expect(screen.queryByText("sop-mx2wdu0t-00nl")).not.toBeInTheDocument();
+      // Lookups are scoped to the draft's project, by type and ID.
+      const calls = apiMock.mock.calls.map(([path]) => path).filter((path) => path.startsWith("/api/assistant/references?"));
+      expect(calls).toEqual(
+        expect.arrayContaining([
+          "/api/assistant/references?projectId=p1&type=sop&q=sop-mx2wdu0t-00nl",
+          "/api/assistant/references?projectId=p1&type=repository&q=repo-1796",
+          "/api/assistant/references?projectId=p1&type=issue&q=gh-3",
+        ]),
+      );
+    } finally {
+      apiMock.mockImplementation(defaultApi);
+    }
+  });
+
+  test("a LOOP proposal is declined or muted from its card", async () => {
     const user = userEvent.setup();
     const decide = vi.fn(async () => ({}));
     const artifact = (draft) => ({
@@ -584,7 +753,7 @@ describe("content and panels", () => {
       draft: {
         tool: "issues_save",
         body: { projectId: "p1", title: "积分排行榜", kind: "requirement", workflowId: "delivery" },
-        proposal: { reason: "后续可以走 SOP 完整交付", timing: "end" },
+        proposal: { reason: "后续可以走 LOOP 完整交付", timing: "end" },
         ...draft,
       },
     });
@@ -592,7 +761,7 @@ describe("content and panels", () => {
     const { rerender } = render(
       <DraftCard artifact={artifact({})} onApply={vi.fn()} onDecide={decide} onPreview={vi.fn()} context={context} />,
     );
-    expect(screen.getByText(/可选的后续工作：后续可以走 SOP/)).toBeInTheDocument();
+    expect(screen.getByText(/可选的后续工作：后续可以走 LOOP/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "不需要" }));
     expect(decide).toHaveBeenLastCalledWith(3, 0, "declined");
     await user.click(screen.getByRole("button", { name: "本会话不再建议" }));
@@ -600,7 +769,7 @@ describe("content and panels", () => {
 
     rerender(
       <DraftCard
-        artifact={artifact({ proposal: { reason: "整件需求走 SOP", timing: "start" } })}
+        artifact={artifact({ proposal: { reason: "整件需求走 LOOP", timing: "start" } })}
         onApply={vi.fn()}
         onDecide={decide}
         onPreview={vi.fn()}
@@ -613,7 +782,7 @@ describe("content and panels", () => {
     const expiresAt = new Date(Date.now() + 125_000).toISOString();
     rerender(
       <DraftCard
-        artifact={artifact({ proposal: { reason: "整件需求走 SOP", timing: "start", expiresAt } })}
+        artifact={artifact({ proposal: { reason: "整件需求走 LOOP", timing: "start", expiresAt } })}
         onApply={vi.fn()}
         onDecide={decide}
         onPreview={vi.fn()}
@@ -625,7 +794,7 @@ describe("content and panels", () => {
     rerender(
       <DraftCard
         artifact={artifact({
-          proposal: { reason: "整件需求走 SOP", timing: "start", expiresAt: new Date(Date.now() - 1000).toISOString() },
+          proposal: { reason: "整件需求走 LOOP", timing: "start", expiresAt: new Date(Date.now() - 1000).toISOString() },
         })}
         onApply={vi.fn()}
         onDecide={decide}
@@ -637,7 +806,7 @@ describe("content and panels", () => {
 
     rerender(
       <DraftCard
-        artifact={artifact({ proposal: { reason: "整件需求走 SOP", timing: "start", expiresAt }, decision: "expired" })}
+        artifact={artifact({ proposal: { reason: "整件需求走 LOOP", timing: "start", expiresAt }, decision: "expired" })}
         onApply={vi.fn()}
         onDecide={decide}
         onPreview={vi.fn()}
@@ -645,7 +814,7 @@ describe("content and panels", () => {
       />,
     );
     expect(screen.getByRole("button", { name: "已超时，AI 助手直接执行" })).toBeDisabled();
-    expect(screen.queryByRole("button", { name: "建需求并走 SOP" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "建需求并走 LOOP" })).not.toBeInTheDocument();
     expect(screen.queryByRole("timer")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "让 AI 助手自己做" })).not.toBeInTheDocument();
 
@@ -653,7 +822,7 @@ describe("content and panels", () => {
       <DraftCard artifact={artifact({ decision: "declined" })} onApply={vi.fn()} onDecide={decide} onPreview={vi.fn()} context={context} />,
     );
     expect(screen.getByText(/未采纳/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "建需求并走 SOP" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "建需求并走 LOOP" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "本会话不再建议" })).not.toBeInTheDocument();
 
     rerender(
@@ -667,10 +836,10 @@ describe("content and panels", () => {
     );
     expect(screen.getByText(/AI 已拒绝/)).toBeInTheDocument();
     expect(screen.getByText(/缺少发布授权/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "建需求并走 SOP" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "建需求并走 LOOP" })).not.toBeInTheDocument();
   });
 
-  test("an SOP proposal card names the SOP route", async () => {
+  test("a LOOP proposal card names the LOOP route", async () => {
     const user = userEvent.setup();
     const apply = vi.fn(async () => ({}));
     const decide = vi.fn(async () => ({}));
@@ -685,7 +854,7 @@ describe("content and panels", () => {
           draft: {
             tool: "issues_save",
             body: { projectId: "p1", title: "积分排行榜", kind: "requirement", workflowId: "delivery" },
-            proposal: { reason: "新功能，SOP 用途对得上", timing: "start" },
+            proposal: { reason: "新功能，LOOP 用途对得上", timing: "start" },
           },
         }}
         onApply={apply}
@@ -694,14 +863,14 @@ describe("content and panels", () => {
         context={{ projectId: "p1", projects: [{ id: "p1", name: "项目一" }], references: [] }}
       />,
     );
-    expect(screen.getByText(/建议整件事走 SOP：新功能/)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "建需求并走 SOP" }));
+    expect(screen.getByText(/建议整件事走 LOOP：新功能/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "建需求并走 LOOP" }));
     expect(apply).toHaveBeenCalledWith(1, 0, expect.anything());
     await user.click(screen.getByRole("button", { name: "让 AI 助手自己做" }));
     expect(decide).toHaveBeenLastCalledWith(1, 0, "declined");
   });
 
-  test("opens SOP node conversation and its artifacts", async () => {
+  test("opens LOOP node conversation and its artifacts", async () => {
     const user = userEvent.setup();
     render(<SopRunPanel runs={[run]} onClose={vi.fn()} />);
     await user.click(screen.getByText("实现"));

@@ -62,6 +62,7 @@ func controlledBaseEnvironment(base []string) []string {
 		"CLAUDE_CODE_USE_BEDROCK=", "CLAUDE_CODE_USE_VERTEX=", "CLAUDE_CODE_USE_FOUNDRY=",
 		"CODEBUDDY_INTERNET_ENVIRONMENT=",
 		"AGENTFLOW_GIT_TOKEN=",
+		"AGENTFLOW_PROJECT_CREDENTIAL_KEY=",
 		"GH_TOKEN=",
 		"GITHUB_TOKEN=",
 		"AGENTFLOW_MCP_CONFIG=",
@@ -75,6 +76,13 @@ func controlledBaseEnvironment(base []string) []string {
 		"GIT_SSH=",
 		"GIT_SSH_COMMAND=",
 		"GIT_SSH_VARIANT=",
+		// A commit identity exported for the control plane process (common in
+		// containers and CI) would override the requester's identity that
+		// bindWorkspaceGitEnvironment installs as the Git system default.
+		"GIT_AUTHOR_NAME=",
+		"GIT_AUTHOR_EMAIL=",
+		"GIT_COMMITTER_NAME=",
+		"GIT_COMMITTER_EMAIL=",
 	}
 	filtered := make([]string, 0, len(base))
 	for _, entry := range base {
@@ -188,6 +196,13 @@ func processSandboxBinary(driver, requiredOS, osName, binaryName string) (string
 }
 
 func (s *processSandbox) Exec(ctx context.Context, command CommandSpec, sink EventSink) (string, error) {
+	if command.NetworkIsolated {
+		return "", fmt.Errorf("%w: 网络隔离命令执行需要非特权 Docker 沙箱", errProcessNotStarted)
+	}
+	command, err := projectCommandEnvironment(ctx, command, s.profile.Environment)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
+	}
 	cmd, err := s.command(ctx, command, controlledBaseEnvironment(os.Environ()))
 	if err != nil {
 		return "", err
@@ -245,7 +260,7 @@ func (s *processSandbox) command(ctx context.Context, command CommandSpec, base 
 		return nil, fmt.Errorf("unsupported process sandbox %q", s.driver)
 	}
 	cmd.Dir = s.workspace
-	cmd.Env = appendEnvironment(base, s.profile.Environment, command.environment)
+	cmd.Env = appendEnvironment(base, s.profile.Environment, command.environment, command.projectCredentialEnv)
 	cmd.Stdin = command.Stdin
 	if command.WorkingDir != "" {
 		cmd.Env = upsertEnv(cmd.Env, "PWD", command.WorkingDir)
@@ -468,6 +483,11 @@ func seatbeltProfileCommand(workspace string, requirements SandboxRequirements) 
 	// The cache is private to the host side even when a sandbox has access
 	// to the host's temporary directory.
 	b.WriteString(`(deny file-read* file-write* (regex #"^(/private)?/tmp/[.]loopforge-repository-cache-[0-9]+(/|$)"))` + "\n")
+	if gitTools, err := nativeGitToolsRoot(); err == nil {
+		for _, path := range seatbeltPathVariants(gitTools) {
+			fmt.Fprintf(&b, "(deny file-write* (subpath %s))\n", strconv.Quote(path))
+		}
+	}
 	return b.String(), nil
 }
 
@@ -606,8 +626,10 @@ func bwrapArgsCommand(workspace string, requirements SandboxRequirements) ([]str
 			return nil, statErr
 		}
 	}
-	args = append(args, "--")
-	return args, nil
+	if gitTools, err := nativeGitToolsRoot(); err == nil {
+		args = append(args, "--ro-bind-try", gitTools, gitTools)
+	}
+	return append(args, "--"), nil
 }
 
 // dockerAgentStateMount exposes only the state directory belonging to the CLI
