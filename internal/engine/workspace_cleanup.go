@@ -288,7 +288,12 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 }
 
 func (e *Engine) cleanupCancelledRunBranches(run domain.Run) {
-	if len(domain.ResolveRunDeliveryMRs(run, nil)) > 0 {
+	// The terminal sweep passes a row-and-nodes snapshot without artifacts;
+	// MR links live in the MR-bearing artifacts' bodies.
+	if stored, ok := e.repo.RunProgress(run.ID); ok {
+		run = stored
+	}
+	if len(domain.ResolveRunDeliveryMRs(e.withMRArtifactBodies(run), nil)) > 0 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -328,6 +333,9 @@ func (e *Engine) cleanupCancelledRunBranches(run domain.Run) {
 		if remote == "" {
 			continue
 		}
+		if e.workBranchHasReview(run.ID, rc, branch) {
+			continue
+		}
 		gitCtx := e.gitContextForRepository(ctx, run.ExecutionContext.ResponsibleUserID, rc, remote)
 		if deleted, err := gitwork.DeleteRemoteWorkBranch(gitCtx, remote, branch); err != nil {
 			log.Printf("cleanup cancelled remote branch %s on %s: %v", branch, rc.Name, err)
@@ -335,6 +343,27 @@ func (e *Engine) cleanupCancelledRunBranches(run domain.Run) {
 			log.Printf("cleaned cancelled remote branch %s on %s", branch, rc.Name)
 		}
 	}
+}
+
+// workBranchHasReview asks the code host whether branch already backs an MR/PR.
+// Deleting such a branch closes the review, and an MR opened by a custom node,
+// a person, or an agent cancelled before writing its artifact is not quoted by
+// any artifact. A failed lookup also keeps the branch: a leftover branch can
+// be removed later, a closed review cannot be reopened without its branch.
+func (e *Engine) workBranchHasReview(runID string, rc domain.RepositoryContext, branch string) bool {
+	project := strings.TrimSpace(rc.GongfengProjectID)
+	if e.FindBranchMR == nil || project == "" {
+		return false
+	}
+	mr, found, err := e.FindBranchMR(project, branch)
+	if err != nil {
+		log.Printf("keep cancelled run %s branch %s on %s: MR lookup failed: %v", runID, branch, rc.Name, err)
+		return true
+	}
+	if found {
+		log.Printf("keep cancelled run %s branch %s on %s: it backs %s", runID, branch, rc.Name, mr.URL)
+	}
+	return found
 }
 
 func (e *Engine) gitContextForRepository(ctx context.Context, userID int64, repository domain.RepositoryContext, remote string) context.Context {
