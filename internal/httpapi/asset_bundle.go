@@ -90,14 +90,13 @@ func (h *assetBundleHandlers) importBundle(c *gin.Context, save bool) {
 			return
 		}
 	}
-	for _, workflow := range bundle.Workflows {
-		if strings.TrimSpace(workflow.SandboxProfileID) == "" {
-			workflow.SandboxProfileID = repo.DefaultSandboxProfileID
-		}
-		if err := engine.ValidateWorkflowGraph(workflow); err != nil {
+	for i := range bundle.Workflows {
+		workflow, err := validateBundleWorkflow(bundle.Workflows[i])
+		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
+		bundle.Workflows[i] = workflow
 	}
 	status := http.StatusOK
 	var assets []domain.BundleAssetSummary
@@ -118,6 +117,36 @@ func (h *assetBundleHandlers) importBundle(c *gin.Context, save bool) {
 	}
 	c.Header("Cache-Control", "private, no-store")
 	c.JSON(status, gin.H{"assets": assets, "bindings": bindings})
+}
+
+// validateBundleWorkflow holds an imported LOOP to the same contract as a
+// LOOP saved in the designer (PUT /api/workflows): a supported preview CLI, a
+// valid preview contract with its build node attached, preparation and metric
+// stage rules, and the runtime graph checks. Without it a hand-edited or
+// cross-version bundle could store a LOOP the editor itself would reject.
+func validateBundleWorkflow(workflow domain.WorkflowDefinition) (domain.WorkflowDefinition, error) {
+	if id := workflow.Preview.SelectedExecutorID(); workflow.Preview.Static() && id != "" {
+		if _, supported := repo.BuiltInExecutor(id); !supported {
+			return workflow, errors.New("前端预览使用了不支持的 CLI：" + id)
+		}
+	}
+	if err := domain.ValidateWorkflowPreparation(workflow); err != nil {
+		return workflow, err
+	}
+	if err := domain.ValidateWorkflowMetricStages(workflow); err != nil {
+		return workflow, err
+	}
+	workflow, err := domain.AttachPreviewBuild(workflow)
+	if err != nil {
+		return workflow, err
+	}
+	// The repository resolves an empty sandbox to the default profile on
+	// import; validate the graph the way it will run.
+	graph := workflow
+	if strings.TrimSpace(graph.SandboxProfileID) == "" {
+		graph.SandboxProfileID = repo.DefaultSandboxProfileID
+	}
+	return workflow, engine.ValidateWorkflowGraph(graph)
 }
 
 func readAssetBundleJSON(c *gin.Context, value any, limit int64) bool {

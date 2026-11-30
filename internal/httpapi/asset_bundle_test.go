@@ -389,3 +389,75 @@ func TestProjectAssetBundlePreviewRunsTheSave(t *testing.T) {
 		t.Fatal("import did not save the LOOP")
 	}
 }
+
+// An imported LOOP must meet the contract of a LOOP saved in the designer.
+func TestProjectAssetBundleImportValidatesLikeASave(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	if err := f.s.PutProject(domain.Project{ID: "bundle-contract", Name: "Contract", OwnerID: f.user.ID}); err != nil {
+		t.Fatal(err)
+	}
+	tgt := "/api/projects/bundle-contract/asset-bundles/"
+	bundle := func(edit func(*domain.WorkflowDefinition)) domain.ProjectAssetBundle {
+		wf := domain.WorkflowDefinition{
+			ID: "contract-loop", Name: "Contract LOOP", AutoSelectSandbox: true,
+			Nodes: []domain.WorkflowNode{{ID: "build", Name: "Build", Type: "script", Script: "echo ok"}},
+		}
+		edit(&wf)
+		return domain.ProjectAssetBundle{Format: domain.ProjectAssetBundleFormat, Workflows: []domain.WorkflowDefinition{wf}}
+	}
+	invalid := map[string]func(*domain.WorkflowDefinition){
+		"unsupported preview CLI": func(wf *domain.WorkflowDefinition) {
+			wf.Preview = &domain.PreviewContract{Enabled: true, ExecutorID: "bogus-cli"}
+		},
+		"escaping preview source": func(wf *domain.WorkflowDefinition) {
+			wf.Preview = &domain.PreviewContract{Enabled: true, SourcePath: "../../etc"}
+		},
+		"metric stage": func(wf *domain.WorkflowDefinition) { wf.Nodes[0].MetricStage = "bogus" },
+		"rebuild on agent node": func(wf *domain.WorkflowDefinition) {
+			wf.Nodes = append(wf.Nodes, domain.WorkflowNode{ID: "agent", Name: "Agent", Type: "agent", RunOnWorkspaceRebuild: true})
+		},
+	}
+	for name, edit := range invalid {
+		save := cvBRequest(t, f, "PUT", "/api/workflows", func() domain.WorkflowDefinition {
+			wf := bundle(edit).Workflows[0]
+			wf.ProjectID = "bundle-contract"
+			return wf
+		}(), true)
+		if save.Code != http.StatusBadRequest {
+			t.Fatalf("%s: the designer save must reject it first: %d %s", name, save.Code, save.Body.String())
+		}
+		for _, action := range []string{"preview", "import"} {
+			res := cvBRequest(t, f, "POST", tgt+action, bundle(edit), true)
+			if res.Code != http.StatusBadRequest {
+				t.Fatalf("%s: %s accepted it: %d %s", name, action, res.Code, res.Body.String())
+			}
+		}
+	}
+	for _, workflow := range f.s.Workflows() {
+		if workflow.ProjectID == "bundle-contract" {
+			t.Fatalf("a rejected bundle saved LOOP %s", workflow.ID)
+		}
+	}
+	// A valid preview gets the same build node a designer save attaches.
+	res := cvBRequest(t, f, "POST", tgt+"import", bundle(func(wf *domain.WorkflowDefinition) {
+		wf.Preview = &domain.PreviewContract{Enabled: true, SourcePath: "dist"}
+	}), true)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("valid preview import: %d %s", res.Code, res.Body.String())
+	}
+	var result struct{ Assets []domain.BundleAssetSummary }
+	if err := json.Unmarshal(res.Body.Bytes(), &result); err != nil || len(result.Assets) != 1 {
+		t.Fatalf("import result: %v %s", err, res.Body.String())
+	}
+	stored, ok := f.s.Workflow(result.Assets[0].TargetID)
+	if !ok || stored.Preview == nil || !stored.Preview.Enabled {
+		t.Fatalf("imported LOOP lost its preview: %+v", stored.Preview)
+	}
+	found := false
+	for _, node := range stored.Nodes {
+		found = found || domain.IsPreviewBuildNode(node.ID)
+	}
+	if !found {
+		t.Fatalf("imported preview LOOP has no build node: %+v", stored.Nodes)
+	}
+}
