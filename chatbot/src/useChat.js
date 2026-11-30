@@ -13,7 +13,7 @@ import {
 } from "./api";
 import { reviewedOperation, operationError } from "./operations.js";
 import { credentialHint } from "./credentials.js";
-import { cliFailureSettles } from "./cli-install.jsx";
+import { cliFailureSettles, isCLIInstallNotice } from "./cli-install.jsx";
 import { useExecutionMachines } from "./useExecutionMachines.js";
 import { executionLocked } from "./execution-target.js";
 import { knownEffort, modelEffort } from "./effort.js";
@@ -1771,34 +1771,38 @@ export function useChat() {
     }
     await refreshSessions();
   }
-  const adoptCLIInstall = useCallback((message) => {
-    setError(message);
+  const adoptCLIInstall = useCallback((message, engine) => {
+    const usesEngine = (stored) => stored &&
+      knownExecutor(stored.executor || engineOfModel(stored.model)) === engine;
+    const sameEngine = usesEngine(sessionRef.current);
+    setCatalogEngines((current) => current.map((item) =>
+      item.id === engine && item.serverMissing ? { ...item, serverMissing: false } : item,
+    ));
+    refreshCredentials();
+    setError((current) =>
+      !current || isCLIInstallNotice(current) || cliFailureSettles(current, engine, sameEngine)
+        ? message : current,
+    );
     setGeneration((current) =>
-      (current?.error && cliFailureSettles(current.error)) ||
-      (current?.failure?.message && cliFailureSettles(current.failure.message))
+      current?.status !== "running" &&
+      (cliFailureSettles(current?.error, engine, sameEngine) ||
+        cliFailureSettles(current?.failure?.message, engine, sameEngine))
         ? { ...current, error: message, failure: null }
         : current,
     );
     setSession((current) => {
-      if (
-        !current?.messages?.some(
-          (item) =>
-            cliFailureSettles(item.unfinished) ||
-            cliFailureSettles(item.failure?.message),
-        )
-      )
-        return current;
-      return {
-        ...current,
-        messages: current.messages.map((item) =>
-          cliFailureSettles(item.unfinished) ||
-          cliFailureSettles(item.failure?.message)
-            ? { ...item, unfinished: message, failure: null }
-            : item,
-        ),
-      };
+      if (!current?.messages?.length) return current;
+      const matches = usesEngine(current);
+      const messages = current.messages.map((item) =>
+        cliFailureSettles(item.unfinished, engine, matches) ||
+        cliFailureSettles(item.failure?.message, engine, matches)
+          ? { ...item, unfinished: message, failure: null }
+          : item,
+      );
+      return messages.some((item, index) => item !== current.messages[index])
+        ? { ...current, messages } : current;
     });
-  }, []);
+  }, [refreshCredentials]);
   return {
     user,
     loadActivity,
