@@ -32,6 +32,9 @@ type cliModelProbeResult struct {
 
 const assistantAnthropicAPIBase = "https://api.anthropic.com"
 
+// Both settings actions start the same CLI, which can need a cold start.
+const codeBuddySettingsProbeTimeout = 45 * time.Second
+
 // probeCLIModels backs 「获取可用模型」 and 「测试连接」 for a personal model catalog.
 // The form's unsaved API Key, Base URL and protocol win over the stored ones
 // so a user can probe before saving; nothing is stored. Like
@@ -163,7 +166,7 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 
 func probeOfficialCodeBuddyModels(ctx context.Context, environment, apiKey string) cliModelProbeResult {
 	// The settings action can wait for a cold CLI to start and fetch its catalog.
-	ids, err := readCodeBuddyModels(ctx, environment, apiKey, 45*time.Second)
+	ids, err := readCodeBuddyModels(ctx, environment, apiKey, codeBuddySettingsProbeTimeout)
 	if err != nil {
 		return cliModelProbeResult{Error: err.Error()}
 	}
@@ -194,7 +197,7 @@ func testOfficialCodeBuddyConnection(ctx context.Context, environment, apiKey, m
 	if !assistantValidEngineModel(model) {
 		return cliModelProbeResult{Error: "用于测试连接的模型 ID 无效"}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, codeBuddySettingsProbeTimeout)
 	defer cancel()
 	reply, _, err := runAssistantCLI(ctx, assistantCLIRequest{
 		Model:        assistantEngineCodeBuddy + ":" + model,
