@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 
@@ -957,9 +957,11 @@ describe("content and panels", () => {
       id: "g1", status: "failed", error: failure.message, failure,
       startedAt: "2026-11-25T10:00:00Z", events: [],
     };
+    let finishGeneration;
+    const pendingGeneration = new Promise(resolve => { finishGeneration = resolve; });
     apiMock.mockImplementation(async (path) => {
       if (path.includes("/conversation?")) return { id: "s1" };
-      if (path.startsWith("/api/assistant/sessions/s1/generation")) return generation;
+      if (path.startsWith("/api/assistant/sessions/s1/generation")) return pendingGeneration;
       if (path.startsWith("/api/assistant/sessions/s1/messages")) return {};
       if (path.startsWith("/api/assistant/sessions/s1"))
         return {
@@ -988,9 +990,13 @@ describe("content and panels", () => {
         artifacts: [],
       }]} onClose={vi.fn()} />);
       await userEvent.setup().click(screen.getByText("收集证据"));
-      await waitFor(() => expect(screen.getAllByRole("button", { name: "安装 Codex" }).length).toBeGreaterThan(0));
+      await waitFor(() => expect(apiMock.mock.calls.some(([path]) =>
+        path.startsWith("/api/assistant/sessions/s1/generation"),
+      )).toBe(true));
+      await act(async () => { finishGeneration(generation); });
+      if (stored) expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      else expect(await screen.findByRole("alert")).toHaveTextContent(failure.message);
       await waitFor(() => expect(screen.queryAllByRole("button", { name: "安装 Codex" })).toHaveLength(count));
-      if (!stored) expect(screen.getByRole("alert")).toHaveTextContent(failure.message);
     } finally {
       apiMock.mockImplementation(fallback);
       vi.unstubAllGlobals();
