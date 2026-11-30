@@ -1396,7 +1396,7 @@ function bind(){
   $('#issueAssigneeFilter')&&($('#issueAssigneeFilter').onchange=e=>{state.issueAssigneeFilter=e.target.value;resetListPage('issues');renderIssues()});
   $('#issueRunFilter').onchange=e=>{state.issueRunFilter=e.target.value;resetListPage('issues');renderIssues()};
   $('#issueSearch').oninput=e=>{state.issueQuery=e.target.value.trim().toLowerCase();resetListPage('issues');renderIssues()};
-  $$('.issue-close').forEach(b=>b.onclick=()=>$('#issueModal').classList.remove('open'));
+  $$('.issue-close').forEach(b=>b.onclick=()=>{$('#issueModal').classList.remove('open');returnFromIssueEdit()});
   $('#issueForm').onsubmit=saveIssue;
   $('#dispatchIssue').onclick=dispatchIssue;
   $('#syncNowBtn').onclick=syncNow;

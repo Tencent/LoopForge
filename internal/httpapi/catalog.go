@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/engine"
 	"agentflow/internal/gitwork"
 	"agentflow/internal/repo"
 
@@ -1095,6 +1096,13 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
 			}
+			// The built-in baseline-align LOOP reworks its resolver in place.
+			if v.ID != engine.BaselineAlignWorkflowID {
+				if err := domain.ValidateWorkflowRejectTargets(v); err != nil {
+					c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+					return
+				}
+			}
 			if !h.validateWorkflowProjectCredentials(c, v) {
 				return
 			}
@@ -1329,6 +1337,12 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 	case "/api/workflows/:id/publish":
 		if !h.validateWorkflowProjectCredentials(c, v) {
 			return
+		}
+		if v.ID != engine.BaselineAlignWorkflowID {
+			if err := domain.ValidateWorkflowRejectTargets(v); err != nil {
+				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
 		}
 		if v.Generic {
 			if !h.isPlatformAdmin(c.Request) {

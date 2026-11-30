@@ -2483,15 +2483,13 @@ function renderUserBadge(){
 function renderDashboard(){
   const issues=state.data.issues||[];
   const projectIssues=issues.filter(i=>!state.projectFilter||i.projectId===state.projectFilter);
-  const attention=projectIssues.filter(i=>issueRunHealth(i)==='attention');
-  const waiting=projectIssues.filter(i=>issueCurrentStage(i).key==='waiting');
-  const confirm=projectIssues.filter(i=>issueCurrentStage(i).key==='confirm');
-  const active=projectIssues.filter(i=>issueRunHealth(i)==='active'&&issueCurrentStage(i).key!=='waiting');
+  // One predicate feeds the card, its filter and the list below, so the three always agree.
+  const needMe=projectIssues.filter(issueNeedsMe).sort((a,b)=>{const r=i=>({waiting:0,confirm:1}[issueCurrentStage(i).key]??2);return r(a)-r(b)});
+  const active=projectIssues.filter(i=>issueMatchesRunFilter(i,'active'));
   const closed=projectIssues.filter(i=>issueRunHealth(i)==='closed');
   updateApprovalBadge();
-  const needMe=[...waiting,...confirm,...attention.filter(i=>!waiting.includes(i)&&!confirm.includes(i))];
   const statCards=[
-    {label:'需要介入',value:attention.length,foot:'待确认结论、失败或已中断',color:'#c63c4b',filter:'attention'},
+    {label:'需要介入',value:needMe.length,foot:'待审批、待确认结论、失败或已中断',color:'#c63c4b',filter:'attention'},
     {label:'待我确认',value:approvalItems().length,foot:'批准后才会继续跑',color:'#fbbf24',to:'approvals'},
     {label:'正在推进',value:active.length,foot:'Agent 正在执行',color:'#5b8cff',filter:'active'},
     {label:'已经完成',value:closed.length,foot:'本项目已闭环',color:'#34d399',filter:'closed'},
