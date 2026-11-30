@@ -43,8 +43,10 @@ test('SOP template: VI → EN → ZH → VI keeps the canvas, role dropdown and 
     await canvasLabels(page, index);
     const approvalName={vi:'Nghiệm thu thủ công',en:'Human acceptance',zh:'人工验收'}[lang];
     await expect(page.locator('#nodes .flow-node[data-id="accept"] .node-title')).toHaveText(approvalName);
-    const templateName = {vi:'SOP bàn giao backend chung',
-      en:'Generic backend delivery SOP',zh:'通用后端交付 SOP'}[lang];
+    // Fresh public seed uses the upstream LOOP terminology. Legacy SOP
+    // aliases remain covered by the unit-level seed locale regression.
+    const templateName = {vi:'LOOP bàn giao backend chung',
+      en:'Generic backend delivery LOOP',zh:'通用后端交付 LOOP'}[lang];
     await expect(page.locator('#flowCommandTitle')).toHaveText(templateName);
     await page.locator('#flowIdent').click();
     await expect(page.locator('#flowSwitchList [data-switch-workflow="' + templateId + '"] .fd-pop-title b')).toHaveText(templateName);
