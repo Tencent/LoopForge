@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import vm from 'node:vm';
 import { JSDOM } from 'jsdom';
-import { loadApp, WEB_ROOT } from '../lib/load-app.mjs';
+import { loadApp, settle, WEB_ROOT } from '../lib/load-app.mjs';
 
 // In English mode i18n.js rewrites Chinese copy fragment by fragment. A
 // confirmation dialog that quotes a project/repository/LOOP name must mark its
@@ -174,4 +174,44 @@ test('switching projects with unsaved LOOP edits asks in English without leaking
     assert.doesNotMatch(text, /[一-鿿]/, `Chinese leaked into the English dialog: ${text}`);
   }
   assert.equal(app.evaluate(`state.projectFilter`), 'p1', 'the project stays selected after cancelling');
+});
+
+// The catalog, command palette and run write-back links now open LOOPs through
+// switchFlowWorkflow, and Escape in the composer asks before discarding: both
+// guards are new entry points, so English mode must not show Chinese there.
+function assertEnglishDialog(opt) {
+  assert.ok(opt, 'the discard must be confirmed');
+  assert.equal(opt.danger, true);
+  for (const text of [opt.title, opt.message, opt.confirmText, opt.cancelText]) {
+    assert.ok(text, 'every dialog string is provided');
+    assert.doesNotMatch(text, /[一-鿿]/, `Chinese leaked into the English dialog: ${text}`);
+  }
+}
+
+test('opening another LOOP with unsaved edits asks in English', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.evaluate(`
+    window.__captured=[];
+    afConfirm=(options)=>{window.__captured.push(options);return Promise.resolve(false)};
+    state.data.workflows=[{id:'wf-1',name:'LOOP 1',projectId:'p1',nodes:[],edges:[]},{id:'wf-2',name:'LOOP 2',projectId:'p1',nodes:[],edges:[]}];
+    state.workflow=clone(state.data.workflows[0]);
+    state.workflowSaved=clone(state.workflow);
+    state.workflowDirty=true;
+  `);
+  assert.equal(await app.evaluate(`openSOPDesigner('wf-2')`), false, 'keeping the edits must abort the switch');
+  assertEnglishDialog(app.evaluate(`window.__captured[0]`));
+  assert.equal(app.evaluate(`state.workflow.id`), 'wf-1');
+});
+
+test('Escape in the requirement composer asks in English before discarding', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.evaluate(`window.__captured=[];afConfirm=(options)=>{window.__captured.push(options);return Promise.resolve(false)};openRequirementWizard()`);
+  await settle();
+  app.evaluate(`document.getElementById('chatInput').value='Export the order report'`);
+  app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await settle();
+  assertEnglishDialog(app.evaluate(`window.__captured[0]`));
+  assert.equal(app.evaluate(`document.getElementById('requirementModal').classList.contains('open')`), true);
 });
