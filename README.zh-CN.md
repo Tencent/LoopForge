@@ -196,7 +196,7 @@ GitLab、Gitea、Gogs 等托管可[配置 Git SSH](docs/deployment.md#git-reposi
 
 ## LoopForge Local
 
-> **计划下线（仅限 Local 版）。** LoopForge Local（`loopforge-cli`）已计划下线，后续不再维护（不再新增功能或发布新版本）。自主部署的 **LoopForge 平台版** 不受影响，继续正常迭代。已发布的 `loopforge-cli` 版本仍可按固定版本供既有项目使用，安装、留存产物与迁移说明见 [Local 使用指南](docs/local/usage.zh-CN.md)。
+> **计划下线（仅限 Local 版）。** LoopForge Local（`loopforge-cli`）已计划下线，后续不再维护（不再新增功能或发布新版本）。自主部署的 **LoopForge 平台版** 不受影响，继续正常迭代。已发布的 `loopforge-cli` 版本仍可按固定版本供既有项目使用，安装固定版本、继续使用既有工作流并保留产物的说明见 [Local 使用指南](docs/local/usage.zh-CN.md)。
 
 要在编码 Agent 中使用平台项目和 LOOP，请[通过 MCP 将 CodeBuddy 接入 LoopForge 实例](docs/local/usage.zh-CN.md#通过-mcp-连接-loopforge)。Local 仍可在编码 Agent 中独立运行内置工作流，无需启动 LoopForge 服务端。
 
