@@ -734,7 +734,7 @@ func (h *streamHandlers) executeClarify(ctx context.Context, issue domain.Issue,
 			_, raw, captured, err := h.runClarifyTurn(modelCtx, workDir, bin, model, prompt, clarifyID, sessionID, homeDir, resume, credentials, emit, turnOpts)
 			return raw, captured, err
 		}
-		defer thoughts.finishBlock()
+		defer thoughts.Finish()
 		return runAssistantCLI(modelCtx, assistantCLIRequest{
 			Prompt: prompt, SystemPrompt: systemPrompt, Model: modelID, UserID: responsible.ID,
 			SessionRoot: invocationRoot, SessionID: sessionID, Resume: resume, Native: true, MCPConfig: toolFiles.MCPConfig,

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -27,7 +28,7 @@ func TestClarifyThoughtStreamKeepsBlockBoundaries(t *testing.T) {
 		stream.handle(assistantStreamEvent{Kind: "thinking", Text: "Parent"})
 		stream.handle(assistantStreamEvent{Kind: "thinking", Text: "Child", Parent: "agent-1"})
 		stream.handle(assistantStreamEvent{Kind: "thinking", Text: " reasoning", Parent: "agent-1"})
-		stream.finishBlock()
+		stream.Finish()
 
 		want := []any{
 			clarifyThinkingBlock{"thinking", 1, "Look"},
@@ -42,6 +43,53 @@ func TestClarifyThoughtStreamKeepsBlockBoundaries(t *testing.T) {
 		}
 		if !reflect.DeepEqual(emitted, want) {
 			t.Fatalf("thought stream = %#v, want %#v", emitted, want)
+		}
+	})
+}
+
+func TestClarifyThoughtStreamFlushesHeldTailWhenBlockGoesQuiet(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
+		var emitted []any
+		stream := clarifyThoughtStream{emit: func(_ string, payload any) {
+			mu.Lock()
+			emitted = append(emitted, payload)
+			mu.Unlock()
+		}}
+		snapshot := func() []any {
+			mu.Lock()
+			defer mu.Unlock()
+			return append([]any(nil), emitted...)
+		}
+		stream.handle(assistantStreamEvent{Kind: "thinking", Text: "Draft"})
+		time.Sleep(50 * time.Millisecond)
+		stream.handle(assistantStreamEvent{Kind: "thinking", Text: " the reply."})
+		if got := snapshot(); len(got) != 1 {
+			t.Fatalf("tail sent before the interval: %#v", got)
+		}
+		// The model now writes a hidden submit call: no more stream events.
+		time.Sleep(clarifyThoughtInterval)
+		synctest.Wait()
+		want := []any{
+			clarifyThinkingBlock{"thinking", 1, "Draft"},
+			clarifyThinkingBlock{"thinking", 1, "Draft the reply."},
+		}
+		if got := snapshot(); !reflect.DeepEqual(got, want) {
+			t.Fatalf("quiet block = %#v, want %#v", got, want)
+		}
+		stream.Finish()
+		if got := snapshot(); len(got) != 2 {
+			t.Fatalf("finish repeated a sent block: %#v", got)
+		}
+
+		// A block that closes before the timer fires is sent once.
+		stream.handle(assistantStreamEvent{Kind: "thinking", Text: "Next"})
+		stream.handle(assistantStreamEvent{Kind: "thinking", Text: " step"})
+		stream.handle(assistantStreamEvent{Kind: "tool", Tool: "read"})
+		time.Sleep(2 * clarifyThoughtInterval)
+		synctest.Wait()
+		if got := snapshot(); len(got) != 5 || !reflect.DeepEqual(got[3], clarifyThinkingBlock{"thinking", 2, "Next step"}) {
+			t.Fatalf("closed block = %#v", got)
 		}
 	})
 }

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"strings"
+	"sync"
 	"time"
 
 	"agentflow/internal/domain"
@@ -15,18 +16,26 @@ type clarifyThinkingBlock struct {
 	Text    string `json:"text"`
 }
 
+// clarifyThoughtInterval throttles snapshots of a growing block.
+const clarifyThoughtInterval = 200 * time.Millisecond
+
 type clarifyThoughtStream struct {
 	user domain.User
 	emit func(string, any)
 
+	// mu guards the fields below: the trailing flush runs on a timer.
+	mu        sync.Mutex
 	blockID   int
 	parent    string
 	text      strings.Builder
 	sentBytes int
 	lastSent  time.Time
+	flush     *time.Timer
 }
 
 func (s *clarifyThoughtStream) handle(event assistantStreamEvent) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	switch event.Kind {
 	case "thinkingStart", "answer":
 		s.finishBlock()
@@ -55,10 +64,28 @@ func (s *clarifyThoughtStream) handle(event assistantStreamEvent) {
 		s.text.WriteString(event.Text)
 		if event.Full {
 			s.finishBlock()
-		} else if s.sentBytes == 0 || time.Since(s.lastSent) >= 200*time.Millisecond {
+		} else if wait := clarifyThoughtInterval - time.Since(s.lastSent); s.sentBytes == 0 || wait <= 0 {
 			s.publish()
+		} else if s.flush == nil {
+			// The block may go quiet while the model writes a hidden protocol
+			// call; send the held tail then instead of when the turn ends.
+			s.flush = time.AfterFunc(wait, s.flushPending)
 		}
 	}
+}
+
+func (s *clarifyThoughtStream) flushPending() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.flush = nil
+	s.publish()
+}
+
+// Finish publishes the current block's unsent text and closes the block.
+func (s *clarifyThoughtStream) Finish() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.finishBlock()
 }
 
 func (s *clarifyThoughtStream) publish() {
@@ -71,6 +98,10 @@ func (s *clarifyThoughtStream) publish() {
 }
 
 func (s *clarifyThoughtStream) finishBlock() {
+	if s.flush != nil {
+		s.flush.Stop()
+		s.flush = nil
+	}
 	s.publish()
 	s.text.Reset()
 	s.sentBytes = 0
