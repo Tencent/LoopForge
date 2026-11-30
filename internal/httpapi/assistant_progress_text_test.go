@@ -222,6 +222,10 @@ func TestAssistantMultiLinePlanBeforeToolsStillContinues(t *testing.T) {
 		{"rerun failed cases", "rerun-failed-cases", `我先看一下。\n重跑有失败的用例。`},
 		{"announced answer then steps", "announced-then-steps", `我先说结论，再展开原因。`},
 		{"announced result then check", "announced-result-then-check", `我先汇报结果，接着检查日志。`},
+		{"result as 把 object", "result-object-step", `我先看一下。\n把结果整理成表格。`},
+		{"result closing a step", "result-closing-step", `我先看一下。\n输出最终结果。`},
+		{"imperative 显示", "show-step", `我先看一下。\n显示所有成员。`},
+		{"wait for completion", "await-completion-step", `我先看一下。\n等构建完成。`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runMultiLinePlanCase(t, tc.session, tc.plan, "2", "均在正常运行")
@@ -420,6 +424,27 @@ func TestAssistantProgressOnlyRequiresPlanLines(t *testing.T) {
 		{"我先看一下。\n项目里有失败的用例。", false},
 		{"我先总结一下，项目里有 4 个 LOOP。", false},
 		{"我先总结一下，然后列出原因。", true},
+		// A result word the step acts on (把结果…, 输出…结果, 等…完成) or an
+		// imperative 显示 keeps the step on the plan side.
+		{"我先看一下。\n把结果整理成表格。", true},
+		{"我先看一下。\n把结果发给你。", true},
+		{"我先看一下。\n输出最终结果。", true},
+		{"我先看一下。\n对比两次运行的结果。", true},
+		{"我先看一下。\n把结论写进文档。", true},
+		{"我先看一下。\n显示所有成员。", true},
+		{"我先看一下。\n等构建完成。", true},
+		{"我先看一下。\n等待 CI 完成。", true},
+		{"我先看一下。\n结果显示 3 个失败。", false},
+		{"我先看一下。\n对比结果一致。", false},
+		{"我先看一下。\n对比结果：两个分支相同。", false},
+		{"我先看一下。\n日志显示连接超时。", false},
+		{"我先看一下。\n显示的是旧版本。", false},
+		{"我先看一下。\n页面显示 5 个成员。", false},
+		{"我先看一下。\n输出结果是空的。", false},
+		{"我先看一下。\n构建已经完成。", false},
+		{"我先看一下。\n部署完成。", false},
+		{"我先看一下。\n构建等了很久才完成。", false},
+		{"我先看一下。\n把结果看完了，都没问题。", false},
 		// A short verdict after the opener is the answer.
 		{"我先看一下。\n重启服务就能恢复。", false},
 		{"我先看一下。\n稍后会自动恢复。", false},

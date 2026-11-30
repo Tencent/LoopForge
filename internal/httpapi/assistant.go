@@ -1532,7 +1532,9 @@ var assistantPlanClause = regexp.MustCompile(`[，,。；;！!]`)
 
 // These imperatives can follow a project, branch or object before the verb.
 // Digits in that scope (such as "在 v2 分支上") are part of the target.
-var assistantPlanCommand = regexp.MustCompile(`^(?:(?:在|对|把)[^，,。；;：:！？!?\n]+?(?:跑|运行|执行|检查|验证|核对|列出|对比|比较|拉取|打开|编译)|(?:比较|拉取|打开|编译))`)
+// A line opening with 对比 starts with the verb itself, not with 对 and a
+// scope ("对比两次运行的结果" is not 对 + "比两次运行").
+var assistantPlanCommand = regexp.MustCompile(`^(?:(?:(?:在|把)[^，,。；;：:！？!?\n]+?|对[^比，,。；;：:！？!?\n][^，,。；;：:！？!?\n]*?)(?:跑|运行|执行|检查|验证|核对|列出|对比|比较|拉取|打开|编译)|(?:比较|对比|拉取|打开|编译))`)
 
 // 比较 also modifies adjectives ("比较稳定" describes a result).
 var assistantPlanComparisonDegree = regexp.MustCompile(`^(?:快|慢|好|差|高|低|多|少|简单|复杂|稳定|清晰|方便)(?:[，,。；;！!]|$)`)
@@ -1867,15 +1869,43 @@ func assistantPlanResultNounAt(line string, i int) bool {
 			return true
 		}
 	}
-	// "等待 CI 结果。" or "查看构建结果。" waits for or reads the result
-	// that closes the line; it reports none.
-	if strings.HasPrefix(line[i:], "结果") && i == strings.LastIndex(line, "结果") {
-		return assistantPlanAwaitResult.MatchString(line)
+	clause := line[:i]
+	if loc := assistantPlanClause.FindAllStringIndex(clause, -1); len(loc) > 0 {
+		clause = clause[loc[len(loc)-1][1]:]
+	}
+	clause = strings.TrimSpace(clause)
+	switch {
+	case strings.HasPrefix(line[i:], "结果") || strings.HasPrefix(line[i:], "结论"):
+		// "把结果整理成表格。" or "把结论写进文档。" acts on the result: 把
+		// puts it before the verb as the object of the step.
+		if strings.Contains(clause, "把") {
+			return true
+		}
+		// "等待 CI 结果。", "查看构建结果。" or "输出最终结果。" waits for,
+		// reads or writes the result that closes the line; it reports none.
+		end := strings.TrimSpace(line[i+len("结果"):])
+		return (end == "" || assistantPlanClauseEnd.MatchString(end)) && assistantPlanActOnResult.MatchString(clause)
+	case strings.HasPrefix(line[i:], "显示"):
+		// "显示所有成员。" opens with the imperative; "日志显示…" or "结果
+		// 显示…" reports what something shows.
+		return i == 0
+	case strings.HasPrefix(line[i:], "完成"):
+		// "等构建完成。" or "等待 CI 完成。" waits for the completion.
+		return assistantPlanAwaitStart.MatchString(clause)
 	}
 	return false
 }
 
-var assistantPlanAwaitResult = regexp.MustCompile(`^(?:等待?|等一下|查看|看看|看一下|拿|获取|收集)[^，,。；;：:]*结果[。.!！]?$`)
+// assistantPlanClauseEnd is the punctuation that may close a clause.
+var assistantPlanClauseEnd = regexp.MustCompile(`^[。.!！]$`)
+
+// assistantPlanActOnResult opens a clause whose action takes the result that
+// closes it as its object.
+var assistantPlanActOnResult = regexp.MustCompile(`^(?:等待?|等一下|查看|看看|看一下|拿|获取|收集|输出|给出|发出?|发送|展示|贴出|列出|对比|比较|整理|汇总|核对|分析|记录|写出|汇报|报告|告诉你?)`)
+
+// assistantPlanAwaitStart opens a clause that waits for something to happen
+// ("等构建完成"); "等了很久才完成" reports the wait and carries 了.
+var assistantPlanAwaitStart = regexp.MustCompile(`^(?:等待?|等到|等一下)[^了]*$`)
 
 // assistantPlanNamesAction reports whether text names a step to take.
 func assistantPlanNamesAction(text string) bool {
