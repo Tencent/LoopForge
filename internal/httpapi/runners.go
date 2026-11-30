@@ -950,7 +950,7 @@ func (h *runnersHandlers) runnerTasksCollection(c *gin.Context) {
 		for i := range tasks {
 			tasks[i] = domain.PublicRunnerTask(tasks[i])
 			if len(tasks[i].Prompt) > 512 {
-				tasks[i].Prompt = tasks[i].Prompt[:512] + "..."
+				tasks[i].Prompt = domain.ClipUTF8(tasks[i].Prompt, 512) + "..."
 			}
 		}
 		c.JSON(http.StatusOK, tasks)
@@ -1066,7 +1066,7 @@ func (h *runnersHandlers) runnerTaskClaim(c *gin.Context) {
 			switch {
 			case profile.Privileged && c.GetHeader(domain.RunnerPrivilegedSandboxHeader) != "1":
 				err = errors.New(domain.RunnerPrivilegedSandboxUpgradeMessage)
-			case profile.HasResourceLimits() && !input.SupportsDockerSandboxLimits:
+			case profile.HasCPUMemoryLimits() && !input.SupportsDockerSandboxLimits:
 				err = errors.New(domain.RunnerDockerSandboxLimitsUpgradeMessage)
 			case task.RunID != "" && task.Action == "":
 				err = domain.ValidateFrozenSandbox(profile)

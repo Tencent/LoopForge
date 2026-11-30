@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"agentflow/internal/domain"
 )
@@ -39,7 +38,7 @@ type onDemandCLI struct {
 	Bundled bool
 }
 
-var onDemandInstallMu sync.Mutex
+var onDemandInstallSlot = make(chan struct{}, 1)
 
 func onDemandCLICatalog() map[string]onDemandCLI {
 	return map[string]onDemandCLI{
@@ -102,12 +101,22 @@ func onDemandBinary(spec onDemandCLI) string {
 // InstallOnDemandCLI installs one allowlisted CLI and returns its executable
 // path. A second call reuses the first installation.
 func InstallOnDemandCLI(ctx context.Context, engine string) (string, error) {
+	return InstallOnDemandCLIWithProgress(ctx, engine, nil)
+}
+
+// InstallOnDemandCLIWithProgress reports stages as the installer reaches them.
+func InstallOnDemandCLIWithProgress(ctx context.Context, engine string, report CLIInstallReporter) (string, error) {
 	spec, ok := onDemandCLICatalog()[engine]
 	if !ok {
 		return "", fmt.Errorf("不能从对话安装 %s", engine)
 	}
-	onDemandInstallMu.Lock()
-	defer onDemandInstallMu.Unlock()
+	select {
+	case onDemandInstallSlot <- struct{}{}:
+		defer func() { <-onDemandInstallSlot }()
+	case <-ctx.Done():
+		return "", fmt.Errorf("等待安装超时或已取消：%w", ctx.Err())
+	}
+	report.phase(CLIInstallPreparing)
 	if path, ok := OnDemandCLIPath(engine); ok {
 		return path, nil
 	}
@@ -115,17 +124,17 @@ func InstallOnDemandCLI(ctx context.Context, engine string) (string, error) {
 	var err error
 	switch {
 	case spec.Engine == "claude-code":
-		path, err = EnsureClaudeCode(ctx)
+		path, err = ensureClaudeCode(ctx, report)
 	case spec.Engine == AgentCLICursor && sharedCursorCLIPath() != "":
-		path, err = prepareSharedCursorCLI(ctx, true)
+		path, err = prepareSharedCursorCLI(ctx, true, report)
 	case spec.InstallerURL != "":
 		home, homeErr := os.UserHomeDir()
 		if homeErr != nil || strings.TrimSpace(home) == "" {
 			return "", errors.New("无法确定安装用户的主目录")
 		}
-		path, err = installScriptCLI(ctx, spec, home)
+		path, err = installScriptCLI(ctx, spec, home, report)
 	default:
-		path, err = installNPMCLI(ctx, spec)
+		path, err = installNPMCLI(ctx, spec, report)
 	}
 	if err != nil {
 		return "", fmt.Errorf("安装 %s 失败：%w", onDemandCLILabel(spec.Engine), err)
@@ -146,7 +155,7 @@ func onDemandCLILabel(engine string) string {
 	}
 }
 
-func installNPMCLI(ctx context.Context, spec onDemandCLI) (string, error) {
+func installNPMCLI(ctx context.Context, spec onDemandCLI, report CLIInstallReporter) (string, error) {
 	root := RuntimeCLIDir()
 	if root == "" {
 		return "", errors.New("没有配置 CLI 安装目录")
@@ -168,9 +177,11 @@ func installNPMCLI(ctx context.Context, spec onDemandCLI) (string, error) {
 	}
 	cmd := exec.CommandContext(ctx, "npm", npmCLIInstallArgs(stage, spec)...)
 	cmd.Dir = stage
+	report.phase(CLIInstallInstalling)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", errors.New(installCommandError(ctx, err, out))
 	}
+	report.phase(CLIInstallVerifying)
 	return activateNPMStage(parent, stage, spec.Binary)
 }
 
@@ -202,24 +213,8 @@ func activateNPMStage(parent, stage, binary string) (string, error) {
 	return filepath.Join(target, "node_modules", ".bin", binary), nil
 }
 
-func installScriptCLI(ctx context.Context, spec onDemandCLI, home string) (string, error) {
-	if _, err := exec.LookPath("bash"); err != nil {
-		return "", errors.New("服务器上没有 bash，无法安装")
-	}
-	cmd := exec.CommandContext(ctx, "sh", "-ec", scriptCLIInstaller(spec.InstallerURL))
-	cmd.Env = upsertEnv(os.Environ(), "HOME", home)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return "", errors.New(installCommandError(ctx, err, out))
-	}
-	path := filepath.Join(home, ".local", "bin", spec.Binary)
-	if !fileIsExecutable(path) {
-		return "", fmt.Errorf("安装后没有找到可执行文件 %s", spec.Binary)
-	}
-	return path, nil
-}
-
-// Download the complete HTTPS installer before executing it. Retry the transfer
-// once because a TLS connection failure can be transient.
+// The sandbox downloads the complete HTTPS installer inside the container
+// before executing it, with one retry on transfer failure.
 func scriptCLIInstaller(url string) string {
 	return "installer_url=" + shellSingleQuote(url) + "\n" + `installer_file=$(mktemp)
 trap 'rm -f "$installer_file"' EXIT
