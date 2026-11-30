@@ -12,7 +12,7 @@ import {
   confirmationCaption,
 } from "./api";
 import { reviewedOperation, operationError } from "./operations.js";
-import { credentialHint } from "./credentials.js";
+import { credentialHint, credentialFieldConfigured } from "./credentials.js";
 import { cliFailureSettles, isCLIInstallNotice } from "./cli-install.jsx";
 import { useExecutionMachines } from "./useExecutionMachines.js";
 import { executionLocked } from "./execution-target.js";
@@ -92,7 +92,7 @@ function preferredModel(list, executor, allowCustom, ...preferences) {
 // Mirrors errAssistantSponsoredModel in internal/httpapi/assistant_sponsor.go;
 // credentialHint turns it into a "去配置" button.
 export function sponsoredModelMessage(models = []) {
-  return `未配置个人 CodeBuddy API Key 时只能使用平台管理员允许的模型（${models.join("、")}）。要使用其他模型，请先在个人配置中配置自己的 CodeBuddy API Key`;
+  return `平台共享 CodeBuddy 支持以下模型（${models.join("、")}）。使用其他模型时，请选择已配置个人凭据的执行器`;
 }
 
 // The models a user without their own key may chat with, the default first.
@@ -1043,7 +1043,7 @@ export function useChat() {
       // Drop a "please configure X" error once X is configured.
       setError(old => {
         const hint = credentialHint(old);
-        return hint && fresh?.[`${hint.field}Configured`] ? "" : old;
+        return hint && credentialFieldConfigured(fresh, hint.field) ? "" : old;
       });
     } catch {}
   }, [identity?.id]);

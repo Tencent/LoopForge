@@ -2066,7 +2066,7 @@ func decodeAssistantCLIResult(final string, resultError bool, processErr error, 
 		// CodeBuddy often sets is_error on max-turns / envelope warnings while
 		// still returning the assistant JSON the control plane needs.
 		if _, ok := recoverAssistantProtocol(final, ""); !ok {
-			return "", fmt.Errorf("CodeBuddy 本轮未完成：%s", truncateRunes(final, 500))
+			return "", fmt.Errorf("CLI 本轮未完成：%s", truncateRunes(final, 500))
 		}
 		log.Printf("assistant CLI marked is_error=true with %d-byte structured result; using body", len(final))
 	}

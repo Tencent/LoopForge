@@ -1337,6 +1337,7 @@ describe("conversation hooks", () => {
       expect(accepted).toBe(false);
       expect(result.current.model).toBe("kimi-k2.6");
       expect(result.current.error).toContain("glm-5.1、kimi-k2.6");
+      expect(result.current.error).toContain("选择已配置个人凭据的执行器");
     } finally {
       apiMock.mockImplementation(original);
     }
