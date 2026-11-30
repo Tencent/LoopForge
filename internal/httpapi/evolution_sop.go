@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -556,7 +557,7 @@ func (h *evolutionHandlers) sopModelCredentials(user domain.User, requested stri
 	}
 	chosen, allowed := key.Model(id)
 	if !allowed {
-		return user, "", fmt.Errorf("模型 %q 不在共享 CodeBuddy Key 的可用模型列表中", id)
+		return user, "", errors.New(errAssistantSponsoredModel(key.Models))
 	}
 	user.CodeBuddyAPIKey = key.APIKey
 	user.CodeBuddyBaseURL = ""
