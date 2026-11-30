@@ -536,7 +536,7 @@ func IsCwdMountFailure(err error) bool {
 // SIGTERM'd helper, or Docker destroying the exec/container underneath us.
 // These must park the node for resume instead of consuming MaxAttempts.
 func IsSandboxInterrupt(err error) bool {
-	if err == nil {
+	if err == nil || IsAgentTimeout(err) {
 		return false
 	}
 	if errors.Is(err, context.Canceled) {

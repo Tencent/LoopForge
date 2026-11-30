@@ -28,6 +28,7 @@ const (
 type protocolAdapter struct {
 	ex                 domain.ExecutorDefinition
 	sink               EventSink
+	emitMu             sync.Mutex
 	parser             protocolParser
 	adapterID          string
 	mu                 sync.Mutex
@@ -101,9 +102,14 @@ func (o *ProtocolObserver) CodeBuddySOPResultError() error {
 	return executorReportedError(o.adapter.Result(), "")
 }
 
+// SOPResultError preserves a protocol-reported failure when an Agent CLI exits
+// cleanly or is reclaimed after terminal drain / submit_gate_result.
 func (o *ProtocolObserver) SOPResultError() error {
 	if o == nil || o.adapter == nil || !o.adapter.Failed() {
 		return nil
+	}
+	if isMaxTurnsBudget(o.adapter.Result(), "", nil) {
+		return ErrMaxTurns
 	}
 	return executorReportedError(o.adapter.Result(), "")
 }
@@ -263,7 +269,9 @@ func (a *protocolAdapter) emit(event domain.TelemetryEvent) {
 		event.ModelOperation = &domain.ModelObservation{Provider: event.Provider, Model: event.Model, Operation: event.Name}
 	}
 	if a.sink != nil {
+		a.emitMu.Lock()
 		a.sink(event)
+		a.emitMu.Unlock()
 	}
 }
 

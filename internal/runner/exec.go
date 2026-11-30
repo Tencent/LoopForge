@@ -61,6 +61,26 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 	execCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	drainDeadline := batcher.observer.SOPDrainDeadline(execCtx)
+	var (
+		gateRel       string
+		gateGrace     time.Duration
+		agentTimeout  time.Duration
+		gateSubmitted <-chan domain.GateResult
+		gateReclaim   <-chan struct{}
+		timeoutTimer  *time.Timer
+		timeoutCh     <-chan time.Time
+	)
+	if task.Invocation != nil {
+		gateRel = task.Invocation.GateResultPath
+		gateGrace = flowruntime.GateSubmitGrace()
+		gateSubmitted, gateReclaim = flowruntime.WatchGateSubmission(execCtx, sandbox.Workspace(), gateRel, gateGrace)
+		agentTimeout = flowruntime.AgentExecutionTimeout()
+		if agentTimeout > 0 {
+			timeoutTimer = time.NewTimer(agentTimeout)
+			defer timeoutTimer.Stop()
+			timeoutCh = timeoutTimer.C
+		}
+	}
 	type outcome struct {
 		output string
 		err    error
@@ -89,6 +109,8 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 	defer flushTicker.Stop()
 	canceled := false
 	stoppedAfterDrain := false
+	stoppedAfterGate := false
+	timedOut := false
 	stalledOut := false
 	stallTimeout := flowruntime.SOPNodeStallTimeout()
 	batcher.touchActivity()
@@ -101,23 +123,82 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 			cancel()
 		case <-drainDeadline:
 			drainDeadline = nil
-			stoppedAfterDrain = true
-			cancel()
+			if !canceled && !timedOut && !stalledOut && !stoppedAfterGate {
+				stoppedAfterDrain = true
+				cancel()
+			}
+		case res := <-gateSubmitted:
+			gateSubmitted = nil
+			if timeoutTimer != nil {
+				timeoutTimer.Stop()
+				timeoutCh = nil
+			}
+			stallTimeout = 0
+			ev := flowruntime.AgentGateSubmittedTelemetry(res.Decision, gateGrace)
+			batcher.addObservation(ev)
+			batcher.addLine("system", ev.Message)
+		case <-gateReclaim:
+			gateReclaim = nil
+			if !canceled && !timedOut && !stalledOut && !stoppedAfterDrain {
+				stoppedAfterGate = true
+				ev := flowruntime.AgentGateReclaimedTelemetry(gateGrace)
+				batcher.addObservation(ev)
+				batcher.addLine("system", ev.Message)
+				cancel()
+			}
+		case <-timeoutCh:
+			timeoutCh = nil
+			if !canceled && !stalledOut && !stoppedAfterDrain && !stoppedAfterGate {
+				if res, ok := flowruntime.HasValidGateResult(sandbox.Workspace(), gateRel); ok {
+					stoppedAfterGate = true
+					subEv := flowruntime.AgentGateSubmittedTelemetry(res.Decision, gateGrace)
+					batcher.addObservation(subEv)
+					batcher.addLine("system", subEv.Message)
+					recEv := flowruntime.AgentGateReclaimedTelemetry(gateGrace)
+					batcher.addObservation(recEv)
+					batcher.addLine("system", recEv.Message)
+					cancel()
+					continue
+				}
+				timedOut = true
+				ev := flowruntime.AgentTimeoutTelemetry(agentTimeout)
+				batcher.addObservation(ev)
+				batcher.addLine("system", ev.Message)
+				cancel()
+			}
 		case completed := <-done:
-			err := batcher.protocolProcessError(completed.err, stoppedAfterDrain)
+			reclaimed := stoppedAfterDrain || stoppedAfterGate
+			if canceled || (reclaimed && ctx.Err() != nil) {
+				batcher.finalizeProtocol(false)
+				batcher.flush(context.Background())
+				return execResult{
+					result: batcher.taskResult(completed.output),
+					status: domain.RunnerTaskCanceled,
+					errMsg: "runner stopped",
+				}
+			}
+			if timedOut && !reclaimed {
+				batcher.finalizeProtocol(false)
+				batcher.flush(context.Background())
+				return execResult{
+					result: batcher.taskResult(completed.output),
+					status: domain.RunnerTaskFailed,
+					errMsg: flowruntime.AgentTimeoutError(agentTimeout).Error(),
+				}
+			}
+			if stalledOut && !reclaimed {
+				batcher.finalizeProtocol(false)
+				batcher.flush(context.Background())
+				return execResult{
+					result: batcher.taskResult(completed.output),
+					status: domain.RunnerTaskFailed,
+					errMsg: fmt.Sprintf("executor produced no output for %s (stall timeout)", stallTimeout),
+				}
+			}
+			err := batcher.protocolProcessError(completed.err, reclaimed)
 			batcher.finalizeProtocol(err == nil)
 			batcher.flush(context.Background())
 			result := execResult{result: batcher.taskResult(completed.output)}
-			if stalledOut {
-				result.status = domain.RunnerTaskFailed
-				result.errMsg = fmt.Sprintf("executor produced no output for %s (stall timeout)", stallTimeout)
-				return result
-			}
-			if canceled || (stoppedAfterDrain && ctx.Err() != nil) {
-				result.status = domain.RunnerTaskCanceled
-				result.errMsg = "runner stopped"
-				return result
-			}
 			result.exitCode = exitCode(err)
 			if err != nil {
 				result.status = domain.RunnerTaskFailed
@@ -128,10 +209,12 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 			return result
 		case <-flushTicker.C:
 			batcher.flush(ctx)
-			if stallTimeout > 0 && !canceled && !stalledOut && batcher.idleFor() >= stallTimeout {
-				stalledOut = true
-				batcher.addLine("system", fmt.Sprintf("executor produced no output for %s; stopping stalled process", stallTimeout))
-				cancel()
+			if stallTimeout > 0 && !canceled && !stalledOut && !timedOut && !stoppedAfterDrain && !stoppedAfterGate && batcher.idleFor() >= stallTimeout {
+				if _, ok := flowruntime.HasValidGateResult(sandbox.Workspace(), gateRel); !ok {
+					stalledOut = true
+					batcher.addLine("system", fmt.Sprintf("executor produced no output for %s; stopping stalled process", stallTimeout))
+					cancel()
+				}
 			}
 		case <-renewTicker.C:
 			if taskLeaseManaged(ctx) {
@@ -401,8 +484,30 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 	drainCtx, stopDrain := context.WithCancel(ctx)
 	defer stopDrain()
 	drainDeadline := batcher.observer.SOPDrainDeadline(drainCtx)
+	var (
+		gateRel       string
+		gateGrace     time.Duration
+		agentTimeout  time.Duration
+		gateSubmitted <-chan domain.GateResult
+		gateReclaim   <-chan struct{}
+		timeoutTimer  *time.Timer
+		timeoutCh     <-chan time.Time
+	)
+	if task.Invocation != nil {
+		gateRel = task.Invocation.GateResultPath
+		gateGrace = flowruntime.GateSubmitGrace()
+		gateSubmitted, gateReclaim = flowruntime.WatchGateSubmission(drainCtx, dir, gateRel, gateGrace)
+		agentTimeout = flowruntime.AgentExecutionTimeout()
+		if agentTimeout > 0 {
+			timeoutTimer = time.NewTimer(agentTimeout)
+			defer timeoutTimer.Stop()
+			timeoutCh = timeoutTimer.C
+		}
+	}
 	canceled := false
 	stoppedAfterDrain := false
+	stoppedAfterGate := false
+	timedOut := false
 	stalledOut := false
 	stallTimeout := flowruntime.SOPNodeStallTimeout()
 	batcher.touchActivity()
@@ -417,35 +522,97 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 			}
 		case <-drainDeadline:
 			drainDeadline = nil
-			if !canceled {
+			if !canceled && !timedOut && !stalledOut && !stoppedAfterGate {
 				stoppedAfterDrain = true
 				terminateProcessGroup(cmd, processDone)
 			}
-		case <-processDone:
-			err := batcher.protocolProcessError(processErr, stoppedAfterDrain)
-			canceled = canceled || (stoppedAfterDrain && ctx.Err() != nil)
-			if canceled {
-				err = nil
+		case res := <-gateSubmitted:
+			gateSubmitted = nil
+			if timeoutTimer != nil {
+				timeoutTimer.Stop()
+				timeoutCh = nil
 			}
+			stallTimeout = 0
+			ev := flowruntime.AgentGateSubmittedTelemetry(res.Decision, gateGrace)
+			batcher.addObservation(ev)
+			batcher.addLine("system", ev.Message)
+		case <-gateReclaim:
+			gateReclaim = nil
+			if !canceled && !timedOut && !stalledOut && !stoppedAfterDrain {
+				stoppedAfterGate = true
+				ev := flowruntime.AgentGateReclaimedTelemetry(gateGrace)
+				batcher.addObservation(ev)
+				batcher.addLine("system", ev.Message)
+				terminateProcessGroup(cmd, processDone)
+			}
+		case <-timeoutCh:
+			timeoutCh = nil
+			if !canceled && !stalledOut && !stoppedAfterDrain && !stoppedAfterGate {
+				if res, ok := flowruntime.HasValidGateResult(dir, gateRel); ok {
+					stoppedAfterGate = true
+					subEv := flowruntime.AgentGateSubmittedTelemetry(res.Decision, gateGrace)
+					batcher.addObservation(subEv)
+					batcher.addLine("system", subEv.Message)
+					recEv := flowruntime.AgentGateReclaimedTelemetry(gateGrace)
+					batcher.addObservation(recEv)
+					batcher.addLine("system", recEv.Message)
+					terminateProcessGroup(cmd, processDone)
+					continue
+				}
+				timedOut = true
+				ev := flowruntime.AgentTimeoutTelemetry(agentTimeout)
+				batcher.addObservation(ev)
+				batcher.addLine("system", ev.Message)
+				terminateProcessGroup(cmd, processDone)
+			}
+		case <-processDone:
+			reclaimed := stoppedAfterDrain || stoppedAfterGate
+			canceled = canceled || (reclaimed && ctx.Err() != nil)
+			if canceled {
+				batcher.addObservation(domain.TelemetryEvent{Category: "process", Name: "process.finished", Phase: "finish", Level: "info", Message: "executor exited 0", Attributes: map[string]any{"exitCode": 0}})
+				batcher.finalizeProtocol(false)
+				batcher.flush(context.Background())
+				return execResult{
+					result: batcher.taskResult(batcher.result()),
+					status: domain.RunnerTaskCanceled,
+					errMsg: "runner stopped",
+				}
+			}
+			if timedOut && !reclaimed {
+				timeoutErr := flowruntime.AgentTimeoutError(agentTimeout)
+				code := exitCode(processErr)
+				batcher.addObservation(domain.TelemetryEvent{Category: "process", Name: "process.finished", Phase: "finish", Level: "error", Message: timeoutErr.Error(), Attributes: map[string]any{"exitCode": code}})
+				batcher.finalizeProtocol(false)
+				batcher.flush(context.Background())
+				return execResult{
+					result:   batcher.taskResult(batcher.result()),
+					status:   domain.RunnerTaskFailed,
+					exitCode: code,
+					errMsg:   timeoutErr.Error(),
+				}
+			}
+			if stalledOut && !reclaimed {
+				code := exitCode(processErr)
+				batcher.addObservation(domain.TelemetryEvent{Category: "process", Name: "process.finished", Phase: "finish", Level: "error", Message: fmt.Sprintf("executor exited %d", code), Attributes: map[string]any{"exitCode": code}})
+				batcher.finalizeProtocol(false)
+				batcher.flush(context.Background())
+				return execResult{
+					result:   batcher.taskResult(batcher.result()),
+					status:   domain.RunnerTaskFailed,
+					exitCode: code,
+					errMsg:   fmt.Sprintf("executor produced no output for %s (stall timeout)", stallTimeout),
+				}
+			}
+			err := batcher.protocolProcessError(processErr, reclaimed)
 			code := exitCode(err)
 			level := "info"
-			if err != nil || stalledOut {
+			if err != nil {
 				level = "error"
 			}
 			batcher.addObservation(domain.TelemetryEvent{Category: "process", Name: "process.finished", Phase: "finish", Level: level, Message: fmt.Sprintf("executor exited %d", code), Attributes: map[string]any{"exitCode": code}})
-			batcher.finalizeProtocol(err == nil && !stalledOut)
+			batcher.finalizeProtocol(err == nil)
 			batcher.flush(context.Background())
 			result := execResult{result: batcher.taskResult(batcher.result())}
-			if stalledOut {
-				result.status = domain.RunnerTaskFailed
-				result.errMsg = fmt.Sprintf("executor produced no output for %s (stall timeout)", stallTimeout)
-				return result
-			}
-			if canceled {
-				result.status = domain.RunnerTaskCanceled
-				result.errMsg = "runner stopped"
-				return result
-			}
 			result.exitCode = code
 			if err != nil {
 				result.status = domain.RunnerTaskFailed
@@ -456,10 +623,12 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 			return result
 		case <-flushTicker.C:
 			batcher.flush(ctx)
-			if stallTimeout > 0 && !canceled && !stalledOut && batcher.idleFor() >= stallTimeout {
-				stalledOut = true
-				batcher.addLine("system", fmt.Sprintf("executor produced no output for %s; stopping stalled process", stallTimeout))
-				terminateProcessGroup(cmd, processDone)
+			if stallTimeout > 0 && !canceled && !stalledOut && !timedOut && !stoppedAfterDrain && !stoppedAfterGate && batcher.idleFor() >= stallTimeout {
+				if _, ok := flowruntime.HasValidGateResult(dir, gateRel); !ok {
+					stalledOut = true
+					batcher.addLine("system", fmt.Sprintf("executor produced no output for %s; stopping stalled process", stallTimeout))
+					terminateProcessGroup(cmd, processDone)
+				}
 			}
 		case <-renewTicker.C:
 			if taskLeaseManaged(ctx) {

@@ -11,6 +11,7 @@ import (
 	goruntime "runtime"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -116,6 +117,7 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 	}
 	command = WithCommandEnvironment(command, hookExecutionEnvironment(options.Repositories))
 	command.OwnProcessGroup = true
+	command.GracefulStop = driver != domain.SandboxDriverDocker
 	adapter := provider.Protocol(ex, sink)
 	command, closeInput, err := adapter.openSOPInput(command)
 	if err != nil {
@@ -128,19 +130,113 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 	defer stopObservation()
 	stopHookObservation := startHookObservation(execCtx, compiled, sink)
 	defer stopHookObservation()
-	var stoppedAfterDrain atomic.Bool
-	var stalledOut atomic.Bool
-	var lastActivity atomic.Int64
+	var (
+		stoppedAfterDrain atomic.Bool
+		stoppedAfterGate  atomic.Bool
+		timedOut          atomic.Bool
+		stalledOut        atomic.Bool
+		lastActivity      atomic.Int64
+		watchWG           sync.WaitGroup
+	)
 	lastActivity.Store(time.Now().UnixNano())
+	execDone := make(chan struct{})
+	agentTimeout := AgentExecutionTimeout()
+	gateGrace := GateSubmitGrace()
+	gateSubmitted, gateReclaim := WatchGateSubmission(execCtx, sb.Workspace(), options.GateResultPath, gateGrace)
+	watchWG.Add(1)
 	go func() {
-		if waitForProcessTerminalDrain(execCtx, adapter.Completed(), nil) {
-			stoppedAfterDrain.Store(true)
-			cancel()
+		defer watchWG.Done()
+		var (
+			completedCh  = adapter.Completed()
+			drainTimer   *time.Timer
+			drainCh      <-chan time.Time
+			timeoutTimer *time.Timer
+			timeoutCh    <-chan time.Time
+		)
+		if agentTimeout > 0 {
+			timeoutTimer = time.NewTimer(agentTimeout)
+			defer timeoutTimer.Stop()
+			timeoutCh = timeoutTimer.C
+		}
+		defer func() {
+			if drainTimer != nil {
+				drainTimer.Stop()
+			}
+		}()
+		for {
+			select {
+			case <-execDone:
+				return
+			case <-execCtx.Done():
+				return
+			case <-completedCh:
+				completedCh = nil
+				if timeoutTimer != nil {
+					timeoutTimer.Stop()
+					timeoutCh = nil
+				}
+				drainTimer = time.NewTimer(ConversationTerminalResultDrain)
+				drainCh = drainTimer.C
+			case <-drainCh:
+				drainCh = nil
+				select {
+				case <-execDone:
+					return
+				default:
+				}
+				stoppedAfterDrain.Store(true)
+				cancel()
+				return
+			case res := <-gateSubmitted:
+				gateSubmitted = nil
+				select {
+				case <-execDone:
+					return
+				default:
+				}
+				if timeoutTimer != nil {
+					timeoutTimer.Stop()
+					timeoutCh = nil
+				}
+				lastActivity.Store(time.Now().UnixNano())
+				adapter.emit(AgentGateSubmittedTelemetry(res.Decision, gateGrace))
+			case <-gateReclaim:
+				gateReclaim = nil
+				select {
+				case <-execDone:
+					return
+				default:
+				}
+				stoppedAfterGate.Store(true)
+				adapter.emit(AgentGateReclaimedTelemetry(gateGrace))
+				cancel()
+				return
+			case <-timeoutCh:
+				timeoutCh = nil
+				select {
+				case <-execDone:
+					return
+				default:
+				}
+				if res, ok := HasValidGateResult(sb.Workspace(), options.GateResultPath); ok {
+					stoppedAfterGate.Store(true)
+					adapter.emit(AgentGateSubmittedTelemetry(res.Decision, gateGrace))
+					adapter.emit(AgentGateReclaimedTelemetry(gateGrace))
+					cancel()
+					return
+				}
+				timedOut.Store(true)
+				adapter.emit(AgentTimeoutTelemetry(agentTimeout))
+				cancel()
+				return
+			}
 		}
 	}()
 	stallTimeout := SOPNodeStallTimeout()
 	if stallTimeout > 0 {
+		watchWG.Add(1)
 		go func() {
+			defer watchWG.Done()
 			checkInterval := min(stallTimeout/4, 30*time.Second)
 			if checkInterval < 50*time.Millisecond {
 				checkInterval = 50 * time.Millisecond
@@ -149,10 +245,18 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 			defer ticker.Stop()
 			for {
 				select {
+				case <-execDone:
+					return
 				case <-execCtx.Done():
 					return
 				case now := <-ticker.C:
+					if stoppedAfterGate.Load() || stoppedAfterDrain.Load() || timedOut.Load() {
+						return
+					}
 					if time.Duration(now.UnixNano()-lastActivity.Load()) >= stallTimeout {
+						if _, ok := HasValidGateResult(sb.Workspace(), options.GateResultPath); ok {
+							continue
+						}
 						stalledOut.Store(true)
 						cancel()
 						return
@@ -166,14 +270,35 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 		adapter.Handle(event)
 	}
 	raw, err := sb.Exec(execCtx, command, handleEvent)
+	close(execDone)
+	cancel()
+	watchWG.Wait()
 	adapter.finishCodeBuddyStream()
-	if stalledOut.Load() && ctx.Err() == nil {
-		return clipExecutorOutput(strings.TrimSpace(adapter.VisibleOutput())), fmt.Errorf("executor produced no output for %s (stall timeout)", stallTimeout)
+	output := strings.TrimSpace(adapter.VisibleOutput())
+	if ctx.Err() != nil {
+		if output == "" {
+			output = raw
+		}
+		if err == nil {
+			err = ctx.Err()
+		}
+		return clipExecutorOutput(output), err
 	}
-	if stoppedAfterDrain.Load() && ctx.Err() == nil {
+	if timedOut.Load() && !stoppedAfterGate.Load() && !stoppedAfterDrain.Load() {
+		if output == "" {
+			output = raw
+		}
+		return clipExecutorOutput(output), AgentTimeoutError(agentTimeout)
+	}
+	if stalledOut.Load() && !stoppedAfterGate.Load() && !stoppedAfterDrain.Load() {
+		if output == "" {
+			output = raw
+		}
+		return clipExecutorOutput(output), fmt.Errorf("executor produced no output for %s (stall timeout)", stallTimeout)
+	}
+	if (stoppedAfterGate.Load() || stoppedAfterDrain.Load()) && ctx.Err() == nil {
 		err = nil
 	}
-	output := strings.TrimSpace(adapter.VisibleOutput())
 	if adapter.Failed() {
 		if isMaxTurnsBudget(adapter.Result(), raw, err) {
 			adapter.emit(domain.TelemetryEvent{
@@ -196,8 +321,8 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 		}
 		return clipExecutorOutput(output), err
 	}
-	if output != "" {
-		if command.codexSOP != nil {
+	if (err == nil || adapter.Finished()) && output != "" {
+		if command.codexSOP != nil && err != nil {
 			return clipExecutorOutput(output), err
 		}
 		return clipExecutorOutput(output), nil
@@ -207,14 +332,19 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 			// CodeBuddy often exits 0 after max-turns or hook drain without emitting
 			// a terminal `result` frame even though deliverables are on disk. Gate
 			// verification is the source of truth — do not fail the node here.
-			adapter.emit(domain.TelemetryEvent{
-				Category: "lifecycle",
-				Name:     "agent.completed",
-				Phase:    "finish",
-				Level:    "warn",
-				Message:  "executor exited without terminal result; deferring to gate verification",
-			})
+			if !stoppedAfterGate.Load() {
+				adapter.emit(domain.TelemetryEvent{
+					Category: "lifecycle",
+					Name:     "agent.completed",
+					Phase:    "finish",
+					Level:    "warn",
+					Message:  "executor exited without terminal result; deferring to gate verification",
+				})
+			}
 			return clipExecutorOutput(strings.TrimSpace(raw)), nil
+		}
+		if output != "" {
+			return clipExecutorOutput(output), err
 		}
 		return clipExecutorOutput(raw), err
 	}

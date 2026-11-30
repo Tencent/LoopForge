@@ -1026,6 +1026,8 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 	}
 	defer stopSSH()
 	if sandbox != nil {
+		command.OwnProcessGroup = true
+		command.GracefulStop = task.Sandbox == nil || !strings.EqualFold(task.Sandbox.Profile.Driver, domain.SandboxDriverDocker)
 		result = d.executeSandboxProcess(ctx, task, sandbox, command)
 	} else {
 		result = d.executeHostCommand(ctx, task, command, runtime.CommandEnvironment(command))

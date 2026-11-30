@@ -110,10 +110,13 @@ type InvocationOptions struct {
 // and a sandbox. Callers can request known credential bindings and runtime
 // features, but cannot supply arbitrary environment variables.
 type CommandSpec struct {
-	// WorkingDir and OwnProcessGroup are used by durable conversation processes.
+	// WorkingDir and OwnProcessGroup isolate process lifecycle and cwd.
 	// The cwd is mounted at the same absolute path in host and Docker modes.
+	// When GracefulStop is also set, cancellation sends SIGTERM to the process
+	// group and escalates to SIGKILL after a short grace period.
 	WorkingDir      string
 	OwnProcessGroup bool
+	GracefulStop    bool
 	// NetworkIsolated runs this single command in an ephemeral `--network none`
 	// Docker container mounted to the run workspace (no outbound network).
 	// Non-Docker and privileged sandboxes fail closed.

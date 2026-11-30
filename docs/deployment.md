@@ -175,6 +175,8 @@ Runner conversation workspace preparation follows the conversation request's lif
 | `AGENTFLOW_GIT_CLONE_TIMEOUT` | off on the platform, `10m` on execution machines | Whole `git clone`. Execution machines keep their earlier fixed 10 minute limit as the default. |
 | `AGENTFLOW_DOCKER_BUILD_STALL_TIMEOUT` | off | Optional no-output limit for `docker build`. A quiet `RUN` step counts as no output. |
 | `AGENTFLOW_DOCKER_BUILD_TIMEOUT` | off | Whole `docker build`. |
+| `AGENTFLOW_AGENT_TIMEOUT` | `60m` | Whole LOOP Agent CLI invocation when no terminal `submit_gate_result` has been submitted yet. `0` turns it off. |
+| `AGENTFLOW_GATE_SUBMIT_GRACE` | `15s` | How long the platform or execution machine waits for an Agent CLI to exit on its own after a valid `submit_gate_result` file is written before gracefully terminating its process group. `0` turns it off. |
 
 A clone that is stopped this way is not retried, since a retry would wait on the same network. When the execution host reaches GitHub or Debian mirrors slowly, point git at a proxy (`git config --global http.proxy`) and use a nearby package mirror in the Dockerfile rather than raising these limits.
 
