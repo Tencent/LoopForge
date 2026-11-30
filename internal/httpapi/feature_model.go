@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"strings"
 
@@ -70,6 +71,26 @@ func resolveFeatureModel(user domain.User, requested string) (string, error) {
 	return model, nil
 }
 
+// personalCLIModel is the first model the user's CLI picker lists when none
+// is chosen: the saved models, or for a custom gateway the models it reports.
+// The picker presents it as the default, so features and inherited LOOP roles
+// use the same model rather than none.
+func personalCLIModel(user domain.User, engine string) string {
+	if models := assistantSavedModels(user, engine); len(models) > 0 {
+		return models[0].ID
+	}
+	if key, _ := assistantEngineCredential(user, engine); key == "" || assistantUsesBuiltinModels(user, engine) {
+		return ""
+	}
+	models, _ := assistantDiscoveredModelsFor(context.Background(), user, engine)
+	for _, model := range models {
+		if model.ID != assistantDefaultModel && assistantValidEngineModel(model.ID) {
+			return model.ID
+		}
+	}
+	return ""
+}
+
 func featureDefaultModel(user domain.User, engine string) string {
 	if defaults := user.AssistantDefaults; defaults.Executor == engine && defaults.Model != "" {
 		return engine + ":" + defaults.Model
@@ -78,8 +99,8 @@ func featureDefaultModel(user domain.User, engine string) string {
 		// These features previously used the deployment's CodeBuddy default.
 		return engine + ":" + assistantFixedCatalog().Default
 	}
-	if models := assistantSavedModels(user, engine); len(models) > 0 {
-		return engine + ":" + models[0].ID
+	if model := personalCLIModel(user, engine); model != "" {
+		return engine + ":" + model
 	}
 	if models := assistantEngineBuiltinModels(engine); len(models) > 0 {
 		return engine + ":" + models[0].ID

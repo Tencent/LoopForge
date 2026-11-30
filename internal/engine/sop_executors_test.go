@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -572,4 +573,133 @@ func TestExecutorCredentialsFollowTheCloudPool(t *testing.T) {
 	}
 	e.ConfigureCloudRunnerPool(CloudRunnerPool{Label: "pool", Projects: []string{"*"}, Required: true})
 	check("pool empty", "pool-served", none)
+}
+
+// An inherited CLI that cannot run without a model takes the first model the
+// user's CLI lists, and a run that started without one resolves the model
+// the user saves afterwards on retry, keeping the executor it started with.
+func TestInheritedSOPExecutorResolvesModelForModelRequiredCLI(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	if err := st.PutGenericTemplate(repo.GenericTemplate{
+		Workflow: domain.WorkflowDefinition{ID: "sop-template", Name: "Template"},
+		Agents:   []domain.AgentDefinition{{ID: "clarify"}, {ID: "review"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, agent := range []domain.AgentDefinition{
+		{ID: "clarify", Name: "Clarify", ProjectID: "beta", ExecutorID: "codebuddy"},
+		{ID: "review", Name: "Review", ProjectID: "beta", ExecutorID: "codebuddy"},
+	} {
+		if err := st.PutAgent(agent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gateway := "https://gateway.example.com/v1"
+	if _, err := st.UpdateUserCredentials(1, repo.UserCredentialUpdate{
+		AgentCLICredentials: map[string]repo.AgentCLICredentialUpdate{"opencode": {APIKey: "fixture-key", BaseURL: &gateway}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	workflow := domain.WorkflowDefinition{
+		ID: "copy", ProjectID: "beta", Tags: []string{"generic-source:sop-template"},
+		Nodes: []domain.WorkflowNode{
+			{ID: "clarify", Type: "agent", AgentID: "clarify"},
+			{ID: "review", Type: "agent", AgentID: "review"},
+		},
+	}
+	execution := domain.TelemetryContext{ResponsibleUserID: 1}
+
+	listed := map[string]string{"opencode": "glm-4.5"}
+	e := &Engine{repo: st, PersonalCLIModel: func(user domain.User, kind string) string {
+		if user.ID != 1 {
+			t.Fatalf("catalog asked for user %d", user.ID)
+		}
+		return listed[kind]
+	}}
+	defaults, _, err := e.planSOPExecutors(workflow, execution, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := defaults["clarify"]; got.Executor != "opencode" || got.Model != "glm-4.5" {
+		t.Fatalf("an inherited OpenCode role should run the first listed model: %+v", got)
+	}
+
+	// The gateway listed nothing when the run started.
+	delete(listed, "opencode")
+	workflow.ExecutorDefaults, _, err = e.planSOPExecutors(workflow, execution, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := workflow.ExecutorDefaults["clarify"]; got.Executor != "opencode" || got.Model != "" {
+		t.Fatalf("no model is known yet: %+v", got)
+	}
+	run := domain.Run{ID: "run-model", WorkflowID: workflow.ID, WorkflowSnapshot: workflow, ExecutionContext: execution, Status: "running"}
+	if err := st.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.resolveDeferredSOPExecutor(run, workflow.Nodes[0]); err == nil || !strings.Contains(err.Error(), "OpenCode 需要指定模型") || !strings.Contains(err.Error(), "AI 默认设置") {
+		t.Fatalf("a role without a model should say where to choose one: %v", err)
+	}
+	// The user picks a default model on another CLI: the run keeps OpenCode.
+	other := domain.AssistantDefaults{Executor: "pi", Model: "deepseek-flash"}
+	piURL := "https://api.deepseek.com/v1"
+	if _, err := st.UpdateUserCredentials(1, repo.UserCredentialUpdate{
+		AgentCLICredentials: map[string]repo.AgentCLICredentialUpdate{"pi": {APIKey: "fixture-key", BaseURL: &piURL}},
+		AssistantDefaults:   &other,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.resolveDeferredSOPExecutor(run, workflow.Nodes[0]); err == nil {
+		t.Fatal("a default model of another CLI must not be passed to OpenCode")
+	}
+	chosen := domain.AssistantDefaults{Executor: "opencode", Model: "glm-5.3-flash"}
+	if _, err := st.UpdateUserCredentials(1, repo.UserCredentialUpdate{AssistantDefaults: &chosen}); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := e.resolveDeferredSOPExecutor(run, workflow.Nodes[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, node := range workflow.Nodes {
+		if got := resolved.WorkflowSnapshot.ExecutorDefaults[node.ID]; got.Executor != "opencode" || got.Model != "glm-5.3-flash" {
+			t.Fatalf("%s should keep OpenCode with the saved model: %+v", node.ID, got)
+		}
+		role, _ := workflowAgent(st, resolved.WorkflowSnapshot, node.AgentID)
+		got, err := workflowNodeExecutor(st, resolved.WorkflowSnapshot, node, role)
+		if err != nil || got.Kind != "opencode" || got.Model != "glm-5.3-flash" {
+			t.Fatalf("%s executor = %+v, %v", node.ID, got, err)
+		}
+	}
+	stored, _ := st.RunState(run.ID)
+	if got := stored.WorkflowSnapshot.ExecutorDefaults["review"]; got.Model != "glm-5.3-flash" {
+		t.Fatalf("the resolved model should be saved on the run: %+v", got)
+	}
+}
+
+// CLIs that start without a model keep an unset model: the catalog is not
+// consulted, so CodeBuddy and Cursor keep their own defaults.
+func TestInheritedSOPExecutorLeavesOptionalModelsUnset(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	if _, err := st.UpdateUserCredentials(1, repo.UserCredentialUpdate{
+		AgentCLICredentials: map[string]repo.AgentCLICredentialUpdate{"cursor": {APIKey: "fixture-key"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e := &Engine{repo: st, PersonalCLIModel: func(domain.User, string) string {
+		t.Fatal("a CLI that runs without a model must not look up a catalog model")
+		return ""
+	}}
+	access := e.sopExecutorAccess(domain.TelemetryContext{ResponsibleUserID: 1})
+	got := access.withModel(access.defaults())
+	if got.Executor != "cursor" || got.Model != "" {
+		t.Fatalf("Cursor should keep its own default model: %+v", got)
+	}
 }

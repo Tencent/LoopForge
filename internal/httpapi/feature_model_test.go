@@ -292,3 +292,56 @@ func writeFeatureResponses(w http.ResponseWriter, step int32, item map[string]an
 		"usage": map[string]int{"input_tokens": 10, "output_tokens": 3, "total_tokens": 13},
 	}})
 }
+
+// Without a saved default, a feature on a gateway CLI uses the first model
+// the gateway lists, which is what the picker shows as the default.
+func TestFeatureDefaultModelUsesTheGatewayCatalog(t *testing.T) {
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/models" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, `{"data":[{"id":"glm-4.5"},{"id":"glm-5.3-flash"}]}`)
+	}))
+	t.Cleanup(gateway.Close)
+	empty := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"data":[]}`)
+	}))
+	t.Cleanup(empty.Close)
+	user := domain.User{
+		AssistantDefaults: domain.AssistantDefaults{Executor: "opencode"},
+		AgentCLICredentials: map[string]domain.AgentCLICredential{
+			"opencode": {APIKey: "fixture-key", BaseURL: gateway.URL, Protocol: domain.AgentCLIProtocolChat},
+			"pi":       {APIKey: "fixture-key", BaseURL: empty.URL},
+		},
+	}
+	for engine, cred := range user.AgentCLICredentials {
+		key := assistantDiscoveryKey(assistantEngineProtocol(user, engine), cred.APIKey, cred.BaseURL)
+		assistantDiscoveryCache.Delete(key)
+		t.Cleanup(func() { assistantDiscoveryCache.Delete(key) })
+	}
+	if got, err := resolveFeatureModel(user, ""); err != nil || got != "opencode:glm-4.5" {
+		t.Fatalf("resolveFeatureModel = %q, %v; want the first gateway model", got, err)
+	}
+	if got := personalCLIModel(user, "opencode"); got != "glm-4.5" {
+		t.Fatalf("personalCLIModel = %q", got)
+	}
+	if got := personalCLIModel(user, "pi"); got != "" {
+		t.Fatalf("a gateway that lists no model has no default: %q", got)
+	}
+	saved := user
+	saved.AgentCLICredentials = map[string]domain.AgentCLICredential{
+		"opencode": {APIKey: "fixture-key", BaseURL: gateway.URL, Models: []domain.CLIModel{{ID: "saved-model"}}},
+	}
+	if got := personalCLIModel(saved, "opencode"); got != "saved-model" {
+		t.Fatalf("saved models come first: %q", got)
+	}
+	chosen := user
+	chosen.AssistantDefaults.Model = "glm-5.3-flash"
+	if got, err := resolveFeatureModel(chosen, ""); err != nil || got != "opencode:glm-5.3-flash" {
+		t.Fatalf("a saved default model wins: %q, %v", got, err)
+	}
+	if got := personalCLIModel(domain.User{AgentCLICredentials: map[string]domain.AgentCLICredential{"cursor": {APIKey: "k"}}}, "cursor"); got != "" {
+		t.Fatalf("official endpoints keep their built-in catalog: %q", got)
+	}
+}

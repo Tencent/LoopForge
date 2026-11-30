@@ -77,6 +77,12 @@ func agentCLIModelOptional(kind, baseURL string) bool {
 	return false
 }
 
+// AgentCLIRequiresModel reports whether an API-key run of the agent CLI kind
+// against baseURL fails without a model (ApplyAgentCLICredential).
+func AgentCLIRequiresModel(kind, baseURL string) bool {
+	return IsAgentCLI(kind) && !agentCLIModelOptional(kind, strings.TrimRight(strings.TrimSpace(baseURL), "/"))
+}
+
 // AgentCLIOptions carries the per-invocation facts the credential binding
 // needs to render a CLI's model configuration.
 type AgentCLIOptions struct {

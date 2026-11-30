@@ -161,6 +161,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 			return runnerControls.requestWorkspace(ctx, e.RunExecutionRunner(run), request)
 		}
 		e.ConfigureKnowledge(knowledgeExec)
+		e.PersonalCLIModel = personalCLIModel
 	}
 	api := &Server{
 		deps:            d,
