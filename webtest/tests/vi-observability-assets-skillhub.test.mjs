@@ -21,7 +21,7 @@ const localize=(lang,zh,vi)=>lang==='vi'?vi:zh;
 function renderDelivery(lang,delivery,summary){
   const context={
     state:{analytics:{delivery,summary}}, result:'',
-    obsUi:(zh,vi)=>localize(lang,zh,vi),
+    obsUi:(zh,vi)=>localize(lang,zh,vi),lfT:(zh,en,vi)=>lang==='vi'?(vi??en??zh):lang==='en'?en:zh,
     obsScope:()=> 'project',
     obsKpiGroups:groups=>groups.join(' '),
     obsKpiGroup:(title,items)=>title+' '+items.map(item=>[
@@ -53,8 +53,8 @@ test('delivery KPI footers and tooltips render VI at zero and nonzero counts, ZH
 
 test('delivery filter chips render VI classifiers without altering counts',()=>{
   const context={state:{obsDeliveryFilter:'all',analytics:{deliveries:[{},{},{}]}},result:'',
-    OBS_DELIVERY_FILTERS:[],obsUi:(zh,vi)=>vi,obsDeliveryMatches:()=>true,
-    obsDeliveryTableDef:()=>({items:[{},{},{}],filter:'all',tables:[{}]}),
+    OBS_DELIVERY_FILTERS:[],obsUi:(zh,vi)=>vi,lfT:(zh,en,vi)=>vi??en??zh,obsDeliveryMatches:()=>true,
+    obsDeliveryTableDef:()=>({items:[{},{},{}],filter:'all',title:'Chi tiết bàn giao yêu cầu',tables:[{}]}),
     obsDetailTable:()=>'',obsIcon:()=>'',obsCard:(k,t,sub,action,body)=>t+sub+action+body,
     escapeHTML,obsUserName:()=>''};
   const filters=take(obs,'const OBS_DELIVERY_FILTERS=','function obsDeliveryMRs(');
@@ -182,7 +182,7 @@ function renderExportedReport(lang,summary={},delivery={},projectName='当前项
       issueSources:[],workflowVersions:[],trend:[],projectUsage:[]}};
   const context={state,result:'',
     currentProject:()=>({id:'p1',name:projectName}),obsScope:()=>state.obsScope,
-    obsUi:(zh,vi)=>localize(lang,zh,vi),obsSourceLabel:()=>'',obsUserName:()=>'',
+    obsUi:(zh,vi)=>localize(lang,zh,vi),lfT:(zh,en,vi)=>lang==='vi'?(vi??en??zh):lang==='en'?en:zh,obsSourceLabel:()=>'',obsUserName:()=>'',
     obsUserTotals:()=>[],obsProjectName:()=>'',obsTrendWindow:x=>x,
     obsTrendLabel:()=>'',obsDeliveryStatusText:()=>'',obsDeliveryMRHTML:()=>'',obsActivityUsageCard:()=>({label:'',value:0,foot:''}),
     obsPlain:x=>x,costLabel:()=>'$0',escapeHTML,percent:x=>String(x??0)+'%',
@@ -217,16 +217,17 @@ test('observability filters are Vietnamese in both personal and project modes wi
   for(const scope of ['user','project']){
     const state={obsScope:scope,obsTrendGrain:'all',currentUser:{id:1},
       obsOriginFilter:'internal',obsSourceFilter:'local',obsUserFilter:'',data:{users:[]}};
-    const context={state,result:'',window:{lfLang:()=>'vi'},
+    const context={state,result:'',window:{lfLang:()=>'vi'},lfT:(zh,en,vi)=>vi??en??zh,
       currentProject:()=>({name:'当前项目',id:'p1'}),obsScope:()=>scope,
       obsTrendGrain:()=>'all',ensureObsUserFilter:()=>{},userById:()=>null,
       obsUserName:()=>'',obsUserChoices:()=>[],obsCanManageSources:()=>false,
       obsSeg:(key,opts)=>opts.map(o=>o[1]).join(' · '),obsPeriodPicker:()=>'',
       obsPeriodRange:()=>null,obsRangeCaption:()=>'',obsSourceLabel:()=> 'Cục bộ',
       obsIcon:()=>'',escapeHTML};
-    runInNewContext(take(obs,'function obsUi(zh,vi)','function obsFilteredRuns(){')+
+    runInNewContext(take(obs,'function obsUserText(','function obsLinkedIssue(')+take(obs,'function obsUi(zh,vi)','function obsFilteredRuns(){')+
       '\nresult=obsFilterBar();',context);
-    assert.match(context.result,scope==='project'?/Mọi thành viên của dự án “当前项目”/:/Dự án “当前项目” · Mọi thành viên/);
+    assert.match(context.result.replace(/<[^>]+>/g,''),scope==='project'?/Mọi thành viên của dự án “当前项目”/:/Dự án “当前项目” · Mọi thành viên/);
+    assert.match(context.result,/<span data-i18n-skip>当前项目<\/span>/);
     assert.match(context.result,/Tất cả/);
     assert.match(context.result,/aria-label="Nguồn yêu cầu"/);
     assert.match(context.result,/当前项目/);
