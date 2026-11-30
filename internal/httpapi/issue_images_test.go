@@ -156,20 +156,15 @@ func TestIssueAttachmentsDownloadAndConversationInputs(t *testing.T) {
 	if err := f.s.PutUser(other); err != nil {
 		t.Fatal(err)
 	}
-	// A signed-in non-member can read the requirement, so it can read the
-	// files that belong to it as well; only writes are limited to members.
-	foreign := httptest.NewRecorder()
-	f.h.ServeHTTP(foreign, authedRequest(t, httptest.NewRequest(http.MethodGet, path, nil), other))
-	var foreignDetail struct{ Attachments, Images []repo.IssueAttachment }
-	if foreign.Code != http.StatusOK || json.Unmarshal(foreign.Body.Bytes(), &foreignDetail) != nil ||
-		len(foreignDetail.Attachments) != 2 || len(foreignDetail.Images) != 1 {
-		t.Fatalf("detail outside project: %d %s", foreign.Code, foreign.Body)
-	}
-	for _, id := range []string{"/attachments/" + docID, "/images/" + foreignDetail.Images[0].ID} {
-		foreign = httptest.NewRecorder()
-		f.h.ServeHTTP(foreign, authedRequest(t, httptest.NewRequest(http.MethodGet, path+id, nil), other))
-		if foreign.Code != http.StatusOK || len(foreign.Body.Bytes()) == 0 {
-			t.Fatalf("read %s outside project: %d", id, foreign.Code)
+	// Attachments share the requirement's visibility: a signed-in user
+	// outside the project can read neither the requirement (#1489) nor the
+	// files that belong to it.
+	imageID := detail.Images[0].ID
+	for _, suffix := range []string{"", "/attachments/" + docID, "/images/" + imageID} {
+		foreign := httptest.NewRecorder()
+		f.h.ServeHTTP(foreign, authedRequest(t, httptest.NewRequest(http.MethodGet, path+suffix, nil), other))
+		if foreign.Code != http.StatusForbidden || bytes.Contains(foreign.Body.Bytes(), document) {
+			t.Fatalf("read %q outside project: %d %s", suffix, foreign.Code, foreign.Body)
 		}
 	}
 	anonymous := httptest.NewRecorder()
