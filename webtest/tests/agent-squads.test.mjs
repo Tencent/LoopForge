@@ -78,3 +78,22 @@ test('squad approvals can return to the previous turn and an exhausted handoff i
   assert.match(result.history,/Turn limit reached/);
   assert.doesNotMatch(result.history,/Handoff to Writer/);
 });
+
+test('English squad history keeps role names and handoff summaries as written', async (t) => {
+  const app = await loadApp({lang:'en'});
+  t.after(app.close);
+  const summary = '写手已完成 note.md（仓库根），工作分支 feature/x，提交已推送。';
+  app.evaluate(`(() => {
+    const nodes = [{id:'turn-one', name:'1 · 写手', type:'agent'},{id:'turn-two', name:'2 · 审阅', type:'agent'}];
+    const run={id:'r',workflowSnapshot:{squad:{maxTurns:4,members:[{id:'sq-reviewer',name:'审阅'}]},nodes,edges:[]},
+      nodes:{'turn-one':{status:'succeeded',squadDecision:{action:'handoff',to:'sq-reviewer',summary:${JSON.stringify(summary)}}}}};
+    const host=document.createElement('div');host.id='squadHost';host.innerHTML=squadHistoryHTML(run);document.body.appendChild(host);
+  })()`);
+  const { document, window } = app;
+  // Translate the rows the way i18n.js's MutationObserver would.
+  const english = el => [...el.childNodes].map(n => n.nodeType === 3 ? window.lfTranslate(n.textContent) : n.closest?.('[data-i18n-data]') ? n.textContent : english(n)).join('');
+  const rows = [...document.querySelectorAll('#squadHost li')];
+  assert.equal(window.lfTranslate(summary) === summary, false, 'the dictionary would rewrite this summary');
+  assert.equal(english(rows[0]), `1 · 写手 · Handoff to 审阅${summary}`);
+  assert.equal(english(rows[1]).startsWith('2 · 审阅 · '), true);
+});

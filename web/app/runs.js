@@ -69,8 +69,10 @@ function squadHistoryHTML(run){
     const turn=run.nodes?.[node.id],decision=turn?.squadDecision;
     const next=wf.squad.members.find(m=>m.id===decision?.to);
     const limitReached=decision?.action==='handoff'&&turn?.status==='failed'&&wf.nodes.length>=wf.squad.maxTurns&&wf.nodes[wf.nodes.length-1].id===node.id;
-    const action=limitReached?lfT('轮次已用尽，未交给 ','Turn limit reached; no handoff to ')+(next?.name||decision.to):next?lfT('交给 ','Handoff to ')+next.name:({finish:lfT('提交交付结果','Submitted result'),blocked:lfT('受阻','Blocked')})[decision?.action]||statusText(turn?.status);
-    return `<li><strong>${escapeHTML(node.name)}</strong> · ${escapeHTML(action||'待执行')}${decision?.summary?`<p>${escapeHTML(decision.summary)}</p>`:''}</li>`;
+    // Role names and the agent's summary are user data: keep i18n.js from rewriting them.
+    const who=name=>`<span data-i18n-data>${escapeHTML(name)}</span>`;
+    const action=limitReached?escapeHTML(lfT('轮次已用尽，未交给 ','Turn limit reached; no handoff to '))+who(next?.name||decision.to):next?escapeHTML(lfT('交给 ','Handoff to '))+who(next.name):escapeHTML(({finish:lfT('提交交付结果','Submitted result'),blocked:lfT('受阻','Blocked')})[decision?.action]||statusText(turn?.status)||'待执行');
+    return `<li><strong data-i18n-data>${escapeHTML(node.name)}</strong> · ${action}${decision?.summary?`<p data-i18n-data>${escapeHTML(decision.summary)}</p>`:''}</li>`;
   });
   return `<section class="squad-history"><h3>${lfT('小队交接','Squad handoffs')} · ${wf.nodes.length}/${wf.squad.maxTurns} ${lfT('轮','turns')}</h3><ol>${rows.join('')}</ol></section>`;
 }
