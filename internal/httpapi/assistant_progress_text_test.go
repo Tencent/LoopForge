@@ -228,6 +228,20 @@ func TestAssistantMultiLinePlanBeforeToolsStillContinues(t *testing.T) {
 		{"imperative 显示", "show-step", `我先看一下。\n显示所有成员。`},
 		{"wait for completion", "await-completion-step", `我先看一下。\n等构建完成。`},
 		{"result sent somewhere", "result-destination-step", `我先看一下。\n导出结果到 CSV。`},
+		// 为/在/已/无/没有 or a colon in an ordinary "然后…" step is part of
+		// the step, not a finding.
+		{"step into a table", "into-table-step", `我先看一下。\n然后整理为表格。`},
+		{"bare step into a table", "bare-into-table-step", `我先看一下。\n整理为表格。`},
+		{"step changed to async", "changed-to-async-step", `我先看一下。\n然后修改为异步调用。`},
+		{"step updated to latest", "updated-to-latest-step", `我先看一下。\n然后更新为最新版本。`},
+		{"step summed into a report", "summed-into-report-step", `我先看一下。\n然后汇总为一份报告。`},
+		{"step asks why", "asks-why-step", `我先看一下。\n然后分析为何超时。`},
+		{"step on existing tests", "existing-tests-step", `我先看一下。\n然后检查已有的测试用例。`},
+		{"step on unused deps", "unused-deps-step", `我先看一下。\n然后检查无用的依赖。`},
+		{"step with a colon header", "colon-header-step", `我先看一下。\n然后查看现在的配置：端口和超时。`},
+		{"rerun then into a table", "rerun-into-table-step", `我先看一下。\n重跑失败的测试，然后整理为表格。`},
+		{"rerun then record in docs", "rerun-record-in-docs-step", `我先看一下。\n重跑失败的测试，然后记录在文档里。`},
+		{"rerun then check then upgrade", "rerun-check-then-upgrade-step", `我先看一下。\n重跑失败的测试，然后检查完依赖再升级。`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runMultiLinePlanCase(t, tc.session, tc.plan, "2", "均在正常运行")
@@ -249,7 +263,9 @@ func TestAssistantPlanOpeningWithVerdictIsTheAnswer(t *testing.T) {
 	runMultiLinePlanCase(t, "failed-rerun-confirmed-as", `我先看一下。\n重跑失败的用例，然后确认为端口冲突。`, "1", "端口冲突")
 	runMultiLinePlanCase(t, "failed-rerun-next-line-outcome", `我先看一下。\n重跑失败的测试，再查看日志。\n端口被占用。`, "1", "端口被占用")
 	runMultiLinePlanCase(t, "failed-rerun-colon-cause", `我先看一下。\n重跑失败的测试，然后排查原因：端口冲突。`, "1", "端口冲突")
-	runMultiLinePlanCase(t, "failed-rerun-no-anomaly", `我先看一下。\n然后检查日志没有异常。`, "1", "没有异常")
+	runMultiLinePlanCase(t, "failed-rerun-no-anomaly", `我先看一下。\n重跑失败的测试，然后检查日志没有异常。`, "1", "没有异常")
+	runMultiLinePlanCase(t, "failed-rerun-port-released", `我先看一下。\n重跑失败的测试，然后检查端口已释放。`, "1", "端口已释放")
+	runMultiLinePlanCase(t, "failed-rerun-cause-in-config", `我先看一下。\n重跑失败的用例，然后确认问题在配置文件。`, "1", "配置文件")
 	runMultiLinePlanCase(t, "failed-rerun-next-line", `我先看一下。\n重跑失败的测试。\n还是红。`, "1", "还是红")
 	runMultiLinePlanCase(t, "inline-summary", `我先总结一下，项目里有 4 个 LOOP。`, "1", "4 个 LOOP")
 	runMultiLinePlanCase(t, "verdict-answer", `我先跑测试。\n测试全过。`, "1", "测试全过")
@@ -500,18 +516,47 @@ func TestAssistantProgressOnlyRequiresPlanLines(t *testing.T) {
 		{"我先看一下。\n重跑失败的用例，再查看日志。\n还是红。", false},
 		{"我先看一下。\n重跑失败的测试。\n然后查看日志。\n还是红。", false},
 		{"我先看一下。\n重跑失败的用例，再查看日志。\n日志里没有端口冲突。", false},
-		// A finding uses wording outside the verdict list: 为, a colon, 在,
-		// 没有/无, 已, 确实, or a perfective 后 after the step verb.
+		// After a rerun, a finding uses wording outside the verdict list: 为,
+		// a colon, 在, 没有/无, 已, 确实, or a perfective 后 after the step
+		// verb. It keeps 失败, so the reply is delivered as main did.
 		{"我先看一下。\n重跑失败的用例，然后确认为端口冲突。", false},
-		{"我先看一下。\n然后定位原因为端口冲突。", false},
-		{"我先看一下。\n然后排查原因：端口冲突。", false},
-		{"我先看一下。\n再查看日志：端口冲突。", false},
-		{"我先看一下。\n然后检查日志没有异常。", false},
-		{"我先看一下。\n然后检查端口已释放。", false},
-		{"我先看一下。\n然后检查日志无异常。", false},
-		{"我先看一下。\n然后修复后全绿。", false},
-		{"我先看一下。\n然后确认问题在配置文件。", false},
-		{"我先看一下。\n然后确认原因确实是缓存。", false},
+		{"我先看一下。\n重跑失败的用例，然后定位原因为端口冲突。", false},
+		{"我先看一下。\n重跑失败的测试，然后排查原因：端口冲突。", false},
+		{"我先看一下。\n重跑失败的测试，再查看日志：端口冲突。", false},
+		{"我先看一下。\n重跑失败的测试，然后检查日志没有异常。", false},
+		{"我先看一下。\n重跑失败的测试，然后检查端口已释放。", false},
+		{"我先看一下。\n重跑失败的测试，然后检查日志无异常。", false},
+		{"我先看一下。\n重跑失败的测试，然后修复后全绿。", false},
+		{"我先看一下。\n重跑失败的用例，然后确认问题在配置文件。", false},
+		{"我先看一下。\n重跑失败的用例，然后确认原因确实是缓存。", false},
+		{"我先看一下。\n重跑失败的测试，然后查到问题在配置文件。", false},
+		// The same markers in an ordinary "然后…" step are part of the step:
+		// 为 after a step that transforms its object or in 为何, 在 opening a
+		// place, 已/无/没有 qualifying the object before 的, a colon listing
+		// what to look at, or 完 followed by the next step.
+		{"我先看一下。\n然后整理为表格。", true},
+		{"我先看一下。\n整理为表格。", true},
+		{"我先看一下。\n然后修改为异步调用。", true},
+		{"我先看一下。\n然后更新为最新版本。", true},
+		{"我先看一下。\n然后汇总为一份报告。", true},
+		{"我先看一下。\n然后分析为何超时。", true},
+		{"我先看一下。\n然后检查已有的测试用例。", true},
+		{"我先看一下。\n然后记录在文档里。", true},
+		{"我先看一下。\n然后查看在 main 分支上的提交记录。", true},
+		{"我先看一下。\n然后修复在 Windows 上的路径问题。", true},
+		{"我先看一下。\n然后检查无用的依赖。", true},
+		{"我先看一下。\n然后核对没有提交的改动。", true},
+		{"我先看一下。\n然后查看现在的配置：端口和超时。", true},
+		{"我先看一下。\n然后检查完依赖再升级。", true},
+		// After a rerun these steps are still the plan.
+		{"我先看一下。\n重跑失败的测试，然后整理为表格。", true},
+		{"我先看一下。\n重跑失败的测试，然后修改为异步调用。", true},
+		{"我先看一下。\n重跑失败的测试，然后分析为何超时。", true},
+		{"我先看一下。\n重跑失败的测试，然后检查已有的测试用例。", true},
+		{"我先看一下。\n重跑失败的测试，然后记录在文档里。", true},
+		{"我先看一下。\n重跑失败的测试，然后检查无用的依赖。", true},
+		{"我先看一下。\n重跑失败的测试，然后核对没有提交的改动。", true},
+		{"我先看一下。\n重跑失败的测试，然后检查完依赖再升级。", true},
 		// The same steps without a finding still continue the plan; 出/完
 		// inside a step's object is part of the noun ("检查输出", "完整日志").
 		{"我先看一下。\n重跑失败的测试，然后检查输出。", true},

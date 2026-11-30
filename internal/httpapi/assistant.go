@@ -1295,7 +1295,7 @@ var assistantRerunVerdictWord = []string{"是", "全部", "都", "正常", "成�
 
 // assistantRerunQuestion asks what the next step looks for ("再查一下原因是
 // 什么", "再看看日志是否正常"), so a verdict word in it is not a result.
-var assistantRerunQuestion = regexp.MustCompile(`是否|是不是|有没有|能否|能不能|会不会|吗|什么|哪[个些里]|为什么|怎么|多少`)
+var assistantRerunQuestion = regexp.MustCompile(`是否|是不是|有没有|能否|能不能|会不会|吗|什么|哪[个些里]|为什么|为何|怎么|多少`)
 
 // assistantRerunStepConnector opens a later clause of the same plan step.
 var assistantRerunStepConnector = regexp.MustCompile(`^(?:然后|接着|随后|之后|再|并且|并|同时)\s*`)
@@ -1438,12 +1438,6 @@ func assistantProgressOnly(message string, messages []assistantMessage) bool {
 				continue
 			}
 		}
-		// "然后确认为端口冲突。", "再查看日志：端口冲突。" or
-		// "然后检查日志没有异常。" reads as a connector step but states how
-		// the step turned out, so it is the answer.
-		if assistantStepReportsOutcome(line) {
-			return false
-		}
 		if !assistantProgressSentence(line) && !assistantPlanStep(line) && !assistantPlanProse(line) && !assistantPlanBareStep(line) {
 			return false
 		}
@@ -1536,7 +1530,7 @@ func assistantPlanStep(line string) bool {
 	}
 	for _, prefix := range []string{"然后", "接着", "随后", "之后", "再", "Then", "Next"} {
 		if rest, ok := strings.CutPrefix(line, prefix); ok {
-			return !assistantReportsDoneWork(rest) && !assistantPlanStatesVerdict(rest) && !assistantStepReportsOutcome(rest)
+			return !assistantReportsDoneWork(rest) && !assistantPlanStatesVerdict(rest)
 		}
 	}
 	return false
@@ -1548,22 +1542,42 @@ var assistantStepOpener = regexp.MustCompile(`^(?:重新)?(?:查看|查一下|�
 
 // assistantStepQuestion asks about a state ("然后确认是否全部通过"), so
 // what follows the question verb is not a finding.
-var assistantStepQuestion = regexp.MustCompile(`是否|有没有|能否|能不能|会不会|吗|什么|哪[个些里]?|为什么|怎么|多少|谁|了没`)
+var assistantStepQuestion = regexp.MustCompile(`是否|有没有|能否|能不能|会不会|吗|什么|哪[个些里]?|为什么|为何|怎么|多少|谁|了没`)
 
 // assistantStepComplement turns a step verb into a finding: "定位到",
 // "排查出", "查了". It must follow the verb directly, and 出/完 inside a
 // noun ("检查输出", "查看完整日志", "查看完成情况") is part of the object.
 var assistantStepComplement = regexp.MustCompile(`^(?:到|下来|了|出[^输错]|完[^整成])`)
 
-// assistantStepFinding states how things turned out instead of naming what
-// is left to do: "确认为端口冲突", "排查原因：端口冲突", "检查日志没有异常",
-// "检查端口已释放", "修复后全绿", "确认问题在配置文件".
-var assistantStepFinding = regexp.MustCompile(`[：:]|没有|已|确实|为|在|^后|(?:^|[^并])无(?:[^法]|$)`)
+// assistantStepJudgeVerb opens a step that judges what it looks at, so a
+// 为 right after it states the verdict ("确认为端口冲突", "定位为超时"). After
+// any other step verb 为 names the target of the step ("整理为表格",
+// "修改为异步调用", "更新为最新版本").
+var assistantStepJudgeVerb = regexp.MustCompile(`^(?:重新)?(?:查看|查一下|查查|查|检查|核对|核查|定位|排查|看看|看下|看一下|看|确认|验证|复查|复核|调查|追查)$`)
 
-// assistantStepReportsOutcome reports whether a clause after a connector
-// names a step to take ("然后修复报错", "再查看日志") or states its outcome
-// ("然后确认为端口冲突", "再查看日志：端口冲突"). It is deliberately
-// conservative: a clause it cannot read as a step is delivered as main did.
+// assistantStepFindingSubject names what a finding is about, so 为 or 在
+// after it states the finding ("定位原因为端口冲突", "确认问题在配置文件").
+// Without such a subject 在 opens a place in the step's own object
+// ("记录在文档里", "修复在 Windows 上的路径问题").
+var assistantStepFindingSubject = regexp.MustCompile(`(?:原因|根因|问题|结果|结论|故障|错误|报错|异常|症结|瓶颈|bug|Bug|BUG)(?:出|就|应该|应当|主要)?(?:为|在)`)
+
+// assistantStepStateWord states a state when it is the predicate of the
+// clause ("检查日志没有异常", "检查端口已释放"). Followed by 的 it only
+// qualifies the step's object ("检查已有的测试用例", "检查无用的依赖",
+// "核对没有提交的改动"), which is still a step to take.
+var assistantStepStateWord = regexp.MustCompile(`没有|已|(?:^|[^并])无(?:[^法]|$)`)
+
+// assistantStepThen opens the next step after a completed action in the same
+// clause: "检查完依赖再升级" names an order, not what the check found.
+var assistantStepThen = regexp.MustCompile(`再|然后|接着|随后|之后`)
+
+// assistantStepReportsOutcome reports whether a clause after a rerun
+// instruction names a step to take ("然后修复报错", "再查看日志") or states
+// its outcome ("然后确认为端口冲突", "再查看日志：端口冲突"). It only decides
+// whether a rerun keeps 失败: an outcome keeps it, so the reply is delivered
+// as main did. Ordinary "然后…" plan steps do not go through it; there the
+// same markers are as often part of the step ("然后整理为表格", "然后检查已有
+// 的测试用例").
 func assistantStepReportsOutcome(rest string) bool {
 	rest = strings.TrimSpace(rest)
 	rest = assistantRerunStepConnector.ReplaceAllString(rest, "")
@@ -1590,9 +1604,9 @@ func assistantStepReportsOutcome(rest string) bool {
 		return false
 	}
 	if assistantStepComplement.MatchString(object) {
-		return true
+		return !assistantStepThen.MatchString(object)
 	}
-	return assistantStepFindingIn(rest, object)
+	return assistantStepFindingIn(rest[:loc[1]], object)
 }
 
 // assistantStepGoalStart follows a perfective 后 that opens a precondition
@@ -1600,10 +1614,15 @@ func assistantStepReportsOutcome(rest string) bool {
 var assistantStepGoalStart = []string{"确保", "保证", "验证", "确认", "检查", "再", "继续", "然后", "接着", "随后"}
 
 // assistantStepFindingIn reports whether a step's object states how things
-// turned out: "确认为端口冲突", "排查原因：端口冲突", "检查日志没有异常",
-// "检查端口已释放", "修复后全绿", "确认问题在配置文件". A colon that opens a
-// plan header ("检查范围：配置文件和测试") is part of the step.
-func assistantStepFindingIn(rest, object string) bool {
+// turned out: "确认为端口冲突", "定位原因为端口冲突", "排查原因：端口冲突",
+// "检查日志没有异常", "检查端口已释放", "修复后全绿", "确认问题在配置文件".
+// verb is the step verb the object follows. Each marker counts only where it
+// states a finding: 为 after a judging verb or a finding subject, 在 after a
+// finding subject, 没有/无/已 as the predicate rather than before a 的 that
+// qualifies the object. "整理为表格", "记录在文档里", "检查已有的测试用例"
+// and "检查无用的依赖" are still steps. A colon that opens a plan header
+// ("检查范围：配置文件和测试") is part of the step.
+func assistantStepFindingIn(verb, object string) bool {
 	i := strings.IndexAny(object, "：:")
 	if i >= 0 {
 		before := object[:i]
@@ -1628,7 +1647,21 @@ func assistantStepFindingIn(rest, object string) bool {
 		}
 		return true
 	}
-	return assistantStepFinding.MatchString(object)
+	if strings.Contains(object, "确实") {
+		return true
+	}
+	if strings.HasPrefix(object, "为") && assistantStepJudgeVerb.MatchString(verb) {
+		return true
+	}
+	if assistantStepFindingSubject.MatchString(object) {
+		return true
+	}
+	for _, loc := range assistantStepStateWord.FindAllStringIndex(object, -1) {
+		if !strings.Contains(object[loc[1]:], "的") {
+			return true
+		}
+	}
+	return false
 }
 
 var assistantListMarker = regexp.MustCompile(`^(?:[-*•·]|\d{1,2}[.、)）]|[(（]\d{1,2}[)）]|[①-⑳]|[一二三四五六七八九十]{1,3}、)\s*`)
