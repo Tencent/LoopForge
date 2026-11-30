@@ -443,7 +443,7 @@ function bindNodeRename(input){
     if(commit&&n&&name&&name!==n.name){flowHistory.record();n.name=name;dirty()}
     renderCanvas();if(state.selectedNode===id)renderProperties();
   };
-  input.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter'){e.preventDefault();done(true)}else if(e.key==='Escape'){e.preventDefault();done(false)}});
+  input.addEventListener('keydown',e=>{e.stopPropagation();if(e.isComposing||e.keyCode===229)return;if(e.key==='Enter'){e.preventDefault();done(true)}else if(e.key==='Escape'){e.preventDefault();done(false)}});
   input.addEventListener('blur',()=>done(true));
   input.addEventListener('pointerdown',e=>e.stopPropagation());
 }
