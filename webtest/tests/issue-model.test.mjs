@@ -151,10 +151,12 @@ test('a tracker reopened into its own state offers the local reopen', async (t) 
       manual: issueExternalReopened({...base,closeSource:'manual'}),
       noRef: issueExternalReopened({...base,externalRef:null}),
       hint: issueExecutionBlocked({...base,externalRef:{...base.externalRef,externalState:'progressing'}}),
+      terminal: ['done','rejected'].map(externalState=>issueExecutionBlocked({...base,externalRef:{...base.externalRef,externalState}})),
       canReopen: issueCanReopen({...base,externalRef:{...base.externalRef,externalState:'progressing'}}),
     };
   })()`));
   assert.deepEqual(result.reopened, [true, true, true]);
+  for(const hint of result.terminal){assert.match(hint,/平台/);assert.doesNotMatch(hint,/已重新打开/);}
   assert.deepEqual(result.stillClosed, [false, false]);
   assert.equal(result.manual, false);
   assert.equal(result.noRef, false);

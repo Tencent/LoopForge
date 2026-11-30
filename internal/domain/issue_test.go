@@ -105,6 +105,13 @@ func TestTrackerReopenedIntoItsOwnStateUnblocksLocally(t *testing.T) {
 			t.Fatalf("%s reopen hint = %q", state, reason)
 		}
 	}
+	for _, state := range []string{"done", "rejected"} {
+		issue := Issue{Source: "tapd", Status: "closed", CloseSource: "external", ExternalRef: &ExternalRef{ExternalState: state}}
+		reason := issue.ExecutionBlockedReason()
+		if !strings.Contains(reason, "平台") || strings.Contains(reason, "已重新打开") {
+			t.Fatalf("unexpected external state hint for %s: %s", state, reason)
+		}
+	}
 	closed := Issue{Source: "tapd", Status: "closed", CloseSource: "external", ExternalRef: &ExternalRef{ExternalState: "closed"}}
 	if reason := closed.ExecutionBlockedReason(); !strings.Contains(reason, "外部系统") {
 		t.Fatalf("a closed tracker must still ask to reopen externally, got %q", reason)

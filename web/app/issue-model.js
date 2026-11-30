@@ -446,7 +446,7 @@ function deliveryBlockReason(i){
   return label==='交付闭环'?'工作项已交付闭环，请先重新打开后再触发 LOOP':`${label}，请先重新打开工作项再触发 LOOP`;
 }
 function issueExecutionBlocked(i){
-  if(issueExternalReopened(i))return lfT('外部工作项已重新打开，请在平台重新打开工作项后再触发 LOOP','The external issue has reopened. Reopen it in LoopForge before starting a LOOP.');
+  if(issueExternalReopened(i))return lfT('外部状态已变化，工作项在平台仍为关闭状态。请确认后在平台重新打开，再触发 LOOP','The external status changed. This issue is still closed in LoopForge. Check its status and reopen it here before starting a LOOP.');
   if(issueTrackerClosed(i)&&!issueManuallyClosed(i))return'外部工作项已关闭，请先在外部系统重新打开';
   const blocked=deliveryBlockReason(i);
   if(blocked)return blocked;
