@@ -1362,7 +1362,7 @@
     const notice = `
       <div class="kb-notice">
         <span>${lfT('<strong>个人隔离</strong>：连接器与凭据仅归属当前账号，其他成员无法查看或调用。', '<strong>Private to you</strong>: connectors and credentials belong to your account only; other members cannot view or use them.')}</span>
-        <span>${lfT('<strong>只读安全代理</strong>：密钥 AES-GCM 加密托管，沙箱通过无状态代理检索并标注出处，支持按工具白名单精准放行只读工具。', '<strong>Read-only secure proxy</strong>: keys are stored with AES-GCM encryption; the sandbox searches through a stateless proxy that labels every source, and a tool allowlist can admit only the read-only tools you choose.')}</span>
+        <span>${lfT('<strong>只读安全代理</strong>：密钥 AES-GCM 加密托管，沙箱通过无状态代理检索并标注出处，支持按工具白名单精准放行只读工具。', '<strong>Read-only secure proxy</strong>: keys are stored with AES-GCM encryption; the sandbox searches through a stateless proxy that labels every source, and a tool allowlist can admit only the read-only tools you choose.', '<strong>Proxy bảo mật chỉ đọc</strong>: khóa được lưu bằng mã hóa AES-GCM; sandbox truy vấn qua proxy phi trạng thái có ghi nguồn, chỉ cho phép các công cụ đọc được chọn trong danh sách cho phép.')}</span>
       </div>
     `;
 

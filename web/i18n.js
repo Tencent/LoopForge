@@ -109,10 +109,10 @@
   const UNITS = isVi ? {次: ['lần', 'lần'], 步: ['bước', 'bước'], 个: ['', ''], 台: ['máy', 'máy'], 条: ['', ''], 篇: ['tài liệu', 'tài liệu']} : {次: ['time', 'times'], 步: ['step', 'steps'], 个: ['', ''], 台: ['', ''], 条: ['', ''], 篇: ['doc', 'docs']};
   // Translate counted nouns before a fragment such as 个任务 can hide the number.
   const countedNouns = [
-    [/(?:共\s*)?(\d+)\s*个自定义模型/g, (_, n) => `${n} custom model${n === '1' ? '' : 's'}`],
-    [/(?:共\s*)?(\d+)\s*个模型/g, (_, n) => `${n} model${n === '1' ? '' : 's'}`],
-    [/(?:共\s*)?(\d+)\s*个任务/g, (_, n) => `${n} task${n === '1' ? '' : 's'}`],
-    [/每\s*(\d+)\s*次/g, (_, n) => `Every ${n} run${n === '1' ? '' : 's'}`],
+    [/(?:共\s*)?(\d+)\s*个自定义模型/g, (_, n) => isVi ? `${n} mô hình tùy chỉnh` : `${n} custom model${n === '1' ? '' : 's'}`],
+    [/(?:共\s*)?(\d+)\s*个模型/g, (_, n) => isVi ? `${n} mô hình` : `${n} model${n === '1' ? '' : 's'}`],
+    [/(?:共\s*)?(\d+)\s*个任务/g, (_, n) => isVi ? `${n} tác vụ` : `${n} task${n === '1' ? '' : 's'}`],
+    [/每\s*(\d+)\s*次/g, (_, n) => isVi ? `Mỗi ${n} lần chạy` : `Every ${n} run${n === '1' ? '' : 's'}`],
   ];
   const patterns = [
     // Dynamic provider errors must be translated before individual text fragments.
@@ -132,7 +132,7 @@
     [/(^|[^\d])(\d{1,2})月(?![\u3400-\u9fff])/g, (_, pre, m) => pre + (isVi ? `Tháng ${Number(m)}` : (MONTHS[m - 1] || m))],
     [/共\s*(\d+)\s*(?=[A-Za-z])/g, '$1 '],
     [/Last\s*1\s*times?\s*·\s*/g, 'Last run · '],
-    [/共\s*(\d+)\s*(条|个|项)/g, (_, n) => `${n} ${Number(n) === 1 ? 'item' : 'items'}`],
+    [/共\s*(\d+)\s*(条|个|项)/g, (_, n) => isVi ? `${n} mục` : `${n} ${Number(n) === 1 ? 'item' : 'items'}`],
     [/(\d{4}-\d{2}-\d{2})\s*至\s*(\d{4}-\d{2}-\d{2})/g, '$1 – $2'],
     [/(\d+(?:\.\d+)?)\s*(次|步|个|台|条|篇)(?![\u3400-\u9fff])/g, (_, n, u) => {
       const word = UNITS[u][Number(n) === 1 ? 0 : 1];
@@ -145,15 +145,16 @@
   // detail Chinese, so the whole message is translated here and the fragment passes never see it
   // (they would rewrite a role named "代码审查" into "Code review"). An asset reference is
   // "type/id" or a bare type: no spaces, no full-width colon.
-  const SHARED_REF = 'A project asset referenced by the shared task is unavailable: ';
+  const sharedCopy = (en, vi) => isVi ? vi : en;
+  const SHARED_REF = sharedCopy('A project asset referenced by the shared task is unavailable: ', 'Tài nguyên được tác vụ dùng chung tham chiếu không khả dụng: ');
   const REF = '([^\\s：]+)';
   // Causes returned by the sharing path (internal/repo/catalog_sharing.go) when publishing a task
   // shares a referenced LOOP; names in quotes are user data and stay as written.
   const shareCauses = [
-    [/^共享 LOOP 只能使用已共享的沙箱$/, () => 'a shared LOOP can only use shared sandboxes'],
-    [/^沙箱不属于当前项目且尚未共享$/, () => "its sandbox isn't in this project and isn't shared yet"],
-    [/^角色 (".*") 不存在$/, (_, name) => `role ${name} doesn't exist`],
-    [/^角色 (".*") 不属于当前项目且尚未共享$/, (_, name) => `role ${name} isn't in this project and isn't shared yet`],
+    [/^共享 LOOP 只能使用已共享的沙箱$/, () => sharedCopy('a shared LOOP can only use shared sandboxes', 'LOOP dùng chung chỉ có thể sử dụng sandbox đã chia sẻ')],
+    [/^沙箱不属于当前项目且尚未共享$/, () => sharedCopy("its sandbox isn't in this project and isn't shared yet", 'sandbox không thuộc dự án hiện tại và chưa được chia sẻ')],
+    [/^角色 (".*") 不存在$/, (_, name) => sharedCopy(`role ${name} doesn't exist`, `vai trò ${name} không tồn tại`)],
+    [/^角色 (".*") 不属于当前项目且尚未共享$/, (_, name) => sharedCopy(`role ${name} isn't in this project and isn't shared yet`, `vai trò ${name} không thuộc dự án hiện tại và chưa được chia sẻ`)],
   ];
   const shareCause = cause => {
     for (const [re, rep] of shareCauses) if (re.test(cause)) return cause.replace(re, rep);
@@ -161,15 +162,15 @@
   };
   const wrapped = [
     // First, so a cause ending in 不存在 etc. is not taken for a reference by the rules below.
-    [new RegExp(`共享任务引用资产不可用：共享 ${REF} 失败：(.+?)(?=\\s*$)`), (_, ref, cause) => `${SHARED_REF}failed to share ${ref}: ${shareCause(cause)}`],
-    [new RegExp(`共享任务引用资产不可用：${REF} 不存在或尚未共享(?=\\s*$)`), (_, ref) => `${SHARED_REF}${ref} doesn't exist or isn't shared yet`],
-    [new RegExp(`共享任务引用资产不可用：${REF} 不属于当前项目且尚未共享(?=\\s*$)`), (_, ref) => `${SHARED_REF}${ref} isn't in this project and isn't shared yet`],
-    [new RegExp(`共享任务引用资产不可用：${REF} 不支持随 AI 定时任务共享(?=\\s*$)`), (_, ref) => `${SHARED_REF}${ref} can't be shared with an AI scheduled task`],
-    [new RegExp(`共享任务引用资产不可用：${REF} 的归属已变更，请发布新版本(?=\\s*$)`), (_, ref) => `${SHARED_REF}the owner of ${ref} has changed. Publish a new version`],
-    [new RegExp(`共享任务引用资产不可用：${REF} 的权限或归属已变更(?=\\s*$)`), (_, ref) => `${SHARED_REF}the access or owner of ${ref} has changed`],
-    [new RegExp(`共享任务引用资产不可用：${REF} 不存在(?=\\s*$)`), (_, ref) => `${SHARED_REF}${ref} doesn't exist`],
-    [/共享任务引用资产不可用：最多引用 (\d+) 个资产(?=\s*$)/, (_, n) => `${SHARED_REF}a task can reference up to ${n} assets`],
-    [/共享任务引用资产不可用：直接引用列表与共享版本不一致(?=\s*$)/, () => `${SHARED_REF}the referenced assets don't match the shared version`],
+    [new RegExp(`共享任务引用资产不可用：共享 ${REF} 失败：(.+?)(?=\\s*$)`), (_, ref, cause) => SHARED_REF + sharedCopy(`failed to share ${ref}: `, `không thể chia sẻ ${ref}: `) + shareCause(cause)],
+    [new RegExp(`共享任务引用资产不可用：${REF} 不存在或尚未共享(?=\\s*$)`), (_, ref) => SHARED_REF + sharedCopy(`${ref} doesn't exist or isn't shared yet`, `${ref} không tồn tại hoặc chưa được chia sẻ`)],
+    [new RegExp(`共享任务引用资产不可用：${REF} 不属于当前项目且尚未共享(?=\\s*$)`), (_, ref) => SHARED_REF + sharedCopy(`${ref} isn't in this project and isn't shared yet`, `${ref} không thuộc dự án hiện tại và chưa được chia sẻ`)],
+    [new RegExp(`共享任务引用资产不可用：${REF} 不支持随 AI 定时任务共享(?=\\s*$)`), (_, ref) => SHARED_REF + sharedCopy(`${ref} can't be shared with an AI scheduled task`, `${ref} không hỗ trợ chia sẻ cùng tác vụ AI theo lịch`)],
+    [new RegExp(`共享任务引用资产不可用：${REF} 的归属已变更，请发布新版本(?=\\s*$)`), (_, ref) => SHARED_REF + sharedCopy(`the owner of ${ref} has changed. Publish a new version`, `chủ sở hữu của ${ref} đã thay đổi. Hãy phát hành phiên bản mới`)],
+    [new RegExp(`共享任务引用资产不可用：${REF} 的权限或归属已变更(?=\\s*$)`), (_, ref) => SHARED_REF + sharedCopy(`the access or owner of ${ref} has changed`, `quyền truy cập hoặc chủ sở hữu của ${ref} đã thay đổi`)],
+    [new RegExp(`共享任务引用资产不可用：${REF} 不存在(?=\\s*$)`), (_, ref) => SHARED_REF + sharedCopy(`${ref} doesn't exist`, `${ref} không tồn tại`)],
+    [/共享任务引用资产不可用：最多引用 (\d+) 个资产(?=\s*$)/, (_, n) => SHARED_REF + sharedCopy(`a task can reference up to ${n} assets`, `một tác vụ có thể tham chiếu tối đa ${n} tài nguyên`)],
+    [/共享任务引用资产不可用：直接引用列表与共享版本不一致(?=\s*$)/, () => SHARED_REF + sharedCopy(`the referenced assets don't match the shared version`, 'danh sách tài nguyên tham chiếu không khớp phiên bản dùng chung')],
   ];
   // Text before the wrapped error (a caller's own prefix) still goes through the usual passes.
   function translateWrapped(text) {
@@ -210,8 +211,8 @@
     } else {
       out = text;
       // Vietnamese dynamic phrases must be matched before fragments consume their units.
+      for (const [re, rep] of countedNouns) out = out.replace(re, rep);
       if (isVi) for (const [re, rep] of patterns) out = out.replace(re, rep);
-      else for (const [re, rep] of countedNouns) out = out.replace(re, rep);
       if (fragmentRE && HAN.test(out)) out = out.replace(fragmentRE, m => dict[m]);
       if (sentenceRE && HAN.test(out)) out = out.replace(sentenceRE, m => dict[m]);
       if (!isVi) for (const [re, rep] of patterns) out = out.replace(re, rep);

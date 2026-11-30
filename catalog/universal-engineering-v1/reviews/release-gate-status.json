@@ -37,7 +37,7 @@
       "order": 6,
       "id": "runtime-test",
       "state": "blocked",
-      "reason": "Live staging MCP protocol and CRUD verified, but certified resources have not run model-backed scenarios; Runner gate remains incomplete."
+      "reason": "Platform staging MCP, CRUD, native Runner and Docker sandbox checks passed in merged PR #19 (eb9bd335b000587a2191ad82abefbfe19adedc53). This is platform evidence only; the catalog-specific 308 behavioral cases and model-backed scenarios remain unverified."
     },
     {
       "order": 7,

@@ -199,3 +199,18 @@ Generated issue progress/error/status tooltips and repository counts are now aut
 ### Requirement composer dynamic copy
 
 Localized multi-repository counter, branch hint and character count while protecting repository/branch names from DOM translation. Isolated source fixture compared Vietnamese and original Chinese, including raw names. Full runner and browser deferred.
+
+## 2026-11-30 — post-sync runtime spot audit
+
+Baseline: merged PR #19 (`eb9bd335b000587a2191ad82abefbfe19adedc53`). A disposable local MySQL staging instance was built from the checkout. Real Chromium visited 22 authenticated views at 1440×900/light and 390×844/dark, including the native chat iframe. This is a spot audit of default view states, not a census of every modal, error, provider, state or accessibility attribute.
+
+| Observation | Before | After |
+|---|---:|---:|
+| Desktop visible text/attribute units, deduplicated per view and frame | 1606 | 1606 |
+| Mobile visible text/attribute units, deduplicated per view and frame | 1145 | 1145 |
+| Desktop detector flags | 86 | 75 |
+| Mobile detector flags | 83 | 75 |
+| Distinct flagged text/attribute pairs across both variants | 21 | 9 |
+| Browser error reports | 0 | 0 |
+
+The detector checked visible direct text and selected accessibility/tooltip attributes for Han characters or exact English dictionary values, excluding known user data, code, logs and editor regions. It can miss mixed/English text and mark legitimate names. Manual comparison identified 12 product-copy pairs; all were removed by the patch. The remaining nine pairs were synthetic project/sandbox/account names, the localized project action containing a preserved name, or the language selector. No attempt was made to translate stored names. Two additional regression groups cover shared-task reference failures and dynamic counts; English compatibility tests passed. The strict dictionary check remains 7770/7770. The two Chromium spot audit cases and all 594 chatbot tests passed. This is not a claim of >=99% product-wide runtime localization.
