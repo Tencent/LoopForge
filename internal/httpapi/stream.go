@@ -501,7 +501,7 @@ func (h *streamHandlers) executeClarify(ctx context.Context, issue domain.Issue,
 			}
 			content := strings.TrimSpace(h.Content)
 			if len(content) > 4000 {
-				content = content[:4000] + "…"
+				content = domain.ClipUTF8(content, 4000) + "…"
 			}
 			prompt.WriteString(role)
 			prompt.WriteString("：")

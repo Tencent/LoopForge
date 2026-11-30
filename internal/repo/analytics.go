@@ -1456,9 +1456,7 @@ func percentile(values []int64, pct int) int64 {
 
 func normalizeFailure(message string) string {
 	message = strings.TrimSpace(strings.Split(message, "\n")[0])
-	if len(message) > 160 {
-		message = message[:160]
-	}
+	message = domain.ClipUTF8(message, 160)
 	if message == "" {
 		return "unknown failure"
 	}

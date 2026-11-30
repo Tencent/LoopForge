@@ -12,9 +12,7 @@ const maxHumanContextBytes = 8000
 func composeHumanFeedback(reason, context string) string {
 	reason = strings.TrimSpace(reason)
 	context = strings.TrimSpace(context)
-	if context != "" && len(context) > maxHumanContextBytes {
-		context = context[:maxHumanContextBytes]
-	}
+	context = domain.ClipUTF8(context, maxHumanContextBytes)
 	switch {
 	case context == "":
 		return reason
@@ -31,9 +29,7 @@ func recordHumanContext(r *domain.Run, nodeID, reason, context string) string {
 	if ctx == "" {
 		return note
 	}
-	if len(ctx) > maxHumanContextBytes {
-		ctx = ctx[:maxHumanContextBytes]
-	}
+	ctx = domain.ClipUTF8(ctx, maxHumanContextBytes)
 	if prev := strings.TrimSpace(r.HumanContext); prev != "" && prev != ctx {
 		r.HumanContext = prev + "\n\n---\n" + ctx
 	} else {

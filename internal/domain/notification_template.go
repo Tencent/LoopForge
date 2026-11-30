@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode/utf8"
 )
 
 const NotificationURLMarker = "__AGENTFLOW_NOTIFICATION_URL__"
@@ -98,11 +97,7 @@ func NotificationText(value string, limit int) string {
 	if len(value) <= limit {
 		return value
 	}
-	end := limit - len("…")
-	for end > 0 && !utf8.RuneStart(value[end]) {
-		end--
-	}
-	return value[:end] + "…"
+	return ClipUTF8(value, limit-len("…")) + "…"
 }
 
 // ParseNotificationResult returns only the explicitly named notification block;

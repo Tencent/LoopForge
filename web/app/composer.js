@@ -414,7 +414,9 @@ function clarifyToolLabel(tool){
 function collectRequirementDraft(){
   const description=reqDescription();
   const first=(description.split('\n').map(l=>l.trim()).find(Boolean)||'').replace(/^#{1,6}\s+/,'');
-  return {title:first.slice(0,80),description};
+  // Count characters, not UTF-16 units: slicing inside an emoji leaves half a
+  // surrogate pair, which the server stores as "�" in the title.
+  return {title:Array.from(first).slice(0,80).join(''),description};
 }
 function rememberIssue(saved, prevId){
   if(!saved||!saved.id)return saved;

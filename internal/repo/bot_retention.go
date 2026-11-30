@@ -255,7 +255,7 @@ func sharedNativeIDs(row botNativeSessionRow) []string {
 func (r *AssistantRepo) RecordBotNativeCleanup(res BotNativeCleanupResult, now time.Time) error {
 	paths := strings.Join(res.Paths, "\n")
 	if len(paths) > 512 {
-		paths = paths[:509] + "..."
+		paths = domain.ClipUTF8(paths, 509) + "..."
 	}
 	return r.DB.Model(&botNativeSessionRow{}).Where("id = ? AND (cleanup_status = '' OR cleanup_status IS NULL OR cleanup_status = ?)", res.ID, BotNativeCleanupError).UpdateColumns(map[string]any{"cleanup_status": res.Status, "cleanup_detail": truncateBotDetail(res.Detail), "log_path": paths, "cleaned_at": now}).Error
 }

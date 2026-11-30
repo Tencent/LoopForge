@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
-	"unicode/utf8"
 )
 
 type ExecutorRunner struct{}
@@ -281,30 +280,12 @@ func appendTaskPromptToSystemFile(workspace, agentRel, prompt string) error {
 
 const maxExecutorOutputBytes = 32 << 10
 
-// clipOnRuneBoundary cuts s to at most n bytes without splitting a UTF-8
-// sequence. It backs off at most utf8.UTFMax-1 bytes, so malformed input
-// cannot shrink the result to nothing.
-func clipOnRuneBoundary(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	end := n
-	for i := 0; i < utf8.UTFMax-1 && end > 0 && !utf8.RuneStart(s[end]); i++ {
-		end--
-	}
-	if !utf8.RuneStart(s[end]) {
-		// Not valid UTF-8 here anyway; keep the byte cut.
-		end = n
-	}
-	return s[:end]
-}
-
 func clipExecutorOutput(s string) string {
 	s = strings.TrimSpace(s)
 	if len(s) <= maxExecutorOutputBytes {
 		return s
 	}
-	return clipOnRuneBoundary(s, maxExecutorOutputBytes) + fmt.Sprintf("\n… [output truncated, %d bytes]", len(s))
+	return domain.ClipUTF8(s, maxExecutorOutputBytes) + fmt.Sprintf("\n… [output truncated, %d bytes]", len(s))
 }
 
 var ErrMaxTurns = errors.New("executor reached max turns")
@@ -330,9 +311,7 @@ func executorReportedError(adapterResult, raw string) error {
 	if i := strings.IndexByte(msg, '\n'); i >= 0 {
 		msg = msg[:i]
 	}
-	if len(msg) > 240 {
-		msg = msg[:240]
-	}
+	msg = domain.ClipUTF8(msg, 240)
 	return fmt.Errorf("executor reported an error: %s", msg)
 }
 

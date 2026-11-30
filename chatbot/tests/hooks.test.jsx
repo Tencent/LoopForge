@@ -407,6 +407,19 @@ describe("conversation hooks", () => {
     localStorage.removeItem("loopforge.assistant.executor");
   });
 
+  test("names a new chat after whole characters when an emoji sits at the cut", async () => {
+    const { result } = renderHook(() => useChat());
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    // 35 characters, then an emoji: cutting at 36 UTF-16 units kept only its
+    // high surrogate, which the server stores as "�".
+    const text = `${"需".repeat(35)}😀 之后的内容`;
+    await act(() => result.current.send({ text }));
+    const created = writeMock.mock.calls.find(
+      ([path, , method]) => path === "/api/assistant/sessions/new-session" && method === "PUT",
+    );
+    expect(created?.[1].title).toBe(`${"需".repeat(35)}😀`);
+  });
+
   test("restores the CLI and model saved by an earlier version", async () => {
     localStorage.setItem("loopforge.assistant.executor", "codex");
     localStorage.setItem("loopforge.assistant.model.codex", "gpt-5");

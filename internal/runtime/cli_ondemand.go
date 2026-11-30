@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"agentflow/internal/domain"
 )
 
 // CLIs the published platform image does not guarantee. Codex, CodeBuddy and
@@ -240,7 +242,7 @@ func installCommandError(ctx context.Context, err error, out []byte) string {
 		text = err.Error()
 	}
 	if len(text) > 180 {
-		text = text[:180] + "…"
+		text = domain.ClipUTF8(text, 180) + "…"
 	}
 	return text
 }

@@ -204,7 +204,7 @@ func hostedMRBlurb(st *repo.Store, run domain.Run) string {
 	clip := func(content string) string {
 		content = strings.TrimSpace(content)
 		if len(content) > 2500 {
-			return content[:2500] + "…"
+			return domain.ClipUTF8(content, 2500) + "…"
 		}
 		return content
 	}

@@ -747,8 +747,5 @@ func tokenHashEqual(plain, hash string) bool {
 
 func clipPreviewError(msg string) string {
 	msg = strings.TrimSpace(msg)
-	if len(msg) > 800 {
-		return msg[:800]
-	}
-	return msg
+	return domain.ClipUTF8(msg, 800)
 }
