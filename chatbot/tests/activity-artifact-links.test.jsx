@@ -10,10 +10,10 @@ const artifacts = [
 ];
 
 const steps = [
-  { kind: "thinking", text: "已思考 No memory. Create docs dir and files. 先写 docs/plan.md，再补 docs/risk.md", finishedAt: "2026-11-30T10:00:00Z" },
-  { kind: "tool", tool: "Bash", detail: '{"command":"wc -l docs/plan.md docs/risk.md"}', finishedAt: "2026-11-30T10:00:01Z" },
-  { kind: "tool", tool: "Write", detail: '{"file_path":"docs/plan.md"}', finishedAt: "2026-11-30T10:00:02Z" },
-  { kind: "tool", tool: "Write", detail: '{"file_path":"docs/risk.md"}', finishedAt: "2026-11-30T10:00:03Z" },
+  { id: "s-think", kind: "thinking", text: "已思考 No memory. Create docs dir and files. 先写 docs/plan.md，再补 docs/risk.md", finishedAt: "2026-11-30T10:00:00Z" },
+  { id: "s-wc", kind: "tool", tool: "Bash", detail: '{"command":"wc -l docs/plan.md docs/risk.md"}', finishedAt: "2026-11-30T10:00:01Z" },
+  { id: "s-write-plan", kind: "tool", tool: "Write", detail: '{"file_path":"docs/plan.md"}', finishedAt: "2026-11-30T10:00:02Z" },
+  { id: "s-write-risk", kind: "tool", tool: "Write", detail: '{"file_path":"docs/risk.md"}', finishedAt: "2026-11-30T10:00:03Z" },
 ];
 
 function renderTrace(onOpen = () => {}) {
