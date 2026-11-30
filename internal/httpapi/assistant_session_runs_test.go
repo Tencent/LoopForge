@@ -104,6 +104,7 @@ func TestShortWorkflowNameDropsPlatformSuffix(t *testing.T) {
 	for name, want := range map[string]string{
 		"通用后端交付 SOP（LoopForge）":  "通用后端交付",
 		"通用前端交付 SOP (LoopForge)": "通用前端交付",
+		"通用后端交付 SOP（Loopool）":   "通用后端交付",
 		"产品交付 SOP":               "产品交付",
 		"SOP":                    "SOP",
 		"":                       "",
