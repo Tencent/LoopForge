@@ -150,11 +150,11 @@ func runnerRepositoryCapabilityError(runner domain.Runner, repositories []domain
 }
 
 func (e *Engine) requireRunnerSandboxVersion(runnerID string, profile domain.SandboxProfile) error {
-	if runnerID == "" || !profile.Privileged && !profile.HasResourceLimits() {
+	if runnerID == "" || !profile.Privileged && !profile.HasCPUMemoryLimits() {
 		return nil
 	}
 	runner, _ := e.repo.Runner(runnerID)
-	if profile.HasResourceLimits() && !runner.SupportsDockerSandboxLimits() {
+	if profile.HasCPUMemoryLimits() && !runner.SupportsDockerSandboxLimits() {
 		return errors.New(domain.RunnerDockerSandboxLimitsUpgradeMessage)
 	}
 	return runner.ValidatePrivilegedSandboxVersion(profile)

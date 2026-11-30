@@ -489,7 +489,7 @@ type dockerWorkspaceInspection struct {
 }
 
 func inspectDockerWorkspace(ctx context.Context, name string) (*dockerWorkspaceInspection, error) {
-	const format = `{"mounts":{{json .Mounts}},"privileged":{{.HostConfig.Privileged}},"cgroupnsMode":{{json .HostConfig.CgroupnsMode}},"limitsLabel":{{json (index .Config.Labels "` + dockerSandboxLimitsLabel + `")}},"limits":{"NanoCpus":{{.HostConfig.NanoCpus}},"Memory":{{.HostConfig.Memory}},"PidsLimit":{{json .HostConfig.PidsLimit}}}}`
+	const format = `{"mounts":{{json .Mounts}},"privileged":{{.HostConfig.Privileged}},"cgroupnsMode":{{json .HostConfig.CgroupnsMode}},"limitsLabel":{{json (index .Config.Labels "` + dockerSandboxLimitsLabel + `")}},"limits":{"NanoCpus":{{.HostConfig.NanoCpus}},"Memory":{{.HostConfig.Memory}},"PidsLimit":{{json .HostConfig.PidsLimit}},"StorageOpt":{{json (index .HostConfig "StorageOpt")}}}}`
 	out, err := exec.CommandContext(ctx, "docker", "inspect", "--type", "container", "--format", format, name).CombinedOutput()
 	if dockerObjectGone(string(out), err) {
 		return nil, nil
@@ -907,19 +907,22 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 			}
 		}
 	}
+	skipStorage, err := s.limits.skipStorageQuota(ctx)
+	if err != nil {
+		return err
+	}
 	built, err := ensureDockerImage(ctx, workspace, s.dockerfile)
 	if err != nil {
 		return err
 	}
 	image := built
-	args := []string{"create", "--name", name, "--init"}
+	args := []string{"--init"}
 	if p.Privileged {
 		args = append(args, "--privileged", "--cgroupns=private")
 	} else {
 		args = append(args, "--cap-drop=ALL", "--security-opt", "no-new-privileges")
 	}
 	args = append(args, "-v", workspace+":/workspace")
-	args = append(args, s.limits.createArgs()...)
 	if err := ensureDockerGitToolsDirectory(gitTools); err != nil {
 		dropEphemeralDockerImage(built)
 		return err
@@ -988,10 +991,10 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 		}
 	}
 	s.builtImage = built
-	if out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput(); err != nil {
+	if err := s.limits.createContainer(ctx, name, args, skipStorage); err != nil {
 		dropEphemeralDockerImage(s.builtImage)
 		s.builtImage = ""
-		return fmt.Errorf("docker create: %w: %s", err, out)
+		return err
 	}
 	if s.limits != (dockerSandboxLimits{}) {
 		created, err := inspectDockerWorkspace(ctx, name)
