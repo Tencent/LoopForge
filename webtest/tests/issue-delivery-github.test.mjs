@@ -117,3 +117,14 @@ test('PR wording follows the URL path, not a /pull/N inside the query string', a
   })()`));
   assert.deepEqual(words, ['MR', 'MR', 'PR', 'PR', 'MR']);
 });
+
+test('a GitLab repository in a pull/7 subgroup keeps the MR number and repository URL', async (t) => {
+  const app = await loadApp(); t.after(app.close);
+  const result = structuredClone(app.evaluate(`(() => {
+    const issue={deliveryMrUrl:'https://git.example.test/group/pull/7/app/-/merge_requests/5'};
+    const mr=deliveryMRList(issue)[0];
+    const root=document.createElement('div');root.innerHTML=conversationRepoCards(issue, {});
+    return [deliveryMRWord(mr),deliveryMRRef(mr),root.querySelector('a.conv-repo-name').getAttribute('href')];
+  })()`));
+  assert.deepEqual(result,['MR','!5','https://git.example.test/group/pull/7/app']);
+});

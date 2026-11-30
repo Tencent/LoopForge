@@ -383,7 +383,8 @@ const deliveryMRStateText={merged:'已合入',integrated:'已合入基线',opene
 function deliveryMRIsPR(mr){
   if(String(mr?.project||'').startsWith('github:'))return true;
   let url;try{url=new URL(String(mr?.url||''))}catch{return false}
-  return ['http:','https:'].includes(url.protocol)&&/^\/.+?\/pull\/\d+(?:\/|$)/i.test(url.pathname);
+  if(!['http:','https:'].includes(url.protocol)||/\/merge_requests\/\d+(?:\/|$)/.test(url.pathname))return false;
+  return /^\/.+?\/pull\/\d+(?:\/|$)/i.test(url.pathname);
 }
 function deliveryMRWord(mr){return deliveryMRIsPR(mr)?'PR':'MR'}
 function deliveryMRRef(mr){const iid=Number(mr?.iid)||0;return iid?`${deliveryMRIsPR(mr)?'#':'!'}${iid}`:''}
