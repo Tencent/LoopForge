@@ -3408,6 +3408,11 @@ paths:
       operationId: listRunTelemetry
       parameters:
         - $ref: "#/components/parameters/NodeIdQuery"
+        - name: expanded
+          in: query
+          description: Include conversation details such as the tool observation.
+          schema:
+            type: boolean
         - name: adapter
           in: query
           schema:
@@ -6355,6 +6360,24 @@ components:
           type: string
         message:
           type: string
+        tool:
+          type: object
+          description: Normalized tool details included in expanded telemetry.
+          properties:
+            name:
+              type: string
+            command:
+              type: string
+              description: Shell command text on completed Codex command events. Older records carry this text in name.
+            operation:
+              type: string
+            callId:
+              type: string
+            success:
+              type: boolean
+            durationMs:
+              type: integer
+              format: int64
     LogPage:
       type: object
       required: [runId, sequence, logs, hasMore]
