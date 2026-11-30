@@ -313,6 +313,7 @@ function issueActor(i){
 function issueOutcome(i){
   const health=issueRunHealth(i),stage=issueCurrentStage(i);
   if(issueManuallyClosed(i))return{key:'closed',short:'已关闭',title:'需求已关闭',body:'该需求已在 LoopForge 中手动关闭。如需继续修改或执行，请先重新打开。'};
+  if(issueExternalReopened(i))return{key:'closed',short:'已关闭',title:'需求已关闭',body:issueExecutionBlocked(i)};
   if(issueTrackerClosed(i)&&!issueMergedDelivery(i))return{key:'closed',short:'已关闭',title:gongfengIssueClosed(i)?'工蜂已关闭':'外部工作项已关闭',body:'请先在外部系统重新打开工作项，等待状态同步后再执行。'};
   if(deliveryLocked(i)){const label=deliveryLockedLabel(i);const short=label==='MR 已合入'?'已合入':label==='已合入基线'?'已合入基线':label==='关闭'?'关闭':'已交付';return{key:'closed',short,title:label,body:label==='MR 已合入'?'关联 MR 已合入默认分支。如需继续修改，请用重新触发再开一条 LOOP。':label==='已合入基线'?'关联 MR 已合入集成分支，尚未进默认分支。如需继续修改，请用重新触发再开一条 LOOP。':label==='关闭'?'需求已关闭。如需继续修改或执行，请用重新触发再开一条 LOOP。':'LOOP 已全部通过。如需继续修改，请用重新触发再开一条 LOOP。'};}
   if((i.status||'')==='done')return{key:'closed',short:stage.label==='交付闭环'?'已交付':'已完成',title:stage.label==='交付闭环'?'交付闭环':'需求已完成',body:stage.label==='交付闭环'?'LOOP 已全部通过。如需继续修改，请先重新打开后再触发新的 LOOP。':'需求已完成。'};
@@ -338,6 +339,12 @@ function gongfengIssueClosed(i){
 function deliveryLocked(i){return String(i?.deliveryState||'').toLowerCase()==='merged'}
 function issueManuallyClosed(i){return String(i?.status||'').toLowerCase()==='closed'&&String(i?.closeSource||'').toLowerCase()!=='external'}
 function issueExternalState(i){return String(i?.externalRef?.externalState||'').trim().toLowerCase()}
+function issueExternalReopened(i){
+  return i?.status==='closed'&&i.closeSource==='external'&&['open','opened','reopened','已打开'].includes(issueExternalState(i));
+}
+function issueCanReopen(i){
+  return issueExternalReopened(i)||(!issueTrackerClosed(i)&&(issueManuallyClosed(i)||deliveryLocked(i)));
+}
 function issueTrackerClosed(i){
   if(String(i?.status||'').toLowerCase()==='closed'&&String(i?.closeSource||'').toLowerCase()==='external')return true;
   if(gongfengIssueClosed(i))return true;
@@ -436,14 +443,15 @@ function deliveryBlockReason(i){
   return label==='交付闭环'?'工作项已交付闭环，请先重新打开后再触发 LOOP':`${label}，请先重新打开工作项再触发 LOOP`;
 }
 function issueExecutionBlocked(i){
+  if(issueExternalReopened(i))return lfT('外部工作项已重新打开，请在平台重新打开工作项后再触发 LOOP','The external issue has reopened. Reopen it in LoopForge before starting a LOOP.');
   if(issueTrackerClosed(i)&&!issueManuallyClosed(i))return'外部工作项已关闭，请先在外部系统重新打开';
   const blocked=deliveryBlockReason(i);
   if(blocked)return blocked;
   return'';
 }
-function closedTrackerHint(issue){const label=issue?.source==='gongfeng'?'工蜂':'外部工作项';return `<span class="muted" title="${label}已关闭，不能触发 LOOP">${label}已关闭，不能触发</span>`}
+function closedTrackerHint(issue){if(issueExternalReopened(issue))return `<span class="muted">${escapeHTML(issueExecutionBlocked(issue))}</span>`;const label=issue?.source==='gongfeng'?'工蜂':'外部工作项';return `<span class="muted" title="${label}已关闭，不能触发 LOOP">${label}已关闭，不能触发</span>`}
 function deliveredHint(issue){const label=deliveryLockedLabel(issue);return `<span class="muted" title="${escapeHTML(label)}，请在详情中重新打开后才可触发">${escapeHTML(label)}</span>`}
-function reopenDeliveredButton(issue,{cls='button primary small'}={}){if(issueTrackerClosed(issue)||(!issueManuallyClosed(issue)&&!deliveryLocked(issue)))return'';return `<button type="button" class="${cls}" data-reopen-issue="${escapeHTML(issue.id)}">重新打开</button>`}
+function reopenDeliveredButton(issue,{cls='button primary small'}={}){if(!issueCanReopen(issue))return'';return `<button type="button" class="${cls}" data-reopen-issue="${escapeHTML(issue.id)}">重新打开</button>`}
 function canRetriggerIssue(issue,run){
   if(!issue||issueManuallyClosed(issue)||issueTrackerClosed(issue))return false;
   if(clarificationNeedsConfirm(issue))return false;
@@ -541,10 +549,10 @@ function showIssueActionMenu(e,issueId){
   issueMenuTrigger.setAttribute('aria-expanded','true');
   issueMenuTrigger.setAttribute('aria-controls','issueActionPopover');
   const menu=ensureIssueMenuPopover();
-  const isClosed=issue.status==='done'||issueManuallyClosed(issue)||deliveryLocked(issue);
+  const isClosed=issue.status==='done'||issueCanReopen(issue);
   menu.innerHTML=`
     <button type="button" class="issue-popover-item" data-action="edit">${huiIcon('edit','popover-icon')}编辑需求</button>
-    ${issueTrackerClosed(issue)||(!isClosed&&!issueCanClose(issue))?'':!isClosed?`<button type="button" class="issue-popover-item danger" data-action="close">${huiIcon('close','popover-icon')}关闭需求</button>`:`<button type="button" class="issue-popover-item" data-action="reopen">${huiIcon('undo','popover-icon')}重新打开</button>`}
+    ${(issueTrackerClosed(issue)&&!issueExternalReopened(issue))||(!isClosed&&!issueCanClose(issue))?'':!isClosed?`<button type="button" class="issue-popover-item danger" data-action="close">${huiIcon('close','popover-icon')}关闭需求</button>`:`<button type="button" class="issue-popover-item" data-action="reopen">${huiIcon('undo','popover-icon')}重新打开</button>`}
     ${issueDeleteControlHTML(issue,{menu:true})}
   `;
   window.AgentFlowHarnessIcons?.hydrate?.(menu);
@@ -644,6 +652,7 @@ function issueNestedWaitingStage(i){
 function issueCurrentStage(i){
   const {task,run,workflow}=issueExecution(i);
   if(issueManuallyClosed(i))return{key:'closed',label:'已关闭',hint:'需求已手动关闭，重新打开后才可再次触发 LOOP'};
+  if(issueExternalReopened(i))return{key:'closed',label:'已关闭',hint:issueExecutionBlocked(i)};
   if(issueTrackerClosed(i)&&!issueMergedDelivery(i))return{key:'closed',label:gongfengIssueClosed(i)?'工蜂已关闭':'已关闭',hint:'外部工作项已关闭'};
   if(deliveryLocked(i))return{key:'closed',label:deliveryLockedLabel(i),hint:'重新打开后才可再次触发 LOOP'};
   if(conversationWorkspaceIssue(i,run))return conversationIssueStage(i);

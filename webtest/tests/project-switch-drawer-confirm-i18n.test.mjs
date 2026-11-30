@@ -103,6 +103,7 @@ test('English confirm dialogs that quote a user-named project or repository are 
       title: document.querySelector('#confirmTitle').textContent,
       message: document.querySelector('#confirmMessage').textContent,
       data: document.querySelector('#confirmMessage').hasAttribute('data-i18n-data'),
+      cancel: document.querySelector('#confirmCancelBtn').textContent,
     })`);
     app.evaluate(`document.querySelector('#confirmCancelBtn').click()`);
     await settle(2);
@@ -121,5 +122,23 @@ test('English confirm dialogs that quote a user-named project or repository are 
   assert.match(wizard.message, /Remove repository “演示仓库”\?.*default/s);
   app.evaluate(`state.projectDraft={...(state.projectDraft||{}),name:'LoopForge 体验项目'};projectAdminDirty=()=>true`);
   const discard = await read('discard draft', `confirmDiscardProjectDraft()`);
+  assert.equal(discard.cancel, "Keep editing");
   assert.match(discard.message, /“LoopForge 体验项目” has unsaved changes/);
+});
+
+test('a tracker issue reopened remotely offers a local reopen before another LOOP', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const result = app.evaluate(`(() => {
+    const issue={...state.data.issues[0], source:'github', status:'closed', closeSource:'external', externalRef:{externalState:'open'}};
+    const reopened=[issueExecutionBlocked(issue),reopenDeliveredButton(issue),canRetriggerIssue(issue,{status:'failed'}),issueCurrentStage(issue).hint];
+    issue.externalRef.externalState='closed';
+    return { reopened,closed:[issueExecutionBlocked(issue),reopenDeliveredButton(issue)] };
+  })()`);
+  assert.match(result.reopened[0], /在平台重新打开/);
+  assert.match(result.reopened[1], /data-reopen-issue/);
+  assert.equal(result.reopened[2], false);
+  assert.match(result.reopened[3], /在平台重新打开/);
+  assert.match(result.closed[0], /外部系统/);
+  assert.equal(result.closed[1], '');
 });

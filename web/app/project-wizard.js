@@ -43,7 +43,7 @@ function projectWizardDirty(){
 }
 function projectWizardConfirmDiscard(message){
   if(!projectWizardDirty())return Promise.resolve(true);
-  return afConfirm({title:'放弃未保存的修改？',message,danger:true,confirmText:'放弃修改',cancelText:'继续编辑'});
+  return afConfirm({title:'放弃未保存的修改？',message,danger:true,confirmText:'放弃修改',cancelText:lfT('继续编辑','Keep editing')});
 }
 function projectWizardMark(step,done){
   const w=projectWizard;
