@@ -33,6 +33,9 @@ type gitTokenVerifyResult struct {
 	Scopes  []string `json:"scopes,omitempty"`
 	Missing []string `json:"missing,omitempty"`
 	Error   string   `json:"error,omitempty"`
+	// Note explains a result that is not a plain pass or fail, such as a
+	// GitLab token that works for Git but has no API scope.
+	Note string `json:"note,omitempty"`
 }
 
 // verifyGitToken 校验当前登录用户的 GitHub Git Token 是否生效。

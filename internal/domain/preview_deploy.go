@@ -1,6 +1,9 @@
 package domain
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 const (
 	// PreviewDeployNodeID is the synthetic node that deploys compose preview
@@ -30,8 +33,10 @@ func PreviewDeployNode(position Position) WorkflowNode {
 
 // attachPreviewDeploy guarantees the compose deploy node. An existing deploy
 // node is kept; a static build node left from a kind switch is replaced in
-// place (same position and edges); otherwise the node is appended after every
-// success sink, exactly where the static build node would go.
+// place (same position and edges). Otherwise the node goes right before the
+// first approval gate reached by success edges, so reviewers can open the
+// preview, or, without such a gate, after every success sink like the static
+// build node.
 func attachPreviewDeploy(wf WorkflowDefinition) WorkflowDefinition {
 	for _, node := range wf.Nodes {
 		if IsPreviewDeployNode(node.ID) {
@@ -62,6 +67,21 @@ func attachPreviewDeploy(wf WorkflowDefinition) WorkflowDefinition {
 		wf.Nodes, wf.Edges = nodes, edges
 		return wf
 	}
+	if gate, ok := firstApprovalGate(wf); ok {
+		// Preview before human acceptance: the deploy takes the gate's
+		// incoming success edges and leads into the gate.
+		edges := make([]WorkflowEdge, 0, len(wf.Edges)+1)
+		for _, edge := range wf.Edges {
+			if edge.Target == gate.ID && successEdge(edge) {
+				edge.Target = PreviewDeployNodeID
+			}
+			edges = append(edges, edge)
+		}
+		edges = append(edges, WorkflowEdge{ID: PreviewDeployEdgeID + "-1", Source: PreviewDeployNodeID, Target: gate.ID, When: "success"})
+		wf.Nodes = append(nodes, PreviewDeployNode(Position{X: gate.Position.X, Y: gate.Position.Y + 140}))
+		wf.Edges = edges
+		return wf
+	}
 	sinks := previewSuccessSinks(wf)
 	x, y := previewBuildPosition(wf.Nodes)
 	wf.Nodes = append(nodes, PreviewDeployNode(Position{X: x, Y: y}))
@@ -75,4 +95,44 @@ func attachPreviewDeploy(wf WorkflowDefinition) WorkflowDefinition {
 		})
 	}
 	return wf
+}
+
+func successEdge(edge WorkflowEdge) bool {
+	when := strings.TrimSpace(edge.When)
+	return when == "" || strings.EqualFold(when, "success")
+}
+
+// firstApprovalGate is the approval node with success-edge predecessors and
+// no other approval upstream of it; ties go to node order.
+func firstApprovalGate(wf WorkflowDefinition) (WorkflowNode, bool) {
+	upstream := map[string][]string{}
+	for _, edge := range wf.Edges {
+		if successEdge(edge) {
+			upstream[edge.Target] = append(upstream[edge.Target], edge.Source)
+		}
+	}
+	approval := map[string]bool{}
+	for _, node := range wf.Nodes {
+		approval[node.ID] = node.Type == "approval"
+	}
+	for _, node := range wf.Nodes {
+		if !approval[node.ID] || len(upstream[node.ID]) == 0 {
+			continue
+		}
+		seen, todo, gated := map[string]bool{}, append([]string(nil), upstream[node.ID]...), false
+		for len(todo) > 0 && !gated {
+			id := todo[len(todo)-1]
+			todo = todo[:len(todo)-1]
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			gated = approval[id]
+			todo = append(todo, upstream[id]...)
+		}
+		if !gated {
+			return node, true
+		}
+	}
+	return WorkflowNode{}, false
 }

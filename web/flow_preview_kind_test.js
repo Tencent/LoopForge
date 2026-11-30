@@ -68,3 +68,13 @@ const joined = [{source: 'plan', target: 'fe'}, {source: 'plan', target: 'be'}, 
 assert.deepEqual(api.previewDeployParallelAgents(graphNodes, joined, 'af-preview-deploy').map(n => n.id), []);
 const forked = joined.filter(e => !(e.source === 'be' && e.target === 'af-preview-deploy'));
 assert.deepEqual(api.previewDeployParallelAgents(graphNodes, forked, 'af-preview-deploy').map(n => n.id), ['be']);
+
+// A missing compose node goes before the first human gate; static still appends at the sinks.
+wf = {preview: {enabled: true, kind: 'compose'}, nodes: [{id: 'impl', type: 'agent', position: {x: 0, y: 0}}, {id: 'accept', type: 'approval', position: {x: 300, y: 0}}], edges: [{id: 'e1', source: 'impl', target: 'accept'}]};
+context.state.workflow = wf;
+api.syncPreviewBuildGraph();
+assert.deepEqual(wf.edges.map(e => `${e.source}>${e.target}`), ['impl>af-preview-deploy', 'af-preview-deploy>accept']);
+wf = {preview: {enabled: true, kind: 'static'}, nodes: [{id: 'impl', type: 'agent', position: {x: 0, y: 0}}, {id: 'accept', type: 'approval', position: {x: 300, y: 0}}], edges: [{id: 'e1', source: 'impl', target: 'accept'}]};
+context.state.workflow = wf;
+api.syncPreviewBuildGraph();
+assert.deepEqual(wf.edges.map(e => `${e.source}>${e.target}`), ['impl>accept', 'accept>af-preview-build']);

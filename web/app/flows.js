@@ -98,11 +98,43 @@ function previewBuildPosition(nodes){
   nodes.forEach(n=>{if((n.position?.x||0)>maxX)maxX=n.position.x;if((n.position?.y||0)>maxY)maxY=n.position.y});
   return {x:maxX+280,y:maxY};
 }
-// 兼容旧数据：契约开启但节点缺失时，按旧规则补挂在成功路径末尾。
+// Same rule as firstApprovalGate in internal/domain/preview_deploy.go: the
+// approval node with success predecessors and no approval upstream.
+function previewSuccessEdge(e){const when=String(e.when||'').trim().toLowerCase();return !when||when==='success'}
+function firstApprovalGate(wf){
+  const nodes=wf.nodes||[],up=new Map();
+  (wf.edges||[]).filter(previewSuccessEdge).forEach(e=>up.set(e.target,[...(up.get(e.target)||[]),e.source]));
+  const approval=new Set(nodes.filter(n=>n.type==='approval').map(n=>n.id));
+  return nodes.find(n=>{
+    if(!approval.has(n.id)||!(up.get(n.id)||[]).length)return false;
+    const seen=new Set(),todo=[...up.get(n.id)];
+    while(todo.length){const id=todo.pop();if(seen.has(id))continue;seen.add(id);if(approval.has(id))return false;todo.push(...(up.get(id)||[]))}
+    return true;
+  })||null;
+}
+// Puts the compose deploy node right before the first approval gate so the
+// preview exists before human acceptance; false when there is no such gate.
+function insertPreviewDeployBeforeGate(wf,node){
+  const gate=firstApprovalGate(wf);
+  if(!gate)return false;
+  wf.edges=(wf.edges||[]).map(e=>e.target===gate.id&&previewSuccessEdge(e)?{...e,target:node.id}:e);
+  wf.edges.push({id:'af-preview-deploy-edge-1',source:node.id,target:gate.id,when:'success'});
+  return true;
+}
+// 兼容旧数据：契约开启但节点缺失时补上预览节点。Compose 插到第一个人工门禁前，静态预览仍挂在成功路径末尾。
 function syncPreviewBuildGraph(){
   const wf=state.workflow;if(!wf)return;
   if(!(wf.preview?.enabled))return;
   if((wf.nodes||[]).some(n=>isPreviewBuildNode(n.id)))return;
+  if(workflowPreviewKind(wf)==='compose'){
+    const gate=firstApprovalGate(wf);
+    if(gate){
+      const node=previewNodeFor(wf,{x:gate.position?.x||0,y:(gate.position?.y||0)+140});
+      wf.nodes=[...(wf.nodes||[]),node];
+      insertPreviewDeployBeforeGate(wf,node);
+      return;
+    }
+  }
   const sinks=(wf.nodes||[]).filter(n=>!(wf.edges||[]).some(e=>e.source===n.id));
   wf.nodes=wf.nodes||[];
   wf.edges=wf.edges||[];
@@ -256,14 +288,24 @@ function addNode(type,opts={}){
   if(!state.workflow)return toast('流程尚未加载');
   if(flowReadOnly())return toast(flowReadOnlyReason());
   const at=opts.at?{x:Math.round(opts.at.x/10)*10,y:Math.round(opts.at.y/10)*10}:flowViewport.freeSpot();
-  if(type==='preview'){
-    const existing=state.workflow.nodes.find(n=>isPreviewBuildNode(n.id));
-    if(existing){openNodeDrawer(existing.id);return toast('预览节点已存在，可拖拽连线调整它的位置')}
+  if(type==='preview'||type==='preview-env'){
+    const wf=state.workflow,kind=type==='preview-env'?'compose':'static';
+    const existing=wf.nodes.find(n=>isPreviewBuildNode(n.id));
+    if(existing&&workflowPreviewKind(wf)===kind){openNodeDrawer(existing.id);return toast('预览节点已存在，可拖拽连线调整它的位置')}
     flowHistory.record();
-    ensurePreviewContract();
-    const node=previewNodeFor(state.workflow,at);
-    state.workflow.nodes.push(node);
-    dirty();openNodeDrawer(node.id);
+    if(existing){
+      // The other kind is on the canvas: switch it in place.
+      setWorkflowPreviewKind(wf,kind);
+      dirty();renderCanvas();
+      openNodeDrawer(wf.nodes.find(n=>isPreviewBuildNode(n.id)).id);
+      return;
+    }
+    if(kind==='compose')setWorkflowPreviewKind(wf,'compose');else ensurePreviewContract();
+    const node=previewNodeFor(wf,at);
+    wf.nodes.push(node);
+    // A compose deploy is wired in before human acceptance when there is a gate.
+    if(kind==='compose'&&insertPreviewDeployBeforeGate(wf,node))toast('已插到第一个人工门禁之前，可拖动连线调整');
+    dirty();renderCanvas();openNodeDrawer(node.id);
     return;
   }
   flowHistory.record();

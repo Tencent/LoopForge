@@ -177,6 +177,11 @@ func verifyGitHTTPToken(ctx context.Context, cred domain.GitHTTPCredentialSecret
 		return gitTokenVerifyResult{Error: fmt.Sprintf("无法连接 %s：%v", cred.Host, err)}
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusForbidden && cred.Platform == domain.GitPlatformGitLab {
+		// A repository-only PAT (read_/write_repository) cannot call /user
+		// but still clones and pushes; ask the token about itself instead.
+		return verifyGitLabTokenScopes(ctx, cred, client, base)
+	}
 	if res.StatusCode != http.StatusOK {
 		return gitTokenVerifyResult{Error: fmt.Sprintf("%s 返回 HTTP %d，请检查令牌", cred.Host, res.StatusCode)}
 	}
@@ -196,4 +201,45 @@ func verifyGitHTTPToken(ctx context.Context, cred domain.GitHTTPCredentialSecret
 	}
 	// Repository permissions are per repository; /user proves identity only.
 	return gitTokenVerifyResult{Valid: true, Login: login}
+}
+
+// verifyGitLabTokenScopes reads GET /personal_access_tokens/self for a GitLab
+// token that /user rejected with 403. A token with a repository scope is
+// valid for Git; one GitLab will not describe is reported as unverified,
+// not invalid, because Git operations may still accept it.
+func verifyGitLabTokenScopes(ctx context.Context, cred domain.GitHTTPCredentialSecret, client *http.Client, base string) gitTokenVerifyResult {
+	unverified := gitTokenVerifyResult{Note: fmt.Sprintf("%s 不允许该令牌调用 API（缺少 read_user 或 api 范围），无法在线确认；令牌仍可能可用于 Git 读写，可在 Git 操作中确认", cred.Host)}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/personal_access_tokens/self", nil)
+	if err != nil {
+		return unverified
+	}
+	req.Header.Set(cred.APIAuthHeader())
+	res, err := client.Do(req)
+	if err != nil {
+		return unverified
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusUnauthorized {
+		return gitTokenVerifyResult{Error: fmt.Sprintf("%s 返回 HTTP 401，令牌无效或已过期", cred.Host)}
+	}
+	if res.StatusCode != http.StatusOK {
+		return unverified
+	}
+	var token struct {
+		Active  bool     `json:"active"`
+		Revoked bool     `json:"revoked"`
+		Scopes  []string `json:"scopes"`
+	}
+	if json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&token) != nil {
+		return unverified
+	}
+	if token.Revoked || !token.Active {
+		return gitTokenVerifyResult{Scopes: token.Scopes, Error: fmt.Sprintf("%s 上的令牌已撤销或已过期", cred.Host)}
+	}
+	for _, scope := range token.Scopes {
+		if scope == "read_repository" || scope == "write_repository" {
+			return gitTokenVerifyResult{Valid: true, Scopes: token.Scopes, Note: "令牌可用于仓库读写（" + strings.Join(token.Scopes, ", ") + "），但没有 API 范围，无法读取账号；创建 MR 等 API 操作需要 api 范围"}
+		}
+	}
+	return gitTokenVerifyResult{Scopes: token.Scopes, Missing: []string{"read_repository"}, Error: fmt.Sprintf("%s 上的令牌没有仓库读写范围（read_repository / write_repository）", cred.Host)}
 }
