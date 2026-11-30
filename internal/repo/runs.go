@@ -2,7 +2,9 @@ package repo
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1147,7 +1149,10 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, expectedRevision
 				return ErrRunDecisionStale
 			}
 			if run.Status == "running" || (!run.PauseRequested && !run.CancelRequested) {
-				if err := tx.Model(&runRow{}).Where("id = ?", run.ID).Updates(map[string]any{"cancel_requested": false, "pause_requested": false}).Error; err != nil {
+				if err := tx.Model(&runRow{}).Where("id = ?", run.ID).Updates(map[string]any{
+					"cancel_requested": false, "pause_requested": false,
+					"workspace_editor_id": 0, "workspace_edit_until": nil,
+				}).Error; err != nil {
 					return err
 				}
 			}
@@ -1266,10 +1271,7 @@ func writeRunArtifacts(tx *gorm.DB, run domain.Run) error {
 		stored[id] = true
 	}
 	for _, art := range run.Artifacts {
-		id := art.ID
-		if id == "" {
-			id = fmt.Sprintf("%s-%s-%d-%s", run.ID, art.NodeID, art.Attempt, art.Name)
-		}
+		id := normalizeArtifactID(art.ID, run.ID, art.NodeID, art.Attempt, art.Name)
 		if stored[id] {
 			continue
 		}
@@ -1284,16 +1286,39 @@ func writeRunArtifacts(tx *gorm.DB, run domain.Run) error {
 			art.Content = ""
 		}
 		if err := upsert(tx, "run_artifacts", map[string]any{
-			"id": id, "run_id": run.ID, "node_id": art.NodeID, "attempt": art.Attempt,
-			"name": art.Name, "path": art.Path, "media_type": art.MediaType,
-			"size_bytes": art.Size, "sha256": art.SHA256, "repository_dir": art.RepositoryDir,
-			"content": art.Content, "blob_id": art.BlobID, "created_at": timePtr(art.CreatedAt),
+			"id": id, "run_id": run.ID, "node_id": clipUTF8Column(art.NodeID, 64), "attempt": art.Attempt,
+			"name": clipUTF8Column(art.Name, 128), "path": clipUTF8Column(art.Path, 512), "media_type": clipUTF8Column(art.MediaType, 128),
+			"size_bytes": art.Size, "sha256": clipUTF8Column(art.SHA256, 64), "repository_dir": clipUTF8Column(art.RepositoryDir, 128),
+			"content": art.Content, "blob_id": clipUTF8Column(art.BlobID, 64), "created_at": timePtr(art.CreatedAt),
 		}); err != nil {
 			return err
 		}
 		stored[id] = true
 	}
 	return nil
+}
+
+func normalizeArtifactID(id, runID, nodeID string, attempt int, name string) string {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		id = fmt.Sprintf("%s-%s-%d-%s", runID, nodeID, attempt, name)
+	}
+	if len(id) <= 64 {
+		return id
+	}
+	sum := sha256.Sum256([]byte(id))
+	return "art-" + hex.EncodeToString(sum[:20])
+}
+
+func clipUTF8Column(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }
 
 // DeleteRun removes a settled run together with all of its children (nodes,

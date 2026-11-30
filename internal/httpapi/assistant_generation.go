@@ -362,6 +362,8 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 		defer close(done)
 		ticker := time.NewTicker(500 * time.Millisecond)
 		defer ticker.Stop()
+		var lastVersion uint64
+		var lastCheckpoint time.Time
 		for {
 			select {
 			case <-stopped:
@@ -371,6 +373,7 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 				if ok && old.ID == g.ID && old.Steer != nil {
 					rec.mu.Lock()
 					rec.g.Steer = old.Steer
+					rec.version++
 					rec.mu.Unlock()
 				}
 				if !ok || old.ID != g.ID {
@@ -387,8 +390,8 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 					}
 					rec.live.cancel()
 				}
-				snapshot := rec.snapshot()
-				if err := h.checkpointRunningGeneration(snapshot, rec.diagnostics); err != nil {
+				snapshot, version := rec.snapshotWithVersion()
+				if err := h.tickRunningGeneration(snapshot, version, &lastVersion, &lastCheckpoint, rec.diagnostics); err != nil {
 					rec.diagnostics.terminate("CHECKPOINT_FAILED", "保存生成检查点失败："+err.Error(), diagUser)
 					cancel()
 				}
