@@ -68,6 +68,28 @@ test('flow editor handles artifact/list editors and saves workflow changes', asy
   assert.equal(app.evaluate(`state.workflowDirty`), false);
 });
 
+test('LOOP browser verification defaults off and saves the switch value', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`switchView('flow');state.workflow=clone(state.data.workflows[0]);markWorkflowClean();renderAll()`);
+  const toggle = app.document.querySelector('#workflowBrowserVerification');
+  assert.equal(toggle.checked, false);
+  assert.equal(toggle.disabled, false);
+  app.router.put('/api/workflows', (call) => ({ status: 200, body: { ...call.body, revision: 2 } }));
+
+  toggle.click();
+  assert.equal(app.evaluate('state.workflowDirty'), true);
+  await app.evaluate('saveWorkflow()');
+  assert.equal(toggle.checked, true);
+  toggle.click();
+  await app.evaluate('saveWorkflow()');
+  assert.equal(toggle.checked, false);
+  const values = app.router.calls
+    .filter((call) => call.path === '/api/workflows' && call.method === 'PUT')
+    .map((call) => call.body.browserVerification);
+  assert.deepEqual(values, [true, false]);
+});
+
 test('the canvas toolbar labels automatic arrangement and clicking it lays out dependencies', async (t) => {
   const app = await loadApp();
   t.after(app.close);

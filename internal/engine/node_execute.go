@@ -538,7 +538,17 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	// (执行器) it is dispatched to that machine so gates run next to the CLI
 	// output in the runner-side task workspace.
 	gateExec := func(command string, target executionTarget, gateSink runtime.EventSink) (string, error) {
-		spec, err := runtime.CommandSpecWithCredentialEnv(runtime.CommandSpec{Argv: []string{"sh", "-lc", bindExecutionTarget(command, target)}, Provider: "verification", CredentialBindings: []runtime.CredentialBinding{runtime.BindGit, runtime.BindMCP}}, node.CredentialEnv, sb.credentialSnapshot())
+		isReplay := current.ExecutionContext.IsEvolutionReplay()
+		bindings := []runtime.CredentialBinding{runtime.BindGit, runtime.BindMCP}
+		if isReplay {
+			bindings = nil
+		}
+		spec, err := runtime.CommandSpecWithCredentialEnv(runtime.CommandSpec{
+			Argv:               []string{"sh", "-lc", bindExecutionTarget(command, target)},
+			Provider:           "verification",
+			CredentialBindings: bindings,
+			NetworkIsolated:    isReplay,
+		}, node.CredentialEnv, sb.credentialSnapshot())
 		if err != nil {
 			return "", err
 		}
@@ -919,7 +929,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				}
 			}
 			options := runtime.InvocationOptions{RunID: runID, NodeID: node.ID, ResumeSessionID: resumeSessionID, Repositories: current.RepositoryContexts()}
-			options.DisableBrowser = current.ExecutionContext.IsEvolutionReplay()
+			options.DisableBrowser = current.ExecutionContext.IsEvolutionReplay() || (!current.IsWorkspace() && !wf.BrowserVerification)
 			if requiresSubmit {
 				options.GateResultPath = gateResultPath(nodeControlKey(current, node.ID), attempt)
 			}
@@ -938,6 +948,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				result, dispatchErr := e.dispatchRunnerTask(ctx, execMachine, current, effectiveNode, sb, workspace, ex, agent, assets, prompt, invocationID, options, sink)
 				if dispatchErr == nil {
 					gateExec = func(command string, target executionTarget, gateSink runtime.EventSink) (string, error) {
+						if current.ExecutionContext.IsEvolutionReplay() {
+							return "", fmt.Errorf("进化回放不支持在远程执行机器上运行命令验收门禁（仅支持云端非特权 Docker 沙箱 --network none 隔离执行）")
+						}
 						return e.dispatchRunnerCommand(ctx, execMachine, runID, node.ID, workspace, bindExecutionTarget(command, target), gateSink)
 					}
 				}
@@ -1163,7 +1176,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			break
 		}
 		if failedAction != "loop" {
-			e.observe(runID, node.ID, domain.TelemetryEvent{Category: "orchestration", Name: "agent.loop", Phase: "finish", Message: "门禁失败策略为 " + failedAction + "，跳过自修正", Attributes: map[string]any{"iteration": iteration, "onFailure": failedAction, "feedback": err.Error()}})
+			e.observe(runID, node.ID, domain.TelemetryEvent{Category: "orchestration", Name: "agent.loop", Phase: "finish", Message: agentLoopSkipMessage(failedAction), Attributes: map[string]any{"iteration": iteration, "onFailure": failedAction, "feedback": err.Error()}})
 			break
 		}
 		loopFeedback = err.Error()
@@ -1222,7 +1235,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				}
 				nr.Output, nr.Error, nr.Status, nr.FinishedAt = output, err.Error(), "waiting_approval", time.Now().UTC()
 				markKnowledgeReadsCited(nr.KnowledgeReads, executionAttempt, output, frozen)
-				e.event(r, node.ID, "agent.loop.exhausted", "Agent 自修正次数已耗尽，转人工判断："+err.Error())
+				e.event(r, node.ID, "agent.loop.exhausted", agentLoopHumanMessage(lastIteration, maxIterations, failedAction)+err.Error())
 			})
 			e.persistCitedKnowledgeReads(runID, node.ID, executionAttempt)
 			return
@@ -1498,4 +1511,29 @@ func joinGateCommands(commands []string, artifacts []domain.ArtifactContract) st
 		return bound[0]
 	}
 	return "set -e\n" + strings.Join(bound, "\n")
+}
+
+// agentLoopSkipMessage explains why a failed iteration does not self-correct.
+// Only a gate configured with onFailure=loop retries; any other gate policy is
+// named, and a failure no gate decided (the executor itself failed) says so
+// instead of naming an empty policy.
+func agentLoopSkipMessage(failedAction string) string {
+	if failedAction == "" {
+		return "本轮执行失败（不是门禁未通过），不进入自修正"
+	}
+	return "门禁失败策略为 " + failedAction + "，跳过自修正"
+}
+
+// agentLoopHumanMessage prefixes the hand-off to a person when a looping role
+// stops. It claims the self-correction budget is spent only when every
+// iteration actually ran, and names the gate policy when a gate (rather than
+// the executor) ended the loop early, matching agentLoopSkipMessage.
+func agentLoopHumanMessage(iterations, maxIterations int, failedAction string) string {
+	if iterations >= maxIterations {
+		return "Agent 自修正次数已耗尽，转人工判断："
+	}
+	if failedAction == "" {
+		return fmt.Sprintf("Agent 第 %d 轮执行失败，未进入自修正，转人工判断：", iterations)
+	}
+	return fmt.Sprintf("Agent 第 %d 轮门禁未通过（失败策略为 %s），未进入自修正，转人工判断：", iterations, failedAction)
 }
