@@ -539,6 +539,16 @@ func (h *evolutionHandlers) workflowPreferredModel(wf domain.WorkflowDefinition)
 func (h *evolutionHandlers) sopModelCredentials(user domain.User, requested string, wf domain.WorkflowDefinition, allowSharedKey bool) (domain.User, string, error) {
 	if strings.TrimSpace(requested) == "" {
 		requested = h.workflowPreferredModel(wf)
+		// A role's model is a preference. When the actor cannot use its
+		// executor, choose from the actor's own configured executors.
+		if requested != "" {
+			engine, _ := assistantModelEngine(requested)
+			if key, _ := assistantEngineCredential(user, engine); key == "" {
+				if personal, err := resolveFeatureModel(user, ""); err == nil {
+					return user, personal, nil
+				}
+			}
+		}
 	}
 	model, err := resolveFeatureModel(user, requested)
 	if err == nil {
@@ -1266,21 +1276,21 @@ func (h *evolutionHandlers) computeSOPSummary(
 	}
 
 	summary := domain.EvoSOPSummary{
-		WorkflowID:        wf.ID,
-		WorkflowName:      wf.Name,
-		Description:       wf.Description,
-		CurrentVersion:    evolution.FormatSOPVersion(wf.Version),
-		Enabled:           policy.Enabled,
-		Preferences:       policy.Preferences,
-		BatchSize:         policy.BatchSize,
-		Model:             model,
-		Stage:             stage,
-		PendingRuns:       pendingRuns,
-		ConsecutiveNoGain: policy.ConsecutiveNoGain,
-		SleepStage:        policy.SleepStage,
-		SleepingUntil:     policy.SleepingUntil,
-		SleepReason:       policy.SleepReason,
-		AutoBlockReason:   autoBlockReason,
+		WorkflowID:         wf.ID,
+		WorkflowName:       wf.Name,
+		Description:        wf.Description,
+		CurrentVersion:     evolution.FormatSOPVersion(wf.Version),
+		Enabled:            policy.Enabled,
+		Preferences:        policy.Preferences,
+		BatchSize:          policy.BatchSize,
+		Model:              model,
+		Stage:              stage,
+		PendingRuns:        pendingRuns,
+		ConsecutiveNoGain:  policy.ConsecutiveNoGain,
+		SleepStage:         policy.SleepStage,
+		SleepingUntil:      policy.SleepingUntil,
+		SleepReason:        policy.SleepReason,
+		AutoBlockReason:    autoBlockReason,
 		LastRunNote:        lastNote,
 		LatestMetrics:      latestMetrics,
 		AssertionCount:     assertionCount,

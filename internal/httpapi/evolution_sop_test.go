@@ -476,6 +476,34 @@ func TestEvolutionSOPAutoBatchOptInSharedKeyAndViewerIsolation(t *testing.T) {
 	}
 }
 
+func TestEvolutionInheritedModelUsesTheActorsOwnExecutor(t *testing.T) {
+	env := newEvoTestEnv(t)
+	user, _ := env.store.User(env.user.ID)
+	project, _ := env.store.Project("evo-p")
+	project.OwnerID = user.ID
+	if err := env.store.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	role := env.agent
+	role.ExecutorID, role.Model = "codex", "fixture-model"
+	if err := env.store.PutAgent(role); err != nil {
+		t.Fatal(err)
+	}
+	want := featureDefaultModel(user, assistantEngineCodeBuddy)
+	actor, model, err := env.h.sopModelCredentials(user, "", env.wf, false)
+	if err != nil || actor.ID != user.ID || actor.CodeBuddyAPIKey != user.CodeBuddyAPIKey || model != want {
+		t.Fatalf("inherited selection resolved to %q, error %v", model, err)
+	}
+	policy := domain.EvoSOPPolicy{ProjectID: project.ID, WorkflowID: env.wf.ID, UpdatedBy: user.ID, Enabled: true}
+	if _, model, ok := env.h.resolveSOPActorUser(policy, env.wf); !ok || model != want {
+		t.Fatalf("unattended selection resolved to %q, allowed %v", model, ok)
+	}
+	policy.Model = "codex:fixture-model"
+	if _, _, ok := env.h.resolveSOPActorUser(policy, env.wf); ok {
+		t.Fatal("an explicit policy model without its credential was accepted")
+	}
+}
+
 func TestEvolutionModelKeepsSelectedExecutor(t *testing.T) {
 	env := newEvoTestEnv(t)
 	const model = "claude-code:fixture-flash"
