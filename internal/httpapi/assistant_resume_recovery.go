@@ -2,17 +2,87 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
+	"unicode/utf8"
 
 	"agentflow/internal/runtime"
 )
 
-// freshPhasePrompt rebuilds the full transcript for a fresh native session.
+const (
+	// Bound replayed transcript size when starting or rebuilding a native
+	// session so long conversations do not overflow the model's context window.
+	assistantHistoryMaxRunes               = 60000
+	assistantHistoryMessageMaxRunes        = 8000
+	assistantHistoryCompactRunes           = 16000
+	assistantHistoryCompactMessageMaxRunes = 3000
+
+	assistantContextCompactStatus = "对话上下文接近上限，已自动压缩早期历史并重建会话继续回答。"
+)
+
+// fitAssistantHistoryForPrompt keeps the latest turn intact and packs as many
+// recent prior messages as fit within maxRunes, truncating oversized older
+// messages. When nothing is omitted or truncated, the returned slice matches
+// assistantPromptMessages(messages).
+func fitAssistantHistoryForPrompt(messages []assistantMessage, maxRunes, maxMessageRunes int) ([]assistantMessage, int) {
+	cleaned := assistantPromptMessages(messages)
+	if len(cleaned) == 0 {
+		return nil, 0
+	}
+	if maxRunes <= 0 {
+		return cleaned, 0
+	}
+	last := cleaned[len(cleaned)-1]
+	used := utf8.RuneCountInString(last.Content) + 64
+	keptRev := make([]assistantMessage, 0, len(cleaned))
+	keptRev = append(keptRev, last)
+	omitted := 0
+	for i := len(cleaned) - 2; i >= 0; i-- {
+		msg := cleaned[i]
+		if maxMessageRunes > 0 && utf8.RuneCountInString(msg.Content) > maxMessageRunes {
+			msg.Content = truncateRunes(msg.Content, maxMessageRunes) + "\n…（历史消息过长，已截断）"
+		}
+		cost := utf8.RuneCountInString(msg.Content) + 64
+		if used+cost > maxRunes {
+			omitted = i + 1
+			break
+		}
+		used += cost
+		keptRev = append(keptRev, msg)
+	}
+	for i, j := 0, len(keptRev)-1; i < j; i, j = i+1, j-1 {
+		keptRev[i], keptRev[j] = keptRev[j], keptRev[i]
+	}
+	return keptRev, omitted
+}
+
+func formatAssistantHistoryForPrompt(messages []assistantMessage, maxRunes, maxMessageRunes int) string {
+	kept, omitted := fitAssistantHistoryForPrompt(messages, maxRunes, maxMessageRunes)
+	history, _ := json.Marshal(kept)
+	if omitted > 0 {
+		return fmt.Sprintf("（为避免超出模型上下文上限，已省略更早的 %d 条历史消息；以下为最近对话，请基于最新内容和工作区实际状态继续。）\n", omitted) + string(history)
+	}
+	return string(history)
+}
+
+// freshPhasePrompt rebuilds the bounded transcript for a fresh native session.
 // req.workspaceMode follows the current phase, so a fallback after a handoff
 // describes the new mode rather than the one the turn started in.
 func (h *assistantHandlers) freshPhasePrompt(req assistantRequest, sourceRoot string, switches int) string {
-	prompt := h.turnPrompt(req, sourceRoot, false)
+	return h.freshPhasePromptWithBudget(req, sourceRoot, switches, false)
+}
+
+func (h *assistantHandlers) freshPhasePromptWithBudget(req assistantRequest, sourceRoot string, switches int, compact bool) string {
+	maxRunes, maxMsgRunes := assistantHistoryMaxRunes, assistantHistoryMessageMaxRunes
+	if compact {
+		maxRunes, maxMsgRunes = assistantHistoryCompactRunes, assistantHistoryCompactMessageMaxRunes
+	}
+	prompt := h.turnPromptWithBudget(req, sourceRoot, false, maxRunes, maxMsgRunes)
+	if compact {
+		prompt += "\n（原原生会话因上下文过长已自动压缩并重建，请基于保留的近期对话与当前状态继续完成用户请求。）"
+	}
 	if switches > 0 {
 		// The fresh session has no record of the switch it continues from.
 		prompt += "\n本轮之前的阶段已执行过操作。先核对工作区实际文件与状态，避免重复执行。"
@@ -26,9 +96,15 @@ func (h *assistantHandlers) freshPhasePrompt(req assistantRequest, sourceRoot st
 }
 
 // assistantResumeRejectedRe matches providers refusing a replayed native
-// journal: a 400/422, or the wording CodeBuddy and OpenAI-compatible
+// journal: a 400/422, or the wording CodeBuddy, Claude and OpenAI-compatible
 // gateways use for a transcript whose structure they reject.
-var assistantResumeRejectedRe = regexp.MustCompile(`(?i)(must end with a user message|request parameters were rejected|invalid_request_error|invalid request|(?:status|status code|http)[ =:]*(?:400|422)\b|\b(?:400|422) bad request)`)
+var assistantResumeRejectedRe = regexp.MustCompile(`(?i)(must end with a user message|request parameters were rejected|invalid_request_error|invalid request|tool_use[^\n]*without[^\n]*tool_result|unexpected[^\n]*tool_use_id|missing[^\n]*tool_result|each tool_use[^\n]*must have[^\n]*tool_result|(?:status|status code|http)[ =:]*(?:400|422)\b|\b(?:400|422) bad request)`)
+
+// assistantContextLimitExceeded reports whether err failed because the
+// conversation exceeded the model's context window.
+func assistantContextLimitExceeded(ctx context.Context, err error) bool {
+	return err != nil && ctx.Err() == nil && classifyAssistantFailure(ctx, err).Code == "CONTEXT_LIMIT_EXCEEDED"
+}
 
 // assistantPhaseProgress reports whether an event shows the CLI got past
 // replaying its journal: model output or a tool call. A phase that failed
@@ -42,10 +118,11 @@ func assistantPhaseProgress(ev assistantStreamEvent) bool {
 }
 
 // assistantResumeRecoverable reports whether resuming a native session failed
-// because the journal itself is unusable (missing, or rejected by the
-// provider) rather than for a reason a fresh session would hit again or that
-// the user must fix: cancellation, credentials, an unavailable execution
-// machine, a missing CLI, rate limits, quota or network failures.
+// because the journal itself is unusable (missing, overflowed its context
+// window, or rejected by the provider) rather than for a reason a fresh
+// session would hit again or that the user must fix: cancellation,
+// credentials, an unavailable execution machine, a missing CLI, rate limits,
+// quota or network failures.
 func assistantResumeRecoverable(ctx context.Context, err error) bool {
 	if err == nil || ctx.Err() != nil {
 		return false
@@ -61,6 +138,9 @@ func assistantResumeRecoverable(ctx context.Context, err error) bool {
 		return false
 	}
 	failure := classifyAssistantFailure(ctx, err)
+	if failure.Code == "CONTEXT_LIMIT_EXCEEDED" {
+		return true
+	}
 	if assistantResumeRejectedRe.MatchString(err.Error()) {
 		// A rejection wording outranks generic exit codes, but never an
 		// explicit provider cause such as authentication or rate limiting.

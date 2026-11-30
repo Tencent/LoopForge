@@ -86,6 +86,9 @@ func TestResumeRecoverableOnlyForUnusableJournals(t *testing.T) {
 		errAssistantSessionMissing,
 		errors.New("exit status 1; stderr=API Error: 400 the request parameters were rejected by the model provider"),
 		errors.New("API Error: 400 {\"error\":\"the conversation must end with a user message\"}"),
+		errors.New("API Error: 400 tool_use ids were found without tool_result blocks immediately after"),
+		errors.New("API Error: 400 prompt is too long: 210000 tokens > 200000 maximum"),
+		errors.New("exit status 1; stderr=maximum context length exceeded"),
 		errAssistantMissingResult,
 		errors.New("exit status 1"),
 	} {
@@ -115,6 +118,60 @@ func TestResumeRecoverableOnlyForUnusableJournals(t *testing.T) {
 	cancel()
 	if assistantResumeRecoverable(cancelled, errAssistantSessionMissing) {
 		t.Fatal("restarted after cancellation")
+	}
+}
+
+func TestFitAssistantHistoryForPromptBoundsLongConversations(t *testing.T) {
+	short := []assistantMessage{
+		{Role: "user", Content: "你好"},
+		{Role: "assistant", Content: "你好，有什么可以帮你？"},
+		{Role: "user", Content: "帮我看看日志"},
+	}
+	kept, omitted := fitAssistantHistoryForPrompt(short, assistantHistoryMaxRunes, assistantHistoryMessageMaxRunes)
+	if omitted != 0 || len(kept) != len(short) {
+		t.Fatalf("short history altered: omitted=%d len=%d", omitted, len(kept))
+	}
+	if formatted := formatAssistantHistoryForPrompt(short, assistantHistoryMaxRunes, assistantHistoryMessageMaxRunes); strings.Contains(formatted, "已省略更早的") {
+		t.Fatalf("short history unexpectedly added omission notice: %s", formatted)
+	}
+
+	var long []assistantMessage
+	for i := 0; i < 40; i++ {
+		long = append(long,
+			assistantMessage{Role: "user", Content: fmt.Sprintf("第%d轮提问：%s", i, strings.Repeat("问", 2000))},
+			assistantMessage{Role: "assistant", Content: fmt.Sprintf("第%d轮回答：%s", i, strings.Repeat("答", 4000))},
+		)
+	}
+	long = append(long, assistantMessage{Role: "user", Content: "LATEST-QUESTION-MUST-SURVIVE"})
+
+	kept, omitted = fitAssistantHistoryForPrompt(long, assistantHistoryCompactRunes, assistantHistoryCompactMessageMaxRunes)
+	if omitted == 0 {
+		t.Fatal("long history was not compacted")
+	}
+	if kept[len(kept)-1].Content != "LATEST-QUESTION-MUST-SURVIVE" {
+		t.Fatalf("latest user message lost: %q", kept[len(kept)-1].Content)
+	}
+	if len(kept) < 2 {
+		t.Fatalf("expected recent context alongside latest message, got %d", len(kept))
+	}
+	for _, msg := range kept[:len(kept)-1] {
+		if !strings.Contains(msg.Content, "历史消息过长，已截断") && len([]rune(msg.Content)) > assistantHistoryCompactMessageMaxRunes+64 {
+			t.Fatalf("oversized older message was not truncated: len=%d", len([]rune(msg.Content)))
+		}
+	}
+
+	h := &assistantHandlers{}
+	req := assistantRequest{Messages: long}
+	normal := h.freshPhasePromptWithBudget(req, t.TempDir(), 0, false)
+	compact := h.freshPhasePromptWithBudget(req, t.TempDir(), 0, true)
+	if !strings.Contains(normal, "LATEST-QUESTION-MUST-SURVIVE") || !strings.Contains(compact, "LATEST-QUESTION-MUST-SURVIVE") {
+		t.Fatal("fresh phase prompt dropped the latest user message")
+	}
+	if !strings.Contains(compact, "已省略更早的") || !strings.Contains(compact, "原原生会话因上下文过长已自动压缩并重建") {
+		t.Fatalf("compact prompt missing compaction notices: %.300s", compact)
+	}
+	if len(compact) >= len(normal) {
+		t.Fatalf("compact prompt (%d) should be smaller than normal prompt (%d)", len(compact), len(normal))
 	}
 }
 

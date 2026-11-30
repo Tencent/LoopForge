@@ -612,6 +612,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 			// drains output and lets each CLI commit tool results to its native
 			// journal before the next process is allowed to resume that journal.
 			restarted := false
+			compacted := false
 			reportSkillLinks := func(paths []string) {
 				reportRemovedConversationSkillLinks(ctx, u, paths, toolSession.Notify)
 			}
@@ -748,11 +749,19 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 					continue
 				}
 				if err != nil && resume && !restarted && !progressed.Load() && assistantResumeRecoverable(ctx, err) {
-					// The native journal is missing or the provider rejected it
-					// before this phase produced anything, so no tool ran. Start
-					// one fresh native session from the platform transcript
-					// instead of resuming the same rejected journal every turn.
-					assistantDiagnosticsFrom(ctx).platform("cli.resume_fallback", "续接原生会话失败（"+err.Error()+"），本阶段未执行任何操作，改用完整上下文新建原生会话重试", u)
+					// The native journal is missing, exceeded the context window,
+					// or was rejected by the provider before this phase produced
+					// anything, so no tool ran. Start one fresh native session
+					// from a bounded platform transcript instead of resuming the
+					// same unusable journal every turn.
+					compact := assistantContextLimitExceeded(ctx, err)
+					if compact {
+						compacted = true
+						assistantDiagnosticsFrom(ctx).platform("cli.context_compact_fallback", "原生会话超出上下文上限（"+err.Error()+"），本阶段未执行任何操作，自动压缩早期历史并重建原生会话重试", u)
+						toolSession.Notify("thought", assistantStreamEvent{Kind: "status", Text: assistantContextCompactStatus})
+					} else {
+						assistantDiagnosticsFrom(ctx).platform("cli.resume_fallback", "续接原生会话失败（"+err.Error()+"），本阶段未执行任何操作，改用有界上下文新建原生会话重试", u)
+					}
 					restarted = true
 					if nativeSession != nil {
 						if err := nativeSession.restart(); err != nil {
@@ -763,7 +772,27 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 						cliSessionID = newAssistantSessionID()
 					}
 					resume = false
-					prompt = h.freshPhasePrompt(req, sourceRoot, switches)
+					prompt = h.freshPhasePromptWithBudget(req, sourceRoot, switches, compact)
+					switches--
+					continue
+				}
+				if err != nil && !resume && !compacted && !progressed.Load() && len(req.Messages) > 1 && assistantContextLimitExceeded(ctx, err) {
+					// A fresh session's initial transcript still exceeded a
+					// smaller model's context window. Retry once with a tighter
+					// history budget so long conversations can still continue.
+					compacted = true
+					assistantDiagnosticsFrom(ctx).platform("cli.context_compact_fallback", "重建会话上下文仍超出上限（"+err.Error()+"），进一步压缩早期历史后重试", u)
+					toolSession.Notify("thought", assistantStreamEvent{Kind: "status", Text: assistantContextCompactStatus})
+					if nativeSession != nil {
+						if err := nativeSession.restart(); err != nil {
+							return "", err
+						}
+						cliSessionID = nativeSession.checkpoint.SessionID
+					} else {
+						cliSessionID = newAssistantSessionID()
+					}
+					prompt = h.freshPhasePromptWithBudget(req, sourceRoot, switches, true)
+					switches--
 					continue
 				}
 				if err != nil {
@@ -795,6 +824,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 				// Each phase may start over once: a journal that a new
 				// process cannot resume must not fail the whole turn.
 				restarted = false
+				compacted = false
 			}
 			return "", fmt.Errorf("本轮模式切换次数过多，请继续下一轮")
 		}
@@ -1032,8 +1062,12 @@ func assistantModeTurnReminder(mode string) string {
 }
 
 func (h *assistantHandlers) turnPrompt(req assistantRequest, sourceRoot string, resume bool) string {
+	return h.turnPromptWithBudget(req, sourceRoot, resume, assistantHistoryMaxRunes, assistantHistoryMessageMaxRunes)
+}
+
+func (h *assistantHandlers) turnPromptWithBudget(req assistantRequest, sourceRoot string, resume bool, maxRunes, maxMessageRunes int) string {
 	if req.sopDesigner() {
-		return h.sopDesignerTurnPrompt(req, resume)
+		return h.sopDesignerTurnPromptWithBudget(req, resume, maxRunes, maxMessageRunes)
 	}
 	context := assistantTurnContext(req)
 	if resume {
@@ -1047,8 +1081,8 @@ func (h *assistantHandlers) turnPrompt(req assistantRequest, sourceRoot string, 
 		}
 		sourceInfo = "当前版本源码文件列表仅作参考：" + string(data)
 	}
-	history, _ := json.Marshal(assistantPromptMessages(req.Messages))
-	return sourceInfo + "\n" + context + "\n对话：\n" + string(history)
+	history := formatAssistantHistoryForPrompt(req.Messages, maxRunes, maxMessageRunes)
+	return sourceInfo + "\n" + context + "\n对话：\n" + history
 }
 
 func lastAssistantUserContent(messages []assistantMessage) string {

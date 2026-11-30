@@ -298,12 +298,16 @@ func sopDesignerTurnContext(req assistantRequest) string {
 }
 
 func (h *assistantHandlers) sopDesignerTurnPrompt(req assistantRequest, resume bool) string {
+	return h.sopDesignerTurnPromptWithBudget(req, resume, assistantHistoryMaxRunes, assistantHistoryMessageMaxRunes)
+}
+
+func (h *assistantHandlers) sopDesignerTurnPromptWithBudget(req assistantRequest, resume bool, maxRunes, maxMessageRunes int) string {
 	context := sopDesignerTurnContext(req)
 	if resume {
 		return context + assistantUnfinishedTurnNote(req.Messages) + "\n用户：\n" + lastAssistantUserContent(req.Messages)
 	}
-	history, _ := json.Marshal(assistantPromptMessages(req.Messages))
-	return context + "\n对话：\n" + string(history)
+	history := formatAssistantHistoryForPrompt(req.Messages, maxRunes, maxMessageRunes)
+	return context + "\n对话：\n" + history
 }
 
 // vetSOPDesignerReply runs when the model submits its reply: the designer
