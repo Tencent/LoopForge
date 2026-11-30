@@ -52,6 +52,12 @@ function evoSOPFormatTokens(v) {
   return String(Math.round(n));
 }
 
+// Budget usage is a count, so nothing used yet reads 0 rather than "no data".
+function evoSOPFormatUsedTokens(v) {
+  const text = evoSOPFormatTokens(v);
+  return text === '—' ? '0' : text;
+}
+
 function evoSOPFormatSec(v) {
   const n = Number(v);
   if (!Number.isFinite(n) || n <= 0) return '—';
@@ -126,12 +132,12 @@ function evoSOPBudgetButtonHTML() {
   if (b.exceeded) {
     label = '预算已达上限';
   } else if (b.dailyTokenLimit > 0) {
-    label = `日预算 ${evoSOPFormatTokens(b.dailyUsedTokens)}/${evoSOPFormatTokens(b.dailyTokenLimit)}`;
+    label = `日预算 ${evoSOPFormatUsedTokens(b.dailyUsedTokens)}/${evoSOPFormatTokens(b.dailyTokenLimit)}`;
   } else if (b.monthlyTokenLimit > 0) {
-    label = `月预算 ${evoSOPFormatTokens(b.monthlyUsedTokens)}/${evoSOPFormatTokens(b.monthlyTokenLimit)}`;
+    label = `月预算 ${evoSOPFormatUsedTokens(b.monthlyUsedTokens)}/${evoSOPFormatTokens(b.monthlyTokenLimit)}`;
   }
   const title = hasLimit
-    ? `今日 ${evoSOPFormatTokens(b.dailyUsedTokens)} / ${b.dailyTokenLimit > 0 ? evoSOPFormatTokens(b.dailyTokenLimit) : '不限'}；本月 ${evoSOPFormatTokens(b.monthlyUsedTokens)} / ${b.monthlyTokenLimit > 0 ? evoSOPFormatTokens(b.monthlyTokenLimit) : '不限'}`
+    ? `今日 ${evoSOPFormatUsedTokens(b.dailyUsedTokens)} / ${b.dailyTokenLimit > 0 ? evoSOPFormatTokens(b.dailyTokenLimit) : '不限'}；本月 ${evoSOPFormatUsedTokens(b.monthlyUsedTokens)} / ${b.monthlyTokenLimit > 0 ? evoSOPFormatTokens(b.monthlyTokenLimit) : '不限'}`
     : '设置项目每日和每月 RSI Token 预算（自动触发前预检）';
   return `<button type="button" class="kb-btn ${b.exceeded ? 'warn' : 'quiet'} small" data-evo-budget-open title="${escapeHTML(title)}">${escapeHTML(label)}</button>`;
 }
@@ -169,14 +175,14 @@ function evoSOPBudgetDialogHTML() {
       <div class="evo-sop-batch-editor">
         <label for="evoBudgetDaily">每日 Token 上限</label>
         <div class="evo-sop-batch-custom-row">
-          <input id="evoBudgetDaily" type="number" class="kb-input" min="0" step="10000" value="0" aria-label="每日 Token 上限">
+          <input id="evoBudgetDaily" type="number" class="kb-input" min="0" step="1" value="0" aria-label="每日 Token 上限">
           <span id="evoBudgetDailyUsed">今日已用 0</span>
         </div>
       </div>
       <div class="evo-sop-batch-editor">
         <label for="evoBudgetMonthly">每月 Token 上限</label>
         <div class="evo-sop-batch-custom-row">
-          <input id="evoBudgetMonthly" type="number" class="kb-input" min="0" step="100000" value="0" aria-label="每月 Token 上限">
+          <input id="evoBudgetMonthly" type="number" class="kb-input" min="0" step="1" value="0" aria-label="每月 Token 上限">
           <span id="evoBudgetMonthlyUsed">本月已用 0</span>
         </div>
       </div>
@@ -194,8 +200,8 @@ function evoSOPOpenBudgetDialog() {
   const b = evo.overview?.budget || {};
   $('#evoBudgetDaily').value = String(Number(b.dailyTokenLimit) || 0);
   $('#evoBudgetMonthly').value = String(Number(b.monthlyTokenLimit) || 0);
-  $('#evoBudgetDailyUsed').textContent = `今日已用 ${evoSOPFormatTokens(b.dailyUsedTokens) === '—' ? '0' : evoSOPFormatTokens(b.dailyUsedTokens)}`;
-  $('#evoBudgetMonthlyUsed').textContent = `本月已用 ${evoSOPFormatTokens(b.monthlyUsedTokens) === '—' ? '0' : evoSOPFormatTokens(b.monthlyUsedTokens)}`;
+  $('#evoBudgetDailyUsed').textContent = `今日已用 ${evoSOPFormatUsedTokens(b.dailyUsedTokens)}`;
+  $('#evoBudgetMonthlyUsed').textContent = `本月已用 ${evoSOPFormatUsedTokens(b.monthlyUsedTokens)}`;
   if (typeof dlg.showModal === 'function') dlg.showModal();
   else dlg.setAttribute('open', '');
 }
@@ -2050,7 +2056,8 @@ document.addEventListener('dragend', () => {
 });
 
 document.addEventListener('keydown', e => {
-  if (e.key === 'Enter' && e.target?.id === 'evoSopAssertPrompt') {
+  // Enter that commits an IME candidate (e.g. pinyin) is not a submit.
+  if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229 && e.target?.id === 'evoSopAssertPrompt') {
     e.preventDefault();
     evoSOPGenerateAssertions();
   }

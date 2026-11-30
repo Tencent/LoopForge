@@ -1395,6 +1395,8 @@ function bind(){
     if($('#artifactModal').open)return;
     if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openCommandPalette();return}
     if(!$('#commandPalette').hidden){
+      // Keys that drive an IME candidate window belong to the IME, not the palette.
+      if(e.isComposing||e.keyCode===229)return;
       if(e.key==='Escape'){closeCommandPalette();return}
       if(e.key==='ArrowDown'){e.preventDefault();moveCommandSelection(1);return}
       if(e.key==='ArrowUp'){e.preventDefault();moveCommandSelection(-1);return}

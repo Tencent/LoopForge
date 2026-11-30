@@ -197,6 +197,10 @@ test('generic workflow hydration, project switching, flow routes, and shell keyb
 
   app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
   assert.equal(app.document.querySelector('#commandPalette').hidden, false);
+  // Enter / Escape that belong to an IME candidate window must not run or close the palette.
+  app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }));
+  app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape', keyCode: 229, bubbles: true, cancelable: true }));
+  assert.equal(app.document.querySelector('#commandPalette').hidden, false, 'IME keys must not run or close the command palette');
   app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   assert.equal(app.document.querySelector('#commandPalette').hidden, true);
 
