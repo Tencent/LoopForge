@@ -138,7 +138,7 @@ func (p *CLIProvider) call(ctx context.Context, botID, secret string, args ...st
 			return nil, errors.New("企业微信通知请求超时")
 		}
 		if errors.Is(err, exec.ErrNotFound) {
-			return nil, errors.New("通知服务未安装 wecom-cli，请联系管理员")
+			return nil, errors.New("通知服务未安装 wecom-cli。请升级平台镜像或联系管理员安装。")
 		}
 		code, parseErr := wecomResultCode(out.Bytes())
 		if parseErr != nil {

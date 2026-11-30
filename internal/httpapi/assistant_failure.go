@@ -139,6 +139,10 @@ func classifyAssistantFailure(ctx context.Context, err error) domain.AssistantFa
 	// error itself first so unrelated stderr words (an earlier retry warning,
 	// sandbox notices) cannot outrank the real cause; stderr is the fallback.
 	f, _ = classifyAssistantFailureParts(f, err)
+	var compacted assistantContextCompactedError
+	if f.Code == "CONTEXT_LIMIT_EXCEEDED" && errors.As(err, &compacted) {
+		f.Suggestion = "系统已尝试压缩早期历史但仍超出上限，请缩短本轮输入、切换上下文更大的模型，或开启新对话。"
+	}
 	return f
 }
 
