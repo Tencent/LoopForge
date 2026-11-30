@@ -162,7 +162,8 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 }
 
 func probeOfficialCodeBuddyModels(ctx context.Context, environment, apiKey string) cliModelProbeResult {
-	ids, err := readCodeBuddyModels(ctx, environment, apiKey)
+	// The settings action can wait for a cold CLI to start and fetch its catalog.
+	ids, err := readCodeBuddyModels(ctx, environment, apiKey, 45*time.Second)
 	if err != nil {
 		return cliModelProbeResult{Error: err.Error()}
 	}

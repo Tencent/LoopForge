@@ -137,6 +137,18 @@ func TestProbeOfficialCodeBuddyModelsReportsSpecificResults(t *testing.T) {
 	}
 }
 
+func TestCodeBuddyModelDiscoveryUsesTheCallersTimeout(t *testing.T) {
+	installCodeBuddyProbeFixture(t, "sleep 0.25\nprintf 'Currently supported: (fixture-model)\\n'\n")
+	_, err := readCodeBuddyModels(context.Background(), "ioa", "", 20*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "超时") {
+		t.Fatalf("short timeout: got %v", err)
+	}
+	models, err := readCodeBuddyModels(context.Background(), "ioa", "", 5*time.Second)
+	if err != nil || len(models) != 1 || models[0] != "fixture-model" {
+		t.Fatalf("longer timeout: models=%v err=%v", models, err)
+	}
+}
+
 func TestProbeOfficialCodeBuddyConnectionUsesFormOrSavedCredentials(t *testing.T) {
 	installCodeBuddyProbeFixture(t, `
 model=

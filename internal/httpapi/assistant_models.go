@@ -93,14 +93,14 @@ func cliModelCacheKey(environment, apiKey string) string {
 }
 
 func discoverCodeBuddyModels(ctx context.Context, environment, apiKey string) []string {
-	models, _ := readCodeBuddyModels(ctx, environment, apiKey)
+	models, _ := readCodeBuddyModels(ctx, environment, apiKey, 20*time.Second)
 	if len(models) == 0 {
 		return nil
 	}
 	return models
 }
 
-func readCodeBuddyModels(ctx context.Context, environment, apiKey string) ([]string, error) {
+func readCodeBuddyModels(ctx context.Context, environment, apiKey string, timeout time.Duration) ([]string, error) {
 	bin, err := resolveAssistantEngineBin(assistantEngineCodeBuddy)
 	if err != nil {
 		if errors.Is(err, errAssistantCLIMissing) {
@@ -113,7 +113,7 @@ func readCodeBuddyModels(ctx context.Context, environment, apiKey string) ([]str
 		return nil, errors.New("无法为 CodeBuddy CLI 创建临时目录，请检查平台服务器上的目录权限")
 	}
 	defer os.RemoveAll(dir)
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "--help")
 	cmd.Dir = dir

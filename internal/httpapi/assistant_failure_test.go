@@ -398,7 +398,7 @@ func TestReadCodeBuddyModelsKeepsOutputWhenChildHoldsStdout(t *testing.T) {
 	}
 	t.Setenv("AGENTFLOW_CODEBUDDY_BIN", bin)
 	started := time.Now()
-	models, err := readCodeBuddyModels(context.Background(), "ioa", "")
+	models, err := readCodeBuddyModels(context.Background(), "ioa", "", 5*time.Second)
 	if err != nil {
 		t.Fatalf("models=%v err=%v", models, err)
 	}
