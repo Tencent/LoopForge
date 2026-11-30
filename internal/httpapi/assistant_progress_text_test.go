@@ -219,6 +219,7 @@ func TestAssistantMultiLinePlanBeforeToolsStillContinues(t *testing.T) {
 		{"until goal", "until-step", `我先看一下。\n直到单测全部通过。`},
 		{"attributive 有", "attributive-step", `我先看一下。\n合并有冲突的分支。`},
 		{"announced plan list", "announced-plan-list", `我先说一下：\n1. 读取配置\n2. 运行测试`},
+		{"deferred conclusion", "later-conclusion", `我先看一下。\n稍后给出结论。`},
 		{"rerun failed cases", "rerun-failed-cases", `我先看一下。\n重跑有失败的用例。`},
 		{"announced answer then steps", "announced-then-steps", `我先说结论，再展开原因。`},
 		{"announced result then check", "announced-result-then-check", `我先汇报结果，接着检查日志。`},
@@ -237,6 +238,7 @@ func TestAssistantMultiLinePlanBeforeToolsStillContinues(t *testing.T) {
 // A reply that opens like a plan but states a verdict ("测试全过。") is the
 // answer: it is delivered as is, without running the CLI again.
 func TestAssistantPlanOpeningWithVerdictIsTheAnswer(t *testing.T) {
+	runMultiLinePlanCase(t, "failed-rerun-outcome", `我先看一下。\n重跑失败的用例后还是报错。`, "1", "还是报错")
 	runMultiLinePlanCase(t, "inline-summary", `我先总结一下，项目里有 4 个 LOOP。`, "1", "4 个 LOOP")
 	runMultiLinePlanCase(t, "verdict-answer", `我先跑测试。\n测试全过。`, "1", "测试全过")
 	runMultiLinePlanCase(t, "check-verdict-answer", `我先跑一下检查。\n检查通过，工作区干净。`, "1", "工作区干净")
@@ -421,6 +423,13 @@ func TestAssistantProgressOnlyRequiresPlanLines(t *testing.T) {
 		{"我先看一下。\n重跑失败的测试用例。", true},
 		{"我先看一下。\n重跑有失败的用例。", true},
 		{"我先看一下。\n重跑失败的用例，仍然失败。", false},
+		{"我先看一下。\n重跑失败的用例后还是报错。", false},
+		{"我先看一下。\n重跑失败的测试后问题依旧。", false},
+		{"我先看一下。\n重新运行失败的测试，依然超时。", false},
+		{"我先看一下。\n重新执行失败的检查，仍未通过。", false},
+		{"我先看一下。\n重跑失败的测试后全部变绿。", false},
+		{"我先看一下。\n重跑失败的用例，报错没有变化。", false},
+		{"我先看一下。\n重跑失败的用例，再查看日志。", true},
 		{"我先看一下。\n重跑失败。", false},
 		{"我先看一下。\n项目里有失败的用例。", false},
 		{"我先总结一下，项目里有 4 个 LOOP。", false},
@@ -433,6 +442,11 @@ func TestAssistantProgressOnlyRequiresPlanLines(t *testing.T) {
 		{"我先看一下。\n对比两次运行的结果。", true},
 		{"我先看一下。\n把结论写进文档。", true},
 		{"我先看一下。\n显示所有成员。", true},
+		{"我先看一下。\n稍后给出结论。", true},
+		{"我先看一下。\n等待构建结束，再给出结论。", true},
+		{"我先看一下。\n显示最近 3 次提交。", true},
+		{"我先看一下。\n返回最近 3 条记录。", true},
+		{"我先看一下。\n返回最近 3 条记录时出错了。", false},
 		{"我先看一下。\n等构建完成。", true},
 		{"我先看一下。\n等待 CI 完成。", true},
 		{"我先看一下。\n导出结果到 CSV。", true},

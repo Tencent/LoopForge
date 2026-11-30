@@ -1204,9 +1204,10 @@ func assistantProgressText(message string, events []domain.AssistantActivityEven
 	return strings.Join(parts, "\n\n")
 }
 
-// In an imperative, "failed" may describe the tests to rerun. An outcome
-// such as "重跑失败" must still stop the turn.
-var assistantRerunFailedTarget = regexp.MustCompile(`(?m)^([ \t]*(?:(?:然后|接着|随后|先|再)[ \t]*)?(?:重跑|重试|重新运行|重新执行))[ \t]*(?:有失败的|失败的)[ \t]*(测试用例|用例|测试|任务|检查)`)
+// In an imperative, "failed" may describe the tests to rerun. The exception
+// is preserved only for a standalone instruction or its next planned step.
+// A trailing outcome ("重跑失败的用例后还是报错") must be delivered.
+var assistantRerunFailedTarget = regexp.MustCompile(`(?m)^([ \t]*(?:(?:然后|接着|随后|先|再)[ \t]*)?(?:重跑|重试|重新运行|重新执行))[ \t]*(?:有失败的|失败的)[ \t]*(测试用例|用例|测试|任务|检查)([ \t]*[。.!！]?[ \t]*$|(?:后[，,]?|[，,])[ \t]*(?:再|然后|接着|随后))`)
 
 func assistantProgressOnly(message string, messages []assistantMessage) bool {
 	text := strings.TrimSpace(message)
@@ -1221,7 +1222,7 @@ func assistantProgressOnly(message string, messages []assistantMessage) bool {
 			}
 		}
 	}
-	text = assistantRerunFailedTarget.ReplaceAllString(text, "${1}${2}")
+	text = assistantRerunFailedTarget.ReplaceAllString(text, "${1}${2}${3}")
 	for _, blocker := range []string{"无法", "不能", "失败", "缺少", "不可用", "需要你", "请提供", "请确认", "请选择", "？", "?", "已完成", "已生成", "已创建", "已启动", "已保存", "run-"} {
 		if strings.Contains(text, blocker) {
 			return false
@@ -1523,6 +1524,8 @@ func assistantPlanPassVerdict(line string) (string, bool) {
 // what was found (conclusions) instead of what is next.
 var assistantPlanResultMark = []string{"结论", "结果", "如下", "共", "只有", "一致", "返回", "显示", "分别", "已经", "完成", "失败", "正常"}
 
+var assistantPlanListRange = regexp.MustCompile(`^(?:显示|返回)(?:最近|最新|最早|前|最后)(?:的)?\s*(?:\d+|[一二两三四五六七八九十]+)\s*[条次个项行名份]`)
+
 // assistantPlanResultNoun is a noun that contains a result mark without
 // reporting anything ("把返回值和文档核对" plans a check).
 var assistantPlanResultNoun = []string{"返回值"}
@@ -1644,6 +1647,12 @@ func assistantPlanProse(line string) bool {
 	// 最近 3 次提交" or "读一下 v2 的配置"; "项目里有 4 个 LOOP，都在运
 	// 行。" reports what was found.
 	if assistantPlanCJKNumber.MatchString(line) || assistantPlanDigitsOrDate.MatchString(line) {
+		// A count can limit the requested list rather than report a result.
+		if loc := assistantPlanListRange.FindStringIndex(line); loc != nil {
+			object := line[loc[1]:]
+			return !assistantPlanStatement.MatchString(object) && !assistantPlanStatesStatus(object) &&
+				assistantPlanResultStart(object, false) == len(object)
+		}
 		return assistantPlanOpensWithAction(line) && assistantPlanNamesAction(line[:assistantPlanResultStart(line, true)])
 	}
 	return assistantPlanNamesAction(line[:assistantPlanResultStart(line, false)])
@@ -1949,7 +1958,7 @@ var assistantPlanClauseEnd = regexp.MustCompile(`^[。.!！]$`)
 
 // assistantPlanActOnResult opens a clause whose action takes the result that
 // closes it as its object.
-var assistantPlanActOnResult = regexp.MustCompile(`^(?:等待?|等一下|查看|看看|看一下|拿|获取|收集|输出|给出|发出?|发送|展示|贴出|列出|对比|比较|整理|汇总|核对|分析|记录|写出|写入|汇报|报告|告诉你?|导出|保存|存下?|上传|下载|打印|回复|返回|提交|同步|推送|转发|附上|粘贴|复制|反馈|分享|公布|呈现)`)
+var assistantPlanActOnResult = regexp.MustCompile(`^(?:(?:稍后|随后|接着|然后|再)\s*)*(?:等待?|等一下|查看|看看|看一下|拿|获取|收集|输出|给出|发出?|发送|展示|贴出|列出|对比|比较|整理|汇总|核对|分析|记录|写出|写入|汇报|报告|告诉你?|导出|保存|存下?|上传|下载|打印|回复|返回|提交|同步|推送|转发|附上|粘贴|复制|反馈|分享|公布|呈现)`)
 
 // assistantPlanResultDestination follows a result a step sends somewhere,
 // as "到 CSV" in "导出结果到 CSV。"; "结果是…" or "结果为空" report it.
