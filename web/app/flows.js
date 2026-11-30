@@ -164,6 +164,9 @@ function renderFlowHeader(){
 function renderWorkflowMeta(){
   const workflows=catalogWorkflows();
   const wf=state.workflow;
+  const browserVerification=$('#workflowBrowserVerification');
+  browserVerification.checked=!!wf?.browserVerification;
+  browserVerification.disabled=flowReadOnly(wf);
   if(typeof renderWorkflowProjectCredentials==='function')renderWorkflowProjectCredentials(wf);
   // Generic templates and an unsaved AI draft are not in the project LOOP list.
   // Keep the open workflow selected while it is being previewed.
@@ -190,6 +193,24 @@ function renderWorkflowMeta(){
   renderFlowHeader();
   if(typeof flowPalette!=='undefined')flowPalette.render();
 }
+async function syncWorkflowFromServer(id,{applyIfClean=true}={}){
+  if(!id)return null;
+  try{
+    const fresh=await api(`/api/workflows/${encodeURIComponent(id)}`,{silent:true});
+    if(!fresh||fresh.id!==id)return null;
+    if(Array.isArray(state.data?.workflows)){
+      const i=state.data.workflows.findIndex(w=>w.id===id);
+      if(i>=0)state.data.workflows[i]=clone(fresh);
+      else state.data.workflows.unshift(clone(fresh));
+    }
+    if(applyIfClean&&state.workflow?.id===id&&!state.workflowDirty&&((fresh.revision||0)!==(state.workflow.revision||0)||fresh.updatedAt!==state.workflow.updatedAt)){
+      state.workflow=clone(fresh);
+      markWorkflowClean();
+      renderWorkflowMeta();renderCanvas();renderProperties();
+    }
+    return fresh;
+  }catch{return null}
+}
 async function switchFlowWorkflow(id){
   if(!id||id===state.workflow?.id)return false;
   const next=(state.data?.workflows||[]).find(w=>w.id===id);
@@ -197,6 +218,7 @@ async function switchFlowWorkflow(id){
   if(state.workflowDirty&&!(await afConfirm({title:'放弃修改并切换流程？',message:'当前流程有未保存修改。切换后将丢弃这些修改。',danger:true,confirmText:'放弃修改并切换',cancelText:'继续编辑'}))){renderWorkflowMeta();return false}
   state.workflow=clone(next);state.selectedNode=null;state.connectFrom=null;state.connectCursor=null;state.renamingNode=null;
   markWorkflowClean();flowHistory.clear();rememberOpenWorkflow();renderAll();refreshGenericWorkflowRoles();
+  void syncWorkflowFromServer(id);
   return true;
 }
 function sopWorkflowChoices(exceptId){
@@ -907,7 +929,7 @@ function nodeGatePane(n){
   const gates=roleGates(agent);
   const step=(i,title,sub,body)=>`<li class="fd-tl-step"><span class="fd-tl-n">${i}</span><div class="fd-tl-c"><div class="fd-tl-h"><b>${title}</b><small>${sub}</small></div>${body}</div></li>`;
   const artifactRows=artifacts.length?artifacts.map(a=>`<div class="fd-tl-row"><span class="fd-tl-ic">${flowPalette.icon('file',13)}</span><span class="fd-tl-main"><b>${escapeHTML(a.name||a.path||'未命名产物')}</b><code>${escapeHTML(a.path||'未设置路径')}</code></span><span class="fd-tag${a.required?'':' soft'}">${a.required?'必须交':'可选'}</span></div>`).join(''):'<div class="fd-tl-none">这个节点没有声明需要校验的产物。</div>';
-  const gateRows=gates.length?gates.map(g=>{const cmds=(g.commands||[]).filter(Boolean);return `<div class="fd-tl-row"><span class="fd-tl-ic">${flowPalette.icon('terminal',13)}</span><span class="fd-tl-main"><b>${escapeHTML(g.name||g.id||'未命名门禁')}</b><code>${escapeHTML(cmds.join(' && ')||'人工确认')}</code><small>${g.executionScope==='repositories'?'每个代码仓库':'Run 工作区'} · 失败后 ${escapeHTML({loop:'本节点自修正',reject:'打回上游',human:'转人工确认',fail:'本节点失败'}[g.onFailure]||'按节点策略')}</small></span></div>`}).join(''):'<div class="fd-tl-none">这个节点没有额外门禁命令。</div>';
+  const gateRows=gates.length?gates.map(g=>{const cmds=(g.commands||[]).filter(Boolean);return `<div class="fd-tl-row"><span class="fd-tl-ic">${flowPalette.icon('terminal',13)}</span><span class="fd-tl-main"><b>${escapeHTML(g.name||g.id||'未命名门禁')}</b><code>${escapeHTML(cmds.join(' && ')||lfT('人工确认','Human approval'))}</code><small>${g.executionScope==='repositories'?'每个代码仓库':'Run 工作区'} · 失败后 ${escapeHTML({loop:'本节点自修正',reject:'打回上游',human:'转人工确认',fail:'本节点失败'}[g.onFailure]||'按节点策略')}</small></span></div>`}).join(''):'<div class="fd-tl-none">这个节点没有额外门禁命令。</div>';
   const terminal=n.type==='agent'?step(1,'先提交结构化终态','平台内建',`<div class="fd-tl-row"><span class="fd-tl-ic">${flowPalette.icon('check',13)}</span><span class="fd-tl-main"><code>pass | rework | fail | human</code><small>Agent 完成任务后必须先调用 submit_gate_result 提交终态；缺失时自动恢复同一会话重试。</small></span></div>`):'';
   const base=n.type==='agent'?1:0;
   return `<p class="prop-hint">执行时 Agent 节点先提交结构化终态，随后校验产物，最后执行可选门禁命令。</p><ol class="fd-tl">${terminal}${step(base+1,'再校验产物',`${artifacts.length} 项`,artifactRows)}${step(base+2,'最后触发额外门禁',`${gates.length} 项`,gateRows)}</ol>${boundRoleLink(agent,true)}`;
@@ -1207,7 +1229,7 @@ async function saveWorkflow(){
       workflow.preview.model=model;
     }
   }
-  try{const saved=await api('/api/workflows',{method:'PUT',body:JSON.stringify(state.workflow)});state.workflow=clone(saved);const i=state.data.workflows.findIndex(w=>w.id===saved.id);if(i>=0)state.data.workflows[i]=clone(saved);else state.data.workflows.unshift(clone(saved));markWorkflowClean();renderWorkflowMeta();renderSOPCatalog();renderCanvas();renderProperties();toast('LOOP 草稿已保存');return saved}catch(e){if(e.message.includes('revision conflict')){toast('保存冲突：其他人已更新该 LOOP，请重新选择后合并')}else if(e.message!=='shared LOOP is read-only'&&e.message!=='generic LOOP is read-only')toast(e.message);throw e}}
+  try{const saved=await api('/api/workflows',{method:'PUT',body:JSON.stringify(state.workflow)});state.workflow=clone(saved);const i=state.data.workflows.findIndex(w=>w.id===saved.id);if(i>=0)state.data.workflows[i]=clone(saved);else state.data.workflows.unshift(clone(saved));markWorkflowClean();renderWorkflowMeta();renderSOPCatalog();renderCanvas();renderProperties();toast('LOOP 草稿已保存');return saved}catch(e){if(e.message.includes('revision conflict')){if(state.workflow?.id)void syncWorkflowFromServer(state.workflow.id,{applyIfClean:false});toast('保存冲突：其他人已更新该 LOOP，请重新选择后合并')}else if(e.message!=='shared LOOP is read-only'&&e.message!=='generic LOOP is read-only')toast(e.message);throw e}}
 function sopSandboxChoices(){
   return (state.data.sandboxes||[]).filter(s=>s.id&&catalogVisible(s.projectId,s.shared));
 }

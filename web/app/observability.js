@@ -676,7 +676,7 @@ function obsSeg(attr,items,active,small){
 function obsCard(key,title,sub,tools,body,opts){
   opts=opts||{};
   const expand=opts.expand?`<button type="button" class="obs-x-btn" data-obs-expand="${escapeHTML(key)}" title="放大查看" aria-label="放大查看">${OBS_EXPAND_ICON}</button>`:'';
-  return `<section class="obs-card2 ${opts.klass||''}" data-obs-card="${escapeHTML(key)}"><header class="obs-card-head"><div class="obs-card-heading"><h3>${title}</h3>${sub?`<p>${sub}</p>`:''}</div><div class="obs-card-tools">${tools||''}${expand}</div></header>${body}</section>`;
+  return `<section class="obs-card2 ${opts.klass||''}" data-obs-card="${escapeHTML(key)}"><header class="obs-card-head"><div class="obs-card-heading"><h3>${title}</h3>${opts.headExtra||''}${sub?`<p>${sub}</p>`:''}</div><div class="obs-card-tools">${tools||''}${expand}</div></header>${body}</section>`;
 }
 function obsSpark(values){
   const list=(values||[]).map(v=>Number(v)).filter(v=>Number.isFinite(v));
@@ -921,8 +921,10 @@ function obsCsvContent(tables){
 }
 function obsCsvFileName(title){
   const project=currentProject();
+  // Detail tables keep their built-in Chinese titles; the page shows them through the i18n pass, so the file name does the same.
+  if(window.lfLang?.()==='en'&&typeof window.lfTranslate==='function')title=window.lfTranslate(String(title||''));
   const clean=s=>String(s||'').replace(/<[^>]+>/g,'').replace(/[\\/:*?"<>|\s]+/g,'_').replace(/^_+|_+$/g,'');
-  return `${clean(title)||'明细'}-${clean(project?.name||project?.id||'全部项目')}-${new Date().toISOString().slice(0,10)}.csv`;
+  return `${clean(title)||lfT('明细','details')}-${clean(project?.name||project?.id||lfT('全部项目','all-projects'))}-${new Date().toISOString().slice(0,10)}.csv`;
 }
 function obsExportCsv(key){
   let item=null;
@@ -1528,7 +1530,22 @@ function obsDirectDeliveryText(it){
   return lfT('对话 · PR 待合入','Chat · PR pending merge');
 }
 function obsDeliveryStatusText(it){return it.directDelivery?obsDirectDeliveryText(it):it.sopSucceeded?lfT('LOOP 成功','LOOP succeeded'):(obsRunStatusText(it.runStatus)||it.runStatus||'—')}
-function obsDeliveryStatusHTML(it){return `<span class="status ${escapeHTML(it.directDelivery?'':(it.runStatus||''))}">${escapeHTML(obsDeliveryStatusText(it))}</span>`}
+function obsDeliveryStatusTone(it){
+  if(it.directDelivery)return it.delivered?'accent':'info';
+  if(it.sopSucceeded)return 'success';
+  const s=String(it.runStatus||'').toLowerCase();
+  if(s==='succeeded')return 'success';
+  if(s==='failed'||s==='error')return 'error';
+  if(s==='waiting_approval'||s==='waiting'||s==='paused')return 'warn';
+  if(s==='running'||s==='queued'||s==='pending')return 'info';
+  return 'neutral';
+}
+function obsDeliveryStatusHTML(it){
+  const tone=obsDeliveryStatusTone(it),s=String(it.runStatus||'').toLowerCase();
+  const running=!it.directDelivery&&['running','queued','pending'].includes(s);
+  const lamp=running?'<span class="hui-lamp" aria-hidden="true"><i></i></span>':'';
+  return `<span class="hui-badge" data-size="sm" data-tone="${tone}">${lamp}<span class="hui-badge-label">${escapeHTML(obsDeliveryStatusText(it))}</span></span>`;
+}
 // 单号：外部单据显示 #iid / TAPD ID；平台需求与需求列表同一规则显示「项目 Key-编号」，
 // 只有缺编号的旧数据才退回内部 ID。
 function obsDeliveryIssueKey(it){
@@ -1588,7 +1605,7 @@ async function exportObsReport(){
     const scope=obsReportScope();
     const stamp=new Date().toISOString().slice(0,10);
     a.href=URL.createObjectURL(blob);
-    a.download=`LoopForge用量报告-${scope.project}-${scope.who}-${stamp}.html`;
+    a.download=`${lfT('LoopForge用量报告','LoopForge-usage-report')}-${scope.project}-${scope.who}-${stamp}.html`;
     document.body.appendChild(a);a.click();a.remove();
     setTimeout(()=>URL.revokeObjectURL(a.href),1500);
     toast('已导出 HTML 报告','ok');
