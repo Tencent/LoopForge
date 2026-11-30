@@ -146,7 +146,11 @@ export function collectArtifacts(session) {
       const resource = draft.savedResult?.data || draft.savedResult;
       artifacts.push({
         id: `draft-${messageIndex}-${index}`,
-        name: draft.body?.name || draft.body?.title || actionName(draft.tool),
+        // Requirements are saved by title; a stray `name` would mislabel the card.
+        name:
+          (draft.tool === "issues_save"
+            ? draft.body?.title
+            : draft.body?.name || draft.body?.title) || actionName(draft.tool),
         kind,
         resourceKey:
           draft.saved && resource?.id && ["sop", "role"].includes(kind)

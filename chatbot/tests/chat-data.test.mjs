@@ -111,3 +111,25 @@ test("a recent tail names its artifacts by stored message index, like the full t
   // A complete transcript ignores a stale offset.
   assert.deepEqual(named(collectArtifacts({ id: "long", messagesOffset: 6, messages })), named(full));
 });
+test("a saved requirement card is titled by its title, not a stray name", () => {
+  const artifacts = collectArtifacts({
+    id: "chat-issue-title",
+    messages: [
+      {
+        role: "assistant",
+        content: JSON.stringify({
+          message: "待确认",
+          drafts: [
+            { tool: "issues_save", body: { title: "按月汇总收入支出", name: "ledger-monthly-summary" } },
+            { tool: "issues_save", body: { name: "only-a-name" } },
+            { tool: "workflows_save", body: { name: "发布 LOOP", title: "忽略" } },
+          ],
+        }),
+      },
+    ],
+  });
+  assert.deepEqual(
+    artifacts.map((a) => a.name),
+    ["按月汇总收入支出", "保存需求", "发布 LOOP"],
+  );
+});
