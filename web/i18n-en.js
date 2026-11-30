@@ -1469,6 +1469,7 @@ Object.assign(window.LF_I18N_EN, {
 });
 
 Object.assign(window.LF_I18N_EN, {
+  "已取消排队": "Removed from queue",
   "正在取消运行，正在终止执行中的节点": "Canceling the run. Stopping the steps in progress",
 });
 

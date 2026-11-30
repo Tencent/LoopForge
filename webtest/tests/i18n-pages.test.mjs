@@ -115,3 +115,9 @@ test('English mode keeps counted phrases inside user-typed names', async (t) => 
   assert.equal(window.lfTranslate('https://open.bigmodel.cn/api/paas/v4 · Chat Completions · 2 个自定义模型'), 'https://open.bigmodel.cn/api/paas/v4 · Chat Completions · 2 custom models');
   assert.equal(window.lfTranslate('LOOP 评测 · 每 5 次').endsWith('Every 5 runs'), true);
 });
+
+test('English mode translates a run cancelled before it starts', async (t) => {
+  const window = await englishPage();
+  t.after(() => window.close());
+  assert.equal(window.lfTranslate('已取消排队'), 'Removed from queue');
+});
