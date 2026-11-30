@@ -123,9 +123,16 @@ test('token management renders client specs, revealed prompts, and credential hi
   const wizardSecret = app.document.querySelector('#credentialWizard input[name="secret"]');
   wizardSecret.value = 'sk-valid';
   wizardSecret.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  const credentialPuts = () => app.router.calls.filter(call => call.method === 'PUT' && call.path === '/api/users/1/credentials').length;
+  const putsBefore = credentialPuts();
+  wizardSecret.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }));
+  wizardSecret.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true, cancelable: true }));
+  await settle(3);
+  assert.equal(credentialPuts(), putsBefore, 'IME Enter does not advance the wizard');
+  assert.equal(app.evaluate(`credentialWizard===null`), false);
   wizardSecret.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   await settle(6);
-  assert.ok(app.router.calls.some(call => call.method === 'PUT' && call.path === '/api/users/1/credentials'));
+  assert.equal(credentialPuts(), putsBefore + 1);
   assert.equal(app.evaluate(`credentialWizard===null`), true);
 
   app.router.post('/api/auth/logout', { ok: true });

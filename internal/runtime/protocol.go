@@ -101,6 +101,13 @@ func (o *ProtocolObserver) CodeBuddySOPResultError() error {
 	return executorReportedError(o.adapter.Result(), "")
 }
 
+func (o *ProtocolObserver) SOPResultError() error {
+	if o == nil || o.adapter == nil || !o.adapter.Failed() {
+		return nil
+	}
+	return executorReportedError(o.adapter.Result(), "")
+}
+
 func newProtocolAdapter(ex domain.ExecutorDefinition, sink EventSink) *protocolAdapter {
 	return providerForKind(ex.Kind).Protocol(ex, sink)
 }
@@ -221,7 +228,19 @@ func (a *protocolAdapter) snapshotPreGateCitedOutput() {
 
 func isSubmitGateToolName(name string) bool {
 	name = strings.TrimSpace(name)
-	return name == "submit_gate_result" || strings.HasSuffix(name, "__submit_gate_result")
+	if name == "submit_gate_result" {
+		return true
+	}
+	for _, sep := range []string{"__", ":", "/", ".", "_"} {
+		suffix := sep + "submit_gate_result"
+		if strings.HasSuffix(name, suffix) {
+			prefix := strings.TrimRight(strings.TrimSuffix(name, suffix), "_:/. ")
+			if prefix != "" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (a *protocolAdapter) emit(event domain.TelemetryEvent) {
@@ -473,8 +492,8 @@ func (a *protocolAdapter) handleCodexJSON(raw map[string]any) {
 			if itemType == "command_execution" {
 				shellCommand = name
 				name = "Shell"
-			} else if name == "" {
-				name = stringValue(item["name"])
+			} else {
+				name = firstNonEmpty(name, stringValue(item["name"]), stringValue(item["tool"]))
 			}
 			if isSubmitGateToolName(name) {
 				a.snapshotPreGateCitedOutput()

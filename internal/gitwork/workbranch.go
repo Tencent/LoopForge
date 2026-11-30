@@ -36,6 +36,48 @@ func RequireNewWorkBranchOnRemote(ctx context.Context, remote, branch string) er
 	return verifyNewRemoteWorkBranch(branch, out, err)
 }
 
+// DeleteRemoteWorkBranch removes a platform-created remote work branch if it
+// exists on remote. Returns (true, nil) when the branch was deleted and
+// (false, nil) when the branch did not exist on the remote.
+func DeleteRemoteWorkBranch(ctx context.Context, remote, branch string) (bool, error) {
+	branch = strings.TrimSpace(branch)
+	if branch == "" {
+		return false, nil
+	}
+	if err := ValidateRemoteURL(remote, true); err != nil {
+		return false, err
+	}
+	workspace, err := os.MkdirTemp("", "loopforge-branch-delete-")
+	if err != nil {
+		return false, err
+	}
+	defer os.RemoveAll(workspace)
+	out, err := Watch(ctx, workspace, procwatch.Options{Label: "检查远端幽灵分支"}, "ls-remote", "--heads", "--", remote, "refs/heads/"+branch)
+	if err != nil {
+		return false, err
+	}
+	ref := "refs/heads/" + branch
+	exists := false
+	for _, line := range strings.Split(out, "\n") {
+		_, name, ok := strings.Cut(strings.TrimSpace(line), "\t")
+		if ok && name == ref {
+			exists = true
+			break
+		}
+	}
+	if !exists {
+		return false, nil
+	}
+	// git push requires a git repository context even for ref deletion (:ref).
+	if _, err := C(ctx, workspace, "init", "--bare"); err != nil {
+		return false, err
+	}
+	if _, err := Watch(ctx, workspace, procwatch.Options{Label: "清理远端幽灵分支"}, "push", "--", remote, ":"+ref); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func verifyNewRemoteWorkBranch(branch, out string, err error) error {
 	if err != nil {
 		return fmt.Errorf("无法确认远端分支 %s 是否存在：%w", branch, err)
