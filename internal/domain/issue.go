@@ -402,3 +402,25 @@ type NodeDecisionExpectation struct {
 	Attempt     int    `json:"attempt"`
 	ReworkCount int    `json:"reworkCount"`
 }
+
+// IssuePriorityMedium is the priority of a requirement saved without one.
+const IssuePriorityMedium = "medium"
+
+// NormalizeIssuePriority returns the stored form of a requirement priority and
+// whether the platform understands it. The list, sorting, filters, the edit
+// form and tracker write-back only know urgent, high, medium and low, so
+// anything else (for example "P1" written by an API client or an AI draft)
+// must be rejected rather than stored.
+func NormalizeIssuePriority(raw string) (string, bool) {
+	switch p := strings.ToLower(strings.TrimSpace(raw)); p {
+	case "urgent", "high", IssuePriorityMedium, "low":
+		return p, true
+	default:
+		return strings.TrimSpace(raw), false
+	}
+}
+
+// IssuePriorityError is the message returned for a priority outside
+// NormalizeIssuePriority. It names the accepted values so an API client or an
+// AI assistant can correct the request.
+const IssuePriorityError = "优先级只能是 urgent（紧急）、high（高）、medium（中）或 low（低）"
