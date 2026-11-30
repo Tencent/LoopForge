@@ -80,7 +80,7 @@ const GLOBAL_SAVE_TOOLS = new Set([
 const DEFAULT_PROJECT_WORKFLOW = "generic-backend-delivery";
 export function operationSummary(
   draft,
-  { projects = [], references = [], projectId = "" } = {},
+  { projects = [], references = [], projectId = "", runs = [] } = {},
 ) {
   const body = draft.body || {};
   const project = GLOBAL_SAVE_TOOLS.has(draft.tool)
@@ -106,13 +106,37 @@ export function operationSummary(
       : draft.tool === "projects_save" && !existingProject
         ? `${references.find((r) => r.type === "sop" && r.id === DEFAULT_PROJECT_WORKFLOW)?.name || "通用后端交付 LOOP"}（默认）`
         : "";
+  const targetType = targetReferenceType(draft.tool);
+  // A run of this conversation is already loaded with its LOOP snapshot.
+  const run =
+    targetType === "run" ? runs.find((r) => r?.id === target) : undefined;
+  const runLoop = run?.workflowSnapshot?.name;
+  const targetName = !target
+    ? ""
+    : draft.tool?.startsWith("projects_")
+      ? projects.find((p) => p.id === target)?.name || target
+      : runLoop
+        ? `${runLoop} · ${target}`
+        : targetType
+          ? named(targetType, target)
+          : target;
+  const nodeName =
+    body.nodeId &&
+    (run?.workflowSnapshot?.nodes?.find((n) => n.id === body.nodeId)?.name ||
+      body.nodeId);
   const fields = [
     [
       "项目",
       project ? projects.find((p) => p.id === project)?.name || project : "",
     ],
     ["名称", body.name || body.title],
-    ["目标", draft.path?.id || body.id],
+    // A resolved target that repeats the name says nothing new.
+    [
+      "目标",
+      targetName === (body.name || body.title) && targetName !== target
+        ? ""
+        : targetName,
+    ],
     ["TAPD 链接", body.url],
     [
       "代码仓库",
@@ -121,7 +145,7 @@ export function operationSummary(
         .join("、"),
     ],
     ["LOOP", sop],
-    ["节点", body.nodeId],
+    ["节点", nodeName],
     ["说明", body.description || body.reason],
   ].filter(
     ([, value]) => value !== undefined && value !== null && value !== "",
@@ -140,6 +164,48 @@ export function operationSummary(
         : "新建一个独立项目，不归属当前对话所在的项目。",
     }[draft.tool] || `${actionName(draft.tool)}，使用下方列出的目标与参数。`;
   return { title: actionName(draft.tool), fields, effect };
+}
+// The object an operation acts on, as the reference type the workbench
+// reference API returns. Projects come from the project list instead.
+const TARGET_REFERENCE_TYPES = [
+  ["issues_", "issue"],
+  ["runs_", "run"],
+  ["workflows_", "sop"],
+  ["agents_", "agent"],
+  ["skills_", "skill"],
+];
+function targetReferenceType(tool) {
+  return (
+    TARGET_REFERENCE_TYPES.find(([prefix]) => tool?.startsWith(prefix))?.[1] ||
+    ""
+  );
+}
+// The project whose references can name the draft's IDs. A project save is
+// not inside any project, so its LOOP is looked up from the chat's project
+// (built-in and shared LOOPs are visible from every project).
+export function operationReferenceProject(draft, projectId = "") {
+  return GLOBAL_SAVE_TOOLS.has(draft?.tool)
+    ? projectId
+    : draft?.body?.projectId || projectId;
+}
+// IDs on the confirmation card that need a display name: the bound LOOP, the
+// repositories and the object the operation acts on. TAPD import loads its
+// repository choices separately.
+export function operationReferenceLookups(draft) {
+  if (!draft?.tool) return [];
+  const body = draft.body || {};
+  const out = [];
+  const add = (type, id) => {
+    const value = typeof id === "string" ? id.trim() : "";
+    if (value && !out.some((r) => r.type === type && r.id === value))
+      out.push({ type, id: value });
+  };
+  add("sop", body.workflowId);
+  if (draft.tool !== "issues_import_tapd")
+    for (const id of repositoryIds(body)) add("repository", id);
+  const type = targetReferenceType(draft.tool);
+  if (type) add(type, draft.path?.id || body.id);
+  return out;
 }
 export function operationError(value) {
   const text =
