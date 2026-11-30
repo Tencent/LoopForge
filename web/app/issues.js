@@ -780,7 +780,10 @@ async function triggerIssue(issueId,workflowId){
   if(legacyConfirm){
     if(!await afConfirm(legacyConfirm))return;
   }else{
-    const latestRun=laneTask?latestIssueRun(issue,laneTask):null;
+    // A lane task that never started (e.g. a rejected dispatch) has no runId;
+    // falling back to another LOOP's latest run would confirm a restart for a
+    // lane the drawer still shows as 未开始.
+    const latestRun=laneTask?.runId?latestIssueRun(issue,laneTask):null;
     if(laneTask&&['queued','dispatched','running'].includes(laneTask.status)&&!await afConfirm({title:'发起新运行确认',message:'这条 LOOP 已有进行中的任务，确定再次发起一个新运行吗？',confirmText:'确认发起'}))return;
     if(['failed','cancelled','succeeded'].includes(latestRun?.status)&&!await afConfirm({title:'触发整条 LOOP 确认',message:'「触发」会把这条 LOOP 从头再跑，已完成的步骤也会重做。要从失败节点继续请用「重试」。确定触发？',confirmText:'确认触发'}))return;
   }
