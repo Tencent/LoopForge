@@ -16,6 +16,7 @@ func TestDockerNetworkIsolatedRunArgs(t *testing.T) {
 		"loopforge:local",
 		domain.SandboxProfile{Driver: domain.SandboxDriverDocker, ReadOnlyRootFS: true},
 		dockerSandboxLimits{},
+		false,
 		"1000:1000",
 		CommandSpec{
 			Argv:            []string{"sh", "-lc", "cat triage.json"},
@@ -57,5 +58,15 @@ func TestNonDockerSandboxesRejectNetworkIsolatedExec(t *testing.T) {
 	priv := &dockerSandbox{id: "d1", workspace: t.TempDir(), profile: domain.SandboxProfile{Driver: domain.SandboxDriverDocker, Privileged: true}}
 	if _, err := priv.Exec(context.Background(), CommandSpec{Argv: []string{"true"}, NetworkIsolated: true}, nil); err == nil || !strings.Contains(err.Error(), "特权 Docker") {
 		t.Fatalf("expected privileged dockerSandbox to reject NetworkIsolated exec, got %v", err)
+	}
+}
+
+func TestDockerNetworkIsolatedGateKeepsWorkspaceStoragePolicy(t *testing.T) {
+	limits := dockerSandboxLimits{storageBytes: 2048, pids: 12}
+	for _, skip := range []bool{false, true} {
+		args := dockerNetworkIsolatedRunArgs("gate", "/tmp/ws", "test", domain.SandboxProfile{}, limits, skip, "", CommandSpec{Argv: []string{"true"}})
+		if slices.Contains(args, "size=2048") != !skip || !slices.Contains(args, dockerSandboxLimitsLabel+"="+limits.labelValue(skip)) || !slices.Contains(args, "--pids-limit") {
+			t.Fatalf("skipStorage=%t: %v", skip, args)
+		}
 	}
 }
