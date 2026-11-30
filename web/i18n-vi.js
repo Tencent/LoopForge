@@ -5662,8 +5662,7 @@ Object.assign(window.LF_I18N_VI, {
   "正在读取订阅版本…": "Đang tải phiên bản đăng ký…",
   "查看 / 切换版本": "Xem / đổi phiên bản",
   "请选择": "Vui lòng chọn",
-  "是": "Có",
-  "否": "Không",
+
   "此版本没有业务参数。": "Phiên bản này không có tham số nghiệp vụ.",
   "执行提示词预览": "Xem trước prompt thực thi",
   "参数名": "Tên tham số",

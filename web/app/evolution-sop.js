@@ -878,7 +878,7 @@ function evoSOPGrayRunsHTML(runs) {
       <td class="num">${escapeHTML(evoSOPFormatTokens(r.tokens))}</td>
       <td class="num">${r.tools || 0}</td>
       <td class="num">${escapeHTML(evoSOPFormatSec(r.duration))}</td>
-      <td>${r.clean ? '是' : '否'}</td>
+      <td>${r.clean ? lfT('是','Yes','Có') : lfT('否','No','Không')}</td>
       <td class="num">${r.score != null ? r.score : '—'}</td>
     </tr>`).join('')}</tbody>
   </table>`;

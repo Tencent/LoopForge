@@ -757,7 +757,10 @@ const SOP_SEED_CLONE_COPY={
 function sopSeedWorkflowDisplayName(wf){
   const source=sopSeedTemplateId(wf);
   const copy=wf?.generic?SOP_SEED_WORKFLOW_COPY[source]:SOP_SEED_CLONE_COPY[source];
-  return copy&&wf.name===copy[0]?window.lfT(...copy):wf?.name||'';
+  if(!copy)return wf?.name||'';
+  if(wf.name===copy[0])return window.lfT(...copy);
+  const current=copy.map(name=>name.replace(/\bSOP\b/g,'LOOP'));
+  return wf.name===current[0]?window.lfT(...current):wf.name||'';
 }
 const SOP_SEED_STAGE_COPY={
   clarify:['需求定型','Requirement scoping','Chốt yêu cầu'],

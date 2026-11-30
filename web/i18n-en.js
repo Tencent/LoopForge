@@ -2842,8 +2842,7 @@ Object.assign(window.LF_I18N_EN, {
   "正在读取订阅版本…": "Loading subscribed version…",
   "查看 / 切换版本": "View / switch version",
   "请选择": "Select an option",
-  "是": "Yes",
-  "否": "No",
+
   "此版本没有业务参数。": "This version has no business parameters.",
   "执行提示词预览": "Execution prompt preview",
   "参数名": "Parameter name",

@@ -172,7 +172,11 @@ test('all shipped template names localize by ID without translating user-created
     const app = await loadApp({ locale: lang });
     t.after(app.close);
     for (const [id, raw, en, vi] of known) {
-      assert.ok(seed.includes('"id": "' + id + '", "name": "' + raw + '"'), id + ' must still exist in seed');
+      const current = raw.replace('SOP','LOOP');
+      assert.ok(seed.includes('"id": "' + id + '", "name": "' + current + '"'), id + ' must still exist in seed');
+      const fresh = { id, name: current, generic: true };
+      assert.equal(app.evaluate('sopSeedWorkflowDisplayName(' + JSON.stringify(fresh) + ')'), { zh:current, en:en.replace('SOP','LOOP'), vi:vi.replace('SOP','LOOP') }[lang]);
+      assert.equal(app.evaluate('sopSeedWorkflowDisplayName(' + JSON.stringify({...fresh,generic:false}) + ')'),current);
       const source = { id, name: raw, generic: true };
       assert.equal(app.evaluate('sopSeedWorkflowDisplayName(' + JSON.stringify(source) + ')'), { zh: raw, en, vi }[lang]);
       assert.equal(app.evaluate('sopSeedWorkflowDisplayName(' + JSON.stringify({ ...source, generic: false }) + ')'), raw);
@@ -188,6 +192,8 @@ test('all shipped template names localize by ID without translating user-created
         tags: ['generic-source:'+id], name: copy[0] };
       assert.equal(app.evaluate('sopSeedWorkflowDisplayName(' + JSON.stringify(cloned) + ')'),
         {zh:copy[0],en:copy[1],vi:copy[2]}[lang]);
+      const freshClone={...cloned,name:copy[0].replace('SOP','LOOP')};
+      assert.equal(app.evaluate('sopSeedWorkflowDisplayName(' + JSON.stringify(freshClone) + ')'), {zh:freshClone.name,en:copy[1].replace('SOP','LOOP'),vi:copy[2].replace('SOP','LOOP')}[lang]);
       assert.equal(app.evaluate('sopSeedWorkflowDisplayName(' + JSON.stringify({...cloned,name:'Tên riêng của người dùng'}) + ')'), 'Tên riêng của người dùng');
     }
   }
