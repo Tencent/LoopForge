@@ -1182,7 +1182,7 @@ func assistantProgressOnly(message string, messages []assistantMessage) bool {
 	// result (perfective 了, counts, dates, 结论/结果…) is an answer, and an
 	// opening that reports work already done ("我先查了…，结论如下。") is the
 	// start of an answer, not a plan.
-	opened, announced := false, false
+	opened, announced, firm := false, false, false
 	for line := range strings.SplitSeq(text, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -1193,11 +1193,28 @@ func assistantProgressOnly(message string, messages []assistantMessage) bool {
 				return false
 			}
 			opened, announced = true, assistantAnnouncesAnswer(line)
+			firm = announced && assistantAnswerFirm.MatchString(line)
+			// "我先说结论：可以合并。" carries the answer on its opening line.
+			if firm && assistantAnnouncementRest(line) != "" {
+				return false
+			}
 			continue
 		}
-		// "我先说结论：" followed by more lines opens the answer.
 		if announced {
-			return false
+			// "我先说结论：" or "我先总结一下：" followed by more lines opens
+			// the answer.
+			if firm {
+				return false
+			}
+			// "我先说一下：" opens a list of steps as readily as an answer:
+			// a list item continues the plan only when it names a step to
+			// take, and any other line is judged as after a plan opening.
+			if rest, ok := cutAssistantListMarker(line); ok {
+				if !assistantPlanStep(line) || !(assistantPlanProse(rest) || assistantPlanBareStep(rest)) {
+					return false
+				}
+				continue
+			}
 		}
 		if !assistantProgressSentence(line) && !assistantPlanStep(line) && !assistantPlanProse(line) && !assistantPlanBareStep(line) {
 			return false
@@ -1205,6 +1222,23 @@ func assistantProgressOnly(message string, messages []assistantMessage) bool {
 	}
 	return opened
 }
+
+// assistantAnswerFirm names the answer in an opening that introduces it
+// ("我先说结论：", "我先总结一下："); "我先说一下：" or "我先讲一下："
+// introduce a plan as readily as an answer.
+var assistantAnswerFirm = regexp.MustCompile(`结论|结果|答案|现状|总结|概括|报告|汇报|回答`)
+
+// assistantAnnouncementRest is what follows the announcement on its own
+// line, as "可以合并。" in "我先说结论：可以合并。".
+func assistantAnnouncementRest(line string) string {
+	loc := assistantAnnouncementBreak.FindStringIndex(line)
+	if loc == nil {
+		return ""
+	}
+	return strings.TrimSpace(line[loc[1]:])
+}
+
+var assistantAnnouncementBreak = regexp.MustCompile(`[：:，,。]`)
 
 // assistantProgressSentence reports whether a line announces what the model
 // is about to do. "我先查了…" reports what it did and is not a plan.
@@ -1562,7 +1596,9 @@ func assistantPlanBareStep(line string) bool {
 	if loc := assistantPlanCJKNumber.FindStringIndex(line); loc != nil && loc[0] == 0 {
 		return false
 	}
-	return !assistantPlanStatement.MatchString(assistantPlanStatementNoise.Replace(line))
+	line = assistantPlanStatementNoise.Replace(line)
+	line = assistantPlanAttributive.ReplaceAllString(line, "$1")
+	return !assistantPlanStatement.MatchString(line)
 }
 
 // assistantPlanBareStepMax bounds a bare step: a longer line without a known
@@ -1574,8 +1610,17 @@ const assistantPlanBareStepMax = 40
 // existence or negation, a location (配置文件在…), a degree adverb before a
 // quality, a judgement (应该/可能/看起来/建议), a finding, a need or
 // possibility (需要/可以/即可), who owns it (由 bob 负责), an ongoing state
-// (运行中/还在排队), or a comparison or state word.
-var assistantPlanStatement = regexp.MustCompile(`^(?:这|那|该|它|其|当前|目前|现在|大部分|大多数|每|总体|整体|全部|都)|是|有|没|不是|不在|不会|不用|不需要|已|正在|\p{Han}在|很|非常|挺|太|比较(?:快|慢|好|差|高|低|多|少|简单|复杂|稳定|清晰|方便)|应该|可能|看起来|看着|似乎|估计|大概|建议|推荐|因为|所以|说明|出在|落后|领先|在线|离线|才能|一样|相同|发现|得到|耗时|用时|找到|问题|需要|只需|无需|不必|即可|可以|只能|能够|导致|仍|还在|暂|最新|为空|开着|关着|不够|^(?:由|归)|负责[。.!！]?$|中[。.!！]?$`)
+// (运行中/还在排队), an outcome to expect (重启就能恢复, 会自动重启), or a
+// comparison or state word. 问题 and 最新 alone are what a step acts on
+// ("排查问题根因", "拉取最新代码").
+var assistantPlanStatement = regexp.MustCompile(`^(?:这|那|该|它|其|当前|目前|现在|大部分|大多数|每|总体|整体|全部|都)|是|有|没|不是|不在|不会|不用|不需要|已|正在|\p{Han}在|很|非常|挺|太|比较(?:快|慢|好|差|高|低|多|少|简单|复杂|稳定|清晰|方便)|应该|可能|看起来|看着|似乎|估计|大概|建议|推荐|因为|所以|^说明|说明了|出在|落后|领先|在线|离线|才能|一样|相同|发现|得到|耗时|用时|找到|^问题|需要|只需|无需|不必|即可|可以|只能|能够|导致|仍|还在|暂|为空|就能|就可以|就行|就好|就会|会自动|会恢复|会生效|记得|别忘|位于|开着|关着|不够|^由|^归[^档类纳并还零]|负责[。.!！]?$|中[。.!！]?$`)
+
+// assistantPlanAttributive matches 有/没有 inside a modifier after a word,
+// as in "合并有冲突的分支" or "补齐没有测试的模块": it describes the
+// object and states nothing. "接口有问题。" has no 的 modifier and stays a
+// statement; "项目里有冲突的文件。" is read as a step and continued, which
+// is what main did for every line after a plan opening.
+var assistantPlanAttributive = regexp.MustCompile(`(\p{Han})(?:没有|有)[^，,。；;！!：:的\s]{1,8}的`)
 
 // assistantPlanStatementNoise holds words that contain a statement mark
 // without stating anything: "所有", an embedded yes/no question ("是否",
@@ -1633,11 +1678,11 @@ func assistantPlanStatesStatus(line string) bool {
 var assistantPlanStatusNoun = []string{"报错", "异常", "超时"}
 
 // assistantPlanStatusVerb is an action that takes such a noun as its object.
-var assistantPlanStatusVerb = []string{"修复", "修", "排查", "定位", "复现", "分析", "处理", "解决", "查看", "检查", "调查", "跟进", "诊断", "避免", "规避", "消除", "捕获", "查", "看", "找"}
+var assistantPlanStatusVerb = []string{"修复", "修", "排查", "定位", "复现", "分析", "处理", "解决", "查看", "检查", "调查", "跟进", "诊断", "避免", "规避", "消除", "捕获", "收集", "统计", "汇总", "记录", "忽略", "屏蔽", "查", "看", "找"}
 
 // assistantPlanStatusModifier may stand between the verb and its object, as
 // in "定位这个报错" or "处理相关的超时".
-var assistantPlanStatusModifier = []string{"的", "这个", "这些", "那个", "那些", "该", "此", "相关", "所有", "全部"}
+var assistantPlanStatusModifier = []string{"的", "这个", "这些", "那个", "那些", "该", "此", "相关", "所有", "全部", "最新", "最近", "新增"}
 
 func assistantPlanStatusIsObject(before, status string) bool {
 	noun := false
@@ -1781,8 +1826,15 @@ func assistantPlanResultNounAt(line string, i int) bool {
 			return true
 		}
 	}
+	// "等待 CI 结果。" or "查看构建结果。" waits for or reads the result
+	// that closes the line; it reports none.
+	if strings.HasPrefix(line[i:], "结果") && i == strings.LastIndex(line, "结果") {
+		return assistantPlanAwaitResult.MatchString(line)
+	}
 	return false
 }
+
+var assistantPlanAwaitResult = regexp.MustCompile(`^(?:等待?|等一下|查看|看看|看一下|拿|获取|收集)[^，,。；;：:]*结果[。.!！]?$`)
 
 // assistantPlanNamesAction reports whether text names a step to take.
 func assistantPlanNamesAction(text string) bool {

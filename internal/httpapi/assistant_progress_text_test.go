@@ -217,6 +217,8 @@ func TestAssistantMultiLinePlanBeforeToolsStillContinues(t *testing.T) {
 		{"step outside the verb list", "bare-step", `我先看一下。\n重启服务。`},
 		{"embedded who question", "who-step", `我先看一下。\n看看谁改了配置。`},
 		{"until goal", "until-step", `我先看一下。\n直到单测全部通过。`},
+		{"attributive 有", "attributive-step", `我先看一下。\n合并有冲突的分支。`},
+		{"announced plan list", "announced-plan-list", `我先说一下：\n1. 读取配置\n2. 运行测试`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runMultiLinePlanCase(t, tc.session, tc.plan, "2", "均在正常运行")
@@ -236,6 +238,8 @@ func TestAssistantPlanOpeningWithVerdictIsTheAnswer(t *testing.T) {
 	runMultiLinePlanCase(t, "completion-answer", `我先看一下。\n部署完成后接口返回 200。`, "1", "接口返回 200")
 	runMultiLinePlanCase(t, "statement-answer", `我先看一下。\n配置没改过。`, "1", "配置没改过")
 	runMultiLinePlanCase(t, "announced-answer", `我先说结论：\n可以合并。`, "1", "可以合并")
+	runMultiLinePlanCase(t, "announced-inline-answer", `我先说结论：可以合并。`, "1", "可以合并")
+	runMultiLinePlanCase(t, "short-verdict-answer", `我先看一下。\n重启服务就能恢复。`, "1", "重启服务就能恢复")
 }
 
 func runMultiLinePlanCase(t *testing.T, session, plan, wantCalls, wantBody string) {
@@ -362,6 +366,45 @@ func TestAssistantProgressOnlyRequiresPlanLines(t *testing.T) {
 		{"我先看一下。\n把日志发给你。", true},
 		{"我先看一下。\n问一下负责人改了没有。", true},
 		{"我先看一下。\n把已合并的 PR 列出来。", true},
+		// 有/没有 inside a modifier ("有冲突的分支") describes the object;
+		// 问题 and 最新 are nouns of the step, not statements.
+		{"我先看一下。\n合并有冲突的分支。", true},
+		{"我先看一下。\n处理有问题的节点。", true},
+		{"我先看一下。\n更新最新版本的依赖。", true},
+		{"我先看一下。\n修复有问题的依赖。", true},
+		{"我先看一下。\n找出有问题的提交。", true},
+		{"我先看一下。\n重新部署有问题的服务。", true},
+		{"我先看一下。\n补齐没有测试的模块。", true},
+		{"我先看一下。\n拉取最新代码。", true},
+		{"我先看一下。\n排查问题根因。", true},
+		{"我先看一下。\n写一份变更说明。", true},
+		{"我先看一下。\n等待 CI 结果。", true},
+		{"我先看一下。\n归档没有活跃的项目。", true},
+		{"我先看一下。\n收集最新的报错。", true},
+		{"我先看一下。\n归 alice 负责。", false},
+		{"我先看一下。\n查看构建结果。", true},
+		{"我先看一下。\n等待结果：构建通过。", false},
+		// "我先说一下：" opens a plan list as readily as an answer.
+		{"我先说一下：\n1. 读取配置\n2. 运行测试", true},
+		{"我先讲一下：\n1. 先跑单测\n2. 再看日志", true},
+		{"我先说一下：\n- 合并有冲突的分支\n- 重启服务", true},
+		{"我先说一下：\n1. 配置文件在 config/app.yaml\n2. 负责人是 bob", false},
+		{"我先说一下：\n1. 测试全过\n2. lint 干净", false},
+		{"我先说一下：\n配置没改过。", false},
+		{"我先总结一下：\n1. 读取配置\n2. 运行测试", false},
+		{"我先说结论：\n1. 可以合并\n2. 无需改动", false},
+		{"我先说结论：可以合并。", false},
+		{"我先说结论，可以合并。", false},
+		{"我先说结论。", true},
+		// A short verdict after the opener is the answer.
+		{"我先看一下。\n重启服务就能恢复。", false},
+		{"我先看一下。\n稍后会自动恢复。", false},
+		{"我先看一下。\n改完记得重新部署。", false},
+		{"我先看一下。\n配置文件位于 config 目录。", false},
+		{"我先看一下。\n接口有问题。", false},
+		{"我先看一下。\n依赖已是最新。", false},
+		{"我先看一下。\n问题出在缓存。", false},
+		{"我先看一下。\n问题不大。", false},
 		{"Let me first check the repo.\nOpen the config file.", true},
 		{"我先看一下。\n配置文件在 config/app.yaml。", false},
 		{"我先看一下。\n两个小组的成员完全一样。", false},
