@@ -3,6 +3,7 @@ package web
 import (
 	"math"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -104,4 +105,109 @@ func TestPlaceholderTextKeepsReadableContrast(t *testing.T) {
 			t.Errorf("%s command palette placeholder %s on %s contrast %.2f, want >= 4.5", theme, muted, surface, got)
 		}
 	}
+}
+
+// Inherited custom properties win over var() fallbacks: once html[data-theme="dark"] defines --placeholder,
+// `var(--placeholder,var(--muted-2))` never reaches a local --muted-2 override. Every scope that re-tints
+// --muted-2 must therefore re-point --placeholder too, or its placeholders silently fall back to the
+// global token (#scheduleModal dark 6.87 -> 5.38, dark sidebar task search 10.14 -> 5.38).
+// The harness token block maps --muted-2 to --hui-tertiary, which in dark mode equals the global --muted-2
+// (#6e6e78), so the lifted global --placeholder is exactly what those scopes want.
+func TestPlaceholderFollowsLocalMutedOverrides(t *testing.T) {
+	files, err := filepathGlobCSS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	comment := regexp.MustCompile(`(?s)/\*.*?\*/`)
+	rule := regexp.MustCompile(`([^{}]+)\{([^{}]*)\}`)
+	themeRoot := regexp.MustCompile(`^(:root|html|(html)?\[data-theme="(light|dark)"\])$`)
+	themePrefix := regexp.MustCompile(`^(html)?\[data-theme="(light|dark)"\]\s+`)
+	isThemeRoot := func(selector string) bool {
+		for _, part := range strings.Split(selector, ",") {
+			if !themeRoot.MatchString(strings.TrimSpace(part)) {
+				return false
+			}
+		}
+		return true
+	}
+	checked := map[string]bool{}
+	for _, file := range files {
+		css := comment.ReplaceAllString(placeholderReadCSS(t, file), "")
+		rules := rule.FindAllStringSubmatch(css, -1)
+		// A theme-prefixed rule (html[data-theme="dark"] .x) is covered when the unprefixed .x re-points
+		// --placeholder at var(--muted-2): the var() resolves against the element's final --muted-2.
+		repointed := map[string]bool{}
+		for _, m := range rules {
+			if placeholderDecl(m[2], "--placeholder") == "var(--muted-2)" {
+				repointed[strings.TrimSpace(m[1])] = true
+			}
+		}
+		for _, m := range rules {
+			selector, body := strings.TrimSpace(m[1]), m[2]
+			muted := placeholderDecl(body, "--muted-2")
+			if muted == "" || isThemeRoot(selector) || muted == "var(--hui-tertiary)" {
+				continue
+			}
+			checked[themePrefix.ReplaceAllString(selector, "")] = true
+			if placeholderDecl(body, "--placeholder") == "" && !repointed[themePrefix.ReplaceAllString(selector, "")] {
+				t.Errorf("%s: %q overrides --muted-2 (%s) but not --placeholder; its placeholders fall back to the global token", file, selector, muted)
+			}
+		}
+	}
+	for _, want := range []string{"#scheduleModal", ".platform-sidebar"} {
+		if !checked[want] {
+			t.Errorf("expected %s to be checked as a local --muted-2 override", want)
+		}
+	}
+	sync := placeholderReadCSS(t, "sync.css")
+	if got := placeholderDecl(placeholderRuleBody(t, sync, "#scheduleModal"), "--placeholder"); got != "var(--muted-2)" {
+		t.Errorf("#scheduleModal --placeholder = %q, want var(--muted-2)", got)
+	}
+	nav := placeholderReadCSS(t, "app/navigation.css")
+	if got := placeholderDecl(placeholderRuleBody(t, nav, ".platform-sidebar"), "--placeholder"); got != "var(--muted-2)" {
+		t.Errorf(".platform-sidebar --placeholder = %q, want var(--muted-2)", got)
+	}
+}
+
+// #issueDetailDrawer/#revisionModal/#runModal/#confirmModal were newly mapped onto harness tokens, which turned
+// their --muted-2 into --hui-tertiary (light #runInput 3.17 -> 2.67). Their placeholders use --hui-muted instead,
+// for bare input/textarea (via --placeholder) and for .input/.textarea alike.
+func TestNewlyMappedModalPlaceholdersStayReadable(t *testing.T) {
+	harness := placeholderReadCSS(t, "app/harness-ui.css")
+	const scopes = ":is(#issueDetailDrawer, #revisionModal, #runModal, #confirmModal)"
+	if got := placeholderDecl(placeholderRuleBody(t, harness, scopes), "--placeholder"); got != "var(--hui-muted)" {
+		t.Errorf("%s --placeholder = %q, want var(--hui-muted)", scopes, got)
+	}
+	if got := placeholderDecl(placeholderRuleBody(t, harness, scopes+" :is(.input, .select, .textarea)::placeholder"), "color"); got != "var(--placeholder)" {
+		t.Errorf("%s .input placeholder color = %q, want var(--placeholder)", scopes, got)
+	}
+	tertiary := regexp.MustCompile(`(?m)^(.*)::placeholder\s*\{\s*color:\s*var\(--hui-tertiary\);\s*\}`)
+	for _, m := range tertiary.FindAllStringSubmatch(harness, -1) {
+		for _, id := range []string{"#issueDetailDrawer", "#revisionModal", "#runModal", "#confirmModal"} {
+			if strings.Contains(m[1], id) {
+				t.Errorf("%s must not use the --hui-tertiary placeholder rule", id)
+			}
+		}
+	}
+	for _, theme := range []string{":root", `html[data-theme="dark"]`} {
+		body := placeholderRuleBody(t, harness, theme)
+		muted := placeholderDecl(body, "--hui-muted")
+		for _, surface := range []string{"--hui-surface", "--hui-canvas"} {
+			if got := placeholderContrast(t, muted, placeholderDecl(body, surface)); got < 4.5 {
+				t.Errorf("%s modal placeholder %s on %s contrast %.2f, want >= 4.5", theme, muted, surface, got)
+			}
+		}
+	}
+}
+
+func filepathGlobCSS() ([]string, error) {
+	var files []string
+	for _, pattern := range []string{"*.css", "app/*.css"} {
+		matches, err := filepath.Glob(pattern)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, matches...)
+	}
+	return files, nil
 }

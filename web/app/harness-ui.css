@@ -117,6 +117,12 @@ html[data-theme="dark"] {
   --v3-accent-soft: var(--hui-accent-soft);
   --v3-accent-ink: var(--hui-accent);
 }
+/* 这四个弹窗/抽屉是本次才纳入上面的令牌映射，--muted-2 随之变成 --hui-tertiary，
+ * 占位符会比纳入前更浅（亮色 #runInput 3.17 -> 2.67）。占位符单独用 --hui-muted，
+ * 通用 input/textarea（--placeholder）和 .input/.textarea（见下方 ::placeholder 规则）都不比纳入前差。 */
+:is(#issueDetailDrawer, #revisionModal, #runModal, #confirmModal) {
+  --placeholder: var(--hui-muted);
+}
 /* 上面把 --blue 映射为强调色后，旧规则里以 --blue 为实心底的白字在暗色下对比不足，统一改用 --hui-on-accent */
 :is(#settingsView, #projectsView, #repoDrawer, .pw-root, #runnersView, #agentsView, #agentModal, #metricsView, #businessDomainsView, #guideView, #platformView, #businessDomainManagementView) :is(.member-avatar.owner, .pager-page.active, .access-recommended) {
   color: var(--hui-on-accent);
@@ -324,7 +330,8 @@ html[data-theme="dark"] {
   box-shadow: none;
   transition: border-color .15s ease, box-shadow .15s ease;
 }
-:is(.hui-input, #botsContent .input, #projectCredentialsView .input, :is(#evolutionView, #knowledgeView, #kbDrawer, #kbConnDrawer) .kb-input, :is(#settingsView, #projectsView, #runnersView, #agentsView, #metricsView, #businessDomainsView, #guideView, #platformView, #businessDomainManagementView, #agentModal, #requirementModal, #issueDetailDrawer, #revisionModal, #runModal, #confirmModal, #sharedSchedulePublishModal, #sharedScheduleVersionModal, .pw-root, .credential-scrim) :is(.input, .select, .textarea))::placeholder { color: var(--hui-tertiary); }
+:is(.hui-input, #botsContent .input, #projectCredentialsView .input, :is(#evolutionView, #knowledgeView, #kbDrawer, #kbConnDrawer) .kb-input, :is(#settingsView, #projectsView, #runnersView, #agentsView, #metricsView, #businessDomainsView, #guideView, #platformView, #businessDomainManagementView, #agentModal, #requirementModal, #sharedSchedulePublishModal, #sharedScheduleVersionModal, .pw-root, .credential-scrim) :is(.input, .select, .textarea))::placeholder { color: var(--hui-tertiary); }
+:is(#issueDetailDrawer, #revisionModal, #runModal, #confirmModal) :is(.input, .select, .textarea)::placeholder { color: var(--placeholder); }
 .hui-input:focus,
 #botsContent :is(.input, .select):focus,
 #projectCredentialsView :is(.input, .select):focus,

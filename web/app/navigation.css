@@ -3,6 +3,8 @@
   --text: #18181b;
   --muted: #3f3f46;
   --muted-2: #52525b;
+  /* 侧栏局部改写了 --muted-2，占位符跟着它走，不被 html 上的全局 --placeholder 盖掉（暗色时 #c4c4cc） */
+  --placeholder: var(--muted-2);
   --hover: #f4f4f5;
   --blue: #18181b;
   --blue-soft: #e8e8ea;
