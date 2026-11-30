@@ -135,15 +135,15 @@ function evoSOPHomeHTML() {
 
   return `<div class="evo-sop-home">
     ${evoHomeStatusHTML()}
-    <section class="evo-sop-panel" aria-label="LOOP 进化列表">
+    <section class="evo-sop-panel" aria-label="${lfT('LOOP 进化列表','LOOP evolution list','Danh sách cải tiến LOOP')}">
       <div class="evo-sop-toolbar">
-        <div class="evo-sop-filters" role="group" aria-label="按 LOOP 状态筛选">
+        <div class="evo-sop-filters" role="group" aria-label="${lfT('按 LOOP 状态筛选','Filter by LOOP status','Lọc theo trạng thái LOOP')}">
           ${filters.map(([k, label, n]) => `<button type="button" class="evo-sop-filter-btn" data-evo-sop-filter="${k}" aria-pressed="${evoSOPState.filter === k}">${label}<span>${n}</span></button>`).join('')}
         </div>
         <div class="evo-sop-toolbar-right">
           <label class="evo-home-search">
             ${evoReviewIcon('search')}
-            <input class="kb-input" type="search" data-evo-sop-search data-evo-key="sop-search" aria-label="搜索 LOOP" placeholder="搜索 LOOP 名称或说明" value="${escapeHTML(evoSOPState.q)}">
+            <input class="kb-input" type="search" data-evo-sop-search data-evo-key="sop-search" aria-label="搜索 LOOP" placeholder="${lfT('搜索 LOOP 名称或说明','Search LOOP name or description','Tìm tên hoặc mô tả LOOP')}" value="${escapeHTML(evoSOPState.q)}">
           </label>
         </div>
       </div>

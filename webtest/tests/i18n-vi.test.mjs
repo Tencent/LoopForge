@@ -1228,3 +1228,34 @@ test('dynamic Claude Code missing-key error is a whole Vietnamese message', () =
     assert.equal(zh.lfT(message, message), message, 'Chinese mode keeps the source text');
   }
 });
+
+test('Vietnamese shared schedule failures preserve references and quoted names', () => {
+  const { window } = fixture('vi');
+  const prefix = 'Tài nguyên được tác vụ dùng chung tham chiếu không khả dụng: ';
+  const pairs = [
+    ['agent/a-1 不存在', 'agent/a-1 không tồn tại'],
+    ['agent/a-1 不存在或尚未共享', 'agent/a-1 không tồn tại hoặc chưa được chia sẻ'],
+    ['skill/s1 不属于当前项目且尚未共享', 'skill/s1 không thuộc dự án hiện tại và chưa được chia sẻ'],
+    ['issue 不支持随 AI 定时任务共享', 'issue không hỗ trợ chia sẻ cùng tác vụ AI theo lịch'],
+    ['agent/a1 的归属已变更，请发布新版本', 'chủ sở hữu của agent/a1 đã thay đổi. Hãy phát hành phiên bản mới'],
+    ['sop/flow-1 的权限或归属已变更', 'quyền truy cập hoặc chủ sở hữu của sop/flow-1 đã thay đổi'],
+    ['最多引用 12 个资产', 'một tác vụ có thể tham chiếu tối đa 12 tài nguyên'],
+    ['直接引用列表与共享版本不一致', 'danh sách tài nguyên tham chiếu không khớp phiên bản dùng chung'],
+    ['共享 agent/a1 失败：database is locked', 'không thể chia sẻ agent/a1: database is locked'],
+    ['共享 sop/x 失败：共享 LOOP 只能使用已共享的沙箱', 'không thể chia sẻ sop/x: LOOP dùng chung chỉ có thể sử dụng sandbox đã chia sẻ'],
+    ['共享 sop/x 失败：沙箱不属于当前项目且尚未共享', 'không thể chia sẻ sop/x: sandbox không thuộc dự án hiện tại và chưa được chia sẻ'],
+    ['共享 sop/x 失败：角色 "代码审查" 不存在', 'không thể chia sẻ sop/x: vai trò "代码审查" không tồn tại'],
+    ['共享 sop/x 失败：角色 "代码审查" 不属于当前项目且尚未共享', 'không thể chia sẻ sop/x: vai trò "代码审查" không thuộc dự án hiện tại và chưa được chia sẻ'],
+  ];
+  for (const [source, expected] of pairs) {
+    const actual = window.lfTranslate('共享任务引用资产不可用：' + source);
+    assert.equal(actual, prefix + expected, source);
+    assert.equal(window.lfTranslate(actual), actual, 'second pass preserves names');
+  }
+  assert.equal(window.lfTranslate('  共享任务引用资产不可用：agent/a-1 不存在\n'), '  ' + prefix + 'agent/a-1 không tồn tại\n');
+});
+
+test('Vietnamese translates counted model/task nouns and generic item counts', () => {
+  const { window } = fixture('vi');
+  for (const [source, expected] of [ ['共 7 个自定义模型', '7 mô hình tùy chỉnh'], ['共 7 个模型', '7 mô hình'], ['7 个任务', '7 tác vụ'], ['每 3 次', 'Mỗi 3 lần chạy'], ['共 7 项', '7 mục'] ]) assert.equal(window.lfTranslate(source), expected, source);
+});

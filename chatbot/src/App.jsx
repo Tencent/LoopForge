@@ -1699,7 +1699,7 @@ export default function App() {
                   />
                 </div>
               ) : null}
-              {!chat.local && !chat.readOnly && chat.projectId && !chat.sandboxLocked ? <button className="context-pill knowledge-picker" type="button" title="关联我的知识库：会话回答时只读检索所选个人知识库连接器" aria-label="关联我的知识库" onClick={()=>window.editKnowledgeRefs(chat.projectId,chat.knowledgeRefs,chat.saveKnowledgeRefs)}><HarnessIcon name="layers" size={13} interactive={false} /><span>知识库{chat.knowledgeRefs?.length ? " · "+chat.knowledgeRefs.length : ""}</span><HarnessIcon name="chevron-down" size={12} interactive={false} /></button> : null}
+              {!chat.local && !chat.readOnly && chat.projectId && !chat.sandboxLocked ? <button className="context-pill knowledge-picker" type="button" title={chatT("关联我的知识库：会话回答时只读检索所选个人知识库连接器", "Liên kết kho tri thức cá nhân: chỉ đọc các kết nối đã chọn khi trả lời", "Link my knowledge base: read-only retrieval from selected personal connectors when answering")} aria-label={chatT("关联我的知识库", "Liên kết kho tri thức cá nhân", "Link my knowledge base")} onClick={()=>window.editKnowledgeRefs(chat.projectId,chat.knowledgeRefs,chat.saveKnowledgeRefs)}><HarnessIcon name="layers" size={13} interactive={false} /><span>{chatT("知识库", "Kho tri thức", "Knowledge base")}{chat.knowledgeRefs?.length ? " · "+chat.knowledgeRefs.length : ""}</span><HarnessIcon name="chevron-down" size={12} interactive={false} /></button> : null}
               {showEnvironmentPicker ? <SandboxPicker chat={chat} onCreate={() => navigate("sandboxes", { action: "create", projectId: chat.projectId })} /> : null}
               <Participants session={chat.session} users={chat.users} />
             </>
@@ -1842,7 +1842,7 @@ export default function App() {
           </div>
           <SlidingTabs
             className="sidebar-bucket-tabs"
-            aria-label="会话来源分栏"
+            aria-label={chatT("会话来源分栏", "Phân loại phiên trò chuyện", "Conversation categories")}
           >
             <button
               type="button"
@@ -1851,7 +1851,7 @@ export default function App() {
               className={`sidebar-bucket-tab ${sidebarTab === "personal" ? "active" : ""}`}
               onClick={() => setSidebarTab("personal")}
             >
-              <span>个人</span>
+              <span>{chatT("个人", "Cá nhân", "Personal")}</span>
               {sidebarTab !== "personal" && sidebarTabBadges.personal.unread > 0 ? (
                 <span
                   className="sidebar-tab-dot"
@@ -1868,7 +1868,7 @@ export default function App() {
               className={`sidebar-bucket-tab ${sidebarTab === "scheduled" ? "active" : ""}`}
               onClick={() => setSidebarTab("scheduled")}
             >
-              <span>定时任务</span>
+              <span>{chatT("定时任务", "Tác vụ theo lịch", "Scheduled tasks")}</span>
               {sidebarTabBadges.scheduled.running > 0 ? (
                 <span
                   className="sidebar-tab-dot"
@@ -2605,7 +2605,7 @@ export default function App() {
                     />
                   </div>
                   {showEnvironmentPicker && chat.projectId ? <ChevronRightSmall /> : null}
-                  {!chat.local && !chat.readOnly && chat.projectId && !chat.sandboxLocked ? <button className="context-pill knowledge-picker" type="button" title="关联我的知识库：会话回答时只读检索所选个人知识库连接器" aria-label="关联我的知识库" onClick={()=>window.editKnowledgeRefs(chat.projectId,chat.knowledgeRefs,chat.saveKnowledgeRefs)}><HarnessIcon name="layers" size={13} interactive={false} /><span>知识库{chat.knowledgeRefs?.length ? " · "+chat.knowledgeRefs.length : ""}</span><HarnessIcon name="chevron-down" size={12} interactive={false} /></button> : null}
+                  {!chat.local && !chat.readOnly && chat.projectId && !chat.sandboxLocked ? <button className="context-pill knowledge-picker" type="button" title={chatT("关联我的知识库：会话回答时只读检索所选个人知识库连接器", "Liên kết kho tri thức cá nhân: chỉ đọc các kết nối đã chọn khi trả lời", "Link my knowledge base: read-only retrieval from selected personal connectors when answering")} aria-label={chatT("关联我的知识库", "Liên kết kho tri thức cá nhân", "Link my knowledge base")} onClick={()=>window.editKnowledgeRefs(chat.projectId,chat.knowledgeRefs,chat.saveKnowledgeRefs)}><HarnessIcon name="layers" size={13} interactive={false} /><span>{chatT("知识库", "Kho tri thức", "Knowledge base")}{chat.knowledgeRefs?.length ? " · "+chat.knowledgeRefs.length : ""}</span><HarnessIcon name="chevron-down" size={12} interactive={false} /></button> : null}
               {showEnvironmentPicker ? <SandboxPicker chat={chat} onCreate={() => navigate("sandboxes", { action: "create", projectId: chat.projectId })} /> : null}
                 </div>
                 ) : null}
