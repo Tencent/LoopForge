@@ -49,7 +49,7 @@ async function openIssueDetail(id,tab){
       try{deletionTask=await api(`/api/tasks/${encodeURIComponent(issue.deletionBlock.taskId)}`,{silent:true})}catch(e){}
       if(deletionTask?.issueId!==issueId)deletionTask=null;
     }
-    state.issueDetailData={issue,comments,run,task,requirement,deletionTask,images:detail.images||[]};
+    state.issueDetailData={issue,comments,run,task,requirement,deletionTask,images:detail.images||[],attachments:detail.attachments||[]};
     const health=issueRunHealth(issue),stage=issueCurrentStage(issue),needsConfirm=clarificationNeedsConfirm(issue);
     state.issueDetailTab=tab||(issueClarifying(issueId)||needsConfirm?'clarify':((health==='attention'||health==='active'||stage.key==='waiting')?'sop':'overview'));
     $$('#issueDetailTabs .drawer-tab').forEach(b=>b.classList.toggle('active',b.dataset.dtab===state.issueDetailTab));
@@ -174,6 +174,7 @@ function renderIssueDetailTab(){
   const panes={conversations:'<div class="detail-empty">正在加载关联会话…</div>',overview:overviewPane(issue,data),operations:operationsPane(issue),clarify:clarifyPane(issue,project),sop:sopPane(issue,data),artifacts:artifactsPane(data),delivery:deliveryPane(issue,data),acceptance:acceptancePane(issue,data),activity:activityPane(issue,data)};
   host.innerHTML=panes[state.issueDetailTab]||'<div class="detail-empty">暂无内容</div>';
   if(state.issueDetailTab==='conversations')void renderIssueConversations(issue,host);
+  if(state.issueDetailTab==='overview')bindIssueOverviewAssets(issue,data,host);
   renderedIssueClarifyKey=clarifyKey;
   host.querySelectorAll('[data-edit-issue]').forEach(b=>b.onclick=()=>{closeIssueDrawer();openIssue(issue)});
   host.querySelectorAll('[data-dispatch-issue]').forEach(b=>b.onclick=()=>triggerIssue(b.dataset.dispatchIssue,b.dataset.workflow));
@@ -532,6 +533,83 @@ function issueTriggerLabel(issue,data,convo){
   if(data.task||data.run)return taskTriggerInfo(data.task).label;
   return issueWithoutSOP(issue)?'对话处理':'尚未触发';
 }
+function bindIssueOverviewAssets(issue,data,host){
+  if(typeof enhanceMarkdownHtmlBlocks==='function')enhanceMarkdownHtmlBlocks(host);
+  const attachments=Array.isArray(data.attachments)?data.attachments:[];
+  const allImages=[
+    ...(data.images||[]).map(img=>({kind:'image',name:img.name||'需求图片',url:`/api/issues/${encodeURIComponent(issue.id)}/images/${encodeURIComponent(img.id)}`,downloadUrl:`/api/issues/${encodeURIComponent(issue.id)}/images/${encodeURIComponent(img.id)}`})),
+    ...attachments.filter(a=>a.kind==='image').map(att=>({kind:'image',name:att.name||'需求图片',size:att.size,url:issueAttachmentURL(issue.id,att.id),downloadUrl:issueAttachmentURL(issue.id,att.id,{download:'1'})})),
+  ];
+  host.querySelectorAll('[data-preview-issue-img]').forEach(btn=>{
+    btn.onclick=()=>{
+      const item=allImages[Number(btn.dataset.previewIssueImg)];
+      if(item)openReqAssetPreview(item);
+    };
+  });
+  host.querySelectorAll('[data-select-proto]').forEach(btn=>{
+    btn.onclick=()=>{
+      state.issueProtoIndex=Number(btn.dataset.selectProto)||0;
+      renderIssueDetailTab();
+    };
+  });
+  host.querySelectorAll('[data-expand-issue-att]').forEach(btn=>{
+    btn.onclick=()=>{
+      const att=attachments.find(a=>a.id===btn.dataset.expandIssueAtt);
+      if(!att)return;
+      openReqAssetPreview({
+        kind:att.kind,
+        name:att.name,
+        size:att.size,
+        url:att.kind==='image'?issueAttachmentURL(issue.id,att.id):'',
+        previewUrl:att.kind==='html'?issueAttachmentURL(issue.id,att.id,{preview:'1'}):'',
+        textUrl:issueAttachmentURL(issue.id,att.id,{preview:'1'}),
+        downloadUrl:issueAttachmentURL(issue.id,att.id,{download:'1'}),
+      });
+    };
+  });
+  host.querySelectorAll('[data-delete-issue-att]').forEach(btn=>{
+    btn.onclick=async e=>{
+      e.stopPropagation();
+      const attId=btn.dataset.deleteIssueAtt;
+      const att=attachments.find(a=>a.id===attId);
+      const ok=await afConfirm({title:'移除需求附件',message:`确定移除「${att?.name||'该附件'}」吗？`,confirmText:'移除',danger:true});
+      if(!ok)return;
+      try{
+        await api(`/api/issues/${encodeURIComponent(issue.id)}/attachments/${encodeURIComponent(attId)}`,{method:'DELETE'});
+        data.attachments=attachments.filter(a=>a.id!==attId);
+        renderIssueDetailTab();
+        toast('已移除附件','ok');
+      }catch(err){toast(err.message,'err')}
+    };
+  });
+  const uploadFiles=async files=>{
+    const {accepted,error}=validateReqAttachmentAddition(attachments,files);
+    if(error)toast(error,'err');
+    if(!accepted.length)return;
+    const form=new FormData();
+    accepted.forEach(item=>form.append('attachments',item.file,item.name||item.file.name||'attachment'));
+    try{
+      const added=await api(`/api/issues/${encodeURIComponent(issue.id)}/attachments`,{method:'POST',body:form});
+      accepted.forEach(item=>{if(item.url)URL.revokeObjectURL(item.url)});
+      data.attachments=[...attachments,...(added||[])];
+      renderIssueDetailTab();
+      toast(`已上传 ${(added||[]).length} 个附件`,'ok');
+    }catch(err){
+      accepted.forEach(item=>{if(item.url)URL.revokeObjectURL(item.url)});
+      toast(err.message,'err');
+    }
+  };
+  const fileInput=host.querySelector('#issueDrawerFileInput');
+  host.querySelector('[data-drawer-add-att]')?.addEventListener('click',()=>fileInput?.click());
+  fileInput?.addEventListener('change',e=>{
+    const files=Array.from(e.target.files||[]);
+    e.target.value='';
+    if(files.length)void uploadFiles(files);
+  });
+  host.querySelector('[data-drawer-add-html]')?.addEventListener('click',()=>{
+    openHtmlPrototypeComposer(file=>void uploadFiles([file]));
+  });
+}
 function overviewPane(issue,data){
   const project=(state.data.projects||[]).find(p=>p.id===issue.projectId),workflow=(state.data.workflows||[]).find(w=>w.id===(issue.workflowId||project?.workflowId)),repo=(state.data.repositories||[]).find(r=>r.id===(issue.repositoryId||project?.defaultRepositoryId));
   // 对话工作区不是 LOOP 运行：不提供运行、日志和 LOOP 操作入口。
@@ -555,14 +633,89 @@ function overviewPane(issue,data){
     :`<div class="issue-outcome ${out.key}"><b>${escapeHTML(out.title)}</b><p>${escapeHTML(out.body)}</p><div class="issue-outcome-actions">${actions}</div></div>`;
   const facts=`<div class="detail-grid">${drawerFact('责任人',issueAssigneeName(issue)||'未指定')}${drawerFact('优先级',issuePriorityLabel(issue.priority))}${drawerFact('来源',issueSourceLabel(issue))}${metricsIssueSource(issue)==='local'?drawerFact('统计关联 TAPD',escapeHTML(issue.tapdId||'未绑定（仍参与统计）')):''}${drawerFact('触发方式',escapeHTML(issueTriggerLabel(issue,data,convo)))}${drawerFact('关联 LOOP',convo?'无 · 对话里直接改代码':(issueWithoutSOP(issue)?'不使用 LOOP':escapeHTML(workflow?.name||'未关联')))}${drawerFact('代码仓库',escapeHTML(repo?.name||'未绑定'))}${convo?drawerFact('工作分支',escapeHTML(conversationWorkBranchNames(issue,data)||'—')):drawerFact('继续开发分支',escapeHTML(storedIssueWorkBranch(issue)||'自动新建'))}</div>`;
   const description=issue.description?`<div class="markdown-body">${renderRequirementMarkdown(issue.description)}</div>`:'';
-  const images=(data.images||[]).map(image=>{
-    const url=`/api/issues/${encodeURIComponent(issue.id)}/images/${encodeURIComponent(image.id)}`;
-    const name=escapeHTML(image.name||'需求图片');
-    return `<li><a href="${url}" target="_blank" rel="noopener noreferrer"><img src="${url}" alt="${name}" loading="lazy"></a></li>`;
+  const attachments=Array.isArray(data.attachments)?data.attachments:[];
+  const legacyImages=(data.images||[]).map(image=>({
+    id:image.id,
+    name:image.name||'需求图片',
+    url:`/api/issues/${encodeURIComponent(issue.id)}/images/${encodeURIComponent(image.id)}`,
+    downloadUrl:`/api/issues/${encodeURIComponent(issue.id)}/images/${encodeURIComponent(image.id)}`,
+    isAttachment:false,
+  }));
+  const attachmentImages=attachments.filter(a=>a.kind==='image').map(att=>({
+    id:att.id,
+    name:att.name||'需求图片',
+    size:att.size,
+    url:issueAttachmentURL(issue.id,att.id),
+    downloadUrl:issueAttachmentURL(issue.id,att.id,{download:'1'}),
+    isAttachment:true,
+  }));
+  const allImages=[...legacyImages,...attachmentImages];
+  const imagesHTML=allImages.map((img,idx)=>{
+    const name=escapeHTML(img.name);
+    const del=img.isAttachment?`<button type="button" class="issue-att-del-chip" data-delete-issue-att="${escapeHTML(img.id)}" aria-label="删除图片 ${name}">×</button>`:'';
+    return `<li class="issue-desc-img-item"><button type="button" class="issue-desc-img-btn" data-preview-issue-img="${idx}" aria-label="预览图片 ${name}"><img src="${escapeHTML(img.url)}" alt="${name}" loading="lazy"></button>${del}</li>`;
   }).join('');
-  const gallery=images?`<ul class="issue-description-images" aria-label="需求图片">${images}</ul>`:'';
+  const gallery=imagesHTML?`<ul class="issue-description-images" aria-label="需求图片">${imagesHTML}</ul>`:'';
+
+  const htmlProtos=attachments.filter(a=>a.kind==='html');
+  let htmlProtoSection='';
+  if(htmlProtos.length){
+    const activeIdx=Math.min(Math.max(Number(state.issueProtoIndex)||0,0),htmlProtos.length-1);
+    const active=htmlProtos[activeIdx];
+    const previewUrl=issueAttachmentURL(issue.id,active.id,{preview:'1'});
+    const downloadUrl=issueAttachmentURL(issue.id,active.id,{download:'1'});
+    const tabs=htmlProtos.length>1?`<div class="issue-proto-tabs">${htmlProtos.map((p,i)=>`<button type="button" class="button quiet small${i===activeIdx?' is-active':''}" data-select-proto="${i}">${escapeHTML(p.name)}</button>`).join('')}</div>`:'';
+    htmlProtoSection=`<section class="issue-proto-section" aria-label="HTML 原型">
+      <div class="issue-proto-head">
+        <div class="issue-proto-title">
+          <span class="req-asset-kind-pill" data-kind="html">HTML 原型</span>
+          <b>${escapeHTML(active.name)}</b>
+          <span class="req-asset-size">${formatAttachmentSize(active.size)}</span>
+        </div>
+        <div class="issue-proto-actions">
+          <button type="button" class="button ghost small" data-expand-issue-att="${escapeHTML(active.id)}">放大预览</button>
+          <a class="button ghost small" href="${escapeHTML(downloadUrl)}" download="${escapeHTML(active.name)}">下载</a>
+          <button type="button" class="button ghost small" data-delete-issue-att="${escapeHTML(active.id)}">删除</button>
+        </div>
+      </div>
+      ${tabs}
+      <div class="issue-proto-frame-wrap">
+        <iframe class="issue-proto-frame" title="${escapeHTML(active.name)}" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer" src="${escapeHTML(previewUrl)}"></iframe>
+      </div>
+    </section>`;
+  }
+
+  const docAndFileAtts=attachments.filter(a=>a.kind!=='image'&&a.kind!=='html');
+  const attRows=docAndFileAtts.map(att=>{
+    const name=escapeHTML(att.name);
+    const badge=escapeHTML(reqAttachmentBadgeText(att.name,att.kind));
+    const canPreview=att.kind==='markdown'||isTextPreviewableAttachment(att.name,att.kind);
+    const downloadUrl=issueAttachmentURL(issue.id,att.id,{download:'1'});
+    return `<li class="issue-att-row">
+      <span class="req-asset-kind-pill" data-kind="${escapeHTML(att.kind)}">${badge}</span>
+      <span class="issue-att-row-name" title="${name}">${name}</span>
+      <span class="req-asset-size">${formatAttachmentSize(att.size)}</span>
+      <div class="issue-att-row-actions">
+        ${canPreview?`<button type="button" class="button ghost small" data-expand-issue-att="${escapeHTML(att.id)}">预览</button>`:''}
+        <a class="button ghost small" href="${escapeHTML(downloadUrl)}" download="${name}">下载</a>
+        <button type="button" class="button ghost small" data-delete-issue-att="${escapeHTML(att.id)}">删除</button>
+      </div>
+    </li>`;
+  }).join('');
+  const attachmentsBox=`<section class="issue-attachments-section" aria-label="需求附件">
+    <div class="issue-att-sec-head">
+      <span>需求材料${attachments.length?`（${attachments.length}）`:''}</span>
+      <div class="issue-att-sec-btns">
+        <input type="file" id="issueDrawerFileInput" multiple hidden>
+        <button type="button" class="button ghost small" data-drawer-add-att>上传附件 / 图片</button>
+        <button type="button" class="button ghost small" data-drawer-add-html>添加 HTML 原型</button>
+      </div>
+    </div>
+    ${attRows?`<ul class="issue-att-list">${attRows}</ul>`:''}
+  </section>`;
+
   const content=description||gallery?`<div class="detail-desc issue-description">${description}${gallery}</div>`:'';
-  return `<div class="detail-section">${banner}${facts}${content}${clarificationOverviewCard(issue)}</div>`;
+  return `<div class="detail-section">${banner}${facts}${content}${htmlProtoSection}${attachmentsBox}${clarificationOverviewCard(issue)}</div>`;
 }
 function clarifyHistoryHTML(c){
   const rows=[];

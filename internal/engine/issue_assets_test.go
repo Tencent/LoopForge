@@ -1,0 +1,64 @@
+package engine
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/repo"
+)
+
+func TestMaterializeAndRunnerIssueAssets(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	issue := domain.Issue{ID: "issue-engine-att", ProjectID: "platform", Title: "With prototype"}
+	img := repo.IssueImage{ID: "img1", Name: "screen.png", MediaType: "image/png", Data: []byte("\x89PNG\r\n\x1a\n")}
+	md := repo.IssueAttachment{ID: "md1", Name: "prd.md", Kind: repo.IssueAttachmentKindMarkdown, MediaType: "text/markdown; charset=utf-8", Data: []byte("# PRD\n\nBuild checkout")}
+	proto := repo.IssueAttachment{ID: "html1", Name: "prototype.html", Kind: repo.IssueAttachmentKindHTML, MediaType: "text/html; charset=utf-8", Data: []byte("<!doctype html><button>Pay</button>")}
+	bin := repo.IssueAttachment{ID: "pdf1", Name: "spec.pdf", Kind: repo.IssueAttachmentKindFile, MediaType: "application/pdf", Data: []byte("%PDF-1.7\x00\xff")}
+	if err := st.CreateIssueWithAssets(issue, []repo.IssueImage{img}, []repo.IssueAttachment{md, proto, bin}); err != nil {
+		t.Fatalf("CreateIssueWithAssets: %v", err)
+	}
+
+	ws := t.TempDir()
+	manifest, err := materializeIssueAssets(ws, st, issue.ID)
+	if err != nil {
+		t.Fatalf("materializeIssueAssets: %v", err)
+	}
+	for _, want := range []string{"需求附件", "screen.png", "prd.md", "prototype.html", "spec.pdf", "HTML 原型", "Markdown 文档"} {
+		if !strings.Contains(manifest, want) {
+			t.Fatalf("manifest missing %q:\n%s", want, manifest)
+		}
+	}
+	protoPath := filepath.Join(ws, filepath.FromSlash(issueAssetInputRelPath("att", proto.ID, proto.Name)))
+	gotProto, err := os.ReadFile(protoPath)
+	if err != nil || string(gotProto) != string(proto.Data) {
+		t.Fatalf("materialized prototype mismatch: %v %q", err, gotProto)
+	}
+
+	// Runner with transfer=true streams all 4 files by ArtifactID.
+	rManifest, rFiles := runnerIssueAssetInputs(st, issue.ID, true)
+	if len(rFiles) != 4 || !strings.Contains(rManifest, "prototype.html") {
+		t.Fatalf("expected 4 runner input files, got %d (%+v)", len(rFiles), rFiles)
+	}
+	if rFiles[0].ArtifactID != RunnerIssueImagePrefix+"img1" {
+		t.Fatalf("expected image artifact prefix, got %q", rFiles[0].ArtifactID)
+	}
+	if rFiles[1].ArtifactID != RunnerIssueAttachmentPrefix+"md1" {
+		t.Fatalf("expected attachment artifact prefix, got %q", rFiles[1].ArtifactID)
+	}
+
+	// Legacy runner with transfer=false inlines UTF-8 text attachments (md + html) and skips binary.
+	_, inlineFiles := runnerIssueAssetInputs(st, issue.ID, false)
+	if len(inlineFiles) != 2 {
+		t.Fatalf("expected 2 inline text files for legacy runner, got %d (%+v)", len(inlineFiles), inlineFiles)
+	}
+	if inlineFiles[0].Content != string(md.Data) || inlineFiles[1].Content != string(proto.Data) {
+		t.Fatalf("unexpected inline contents: %+v", inlineFiles)
+	}
+}

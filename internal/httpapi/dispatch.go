@@ -157,6 +157,9 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 		repositories = append(repositories, rc)
 	}
 	input := issue.Title + "\n\n" + issue.Description
+	if summary := issueAssetsPromptSummary(d.repo, issue.ID); summary != "" {
+		input += "\n\n" + summary
+	}
 	if block := issue.IdentityBlock(); block != "" {
 		input += "\n\n" + block
 	}
