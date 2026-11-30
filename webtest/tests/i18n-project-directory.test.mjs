@@ -77,6 +77,17 @@ test('English mode translates the project read-permission error', async t => {
     "Only project members, the project owner or a platform administrator can view this project's content");
 });
 
+test('English mode translates the project list search box and filter labels', async t => {
+  const app = await directoryApp(t);
+  const search = app.document.querySelector('#projectAdminSearch');
+  assert.ok(search, 'the project list has a search box');
+  for (const value of [search.getAttribute('placeholder'), search.getAttribute('aria-label'),
+    app.document.querySelector('#projectAdminFilters').getAttribute('aria-label')]) {
+    assert.ok(value, 'label present');
+    assert.doesNotMatch(app.window.lfTranslate(value), HAN, value);
+  }
+});
+
 test('Chinese mode keeps the project card labels in Chinese', async t => {
   const app = await loadApp();
   t.after(app.close);

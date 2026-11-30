@@ -538,9 +538,12 @@ async function loadProjectJoinRequests(force){
     }
     // Fetch the authoritative roster: an old approval must not re-add a user who was later removed.
     await Promise.all([...approved].map(id=>refreshProjectJoinMembers(id,{allowAdd:true})));
-    // A project missing from the list was unreadable until this approval: its
-    // repositories, LOOPs and requirements were never loaded either.
-    if([...approved].some(id=>!projects.has(id)))await reloadMembershipScopedData();
+    // A project the roster read just added was unreadable until this approval:
+    // its repositories, LOOPs and requirements were never loaded either. An old
+    // approval for a project the user was later removed from stays out of the
+    // list (the read is refused), so it must not reload the shell on every visit.
+    const listed=new Set((state.data.projects||[]).map(p=>p.id));
+    if([...approved].some(id=>!projects.has(id)&&listed.has(id)))await reloadMembershipScopedData();
     if(approved.size){state.projectDirectoryLoadedAt=0;renderProjectSwitcher()}
     if(projectJoinRequestsRefresh!==refresh)return;
     if(refresh.stale)return loadProjectJoinRequests(true);

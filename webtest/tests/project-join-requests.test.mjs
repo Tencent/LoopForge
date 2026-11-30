@@ -383,6 +383,23 @@ test('an approved join loads the new project repositories, LOOPs and requirement
   assert.ok([...app.document.querySelectorAll('#projectSwitcher option')].some(o => o.value === 'project-2'));
 });
 
+test('an old approval for a project the applicant was removed from does not reload the shell', async t => {
+  const app = await projectApp(t);
+  // The request stays approved after the owner removes the member, but the
+  // project read is refused: nothing new can be loaded, on any visit.
+  app.evaluate(`state.currentUser={id:3,loginName:'applicant'};state.projectAdminDetailId=null`);
+  app.router.get('/api/project-join-requests', [{ id: 73, projectId: 'project-gone', userId: 3, role: 'member', status: 'approved' }]);
+  app.router.get('/api/projects/project-gone', { status: 403, body: { error: '只有项目成员、项目 Owner 或平台管理员可以查看该项目的内容' } });
+  await settle();
+  const before = app.router.calls.length;
+  await app.evaluate('loadProjectJoinRequests(true)');
+  await app.evaluate('loadProjectJoinRequests(true)');
+  const calls = app.router.calls.slice(before);
+  assert.equal(calls.filter(c => c.path === '/api/projects/project-gone').length, 2);
+  assert.equal(calls.some(c => c.path === '/api/bootstrap' || c.path === '/api/issues'), false);
+  assert.equal(app.evaluate("state.data.projects.some(p=>p.id==='project-gone')"), false);
+});
+
 test('an approval for a project already on the page does not reload the shell', async t => {
   const app = await projectApp(t);
   // The owner sees their own approved request on every first load: the project
