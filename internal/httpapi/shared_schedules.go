@@ -65,6 +65,7 @@ func (h *scheduleHandlers) requireScheduleJob(c *gin.Context, job domain.Schedul
 }
 func (h *scheduleHandlers) visibleScheduleJobs(r *http.Request, jobs []domain.ScheduleJob) []domain.ScheduleJob {
 	out := make([]domain.ScheduleJob, 0, len(jobs))
+	var sessionIDs []string
 	for _, job := range jobs {
 		if h.scheduleJobAllowed(r, job, false) {
 			if job.SharedTaskID != "" {
@@ -76,7 +77,21 @@ func (h *scheduleHandlers) visibleScheduleJobs(r *http.Request, jobs []domain.Sc
 					job.References = refs
 				}
 			}
+			job.LastSessionGone = false
+			if job.LastSessionID != "" && job.LastStatus != "running" {
+				sessionIDs = append(sessionIDs, job.LastSessionID)
+			}
 			out = append(out, job)
+		}
+	}
+	if len(sessionIDs) > 0 {
+		exists := h.repo.ExistingAssistantSessionIDs(sessionIDs)
+		for i := range out {
+			if out[i].LastSessionID != "" && out[i].LastStatus != "running" {
+				if alive, checked := exists[out[i].LastSessionID]; checked && !alive {
+					out[i].LastSessionGone = true
+				}
+			}
 		}
 	}
 	return out
@@ -149,7 +164,7 @@ func (h *scheduleHandlers) publishSharedSchedule(c *gin.Context) {
 		input.Parameters = []domain.ScheduleParameter{}
 	}
 	project, _ := h.repo.Project(job.ProjectID)
-	v := domain.SharedScheduleVersion{Name: strings.TrimSpace(input.Name), Description: strings.TrimSpace(input.Description), Prompt: strings.TrimSpace(input.Prompt), Parameters: input.Parameters, ChangeNote: strings.TrimSpace(input.ChangeNote), Model: job.AssistantModel, Cron: job.Cron, IntervalSec: job.IntervalSec, SourceProjectName: project.Name}
+	v := domain.SharedScheduleVersion{Name: strings.TrimSpace(input.Name), Description: strings.TrimSpace(input.Description), Prompt: strings.TrimSpace(input.Prompt), Parameters: input.Parameters, ChangeNote: strings.TrimSpace(input.ChangeNote), Model: job.AssistantModel, Cron: job.Cron, IntervalSec: job.IntervalSec, TimeoutMinutes: job.TimeoutMinutes, SourceProjectName: project.Name}
 	if v.Name == "" {
 		v.Name = job.Name
 	}
@@ -229,9 +244,12 @@ func (h *scheduleHandlers) bindSharedSchedule(c *gin.Context, job *domain.Schedu
 	if job.AssistantModel == "" {
 		job.AssistantModel = v.Model
 	}
-	if job.ID == "" && job.Cron == "" && job.IntervalSec == 0 {
+	if prior.ID == "" && job.Cron == "" && job.IntervalSec == 0 {
 		job.Cron = v.Cron
 		job.IntervalSec = v.IntervalSec
+	}
+	if prior.ID == "" && job.TimeoutMinutes == 0 && v.TimeoutMinutes > 0 {
+		job.TimeoutMinutes = v.TimeoutMinutes
 	}
 	return true
 }

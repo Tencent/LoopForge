@@ -1,4 +1,5 @@
 import { mergeActivity } from "./activity.js";
+import { formatLineRange, parseCodeBlockMeta } from "./code-block.js";
 import { actionName } from "./platform.js";
 export async function api(path, options = {}) {
   const headers = { accept: "application/json", ...options.headers };
@@ -41,11 +42,25 @@ export function formatElapsed(seconds) {
   const rest = seconds % 60;
   return `${hours ? `${hours}小时` : ""}${minutes ? `${minutes}分钟` : ""}${rest || (!hours && !minutes) ? `${rest}秒` : ""}`;
 }
+export function formatFileSize(size) {
+  const n = Number(size) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
 export const attachmentURL = (attachment, sessionId) =>
   attachment.id?.startsWith("local-attachment-") &&
   /^data:[^,]*;base64,/.test(attachment.localDataUrl || "")
     ? attachment.localDataUrl
     : `/api/assistant/attachments/${encodeURIComponent(attachment.id)}?sessionId=${encodeURIComponent(sessionId)}`;
+export function attachmentThumbnailURL(url, mimeType) {
+  if (!url?.startsWith("/api/assistant/attachments/") ||
+      !["image/png", "image/jpeg", "image/webp"].includes(mimeType)) return url;
+  const preview = new URL(url, window.location.origin);
+  preview.searchParams.set("view", "thumbnail");
+  return preview.pathname + preview.search;
+}
+
 export function newId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   return (
@@ -81,11 +96,20 @@ export function visibleText(message) {
   }
   return text;
 }
+// Stored index of session.messages[0]. A view=recent tail starts later in the
+// transcript; anything named after a message position (draft-<index>-<n>,
+// block-<index>-<n>) must use the stored index so it keeps naming the same
+// message once the full transcript replaces the tail.
+export function messageOffset(session) {
+  return session?.messagesPartial ? Math.max(0, Number(session.messagesOffset) || 0) : 0;
+}
 export function collectArtifacts(session) {
   if (!session) return [];
   const artifacts = [];
   const seen = new Set();
-  (session.messages || []).forEach((message, messageIndex) => {
+  const offset = messageOffset(session);
+  (session.messages || []).forEach((message, position) => {
+    const messageIndex = offset + position;
     for (const attachment of message.attachments || []) {
       if (seen.has(attachment.id)) continue;
       seen.add(attachment.id);
@@ -95,6 +119,8 @@ export function collectArtifacts(session) {
         source: message.role === "assistant" ? "AI 生成" : "上传的文件",
         url: attachmentURL(attachment, session.id),
         messageIndex,
+        knowledgeReads:
+          message.role === "assistant" ? message.knowledgeReads || null : null,
       });
     }
     if (message.role !== "assistant") return;
@@ -177,12 +203,15 @@ export function collectArtifacts(session) {
     );
     for (const [index, match] of [...blocks].entries()) {
       const label = match[1].trim();
-      const language = label.split(/\s/)[0].toLowerCase();
-      const type = ["mermaid", "svg", "html", "slides", "ppt"].includes(
-        language,
-      )
-        ? language
-        : "code";
+      const firstSpace = label.search(/\s/);
+      const rawLang = firstSpace === -1 ? label : label.slice(0, firstSpace);
+      const rawMeta = firstSpace === -1 ? "" : label.slice(firstSpace + 1).trim();
+      const meta = parseCodeBlockMeta(rawLang, rawMeta);
+      const language = meta.language;
+      const type = meta.visual ? language : "code";
+      const fileExt = meta.filePath.includes(".")
+        ? meta.filePath.split(".").pop().toLowerCase()
+        : "";
       const extension =
         {
           mermaid: "mmd",
@@ -195,20 +224,28 @@ export function collectArtifacts(session) {
           ppt: "pptx",
           json: "json",
         }[language] ||
+        fileExt ||
         language ||
         "txt";
       const named = label.match(/(?:filename=|title=)["']?([^\s"']+)/)?.[1];
+      const fileName = meta.filePath
+        ? meta.filePath.split(/[\\/]/).filter(Boolean).pop()
+        : "";
+      const lineRange = formatLineRange(meta.startLine, meta.endLine);
       artifacts.push({
         id: `block-${messageIndex}-${index}`,
         name:
           named ||
+          fileName ||
           `${{ svg: "图像", mermaid: "流程图", html: "网页", slides: "演示文稿", ppt: "演示文稿" }[language] || "代码"}-${messageIndex + 1}-${index + 1}.${extension}`,
         kind: type,
         content: match[2],
         language,
         mimeType: type === "svg" ? "image/svg+xml" : "text/plain",
         messageIndex,
-        source: "AI 生成",
+        source: meta.filePath
+          ? `代码引用 · ${meta.filePath}${lineRange ? `:${lineRange}` : ""}`
+          : "AI 生成",
       });
     }
   });
@@ -397,15 +434,22 @@ export function restoreStream(snapshot) {
 // model-resume instruction as something the user typed. Validate the preceding
 // saved receipt; ordinary user text must never be hidden by a prefix match.
 // Mirrors assistantProposalDeclinedText and assistantProposalExpiredText.
-const PROPOSAL_DECLINED = "不走 SOP，这件事由你直接完成。";
-const PROPOSAL_EXPIRED = "SOP 建议超时未确认，这件事由你直接完成。";
+// Conversations saved before the LOOP rename still hold the SOP wording.
+const PROPOSAL_DECLINED = [
+  "不走 LOOP，这件事由你直接完成。",
+  "不走 SOP，这件事由你直接完成。",
+];
+const PROPOSAL_EXPIRED = [
+  "LOOP 建议超时未确认，这件事由你直接完成。",
+  "SOP 建议超时未确认，这件事由你直接完成。",
+];
 // The card already says it timed out, so the turn that hands the work back
 // is not shown.
 export function isProposalTimeout(message, previous) {
   return (
     message?.role === "user" &&
     message.trigger === "proposal_timeout" &&
-    message.content === PROPOSAL_EXPIRED &&
+    PROPOSAL_EXPIRED.includes(message.content) &&
     previous?.role === "assistant" &&
     (parseReply(previous).drafts || []).some(
       (d) => d.proposal && d.decision === "expired",
@@ -415,11 +459,11 @@ export function isProposalTimeout(message, previous) {
 
 export function confirmationCaption(message, previous) {
   if (message?.role !== "user" || previous?.role !== "assistant") return "";
-  if (message.content === PROPOSAL_DECLINED)
+  if (PROPOSAL_DECLINED.includes(message.content))
     return (parseReply(previous).drafts || []).some(
       (d) => d.proposal && ["declined", "muted"].includes(d.decision),
     )
-      ? "不走 SOP，让 AI 助手自己做"
+      ? "不走 LOOP，让 AI 助手自己做"
       : "";
   const match =
     /^已确认并执行 ([a-z_]+)。请核对这条草稿的保存回执，继续完成原始请求；不要重复刚才的写入，下一项需要确认时提交草稿，全部完成时总结实际结果。$/.exec(

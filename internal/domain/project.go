@@ -25,7 +25,11 @@ type Project struct {
 	DefaultRepositoryID string            `json:"defaultRepositoryId,omitempty"`
 	OwnerID             int64             `json:"ownerId,omitempty"`
 	Members             []ProjectMember   `json:"members,omitempty"`
-	RunEval             RunEvalPolicy     `json:"runEval,omitempty"`
+	// MembersVersion is an opaque snapshot token for replacing the member list.
+	MembersVersion string              `json:"membersVersion,omitempty"`
+	RunEval         RunEvalPolicy       `json:"runEval,omitempty"`
+	SOPDetection    *SOPDetectionConfig `json:"sopDetection,omitempty"`
+	EvolutionBudget *EvoBudgetConfig    `json:"evolutionBudget,omitempty"`
 	// Deprecated project-level credential fields are kept only so old payloads
 	// can be decoded and scrubbed by the schema migration.
 	GitToken                     string    `json:"-"`
@@ -35,13 +39,16 @@ type Project struct {
 	CodeBuddyInternetEnvironment string    `json:"-"`
 	TAPDWorkspaceID              string    `json:"tapdWorkspaceId,omitempty"`
 	TAPDIterationID              string    `json:"tapdIterationId,omitempty"`
-	CreatedAt                    time.Time `json:"createdAt"`
-	UpdatedAt                    time.Time `json:"updatedAt"`
+	CreatedAt                    time.Time `json:"createdAt,omitzero"`
+	UpdatedAt                    time.Time `json:"updatedAt,omitzero"`
 	// ArchivedAt marks a deleted project. It is hidden from project lists and
 	// syncs but its requirements, runs and settings are kept so it can be
 	// restored; the id stays taken.
 	ArchivedAt *time.Time `json:"archivedAt,omitempty"`
 	ArchivedBy int64      `json:"archivedBy,omitempty"`
+	// Restricted is set only in directory/discovery listings (e.g. GET /api/projects?scope=all)
+	// for projects the caller has not joined yet; sensitive project details are stripped.
+	Restricted bool `json:"restricted,omitempty"`
 }
 
 func PublicProject(p Project) Project {
@@ -49,7 +56,23 @@ func PublicProject(p Project) Project {
 	p.GitHubCredentialConfigured = false
 	p.CodeBuddyAPIKey = ""
 	p.CodeBuddyAPIKeyConfigured = false
+	p.SOPDetection = nil // RSI exposes only the public detection controls.
+	p.Restricted = false
 	return p
+}
+
+// PublicProjectSummary returns the minimal card fields needed to discover and
+// request to join a project without exposing description, members,
+// repositories, SOPs, or tracker configuration to non-members.
+func PublicProjectSummary(p Project) Project {
+	return Project{
+		ID:         p.ID,
+		Key:        p.Key,
+		Name:       p.Name,
+		Color:      p.Color,
+		OwnerID:    p.OwnerID,
+		Restricted: true,
+	}
 }
 
 func PublicProjects(items []Project) []Project {
@@ -65,14 +88,68 @@ type ProjectMember struct {
 	Role   string `json:"role"` // maintainer, member, viewer
 }
 
+const (
+	ProjectRoleMaintainer = "maintainer"
+	ProjectRoleMember     = "member"
+	ProjectRoleViewer     = "viewer"
+)
+
+// NormalizeProjectMemberRole maps an empty role to member and reports whether
+// the role is one of maintainer, member or viewer.
+func NormalizeProjectMemberRole(role string) (string, bool) {
+	switch r := strings.ToLower(strings.TrimSpace(role)); r {
+	case "":
+		return ProjectRoleMember, true
+	case ProjectRoleMaintainer, ProjectRoleMember, ProjectRoleViewer:
+		return r, true
+	default:
+		return r, false
+	}
+}
+
+// HasMember checks explicit project membership, including the owner and viewer role.
+func (p Project) HasMember(userID int64) bool {
+	if userID <= 0 {
+		return false
+	}
+	if p.OwnerID == userID {
+		return true
+	}
+	for _, member := range p.Members {
+		if member.UserID == userID {
+			return true
+		}
+	}
+	return false
+}
+
+// HasWritableMember checks explicit project membership, including the owner.
+func (p Project) HasWritableMember(userID int64) bool {
+	if userID <= 0 {
+		return false
+	}
+	if p.OwnerID == userID {
+		return true
+	}
+	for _, member := range p.Members {
+		if member.UserID == userID && !strings.EqualFold(strings.TrimSpace(member.Role), ProjectRoleViewer) {
+			return true
+		}
+	}
+	return false
+}
+
 // RepositoryProviderSSH uses Git transport only; it has no hosting API adapter.
 const RepositoryProviderSSH = "ssh"
 
 // RepositoryProviderHTTPS uses Git transport without a hosting API adapter.
 const RepositoryProviderHTTPS = "https"
 
+// RepositoryProviderHTTP uses plaintext Git transport without a hosting API adapter.
+const RepositoryProviderHTTP = "http"
+
 func GitOnlyRepositoryProvider(provider string) bool {
-	return provider == RepositoryProviderSSH || provider == RepositoryProviderHTTPS
+	return provider == RepositoryProviderSSH || provider == RepositoryProviderHTTPS || provider == RepositoryProviderHTTP
 }
 
 type Repository struct {
@@ -93,6 +170,8 @@ type Repository struct {
 	IntegrateBranch            string    `json:"integrateBranch,omitempty"`
 	CreatedAt                  time.Time `json:"createdAt"`
 	UpdatedAt                  time.Time `json:"updatedAt"`
+
+	WorkBranchNaming *WorkBranchNaming `json:"workBranchNaming,omitempty"`
 }
 
 // PublicRepository strips the git token for API responses. Clone/push still
@@ -150,11 +229,9 @@ type RepositoryContext struct {
 	// be read, built and tested, but is never committed or pushed. It is the
 	// only way to sit on a shared branch such as preview.
 	ReadOnly bool `json:"readOnly,omitempty"`
-	// WorkspaceDir is the first-level sub-directory of the run workspace this
-	// repository is checked out into (slash-separated, relative). Empty is
-	// only kept for persisted legacy runs that already checked out at the
-	// workspace root; new runs always get a sub-directory so SOP deliverables
-	// at the run root cannot pollute the git checkout.
+	// WorkspaceDir is the workspace-relative checkout path. New checkouts
+	// default to a first-level directory. An existing checkout can be at the
+	// workspace root (empty) or in a nested directory.
 	WorkspaceDir string `json:"workspaceDir,omitempty"`
 }
 
@@ -356,7 +433,7 @@ func NormalizeRepositoryDirName(rc RepositoryContext) string {
 
 // AssignRepositoryDirs fills WorkspaceDir so every bound repository is
 // checked out into a unique first-level sub-directory of the run workspace.
-// SOP deliverables such as fix-plan.md stay at the run root and never enter
+// LOOP deliverables such as fix-plan.md stay at the run root and never enter
 // a git checkout.
 func AssignRepositoryDirs(repositories []RepositoryContext) {
 	used := map[string]bool{}

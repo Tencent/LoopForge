@@ -16,6 +16,7 @@ import (
 	"agentflow/internal/auth"
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
 )
@@ -147,6 +148,8 @@ func TestInstallCLIPutsOpenCodeOnTheConversationPath(t *testing.T) {
 }
 
 func TestInstallCLIContinuesAfterTheBrowserGoesAway(t *testing.T) {
+	resetCLIInstallJobs(t)
+	withoutGlobalCLIs(t)
 	root := t.TempDir()
 	npm := t.TempDir()
 	script := `#!/bin/sh
@@ -191,15 +194,21 @@ chmod 755 "$prefix/node_modules/.bin/$NPM_TEST_BIN"
 	case <-time.After(time.Second):
 		t.Fatal("handler waited for the install after the browser left")
 	}
-	binary := filepath.Join(root, "pi", "current", "node_modules", ".bin", "pi")
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if fileExecutable(binary) {
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
+	cliInstallJobsMu.Lock()
+	job := cliInstallJobs["pi"]
+	cliInstallJobsMu.Unlock()
+	if job == nil {
+		t.Fatal("install was not started")
 	}
-	t.Fatal("install stopped when the browser left")
+	binary := filepath.Join(root, "pi", "current", "node_modules", ".bin", "pi")
+	select {
+	case <-job.done:
+		if !fileExecutable(binary) {
+			t.Fatalf("install did not produce an executable: %s", job.state.Error)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("install stopped when the browser left")
+	}
 }
 
 func TestInstallStatusSurvivesAReload(t *testing.T) {
@@ -207,8 +216,11 @@ func TestInstallStatusSurvivesAReload(t *testing.T) {
 	withoutGlobalCLIs(t)
 	root := t.TempDir()
 	npm := t.TempDir()
+	release := filepath.Join(t.TempDir(), "release")
+	logPath := filepath.Join(t.TempDir(), "npm.log")
 	script := `#!/bin/sh
-sleep 0.4
+printf 'install\n' >> "$NPM_TEST_LOG"
+while [ ! -e "$NPM_TEST_RELEASE" ]; do sleep 0.02; done
 prefix=""
 prev=""
 for arg in "$@"; do
@@ -239,57 +251,85 @@ chmod 755 "$prefix/node_modules/.bin/$NPM_TEST_BIN"
 	t.Setenv("AGENTFLOW_DSH_BIN", "")
 	t.Setenv("AGENTFLOW_RUNTIME_CLI_DIR", root)
 	t.Setenv("NPM_TEST_BIN", "dsh")
+	t.Setenv("NPM_TEST_LOG", logPath)
+	t.Setenv("NPM_TEST_RELEASE", release)
 
 	h := &assistantHandlers{deps: &deps{}}
 	user := domainUserToAuth(domain.User{ID: 1, LoginName: "lab"})
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	req := httptest.NewRequest(http.MethodPost, "/api/assistant/cli-install", strings.NewReader(`{"engine":"dsh"}`))
-	req.Header.Set("Content-Type", "application/json")
-	req = req.WithContext(context.WithValue(ctx, requestUserContextKey{}, user))
-	rec := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(rec)
-	c.Request = req
-	returned := make(chan struct{})
-	go func() {
-		h.installCLI(c)
-		close(returned)
-	}()
+	rec := postCLIInstallWithPreference(t, h, user, `{"engine":"dsh"}`, "respond-async")
+	cliInstallJobsMu.Lock()
+	job := cliInstallJobs["dsh"]
+	cliInstallJobsMu.Unlock()
+	if job == nil {
+		t.Fatalf("no background job: %d %s", rec.Code, rec.Body.String())
+	}
+	t.Cleanup(func() {
+		_ = os.WriteFile(release, nil, 0o600)
+		select {
+		case <-job.done:
+		case <-time.After(3 * time.Second):
+			t.Error("install did not finish after release")
+		}
+	})
+	if rec.Code != http.StatusAccepted || rec.Header().Get("Preference-Applied") != "respond-async" {
+		t.Fatalf("background submission: %d %s", rec.Code, rec.Body.String())
+	}
+	var submitted cliInstallResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &submitted); err != nil ||
+		submitted.Status != "installing" || submitted.StartedAt.IsZero() {
+		t.Fatalf("submission: %s", rec.Body.String())
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	var progress cliInstallResponse
+	for time.Now().Before(deadline) {
+		status := getCLIInstall(t, h, user, "dsh")
+		if status.Code != http.StatusOK || json.Unmarshal(status.Body.Bytes(), &progress) != nil {
+			t.Fatalf("reload during install: %d %s", status.Code, status.Body.String())
+		}
+		if progress.Phase == runtime.CLIInstallInstalling {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if progress.Status != "installing" || progress.Phase != runtime.CLIInstallInstalling ||
+		!progress.StartedAt.Equal(submitted.StartedAt) || progress.UpdatedAt.Before(progress.StartedAt) ||
+		progress.TotalBytes != 0 {
+		t.Fatalf("npm installation progress: %+v", progress)
+	}
+	rec = postCLIInstallWithPreference(t, h, user, `{"engine":"dsh"}`, "respond-async")
+	var duplicate cliInstallResponse
+	if rec.Code != http.StatusAccepted || json.Unmarshal(rec.Body.Bytes(), &duplicate) != nil ||
+		!duplicate.StartedAt.Equal(submitted.StartedAt) {
+		t.Fatalf("duplicate submission: %d %s", rec.Code, rec.Body.String())
+	}
+
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	select {
-	case <-returned:
-	case <-time.After(time.Second):
-		t.Fatal("handler waited for the install after the browser left")
+	case <-job.done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("install did not continue after reload")
 	}
 	status := getCLIInstall(t, h, user, "dsh")
-	if status.Code != http.StatusOK || !strings.Contains(status.Body.String(), `"status":"installing"`) {
-		t.Fatalf("reload during install: %d %s", status.Code, status.Body.String())
+	if status.Code != http.StatusOK || !strings.Contains(status.Body.String(), `"status":"installed"`) {
+		t.Fatalf("after install: %d %s", status.Code, status.Body.String())
 	}
-	binary := filepath.Join(root, "dsh", "current", "node_modules", ".bin", "dsh")
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if fileExecutable(binary) {
-			status = getCLIInstall(t, h, user, "dsh")
-			if status.Code != http.StatusOK || !strings.Contains(status.Body.String(), `"status":"installed"`) {
-				t.Fatalf("after install: %d %s", status.Code, status.Body.String())
-			}
-			// A finished install does not outlive its executable: once it is
-			// removed the status is missing again, so the button can reinstall.
-			cliInstallJobsMu.Lock()
-			job := cliInstallJobs["dsh"]
-			cliInstallJobsMu.Unlock()
-			<-job.done
-			if err := os.RemoveAll(filepath.Join(root, "dsh", "current")); err != nil {
-				t.Fatal(err)
-			}
-			status = getCLIInstall(t, h, user, "dsh")
-			if status.Code != http.StatusOK || !strings.Contains(status.Body.String(), `"status":"missing"`) {
-				t.Fatalf("after the executable was removed: %d %s", status.Code, status.Body.String())
-			}
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
+	rec = postCLIInstallWithPreference(t, h, user, `{"engine":"dsh"}`, "respond-async")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"installed"`) {
+		t.Fatalf("already installed: %d %s", rec.Code, rec.Body.String())
 	}
-	t.Fatal("install stopped when the page reloaded")
+	if calls, err := os.ReadFile(logPath); err != nil || string(calls) != "install\n" {
+		t.Fatalf("npm calls %q: %v", calls, err)
+	}
+	if err := os.RemoveAll(filepath.Join(root, "dsh", "current")); err != nil {
+		t.Fatal(err)
+	}
+	status = getCLIInstall(t, h, user, "dsh")
+	if status.Code != http.StatusOK || !strings.Contains(status.Body.String(), `"status":"missing"`) {
+		t.Fatalf("after removal: %d %s", status.Code, status.Body.String())
+	}
 }
 
 func TestInstallCLIClearsTheStoredGenerationFailure(t *testing.T) {
@@ -406,8 +446,19 @@ func getCLIInstall(t *testing.T, h *assistantHandlers, user *auth.User, engine s
 
 func postCLIInstall(t *testing.T, h *assistantHandlers, user *auth.User, body string) *httptest.ResponseRecorder {
 	t.Helper()
+	return postCLIInstallWithPreference(t, h, user, body, "")
+}
+
+func postCLIInstallWithPreference(t *testing.T, h *assistantHandlers, user *auth.User, body, prefer string) *httptest.ResponseRecorder {
+	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/api/assistant/cli-install", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
+	if prefer != "" {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		req = req.WithContext(ctx)
+		req.Header.Set("Prefer", prefer)
+	}
 	if user != nil {
 		req = req.WithContext(context.WithValue(req.Context(), requestUserContextKey{}, user))
 	}
@@ -430,3 +481,47 @@ mkdir -p "$prefix/node_modules/.bin"
 printf '#!/bin/sh\necho ok\n' > "$prefix/node_modules/.bin/$NPM_TEST_BIN"
 chmod 755 "$prefix/node_modules/.bin/$NPM_TEST_BIN"
 `
+
+// Discovery before the install cached an empty CodeBuddy catalog; installing
+// from the conversation must list the models on the next read, not an hour
+// later.
+func TestInstallCodeBuddyListsItsModelsImmediately(t *testing.T) {
+	if hostHas("codebuddy") {
+		t.Skip("host codebuddy would hide the on-demand installation")
+	}
+	resetCLIInstallJobs(t)
+	withoutGlobalCLIs(t)
+	root := t.TempDir()
+	npm := t.TempDir()
+	if err := os.WriteFile(filepath.Join(npm, "npm"), []byte(genericInstallNPM), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", npm+string(os.PathListSeparator)+"/usr/bin:/bin")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("AGENTFLOW_MANAGED_CLI_ROOT", "")
+	t.Setenv("AGENTFLOW_CODEBUDDY_BIN", "")
+	t.Setenv("AGENTFLOW_RUNTIME_CLI_DIR", root)
+	t.Setenv("NPM_TEST_LOG", filepath.Join(t.TempDir(), "npm.log"))
+	t.Setenv("NPM_TEST_BIN", "codebuddy")
+	stubCLIModelDiscovery(t)
+	discoverCLIModels = func(context.Context, string, string) []string {
+		if _, err := resolveCodeBuddyBin(); err != nil {
+			return nil
+		}
+		return []string{"deepseek-v4.1-flash"}
+	}
+
+	refreshCLIModels(context.Background(), "ioa", "key")
+	if assistantCatalogLists(loadAssistantModels("ioa", "key"), "deepseek-v4.1-flash") {
+		t.Fatal("models listed before the CLI exists")
+	}
+	h := &assistantHandlers{deps: &deps{}}
+	user := domainUserToAuth(domain.User{ID: 1, LoginName: "lab"})
+	if rec := postCLIInstall(t, h, user, `{"engine":"codebuddy"}`); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"installed":true`) {
+		t.Fatalf("install: %d %s", rec.Code, rec.Body.String())
+	}
+	refreshCLIModels(context.Background(), "ioa", "key")
+	if !assistantCatalogLists(loadAssistantModels("ioa", "key"), "deepseek-v4.1-flash") {
+		t.Fatalf("models after install: %+v", loadAssistantModels("ioa", "key"))
+	}
+}
