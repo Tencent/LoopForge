@@ -172,6 +172,10 @@ test('HuiSelect supports trigger mode, inline mode, search filter, keyboard navi
   const search = api.panel.querySelector('.hui-select-search input');
   search.value = 'deepseek';
   search.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  search.focus();
+  search.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }));
+  search.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true, cancelable: true }));
+  assert.equal(api.isOpen(), true, 'IME Enter in the search box must not choose an option');
   api.panel.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   assert.equal(select.value, 'm1');
   assert.equal(api.isOpen(), false);
