@@ -809,6 +809,12 @@ func (h *catalogHandlers) skills(c *gin.Context) {
 			}
 			// Metadata updates preserve stored files and their source.
 			if ok {
+				// A SkillHub skill is read-only apart from sharing: its name and
+				// description come from the installed version.
+				if existing.Source != nil && existing.Source.Provider == "skillhub" && (v.Name != existing.Name || v.Description != existing.Description) {
+					c.JSON(http.StatusConflict, gin.H{"error": "来自 SkillHub 的技能只读，名称和描述随版本更新，不能直接修改"})
+					return
+				}
 				v.FileRefs = existing.FileRefs
 				v.Files = existing.Files
 				v.Content = existing.Content
