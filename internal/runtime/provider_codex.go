@@ -205,13 +205,23 @@ func codexMCPServerArgs(m domain.MCPServerDefinition, headerEnv map[string]strin
 		if err != nil {
 			return nil, err
 		}
-		if len(headers) > 0 {
-			pairs := make([]string, 0, len(headers))
-			for _, name := range slices.Sorted(maps.Keys(headers)) {
-				variable := fmt.Sprintf("AGENTFLOW_CODEX_MCP_HEADER_%d", len(headerEnv)+1)
-				headerEnv[variable] = headers[name]
-				pairs = append(pairs, fmt.Sprintf("%s = %s", strconv.Quote(name), strconv.Quote(variable)))
+		var pairs, blank []string
+		for _, name := range slices.Sorted(maps.Keys(headers)) {
+			value := headers[name]
+			if strings.Trim(value, " \t") == "" {
+				// Codex skips an env_http_headers variable whose value is
+				// blank, so an explicit empty header is sent as is.
+				blank = append(blank, fmt.Sprintf("%s = %s", strconv.Quote(name), strconv.Quote(value)))
+				continue
 			}
+			variable := fmt.Sprintf("AGENTFLOW_CODEX_MCP_HEADER_%d", len(headerEnv)+1)
+			headerEnv[variable] = value
+			pairs = append(pairs, fmt.Sprintf("%s = %s", strconv.Quote(name), strconv.Quote(variable)))
+		}
+		if len(blank) > 0 {
+			args = append(args, "-c", prefix+"http_headers={ "+strings.Join(blank, ", ")+" }")
+		}
+		if len(pairs) > 0 {
 			args = append(args, "-c", prefix+"env_http_headers={ "+strings.Join(pairs, ", ")+" }")
 		}
 	} else {

@@ -721,32 +721,47 @@ func (h *assistantHandlers) workbenchReferences(c *gin.Context) {
 		}
 		out = append(out, domain.AssistantReference{Type: kind, ID: id, Name: name, ProjectID: objectProject, ProjectName: projectNames[objectProject]})
 	}
-	for _, v := range h.repo.Agents() {
-		add("agent", v.ID, v.Name, v.ProjectID, v.Shared)
+	// A typed lookup (the confirmation card names one LOOP, repository or
+	// target at a time) reads only that kind's table.
+	wants := func(kind string) bool { return kindFilter == "" || kindFilter == kind }
+	if wants("agent") {
+		for _, v := range h.repo.Agents() {
+			add("agent", v.ID, v.Name, v.ProjectID, v.Shared)
+		}
 	}
-	for _, v := range h.repo.Workflows() {
-		add("sop", v.ID, v.Name, v.ProjectID, v.Shared || v.Generic)
+	if wants("sop") {
+		for _, v := range h.repo.Workflows() {
+			add("sop", v.ID, v.Name, v.ProjectID, v.Shared || v.Generic)
+		}
 	}
-	for _, v := range h.repo.Skills() {
-		add("skill", v.ID, v.Name, v.ProjectID, v.Shared)
+	if wants("skill") {
+		for _, v := range h.repo.Skills() {
+			add("skill", v.ID, v.Name, v.ProjectID, v.Shared)
+		}
 	}
-	for _, v := range h.repo.Issues() {
-		add("issue", v.ID, v.Title, v.ProjectID, false)
+	if wants("issue") {
+		for _, v := range h.repo.Issues() {
+			add("issue", v.ID, v.Title, v.ProjectID, false)
+		}
 	}
-	filter := domain.AnalyticsFilter{}
-	if !global {
-		filter.ProjectID = project
+	if wants("run") {
+		filter := domain.AnalyticsFilter{}
+		if !global {
+			filter.ProjectID = project
+		}
+		runs, err := h.repo.RunSummariesFor(filter, "")
+		if err != nil {
+			c.JSON(500, gin.H{"error": "读取运行失败"})
+			return
+		}
+		for _, v := range runs {
+			add("run", v.ID, v.WorkflowSnapshot.Name+" · "+v.ID, v.ExecutionContext.ProjectID, false)
+		}
 	}
-	runs, err := h.repo.RunSummariesFor(filter, "")
-	if err != nil {
-		c.JSON(500, gin.H{"error": "读取运行失败"})
-		return
-	}
-	for _, v := range runs {
-		add("run", v.ID, v.WorkflowSnapshot.Name+" · "+v.ID, v.ExecutionContext.ProjectID, false)
-	}
-	for _, v := range h.repo.Repositories() {
-		add("repository", v.ID, v.Name, v.ProjectID, false)
+	if wants("repository") {
+		for _, v := range h.repo.Repositories() {
+			add("repository", v.ID, v.Name, v.ProjectID, false)
+		}
 	}
 	sortAssistantReferences(out)
 	if global {
