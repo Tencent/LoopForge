@@ -348,15 +348,18 @@ func TestAccessGuideIsTheSingleOnboardingEntry(t *testing.T) {
 	}
 }
 
-func TestRunnerBindCommandBootstrapsWithProtocolFallback(t *testing.T) {
+func TestRunnerCommandsDownloadInstallerOnce(t *testing.T) {
 	html, err := os.ReadFile("index.html")
 	if err != nil {
 		t.Fatal(err)
 	}
 	page := string(html)
-	for _, want := range []string{"https://", "http://", "bindHttpsOrigin", "bindHttpOrigin", "--server", "bindServerHost"} {
+	for _, want := range []string{
+		`<pre id="bindCliCommand" class="mono">curl -fsSL '<span id="bindInstallURL"></span>' | bash -s -- --server '<span id="bindServerURL"></span>' --token`,
+		`<pre id="uninstallCliCommand" class="mono">curl -fsSL '<span id="uninstallInstallURL"></span>' | bash -s -- --uninstall</pre>`,
+	} {
 		if !strings.Contains(page, want) {
-			t.Fatalf("runner bind command is missing %q", want)
+			t.Fatalf("runner installer command is missing %q", want)
 		}
 	}
 }
@@ -2466,6 +2469,7 @@ eval(code.slice(code.indexOf('function huiIcon('), code.indexOf('// stage.key al
 eval(code.slice(code.indexOf('function waitingNodeId('), code.indexOf('function failedNodeId(')));
 eval(code.slice(code.indexOf('function restoredSOPResumeNode('), code.indexOf('function approvalCalloutHTML(')));
 eval(code.slice(code.indexOf('function approvalStatusBadgeHTML('), code.indexOf('function closeApprovalMoreMenus(')));
+eval(code.slice(code.indexOf('function issueKeyFor('), code.indexOf('function issueMatchesQuery(')));
 const between = (html, from, to) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));
 const node = {id:'gate', name:'confirm-brief', type:'agent'};
 const waiting = {id:'run-1', status:'waiting', workflowSnapshot:{nodes:[node]}, nodes:{gate:{status:'waiting_approval'}}};

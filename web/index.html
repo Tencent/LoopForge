@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="/app/hui-controls.css">
   <link rel="stylesheet" href="/styles.css?v=20261031v1">
   <link rel="stylesheet" href="/assets.css?v=20260823v1">
-  <link rel="stylesheet" href="/platform.css?v=20261121settingsrows">
+  <link rel="stylesheet" href="/platform.css?v=20261127toasthome">
   <link rel="stylesheet" href="/observability.css?v=20261031metrics2">
   <link rel="stylesheet" href="/artifacts.css?v=20261122artifactfeedback">
   <link rel="stylesheet" href="/sops.css?v=20261030cards1">
@@ -585,7 +585,7 @@
             <div class="fd-pal-group" data-pal-group="collab"><div class="fd-pal-gh">协作</div>
               <div class="fd-pal-item" role="button" tabindex="0" draggable="true" data-add="approval" data-tip="人工门禁"><span class="fd-tile t-approval" data-fd-ic="shield"></span><div class="fd-pal-text"><b>人工门禁</b><small>停下等待人工确认</small></div><span class="fd-grip" data-fd-ic="grip" data-s="14"></span></div>
             </div>
-            <div class="fd-pal-empty" id="flowPaletteEmpty" hidden></div>
+            <div class="fd-pal-empty" id="flowPaletteEmpty" data-i18n-data hidden></div>
           </div>
           <div class="fd-pal-foot"><span data-fd-ic="hand" data-s="13"></span><span>拖到画布放置，或点击添加</span></div>
         </aside>
@@ -678,7 +678,7 @@
             <button id="newProject" class="button primary" type="button">＋ 新建项目</button>
           </div>
         </header>
-        <div class="pa-toolbar"><span>共 <b id="projectAdminCount">0</b> 个项目</span><div class="pa-seg" id="projectAdminFilters" role="tablist" aria-label="项目筛选"><button type="button" role="tab" data-project-filter="all">全部</button><button type="button" role="tab" data-project-filter="mine">我参与的</button><button type="button" role="tab" data-project-filter="setup">待完善</button></div></div>
+        <div class="pa-toolbar"><span>共 <b id="projectAdminCount">0</b> 个项目</span><div class="pa-seg" id="projectAdminFilters" role="tablist" aria-label="项目筛选"><button type="button" role="tab" data-project-filter="mine">我参与的</button><button type="button" role="tab" data-project-filter="setup">待完善</button><button type="button" role="tab" data-project-filter="all">全部</button></div></div>
         <div id="projectAdminList"></div>
       </div>
       <div id="projectDetailView" class="pa-level" hidden>
@@ -811,7 +811,7 @@
           <li><span class="runner-step-no">3</span><div><b>选择认证来源</b><small>Claude Code、Codex 和 Antigravity 可用账号登录</small></div></li>
         </ol>
         <div class="runner-command-box">
-          <pre id="bindCliCommand" class="mono">(curl -fsSL --connect-timeout 5 <span id="bindHttpsOrigin">https://</span>/runners/install.sh || curl -fsSL <span id="bindHttpOrigin">http://</span>/runners/install.sh) | bash -s -- --server <span id="bindServerHost"></span> --token <span id="bindToken">生成中…</span> --service</pre>
+          <pre id="bindCliCommand" class="mono">curl -fsSL '<span id="bindInstallURL"></span>' | bash -s -- --server '<span id="bindServerURL"></span>' --token <span id="bindToken">生成中…</span> --service</pre>
           <button id="copyBindCommand" class="button dark small" type="button">复制命令</button>
         </div>
         <div class="runner-command-foot">
@@ -819,7 +819,7 @@
           <details class="runner-uninstall">
             <summary>卸载执行器</summary>
             <div class="runner-command-box compact">
-              <pre class="mono">(curl -fsSL --connect-timeout 5 <span id="uninstallHttpsOrigin">https://</span>/runners/install.sh || curl -fsSL <span id="uninstallHttpOrigin">http://</span>/runners/install.sh) | bash -s -- --uninstall</pre>
+              <pre id="uninstallCliCommand" class="mono">curl -fsSL '<span id="uninstallInstallURL"></span>' | bash -s -- --uninstall</pre>
               <button id="copyUninstallCommand" class="button ghost small" type="button">复制</button>
             </div>
           </details>
@@ -830,7 +830,7 @@
         <div class="runner-dispatch-copy">
           <div class="runner-dispatch-head">
             <span class="runner-dispatch-label" id="runnerDispatchLabel">当前执行调度</span>
-            <p class="runner-pool-status" id="runnerPoolStatus" aria-live="polite"></p>
+            <p class="runner-pool-status" id="runnerPoolStatus" aria-live="polite" data-i18n-data></p>
           </div>
           <p class="runner-dispatch-hint" id="runnerDispatchHint" hidden></p>
         </div>
@@ -1195,6 +1195,7 @@
           <input type="hidden" name="sharedTaskVersion">
           <input type="hidden" name="assistantModel" value="default">
           <div class="schedule-fields">
+            <section id="scheduleLatestExecBar" class="schedule-latest-exec" data-schedule-kind="assistant" hidden aria-label="最近一次执行"></section>
             <div data-schedule-kind="assistant" hidden>
               <label>任务名称</label>
               <input class="input" name="name" required placeholder="例如：工作日巡检" autocomplete="off">
@@ -1299,7 +1300,7 @@
             </div>
           </div>
           <div data-schedule-kind="assistant" class="schedule-notifications" hidden><h3>Bot 通知</h3><p class="schedule-field-hint">可把执行结果、AI 摘要或自定义消息发送到项目 Bot。</p><div id="scheduleNotificationEditor"></div></div>
-          <div class="schedule-form-actions"><label class="schedule-check"><input name="enabled" type="checkbox" checked> 启用</label><button type="submit" class="button dark small">保存触发配置</button></div>
+          <div class="schedule-form-actions"><label class="schedule-check"><input name="enabled" type="checkbox" checked> 启用</label><label class="schedule-check schedule-open-after-run" data-schedule-kind="assistant" hidden><input name="openAfterRun" type="checkbox"> 立即执行后直接打开会话</label><div class="schedule-form-action-buttons"><button type="submit" class="button dark small">保存触发配置</button><button type="button" id="scheduleSaveAndRun" class="button primary small" data-schedule-kind="assistant" hidden>保存并立即执行</button></div></div>
         </form>
       </section>
     </div>
@@ -1445,9 +1446,9 @@
   <script src="/app/assistant-settings.js"></script>
   <script src="/app/flow-history.js?v=20261030fd2"></script>
   <script src="/app/flow-viewport.js?v=20261125arrange"></script>
-  <script src="/app/flow-palette.js?v=20261126publish"></script>
+  <script src="/app/flow-palette.js?v=20261129i18n"></script>
   <script src="/app/knowledge-refs.js"></script>
-  <script src="/app/flows.js?v=20261125publish"></script>
+  <script src="/app/flows.js?v=20261129i18n"></script>
   <script src="/app/agents.js"></script>
   <script src="/app/mcp.js"></script>
   <script src="/app/assets.js"></script>
