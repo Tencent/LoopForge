@@ -141,10 +141,11 @@ type SandboxProfile struct {
 	Toolchain      string            `json:"toolchain,omitempty"`
 	ProjectID      string            `json:"projectId,omitempty"`
 	Shared         bool              `json:"shared,omitempty"`
-	Driver         string            `json:"driver"` // native, docker (seatbelt / bwrap are resolved native values)
-	ReadOnlyRootFS bool              `json:"readOnlyRootFS"`
-	Privileged     bool              `json:"privileged,omitempty"`
-	CPUMillicores  int64             `json:"cpuMillicores,omitempty"`
+	Driver          string            `json:"driver"` // native, docker (seatbelt / bwrap are resolved native values)
+	ReadOnlyRootFS  bool              `json:"readOnlyRootFS"`
+	Privileged      bool              `json:"privileged,omitempty"`
+	NetworkDisabled bool              `json:"networkDisabled,omitempty"`
+	CPUMillicores   int64             `json:"cpuMillicores,omitempty"`
 	MemoryMiB      int64             `json:"memoryMiB,omitempty"`
 	StorageMiB     int64             `json:"storageMiB,omitempty"`
 	Environment    map[string]string `json:"environment,omitempty"`
@@ -172,6 +173,14 @@ const (
 // HasCPUMemoryLimits reports limits that require a Runner capability check.
 func (p SandboxProfile) HasCPUMemoryLimits() bool {
 	return p.CPUMillicores != 0 || p.MemoryMiB != 0
+}
+
+// SupportsIsolatedCommandGate reports whether this sandbox can execute
+// evolution-replay command verification gates inside an ephemeral
+// `--network none` Docker container while keeping the Agent container's own
+// model API connectivity intact.
+func (p SandboxProfile) SupportsIsolatedCommandGate() bool {
+	return strings.EqualFold(strings.TrimSpace(p.Driver), SandboxDriverDocker) && !p.Privileged
 }
 
 func (p SandboxProfile) ValidateResourceLimits() error {
