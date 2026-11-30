@@ -14,8 +14,10 @@ function withHumanContext(payload){
   const reason=String(payload.reason||'').trim();
   return {...payload, context, reason:reason?`${reason}\n\n人工补充上下文：\n${context}`:context};
 }
-function reworkTarget(node,nodes){
-  const id=String(node?.rejectTo||'').trim();
+function reworkTarget(node,nodes,run){
+  const wf=run?.workflowSnapshot;
+  const previous=wf?.squad?(wf.edges||[]).find(edge=>edge.target===node?.id)?.source:'';
+  const id=String(node?.rejectTo||previous||'').trim();
   if(!id)return null;
   return {id,name:(nodes||[]).find(n=>n.id===id)?.name||id};
 }
@@ -23,7 +25,7 @@ function queuedRunActionBlocked(runId){if(cachedRun(runId)?.status!=='queued')re
 function waitingActionButtons(runId,nodeId,nr,node,nodes){
   if(cachedRun(runId)?.status==='queued')return '';
   if(turnsExhausted(nr))return `<button class="button primary small" data-retry-node="${escapeHTML(runId)}" data-node="${escapeHTML(nodeId)}">重试本节点</button><button class="button danger-outline small" data-decline-retry="${escapeHTML(runId)}" data-node="${escapeHTML(nodeId)}">不重试</button>`;
-  const target=reworkTarget(node,nodes);
+  const target=reworkTarget(node,nodes,cachedRun(runId));
   const rework=target?`<button class="button ghost small" data-reject="${escapeHTML(runId)}" data-node="${escapeHTML(nodeId)}" data-target="${escapeHTML(target.id)}" data-target-name="${escapeHTML(target.name)}">${lfT('退回上游「'+escapeHTML(target.name)+'」并重跑后续','Send back to “'+escapeHTML(target.name)+'” and rerun downstream')}</button>`:'';
   return `<button class="button primary small" data-approve="${escapeHTML(runId)}" data-node="${escapeHTML(nodeId)}">确认通过，继续下游</button><button class="button ghost small" data-retry-node="${escapeHTML(runId)}" data-node="${escapeHTML(nodeId)}">补充信息，重跑当前节点</button>${rework}`;
 }
@@ -330,7 +332,7 @@ function approvalCalloutHTML(node,nr,nodes,run){
   const field=isScriptWorkflowNode(node)?'':humanContextFieldHTML();
   const nodeTitle=escapeHTML(node?.name||node?.id||'当前节点');
   const gate=nr?.gateResult;
-  const target=reworkTarget(node,nodes);
+  const target=reworkTarget(node,nodes,run||state.activeRun);
   const rework=turnsExhausted(nr)?'':(target?`<button class="button ghost" data-reject="${node.id}" data-target="${escapeHTML(target.id)}" data-target-name="${escapeHTML(target.name)}">${lfT('退回上游「'+escapeHTML(target.name)+'」并重跑后续','Send back to “'+escapeHTML(target.name)+'” and rerun downstream')}</button>`:'');
   const buttons=turnsExhausted(nr)
     ? `<button class="button primary" data-retry-node="${node.id}">重试本节点</button><button class="button ghost" data-decline-retry="${node.id}">不重试</button>`
@@ -521,7 +523,7 @@ async function batchRejectApprovals(){
   const items=approvalSelectedRuns(state.approvalItems||[]);
   if(!items.length)return toast('请先勾选要批量退回的条目','err');
   const nodesOf=r=>r.workflowSnapshot?.nodes||[];
-  const withTarget=items.map(r=>({run:r,target:reworkTarget(approvalNodeDef(r),nodesOf(r))})).filter(x=>x.target);
+  const withTarget=items.map(r=>({run:r,target:reworkTarget(approvalNodeDef(r),nodesOf(r),r)})).filter(x=>x.target);
   if(!withTarget.length)return toast('选中的运行都没有配置上游返工目标，只能逐条处理','err');
   const reason=await afPrompt({title:`批量退回 ${withTarget.length} 条`,message:`将把这些运行分别退回到各自配置的上游节点重做，并重置其下游；未配置返工目标的 ${items.length-withTarget.length} 条会跳过。请输入统一的返工原因：`,defaultValue:'验证未通过，请上游修复后重新提交',multiline:true,confirmText:'批量退回'});
   if(reason===null||reason===undefined||!String(reason).trim())return;

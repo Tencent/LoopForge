@@ -152,3 +152,41 @@ func TestSquadApproveBeforeHandoffReturnsToSpeaker(t *testing.T) {
 		t.Fatalf("approval lost speaker or human context: %#v", n)
 	}
 }
+
+func TestSquadRejectKeepsHumanContextOnSurvivingTurn(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	e := &Engine{repo: s}
+	r := newSquadTestRun()
+	first := r.WorkflowSnapshot.Nodes[0]
+	if err := e.commitSquadDecision(&r, first, `LOOPFORGE_SQUAD {"action":"handoff","to":"reviewer","summary":"Review first draft"}`); err != nil {
+		t.Fatal(err)
+	}
+	second := r.WorkflowSnapshot.Nodes[1]
+	r.Nodes[first.ID].Status = "succeeded"
+	r.Nodes[first.ID].Attempt = 2
+	r.Nodes[second.ID].Status = "waiting_approval"
+	r.Status = "waiting"
+	if err := s.PutRun(r); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Reject(r.ID, domain.RejectRequest{NodeID: second.ID, TargetID: first.ID, Reason: "Revisit", Context: "Clarify the amount"}); err != nil {
+		t.Fatal(err)
+	}
+	saved, ok := s.Run(r.ID)
+	if !ok || len(saved.WorkflowSnapshot.Nodes) != 1 || saved.Nodes[second.ID] != nil {
+		t.Fatal("rewind did not retain just the first turn")
+	}
+	if !strings.Contains(saved.Nodes[first.ID].Feedback, "Clarify the amount") {
+		t.Fatal("missing feedback for the new attempt")
+	}
+	for _, a := range saved.Artifacts {
+		if a.Name == "human-context" && a.NodeID == first.ID && a.Attempt == 2 && strings.Contains(a.Content, "Clarify the amount") {
+			return
+		}
+	}
+	t.Fatalf("human-context.md was not attached to the surviving turn %s: %+v", first.ID, saved.Artifacts)
+}

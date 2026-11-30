@@ -327,7 +327,11 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 			return fmt.Errorf("rework limit reached")
 		}
 	}
+	contextNodeID := req.NodeID
 	if wf.Squad != nil {
+		// Rewinding removes the later turns. Attach the note and its artifact
+		// to the attempt that will actually receive the feedback.
+		contextNodeID = target
 		if n := r.Nodes[req.NodeID]; n == nil || n.Status != "waiting_approval" || r.HasActiveNode() || (target != req.NodeID && !ancestors(wf, req.NodeID)[target]) {
 			return fmt.Errorf("请在小队等待审批时选择当前轮或之前的轮次返工")
 		}
@@ -356,7 +360,7 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 			nr.FinishedAt = time.Time{}
 			if id == target {
 				nr.ReworkCount++
-				nr.Feedback = recordHumanContext(&r, req.NodeID, req.Reason, req.Context)
+				nr.Feedback = recordHumanContext(&r, contextNodeID, req.Reason, req.Context)
 			} else {
 				nr.Feedback = ""
 			}

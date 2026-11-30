@@ -59,3 +59,22 @@ test('English squad form translates the goal label and the auto sandbox option',
   assert.equal(get('squadSandbox').options[0].value, '');
   assert.doesNotMatch(get('squadForm').textContent, /任务目标|自动选择/);
 });
+
+test('squad approvals can return to the previous turn and an exhausted handoff is not shown as delivered', async (t) => {
+  const app = await loadApp({lang:'en'});
+  t.after(app.close);
+  const result = app.evaluate(`(() => {
+    const first = {id:'turn-one', name:'Write', type:'agent'};
+    const second = {id:'turn-two', name:'Review', type:'agent'};
+    const nodes = [first,second];
+    const run={id:'review',workflowSnapshot:{squad:{maxTurns:2,members:[{id:'writer',name:'Writer'}]},nodes,edges:[{source:first.id,target:second.id}]},
+      nodes:{'turn-one':{status:'succeeded'},'turn-two':{status:'failed',squadDecision:{action:'handoff',to:'writer',summary:'Check again'}}}};
+    return {target:reworkTarget(second,nodes,run)?.id, first:reworkTarget(first,nodes,run), regular:reworkTarget(second,nodes),
+      history:squadHistoryHTML(run)};
+  })()`);
+  assert.equal(result.target,'turn-one');
+  assert.equal(result.first,null);
+  assert.equal(result.regular,null);
+  assert.match(result.history,/Turn limit reached/);
+  assert.doesNotMatch(result.history,/Handoff to Writer/);
+});

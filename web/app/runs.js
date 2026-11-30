@@ -68,7 +68,8 @@ function squadHistoryHTML(run){
   const rows=(wf.nodes||[]).map(node=>{
     const turn=run.nodes?.[node.id],decision=turn?.squadDecision;
     const next=wf.squad.members.find(m=>m.id===decision?.to);
-    const action=next?lfT('交给 ','Handoff to ')+next.name:({finish:lfT('提交交付结果','Submitted result'),blocked:lfT('受阻','Blocked')})[decision?.action]||statusText(turn?.status);
+    const limitReached=decision?.action==='handoff'&&turn?.status==='failed'&&wf.nodes.length>=wf.squad.maxTurns&&wf.nodes[wf.nodes.length-1].id===node.id;
+    const action=limitReached?lfT('轮次已用尽，未交给 ','Turn limit reached; no handoff to ')+(next?.name||decision.to):next?lfT('交给 ','Handoff to ')+next.name:({finish:lfT('提交交付结果','Submitted result'),blocked:lfT('受阻','Blocked')})[decision?.action]||statusText(turn?.status);
     return `<li><strong>${escapeHTML(node.name)}</strong> · ${escapeHTML(action||'待执行')}${decision?.summary?`<p>${escapeHTML(decision.summary)}</p>`:''}</li>`;
   });
   return `<section class="squad-history"><h3>${lfT('小队交接','Squad handoffs')} · ${wf.nodes.length}/${wf.squad.maxTurns} ${lfT('轮','turns')}</h3><ol>${rows.join('')}</ol></section>`;
