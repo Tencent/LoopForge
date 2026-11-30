@@ -21,6 +21,10 @@ func TestAssistantFailureClassifiesErrorBeforeStderrNoise(t *testing.T) {
 		{"openai model name in 404", errors.New("unexpected status 404 Not Found: The model `nope` does not exist"), "MODEL_UNAVAILABLE"},
 		{"quoted model name", errors.New(`The model "gpt-x" does not exist or you do not have access to it`), "MODEL_UNAVAILABLE"},
 		{"plain exit", errors.New("exit status 1"), "CLI_EXIT_NONZERO"},
+		// DeepSeek answers 402 "Insufficient Balance"; these are the texts DeepSeek Harness and Pi report.
+		{"deepseek harness out of balance", errors.New("DeepSeek Harness 运行结束：error; stderr=[llm-deepseek-api-key] model listing from https://api.deepseek.com/models loaded 2 model(s), skipped 0 row(s) | dsh: QUOTA: Insufficient Balance (request_id: fd02037b)"), "QUOTA_EXCEEDED"},
+		{"pi out of balance", errors.New(`402: {"message":"Insufficient Balance (request_id: 5a126a1d)","type":"insufficient_balance_error","param":null,"code":"invalid_request_error"}; stderr=Warning: No project session found with id '283f1d94'; creating a new session with that id.`), "QUOTA_EXCEEDED"},
+		{"http 402 payment required", errors.New("unexpected status 402 Payment Required"), "QUOTA_EXCEEDED"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := classifyAssistantFailure(context.Background(), tc.err).Code; got != tc.want {
@@ -46,6 +50,13 @@ func TestAssistantDiagnosticPrefersNewestStructuredErrorOverStderrText(t *testin
 	a.recordEvent(domain.AssistantDiagnosticEvent{Kind: "provider.error", Message: "Not Found", StatusCode: 404})
 	if f := d.fail(context.Background(), errors.New("exit status 1"), domain.User{}); f.Code != "MODEL_UNAVAILABLE" {
 		t.Fatalf("provider 404 not mapped: %+v", f)
+	}
+
+	d = newAssistantDiagnosticsCollector(g)
+	a = d.begin("pi", "model", false, domain.User{})
+	a.recordEvent(domain.AssistantDiagnosticEvent{Kind: "provider.error", Message: "Unknown", StatusCode: 402})
+	if f := d.fail(context.Background(), errors.New("exit status 1"), domain.User{}); f.Code != "QUOTA_EXCEEDED" {
+		t.Fatalf("provider 402 not mapped: %+v", f)
 	}
 
 	// A cause named by the error itself stays authoritative.

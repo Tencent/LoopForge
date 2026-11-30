@@ -184,7 +184,7 @@ func classifyAssistantFailureText(f domain.AssistantFailure, err error, text str
 		// session's CLI is not on that machine; installing it on the platform
 		// server would not help, so this is not CLI_NOT_INSTALLED.
 		f.Code, f.Phase, f.Message, f.Suggestion = "EXECUTION_MACHINE_CLI_MISSING", "setup", "执行机器未安装当前对话所选的 CLI", "请在执行机器上安装该 CLI 并重启 Runner，或切换到这台机器已安装的执行器，或改用其他执行机器。"
-	case has("insufficient_quota", "quota exceeded", "credit balance", "billing", "额度不足", "余额不足"):
+	case has("insufficient_quota", "quota exceeded", "credit balance", "insufficient balance", "insufficient_balance", "payment required", "http 402", "status 402", "status code 402", "status=402", "billing", "额度不足", "余额不足"):
 		f.Code, f.Phase, f.Message, f.Suggestion = "QUOTA_EXCEEDED", "provider", "模型服务额度不足，无法继续生成", "请检查模型服务的余额或额度。"
 	case has("rate limit", "rate_limit", "too many requests", "http 429", "status 429", "status code 429", "status=429"):
 		f.Code, f.Phase, f.Message, f.Suggestion = "RATE_LIMITED", "provider", "模型服务请求过于频繁（429）", "请稍后再试，或检查模型服务的限流配置。"
