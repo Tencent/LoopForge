@@ -102,6 +102,9 @@ type InvocationOptions struct {
 	RunnerLogin     bool
 	// BrowserMCP is resolved on the executing host, never sent to a runner.
 	BrowserMCP *domain.MCPServerDefinition `json:"-"`
+	// DisableBrowser keeps restricted validation runs from gaining an
+	// automatically provisioned browser MCP after their assets were filtered.
+	DisableBrowser bool
 }
 
 // CommandSpec is the closed process-launch contract between providers/engine
@@ -129,9 +132,8 @@ type CommandSpec struct {
 	// credential binding. Empty or missing credentials export as empty
 	// strings, clearing any value inherited from the host process.
 	ExtraCredentialEnv map[string]string
-	// credentialEnvKeys records the environment variable names populated from
-	// Extra credentials (set by bindCommand) so process telemetry can redact
-	// them by origin instead of relying on naming conventions.
+	// credentialEnvKeys identifies sensitive values in environment for
+	// name-only Docker forwarding and process telemetry redaction.
 	credentialEnvKeys []string
 	// Project values are set just before launching a sandbox command.
 	projectCredentialEnv map[string]string

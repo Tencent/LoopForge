@@ -44,7 +44,17 @@ func (h *catalogHandlers) canManageProjectRepositories(c *gin.Context, projectID
 
 func (h *catalogHandlers) repositories(c *gin.Context) {
 	if c.Request.Method == http.MethodGet {
-		c.JSON(200, domain.PublicRepositories(h.repo.Repositories()))
+		repos := h.repo.Repositories()
+		if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
+			visible := make([]domain.Repository, 0, len(repos))
+			for _, r := range repos {
+				if r.ProjectID == "" || allowedProjects[r.ProjectID] {
+					visible = append(visible, r)
+				}
+			}
+			repos = visible
+		}
+		c.JSON(200, domain.PublicRepositories(repos))
 		return
 	}
 	if c.Request.Method == http.MethodDelete {
@@ -329,6 +339,9 @@ func (h *catalogHandlers) repository(c *gin.Context) {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "repository not found"})
 		return
 	}
+	if !h.requireProjectReader(c, repository.ProjectID) {
+		return
+	}
 	c.JSON(http.StatusOK, domain.PublicRepository(repository))
 }
 
@@ -382,7 +395,8 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
 			}
-			if existing, ok := h.repo.Agent(v.ID); ok && existing.Shared && !v.Shared && h.sharedScheduleReferences("agent", v.ID) {
+			existing, hadExisting := h.repo.Agent(v.ID)
+			if hadExisting && existing.Shared && !v.Shared && h.sharedScheduleReferences("agent", v.ID) {
 				c.JSON(http.StatusConflict, map[string]string{"error": "该角色仍被共享任务引用，不能取消共享"})
 				return
 			}
@@ -392,6 +406,14 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 			if err := h.repo.PutAgentWithSharing(v); err != nil {
 				respond(c, err)
 				return
+			}
+			if hadExisting && existing.Prompt != v.Prompt {
+				source, note := catalogEditSource(c.Request.Context())
+				var uid int64
+				if user, ok := h.requestUser(c.Request, true); ok {
+					uid = user.ID
+				}
+				_, _, _ = h.repo.RecordAssetEdit(domain.EvoAssetAgent, v.ID, existing.Prompt, v.Prompt, source, note, uid)
 			}
 			stored, _ := h.repo.Agent(v.ID)
 			c.JSON(200, stored)
@@ -720,10 +742,11 @@ func (h *catalogHandlers) rules(c *gin.Context) {
 				c.JSON(404, map[string]string{"error": "project not found"})
 				return
 			}
-			if existing, ok := h.repo.Rule(v.ID); ok && existing.ProjectID != "" && existing.ProjectID != v.ProjectID {
+			existing, hadExisting := h.repo.Rule(v.ID)
+			if hadExisting && existing.ProjectID != "" && existing.ProjectID != v.ProjectID {
 				c.JSON(409, map[string]string{"error": "rule id is already used by another project"})
 				return
-			} else if ok && existing.Shared && !v.Shared && h.sharedAgentReferences("rule", v.ID) {
+			} else if hadExisting && existing.Shared && !v.Shared && h.sharedAgentReferences("rule", v.ID) {
 				c.JSON(409, map[string]string{"error": "该规则仍被共享角色引用，不能取消共享"})
 				return
 			}
@@ -731,7 +754,19 @@ func (h *catalogHandlers) rules(c *gin.Context) {
 				c.JSON(400, map[string]string{"error": err.Error()})
 				return
 			}
-			respond(c, h.repo.PutRule(v))
+			if err := h.repo.PutRule(v); err != nil {
+				respond(c, err)
+				return
+			}
+			if hadExisting && existing.Content != v.Content {
+				source, note := catalogEditSource(c.Request.Context())
+				var uid int64
+				if user, ok := h.requestUser(c.Request, true); ok {
+					uid = user.ID
+				}
+				_, _, _ = h.repo.RecordAssetEdit(domain.EvoAssetRule, v.ID, existing.Content, v.Content, source, note, uid)
+			}
+			respond(c, nil)
 		}
 	}
 }
@@ -982,12 +1017,16 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 		projectID := strings.TrimSpace(c.Query("projectId"))
 		needle := strings.ToLower(strings.TrimSpace(c.Query("q")))
 		all := h.repo.Workflows()
-		if projectID == "" && needle == "" {
+		allowedProjects, restricted := h.visibleProjectIDSet(c.Request)
+		if !restricted && projectID == "" && needle == "" {
 			c.JSON(200, all)
 			return
 		}
 		out := make([]domain.WorkflowDefinition, 0, len(all))
 		for _, wf := range all {
+			if !h.workflowVisible(wf, allowedProjects, restricted) {
+				continue
+			}
 			if projectID != "" && wf.ProjectID != projectID && !wf.Generic {
 				continue
 			}
@@ -1046,6 +1085,10 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 			}
 			if err := domain.ValidateWorkflowPreparation(v); err != nil {
 				c.JSON(400, gin.H{"error": err.Error()})
+				return
+			}
+			if err := domain.ValidateWorkflowKnowledge(v); err != nil {
+				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
 			}
 			if err := domain.ValidateWorkflowMetricStages(v); err != nil {
@@ -1148,6 +1191,9 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 	v, ok := h.repo.Workflow(id)
 	if !ok {
 		c.JSON(404, map[string]string{"error": "workflow not found"})
+		return
+	}
+	if (c.Request.Method == http.MethodGet || c.FullPath() == "/api/workflows/:id/clone") && !v.Generic && !v.Shared && !h.requireProjectReader(c, v.ProjectID) {
 		return
 	}
 	if c.Request.Method != http.MethodGet && workflowHasNotifications(v) && !h.notifications.access(c, v.ProjectID, true) {

@@ -25,6 +25,8 @@ type compiledConfig struct {
 	// SystemPrompt is the agent-system.md body for providers that send it
 	// with the task.
 	SystemPrompt string
+
+	codexMCPHeaderEnv map[string]string
 }
 
 func materialize(workspace, invocationID string, ex domain.ExecutorDefinition, a domain.AgentDefinition, assets domain.AgentAssetBundle) (compiledConfig, error) {
