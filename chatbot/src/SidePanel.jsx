@@ -77,8 +77,8 @@ function lookupReferenceName(projectId, { type, id }) {
   referenceNames.set(key, { at: Date.now(), promise });
   return promise;
 }
-function useOperationReferences(draft, contextProjectId, runs = []) {
-  const projectId = operationReferenceProject(draft, contextProjectId);
+function useOperationReferences(draft, contextProjectId, runs = [], projects = []) {
+  const projectId = operationReferenceProject(draft, contextProjectId, projects);
   // The conversation's own runs are already loaded with their LOOP names.
   const lookups = projectId
     ? operationReferenceLookups(draft).filter(
@@ -185,6 +185,7 @@ export function DraftCard({
     draft,
     context.projectId || "",
     context.runs,
+    context.projects,
   );
   const summary = operationSummary(reviewed, {
     ...context,

@@ -180,10 +180,13 @@ function targetReferenceType(tool) {
     ""
   );
 }
-// The project whose references can name the draft's IDs. A project save is
-// not inside any project, so its LOOP is looked up from the chat's project
-// (built-in and shared LOOPs are visible from every project).
-export function operationReferenceProject(draft, projectId = "") {
+// For an existing project edit, resolve its private references in that project.
+// A new project has no reference catalog yet, so use the chat's project.
+export function operationReferenceProject(draft, projectId = "", projects = []) {
+  if (draft?.tool === "projects_save") {
+    const target = draft.path?.id || draft.body?.id;
+    if (target && projects.some((item) => item.id === target)) return target;
+  }
   return GLOBAL_SAVE_TOOLS.has(draft?.tool)
     ? projectId
     : draft?.body?.projectId || projectId;

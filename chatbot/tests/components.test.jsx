@@ -673,6 +673,23 @@ describe("content and panels", () => {
     expect(screen.getByText("导入前请检查")).toBeInTheDocument();
   });
 
+  test("an existing project edited from another chat shows its private LOOP name", async () => {
+    const previous = apiMock.getMockImplementation();
+    apiMock.mockImplementation(async (path) => {
+      const url = new URL(path, "http://localhost");
+      const match = url.pathname === "/api/assistant/references" &&
+        url.searchParams.get("projectId") === "target-project" && url.searchParams.get("q") === "private-sop";
+      return match ? [{ type: "sop", id: "private-sop", name: "Target-only LOOP" }] : [];
+    });
+    try {
+      render(<DraftCard artifact={{ id: "edit-project", kind: "operation", name: "Edit project",
+        draft: { tool: "projects_save", body: { id: "target-project", name: "Target", workflowId: "private-sop" } },
+      }} context={{ projectId: "chat-project", projects: [{ id: "target-project", name: "Target" }] }} />);
+      expect(await screen.findByText("Target-only LOOP")).toBeInTheDocument();
+      expect(screen.queryByText("private-sop")).not.toBeInTheDocument();
+    } finally { apiMock.mockImplementation(previous); }
+  });
+
   test("a confirmation card shows LOOP, repository and requirement names, not IDs", async () => {
     const defaultApi = apiMock.getMockImplementation();
     apiMock.mockImplementation(async (path) => {
