@@ -78,7 +78,7 @@ func (r *CatalogRepo) ValidateWorkflowAgentScopes(workflow domain.WorkflowDefini
 }
 
 // privateWorkflowAgents validates direct role bindings and returns the roles
-// owned by the SOP project that still need to be shared.
+// owned by the LOOP project that still need to be shared.
 func (r *CatalogRepo) privateWorkflowAgents(workflow domain.WorkflowDefinition) ([]string, error) {
 	projectID := strings.TrimSpace(workflow.ProjectID)
 	if projectID == "" {

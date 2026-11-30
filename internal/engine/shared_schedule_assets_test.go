@@ -66,7 +66,7 @@ func TestSharedScheduleRunsSOPWithNewlySharedRoleInAnotherProject(t *testing.T) 
 	check(st.PutSkill(skill))
 	check(st.PutAgent(role))
 	wf := domain.WorkflowDefinition{
-		ID: "review-sop", Name: "Review SOP", ProjectID: "source", SandboxProfileID: repo.TestNativeSandboxID,
+		ID: "review-sop", Name: "Review LOOP", ProjectID: "source", SandboxProfileID: repo.TestNativeSandboxID,
 		Nodes: []domain.WorkflowNode{{ID: "review", Name: "Review", Type: "agent", AgentID: role.ID}},
 	}
 	check(st.PutWorkflow(wf))
@@ -78,7 +78,7 @@ func TestSharedScheduleRunsSOPWithNewlySharedRoleInAnotherProject(t *testing.T) 
 	version, err := st.PublishSharedSchedule(job.ID, job.ProjectID, domain.SharedScheduleVersion{Name: job.Name, Prompt: job.AssistantPrompt}, 0)
 	check(err)
 	if len(version.Assets) != 1 || !version.HasAsset("sop", wf.ID) {
-		t.Fatalf("expected the schedule to reference only the SOP, got %+v", version.Assets)
+		t.Fatalf("expected the schedule to reference only the LOOP, got %+v", version.Assets)
 	}
 
 	e := New(st, runtime.NewManager(t.TempDir()))
@@ -279,7 +279,7 @@ func TestSharedScheduleRejectsPrivateNestedDependencies(t *testing.T) {
 			if err := st.PutWorkflow(child); err != nil {
 				t.Fatal(err)
 			}
-			// The source can revoke a role after sharing the child SOP.
+			// The source can revoke a role after sharing the child LOOP.
 			role, ok := st.Agent(child.Nodes[0].AgentID)
 			if !ok {
 				t.Fatal("missing test role")

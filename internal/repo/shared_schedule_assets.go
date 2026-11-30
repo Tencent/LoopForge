@@ -62,8 +62,8 @@ func (r *CatalogRepo) shareScheduleReference(ref domain.AssistantReference, proj
 	if !found {
 		return fmt.Errorf("%w：%s/%s 不存在", ErrSharedScheduleReferences, ref.Type, ref.ID)
 	}
-	// An owner republishing an older shared SOP may still need to share its
-	// direct roles. Reusing another project's SOP must not change its assets.
+	// An owner republishing an older shared LOOP may still need to share its
+	// direct roles. Reusing another project's LOOP must not change its assets.
 	if shared && (ref.Type != "sop" || canonical.ProjectID != projectID) {
 		return nil
 	}

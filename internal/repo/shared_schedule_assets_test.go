@@ -335,12 +335,12 @@ func TestSharedScheduleOnlyOwnerCanRepairLegacySOPRoleSharing(t *testing.T) {
 	}
 	role := domain.AgentDefinition{ID: "source-role", Name: "Role", ProjectID: "source"}
 	check(st.PutAgent(role))
-	wf := domain.WorkflowDefinition{ID: "legacy-sop", Name: "Legacy SOP", ProjectID: "source",
+	wf := domain.WorkflowDefinition{ID: "legacy-sop", Name: "Legacy LOOP", ProjectID: "source",
 		Nodes: []domain.WorkflowNode{{ID: "work", Type: "agent", AgentID: role.ID}},
 	}
 	check(st.PutWorkflow(wf))
 	wf, _ = st.Workflow(wf.ID)
-	// Older publications could leave a shared SOP pointing at a private role.
+	// Older publications could leave a shared LOOP pointing at a private role.
 	wf.Shared = true
 	check(st.DB.Table("workflows").Where("id = ?", wf.ID).Update("payload", mustJSON(wf)).Error)
 	for _, project := range []string{"subscriber", "source"} {
@@ -357,7 +357,7 @@ func TestSharedScheduleOnlyOwnerCanRepairLegacySOPRoleSharing(t *testing.T) {
 	}
 	stored, _ := st.Workflow(wf.ID)
 	if stored.Revision != wf.Revision {
-		t.Fatal("repairing the role created a redundant SOP revision")
+		t.Fatal("repairing the role created a redundant LOOP revision")
 	}
 }
 
@@ -380,10 +380,10 @@ func TestSharedWorkflowRejectedSaveRollsBackRoleSharing(t *testing.T) {
 	}
 	savedRole, _ := st.Agent(role.ID)
 	if savedRole.Shared || len(st.Revisions("agent", role.ID)) != 0 {
-		t.Fatal("rejected SOP save changed the role or its revision history")
+		t.Fatal("rejected LOOP save changed the role or its revision history")
 	}
 	if _, exists := st.Workflow(wf.ID); exists {
-		t.Fatal("rejected SOP was stored")
+		t.Fatal("rejected LOOP was stored")
 	}
 
 	wf.Notifications = nil
@@ -392,7 +392,7 @@ func TestSharedWorkflowRejectedSaveRollsBackRoleSharing(t *testing.T) {
 	}
 	savedRole, _ = st.Agent(role.ID)
 	if !savedRole.Shared {
-		t.Fatal("saving a shared SOP did not share its role")
+		t.Fatal("saving a shared LOOP did not share its role")
 	}
 }
 

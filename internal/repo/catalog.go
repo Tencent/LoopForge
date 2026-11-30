@@ -616,7 +616,7 @@ func (r *CatalogRepo) PutWorkflow(v domain.WorkflowDefinition) error {
 	if !v.Shared {
 		return r.putWorkflow(v, false)
 	}
-	// Commit the shared SOP, its direct roles and their assets together.
+	// Commit the shared LOOP, its direct roles and their assets together.
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		catalog := *r
 		catalog.deps = &deps{DB: tx}
@@ -717,7 +717,7 @@ func (r *CatalogRepo) putWorkflow(v domain.WorkflowDefinition, publishing bool) 
 		}
 		for _, id := range roles {
 			if err := r.ShareAgent(id); err != nil {
-				return fmt.Errorf("share SOP role %q: %w", id, err)
+				return fmt.Errorf("share LOOP role %q: %w", id, err)
 			}
 		}
 	}
