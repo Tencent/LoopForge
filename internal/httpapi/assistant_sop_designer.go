@@ -298,7 +298,7 @@ func sopDesignerTurnContext(req assistantRequest) string {
 }
 
 func (h *assistantHandlers) sopDesignerTurnPrompt(req assistantRequest, resume bool) string {
-	return h.sopDesignerTurnPromptWithBudget(req, resume, assistantHistoryMaxRunes, assistantHistoryMessageMaxRunes)
+	return h.sopDesignerTurnPromptWithBudget(req, resume, 0, 0)
 }
 
 func (h *assistantHandlers) sopDesignerTurnPromptWithBudget(req assistantRequest, resume bool, maxRunes, maxMessageRunes int) string {

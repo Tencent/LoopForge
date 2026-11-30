@@ -612,7 +612,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 			// drains output and lets each CLI commit tool results to its native
 			// journal before the next process is allowed to resume that journal.
 			restarted := false
-			compacted := false
+			compactLevel := 0
 			reportSkillLinks := func(paths []string) {
 				reportRemovedConversationSkillLinks(ctx, u, paths, toolSession.Notify)
 			}
@@ -752,15 +752,16 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 					// The native journal is missing, exceeded the context window,
 					// or was rejected by the provider before this phase produced
 					// anything, so no tool ran. Start one fresh native session
-					// from a bounded platform transcript instead of resuming the
-					// same unusable journal every turn.
-					compact := assistantContextLimitExceeded(ctx, err)
-					if compact {
-						compacted = true
+					// from the platform transcript instead of resuming the same
+					// unusable journal every turn.
+					nextLevel := 0
+					if assistantContextLimitExceeded(ctx, err) {
+						nextLevel, _ = nextAssistantCompactLevel(req.Messages, compactLevel, true)
+						compactLevel = nextLevel
 						assistantDiagnosticsFrom(ctx).platform("cli.context_compact_fallback", "原生会话超出上下文上限（"+err.Error()+"），本阶段未执行任何操作，自动压缩早期历史并重建原生会话重试", u)
 						toolSession.Notify("thought", assistantStreamEvent{Kind: "status", Text: assistantContextCompactStatus})
 					} else {
-						assistantDiagnosticsFrom(ctx).platform("cli.resume_fallback", "续接原生会话失败（"+err.Error()+"），本阶段未执行任何操作，改用有界上下文新建原生会话重试", u)
+						assistantDiagnosticsFrom(ctx).platform("cli.resume_fallback", "续接原生会话失败（"+err.Error()+"），本阶段未执行任何操作，改用完整上下文新建原生会话重试", u)
 					}
 					restarted = true
 					if nativeSession != nil {
@@ -772,30 +773,36 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 						cliSessionID = newAssistantSessionID()
 					}
 					resume = false
-					prompt = h.freshPhasePromptWithBudget(req, sourceRoot, switches, compact)
+					prompt = h.freshPhasePromptWithCompactLevel(req, sourceRoot, switches, nextLevel)
 					switches--
 					continue
 				}
-				if err != nil && !resume && !compacted && !progressed.Load() && len(req.Messages) > 1 && assistantContextLimitExceeded(ctx, err) {
-					// A fresh session's initial transcript still exceeded a
-					// smaller model's context window. Retry once with a tighter
-					// history budget so long conversations can still continue.
-					compacted = true
-					assistantDiagnosticsFrom(ctx).platform("cli.context_compact_fallback", "重建会话上下文仍超出上限（"+err.Error()+"），进一步压缩早期历史后重试", u)
-					toolSession.Notify("thought", assistantStreamEvent{Kind: "status", Text: assistantContextCompactStatus})
-					if nativeSession != nil {
-						if err := nativeSession.restart(); err != nil {
-							return "", err
+				if err != nil && !resume && !progressed.Load() && assistantContextLimitExceeded(ctx, err) {
+					if nextLevel, ok := nextAssistantCompactLevel(req.Messages, compactLevel, false); ok {
+						// A fresh session's transcript exceeded the model's context
+						// window. Step down progressively (full -> 60k -> 16k) so
+						// large-context models keep full history while smaller ones
+						// still recover automatically.
+						compactLevel = nextLevel
+						assistantDiagnosticsFrom(ctx).platform("cli.context_compact_fallback", "重建会话上下文超出上限（"+err.Error()+"），自动压缩早期历史后重试", u)
+						toolSession.Notify("thought", assistantStreamEvent{Kind: "status", Text: assistantContextCompactStatus})
+						if nativeSession != nil {
+							if err := nativeSession.restart(); err != nil {
+								return "", err
+							}
+							cliSessionID = nativeSession.checkpoint.SessionID
+						} else {
+							cliSessionID = newAssistantSessionID()
 						}
-						cliSessionID = nativeSession.checkpoint.SessionID
-					} else {
-						cliSessionID = newAssistantSessionID()
+						prompt = h.freshPhasePromptWithCompactLevel(req, sourceRoot, switches, compactLevel)
+						switches--
+						continue
 					}
-					prompt = h.freshPhasePromptWithBudget(req, sourceRoot, switches, true)
-					switches--
-					continue
 				}
 				if err != nil {
+					if compactLevel > 0 && assistantContextLimitExceeded(ctx, err) {
+						return "", assistantContextCompactedError{err: err}
+					}
 					return "", err
 				}
 				projectCredentialNotes.changes = ""
@@ -824,7 +831,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 				// Each phase may start over once: a journal that a new
 				// process cannot resume must not fail the whole turn.
 				restarted = false
-				compacted = false
+				compactLevel = 0
 			}
 			return "", fmt.Errorf("本轮模式切换次数过多，请继续下一轮")
 		}
@@ -1062,7 +1069,7 @@ func assistantModeTurnReminder(mode string) string {
 }
 
 func (h *assistantHandlers) turnPrompt(req assistantRequest, sourceRoot string, resume bool) string {
-	return h.turnPromptWithBudget(req, sourceRoot, resume, assistantHistoryMaxRunes, assistantHistoryMessageMaxRunes)
+	return h.turnPromptWithBudget(req, sourceRoot, resume, 0, 0)
 }
 
 func (h *assistantHandlers) turnPromptWithBudget(req assistantRequest, sourceRoot string, resume bool, maxRunes, maxMessageRunes int) string {

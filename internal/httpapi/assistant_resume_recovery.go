@@ -12,8 +12,7 @@ import (
 )
 
 const (
-	// Bound replayed transcript size when starting or rebuilding a native
-	// session so long conversations do not overflow the model's context window.
+	// Progressive compaction budgets used only after CONTEXT_LIMIT_EXCEEDED.
 	assistantHistoryMaxRunes               = 60000
 	assistantHistoryMessageMaxRunes        = 8000
 	assistantHistoryCompactRunes           = 16000
@@ -22,16 +21,49 @@ const (
 	assistantContextCompactStatus = "对话上下文接近上限，已自动压缩早期历史并重建会话继续回答。"
 )
 
+type assistantHistoryBudget struct {
+	maxRunes        int
+	maxMessageRunes int
+}
+
+var assistantHistoryCompactTiers = []assistantHistoryBudget{
+	{maxRunes: assistantHistoryMaxRunes, maxMessageRunes: assistantHistoryMessageMaxRunes},
+	{maxRunes: assistantHistoryCompactRunes, maxMessageRunes: assistantHistoryCompactMessageMaxRunes},
+}
+
+// assistantContextCompactedError marks a CONTEXT_LIMIT_EXCEEDED error that
+// still failed after at least one automatic history compaction attempt.
+type assistantContextCompactedError struct {
+	err error
+}
+
+func (e assistantContextCompactedError) Error() string { return e.err.Error() }
+func (e assistantContextCompactedError) Unwrap() error { return e.err }
+
+func assistantHistoryBudgetForLevel(level int) (int, int) {
+	if level <= 0 {
+		return 0, 0
+	}
+	if level > len(assistantHistoryCompactTiers) {
+		level = len(assistantHistoryCompactTiers)
+	}
+	b := assistantHistoryCompactTiers[level-1]
+	return b.maxRunes, b.maxMessageRunes
+}
+
 // fitAssistantHistoryForPrompt keeps the latest turn intact and packs as many
 // recent prior messages as fit within maxRunes, truncating oversized older
-// messages. When nothing is omitted or truncated, the returned slice matches
-// assistantPromptMessages(messages).
+// messages only when the total transcript actually exceeds maxRunes.
 func fitAssistantHistoryForPrompt(messages []assistantMessage, maxRunes, maxMessageRunes int) ([]assistantMessage, int) {
 	cleaned := assistantPromptMessages(messages)
-	if len(cleaned) == 0 {
-		return nil, 0
+	if len(cleaned) == 0 || maxRunes <= 0 {
+		return cleaned, 0
 	}
-	if maxRunes <= 0 {
+	total := 0
+	for _, msg := range cleaned {
+		total += utf8.RuneCountInString(msg.Content) + 64
+	}
+	if total <= maxRunes {
 		return cleaned, 0
 	}
 	last := cleaned[len(cleaned)-1]
@@ -67,20 +99,43 @@ func formatAssistantHistoryForPrompt(messages []assistantMessage, maxRunes, maxM
 	return string(history)
 }
 
-// freshPhasePrompt rebuilds the bounded transcript for a fresh native session.
+// nextAssistantCompactLevel picks the next compaction tier (1=60k, 2=16k)
+// after CONTEXT_LIMIT_EXCEEDED. When recovering from a resumed native journal,
+// rebuilding on tier 1 already drops bulky tool traces even if the text
+// transcript itself fits under 60k. On a fresh session, skip tiers that would
+// not shrink the replayed history.
+func nextAssistantCompactLevel(messages []assistantMessage, currentLevel int, fromResume bool) (int, bool) {
+	if fromResume {
+		if currentLevel < 1 {
+			return 1, true
+		}
+		return currentLevel, false
+	}
+	if len(messages) <= 1 {
+		return currentLevel, false
+	}
+	prevMax, prevMsgMax := assistantHistoryBudgetForLevel(currentLevel)
+	prevLen := len(formatAssistantHistoryForPrompt(messages, prevMax, prevMsgMax))
+	for level := currentLevel + 1; level <= len(assistantHistoryCompactTiers); level++ {
+		nextMax, nextMsgMax := assistantHistoryBudgetForLevel(level)
+		if len(formatAssistantHistoryForPrompt(messages, nextMax, nextMsgMax)) < prevLen {
+			return level, true
+		}
+	}
+	return currentLevel, false
+}
+
+// freshPhasePrompt rebuilds the full transcript for a fresh native session.
 // req.workspaceMode follows the current phase, so a fallback after a handoff
 // describes the new mode rather than the one the turn started in.
 func (h *assistantHandlers) freshPhasePrompt(req assistantRequest, sourceRoot string, switches int) string {
-	return h.freshPhasePromptWithBudget(req, sourceRoot, switches, false)
+	return h.freshPhasePromptWithCompactLevel(req, sourceRoot, switches, 0)
 }
 
-func (h *assistantHandlers) freshPhasePromptWithBudget(req assistantRequest, sourceRoot string, switches int, compact bool) string {
-	maxRunes, maxMsgRunes := assistantHistoryMaxRunes, assistantHistoryMessageMaxRunes
-	if compact {
-		maxRunes, maxMsgRunes = assistantHistoryCompactRunes, assistantHistoryCompactMessageMaxRunes
-	}
+func (h *assistantHandlers) freshPhasePromptWithCompactLevel(req assistantRequest, sourceRoot string, switches int, compactLevel int) string {
+	maxRunes, maxMsgRunes := assistantHistoryBudgetForLevel(compactLevel)
 	prompt := h.turnPromptWithBudget(req, sourceRoot, false, maxRunes, maxMsgRunes)
-	if compact {
+	if compactLevel > 0 {
 		prompt += "\n（原原生会话因上下文过长已自动压缩并重建，请基于保留的近期对话与当前状态继续完成用户请求。）"
 	}
 	if switches > 0 {

@@ -135,7 +135,21 @@ func TestFitAssistantHistoryForPromptBoundsLongConversations(t *testing.T) {
 		t.Fatalf("short history unexpectedly added omission notice: %s", formatted)
 	}
 
+	// An oversized single older message must NOT be truncated when the overall
+	// transcript still fits within the budget.
+	longDoc := strings.Repeat("合同正文", 2800) + " 合同编号 HT-7788-ZX 签约城市宁波"
+	underBudget := []assistantMessage{
+		{Role: "user", Content: longDoc},
+		{Role: "assistant", Content: "已收到"},
+		{Role: "user", Content: "合同编号和签约城市是什么？"},
+	}
+	kept, omitted = fitAssistantHistoryForPrompt(underBudget, assistantHistoryMaxRunes, assistantHistoryMessageMaxRunes)
+	if omitted != 0 || len(kept) != len(underBudget) || !strings.Contains(kept[0].Content, "HT-7788-ZX") || strings.Contains(kept[0].Content, "历史消息过长，已截断") {
+		t.Fatalf("single long message under total budget was truncated: omitted=%d len=%d", omitted, len(kept))
+	}
+
 	var long []assistantMessage
+	long = append(long, assistantMessage{Role: "user", Content: "项目代号 OLD-ALPHA-1"})
 	for i := 0; i < 40; i++ {
 		long = append(long,
 			assistantMessage{Role: "user", Content: fmt.Sprintf("第%d轮提问：%s", i, strings.Repeat("问", 2000))},
@@ -144,34 +158,70 @@ func TestFitAssistantHistoryForPromptBoundsLongConversations(t *testing.T) {
 	}
 	long = append(long, assistantMessage{Role: "user", Content: "LATEST-QUESTION-MUST-SURVIVE"})
 
-	kept, omitted = fitAssistantHistoryForPrompt(long, assistantHistoryCompactRunes, assistantHistoryCompactMessageMaxRunes)
-	if omitted == 0 {
-		t.Fatal("long history was not compacted")
-	}
-	if kept[len(kept)-1].Content != "LATEST-QUESTION-MUST-SURVIVE" {
-		t.Fatalf("latest user message lost: %q", kept[len(kept)-1].Content)
-	}
-	if len(kept) < 2 {
-		t.Fatalf("expected recent context alongside latest message, got %d", len(kept))
-	}
-	for _, msg := range kept[:len(kept)-1] {
-		if !strings.Contains(msg.Content, "历史消息过长，已截断") && len([]rune(msg.Content)) > assistantHistoryCompactMessageMaxRunes+64 {
-			t.Fatalf("oversized older message was not truncated: len=%d", len([]rune(msg.Content)))
-		}
-	}
-
 	h := &assistantHandlers{}
 	req := assistantRequest{Messages: long}
-	normal := h.freshPhasePromptWithBudget(req, t.TempDir(), 0, false)
-	compact := h.freshPhasePromptWithBudget(req, t.TempDir(), 0, true)
-	if !strings.Contains(normal, "LATEST-QUESTION-MUST-SURVIVE") || !strings.Contains(compact, "LATEST-QUESTION-MUST-SURVIVE") {
-		t.Fatal("fresh phase prompt dropped the latest user message")
+
+	// Fresh prompts default to full history so large-context models do not lose
+	// early context unless CONTEXT_LIMIT_EXCEEDED actually occurs.
+	full := h.freshPhasePrompt(req, t.TempDir(), 0)
+	if !strings.Contains(full, "OLD-ALPHA-1") || !strings.Contains(full, "LATEST-QUESTION-MUST-SURVIVE") {
+		t.Fatal("default fresh phase prompt dropped history before any context limit")
 	}
-	if !strings.Contains(compact, "已省略更早的") || !strings.Contains(compact, "原原生会话因上下文过长已自动压缩并重建") {
-		t.Fatalf("compact prompt missing compaction notices: %.300s", compact)
+	if strings.Contains(full, "已省略更早的") {
+		t.Fatal("default fresh phase prompt unexpectedly compacted history")
 	}
-	if len(compact) >= len(normal) {
-		t.Fatalf("compact prompt (%d) should be smaller than normal prompt (%d)", len(compact), len(normal))
+
+	// Progressive compaction: full (0) -> 60k (1) -> 16k (2).
+	level1, ok := nextAssistantCompactLevel(long, 0, false)
+	if !ok || level1 != 1 {
+		t.Fatalf("expected tier 1 compaction, got level=%d ok=%v", level1, ok)
+	}
+	level2, ok := nextAssistantCompactLevel(long, level1, false)
+	if !ok || level2 != 2 {
+		t.Fatalf("expected tier 2 compaction, got level=%d ok=%v", level2, ok)
+	}
+	if _, ok := nextAssistantCompactLevel(long, level2, false); ok {
+		t.Fatal("expected no further compaction tier after tier 2")
+	}
+	// A fresh transcript between 16k and 60k skips tier 1 directly to tier 2.
+	midBudget := []assistantMessage{
+		{Role: "user", Content: strings.Repeat("中长历史", 6000)},
+		{Role: "assistant", Content: "已收到"},
+		{Role: "user", Content: "继续"},
+	}
+	if skipped, ok := nextAssistantCompactLevel(midBudget, 0, false); !ok || skipped != 2 {
+		t.Fatalf("expected under-60k transcript to jump to tier 2, got level=%d ok=%v", skipped, ok)
+	}
+	// Single-message turns cannot compact earlier history.
+	if _, ok := nextAssistantCompactLevel([]assistantMessage{{Role: "user", Content: "only one"}}, 0, false); ok {
+		t.Fatal("single-message turn should not report a fresh compaction tier")
+	}
+
+	tier1 := h.freshPhasePromptWithCompactLevel(req, t.TempDir(), 0, 1)
+	tier2 := h.freshPhasePromptWithCompactLevel(req, t.TempDir(), 0, 2)
+	for _, p := range []string{tier1, tier2} {
+		if !strings.Contains(p, "LATEST-QUESTION-MUST-SURVIVE") {
+			t.Fatal("compacted prompt dropped the latest user message")
+		}
+		if !strings.Contains(p, "已省略更早的") || !strings.Contains(p, "原原生会话因上下文过长已自动压缩并重建") {
+			t.Fatalf("compacted prompt missing compaction notices: %.300s", p)
+		}
+	}
+	if !(len(tier2) < len(tier1) && len(tier1) < len(full)) {
+		t.Fatalf("expected strict size reduction full(%d) > tier1(%d) > tier2(%d)", len(full), len(tier1), len(tier2))
+	}
+}
+
+func TestContextLimitSuggestionDistinguishesCompactedTurns(t *testing.T) {
+	ctx := context.Background()
+	rawErr := errors.New("API Error: 400 prompt is too long")
+	plain := classifyAssistantFailure(ctx, rawErr)
+	if plain.Code != "CONTEXT_LIMIT_EXCEEDED" || strings.Contains(plain.Suggestion, "已尝试压缩") {
+		t.Fatalf("uncompacted context limit should not claim compaction: %+v", plain)
+	}
+	compacted := classifyAssistantFailure(ctx, assistantContextCompactedError{err: rawErr})
+	if compacted.Code != "CONTEXT_LIMIT_EXCEEDED" || !strings.Contains(compacted.Suggestion, "已尝试压缩") {
+		t.Fatalf("compacted context limit should mention attempted compaction: %+v", compacted)
 	}
 }
 
