@@ -198,6 +198,10 @@ func TestAssistantMultiLinePlanBeforeToolsStillContinues(t *testing.T) {
 		name, session, plan string
 	}{
 		{"numbered list", "multi-line-plan", `我先查看项目里的 LOOP：\n1. 读取工作流配置\n2. 汇总节点状态`},
+		{"compare members", "plan-0", `我先看一下。\n比较两个小组的成员。`},
+		{"versioned scope", "plan-1", `我先看一下。\n在 v2 分支上跑测试。`},
+		{"fetch and compile", "plan-2", `我先看一下。\n拉取最新代码并编译。`},
+		{"open configuration", "plan-3", `我先看一下。\n打开配置文件。`},
 		{"prose steps", "prose-plan", `我先看一下仓库：\n先确认分支，再读取提交记录。`},
 		{"step with a count", "count-step", `我先看一下仓库。\n重点关注最近 3 次提交。`},
 		{"goal clause", "goal-step", `我先看一下报错的用例。\n然后修改代码，让测试通过。`},
@@ -316,6 +320,28 @@ func TestAssistantProgressOnlyRequiresPlanLines(t *testing.T) {
 		{"稍等，我先查了一下：项目有 4 个 LOOP。", false},
 		{"我先查看项目里的 LOOP。\n项目里有 4 个 LOOP，都在运行。", false},
 		{"我先查看项目里的 LOOP。", true},
+		{"我先看一下。\n比较两个小组的成员。", true},
+		{"我先看一下。\n比较两个版本的配置文件。", true},
+		{"我先看一下。\n比较项目和仓库的默认配置。", true},
+		{"我先看一下。\n比较慢。", false},
+		{"我先看一下。\n比较稳定。", false},
+		{"我先看一下。\n在 v2 分支上比较稳定。", false},
+		{"我先看一下。\n在 v2 分支上跑测试。", true},
+		{"我先看一下。\n拉取最新代码并编译。", true},
+		{"我先看一下。\n打开配置文件。", true},
+		{"我先看一下。\n对两个服务运行测试。", true},
+		{"我先看一下。\n把这两个小组的成员列出。", true},
+		{"我先看一下。\n在 v2 分支上跑了 3 次测试。", false},
+		{"我先看一下。\n打开的文件是配置模板。", false},
+		{"我先看一下。\n比较结果是两个小组相同。", false},
+		{"我先看一下。\n这个连接比较慢。", false},
+		{"我先看一下。\n在 v2 分支上运行状态正常。", false},
+		{"我先看一下。\n拉取最新代码后编译失败。", false},
+		{"我先看一下。\n编译器是 Go 1.24。", false},
+		{"我先看一下。\n在 v2 分支上跑测试，返回 2 个错误。", false},
+		{"我先看一下。\n拉取最新代码耗时 5 秒。", false},
+		{"我先看一下。\n这次打开配置文件耗时 3 秒。", false},
+		{"我先看一下。\n对两个服务运行测试，发现三个错误。", false},
 		{"稍等，我先检查", true},
 		{"我先看看 store.py。\n接下来我会补测试。", true},
 		{"我先读代码。\n\n接下来我将运行测试。", true},
@@ -538,8 +564,8 @@ fi
 cat <<'JSON'
 {"type":"assistant","message":{"content":[{"type":"tool_use","id":"list-1","name":"mcp__agentflow__workflows_list","input":{}}]}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"list-1","content":"[]"}]}}
-{"type":"assistant","message":{"content":[{"type":"text","text":"我先查看项目里的 LOOP。"}]}}
-{"type":"result","result":"我先查看项目里的 LOOP。"}
+{"type":"assistant","message":{"content":[{"type":"text","text":"我先查看项目里的 LOOP。\n在 v2 分支上跑测试。"}]}}
+{"type":"result","result":"我先查看项目里的 LOOP。\n在 v2 分支上跑测试。"}
 JSON
 `
 	}

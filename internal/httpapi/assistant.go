@@ -1437,6 +1437,16 @@ func assistantPlanHasPerfective(line string) bool {
 
 var assistantPlanClause = regexp.MustCompile(`[，,。；;！!]`)
 
+// These imperatives can follow a project, branch or object before the verb.
+// Digits in that scope (such as "在 v2 分支上") are part of the target.
+var assistantPlanCommand = regexp.MustCompile(`^(?:(?:在|对|把)[^，,。；;：:！？!?\n]+?(?:跑|运行|执行|检查|验证|核对|列出|对比|比较|拉取|打开|编译)|(?:比较|拉取|打开|编译))`)
+
+// 比较 also modifies adjectives ("比较稳定" describes a result).
+var assistantPlanComparisonDegree = regexp.MustCompile(`^(?:快|慢|好|差|高|低|多|少|简单|复杂|稳定|清晰|方便)(?:[，,。；;！!]|$)`)
+
+// An action used as a noun or followed by a measured outcome reports a result.
+var assistantPlanCommandReport = regexp.MustCompile(`^(?:的|了|器|状态|速度|时间)|(?:耗时|用时|发现|得到|结果(?:是|为))`)
+
 // assistantPlanProse reports whether a line after a plan opening continues
 // the plan in prose: it opens with a plan lead-in or names a step to take,
 // and it carries no result of work already done.
@@ -1477,6 +1487,15 @@ func assistantPlanProse(line string) bool {
 		if strings.HasPrefix(line, lead) {
 			return !assistantPlanStatesTotal(line) && !assistantPlanStatesStatus(line)
 		}
+	}
+	if command := assistantPlanCommand.FindString(line); command != "" {
+		object := strings.TrimSpace(line[len(command):])
+		if strings.HasSuffix(command, "比较") && assistantPlanComparisonDegree.MatchString(object) {
+			return false
+		}
+		return !assistantPlanCommandReport.MatchString(object) &&
+			!assistantPlanStatesTotal(line) && !assistantPlanStatesStatus(line) &&
+			assistantPlanResultStart(line, false) == len(line)
 	}
 	// An action word names a step only before any result it might be
 	// reporting ("接口看着正常" reports the state 正常). A line with a count
