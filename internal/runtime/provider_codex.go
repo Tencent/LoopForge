@@ -83,7 +83,7 @@ func withCodexSandboxMode(argv []string, mode string) []string {
 		switch arg := argv[i]; {
 		case arg == "--sandbox" || arg == "-s":
 			i++
-		case strings.HasPrefix(arg, "--sandbox="):
+		case strings.HasPrefix(arg, "--sandbox="), strings.HasPrefix(arg, "-s="):
 		default:
 			out = append(out, arg)
 		}

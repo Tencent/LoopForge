@@ -1675,6 +1675,35 @@ func TestCodexInDockerUsesTheContainerAsItsSandbox(t *testing.T) {
 	}
 }
 
+func TestCodexSeatbeltReplacesEverySandboxFlagForm(t *testing.T) {
+	for _, flag := range [][]string{
+		{"--sandbox", "workspace-write"},
+		{"--sandbox=workspace-write"},
+		{"-s", "workspace-write"},
+		{"-s=danger-full-access"},
+	} {
+		ex := domain.ExecutorDefinition{Kind: "codex", Binary: "codex", Args: append([]string{"exec", "--json"}, append(flag, "--skip-git-repo-check")...)}
+		command, err := PrepareProviderCommand(ex, "probe", "seatbelt", InvocationOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, arg := range command.Argv {
+			if arg == "-s" || strings.HasPrefix(arg, "-s=") || strings.HasPrefix(arg, "--sandbox=") {
+				t.Fatalf("%v: stale sandbox flag %q kept: %v", flag, arg, command.Argv)
+			}
+		}
+		sandboxes := 0
+		for _, arg := range command.Argv {
+			if arg == "--sandbox" {
+				sandboxes++
+			}
+		}
+		if sandboxes != 1 || !containsArgPair(command.Argv, "--sandbox", "danger-full-access") {
+			t.Fatalf("%v: want a single --sandbox danger-full-access: %v", flag, command.Argv)
+		}
+	}
+}
+
 func TestClaudeNodesCanUseToolsUnattended(t *testing.T) {
 	for _, driver := range []string{"docker", "bwrap", "local"} {
 		ex := domain.ExecutorDefinition{Kind: "claude-code", Binary: "claude", Args: []string{"-p", "--output-format", "stream-json", "--permission-mode", "dontAsk"}}
