@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useSyncExternalStore } from "react";
 import HarnessIcon from "./HarnessIcon";
 import SlidingTabs from "./SlidingTabs";
 import HarnessSelect from "./HarnessSelect";
@@ -58,8 +58,22 @@ function formatCountdown(seconds) {
 // Only found names are kept, and a saved draft drops the name of the object it
 // wrote: a conversation often saves an object and acts on it in the next card
 // (create a requirement, then dispatch it), which must name it as it is now.
+// Cards already on screen (the save and the dispatch can arrive in one reply)
+// look their names up again when a save drops one.
 const REFERENCE_NAME_TTL = 60_000;
 const referenceNames = new Map();
+let referenceNamesVersion = 0;
+const referenceNameListeners = new Set();
+const subscribeReferenceNames = (listener) => {
+  referenceNameListeners.add(listener);
+  return () => referenceNameListeners.delete(listener);
+};
+const referenceNamesSnapshot = () => referenceNamesVersion;
+function forgetReferenceName(key) {
+  referenceNames.delete(key);
+  referenceNamesVersion += 1;
+  for (const listener of referenceNameListeners) listener();
+}
 const referenceNameKey = (projectId, { type, id }) =>
   JSON.stringify([projectId, type, id]);
 function lookupReferenceName(projectId, { type, id }) {
@@ -90,8 +104,13 @@ function useOperationReferences(draft, contextProjectId, runs = [], projects = [
   const written = draft?.saved && projectId ? operationTargetReference(draft) : null;
   const writtenKey = written ? referenceNameKey(projectId, written) : "";
   useEffect(() => {
-    if (writtenKey) referenceNames.delete(writtenKey);
+    if (writtenKey) forgetReferenceName(writtenKey);
   }, [writtenKey]);
+  const version = useSyncExternalStore(
+    subscribeReferenceNames,
+    referenceNamesSnapshot,
+    referenceNamesSnapshot,
+  );
   // The conversation's own runs are already loaded with their LOOP names.
   const lookups = projectId
     ? operationReferenceLookups(draft).filter(
@@ -111,8 +130,9 @@ function useOperationReferences(draft, contextProjectId, runs = [], projects = [
     return () => {
       current = false;
     };
-    // `key` covers projectId and every looked-up ID.
-  }, [key]);
+    // `key` covers projectId and every looked-up ID; `version` changes when a
+    // save drops a cached name, so a card already shown picks up the new one.
+  }, [key, version]);
   return state.key === key ? state.references : [];
 }
 

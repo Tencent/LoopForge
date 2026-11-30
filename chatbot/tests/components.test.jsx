@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 
@@ -801,6 +801,44 @@ describe("content and panels", () => {
       render(<DraftCard artifact={dispatchCard("req-renamed-in-chat")} context={{ projectId: "p1", projects: chat.projects }} />);
       expect(await screen.findByText("新标题")).toBeInTheDocument();
       expect(screen.queryByText("旧标题")).not.toBeInTheDocument();
+    } finally {
+      apiMock.mockImplementation(defaultApi);
+    }
+  });
+
+  // The model may put the save and the dispatch in one reply: both cards are
+  // on screen before the save runs, so the dispatch card must look the name up
+  // again once the save card reports it wrote the requirement.
+  test.each([
+    ["created with its own ID", "req-same-reply-new", undefined, "需求在同一条回复里新建"],
+    ["renamed", "req-same-reply-rename", "改名前的标题", "改名后的标题"],
+  ])("a dispatch card shown with the save card names the requirement once it is %s", async (_, id, before, after) => {
+    const defaultApi = apiMock.getMockImplementation();
+    const names = before ? { [id]: before } : {};
+    apiMock.mockImplementation(referencesMock(names));
+    try {
+      const save = {
+        id: `save-${id}`, kind: "operation", name: after,
+        draft: { tool: "issues_save", body: { id, projectId: "p1", title: after } },
+      };
+      const context = { projectId: "p1", projects: chat.projects };
+      const cards = (saved) => (
+        <>
+          <DraftCard artifact={saved ? { ...save, draft: { ...save.draft, saved: true } } : save} context={context} />
+          <DraftCard artifact={dispatchCard(id)} context={context} />
+        </>
+      );
+      const view = render(cards(false));
+      const dispatch = () => within(view.container.querySelectorAll(".draft-card")[1]);
+      await waitFor(() => expect(apiMock).toHaveBeenCalledWith(
+        `/api/assistant/references?projectId=p1&type=issue&q=${id}`));
+      // Before the save the dispatch card can only show what exists now.
+      expect(await dispatch().findByText(before || id)).toBeInTheDocument();
+      names[id] = after;
+      view.rerender(cards(true));
+      expect(await dispatch().findByText(after)).toBeInTheDocument();
+      expect(screen.queryByText(id)).not.toBeInTheDocument();
+      if (before) expect(screen.queryByText(before)).not.toBeInTheDocument();
     } finally {
       apiMock.mockImplementation(defaultApi);
     }
