@@ -207,11 +207,12 @@ test('token chart keeps all members, dates and models available when there are m
   const result=app.evaluate(`(()=>{
     const facts=Array.from({length:20},(_,i)=>({date:'2026-11-'+String(i+1).padStart(2,'0'),userId:String(i%8+1),model:'model-'+(i%8),tokens:100+i}));
     state.analytics={summary:{totalTokens:facts.reduce((n,r)=>n+r.tokens,0)},tokenUsage:facts};
-    const memberRows=obsTokenRows('members'),modelRows=obsTokenRows('models');
+    const memberRows=obsTokenRows('members'),modelRows=obsTokenRows('models'),summaries=obsTokenMemberSummaries(memberRows);
     const members=obsTokenOption('members',memberRows,{theme:OBS_THEME_PRESETS.light}),models=obsTokenOption('models',modelRows,{theme:OBS_THEME_PRESETS.light});
-    return {days:members.xAxis.data.length,memberCount:members.series.length,legend:members.legend.type,memberZoom:members.dataZoom.length,models:models.series[0].data.length,modelZoom:models.dataZoom.length,total:modelRows.reduce((n,r)=>n+r.tokens,0),expected:state.analytics.summary.totalTokens};
+    const focused=obsTokenOption('members',memberRows,{theme:OBS_THEME_PRESETS.light,selectedUser:summaries[0].userId});
+    return {days:members.xAxis.data.length,seriesCount:members.series.length,focusedSeries:focused.series.length,memberCount:summaries.length,memberZoom:members.dataZoom.length,models:models.series[0].data.length,modelZoom:models.dataZoom.length,total:modelRows.reduce((n,r)=>n+r.tokens,0),expected:state.analytics.summary.totalTokens};
   })()`);
-  assert.equal(result.days,20);assert.equal(result.memberCount,8);assert.equal(result.legend,'scroll');assert.equal(result.memberZoom,2);
+  assert.equal(result.days,20);assert.equal(result.seriesCount,1);assert.equal(result.focusedSeries,2);assert.equal(result.memberCount,8);assert.equal(result.memberZoom,2);
   assert.equal(result.models,8);assert.equal(result.modelZoom,1);assert.equal(result.total,result.expected);
 });
 
@@ -256,9 +257,15 @@ test('dashboard switches retain chart instances, update tooltips and replace cli
   assert.equal(cost.option.series[0].id,'token-models');
   assert.match(cost.option.tooltip.formatter({dataIndex:0}),/model-7|100\.0%/);
   app.document.querySelector('[data-obs-token-view="members"]').click();
-  assert.equal(cost.option.series[0].id,'token-member-7');
-  assert.match(cost.option.tooltip.formatter([{dataIndex:0,value:1000,seriesName:'alice'},{dataIndex:0,value:0,seriesName:'bob'}]),/alice/);
-  assert.doesNotMatch(cost.option.tooltip.formatter([{dataIndex:0,value:1000,seriesName:'alice'},{dataIndex:0,value:0,seriesName:'bob'}]),/bob/);
+  assert.equal(cost.option.series[0].id,'token-daily-total');
+  assert.match(cost.option.tooltip.formatter([{dataIndex:0}]),/alice/);
+  assert.doesNotMatch(cost.option.tooltip.formatter([{dataIndex:0}]),/bob/);
+  app.document.querySelector('[data-obs-token-member="7"]').click();
+  assert.equal(charts.get('dashboard-tokens'),cost);
+  assert.equal(cost.option.series.length,2);
+  assert.equal(cost.option.series[1].id,'token-member-7');
+  app.document.querySelector('[data-obs-token-clear]').click();
+  assert.equal(cost.option.series.length,1);
   app.document.querySelector('[data-obs-vibe-view="outcomes"]').click();
   assert.equal(charts.get('dashboard-vibe'),vibe);
   assert.equal(vibe.handlers.has('click'),false,'an outcome bar must not retain a date drill-down handler');
