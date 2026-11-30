@@ -31,14 +31,14 @@ async function setup(t) {
 const dispatches = (app) => app.router.calls.filter((c) => c.method === 'POST' && c.path === '/api/issues/issue-1/dispatch');
 const confirmOpen = (app) => app.document.querySelector('#confirmModal')?.classList.contains('open');
 
-test('lane task helper returns the newest task of that LOOP only', async (t) => {
+test('task lookup uses the selected LOOP and falls back to the latest task without a selection', async (t) => {
   const app = await setup(t);
   const out = JSON.parse(app.evaluate(`JSON.stringify({
-    same:latestIssueLaneTask(state.data.issues[0],'flow-1')?.id,
-    other:latestIssueLaneTask(state.data.issues[0],'flow-2'),
-    blank:latestIssueLaneTask(state.data.issues[0],''),
+    same:issueTaskForWorkflow(state.data.issues[0],'flow-1')?.id,
+    other:issueTaskForWorkflow(state.data.issues[0],'flow-2'),
+    blank:issueTaskForWorkflow(state.data.issues[0],'')?.id,
     any:latestIssueTask(state.data.issues[0])?.id})`));
-  assert.deepEqual(out, { same: 'task-new', other: null, blank: null, any: 'task-new' });
+  assert.deepEqual(out, { same: 'task-new', other: null, blank: 'task-new', any: 'task-new' });
 });
 
 test('issue modal: switching to a LOOP that never ran starts it as a first run', async (t) => {
@@ -67,6 +67,17 @@ test('issue modal: starting the LOOP that already ran asks first and sends rerun
   await settle(6);
   const [call] = dispatches(app);
   assert.deepEqual(call.body, { rerun: true, workflowId: 'flow-1' });
+});
+
+test('dispatch confirms a rerun when older tasks do not identify their LOOP', async (t) => {
+  const app = await setup(t);
+  app.evaluate(`state.data.tasks = [{id: 'legacy', issueId: 'issue-1', status: 'failed'}]; openIssue(state.data.issues[0])`);
+  app.document.querySelector('#dispatchIssue').click();
+  await settle(4);
+  assert.equal(confirmOpen(app), true, 'a legacy task counts as prior execution on the server');
+  app.document.querySelector('#confirmOkBtn').click();
+  await settle(6);
+  assert.deepEqual(dispatches(app).at(-1).body, { rerun: true, workflowId: 'flow-1' });
 });
 
 test('list trigger and drawer retrigger keep deciding rerun per lane', async (t) => {
