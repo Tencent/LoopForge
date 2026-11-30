@@ -1299,6 +1299,38 @@ func TestValidateWorkflowRoutingWithRoleArtifacts(t *testing.T) {
 	}
 }
 
+func TestConditionalRoutingStartsWithRoleOnlyArtifact(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	role := domain.AgentDefinition{ID: "role-only-classifier", Name: "分类器", ExecutorID: "mock",
+		ArtifactOutputs: []domain.ArtifactContract{{Name: "classification", Path: "classification.json"}},
+		Verification: []domain.VerificationGate{{ID: "write", Name: "写入分类", Mode: "command", Required: true, ExecutionScope: domain.ExecutionScopeRun,
+			Commands: []string{`printf '{"size":"small"}' > classification.json`}}}}
+	if err := s.PutAgent(role); err != nil {
+		t.Fatal(err)
+	}
+	wf := routingWorkflow("role-only")
+	wf.Nodes[0] = domain.WorkflowNode{ID: "classify", Name: "classify", Type: "agent", AgentID: role.ID, ExecutorID: "mock", MaxAttempts: 1, DefaultTarget: "large"}
+	wf.Edges[0].Condition = &domain.WorkflowCondition{Type: "artifact", Artifact: "classification", Pointer: "/size", Equals: json.RawMessage(`"small"`)}
+	wf.Edges[1].Condition = nil
+	if err := s.PutWorkflow(wf); err != nil {
+		t.Fatal(err)
+	}
+	e := New(s, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces")))
+	r, err := e.Start(wf.ID, "")
+	if err != nil {
+		t.Fatalf("role artifact workflow should start: %v", err)
+	}
+	waitFor(t, s, r.ID, "succeeded")
+	got, ok := s.RunState(r.ID)
+	if !ok || got.Nodes["small"].Status != "succeeded" || got.Nodes["large"].Status != "skipped" {
+		t.Fatalf("role artifact route: %+v", got.Nodes)
+	}
+}
+
 func TestNormalizeWorkflowRoutingEdgeIDs(t *testing.T) {
 	wf := domain.WorkflowDefinition{Edges: []domain.WorkflowEdge{{Source: "a", Target: "b"}, {Source: "a", Target: "c"}, {Source: "a", Target: "d", ID: "keep"}, {Source: "a", Target: "e", ID: "keep"}}}
 	NormalizeWorkflowRoutingEdgeIDs(&wf)

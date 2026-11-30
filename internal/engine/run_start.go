@@ -148,7 +148,7 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 	if err != nil {
 		return domain.Run{}, err
 	}
-	if err := validate(wf); err != nil {
+	if err := validateWithStore(e.repo, wf); err != nil {
 		return domain.Run{}, err
 	}
 	var workspaceSandboxID string

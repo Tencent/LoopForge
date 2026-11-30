@@ -174,6 +174,10 @@ func hasFailed(wf domain.WorkflowDefinition, r domain.Run) bool {
 }
 
 func validate(wf domain.WorkflowDefinition) error {
+	return validateWithStore(nil, wf)
+}
+
+func validateWithStore(st *repo.Store, wf domain.WorkflowDefinition) error {
 	if err := domain.ValidateWorkflowKnowledge(wf); err != nil {
 		return err
 	}
@@ -204,8 +208,14 @@ func validate(wf domain.WorkflowDefinition) error {
 			return fmt.Errorf("node %s reject target is required", n.ID)
 		}
 	}
-	if err := validateRouting(wf); err != nil {
-		return err
+	var routingErr error
+	if st != nil {
+		routingErr = ValidateWorkflowRoutingWithStore(st, wf)
+	} else {
+		routingErr = validateRouting(wf)
+	}
+	if routingErr != nil {
+		return routingErr
 	}
 	return validateDAG(ids, wf.Edges)
 }
