@@ -384,12 +384,28 @@ func TestAssistantCLIStatusPrefixNeedsProviderFailureShape(t *testing.T) {
 		{"counts requests", "429 次请求里有一半命中了 rate limit 告警。", "MISSING_RESULT"},
 		{"explains in English", "502 Bad Gateway usually means the gateway got no upstream answer.", "MISSING_RESULT"},
 		{"mentions a socket error", "500 多次请求失败，日志显示 ECONNREFUSED。", "MISSING_RESULT"},
+		{"rate limit wording", "429 rate limit exceeded, please retry later", "RATE_LIMITED"},
+		{"rate limited bare", "429 Rate limited", "RATE_LIMITED"},
+		{"quota wording", "429 quota exceeded: check your plan", "QUOTA_EXCEEDED"},
+		{"overloaded wording", "529 Overloaded", "UPSTREAM_UNAVAILABLE"},
+		{"model at capacity", "503 model at capacity, try again later", "UPSTREAM_UNAVAILABLE"},
+		{"gateway with detail", "502 Bad Gateway: upstream returned no response", "UPSTREAM_UNAVAILABLE"},
+		{"chinese refused connection", "502 连接被拒绝", "NETWORK_ERROR"},
+		{"chinese refused connection with hint", "502 连接被拒绝，请检查代理设置", "NETWORK_ERROR"},
+		{"chinese connect timeout", "504 连接超时", "NETWORK_ERROR"},
+		{"chinese rate limit", "429 请求过于频繁，请稍后再试", "RATE_LIMITED"},
+		{"chinese upstream unavailable", "503 服务暂时不可用", "UPSTREAM_UNAVAILABLE"},
+		{"status line then body", "429 rate limit exceeded\nretry after 20s", "RATE_LIMITED"},
+		{"explains a rate limit", "429 rate limit exceeded means the client sent too many requests.", "MISSING_RESULT"},
+		{"explains a refused connection", "502 连接被拒绝通常是代理没启动。", "MISSING_RESULT"},
+		{"explains an outage", "503 服务不可用一般持续几分钟。", "MISSING_RESULT"},
+		{"status line only on a later line", "500 多个节点里有 3 个失败。\n502 Bad Gateway", "MISSING_RESULT"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			bin := filepath.Join(dir, "codebuddy")
 			script := "#!/bin/sh\ncat <<'RESULT'\n" +
-				`{"type":"assistant","message":{"content":[{"type":"text","text":"` + tc.text + `"}]}}` + "\n" +
+				`{"type":"assistant","message":{"content":[{"type":"text","text":"` + strings.ReplaceAll(tc.text, "\n", `\n`) + `"}]}}` + "\n" +
 				`{"type":"result","subtype":"error_during_execution","is_error":true,"result":""}` + "\nRESULT\n"
 			if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
 				t.Fatal(err)
@@ -424,6 +440,32 @@ func TestTestCodeBuddyConnectionNamesInvalidModel(t *testing.T) {
 	}
 	if !strings.Contains(result.Error, "CodeBuddy 无法使用模型 "+mistypedCodeBuddyModel) || strings.Contains(result.Error, "未返回完整回答") {
 		t.Fatalf("error %q does not name the model", result.Error)
+	}
+}
+
+func TestTestCodeBuddyConnectionNamesProviderFailureLines(t *testing.T) {
+	for _, tc := range []struct{ text, want string }{
+		{"429 Too Many Requests", "模型服务请求过于频繁（429）"},
+		{"429 rate limit exceeded, please retry later", "模型服务请求过于频繁（429）"},
+		{"502 Bad Gateway: upstream returned no response", "CodeBuddy 模型服务暂时不可用"},
+		{"502 连接被拒绝", "CodeBuddy CLI 无法连接模型服务"},
+		{"502 Bad Gateway 通常表示网关拿不到上游响应。", "CodeBuddy 没有返回回答"},
+	} {
+		t.Run(tc.text, func(t *testing.T) {
+			dir := t.TempDir()
+			bin := filepath.Join(dir, "codebuddy")
+			script := "#!/bin/sh\ncat <<'RESULT'\n" +
+				`{"type":"assistant","message":{"content":[{"type":"text","text":"` + tc.text + `"}]}}` + "\n" +
+				`{"type":"result","subtype":"error_during_execution","is_error":true,"result":""}` + "\nRESULT\n"
+			if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("AGENTFLOW_CODEBUDDY_BIN", bin)
+			result := testOfficialCodeBuddyConnection(context.Background(), "ioa", "test-private-key", "manual-model")
+			if result.Connected || !strings.Contains(result.Error, tc.want) {
+				t.Fatalf("error %q, want %q", result.Error, tc.want)
+			}
+		})
 	}
 }
 

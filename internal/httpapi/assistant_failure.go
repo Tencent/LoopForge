@@ -162,6 +162,14 @@ func classifyAssistantFailureParts(f domain.AssistantFailure, err error) (domain
 	return c, false
 }
 
+// Short Chinese wordings such as 服务不可用 or 连接超时 also appear in platform
+// and tool errors, so they only name a model-service failure right after the
+// provider's HTTP status (`502 服务暂时不可用`, `504 连接超时`).
+var (
+	assistantProviderUpstreamStatusRe = regexp.MustCompile(`(?:^|[\s=])5[0-9]{2}\s+(?:服务暂时不可用|服务不可用|服务繁忙)`)
+	assistantProviderNetworkStatusRe  = regexp.MustCompile(`(?:^|[\s=])[45][0-9]{2}\s+(?:连接超时|连接失败)`)
+)
+
 // CodeBuddy reports an unknown model as `400 model [id] service info not found`
 // and OpenAI-compatible providers as `The model `x` does not exist ...`, so the
 // pattern accepts a bracketed, quoted or bare ID plus the provider's wording.
@@ -182,9 +190,9 @@ func classifyAssistantFailureText(f domain.AssistantFailure, err error, text str
 		f.Code, f.Phase, f.Message, f.Suggestion = "RUNNER_LOGIN_REQUIRED", "setup", "执行机器上的 CLI 本机登录态不可用，请检查执行机器上的 CLI 登录", "请在运行 Runner 的系统账户下检查 CLI 登录，或切换到个人凭证。"
 	case has("执行机器需升级至"):
 		f.Code, f.Phase, f.Message, f.Suggestion = "EXECUTION_MACHINE_UPDATE_REQUIRED", "setup", "执行机器版本过低，请升级 Runner 后重试", "请升级执行机器上的 Runner 后重试。"
-	case has("insufficient_quota", "quota exceeded", "credit balance", "billing", "额度不足", "余额不足"):
+	case has("insufficient_quota", "quota exceeded", "insufficient quota", "credit balance", "billing", "额度不足", "余额不足", "配额不足"):
 		f.Code, f.Phase, f.Message, f.Suggestion = "QUOTA_EXCEEDED", "provider", "模型服务额度不足，无法继续生成", "请检查模型服务的余额或额度。"
-	case has("rate limit", "rate_limit", "too many requests", "http 429", "status 429", "status code 429", "status=429"):
+	case has("rate limit", "rate_limit", "too many requests", "http 429", "status 429", "status code 429", "status=429", "请求过于频繁", "请求太频繁", "频率超限", "触发限流"):
 		f.Code, f.Phase, f.Message, f.Suggestion = "RATE_LIMITED", "provider", "模型服务请求过于频繁（429）", "请稍后再试，或检查模型服务的限流配置。"
 	case errors.Is(err, errAssistantCredentialRejected), has("unauthorized", "invalid api key", "invalid_api_key", "invalid token", "api key expired", "invalid credential", "http 401", "status 401", "status code 401", "status=401", "authentication_error"):
 		f.Code, f.Phase, f.Message, f.Suggestion = "AUTHENTICATION_FAILED", "provider", "模型服务凭据无效或已过期，请检查个人配置后重试", "请检查所用 CLI 的 API Key 和 Base URL。"
@@ -201,9 +209,9 @@ func classifyAssistantFailureText(f domain.AssistantFailure, err error, text str
 		f.Code, f.Phase, f.Message, f.Suggestion = "CONTEXT_LIMIT_EXCEEDED", "provider", "对话内容超过模型的上下文上限", "请缩短输入、开启新对话，或使用上下文更大的模型。"
 	case has("model_not_found", "model not found", "unknown model", "model does not exist") || assistantModelMissingRe.MatchString(text):
 		f.Code, f.Phase, f.Message, f.Suggestion = "MODEL_UNAVAILABLE", "provider", "所选模型不存在或当前账号无权使用", "请检查模型名称和访问权限，或切换模型。"
-	case has("upstream unavailable", "service unavailable", "bad gateway", "gateway timeout", "http 502", "http 503", "http 504", "status 502", "status 503", "status 504", "status code 502", "status code 503", "status code 504", "overloaded", "servers are currently busy"):
+	case has("upstream unavailable", "service unavailable", "bad gateway", "gateway timeout", "http 502", "http 503", "http 504", "status 502", "status 503", "status 504", "status code 502", "status code 503", "status code 504", "overloaded", "servers are currently busy", "at capacity", "capacity exceeded", "服务器繁忙", "网关超时", "网关错误") || assistantProviderUpstreamStatusRe.MatchString(text):
 		f.Code, f.Phase, f.Message, f.Suggestion = "UPSTREAM_UNAVAILABLE", "provider", "模型服务暂时不可用", "请稍后再试，或切换模型服务。"
-	case has("connection refused", "connection reset", "connection closed", "network interrupted", "network error", "network_error", "no such host", "dial tcp", "tls handshake", "tls: ", "i/o timeout", "broken pipe", "stream disconnected", "econnreset", "econnrefused", "etimedout", "enotfound", "eai_again", "getaddrinfo", "unexpected eof"):
+	case has("connection refused", "connection reset", "connection closed", "network interrupted", "network error", "network_error", "no such host", "dial tcp", "tls handshake", "tls: ", "i/o timeout", "broken pipe", "stream disconnected", "econnreset", "econnrefused", "etimedout", "enotfound", "eai_again", "getaddrinfo", "unexpected eof", "连接被拒绝") || assistantProviderNetworkStatusRe.MatchString(text):
 		f.Code, f.Phase, f.Message, f.Suggestion = "NETWORK_ERROR", "connection", "CLI 与模型服务连接失败或连接中断", "请检查模型服务地址、网络与代理配置。"
 	default:
 		var exit *exec.ExitError
@@ -233,12 +241,22 @@ var assistantProviderStatusRe = regexp.MustCompile(`^[45][0-9]{2}\s`)
 // A status prefix alone does not tell a failed request from an answer that
 // explains one ("502 Bad Gateway 通常表示…", "429 次请求里…"). Beyond the
 // 400/403 rejections, a provider failure names the failing socket call
-// (`connect ECONNREFUSED 127.0.0.1:9`) or is a bare status line whose reason
-// phrase ends the line or is followed by a colon (`503 Service Unavailable:
-// upstream overloaded`).
+// (`connect ECONNREFUSED 127.0.0.1:9`) or its first line is a status line: an
+// HTTP reason phrase or a provider's own failure wording (`rate limit
+// exceeded`, `overloaded`, `连接被拒绝`, `请求过于频繁`) that ends the line or
+// is followed by a separator (`429 rate limit exceeded, please retry later`,
+// `503 Service Unavailable: upstream overloaded`). Prose that runs on after
+// the phrase stays narration.
 var (
 	assistantProviderSocketErrorRe = regexp.MustCompile(`\b(?:connect|getaddrinfo|read|write|socket)\s+E[A-Z]{3,}\b`)
-	assistantProviderStatusLineRe  = regexp.MustCompile(`(?i)^[45][0-9]{2}\s+(?:bad gateway|service unavailable|gateway time-?out|internal server error|too many requests|request time-?out|not found|unauthorized|forbidden|payload too large|unprocessable entity)\s*(?:[:：]|$)`)
+	assistantProviderStatusLineRe  = regexp.MustCompile(`(?i)^[45][0-9]{2}\s+(?:` +
+		`bad gateway|service unavailable|service temporarily unavailable|temporarily unavailable|gateway time-?out|internal server error|` +
+		`too many requests|request time-?out|not found|unauthorized|forbidden|payload too large|unprocessable entity|` +
+		`rate[ _-]?limit(?:ed|[ _]exceeded|[ _]reached)?|quota[ _]exceeded|insufficient[ _]quota|` +
+		`(?:server|service|model|engine|upstream)?\s*overloaded|(?:model |server |service )?at capacity|capacity exceeded|` +
+		`upstream (?:error|unavailable|time-?out|connect error)|connection (?:refused|reset|timed out)|network error|` +
+		`连接被拒绝|连接超时|连接失败|请求过于频繁|请求太频繁|频率超限|触发限流|服务暂时不可用|服务不可用|服务器?繁忙|网关超时|网关错误|额度不足|余额不足|配额不足` +
+		`)\s*(?:[:：,，;；(（]|$)`)
 )
 
 // assistantProviderRejectionText reports whether an assistant text block is a
@@ -249,8 +267,11 @@ func assistantProviderRejectionText(text string) bool {
 	if strings.HasPrefix(text, "400 ") || strings.HasPrefix(text, "403 ") {
 		return true
 	}
-	if assistantProviderStatusRe.MatchString(text) && (assistantProviderSocketErrorRe.MatchString(text) || assistantProviderStatusLineRe.MatchString(text)) {
-		return true
+	if assistantProviderStatusRe.MatchString(text) {
+		firstLine, _, _ := strings.Cut(text, "\n")
+		if assistantProviderSocketErrorRe.MatchString(text) || assistantProviderStatusLineRe.MatchString(strings.TrimSpace(firstLine)) {
+			return true
+		}
 	}
 	return assistantModelMissingRe.MatchString(text) || assistantAuthFailureText(text)
 }
