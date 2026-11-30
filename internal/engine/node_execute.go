@@ -1158,7 +1158,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				if verifyErr != nil {
 					detail := strings.TrimSpace(verifyOutput)
 					if len(detail) > 2_000 {
-						detail = detail[len(detail)-2_000:]
+						detail = domain.TailUTF8(detail, 2_000)
 					}
 					if detail == "" {
 						detail = "no command output"

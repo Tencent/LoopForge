@@ -221,7 +221,7 @@ func EnsureBrowserImage(ctx context.Context) (string, error) {
 func tailOutput(out []byte) string {
 	text := strings.TrimSpace(string(out))
 	if len(text) > 2000 {
-		text = "…" + text[len(text)-2000:]
+		text = "…" + domain.TailUTF8(text, 2000)
 	}
 	return text
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
@@ -1468,6 +1469,52 @@ func TestHumanGateFailureWaitsForApprove(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, s, r.ID, "succeeded")
+}
+
+// TestHumanGateKeepsCJKOutputValidUTF8 covers the byte cuts on the way from a
+// failing gate to the approval prompt: the 2000-byte output tail and the
+// 300-byte gate.waiting summary both fall inside a 3-byte character here.
+// A half character in run_events.message fails the whole run write on strict
+// MySQL with Error 1366.
+func TestHumanGateKeepsCJKOutputValidUTF8(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	putGateTestAgent(t, s, "cjk-gate-agent", []domain.VerificationGate{{ID: "strict", Name: "strict", Mode: "command", Required: true, Commands: []string{"for i in $(seq 1000); do printf '评'; done; exit 1"}, OnFailure: "human", ExecutionScope: domain.ExecutionScopeRun}})
+	wf := domain.WorkflowDefinition{ID: "cjk-gate-lab", Name: "cjk gate lab", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{
+		{ID: "check", Name: "check", Type: "agent", AgentID: "cjk-gate-agent", ExecutorID: "mock", OnFailure: "human", MaxAttempts: 1},
+	}}
+	if err := s.PutWorkflow(wf); err != nil {
+		t.Fatal(err)
+	}
+	e := New(s, runtime.NewManager(filepath.Join(dir, "workspaces")))
+	r, err := e.Start(wf.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, s, r.ID, "waiting")
+	current, _ := s.Run(r.ID)
+	node := current.Nodes["check"]
+	if node.Status != "waiting_approval" || !strings.Contains(node.Error, "评评评") {
+		t.Fatalf("check status = %s error=%q", node.Status, node.Error)
+	}
+	if !utf8.ValidString(node.Error) || strings.ContainsRune(node.Error, utf8.RuneError) {
+		t.Fatalf("gate error kept a split character: %q", node.Error)
+	}
+	waiting := false
+	for _, ev := range current.Events {
+		if !utf8.ValidString(ev.Message) {
+			t.Fatalf("event %s message is not valid UTF-8: %q", ev.Type, ev.Message)
+		}
+		waiting = waiting || ev.Type == "gate.waiting" && strings.Contains(ev.Message, "评")
+	}
+	if !waiting {
+		t.Fatalf("gate.waiting event with the output summary missing: %+v", current.Events)
+	}
 }
 
 func TestSubmitReworkWithoutRejectToDegradesToFail(t *testing.T) {

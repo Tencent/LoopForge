@@ -248,7 +248,7 @@ func (b *eventBatcher) result() string {
 	defer b.mu.Unlock()
 	joined := strings.Join(b.tail, "\n")
 	if len(joined) > resultTailBytes {
-		joined = joined[len(joined)-resultTailBytes:]
+		joined = domain.TailUTF8(joined, resultTailBytes)
 	}
 	return joined
 }
