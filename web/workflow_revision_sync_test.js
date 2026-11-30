@@ -77,9 +77,9 @@ async function testShellForAIWorkflowPreservesRevision() {
   const shell = ctx.shellForAIWorkflow({ id: 'sop-1', name: 'Rebuilt', revision: 6 });
   assert.equal(shell.revision, 6, 'shellForAIWorkflow must keep the latest known revision');
 
-  const unsavedExisting = ctx.shellForAIWorkflow({ id: 'sop-2', name: 'Fresh', revision: 3, version: 2 });
-  assert.equal(unsavedExisting.revision, 3, 'shellForAIWorkflow must honor explicit raw.revision');
-  assert.equal(unsavedExisting.version, 2);
+  const unsavedNew = ctx.shellForAIWorkflow({ id: 'sop-2', name: 'Fresh', revision: 3, version: 2 });
+  assert.equal(unsavedNew.revision, 0, 'brand-new AI workflow id must start at revision 0 so PUT does not 409');
+  assert.equal(unsavedNew.version, 2);
 }
 
 async function testRefreshWorkflowMetricsSyncsWorkflows() {

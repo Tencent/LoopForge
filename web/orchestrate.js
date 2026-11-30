@@ -163,11 +163,13 @@ function parseStreamingOperations(buffer) {
 function shellForAIWorkflow(raw) {
   const existing = (state.data?.workflows || []).find(item => item.id && item.id === raw.id);
   const current = state.workflow && state.workflow.id === raw.id ? state.workflow : null;
-  const revision = Math.max(
-    Number(existing?.revision) || 0,
-    Number(current?.revision) || 0,
-    Number.isFinite(raw.revision) ? raw.revision : 0
-  );
+  const revision = (existing || current)
+    ? Math.max(
+        Number(existing?.revision) || 0,
+        Number(current?.revision) || 0,
+        Number.isFinite(raw.revision) ? raw.revision : 0
+      )
+    : 0;
   const shell = existing ? clone(existing) : {
     id: raw.id || uid('sop'),
     name: raw.name || 'AI 编排 LOOP',
