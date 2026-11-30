@@ -462,11 +462,11 @@ function fillScheduleJobForm(job={}){
   const cron=String(job.cron||'').trim();
   f.elements.scheduleMode.value=cron?'cron':'interval';
   f.elements.cron.value=cron;
-  const interval=String(job.intervalSec||3600);
-  if(!cron&&![...f.elements.intervalSec.options].some(o=>o.value===interval)){
+  const interval=String(cron?3600:job.intervalSec||3600);
+  if(![...f.elements.intervalSec.options].some(o=>o.value===interval)){
     const opt=document.createElement('option');opt.value=interval;opt.textContent=scheduleIntervalLabel(interval);f.elements.intervalSec.append(opt);
   }
-  if(!cron)f.elements.intervalSec.value=interval;
+  f.elements.intervalSec.value=interval;
   f.elements.jobKind.value=job.id?scheduleJobKind(job):scheduleEditorKind;
   scheduleAssistantReferences=Array.isArray(job.references)?structuredClone(job.references):[];
   scheduleSharedPrompt='';
