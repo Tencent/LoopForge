@@ -25,7 +25,7 @@ type compiledConfig struct {
 	// SystemPrompt is the agent-system.md body for providers that send it
 	// with the task.
 	SystemPrompt string
-	// Codex reads these HTTP header values from its process environment.
+
 	codexMCPHeaderEnv map[string]string
 }
 

@@ -192,12 +192,14 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 	}
 	secretEnv := mergeEnvironmentMaps(command.projectCredentialEnv)
 	for _, name := range command.credentialEnvKeys {
-		secretEnv[name] = command.environment[name]
+		if value, ok := command.environment[name]; ok {
+			secretEnv[name] = value
+		}
 	}
-	for _, environment := range appendEnvironment(nil, s.profile.Environment, command.environment, command.projectCredentialEnv) {
+	for _, environment := range appendEnvironment(nil, s.profile.Environment, command.environment, secretEnv) {
 		name, _, _ := strings.Cut(environment, "=")
 		if _, secret := secretEnv[name]; secret {
-			// Docker reads the value from its own environment when given just the name.
+			// Docker CLI reads sensitive values from its own environment.
 			environment = name
 		}
 		args = append(args, "-e", environment)

@@ -1,23 +1,19 @@
 package runtime
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"agentflow/internal/domain"
-	"agentflow/internal/mcpserver"
 )
 
 // Opt-in: exercises installed native CLIs against a local, zero-cost gateway.
@@ -38,7 +34,54 @@ func TestNativeProviderCustomGateway(t *testing.T) {
 			var mu sync.Mutex
 			requests := 0
 			var wrong string
+			mcpMethods := map[string]int{}
+			mcpHeaders := map[string]string{"Authorization": "Bearer local-mcp-test-token", "X-Api-Key": `key="with spaces"`}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/mcp" {
+					for name, value := range mcpHeaders {
+						if r.Header.Get(name) != value {
+							mu.Lock()
+							wrong = "missing or incorrect MCP header " + name
+							mu.Unlock()
+							w.Header().Set("WWW-Authenticate", `Bearer realm="AgentFlow"`)
+							w.WriteHeader(http.StatusUnauthorized)
+							return
+						}
+					}
+					if r.Method != http.MethodPost {
+						w.WriteHeader(http.StatusMethodNotAllowed)
+						return
+					}
+					var rpc struct {
+						ID     json.RawMessage
+						Method string
+						Params struct{ ProtocolVersion string }
+					}
+					if err := json.NewDecoder(r.Body).Decode(&rpc); err != nil {
+						http.Error(w, "bad MCP request", http.StatusBadRequest)
+						return
+					}
+					mu.Lock()
+					mcpMethods[rpc.Method]++
+					mu.Unlock()
+					var result map[string]any
+					switch rpc.Method {
+					case "initialize":
+						result = map[string]any{
+							"protocolVersion": rpc.Params.ProtocolVersion,
+							"capabilities":    map[string]any{"tools": map[string]any{}},
+							"serverInfo":      map[string]string{"name": "test-mcp", "version": "1.0"},
+						}
+					case "tools/list":
+						result = map[string]any{"tools": []any{}}
+					default:
+						w.WriteHeader(http.StatusAccepted)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": rpc.ID, "result": result})
+					return
+				}
 				if strings.HasSuffix(r.URL.Path, "count_tokens") {
 					w.Header().Set("Content-Type", "application/json")
 					fmt.Fprint(w, `{"input_tokens":10}`)
@@ -98,17 +141,31 @@ func TestNativeProviderCustomGateway(t *testing.T) {
 			workspace := t.TempDir()
 			ex := domain.ExecutorDefinition{Binary: bin, Args: args, Kind: kind, Model: "gateway-test-model"}
 			// Use the same preparation and closed credential binding as real LOOP nodes.
-			var assets domain.AgentAssetBundle
+			const prompt = "Reply GATEWAY_OK."
+			var command CommandSpec
 			if kind == "codex" {
-				assets.MCPServers = []domain.MCPServerDefinition{authenticatedGatewayTestMCP(t)}
-			}
-			compiled, err := materialize(workspace, "gateway", ex, domain.AgentDefinition{ID: "test"}, assets)
-			if err != nil {
-				t.Fatal(err)
-			}
-			command, err := providerForKind(kind).Prepare(providerInvocation{Executor: ex, Compiled: compiled, Prompt: "Reply GATEWAY_OK.", Driver: "local"})
-			if err != nil {
-				t.Fatal(err)
+				prepared, err := NewExecutorRunner().PrepareRemote(workspace, RemoteInvocation{
+					InvocationID: "probe", Executor: ex, Agent: domain.AgentDefinition{ID: "test", Name: "Test"}, Prompt: prompt,
+					Assets: domain.AgentAssetBundle{MCPServers: []domain.MCPServerDefinition{{
+						ID: domain.PlatformMCPServerID, Transport: "http", URL: server.URL + "/mcp", Headers: mcpHeaders,
+					}}},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				command = prepared.Command
+			} else {
+				compiled := compiledConfig{AgentRoot: ".agentflow/test"}
+				if err := os.MkdirAll(workspace+"/.agentflow/test", 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(workspace+"/.agentflow/test/agent-system.md", []byte("Reply GATEWAY_OK. Do not call tools."), 0600); err != nil {
+					t.Fatal(err)
+				}
+				command, err = providerForKind(kind).Prepare(providerInvocation{Executor: ex, Compiled: compiled, Prompt: prompt, Driver: "local"})
+				if err != nil {
+					t.Fatal(err)
+				}
 			}
 			creds := RunCredentials{Codex: ProviderCredential{APIKey: "local-gateway-test-key", BaseURL: server.URL + "/v1"}, ClaudeCode: ProviderCredential{APIKey: "local-gateway-test-key", BaseURL: server.URL}}
 			sb := &localSandbox{workspace: workspace}
@@ -127,43 +184,13 @@ func TestNativeProviderCustomGateway(t *testing.T) {
 			if requests == 0 || wrong != "" || !strings.Contains(output, "GATEWAY_OK") {
 				t.Fatalf("custom gateway verification failed: requests=%d %s\n%s", requests, wrong, output)
 			}
+			if kind == "codex" {
+				if mcpMethods["initialize"] == 0 || mcpMethods["tools/list"] == 0 {
+					t.Fatalf("missing authenticated MCP handshake: %v\n%s", mcpMethods, output)
+				}
+				t.Log("Codex MCP initialize and tools/list received both configured headers")
+			}
 			t.Logf("%s: custom endpoint, user API key and model verified (%d requests)", kind, requests)
 		})
-	}
-}
-
-// Run the platform's MCP handler behind the same bearer challenge as /mcp.
-func authenticatedGatewayTestMCP(t *testing.T) domain.MCPServerDefinition {
-	t.Helper()
-	const auth = "Bearer local-mcp-fixture"
-	var unauthorized atomic.Int32
-	var listed atomic.Bool
-	handler := mcpserver.New(nil).HTTPHandler()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != auth || r.Header.Get("X-Project.Id") != "demo" {
-			if r.Method == http.MethodPost {
-				unauthorized.Add(1)
-			}
-			w.Header().Set("WWW-Authenticate", `Bearer realm="AgentFlow"`)
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		var body bytes.Buffer
-		r.Body = io.NopCloser(io.TeeReader(r.Body, &body))
-		handler.ServeHTTP(w, r)
-		var request struct{ Method string }
-		if json.Unmarshal(body.Bytes(), &request) == nil && request.Method == "tools/list" {
-			listed.Store(true)
-		}
-	}))
-	t.Cleanup(func() {
-		server.Close()
-		if unauthorized.Load() != 0 || !listed.Load() {
-			t.Errorf("Codex HTTP MCP returned %d HTTP 401 responses, authenticated tools/list = %t", unauthorized.Load(), listed.Load())
-		}
-	})
-	return domain.MCPServerDefinition{
-		ID: domain.PlatformMCPServerID, Transport: "http", URL: server.URL + "/mcp",
-		Headers: map[string]string{"Authorization": auth, "X-Project.Id": "demo"},
 	}
 }

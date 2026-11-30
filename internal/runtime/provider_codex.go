@@ -21,8 +21,8 @@ func (codexProvider) Materialize(ctx *providerMaterializeContext) error {
 		return err
 	}
 	ctx.Compiled.Args = append(ctx.Compiled.Args, args...)
-	ctx.Compiled.codexMCPHeaderEnv = headerEnv
 	ctx.Compiled.Args = append(ctx.Compiled.Args, codexHookConfigArgs(ctx.Compiled.Hooks)...)
+	ctx.Compiled.codexMCPHeaderEnv = headerEnv
 	return nil
 }
 
@@ -167,15 +167,14 @@ func codexConfigArgs(instructions string, skillPaths []string, servers []domain.
 		}
 		args = append(args, "-c", "skills.config=["+strings.Join(entries, ", ")+"]")
 	}
-	// Codex applies the last URL for a normalized ID. Take its whole
-	// definition so an earlier endpoint's headers cannot follow that URL.
-	last := make(map[string]int, len(servers))
+	// Keep the URL and header bindings together when IDs map to the same Codex name.
+	lastServer := make(map[string]int, len(servers))
 	for i, m := range servers {
-		last[safeID(m.ID)] = i
+		lastServer[safeID(m.ID)] = i
 	}
 	headerEnv := map[string]string{}
 	for i, m := range servers {
-		if last[safeID(m.ID)] != i {
+		if lastServer[safeID(m.ID)] != i {
 			continue
 		}
 		serverArgs, err := codexMCPServerArgs(m, headerEnv)
@@ -188,7 +187,7 @@ func codexConfigArgs(instructions string, skillPaths []string, servers []domain.
 }
 
 // codexMCPServerArgs renders one MCP server as Codex `-c mcp_servers.<id>.*`
-// overrides; env keys are sorted so the argv is deterministic.
+// overrides. Header values are stored in the invocation's environment.
 func codexMCPServerArgs(m domain.MCPServerDefinition, headerEnv map[string]string) ([]string, error) {
 	var args []string
 	prefix := "mcp_servers." + safeID(m.ID) + "."
@@ -198,23 +197,24 @@ func codexMCPServerArgs(m domain.MCPServerDefinition, headerEnv map[string]strin
 		if err != nil {
 			return nil, err
 		}
-		var bindings, empty []string
-		for _, key := range slices.Sorted(maps.Keys(headers)) {
-			value := headers[key]
+		var pairs, blank []string
+		for _, name := range slices.Sorted(maps.Keys(headers)) {
+			value := headers[name]
 			if strings.Trim(value, " \t") == "" {
-				// Codex skips blank environment values. Preserve explicit empty headers.
-				empty = append(empty, fmt.Sprintf("%q = %q", key, value))
+				// Codex skips an env_http_headers variable whose value is
+				// blank, so an explicit empty header is sent as is.
+				blank = append(blank, fmt.Sprintf("%s = %s", strconv.Quote(name), strconv.Quote(value)))
 				continue
 			}
-			name := fmt.Sprintf("AGENTFLOW_CODEX_MCP_HEADER_%d_SECRET", len(headerEnv))
-			headerEnv[name] = value
-			bindings = append(bindings, fmt.Sprintf("%q = %q", key, name))
+			variable := fmt.Sprintf("AGENTFLOW_CODEX_MCP_HEADER_%d", len(headerEnv)+1)
+			headerEnv[variable] = value
+			pairs = append(pairs, fmt.Sprintf("%s = %s", strconv.Quote(name), strconv.Quote(variable)))
 		}
-		if len(bindings) > 0 {
-			args = append(args, "-c", prefix+"env_http_headers={ "+strings.Join(bindings, ", ")+" }")
+		if len(blank) > 0 {
+			args = append(args, "-c", prefix+"http_headers={ "+strings.Join(blank, ", ")+" }")
 		}
-		if len(empty) > 0 {
-			args = append(args, "-c", prefix+"http_headers={ "+strings.Join(empty, ", ")+" }")
+		if len(pairs) > 0 {
+			args = append(args, "-c", prefix+"env_http_headers={ "+strings.Join(pairs, ", ")+" }")
 		}
 	} else {
 		args = append(args, "-c", prefix+"command="+strconv.Quote(m.Command))

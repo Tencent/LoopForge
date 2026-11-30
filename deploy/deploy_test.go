@@ -28,8 +28,7 @@ func TestBindCLIServiceStartsUserBusWhenSessionMissing(t *testing.T) {
 		"uname": "#!/bin/sh\ncase \"$1\" in -s) echo Linux ;; -m) echo x86_64 ;; *) echo Linux ;; esac\n",
 		"curl": `#!/bin/sh
 case "$*" in
-  *runners/health*) exit 0 ;;
-  *agentflow-gate-mcp*)
+  *https://isolated.example/runners/agentflow-gate-mcp*)
     previous=""
     for argument in "$@"; do
       if [ "$previous" = -o ]; then printf gate-helper > "$argument"; exit 0; fi
@@ -81,7 +80,7 @@ exit 0
 		"TEST_BUS_READY="+busReady,
 	)
 	cmd := exec.Command("/bin/bash", "bind-cli.sh",
-		"--server", "http://isolated.example",
+		"--server", "https://isolated.example/",
 		"--token", "bind-test",
 		"--from", runner,
 		"--bin-dir", binDir,

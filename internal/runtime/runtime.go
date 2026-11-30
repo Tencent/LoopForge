@@ -132,8 +132,8 @@ type CommandSpec struct {
 	// credential binding. Empty or missing credentials export as empty
 	// strings, clearing any value inherited from the host process.
 	ExtraCredentialEnv map[string]string
-	// credentialEnvKeys marks sensitive entries in environment for Docker
-	// pass-through by name and process telemetry redaction.
+	// credentialEnvKeys identifies sensitive values in environment for
+	// name-only Docker forwarding and process telemetry redaction.
 	credentialEnvKeys []string
 	// Project values are set just before launching a sandbox command.
 	projectCredentialEnv map[string]string
