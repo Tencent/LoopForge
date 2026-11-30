@@ -7,6 +7,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
 )
 
 // A retried script node must report the output of the attempt that produced
@@ -27,7 +28,7 @@ func TestScriptRetryReplacesPreviousAttemptOutput(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(st.Close)
-			e := leaseEngine(t, st, "retry-output-executor")
+			e := New(st, runtime.NewManagerWithLimit(t.TempDir(), 1))
 			// The sandbox keeps host paths read-only, so the second attempt gets
 			// its own script instead of counting attempts in a shared file.
 			node := domain.WorkflowNode{ID: "check", Name: "Check", Type: "script", ScriptLanguage: "shell", Script: "echo OLD-ATTEMPT-1; exit 5", MaxAttempts: 2}
