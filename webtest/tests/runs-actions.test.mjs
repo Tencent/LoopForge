@@ -16,6 +16,9 @@ test('failed script cards show bounded, escaped output next to the exit code', a
   assert.match(projected, /…long build\nERROR: missing &lt;invoice&gt;/);
   assert.doesNotMatch(projected, /build started/);
   assert.match(card({status: 'failed'}, 'script'), /Worker/);
+  const silent = card({status: 'failed', error: 'Run: exit status 9', output: '# 脚本执行结果\n\n- 语言：Shell\n- 状态：失败\n- 耗时：3 ms\n- 标准输出：无\n'}, 'script');
+  assert.match(silent, /exit status 9/);
+  assert.doesNotMatch(silent, /脚本末尾输出|Last script output|标准输出/);
   assert.doesNotMatch(card(node, 'agent'), /missing/);
   assert.doesNotMatch(card({...node, error: 'artifact contract: missing invoice'}, 'script'), /currency/);
   assert.equal(card({...node, status: 'succeeded'}, 'script'), '');
