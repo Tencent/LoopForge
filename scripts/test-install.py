@@ -34,7 +34,7 @@ class InstallerTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         (self.root / 'scripts').mkdir()
         (self.root / 'migrations/seed').mkdir(parents=True)
-        for name in ('install.sh', 'configure.sh', 'docker-access.sh', 'ghcr-mirror.sh', 'install-address.py', 'install-compose.py', 'install-observability-schema.sh', 'install-schema-extensions.sh'):
+        for name in ('install.sh', 'configure.sh', 'docker-access.sh', 'ghcr-mirror.sh', 'compose-upgrade.sh', 'install-address.py', 'install-compose.py', 'install-observability-schema.sh', 'install-schema-extensions.sh'):
             shutil.copyfile(ROOT / 'scripts' / name, self.root / 'scripts' / name)
         shutil.copyfile(ROOT / 'start.sh', self.root / 'start.sh')
         for name in (
@@ -608,12 +608,23 @@ esac
         copied = set(re.findall(r'migrations/(\d{3}_[\w-]+\.sql)', copy.group(1)))
         self.assertEqual(replayed - copied, set())
 
+    def test_install_migrates_legacy_sandboxes_before_startup(self):
+        result = self.install(MOCK_SANDBOX_CATALOG='inline', MOCK_LEGACY_SANDBOX_TABLES='2')
+        self.assert_sandbox_upgrade(result, 'pull --policy missing platform mysql')
+
+    def test_source_install_migrates_legacy_sandboxes_after_build(self):
+        result = self.install(LOOPFORGE_BUILD_FROM_SOURCE='1', MOCK_SANDBOX_CATALOG='inline', MOCK_LEGACY_SANDBOX_TABLES='2')
+        self.assert_sandbox_upgrade(result, 'build platform')
+
     def test_start_pull_migrates_legacy_sandboxes_before_startup(self):
         result = self.pull(MOCK_SANDBOX_CATALOG='inline', MOCK_LEGACY_SANDBOX_TABLES='2')
+        self.assert_sandbox_upgrade(result, 'pull --ignore-buildable')
+
+    def assert_sandbox_upgrade(self, result, prepare_image):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         log = (self.root / 'docker.log').read_text()
         steps = (
-            'pull --ignore-buildable',
+            prepare_image,
             'image inspect --format',
             'up -d --no-build --no-recreate --wait --wait-timeout 180 --pull never mysql',
             'stop platform',
@@ -621,6 +632,8 @@ esac
             'ps --all --status running',
             'up -d --no-build --wait --wait-timeout 180 --pull never',
         )
+        for step in steps:
+            self.assertIn(step, log)
         offsets = [log.index(step) for step in steps]
         self.assertEqual(offsets, sorted(offsets))
         migration_start = log.index('exec -T mysql', offsets[-2])
@@ -668,14 +681,15 @@ esac
         self.assertIn('Applied sandbox migration 041', result.stdout)
         self.assertEqual(len(list((self.root / '.local').glob('loopforge-before-041.*/loopforge.sql'))), 2)
 
-    def test_start_pull_and_manual_sandbox_migration_share_an_upgrade_lock(self):
+    def test_install_pull_and_manual_sandbox_migration_share_an_upgrade_lock(self):
         (self.root / '.local').mkdir()
         with (self.root / '.local/compose-upgrade.lock').open('a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
+            install = self.install()
             pull = self.pull(MOCK_SANDBOX_CATALOG='inline', MOCK_LEGACY_SANDBOX_TABLES='2')
             migrate = subprocess.run([self.shell(), 'start.sh', 'migrate-sandboxes'], cwd=self.root,
                 env=self.environ, text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=15)
-        for result in (pull, migrate):
+        for result in (install, pull, migrate):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('Could not lock the installation', result.stderr)
         self.assertFalse((self.root / 'mysql.log').exists())

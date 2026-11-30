@@ -287,7 +287,7 @@ For an external MySQL deployment, review that migration and check column existen
 | Kind | Example | What an operator does |
 | --- | --- | --- |
 | Already applied by the installer and `./start.sh pull` | `001_run_obs_generated_columns.sql`, `migrations/seed/*.sql`, `033_generic_sop_mr_node.sql`, `038_generic_sop_host_credentials.sql` | Nothing; the script above covers it |
-| Applied before startup by `./start.sh pull` for an existing Compose database | `041_native_sandbox_inline_assets.sql` | See [Migrating existing sandboxes to inline assets](#migrating-existing-sandboxes-to-inline-assets) |
+| Applied before platform startup by the Compose installer and `./start.sh pull` | `041_native_sandbox_inline_assets.sql` | See [Migrating existing sandboxes to inline assets](#migrating-existing-sandboxes-to-inline-assets) |
 | Required manual upgrade migrations | `009_bot_interactions_utf8mb4.sql`, `036_git_http_credentials.sql` | Follow each migration's timing and prerequisites. [Migrating existing GitHub credentials](#migrating-existing-github-credentials) |
 | Optional backfills and rewrites of existing rows | `016_public_optional_repositories.sql`, `021_assistant_session_sources.sql` | Run them if the installation needs the converted rows |
 
@@ -304,16 +304,11 @@ artifact-migration`, resolve the database error and rerun the upgrade.
 
 ### Migrating existing sandboxes to inline assets
 
-For a published Compose release, check out the target release and run `./start.sh pull`. If other API or worker processes share the Compose database, stop them first. After pulling the images, the command checks that the target image supports inline Dockerfiles and that the database still has a legacy asset table. When both conditions hold, it stops the platform, saves a database dump in `.local/loopforge-before-041.*/loopforge.sql`, and runs 041 before starting the new platform. An empty database or one whose legacy tables are already gone skips 041.
+From the target checkout, run `./start.sh` for the pinned release, `./start.sh pull` to refresh the images, or `./start.sh dev` to build from source. Stop any other API or worker processes sharing the Compose database first. Before starting the platform, each command checks that the selected image supports inline Dockerfiles and that the database still has a legacy asset table. When both conditions hold, it stops the platform, saves a database dump in `.local/loopforge-before-041.*/loopforge.sql`, and runs migration 041.
 
-If the backup or migration fails, the platform stays stopped. Fix the error and rerun `./start.sh pull`. Keep the original backup if you plan to roll back to a release that uses the old sandbox format, and restore it before starting that release.
+A platform started on an unmigrated database can report healthy while dispatching a requirement returns `docker sandbox "generic-docker" has no Dockerfile`. If the legacy tables are still present, run the upgrade from the target checkout and retry the existing requirement.
 
-For a Compose source upgrade, stop the old platform and any other processes using the database, and back up the database while MySQL remains running. Run these commands before starting the new platform with `./start.sh dev`.
-
-```bash
-./start.sh stop platform
-./start.sh migrate-sandboxes
-```
+If the backup or migration fails, the platform stays stopped. Fix the error and rerun the command. To roll back to a release that uses the old sandbox format, restore the original backup before starting that release. To apply migration 041 manually, stop the platform and any other processes using the database, keep MySQL running, and back up the database before running `./start.sh migrate-sandboxes`.
 
 For external MySQL deployments, stop the platform processes, back up the database and apply `migrations/041_native_sandbox_inline_assets.sql` directly before starting the upgraded platform.
 

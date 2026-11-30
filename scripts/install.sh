@@ -11,6 +11,7 @@ fail() { printf '\n✗ %s\n' "$1" >&2; exit 1; }
 step() { printf '\n▸ %s\n' "$1"; }
 source scripts/docker-access.sh
 source scripts/ghcr-mirror.sh
+source scripts/compose-upgrade.sh
 
 confirm() {
   [[ "${LOOPFORGE_YES:-}" == 1 ]] && return 0
@@ -115,6 +116,7 @@ fi
 docker_access compose version >/dev/null 2>&1 || install_compose
 docker_access compose version >/dev/null 2>&1 || fail 'Docker Compose is still unavailable. Check the Docker CLI plugin configuration and rerun.'
 
+lock_compose_upgrade
 requested_public_url="${LOOPFORGE_PUBLIC_URL:-}"
 [[ ! -e .env || -r .env ]] || fail 'The existing .env is not readable by this user. Use the installation owner or ask an administrator to correct its ownership.'
 bash scripts/configure.sh
@@ -142,6 +144,16 @@ import runpy
 runpy.run_path('scripts/install-address.py')['access_addresses']('8090')
 PY
 mkdir -p "$LOOPFORGE_DATA_DIR/home" "$LOOPFORGE_DATA_DIR/workspaces" || fail 'The data directory is not writable. Set LOOPFORGE_DATA_DIR in .env to a directory owned by this user.'
+if [[ "${1:-}" == --release ]]; then
+  # Clear the persisted source-build selection under the same upgrade lock.
+  python3 - <<'PY'
+import pathlib,re
+p=pathlib.Path('.env')
+p.write_text(re.sub(r'(?m)^COMPOSE_FILE=.*\n?','',p.read_text()))
+PY
+  export COMPOSE_FILE=compose.yaml LOOPFORGE_BUILD_FROM_SOURCE=0
+fi
+
 port="${AGENTFLOW_HTTP_PORT:-8090}"
 if ! docker_access compose ps --status running --services 2>/dev/null | grep -qx platform; then
   if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
@@ -176,7 +188,6 @@ if [[ "${COMPOSE_FILE:-}" != "$dev_compose" ]]; then
     step "Pulling the published LoopForge image ${LOOPFORGE_IMAGE:-pinned in compose.yaml}"
     docker_access compose --profile platform pull --policy "$pull_policy" platform mysql
   fi
-  docker_access compose --profile platform up -d --no-build --wait --wait-timeout 180
 else
   step 'Building LoopForge from source (first install takes several minutes; frontend, Go and runtime stages build in parallel)'
   if [[ -z "${LOOPFORGE_COMMIT:-}" ]]; then
@@ -187,10 +198,11 @@ else
   docker_access compose pull --quiet --policy missing mysql >/dev/null 2>&1 &
   mysql_pull=$!
   docker_access compose --profile platform build platform
-  wait "$mysql_pull" || true
-  step 'Starting LoopForge'
-  docker_access compose --profile platform up -d --no-build --wait --wait-timeout 180
+  wait "$mysql_pull" || docker_access compose pull --policy missing mysql
 fi
+upgrade_sandbox_catalog
+step 'Starting LoopForge'
+compose up -d --no-build --wait --wait-timeout 180 --pull never
 step 'Installing the schema extensions and the starter catalog'
 bash scripts/install-schema-extensions.sh
 
