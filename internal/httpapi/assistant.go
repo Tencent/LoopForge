@@ -1209,19 +1209,13 @@ func assistantProgressText(message string, events []domain.AssistantActivityEven
 // A trailing outcome ("重跑失败的用例后还是报错") must be delivered.
 var assistantRerunFailedTarget = regexp.MustCompile(`(?m)^([ \t]*(?:(?:然后|接着|随后|先|再)[ \t]*)?(?:重跑|重试|重新运行|重新执行))[ \t]*(?:有失败的|失败的)[ \t]*(测试用例|用例|测试|任务|检查)([ \t]*[。.!！]?[ \t]*$|(?:后[，,]?|[，,])[ \t]*(再|然后|接着|随后))`)
 
-// assistantRerunOutcome opens what follows a connector when it reports how
-// the rerun went rather than naming the next step: "再次超时", "然后又卡住",
-// "接着发现还是报错".
-var assistantRerunOutcome = regexp.MustCompile(`^(?:次|一次|又|也|还|仍|依然|依旧|照样|同样|发现|结果|就|却|竟|全部|都)`)
-
-// assistantRerunSentenceEnd ends the clause after a connector that
-// assistantRerunConnectsStep judges.
-var assistantRerunSentenceEnd = regexp.MustCompile(`[。.!！；;\n]`)
-
 // stripAssistantRerunFailedTarget drops "失败的" from a rerun instruction so
-// the blocker list does not read it as a failure report. A connector keeps
-// it a plan only when the clause after it is itself a step ("重跑失败的用
-// 例，再查看日志。"); "重跑失败的测试，再次超时。" reports the outcome.
+// the blocker list does not read it as a failure report. It does so only when
+// what follows is clearly the next step ("重跑失败的用例，再查看日志。"); any
+// other continuation ("重跑失败的测试，再次超时。", "…，然后定位到超时配置太
+// 短。") keeps 失败, so the reply is delivered as main did. A standalone
+// instruction keeps the exception only when it ends the reply or the next
+// line is itself a step: "重跑失败的测试。\n还是红。" reports the outcome.
 func stripAssistantRerunFailedTarget(text string) string {
 	matches := assistantRerunFailedTarget.FindAllStringSubmatchIndex(text, -1)
 	if len(matches) == 0 {
@@ -1240,6 +1234,8 @@ func stripAssistantRerunFailedTarget(text string) string {
 			if !assistantRerunConnectsStep(connector, rest) {
 				continue
 			}
+		} else if !assistantRerunStandaloneStep(text[m[1]:]) {
+			continue
 		}
 		b.WriteString(text[last:m[0]])
 		b.WriteString(text[m[2]:m[3]])
@@ -1251,17 +1247,115 @@ func stripAssistantRerunFailedTarget(text string) string {
 	return b.String()
 }
 
+// assistantRerunStandaloneStep reports whether a standalone rerun instruction
+// is still a plan: it ends the reply, or the next line is the next step.
+func assistantRerunStandaloneStep(after string) bool {
+	for line := range strings.SplitSeq(after, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if rest, ok := cutAssistantListMarker(line); ok {
+			line = rest
+		}
+		line = strings.TrimRight(line, "。.!！；;")
+		return assistantRerunPlanClauses(line)
+	}
+	return true
+}
+
+// assistantRerunOutcome opens what follows a connector when it reports how
+// the rerun went rather than naming the next step: "再次超时", "然后又卡住",
+// "接着发现还是报错".
+var assistantRerunOutcome = regexp.MustCompile(`^(?:次|一次|又|也|还|仍|依然|依旧|照样|同样|发现|结果|就|却|竟|全部|都)`)
+
+// assistantRerunSentenceEnd ends the clause after a connector that
+// assistantRerunConnectsStep judges.
+var assistantRerunSentenceEnd = regexp.MustCompile(`[。.!！；;\n]`)
+
 // assistantRerunOutcomeWord reports how the rerun went wherever it appears
 // in the clause: "再跑还是红", "再查日志发现是端口冲突".
 var assistantRerunOutcomeWord = []string{"还是", "仍", "依然", "依旧", "照样", "又", "再次", "发现", "表明", "原来", "变绿", "变红"}
 
-// assistantRerunVerdictWord states a result unless the clause is checking for
-// it ("然后确认是否全部通过"): "然后排查出是依赖版本不对", "然后运行结果全部正常".
-var assistantRerunVerdictWord = []string{"是", "全部", "都", "正常", "成功", "没问题", "一样"}
+// assistantRerunPlanVerb opens a clause that names the next step after a
+// rerun. Anything else after a connector ("再跑一遍也报错", "然后全绿",
+// "然后报错消失") is read as the outcome.
+var assistantRerunPlanVerb = regexp.MustCompile(`^(?:查看|查一下|查查|查|检查|核对|核查|对比|比对|比较|修复|修改|修正|修|定位|排查|整理|分析|汇总|收集|读取|阅读|看看|看下|看一下|看|确认|验证|复查|复核|调查|追查|记录|更新|调整|补充|补上|重跑|重试|重新运行|重新执行)`)
+
+// assistantRerunResultComplement turns a step verb into a finding: "定位到",
+// "排查出", "验证下来", "查了".
+var assistantRerunResultComplement = []string{"到", "出", "下来", "了", "完"}
+
+// assistantRerunVerdictWord states a result unless the clause asks about it
+// ("然后确认是否全部通过"): "然后确认是端口冲突", "再检查一遍全部正常".
+var assistantRerunVerdictWord = []string{"是", "全部", "都", "正常", "成功", "没问题", "一样", "相同", "通过", "失败", "报错", "超时", "被"}
 
 // assistantRerunQuestion asks what the next step looks for ("再查一下原因是
-// 什么"), so a verdict word in it is not a result.
-var assistantRerunQuestion = regexp.MustCompile(`什么|哪[个些里]|为什么|怎么|多少`)
+// 什么", "再看看日志是否正常"), so a verdict word in it is not a result.
+var assistantRerunQuestion = regexp.MustCompile(`是否|是不是|有没有|能否|能不能|会不会|吗|什么|哪[个些里]|为什么|怎么|多少`)
+
+// assistantRerunStepConnector opens a later clause of the same plan step.
+var assistantRerunStepConnector = regexp.MustCompile(`^(?:然后|接着|随后|之后|再|并且|并|同时)\s*`)
+
+// assistantRerunClauseSep splits a continuation into its comma clauses.
+var assistantRerunClauseSep = regexp.MustCompile(`[，,、]`)
+
+// assistantRerunPlanClauses reports whether every comma clause of rest names
+// a next step: it opens with a step verb, has no result complement, and
+// states no verdict except one it asks about.
+func assistantRerunPlanClauses(rest string) bool {
+	rest = strings.TrimSpace(rest)
+	if rest == "" {
+		return false
+	}
+	for _, clause := range assistantRerunClauseSep.Split(rest, -1) {
+		clause = strings.TrimSpace(clause)
+		clause = assistantRerunStepConnector.ReplaceAllString(clause, "")
+		if clause == "" {
+			continue
+		}
+		loc := assistantRerunPlanVerb.FindStringIndex(clause)
+		if loc == nil {
+			return false
+		}
+		if assistantRerunOutcome.MatchString(clause) {
+			return false
+		}
+		for _, word := range assistantRerunOutcomeWord {
+			if strings.Contains(clause, word) {
+				return false
+			}
+		}
+		for _, word := range assistantRerunResultComplement {
+			if strings.Contains(clause, word) {
+				return false
+			}
+		}
+		if !assistantRerunQuestion.MatchString(clause) {
+			// The step's own object may name what failed ("修复报错",
+			// "定位超时原因"); only a verdict after the object is a result.
+			object := clause[loc[1]:]
+			for _, word := range assistantRerunVerdictWord {
+				if strings.Contains(object, word) && !assistantRerunObjectNoun(object, word) {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+// assistantRerunObjectNoun reports whether word is the head of the step's
+// object ("修复报错", "定位超时原因", "确认失败的用例") rather than a finding
+// ("看一下日志，端口被占用", "检查一遍全部正常").
+func assistantRerunObjectNoun(object, word string) bool {
+	switch word {
+	case "报错", "超时", "失败":
+		trimmed := strings.TrimLeft(object, " \t一下遍次")
+		return strings.HasPrefix(trimmed, word)
+	}
+	return false
+}
 
 func assistantRerunReportsOutcome(rest string) bool {
 	if assistantRerunOutcome.MatchString(rest) {
@@ -1272,15 +1366,7 @@ func assistantRerunReportsOutcome(rest string) bool {
 			return true
 		}
 	}
-	if assistantPlanCheckIntentIn(rest) || assistantRerunQuestion.MatchString(rest) {
-		return false
-	}
-	for _, word := range assistantRerunVerdictWord {
-		if strings.Contains(rest, word) {
-			return true
-		}
-	}
-	return false
+	return !assistantRerunPlanClauses(rest)
 }
 
 func assistantRerunConnectsStep(connector, rest string) bool {

@@ -243,6 +243,10 @@ func TestAssistantPlanOpeningWithVerdictIsTheAnswer(t *testing.T) {
 	runMultiLinePlanCase(t, "failed-rerun-found", `我先看一下。\n重跑失败的用例，然后发现还是报错。`, "1", "还是报错")
 	runMultiLinePlanCase(t, "failed-rerun-cause", `我先看一下。\n重跑失败的用例，再查日志发现是端口冲突。`, "1", "端口冲突")
 	runMultiLinePlanCase(t, "failed-rerun-still-red", `我先看一下。\n重跑失败的测试，再跑还是红。`, "1", "还是红")
+	runMultiLinePlanCase(t, "failed-rerun-confirmed", `我先看一下。\n重跑失败的用例，然后确认是端口冲突。`, "1", "端口冲突")
+	runMultiLinePlanCase(t, "failed-rerun-again-error", `我先看一下。\n重跑失败的测试，再跑一遍也报错。`, "1", "也报错")
+	runMultiLinePlanCase(t, "failed-rerun-located", `我先看一下。\n重跑失败的用例，然后定位到超时配置太短。`, "1", "超时配置太短")
+	runMultiLinePlanCase(t, "failed-rerun-next-line", `我先看一下。\n重跑失败的测试。\n还是红。`, "1", "还是红")
 	runMultiLinePlanCase(t, "inline-summary", `我先总结一下，项目里有 4 个 LOOP。`, "1", "4 个 LOOP")
 	runMultiLinePlanCase(t, "verdict-answer", `我先跑测试。\n测试全过。`, "1", "测试全过")
 	runMultiLinePlanCase(t, "check-verdict-answer", `我先跑一下检查。\n检查通过，工作区干净。`, "1", "工作区干净")
@@ -462,6 +466,29 @@ func TestAssistantProgressOnlyRequiresPlanLines(t *testing.T) {
 		{"我先看一下。\n重跑失败的用例，然后修复报错。", true},
 		{"我先看一下。\n重跑失败的测试，接着定位超时原因。", true},
 		{"我先看一下。\n重跑失败。", false},
+		// Only a clause that opens with a step verb, without a result
+		// complement or a verdict it does not ask about, stays a plan.
+		{"我先看一下。\n重跑失败的用例，然后确认是端口冲突。", false},
+		{"我先看一下。\n重跑失败的测试，然后检查出是依赖版本不对。", false},
+		{"我先看一下。\n重跑失败的用例，再检查一遍全部正常。", false},
+		{"我先看一下。\n重跑失败的用例，然后验证下来是端口冲突。", false},
+		{"我先看一下。\n重跑失败的测试，再看一下日志，端口被占用。", false},
+		{"我先看一下。\n重跑失败的用例，然后定位到超时配置太短。", false},
+		{"我先看一下。\n重跑失败的测试，然后排查出依赖版本不对。", false},
+		{"我先看一下。\n重跑失败的测试，再跑一遍也报错。", false},
+		{"我先看一下。\n重跑失败的测试，再跑一遍超时。", false},
+		{"我先看一下。\n重跑失败的测试，然后全绿。", false},
+		{"我先看一下。\n重跑失败的测试，然后报错消失。", false},
+		{"我先看一下。\n重跑失败的测试，再跑结果相同。", false},
+		{"我先看一下。\n重跑失败的测试。\n还是红。", false},
+		{"我先看一下。\n重跑失败的测试。\n全部通过。", false},
+		{"我先看一下。\n重跑失败的用例，然后查了日志。", false},
+		{"我先看一下。\n重跑失败的测试。\n然后查看日志。", true},
+		{"我先看一下。\n重跑失败的测试。\n再对比两次结果。", true},
+		{"我先看一下。\n重跑失败的用例，再检查日志里是否有端口冲突。", true},
+		{"我先看一下。\n重跑失败的用例，然后修复超时。", true},
+		{"我先看一下。\n重跑失败的用例，然后排查报错原因。", true},
+		{"我先看一下。\n重跑失败的用例，再看看是哪个用例超时。", true},
 		{"我先看一下。\n项目里有失败的用例。", false},
 		{"我先总结一下，项目里有 4 个 LOOP。", false},
 		{"我先总结一下，然后列出原因。", true},
