@@ -3596,3 +3596,9 @@ Object.assign(window.LF_I18N_EN, {
   "LOOP 一览": "LOOP overview",
   "LOOP 版本对比": "LOOP versions"
 });
+
+Object.assign(window.LF_I18N_EN, {
+  "导入能力包": "Import Capability Pack",
+  "导出能力包": "Export Capability Pack",
+  "跳过会放弃本步骤未保存的修改。": "Skipping discards unsaved changes in this step."
+});

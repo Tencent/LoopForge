@@ -7891,3 +7891,9 @@ window.LF_I18N_INLINE_VI = {
   "；": "; ",
   "走 LOOP 在「请求批准」下先征求同意，「帮我批准」下由 AI 审查直接裁决，「完全权限」下直接启动。": "Với LOOP, chế độ Yêu cầu phê duyệt hỏi trước, Phê duyệt giúp tôi do AI rà soát quyết định, Toàn quyền khởi chạy trực tiếp."
 };
+
+Object.assign(window.LF_I18N_VI, {
+  "导入能力包": "Nhập gói năng lực",
+  "导出能力包": "Xuất gói năng lực",
+  "跳过会放弃本步骤未保存的修改。": "Bỏ qua sẽ hủy các thay đổi chưa lưu ở bước này."
+});
