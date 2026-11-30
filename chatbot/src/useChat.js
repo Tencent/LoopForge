@@ -12,7 +12,7 @@ import {
   confirmationCaption,
 } from "./api";
 import { reviewedOperation, operationError } from "./operations.js";
-import { credentialHint } from "./credentials.js";
+import { credentialHint, credentialFieldConfigured } from "./credentials.js";
 import { cliFailureSettles } from "./cli-install.jsx";
 import { useExecutionMachines } from "./useExecutionMachines.js";
 import { executionLocked } from "./execution-target.js";
@@ -1036,7 +1036,7 @@ export function useChat() {
       // Drop a "please configure X" error once X is configured.
       setError(old => {
         const hint = credentialHint(old);
-        return hint && fresh?.[`${hint.field}Configured`] ? "" : old;
+        return hint && credentialFieldConfigured(fresh, hint.field) ? "" : old;
       });
     } catch {}
   }, [identity?.id]);

@@ -299,6 +299,9 @@ func TestEvolutionSOPAutoBatchOptimizationTriggersAtBatchSize(t *testing.T) {
 
 func TestEvolutionSOPDetectionRunsForEnabledPolicyWithoutGlobalSwitch(t *testing.T) {
 	env := newEvoTestEnv(t)
+	if _, err := env.store.UpdateUserCredentials(env.user.ID, repo.UserCredentialUpdate{CodexAPIKey: "fixture", CodeBuddyAPIKeyClear: true}); err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now().UTC()
 
 	// Do NOT enable legacy project-level SOPDetection; only enable per-SOP policy with standalone model.
@@ -464,6 +467,41 @@ func TestEvolutionSOPAutoBatchOptInSharedKeyAndViewerIsolation(t *testing.T) {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for background improver job to finish")
+	}
+}
+
+func TestEvolutionModelKeepsSelectedExecutor(t *testing.T) {
+	env := newEvoTestEnv(t)
+	const model = "claude-code:fixture-flash"
+	user, err := env.store.UpdateUserCredentials(env.user.ID, repo.UserCredentialUpdate{
+		CodeBuddyAPIKeyClear: true, ClaudeCodeAPIKey: "fixture",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	role := env.agent
+	role.ExecutorID, role.Model = "claude", "fixture-flash"
+	if err := env.store.PutAgent(role); err != nil {
+		t.Fatal(err)
+	}
+	if got := env.h.workflowPreferredModel(env.wf); got != model {
+		t.Fatalf("inherited model = %q, want %q", got, model)
+	}
+	policy := requestJSONAuthed[domain.EvoSOPPolicy](t, env.router, user, http.MethodPut, "/api/evolution/sops/"+env.wf.ID+"/policy", map[string]any{"projectId": "evo-p", "model": model}, http.StatusOK)
+	if policy.Model != model {
+		t.Fatalf("saved policy model = %q", policy.Model)
+	}
+	if err := env.store.SetPlatformCodeBuddyKey(repo.PlatformCodeBuddyKeyUpdate{APIKey: "shared-fixture", Models: []string{"allowed-flash"}}, user.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, chosen := range []string{"codex:fixture-flash", "codebuddy:unlisted"} {
+		if _, _, err := env.h.sopModelCredentials(user, chosen); err == nil {
+			t.Errorf("unexpected shared fallback for %q", chosen)
+		}
+	}
+	actor, got, err := env.h.sopModelCredentials(user, "codebuddy:allowed-flash")
+	if err != nil || got != "allowed-flash" || actor.CodeBuddyAPIKey != "shared-fixture" {
+		t.Fatalf("allowed shared selection = %q, %v", got, err)
 	}
 }
 

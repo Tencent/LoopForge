@@ -273,9 +273,18 @@ func (h *assistantHandlers) assistantTurnUser(stored domain.User, model string, 
 	}
 	user, shared, ok := h.assistantChatUser(stored)
 	if !ok {
-		return stored, "", "请先在个人配置中配置自己的 CodeBuddy API Key"
+		if assistantModelUnspecified(model) {
+			return stored, "", errFeatureCredentials.Error()
+		}
+		if !assistantModelHasEnginePrefix(model) {
+			return stored, "", "请指定执行器或使用带 CLI 前缀的模型 ID，例如 codex:<model> 或 claude-code:<model>"
+		}
+		return stored, "", assistantEngineMissingKey(engine)
 	}
 	if len(shared) > 0 {
+		if codeBuddyIsDefaultModel(id) {
+			id = ""
+		}
 		forced, allowed := assistantSponsoredModelFor(shared, id)
 		if !allowed {
 			return stored, "", errAssistantSponsoredModel(shared)
@@ -722,20 +731,54 @@ func writeAssistantEngineState(root string, state assistantEngineState) error {
 // assistantChatRequestModel keeps an existing conversation's model when
 // omitted, or chooses a personal CLI for a new conversation with no selection.
 func (h *assistantHandlers) assistantChatRequestModel(req assistantRequest, saved domain.AssistantSession, user domain.User) string {
-	if strings.TrimSpace(req.Executor) == "" && assistantModelUnspecified(req.Model) {
-		if saved.Model != "" || saved.Executor != "" {
+	if strings.TrimSpace(req.Executor) != "" {
+		if req.Executor == assistantEngineCodeBuddy && !assistantModelHasEnginePrefix(req.Model) {
+			return assistantEngineCodeBuddy + ":" + strings.TrimSpace(req.Model)
+		}
+		return assistantRequestModel(req.Executor, req.Model)
+	}
+	if assistantModelHasEnginePrefix(req.Model) {
+		return req.Model
+	}
+	if saved.Model != "" || saved.Executor != "" {
+		if assistantModelUnspecified(req.Model) {
 			return assistantRequestModel(saved.Executor, saved.Model)
 		}
+		engine, _ := assistantModelEngine(saved.Model)
+		return assistantRequestModel(firstNonEmpty(saved.Executor, engine), req.Model)
+	}
+	if assistantModelUnspecified(req.Model) {
 		if preferred := personalDefaultModel(user); preferred != "" {
 			return preferred
 		}
-		if _, _, codeBuddyAvailable := h.assistantChatUser(user); !codeBuddyAvailable {
-			if model, err := resolveFeatureModel(user, ""); err == nil {
-				return model
+	}
+	if _, shared, available := h.assistantChatUser(user); available {
+		if len(shared) == 0 || assistantModelUnspecified(req.Model) || slices.Contains(shared, req.Model) {
+			return req.Model
+		}
+	}
+	if assistantModelUnspecified(req.Model) {
+		model, _ := resolveFeatureModel(user, "")
+		return model
+	}
+	// With no legacy CodeBuddy credential, a new chat can use a bare ID
+	// explicitly saved for one CLI. Ambiguous selections need a prefix.
+	var matched string
+	for _, engine := range assistantCLIEngines() {
+		if key, _ := assistantEngineCredential(user, engine); key == "" {
+			continue
+		}
+		for _, entry := range assistantSavedModels(user, engine) {
+			if entry.ID == req.Model {
+				if matched != "" {
+					return req.Model
+				}
+				matched = engine
+				break
 			}
 		}
 	}
-	return assistantRequestModel(req.Executor, req.Model)
+	return assistantRequestModel(matched, req.Model)
 }
 
 // assistantRequestModel maps a legacy executor field onto the model prefix

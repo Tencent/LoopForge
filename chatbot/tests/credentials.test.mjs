@@ -8,6 +8,7 @@ import {
   codeBuddyKeyURL,
   codeBuddyKeyWarning,
   credentialGuide,
+  credentialFieldConfigured,
   credentialHint,
 } from "../src/credentials.js";
 
@@ -142,4 +143,15 @@ test("unrelated errors do not suggest personal credentials", () => {
     "executor reported an error: 401 Unauthorized",
   ])
     assert.equal(credentialHint(message), null, String(message));
+});
+
+
+test("each agent CLI rejection links to its own credential and retry guide", () => {
+  for (const [id, label] of Object.entries({cursor: "Cursor CLI", opencode: "OpenCode", agy: "Antigravity", kimi: "Kimi Code", pi: "Pi", dsh: "DeepSeek Harness", zcode: "ZCode"})) {
+    const hint = credentialHint(`${label} 拒绝了你的 API Key（401/403）`);
+    assert.equal(hint?.field, `agentCli.${id}`);
+    assert.ok(credentialGuide(hint.field).steps[0].includes(label));
+    assert.ok(credentialFieldConfigured({agentCliCredentials: {[id]: {apiKeyConfigured: true}}}, hint.field));
+  }
+  assert.equal(credentialHint("拒绝了你的 API Key"), null);
 });
