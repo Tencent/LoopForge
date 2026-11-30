@@ -41,6 +41,12 @@ html[data-theme] .topbar {
   background: color-mix(in srgb, var(--text) 4%, var(--bg-soft)) !important;
   color: var(--muted) !important;
 }
+/* The hint and shortcut badges are text: --hui-muted keeps them at 4.5:1 in both
+   themes, where the tertiary tone (--muted-2) drops to 2.8:1 light / 3.5:1 dark. */
+.topbar .command-trigger:not(:hover),
+.topbar .command-trigger kbd {
+  color: var(--hui-muted, var(--muted)) !important;
+}
 
 /* Theme button: 32px borderless ghost icon button, no switch animation. */
 .topbar .theme-toggle {

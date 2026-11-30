@@ -293,6 +293,12 @@
   color: var(--hui-accent);
 }
 
+/* Light accent text on the soft tint is 3.7:1; the hover shade keeps it above 4.5:1. */
+html:not([data-theme="dark"]) :is(#knowledgeView, #kbConnDrawer) .kb-btn.soft,
+html:not([data-theme="dark"]) :is(#knowledgeView, #kbConnDrawer) .kb-btn.soft:hover:not(:disabled) {
+  color: var(--hui-accent-hover);
+}
+
 :is(#knowledgeView, #kbConnDrawer) .kb-btn.danger-outline {
   border-color: color-mix(in srgb, var(--hui-error) 35%, var(--hui-border));
   background: var(--hui-surface);

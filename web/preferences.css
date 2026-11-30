@@ -101,7 +101,7 @@ html.lang-enter #bootLoader { display: none !important; }
 .login-card input:focus { outline:0;border-color:var(--blue);box-shadow:var(--glow-blue) }
 .login-password-wrap { position:relative;display:flex;align-items:center }
 .login-password-wrap input { padding-right:40px }
-.login-eye-btn { position:absolute;right:4px;display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--muted-2);cursor:pointer;transition:background-color .15s ease,color .15s ease }
+.login-eye-btn { position:absolute;right:4px;display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--muted);cursor:pointer;transition:background-color .15s ease,color .15s ease }
 .login-eye-btn:hover { background:var(--hover);color:var(--text) }
 .login-eye-btn:focus-visible { outline:2px solid var(--blue);outline-offset:1px }
 .login-card button[type="submit"] { width:100%;height:40px;margin-top:4px;border-radius:8px;font-size:13.5px;font-weight:600 }

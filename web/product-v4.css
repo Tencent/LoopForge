@@ -571,7 +571,8 @@ body.view-has-heading .topbar .command-trigger{margin-left:0 !important}
   border: 1px solid var(--v3-line, var(--line)) !important;
   border-radius: 5px !important;
   background: var(--v3-surface, var(--panel)) !important;
-  color: var(--v3-ink-3, var(--muted-2)) !important;
+  /* Badge text, not decoration: --hui-muted keeps 4.5:1 where the tertiary tone does not. */
+  color: var(--hui-muted, var(--v3-ink-3, var(--muted-2))) !important;
   font-size: 10.5px !important;
   font-weight: 600 !important;
   font-family: inherit !important;

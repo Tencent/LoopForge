@@ -184,7 +184,7 @@
 #issuesView .issue-table-card { border: 1px solid var(--hui-border); border-radius: 13px; background: var(--hui-surface); overflow: hidden; }
 #issuesView .issue-table-scroll { overflow-x: auto; }
 #issuesView .issue-table {
-  --issue-cols: var(--issue-col-key, 76px) minmax(150px, 1.85fr) 74px minmax(104px, .85fr) minmax(80px, .6fr) 78px minmax(116px, .95fr) minmax(116px, 168px) 96px 134px;
+  --issue-cols: var(--issue-col-key, 76px) minmax(136px, 1.85fr) 88px minmax(104px, .85fr) minmax(80px, .6fr) 78px minmax(116px, .95fr) minmax(116px, 168px) 96px 134px;
   min-width: max(100%, calc(var(--issue-col-key, 76px) + 952px));
   border: 0;
   border-radius: 0;
@@ -192,7 +192,7 @@
   box-shadow: none;
 }
 #issuesView .issue-table.issue-table-selectable {
-  --issue-cols: 44px var(--issue-col-key, 76px) minmax(150px, 1.85fr) 74px minmax(104px, .85fr) minmax(80px, .6fr) 78px minmax(116px, .95fr) minmax(116px, 168px) 96px 134px;
+  --issue-cols: 44px var(--issue-col-key, 76px) minmax(136px, 1.85fr) 88px minmax(104px, .85fr) minmax(80px, .6fr) 78px minmax(116px, .95fr) minmax(116px, 168px) 96px 134px;
   min-width: max(100%, calc(var(--issue-col-key, 76px) + 996px));
 }
 #issuesView .issue-table-row > div,
