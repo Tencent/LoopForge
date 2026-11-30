@@ -94,7 +94,7 @@ code,.mono{font-family:var(--mono)}
 .textarea.small{min-height:64px}
 .select.small,.input.small{padding:5px 8px;font-size:var(--fs-sm)}
 input[type="color"]{background:var(--bg-soft);border:1px solid var(--line-strong);border-radius:var(--radius-sm);height:36px;padding:3px}
-input::placeholder,textarea::placeholder{color:var(--muted-2)}
+input::placeholder,textarea::placeholder{color:var(--placeholder,var(--muted-2))}
 
 /* ---------- 通用卡片（更立体、悬停微抬升） ---------- */
 .sh-card{
