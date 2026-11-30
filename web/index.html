@@ -1407,6 +1407,26 @@
     </div>
   </div>
 
+  <dialog id="assetBundleDialog" class="asset-bundle-dialog" aria-labelledby="assetBundleTitle">
+    <div class="asset-bundle-head">
+      <h2 id="assetBundleTitle">项目资产包</h2>
+      <p id="assetBundleProject" class="asset-bundle-project"></p>
+      <button id="closeAssetBundle" class="button ghost" type="button">关闭</button>
+    </div>
+    <section aria-labelledby="assetBundleExportTitle">
+      <h3 id="assetBundleExportTitle">导出资产</h3>
+      <div id="assetBundleChoices" class="asset-bundle-choices"></div>
+      <button id="exportAssetBundle" class="button" type="button" disabled>下载资产包</button>
+    </section>
+    <section aria-labelledby="assetBundleImportTitle">
+      <h3 id="assetBundleImportTitle">导入资产</h3>
+      <label class="asset-bundle-file">选择 LoopForge 资产包
+        <input id="assetBundleFile" type="file" accept=".json,application/json">
+      </label>
+      <button id="importAssetBundle" class="button primary" type="button" disabled>导入为项目私有副本</button>
+    </section>
+    <p id="assetBundleNotes" class="asset-bundle-notes" role="status"></p>
+  </dialog>
   <div id="toastContainer" class="toast-container" aria-live="polite">
     <div id="toast" class="toast" role="status" style="display:none"></div>
   </div>
@@ -1447,31 +1467,11 @@
   <script src="/app/flow-viewport.js?v=20261125arrange"></script>
   <script src="/app/flow-palette.js?v=20261129i18n"></script>
   <script src="/app/knowledge-refs.js"></script>
-  <script src="/app/flows.js?v=20612c025895"></script>
-  <dialog id="assetBundleDialog" class="asset-bundle-dialog" aria-labelledby="assetBundleTitle">
-    <div class="asset-bundle-head">
-      <h2 id="assetBundleTitle">项目资产包</h2>
-      <p id="assetBundleProject" class="asset-bundle-project"></p>
-      <button id="closeAssetBundle" class="button ghost" type="button">关闭</button>
-    </div>
-    <section aria-labelledby="assetBundleExportTitle">
-      <h3 id="assetBundleExportTitle">导出资产</h3>
-      <div id="assetBundleChoices" class="asset-bundle-choices"></div>
-      <button id="exportAssetBundle" class="button" type="button" disabled>下载资产包</button>
-    </section>
-    <section aria-labelledby="assetBundleImportTitle">
-      <h3 id="assetBundleImportTitle">导入资产</h3>
-      <label class="asset-bundle-file">选择 LoopForge 资产包
-        <input id="assetBundleFile" type="file" accept=".json,application/json">
-      </label>
-      <button id="importAssetBundle" class="button primary" type="button" disabled>导入为项目私有副本</button>
-    </section>
-    <p id="assetBundleNotes" class="asset-bundle-notes" role="status"></p>
-  </dialog>
-  <script src="/app/asset-bundle.js"></script>
+  <script src="/app/flows.js?v=20261129i18n"></script>
   <script src="/app/agents.js"></script>
   <script src="/app/mcp.js"></script>
   <script src="/app/assets.js"></script>
+  <script src="/app/asset-bundle.js"></script>
   <script src="/app/skillhub.js"></script>
   <script src="/app/runners.js"></script>
   <script src="/app/runs.js"></script>
