@@ -292,27 +292,27 @@ func (s *dockerSandbox) execNetworkIsolated(ctx context.Context, command Command
 			userSpec = fmt.Sprintf("%d:%d", os.Geteuid(), os.Getegid())
 		}
 	}
-	skipStorage, err := s.limits.skipStorageQuota(ctx)
-	if err != nil {
-		return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
+	skipStorage := false
+	if s.limits.storageBytes != 0 {
+		// Reuse the parent workspace's actual policy, including a storage-driver
+		// fallback already recorded when its container was created.
+		metadata, inspectErr := inspectDockerWorkspace(ctx, s.name)
+		if inspectErr != nil {
+			return "", fmt.Errorf("%w: %w", errProcessNotStarted, inspectErr)
+		}
+		if metadata != nil {
+			skipStorage = metadata.limitsLabel == s.limits.labelValue(true)
+		} else if skipStorage, err = s.limits.skipStorageQuota(ctx); err != nil {
+			return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
+		}
 	}
 	gateName := dockerGateContainerName(s.id)
-	args := dockerNetworkIsolatedContainerArgs(workspace, image, s.profile, userSpec, command)
-	// Apply any quota fallback before the gate command starts.
-	if err := s.limits.createContainer(ctx, gateName, args, skipStorage); err != nil {
-		return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
-	}
-	startArgs := []string{"start", "--attach"}
-	if command.Stdin != nil {
-		startArgs = append(startArgs, "--interactive")
-	}
-	cmd := exec.CommandContext(ctx, "docker", append(startArgs, gateName)...)
+	args := dockerNetworkIsolatedRunArgs(gateName, workspace, image, s.profile, s.limits, skipStorage, userSpec, command)
+	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.Stdin = command.Stdin
 	out, runErr := runCommand(cmd, sink, command)
-	if runErr != nil {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), dockerTeardownTimeout)
-		defer cancel()
-		_ = removeDockerContainer(cleanup, gateName)
+	if ctx.Err() != nil && gateName != "" {
+		_ = exec.Command("docker", "rm", "-f", gateName).Run()
 	}
 	return out, runErr
 }
@@ -325,20 +325,28 @@ func dockerGateContainerName(sandboxID string) string {
 	return fmt.Sprintf("%sgate-%s-%d", dockerSandboxPrefix, base, time.Now().UTC().UnixNano()%1_000_000)
 }
 
-func dockerNetworkIsolatedContainerArgs(
-	workspace, image string,
+func dockerNetworkIsolatedRunArgs(
+	containerName, workspace, image string,
 	profile domain.SandboxProfile,
+	limits dockerSandboxLimits,
+	skipStorage bool,
 	userSpec string,
 	command CommandSpec,
 ) []string {
 	args := []string{
-		"--rm", "--init",
+		"run", "--rm", "--init",
+	}
+	if strings.TrimSpace(containerName) != "" {
+		args = append(args, "--name", strings.TrimSpace(containerName))
+	}
+	args = append(args,
 		"--label", "agentflow.managed=true",
 		"--network", "none",
 		"--cap-drop=ALL",
 		"--security-opt", "no-new-privileges",
-		"-v", workspace + ":/workspace",
-	}
+		"-v", workspace+":/workspace",
+	)
+	args = append(args, limits.createArgs(skipStorage)...)
 	if strings.TrimSpace(userSpec) != "" {
 		args = append(args, "--user", userSpec)
 	}
