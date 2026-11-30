@@ -2663,6 +2663,52 @@ func TestRunUsesFrozenWorkflowSnapshotDuringConcurrentEdits(t *testing.T) {
 	}
 }
 
+func TestLoopBrowserVerificationControlsProvisioning(t *testing.T) {
+	t.Setenv("AGENTFLOW_BROWSER", "always")
+	t.Setenv("AGENTFLOW_CHROMIUM", filepath.Join(t.TempDir(), "missing-chromium"))
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	putGateTestAgent(t, s, "browser-check", nil)
+	e := New(s, runtime.NewManager(t.TempDir()))
+
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+	}{{"default", false}, {"enabled", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			wf := domain.WorkflowDefinition{
+				ID: tc.name, Name: tc.name, SandboxProfileID: repo.TestNativeSandboxID, BrowserVerification: tc.enabled,
+				Nodes: []domain.WorkflowNode{{ID: "check", Name: "Check", Type: "agent", AgentID: "browser-check", MaxAttempts: 1}},
+			}
+			if err := s.PutWorkflow(wf); err != nil {
+				t.Fatal(err)
+			}
+			run, err := e.Start(wf.ID, "verify")
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, s, run.ID, "succeeded")
+			page, err := s.QueryRunTelemetry(run.ID, "check", "", 0, 0, false, false, 200)
+			if err != nil {
+				t.Fatal(err)
+			}
+			attempted := false
+			for _, event := range page.Events {
+				if event.Name == "browser.unavailable" {
+					attempted = true
+					break
+				}
+			}
+			if attempted != tc.enabled {
+				t.Fatalf("attempted browser provisioning = %t, want %t", attempted, tc.enabled)
+			}
+		})
+	}
+}
+
 // Runs frozen before workflows owned a sandbox, and workflows that never chose
 // one, run in the generic Docker sandbox; never directly on a machine.
 func TestEmptySandboxProfileDefaultsToGenericDocker(t *testing.T) {

@@ -202,7 +202,7 @@ async function save(type, existing, values) {
   const base = { name: 'N', description: 'D' };
   const sandboxFields = [
     'cpuCores', 'description', 'dockerfileContent', 'dockerfileFiles', 'driver',
-    'environment', 'id', 'memoryMiB', 'name', 'privileged', 'readOnlyRootFS', 'toolchain',
+    'environment', 'id', 'memoryMiB', 'name', 'privileged', 'readOnlyRootFS', 'storageMiB', 'toolchain',
   ];
   const cases = [
     ['rules', { id: 'r', projectId: 'p1', shared: true, priority: 100, content: 'x' },
@@ -217,19 +217,19 @@ async function save(type, existing, values) {
       {
         id: 'x', ...base, driver: 'docker', toolchain: ' Python 3.12 ', environment: '{}',
         dockerfileContent: 'FROM x', dockerfileFiles: '{"a":"b"}', readOnlyRootFS: true,
-        privileged: true, cpuCores: '1.25', memoryMiB: '1536',
+        privileged: true, cpuCores: '1.25', memoryMiB: '1536', storageMiB: '8192',
       },
       {
         id: 'x', ...base, projectId: 'p1', shared: false, driver: 'docker', toolchain: 'Python 3.12',
         environment: {}, dockerfile: { content: 'FROM x', files: { a: 'b' } }, readOnlyRootFS: true,
-        privileged: true, cpuMillicores: 1250, memoryMiB: 1536,
+        privileged: true, cpuMillicores: 1250, memoryMiB: 1536, storageMiB: 8192,
       },
       sandboxFields],
     ['sandboxes', { id: 'n', projectId: 'p1', driver: 'native', toolchain: 'JDK 21' },
       {
         id: 'n', ...base, driver: 'native', toolchain: '', environment: '{"JAVA_HOME":"/opt/jdk"}',
         dockerfileContent: 'FROM x', dockerfileFiles: '{}', readOnlyRootFS: true,
-        privileged: true, cpuCores: '1.25', memoryMiB: '1536',
+        privileged: true, cpuCores: '1.25', memoryMiB: '1536', storageMiB: '8192',
       },
       { id: 'n', name: 'N', description: 'D', projectId: 'p1', shared: false, driver: 'native', toolchain: '', environment: { JAVA_HOME: '/opt/jdk' } },
       sandboxFields],

@@ -50,7 +50,7 @@ for(const [lang,clarify,design,wfName] of locales){
     assert.deepEqual(request,{url:'/api/runs/run/reject',body:{nodeId:'node',targetId:'custom',reason:'用户原因 <&',context:{note:'原文'}}});
   });
   test(`${lang}: palette empty search text preserves user query`,()=>{
-    const c=setup(lang);const empty={setAttribute(k){this[k]=true},removeAttribute(k){delete this[k]}};const els={flowPaletteRoles:{},flowPaletteQ:{value:'成功 <&'},flowPaletteEmpty:empty};Object.assign(c,{document:{getElementById:id=>els[id],querySelectorAll:()=>[]},workflowAgents:()=>[],paletteVI:()=>lang==='vi',paletteCopy:(zh,vi)=>lang==='vi'?vi:zh});vm.runInContext(read('app/flow-palette.js'),c);c.render();assert.equal(empty.textContent,{zh:'没有匹配「成功 <&」的节点',en:'No steps match “成功 <&”',vi:'Không tìm thấy bước phù hợp với “成功 <&”'}[lang]);assert.equal(empty['data-i18n-skip'],true);assert.equal(empty.hidden,false);
+    const c=setup(lang);const empty={setAttribute(k){this[k]=true},removeAttribute(k){delete this[k]}};const els={flowPaletteRoles:{},flowPaletteQ:{value:'成功 <&'},flowPaletteEmpty:empty};Object.assign(c,{document:{getElementById:id=>els[id],querySelectorAll:()=>[]},workflowAgents:()=>[],paletteVI:()=>lang==='vi',paletteCopy:(zh,vi)=>lang==='vi'?vi:zh});vm.runInContext(read('app/flow-palette.js'),c);c.render();assert.equal(empty.textContent,{zh:'没有匹配「成功 <&」的节点',en:'No nodes match “成功 <&”',vi:'Không tìm thấy bước phù hợp với “成功 <&”'}[lang]);assert.equal(empty['data-i18n-skip'],true);assert.equal(empty.hidden,false);
   });
 }
 for(const [lang,,,wfName] of locales){

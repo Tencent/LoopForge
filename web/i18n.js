@@ -106,13 +106,18 @@
   const punct = [[/，/g, ', '], [/。/g, '. '], [/：/g, ': '], [/；/g, '; '], [/、/g, ', '], [/！/g, '! '], [/？/g, '? '], [/（/g, ' ('], [/）/g, ') '], [/「|」/g, '"'], [/『|』/g, '"']];
   const isVi = lang === 'vi';
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  const UNITS = isVi ? {次: ['lần', 'lần'], 步: ['bước', 'bước'], 个: ['', ''], 台: ['máy', 'máy'], 条: ['', ''], 篇: ['tài liệu', 'tài liệu']} : {次: ['time', 'times'], 步: ['step', 'steps'], 个: ['', ''], 台: ['', ''], 条: ['', ''], 篇: ['doc', 'docs']};
+  const UNITS = isVi ? {次: ['lần', 'lần'], 步: ['bước', 'bước'], 轮: ['vòng', 'vòng'], 项: ['mục', 'mục'], 个: ['', ''], 台: ['máy', 'máy'], 条: ['', ''], 篇: ['tài liệu', 'tài liệu']} : {次: ['time', 'times'], 步: ['step', 'steps'], 轮: ['round', 'rounds'], 项: ['item', 'items'], 个: ['', ''], 台: ['', ''], 条: ['', ''], 篇: ['doc', 'docs']};
   // Translate counted nouns before a fragment such as 个任务 can hide the number.
+  // Only a count that stands apart from other Chinese text is UI copy ("3 个模型",
+  // "每 10 次"). One inside a name such as "每 2 次重试的修复 LOOP（3 个模型）" is
+  // what the user typed, and rewriting it would leave "Every 2 runs重试的修复…".
+  const CJK = '[\\u3000-\\u303f\\u3400-\\u9fff\\uf900-\\ufaff\\uff00-\\uffef]';
+  const counted = body => new RegExp(`(?<!${CJK}\\s*)${body}(?!\\s*${CJK})`, 'g');
   const countedNouns = [
-    [/(?:共\s*)?(\d+)\s*个自定义模型/g, (_, n) => isVi ? `${n} mô hình tùy chỉnh` : `${n} custom model${n === '1' ? '' : 's'}`],
-    [/(?:共\s*)?(\d+)\s*个模型/g, (_, n) => isVi ? `${n} mô hình` : `${n} model${n === '1' ? '' : 's'}`],
-    [/(?:共\s*)?(\d+)\s*个任务/g, (_, n) => isVi ? `${n} tác vụ` : `${n} task${n === '1' ? '' : 's'}`],
-    [/每\s*(\d+)\s*次/g, (_, n) => isVi ? `Mỗi ${n} lần chạy` : `Every ${n} run${n === '1' ? '' : 's'}`],
+    [counted('(?:共\\s*)?(\\d+)\\s*个自定义模型'), (_, n) => isVi ? `${n} mô hình tùy chỉnh` : `${n} custom model${n === '1' ? '' : 's'}`],
+    [counted('(?:共\\s*)?(\\d+)\\s*个模型'), (_, n) => isVi ? `${n} mô hình` : `${n} model${n === '1' ? '' : 's'}`],
+    [counted('(?:共\\s*)?(\\d+)\\s*个任务'), (_, n) => isVi ? `${n} tác vụ` : `${n} task${n === '1' ? '' : 's'}`],
+    [counted('每\\s*(\\d+)\\s*次'), (_, n) => isVi ? `Mỗi ${n} lần chạy` : `Every ${n} run${n === '1' ? '' : 's'}`],
   ];
   const patterns = [
     // Dynamic provider errors must be translated before individual text fragments.
@@ -134,7 +139,7 @@
     [/Last\s*1\s*times?\s*·\s*/g, 'Last run · '],
     [/共\s*(\d+)\s*(条|个|项)/g, (_, n) => isVi ? `${n} mục` : `${n} ${Number(n) === 1 ? 'item' : 'items'}`],
     [/(\d{4}-\d{2}-\d{2})\s*至\s*(\d{4}-\d{2}-\d{2})/g, '$1 – $2'],
-    [/(\d+(?:\.\d+)?)\s*(次|步|个|台|条|篇)(?![\u3400-\u9fff])/g, (_, n, u) => {
+    [/(\d+(?:\.\d+)?)\s*(次|步|轮|项|个|台|条|篇)(?![\u3400-\u9fff])/g, (_, n, u) => {
       const word = UNITS[u][Number(n) === 1 ? 0 : 1];
       return word ? `${n} ${word}` : n;
     }],
