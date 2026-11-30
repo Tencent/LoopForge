@@ -219,6 +219,7 @@ func TestAssistantMultiLinePlanBeforeToolsStillContinues(t *testing.T) {
 		{"until goal", "until-step", `我先看一下。\n直到单测全部通过。`},
 		{"attributive 有", "attributive-step", `我先看一下。\n合并有冲突的分支。`},
 		{"announced plan list", "announced-plan-list", `我先说一下：\n1. 读取配置\n2. 运行测试`},
+		{"rerun failed cases", "rerun-failed-cases", `我先看一下。\n重跑有失败的用例。`},
 		{"announced answer then steps", "announced-then-steps", `我先说结论，再展开原因。`},
 		{"announced result then check", "announced-result-then-check", `我先汇报结果，接着检查日志。`},
 	} {
@@ -231,6 +232,7 @@ func TestAssistantMultiLinePlanBeforeToolsStillContinues(t *testing.T) {
 // A reply that opens like a plan but states a verdict ("测试全过。") is the
 // answer: it is delivered as is, without running the CLI again.
 func TestAssistantPlanOpeningWithVerdictIsTheAnswer(t *testing.T) {
+	runMultiLinePlanCase(t, "inline-summary", `我先总结一下，项目里有 4 个 LOOP。`, "1", "4 个 LOOP")
 	runMultiLinePlanCase(t, "verdict-answer", `我先跑测试。\n测试全过。`, "1", "测试全过")
 	runMultiLinePlanCase(t, "check-verdict-answer", `我先跑一下检查。\n检查通过，工作区干净。`, "1", "工作区干净")
 	runMultiLinePlanCase(t, "report-header-answer", `我先跑一下检查。\n检查结果：共 3 处告警，都在 store 包。`, "1", "都在 store 包")
@@ -411,6 +413,13 @@ func TestAssistantProgressOnlyRequiresPlanLines(t *testing.T) {
 		{"我先说结论，可以合并，再补测试。", false},
 		{"我先说结论，再展开原因。\n可以合并。", false},
 		{"我先说结论，然后跑了测试。", false},
+		{"我先看一下。\n重跑失败的测试用例。", true},
+		{"我先看一下。\n重跑有失败的用例。", true},
+		{"我先看一下。\n重跑失败的用例，仍然失败。", false},
+		{"我先看一下。\n重跑失败。", false},
+		{"我先看一下。\n项目里有失败的用例。", false},
+		{"我先总结一下，项目里有 4 个 LOOP。", false},
+		{"我先总结一下，然后列出原因。", true},
 		// A short verdict after the opener is the answer.
 		{"我先看一下。\n重启服务就能恢复。", false},
 		{"我先看一下。\n稍后会自动恢复。", false},

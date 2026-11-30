@@ -1158,6 +1158,10 @@ func assistantProgressText(message string, events []domain.AssistantActivityEven
 	return strings.Join(parts, "\n\n")
 }
 
+// In an imperative, "failed" may describe the tests to rerun. An outcome
+// such as "重跑失败" must still stop the turn.
+var assistantRerunFailedTarget = regexp.MustCompile(`(?m)^([ \t]*(?:(?:然后|接着|随后|先|再)[ \t]*)?(?:重跑|重试|重新运行|重新执行))[ \t]*(?:有失败的|失败的)[ \t]*(测试用例|用例|测试|任务|检查)`)
+
 func assistantProgressOnly(message string, messages []assistantMessage) bool {
 	text := strings.TrimSpace(message)
 	if text == "" || len([]rune(text)) > 600 || strings.Contains(text, "```") {
@@ -1171,6 +1175,7 @@ func assistantProgressOnly(message string, messages []assistantMessage) bool {
 			}
 		}
 	}
+	text = assistantRerunFailedTarget.ReplaceAllString(text, "${1}${2}")
 	for _, blocker := range []string{"无法", "不能", "失败", "缺少", "不可用", "需要你", "请提供", "请确认", "请选择", "？", "?", "已完成", "已生成", "已创建", "已启动", "已保存", "run-"} {
 		if strings.Contains(text, blocker) {
 			return false
@@ -1289,6 +1294,10 @@ func assistantProgressSentence(text string) bool {
 var assistantAnswerOpening = regexp.MustCompile(`^(?:我先|让我先|我会先)?(?:说|讲|给|报告|汇报|总结|概括|回答|简单说)(?:一下)?(?:结论|结果|答案|现状)?\s*[：:，,。]?\s*$|^(?:我先|让我先)(?:说|讲|给出?|汇报)(?:一下)?(?:结论|结果|答案)`)
 
 func assistantAnnouncesAnswer(line string) bool {
+	// Identify the announcement independently of the inline answer after it.
+	if loc := assistantAnnouncementBreak.FindStringIndex(line); loc != nil {
+		line = line[:loc[0]]
+	}
 	for _, prefix := range []string{"好的，我先", "我先", "让我先", "我会先"} {
 		if rest, ok := strings.CutPrefix(line, prefix); ok {
 			return assistantAnswerOpening.MatchString(rest) || assistantAnswerOpening.MatchString(line)
