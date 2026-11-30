@@ -28,6 +28,7 @@ func (h *tasksHandlers) tasks(c *gin.Context) {
 		for _, issue := range h.repo.Issues() {
 			issueProjects[issue.ID] = issue.ProjectID
 		}
+		var runHeaders map[string]domain.Run
 		visible := make([]domain.Task, 0, len(tasks))
 		for _, task := range tasks {
 			projectID := issueProjects[task.IssueID]
@@ -36,8 +37,16 @@ func (h *tasksHandlers) tasks(c *gin.Context) {
 					continue
 				}
 			} else if task.RunID != "" {
-				run, err := h.repo.RunHeader(task.RunID)
-				if err != nil || run.ID == "" {
+				if runHeaders == nil {
+					runHeaders = map[string]domain.Run{}
+					if runs, err := h.repo.RunSummariesFor(domain.AnalyticsFilter{}, ""); err == nil {
+						for _, run := range runs {
+							runHeaders[run.ID] = run
+						}
+					}
+				}
+				run, ok := runHeaders[task.RunID]
+				if !ok || run.ID == "" {
 					continue
 				}
 				if rp := domain.RunProjectID(run, ""); rp != "" {
