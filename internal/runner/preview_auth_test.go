@@ -1,8 +1,10 @@
 package runner
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -119,10 +121,36 @@ func TestPreviewAuthRedirectStaysOnHost(t *testing.T) {
 	}
 }
 
-func TestStartPreviewAuthNeedsStrongSecret(t *testing.T) {
-	d := &Daemon{cfg: Config{PreviewAuthAddr: "127.0.0.1:0", PreviewSecret: "short"}}
-	d.startPreviewAuth(t.Context())
-	if d.previewAuth != nil || d.PreviewLastAccess() != nil {
-		t.Fatal("verify listener started with a short secret")
+func TestStartPreviewAuthConfigErrors(t *testing.T) {
+	secret := strings.Repeat("k", previewenv.MinSecretLen)
+	if err := (&Daemon{}).startPreviewAuth(t.Context()); err != nil {
+		t.Fatalf("unset address must stay off without error: %v", err)
+	}
+	short := &Daemon{cfg: Config{PreviewAuthAddr: "127.0.0.1:0", PreviewSecret: "short"}}
+	if err := short.startPreviewAuth(t.Context()); err == nil || !strings.Contains(err.Error(), "LOOPFORGE_PREVIEW_SECRET") || short.previewAuth != nil {
+		t.Fatalf("short secret: %v", err)
+	}
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	taken := &Daemon{cfg: Config{PreviewAuthAddr: busy.Addr().String(), PreviewSecret: secret}}
+	if err := taken.startPreviewAuth(t.Context()); err == nil || !strings.Contains(err.Error(), "LOOPFORGE_PREVIEW_AUTH_ADDR") {
+		t.Fatalf("port in use: %v", err)
+	}
+	// 192.0.2.0/24 is TEST-NET-1, never assigned to a local interface.
+	if err := (&Daemon{cfg: Config{PreviewAuthAddr: "192.0.2.1:9001", PreviewSecret: secret}}).startPreviewAuth(t.Context()); err == nil {
+		t.Fatal("address not on this host was accepted")
+	}
+	// Run fails before it registers or claims anything.
+	run, _ := New(Config{ServerURL: "http://127.0.0.1:1", BootstrapToken: "t", StatePath: filepath.Join(t.TempDir(), "s.json"),
+		PreviewAuthAddr: busy.Addr().String(), PreviewSecret: secret})
+	if err := run.Run(t.Context()); err == nil || !strings.Contains(err.Error(), "LOOPFORGE_PREVIEW_AUTH_ADDR") {
+		t.Fatalf("Run: %v", err)
+	}
+	ok := &Daemon{cfg: Config{PreviewAuthAddr: "127.0.0.1:0", PreviewSecret: secret}}
+	if err := ok.startPreviewAuth(t.Context()); err != nil || ok.PreviewLastAccess() == nil {
+		t.Fatalf("valid config: %v", err)
 	}
 }

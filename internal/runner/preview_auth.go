@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -105,20 +106,20 @@ func (d *Daemon) PreviewLastAccess() map[string]time.Time {
 }
 
 // startPreviewAuth runs the verify listener until ctx ends when
-// PreviewAuthAddr is set. A missing or short secret disables it.
-func (d *Daemon) startPreviewAuth(ctx context.Context) {
+// PreviewAuthAddr is set. A short secret or an address that cannot be bound
+// is a configuration error: without the listener every preview answers 401,
+// so the runner must not keep running as if it were healthy.
+func (d *Daemon) startPreviewAuth(ctx context.Context) error {
 	addr := d.cfg.PreviewAuthAddr
 	if addr == "" {
-		return
+		return nil
 	}
 	if len(d.cfg.PreviewSecret) < previewenv.MinSecretLen {
-		log.Printf("preview verify listener disabled: LOOPFORGE_PREVIEW_SECRET must be at least %d bytes", previewenv.MinSecretLen)
-		return
+		return fmt.Errorf("LOOPFORGE_PREVIEW_AUTH_ADDR is set but LOOPFORGE_PREVIEW_SECRET is shorter than %d bytes", previewenv.MinSecretLen)
 	}
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
-		log.Printf("preview verify listener disabled: %v", err)
-		return
+		return fmt.Errorf("preview verify listener LOOPFORGE_PREVIEW_AUTH_ADDR=%s: %w (another runner still running, or the address is not on this host?)", addr, err)
 	}
 	d.previewAuth = newPreviewAuth([]byte(d.cfg.PreviewSecret))
 	server := &http.Server{Handler: d.previewAuth, ReadHeaderTimeout: 10 * time.Second}
@@ -134,4 +135,5 @@ func (d *Daemon) startPreviewAuth(ctx context.Context) {
 		}
 	}()
 	log.Printf("preview verify listener on %s", listener.Addr())
+	return nil
 }

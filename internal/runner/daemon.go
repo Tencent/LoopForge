@@ -163,11 +163,15 @@ func trimTrailingSlash(s string) string {
 func (d *Daemon) Run(ctx context.Context) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
+	// Fail before registering: a runner without its verify listener would
+	// claim preview work while every preview answers 401.
+	if err := d.startPreviewAuth(ctx); err != nil {
+		return err
+	}
 	if err := d.ensureRegistered(ctx); err != nil {
 		return err
 	}
 	d.refreshRuntimes(ctx)
-	d.startPreviewAuth(ctx)
 	claimCtx, cancelClaim := context.WithCancel(ctx)
 	defer cancelClaim()
 	d.cancelClaimLoop = cancelClaim

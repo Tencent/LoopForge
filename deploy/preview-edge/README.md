@@ -31,7 +31,9 @@ LOOPFORGE_PREVIEW_SECRET=<与控制面 AGENTFLOW_COMPOSE_PREVIEW_SECRET 相同�
 LOOPFORGE_PREVIEW_AUTH_UPSTREAM=host.docker.internal:9001   # 写进路由的 verify 地址，默认即此值
 ```
 
-生成密钥：`openssl rand -hex 32`。密钥不足 32 字节时 verify 监听不启动并打日志，所有预览都会 401。
+生成密钥：`openssl rand -hex 32`。设置了 `LOOPFORGE_PREVIEW_AUTH_ADDR` 时，密钥不足 32 字节或地址绑定失败
+（端口被占用、地址不在本机，例如 docker0 尚未创建）都视为配置错误：runner 打出原因后以非零码退出，不会在没有
+verify 监听的情况下继续接任务（那样所有预览都是 401）。
 
 控制面需配置 `AGENTFLOW_COMPOSE_PREVIEW_RUNNER_ID`（这台 runner 的 ID）、
 `AGENTFLOW_COMPOSE_PREVIEW_BASE_URL`（如 `http://{id}.192-0-2-10.sslip.io:8088`，sslip 用短横线 IP）
@@ -59,8 +61,14 @@ LOOPFORGE_PREVIEW_AUTH_UPSTREAM=host.docker.internal:9001   # 写进路由的 ve
 
 ## 已知坑
 
-- 老内核（如 3.10）上 alpine 镜像里 pnpm 写 SQLite 会被默认 seccomp 拒绝：仓库的预览 Dockerfile
-  用 glibc 基础镜像（如 `node:22-bookworm-slim`）。
+- 老内核（如 CentOS 7 / 3.10）上 alpine/musl 镜像可能整体受默认 seccomp 影响（实测 `nginx:alpine` 起不来，
+  报 `pwrite(... ) Operation not permitted`；node alpine 镜像里 SQLite 写入失败）。预览镜像优先用 Debian/glibc
+  基础镜像（如 `node:22-bookworm-slim`、`nginx:stable`）。
+- 预览主机必须能访问 git 托管：直连，或在 runner 环境里设 `https_proxy`/`http_proxy`（git 会沿用；SSH 远程需另配
+  `ProxyCommand`）。镜像源也要可用：dockerd 配置的 `registry-mirrors` 返回 403/超时时，BuildKit 解析基础镜像会
+  直接失败（普通 `docker pull` 会回落到 docker.io，构建不会），需修正镜像源或预先 `docker pull` 基础镜像。
+- 同一台机器上只能有一个 runner 占用 verify 端口。旧 runner 未退出时新 runner 会因端口被占用而退出；用 systemd
+  托管时配 `Restart=on-failure`、`TimeoutStopSec=60`（超时后 SIGKILL），确认旧进程退出后再启动新的。
 - `internal` 网络下应用运行期不能访问外网（第三方 API、对象存储等），需要的话等后续 egress 策略。
 - 构建镜像由 runner 的覆盖文件打上 `lf.preview=<envId>` 与 `com.docker.compose.project=lf-<envId>` 标签，
   teardown 按标签删除（含自定义 tag），残留计入 `leftover.images`；被拉取的基础镜像不删。
