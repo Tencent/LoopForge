@@ -225,11 +225,16 @@ func classifyAssistantFailureText(f domain.AssistantFailure, err error, text str
 // both that report and this generic text.
 const assistantGenerationFailedMessage = "AI 助手生成失败，请稍后重试"
 
+// assistantProviderStatusRe matches the HTTP status CodeBuddy puts in front of
+// a failed model request, e.g. `400 model [x] service info not found` or
+// `502 连接被拒绝 … (connect ECONNREFUSED …)` when the network or proxy is down.
+var assistantProviderStatusRe = regexp.MustCompile(`^[45][0-9]{2}\s`)
+
 // assistantProviderRejectionText reports whether an assistant text block is a
-// provider rejection (e.g. `400 model [x] service info not found`) rather than
-// narration, so only those are carried into the missing-result error.
+// provider rejection or transport failure rather than narration, so only those
+// are carried into the missing-result error.
 func assistantProviderRejectionText(text string) bool {
 	text = strings.TrimSpace(text)
-	return strings.HasPrefix(text, "400 ") || strings.HasPrefix(text, "403 ") ||
+	return assistantProviderStatusRe.MatchString(text) ||
 		assistantModelMissingRe.MatchString(text) || assistantAuthFailureText(text)
 }

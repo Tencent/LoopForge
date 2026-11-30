@@ -162,6 +162,10 @@ done
 case "$CODEBUDDY_API_KEY:$CODEBUDDY_INTERNET_ENVIRONMENT:$model" in
     saved-fixture:internal:deepseek-v4.1-flash|draft-fixture:ioa:manual-model)
         printf '%s\n' '{"type":"result","subtype":"success","result":"OK"}' ;;
+    offline-fixture:ioa:manual-model)
+        printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"502 连接被拒绝：可能是代理未启动或端口被拦截，请检查网络代理设置（connect ECONNREFUSED 127.0.0.1:9）"}]}}' '{"type":"result","subtype":"error_during_execution","is_error":true,"result":null}' ;;
+    busy-fixture:ioa:manual-model)
+        printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"503 Service Unavailable: upstream overloaded"}]}}' '{"type":"result","subtype":"error_during_execution","is_error":true,"result":null}' ;;
     rejected-fixture:ioa:manual-model)
         printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"401 Authentication required"}]}}' '{"type":"result","subtype":"success","result":""}' ;;
     *) exit 91 ;;
@@ -182,6 +186,9 @@ esac
 		{name: "draft settings and manually configured model", key: "draft-fixture", model: "manual-model"},
 		{name: "authentication failed even with a clean exit", key: "rejected-fixture", model: "manual-model", wantError: "拒绝了你的 API Key"},
 		{name: "invalid model", key: "draft-fixture", model: "--model", wantError: "模型 ID 无效"},
+		// The proxy or network is down: point at the server's network, not the model.
+		{name: "network failure", key: "offline-fixture", model: "manual-model", wantError: "无法连接模型服务"},
+		{name: "provider unavailable", key: "busy-fixture", model: "manual-model", wantError: "暂时不可用"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			body := map[string]any{"engine": "codebuddy", "connectOnly": true, "model": tt.model}

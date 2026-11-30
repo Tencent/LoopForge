@@ -217,6 +217,10 @@ func testOfficialCodeBuddyConnection(ctx context.Context, environment, apiKey, m
 	switch failure.Code {
 	case "MODEL_UNAVAILABLE":
 		failure.Message = "CodeBuddy 无法使用模型 " + model + "，请确认模型 ID 拼写正确，并在当前网络环境下可用"
+	case "NETWORK_ERROR":
+		failure.Message = "CodeBuddy CLI 无法连接模型服务，请检查平台服务器的网络与代理配置后重试"
+	case "UPSTREAM_UNAVAILABLE":
+		failure.Message = "CodeBuddy 模型服务暂时不可用，请稍后重试"
 	case "MISSING_RESULT":
 		// An empty answer with no recognisable reason is almost always a model
 		// the current network environment cannot serve, so name the model and
