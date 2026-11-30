@@ -165,6 +165,9 @@ function renderFlowHeader(){
 function renderWorkflowMeta(){
   const workflows=catalogWorkflows();
   const wf=state.workflow;
+  const browserVerification=$('#workflowBrowserVerification');
+  browserVerification.checked=!!wf?.browserVerification;
+  browserVerification.disabled=flowReadOnly(wf);
   if(typeof renderWorkflowProjectCredentials==='function')renderWorkflowProjectCredentials(wf);
   // Generic templates and an unsaved AI draft are not in the project LOOP list.
   // Keep the open workflow selected while it is being previewed.

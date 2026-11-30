@@ -352,15 +352,18 @@ func TestAccessGuideIsTheSingleOnboardingEntry(t *testing.T) {
 	}
 }
 
-func TestRunnerBindCommandBootstrapsWithProtocolFallback(t *testing.T) {
+func TestRunnerCommandsDownloadInstallerOnce(t *testing.T) {
 	html, err := os.ReadFile("index.html")
 	if err != nil {
 		t.Fatal(err)
 	}
 	page := string(html)
-	for _, want := range []string{"https://", "http://", "bindHttpsOrigin", "bindHttpOrigin", "--server", "bindServerHost"} {
+	for _, want := range []string{
+		`<pre id="bindCliCommand" class="mono">curl -fsSL '<span id="bindInstallURL"></span>' | bash -s -- --server '<span id="bindServerURL"></span>' --token`,
+		`<pre id="uninstallCliCommand" class="mono">curl -fsSL '<span id="uninstallInstallURL"></span>' | bash -s -- --uninstall</pre>`,
+	} {
 		if !strings.Contains(page, want) {
-			t.Fatalf("runner bind command is missing %q", want)
+			t.Fatalf("runner installer command is missing %q", want)
 		}
 	}
 }

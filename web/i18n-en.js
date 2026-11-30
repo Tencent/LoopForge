@@ -1472,6 +1472,13 @@ Object.assign(window.LF_I18N_EN, {
 Object.assign(window.LF_I18N_EN, {
   "已取消排队": "Removed from queue",
   "正在取消运行，正在终止执行中的节点": "Canceling the run. Stopping the steps in progress",
+  // Queued run detail: cancel button, confirmation and the waiting callout.
+  "取消排队": "Remove from queue",
+  "确定取消排队？此运行将不会启动，之后可删除记录。": "Remove this run from the queue? It will not start, and you can delete the record afterwards.",
+  "排队中，获得运行名额后自动启动": "Queued. Starts automatically when a run slot frees up",
+  "平台所有项目共用名额，默认 10 条，平台管理员可调整。失败、暂停、待确认的 LOOP 空闲 1 小时后归档并释放名额。排队期间可以取消运行。": "All projects on the platform share the run slots, 10 by default, adjustable by platform admins. Failed, paused and awaiting-review LOOPs are archived after 1 hour idle and free their slots. You can cancel the run while it is queued.",
+  "系统会选择兼容且有空余名额的执行机器。失败、暂停、待确认的 LOOP 空闲 1 小时后归档并释放名额。排队期间可以取消运行。": "The system picks a compatible execution machine with a free slot. Failed, paused and awaiting-review LOOPs are archived after 1 hour idle and free their slots. You can cancel the run while it is queued.",
+  "此机器的所有共享项目共用本机名额。失败、暂停、待确认的 LOOP 空闲 1 小时后归档并释放名额。排队期间可以取消运行。": "All projects shared on this machine use its run slots. Failed, paused and awaiting-review LOOPs are archived after 1 hour idle and free their slots. You can cancel the run while it is queued.",
 });
 
 Object.assign(window.LF_I18N_EN, {
@@ -1628,6 +1635,8 @@ Object.assign(window.LF_I18N_EN, {
   "点击删除": "click to delete",
   "点击取消": "click to remove",
   // LOOP settings panel and notification editor (index.html, notification-editor.js).
+  "浏览器验证": "Browser verification",
+  "开启后为 LOOP 中的 Agent 准备 Chromium 和 Playwright MCP。": "Prepare Chromium and Playwright MCP for agents in this LOOP.",
   "本次运行的所有节点共用所选沙箱。选「由 Agent 选择」后，每次运行按项目和任务决定。": "All steps in a run share the selected sandbox. With \u201cLet the agent choose\u201d, each run picks one based on the project and task.",
   "沙箱提供运行工具与依赖。模型和 Git 根据任务责任人的执行凭据认证。": "The sandbox provides runtime tools and dependencies. Models and Git authenticate with the task owner's execution credentials.",
   "LOOP 通知": "LOOP notifications",

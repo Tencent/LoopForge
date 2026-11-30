@@ -7,25 +7,42 @@ function obsSummaryStats(){
   return {...point,delivered:Number(point.sopDelivered||0)+Number(point.vibeDelivered||0)};
 }
 function obsSummaryValues(items,klass=''){
-  return `<div class="obs-summary-values ${klass}">${items.map(([key,label,value,tip])=>`<div class="obs-kpi" data-obs-stat="${key}"${tip?` title="${escapeHTML(tip)}" tabindex="0"`:''}><div class="obs-kpi-label">${escapeHTML(label)}</div><div class="obs-kpi-value"><b class="num" data-obs-count>${escapeHTML(value)}</b></div></div>`).join('')}</div>`;
+  return `<div class="obs-summary-values ${klass}">${items.map(item=>{
+    const [key,label,value,tip,meta]=item;
+    const icon=meta?.icon?`<span class="obs-kpi-icon" data-tone="${escapeHTML(meta.tone||'accent')}" aria-hidden="true">${obsIcon(meta.icon,17)}</span>`:'';
+    const sub=meta?.sub?`<div class="obs-kpi-sub">${escapeHTML(meta.sub)}</div>`:'';
+    const inner=`<div class="obs-kpi-label">${escapeHTML(label)}</div><div class="obs-kpi-value"><b class="num" data-obs-count>${escapeHTML(value)}</b></div>${sub}`;
+    return `<div class="obs-kpi" data-obs-stat="${key}"${tip?` title="${escapeHTML(tip)}" tabindex="0"`:''}>${icon?`${icon}<div class="obs-kpi-body">${inner}</div>`:inner}</div>`;
+  }).join('')}</div>`;
 }
 function obsSummaryLegend(kind){
   return `<div class="obs-human-legend">${obsDashboardSeries(kind,[]).map((s,i)=>`<span><i class="${i===1?'blue':i===2?'amber':''}"></i>${escapeHTML(s.name)}</span>`).join('')}</div>`;
 }
 function obsSummaryCard(){
   const stats=obsSummaryStats(),attempts=Number(stats?.succeededRuns||0)+Number(stats?.failedRuns||0);
+  const points=obsTrendWindow(state.analytics?.dashboard?.trend||[]);
+  const sopDel=obsTrendGrain()==='all'
+    ?points.reduce((n,p)=>n+Number(p.sopDelivered||0),0)
+    :Number(stats?.sopDelivered||0);
+  const vibeDel=obsTrendGrain()==='all'
+    ?points.reduce((n,p)=>n+Number(p.vibeDelivered||0),0)
+    :Number(stats?.vibeDelivered||0);
+  const deliveredSub=stats&&(sopDel||vibeDel)?`LOOP ${sopDel} · Vibe ${vibeDel}`:'';
+  const successSub=attempts?lfT(`成功 ${stats.succeededRuns||0} · 失败 ${stats.failedRuns||0}`,`${stats.succeededRuns||0} succeeded · ${stats.failedRuns||0} failed`):'';
+  const humanSub=stats?.sopRuns?lfT(`${stats.humanRuns||0} / ${stats.sopRuns} 次运行`,`${stats.humanRuns||0} / ${stats.sopRuns} runs`):'';
   const metrics=obsSummaryValues([
-    ['delivered',lfT('已交付需求','Delivered issues'),stats?String(stats.delivered):'—'],
-    ['sop-success',lfT('LOOP 成功率','LOOP success rate'),attempts?Math.round(Number(stats.succeededRuns||0)*100/attempts)+'%':'—'],
-    ['human-rate',lfT('LOOP 人工介入率','LOOP intervention rate'),stats?.sopRuns?Math.round(Number(stats.humanRuns||0)*100/stats.sopRuns)+'%':'—'],
-  ]);
-  const points=obsTrendWindow(state.analytics?.dashboard?.trend||[]),spec=obsDashboardSpec('delivery',points);
+    ['delivered',lfT('已交付需求','Delivered issues'),stats?String(stats.delivered):'—','',{icon:'flag',tone:'accent',sub:deliveredSub}],
+    ['sop-success',lfT('LOOP 成功率','LOOP success rate'),attempts?Math.round(Number(stats.succeededRuns||0)*100/attempts)+'%':'—','',{icon:'check',tone:'success',sub:successSub}],
+    ['human-rate',lfT('LOOP 人工介入率','LOOP intervention rate'),stats?.sopRuns?Math.round(Number(stats.humanRuns||0)*100/stats.sopRuns)+'%':'—','',{icon:'user',tone:'warn',sub:humanSub}],
+  ],'is-hero');
+  const spec=obsDashboardSpec('delivery',points);
   spec.empty=!points.some(p=>p.sopDelivered||p.vibeDelivered);spec.emptyText=lfT('暂无交付','No deliveries');
-  return obsCard('summary',lfT('总览','Overview'),'', '',`<div class="obs-summary-overview">${metrics}<div>${obsChartSlot('dashboard-delivery',spec,156)}${obsSummaryLegend('delivery')}</div></div>`);
+  const deliveryBlock=`<div class="obs-delivery-section"><div class="obs-delivery-head"><span class="obs-delivery-title">${lfT('交付趋势','Delivery trend')}</span>${obsSummaryLegend('delivery')}</div>${obsChartSlot('dashboard-delivery',spec,210)}</div>`;
+  return obsCard('summary',lfT('总览','Overview'),'','',`<div class="obs-summary-overview">${metrics}${deliveryBlock}</div>`);
 }
 function obsVibeCard(){
   const spec=obsVibeSpec(),tabs=obsSeg('data-obs-vibe-view',[['activity',lfT('会话','Conversations')],['outcomes',lfT('产出','Outcomes')]],obsVibeView(),true);
-  return obsCard('vibe','Vibe Coding','',tabs,`<div class="obs-vibe-values">${obsVibeValues()}</div>${obsChartSlot('dashboard-vibe',spec,192)}<div class="obs-vibe-legend"${obsVibeView()==='outcomes'?' hidden':''}>${obsSummaryLegend('vibe')}</div>`);
+  return obsCard('vibe','Vibe Coding','',tabs,`<div class="obs-vibe-values">${obsVibeValues()}</div>${obsChartSlot('dashboard-vibe',spec,210)}<div class="obs-vibe-legend"${obsVibeView()==='outcomes'?' hidden':''}>${obsSummaryLegend('vibe')}</div>`);
 }
 function obsVibeView(){return state.obsVibeView==='outcomes'?'outcomes':'activity'}
 function obsCodingStats(){
@@ -64,7 +81,7 @@ function obsCodingOption(rows,opts){
     grid:{left:6,right:48,top:10,bottom:10,containLabel:true},xAxis:obsValueAxis(t,String,{min:0,show:false}),
     yAxis:{type:'category',inverse:true,data:rows.map(r=>r.name),axisLine:{show:false},axisTick:{show:false},axisLabel:{color:t.muted,fontSize:12}},
     tooltip:{...obsTooltipBase(t),trigger:'item',formatter:p=>obsTooltipRows(rows[p.dataIndex]?.name||'',[[lfT('需求数','Issues'),String(rows[p.dataIndex]?.value||0)],[lfT('占编码需求','Share of coding issues'),(rows[0]?.value?(rows[p.dataIndex]?.value||0)*100/rows[0].value:0).toFixed(1)+'%']])},
-    series:[{type:'bar',barMaxWidth:22,showBackground:true,backgroundStyle:{color:t.panel2},data:rows.map((r,i)=>({value:r.value,itemStyle:{color:i===2?t.c1:t.c2}})),label:{show:true,position:'right',color:t.text,fontSize:13},animationDurationUpdate:o.reduced?0:350}],
+    series:[{type:'bar',barMaxWidth:20,showBackground:true,backgroundStyle:{color:t.panel2,borderRadius:4},data:rows.map((r,i)=>({value:r.value,itemStyle:{color:i===2?t.c1:t.c2,borderRadius:[0,4,4,0]}})),label:{show:true,position:'right',color:t.text,fontSize:12.5,fontWeight:600},animationDurationUpdate:o.reduced?0:350}],
   });
 }
 function obsVibeSpec(){
@@ -85,15 +102,19 @@ function obsDashboardCostText(view){
   return lfT(text,text.replace('（部分未识别）',' (partially unrecognized)'));
 }
 function obsSummaryCostCard(){
-  const view=obsScopedView();
+  const view=obsScopedView(),membersView=obsTokenView()==='members';
   const values=obsSummaryValues([
     ['tokens',lfT('Token 用量','Tokens'),formatTokens(view.tokens)],
     ['cost',lfT('费用（人民币）','Cost (CNY)'),obsDashboardCostText(view)],
-  ]);
+  ],'obs-cost-head-kpis');
   const tabs=obsSeg('data-obs-token-view',[
-    ['members',lfT('成员每日','Members by day')],['models',lfT('各模型','By model')],
+    ['members',lfT('按成员','By member')],['models',lfT('各模型','By model')],
   ],obsTokenView(),true);
-  return obsCard('cost',lfT('用量与费用','Usage & cost'),'',values,`<div class="obs-token-tabs">${tabs}</div>${obsChartSlot('dashboard-tokens',obsTokenSpec(),240)}`,{klass:'obs-summary-cost',expand:true});
+  const memberRows=obsTokenRows('members');
+  const summaries=obsTokenMemberSummaries(memberRows);
+  if(state.obsTokenSelectedUser&&!summaries.some(m=>m.userId===state.obsTokenSelectedUser))state.obsTokenSelectedUser='';
+  const body=`<div class="obs-token-split${membersView?'':' is-models'}"><div class="obs-token-main"><div class="obs-token-caption"${membersView?'':' hidden'}>${obsTokenCaptionHTML(summaries)}</div>${obsChartSlot('dashboard-tokens',obsTokenSpec(),236)}</div><aside class="obs-member-panel"${membersView?'':' hidden'}>${obsTokenMemberPanelHTML(summaries)}</aside></div>`;
+  return obsCard('cost',lfT('用量与费用','Usage & cost'),'',tabs,body,{klass:'obs-summary-cost',expand:true,headExtra:values});
 }
 function obsDashboardSeries(kind,points,metric){
   const defs=kind==='delivery'?[[lfT('LOOP 交付','LOOP deliveries'),'sopDelivered'],[lfT('Vibe Coding 交付','Vibe Coding deliveries'),'vibeDelivered']]:kind==='vibe'?[[lfT('会话','Sessions'),'sessions'],[lfT('协作会话','Collaborative sessions'),'collaborativeSessions']]:[[lfT('审批 / 放行','Approved / passed'),'approvals'],[lfT('驳回','Rejected'),'rejections'],[lfT('重试 / 拒绝续跑','Retry / declined'),'retries']];
@@ -102,7 +123,7 @@ function obsDashboardSeries(kind,points,metric){
 function obsDashboardPalette(theme){
   const css=typeof getComputedStyle==='function'?getComputedStyle(document.documentElement):null;
   const read=(name,fallback)=>css?.getPropertyValue(name).trim()||fallback;
-  return {...theme,c1:read('--hui-accent',theme.c1),c2:read('--hui-info',theme.c2),amber:read('--hui-warn',theme.amber),text:read('--hui-text',theme.text),muted:read('--hui-muted',theme.muted),muted2:read('--hui-muted',theme.muted2),line:read('--hui-border',theme.line),panel:read('--hui-surface',theme.panel),panel3:read('--hui-surface',theme.panel3)};
+  return {...theme,c1:read('--hui-accent',theme.c1),c2:read('--hui-info',theme.c2),amber:read('--hui-warn',theme.amber),green:read('--hui-success',theme.green),text:read('--hui-text',theme.text),muted:read('--hui-muted',theme.muted),muted2:read('--hui-tertiary',theme.muted2),line:read('--hui-border',theme.line),panel:read('--hui-surface',theme.panel),panel2:read('--hui-soft',theme.panel2),panel3:read('--hui-surface',theme.panel3)};
 }
 function obsDashboardOption(kind,points,opts={}){
   const o=obsChartOpts(opts),t=o.theme,metric=opts.metric||'normalized',series=obsDashboardSeries(kind,points,metric),line=kind==='vibe';
@@ -110,17 +131,19 @@ function obsDashboardOption(kind,points,opts={}){
   const unit=kind==='delivery'?lfT('个','issues'):kind==='vibe'?lfT('个','sessions'):metric!=='count'?lfT('次 / 百次运行','per 100 runs'):lfT('次','events');
   return obsChartBase(o,{
     animationDuration:o.reduced?0:500,animationDurationUpdate:o.reduced?0:350,
-    grid:{left:8,right:12,top:25,bottom:8,containLabel:true},
+    grid:{left:8,right:12,top:24,bottom:8,containLabel:true},
     xAxis:obsCategoryAxis(t,points.map(obsTrendLabel),{boundaryGap:!line,axisLabel:{color:t.muted,fontSize:11,hideOverlap:true}}),
-    yAxis:obsValueAxis(t,v=>String(Math.round(v)),{min:0,minInterval:1,name:kind==='human'?'':unit,nameTextStyle:{color:t.muted,fontSize:11},splitLine:{lineStyle:{color:t.line}}}),
+    yAxis:obsValueAxis(t,v=>String(Math.round(v)),{min:0,minInterval:1,name:kind==='human'?'':unit,nameTextStyle:{color:t.muted,fontSize:11},splitLine:{lineStyle:{color:t.line,type:[3,4]}}}),
     tooltip:{...obsTooltipBase(t),trigger:'axis',axisPointer:{type:line?'line':'shadow'},formatter:params=>{
       const p=points[params?.[0]?.dataIndex];if(!p)return '';
       const i=params[0].dataIndex;
       return obsTooltipRows(p.date,series.map(s=>[s.name,(kind==='human'&&metric!=='count'?s.values[i].toFixed(1):s.values[i])+' '+unit]));
     }},
     series:series.map((s,i)=>({id:'dashboard-'+kind+'-'+s.key,name:s.name,type:line?'line':'bar',stack:line?undefined:'total',data:s.values,
-      barMaxWidth:30,symbol:'circle',symbolSize:4.5,showSymbol:points.length<35,
-      lineStyle:{color:colors[i],width:i?1.8:2.2,type:i?'dashed':'solid'},itemStyle:{color:colors[i]},
+      barMaxWidth:28,smooth:line?0.25:false,symbol:'circle',symbolSize:4.5,showSymbol:points.length<35,
+      lineStyle:{color:colors[i],width:i?1.8:2.2,type:i?'dashed':'solid'},
+      itemStyle:{color:colors[i],borderRadius:line?0:(i===series.length-1?[4,4,0,0]:[0,0,0,0])},
+      areaStyle:line&&!i?{color:t.c1,opacity:0.1}:undefined,
       emphasis:{focus:'series'},animationDelay:o.reduced?0:idx=>Math.min(idx*18,200)})),
   });
 }
@@ -132,7 +155,7 @@ function obsDashboardFallback(kind,points){
   for(let i=0;i<=4;i++){const value=max*i/4;html+=`<line x1="${l}" y1="${y(value)}" x2="${w-r}" y2="${y(value)}" stroke="var(--hui-border)"/><text x="${l-7}" y="${y(value)+4}" text-anchor="end">${value}</text>`}
   points.forEach((p,i)=>{if(i===0||i===points.length-1||i===Math.floor(points.length/2))html+=`<text x="${x(i)}" y="${h-5}" text-anchor="middle">${obsEsc(obsTrendLabel(p))}</text>`});
   if(line)series.forEach((s,g)=>{html+=`<polyline points="${s.values.map((v,i)=>x(i)+','+y(v)).join(' ')}" fill="none" stroke="${colors[g]}" stroke-width="2" ${g?'stroke-dasharray="5 3"':''}/>`});
-  else points.forEach((_,i)=>{let base=0;series.forEach((s,g)=>{const v=s.values[i],bw=Math.min(30,pw/points.length*.65);html+=`<rect x="${x(i)-bw/2}" y="${y(base+v)}" width="${bw}" height="${Math.max(0,y(base)-y(base+v))}" fill="${colors[g]}"/>`;base+=v})});
+  else points.forEach((_,i)=>{let base=0;series.forEach((s,g)=>{const v=s.values[i],bw=Math.min(28,pw/points.length*.65);html+=`<rect x="${x(i)-bw/2}" y="${y(base+v)}" width="${bw}" height="${Math.max(0,y(base)-y(base+v))}" rx="2" fill="${colors[g]}"/>`;base+=v})});
   return html+'</svg>';
 }
 function obsDashboardSpec(kind,points){return {option:(theme,reduced)=>obsDashboardOption(kind,points,{theme:obsDashboardPalette(theme),reduced,metric:state.obsDashboardMetric}),fallback:()=>obsDashboardFallback(kind,points),...(kind!=='human'?{on:{click:p=>{if(points[p.dataIndex])obsSelectTrendPeriod(points[p.dataIndex].date)}}}:{})}}
@@ -160,7 +183,7 @@ function obsHumanTrendCard(){
     ['normalized',lfT('每百次运行','Per 100 runs')],['count',lfT('介入次数','Decisions')],
   ],state.obsDashboardMetric||'normalized',true);
   const performance=obsSOPView()==='performance',tabs=obsSeg('data-obs-sop-view',[['human',lfT('人工介入','Interventions')],['performance',lfT('执行效率','Performance')]],obsSOPView(),true);
-  return obsCard('human',performance?lfT('LOOP 执行效率','LOOP performance'):lfT('LOOP 人工介入点趋势','LOOP intervention trend'),'',tabs,`<div class="obs-human-controls"${performance?' hidden':''}>${node}${metric}</div><div class="obs-sop-values"${performance?'':' hidden'}>${performance?obsSOPValues():''}</div>${obsChartSlot('dashboard-human',obsSOPSpec(),196)}<div class="obs-sop-legend">${obsSOPLegend()}</div>`,{expand:true});
+  return obsCard('human',performance?lfT('LOOP 执行效率','LOOP performance'):lfT('LOOP 人工介入点趋势','LOOP intervention trend'),'',tabs,`<div class="obs-human-controls"${performance?' hidden':''}>${node}${metric}</div><div class="obs-sop-values"${performance?'':' hidden'}>${performance?obsSOPValues():''}</div>${obsChartSlot('dashboard-human',obsSOPSpec(),210)}<div class="obs-sop-legend">${obsSOPLegend()}</div>`,{expand:true});
 }
 function obsSOPView(){return state.obsSOPView==='performance'?'performance':'human'}
 function obsSOPValues(){
@@ -178,13 +201,13 @@ function obsPerformanceOption(points,opts){
   const o=obsChartOpts(opts),t=o.theme;
   return obsChartBase(o,{
     grid:{left:6,right:12,top:18,bottom:6,containLabel:true},xAxis:obsCategoryAxis(t,points.map(obsTrendLabel),{boundaryGap:false}),
-    yAxis:obsValueAxis(t,v=>v?duration(v):'0',{min:0}),
+    yAxis:obsValueAxis(t,v=>v?duration(v):'0',{min:0,splitLine:{lineStyle:{color:t.line,type:[3,4]}}}),
     tooltip:{...obsTooltipBase(t),trigger:'axis',formatter:params=>{
       const point=points[params?.[0]?.dataIndex];if(!point)return '';
       const p=point.performance||{},ok=Number(p.toolCallsSucceeded||0),bad=Number(p.toolCallsFailed||0);
       return obsTooltipRows(point.date,[[lfT('平均执行耗时','Mean execution time'),p.measuredRuns?duration(p.averageExecutionDurationMs):'—'],['P95',p.measuredRuns?duration(p.p95ExecutionDurationMs):'—'],[lfT('有耗时记录的运行','Measured runs'),String(p.measuredRuns||0)],[lfT('工具成功率','Tool success rate'),ok+bad?(ok*100/(ok+bad)).toFixed(1)+'%':'—']]);
     }},
-    series:[['averageExecutionDurationMs',lfT('平均执行耗时','Mean execution time'),t.c1],['p95ExecutionDurationMs','P95',t.c2]].map(([metric,name,color])=>({id:metric,name,type:'line',data:points.map(p=>p.performance?.measuredRuns?Number(p.performance[metric]||0):null),connectNulls:false,itemStyle:{color},lineStyle:{color,width:2,type:metric==='p95ExecutionDurationMs'?'dashed':'solid'},symbol:'circle',symbolSize:4,animationDurationUpdate:o.reduced?0:350})),
+    series:[['averageExecutionDurationMs',lfT('平均执行耗时','Mean execution time'),t.c1],['p95ExecutionDurationMs','P95',t.c2]].map(([metric,name,color],idx)=>({id:metric,name,type:'line',smooth:0.25,data:points.map(p=>p.performance?.measuredRuns?Number(p.performance[metric]||0):null),connectNulls:false,itemStyle:{color},lineStyle:{color,width:idx?1.8:2.2,type:idx?'dashed':'solid'},areaStyle:!idx?{color,opacity:0.09}:undefined,symbol:'circle',symbolSize:4,animationDurationUpdate:o.reduced?0:350})),
   });
 }
 function obsSOPSpec(){
@@ -203,6 +226,7 @@ function obsUpdatePanelChart(card,key,spec,height){
   if(entry&&entry.el===el&&!spec.empty){
     for(const name of Object.keys(entry.spec.on||{}))entry.chart.off(name);
     entry.spec=spec;entry.chart.setOption(spec.option(obsEChartsTheme(),obsReducedMotion()),{notMerge:true});obsBindChartEvents(entry);
+    entry.chart.resize?.();
   }
   else {
     obsDisposeCharts(el);const template=document.createElement('template');template.innerHTML=obsChartSlot(key,spec,height);el.replaceWith(template.content.firstElementChild);
@@ -214,7 +238,7 @@ function obsUpdateHumanTrend(card){
     const active=b.dataset.obsHumanMetric===(state.obsDashboardMetric||'normalized');
     b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));
   });
-  obsUpdatePanelChart(card,'dashboard-human',obsSOPSpec(),196);
+  obsUpdatePanelChart(card,'dashboard-human',obsSOPSpec(),210);
 }
 function obsBindHumanTrendActions(root){
   const cards=[...root.querySelectorAll('[data-obs-card="human"]')];
@@ -244,7 +268,7 @@ function obsBindVibeActions(root){
       state.obsVibeView=button.dataset.obsVibeView;const card=button.closest('[data-obs-card="vibe"]');
       card.querySelectorAll('[data-obs-vibe-view]').forEach(b=>{const active=b.dataset.obsVibeView===obsVibeView();b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active))});
       card.querySelector('.obs-vibe-values').innerHTML=obsVibeValues();card.querySelector('.obs-vibe-legend').hidden=obsVibeView()==='outcomes';
-      obsUpdatePanelChart(card,'dashboard-vibe',obsVibeSpec(),192);
+      obsUpdatePanelChart(card,'dashboard-vibe',obsVibeSpec(),210);
     };
   });
 }
@@ -275,37 +299,102 @@ function obsTokenRows(view=obsTokenView()){
   }
   return [...rows.values()].sort((a,b)=>view==='members'?a.date.localeCompare(b.date)||a.userId.localeCompare(b.userId):b.tokens-a.tokens||a.name.localeCompare(b.name));
 }
+function obsTokenMemberSummaries(rows){
+  const totals=new Map();
+  for(const r of rows||[]){
+    const id=String(r.userId||'unassigned');
+    totals.set(id,(totals.get(id)||0)+Number(r.tokens||0));
+  }
+  const ids=[...totals.keys()].sort((a,b)=>totals.get(b)-totals.get(a)||a.localeCompare(b));
+  const rawNames=ids.map(id=>obsUserName(id));
+  const grandTotal=ids.reduce((s,id)=>s+totals.get(id),0)||1;
+  return ids.map((userId,i)=>{
+    const base=rawNames[i],dup=rawNames.indexOf(base)!==i||rawNames.lastIndexOf(base)!==i;
+    const tokens=totals.get(userId);
+    return {userId,name:dup?`${base} (${userId})`:base,tokens,share:tokens*100/grandTotal};
+  });
+}
+function obsTokenCaptionHTML(summaries){
+  const selId=state.obsTokenSelectedUser||'';
+  const sel=selId?(summaries||[]).find(m=>m.userId===selId):null;
+  if(sel){
+    return `<span class="obs-token-caption-text"><i class="obs-token-swatch"></i><b>${escapeHTML(sel.name)}</b> ${lfT('每日用量','daily tokens')}<i class="obs-token-swatch is-backdrop"></i>${lfT('团队总量参考','Team total')}</span><button type="button" class="obs-token-reset" data-obs-token-clear>${lfT('查看全员','All members')}</button>`;
+  }
+  return `<span class="obs-token-caption-text"><i class="obs-token-swatch"></i>${lfT('每日合计 Token','Daily total tokens')}${summaries&&summaries.length>1?` · ${lfT('点击右侧成员查看个人趋势','Select a member to compare')}`:''}</span>`;
+}
+function obsTokenMemberListHTML(summaries){
+  const q=String(state.obsTokenMemberQuery||'').trim().toLowerCase();
+  const visible=q?summaries.filter(m=>m.name.toLowerCase().includes(q)||m.userId.toLowerCase().includes(q)):summaries;
+  if(!visible.length)return `<div class="obs-member-empty">${escapeHTML(q?lfT('没有匹配的成员','No matching members'):lfT('暂无成员用量','No member usage'))}</div>`;
+  const peak=summaries[0]?.tokens||1,sel=state.obsTokenSelectedUser||'';
+  return visible.map(m=>{
+    const active=m.userId===sel,pct=Math.max(4,Math.round(m.tokens*100/peak));
+    const initial=(m.name||'?').slice(0,1).toUpperCase();
+    return `<button type="button" class="obs-member-row${active?' is-selected':''}" data-obs-token-member="${escapeHTML(m.userId)}" aria-pressed="${active}"><span class="obs-member-avatar" aria-hidden="true">${escapeHTML(initial)}</span><span class="obs-member-info"><span class="obs-member-line"><span class="obs-member-name" title="${escapeHTML(m.name)}">${escapeHTML(m.name)}</span><span class="obs-member-val">${escapeHTML(formatTokens(m.tokens))}<em>${m.share.toFixed(1)}%</em></span></span><span class="obs-member-bar" aria-hidden="true"><i style="width:${pct}%"></i></span></span></button>`;
+  }).join('');
+}
+function obsTokenMemberPanelHTML(summaries){
+  const count=summaries.length;
+  const search=count>5?`<label class="obs-member-search-wrap">${obsIcon('search',12)}<input type="search" class="obs-member-search" data-obs-token-search value="${escapeHTML(state.obsTokenMemberQuery||'')}" placeholder="${lfT('搜索成员','Filter members')}" aria-label="${lfT('搜索成员','Filter members')}"></label>`:'';
+  return `<div class="obs-member-head"><span class="obs-member-title">${lfT('成员排行','Members')}<span>(${count})</span></span>${search}</div><div class="obs-member-list">${obsTokenMemberListHTML(summaries)}</div>`;
+}
 function obsTokenOption(view,rows,opts={}){
   const o=obsChartOpts(opts),t=o.theme,members=view==='members';
   if(!members){
     const total=rows.reduce((sum,r)=>sum+r.tokens,0),zoom=rows.length>6;
     return obsChartBase(o,{
-      grid:{left:8,right:zoom?70:50,top:24,bottom:8,containLabel:true},
-      xAxis:obsValueAxis(t,formatTokens,{min:0,name:'Token',nameTextStyle:{color:t.muted}}),
-      yAxis:{type:'category',inverse:true,data:rows.map(r=>r.name),axisTick:{show:false},axisLine:{show:false},axisLabel:{color:t.muted,fontSize:11,width:150,overflow:'truncate'}},
+      grid:{left:8,right:zoom?70:50,top:20,bottom:8,containLabel:true},
+      xAxis:obsValueAxis(t,formatTokens,{min:0,name:'Token',nameTextStyle:{color:t.muted},splitLine:{lineStyle:{color:t.line,type:[3,4]}}}),
+      yAxis:{type:'category',inverse:true,data:rows.map(r=>r.name),axisTick:{show:false},axisLine:{show:false},axisLabel:{color:t.muted,fontSize:11.5,width:150,overflow:'truncate'}},
       media:[{query:{maxWidth:480},option:{grid:{right:zoom?58:40},yAxis:{axisLabel:{width:80}}}},{query:{maxWidth:280},option:{yAxis:{axisLabel:{width:48}}}}],
       dataZoom:zoom?[{type:'slider',yAxisIndex:0,right:0,width:12,startValue:0,endValue:5,showDetail:false,brushSelect:false}]:[],
       tooltip:{...obsTooltipBase(t),trigger:'item',formatter:p=>obsTooltipRows(rows[p.dataIndex]?.name||'',[[lfT('Token 用量','Tokens'),formatTokens(rows[p.dataIndex]?.tokens||0)],[lfT('占比','Share'),(total?(rows[p.dataIndex]?.tokens||0)*100/total:0).toFixed(1)+'%']])},
-      series:[{id:'token-models',name:'Token',type:'bar',barMaxWidth:18,data:rows.map(r=>({value:r.tokens,itemStyle:{color:r.model?t.c1:t.muted2}})),label:{show:true,position:'right',color:t.text,fontSize:11,formatter:p=>formatTokens(p.value)},animationDurationUpdate:o.reduced?0:350}],
+      series:[{id:'token-models',name:'Token',type:'bar',barMaxWidth:18,showBackground:true,backgroundStyle:{color:t.panel2,borderRadius:4},data:rows.map(r=>({value:r.tokens,itemStyle:{color:r.model?t.c1:t.muted2,borderRadius:[0,4,4,0]}})),label:{show:true,position:'right',color:t.text,fontSize:11.5,formatter:p=>formatTokens(p.value)},animationDurationUpdate:o.reduced?0:350}],
     });
   }
-  const dates=[...new Set(rows.map(r=>r.date))].sort(),totals=new Map();
-  for(const r of rows)totals.set(r.userId,(totals.get(r.userId)||0)+r.tokens);
-  const users=[...totals.keys()].sort((a,b)=>totals.get(b)-totals.get(a)||a.localeCompare(b));
-  const cells=new Map(rows.map(r=>[JSON.stringify([r.date,r.userId]),r.tokens]));
-  const palette=[t.c1,t.c2,t.amber,t.green,t.c3,t.c4],zoom=dates.length>14;
-  const names=users.map(id=>obsUserName(id)),unique=names.map((name,i)=>names.indexOf(name)===i&&names.lastIndexOf(name)===i?name:`${name} (${users[i]})`);
+  const dates=[...new Set(rows.map(r=>r.date))].sort();
+  const byDate=new Map(dates.map(d=>[d,[]]));
+  const summaries=obsTokenMemberSummaries(rows);
+  const nameOf=new Map(summaries.map(m=>[m.userId,m.name]));
+  for(const r of rows){
+    const bucket=byDate.get(r.date);
+    if(bucket)bucket.push({userId:r.userId,name:nameOf.get(r.userId)||obsUserName(r.userId),tokens:Number(r.tokens||0)});
+  }
+  const dailyTotals=dates.map(d=>(byDate.get(d)||[]).reduce((s,x)=>s+x.tokens,0));
+  const selectedId=opts.selectedUser!==undefined?opts.selectedUser:(state.obsTokenSelectedUser||'');
+  const selected=selectedId&&summaries.some(m=>m.userId===selectedId)?selectedId:'';
+  const selectedName=selected?(nameOf.get(selected)||obsUserName(selected)):'';
+  const selectedDaily=selected?dates.map(d=>(byDate.get(d)||[]).filter(x=>x.userId===selected).reduce((s,x)=>s+x.tokens,0)):null;
+  const zoom=dates.length>14;
+  const series=selected?[
+    {id:'token-daily-backdrop',name:lfT('团队合计','Team total'),type:'bar',barMaxWidth:28,z:1,data:dailyTotals,itemStyle:{color:t.panel2,borderRadius:[4,4,0,0]},animationDurationUpdate:o.reduced?0:350},
+    {id:'token-member-'+selected,name:selectedName,type:'bar',barMaxWidth:28,barGap:'-100%',z:2,data:selectedDaily,itemStyle:{color:t.c1,borderRadius:[4,4,0,0]},animationDurationUpdate:o.reduced?0:350},
+  ]:[
+    {id:'token-daily-total',name:lfT('当日合计','Daily total'),type:'bar',barMaxWidth:28,data:dailyTotals,itemStyle:{color:t.c1,borderRadius:[4,4,0,0]},animationDurationUpdate:o.reduced?0:350},
+  ];
   return obsChartBase(o,{
-    color:palette,grid:{left:8,right:12,top:24,bottom:zoom?70:38,containLabel:true},
+    grid:{left:8,right:12,top:20,bottom:zoom?48:10,containLabel:true},
     xAxis:obsCategoryAxis(t,dates,{axisLabel:{color:t.muted,fontSize:11,hideOverlap:true,formatter:date=>date.slice(5).replace('-','/')}}),
-    yAxis:obsValueAxis(t,formatTokens,{min:0,name:'Token',nameTextStyle:{color:t.muted}}),
-    legend:{type:'scroll',bottom:0,itemWidth:8,itemHeight:8,textStyle:{color:t.muted,fontSize:11}},
-    dataZoom:zoom?[{type:'slider',xAxisIndex:0,bottom:28,height:14,startValue:dates.length-14,endValue:dates.length-1,showDetail:false,brushSelect:false},{type:'inside',xAxisIndex:0}]:[],
+    yAxis:obsValueAxis(t,formatTokens,{min:0,name:'Token',nameTextStyle:{color:t.muted},splitLine:{lineStyle:{color:t.line,type:[3,4]}}}),
+    dataZoom:zoom?[{type:'slider',xAxisIndex:0,bottom:6,height:14,startValue:dates.length-14,endValue:dates.length-1,showDetail:false,brushSelect:false},{type:'inside',xAxisIndex:0}]:[],
     tooltip:{...obsTooltipBase(t),trigger:'axis',axisPointer:{type:'shadow'},formatter:params=>{
-      const parts=(params||[]).filter(p=>Number(p.value)>0),total=parts.reduce((sum,p)=>sum+Number(p.value),0);
-      return obsTooltipRows(dates[params?.[0]?.dataIndex]||'', [...parts.map(p=>[p.seriesName,formatTokens(p.value)]),[lfT('合计','Total'),formatTokens(total)]]);
+      const idx=params?.[0]?.dataIndex;
+      const date=dates[idx];if(!date)return '';
+      const total=dailyTotals[idx]||0;
+      if(selected){
+        const mv=selectedDaily[idx]||0;
+        const share=total?(mv*100/total).toFixed(1)+'%':'0%';
+        return obsTooltipRows(date,[[selectedName,formatTokens(mv)],[lfT('占当日团队','Share of day'),share],[lfT('团队合计','Team total'),formatTokens(total)]]);
+      }
+      const list=(byDate.get(date)||[]).slice().sort((a,b)=>b.tokens-a.tokens||a.name.localeCompare(b.name));
+      const tipRows=[[lfT('当日合计','Daily total'),formatTokens(total)],...list.slice(0,3).map(x=>[x.name,formatTokens(x.tokens)])];
+      if(list.length>3){
+        const rest=list.slice(3).reduce((s,x)=>s+x.tokens,0);
+        tipRows.push([lfT(`其余 ${list.length-3} 人`,`Other ${list.length-3}`),formatTokens(rest)]);
+      }
+      return obsTooltipRows(date,tipRows);
     }},
-    series:users.map((id,i)=>({id:'token-member-'+id,name:unique[i],type:'bar',stack:'tokens',barMaxWidth:30,data:dates.map(date=>cells.get(JSON.stringify([date,id]))||0),emphasis:{focus:'series'},animationDurationUpdate:o.reduced?0:350})),
+    series,
   });
 }
 function obsTokenFallback(view,rows){
@@ -314,22 +403,54 @@ function obsTokenFallback(view,rows){
 }
 function obsTokenSpec(){
   const view=obsTokenView(),rows=obsTokenRows(view);
-  return {empty:!rows.length,emptyText:lfT('暂无 Token 用量','No token usage'),option:(theme,reduced)=>obsTokenOption(view,rows,{theme:obsDashboardPalette(theme),reduced}),fallback:()=>obsTokenFallback(view,rows)};
+  return {empty:!rows.length,emptyText:lfT('暂无 Token 用量','No token usage'),option:(theme,reduced)=>obsTokenOption(view,rows,{theme:obsDashboardPalette(theme),reduced,selectedUser:state.obsTokenSelectedUser||''}),fallback:()=>obsTokenFallback(view,rows)};
+}
+function obsSyncTokenCard(card){
+  const membersView=obsTokenView()==='members',spec=obsTokenSpec();
+  const split=card.querySelector('.obs-token-split');
+  if(split)split.classList.toggle('is-models',!membersView);
+  const caption=card.querySelector('.obs-token-caption');
+  const panel=card.querySelector('.obs-member-panel');
+  const summaries=membersView?obsTokenMemberSummaries(obsTokenRows('members')):[];
+  if(caption){caption.hidden=!membersView;if(membersView)caption.innerHTML=obsTokenCaptionHTML(summaries)}
+  if(panel){
+    panel.hidden=!membersView;
+    const list=panel.querySelector('.obs-member-list');
+    if(membersView&&list)list.innerHTML=obsTokenMemberListHTML(summaries);
+  }
+  obsBindTokenMemberEvents(card);
+  obsUpdatePanelChart(card,'dashboard-tokens',spec,236);
+}
+function obsBindTokenMemberEvents(card){
+  const clearBtn=card.querySelector('[data-obs-token-clear]');
+  if(clearBtn)clearBtn.onclick=()=>{state.obsTokenSelectedUser='';obsSyncTokenCard(card)};
+  card.querySelectorAll('[data-obs-token-member]').forEach(btn=>{
+    btn.onclick=()=>{
+      const id=btn.dataset.obsTokenMember;
+      state.obsTokenSelectedUser=state.obsTokenSelectedUser===id?'':id;
+      obsSyncTokenCard(card);
+    };
+  });
 }
 function obsBindTokenActions(root){
-  root.querySelectorAll('[data-obs-token-view]').forEach(button=>{
-    button.setAttribute('aria-pressed',String(button.dataset.obsTokenView===obsTokenView()));
-    button.onclick=()=>{
-      state.obsTokenView=button.dataset.obsTokenView;
-      const card=button.closest('[data-obs-card="cost"]'),spec=obsTokenSpec(),key='dashboard-tokens';obsChartSpecs[key]=spec;
-      card.querySelectorAll('[data-obs-token-view]').forEach(b=>{const active=b.dataset.obsTokenView===obsTokenView();b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active))});
-      const el=card.querySelector('[data-obs-chart="dashboard-tokens"]'),entry=obsChartEntry(key);
-      if(entry&&entry.el===el&&!spec.empty){entry.spec=spec;entry.chart.setOption(spec.option(obsEChartsTheme(),obsReducedMotion()),{notMerge:true})}
-      else {
-        obsDisposeCharts(el);
-        const template=document.createElement('template');template.innerHTML=obsChartSlot(key,spec,240);el.replaceWith(template.content.firstElementChild);
-        obsMountCharts(card);
-      }
+  const cards=[...root.querySelectorAll('[data-obs-card="cost"]')];
+  if(root.matches?.('[data-obs-card="cost"]'))cards.push(root);
+  cards.forEach(card=>{
+    card.querySelectorAll('[data-obs-token-view]').forEach(button=>{
+      button.setAttribute('aria-pressed',String(button.dataset.obsTokenView===obsTokenView()));
+      button.onclick=()=>{
+        state.obsTokenView=button.dataset.obsTokenView;
+        card.querySelectorAll('[data-obs-token-view]').forEach(b=>{const active=b.dataset.obsTokenView===obsTokenView();b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active))});
+        obsSyncTokenCard(card);
+      };
+    });
+    const search=card.querySelector('[data-obs-token-search]');
+    if(search)search.oninput=()=>{
+      state.obsTokenMemberQuery=search.value;
+      const list=card.querySelector('.obs-member-list');
+      if(list)list.innerHTML=obsTokenMemberListHTML(obsTokenMemberSummaries(obsTokenRows('members')));
+      obsBindTokenMemberEvents(card);
     };
+    obsBindTokenMemberEvents(card);
   });
 }
