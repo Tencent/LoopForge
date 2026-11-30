@@ -159,7 +159,7 @@ function scheduleExecSummaryLine(e){
   if(error)return `<p class="sched-exec-error${e.status==='waiting'?' is-warn':''}" data-i18n-data>${escapeHTML(error)}</p>`;
   if(e.jobKind==='assistant')return e.assistantMessage?`<p class="sched-exec-message" data-i18n-skip>${escapeHTML(e.assistantMessage)}</p>`:'';
   const runs=(e.runs||[]).filter(r=>r.runId).map(r=>r.issueTitle||r.issueId||r.runId);
-  return `<p class="sched-exec-message">${lfT(`候选 ${Number(e.pulled)||0} · 启动 ${Number(e.dispatched)||0}`,`Candidates ${Number(e.pulled)||0} · Started ${Number(e.dispatched)||0}`)}${runs.length?` · <span data-i18n-skip>${escapeHTML(runs.join('、'))}</span>`:''}</p>`;
+  return `<p class="sched-exec-message">${lfT(`候选 ${Number(e.pulled)||0} · 启动 ${Number(e.dispatched)||0}`,`Candidates ${Number(e.pulled)||0} · Started ${Number(e.dispatched)||0}`)}${runs.length?` · <span data-i18n-skip>${escapeHTML(runs.join(lfT('、',', ')))}</span>`:''}</p>`;
 }
 function scheduleExecRowMenuHTML(e){
   const id=escapeHTML(e.id),job=(state.data.scheduleJobs||[]).find(j=>j.id===e.jobId);

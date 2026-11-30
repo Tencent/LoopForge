@@ -410,6 +410,17 @@ test('English run-history tab leaves no Chinese in the overview, filters, table,
   assert.ok([...root.querySelectorAll('.sched-exec-name')].map((el) => el.textContent).includes('LOOP 巡检'));
 });
 
+test('English run summary separates several requirement titles with a comma', async (t) => {
+  const app = await scheduleApp(t, [
+    { id: 'sjx-6', jobId: 'job-loop', jobName: 'LOOP 巡检', jobKind: 'dispatch', projectId: 'project-1', traceId: 'bb'.repeat(16), triggerOrigin: 'timer', status: 'success', pulled: 3, dispatched: 2, runs: [{ runId: 'run-1', issueTitle: '执行记录' }, { runId: 'run-2', issueTitle: '修复登录' }], startedAt: '2026-11-27T06:00:00Z', finishedAt: '2026-11-27T06:00:05Z', durationMs: 5000 },
+  ]);
+  app.document.querySelector('[data-ai-schedule-tab="executions"]').click();
+  await settle(8);
+  const root = await englishCopy(t, app, ['#aiScheduleExecPanel']);
+  const line = root.querySelector('.sched-exec-message').textContent.replace(/\s+/g, ' ');
+  assert.equal(line, 'Candidates 3 · Started 2 · 执行记录, 修复登录');
+});
+
 test('English copied run diagnostics use English field names', async (t) => {
   const app = await scheduleApp(t);
   app.document.querySelector('[data-ai-schedule-tab="executions"]').click();
@@ -457,6 +468,11 @@ test('English Shared task market, details, subscription and publish dialogs leav
   // The parameter label is what the publisher typed: kept as written, text and accessible name.
   assert.equal(binding.querySelector('[data-shared-param="days"]').getAttribute('aria-label'), '天数');
   assert.equal(binding.querySelector('.shared-schedule-values label [data-i18n-skip]').textContent, '天数');
+  // The label grid has one cell for the name and its required mark: a bare
+  // " *" text node would be a grid item of its own and wrap below the name.
+  const requiredLabel = binding.querySelector('.shared-schedule-values label');
+  assert.equal(requiredLabel.firstElementChild.textContent, '天数 *');
+  assert.deepEqual([...requiredLabel.childNodes].filter((n) => n.nodeType === 3 && n.nodeValue.trim()), []);
   app.evaluate("closeScheduleJobModal()");
 
   await app.evaluate("selectAIScheduleTab('project')");
@@ -469,6 +485,9 @@ test('English Shared task market, details, subscription and publish dialogs leav
   const editor = await englishCopy(t, app, ['#sharedScheduleBinding', '#sharedScheduleVersionEditor']);
   assert.deepEqual(leftoverChinese(editor).filter(asWritten), []);
   assert.equal(editor.querySelector('#sharedScheduleVersionEditor')?.getAttribute('aria-label'), 'Subscription version comparison');
+  for (const label of editor.querySelectorAll('.shared-schedule-values label')) {
+    assert.deepEqual([...label.childNodes].filter((n) => n.nodeType === 3 && n.nodeValue.trim()), [], 'the required mark stays in the name cell');
+  }
   app.evaluate("closeScheduleJobModal()");
 
   app.document.querySelector('[data-publish-schedule="source-job"]').click();
