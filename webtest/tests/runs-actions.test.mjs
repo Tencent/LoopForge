@@ -12,16 +12,20 @@ test('failed script cards show bounded, escaped output next to the exit code', a
   assert.match(html, /missing &lt;currency&gt;/);
   assert.doesNotMatch(html, /start|<currency>|发{601}/);
   assert.match(card({...node, error: ''}, 'command'), /missing &lt;currency&gt;/);
+  const projected = card({...node, output: 'build started…', outputTail: 'long build\nERROR: missing <invoice>'}, 'script');
+  assert.match(projected, /…long build\nERROR: missing &lt;invoice&gt;/);
+  assert.doesNotMatch(projected, /build started/);
   assert.match(card({status: 'failed'}, 'script'), /Worker/);
   assert.doesNotMatch(card(node, 'agent'), /missing/);
   assert.doesNotMatch(card({...node, error: 'artifact contract: missing invoice'}, 'script'), /currency/);
   assert.equal(card({...node, status: 'succeeded'}, 'script'), '');
   const retry = app.evaluate(`(() => {
-    state.activeRun = {id:'run-retry', nodes:{step:{attempt:1, status:'failed', error:'exit status 17', output:'old failure'}}};
+    state.activeRun = {id:'run-retry', nodes:{step:{attempt:1, status:'failed', error:'exit status 17', output:'old failure', outputTail:'old tail'}}};
     return mergeLiveRun('run-retry', {nodes:{step:{attempt:2, status:'failed', error:'exit status 42'}}}, {}).nodes.step;
   })()`);
   assert.equal(retry.error, 'exit status 42');
   assert.equal(retry.output, undefined);
+  assert.equal(retry.outputTail, undefined);
 });
 
 test('run helpers merge streams and format timing, output, logs, telemetry, preview, and workspace states', async (t) => {

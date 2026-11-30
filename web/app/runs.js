@@ -68,7 +68,7 @@ function mergeLiveRun(id,incoming,payload){
     const newAttempt=(n.attempt!=null&&prev.attempt!=null&&n.attempt!==prev.attempt)||
       (n.reworkCount!=null&&prev.reworkCount!=null&&n.reworkCount!==prev.reworkCount);
     const priorResult=newAttempt?{}:prev;
-    nodes[k]={...prev,...n,output:n.output||priorResult.output,error:n.error||priorResult.error,feedback:n.feedback||prev.feedback};
+    nodes[k]={...prev,...n,output:n.output||priorResult.output,outputTail:n.outputTail||(n.output?undefined:priorResult.outputTail),error:n.error||priorResult.error,feedback:n.feedback||prev.feedback};
   }
   return {...(old||{}),...incoming,pauseRequested:Boolean(incoming.pauseRequested),cancelRequested:Boolean(incoming.cancelRequested),workflowSnapshot:(old?.workflowSnapshot?.id?old.workflowSnapshot:incoming.workflowSnapshot),telemetry,nodes};
 }
@@ -1072,10 +1072,10 @@ function gateResultCardHTML(nr,nodeType){
   const script=nodeType==='script'||nodeType==='command';
   let outputHTML='';
   if(script&&(!error||/(?:^|:\s*)exit status \d+\s*$/.test(error))){
-    const output=(nr.output||'').trim();
+    const output=(nr.outputTail||nr.output||'').trim();
     if(output){
       const tail=output.slice(-600).replace(/^[\uDC00-\uDFFF]/,'').split(/\r?\n/).slice(-5).join('\n');
-      outputHTML=`<div class="node-error-detail"><strong>${lfT('脚本末尾输出','Last script output')}</strong><pre>${tail===output?'':'…'}${escapeHTML(tail)}</pre></div>`;
+      outputHTML=`<div class="node-error-detail"><strong>${lfT('脚本末尾输出','Last script output')}</strong><pre>${nr.outputTail||tail!==output?'…':''}${escapeHTML(tail)}</pre></div>`;
     }
   }
   const reason=error||(!outputHTML?lfT('未记录失败原因，请查看此节点的 Worker 日志。','No failure reason was recorded. Check the Worker logs for this node.'):'');
