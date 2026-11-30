@@ -107,12 +107,6 @@ Use a project-specific name for any credential that would otherwise share a vari
 
 ### Docker sandboxes
 
-LoopForge starts Docker workspace containers with `--entrypoint sh IMAGE -c 'cd /workspace && exec sleep infinity'`. The image must provide `sh` and `sleep infinity`, and its runtime user must be able to enter `/workspace` and execute a command in a login shell. The workspace ignores image `ENTRYPOINT` and `CMD`; image builds, caches, and standalone image startup are unchanged. Put tool installation in Dockerfile `RUN`, static settings in `ENV`, and per-run initialization in an explicit workflow or workspace preparation step. Set the runtime user's bind-mount permissions before startup; preparation runs only after the workspace is ready.
-
-The readiness probe runs a fresh login shell, so login profiles may run again and should be safe to repeat. The probe's random output marker distinguishes normal login output from successful probe execution; it is not an integrity check on the image.
-
-Back up needed container-local state before upgrading the Worker or Runner that actually runs the workspace, or before rerunning the whole LOOP. Binding rejects an existing container with a different startup command without replacing it, but the existing full LOOP rerun and failed-run idle cleanup can still remove it. To rebuild deliberately, wait until the workspace is idle, run `docker rm -f <container-name-from-error>` on the execution host, then prepare the workspace again or start the next run. This preserves the host `/workspace` bind and its uncommitted files, but does not carry over the old writable layer or reattach anonymous volumes.
-
 The platform exposes a built-in default sandbox (`generic-docker`, built from its own Dockerfile) even when the catalog SQL has not been installed. It is an in-memory fallback and does not insert database rows. An existing saved `generic-docker` profile takes priority, including its configured driver and environment. The default cannot be deleted; edit its configuration or create another profile to change how tasks run. LOOPs that do not choose a sandbox run in it. The full installer still imports starter LOOPs and the welcome project; the seeded `generic-docker` Dockerfile matches the platform image, so Compose sandboxes reuse `AGENTFLOW_ISOLATED_IMAGE` instead of building. Without the catalog SQL, the first run builds the built-in Dockerfile once.
 
 `native` sandboxes use the execution machine's toolchains and the configured environment variables. For native LOOP checkouts, the host refreshes a private per-repository cache using the checkout's Git credentials and copies objects into each working tree. Docker sandboxes clone directly from the remote. The Compose platform image has no bwrap, so run native work on Runners or a natively installed platform. See [conversation workspaces](conversation-workspaces.md#仓库缓存). Migration `041_native_sandbox_inline_assets.sql` converts local profiles to native, preserves ordinary environment variables, and moves LOOPs relying on the old default to `generic-docker`.
@@ -133,10 +127,11 @@ Enable this setting on machines whose users are trusted to run privileged worklo
 
 ### Docker sandbox resource limits
 
-Set CPU and memory limits under **Advanced settings** in a Docker sandbox's
-configuration. Each new run or conversation workspace records those settings in
-its sandbox snapshot. To use profile limits on a remote execution machine,
-upgrade it to Runner 0.12.6 or later.
+Set CPU, memory, and storage limits under **Advanced settings** in a Docker
+sandbox's configuration. Each new run or conversation workspace records those
+settings in its sandbox snapshot. CPU and memory profile limits require Runner
+0.12.6 or later. Storage quotas on a remote execution machine require a Runner
+build that supports `storageMiB`.
 
 Set machine-wide caps in the environment of each platform process or Runner
 that starts Docker sandboxes. With the published Compose stack, set these
@@ -149,12 +144,21 @@ daemon's default.
 |---|---|
 | `AGENTFLOW_DOCKER_SANDBOX_CPU_MILLICORES` | CPU bandwidth. `1000` is one CPU. The minimum enabled value is `10`. |
 | `AGENTFLOW_DOCKER_SANDBOX_MEMORY_MIB` | Memory in MiB. The minimum enabled value is `6`. Swap follows the Docker daemon's policy. |
+| `AGENTFLOW_DOCKER_SANDBOX_STORAGE_MIB` | Container writable layer in MiB. The minimum enabled value is `1`. |
 | `AGENTFLOW_DOCKER_SANDBOX_PIDS` | Total tasks, including threads. |
 
-Docker applies the budget to the whole workspace container, including terminal
-sessions and later `docker exec` commands. When a container's effective limits change,
-LoopForge replaces the container the next time it opens the sandbox. The bind
-mounted checkout survives. The daemon must support the requested controllers.
+Docker applies CPU, memory, and PID limits to the whole workspace container,
+including terminal sessions and later `docker exec` commands. The daemon must
+support the requested controllers. When a container's configured limits change,
+LoopForge replaces it the next time it opens the sandbox. The bind-mounted
+checkout survives.
+
+Storage quotas use [Docker's size option](https://docs.docker.com/reference/cli/docker/container/run/#storage-opt)
+for the writable layer. The bind-mounted `/workspace` uses the host file
+system's quota policy. With `overlay2`, the Docker data directory must be on XFS
+mounted with `pquota`. LoopForge logs and skips the quota when the storage
+driver or file system lacks quota support or when Docker uses the containerd
+image store. Other creation errors are reported normally.
 
 Image builds and browser sidecars run separately from the workspace container.
 

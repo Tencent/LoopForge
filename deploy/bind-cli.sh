@@ -16,7 +16,6 @@
 #   --from <文件>          使用本地已编译的 agentflow-runner 二进制
 #   --download-url <URL>   从指定 URL 下载二进制（含 {os} {arch} 占位符）
 #   --source <目录>        平台未分发二进制时，从本地 AgentFlow 源码构建（需要 Go）
-#   --strict-https         禁止在 HTTPS 网络不可达时降级到 HTTP
 #   --service              安装常驻服务。macOS 用 launchd；Linux 有 systemd 时用用户服务，
 #                          没有用户会话时会先拉起 systemd 用户实例。没有 systemd 时改为后台运行。
 #   --no-start             只安装配置，不立即启动
@@ -26,7 +25,7 @@
 #
 # 默认直接从平台下载对应 OS/架构的二进制（由服务端 /runners/agentflow-runner 分发）。
 # 脚本安装 agentflow-runner 和跨沙箱 Git/MCP、Gate MCP helper、写配置并启动
-# daemon。Runner 仅向平台发起出站 HTTPS，不开放任何入站端口。
+# daemon。Runner 仅主动连接平台，不开放任何入站端口。
 
 set -euo pipefail
 
@@ -43,7 +42,6 @@ INSTALL_SERVICE=0
 NO_START=0
 UNINSTALL=0
 UPGRADE=0
-STRICT_HTTPS=0
 AUTO_UPDATE=1
 
 while [[ $# -gt 0 ]]; do
@@ -56,7 +54,7 @@ while [[ $# -gt 0 ]]; do
     --from) LOCAL_BINARY="${2:-}"; shift 2 ;;
     --download-url) DOWNLOAD_URL="${2:-}"; shift 2 ;;
     --source) SOURCE_DIR="${2:-}"; shift 2 ;;
-    --strict-https) STRICT_HTTPS=1; shift ;;
+    --strict-https) shift ;; # 兼容旧命令，省略协议时固定使用 HTTPS。
     --service) INSTALL_SERVICE=1; shift ;;
     --no-start) NO_START=1; shift ;;
     --no-auto-update) AUTO_UPDATE=0; shift ;;
@@ -494,50 +492,18 @@ else
 fi
 [[ -n "$SERVER" ]] || fail "必须提供 --server <平台地址或主机名>"
 
-# 默认优先 HTTPS。仅连接、DNS、超时或 TLS 层失败时允许降级；如果 HTTPS
-# 已经可达但返回 HTTP 错误，则不降级，避免把服务端故障误判成网络隔离。
-probe_server() {
-  curl -fsS --connect-timeout 3 --max-time 8 "$1/runners/health" >/dev/null 2>&1
-}
-
-resolve_server() {
-  local requested="${SERVER%/}" host https_url http_url status
-  case "$requested" in
-    http://*)
-      SERVER="$requested"
-      echo "[bind-cli] 警告: 使用明文 HTTP，绑定码和任务通信仅适用于可信内网" >&2
-      return
-      ;;
-    https://*) host="${requested#https://}" ;;
-    *://*) fail "--server 仅支持 http://、https:// 或不带协议的主机名" ;;
-    *) host="$requested" ;;
-  esac
-  [[ -n "$host" ]] || fail "--server 主机名不能为空"
-  https_url="https://${host}"
-  http_url="http://${host}"
-  info "探测平台连接：优先 ${https_url}"
-  if probe_server "$https_url"; then
-    SERVER="$https_url"
-    return
-  else
-    status=$?
-  fi
-  if [[ "$STRICT_HTTPS" == "1" ]]; then
-    fail "HTTPS 连接失败（curl exit ${status}），且已启用 --strict-https"
-  fi
-  case "$status" in
-    5|6|7|28|35|60) ;;
-    *) fail "HTTPS 已响应但健康检查失败（curl exit ${status}），为避免不安全降级已停止" ;;
-  esac
-  info "HTTPS 网络不可达，尝试降级到 ${http_url}"
-  if ! probe_server "$http_url"; then
-    fail "HTTPS 与 HTTP 均无法连接平台，请检查 DNS、防火墙和服务端口"
-  fi
-  SERVER="$http_url"
-  echo "[bind-cli] 警告: 已自动降级到明文 HTTP；仅应在可信隔离网络中使用" >&2
-}
-
-resolve_server
+# 沿用显式指定的协议。只传主机名时，默认使用 HTTPS。
+case "$SERVER" in
+  http://*|https://*) ;;
+  *://*) fail "--server 仅支持 http://、https:// 或不带协议的主机名" ;;
+  *) SERVER="https://${SERVER}" ;;
+esac
+server_address="${SERVER#*://}"
+[[ -n "${server_address%%/*}" ]] || fail "--server 主机名不能为空"
+SERVER="${SERVER%/}"
+if [[ "$SERVER" == http://* ]]; then
+  warn "使用明文 HTTP，绑定码和任务通信仅适用于可信内网"
+fi
 
 # ---------- 0. 预检本机 CLI ----------
 info "检测本机 Agent CLI..."
@@ -1041,7 +1007,7 @@ EOF
   else
     start_background_runner
   fi
-  info "卸载方式：curl -fsSL ${SERVER}/runners/install.sh | bash -s -- --uninstall"
+  info "卸载方式：curl -fsSL $(shell_quote "${SERVER}/runners/install.sh") | bash -s -- --uninstall"
 else
   info "前台启动 agentflow-runner（Ctrl+C 停止；常驻请加 --service）..."
   exec "${RUNNER_LAUNCH[@]}" "${RUN_ARGS[@]}"

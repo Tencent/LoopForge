@@ -64,8 +64,8 @@ func TestDockerSandboxLifecycleWithFakeCLI(t *testing.T) {
 	if err != nil || !strings.Contains(out, "/workspace") {
 		t.Fatalf("exec=%q err=%v", out, err)
 	}
-	if strings.Contains(started, extraValue) || !strings.Contains(started, "DEPLOYMENT_VALUE=<redacted>") || !strings.Contains(started, "B=2") {
-		t.Fatalf("process.started must redact the extra credential and keep ordinary environment variables: %q", started)
+	if strings.Contains(started, extraValue) || !strings.Contains(started, "-e DEPLOYMENT_VALUE ") || !strings.Contains(started, "B=2") {
+		t.Fatalf("process.started must show only credential name and keep ordinary environment variables: %q", started)
 	}
 	if !sb.started || sb.builtImage == "" {
 		t.Fatalf("sandbox did not start: %+v", sb)
