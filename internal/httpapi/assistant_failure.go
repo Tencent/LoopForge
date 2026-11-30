@@ -252,7 +252,7 @@ var assistantProviderStatusRe = regexp.MustCompile(`^[45][0-9]{2}\s`)
 // `503 Service Unavailable: upstream overloaded`). Prose that runs on after
 // the phrase stays narration.
 var (
-	assistantStatusExplanationRe   = regexp.MustCompile(`(?i)^(?:也就是|即是|意思是|这(?:意味|表示)|which (?:means|indicates)\b|meaning\b|i\.e\.)`)
+	assistantStatusExplanationRe   = regexp.MustCompile(`(?i)^(?:也就是|即是|即(?:[^将]|$)|意思是|就是|表示|指的?是|说明|通常|一般|往往|多半|因为|这(?:意味|表示|说明)|(?:which|that|this) (?:means|indicates|is)\b|meaning\b|because\b|usually\b|typically\b|i\.e\.)`)
 	assistantProviderSocketErrorRe = regexp.MustCompile(`\b(?:connect|getaddrinfo|read|write|socket)\s+E[A-Z]{3,}\b`)
 	assistantProviderStatusLineRe  = regexp.MustCompile(`(?i)^[45][0-9]{2}\s+(?:` +
 		`bad gateway|service unavailable|service temporarily unavailable|temporarily unavailable|gateway time-?out|internal server error|` +
