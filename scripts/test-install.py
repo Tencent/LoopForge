@@ -681,6 +681,23 @@ esac
         self.assertIn('Applied sandbox migration 041', result.stdout)
         self.assertEqual(len(list((self.root / '.local').glob('loopforge-before-041.*/loopforge.sql'))), 2)
 
+    @unittest.skipIf(os.geteuid() == 0, 'requires a user subject to write permissions')
+    def test_unwritable_upgrade_lock_names_the_directory_to_fix(self):
+        state_dir = self.root / '.local'
+        state_dir.mkdir()
+        lock = state_dir / 'compose-upgrade.lock'
+        lock.touch()
+        lock.chmod(0o400)
+        self.addCleanup(lock.chmod, 0o600)
+        result = self.install()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Check write permissions', result.stderr)
+        self.assertIn('.local/compose-upgrade.lock', result.stderr)
+        self.assertFalse((self.root / 'mysql.log').exists())
+        lock.chmod(0o600)
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_install_pull_and_manual_sandbox_migration_share_an_upgrade_lock(self):
         (self.root / '.local').mkdir()
         with (self.root / '.local/compose-upgrade.lock').open('a') as lock:

@@ -6,9 +6,11 @@ compose() {
 }
 
 lock_compose_upgrade() {
-  (umask 077 && mkdir -p .local)
+  (umask 077 && mkdir -p .local) ||
+    docker_access_fail 'Cannot create .local. Check write permissions on the installation directory and retry.'
   # Keep the lock on the shell's file descriptor until the command exits.
-  exec 9>>.local/compose-upgrade.lock
+  { exec 9>>.local/compose-upgrade.lock; } ||
+    docker_access_fail 'Cannot open .local/compose-upgrade.lock. Check write permissions on .local and the lock file, then retry.'
   python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)' 2>/dev/null ||
     docker_access_fail 'Could not lock the installation. Wait for any running upgrade to finish and retry.'
 }
