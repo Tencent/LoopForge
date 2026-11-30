@@ -51,6 +51,47 @@ func TestDSHLiveReasoningFrames(t *testing.T) {
 	}
 }
 
+// An incomplete request can stream reasoning before dsh automatically retries.
+func TestDSHReasoningMarksOnlyUncommittedAttempts(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js is required to load the headless plugin")
+	}
+	script := `
+  import assert from 'node:assert/strict';
+  const { apply } = await import(process.argv[1]);
+  const root = { id: 'root', session: { header: {} } };
+  const child = { id: 'child', session: { header: { origin: 'subagent' } } };
+  const events = [];
+  let receive;
+  process.stdout.write = line => events.push(JSON.parse(line));
+  apply({ on(_name, fn) { receive = fn; } });
+  const chunk = (attemptId, text) => receive({ agent: root, frame: {type: 'chunk', attemptId, chunk: {type: 'reasoning-delta', index: 0, text}} });
+  const end = (agent, attemptId, outcome) => receive({ agent, frame: {type: 'end', attemptId, outcome} });
+  const incomplete = {kind: 'committed', eventType: 'assistant/attempt'};
+  const complete = {kind: 'committed', eventType: 'assistant/message'};
+  end(root, 'empty', incomplete);
+  chunk('first', 'first part');
+  chunk('first', ' pending');
+  end(child, 'first', incomplete);
+  end(root, 'first', incomplete);
+  end(root, 'first', incomplete);
+  chunk('second', 'successful');
+  end(root, 'second', complete);
+  chunk('third', 'abandoned');
+  end(root, 'third', {kind: 'abandoned'});
+  const text = key => events.filter(e => e.block === key + '/0').map(e => e.text).join('');
+  assert.match(text('first'), /^first part pending[\s\S]*此尝试未完成/);
+  assert.equal(text('second'), 'successful');
+  assert.match(text('third'), /^abandoned[\s\S]*此尝试未完成/);
+  assert.equal(events.filter(e => e.text.includes('此尝试未完成')).length, 2);
+  assert.ok(events.every(e => e.type === 'thinking_delta' && e.sessionId === 'root'));
+ `
+	if output, err := exec.Command(node, "--input-type=module", "-e", script, dshReasoningModuleURL).CombinedOutput(); err != nil {
+		t.Fatalf("reasoning after an interrupted request: %s (%v)", output, err)
+	}
+}
+
 func TestDSHLoopEmitsLiveReasoning(t *testing.T) {
 	var reasoning []string
 	observer := NewProtocolObserver(domain.ExecutorDefinition{Kind: AgentCLIDeepSeek, Protocol: "stream-json"}, func(event domain.TelemetryEvent) {

@@ -3,6 +3,7 @@
 export function apply(ctx) {
   let sessionId;
   let block;
+  let attemptId;
   let text = '';
   let lastWrite = -Infinity;
   let timer;
@@ -17,6 +18,17 @@ export function apply(ctx) {
 
   ctx.on('agent/assistant-stream', ({ agent, frame }) => {
     if (agent.session.header.origin === 'subagent') return;
+    if (frame.type === 'end' && frame.attemptId === attemptId && agent.id === sessionId) {
+      // The live feed is append-only. Identify fragments of a request that
+      // never became an assistant message before another request can start.
+      if (frame.outcome.kind === 'abandoned' || frame.outcome.eventType === 'assistant/attempt') {
+        text += '\n\n[此尝试未完成，以上思考未用于最终回复。]\n\n';
+      }
+      flush();
+      attemptId = undefined;
+      block = undefined;
+      return;
+    }
     if (frame.type !== 'chunk' || frame.chunk.type !== 'reasoning-delta') {
       flush();
       return;
@@ -25,6 +37,7 @@ export function apply(ctx) {
     if (key !== block) {
       flush();
       sessionId = agent.id;
+      attemptId = frame.attemptId;
       block = key;
       lastWrite = -Infinity;
     }
