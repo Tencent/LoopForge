@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
@@ -264,6 +265,30 @@ var (
 		`)\s*(?:[:：,，;；(（]|$)`)
 )
 
+// assistantStatusRetryHintRe is the retry or action hint a provider appends
+// to a failure (`please retry later`, `请稍后重试`). Narration does not tell
+// the reader to retry, so a hint anywhere after the phrase keeps the line a
+// failure even when the detail opens like an explanation (`this is a rate
+// limit error, please retry later`, `因为当前账号并发已达上限，请稍后重试`).
+var assistantStatusRetryHintRe = regexp.MustCompile(`(?i)请稍后|稍后再试|稍后重试|请重试|重试|please\b|\bretry\b|try again|retry[- ]after`)
+
+// assistantStatusLineFailure decides a status line whose reason phrase ends at
+// head. A colon or bracket introduces the provider's own detail (`429 quota
+// exceeded: usually resets at 00:00 UTC`); after a comma, a retry hint still
+// marks a failure and only an explanation opening without one is narration
+// (`429 Too Many Requests，通常是因为请求太快。`).
+func assistantStatusLineFailure(head, rest string) bool {
+	if rest == "" || assistantStatusRetryHintRe.MatchString(rest) {
+		return true
+	}
+	sep, _ := utf8.DecodeLastRuneInString(strings.TrimSpace(head))
+	switch sep {
+	case ':', '：', '(', '（':
+		return true
+	}
+	return !assistantStatusExplanationRe.MatchString(rest)
+}
+
 // assistantProviderRejectionText reports whether an assistant text block is a
 // provider rejection or transport failure rather than narration, so only those
 // are carried into the missing-result error.
@@ -279,7 +304,7 @@ func assistantProviderRejectionText(text string) bool {
 		}
 		line := strings.TrimSpace(firstLine)
 		if end := assistantProviderStatusLineRe.FindStringIndex(line); end != nil {
-			return !assistantStatusExplanationRe.MatchString(strings.TrimSpace(line[end[1]:]))
+			return assistantStatusLineFailure(line[:end[1]], strings.TrimSpace(line[end[1]:]))
 		}
 	}
 	return assistantModelMissingRe.MatchString(text) || assistantAuthFailureText(text)

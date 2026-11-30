@@ -412,6 +412,16 @@ func TestAssistantCLIStatusPrefixNeedsProviderFailureShape(t *testing.T) {
 		{"explains a refused connection", "502 连接被拒绝通常是代理没启动。", "MISSING_RESULT"},
 		{"explains an outage", "503 服务不可用一般持续几分钟。", "MISSING_RESULT"},
 		{"status line only on a later line", "500 多个节点里有 3 个失败。\n502 Bad Gateway", "MISSING_RESULT"},
+		// A retry hint, or a colon introducing the provider's detail, keeps a
+		// status line a failure even when the detail opens like an explanation.
+		{"retry hint after this is", "429 Too Many Requests: this is a rate limit error, please retry later", "RATE_LIMITED"},
+		{"retry hint after 因为", "429 请求过于频繁，因为当前账号并发已达上限，请稍后重试", "RATE_LIMITED"},
+		{"retry hint after 通常", "429 请求过于频繁，通常 1 分钟后恢复，请稍后重试", "RATE_LIMITED"},
+		{"retry hint after usually", "503 Service Unavailable: usually temporary, please retry later", "UPSTREAM_UNAVAILABLE"},
+		{"colon detail after quota", "429 quota exceeded: usually resets at 00:00 UTC", "QUOTA_EXCEEDED"},
+		{"retry hint after because", "503 Service Unavailable, because the upstream restarted, try again in a minute", "UPSTREAM_UNAVAILABLE"},
+		{"comma explanation without a hint", "429 请求过于频繁，因为当前账号并发已达上限。", "MISSING_RESULT"},
+		{"comma usually without a hint", "503 服务不可用，一般持续几分钟。", "MISSING_RESULT"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
