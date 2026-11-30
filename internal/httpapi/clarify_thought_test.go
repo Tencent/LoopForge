@@ -1,0 +1,71 @@
+package httpapi
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+func TestClarifyThoughtStreamKeepsBlockBoundaries(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var emitted []any
+		stream := clarifyThoughtStream{emit: func(event string, payload any) {
+			if event != "thought" {
+				t.Fatalf("unexpected event %q", event)
+			}
+			emitted = append(emitted, payload)
+		}}
+		stream.handle(assistantStreamEvent{Kind: "thinking", Text: "Look"})
+		stream.handle(assistantStreamEvent{Kind: "thinking", Text: " at\n"})
+		stream.handle(assistantStreamEvent{Kind: "thinking", Text: "需求"})
+		stream.handle(assistantStreamEvent{Kind: "tool", Tool: "read"})
+		stream.handle(assistantStreamEvent{Kind: "thinking", Text: "Next"})
+		stream.handle(assistantStreamEvent{Kind: "thinking", Text: "Next step.", Full: true})
+		stream.handle(assistantStreamEvent{Kind: "thinking", Text: "Separate block.", Full: true})
+		stream.handle(assistantStreamEvent{Kind: "thinking", Text: "Parent"})
+		stream.handle(assistantStreamEvent{Kind: "thinking", Text: "Child", Parent: "agent-1"})
+		stream.handle(assistantStreamEvent{Kind: "thinking", Text: " reasoning", Parent: "agent-1"})
+		stream.finishBlock()
+
+		want := []any{
+			clarifyThinkingBlock{"thinking", 1, "Look"},
+			clarifyThinkingBlock{"thinking", 1, "Look at\n需求"},
+			map[string]string{"kind": "tool", "tool": "read", "text": "正在调用 read"},
+			clarifyThinkingBlock{"thinking", 2, "Next"},
+			clarifyThinkingBlock{"thinking", 2, "Next step."},
+			clarifyThinkingBlock{"thinking", 3, "Separate block."},
+			clarifyThinkingBlock{"thinking", 4, "Parent"},
+			clarifyThinkingBlock{"thinking", 5, "Child"},
+			clarifyThinkingBlock{"thinking", 5, "Child reasoning"},
+		}
+		if !reflect.DeepEqual(emitted, want) {
+			t.Fatalf("thought stream = %#v, want %#v", emitted, want)
+		}
+	})
+}
+
+func TestClarifyThoughtReplayRetainsLatestSnapshot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		job := &clarifyJob{subs: make(map[chan clarifyJobEvent]struct{}), done: make(chan struct{})}
+		job.publish("open", "session")
+		stream := clarifyThoughtStream{emit: job.publish}
+		const updates = clarifyThoughtCap + 10
+		for i := 0; i < updates; i++ {
+			time.Sleep(time.Second)
+			stream.handle(assistantStreamEvent{Kind: "thinking", Text: "x"})
+		}
+		ch, replay, _, _, _ := job.subscribe()
+		defer job.unsubscribe(ch)
+		want := clarifyThinkingBlock{"thinking", 1, strings.Repeat("x", updates)}
+		if len(replay) != 2 || replay[0].Type != "open" || replay[1].Seq != updates+1 || replay[1].Payload != want {
+			t.Fatalf("reconnect after %d updates: %#v", updates, replay)
+		}
+		stream.handle(assistantStreamEvent{Kind: "thinkingStart"})
+		stream.handle(assistantStreamEvent{Kind: "thinking", Text: "fresh"})
+		if got := <-ch; got.Seq != updates+2 || got.Payload != (clarifyThinkingBlock{"thinking", 2, "fresh"}) {
+			t.Fatalf("live event after replay = %#v", got)
+		}
+	})
+}
