@@ -92,6 +92,57 @@ describe("code block reference parsing and syntax highlighting", () => {
       visual: false,
     });
 
+    // language + path with a line suffix: the language token must not leak into the path
+    expect(
+      parseCodeBlockMeta("python", "textkit/strings.py:4-18"),
+    ).toEqual({
+      language: "python",
+      filePath: "textkit/strings.py",
+      rawPath: "textkit/strings.py",
+      startLine: 4,
+      endLine: 18,
+      isReference: true,
+      visual: false,
+    });
+    expect(parseCodeBlockMeta("go", "main.go:10")).toMatchObject({
+      language: "go",
+      filePath: "main.go",
+      startLine: 10,
+      endLine: null,
+      isReference: true,
+    });
+    expect(parseCodeBlockMeta("ts", "src/a.ts#L3-L9")).toMatchObject({
+      language: "ts",
+      filePath: "src/a.ts",
+      startLine: 3,
+      endLine: 9,
+      isReference: true,
+    });
+    expect(
+      parseCodeBlockMeta(
+        "python",
+        "/root/.agentflow/assistant/9101/ws/textkit/numbers.py:1-5",
+      ),
+    ).toMatchObject({
+      language: "python",
+      filePath: "textkit/numbers.py",
+      rawPath: "/root/.agentflow/assistant/9101/ws/textkit/numbers.py",
+      startLine: 1,
+      endLine: 5,
+    });
+    // cited HTML is source, not a live preview
+    expect(parseCodeBlockMeta("html", "web/index.html:1-9")).toMatchObject({
+      language: "html",
+      filePath: "web/index.html",
+      isReference: true,
+      visual: false,
+    });
+    // an unknown first word is still part of a path that contains spaces
+    expect(parseCodeBlockMeta("My", "Docs/notes.md:3")).toMatchObject({
+      filePath: "My Docs/notes.md",
+      startLine: 3,
+    });
+
     expect(parseCodeBlockMeta("web/index.html#L10-L25")).toMatchObject({
       language: "html",
       filePath: "web/index.html",
@@ -202,6 +253,34 @@ describe("code block reference parsing and syntax highlighting", () => {
     );
   });
 
+  test("renders a `language path:lines` fence with the path in the header, not the language", () => {
+    const { container } = render(
+      <RichContent
+        message={"```python textkit/strings.py:4-18\ndef wrap(text, width):\n    return []\n```"}
+      />,
+    );
+    expect(container.querySelector(".code-toolbar-title")).toHaveAttribute(
+      "title",
+      "textkit/strings.py:4-18",
+    );
+    expect(container.querySelector(".code-toolbar-dir")?.textContent).toBe(
+      "textkit/",
+    );
+    expect(container.querySelector(".code-toolbar-file")?.textContent).toBe(
+      "strings.py",
+    );
+    expect(container.querySelector(".code-toolbar-lines")?.textContent).toBe(
+      ":4-18",
+    );
+    expect(container.querySelector(".code-toolbar-lang")?.textContent).toBe(
+      "python",
+    );
+    expect(container.querySelector("pre code")).toHaveClass(
+      "hljs",
+      "language-python",
+    );
+  });
+
   test("renders cited HTML lines as highlighted source rather than an iframe preview", () => {
     const { container } = render(
       <RichContent
@@ -241,12 +320,21 @@ describe("code block reference parsing and syntax highlighting", () => {
               "```1:5:/workspace/web/index.html",
               "<h1>hello</h1>",
               "```",
+              "```python textkit/strings.py:4-18",
+              "def wrap(text, width): ...",
+              "```",
             ].join("\n"),
           }),
         },
       ],
     });
-    expect(artifacts).toHaveLength(2);
+    expect(artifacts).toHaveLength(3);
+    expect(artifacts[2]).toMatchObject({
+      name: "strings.py",
+      kind: "code",
+      language: "python",
+      source: "代码引用 · textkit/strings.py:4-18",
+    });
     expect(artifacts[0]).toMatchObject({
       name: "stream.go",
       kind: "code",

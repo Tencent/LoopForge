@@ -415,7 +415,29 @@ export function parseCodeBlockMeta(rawLang = "", rawMeta = "") {
     }
   }
 
-  // Case 4: filepath:startLine-endLine or filepath#LstartLine-LendLine
+  // Case 4a: language + filepath:startLine-endLine or filepath#LstartLine-LendLine in meta
+  // (e.g. ```python textkit/strings.py:4-18). The language token is not part of the path.
+  if (langToken && metaText && isKnownLanguageToken(langToken)) {
+    const suffixed = parseTrailingLineSuffix(metaText);
+    if (
+      suffixed.startLine &&
+      !/^https?:/i.test(suffixed.rawPath) &&
+      looksLikeFilePath(suffixed.rawPath, true)
+    ) {
+      const filePath = cleanCodeFilePath(suffixed.rawPath);
+      return {
+        language: langToken.toLowerCase(),
+        filePath,
+        rawPath: suffixed.rawPath,
+        startLine: suffixed.startLine,
+        endLine: suffixed.endLine,
+        isReference: true,
+        visual: false,
+      };
+    }
+  }
+
+  // Case 4b: filepath:startLine-endLine or filepath#LstartLine-LendLine
   if (!/^https?:/i.test(combined)) {
     const suffixed = parseTrailingLineSuffix(combined);
     if (suffixed.startLine && looksLikeFilePath(suffixed.rawPath, true)) {
