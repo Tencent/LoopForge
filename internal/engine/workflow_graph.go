@@ -94,12 +94,16 @@ func descendants(wf domain.WorkflowDefinition, start string) map[string]bool {
 }
 
 func replayUpstreamSucceeded(run domain.Run, nodeID string) bool {
+	return workflowUpstreamSucceeded(run.WorkflowSnapshot, run, nodeID)
+}
+
+func workflowUpstreamSucceeded(wf domain.WorkflowDefinition, run domain.Run, nodeID string) bool {
 	seen := map[string]bool{nodeID: true}
 	queue := []string{nodeID}
 	for len(queue) > 0 {
 		target := queue[0]
 		queue = queue[1:]
-		for _, edge := range run.WorkflowSnapshot.Edges {
+		for _, edge := range wf.Edges {
 			if edge.Target != target || seen[edge.Source] {
 				continue
 			}
