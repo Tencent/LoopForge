@@ -511,6 +511,13 @@
               <select id="workflowSandbox" class="select flow-select"></select>
               <div class="flow-field-hint">本次运行的所有节点共用所选沙箱。选「由 Agent 选择」后，每次运行按项目和任务决定。</div>
             </div>
+            <div class="flow-field-wrap">
+              <label for="workflowBrowserVerification" class="flow-field-label">
+                浏览器验证
+                <input id="workflowBrowserVerification" type="checkbox" role="switch" aria-describedby="workflowBrowserVerificationHint" disabled>
+              </label>
+              <div id="workflowBrowserVerificationHint" class="flow-field-hint">开启后为 LOOP 中的 Agent 准备 Chromium 和 Playwright MCP。</div>
+            </div>
             <div id="workflowProjectCredentials" class="flow-field-wrap" hidden>
               <div class="flow-field-label">项目凭据</div>
               <div class="project-credential-choices" data-workflow-credential-list role="group" aria-label="项目凭据"></div>
