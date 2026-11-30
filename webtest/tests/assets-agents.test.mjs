@@ -484,3 +484,28 @@ test('platform roles are read-only for project members and can be copied', async
   await settle();
   assert.equal(app.document.querySelector('#agentSave').hidden, false);
 });
+
+test('role editor offers WorkBuddy only after the project has a usable AK/SK', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  let credentials = [{ id: 'registry', name: 'Registry', kind: 'token' }];
+  app.router.get('/api/projects/project-1/credentials', () => ({ credentials, canManage: true }));
+  app.router.get('/api/executor-models', () => ({
+    codebuddy: { configured: true, models: [{ id: 'm1', name: 'M1' }], efforts: [] },
+    claude: { models: [], efforts: [] },
+    codex: { models: [], efforts: [] },
+  }));
+  app.evaluate(`state.data.executors=[{id:'codebuddy',name:'CodeBuddy'}];openAgentWizard()`);
+  await settle();
+  const executor = app.document.querySelector('#agentForm').elements.executorId;
+  const values = () => [...executor.options].map(option => option.value);
+  assert.deepEqual(values(), ['', 'codebuddy']);
+
+  credentials = [...credentials, { id: 'wma', name: 'WMA AK/SK', kind: 'aksk' }];
+  app.evaluate(`openAgentWizard()`);
+  await settle();
+  assert.deepEqual(values(), ['', 'codebuddy', 'workbuddy']);
+  const option = [...executor.options].find(item => item.value === 'workbuddy');
+  assert.equal(option.disabled, false);
+  assert.equal(option.textContent, 'WorkBuddy Managed Agents');
+});
