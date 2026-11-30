@@ -1699,3 +1699,6 @@ Object.assign(window.LF_I18N_EN, {
   "放大查看": "Expand view",
   "关闭放大窗口": "Close expanded view",
 });
+// Requirement attachments: composer copy, issue drawer and the server errors
+// from internal/httpapi/issue_attachments.go and issues.go.
+Object.assign(window.LF_I18N_EN,{"添加附件":"Add attachment","附件":"Attachment","需求附件":"Requirement attachments","填写需求描述或添加附件":"Describe the requirement or add an attachment","无法添加空文件":"Empty files can't be added","每条需求最多添加 8 个附件":"Up to 8 attachments per requirement","单个附件最多 10 MB，合计最多 20 MB":"Each attachment can be up to 10 MB, 20 MB in total","需求附件总大小不能超过 20 MB":"Requirement attachments can't exceed 20 MB in total","无法读取需求和附件":"Couldn't read the requirement and its attachments","无法读取需求内容":"Couldn't read the requirement","无法打开需求附件":"Couldn't open the requirement attachment","无法读取需求附件或文件为空":"Couldn't read the requirement attachment, or the file is empty","图片格式须为 PNG、JPEG、WebP 或 GIF":"Images must be PNG, JPEG, WebP or GIF","未找到需求附件":"Requirement attachment not found","附件只能随新需求一起保存到平台":"Attachments can only be saved with a new requirement","项目不存在":"Project not found"});
