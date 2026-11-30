@@ -1,8 +1,9 @@
 import React from "react";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import ActivityTrace, { ReplyTimeline } from "../src/ActivityTrace.jsx";
+import { mergeActivity } from "../src/activity.js";
 
 const start = "2026-01-01T00:00:00Z";
 const finish = "2026-01-01T00:01:05Z";
@@ -17,6 +18,42 @@ const tool = (id, detail, extra = {}) => ({
 });
 
 describe("Codex-style activity trace", () => {
+  test("loads deferred steps only when opened and lets a failed read retry", async () => {
+    const user = userEvent.setup();
+    const loadActivity = vi.fn().mockRejectedValueOnce(Error("读取失败")).mockResolvedValueOnce([]);
+    const view = render(<ReplyTimeline steps={[]} startedAt={start} finishedAt={finish}
+      deferredActivity={{ sessionId: "s1", index: 42, activityRef: "saved", loadActivity }} />);
+    expect(loadActivity).not.toHaveBeenCalled();
+    await user.click(view.container.querySelector("summary"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("读取失败");
+    await user.click(screen.getByRole("button", { name: "重试" }));
+    expect(loadActivity).toHaveBeenCalledTimes(2);
+    expect(loadActivity).toHaveBeenLastCalledWith("s1", 42, "saved");
+  });
+
+  test("Docker build progress updates one visible row and settles on completion", () => {
+    const build = { kind: "tool", tool: "workspace_docker_build", id: "build", at: start };
+    let detail = "读取基础镜像信息";
+    let steps = mergeActivity([], [{ data: { ...build, detail } }]);
+    const view = render(<ReplyTimeline steps={steps} startedAt={start} live />);
+    expect(screen.getByText("正在构建 Docker 镜像")).toBeVisible();
+    expect(screen.getByText(detail)).toBeVisible();
+
+    for (const stage of ["mcp__server", "agentflow__runtime"]) {
+      const nextDetail = `执行 Dockerfile 阶段 ${stage} 的第 2/2 步`;
+      steps = mergeActivity(steps, [{ data: { ...build, detail: nextDetail } }]);
+      view.rerender(<ReplyTimeline steps={steps} startedAt={start} live />);
+      expect(screen.getAllByText("正在构建 Docker 镜像")).toHaveLength(1);
+      expect(screen.getByText(nextDetail)).toBeVisible();
+      expect(screen.queryByText(detail)).toBeNull();
+      detail = nextDetail;
+    }
+
+    const done = mergeActivity(steps, [{ data: { kind: "toolDone", id: "build", at: finish } }]);
+    view.rerender(<ReplyTimeline steps={done} startedAt={start} live />);
+    expect(screen.getByText("已构建 Docker 镜像")).toBeVisible();
+  });
+
   test("the running round lists every step and folds once it finishes", async () => {
     const steps = [
       { id: "t1", kind: "text", text: "先查澄清面板的前端代码。" },
