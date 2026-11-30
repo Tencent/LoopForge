@@ -8,13 +8,13 @@ import { WEB_ROOT } from '../lib/load-app.mjs';
 
 // The password endpoints answer a wrong password and the rate limit in English
 // only; the login page shows them in its own language.
-async function loginPage({ lang = 'zh', status, error }) {
+async function loginPage({ lang = 'zh', status, error, code, search = '' }) {
   const html = (await readFile(path.join(WEB_ROOT, 'login.html'), 'utf8')).replace(/<script[^>]*><\/script>/g, '');
-  const dom = new JSDOM(lang === 'en' ? html.replace('<html', '<html data-lang="en"') : html, { runScripts: 'outside-only', url: 'http://127.0.0.1/login.html' });
+  const dom = new JSDOM(lang === 'en' ? html.replace('<html', '<html data-lang="en"') : html, { runScripts: 'outside-only', url: 'http://127.0.0.1/login.html' + search });
   const { window } = dom;
   window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   const reply = (code, body) => ({ ok: code < 400, status: code, json: async () => body });
-  window.fetch = async (url) => (String(url).includes('/api/auth/setup') ? reply(200, { signupEnabled: true }) : reply(status, { error }));
+  window.fetch = async (url) => (String(url).includes('/api/auth/setup') ? reply(200, { signupEnabled: true }) : reply(status, { error, code }));
   for (const file of ['i18n-en.js', 'i18n.js', 'login.js']) {
     new vm.Script(await readFile(path.join(WEB_ROOT, file), 'utf8'), { filename: file }).runInContext(dom.getInternalVMContext());
   }
@@ -98,4 +98,19 @@ test('switching the language keeps the sign-up form and the typed user name', as
   assert.equal(window.sessionStorage.getItem('loopforge.login.draft'), null, 'the stash is used once');
   window.close();
   dom.window.close();
+});
+
+// Issue #11: a 停用 account is told why it cannot sign in, both when the
+// password is refused and when the workbench sends its ended session here.
+test('a disabled account is told so in the page language', async () => {
+  let window = await loginPage({ status: 403, error: '账号已停用，请联系平台管理员', code: 'account_disabled' });
+  assert.equal(await submit(window), '账号已停用，请联系平台管理员');
+  window.close();
+  window = await loginPage({ lang: 'en', status: 403, error: '账号已停用，请联系平台管理员', code: 'account_disabled' });
+  assert.equal(await submit(window), 'This account has been disabled. Contact a platform administrator.');
+  window.close();
+  window = await loginPage({ status: 200, search: '?reason=disabled' });
+  for (let i = 0; i < 5; i += 1) await new Promise((resolve) => window.setTimeout(resolve, 0));
+  assert.equal(window.document.getElementById('loginError').textContent, '账号已停用，请联系平台管理员');
+  window.close();
 });

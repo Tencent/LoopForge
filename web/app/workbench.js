@@ -1938,6 +1938,7 @@ async function loadPlatformAccounts(host){
   const card=host.querySelector('#platformAccountsCard');if(!card)return;
   const list=card.querySelector('#platformAccountList'),form=card.querySelector('#platformAccountForm'),created=card.querySelector('[data-account-created]'),search=card.querySelector('[data-account-search]');
   let accounts=[],query='',resetting=null;
+  const platformAccountDisabledTitle=a=>{const at=a.disabledAt?new Date(a.disabledAt):null,when=at&&!isNaN(at)?at.toLocaleString():'';return lfT(`${when?when+' ':''}${a.disabledBy?'由 '+a.disabledBy+' ':''}停用，不能登录`,`Disabled${when?' on '+when:''}${a.disabledBy?' by '+a.disabledBy:''}; cannot sign in`)};
   const showCreated=(action,login,password)=>{
     created.innerHTML=platformAccountCreatedHTML(action,login,password);created.hidden=false;
     created.querySelector('[data-copy-login]').onclick=()=>copyText(lfT(`登录地址：${location.origin}\n用户名：${login}\n密码：${password}`,`Sign in at: ${location.origin}\nLogin: ${login}\nPassword: ${password}`),'已复制登录信息');
@@ -1950,17 +1951,21 @@ async function loadPlatformAccounts(host){
     if(!rows.length){list.innerHTML=`<div class="platform-empty-state"><b>${accounts.length?'没有匹配的账号':'还没有账号'}</b></div>`;return}
     list.innerHTML=rows.map(a=>{
       const name=a.chineseName&&a.chineseName.toLowerCase()!==String(a.loginName).toLowerCase()?`${a.loginName}(${a.chineseName})`:a.loginName;
-      const badges=[a.admin?'<span class="platform-source-badge source-builtin">平台管理员</span>':'',a.password?'<span class="platform-source-badge source-default">用户名密码</span>':'<span class="platform-source-badge source-default">GitHub / 网关登录</span>'].join('');
-      const editing=resetting===a.userId;
-      return `<div class="platform-admin-row platform-account-row" data-account-row="${Number(a.userId)}">
+      const badges=[a.disabled?`<span class="platform-source-badge source-disabled" title="${escapeHTML(platformAccountDisabledTitle(a))}">已停用</span>`:'',a.admin?'<span class="platform-source-badge source-builtin">平台管理员</span>':'',a.password?'<span class="platform-source-badge source-default">用户名密码</span>':'<span class="platform-source-badge source-default">GitHub / 网关登录</span>'].join('');
+      const editing=resetting===a.userId&&!a.disabled;
+      const self=state.currentUser&&(Number(state.currentUser.id)===Number(a.userId)||state.currentUser.loginName===a.loginName);
+      const toggle=a.disabled?`<button type="button" class="button ghost small" data-enable-account="${Number(a.userId)}">启用</button>`
+        :self?'':`<button type="button" class="button danger-outline small" data-disable-account="${Number(a.userId)}">停用</button>`;
+      return `<div class="platform-admin-row platform-account-row${a.disabled?' is-disabled':''}" data-account-row="${Number(a.userId)}">
         <div class="platform-admin-user">
           <div class="platform-admin-avatar">${userAvatarHTML(a.loginName,100)}</div>
           <div class="platform-admin-info"><span class="platform-admin-name" data-i18n-skip>${escapeHTML(name)}</span><div class="platform-admin-meta">${badges}</div></div>
         </div>
-        <div class="platform-admin-actions">${a.password?(editing?`<form class="platform-account-reset" data-reset-form="${Number(a.userId)}"><input name="password" placeholder="新密码，至少 6 位" aria-label="新密码" maxlength="72" autocomplete="new-password" spellcheck="false"><button type="button" class="button ghost small" data-reset-generate>随机</button><button type="submit" class="button primary small">确认重置</button><button type="button" class="button ghost small" data-reset-cancel>取消</button></form>`:`<button type="button" class="button ghost small" data-reset-account="${Number(a.userId)}">重置密码</button>`):'<span class="platform-locked-tag" title="通过 GitHub 或网关登录的账号没有平台密码">无平台密码</span>'}</div>
+        <div class="platform-admin-actions">${a.disabled?'':a.password?(editing?`<form class="platform-account-reset" data-reset-form="${Number(a.userId)}"><input name="password" placeholder="新密码，至少 6 位" aria-label="新密码" maxlength="72" autocomplete="new-password" spellcheck="false"><button type="button" class="button ghost small" data-reset-generate>随机</button><button type="submit" class="button primary small">确认重置</button><button type="button" class="button ghost small" data-reset-cancel>取消</button></form>`:`<button type="button" class="button ghost small" data-reset-account="${Number(a.userId)}">重置密码</button>`):'<span class="platform-locked-tag" title="通过 GitHub 或网关登录的账号没有平台密码">无平台密码</span>'}${editing?'':toggle}</div>
       </div>`;
     }).join('');
     list.querySelectorAll('[data-reset-account]').forEach(btn=>btn.onclick=()=>{resetting=Number(btn.dataset.resetAccount);render();list.querySelector('[data-reset-form] input')?.focus()});
+    list.querySelectorAll('[data-disable-account],[data-enable-account]').forEach(btn=>btn.onclick=()=>setDisabled(Number(btn.dataset.disableAccount||btn.dataset.enableAccount),!!btn.dataset.disableAccount,btn));
     const resetForm=list.querySelector('[data-reset-form]');
     if(resetForm){
       resetForm.querySelector('[data-reset-cancel]').onclick=()=>{resetting=null;render()};
@@ -1978,14 +1983,30 @@ async function loadPlatformAccounts(host){
       };
     }
   };
+  // 停用 ends the account's sessions and API tokens at once and blocks sign-in;
+  // nothing is deleted, and 启用 restores access with the same password.
+  const setDisabled=async(id,disabled,btn)=>{
+    const account=accounts.find(a=>a.userId===id);if(!account)return;
+    const login=account.loginName||'';
+    if(disabled&&!await afConfirm({danger:true,title:lfT(`停用账号 ${login}`,`Disable ${login}`),
+      message:lfT(`停用后 ${login} 立即退出所有已登录的页面，API Token 同时失效，也不能再登录。账号下的项目、需求、对话和凭据都会保留，之后可以随时启用。`,`${login} is signed out of every page at once, their API tokens stop working, and they can no longer sign in. Their projects, requirements, conversations and credentials are kept, and you can enable the account again at any time.`),
+      confirmText:lfT('停用账号','Disable account'),cancelText:lfT('取消','Cancel')}))return;
+    if(btn)btn.disabled=true;
+    try{
+      const saved=await api(`/api/platform/accounts/${encodeURIComponent(id)}/disabled`,{method:'PUT',body:JSON.stringify({disabled})});
+      accounts=accounts.map(a=>a.userId===id?{...a,...saved}:a);
+      if(resetting===id)resetting=null;
+      render();toast(disabled?lfT(`已停用 ${login}`,`${login} disabled`):lfT(`已启用 ${login}`,`${login} enabled`),'ok');
+    }catch(err){toast(err.message,'err');if(btn)btn.disabled=false}
+  };
   const load=async()=>{
     try{
       const result=await api('/api/platform/accounts');
       accounts=Array.isArray(result?.accounts)?result.accounts:[];
       const intro=card.querySelector('[data-account-intro]');
       if(intro)intro.textContent=result?.signupEnabled
-        ?'登录页目前允许自助注册。也可以在这里直接创建账号，再把登录信息发给同事；同事忘记密码时可以在下面重置。'
-        :'登录页的自助注册已关闭，同事的账号要在这里创建：填好用户名和初始密码，点创建，再把登录信息发给对方。忘记密码时可以在下面重置。';
+        ?'登录页目前允许自助注册。也可以在这里直接创建账号，再把登录信息发给同事；同事忘记密码时可以在下面重置，离职后可以停用账号。'
+        :'登录页的自助注册已关闭，同事的账号要在这里创建：填好用户名和初始密码，点创建，再把登录信息发给对方。忘记密码时可以在下面重置，离职后可以停用账号。';
       render();
     }catch(e){list.innerHTML=`<p class="prop-hint">${escapeHTML(e.message||'加载账号失败')}</p>`}
   };

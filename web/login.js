@@ -10,7 +10,9 @@ let mode = 'login', signup = false;
 
 // The password endpoints answer a wrong password and the rate limit in English
 // only; show them in the page language like every other message here.
+const DISABLED_MESSAGE = () => t('账号已停用，请联系平台管理员', 'This account has been disabled. Contact a platform administrator.');
 function authErrorMessage(status, payload, creating) {
+  if (payload?.code === 'account_disabled') return DISABLED_MESSAGE();
   if (status === 429) return t('尝试次数过多，请一分钟后再试', 'Too many attempts. Try again in a minute.');
   if (!creating && status === 401) return t('用户名或密码错误', 'Invalid username or password');
   return payload?.error || t('操作失败', 'Request failed');
@@ -58,14 +60,22 @@ fetch('/api/auth/setup')
   .then(state => {
     if (!state) {
       $('loginContact').hidden = false;
+      showDisabledNotice();
       return;
     }
     signup = !!state.signupEnabled;
     if (state.needsSetup) mode = 'setup';
     else if ((location.hash === '#register' || draft?.mode === 'register') && signup) mode = 'register';
     setMode(mode);
+    showDisabledNotice();
     if (draft?.login && mode !== 'setup') $('loginForm').elements.password.focus();
   });
+
+// The workbench sends a 停用 account here with ?reason=disabled once its
+// session is refused; say why instead of showing an empty form.
+function showDisabledNotice() {
+  if (mode === 'login' && new URLSearchParams(location.search).get('reason') === 'disabled') $('loginError').textContent = DISABLED_MESSAGE();
+}
 
 $('loginForm').onsubmit = async event => {
   event.preventDefault();

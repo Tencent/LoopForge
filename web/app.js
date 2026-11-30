@@ -950,6 +950,7 @@ async function boot(){
       const returnUrl = encodeURIComponent(window.location.href);
       const curRes = await api('/api/auth/current?return_url=' + returnUrl, {silent: true});
       state.currentUser = curRes.user || null;
+      state.accountDisabled = !!curRes.accountDisabled;
       state.loginUrl = curRes.loginUrl || '';
       state.authRequired = !!curRes.authRequired;
       state.appDomain = curRes.appDomain || (typeof window !== 'undefined' ? window.__AGENTFLOW_APP_DOMAIN__ : '') || '';
@@ -978,7 +979,7 @@ async function boot(){
       return;
     }
   }
-  if(isGuest&&state.authRequired){location.replace('/login.html');return}
+  if(isGuest&&state.authRequired){location.replace(state.accountDisabled?'/login.html?reason=disabled':'/login.html');return}
   renderUserBadge();
 
   // Home opens the chatbot while the rest of the shell catalog is still loading.
