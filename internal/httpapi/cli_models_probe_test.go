@@ -315,3 +315,27 @@ gemini-4-argon-high - Gemini 4 Argon High
 		t.Fatalf("families:\n got %v\nwant %v", got, want)
 	}
 }
+
+func TestCodeBuddySettingsActionsAllowColdStartup(t *testing.T) {
+	if testing.Short() {
+		t.Skip("exercises CLI startup beyond the background discovery deadline")
+	}
+	installCodeBuddyProbeFixture(t, `sleep 23
+if [ "$1" = "--help" ]; then
+  printf 'Currently supported: (fixture-model)\n'
+else
+  printf '%s\n' '{"type":"result","subtype":"success","result":"OK"}'
+fi`)
+	// Both manual actions start the CLI. Run their independent probes together
+	// so the test only pays for one cold-start interval.
+	catalog := make(chan cliModelProbeResult, 1)
+	go func() { catalog <- probeOfficialCodeBuddyModels(context.Background(), "ioa", "fixture") }()
+	connection := testOfficialCodeBuddyConnection(context.Background(), "ioa", "fixture", "fixture-model")
+	models := <-catalog
+	if models.Error != "" || len(models.Models) != 1 || models.Models[0].ID != "fixture-model" {
+		t.Errorf("cold catalog: %+v", models)
+	}
+	if !connection.Connected || connection.Error != "" {
+		t.Errorf("cold connection: %+v", connection)
+	}
+}
