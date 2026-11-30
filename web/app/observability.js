@@ -1758,7 +1758,7 @@ async function openObsSources(){
     button.disabled=true;
     try{
       const result=await api('/api/insights/v1/sources',{method:'POST',body:JSON.stringify({projectId:project.id,name:form.elements.name.value,expiresInDays:Number(form.elements.days.value),userMappings})});
-      createdSourceId=result.id||'';dialog.querySelector('[data-created]').hidden=false;dialog.querySelector('[data-token]').value=result.token;form.reset();selects.forEach(picker=>picker.refresh());await refresh();
+      createdSourceId=result.source?.id||result.id||'';dialog.querySelector('[data-created]').hidden=false;dialog.querySelector('[data-token]').value=result.token;form.reset();selects.forEach(picker=>picker.refresh());await refresh();
     }catch(e){toast(e.message)}finally{button.disabled=false}
   };
   await refresh();

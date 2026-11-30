@@ -150,7 +150,8 @@ test('revoking the source that was just created clears its one-time token', asyn
   const app = await loadApp();
   t.after(app.close);
   app.router.get('/api/insights/v1/sources?projectId=project-1', [{ id: 'src-2', name: 'GitHub Actions', tokenPrefix: 'af_y', expiresAt: '2027-01-01T00:00:00Z' }]);
-  app.router.post('/api/insights/v1/sources', call => ({ ...call.body, id: 'src-2', token: 'secret-token' }));
+  // The server answers { source, token } (internal/httpapi/insights.go).
+  app.router.post('/api/insights/v1/sources', call => ({ status: 201, body: { source: { ...call.body, id: 'src-2' }, token: 'secret-token' } }));
   app.evaluate(`state.currentUser={id:1,isGuest:false,isPlatformAdmin:true};state.data.users=[{id:1,loginName:'alice'}];`);
   await app.evaluate(`openObsSources()`);
   await settle(3);
