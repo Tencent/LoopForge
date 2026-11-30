@@ -448,6 +448,63 @@ paths:
         "400": {$ref: "#/components/responses/BadRequest"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "409": {description: Generation active or workspace environment already frozen}
+  /api/assistant/sessions/{id}/preview-envs:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}, description: "Conversation id; Main Bot tools also accept current"}
+    get:
+      tags: [Assistant]
+      operationId: listConversationPreviewEnvironments
+      description: Compose preview environments of a conversation, those it deployed plus, when it is bound to a requirement, the requirement's (shared with its SOP runs). Anyone who may read the conversation may list them; adminPassword follows the run and requirement lists (project readers only) and is never returned to platform tools.
+      responses:
+        "200":
+          $ref: "#/components/responses/PreviewEnvironmentList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      tags: [Assistant]
+      operationId: deployConversationPreviewEnvironments
+      description: "Publish compose previews from the conversation's workspace. A borrowed SOP workspace with bound repositories is committed and pushed first (default commit message); otherwise each project repository cloned in the workspace is deployed from the pushed remote branch whose tip is a local branch head (the default branch is ignored; body.branch picks one when several match). Repositories whose pushed commit has no compose file are skipped. The environments are claimed and returned as deploying at once; the deploy (2-7 minutes) finishes in the background. Environment id: the requirement's when the conversation is bound to one (same URL as its SOP), else the conversation's. Requires project write access or being the conversation's creator; runs with the requester's Git credentials. Unbound environments are torn down when the conversation is deleted or archived and 72 hours after their last deploy."
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                branch: {type: string, description: Pushed branch to deploy when several match}
+      responses:
+        "202":
+          description: Environments claimed and deploying
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, adminUser, items]
+                properties:
+                  enabled: {type: boolean}
+                  adminUser: {type: string}
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PreviewEnvironment"
+                  skipped: {type: array, items: {type: string}}
+                  errors: {type: array, items: {type: string}}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: No workspace yet, an SOP task conversation, or the environment is being deployed or torn down by another operation
+        "422":
+          description: Nothing could be deployed (no pushed branch, no compose file, push failed); error, skipped and errors explain why
+        "503":
+          description: Compose previews are not configured on this instance
   /api/assistant/sessions/{id}/fork:
     post:
       tags: [Assistant]
@@ -4378,9 +4435,10 @@ components:
       type: object
       required: [id, projectId, repositoryId, runnerId, status, createdAt, updatedAt]
       properties:
-        id: {type: string, description: "pe- plus 10 hex of sha256(issueId or runId, repositoryId); stable across reruns"}
+        id: {type: string, description: "pe- plus 10 hex of sha256(issueId, else conversationId, else runId, repositoryId); stable across reruns"}
         projectId: {type: string}
         issueId: {type: string}
+        conversationId: {type: string, description: Conversation that last deployed it; owns the id when there is no requirement}
         repositoryId: {type: string}
         runnerId: {type: string}
         lastRunId: {type: string}

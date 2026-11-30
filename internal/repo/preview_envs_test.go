@@ -207,3 +207,74 @@ func TestRunnerTaskKeepsPreviewSpec(t *testing.T) {
 		t.Fatalf("task preview = %+v", got.Preview)
 	}
 }
+
+// Conversation environments: conversation_id round-trips, a conversation
+// lists its own plus its requirement's, and a conversation deploy never
+// takes over a fresh claim, even its own run's.
+func TestPreviewEnvironmentsOfConversation(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, env := range []domain.PreviewEnvironment{
+		{ID: "pe-own", ConversationID: "conv", LastRunID: "ws", Status: domain.PreviewEnvReady},
+		{ID: "pe-issue", IssueID: "i", LastRunID: "run-sop", Status: domain.PreviewEnvReady},
+		{ID: "pe-other", ConversationID: "conv-2", Status: domain.PreviewEnvReady},
+	} {
+		if err := SeedPreviewEnvironment(s, env, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, _ := s.PreviewEnvironment("pe-own"); got.ConversationID != "conv" {
+		t.Fatalf("conversation id = %+v", got)
+	}
+	if n := len(s.PreviewEnvironmentsByConversation("conv", "")); n != 1 {
+		t.Fatalf("unbound conversation lists %d", n)
+	}
+	if n := len(s.PreviewEnvironmentsByConversation("conv", "i")); n != 2 {
+		t.Fatalf("bound conversation lists %d", n)
+	}
+	if n := len(s.PreviewEnvironmentsByConversation("", "i")); n != 0 {
+		t.Fatalf("empty conversation lists %d", n)
+	}
+
+	stale := time.Now().Add(-time.Hour)
+	env := domain.PreviewEnvironment{ID: "pe-c2", ConversationID: "conv", LastRunID: "ws", RepositoryID: "r", AdminPassword: "pw"}
+	first, ok, err := s.ClaimPreviewEnvironmentDeploy(env, "n1", stale)
+	if err != nil || !ok || first.ConversationID != "conv" {
+		t.Fatalf("first claim = %+v %v %v", first, ok, err)
+	}
+	if _, ok, err := s.ClaimPreviewEnvironmentDeploy(env, "n2", stale); err != nil || ok {
+		t.Fatalf("second conversation claim taken over: %v %v", ok, err)
+	}
+	// An SOP attempt of the same run would take its own claim over.
+	sop := env
+	sop.ConversationID = ""
+	if _, ok, err := s.ClaimPreviewEnvironmentDeploy(sop, "n3", stale); err != nil || !ok {
+		t.Fatalf("same-run SOP claim = %v %v", ok, err)
+	}
+}
+
+func TestAssistantSessionPresence(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if exists, _, err := s.AssistantSessionPresence("missing"); err != nil || exists {
+		t.Fatalf("missing = %v %v", exists, err)
+	}
+	if err := s.PutAssistantSession(7, domain.AssistantSession{ID: "conv-p", Title: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	if exists, archived, err := s.AssistantSessionPresence("conv-p"); err != nil || !exists || archived {
+		t.Fatalf("live = %v %v %v", exists, archived, err)
+	}
+	if err := s.SetAssistantSessionArchived(7, "conv-p", true); err != nil {
+		t.Fatal(err)
+	}
+	if exists, archived, err := s.AssistantSessionPresence("conv-p"); err != nil || !exists || !archived {
+		t.Fatalf("archived = %v %v %v", exists, archived, err)
+	}
+}

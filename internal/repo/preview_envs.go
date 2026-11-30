@@ -13,7 +13,7 @@ import (
 
 func previewEnvFromRow(row previewEnvironmentRow) domain.PreviewEnvironment {
 	return domain.PreviewEnvironment{
-		ID: row.ID, ProjectID: row.ProjectID, IssueID: row.IssueID, RepositoryID: row.RepositoryID,
+		ID: row.ID, ProjectID: row.ProjectID, IssueID: row.IssueID, ConversationID: row.ConversationID, RepositoryID: row.RepositoryID,
 		RunnerID: row.RunnerID, LastRunID: row.LastRunID, Branch: row.Branch, SHA: row.SHA,
 		Status: row.Status, URL: row.URL, AdminPassword: row.AdminPassword, LastError: row.LastError,
 		DeployedAt: timeOrZero(row.DeployedAt), DestroyedAt: timeOrZero(row.DestroyedAt),
@@ -50,6 +50,20 @@ func (r *PreviewsRepo) PreviewEnvironmentsByIssue(issueID string) []domain.Previ
 	return r.previewEnvironmentsWhere("issue_id = ?", strings.TrimSpace(issueID))
 }
 
+// PreviewEnvironmentsByConversation lists what a conversation sees: the
+// environments it deployed, plus those of its requirement (shared with the
+// requirement's SOP runs) when issueID is set.
+func (r *PreviewsRepo) PreviewEnvironmentsByConversation(conversationID, issueID string) []domain.PreviewEnvironment {
+	conversationID, issueID = strings.TrimSpace(conversationID), strings.TrimSpace(issueID)
+	if conversationID == "" {
+		return nil
+	}
+	if issueID == "" {
+		return r.previewEnvironmentsWhere("conversation_id = ?", conversationID)
+	}
+	return r.previewEnvironmentsWhere("conversation_id = ? OR issue_id = ?", conversationID, issueID)
+}
+
 // LivePreviewEnvironments lists every environment the teardown sweep may act on.
 // ponytail: the sweep reads all of them each minute and looks up each run and
 // issue one by one; fine for tens of environments, batch the issue lookups if
@@ -63,7 +77,8 @@ func (r *PreviewsRepo) LivePreviewEnvironments() []domain.PreviewEnvironment {
 // key means the row exists, and it is claimed only from ready, failed or
 // destroyed, from a deploying claim older than deployStaleBefore (its
 // deployer died), or from a deploying claim of the same run (a new attempt
-// of that run takes over its own earlier attempt). Concurrent first deploys
+// of that run takes over its own earlier attempt; conversation deploys, which
+// set env.ConversationID, never take over a claim). Concurrent first deploys
 // therefore create exactly one row and one password; the stored admin
 // password wins over env.AdminPassword. On success the stored row is
 // returned; otherwise the current row with ok=false.
@@ -74,7 +89,7 @@ func (r *PreviewsRepo) ClaimPreviewEnvironmentDeploy(env domain.PreviewEnvironme
 	}
 	now := time.Now().UTC()
 	row := previewEnvironmentRow{
-		ID: id, ProjectID: env.ProjectID, IssueID: env.IssueID, RepositoryID: env.RepositoryID, RunnerID: env.RunnerID,
+		ID: id, ProjectID: env.ProjectID, IssueID: env.IssueID, ConversationID: env.ConversationID, RepositoryID: env.RepositoryID, RunnerID: env.RunnerID,
 		LastRunID: env.LastRunID, Branch: env.Branch, Status: domain.PreviewEnvDeploying, URL: env.URL,
 		AdminPassword: env.AdminPassword, ClaimNonce: nonce, Created: &now, Updated: &now,
 	}
@@ -86,11 +101,17 @@ func (r *PreviewsRepo) ClaimPreviewEnvironmentDeploy(env domain.PreviewEnvironme
 	if !errors.Is(err, gorm.ErrDuplicatedKey) {
 		return domain.PreviewEnvironment{}, false, err
 	}
+	// A conversation deploy never takes over a fresh claim: the same
+	// conversation deploying twice is refused instead of racing itself.
+	where, args := "id = ? AND (status IN ? OR (status = ? AND (updated_at < ? OR last_run_id = ?)))", []any{id,
+		[]string{domain.PreviewEnvReady, domain.PreviewEnvFailed, domain.PreviewEnvDestroyed}, domain.PreviewEnvDeploying, deployStaleBefore.UTC(), env.LastRunID}
+	if env.ConversationID != "" {
+		where, args = "id = ? AND (status IN ? OR (status = ? AND updated_at < ?))", args[:4]
+	}
 	claimed := r.DB.Model(&previewEnvironmentRow{}).
-		Where("id = ? AND (status IN ? OR (status = ? AND (updated_at < ? OR last_run_id = ?)))", id,
-			[]string{domain.PreviewEnvReady, domain.PreviewEnvFailed, domain.PreviewEnvDestroyed}, domain.PreviewEnvDeploying, deployStaleBefore.UTC(), env.LastRunID).
+		Where(where, args...).
 		Updates(map[string]any{
-			"project_id": env.ProjectID, "issue_id": env.IssueID, "repository_id": env.RepositoryID, "runner_id": env.RunnerID,
+			"project_id": env.ProjectID, "issue_id": env.IssueID, "conversation_id": env.ConversationID, "repository_id": env.RepositoryID, "runner_id": env.RunnerID,
 			"last_run_id": env.LastRunID, "branch": env.Branch, "url": env.URL, "status": domain.PreviewEnvDeploying,
 			"claim_nonce": nonce, "last_error": "", "destroyed_at": nil, "updated_at": now,
 			"admin_password": gorm.Expr("CASE WHEN admin_password = '' THEN ? ELSE admin_password END", env.AdminPassword),

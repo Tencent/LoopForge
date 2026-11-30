@@ -376,7 +376,43 @@ func (s *Server) callTool(ctx context.Context, raw json.RawMessage) (map[string]
 	if err != nil {
 		return toolError(err.Error(), 0), nil
 	}
+	result.Body = ToolResultBody(op, result.Body)
 	return resultAsTool(result), nil
+}
+
+// ToolResultBody strips what a tool result must never carry into an agent
+// transcript: the preview account password of compose preview environments,
+// which project readers see only on the Studio preview card.
+func ToolResultBody(op application.Operation, body []byte) []byte {
+	if !strings.Contains(op.Path, "preview-envs") {
+		return body
+	}
+	var value any
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	if decoder.Decode(&value) != nil {
+		return body
+	}
+	var strip func(any)
+	strip = func(v any) {
+		switch t := v.(type) {
+		case map[string]any:
+			delete(t, "adminPassword")
+			for _, child := range t {
+				strip(child)
+			}
+		case []any:
+			for _, child := range t {
+				strip(child)
+			}
+		}
+	}
+	strip(value)
+	out, err := json.Marshal(value)
+	if err != nil {
+		return body
+	}
+	return out
 }
 
 func resultAsTool(result InvokeResult) map[string]any {

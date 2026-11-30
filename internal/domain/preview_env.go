@@ -25,7 +25,8 @@ const (
 )
 
 // PreviewEnvID is the stable environment id for an issue and repository, so
-// a rerun keeps the same URL. Callers without an issue pass the run ID.
+// a rerun keeps the same URL. Callers without an issue pass the
+// conversation ID (conversation deploys) or the run ID (SOP runs).
 func PreviewEnvID(issueID, repositoryID string) string {
 	sum := sha256.Sum256([]byte(strings.TrimSpace(issueID) + "\x00" + strings.TrimSpace(repositoryID)))
 	return "pe-" + hex.EncodeToString(sum[:])[:10]
@@ -35,22 +36,25 @@ func PreviewEnvID(issueID, repositoryID string) string {
 // ponytail: AdminPassword is stored in plain text; acceptable only for
 // sandbox previews until credentials are stored encrypted.
 type PreviewEnvironment struct {
-	ID            string    `json:"id"` // PreviewEnvID
-	ProjectID     string    `json:"projectId"`
-	IssueID       string    `json:"issueId,omitempty"`
-	RepositoryID  string    `json:"repositoryId"`
-	RunnerID      string    `json:"runnerId"`
-	LastRunID     string    `json:"lastRunId,omitempty"`
-	Branch        string    `json:"branch,omitempty"`
-	SHA           string    `json:"sha,omitempty"`
-	Status        string    `json:"status"`
-	URL           string    `json:"url,omitempty"`
-	AdminPassword string    `json:"adminPassword,omitempty"`
-	LastError     string    `json:"lastError,omitempty"`
-	DeployedAt    time.Time `json:"deployedAt,omitempty"`
-	DestroyedAt   time.Time `json:"destroyedAt,omitempty"`
-	CreatedAt     time.Time `json:"createdAt"`
-	UpdatedAt     time.Time `json:"updatedAt"`
+	ID        string `json:"id"` // PreviewEnvID
+	ProjectID string `json:"projectId"`
+	IssueID   string `json:"issueId,omitempty"`
+	// ConversationID is the conversation that last deployed it; for an
+	// environment without a requirement it is also the id owner (envId).
+	ConversationID string    `json:"conversationId,omitempty"`
+	RepositoryID   string    `json:"repositoryId"`
+	RunnerID       string    `json:"runnerId"`
+	LastRunID      string    `json:"lastRunId,omitempty"`
+	Branch         string    `json:"branch,omitempty"`
+	SHA            string    `json:"sha,omitempty"`
+	Status         string    `json:"status"`
+	URL            string    `json:"url,omitempty"`
+	AdminPassword  string    `json:"adminPassword,omitempty"`
+	LastError      string    `json:"lastError,omitempty"`
+	DeployedAt     time.Time `json:"deployedAt,omitempty"`
+	DestroyedAt    time.Time `json:"destroyedAt,omitempty"`
+	CreatedAt      time.Time `json:"createdAt"`
+	UpdatedAt      time.Time `json:"updatedAt"`
 }
 
 // RunnerPreviewSpec is the payload of preview_deploy / preview_teardown.

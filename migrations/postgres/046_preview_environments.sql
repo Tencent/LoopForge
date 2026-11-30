@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS preview_environments (
   id VARCHAR(64) PRIMARY KEY,
   project_id VARCHAR(64) NOT NULL DEFAULT '',
   issue_id VARCHAR(64) NOT NULL DEFAULT '',
+  conversation_id VARCHAR(64) NOT NULL DEFAULT '',
   repository_id VARCHAR(64) NOT NULL DEFAULT '',
   runner_id VARCHAR(64) NOT NULL DEFAULT '',
   last_run_id VARCHAR(64) NOT NULL DEFAULT '',
@@ -26,5 +27,6 @@ CREATE TABLE IF NOT EXISTS preview_environments (
   updated_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS idx_preview_envs_issue ON preview_environments (issue_id);
+CREATE INDEX IF NOT EXISTS idx_preview_envs_conversation ON preview_environments (conversation_id);
 CREATE INDEX IF NOT EXISTS idx_preview_envs_run ON preview_environments (last_run_id);
 CREATE INDEX IF NOT EXISTS idx_preview_envs_status ON preview_environments (status);

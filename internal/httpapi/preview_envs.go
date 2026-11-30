@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -18,6 +20,9 @@ import (
 // viewers, platform administrators).
 type previewEnvHandlers struct {
 	*deps
+	// assistant resolves conversation access and lists workspace checkouts
+	// for conversation deploys.
+	assistant *assistantHandlers
 }
 
 // envReader decides who may see an environment's admin password and open it:
@@ -146,4 +151,98 @@ func (h *previewEnvHandlers) destroy(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusAccepted, current)
+}
+
+// conversationEnvs lists a conversation's environments: those it deployed
+// and, when it is bound to a requirement, the requirement's (shared with its
+// SOP runs). Anyone who may read the conversation may list them; the admin
+// password follows envReader.
+func (h *previewEnvHandlers) conversationEnvs(c *gin.Context) {
+	user, ok := h.requestUser(c.Request, true)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录"})
+		return
+	}
+	owner, _, _, err := h.assistant.conversationReadScope(c, c.Param("id"), user.ID)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
+	s, ok := h.repo.AssistantSession(owner, c.Param("id"))
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "会话不存在"})
+		return
+	}
+	h.list(c, h.repo.PreviewEnvironmentsByConversation(s.ID, s.IssueID))
+}
+
+// deployConversation publishes the conversation workspace's pushed branches
+// as compose previews. It claims the environments, answers 202 with them as
+// deploying and finishes the deploys in the background (2–7 minutes). Project
+// writers and the conversation's creator may deploy; it runs with the
+// requester's Git credentials. 409 when another deploy or teardown of the
+// same environment is in progress, 422 when nothing could be deployed.
+func (h *previewEnvHandlers) deployConversation(c *gin.Context) {
+	user, ok := h.requestUser(c.Request, true)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录"})
+		return
+	}
+	owner, _, err := h.assistant.conversationScope(c, c.Param("id"), "", "", user.ID)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
+	s, ok := h.repo.AssistantSession(owner, c.Param("id"))
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "会话不存在"})
+		return
+	}
+	if s.Shared || s.RunID != "" {
+		c.JSON(http.StatusConflict, gin.H{"error": "SOP 任务会话由 SOP 的「部署预览环境」节点发布预览"})
+		return
+	}
+	if s.UserID != user.ID && !h.projectWriterAllowed(c, s.ProjectID, user.ID) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "只有项目 Owner、维护者、成员或对话发起人可以发布预览"})
+		return
+	}
+	if problem := h.engine.ComposePreview().Problem(); problem != "" {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": problem})
+		return
+	}
+	if s.WorkspaceRunID == "" {
+		c.JSON(http.StatusConflict, gin.H{"error": "对话还没有工作区，请先让助手打开工作区、提交并推送代码"})
+		return
+	}
+	var body struct {
+		Branch string `json:"branch"`
+	}
+	if c.Request.ContentLength > 0 && !decode(c, &body) {
+		return
+	}
+	var repos []domain.RepositoryContext
+	if s.ProjectID != "" {
+		for _, r := range projectRepositories(h.repo.Repositories(), s.ProjectID) {
+			repos = append(repos, repositoryRunContext(r))
+		}
+	}
+	// The push and the claims finish even if the client goes away.
+	result, err := h.engine.StartConversationPreview(context.WithoutCancel(c.Request.Context()), engine.ConversationPreviewRequest{
+		ConversationID: s.ID, ProjectID: s.ProjectID, IssueID: s.IssueID, WorkspaceRunID: s.WorkspaceRunID,
+		RequesterID: user.ID, Repositories: repos, Branch: body.Branch, Checkouts: h.assistant.workspaceCheckouts,
+	})
+	if err != nil {
+		status := http.StatusUnprocessableEntity
+		if errors.As(err, new(engine.PreviewEnvBusyError)) {
+			status = http.StatusConflict
+		}
+		c.JSON(status, gin.H{"error": err.Error(), "skipped": result.Skipped, "errors": result.Errors})
+		return
+	}
+	for i := range result.Items {
+		if !h.envReader(c, result.Items[i]) {
+			result.Items[i].AdminPassword = ""
+		}
+	}
+	c.JSON(http.StatusAccepted, gin.H{"enabled": true, "adminUser": engine.PreviewAdminUser, "items": result.Items, "skipped": result.Skipped, "errors": result.Errors})
 }
