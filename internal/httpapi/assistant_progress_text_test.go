@@ -246,6 +246,10 @@ func TestAssistantPlanOpeningWithVerdictIsTheAnswer(t *testing.T) {
 	runMultiLinePlanCase(t, "failed-rerun-confirmed", `我先看一下。\n重跑失败的用例，然后确认是端口冲突。`, "1", "端口冲突")
 	runMultiLinePlanCase(t, "failed-rerun-again-error", `我先看一下。\n重跑失败的测试，再跑一遍也报错。`, "1", "也报错")
 	runMultiLinePlanCase(t, "failed-rerun-located", `我先看一下。\n重跑失败的用例，然后定位到超时配置太短。`, "1", "超时配置太短")
+	runMultiLinePlanCase(t, "failed-rerun-confirmed-as", `我先看一下。\n重跑失败的用例，然后确认为端口冲突。`, "1", "端口冲突")
+	runMultiLinePlanCase(t, "failed-rerun-next-line-outcome", `我先看一下。\n重跑失败的测试，再查看日志。\n端口被占用。`, "1", "端口被占用")
+	runMultiLinePlanCase(t, "failed-rerun-colon-cause", `我先看一下。\n重跑失败的测试，然后排查原因：端口冲突。`, "1", "端口冲突")
+	runMultiLinePlanCase(t, "failed-rerun-no-anomaly", `我先看一下。\n然后检查日志没有异常。`, "1", "没有异常")
 	runMultiLinePlanCase(t, "failed-rerun-next-line", `我先看一下。\n重跑失败的测试。\n还是红。`, "1", "还是红")
 	runMultiLinePlanCase(t, "inline-summary", `我先总结一下，项目里有 4 个 LOOP。`, "1", "4 个 LOOP")
 	runMultiLinePlanCase(t, "verdict-answer", `我先跑测试。\n测试全过。`, "1", "测试全过")
@@ -489,6 +493,32 @@ func TestAssistantProgressOnlyRequiresPlanLines(t *testing.T) {
 		{"我先看一下。\n重跑失败的用例，然后修复超时。", true},
 		{"我先看一下。\n重跑失败的用例，然后排查报错原因。", true},
 		{"我先看一下。\n重跑失败的用例，再看看是哪个用例超时。", true},
+		// The outcome may be written on the line after the rerun step, and a
+		// step may be followed by an outcome line even when the step itself
+		// ends right after the connector.
+		{"我先看一下。\n重跑失败的测试，再查看日志。\n端口被占用。", false},
+		{"我先看一下。\n重跑失败的用例，再查看日志。\n还是红。", false},
+		{"我先看一下。\n重跑失败的测试。\n然后查看日志。\n还是红。", false},
+		{"我先看一下。\n重跑失败的用例，再查看日志。\n日志里没有端口冲突。", false},
+		// A finding uses wording outside the verdict list: 为, a colon, 在,
+		// 没有/无, 已, 确实, or a perfective 后 after the step verb.
+		{"我先看一下。\n重跑失败的用例，然后确认为端口冲突。", false},
+		{"我先看一下。\n然后定位原因为端口冲突。", false},
+		{"我先看一下。\n然后排查原因：端口冲突。", false},
+		{"我先看一下。\n再查看日志：端口冲突。", false},
+		{"我先看一下。\n然后检查日志没有异常。", false},
+		{"我先看一下。\n然后检查端口已释放。", false},
+		{"我先看一下。\n然后检查日志无异常。", false},
+		{"我先看一下。\n然后修复后全绿。", false},
+		{"我先看一下。\n然后确认问题在配置文件。", false},
+		{"我先看一下。\n然后确认原因确实是缓存。", false},
+		// The same steps without a finding still continue the plan; 出/完
+		// inside a step's object is part of the noun ("检查输出", "完整日志").
+		{"我先看一下。\n重跑失败的测试，然后检查输出。", true},
+		{"我先看一下。\n重跑失败的测试，然后查看完整日志。", true},
+		{"我先看一下。\n重跑失败的用例，再查看日志。\n再修复报错。", true},
+		{"我先看一下。\n重跑失败的测试。\n- 查看日志\n- 修复报错", true},
+		{"我先看一下。\n重跑失败的用例，然后确认为端口冲突。\n端口被占用。", false},
 		{"我先看一下。\n项目里有失败的用例。", false},
 		{"我先总结一下，项目里有 4 个 LOOP。", false},
 		{"我先总结一下，然后列出原因。", true},
