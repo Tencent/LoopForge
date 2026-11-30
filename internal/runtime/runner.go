@@ -11,8 +11,28 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
 	"unicode/utf8"
 )
+
+var defaultSOPNodeStallTimeout = 30 * time.Minute
+
+// SOPNodeStallTimeout returns how long an SOP executor may stay completely
+// silent (no stdout, stderr, or telemetry events) before being terminated as
+// stalled. Set AGENTFLOW_SOP_NODE_STALL_TIMEOUT=0 to disable.
+func SOPNodeStallTimeout() time.Duration {
+	raw := strings.TrimSpace(os.Getenv("AGENTFLOW_SOP_NODE_STALL_TIMEOUT"))
+	if raw == "" {
+		return defaultSOPNodeStallTimeout
+	}
+	if raw == "0" {
+		return 0
+	}
+	if d, err := time.ParseDuration(raw); err == nil && d >= 0 {
+		return d
+	}
+	return defaultSOPNodeStallTimeout
+}
 
 type ExecutorRunner struct{}
 
@@ -94,6 +114,7 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 		command.HookOutput = compiled.HookOutput
 	}
 	command = WithCommandEnvironment(command, hookExecutionEnvironment(options.Repositories))
+	command.OwnProcessGroup = true
 	adapter := provider.Protocol(ex, sink)
 	command, closeInput, err := adapter.openSOPInput(command)
 	if err != nil {
@@ -107,15 +128,48 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 	stopHookObservation := startHookObservation(execCtx, compiled, sink)
 	defer stopHookObservation()
 	var stoppedAfterDrain atomic.Bool
+	var stalledOut atomic.Bool
+	var lastActivity atomic.Int64
+	lastActivity.Store(time.Now().UnixNano())
 	go func() {
 		if waitForProcessTerminalDrain(execCtx, adapter.Completed(), nil) {
 			stoppedAfterDrain.Store(true)
 			cancel()
 		}
 	}()
-	raw, err := sb.Exec(execCtx, command, adapter.Handle)
+	stallTimeout := SOPNodeStallTimeout()
+	if stallTimeout > 0 {
+		go func() {
+			checkInterval := min(stallTimeout/4, 30*time.Second)
+			if checkInterval < 50*time.Millisecond {
+				checkInterval = 50 * time.Millisecond
+			}
+			ticker := time.NewTicker(checkInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-execCtx.Done():
+					return
+				case now := <-ticker.C:
+					if time.Duration(now.UnixNano()-lastActivity.Load()) >= stallTimeout {
+						stalledOut.Store(true)
+						cancel()
+						return
+					}
+				}
+			}
+		}()
+	}
+	handleEvent := func(event domain.TelemetryEvent) {
+		lastActivity.Store(time.Now().UnixNano())
+		adapter.Handle(event)
+	}
+	raw, err := sb.Exec(execCtx, command, handleEvent)
 	adapter.finishCodeBuddyStream()
-	if adapter.codeBuddyStream != nil && stoppedAfterDrain.Load() && ctx.Err() == nil {
+	if stalledOut.Load() && ctx.Err() == nil {
+		return clipExecutorOutput(strings.TrimSpace(adapter.VisibleOutput())), fmt.Errorf("executor produced no output for %s (stall timeout)", stallTimeout)
+	}
+	if stoppedAfterDrain.Load() && ctx.Err() == nil {
 		err = nil
 	}
 	output := strings.TrimSpace(adapter.VisibleOutput())

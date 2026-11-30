@@ -117,7 +117,7 @@ func handleRequest(encoder *json.Encoder, req request, resultPath string) error 
 		if err := json.Unmarshal(req.Params, &params); err != nil {
 			return writeResponse(encoder, req.ID, nil, "invalid tool parameters")
 		}
-		if params.Name != "submit_gate_result" {
+		if !isSubmitGateToolName(params.Name) {
 			return writeResponse(encoder, req.ID, nil, "unknown tool")
 		}
 		result, problem := decodeResult(params.Arguments)
@@ -137,6 +137,23 @@ func handleRequest(encoder *json.Encoder, req request, resultPath string) error 
 	default:
 		return writeResponse(encoder, req.ID, nil, "method not found")
 	}
+}
+
+func isSubmitGateToolName(name string) bool {
+	name = strings.TrimSpace(name)
+	if name == "submit_gate_result" {
+		return true
+	}
+	for _, sep := range []string{"__", ":", "/", ".", "_"} {
+		suffix := sep + "submit_gate_result"
+		if strings.HasSuffix(name, suffix) {
+			prefix := strings.TrimRight(strings.TrimSuffix(name, suffix), "_:/. ")
+			if prefix != "" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func decodeResult(raw json.RawMessage) (gateResult, string) {

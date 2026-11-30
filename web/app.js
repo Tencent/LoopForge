@@ -264,7 +264,7 @@ function bindConfirmModal(modal){
     }
   },true);
   modal.addEventListener('keydown',e=>{
-    if(!confirmPromiseResolve||e.isComposing)return;
+    if(!confirmPromiseResolve||e.isComposing||e.keyCode===229)return;
     if(e.key==='Tab'){
       const items=afDialogFocusables(modal);
       if(!items.length)return;
@@ -1016,6 +1016,7 @@ async function boot(){
       history.pushState({assetFrom:assetViewHash(state.assetType)},'',assetDetailHash);
       return;
     }
+    if(name==='settings'&&routePart(1)==='credential'){gotoCredential(routePart(2));return}
     if(name==='settings'&&routePart(1)==='executors'){gotoCredential('executors');return}
     if(name==='collaboration'&&routePart(1)){
       const url=new URL(location.href);
@@ -1074,7 +1075,8 @@ async function boot(){
   const view=restoredView();
   if(view==='projects')syncProjectAdminRouteState();
   renderAll();
-  if(view==='settings'&&routePart(1)==='executors')gotoCredential('executors');
+  if(view==='settings'&&routePart(1)==='credential')gotoCredential(routePart(2));
+  else if(view==='settings'&&routePart(1)==='executors')gotoCredential('executors');
   else switchView(view);
   settleBootLoader();
   if(!['approvals','issues','runs','sops'].includes(state.currentView))preloadApprovalBadge();
@@ -1438,6 +1440,8 @@ function bind(){
     if($('#artifactModal').open)return;
     if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openCommandPalette();return}
     if(!$('#commandPalette').hidden){
+      // Keys that drive an IME candidate window belong to the IME, not the palette.
+      if(e.isComposing||e.keyCode===229)return;
       if(e.key==='Escape'){closeCommandPalette();return}
       if(e.key==='ArrowDown'){e.preventDefault();moveCommandSelection(1);return}
       if(e.key==='ArrowUp'){e.preventDefault();moveCommandSelection(-1);return}
