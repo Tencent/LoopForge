@@ -25,7 +25,7 @@
   <a href="#快速开始">快速开始</a> ·
   <a href="#loop-如何运行">LOOP</a> ·
   <a href="#功能一览">功能</a> ·
-  <a href="#loopforge-local">本地版（旧版）</a> ·
+  <a href="#loopforge-local">本地版（计划下线）</a> ·
   <a href="#常见问题">FAQ</a> ·
   <a href="#文档">文档</a>
 </p>
@@ -196,11 +196,11 @@ GitLab、Gitea、Gogs 等托管可[配置 Git SSH](docs/deployment.md#git-reposi
 
 ## LoopForge Local
 
-> **旧版（Legacy）。** 已发布的 LoopForge Local（`loopforge-cli`）版本仍可安装。[Local 使用指南](docs/local/usage.zh-CN.md)介绍如何安装固定版本、继续使用既有工作流并保留产物。
+> **计划下线（仅限 Local 版）。** LoopForge Local（`loopforge-cli`）已计划下线，后续不再维护（不再新增功能或发布新版本）。自主部署的 **LoopForge 平台版** 不受影响，继续正常迭代。已发布的 `loopforge-cli` 版本仍可按固定版本供既有项目使用，安装、留存产物与迁移说明见 [Local 使用指南](docs/local/usage.zh-CN.md)。
 
 要在编码 Agent 中使用平台项目和 LOOP，请[通过 MCP 将 CodeBuddy 接入 LoopForge 实例](docs/local/usage.zh-CN.md#通过-mcp-连接-loopforge)。Local 仍可在编码 Agent 中独立运行内置工作流，无需启动 LoopForge 服务端。
 
-| | 平台版 | Local（旧版） |
+| | 平台版 | Local（计划下线） |
 | --- | --- | --- |
 | 适合 | 团队共享对话工作区、LOOP、审批与运行记录 | 个人开发者在 IDE / CLI 中使用 |
 | 依赖 | Docker + Python 3 | Node.js 20+、Python 3.8+ 和一个编程助手 |
@@ -233,7 +233,7 @@ LoopForge 不替代它们，而是编排它们。每个 Agent 步骤和每轮对
 | --- | --- |
 | 部署、账号、执行机器与凭据 | [部署指南](docs/deployment.md) |
 | 对话工作区、AI 定时任务与 Token 成本口径 | [对话工作区](docs/conversation-workspaces.md) · [AI 定时任务](docs/ai-scheduled-task-capabilities.md) · [Token 成本统计](docs/token-pricing.md) |
-| 继续使用 Local 旧版工作流 | [LoopForge Local](docs/local/usage.zh-CN.md) · [版本差异](docs/local/editions.md) |
+| 继续使用 Local 旧版工作流（计划下线） | [LoopForge Local](docs/local/usage.zh-CN.md) · [版本差异](docs/local/editions.md) |
 | 扩展平台或接入 HTTP / MCP API | [架构](docs/architecture.md) · [API 参考](docs/api/README.md) · [共享定时任务 API](docs/api/shared-schedules.md) |
 | 参与前端开发 | [前端设计约定](design.md) |
 | 功能覆盖与发布就绪情况 | [实测记录](docs/validation.md) · [验收矩阵](docs/testing/acceptance-matrix.md) · [发布评审](docs/release-readiness.md) |
