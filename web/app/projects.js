@@ -645,7 +645,7 @@ async function deleteProjectAdmin(projectId){
     state.data.projects=(state.data.projects||[]).filter(p=>p.id!==project.id);
     if(state.projectFilter===project.id){
       state.projectFilter=defaultProjectId(state.data.projects,state.currentUser?.id)||'';state.selectedIssue=null;
-      localStorage.setItem('agentflow.activeProject',state.projectFilter);
+      rememberActiveProject(state.projectFilter);
       $('#chatNextFrame')?.contentWindow?.postMessage({type:'agentflow-project-context',projectId:state.projectFilter},location.origin);
     }
     resetProjectAdminDetail();
@@ -759,7 +759,7 @@ async function saveProjectAdmin(e){
   try{
     const stored=await persistProject(value,creating?'POST':'PUT');if(!stored)return;
     const savedProjectId=stored.id||value.id;
-    if(!state.projectFilter){state.projectFilter=savedProjectId;localStorage.setItem('agentflow.activeProject',savedProjectId)}
+    if(!state.projectFilter){state.projectFilter=savedProjectId;rememberActiveProject(savedProjectId)}
     projectAdminAfterSave(savedProjectId,creating);
     renderAll();
     toast(creating?'项目已创建，下一步绑定代码仓库':'项目设置已保存','ok');

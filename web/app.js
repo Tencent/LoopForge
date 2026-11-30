@@ -999,7 +999,7 @@ async function boot(){
   if(linkedWorkflow&&!openableWorkflow(linkedWorkflow)&&!catalogGeneric((state.data?.workflows||[]).find(w=>w.id===linkedWorkflow))){
     // An explicit ?projectId wins; otherwise follow the LOOP to its project.
     const linkedProject=urlParams.get('projectId')?'':linkedWorkflowProjectId(linkedWorkflow);
-    if(linkedProject){state.projectFilter=linkedProject;localStorage.setItem('agentflow.activeProject',linkedProject)}
+    if(linkedProject){state.projectFilter=linkedProject;rememberActiveProject(linkedProject)}
     else missingWorkflowLinkToast();
   }
   state.workflow = clone(restoreOpenWorkflow());
@@ -1009,7 +1009,7 @@ async function boot(){
   renderProjectSwitcher(); updateApprovalBadge();
   ensureMCPMarketCatalog().then(()=>{if(activeViewName()==='sops')renderSOPCatalog()});
   listenForGongfengOAuth();
-  window.addEventListener('hashchange',async()=>{
+  const applyHashRoute=async()=>{
     const name=restoredView();
     const assetDetailHash=state.selectedAsset&&isProjectSharedAsset(activeViewName())?assetViewHash(state.assetType,state.selectedAsset):'';
     if(assetDetailHash&&location.hash!==assetDetailHash&&!(await confirmAssetLeave())){
@@ -1029,7 +1029,7 @@ async function boot(){
       else if(state.selectedRun)showRunList();
       return;
     }
-    if(name==='flow')applyFlowRoute();
+    if(name==='flow')await applyFlowRoute();
     if(name==='evolution'&&typeof evoApplyRoute==='function')evoApplyRoute();
     if(name==='agents')applyAgentRoute();
     if(isProjectSharedAsset(name))applyAssetRoute();
@@ -1038,6 +1038,31 @@ async function boot(){
       const id=routePart(1);
       if(id){const url=new URL(location.href);url.searchParams.set('chatSession',id);history.replaceState({},'',url);const frame=$('#chatNextFrame');if(frame){frame.dataset.src='';mountNativeChat()}}
     }
+  };
+  // Switching projects rewrites ?projectId on the current history entry only.
+  // Back / Forward to an entry from before the switch changes the query as
+  // well as the hash, and browsers then fire popstate without hashchange.
+  // Keep the active project in the address bar (Back moves between pages, it
+  // does not switch projects) and route the hash here instead. The exception
+  // is a #/flow/<id> entry for a LOOP of the pinned project (a shared LOOP
+  // link): like the same link without ?projectId, it opens that LOOP in its
+  // project, so the pin stays and applyFlowRoute switches to it.
+  let poppedRoute='';
+  window.addEventListener('popstate',async()=>{
+    poppedRoute='';
+    const pinned=pinnedProjectId();
+    if(!pinned||pinned===state.projectFilter)return;
+    const followLoop=restoredView()==='flow'&&linkedWorkflowProjectId(flowRouteId())===pinned;
+    if(!followLoop)rememberActiveProject(state.projectFilter);
+    poppedRoute=location.href;
+    await applyHashRoute();
+    // The user kept the current project (unsaved edits, failed switch): the address follows it.
+    if(followLoop&&pinnedProjectId()!==state.projectFilter)rememberActiveProject(state.projectFilter);
+  });
+  window.addEventListener('hashchange',()=>{
+    const routed=poppedRoute===location.href;
+    poppedRoute='';
+    if(!routed)applyHashRoute();
   });
   const view=restoredView();
   if(view==='projects')syncProjectAdminRouteState();
@@ -1716,7 +1741,7 @@ function mountNativeChat(){
           const pid=typeof message.projectId==='string'?message.projectId:'';
           if(pid&&(state.data.projects||[]).some(p=>p.id===pid)){
             state.projectFilter=pid;
-            localStorage.setItem('agentflow.activeProject',pid);
+            rememberActiveProject(pid);
           }
           renderAll();
         }).catch(()=>{});
@@ -1733,7 +1758,7 @@ function mountNativeChat(){
         else if(message.view==='aiSchedules'){
           if(message.projectId&&state.projectFilter!==message.projectId&&(state.data.projects||[]).some(p=>p.id===message.projectId)){
             state.projectFilter=message.projectId;
-            localStorage.setItem('agentflow.activeProject',message.projectId);
+            rememberActiveProject(message.projectId);
             const select=$('#projectSwitcher');
             if(select&&[...select.options].some(o=>o.value===message.projectId))select.value=message.projectId;
           }
@@ -2058,6 +2083,17 @@ function linkedWorkflowRoute(id){
 function linkedWorkflowProjectId(id){return linkedWorkflowRoute(id)?.project||''}
 // ?projectId= pins the project a #/flow/<id> link must open in.
 function pinnedProjectId(){return new URLSearchParams(window.location.search).get('projectId')||''}
+// Records the project the user is now working in. A ?projectId left in the
+// address bar by the link that opened the page follows the switch; otherwise
+// a reload, a copied URL or a later #/flow link would go back to that project.
+function rememberActiveProject(projectId){
+  projectId=projectId||'';
+  localStorage.setItem('agentflow.activeProject',projectId);
+  const url=new URL(location.href);
+  if(!url.searchParams.has('projectId')||url.searchParams.get('projectId')===projectId)return;
+  if(projectId)url.searchParams.set('projectId',projectId);else url.searchParams.delete('projectId');
+  history.replaceState(history.state,'',url.pathname+url.search+url.hash);
+}
 // A LOOP that exists but is pinned out by an explicit ?projectId is not
 // missing; say which project holds it so the user can drop the pin.
 function missingWorkflowLinkToast(){
@@ -2101,7 +2137,7 @@ async function selectProject(projectId){
   state.projectFilter=projectId;state.selectedIssue=null;
   if(state.currentView==='aiSchedules')refreshAISchedules();
   if(state.currentView==='runners')refreshRunners(true);
-  localStorage.setItem('agentflow.activeProject',state.projectFilter);
+  rememberActiveProject(state.projectFilter);
   if($('#botsView')?.classList.contains('active'))loadBots();
   if(state.currentView==='projectCredentials')loadProjectCredentialsPage();
   resetListPages();
