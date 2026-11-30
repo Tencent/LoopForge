@@ -148,6 +148,8 @@ type CommandSpec struct {
 	// privateBinds are host directories bwrap binds into this one process
 	// only (for example a terminal's own SSH agent).
 	privateBinds []string
+	// gitSSHRelay keeps the signing endpoint on the executing host.
+	gitSSHRelay *dockerGitSSHRelay
 	// Only the selected managed installation is exposed beneath bwrap's /tmp.
 	managedCLIInstall string
 	// Conversation preparation binds credentials before acknowledging start.

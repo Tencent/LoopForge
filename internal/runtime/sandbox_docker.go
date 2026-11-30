@@ -32,6 +32,7 @@ type dockerSandbox struct {
 	started              bool
 	gitToolsRoot         string
 	gitDistributionReady bool
+	mappedUserReady      bool
 	activeTerminals      int
 	cliSetupOnce         sync.Once
 	cliSetupGate         chan struct{}
@@ -142,6 +143,11 @@ func DockerReady() bool {
 }
 
 func (s *dockerSandbox) Exec(ctx context.Context, command CommandSpec, sink EventSink) (string, error) {
+	if command.gitSSHRelay != nil {
+		if err := RefreshWorkspaceGitTools(ctx, s); err != nil {
+			return "", fmt.Errorf("%w: %w", errProcessNotStarted, &ConversationWorkspaceSetupError{Cause: err})
+		}
+	}
 	if err := s.ensureStarted(ctx); err != nil {
 		return "", fmt.Errorf("%w: %w", errProcessNotStarted, &ConversationWorkspaceSetupError{Cause: err})
 	}
@@ -185,6 +191,18 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 	command, cliPath, err := s.prepareSOPCLI(ctx, command)
 	if err != nil {
 		return "", err
+	}
+	if relay := command.gitSSHRelay; relay != nil {
+		stop, err := s.startGitSSHRelay(ctx, relay)
+		if err != nil {
+			if !relay.optional || ctx.Err() != nil {
+				return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
+			}
+			command.environment = mergeEnvironmentMaps(command.environment)
+			workspaceGitSSHUnavailable(command.environment, err)
+		} else {
+			defer stop()
+		}
 	}
 	args := []string{"exec"}
 	if command.Stdin != nil || isManagedClaude(command) {
@@ -482,6 +500,8 @@ type dockerWorkspaceInspection struct {
 	source       string
 	legacyMasks  bool
 	gitTools     string
+	user         string
+	passwd       string
 	privileged   bool
 	cgroupnsMode string
 	limitsLabel  string
@@ -489,7 +509,7 @@ type dockerWorkspaceInspection struct {
 }
 
 func inspectDockerWorkspace(ctx context.Context, name string) (*dockerWorkspaceInspection, error) {
-	const format = `{"mounts":{{json .Mounts}},"privileged":{{.HostConfig.Privileged}},"cgroupnsMode":{{json .HostConfig.CgroupnsMode}},"limitsLabel":{{json (index .Config.Labels "` + dockerSandboxLimitsLabel + `")}},"limits":{"NanoCpus":{{.HostConfig.NanoCpus}},"Memory":{{.HostConfig.Memory}},"PidsLimit":{{json .HostConfig.PidsLimit}}}}`
+	const format = `{"mounts":{{json .Mounts}},"user":{{json .Config.User}},"privileged":{{.HostConfig.Privileged}},"cgroupnsMode":{{json .HostConfig.CgroupnsMode}},"limitsLabel":{{json (index .Config.Labels "` + dockerSandboxLimitsLabel + `")}},"limits":{"NanoCpus":{{.HostConfig.NanoCpus}},"Memory":{{.HostConfig.Memory}},"PidsLimit":{{json .HostConfig.PidsLimit}}}}`
 	out, err := exec.CommandContext(ctx, "docker", "inspect", "--type", "container", "--format", format, name).CombinedOutput()
 	if dockerObjectGone(string(out), err) {
 		return nil, nil
@@ -502,6 +522,7 @@ func inspectDockerWorkspace(ctx context.Context, name string) (*dockerWorkspaceI
 			Destination, Source string
 			RW                  bool
 		}
+		User         string
 		Privileged   bool
 		CgroupnsMode string
 		LimitsLabel  string
@@ -510,7 +531,7 @@ func inspectDockerWorkspace(ctx context.Context, name string) (*dockerWorkspaceI
 	if err := json.Unmarshal(out, &config); err != nil {
 		return nil, fmt.Errorf("decode Docker workspace for %s: %w", name, err)
 	}
-	workspace := &dockerWorkspaceInspection{privileged: config.Privileged, cgroupnsMode: config.CgroupnsMode, limitsLabel: config.LimitsLabel, limits: config.Limits}
+	workspace := &dockerWorkspaceInspection{user: config.User, privileged: config.Privileged, cgroupnsMode: config.CgroupnsMode, limitsLabel: config.LimitsLabel, limits: config.Limits}
 	for _, mount := range config.Mounts {
 		switch mount.Destination {
 		case "/workspace":
@@ -518,6 +539,10 @@ func inspectDockerWorkspace(ctx context.Context, name string) (*dockerWorkspaceI
 		case dockerGitToolsMount:
 			if !mount.RW {
 				workspace.gitTools = mount.Source
+			}
+		case "/etc/passwd":
+			if !mount.RW {
+				workspace.passwd = mount.Source
 			}
 		case "/workspace/.agentflow/isolation/empty-dir", "/workspace/.agentflow/isolation/empty-file":
 			// Older containers keep these binds even when restarted.
@@ -798,8 +823,8 @@ func (s *dockerSandbox) ensureStarted(ctx context.Context) error {
 	return s.start(ctx, dockerStartReuse)
 }
 
-// RefreshWorkspaceGitTools replaces a legacy Docker container at a workspace
-// preparation boundary. Callers hold the workspace and exclude live tasks.
+// RefreshWorkspaceGitTools prepares Git mounts and the mapped Mac user at
+// a workspace boundary. An in-use legacy container stays available.
 func RefreshWorkspaceGitTools(ctx context.Context, sandbox Sandbox) error {
 	s, ok := unwrapSandbox(sandbox).(*dockerSandbox)
 	if !ok || !s.execGate.TryLock() {
@@ -850,7 +875,7 @@ const (
 func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if mode == dockerStartRefreshGitTools && (s.activeTerminals > 0 || s.started && s.gitToolsRoot != "") {
+	if mode == dockerStartRefreshGitTools && (s.activeTerminals > 0 || s.started && s.gitToolsRoot != "" && s.mappedUserReady) {
 		return nil
 	}
 	if mode == dockerStartReuse && s.started {
@@ -872,21 +897,20 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	}
 	recreate := mode == dockerStartRecreate
 	hasGitTools := false
+	mappedUser := macDockerMappedUser()
+	userReady := true
 	if container != nil {
 		if !dockerBindMatchesWorkspace(container.source, workspace) {
 			return fmt.Errorf("docker sandbox %s is bound to %s, not %s", name, container.source, workspace)
 		}
 		recreate = recreate || container.privileged != p.Privileged || p.Privileged && container.cgroupnsMode == "host" || !s.limits.matches(container)
 		hasGitTools = dockerBindMatchesWorkspace(container.gitTools, gitTools)
+		userReady = mappedUser == "" || container.user != mappedUser ||
+			dockerBindMatchesWorkspace(container.passwd, filepath.Join(gitTools, dockerMappedPasswd))
 		if mode == dockerStartRefreshGitTools && !hasGitTools {
-			// A previous Worker can detach its workspace before all Docker
-			// execs have exited. Its local activity counters are gone.
-			out, err := exec.CommandContext(ctx, "docker", "inspect", "--type", "container", "--format", "{{len .ExecIDs}}", name).CombinedOutput()
-			if err != nil {
-				return fmt.Errorf("inspect active Docker executions: %w: %s", err, out)
-			}
-			if strings.TrimSpace(string(out)) != "0" {
-				return nil
+			active, err := dockerWorkspaceHasActiveExecs(ctx, name)
+			if err != nil || active {
+				return err
 			}
 			recreate = true
 		}
@@ -894,17 +918,28 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	s.started = false
 	s.gitToolsRoot = ""
 	s.gitDistributionReady = false
-	if container != nil && !recreate && !container.legacyMasks {
-		if err := exec.CommandContext(ctx, "docker", "start", name).Run(); err == nil {
-			if err := waitDockerWorkspaceReady(ctx, name); err == nil {
-				if !p.Privileged || preparePrivilegedDockerCgroup(ctx, name) == nil {
-					if hasGitTools {
-						s.gitToolsRoot = gitTools
-					}
-					s.started = true
-					return nil
-				}
+	s.mappedUserReady = false
+	if container != nil && !recreate && !container.legacyMasks && startExistingDockerWorkspace(ctx, name, p.Privileged) {
+		if mode == dockerStartRefreshGitTools && !userReady {
+			userReady, err = dockerMappedUserExists(ctx, name)
+			if err != nil {
+				return err
 			}
+			if !userReady {
+				active, err := dockerWorkspaceHasActiveExecs(ctx, name)
+				if err != nil {
+					return err
+				}
+				recreate = !active
+			}
+		}
+		if !recreate {
+			if hasGitTools {
+				s.gitToolsRoot = gitTools
+			}
+			s.mappedUserReady = userReady
+			s.started = true
+			return nil
 		}
 	}
 	built, err := ensureDockerImage(ctx, workspace, s.dockerfile)
@@ -934,9 +969,21 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 		if err != nil {
 			return fmt.Errorf("inspect sandbox image user: %w: %s", err, strings.TrimSpace(string(configured)))
 		}
-		user, _, _ := strings.Cut(strings.TrimSpace(string(configured)), ":")
+		configuredUser := strings.TrimSpace(string(configured))
+		user, _, _ := strings.Cut(configuredUser, ":")
 		if user == "" || user == "root" || user == "0" {
-			args = append(args, "--user", fmt.Sprintf("%d:%d", os.Geteuid(), os.Getegid()))
+			configuredUser = fmt.Sprintf("%d:%d", os.Geteuid(), os.Getegid())
+			args = append(args, "--user", configuredUser)
+		}
+		if mappedUser != "" && configuredUser == mappedUser {
+			passwd, err := prepareDockerMappedPasswd(ctx, image, gitTools)
+			if err != nil {
+				dropEphemeralDockerImage(built)
+				return err
+			}
+			if passwd != "" {
+				args = append(args, "--mount", "type=bind,src="+passwd+",dst=/etc/passwd,readonly")
+			}
 		}
 	}
 	network := strings.TrimSpace(os.Getenv("AGENTFLOW_DOCKER_NETWORK"))
@@ -1029,7 +1076,28 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	}
 	s.started = true
 	s.gitToolsRoot = gitTools
+	s.mappedUserReady = true
 	return nil
+}
+
+func startExistingDockerWorkspace(ctx context.Context, name string, privileged bool) bool {
+	if err := exec.CommandContext(ctx, "docker", "start", name).Run(); err != nil {
+		return false
+	}
+	if err := waitDockerWorkspaceReady(ctx, name); err != nil {
+		return false
+	}
+	return !privileged || preparePrivilegedDockerCgroup(ctx, name) == nil
+}
+
+// A previous worker can detach its workspace before all Docker execs have
+// exited. Check the daemon before refreshing the workspace's Git mounts.
+func dockerWorkspaceHasActiveExecs(ctx context.Context, name string) (bool, error) {
+	out, err := exec.CommandContext(ctx, "docker", "inspect", "--type", "container", "--format", "{{len .ExecIDs}}", name).CombinedOutput()
+	if err != nil {
+		return false, fmt.Errorf("inspect active Docker executions: %w: %s", err, out)
+	}
+	return strings.TrimSpace(string(out)) != "0", nil
 }
 
 const privilegedDockerCgroupSetupScript = `set -eu
