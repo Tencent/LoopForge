@@ -646,6 +646,8 @@ export default function App() {
     runId: chat.session?.runId,
     onLinkIssue: chat.linkIssue,
     references: historyReferences,
+    // Runs already loaded for this conversation name a run card's LOOP and node.
+    runs: conversationRuns,
     repositorySelections,
     onRepositorySelection: (id, ids, projectId) =>
       setRepositorySelections((old) => ({ ...old, [id]: { ids, projectId } })),

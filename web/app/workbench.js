@@ -1248,7 +1248,7 @@ function bindCredentialPanel(panel){
     const probe=event.target.closest?.('[data-catalog-probe]');
     if(probe&&event.key==='Escape'){event.preventDefault();event.stopPropagation();credentialCatalogAction('probe-close',null,probe.closest('[data-credential-catalog]'));return}
     const input=event.target.closest?.('.credential-editor-form input, .credential-editor-form select');
-    if(input&&event.key==='Enter'&&!probe){event.preventDefault();const save=input.closest('.credential-editor-form').querySelector('[data-credential-act="save"]');if(!save.disabled)save.click()}
+    if(input&&event.key==='Enter'&&!event.isComposing&&event.keyCode!==229&&!probe){event.preventDefault();const save=input.closest('.credential-editor-form').querySelector('[data-credential-act="save"]');if(!save.disabled)save.click()}
   };
   panel.onpointerdown=event=>{
     const grip=event.target.closest?.('[data-catalog-grip]');if(grip)startCredentialCatalogDrag(event,grip);
@@ -1515,7 +1515,7 @@ function credentialWizardKeydown(event){
     if(index<0||(event.shiftKey&&index===0)||(!event.shiftKey&&index===items.length-1)){event.preventDefault();items[event.shiftKey?items.length-1:0].focus({preventScroll:true})}
     return;
   }
-  if(event.key==='Enter'&&event.target.matches?.('#credentialWizard .credential-pane input')){event.preventDefault();advanceCredentialWizard()}
+  if(event.key==='Enter'&&!event.isComposing&&event.keyCode!==229&&event.target.matches?.('#credentialWizard .credential-pane input')){event.preventDefault();advanceCredentialWizard()}
 }
 function selectCredentialWizardKind(key){
   const wizard=credentialWizard;if(!wizard||wizard.kind===key)return;
