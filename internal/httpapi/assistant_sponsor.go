@@ -21,7 +21,7 @@ const (
 )
 
 func errAssistantSponsoredModel(label string, models []string) string {
-	return "未配置个人 " + label + " API Key 时只能使用平台管理员允许的模型（" + strings.Join(models, "、") + "）。要使用其他模型，请先在个人配置中配置自己的 " + label + " API Key"
+	return "平台共享 " + label + " 允许的模型（" + strings.Join(models, "、") + "）。使用其他模型时，请选择已配置个人凭据的执行器"
 }
 
 // assistantSharedKey returns the CodeBuddy key users without their own borrow.
@@ -107,6 +107,24 @@ func assistantSharedEngineModels(r *repo.Store, user domain.User) map[string][]s
 		shared[engine] = key.Models
 	}
 	return shared
+}
+
+// assistantSharedPickerModels preserves the administrator's allowed order and
+// keeps known model metadata for the single-executor picker.
+func assistantSharedPickerModels(engine string, models []assistantModel, allowed []string) []assistantModel {
+	byID := make(map[string]assistantModel, len(models))
+	for _, model := range models {
+		byID[model.ID] = model
+	}
+	listed := make([]assistantModel, 0, len(allowed))
+	for _, id := range allowed {
+		model, ok := byID[id]
+		if !ok {
+			model = assistantModel{ID: id, Name: id, Engine: engine, Family: assistantModelFamily(id, engine)}
+		}
+		listed = append(listed, model)
+	}
+	return listed
 }
 
 // assistantSponsoredModelFor limits shared-key turns to the allowed models.

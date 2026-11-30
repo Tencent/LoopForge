@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { validCustomModelID } from "./engines";
 import HarnessIcon from "./HarnessIcon";
 import ModelProviderIcon from "./ModelProviderIcon";
 import { usePanelPresence } from "./usePanelPresence";
@@ -8,7 +9,7 @@ import "./model-picker.css";
 const unavailable = (model) => !!(model.disabled || model.unavailable);
 const menuWidth = 240;
 
-export default function ModelPicker({ models, value, label, open: requestedOpen, disabled = false, onOpenChange, onSelect }) {
+export default function ModelPicker({ models, value, label, open: requestedOpen, disabled = false, onOpenChange, onSelect, onCustomModel }) {
   const open = requestedOpen && !disabled;
   const trigger = useRef(null);
   const panel = useRef(null);
@@ -19,6 +20,9 @@ export default function ModelPicker({ models, value, label, open: requestedOpen,
   const presence = usePanelPresence(open, 180);
   const [query, setQuery] = useState("");
   const [position, setPosition] = useState({ top: 0, left: 0, width: menuWidth, maxHeight: 420, placement: "top" });
+  const manual = !!onCustomModel && !models.length;
+  const customID = query.trim();
+  const searchLabel = manual ? "模型 ID" : "搜索模型";
   const current = models.find((model) => model.id === value);
   const filtered = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
@@ -118,6 +122,12 @@ export default function ModelPicker({ models, value, label, open: requestedOpen,
     callbacks.current.onSelect(model.id);
     callbacks.current.onOpenChange(false);
   }
+  function chooseCustom() {
+    if (validCustomModelID(customID) && onCustomModel(customID)) {
+      callbacks.current.onOpenChange(false);
+      trigger.current?.focus({ preventScroll: true });
+    }
+  }
   function keyDown(event) {
     if (event.isComposing || event.nativeEvent?.isComposing) return;
     if (event.key === "Escape") {
@@ -136,12 +146,13 @@ export default function ModelPicker({ models, value, label, open: requestedOpen,
     const inSearch = event.target === search.current;
     if (inSearch && event.key === "Enter") {
       event.preventDefault();
-      choose(filtered.find((model) => !unavailable(model)));
+      if (manual) chooseCustom();
+      else choose(filtered.find((model) => !unavailable(model)));
       return;
     }
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key) ||
         (inSearch && ["Home", "End"].includes(event.key))) return;
-    const items = [...(panel.current?.querySelectorAll('[role="menuitemradio"]:not(:disabled)') || [])];
+    const items = [...(panel.current?.querySelectorAll('[role^="menuitem"]:not(:disabled)') || [])];
     if (!items.length) return;
     event.preventDefault();
     const index = items.indexOf(document.activeElement);
@@ -162,7 +173,7 @@ export default function ModelPicker({ models, value, label, open: requestedOpen,
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={presence.mounted ? identity : undefined}
-        disabled={disabled || !models.length}
+        disabled={disabled || (!models.length && !manual)}
         onClick={() => onOpenChange(!open)}
         onKeyDown={(event) => {
           if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -172,7 +183,7 @@ export default function ModelPicker({ models, value, label, open: requestedOpen,
         }}
       >
         <ModelProviderIcon model={current || value} size={20} />
-        <span className="model-picker-label">{label || current?.name || "模型"}</span>
+        <span className="model-picker-label">{manual && !value ? "输入模型 ID" : label || current?.name || "模型"}</span>
         <HarnessIcon name="chevron-down" size={12} />
       </button>
       {presence.mounted ? createPortal(
@@ -191,11 +202,16 @@ export default function ModelPicker({ models, value, label, open: requestedOpen,
         >
           <label className="grasp-model-search" data-icon-motion-host="">
             <HarnessIcon name="search" size={16} />
-            <input ref={search} type="text" aria-label="搜索模型" placeholder="搜索模型" value={query} onChange={(event) => setQuery(event.target.value)} />
-            {query ? <button type="button" className="model-search-clear" aria-label="清空搜索" onClick={() => { setQuery(""); search.current?.focus(); }}><HarnessIcon name="close" size={13} /></button> : null}
+            <input ref={search} type="text" aria-label={searchLabel} placeholder={searchLabel} value={query} onChange={(event) => setQuery(event.target.value)} />
+            {query ? <button type="button" className="model-search-clear" aria-label={manual ? "清空模型 ID" : "清空搜索"} onClick={() => { setQuery(""); search.current?.focus(); }}><HarnessIcon name="close" size={13} /></button> : null}
           </label>
           <div className="grasp-model-options">
-            {filtered.length ? filtered.map((model) => (
+            {manual ? (
+              <button type="button" className="grasp-model-option" role="menuitem" disabled={!validCustomModelID(customID)} onClick={chooseCustom}>
+                <HarnessIcon name="check" size={16} />
+                <span className="model-option-copy"><strong>使用此模型 ID</strong></span>
+              </button>
+            ) : filtered.length ? filtered.map((model) => (
               <button
                 type="button"
                 key={model.id}

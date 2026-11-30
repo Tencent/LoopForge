@@ -36,9 +36,10 @@ Use `AGENTFLOW_MYSQL_DSN` for your own MySQL deployment. A fresh account command
 ## Choosing an executor
 
 - The model pickers for requirement clarification, Bot replies, LOOP notification reports, run evaluation, and scheduled AI tasks accept models from the supported CLIs. API clients can send `codex:<model>`, `claude-code:<model>` or another CLI-prefixed model ID. Legacy bare model IDs remain CodeBuddy IDs. An omitted model or bare `default` uses the execution account's personal default when available. The existing CodeBuddy default takes precedence in the fallback order. A concrete model is passed unchanged to its CLI.
+- A new chat can also resolve a bare model ID that appears in exactly one configured personal CLI catalog when no personal or permitted shared CodeBuddy selection applies. Passing the CLI explicitly avoids ambiguity. Asset evolution proposals use the requester's personal CLI credentials. LOOP optimization can use an allowed shared CodeBuddy model when the selection permits it.
 - In **Personal configuration**, add Git credentials for each repository host and executor credentials for each CLI you use. Git selects credentials by the repository protocol, host, and port. The first configured executor becomes the personal default. You can change it and choose a default model, reasoning effort, and chat approval mode. CodeBuddy accepts an optional Base URL alongside its network environment. Leave the URL blank to use the environment's official endpoint. A custom CodeBuddy URL on a remote execution machine requires Runner 0.11.2 or later.
 - Clarification uses the assignee's credentials, falling back to the project owner when unassigned. Bot replies use the bound sender, reports use the responsible account on the run, and evaluation uses the requesting account. Assisted approval uses the turn's CLI and selected model.
-- LOOP roles and static previews can each select a CLI. CodeBuddy remains the default for newly created roles and static previews. To use a built-in template with another CLI, copy it into a project and update its roles, or edit the template as a platform administrator.
+- LOOP roles and static previews can each select a CLI. Built-in delivery templates and unpinned roles inherit the responsible user's executor. Older roles and previews with a concrete model but no executor retain their CodeBuddy interpretation.
 - Set `AGENTFLOW_BASELINE_ALIGN_EXECUTOR=codex` on the platform to run the scheduled baseline conflict resolver with Codex. The setting takes a built-in executor ID, including `claude` for Claude Code. The resolver defaults to CodeBuddy when this setting is empty. New runs record the configured executor in their snapshot.
 - To omit CodeBuddy from a source build, pass `--build-arg CODEBUDDY_PACKAGE=` to Docker or prefix the development Compose build with `CODEBUDDY_PACKAGE=`. Use that image as `AGENTFLOW_ISOLATED_IMAGE` for platform sandboxes. Without a shared image, set `AGENTFLOW_SKIP_CODEBUDDY_INSTALL=1` for the built-in fallback Dockerfile. Custom Dockerfiles manage their own packages. With that flag the default managed CLI list also omits CodeBuddy. Set `AGENTFLOW_MANAGED_CLIS` to manage an explicit list of providers.
 - Tracker MCP authentication uses explicit catalog headers or the deployment's `AGENTFLOW_MCP_TOKEN`. Project-scoped trackers use their own MCP authorization headers.
@@ -127,10 +128,11 @@ Enable this setting on machines whose users are trusted to run privileged worklo
 
 ### Docker sandbox resource limits
 
-Set CPU and memory limits under **Advanced settings** in a Docker sandbox's
-configuration. Each new run or conversation workspace records those settings in
-its sandbox snapshot. To use profile limits on a remote execution machine,
-upgrade it to Runner 0.12.6 or later.
+Set CPU, memory, and storage limits under **Advanced settings** in a Docker
+sandbox's configuration. Each new run or conversation workspace records those
+settings in its sandbox snapshot. CPU and memory profile limits require Runner
+0.12.6 or later. Storage quotas on a remote execution machine require a Runner
+build that supports `storageMiB`.
 
 Set machine-wide caps in the environment of each platform process or Runner
 that starts Docker sandboxes. With the published Compose stack, set these
@@ -143,12 +145,21 @@ daemon's default.
 |---|---|
 | `AGENTFLOW_DOCKER_SANDBOX_CPU_MILLICORES` | CPU bandwidth. `1000` is one CPU. The minimum enabled value is `10`. |
 | `AGENTFLOW_DOCKER_SANDBOX_MEMORY_MIB` | Memory in MiB. The minimum enabled value is `6`. Swap follows the Docker daemon's policy. |
+| `AGENTFLOW_DOCKER_SANDBOX_STORAGE_MIB` | Container writable layer in MiB. The minimum enabled value is `1`. |
 | `AGENTFLOW_DOCKER_SANDBOX_PIDS` | Total tasks, including threads. |
 
-Docker applies the budget to the whole workspace container, including terminal
-sessions and later `docker exec` commands. When a container's effective limits change,
-LoopForge replaces the container the next time it opens the sandbox. The bind
-mounted checkout survives. The daemon must support the requested controllers.
+Docker applies CPU, memory, and PID limits to the whole workspace container,
+including terminal sessions and later `docker exec` commands. The daemon must
+support the requested controllers. When a container's configured limits change,
+LoopForge replaces it the next time it opens the sandbox. The bind-mounted
+checkout survives.
+
+Storage quotas use [Docker's size option](https://docs.docker.com/reference/cli/docker/container/run/#storage-opt)
+for the writable layer. The bind-mounted `/workspace` uses the host file
+system's quota policy. With `overlay2`, the Docker data directory must be on XFS
+mounted with `pquota`. LoopForge logs and skips the quota when the storage
+driver or file system lacks quota support or when Docker uses the containerd
+image store. Other creation errors are reported normally.
 
 Image builds and browser sidecars run separately from the workspace container.
 
