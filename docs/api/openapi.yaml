@@ -5686,6 +5686,7 @@ components:
           enum: [backlog, todo, in_progress, in_review, done, blocked, cancelled, closed]
         priority:
           type: string
+          description: One of urgent, high, medium or low; written values are matched case-insensitively and stored in lowercase. Create defaults to medium; an update that omits it or sends an empty string keeps the stored priority. Any other value is rejected with 400. A record saved before this validation may still return an older value, and echoing that stored value back unchanged is accepted.
         assigneeType:
           type: string
           enum: [member, agent]
