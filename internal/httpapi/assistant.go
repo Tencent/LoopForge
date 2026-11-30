@@ -1883,11 +1883,13 @@ func assistantPlanResultNounAt(line string, i int) bool {
 		}
 		// "等待 CI 结果。", "查看构建结果。" or "输出最终结果。" waits for,
 		// reads or writes the result that closes the line; it reports none.
+		// "导出结果到 CSV。" or "把结果发给你。" names where the result goes.
 		end := strings.TrimSpace(line[i+len("结果"):])
-		return (end == "" || assistantPlanClauseEnd.MatchString(end)) && assistantPlanActOnResult.MatchString(clause)
-	case strings.HasPrefix(line[i:], "显示"):
-		// "显示所有成员。" opens with the imperative; "日志显示…" or "结果
-		// 显示…" reports what something shows.
+		return (end == "" || assistantPlanClauseEnd.MatchString(end) || assistantPlanResultDestination.MatchString(end)) &&
+			assistantPlanActOnResult.MatchString(clause)
+	case strings.HasPrefix(line[i:], "显示"), strings.HasPrefix(line[i:], "返回"):
+		// "显示所有成员。" or "返回结果。" opens with the imperative; "日志
+		// 显示…" or "接口返回…" reports what something shows or returns.
 		return i == 0
 	case strings.HasPrefix(line[i:], "完成"):
 		// "等构建完成。" or "等待 CI 完成。" waits for the completion.
@@ -1901,7 +1903,11 @@ var assistantPlanClauseEnd = regexp.MustCompile(`^[。.!！]$`)
 
 // assistantPlanActOnResult opens a clause whose action takes the result that
 // closes it as its object.
-var assistantPlanActOnResult = regexp.MustCompile(`^(?:等待?|等一下|查看|看看|看一下|拿|获取|收集|输出|给出|发出?|发送|展示|贴出|列出|对比|比较|整理|汇总|核对|分析|记录|写出|汇报|报告|告诉你?)`)
+var assistantPlanActOnResult = regexp.MustCompile(`^(?:等待?|等一下|查看|看看|看一下|拿|获取|收集|输出|给出|发出?|发送|展示|贴出|列出|对比|比较|整理|汇总|核对|分析|记录|写出|写入|汇报|报告|告诉你?|导出|保存|存下?|上传|下载|打印|回复|返回|提交|同步|推送|转发|附上|粘贴|复制|反馈|分享|公布|呈现)`)
+
+// assistantPlanResultDestination follows a result a step sends somewhere,
+// as "到 CSV" in "导出结果到 CSV。"; "结果是…" or "结果为空" report it.
+var assistantPlanResultDestination = regexp.MustCompile(`^(?:到|至|给|进|入)`)
 
 // assistantPlanAwaitStart opens a clause that waits for something to happen
 // ("等构建完成"); "等了很久才完成" reports the wait and carries 了.

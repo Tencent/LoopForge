@@ -226,6 +226,7 @@ func TestAssistantMultiLinePlanBeforeToolsStillContinues(t *testing.T) {
 		{"result closing a step", "result-closing-step", `我先看一下。\n输出最终结果。`},
 		{"imperative 显示", "show-step", `我先看一下。\n显示所有成员。`},
 		{"wait for completion", "await-completion-step", `我先看一下。\n等构建完成。`},
+		{"result sent somewhere", "result-destination-step", `我先看一下。\n导出结果到 CSV。`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runMultiLinePlanCase(t, tc.session, tc.plan, "2", "均在正常运行")
@@ -434,6 +435,17 @@ func TestAssistantProgressOnlyRequiresPlanLines(t *testing.T) {
 		{"我先看一下。\n显示所有成员。", true},
 		{"我先看一下。\n等构建完成。", true},
 		{"我先看一下。\n等待 CI 完成。", true},
+		{"我先看一下。\n导出结果到 CSV。", true},
+		{"我先看一下。\n保存结果到文件。", true},
+		{"我先看一下。\n上传结果。", true},
+		{"我先看一下。\n打印结果。", true},
+		{"我先看一下。\n回复结论。", true},
+		{"我先看一下。\n返回结果。", true},
+		{"我先看一下。\n接口返回结果为空。", false},
+		{"我先看一下。\n返回结果是空的。", false},
+		{"我先看一下。\n导出的结果在 CSV 里。", false},
+		{"我先看一下。\n导出结果为 3 行。", false},
+		{"我先看一下。\n接口返回 404。", false},
 		{"我先看一下。\n结果显示 3 个失败。", false},
 		{"我先看一下。\n对比结果一致。", false},
 		{"我先看一下。\n对比结果：两个分支相同。", false},
