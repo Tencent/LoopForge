@@ -56,6 +56,20 @@ export function matchArtifactForStep(step, artifacts = []) {
     stepTextTokens([step.detail, step.text, step.output].filter(Boolean).join(" ")),
   );
   if (!tokens.size) return null;
+  const exact = matchStepTokens(tokens, artifacts);
+  if (exact) return exact;
+
+  // Chinese action text commonly touches the path. Try the path that follows
+  // the verb only after testing the entire token (it can itself be a filename).
+  const afterVerb = new Set();
+  for (const token of tokens) {
+    const match = token.match(/^(?:请|已|正在|将)?(?:写入|读取|查看|打开|生成|保存|编辑|修改|更新|导出|创建)(.+)$/u);
+    if (match) afterVerb.add(normalizePath(match[1]));
+  }
+  return matchStepTokens(afterVerb, artifacts);
+}
+
+function matchStepTokens(tokens, artifacts) {
   const tokenHits = (want) =>
     tokens.has(want) || [...tokens].some((token) => token.endsWith(`/${want}`));
   for (const artifact of artifacts) {

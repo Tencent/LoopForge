@@ -11,6 +11,15 @@ describe("matchArtifactForStep", () => {
     expect(matchArtifactForStep({ detail: "查看 plan.md，继续改" }, artifacts)).toBe(artifacts[0]);
   });
 
+  it("matches a path next to a Chinese action without changing full filename matches", () => {
+    for (const detail of ["查看plan.md", "写入plan.md", "生成plan.md，继续", "打开drafts/plan.md"]) {
+      expect(matchArtifactForStep({ detail }, artifacts)).toBe(artifacts[0]);
+    }
+    const literal = { path: "docs/查看plan.md", name: "查看plan.md" };
+    expect(matchArtifactForStep({ detail: "查看plan.md" }, [...artifacts, literal])).toBe(literal);
+    expect(matchArtifactForStep({ detail: "查看old-plan.md" }, artifacts)).toBeNull();
+  });
+
   it("ignores longer file names that merely contain the artifact name", () => {
     expect(matchArtifactForStep({ detail: "cat drafts/old-plan.md" }, artifacts)).toBeNull();
     expect(matchArtifactForStep({ detail: "Write notes/test-plan.md" }, artifacts)).toBeNull();
