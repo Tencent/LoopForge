@@ -13,7 +13,7 @@
       "order": 2,
       "id": "skill-review",
       "state": "partial",
-      "reason": "Prior two source directory reviews plus four exact-version official manifest probes; one downloaded systematic-debugging ZIP quarantined for unlisted _meta.json. No approved marketplace package."
+      "reason": "Fifteen distinct manifest probes, thirteen quarantined ZIPs, thirteen Ed25519 signatures cross-checked with OpenSSL, eleven full signed-archive audits matching 133 publisher files. Two localized packages rejected for slug mismatch; two generic replacement packages fail relevance. Six full text self-reviews. Wave 4 finds missing proprietary license terms, backend stack-specific scope and log-analysis version/path/output concerns. All thirteen key chronology anomalies unresolved. No certification."
     },
     {
       "order": 3,
@@ -74,9 +74,18 @@
     "officialQueriesPlanned": 113,
     "officialDistinctIdentities": 1359,
     "officialTargetsWithCandidates": 50,
-    "officialManifestProbes": 4,
-    "officialDownloadedQuarantined": 1,
-    "officialIntegrityRejected": 1
+    "officialManifestProbes": 15,
+    "officialDownloadedQuarantined": 13,
+    "officialIntegrityRejected": 4,
+    "officialSignedContentVerified": 11,
+    "officialSignedPublisherFiles": 133,
+    "officialKeyChronologyAnomalies": 13,
+    "officialPrimitiveSignaturesVerified": 13,
+    "officialSignedIdentityRejected": 2,
+    "officialCompleteTextSelfReviews": 6,
+    "officialRelevanceRejected": 2,
+    "devExpertHookScriptsTriaged": 31,
+    "devExpertRegisteredHookScripts": 28
   },
-  "notes": "Status ledger is informational; human verification and actual evidence required. No self-certification."
+  "notes": "Status ledger is informational; officialIntegrityRejected counts legacy strict ZIP-only rejections (unlisted registry envelope), not failed cryptographic signatures. Human verification and actual evidence required. No self-certification."
 }
