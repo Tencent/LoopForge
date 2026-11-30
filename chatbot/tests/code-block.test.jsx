@@ -137,6 +137,17 @@ describe("code block reference parsing and syntax highlighting", () => {
       isReference: true,
       visual: false,
     });
+    expect(parseCodeBlockMeta("Go", "Projects/main.go:7")).toMatchObject({
+      filePath: "Go Projects/main.go", language: "go", startLine: 7,
+    });
+    expect(parseCodeBlockMeta("C", "Programs/a.c:3").filePath).toBe("C Programs/a.c");
+    expect(parseCodeBlockMeta("Python", "Scripts/run.py:3").filePath).toBe("Python Scripts/run.py");
+    expect(parseCodeBlockMeta("go", "Projects/main.go:7")).toMatchObject({
+      filePath: "Projects/main.go", language: "go", startLine: 7,
+    });
+    expect(parseCodeBlockMeta("Go", "./Projects/main.go:7")).toMatchObject({
+      rawPath: "./Projects/main.go", language: "go", startLine: 7,
+    });
     // an unknown first word is still part of a path that contains spaces
     expect(parseCodeBlockMeta("My", "Docs/notes.md:3")).toMatchObject({
       filePath: "My Docs/notes.md",

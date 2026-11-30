@@ -417,7 +417,11 @@ export function parseCodeBlockMeta(rawLang = "", rawMeta = "") {
 
   // Case 4a: language + filepath:startLine-endLine or filepath#LstartLine-LendLine in meta
   // (e.g. ```python textkit/strings.py:4-18). The language token is not part of the path.
-  if (langToken && metaText && isKnownLanguageToken(langToken)) {
+  // Markdown splits a directory such as "Go Projects/main.go" at the space.
+  // A lowercase language tag or an explicit ./ still selects the separate path.
+  const startsNamedDirectory =
+    /^[A-Z][a-z]*$/.test(langToken) && /^[A-Z][^/\\]*[/\\]/.test(metaText);
+  if (langToken && metaText && isKnownLanguageToken(langToken) && !startsNamedDirectory) {
     const suffixed = parseTrailingLineSuffix(metaText);
     if (
       suffixed.startLine &&
@@ -475,6 +479,7 @@ export function parseCodeBlockMeta(rawLang = "", rawMeta = "") {
   if (
     langToken &&
     metaText &&
+    !startsNamedDirectory &&
     looksLikeFilePath(metaText) &&
     inferLanguageFromPath(metaText)
   ) {

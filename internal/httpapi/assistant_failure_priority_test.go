@@ -24,6 +24,13 @@ func TestAssistantFailureClassifiesErrorBeforeStderrNoise(t *testing.T) {
 		// DeepSeek answers 402 "Insufficient Balance"; these are the texts DeepSeek Harness and Pi report.
 		{"deepseek harness out of balance", errors.New("DeepSeek Harness 运行结束：error; stderr=[llm-deepseek-api-key] model listing from https://api.deepseek.com/models loaded 2 model(s), skipped 0 row(s) | dsh: QUOTA: Insufficient Balance (request_id: fd02037b)"), "QUOTA_EXCEEDED"},
 		{"pi out of balance", errors.New(`402: {"message":"Insufficient Balance (request_id: 5a126a1d)","type":"insufficient_balance_error","param":null,"code":"invalid_request_error"}; stderr=Warning: No project session found with id '283f1d94'; creating a new session with that id.`), "QUOTA_EXCEEDED"},
+		{"duration is not payment status", errors.New("connection status 4029ms"), "GENERATION_FAILED"},
+		{"unrelated status suffix", errors.New("exit status 1; stderr=status 402ms"), "CLI_EXIT_NONZERO"},
+		{"numeric provider status", errors.New("unexpected status code 402:"), "QUOTA_EXCEEDED"},
+		{"auth after retry payment warning", errors.New("retry: HTTP 402 Payment Required; final status 401 Unauthorized"), "AUTHENTICATION_FAILED"},
+		{"provider credit wording", errors.New("Insufficient credits"), "QUOTA_EXCEEDED"},
+		{"provider account wording", errors.New("Insufficient account balance"), "QUOTA_EXCEEDED"},
+		{"assigned provider status", errors.New("status=402"), "QUOTA_EXCEEDED"},
 		{"http 402 payment required", errors.New("unexpected status 402 Payment Required"), "QUOTA_EXCEEDED"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
