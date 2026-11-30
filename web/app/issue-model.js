@@ -340,7 +340,10 @@ function deliveryLocked(i){return String(i?.deliveryState||'').toLowerCase()==='
 function issueManuallyClosed(i){return String(i?.status||'').toLowerCase()==='closed'&&String(i?.closeSource||'').toLowerCase()!=='external'}
 function issueExternalState(i){return String(i?.externalRef?.externalState||'').trim().toLowerCase()}
 function issueExternalReopened(i){
-  return i?.status==='closed'&&i.closeSource==='external'&&['open','opened','reopened','已打开'].includes(issueExternalState(i));
+  // Trackers reopen into their own states (TAPD: progressing/new/status_N),
+  // so anything that is not closed counts, matching ReopenDeliveredIssue.
+  const s=issueExternalState(i);
+  return i?.status==='closed'&&i.closeSource==='external'&&!!i.externalRef&&!['closed','已关闭'].includes(s);
 }
 function issueCanReopen(i){
   return issueExternalReopened(i)||(!issueTrackerClosed(i)&&(issueManuallyClosed(i)||deliveryLocked(i)));

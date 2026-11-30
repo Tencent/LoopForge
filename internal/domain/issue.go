@@ -350,11 +350,11 @@ func (i Issue) ExecutionBlockedReason() string {
 	if i.ManuallyClosed() {
 		return "工作项已关闭，请先重新打开后再触发 LOOP"
 	}
-	if i.Status == "closed" && i.CloseSource == "external" && i.ExternalRef != nil {
-		switch strings.ToLower(strings.TrimSpace(i.ExternalRef.ExternalState)) {
-		case "open", "opened", "reopened", "已打开":
-			return "外部工作项已重新打开，请在平台重新打开工作项后再触发 LOOP"
-		}
+	// The tracker may reopen an item into any of its own non-closed states
+	// (TAPD uses progressing/new/status_N), so ask TrackerClosed instead of
+	// listing the state names the way the reopen endpoint already does.
+	if i.Status == "closed" && i.CloseSource == "external" && i.ExternalRef != nil && !i.TrackerClosed() {
+		return "外部工作项已重新打开，请在平台重新打开工作项后再触发 LOOP"
 	}
 	if i.TrackerClosed() || (i.Status == "closed" && i.CloseSource == "external") {
 		return "外部工作项已关闭，请先在外部系统重新打开"
