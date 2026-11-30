@@ -295,11 +295,35 @@ func TestRequirementOverallIgnoresFinishedOrphanLanes(t *testing.T) {
 		t.Fatalf("running orphan lane must keep the requirement active: %q %#v", snap.Overall.Status, snap.Lanes)
 	}
 	// A dispatch that never produced a run (a rejected dispatch leaves a failed
-	// task) marks the bound lane started/active, but the console still shows the
-	// orphan lane's failure; the two must agree.
+	// task) must not hide the earlier run's failure in the overall status.
 	failedTask := domain.Task{ID: "task-new", IssueID: issue.ID, WorkflowID: bound.ID, Status: "failed", CreatedAt: now.Add(time.Minute)}
 	if snap := BuildRequirementSnapshot(issue, domain.Project{}, []domain.Run{failedOld}, []domain.Task{failedTask}, workflows, now.Add(2*time.Minute)); snap.Overall.Status != "attention" {
 		t.Fatalf("a bound lane without a run must not hide the orphan failure: %q %#v", snap.Overall.Status, snap.Lanes)
+	}
+}
+
+func TestRequirementTaskWithoutRunShowsOnlyPendingWorkAsActive(t *testing.T) {
+	now := time.Now().UTC()
+	issue := domain.Issue{ID: "iss-task", WorkflowID: "selected"}
+	for _, tc := range []struct {
+		status string
+		active bool
+	}{{"failed", false}, {"cancelled", false}, {"succeeded", false}, {"queued", true}, {"dispatched", true}, {"running", true}} {
+		t.Run(tc.status, func(t *testing.T) {
+			task := domain.Task{ID: "task", IssueID: issue.ID, WorkflowID: issue.WorkflowID, Status: tc.status, CreatedAt: now}
+			snapshot := BuildRequirementSnapshot(issue, domain.Project{}, nil, []domain.Task{task}, nil, now)
+			want := "not_started"
+			if tc.active {
+				want = "active"
+			}
+			if len(snapshot.Lanes) != 1 {
+				t.Fatalf("lanes = %+v", snapshot.Lanes)
+			}
+			lane := snapshot.Lanes[0]
+			if lane.Started != tc.active || lane.Status != want || lane.LatestTaskID != task.ID {
+				t.Fatalf("task %s: started=%v status=%s latest=%s", tc.status, lane.Started, lane.Status, lane.LatestTaskID)
+			}
+		})
 	}
 }
 

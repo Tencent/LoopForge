@@ -136,9 +136,10 @@ func withSOPBinding(lane domain.RequirementLane, binding domain.IssueSOPBinding)
 
 func buildRequirementLanes(issue domain.Issue, project domain.Project, runs []domain.Run, nested map[string][]domain.Run, tasks []domain.Task, workflows map[string]domain.WorkflowDefinition, now time.Time) []domain.RequirementLane {
 	type wfAcc struct {
-		lane      domain.RequirementLane
-		latest    time.Time
-		latestRun domain.Run
+		lane           domain.RequirementLane
+		latest         time.Time
+		latestRun      domain.Run
+		hasPendingTask bool
 	}
 	byWF := map[string]*wfAcc{}
 	accumulate := func(workflowID string, workflow domain.WorkflowDefinition) *wfAcc {
@@ -191,6 +192,10 @@ func buildRequirementLanes(issue domain.Issue, project domain.Project, runs []do
 		if acc == nil {
 			continue
 		}
+		switch task.Status {
+		case "queued", "dispatched", "running":
+			acc.hasPendingTask = true
+		}
 		if acc.latest.IsZero() || task.CreatedAt.After(acc.latest) {
 			acc.lane.LatestTaskID = task.ID
 		} else if acc.lane.LatestRunID != "" {
@@ -209,7 +214,7 @@ func buildRequirementLanes(issue domain.Issue, project domain.Project, runs []do
 			if acc.lane.Status == "active" && stagesWaitForHuman(acc.lane.Stages) {
 				acc.lane.Status = "waiting"
 			}
-		} else if acc.lane.LatestTaskID != "" {
+		} else if acc.hasPendingTask {
 			acc.lane.Started = true
 			acc.lane.Status = "active"
 			if len(acc.lane.Stages) == 0 {
