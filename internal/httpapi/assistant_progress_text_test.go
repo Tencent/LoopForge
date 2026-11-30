@@ -214,6 +214,9 @@ func TestAssistantMultiLinePlanBeforeToolsStillContinues(t *testing.T) {
 		{"scan precondition", "scan-precondition-step", `我先看一下。\n扫描到本地目录后比较差异。`},
 		{"completion precondition", "completion-step", `我先看一下。\n下载完成后运行脚本。`},
 		{"completion check", "completion-check-step", `我先看一下。\n部署完成后验证接口是否正常。`},
+		{"step outside the verb list", "bare-step", `我先看一下。\n重启服务。`},
+		{"embedded who question", "who-step", `我先看一下。\n看看谁改了配置。`},
+		{"until goal", "until-step", `我先看一下。\n直到单测全部通过。`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runMultiLinePlanCase(t, tc.session, tc.plan, "2", "均在正常运行")
@@ -231,6 +234,8 @@ func TestAssistantPlanOpeningWithVerdictIsTheAnswer(t *testing.T) {
 	runMultiLinePlanCase(t, "status-answer", `我先看一下。\n接口超时。`, "1", "接口超时")
 	runMultiLinePlanCase(t, "clean-state-answer", `我先看一下。\n工作区已经干净。`, "1", "工作区已经干净")
 	runMultiLinePlanCase(t, "completion-answer", `我先看一下。\n部署完成后接口返回 200。`, "1", "接口返回 200")
+	runMultiLinePlanCase(t, "statement-answer", `我先看一下。\n配置没改过。`, "1", "配置没改过")
+	runMultiLinePlanCase(t, "announced-answer", `我先说结论：\n可以合并。`, "1", "可以合并")
 }
 
 func runMultiLinePlanCase(t *testing.T, session, plan, wantCalls, wantBody string) {
@@ -342,6 +347,42 @@ func TestAssistantProgressOnlyRequiresPlanLines(t *testing.T) {
 		{"我先看一下。\n拉取最新代码耗时 5 秒。", false},
 		{"我先看一下。\n这次打开配置文件耗时 3 秒。", false},
 		{"我先看一下。\n对两个服务运行测试，发现三个错误。", false},
+		// A step with an action outside assistantPlanVerb still continues
+		// the plan, as main did; a statement after the opener is the answer.
+		{"我先看一下。\n看看谁改了配置。", true},
+		{"我先看一下。\n看看配置改了没有。", true},
+		{"我先看一下。\n直到单测全部通过。", true},
+		{"我先看一下。\n统计各成员的提交数。", true},
+		{"我先看一下。\n重启服务。", true},
+		{"我先看一下。\n部署到测试环境。", true},
+		{"我先看一下。\n合并两个分支。", true},
+		{"我先看一下。\n回滚最近一次提交。", true},
+		{"我先看一下。\n调用接口获取数据。", true},
+		{"我先看一下。\n在测试库里创建需求。", true},
+		{"我先看一下。\n把日志发给你。", true},
+		{"我先看一下。\n问一下负责人改了没有。", true},
+		{"我先看一下。\n把已合并的 PR 列出来。", true},
+		{"Let me first check the repo.\nOpen the config file.", true},
+		{"我先看一下。\n配置文件在 config/app.yaml。", false},
+		{"我先看一下。\n两个小组的成员完全一样。", false},
+		{"我先看一下。\n是 alice 改的配置。", false},
+		{"我先看一下。\n配置没改过。", false},
+		{"我先看一下。\n负责人是 bob。", false},
+		{"我先看一下。\n两个服务都在线。", false},
+		{"我先看一下。\n建议用方案 A。", false},
+		{"我先看一下。\n应该是网络问题。", false},
+		{"我先看一下。\n总体上没什么问题。", false},
+		{"我先看一下。\n分支 v2 落后 main 5 个提交。", false},
+		{"我先看一下。\n仓库为空。", false},
+		{"我先看一下。\n只需改一行。", false},
+		{"我先看一下。\n由 bob 负责。", false},
+		{"我先看一下。\n等待审批中。", false},
+		{"我先看一下。\n缓存过期导致的。", false},
+		{"我先总结一下：\n合并前需要补测试。", false},
+		{"我先说结论：\n可以合并。", false},
+		{"我先说结论。\n修改超时配置即可。", false},
+		{"我先说结论：", true},
+		{"Let me first check the file.\nThe config is at app.yaml.", false},
 		{"稍等，我先检查", true},
 		{"我先看看 store.py。\n接下来我会补测试。", true},
 		{"我先读代码。\n\n接下来我将运行测试。", true},

@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"agentflow/internal/application"
@@ -1181,7 +1182,7 @@ func assistantProgressOnly(message string, messages []assistantMessage) bool {
 	// result (perfective 了, counts, dates, 结论/结果…) is an answer, and an
 	// opening that reports work already done ("我先查了…，结论如下。") is the
 	// start of an answer, not a plan.
-	opened := false
+	opened, announced := false, false
 	for line := range strings.SplitSeq(text, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -1191,10 +1192,14 @@ func assistantProgressOnly(message string, messages []assistantMessage) bool {
 			if !assistantProgressSentence(line) {
 				return false
 			}
-			opened = true
+			opened, announced = true, assistantAnnouncesAnswer(line)
 			continue
 		}
-		if !assistantProgressSentence(line) && !assistantPlanStep(line) && !assistantPlanProse(line) {
+		// "我先说结论：" followed by more lines opens the answer.
+		if announced {
+			return false
+		}
+		if !assistantProgressSentence(line) && !assistantPlanStep(line) && !assistantPlanProse(line) && !assistantPlanBareStep(line) {
 			return false
 		}
 	}
@@ -1208,6 +1213,19 @@ func assistantProgressSentence(text string) bool {
 	for _, prefix := range []string{"稍等", "请稍等", "好的，我先", "我先", "让我先", "接下来我会", "接下来我将", "我会先", "I'll first", "Let me first"} {
 		if rest, ok := strings.CutPrefix(text, prefix); ok {
 			return !assistantReportsDoneWork(rest)
+		}
+	}
+	return false
+}
+
+// assistantAnswerOpening follows "我先" in a line that introduces the answer
+// written below it, as in "我先说结论：" or "我先总结一下：".
+var assistantAnswerOpening = regexp.MustCompile(`^(?:我先|让我先|我会先)?(?:说|讲|给|报告|汇报|总结|概括|回答|简单说)(?:一下)?(?:结论|结果|答案|现状)?\s*[：:，,。]?\s*$|^(?:我先|让我先)(?:说|讲|给出?|汇报)(?:一下)?(?:结论|结果|答案)`)
+
+func assistantAnnouncesAnswer(line string) bool {
+	for _, prefix := range []string{"好的，我先", "我先", "让我先", "我会先"} {
+		if rest, ok := strings.CutPrefix(line, prefix); ok {
+			return assistantAnswerOpening.MatchString(rest) || assistantAnswerOpening.MatchString(line)
 		}
 	}
 	return false
@@ -1411,7 +1429,7 @@ var assistantPlanPerfective = regexp.MustCompile(`了`)
 
 // assistantPlanQuestion opens an embedded question whose 了 belongs to what
 // is being looked into, as in "看看为什么测试挂了" or "看看改了哪些文件".
-var assistantPlanQuestion = []string{"为什么", "为何", "怎么", "哪", "什么", "是否", "有没有", "多少"}
+var assistantPlanQuestion = []string{"为什么", "为何", "怎么", "哪", "什么", "是否", "有没有", "多少", "谁", "了没", "吗"}
 
 func assistantPlanHasPerfective(line string) bool {
 	for _, word := range []string{"了解", "除了", "为了"} {
@@ -1507,6 +1525,75 @@ func assistantPlanProse(line string) bool {
 	}
 	return assistantPlanNamesAction(line[:assistantPlanResultStart(line, false)])
 }
+
+// assistantPlanBareStep reports whether a line after a plan opening that
+// names no known action or lead-in still continues the plan. Steps take
+// open-ended verbs ("重启服务", "部署到测试环境", "统计各成员的提交数"), so
+// instead of listing them all, such a line is a step unless it states
+// something: work already done, a verdict, a total or status, a result word,
+// or a statement such as "配置没改过", "负责人是 bob" or "这个连接比较慢".
+// List items and "然后…" steps are judged by assistantPlanStep alone.
+func assistantPlanBareStep(line string) bool {
+	line = strings.TrimSpace(line)
+	first, _ := utf8.DecodeRuneInString(line)
+	if !unicode.Is(unicode.Han, first) || utf8.RuneCountInString(line) > assistantPlanBareStepMax {
+		return assistantPlanBareStepEN(line)
+	}
+	if _, ok := cutAssistantListMarker(line); ok {
+		return false
+	}
+	if assistantReportsDoneWork(line) || assistantPlanHasPerfective(line) || assistantPlanStatesVerdict(line) ||
+		assistantPlanReportHeader.MatchString(line) || assistantPlanStatesTotal(line) || assistantPlanStatesStatus(line) {
+		return false
+	}
+	// assistantPlanProse already accepts a precondition that plans a step;
+	// the rest report what followed it.
+	if _, matched := assistantPlanStatesPrecondition(line); matched {
+		return false
+	}
+	// Digits, dates and versions report what was found ("拉取最新代码耗时 5
+	// 秒"); a step that names one is accepted by assistantPlanProse when it
+	// opens with a known action or scope ("在 v2 分支上跑测试"). A count in
+	// words after the verb ("合并两个分支", "回滚最近一次提交") names the
+	// object; one that opens the line ("两个服务都在线") is its subject.
+	if assistantPlanResultStart(line, false) < len(line) || assistantPlanDigitsOrDate.MatchString(line) {
+		return false
+	}
+	if loc := assistantPlanCJKNumber.FindStringIndex(line); loc != nil && loc[0] == 0 {
+		return false
+	}
+	return !assistantPlanStatement.MatchString(assistantPlanStatementNoise.Replace(line))
+}
+
+// assistantPlanBareStepMax bounds a bare step: a longer line without a known
+// action is more likely an explanation than a step.
+const assistantPlanBareStepMax = 40
+
+// assistantPlanStatement marks a line that states how things are rather than
+// a step to take: a subject such as 这个/当前 opening it, a copula, an
+// existence or negation, a location (配置文件在…), a degree adverb before a
+// quality, a judgement (应该/可能/看起来/建议), a finding, a need or
+// possibility (需要/可以/即可), who owns it (由 bob 负责), an ongoing state
+// (运行中/还在排队), or a comparison or state word.
+var assistantPlanStatement = regexp.MustCompile(`^(?:这|那|该|它|其|当前|目前|现在|大部分|大多数|每|总体|整体|全部|都)|是|有|没|不是|不在|不会|不用|不需要|已|正在|\p{Han}在|很|非常|挺|太|比较(?:快|慢|好|差|高|低|多|少|简单|复杂|稳定|清晰|方便)|应该|可能|看起来|看着|似乎|估计|大概|建议|推荐|因为|所以|说明|出在|落后|领先|在线|离线|才能|一样|相同|发现|得到|耗时|用时|找到|问题|需要|只需|无需|不必|即可|可以|只能|能够|导致|仍|还在|暂|最新|为空|开着|关着|不够|^(?:由|归)|负责[。.!！]?$|中[。.!！]?$`)
+
+// assistantPlanStatementNoise holds words that contain a statement mark
+// without stating anything: "所有", an embedded yes/no question ("是否",
+// "有没有", "改了没有") or a filter ("已合并的 PR").
+var assistantPlanStatementNoise = strings.NewReplacer("所有", "", "是否", "", "是不是", "", "还是", "", "有没有", "", "有无", "", "了没有", "", "了没", "", "已合并", "", "已关闭", "")
+
+// assistantPlanBareStepVerbEN opens an English imperative step: "Open the
+// config file." plans, "It reads the config on start." describes the code.
+var assistantPlanBareStepVerbEN = regexp.MustCompile(`^(?:Open|Compare|Pull|Fetch|Build|Compile|List|Update|Restart|Deploy|Install|Inspect|Search|Find|Verify|Confirm|Look|Rerun|Re-run|Diff|Sync|Merge|Rebase|Grep)\b`)
+
+func assistantPlanBareStepEN(line string) bool {
+	if !assistantPlanBareStepVerbEN.MatchString(line) || utf8.RuneCountInString(line) > assistantPlanBareStepMax*2 {
+		return false
+	}
+	return !assistantPlanDigitsOrDate.MatchString(line) && !assistantPlanStatementEN.MatchString(line)
+}
+
+var assistantPlanStatementEN = regexp.MustCompile(`(?i)\b(?:is|are|was|were|found|returned|passed|failed)\b`)
 
 // assistantPlanGoal opens a line that names the state the work is to reach.
 var assistantPlanGoal = []string{"确保", "保证", "务必", "Make sure", "make sure", "Ensure", "ensure"}
