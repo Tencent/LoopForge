@@ -50,3 +50,27 @@ func TestClipUTF8BoundsBackoffOnMalformedInput(t *testing.T) {
 		t.Fatalf("expected a 20-byte cut, got %d bytes", len(got))
 	}
 }
+
+func TestTailUTF8StartsOnACharacter(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		max  int
+		want string
+	}{
+		{"short", "评审通过", 64, "评审通过"},
+		{"exact", "评审", 6, "评审"},
+		{"inside first kept char", "评审通过", 7, "通过"},
+		{"emoji", "a😀b", 4, "b"},
+		{"zero budget", "abc", 0, ""},
+	}
+	for _, tc := range cases {
+		got := TailUTF8(tc.in, tc.max)
+		if got != tc.want || !utf8.ValidString(got) {
+			t.Errorf("%s: TailUTF8(%q, %d) = %q, want %q", tc.name, tc.in, tc.max, got, tc.want)
+		}
+	}
+	if got := TailUTF8(strings.Repeat("\x80", 50)+"x", 20); len(got) != 20 {
+		t.Fatalf("malformed input: expected a 20-byte cut, got %d bytes", len(got))
+	}
+}

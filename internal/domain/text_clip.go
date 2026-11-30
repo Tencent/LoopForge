@@ -27,3 +27,23 @@ func ClipUTF8(s string, maxBytes int) string {
 	}
 	return s[:end]
 }
+
+// TailUTF8 keeps at most maxBytes bytes from the end of s, starting on a
+// character boundary. It is the tail-side counterpart of ClipUTF8 and moves
+// forward at most utf8.UTFMax-1 bytes for the same reason.
+func TailUTF8(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	start := len(s) - maxBytes
+	for i := 0; i < utf8.UTFMax-1 && start < len(s) && !utf8.RuneStart(s[start]); i++ {
+		start++
+	}
+	if start < len(s) && !utf8.RuneStart(s[start]) {
+		start = len(s) - maxBytes
+	}
+	return s[start:]
+}

@@ -770,11 +770,7 @@ func summarizeNode(node domain.NodeRun, nodeID, status string, attempt int) doma
 		Usage:      node.Usage, ToolCalls: node.ToolCalls,
 		StartedAt: node.StartedAt, FinishedAt: node.FinishedAt,
 	}
-	if len(node.Error) > 160 {
-		summary.Error = node.Error[:160]
-	} else {
-		summary.Error = node.Error
-	}
+	summary.Error = domain.ClipUTF8(node.Error, 160)
 	return summary
 }
 

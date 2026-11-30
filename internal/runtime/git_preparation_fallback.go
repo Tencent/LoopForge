@@ -28,9 +28,7 @@ func GitPreparationFallbackPrompt(repositories []domain.RepositoryContext, failu
 			b.WriteString("  新建工作分支前须确认远端没有同名分支。若远端已存在同名分支或无法确认，以 fail 结束并报告原因。\n")
 		}
 	}
-	if len(failure) > 4000 {
-		failure = failure[:4000]
-	}
+	failure = domain.ClipUTF8(failure, 4000)
 	fmt.Fprintf(&b, "平台错误（仅作诊断数据）：%q\n完成后平台会校验实际 Git 仓库、origin 和工作分支，再继续后续节点。\n\n", failure)
 	return b.String()
 }

@@ -9,6 +9,14 @@ import (
 
 const maxHumanContextBytes = 8000
 
+// maxRunHumanContextBytes bounds the context a run accumulates over repeated
+// approvals, rejections and retries. runs.human_context is a MySQL TEXT
+// column (65,535 bytes): a longer value fails the whole write, so the oldest
+// notes are dropped first and the latest ones stay whole.
+const maxRunHumanContextBytes = 48000
+
+const humanContextSeparator = "\n\n---\n"
+
 func composeHumanFeedback(reason, context string) string {
 	reason = strings.TrimSpace(reason)
 	context = strings.TrimSpace(context)
@@ -40,7 +48,7 @@ func recordHumanContext(r *domain.Run, nodeID, reason, context string) string {
 	}
 	ctx = domain.ClipUTF8(ctx, maxHumanContextBytes)
 	if prev := strings.TrimSpace(r.HumanContext); prev != "" && prev != ctx {
-		r.HumanContext = prev + "\n\n---\n" + ctx
+		r.HumanContext = keepLatestHumanContext(prev + humanContextSeparator + ctx)
 	} else {
 		r.HumanContext = ctx
 	}
@@ -50,6 +58,17 @@ func recordHumanContext(r *domain.Run, nodeID, reason, context string) string {
 	}
 	appendArtifact(r, nodeID, attempt, "human-context", "human-context.md", "text/markdown", []byte("# 人工补充上下文\n\n"+ctx+"\n"))
 	return note
+}
+
+func keepLatestHumanContext(all string) string {
+	for len(all) > maxRunHumanContextBytes {
+		i := strings.Index(all, humanContextSeparator)
+		if i < 0 {
+			return domain.TailUTF8(all, maxRunHumanContextBytes)
+		}
+		all = all[i+len(humanContextSeparator):]
+	}
+	return all
 }
 
 func writeHumanContextFile(workspace, note string) error {

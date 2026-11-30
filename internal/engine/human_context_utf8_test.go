@@ -124,3 +124,74 @@ func TestHumanContextOperationsPersistLongChineseContext(t *testing.T) {
 		})
 	}
 }
+
+// Every approval, rejection or retry with a new note appends it to the run's
+// context. Without a bound the ninth long note pushed runs.human_context past
+// the 65,535-byte TEXT column and every later write failed again.
+func TestRepeatedLongHumanContextStaysWithinColumn(t *testing.T) {
+	for _, backend := range []string{"sqlite", "mysql"} {
+		t.Run(backend, func(t *testing.T) {
+			var st *repo.Store
+			var err error
+			if backend == "mysql" {
+				dsn := os.Getenv("AGENTFLOW_TEST_MYSQL_DSN")
+				if dsn == "" {
+					t.Skip("AGENTFLOW_TEST_MYSQL_DSN is not set")
+				}
+				st, err = repo.Open(dsn)
+			} else {
+				st, err = repo.OpenTest()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(st.Close)
+			e := New(st, nil)
+			e.mu.Lock()
+			e.executeRuns = false
+			e.mu.Unlock()
+			id := fmt.Sprintf("utf8-context-accumulate-%d", time.Now().UnixNano())
+			run := domain.Run{
+				ID: id, Status: "waiting",
+				WorkflowSnapshot: domain.WorkflowDefinition{ID: "utf8-context-workflow", Nodes: []domain.WorkflowNode{{ID: "gate", Type: "approval"}}},
+				Nodes:            map[string]*domain.NodeRun{"gate": {NodeID: "gate", Status: "waiting_approval", Attempt: 1}},
+			}
+			if err := st.PutRun(run); err != nil {
+				t.Fatal(err)
+			}
+			var last string
+			for i := 1; i <= 12; i++ {
+				last = fmt.Sprintf("第%d轮：", i) + longChineseContext()
+				if i > 1 {
+					// Put the gate back in front of the operator, as the
+					// engine does after the retried node runs again.
+					waiting, _ := st.RunState(id)
+					waiting.Status = "waiting"
+					waiting.Nodes["gate"].Status = "waiting_approval"
+					if err := st.PutRun(waiting); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := e.Retry(id, "gate", "人工确认重试本节点", last); err != nil {
+					t.Fatalf("round %d: %v", i, err)
+				}
+				stored, ok := st.RunState(id)
+				if !ok {
+					t.Fatal("run disappeared")
+				}
+				if n := len(stored.HumanContext); n > maxRunHumanContextBytes || !utf8.ValidString(stored.HumanContext) {
+					t.Fatalf("round %d: stored context %d bytes, valid=%v", i, n, utf8.ValidString(stored.HumanContext))
+				}
+				if want := domain.ClipUTF8(last, maxHumanContextBytes); !strings.HasSuffix(stored.HumanContext, want) {
+					t.Fatalf("round %d: the latest note is not kept whole", i)
+				}
+				if i >= 2 && !strings.Contains(stored.HumanContext, fmt.Sprintf("第%d轮：", i-1)) {
+					t.Fatalf("round %d: the previous note was dropped too early", i)
+				}
+				if strings.HasPrefix(stored.HumanContext, "\n") || strings.HasPrefix(stored.HumanContext, "---") {
+					t.Fatalf("round %d: trimmed context starts with a separator", i)
+				}
+			}
+		})
+	}
+}
