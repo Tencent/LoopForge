@@ -20,12 +20,12 @@
   const status=document.createElement('span');status.className='vscode-toolbar-status';status.textContent='任务 IDE';status.setAttribute('aria-live','polite');
   const actions=document.createElement('div');actions.className='vscode-toolbar-actions';
   const terminal=toolbarAction('terminal','终端','新建终端');terminal.disabled=true;actions.append(terminal);
-  const desktop = toolbarAction('popout', '在 VS Code 打开', '在桌面 VS Code 打开（首次需要配置桌面 SSH）');
+  const desktop = toolbarAction('popout', '在 VS Code 打开', '在桌面 VS Code 打开（首次需安装 LoopForge 连接器）');
   desktop.disabled = true;
   desktop.onclick = () => {
-    const hex = value => Array.from(new TextEncoder().encode(value), byte => byte.toString(16).padStart(2, '0')).join('');
+    const query = new URLSearchParams({server: location.origin, run: runId});
     // The Run record embeds this toolbar under the platform's frame-src policy.
-    window.top.location.href = 'vscode://vscode-remote/ssh-remote+loopforge-' + hex(location.origin) + '-' + hex(runId) + '/workspace';
+    window.top.location.href = 'loopforge://workspace?' + query;
   };
   // Opening the IDE in its own window used to hide behind the status bar
   // corner; embedded views now offer it right in the toolbar.

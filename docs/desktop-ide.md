@@ -8,23 +8,20 @@
 
 首版支持 API 本地执行和通过 Runner 执行的 Docker 工作区。Runner 使用共享工作区布局。API 与执行引擎分离部署时，绑定在其他平台进程的工作区暂不可连接。入口遵循现有的工作区写权限，个人工作区仅向所有者开放。会话保活会刷新工作区的使用时间，工作区回收或权限失效会结束连接。
 
-## 桌面配置
+## macOS 连接器试用
 
-1. 安装桌面 VS Code、[Remote - SSH](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-ssh) 和同版本的 `agentflow-runner`。作为桌面连接程序使用时，仅需这个二进制。
-2. 在 LoopForge 创建个人 API Token，并准备本地 OpenSSH 密钥及同名 `.pub` 文件。以下命令读取 Token 并把配置写到本机应用配置目录。它会打印一个 SSH 配置块，将配置块放到 `~/.ssh/config` 中通用的 `Host *` 条目之前。
+1. 安装桌面 VS Code 和微软的 [Remote - SSH](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-ssh)。将 **LoopForge Connector.app** 解压到「应用程序」，打开一次以注册 `loopforge://` 链接。
+2. 在会话右侧选择「IDE」，再选择「本地 Visual Studio Code」。首次连接到该站点时，连接器会打开浏览器授权页。使用已登录的 LoopForge 账号授权此设备。
+3. 连接器会生成专用 SSH 密钥和配置，通过 HTTPS 获取绑定设备密钥及工作区的连接授权，然后调用 VS Code 打开 `/workspace`。后续可以直接点击同一个网页按钮。运行详情的「在 VS Code 打开」也使用同一个连接器。
 
-   ~~~sh
-   read -rs loopforge_desktop_token
-   printf '%s\n' "$loopforge_desktop_token" | agentflow-runner desktop-ssh configure \
-     -server https://loopforge.example \
-     -identity ~/.ssh/id_ed25519
-   unset loopforge_desktop_token
-   ~~~
+连接器把专用配置保存在本机 LoopForge 应用目录，通过一条 `Include` 接入 VS Code 使用的 SSH 配置。它读取 VS Code 的全局 `remote.SSH.configFile` 设定，默认使用 `~/.ssh/config`。设备授权有效期为 30 天，单个工作区授权最长 2 小时。连接器通过 HTTPS 获取并校验工作区的 SSH 主机身份。
 
-3. 在 LoopForge 会话的右侧面板点击「IDE」，再选「本地 Visual Studio Code」。VS Code 会打开沙箱中的 `/workspace`。从 LOOP 运行详情打开工作区时，可以使用工作区工具栏的「在 VS Code 打开」。
+源码试用可在 macOS 12 或更新版本上使用 Go 和 Apple Command Line Tools 构建。试用包使用本地签名。正式分发需要开发者签名和公证。
 
-桌面连接程序通过平台验证 Run 的 SSH 主机密钥。Token 用于 HTTPS 请求，保存在本机权限为 `0600` 的配置文件中。浏览器启动链接只包含平台来源和运行 ID。
+~~~sh
+scripts/package-desktop-connector.sh darwin-arm64 bin/loopforge-connector-darwin-arm64.zip
+~~~
 
-如果 VS Code Server 尚未安装，Remote - SSH 需要在沙箱内下载它。首版支持默认的 TCP 转发模式，转发目标限于沙箱本机地址。桌面会话使用现有沙箱用户和权限。
+Intel Mac 可将构建目标改成 `darwin-x64`。现有 `agentflow-runner desktop-ssh configure` 命令仍可用于单独配置命令行 SSH。
 
-源码试用可以用 `go build -o ./bin/agentflow-runner ./cmd/agentflow-runner` 构建本机连接程序。桌面写回验收使用了 `"remote.SSH.useExecServer": false`，可以在独立的 VS Code 配置中复现。
+如果 VS Code Server 尚未安装，Remote - SSH 会部署它。SSH TCP 转发目标限于沙箱本机地址，桌面会话使用现有沙箱用户和权限。

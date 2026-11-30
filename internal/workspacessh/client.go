@@ -45,8 +45,14 @@ func RunCLI(args []string) (bool, error) {
 }
 
 func runClient(ctx context.Context, args []string, input io.ReadCloser, output io.Writer) error {
+	if len(args) > 0 && args[0] == "open" {
+		return openDesktopWorkspace(ctx, args[1:])
+	}
 	if len(args) > 0 && args[0] == "configure" {
 		return configureClient(args[1:], input, output)
+	}
+	if len(args) == 2 && args[0] == "connect" {
+		return connectManagedClient(ctx, args[1], input, output)
 	}
 	if len(args) != 2 || (args[0] != "proxy" && args[0] != "host-key") {
 		return fmt.Errorf("usage: agentflow-runner desktop-ssh configure -server URL -identity PRIVATE_KEY (personal API token on stdin)")
@@ -93,6 +99,34 @@ func runClient(ctx context.Context, args []string, input io.ReadCloser, output i
 		return err
 	}
 	headers.Set(PublicKeyHeader, base64.RawStdEncoding.EncodeToString(key))
+	return relayClient(ctx, base, headers, input, output)
+}
+
+// The connector writes a workspace-only grant to a private file. OpenSSH never
+// passes the grant on a command line or through the browser launch link.
+func connectManagedClient(ctx context.Context, path string, input io.ReadCloser, output io.Writer) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	var config struct {
+		Server string `json:"server"`
+		RunID  string `json:"runId"`
+		Grant  string `json:"grant"`
+	}
+	if err := json.NewDecoder(io.LimitReader(file, 8192)).Decode(&config); err != nil {
+		return fmt.Errorf("read LoopForge desktop connection: %w", err)
+	}
+	origin, err := platformOrigin(config.Server)
+	if err != nil || !validRunID(config.RunID) || len(config.Grant) == 0 || len(config.Grant) > 4096 || strings.ContainsAny(config.Grant, " \t\r\n") {
+		return fmt.Errorf("invalid LoopForge desktop connection configuration")
+	}
+	base := origin + "/api/workspace-ssh/" + url.PathEscape(config.RunID) + "/connect"
+	return relayClient(ctx, base, http.Header{"Authorization": {"LoopForgeSSH " + config.Grant}}, input, output)
+}
+
+func relayClient(ctx context.Context, base string, headers http.Header, input io.ReadCloser, output io.Writer) error {
 	address, err := WebSocketURL(base, "")
 	if err != nil {
 		return err
@@ -270,7 +304,15 @@ func settingsPath(platform string) (string, error) {
 	return filepath.Join(root, "LoopForge", "desktop-ssh", platform+".json"), nil
 }
 
-func saveSettings(path string, settings clientSettings) error {
+func saveSettings(path string, settings any) error {
+	data, err := json.Marshal(settings)
+	if err != nil {
+		return err
+	}
+	return replaceDesktopFile(path, data, 0o600)
+}
+
+func replaceDesktopFile(path string, data []byte, mode os.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -280,7 +322,9 @@ func saveSettings(path string, settings clientSettings) error {
 		return err
 	}
 	defer os.Remove(file.Name())
-	err = json.NewEncoder(file).Encode(settings)
+	if err = file.Chmod(mode); err == nil {
+		_, err = file.Write(data)
+	}
 	closeErr := file.Close()
 	if err != nil {
 		return err

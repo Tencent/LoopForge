@@ -93,8 +93,8 @@ func protectedAccessPath(path string) bool {
 	if !strings.HasPrefix(path, "/api/") {
 		return false
 	}
-	// Runner-agent endpoints carry their own bootstrap/session credentials.
-	if isRunnerAgentPath(path) {
+	// Native clients authenticate with their respective route-scoped credentials.
+	if isRunnerAgentPath(path) || isWorkspaceSSHClientPath(path) {
 		return false
 	}
 	switch path {

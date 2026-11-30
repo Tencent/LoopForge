@@ -23,10 +23,11 @@ import (
 )
 
 type workspaceSSHRelay struct {
-	mu      sync.Mutex
-	pending map[string]*workspaceSSHAttachment
-	active  map[string]int
-	slots   chan struct{}
+	mu       sync.Mutex
+	pending  map[string]*workspaceSSHAttachment
+	active   map[string]int
+	slots    chan struct{}
+	pairings map[string]workspaceSSHPairing
 }
 
 type workspaceSSHAttachment struct {
@@ -37,9 +38,10 @@ type workspaceSSHAttachment struct {
 
 func newWorkspaceSSHRelay() *workspaceSSHRelay {
 	return &workspaceSSHRelay{
-		pending: make(map[string]*workspaceSSHAttachment),
-		active:  make(map[string]int),
-		slots:   make(chan struct{}, 64),
+		pending:  make(map[string]*workspaceSSHAttachment),
+		active:   make(map[string]int),
+		slots:    make(chan struct{}, 64),
+		pairings: make(map[string]workspaceSSHPairing),
 	}
 }
 
@@ -87,12 +89,15 @@ func (h *runsHandlers) workspaceSSHAvailable(run domain.Run) bool {
 }
 
 func (h *runsHandlers) workspaceSSHActor(c *gin.Context) (domain.Run, int64, bool) {
-	// The desktop companion uses a personal token. A web page with only
-	// a browser session cannot open a raw desktop SSH socket.
+	// The legacy desktop SSH configuration authenticates with a personal token.
 	if _, bearer := bearerToken(c.Request); !bearer {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "桌面 IDE 连接需要个人 API Token"})
 		return domain.Run{}, 0, false
 	}
+	return h.editableWorkspaceSSHActor(c)
+}
+
+func (h *runsHandlers) editableWorkspaceSSHActor(c *gin.Context) (domain.Run, int64, bool) {
 	run, user, ok := h.workspaceEditActor(c)
 	if ok && !h.workspaceSSHAvailable(run) {
 		c.JSON(http.StatusConflict, gin.H{"error": "当前任务工作区不支持桌面 IDE 连接"})
@@ -117,27 +122,32 @@ func (h *runsHandlers) workspaceSSHHostKey(c *gin.Context) {
 
 func (h *runsHandlers) connectWorkspaceSSH(c *gin.Context) {
 	run, actor, ok := h.workspaceSSHActor(c)
-	if !ok {
-		return
+	if ok {
+		h.relayWorkspaceSSH(c, run, actor, nil)
 	}
+}
+
+func (h *runsHandlers) relayWorkspaceSSH(c *gin.Context, run domain.Run, actor int64, key []byte) {
 	if !websocket.IsWebSocketUpgrade(c.Request) || c.GetHeader("Origin") != "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "桌面 IDE 连接需要本地客户端的 WebSocket 请求"})
 		return
 	}
-	encodedKey := c.GetHeader(workspacessh.PublicKeyHeader)
-	if len(encodedKey) > base64.RawStdEncoding.EncodedLen(4096) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "SSH 公钥过大"})
-		return
-	}
-	rawKey, err := base64.RawStdEncoding.DecodeString(encodedKey)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的 SSH 公钥"})
-		return
-	}
-	key, err := workspacessh.ClientPublicKey(rawKey)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
+	if key == nil {
+		encodedKey := c.GetHeader(workspacessh.PublicKeyHeader)
+		if len(encodedKey) > base64.RawStdEncoding.EncodedLen(4096) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "SSH 公钥过大"})
+			return
+		}
+		rawKey, err := base64.RawStdEncoding.DecodeString(encodedKey)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的 SSH 公钥"})
+			return
+		}
+		key, err = workspacessh.ClientPublicKey(rawKey)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 	}
 	select {
 	case h.workspaceSSH.slots <- struct{}{}:
@@ -153,7 +163,7 @@ func (h *runsHandlers) connectWorkspaceSSH(c *gin.Context) {
 	keys := workspacessh.Keys{HostSeed: workspacessh.HostSeed(workspaceSSHSecret(), run.ID), ClientKey: key}
 	var stream io.ReadWriteCloser
 	var finish func()
-	err = h.withPreparedWorkspace(c, run.ID, func(runtime.WorkspacePreparationStatus) error {
+	err := h.withPreparedWorkspace(c, run.ID, func(runtime.WorkspacePreparationStatus) error {
 		// Restore/prepare may have taken long enough for permissions or the
 		// workspace owner to change. Re-check before starting a shell.
 		current, exists := h.repo.RunState(run.ID)
@@ -198,6 +208,14 @@ func (h *runsHandlers) watchWorkspaceSSH(ctx context.Context, cancel context.Can
 		case <-ctx.Done():
 			return
 		case now := <-tick.C:
+			if _, managed := workspaceSSHCredential(request); managed {
+				authorized, claims, ok := h.workspaceSSHRequest(request, workspaceSSHGrantScope)
+				if !ok || claims.RunID != runID {
+					cancel()
+					return
+				}
+				request = authorized
+			}
 			run, exists := h.repo.RunState(runID)
 			id, status, _ := h.workspaceEditAccess(request, run)
 			if !exists || status != 0 || id != actor || !h.workspaceSSHAvailable(run) || h.engine.RunExecutionRunner(run) != runnerID ||

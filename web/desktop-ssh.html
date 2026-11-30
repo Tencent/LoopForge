@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>授权桌面 VS Code · LoopForge</title>
+  <link rel="icon" href="/favicon.svg">
+  <style>
+    :root { color-scheme: light dark; font: 15px/1.6 system-ui, sans-serif; }
+    body { margin: 0; background: light-dark(#f6f6f6, #0a0a0b); color: light-dark(#18181b, #ededf0); }
+    main { box-sizing: border-box; max-width: 480px; margin: 10vh auto 0; padding: 28px; border: 1px solid light-dark(#e5e5e8, #34343a); border-radius: 16px; background: light-dark(#fff, #141417); }
+    h1 { margin: 0 0 12px; font-size: 23px; line-height: 1.35; }
+    p { color: light-dark(#52525b, #b4b4be); overflow-wrap: anywhere; }
+    button, a { font: inherit; }
+    button { padding: 8px 16px; border: 0; border-radius: 9px; background: light-dark(#18181b, #ededf0); color: light-dark(#fff, #18181b); cursor: pointer; }
+    button:disabled { opacity: .6; cursor: wait; }
+    @media (max-width: 520px) { main { margin: 24px 16px; padding: 22px; } }
+  </style>
+  <script src="/desktop-ssh.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>授权桌面 VS Code</h1>
+    <p id="account" hidden></p>
+    <p id="workspace" hidden></p>
+    <p>授权后，LoopForge 连接器会自动配置本机 SSH，并使用此账号连接你有编辑权限的工作区。设备授权有效期为 30 天。</p>
+    <p id="status" role="status">正在检查登录状态…</p>
+    <button id="approve" type="button" hidden>授权此设备</button>
+    <a id="sign-in" href="/" target="_blank" rel="noopener" hidden>登录 LoopForge</a>
+  </main>
+</body>
+</html>

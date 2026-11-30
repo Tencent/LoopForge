@@ -28,17 +28,14 @@ export function openWorkspaceIDEWindow(runId) {
 
 function desktopIDEURL(runId) {
   if (!/^[A-Za-z0-9_.-]{1,128}$/.test(runId) || runId === "." || runId === "..") return "";
-  const hex = (value) => Array.from(new TextEncoder().encode(value), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-  const host = `loopforge-${hex(window.location.origin)}-${hex(runId)}`;
-  return `vscode://vscode-remote/ssh-remote+${host}/workspace`;
+  const query = new URLSearchParams({ server: window.location.origin, run: runId });
+  return `loopforge://workspace?${query}`;
 }
 
 export function WorkspaceIDEPicker({ runId, desktopIDE, onOpenOnline }) {
   const desktopURL = desktopIDE?.available ? desktopIDEURL(runId) : "";
   const desktopDetail = desktopURL
-    ? "通过 Remote - SSH 连接当前工作区"
+    ? "连接当前工作区 · 首次需安装连接器"
     : desktopIDE?.reason || (desktopIDE ? "当前工作区不支持桌面连接" : "正在检查工作区连接…");
 
   return (

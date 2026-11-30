@@ -30,8 +30,8 @@ describe("side panel IDE tab", () => {
     rerender(panel(props));
     const choices = within(screen.getByRole("tabpanel", { name: "IDE" }));
     const desktop = choices.getByRole("link", { name: "本地 Visual Studio Code" });
-    const origin = Buffer.from(window.location.origin).toString("hex");
-    expect(desktop).toHaveAttribute("href", `vscode://vscode-remote/ssh-remote+loopforge-${origin}-72756e2d39/workspace`);
+    const query = new URLSearchParams({ server: window.location.origin, run: "run-9" });
+    expect(desktop).toHaveAttribute("href", `loopforge://workspace?${query}`);
     expect(desktop).toHaveAttribute("target", "_top");
     expect(screen.queryByLabelText("VS Code")).not.toBeInTheDocument();
 

@@ -69,7 +69,6 @@ async function openIDE({ status, readOnly = false, preparation, conversation = f
   const commands = [];
   let startWorkbench;
   window.URLSearchParams = URLSearchParams;
-  window.TextEncoder = TextEncoder;
   const workbenchLocation = new URL('https://ide.test/vscode.html?run=test&embed=1');
   const topLocation = new URL('https://ide.test/');
   window.location = workbenchLocation;
@@ -117,8 +116,7 @@ async function openIDE({ status, readOnly = false, preparation, conversation = f
   assert.equal(warm.terminal.disabled, false);
   assert.equal(warm.desktop.disabled, false, 'a run record can still launch the desktop app');
   warm.desktop.onclick();
-  const origin = Buffer.from('https://ide.test').toString('hex');
-  assert.equal(warm.topLocation.href, 'vscode://vscode-remote/ssh-remote+loopforge-' + origin + '-74657374/workspace');
+  assert.equal(warm.topLocation.href, 'loopforge://workspace?server=https%3A%2F%2Fide.test&run=test');
   assert.equal(warm.workbenchLocation.href, 'https://ide.test/vscode.html?run=test&embed=1');
   warm.terminal.onclick();
   assert.deepEqual(warm.commands, ['agentflow.newTerminal']);
