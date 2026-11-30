@@ -767,6 +767,7 @@ export default function ArtifactPanel({
                     operationContext || {
                       projects: chat.projects,
                       projectId,
+                      runs,
                       references:
                         chat.session?.messages?.flatMap(
                           (message) => message.references || [],
