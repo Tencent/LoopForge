@@ -53,7 +53,7 @@ func safeIssueAssetFileName(name string) string {
 }
 
 func issueAssetInputRelPath(prefix, id, name string) string {
-	return strings.Join([]string{".agentflow", "inputs", "issue", safePathSegment(prefix + "-" + id) + "-" + safeIssueAssetFileName(name)}, "/")
+	return strings.Join([]string{".agentflow", "inputs", "issue", safePathSegment(prefix+"-"+id) + "-" + safeIssueAssetFileName(name)}, "/")
 }
 
 func sha256Hex(data []byte) string {

@@ -597,7 +597,7 @@ html[data-theme="dark"] .issue-title-tag.tone-cyan{color:#67e8f9}
 .md-html-preview-frame{display:block;width:100%;height:340px;border:0;background:#fff}
 
 /* 附件 / 原型 / 图片通用预览弹窗与 HTML 原型编辑器弹窗 */
-.req-asset-preview-modal.modal,.req-html-proto-modal.modal{z-index:1200;background:var(--hui-scrim)}
+.req-asset-preview-modal.modal,.req-html-proto-modal.modal{z-index:2100;background:var(--hui-scrim)}
 .req-asset-preview-modal.open,.req-html-proto-modal.open{display:flex;align-items:center;justify-content:center}
 .req-asset-preview-card,.req-html-proto-card{width:min(1040px,calc(100vw - 32px));height:min(84vh,780px);max-width:none;display:flex;flex-direction:column;padding:0;overflow:hidden;border:1px solid var(--hui-border);border-radius:14px;background:var(--hui-surface);color:var(--hui-text);box-shadow:var(--hui-panel-shadow)}
 .req-html-proto-card{width:min(820px,calc(100vw - 32px));height:min(76vh,680px)}

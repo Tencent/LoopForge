@@ -165,7 +165,35 @@ function ensureReqAssetPreviewModal() {
   return modal;
 }
 
-let reqAssetPreviewEscBound = false;
+function closeReqHtmlProto() {
+  const modal = document.getElementById('reqHtmlProtoModal');
+  if (!modal) return;
+  modal.classList.remove('open');
+}
+
+// Registered in the capture phase on document so Escape closes the attachment
+// modals before app.js's global handler (drawer / requirement composer) runs.
+function bindReqAssetEscape() {
+  if (window.__reqAssetEscapeBound) return;
+  window.__reqAssetEscapeBound = true;
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    const preview = document.getElementById('reqAssetPreviewModal');
+    if (preview?.classList.contains('open')) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closeReqAssetPreview();
+      return;
+    }
+    const proto = document.getElementById('reqHtmlProtoModal');
+    if (proto?.classList.contains('open')) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closeReqHtmlProto();
+    }
+  }, true);
+}
+
 function closeReqAssetPreview() {
   const modal = document.getElementById('reqAssetPreviewModal');
   if (!modal) return;
@@ -177,15 +205,7 @@ function closeReqAssetPreview() {
 async function openReqAssetPreview(item) {
   if (!item) return;
   const modal = ensureReqAssetPreviewModal();
-  if (!reqAssetPreviewEscBound) {
-    reqAssetPreviewEscBound = true;
-    document.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && document.getElementById('reqAssetPreviewModal')?.classList.contains('open')) {
-        e.stopPropagation();
-        closeReqAssetPreview();
-      }
-    });
-  }
+  bindReqAssetEscape();
   const kind = item.kind || 'file';
   modal.querySelector('#reqAssetPreviewBadge').textContent = reqAttachmentBadgeText(item.name, kind);
   modal.querySelector('#reqAssetPreviewBadge').dataset.kind = kind;
@@ -371,6 +391,7 @@ async function openReqAssetPreview(item) {
 }
 
 function openHtmlPrototypeComposer(onCreate) {
+  bindReqAssetEscape();
   let modal = document.getElementById('reqHtmlProtoModal');
   if (!modal) {
     modal = document.createElement('div');
@@ -407,7 +428,7 @@ function openHtmlPrototypeComposer(onCreate) {
     `;
     modal.addEventListener('click', e => {
       if (e.target === modal || e.target.closest?.('[data-close-html-proto]')) {
-        modal.classList.remove('open');
+        closeReqHtmlProto();
       }
     });
     document.body.appendChild(modal);
@@ -452,7 +473,7 @@ function openHtmlPrototypeComposer(onCreate) {
     let name = (nameInput.value || '').trim().replace(/[\\/]/g, '_') || 'prototype.html';
     if (!/\.html?$/i.test(name)) name += '.html';
     const file = new File([code], name, { type: 'text/html;charset=utf-8' });
-    modal.classList.remove('open');
+    closeReqHtmlProto();
     onCreate?.(file);
   };
 

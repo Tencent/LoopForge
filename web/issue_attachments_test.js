@@ -116,3 +116,52 @@ assert.equal(
 );
 
 console.log("issue_attachments_test.js passed");
+
+// 4. Escape closes the attachment modals from the capture phase before globals
+// (issue drawer / requirement composer) see it.
+{
+  const listeners = [];
+  const classes = id => new Set(id === "reqAssetPreviewModal" ? ["modal", "open"] : []);
+  const openSet = classes("reqAssetPreviewModal");
+  const els = {
+    reqAssetPreviewModal: { classList: { contains: c => openSet.has(c), remove: c => openSet.delete(c) }, querySelector: () => null },
+    reqHtmlProtoModal: null,
+  };
+  const escCtx = {
+    window: {},
+    document: {
+      getElementById: id => (id === "reqAssetPreviewModal" ? els.reqAssetPreviewModal : null),
+      addEventListener: (type, fn, capture) => { if (type === "keydown") listeners.push({ fn, capture }); },
+      body: { appendChild: () => {} },
+    },
+  };
+  vm.createContext(escCtx);
+  loadScript(escCtx, "app/issue-attachments.js");
+  escCtx.bindReqAssetEscape();
+  escCtx.bindReqAssetEscape();
+  assert.equal(listeners.length, 1, "Escape listener bound once");
+  assert.equal(listeners[0].capture, true, "Escape listener runs in the capture phase");
+  let reachedGlobal = false;
+  const fakeEvent = { key: "Escape", defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, stopImmediatePropagation() { this.immediate = true; } };
+  listeners[0].fn(fakeEvent);
+  if (!fakeEvent.immediate) reachedGlobal = true;
+  assert.equal(fakeEvent.immediate, true, "Escape does not bubble to the global drawer/composer handler");
+  assert.equal(reachedGlobal, false);
+  assert.equal(openSet.has("open"), false, "preview modal closed");
+  // Other keys are left to the rest of the app.
+  const other = { key: "a", defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopImmediatePropagation() { this.immediate = true; } };
+  listeners[0].fn(other);
+  assert.equal(other.defaultPrevented, false);
+  assert.equal(other.immediate, undefined);
+}
+
+// 5. Attachment modals stack above the issue drawer (z-index 2000).
+{
+  const css = fs.readFileSync(path.join(__dirname, "platform.css"), "utf8");
+  const drawer = css.match(/\.drawer\{[^}]*z-index:(\d+)/);
+  const overlay = css.match(/\.req-asset-preview-modal\.modal,\.req-html-proto-modal\.modal\{z-index:(\d+)/);
+  assert.ok(drawer && overlay, "drawer and attachment modal z-index declarations exist");
+  assert.ok(Number(overlay[1]) > Number(drawer[1]), "attachment modals stack above the drawer");
+}
+
+console.log("issue-attachments: Escape + stacking checks passed");

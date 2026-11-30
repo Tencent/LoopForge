@@ -92,8 +92,8 @@ type assistantRequest struct {
 	attachmentOwners   map[string]int64
 	referencedIssueIDs []string
 	workspaceMode      bool
-	MCPServerIDs     []string           `json:"mcpServerIds,omitempty"`
-	Messages         []assistantMessage `json:"messages"`
+	MCPServerIDs       []string           `json:"mcpServerIds,omitempty"`
+	Messages           []assistantMessage `json:"messages"`
 }
 type assistantHandlers struct {
 	runnerControls        *runnerControlHub
