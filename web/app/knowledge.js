@@ -921,7 +921,7 @@
           <button type="button" class="kb-btn xs" data-kb-edit="${kbEsc(conn.id)}">编辑配置</button>
         `
         : `
-          <button type="button" class="kb-btn xs primary" data-kb-vendor-setup="${kbEsc(v.key)}">快速配置</button>
+          <button type="button" class="kb-btn xs soft" data-kb-vendor-setup="${kbEsc(v.key)}">快速配置</button>
         `;
 
       return `
@@ -976,7 +976,7 @@
                 <code>${kbEsc(t.type)}</code>
               </div>
               <p class="kb-muted">${kbEsc(t.description || '')}</p>
-              <button type="button" class="kb-btn primary xs" data-kb-add-type="${kbEsc(t.type)}">接入此类型</button>
+              <button type="button" class="kb-btn xs soft" data-kb-add-type="${kbEsc(t.type)}">接入此类型</button>
             </div>
           `).join('')}
         </div>

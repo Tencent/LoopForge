@@ -206,16 +206,18 @@ html[data-theme="dark"] .token-client-icon:is([data-client="cursor"], [data-clie
 .token-list-heading h2 { margin: 0; color: var(--hui-text); font-size: 16px; }
 .token-list-heading span { color: var(--hui-secondary); font-size: 12px; white-space: nowrap; }
 .token-list { display: grid; gap: 8px; }
-.token-list .token-empty { padding: 26px 16px; border: 1px solid var(--hui-border); border-radius: 10px; background: var(--hui-surface); }
+.token-list .token-empty { padding: 36px 20px; border: 1px dashed var(--hui-border-strong); border-radius: 12px; background: var(--hui-surface); color: var(--hui-muted); font-size: 13px; line-height: 1.6; }
 .token-row {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 11px 14px;
+  padding: 12px 15px;
   border: 1px solid var(--hui-border);
   border-radius: 10px;
   background: var(--hui-surface);
+  transition: border-color .16s var(--hui-ease-flow, ease);
 }
+.token-row:hover { border-color: var(--hui-border-strong); }
 .token-row.revoked .token-row-icon { color: var(--hui-secondary); background: var(--hui-canvas); }
 .token-row-icon {
   display: grid;
@@ -232,13 +234,18 @@ html[data-theme="dark"] .token-client-icon:is([data-client="cursor"], [data-clie
 .token-row-main code, .token-meta { font-size: 12px; color: var(--hui-secondary); }
 .token-create-form {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(100px, 180px) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(112px, 180px) auto;
   align-items: end;
-  gap: 10px;
-  margin-bottom: 22px;
+  gap: 12px;
+  padding: 16px 18px;
+  margin-bottom: 24px;
+  border: 1px solid var(--hui-border);
+  border-radius: 12px;
+  background: var(--hui-surface);
 }
-.token-create-form label { min-width: 0; font-size: 12px; color: var(--hui-secondary); }
-.token-create-form input, .token-create-form select { width: 100%; margin-top: 5px; }
+.token-create-form label { min-width: 0; font-size: 12px; font-weight: 500; color: var(--hui-secondary); }
+.token-create-form input, .token-create-form select { width: 100%; height: 36px; margin-top: 6px; }
+.token-create-form .button { height: 36px; }
 .token-create-more { margin-top: 10px; }
 .token-create-more summary { width: fit-content; }
 .token-create-more form { margin: 12px 0 0; }

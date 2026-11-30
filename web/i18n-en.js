@@ -1724,4 +1724,10 @@ Object.assign(window.LF_I18N_EN, {
   "搜索项目": "Search projects",
   "搜索项目名称、标识、Key 或仓库": "Search by project name, ID, key or repository",
   "项目筛选": "Project filter",
+  "显示密码": "Show password",
+  "隐藏密码": "Hide password",
+  "深色模式": "Dark mode",
+  "浅色模式": "Light mode",
+  "切换到深色模式": "Switch to dark mode",
+  "切换到浅色模式": "Switch to light mode",
 });
