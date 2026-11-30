@@ -5,7 +5,10 @@ export function apply(ctx) {
   let block;
   let text = '';
   let lastWrite = -Infinity;
+  let timer;
   function flush() {
+    clearTimeout(timer);
+    timer = undefined;
     if (!text) return;
     process.stdout.write(JSON.stringify({ type: 'thinking_delta', sessionId, block, text }) + '\n');
     text = '';
@@ -27,6 +30,8 @@ export function apply(ctx) {
     }
     text += frame.chunk.text;
     // Send the first delta immediately and coalesce fast tokens into updates.
-    if (Date.now() - lastWrite >= 80) flush();
+    const remaining = 80 - (Date.now() - lastWrite);
+    if (remaining <= 0) flush();
+    else if (timer === undefined) timer = setTimeout(flush, remaining);
   });
 }

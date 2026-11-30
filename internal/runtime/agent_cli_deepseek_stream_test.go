@@ -38,6 +38,8 @@ func TestDSHLiveReasoningFrames(t *testing.T) {
 		chunk('next');
 		assert.deepEqual(events.map(e => e.text), ['first', ' + next']);
 		chunk(' tail');
+  await new Promise(r => setTimeout(r, 150));
+  assert.deepEqual(events.map(e => e.text), ['first', ' + next', ' tail']);
 		receive({agent: { id: 'root', session: { header: {} } }, frame: {
 			type: 'chunk', chunk: { type: 'block-end' }
 		}});

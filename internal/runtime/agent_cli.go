@@ -583,6 +583,11 @@ func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol,
 		// an effort. Restore the built-in route's default for a blank choice.
 		effort = "high"
 	}
+	// Existing roles can store "none". The official Zhipu Flash endpoint
+	// accepts its default route with no effort override.
+	if effort == "none" && protocol == AgentCLIProtocolChat && DSHGatewayModelEfforts(baseURL, model) != nil {
+		effort = ""
+	}
 	if effort != "" {
 		if err := domain.ValidateAgentEffort(effort, AgentCLIDeepSeek); err != nil {
 			return nil, nil, err

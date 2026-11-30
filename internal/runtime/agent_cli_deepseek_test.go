@@ -194,7 +194,7 @@ func TestDeepSeekHarnessZhipuFlashWireEffort(t *testing.T) {
 		wireEffort, reject bool
 	}{
 		{endpoint, "high", true, false},
-		{endpoint, "none", false, true},
+		{endpoint, "none", false, false},
 		{endpoint, "", false, false},
 		{"https://gw.example/v1", "high", false, false},
 	} {
@@ -212,6 +212,9 @@ func TestDeepSeekHarnessZhipuFlashWireEffort(t *testing.T) {
 		patch, err := os.ReadFile(filepath.Join(home, ".dsh", "agentflow-model.json"))
 		if err != nil {
 			t.Fatal(err)
+		}
+		if tc.base == endpoint && tc.effort == "none" && strings.Contains(string(patch), `"reasoningEffort":`) {
+			t.Fatal("saved none setting must retain the gateway default without a reasoning effort override")
 		}
 		if got := strings.Contains(string(patch), `"supportsReasoningEffort": true`); got != tc.wireEffort {
 			t.Errorf("%s effort %q: wire effort enabled = %v", tc.base, tc.effort, got)
