@@ -385,9 +385,6 @@ func (h issuesHandlers) issues(c *gin.Context) {
 	}
 }
 
-// mergeIssueEdit fills fields the editor left empty from the stored issue.
-// The editor payload does not round-trip the audit log, so the server copy
-// of Operations always wins.
 // normalizeIssueWritePriority stores a requirement priority in its canonical
 // form and reports false for one the platform does not understand. An edit
 // without a priority keeps the stored one instead of resetting it to medium,
@@ -409,6 +406,9 @@ func normalizeIssueWritePriority(v *domain.Issue, existing domain.Issue, found b
 	return found && priority == strings.TrimSpace(existing.Priority)
 }
 
+// mergeIssueEdit fills fields the editor left empty from the stored issue.
+// The editor payload does not round-trip the audit log, so the server copy
+// of Operations always wins.
 func mergeIssueEdit(v, existing domain.Issue) domain.Issue {
 	if v.ProjectID == "" {
 		v.ProjectID = existing.ProjectID
