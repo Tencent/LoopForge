@@ -433,6 +433,16 @@ func TestAssistantCLIStatusPrefixNeedsProviderFailureShape(t *testing.T) {
 		{"retry advice in an explanation", "429 rate limit, which means you should retry later.", "MISSING_RESULT"},
 		{"definition with a retry instruction", "429 Too Many Requests: this means you are over the limit, please try again later", "RATE_LIMITED"},
 		{"definition with a Chinese retry instruction", "429 请求过于频繁：也就是并发超限，请等待一分钟后重试", "RATE_LIMITED"},
+		// The 请 of 请求 / 申请 / 邀请 is a noun, not a retry instruction.
+		{"请求 before 再试 after 意思是", "429 Too Many Requests，意思是请求太多需要等待后再试。", "MISSING_RESULT"},
+		{"请求 before 再试 after 也就是", "429 rate limit，也就是请求次数超限后要等一会再试。", "MISSING_RESULT"},
+		{"请求 before 再试 after 因为", "429 Too Many Requests，因为请求太快了要过一会再试。", "MISSING_RESULT"},
+		{"请求 before 重试 after 也就是", "429 rate limit：也就是请求太多被限流后需要重试。", "MISSING_RESULT"},
+		{"申请 before 重试", "429 Too Many Requests，因为申请的额度用完了要过一会重试。", "MISSING_RESULT"},
+		{"请求 then a real 请重试", "429 请求过于频繁，因为请求太多，请重试", "RATE_LIMITED"},
+		{"请求 then a real 请稍后再试", "429 Too Many Requests，通常是请求太快，请稍后再试", "RATE_LIMITED"},
+		{"请 right before 再试", "503 服务不可用，因为上游重启，请再试一次", "UPSTREAM_UNAVAILABLE"},
+		{"请 with words before 重试", "429 请求过于频繁：因为并发超限，请过一分钟重试", "RATE_LIMITED"},
 		// Provider failure shapes seen from real model services.
 		{"quota code after a colon", "429 Too Many Requests: insufficient_quota", "QUOTA_EXCEEDED"},
 		{"envoy upstream error", "503 Service Unavailable: upstream connect error or disconnect/reset before headers. reset reason: connection failure", "UPSTREAM_UNAVAILABLE"},

@@ -272,9 +272,10 @@ var (
 // explanation (`this is a rate limit error, please retry later`,
 // `因为当前账号并发已达上限，请稍后重试`). Only the imperative counts: a bare
 // `please` (`please check its logs`) or a retry mentioned inside a sentence
-// (`稍后重试就好`, `you should retry later`) is part of an explanation.
+// (`稍后重试就好`, `you should retry later`) is part of an explanation, and the
+// 请 of a noun (`请求太多…再试`, `申请`, `邀请`) is not an instruction.
 var assistantStatusRetryHintRe = regexp.MustCompile(`(?i)` +
-	`请(?:稍后|稍等|等待)|请[^，。；,;.!！?？]{0,16}?(?:重试|再试)|` +
+	`请(?:稍后|稍等|等待)|(?:^|[^申邀])请(?:[^求，。；,;.!！?？][^，。；,;.!！?？]{0,15}?)?(?:重试|再试)|` +
 	`\bplease\s+(?:retry|try\s+(?:it\s+)?again|wait)\b|` +
 	`(?:^|[,;:.!?，。；：！？]\s*)(?:retry|try\s+(?:it\s+)?again|wait)\b|` +
 	`\bretry[- ]after\s*[:=]?\s*\d`)
