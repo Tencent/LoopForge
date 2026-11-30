@@ -21,12 +21,17 @@ import (
 // reopened without it.
 //
 // Each step is a run event, which also carries a pending retry across a
-// restart: a run cancelled inside the window whose last branch event is a
-// retry notice is taken up again.
+// restart: a run whose last branch event is a retry notice is taken up again,
+// and one whose window ran out while the platform was down gets one final
+// lookup before its branch is reported as kept.
 const (
 	cancelledBranchRetryWindow = time.Hour
 	cancelledBranchRetryFirst  = 30 * time.Second
 	cancelledBranchRetryMax    = 10 * time.Minute
+	// cancelledBranchRestoreLookback bounds how far back a start looks for
+	// runs whose retry a stopped process left pending, so the scan does not
+	// grow with the whole cancelled-run history.
+	cancelledBranchRestoreLookback = 30 * 24 * time.Hour
 	// cancelledBranchRetryWindowText names cancelledBranchRetryWindow in
 	// run events.
 	cancelledBranchRetryWindowText = "1 小时"
@@ -58,6 +63,9 @@ type cancelledBranchRetry struct {
 	deadline  time.Time
 	attempts  int
 	next      time.Time
+	// late marks a retry restored after its deadline had passed: the process
+	// was down past the window and gets one final lookup.
+	late bool
 }
 
 type cancelledBranchRetries struct {
@@ -102,8 +110,11 @@ func (e *Engine) settleCancelledBranchRetry(run domain.Run, pass cancelledBranch
 		delete(q.pending, run.ID)
 		q.mu.Unlock()
 		for _, failure := range pass.failures {
-			e.noteCancelledBranchKept(run.ID, failure.repository, failure.branch,
-				fmt.Sprintf("取消后重试查询 %s仍无法确认它是否已有 MR/PR（%v）", cancelledBranchRetryWindowText, failure.err))
+			reason := fmt.Sprintf("取消后重试查询 %s仍无法确认它是否已有 MR/PR（%v）", cancelledBranchRetryWindowText, failure.err)
+			if entry.late {
+				reason = fmt.Sprintf("平台停机超过了取消后 %s的重试时限，重启后再次查询仍无法确认它是否已有 MR/PR（%v）", cancelledBranchRetryWindowText, failure.err)
+			}
+			e.noteCancelledBranchKept(run.ID, failure.repository, failure.branch, reason)
 		}
 		return
 	}
@@ -149,10 +160,11 @@ func (e *Engine) retryCancelledRunBranches(now time.Time) {
 	q := &e.cancelledBranches
 	q.mu.Lock()
 	restore := !q.restored
-	q.restored = true
 	q.mu.Unlock()
-	if restore {
-		e.restoreCancelledBranchRetries(now)
+	if restore && e.restoreCancelledBranchRetries(now) {
+		q.mu.Lock()
+		q.restored = true
+		q.mu.Unlock()
 	}
 	q.mu.Lock()
 	var due []string
@@ -181,36 +193,35 @@ func (e *Engine) retryCancelledRunBranches(now time.Time) {
 	}
 }
 
-// restoreCancelledBranchRetries queues the runs cancelled inside the retry
-// window whose last branch event announced a retry that never settled.
-func (e *Engine) restoreCancelledBranchRetries(now time.Time) {
-	for _, id := range e.repo.CancelledRunIDsCleanedSince(now.Add(-cancelledBranchRetryWindow)) {
-		run, ok := e.repo.RunProgress(id)
-		if !ok || run.WorkspaceCleanedAt.IsZero() {
+// restoreCancelledBranchRetries queues the runs whose last branch event
+// announced a retry that never settled, wherever their retry window stands: a
+// process stopped past the window owes them one final lookup, settled or given
+// up by settleCancelledBranchRetry. It reports whether the scan ran; a failed
+// read is tried again on the next sweep.
+func (e *Engine) restoreCancelledBranchRetries(now time.Time) bool {
+	ids, err := e.repo.CancelledRunIDsAwaitingEvent(now.Add(-cancelledBranchRestoreLookback),
+		cancelledBranchRetryEvent, cancelledBranchSettledEvent, cancelledBranchKeptEvent)
+	if err != nil {
+		log.Printf("restore cancelled branch retries: %v", err)
+		return false
+	}
+	for _, id := range ids {
+		run, err := e.repo.RunHeader(id)
+		if err != nil || run.ID == "" || run.WorkspaceCleanedAt.IsZero() {
 			continue
 		}
-		pending := false
-		for _, event := range run.Events {
-			switch event.Type {
-			case cancelledBranchRetryEvent:
-				pending = true
-			case cancelledBranchSettledEvent, cancelledBranchKeptEvent:
-				pending = false
-			}
-		}
-		if !pending {
-			continue
-		}
+		deadline := run.WorkspaceCleanedAt.Add(cancelledBranchRetryWindow)
 		q := &e.cancelledBranches
 		q.mu.Lock()
 		if _, exists := q.pending[id]; !exists {
 			if q.pending == nil {
 				q.pending = map[string]cancelledBranchRetry{}
 			}
-			q.pending[id] = cancelledBranchRetry{cleanedAt: run.WorkspaceCleanedAt, deadline: run.WorkspaceCleanedAt.Add(cancelledBranchRetryWindow), attempts: 1, next: now}
+			q.pending[id] = cancelledBranchRetry{cleanedAt: run.WorkspaceCleanedAt, deadline: deadline, attempts: 1, next: now, late: !now.Before(deadline)}
 		}
 		q.mu.Unlock()
 	}
+	return true
 }
 
 // noteCancelledBranchKept tells the run's readers that a work branch was left
