@@ -572,7 +572,8 @@ func (h *spacesHandlers) flowWorkflow(room domain.ChatRoom, req spaceFlowRequest
 		}
 		wf.Edges = append(wf.Edges, domain.WorkflowEdge{ID: fmt.Sprintf("e%d-%s-%s", i+1, e.Source, e.Target), Source: e.Source, Target: e.Target, When: when, Condition: e.Condition})
 	}
-	if err := engine.ValidateWorkflowRouting(wf); err != nil {
+	engine.NormalizeWorkflowRoutingEdgeIDs(&wf)
+	if err := engine.ValidateWorkflowRoutingWithStore(h.repo, wf); err != nil {
 		return wf, err.Error()
 	}
 	return wf, ""

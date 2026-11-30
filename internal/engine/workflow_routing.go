@@ -385,6 +385,14 @@ func validateJoinRule(node domain.WorkflowNode) error {
 }
 
 func validateRouting(wf domain.WorkflowDefinition) error {
+	return validateRoutingWithArtifacts(wf, nil)
+}
+
+// validateRoutingWithArtifacts validates edge conditions against the same
+// effective artifact contract used during execution. The resolver is supplied
+// by save-time callers so role contracts (including shared/generic roles) can
+// be resolved without coupling the static workflow validator to a Store.
+func validateRoutingWithArtifacts(wf domain.WorkflowDefinition, resolve func(domain.WorkflowDefinition, domain.WorkflowNode) []domain.ArtifactContract) error {
 	nodes := map[string]domain.WorkflowNode{}
 	for _, node := range wf.Nodes {
 		nodes[node.ID] = node
@@ -456,13 +464,27 @@ func validateRouting(wf domain.WorkflowDefinition) error {
 			}
 		case "artifact":
 			found := false
-			for _, contract := range source.ArtifactOutputs {
+			contracts := source.ArtifactOutputs
+			if resolve != nil {
+				contracts = resolve(wf, source)
+			}
+			for _, contract := range contracts {
 				if contract.Name == c.Artifact {
 					found = true
 				}
 			}
 			if !found {
-				return fmt.Errorf("edge %s references undeclared artifact %q", edge.ID, c.Artifact)
+				available := make([]string, 0, len(contracts))
+				for _, contract := range contracts {
+					if name := strings.TrimSpace(contract.Name); name != "" {
+						available = append(available, name)
+					}
+				}
+				sort.Strings(available)
+				if len(available) == 0 {
+					return fmt.Errorf("edge %s references undeclared artifact %q (node %s declares no artifacts)", edge.ID, c.Artifact, source.ID)
+				}
+				return fmt.Errorf("edge %s references undeclared artifact %q (node %s declares: %s)", edge.ID, c.Artifact, source.ID, strings.Join(available, ", "))
 			}
 			if source.ExecutionScope == domain.ExecutionScopeRepositories {
 				return fmt.Errorf("edge %s artifact condition is ambiguous for repository-scoped outputs", edge.ID)
@@ -536,6 +558,54 @@ func nodesByID(wf domain.WorkflowDefinition) map[string]domain.WorkflowNode {
 
 // ValidateWorkflowRouting checks routing configuration at both save and run time.
 func ValidateWorkflowRouting(wf domain.WorkflowDefinition) error { return validateRouting(wf) }
+
+// ValidateWorkflowRoutingWithStore resolves agent roles before checking
+// artifact conditions. This is the save-time validator used by HTTP handlers.
+func ValidateWorkflowRoutingWithStore(st *repo.Store, wf domain.WorkflowDefinition) error {
+	return validateRoutingWithArtifacts(wf, func(wf domain.WorkflowDefinition, node domain.WorkflowNode) []domain.ArtifactContract {
+		contracts := append([]domain.ArtifactContract(nil), node.ArtifactOutputs...)
+		if node.Type == "agent" {
+			if role, ok := workflowAgent(st, wf, node.AgentID); ok {
+				// Keep the same precedence as mergeArtifactContracts: node
+				// contracts refine role contracts with the same name.
+				contracts = mergeArtifactContracts(role.ArtifactOutputs, node.ArtifactOutputs)
+			}
+		}
+		return contracts
+	})
+}
+
+// NormalizeWorkflowRoutingEdgeIDs assigns deterministic IDs to legacy edges
+// that lack one, and disambiguates duplicate IDs within a routing source.
+// Existing unique IDs are preserved verbatim.
+func NormalizeWorkflowRoutingEdgeIDs(wf *domain.WorkflowDefinition) {
+	if wf == nil {
+		return
+	}
+	used := map[string]bool{}
+	for _, edge := range wf.Edges {
+		if edge.ID != "" {
+			used[edge.Source+"\x00"+edge.ID] = true
+		}
+	}
+	counts := map[string]int{}
+	for i := range wf.Edges {
+		edge := &wf.Edges[i]
+		key := edge.Source + "\x00" + edge.ID
+		if edge.ID != "" && counts[key] == 0 {
+			counts[key] = 1
+			continue
+		}
+		base := "edge-" + edge.Source + "-" + strconv.Itoa(i+1)
+		candidate := base
+		for n := 2; used[edge.Source+"\x00"+candidate]; n++ {
+			candidate = base + "-" + strconv.Itoa(n)
+		}
+		edge.ID = candidate
+		used[edge.Source+"\x00"+candidate] = true
+		counts[edge.Source+"\x00"+candidate] = 1
+	}
+}
 
 func propagateSkipped(wf domain.WorkflowDefinition, run *domain.Run) bool {
 	changed := false

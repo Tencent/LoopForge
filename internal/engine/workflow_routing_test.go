@@ -1278,3 +1278,31 @@ func TestConditionalRoutingReplayChecksActualRoleDrift(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateWorkflowRoutingWithRoleArtifacts(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	role := domain.AgentDefinition{ID: "classifier-role", Name: "classifier", ArtifactOutputs: []domain.ArtifactContract{{Name: "classification", Path: "classification.json"}}}
+	if err := s.PutAgent(role); err != nil {
+		t.Fatal(err)
+	}
+	wf := domain.WorkflowDefinition{ID: "role-routing", Nodes: []domain.WorkflowNode{{ID: "classify", Type: "agent", AgentID: role.ID}, {ID: "small", Type: "script", Script: "echo small"}}, Edges: []domain.WorkflowEdge{{ID: "route-small", Source: "classify", Target: "small", Condition: &domain.WorkflowCondition{Type: "artifact", Artifact: "classification", Pointer: "/size", Equals: json.RawMessage(`"small"`)}}}}
+	if err := ValidateWorkflowRoutingWithStore(s, wf); err != nil {
+		t.Fatalf("role artifact rejected: %v", err)
+	}
+	wf.Edges[0].Condition.Artifact = "missing"
+	if err := ValidateWorkflowRoutingWithStore(s, wf); err == nil || !strings.Contains(err.Error(), "classification") {
+		t.Fatalf("missing artifact error = %v", err)
+	}
+}
+
+func TestNormalizeWorkflowRoutingEdgeIDs(t *testing.T) {
+	wf := domain.WorkflowDefinition{Edges: []domain.WorkflowEdge{{Source: "a", Target: "b"}, {Source: "a", Target: "c"}, {Source: "a", Target: "d", ID: "keep"}, {Source: "a", Target: "e", ID: "keep"}}}
+	NormalizeWorkflowRoutingEdgeIDs(&wf)
+	if wf.Edges[2].ID != "keep" || wf.Edges[0].ID == "" || wf.Edges[1].ID == "" || wf.Edges[0].ID == wf.Edges[1].ID || wf.Edges[2].ID == wf.Edges[3].ID {
+		t.Fatalf("normalized edges = %+v", wf.Edges)
+	}
+}
