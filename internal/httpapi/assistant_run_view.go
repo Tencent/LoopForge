@@ -106,7 +106,7 @@ type assistantCredentialRule struct {
 }
 
 var assistantCredentialRules = append([]assistantCredentialRule{
-	{"executors", "执行器", regexp.MustCompile(`配置至少一个 CLI 的凭据`), "", []string{"在个人配置中添加要使用的执行器，再重试"}},
+	{"executors", "执行器", regexp.MustCompile(`配置至少一个 CLI 的凭据|选择已配置个人凭据的执行器`), "", []string{"在个人配置中添加要使用的执行器，再重试"}},
 	{"codexApiKey", "Codex API Key", regexp.MustCompile(`(?i)Codex[^。\n]{0,16}API Key`), "", []string{
 		"到 LoopForge「个人配置 → Codex API Key」填写 Key（及 Base URL）并保存，或把执行机器的认证方式切回本机登录",
 		"回到运行重试失败节点",

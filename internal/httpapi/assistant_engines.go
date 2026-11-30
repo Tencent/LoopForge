@@ -731,6 +731,7 @@ func writeAssistantEngineState(root string, state assistantEngineState) error {
 // assistantChatRequestModel keeps an existing conversation's model when
 // omitted, or chooses a personal CLI for a new conversation with no selection.
 func (h *assistantHandlers) assistantChatRequestModel(req assistantRequest, saved domain.AssistantSession, user domain.User) string {
+	req.Model = strings.TrimSpace(req.Model)
 	if strings.TrimSpace(req.Executor) != "" {
 		if req.Executor == assistantEngineCodeBuddy && !assistantModelHasEnginePrefix(req.Model) {
 			return assistantEngineCodeBuddy + ":" + strings.TrimSpace(req.Model)

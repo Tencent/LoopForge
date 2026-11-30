@@ -163,7 +163,7 @@ export function credentialFieldConfigured(user, field) {
 }
 
 const RULES = [
-  ["executors", /配置至少一个 CLI 的凭据/],
+  ["executors", /配置至少一个 CLI 的凭据|选择已配置个人凭据的执行器/],
   ...agentCLIFields.map(([field, name]) => [field, new RegExp(`\\b${name}[^。\\n]{0,20}API Key`, "i")]),
   ["codexApiKey", /Codex[^。\n]{0,16}API Key/i],
   ["claudeCodeApiKey", /Claude Code[^。\n]{0,16}API Key/i],

@@ -135,8 +135,8 @@ func TestUsersWithoutKeyChatOnSponsoredModel(t *testing.T) {
 	}
 
 	rec := sponsoredChat(h, newcomer, "claude-opus-5")
-	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "配置自己的 CodeBuddy API Key") {
-		t.Fatalf("other models need an own key: %d %s", rec.Code, rec.Body.String())
+	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "选择已配置个人凭据的执行器") {
+		t.Fatalf("other models should direct the member to a personal executor: %d %s", rec.Code, rec.Body.String())
 	}
 	if stored, _ := st.User(newcomer.ID); stored.CodeBuddyAPIKey != "" {
 		t.Fatal("sponsor key must never be persisted on the newcomer")

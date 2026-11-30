@@ -62,6 +62,7 @@ test("third-party model keys are flagged before CodeBuddy rejects them", () => {
 
 test("credential errors from the platform link to the right setting", () => {
   const cases = [
+    ["平台共享 CodeBuddy 支持以下模型（flash）。使用其他模型时，请选择已配置个人凭据的执行器", "executors", false],
     ["请先在个人配置中配置自己的 CodeBuddy API Key", "codeBuddyApiKey", false],
     ["请先配置个人 CodeBuddy API Key", "codeBuddyApiKey", false],
     [

@@ -47,6 +47,7 @@ test('token management renders client specs, revealed prompts, and credential hi
   for (const [id, label] of Object.entries({cursor:'Cursor CLI', opencode:'OpenCode', agy:'Antigravity', kimi:'Kimi Code', pi:'Pi', dsh:'DeepSeek Harness', zcode:'ZCode'})) {
     assert.equal(app.evaluate(`credentialHint('${label} 拒绝了你的 API Key（401/403）').field`), 'agentCli.' + id);
   }
+  assert.equal(app.evaluate("credentialHint('平台共享 CodeBuddy 支持以下模型（flash）。使用其他模型时，请选择已配置个人凭据的执行器').field"), 'executors');
   assert.equal(app.evaluate("credentialHint('拒绝了你的 API Key')"), null);
 
   body.querySelector('[data-revealed-client="codex"]').click();
