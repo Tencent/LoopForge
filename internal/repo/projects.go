@@ -210,14 +210,17 @@ func (r *ProjectsRepo) writeProject(v domain.Project) error {
 				v.CreatedAt = *current.Created
 			}
 		}
-		// The RSI settings endpoint owns this separate project setting.
+		// Separate RSI settings endpoints own SOPDetection and EvolutionBudget;
+		// saving general project settings must never clear them.
 		v.SOPDetection = nil
+		v.EvolutionBudget = nil
 		if current.ID != "" {
 			var stored domain.Project
 			if err := jsonUnmarshal(current.Payload, &stored); err != nil {
 				return err
 			}
 			v.SOPDetection = stored.SOPDetection
+			v.EvolutionBudget = stored.EvolutionBudget
 		}
 		payload := v
 		payload.Members, payload.MembersVersion = nil, ""
