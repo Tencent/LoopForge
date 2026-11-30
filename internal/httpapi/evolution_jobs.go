@@ -981,7 +981,7 @@ func (h *evolutionHandlers) sweepProposal(p domain.EvoProposal, now time.Time) d
 			go h.refineProposalJob(p, replaysCopy, refineActor)
 			return p
 		}
-		if p.Status == domain.EvoProposalFailed && p.Summary.Total > p.Summary.Blocked {
+		if p.Status == domain.EvoProposalFailed && (p.Summary.Total > p.Summary.Blocked || p.Summary.AssertionsFailed > 0) {
 			h.recordSOPProposalOutcome(p, false, p.Error, now)
 		}
 		shouldSemanticJudge := p.Status == domain.EvoProposalPending && p.SemanticJudge == nil && p.Summary.AssertionsFailed == 0 && p.Summary.ProcessDelta > -5 && p.Summary.ProcessDelta < 5

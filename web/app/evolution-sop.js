@@ -915,7 +915,11 @@ async function evoSOPSaveAssertions(btn) {
     if (evoSOPState.view?.workflowId === t.workflowId) {
       await evoSOPLoadDetail(evoSOPState.view);
     }
-    toast(saved?.autoReleaseAllowed ? '结果验收已生效，已解锁自动发布' : '结果验收已更新（当前仅限人工发布）', 'ok');
+    if (Array.isArray(saved?.warnings) && saved.warnings.length) {
+      toast(saved.warnings[0], 'warn');
+    } else {
+      toast(saved?.autoReleaseAllowed ? '结果验收已生效，已解锁自动发布' : '结果验收已更新（当前仅限人工发布）', 'ok');
+    }
     return saved;
   } catch (err) {
     t.error = err?.message || '保存验收规则失败';

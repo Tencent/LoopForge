@@ -270,3 +270,122 @@ func TestEvolutionReviewFixesBudgetPreservationAuthAndSharedRoleConflict(t *test
 		t.Fatalf("P2-A regression: expected busy conflict referencing %s, got %+v", env.wf.ID, conflictResp)
 	}
 }
+
+func TestP2CUnsatisfiableAssertionNoInfiniteLoopAndSharedRoleAttribution(t *testing.T) {
+	env := newEvoTestEnv(t)
+	now := time.Now().UTC()
+	const projectID = "evo-p"
+
+	env.user.CodeBuddyAPIKey = "personal-key"
+	if err := env.store.PutUser(env.user); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed 3 clean runs for env.wf producing result.md (NOT summary.md).
+	var sopRuns []domain.Run
+	for i := 0; i < 3; i++ {
+		runID := "run-p2c-" + string(rune('1'+i))
+		r := domain.Run{
+			ID: runID, WorkflowID: env.wf.ID, WorkflowSnapshot: env.wf, Status: "succeeded",
+			ExecutionContext: domain.TelemetryContext{ProjectID: projectID},
+			CreatedAt: now.Add(time.Duration(i-4) * time.Hour), UpdatedAt: now.Add(time.Duration(i-4)*time.Hour + time.Minute),
+			Usage: domain.TokenUsage{TotalTokens: 120_000}, ToolCalls: 6, Timing: &domain.RunTiming{ExecutionMs: 40_000},
+			Nodes: map[string]*domain.NodeRun{"code": {NodeID: "code", Status: "succeeded", Attempt: 1, Output: "done"}},
+			Artifacts: []domain.Artifact{
+				{ID: "art-" + runID, RunID: runID, NodeID: "code", Attempt: 1, Name: "result.md", Path: "result.md", Content: "# Result\nok"},
+			},
+		}
+		if err := env.store.PutRun(r); err != nil {
+			t.Fatal(err)
+		}
+		sopRuns = append(sopRuns, r)
+	}
+
+	// 1. PUT unsatisfiable assertion returns backtest warning (0/3).
+	putResp := requestJSONAuthed[struct {
+		AssertionCount int                          `json:"assertionCount"`
+		Warnings       []string                     `json:"warnings"`
+		Backtests      []domain.EvoAssertionBacktest `json:"backtests"`
+	}](t, env.router, env.user, http.MethodPut, "/api/evolution/sops/"+env.wf.ID+"/assertions", map[string]any{
+		"projectId": projectID,
+		"assertions": []domain.EvoSOPAssertion{
+			{Kind: domain.EvoAssertArtifactExists, Enabled: true, Path: "summary.md", Name: "必须产出 summary.md"},
+		},
+	}, http.StatusOK)
+	if putResp.AssertionCount != 1 || len(putResp.Warnings) == 0 || len(putResp.Backtests) != 1 || putResp.Backtests[0].PassedRuns != 0 || putResp.Backtests[0].TestedRuns != 3 {
+		t.Fatalf("expected 0/3 backtest warning from PUT assertions, got %+v", putResp)
+	}
+
+	// 2. Enable SOP policy and sweep across 3 consecutive cooldown windows (>10m apart):
+	// must NOT create any proposals and must surface autoBlockReason explaining the unsatisfiable rule.
+	pol := env.store.EvoSOPPolicy(projectID, env.wf.ID)
+	pol.Enabled = true
+	pol.BatchSize = 2
+	pol.UpdatedBy = env.user.ID
+	if err := env.store.PutEvoSOPPolicy(pol); err != nil {
+		t.Fatal(err)
+	}
+	for _, offset := range []time.Duration{0, 15 * time.Minute, 30 * time.Minute, 45 * time.Minute} {
+		env.h.checkSOPBatchAutoTriggerWithRuns(pol, sopRuns, now.Add(offset))
+	}
+	if props := env.store.EvoProposals(projectID, 20); len(props) != 0 {
+		t.Fatalf("P2-C regression: unsatisfiable assertion must not loop-create proposals, got %d (%+v)", len(props), props)
+	}
+	detail := requestJSONAuthed[domain.EvoSOPDetail](t, env.router, env.user, http.MethodGet, "/api/evolution/sops/"+env.wf.ID+"?projectId="+projectID, nil, http.StatusOK)
+	if detail.AutoBlockReason == "" || !bytes.Contains([]byte(detail.AutoBlockReason), []byte("0/3")) {
+		t.Fatalf("expected autoBlockReason explaining 0/3 unsatisfiable assertion, got %q", detail.AutoBlockReason)
+	}
+
+	// 3. Even if a proposal ends failed with all-blocked L2 assertions, sweepProposal must still
+	// record the no-gain strike so 3 consecutive failures trigger sleep backoff.
+	for round := 1; round <= evolution.SOPNoGainSleepThreshold; round++ {
+		pid := "evp-p2c-l2-" + string(rune('0'+round))
+		repRunID := "run-p2c-rep-" + string(rune('0'+round))
+		if err := env.store.PutRun(domain.Run{
+			ID: repRunID, WorkflowID: env.wf.ID, WorkflowSnapshot: env.wf, Status: "succeeded",
+			ExecutionContext: domain.TelemetryContext{ProjectID: projectID, Purpose: domain.RunPurposeEvolutionReplay},
+			CreatedAt: now, UpdatedAt: now,
+			Nodes: map[string]*domain.NodeRun{"code": {NodeID: "code", Status: "succeeded", Attempt: 1, Output: "done"}},
+			Artifacts: []domain.Artifact{
+				{ID: "art-" + repRunID, RunID: repRunID, NodeID: "code", Attempt: 1, Name: "result.md", Path: "result.md", Content: "no summary"},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		p := domain.EvoProposal{
+			ID: pid, ProjectID: projectID, AssetKind: domain.EvoAssetAgent, AssetID: env.agent.ID,
+			WorkflowID: env.wf.ID, Title: "L2 blocked test", BaseContent: env.agent.Prompt,
+			BaseHash: domain.ContentHash(env.agent.Prompt), CandidateContent: env.agent.Prompt + "\nminor",
+			Status: domain.EvoProposalValidating, ExpectedReplays: 1, CreatedAt: now, UpdatedAt: now,
+		}
+		if err := env.store.PutEvoProposal(p); err != nil {
+			t.Fatal(err)
+		}
+		if err := env.store.PutEvoReplay(domain.EvoReplay{
+			ID: "evr-p2c-" + string(rune('0'+round)), ProposalID: pid, ProjectID: projectID,
+			Group: domain.EvoGroupDiagnosis, SourceRunID: sopRuns[0].ID, SourceScore: 2,
+			RunID: repRunID, Status: "running", StartedAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		settled := env.h.sweepProposal(p, now.Add(time.Duration(round)*time.Minute))
+		if settled.Status != domain.EvoProposalFailed || settled.Summary.AssertionsFailed != 1 || settled.Summary.Blocked != 1 {
+			t.Fatalf("round %d expected failed all-blocked L2 proposal, got status=%s summary=%+v", round, settled.Status, settled.Summary)
+		}
+	}
+	polAfter := env.store.EvoSOPPolicy(projectID, env.wf.ID)
+	if polAfter.ConsecutiveNoGain < evolution.SOPNoGainSleepThreshold || !evolution.IsSOPPolicySleeping(polAfter, now.Add(5*time.Minute)) {
+		t.Fatalf("P2-C regression: expected all-blocked L2 failures to trigger sleep backoff, got policy=%+v", polAfter)
+	}
+
+	// 4. Shared-role proposal attribution: filterSOPProposals uses explicit p.WorkflowID
+	// so sop-b's proposals are never misattributed to sop-a even if sharing a finding.
+	findingA := domain.EvoFinding{ID: "evf-a-only", AssetKind: domain.EvoAssetAgent, AssetID: env.agent.ID, WorkflowIDs: []string{env.wf.ID}}
+	propB := domain.EvoProposal{ID: "evp-from-b", FindingID: findingA.ID, AssetKind: domain.EvoAssetAgent, AssetID: env.agent.ID, WorkflowID: "wf-b"}
+	assetKeys := map[string]bool{domain.EvoAssetAgent + ":" + env.agent.ID: true}
+	forA := env.h.filterSOPProposals(env.wf.ID, assetKeys, []domain.EvoFinding{findingA}, []domain.EvoFinding{findingA}, []domain.EvoProposal{propB}, true)
+	forB := env.h.filterSOPProposals("wf-b", assetKeys, []domain.EvoFinding{findingA}, nil, []domain.EvoProposal{propB}, true)
+	if len(forA) != 0 || len(forB) != 1 || forB[0].ID != propB.ID {
+		t.Fatalf("P2-C regression: expected propB attributed strictly to wf-b, got forA=%d forB=%+v", len(forA), forB)
+	}
+}

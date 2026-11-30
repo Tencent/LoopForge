@@ -617,6 +617,7 @@ test('evolution SOP: three-layer scorer trace, semantic judge, auto-release guar
     assertions: [{ id: 'eva-1', kind: 'json_valid', name: '必须产出合法 triage.json', enabled: true }],
     assertionCount: 1,
     autoReleaseAllowed: true,
+    warnings: ['规则「必须产出合法 triage.json」在最近 3 次历史成功运行上均未通过（0/3）'],
   }));
   app.router.get('/api/evolution/sops/wf-bug?projectId=project-1', { ...detailPayload, assertionCount: 1, autoReleaseAllowed: true });
   $('#evoSopAssertForm').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));

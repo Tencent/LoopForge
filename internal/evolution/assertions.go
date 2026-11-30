@@ -382,6 +382,28 @@ func BacktestAssertion(a domain.EvoSOPAssertion, runs []domain.Run) domain.EvoAs
 	return bt
 }
 
+// DiagnoseUnsatisfiableAssertions checks whether any enabled, non-sample-scoped
+// Layer 2 assertion fails on EVERY recent clean run (0/N). Auto-batch triggers
+// and auto-block diagnostics use this to pause before spending tokens on a rule
+// that even clean historical runs cannot satisfy.
+func DiagnoseUnsatisfiableAssertions(assertions []domain.EvoSOPAssertion, runs []domain.Run) string {
+	active := ActiveSOPAssertions(assertions)
+	if len(active) == 0 {
+		return ""
+	}
+	for _, a := range active {
+		if strings.TrimSpace(a.SampleRunID) != "" {
+			continue
+		}
+		bt := BacktestAssertion(a, runs)
+		if bt.TestedRuns > 0 && bt.PassedRuns == 0 {
+			label := firstNonEmptyString(a.Name, bt.Expression, a.Kind)
+			return fmt.Sprintf("结果验收规则「%s」在最近 %d 次历史成功运行上均未通过（0/%d），已暂停后台自动优化，请先调整结果验收规则", label, bt.TestedRuns, bt.TestedRuns)
+		}
+	}
+	return ""
+}
+
 // SuggestAssertionsFromRuns extracts conservative, high-confidence assertions
 // from the intersection of up to 5 recent clean runs (only artifacts & JSON
 // keys present in EVERY sampled clean run are suggested).

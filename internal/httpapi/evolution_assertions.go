@@ -176,9 +176,10 @@ func (h *evolutionHandlers) putSOPAssertions(c *gin.Context) {
 	pol.Preferences = evolution.NormalizeSOPPreferences(pol.Preferences)
 	pol.BatchSize = evolution.NormalizeSOPBatchSize(pol.BatchSize)
 	pol.Assertions = validated
+	runs := h.loadWindowRuns(req.ProjectID, evoDefaultWindowDays, evoSOPWindowLimit)
+	sopRuns := filterRunsByWorkflow(runs, wf.ID)
 	if pol.ScoreBaseline == nil || !pol.ScoreBaseline.BaselineReady {
-		runs := h.loadWindowRuns(req.ProjectID, evoDefaultWindowDays, evoSOPWindowLimit)
-		if b := evolution.ComputeSOPScoreBaseline(filterRunsByWorkflow(runs, wf.ID), pol.BatchSize); b != nil && b.BaselineReady {
+		if b := evolution.ComputeSOPScoreBaseline(sopRuns, pol.BatchSize); b != nil && b.BaselineReady {
 			pol.ScoreBaseline = b
 		}
 	}
@@ -188,11 +189,25 @@ func (h *evolutionHandlers) putSOPAssertions(c *gin.Context) {
 		respond(c, err)
 		return
 	}
+	backtests := make([]domain.EvoAssertionBacktest, 0, len(validated))
+	var warnings []string
+	for _, a := range validated {
+		if !a.Enabled {
+			continue
+		}
+		bt := evolution.BacktestAssertion(a, sopRuns)
+		backtests = append(backtests, bt)
+		if bt.TestedRuns > 0 && bt.PassedRuns == 0 {
+			warnings = append(warnings, fmt.Sprintf("规则「%s」在最近 %d 次历史成功运行上均未通过（0/%d），后台自动优化将暂停直到规则调整", a.Name, bt.TestedRuns, bt.TestedRuns))
+		}
+	}
 	activeCount := len(evolution.ActiveSOPAssertions(validated))
 	c.JSON(http.StatusOK, gin.H{
 		"assertions":         validated,
 		"assertionCount":     activeCount,
 		"autoReleaseAllowed": activeCount > 0,
+		"backtests":          backtests,
+		"warnings":           warnings,
 	})
 }
 

@@ -485,6 +485,10 @@ func (h *evolutionHandlers) checkSOPBatchAutoTriggerWithRuns(policy domain.EvoSO
 	if len(sopRuns) < policy.BatchSize {
 		return
 	}
+	if reason := evolution.DiagnoseUnsatisfiableAssertions(policy.Assertions, sopRuns); reason != "" {
+		log.Printf("evolution sop auto-batch %s/%s skipped: %s", policy.ProjectID, wf.ID, reason)
+		return
+	}
 	assetKeys := h.collectSOPAssetKeys(wf, sopRuns)
 	allFindings := h.repo.EvoFindings(policy.ProjectID, domain.EvoFindingOpen, domain.EvoFindingProposed)
 	findings := h.sopFindings(allFindings, wf.ID, assetKeys)
@@ -780,7 +784,7 @@ func (h *evolutionHandlers) startSOPOptimization(ctx context.Context, projectID,
 		if best != nil {
 			targetAsset = best.asset
 			targetNodeID = best.nodeID
-			if f, found := h.findingForAsset(projectID, targetAsset); found {
+			if f, found := h.findingForAsset(projectID, targetAsset); found && findingMatchesWorkflow(f, wf.ID) {
 				targetFinding = f
 			}
 		}
@@ -1344,6 +1348,9 @@ func (h *evolutionHandlers) diagnoseSOPAutoBlockReason(
 	if budget.Exceeded {
 		return budget.Reason
 	}
+	if reason := evolution.DiagnoseUnsatisfiableAssertions(policy.Assertions, sopRuns); reason != "" {
+		return reason
+	}
 	if last != nil && last.Status == domain.EvoProposalFailed && len(sopRuns) > 0 && !sopRuns[0].CreatedAt.After(last.UpdatedAt) {
 		if remain := evoSOPFailedRetryCooldown - now.Sub(last.UpdatedAt); remain > 0 {
 			return fmt.Sprintf("上次优化刚失败，冷却中（约 %d 分钟后自动重试），也可点击右侧按钮立即重试", max(1, int(remain.Minutes())+1))
@@ -1658,6 +1665,18 @@ func (h *evolutionHandlers) sopFindings(all []domain.EvoFinding, workflowID stri
 	return out
 }
 
+func findingMatchesWorkflow(f domain.EvoFinding, workflowID string) bool {
+	if len(f.WorkflowIDs) == 0 {
+		return true
+	}
+	for _, wid := range f.WorkflowIDs {
+		if strings.TrimSpace(wid) == workflowID {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *evolutionHandlers) filterSOPProposals(
 	workflowID string,
 	assetKeys map[string]bool,
@@ -1676,6 +1695,14 @@ func (h *evolutionHandlers) filterSOPProposals(
 	}
 	var out []domain.EvoProposal
 	for _, p := range allProposals {
+		// Proposals stamped with an explicit WorkflowID belong strictly to that LOOP
+		// so shared-role SOPs never misattribute each other's cooldowns or failures.
+		if wid := strings.TrimSpace(p.WorkflowID); wid != "" {
+			if wid == workflowID {
+				out = append(out, p)
+			}
+			continue
+		}
 		if p.FindingID != "" {
 			if findingIDSet[p.FindingID] {
 				out = append(out, p)
