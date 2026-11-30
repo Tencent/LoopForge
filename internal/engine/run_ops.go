@@ -16,6 +16,15 @@ func (e *Engine) persistControlDecision(runID string, r domain.Run, expected ...
 		r.CancelRequested = false
 		r.PauseRequested = false
 	}
+	// pause_requested/cancel_requested are not part of PutRun's snapshot write.
+	// When expected is provided, PutRunAtRevision clears them atomically inside
+	// the same revision-guarded transaction; only unguarded PutRun needs an
+	// explicit ClearRunControl.
+	if len(expected) == 0 && !r.PauseRequested && !r.CancelRequested {
+		if err := e.repo.ClearRunControl(runID); err != nil {
+			return err
+		}
+	}
 	var err error
 	if len(expected) > 0 {
 		err = e.repo.PutRunAtRevision(r, r.Revision)
@@ -24,15 +33,6 @@ func (e *Engine) persistControlDecision(runID string, r domain.Run, expected ...
 	}
 	if err != nil {
 		return err
-	}
-	// pause_requested and cancel_requested are not part of the run snapshot
-	// write. Clear them after the decision is persisted (including revision-
-	// guarded decisions like Reject/Approve/Retry) so a stale control flag
-	// cannot immediately re-pause or re-cancel the resumed run.
-	if !r.PauseRequested && !r.CancelRequested {
-		if err := e.repo.ClearRunControl(runID); err != nil {
-			return err
-		}
 	}
 	e.publish(runID)
 	if current, ok := e.repo.RunState(runID); ok && current.Status == "queued" {
@@ -319,8 +319,11 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 	}
 	reset := descendants(wf, target)
 	reset[target] = true
-	if req.NodeID != "" && !reset[req.NodeID] {
-		return fmt.Errorf("reject target %s is not an upstream node of %s", target, req.NodeID)
+	if req.NodeID != "" && req.NodeID != target {
+		if descendants(wf, req.NodeID)[target] {
+			return fmt.Errorf("reject target %s is downstream of %s", target, req.NodeID)
+		}
+		reset[req.NodeID] = true
 	}
 	if !workflowUpstreamSucceeded(wf, r, target) {
 		return fmt.Errorf("reject target %s has unfinished upstream nodes", target)

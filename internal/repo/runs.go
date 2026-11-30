@@ -1153,7 +1153,10 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, expectedRevision
 				return ErrRunDecisionStale
 			}
 			if run.Status == "running" || (!run.PauseRequested && !run.CancelRequested) {
-				if err := tx.Model(&runRow{}).Where("id = ?", run.ID).Updates(map[string]any{"cancel_requested": false, "pause_requested": false}).Error; err != nil {
+				if err := tx.Model(&runRow{}).Where("id = ?", run.ID).Updates(map[string]any{
+					"cancel_requested": false, "pause_requested": false,
+					"workspace_editor_id": 0, "workspace_edit_until": nil,
+				}).Error; err != nil {
 					return err
 				}
 			}
