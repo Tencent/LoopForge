@@ -17,6 +17,7 @@ import {
   operationError,
   operationReferenceLookups,
   operationReferenceProject,
+  operationTargetReference,
 } from "./operations.js";
 
 const File = (props) => <HarnessIcon name="artifact" {...props} />;
@@ -54,13 +55,23 @@ function formatCountdown(seconds) {
 // Display names for the IDs a confirmation card shows (LOOP, repositories,
 // target). Looked up one ID at a time so a project with many issues or runs
 // is not listed in full; cached briefly so re-rendered cards do not refetch.
+// Only found names are kept, and a saved draft drops the name of the object it
+// wrote: a conversation often saves an object and acts on it in the next card
+// (create a requirement, then dispatch it), which must name it as it is now.
 const REFERENCE_NAME_TTL = 60_000;
 const referenceNames = new Map();
+const referenceNameKey = (projectId, { type, id }) =>
+  JSON.stringify([projectId, type, id]);
 function lookupReferenceName(projectId, { type, id }) {
-  const key = JSON.stringify([projectId, type, id]);
+  const key = referenceNameKey(projectId, { type, id });
   const hit = referenceNames.get(key);
   if (hit && Date.now() - hit.at < REFERENCE_NAME_TTL) return hit.promise;
-  const promise = api(
+  const entry = { at: Date.now() };
+  const forget = () => {
+    if (referenceNames.get(key) === entry) referenceNames.delete(key);
+    return null;
+  };
+  entry.promise = api(
     "/api/assistant/references?" +
       new URLSearchParams({ projectId, type, q: id }),
   )
@@ -68,17 +79,19 @@ function lookupReferenceName(projectId, { type, id }) {
       const match = (Array.isArray(rows) ? rows : rows?.items || []).find(
         (row) => row.id === id && (!row.type || row.type === type),
       );
-      return match?.name ? { type, id, name: match.name } : null;
+      return match?.name ? { type, id, name: match.name } : forget();
     })
-    .catch(() => {
-      referenceNames.delete(key);
-      return null;
-    });
-  referenceNames.set(key, { at: Date.now(), promise });
-  return promise;
+    .catch(forget);
+  referenceNames.set(key, entry);
+  return entry.promise;
 }
 function useOperationReferences(draft, contextProjectId, runs = [], projects = []) {
   const projectId = operationReferenceProject(draft, contextProjectId, projects);
+  const written = draft?.saved && projectId ? operationTargetReference(draft) : null;
+  const writtenKey = written ? referenceNameKey(projectId, written) : "";
+  useEffect(() => {
+    if (writtenKey) referenceNames.delete(writtenKey);
+  }, [writtenKey]);
   // The conversation's own runs are already loaded with their LOOP names.
   const lookups = projectId
     ? operationReferenceLookups(draft).filter(

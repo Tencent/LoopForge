@@ -741,6 +741,71 @@ describe("content and panels", () => {
     }
   });
 
+  // A conversation that saves a requirement and then dispatches it shows two
+  // cards for the same ID within seconds. The second card must name what the
+  // first one wrote, not what the lookup saw before the write.
+  function referencesMock(names) {
+    return async (path) => {
+      if (!path.startsWith("/api/assistant/references?")) return [];
+      const q = new URLSearchParams(path.split("?")[1]);
+      const name = q.get("projectId") === "p1" && q.get("type") === "issue" && names[q.get("q")];
+      return name ? [{ type: "issue", id: q.get("q"), name }] : [];
+    };
+  }
+  const dispatchCard = (id) => ({
+    id: `dispatch-${id}`, kind: "operation", name: "派发 LOOP",
+    draft: { tool: "issues_dispatch", path: { id }, body: { rerun: false } },
+  });
+
+  test("a requirement created with its own ID is named on the next card", async () => {
+    const defaultApi = apiMock.getMockImplementation();
+    const names = {};
+    apiMock.mockImplementation(referencesMock(names));
+    try {
+      const save = {
+        id: "save-new-id", kind: "operation", name: "format_amount 千分位",
+        draft: { tool: "issues_save", body: { id: "req-created-in-chat", projectId: "p1", title: "format_amount 千分位" } },
+      };
+      const first = render(<DraftCard artifact={save} context={{ projectId: "p1", projects: chat.projects }} />);
+      await waitFor(() => expect(apiMock).toHaveBeenCalledWith(
+        "/api/assistant/references?projectId=p1&type=issue&q=req-created-in-chat"));
+      // Not found yet: the card is about to create it.
+      expect(await screen.findByText("req-created-in-chat")).toBeInTheDocument();
+      names["req-created-in-chat"] = "format_amount 千分位";
+      first.rerender(<DraftCard artifact={{ ...save, draft: { ...save.draft, saved: true } }} context={{ projectId: "p1", projects: chat.projects }} />);
+      first.unmount();
+
+      render(<DraftCard artifact={dispatchCard("req-created-in-chat")} context={{ projectId: "p1", projects: chat.projects }} />);
+      expect(await screen.findByText("format_amount 千分位")).toBeInTheDocument();
+      expect(screen.queryByText("req-created-in-chat")).not.toBeInTheDocument();
+    } finally {
+      apiMock.mockImplementation(defaultApi);
+    }
+  });
+
+  test("a requirement renamed in the conversation shows its new name on the next card", async () => {
+    const defaultApi = apiMock.getMockImplementation();
+    const names = { "req-renamed-in-chat": "旧标题" };
+    apiMock.mockImplementation(referencesMock(names));
+    try {
+      const save = {
+        id: "save-rename", kind: "operation", name: "新标题",
+        draft: { tool: "issues_save", body: { id: "req-renamed-in-chat", projectId: "p1", title: "新标题" } },
+      };
+      const first = render(<DraftCard artifact={save} context={{ projectId: "p1", projects: chat.projects }} />);
+      expect(await screen.findByText("旧标题")).toBeInTheDocument();
+      names["req-renamed-in-chat"] = "新标题";
+      first.rerender(<DraftCard artifact={{ ...save, draft: { ...save.draft, saved: true } }} context={{ projectId: "p1", projects: chat.projects }} />);
+      first.unmount();
+
+      render(<DraftCard artifact={dispatchCard("req-renamed-in-chat")} context={{ projectId: "p1", projects: chat.projects }} />);
+      expect(await screen.findByText("新标题")).toBeInTheDocument();
+      expect(screen.queryByText("旧标题")).not.toBeInTheDocument();
+    } finally {
+      apiMock.mockImplementation(defaultApi);
+    }
+  });
+
   test("a LOOP proposal is declined or muted from its card", async () => {
     const user = userEvent.setup();
     const decide = vi.fn(async () => ({}));
