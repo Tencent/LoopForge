@@ -7922,3 +7922,13 @@ Object.assign(window.LF_I18N_VI, {
 });
 
 Object.assign(window.LF_I18N_VI, {"LoopForge用量报告": "LoopForge-bao-cao-su-dung"});
+
+// Tencent project membership and directory copy.
+Object.assign(window.LF_I18N_VI, {
+  "仅项目成员可见项目详情": "Chỉ thành viên dự án mới có thể xem chi tiết dự án",
+  "未加入 · 申请通过后可见详情": "Chưa tham gia · Có thể xem chi tiết sau khi yêu cầu được phê duyệt",
+  "还没有加入任何项目": "Chưa tham gia dự án nào",
+  "你可以新建一个项目，或切换到「全部」申请加入已有项目。": "Bạn có thể tạo dự án mới hoặc chuyển sang «Tất cả» để yêu cầu tham gia dự án hiện có.",
+  "浏览全部项目": "Duyệt tất cả dự án",
+  "只有项目成员、项目 Owner 或平台管理员可以查看该项目的内容": "Chỉ thành viên dự án, chủ sở hữu dự án hoặc quản trị viên nền tảng mới có thể xem nội dung dự án này"
+});

@@ -1744,6 +1744,136 @@ small {
 :is(.credential-notice, .runtime-cli-notice) button:hover {
   background: var(--hover);
 }
+.cli-install-action {
+  min-width: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+:is(.chat-error, .runtime-cli-notice):has(> .cli-install-action) {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+:is(.chat-error, .runtime-cli-notice) > .cli-install-action {
+  flex: 1 0 100%;
+  order: 1;
+  margin: 0;
+}
+.chat-error.cli-install-success {
+  border-color: color-mix(in srgb, var(--hui-success) 25%, var(--hui-border));
+  background: color-mix(in srgb, var(--hui-success) 6%, var(--hui-surface));
+  color: var(--text);
+}
+.cli-install-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.cli-install-progress {
+  display: grid;
+  flex: 1 0 100%;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--hui-border);
+  border-radius: 10px;
+  background: var(--hui-surface);
+}
+.cli-install-progress-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+}
+.cli-install-progress :is(small, .cli-install-stages) {
+  color: var(--hui-secondary);
+}
+.cli-install-progress :is(.cli-install-progress-heading small, .cli-install-size) {
+  font-variant-numeric: tabular-nums;
+}
+.cli-install-stages {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  text-align: center;
+}
+.cli-install-stages li {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+}
+.cli-install-stages li:not(:last-child)::after {
+  position: absolute;
+  top: 7px;
+  left: calc(50% + 12px);
+  width: calc(100% - 24px);
+  height: 1px;
+  background: var(--hui-border-strong);
+  content: "";
+}
+.cli-install-step {
+  display: grid;
+  width: 15px;
+  height: 15px;
+  place-items: center;
+  border: 1px solid var(--hui-border-strong);
+  border-radius: 50%;
+}
+.cli-install-stages li[data-state="done"] .cli-install-step {
+  color: var(--hui-success);
+  border-color: currentColor;
+}
+.cli-install-stages li[data-state="active"] {
+  color: var(--text);
+  font-weight: 600;
+}
+.cli-install-stages li[data-state="active"] .cli-install-step {
+  border: 3px solid var(--hui-info);
+}
+.cli-install-stages li[data-state="failed"],
+.cli-install-action .cli-install-error {
+  color: var(--error);
+}
+.cli-install-stages li[data-state="failed"] .cli-install-step {
+  border: 3px solid currentColor;
+}
+.cli-install-size {
+  justify-self: end;
+}
+.cli-install-meter {
+  height: 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--hui-soft);
+}
+.cli-install-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--hui-info);
+  transition: width 220ms ease;
+}
+.cli-install-meter[data-measured="false"] > span {
+  width: 28%;
+  animation: cli-install-slide 1.7s ease-in-out infinite alternate;
+}
+@keyframes cli-install-slide {
+  from { transform: translateX(0); }
+  to { transform: translateX(257%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cli-install-meter > span {
+    transition: none;
+  }
+  .cli-install-meter[data-measured="false"] > span {
+    width: 100%;
+    opacity: .4;
+    animation: none;
+  }
+}
 .info-card {
   position: absolute;
   right: 16px;

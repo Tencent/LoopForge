@@ -186,7 +186,7 @@ const flowPalette=(()=>{
     });
     const q=document.getElementById('flowSwitchQ');
     q?.addEventListener('input',renderSwitcher);
-    q?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();document.querySelector('#flowSwitchList [data-switch-workflow]')?.click()}});
+    q?.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();document.querySelector('#flowSwitchList [data-switch-workflow]')?.click()}});
     document.getElementById('flowSwitchList')?.addEventListener('click',e=>{
       const copy=e.target.closest('[data-copy-sop-name]');
       if(copy){

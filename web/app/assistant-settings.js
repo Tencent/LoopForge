@@ -576,7 +576,7 @@ function renderAssistantSettings(draftOverride){
    if(event.target?.id==='assistantPrefsReviewModelSearch')filterModelMenu();
   });
   modelMenu.addEventListener('keydown',event=>{
-   if(event.target?.id==='assistantPrefsReviewModelSearch'&&event.key==='Enter'){
+   if(event.target?.id==='assistantPrefsReviewModelSearch'&&event.key==='Enter'&&!event.isComposing&&event.keyCode!==229){
     event.preventDefault();
     const first=modelMenu.querySelector('#assistantPrefsReviewModelList [data-pick-model]:not([hidden])');
     first?.click();

@@ -96,7 +96,7 @@ async function projectWizardCreate(){
   const stored=await projectWizardRequest(()=>persistProject(value,'POST'),pwCopy("创建失败，可修改项目名称后重试：","Không thể tạo dự án. Hãy sửa tên rồi thử lại: "));
   if(!stored||projectWizard!==w)return false;
   w.projectId=stored.id||value.id;
-  if(!state.projectFilter){state.projectFilter=w.projectId;localStorage.setItem('agentflow.activeProject',w.projectId)}
+  if(!state.projectFilter){state.projectFilter=w.projectId;rememberActiveProject(w.projectId)}
   projectWizardMark('basic',true);
   renderAll();
   toast(pwCopy(`项目已创建 · 标识 ${w.projectId} · Key ${stored.key||value.key}`,`Đã tạo dự án · ID ${w.projectId} · Key ${stored.key||value.key}`),'ok',2600,pwVietnamese());
@@ -108,7 +108,7 @@ async function projectWizardAddRepo(){
   const url=String(w.repo.url||'').trim(),info=parseGongfengRepoURL(url);
   if(!info)return projectWizardFail(url?pwCopy('请输入有效的 Git HTTP(S) 链接或 Git SSH 地址。','Nhập liên kết Git HTTP(S) hoặc Git SSH hợp lệ.'):pwCopy('请先粘贴 Git 仓库地址','Trước tiên hãy dán địa chỉ kho Git'),'repoUrl');
   const transportOnly=['ssh','http','https'].includes(info.provider);
-  if(projectWizardRepos().some(r=>transportOnly?r.cloneUrl===info.cloneUrl:r.gongfengProjectId===info.project))return projectWizardFail(pwCopy(`仓库 ${info.project} 已经绑定到这个项目`,`Kho ${info.project} đã được liên kết với dự án này`),'repoUrl');
+  if(projectWizardRepos().some(r=>transportOnly?r.cloneUrl===info.cloneUrl:r.gongfengProjectId===info.project))return projectWizardFail(pwCopy(`仓库 ${repoDisplayPath(info,info.project)} 已经绑定到这个项目`,`Kho ${repoDisplayPath(info,info.project)} đã được liên kết với dự án này`),'repoUrl');
   const payload={projectId:project.id,provider:info.provider||'gongfeng',name:info.name,gongfengProjectId:transportOnly?'':info.project,webUrl:info.webUrl,cloneUrl:info.cloneUrl,defaultBranch:String(w.repo.branch||'').trim()||'main',integrateBranch:String(w.repo.integrate||'').trim(),localPath:'',repoUrl:url};
   const makeDefault=projectNeedsDefaultRepository(project);
   let defaultError='';
@@ -216,7 +216,7 @@ async function projectWizardStartIssues(){
   await closeProjectWizard({force:true,noFocus:true});
   const switcher=$('#projectSwitcher');
   if(switcher){renderProjectSwitcher();switcher.value=id;switcher.dispatchEvent(new Event('change',{bubbles:true}))}
-  else{state.projectFilter=id;localStorage.setItem('agentflow.activeProject',id)}
+  else{state.projectFilter=id;rememberActiveProject(id)}
   switchView('issues');
 }
 async function projectWizardOpenSettings(){

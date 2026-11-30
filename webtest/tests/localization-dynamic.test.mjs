@@ -44,9 +44,9 @@ for(const [lang,clarify,design,wfName] of locales){
   });
   test(`${lang}: approval rejection prompt and toast preserve custom target and request body`,async()=>{
     const c=setup(lang);let prompt,request,toast;Object.assign(c,{queuedRunActionBlocked:()=>false,approvalVI:()=>lang==='vi',approvalCopy:(zh,vi)=>lang==='vi'?vi:zh,afPrompt:async p=>(prompt=p,'用户原因 <&'),api:async (url,opts)=>{request={url,body:JSON.parse(opts.body)}},withHumanContext:x=>x,readHumanContext:()=>({note:'原文'}),toast:(...args)=>{toast=args},renderApprovals(){}});vm.runInContext(read('app/approvals.js'),c);await c.rejectRun('run','node',{dataset:{target:'custom',targetName:'成功 <&'}});
-    assert.equal(prompt.title,{zh:'退回上游「成功 <&」重做',en:'Send back to “成功 <&” for rework',vi:'Trả về bước “成功 <&” để làm lại'}[lang]);assert.equal(prompt.messageLocalized,true);assert.equal(prompt.titleLocalized,true);
-    assert.equal(prompt.defaultValue,{zh:'验证未通过，请上游修复后重新提交',en:'Verification failed. Fix the issue in the upstream step and resubmit.',vi:'Xác minh chưa đạt; vui lòng sửa ở bước trước rồi gửi lại'}[lang]);
-    assert.equal(toast[0],{zh:'已退回「成功 <&」，开始重跑后续流程',en:'Sent back to “成功 <&”; rerunning downstream steps',vi:'Đã trả về bước “成功 <&”, bắt đầu chạy lại các bước sau'}[lang]);assert.equal(toast[3],true);
+    assert.equal(prompt.title,{zh:'退回上游「成功 <&」重做',en:'Send work back to “成功 <&”',vi:'Trả về bước “成功 <&” để làm lại'}[lang]);assert.equal(prompt.messageLocalized,true);assert.equal(prompt.titleLocalized,true);
+    assert.equal(prompt.defaultValue,{zh:'验证未通过，请上游修复后重新提交',en:'Verification failed — fix it upstream and resubmit',vi:'Xác minh chưa đạt; vui lòng sửa ở bước trước rồi gửi lại'}[lang]);
+    assert.equal(toast[0],{zh:'已退回「成功 <&」，开始重跑后续流程',en:'Sent back to “成功 <&”. Rerunning downstream',vi:'Đã trả về bước “成功 <&”, bắt đầu chạy lại các bước sau'}[lang]);assert.equal(toast[3],true);
     assert.deepEqual(request,{url:'/api/runs/run/reject',body:{nodeId:'node',targetId:'custom',reason:'用户原因 <&',context:{note:'原文'}}});
   });
   test(`${lang}: palette empty search text preserves user query`,()=>{

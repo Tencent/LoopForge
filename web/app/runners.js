@@ -668,8 +668,11 @@ function showRunnerModels(runner,runtime){
     catalog.onkeydown=event=>{
       credentialCatalogKeydown(event);
       if(event.key==='Enter'&&event.target.tagName==='INPUT'){
-        event.preventDefault();
+        // Enter that picks an IME candidate stays in the field and must not
+        // reach the dialog, which would confirm it.
         event.stopPropagation();
+        if(event.isComposing||event.keyCode===229)return;
+        event.preventDefault();
         if(event.target.matches('[data-catalog-field]')&&!ok.disabled)ok.click();
       }
     };

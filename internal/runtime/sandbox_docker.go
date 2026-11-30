@@ -274,8 +274,22 @@ func (s *dockerSandbox) execNetworkIsolated(ctx context.Context, command Command
 			userSpec = fmt.Sprintf("%d:%d", os.Geteuid(), os.Getegid())
 		}
 	}
+	skipStorage := false
+	if s.limits.storageBytes != 0 {
+		// Reuse the parent workspace's actual policy, including a storage-driver
+		// fallback already recorded when its container was created.
+		metadata, inspectErr := inspectDockerWorkspace(ctx, s.name)
+		if inspectErr != nil {
+			return "", fmt.Errorf("%w: %w", errProcessNotStarted, inspectErr)
+		}
+		if metadata != nil {
+			skipStorage = metadata.limitsLabel == s.limits.labelValue(true)
+		} else if skipStorage, err = s.limits.skipStorageQuota(ctx); err != nil {
+			return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
+		}
+	}
 	gateName := dockerGateContainerName(s.id)
-	args := dockerNetworkIsolatedRunArgs(gateName, workspace, image, s.profile, s.limits, userSpec, command)
+	args := dockerNetworkIsolatedRunArgs(gateName, workspace, image, s.profile, s.limits, skipStorage, userSpec, command)
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.Stdin = command.Stdin
 	out, runErr := runCommand(cmd, sink, command)
@@ -297,6 +311,7 @@ func dockerNetworkIsolatedRunArgs(
 	containerName, workspace, image string,
 	profile domain.SandboxProfile,
 	limits dockerSandboxLimits,
+	skipStorage bool,
 	userSpec string,
 	command CommandSpec,
 ) []string {
@@ -313,8 +328,7 @@ func dockerNetworkIsolatedRunArgs(
 		"--security-opt", "no-new-privileges",
 		"-v", workspace+":/workspace",
 	)
-	// Request every configured limit for the isolated gate; do not silently omit storage.
-	args = append(args, limits.createArgs(false)...)
+	args = append(args, limits.createArgs(skipStorage)...)
 	if strings.TrimSpace(userSpec) != "" {
 		args = append(args, "--user", userSpec)
 	}
