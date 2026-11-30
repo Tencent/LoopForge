@@ -662,8 +662,11 @@ export default function App() {
   const needsExecutor = chat.ready && chat.user && !chat.user.isGuest && !chat.readOnly &&
     !hasComposerExecutor && !composerLoading && (chat.machinesReady || chat.machineError);
   const selectedModel = chat.models.find((m) => m.id === chat.model) || (!chat.local ? chat.modelDetails : null);
+  // A model ID typed by hand has no catalog entry; show it without the
+  // "<cli>:" prefix it is stored with, like the listed models.
+  const typedModel = chat.executor && chat.model?.startsWith(`${chat.executor}:`) ? chat.model.slice(chat.executor.length + 1) : chat.model;
   const modelLabel =
-    (hasComposerExecutor && (selectedModel?.name || chat.model)?.replace(/^Claude-/, "").replace(/^GPT-/, "")) || "模型";
+    (hasComposerExecutor && (selectedModel?.name || typedModel)?.replace(/^Claude-/, "").replace(/^GPT-/, "")) || "模型";
   // The CLI switch is only for a conversation that has not started. A reply
   // in flight, or one already saved, keeps that CLI; another CLI needs a new chat.
   const lockedExecutorId = chat.session

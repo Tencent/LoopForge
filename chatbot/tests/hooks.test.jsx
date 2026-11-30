@@ -1829,6 +1829,17 @@ describe("conversation hooks", () => {
     expect(result.current.localSessions).toBe(false);
   });
 
+  test("passes on whether the conversation took a model choice, so the picker can close", async () => {
+    history.replaceState({}, "", "/");
+    const setModel = vi.fn((id) => id === "opencode:glm-5.3-flash");
+    const real = { user: { id: 99 }, ready: true, activeId: null, sessions: [], model: "", models: [], setModel };
+    const { result } = renderHook(() => useLocalConversations(real));
+    await act(async () => {});
+    expect(result.current.setModel("opencode:glm-5.3-flash")).toBe(true);
+    expect(result.current.setModel("opencode:-bad")).toBe(false);
+    expect(setModel).toHaveBeenCalledTimes(2);
+  });
+
   test("tracks opening and closing presence", () => {
     const { result, rerender } = renderHook(
       ({ open }) => usePanelPresence(open, 0),
