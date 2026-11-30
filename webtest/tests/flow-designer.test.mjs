@@ -28,6 +28,12 @@ test('flow designer adds, duplicates, connects, rejects, renames, arranges, and 
     startNodeRename('plan');
   `);
   const rename = app.document.querySelector('.fd-rename');
+  // Enter that commits a pinyin candidate must keep the rename open with the half-typed text.
+  rename.value = '需求 xq';
+  rename.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }));
+  rename.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true, cancelable: true }));
+  assert.equal(app.evaluate(`state.renamingNode`), 'plan', 'IME Enter must not finish the rename');
+  assert.notEqual(app.evaluate(`state.workflow.nodes.find(n=>n.id==='plan').name`), '需求 xq');
   rename.value = 'Plan updated';
   rename.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   app.evaluate(`openNodeDrawer('gate');closeNodeDrawer();removeNode(${JSON.stringify(copyId)})`);
