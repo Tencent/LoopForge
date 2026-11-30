@@ -347,3 +347,27 @@ test('project owner deletes a project from its danger zone and the list moves on
   assert.equal(app.evaluate(`localStorage.getItem('agentflow.activeProject')`), app.evaluate(`state.projectFilter`));
   assert.equal(app.evaluate(`state.projectAdminDetailId||''`), '');
 });
+
+test('switching the top-bar project moves an open project detail page to that project', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    state.currentUser={id:1,loginName:'owner',isPlatformAdmin:true};
+    state.data.projects.push({id:'project-2',name:'TestForge',key:'TF',ownerId:1,members:[]});
+    state.currentView='projects';
+    openProjectAdminDetail('project-1','tapd');
+  `);
+  await settle(2);
+  assert.equal(app.evaluate(`state.projectAdminDetailId`), 'project-1');
+  assert.equal(await app.evaluate(`selectProject('project-2')`), true);
+  await settle(2);
+  assert.equal(app.evaluate(`state.projectAdminDetailId`), 'project-2', 'the detail page follows the switcher');
+  assert.equal(app.evaluate(`state.projectAdminTab`), 'tapd', 'the open tab is kept');
+  assert.equal(app.window.location.hash, '#/projects/project-2/tapd');
+  const deleteButton = app.document.querySelector('#projectAdminForm [data-project-delete]');
+  assert.equal(deleteButton?.dataset.projectDelete, 'project-2', 'the danger zone targets the new project');
+
+  assert.equal(await app.evaluate(`selectProject('')`), true);
+  await settle(2);
+  assert.equal(app.evaluate(`state.projectAdminDetailId`), null, 'clearing the project returns to the list');
+});

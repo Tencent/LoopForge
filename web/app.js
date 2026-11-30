@@ -297,7 +297,8 @@ function afConfirm(options){
     if(danger)setConfirmIcon('danger','trash');
     else if(opt.info)setConfirmIcon('info','info');
     else setConfirmIcon('warn','warning');
-    return {focus:okBtn};
+    // Destructive confirms start on 取消 so a stray Enter cannot run them.
+    return {focus:danger?$('#confirmCancelBtn'):okBtn};
   });
 }
 
@@ -2147,11 +2148,20 @@ function rememberOpenWorkflow(){
 async function selectProject(projectId){
   const select=$('#projectSwitcher');
   if(!await confirmAssetLeave()){if(select)select.value=state.projectFilter||'';return false}
+  // The project details page follows the top-bar project, so its title and danger zone never point at a different project than the switcher.
+  const paDetail=state.projectAdminDetailId,followProjectDetail=!!paDetail&&paDetail!=='new'&&paDetail!==projectId;
+  if(followProjectDetail&&!await confirmDiscardProjectDraft()){if(select)select.value=state.projectFilter||'';return false}
   if(select)select.value=projectId;
   const frame=$('#chatNextFrame');
   if(frame?.contentWindow)frame.contentWindow.postMessage({type:'agentflow-project-context',projectId},location.origin);
   closeScheduleJobModal();
   state.projectFilter=projectId;state.selectedIssue=null;
+  if(followProjectDetail){
+    const tab=state.projectAdminTab;
+    resetProjectAdminDetail();
+    if(projectId&&(state.data?.projects||[]).some(p=>p.id===projectId)){state.projectAdminDetailId=projectId;state.projectAdminTab=tab}
+    if(activeViewName()==='projects'){const next=projectAdminHash(state.projectAdminDetailId||'',state.projectAdminTab);if(location.hash!==next)history.replaceState(null,'',next)}
+  }
   if(state.currentView==='aiSchedules')refreshAISchedules();
   if(state.currentView==='runners')refreshRunners(true);
   rememberActiveProject(state.projectFilter);

@@ -32,7 +32,25 @@ function render() {
   $('loginError').textContent = '';
 }
 
-$('switchMode').onclick = () => { mode = mode === 'login' ? 'register' : 'login'; render(); };
+// Keep the sign-up state in the URL so a reload (switching 中 / EN reloads the
+// page) or a shared link opens the same form.
+function setMode(next) {
+  mode = next;
+  const hash = mode === 'register' ? '#register' : '';
+  if (location.hash !== hash) history.replaceState(history.state, '', location.pathname + location.search + hash);
+  render();
+}
+$('switchMode').onclick = () => setMode(mode === 'login' ? 'register' : 'login');
+
+// Switching the language reloads the page; carry the form mode and the user
+// name across that one reload. Passwords are never written to storage.
+const DRAFT_KEY = 'loopforge.login.draft';
+window.addEventListener('loopforge:lang-leave', () => {
+  try { sessionStorage.setItem(DRAFT_KEY, JSON.stringify({mode, login: $('loginForm').elements.login.value})); } catch { /* Storage blocked: the form starts empty. */ }
+});
+let draft = null;
+try { draft = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || 'null'); sessionStorage.removeItem(DRAFT_KEY); } catch { draft = null; }
+if (draft && typeof draft.login === 'string') $('loginForm').elements.login.value = draft.login.slice(0, 64);
 
 fetch('/api/auth/setup')
   .then(response => response.ok ? response.json() : null)
@@ -44,8 +62,9 @@ fetch('/api/auth/setup')
     }
     signup = !!state.signupEnabled;
     if (state.needsSetup) mode = 'setup';
-    else if (location.hash === '#register' && signup) mode = 'register';
-    render();
+    else if ((location.hash === '#register' || draft?.mode === 'register') && signup) mode = 'register';
+    setMode(mode);
+    if (draft?.login && mode !== 'setup') $('loginForm').elements.password.focus();
   });
 
 $('loginForm').onsubmit = async event => {

@@ -125,4 +125,44 @@ test('period-scoped analytics and external source dialog expose trace metrics an
   assert.equal(call.body.expiresInDays, 30);
   assert.equal(call.body.userMappings['github:alice'], 1);
   assert.equal(dialog.querySelector('[data-token]').value, 'secret-token');
+
+  const deletes = () => app.router.calls.filter(c => c.method === 'DELETE');
+  dialog.querySelector('[data-revoke="src-1"]').click();
+  const confirmRow = dialog.querySelector('.obs-source-confirm');
+  assert.ok(confirmRow, 'revoke asks for a second confirmation');
+  assert.match(confirmRow.textContent, /Review CI/);
+  assert.match(confirmRow.textContent, /无法上报/);
+  assert.equal(app.document.activeElement, dialog.querySelector('[data-revoke-keep]'), 'focus starts on 保留, not the destructive button');
+  assert.equal(deletes().length, 0, 'nothing is revoked before confirming');
+  dialog.querySelector('[data-revoke-keep]').click();
+  assert.equal(dialog.querySelector('.obs-source-confirm'), null);
+  assert.equal(deletes().length, 0, 'keeping the source sends no DELETE');
+
+  dialog.querySelector('[data-revoke="src-1"]').click();
+  dialog.querySelector('[data-revoke-confirm="src-1"]').click();
+  await settle(3);
+  assert.deepEqual(deletes().map(c => c.path), ['/api/insights/v1/sources/src-1']);
+  assert.equal(dialog.querySelector('[data-token]').value, 'secret-token', 'revoking another source keeps the new token visible');
+
+});
+
+test('revoking the source that was just created clears its one-time token', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.get('/api/insights/v1/sources?projectId=project-1', [{ id: 'src-2', name: 'GitHub Actions', tokenPrefix: 'af_y', expiresAt: '2027-01-01T00:00:00Z' }]);
+  app.router.post('/api/insights/v1/sources', call => ({ ...call.body, id: 'src-2', token: 'secret-token' }));
+  app.evaluate(`state.currentUser={id:1,isGuest:false,isPlatformAdmin:true};state.data.users=[{id:1,loginName:'alice'}];`);
+  await app.evaluate(`openObsSources()`);
+  await settle(3);
+  const dialog = app.document.querySelector('.obs-source-dialog');
+  const form = dialog.querySelector('[data-create]');
+  form.elements.name.value = 'GitHub Actions';
+  form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle(4);
+  assert.equal(dialog.querySelector('[data-token]').value, 'secret-token');
+  dialog.querySelector('[data-revoke="src-2"]').click();
+  dialog.querySelector('[data-revoke-confirm="src-2"]').click();
+  await settle(3);
+  assert.equal(dialog.querySelector('[data-token]').value, '');
+  assert.ok(dialog.querySelector('[data-created]').hidden, 'the copy entry for a revoked token is gone');
 });

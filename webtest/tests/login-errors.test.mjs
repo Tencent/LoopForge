@@ -57,3 +57,45 @@ test('other server messages are still shown as returned', async () => {
   assert.equal(await submit(window, { register: true }), '该用户名已被使用');
   window.close();
 });
+
+test('switching the language keeps the sign-up form and the typed user name', async () => {
+  const html = (await readFile(path.join(WEB_ROOT, 'login.html'), 'utf8')).replace(/<script[^>]*><\/script>/g, '');
+  const dom = new JSDOM(html, { runScripts: 'outside-only', url: 'http://127.0.0.1/login.html' });
+  let { window } = dom;
+  window.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
+  window.fetch = async () => ({ ok: true, status: 200, json: async () => ({ signupEnabled: true }) });
+  for (const file of ['i18n-en.js', 'i18n.js', 'login.js']) {
+    new vm.Script(await readFile(path.join(WEB_ROOT, file), 'utf8'), { filename: file }).runInContext(dom.getInternalVMContext());
+  }
+  for (let i = 0; i < 3; i += 1) await new Promise((resolve) => window.setTimeout(resolve, 0));
+  const { document } = window;
+  document.getElementById('switchMode').click();
+  assert.equal(window.location.hash, '#register', 'the sign-up state is in the URL');
+  assert.ok(!document.getElementById('confirmField').hidden);
+  document.getElementById('loginForm').elements.login.value = 'testuser_lang';
+  document.getElementById('loginForm').elements.password.value = 'secret-pass';
+  // jsdom cannot reload; capture what the page stashes right before it would.
+  try { window.lfSetLang('en'); } catch { /* location.reload is not implemented in jsdom. */ }
+  const stored = JSON.parse(window.sessionStorage.getItem('loopforge.login.draft'));
+  assert.deepEqual(stored, { mode: 'register', login: 'testuser_lang' });
+  assert.ok(!JSON.stringify(stored).includes('secret-pass'), 'passwords are never stored');
+
+  // A fresh page (as after the reload) without the hash still reopens sign-up from the stash.
+  const next = new JSDOM(html.replace('<html', '<html data-lang="en"'), { runScripts: 'outside-only', url: 'http://127.0.0.1/login.html' });
+  window = next.window;
+  window.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
+  window.fetch = async () => ({ ok: true, status: 200, json: async () => ({ signupEnabled: true }) });
+  window.sessionStorage.setItem('loopforge.login.draft', JSON.stringify(stored));
+  for (const file of ['i18n-en.js', 'i18n.js', 'login.js']) {
+    new vm.Script(await readFile(path.join(WEB_ROOT, file), 'utf8'), { filename: file }).runInContext(next.getInternalVMContext());
+  }
+  for (let i = 0; i < 3; i += 1) await new Promise((resolve) => window.setTimeout(resolve, 0));
+  const doc = window.document;
+  assert.equal(doc.getElementById('loginForm').elements.login.value, 'testuser_lang');
+  assert.ok(!doc.getElementById('confirmField').hidden, 'still on the sign-up form');
+  assert.equal(doc.getElementById('loginSubmit').textContent, 'Sign up');
+  assert.equal(window.location.hash, '#register');
+  assert.equal(window.sessionStorage.getItem('loopforge.login.draft'), null, 'the stash is used once');
+  window.close();
+  dom.window.close();
+});
