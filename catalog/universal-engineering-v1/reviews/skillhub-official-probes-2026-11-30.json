@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "source": "official SkillHub files and download endpoints",
+  "probes": [
+    {
+      "namespace": "ake",
+      "slug": "dev-god",
+      "version": "1.2.4",
+      "manifestSha256": "7b39f25e4be94e311f0450c6b63f7c2a7e6f8d59abc2822994f1ac04b0ad5800",
+      "manifestFiles": 72,
+      "state": "manifest-observed",
+      "certified": false,
+      "installed": false,
+      "packageSha256": null
+    },
+    {
+      "namespace": "org-eyw2ohcx",
+      "slug": "shipshitdev-skills-systematic-debugging",
+      "version": "1.0.0",
+      "manifestSha256": "aa93d8d4fef92b3847cee3bc8803b5f7a02a2b830f84b657fa347663e7ab9bcc",
+      "manifestFiles": 3,
+      "state": "quarantined-integrity-rejected",
+      "certified": false,
+      "installed": false,
+      "packageSha256": "d3a499e4d859d59cd71e95073db828dc40fc6765f25ed89ea0ab0d5ccfe66322",
+      "reason": "ZIP contains unlisted _meta.json; strict exact-manifest audit rejected. No code extracted or executed."
+    },
+    {
+      "namespace": "tencent-adm",
+      "slug": "browserskill",
+      "version": "1.0.13",
+      "manifestSha256": "938f080d591b02c76961a0d364b6fba5ecea4a5205f15217dd14c3f4744b236f",
+      "manifestFiles": 14,
+      "state": "manifest-observed",
+      "certified": false,
+      "installed": false,
+      "packageSha256": null
+    },
+    {
+      "namespace": "user_d4c0944b",
+      "slug": "test-driven-development",
+      "version": "1.0.0",
+      "manifestSha256": "843afb803b71ca5c3958665d82dd1e79ddf1c085cd2aa896d61de86283ed9bd3",
+      "manifestFiles": 2,
+      "state": "manifest-observed",
+      "certified": false,
+      "installed": false,
+      "packageSha256": null
+    }
+  ],
+  "certifiedCount": 0,
+  "installedCount": 0,
+  "limitations": "Manifest observations are not verified package pins; relevance, licensing, security and behavior reviews remain required. Download requests for other packages timed out."
+}

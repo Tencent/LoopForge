@@ -466,3 +466,28 @@ test("structured references deduplicate and stop at twelve while plain @ stays t
     host.remove();
   }
 });
+
+test("mention picker stays within the clipped viewport when a resize leaves the caret offscreen", () => {
+  mockReferences();
+  vi.stubGlobal("innerWidth", 1210);
+  vi.stubGlobal("innerHeight", 360);
+  const original = HTMLElement.prototype.getBoundingClientRect;
+  const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function () {
+    if (this.tagName === "TEXTAREA") return new DOMRect(374, 364, 766, 94);
+    if (this.classList.contains("composer")) return new DOMRect(373, 328, 768, 176);
+    if (this.id === "clipped-composer") return new DOMRect(304, 78, 906, 282);
+    return original.call(this);
+  });
+  try {
+    render(<main id="clipped-composer" style={{ overflowX: "hidden", overflowY: "auto" }}><ConversationInput /></main>);
+    fireEvent.change(screen.getByRole("textbox", { name: "消息" }), { target: { value: "@", selectionStart: 1 } });
+    const picker = screen.getByRole("dialog");
+    expect(picker.dataset.placement).toBe("above");
+    const bottom = 504 - parseFloat(picker.style.bottom);
+    const height = parseFloat(picker.style.maxHeight);
+    expect(bottom).toBeLessThanOrEqual(352);
+    expect(bottom - height).toBeGreaterThanOrEqual(86);
+  } finally {
+    rect.mockRestore();
+  }
+});

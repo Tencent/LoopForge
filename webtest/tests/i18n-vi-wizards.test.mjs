@@ -472,14 +472,6 @@ test('secondary workflow screens have Vietnamese labels',()=>{
     "Vui lòng chọn"
   ],
   [
-    "是",
-    "Có"
-  ],
-  [
-    "否",
-    "Không"
-  ],
-  [
     "此版本没有业务参数。",
     "Phiên bản này không có tham số nghiệp vụ."
   ],
@@ -804,4 +796,14 @@ test('secondary workflow screens have Vietnamese labels',()=>{
     "Cấu hình một khóa cá nhân cho mỗi máy chủ SSH; các kho mã trên cùng máy chủ tự dùng chung khóa. Khóa SSH chỉ dùng để clone và push Git, không dùng để tạo PR/MR; cần token truy cập để tạo PR/MR."
   ]
 ])assert.equal(window.lfTranslate(source),expected,source);
+});
+
+test('shared-task and gate booleans are localized by context without rewriting user text',()=>{
+  const window=fixture();
+  assert.equal(window.lfTranslate('是'),'是');
+  assert.equal(window.lfTranslate('否'),'否');
+  for(const file of ['app/shared-schedules.js','app/runs.js','app/evolution-sop.js']){
+    assert.ok(load(file).includes("lfT('是','Yes','Có')"),file);
+    assert.ok(load(file).includes("lfT('否','No','Không')"),file);
+  }
 });
