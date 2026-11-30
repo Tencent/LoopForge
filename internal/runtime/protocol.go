@@ -469,7 +469,11 @@ func (a *protocolAdapter) handleCodexJSON(raw map[string]any) {
 		switch itemType {
 		case "command_execution", "mcp_tool_call", "tool_call":
 			name := stringValue(item["command"])
-			if name == "" {
+			var shellCommand string
+			if itemType == "command_execution" {
+				shellCommand = name
+				name = "Shell"
+			} else if name == "" {
 				name = stringValue(item["name"])
 			}
 			if isSubmitGateToolName(name) {
@@ -483,7 +487,9 @@ func (a *protocolAdapter) handleCodexJSON(raw map[string]any) {
 			}
 			e := domain.TelemetryEvent{Category: "tool", Name: "tool.call", Phase: phase, Message: msg, SessionID: session, ToolCallID: id, Attributes: map[string]any{"status": item["status"], "exitCode": item["exit_code"]}}
 			if phase == "finish" {
-				e.Tool = &domain.ToolObservation{Name: name, Operation: itemType, CallID: id, Success: &success}
+				e.Tool = &domain.ToolObservation{Name: name, Command: shellCommand, Operation: itemType, CallID: id, Success: &success}
+			} else if itemType == "command_execution" {
+				e.Tool = &domain.ToolObservation{Name: name, Operation: e.Name, CallID: id}
 			}
 			a.emit(e)
 		case "agent_message":
