@@ -67,6 +67,10 @@ var providerSpecs = map[string]providerSpec{
 		Package: "@anthropic-ai/claude-code", Binary: "claude", Help: []string{"--help"},
 		Flags: []string{"--print", "--output-format", "--verbose", "--permission-mode", "--setting-sources", "--system-prompt-file", "--mcp-config", "--settings", "--resume", "--plugin-dir"},
 	},
+	"qoder": {
+		Package: "@qoder-ai/qodercli", Binary: "qoder", Help: []string{"--help"},
+		Flags: []string{"--print", "--output-format", "--input-format", "--model", "--reasoning-effort", "--permission-mode", "--dangerously-skip-permissions", "--resume", "--attachment", "--mcp-config", "--strict-mcp-config", "--setting-sources", "--settings", "--tools", "--allowed-tools", "--disallowed-tools"},
+	},
 }
 
 // EnabledProviders returns the deployment's update allowlist, ignoring empty

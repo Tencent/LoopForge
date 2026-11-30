@@ -23,6 +23,21 @@ printf '#!/bin/sh\necho ok\n' > "$prefix/node_modules/.bin/$NPM_TEST_BIN"
 chmod 755 "$prefix/node_modules/.bin/$NPM_TEST_BIN"
 `
 
+func TestQoderChinaOnDemandFindsNativeInstallerBinary(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	path := filepath.Join(home, ".local", "bin", "qoderclicn")
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := OnDemandCLIPath("qodercn"); !ok || got != path {
+		t.Fatalf("path=%q ok=%v", got, ok)
+	}
+}
+
 func TestInstallOnDemandCLIInstallsNPMPackageOnce(t *testing.T) {
 	root := t.TempDir()
 	log := filepath.Join(t.TempDir(), "npm.log")

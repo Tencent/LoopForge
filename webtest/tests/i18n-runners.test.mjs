@@ -13,6 +13,7 @@ const runner = {
   runtimes: [
     { provider: 'codex', status: 'online', authMode: 'local', version: '1.0' },
     { provider: 'opencode', status: 'online', authMode: 'personal', version: '0.5' },
+    { provider: 'qoder', status: 'online', authMode: 'personal', version: '1.1.81' },
   ],
 };
 const offline = { ...runner, id: 'runner-old', name: 'old-box', status: 'offline', runnerVersion: '0.1.0', runtimes: [], sharedProjectIds: [] };
@@ -80,10 +81,11 @@ test('English 执行机器 page renders whole English phrases, not mixed fragmen
   assert.equal(document.querySelector('.runner-platform-card .runner-load').textContent, 'Running 0 · Occupied 1 / 10');
   assert.equal(document.querySelector('.runner-platform-card .runner-card-name b').textContent, 'Platform runner (cloud)');
   assert.equal(document.querySelector('#runnerPoolStatus').textContent, 'Personal default · mac-mini');
+  assert.ok(document.querySelector('.runner-runtime-icon.qoder img[src="/images/credentials/qoder.svg"]'));
   assert.equal(app.evaluate(`runnerConcurrencyLabel({runLimit:1})`), 'Up to 1 concurrent run');
   assert.equal(app.evaluate(`runnerDefaultBlocker({status:'online',runnerVersion:'0.1.0'})`), 'Runner version 0.1.0 is too old; upgrade to 0.8.0 or later');
   assert.equal(app.evaluate(`runnerLastSeen(new Date(Date.now()-120000).toISOString())`), '2 min ago');
-  for (const text of [app.evaluate('runnerKeyDescription("zcode")'), app.evaluate('runnerKeyDescription("pi")'),
+  for (const text of [app.evaluate('runnerKeyDescription("zcode")'), app.evaluate('runnerKeyDescription("qoder")'), app.evaluate('runnerKeyDescription("pi")'),
     app.evaluate('runnerAuthDescription.local'), app.evaluate('runnerAuthDescription.personal')]) {
     assert.doesNotMatch(text, HAN, text);
   }

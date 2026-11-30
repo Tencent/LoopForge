@@ -73,7 +73,7 @@ func resolveAssistantEngineBin(engine string) (string, error) {
 	binary, override, managed := "codex", "AGENTFLOW_CODEX_BIN", "codex"
 	if engine == assistantEngineClaude {
 		binary, override, managed = "claude", "AGENTFLOW_CLAUDE_BIN", "claude-code"
-	} else if runtime.IsAgentCLI(engine) {
+	} else if runtime.IsAgentCLI(engine) || engine == "qodercn" {
 		binary, override, managed = runtime.AgentCLIBinary(engine), "AGENTFLOW_"+strings.ToUpper(strings.ReplaceAll(engine, "-", "_"))+"_BIN", engine
 	}
 	if path := strings.TrimSpace(os.Getenv(override)); path != "" && fileExecutable(path) {
@@ -140,6 +140,9 @@ type assistantCredentialError struct{ engine string }
 
 func (e assistantCredentialError) Error() string {
 	label := assistantEngineLabel(e.engine)
+	if e.engine == runtime.AgentCLIQoder {
+		return fmt.Sprintf("%s 拒绝了你的个人访问令牌（PAT）（401/403），请在「设置」里检查 %s PAT", label, label)
+	}
 	return fmt.Sprintf("%s 拒绝了你的 API Key（401/403），请在「设置」里检查 %s API Key 和 Base URL", label, label)
 }
 

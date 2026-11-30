@@ -207,6 +207,13 @@ const RunnerGitPlainHTTPUpgradeMessage = "Git HTTP 仓库需要 Runner " + Runne
 // execution machine's saved permission for privileged Docker sandboxes.
 const RunnerVersionPrivilegedSandbox = "0.13.2"
 
+// RunnerVersionQoderChina routes China-site credentials to qodercn rather than qoder.
+const RunnerVersionQoderChina = "0.13.3"
+
+func (r Runner) SupportsQoderChina() bool {
+	return versionAtLeast(r.RunnerVersion, RunnerVersionQoderChina)
+}
+
 const RunnerPrivilegedSandboxHeader = "X-AgentFlow-Privileged-Sandbox-Settings"
 const RunnerPrivilegedSandboxUpgradeMessage = "特权 Docker 沙箱需要 Runner " + RunnerVersionPrivilegedSandbox + " 或更新版本，请先升级执行机器"
 
@@ -729,6 +736,7 @@ type RunnerInvocation struct {
 	AgentCLIAPIKey               string   `json:"agentCliApiKey,omitempty"`
 	AgentCLIBaseURL              string   `json:"agentCliBaseUrl,omitempty"`
 	AgentCLIProtocol             string   `json:"agentCliProtocol,omitempty"`
+	AgentCLIEnvironment          string   `json:"agentCliEnvironment,omitempty"`
 	// AgentCLIModels is the responsible user's saved catalog for the agent
 	// CLI; Cursor resolves the model's effort to an ID from it.
 	AgentCLIModels []CLIModel `json:"agentCliModels,omitempty"`

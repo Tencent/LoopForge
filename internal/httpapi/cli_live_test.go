@@ -23,7 +23,7 @@ import (
 	"net/http/httptest"
 )
 
-var liveCLIOrder = []string{"codebuddy", "codex", "claude-code", "opencode", "cursor", "agy", "kimi", "pi", "dsh", "zcode"}
+var liveCLIOrder = []string{"codebuddy", "codex", "claude-code", "opencode", "cursor", "agy", "kimi", "pi", "dsh", "zcode", "qoder"}
 
 type liveCLIConfig struct {
 	Key         string `json:"key"`

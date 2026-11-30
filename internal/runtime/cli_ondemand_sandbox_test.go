@@ -57,6 +57,40 @@ esac
 	}
 }
 
+func TestDockerSOPPreparesBoundQoder(t *testing.T) {
+	t.Setenv("AGENTFLOW_RUNTIME_CLI_DIR", "")
+	marker := filepath.Join(t.TempDir(), "installed")
+	t.Setenv("LOOPFORGE_TEST_CLI_SETUP", marker)
+	useFakeCommands(t, map[string]string{"docker": `#!/bin/sh
+set -eu
+case "$*" in
+  *loopforge-cli-probe*|*loopforge-cli-available*) test -s "$LOOPFORGE_TEST_CLI_SETUP" || exit 127 ;;
+  *"id -u; id -g"*) printf '1000\n1000\n' ;;
+  *loopforge-cli-setup*) printf 'install\n' >> "$LOOPFORGE_TEST_CLI_SETUP" ;;
+  *loopforge-cli-verify*) printf '/opt/loopforge/conversation-cli/.local/bin/qoder\n' ;;
+esac
+`})
+	sandbox := &dockerSandbox{name: "workspace", started: true}
+	command := CommandSpec{Provider: AgentCLIQoder, Argv: []string{"sh", "-c", qoderCleanupScript, "qoder", "qoder", "-p", "--", "hello"}}
+	prepared, _, err := sandbox.prepareSOPCLI(context.Background(), command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prepared.Argv[4] != "/opt/loopforge/conversation-cli/.local/bin/qoder" || prepared.Argv[2] != qoderCleanupScript || prepared.Argv[7] != "hello" {
+		t.Fatalf("wrapper or resolved binary lost: %q", prepared.Argv)
+	}
+	if command.Argv[4] != "qoder" {
+		t.Fatal("preparing command mutated the original argv")
+	}
+	if got, err := os.ReadFile(marker); err != nil || string(got) != "install\n" {
+		t.Fatalf("expected installation, got %q: %v", got, err)
+	}
+	command.Argv[4] = "/custom/qoder"
+	if got := sopCLIBinaryIndex(command, "qoder"); got != -1 {
+		t.Fatalf("custom binary must not be replaced: %d", got)
+	}
+}
+
 func TestDockerCursorInstallsWhenSharedPackageCannotBePrepared(t *testing.T) {
 	if goruntime.GOOS != "linux" {
 		t.Skip("sharing a host Cursor package only applies on Linux")

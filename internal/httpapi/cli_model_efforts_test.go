@@ -111,6 +111,13 @@ func TestModelEffortsKeepLegacyCatalogsAndCLIConstraints(t *testing.T) {
 		{"dsh:deepseek-flash", domain.CLIModel{ID: "deepseek-flash", DiscoveredReasoningEfforts: &deepseekLevels}, []string{"none", "max"}},
 		{"dsh:deepseek-flash", domain.CLIModel{ID: "deepseek-flash", ReasoningEfforts: &explicitDefault, DiscoveredReasoningEfforts: &deepseekLevels}, nil},
 		{"zcode:glm-5.3", domain.CLIModel{ID: "glm-5.3", DiscoveredReasoningEfforts: &discovered}, discovered},
+		{"qoder:unknown", domain.CLIModel{ID: "unknown"}, nil},
+		{"qoder:Ultimate", domain.CLIModel{ID: "Ultimate"}, []string{"low", "medium", "high", "xhigh", "max"}},
+		{"qoder:Qwen3.8-Max", domain.CLIModel{ID: "Qwen3.8-Max"}, []string{"low", "medium", "xhigh"}},
+		{"qoder:DeepSeek-V4-Pro", domain.CLIModel{ID: "DeepSeek-V4-Pro"}, []string{"high", "max"}},
+		{"qoder:Ultimate", domain.CLIModel{ID: "Ultimate", DiscoveredReasoningEfforts: &discovered}, discovered},
+		{"qoder:Ultimate", domain.CLIModel{ID: "Ultimate", ReasoningEfforts: &custom, DiscoveredReasoningEfforts: &discovered}, []string{"low", "xhigh"}},
+		{"qoder:Ultimate", domain.CLIModel{ID: "Ultimate", ReasoningEfforts: &explicitDefault, DiscoveredReasoningEfforts: &discovered}, nil},
 		{"codex:custom", domain.CLIModel{ID: "custom", DiscoveredReasoningEfforts: &discovered}, discovered},
 		{"codex:custom", domain.CLIModel{ID: "custom", ReasoningEfforts: &custom, DiscoveredReasoningEfforts: &discovered}, custom},
 		{"codex:custom", domain.CLIModel{ID: "custom", ReasoningEfforts: &custom}, custom},
@@ -212,7 +219,7 @@ func TestKimiThinkingSwitchSurvivesSavedCatalog(t *testing.T) {
 func TestBuiltinModelEffortsMatchTheCatalogAndTurnValidation(t *testing.T) {
 	h, owner := workbenchFixture(t)
 	chatCatalogs := make(map[string]assistantModelCatalog)
-	for _, engine := range []string{"codex", "claude-code", "kimi", "dsh", "zcode"} {
+	for _, engine := range []string{"codex", "claude-code", "kimi", "dsh", "zcode", "qoder"} {
 		c, response := workbenchContext(owner, http.MethodGet, "/api/assistant/models?executor="+engine, &bytes.Buffer{})
 		h.models(c)
 		var chat assistantModelCatalog
@@ -252,6 +259,9 @@ func TestBuiltinModelEffortsMatchTheCatalogAndTurnValidation(t *testing.T) {
 		{"dsh", "deepseek-v4-pro", []string{"none", "low", "high", "max"}},
 		{"zcode", "glm-5.3", []string{"low", "high", "max"}},
 		{"zcode", "glm-5.3-flash", []string{"low", "high", "max"}},
+		{"qoder", "Ultimate", max},
+		{"qoder", "Qwen3.8-Max", []string{"low", "medium", "xhigh"}},
+		{"qoder", "DeepSeek-V4-Pro", []string{"high", "max"}},
 	} {
 		t.Run(model.engine+"/"+model.id, func(t *testing.T) {
 			chat := chatCatalogs[model.engine]

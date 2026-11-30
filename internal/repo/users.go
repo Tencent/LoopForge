@@ -288,6 +288,7 @@ type AgentCLICredentialUpdate struct {
 	APIKeyClear bool               `json:"apiKeyClear"`
 	BaseURL     *string            `json:"baseUrl"`
 	Protocol    *string            `json:"protocol"`
+	Environment *string            `json:"environment"`
 	Models      *[]domain.CLIModel `json:"models"`
 	// DiscoveredForKey prevents a refresh for an old key from replacing the
 	// new key's models.
@@ -482,6 +483,16 @@ func applyAgentCLICredentialUpdates(user *domain.User, updates map[string]AgentC
 			}
 			cred.Protocol = protocol
 		}
+		if update.Environment != nil {
+			environment := strings.TrimSpace(*update.Environment)
+			if kind != "qoder" || (environment != "" && environment != "cn") {
+				return fmt.Errorf("%s 不支持网络环境 %s", kind, environment)
+			}
+			if cred.Environment != environment && update.Models == nil {
+				cred.Models = nil
+			}
+			cred.Environment = environment
+		}
 		discovered := update.DiscoveredForKey != ""
 		if update.Models != nil && (!discovered || (!cred.ModelsCustomized && cred.APIKey == update.DiscoveredForKey)) {
 			models, err := normalizeCLIModels(*update.Models)
@@ -493,7 +504,10 @@ func applyAgentCLICredentialUpdates(user *domain.User, updates map[string]AgentC
 				cred.ModelsCustomized = !discovered && len(models) != 0
 			}
 		}
-		if cred.APIKey == "" && cred.BaseURL == "" && cred.Protocol == "" && len(cred.Models) == 0 {
+		if update.APIKeyClear {
+			cred.Environment = ""
+		}
+		if cred.APIKey == "" && cred.BaseURL == "" && cred.Protocol == "" && cred.Environment == "" && len(cred.Models) == 0 {
 			delete(merged, kind)
 			continue
 		}

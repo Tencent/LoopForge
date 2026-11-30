@@ -8,6 +8,7 @@ export const CREDENTIALS = {
   gitToken: "GitHub Git Token",
   gitSshKey: "Git SSH 密钥",
   gitHttpCredentials: "Git 访问令牌",
+  "agentCli.qoder": "Qoder CLI PAT",
 };
 
 // A CodeBuddy key only works on the edition that issued it, and the CLI
@@ -132,12 +133,24 @@ export const CREDENTIAL_GUIDES = {
       "回到这里点「重试节点」",
     ],
   },
+  "agentCli.qoder": {
+    url: "https://qoder.com/account/integrations",
+    link: "打开 Qoder 创建 PAT",
+    steps: [
+      "打开 Qoder 账户的集成设置，创建个人访问令牌（PAT）",
+      "到「个人配置 → Qoder CLI PAT」粘贴 PAT 并保存",
+      "回到这里点「重试节点」",
+    ],
+  },
 };
 
 // credentialGuide points the CodeBuddy link at the key page of the edition
 // the credential owner has selected.
 export function credentialGuide(field, owner) {
   const guide = CREDENTIAL_GUIDES[field];
+  if (field === "agentCli.qoder" && owner?.agentCliCredentials?.qoder?.environment === "cn") {
+    return { ...guide, url: "https://qoder.cn/account/integrations", link: "打开 Qoder 国内站创建 PAT" };
+  }
   if (!guide || field !== "codeBuddyApiKey") return guide || null;
   const env =
     codeBuddyEnvironmentIntent(owner?.codeBuddyInternetEnvironment) ||
@@ -146,8 +159,9 @@ export function credentialGuide(field, owner) {
 }
 
 const RULES = [
-  ["codexApiKey", /Codex[^。\n]{0,16}API Key/i],
-  ["claudeCodeApiKey", /Claude Code[^。\n]{0,16}API Key/i],
+  ["agentCli.qoder", /Qoder(?: CLI)?[^。\n]{0,24}(?:PAT|个人访问令牌|凭据)|Qoder[^。\n]{0,24}拒绝了你的/i],
+  ["codexApiKey", /Codex[^。\n]{0,16}(?:API Key|凭据)/i],
+  ["claudeCodeApiKey", /Claude Code[^。\n]{0,16}(?:API Key|凭据)/i],
   [
     "codeBuddyApiKey",
     /CodeBuddy[^。\n]{0,20}(API Key|Key|凭据)|拒绝了你的 API Key/i,

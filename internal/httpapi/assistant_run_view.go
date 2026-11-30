@@ -104,11 +104,16 @@ var assistantCredentialRules = []struct {
 	help         string
 	steps        []string
 }{
-	{"codexApiKey", "Codex API Key", regexp.MustCompile(`(?i)Codex[^。\n]{0,16}API Key`), "", []string{
+	{"agentCli.qoder", "Qoder CLI PAT", regexp.MustCompile(`(?i)Qoder(?: CLI)?[^。\n]{0,24}(?:PAT|个人访问令牌|凭据)|Qoder[^。\n]{0,24}拒绝了你的`), "https://qoder.com/account/integrations", []string{
+		"打开 Qoder 账户的集成设置，创建个人访问令牌（PAT）",
+		"到 LoopForge「个人配置 → Qoder CLI PAT」粘贴 PAT 并保存",
+		"回到运行重试失败节点",
+	}},
+	{"codexApiKey", "Codex API Key", regexp.MustCompile(`(?i)Codex[^。\n]{0,16}(?:API Key|凭据)`), "", []string{
 		"到 LoopForge「个人配置 → Codex API Key」填写 Key（及 Base URL）并保存，或把执行机器的认证方式切回本机登录",
 		"回到运行重试失败节点",
 	}},
-	{"claudeCodeApiKey", "Claude Code API Key", regexp.MustCompile(`(?i)Claude Code[^。\n]{0,16}API Key`), "", []string{
+	{"claudeCodeApiKey", "Claude Code API Key", regexp.MustCompile(`(?i)Claude Code[^。\n]{0,16}(?:API Key|凭据)`), "", []string{
 		"到 LoopForge「个人配置 → Claude Code API Key」填写 Key（及 Base URL）并保存，或把执行机器的认证方式切回本机登录",
 		"回到运行重试失败节点",
 	}},
@@ -151,6 +156,23 @@ func (h *assistantHandlers) assistantRunOwner(run domain.Run) string {
 		return strings.TrimSpace(user.LoginName)
 	}
 	return ""
+}
+
+func (h *assistantHandlers) assistantRunProblemsForRun(run domain.Run, owner string, limit int) []assistantRunProblem {
+	problems := assistantRunProblems(run, owner, limit)
+	if h == nil || h.deps == nil || h.repo == nil || run.ExecutionContext.ResponsibleUserID <= 0 {
+		return problems
+	}
+	user, ok := h.repo.User(run.ExecutionContext.ResponsibleUserID)
+	if !ok || user.AgentCLICredentials["qoder"].Environment != "cn" {
+		return problems
+	}
+	for i := range problems {
+		if fix := problems[i].Credential; fix != nil && fix.Field == "agentCli.qoder" {
+			fix.HelpURL = "https://qoder.cn/account/integrations"
+		}
+	}
+	return problems
 }
 
 // assistantRunResult reshapes Run payloads returned to the assistant. Other
@@ -215,7 +237,7 @@ func (h *assistantHandlers) assistantRunDetail(run domain.Run) assistantRunView 
 		view.Repositories = append(view.Repositories, assistantRunRepository{Name: rc.Name, CloneURL: rc.CloneURL, BaseBranch: repositoryBaseBranchName(rc), WorkBranch: rc.WorkBranch})
 	}
 	problems := map[string]bool{}
-	for _, item := range assistantRunProblems(run, owner, assistantRunErrorLimit) {
+	for _, item := range h.assistantRunProblemsForRun(run, owner, assistantRunErrorLimit) {
 		problems[item.NodeID] = true
 		view.Problems = append(view.Problems, item)
 	}
@@ -286,7 +308,7 @@ func (h *assistantHandlers) assistantRunBrief(run domain.Run) assistantRunBrief 
 	}
 	brief.Progress = strconv.Itoa(done) + "/" + strconv.Itoa(len(order))
 	if run.Status != "succeeded" && run.Status != "canceled" && run.Status != "cancelled" {
-		brief.Problems = assistantRunProblems(run, h.assistantRunOwner(run), 300)
+		brief.Problems = h.assistantRunProblemsForRun(run, h.assistantRunOwner(run), 300)
 	}
 	return brief
 }

@@ -48,6 +48,7 @@ var defaultProviders = []providerSpec{
 	// The official ZCode has no npm package and its --help omits
 	// --output-format, so compatibility is probed with the flags we pass.
 	{Kind: "zcode", Binary: "zcode", VersionFlags: []string{"--output-format", "stream-json", "--mode", "yolo"}},
+	{Kind: "qoder", Binary: "qoder"},
 }
 
 // terminalProviderKind is the built-in remote-terminal capability: the
@@ -128,6 +129,12 @@ func detectRuntimes(ctx context.Context, extraBinaries map[string]string, invent
 			binary, managed = explicit, false
 		}
 		path, ok := lookupCLI(binary)
+		if !ok && spec.Kind == "qoder" {
+			path, ok = lookupCLI("qodercn")
+			if !ok {
+				path, ok = lookupCLI("qoderclicn")
+			}
+		}
 		if !ok {
 			continue
 		}
@@ -135,7 +142,7 @@ func detectRuntimes(ctx context.Context, extraBinaries map[string]string, invent
 		if managed {
 			env = managedcli.AutoUpdateEnvironment(spec.Kind)
 		}
-		version := probeVersion(ctx, path, spec.VersionFlags, env)
+		version := probeVersion(ctx, path, spec.VersionFlags, spec.Kind == "qoder", env)
 		if version == "" && len(spec.VersionFlags) > 0 {
 			continue
 		}
@@ -203,12 +210,32 @@ func builtinRuntimes() []domain.RunnerRuntime {
 	}
 }
 
-func probeVersion(ctx context.Context, path string, flags []string, environments ...map[string]string) string {
+func probeVersion(ctx context.Context, path string, flags []string, isolateQoder bool, environments ...map[string]string) string {
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(probeCtx, path, append(append([]string{}, flags...), "--version")...)
+	cmd.Env = os.Environ()
+	if isolateQoder {
+		home, err := os.MkdirTemp("", "agentflow-qoder-version-")
+		if err != nil {
+			return ""
+		}
+		defer os.RemoveAll(home)
+		config := filepath.Join(home, ".qoder")
+		if err := os.MkdirAll(config, 0o700); err != nil {
+			return ""
+		}
+		clean := make([]string, 0, len(cmd.Env)+2)
+		for _, entry := range cmd.Env {
+			key, _, _ := strings.Cut(entry, "=")
+			if key == "HOME" || strings.HasPrefix(key, "QODER_") || strings.HasPrefix(key, "QODERCN_") {
+				continue
+			}
+			clean = append(clean, entry)
+		}
+		cmd.Env = append(clean, "HOME="+home, "QODER_CONFIG_DIR="+config, "QODERCN_CONFIG_DIR="+config)
+	}
 	if len(environments) > 0 && len(environments[0]) > 0 {
-		cmd.Env = os.Environ()
 		for key, value := range environments[0] {
 			cmd.Env = append(cmd.Env, key+"="+value)
 		}

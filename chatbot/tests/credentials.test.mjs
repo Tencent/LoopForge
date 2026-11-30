@@ -74,6 +74,21 @@ test("credential errors from the platform link to the right setting", () => {
       true,
     ],
     [
+      "请先在个人配置中配置 Qoder CLI PAT 后再使用 Qoder CLI 模型",
+      "agentCli.qoder",
+      false,
+    ],
+    [
+      "Qoder CLI 拒绝了你的个人访问令牌（PAT）（401/403）",
+      "agentCli.qoder",
+      false,
+    ],
+    [
+      "当前责任人未配置 Qoder CLI PAT：请先在个人配置中配置",
+      "agentCli.qoder",
+      true,
+    ],
+    [
       "当前责任人未配置 Codex API Key：请先在个人配置中配置，或将执行机器认证方式切回本机登录",
       "codexApiKey",
       true,

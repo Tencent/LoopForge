@@ -28,6 +28,7 @@ func TestAgentCLIConversationLongPrompt(t *testing.T) {
 					t.Fatalf("long prompt remained on argv (%d bytes)", len(arg))
 				}
 			}
+			var got string
 			switch kind {
 			case AgentCLICursor:
 				if command.Argv[len(command.Argv)-1] != "acp" || input.ACPPrompt == nil || *input.ACPPrompt != prompt || command.Stdin != nil {
@@ -79,6 +80,22 @@ func TestAgentCLIConversationLongPrompt(t *testing.T) {
 				if text.String() != prompt {
 					t.Fatalf("attachments contain %d bytes, want %d", text.Len(), len(prompt))
 				}
+			case AgentCLIQoder:
+				data, err := io.ReadAll(command.Stdin)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var frame struct {
+					Message struct {
+						Content []struct {
+							Text string `json:"text"`
+						} `json:"content"`
+					} `json:"message"`
+				}
+				if err := json.Unmarshal(data, &frame); err != nil || len(frame.Message.Content) != 1 || data[len(data)-1] != '\n' {
+					t.Fatalf("invalid Qoder NDJSON input: %v", err)
+				}
+				got = frame.Message.Content[0].Text
 			default:
 				if command.Stdin == nil {
 					t.Fatal("long prompt must use stdin")
@@ -87,7 +104,7 @@ func TestAgentCLIConversationLongPrompt(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				got := string(data)
+				got = string(data)
 				if kind == AgentCLIAntigravity {
 					var frame struct {
 						Event   string `json:"event"`

@@ -50,7 +50,7 @@ func TestRunEvalRequiresSelectedCLICredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := cvBRequest(t, f, http.MethodPost, "/api/runs/eval-codex-run/eval", map[string]any{"model": "codex:gpt-5.5"}, true)
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Codex API Key") {
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Codex 凭据") {
 		t.Fatalf("status = %d body = %s, want 400 asking for the selected CLI credential", rec.Code, rec.Body.String())
 	}
 	if _, busy := f.s.ActiveRunEval(done.ID); busy {

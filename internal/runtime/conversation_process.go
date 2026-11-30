@@ -692,7 +692,7 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 	}
 	// Some CLIs continue after a hook interpreter cannot be spawned. Both
 	// the platform guard and the native approval hook must fail closed.
-	if (spec == nil || spec.Profile.Driver != domain.SandboxDriverDocker) && (command.Provider == AgentCLIKimi || command.Provider == "codex" || command.Provider == AgentCLICursor || command.Provider == AgentCLIAntigravity || command.Provider == AgentCLIZCode) {
+	if (spec == nil || spec.Profile.Driver != domain.SandboxDriverDocker) && (command.Provider == AgentCLIKimi || command.Provider == "codex" || command.Provider == AgentCLICursor || command.Provider == AgentCLIAntigravity || command.Provider == AgentCLIZCode || command.Provider == AgentCLIQoder) {
 		check := exec.CommandContext(procCtx, "python3", "-c", "import json,urllib.request")
 		if err = check.Run(); err != nil {
 			return ConversationProcessResult{}, fmt.Errorf("原生工具审批需要 Python3：%w", err)
@@ -701,20 +701,31 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 	// These providers load hooks/extensions from persistent HOME in platform
 	// mode too. Refresh them on every start so returning from a workspace never
 	// runs a stale hook (Pi's codemode wrapper must reach its concrete tools).
-	if spec != nil || command.Provider == AgentCLIKimi || command.Provider == AgentCLIPi || command.Provider == AgentCLIOpenCode || command.Provider == AgentCLICursor || command.Provider == AgentCLIAntigravity || command.Provider == AgentCLIZCode {
+	if spec != nil || command.Provider == AgentCLIKimi || command.Provider == AgentCLIPi || command.Provider == AgentCLIOpenCode || command.Provider == AgentCLICursor || command.Provider == AgentCLIAntigravity || command.Provider == AgentCLIZCode || command.Provider == AgentCLIQoder {
 		command, err = InstallConversationApproval(root, command.Provider, command)
 		if err != nil {
 			return ConversationProcessResult{}, err
 		}
 	}
 	if spec != nil {
-		binary, err := ensureConversationCLI(procCtx, sb, command.Provider, filepath.Join(root, "home"))
+		provider := command.Provider
+		if provider == AgentCLIQoder && req.Command.Credentials.AgentCLI[provider].Environment == "cn" {
+			provider = "qodercn"
+		}
+		binary, err := ensureConversationCLI(procCtx, sb, provider, filepath.Join(root, "home"))
 		if err != nil {
 			return ConversationProcessResult{}, &ConversationWorkspaceSetupError{Cause: err}
 		}
 		command.Argv[0] = binary
 	}
 	if sb == nil {
+		if command.Provider == AgentCLIQoder && req.Command.Credentials.AgentCLI[command.Provider].Environment == "cn" && filepath.Base(command.Argv[0]) == "qoder" {
+			if binary, lookupErr := resolveNativeConversationBinary("qodercn"); lookupErr == nil {
+				command.Argv[0] = binary
+			} else {
+				return ConversationProcessResult{}, lookupErr
+			}
+		}
 		binary, lookupErr := exec.LookPath(command.Argv[0])
 		if lookupErr != nil {
 			return ConversationProcessResult{}, fmt.Errorf("执行机器未安装 CLI %s：%w", command.Provider, lookupErr)

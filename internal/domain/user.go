@@ -240,6 +240,7 @@ type AgentCLICredential struct {
 	APIKeyConfigured bool       `json:"apiKeyConfigured,omitempty"`
 	BaseURL          string     `json:"baseUrl,omitempty"`
 	Protocol         string     `json:"protocol,omitempty"`
+	Environment      string     `json:"environment,omitempty"`
 	Models           []CLIModel `json:"models,omitempty"`
 	ModelsCustomized bool       `json:"modelsCustomized,omitempty"` // Cursor: preserve explicit edits across discovery.
 }

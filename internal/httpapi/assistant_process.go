@@ -244,6 +244,9 @@ func (h *assistantHandlers) conversationExecutor(s *AgentToolSession, root strin
 					req.Command.Credentials.CodeBuddy.BaseURL != "" && !runner.SupportsCodeBuddyBaseURL() {
 					return preDispatchError(fmt.Errorf("执行机器需升级至 %s 才能使用 CodeBuddy Base URL", domain.RunnerVersionCodeBuddyBaseURL))
 				}
+				if req.Command != nil && req.Command.Provider == runtime.AgentCLIQoder && req.Command.Credentials.AgentCLI[runtime.AgentCLIQoder].Environment == "cn" && !runner.SupportsQoderChina() {
+					return preDispatchError(fmt.Errorf("Qoder 国内站需要执行机器升级至 Runner %s", domain.RunnerVersionQoderChina))
+				}
 				response, err = h.runnerControls.requestWorkspace(callCtx, s.ExecutionRunnerID, envelope)
 				// The runner returned 429 before handling the request. Retry
 				// with backoff and check the machine again before each send.

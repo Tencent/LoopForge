@@ -981,6 +981,9 @@ describe("App", () => {
     expect(modelProviderFor({ id: "auto", engine: "cursor" })).toBe("cursor");
     expect(modelProviderFor({ id: "kimi:k3.1-pro-highspeed" })).toBe("kimi");
     expect(modelProviderFor({ id: "kimi:deepseek-v4-pro" })).toBe("deepseek");
+    expect(modelProviderFor({ id: "qoder:glm-5.3" })).toBe("zhipu");
+    expect(modelProviderFor({ id: "qoder:kimi-k3.1-pro" })).toBe("kimi");
+    expect(modelProviderFor({ id: "qoder:Ultimate" })).toBe("");
     await user.click(await screen.findByRole("menuitemradio", { name: "Codex" }));
     expect(chat.setExecutor).toHaveBeenCalledWith("codex");
     expect(screen.getByRole("button", { name: "思考强度" })).toBeInTheDocument();

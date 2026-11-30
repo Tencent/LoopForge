@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -78,6 +79,9 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 			}
 			baseURL, protocol = storedURL, assistantEngineProtocol(stored, engine)
 			environment = stored.CodeBuddyInternetEnvironment
+			if engine == runtime.AgentCLIQoder {
+				environment = stored.AgentCLICredentials[engine].Environment
+			}
 		}
 	}
 	if req.BaseURL != nil {
@@ -122,6 +126,17 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 	}
 	if engine == runtime.AgentCLICursor {
 		h.probeCursorModels(c, apiKey)
+		return
+	}
+	if engine == runtime.AgentCLIQoder {
+		if req.Environment != nil {
+			environment = strings.TrimSpace(*req.Environment)
+		}
+		if environment != "" && environment != "cn" {
+			c.JSON(http.StatusBadRequest, cliModelProbeResult{Error: "Qoder 网络环境无效"})
+			return
+		}
+		h.probeQoderModels(c, apiKey, environment)
 		return
 	}
 	if baseURL == "" && apiKey == "" {
@@ -249,6 +264,91 @@ func (h *usersHandlers) probeCursorModels(c *gin.Context, apiKey string) {
 		return
 	}
 	c.JSON(http.StatusOK, cliModelProbeResult{Models: cliModelsWithEfforts(runtime.AgentCLICursor, models, ""), Source: "official"})
+}
+
+func (h *usersHandlers) probeQoderModels(c *gin.Context, apiKey, environment string) {
+	if apiKey == "" {
+		c.JSON(http.StatusOK, cliModelProbeResult{Error: "请先填写 " + assistantEngineLabel(runtime.AgentCLIQoder) + " 个人访问令牌（PAT）"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+	defer cancel()
+	models, err := qoderAgentModels(ctx, apiKey, environment)
+	if errors.Is(err, errAssistantCLIMissing) {
+		c.JSON(http.StatusOK, cliModelProbeResult{Models: cliModelsWithEfforts(runtime.AgentCLIQoder, cliModelsOf(assistantEngineBuiltinModels(runtime.AgentCLIQoder)), ""), Source: "builtin"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusOK, cliModelProbeResult{Error: "获取模型列表失败：" + err.Error()})
+		return
+	}
+	if len(models) == 0 {
+		c.JSON(http.StatusOK, cliModelProbeResult{Error: "Qoder CLI 没有返回可用模型，可以手动添加模型"})
+		return
+	}
+	c.JSON(http.StatusOK, cliModelProbeResult{Models: cliModelsWithEfforts(runtime.AgentCLIQoder, models, ""), Source: "official"})
+}
+
+func qoderAgentModels(ctx context.Context, apiKey string, environments ...string) ([]domain.CLIModel, error) {
+	provider, prefix := runtime.AgentCLIQoder, "QODER"
+	if len(environments) > 0 && environments[0] == "cn" {
+		provider, prefix = "qodercn", "QODERCN"
+	}
+	bin, err := resolveAssistantEngineBin(provider)
+	if err != nil {
+		return nil, err
+	}
+	home, err := os.MkdirTemp("", "agentflow-qoder-models-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(home)
+	config := filepath.Join(home, ".qoder")
+	if err := os.MkdirAll(config, 0o700); err != nil {
+		return nil, err
+	}
+	env := []string{"HOME=" + home, prefix + "_CONFIG_DIR=" + config, prefix + "_PERSONAL_ACCESS_TOKEN=" + apiKey, "NO_COLOR=1", "CI=1", "TERM=dumb"}
+	for _, key := range []string{"PATH", "LANG", "LC_ALL", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "all_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
+		if value, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+value)
+		}
+	}
+	cmd := exec.CommandContext(ctx, bin, "--list-models")
+	cmd.Dir, cmd.Env = home, env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, errors.New("Qoder CLI 响应超时")
+		}
+		text := strings.ToLower(string(out))
+		if assistantAuthFailureText(text) || strings.Contains(text, "not logged in") || strings.Contains(text, "please login") {
+			return nil, assistantCredentialError{engine: runtime.AgentCLIQoder}
+		}
+		return nil, fmt.Errorf("qoder --list-models 退出：%v", err)
+	}
+	return parseQoderModels(string(out)), nil
+}
+
+func parseQoderModels(output string) []domain.CLIModel {
+	models := []domain.CLIModel{}
+	seen := map[string]bool{}
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.Join(strings.Fields(strings.ReplaceAll(line, "\u200b", "")), " ")
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		id := fields[0]
+		if strings.EqualFold(id, "model") || !assistantValidEngineModel(id) {
+			continue
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		models = append(models, domain.CLIModel{ID: id, Name: id})
+	}
+	return models
 }
 
 var cursorModelLine = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._-]*) - (.+)$`)

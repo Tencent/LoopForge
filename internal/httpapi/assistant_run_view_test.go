@@ -119,6 +119,25 @@ func TestAssistantCredentialProblemMatchesGitToken(t *testing.T) {
 	}
 }
 
+func TestAssistantCredentialProblemPointsQoderAtPATPage(t *testing.T) {
+	fix := assistantCredentialProblem("Qoder CLI 拒绝了你的个人访问令牌（PAT）（401/403），请在「设置」里检查 Qoder CLI PAT", "alice")
+	if fix == nil || fix.Field != "agentCli.qoder" || fix.Owner != "alice" || fix.HelpURL != "https://qoder.com/account/integrations" {
+		t.Fatalf("fix = %+v", fix)
+	}
+	steps := strings.Join(fix.Steps, "\n")
+	for _, want := range []string{"个人访问令牌（PAT）", "个人配置 → Qoder CLI PAT", "重试失败节点"} {
+		if !strings.Contains(steps, want) {
+			t.Fatalf("Qoder steps miss %q: %s", want, steps)
+		}
+	}
+	if fix := assistantCredentialProblem("请先在个人配置中配置 Qoder CLI PAT 后再使用 Qoder CLI 模型", ""); fix == nil || fix.Field != "agentCli.qoder" {
+		t.Fatalf("missing Qoder PAT must route to the credential field: %+v", fix)
+	}
+	if fix := assistantCredentialProblem(assistantEngineMissingKey("qoder"), ""); fix == nil || fix.Field != "agentCli.qoder" {
+		t.Fatalf("missing Qoder credential must route to the credential field: %+v", fix)
+	}
+}
+
 func TestAssistantCredentialProblemPointsCodeBuddyAtEveryKeyPage(t *testing.T) {
 	fix := assistantCredentialProblem(errAssistantCredentialRejected.Error(), "")
 	if fix == nil || fix.Field != "codeBuddyApiKey" || fix.HelpURL != "https://www.codebuddy.ai/profile/keys" {

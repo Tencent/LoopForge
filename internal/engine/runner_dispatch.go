@@ -274,12 +274,16 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 		default:
 			if runtime.IsAgentCLI(ex.Kind) {
 				cred := sb.credentialSnapshot().AgentCLI[ex.Kind]
+				if ex.Kind == runtime.AgentCLIQoder && cred.Environment == "cn" && !runner.SupportsQoderChina() {
+					return "", fmt.Errorf("Qoder 国内站需要执行机器升级至 Runner %s", domain.RunnerVersionQoderChina)
+				}
 				if strings.TrimSpace(cred.APIKey) == "" {
-					return "", fmt.Errorf("当前责任人未配置 %s API Key：请先在个人配置中配置", runtime.AgentCLILabel(ex.Kind))
+					return "", fmt.Errorf("当前责任人未配置 %s %s：请先在个人配置中配置", runtime.AgentCLILabel(ex.Kind), runtime.AgentCLICredentialName(ex.Kind))
 				}
 				invocation.AgentCLIAPIKey = cred.APIKey
 				invocation.AgentCLIBaseURL = cred.BaseURL
 				invocation.AgentCLIProtocol = cred.Protocol
+				invocation.AgentCLIEnvironment = cred.Environment
 				invocation.AgentCLIModels = cred.Models
 			}
 		}
