@@ -244,7 +244,7 @@ func (h *runnerControlHub) send(ctx context.Context, conn *runnerControlConn, re
 			Status: http.StatusConflict, Code: domain.WorkspaceErrorConversationSetup, Error: domain.RunnerPrivilegedSandboxUpgradeMessage,
 		}, false, nil
 	}
-	if request.Sandbox != nil && request.Sandbox.Profile.HasResourceLimits() && !conn.supportsDockerSandboxLimits {
+	if request.Sandbox != nil && request.Sandbox.Profile.HasCPUMemoryLimits() && !conn.supportsDockerSandboxLimits {
 		return domain.RunnerWorkspaceResponse{
 			Status: http.StatusConflict, Code: domain.WorkspaceErrorConversationSetup, Error: domain.RunnerDockerSandboxLimitsUpgradeMessage,
 		}, false, nil
