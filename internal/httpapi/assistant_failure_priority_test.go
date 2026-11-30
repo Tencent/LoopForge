@@ -32,6 +32,14 @@ func TestAssistantFailureClassifiesErrorBeforeStderrNoise(t *testing.T) {
 		{"provider account wording", errors.New("Insufficient account balance"), "QUOTA_EXCEEDED"},
 		{"assigned provider status", errors.New("status=402"), "QUOTA_EXCEEDED"},
 		{"http 402 payment required", errors.New("unexpected status 402 Payment Required"), "QUOTA_EXCEEDED"},
+		// OpenAI reports an exhausted quota as HTTP 429 insufficient_quota:
+		// the quota wording outranks the rate-limit status it arrives with.
+		{"openai 429 insufficient quota", errors.New(`unexpected status 429 Too Many Requests: {"error":{"message":"You exceeded your current quota, please check your plan and billing details.","type":"insufficient_quota","code":"insufficient_quota"}}`), "QUOTA_EXCEEDED"},
+		{"429 with quota code", errors.New("429 Too Many Requests: insufficient_quota"), "QUOTA_EXCEEDED"},
+		{"429 quota in stderr", errors.New("exit status 1; stderr=429 Too Many Requests: insufficient_quota"), "QUOTA_EXCEEDED"},
+		{"401 billing account", errors.New("401 Unauthorized: billing account disabled"), "QUOTA_EXCEEDED"},
+		{"rate limit without quota wording", errors.New("unexpected status 429 Too Many Requests: rate limit reached"), "RATE_LIMITED"},
+		{"payment status after auth", errors.New("HTTP 402; final status 401 Unauthorized"), "AUTHENTICATION_FAILED"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := classifyAssistantFailure(context.Background(), tc.err).Code; got != tc.want {
@@ -64,6 +72,13 @@ func TestAssistantDiagnosticPrefersNewestStructuredErrorOverStderrText(t *testin
 	a.recordEvent(domain.AssistantDiagnosticEvent{Kind: "provider.error", Message: "Unknown", StatusCode: 402})
 	if f := d.fail(context.Background(), errors.New("exit status 1"), domain.User{}); f.Code != "QUOTA_EXCEEDED" {
 		t.Fatalf("provider 402 not mapped: %+v", f)
+	}
+
+	d = newAssistantDiagnosticsCollector(g)
+	a = d.begin("codex", "model", false, domain.User{})
+	a.recordEvent(domain.AssistantDiagnosticEvent{Kind: "provider.error", Message: "Too Many Requests: insufficient_quota", StatusCode: 429})
+	if f := d.fail(context.Background(), errors.New("exit status 1"), domain.User{}); f.Code != "QUOTA_EXCEEDED" {
+		t.Fatalf("provider 429 insufficient_quota not mapped to quota: %+v", f)
 	}
 
 	// A cause named by the error itself stays authoritative.

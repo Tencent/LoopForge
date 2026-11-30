@@ -168,6 +168,15 @@ func classifyAssistantFailureParts(f domain.AssistantFailure, err error) (domain
 
 var assistantPaymentStatus = regexp.MustCompile(`(?i)\b(?:http\s+|status(?:\s+code)?\s*(?:=\s*|\s+))402\b`)
 
+// assistantQuotaWording names an exhausted balance or quota in the
+// provider's own words.
+var assistantQuotaWording = []string{"insufficient_quota", "quota exceeded", "credit balance", "insufficient balance", "insufficient credits", "insufficient account balance", "insufficient_balance", "billing", "额度不足", "余额不足"}
+
+func assistantQuotaExceeded(f domain.AssistantFailure) domain.AssistantFailure {
+	f.Code, f.Phase, f.Message, f.Suggestion = "QUOTA_EXCEEDED", "provider", "模型服务额度不足，无法继续生成", "请检查模型服务的余额或额度。"
+	return f
+}
+
 var assistantModelMissingRe = regexp.MustCompile("(?i)\\bmodel\\s+[`'\"]?[^\\s`'\"]*[`'\"]?\\s*(?:does not exist|not found|is not available)")
 
 func classifyAssistantFailureText(f domain.AssistantFailure, err error, text string) domain.AssistantFailure {
@@ -190,6 +199,10 @@ func classifyAssistantFailureText(f domain.AssistantFailure, err error, text str
 		// session's CLI is not on that machine; installing it on the platform
 		// server would not help, so this is not CLI_NOT_INSTALLED.
 		f.Code, f.Phase, f.Message, f.Suggestion = "EXECUTION_MACHINE_CLI_MISSING", "setup", "执行机器未安装当前对话所选的 CLI", "请在执行机器上安装该 CLI 并重启 Runner，或切换到这台机器已安装的执行器，或改用其他执行机器。"
+	case has(assistantQuotaWording...):
+		// Quota wording outranks the status it arrives with: OpenAI reports
+		// an exhausted quota as HTTP 429 insufficient_quota.
+		f = assistantQuotaExceeded(f)
 	case has("rate limit", "rate_limit", "too many requests", "http 429", "status 429", "status code 429", "status=429"):
 		f.Code, f.Phase, f.Message, f.Suggestion = "RATE_LIMITED", "provider", "模型服务请求过于频繁（429）", "请稍后再试，或检查模型服务的限流配置。"
 	case errors.Is(err, errAssistantCredentialRejected), has("unauthorized", "invalid api key", "invalid_api_key", "invalid token", "api key expired", "invalid credential", "http 401", "status 401", "status code 401", "status=401", "authentication_error"):
@@ -201,8 +214,11 @@ func classifyAssistantFailureText(f domain.AssistantFailure, err error, text str
 		if err == errAssistantCredentialRejected {
 			f.Message = err.Error()
 		}
-	case has("insufficient_quota", "quota exceeded", "credit balance", "insufficient balance", "insufficient credits", "insufficient account balance", "insufficient_balance", "payment required", "billing", "额度不足", "余额不足") || assistantPaymentStatus.MatchString(text):
-		f.Code, f.Phase, f.Message, f.Suggestion = "QUOTA_EXCEEDED", "provider", "模型服务额度不足，无法继续生成", "请检查模型服务的余额或额度。"
+	case has("payment required") || assistantPaymentStatus.MatchString(text):
+		// A bare 402 is only a status: a later 401 in the same text
+		// ("retry: HTTP 402 Payment Required; final status 401") names the
+		// cause, so it is matched after authentication.
+		f = assistantQuotaExceeded(f)
 	case has("forbidden", "http 403", "status 403", "status code 403", "status=403"):
 		f.Code, f.Phase, f.Message, f.Suggestion = "PERMISSION_DENIED", "provider", "模型服务拒绝访问（403）", "请检查 API Key 的权限及模型访问范围。"
 	case has("context_length", "context window", "maximum context", "prompt is too long", "too many tokens"):

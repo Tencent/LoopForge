@@ -148,6 +148,27 @@ describe("code block reference parsing and syntax highlighting", () => {
     expect(parseCodeBlockMeta("Go", "./Projects/main.go:7")).toMatchObject({
       rawPath: "./Projects/main.go", language: "go", startLine: 7,
     });
+    // a drive letter is never a directory the language name belongs to
+    expect(parseCodeBlockMeta("Python", "C:\\Users\\me\\a.py:3")).toMatchObject({
+      language: "python", startLine: 3, isReference: true,
+    });
+    expect(parseCodeBlockMeta("Python", "C:\\Users\\me\\a.py:3").filePath).not.toMatch(/^Python/);
+    expect(parseCodeBlockMeta("C", "C:/Users/me/a.c:3")).toMatchObject({
+      language: "c", startLine: 3, isReference: true,
+    });
+    expect(parseCodeBlockMeta("C", "C:/Users/me/a.c:3").filePath).not.toMatch(/^C C:/);
+    // without a line range the fence names a file, as on main: a visual
+    // language keeps its preview and the path stays the meta
+    expect(parseCodeBlockMeta("Html", "Docs/index.html")).toMatchObject({
+      language: "html", filePath: "Docs/index.html", isReference: false, visual: true,
+    });
+    expect(parseCodeBlockMeta("Svg", "Assets/logo.svg")).toMatchObject({
+      language: "svg", filePath: "Assets/logo.svg", isReference: false, visual: true,
+    });
+    expect(parseCodeBlockMeta("Go", "Projects/main.go")).toMatchObject({
+      language: "go", filePath: "Projects/main.go", isReference: false,
+    });
+    expect(parseCodeBlockMeta("Python", "C:\\Users\\me\\a.py").filePath).not.toMatch(/^Python/);
     // an unknown first word is still part of a path that contains spaces
     expect(parseCodeBlockMeta("My", "Docs/notes.md:3")).toMatchObject({
       filePath: "My Docs/notes.md",

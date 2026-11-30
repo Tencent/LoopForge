@@ -419,8 +419,11 @@ export function parseCodeBlockMeta(rawLang = "", rawMeta = "") {
   // (e.g. ```python textkit/strings.py:4-18). The language token is not part of the path.
   // Markdown splits a directory such as "Go Projects/main.go" at the space.
   // A lowercase language tag or an explicit ./ still selects the separate path.
+  // A drive letter ("C:\Users\...") never names a directory.
   const startsNamedDirectory =
-    /^[A-Z][a-z]*$/.test(langToken) && /^[A-Z][^/\\]*[/\\]/.test(metaText);
+    /^[A-Z][a-z]*$/.test(langToken) &&
+    /^[A-Z][^/\\]*[/\\]/.test(metaText) &&
+    !/^[A-Za-z]:[/\\]/.test(metaText);
   if (langToken && metaText && isKnownLanguageToken(langToken) && !startsNamedDirectory) {
     const suffixed = parseTrailingLineSuffix(metaText);
     if (
@@ -479,7 +482,6 @@ export function parseCodeBlockMeta(rawLang = "", rawMeta = "") {
   if (
     langToken &&
     metaText &&
-    !startsNamedDirectory &&
     looksLikeFilePath(metaText) &&
     inferLanguageFromPath(metaText)
   ) {
