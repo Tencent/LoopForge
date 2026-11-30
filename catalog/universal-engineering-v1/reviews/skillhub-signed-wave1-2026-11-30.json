@@ -1,0 +1,333 @@
+{
+  "schemaVersion": 1,
+  "baseline": "c1abe18b0ee424370e09d62d941d14fb9f7f8e9c",
+  "observedDate": "2026-11-30",
+  "source": "official SkillHub HTTPS manifest, detail, download, signature and platform keys APIs",
+  "signatureProtocolReference": "https://skillhub.cn/docs/verify-signature?namespace=mbpz&slug=akshare-stock&version=1.0.1",
+  "platformResponseSha256": "be24b5c9148d2fb9f911931b5a5d244a952017651de00344eaaa48313a3bc8aa",
+  "localVerifier": "skillhub/audit_signed_archive.py",
+  "cryptoEnvironment": "Python 3.14; cryptography 46.0.5 (local observation, not a runtime dependency)",
+  "verifiedSignedPackages": 4,
+  "publisherFilesMatched": 21,
+  "keyChronologyAnomalies": 4,
+  "certifiedCount": 0,
+  "installedCount": 0,
+  "packages": [
+    {
+      "version": "1.0.0",
+      "archiveSha256": "31928c56dc7811079f3460f5cc7258f50106b89f743f9ec397ea001ff5cc3c37",
+      "integrityMatched": true,
+      "status": "quarantined",
+      "certified": false,
+      "files": [
+        {
+          "path": "LICENSE.txt",
+          "size": 11345,
+          "sha256": "bc6b3af2f331cbc7fb0da1344efb2cbe5877a31498b4d70dbc7000f3405a1362"
+        },
+        {
+          "path": "SKILL.md",
+          "size": 9092,
+          "sha256": "0f4592dcb53cf2b5d6b7febee6b4152018b565551a1c29e3c612f57b218ab295"
+        },
+        {
+          "path": "reference/evaluation.md",
+          "size": 21663,
+          "sha256": "8c99479f8a2d22a636c38e274537aac3610879e26f34e0709825077c4576f427"
+        },
+        {
+          "path": "reference/mcp_best_practices.md",
+          "size": 7330,
+          "sha256": "80fb4369a349447cf18ecdd7494fe7938b6065377e9f08c077cec411093a3007"
+        },
+        {
+          "path": "reference/node_mcp_server.md",
+          "size": 28550,
+          "sha256": "c3ba35a4f599dd53be9c6555ae72c19a7bf412cd5426576c2c08d42755482c66"
+        },
+        {
+          "path": "reference/python_mcp_server.md",
+          "size": 25099,
+          "sha256": "2da52f77e675191014ca2e146a4b95aa04d0ca7dd7e2b100322df15ade685e80"
+        },
+        {
+          "path": "scripts/connections.py",
+          "size": 4875,
+          "sha256": "9403668a2041568772082a8b334122c1f88daf0541fb393af4522d0094a47a6e"
+        },
+        {
+          "path": "scripts/evaluation.py",
+          "size": 12579,
+          "sha256": "49ed1d17cdce5da101b210197740713f49b935c29d4f339542a14b132658e6f7"
+        },
+        {
+          "path": "scripts/example_evaluation.xml",
+          "size": 1194,
+          "sha256": "9272b348ddcc4b06ba562367ccd0770e018158c0068ac5116d5e34aaeff8777a"
+        },
+        {
+          "path": "scripts/requirements.txt",
+          "size": 29,
+          "sha256": "d5d7558b2368ecea9dfeed7d1fbc71ee9e0750bebd1282faa527d528a344c3c7"
+        }
+      ],
+      "warnings": [
+        "executable/script requires manual review: scripts/connections.py",
+        "executable/script requires manual review: scripts/evaluation.py",
+        "platform key activation is later than signed issuance; confirm key history"
+      ],
+      "limitations": "Cryptographic verification using supplied registry key and metadata, not independent publisher trust, license or behavior approval. Registry envelope excluded from publisher SHA-256 fingerprint. Quarantined; no installation or certification.",
+      "namespace": "org-eyw2ohcx",
+      "slug": "anthropics-skills-mcp-builder",
+      "signatureVerified": true,
+      "contentHashMatches": true,
+      "packageMd5Matches": true,
+      "publisherMatchesRegistryOwner": true,
+      "keyId": "skillhub-platform-v1",
+      "keyActivatedBeforeIssuance": false,
+      "keyActivatedAt": 1795997030085,
+      "signatureIssuedAt": 1787378456209,
+      "contentHash": "7af74b6185b0d4b87692d11e46e617d80a219a9ba8e343c4554a2d479f69138a",
+      "registryEnvelope": {
+        "path": "_meta.json",
+        "size": 122,
+        "sha256": "98e6eef93c37db6ceaf647120ead57971b4cf21fef81d9a22d90396cd81965bf"
+      },
+      "targetId": "lf-market-43",
+      "observedLicense": "Apache-2.0 text present in LICENSE.txt; upstream attribution and rights for republished version remain to be confirmed.",
+      "staticTriage": [
+        "AST screen: evaluation.py uses Anthropic API and calls MCP tools; connections.py supports stdio and remote transports. Dependencies anthropic>=0.39.0 and mcp>=1.1.0 are unpinned. Require no-egress/credential isolation and pinned dependency review."
+      ],
+      "strictLegacyZipAudit": "rejected-unlisted-registry-envelope",
+      "sourceAttribution": {
+        "registrySource": "enterprise",
+        "upstreamURLReported": null,
+        "registryAuthorVerified": false,
+        "registryClaimState": "unclaimed"
+      },
+      "evidenceSha256": {
+        "files": "415848f3f58aa8a80a082869fadd19e424562c78bf049407ffe179e842358173",
+        "signature": "6adac1c7e00fce3b76bb4742ebc946ac0bc64fb5b4137706671973db2f38e44d",
+        "detail": "4352f4c228e19ddf17f0859cecd00f8108403662bece9b6000680beb0a6257fd"
+      },
+      "signaturePayloadSha256": "918c4987413562c280676ddce85aab0d250d044f6d6d4eac67b56cd50c9f6bdb",
+      "installed": false,
+      "reviewedAllContent": false,
+      "behaviorVerified": false,
+      "independentReviewer": false
+    },
+    {
+      "version": "1.0.4",
+      "archiveSha256": "5b29af8b78d320e25edca4b3024c8e46e883d8691eebe719d26f2862f1c729b3",
+      "integrityMatched": true,
+      "status": "quarantined",
+      "certified": false,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "size": 6192,
+          "sha256": "0b8c7e8746e0a06eea66d0416f48bfa96adf05e0fcd9d2e61c90b92dc5067dad"
+        },
+        {
+          "path": "references/六阶段方法论.md",
+          "size": 2718,
+          "sha256": "300715f818ec4d92ccfcb24337629af32e29c9df2f0caa7e921a92908ecf4e0a"
+        },
+        {
+          "path": "references/报告模板.md",
+          "size": 1754,
+          "sha256": "d6169ec6779bb0d98b9ea37d63d32d6f380938fe49cc92ec0bfad1e1a4de149c"
+        },
+        {
+          "path": "references/攻击面分类.md",
+          "size": 1830,
+          "sha256": "2d12dc95ae935763312d377acf16f54dde930381427ffc7d9bfb7aaf56f8aab9"
+        },
+        {
+          "path": "scripts/audit.py",
+          "size": 6322,
+          "sha256": "a975fc176b65effaaefbd13038e52f136093cce46b73575a8d3fe25efe4f6a5f"
+        },
+        {
+          "path": "质检报告.md",
+          "size": 992,
+          "sha256": "af6f1fa9c033905b28082fd9ada65ed81f7fc953258a844d27f17f8c5fc58037"
+        }
+      ],
+      "warnings": [
+        "executable/script requires manual review: scripts/audit.py",
+        "license file absent; verify rights separately",
+        "platform key activation is later than signed issuance; confirm key history"
+      ],
+      "limitations": "Cryptographic verification using supplied registry key and metadata, not independent publisher trust, license or behavior approval. Registry envelope excluded from publisher SHA-256 fingerprint. Quarantined; no installation or certification.",
+      "namespace": "user_1361808d",
+      "slug": "code-audit-playbook",
+      "signatureVerified": true,
+      "contentHashMatches": true,
+      "packageMd5Matches": true,
+      "publisherMatchesRegistryOwner": true,
+      "keyId": "skillhub-platform-v1",
+      "keyActivatedBeforeIssuance": false,
+      "keyActivatedAt": 1795997030085,
+      "signatureIssuedAt": 1794059262485,
+      "contentHash": "71ad14ed4d676cdc939cdc2ec9057b61f99a3e0be36b91dfcf2b26359546dc7b",
+      "registryEnvelope": {
+        "path": "_meta.json",
+        "size": 112,
+        "sha256": "0262abef66b7202a27216c9a9a730f5e2a6d4d47de36498de18a5c9e2cd3d58b"
+      },
+      "targetId": "lf-market-27",
+      "observedLicense": "MIT declared in SKILL.md; no license text/notice included. Cloudflare methodology mentioned; exact upstream source not established.",
+      "staticTriage": [
+        "AST screen: scripts/audit.py reads/writes local files and scaffolds audit reports. Authorized scope, file collision, and negative cases need review."
+      ],
+      "strictLegacyZipAudit": "rejected-unlisted-registry-envelope",
+      "sourceAttribution": {
+        "registrySource": "community",
+        "upstreamURLReported": null,
+        "registryAuthorVerified": false,
+        "registryClaimState": "unclaimed"
+      },
+      "evidenceSha256": {
+        "files": "f24e6443f36de1632767982393eee27aa82723067a5cf00a68406fce0bd2ce29",
+        "signature": "339d62c1cf0ef11ebb200d2b3d35452254ff49dcaae0fddd8f6b869469a4dfcf",
+        "detail": "ae37f269f0f364fdc9eb6162e839dce9479d73db8fd0f336267cd3f107cbfa64"
+      },
+      "signaturePayloadSha256": "14d56f45eb0965b119066d5b82718ba59b8f1c2a96490e0820dda17d0e6275d5",
+      "installed": false,
+      "reviewedAllContent": false,
+      "behaviorVerified": false,
+      "independentReviewer": false
+    },
+    {
+      "version": "1.0.0",
+      "archiveSha256": "d3a499e4d859d59cd71e95073db828dc40fc6765f25ed89ea0ab0d5ccfe66322",
+      "integrityMatched": true,
+      "status": "quarantined",
+      "certified": false,
+      "files": [
+        {
+          "path": "README.md",
+          "size": 1623,
+          "sha256": "50c5cbb08ff552e7a18125a11aab0d75bcef635d9046909a472731442cfd2af4"
+        },
+        {
+          "path": "SKILL.md",
+          "size": 10077,
+          "sha256": "4141bfd8cb6830dadc725597fa68a75554c42300ed409f07bba16fd21e8dd7eb"
+        },
+        {
+          "path": "plugin.json",
+          "size": 305,
+          "sha256": "62540355f4b2450f1d97b19400027daf6bf6599b2b6325de31c60618eea98671"
+        }
+      ],
+      "warnings": [
+        "license file absent; verify rights separately",
+        "platform key activation is later than signed issuance; confirm key history"
+      ],
+      "limitations": "Cryptographic verification using supplied registry key and metadata, not independent publisher trust, license or behavior approval. Registry envelope excluded from publisher SHA-256 fingerprint. Quarantined; no installation or certification.",
+      "namespace": "org-eyw2ohcx",
+      "slug": "shipshitdev-skills-systematic-debugging",
+      "signatureVerified": true,
+      "contentHashMatches": true,
+      "packageMd5Matches": true,
+      "publisherMatchesRegistryOwner": true,
+      "keyId": "skillhub-platform-v1",
+      "keyActivatedBeforeIssuance": false,
+      "keyActivatedAt": 1795997030085,
+      "signatureIssuedAt": 1787377727410,
+      "contentHash": "9324dacaf16eb96f401b53b14a69892b341eefecaea6eacdabc48e5c171f99bf",
+      "registryEnvelope": {
+        "path": "_meta.json",
+        "size": 132,
+        "sha256": "575aba67723282539a6204f134e273e278a33a05945d181c70fada56817d10be"
+      },
+      "targetId": "lf-market-21",
+      "observedLicense": "MIT declared in SKILL.md/plugin.json; no license notice file. Claimed upstream obra/superpowers commit 030a222af19c1f3a93c6eb876a7422d8e4fc0162 exists and LICENSE is MIT. Derivative package rights/attribution not fully established.",
+      "staticTriage": [
+        "Marketplace version 1.0.0, internal SKILL.md and plugin.json version 1.1.0. Explicitly adapted escalation scope; check that initial debugging behavior remains covered. Original source is not byte-identical to the adaptation."
+      ],
+      "strictLegacyZipAudit": "rejected-unlisted-registry-envelope",
+      "sourceAttribution": {
+        "registrySource": "enterprise",
+        "upstreamURLReported": null,
+        "registryAuthorVerified": false,
+        "registryClaimState": "unclaimed"
+      },
+      "evidenceSha256": {
+        "files": "aa93d8d4fef92b3847cee3bc8803b5f7a02a2b830f84b657fa347663e7ab9bcc",
+        "signature": "e0679e59909826905e64b856c3a6ccb36972a509fe64993199f6ea25a9e8694d",
+        "detail": "7f8b91eaf930eab772b2207cb97dfecb6835c13a746ff04032dbc0ae556574f5"
+      },
+      "signaturePayloadSha256": "aa4acc0db7ef496b718bfa8ecf684c63317ada7b6f6fdbe2a80ed8f58bdc0f07",
+      "installed": false,
+      "reviewedAllContent": false,
+      "behaviorVerified": false,
+      "independentReviewer": false
+    },
+    {
+      "version": "1.0.0",
+      "archiveSha256": "8694bbec6d114de4d93269c9e96faa2680a90d177e0522b721bf330551a97b2b",
+      "integrityMatched": true,
+      "status": "quarantined",
+      "certified": false,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "size": 9966,
+          "sha256": "d93aeb223de2921685965f441c75ecaaca52866c5ada32a29010750dd19fa42e"
+        },
+        {
+          "path": "testing-anti-patterns.md",
+          "size": 8251,
+          "sha256": "bde453bc258f06543987477c837939afaa774ea2acbd9f308d702fc452bc4283"
+        }
+      ],
+      "warnings": [
+        "license file absent; verify rights separately",
+        "platform key activation is later than signed issuance; confirm key history"
+      ],
+      "limitations": "Cryptographic verification using supplied registry key and metadata, not independent publisher trust, license or behavior approval. Registry envelope excluded from publisher SHA-256 fingerprint. Quarantined; no installation or certification.",
+      "namespace": "user_d4c0944b",
+      "slug": "test-driven-development",
+      "signatureVerified": true,
+      "contentHashMatches": true,
+      "packageMd5Matches": true,
+      "publisherMatchesRegistryOwner": true,
+      "keyId": "skillhub-platform-v1",
+      "keyActivatedBeforeIssuance": false,
+      "keyActivatedAt": 1795997030085,
+      "signatureIssuedAt": 1795913954251,
+      "contentHash": "4b36657beae761f1cf43a67c9827c8e92999b5719aaea40e29eee75177bd2633",
+      "registryEnvelope": {
+        "path": "_meta.json",
+        "size": 116,
+        "sha256": "1cd7c24a2682d83986cc36312a8dc2ab47cc8317aa52c979739c0a37678a1d42"
+      },
+      "targetId": "lf-market-16",
+      "observedLicense": "MIT declared in SKILL.md; no license text/notice included. Exact upstream source not established.",
+      "staticTriage": [
+        "TDD and anti-pattern references; no scripts in archive. Full semantic/behavior review pending."
+      ],
+      "strictLegacyZipAudit": "rejected-unlisted-registry-envelope",
+      "sourceAttribution": {
+        "registrySource": "community",
+        "upstreamURLReported": null,
+        "registryAuthorVerified": false,
+        "registryClaimState": "unclaimed"
+      },
+      "evidenceSha256": {
+        "files": "843afb803b71ca5c3958665d82dd1e79ddf1c085cd2aa896d61de86283ed9bd3",
+        "signature": "a477eaa9b85d8c25e82d702e738b5e8259101537862709d4cc800dd42412bbd0",
+        "detail": "0827c0075523794fcf433ca00863dfde4d20ef454902d4b673ab0181670a8170"
+      },
+      "signaturePayloadSha256": "5a37b9012d6d98b49c7d31efe864d24b4b9a64f8e66c8d83bd7dfaf53c54573d",
+      "installed": false,
+      "reviewedAllContent": false,
+      "behaviorVerified": false,
+      "independentReviewer": false
+    }
+  ],
+  "limitations": "Raw archive/API bytes retained only in local audit workspace; no package contents redistributed or executed. Cryptographic verification relies on supplied registry public keys, not an independently established trust anchor. All four key activation timestamps are later than issuance. All remain quarantined pending key history explanation, licensing, complete security/content review, controlled behavioral tests and independent review."
+}
