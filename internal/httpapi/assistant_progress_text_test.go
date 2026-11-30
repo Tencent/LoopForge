@@ -242,6 +242,8 @@ func TestAssistantMultiLinePlanBeforeToolsStillContinues(t *testing.T) {
 		{"rerun then into a table", "rerun-into-table-step", `我先看一下。\n重跑失败的测试，然后整理为表格。`},
 		{"rerun then record in docs", "rerun-record-in-docs-step", `我先看一下。\n重跑失败的测试，然后记录在文档里。`},
 		{"rerun then check then upgrade", "rerun-check-then-upgrade-step", `我先看一下。\n重跑失败的测试，然后检查完依赖再升级。`},
+		{"rerun then no missed files", "rerun-no-missed-files-step", `我先看一下。\n重跑失败的测试，然后确认没有遗漏的文件。`},
+		{"rerun then uncommitted changes", "rerun-uncommitted-step", `我先看一下。\n重跑失败的测试，然后核对所有没有提交的改动。`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runMultiLinePlanCase(t, tc.session, tc.plan, "2", "均在正常运行")
@@ -266,6 +268,10 @@ func TestAssistantPlanOpeningWithVerdictIsTheAnswer(t *testing.T) {
 	runMultiLinePlanCase(t, "failed-rerun-no-anomaly", `我先看一下。\n重跑失败的测试，然后检查日志没有异常。`, "1", "没有异常")
 	runMultiLinePlanCase(t, "failed-rerun-port-released", `我先看一下。\n重跑失败的测试，然后检查端口已释放。`, "1", "端口已释放")
 	runMultiLinePlanCase(t, "failed-rerun-cause-in-config", `我先看一下。\n重跑失败的用例，然后确认问题在配置文件。`, "1", "配置文件")
+	runMultiLinePlanCase(t, "failed-rerun-no-obvious-anomaly", `我先看一下。\n重跑失败的测试，然后检查日志已无明显的异常。`, "1", "已无明显的异常")
+	runMultiLinePlanCase(t, "failed-rerun-no-new-anomaly", `我先看一下。\n重跑失败的测试，然后检查日志没有新的异常。`, "1", "没有新的异常")
+	runMultiLinePlanCase(t, "failed-rerun-analysed-as", `我先看一下。\n重跑失败的测试，然后分析为端口冲突导致。`, "1", "端口冲突导致")
+	runMultiLinePlanCase(t, "failed-rerun-full-width-colon", `我先看一下。\n重跑失败的测试，然后确认范围：为端口冲突。`, "1", "为端口冲突")
 	runMultiLinePlanCase(t, "failed-rerun-next-line", `我先看一下。\n重跑失败的测试。\n还是红。`, "1", "还是红")
 	runMultiLinePlanCase(t, "inline-summary", `我先总结一下，项目里有 4 个 LOOP。`, "1", "4 个 LOOP")
 	runMultiLinePlanCase(t, "verdict-answer", `我先跑测试。\n测试全过。`, "1", "测试全过")
@@ -557,6 +563,34 @@ func TestAssistantProgressOnlyRequiresPlanLines(t *testing.T) {
 		{"我先看一下。\n重跑失败的测试，然后检查无用的依赖。", true},
 		{"我先看一下。\n重跑失败的测试，然后核对没有提交的改动。", true},
 		{"我先看一下。\n重跑失败的测试，然后检查完依赖再升级。", true},
+		{"我先看一下。\n重跑失败的测试，然后确认没有遗漏的文件。", true},
+		{"我先看一下。\n重跑失败的测试，然后检查一下已有的测试用例。", true},
+		{"我先看一下。\n重跑失败的测试，然后核对所有没有提交的改动。", true},
+		{"我先看一下。\n重跑失败的测试，然后检查已经存在的配置文件。", true},
+		{"我先看一下。\n重跑失败的测试，然后更新为最新版本。", true},
+		{"我先看一下。\n重跑失败的测试，然后汇总为表格。", true},
+		{"我先看一下。\n重跑失败的测试，然后调整为异步调用。", true},
+		{"我先看一下。\n重跑失败的测试，然后检查范围：配置文件和测试。", true},
+		{"我先看一下。\n重跑失败的测试，然后检查范围:配置文件和测试。", true},
+		// A finding that itself holds 的 is still the finding: the state word
+		// has a subject in front (日志已无…) or a longer phrase after it, so
+		// it is the predicate, not an attribute of the step's object.
+		{"我先看一下。\n重跑失败的测试，然后检查日志已无明显的异常。", false},
+		{"我先看一下。\n重跑失败的测试，然后检查日志没有新的异常。", false},
+		{"我先看一下。\n重跑失败的测试，然后查看日志已无多余的连接。", false},
+		{"我先看一下。\n重跑失败的测试，然后核对配置无多余的字段。", false},
+		{"我先看一下。\n重跑失败的测试，然后检查依赖已无冲突的版本。", false},
+		{"我先看一下。\n重跑失败的测试，然后确认日志里已经没有之前的异常。", false},
+		{"我先看一下。\n重跑失败的测试，然后检查日志无明显异常。", false},
+		// 为 after a step that does not transform its object is the verdict.
+		{"我先看一下。\n重跑失败的测试，然后分析为端口冲突导致。", false},
+		{"我先看一下。\n重跑失败的测试，然后分析为端口冲突导致的超时。", false},
+		// A full-width colon is skipped whole, so 为/后 after it are read as
+		// after a half-width one.
+		{"我先看一下。\n重跑失败的测试，然后确认范围：为端口冲突。", false},
+		{"我先看一下。\n重跑失败的测试，然后确认范围:为端口冲突。", false},
+		{"我先看一下。\n重跑失败的测试，然后定位范围：后全绿。", false},
+		{"我先看一下。\n重跑失败的测试，然后定位范围:后全绿。", false},
 		// The same steps without a finding still continue the plan; 出/完
 		// inside a step's object is part of the noun ("检查输出", "完整日志").
 		{"我先看一下。\n重跑失败的测试，然后检查输出。", true},
@@ -907,4 +941,26 @@ JSON
 			t.Fatalf("calls=%s err=%v reply=%q", strings.TrimSpace(string(calls)), err, reply)
 		}
 	})
+}
+
+// A colon is skipped by its width: after a full-width "：" the object is read
+// exactly as after a half-width ":".
+func TestAssistantStepFindingInColonWidth(t *testing.T) {
+	for _, tc := range []struct {
+		verb, object string
+		want         bool
+	}{
+		{"确认", "范围:为端口冲突", true},
+		{"确认", "范围：为端口冲突", true},
+		{"确认", "范围:后全绿", true},
+		{"确认", "范围：后全绿", true},
+		{"检查", "范围:配置文件和测试", false},
+		{"检查", "范围：配置文件和测试", false},
+		{"修改", "范围：后确保接口没问题", false},
+		{"修改", "范围:后确保接口没问题", false},
+	} {
+		if got := assistantStepFindingIn(tc.verb, tc.object); got != tc.want {
+			t.Errorf("assistantStepFindingIn(%q, %q) = %v, want %v", tc.verb, tc.object, got, tc.want)
+		}
+	}
 }

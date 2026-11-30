@@ -1549,11 +1549,13 @@ var assistantStepQuestion = regexp.MustCompile(`是否|有没有|能否|能不�
 // noun ("检查输出", "查看完整日志", "查看完成情况") is part of the object.
 var assistantStepComplement = regexp.MustCompile(`^(?:到|下来|了|出[^输错]|完[^整成])`)
 
-// assistantStepJudgeVerb opens a step that judges what it looks at, so a
-// 为 right after it states the verdict ("确认为端口冲突", "定位为超时"). After
-// any other step verb 为 names the target of the step ("整理为表格",
-// "修改为异步调用", "更新为最新版本").
-var assistantStepJudgeVerb = regexp.MustCompile(`^(?:重新)?(?:查看|查一下|查查|查|检查|核对|核查|定位|排查|看看|看下|看一下|看|确认|验证|复查|复核|调查|追查)$`)
+// assistantStepTargetVerb turns its object into something, so a 为 right
+// after it names the target of the step ("整理为表格", "修改为异步调用",
+// "更新为最新版本", "汇总为一份报告"). After any other step verb 为 states
+// the verdict of what the step looked at ("确认为端口冲突", "定位为超时",
+// "分析为端口冲突导致"); that is also how main reads such a clause after a
+// rerun.
+var assistantStepTargetVerb = regexp.MustCompile(`^(?:重新)?(?:修复|修改|修正|修|整理|汇总|收集|读取|记录|更新|调整|补充|补上)$`)
 
 // assistantStepFindingSubject names what a finding is about, so 为 or 在
 // after it states the finding ("定位原因为端口冲突", "确认问题在配置文件").
@@ -1562,10 +1564,36 @@ var assistantStepJudgeVerb = regexp.MustCompile(`^(?:重新)?(?:查看|查一下
 var assistantStepFindingSubject = regexp.MustCompile(`(?:原因|根因|问题|结果|结论|故障|错误|报错|异常|症结|瓶颈|bug|Bug|BUG)(?:出|就|应该|应当|主要)?(?:为|在)`)
 
 // assistantStepStateWord states a state when it is the predicate of the
-// clause ("检查日志没有异常", "检查端口已释放"). Followed by 的 it only
-// qualifies the step's object ("检查已有的测试用例", "检查无用的依赖",
-// "核对没有提交的改动"), which is still a step to take.
-var assistantStepStateWord = regexp.MustCompile(`没有|已|(?:^|[^并])无(?:[^法]|$)`)
+// clause ("检查日志没有异常", "检查端口已释放", "检查日志已无明显的异常").
+// 无法 is not a state, and 并无 is matched as 无.
+var assistantStepStateWord = regexp.MustCompile(`没有|已经|已|无`)
+
+// assistantStepObjectLead may open a step's object before a state word that
+// qualifies it: "检查一下已有的测试用例", "核对所有没有提交的改动".
+var assistantStepObjectLead = regexp.MustCompile(`^(?:一下|一遍|一次|下|遍|所有|这些|那些|各个|每个)?$`)
+
+// assistantStepQualifierSpan is how far, in runes, the 的 of an attribute
+// may follow its state word: "已有的", "无用的", "没有提交的", "已经存在的".
+const assistantStepQualifierSpan = 3
+
+// assistantStepStateQualifies reports whether the state word at
+// object[start:end] only qualifies the step's object ("检查已有的测试用例",
+// "检查无用的依赖", "核对没有提交的改动", "确认没有遗漏的文件"). It does so
+// only when it opens the object and a 的 closes a short attribute right after
+// it. With a subject in front ("检查日志已无明显的异常") or a longer phrase
+// after it ("检查日志没有新的异常" has 日志 in front; "确认已经没有之前的异常"
+// has another state word before 的) it is the predicate and states the
+// finding.
+func assistantStepStateQualifies(object string, start, end int) bool {
+	if !assistantStepObjectLead.MatchString(strings.TrimSpace(object[:start])) {
+		return false
+	}
+	attr, _, ok := strings.Cut(object[end:], "的")
+	if !ok || attr == "" || utf8.RuneCountInString(attr) > assistantStepQualifierSpan {
+		return false
+	}
+	return !strings.ContainsFunc(attr, unicode.IsSpace) && !strings.ContainsAny(attr, "，,、。；;：:") && !assistantStepStateWord.MatchString(attr)
+}
 
 // assistantStepThen opens the next step after a completed action in the same
 // clause: "检查完依赖再升级" names an order, not what the check found.
@@ -1617,11 +1645,13 @@ var assistantStepGoalStart = []string{"确保", "保证", "验证", "确认", "�
 // turned out: "确认为端口冲突", "定位原因为端口冲突", "排查原因：端口冲突",
 // "检查日志没有异常", "检查端口已释放", "修复后全绿", "确认问题在配置文件".
 // verb is the step verb the object follows. Each marker counts only where it
-// states a finding: 为 after a judging verb or a finding subject, 在 after a
-// finding subject, 没有/无/已 as the predicate rather than before a 的 that
-// qualifies the object. "整理为表格", "记录在文档里", "检查已有的测试用例"
-// and "检查无用的依赖" are still steps. A colon that opens a plan header
-// ("检查范围：配置文件和测试") is part of the step.
+// states a finding: 为 after a step that does not transform its object or
+// after a finding subject, 在 after a finding subject, 没有/无/已 as the
+// predicate rather than opening a short attribute of the object
+// (assistantStepStateQualifies). "整理为表格", "记录在文档里", "检查已有的
+// 测试用例" and "检查无用的依赖" are still steps. A colon, half or full
+// width, that opens a plan header ("检查范围：配置文件和测试") is part of the
+// step.
 func assistantStepFindingIn(verb, object string) bool {
 	i := strings.IndexAny(object, "：:")
 	if i >= 0 {
@@ -1636,7 +1666,8 @@ func assistantStepFindingIn(verb, object string) bool {
 		if !header {
 			return true
 		}
-		object = object[i+1:]
+		_, size := utf8.DecodeRuneInString(object[i:])
+		object = object[i+size:]
 	}
 	if strings.HasPrefix(object, "后") {
 		tail := strings.TrimSpace(object[len("后"):])
@@ -1650,14 +1681,17 @@ func assistantStepFindingIn(verb, object string) bool {
 	if strings.Contains(object, "确实") {
 		return true
 	}
-	if strings.HasPrefix(object, "为") && assistantStepJudgeVerb.MatchString(verb) {
+	if strings.HasPrefix(object, "为") && !assistantStepTargetVerb.MatchString(verb) {
 		return true
 	}
 	if assistantStepFindingSubject.MatchString(object) {
 		return true
 	}
 	for _, loc := range assistantStepStateWord.FindAllStringIndex(object, -1) {
-		if !strings.Contains(object[loc[1]:], "的") {
+		if object[loc[0]:loc[1]] == "无" && strings.HasPrefix(object[loc[1]:], "法") {
+			continue
+		}
+		if !assistantStepStateQualifies(object, loc[0], loc[1]) {
 			return true
 		}
 	}
