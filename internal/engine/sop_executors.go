@@ -163,7 +163,8 @@ func (a sopExecutorAccess) defaultsFor(ex domain.ExecutorDefinition, model, effo
 
 // withModel fills the model of an inherited CLI that cannot run without one
 // with the first model the user's CLI lists, the one the pickers show as its
-// default. Run snapshots use it; other callers only need the executor.
+// default. Runs created directly and deferred resolution use it; preflight
+// checks only need the executor.
 func (a sopExecutorAccess) withModel(defaults domain.AssistantDefaults) domain.AssistantDefaults {
 	if defaults.Executor == "" || defaults.Model != "" || a.catalogModel == nil {
 		return defaults
@@ -270,7 +271,13 @@ func followsSOPExecutorDefault(node domain.WorkflowNode, role domain.AgentDefini
 func (e *Engine) planSOPExecutors(wf domain.WorkflowDefinition, ec domain.TelemetryContext, preflight bool) (map[string]domain.AssistantDefaults, []SOPExecutorRequirement, error) {
 	roleIDs := templateSOPRoleIDs(e.repo, wf)
 	access := e.sopExecutorAccess(ec)
-	defaults := access.withModel(access.defaults())
+	defaults := access.defaults()
+	if !preflight {
+		// Only a run being created freezes a catalog model: preflight checks
+		// and auto-assign candidates must not wait on the user's gateway.
+		// Runs that start without one resolve it before their first role.
+		defaults = access.withModel(defaults)
+	}
 	selected := make(map[string]domain.AssistantDefaults)
 	requirements := make([]SOPExecutorRequirement, 0)
 	seen := make(map[string]bool)

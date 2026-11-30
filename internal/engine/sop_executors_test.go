@@ -703,3 +703,73 @@ func TestInheritedSOPExecutorLeavesOptionalModelsUnset(t *testing.T) {
 		t.Fatalf("Cursor should keep its own default model: %+v", got)
 	}
 }
+
+// Preflight checks and auto-assign candidates only need the executor: they
+// must not wait on the user's model gateway. A run planned that way resolves
+// the model before its first role instead.
+func TestSOPExecutorPreflightSkipsTheModelCatalog(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	if err := st.PutAgent(domain.AgentDefinition{ID: "work", Name: "Work", ProjectID: "beta"}); err != nil {
+		t.Fatal(err)
+	}
+	gateway := "https://gateway.example.com/v1"
+	if _, err := st.UpdateUserCredentials(1, repo.UserCredentialUpdate{
+		AgentCLICredentials: map[string]repo.AgentCLICredentialUpdate{"opencode": {APIKey: "fixture-key", BaseURL: &gateway}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	workflow := domain.WorkflowDefinition{ID: "flow", ProjectID: "beta", Nodes: []domain.WorkflowNode{
+		{ID: "work", Type: "agent", AgentID: "work"},
+		{ID: "check", Type: "agent", AgentID: "work"},
+	}}
+	execution := domain.TelemetryContext{ResponsibleUserID: 1, ProjectID: "beta"}
+	lookups := 0
+	e := &Engine{repo: st, PersonalCLIModel: func(domain.User, string) string {
+		lookups++
+		return "glm-4.5"
+	}}
+
+	requirements, err := e.SOPExecutorRequirements(workflow, 1, "beta")
+	if err != nil || len(requirements) != 1 || requirements[0].Kind != "opencode" || !requirements[0].Configured {
+		t.Fatalf("preflight = %+v, %v", requirements, err)
+	}
+	candidate := autoAssignCandidate{}
+	if err := e.planAutoAssignCandidate(&candidate, workflow, execution, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := candidate.executorDefaults["work"]; got.Executor != "opencode" || got.Model != "" {
+		t.Fatalf("an auto-assign candidate should only choose the executor: %+v", got)
+	}
+	if lookups != 0 {
+		t.Fatalf("preflight looked up the model catalog %d times", lookups)
+	}
+
+	// The auto-assigned run resolves the model before its first role runs.
+	workflow.ExecutorDefaults = candidate.executorDefaults
+	run := domain.Run{ID: "run-auto-model", WorkflowID: workflow.ID, WorkflowSnapshot: workflow, ExecutionContext: execution, Status: "running"}
+	if err := st.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := e.resolveDeferredSOPExecutor(run, workflow.Nodes[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, node := range workflow.Nodes {
+		if got := resolved.WorkflowSnapshot.ExecutorDefaults[node.ID]; got.Executor != "opencode" || got.Model != "glm-4.5" {
+			t.Fatalf("%s should run the first listed model: %+v", node.ID, got)
+		}
+	}
+	if lookups != 1 {
+		t.Fatalf("deferred resolution should look the model up once: %d", lookups)
+	}
+
+	// Creating a run directly still freezes the model in its snapshot.
+	defaults, _, err := e.planSOPExecutors(workflow, execution, false)
+	if err != nil || defaults["work"].Model != "glm-4.5" || lookups != 2 {
+		t.Fatalf("run creation = %+v, %v (lookups %d)", defaults, err, lookups)
+	}
+}

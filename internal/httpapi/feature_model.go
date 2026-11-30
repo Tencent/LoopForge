@@ -72,17 +72,24 @@ func resolveFeatureModel(user domain.User, requested string) (string, error) {
 }
 
 // personalCLIModel is the first model the user's CLI picker lists when none
-// is chosen: the saved models, or for a custom gateway the models it reports.
+// is chosen: the saved models, the built-in catalog of an official endpoint
+// (such as Kimi without a Base URL), or the models a custom gateway reports.
 // The picker presents it as the default, so features and inherited LOOP roles
 // use the same model rather than none.
 func personalCLIModel(user domain.User, engine string) string {
 	if models := assistantSavedModels(user, engine); len(models) > 0 {
 		return models[0].ID
 	}
-	if key, _ := assistantEngineCredential(user, engine); key == "" || assistantUsesBuiltinModels(user, engine) {
+	key, _ := assistantEngineCredential(user, engine)
+	if key == "" {
 		return ""
 	}
-	models, _ := assistantDiscoveredModelsFor(context.Background(), user, engine)
+	var models []assistantDiscoveredModel
+	if assistantUsesBuiltinModels(user, engine) {
+		models = assistantEngineBuiltinModels(engine)
+	} else {
+		models, _ = assistantDiscoveredModelsFor(context.Background(), user, engine)
+	}
 	for _, model := range models {
 		if model.ID != assistantDefaultModel && assistantValidEngineModel(model.ID) {
 			return model.ID

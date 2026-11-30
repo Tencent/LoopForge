@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/engine"
 	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
 )
@@ -341,7 +343,59 @@ func TestFeatureDefaultModelUsesTheGatewayCatalog(t *testing.T) {
 	if got, err := resolveFeatureModel(chosen, ""); err != nil || got != "opencode:glm-5.3-flash" {
 		t.Fatalf("a saved default model wins: %q, %v", got, err)
 	}
-	if got := personalCLIModel(domain.User{AgentCLICredentials: map[string]domain.AgentCLICredential{"cursor": {APIKey: "k"}}}, "cursor"); got != "" {
-		t.Fatalf("official endpoints keep their built-in catalog: %q", got)
+	official := domain.User{AgentCLICredentials: map[string]domain.AgentCLICredential{"cursor": {APIKey: "k"}}}
+	if got, want := personalCLIModel(official, "cursor"), assistantEngineBuiltinModels("cursor")[0].ID; got != want {
+		t.Fatalf("official endpoints use their built-in catalog: %q, want %q", got, want)
+	}
+}
+
+// An official endpoint of a CLI that cannot run without a model, such as
+// Kimi without a Base URL, uses the first model of its built-in catalog, as
+// its picker and features do, so an inherited LOOP role gets a model too.
+func TestPersonalCLIModelUsesTheBuiltinCatalogOfOfficialEndpoints(t *testing.T) {
+	user := domain.User{
+		AssistantDefaults:   domain.AssistantDefaults{Executor: "kimi"},
+		AgentCLICredentials: map[string]domain.AgentCLICredential{"kimi": {APIKey: "fixture-key"}},
+	}
+	builtin := assistantEngineBuiltinModels("kimi")
+	if len(builtin) == 0 {
+		t.Fatal("Kimi should have a built-in catalog")
+	}
+	if !runtime.AgentCLIRequiresModel("kimi", "") {
+		t.Fatal("Kimi on its official endpoint needs a model")
+	}
+	got := personalCLIModel(user, "kimi")
+	if got != builtin[0].ID {
+		t.Fatalf("personalCLIModel = %q, want %q", got, builtin[0].ID)
+	}
+	if feature, err := resolveFeatureModel(user, ""); err != nil || feature != "kimi:"+got {
+		t.Fatalf("features and inherited roles should agree: %q, %v", feature, err)
+	}
+	home := t.TempDir()
+	if _, _, err := runtime.ApplyAgentCLICredential("kimi", runtime.ProviderCredential{APIKey: "fixture-key"},
+		runtime.AgentCLIOptions{Model: got}, runtime.HostAgentCLIHome(home), home, nil); err != nil {
+		t.Fatalf("Kimi should start with %q: %v", got, err)
+	}
+	if got := personalCLIModel(domain.User{}, "kimi"); got != "" {
+		t.Fatalf("no credential, no model: %q", got)
+	}
+}
+
+// Split deployments resolve deferred LOOP executors on the worker, so the
+// worker needs the same catalog model lookup as the API process.
+func TestWorkerSOPHelpersResolveCatalogModels(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	e := engine.New(st, runtime.NewManager(t.TempDir()))
+	ConfigureWorkerSOPHelpers(st, e)
+	if e.PersonalCLIModel == nil {
+		t.Fatal("the worker cannot resolve the model of an inherited CLI")
+	}
+	user := domain.User{AgentCLICredentials: map[string]domain.AgentCLICredential{"kimi": {APIKey: "fixture-key"}}}
+	if got, want := e.PersonalCLIModel(user, "kimi"), personalCLIModel(user, "kimi"); got != want || got == "" {
+		t.Fatalf("worker model = %q, want %q", got, want)
 	}
 }

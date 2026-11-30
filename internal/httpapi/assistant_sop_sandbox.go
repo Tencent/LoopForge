@@ -20,6 +20,9 @@ func ConfigureWorkerSOPHelpers(store *repo.Store, e *engine.Engine) {
 	h := &assistantHandlers{deps: &deps{repo: store, engine: e}}
 	e.SelectSOPSandbox = h.selectSOPSandbox
 	e.GenerateSOPWorkBranch = h.generateSOPWorkBranch
+	// Workers resolve deferred LOOP executors, including the model of an
+	// inherited CLI that needs one.
+	e.PersonalCLIModel = personalCLIModel
 }
 
 func (h *assistantHandlers) selectSOPSandbox(ctx context.Context, selection engine.SOPSandboxSelection) string {
