@@ -91,3 +91,51 @@ test('English mode pluralises the counts these pages render', async (t) => {
   assert.equal(window.lfTranslate('共 1 个任务'), '1 task');
   assert.equal(window.lfTranslate('共 2 个模型'), '2 models');
 });
+
+// Names people type (projects, LOOPs, bots) can hold the same counted phrases.
+// Only a count that stands on its own is UI copy; inside a name it stays as typed.
+test('English mode keeps counted phrases inside user-typed names', async (t) => {
+  const window = await englishPage();
+  t.after(() => window.close());
+  for (const name of [
+    '每 3 次发版 2 个模型', '每 2 次重试的修复 LOOP（3 个模型）', '值班 3 个任务提醒',
+    '拆分 5 个任务并重试', '回归 3 个模型', '我的 2 个自定义模型',
+  ]) {
+    assert.equal(window.lfTranslate(name), name, name);
+  }
+  // The DOM pass covers text nodes and labels such as a bot row's "编辑 <name>" button.
+  const host = window.document.createElement('div');
+  host.innerHTML = '<h3><span title="每 2 次重试的修复 LOOP（3 个模型）">每 2 次重试的修复 LOOP（3 个模型）</span></h3><b class="bot-row-name">值班 3 个任务提醒</b>';
+  window.document.body.append(host);
+  await new Promise((resolve) => window.setTimeout(resolve, 0));
+  assert.equal(host.querySelector('span').textContent, '每 2 次重试的修复 LOOP（3 个模型）');
+  assert.equal(host.querySelector('span').getAttribute('title'), '每 2 次重试的修复 LOOP（3 个模型）');
+  assert.equal(host.querySelector('b').textContent, '值班 3 个任务提醒');
+  // Counts set apart by non-Chinese separators are still UI copy.
+  assert.equal(window.lfTranslate('https://open.bigmodel.cn/api/paas/v4 · Chat Completions · 2 个自定义模型'), 'https://open.bigmodel.cn/api/paas/v4 · Chat Completions · 2 custom models');
+  assert.equal(window.lfTranslate('LOOP 评测 · 每 5 次').endsWith('Every 5 runs'), true);
+});
+
+test('English mode translates a run cancelled before it starts', async (t) => {
+  const window = await englishPage();
+  t.after(() => window.close());
+  assert.equal(window.lfTranslate('已取消排队'), 'Removed from queue');
+});
+
+test('English mode translates the queued run detail and its cancel confirmation', async (t) => {
+  const window = await englishPage();
+  t.after(() => window.close());
+  const runs = await readFile(path.join(WEB_ROOT, 'app', 'runs.js'), 'utf8');
+  const callout = runs.match(/function queuedRunCalloutHTML[\s\S]*?\n}/)?.[0] || '';
+  const notes = [...callout.matchAll(/queue='([^']+)'/g)].map(m => m[1]);
+  const tail = callout.match(/\$\{queue\}([^<]+)<\/p>/)?.[1] || '';
+  const heading = callout.match(/<b>([^<]+)<\/b>/)?.[1] || '';
+  assert.equal(notes.length, 3);
+  assert.ok(tail && heading, 'queued run callout copy moved; update this test');
+  const confirm = runs.match(/r\.status==='queued'\?'([^']+)'/)?.[1] || '';
+  assert.ok(confirm.startsWith('确定取消排队'), 'queued cancel confirmation moved; update this test');
+  for (const text of ['取消排队', confirm, heading, ...notes.map(note => note + tail)]) {
+    const english = window.lfTranslate(text);
+    assert.doesNotMatch(english, HAN, `${text} -> ${english}`);
+  }
+});

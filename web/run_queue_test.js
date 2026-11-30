@@ -65,7 +65,7 @@ async function main() {
   load(control,['pauseRun','retryWaitingNode','approveRun','rejectRun','passFailedNode','deleteRun']);
   for (const name of ['pauseRun','resumePausedRun','retryWaitingNode','approveRun','rejectRun','passFailedNode','deleteRun']) await control[name](run.id,'n');
   assert.equal(calls.length,count);
-  load(control,['waitingNodeId','resumeRun','runAction']);
+  load(control,['waitingNodeId','resumeRun','runCancelToast','runAction']);
   control.issueIdForRun=()=>'';control.issueExecutionBlocked=()=>false;
   control.runRetryNeedsContext=()=>false;control.withHumanContext=p=>p;
   assert.equal(control.waitingNodeId({status:'queued',nodes:{old:{status:'waiting_approval'}}}),undefined);
@@ -82,6 +82,13 @@ async function main() {
   control.patchCachedRun(run.id,{status:'queued'});
   control.api=async()=>({id:run.id,status:'cancelled',admissionState:'held'});
   await control.runAction(run.id,'cancel',{});assert.equal(messages.at(-1),'运行已取消');
+  // The server stops active steps asynchronously, so the run read back right after the
+  // request is usually still running with cancelRequested set.
+  control.patchCachedRun(run.id,{status:'running',admissionState:'held'});
+  control.api=async()=>({id:run.id,status:'running',admissionState:'held',cancelRequested:true});
+  await control.runAction(run.id,'cancel',{});assert.equal(messages.at(-1),'正在取消运行，正在终止执行中的节点');
+  control.api=async()=>({id:run.id,status:'succeeded',admissionState:'released'});
+  await control.runAction(run.id,'cancel',{});assert.equal(messages.at(-1),'当前状态：已完成');
   let resolveControl;
   const raceCalls=[],race={state:{selectedRun:'a',activeRun:{id:'a'},data:{runs:[{id:'a'},{id:'b'}]}},api:()=>new Promise(resolve=>resolveControl=resolve),startLiveRun:id=>raceCalls.push(['start',id]),stopLiveRun:()=>raceCalls.push(['stop']),renderRunDetail:()=>{},renderRuns:()=>{},renderIssueDetailTab:()=>{}};
   load(race,['syncRunControlState','patchCachedRun','paintRunControl','sortRunsDescending']);
