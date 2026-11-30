@@ -128,10 +128,11 @@ Enable this setting on machines whose users are trusted to run privileged worklo
 
 ### Docker sandbox resource limits
 
-Set CPU and memory limits under **Advanced settings** in a Docker sandbox's
-configuration. Each new run or conversation workspace records those settings in
-its sandbox snapshot. To use profile limits on a remote execution machine,
-upgrade it to Runner 0.12.6 or later.
+Set CPU, memory, and storage limits under **Advanced settings** in a Docker
+sandbox's configuration. Each new run or conversation workspace records those
+settings in its sandbox snapshot. CPU and memory profile limits require Runner
+0.12.6 or later. Storage quotas on a remote execution machine require a Runner
+build that supports `storageMiB`.
 
 Set machine-wide caps in the environment of each platform process or Runner
 that starts Docker sandboxes. With the published Compose stack, set these
@@ -144,12 +145,21 @@ daemon's default.
 |---|---|
 | `AGENTFLOW_DOCKER_SANDBOX_CPU_MILLICORES` | CPU bandwidth. `1000` is one CPU. The minimum enabled value is `10`. |
 | `AGENTFLOW_DOCKER_SANDBOX_MEMORY_MIB` | Memory in MiB. The minimum enabled value is `6`. Swap follows the Docker daemon's policy. |
+| `AGENTFLOW_DOCKER_SANDBOX_STORAGE_MIB` | Container writable layer in MiB. The minimum enabled value is `1`. |
 | `AGENTFLOW_DOCKER_SANDBOX_PIDS` | Total tasks, including threads. |
 
-Docker applies the budget to the whole workspace container, including terminal
-sessions and later `docker exec` commands. When a container's effective limits change,
-LoopForge replaces the container the next time it opens the sandbox. The bind
-mounted checkout survives. The daemon must support the requested controllers.
+Docker applies CPU, memory, and PID limits to the whole workspace container,
+including terminal sessions and later `docker exec` commands. The daemon must
+support the requested controllers. When a container's configured limits change,
+LoopForge replaces it the next time it opens the sandbox. The bind-mounted
+checkout survives.
+
+Storage quotas use [Docker's size option](https://docs.docker.com/reference/cli/docker/container/run/#storage-opt)
+for the writable layer. The bind-mounted `/workspace` uses the host file
+system's quota policy. With `overlay2`, the Docker data directory must be on XFS
+mounted with `pquota`. LoopForge logs and skips the quota when the storage
+driver or file system lacks quota support or when Docker uses the containerd
+image store. Other creation errors are reported normally.
 
 Image builds and browser sidecars run separately from the workspace container.
 

@@ -428,9 +428,15 @@ func TestEvolutionSOPAutoBatchOptInSharedKeyAndViewerIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Automated SOP jobs must NOT fall back to platform shared key by default.
+	if _, _, ok := env.h.resolveSOPActorUser(ownerPolicy, env.wf); ok {
+		t.Fatal("resolveSOPActorUser must reject platform shared key by default for automated jobs")
+	}
+	// Explicit opt-in via env allows shared key resolution for automated SOP jobs.
+	t.Setenv("AGENTFLOW_EVOLUTION_AUTO_ALLOW_SHARED_KEY", "true")
 	actor, model, ok := env.h.resolveSOPActorUser(ownerPolicy, env.wf)
 	if !ok || actor.CodeBuddyAPIKey != "ck_shared_test_key" || model != "claude-sonnet-5" {
-		t.Fatalf("expected shared key resolution for policy owner, got ok=%v key=%q model=%q", ok, actor.CodeBuddyAPIKey, model)
+		t.Fatalf("expected shared key resolution when explicitly opted in, got ok=%v key=%q model=%q", ok, actor.CodeBuddyAPIKey, model)
 	}
 
 	// P1-3: GET /api/evolution/overview must be strictly read-only and never create proposals.
@@ -495,13 +501,44 @@ func TestEvolutionModelKeepsSelectedExecutor(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, chosen := range []string{"codex:fixture-flash", "codebuddy:unlisted"} {
-		if _, _, err := env.h.sopModelCredentials(user, chosen); err == nil {
+		if _, _, err := env.h.sopModelCredentials(user, chosen, env.wf, true); err == nil {
 			t.Errorf("unexpected shared fallback for %q", chosen)
 		}
 	}
-	actor, got, err := env.h.sopModelCredentials(user, "codebuddy:allowed-flash")
+	actor, got, err := env.h.sopModelCredentials(user, "codebuddy:allowed-flash", env.wf, true)
 	if err != nil || got != "allowed-flash" || actor.CodeBuddyAPIKey != "shared-fixture" {
 		t.Fatalf("allowed shared selection = %q, %v", got, err)
+	}
+}
+
+func TestEvolutionRefineSharedCredentialScope(t *testing.T) {
+	env := newEvoTestEnv(t)
+	user, err := env.store.UpdateUserCredentials(env.user.ID, repo.UserCredentialUpdate{CodeBuddyAPIKeyClear: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.PutProject(domain.Project{ID: "evo-p", OwnerID: user.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.SetPlatformCodeBuddyKey(repo.PlatformCodeBuddyKeyUpdate{APIKey: "shared-fixture", Models: []string{"allowed-flash"}}, user.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		workflow, model, optIn string
+		wantShared             bool
+	}{
+		{env.wf.ID, "codebuddy:allowed-flash", "false", false},
+		{env.wf.ID, "codebuddy:allowed-flash", "true", true},
+		{env.wf.ID, "codex:allowed-flash", "true", false},
+		{env.wf.ID, "codebuddy:unlisted", "true", false},
+		{"", "codebuddy:allowed-flash", "true", false},
+	} {
+		t.Setenv("AGENTFLOW_EVOLUTION_AUTO_ALLOW_SHARED_KEY", tc.optIn)
+		p := domain.EvoProposal{ProjectID: "evo-p", WorkflowID: tc.workflow, Model: tc.model, CreatedBy: user.ID}
+		actor, model, ok := env.h.resolveRefineActor(p)
+		if ok != tc.wantShared || ok && (actor.CodeBuddyAPIKey != "shared-fixture" || model != "allowed-flash") {
+			t.Errorf("workflow=%q model=%q opt-in=%s: resolved=%q ok=%t", tc.workflow, tc.model, tc.optIn, model, ok)
+		}
 	}
 }
 
