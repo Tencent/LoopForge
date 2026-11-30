@@ -1483,6 +1483,13 @@ Object.assign(window.LF_I18N_EN, {
 Object.assign(window.LF_I18N_EN, {
   "已取消排队": "Removed from queue",
   "正在取消运行，正在终止执行中的节点": "Canceling the run. Stopping the steps in progress",
+  // Queued run detail: cancel button, confirmation and the waiting callout.
+  "取消排队": "Remove from queue",
+  "确定取消排队？此运行将不会启动，之后可删除记录。": "Remove this run from the queue? It will not start, and you can delete the record afterwards.",
+  "排队中，获得运行名额后自动启动": "Queued. Starts automatically when a run slot frees up",
+  "平台所有项目共用名额，默认 10 条，平台管理员可调整。失败、暂停、待确认的 LOOP 空闲 1 小时后归档并释放名额。排队期间可以取消运行。": "All projects on the platform share the run slots, 10 by default, adjustable by platform admins. Failed, paused and awaiting-review LOOPs are archived after 1 hour idle and free their slots. You can cancel the run while it is queued.",
+  "系统会选择兼容且有空余名额的执行机器。失败、暂停、待确认的 LOOP 空闲 1 小时后归档并释放名额。排队期间可以取消运行。": "The system picks a compatible execution machine with a free slot. Failed, paused and awaiting-review LOOPs are archived after 1 hour idle and free their slots. You can cancel the run while it is queued.",
+  "此机器的所有共享项目共用本机名额。失败、暂停、待确认的 LOOP 空闲 1 小时后归档并释放名额。排队期间可以取消运行。": "All projects shared on this machine use its run slots. Failed, paused and awaiting-review LOOPs are archived after 1 hour idle and free their slots. You can cancel the run while it is queued.",
 });
 
 Object.assign(window.LF_I18N_EN, {
