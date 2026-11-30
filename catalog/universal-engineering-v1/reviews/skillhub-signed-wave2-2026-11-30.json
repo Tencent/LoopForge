@@ -1,0 +1,706 @@
+{
+  "schemaVersion": 1,
+  "baseline": "5d2faec6d9073f00526e0054d2b6fcbd3c35f918",
+  "observedDate": "2026-11-30",
+  "source": "official SkillHub HTTPS APIs; original archived evidence retained locally",
+  "platformPublicFingerprintSha256": "cf46c42f9a21b34ca04c99ced469566a3595f98b15494622998704b93b9f3029",
+  "crossCheck": {
+    "implementation": "OpenSSL 3.5.5 pkeyutl Ed25519 verify, independent crypto library path from Python API",
+    "signaturesVerified": 7,
+    "scope": "wave 1 and wave 2 signed payloads only; does not establish independent key trust or qualify as expert approval"
+  },
+  "packages": [
+    {
+      "namespace": "indiv-ebandao",
+      "slug": "dev-expert",
+      "version": "2.2.6",
+      "targetId": null,
+      "archiveSha256": "00657e12f7259c25d38fee266f2557a7980bf1fa38e8d2d38e0ce02d6327f2ec",
+      "evidenceSha256": {
+        "files": "0790f8e7eddbe5ee513f25fe3af121d38cf5c64e60aebffe4c3a4e28e8d3a081",
+        "signature": "891fcacdf35377726f4dae6e4f28dca141cc9afd24bf592012146b8fd23c0e46",
+        "detail": "1164c850f118ab29cf48e628e5ca2ef9275ed4d40daa2b784bd6861cae8cc994"
+      },
+      "signaturePayloadSha256": "2b8905fd90ff66626cde41eb665fbe029d60fb7904909b23b12ec98ec83639f7",
+      "opensslSignatureVerified": true,
+      "manifestFilesMatched": 100,
+      "keyActivatedBeforeIssuance": false,
+      "keyActivatedAt": 1795997030085,
+      "signatureIssuedAt": 1795872247372,
+      "registryEnvelopeSlug": "dev-expert",
+      "signedSlug": "dev-expert",
+      "installed": false,
+      "certified": false,
+      "status": "quarantined",
+      "signedArchiveAudit": {
+        "version": "2.2.6",
+        "archiveSha256": "00657e12f7259c25d38fee266f2557a7980bf1fa38e8d2d38e0ce02d6327f2ec",
+        "integrityMatched": true,
+        "status": "quarantined",
+        "certified": false,
+        "files": [
+          {
+            "path": "CHANGELOG.md",
+            "size": 5240,
+            "sha256": "4cab2012d56ce92f3348980ba19a772ffda1b7c7aa9b0de23b9f37b665573c7a"
+          },
+          {
+            "path": "FAQ.md",
+            "size": 71325,
+            "sha256": "d2472fc36c9a65fdf0d2bffafa2251e8ef25df9e02798639484d927900d93aa4"
+          },
+          {
+            "path": "LICENSE.txt",
+            "size": 35149,
+            "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+          },
+          {
+            "path": "README.md",
+            "size": 54879,
+            "sha256": "bf0b1bcf16aa33e6503d25f05dd495fe1e792efcc9962a252655822d13cd509c"
+          },
+          {
+            "path": "SKILL.md",
+            "size": 16055,
+            "sha256": "95cf6e737997b48743ea4d8648ef02d9ed0cf45fa4b88bb770f29fe29b06d04f"
+          },
+          {
+            "path": "hooks/backup_on_write.py",
+            "size": 4448,
+            "sha256": "938e70382ec4a171f8c0a23e99b4c5d936ca6c603a0fae1a22a1050464e02b06"
+          },
+          {
+            "path": "hooks/capture_learning.py",
+            "size": 7611,
+            "sha256": "eb76e892b7489b8cab2544362830364424dfbb38347506473bc5323fdcbc390a"
+          },
+          {
+            "path": "hooks/cmd_hygiene_guard.py",
+            "size": 5611,
+            "sha256": "b65e356e9bc19a56c94c40362b2ba05ab40caca2fdb7da0c99bda4ac2747c80a"
+          },
+          {
+            "path": "hooks/cms_risk_check.py",
+            "size": 19760,
+            "sha256": "8702e89fe061260cd7f41580fa2fbced0ef7605b54b888fb01790a8aa05c6a7a"
+          },
+          {
+            "path": "hooks/debug_residue.py",
+            "size": 3049,
+            "sha256": "e90a421dd31ca8b469260211ea775ae4d42335d52be832869caa9151916238e4"
+          },
+          {
+            "path": "hooks/dep_scan.py",
+            "size": 2992,
+            "sha256": "15ac00d05555706a4dd38b58bbec8d8ff7ea0f0bbaaf4aa0331089e17b7267b9"
+          },
+          {
+            "path": "hooks/egress_scan.py",
+            "size": 5166,
+            "sha256": "d31e2a3b539fcf4487b2c978016fb1b95447e189babb67f8fa61fe7c35d82289"
+          },
+          {
+            "path": "hooks/err_entry_guard.py",
+            "size": 13312,
+            "sha256": "d34a9ed6005aebc9a17d9e129af1c83b38006e0e5599a78c5b387bb45027724e"
+          },
+          {
+            "path": "hooks/errors_dup_guard.py",
+            "size": 7527,
+            "sha256": "10c96ef3c2b3f2a9c60160cf0d361e1fa7d1149dd1506003b3db592061754c9f"
+          },
+          {
+            "path": "hooks/errors_recall_guard.py",
+            "size": 10727,
+            "sha256": "9508baed590b8f2dbbf6daf17534e888c5bd4261af5844cee0d5c2e395fcc937"
+          },
+          {
+            "path": "hooks/graph_impact.py",
+            "size": 7406,
+            "sha256": "71fa50a02db90f99169b48a1f2c0c21697e326a5013e5c14b85a324ccffacbb9"
+          },
+          {
+            "path": "hooks/guard_dirs.py",
+            "size": 2862,
+            "sha256": "fbfa369eced6d67e84abf2634966c41d0d629165d3f586ba3866fe883cbc1b9a"
+          },
+          {
+            "path": "hooks/handoff_snapshot.py",
+            "size": 9139,
+            "sha256": "3df182b487704b3353bad9d9d2164a1d45a6ee42684e2c878df3a38472bf7d06"
+          },
+          {
+            "path": "hooks/install_hooks.py",
+            "size": 7677,
+            "sha256": "424fc77130cbd256d9a9fde18f87a08106234993749a9c4b956c4319a28f08b7"
+          },
+          {
+            "path": "hooks/java_compat.py",
+            "size": 6882,
+            "sha256": "315d5a8fbf0c0ed638d78668ca36f7d9be71281a8d38eb72c69a73c5d3f897e8"
+          },
+          {
+            "path": "hooks/ledger_common.py",
+            "size": 34813,
+            "sha256": "0df20346551679af59a509539fbb2edf2c7040c0060145782fc37c6e43139a6b"
+          },
+          {
+            "path": "hooks/lint_on_write.py",
+            "size": 8962,
+            "sha256": "9cd48d91f84f9453939cdce7789e1e8429baa2b79a73eaf479291e877af971ca"
+          },
+          {
+            "path": "hooks/measure_advisor.py",
+            "size": 6086,
+            "sha256": "7d8bc683ff514254f3e613d8f723dbfd269c85a4e72420c9d87718f68090e310"
+          },
+          {
+            "path": "hooks/memory_prune.py",
+            "size": 4694,
+            "sha256": "ca9e765fb6a23df2ff76342e0ad91af39937b8ad622a00cc142c23e7221bac56"
+          },
+          {
+            "path": "hooks/php8_compat.py",
+            "size": 3209,
+            "sha256": "36be3d57397c4a1c5d8e55aaff3ba7325893e55dda3c1903e09bfc9fe434fd2c"
+          },
+          {
+            "path": "hooks/plan_guard.py",
+            "size": 8678,
+            "sha256": "d81ec91e4f8e75074169d08b5a25e7dbc4cfbfad51bfc109b6def63d3f2983c5"
+          },
+          {
+            "path": "hooks/plan_quality_guard.py",
+            "size": 14648,
+            "sha256": "12bcf47974da62e0500ea5c8202ccaefc7acba7dc37375cf630ab0b86a48d081"
+          },
+          {
+            "path": "hooks/precheck_on_write.py",
+            "size": 23200,
+            "sha256": "11444c3a59815b20f7a56ad62a7e461d409e0aa347ccc010ce9a16ff74a30b2f"
+          },
+          {
+            "path": "hooks/secret_scan.py",
+            "size": 2505,
+            "sha256": "a686d8b4a518076d169cf76992a488a1ab9ef3c0290fcf3b239f36b1ece7bdf8"
+          },
+          {
+            "path": "hooks/security_scan.py",
+            "size": 6507,
+            "sha256": "fca0f3178ea28cf40d2ac215e69c44d7ba44b0d41029940f8b58fa949a43a4e8"
+          },
+          {
+            "path": "hooks/select_star.py",
+            "size": 2784,
+            "sha256": "65b69efc5552469ae752db7b008c1d77fd835e17dfbf716798d7bc11e55284b9"
+          },
+          {
+            "path": "hooks/sql_injection_check.py",
+            "size": 7450,
+            "sha256": "c98163e459cf5571155407d0e4375068081dc8e776c4c8222568fb47a512e39a"
+          },
+          {
+            "path": "hooks/step_ref_check.py",
+            "size": 8661,
+            "sha256": "2e82fff3fc9a7b50c2e8e2fa32a184be95128d0050008b8cac32a46b1ceea828"
+          },
+          {
+            "path": "hooks/step_ref_guard.py",
+            "size": 6497,
+            "sha256": "ec7e32aac1d03397d416628dbac65158a4231dc1a8da82935b591d308ebbac89"
+          },
+          {
+            "path": "hooks/success_entry_guard.py",
+            "size": 8061,
+            "sha256": "b921c2b85ff1398114f9dd487cf1b5ee157c941c19fc263cbdf4a4ed7da25486"
+          },
+          {
+            "path": "hooks/utf8_check.py",
+            "size": 1965,
+            "sha256": "91aa1c871a0fa64b16df009362920ffb902c47ce64f37432ca52e0ddd400f4f8"
+          },
+          {
+            "path": "references/agent-reasoning-patterns.md",
+            "size": 22616,
+            "sha256": "64794f5c7bc4f063a6c2232d66ba50fdf8490b24c6e4cb1a09a5b7ecf8e06454"
+          },
+          {
+            "path": "references/ai-coding-governance.md",
+            "size": 11511,
+            "sha256": "b7af5e6adeb5042739d327103c26a72e45928185dc2d2617c354bfd66b95d7a2"
+          },
+          {
+            "path": "references/api-design.md",
+            "size": 8605,
+            "sha256": "c3449dace3bed3a47f76dcd97bc373d75b98127b33ed00123b0e2030c80d903a"
+          },
+          {
+            "path": "references/architecture-decision.md",
+            "size": 8833,
+            "sha256": "ed83a8887f7ef2706051fd7c6c673966be176f5a88cc3f394aa055bee842ad51"
+          },
+          {
+            "path": "references/bug-diagnosis.md",
+            "size": 13006,
+            "sha256": "b06447112b1c43ff6b3208b13806cd63a8cbc0f1debb76824203e0c3deda9800"
+          },
+          {
+            "path": "references/cms-development.md",
+            "size": 19772,
+            "sha256": "f8d433618bb35ba26142e4b305c42f3ac3489869b61f9143450244d30dfec0f4"
+          },
+          {
+            "path": "references/code-generation.md",
+            "size": 15849,
+            "sha256": "213a02e0680307b30779e5dcd498b8cf22e80a63169ad4f0c420f11c1d7124d2"
+          },
+          {
+            "path": "references/code-readability-for-agents.md",
+            "size": 4525,
+            "sha256": "fb9503693ed7e6cff1c958424876eedfd2ad47479f4b0fcde152086b666020b9"
+          },
+          {
+            "path": "references/code-review.md",
+            "size": 22523,
+            "sha256": "df351490e5aed7c028eb1758dbe1d18bd5158d2f6ecea665d102342562f452ee"
+          },
+          {
+            "path": "references/delivery-assurance.md",
+            "size": 30647,
+            "sha256": "e5623bea01978ecac3c04ef83aaf75ecff0a391548884dee427e22283de975b6"
+          },
+          {
+            "path": "references/design-audit.md",
+            "size": 12339,
+            "sha256": "e636a6568b112067654e071786525fa78943d6e41b1d9ab09c5a12bb533dfa3d"
+          },
+          {
+            "path": "references/design-critique.md",
+            "size": 9338,
+            "sha256": "f2076370e20eba2b6de267cf3cca556219f141f93570def95feeb2ffb9205ab1"
+          },
+          {
+            "path": "references/dev-navigation.md",
+            "size": 4748,
+            "sha256": "69e970922fb433d570d1cd7c25db1eb97c01a305dbfe8e6e075c5be9677cc859"
+          },
+          {
+            "path": "references/distributed-systems.md",
+            "size": 6932,
+            "sha256": "c9d4316ef7f85448ef06edfa533393480af81383fd83b263fb467b3999d8682e"
+          },
+          {
+            "path": "references/doc-generation.md",
+            "size": 6485,
+            "sha256": "bb5021bda57743d5faf01d70379240b4578eea906b6b63f74f309d77d71e645c"
+          },
+          {
+            "path": "references/domain-driven-design.md",
+            "size": 11119,
+            "sha256": "2c4e84e6bdd53f98094b3e7750748289db2e494243b245879e6897ceede5b9a9"
+          },
+          {
+            "path": "references/engineering-metrics.md",
+            "size": 7143,
+            "sha256": "704c8a9470ee176e834b8fcebf3b66178c6b0ddf452768245320ea61e8a3779b"
+          },
+          {
+            "path": "references/error-ledger.md",
+            "size": 34542,
+            "sha256": "2e6d9c29b8172b05239de8634dc1793e992e10e2832b9bf63a736c5052e8b0b8"
+          },
+          {
+            "path": "references/execution-safety.md",
+            "size": 62381,
+            "sha256": "a9f50cbacf75c0e83bc993a23cf1be8d3fadb3d315d1ec51c219dbcd68b89910"
+          },
+          {
+            "path": "references/frontend-design.md",
+            "size": 41651,
+            "sha256": "8239f6ef538eb7f03f860e408f48c0f5dce809d5a40da29eb544fcbf267cab3e"
+          },
+          {
+            "path": "references/incident-review.md",
+            "size": 6037,
+            "sha256": "a8aacb57dd3dda4c46dfd4472a5ec6e49791ad4de7f24f0a848f082fff747974"
+          },
+          {
+            "path": "references/java-development.md",
+            "size": 9551,
+            "sha256": "8474db930e04cf1d8f8e7caa6c9f80d5deea34f9e0423f350fcd535491fbcda1"
+          },
+          {
+            "path": "references/java-testing.md",
+            "size": 8636,
+            "sha256": "66305a8f0739c44ac7f0e29f13a12734e335d27fa376ca54bc95c0585a690bca"
+          },
+          {
+            "path": "references/javascript-development.md",
+            "size": 15759,
+            "sha256": "04d1461cc02b0403b005be081d8f8d00ada6fac884521dd8aea130bbffed8881"
+          },
+          {
+            "path": "references/karpathy-coding-guidelines.md",
+            "size": 16216,
+            "sha256": "fc0e46bc2d4fba0ba19e97eb89cf765041cf8de843a6f7c2d78f828d1dc0fc3c"
+          },
+          {
+            "path": "references/laravel-development.md",
+            "size": 6468,
+            "sha256": "8b2e22f8888a61d671e4d2ecfc80337c7f91a174638cb30937d7d70011e129a4"
+          },
+          {
+            "path": "references/laravel-testing.md",
+            "size": 4932,
+            "sha256": "92808093c8fc7ecc12393ebaf754cd0855a8e5a0cbd5c9aa7fcb88cd4defa383"
+          },
+          {
+            "path": "references/llm-application-security.md",
+            "size": 4874,
+            "sha256": "306f112a0755ae5d5d67538b76e4560e7223768857481fb2482b390b96d126f3"
+          },
+          {
+            "path": "references/mysql-database.md",
+            "size": 16641,
+            "sha256": "aa12dd0f57d36ae7cf8a9be207ca091d9254178ca11cd2900915545ea9edaf54"
+          },
+          {
+            "path": "references/performance-benchmark.md",
+            "size": 11037,
+            "sha256": "5129c2abf2ae4a3783e2937fcb779a9487cad9fa2cf40bb5d714a5261b5b3e09"
+          },
+          {
+            "path": "references/production-readiness.md",
+            "size": 7238,
+            "sha256": "7952d629339a162b4237db91966efd00338214613889f9196aa972eef59154c1"
+          },
+          {
+            "path": "references/project-knowledge-graph.md",
+            "size": 17692,
+            "sha256": "3bc4797b3a9aef60ec890317d801fc019928bc933c57bb97646c37e6d887ddf8"
+          },
+          {
+            "path": "references/project-memory-management.md",
+            "size": 34054,
+            "sha256": "a477a803fd954ec3fa053aae9b56c4898aa79141d752c69b99363cb97accd770"
+          },
+          {
+            "path": "references/refactoring.md",
+            "size": 7768,
+            "sha256": "bd25708d284113a8e8847e99430e5eb8a77342dceef1ff6553563622520acfa3"
+          },
+          {
+            "path": "references/root-cause-debugging.md",
+            "size": 8809,
+            "sha256": "07ccfa4496be17e9975904f507576929a9ab3dbadde228f13e56a69c9ee169d1"
+          },
+          {
+            "path": "references/routing.md",
+            "size": 43119,
+            "sha256": "a560593fd023489b54a2632e51e2d468927e847a8db694f548805d263a50f314"
+          },
+          {
+            "path": "references/software-project.md",
+            "size": 15699,
+            "sha256": "79386e58955a59a4144543984e53b5d3356e9590bbc59be39259e6e093e0ec96"
+          },
+          {
+            "path": "references/spec-driven-development.md",
+            "size": 11685,
+            "sha256": "df3c6f3b7b26c2d04d265a2cf20aae7d6bc9e73a9a3f8deef1e3c790c5214957"
+          },
+          {
+            "path": "references/style-alignment.md",
+            "size": 3773,
+            "sha256": "1410575aa10730d124ddc410763ca031badc07f912d61335b26003816140c88e"
+          },
+          {
+            "path": "references/task-decomposition-and-execution.md",
+            "size": 24398,
+            "sha256": "c830df5102109daa693b7fb7267aa305921bef902f037b9b3a27e834900ddbce"
+          },
+          {
+            "path": "references/tech-influence.md",
+            "size": 7203,
+            "sha256": "bebc72e8b464eeb0fa906c3a2e7590a49150a141321080f4178d30f0908c6414"
+          },
+          {
+            "path": "references/tech-selection.md",
+            "size": 9572,
+            "sha256": "4a0735c251cfb0dc6ff4edf03cd48c3fd25e37dfe4779f75058e9bb830c965d9"
+          },
+          {
+            "path": "references/technical-strategy.md",
+            "size": 9541,
+            "sha256": "7743109ae78b6c4da38184f3d2e137586c3f392453ee746f1988ffc430ae0af5"
+          },
+          {
+            "path": "references/test-generation.md",
+            "size": 13095,
+            "sha256": "d26a549c3ce5775f732b4644140a013ac6bfefe4ff43c2f6a105aa3960dc7316"
+          },
+          {
+            "path": "references/threat-modeling.md",
+            "size": 9649,
+            "sha256": "45f315c5f422a755cd2070b8b76d33fbb35dcf0bd75af1fdeb9b9d7b1eb9de66"
+          },
+          {
+            "path": "references/website-project.md",
+            "size": 11738,
+            "sha256": "1d4dccfdac76844bac0a78a86d8a6a91161c3ae542b6269f8643a64079256ea4"
+          },
+          {
+            "path": "scripts/build_graph.py",
+            "size": 93250,
+            "sha256": "9e9af42fba0551c885188ff3f6125835551a5b0fbfac5eb1f001826b4a8cb677"
+          },
+          {
+            "path": "scripts/domain_evolve.py",
+            "size": 29970,
+            "sha256": "165fae8956694c3168a01cbcb8790876c6dda0cb5f6699c581388c718b32cb62"
+          },
+          {
+            "path": "scripts/domain_keywords.json",
+            "size": 1131,
+            "sha256": "36834dc725346a4c8ad94515d18f0c59c38428ba2b00d675c7bc61e1ba5d7f6f"
+          },
+          {
+            "path": "scripts/err_fields_check.py",
+            "size": 8579,
+            "sha256": "55871c8efe251a33f218cedec23a87936f80c1e9614fc8e8a4bb250f81ee9f05"
+          },
+          {
+            "path": "scripts/err_id_dup_check.py",
+            "size": 5582,
+            "sha256": "b036628a6a2c3f88d3fd605c96f16e814bfad7e0bbbd358f5e46f0257fd94b11"
+          },
+          {
+            "path": "scripts/err_index_gen.py",
+            "size": 7129,
+            "sha256": "27a67d605ade51215299045efb76a6d1e1069228ce50f9ba8f447154c2d8228a"
+          },
+          {
+            "path": "scripts/err_next_id.py",
+            "size": 2272,
+            "sha256": "c8157b15784b803eae5d06538f28494df002b9835b050cfc79494df421b30b1d"
+          },
+          {
+            "path": "scripts/err_slim_eval.py",
+            "size": 5915,
+            "sha256": "42eab9c3195f8d5d117bf1f8aaec7efbb45160c9b3b2ffe1c5b77aed9c0fd4a5"
+          },
+          {
+            "path": "scripts/hooks.capture-draft.json",
+            "size": 1203,
+            "sha256": "57bc66008d8147b72e079a52cf9ee876508b474cf1920ce37272b0c0341383ad"
+          },
+          {
+            "path": "scripts/hooks.json",
+            "size": 8728,
+            "sha256": "6ce2aaf92dc68ae2954c1fba593b642754225b13149f3a080c77a444a0f90bb8"
+          },
+          {
+            "path": "scripts/init_deploy.py",
+            "size": 31945,
+            "sha256": "65789b3154fd90b565d346254ab6cb3de882bc538e0a782b5ecf56abd92decbb"
+          },
+          {
+            "path": "scripts/ledger_judge.py",
+            "size": 16962,
+            "sha256": "65df8d19bf840e519e712747aff5884b24084448199380b553f3b2aaacbb6a5c"
+          },
+          {
+            "path": "scripts/metrics_report.py",
+            "size": 16316,
+            "sha256": "2fea22c356cd53115e797c8949d5dc512ae5ddedf48ba3850420e04087184556"
+          },
+          {
+            "path": "scripts/platforms.json",
+            "size": 12261,
+            "sha256": "a32521f09571383cb6b0762f7ec1981f055759c36a65c4cdd4074eb88f31d9ab"
+          },
+          {
+            "path": "scripts/recurrence_promote.py",
+            "size": 8476,
+            "sha256": "80404b09e21a79b4b1b11a882ac98bbdd70688da9a69bbb4efccf0571156600c"
+          },
+          {
+            "path": "scripts/selfcheck.py",
+            "size": 10660,
+            "sha256": "2f74331143c3fb2dd36be4cfc715e23d04048873686821143516c273f43b4e5c"
+          },
+          {
+            "path": "scripts/success_fields_check.py",
+            "size": 7647,
+            "sha256": "38a1b6c0ae47432be1ce89c283800f4887828625090baeba4e4150bb3725095f"
+          },
+          {
+            "path": "scripts/success_index_gen.py",
+            "size": 5223,
+            "sha256": "7ab09cb49c51cecdf477c0e424f2af9cb1fcfc2c52838fd30e467c667bb2b2c6"
+          }
+        ],
+        "warnings": [
+          "executable/script requires manual review: hooks/backup_on_write.py",
+          "executable/script requires manual review: hooks/capture_learning.py",
+          "executable/script requires manual review: hooks/cmd_hygiene_guard.py",
+          "executable/script requires manual review: hooks/cms_risk_check.py",
+          "executable/script requires manual review: hooks/debug_residue.py",
+          "executable/script requires manual review: hooks/dep_scan.py",
+          "executable/script requires manual review: hooks/egress_scan.py",
+          "executable/script requires manual review: hooks/errors_dup_guard.py",
+          "executable/script requires manual review: hooks/errors_recall_guard.py",
+          "executable/script requires manual review: hooks/err_entry_guard.py",
+          "executable/script requires manual review: hooks/graph_impact.py",
+          "executable/script requires manual review: hooks/guard_dirs.py",
+          "executable/script requires manual review: hooks/handoff_snapshot.py",
+          "executable/script requires manual review: hooks/install_hooks.py",
+          "executable/script requires manual review: hooks/java_compat.py",
+          "executable/script requires manual review: hooks/ledger_common.py",
+          "executable/script requires manual review: hooks/lint_on_write.py",
+          "executable/script requires manual review: hooks/measure_advisor.py",
+          "executable/script requires manual review: hooks/memory_prune.py",
+          "executable/script requires manual review: hooks/php8_compat.py",
+          "executable/script requires manual review: hooks/plan_guard.py",
+          "executable/script requires manual review: hooks/plan_quality_guard.py",
+          "executable/script requires manual review: hooks/precheck_on_write.py",
+          "executable/script requires manual review: hooks/secret_scan.py",
+          "executable/script requires manual review: hooks/security_scan.py",
+          "executable/script requires manual review: hooks/select_star.py",
+          "executable/script requires manual review: hooks/sql_injection_check.py",
+          "executable/script requires manual review: hooks/step_ref_check.py",
+          "executable/script requires manual review: hooks/step_ref_guard.py",
+          "executable/script requires manual review: hooks/success_entry_guard.py",
+          "executable/script requires manual review: hooks/utf8_check.py",
+          "executable/script requires manual review: scripts/build_graph.py",
+          "executable/script requires manual review: scripts/domain_evolve.py",
+          "executable/script requires manual review: scripts/err_fields_check.py",
+          "executable/script requires manual review: scripts/err_id_dup_check.py",
+          "executable/script requires manual review: scripts/err_index_gen.py",
+          "executable/script requires manual review: scripts/err_next_id.py",
+          "executable/script requires manual review: scripts/err_slim_eval.py",
+          "executable/script requires manual review: scripts/init_deploy.py",
+          "executable/script requires manual review: scripts/ledger_judge.py",
+          "executable/script requires manual review: scripts/metrics_report.py",
+          "executable/script requires manual review: scripts/recurrence_promote.py",
+          "executable/script requires manual review: scripts/selfcheck.py",
+          "executable/script requires manual review: scripts/success_fields_check.py",
+          "executable/script requires manual review: scripts/success_index_gen.py",
+          "platform key activation is later than signed issuance; confirm key history"
+        ],
+        "limitations": "Cryptographic verification using supplied registry key and metadata, not independent publisher trust, license or behavior approval. Registry envelope excluded from publisher SHA-256 fingerprint. Quarantined; no installation or certification.",
+        "namespace": "indiv-ebandao",
+        "slug": "dev-expert",
+        "signatureVerified": true,
+        "contentHashMatches": true,
+        "packageMd5Matches": true,
+        "publisherMatchesRegistryOwner": true,
+        "keyId": "skillhub-platform-v1",
+        "keyActivatedBeforeIssuance": false,
+        "keyActivatedAt": 1795997030085,
+        "signatureIssuedAt": 1795872247372,
+        "contentHash": "051b3d540a0468542f2f8bfda35ede4728d6451b8ca06da97f381b2f877593a8",
+        "registryEnvelope": {
+          "path": "_meta.json",
+          "size": 103,
+          "sha256": "899939a0fb1a5b9a6c3fb2a67d408c4930014a1e6d9d7a662c5d7b9c8c894287"
+        }
+      },
+      "findings": [
+        "Official snapshot: overall score position 4; Dev Programming score and downloads positions 2. This is a multi-capability umbrella skill, not a final mapping to one of the 50 targets.",
+        "GPL-3.0-or-later declaration and full GPL text present; confirm redistribution obligations and origin before bundling.",
+        "100 publisher files; 45 Python files parsed with AST; 31 hooks and 46 reference files. Full semantic review pending.",
+        "Installer supports user/project scope and writes configuration. Backup hook removes/renames files; capture hook writes learning; graph/lint/precheck hooks can launch subprocesses. Do not activate hooks or host memory by default.",
+        "Requires explicit project-only permission boundaries, no host credentials, no home-directory writes, and separate hook-by-hook behavior review."
+      ]
+    },
+    {
+      "namespace": "org-02qudk26",
+      "slug": "requesting-code-review-zh",
+      "version": "1.0.0",
+      "targetId": "lf-market-46",
+      "archiveSha256": "8278859b814cf36ca09c22f3300bc20f5b7c3ef31c0e2e42041d69da18c0e012",
+      "evidenceSha256": {
+        "files": "abe35e906dbeb9132fb856b9ff9f308e4fb659690ab9f9dbc698a91ce2a750c4",
+        "signature": "cef30fa52a5d7bbba5051ff54c08e417ff93d35a57406cdc7801328f3a88c840",
+        "detail": "9d9ee240615b2523234464a724f58cb66646e1bd5c7c61de213b1c5203fc9467"
+      },
+      "signaturePayloadSha256": "3dd015ea1e412d16e3fde15d92be92b327ce1b48c1742d9d778fd3e6ecd65104",
+      "opensslSignatureVerified": true,
+      "manifestFilesMatched": 2,
+      "keyActivatedBeforeIssuance": false,
+      "keyActivatedAt": 1795997030085,
+      "signatureIssuedAt": 1785914434142,
+      "registryEnvelopeSlug": "requesting-code-review",
+      "signedSlug": "requesting-code-review-zh",
+      "installed": false,
+      "certified": false,
+      "status": "quarantined",
+      "signedArchiveAudit": "rejected: registry envelope identity mismatch",
+      "findings": [
+        "Ed25519 and listed file hashes match, but the root metadata slug is different from the signed requested slug. No alias exception authorized.",
+        "No package installation, execution, or final content assessment."
+      ]
+    },
+    {
+      "namespace": "org-02qudk26",
+      "slug": "verification-before-completion-zh",
+      "version": "1.0.0",
+      "targetId": "lf-market-48",
+      "archiveSha256": "1252d515ddc4d565a493d5c5a70ed79f7ff5804966f1f4a148814cba9ac4b4ad",
+      "evidenceSha256": {
+        "files": "740050365624a30bb2fccb59e26cbda99cacd9ade256c92c96a8f30789463dea",
+        "signature": "9ac03005d7a1849920208d0f50ecbb1990bc19c625dd9ab7b31821b93b96aef3",
+        "detail": "617083365cc3835180c602177222c023ec00cc2288d78c63dfa06bfd322fedd2"
+      },
+      "signaturePayloadSha256": "17db6e1ddf4fe8f5cfa3456b92dfa4ecbad03872d3bac2a0d798cd87dece83c3",
+      "opensslSignatureVerified": true,
+      "manifestFilesMatched": 2,
+      "keyActivatedBeforeIssuance": false,
+      "keyActivatedAt": 1795997030085,
+      "signatureIssuedAt": 1785914503899,
+      "registryEnvelopeSlug": "verification-before-completion",
+      "signedSlug": "verification-before-completion-zh",
+      "installed": false,
+      "certified": false,
+      "status": "quarantined",
+      "signedArchiveAudit": "rejected: registry envelope identity mismatch",
+      "findings": [
+        "Ed25519 and listed file hashes match, but the root metadata slug is different from the signed requested slug. No alias exception authorized.",
+        "No package installation, execution, or final content assessment."
+      ]
+    }
+  ],
+  "wave1ContentReview": [
+    {
+      "namespace": "user_d4c0944b",
+      "slug": "test-driven-development",
+      "version": "1.0.0",
+      "filesRead": 2,
+      "reviewType": "self-review, full publisher-file text read",
+      "findings": [
+        "Strong RED/GREEN/REFACTOR method and mock anti-pattern guidance.",
+        "Destructive instruction to delete pre-existing implementation conflicts with preserving user work; unsafe as unconditional default. Require preservation and explicit authorization for destructive changes.",
+        "MIT claim without full notice; actual upstream origin not established. Superpowers comparable source at 030a222af19c1f3a93c6eb876a7422d8e4fc0162 contains similar instruction but is not proven identical."
+      ],
+      "disposition": "blocked for default use"
+    },
+    {
+      "namespace": "org-eyw2ohcx",
+      "slug": "shipshitdev-skills-systematic-debugging",
+      "version": "1.0.0",
+      "filesRead": 3,
+      "reviewType": "self-review, full publisher-file text read",
+      "findings": [
+        "Four-phase root cause workflow is useful. Escalation-only trigger and dependency on an absent debug front-door skill reduce coverage for first failures.",
+        "Example environment dump may print secret values. Diagnostic output must be redacted; no raw environment logging.",
+        "Unsubstantiated performance and success-rate figures are not acceptance evidence.",
+        "Internal version 1.1.0 vs registry 1.0.0; upstream MIT notice missing from archive."
+      ],
+      "disposition": "blocked for default use"
+    }
+  ],
+  "certifiedCount": 0,
+  "installedCount": 0,
+  "limitations": "No scripts executed. No independent reviewer or behavioral evidence. All seven observed signing-key chronology comparisons failed; provider explanation not found. Five full signed-archive audits passed and two rejected identity, while seven primitive signatures verified."
+}

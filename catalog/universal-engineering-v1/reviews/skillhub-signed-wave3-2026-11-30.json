@@ -1,0 +1,491 @@
+{
+  "schemaVersion": 1,
+  "baseline": "3440531d558a2b852cf5c4944d428c6ac9440228",
+  "observedDate": "2026-11-30",
+  "packages": [
+    {
+      "version": "1.0.0",
+      "archiveSha256": "d6ea8de855f16c6b6bb6836ffec624ecca4c87c8db419da316816e09b6d9a00a",
+      "integrityMatched": true,
+      "status": "quarantined",
+      "certified": false,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "size": 2948,
+          "sha256": "3014c86cdc0e5ea75c9c76ad94e857c82e67b714fef21302f727e8540df1407f"
+        },
+        {
+          "path": "references/checklist.md",
+          "size": 1423,
+          "sha256": "eec495c478c0c6b062acb75d7c8d9afa281a8d2c5d731c7fe41800310f3ebcbb"
+        }
+      ],
+      "warnings": [
+        "license file absent; verify rights separately",
+        "platform key activation is later than signed issuance; confirm key history"
+      ],
+      "limitations": "Cryptographic verification using supplied registry key and metadata, not independent publisher trust, license or behavior approval. Registry envelope excluded from publisher SHA-256 fingerprint. Quarantined; no installation or certification.",
+      "namespace": "indiv-seafish",
+      "slug": "requesting-code-review",
+      "signatureVerified": true,
+      "contentHashMatches": true,
+      "packageMd5Matches": true,
+      "publisherMatchesRegistryOwner": true,
+      "keyId": "skillhub-platform-v1",
+      "keyActivatedBeforeIssuance": false,
+      "keyActivatedAt": 1795997030085,
+      "signatureIssuedAt": 1790004176534,
+      "contentHash": "75a0361636b9e5283dce4cb099637b966f94b4e806e4858d75ad4295b44528d2",
+      "registryEnvelope": {
+        "path": "_meta.json",
+        "size": 115,
+        "sha256": "fe8c454fbc5b4e36307a53756b2ae71b554940b5a26d0e58550d52f2b8e26a4c"
+      },
+      "targetId": "lf-market-46",
+      "evidenceSha256": {
+        "files": "15ee467b33a1b4f3d07bd88214a787ab7f3854ed4fe3cd153a303594b76bc0a2",
+        "signature": "bad7709afa2490b64cdb9cc095c9ba4da17c953220082ea34114216ca3e5d4ec",
+        "detail": "0129536dec8a3976d2fb7b799143340d686a069ace001eaa30c6d4e870a1a532"
+      },
+      "opensslSignatureVerified": true,
+      "contentReview": {
+        "filesRead": 2,
+        "type": "full text self-review",
+        "relevance": "rejected as primary candidate: generic development checklist, near-identical to the other package",
+        "specificGap": "No concrete independent reviewer delegation or finding disposition",
+        "license": "MIT declaration without full notice",
+        "upstream": "Superpowers homepage reference, no immutable upstream commit or byte equivalence demonstrated"
+      },
+      "installed": false
+    },
+    {
+      "version": "1.0.0",
+      "archiveSha256": "298b5d39dc68ee3a8368632583b6e334261f9324ceb493f5d44fddaa329bec67",
+      "integrityMatched": true,
+      "status": "quarantined",
+      "certified": false,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "size": 3012,
+          "sha256": "96e5f1b2ee4299649964598cdd9ec9f8bc390f8c80c216fb297e5b6c52bf485b"
+        },
+        {
+          "path": "references/checklist.md",
+          "size": 1431,
+          "sha256": "1cdfc1ebf1c03ea6d2330c4e46d97dc7d0f94deebf36746b45a55e49696620ce"
+        }
+      ],
+      "warnings": [
+        "license file absent; verify rights separately",
+        "platform key activation is later than signed issuance; confirm key history"
+      ],
+      "limitations": "Cryptographic verification using supplied registry key and metadata, not independent publisher trust, license or behavior approval. Registry envelope excluded from publisher SHA-256 fingerprint. Quarantined; no installation or certification.",
+      "namespace": "indiv-seafish",
+      "slug": "verification-before-completion",
+      "signatureVerified": true,
+      "contentHashMatches": true,
+      "packageMd5Matches": true,
+      "publisherMatchesRegistryOwner": true,
+      "keyId": "skillhub-platform-v1",
+      "keyActivatedBeforeIssuance": false,
+      "keyActivatedAt": 1795997030085,
+      "signatureIssuedAt": 1790004197534,
+      "contentHash": "d4615bface0d9f0e515b2dc44dd58018244a1eba8ea59ce49ba1e76553026913",
+      "registryEnvelope": {
+        "path": "_meta.json",
+        "size": 123,
+        "sha256": "4c5f47da72c03c561aa8b1a3b063c85ac9f3e7810ebaa8e0d7e1910be08df5ff"
+      },
+      "targetId": "lf-market-48",
+      "evidenceSha256": {
+        "files": "b5e2658483f70b21ac618901434f3579a4989dad11753ae61e165b2ea628b009",
+        "signature": "796d5b4f098e394dc853ad2096908c16b5ff20f46b2de4a621a879be4296aeb3",
+        "detail": "c8c1b419ae2ff06fcf5a97def8b8a7263c781be4a5f0e1a6b743a59570d62fd5"
+      },
+      "opensslSignatureVerified": true,
+      "contentReview": {
+        "filesRead": 2,
+        "type": "full text self-review",
+        "relevance": "rejected as primary candidate: generic development checklist, near-identical to the other package",
+        "specificGap": "No mandatory fresh command/output evidence gate before completion claims",
+        "license": "MIT declaration without full notice",
+        "upstream": "Superpowers homepage reference, no immutable upstream commit or byte equivalence demonstrated"
+      },
+      "installed": false
+    }
+  ],
+  "devExpertHookAssessment": {
+    "archiveSha256": "00657e12f7259c25d38fee266f2557a7980bf1fa38e8d2d38e0ce02d6327f2ec",
+    "registeredHookScripts": 28,
+    "supportScripts": 3,
+    "hooks": [
+      {
+        "path": "hooks/backup_on_write.py",
+        "registeredEvents": [
+          "PreToolUse"
+        ],
+        "directSensitiveCalls": [
+          "os.remove",
+          "os.rename",
+          "shutil.copy2"
+        ],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/capture_learning.py",
+        "registeredEvents": [
+          "PostToolUse"
+        ],
+        "directSensitiveCalls": [],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/cmd_hygiene_guard.py",
+        "registeredEvents": [
+          "PreToolUse"
+        ],
+        "directSensitiveCalls": [],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/cms_risk_check.py",
+        "registeredEvents": [
+          "PostToolUse"
+        ],
+        "directSensitiveCalls": [],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/debug_residue.py",
+        "registeredEvents": [
+          "PostToolUse"
+        ],
+        "directSensitiveCalls": [],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/dep_scan.py",
+        "registeredEvents": [
+          "PostToolUse"
+        ],
+        "directSensitiveCalls": [],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/egress_scan.py",
+        "registeredEvents": [
+          "PreToolUse"
+        ],
+        "directSensitiveCalls": [],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/err_entry_guard.py",
+        "registeredEvents": [
+          "PreToolUse"
+        ],
+        "directSensitiveCalls": [],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/errors_dup_guard.py",
+        "registeredEvents": [
+          "PostToolUse"
+        ],
+        "directSensitiveCalls": [],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/errors_recall_guard.py",
+        "registeredEvents": [
+          "PostToolUse"
+        ],
+        "directSensitiveCalls": [],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/graph_impact.py",
+        "registeredEvents": [
+          "PostToolUse"
+        ],
+        "directSensitiveCalls": [
+          "os.environ.get",
+          "subprocess.run"
+        ],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/guard_dirs.py",
+        "registeredEvents": [
+          "PreToolUse"
+        ],
+        "directSensitiveCalls": [
+          "os.environ.get"
+        ],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/handoff_snapshot.py",
+        "registeredEvents": [
+          "PreCompact"
+        ],
+        "directSensitiveCalls": [
+          "os.environ.get",
+          "os.makedirs",
+          "os.remove"
+        ],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/install_hooks.py",
+        "registeredEvents": [],
+        "directSensitiveCalls": [
+          "os.environ.get",
+          "shutil.copy2"
+        ],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/java_compat.py",
+        "registeredEvents": [
+          "PostToolUse"
+        ],
+        "directSensitiveCalls": [],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/ledger_common.py",
+        "registeredEvents": [],
+        "directSensitiveCalls": [
+          "os.environ.get"
+        ],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/lint_on_write.py",
+        "registeredEvents": [
+          "PostToolUse"
+        ],
+        "directSensitiveCalls": [
+          "os.environ.get",
+          "shutil.rmtree",
+          "shutil.which",
+          "subprocess.run"
+        ],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/measure_advisor.py",
+        "registeredEvents": [
+          "PostToolUse"
+        ],
+        "directSensitiveCalls": [],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/memory_prune.py",
+        "registeredEvents": [
+          "PostToolUse"
+        ],
+        "directSensitiveCalls": [
+          "os.environ.get",
+          "os.makedirs",
+          "shutil.move"
+        ],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/php8_compat.py",
+        "registeredEvents": [
+          "PostToolUse"
+        ],
+        "directSensitiveCalls": [],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/plan_guard.py",
+        "registeredEvents": [
+          "PreToolUse"
+        ],
+        "directSensitiveCalls": [
+          "os.environ.get"
+        ],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/plan_quality_guard.py",
+        "registeredEvents": [
+          "PreToolUse"
+        ],
+        "directSensitiveCalls": [],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/precheck_on_write.py",
+        "registeredEvents": [
+          "PreToolUse"
+        ],
+        "directSensitiveCalls": [
+          "os.environ.get",
+          "os.remove",
+          "shutil.which",
+          "subprocess.run"
+        ],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/secret_scan.py",
+        "registeredEvents": [
+          "PostToolUse"
+        ],
+        "directSensitiveCalls": [],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/security_scan.py",
+        "registeredEvents": [
+          "PostToolUse"
+        ],
+        "directSensitiveCalls": [],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/select_star.py",
+        "registeredEvents": [
+          "PostToolUse"
+        ],
+        "directSensitiveCalls": [],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/sql_injection_check.py",
+        "registeredEvents": [
+          "PostToolUse"
+        ],
+        "directSensitiveCalls": [],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/step_ref_check.py",
+        "registeredEvents": [],
+        "directSensitiveCalls": [],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/step_ref_guard.py",
+        "registeredEvents": [
+          "PostToolUse"
+        ],
+        "directSensitiveCalls": [
+          "subprocess.run"
+        ],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/success_entry_guard.py",
+        "registeredEvents": [
+          "PreToolUse"
+        ],
+        "directSensitiveCalls": [],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      },
+      {
+        "path": "hooks/utf8_check.py",
+        "registeredEvents": [
+          "PostToolUse"
+        ],
+        "directSensitiveCalls": [],
+        "reviewScope": "AST and registration triage; indirect effects not resolved",
+        "defaultEnabled": false
+      }
+    ],
+    "focusedSourceFindings": [
+      {
+        "path": "scripts/init_deploy.py",
+        "lines": "99-108,223-234,381-398,448-526",
+        "finding": "Explicit user/both scopes expand home paths; config backup plus direct overwrite, no atomic config write in _write_config. Project scope is not a filesystem sandbox. Installer remains blocked."
+      },
+      {
+        "path": "hooks/backup_on_write.py",
+        "lines": "53-106",
+        "finding": "File path originates in tool input and is normalized with abspath, not proven contained within an authorized realpath root; rotation removes/renames files; backup error returns success. Needs outside-root, symlink and failure tests."
+      },
+      {
+        "path": "hooks/memory_prune.py",
+        "lines": "37-61,79-108",
+        "finding": "AI_MEMORY_DIR can choose an existing directory outside project; moves dated folders and suppresses exceptions with exit 0. Needs explicit root, retention and error contracts."
+      },
+      {
+        "path": "hooks/capture_learning.py",
+        "lines": "148-190",
+        "finding": "Emits up to 200 characters of original prompt/output; no redaction demonstrated at this call site. Earlier triage described writes; this specific hook actually emits context and recommends a later write, not a direct persistent learning write in main."
+      },
+      {
+        "path": "hooks/handoff_snapshot.py",
+        "lines": "199-218",
+        "finding": "Writes snapshot via temp path, falls back to direct overwrite and suppresses OSError. Needs realpath, concurrency, symlink and retention tests."
+      }
+    ],
+    "decision": "No hooks enabled; full source and sandbox behavior review still required."
+  },
+  "totals": {
+    "manifestProbes": 11,
+    "quarantinedArchives": 9,
+    "primitiveSignaturesVerified": 9,
+    "signedArchiveAuditsPassed": 7,
+    "signedPublisherFilesMatched": 125,
+    "identityRejected": 2,
+    "keyChronologyAnomalies": 9,
+    "completeTextSelfReviews": 4,
+    "certified": 0,
+    "installed": 0
+  },
+  "limitations": "Raw inputs retained locally; no package executed, no independent review. Current findings are static analysis, not demonstrated exploits. Two new candidates rejected for relevance despite integrity success.",
+  "auditEnvironmentVerification": {
+    "hostPlatform": "Ubuntu 24.04 x86_64",
+    "python": "3.12.3",
+    "cryptography": "50.0.2",
+    "cffi": "2.0.0",
+    "pycparser": "3.0",
+    "wheelHashesCheckedAgainst": "exact-version PyPI JSON API",
+    "installation": "isolated venv from verified wheelhouse with --require-hashes --only-binary=:all: --no-index",
+    "pipCheck": "PASS",
+    "syntheticTests": 30,
+    "syntheticFailures": 0,
+    "realWave3ArchivesReaudited": 2,
+    "outputComparison": "byte-identical to previous verifier output after SHA-256 checked transfer",
+    "workflow": "catalog-skillhub-audit.yml added; GitHub Actions not yet run"
+  }
+}

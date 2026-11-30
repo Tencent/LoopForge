@@ -1,0 +1,432 @@
+{
+  "schemaVersion": 1,
+  "baseline": "c07fe9bed8ef8eefcd86e68646f1a01bf08ce896",
+  "observedDate": "2026-11-30",
+  "source": "official SkillHub HTTPS APIs; retained original inputs in local quarantine",
+  "attempts": [
+    {
+      "targetId": "lf-market-09",
+      "namespace": "org-eyw2ohcx",
+      "slug": "affaan-m-ecc-api-design",
+      "version": "1.0.0",
+      "rankingEvidence": [
+        {
+          "queryId": "keyword:lf-market-09:score",
+          "position": 1
+        }
+      ],
+      "retrievedEvidenceSha256": {
+        "signature": "c2a3f71362fed8859b569ffab406018ee3eb3191c75fbec25d10b6134f084e66",
+        "detail": "03994d59b51357ba13994b10edb1e2136e54c5bf353712a5b776dfbfc5822582"
+      },
+      "status": "incomplete-manifest-network-timeout"
+    },
+    {
+      "targetId": "lf-market-12",
+      "namespace": "org-eyw2ohcx",
+      "slug": "affaan-m-ecc-backend-patterns",
+      "version": "1.0.0",
+      "rankingEvidence": [
+        {
+          "queryId": "keyword:lf-market-12:score",
+          "position": 2
+        }
+      ],
+      "retrievedEvidenceSha256": {
+        "files": "3bb26f7fb9866101b429230df52f634d8c26e6eda8f85c816080dbcc2ac7f6c2",
+        "signature": "80b0b79c2c27b3f0651c962343bc4a61ceb845297294e51d1c9e277dd65e7d25",
+        "detail": "78ad67c758c33a110c97a98ecb8ed66951185d6d1b2a505c68f154e3dfd15248"
+      },
+      "status": "full-signed-archive-audit"
+    },
+    {
+      "targetId": "lf-market-13",
+      "namespace": "org-eyw2ohcx",
+      "slug": "affaan-m-ecc-frontend-patterns",
+      "version": "1.0.0",
+      "rankingEvidence": [
+        {
+          "queryId": "keyword:lf-market-13:score",
+          "position": 1
+        },
+        {
+          "queryId": "keyword:lf-market-13:downloads",
+          "position": 20
+        }
+      ],
+      "retrievedEvidenceSha256": {
+        "signature": "31568b805be4658bb1fdedab809fac4fa8f5cf2f2264d61d77b7e50f15bd7876",
+        "detail": "2ed362a744bb29c5c0a9bd09b2aa2ccdb72294f7e2645d1c7e9b1120ee086502"
+      },
+      "status": "incomplete-manifest-network-timeout"
+    },
+    {
+      "targetId": "lf-market-46",
+      "namespace": "org-eyw2ohcx",
+      "slug": "qodex-ai-ai-agent-skills-peer-review-initiator",
+      "version": "1.0.0",
+      "rankingEvidence": [
+        {
+          "queryId": "keyword:lf-market-46:score",
+          "position": 1
+        },
+        {
+          "queryId": "keyword:lf-market-46:downloads",
+          "position": 8
+        }
+      ],
+      "retrievedEvidenceSha256": {
+        "files": "7c557a83c3e7d2e9af5b404133172f68f7dcb9857c8b530045fe45f16af531a2",
+        "signature": "fcd54cb7f7f8ef144f278b470ee9066294436c8050e0676816ac843681f04fc5",
+        "detail": "db65509aab4c9d58855ac86bcb75a5dfc8c62e728357ae635b7a31ed7a434051"
+      },
+      "status": "full-signed-archive-audit"
+    },
+    {
+      "targetId": "lf-market-48",
+      "namespace": "org-eyw2ohcx",
+      "slug": "qodex-ai-ai-agent-skills-quality-validation",
+      "version": "1.0.0",
+      "rankingEvidence": [
+        {
+          "queryId": "keyword:lf-market-48:score",
+          "position": 1
+        },
+        {
+          "queryId": "keyword:lf-market-48:downloads",
+          "position": 4
+        }
+      ],
+      "retrievedEvidenceSha256": {
+        "files": "b922e483655e6a01fa5b4c637b766312353fdaed1f25d56f0547fd96714ccdd3",
+        "signature": "edd2445b4db42bfd09ed65e0bf0c638ec8f9015d1ccb687197762089931e8a35",
+        "detail": "59f39d7654b5116edb04f283a01ed286277942d3bf16ce3b5a0a43c9cdf35bec"
+      },
+      "status": "full-signed-archive-audit"
+    },
+    {
+      "targetId": "lf-market-24",
+      "namespace": "tencent-adm",
+      "slug": "log-analysis-troubleshooting-20260630",
+      "version": "1.0.3",
+      "rankingEvidence": [
+        {
+          "queryId": "keyword:lf-market-24:score",
+          "position": 3
+        }
+      ],
+      "retrievedEvidenceSha256": {
+        "files": "37507346af9e2d6ef90088b20c989a5363661429545198ffa96f099e07259374",
+        "signature": "8e616d563a2128a267698c01ebfb364a00ffe4325acdf08a486f47d7eead5719",
+        "detail": "cc47132af37fe8329a9ed1598962651401ce035958e9a23f60bf2141d91549a4"
+      },
+      "status": "full-signed-archive-audit"
+    }
+  ],
+  "packages": [
+    {
+      "version": "1.0.0",
+      "archiveSha256": "981ee9c4347ff5099a6b2940e4bcafbe3fbad40ead5f4301d98a26b507414cde",
+      "integrityMatched": true,
+      "status": "quarantined",
+      "certified": false,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "size": 13349,
+          "sha256": "9b983d0297a983110fdfda8dce55d19b750ca3e53ef155d75a3eff740d3874b8"
+        }
+      ],
+      "warnings": [
+        "license file absent; verify rights separately",
+        "platform key activation is later than signed issuance; confirm key history"
+      ],
+      "limitations": "Cryptographic verification using supplied registry key and metadata, not independent publisher trust, license or behavior approval. Registry envelope excluded from publisher SHA-256 fingerprint. Quarantined; no installation or certification.",
+      "namespace": "org-eyw2ohcx",
+      "slug": "affaan-m-ecc-backend-patterns",
+      "signatureVerified": true,
+      "contentHashMatches": true,
+      "packageMd5Matches": true,
+      "publisherMatchesRegistryOwner": true,
+      "keyId": "skillhub-platform-v1",
+      "keyActivatedBeforeIssuance": false,
+      "keyActivatedAt": 1795997030085,
+      "signatureIssuedAt": 1787378918593,
+      "contentHash": "ccfe1696a8d582cf53c14b01768aea9b71a1de66e8e895929cb061633e8e9f40",
+      "registryEnvelope": {
+        "path": "_meta.json",
+        "size": 122,
+        "sha256": "9a13e8424a02f3612876f1db86a08b68fb7314bd2c597b4440ba3560e89e6641"
+      },
+      "targetId": "lf-market-12",
+      "rankingEvidence": [
+        {
+          "queryId": "keyword:lf-market-12:score",
+          "position": 2
+        }
+      ],
+      "evidenceSha256": {
+        "files": "3bb26f7fb9866101b429230df52f634d8c26e6eda8f85c816080dbcc2ac7f6c2",
+        "signature": "80b0b79c2c27b3f0651c962343bc4a61ceb845297294e51d1c9e277dd65e7d25",
+        "detail": "78ad67c758c33a110c97a98ecb8ed66951185d6d1b2a505c68f154e3dfd15248"
+      },
+      "signaturePayloadSha256": "37e794d6d70398d1e85f53ccace73601d0f012a3627e496a0c7a653b07f50fe5",
+      "opensslSignatureVerified": true,
+      "sourceAttribution": {
+        "registrySource": "enterprise",
+        "upstreamURLReported": null,
+        "registryAuthorVerified": false,
+        "registryClaimState": "unclaimed"
+      },
+      "contentReview": {
+        "reviewScope": "frontmatter, headings and focused examples; not complete semantic review",
+        "relevance": "Useful Node.js/Express/Next.js backend patterns, not stack-neutral. Could be a stack-specific optional skill, not a universal backend default.",
+        "blockers": [
+          "No license notice in ZIP, registry upstream URL absent and author unverified. ECC attribution in frontmatter is not verified upstream equivalence.",
+          "Review auth, caching, retries, error output and transactional examples against exact target stack before adoption."
+        ]
+      },
+      "installed": false
+    },
+    {
+      "version": "1.0.0",
+      "archiveSha256": "2c4b4692354c6e37eb5e19822f98ad49a0c568c33395ae1fa0b67a7280311385",
+      "integrityMatched": true,
+      "status": "quarantined",
+      "certified": false,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "size": 2782,
+          "sha256": "bf6f18e99f8bac1f586660a53a2d831e10a46ce2195ffc2eebad6b3e82c2e7f5"
+        },
+        {
+          "path": "code-reviewer.md",
+          "size": 3385,
+          "sha256": "7f5328dca12cb200005ae9d4386f63a9b0acb735ece57f82db206b4a3189ccae"
+        }
+      ],
+      "warnings": [
+        "license file absent; verify rights separately",
+        "platform key activation is later than signed issuance; confirm key history"
+      ],
+      "limitations": "Cryptographic verification using supplied registry key and metadata, not independent publisher trust, license or behavior approval. Registry envelope excluded from publisher SHA-256 fingerprint. Quarantined; no installation or certification.",
+      "namespace": "org-eyw2ohcx",
+      "slug": "qodex-ai-ai-agent-skills-peer-review-initiator",
+      "signatureVerified": true,
+      "contentHashMatches": true,
+      "packageMd5Matches": true,
+      "publisherMatchesRegistryOwner": true,
+      "keyId": "skillhub-platform-v1",
+      "keyActivatedBeforeIssuance": false,
+      "keyActivatedAt": 1795997030085,
+      "signatureIssuedAt": 1787378258498,
+      "contentHash": "e887931c5a51cbfb7b8da816091c3cf9dcc6d6f67619f785b5e66680f98c82ed",
+      "registryEnvelope": {
+        "path": "_meta.json",
+        "size": 139,
+        "sha256": "13c84d9fb66d08ed69334883a0055ad1d41911a63adcd0411dcef211d3d8d8bb"
+      },
+      "targetId": "lf-market-46",
+      "rankingEvidence": [
+        {
+          "queryId": "keyword:lf-market-46:score",
+          "position": 1
+        },
+        {
+          "queryId": "keyword:lf-market-46:downloads",
+          "position": 8
+        }
+      ],
+      "evidenceSha256": {
+        "files": "7c557a83c3e7d2e9af5b404133172f68f7dcb9857c8b530045fe45f16af531a2",
+        "signature": "fcd54cb7f7f8ef144f278b470ee9066294436c8050e0676816ac843681f04fc5",
+        "detail": "db65509aab4c9d58855ac86bcb75a5dfc8c62e728357ae635b7a31ed7a434051"
+      },
+      "signaturePayloadSha256": "109a39386e36647a866eecd844939e60fb9e7fb8d5a9081a289fc8f6990324a9",
+      "opensslSignatureVerified": true,
+      "sourceAttribution": {
+        "registrySource": "enterprise",
+        "upstreamURLReported": null,
+        "registryAuthorVerified": false,
+        "registryClaimState": "unclaimed"
+      },
+      "contentReview": {
+        "reviewScope": "complete text self-review, two publisher files",
+        "relevance": "Substantively better than prior generic checklist: base/head SHA, reviewer dispatch, severity and feedback disposition.",
+        "blockers": [
+          "Explicit proprietary license declaration references missing LICENSE.txt; redistribution and usage rights not established.",
+          "Depends on superpowers:code-reviewer Task subagent, whose availability and independent review identity must be verified.",
+          "Template placeholder PLAN_REFERENCE differs from PLAN_OR_REQUIREMENTS in dispatcher instructions; integration contract needs test."
+        ]
+      },
+      "installed": false
+    },
+    {
+      "version": "1.0.0",
+      "archiveSha256": "87864e05bc072bbe08df6376e6347ce51e68338686b7255134de633ac78ca4bd",
+      "integrityMatched": true,
+      "status": "quarantined",
+      "certified": false,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "size": 4149,
+          "sha256": "5b4e61dc50a0bbe4a6b13545a99cbff595bffb36567958d0160caecf464e850e"
+        }
+      ],
+      "warnings": [
+        "license file absent; verify rights separately",
+        "platform key activation is later than signed issuance; confirm key history"
+      ],
+      "limitations": "Cryptographic verification using supplied registry key and metadata, not independent publisher trust, license or behavior approval. Registry envelope excluded from publisher SHA-256 fingerprint. Quarantined; no installation or certification.",
+      "namespace": "org-eyw2ohcx",
+      "slug": "qodex-ai-ai-agent-skills-quality-validation",
+      "signatureVerified": true,
+      "contentHashMatches": true,
+      "packageMd5Matches": true,
+      "publisherMatchesRegistryOwner": true,
+      "keyId": "skillhub-platform-v1",
+      "keyActivatedBeforeIssuance": false,
+      "keyActivatedAt": 1795997030085,
+      "signatureIssuedAt": 1787378258982,
+      "contentHash": "a1071b6d60e43508fdbd3bfcfc6e1c7f44e0cc9a33f3db242e99d44d7d512c55",
+      "registryEnvelope": {
+        "path": "_meta.json",
+        "size": 136,
+        "sha256": "b53f0e136855c299c87621748c13fc5673adb3d45f3b895ef0d8c4554e109b3d"
+      },
+      "targetId": "lf-market-48",
+      "rankingEvidence": [
+        {
+          "queryId": "keyword:lf-market-48:score",
+          "position": 1
+        },
+        {
+          "queryId": "keyword:lf-market-48:downloads",
+          "position": 4
+        }
+      ],
+      "evidenceSha256": {
+        "files": "b922e483655e6a01fa5b4c637b766312353fdaed1f25d56f0547fd96714ccdd3",
+        "signature": "edd2445b4db42bfd09ed65e0bf0c638ec8f9015d1ccb687197762089931e8a35",
+        "detail": "59f39d7654b5116edb04f283a01ed286277942d3bf16ce3b5a0a43c9cdf35bec"
+      },
+      "signaturePayloadSha256": "ae03aa7365b2946111513ba29791c64fd03f4773896b50a93662ec15a2e69f14",
+      "opensslSignatureVerified": true,
+      "sourceAttribution": {
+        "registrySource": "enterprise",
+        "upstreamURLReported": null,
+        "registryAuthorVerified": false,
+        "registryClaimState": "unclaimed"
+      },
+      "contentReview": {
+        "reviewScope": "complete text self-review, one publisher file",
+        "relevance": "Fresh full verification command, output and exit code before completion claims; appropriate capability match.",
+        "blockers": [
+          "Explicit proprietary license declaration references missing LICENSE.txt; rights not established.",
+          "Require current source hash and evidence scope; do not treat command text or stale tests as certification."
+        ]
+      },
+      "installed": false
+    },
+    {
+      "version": "1.0.3",
+      "archiveSha256": "fda56f801940e1232ae1bfd980e7c9805b4449a54946db4703236af41c282956",
+      "integrityMatched": true,
+      "status": "quarantined",
+      "certified": false,
+      "files": [
+        {
+          "path": "README.md",
+          "size": 2917,
+          "sha256": "08d338cd6dbf5940185126547b932a34459cd782b47e164f75d0672b1e3d9498"
+        },
+        {
+          "path": "SKILL.md",
+          "size": 23138,
+          "sha256": "54983dea05315ae8bad628a1cca19ac81aa6b8ea4c09e9969f541bdf246c34d2"
+        },
+        {
+          "path": "tools/smart_log.py",
+          "size": 52868,
+          "sha256": "c8e16ebe9f23c1e21b8f8533a98ac12724a4b3d1d3ceaa0c9575bb3f58d48aac"
+        },
+        {
+          "path": "tools/smart_log.tool.yaml",
+          "size": 4339,
+          "sha256": "f696f38a3246b3f208b9011115bb896a62559380a23d589ed51fd7e26acc6794"
+        }
+      ],
+      "warnings": [
+        "executable/script requires manual review: tools/smart_log.py",
+        "license file absent; verify rights separately",
+        "platform key activation is later than signed issuance; confirm key history"
+      ],
+      "limitations": "Cryptographic verification using supplied registry key and metadata, not independent publisher trust, license or behavior approval. Registry envelope excluded from publisher SHA-256 fingerprint. Quarantined; no installation or certification.",
+      "namespace": "tencent-adm",
+      "slug": "log-analysis-troubleshooting-20260630",
+      "signatureVerified": true,
+      "contentHashMatches": true,
+      "packageMd5Matches": true,
+      "publisherMatchesRegistryOwner": true,
+      "keyId": "skillhub-platform-v1",
+      "keyActivatedBeforeIssuance": false,
+      "keyActivatedAt": 1795997030085,
+      "signatureIssuedAt": 1783407308339,
+      "contentHash": "1f69e63c785eb0eeb6e2c537e4a87f3c8a04aaac0265f879518b7923d83d3068",
+      "registryEnvelope": {
+        "path": "_meta.json",
+        "size": 130,
+        "sha256": "3c4701212388f86769a8cee634c1e68811eaea995bf08afff7e270533434f005"
+      },
+      "targetId": "lf-market-24",
+      "rankingEvidence": [
+        {
+          "queryId": "keyword:lf-market-24:score",
+          "position": 3
+        }
+      ],
+      "evidenceSha256": {
+        "files": "37507346af9e2d6ef90088b20c989a5363661429545198ffa96f099e07259374",
+        "signature": "8e616d563a2128a267698c01ebfb364a00ffe4325acdf08a486f47d7eead5719",
+        "detail": "cc47132af37fe8329a9ed1598962651401ce035958e9a23f60bf2141d91549a4"
+      },
+      "signaturePayloadSha256": "efc0e83dada3376e30de71cab2f9db33facf3ad8028c57ef7942840f118ec331",
+      "opensslSignatureVerified": true,
+      "sourceAttribution": {
+        "registrySource": "enterprise",
+        "upstreamURLReported": null,
+        "registryAuthorVerified": false,
+        "registryClaimState": "unclaimed"
+      },
+      "contentReview": {
+        "reviewScope": "frontmatter, README, tool schema, AST and focused source paths; not complete semantic review",
+        "relevance": "Six-step log analysis, time-window validation and event-chain investigation fit troubleshooting.",
+        "blockers": [
+          "Registry version 1.0.3 vs internal SKILL.md version 1.5.0. Missing license, registry upstream not established.",
+          "tools/smart_log.py reads caller-supplied path without demonstrated authorized-root containment; schema explicitly accepts absolute paths.",
+          "User-supplied regex compiled without time budget at call site; test expensive patterns, oversized files/lines and bounded output.",
+          "Log content/error traces may contain secrets; no redaction demonstrated in reviewed read/output path.",
+          "Encoding fallback uses errors=replace, so UnicodeDecodeError-based fallback may not activate as intended."
+        ]
+      },
+      "installed": false
+    }
+  ],
+  "environment": "LoopForge host Python 3.14 cryptography 46.0.5 initial audit, OpenSSL 3.5.5 cross-check; pinned newer audit environment was tested in wave 3 but not used for these four archives",
+  "keyRefresh": "timeout; previous authenticated registry response used, no new key-history evidence",
+  "totals": {
+    "manifestProbes": 15,
+    "quarantinedArchives": 13,
+    "primitiveSignaturesVerified": 13,
+    "signedArchiveAuditsPassed": 11,
+    "signedPublisherFilesMatched": 133,
+    "identityRejected": 2,
+    "keyChronologyAnomalies": 13,
+    "completeTextSelfReviews": 6,
+    "certified": 0,
+    "installed": 0
+  },
+  "limitations": "Ranking position is returned query position, not absolute rank. Four archives verified, two attempts incomplete due to manifest timeout. No package execution, no independent reviewer, no final provenance or legal approval. Static findings are not demonstrated exploits."
+}
