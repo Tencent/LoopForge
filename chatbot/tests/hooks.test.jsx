@@ -878,6 +878,38 @@ describe("conversation hooks", () => {
     }
   });
 
+  test.each([
+    ["account default", "codex", "gateway/flash", null],
+    ["local choice", "opencode", null, "opencode:glm-5.3-flash"],
+  ])("restores the saved custom %s when the personal gateway has no catalog", async (_name, executor, accountModel, storedModel) => {
+    const original = apiMock.getMockImplementation();
+    const preference = `loopforge.assistant.model.${executor}`;
+    const old = localStorage.getItem(preference);
+    if (storedModel) localStorage.setItem(preference, storedModel);
+    apiMock.mockImplementation(async (path, options) => {
+      if (path === "/api/assistant/models") return {
+        models: [], engines: [{ id: executor, configured: true }],
+        preferences: accountModel ? { executor, model: accountModel } : undefined,
+      };
+      if (path === `/api/assistant/models?executor=${executor}`) return { models: [], customModel: true };
+      return original(path, options);
+    });
+    const view = renderHook(useChat);
+    try {
+      await waitFor(() => expect(view.result.current.ready).toBe(true));
+      if (!accountModel) act(() => view.result.current.setExecutor(executor));
+      await waitFor(() => expect(view.result.current.canEnterCustomModel).toBe(true));
+      const expected = storedModel || `${executor}:${accountModel}`;
+      expect(view.result.current.model).toBe(expected);
+      await act(async () => expect(await view.result.current.send({ text: "Hello" })).toBe(true));
+      expect(writeMock).toHaveBeenCalledWith("/api/assistant/generations", expect.objectContaining({ executor, model: expected }));
+    } finally {
+      view.unmount();
+      if (old === null) localStorage.removeItem(preference); else localStorage.setItem(preference, old);
+      apiMock.mockImplementation(original);
+    }
+  });
+
   test("sends the exact manual OpenCode model when its gateway has no catalog", async () => {
     const original = apiMock.getMockImplementation();
     apiMock.mockImplementation(async (path, options) => {

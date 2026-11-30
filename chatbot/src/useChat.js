@@ -75,12 +75,16 @@ function runnerModelEntries(models, executor) {
 }
 
 // Use the first requested preference that is available for this executor.
-function preferredModel(list, executor, ...preferences) {
+function preferredModel(list, executor, allowCustom, ...preferences) {
   const available = list.filter((model) => !model.disabled && !model.unavailable);
   for (const id of preferences) {
     if (!concreteModel({ id }, executor)) continue;
     const listed = findExecutorModel(available, executor, id);
     if (listed) return id;
+    if (allowCustom && !EXECUTORS.some((other) => other.id !== executor && id.startsWith(other.id + ":"))) {
+      const bare = unprefixedModel(executor, id);
+      if (validCustomModelID(bare)) return executor + ":" + bare;
+    }
   }
   return available[0]?.id || "";
 }
@@ -860,10 +864,10 @@ export function useChat() {
     const saved = (draft || inheritsDefault) && !sponsored && accountDefaults?.executor === executor ? accountDefaults : null;
     const savedModel = saved ? findExecutorModel(executorModels, executor, saved.model) : null;
     const selectedModel = hasSelectedModel ? model : preferredModel(
-      executorModels, executor,
-      savedModel?.id,
+      executorModels, executor, canEnterCustomModel,
+      savedModel?.id ?? saved?.model,
       inheritsDefault ? (codeBuddy ? codeBuddyDefault.id : providerCatalog?.default) : null,
-      draft && !saved ? readComposerPreference(`model.${executor}`) : null,
+      draft && (!saved || canEnterCustomModel) ? readComposerPreference(`model.${executor}`) : null,
     );
     const availableModel = sponsored && !sponsoredModels.includes(selectedModel) ? sponsoredModel : selectedModel;
     const catalogEntry = findExecutorModel(executorModels, executor, availableModel);
