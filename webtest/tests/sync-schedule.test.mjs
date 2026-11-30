@@ -843,3 +843,30 @@ test('a confirm dialog or the command palette above the AI job editor keeps its 
   assert.equal(menu.hidden, true, 'the next Escape closes the model menu');
   assert.ok($('#scheduleModal').classList.contains('open'));
 });
+
+test('scheduled jobs show when they run next, and only while they are switched on', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const next = new Date(Date.now() + 3600e3).toISOString();
+  app.evaluate(`
+    state.projectFilter='project-1';
+    state.data.schedulerEnabled=true;
+    state.data.scheduleJobs=[
+      {id:'job-dispatch',projectId:'project-1',name:'Hourly dispatch',intervalSec:3600,enabled:true,nextRunAt:'${next}'},
+      {id:'job-new',projectId:'project-1',name:'New AI job',intervalSec:3600,skipDispatch:true,assistantPrompt:'p',enabled:true,nextRunAt:'${next}'},
+      {id:'job-off',projectId:'project-1',name:'Stopped AI job',intervalSec:3600,skipDispatch:true,assistantPrompt:'p',enabled:false},
+      {id:'job-running',projectId:'project-1',name:'Busy AI job',intervalSec:3600,skipDispatch:true,assistantPrompt:'p',enabled:true,lastStatus:'running',lastRunAt:'2026-10-30T08:00:00Z',nextRunAt:'${next}'}
+    ];
+    renderScheduleJobs();
+  `);
+  const rows = [...app.document.querySelectorAll('#aiScheduleJobList .schedule-job-item')];
+  const row = name => rows.find(r => r.textContent.includes(name));
+  const fresh = row('New AI job');
+  assert.match(fresh.textContent, /尚未运行 · 下次执行：/, 'a never-run job says when its first run is');
+  assert.match(fresh.querySelector('.schedule-next-run').textContent, /GMT|UTC|[+-]\d/, 'the time zone is named');
+  assert.doesNotMatch(row('Stopped AI job').textContent, /下次执行/);
+  assert.doesNotMatch(row('Busy AI job').textContent, /下次执行/);
+  assert.match(app.document.querySelector('#aiScheduleTriggerList').textContent, /下次执行：/);
+  assert.match(app.evaluate(`scheduleNextRunHTML({enabled:true,nextRunAt:'2020-01-01T00:00:00Z'})`), /即将执行/);
+  assert.equal(app.evaluate(`scheduleNextRunHTML({enabled:true})`), '');
+});

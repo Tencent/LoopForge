@@ -115,7 +115,7 @@ function renderScheduleLatestExecBar(job){
   host.hidden=false;
   const canRun=state.data.schedulerEnabled!==false;
   if(!job?.id){
-    host.innerHTML=`<div class="schedule-latest-exec-head"><div class="schedule-latest-exec-meta"><b>最近一次执行</b><span class="hui-badge" data-size="sm" data-tone="neutral"><span class="hui-badge-label">尚未执行</span></span><span>创建后可点击底部「保存并立即执行」马上试跑一次</span></div></div>`;
+    host.innerHTML=`<div class="schedule-latest-exec-head"><div class="schedule-latest-exec-meta"><b>最近一次执行</b><span class="hui-badge" data-size="sm" data-tone="neutral"><span class="hui-badge-label">尚未执行</span></span><span>仅保存不会马上执行，首次按所选周期计时；要马上试跑请点底部「保存并立即执行」</span></div></div>`;
     return;
   }
   const running=scheduleJobRunning(job);
@@ -129,7 +129,7 @@ function renderScheduleLatestExecBar(job){
     ?`<button type="button" class="button ghost small schedule-latest-btn" data-tone="${escapeHTML(action.tone)}" data-modal-jump-latest="${escapeHTML(job.id)}">${escapeHTML(action.label)}</button>`
     :'';
   const runBtn=`<button type="button" class="button ghost small" data-modal-run-schedule="${escapeHTML(job.id)}" ${running||!canRun?'disabled':''}>${running?'运行中…':'立即执行一次'}</button>`;
-  host.innerHTML=`<div class="schedule-latest-exec-head"><div class="schedule-latest-exec-meta"><b>最近一次执行</b>${badge}<span>${escapeHTML(when)}</span></div><div class="schedule-latest-exec-actions">${runBtn}${jumpBtn}</div></div>${summary?`<p class="schedule-latest-exec-summary${job.lastStatus==='failed'?' is-error':''}"${running?'':(job.lastError?' data-i18n-data':' data-i18n-skip')}>${escapeHTML(String(summary).slice(0,220))}</p>`:''}`;
+  host.innerHTML=`<div class="schedule-latest-exec-head"><div class="schedule-latest-exec-meta"><b>最近一次执行</b>${badge}<span>${escapeHTML(when)}</span>${scheduleNextRunHTML(job)}</div><div class="schedule-latest-exec-actions">${runBtn}${jumpBtn}</div></div>${summary?`<p class="schedule-latest-exec-summary${job.lastStatus==='failed'?' is-error':''}"${running?'':(job.lastError?' data-i18n-data':' data-i18n-skip')}>${escapeHTML(String(summary).slice(0,220))}</p>`:''}`;
   window.AgentFlowHarnessIcons?.hydrate(host);
   const runEl=host.querySelector('[data-modal-run-schedule]');
   if(runEl)runEl.onclick=()=>{
@@ -181,6 +181,18 @@ function scheduleJobTimingLabel(job){
   if(job?.cron)return job.cron;
   return scheduleIntervalLabel(job?.intervalSec||3600);
 }
+// nextRunAt is computed by the server (cron runs in Asia/Shanghai). A saved job
+// waits one period before its first run, so show when that is, in the
+// viewer's time zone with the zone named.
+function scheduleNextRunHTML(job){
+  if(!job?.enabled||scheduleJobRunning(job))return '';
+  const at=knownTime(job.nextRunAt);
+  if(!at)return '';
+  const en=typeof lfLang==='function'&&lfLang()==='en';
+  const when=at<=new Date()?lfT('即将执行','Due now'):at.toLocaleString(en?'en-US':'zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',timeZoneName:'short'});
+  return `<span class="schedule-next-run" data-i18n-skip title="${escapeHTML(at.toString())}">${escapeHTML(lfT('下次执行：','Next run: ')+when)}</span>`;
+}
+function scheduleNextRunSuffix(job){const next=scheduleNextRunHTML(job);return next?` · ${next}`:''}
 function scheduleSourceLabel(job){
   const source=String(job?.source||'').toLowerCase();
   if(source==='github')return '只同步 GitHub';
@@ -405,7 +417,7 @@ function syncScheduleJobTiming(){
     b.setAttribute('aria-selected',on?'true':'false');
   });
   const hint=f.querySelector('[data-schedule-hint]');
-  if(hint)hint.textContent=cron?'东八区 5 段：分 时 日 月 周。例 0 * * * * 每小时，0 9 * * 1-5 工作日 9:00。日和周都填时满足任一即执行，如 0 9 1 * 1 为每月 1 号和每周一。':'按所选间隔循环执行。';
+  if(hint)hint.textContent=cron?'东八区 5 段：分 时 日 月 周。例 0 * * * * 每小时，0 9 * * 1-5 工作日 9:00。日和周都填时满足任一即执行，如 0 9 1 * 1 为每月 1 号和每周一。':'按所选间隔循环执行，保存后满一个间隔才首次执行。';
 }
 function syncScheduleJobKind(){
   const f=$('#scheduleJobForm');if(!f)return;
@@ -739,7 +751,7 @@ function renderScheduleJobList(list,jobs,kind,canRun){
   const reopenId=openMenu?.dataset.menuFor||'',reopenFocus=!!openMenu?.contains(focused);
   if(kind==='dispatch'){
     const job=jobs[0];
-    list.innerHTML=job?`<div class="schedule-config-runtime"><div><b>${job.enabled?'已启用':'未启用'} · ${escapeHTML(scheduleJobTimingLabel(job))}</b><span>${escapeHTML(scheduleSourceLabel(job))} · ${scheduleIssueStatusValues(job).map(issueStatusLabel).join('、')}</span><small>${knownTime(job.lastRunAt)?`最近：${knownTime(job.lastRunAt).toLocaleString()} · 候选 ${job.lastPulled||0}，启动 ${job.lastDispatched||0}`:'尚未运行'}${scheduleJobStatusText(job)?` · ${scheduleJobStatusHTML(job)}`:''}</small></div>${scheduleJobTraceActionsHTML(job)}<button type="button" class="button ghost small" data-run-schedule="${escapeHTML(job.id)}" ${scheduleJobRunning(job)||!canRun?'disabled':''}>${scheduleJobRunning(job)?'运行中…':'立即运行'}</button></div>${scheduleBlockerHTML(job)}`:'';
+    list.innerHTML=job?`<div class="schedule-config-runtime"><div><b>${job.enabled?'已启用':'未启用'} · ${escapeHTML(scheduleJobTimingLabel(job))}</b><span>${escapeHTML(scheduleSourceLabel(job))} · ${scheduleIssueStatusValues(job).map(issueStatusLabel).join('、')}</span><small>${knownTime(job.lastRunAt)?`最近：${knownTime(job.lastRunAt).toLocaleString()} · 候选 ${job.lastPulled||0}，启动 ${job.lastDispatched||0}`:'尚未运行'}${scheduleJobStatusText(job)?` · ${scheduleJobStatusHTML(job)}`:''}${scheduleNextRunSuffix(job)}</small></div>${scheduleJobTraceActionsHTML(job)}<button type="button" class="button ghost small" data-run-schedule="${escapeHTML(job.id)}" ${scheduleJobRunning(job)||!canRun?'disabled':''}>${scheduleJobRunning(job)?'运行中…':'立即运行'}</button></div>${scheduleBlockerHTML(job)}`:'';
   }else{
   const rowHTML=j=>{
     const assistant=!!j.skipDispatch;
@@ -752,7 +764,7 @@ function renderScheduleJobList(list,jobs,kind,canRun){
     const session=assistant&&j.sessionMode==='fixed'?' · 同一会话':'';
     const latestAction=assistant?scheduleLatestExecutionAction(j):null;
     const latestBtn=latestAction?`<button type="button" class="button ghost small schedule-latest-btn" data-tone="${escapeHTML(latestAction.tone)}" data-open-latest-schedule="${escapeHTML(j.id)}">${escapeHTML(latestAction.label)}</button>`:'';
-    return `<div class="schedule-job-item${running?' is-running':''}${assistant&&!j.enabled?' is-paused':''}"><div class="schedule-job-row"><button type="button" class="schedule-job-main" data-edit-schedule="${escapeHTML(j.id)}" title="${assistant?'编辑 AI 定时任务':'编辑触发配置'}"><b><span class="schedule-kind-tag ${assistant?'is-assistant':'is-dispatch'}">${kind}</span>${scheduleUserTextHTML(j.name)}</b>${sharedScheduleRowInfo(j)}<span>${escapeHTML(scheduleJobTimingLabel(j))}${assistant?'':` · ${j.enabled?'已启用':'已停用'}`}${assistant?session:` · 单次最多 ${escapeHTML(j.maxDispatch||10)} 个需求`}${running?' · 正在运行':''}</span><small class="${running?'schedule-run-live':''}">${(j.lastRunAt&&!String(j.lastRunAt).startsWith('0001-'))||running?`最近：${new Date(j.lastRunAt||Date.now()).toLocaleString()}${extra}${status}`:'尚未运行'}</small></button>${sharedScheduleRowAction(j)}${latestBtn}${assistant?scheduleEnabledSwitchHTML(j):''}<button type="button" class="button ghost small" data-run-schedule="${escapeHTML(j.id)}" ${runDisabled?'disabled':''} ${runTitle?`title="${escapeHTML(runTitle)}"`:''}>${running?'运行中…':'立即运行'}</button>${scheduleRowMenuHTML(j)}</div>${assistant?'':scheduleBlockerHTML(j)}</div>`;
+    return `<div class="schedule-job-item${running?' is-running':''}${assistant&&!j.enabled?' is-paused':''}"><div class="schedule-job-row"><button type="button" class="schedule-job-main" data-edit-schedule="${escapeHTML(j.id)}" title="${assistant?'编辑 AI 定时任务':'编辑触发配置'}"><b><span class="schedule-kind-tag ${assistant?'is-assistant':'is-dispatch'}">${kind}</span>${scheduleUserTextHTML(j.name)}</b>${sharedScheduleRowInfo(j)}<span>${escapeHTML(scheduleJobTimingLabel(j))}${assistant?'':` · ${j.enabled?'已启用':'已停用'}`}${assistant?session:` · 单次最多 ${escapeHTML(j.maxDispatch||10)} 个需求`}${running?' · 正在运行':''}</span><small class="${running?'schedule-run-live':''}">${(j.lastRunAt&&!String(j.lastRunAt).startsWith('0001-'))||running?`最近：${new Date(j.lastRunAt||Date.now()).toLocaleString()}${extra}${status}`:'尚未运行'}${scheduleNextRunSuffix(j)}</small></button>${sharedScheduleRowAction(j)}${latestBtn}${assistant?scheduleEnabledSwitchHTML(j):''}<button type="button" class="button ghost small" data-run-schedule="${escapeHTML(j.id)}" ${runDisabled?'disabled':''} ${runTitle?`title="${escapeHTML(runTitle)}"`:''}>${running?'运行中…':'立即运行'}</button>${scheduleRowMenuHTML(j)}</div>${assistant?'':scheduleBlockerHTML(j)}</div>`;
   };
   list.innerHTML=scheduleJobGroups(jobs).map(g=>g.jobs.length>1?scheduleJobGroupHTML(g,rowHTML):rowHTML(g.jobs[0])).join('')||'<div class="sync-empty">当前项目还没有 AI 定时任务，点击右上角「新建 AI 定时任务」。</div>';
   list.querySelectorAll('[data-schedule-group]').forEach(b=>b.onclick=()=>{
