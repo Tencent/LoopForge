@@ -4,8 +4,8 @@ import { loadApp, settle } from '../lib/load-app.mjs';
 
 // The project asset bundle dialog on the LOOP page: who may open it, what it
 // offers to export, and what the preview/import notes tell the user to do next.
-async function bundleApp(t, { user = { id: 'user-1', isPlatformAdmin: true }, project = {} } = {}) {
-  const app = await loadApp();
+async function bundleApp(t, { user = { id: 'user-1', isPlatformAdmin: true }, project = {}, lang = '' } = {}) {
+  const app = await loadApp({ lang });
   t.after(app.close);
   app.evaluate(`
     window.__toasts = [];
@@ -199,4 +199,45 @@ test('the dialog stays open while a request is in flight', async t => {
   await settle(8);
   dialog.querySelector('#closeAssetBundle').click();
   assert.equal(dialog.open, false);
+});
+
+test('English mode keeps the names people typed in the dialog as typed', async t => {
+  // 「沙箱」 is a dictionary fragment: the page translator would turn an unmarked
+  // 「源项目 native 沙箱」 into "源项目 native Sandboxes". Names must sit in
+  // data-i18n-data elements, which only take exact dictionary hits.
+  const name = '源项目 native 沙箱';
+  const { app, dialog, notes, open } = await bundleApp(t, { lang: 'en', project: { name: '沙箱 项目' } });
+  assert.notEqual(app.evaluate(`lfTranslate(${JSON.stringify(name)})`), name, 'the name would be rewritten if unmarked');
+  const userData = root => [...root.querySelectorAll('[data-i18n-data]')].map(el => el.textContent);
+  app.evaluate(`state.data.workflows = [{ id: 'loop-a', projectId: 'project-1', name: '沙箱 LOOP' }]; state.data.agents = []; state.data.mcpServers = [];`);
+  app.router.post('/api/projects/project-1/asset-bundles/preview', {
+    assets: [{ kind: 'sandbox', id: 'box', name }],
+    bindings: [{ kind: 'sandbox-environment', assetId: 'box' }],
+  });
+  app.router.post('/api/projects/project-1/asset-bundles/import', {
+    assets: [{ kind: 'sandbox', id: 'box', name, targetId: 'box-2' }],
+    bindings: [{ kind: 'sandbox-environment', assetId: 'box-2' }],
+  });
+  await open();
+  const project = app.document.querySelector('#assetBundleProject');
+  assert.equal(project.textContent, '沙箱 项目');
+  assert.ok(project.hasAttribute('data-i18n-data'));
+  assert.deepEqual(userData(dialog.querySelector('#assetBundleChoices')), ['沙箱 LOOP']);
+  chooseFile(app, '{}');
+  await settle(8);
+  assert.deepEqual(notes().split('\n'), [
+    'Importing 1 assets. LOOPs will be saved as project drafts.',
+    `Sandbox · ${name}`,
+    `Configure sandbox environment variables · ${name}`,
+  ]);
+  assert.deepEqual(userData(dialog.querySelector('#assetBundleNotes')), [name, name]);
+  dialog.querySelector('#importAssetBundle').click();
+  await settle(10);
+  assert.deepEqual(notes().split('\n'), [
+    'Imported 1 project assets (name → new ID):',
+    `Sandbox · ${name} → box-2`,
+    'Configure after import:',
+    `Configure sandbox environment variables · ${name} (box-2)`,
+  ]);
+  assert.deepEqual(userData(dialog.querySelector('#assetBundleNotes')), [name, 'box-2', name, 'box-2']);
 });

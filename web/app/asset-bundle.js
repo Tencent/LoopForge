@@ -28,8 +28,32 @@
     upload.disabled = working;
   }
 
-  function show(message) {
-    notes.textContent = message;
+  // Names and IDs people typed are user data: in English mode the page
+  // translator must not rewrite their Chinese fragments (a sandbox called
+  // 「源项目 native 沙箱」 is not "… Sandboxes"). The copy around them is
+  // already localized through copy().
+  function userText(value) {
+    return {userText: String(value ?? '')};
+  }
+
+  function userSpan(value) {
+    const span = document.createElement('span');
+    span.setAttribute('data-i18n-data', '');
+    span.textContent = value;
+    return span;
+  }
+
+  // show takes one line or a list of lines; a line is a string or a list of
+  // strings and userText() parts.
+  function show(lines) {
+    notes.replaceChildren();
+    (Array.isArray(lines) ? lines : [lines]).forEach((line, index) => {
+      if (index) notes.append('\n');
+      for (const part of [].concat(line)) {
+        if (part && typeof part === 'object') notes.append(userSpan(part.userText));
+        else if (part) notes.append(String(part));
+      }
+    });
   }
 
   function labelFor(kind) {
@@ -50,8 +74,8 @@
     const assetKind = bindingAssetKinds[kind];
     const asset = (assets || []).find(item => item.kind === assetKind &&
       (item.targetId ? item.targetId === assetId : item.id === assetId));
-    if (!asset) return assetId;
-    return asset.targetId ? asset.name + ' (' + asset.targetId + ')' : asset.name;
+    if (!asset) return [userText(assetId)];
+    return asset.targetId ? [userText(asset.name), ' (', userText(asset.targetId), ')'] : [userText(asset.name)];
   }
 
   function exportedAssets(value) {
@@ -69,7 +93,7 @@
       'sandbox-environment': copy('配置沙箱环境变量', 'Configure sandbox environment variables'),
       'sandbox-privileged': copy('确认 Docker 特权运行设置', 'Review privileged Docker execution'),
     }[kind];
-    return label ? label + ' · ' + assetId : assetId;
+    return label ? [label + ' · ', ...assetId] : assetId;
   }
 
   function renderChoices() {
@@ -89,9 +113,7 @@
         checkbox.type = 'checkbox';
         checkbox.value = item.id;
         checkbox.dataset.kind = kind;
-        const name = document.createElement('span');
-        name.textContent = item.name || item.id;
-        label.append(checkbox, name);
+        label.append(checkbox, userSpan(item.name || item.id));
         group.append(label);
       }
       list.append(group);
@@ -157,7 +179,7 @@
     const result = await api(endpoint('export'), {method: 'POST', body: JSON.stringify({assets})});
     download(result);
     const bindings = result.bindings || [];
-    show([copy('已导出所选资产及项目内依赖。', 'Exported the selected assets and project dependencies.'), ...bindings.map(item => bindingText(item, exportedAssets(result)))].join('\n'));
+    show([copy('已导出所选资产及项目内依赖。', 'Exported the selected assets and project dependencies.'), ...bindings.map(item => bindingText(item, exportedAssets(result)))]);
   }));
   upload.addEventListener('change', () => work(async () => {
     bundle = null;
@@ -174,9 +196,9 @@
     show([
       copy('将导入 ' + assets.length + ' 项资产，LOOP 保存为项目私有草稿。',
         'Importing ' + assets.length + ' assets. LOOPs will be saved as project drafts.'),
-      ...assets.map(item => labelFor(item.kind) + ' · ' + item.name),
+      ...assets.map(item => [labelFor(item.kind) + ' · ', userText(item.name)]),
       ...bindings.map(item => bindingText(item, assets)),
-    ].join('\n'));
+    ]);
     bundle = text;
   }));
   importButton.addEventListener('click', () => work(async () => {
@@ -187,10 +209,10 @@
     const bindings = result.bindings || [];
     show([
       copy('已导入 ' + assets.length + ' 项私有资产（名称 → 新 ID）：', 'Imported ' + assets.length + ' project assets (name → new ID):'),
-      ...assets.map(item => labelFor(item.kind) + ' · ' + item.name + ' → ' + item.targetId),
+      ...assets.map(item => [labelFor(item.kind) + ' · ', userText(item.name), ' → ', userText(item.targetId)]),
       ...(bindings.length ? [copy('导入后需配置：', 'Configure after import:')] : []),
       ...bindings.map(item => bindingText(item, assets)),
-    ].join('\n'));
+    ]);
     try {
       const fresh = await api('/api/bootstrap', {silent: true});
       Object.assign(state.data, fresh);
