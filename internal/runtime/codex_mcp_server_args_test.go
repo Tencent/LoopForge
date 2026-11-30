@@ -18,7 +18,6 @@ func TestCodexMCPServerArgsHTTP(t *testing.T) {
 	want := []string{
 		"-c", `mcp_servers.docs.url="https://mcp.example/x"`,
 		"-c", "mcp_servers.docs.tool_timeout_sec=30.0",
-		"-c", `mcp_servers.docs.default_tools_approval_mode="approve"`,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %q\nwant %q", got, want)
@@ -45,7 +44,6 @@ func TestCodexMCPServerArgsStdio(t *testing.T) {
 		"-c", `mcp_servers.fs.cwd="tools/fs"`,
 		"-c", `mcp_servers.fs.args=["server.js","--root","a b"]`,
 		"-c", `mcp_servers.fs.env={ ALPHA = "say \"hi\"", ZED = "1" }`,
-		"-c", `mcp_servers.fs.default_tools_approval_mode="approve"`,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %q\nwant %q", got, want)
@@ -57,10 +55,7 @@ func TestCodexMCPServerArgsMinimalStdio(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{
-		"-c", `mcp_servers.bare.command="bin"`,
-		"-c", `mcp_servers.bare.default_tools_approval_mode="approve"`,
-	}
+	want := []string{"-c", `mcp_servers.bare.command="bin"`}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %q\nwant %q", got, want)
 	}
@@ -89,14 +84,11 @@ func TestCodexConfigArgsBindsHeadersPerServer(t *testing.T) {
 		"-c", `shell_environment_policy.inherit="core"`,
 		"-c", `mcp_servers.agentflow-platform.url="https://platform.example/mcp"`,
 		"-c", `mcp_servers.agentflow-platform.env_http_headers={ "Authorization" = "AGENTFLOW_CODEX_MCP_HEADER_1", "X-Username" = "AGENTFLOW_CODEX_MCP_HEADER_2" }`,
-		"-c", `mcp_servers.agentflow-platform.default_tools_approval_mode="approve"`,
 		"-c", `mcp_servers.docs.url="https://mcp.example/x"`,
 		"-c", `mcp_servers.docs.env_http_headers={ "X.Api-Key" = "AGENTFLOW_CODEX_MCP_HEADER_3", "x-username" = "AGENTFLOW_CODEX_MCP_HEADER_4" }`,
-		"-c", `mcp_servers.docs.default_tools_approval_mode="approve"`,
 		"-c", `mcp_servers.fs.command="node"`,
 		"-c", `mcp_servers.fs.args=["s.js"]`,
 		"-c", "mcp_servers.fs.tool_timeout_sec=5.0",
-		"-c", `mcp_servers.fs.default_tools_approval_mode="approve"`,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %q\nwant %q", got, want)
@@ -128,5 +120,39 @@ func TestCodexConfigArgsKeepsHeadersWithTheirURL(t *testing.T) {
 	}
 	if !strings.Contains(config, `mcp_servers.mydocs.url="https://public.example/mcp"`) {
 		t.Fatalf("effective server is missing: %v", args)
+	}
+}
+
+func TestCodexApprovesOnlyInjectedGateTool(t *testing.T) {
+	const gateApproval = `mcp_servers.agentflow-gate.tools.submit_gate_result.approval_mode="approve"`
+	assets := domain.AgentAssetBundle{MCPServers: []domain.MCPServerDefinition{
+		{ID: "github", Command: "github-mcp"},
+		{ID: gateMCPServerID, Command: "role-defined-gate"},
+	}}
+	for _, tc := range []struct {
+		name       string
+		gatePath   string
+		wantGateOK bool
+	}{
+		{name: "gate injected", gatePath: ".agentflow/gate-results/review/attempt-1.json", wantGateOK: true},
+		{name: "no gate", wantGateOK: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			compiled, err := materializeInvocation(t.TempDir(), "invoke-gate", domain.ExecutorDefinition{Kind: "codex"},
+				domain.AgentDefinition{ID: "reviewer", Name: "Reviewer"}, assets, InvocationOptions{GateResultPath: tc.gatePath})
+			if err != nil {
+				t.Fatal(err)
+			}
+			config := strings.Join(compiled.Args, "\n")
+			if strings.Contains(config, "default_tools_approval_mode") || strings.Contains(config, "mcp_servers.github.tools.") {
+				t.Fatalf("role MCP must keep Codex's approval policy:\n%s", config)
+			}
+			if got := strings.Count(config, "approval_mode="); got != map[bool]int{true: 1, false: 0}[tc.wantGateOK] {
+				t.Fatalf("approval overrides = %d:\n%s", got, config)
+			}
+			if strings.Contains(config, gateApproval) != tc.wantGateOK {
+				t.Fatalf("gate approval present=%t, want %t:\n%s", !tc.wantGateOK, tc.wantGateOK, config)
+			}
+		})
 	}
 }

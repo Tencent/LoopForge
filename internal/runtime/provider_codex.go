@@ -21,6 +21,9 @@ func (codexProvider) Materialize(ctx *providerMaterializeContext) error {
 		return err
 	}
 	ctx.Compiled.Args = append(ctx.Compiled.Args, args...)
+	if ctx.GateMCP {
+		ctx.Compiled.Args = append(ctx.Compiled.Args, codexGateApprovalArgs()...)
+	}
 	ctx.Compiled.Args = append(ctx.Compiled.Args, codexHookConfigArgs(ctx.Compiled.Hooks)...)
 	ctx.Compiled.codexMCPHeaderEnv = headerEnv
 	return nil
@@ -188,10 +191,16 @@ func codexConfigArgs(instructions string, skillPaths []string, servers []domain.
 	return args, headerEnv, nil
 }
 
+// codexGateApprovalArgs approves only the platform-injected gate tool.
+// Workflow nodes run unattended under approval_policy=never, where Codex
+// refuses MCP calls that need approval, including submit_gate_result. Other
+// MCP servers bound to the Agent keep Codex's own approval policy.
+func codexGateApprovalArgs() []string {
+	return []string{"-c", "mcp_servers." + safeID(gateMCPServerID) + `.tools.submit_gate_result.approval_mode="approve"`}
+}
+
 // codexMCPServerArgs renders one MCP server as Codex `-c mcp_servers.<id>.*`
 // overrides. Header values are stored in the invocation's environment.
-// Workflow nodes run unattended, so configured tools, including the gate's
-// submit_gate_result, are approved up front.
 func codexMCPServerArgs(m domain.MCPServerDefinition, headerEnv map[string]string) ([]string, error) {
 	var args []string
 	prefix := "mcp_servers." + safeID(m.ID) + "."
@@ -239,6 +248,5 @@ func codexMCPServerArgs(m domain.MCPServerDefinition, headerEnv map[string]strin
 	if m.TimeoutSec > 0 {
 		args = append(args, "-c", fmt.Sprintf("%stool_timeout_sec=%d.0", prefix, m.TimeoutSec))
 	}
-	args = append(args, "-c", prefix+`default_tools_approval_mode="approve"`)
 	return args, nil
 }
