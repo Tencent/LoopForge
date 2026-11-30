@@ -1145,7 +1145,8 @@ function bind(){
     }
   },true);
   document.addEventListener('keydown',event=>{
-    if(event.key==='Escape'&&document.body.classList.contains('management-mode')&&document.body.classList.contains('sidebar-open')&&!document.querySelector('.modal.open,.command-palette:not([hidden])')){
+    if(event.key!=='Escape'||event.defaultPrevented||event.isComposing)return;
+    if(document.body.classList.contains('management-mode')&&document.body.classList.contains('sidebar-open')&&!settingsSidebarCoveredByOverlay()){
       setSettingsSidebarExpanded(false);
     }
   });
@@ -1827,6 +1828,12 @@ function mountNativeChat(){
       :'/chatbot/?projectId='+encodeURIComponent(projectId)+(sessionId?'&session='+encodeURIComponent(sessionId):issueId?'&issueId='+encodeURIComponent(issueId):'')+(quickAccess?'&quickAccess=1':'');
   }
   postNativeChatProject(frame);
+}
+// Escape belongs to the topmost layer: a dialog, drawer, menu or the command
+// palette open above the narrow settings nav closes first, the nav on the next press.
+function settingsSidebarCoveredByOverlay(){
+  return [...document.querySelectorAll('.modal.open,.command-palette:not([hidden]),.drawer.open,dialog[open],[aria-modal="true"],.hui-select-panel.is-open')]
+    .some(el=>!el.closest('#settingsSidebar,[hidden],[inert],[aria-hidden="true"]')&&el.getClientRects().length>0);
 }
 function settingsSidebarExpanded(){
   return document.body.classList.contains('management-mode')&&!document.body.classList.contains('settings-sidebar-hidden');

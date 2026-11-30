@@ -1728,6 +1728,4 @@ Object.assign(window.LF_I18N_EN, {
   "隐藏密码": "Hide password",
   "深色模式": "Dark mode",
   "浅色模式": "Light mode",
-  "切换到深色模式": "Switch to dark mode",
-  "切换到浅色模式": "Switch to light mode",
 });
