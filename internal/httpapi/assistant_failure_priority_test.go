@@ -19,6 +19,8 @@ func TestAssistantFailureClassifiesErrorBeforeStderrNoise(t *testing.T) {
 		{"auth error with earlier rate-limit warning in stderr", fmt.Errorf("unexpected status 401 Unauthorized: invalid api key; stderr=WARN rate limit reached, retrying | bubblewrap: forbidden"), "AUTHENTICATION_FAILED"},
 		{"stderr only fallback", fmt.Errorf("%w; stderr=HTTP 503 service unavailable", errors.New("exit status 1")), "UPSTREAM_UNAVAILABLE"},
 		{"openai model name in 404", errors.New("unexpected status 404 Not Found: The model `nope` does not exist"), "MODEL_UNAVAILABLE"},
+		{"unexpected status 429 with a definition", errors.New("unexpected status 429 Too Many Requests: this means the account sent too many requests"), "RATE_LIMITED"},
+		{"unexpected status 503 upstream", errors.New("unexpected status 503 Service Unavailable: upstream connect error"), "UPSTREAM_UNAVAILABLE"},
 		{"quoted model name", errors.New(`The model "gpt-x" does not exist or you do not have access to it`), "MODEL_UNAVAILABLE"},
 		{"plain exit", errors.New("exit status 1"), "CLI_EXIT_NONZERO"},
 	} {

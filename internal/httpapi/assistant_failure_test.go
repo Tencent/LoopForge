@@ -422,6 +422,27 @@ func TestAssistantCLIStatusPrefixNeedsProviderFailureShape(t *testing.T) {
 		{"retry hint after because", "503 Service Unavailable, because the upstream restarted, try again in a minute", "UPSTREAM_UNAVAILABLE"},
 		{"comma explanation without a hint", "429 请求过于频繁，因为当前账号并发已达上限。", "MISSING_RESULT"},
 		{"comma usually without a hint", "503 服务不可用，一般持续几分钟。", "MISSING_RESULT"},
+		// A definition reads as narration after a colon or bracket too, and
+		// only an imperative retry instruction overrides an explanation.
+		{"defines after a full-width colon", "429 rate limit：也就是短时间请求太多。", "MISSING_RESULT"},
+		{"defines with this means after a colon", "429 Too Many Requests: this means the client sent too many requests in a short time.", "MISSING_RESULT"},
+		{"defines with usually means after a colon", "503 Service Unavailable: usually means the upstream is down for maintenance.", "MISSING_RESULT"},
+		{"please without a retry", "503 Service Unavailable, which means the upstream is down; please check its logs.", "MISSING_RESULT"},
+		{"retry mentioned in an explanation", "429 Too Many Requests，通常是因为请求太快，稍后重试就好。", "MISSING_RESULT"},
+		{"defines inside a bracket", "429 Too Many Requests（意思是请求太多）", "MISSING_RESULT"},
+		{"retry advice in an explanation", "429 rate limit, which means you should retry later.", "MISSING_RESULT"},
+		{"definition with a retry instruction", "429 Too Many Requests: this means you are over the limit, please try again later", "RATE_LIMITED"},
+		{"definition with a Chinese retry instruction", "429 请求过于频繁：也就是并发超限，请等待一分钟后重试", "RATE_LIMITED"},
+		// Provider failure shapes seen from real model services.
+		{"quota code after a colon", "429 Too Many Requests: insufficient_quota", "QUOTA_EXCEEDED"},
+		{"envoy upstream error", "503 Service Unavailable: upstream connect error or disconnect/reset before headers. reset reason: connection failure", "UPSTREAM_UNAVAILABLE"},
+		{"openai rate limit detail", "429 Too Many Requests: Rate limit reached for requests per min. Please try again in 20s.", "RATE_LIMITED"},
+		{"retry-after header", "429 Too Many Requests, because the account hit its concurrency limit; Retry-After: 30", "RATE_LIMITED"},
+		{"bracketed usually temporary", "503 Service Unavailable (usually temporary)", "UPSTREAM_UNAVAILABLE"},
+		{"colon then because", "429 请求过于频繁：因为当前账号并发已达上限。", "RATE_LIMITED"},
+		{"chinese please wait", "429 请求过于频繁，说明并发超限，请稍后再试", "RATE_LIMITED"},
+		{"chinese retry instruction after 一般", "503 服务不可用，一般几分钟恢复，请重试", "UPSTREAM_UNAVAILABLE"},
+		{"overloaded please wait", "529 Overloaded: the model is busy, please wait and retry", "UPSTREAM_UNAVAILABLE"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -472,6 +493,9 @@ func TestTestCodeBuddyConnectionNamesProviderFailureLines(t *testing.T) {
 		{"502 Bad Gateway: upstream returned no response", "CodeBuddy 模型服务暂时不可用"},
 		{"502 连接被拒绝", "CodeBuddy CLI 无法连接模型服务"},
 		{"502 Bad Gateway 通常表示网关拿不到上游响应。", "CodeBuddy 没有返回回答"},
+		{"429 rate limit：也就是短时间请求太多。", "CodeBuddy 没有返回回答"},
+		{"429 Too Many Requests: insufficient_quota", "模型服务额度不足"},
+		{"503 Service Unavailable: upstream connect error", "CodeBuddy 模型服务暂时不可用"},
 	} {
 		t.Run(tc.text, func(t *testing.T) {
 			dir := t.TempDir()

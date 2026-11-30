@@ -265,21 +265,37 @@ var (
 		`)\s*(?:[:：,，;；(（]|$)`)
 )
 
-// assistantStatusRetryHintRe is the retry or action hint a provider appends
-// to a failure (`please retry later`, `请稍后重试`). Narration does not tell
-// the reader to retry, so a hint anywhere after the phrase keeps the line a
-// failure even when the detail opens like an explanation (`this is a rate
-// limit error, please retry later`, `因为当前账号并发已达上限，请稍后重试`).
-var assistantStatusRetryHintRe = regexp.MustCompile(`(?i)请稍后|稍后再试|稍后重试|请重试|重试|please\b|\bretry\b|try again|retry[- ]after`)
+// assistantStatusRetryHintRe is the retry instruction a provider appends to a
+// failure (`please retry later`, `, try again in a minute`, `请稍后重试`,
+// `Retry-After: 30`). Narration does not tell the reader to retry, so such an
+// instruction keeps the line a failure even when the detail opens like an
+// explanation (`this is a rate limit error, please retry later`,
+// `因为当前账号并发已达上限，请稍后重试`). Only the imperative counts: a bare
+// `please` (`please check its logs`) or a retry mentioned inside a sentence
+// (`稍后重试就好`, `you should retry later`) is part of an explanation.
+var assistantStatusRetryHintRe = regexp.MustCompile(`(?i)` +
+	`请(?:稍后|稍等|等待)|请[^，。；,;.!！?？]{0,16}?(?:重试|再试)|` +
+	`\bplease\s+(?:retry|try\s+(?:it\s+)?again|wait)\b|` +
+	`(?:^|[,;:.!?，。；：！？]\s*)(?:retry|try\s+(?:it\s+)?again|wait)\b|` +
+	`\bretry[- ]after\s*[:=]?\s*\d`)
+
+// assistantStatusDefinitionRe is an opening that defines the status rather
+// than detailing it (`也就是…`, `this means …`, `usually means …`). Unlike the
+// broader explanation openers it also reads as narration after a colon or
+// bracket, where a provider puts its own detail (`429 quota exceeded: usually
+// resets at 00:00 UTC`, `503 Service Unavailable (usually temporary)`).
+var assistantStatusDefinitionRe = regexp.MustCompile(`(?i)^(?:也就是|即是|意思是|意味着|指的?是|换句话说|简单(?:来)?说|这(?:意味着?|表示|说明)|(?:this|that|which|it) (?:means|indicates)\b|(?:usually|typically|generally|often|basically|normally) means\b|meaning\b|in other words\b|i\.e\.)`)
 
 // assistantStatusLineFailure decides a status line whose reason phrase ends at
-// head. A colon or bracket introduces the provider's own detail (`429 quota
-// exceeded: usually resets at 00:00 UTC`); after a comma, a retry hint still
-// marks a failure and only an explanation opening without one is narration
-// (`429 Too Many Requests，通常是因为请求太快。`).
+// head. A retry instruction marks a failure. A colon or bracket introduces the
+// provider's own detail unless what follows defines the status; after a comma,
+// any explanation opening is narration (`429 Too Many Requests，通常是因为请求太快。`).
 func assistantStatusLineFailure(head, rest string) bool {
 	if rest == "" || assistantStatusRetryHintRe.MatchString(rest) {
 		return true
+	}
+	if assistantStatusDefinitionRe.MatchString(rest) {
+		return false
 	}
 	sep, _ := utf8.DecodeLastRuneInString(strings.TrimSpace(head))
 	switch sep {
