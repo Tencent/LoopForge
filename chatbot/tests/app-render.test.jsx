@@ -98,6 +98,31 @@ describe("App", () => {
     }
   });
 
+  test("tells an embedded workbench about document clicks", () => {
+    const parent = { postMessage: vi.fn() };
+    const descriptor = Object.getOwnPropertyDescriptor(window, "parent");
+    Object.defineProperty(window, "parent", { configurable: true, get: () => parent });
+    let view;
+    try {
+      view = render(<App />);
+      parent.postMessage.mockClear();
+      fireEvent.click(document.body);
+      expect(parent.postMessage).toHaveBeenCalledExactlyOnceWith(
+        { type: "agentflow-document-click" },
+        location.origin,
+      );
+      view.unmount();
+      view = null;
+      parent.postMessage.mockClear();
+      fireEvent.click(document.body);
+      expect(parent.postMessage).not.toHaveBeenCalled();
+    } finally {
+      view?.unmount();
+      if (descriptor) Object.defineProperty(window, "parent", descriptor);
+      else delete window.parent;
+    }
+  });
+
   test("pages the transcript without losing the reading position or original message indexes", () => {
     const original = { activeId: chat.activeId, session: chat.session };
     const messages = Array.from({ length: 85 }, (_, index) => ({

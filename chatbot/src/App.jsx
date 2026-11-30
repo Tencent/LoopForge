@@ -738,6 +738,15 @@ export default function App() {
     if (window.parent !== window)
       window.parent.postMessage({ type: "agentflow-chat-layout", layout }, location.origin);
   }, [layout]);
+  // Temporary cross-document click bridge for the homepage iframe; remove with #118
+  useEffect(() => {
+    if (window.parent === window) return;
+    const notifyDocumentClick = () => {
+      window.parent.postMessage({ type: "agentflow-document-click" }, location.origin);
+    };
+    document.addEventListener("click", notifyDocumentClick, true);
+    return () => document.removeEventListener("click", notifyDocumentClick, true);
+  }, []);
   useEffect(() => {
     const wide = sidebarViewport().matchMedia("(min-width:1001px)");
     const apply = () => setSidebarWidth(readSidebarWidth());

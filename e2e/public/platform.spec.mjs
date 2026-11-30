@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
 import fs from 'node:fs';
-import {password, appReady, switchProject, openSettingsPage} from './helpers.mjs';
+import {password, appReady, switchProject, openSettingsPage, openHome, composer} from './helpers.mjs';
 
 async function signIn(page){
   await page.goto('/login.html');
@@ -24,6 +24,28 @@ test('password authentication loads the upstream workspace',async({page,request,
   await page.request.post('/api/auth/logout');
   await page.goto('/');
   await expect(page).toHaveURL(/login\.html$/);
+});
+
+test('profile popover closes on outside clicks in platform pages and the chat iframe',async({page})=>{
+  await signIn(page);
+  await page.locator('.nav[data-view="issues"]').click();
+  await expect(page.locator('#issuesView')).toBeVisible();
+  const wrap=page.locator('#userProfileWrap');
+  const badge=page.locator('#userBadge');
+  const expectClosed=async()=>{
+    await expect(wrap).not.toHaveClass(/is-open/);
+    await expect(badge).toHaveAttribute('aria-expanded','false');
+  };
+  await badge.click();
+  await expect(wrap).toHaveClass(/is-open/);
+  await page.mouse.click(1200,100);
+  await expectClosed();
+
+  await openHome(page);
+  await badge.click();
+  await expect(wrap).toHaveClass(/is-open/);
+  await composer(page).click({position:{x:20,y:20}});
+  await expectClosed();
 });
 
 for (const failure of ['server error', 'network error']) {

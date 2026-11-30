@@ -1105,6 +1105,10 @@ applyTheme();
 themeMedia.addEventListener('change',()=>applyTheme());
 window.addEventListener('storage',event=>{if(!event.key||event.key===THEME_KEY)applyTheme()});
 
+function closeUserProfilePopover(){
+  $('#userProfileWrap')?.classList.remove('is-open');
+  $('#userBadge')?.setAttribute('aria-expanded','false');
+}
 function bind(){
 	prepareMCPFormHints();
   $('#returnToQuickAccess')?.addEventListener('click',returnToQuickAccess);
@@ -1201,16 +1205,10 @@ function bind(){
       popover.onclick = (e) => e.stopPropagation();
     }
     document.addEventListener('click', (e) => {
-      if (!profileWrap.contains(e.target)) {
-        profileWrap.classList.remove('is-open');
-        userBadge.setAttribute('aria-expanded', 'false');
-      }
+      if (!profileWrap.contains(e.target))closeUserProfilePopover();
     });
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        profileWrap.classList.remove('is-open');
-        userBadge.setAttribute('aria-expanded', 'false');
-      }
+      if (e.key === 'Escape')closeUserProfilePopover();
     });
   }
   $('#commandPaletteTrigger').onclick=openCommandPalette;
@@ -1705,6 +1703,8 @@ function mountNativeChat(){
     window.addEventListener('message',event=>{
       if(event.origin!==location.origin||event.source!==frame.contentWindow)return;
       const message=event.data||{};
+      // Temporary until the homepage iframe is removed (#118)
+      if(message.type==='agentflow-document-click')closeUserProfilePopover();
       if(message.type==='agentflow-chat-visible'&&document.body.classList.contains('chat-next-active'))finishBootLoader();
       if(message.type==='agentflow-chat-ready'){
         nativeChatReady=true;
