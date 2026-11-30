@@ -104,6 +104,9 @@ func TestCodexCommandUsesShellNameAcrossPhases(t *testing.T) {
 		if event.Tool == nil || event.Tool.Name != "Shell" || event.Tool.CallID != "c" {
 			t.Fatalf("event %d tool = %+v", i, event.Tool)
 		}
+		if event.Attributes["command"] != "cat notes.txt" {
+			t.Fatalf("event %d attributes = %+v", i, event.Attributes)
+		}
 		if event.Phase == "finish" {
 			if event.Tool.Command != "cat notes.txt" || event.Tool.Success == nil || *event.Tool.Success || event.Message != "Shell 失败: missing file" {
 				t.Fatalf("finish = %+v", event)

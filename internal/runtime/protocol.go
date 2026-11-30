@@ -486,6 +486,12 @@ func (a *protocolAdapter) handleCodexJSON(raw map[string]any) {
 				msg = summarizeToolResult(name, !success, out)
 			}
 			e := domain.TelemetryEvent{Category: "tool", Name: "tool.call", Phase: phase, Message: msg, SessionID: session, ToolCallID: id, Attributes: map[string]any{"status": item["status"], "exitCode": item["exit_code"]}}
+			if shellCommand != "" {
+				// Every command is now named Shell. Keep a short copy of the
+				// command as the call target, like Claude's Bash input, so tool
+				// traces still tell different commands apart.
+				e.Attributes["command"] = clipToolMsg(shellCommand)
+			}
 			if phase == "finish" {
 				e.Tool = &domain.ToolObservation{Name: name, Command: shellCommand, Operation: itemType, CallID: id, Success: &success}
 			} else if itemType == "command_execution" {
