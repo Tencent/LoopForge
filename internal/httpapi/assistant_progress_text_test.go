@@ -241,6 +241,8 @@ func TestAssistantPlanOpeningWithVerdictIsTheAnswer(t *testing.T) {
 	runMultiLinePlanCase(t, "failed-rerun-outcome", `我先看一下。\n重跑失败的用例后还是报错。`, "1", "还是报错")
 	runMultiLinePlanCase(t, "failed-rerun-again", `我先看一下。\n重跑失败的测试，再次超时。`, "1", "再次超时")
 	runMultiLinePlanCase(t, "failed-rerun-found", `我先看一下。\n重跑失败的用例，然后发现还是报错。`, "1", "还是报错")
+	runMultiLinePlanCase(t, "failed-rerun-cause", `我先看一下。\n重跑失败的用例，再查日志发现是端口冲突。`, "1", "端口冲突")
+	runMultiLinePlanCase(t, "failed-rerun-still-red", `我先看一下。\n重跑失败的测试，再跑还是红。`, "1", "还是红")
 	runMultiLinePlanCase(t, "inline-summary", `我先总结一下，项目里有 4 个 LOOP。`, "1", "4 个 LOOP")
 	runMultiLinePlanCase(t, "verdict-answer", `我先跑测试。\n测试全过。`, "1", "测试全过")
 	runMultiLinePlanCase(t, "check-verdict-answer", `我先跑一下检查。\n检查通过，工作区干净。`, "1", "工作区干净")
@@ -447,6 +449,18 @@ func TestAssistantProgressOnlyRequiresPlanLines(t *testing.T) {
 		{"我先看一下。\n重跑失败的测试，然后超时了。", false},
 		{"我先看一下。\n重跑失败的用例，随后全部通过。", false},
 		{"我先看一下。\n重跑失败的用例，然后仍然报错。", false},
+		// The outcome may come after the clause's own verb.
+		{"我先看一下。\n重跑失败的测试，再跑还是红。", false},
+		{"我先看一下。\n重跑失败的用例，然后日志里还是同一个断言错误。", false},
+		{"我先看一下。\n重跑失败的用例，再查日志发现是端口冲突。", false},
+		{"我先看一下。\n重跑失败的测试，然后排查出是依赖版本不对。", false},
+		{"我先看一下。\n重跑失败的用例，然后运行结果全部正常。", false},
+		{"我先看一下。\n重跑失败的测试，然后定位到是超时配置太短。", false},
+		// A verdict the next step still checks for keeps it a plan.
+		{"我先看一下。\n重跑失败的用例，然后确认是否全部通过。", true},
+		{"我先看一下。\n重跑失败的测试，再看看日志是否正常。", true},
+		{"我先看一下。\n重跑失败的用例，然后修复报错。", true},
+		{"我先看一下。\n重跑失败的测试，接着定位超时原因。", true},
 		{"我先看一下。\n重跑失败。", false},
 		{"我先看一下。\n项目里有失败的用例。", false},
 		{"我先总结一下，项目里有 4 个 LOOP。", false},

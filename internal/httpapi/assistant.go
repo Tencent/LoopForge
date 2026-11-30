@@ -1251,8 +1251,40 @@ func stripAssistantRerunFailedTarget(text string) string {
 	return b.String()
 }
 
+// assistantRerunOutcomeWord reports how the rerun went wherever it appears
+// in the clause: "再跑还是红", "再查日志发现是端口冲突".
+var assistantRerunOutcomeWord = []string{"还是", "仍", "依然", "依旧", "照样", "又", "再次", "发现", "表明", "原来", "变绿", "变红"}
+
+// assistantRerunVerdictWord states a result unless the clause is checking for
+// it ("然后确认是否全部通过"): "然后排查出是依赖版本不对", "然后运行结果全部正常".
+var assistantRerunVerdictWord = []string{"是", "全部", "都", "正常", "成功", "没问题", "一样"}
+
+// assistantRerunQuestion asks what the next step looks for ("再查一下原因是
+// 什么"), so a verdict word in it is not a result.
+var assistantRerunQuestion = regexp.MustCompile(`什么|哪[个些里]|为什么|怎么|多少`)
+
+func assistantRerunReportsOutcome(rest string) bool {
+	if assistantRerunOutcome.MatchString(rest) {
+		return true
+	}
+	for _, word := range assistantRerunOutcomeWord {
+		if strings.Contains(rest, word) {
+			return true
+		}
+	}
+	if assistantPlanCheckIntentIn(rest) || assistantRerunQuestion.MatchString(rest) {
+		return false
+	}
+	for _, word := range assistantRerunVerdictWord {
+		if strings.Contains(rest, word) {
+			return true
+		}
+	}
+	return false
+}
+
 func assistantRerunConnectsStep(connector, rest string) bool {
-	if rest == "" || assistantRerunOutcome.MatchString(rest) {
+	if rest == "" || assistantRerunReportsOutcome(rest) {
 		return false
 	}
 	return assistantPlanStep(connector+rest) && (assistantPlanProse(rest) || assistantPlanBareStep(rest))
