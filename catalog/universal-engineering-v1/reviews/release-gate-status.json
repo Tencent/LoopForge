@@ -13,7 +13,7 @@
       "order": 2,
       "id": "skill-review",
       "state": "partial",
-      "reason": "Nine distinct exact-version manifest probes; seven downloaded quarantined ZIPs, seven Ed25519 signatures cross-checked with OpenSSL, five full signed-archive audits matched 121 publisher files. Two localized packages rejected for envelope slug mismatch. All seven key chronology observations unresolved. Two complete text self-reviews and DevExpert AST triage identify additional default-use blockers. No package approved."
+      "reason": "Eleven distinct manifest probes, nine quarantined ZIPs, nine Ed25519 signatures cross-checked with OpenSSL, seven full signed-archive audits matching 125 publisher files. Two localized packages rejected for slug mismatch; two replacement packages fail capability relevance. Nine key chronology anomalies unresolved. Four full text self-reviews; all 31 DevExpert hook/support scripts statically triaged, 28 registered, none enabled. No certification."
     },
     {
       "order": 3,
@@ -74,15 +74,18 @@
     "officialQueriesPlanned": 113,
     "officialDistinctIdentities": 1359,
     "officialTargetsWithCandidates": 50,
-    "officialManifestProbes": 9,
-    "officialDownloadedQuarantined": 7,
+    "officialManifestProbes": 11,
+    "officialDownloadedQuarantined": 9,
     "officialIntegrityRejected": 4,
-    "officialSignedContentVerified": 5,
-    "officialSignedPublisherFiles": 121,
-    "officialKeyChronologyAnomalies": 7,
-    "officialPrimitiveSignaturesVerified": 7,
+    "officialSignedContentVerified": 7,
+    "officialSignedPublisherFiles": 125,
+    "officialKeyChronologyAnomalies": 9,
+    "officialPrimitiveSignaturesVerified": 9,
     "officialSignedIdentityRejected": 2,
-    "officialCompleteTextSelfReviews": 2
+    "officialCompleteTextSelfReviews": 4,
+    "officialRelevanceRejected": 2,
+    "devExpertHookScriptsTriaged": 31,
+    "devExpertRegisteredHookScripts": 28
   },
   "notes": "Status ledger is informational; officialIntegrityRejected counts legacy strict ZIP-only rejections (unlisted registry envelope), not failed cryptographic signatures. Human verification and actual evidence required. No self-certification."
 }

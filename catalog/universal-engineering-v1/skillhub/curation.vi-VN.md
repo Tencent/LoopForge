@@ -25,3 +25,9 @@ python3 audit_signed_archive.py package.zip files.json signature.json keys.json 
 ```
 
 The four real ZIPs in [wave 1 evidence](../reviews/skillhub-signed-wave1-2026-11-30.json) verified signatures and 21 publisher files. All four show the published key activation timestamp later than signature issuance; this requires provider key-history clarification, not a security conclusion by itself. No installation or certification. Full-file semantic review, attribution/license, controlled execution, and independent acceptance are still outstanding. Earlier network failures and strict ZIP rejection evidence are retained as historical observations.
+
+## Wave 3 — environment and relevance gates
+
+The separate `catalog-skillhub-audit.yml` workflow runs offline synthetic checks without invoking the public ranking collector or downloading/executing SkillHub packages. The audit-only CPython 3.12 Linux x86_64 wheel lock pins cryptography 50.0.2, cffi 2.0.0 and pycparser 3.0; verify hashes on PyPI and install only binary wheels in a disposable venv. The prior system cryptography 46.0.5 has later upstream security fixes; it is retained as historical evidence only, not the recommended audit environment. See https://cryptography.io/en/latest/changelog/ and https://pypi.org/project/cryptography/50.0.2/.
+
+Wave 3 evidence: two replacement candidates passed cryptographic/inventory checks but were rejected for capability relevance after complete text self-review. DevExpert's 31 hook/support scripts were statically triaged, 28 registered by the primary hook template. No hook enabled. All nine archives remain quarantined; seven full signed-archive audits passed, two rejected on metadata identity. No independent approval or behavioral certification.

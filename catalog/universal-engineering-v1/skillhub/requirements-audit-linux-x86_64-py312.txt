@@ -1,0 +1,6 @@
+# Audit-only wheels for Ubuntu 24.04 / CPython 3.12 / x86_64.
+# SHA-256 checked against the exact-version PyPI JSON API on 2026-11-30.
+# Install with --require-hashes --only-binary=:all: in a disposable venv.
+cryptography==50.0.2 --hash=sha256:9dab55f57c74c3cad24c323bacbbd04be4705ba6eb0d92e920b1fc4837ed5079
+cffi==2.0.0 --hash=sha256:3e17ed538242334bf70832644a32a7aae3d83b57567f9fd60a26257e992b79ba
+pycparser==3.0 --hash=sha256:b727414169a36b7d524c1c3e31839a521725078d7b2ff038656844266160a992

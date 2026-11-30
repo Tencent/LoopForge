@@ -1,0 +1,38 @@
+name: Catalog SkillHub offline audit
+on:
+  pull_request:
+    paths:
+      - 'catalog/universal-engineering-v1/**'
+      - '.github/workflows/catalog-skillhub-audit.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'catalog/universal-engineering-v1/**'
+      - '.github/workflows/catalog-skillhub-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare isolated hash-locked audit environment
+        run: |
+          /usr/bin/python3.12 -m venv "$RUNNER_TEMP/skillhub-audit-venv"
+          "$RUNNER_TEMP/skillhub-audit-venv/bin/python" -m pip --isolated install --index-url https://pypi.org/simple --disable-pip-version-check --require-hashes --only-binary=:all: -r catalog/universal-engineering-v1/skillhub/requirements-audit-linux-x86_64-py312.txt
+          "$RUNNER_TEMP/skillhub-audit-venv/bin/python" -m pip check
+      - name: Offline synthetic ZIP and signature tests
+        working-directory: catalog/universal-engineering-v1/skillhub
+        run: |
+          "$RUNNER_TEMP/skillhub-audit-venv/bin/python" -m unittest -v test_audit_zip.py test_audit_signed_archive.py
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Catalog ranking and evidence checks
+        run: |
+          node --test catalog/universal-engineering-v1/tests/ranking-core.test.mjs catalog/universal-engineering-v1/tests/evidence-gate.test.mjs
+          node catalog/universal-engineering-v1/tests/validate.mjs
