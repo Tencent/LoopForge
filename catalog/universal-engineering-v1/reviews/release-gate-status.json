@@ -13,7 +13,7 @@
       "order": 2,
       "id": "skill-review",
       "state": "partial",
-      "reason": "Six distinct exact-version manifest probes; four quarantined ZIPs verified against official Ed25519 signatures and 21 publisher-file hashes with a separate registry-envelope audit. All four report key activation after issuance. Licensing, full-file semantic review, behavior and independent approval remain pending. No approved marketplace package."
+      "reason": "Nine distinct exact-version manifest probes; seven downloaded quarantined ZIPs, seven Ed25519 signatures cross-checked with OpenSSL, five full signed-archive audits matched 121 publisher files. Two localized packages rejected for envelope slug mismatch. All seven key chronology observations unresolved. Two complete text self-reviews and DevExpert AST triage identify additional default-use blockers. No package approved."
     },
     {
       "order": 3,
@@ -74,12 +74,15 @@
     "officialQueriesPlanned": 113,
     "officialDistinctIdentities": 1359,
     "officialTargetsWithCandidates": 50,
-    "officialManifestProbes": 6,
-    "officialDownloadedQuarantined": 4,
+    "officialManifestProbes": 9,
+    "officialDownloadedQuarantined": 7,
     "officialIntegrityRejected": 4,
-    "officialSignedContentVerified": 4,
-    "officialSignedPublisherFiles": 21,
-    "officialKeyChronologyAnomalies": 4
+    "officialSignedContentVerified": 5,
+    "officialSignedPublisherFiles": 121,
+    "officialKeyChronologyAnomalies": 7,
+    "officialPrimitiveSignaturesVerified": 7,
+    "officialSignedIdentityRejected": 2,
+    "officialCompleteTextSelfReviews": 2
   },
   "notes": "Status ledger is informational; officialIntegrityRejected counts legacy strict ZIP-only rejections (unlisted registry envelope), not failed cryptographic signatures. Human verification and actual evidence required. No self-certification."
 }

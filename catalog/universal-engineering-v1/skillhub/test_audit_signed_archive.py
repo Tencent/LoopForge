@@ -47,6 +47,12 @@ class SignedArchiveTests(unittest.TestCase):
         with self.assertRaises(AuditError):
             audit_signed_archive(*self.make_case(meta={'ownerId': '43'}))
 
+    def test_registry_slug_alias_is_not_implicitly_accepted(self):
+        # Real marketplace variants had a different slug in the envelope.
+        # Even with a valid signature and file list, require explicit identity.
+        with self.assertRaisesRegex(AuditError, 'registry envelope identity mismatch'):
+            audit_signed_archive(*self.make_case(meta={'slug': 'example-original'}))
+
     def test_unknown_metadata_field_is_rejected(self):
         with self.assertRaises(AuditError):
             audit_signed_archive(*self.make_case(meta={'command':'run'}))
