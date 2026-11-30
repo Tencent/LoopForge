@@ -150,11 +150,11 @@ func runnerRepositoryCapabilityError(runner domain.Runner, repositories []domain
 }
 
 func (e *Engine) requireRunnerSandboxVersion(runnerID string, profile domain.SandboxProfile) error {
-	if runnerID == "" || !profile.Privileged && !profile.HasResourceLimits() {
+	if runnerID == "" || !profile.Privileged && !profile.HasCPUMemoryLimits() {
 		return nil
 	}
 	runner, _ := e.repo.Runner(runnerID)
-	if profile.HasResourceLimits() && !runner.SupportsDockerSandboxLimits() {
+	if profile.HasCPUMemoryLimits() && !runner.SupportsDockerSandboxLimits() {
 		return errors.New(domain.RunnerDockerSandboxLimitsUpgradeMessage)
 	}
 	return runner.ValidatePrivilegedSandboxVersion(profile)
@@ -234,7 +234,7 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 		HumanContext:                  run.HumanContext,
 		CredentialSource:              authMode,
 		GateResultPath:                options.GateResultPath,
-		DisableBrowser:                run.ExecutionContext.IsEvolutionReplay(),
+		DisableBrowser:                options.DisableBrowser || run.ExecutionContext.IsEvolutionReplay(),
 		RepositoryPreparationFallback: firstRepositoryAgent(run.WorkflowSnapshot, node),
 	}
 	if strings.TrimSpace(options.GateResultPath) != "" {
