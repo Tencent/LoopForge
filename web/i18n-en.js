@@ -1486,6 +1486,15 @@ Object.assign(window.LF_I18N_EN, {
   "在对话里澄清和改代码": "Clarify and change code in chat",
   "这条需求不使用 LOOP，在对话里澄清需求、直接改代码；定时任务不会自动认领它。": "This requirement uses no LOOP: clarify and change code in chat; scheduled jobs won't pick it up.",
 });
+// Approvals ("Needs review") gate brief: section labels. The wait reason, the
+// stuck-at line, toasts and dialog copy are generated per language in
+// approvals.js; only static attribute text is left for this dictionary.
+Object.assign(window.LF_I18N_EN, {
+  "为什么需要人工确认": "Why approval is needed",
+  "Agent 判断依据": "Agent's reasoning",
+  "选中后可批量处理": "Select to handle in bulk",
+  "选中这条待确认": "Select this waiting item",
+});
 Object.assign(window.LF_I18N_EN, {
   "共享任务市场": "Shared task market",
   "发布共享": "Publish as shared",
