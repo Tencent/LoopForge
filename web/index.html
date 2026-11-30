@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="/app/hui-controls.css">
   <link rel="stylesheet" href="/styles.css?v=20261031v1">
   <link rel="stylesheet" href="/assets.css?v=20260823v1">
-  <link rel="stylesheet" href="/platform.css?v=20261121settingsrows">
+  <link rel="stylesheet" href="/platform.css?v=20261127toasthome">
   <link rel="stylesheet" href="/observability.css?v=20261031metrics2">
   <link rel="stylesheet" href="/artifacts.css?v=20261122artifactfeedback">
   <link rel="stylesheet" href="/sops.css?v=20261030cards1">
@@ -585,7 +585,7 @@
             <div class="fd-pal-group" data-pal-group="collab"><div class="fd-pal-gh">协作</div>
               <div class="fd-pal-item" role="button" tabindex="0" draggable="true" data-add="approval" data-tip="人工门禁"><span class="fd-tile t-approval" data-fd-ic="shield"></span><div class="fd-pal-text"><b>人工门禁</b><small>停下等待人工确认</small></div><span class="fd-grip" data-fd-ic="grip" data-s="14"></span></div>
             </div>
-            <div class="fd-pal-empty" id="flowPaletteEmpty" hidden></div>
+            <div class="fd-pal-empty" id="flowPaletteEmpty" data-i18n-data hidden></div>
           </div>
           <div class="fd-pal-foot"><span data-fd-ic="hand" data-s="13"></span><span>拖到画布放置，或点击添加</span></div>
         </aside>
@@ -678,7 +678,7 @@
             <button id="newProject" class="button primary" type="button">＋ 新建项目</button>
           </div>
         </header>
-        <div class="pa-toolbar"><span>共 <b id="projectAdminCount">0</b> 个项目</span><div class="pa-seg" id="projectAdminFilters" role="tablist" aria-label="项目筛选"><button type="button" role="tab" data-project-filter="all">全部</button><button type="button" role="tab" data-project-filter="mine">我参与的</button><button type="button" role="tab" data-project-filter="setup">待完善</button></div></div>
+        <div class="pa-toolbar"><span>共 <b id="projectAdminCount">0</b> 个项目</span><div class="pa-seg" id="projectAdminFilters" role="tablist" aria-label="项目筛选"><button type="button" role="tab" data-project-filter="mine">我参与的</button><button type="button" role="tab" data-project-filter="setup">待完善</button><button type="button" role="tab" data-project-filter="all">全部</button></div></div>
         <div id="projectAdminList"></div>
       </div>
       <div id="projectDetailView" class="pa-level" hidden>
@@ -830,7 +830,7 @@
         <div class="runner-dispatch-copy">
           <div class="runner-dispatch-head">
             <span class="runner-dispatch-label" id="runnerDispatchLabel">当前执行调度</span>
-            <p class="runner-pool-status" id="runnerPoolStatus" aria-live="polite"></p>
+            <p class="runner-pool-status" id="runnerPoolStatus" aria-live="polite" data-i18n-data></p>
           </div>
           <p class="runner-dispatch-hint" id="runnerDispatchHint" hidden></p>
         </div>
@@ -1444,9 +1444,9 @@
   <script src="/app/assistant-settings.js"></script>
   <script src="/app/flow-history.js?v=20261030fd2"></script>
   <script src="/app/flow-viewport.js?v=20261125arrange"></script>
-  <script src="/app/flow-palette.js?v=20261126publish"></script>
+  <script src="/app/flow-palette.js?v=20261129i18n"></script>
   <script src="/app/knowledge-refs.js"></script>
-  <script src="/app/flows.js?v=20261125publish"></script>
+  <script src="/app/flows.js?v=20261129i18n"></script>
   <script src="/app/agents.js"></script>
   <script src="/app/mcp.js"></script>
   <script src="/app/assets.js"></script>
