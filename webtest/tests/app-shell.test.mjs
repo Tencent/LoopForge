@@ -277,6 +277,137 @@ test('boot follows a LOOP link to its project unless the URL names a project', a
   assert.equal(pinned.window.location.hash, '#/flow/flow-1');
 });
 
+test('switching projects moves the ?projectId pin, so a reload or copied URL stays in the chosen project', async (t) => {
+  const shell = sampleBootstrap();
+  shell.projects.push({ id: 'project-2', name: 'Beta', key: 'BETA' });
+  shell.workflows.push({ id: 'flow-2', projectId: 'project-2', name: 'Beta Flow', nodes: [], edges: [] });
+  const routes = [{ path: '/api/bootstrap', body: shell }];
+
+  // Opened from a link that names project-1, then the user switches to project-2.
+  const app = await loadApp({ routes, dispatchReady: false });
+  t.after(app.close);
+  app.window.history.replaceState({ keep: 1 }, '', '/?projectId=project-1&chatSession=s-1#/issues');
+  await app.evaluate(`boot()`);
+  assert.equal(app.evaluate(`state.projectFilter`), 'project-1');
+  assert.equal(await app.evaluate(`selectProject('project-2')`), true);
+  const url = new URL(app.window.location.href);
+  assert.equal(url.searchParams.get('projectId'), 'project-2');
+  assert.equal(url.searchParams.get('chatSession'), 's-1', 'other parameters are kept');
+  assert.equal(url.hash, '#/issues');
+  assert.deepEqual(app.window.history.state, { keep: 1 }, 'history state is kept');
+  assert.equal(app.window.localStorage.getItem('agentflow.activeProject'), 'project-2');
+
+  // Reloading that address, now showing a project-2 LOOP, lands back in project-2 without a warning.
+  const reloaded = await loadApp({ routes, dispatchReady: false });
+  t.after(reloaded.close);
+  reloaded.window.localStorage.setItem('agentflow.activeProject', 'project-2');
+  reloaded.window.history.replaceState({}, '', url.pathname + url.search + '#/flow/flow-2');
+  await reloaded.evaluate(`boot()`);
+  assert.equal(reloaded.evaluate(`state.projectFilter`), 'project-2');
+  assert.equal(reloaded.evaluate(`state.workflow.id`), 'flow-2');
+  assert.doesNotMatch(reloaded.document.querySelector('#toastContainer').textContent, /属于另一个项目/);
+
+  // Without a pin in the address bar, switching does not add one.
+  const plain = await loadApp({ routes, dispatchReady: false });
+  t.after(plain.close);
+  plain.window.history.replaceState({}, '', '/#/issues');
+  await plain.evaluate(`boot()`);
+  assert.equal(await plain.evaluate(`selectProject('project-2')`), true);
+  assert.equal(plain.window.location.search, '');
+  assert.equal(plain.window.localStorage.getItem('agentflow.activeProject'), 'project-2');
+});
+
+test('Back to a page from before a project switch routes the page and keeps the chosen project', async (t) => {
+  const shell = sampleBootstrap();
+  shell.projects.push({ id: 'project-2', name: 'Beta', key: 'BETA' });
+  shell.workflows.push({ id: 'flow-2', projectId: 'project-2', name: 'Beta Flow', nodes: [], edges: [] });
+  const app = await loadApp({ routes: [{ path: '/api/bootstrap', body: shell }], dispatchReady: false });
+  t.after(app.close);
+  app.window.history.replaceState(null, '', '/?projectId=project-1#/issues');
+  await app.evaluate(`boot()`);
+  app.evaluate(`switchView('approvals')`);
+  await settle(2);
+  assert.equal(await app.evaluate(`selectProject('project-2')`), true);
+  assert.equal(app.window.location.search, '?projectId=project-2');
+
+  // Browsers fire only popstate when the entry's query differs, as it does
+  // for every entry from before the switch.
+  app.window.history.replaceState(null, '', '/?projectId=project-1#/issues');
+  app.window.dispatchEvent(new app.window.PopStateEvent('popstate', { state: null }));
+  await settle(3);
+  assert.equal(app.evaluate(`state.currentView`), 'issues', 'the page from that entry is shown');
+  assert.equal(app.evaluate(`state.projectFilter`), 'project-2', 'Back does not switch projects');
+  assert.equal(app.window.location.search, '?projectId=project-2', 'the address keeps the chosen project');
+  assert.equal(app.window.location.hash, '#/issues');
+
+  // A browser that also fires hashchange for that entry does not route it twice.
+  const before = app.router.calls.length;
+  app.window.dispatchEvent(new app.window.HashChangeEvent('hashchange'));
+  await settle(2);
+  assert.equal(app.evaluate(`state.currentView`), 'issues');
+  assert.equal(app.router.calls.length, before, 'the duplicate hashchange is ignored');
+
+  // Entries that already name the active project still route through hashchange.
+  app.window.history.replaceState(null, '', '/?projectId=project-2#/approvals');
+  app.window.dispatchEvent(new app.window.PopStateEvent('popstate', { state: null }));
+  app.window.dispatchEvent(new app.window.HashChangeEvent('hashchange'));
+  await settle(3);
+  assert.equal(app.evaluate(`state.currentView`), 'approvals');
+});
+
+test('Back to a pinned LOOP link from before a project switch reopens that LOOP in its project', async (t) => {
+  const shell = sampleBootstrap();
+  shell.projects.push({ id: 'project-2', name: 'Beta', key: 'BETA' });
+  shell.workflows.push({ id: 'flow-2', projectId: 'project-2', name: 'Beta Flow', nodes: [], edges: [] });
+  const app = await loadApp({ routes: [{ path: '/api/bootstrap', body: shell }], dispatchReady: false });
+  t.after(app.close);
+  // Opened from a shared LOOP link that names its project, then the user moves on and switches projects.
+  app.window.history.replaceState(null, '', '/?projectId=project-2#/flow/flow-2');
+  await app.evaluate(`boot()`);
+  assert.equal(app.evaluate(`state.projectFilter`), 'project-2');
+  assert.equal(app.evaluate(`state.workflow.id`), 'flow-2');
+  app.evaluate(`switchView('issues')`);
+  await settle(2);
+  assert.equal(await app.evaluate(`selectProject('project-1')`), true);
+  assert.equal(app.window.location.search, '?projectId=project-1');
+  const toasts = () => app.document.querySelector('#toastContainer').textContent;
+  const toastsBefore = toasts();
+
+  // Back to the LOOP entry: like the same link without ?projectId, it opens the LOOP in its project.
+  app.window.history.replaceState(null, '', '/?projectId=project-2#/flow/flow-2');
+  app.window.dispatchEvent(new app.window.PopStateEvent('popstate', { state: null }));
+  await settle(6);
+  assert.equal(app.evaluate(`state.currentView`), 'flow');
+  assert.equal(app.evaluate(`state.projectFilter`), 'project-2');
+  assert.equal(app.evaluate(`state.workflow.id`), 'flow-2');
+  assert.equal(app.window.location.search, '?projectId=project-2');
+  assert.equal(app.window.location.hash, '#/flow/flow-2');
+  assert.equal(toasts(), toastsBefore, 'no "LOOP belongs to another project" warning');
+
+  // A pinned entry whose LOOP is in the current project, not the pinned one, keeps the current project.
+  assert.equal(await app.evaluate(`selectProject('project-1')`), true);
+  await settle(4);
+  app.window.history.replaceState(null, '', '/?projectId=project-2#/flow/flow-1');
+  app.window.dispatchEvent(new app.window.PopStateEvent('popstate', { state: null }));
+  await settle(6);
+  assert.equal(app.evaluate(`state.projectFilter`), 'project-1');
+  assert.equal(app.evaluate(`state.workflow.id`), 'flow-1');
+  assert.equal(app.window.location.search, '?projectId=project-1');
+
+  // Keeping unsaved LOOP edits keeps the current project, and the address follows it.
+  app.evaluate(`state.workflowDirty=true`);
+  app.window.history.replaceState(null, '', '/?projectId=project-2#/flow/flow-2');
+  app.window.dispatchEvent(new app.window.PopStateEvent('popstate', { state: null }));
+  await settle(4);
+  assert.ok(app.document.querySelector('#confirmModal').classList.contains('open'), 'unsaved-changes prompt is shown');
+  app.document.querySelector('#confirmCancelBtn').click();
+  await settle(6);
+  assert.equal(app.evaluate(`state.projectFilter`), 'project-1');
+  assert.equal(app.evaluate(`state.workflow.id`), 'flow-1');
+  assert.equal(app.window.location.search, '?projectId=project-1');
+  assert.equal(app.window.location.hash, '#/flow/flow-1');
+});
+
 test('a LOOP link to a platform template opens the template without switching projects', async (t) => {
   const shell = sampleBootstrap();
   shell.projects.push({ id: 'project-2', name: 'Beta', key: 'BETA' });
