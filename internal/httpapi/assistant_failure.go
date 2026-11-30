@@ -203,7 +203,7 @@ func classifyAssistantFailureText(f domain.AssistantFailure, err error, text str
 		f.Code, f.Phase, f.Message, f.Suggestion = "MODEL_UNAVAILABLE", "provider", "所选模型不存在或当前账号无权使用", "请检查模型名称和访问权限，或切换模型。"
 	case has("upstream unavailable", "service unavailable", "bad gateway", "gateway timeout", "http 502", "http 503", "http 504", "status 502", "status 503", "status 504", "status code 502", "status code 503", "status code 504", "overloaded", "servers are currently busy"):
 		f.Code, f.Phase, f.Message, f.Suggestion = "UPSTREAM_UNAVAILABLE", "provider", "模型服务暂时不可用", "请稍后再试，或切换模型服务。"
-	case has("connection refused", "connection reset", "connection closed", "network interrupted", "network error", "network_error", "no such host", "dial tcp", "tls handshake", "tls: ", "i/o timeout", "broken pipe", "stream disconnected", "econnreset", "econnrefused", "unexpected eof"):
+	case has("connection refused", "connection reset", "connection closed", "network interrupted", "network error", "network_error", "no such host", "dial tcp", "tls handshake", "tls: ", "i/o timeout", "broken pipe", "stream disconnected", "econnreset", "econnrefused", "etimedout", "enotfound", "eai_again", "getaddrinfo", "unexpected eof"):
 		f.Code, f.Phase, f.Message, f.Suggestion = "NETWORK_ERROR", "connection", "CLI 与模型服务连接失败或连接中断", "请检查模型服务地址、网络与代理配置。"
 	default:
 		var exit *exec.ExitError
@@ -230,11 +230,27 @@ const assistantGenerationFailedMessage = "AI 助手生成失败，请稍后重�
 // `502 连接被拒绝 … (connect ECONNREFUSED …)` when the network or proxy is down.
 var assistantProviderStatusRe = regexp.MustCompile(`^[45][0-9]{2}\s`)
 
+// A status prefix alone does not tell a failed request from an answer that
+// explains one ("502 Bad Gateway 通常表示…", "429 次请求里…"). Beyond the
+// 400/403 rejections, a provider failure names the failing socket call
+// (`connect ECONNREFUSED 127.0.0.1:9`) or is a bare status line whose reason
+// phrase ends the line or is followed by a colon (`503 Service Unavailable:
+// upstream overloaded`).
+var (
+	assistantProviderSocketErrorRe = regexp.MustCompile(`\b(?:connect|getaddrinfo|read|write|socket)\s+E[A-Z]{3,}\b`)
+	assistantProviderStatusLineRe  = regexp.MustCompile(`(?i)^[45][0-9]{2}\s+(?:bad gateway|service unavailable|gateway time-?out|internal server error|too many requests|request time-?out|not found|unauthorized|forbidden|payload too large|unprocessable entity)\s*(?:[:：]|$)`)
+)
+
 // assistantProviderRejectionText reports whether an assistant text block is a
 // provider rejection or transport failure rather than narration, so only those
 // are carried into the missing-result error.
 func assistantProviderRejectionText(text string) bool {
 	text = strings.TrimSpace(text)
-	return assistantProviderStatusRe.MatchString(text) ||
-		assistantModelMissingRe.MatchString(text) || assistantAuthFailureText(text)
+	if strings.HasPrefix(text, "400 ") || strings.HasPrefix(text, "403 ") {
+		return true
+	}
+	if assistantProviderStatusRe.MatchString(text) && (assistantProviderSocketErrorRe.MatchString(text) || assistantProviderStatusLineRe.MatchString(text)) {
+		return true
+	}
+	return assistantModelMissingRe.MatchString(text) || assistantAuthFailureText(text)
 }

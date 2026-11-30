@@ -365,6 +365,47 @@ func TestAssistantCLIReportsModelRejectionFromAssistantText(t *testing.T) {
 // where generic-api-key rules pattern-match it.
 const mistypedCodeBuddyModel = "deepseek-v4.1-flsh"
 
+// The last assistant text is carried into a missing-result error only when it
+// is the provider's own failure line. An answer that happens to open with a
+// status code while explaining an HTTP error keeps the generic "interrupted,
+// retry" report instead of being read as a gateway or network failure.
+func TestAssistantCLIStatusPrefixNeedsProviderFailureShape(t *testing.T) {
+	for _, tc := range []struct {
+		name, text, want string
+	}{
+		{"refused connection", "502 连接被拒绝：可能是代理未启动或端口被拦截，请检查网络代理设置（connect ECONNREFUSED 127.0.0.1:9）", "NETWORK_ERROR"},
+		{"dns failure", "500 getaddrinfo ENOTFOUND copilot.tencent.com", "NETWORK_ERROR"},
+		{"status line", "503 Service Unavailable: upstream overloaded", "UPSTREAM_UNAVAILABLE"},
+		{"bare status line", "502 Bad Gateway", "UPSTREAM_UNAVAILABLE"},
+		{"rate limited", "429 Too Many Requests: rate limit exceeded", "RATE_LIMITED"},
+		{"model rejection", "400 model [" + mistypedCodeBuddyModel + "] service info not found", "MODEL_UNAVAILABLE"},
+		{"explains a gateway error", "502 Bad Gateway 通常表示网关拿不到上游响应，可以先看上游服务是否在线。", "MISSING_RESULT"},
+		{"explains a 404 with refused connections", "404 是因为路由没配好；日志里的 connection refused 是另一回事。", "MISSING_RESULT"},
+		{"counts requests", "429 次请求里有一半命中了 rate limit 告警。", "MISSING_RESULT"},
+		{"explains in English", "502 Bad Gateway usually means the gateway got no upstream answer.", "MISSING_RESULT"},
+		{"mentions a socket error", "500 多次请求失败，日志显示 ECONNREFUSED。", "MISSING_RESULT"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			bin := filepath.Join(dir, "codebuddy")
+			script := "#!/bin/sh\ncat <<'RESULT'\n" +
+				`{"type":"assistant","message":{"content":[{"type":"text","text":"` + tc.text + `"}]}}` + "\n" +
+				`{"type":"result","subtype":"error_during_execution","is_error":true,"result":""}` + "\nRESULT\n"
+			if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("AGENTFLOW_CODEBUDDY_BIN", bin)
+			_, _, err := runAssistantCLI(context.Background(), assistantCLIRequest{Prompt: "Reply with OK.", SessionRoot: dir}, domain.User{ID: 1, CodeBuddyAPIKey: "test-private-key"}, nil)
+			if err == nil {
+				t.Fatal("empty result was accepted")
+			}
+			if failure := classifyAssistantFailureText(domain.AssistantFailure{}, err, err.Error()); failure.Code != tc.want {
+				t.Fatalf("code=%s want %s message=%q err=%v", failure.Code, tc.want, failure.Message, err)
+			}
+		})
+	}
+}
+
 func TestTestCodeBuddyConnectionNamesInvalidModel(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "codebuddy")
