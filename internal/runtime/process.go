@@ -199,7 +199,7 @@ func compactCommand(args []string, credentialEnvKeys ...string) string {
 	for index := 0; index < len(safe); index++ {
 		value := safe[index]
 		if value == "-e" && index+1 < len(safe) {
-			if key, _, _ := strings.Cut(safe[index+1], "="); redact(key) {
+			if key, _, found := strings.Cut(safe[index+1], "="); found && redact(key) {
 				safe[index+1] = key + "=<redacted>"
 			}
 			index++
