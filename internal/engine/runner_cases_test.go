@@ -249,8 +249,11 @@ func TestRunnerDispatchEarlyAndCanceledPaths(t *testing.T) {
 	sb.credentials.Codex.APIKey = "key"
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := e.dispatchRunnerTask(ctx, r.ID, run, node, sb, "workspace", domain.ExecutorDefinition{ID: "codex", Kind: "codex"}, domain.AgentDefinition{ID: "a"}, domain.AgentAssetBundle{}, "prompt", "inv", runtime.InvocationOptions{GateResultPath: "gate.json"}, func(domain.TelemetryEvent) {}); !errors.Is(err, context.Canceled) {
+	if _, err := e.dispatchRunnerTask(ctx, r.ID, run, node, sb, "workspace", domain.ExecutorDefinition{ID: "codex", Kind: "codex"}, domain.AgentDefinition{ID: "a"}, domain.AgentAssetBundle{}, "prompt", "inv", runtime.InvocationOptions{GateResultPath: "gate.json", DisableBrowser: true}, func(domain.TelemetryEvent) {}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("dispatch cancel = %v", err)
+	}
+	if tasks := e.repo.RunnerTasks(); len(tasks) != 1 || tasks[0].Invocation == nil || !tasks[0].Invocation.DisableBrowser {
+		t.Fatal("runner task did not carry the browser opt-out")
 	}
 	ctx, cancel = context.WithCancel(context.Background())
 	cancel()

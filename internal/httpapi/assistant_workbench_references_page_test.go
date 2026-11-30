@@ -115,3 +115,47 @@ func TestWorkbenchReferencesGlobalScopeReturnsSortedPages(t *testing.T) {
 		t.Fatalf("last page = %v next=%d", got, next)
 	}
 }
+
+// The chat confirmation card names one ID at a time with type+q. The lookup
+// must find that object in the project (and built-in/shared LOOPs) and not
+// leak other kinds or other projects' private objects.
+func TestWorkbenchReferencesTypedLookupNamesOneObject(t *testing.T) {
+	h, u := workbenchFixture(t)
+	if err := h.repo.PutProject(domain.Project{ID: "other", Name: "Other", OwnerID: u.ID}); err != nil {
+		t.Fatal(err)
+	}
+	for _, wf := range []domain.WorkflowDefinition{
+		{ID: "sop-lookup-1", Name: "后端交付 LOOP", ProjectID: "workbench"},
+		{ID: "sop-lookup-2", Name: "别的项目 LOOP", ProjectID: "other"},
+	} {
+		if err := h.repo.PutWorkflow(wf); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.repo.PutAgent(domain.AgentDefinition{ID: "sop-lookup-1-agent", ProjectID: "workbench", Name: "同名前缀角色"}); err != nil {
+		t.Fatal(err)
+	}
+	lookup := func(typ, q string) []domain.AssistantReference {
+		t.Helper()
+		c, rec := workbenchContext(u, "GET", "/api/assistant/references?projectId=workbench&type="+typ+"&q="+q, bytes.NewBuffer(nil))
+		h.workbenchReferences(c)
+		if rec.Code != 200 {
+			t.Fatalf("%s %s: status=%d %s", typ, q, rec.Code, rec.Body.String())
+		}
+		var out []domain.AssistantReference
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	got := lookup("sop", "sop-lookup-1")
+	if len(got) != 1 || got[0].Type != "sop" || got[0].ID != "sop-lookup-1" || got[0].Name != "后端交付 LOOP" {
+		t.Fatalf("sop lookup = %+v", got)
+	}
+	if got := lookup("sop", "sop-lookup-2"); len(got) != 0 {
+		t.Fatalf("another project's private LOOP leaked: %+v", got)
+	}
+	if got := lookup("agent", "sop-lookup-1"); len(got) != 1 || got[0].Type != "agent" {
+		t.Fatalf("agent lookup = %+v", got)
+	}
+}

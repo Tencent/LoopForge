@@ -20,6 +20,12 @@ const (
 func composeHumanFeedback(reason, context string) string {
 	reason = strings.TrimSpace(reason)
 	context = strings.TrimSpace(context)
+	// The web folds the context into the reason as well as sending it on its
+	// own (withHumanContext), so the block is already there; appending it
+	// again would hand the agent and the timeline the same context twice.
+	if context != "" && strings.HasSuffix(reason, "\n\n人工补充上下文：\n"+context) {
+		return reason
+	}
 	if context != "" && len(context) > maxHumanContextBytes {
 		context = context[:maxHumanContextBytes]
 	}

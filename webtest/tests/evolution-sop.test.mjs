@@ -132,7 +132,7 @@ test('SOP workbench home: filters, search, preferences priority dialog, polling 
     makeSopSummary({
       workflowId: 'wf-feat', workflowName: '需求研发交付', currentVersion: 'v2',
       enabled: true, preferences: ['tokens', 'clean', 'duration'], batchSize: 15, model: '',
-      stage: 'optimize', pendingRuns: 15, lastRunNote: '最近 1 次 · SOP 轨迹效率异常',
+      stage: 'optimize', pendingRuns: 15, lastRunNote: '最近 1 次 · LOOP 轨迹效率异常',
       latestMetrics: { runs: 0 },
     }),
     makeSopSummary({
@@ -191,7 +191,7 @@ test('SOP workbench home: filters, search, preferences priority dialog, polling 
   assert.equal(app.evaluate('evoPollInteractionPaused()'), true, 'focused search must pause polling redraws');
   search.value = '不存在的关键词';
   search.dispatchEvent(new app.window.Event('input', { bubbles: true }));
-  assert.match($('#evoSopListHost').textContent, /暂无匹配的 SOP/);
+  assert.match($('#evoSopListHost').textContent, /暂无匹配的 LOOP/);
   $('[data-evo-sop-reset]').click();
   assert.equal(app.document.querySelectorAll('.evo-sop-row').length, 3);
 
@@ -280,7 +280,7 @@ test('SOP workbench home: filters, search, preferences priority dialog, polling 
   app.router.get('/api/evolution/overview?projectId=project-1', { ...overview, sops: [] });
   await app.evaluate('evoRefresh().then(evoRender)');
   await settle(4);
-  assert.match($('#evoSopListHost').textContent, /当前项目暂无 SOP/);
+  assert.match($('#evoSopListHost').textContent, /当前项目暂无 LOOP/);
 });
 
 test('SOP workbench detail: canvas trend, versions rollback labels, gray publish guard, change split/inline diff, and actions', async (t) => {
@@ -375,13 +375,26 @@ test('SOP workbench detail: canvas trend, versions rollback labels, gray publish
   await settle(5);
   assert.ok(app.router.calls.some(c => c.method === 'POST' && c.path === '/api/evolution/proposals/evp-opt/approve' && c.body?.mode === 'canary'));
 
-  // Verify drafting, validating, pending-unpassed, monitor-failed, monitor-ready, monitor-waiting, paused, and empty data callouts
+  // Verify drafting, validating, reflect-refine rounds, sleeping + wake, pending-unpassed, monitor-failed, monitor-ready, monitor-waiting, paused, and empty data callouts
+  app.router.post('/api/evolution/sops/wf-bug/wake', () => ({ workflowId: 'wf-bug', enabled: true, consecutiveNoGain: 0, sleepStage: 0 }));
+  app.router.put('/api/evolution/budget', ({ body }) => ({
+    dailyTokenLimit: body.dailyTokenLimit,
+    monthlyTokenLimit: body.monthlyTokenLimit,
+    dailyUsedTokens: 12000,
+    monthlyUsedTokens: 45000,
+    exceeded: false,
+  }));
   const variants = [
     { enabled: false, stage: 'monitor', activeProposal: null },
+    { stage: 'sleeping', activeProposal: null, consecutiveNoGain: 3, sleepStage: 1, sleepingUntil: '2026-11-28T00:00:00Z', sleepReason: '连续 3 次优化未产生有效收益，已自动休眠 1 天' },
     { stage: 'optimize', activeProposal: { id: 'p-d', status: 'drafting', title: '生成中' } },
+    { stage: 'optimize', activeProposal: { id: 'p-dr', status: 'drafting', title: '反思修正中', refineRound: 1, refineHistory: [{ round: 1, verdict: 'P1 省 Token 未达标' }] } },
     { stage: 'optimize', activeProposal: { id: 'p-v', status: 'validating', title: '回放中', summary: { finished: 1, total: 3 } } },
+    { stage: 'optimize', activeProposal: { id: 'p-vr', status: 'validating', title: '二次回放', refineRound: 1, summary: { finished: 2, total: 3 } } },
+    { stage: 'optimize', activeProposal: { id: 'p-pr', status: 'pending', title: '反思通过', refineRound: 1, candidateContent: 'better', summary: { passed: true, verdict: '通过（P1 省 Token 达标）' } } },
     { stage: 'optimize', activeProposal: { id: 'p-u', status: 'pending', summary: { passed: false } } },
-    { stage: 'monitor', activeProposal: null, lastProposal: { id: 'p-f', status: 'failed', error: '模型不可用' } },
+    { stage: 'monitor', activeProposal: null, lastProposal: { id: 'p-f', status: 'failed', error: '模型不可用', refineRound: 1 } },
+    { stage: 'monitor', activeProposal: null, lastProposal: null, pendingRuns: 10, batchSize: 10, autoBlockReason: '策略配置人未配置个人模型 Key' },
     { stage: 'monitor', activeProposal: null, lastProposal: null, pendingRuns: 10, batchSize: 10 },
     { stage: 'monitor', activeProposal: null, lastProposal: null, pendingRuns: 2, batchSize: 10, latestMetrics: { runs: 12 }, versions: [], grayRounds: [], changeFiles: [], recentEdits: [], problems: [] },
   ];
@@ -389,6 +402,12 @@ test('SOP workbench detail: canvas trend, versions rollback labels, gray publish
     app.router.get('/api/evolution/sops/wf-bug?projectId=project-1', makeDetail(v));
     await app.evaluate('evoSOPLoadDetail(evoSOPState.view)');
     await settle(3);
+    if (v.stage === 'sleeping') {
+      assert.match($('#evoSopDetailPage').textContent, /自动进化休眠中/);
+      $('[data-evo-sop-wake="wf-bug"]').click();
+      await settle(4);
+      assert.ok(app.router.calls.some(c => c.method === 'POST' && c.path === '/api/evolution/sops/wf-bug/wake'));
+    }
   }
   // Empty chart message & empty tables
   assert.equal($('#evoSopTrendCanvas').hidden, true);
@@ -398,12 +417,23 @@ test('SOP workbench detail: canvas trend, versions rollback labels, gray publish
   $('[data-evo-sop-tab="change"]').click();
   assert.match($('#evoSopDetailPage').textContent, /本轮尚未生成修改文件/);
 
-  // Manual trigger optimize button from monitor stage
+  // Manual trigger optimize button from monitor stage: queued response surfaces persistent notice, error response surfaces persistent notice, normal response succeeds
   app.router.get('/api/evolution/sops/wf-bug?projectId=project-1', makeDetail({
     stage: 'monitor', activeProposal: null, lastProposal: null, pendingRuns: 10, batchSize: 10,
   }));
+  app.router.post('/api/evolution/sops/wf-bug/optimize', () => ({ status: 'queued', queueId: 'evq-1', message: '关联资产正处于发布后观察期，已加入排队' }));
   await app.evaluate('evoSOPLoadDetail(evoSOPState.view)');
   await settle(3);
+  $('[data-evo-sop-optimize="wf-bug"]').click();
+  await settle(5);
+  assert.match($('#evoSopDetailPage').textContent, /已加入优化排队/);
+
+  app.router.post('/api/evolution/sops/wf-bug/optimize', { status: 409, body: { error: '暂无私有角色' } });
+  $('[data-evo-sop-optimize="wf-bug"]').click();
+  await settle(5);
+  assert.match($('#evoSopDetailPage').textContent, /暂无私有角色/);
+
+  app.router.post('/api/evolution/sops/wf-bug/optimize', () => ({ id: 'evp-new', status: 'drafting' }));
   $('[data-evo-sop-optimize="wf-bug"]').click();
   await settle(5);
   assert.ok(app.router.calls.some(c => c.method === 'POST' && c.path === '/api/evolution/sops/wf-bug/optimize'));
@@ -418,8 +448,196 @@ test('SOP workbench detail: canvas trend, versions rollback labels, gray publish
   await settle(4);
   assert.ok($('#evoSopDetailTitle'));
 
-  // Back to list
+  // Back to list and test project budget dialog save
   $('[data-evo-sop-back]').click();
   await settle(4);
   assert.equal($('#evoSopDetailPage'), null);
+  $('[data-evo-budget-open]').click();
+  $('#evoBudgetDaily').value = '100000';
+  $('#evoBudgetMonthly').value = '500000';
+  $('#evoBudgetForm').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle(4);
+  assert.ok(app.router.calls.some(c => c.method === 'PUT' && c.path === '/api/evolution/budget' && c.body?.dailyTokenLimit === 100000));
+});
+
+test('evolution SOP: three-layer scorer trace, semantic judge, auto-release guard, and one-sentence assertion dialog', async (t) => {
+  const summaryNoAssert = makeSopSummary({
+    stage: 'optimize',
+    assertionCount: 0,
+    autoReleaseAllowed: false,
+    latestMetrics: {
+      runs: 5, totalTokens: 500000, avgTokens: 100000, totalTools: 30, avgTools: 6,
+      avgDuration: 45, cleanCount: 5, cleanRate: 1, score: 86, scoredRuns: 5,
+      scoreSource: 'process_v1', scorerVersion: 'v1.0', baselineReady: true, baselineScore: 77,
+    },
+  });
+  const detailPayload = makeDetail({
+    ...summaryNoAssert,
+    assertions: [],
+    latestScoreTrace: [
+      { dimension: 'tokens', label: '省 Token', delta: 6, reason: 'Token 100k（较基线 140k 降 29%），加 6 分', eventRef: 'run.usage' },
+      { dimension: 'tools', label: '重复调用', delta: -2, reason: '重复工具调用（read_file ×3），扣 2 分', eventRef: 'read_file ×3' },
+      { dimension: 'control', label: '返工', delta: 0, reason: '无返工', eventRef: 'node:code' },
+    ],
+    versions: [
+      { version: 'v1', current: true, metrics: summaryNoAssert.latestMetrics },
+    ],
+    activeProposal: {
+      id: 'evp-3l',
+      status: 'pending',
+      title: '三层衡量器验证提案',
+      candidateContent: 'better prompt',
+      autoReleaseBlocked: '该 SOP 未配置结果验收规则，按安全策略仅限人工发布',
+      semanticJudge: { consistent: true, winner: 'new', summary: 'AI 换序双评一致（2/2）：候选版内容质量更优（仅供参考）' },
+      summary: { passed: true, fixed: 0, unchanged: 3, verdict: '通过（P1 省 Token 达标）' },
+    },
+  });
+
+  const app = await loadApp({
+    routes: [
+      {
+        method: 'GET', path: '/api/evolution/overview?projectId=project-1',
+        body: {
+          projectId: 'project-1', autoEnabled: true,
+          budget: { dailyTokenLimit: 0, monthlyTokenLimit: 0 },
+          sops: [summaryNoAssert],
+          findings: [], validating: [], pending: [], queue: [], trial: [], recent: [], health: [], policies: [],
+        },
+      },
+      { method: 'GET', path: '/api/evolution/findings?projectId=project-1', body: [] },
+      { method: 'GET', path: '/api/evolution/samples?projectId=project-1', body: [] },
+      { method: 'GET', path: '/api/evolution/sops/wf-bug?projectId=project-1', body: detailPayload },
+    ],
+  });
+  t.after(app.close);
+  mockCanvas2D(app);
+  const $ = (s) => app.document.querySelector(s);
+
+  await app.evaluate(`state.projectFilter='project-1';switchView('evolution');renderEvolutionView()`);
+  await settle(5);
+
+  // Home auto-guard notice shows when autoEnabled=true and enabled LOOP lacks assertions.
+  assert.match($('#evolutionBody').textContent, /1 条已开启进化的 LOOP 未配置结果验收/);
+
+  // Open detail: default view hides assertion prompt, displays process_v1 score, semantic reference, and auto-release guard.
+  $('[data-evo-sop-open="wf-bug"]').click();
+  await settle(5);
+  assert.match($('#evoSopDetailPage').textContent, /结果验收 · 未配置/);
+  assert.match($('#evoSopDetailPage').textContent, /纯规则 v1\.0 · 基线 77/);
+  assert.match($('#evoSopDetailPage').textContent, /AI 语义参考/);
+  assert.match($('#evoSopDetailPage').textContent, /去配 1 句验收/);
+
+  // Toggle event-level score trace strip open and closed.
+  $('[data-evo-sop-trace-toggle]').click();
+  await settle(2);
+  assert.match($('#evoSopDetailPage').textContent, /过程分事件溯源/);
+  assert.match($('#evoSopDetailPage').textContent, /重复工具调用（read_file ×3），扣 2 分/);
+  $('[data-evo-sop-trace-toggle]').click();
+  await settle(2);
+  assert.equal($('.evo-sop-trace-strip'), null);
+
+  // Open one-sentence assertion dialog.
+  $('[data-evo-sop-assert-open="wf-bug"]').click();
+  await settle(2);
+  assert.ok($('#evoSopAssertDialog'));
+
+  // Empty prompt shows validation error.
+  $('#evoSopAssertPrompt').value = '';
+  $('[data-evo-sop-assert-gen]').click();
+  await settle(2);
+  assert.equal($('#evoSopAssertError').hidden, false);
+
+  // Generate via example chip (returns one passing + one failing backtest candidate).
+  app.router.post('/api/evolution/sops/wf-bug/assertions/generate', () => ({
+    source: 'rule',
+    candidates: [
+      {
+        assertion: { id: 'eva-1', kind: 'json_valid', name: '必须产出合法 triage.json', enabled: true, path: 'triage.json', expression: 'artifact("triage.json").isValidJSON()' },
+        expression: 'artifact("triage.json").isValidJSON()',
+        testedRuns: 3, passedRuns: 3, allPassed: true,
+      },
+      {
+        assertion: { id: 'eva-bad', kind: 'artifact_exists', name: '必须产出 report.pdf', enabled: true, path: 'report.pdf', expression: 'artifact.exists("report.pdf")' },
+        expression: 'artifact.exists("report.pdf")',
+        testedRuns: 3, passedRuns: 0, allPassed: false,
+      },
+    ],
+  }));
+  $('[data-evo-sop-assert-example]').click();
+  await settle(4);
+  assert.match($('#evoSopAssertCandidates').textContent, /历史回测 3\/3 ✓/);
+  assert.match($('#evoSopAssertCandidates').textContent, /历史回测 0\/3 ⚠/);
+
+  // Ignore the failing candidate, add the passing one.
+  $('[data-evo-sop-assert-drop-cand="1"]').click();
+  await settle(1);
+  $('[data-evo-sop-assert-add-cand="0"]').click();
+  await settle(1);
+  assert.equal($('#evoSopAssertCount').textContent, '1');
+  assert.match($('#evoSopAssertFootStatus').textContent, /支持自动发布/);
+
+  // Enter key triggers generation; empty candidates & error response both surface errors cleanly.
+  app.router.post('/api/evolution/sops/wf-bug/assertions/generate', () => ({ source: 'rule', candidates: [] }));
+  $('#evoSopAssertPrompt').value = '任意一句';
+  $('#evoSopAssertPrompt').dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  await settle(4);
+  assert.match($('#evoSopAssertError').textContent, /未生成可用规则/);
+
+  app.router.post('/api/evolution/sops/wf-bug/assertions/generate', { status: 400, body: { error: '无法解析规则' } });
+  $('[data-evo-sop-assert-gen]').click();
+  await settle(4);
+  assert.match($('#evoSopAssertError').textContent, /无法解析规则/);
+
+  // Suggest from historical runs (both success and empty/error paths).
+  app.router.post('/api/evolution/sops/wf-bug/assertions/suggest', () => ({
+    candidates: [{
+      assertion: { id: 'eva-s1', kind: 'gate_verdict', name: '所有门禁通过', enabled: true, expression: 'gate.verdict == "pass"' },
+      expression: 'gate.verdict == "pass"',
+      testedRuns: 0, passedRuns: 0, allPassed: true,
+    }],
+  }));
+  $('[data-evo-sop-assert-suggest]').click();
+  await settle(4);
+  assert.match($('#evoSopAssertCandidates').textContent, /暂无历史样本/);
+  $('[data-evo-sop-assert-add-cand="0"]').click();
+  await settle(1);
+  assert.equal($('#evoSopAssertCount').textContent, '2');
+
+  // Remove one rule, then save assertions (error path first, then success path).
+  $('[data-evo-sop-assert-remove="1"]').click();
+  await settle(1);
+  assert.equal($('#evoSopAssertCount').textContent, '1');
+
+  app.router.put('/api/evolution/sops/wf-bug/assertions', { status: 400, body: { error: '保存失败' } });
+  $('#evoSopAssertForm').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle(4);
+  assert.match($('#evoSopAssertError').textContent, /保存失败/);
+
+  app.router.put('/api/evolution/sops/wf-bug/assertions', () => ({
+    assertions: [{ id: 'eva-1', kind: 'json_valid', name: '必须产出合法 triage.json', enabled: true }],
+    assertionCount: 1,
+    autoReleaseAllowed: true,
+    warnings: ['规则「必须产出合法 triage.json」在最近 3 次历史成功运行上均未通过（0/3）'],
+  }));
+  app.router.get('/api/evolution/sops/wf-bug?projectId=project-1', { ...detailPayload, assertionCount: 1, autoReleaseAllowed: true });
+  $('#evoSopAssertForm').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle(5);
+  assert.ok(app.router.calls.some(c => c.method === 'PUT' && c.path === '/api/evolution/sops/wf-bug/assertions'));
+  assert.match($('#evoSopDetailPage').textContent, /结果验收 · 1 条 ✓/);
+
+  // Close button works cleanly; busy/mismatched workflowId optimize responses never false-toast success.
+  $('[data-evo-sop-assert-open="wf-bug"]').click();
+  $('[data-evo-sop-assert-close]').click();
+  app.router.get('/api/evolution/sops/wf-bug?projectId=project-1', makeDetail({ stage: 'monitor', activeProposal: null, lastProposal: null }));
+  await app.evaluate('evoSOPLoadDetail(evoSOPState.view)');
+  await settle(3);
+  app.router.post('/api/evolution/sops/wf-bug/optimize', () => ({ status: 'busy', message: '关联角色正被其他优化占用' }));
+  $('[data-evo-sop-optimize="wf-bug"]').click();
+  await settle(4);
+  assert.match($('#evoSopDetailPage').textContent, /关联角色正被其他优化占用/);
+
+  app.router.post('/api/evolution/sops/wf-bug/optimize', () => ({ id: 'evp-other', workflowId: 'wf-other', status: 'canary' }));
+  $('[data-evo-sop-optimize="wf-bug"]').click();
+  await settle(4);
+  assert.match($('#evoSopDetailPage').textContent, /关联角色正被另一条 LOOP/);
 });
