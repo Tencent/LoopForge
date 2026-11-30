@@ -69,10 +69,12 @@ function squadHistoryHTML(run){
     const turn=run.nodes?.[node.id],decision=turn?.squadDecision;
     const next=wf.squad.members.find(m=>m.id===decision?.to);
     const limitReached=decision?.action==='handoff'&&turn?.status==='failed'&&wf.nodes.length>=wf.squad.maxTurns&&wf.nodes[wf.nodes.length-1].id===node.id;
-    // Role names and the agent's summary are user data: keep i18n.js from rewriting them.
-    const who=name=>`<span data-i18n-data>${escapeHTML(name)}</span>`;
+    // Role names, turn names and the agent's summary are user data. A name can
+    // equal a dictionary key ("代码审查员"), which data-i18n-data still
+    // translates as a whole string, so skip them like other user-named items.
+    const who=name=>`<span data-i18n-skip>${escapeHTML(name)}</span>`;
     const action=limitReached?escapeHTML(lfT('轮次已用尽，未交给 ','Turn limit reached; no handoff to '))+who(next?.name||decision.to):next?escapeHTML(lfT('交给 ','Handoff to '))+who(next.name):escapeHTML(({finish:lfT('提交交付结果','Submitted result'),blocked:lfT('受阻','Blocked')})[decision?.action]||statusText(turn?.status)||'待执行');
-    return `<li><strong data-i18n-data>${escapeHTML(node.name)}</strong> · ${action}${decision?.summary?`<p data-i18n-data>${escapeHTML(decision.summary)}</p>`:''}</li>`;
+    return `<li><strong data-i18n-skip>${escapeHTML(node.name)}</strong> · ${action}${decision?.summary?`<p data-i18n-skip>${escapeHTML(decision.summary)}</p>`:''}</li>`;
   });
   return `<section class="squad-history"><h3>${lfT('小队交接','Squad handoffs')} · ${wf.nodes.length}/${wf.squad.maxTurns} ${lfT('轮','turns')}</h3><ol>${rows.join('')}</ol></section>`;
 }

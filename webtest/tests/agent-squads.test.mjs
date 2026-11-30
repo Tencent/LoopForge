@@ -91,9 +91,46 @@ test('English squad history keeps role names and handoff summaries as written', 
   })()`);
   const { document, window } = app;
   // Translate the rows the way i18n.js's MutationObserver would.
-  const english = el => [...el.childNodes].map(n => n.nodeType === 3 ? window.lfTranslate(n.textContent) : n.closest?.('[data-i18n-data]') ? n.textContent : english(n)).join('');
+  const english = el => [...el.childNodes].map(n => n.nodeType === 3 ? window.lfTranslate(n.textContent) : n.closest?.('[data-i18n-data],[data-i18n-skip]') ? n.textContent : english(n)).join('');
   const rows = [...document.querySelectorAll('#squadHost li')];
   assert.equal(window.lfTranslate(summary) === summary, false, 'the dictionary would rewrite this summary');
   assert.equal(english(rows[0]), `1 · 写手 · Handoff to 审阅${summary}`);
   assert.equal(english(rows[1]).startsWith('2 · 审阅 · '), true);
+});
+
+test('English squad history keeps role names that equal dictionary keys, translated by the real i18n.js', async (t) => {
+  const { readFile } = await import('node:fs/promises');
+  const path = await import('node:path');
+  const vm = await import('node:vm');
+  const { JSDOM } = await import('jsdom');
+  const { WEB_ROOT } = await import('../lib/load-app.mjs');
+  const app = await loadApp({lang:'en'});
+  t.after(app.close);
+  // Every role name and the summary below is also a whole dictionary key.
+  const html = app.evaluate(`(() => {
+    const nodes = [{id:'t1', name:'1 · 需求分析师', type:'agent'},{id:'t2', name:'代码审查员', type:'agent'},{id:'t3', name:'3 · 测试工程师', type:'agent'}];
+    const members = [{id:'pm',name:'需求分析师'},{id:'cr',name:'代码审查员'},{id:'qa',name:'测试工程师'}];
+    const run={id:'r',workflowSnapshot:{squad:{maxTurns:3,members},nodes,edges:[]},
+      nodes:{t1:{status:'succeeded',squadDecision:{action:'handoff',to:'cr',summary:'代码审查'}},
+             t2:{status:'succeeded',squadDecision:{action:'handoff',to:'qa',summary:'请测试 invoice.py'}},
+             t3:{status:'failed',squadDecision:{action:'handoff',to:'pm',summary:'需求分析师'}}}};
+    return squadHistoryHTML(run);
+  })()`);
+  const dom = new JSDOM('<html data-lang="en"><body></body></html>', { runScripts: 'outside-only', url: 'http://127.0.0.1/' });
+  t.after(() => dom.window.close());
+  for (const file of ['i18n-en.js', 'i18n.js']) {
+    new vm.Script(await readFile(path.join(WEB_ROOT, file), 'utf8'), { filename: file }).runInContext(dom.getInternalVMContext());
+  }
+  const host = dom.window.document.createElement('div');
+  host.innerHTML = html;
+  dom.window.document.body.append(host);
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
+  const rows = [...host.querySelectorAll('li')].map((li) => li.textContent.replace(/\s+/g, ' ').trim());
+  assert.equal(dom.window.lfTranslate('代码审查员'), 'Code reviewer', 'the dictionary would rewrite this role name');
+  assert.deepEqual(rows, [
+    '1 · 需求分析师 · Handoff to 代码审查员代码审查',
+    '代码审查员 · Handoff to 测试工程师请测试 invoice.py',
+    '3 · 测试工程师 · Turn limit reached; no handoff to 需求分析师需求分析师',
+  ]);
+  assert.match(host.querySelector('h3').textContent, /Squad handoffs · 3\/3 turns/);
 });
