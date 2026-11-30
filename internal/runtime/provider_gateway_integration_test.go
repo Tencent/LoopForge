@@ -1,19 +1,23 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/mcpserver"
 )
 
 // Opt-in: exercises installed native CLIs against a local, zero-cost gateway.
@@ -94,11 +98,12 @@ func TestNativeProviderCustomGateway(t *testing.T) {
 			workspace := t.TempDir()
 			ex := domain.ExecutorDefinition{Binary: bin, Args: args, Kind: kind, Model: "gateway-test-model"}
 			// Use the same preparation and closed credential binding as real LOOP nodes.
-			compiled := compiledConfig{AgentRoot: ".agentflow/test"}
-			if err := os.MkdirAll(workspace+"/.agentflow/test", 0700); err != nil {
-				t.Fatal(err)
+			var assets domain.AgentAssetBundle
+			if kind == "codex" {
+				assets.MCPServers = []domain.MCPServerDefinition{authenticatedGatewayTestMCP(t)}
 			}
-			if err := os.WriteFile(workspace+"/.agentflow/test/agent-system.md", []byte("Reply GATEWAY_OK. Do not call tools."), 0600); err != nil {
+			compiled, err := materialize(workspace, "gateway", ex, domain.AgentDefinition{ID: "test"}, assets)
+			if err != nil {
 				t.Fatal(err)
 			}
 			command, err := providerForKind(kind).Prepare(providerInvocation{Executor: ex, Compiled: compiled, Prompt: "Reply GATEWAY_OK.", Driver: "local"})
@@ -124,5 +129,41 @@ func TestNativeProviderCustomGateway(t *testing.T) {
 			}
 			t.Logf("%s: custom endpoint, user API key and model verified (%d requests)", kind, requests)
 		})
+	}
+}
+
+// Run the platform's MCP handler behind the same bearer challenge as /mcp.
+func authenticatedGatewayTestMCP(t *testing.T) domain.MCPServerDefinition {
+	t.Helper()
+	const auth = "Bearer local-mcp-fixture"
+	var unauthorized atomic.Int32
+	var listed atomic.Bool
+	handler := mcpserver.New(nil).HTTPHandler()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != auth || r.Header.Get("X-Project.Id") != "demo" {
+			if r.Method == http.MethodPost {
+				unauthorized.Add(1)
+			}
+			w.Header().Set("WWW-Authenticate", `Bearer realm="AgentFlow"`)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		var body bytes.Buffer
+		r.Body = io.NopCloser(io.TeeReader(r.Body, &body))
+		handler.ServeHTTP(w, r)
+		var request struct{ Method string }
+		if json.Unmarshal(body.Bytes(), &request) == nil && request.Method == "tools/list" {
+			listed.Store(true)
+		}
+	}))
+	t.Cleanup(func() {
+		server.Close()
+		if unauthorized.Load() != 0 || !listed.Load() {
+			t.Errorf("Codex HTTP MCP returned %d HTTP 401 responses, authenticated tools/list = %t", unauthorized.Load(), listed.Load())
+		}
+	})
+	return domain.MCPServerDefinition{
+		ID: domain.PlatformMCPServerID, Transport: "http", URL: server.URL + "/mcp",
+		Headers: map[string]string{"Authorization": auth, "X-Project.Id": "demo"},
 	}
 }

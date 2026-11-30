@@ -2,6 +2,8 @@ package runtime
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,7 +16,12 @@ type codexProvider struct{ baseProvider }
 func (codexProvider) Kind() string { return "codex" }
 
 func (codexProvider) Materialize(ctx *providerMaterializeContext) error {
-	ctx.Compiled.Args = append(ctx.Compiled.Args, codexConfigArgs(string(ctx.Content), ctx.SkillPaths, ctx.MCPServers)...)
+	args, headerEnv, err := codexConfigArgs(string(ctx.Content), ctx.SkillPaths, ctx.MCPServers)
+	if err != nil {
+		return err
+	}
+	ctx.Compiled.Args = append(ctx.Compiled.Args, args...)
+	ctx.Compiled.codexMCPHeaderEnv = headerEnv
 	ctx.Compiled.Args = append(ctx.Compiled.Args, codexHookConfigArgs(ctx.Compiled.Hooks)...)
 	return nil
 }
@@ -41,7 +48,14 @@ func (codexProvider) Prepare(in providerInvocation) (CommandSpec, error) {
 		// `resume` is a subcommand of `codex exec`; all exec options must precede it.
 		argv = append(argv, "resume", sessionID)
 	}
-	return CommandSpec{Argv: append(argv, positionalPrompt(in)), Provider: "codex", CredentialBindings: []CredentialBinding{BindCodex, BindGit, BindMCP}, PrivateHome: true}, nil
+	return CommandSpec{
+		Argv:               append(argv, positionalPrompt(in)),
+		Provider:           "codex",
+		CredentialBindings: []CredentialBinding{BindCodex, BindGit, BindMCP},
+		PrivateHome:        true,
+		environment:        in.Compiled.codexMCPHeaderEnv,
+		credentialEnvKeys:  slices.Sorted(maps.Keys(in.Compiled.codexMCPHeaderEnv)),
+	}, nil
 }
 
 func dropCodexResumeArgs(argv []string) []string {
@@ -139,7 +153,7 @@ func (codexProvider) SandboxRequirements() SandboxRequirements {
 	return SandboxRequirements{PrivateHome: true}
 }
 
-func codexConfigArgs(instructions string, skillPaths []string, servers []domain.MCPServerDefinition) []string {
+func codexConfigArgs(instructions string, skillPaths []string, servers []domain.MCPServerDefinition) ([]string, map[string]string, error) {
 	args := []string{
 		"-c", "developer_instructions=" + strconv.Quote(instructions),
 		// core keeps PATH/HOME/USER/SHELL/TERM/LANG and drops everything else,
@@ -153,19 +167,55 @@ func codexConfigArgs(instructions string, skillPaths []string, servers []domain.
 		}
 		args = append(args, "-c", "skills.config=["+strings.Join(entries, ", ")+"]")
 	}
-	for _, m := range servers {
-		args = append(args, codexMCPServerArgs(m)...)
+	// Codex applies the last URL for a normalized ID. Take its whole
+	// definition so an earlier endpoint's headers cannot follow that URL.
+	last := make(map[string]int, len(servers))
+	for i, m := range servers {
+		last[safeID(m.ID)] = i
 	}
-	return args
+	headerEnv := map[string]string{}
+	for i, m := range servers {
+		if last[safeID(m.ID)] != i {
+			continue
+		}
+		serverArgs, err := codexMCPServerArgs(m, headerEnv)
+		if err != nil {
+			return nil, nil, err
+		}
+		args = append(args, serverArgs...)
+	}
+	return args, headerEnv, nil
 }
 
 // codexMCPServerArgs renders one MCP server as Codex `-c mcp_servers.<id>.*`
 // overrides; env keys are sorted so the argv is deterministic.
-func codexMCPServerArgs(m domain.MCPServerDefinition) []string {
+func codexMCPServerArgs(m domain.MCPServerDefinition, headerEnv map[string]string) ([]string, error) {
 	var args []string
 	prefix := "mcp_servers." + safeID(m.ID) + "."
 	if m.Transport == "http" {
 		args = append(args, "-c", prefix+"url="+strconv.Quote(m.URL))
+		headers, err := httpMCPHeaders(m)
+		if err != nil {
+			return nil, err
+		}
+		var bindings, empty []string
+		for _, key := range slices.Sorted(maps.Keys(headers)) {
+			value := headers[key]
+			if strings.Trim(value, " \t") == "" {
+				// Codex skips blank environment values. Preserve explicit empty headers.
+				empty = append(empty, fmt.Sprintf("%q = %q", key, value))
+				continue
+			}
+			name := fmt.Sprintf("AGENTFLOW_CODEX_MCP_HEADER_%d_SECRET", len(headerEnv))
+			headerEnv[name] = value
+			bindings = append(bindings, fmt.Sprintf("%q = %q", key, name))
+		}
+		if len(bindings) > 0 {
+			args = append(args, "-c", prefix+"env_http_headers={ "+strings.Join(bindings, ", ")+" }")
+		}
+		if len(empty) > 0 {
+			args = append(args, "-c", prefix+"http_headers={ "+strings.Join(empty, ", ")+" }")
+		}
 	} else {
 		args = append(args, "-c", prefix+"command="+strconv.Quote(m.Command))
 		if cwd := MCPRuntimeWorkingDirectory(m); cwd != "" {
@@ -195,5 +245,5 @@ func codexMCPServerArgs(m domain.MCPServerDefinition) []string {
 	if m.TimeoutSec > 0 {
 		args = append(args, "-c", fmt.Sprintf("%stool_timeout_sec=%d.0", prefix, m.TimeoutSec))
 	}
-	return args
+	return args, nil
 }

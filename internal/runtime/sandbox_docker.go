@@ -190,14 +190,18 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 	if command.Stdin != nil || isManagedClaude(command) {
 		args = append(args, "-i")
 	}
+	secretEnv := mergeEnvironmentMaps(command.projectCredentialEnv)
+	for _, name := range command.credentialEnvKeys {
+		secretEnv[name] = command.environment[name]
+	}
 	for _, environment := range appendEnvironment(nil, s.profile.Environment, command.environment) {
 		name, _, _ := strings.Cut(environment, "=")
-		if _, secret := command.projectCredentialEnv[name]; secret {
+		if _, secret := secretEnv[name]; secret {
 			continue
 		}
 		args = append(args, "-e", environment)
 	}
-	for name := range command.projectCredentialEnv {
+	for name := range secretEnv {
 		// Docker CLI reads the value from its own environment. Its command
 		// line and the long-lived container config only see variable names.
 		args = append(args, "-e", name)
@@ -228,8 +232,8 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 	}
 	args = append(args, argv...)
 	cmd := exec.CommandContext(ctx, "docker", args...)
-	if len(command.projectCredentialEnv) > 0 {
-		cmd.Env = appendEnvironment(os.Environ(), command.projectCredentialEnv)
+	if len(secretEnv) > 0 {
+		cmd.Env = appendEnvironment(os.Environ(), secretEnv)
 	}
 	cmd.Stdin = command.Stdin
 	return runCommand(cmd, sink, command)
