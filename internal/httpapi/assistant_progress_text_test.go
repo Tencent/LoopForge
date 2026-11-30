@@ -219,6 +219,8 @@ func TestAssistantMultiLinePlanBeforeToolsStillContinues(t *testing.T) {
 		{"until goal", "until-step", `我先看一下。\n直到单测全部通过。`},
 		{"attributive 有", "attributive-step", `我先看一下。\n合并有冲突的分支。`},
 		{"announced plan list", "announced-plan-list", `我先说一下：\n1. 读取配置\n2. 运行测试`},
+		{"announced answer then steps", "announced-then-steps", `我先说结论，再展开原因。`},
+		{"announced result then check", "announced-result-then-check", `我先汇报结果，接着检查日志。`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runMultiLinePlanCase(t, tc.session, tc.plan, "2", "均在正常运行")
@@ -396,6 +398,19 @@ func TestAssistantProgressOnlyRequiresPlanLines(t *testing.T) {
 		{"我先说结论：可以合并。", false},
 		{"我先说结论，可以合并。", false},
 		{"我先说结论。", true},
+		// An announcement followed only by the next steps has not given the
+		// answer yet; a colon, or any clause that is not a step, has.
+		{"我先说结论，再展开原因。", true},
+		{"我先给出结论，再说明依据。", true},
+		{"我先说一下结论，然后继续排查日志。", true},
+		{"我先汇报结果，接着检查日志。", true},
+		{"我先说结论，再展开原因，然后给出改法。", true},
+		{"我先说结论，再说原因：缓存过期。", false},
+		{"我先说结论，再说原因，缓存过期。", false},
+		{"我先说结论：再等等就好。", false},
+		{"我先说结论，可以合并，再补测试。", false},
+		{"我先说结论，再展开原因。\n可以合并。", false},
+		{"我先说结论，然后跑了测试。", false},
 		// A short verdict after the opener is the answer.
 		{"我先看一下。\n重启服务就能恢复。", false},
 		{"我先看一下。\n稍后会自动恢复。", false},

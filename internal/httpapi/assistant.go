@@ -1194,8 +1194,9 @@ func assistantProgressOnly(message string, messages []assistantMessage) bool {
 			}
 			opened, announced = true, assistantAnnouncesAnswer(line)
 			firm = announced && assistantAnswerFirm.MatchString(line)
-			// "我先说结论：可以合并。" carries the answer on its opening line.
-			if firm && assistantAnnouncementRest(line) != "" {
+			// "我先说结论：可以合并。" carries the answer on its opening line;
+			// "我先说结论，再展开原因。" only announces it and goes on planning.
+			if firm && assistantAnnouncementRest(line) != "" && !assistantAnnouncementPlansAhead(line) {
 				return false
 			}
 			continue
@@ -1239,6 +1240,37 @@ func assistantAnnouncementRest(line string) string {
 }
 
 var assistantAnnouncementBreak = regexp.MustCompile(`[：:，,。]`)
+
+// assistantAnnouncementPlansAhead reports whether what follows the answer
+// announcement on its line is only the next steps, as "再展开原因。" in
+// "我先说结论，再展开原因。" or "然后继续排查日志。" in "我先说一下结论，然后
+// 继续排查日志。": the answer itself has not been written yet. A colon
+// introduces the answer ("我先说结论：再等等就好。"), and every clause must
+// be such a step, so "我先说结论，再说原因：缓存过期。" carries the answer.
+func assistantAnnouncementPlansAhead(line string) bool {
+	loc := assistantAnnouncementBreak.FindStringIndex(line)
+	if loc == nil {
+		return false
+	}
+	if brk := line[loc[0]:loc[1]]; brk == "：" || brk == ":" {
+		return false
+	}
+	rest := strings.TrimSpace(line[loc[1]:])
+	for rest != "" {
+		clause, next := rest, ""
+		if loc := assistantAnnouncementBreak.FindStringIndex(rest); loc != nil {
+			clause, next = rest[:loc[0]], rest[loc[1]:]
+		}
+		clause, next = strings.TrimSpace(clause), strings.TrimSpace(next)
+		if clause != "" {
+			if _, listed := cutAssistantListMarker(clause); listed || !assistantPlanStep(clause) {
+				return false
+			}
+		}
+		rest = next
+	}
+	return true
+}
 
 // assistantProgressSentence reports whether a line announces what the model
 // is about to do. "我先查了…" reports what it did and is not a plan.
