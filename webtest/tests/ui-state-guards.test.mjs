@@ -56,6 +56,20 @@ test('reopening the LOOP already on screen keeps its unsaved edits', async (t) =
   assert.equal(app.evaluate('state.workflowDirty'), true);
 });
 
+test('reopening a LOOP syncs its revision while protecting edits', async (t) => {
+  const app = await withLoops(t);
+  app.router.get('/api/workflows/loop-a', () => ({ id: 'loop-a', name: 'Updated on server', revision: 9, nodes: [], edges: [] }));
+  await app.evaluate("openSOPDesigner('loop-a')");
+  await settle();
+  assert.equal(app.evaluate('state.workflow.name'), 'LOOP A (edited)');
+  assert.equal(app.evaluate('state.data.workflows[0].revision'), 9);
+
+  app.evaluate('state.workflowDirty=false;state.data.workflows[0].revision=1');
+  await app.evaluate("openSOPDesigner('loop-a')");
+  await settle();
+  assert.equal(app.evaluate('state.workflow.revision'), 9);
+});
+
 test('run list drops a LOOP filter the dropdown can no longer show', async (t) => {
   const app = await loadApp();
   t.after(app.close);

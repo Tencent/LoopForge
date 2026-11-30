@@ -205,9 +205,11 @@ function canManuallyPassFailedNode(run){return run?.status==='failed'&&isScriptW
 function failedResumePanelHTML(run){
   const runId=run?.id||run;
   const node=run&&typeof run==='object'?failedNodeDef(run):null;
-  const retry=isScriptWorkflowNode(node)?'重试':'补充信息并重试';
+  // Keep the label one whole string: English mode translates whole text nodes,
+  // and concatenating 补充信息并重试 + 失败节点 leaves "retryFailed step".
+  const retry=isScriptWorkflowNode(node)?'重试失败节点':'补充信息并重试失败节点';
   const field=isScriptWorkflowNode(node)?'':humanContextFieldHTML();
-  return `<div class="human-decision" data-human-context-root>${field}<div class="ap-buttons"><button type="button" class="button primary small" data-resume-run="${escapeHTML(runId)}">${retry}失败节点</button></div></div>`;
+  return `<div class="human-decision" data-human-context-root>${field}<div class="ap-buttons"><button type="button" class="button primary small" data-resume-run="${escapeHTML(runId)}">${retry}</button></div></div>`;
 }
 function failedNodePassCalloutHTML(runId,node,nr){
   return failedNodeRecoveryCalloutHTML(runId,node,nr);
