@@ -126,7 +126,10 @@ function issueMatchesQuery(issue,project,query){
 
 function filteredIssues(){
   const projects=state.data.projects||[];
-  let issues=(state.data.issues||[]).filter(i=>!state.projectFilter||i.projectId===state.projectFilter);
+  const accessibleProjectIds=new Set(projects.map(p=>p.id));
+  let issues=state.projectFilter
+    ?(state.data.issues||[]).filter(i=>i.projectId===state.projectFilter)
+    :(state.data.issues||[]).filter(i=>!i.projectId||accessibleProjectIds.has(i.projectId));
   if(state.sourceFilter)issues=issues.filter(i=>(i.source||'local')===state.sourceFilter);
   if(state.issueStatusFilter)issues=issues.filter(i=>issueMatchesStatusFilter(i,state.issueStatusFilter));
   if(state.issueAssigneeFilter){
@@ -145,7 +148,8 @@ function filteredIssues(){
   return [...issues].sort((a,b)=>issueHealthRank(a)-issueHealthRank(b)||(priority[a.priority]??4)-(priority[b.priority]??4)||(b.number||0)-(a.number||0));
 }
 
-function issueListEmptyState(query, runFilter){
+function issueListEmptyState(query, runFilter, noProjects=false){
+  if(noProjects)return ['暂无已加入的项目','请先在「项目配置」中新建项目，或切换到「全部」申请加入已有项目。'];
   if(query)return ['没有符合搜索条件的工作项','请尝试其他关键词，或清空搜索查看当前筛选下的工作项。'];
   if(runFilter==='attention')return ['没有需要介入的工作项','待确认澄清结论、门禁失败、运行失败或已中断的工作项会显示在这里。'];
   if(runFilter==='mr')return ['没有待处理 MR 的需求','已提 MR 但还没合入的需求会显示在这里。'];
@@ -155,7 +159,10 @@ function issueListEmptyState(query, runFilter){
 function renderIssues(){
   const tapdImport=document.querySelector("#importTAPDIssue");if(tapdImport)tapdImport.hidden=!currentProject()?.tapdWorkspaceId;
   watchClarifyingIssues();
-  const projectIssues=(state.data.issues||[]).filter(i=>!state.projectFilter||i.projectId===state.projectFilter);
+  const accessibleProjectIds=new Set((state.data.projects||[]).map(p=>p.id));
+  const projectIssues=state.projectFilter
+    ?(state.data.issues||[]).filter(i=>i.projectId===state.projectFilter)
+    :(state.data.issues||[]).filter(i=>!i.projectId||accessibleProjectIds.has(i.projectId));
   renderProjectContext(projectIssues);
   renderIssueAssigneeFilter(projectIssues);
   const statusSel=$('#issueStatusFilter');if(statusSel&&statusSel.value!==state.issueStatusFilter)statusSel.value=state.issueStatusFilter||'';
@@ -173,7 +180,7 @@ function renderIssues(){
     bindIssueSelection(visibleIssues);
     return;
   }
-  const [emptyTitle,emptyHint]=issueListEmptyState(state.issueQuery,state.issueRunFilter);
+  const [emptyTitle,emptyHint]=issueListEmptyState(state.issueQuery,state.issueRunFilter,!(state.data.projects||[]).length);
   const keyWidth=issueKeyColumnWidth(paged.items);
   const pager=pagerHTML('issues',paged)||(paged.total?`<nav class="pager pager-summary" aria-label="分页"><span class="pager-meta">共 ${paged.total} 条</span></nav>`:'');
   board.innerHTML=`<div class="issue-table-card"><div class="issue-table-scroll"><div class="issue-table${state.issueSelectionMode?' issue-table-selectable':''}" data-page-anchor="issues" style="--issue-col-key:${keyWidth}"><div class="issue-table-row issue-table-head" role="row">${state.issueSelectionMode?`<div class="issue-select-cell">${issueSelectAllCheckbox('全选本页可删除的需求')}</div>`:''}<span>编号</span><span>标题</span><span>来源</span><span>责任人</span><span>仓库</span><span>优先级</span><span>关联 LOOP</span><span>当前环节</span><span>进度</span><span>操作</span></div><div class="issue-table-body">${paged.items.map(issueRow).join('')||`<div class="issue-table-empty">${huiIcon('search')}<b>${emptyTitle}</b><p>${emptyHint}</p></div>`}</div></div></div>${pager}</div>`;
