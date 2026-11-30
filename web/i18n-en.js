@@ -1532,6 +1532,8 @@ Object.assign(window.LF_I18N_EN, {
   "创建后可点击底部「保存并立即执行」马上试跑一次": "After creating it, click “Save and run now” below to try it right away",
   "执行器与模型": "CLI and model",
   "平台共享 CodeBuddy 支持以下模型": "Platform-shared CodeBuddy supports these models",
+  "平台共享 Codex 支持以下模型": "Platform-shared Codex supports these models",
+  "平台共享 Claude Code 支持以下模型": "Platform-shared Claude Code supports these models",
   "使用其他模型时，请选择已配置个人凭据的执行器": "For other models, select an executor with your own credentials",
   "请先在个人配置中配置至少一个 CLI 的凭据": "Add credentials for at least one CLI in Personal settings first",
   "每次新开会话": "New conversation each run",

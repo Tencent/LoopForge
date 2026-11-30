@@ -281,6 +281,10 @@ func (h *assistantHandlers) assistantTurnUser(stored domain.User, model string, 
 			return stored, "", assistantEngineMissingKey(engine)
 		}
 		if len(shared) > 0 {
+			// Choosing only the CLI asks for the shared key's default model.
+			if id == assistantDefaultModel {
+				id = ""
+			}
 			forced, allowed := assistantSponsoredModelFor(shared, id)
 			if !allowed {
 				return stored, "", errAssistantSponsoredModel(assistantEngineLabel(engine), shared)
@@ -795,9 +799,6 @@ func (h *assistantHandlers) assistantChatRequestModel(req assistantRequest, save
 		if preferred := personalDefaultModel(user); preferred != "" {
 			return preferred
 		}
-		if shared := h.assistantSharedDefaultModel(user); shared != "" {
-			return shared
-		}
 	}
 	if _, shared, available := h.assistantChatUser(user); available {
 		if len(shared) == 0 || assistantModelUnspecified(req.Model) || slices.Contains(shared, req.Model) {
@@ -805,8 +806,13 @@ func (h *assistantHandlers) assistantChatRequestModel(req assistantRequest, save
 		}
 	}
 	if assistantModelUnspecified(req.Model) {
-		model, _ := resolveFeatureModel(user, "")
-		return model
+		// A key of the caller's own comes first: their CodeBuddy key (above)
+		// or another CLI they configured. Only without one does a new
+		// conversation start on a CLI whose key the platform shares.
+		if model, err := resolveFeatureModel(user, ""); err == nil {
+			return model
+		}
+		return h.assistantSharedDefaultModel(user)
 	}
 	// With no legacy CodeBuddy credential, a new chat can use a bare ID
 	// explicitly saved for one CLI. Ambiguous selections need a prefix.

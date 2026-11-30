@@ -137,7 +137,7 @@ func TestSharedCodexKeyServesChatWithoutPersonalKey(t *testing.T) {
 	}
 
 	rec = sponsoredChat(h, newcomer, "codex:gpt-6.1-sol")
-	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "允许的模型") || !strings.Contains(rec.Body.String(), "Codex") {
+	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "支持以下模型") || !strings.Contains(rec.Body.String(), "Codex") {
 		t.Fatalf("other Codex models need an own key: %d %s", rec.Code, rec.Body.String())
 	}
 
@@ -240,5 +240,40 @@ func TestPlatformSharedKeyProbeListsGatewayModels(t *testing.T) {
 	}
 	if w := client.call(owner, "POST", "/api/platform/model-keys/codebuddy/probe", origin, `{}`); w.Code != 200 || !strings.Contains(w.Body.String(), "网络环境") {
 		t.Fatalf("codebuddy probe: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// Picking only a CLI whose key the platform shares starts on that key's
+// default model, and a new conversation prefers a key of the caller's own.
+func TestSharedKeyDefaultsKeepPersonalKeysFirst(t *testing.T) {
+	st, newcomer := sponsorFixture(t)
+	stubCLIModelDiscovery(t)
+	if err := st.SetPlatformModelKey(repo.PlatformModelKeyUpdate{
+		Provider: domain.SharedModelProviderCodex, APIKey: "codex-shared",
+		BaseURL: "https://gateway.example.com/v1", Models: []string{"gpt-6.1-terra", "gpt-6.1-sol"},
+	}, 0); err != nil {
+		t.Fatal(err)
+	}
+	h := &assistantHandlers{deps: &deps{repo: st}}
+
+	for _, requested := range []string{"codex:", "codex:default"} {
+		user, model, refusal := h.assistantTurnUser(newcomer, requested, false)
+		if refusal != "" || model != "codex:gpt-6.1-terra" || user.CodexAPIKey != "codex-shared" {
+			t.Fatalf("%q on the shared key = %q %q %q", requested, model, refusal, user.CodexAPIKey)
+		}
+	}
+
+	if got := h.assistantChatRequestModel(assistantRequest{}, domain.AssistantSession{}, newcomer); got != "codex:gpt-6.1-terra" {
+		t.Fatalf("a member without keys starts on the shared CLI, got %q", got)
+	}
+	ownCodeBuddy := newcomer
+	ownCodeBuddy.CodeBuddyAPIKey = "own-codebuddy"
+	if got := h.assistantChatRequestModel(assistantRequest{}, domain.AssistantSession{}, ownCodeBuddy); got != "" {
+		t.Fatalf("an own CodeBuddy key must keep new chats on CodeBuddy, got %q", got)
+	}
+	ownCursor := newcomer
+	ownCursor.AgentCLICredentials = map[string]domain.AgentCLICredential{"cursor": {APIKey: "own-cursor"}}
+	if got := h.assistantChatRequestModel(assistantRequest{}, domain.AssistantSession{}, ownCursor); !strings.HasPrefix(got, "cursor:") {
+		t.Fatalf("an own Cursor key must come before the shared Codex key, got %q", got)
 	}
 }
