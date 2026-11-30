@@ -239,6 +239,8 @@ func TestAssistantMultiLinePlanBeforeToolsStillContinues(t *testing.T) {
 // answer: it is delivered as is, without running the CLI again.
 func TestAssistantPlanOpeningWithVerdictIsTheAnswer(t *testing.T) {
 	runMultiLinePlanCase(t, "failed-rerun-outcome", `我先看一下。\n重跑失败的用例后还是报错。`, "1", "还是报错")
+	runMultiLinePlanCase(t, "failed-rerun-again", `我先看一下。\n重跑失败的测试，再次超时。`, "1", "再次超时")
+	runMultiLinePlanCase(t, "failed-rerun-found", `我先看一下。\n重跑失败的用例，然后发现还是报错。`, "1", "还是报错")
 	runMultiLinePlanCase(t, "inline-summary", `我先总结一下，项目里有 4 个 LOOP。`, "1", "4 个 LOOP")
 	runMultiLinePlanCase(t, "verdict-answer", `我先跑测试。\n测试全过。`, "1", "测试全过")
 	runMultiLinePlanCase(t, "check-verdict-answer", `我先跑一下检查。\n检查通过，工作区干净。`, "1", "工作区干净")
@@ -430,6 +432,21 @@ func TestAssistantProgressOnlyRequiresPlanLines(t *testing.T) {
 		{"我先看一下。\n重跑失败的测试后全部变绿。", false},
 		{"我先看一下。\n重跑失败的用例，报错没有变化。", false},
 		{"我先看一下。\n重跑失败的用例，再查看日志。", true},
+		{"我先看一下。\n重跑失败的用例后再查看日志。", true},
+		{"我先看一下。\n重跑失败的测试，然后对比两次结果。", true},
+		{"我先看一下。\n重试失败的任务，接着检查日志。", true},
+		{"我先看一下。\n重跑失败的用例，再查看日志，确认原因。", true},
+		// A connector followed by how the rerun went reports the outcome.
+		{"我先看一下。\n重跑失败的测试，再次超时。", false},
+		{"我先看一下。\n重跑失败的用例后再次报错。", false},
+		{"我先看一下。\n重试失败的任务，然后又卡住。", false},
+		{"我先看一下。\n重跑失败的用例，然后发现还是报错。", false},
+		{"我先看一下。\n重新运行失败的测试，再次报同样的错。", false},
+		{"我先看一下。\n重跑失败的检查，再次报红。", false},
+		{"我先看一下。\n重跑失败的测试，接着又超时。", false},
+		{"我先看一下。\n重跑失败的测试，然后超时了。", false},
+		{"我先看一下。\n重跑失败的用例，随后全部通过。", false},
+		{"我先看一下。\n重跑失败的用例，然后仍然报错。", false},
 		{"我先看一下。\n重跑失败。", false},
 		{"我先看一下。\n项目里有失败的用例。", false},
 		{"我先总结一下，项目里有 4 个 LOOP。", false},

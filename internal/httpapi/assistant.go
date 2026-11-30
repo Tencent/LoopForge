@@ -1207,7 +1207,56 @@ func assistantProgressText(message string, events []domain.AssistantActivityEven
 // In an imperative, "failed" may describe the tests to rerun. The exception
 // is preserved only for a standalone instruction or its next planned step.
 // A trailing outcome ("重跑失败的用例后还是报错") must be delivered.
-var assistantRerunFailedTarget = regexp.MustCompile(`(?m)^([ \t]*(?:(?:然后|接着|随后|先|再)[ \t]*)?(?:重跑|重试|重新运行|重新执行))[ \t]*(?:有失败的|失败的)[ \t]*(测试用例|用例|测试|任务|检查)([ \t]*[。.!！]?[ \t]*$|(?:后[，,]?|[，,])[ \t]*(?:再|然后|接着|随后))`)
+var assistantRerunFailedTarget = regexp.MustCompile(`(?m)^([ \t]*(?:(?:然后|接着|随后|先|再)[ \t]*)?(?:重跑|重试|重新运行|重新执行))[ \t]*(?:有失败的|失败的)[ \t]*(测试用例|用例|测试|任务|检查)([ \t]*[。.!！]?[ \t]*$|(?:后[，,]?|[，,])[ \t]*(再|然后|接着|随后))`)
+
+// assistantRerunOutcome opens what follows a connector when it reports how
+// the rerun went rather than naming the next step: "再次超时", "然后又卡住",
+// "接着发现还是报错".
+var assistantRerunOutcome = regexp.MustCompile(`^(?:次|一次|又|也|还|仍|依然|依旧|照样|同样|发现|结果|就|却|竟|全部|都)`)
+
+// assistantRerunSentenceEnd ends the clause after a connector that
+// assistantRerunConnectsStep judges.
+var assistantRerunSentenceEnd = regexp.MustCompile(`[。.!！；;\n]`)
+
+// stripAssistantRerunFailedTarget drops "失败的" from a rerun instruction so
+// the blocker list does not read it as a failure report. A connector keeps
+// it a plan only when the clause after it is itself a step ("重跑失败的用
+// 例，再查看日志。"); "重跑失败的测试，再次超时。" reports the outcome.
+func stripAssistantRerunFailedTarget(text string) string {
+	matches := assistantRerunFailedTarget.FindAllStringSubmatchIndex(text, -1)
+	if len(matches) == 0 {
+		return text
+	}
+	var b strings.Builder
+	last := 0
+	for _, m := range matches {
+		if m[8] >= 0 {
+			rest := text[m[9]:]
+			if loc := assistantRerunSentenceEnd.FindStringIndex(rest); loc != nil {
+				rest = rest[:loc[0]]
+			}
+			rest = strings.TrimSpace(rest)
+			connector := text[m[8]:m[9]]
+			if !assistantRerunConnectsStep(connector, rest) {
+				continue
+			}
+		}
+		b.WriteString(text[last:m[0]])
+		b.WriteString(text[m[2]:m[3]])
+		b.WriteString(text[m[4]:m[5]])
+		b.WriteString(text[m[6]:m[7]])
+		last = m[1]
+	}
+	b.WriteString(text[last:])
+	return b.String()
+}
+
+func assistantRerunConnectsStep(connector, rest string) bool {
+	if rest == "" || assistantRerunOutcome.MatchString(rest) {
+		return false
+	}
+	return assistantPlanStep(connector+rest) && (assistantPlanProse(rest) || assistantPlanBareStep(rest))
+}
 
 func assistantProgressOnly(message string, messages []assistantMessage) bool {
 	text := strings.TrimSpace(message)
@@ -1222,7 +1271,7 @@ func assistantProgressOnly(message string, messages []assistantMessage) bool {
 			}
 		}
 	}
-	text = assistantRerunFailedTarget.ReplaceAllString(text, "${1}${2}${3}")
+	text = stripAssistantRerunFailedTarget(text)
 	for _, blocker := range []string{"无法", "不能", "失败", "缺少", "不可用", "需要你", "请提供", "请确认", "请选择", "？", "?", "已完成", "已生成", "已创建", "已启动", "已保存", "run-"} {
 		if strings.Contains(text, blocker) {
 			return false
