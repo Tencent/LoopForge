@@ -494,6 +494,8 @@ function createDOM() {
   const windowObj = new Node(document);
   document.defaultView = windowObj;
   Object.assign(windowObj, {
+    // web/i18n.js defines lfT before any app/ script; default to the Chinese text.
+    lfT: zh => zh,
     document,
     Event,
     CustomEvent: Event,
