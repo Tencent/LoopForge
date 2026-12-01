@@ -1207,7 +1207,7 @@ func assistantProgressText(message string, events []domain.AssistantActivityEven
 // In an imperative, "failed" may describe the tests to rerun. The exception
 // is preserved only for a standalone instruction or its next planned step.
 // A trailing outcome ("重跑失败的用例后还是报错") must be delivered.
-var assistantRerunFailedTarget = regexp.MustCompile(`(?m)^([ \t]*(?:(?:然后|接着|随后|先|再)[ \t]*)?(?:重跑|重试|重新运行|重新执行))[ \t]*(?:有失败的|失败的)[ \t]*(测试用例|用例|测试|任务|检查)([ \t]*[。.!！]?[ \t]*$|(?:后[，,]?|[，,])[ \t]*(再|然后|接着|随后))`)
+var assistantRerunFailedTarget = regexp.MustCompile(`(?m)^([ \t]*(?:(?:然后|接着|随后|先|再)[ \t]*)?(?:重跑|重试|重新运行|重新执行))[ \t]*(?:有失败的|失败的)[ \t]*(测试用例|用例|测试|任务|检查)([ \t]*[。.!！]?[ \t]*$|(?:后[，,]?|[，,])[ \t]*(再|然后|接着|随后)?)`)
 
 // stripAssistantRerunFailedTarget drops "失败的" from a rerun instruction so
 // the blocker list does not read it as a failure report. It does so only when
@@ -1224,14 +1224,20 @@ func stripAssistantRerunFailedTarget(text string) string {
 	var b strings.Builder
 	last := 0
 	for _, m := range matches {
-		if m[8] >= 0 {
-			rest, after := text[m[9]:], ""
+		// The instruction either ends its line or goes on after 后 or a
+		// comma, with or without a connector: "重跑失败的测试，然后整理为
+		// 表格", "重跑失败的测试，整理为表格".
+		if tail := text[m[6]:m[7]]; strings.ContainsAny(tail, "，,") || strings.Contains(tail, "后") {
+			rest, after := text[m[7]:], ""
 			if loc := assistantRerunSentenceEnd.FindStringIndex(rest); loc != nil {
 				after = rest[loc[1]:]
 				rest = rest[:loc[0]]
 			}
 			rest = strings.TrimSpace(rest)
-			connector := text[m[8]:m[9]]
+			connector := ""
+			if m[8] >= 0 {
+				connector = text[m[8]:m[9]]
+			}
 			// A step on this clause does not make the rerun a plan when the
 			// next line already reports the outcome ("…再查看日志。\n端口被占用。").
 			if !assistantRerunConnectsStep(connector, rest) || !assistantRerunStandaloneStep(after) {
@@ -1337,6 +1343,14 @@ func assistantRerunPlanClauses(rest string) bool {
 			if assistantStepReportsOutcome(clause) {
 				return false
 			}
+			// The parts a colon lists were already vetted as bare names
+			// ("查看现在的配置：端口和超时").
+			if i := strings.IndexAny(object, "：:"); i >= 0 {
+				_, size := utf8.DecodeRuneInString(object[i:])
+				if assistantStepColonLists(object[:i], object[i+size:]) {
+					object = object[:i]
+				}
+			}
 			for _, word := range assistantRerunVerdictWord {
 				if strings.Contains(object, word) && !assistantRerunObjectNoun(object, word) {
 					return false
@@ -1348,13 +1362,13 @@ func assistantRerunPlanClauses(rest string) bool {
 }
 
 // assistantRerunObjectNoun reports whether word is the head of the step's
-// object ("修复报错", "定位超时原因", "确认失败的用例") rather than a finding
-// ("看一下日志，端口被占用", "检查一遍全部正常").
+// object ("修复报错", "定位超时原因", "确认失败的用例", "查看日志里已有的报
+// 错") rather than a finding ("看一下日志，端口被占用", "检查一遍全部正常").
 func assistantRerunObjectNoun(object, word string) bool {
 	switch word {
 	case "报错", "超时", "失败":
 		trimmed := strings.TrimLeft(object, " \t一下遍次")
-		return strings.HasPrefix(trimmed, word)
+		return strings.HasPrefix(trimmed, word) || strings.Contains(object, "的"+word)
 	}
 	return false
 }
@@ -1371,12 +1385,25 @@ func assistantRerunReportsOutcome(rest string) bool {
 	return !assistantRerunPlanClauses(rest)
 }
 
+// assistantRerunConnectsStep reports whether the clause after a rerun
+// instruction names the next step. A clause without a connector
+// ("重跑失败的测试，整理为表格") is read as if it had one.
 func assistantRerunConnectsStep(connector, rest string) bool {
 	if rest == "" || assistantRerunReportsOutcome(rest) {
 		return false
 	}
-	return assistantPlanStep(connector+rest) && (assistantPlanProse(rest) || assistantPlanBareStep(rest))
+	if connector == "" {
+		connector = "然后"
+	}
+	// "在 Windows 上的" only places the step's object ("修复在 Windows 上的
+	// 路径问题"); its 在 is not a statement that something is somewhere.
+	step := assistantStepPlaceAttr.ReplaceAllString(rest, "")
+	return assistantPlanStep(connector+rest) && (assistantPlanProse(step) || assistantPlanBareStep(step))
 }
+
+// assistantStepPlaceAttr is a place that qualifies a step's object:
+// "在 Windows 上的", "在 main 分支上的", "在日志里的".
+var assistantStepPlaceAttr = regexp.MustCompile(`在[^，,、。；;：:！!？?]{1,20}?(?:上|里|中|内|下)的`)
 
 func assistantProgressOnly(message string, messages []assistantMessage) bool {
 	text := strings.TrimSpace(message)
@@ -1549,13 +1576,20 @@ var assistantStepQuestion = regexp.MustCompile(`是否|有没有|能否|能不�
 // noun ("检查输出", "查看完整日志", "查看完成情况") is part of the object.
 var assistantStepComplement = regexp.MustCompile(`^(?:到|下来|了|出[^输错]|完[^整成])`)
 
-// assistantStepTargetVerb turns its object into something, so a 为 right
-// after it names the target of the step ("整理为表格", "修改为异步调用",
-// "更新为最新版本", "汇总为一份报告"). After any other step verb 为 states
-// the verdict of what the step looked at ("确认为端口冲突", "定位为超时",
-// "分析为端口冲突导致"); that is also how main reads such a clause after a
-// rerun.
-var assistantStepTargetVerb = regexp.MustCompile(`^(?:重新)?(?:修复|修改|修正|修|整理|汇总|收集|读取|记录|更新|调整|补充|补上)$`)
+// assistantStepJudgeVerb opens a step that judges what it looks at, so a
+// 为 right after it states the verdict ("确认为端口冲突", "定位为超时",
+// "排查为缓存问题"). After a step verb that transforms its object 为 names
+// the target ("整理为表格", "修改为异步调用", "更新为最新版本").
+var assistantStepJudgeVerb = regexp.MustCompile(`^(?:重新)?(?:查看|查一下|查查|查|检查|核对|核查|定位|排查|看看|看下|看一下|看|确认|验证|复查|复核|调查|追查)$`)
+
+// assistantStepAnalyseVerb takes 为 either way: "分析为三大类" and "对比为
+// 表格" name the form the step produces, "分析为端口冲突导致" states what
+// the analysis found. Only a cause (assistantStepCause) makes it a verdict.
+var assistantStepAnalyseVerb = regexp.MustCompile(`^(?:重新)?(?:分析|对比|比对|比较)$`)
+
+// assistantStepCause closes a verdict that names what caused the outcome:
+// "分析为端口冲突导致", "分析为端口冲突导致的超时", "分析为配置错误所致".
+var assistantStepCause = regexp.MustCompile(`导致|引起|造成|所致|引发|致使`)
 
 // assistantStepFindingSubject names what a finding is about, so 为 or 在
 // after it states the finding ("定位原因为端口冲突", "确认问题在配置文件").
@@ -1569,8 +1603,15 @@ var assistantStepFindingSubject = regexp.MustCompile(`(?:原因|根因|问题|�
 var assistantStepStateWord = regexp.MustCompile(`没有|已经|已|无`)
 
 // assistantStepObjectLead may open a step's object before a state word that
-// qualifies it: "检查一下已有的测试用例", "核对所有没有提交的改动".
-var assistantStepObjectLead = regexp.MustCompile(`^(?:一下|一遍|一次|下|遍|所有|这些|那些|各个|每个)?$`)
+// qualifies it, any number of times: "检查一下已有的测试用例", "核对所有这些
+// 没有提交的改动", "检查一遍所有已有的测试用例".
+var assistantStepObjectLead = regexp.MustCompile(`^(?:一下|一遍|一次|下|遍|所有|全部|这些|那些|这个|那个|各个|每个|\s)*$`)
+
+// assistantStepObjectPlace is a place in front of the state word ("项目里",
+// "日志里", "仓库中", "main 分支上"). It may open an object qualified by
+// 已/已经 ("检查项目里已有的配置", "查看日志里已经存在的错误"), but before
+// 没有/无 it makes an existential finding ("检查日志里没有新的异常").
+var assistantStepObjectPlace = regexp.MustCompile(`^(?:一下|一遍|一次|下|遍|所有|全部|这些|那些|各个|每个|\s)*(?:在\s*)?[^，,、。；;：:！!？?\s]+(?:\s+[^，,、。；;：:！!？?\s]+)*?(?:里面|里|中|上|内)(?:一下|一遍|所有|全部|这些|那些|各个|每个|\s)*$`)
 
 // assistantStepQualifierSpan is how far, in runes, the 的 of an attribute
 // may follow its state word: "已有的", "无用的", "没有提交的", "已经存在的".
@@ -1578,18 +1619,27 @@ const assistantStepQualifierSpan = 3
 
 // assistantStepStateQualifies reports whether the state word at
 // object[start:end] only qualifies the step's object ("检查已有的测试用例",
-// "检查无用的依赖", "核对没有提交的改动", "确认没有遗漏的文件"). It does so
-// only when it opens the object and a 的 closes a short attribute right after
-// it. With a subject in front ("检查日志已无明显的异常") or a longer phrase
-// after it ("检查日志没有新的异常" has 日志 in front; "确认已经没有之前的异常"
-// has another state word before 的) it is the predicate and states the
-// finding.
+// "检查无用的依赖", "核对所有这些没有提交的改动", "检查项目里已有的配置").
+// It does so only when a 的 closes a short attribute right after it, and
+// what comes before it is a quantifier or demonstrative
+// (assistantStepObjectLead) or, for 已/已经, a place (assistantStepObjectPlace).
+// With a subject in front ("检查日志已无明显的异常", "检查日志没有新的异常"),
+// an existential after a place ("检查日志里没有新的异常"), another state word
+// before 的 ("确认日志里已经没有之前的异常") or a verb phrase ("检查日志已经
+// 有新的报错") it is the predicate and states the finding.
 func assistantStepStateQualifies(object string, start, end int) bool {
-	if !assistantStepObjectLead.MatchString(strings.TrimSpace(object[:start])) {
-		return false
+	lead, word := strings.TrimSpace(object[:start]), object[start:end]
+	if !assistantStepObjectLead.MatchString(lead) {
+		if !strings.HasPrefix(word, "已") || assistantStepStateWord.MatchString(lead) || !assistantStepObjectPlace.MatchString(lead) {
+			return false
+		}
 	}
 	attr, _, ok := strings.Cut(object[end:], "的")
 	if !ok || attr == "" || utf8.RuneCountInString(attr) > assistantStepQualifierSpan {
+		return false
+	}
+	// "已有的" qualifies; "已经有新的报错" states what is there now.
+	if strings.HasPrefix(attr, "有") && attr != "有" {
 		return false
 	}
 	return !strings.ContainsFunc(attr, unicode.IsSpace) && !strings.ContainsAny(attr, "，,、。；;：:") && !assistantStepStateWord.MatchString(attr)
@@ -1641,17 +1691,61 @@ func assistantStepReportsOutcome(rest string) bool {
 // the next step is to reach ("修改后确保接口没问题"), not a finding.
 var assistantStepGoalStart = []string{"确保", "保证", "验证", "确认", "检查", "再", "继续", "然后", "接着", "随后"}
 
+// assistantStepScopeNoun closes an object whose parts a colon goes on to
+// list: "查看现在的配置：端口和超时", "核对这些参数：并发和重试次数".
+var assistantStepScopeNoun = regexp.MustCompile(`(?:配置|设置|参数|选项|字段|范围|内容|重点|几项|几点|方面|指标)$`)
+
+// assistantStepListSep joins the parts of such a list.
+var assistantStepListSep = regexp.MustCompile(`\s*(?:以及|和|及|与|跟|、)\s*`)
+
+// assistantStepColonLists reports whether a colon after a step's object
+// lists the parts the step covers rather than stating what it found: the
+// object ends in a scope noun and the colon is followed by two or more bare
+// names ("查看现在的配置：端口和超时"). "再查看日志：端口冲突" and "查看现在
+// 的配置：超时太短" state a finding.
+func assistantStepColonLists(object, list string) bool {
+	if !assistantStepScopeNoun.MatchString(strings.TrimSpace(object)) {
+		return false
+	}
+	parts := assistantStepListSep.Split(strings.TrimSpace(list), -1)
+	if len(parts) < 2 {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" || utf8.RuneCountInString(part) > assistantStepListPartMax || assistantStepStateWord.MatchString(part) ||
+			strings.ContainsAny(part, "，,。；;：:") || assistantPlanStatement.MatchString(part) {
+			return false
+		}
+		for _, word := range assistantRerunVerdictWord {
+			// 报错, 超时 and 失败 also name a setting or a kind of
+			// error in such a list ("端口和超时").
+			if strings.Contains(part, word) && !(strings.HasSuffix(part, word) && assistantRerunObjectNoun(word, word)) {
+				return false
+			}
+		}
+		for _, word := range assistantRerunOutcomeWord {
+			if strings.Contains(part, word) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// assistantStepListPartMax bounds, in runes, one name in such a list.
+const assistantStepListPartMax = 8
+
 // assistantStepFindingIn reports whether a step's object states how things
 // turned out: "确认为端口冲突", "定位原因为端口冲突", "排查原因：端口冲突",
 // "检查日志没有异常", "检查端口已释放", "修复后全绿", "确认问题在配置文件".
 // verb is the step verb the object follows. Each marker counts only where it
-// states a finding: 为 after a step that does not transform its object or
-// after a finding subject, 在 after a finding subject, 没有/无/已 as the
+// states a finding: 为 after a judging verb, after an analysing verb when it
+// names a cause, or after a finding subject, 在 after a finding subject, 没有/无/已 as the
 // predicate rather than opening a short attribute of the object
 // (assistantStepStateQualifies). "整理为表格", "记录在文档里", "检查已有的
 // 测试用例" and "检查无用的依赖" are still steps. A colon, half or full
-// width, that opens a plan header ("检查范围：配置文件和测试") is part of the
-// step.
+// width, that opens a plan header ("检查范围：配置文件和测试") or lists the
+// parts of the object ("查看现在的配置：端口和超时") is part of the step.
 func assistantStepFindingIn(verb, object string) bool {
 	i := strings.IndexAny(object, "：:")
 	if i >= 0 {
@@ -1663,10 +1757,10 @@ func assistantStepFindingIn(verb, object string) bool {
 				break
 			}
 		}
-		if !header {
+		_, size := utf8.DecodeRuneInString(object[i:])
+		if !header && !assistantStepColonLists(before, object[i+size:]) {
 			return true
 		}
-		_, size := utf8.DecodeRuneInString(object[i:])
 		object = object[i+size:]
 	}
 	if strings.HasPrefix(object, "后") {
@@ -1681,7 +1775,8 @@ func assistantStepFindingIn(verb, object string) bool {
 	if strings.Contains(object, "确实") {
 		return true
 	}
-	if strings.HasPrefix(object, "为") && !assistantStepTargetVerb.MatchString(verb) {
+	if strings.HasPrefix(object, "为") && (assistantStepJudgeVerb.MatchString(verb) ||
+		assistantStepAnalyseVerb.MatchString(verb) && assistantStepCause.MatchString(object)) {
 		return true
 	}
 	if assistantStepFindingSubject.MatchString(object) {

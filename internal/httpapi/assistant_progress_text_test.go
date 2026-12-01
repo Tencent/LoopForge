@@ -244,6 +244,15 @@ func TestAssistantMultiLinePlanBeforeToolsStillContinues(t *testing.T) {
 		{"rerun then check then upgrade", "rerun-check-then-upgrade-step", `我先看一下。\n重跑失败的测试，然后检查完依赖再升级。`},
 		{"rerun then no missed files", "rerun-no-missed-files-step", `我先看一下。\n重跑失败的测试，然后确认没有遗漏的文件。`},
 		{"rerun then uncommitted changes", "rerun-uncommitted-step", `我先看一下。\n重跑失败的测试，然后核对所有没有提交的改动。`},
+		{"rerun then config in project", "rerun-config-in-project-step", `我先看一下。\n重跑失败的测试，然后检查项目里已有的配置。`},
+		{"rerun then all these uncommitted", "rerun-all-these-uncommitted-step", `我先看一下。\n重跑失败的测试，然后核对所有这些没有提交的改动。`},
+		{"rerun then every existing test", "rerun-every-existing-test-step", `我先看一下。\n重跑失败的测试，然后检查一遍所有已有的测试用例。`},
+		{"rerun then errors in log", "rerun-errors-in-log-step", `我先看一下。\n重跑失败的测试，然后查看日志里已经存在的错误。`},
+		{"rerun then analysed into groups", "rerun-analysed-into-groups-step", `我先看一下。\n重跑失败的测试，然后分析为三大类。`},
+		{"rerun then compared into a table", "rerun-compared-into-table-step", `我先看一下。\n重跑失败的测试，然后对比为表格。`},
+		{"rerun then fix on Windows", "rerun-fix-on-windows-step", `我先看一下。\n重跑失败的测试，然后修复在 Windows 上的路径问题。`},
+		{"rerun then config colon list", "rerun-config-colon-list-step", `我先看一下。\n重跑失败的测试，然后查看现在的配置：端口和超时。`},
+		{"rerun comma into a table", "rerun-comma-into-table-step", `我先看一下。\n重跑失败的测试，整理为表格。`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runMultiLinePlanCase(t, tc.session, tc.plan, "2", "均在正常运行")
@@ -272,6 +281,10 @@ func TestAssistantPlanOpeningWithVerdictIsTheAnswer(t *testing.T) {
 	runMultiLinePlanCase(t, "failed-rerun-no-new-anomaly", `我先看一下。\n重跑失败的测试，然后检查日志没有新的异常。`, "1", "没有新的异常")
 	runMultiLinePlanCase(t, "failed-rerun-analysed-as", `我先看一下。\n重跑失败的测试，然后分析为端口冲突导致。`, "1", "端口冲突导致")
 	runMultiLinePlanCase(t, "failed-rerun-full-width-colon", `我先看一下。\n重跑失败的测试，然后确认范围：为端口冲突。`, "1", "为端口冲突")
+	runMultiLinePlanCase(t, "failed-rerun-none-in-log", `我先看一下。\n重跑失败的测试，然后检查日志里没有新的异常。`, "1", "没有新的异常")
+	runMultiLinePlanCase(t, "failed-rerun-caused-by", `我先看一下。\n重跑失败的测试，然后分析为端口冲突引起。`, "1", "端口冲突引起")
+	runMultiLinePlanCase(t, "failed-rerun-log-colon-list", `我先看一下。\n重跑失败的测试，然后查看日志：端口冲突和超时。`, "1", "端口冲突和超时")
+	runMultiLinePlanCase(t, "failed-rerun-comma-outcome", `我先看一下。\n重跑失败的测试，全部通过。`, "1", "全部通过")
 	runMultiLinePlanCase(t, "failed-rerun-next-line", `我先看一下。\n重跑失败的测试。\n还是红。`, "1", "还是红")
 	runMultiLinePlanCase(t, "inline-summary", `我先总结一下，项目里有 4 个 LOOP。`, "1", "4 个 LOOP")
 	runMultiLinePlanCase(t, "verdict-answer", `我先跑测试。\n测试全过。`, "1", "测试全过")
@@ -591,6 +604,82 @@ func TestAssistantProgressOnlyRequiresPlanLines(t *testing.T) {
 		{"我先看一下。\n重跑失败的测试，然后确认范围:为端口冲突。", false},
 		{"我先看一下。\n重跑失败的测试，然后定位范围：后全绿。", false},
 		{"我先看一下。\n重跑失败的测试，然后定位范围:后全绿。", false},
+		// A place or several quantifiers may come before 已/已经 that only
+		// qualify the step's object; before 没有/无 a place makes an
+		// existential finding ("日志里没有新的异常").
+		{"我先看一下。\n重跑失败的测试，然后检查项目里已有的配置。", true},
+		{"我先看一下。\n重跑失败的测试，然后核对所有这些没有提交的改动。", true},
+		{"我先看一下。\n重跑失败的测试，然后检查一遍所有已有的测试用例。", true},
+		{"我先看一下。\n重跑失败的测试，然后查看日志里已经存在的错误。", true},
+		{"我先看一下。\n重跑失败的测试，然后检查仓库中已有的分支。", true},
+		{"我先看一下。\n重跑失败的测试，然后核对 main 分支上已有的提交。", true},
+		{"我先看一下。\n重跑失败的测试，然后核对这些已有的配置项。", true},
+		{"我先看一下。\n重跑失败的测试，再查看日志里已有的报错。", true},
+		{"我先看一下。\n重跑失败的测试，然后检查日志里没有新的异常。", false},
+		{"我先看一下。\n重跑失败的测试，然后检查日志里无多余的连接。", false},
+		{"我先看一下。\n重跑失败的测试，然后确认项目里已无冲突的配置。", false},
+		{"我先看一下。\n重跑失败的测试，然后确认仓库中已经没有冲突的文件。", false},
+		{"我先看一下。\n重跑失败的测试，然后检查日志已经有新的报错。", false},
+		{"我先看一下。\n重跑失败的测试，然后查看日志里已经有新的报错。", false},
+		// 为 after an analysing verb names the form the step produces unless
+		// it names a cause; after a judging verb it is the verdict.
+		{"我先看一下。\n重跑失败的测试，然后分析为三大类。", true},
+		{"我先看一下。\n重跑失败的测试，然后对比为表格。", true},
+		{"我先看一下。\n重跑失败的测试，然后分析为几个阶段。", true},
+		{"我先看一下。\n重跑失败的测试，然后比较为两列。", true},
+		{"我先看一下。\n重跑失败的测试，然后汇总为三大类。", true},
+		{"我先看一下。\n重跑失败的测试，然后整理为端口冲突导致的问题清单。", true},
+		{"我先看一下。\n然后分析为三大类。", true},
+		{"我先看一下。\n然后对比为表格。", true},
+		{"我先看一下。\n重跑失败的测试，然后分析为端口冲突引起。", false},
+		{"我先看一下。\n重跑失败的测试，然后分析为内存泄漏引发的崩溃。", false},
+		{"我先看一下。\n重跑失败的测试，然后对比为配置错误所致。", false},
+		{"我先看一下。\n重跑失败的测试，然后定位为端口冲突。", false},
+		{"我先看一下。\n重跑失败的测试，然后排查为缓存问题。", false},
+		{"我先看一下。\n重跑失败的测试，然后检查为配置错误。", false},
+		{"我先看一下。\n重跑失败的测试，然后对比为两次结果相同。", false},
+		// "在 X 上的" places the step's object.
+		{"我先看一下。\n重跑失败的测试，然后修复在 Windows 上的路径问题。", true},
+		{"我先看一下。\n重跑失败的测试，然后修复在 macOS 上的编译问题。", true},
+		{"我先看一下。\n重跑失败的测试，然后修复在测试环境里的权限问题。", true},
+		// A colon after a scope noun that lists bare names is part of the
+		// step; one that states something is the finding.
+		{"我先看一下。\n重跑失败的测试，然后查看现在的配置：端口和超时。", true},
+		{"我先看一下。\n重跑失败的测试，然后查看当前的设置：端口和超时。", true},
+		{"我先看一下。\n重跑失败的测试，然后核对这些参数：并发和重试次数。", true},
+		{"我先看一下。\n重跑失败的测试，然后查看日志：端口冲突和超时。", false},
+		{"我先看一下。\n重跑失败的测试，然后查看现在的配置：端口已占用。", false},
+		{"我先看一下。\n重跑失败的测试，然后查看现在的配置：超时太短。", false},
+		{"我先看一下。\n重跑失败的测试，查看现在的配置：端口和超时都正常。", false},
+		{"我先看一下。\n重跑失败的测试，然后查看现在的配置：端口被占用和超时。", false},
+		// A step may follow the rerun after a comma without a connector; an
+		// outcome there is still delivered.
+		{"我先看一下。\n重跑失败的测试，整理为表格。", true},
+		{"我先看一下。\n重跑失败的测试，查看日志。", true},
+		{"我先看一下。\n重跑失败的用例，修复报错。", true},
+		{"我先看一下。\n重跑失败的测试后整理为表格。", true},
+		{"我先看一下。\n重跑失败的用例后，查看日志。", true},
+		{"我先看一下。\n重跑失败的测试，汇总为一份报告。", true},
+		{"我先看一下。\n重跑失败的测试，检查一下已有的测试用例。", true},
+		{"我先看一下。\n重跑失败的测试，端口冲突。", false},
+		{"我先看一下。\n重跑失败的测试，还是红。", false},
+		{"我先看一下。\n重跑失败的测试，全部通过。", false},
+		{"我先看一下。\n重跑失败的测试，结果一样。", false},
+		{"我先看一下。\n重跑失败的测试，3 个通过。", false},
+		{"我先看一下。\n重跑失败的测试，确认为端口冲突。", false},
+		{"我先看一下。\n重跑失败的测试，查看日志：端口冲突。", false},
+		{"我先看一下。\n重跑失败的测试，修复了报错。", false},
+		{"我先看一下。\n重跑失败的测试，修复后全绿。", false},
+		{"我先看一下。\n重跑失败的测试，排查出端口冲突。", false},
+		{"我先看一下。\n重跑失败的测试，定位到超时配置太短。", false},
+		{"我先看一下。\n重跑失败的测试，查看日志发现端口冲突。", false},
+		{"我先看一下。\n重跑失败的测试，查看日志确认是端口冲突。", false},
+		{"我先看一下。\n重跑失败的测试，查看日志，端口被占用。", false},
+		{"我先看一下。\n重跑失败的测试，日志显示连接超时。", false},
+		{"我先看一下。\n重跑失败的测试，日志里没有异常。", false},
+		{"我先看一下。\n重跑失败的测试，检查日志没有异常。", false},
+		{"我先看一下。\n重跑失败的用例后，仍然报错。", false},
+		{"我先看一下。\n重跑失败的用例后，确认为端口冲突。", false},
 		// The same steps without a finding still continue the plan; 出/完
 		// inside a step's object is part of the noun ("检查输出", "完整日志").
 		{"我先看一下。\n重跑失败的测试，然后检查输出。", true},
@@ -944,7 +1033,8 @@ JSON
 }
 
 // A colon is skipped by its width: after a full-width "：" the object is read
-// exactly as after a half-width ":".
+// exactly as after a half-width ":". The same table pins how a colon list and
+// 为 after each kind of verb are read.
 func TestAssistantStepFindingInColonWidth(t *testing.T) {
 	for _, tc := range []struct {
 		verb, object string
@@ -958,6 +1048,18 @@ func TestAssistantStepFindingInColonWidth(t *testing.T) {
 		{"检查", "范围：配置文件和测试", false},
 		{"修改", "范围：后确保接口没问题", false},
 		{"修改", "范围:后确保接口没问题", false},
+		// A colon after a scope noun that lists bare names, either width.
+		{"查看", "现在的配置：端口和超时", false},
+		{"查看", "现在的配置:端口和超时", false},
+		{"查看", "日志：端口冲突和超时", true},
+		{"查看", "现在的配置：超时太短", true},
+		{"查看", "现在的配置：端口已占用", true},
+		// 为 after an analysing verb is a verdict only when it names a cause.
+		{"分析", "为三大类", false},
+		{"对比", "为表格", false},
+		{"分析", "为端口冲突导致", true},
+		{"确认", "为端口冲突", true},
+		{"整理", "为端口冲突导致的问题清单", false},
 	} {
 		if got := assistantStepFindingIn(tc.verb, tc.object); got != tc.want {
 			t.Errorf("assistantStepFindingIn(%q, %q) = %v, want %v", tc.verb, tc.object, got, tc.want)
