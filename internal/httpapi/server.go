@@ -696,6 +696,8 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.PUT("/api/runners/:id/shared-projects", api.runners.runnerSharedProjectsSet)
 	g.GET("/api/runners/:id/maintenance", api.runners.runnerMaintenance)
 	g.POST("/api/runners/:id/maintenance", api.runners.runnerMaintenance)
+	g.GET("/api/runners/:id/workspace-root", api.runners.runnerWorkspaceRoot)
+	g.PUT("/api/runners/:id/workspace-root", api.runners.runnerWorkspaceRoot)
 	g.POST("/api/runners/:id/models/probe", api.runners.probeRunnerModels)
 	g.PUT("/api/runners/:id/models", api.runners.saveRunnerLoginModels)
 	g.POST("/api/runners/heartbeat", api.runners.runnerHeartbeat)

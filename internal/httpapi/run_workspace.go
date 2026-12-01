@@ -71,6 +71,36 @@ type workspaceRepositoryDetail struct {
 	WorkBranch string `json:"workBranch,omitempty"`
 }
 
+type workspaceLocation struct {
+	MachineName string `json:"machineName"`
+	HostPath    string `json:"hostPath,omitempty"`
+
+	showHostPath bool
+}
+
+func (h *runsHandlers) nativeWorkspaceLocation(r *http.Request, run domain.Run, runnerID string) *workspaceLocation {
+	if !h.engine.RunUsesNativeSandbox(run) {
+		return nil
+	}
+	if runnerID == "" {
+		return &workspaceLocation{MachineName: domain.PlatformRunnerName, showHostPath: h.isPlatformAdmin(r)}
+	}
+	runner, ok := h.repo.Runner(runnerID)
+	if !ok {
+		return &workspaceLocation{MachineName: runnerID}
+	}
+	name := runner.Name
+	if strings.TrimSpace(name) == "" {
+		name = runner.ID
+	}
+	user, signedIn := h.requestUser(r, true)
+	showHostPath := signedIn && runner.OwnerUserID > 0 && user.ID == runner.OwnerUserID
+	if runner.OwnerUserID == 0 {
+		showHostPath = h.isPlatformAdmin(r)
+	}
+	return &workspaceLocation{MachineName: name, showHostPath: showHostPath}
+}
+
 func workspaceRepositoryDetails(run domain.Run) []workspaceRepositoryDetail {
 	repositories := run.RepositoryContexts()
 	details := make([]workspaceRepositoryDetail, 0, len(repositories))
@@ -201,6 +231,12 @@ func (h *runsHandlers) runWorkspace(c *gin.Context) {
 			"changes": changes, "repositories": collectWorkspaceGitRepositories(root, run), "warning": warning,
 			"repositoryDetails": workspaceRepositoryDetails(run),
 		}
+		if location := h.nativeWorkspaceLocation(c.Request, run, ""); location != nil {
+			if location.showHostPath {
+				location.HostPath, _ = filepath.Abs(root)
+			}
+			payload["location"] = location
+		}
 		h.workspaceLifecycleInfo(c, owner, payload, true)
 		c.JSON(http.StatusOK, payload)
 	case "/api/runs/:id/workspace/tree":
@@ -291,6 +327,11 @@ func (h *runsHandlers) respondWorkspaceUnavailable(c *gin.Context, run, owner do
 	}
 	payload := workspaceUnavailablePayload(run, reason)
 	if owner.ID != "" {
+		if runnerID := h.engine.RunExecutionRunner(owner); runnerID != "" || owner.WorkspaceHost != "" {
+			if location := h.nativeWorkspaceLocation(c.Request, run, runnerID); location != nil {
+				payload["location"] = location
+			}
+		}
 		h.workspaceLifecycleInfo(c, owner, payload, allowRestore)
 	}
 	c.JSON(http.StatusOK, payload)
@@ -378,6 +419,11 @@ func (h *runsHandlers) proxyRunnerWorkspace(c *gin.Context, run, owner domain.Ru
 		RunID: runnerWorkspaceRunID(run), RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, Operation: operation,
 		Path: path, Query: c.Query("q"), Ref: ref, Repositories: run.RepositoryContexts(),
 	}
+	var location *workspaceLocation
+	if operation == domain.RunnerWorkspaceOperationInfo {
+		location = h.nativeWorkspaceLocation(c.Request, run, runnerID)
+		request.IncludeHostPath = location != nil && location.showHostPath
+	}
 	response, status, reason := h.requestRunnerWorkspace(c.Request.Context(), runnerID, request)
 	if status == http.StatusServiceUnavailable {
 		c.JSON(status, gin.H{"error": reason})
@@ -390,7 +436,7 @@ func (h *runsHandlers) proxyRunnerWorkspace(c *gin.Context, run, owner domain.Ru
 	if response.Error != "" {
 		status := runnerWorkspaceErrorStatus(response.Status)
 		if operation == domain.RunnerWorkspaceOperationInfo && status == http.StatusNotFound {
-			c.JSON(http.StatusOK, workspaceUnavailablePayload(run, response.Error))
+			h.respondWorkspaceUnavailable(c, run, owner, status, response.Error, false)
 			return
 		}
 		c.JSON(status, map[string]string{"error": response.Error})
@@ -405,12 +451,19 @@ func (h *runsHandlers) proxyRunnerWorkspace(c *gin.Context, run, owner domain.Ru
 	}
 	if operation == domain.RunnerWorkspaceOperationInfo {
 		var payload map[string]any
-		if json.Unmarshal(response.Payload, &payload) == nil {
+		if json.Unmarshal(response.Payload, &payload) == nil && payload != nil {
 			payload["readOnly"] = !h.workspaceWritable(c, run)
 			payload["pauseRequested"] = run.PauseRequested
 			payload["repositoryDetails"] = workspaceRepositoryDetails(run)
+			delete(payload, "location")
+			if location != nil {
+				if payload["available"] == true && location.showHostPath && filepath.IsAbs(response.HostPath) {
+					location.HostPath = response.HostPath
+				}
+				payload["location"] = location
+			}
 			h.workspaceLifecycleInfo(c, owner, payload, true)
-			c.JSON(200, payload)
+			c.JSON(http.StatusOK, payload)
 			return
 		}
 	}
