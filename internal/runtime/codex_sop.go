@@ -188,6 +188,10 @@ func newCodexSOPClient(cmd *exec.Cmd, sop *codexSOP) (*codexSOPClient, error) {
 		workspace: workspace, cwd: cwd, home: homePath, configHome: lookupEnvSlice(cmd.Env, "CODEX_HOME"),
 		profile: sop.profile, trust: sop.trust, cleanup: cleanup,
 	}
+	if sop.trust && sop.cwd == "" {
+		// Without --cd, Codex discovers projects from the process's physical cwd.
+		client.cwd = codexTrustPath(cwd)
+	}
 	if sop.outputLast != "" {
 		client.outputLast = codexSOPPath(cwd, sop.outputLast)
 	}

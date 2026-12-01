@@ -60,6 +60,12 @@ func TestCodexSeatbeltNodePreservesMCPApprovals(t *testing.T) {
 			useDaemon: true, disableHooks: true, linkedWorktree: true, workspaceInsideWorktree: true, trust: "untrusted",
 		})
 	})
+	t.Run("runner daemon native resolves a workspace symlink before checking worktree trust", func(t *testing.T) {
+		runCodexSeatbeltApprovalFixture(t, binary, codexSeatbeltFixture{
+			useDaemon: true, disableHooks: true, linkedWorktree: true,
+			workspaceInsideWorktree: true, workspaceSymlink: true, trust: "untrusted",
+		})
+	})
 	t.Run("runner daemon native saves linked worktree trust at the main checkout", func(t *testing.T) {
 		runCodexSeatbeltApprovalFixture(t, binary, codexSeatbeltFixture{
 			useDaemon: true, disableHooks: true, linkedWorktree: true, trust: "trusted",
@@ -68,9 +74,9 @@ func TestCodexSeatbeltNodePreservesMCPApprovals(t *testing.T) {
 }
 
 type codexSeatbeltFixture struct {
-	useDaemon, disableHooks, linkedWorktree bool
-	workspaceInsideWorktree                 bool
-	trust                                   string
+	useDaemon, disableHooks, linkedWorktree   bool
+	workspaceInsideWorktree, workspaceSymlink bool
+	trust                                     string
 }
 
 func runCodexSeatbeltApprovalFixture(t *testing.T, binary string, fixture codexSeatbeltFixture) {
@@ -216,6 +222,13 @@ func runCodexSeatbeltApprovalFixture(t *testing.T, binary string, fixture codexS
 			if err := os.Mkdir(workspace, 0o700); err != nil {
 				t.Fatal(err)
 			}
+		}
+		if fixture.workspaceSymlink {
+			link := filepath.Join(t.TempDir(), "workspace")
+			if err := os.Symlink(workspace, link); err != nil {
+				t.Fatal(err)
+			}
+			workspace = link
 		}
 	} else {
 		repoConfig := filepath.Join(workspace, ".codex")
