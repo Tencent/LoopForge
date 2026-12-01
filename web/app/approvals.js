@@ -39,6 +39,7 @@ function approvalWaitReason(run,nodeId){
   let up=edges.filter(e=>e.target===nodeId&&e.source).map(e=>e.source);
   let down=edges.filter(e=>e.source===nodeId&&e.target).map(e=>e.target);
   if(!edges.length){up=index>0?[nodes[index-1].id]:[];down=index+1<nodes.length?[nodes[index+1].id]:[]}
+  up=up.filter(id=>run?.nodes?.[id]?.status==='succeeded');
   const wfName=String(wf.name||'').trim(),instructions=String(node.taskPrompt||'').trim();
   const zhName=id=>`「${label(id)}」`,enName=id=>`“${label(id)}”`;
   let zh=`${wfName?`LOOP「${wfName}」`:'该 LOOP'}在这一步设置了人工门禁`;

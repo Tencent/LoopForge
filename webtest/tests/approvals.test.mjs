@@ -13,7 +13,7 @@ test('approval helpers explain gates, failures, pauses, and contextual payloads'
           {id:'review',name:'人工验收',type:'approval',rejectTo:'build',taskPrompt:'检查测试结果'},
           {id:'ship',name:'发布',type:'agent'}],
           edges:[{source:'build',target:'review'},{source:'review',target:'ship'}]},
-        nodes:{review:{status:'waiting_approval',gateResult:{decision:'human',actionRequired:'检查截图',
+        nodes:{build:{status:'succeeded'},review:{status:'waiting_approval',gateResult:{decision:'human',actionRequired:'检查截图',
           reason:'视觉差异',summary:'需要确认',findings:[{title:'按钮颜色',evidence:'截图 1'}]}}}};
       state.data.runs=[run];state.activeRun=run;
       return {
