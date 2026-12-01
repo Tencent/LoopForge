@@ -345,10 +345,16 @@ function refreshRunSOPButtonHTML(run){
   // Operator pauses re-run the node, so they keep the update available.
   const edges=current.edges||cachedRun(run.id)?.workflowSnapshot?.edges||[];
   const routes=(list,id)=>(list||[]).some(e=>e.source===id&&e.condition);
+  const defs=[...(current.nodes||[]),...(latest.nodes||[])];
+  // List summaries (/api/runs) drop node activity, so a paused run's node is
+  // only known by the run flag: pausing clears the gate result, and approval
+  // steps are never interrupted by a pause.
+  const userPaused=(id,n)=>String(n.activity||'').includes('用户暂停')||
+    (run.pauseRequested&&!n.activity&&!n.gateResult&&defs.find(d=>d.id===id)?.type!=='approval');
   const pendingRoute=Object.entries(run.nodes||{}).some(([id,n])=>{
     // A finished step that never routed cannot answer branches added later.
     if(n?.status==='succeeded'&&!n.routeDecision)return routes(latest.edges,id);
-    if(n?.status!=='waiting_approval'||n.routeDecision||String(n.activity||'').includes('用户暂停'))return false;
+    if(n?.status!=='waiting_approval'||n.routeDecision||userPaused(id,n))return false;
     return n.gateResult?.route?.length?routes(edges,id)||routes(latest.edges,id):routes(latest.edges,id);
   });
   if(pendingRoute)return '';
