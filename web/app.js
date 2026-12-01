@@ -911,8 +911,10 @@ function isOAHost(hostname){
   if(typeof window!=='undefined' && window.__AGENTFLOW_APP_DOMAIN__ && hostname===window.__AGENTFLOW_APP_DOMAIN__)return true;
   return false;
 }
-function shouldAutoSSORedirect({isGuest, hostname, bypassAutoAuth, authErr, loginUrl}){
-  return !!(isGuest && isOAHost(hostname) && !bypassAutoAuth && !authErr && loginUrl);
+// A 停用 account would only come back from SSO disabled again; it goes to the
+// login page with the reason instead.
+function shouldAutoSSORedirect({isGuest, hostname, bypassAutoAuth, authErr, loginUrl, accountDisabled}){
+  return !!(isGuest && isOAHost(hostname) && !bypassAutoAuth && !authErr && loginUrl && !accountDisabled);
 }
 
 async function boot(){
@@ -928,9 +930,10 @@ async function boot(){
       state.currentUser = authRes.user || null;
       state.authRequired = !!authRes.authRequired;
       state.appDomain = authRes.appDomain || (typeof window !== 'undefined' ? window.__AGENTFLOW_APP_DOMAIN__ : '') || '';
+      state.accountDisabled = !!authRes.accountDisabled;
       if (state.currentUser && !state.currentUser.isGuest) {
         sessionStorage.removeItem('agentflow_auth_err');
-      } else {
+      } else if (!state.accountDisabled) {
         sessionStorage.setItem('agentflow_auth_err', 'exchange_failed');
       }
     } catch (err) {
@@ -964,7 +967,7 @@ async function boot(){
   const bypassAutoAuth = new URLSearchParams(window.location.search).has('guest');
   const authErr = sessionStorage.getItem('agentflow_auth_err');
 
-  if (shouldAutoSSORedirect({isGuest, hostname: window.location.hostname, bypassAutoAuth, authErr, loginUrl: state.loginUrl})) {
+  if (shouldAutoSSORedirect({isGuest, hostname: window.location.hostname, bypassAutoAuth, authErr, loginUrl: state.loginUrl, accountDisabled: state.accountDisabled})) {
     window.location.href = state.loginUrl;
     return;
   }
@@ -979,7 +982,8 @@ async function boot(){
       return;
     }
   }
-  if(isGuest&&state.authRequired){location.replace(state.accountDisabled?'/login.html?reason=disabled':'/login.html');return}
+  if(isGuest&&state.accountDisabled){location.replace('/login.html?reason=disabled');return}
+  if(isGuest&&state.authRequired){location.replace('/login.html');return}
   renderUserBadge();
 
   // Home opens the chatbot while the rest of the shell catalog is still loading.
@@ -1397,7 +1401,7 @@ function bind(){
   $('#issueAssigneeFilter')&&($('#issueAssigneeFilter').onchange=e=>{state.issueAssigneeFilter=e.target.value;resetListPage('issues');renderIssues()});
   $('#issueRunFilter').onchange=e=>{state.issueRunFilter=e.target.value;resetListPage('issues');renderIssues()};
   $('#issueSearch').oninput=e=>{state.issueQuery=e.target.value.trim().toLowerCase();resetListPage('issues');renderIssues()};
-  $$('.issue-close').forEach(b=>b.onclick=()=>{$('#issueModal').classList.remove('open');returnFromIssueEdit()});
+  $$('.issue-close').forEach(b=>b.onclick=cancelIssueEdit);
   $('#issueForm').onsubmit=saveIssue;
   $('#dispatchIssue').onclick=dispatchIssue;
   $('#syncNowBtn').onclick=syncNow;
@@ -1429,6 +1433,7 @@ function bind(){
     if(modal.id==='requirementModal')return;
     if(modal.id==='confirmModal')return;
     if(modal.id==='scheduleModal')return closeScheduleJobModal();
+    if(modal.id==='issueModal')return cancelIssueEdit();
     modal.classList.remove('open');
   }));
   document.addEventListener('keydown',e=>{
@@ -1452,6 +1457,7 @@ function bind(){
       const open=[...$$('.modal.open')].pop();
       if(open?.id==='scheduleModal')return closeScheduleJobModal();
       if(open?.id==='agentModal')return closeAgentWizard();
+      if(open?.id==='issueModal')return cancelIssueEdit();
       if(open)return open.classList.remove('open');
       const panel=$('#flowSettingsPanel');
       if(panel&&!panel.hidden){panel.hidden=true;$('#flowSettingsToggle')?.classList.remove('active');return}
@@ -2161,7 +2167,7 @@ async function selectProject(projectId){
     const tab=state.projectAdminTab;
     resetProjectAdminDetail();
     if(projectId&&(state.data?.projects||[]).some(p=>p.id===projectId)){state.projectAdminDetailId=projectId;state.projectAdminTab=tab}
-    if(activeViewName()==='projects'){const next=projectAdminHash(state.projectAdminDetailId||'',state.projectAdminTab);if(location.hash!==next)history.replaceState(null,'',next)}
+    if(activeViewName()==='projects'){const next=projectAdminHash(state.projectAdminDetailId||'',state.projectAdminTab);if(location.hash!==next)history.replaceState(history.state,'',next)}
   }
   if(state.currentView==='aiSchedules')refreshAISchedules();
   if(state.currentView==='runners')refreshRunners(true);

@@ -40,6 +40,20 @@ test('saving an edit started from the detail drawer reopens that drawer on its t
   await settle(2);
   assert.ok(drawer.classList.contains('open'), 'cancel returns to the detail drawer');
 
+  // Escape and the backdrop cancel the same way as the close button.
+  drawer.querySelector('[data-edit-issue]').click();
+  app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await settle(2);
+  assert.ok(!app.document.querySelector('#issueModal').classList.contains('open'));
+  assert.ok(drawer.classList.contains('open'), 'Escape returns to the detail drawer');
+  drawer.querySelector('[data-edit-issue]').click();
+  const modal = app.document.querySelector('#issueModal');
+  modal.dispatchEvent(new app.window.Event('pointerdown', { bubbles: true }));
+  await settle(2);
+  assert.ok(!modal.classList.contains('open'));
+  assert.ok(drawer.classList.contains('open'), 'the backdrop returns to the detail drawer');
+  assert.equal(app.evaluate('state.issueDetailTab'), tab, 'on the tab it came from');
+
   // Editing from the list stays on the list.
   app.evaluate(`closeIssueDrawer();openIssue(state.data.issues[0])`);
   form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));

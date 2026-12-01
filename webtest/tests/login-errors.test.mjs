@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import vm from 'node:vm';
 import { JSDOM } from 'jsdom';
-import { WEB_ROOT } from '../lib/load-app.mjs';
+import { WEB_ROOT, loadApp, settle } from '../lib/load-app.mjs';
 
 // The password endpoints answer a wrong password and the rate limit in English
 // only; the login page shows them in its own language.
@@ -113,4 +113,19 @@ test('a disabled account is told so in the page language', async () => {
   for (let i = 0; i < 5; i += 1) await new Promise((resolve) => window.setTimeout(resolve, 0));
   assert.equal(window.document.getElementById('loginError').textContent, '账号已停用，请联系平台管理员');
   window.close();
+});
+
+// An SSO sign-in of a 停用 account comes back through /api/auth/exchange; the
+// workbench keeps the reason from that answer instead of asking again.
+test('an SSO sign-in of a disabled account keeps the reason from the exchange', async (t) => {
+  const app = await loadApp({ origin: 'http://127.0.0.1/?code=sso-code', routes: [
+    { path: /^\/api\/auth\/exchange/, body: { user: { isGuest: true }, accountDisabled: true, authRequired: true, loginUrl: 'https://sso.example/login' } },
+  ] });
+  t.after(app.close);
+  await settle(6);
+  assert.equal(app.evaluate('state.accountDisabled'), true);
+  const paths = app.router.calls.map((call) => call.path);
+  assert.ok(!paths.includes('/api/auth/current'), 'the exchange answer is used as is');
+  assert.ok(!paths.includes('/api/bootstrap'), 'the workbench stops at the login redirect');
+  assert.equal(app.window.sessionStorage.getItem('agentflow_auth_err'), null, 'a disabled account is not an SSO failure');
 });

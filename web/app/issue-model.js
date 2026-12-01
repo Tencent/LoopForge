@@ -291,7 +291,13 @@ function issueRunHealth(i){
 // clarification, or recover a failed or interrupted run.
 function issueNeedsMe(i){
   const key=issueCurrentStage(i).key;
-  return key==='waiting'||key==='confirm'||issueRunHealth(i)==='attention';
+  return key==='waiting'||key==='confirm'||issueRunHealth(i)==='attention'||key!=='closed'&&issueAwaitsApproval(i);
+}
+// Same rule as 待我确认 (approvalItems): a waiting run holds a gate even when
+// a parallel node failed and the stage shows the failure instead.
+function issueAwaitsApproval(i){
+  const {run}=issueExecution(i);
+  return run?.status==='waiting'&&run.kind!=='workspace'&&run.workflowSnapshot?.collaborationMode!=='group';
 }
 function issueMatchesRunFilter(i,filter){
   if(filter==='attention')return issueNeedsMe(i);

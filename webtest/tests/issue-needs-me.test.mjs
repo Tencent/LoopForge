@@ -25,6 +25,18 @@ const FIXTURE = `
 test('需要介入 counts gates waiting for approval and agrees with its filter and list', async (t) => {
   const app = await loadApp();
   t.after(app.close);
+  const parallel = app.evaluate(`(() => {${FIXTURE}
+    state.data.workflows[0].nodes.push({id:'n2',name:'并行实现'});
+    state.data.issues.push(mk('parallel'));
+    state.data.runs.push(run('r-parallel','parallel','waiting',{n1:{status:'failed',error:'boom'},n2:{status:'succeeded'},g1:{status:'waiting_approval'}}));
+    const issue=state.data.issues.at(-1);
+    return {stage:issueCurrentStage(issue).key,needMe:issueNeedsMe(issue),active:issueMatchesRunFilter(issue,'active'),approvals:approvalItems().some(r=>r.id==='r-parallel')};
+  })()`);
+  assert.equal(parallel.stage, 'attention', 'the stage shows the failed parallel node');
+  assert.ok(parallel.approvals, 'the run is in 待我确认');
+  assert.ok(parallel.needMe, 'a failed parallel node does not hide the gate from 需要介入');
+  assert.ok(!parallel.active, 'nor is it 正在推进');
+
   const sets = app.evaluate(`(() => {${FIXTURE}
     const ids=f=>state.data.issues.filter(i=>issueMatchesRunFilter(i,f)).map(i=>i.id).sort();
     return {needMe:state.data.issues.filter(issueNeedsMe).map(i=>i.id).sort(),attention:ids('attention'),active:ids('active'),

@@ -366,6 +366,7 @@ test('switching the top-bar project moves an open project detail page to that pr
   assert.equal(app.window.location.hash, '#/projects/project-2/tapd');
   const deleteButton = app.document.querySelector('#projectAdminForm [data-project-delete]');
   assert.equal(deleteButton?.dataset.projectDelete, 'project-2', 'the danger zone targets the new project');
+  assert.equal(app.window.history.state?.paDetail, true, '返回 still pops the detail entry instead of pushing another');
 
   assert.equal(await app.evaluate(`selectProject('')`), true);
   await settle(2);

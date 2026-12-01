@@ -499,6 +499,8 @@ function fillIssueAssignees(projectId,value=''){
 function rememberIssueEditReturn(issueId){state.issueEditReturn={id:String(issueId),tab:state.issueDetailTab||''}}
 function takeIssueEditReturn(id){const back=state.issueEditReturn;state.issueEditReturn=null;return back&&(!id||back.id===String(id))?back:null}
 function returnFromIssueEdit(id){const back=takeIssueEditReturn(id);if(back)openIssueDetail(back.id,back.tab||undefined);return !!back}
+// The close button, Escape and the backdrop all cancel the editor the same way.
+function cancelIssueEdit(){$('#issueModal').classList.remove('open');returnFromIssueEdit()}
 function openIssue(issue=null){
   state.issueEditReturn=null;
   state.selectedIssue=issue?.id||null;
