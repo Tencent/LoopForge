@@ -264,13 +264,17 @@ export default forwardRef(function MentionPicker(
         left = Math.max(left, clip.left + 8);
         right = Math.min(right, clip.right - 8);
       }
-      const above = anchor.top - top - 8, below = bottom - anchor.bottom - 8;
+      // A selected chip can push the caret past the scrollport on short
+      // screens. Measure both available spaces from a visible attachment point.
+      const aboveEnd = Math.min(bottom, Math.max(top, anchor.top - 8));
+      const belowStart = Math.max(top, Math.min(bottom, anchor.bottom + 8));
+      const above = aboveEnd - top, below = bottom - belowStart;
       // Keep the picker below the active line whenever it has enough room;
       // only use the upper side when the lower side cannot show a useful list.
       const minRoom = 160;
       const up = below < minRoom && above > below;
       let room = up ? above : below,
-        y = up ? anchor.top - 8 : anchor.bottom + 8;
+        y = up ? aboveEnd : belowStart;
       // On short screens the picker overlays the editor rather than escaping
       // its scroll container or shrinking the results to an unusable sliver.
       if (room < minRoom) {
