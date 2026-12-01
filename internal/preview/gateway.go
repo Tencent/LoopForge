@@ -14,8 +14,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/web/previewui"
 )
 
 //go:embed backend_intercept.js
@@ -88,9 +90,12 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ext := strings.ToLower(path.Ext(name))
+	modified := preview.UpdatedAt
 	if multi && name == preview.EntryFile {
 		base := url.URL{Path: path.Join(prefix, path.Dir(entry))}
-		body = []byte(injectBaseTag(string(body), base.EscapedPath()))
+		body = []byte(injectBaseTag(previewui.StyleIndex(string(body)), base.EscapedPath()))
+		// The picker can change when the platform updates, independent of the archive timestamp.
+		modified = time.Time{}
 	} else if ext == ".html" || ext == ".htm" {
 		body = rewritePreviewHTML(body, prefix, session.BackendURL, s.routedBundle(r, preview, site))
 	} else if ext == ".css" {
@@ -99,7 +104,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body = []byte(rewriteJSRootURLs(string(body), prefix))
 	}
 	s.writePreviewHeaders(w, name, session.BackendURL)
-	http.ServeContent(w, r, name, preview.UpdatedAt, bytes.NewReader(body))
+	http.ServeContent(w, r, name, modified, bytes.NewReader(body))
 }
 
 // StrayNavigationTarget maps a page navigation that a preview document sent

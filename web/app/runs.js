@@ -1458,11 +1458,26 @@ function previewPaneHTML(run){
   const session=pv.session;
   if(!session?.url)return '<div class="workspace-loading"><span class="workspace-spinner"></span><b>正在签发预览会话</b></div>';
   const backend=String(session.backendUrl||pv.backendUrl||pv.info?.backendUrl||'').trim();
-  const backendLabel=backend?`<code title="${escapeHTML(backend)}">${escapeHTML(backend)}</code>`:'<em>未设置</em>';
-  const backendAction=backend?'更改':'设置';
+  const backendAction=backend?'更改后端地址':'配置后端地址';
   const frameUrl=window.location.protocol==='https:'?previewCandidateHttpsURL(session.url):session.url;
-  const sites=info.repositorySites?'<button type="button" class="button ghost small" data-preview-sites>站点列表</button>':'';
-  return `<section class="run-preview-pane"><div class="run-preview-toolbar"><span>预览 · ${escapeHTML(info.entryFile||'index.html')} · ${info.fileCount||0} 个文件</span><div class="run-preview-backend"><small>当前后端</small>${backendLabel}<button type="button" class="button ghost small" data-preview-backend-edit>${backendAction}</button></div><div>${sites}<button type="button" class="button ghost small" data-preview-download title="下载完整静态站点 ZIP 包">下载静态文件</button><button class="button ghost small" data-preview-refresh>刷新</button><button class="button ghost small" data-preview-copy>复制地址</button><button class="button ghost small" data-preview-open>独立窗口</button></div></div><iframe data-preview-frame data-run-id="${escapeHTML(run.id)}" title="前端预览" src="${escapeHTML(frameUrl)}" sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-same-origin" referrerpolicy="no-referrer"></iframe></section>`;
+  const icon=name=>`<svg class="agent-icon harness-icon" data-icon="${name}" width="16" height="16" aria-hidden="true"></svg>`;
+  const action=(name,label,iconName)=>`<button type="button" class="hui-icon-btn" data-preview-${name} aria-label="${label}" title="${label}">${icon(iconName)}</button>`;
+  return `<section class="run-preview-pane"${info.repositorySites?' data-preview-multi':''}>
+    <div class="run-preview-toolbar">
+      <div class="run-preview-context">
+        ${info.repositorySites?`<button type="button" class="button ghost small" data-preview-sites>${icon('layers')}<span>站点列表</span></button>`:''}
+        <button type="button" class="button ghost small run-preview-backend" data-preview-backend-edit aria-label="${backendAction}" title="${escapeHTML(backend||backendAction)}">
+          ${icon('server')}<span>${escapeHTML(backend||'配置后端')}</span>
+        </button>
+      </div>
+      <div class="run-preview-actions" role="group" aria-label="预览操作">
+        <span class="run-preview-files" title="入口文件 ${escapeHTML(info.entryFile||'index.html')}">${Number(info.fileCount)||0} 个文件</span>
+        <button type="button" class="button ghost small" data-preview-download title="下载完整静态站点 ZIP 包">${icon('download')}<span data-preview-download-label>下载静态文件</span></button>
+        ${action('refresh','刷新预览','refresh')}${action('copy','复制地址','copy')}${action('open','独立窗口','expand')}
+      </div>
+    </div>
+    <iframe data-preview-frame data-run-id="${escapeHTML(run.id)}" title="前端预览" src="${escapeHTML(frameUrl)}" sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-same-origin" referrerpolicy="no-referrer"></iframe>
+  </section>`;
 }
 function stopPreviewPoll(){
   if(state.previewPoll){clearTimeout(state.previewPoll);state.previewPoll=null}
@@ -1547,20 +1562,32 @@ function renderPreviewPane(run){
 }
 function bindPreviewPane(run,pane){
   if(!pane)return;
-  pane.querySelector('[data-preview-sites]')?.addEventListener('click',()=>{
-    const frame=pane.querySelector('[data-preview-frame]');
-    if(frame)frame.src=frame.getAttribute('src');
-  });
+  window.AgentFlowHarnessIcons?.hydrate(pane);
+  const sites=pane.querySelector('[data-preview-sites]');
+  const frame=pane.querySelector('[data-preview-frame]');
+  if(sites&&frame){
+    sites.addEventListener('click',()=>{frame.src=frame.getAttribute('src')});
+    frame.onload=()=>syncPreviewPickerTheme(frame);
+  }
   pane.querySelector('[data-preview-download]')?.addEventListener('click',event=>downloadRunPreview(run.id,event.currentTarget));
   pane.querySelector('[data-preview-refresh]')?.addEventListener('click',()=>{stopPreviewPoll();state.runPreview=null;loadRunPreview(run.id)});
   pane.querySelector('[data-preview-copy]')?.addEventListener('click',()=>{const url=state.runPreview?.session?.url;if(url)copyText(url,'预览地址已复制')});
   pane.querySelector('[data-preview-open]')?.addEventListener('click',()=>{const url=state.runPreview?.session?.url;if(url)window.open(url,'_blank','noopener')});
   pane.querySelector('[data-preview-backend-edit]')?.addEventListener('click',()=>editPreviewBackend(run));
 }
+function syncPreviewPickerTheme(frame=document.querySelector('[data-preview-multi] iframe[data-preview-frame]')){
+  if(!frame?.contentWindow)return;
+  const theme=document.documentElement.dataset.theme;
+  frame.contentWindow.postMessage({type:'loopforge:preview-theme',theme},new URL(frame.src).origin);
+}
+if(typeof MutationObserver==='function'){
+  new MutationObserver(()=>syncPreviewPickerTheme()).observe(document.documentElement,{attributeFilter:['data-theme']});
+}
 async function downloadRunPreview(runId,button){
   if(button?.disabled)return;
-  const label=button?.textContent;
-  if(button){button.disabled=true;button.textContent='正在打包…'}
+  const caption=button?.querySelector('[data-preview-download-label]')??button;
+  const label=caption?.textContent;
+  if(button){button.disabled=true;caption.textContent='正在打包…'}
   try{
     const res=await fetch(`/api/runs/${encodeURIComponent(runId)}/preview/download`);
     if(!res.ok){
@@ -1580,7 +1607,7 @@ async function downloadRunPreview(runId,button){
       toast('已开始下载静态文件','ok');
     }finally{setTimeout(()=>URL.revokeObjectURL(url),60000)}
   }catch(err){toast(err.message,'err')}
-  finally{if(button){button.disabled=false;button.textContent=label}}
+  finally{if(button){button.disabled=false;caption.textContent=label}}
 }
 async function editPreviewBackend(run){
   const current=String(state.runPreview?.session?.backendUrl||state.runPreview?.backendUrl||state.runPreview?.info?.backendUrl||readPreviewBackend(run.id)||'').trim();

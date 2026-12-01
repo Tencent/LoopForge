@@ -1,0 +1,40 @@
+package previewui
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestSiteIndexKeepsDistinctCheckoutDirectories(t *testing.T) {
+	sites := []struct{ Name, WorkspaceDir, Href string }{
+		{"Storefront", "storefront", "_loopforge-sites/1/index.html"},
+		{"Admin", "apps/admin", "_loopforge-sites/2/index.html"},
+	}
+	var out strings.Builder
+	if err := WriteIndex(&out, sites); err != nil {
+		t.Fatal(err)
+	}
+	doc := out.String()
+	if !strings.Contains(doc, `href="_loopforge-sites/1/index.html">Storefront</a>`) ||
+		!strings.Contains(doc, `href="_loopforge-sites/2/index.html">Admin<small>apps/admin</small></a>`) {
+		t.Fatalf("unexpected site labels or destinations: %s", doc)
+	}
+	if got := StyleIndex(doc); got != doc {
+		t.Fatal("the current style should be applied only once")
+	}
+}
+
+func TestStyleIndexRefreshesAnArchivedPicker(t *testing.T) {
+	legacy := `<!doctype html><html><head><style>main { margin: 48px auto; }</style></head><body><main><h1>选择预览站点</h1><ul>` +
+		`<li><a href="_loopforge-sites/1/index.html">Storefront<small>storefront</small></a></li>` +
+		`<li><a href="_loopforge-sites/2/index.html">Admin<small>apps/admin</small></a></li></ul></main></body></html>`
+	updated := StyleIndex(legacy)
+	if !strings.Contains(updated, presentation+"</head>") ||
+		!strings.Contains(updated, `href="_loopforge-sites/1/index.html">Storefront</a>`) ||
+		!strings.Contains(updated, `href="_loopforge-sites/2/index.html">Admin<small>apps/admin</small></a>`) {
+		t.Fatalf("archived picker was not updated: %s", updated)
+	}
+	if got := StyleIndex(updated); got != updated {
+		t.Fatal("updating the archived style again should produce the same document")
+	}
+}

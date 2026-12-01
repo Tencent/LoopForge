@@ -11,7 +11,8 @@ function extract(name) {
 
 async function testDownload({status = 200, type = 'application/zip', message = ''} = {}) {
   const calls = [], notifications = [], timers = [];
-  const button = {disabled: false, textContent: '下载静态文件'};
+  const caption = {textContent: '下载静态文件'};
+  const button = {disabled: false, querySelector: () => caption};
   const anchor = {click() { calls.push(['click', this.href, this.download]); }, remove() { calls.push(['remove']); }};
   let release;
   const waiting = new Promise(resolve => { release = resolve; });
@@ -38,13 +39,13 @@ async function testDownload({status = 200, type = 'application/zip', message = '
   vm.runInContext(extract('downloadRunPreview'), context);
   const task = context.downloadRunPreview('run?test', button);
   assert.equal(button.disabled, true);
-  assert.equal(button.textContent, '正在打包…');
+  assert.equal(caption.textContent, '正在打包…');
   await context.downloadRunPreview('run?test', button);
   assert.equal(calls.length, 1, 'repeated click must not start another request');
   release();
   await task;
   assert.equal(button.disabled, false);
-  assert.equal(button.textContent, '下载静态文件');
+  assert.equal(caption.textContent, '下载静态文件');
   assert.deepEqual(calls[0], ['fetch', '/api/runs/run%3Ftest/preview/download']);
   timers.forEach(callback => callback());
   return {calls, notifications};
@@ -65,13 +66,26 @@ async function testDownload({status = 200, type = 'application/zip', message = '
   assert.doesNotMatch(context.previewPaneHTML(run), /data-preview-sites/);
   context.state.runPreview.info.repositorySites = true;
   assert.match(context.previewPaneHTML(run), /data-preview-sites/);
-  const siteFrame = {getAttribute: () => 'https://preview.test/'};
+  assert.match(context.previewPaneHTML(run), /data-preview-open aria-label="独立窗口"/);
+  assert.match(context.previewPaneHTML(run), /data-icon="download"/);
+  const sent = [];
+  const siteFrame = {
+    getAttribute: () => 'https://preview.test/',
+    contentWindow: {postMessage: ({type, theme}, origin) => sent.push([type, theme, origin])}
+  };
   const siteButton = {addEventListener: (_, callback) => callback()};
-  vm.runInContext(extract('bindPreviewPane'), context);
+  context.document = {documentElement: {dataset: {theme: 'dark'}}};
+  context.URL = URL;
+  vm.runInContext(extract('bindPreviewPane') + '\n' + extract('syncPreviewPickerTheme'), context);
   context.bindPreviewPane(run, {querySelector: selector => ({
     '[data-preview-sites]': siteButton, '[data-preview-frame]': siteFrame
   })[selector]});
   assert.equal(siteFrame.src, 'https://preview.test/');
+  siteFrame.onload();
+  assert.deepEqual(sent, [['loopforge:preview-theme', 'dark', 'https://preview.test']]);
+  context.document.documentElement.dataset.theme = 'light';
+  siteFrame.onload();
+  assert.deepEqual(sent[1], ['loopforge:preview-theme', 'light', 'https://preview.test']);
   for (const status of ['pending', 'archiving', 'failed', 'expired', 'deleted']) {
     context.state.runPreview.info.status = status;
     assert.doesNotMatch(context.previewPaneHTML(run), /data-preview-download/, status);

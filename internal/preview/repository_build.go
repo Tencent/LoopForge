@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"html/template"
 	"net/url"
 	"os"
 	"path"
@@ -13,6 +12,7 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
+	"agentflow/web/previewui"
 )
 
 var ErrNoFrontendRepositories = errors.New("绑定的仓库中没有可构建的前端工程")
@@ -102,31 +102,6 @@ func RepositoryBuildPrompt(plan *domain.RepositoryPreviewBuild) string {
 	return prompt.String()
 }
 
-var repositoryPreviewIndex = template.Must(template.New("repository preview").Parse(`<!doctype html>
-<html lang="zh-CN"><head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>前端预览</title>
-<style>
-:root { color-scheme: light dark; font: 16px system-ui, sans-serif; }
-main { max-width: 600px; margin: 48px auto; padding: 0 24px; }
-h1 { font-size: 1.375rem; }
-ul { padding: 0; list-style: none; }
-li + li { margin-top: 8px; }
-a {
-  display: block;
-  color: inherit;
-  border: 1px solid GrayText;
-  border-radius: 8px;
-  padding: 12px 16px;
-  text-decoration: none;
-}
-a:hover { background: color-mix(in srgb, CanvasText 6%, Canvas); }
-small { display: block; color: GrayText; margin-top: 4px; overflow-wrap: anywhere; }
-</style></head><body><main><h1>选择预览站点</h1><ul>
-{{range .}}<li><a href="{{.Href}}">{{.Name}}{{if .WorkspaceDir}}<small>{{.WorkspaceDir}}</small>{{end}}</a></li>{{end}}
-</ul></main></body></html>`))
-
 // PublishIndex verifies every planned entry before making the site list
 // available to the ordinary artifact collector and preview finalizer.
 func (b *RepositoryBuild) PublishIndex() error {
@@ -147,7 +122,7 @@ func (b *RepositoryBuild) PublishIndex() error {
 		return fmt.Errorf("以下仓库缺少有效的预览入口：%s", strings.Join(missing, "、"))
 	}
 	var html bytes.Buffer
-	if err := repositoryPreviewIndex.Execute(&html, b.sites); err != nil {
+	if err := previewui.WriteIndex(&html, b.sites); err != nil {
 		return err
 	}
 	entry := path.Join(b.source, b.indexFile)
