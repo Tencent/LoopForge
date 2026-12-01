@@ -277,14 +277,34 @@ function issueRunHealth(i){
   if(run&&['queued','running','waiting'].includes(run.status))return'active';
   if(isGhostRun(run))return'active';
   if(run?.status==='succeeded')return'closed';
-  if(run?.status==='failed'||run?.status==='cancelled'||issueHasFailedNode(run))return'attention';
+  // A run the user cancelled ended on purpose: it can be triggered again but is not a to-do.
+  if(run?.status==='cancelled')return'not_started';
+  if(run?.status==='failed'||issueHasFailedNode(run))return'attention';
   if(issueClarifying(i.id))return'active';
   if(clarificationNeedsConfirm(i))return'attention';
   if(task&&['queued','dispatched','running'].includes(task.status))return'active';
   if(!task||!run)return'not_started';
   return'not_started';
 }
-function issueHealthRank(i){return ({attention:0,active:1,not_started:2,closed:3}[issueRunHealth(i)]??4)}
+// 需要介入 has one meaning everywhere (dashboard card, its list, project metric and
+// the issue filter): a person has to act — approve a gate, confirm a
+// clarification, or recover a failed or interrupted run.
+function issueNeedsMe(i){
+  const key=issueCurrentStage(i).key;
+  return key==='waiting'||key==='confirm'||issueRunHealth(i)==='attention'||key!=='closed'&&issueAwaitsApproval(i);
+}
+// Same rule as 待我确认 (approvalItems): a waiting run holds a gate even when
+// a parallel node failed and the stage shows the failure instead.
+function issueAwaitsApproval(i){
+  const {run}=issueExecution(i);
+  return run?.status==='waiting'&&run.kind!=='workspace'&&run.workflowSnapshot?.collaborationMode!=='group';
+}
+function issueMatchesRunFilter(i,filter){
+  if(filter==='attention')return issueNeedsMe(i);
+  if(filter==='active')return issueRunHealth(i)==='active'&&!issueNeedsMe(i);
+  return issueRunHealth(i)===filter;
+}
+function issueHealthRank(i){if(issueNeedsMe(i))return 0;return ({attention:0,active:1,not_started:2,closed:3}[issueRunHealth(i)]??4)}
 function currentRunNode(i){
   const {run,workflow}=issueExecution(i);if(!run||run.status==='queued')return null;
   const defs=run.workflowSnapshot?.nodes||workflow?.nodes||[];
@@ -320,7 +340,7 @@ function issueOutcome(i){
     return{key:'confirm',short:'待确认',title:'请确认澄清结论并写回原单',body:'结论已追加到平台说明。确认写回原单（追加评论）后，即可开始触发需求执行 LOOP。'};
   }
   if(conversationWorkspaceIssue(i)){const c=conversationIssueStage(i);return{key:c.ended?'idle':c.key==='closed'?'closed':'active',short:c.short,title:`对话交付 · ${c.label}`,body:c.hint};}
-  if(latestIssueRun(i)?.status==='cancelled')return{key:'attention',short:'已取消',title:'运行已取消',body:'这次运行已结束且工作区已清理，不能接着原记录重试。可以重新触发整条 LOOP。'};
+  if(latestIssueRun(i)?.status==='cancelled')return{key:'idle',short:'已取消',title:'运行已取消',body:'这次运行已结束且工作区已清理，不能接着原记录重试。可以重新触发整条 LOOP。'};
   if(health==='attention')return{key:'attention',short:'失败',title:'运行失败',body:`停在「${stage.label}」。可从失败节点重试，或整条重新触发。`};
   if(stage.key==='waiting')return{key:'waiting',short:'待确认',title:'等待确认',body:`「${stage.label}」需要批准后才会继续。`};
   if(health==='active')return{key:'active',short:'进行中',title:'进行中',body:`当前在「${stage.label}」。`};

@@ -775,8 +775,9 @@ describe("App", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     // With no project the picker is highlighted so newcomers notice it.
     expect(screen.getByLabelText("选择项目")).toHaveClass("is-unset");
-    await user.click(screen.getByText("接入测试环境"));
-    expect(screen.getByRole("textbox").value).toMatch(/^带我一步步接入测试环境/);
+    await user.click(screen.getByText("配置运行环境"));
+    expect(screen.getByRole("textbox").value).toMatch(/^带我一步步配置运行环境（执行机器、镜像和沙箱）/);
+    expect(screen.queryByText("接入测试环境")).not.toBeInTheDocument();
     await user.click(screen.getByText("选用 LOOP 与角色"));
     expect(screen.getByRole("textbox").value).toMatch(/产品、前端、后端交付 LOOP/);
   });

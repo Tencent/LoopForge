@@ -1400,6 +1400,39 @@ paths:
         "400": {description: Invalid password or not a password account}
         "403": {description: Platform administrator access or same-origin request required}
         "404": {description: Unknown account}
+  /api/platform/accounts/{id}/disabled:
+    put:
+      tags: [Users]
+      operationId: setPlatformAccountDisabled
+      summary: Disable (停用) or re-enable (启用) an account
+      description: >-
+        Platform administrators only; browser requests must be same-origin. A disabled account cannot sign in
+        (password sign-in answers 403 with code account_disabled), and its existing sessions and API tokens stop
+        working immediately. No data is removed, and re-enabling restores access with the same password. An
+        administrator cannot disable their own account or the last administrator who can still sign in.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [disabled]
+              properties:
+                disabled: {type: boolean}
+      responses:
+        "200":
+          description: Account
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PlatformAccount"}
+        "400": {description: Missing disabled, or disabling yourself or the last administrator}
+        "403": {description: Platform administrator access or same-origin request required}
+        "404": {description: Unknown account}
   /api/platform/codebuddy-key:
     get:
       tags: [Users]
@@ -5502,6 +5535,9 @@ components:
         password: {type: boolean, description: False for accounts that sign in through GitHub or a gateway}
         codeBuddyApiKeyConfigured: {type: boolean}
         createdAt: {type: string, format: date-time}
+        disabled: {type: boolean, description: The account is disabled (停用) and cannot sign in}
+        disabledAt: {type: string, format: date-time}
+        disabledBy: {type: string, description: Login name of the administrator who disabled it}
     PlatformGitSSHHost:
       type: object
       required: [host, publicKeys]

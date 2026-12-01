@@ -1375,6 +1375,13 @@ textarea.pa-input{height:auto;min-height:76px;padding:9px 11px;resize:vertical;l
   background:var(--line);
   color:var(--muted);
 }
+.platform-source-badge.source-disabled{
+  background:color-mix(in srgb,var(--red) 10%,transparent);
+  color:var(--red);
+  border:1px solid color-mix(in srgb,var(--red) 28%,transparent);
+}
+.platform-account-row.is-disabled .platform-admin-avatar,
+.platform-account-row.is-disabled .platform-admin-name{opacity:.55}
 
 .platform-admin-actions{
   display:flex;
