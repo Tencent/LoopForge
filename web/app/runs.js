@@ -222,8 +222,8 @@ function runProgress(r){const nodes=Object.values(r.nodes||{}).filter(Boolean),d
 function workflowStages(workflow){const nodes=workflow?.nodes||[],edges=workflow?.edges||[],byId=new Map(nodes.map(n=>[n.id,n])),indegree=new Map(nodes.map(n=>[n.id,0]));for(const edge of edges)if(indegree.has(edge.target)&&byId.has(edge.source))indegree.set(edge.target,indegree.get(edge.target)+1);let ready=nodes.filter(n=>indegree.get(n.id)===0).map(n=>n.id),seen=new Set(),stages=[];while(ready.length){const ids=ready,stage=ids.map(id=>byId.get(id)).filter(Boolean);stages.push(stage);ready=[];for(const id of ids){seen.add(id);for(const edge of edges.filter(e=>e.source===id)){if(!indegree.has(edge.target))continue;indegree.set(edge.target,indegree.get(edge.target)-1);if(indegree.get(edge.target)===0)ready.push(edge.target)}}}const remaining=nodes.filter(n=>!seen.has(n.id));if(remaining.length)stages.push(remaining);return stages}
 function stageHasConditionalEdges(stage,wf){const ids=new Set((stage||[]).map(n=>n.id));return (wf?.edges||[]).some(e=>ids.has(e.target)&&e.condition)||(wf?.edges||[]).some(e=>e.condition&&ids.has(e.target));}
 function routeEdgeKeyUI(edge,index,decision){return decision?.edgeKeyVersion?(edge.id?`id:${edge.id}`:`index:${index}`):String(index)}
-function edgeConditionLabel(edge){const c=edge?.condition;if(!c)return '';if(c.type==='route')return (c.values||[]).join(' / ')||'条件';if(c.type==='artifact')return `${c.artifact||'产物'}${c.pointer||''} = ${typeof c.equals==='string'?c.equals:JSON.stringify(c.equals)}`;return '条件'}
-function edgeRunLabel(edge,index,r,wf){const source=r?.nodes?.[edge.source],decision=source?.routeDecision;if(source?.status==='skipped')return '已跳过';if(!decision)return '待选路';const selected=!!decision.selectedEdges?.[routeEdgeKeyUI(edge,index,decision)];return selected?(source?.defaultTarget===edge.target?'已选中（默认）':'已选中'):(r?.nodes?.[edge.target]?.status==='skipped'?'已跳过':'未选中')}
+function edgeConditionLabel(edge){const c=edge?.condition;if(!c)return '';if(c.type==='route')return (c.values||[]).join(' / ')||lfT('条件','Condition');if(c.type==='artifact')return `${c.artifact||lfT('产物','Artifact')}${c.pointer||''} = ${typeof c.equals==='string'?c.equals:JSON.stringify(c.equals)}`;return lfT('条件','Condition')}
+function edgeRunLabel(edge,index,r,wf){const source=r?.nodes?.[edge.source],decision=source?.routeDecision;if(source?.status==='skipped')return lfT('已跳过','Skipped');if(!decision)return lfT('待选路','Awaiting route');const selected=!!decision.selectedEdges?.[routeEdgeKeyUI(edge,index,decision)];return selected?(source?.defaultTarget===edge.target?lfT('已选中（默认）','Selected (default)'):lfT('已选中','Selected')):(r?.nodes?.[edge.target]?.status==='skipped'?lfT('已跳过','Skipped'):lfT('未选中','Not selected'))}
 function runFinishedAt(r){
   let end=0;
   for(const n of Object.values(r.nodes||{})){
@@ -1055,15 +1055,24 @@ function liveUsageHTML(r){
   return `<span>资源消耗</span><b>${formatTokens(usage.totalTokens)} tokens · ${r.toolCalls||0} tools</b><small>${formatTokens(usage.inputTokens)} 输入 / ${formatTokens(usage.outputTokens)} 输出 · cache ${formatTokens(usage.cacheReadTokens)} 命中 / ${formatTokens(usage.cacheWriteTokens)} 写入 · $${Number(usage.costUsd||0).toFixed(4)}</small><small class="usage-source">实时 stream-json · Hook / OTEL 只进轨迹</small>`;
 }
 function skipReasonText(nr,wf,node){
-  const raw=String(nr?.skipReason||'上游分支未被选中');
+  if(!nr?.skipReason)return lfT('上游分支未被选中','The upstream branch was not selected');
+  const raw=String(nr.skipReason);
   const upstream=(wf?.nodes||[]).filter(n=>n.id);
   // Match the upstream id before looking for delimiters. Payloads may also
   // contain a plausible reason ending, so try each ending before rewriting.
+  // Each candidate keeps the server wording for matching and carries the
+  // reader-facing text: the reason is stored in Chinese, so English mode
+  // rebuilds it from the parsed parts instead of translating fragments
+  // around step names.
+  const fixedText={' 已跳过（':' was skipped (',' 已跳过':' was skipped',' 已命中其他条件，未选择默认分支':' matched another condition, so the default branch was not taken'};
   function* details(rest){
     const fixed=rest.match(/^(?: 已跳过（| 已跳过(?=；|）|$)| 已命中其他条件，未选择默认分支(?=；|）|$))/)?.[0];
-    if(fixed){yield fixed;return}
+    if(fixed){yield {raw:fixed,shown:lfT(fixed,fixedText[fixed])};return}
     if(rest.startsWith(' 路由 [')){
-      for(const match of rest.matchAll(/\] 未选择此分支(?=；|）|$)/g))yield rest.slice(0,match.index+match[0].length);
+      for(const match of rest.matchAll(/\] 未选择此分支(?=；|）|$)/g)){
+        const detail=rest.slice(0,match.index+match[0].length);
+        yield {raw:detail,shown:lfT(detail,` route ${rest.slice(' 路由 '.length,match.index+1)} did not select this branch`)};
+      }
     }else if(rest.startsWith(' 的产物 ')){
       // Scan marker positions independently: one quoted value can contain a
       // marker that would terminate a different, equally valid interpretation.
@@ -1071,7 +1080,10 @@ function skipReasonText(nr,wf,node){
       const value=/(?:"(?:\\.|[^"\\])*"|true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?=；|）|$)/y;
       for(let i=rest.indexOf(marker);i!==-1;i=rest.indexOf(marker,i+1)){
         value.lastIndex=i+marker.length;
-        if(value.test(rest))yield rest.slice(0,value.lastIndex);
+        if(!value.test(rest))continue;
+        const detail=rest.slice(0,value.lastIndex),subject=rest.slice(' 的产物 '.length,i),field=subject.indexOf(' 字段 ');
+        const artifact=field<0?subject:`${subject.slice(0,field)} field ${subject.slice(field+' 字段 '.length)}`;
+        yield {raw:detail,shown:lfT(detail,`: artifact ${artifact} did not match ${rest.slice(i+marker.length,value.lastIndex)}`)};
       }
     }
   }
@@ -1083,18 +1095,18 @@ function skipReasonText(nr,wf,node){
   // Check complete, graph-consistent interpretations. A longer ID can look
   // like two joined reasons; rewriting only a unique parse avoids guessing.
   // Bound the search and preserve the original text if it cannot finish.
-  let remaining=512, matches=0, text='';
-  function parse(offset,targets,formatted,afterReason){
+  let remaining=512, matches=0, text='', changed=false;
+  function parse(offset,targets,formatted,afterReason,renamed){
     if(matches>1||remaining<0)return;
     if(--remaining<0)return;
     if(offset===raw.length){
-      if(afterReason&&targets.length===1){matches++;text=formatted}
+      if(afterReason&&targets.length===1){matches++;text=formatted;changed=renamed}
       return;
     }
     const rest=raw.slice(offset);
     if(afterReason){
-      if(rest[0]==='；')parse(offset+1,targets,formatted+'；',false);
-      if(rest[0]==='）'&&targets.length>1)parse(offset+1,targets.slice(0,-1),formatted+'）',true);
+      if(rest[0]==='；')parse(offset+1,targets,formatted+lfT('；','; '),false,renamed);
+      if(rest[0]==='）'&&targets.length>1)parse(offset+1,targets.slice(0,-1),formatted+lfT('）',')'),true,renamed);
       return;
     }
     const target=targets[targets.length-1];
@@ -1102,19 +1114,19 @@ function skipReasonText(nr,wf,node){
       if(matches>1||remaining<0)return;
       if((parents&&target&&!parents.get(target)?.has(id))||!rest.startsWith(id))continue;
       for(const detail of details(rest.slice(id.length))){
-        const nested=detail===' 已跳过（';
-        parse(offset+id.length+detail.length,nested?[...targets,id]:targets,formatted+(name||id)+detail,!nested);
+        const nested=detail.raw===' 已跳过（';
+        parse(offset+id.length+detail.raw.length,nested?[...targets,id]:targets,formatted+(name||id)+detail.shown,!nested,renamed||(!!name&&name!==id));
         if(matches>1||remaining<0)return;
       }
     }
   }
-  parse(0,[node?.id],'',false);
+  parse(0,[node?.id],'',false,false);
   if(matches!==1||remaining<0)return raw;
   const current=node?.name||'';
-  return current&&text!==raw?`上游${text}，因此跳过 ${current}`:text;
+  return current&&changed?lfT(`上游${text}，因此跳过 ${current}`,`Upstream ${text}, so ${current} was skipped`):text;
 }
 function gateResultCardHTML(nr,nodeType,wf,node){
-  if(nr?.status==='skipped')return `<div class="node-skip-reason"><strong>跳过原因</strong><p>${escapeHTML(skipReasonText(nr,wf,node))}</p></div>`;
+  if(nr?.status==='skipped')return `<div class="node-skip-reason"><strong>跳过原因</strong><p data-i18n-data>${escapeHTML(skipReasonText(nr,wf,node))}</p></div>`;
   const gate=nr?.gateResult;
   if(gate&&nr.status==='waiting_approval'){
     const findings=(gate.findings||[]).map(f=>`<li><b>${escapeHTML(f.title||'待确认项')}</b>${f.evidence?`<p>${escapeHTML(f.evidence)}</p>`:''}</li>`).join('');
@@ -1955,7 +1967,7 @@ function renderRunDetail(r){
   const sandbox=runSandboxDetails(r);
   if(runMeta)runMeta.insertAdjacentHTML('beforeend',`${taskTriggerBadge(ctx.task)}<span class="run-meta-chip" data-run-sandbox title="${escapeHTML(sandbox.title)}">Sandbox <code>${escapeHTML(sandbox.id)}</code></span>`);
   const nodeSandbox=host.querySelector('.runtime-details span:first-child');if(nodeSandbox)nodeSandbox.remove();
-  const graph=host.querySelector('.run-graph');if(graph){graph.querySelectorAll('.graph-arrow').forEach(arrow=>arrow.remove());const displayWf=runIsGroupMode(r)?{...wf,nodes:graphNodes}:wf,stages=workflowStages(displayWf);graph.classList.add('is-staged');stages.forEach((stage,index)=>{const conditional=stageHasConditionalEdges(stage,displayWf),column=document.createElement('div');column.className='graph-stage'+(stage.length>1&&!conditional?' is-parallel':'')+(conditional?' is-conditional':'');const caption=document.createElement('span');caption.className='graph-stage-label';const captionName=document.createElement('span');captionName.className='graph-stage-name';captionName.textContent=`阶段 ${index+1}${conditional?' · 条件分支':(stage.length>1?` · 并行 ${stage.length}`:'')}`;caption.append(captionName);const stageTime=stageTimeLabel(r,stage);if(stageTime){const stageTimeEl=document.createElement('em');stageTimeEl.className='graph-stage-time';stageTimeEl.textContent=stageTime;caption.append(stageTimeEl)}column.append(caption);for(const node of stage){const button=graph.querySelector(`[data-run-node="${CSS.escape(node.id)}"]`),parents=(displayWf.edges||[]).filter(edge=>edge.target===node.id).map(edge=>nodes.find(item=>item.id===edge.source)?.name).filter(Boolean);if(!button)continue;if(parents.length)button.querySelector('small').append(` · 上游 ${parents.join('、')}`);const incoming=(displayWf.edges||[]).map((edge,edgeIndex)=>({...edge,edgeIndex})).filter(edge=>edge.target===node.id&&(edge.condition||displayWf.nodes?.find(source=>source.id===edge.source)?.defaultTarget===edge.target));if(incoming.length){const details=incoming.map(edge=>{const source=displayWf.nodes?.find(item=>item.id===edge.source);const label=edgeConditionLabel(edge)||(source?.defaultTarget===edge.target?'默认分支':'条件');return `${label} · ${edgeRunLabel(edge,edge.edgeIndex,r,displayWf)}`}).join('；');button.title=details;button.querySelector('small').append(` · ${details}`)}column.append(button)}if(column.children.length>1)graph.append(column)})}
+  const graph=host.querySelector('.run-graph');if(graph){graph.querySelectorAll('.graph-arrow').forEach(arrow=>arrow.remove());const displayWf=runIsGroupMode(r)?{...wf,nodes:graphNodes}:wf,stages=workflowStages(displayWf);graph.classList.add('is-staged');stages.forEach((stage,index)=>{const conditional=stageHasConditionalEdges(stage,displayWf),column=document.createElement('div');column.className='graph-stage'+(stage.length>1&&!conditional?' is-parallel':'')+(conditional?' is-conditional':'');const caption=document.createElement('span');caption.className='graph-stage-label';const captionName=document.createElement('span');captionName.className='graph-stage-name';captionName.textContent=`阶段 ${index+1}${conditional?lfT(' · 条件分支',' · Conditional branches'):(stage.length>1?` · 并行 ${stage.length}`:'')}`;caption.append(captionName);const stageTime=stageTimeLabel(r,stage);if(stageTime){const stageTimeEl=document.createElement('em');stageTimeEl.className='graph-stage-time';stageTimeEl.textContent=stageTime;caption.append(stageTimeEl)}column.append(caption);for(const node of stage){const button=graph.querySelector(`[data-run-node="${CSS.escape(node.id)}"]`),parents=(displayWf.edges||[]).filter(edge=>edge.target===node.id).map(edge=>nodes.find(item=>item.id===edge.source)?.name).filter(Boolean);if(!button)continue;if(parents.length)button.querySelector('small').append(` · 上游 ${parents.join('、')}`);const incoming=(displayWf.edges||[]).map((edge,edgeIndex)=>({...edge,edgeIndex})).filter(edge=>edge.target===node.id&&(edge.condition||displayWf.nodes?.find(source=>source.id===edge.source)?.defaultTarget===edge.target));if(incoming.length){const details=incoming.map(edge=>{const source=displayWf.nodes?.find(item=>item.id===edge.source);const label=edgeConditionLabel(edge)||(source?.defaultTarget===edge.target?lfT('默认分支','Default branch'):lfT('条件','Condition'));return `${label} · ${edgeRunLabel(edge,edge.edgeIndex,r,displayWf)}`}).join('；');button.title=details;button.querySelector('small').append(` · ${details}`)}column.append(button)}if(column.children.length>1)graph.append(column)})}
   host.querySelector('[data-run-back]')?.addEventListener('click',()=>showRunList());
   bindRunDetailTabs(r,host);
   bindReviewArtifactActions(host,r);

@@ -49,6 +49,31 @@ test('approval helpers explain gates, failures, pauses, and contextual payloads'
   assert.equal(JSON.stringify(result.pausedNodes), JSON.stringify(['review']));
 });
 
+test('the LOOP update button is not offered once a node has made a route decision', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const result = app.evaluate(`
+    (() => {
+      state.data.workflows=[{id:'route-flow',name:'选路 LOOP',version:2,revision:6}];
+      const run={id:'route-run',status:'waiting',workflowId:'route-flow',
+        workflowSnapshot:{id:'route-flow',name:'选路 LOOP',version:2,revision:4,
+          nodes:[{id:'router',type:'script'},{id:'fast',type:'script'},{id:'slow',type:'script'},{id:'gate',type:'approval'}],
+          edges:[{id:'c-fast',source:'router',target:'fast',condition:{type:'route',values:['fast']}},
+            {id:'c-slow',source:'router',target:'slow',condition:{type:'route',values:['slow']}},
+            {id:'f-g',source:'fast',target:'gate'}]},
+        nodes:{router:{status:'failed'},fast:{status:'pending'},slow:{status:'pending'},gate:{status:'pending'}}};
+      const routed={...run,nodes:{router:{status:'succeeded',routeDecision:{values:['fast'],selectedEdges:{'id:c-fast':true,'id:c-slow':false},edgeKeyVersion:1}},
+        fast:{status:'succeeded'},slow:{status:'skipped'},gate:{status:'waiting_approval'}}};
+      return {beforeRouting:refreshRunSOPButtonHTML(run),afterRouting:refreshRunSOPButtonHTML(routed)};
+    })()
+  `);
+  // A routing source that failed before deciding can still pick up the fixed LOOP.
+  assert.match(result.beforeRouting, /data-refresh-run-sop="route-run"/);
+  assert.match(result.beforeRouting, /v2 #6/);
+  // After the decision the server refuses the swap, so the button would only fail.
+  assert.equal(result.afterRouting, '');
+});
+
 test('paused script guidance offers manual pass only when the button is available', async (t) => {
   const app = await loadApp();
   t.after(app.close);

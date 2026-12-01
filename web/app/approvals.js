@@ -329,6 +329,9 @@ function isRunPausedForAgent(run){
 function refreshRunSOPButtonHTML(run){
   if(!run||!['waiting','failed','cancelled','succeeded'].includes(run.status)||
     Object.values(run.nodes||{}).some(n=>['running','pending_input'].includes(n?.status)))return '';
+  // A route decision names edges of the frozen graph; the server refuses to
+  // swap that graph, so offering the update would only end in an error.
+  if(Object.values(run.nodes||{}).some(n=>n?.routeDecision))return '';
   const latest=(state.data.workflows||[]).find(w=>w.id===run.workflowId);
   if(!latest)return '';
   const snapshot=run.workflowSnapshot?.id?run.workflowSnapshot:cachedRun(run.id)?.workflowSnapshot;

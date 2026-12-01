@@ -607,7 +607,7 @@ function renderEdges(){
       const p=flowPortPoint(a,'success'),q=flowPortPoint(b,'in'),d=flowCurve(p,q);
       const label=a.defaultTarget===e.target?'默认':e.condition?.type==='route'?`route: ${(e.condition.values||[]).join(', ')}`:e.condition?.type==='artifact'?`${e.condition.artifact}${e.condition.pointer||''} = ${JSON.stringify(e.condition.equals)}`:'';
       const mx=(p.x+q.x)/2,my=(p.y+q.y)/2;
-      html+=`<g class="fd-e" data-edge="${escapeHTML(e.id)}" data-edge-index="${wf.edges.slice(0,edgeIndex).filter(x=>x.source===e.source).length}" data-edge-source="${escapeHTML(e.source)}"><path class="fd-e-hit" d="${d}"/><path class="edge fd-e-path" d="${d}"/>${label?`<g class="fd-e-label" transform="translate(${mx} ${my})"><rect x="-65" y="-10" width="130" height="20" rx="10"/><text text-anchor="middle" y="3.5">${escapeHTML(label.length>24?label.slice(0,24)+'…':label)}</text></g>`:''}${del(mx+75,my)}<title>${escapeHTML(a.name)} → ${escapeHTML(b.name)} · 点击配置条件</title></g>`;
+      html+=`<g class="fd-e" data-edge="${escapeHTML(e.id)}" data-edge-index="${wf.edges.slice(0,edgeIndex).filter(x=>x.source===e.source).length}" data-edge-source="${escapeHTML(e.source)}"><path class="fd-e-hit" d="${d}"/><path class="edge fd-e-path" d="${d}"/>${label?`<g class="fd-e-label" transform="translate(${mx} ${my})"><rect x="-65" y="-10" width="130" height="20" rx="10"/><text text-anchor="middle" y="3.5">${escapeHTML(label.length>24?label.slice(0,24)+'…':label)}</text></g>`:''}${del(mx+75,my)}<title>${escapeHTML(a.name)} → ${escapeHTML(b.name)} · ${lfT('点击配置条件','click to configure the condition')}</title></g>`;
     });
     wf.nodes.forEach(n=>{
       const t=n.rejectTo&&byId.get(n.rejectTo);if(!t)return;
@@ -1145,12 +1145,13 @@ function flowRouteOptionAllowed(n,type){
 }
 function clearedRoutingSummary(n,conditioned){
   const parts=[];
-  if(conditioned.length)parts.push(`${conditioned.length} 条分支条件`);
-  if(n.defaultTarget)parts.push('默认分支');
-  return parts.join('和');
+  if(conditioned.length)parts.push(lfT(`${conditioned.length} 条分支条件`,`${conditioned.length} branch ${conditioned.length===1?'condition':'conditions'}`));
+  if(n.defaultTarget)parts.push(lfT('默认分支','the default branch'));
+  return parts.join(lfT('和',' and '));
 }
 function confirmRepositoryScopeSwitch(n,conditioned){
-  return afConfirm({title:'切换到每个代码仓库？',message:`仓库级脚本不能按路由标签或 JSON 产物选路，切换后会清除该节点的${clearedRoutingSummary(n,conditioned)}。`,danger:true,confirmText:'清除并切换',cancelText:'保持当前范围'});
+  const cleared=clearedRoutingSummary(n,conditioned);
+  return afConfirm({title:'切换到每个代码仓库？',message:lfT(`仓库级脚本不能按路由标签或 JSON 产物选路，切换后会清除该节点的${cleared}。`,`A repository-level script can't pick a branch by route label or JSON artifact. Switching clears this step's ${cleared}.`),danger:true,confirmText:'清除并切换',cancelText:'保持当前范围'});
 }
 function clearRoutingForRepositoryScope(n,conditioned){
   conditioned.forEach(edge=>{delete edge.condition});
