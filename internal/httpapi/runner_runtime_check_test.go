@@ -82,3 +82,42 @@ func TestRunnerCLITestUsesOwnerLoginAndCleansUp(t *testing.T) {
 		t.Fatalf("probe failed: %d %s", rec.Code, rec.Body)
 	}
 }
+
+func TestGrokAccountProbeIsOwnerOnlyAndNeverDispatchesTask(t *testing.T) {
+	h, owner := workbenchFixture(t)
+	runner := domain.Runner{ID: "grok-runner", OwnerUserID: owner.ID, Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionCLISettings, Runtimes: []domain.RunnerRuntime{{Provider: "grok", Status: domain.RuntimeStatusDisabled, Capabilities: []string{"detected_only", "grok_account_probe"}}}}
+	if err := h.repo.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	h.runnerControls = quietRunnerHub()
+	conn := testRunnerConn(runner.ID)
+	registerTestConn(h.runnerControls, conn)
+	t.Cleanup(conn.close)
+	handlers := &runnersHandlers{deps: h.deps, assistant: h, runnerControls: h.runnerControls}
+	body := `{"runnerId":"grok-runner","provider":"grok","action":"status"}`
+	foreign := domain.User{ID: owner.ID + 1, LoginName: "other"}
+	c, rec := workbenchContext(foreign, http.MethodPost, "/api/runners/runtimes/test", bytes.NewBufferString(body))
+	handlers.runnerRuntimeTest(c)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("foreign account probe got %d: %s", rec.Code, rec.Body)
+	}
+	c, rec = workbenchContext(owner, http.MethodPost, "/api/runners/runtimes/test", bytes.NewBufferString(body))
+	done := make(chan struct{})
+	go func() { defer close(done); handlers.runnerRuntimeTest(c) }()
+	select {
+	case msg := <-conn.send:
+		req := msg.WorkspaceRequest
+		if req == nil || req.Operation != "grok_account_probe" || req.Query != "status" || req.RunID != "" || len(req.Conversation) != 0 {
+			t.Fatalf("unexpected request %+v", req)
+		}
+		h.runnerControls.resolveWorkspace(conn, msg.RequestID, domain.RunnerWorkspaceResponse{Status: 200, Payload: json.RawMessage(`{"authenticated":true,"modelVerified":false,"privateFixture":"not-returned"}`)})
+	case <-done:
+		t.Fatalf("probe rejected before Runner control: %d", rec.Code)
+	case <-time.After(5 * time.Second):
+		t.Fatal("probe timed out")
+	}
+	<-done
+	if rec.Code != 200 || strings.Contains(rec.Body.String(), "privateFixture") || !strings.Contains(rec.Body.String(), `"authenticated":true`) {
+		t.Fatalf("unexpected response %d %s", rec.Code, rec.Body)
+	}
+}

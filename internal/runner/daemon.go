@@ -30,6 +30,7 @@ import (
 type Daemon struct {
 	conversationProcesses runtime.ConversationProcessPool
 	conversationMu        sync.Mutex
+	grokProbeMu           sync.Mutex
 	conversationForward   runtime.ConversationToolForward
 	conversationReplies   map[string]chan domain.RunnerToolResponse
 	conversationToolSeq   atomic.Uint64

@@ -198,6 +198,16 @@ function runnerAuthHTML(runtime,key,busy,shared){
 function runnerRuntimeHTML(runner,runtime,shared){
   const provider=runtime.provider,label=runnerCLILabels[provider];
   if(runtime.capabilities?.includes('detected_only')){
+    if(provider==='grok'&&runtime.capabilities.includes('grok_account_probe')){
+      const key=escapeHTML(runner.id);
+      const busy=runnerRuntimeTests.has(runner.id+'|grok');
+      const disabled=busy||runner.status!=='online'?'disabled':'';
+      return `<div class="runner-runtime-row off">
+        <span class="runner-runtime-label"><span class="runner-runtime-name"><b>Grok Build</b><small>${escapeHTML(runtime.version||'')}</small><small>${lfT('仅账号及模型测试','Account and model test only','Chỉ kiểm tra tài khoản và LLM')}</small></span></span>
+        <span class="runner-auth-fixed">OAuth</span>
+        ${shared?'':`<button type="button" class="button ghost small" data-grok-login="${key}">${lfT('登录','Sign in','Đăng nhập')}</button><button type="button" class="button ghost small" data-grok-probe="${key}" data-grok-action="status" ${disabled}>${lfT('检查账号','Check account','Kiểm tra tài khoản')}</button><button type="button" class="button ghost small" data-grok-probe="${key}" data-grok-action="test" title="${lfT('可能消耗账号额度','May consume account quota','Có thể sử dụng hạn mức tài khoản')}" ${disabled}>${lfT('测试模型','Test model','Test LLM')}</button>`}
+      </div>`;
+    }
     return `<div class="runner-runtime-row off">
       <span class="runner-runtime-label"><span class="runner-runtime-name"><b>${label}</b><small title="${escapeHTML(runtime.binaryPath||'')}">${escapeHTML(runtime.version||lfT('已发现','Detected','Đã phát hiện'))}</small></span></span>
       <span class="runner-auth-fixed">${lfT('暂不支持执行','Execution not supported yet','Chưa hỗ trợ thực thi')}</span>
@@ -447,6 +457,11 @@ function renderRunnersView(){
       message:runnerKeyDescription(provider)
     });
   });
+  list.querySelectorAll('[data-grok-login]').forEach(btn=>btn.onclick=()=>afAlert({
+    title:'Grok Build — OAuth',
+    message:lfT('在 Runner 的系统账户下运行以下命令。使用独立登录目录，不读取已有 CLI 密钥。','Run these commands as the Runner OS user. A dedicated profile keeps your existing CLI login separate.','Chạy các lệnh sau bằng tài khoản hệ điều hành của Runner. Hồ sơ đăng nhập riêng không dùng phiên CLI hiện có.')+'\n\n'+grokAccountLoginCommand()
+  }));
+  list.querySelectorAll('[data-grok-probe]').forEach(btn=>btn.onclick=()=>probeGrokAccount(btn.dataset.grokProbe,btn.dataset.grokAction));
   list.querySelectorAll('[data-runner-runtime-menu]').forEach(btn=>{
     btn.onclick=()=>showRunnerRuntimeMenu(btn);
     btn.onkeydown=e=>{if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();showRunnerRuntimeMenu(btn,e.key==='ArrowUp')}};
@@ -551,6 +566,21 @@ async function setRunnerRuntimeAuth(runnerId,provider,authMode){
     runnerAuthChanges.delete(key);
     renderRunnersView();
   }
+}
+function grokAccountLoginCommand(){
+  return 'profile="$HOME/.loopforge-grok-account"\n(umask 077; mkdir -p "$profile/.grok") && cd "$profile" && env -i HOME="$profile" GROK_HOME="$profile/.grok" PATH="$PATH" LANG=C.UTF-8 GROK_DISABLE_AUTOUPDATER=1 grok login --device-auth';
+}
+async function probeGrokAccount(runnerId,action){
+  const key=runnerId+'|grok';
+  if(runnerRuntimeTests.has(key))return;
+  runnerRuntimeTests.add(key);renderRunnersView();
+  try{
+    const out=await api('/api/runners/runtimes/test',{method:'POST',silent:true,body:JSON.stringify({runnerId,provider:'grok',action})});
+    if(!out?.authenticated){toast(lfT('请先登录 Grok','Sign in to Grok first','Chưa đăng nhập Grok. Hãy dùng nút Đăng nhập.'),'err',5000);return}
+    if(action==='test'&&!out.modelVerified){toast(lfT('模型未验证','Model not verified','Chưa xác minh LLM'),'err');return}
+    toast(action==='test'?lfT('Grok OAuth 模型测试通过','Grok OAuth model test passed','Kiểm thử Grok OAuth thành công'):lfT('Grok 账号已登录','Grok account signed in','Đã đăng nhập tài khoản Grok'),'ok');
+  }catch(err){toast(lfT('Grok 检查失败','Grok check failed','Kiểm tra Grok thất bại')+' — '+err.message,'err',5000)}
+  finally{runnerRuntimeTests.delete(key);renderRunnersView()}
 }
 async function testRunnerRuntime(runnerId,provider){
   const key=`${runnerId}|${provider}`;

@@ -34,6 +34,7 @@ const (
 	RunnerWorkspaceOperationCheckouts         = "checkouts"
 	RunnerWorkspaceOperationMaintenance       = "maintenance"
 	RunnerWorkspaceOperationLoginModels       = "login_models"
+	RunnerWorkspaceOperationGrokAccountProbe  = "grok_account_probe"
 	RunnerWorkspaceOperationSSHHostKeyProbe   = "ssh_host_key_probe"
 	RunnerWorkspaceOperationConversationCLI   = "conversation_process"
 )
@@ -111,6 +112,11 @@ type RunnerWorkspaceRequest struct {
 	Repositories    []RepositoryContext `json:"repositories,omitempty"`
 }
 
+type GrokAccountProbeResult struct {
+	Authenticated bool `json:"authenticated"`
+	ModelVerified bool `json:"modelVerified"`
+}
+
 type RunnerMaintenanceRequest struct {
 	Provider   string `json:"provider,omitempty"` // Empty selects the Runner binary.
 	Apply      bool   `json:"apply,omitempty"`
@@ -158,7 +164,7 @@ type WorkspaceCheckpointTransfer struct {
 // hold a workspace fence. Conversation processes have their own stop protocol.
 func IsCancelableRunnerWorkspaceOperation(op string) bool {
 	return IsWorkspaceCheckpointTransferOperation(op) || op == RunnerWorkspaceOperationCheckpoint ||
-		op == RunnerWorkspaceOperationPrepare || op == RunnerWorkspaceOperationPreviewService
+		op == RunnerWorkspaceOperationPrepare || op == RunnerWorkspaceOperationPreviewService || op == RunnerWorkspaceOperationGrokAccountProbe
 }
 
 func IsWorkspaceCheckpointTransferOperation(op string) bool {
