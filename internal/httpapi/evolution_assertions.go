@@ -61,7 +61,7 @@ func (h *evolutionHandlers) generateSOPAssertions(c *gin.Context) {
 					model = strings.TrimSpace(proj.SOPDetection.Model)
 				}
 			}
-			if resolvedUser, resolvedModel, credOK := h.applySOPModelCredentials(c.Request.Context(), user, model, wf, true); credOK {
+			if resolvedUser, resolvedModel, err := h.sopModelCredentials(user, model, wf, true); err == nil {
 				sys, userPrompt := evolution.BuildAssertionGenPrompt(wf, prompt, sopRuns)
 				ctx, cancel := context.WithTimeout(c.Request.Context(), 25*time.Second)
 				raw, err := currentEvoImprove()(ctx, domain.EvoProposal{ProjectID: req.ProjectID, WorkflowID: wf.ID, Model: resolvedModel}, sys, userPrompt, resolvedUser)
@@ -317,11 +317,12 @@ func (h *evolutionHandlers) proposalAllowsAutoRelease(p domain.EvoProposal) (boo
 // attachSemanticJudge runs Layer 3 swapped A/B AI pairwise comparison in the
 // background as a pure reference signal when Layer 2 passed and Layer 1 process
 // score delta is close. It never overrides Layer 1 or blocks release.
-func (h *evolutionHandlers) attachSemanticJudge(proposalID string, replays []domain.EvoReplay, user domain.User) {
+func (h *evolutionHandlers) attachSemanticJudge(proposalID string, replays []domain.EvoReplay, user domain.User, model string) {
 	p, ok := h.repo.EvoProposal(proposalID)
 	if !ok || p.SemanticJudge != nil {
 		return
 	}
+	p.Model = model
 	// Pick first completed non-blocked replay with outputs on both sides.
 	var oldOut, newOut string
 	for _, r := range replays {

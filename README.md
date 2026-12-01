@@ -25,7 +25,7 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#how-loops-work">LOOPs</a> ·
   <a href="#features">Features</a> ·
-  <a href="#loopforge-local">Local (Legacy)</a> ·
+  <a href="#loopforge-local">Local (Deprecated)</a> ·
   <a href="#faq">FAQ</a> ·
   <a href="#documentation">Docs</a>
 </p>
@@ -113,7 +113,7 @@ New accounts join the **LoopForge demo project**, which includes a LOOP made onl
 
 <br>
 
-- **Executors.** Choose a CLI and model for chat, requirement clarification, Bot replies, notification reports, run evaluation, or static preview. Each LOOP role can select its own CLI, and built-in templates still default to CodeBuddy. Scheduled prompts use the CLI selected on the schedule. The platform can run without a CodeBuddy installation or key once its workflows use other CLIs. [Deployment and upgrade](docs/deployment.md#choosing-an-executor)
+- **Executors.** Choose a CLI and model for chat, requirement clarification, Bot replies, notification reports, run evaluation, or static preview. Each LOOP role can select its own CLI, and built-in delivery templates inherit the responsible user’s executor. Scheduled prompts use the CLI selected on the schedule. The platform can run without a CodeBuddy installation or key once its workflows use other CLIs. [Deployment and upgrade](docs/deployment.md#choosing-an-executor)
 
   | Executor | Credentials | Installation |
   | --- | --- | --- |
@@ -197,11 +197,11 @@ Each node declares its artifacts and dependencies, and the engine starts each st
 
 ## LoopForge Local
 
-> **Legacy.** Previously published versions of LoopForge Local (`loopforge-cli`) remain available. The [Local guide](docs/local/usage.md) covers installing a fixed version and keeping existing workflows and artifacts.
+> **Deprecated — planned sunset (Local only).** LoopForge Local (`loopforge-cli`) is planned to be sunset and is no longer actively maintained (no new features or releases are planned). The self-hosted **LoopForge platform** is unaffected and continues to be actively developed. Previously published versions of `loopforge-cli` remain available for existing projects; see the [Local guide](docs/local/usage.md) for installing a fixed version and keeping existing workflows and artifacts.
 
 To use platform projects and LOOPs from a coding assistant, [connect CodeBuddy to your LoopForge instance over MCP](docs/local/usage.md#connect-to-loopforge-with-mcp). Local continues to run its built-in workflows inside the coding assistant without a LoopForge server.
 
-| | Platform | Local (Legacy) |
+| | Platform | Local (Deprecated) |
 | --- | --- | --- |
 | Best for | Teams sharing chat workspaces, LOOPs, approvals and history | One developer inside an IDE or CLI |
 | Needs | Docker + Python 3 | Node.js 20+, Python 3.8+ and a coding assistant |
@@ -234,7 +234,7 @@ New installations listen on all interfaces and target a trusted team. Read the [
 | --- | --- |
 | Deploy, manage accounts, connect execution machines | [Deployment](docs/deployment.md) |
 | Understand chat workspaces, scheduled AI tasks and token pricing | [Conversation workspaces](docs/conversation-workspaces.md) · [AI scheduled tasks](docs/ai-scheduled-task-capabilities.md) · [Token pricing](docs/token-pricing.md) |
-| Maintain an existing Local installation | [LoopForge Local](docs/local/usage.md) · [Editions](docs/local/editions.md) |
+| Maintain an existing Local installation (planned sunset) | [LoopForge Local](docs/local/usage.md) · [Editions](docs/local/editions.md) |
 | Extend the platform or use the HTTP / MCP API | [Architecture](docs/architecture.md) · [API reference](docs/api/README.md) · [Shared schedules API](docs/api/shared-schedules.md) |
 | Contribute to the UI | [Frontend design conventions](design.md) (Chinese) |
 | Check functional coverage and release readiness | [Validation record](docs/validation.md) · [Acceptance matrix](docs/testing/acceptance-matrix.md) · [Release review](docs/release-readiness.md) |

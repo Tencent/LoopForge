@@ -22,12 +22,33 @@ func assistantModelEfforts(ctx context.Context, user domain.User, model string) 
 		return nil
 	}
 	models, _ := assistantDiscoveredModelsFor(ctx, user, engine)
-	return assistantModelEffortsIn(model, cliModelsOf(models))
+	return assistantModelEffortsForBaseURL(model, cliModelsOf(models), baseURL)
 }
 
 func assistantModelEffortsForBaseURL(model string, catalog []domain.CLIModel, baseURL string) []string {
-	if baseURL != "" && strings.HasPrefix(strings.TrimSpace(model), runtime.AgentCLIKimi+":") {
+	engine, id := assistantModelEngine(model)
+	if baseURL != "" && engine == runtime.AgentCLIKimi {
 		return nil
+	}
+	if engine == runtime.AgentCLIDeepSeek {
+		if levels := runtime.DSHGatewayModelEfforts(baseURL, id); levels != nil {
+			for _, item := range catalog {
+				if item.ID != id {
+					continue
+				}
+				allowed := item.ReasoningEfforts
+				// Older probes saved an empty discovery for this gateway model.
+				if allowed == nil && item.DiscoveredReasoningEfforts != nil && len(*item.DiscoveredReasoningEfforts) > 0 {
+					allowed = item.DiscoveredReasoningEfforts
+				}
+				if allowed != nil {
+					return slices.DeleteFunc(levels, func(level string) bool {
+						return !slices.Contains(*allowed, level)
+					})
+				}
+			}
+			return levels
+		}
 	}
 	return assistantModelEffortsIn(model, catalog)
 }
