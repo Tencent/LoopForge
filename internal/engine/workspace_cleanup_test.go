@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -160,5 +162,87 @@ func TestCompletedConversationSavesBeforeReclamationEvenWhenNotArchived(t *testi
 	got, _ = s.RunState(r.ID)
 	if got.WorkspaceCleanedAt.IsZero() {
 		t.Fatal("archived workspace was never reclaimed")
+	}
+}
+
+// A requested branch name, including create-new mode, does not prove that
+// the run actually created the remote ref. A cancelled preflight or a
+// concurrent creator may leave the name pointing at someone else's work.
+func TestCancelledWorkspaceCleanupPreservesExistingRemoteBranch(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		create bool
+	}{
+		{"legacy feature prefix", false}, {"create requested but name already taken", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, remote := selectedBranchTestRemote(t)
+			const branch = "feature/continue"
+			ctx := context.Background()
+			before, err := gitC(ctx, remote, "rev-parse", "refs/heads/"+branch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e, st := cvEEngine(t)
+			e.sandboxes = runtime.NewManager(t.TempDir())
+			run := domain.Run{ID: "cancelled-collision", Status: "cancelled", WorkflowSnapshot: domain.WorkflowDefinition{SandboxProfileID: "test-native"}, Repositories: []domain.RepositoryContext{{RepositoryID: "repo", CloneURL: remote, BaseBranch: "master", DefaultBranch: "master", WorkBranch: branch, CreateNewWorkBranch: tc.create}}, Nodes: map[string]*domain.NodeRun{}}
+			if err := st.PutRun(run); err != nil {
+				t.Fatal(err)
+			}
+			e.cleanupRunWorkspace(run.ID)
+			got, ok := st.RunState(run.ID)
+			if !ok || got.WorkspaceCleanedAt.IsZero() {
+				t.Fatal("workspace cleanup did not complete")
+			}
+			after, err := gitC(ctx, remote, "rev-parse", "refs/heads/"+branch)
+			if err != nil || after != before {
+				t.Fatalf("cancelled cleanup changed unrelated remote ref: before=%q after=%q error=%v", before, after, err)
+			}
+		})
+	}
+}
+
+func TestCancelledChildCleanupPreservesParentCheckoutBranch(t *testing.T) {
+	e, st := cvEEngine(t)
+	e.sandboxes = runtime.NewManager(t.TempDir())
+	_, remote := selectedBranchTestRemote(t)
+	parent := domain.Run{ID: "parent-checkout", Status: "running", Nodes: map[string]*domain.NodeRun{}}
+	if err := st.PutRun(parent); err != nil {
+		t.Fatal(err)
+	}
+	root := e.sandboxes.RunWorkspace(parent.ID)
+	if err := os.MkdirAll(filepath.Dir(root), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, "", "clone", "--branch", "feature/continue", remote, root)
+	mustGit(t, root, "config", "user.name", "Test")
+	mustGit(t, root, "config", "user.email", "test@example.com")
+	gitCommitFile(t, root, "parent-only.txt", "unpublished parent commit\n")
+	const branch = "feature/continue"
+	ctx := context.Background()
+	before, err := gitC(ctx, root, "rev-parse", "refs/heads/"+branch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := domain.Run{ID: "cancelled-child", Status: "cancelled", ExecutionContext: domain.TelemetryContext{ParentRunID: parent.ID, WorkspaceRunID: parent.ID}, Repositories: []domain.RepositoryContext{{RepositoryID: "repo", CloneURL: remote, BaseBranch: "master", DefaultBranch: "master", WorkBranch: branch}}, Nodes: map[string]*domain.NodeRun{}}
+	if err := st.PutRun(child); err != nil {
+		t.Fatal(err)
+	}
+	e.cleanupRunWorkspace(child.ID)
+	got, ok := st.RunState(child.ID)
+	if !ok || got.WorkspaceCleanedAt.IsZero() {
+		t.Fatal("child workspace cleanup did not complete")
+	}
+	after, err := gitC(ctx, root, "rev-parse", "refs/heads/"+branch)
+	if err != nil || before != after {
+		t.Fatalf("parent branch changed: %q to %q: %v", before, after, err)
+	}
+	current, err := gitC(ctx, root, "branch", "--show-current")
+	if err != nil || current != branch {
+		t.Fatalf("parent checkout changed: %q: %v", current, err)
+	}
+	body, err := os.ReadFile(filepath.Join(root, "parent-only.txt"))
+	if err != nil || string(body) != "unpublished parent commit\n" {
+		t.Fatalf("parent work lost: %q: %v", body, err)
 	}
 }
