@@ -55,8 +55,8 @@ reviews/2026-11-24-wave2-6-evidence.json là hồ sơ lịch sử
 cc2b3423058f46dd41ed146419d6adfa09afed67. Kiểm tra toàn vẹn đối chiếu
 mã blob nội bộ với nội dung hiện tại. Các ca cũ còn văn bản tiếng Anh và
 chưa được nghiệm thu lại. Không tái sử dụng kết quả cũ để chứng nhận.
-Cổng lặp nghiêm ngặt từ PR #27 vẫn cần tích hợp và thẩm định; ma trận mới
-không chứng minh hành vi hoặc danh tính người thẩm định.
+Cổng lặp nghiêm ngặt từ PR #27 đã được tích hợp; CLI yêu cầu tối thiểu
+1.872 bản ghi, không tự chứng nhận hành vi hoặc danh tính người thẩm định.
 Xem skillhub/manual-screening-2026-11-26.json,
 reviews/upstream-skill-audit-2026-11-26.json và các ledger hiện hữu.
 Không tự nhận review độc lập hoặc nâng trạng thái release dựa trên test fixture.
