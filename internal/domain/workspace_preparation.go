@@ -10,5 +10,5 @@ func ValidateWorkflowPreparation(workflow WorkflowDefinition) error {
 			return fmt.Errorf("node %s: only script nodes may run on workspace rebuild", node.ID)
 		}
 	}
-	return nil
+	return ValidateSOPArtifactInputs(workflow)
 }

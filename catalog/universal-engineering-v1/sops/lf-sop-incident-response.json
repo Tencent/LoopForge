@@ -1,10 +1,10 @@
 {
   "id": "lf-sop-incident-response",
-  "name": "Incident Response",
+  "name": "Ứng phó sự cố",
   "version": 1,
-  "revision": 1,
+  "revision": 0,
   "status": "draft",
-  "description": "SOP Incident Response. Dùng đúng role, kiểm chứng artifacts và human gate; không tự deploy/merge.",
+  "description": "Quy trình dự thảo: dùng đúng vai trò, kiểm chứng sản phẩm bàn giao và phê duyệt của con người; không tự hợp nhất mã hoặc triển khai.",
   "sandboxProfileId": "generic-docker",
   "tags": [
     "lf-universal-v1",
@@ -13,9 +13,9 @@
   "nodes": [
     {
       "id": "engineering-lead-plan",
-      "name": "Engineering Lead",
+      "name": "Điều phối trưởng",
       "type": "agent",
-      "agentId": "lf-role-engineering-lead",
+      "agentId": "lf-role-chief-orchestrator",
       "maxAttempts": 2,
       "metricStage": "clarification",
       "position": {
@@ -24,8 +24,8 @@
       },
       "artifactOutputs": [
         {
-          "name": "Kế hoạch kỹ thuật và phân rã",
-          "path": "lf-engineering-plan.md",
+          "name": "lf-route",
+          "path": "lf-route.md",
           "mediaType": "text/markdown",
           "required": true
         }
@@ -35,7 +35,7 @@
       "id": "approve-plan",
       "name": "Phê duyệt phạm vi trước thay đổi",
       "type": "approval",
-      "taskPrompt": "Người phê duyệt kiểm tra yêu cầu, phương án, quyền, rủi ro, tiêu chí nghiệm thu và rollback; reject nếu thiếu. Không tự triển khai production hoặc thay đổi dữ liệu thật.",
+      "taskPrompt": "Người phê duyệt kiểm tra yêu cầu, phương án, quyền, rủi ro, tiêu chí nghiệm thu và quay lui; từ chối nếu thiếu. Không tự triển khai môi trường vận hành thật hoặc thay đổi dữ liệu thật. Kiểm tra sản phẩm bàn giao của lần chạy hiện tại, đối chiếu SHA, không duyệt chỉ vì tệp tồn tại.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "engineering-lead-plan",
@@ -46,7 +46,7 @@
     },
     {
       "id": "sre-engineer",
-      "name": "SRE Engineer",
+      "name": "Kỹ sư độ tin cậy hệ thống",
       "type": "agent",
       "agentId": "lf-role-sre-engineer",
       "maxAttempts": 2,
@@ -57,7 +57,7 @@
       },
       "artifactOutputs": [
         {
-          "name": "Reliability và incident",
+          "name": "lf-sre-report",
           "path": "lf-sre-report.md",
           "mediaType": "text/markdown",
           "required": true
@@ -66,7 +66,7 @@
     },
     {
       "id": "engineering-lead",
-      "name": "Engineering Lead",
+      "name": "Trưởng nhóm kỹ thuật",
       "type": "agent",
       "agentId": "lf-role-engineering-lead",
       "maxAttempts": 2,
@@ -77,7 +77,7 @@
       },
       "artifactOutputs": [
         {
-          "name": "Kế hoạch kỹ thuật và phân rã",
+          "name": "lf-engineering-plan",
           "path": "lf-engineering-plan.md",
           "mediaType": "text/markdown",
           "required": true
@@ -86,7 +86,7 @@
     },
     {
       "id": "security-auditor",
-      "name": "Security Auditor",
+      "name": "Kiểm toán viên bảo mật",
       "type": "agent",
       "agentId": "lf-role-security-auditor",
       "maxAttempts": 2,
@@ -97,7 +97,7 @@
       },
       "artifactOutputs": [
         {
-          "name": "Audit độc lập",
+          "name": "lf-security-review",
           "path": "lf-security-review.md",
           "mediaType": "text/markdown",
           "required": true
@@ -106,7 +106,7 @@
     },
     {
       "id": "technical-writer",
-      "name": "Technical Writer",
+      "name": "Chuyên viên tài liệu kỹ thuật",
       "type": "agent",
       "agentId": "lf-role-technical-writer",
       "maxAttempts": 2,
@@ -117,7 +117,7 @@
       },
       "artifactOutputs": [
         {
-          "name": "Tài liệu và handoff",
+          "name": "lf-documentation",
           "path": "lf-documentation.md",
           "mediaType": "text/markdown",
           "required": true
@@ -128,7 +128,7 @@
       "id": "accept",
       "name": "Nghiệm thu độc lập",
       "type": "approval",
-      "taskPrompt": "Kiểm tra artifacts đúng revision, findings và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có blocker và quyền đúng phạm vi; nếu không, reject kèm finding. Không chấp thuận tự động.",
+      "taskPrompt": "Kiểm tra sản phẩm bàn giao đúng phiên bản mã, phát hiện và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có trở ngại và quyền đúng phạm vi; nếu không, từ chối kèm phát hiện. Không chấp thuận tự động. Kiểm tra sản phẩm bàn giao của lần chạy hiện tại, đối chiếu SHA, không duyệt chỉ vì tệp tồn tại.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "sre-engineer",

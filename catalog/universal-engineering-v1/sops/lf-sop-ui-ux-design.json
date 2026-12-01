@@ -1,10 +1,10 @@
 {
   "id": "lf-sop-ui-ux-design",
-  "name": "UI/UX Design",
+  "name": "Thiết kế giao diện và trải nghiệm",
   "version": 1,
-  "revision": 1,
+  "revision": 0,
   "status": "draft",
-  "description": "SOP UI/UX Design. Dùng đúng role, kiểm chứng artifacts và human gate; không tự deploy/merge.",
+  "description": "Quy trình dự thảo: dùng đúng vai trò, kiểm chứng sản phẩm bàn giao và phê duyệt của con người; không tự hợp nhất mã hoặc triển khai.",
   "sandboxProfileId": "generic-docker",
   "tags": [
     "lf-universal-v1",
@@ -13,7 +13,7 @@
   "nodes": [
     {
       "id": "business-analyst",
-      "name": "Business Analyst",
+      "name": "Chuyên viên phân tích nghiệp vụ",
       "type": "agent",
       "agentId": "lf-role-business-analyst",
       "maxAttempts": 2,
@@ -24,7 +24,7 @@
       },
       "artifactOutputs": [
         {
-          "name": "Yêu cầu và nghiệp vụ",
+          "name": "lf-requirements",
           "path": "lf-requirements.md",
           "mediaType": "text/markdown",
           "required": true
@@ -33,7 +33,7 @@
     },
     {
       "id": "ui-ux-designer",
-      "name": "UI/UX Designer",
+      "name": "Chuyên viên thiết kế giao diện và trải nghiệm",
       "type": "agent",
       "agentId": "lf-role-ui-ux-designer",
       "maxAttempts": 2,
@@ -44,7 +44,7 @@
       },
       "artifactOutputs": [
         {
-          "name": "Thiết kế UI và hành trình người dùng",
+          "name": "lf-ui-design",
           "path": "lf-ui-design.md",
           "mediaType": "text/markdown",
           "required": true
@@ -53,7 +53,7 @@
     },
     {
       "id": "accessibility-specialist",
-      "name": "Accessibility Specialist",
+      "name": "Chuyên gia khả năng tiếp cận",
       "type": "agent",
       "agentId": "lf-role-accessibility-specialist",
       "maxAttempts": 2,
@@ -64,7 +64,7 @@
       },
       "artifactOutputs": [
         {
-          "name": "Audit accessibility",
+          "name": "lf-accessibility-report",
           "path": "lf-accessibility-report.md",
           "mediaType": "text/markdown",
           "required": true
@@ -73,7 +73,7 @@
     },
     {
       "id": "ux-researcher",
-      "name": "UX Researcher",
+      "name": "Chuyên viên nghiên cứu trải nghiệm",
       "type": "agent",
       "agentId": "lf-role-ux-researcher",
       "maxAttempts": 2,
@@ -84,7 +84,7 @@
       },
       "artifactOutputs": [
         {
-          "name": "Nghiên cứu người dùng và giả thuyết",
+          "name": "lf-ux-research",
           "path": "lf-ux-research.md",
           "mediaType": "text/markdown",
           "required": true
@@ -95,7 +95,7 @@
       "id": "accept",
       "name": "Nghiệm thu độc lập",
       "type": "approval",
-      "taskPrompt": "Kiểm tra artifacts đúng revision, findings và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có blocker và quyền đúng phạm vi; nếu không, reject kèm finding. Không chấp thuận tự động.",
+      "taskPrompt": "Kiểm tra sản phẩm bàn giao đúng phiên bản mã, phát hiện và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có trở ngại và quyền đúng phạm vi; nếu không, từ chối kèm phát hiện. Không chấp thuận tự động. Kiểm tra sản phẩm bàn giao của lần chạy hiện tại, đối chiếu SHA, không duyệt chỉ vì tệp tồn tại.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "ui-ux-designer",

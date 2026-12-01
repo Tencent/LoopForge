@@ -1,0 +1,129 @@
+{
+  "format": "loopforge-user-bundle-reuse-review",
+  "status": "draft",
+  "certified": false,
+  "uploadSha256": "b088a1632d0fef6d4c780a0cc920c56162edf614898cce6ad166da286ee73db8",
+  "archiveCount": 15,
+  "skillCount": 56,
+  "fileCount": 1532,
+  "notes": "Kiểm kê nguồn người dùng, chuyển soạn năm phương pháp Superpowers đã đọc; bốn tài liệu bổ trợ được tích hợp dạng văn bản. Không chạy mã nguồn ngoài, không cài từ chợ kỹ năng, không bật MCP; chưa chứng nhận.",
+  "adaptations": [
+    {
+      "coreSkillId": "lf-evidence-verification",
+      "sourceArchive": "superpowers-main.zip",
+      "archiveSha256": "75032ef73f7605e1f923831a677d22daae963fd0bc6b26a89d805a62016a4af5",
+      "sourcePath": "superpowers-main/skills/verification-before-completion/SKILL.md",
+      "sourceSha256": "2befe7fc55bcadaa3d97dd9e8efeb633d2561c0ebe74c5a8b17c4d9e7e4520b3",
+      "license": "MIT",
+      "state": "draft",
+      "behavioralReview": null
+    },
+    {
+      "coreSkillId": "lf-independent-review",
+      "sourceArchive": "superpowers-main.zip",
+      "archiveSha256": "75032ef73f7605e1f923831a677d22daae963fd0bc6b26a89d805a62016a4af5",
+      "sourcePath": "superpowers-main/skills/requesting-code-review/SKILL.md",
+      "sourceSha256": "2180e14a448e9410bec88e6646a2d1f0ce7fdd58de27388c1e052e929679d2bc",
+      "license": "MIT",
+      "state": "draft",
+      "behavioralReview": null
+    },
+    {
+      "coreSkillId": "lf-feedback-rework",
+      "sourceArchive": "superpowers-main.zip",
+      "archiveSha256": "75032ef73f7605e1f923831a677d22daae963fd0bc6b26a89d805a62016a4af5",
+      "sourcePath": "superpowers-main/skills/receiving-code-review/SKILL.md",
+      "sourceSha256": "091df1629510af1b92fc4abd6f96732ebedb4cb2c0f3457e8f2740b0504a2438",
+      "license": "MIT",
+      "state": "draft",
+      "behavioralReview": null
+    },
+    {
+      "coreSkillId": "lf-tdd",
+      "sourceArchive": "superpowers-main.zip",
+      "archiveSha256": "75032ef73f7605e1f923831a677d22daae963fd0bc6b26a89d805a62016a4af5",
+      "sourcePath": "superpowers-main/skills/test-driven-development/SKILL.md",
+      "sourceSha256": "64b03fce4aee5a97a93160cea8111f3ba13a17b7c001db4bd5836d67fd10705d",
+      "supportingSources": [
+        {
+          "path": "superpowers-main/skills/test-driven-development/writing-good-tests.md",
+          "sha256": "51471c853306ff92ca8bb41dcaea05f31c0e46b03651f8f3c99754b7172f4ae1"
+        }
+      ],
+      "license": "MIT",
+      "state": "draft",
+      "behavioralReview": null
+    },
+    {
+      "coreSkillId": "lf-systematic-debugging",
+      "sourceArchive": "superpowers-main.zip",
+      "archiveSha256": "75032ef73f7605e1f923831a677d22daae963fd0bc6b26a89d805a62016a4af5",
+      "sourcePath": "superpowers-main/skills/systematic-debugging/SKILL.md",
+      "sourceSha256": "51c6435d98c83c42c96ba7c35725a0b2c376cd487fb1a4e6bd0ddbe7e33ef202",
+      "supportingSources": [
+        {
+          "path": "superpowers-main/skills/systematic-debugging/root-cause-tracing.md",
+          "sha256": "75b933b6a8c40bdb2031b10f21654395b56ec6ab6bc7b018c18d3fe57aeb7fb8"
+        },
+        {
+          "path": "superpowers-main/skills/systematic-debugging/defense-in-depth.md",
+          "sha256": "1e175fb86fc357e58c6aebf5441e481e1b7868b4380c0456b63a17eefbd18ba7"
+        },
+        {
+          "path": "superpowers-main/skills/systematic-debugging/condition-based-waiting.md",
+          "sha256": "e89fec8400d6cd50f43407cec9fab50976ba4d55d0ec2eb51c0bd68036b54c26"
+        }
+      ],
+      "license": "MIT",
+      "state": "draft",
+      "behavioralReview": null
+    }
+  ],
+  "pendingGroups": [
+    {
+      "source": "Superpowers",
+      "intent": "Còn lập kế hoạch, kiểm tra nhánh, điều phối, phát triển kỹ năng và tài liệu phụ trợ chưa chuyển soạn.",
+      "state": "pending"
+    },
+    {
+      "source": "Dev Expert",
+      "intent": "Chuyên gia kỹ thuật theo ngăn xếp, cần kiểm giấy phép GPL và tệp phụ trợ.",
+      "state": "pending"
+    },
+    {
+      "source": "Vibe Coding Architect",
+      "intent": "Kiến trúc và khởi động dự án.",
+      "state": "pending"
+    },
+    {
+      "source": "AI PM Workbench",
+      "intent": "Phân tích sản phẩm AI.",
+      "state": "pending"
+    },
+    {
+      "source": "Anthropic Skills",
+      "intent": "Thiết kế giao diện, MCP, tài liệu và kiểm thử theo từng nhiệm vụ.",
+      "state": "pending"
+    },
+    {
+      "source": "Vercel Skills",
+      "intent": "React, thiết kế web và tối ưu theo ngăn xếp; cách ly liên kết tượng trưng, xác minh giấy phép.",
+      "state": "pending"
+    },
+    {
+      "source": "Agent Browser / Playwright Web Test",
+      "intent": "Kiểm thử trình duyệt trong môi trường thử nghiệm được phép.",
+      "state": "pending"
+    },
+    {
+      "source": "Supabase PostgreSQL / RAG Engineer",
+      "intent": "Chỉ dùng khi ngăn xếp và yêu cầu phù hợp.",
+      "state": "pending"
+    },
+    {
+      "source": "UI/UX Pro Max / Design System Polisher / Frontend Design / Code Reviewer / Visual AI Workflow Builder",
+      "intent": "Thẩm định theo chuyên môn, phân biệt hai phiên bản frontend-design, không mặc định tiêu chuẩn Java cho Go hoặc TypeScript.",
+      "state": "pending"
+    }
+  ]
+}

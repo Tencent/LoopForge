@@ -34,5 +34,8 @@ jobs:
           node-version: '22'
       - name: Catalog ranking and evidence checks
         run: |
-          node --test catalog/universal-engineering-v1/tests/ranking-core.test.mjs catalog/universal-engineering-v1/tests/evidence-gate.test.mjs
+          node --test catalog/universal-engineering-v1/tests/*.test.mjs
           node catalog/universal-engineering-v1/tests/validate.mjs
+      - name: Offline SDLC bundle export tests
+        working-directory: catalog/universal-engineering-v1
+        run: python3 -m unittest -v test_export.py

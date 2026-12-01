@@ -1,10 +1,10 @@
 {
   "id": "lf-pipeline-modernization",
-  "name": "Modernization",
+  "name": "Hiện đại hóa hệ thống",
   "version": 1,
-  "revision": 1,
+  "revision": 0,
   "status": "draft",
-  "description": "Pipeline dự thảo; kiểm thử SOP lồng nhau và artifact handoff trên staging trước khi publish.",
+  "description": "Quy trình SDLC dự thảo: chạy quy trình con theo phụ thuộc; bàn giao sản phẩm có SHA từ các chặng thành công. Phê duyệt độc lập trước bàn giao; không tự hợp nhất mã hoặc triển khai.",
   "sandboxProfileId": "generic-docker",
   "tags": [
     "lf-universal-v1",
@@ -13,42 +13,190 @@
   "nodes": [
     {
       "id": "stage-1",
-      "name": "Legacy Modernization",
+      "name": "Hiện đại hóa hệ thống cũ",
       "type": "sop",
       "sopWorkflowId": "lf-sop-legacy-modernization",
       "maxAttempts": 1,
       "position": {
         "x": 100,
         "y": 150
-      }
+      },
+      "artifactOutputs": [
+        {
+          "name": "lf-architecture",
+          "path": "lf-architecture.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-refactor-report",
+          "path": "lf-refactor-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-database-design",
+          "path": "lf-database-design.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-code-review",
+          "path": "lf-code-review.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-test-report",
+          "path": "lf-test-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ]
     },
     {
       "id": "stage-2",
-      "name": "Database Design & Migration",
+      "name": "Thiết kế và di trú cơ sở dữ liệu",
       "type": "sop",
       "sopWorkflowId": "lf-sop-database-migration",
       "maxAttempts": 1,
       "position": {
         "x": 345,
         "y": 150
-      }
+      },
+      "artifactOutputs": [
+        {
+          "name": "lf-database-design",
+          "path": "lf-database-design.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-security-hardening",
+          "path": "lf-security-hardening.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-backend-report",
+          "path": "lf-backend-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-test-report",
+          "path": "lf-test-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-security-review",
+          "path": "lf-security-review.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ],
+      "sopArtifactInputs": [
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-architecture"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-refactor-report"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-database-design"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-code-review"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-test-report"
+        }
+      ]
     },
     {
       "id": "stage-3",
-      "name": "Test Automation",
+      "name": "Kiểm thử tự động",
       "type": "sop",
       "sopWorkflowId": "lf-sop-test-automation",
       "maxAttempts": 1,
       "position": {
         "x": 590,
         "y": 150
-      }
+      },
+      "artifactOutputs": [
+        {
+          "name": "lf-qa-plan",
+          "path": "lf-qa-plan.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-test-report",
+          "path": "lf-test-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-code-review",
+          "path": "lf-code-review.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ],
+      "sopArtifactInputs": [
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-architecture"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-refactor-report"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-database-design"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-code-review"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-test-report"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-database-design"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-security-hardening"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-backend-report"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-test-report"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-security-review"
+        }
+      ]
     },
     {
       "id": "accept",
       "name": "Phê duyệt tổng thể",
       "type": "approval",
-      "taskPrompt": "Kiểm tra artifacts đúng revision, findings và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có blocker và quyền đúng phạm vi; nếu không, reject kèm finding. Không chấp thuận tự động.",
+      "taskPrompt": "Kiểm tra sản phẩm bàn giao đúng phiên bản mã, phát hiện và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có trở ngại và quyền đúng phạm vi; nếu không, từ chối kèm phát hiện. Không chấp thuận tự động.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "stage-1",

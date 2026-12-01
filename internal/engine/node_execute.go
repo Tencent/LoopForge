@@ -188,8 +188,10 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 					})
 					continue
 				}
-				e.updateRun(runID, func(current *domain.Run) { current.Status = "waiting" })
-				return
+				if e.parkRunForApproval(runID, generation, wf) {
+					return
+				}
+				continue
 			}
 			if hasFailed(wf, r) {
 				e.finishAt(runID, generation, "failed", pipelineFailedMessage)
@@ -818,7 +820,13 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				command = "python3 -c " + shellSingleQuote(script)
 			}
 			rawOutput, runErr := executeForTargets(current, node.ExecutionScope, func(target executionTarget) (string, error) {
-				bound := bindExecutionTarget(command, target)
+				// Child SOPs share the checkout but their artifact inputs are namespaced.
+				// Give scripts the exact prefix rather than forcing them to guess.
+				prefix := ""
+				if sharesWorkspace(current) {
+					prefix = safePathSegment(current.ID + "--")
+				}
+				bound := bindExecutionTarget("export AGENTFLOW_ARTIFACT_INPUT_PREFIX="+shellSingleQuote(prefix)+"\n"+command, target)
 				targetSink := executionTargetSink(sink, target)
 				scriptAssets := e.resolveRunScriptMCPAssets(current)
 				if execMachine := e.defaultExecutionRunner(current); execMachine != "" {

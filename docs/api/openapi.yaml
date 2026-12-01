@@ -6087,6 +6087,19 @@ components:
           type: string
         executorId:
           type: string
+        sopWorkflowId:
+          type: string
+        sopArtifactInputs:
+          type: array
+          maxItems: 64
+          description: Explicit required text artifacts from successful ancestor nodes. Copied into a private child SOP in the same project and checked against its current attempt and SHA-256. Limits are 1 MiB per file and 2 MiB total.
+          items:
+            type: object
+            required: [sourceNodeId, name]
+            additionalProperties: false
+            properties:
+              sourceNodeId: {type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$'}
+              name: {type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$'}
         scriptLanguage:
           type: string
           enum: [shell, python]

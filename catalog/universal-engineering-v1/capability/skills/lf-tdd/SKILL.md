@@ -1,0 +1,81 @@
+---
+name: lf-tdd
+description: Dùng khi thêm tính năng, sửa lỗi, tái cấu trúc hoặc thay đổi hành vi, trước khi viết mã triển khai.
+---
+
+# Phát triển hướng kiểm thử (TDD)
+
+## Nguyên tắc
+
+Viết kiểm thử trước, quan sát kiểm thử thất bại vì đúng nguyên nhân, rồi viết mã tối thiểu để kiểm thử đạt. Nếu chưa từng thấy phép thử thất bại thì chưa chứng minh nó phát hiện đúng hành vi bị thiếu hoặc sai. Không viết mã triển khai mới trước khi có bằng chứng RED. Áp dụng với tính năng mới, sửa lỗi, tái cấu trúc và mọi thay đổi hành vi. Bản mẫu dùng một lần, mã sinh tự động và tệp cấu hình chỉ được ngoại lệ khi người chịu trách nhiệm đồng ý.
+
+Nếu đã viết mã trước kiểm thử, không giữ cách triển khai đó làm tham chiếu rồi viết phép thử cho khớp. Trong bản sao làm việc cách ly được phép, trở lại trạng thái cơ sở và phát triển từ phép thử. Không xóa mã của người khác, không hoàn tác thay đổi dùng chung hoặc thực hiện thao tác phá hủy ngoài quyền hạn. Nếu không thể quay lại trạng thái cơ sở một cách an toàn, ghi BLOCKED và yêu cầu quyết định.
+
+## Chu trình RED – GREEN – REFACTOR
+
+### RED: phép thử thất bại trước
+
+- Chọn một hành vi quan sát được. Đặt tên phép thử rõ hành vi, không gộp nhiều mục đích; nêu thay đổi sai nào trong mã triển khai sẽ khiến phép thử thất bại.
+- Xác định kết quả mong đợi độc lập với mã cần thử: dùng giá trị cố định suy ra từ yêu cầu hoặc dữ liệu mẫu đã kiểm tra bằng tay. Không dùng chính hàm đang thử để tính kết quả kỳ vọng.
+- Kiểm thử thành phần thật; chỉ thay phụ thuộc chậm hoặc bên ngoài bằng đối tượng mô phỏng khi thực sự cần.
+- Chạy phép thử đúng phiên bản cơ sở, lưu lệnh, mã thoát, thông báo và điều kiện môi trường. Phải thất bại vì thiếu hoặc sai hành vi, không phải lỗi chính tả, cú pháp hay môi trường. Nếu đã đạt ngay, xem lại giả thuyết và thiết kế phép thử. Nếu không thể tái hiện, chưa được tuyên bố sửa lỗi.
+
+### GREEN: mã tối thiểu
+
+Viết cách triển khai đơn giản nhất đáp ứng hành vi đã định. Không thêm tùy chọn dự phòng, tính năng chưa yêu cầu hay tái cấu trúc ngoài phạm vi. Chạy lại cùng phép thử, xác nhận đạt; chạy bộ kiểm thử của dự án, không chỉ tệp vừa thêm. Báo mọi thất bại, cảnh báo và trường hợp bỏ qua, kể cả lỗi đã tồn tại trước. Không sửa kỳ vọng hoặc đối tượng mô phỏng để che lỗi mã triển khai.
+
+### REFACTOR: làm sạch có kiểm soát
+
+Chỉ sau khi đạt mới loại trùng lặp, cải thiện tên và tách hàm hỗ trợ. Không thêm hành vi mới trong bước này; kiểm thử phải tiếp tục đạt. Lặp lại từ RED cho hành vi tiếp theo.
+
+## Ví dụ
+
+Yêu cầu: hàm phải từ chối địa chỉ thư điện tử rỗng. Trước hết tạo phép thử gọi hàm thật với chuỗi rỗng và mong đợi lỗi xác thực. Chạy trên phiên bản chưa sửa để quan sát phép thử thất bại do hàm chấp nhận chuỗi rỗng. Bổ sung xác thực tối thiểu, chạy lại và kiểm tra bộ hồi quy. Đừng chỉ kiểm tra một đối tượng mô phỏng trả về lỗi đã định trước.
+
+## Chất lượng phép thử
+
+Hai tiêu chí từ tài liệu hướng dẫn viết kiểm thử: mỗi phép thử phải gọi tên lỗi nó bắt được và phải tác động lên đối tượng thật. Kiểm tra hợp đồng tại ranh giới do mã của dự án chịu trách nhiệm; không viết phép thử cho hành vi hiển nhiên của thư viện nền. Kiểm thử các hàm khởi tạo, truy cập thuộc tính và chuyển tiếp đơn giản chỉ khi chúng có xác thực, chuẩn hóa, mặc định, suy dẫn hoặc tác dụng phụ quan sát được. Không biến lời văn, cấu trúc nội bộ hay hằng số thành phép thử hành vi giả; với kỹ năng hướng dẫn tác nhân, cần kiểm thử chính tác nhân tiêu thụ kỹ năng.
+
+Trước khi mô phỏng một phương thức, liệt kê tác dụng phụ thật của nó. Giữ tác dụng phụ cần kiểm thử ở dạng thật, chỉ thay lớp chậm hoặc bên ngoài; cấu trúc dữ liệu mô phỏng phải đủ trường theo hợp đồng thật. Nếu tham số, số lần gọi hoặc thứ tự là một phần của hợp đồng, xác minh chúng. Không chỉ kiểm tra sự tồn tại của đối tượng mô phỏng. Hàm dọn dẹp chỉ dùng cho phép thử thuộc tiện ích kiểm thử, không thêm vào lớp vận hành. Nếu cấu hình mô phỏng lớn hơn phần kiểm thử hoặc không thể giải thích lý do cần nó, ưu tiên kiểm thử tích hợp.
+
+Trước khi kết thúc, xét các biến thể sai có thể xảy ra: đối số sai, nhánh sai, thiếu thay đổi trạng thái, trả giá trị mặc định, thiếu xác thực cho dữ liệu rỗng hoặc quyền không hợp lệ. Ít nhất một phép thử phải phát hiện mỗi biến thể phù hợp phạm vi. Nếu không, bổ sung bảo vệ hành vi.
+
+## Lý do không được bỏ qua
+
+- “Đơn giản quá”: mã đơn giản vẫn có thể lỗi.
+- “Kiểm thử sau cũng được”: dễ kiểm tra theo cách mã đang làm, không theo yêu cầu; chưa chứng minh phép thử bắt lỗi.
+- “Đã thử tay”: không thay được khả năng tái lập tự động và trường hợp biên.
+- “Đã tốn nhiều giờ”: công sức đã bỏ ra không chứng minh mã đúng.
+- “Kiểm thử khó”: xem lại giao diện và sự kết dính; nếu mô phỏng quá nhiều, giảm phụ thuộc hoặc dùng kiểm thử tích hợp.
+- “Chưa có bộ kiểm thử”: bắt đầu từ một phép thử hồi quy tối thiểu, không tự miễn trừ.
+
+## Hợp đồng bàn giao LoopForge
+
+Ghi hành vi cần bảo vệ, SHA cơ sở và SHA đích, lệnh RED, lý do thất bại, thay đổi tối thiểu, lệnh GREEN, kết quả bộ hồi quy, phạm vi chưa kiểm, phát hiện và trạng thái. Với lỗi chưa tái hiện, ghi BLOCKED hoặc UNVERIFIED. Dùng kỹ năng lf-evidence-verification trước khi báo hoàn tất. Tuân thủ lf-security-boundaries, giới hạn thử lại và phê duyệt hiện hành. Không coi việc tạo báo cáo hay chạy dữ liệu mô phỏng là bằng chứng LLM đã tuân thủ.
+
+## Nguồn và giấy phép
+
+Chuyển soạn tiếng Việt từ Superpowers / test-driven-development, tệp SKILL.md, SHA-256 nguồn: 64b03fce4aee5a97a93160cea8111f3ba13a17b7c001db4bd5836d67fd10705d.
+Tài liệu writing-good-tests.md, SHA-256: 51471c853306ff92ca8bb41dcaea05f31c0e46b03651f8f3c99754b7172f4ae1, được chuyển soạn trong phần chất lượng phép thử. Không kèm mã thực thi của nguồn. Đã điều chỉnh cho quyền hạn, vùng làm việc và hợp đồng bàn giao LoopForge; chưa nghiệm thu hành vi độc lập.
+
+MIT License
+
+Copyright (c) 2025 Jesse Vincent
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

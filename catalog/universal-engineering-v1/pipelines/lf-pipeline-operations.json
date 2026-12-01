@@ -1,10 +1,10 @@
 {
   "id": "lf-pipeline-operations",
-  "name": "Production Operations",
+  "name": "Vận hành hệ thống",
   "version": 1,
-  "revision": 1,
+  "revision": 0,
   "status": "draft",
-  "description": "Pipeline dự thảo; kiểm thử SOP lồng nhau và artifact handoff trên staging trước khi publish.",
+  "description": "Quy trình SDLC dự thảo: chạy quy trình con theo phụ thuộc; bàn giao sản phẩm có SHA từ các chặng thành công. Phê duyệt độc lập trước bàn giao; không tự hợp nhất mã hoặc triển khai.",
   "sandboxProfileId": "generic-docker",
   "tags": [
     "lf-universal-v1",
@@ -13,42 +13,192 @@
   "nodes": [
     {
       "id": "stage-1",
-      "name": "Incident Response",
+      "name": "Ứng phó sự cố",
       "type": "sop",
       "sopWorkflowId": "lf-sop-incident-response",
       "maxAttempts": 1,
       "position": {
         "x": 100,
         "y": 150
-      }
+      },
+      "artifactOutputs": [
+        {
+          "name": "lf-route",
+          "path": "lf-route.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-sre-report",
+          "path": "lf-sre-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-engineering-plan",
+          "path": "lf-engineering-plan.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-security-review",
+          "path": "lf-security-review.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-documentation",
+          "path": "lf-documentation.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ]
     },
     {
       "id": "stage-2",
-      "name": "CI/CD Setup",
+      "name": "Thiết lập CI/CD",
       "type": "sop",
       "sopWorkflowId": "lf-sop-cicd",
       "maxAttempts": 1,
       "position": {
         "x": 345,
         "y": 150
-      }
+      },
+      "artifactOutputs": [
+        {
+          "name": "lf-engineering-plan",
+          "path": "lf-engineering-plan.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-devops-report",
+          "path": "lf-devops-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-security-review",
+          "path": "lf-security-review.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-test-report",
+          "path": "lf-test-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ],
+      "sopArtifactInputs": [
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-route"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-sre-report"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-engineering-plan"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-security-review"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-documentation"
+        }
+      ]
     },
     {
       "id": "stage-3",
-      "name": "Production Release",
+      "name": "Nghiệm thu phát hành vận hành thật",
       "type": "sop",
       "sopWorkflowId": "lf-sop-production-release",
       "maxAttempts": 1,
       "position": {
         "x": 590,
         "y": 150
-      }
+      },
+      "artifactOutputs": [
+        {
+          "name": "lf-engineering-plan",
+          "path": "lf-engineering-plan.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-devops-report",
+          "path": "lf-devops-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-sre-report",
+          "path": "lf-sre-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-security-review",
+          "path": "lf-security-review.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-release-report",
+          "path": "lf-release-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ],
+      "sopArtifactInputs": [
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-route"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-sre-report"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-engineering-plan"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-security-review"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-documentation"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-engineering-plan"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-devops-report"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-security-review"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-test-report"
+        }
+      ]
     },
     {
       "id": "accept",
       "name": "Phê duyệt tổng thể",
       "type": "approval",
-      "taskPrompt": "Kiểm tra artifacts đúng revision, findings và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có blocker và quyền đúng phạm vi; nếu không, reject kèm finding. Không chấp thuận tự động.",
+      "taskPrompt": "Kiểm tra sản phẩm bàn giao đúng phiên bản mã, phát hiện và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có trở ngại và quyền đúng phạm vi; nếu không, từ chối kèm phát hiện. Không chấp thuận tự động.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "stage-1",

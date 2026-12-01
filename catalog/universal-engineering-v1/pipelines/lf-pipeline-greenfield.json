@@ -1,10 +1,10 @@
 {
   "id": "lf-pipeline-greenfield",
-  "name": "Greenfield Project",
+  "name": "Phát triển dự án mới",
   "version": 1,
-  "revision": 1,
+  "revision": 0,
   "status": "draft",
-  "description": "Pipeline dự thảo; kiểm thử SOP lồng nhau và artifact handoff trên staging trước khi publish.",
+  "description": "Quy trình SDLC dự thảo: chạy quy trình con theo phụ thuộc; bàn giao sản phẩm có SHA từ các chặng thành công. Phê duyệt độc lập trước bàn giao; không tự hợp nhất mã hoặc triển khai.",
   "sandboxProfileId": "generic-docker",
   "tags": [
     "lf-universal-v1",
@@ -13,75 +13,483 @@
   "nodes": [
     {
       "id": "stage-1",
-      "name": "Product Discovery",
+      "name": "Khám phá sản phẩm",
       "type": "sop",
       "sopWorkflowId": "lf-sop-product-discovery",
       "maxAttempts": 1,
       "position": {
         "x": 100,
         "y": 150
-      }
+      },
+      "artifactOutputs": [
+        {
+          "name": "lf-product-brief",
+          "path": "lf-product-brief.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-ux-research",
+          "path": "lf-ux-research.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-requirements",
+          "path": "lf-requirements.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-critique",
+          "path": "lf-critique.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ]
     },
     {
       "id": "stage-2",
-      "name": "Requirements Analysis",
+      "name": "Phân tích yêu cầu",
       "type": "sop",
       "sopWorkflowId": "lf-sop-requirements-analysis",
       "maxAttempts": 1,
       "position": {
         "x": 345,
         "y": 150
-      }
+      },
+      "artifactOutputs": [
+        {
+          "name": "lf-requirements",
+          "path": "lf-requirements.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-product-brief",
+          "path": "lf-product-brief.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-qa-plan",
+          "path": "lf-qa-plan.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ],
+      "sopArtifactInputs": [
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-product-brief"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-ux-research"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-requirements"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-critique"
+        }
+      ]
     },
     {
       "id": "stage-3",
-      "name": "Feature Planning",
+      "name": "Lập kế hoạch tính năng",
       "type": "sop",
       "sopWorkflowId": "lf-sop-feature-planning",
       "maxAttempts": 1,
       "position": {
         "x": 590,
         "y": 150
-      }
+      },
+      "artifactOutputs": [
+        {
+          "name": "lf-requirements",
+          "path": "lf-requirements.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-architecture",
+          "path": "lf-architecture.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-engineering-plan",
+          "path": "lf-engineering-plan.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-qa-plan",
+          "path": "lf-qa-plan.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ],
+      "sopArtifactInputs": [
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-product-brief"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-ux-research"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-requirements"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-critique"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-requirements"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-product-brief"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-qa-plan"
+        }
+      ]
     },
     {
       "id": "stage-4",
-      "name": "Full-stack Delivery",
+      "name": "Phát triển toàn ngăn xếp",
       "type": "sop",
       "sopWorkflowId": "lf-sop-fullstack-delivery",
       "maxAttempts": 1,
       "position": {
         "x": 835,
         "y": 150
-      }
+      },
+      "artifactOutputs": [
+        {
+          "name": "lf-requirements",
+          "path": "lf-requirements.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-architecture",
+          "path": "lf-architecture.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-fullstack-report",
+          "path": "lf-fullstack-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-code-review",
+          "path": "lf-code-review.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-test-report",
+          "path": "lf-test-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-security-review",
+          "path": "lf-security-review.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ],
+      "sopArtifactInputs": [
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-product-brief"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-ux-research"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-requirements"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-critique"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-requirements"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-product-brief"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-qa-plan"
+        },
+        {
+          "sourceNodeId": "stage-3",
+          "name": "lf-requirements"
+        },
+        {
+          "sourceNodeId": "stage-3",
+          "name": "lf-architecture"
+        },
+        {
+          "sourceNodeId": "stage-3",
+          "name": "lf-engineering-plan"
+        },
+        {
+          "sourceNodeId": "stage-3",
+          "name": "lf-qa-plan"
+        }
+      ]
     },
     {
       "id": "stage-5",
-      "name": "Test Automation",
+      "name": "Kiểm thử tự động",
       "type": "sop",
       "sopWorkflowId": "lf-sop-test-automation",
       "maxAttempts": 1,
       "position": {
         "x": 1080,
         "y": 150
-      }
+      },
+      "artifactOutputs": [
+        {
+          "name": "lf-qa-plan",
+          "path": "lf-qa-plan.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-test-report",
+          "path": "lf-test-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-code-review",
+          "path": "lf-code-review.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ],
+      "sopArtifactInputs": [
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-product-brief"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-ux-research"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-requirements"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-critique"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-requirements"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-product-brief"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-qa-plan"
+        },
+        {
+          "sourceNodeId": "stage-3",
+          "name": "lf-requirements"
+        },
+        {
+          "sourceNodeId": "stage-3",
+          "name": "lf-architecture"
+        },
+        {
+          "sourceNodeId": "stage-3",
+          "name": "lf-engineering-plan"
+        },
+        {
+          "sourceNodeId": "stage-3",
+          "name": "lf-qa-plan"
+        },
+        {
+          "sourceNodeId": "stage-4",
+          "name": "lf-requirements"
+        },
+        {
+          "sourceNodeId": "stage-4",
+          "name": "lf-architecture"
+        },
+        {
+          "sourceNodeId": "stage-4",
+          "name": "lf-fullstack-report"
+        },
+        {
+          "sourceNodeId": "stage-4",
+          "name": "lf-code-review"
+        },
+        {
+          "sourceNodeId": "stage-4",
+          "name": "lf-test-report"
+        },
+        {
+          "sourceNodeId": "stage-4",
+          "name": "lf-security-review"
+        }
+      ]
     },
     {
       "id": "stage-6",
-      "name": "Production Release",
+      "name": "Nghiệm thu phát hành vận hành thật",
       "type": "sop",
       "sopWorkflowId": "lf-sop-production-release",
       "maxAttempts": 1,
       "position": {
         "x": 1325,
         "y": 150
-      }
+      },
+      "artifactOutputs": [
+        {
+          "name": "lf-engineering-plan",
+          "path": "lf-engineering-plan.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-devops-report",
+          "path": "lf-devops-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-sre-report",
+          "path": "lf-sre-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-security-review",
+          "path": "lf-security-review.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-release-report",
+          "path": "lf-release-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ],
+      "sopArtifactInputs": [
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-product-brief"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-ux-research"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-requirements"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-critique"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-requirements"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-product-brief"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-qa-plan"
+        },
+        {
+          "sourceNodeId": "stage-3",
+          "name": "lf-requirements"
+        },
+        {
+          "sourceNodeId": "stage-3",
+          "name": "lf-architecture"
+        },
+        {
+          "sourceNodeId": "stage-3",
+          "name": "lf-engineering-plan"
+        },
+        {
+          "sourceNodeId": "stage-3",
+          "name": "lf-qa-plan"
+        },
+        {
+          "sourceNodeId": "stage-4",
+          "name": "lf-requirements"
+        },
+        {
+          "sourceNodeId": "stage-4",
+          "name": "lf-architecture"
+        },
+        {
+          "sourceNodeId": "stage-4",
+          "name": "lf-fullstack-report"
+        },
+        {
+          "sourceNodeId": "stage-4",
+          "name": "lf-code-review"
+        },
+        {
+          "sourceNodeId": "stage-4",
+          "name": "lf-test-report"
+        },
+        {
+          "sourceNodeId": "stage-4",
+          "name": "lf-security-review"
+        },
+        {
+          "sourceNodeId": "stage-5",
+          "name": "lf-qa-plan"
+        },
+        {
+          "sourceNodeId": "stage-5",
+          "name": "lf-test-report"
+        },
+        {
+          "sourceNodeId": "stage-5",
+          "name": "lf-code-review"
+        }
+      ]
     },
     {
       "id": "accept",
       "name": "Phê duyệt tổng thể",
       "type": "approval",
-      "taskPrompt": "Kiểm tra artifacts đúng revision, findings và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có blocker và quyền đúng phạm vi; nếu không, reject kèm finding. Không chấp thuận tự động.",
+      "taskPrompt": "Kiểm tra sản phẩm bàn giao đúng phiên bản mã, phát hiện và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có trở ngại và quyền đúng phạm vi; nếu không, từ chối kèm phát hiện. Không chấp thuận tự động.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "stage-1",

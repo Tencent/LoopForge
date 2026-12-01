@@ -317,7 +317,14 @@ func (e *Engine) clearRunning(runID string) {
 
 func (e *Engine) resume(runID string) {
 	current, ok := e.repo.RunState(runID)
-	if !ok || current.Status != "running" || !e.ownsRun(current) {
+	if !ok || current.Status != "running" || current.CancelRequested || current.PauseRequested {
+		return
+	}
+	if !e.ownsRun(current) {
+		// A just-persisted control decision can race the scheduler's lease release.
+		if current.OwnerInstanceID == "" && e.executes() {
+			go e.resumeAfterSchedulerRelease(runID)
+		}
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -345,9 +352,14 @@ func (e *Engine) resumeAfterSchedulerRelease(runID string) {
 				continue
 			}
 			current, ok := e.repo.RunState(runID)
-			if ok && current.Status == "running" {
-				if current.IsWorkspace() && !e.ownsRun(current) {
-					if _, err := e.acquireLease(current); err != nil {
+			if ok && current.Status == "running" && !current.CancelRequested && !current.PauseRequested && e.executes() {
+				if !e.ownsRun(current) && (current.IsWorkspace() || current.OwnerInstanceID == "") {
+					if e.workspaceBlocked(current) || e.workspaceLost(current) {
+						return
+					}
+					var err error
+					current, err = e.acquireLease(current)
+					if err != nil {
 						return
 					}
 				}

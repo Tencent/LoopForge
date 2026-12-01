@@ -279,6 +279,9 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		r.Nodes[n.ID] = &domain.NodeRun{NodeID: n.ID, Status: "pending"}
 	}
 	if parent.ID != "" {
+		if err := inheritParentSOPInputs(parent, &r); err != nil {
+			return domain.Run{}, err
+		}
 		if err := inheritSOPHandoff(parent, &r); err != nil {
 			return domain.Run{}, err
 		}
