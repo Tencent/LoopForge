@@ -38,6 +38,8 @@ services:
         condition: service_healthy
   platform:
     profiles: [platform]
+    # Workspace ownership includes the host name, even when the data volume survives a recreate.
+    hostname: ${LOOPFORGE_WORKSPACE_HOSTNAME:-loopforge-platform}
     # Published release stack: never builds. Bump the pinned tag (here and in
     # AGENTFLOW_ISOLATED_IMAGE) with each release; source builds use compose.dev.yaml.
     image: ${LOOPFORGE_IMAGE:-ghcr.io/tencent/loopforge:0.4.3}

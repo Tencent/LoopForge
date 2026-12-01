@@ -55,6 +55,14 @@ if [[ "$1" == info ]]; then
   [[ "${MOCK_USER:-0}" == 0 || "${MOCK_PRIVILEGED:-0}" == 1 || "${MOCK_DIRECT:-0}" == 1 ]]
   exit
 fi
+if [[ "$*" == 'compose --profile platform ps --all --quiet platform' ]]; then
+  [[ -z "${MOCK_WORKSPACE_HOST:-}" ]] || echo container-to-upgrade
+  exit 0
+fi
+if [[ "$1" == inspect && "${@: -1}" == container-to-upgrade ]]; then
+  echo "$MOCK_WORKSPACE_HOST"
+  exit 0
+fi
 if [[ "$*" == 'compose --profile platform config --format json platform' ]]; then
   printf '%s\\n' '{"services":{"mysql":{"image":"mysql:8.4"},"platform":{"image":"ghcr.io/example/target:next"}}}'
   exit 0
@@ -145,6 +153,14 @@ exec "$@"
         (self.root / '.env').touch()
         return subprocess.run([self.shell(), 'start.sh', 'pull'], cwd=self.root,
             env=dict(self.environ, **values), text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=15)
+
+    def test_pull_retains_the_existing_workspace_owner_across_recreates(self):
+        for hostname in ('previous-platform', 'replacement-container'):
+            result = self.pull(MOCK_WORKSPACE_HOST=hostname)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        owners = [line for line in (self.root / '.env').read_text().splitlines()
+                  if line.startswith('LOOPFORGE_WORKSPACE_HOSTNAME=')]
+        self.assertEqual(owners, ['LOOPFORGE_WORKSPACE_HOSTNAME=previous-platform'])
 
     def assert_success(self, result):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
