@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -9,6 +10,15 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestInstallCommandErrorKeepsFinalCause(t *testing.T) {
+	const cause = "下载失败：连接已关闭"
+	output := strings.Repeat("### 19.6%\r", 90) + cause
+	got := installCommandError(context.Background(), errors.New("exit status 1"), []byte(output))
+	if len([]rune(got)) != 180 || !strings.HasSuffix(got, cause) {
+		t.Fatalf("long installer output lost its final error: %q", got)
+	}
+}
 
 const genericFakeNPM = `#!/bin/sh
 printf '%s\n' "$*" >> "$NPM_TEST_LOG"

@@ -234,8 +234,10 @@ func installCommandError(ctx context.Context, err error, out []byte) string {
 	if text == "" {
 		text = err.Error()
 	}
-	if len(text) > 180 {
-		text = text[:180] + "…"
+	// Downloaders can print a long progress bar before their final error.
+	// Keep the cause visible and truncate only at a character boundary.
+	if runes := []rune(text); len(runes) > 180 {
+		text = "…" + string(runes[len(runes)-179:])
 	}
 	return text
 }
