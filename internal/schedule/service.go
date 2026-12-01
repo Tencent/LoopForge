@@ -196,10 +196,18 @@ func jobDue(job domain.ScheduleJob, now time.Time) bool {
 		return false
 	}
 	if cron := strings.TrimSpace(job.Cron); cron != "" {
-		if job.LastRunAt.IsZero() {
+		// A cron job that has never run first fires at its first scheduled
+		// occurrence after creation. Saving a new job is not an immediate
+		// trigger: the UI and API offer an explicit immediate run for that.
+		// Rows that predate CreatedAt keep firing on the next tick.
+		base := job.LastRunAt
+		if base.IsZero() {
+			base = job.CreatedAt
+		}
+		if base.IsZero() {
 			return true
 		}
-		next, err := cronexpr.Next(cron, job.LastRunAt)
+		next, err := cronexpr.Next(cron, base)
 		return err == nil && !next.After(now)
 	}
 	interval := time.Duration(job.IntervalSec) * time.Second

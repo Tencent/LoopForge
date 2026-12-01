@@ -317,6 +317,38 @@ func TestJobDueCron(t *testing.T) {
 	}
 }
 
+func TestJobDueCronFirstRunAnchorsAtCreation(t *testing.T) {
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := time.Date(2026, 12, 1, 22, 42, 56, 0, loc).UTC()
+	job := domain.ScheduleJob{Enabled: true, Cron: "45 22 1 12 *", CreatedAt: created}
+	if jobDue(job, created.Add(10*time.Second)) {
+		t.Fatal("a never-run cron job must not fire before its first scheduled occurrence")
+	}
+	if !jobDue(job, time.Date(2026, 12, 1, 22, 45, 0, 0, loc).UTC()) {
+		t.Fatal("a never-run cron job must fire at its first scheduled occurrence")
+	}
+	if !jobDue(job, created.Add(time.Hour)) {
+		t.Fatal("a never-run cron job must fire once its first occurrence has passed")
+	}
+	// Disabled jobs stay idle regardless of anchoring.
+	job.Enabled = false
+	if jobDue(job, created.Add(time.Hour)) {
+		t.Fatal("a disabled cron job must never be due")
+	}
+}
+
+func TestJobDueCronLegacyRowWithoutCreatedAt(t *testing.T) {
+	// Rows saved before CreatedAt existed keep the historical next-tick
+	// behavior so existing deployments do not stall.
+	job := domain.ScheduleJob{Enabled: true, Cron: "0 9 * * *"}
+	if !jobDue(job, time.Now().UTC()) {
+		t.Fatal("a never-run cron job without CreatedAt stays due on the next tick")
+	}
+}
+
 func TestMatchingIssuesUsesCurrentProject(t *testing.T) {
 	st, err := repo.OpenTest()
 	if err != nil {
@@ -751,8 +783,10 @@ func TestCronDropsOccurrencesDuringRun(t *testing.T) {
 			start := time.Date(2026, 10, 12, 2, 0, 0, 0, time.UTC)
 			finish := start.Add(150 * time.Minute)
 			job := domain.ScheduleJob{ID: "job", Enabled: true, Cron: "0 * * * *", LastStatus: status, LastRunAt: start}
-			neverRun := domain.ScheduleJob{ID: "other", Enabled: true, Cron: "0 * * * *"}
-			for _, v := range []domain.ScheduleJob{job, neverRun} {
+			// The other job is due by schedule (its last occurrence has passed),
+			// so claiming it must not be delayed by this job's finish time.
+			other := domain.ScheduleJob{ID: "other", Enabled: true, Cron: "0 * * * *", LastRunAt: start.Add(-2 * time.Hour)}
+			for _, v := range []domain.ScheduleJob{job, other} {
 				if err := st.PutScheduleJob(v); err != nil {
 					t.Fatal(err)
 				}
@@ -767,8 +801,8 @@ func TestCronDropsOccurrencesDuringRun(t *testing.T) {
 			if _, err := svc.claimJob(job.ID, start.Add(180*time.Minute)); err != nil {
 				t.Fatalf("next cron must run: err=%v", err)
 			}
-			// Another job's run does not delay a job that never ran.
-			if _, err := svc.claimJob(neverRun.ID, finish); err != nil {
+			// Another job's run does not delay a job that is due by schedule.
+			if _, err := svc.claimJob(other.ID, finish); err != nil {
 				t.Fatalf("other job must not wait for this one: err=%v", err)
 			}
 			got, _ := st.ScheduleJob(job.ID)
@@ -785,7 +819,9 @@ func TestTimerRunsAsyncAndSkipsOverlap(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	job := domain.ScheduleJob{ID: "job", Enabled: true, Cron: "* * * * *", SkipDispatch: true, AssistantPrompt: "inspect"}
+	// The job is due by schedule (its last occurrence has passed), so the
+	// first scheduler tick starts it without waiting for a fresh occurrence.
+	job := domain.ScheduleJob{ID: "job", Enabled: true, Cron: "* * * * *", SkipDispatch: true, AssistantPrompt: "inspect", LastRunAt: time.Now().UTC().Add(-2 * time.Minute)}
 	if err := st.PutScheduleJob(job); err != nil {
 		t.Fatal(err)
 	}
