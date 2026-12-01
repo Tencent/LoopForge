@@ -1817,7 +1817,7 @@ Object.assign(window.LF_I18N_EN, {
   "读知识库文档正文（仅知识库集成）": "Read wiki document content (knowledge integration only)",
   "权限管理：勾选上方权限，「复制已选权限码」后到开放平台逐项搜索添加": "Permissions console: tick the scopes above, copy them with “Copy selected scope codes”, then search and add them one by one on the Open Platform",
   "事件与回调：订阅方式选长连接，添加事件「接收消息」；卡片审批另加「卡片回传交互」（长连接无需回调地址）": "Events & callbacks: choose Long connection, add the “Receive message” event; for card approvals also add “Card action trigger” (long connection needs no callback URL)",
-  "创建版本并发布后权限才生效；读文档与知识库还需把应用添加为对应文档或知识库的成员": "Permissions take effect only after you create a version and publish it; reading docs and wikis also requires adding the app as a collaborator or member of each document or wiki space",
+  "创建版本并发布后权限才生效（管理员可把常用权限设为免审）；读文档与知识库还需把应用添加为对应文档或知识库的成员": "Permissions take effect only after you create a version and publish it (admins can mark frequently used scopes as review-exempt); reading docs and wikis also requires adding the app as a collaborator or member of each document or wiki space",
   "复制已选权限码": "Copy selected scope codes",
   "打开权限管理页": "Open the permissions console",
   "请至少勾选一项权限": "Tick at least one permission first",

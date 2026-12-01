@@ -125,10 +125,15 @@ const FEISHU_PERMISSION_GROUPS=[
  {title:'可选',perms:[['tenant:tenant:readonly','企业确认页展示企业名称与 tenant_key'],['wiki:node:read','知识库列空间与查节点（仅知识库集成）'],['docx:document:readonly','读知识库文档正文（仅知识库集成）']]},
 ];
 function feishuSelectedScopes(root){const codes=[];(root||document).querySelectorAll('[data-feishu-scope]:checked').forEach(el=>codes.push(el.dataset.feishuScope));return codes}
+// Permissions console deep link with pre-ticked scopes: official Open Platform
+// behaviour (same format as larksuite/openclaw-lark doctor.ts) — q= takes a
+// comma-separated scope list; >20 scopes drops q= to keep the URL short.
+function feishuAuthUrl(appId,codes){const q=codes&&codes.length&&codes.length<20?`q=${encodeURIComponent(codes.join(','))}&`:'';return `https://open.feishu.cn/app/${encodeURIComponent(appId)}/auth?${q}op_from=loopforge&token_type=tenant`}
 function botFeishuPermissionsHTML(bot){
  const appId=escapeHTML(bot.botId||'');
- const authUrl=appId?`https://open.feishu.cn/app/${appId}/auth`:'';
- return `<details class="bot-perms" data-bot-perms open><summary>飞书应用权限清单（勾选后一键复制，再到开放平台逐项添加）</summary>${FEISHU_PERMISSION_GROUPS.map(g=>`<div class="bot-perm-group"><b>${g.title}</b>${g.perms.map(([code,use])=>`<label class="bot-perm-row"><input type="checkbox" data-feishu-scope="${code}" ${g.locked||g.checked?'checked':''} ${g.locked?'disabled':''}><code>${code}</code><small class="muted">${use}</small></label>`).join('')}</div>`).join('')}<ol class="bot-perm-steps"><li>权限管理：勾选上方权限，「复制已选权限码」后到开放平台逐项搜索添加</li><li>事件与回调：订阅方式选长连接，添加事件「接收消息」；卡片审批另加「卡片回传交互」（长连接无需回调地址）</li><li>创建版本并发布后权限才生效；读文档与知识库还需把应用添加为对应文档或知识库的成员</li></ol><div class="bot-save-row"><button type="button" class="button ghost" data-bot-copy-perms>复制已选权限码</button>${authUrl?`<a class="button ghost" data-bot-open-auth href="${authUrl}" target="_blank" rel="noopener">打开权限管理页</a>`:''}</div></details>`;
+ const defaultCodes=FEISHU_PERMISSION_GROUPS.filter(g=>g.locked||g.checked).flatMap(g=>g.perms.map(p=>p[0]));
+ const authUrl=appId?feishuAuthUrl(bot.botId,defaultCodes):'';
+ return `<details class="bot-perms" data-bot-perms open><summary>飞书应用权限清单（勾选后一键复制，再到开放平台逐项添加）</summary>${FEISHU_PERMISSION_GROUPS.map(g=>`<div class="bot-perm-group"><b>${g.title}</b>${g.perms.map(([code,use])=>`<label class="bot-perm-row"><input type="checkbox" data-feishu-scope="${code}" ${g.locked||g.checked?'checked':''} ${g.locked?'disabled':''}><code>${code}</code><small class="muted">${use}</small></label>`).join('')}</div>`).join('')}<ol class="bot-perm-steps"><li>权限管理：勾选上方权限，「复制已选权限码」后到开放平台逐项搜索添加</li><li>事件与回调：订阅方式选长连接，添加事件「接收消息」；卡片审批另加「卡片回传交互」（长连接无需回调地址）</li><li>创建版本并发布后权限才生效（管理员可把常用权限设为免审）；读文档与知识库还需把应用添加为对应文档或知识库的成员</li></ol><div class="bot-save-row"><button type="button" class="button ghost" data-bot-copy-perms>复制已选权限码</button>${authUrl?`<a class="button ghost" data-bot-open-auth href="${authUrl}" target="_blank" rel="noopener">打开权限管理页</a>`:''}</div></details>`;
 }
 // DingTalk: the administrator enters the expected CorpId; it can be
 // corrected until the first matching message locks it.
@@ -416,7 +421,7 @@ function bindBots(host){
  host.querySelectorAll('[data-bot-step]').forEach(el=>el.onclick=()=>botGoStep(Number(el.dataset.botStep)));
  host.querySelectorAll('[data-bot-copy-perms]').forEach(el=>el.onclick=async()=>{const codes=feishuSelectedScopes(host);if(!codes.length){toast('请至少勾选一项权限','warn');return}try{await navigator.clipboard.writeText(codes.join('\n'));toast('已复制所选权限码')}catch(e){toast('复制失败，请手动复制','err')}});
  const feishuIdInput=host.querySelector('#botForm [name=botId]'),feishuAuthLink=host.querySelector('[data-bot-open-auth]');
- if(feishuIdInput&&feishuAuthLink)feishuIdInput.addEventListener('input',()=>{const v=feishuIdInput.value.trim();if(v)feishuAuthLink.href=`https://open.feishu.cn/app/${encodeURIComponent(v)}/auth`});
+ if(feishuIdInput&&feishuAuthLink){const syncFeishuAuth=()=>{const v=feishuIdInput.value.trim();if(v)feishuAuthLink.href=feishuAuthUrl(v,feishuSelectedScopes(host))};feishuIdInput.addEventListener('input',syncFeishuAuth);host.querySelectorAll('[data-feishu-scope]').forEach(el=>el.addEventListener('change',syncFeishuAuth));}
  host.querySelectorAll('[data-bot-records]').forEach(el=>el.onclick=()=>botSwitchRecords(el.dataset.botRecords));
  bindBotRetry(host);
  bindBotEditor(host);

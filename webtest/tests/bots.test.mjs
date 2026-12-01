@@ -443,15 +443,25 @@ test('feishu bot editor renders the permission checklist with copy and console l
   optional[1].checked = false;
   assert.equal(scopeCodes(), 4, 'unticking removes it from the selection');
   const link = perms.querySelector('[data-bot-open-auth]');
-  assert.equal(link.getAttribute('href'), 'https://open.feishu.cn/app/cli_123/auth');
+  const expectedDefault = `https://open.feishu.cn/app/cli_123/auth?q=${encodeURIComponent('im:message.p2p_msg:readonly,im:message:send_as_bot,im:message.group_at_msg:readonly')}&op_from=loopforge&token_type=tenant`;
+  assert.equal(link.getAttribute('href'), expectedDefault, 'deep link pre-ticks the default scope selection');
+  assert.ok(expectedDefault.includes('op_from=loopforge&token_type=tenant'));
   assert.equal(link.getAttribute('target'), '_blank');
   assert.equal(link.getAttribute('rel'), 'noopener');
-  // The console link follows the App ID field.
+  // The console link follows the App ID field and the current tick selection.
   const idInput = app.document.querySelector('#botForm [name=botId]');
   idInput.value = 'cli_ab-cd_99';
   idInput.dispatchEvent(new app.window.Event('input', { bubbles: true }));
   await settle();
-  assert.equal(link.getAttribute('href'), 'https://open.feishu.cn/app/cli_ab-cd_99/auth');
+  assert.ok(link.getAttribute('href').startsWith('https://open.feishu.cn/app/cli_ab-cd_99/auth?'));
+  optional[2].checked = true;
+  optional[2].dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  await settle();
+  assert.ok(link.getAttribute('href').includes(encodeURIComponent('docx:document:readonly')), 'ticking an optional scope adds it to the deep link');
+  groupAt.checked = false;
+  groupAt.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  await settle();
+  assert.ok(!link.getAttribute('href').includes(encodeURIComponent('im:message.group_at_msg:readonly')), 'unticking removes the scope from the deep link');
   assert.equal(perms.querySelector('[data-bot-copy-perms]').textContent.trim(), '复制已选权限码');
 });
 
