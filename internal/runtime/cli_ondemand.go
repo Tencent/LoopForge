@@ -226,6 +226,9 @@ fi
 bash -o pipefail "$installer_file" >&2`
 }
 
+// installErrorLimit bounds the message shown for a failed CLI install.
+const installErrorLimit = 180
+
 func installCommandError(ctx context.Context, err error, out []byte) string {
 	if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return "安装超时或已取消"
@@ -234,10 +237,20 @@ func installCommandError(ctx context.Context, err error, out []byte) string {
 	if text == "" {
 		text = err.Error()
 	}
-	// Downloaders can print a long progress bar before their final error.
-	// Keep the cause visible and truncate only at a character boundary.
-	if runes := []rune(text); len(runes) > 180 {
-		text = "…" + string(runes[len(runes)-179:])
+	// Downloaders print a long progress bar before their final error. Keep the
+	// final cause, but npm ends with proxy hints and a debug log path, so show
+	// the beginning too where npm puts "npm error code" and the fetch reason.
+	if runes := []rune(text); len(runes) > installErrorLimit {
+		head, tail := installErrorLimit*2/5, installErrorLimit*3/5-1
+		if cause := strings.Index(text, " reason: "); cause >= 0 {
+			// npm reports "FetchError: … reason: <detail>" once; root the end
+			// excerpt at it so the reason survives even when the debug log
+			// path follows.
+			if end := len([]rune(text[:cause])) + tail; end < len(runes) {
+				return string(runes[:head]) + "…" + string(runes[end-tail:end])
+			}
+		}
+		text = string(runes[:head]) + "…" + string(runes[len(runes)-tail:])
 	}
 	return text
 }
