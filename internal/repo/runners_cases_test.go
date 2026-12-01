@@ -256,3 +256,19 @@ func TestRunnerTaskLeaseEventsExpiryCancellationAndDeregister(t *testing.T) {
 		t.Fatalf("missing deregister err=%v", err)
 	}
 }
+
+func TestDetectedOnlyRuntimeCannotBeEnabled(t *testing.T) {
+	s := cvEStore(t)
+	now := time.Now().UTC()
+	r := domain.Runner{ID: "detected-grok", Name: "Grok test", Status: domain.RunnerStatusOnline, Runtimes: []domain.RunnerRuntime{{Provider: "grok", Status: domain.RuntimeStatusDisabled, Capabilities: []string{domain.RuntimeCapabilityDetectedOnly}}}}
+	if err := s.PutRunner(r); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRunnerRuntimeStatus(r.ID, "grok", domain.RuntimeStatusOnline, now); err == nil {
+		t.Fatal("detected-only runtime enabled")
+	}
+	r.Runtimes[0].Status = domain.RuntimeStatusOnline
+	if r.SupportsProvider("grok") {
+		t.Fatal("detected-only runtime dispatchable")
+	}
+}

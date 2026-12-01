@@ -376,7 +376,7 @@ func (d *Daemon) currentRuntimes() []domain.RunnerRuntime {
 func (d *Daemon) availableProviders() []string {
 	providers := make([]string, 0)
 	for _, rt := range d.currentRuntimes() {
-		if rt.Status != domain.RuntimeStatusDisabled {
+		if rt.Dispatchable() {
 			providers = append(providers, rt.Provider)
 		}
 	}

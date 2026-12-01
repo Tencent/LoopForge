@@ -158,7 +158,7 @@ function runnerStatusLabel(status,lastSeen){
   const seen=lastSeen?` title="${escapeHTML(runnerLastSeen(lastSeen))}"`:'';
   return `<span class="runner-status${style}"${seen}><i aria-hidden="true"></i>${escapeHTML(label)}</span>`;
 }
-const runnerCLILabels={'claude-code':'Claude Code','codex':'Codex','codebuddy':'CodeBuddy',opencode:'OpenCode',cursor:'Cursor CLI',agy:'Antigravity',kimi:'Kimi Code',pi:'Pi',dsh:'DeepSeek Harness',zcode:'ZCode'};
+const runnerCLILabels={'claude-code':'Claude Code','codex':'Codex','codebuddy':'CodeBuddy',opencode:'OpenCode',cursor:'Cursor CLI',grok:'Grok Build',agy:'Antigravity',kimi:'Kimi Code',pi:'Pi',dsh:'DeepSeek Harness',zcode:'ZCode'};
 // Getters: the page language is read when the copy is shown, not when this file loads.
 const runnerAuthLabel={get local(){return lfT('账号登录','Account login')},personal:'API Key'};
 const runnerAuthDescription={
@@ -197,6 +197,12 @@ function runnerAuthHTML(runtime,key,busy,shared){
 }
 function runnerRuntimeHTML(runner,runtime,shared){
   const provider=runtime.provider,label=runnerCLILabels[provider];
+  if(runtime.capabilities?.includes('detected_only')){
+    return `<div class="runner-runtime-row off">
+      <span class="runner-runtime-label"><span class="runner-runtime-name"><b>${label}</b><small title="${escapeHTML(runtime.binaryPath||'')}">${escapeHTML(runtime.version||lfT('已发现','Detected','Đã phát hiện'))}</small></span></span>
+      <span class="runner-auth-fixed">${lfT('暂不支持执行','Execution not supported yet','Chưa hỗ trợ thực thi')}</span>
+    </div>`;
+  }
   const key=`${runner.id}|${provider}`,safeKey=escapeHTML(key);
   const testing=runnerRuntimeTests.has(key),updating=runnerMaintenancePending.has(key);
   const busy=testing||updating||runnerAuthChanges.has(key);

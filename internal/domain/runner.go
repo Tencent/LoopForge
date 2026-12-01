@@ -429,7 +429,7 @@ func (r Runner) SupportsProvider(provider string) bool {
 		return false
 	}
 	for _, rt := range r.Runtimes {
-		if strings.EqualFold(rt.Provider, provider) && rt.Status != RuntimeStatusDisabled {
+		if strings.EqualFold(rt.Provider, provider) && rt.Dispatchable() {
 			return true
 		}
 	}
@@ -486,7 +486,14 @@ const (
 	RuntimeAuthPersonal            = "personal"
 	RuntimeCapabilityManagedUpdate = "managed_update"
 	RuntimeCapabilityNativeUpdate  = "native_update"
+	RuntimeCapabilityDetectedOnly  = "detected_only"
 )
+
+// Dispatchable excludes recognized but not integrated runtimes, even if a
+// stale or modified status claims they are online.
+func (rt RunnerRuntime) Dispatchable() bool {
+	return rt.Status != RuntimeStatusDisabled && !slices.Contains(rt.Capabilities, RuntimeCapabilityDetectedOnly)
+}
 
 func (rt RunnerRuntime) SupportsCLIUpdate() bool {
 	for _, capability := range rt.Capabilities {

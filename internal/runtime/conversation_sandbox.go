@@ -134,11 +134,24 @@ func resolveNativeConversationBinary(provider string) (string, error) {
 	}
 	path, err := exec.LookPath(binary)
 	if err == nil {
+		if provider == AgentCLICursor && KnownCursorBinaryMismatch(path) {
+			home, _ := os.UserHomeDir()
+			if legacy := FindLegacyCursorBinary(context.Background(), home); legacy != "" {
+				return legacy, nil
+			}
+			return "", fmt.Errorf("Cursor CLI: launcher resolves to Grok; install the legacy Cursor channel")
+		}
 		return path, nil
 	}
 	home, _ := os.UserHomeDir()
 	if strings.TrimSpace(home) != "" {
 		if candidate := filepath.Join(home, ".local", "bin", binary); fileIsExecutable(candidate) {
+			if provider == AgentCLICursor && KnownCursorBinaryMismatch(candidate) {
+				if legacy := FindLegacyCursorBinary(context.Background(), home); legacy != "" {
+					return legacy, nil
+				}
+				return "", fmt.Errorf("Cursor CLI: launcher resolves to Grok; install the legacy Cursor channel")
+			}
 			return candidate, nil
 		}
 	}
