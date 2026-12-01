@@ -91,13 +91,13 @@ func (h *runnersHandlers) runnerRuntimeTest(c *gin.Context) {
 // No credentials or workspace data are sent to the Runner. Only the owner
 // can request the fixed, bounded account/model check on their machine.
 func (h *runnersHandlers) probeGrokAccount(c *gin.Context, runner domain.Runner, action string) {
-	if action != "status" && action != "test" {
+	if action != "status" && action != "test" && action != "models" {
 		c.JSON(400, gin.H{"error": "Unsupported Grok probe action"})
 		return
 	}
 	supported := false
 	for _, rt := range runner.Runtimes {
-		if rt.Provider == "grok" && slices.Contains(rt.Capabilities, domain.RuntimeCapabilityGrokAccountProbe) {
+		if rt.Provider == "grok" && slices.Contains(rt.Capabilities, domain.RuntimeCapabilityGrokAccountProbe) && (action != "models" || slices.Contains(rt.Capabilities, domain.RuntimeCapabilityGrokModelCatalog)) {
 			supported = true
 			break
 		}
@@ -114,7 +114,13 @@ func (h *runnersHandlers) probeGrokAccount(c *gin.Context, runner domain.Runner,
 		return
 	}
 	var result domain.GrokAccountProbeResult
-	if json.Unmarshal(response.Payload, &result) != nil || result.ModelVerified && !result.Authenticated {
+	if json.Unmarshal(response.Payload, &result) != nil || result.ModelVerified && (!result.Authenticated || action != "test") {
+		c.JSON(502, gin.H{"error": "Invalid Grok probe response"})
+		return
+	}
+	hasModels := len(result.Models) > 0 || result.DefaultModel != ""
+	expectModels := result.Authenticated && action == "models"
+	if hasModels != expectModels || expectModels && (len(result.Models) > 128 || !slices.Contains(result.Models, result.DefaultModel)) {
 		c.JSON(502, gin.H{"error": "Invalid Grok probe response"})
 		return
 	}

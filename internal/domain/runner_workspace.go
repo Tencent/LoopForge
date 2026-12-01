@@ -113,8 +113,10 @@ type RunnerWorkspaceRequest struct {
 }
 
 type GrokAccountProbeResult struct {
-	Authenticated bool `json:"authenticated"`
-	ModelVerified bool `json:"modelVerified"`
+	Authenticated bool     `json:"authenticated"`
+	ModelVerified bool     `json:"modelVerified"`
+	Models        []string `json:"models,omitempty"`
+	DefaultModel  string   `json:"defaultModel,omitempty"`
 }
 
 type RunnerMaintenanceRequest struct {

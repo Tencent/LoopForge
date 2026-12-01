@@ -176,7 +176,7 @@ func detectRuntimes(ctx context.Context, extraBinaries map[string]string, invent
 	if path, ok := lookupCLI("grok"); ok {
 		version := runtime.ProbeGrokBuildVersion(ctx, path)
 		if version != "" {
-			out = append(out, domain.RunnerRuntime{Provider: "grok", BinaryPath: path, Version: version, Status: domain.RuntimeStatusDisabled, Capabilities: []string{domain.RuntimeCapabilityDetectedOnly, domain.RuntimeCapabilityGrokAccountProbe}})
+			out = append(out, domain.RunnerRuntime{Provider: "grok", BinaryPath: path, Version: version, Status: domain.RuntimeStatusDisabled, Capabilities: []string{domain.RuntimeCapabilityDetectedOnly, domain.RuntimeCapabilityGrokAccountProbe, domain.RuntimeCapabilityGrokModelCatalog}})
 		}
 	}
 	return out

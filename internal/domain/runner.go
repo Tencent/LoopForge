@@ -488,6 +488,7 @@ const (
 	RuntimeCapabilityNativeUpdate     = "native_update"
 	RuntimeCapabilityDetectedOnly     = "detected_only"
 	RuntimeCapabilityGrokAccountProbe = "grok_account_probe"
+	RuntimeCapabilityGrokModelCatalog = "grok_model_catalog"
 )
 
 // Dispatchable excludes recognized but not integrated runtimes, even if a

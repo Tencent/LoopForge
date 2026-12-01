@@ -28,6 +28,9 @@ case "$1" in
   whoami)
     echo '{"isAuthenticated":true,"status":"authenticated","message":"fixture-private-account-information"}'
     ;;
+  models)
+    printf "%s\n" "You are logged in with cursor.com." "" "Default model: grok-4.7" "" "Available models:" "  * grok-4.7 (default)"
+    ;;
   *)
     test "$1" = "--permission-mode"
     test "$2" = "dontAsk"
@@ -40,8 +43,8 @@ esac
 	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	d := &Daemon{runtimes: []domain.RunnerRuntime{{Provider: "grok", BinaryPath: bin, Status: domain.RuntimeStatusDisabled, Capabilities: []string{"detected_only", "grok_account_probe"}}}}
-	for _, action := range []string{"status", "test"} {
+	d := &Daemon{runtimes: []domain.RunnerRuntime{{Provider: "grok", BinaryPath: bin, Status: domain.RuntimeStatusDisabled, Capabilities: []string{"detected_only", "grok_account_probe", "grok_model_catalog"}}}}
+	for _, action := range []string{"status", "test", "models"} {
 		res := d.readRunnerWorkspace(t.Context(), domain.RunnerWorkspaceRequest{Operation: "grok_account_probe", Query: action})
 		if res.Status != 200 {
 			t.Fatalf("%s returned %d: %s", action, res.Status, res.Error)
@@ -53,7 +56,11 @@ esac
 		if !got.Authenticated || got.ModelVerified != (action == "test") {
 			t.Fatalf("%s returned %+v", action, got)
 		}
-		if string(res.Payload) != (`{"authenticated":true,"modelVerified":` + map[bool]string{true: "true", false: "false"}[action == "test"] + `}`) {
+		if action == "models" {
+			if string(res.Payload) != `{"authenticated":true,"modelVerified":false,"models":["grok-4.7"],"defaultModel":"grok-4.7"}` {
+				t.Fatalf("unexpected model response: %s", res.Payload)
+			}
+		} else if string(res.Payload) != (`{"authenticated":true,"modelVerified":` + map[bool]string{true: "true", false: "false"}[action == "test"] + `}`) {
 			t.Fatalf("unexpected response shape: %s", res.Payload)
 		}
 	}
@@ -86,5 +93,19 @@ func TestGrokProbeRequiresOAuthAndNoToolCalls(t *testing.T) {
 				t.Fatalf("got %v want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestGrokAccountModelListRejectsMalformedOrUnrelatedOutput(t *testing.T) {
+	for _, output := range []string{
+		"Default model: grok-4.7\nAvailable models:\n* grok-4.7\n* grok-4.7",
+		"Default model: grok-4.7\nAvailable models:\n* other (default)",
+		"Default model: grok-4.7\nAvailable models:\n* grok-4.7\nprivate account details",
+		"Default model: grok-4.7\n* grok-4.7",
+		"Default model: grok-4.7\nAvailable models:\n* <script>",
+	} {
+		if models, def := parseGrokAccountModels([]byte(output)); len(models) != 0 || def != "" {
+			t.Fatal("invalid model list accepted")
+		}
 	}
 }

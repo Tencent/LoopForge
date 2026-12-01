@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -23,7 +24,7 @@ import (
 // The Runner never reads, copies or returns auth.json, tokens or account details.
 // This is an owner-requested connectivity probe, not a general agent executor.
 func (d *Daemon) grokAccountProbe(ctx context.Context, action string) domain.RunnerWorkspaceResponse {
-	if action != "status" && action != "test" {
+	if action != "status" && action != "test" && action != "models" {
 		return domain.RunnerWorkspaceResponse{Status: 400, Error: "Unsupported Grok probe action"}
 	}
 	if !d.grokProbeMu.TryLock() {
@@ -35,7 +36,7 @@ func (d *Daemon) grokAccountProbe(ctx context.Context, action string) domain.Run
 	}
 	binary := ""
 	for _, rt := range d.currentRuntimes() {
-		if rt.Provider == "grok" && slices.Contains(rt.Capabilities, domain.RuntimeCapabilityGrokAccountProbe) {
+		if rt.Provider == "grok" && slices.Contains(rt.Capabilities, domain.RuntimeCapabilityGrokAccountProbe) && (action != "models" || slices.Contains(rt.Capabilities, domain.RuntimeCapabilityGrokModelCatalog)) {
 			binary = rt.BinaryPath
 			break
 		}
@@ -84,6 +85,17 @@ func (d *Daemon) grokAccountProbe(ctx context.Context, action string) domain.Run
 	if !result.Authenticated || action == "status" {
 		return runnerWorkspacePayload(result)
 	}
+	if action == "models" {
+		output, err := runGrokAccountCommand(ctx, binary, profile, scratch, []string{"models"})
+		if err != nil {
+			return domain.RunnerWorkspaceResponse{Status: 502, Error: "Grok model discovery failed"}
+		}
+		result.Models, result.DefaultModel = parseGrokAccountModels(output)
+		if len(result.Models) == 0 {
+			return domain.RunnerWorkspaceResponse{Status: 502, Error: "Grok returned an unsupported model list"}
+		}
+		return runnerWorkspacePayload(result)
+	}
 	// Fixed prompt, no repository, no MCP configuration and no user-supplied
 	// command/arguments. The vendor permission and sandbox flags are mandatory.
 	// General workspace execution still requires a separately reviewed adapter.
@@ -98,6 +110,46 @@ func (d *Daemon) grokAccountProbe(ctx context.Context, action string) domain.Run
 	}
 	result.ModelVerified = true
 	return runnerWorkspacePayload(result)
+}
+
+// The installed CLI exposes a human-readable model list. Accept only the
+// explicit list section and bounded model IDs; never forward the raw output,
+// account banner, diagnostics or other metadata.
+var grokModelIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`)
+
+func parseGrokAccountModels(output []byte) ([]string, string) {
+	var models []string
+	var defaultModel string
+	inList := false
+	for _, line := range strings.Split(string(output), "\n") {
+		line = strings.TrimSpace(line)
+		if !inList {
+			if value, ok := strings.CutPrefix(line, "Default model: "); ok {
+				if !grokModelIDPattern.MatchString(value) {
+					return nil, ""
+				}
+				defaultModel = value
+			}
+			inList = line == "Available models:"
+			continue
+		}
+		if line == "" {
+			continue
+		}
+		id, ok := strings.CutPrefix(line, "* ")
+		if !ok {
+			return nil, ""
+		}
+		id, markedDefault := strings.CutSuffix(id, " (default)")
+		if !grokModelIDPattern.MatchString(id) || (markedDefault && id != defaultModel) || slices.Contains(models, id) || len(models) >= 128 {
+			return nil, ""
+		}
+		models = append(models, id)
+	}
+	if !inList || !slices.Contains(models, defaultModel) {
+		return nil, ""
+	}
+	return models, defaultModel
 }
 
 // Only a terminal success with the expected text is a successful model check.
