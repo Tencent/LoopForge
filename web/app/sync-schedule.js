@@ -183,14 +183,37 @@ function scheduleJobTimingLabel(job){
 }
 // nextRunAt is computed by the server (cron runs in Asia/Shanghai). A saved job
 // waits one period before its first run, so show when that is, in the
-// viewer's time zone with the zone named.
-function scheduleNextRunHTML(job){
+// viewer's time zone with a readable UTC offset.
+function scheduleTimeZoneLabel(date){
+  const mins=-date.getTimezoneOffset();
+  if(mins===0)return 'UTC';
+  const sign=mins>0?'+':'-';
+  const abs=Math.abs(mins);
+  const h=Math.floor(abs/60),m=abs%60;
+  return m?`UTC${sign}${h}:${String(m).padStart(2,'0')}`:`UTC${sign}${h}`;
+}
+function scheduleNextRunHTML(job,now=new Date()){
   if(!job?.enabled||scheduleJobRunning(job))return '';
   const at=knownTime(job.nextRunAt);
   if(!at)return '';
-  const en=typeof lfLang==='function'&&lfLang()==='en';
-  const when=at<=new Date()?lfT('即将执行','Due now'):at.toLocaleString(en?'en-US':'zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',timeZoneName:'short'});
-  return `<span class="schedule-next-run" data-i18n-skip title="${escapeHTML(at.toString())}">${escapeHTML(lfT('下次执行：','Next run: ')+when)}</span>`;
+  const p=n=>String(n).padStart(2,'0');
+  const tz=scheduleTimeZoneLabel(at);
+  const datePart=`${at.getFullYear()}-${p(at.getMonth()+1)}-${p(at.getDate())}`;
+  const hm=`${p(at.getHours())}:${p(at.getMinutes())}`;
+  const full=`${datePart} ${hm}:${p(at.getSeconds())} (${tz})`;
+  let when;
+  if(at<=now){
+    when=lfT('即将执行','Due now');
+  }else{
+    const sameDay=(a,b)=>a.getFullYear()===b.getFullYear()&&a.getMonth()===b.getMonth()&&a.getDate()===b.getDate();
+    const tomorrow=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1);
+    const day=sameDay(at,now)?lfT('今天','Today')
+      :sameDay(at,tomorrow)?lfT('明天','Tomorrow')
+      :at.getFullYear()===now.getFullYear()?`${p(at.getMonth()+1)}-${p(at.getDate())}`
+      :datePart;
+    when=`${day} ${hm} (${tz})`;
+  }
+  return `<span class="schedule-next-run" data-i18n-skip title="${escapeHTML(full)}">${escapeHTML(lfT('下次执行：','Next run: ')+when)}</span>`;
 }
 function scheduleNextRunSuffix(job){const next=scheduleNextRunHTML(job);return next?` · ${next}`:''}
 function scheduleSourceLabel(job){

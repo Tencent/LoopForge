@@ -863,10 +863,16 @@ test('scheduled jobs show when they run next, and only while they are switched o
   const row = name => rows.find(r => r.textContent.includes(name));
   const fresh = row('New AI job');
   assert.match(fresh.textContent, /尚未运行 · 下次执行：/, 'a never-run job says when its first run is');
-  assert.match(fresh.querySelector('.schedule-next-run').textContent, /GMT|UTC|[+-]\d/, 'the time zone is named');
+  const nextEl = fresh.querySelector('.schedule-next-run');
+  assert.match(nextEl.textContent, /今天 \d{2}:\d{2} \(UTC|明天 \d{2}:\d{2} \(UTC|\d{2}-\d{2} \d{2}:\d{2} \(UTC/, 'the time and UTC offset are formatted cleanly');
+  assert.match(nextEl.getAttribute('title'), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \(UTC([+-]\d+(:\d{2})?)?\)$/, 'the hover tooltip uses a readable timestamp instead of Date.toString()');
   assert.doesNotMatch(row('Stopped AI job').textContent, /下次执行/);
   assert.doesNotMatch(row('Busy AI job').textContent, /下次执行/);
   assert.match(app.document.querySelector('#aiScheduleTriggerList').textContent, /下次执行：/);
   assert.match(app.evaluate(`scheduleNextRunHTML({enabled:true,nextRunAt:'2020-01-01T00:00:00Z'})`), /即将执行/);
+  assert.match(app.evaluate(`scheduleNextRunHTML({enabled:true,nextRunAt:new Date(2026,11,1,12,9,26).toISOString()}, new Date(2026,11,1,11,9,0))`), /下次执行：今天 12:09 \(UTC/);
+  assert.match(app.evaluate(`scheduleNextRunHTML({enabled:true,nextRunAt:new Date(2026,11,2,9,0,0).toISOString()}, new Date(2026,11,1,11,9,0))`), /下次执行：明天 09:00 \(UTC/);
+  assert.match(app.evaluate(`scheduleNextRunHTML({enabled:true,nextRunAt:new Date(2026,11,5,9,0,0).toISOString()}, new Date(2026,11,1,11,9,0))`), /下次执行：12-05 09:00 \(UTC/);
+  assert.match(app.evaluate(`scheduleNextRunHTML({enabled:true,nextRunAt:new Date(2027,0,1,9,0,0).toISOString()}, new Date(2026,11,1,11,9,0))`), /下次执行：2027-01-01 09:00 \(UTC/);
   assert.equal(app.evaluate(`scheduleNextRunHTML({enabled:true})`), '');
 });
