@@ -117,7 +117,7 @@ describe("personal execution machine selection", () => {
 
   test("replaces the scoped draft selection when switching projects", async () => {
     const owned = { ...machines[0], ownerUserId: 1, canUseInConversation: true };
-    const shared = { id: "shared", name: "Shared machine", ownerUserId: 2, canUseInProject: true, canUseInConversation: true };
+    const shared = { id: "shared", name: "Shared machine", status: "online", ownerUserId: 2, canUseInProject: true, canUseInConversation: true };
     const afterSwitch = pending();
     apiMock.mockImplementation(async (path) => {
       if (path === "/api/runners?projectId=one") return [owned, shared];
@@ -146,9 +146,9 @@ describe("personal execution machine selection", () => {
     expect(apiMock).toHaveBeenCalledWith("/api/runners/default?projectId=two&conversation=1");
   });
 
-  test("uses the personal default when a saved draft loses its shared machine", async () => {
+  test("retains and blocks a saved draft whose shared machine is revoked until explicitly changed", async () => {
     const owned = { ...machines[0], ownerUserId: 1, canUseInConversation: true };
-    const shared = { id: "shared", ownerUserId: 2, canUseInProject: true, canUseInConversation: true };
+    const shared = { id: "shared", status: "online", ownerUserId: 2, canUseInProject: true, canUseInConversation: true };
     let listed = [owned, shared];
     apiMock.mockImplementation(async (path) =>
       path === "/api/runners?projectId=one" ? listed : { runnerId: owned.id },
@@ -160,17 +160,24 @@ describe("personal execution machine selection", () => {
     await waitFor(() => expect(result.current.defaultRunnerId).toBe(owned.id));
     rerender({ target: { pool: "runner", runnerId: shared.id } });
     expect(result.current.defaultRunnerId).toBe(shared.id);
+    expect(result.current.machineError).toBe("");
 
     listed = [owned];
     await act(() => result.current.refreshMachines());
     expect(result.current.machines).toEqual(listed);
     expect(result.current.availableMachines).toEqual([owned]);
+    expect(result.current.defaultRunnerId).toBe(shared.id);
+    expect(result.current.machineError).not.toBe("");
+    await act(async () => expect(await result.current.selectMachine(shared.id)).toBe(false));
+    expect(bindMock).not.toHaveBeenCalled();
+    await act(async () => expect(await result.current.selectMachine(owned.id)).toBe(true));
     expect(result.current.defaultRunnerId).toBe(owned.id);
+    expect(result.current.machineError).toBe("");
   });
 
-  test("hides LOOP-only machines and uses the chat default for an incompatible draft", async () => {
-    const oldRunner = { id: "old", canUseInProject: true, canUseInConversation: true, supportsConversation: false };
-    const chatRunner = { id: "chat", canUseInProject: true, canUseInConversation: true, supportsConversation: true };
+  test("hides LOOP-only machines and blocks an incompatible draft until explicitly changed", async () => {
+    const oldRunner = { id: "old", status: "online", canUseInProject: true, canUseInConversation: true, supportsConversation: false };
+    const chatRunner = { id: "chat", status: "online", canUseInProject: true, canUseInConversation: true, supportsConversation: true };
     apiMock.mockImplementation(async (path) =>
       path === "/api/runners?projectId=one" ? [oldRunner, chatRunner] : { runnerId: "chat" },
     );
@@ -178,11 +185,16 @@ describe("personal execution machine selection", () => {
     const { result } = renderHook(() =>
       useExecutionMachines(1, false, false, vi.fn(), bindMock, target, "one"),
     );
-    await waitFor(() => expect(result.current.defaultRunnerId).toBe("chat"));
+    await waitFor(() => expect(result.current.machinesReady).toBe(true));
+    expect(result.current.defaultRunnerId).toBe("old");
+    expect(result.current.machineError).not.toBe("");
     expect(result.current.availableMachines).toEqual([chatRunner]);
     expect(apiMock).toHaveBeenCalledWith("/api/runners/default?projectId=one&conversation=1");
     await act(async () => expect(await result.current.selectMachine(oldRunner.id)).toBe(false));
     expect(bindMock).not.toHaveBeenCalled();
+    await act(async () => expect(await result.current.selectMachine(chatRunner.id)).toBe(true));
+    expect(result.current.defaultRunnerId).toBe("chat");
+    expect(result.current.machineError).toBe("");
   });
 
   test("keeps an explicit cloud choice through refresh, and resets only for a new draft", async () => {

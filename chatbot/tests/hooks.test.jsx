@@ -615,18 +615,21 @@ describe("conversation hooks", () => {
     const accountModel = { id: accountID, discoveredReasoningEfforts: ["high"] };
     const localRunner = {
       id: "login-machine",
+      status: "online",
       ownerUserId: 1,
       runtimes: [{ provider: executor, authMode: "local" }],
       loginModels: saved ? { [executor]: [accountModel] } : {},
     };
     const keyRunner = {
       id: "key-machine",
+      status: "online",
       ownerUserId: 1,
       runtimes: [{ provider: executor, authMode: "personal" }],
       loginModels: { [executor]: [accountModel] },
     };
+    let localStatus = "online";
     apiMock.mockImplementation(async (path, options) => {
-      if (path === "/api/runners?mine=1") return [localRunner, keyRunner];
+      if (path === "/api/runners?mine=1") return [{ ...localRunner, status: localStatus }, keyRunner];
       if (path === "/api/assistant/models") {
         const catalog = await original(path, options);
         return { ...catalog, engines: [{ id: executor, configured: true }], models: [gatewayModel] };
@@ -652,6 +655,19 @@ describe("conversation hooks", () => {
       act(() => result.current.setEffort("low"));
       await act(() => result.current.selectMachine(localRunner.id));
       act(() => result.current.setEffort("high"));
+
+      localStatus = "offline";
+      await act(() => result.current.refreshMachines());
+      expect(result.current.defaultRunnerId).toBe(localRunner.id);
+      expect(result.current.machineError).not.toBe("");
+      const writesBeforeBlockedSend = writeMock.mock.calls.length;
+      await act(async () => expect(await result.current.send({ text: "使用账号登录" })).toBe(false));
+      expect(writeMock.mock.calls.slice(writesBeforeBlockedSend)).toHaveLength(0);
+
+      localStatus = "online";
+      await act(() => result.current.refreshMachines());
+      expect(result.current.defaultRunnerId).toBe(localRunner.id);
+      expect(result.current.machineError).toBe("");
       await act(async () => expect(await result.current.send({ text: "使用账号登录" })).toBe(true));
       expect(writeMock).toHaveBeenCalledWith("/api/assistant/generations", expect.objectContaining({
         executor, model: accountModelID, effort: "high",
