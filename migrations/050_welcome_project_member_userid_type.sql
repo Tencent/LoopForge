@@ -5,15 +5,13 @@
 -- / Project("welcome") silently skip it: the welcome project disappears for
 -- everyone. MySQL produced a number and is not affected.
 --
--- While the payload was unreadable the platform could not write the project
--- back, so its members array still holds only the seeded owner. Rebuilding it
--- from owner_user_id is therefore lossless. Repeatable; no-op when the payload
--- is already numeric or the project does not exist.
+-- Change only the seeded owner's ID fields. Keep additional members, their
+-- roles and any operator-added payload fields. Replaying the SQL is a no-op.
 SET NAMES utf8mb4;
 UPDATE projects
 SET payload = JSON_SET(payload,
-      '$.ownerId', COALESCE(CAST(owner_user_id AS SIGNED), 0),
-      '$.members', IF(owner_user_id IS NULL, JSON_ARRAY(),
-        JSON_ARRAY(JSON_OBJECT('userId', CAST(owner_user_id AS SIGNED), 'role', 'maintainer'))))
+      '$.ownerId', CAST(owner_user_id AS SIGNED),
+      '$.members[0].userId', CAST(owner_user_id AS SIGNED))
 WHERE id = 'welcome'
-  AND JSON_TYPE(JSON_EXTRACT(payload, '$.members[0].userId')) = 'STRING';
+  AND JSON_TYPE(JSON_EXTRACT(payload, '$.members[0].userId')) = 'STRING'
+  AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.members[0].userId')) = CAST(owner_user_id AS CHAR);

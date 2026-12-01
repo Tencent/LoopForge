@@ -1,6 +1,8 @@
 package repo
 
 import (
+	"database/sql"
+	mysqldriver "github.com/go-sql-driver/mysql"
 	"os"
 	"testing"
 
@@ -33,8 +35,11 @@ func TestWelcomeProjectUserIDTypeOnMySQL(t *testing.T) {
 	if err != nil {
 		t.Fatal("open db:", err)
 	}
-	conn, _ := db.DB()
-	defer conn.Close()
+	conn, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
 
 	// Bootstrap just enough schema for the test.
 	for _, stmt := range []string{
@@ -99,7 +104,7 @@ func TestWelcomeProjectUserIDTypeOnMySQL(t *testing.T) {
 	// Apply the repair SQL from migration 050.
 	if err := db.Exec(`UPDATE projects
 		SET payload = JSON_SET(payload,
-			'$.members', JSON_ARRAY(JSON_OBJECT('userId', CAST(owner_user_id AS SIGNED), 'role', 'maintainer')))
+			'$.members[0].userId', CAST(owner_user_id AS SIGNED))
 		WHERE id = 'welcome-test-uidtype'
 		  AND JSON_TYPE(JSON_EXTRACT(payload,'$.members[0].userId')) = 'STRING'`).Error; err != nil {
 		t.Fatal("apply repair:", err)
@@ -123,4 +128,53 @@ func TestWelcomeProjectUserIDTypeOnMySQL(t *testing.T) {
 		t.Fatalf("expected repaired welcome row to appear in Projects()")
 	}
 	t.Log("PASS: repaired payload is returned by Projects() with numeric userId")
+}
+
+// Exercise the shipped SQL on a connection-local table with a second member.
+func TestWelcomeProjectMigrationPreservesMembers(t *testing.T) {
+	dsn := os.Getenv("AGENTFLOW_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("requires MySQL or MariaDB")
+	}
+	cfg, err := mysqldriver.ParseDSN(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.MultiStatements = true
+	db, err := sql.Open("mysql", cfg.FormatDSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := t.Context()
+	c, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := c.ExecContext(ctx, "CREATE TEMPORARY TABLE projects (id VARCHAR(64) PRIMARY KEY, owner_user_id BIGINT, payload LONGTEXT)"); err != nil {
+		t.Fatal(err)
+	}
+	const original = `{"ownerId":"7","members":[{"userId":"7","role":"maintainer"},{"userId":8,"role":"viewer"}]}`
+	if _, err := c.ExecContext(ctx, "INSERT INTO projects VALUES ('welcome', 7, ?)", original); err != nil {
+		t.Fatal(err)
+	}
+	migration, err := os.ReadFile("../../migrations/050_welcome_project_member_userid_type.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for pass := 1; pass <= 2; pass++ {
+		if _, err := c.ExecContext(ctx, string(migration)); err != nil {
+			t.Fatal(err)
+		}
+		var members int
+		var ownerType, firstRole, secondID, secondRole string
+		err := c.QueryRowContext(ctx, `SELECT JSON_LENGTH(payload,'$.members'), JSON_TYPE(JSON_EXTRACT(payload,'$.members[0].userId')), JSON_UNQUOTE(JSON_EXTRACT(payload,'$.members[0].role')), COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.members[1].userId')),''), COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.members[1].role')),'') FROM projects WHERE id='welcome'`).Scan(&members, &ownerType, &firstRole, &secondID, &secondRole)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if members != 2 || ownerType != "INTEGER" || firstRole != "maintainer" || secondID != "8" || secondRole != "viewer" {
+			t.Fatalf("pass %d: members=%d first=%s/%s second=%s/%s", pass, members, ownerType, firstRole, secondID, secondRole)
+		}
+	}
 }
