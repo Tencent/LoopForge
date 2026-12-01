@@ -385,11 +385,16 @@ async function clearPreviewHost(runnerId){
     toast('已取消预览主机','ok');renderRunnersView();
   }catch(err){toast(err.message);refreshRunners(true)}
 }
+// The rotate-secret body: the checkbox selects the immediate mode.
+function runnerRotateBody(choice){
+  return choice?.checked?{immediate:true}:{};
+}
 async function rotatePreviewHostSecret(runnerId){
-  if(!await afConfirm({title:'轮换预览密钥',message:'机器约 1 分钟内换上新密钥，期间预览照常打开。换上后已打开的预览还能访问约 2 分钟，之后需从平台重新打开。',confirmText:'轮换密钥'}))return;
+  const choice=await afConfirmWithOption({title:'轮换预览密钥',message:'机器约 1 分钟内换上新密钥，期间预览照常打开。换上后已打开的预览还能访问约 2 分钟，之后需从平台重新打开。',checkboxLabel:'密钥疑似泄露，立即失效：不保留旧密钥，机器换上新密钥后旧的登录立即失效，此前新打开预览会提示稍后再试',confirmText:'轮换密钥'});
+  if(!choice)return;
   try{
-    state.previewHost=await api(`/api/runners/${encodeURIComponent(runnerId)}/preview-host/rotate-secret`,{method:'POST',body:'{}'});
-    toast('密钥已轮换','ok');renderRunnersView();
+    state.previewHost=await api(`/api/runners/${encodeURIComponent(runnerId)}/preview-host/rotate-secret`,{method:'POST',body:JSON.stringify(runnerRotateBody(choice))});
+    toast(choice.checked?'密钥已轮换，旧密钥将在机器同步后立即失效':'密钥已轮换','ok');renderRunnersView();
   }catch(err){toast(err.message);refreshRunners(true)}
 }
 async function setDefaultRunner(runnerId){

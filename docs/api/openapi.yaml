@@ -3010,7 +3010,22 @@ paths:
     post:
       tags: [Runs]
       operationId: rotatePreviewHostSecret
-      description: Replace the secret shared with the preview host and increase the configuration version (platform administrators). The runner swaps it into its verify listener on the next heartbeat. For two minutes the previous secret is kept; tickets are signed with it until the host reports the new version, and the host still accepts cookies signed with it, so previews keep opening during the rotation.
+      description: Replace the secret shared with the preview host and increase the configuration version (platform administrators). The runner swaps it into its verify listener on the next heartbeat. For two minutes the previous secret is kept; tickets are signed with it until the host reports the new version, and the host still accepts cookies signed with it, so previews keep opening during the rotation (the old secret stays usable for at most about one heartbeat plus two minutes). With immediate=1 (query) or {"immediate":true} (body), for a suspected leak, nothing is kept; old tickets and cookies stop working once the host has synced (about one heartbeat), and tickets return 503 until then.
+      parameters:
+        - name: immediate
+          in: query
+          required: false
+          schema: {type: string, enum: ["1", "true"]}
+          description: Suspected leak; keep no grace for the old secret. Same as body {"immediate":true}.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                immediate: {type: boolean}
       responses:
         "200":
           $ref: "#/components/responses/PreviewHost"

@@ -172,6 +172,7 @@ const AF_CONFIRM_MODAL_HTML=`<div id="confirmModal" class="modal">
       <input type="text" id="confirmPromptInput" class="input" autocomplete="off">
       <textarea id="confirmPromptMultiline" class="input" rows="6" maxlength="65536" hidden></textarea>
     </div>
+    <label id="confirmCheckWrap" class="confirm-check-wrap" hidden><input type="checkbox" id="confirmCheck"><span id="confirmCheckLabel"></span></label>
     <div class="confirm-modal-footer">
       <button type="button" class="button ghost" id="confirmCancelBtn">取消</button>
       <button type="button" class="button primary" id="confirmOkBtn">确定</button>
@@ -215,6 +216,8 @@ function afNextDialog(){
   const modal=afConfirmModal();
   if(!afDialogOpener){const active=document.activeElement;afDialogOpener=active&&active!==document.body&&!modal.contains(active)?active:null}
   $('#confirmPromptWrap').hidden=true;
+  const checkWrap=$('#confirmCheckWrap');
+  if(checkWrap)checkWrap.hidden=true;
   const rerunFields=$('#rerunFromNodeFields');
   if(rerunFields)rerunFields.hidden=true;
   const okBtn=$('#confirmOkBtn'),cancelBtn=$('#confirmCancelBtn');
@@ -295,6 +298,24 @@ function afConfirm(options){
     else if(opt.info)setConfirmIcon('info','info');
     else setConfirmIcon('warn','warning');
     return {focus:okBtn};
+  });
+}
+
+// afConfirmWithOption is afConfirm plus one checkbox (opt.checkboxLabel);
+// it resolves null on cancel, otherwise {checked}.
+function afConfirmWithOption(opt={}){
+  return afOpenDialog(()=>{
+    $('#confirmTitle').textContent=opt.title||'操作确认';
+    $('#confirmMessage').textContent=opt.message||'';
+    const wrap=$('#confirmCheckWrap'),box=$('#confirmCheck');
+    wrap.hidden=false;box.checked=!!opt.checked;
+    $('#confirmCheckLabel').textContent=opt.checkboxLabel||'';
+    const okBtn=$('#confirmOkBtn');
+    okBtn.textContent=opt.confirmText||'确定';
+    okBtn.className=`button ${opt.danger?'danger-btn':'primary'}`;
+    $('#confirmCancelBtn').textContent=opt.cancelText||'取消';
+    setConfirmIcon(opt.danger?'danger':'warn','warning');
+    return {focus:okBtn,value:isOk=>isOk?{checked:box.checked}:null};
   });
 }
 

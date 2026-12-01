@@ -26,7 +26,7 @@ func TestComposePreviewHostVersionOnlyGrows(t *testing.T) {
 	if err := s.ClearComposePreviewHost("r2", 7); !errors.Is(err, ErrPreviewHostChanged) {
 		t.Fatalf("clear other runner = %v", err)
 	}
-	if _, err := s.RotateComposePreviewSecret("r2", "x", 7); !errors.Is(err, ErrPreviewHostChanged) {
+	if _, err := s.RotateComposePreviewSecret("r2", "x", 7, false); !errors.Is(err, ErrPreviewHostChanged) {
 		t.Fatalf("rotate other runner = %v", err)
 	}
 	if err := s.ClearComposePreviewHost("r1", 7); err != nil {
@@ -35,7 +35,7 @@ func TestComposePreviewHostVersionOnlyGrows(t *testing.T) {
 	if _, ok := s.ComposePreviewHost(); ok {
 		t.Fatal("cleared host reported")
 	}
-	if _, err := s.RotateComposePreviewSecret("", "x", 7); !errors.Is(err, ErrPreviewHostChanged) {
+	if _, err := s.RotateComposePreviewSecret("", "x", 7, false); !errors.Is(err, ErrPreviewHostChanged) {
 		t.Fatalf("rotate without host = %v", err)
 	}
 	again, err := s.SetComposePreviewHost("r1", "http://{id}.example:8088", "secret-2", 7)

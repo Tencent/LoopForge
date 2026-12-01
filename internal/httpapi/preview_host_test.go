@@ -337,6 +337,37 @@ func TestPreviewHostSecretSyncAndRedaction(t *testing.T) {
 	if left != 0 {
 		t.Fatal("expired previous secret not purged")
 	}
+
+	// Immediate rotation (suspected leak): nothing of the old secret is
+	// kept, so tickets wait for the host instead of using it, and the host
+	// is told not to grant old cookies any grace.
+	leaked, _ := st.ComposePreviewHost()
+	if rec := call("ps-admin", h.rotate, http.MethodPost, "ps-host", `{"immediate":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("immediate rotate = %d %s", rec.Code, rec.Body.String())
+	}
+	now, _ := st.ComposePreviewHost()
+	if now.PreviousSecret != "" || now.Secret == leaked.Secret || now.Version != leaked.Version+1 {
+		t.Fatalf("immediate rotation kept the old secret: %+v", now)
+	}
+	if rec := call("ps-owner", envs.ticket, http.MethodPost, env.ID, ""); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("ticket after immediate rotation = %d %s", rec.Code, rec.Body.String())
+	}
+	// The query form works too, and a graceful rotation answers grace:true.
+	c, rec := workbenchContext(users["ps-admin"], http.MethodPost, "/?immediate=1", bytes.NewBufferString(""))
+	c.Params = gin.Params{{Key: "id", Value: "ps-host"}}
+	h.rotate(c)
+	if again, _ := st.ComposePreviewHost(); rec.Code != http.StatusOK || again.PreviousSecret != "" {
+		t.Fatalf("?immediate=1 rotate = %d, previous kept=%v", rec.Code, again.PreviousSecret != "")
+	}
+	for body, grace := range map[string]bool{`{"immediate":true}`: false, "": true} {
+		if rec := call("ps-admin", h.rotate, http.MethodPost, "ps-host", body); rec.Code != http.StatusOK {
+			t.Fatalf("rotate %q = %d", body, rec.Code)
+		}
+		cfg := h.engine.ComposePreview()
+		if got := len(cfg.PreviousSecret) > 0; got != grace {
+			t.Fatalf("rotate %q: grace = %v", body, got)
+		}
+	}
 	// Edge error text: admins only, in both the host view and the runner list.
 	for user, visible := range map[string]bool{"ps-admin": true, "ps-owner": false} {
 		for _, rec := range []*httptest.ResponseRecorder{call(user, h.get, http.MethodGet, "", ""), call(user, h.runners.runners, http.MethodGet, "", "")} {

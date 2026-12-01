@@ -106,6 +106,7 @@ runner（`--preview-host` 或 `LOOPFORGE_PREVIEW_HOST=1`；安装脚本 `--previ
 - 换主机：部署 claim（`ClaimPreviewEnvironmentDeploy`）拒绝 `runner_id` 不同且未 destroyed 的记录（`ErrPreviewEnvOnOtherRunner`）；引擎的共用 claim 先向记录里的旧 runner 同步派发 `preview_teardown`，成功后再在新主机 claim。旧 runner 离线、未注册或销毁失败时部署失败，提示「旧预览主机 X 上的环境尚未清理」，不改写 `runner_id`。
 - 清理任务不再要求已设置预览主机：teardown 一律派发到记录里的 `runner_id`，取消预览主机后已结束需求的环境照常回收。
 - 显式密钥：心跳 `secretSource=explicit` 的 runner 不能设为预览主机（409）。卡片在上报的 `configVersion` 落后时显示「密钥未同步」。
-- 轮换宽限（`previewenv.RotationGrace` = 2 分钟）：轮换时旧密钥存入 `compose_preview_hosts.previous_secret`/`previous_until`，宽限期后由清理循环清空。签票据时若主机上报的 `configVersion` 落后，宽限期内用旧密钥签，否则返回 503「预览主机正在同步新密钥，请约 1 分钟后再试」（首次设置时）。runner 换上新密钥后立即补发一次心跳，并在宽限期内同时接受旧密钥签的 cookie；票据只认新密钥。
+- 轮换宽限（`previewenv.RotationGrace` = 2 分钟）：轮换时旧密钥存入 `compose_preview_hosts.previous_secret`/`previous_until`，宽限期后由清理循环清空。签票据时若主机上报的 `configVersion` 落后，宽限期内用旧密钥签，否则返回 503「预览主机正在同步新密钥，请约 1 分钟后再试」（首次设置时）。runner 换上新密钥后立即补发一次心跳，并在宽限期内同时接受旧密钥签的 cookie；票据只认新密钥。宽限模式下旧密钥最长约「一次心跳 + 2 分钟」仍可用。
+- 立即轮换（`POST .../rotate-secret?immediate=1` 或 body `{"immediate":true}`，页面「密钥疑似泄露，立即失效」）：不保留旧密钥；`/runners/self/preview-config` 返回 `grace:false`，runner 换钥时不给旧 cookie 宽限。runner 同步前（最长约一次心跳）签票据返回 503。
 - runner 沿用非自管 `lf-caddy` 时校验其 `/etc/caddy/routes` 挂载源等于 `<root>/caddy/routes`，不一致报错退出。
 - 平台管理员在执行机器页也能看到并管理他人绑定的预览主机（其余控件只读）；非管理员看不到边缘错误文本。

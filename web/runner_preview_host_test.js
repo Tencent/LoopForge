@@ -100,4 +100,13 @@ assert.equal(context.runnerIsLoopbackHost('10.0.0.1'), false);
 assert.equal(context.runnerCommandTarget('ftp://x', loc('http://192.0.2.5/')).server, '192.0.2.5');
 assert.match(html, /<p id="bindLoopbackWarning" class="runner-command-warn" role="alert" hidden>此地址仅本机可用/);
 assert.match(code, /if\(loopbackWarn\)loopbackWarn\.hidden=!target\.loopback;/);
+
+// Rotation: the dialog offers the immediate mode and sends it in the body.
+vm.runInContext(extract('runnerRotateBody'), context);
+assert.deepEqual({...context.runnerRotateBody({checked: true})}, {immediate: true});
+assert.deepEqual({...context.runnerRotateBody({checked: false})}, {});
+assert.match(code, /afConfirmWithOption\(\{title:'轮换预览密钥'[^}]*checkboxLabel:'密钥疑似泄露，立即失效/);
+const app = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+assert.match(app, /<label id="confirmCheckWrap" class="confirm-check-wrap" hidden><input type="checkbox" id="confirmCheck">/);
+assert.match(app, /if\(checkWrap\)checkWrap\.hidden=true;/);
 console.log('runner preview host ok');

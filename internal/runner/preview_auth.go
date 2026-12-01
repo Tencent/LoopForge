@@ -40,15 +40,25 @@ func newPreviewAuth(secret []byte) *previewAuth {
 
 // setSecret installs a new secret, or none (empty), without restarting the
 // listener. Tickets and cookies signed with the old secret stop working.
-func (a *previewAuth) setSecret(secret []byte) {
+func (a *previewAuth) setSecret(secret []byte) { a.rotateSecret(secret, true) }
+
+// rotateSecret installs secret; with grace the replaced secret keeps
+// validating cookies for previewenv.RotationGrace, without it (immediate
+// rotation) it stops at once.
+func (a *previewAuth) rotateSecret(secret []byte, grace bool) {
 	if len(secret) == 0 {
 		a.secret.Store(nil)
 		a.previous.Store(nil)
 		return
 	}
 	copied := append([]byte(nil), secret...)
-	if old := a.secret.Swap(&copied); old != nil && string(*old) != string(copied) {
+	old := a.secret.Swap(&copied)
+	switch {
+	case old == nil || string(*old) == string(copied):
+	case grace:
 		a.previous.Store(&graceSecret{secret: *old, until: a.now().Add(previewenv.RotationGrace)})
+	default:
+		a.previous.Store(nil)
 	}
 }
 

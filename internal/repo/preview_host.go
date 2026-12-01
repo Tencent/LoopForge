@@ -99,7 +99,10 @@ func (r *PreviewsRepo) ClearComposePreviewHost(runnerID string, by int64) error 
 // runnerID and bumps the version so the runner fetches it again. The old
 // secret is kept for previewenv.RotationGrace for signing tickets until the
 // host has synced.
-func (r *PreviewsRepo) RotateComposePreviewSecret(runnerID, newSecret string, by int64) (domain.ComposePreviewHost, error) {
+//
+// immediate (a suspected leak) keeps nothing: tickets and cookies signed with
+// the old secret stop working as soon as the host has synced.
+func (r *PreviewsRepo) RotateComposePreviewSecret(runnerID, newSecret string, by int64, immediate bool) (domain.ComposePreviewHost, error) {
 	if newSecret == "" {
 		return domain.ComposePreviewHost{}, errors.New("secret is required")
 	}
@@ -114,8 +117,12 @@ func (r *PreviewsRepo) RotateComposePreviewSecret(runnerID, newSecret string, by
 	}
 	now := time.Now().UTC()
 	until := now.Add(previewenv.RotationGrace)
+	previous, previousUntil := row.Secret, &until
+	if immediate {
+		previous, previousUntil = "", nil
+	}
 	res := r.DB.Model(&composePreviewHostRow{}).Where("id = ? AND runner_id = ? AND version = ?", composePreviewHostID, row.RunnerID, row.Version).
-		Updates(map[string]any{"previous_secret": row.Secret, "previous_until": &until,
+		Updates(map[string]any{"previous_secret": previous, "previous_until": previousUntil,
 			"secret": newSecret, "version": gorm.Expr("version + 1"), "updated_by": by, "updated_at": now})
 	if res.Error != nil {
 		return domain.ComposePreviewHost{}, res.Error

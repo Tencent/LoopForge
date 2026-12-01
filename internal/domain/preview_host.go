@@ -41,14 +41,14 @@ type RunnerPreviewHost struct {
 // ComposePreviewHost is the platform preview host setting. Secret never
 // leaves the control plane except to the chosen runner's own session.
 type ComposePreviewHost struct {
-	RunnerID  string    `json:"runnerId"`
-	BaseURL   string    `json:"baseUrl"`
-	Secret    string    `json:"-"`
+	RunnerID string `json:"runnerId"`
+	BaseURL  string `json:"baseUrl"`
+	Secret   string `json:"-"`
 	// PreviousSecret is set only within the rotation grace window.
-	PreviousSecret string `json:"-"`
-	Version   int64     `json:"version"`
-	UpdatedBy int64     `json:"updatedBy,omitempty"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	PreviousSecret string    `json:"-"`
+	Version        int64     `json:"version"`
+	UpdatedBy      int64     `json:"updatedBy,omitempty"`
+	UpdatedAt      time.Time `json:"updatedAt"`
 }
 
 // DefaultPreviewBaseURL is the sslip.io URL template for a host IP and edge

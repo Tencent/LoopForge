@@ -351,6 +351,17 @@ func TestPreviewAuthRotationGrace(t *testing.T) {
 	if verify([]byte(oldCookie), nil) != http.StatusUnauthorized {
 		t.Fatal("old cookie accepted after the grace window")
 	}
+	// An immediate rotation refuses the old cookie at once.
+	immediate := newPreviewAuth(oldSecret)
+	immediate.now = auth.now
+	immediate.rotateSecret(newSecret, false)
+	stillValid, _ := previewenv.MintCookie(oldSecret, env, now)
+	auth2 := auth
+	auth = immediate
+	if verify([]byte(stillValid), nil) != http.StatusUnauthorized || verify(nil, newSecret) != http.StatusFound {
+		t.Fatal("immediate rotation kept the old cookie valid")
+	}
+	auth = auth2
 	// Losing the preview host role drops both secrets.
 	auth.setSecret(nil)
 	if auth.previous.Load() != nil || verify(nil, newSecret) != http.StatusServiceUnavailable {

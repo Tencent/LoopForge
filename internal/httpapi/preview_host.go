@@ -215,18 +215,28 @@ func (h *previewHostHandlers) clear(c *gin.Context) {
 	c.JSON(http.StatusOK, v)
 }
 
-// rotate replaces the secret; the runner picks it up on its next heartbeat
-// and open preview sessions must be opened again from LoopForge.
+// rotate replaces the secret; the runner picks it up on its next heartbeat.
+// By default the old secret keeps working for previewenv.RotationGrace so
+// previews stay open; immediate (?immediate=1 or {"immediate":true}, for a
+// suspected leak) keeps nothing, so old tickets and cookies stop working as
+// soon as the host has synced.
 func (h *previewHostHandlers) rotate(c *gin.Context) {
 	if !h.manageable(c) {
 		return
 	}
+	var input struct {
+		Immediate bool `json:"immediate"`
+	}
+	if !decodeOptional(c, &input) {
+		return
+	}
+	immediate := input.Immediate || c.Query("immediate") == "1" || c.Query("immediate") == "true"
 	secret, err := newPreviewHostSecret()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "生成密钥失败"})
 		return
 	}
-	if _, err := h.repo.RotateComposePreviewSecret(strings.TrimSpace(c.Param("id")), secret, h.actorID(c)); err != nil {
+	if _, err := h.repo.RotateComposePreviewSecret(strings.TrimSpace(c.Param("id")), secret, h.actorID(c), immediate); err != nil {
 		h.writeError(c, err)
 		return
 	}
@@ -254,7 +264,9 @@ func (h *previewHostHandlers) selfConfig(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"previewHost": false, "version": 0})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"previewHost": true, "version": cfg.Version, "secret": string(cfg.Secret), "baseUrl": cfg.BaseURL})
+	// grace tells the runner whether cookies of the replaced secret may stay
+	// valid (a graceful rotation) or must stop at once (immediate rotation).
+	c.JSON(http.StatusOK, gin.H{"previewHost": true, "version": cfg.Version, "secret": string(cfg.Secret), "baseUrl": cfg.BaseURL, "grace": len(cfg.PreviousSecret) > 0})
 }
 
 // previewConfigVersion is what a heartbeat tells runnerID: the version of

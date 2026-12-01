@@ -28,7 +28,7 @@ func TestComposePreviewSourcePriority(t *testing.T) {
 	if err != nil || !strings.HasPrefix(ticket, "http://pe-0123456789.192-0-2-10.sslip.io:8088/?"+previewenv.TicketParam+"=") {
 		t.Fatalf("ticket = %q %v", ticket, err)
 	}
-	if _, err := st.RotateComposePreviewSecret("db-host", strings.Repeat("r", 64), 1); err != nil {
+	if _, err := st.RotateComposePreviewSecret("db-host", strings.Repeat("r", 64), 1, false); err != nil {
 		t.Fatal(err)
 	}
 	if cfg := e.ComposePreview(); cfg.Version != 2 || string(cfg.Secret) == secret {

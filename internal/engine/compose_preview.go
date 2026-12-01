@@ -55,7 +55,7 @@ type ComposePreviewConfig struct {
 	// PreviousSecret is the secret the last rotation replaced, within
 	// previewenv.RotationGrace; tickets use it until the host has synced.
 	PreviousSecret []byte
-	Source  string // ComposePreviewSourceEnv or ComposePreviewSourceSettings
+	Source         string // ComposePreviewSourceEnv or ComposePreviewSourceSettings
 }
 
 const (

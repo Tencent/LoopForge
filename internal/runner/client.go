@@ -184,6 +184,9 @@ type PreviewConfigResponse struct {
 	Version     int64  `json:"version"`
 	Secret      string `json:"secret"`
 	BaseURL     string `json:"baseUrl"`
+	// Grace is false after an immediate rotation: cookies signed with the
+	// replaced secret are refused at once.
+	Grace bool `json:"grace"`
 }
 
 func (c *Client) PreviewConfig(ctx context.Context) (*PreviewConfigResponse, error) {

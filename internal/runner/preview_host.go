@@ -258,7 +258,7 @@ func (d *Daemon) syncPreviewConfig(ctx context.Context, version int64) {
 		drop("not the platform preview host")
 		return
 	}
-	d.previewAuth.setSecret([]byte(cfg.Secret))
+	d.previewAuth.rotateSecret([]byte(cfg.Secret), cfg.Grace)
 	d.previewConfigVersion.Store(cfg.Version)
 	log.Printf("preview host: chosen as the platform preview host (config version %d), verify listener active", cfg.Version)
 	// Report the new version at once: the control plane signs tickets with
