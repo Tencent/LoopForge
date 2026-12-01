@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -134,13 +135,27 @@ func (e assistantCLIMissingError) Is(target error) bool {
 	return target == errAssistantCLIMissing
 }
 
-// assistantCredentialError is the authorization failure of a CLI other than CodeBuddy;
-// it matches errAssistantCredentialRejected so callers stop retrying.
-type assistantCredentialError struct{ engine string }
+// Keep the CLI and observed HTTP status without exposing provider text in
+// shared transcripts. Matching errAssistantCredentialRejected prevents retries.
+type assistantCredentialError struct {
+	engine      string
+	status      int
+	runnerLogin bool
+}
 
 func (e assistantCredentialError) Error() string {
 	label := assistantEngineLabel(e.engine)
-	return fmt.Sprintf("%s 拒绝了你的 API Key（401/403），请在「设置」里检查 %s API Key 和 Base URL", label, label)
+	switch e.status {
+	case http.StatusForbidden:
+		if e.runnerLogin {
+			return fmt.Sprintf("%s 模型服务拒绝访问（HTTP 403），请检查执行机器上登录账号的项目和模型权限", label)
+		}
+		return fmt.Sprintf("%s API Key 的请求被模型服务拒绝（HTTP 403），请检查项目和模型访问权限", label)
+	case http.StatusUnauthorized:
+		return fmt.Sprintf("%s API Key 鉴权失败（HTTP 401），请检查密钥和 Base URL", label)
+	default:
+		return fmt.Sprintf("%s 拒绝了你的 API Key，请在「设置」里检查 %s API Key 和 Base URL", label, label)
+	}
 }
 
 func (e assistantCredentialError) Is(target error) bool {
@@ -151,10 +166,21 @@ func assistantRunnerLoginError(engine string) error {
 	return fmt.Errorf("执行机器上的 %s 本机登录态无效或已过期，请检查 Runner 账户的 CLI 登录", assistantEngineLabel(engine))
 }
 
-var assistantAuthFailureRe = regexp.MustCompile(`(?i)\b(401|403)\b|unauthorized|invalid api key|invalid x-api-key|authentication_error|incorrect api key`)
+var assistantAuthFailureRe = regexp.MustCompile(`(?i)unauthorized|invalid api key|invalid x-api-key|authentication_error|incorrect api key`)
 
 func assistantAuthFailureText(text string) bool {
+	if status := assistantHTTPStatus(text); status != 0 {
+		return status == http.StatusUnauthorized || status == http.StatusForbidden
+	}
 	return assistantAuthFailureRe.MatchString(text)
+}
+
+func assistantAuthFailure(engine string, runnerLogin bool, text string) error {
+	status := assistantHTTPStatus(text)
+	if runnerLogin && status != http.StatusForbidden {
+		return assistantRunnerLoginError(engine)
+	}
+	return assistantCredentialError{engine: engine, status: status, runnerLogin: runnerLogin}
 }
 
 // Claude Code adds tools CodeBuddy does not have. Task is its subagent tool,

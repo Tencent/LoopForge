@@ -62,6 +62,48 @@ func TestFeatureModelPreservesExplicitChoice(t *testing.T) {
 	}
 }
 
+func TestChatBareModelAndMissingCredentials(t *testing.T) {
+	h := &assistantHandlers{}
+	only := domain.User{CodexAPIKey: "fixture", CodexModels: []domain.CLIModel{{ID: "flash"}}}
+	req := assistantRequest{Model: " flash "}
+	if got := h.assistantChatRequestModel(req, domain.AssistantSession{}, only); got != "codex:flash" {
+		t.Fatalf("new chat with one matching catalog = %q", got)
+	}
+	multiple := only
+	multiple.ClaudeCodeAPIKey, multiple.ClaudeCodeModels = "fixture", only.CodexModels
+	for _, tc := range []struct {
+		user             domain.User
+		model, wantError string
+	}{
+		{domain.User{}, "", errFeatureCredentials.Error()},
+		{multiple, "flash", "请指定执行器"},
+		{only, "uncatalogued", "请指定执行器"},
+		{only, "codebuddy:flash", "CodeBuddy API Key"},
+	} {
+		model := h.assistantChatRequestModel(assistantRequest{Model: tc.model}, domain.AssistantSession{}, tc.user)
+		if _, _, msg := h.assistantTurnUser(tc.user, model, false); !strings.Contains(msg, tc.wantError) {
+			t.Errorf("model %q, refusal %q; want %q", tc.model, msg, tc.wantError)
+		}
+	}
+	store, _ := sponsorFixture(t)
+	t.Setenv(assistantSponsorLoginEnv, "sponsor")
+	h.deps = &deps{repo: store}
+	if got := h.assistantChatRequestModel(req, domain.AssistantSession{}, only); got != "codex:flash" {
+		t.Fatalf("shared models shadowed the member's own model: %q", got)
+	}
+	model := h.assistantChatRequestModel(req, domain.AssistantSession{}, multiple)
+	_, _, refusal := h.assistantTurnUser(multiple, model, false)
+	if fix := assistantCredentialProblem(refusal, ""); fix == nil || fix.Field != "executors" {
+		t.Fatalf("ambiguous personal model with a shared key: %q", refusal)
+	}
+	for _, kind := range domain.AgentCLIExecutorKinds {
+		fix := assistantCredentialProblem(assistantCredentialError{engine: kind}.Error(), "owner")
+		if fix == nil || fix.Field != assistantEngineCredentialField(kind) {
+			t.Errorf("wrong credential for %s: %+v", kind, fix)
+		}
+	}
+}
+
 // The platform workflow installs Codex before running this test. Its only
 // model endpoint is a loopback Responses fixture and no CodeBuddy CLI or key
 // is present. MCP calls go through the actual session gateway.
