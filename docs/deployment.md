@@ -236,6 +236,8 @@ On a password-only installation, the first browser account becomes the platform 
 
 Platform administrators create accounts under **Platform administration → Member accounts** (平台管理 → 成员账号): enter a login name and an initial password, optionally grant administration, and hand the password to the teammate. The same page lists every account and resets the password of a password account; accounts that sign in through GitHub or a gateway cannot be given a password there. New accounts join the welcome project, like self sign-ups.
 
+When someone leaves, **Disable** (停用) their account on the same page. A disabled account cannot sign in by any method, and its existing browser sessions and API tokens stop working immediately. Nothing is deleted: **Enable** (启用) restores access, with the same password for a password account. Administrators cannot disable their own account or the last administrator who can still sign in. Without a browser, run `loopforge-account -user alice -disable` (or `-enable`); it reads no password. Apply `migrations/050_user_disabled.sql` on external MySQL, or let startup add the two columns.
+
 LoopForge assumes a trusted team. Every signed-in account can list all projects, requirements and runs. Project settings and repositories can be changed only by the project owner or a platform administrator, and personal credentials only by their owner. Do not use one installation to separate untrusted tenants.
 
 Without a browser, export the `.env` values for a native installation and run the explicit account command:
@@ -247,7 +249,7 @@ printf '%s\n' "$account_password" | go run ./cmd/loopforge-account -user alice
 unset account_password
 ```
 
-Use `-admin` only when granting platform administration. Running the command again rotates that account's password. Password hashes use bcrypt. Browser sessions use signed HttpOnly, SameSite cookies and expire after seven days. No named person receives an implicit administrator role; additional administrators can be managed through the existing platform administration UI.
+Use `-admin` only when granting platform administration. Running the command again rotates that account's password. `-disable` and `-enable` change only whether an existing account can sign in. Password hashes use bcrypt. Browser sessions use signed HttpOnly, SameSite cookies and expire after seven days. No named person receives an implicit administrator role; additional administrators can be managed through the existing platform administration UI.
 
 ## Workers and runners
 

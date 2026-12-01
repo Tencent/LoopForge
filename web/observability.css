@@ -285,6 +285,8 @@ html[data-theme="light"] .worker-log-line pre,html[data-theme="dark"] .worker-lo
 .obs-source-dialog input,.obs-source-dialog select,.obs-source-dialog textarea{padding:8px;border:1px solid var(--border,#ddd);border-radius:6px}
 .obs-source-dialog textarea{width:100%;box-sizing:border-box;resize:vertical}
 .obs-source-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 0;flex-wrap:wrap}
+.obs-source-confirm{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-left:auto;font-size:12px;color:var(--text,#172033)}
+.obs-source-confirm>span{flex:1 1 220px;min-width:0}
 .obs-source-dialog code{overflow-wrap:anywhere}
 
 .run-sop-snapshot{margin:0 0 8px;border-bottom:1px solid var(--line);background:var(--bg-soft)}

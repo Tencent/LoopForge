@@ -438,6 +438,7 @@ const start = appCode.indexOf("function isLoopbackHost(");
 const end = appCode.indexOf("async function boot()");
 if (start < 0 || end < 0) process.exit(2);
 eval(appCode.slice(start, end));
+global.window = { __AGENTFLOW_APP_DOMAIN__: "oa.example.com" };
 const loginUrl = "https://sso.example.com/signin";
 const cases = [
   [{isGuest:true, hostname:"localhost", loginUrl}, false],
@@ -447,6 +448,8 @@ const cases = [
   [{isGuest:true, hostname:"loopforge.example.com", loginUrl}, false],
   [{isGuest:true, hostname:"loopforge.example.com", loginUrl, bypassAutoAuth:true}, false],
   [{isGuest:true, hostname:"loopforge.example.com", loginUrl, authErr:"exchange_failed"}, false],
+  [{isGuest:true, hostname:"oa.example.com", loginUrl}, true],
+  [{isGuest:true, hostname:"oa.example.com", loginUrl, accountDisabled:true}, false],
   [{isGuest:false, hostname:"loopforge.example.com", loginUrl}, false],
 ];
 for (const [input, want] of cases) {

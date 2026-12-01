@@ -1698,15 +1698,44 @@ async function openObsSources(){
   dialog.querySelector('[data-close]').onclick=()=>dialog.close();
   obsHydrateIcons(dialog);
   dialog.showModal();
+  // 撤销会让外部工作流立即无法上报，所以先在行内二次确认，焦点默认落在「保留」。
+  let sources=[],revoking='',createdSourceId='';
+  function renderSources(){
+    const box=dialog.querySelector('[data-sources]');
+    box.innerHTML=sources.length?sources.map(s=>{
+      const id=escapeHTML(s.id),name=escapeHTML(s.name);
+      const status=s.revokedAt?'已撤销':new Date(s.expiresAt)<=new Date()?'已过期':'有效至 '+new Date(s.expiresAt).toLocaleDateString();
+      const action=s.revokedAt?'':revoking===s.id
+        ?`<span class="obs-source-confirm" role="group" aria-label="确认撤销 ${name}"><span>撤销「${name}」后，使用该 Token 的外部工作流将立即无法上报。</span><button type="button" class="button ghost" data-revoke-keep>保留</button><button type="button" class="button danger-btn" data-revoke-confirm="${id}">确认撤销</button></span>`
+        :`<button type="button" class="obs-icon-btn" data-revoke="${id}" title="撤销" aria-label="撤销 ${name}">${obsIcon('close')}</button>`;
+      return `<div class="obs-source-row obs-source-item">${obsIcon('key')}<span><b>${name}</b><code>${escapeHTML(s.tokenPrefix)}</code><em>${status}</em></span>${action}</div>`;
+    }).join(''):'<p class="muted">尚无外部数据源</p>';
+    obsHydrateIcons(box);
+    box.querySelectorAll('[data-revoke]').forEach(b=>b.onclick=()=>{revoking=b.dataset.revoke;renderSources();box.querySelector('[data-revoke-keep]')?.focus()});
+    box.querySelector('[data-revoke-keep]')?.addEventListener('click',()=>{const id=revoking;revoking='';renderSources();box.querySelector(`[data-revoke="${CSS.escape(id)}"]`)?.focus()});
+    box.querySelector('[data-revoke-confirm]')?.addEventListener('click',async e=>{
+      const b=e.currentTarget,id=b.dataset.revokeConfirm;b.disabled=true;
+      try{
+        await api('/api/insights/v1/sources/'+encodeURIComponent(id),{method:'DELETE'});
+        revoking='';
+        // 刚创建的明文 Token 已失效，不再留着复制入口。
+        if(id===createdSourceId){createdSourceId='';dialog.querySelector('[data-token]').value='';dialog.querySelector('[data-created]').hidden=true}
+        toast('已撤销，该数据源将不再接受上报');
+        await refresh();
+      }catch(err){toast(err.message);b.disabled=false}
+    });
+  }
   async function refresh(){
     try{
       const items=await api('/api/insights/v1/sources?projectId='+encodeURIComponent(project.id),{silent:true});
       if(!dialog.isConnected)return;
-      dialog.querySelector('[data-sources]').innerHTML=items.length?items.map(s=>`<div class="obs-source-row obs-source-item">${obsIcon('key')}<span><b>${escapeHTML(s.name)}</b><code>${escapeHTML(s.tokenPrefix)}</code><em>${s.revokedAt?'已撤销':new Date(s.expiresAt)<=new Date()?'已过期':'有效至 '+new Date(s.expiresAt).toLocaleDateString()}</em></span>${s.revokedAt?'':`<button type="button" class="obs-icon-btn" data-revoke="${escapeHTML(s.id)}" title="撤销" aria-label="撤销 ${escapeHTML(s.name)}">${obsIcon('trash')}</button>`}</div>`).join(''):'<p class="muted">尚无外部数据源</p>';
-      obsHydrateIcons(dialog.querySelector('[data-sources]'));
-      dialog.querySelectorAll('[data-revoke]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{await api('/api/insights/v1/sources/'+encodeURIComponent(b.dataset.revoke),{method:'DELETE'});await refresh()}catch(e){toast(e.message);b.disabled=false}});
+      sources=items||[];
+      if(!sources.some(s=>s.id===revoking&&!s.revokedAt))revoking='';
+      renderSources();
     }catch(e){dialog.querySelector('[data-sources]').textContent=e.message}
   }
+  // Escape 先收起行内撤销确认，再按一次才关闭整个弹窗。
+  dialog.addEventListener('cancel',e=>{if(!revoking)return;e.preventDefault();const id=revoking;revoking='';renderSources();dialog.querySelector(`[data-revoke="${CSS.escape(id)}"]`)?.focus()});
   dialog.querySelector('[data-add]').onclick=()=>{
     const row=document.createElement('div');row.className='obs-source-row';row.dataset.mapping='';
     row.innerHTML=`<input required maxlength="128" placeholder="外部账号" aria-label="外部账号"><span class="obs-source-pick"><select required data-obs-select data-icon="user" aria-label="平台责任人"><option value="">选择责任人</option>${options}</select></span><button type="button" class="obs-icon-btn" title="移除" aria-label="移除责任人映射">${obsIcon('trash')}</button>`;
@@ -1729,7 +1758,7 @@ async function openObsSources(){
     button.disabled=true;
     try{
       const result=await api('/api/insights/v1/sources',{method:'POST',body:JSON.stringify({projectId:project.id,name:form.elements.name.value,expiresInDays:Number(form.elements.days.value),userMappings})});
-      dialog.querySelector('[data-created]').hidden=false;dialog.querySelector('[data-token]').value=result.token;form.reset();selects.forEach(picker=>picker.refresh());await refresh();
+      createdSourceId=result.source?.id||result.id||'';dialog.querySelector('[data-created]').hidden=false;dialog.querySelector('[data-token]').value=result.token;form.reset();selects.forEach(picker=>picker.refresh());await refresh();
     }catch(e){toast(e.message)}finally{button.disabled=false}
   };
   await refresh();

@@ -416,7 +416,7 @@ func (h *scheduleHandlers) scheduleJobEnabled(c *gin.Context) {
 		respond(c, err)
 		return
 	}
-	c.JSON(200, saved)
+	c.JSON(200, withScheduleNextRun(saved))
 }
 
 // scheduleJobRun starts a scheduled job on the server and returns 202 with
@@ -734,4 +734,13 @@ func (h *scheduleHandlers) cancelStaleAlignRuns(repoID string) {
 			_ = h.engine.Cancel(run.ID)
 		}
 	}
+}
+
+// withScheduleNextRun fills the computed nextRunAt shown as 下次执行 in the UI.
+func withScheduleNextRun(job domain.ScheduleJob) domain.ScheduleJob {
+	job.NextRunAt = nil
+	if next, ok := schedule.NextRunAt(job); ok && !next.IsZero() {
+		job.NextRunAt = &next
+	}
+	return job
 }
