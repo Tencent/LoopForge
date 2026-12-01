@@ -24,12 +24,16 @@ if [ -f "$STATE/server.pid" ]; then
 fi
 
 cd "$ROOT"
-AGENTFLOW_MYSQL_DSN="root:root@tcp(127.0.0.1:$MYSQL_PORT)/loopforge?parseTime=true&charset=utf8mb4" \
-AGENTFLOW_HTTP_PORT="$PORT" AGENTFLOW_AUTH_REQUIRED=false AGENTFLOW_SCHEDULER_ENABLED=false \
-AGENTFLOW_LOCAL_LOGIN_USER="${AGENTFLOW_LOCAL_LOGIN_USER:-local}" AGENTFLOW_PREVIEW_LOCAL_LOGIN=1 \
-AGENTFLOW_MANAGED_CLI_ROOT="$STATE/cli" AGENTFLOW_SESSION_SECRET="${LF_SESSION_SECRET:-lf-workbench-preview}" \
-  # Linux detaches the server with setsid; macOS has no setsid, where nohup
-  # plus a background job is enough to survive the parent shell.
+export AGENTFLOW_MYSQL_DSN="root:root@tcp(127.0.0.1:$MYSQL_PORT)/loopforge?parseTime=true&charset=utf8mb4"
+export AGENTFLOW_HTTP_PORT="$PORT"
+export AGENTFLOW_AUTH_REQUIRED=false
+export AGENTFLOW_SCHEDULER_ENABLED=false
+export AGENTFLOW_LOCAL_LOGIN_USER="${AGENTFLOW_LOCAL_LOGIN_USER:-local}"
+export AGENTFLOW_PREVIEW_LOCAL_LOGIN=1
+export AGENTFLOW_MANAGED_CLI_ROOT="$STATE/cli"
+export AGENTFLOW_SESSION_SECRET="${LF_SESSION_SECRET:-lf-workbench-preview}"
+# Linux detaches the server with setsid; macOS has no setsid, where nohup
+# plus a background job is enough to survive the parent shell.
   if command -v setsid >/dev/null 2>&1; then
     setsid "$ROOT/bin/agentflow" -workspaces "$STATE/workspaces" >"$STATE/server.log" 2>&1 </dev/null &
   else
