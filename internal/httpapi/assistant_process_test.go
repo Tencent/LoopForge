@@ -398,7 +398,7 @@ func TestConversationProcessRetriesBusyRunner(t *testing.T) {
 // turn reclaims that foreign bind under its workspace lease (lease() ->
 // EnsureConversationWorkspace), but the native CLI start resolved the workspace
 // from the run it snapshotted *before* the reclaim, so the first message after
-// a rebuild failed with 工作区绑定在其他 LoopForge 实例 and only the second
+// a rebuild failed with 工作区绑定在其他 Loopool 实例 and only the second
 // succeeded. The start path must resolve the workspace from the committed bind.
 func TestConversationWorkspaceFirstTurnAfterHostRebuild(t *testing.T) {
 	h, user := workbenchFixture(t)
@@ -451,7 +451,7 @@ func TestConversationWorkspaceFirstTurnAfterHostRebuild(t *testing.T) {
 	if err == nil {
 		t.Fatal("empty command unexpectedly started a process")
 	}
-	if strings.Contains(err.Error(), "工作区绑定在其他 LoopForge 实例") {
+	if strings.Contains(err.Error(), "工作区绑定在其他 Loopool 实例") {
 		t.Fatalf("first turn after rebuild refused the reclaimed workspace: %v", err)
 	}
 	// The reclaim did move the bind here and restored the saved files.
