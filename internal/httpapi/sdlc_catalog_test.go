@@ -59,7 +59,7 @@ func TestSDLCCatalogImportDrafts(t *testing.T) {
 	capRoot := filepath.Join(root, "capability")
 	entries := map[string]string{"manifest.json": string(read(filepath.Join(capRoot, "manifest.json")))}
 	skills, err := filepath.Glob(filepath.Join(capRoot, "skills", "*", "SKILL.md"))
-	if err != nil || len(skills) != 16 {
+	if err != nil || len(skills) != 18 {
 		t.Fatalf("skills %d %v", len(skills), err)
 	}
 	for _, p := range skills {

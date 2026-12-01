@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 const root=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const load=p=>JSON.parse(fs.readFileSync(path.join(root,p),'utf8'));
 const vi=/[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/iu;
-test('Tên hiển thị và mô tả kích hoạt của 16 kỹ năng lõi bằng tiếng Việt',()=>{
+test('Tên hiển thị và mô tả kích hoạt của 18 kỹ năng lõi bằng tiếng Việt',()=>{
   for(const s of load('capability/manifest.json').skills){
     assert.match(s.name,vi,s.id);
     assert.match(s.description,vi,s.id);

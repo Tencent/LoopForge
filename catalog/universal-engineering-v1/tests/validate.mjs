@@ -7,7 +7,7 @@ const list=p=>fs.readdirSync(path.join(root,p)).filter(x=>x.endsWith('.json')).s
 const cap=load('capability/manifest.json');
 const dataset={rules:cap.rules,skills:cap.skills,roles:load('role-pack.json').roles,sops:list('sops'),pipelines:list('pipelines'),market:load('skillhub/targets.json'),profiles:load('profiles.json'),integration:load('integration-plan.json')};
 function validate(d){
- const errors=[];const check=(v,m)=>{if(!v)errors.push(m)}; const count={rules:24,skills:16,roles:32,sops:24,pipelines:8,market:50,profiles:4};
+ const errors=[];const check=(v,m)=>{if(!v)errors.push(m)}; const count={rules:24,skills:18,roles:32,sops:24,pipelines:8,market:50,profiles:4};
  for(const [k,n] of Object.entries(count))check(Array.isArray(d[k])&&d[k].length===n,k+" count");
  const all=[...d.rules,...d.skills,...d.roles,...d.sops,...d.pipelines];const ids=all.map(a=>a.id);check(new Set(ids).size===ids.length,"duplicate IDs");check(ids.every(x=>/^lf-[a-z0-9-]+$/.test(x)&&x.length<=64),"invalid ID");
  const rule=new Set(d.rules.map(x=>x.id)),skill=new Set(d.skills.map(x=>x.id)),role=new Map(d.roles.map(x=>[x.id,x])),sop=new Set(d.sops.map(x=>x.id));

@@ -7,12 +7,12 @@
   "counts": {
     "roles": 32,
     "rules": 24,
-    "coreSkills": 16,
+    "coreSkills": 18,
     "sops": 24,
     "pipelines": 8,
     "skillhubTargets": 50,
     "skillhubPinned": 0,
     "skillhubInstalled": 0
   },
-  "notes": "Integrated staging candidate only. Real API import, explicit nested SOP artifact contracts; no automatic seed, publish, marketplace installation or certification."
+  "notes": "Bản dự thảo tích hợp môi trường thử nghiệm; 18 kỹ năng lõi, gồm năm bản chuyển soạn từ Superpowers. Không tự cài đặt, công bố, chứng nhận hoặc nạp dữ liệu mặc định."
 }

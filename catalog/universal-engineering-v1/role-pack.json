@@ -542,7 +542,9 @@
       "skills": [
         "lf-project-discovery",
         "lf-evidence-verification",
-        "lf-feedback-rework"
+        "lf-feedback-rework",
+        "lf-tdd",
+        "lf-systematic-debugging"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -589,7 +591,9 @@
       "skills": [
         "lf-project-discovery",
         "lf-security-boundaries",
-        "lf-evidence-verification"
+        "lf-evidence-verification",
+        "lf-tdd",
+        "lf-systematic-debugging"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -636,7 +640,9 @@
       "skills": [
         "lf-project-discovery",
         "lf-artifact-contract",
-        "lf-evidence-verification"
+        "lf-evidence-verification",
+        "lf-tdd",
+        "lf-systematic-debugging"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -683,7 +689,9 @@
       "skills": [
         "lf-project-discovery",
         "lf-risk-classification",
-        "lf-evidence-verification"
+        "lf-evidence-verification",
+        "lf-tdd",
+        "lf-systematic-debugging"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -730,7 +738,9 @@
       "skills": [
         "lf-artifact-contract",
         "lf-security-boundaries",
-        "lf-evidence-verification"
+        "lf-evidence-verification",
+        "lf-tdd",
+        "lf-systematic-debugging"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -777,7 +787,9 @@
       "skills": [
         "lf-security-boundaries",
         "lf-context-management",
-        "lf-evidence-verification"
+        "lf-evidence-verification",
+        "lf-tdd",
+        "lf-systematic-debugging"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -828,7 +840,9 @@
       "skills": [
         "lf-security-boundaries",
         "lf-artifact-contract",
-        "lf-evidence-verification"
+        "lf-evidence-verification",
+        "lf-tdd",
+        "lf-systematic-debugging"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -875,7 +889,9 @@
       "skills": [
         "lf-project-discovery",
         "lf-evidence-verification",
-        "lf-feedback-rework"
+        "lf-feedback-rework",
+        "lf-tdd",
+        "lf-systematic-debugging"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -967,7 +983,9 @@
       "skills": [
         "lf-requirement-contract",
         "lf-evidence-verification",
-        "lf-independent-review"
+        "lf-independent-review",
+        "lf-tdd",
+        "lf-systematic-debugging"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -1014,7 +1032,9 @@
       "skills": [
         "lf-project-discovery",
         "lf-evidence-verification",
-        "lf-artifact-contract"
+        "lf-artifact-contract",
+        "lf-tdd",
+        "lf-systematic-debugging"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -1065,7 +1085,9 @@
       "skills": [
         "lf-security-boundaries",
         "lf-risk-classification",
-        "lf-evidence-verification"
+        "lf-evidence-verification",
+        "lf-tdd",
+        "lf-systematic-debugging"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -1162,7 +1184,8 @@
       "skills": [
         "lf-evidence-verification",
         "lf-project-discovery",
-        "lf-adversarial-critique"
+        "lf-adversarial-critique",
+        "lf-systematic-debugging"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -1305,7 +1328,8 @@
       "skills": [
         "lf-project-discovery",
         "lf-security-boundaries",
-        "lf-delivery-assurance"
+        "lf-delivery-assurance",
+        "lf-systematic-debugging"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -1356,7 +1380,8 @@
       "skills": [
         "lf-risk-classification",
         "lf-evidence-verification",
-        "lf-human-escalation"
+        "lf-human-escalation",
+        "lf-systematic-debugging"
       ],
       "mcpServers": [],
       "platformMcp": false,

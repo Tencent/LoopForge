@@ -1,6 +1,6 @@
 # Universal Engineering Pack — integrated candidate v0.2.0
 
-104 tài nguyên tự biên soạn: 32 Role, 24 Rule, 16 Core Skill, 24 SOP, 8 Pipeline.
+106 tài nguyên dự thảo: 32 vai trò, 24 quy tắc, 18 kỹ năng lõi, 24 SOP, 8 pipeline.
 50 năng lực SkillHub mục tiêu và 7 nhóm năng lực MCP được ánh xạ trong
 integration-plan.json; đây là yêu cầu năng lực, không phải package đã pin hoặc
 server được cấp quyền. Trạng thái toàn bộ catalog: draft, chưa certified.
@@ -56,3 +56,13 @@ matrix, đối chiếu source revision và chạy lại evidence trước certif
 Xem skillhub/manual-screening-2026-11-26.json,
 reviews/upstream-skill-audit-2026-11-26.json và các ledger hiện hữu.
 Không tự nhận review độc lập hoặc nâng trạng thái release dựa trên test fixture.
+
+## Phương pháp kỹ thuật bổ sung
+
+Hai kỹ năng lõi lf-tdd và lf-systematic-debugging chuyển soạn từ Superpowers MIT,
+gắn gọn và tự chứa nội dung bổ trợ về chất lượng kiểm thử, lần ngược nguyên nhân,
+bảo vệ nhiều lớp và chờ theo điều kiện. Gắn đúng vai trò triển khai/QA/vận hành,
+không gắn cho toàn bộ vai trò. Đây là bản dự thảo chuyển soạn, không phải bản dịch
+nguyên văn đầy đủ của gói nguồn; không kèm tập lệnh nguồn. Xem hồ sơ nguồn tại
+reviews/user-bundle-reuse-20261201.json. Ma trận có 156 tài nguyên/mục tiêu,
+312 ca thử đặc tả; chưa có nghiệm thu hành vi độc lập.

@@ -286,6 +286,22 @@
       "description": "Dùng trước khi phát hành, hợp nhất mã hoặc tuyên bố hoàn tất.",
       "author": "LoopForge Universal Catalog contributors (draft)",
       "version": "0.2.0"
+    },
+    {
+      "id": "lf-tdd",
+      "name": "Phát triển hướng kiểm thử",
+      "description": "Dùng khi thêm tính năng, sửa lỗi, tái cấu trúc hoặc thay đổi hành vi, trước khi viết mã triển khai.",
+      "author": "LoopForge Universal Catalog contributors; Jesse Vincent (Superpowers source)",
+      "version": "0.2.0",
+      "license": "MIT"
+    },
+    {
+      "id": "lf-systematic-debugging",
+      "name": "Gỡ lỗi có hệ thống",
+      "description": "Dùng khi gặp lỗi, kiểm thử thất bại, hành vi bất thường, sự cố hiệu năng hoặc tích hợp, trước khi đề xuất bản sửa.",
+      "author": "LoopForge Universal Catalog contributors; Jesse Vincent (Superpowers source)",
+      "version": "0.2.0",
+      "license": "MIT"
     }
   ]
 }

@@ -16,11 +16,11 @@ class ExportTest(unittest.TestCase):
             self.assertFalse(plan['certified'])
             self.assertEqual(plan['projectId'], 'test-project')
             self.assertEqual([step['kind'] for step in plan['steps']], ['capabilities','roles','sops','pipelines'])
-            self.assertEqual([len(step['ids']) for step in plan['steps']], [40,32,24,8])
+            self.assertEqual([len(step['ids']) for step in plan['steps']], [42,32,24,8])
             for rel, digest in plan['sha256'].items():
                 self.assertEqual(hashlib.sha256((out / rel).read_bytes()).hexdigest(), digest)
             with ZipFile(out / 'capability-pack.zip') as z:
-                self.assertEqual(len(z.namelist()), 17)
+                self.assertEqual(len(z.namelist()), 19)
             workflows = [json.loads(f.read_text()) for f in (out / 'workflows').glob('*/*.json')]
             self.assertEqual(len(workflows), 32)
             self.assertTrue(all(w['projectId']=='test-project' and w['sandboxProfileId']=='test-native' and w['revision']==0 and w['status']=='draft' for w in workflows))
