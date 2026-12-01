@@ -367,9 +367,9 @@ func TestServiceOAuthErrorPathsCIMDAndCAS(t *testing.T) {
 			writeJSONBody(w, map[string]any{"authorization_servers": []string{srvURL}})
 		case "/.well-known/oauth-authorization-server":
 			writeJSONBody(w, map[string]any{
-				"issuer":                              srvURL,
-				"authorization_endpoint":              srvURL + "/authorize?prompt=consent",
-				"token_endpoint":                      srvURL + "/token",
+				"issuer":                                srvURL,
+				"authorization_endpoint":                srvURL + "/authorize?prompt=consent",
+				"token_endpoint":                        srvURL + "/token",
 				"client_id_metadata_document_supported": true,
 			})
 		case "/token":

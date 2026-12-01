@@ -112,8 +112,8 @@ type InvocationOptions struct {
 type CommandSpec struct {
 	// WorkingDir and OwnProcessGroup are used by durable conversation processes.
 	// The cwd is mounted at the same absolute path in host and Docker modes.
-	WorkingDir         string
-	OwnProcessGroup    bool
+	WorkingDir      string
+	OwnProcessGroup bool
 	// NetworkIsolated runs this single command in an ephemeral `--network none`
 	// Docker container mounted to the run workspace (no outbound network).
 	// Non-Docker and privileged sandboxes fail closed.

@@ -124,8 +124,8 @@ type ScheduleJob struct {
 	// has been deleted or pruned by retention.
 	LastSessionGone bool                 `json:"lastSessionGone,omitempty"`
 	Blockers        []ScheduleJobBlocker `json:"blockers,omitempty"`
-	CreatedAt     time.Time            `json:"createdAt"`
-	UpdatedAt     time.Time            `json:"updatedAt"`
+	CreatedAt       time.Time            `json:"createdAt"`
+	UpdatedAt       time.Time            `json:"updatedAt"`
 }
 
 // ResolveWorkflow picks the LOOP for a scheduled dispatch: the issue's bound

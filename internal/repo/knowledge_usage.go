@@ -26,15 +26,15 @@ const (
 var knowledgeUsagePruneAt sync.Map
 
 type preparedKnowledgeDocDelta struct {
-	docKey      string
-	sourceID    string
-	sourceName  string
-	docID       string
-	title       string
-	fileName    string
-	callCount   int64
-	searchHit   int64
-	readCount   int64
+	docKey     string
+	sourceID   string
+	sourceName string
+	docID      string
+	title      string
+	fileName   string
+	callCount  int64
+	searchHit  int64
+	readCount  int64
 }
 
 func shouldPruneKnowledgeUsageEvents(ownerUserID int64, now time.Time) bool {

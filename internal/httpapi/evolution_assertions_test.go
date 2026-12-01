@@ -236,8 +236,8 @@ func TestEvolutionReviewFixesBudgetPreservationAuthAndSharedRoleConflict(t *test
 	if err := env.store.PutRun(domain.Run{
 		ID: "run-shared-b-1", WorkflowID: wfB.ID, WorkflowSnapshot: wfB, Status: "succeeded",
 		ExecutionContext: domain.TelemetryContext{ProjectID: projectID},
-		Usage: domain.TokenUsage{TotalTokens: 100_000}, ToolCalls: 5, Timing: &domain.RunTiming{ExecutionMs: 30_000},
-		Nodes: map[string]*domain.NodeRun{"code": {NodeID: "code", Status: "succeeded", Attempt: 1}},
+		Usage:            domain.TokenUsage{TotalTokens: 100_000}, ToolCalls: 5, Timing: &domain.RunTiming{ExecutionMs: 30_000},
+		Nodes:     map[string]*domain.NodeRun{"code": {NodeID: "code", Status: "succeeded", Attempt: 1}},
 		CreatedAt: now.Add(-10 * time.Minute), UpdatedAt: now.Add(-9 * time.Minute),
 	}); err != nil {
 		t.Fatal(err)
@@ -256,7 +256,7 @@ func TestEvolutionReviewFixesBudgetPreservationAuthAndSharedRoleConflict(t *test
 		AssetKind: domain.EvoAssetAgent, AssetID: env.agent.ID, AssetName: env.agent.Name,
 		WorkflowID: env.wf.ID, Title: "SOP A 正在优化", BaseContent: env.agent.Prompt,
 		BaseHash: domain.ContentHash(env.agent.Prompt), Status: domain.EvoProposalCanary,
-		Canary: &domain.EvoCanary{Percent: 50, MinRuns: 5, Status: domain.EvoCanaryRunning, StartedAt: now},
+		Canary:    &domain.EvoCanary{Percent: 50, MinRuns: 5, Status: domain.EvoCanaryRunning, StartedAt: now},
 		CreatedAt: now, UpdatedAt: now,
 	}
 	if err := env.store.PutEvoProposal(openPropA); err != nil {
@@ -288,7 +288,7 @@ func TestP2CUnsatisfiableAssertionNoInfiniteLoopAndSharedRoleAttribution(t *test
 		r := domain.Run{
 			ID: runID, WorkflowID: env.wf.ID, WorkflowSnapshot: env.wf, Status: "succeeded",
 			ExecutionContext: domain.TelemetryContext{ProjectID: projectID},
-			CreatedAt: now.Add(time.Duration(i-4) * time.Hour), UpdatedAt: now.Add(time.Duration(i-4)*time.Hour + time.Minute),
+			CreatedAt:        now.Add(time.Duration(i-4) * time.Hour), UpdatedAt: now.Add(time.Duration(i-4)*time.Hour + time.Minute),
 			Usage: domain.TokenUsage{TotalTokens: 120_000}, ToolCalls: 6, Timing: &domain.RunTiming{ExecutionMs: 40_000},
 			Nodes: map[string]*domain.NodeRun{"code": {NodeID: "code", Status: "succeeded", Attempt: 1, Output: "done"}},
 			Artifacts: []domain.Artifact{
@@ -303,8 +303,8 @@ func TestP2CUnsatisfiableAssertionNoInfiniteLoopAndSharedRoleAttribution(t *test
 
 	// 1. PUT unsatisfiable assertion returns backtest warning (0/3).
 	putResp := requestJSONAuthed[struct {
-		AssertionCount int                          `json:"assertionCount"`
-		Warnings       []string                     `json:"warnings"`
+		AssertionCount int                           `json:"assertionCount"`
+		Warnings       []string                      `json:"warnings"`
 		Backtests      []domain.EvoAssertionBacktest `json:"backtests"`
 	}](t, env.router, env.user, http.MethodPut, "/api/evolution/sops/"+env.wf.ID+"/assertions", map[string]any{
 		"projectId": projectID,
@@ -344,7 +344,7 @@ func TestP2CUnsatisfiableAssertionNoInfiniteLoopAndSharedRoleAttribution(t *test
 		if err := env.store.PutRun(domain.Run{
 			ID: repRunID, WorkflowID: env.wf.ID, WorkflowSnapshot: env.wf, Status: "succeeded",
 			ExecutionContext: domain.TelemetryContext{ProjectID: projectID, Purpose: domain.RunPurposeEvolutionReplay},
-			CreatedAt: now, UpdatedAt: now,
+			CreatedAt:        now, UpdatedAt: now,
 			Nodes: map[string]*domain.NodeRun{"code": {NodeID: "code", Status: "succeeded", Attempt: 1, Output: "done"}},
 			Artifacts: []domain.Artifact{
 				{ID: "art-" + repRunID, RunID: repRunID, NodeID: "code", Attempt: 1, Name: "result.md", Path: "result.md", Content: "no summary"},

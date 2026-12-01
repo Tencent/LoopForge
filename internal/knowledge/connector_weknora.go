@@ -187,9 +187,9 @@ type weknoraConnector struct {
 	baseURL string
 	http    *http.Client
 
-	mu        sync.Mutex
-	kbNames   kbNamesEntry
-	docMeta   map[string]docMetaEntry
+	mu      sync.Mutex
+	kbNames kbNamesEntry
+	docMeta map[string]docMetaEntry
 }
 
 func (c *weknoraConnector) Type() string { return domain.ConnectorTypeWeKnora }

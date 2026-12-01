@@ -96,7 +96,7 @@ type catalogVariantConnector struct {
 	err     error
 }
 
-func (c *catalogVariantConnector) Type() string                 { return c.typ }
+func (c *catalogVariantConnector) Type() string                      { return c.typ }
 func (c *catalogVariantConnector) Check(context.Context) CheckResult { return CheckResult{OK: true} }
 func (c *catalogVariantConnector) ListSources(context.Context) ([]Source, error) {
 	return c.sources, c.err

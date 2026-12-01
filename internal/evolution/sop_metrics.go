@@ -347,9 +347,9 @@ func FormatSOPVersion(v int) string {
 //   - Clean succeeded runs (55-100): base 40 + step efficiency (15) +
 //     tool reliability (0-10) + 1.0 * continuous efficiency (0-35).
 //   - Continuous efficiency (35): smooth rational decay max / (1 + (v / half)^1.2)
-//     - Token economy (15): half-point 120k tokens (unknown -> neutral 7.5)
-//     - Tool economy (10): half-point 10 tool calls (0/unknown -> neutral 5.0)
-//     - Duration economy (10): half-point 60s execution time (unknown -> neutral 5.0)
+//   - Token economy (15): half-point 120k tokens (unknown -> neutral 7.5)
+//   - Tool economy (10): half-point 10 tool calls (0/unknown -> neutral 5.0)
+//   - Duration economy (10): half-point 60s execution time (unknown -> neutral 5.0)
 func ComputeRunHeuristicScore(run domain.Run) int {
 	return int(math.Round(computeRunHeuristicScoreFloat(run)))
 }

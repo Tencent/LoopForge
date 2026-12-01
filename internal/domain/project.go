@@ -26,7 +26,7 @@ type Project struct {
 	OwnerID             int64             `json:"ownerId,omitempty"`
 	Members             []ProjectMember   `json:"members,omitempty"`
 	// MembersVersion is an opaque snapshot token for replacing the member list.
-	MembersVersion string              `json:"membersVersion,omitempty"`
+	MembersVersion  string              `json:"membersVersion,omitempty"`
 	RunEval         RunEvalPolicy       `json:"runEval,omitempty"`
 	SOPDetection    *SOPDetectionConfig `json:"sopDetection,omitempty"`
 	EvolutionBudget *EvoBudgetConfig    `json:"evolutionBudget,omitempty"`
