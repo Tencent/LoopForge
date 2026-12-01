@@ -1287,7 +1287,7 @@ func TestWorkflowRejectTargetCannotBeDownstream(t *testing.T) {
 	for _, target := range []string{"review", "build", "deliver", "plan", "parallel", ""} {
 		wf.Nodes[1].RejectTo = target
 		err := ValidateWorkflowRouting(wf)
-		wantError := target == "review" || target == "build" || target == "deliver"
+		wantError := target == "build" || target == "deliver"
 		if (err != nil) != wantError {
 			t.Errorf("review rejectTo=%q: got %v, want error %t", target, err, wantError)
 		}

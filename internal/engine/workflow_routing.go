@@ -399,13 +399,9 @@ func validateRoutingWithArtifacts(wf domain.WorkflowDefinition, resolve func(dom
 		if err := validateJoinRule(node); err != nil {
 			return err
 		}
-		if target := node.RejectTo; target != "" {
-			if target == node.ID {
-				return fmt.Errorf("node %s cannot reject to itself", node.ID)
-			}
-			if ancestors(wf, target)[node.ID] {
-				return fmt.Errorf("reject target %s is downstream of %s", target, node.ID)
-			}
+		// A node may retry itself, as in the baseline conflict resolver.
+		if target := node.RejectTo; target != "" && target != node.ID && ancestors(wf, target)[node.ID] {
+			return fmt.Errorf("reject target %s is downstream of %s", target, node.ID)
 		}
 	}
 	// A source's routing decisions must identify each outgoing edge uniquely.
