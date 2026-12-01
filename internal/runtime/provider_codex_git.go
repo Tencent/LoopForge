@@ -80,6 +80,10 @@ func clearCodexShellAliases(ctx context.Context, sandbox Sandbox, cmd *CommandSp
 	}
 	parents := os.Environ()
 	if docker, ok := unwrapSandbox(sandbox).(*dockerSandbox); ok {
+		// A Runner binds before its first Exec, which creates the container.
+		if err := docker.ensureStarted(ctx); err != nil {
+			return fmt.Errorf("start Codex sandbox: %w", err)
+		}
 		const namesOnly = `{{range .Config.Env}}{{println (index (split . "=") 0)}}{{end}}`
 		out, err := exec.CommandContext(ctx, "docker", "inspect", "--format", namesOnly, docker.name).Output()
 		if err != nil {

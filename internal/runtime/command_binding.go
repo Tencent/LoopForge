@@ -338,7 +338,7 @@ func bindWorkspaceGitEnvironment(ctx context.Context, sandbox Sandbox, workspace
 	// the agent can still set its own with git config --global or --local.
 	if identity := workspaceGitIdentity(credentials.GitUserName, credentials.GitUserEmail); identity != "" {
 		if gateway != "" && hosts != "" {
-			include, err := gitSystemConfigInclude(ctx, sandbox, workspace, environment)
+			include, err := gitSystemConfigInclude(ctx, sandbox, workspace, environment, runtimePath("gitconfig-system"))
 			if err != nil {
 				return err
 			}
@@ -443,7 +443,9 @@ func sandboxBasePath(sandbox Sandbox) string {
 // Resolve the system file with Git inside the target (its installation prefix
 // may differ from the host). The probe reads names only and skips user and repo
 // config. Git returns no system entries when the file is missing or disabled.
-func gitSystemConfigInclude(ctx context.Context, sandbox Sandbox, workspace string, env map[string]string) (string, error) {
+// managed is the file this include is written into. An environment bound
+// before already points there; resolve the system file it replaced instead.
+func gitSystemConfigInclude(ctx context.Context, sandbox Sandbox, workspace string, env map[string]string, managed string) (string, error) {
 	null := os.DevNull
 	if sandboxDriver(sandbox) == "docker" {
 		workspace, null = "/workspace", "/dev/null"
@@ -452,9 +454,11 @@ func gitSystemConfigInclude(ctx context.Context, sandbox Sandbox, workspace stri
 		Argv:        []string{"git", "--git-dir=" + null, "config", "--null", "--no-includes", "--show-scope", "--show-origin", "--name-only", "--list"},
 		environment: map[string]string{"GIT_CONFIG_GLOBAL": null, "GIT_CONFIG_COUNT": "0", "GIT_CONFIG_PARAMETERS": ""},
 	}
-	for _, key := range []string{"GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM"} {
-		if value, ok := env[key]; ok {
-			probe.environment[key] = value
+	if env["GIT_CONFIG_SYSTEM"] != managed {
+		for _, key := range []string{"GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM"} {
+			if value, ok := env[key]; ok {
+				probe.environment[key] = value
+			}
 		}
 	}
 	target := unwrapSandbox(sandbox)
@@ -476,6 +480,9 @@ func gitSystemConfigInclude(ctx context.Context, sandbox Sandbox, workspace stri
 		if path, ok := strings.CutPrefix(origin, "file:"); scope == "system" && ok {
 			if !filepath.IsAbs(path) {
 				path = filepath.Join(workspace, path)
+			}
+			if filepath.Clean(path) == filepath.Clean(managed) {
+				return "", nil // never include the managed file in itself
 			}
 			return "[include]\n\tpath = " + strconv.Quote(filepath.ToSlash(path)) + "\n", nil
 		}
