@@ -154,6 +154,11 @@ func (r *Run) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
+// Run detail views keep the beginning of node output and, for long failed
+// runs, a separate suffix for diagnostics. Limits count Unicode characters.
+const RunOutputPreviewChars = 2500
+const RunFailureTailChars = 600
+
 type NodeRun struct {
 	SquadDecision   *SquadDecision  `json:"squadDecision,omitempty"`
 	KnowledgeReads  []KnowledgeRead `json:"knowledgeReads,omitempty"`
@@ -163,6 +168,7 @@ type NodeRun struct {
 	ReworkCount     int             `json:"reworkCount"`
 	SandboxID       string          `json:"sandboxId,omitempty"`
 	Output          string          `json:"output,omitempty"`
+	OutputTail      string          `json:"outputTail,omitempty"`
 	Error           string          `json:"error,omitempty"`
 	Provider        string          `json:"provider,omitempty"`
 	Model           string          `json:"model,omitempty"`

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -292,50 +293,10 @@ func (h *evolutionHandlers) putSOPPolicy(c *gin.Context) {
 		cur.BatchSize = evolution.NormalizeSOPBatchSize(cur.BatchSize)
 	}
 	if req.Model != nil {
-		model := strings.TrimSpace(*req.Model)
-		if model != "" {
-			if assistantModelUnspecified(model) {
-				model = ""
-			} else {
-				norm, err := normalizeFeatureModel(model)
-				if err != nil {
-					c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-					return
-				}
-				if current, loggedIn := h.requestUser(c.Request, true); loggedIn {
-					if user, ok := h.repo.User(current.ID); ok {
-						resolved, err := resolveFeatureModel(user, norm)
-						catalog := assistantModelsForRequest(c.Request.Context(), user, norm)
-						inCatalog := func(id string) bool {
-							if assistantCatalogLists(catalog, id) {
-								return true
-							}
-							if key, found := h.repo.SharedCodeBuddyKey(); found && strings.TrimSpace(key.APIKey) != "" {
-								if m, ok := key.Model(id); ok && m != "" {
-									return true
-								}
-							}
-							return false
-						}
-						if err == nil && resolved != "" {
-							if len(catalog.Models) > 0 && !inCatalog(resolved) && !inCatalog(norm) {
-								c.JSON(http.StatusBadRequest, gin.H{"error": "所选模型不在当前可用模型列表中，请重新选择"})
-								return
-							}
-							model = resolved
-						} else if inCatalog(norm) {
-							model = norm
-						} else {
-							c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-							return
-						}
-					} else {
-						model = norm
-					}
-				} else {
-					model = norm
-				}
-			}
+		model, err := h.sopPolicyModel(c, *req.Model, wf)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
 		}
 		cur.Model = model
 	}
@@ -356,6 +317,36 @@ func (h *evolutionHandlers) putSOPPolicy(c *gin.Context) {
 		go h.checkSOPBatchAutoTrigger(saved)
 	}
 	c.JSON(http.StatusOK, saved)
+}
+
+func (h *evolutionHandlers) sopPolicyModel(c *gin.Context, requested string, wf domain.WorkflowDefinition) (string, error) {
+	if assistantModelUnspecified(requested) {
+		return "", nil
+	}
+	model, err := normalizeFeatureModel(requested)
+	if err != nil {
+		return "", err
+	}
+	current, loggedIn := h.requestUser(c.Request, true)
+	if !loggedIn {
+		return model, nil
+	}
+	user, ok := h.repo.User(current.ID)
+	if !ok {
+		return "", fmt.Errorf("账号不可用")
+	}
+	_, model, err = h.sopModelCredentials(user, model, wf, true)
+	if err != nil {
+		return "", err
+	}
+	engine, id := assistantModelEngine(model)
+	if engine == assistantEngineCodeBuddy && user.CodeBuddyAPIKey != "" {
+		catalog := assistantModelsForRequest(c.Request.Context(), user, id)
+		if !assistantCatalogLists(catalog, id) {
+			return "", fmt.Errorf("所选模型不在当前可用模型列表中，请重新选择")
+		}
+	}
+	return model, nil
 }
 
 // optimizeSOP initiates an optimization proposal for the SOP's highest-impact evolvable asset.
@@ -385,7 +376,7 @@ func (h *evolutionHandlers) optimizeSOP(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "账号不可用"})
 		return
 	}
-	p, queued, created, err := h.startSOPOptimization(c.Request.Context(), req.ProjectID, workflowID, req.Model, user, false)
+	p, queued, created, err := h.startSOPOptimization(req.ProjectID, workflowID, req.Model, user, false)
 	if err != nil {
 		respondEvoError(c, err)
 		return
@@ -516,9 +507,7 @@ func (h *evolutionHandlers) checkSOPBatchAutoTriggerWithRuns(policy domain.EvoSO
 		log.Printf("evolution sop auto-batch %s/%s skipped (%d/%d runs): policy owner %d lacks project write permission or CLI credentials", policy.ProjectID, wf.ID, pending, policy.BatchSize, policy.UpdatedBy)
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if _, queued, created, err := h.startSOPOptimization(ctx, policy.ProjectID, wf.ID, resolvedModel, user, true); err != nil {
+	if _, queued, created, err := h.startSOPOptimization(policy.ProjectID, wf.ID, resolvedModel, user, true); err != nil {
 		log.Printf("evolution sop auto-batch %s/%s: %v", policy.ProjectID, wf.ID, err)
 	} else if created {
 		log.Printf("evolution sop auto-batch triggered optimization for %s/%s (%d/%d runs)", policy.ProjectID, wf.ID, pending, policy.BatchSize)
@@ -537,60 +526,59 @@ func (h *evolutionHandlers) workflowPreferredModel(wf domain.WorkflowDefinition)
 			continue
 		}
 		m := strings.TrimSpace(agent.Model)
-		if m == "" || assistantModelUnspecified(m) {
+		if assistantModelUnspecified(m) {
 			continue
 		}
-		if strings.Contains(m, ":") {
-			return m
-		}
-		execID := strings.TrimSpace(agent.ExecutorID)
-		if execID != "" && execID != assistantEngineCodeBuddy {
-			return execID + ":" + m
-		}
-		return m
+		return assistantRequestModel(firstNonEmpty(agent.ExecutorID, node.ExecutorID), m)
 	}
 	return ""
 }
 
-func (h *evolutionHandlers) applySOPModelCredentials(ctx context.Context, user domain.User, requestedModel string, wf domain.WorkflowDefinition, allowSharedKey bool) (domain.User, string, bool) {
-	model := strings.TrimSpace(requestedModel)
-	if model == "" {
-		model = h.workflowPreferredModel(wf)
+// sopModelCredentials resolves the CLI model an SOP optimization runs with.
+// A model chosen in the request, policy or project is strict: a missing
+// credential for its CLI reaches the caller. A model inherited from the
+// LOOP's first pinned role is only a preference; when the user cannot run
+// it, the optimization falls back to the user's default executor (or the
+// shared CodeBuddy key's default model) instead of failing.
+func (h *evolutionHandlers) sopModelCredentials(user domain.User, requested string, wf domain.WorkflowDefinition, allowSharedKey bool) (domain.User, string, error) {
+	if strings.TrimSpace(requested) != "" {
+		return h.sopModelCredentialsFor(user, requested, allowSharedKey)
 	}
-	if evoImproveOverride != nil {
-		return user, model, true
-	}
-	reqModel := model
-	if reqModel == "" {
-		reqModel = assistantDefaultModel
-	}
-	if m, err := resolveFeatureModel(user, reqModel); err == nil && m != "" {
-		return user, m, true
-	}
-	if strings.TrimSpace(user.CodeBuddyAPIKey) != "" {
-		catalog := assistantModelsForRequest(ctx, user, model)
-		return user, assistantAllowedModel(model, catalog), true
-	}
-	// Automated background jobs must not consume the platform shared key by default.
-	if allowSharedKey {
-		if key, found := h.repo.SharedCodeBuddyKey(); found && strings.TrimSpace(key.APIKey) != "" && len(key.Models) > 0 {
-			if key.SponsorID == 0 || key.SponsorID != user.ID {
-				sharedUser := user
-				sharedUser.CodeBuddyAPIKey = key.APIKey
-				sharedUser.CodeBuddyBaseURL = ""
-				sharedUser.CodeBuddyInternetEnvironment = key.InternetEnvironment
-				sharedUser.CodeBuddyModels = nil
-				chosen := ""
-				if m, ok := key.Model(model); ok && m != "" {
-					chosen = m
-				} else if len(key.Models) > 0 {
-					chosen = key.Models[0]
-				}
-				return sharedUser, chosen, true
-			}
+	if inherited := h.workflowPreferredModel(wf); inherited != "" {
+		if actor, model, err := h.sopModelCredentialsFor(user, inherited, allowSharedKey); err == nil {
+			return actor, model, nil
 		}
 	}
-	return user, "", false
+	return h.sopModelCredentialsFor(user, "", allowSharedKey)
+}
+
+// sopModelCredentialsFor only borrows a shared key for an eligible CodeBuddy
+// selection. A missing credential for another CLI must reach the caller.
+func (h *evolutionHandlers) sopModelCredentialsFor(user domain.User, requested string, allowSharedKey bool) (domain.User, string, error) {
+	model, err := resolveFeatureModel(user, requested)
+	if err == nil {
+		return user, model, nil
+	}
+	engine, id := assistantModelEngine(requested)
+	if !allowSharedKey || engine != assistantEngineCodeBuddy || user.CodeBuddyAPIKey != "" {
+		return user, "", err
+	}
+	key, ok := h.repo.SharedCodeBuddyKey()
+	if !ok || key.SponsorID != 0 && key.SponsorID == user.ID {
+		return user, "", err
+	}
+	if codeBuddyIsDefaultModel(id) {
+		id = ""
+	}
+	chosen, allowed := key.Model(id)
+	if !allowed {
+		return user, "", errors.New(errAssistantSponsoredModel(key.Models))
+	}
+	user.CodeBuddyAPIKey = key.APIKey
+	user.CodeBuddyBaseURL = ""
+	user.CodeBuddyInternetEnvironment = key.InternetEnvironment
+	user.CodeBuddyModels = nil
+	return user, chosen, nil
 }
 
 // resolveSOPActorUser strictly authorizes automated SOP jobs using ONLY the
@@ -616,7 +604,21 @@ func (h *evolutionHandlers) resolveSOPActorUser(policy domain.EvoSOPPolicy, wf d
 			reqModel = strings.TrimSpace(proj.SOPDetection.Model)
 		}
 	}
-	return h.applySOPModelCredentials(context.Background(), user, reqModel, wf, evoAutoAllowSharedKey())
+	actor, model, err := h.sopModelCredentials(user, reqModel, wf, evoAutoAllowSharedKey())
+	return actor, model, err == nil
+}
+
+// sopActorCredentialError reports why the policy owner's credentials cannot
+// run an automated SOP job, or nil when they can.
+func (h *evolutionHandlers) sopActorCredentialError(user domain.User, policy domain.EvoSOPPolicy, wf domain.WorkflowDefinition) error {
+	reqModel := strings.TrimSpace(policy.Model)
+	if reqModel == "" {
+		if proj, ok := h.repo.Project(policy.ProjectID); ok && proj.SOPDetection != nil {
+			reqModel = strings.TrimSpace(proj.SOPDetection.Model)
+		}
+	}
+	_, _, err := h.sopModelCredentials(user, reqModel, wf, evoAutoAllowSharedKey())
+	return err
 }
 
 // hasSOPPreferenceNote reports whether a finding summary already carries the
@@ -631,7 +633,7 @@ func hasSOPPreferenceNote(summary string) bool {
 	return false
 }
 
-func (h *evolutionHandlers) startSOPOptimization(ctx context.Context, projectID, workflowID, requestedModel string, user domain.User, isAuto bool) (domain.EvoProposal, *domain.EvoQueueItem, bool, error) {
+func (h *evolutionHandlers) startSOPOptimization(projectID, workflowID, requestedModel string, user domain.User, isAuto bool) (domain.EvoProposal, *domain.EvoQueueItem, bool, error) {
 	runs := h.loadWindowRuns(projectID, evoDefaultWindowDays, evoSOPWindowLimit)
 	wf, ok := h.resolveSOPWorkflow(projectID, workflowID, runs)
 	if !ok {
@@ -671,13 +673,9 @@ func (h *evolutionHandlers) startSOPOptimization(ctx context.Context, projectID,
 			model = strings.TrimSpace(project.SOPDetection.Model)
 		}
 	}
-	allowSharedKey := !isAuto || evoAutoAllowSharedKey()
-	resolvedUser, resolvedModel, credOK := h.applySOPModelCredentials(ctx, user, model, wf, allowSharedKey)
-	if !credOK {
-		if isAuto {
-			return domain.EvoProposal{}, nil, false, &evoError{status: http.StatusBadRequest, msg: "自动进化任务默认不使用平台共享 Key，请为策略配置人配置个人 AI 模型凭据"}
-		}
-		return domain.EvoProposal{}, nil, false, &evoError{status: http.StatusBadRequest, msg: "请先在个人配置中配置可用的 AI 模型凭据（CodeBuddy / Codex / Claude 等）"}
+	resolvedUser, resolvedModel, err := h.sopModelCredentials(user, model, wf, !isAuto || evoAutoAllowSharedKey())
+	if err != nil {
+		return domain.EvoProposal{}, nil, false, &evoError{status: http.StatusBadRequest, msg: err.Error()}
 	}
 	user = resolvedUser
 
@@ -1296,21 +1294,21 @@ func (h *evolutionHandlers) computeSOPSummary(
 	}
 
 	summary := domain.EvoSOPSummary{
-		WorkflowID:        wf.ID,
-		WorkflowName:      wf.Name,
-		Description:       wf.Description,
-		CurrentVersion:    evolution.FormatSOPVersion(wf.Version),
-		Enabled:           policy.Enabled,
-		Preferences:       policy.Preferences,
-		BatchSize:         policy.BatchSize,
-		Model:             model,
-		Stage:             stage,
-		PendingRuns:       pendingRuns,
-		ConsecutiveNoGain: policy.ConsecutiveNoGain,
-		SleepStage:        policy.SleepStage,
-		SleepingUntil:     policy.SleepingUntil,
-		SleepReason:       policy.SleepReason,
-		AutoBlockReason:   autoBlockReason,
+		WorkflowID:         wf.ID,
+		WorkflowName:       wf.Name,
+		Description:        wf.Description,
+		CurrentVersion:     evolution.FormatSOPVersion(wf.Version),
+		Enabled:            policy.Enabled,
+		Preferences:        policy.Preferences,
+		BatchSize:          policy.BatchSize,
+		Model:              model,
+		Stage:              stage,
+		PendingRuns:        pendingRuns,
+		ConsecutiveNoGain:  policy.ConsecutiveNoGain,
+		SleepStage:         policy.SleepStage,
+		SleepingUntil:      policy.SleepingUntil,
+		SleepReason:        policy.SleepReason,
+		AutoBlockReason:    autoBlockReason,
 		LastRunNote:        lastNote,
 		LatestMetrics:      latestMetrics,
 		AssertionCount:     assertionCount,
@@ -1368,13 +1366,16 @@ func (h *evolutionHandlers) diagnoseSOPAutoBlockReason(
 	if !isAdmin && !h.projectMemberWrites(projectID, user.ID) {
 		return "开启自动进化的账号已失去项目写权限，请由具备写权限的成员重新保存策略"
 	}
-	if _, _, credOK := h.resolveSOPActorUser(policy, wf); !credOK {
-		if !evoAutoAllowSharedKey() {
-			if key, found := h.repo.SharedCodeBuddyKey(); found && strings.TrimSpace(key.APIKey) != "" {
-				return "策略配置人未配置个人模型 Key（后台自动任务默认不使用平台共享 Key）；请配置个人 Key 后自动生效，或点击右侧按钮手动发起"
+	if credErr := h.sopActorCredentialError(user, policy, wf); credErr != nil {
+		if errors.Is(credErr, errFeatureCredentials) {
+			if !evoAutoAllowSharedKey() {
+				if key, found := h.repo.SharedCodeBuddyKey(); found && strings.TrimSpace(key.APIKey) != "" {
+					return "策略配置人未配置个人模型 Key（后台自动任务默认不使用平台共享 Key）；请配置个人 Key 后自动生效，或点击右侧按钮手动发起"
+				}
 			}
+			return "策略配置人尚未配置可用的 AI 模型凭据（CodeBuddy / Codex / Claude 等），请先在个人配置中填写后再开启自动优化"
 		}
-		return "策略配置人尚未配置可用的 AI 模型凭据（CodeBuddy / Codex / Claude 等），请先在个人配置中填写后再开启自动优化"
+		return "策略配置人的模型不可用：" + strings.TrimRight(credErr.Error(), "。") + "。可在进化策略里改选已配置凭据的模型"
 	}
 	// Check whether at least one private evolvable role exists and whether it is occupied.
 	var privateAssets []evoAsset
