@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1681,6 +1683,9 @@ func TestCodexSeatbeltReplacesEverySandboxFlagForm(t *testing.T) {
 		{"--sandbox=workspace-write"},
 		{"-s", "workspace-write"},
 		{"-s=danger-full-access"},
+		{"-sread-only"},
+		{"-sworkspace-write"},
+		{"-sdanger-full-access"},
 	} {
 		ex := domain.ExecutorDefinition{Kind: "codex", Binary: "codex", Args: append([]string{"exec", "--json"}, append(flag, "--skip-git-repo-check")...)}
 		command, err := PrepareProviderCommand(ex, "probe", "seatbelt", InvocationOptions{})
@@ -1688,7 +1693,7 @@ func TestCodexSeatbeltReplacesEverySandboxFlagForm(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, arg := range command.Argv {
-			if arg == "-s" || strings.HasPrefix(arg, "-s=") || strings.HasPrefix(arg, "--sandbox=") {
+			if strings.HasPrefix(arg, "-s") || strings.HasPrefix(arg, "--sandbox=") {
 				t.Fatalf("%v: stale sandbox flag %q kept: %v", flag, arg, command.Argv)
 			}
 		}
@@ -1700,6 +1705,47 @@ func TestCodexSeatbeltReplacesEverySandboxFlagForm(t *testing.T) {
 		}
 		if sandboxes != 1 || !containsArgPair(command.Argv, "--sandbox", "danger-full-access") {
 			t.Fatalf("%v: want a single --sandbox danger-full-access: %v", flag, command.Argv)
+		}
+	}
+}
+
+func TestCodexSeatbeltApprovalPolicyIsScopedToWorkflowNodes(t *testing.T) {
+	for _, tc := range []struct {
+		driver string
+		sop    bool
+		want   bool
+	}{
+		{driver: "seatbelt", sop: true, want: true},
+		{driver: "seatbelt"},
+		{driver: "docker", sop: true},
+		{driver: "bwrap", sop: true},
+		{driver: "local", sop: true},
+	} {
+		ex := domain.ExecutorDefinition{Kind: "codex", Binary: "codex", Args: []string{
+			"exec", "--json", "--disable", "hooks", "--disable", "plugins", "--yolo",
+		}}
+		command, err := (codexProvider{}).Prepare(providerInvocation{
+			Executor: ex, Driver: tc.driver, SOP: tc.sop, Prompt: "probe",
+			Options: InvocationOptions{ResumeSessionID: "thread-1"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		argv := command.Argv
+		hook := slices.ContainsFunc(argv, func(arg string) bool {
+			return strings.HasPrefix(arg, "hooks.PermissionRequest=") && strings.Contains(arg, codexUnattendedApprovalDenial)
+		})
+		scopedTrust := slices.ContainsFunc(argv, func(arg string) bool {
+			return strings.HasPrefix(arg, "hooks.state={"+strconv.Quote(codexUnattendedApprovalHookKey)+"=")
+		})
+		keepExecutorFlags := !tc.want
+		if hook != tc.want || scopedTrust != tc.want || containsArg(argv, "--dangerously-bypass-hook-trust") ||
+			containsArgPair(argv, "--disable", "hooks") != keepExecutorFlags || containsArg(argv, "--yolo") != keepExecutorFlags ||
+			!containsArgPair(argv, "--disable", "plugins") {
+			t.Fatalf("driver=%s SOP=%t: unexpected approval policy in %v", tc.driver, tc.sop, argv)
+		}
+		if !slices.Equal(argv[len(argv)-3:], []string{"resume", "thread-1", "probe"}) {
+			t.Fatalf("driver=%s SOP=%t: resume and prompt must follow options: %v", tc.driver, tc.sop, argv)
 		}
 	}
 }

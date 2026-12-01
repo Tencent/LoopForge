@@ -20,10 +20,8 @@ import (
 // still confines writes to the workspace. The node must write to its
 // workspace and submit its gate result through the injected gate MCP.
 //
-// Known limitation (not asserted): codex exec forces approval_policy=never in
-// headless mode, and under never with danger-full-access Codex auto-approves
-// every MCP tool, including tools configured with approval_mode="prompt".
-// Docker and bwrap nodes already run Codex this way.
+// TestCodexSeatbeltNodePreservesMCPApprovals exercises the approval behavior
+// against a local gateway without model credentials.
 //
 //	AGENTFLOW_TEST_CODEX_SEATBELT=1 AGENTFLOW_TEST_CODEX_KEY=... \
 //	AGENTFLOW_TEST_CODEX_BASE_URL=... AGENTFLOW_TEST_CODEX_MODEL=... \

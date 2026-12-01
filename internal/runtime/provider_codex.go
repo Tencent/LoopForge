@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"maps"
 	"slices"
@@ -36,6 +37,9 @@ func (codexProvider) Prepare(in providerInvocation) (CommandSpec, error) {
 	// override is appended here rather than after the resume session ID.
 	if effort := strings.TrimSpace(in.Executor.Effort); effort != "" && !codexHasReasoningEffort(argv) {
 		argv = append(argv, "-c", "model_reasoning_effort="+strconv.Quote(effort))
+	}
+	if in.Driver == "seatbelt" && in.SOP {
+		argv = withCodexSeatbeltApprovalPolicy(argv)
 	}
 	if len(in.Compiled.Hooks) > 0 && !hasArg(argv, "--dangerously-bypass-hook-trust") {
 		argv = append(argv, "--dangerously-bypass-hook-trust")
@@ -83,12 +87,57 @@ func withCodexSandboxMode(argv []string, mode string) []string {
 		switch arg := argv[i]; {
 		case arg == "--sandbox" || arg == "-s":
 			i++
-		case strings.HasPrefix(arg, "--sandbox="), strings.HasPrefix(arg, "-s="):
+		case strings.HasPrefix(arg, "--sandbox="), strings.HasPrefix(arg, "-s="),
+			arg == "-sread-only", arg == "-sworkspace-write", arg == "-sdanger-full-access":
 		default:
 			out = append(out, arg)
 		}
 	}
 	return append(out, "--sandbox", mode)
+}
+
+const (
+	codexUnattendedApprovalDenial  = "Approval is unavailable for unattended LoopForge nodes."
+	codexUnattendedApprovalHookKey = "/<session-flags>/config.toml:permission_request:0:0"
+)
+
+func withCodexSeatbeltApprovalPolicy(argv []string) []string {
+	args := make([]string, 0, len(argv)+10)
+	for i := 0; i < len(argv); i++ {
+		switch argv[i] {
+		case "--dangerously-bypass-approvals-and-sandbox", "--yolo", "--approve-for-me", "--not-so-yolo",
+			"--disable=hooks", "--disable=codex_hooks":
+			continue
+		case "--disable":
+			if i+1 < len(argv) && (argv[i+1] == "hooks" || argv[i+1] == "codex_hooks") {
+				i++
+				continue
+			}
+		}
+		args = append(args, argv[i])
+	}
+
+	// codex exec forces "never" unless the reviewer is auto_review. With
+	// danger-full-access, "never" auto-approves even a tool set to "prompt".
+	// Keep Codex's per-tool check active and deny approval requests locally
+	// before Codex can send them to the reviewer.
+	args = append(args,
+		"-c", "approvals_reviewer=\"auto_review\"",
+		"-c", "approval_policy={granular={sandbox_approval=false,rules=false,mcp_elicitations=false}}",
+		"-c", "features.hooks=true",
+	)
+	hook := compiledHook{
+		Event:      "PermissionRequest",
+		Command:    "printf '%s\\n' " + shellSingleQuote(codexUnattendedApprovalDenial) + " >&2; exit 2",
+		TimeoutSec: 5,
+	}
+	args = append(args, codexHookConfigArgs([]compiledHook{hook})...)
+	// Match the normalized hook fingerprint exposed by Codex's hooks/list API.
+	// Trust this session-flags hook without accepting repository hooks.
+	identity := fmt.Sprintf(`{"event_name":"permission_request","hooks":[{"async":false,"command":%s,"timeout":%d,"type":"command"}]}`,
+		strconv.Quote(hook.Command), hook.TimeoutSec)
+	return append(args, "-c", fmt.Sprintf(`hooks.state={%s={enabled=true,trusted_hash="sha256:%x"}}`,
+		strconv.Quote(codexUnattendedApprovalHookKey), sha256.Sum256([]byte(identity))))
 }
 
 func codexHasReasoningEffort(argv []string) bool {
@@ -191,10 +240,9 @@ func codexConfigArgs(instructions string, skillPaths []string, servers []domain.
 	return args, headerEnv, nil
 }
 
-// codexGateApprovalArgs approves only the platform-injected gate tool.
-// Workflow nodes run unattended under approval_policy=never, where Codex
-// refuses MCP calls that need approval, including submit_gate_result. Other
-// MCP servers bound to the Agent keep Codex's own approval policy.
+// codexGateApprovalArgs authorizes the platform-injected gate tool.
+// Unattended nodes cannot answer approval prompts. Other tools keep their
+// own approval modes.
 func codexGateApprovalArgs() []string {
 	return []string{"-c", "mcp_servers." + safeID(gateMCPServerID) + `.tools.submit_gate_result.approval_mode="approve"`}
 }
