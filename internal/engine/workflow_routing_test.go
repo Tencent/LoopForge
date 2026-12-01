@@ -1279,6 +1279,21 @@ func TestConditionalRoutingReplayChecksActualRoleDrift(t *testing.T) {
 	}
 }
 
+func TestWorkflowRejectTargetCannotBeDownstream(t *testing.T) {
+	wf := domain.WorkflowDefinition{
+		Nodes: []domain.WorkflowNode{{ID: "plan"}, {ID: "review"}, {ID: "build"}, {ID: "deliver"}, {ID: "parallel"}},
+		Edges: []domain.WorkflowEdge{{Source: "plan", Target: "review"}, {Source: "review", Target: "build"}, {Source: "build", Target: "deliver"}},
+	}
+	for _, target := range []string{"review", "build", "deliver", "plan", "parallel", ""} {
+		wf.Nodes[1].RejectTo = target
+		err := ValidateWorkflowRouting(wf)
+		wantError := target == "review" || target == "build" || target == "deliver"
+		if (err != nil) != wantError {
+			t.Errorf("review rejectTo=%q: got %v, want error %t", target, err, wantError)
+		}
+	}
+}
+
 func TestValidateWorkflowRoutingWithRoleArtifacts(t *testing.T) {
 	s, err := repo.OpenTest()
 	if err != nil {
