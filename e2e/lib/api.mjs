@@ -102,12 +102,17 @@ export async function cleanup() {
   if (failures.length) console.warn(`cleanup failures:\n  ${failures.join('\n  ')}`);
 }
 
-// ensureProject returns the long-lived e2e project. Projects have no delete
-// endpoint, so the suite reuses one fixed project instead of leaking one per run.
+// ensureProject returns the long-lived e2e project. Deleting a project only
+// archives it (the id stays taken), so the suite reuses one fixed project, and
+// restores it when `cleanup.mjs --project` archived it after the last run.
 
 export async function ensureProject() {
   let project = await get(`/api/projects/${cfg.projectId}`, { expect: [200, 404] });
-  if (project?.id !== cfg.projectId) {
+  if (project?.id !== cfg.projectId || project.archivedAt) {
+    const restored = await api('POST', `/api/projects/${cfg.projectId}/restore`, {}, { expect: [200, 404] });
+    project = restored?.id === cfg.projectId ? restored : null;
+  }
+  if (!project) {
     project = await post('/api/projects', {
       id: cfg.projectId,
       key: 'E2E',

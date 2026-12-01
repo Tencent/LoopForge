@@ -61,6 +61,13 @@ export function requireToken() {
   return cfg.token;
 }
 
+// suiteOwned reports whether an id belongs to the suite's own fixtures
+// (e2e-auto or e2e-auto-*), the only ones a sweep may archive or deactivate.
+export function suiteOwned(id) {
+  const value = String(id || '');
+  return value === cfg.prefix || value.startsWith(`${cfg.prefix}-`);
+}
+
 export function uid(label) {
   const rand = Math.random().toString(36).slice(2, 6);
   return `${cfg.prefix}-${label}-${cfg.runTag}-${rand}`.toLowerCase();
