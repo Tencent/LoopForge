@@ -586,6 +586,7 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 	if !explicitNode && !replaySucceeded && (r.Status == "cancelled" || cleaned && !e.hasSavedWorkspaceCheckpoint(runID)) {
 		return fmt.Errorf("run workspace has been cleaned or scheduled for cleanup; this run can no longer be retried")
 	}
+	rewindSquad(&r, nodeID)
 	reset := descendants(r.WorkflowSnapshot, nodeID)
 	reset[nodeID] = true
 	wholeWorkflow := len(reset) >= len(r.WorkflowSnapshot.Nodes)
@@ -642,10 +643,6 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 			reason = "从中断处继续"
 		}
 	}
-	rewindSquad(&r, nodeID)
-	reset = descendants(r.WorkflowSnapshot, nodeID)
-	reset[nodeID] = true
-	wholeWorkflow = len(reset) >= len(r.WorkflowSnapshot.Nodes)
 	if e.executes() && !deferRestore && wholeWorkflow {
 		// Replaying the whole LOOP against the previous attempt's container
 		// inherits whatever that attempt broke or filled up, and the container
