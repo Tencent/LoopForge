@@ -932,17 +932,22 @@ func workspaceDecks(userID int64, since, until time.Time) workspaceDeck {
 	return workspaceDecksIn(assistantSessionRoot(userID), userID, since, until, true)
 }
 
-// Prefer the CLI session's own output. Older presentation tools can use the
-// system temp directory when the session has no usable deck.
+// workspaceDecksIn imports fresh decks into the attachment store of owner.
+// Decks come from the CLI session (ws and home/tmp) and from the system temp
+// dir, where older presentation tools write even when they only reply
+// "done". Both sources are ranked together by mtime and the newest two win.
+// searchTemp only sets how far the temp dir is searched: a turn about a deck
+// walks every deck-named temp directory, other turns enter only directories
+// modified within the window, because the full walk made plain replies slow.
 func workspaceDecksIn(root string, owner int64, since, until time.Time, searchTemp bool) workspaceDeck {
 	paths := deckFilesUnder(filepath.Join(root, "ws"), 0)
 	paths = append(paths, deckFilesUnder(filepath.Join(root, "home", "tmp"), 0)...)
-	deck := importRecentDecks(owner, paths, since, until)
-	if len(deck.Files) > 0 || !searchTemp {
-		return deck
+	tempSince := since
+	if searchTemp {
+		tempSince = time.Time{}
 	}
-	tempPaths, _ := tempDirDeckFiles()
-	return importRecentDecks(owner, tempPaths, since, until)
+	tempPaths, _ := tempDirDeckFiles(tempSince)
+	return importRecentDecks(owner, append(paths, tempPaths...), since, until)
 }
 
 func importRecentDecks(owner int64, paths []string, since, until time.Time) workspaceDeck {
@@ -982,8 +987,9 @@ func importRecentDecks(owner int64, paths []string, since, until time.Time) work
 }
 
 // tempDirDeckFiles collects pptx files directly under the system temp dir and
-// inside temp subdirectories whose names look deck-related.
-func tempDirDeckFiles() ([]string, error) {
+// inside temp subdirectories whose names look deck-related. A non-zero since
+// skips directories not modified since then (see deckFilesModifiedSince).
+func tempDirDeckFiles(since time.Time) ([]string, error) {
 	entries, err := os.ReadDir(os.TempDir())
 	if err != nil {
 		return nil, err
@@ -1002,10 +1008,13 @@ func tempDirDeckFiles() ([]string, error) {
 		if !strings.Contains(lower, "ppt") && !strings.Contains(lower, "slide") && !strings.Contains(lower, "loopforge") {
 			continue
 		}
-		out = append(out, deckFilesUnder(path, 0)...)
+		out = append(out, deckFilesModifiedSince(path, since, 0)...)
 	}
 	return out, nil
 }
+
+// recentDeckGrace lets a deck written just before the turn started count.
+const recentDeckGrace = 30 * time.Second
 
 // filterRecentRegularFiles keeps regular files modified within
 // [since-30s, until]; a zero since/until leaves that side unbounded.
@@ -1016,7 +1025,7 @@ func filterRecentRegularFiles(paths []string, since, until time.Time) []string {
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		if !since.IsZero() && info.ModTime().Before(since.Add(-30*time.Second)) {
+		if !since.IsZero() && info.ModTime().Before(since.Add(-recentDeckGrace)) {
 			continue
 		}
 		if !until.IsZero() && info.ModTime().After(until) {
@@ -1028,8 +1037,24 @@ func filterRecentRegularFiles(paths []string, since, until time.Time) []string {
 }
 
 func deckFilesUnder(root string, depth int) []string {
+	return deckFilesModifiedSince(root, time.Time{}, depth)
+}
+
+// deckFilesModifiedSince walks root like deckFilesUnder, but with a non-zero
+// since it does not enter a directory last modified before since-30s. Adding
+// an entry updates a directory's mtime, so a deck written into a new
+// directory, or directly into an existing one, is still found without walking
+// old build trees. A deck overwritten in place, or added below an unchanged
+// directory, is only found by the full walk of a turn about a deck.
+func deckFilesModifiedSince(root string, since time.Time, depth int) []string {
 	if depth > 4 {
 		return nil
+	}
+	if !since.IsZero() {
+		info, err := os.Lstat(root)
+		if err != nil || !info.IsDir() || info.ModTime().Before(since.Add(-recentDeckGrace)) {
+			return nil
+		}
 	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -1046,7 +1071,7 @@ func deckFilesUnder(root string, depth int) []string {
 		}
 		path := filepath.Join(root, name)
 		if entry.IsDir() {
-			out = append(out, deckFilesUnder(path, depth+1)...)
+			out = append(out, deckFilesModifiedSince(path, since, depth+1)...)
 			continue
 		}
 		if strings.EqualFold(filepath.Ext(name), ".pptx") {

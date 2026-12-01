@@ -16,35 +16,86 @@ import (
 )
 
 func TestWorkbenchChatDeckDiscovery(t *testing.T) {
-	deck := cvAPPTX(t, map[string]string{"slide1.xml": "<a:p><a:r><a:t>Fixture slide</a:t></a:r></a:p>"})
+	slide := func(text string) []byte {
+		return cvAPPTX(t, map[string]string{"slide1.xml": "<a:p><a:r><a:t>" + text + "</a:t></a:r></a:p>"})
+	}
+	type fixture struct{ temp, session string }
+	// write places a deck under the fixture's temp or session root and sets
+	// the mtime of the file and of each directory created for it. A non-nil
+	// dirAge makes those directories look untouched for that long, as an
+	// existing tool work directory would.
+	write := func(t *testing.T, root, rel, text string, age time.Duration, dirAge *time.Duration) {
+		t.Helper()
+		path := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, slide(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		mod := time.Now().Add(-age)
+		if err := os.Chtimes(path, mod, mod); err != nil {
+			t.Fatal(err)
+		}
+		if dirAge == nil {
+			return
+		}
+		old := time.Now().Add(-*dirAge)
+		for dir := filepath.Dir(path); dir != root; dir = filepath.Dir(dir) {
+			if err := os.Chtimes(dir, old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	hour := time.Hour
+	staleTemp := func(t *testing.T, f fixture) {
+		write(t, f.temp, "stale.pptx", "Stale", time.Hour, nil)
+		// A fresh file inside an old deck-named directory is only reached by
+		// walking that directory, which plain replies must not do.
+		write(t, f.temp, "ppt-tool/out/nested.pptx", "Nested slide", 0, &hour)
+	}
 	for _, tc := range []struct {
-		name, request, answer, sessionDir, want string
+		name, request, answer string
+		setup                 func(*testing.T, fixture)
+		want                  []string
+		preview               string
 	}{
-		{"ordinary reply", "你好", "你好！", "", ""},
-		{"text brief", "请给我一份文字简报", "这是本周的摘要。", "", ""},
-		{"session workspace output", "继续", "已经完成。", "ws", "session.pptx"},
-		{"session temp output", "继续", "已经完成。", "home/tmp", "session.pptx"},
-		{"presentation with session output", "请生成演示文稿", "已经完成。", "ws", "session.pptx"},
-		{"presentation request", "请生成演示文稿", "已经完成。", "", "legacy.pptx"},
-		{"presentation reply", "请继续", "Your PowerPoint file is ready.", "", "legacy.pptx"},
+		{"ordinary reply", "你好", "你好！", staleTemp, nil, ""},
+		{"text brief", "请给我一份文字简报", "这是本周的摘要。", staleTemp, nil, ""},
+		{"session workspace output", "继续", "已经完成。", func(t *testing.T, f fixture) {
+			write(t, f.session, "ws/session.pptx", "Session slide", 0, nil)
+		}, []string{"session.pptx"}, "Session slide"},
+		{"session temp output", "继续", "已经完成。", func(t *testing.T, f fixture) {
+			write(t, f.session, "home/tmp/session.pptx", "Session slide", 0, nil)
+		}, []string{"session.pptx"}, "Session slide"},
+		// Older tools write to the system temp dir and often only say "done".
+		{"legacy temp output with plain reply", "继续", "已经完成。", func(t *testing.T, f fixture) {
+			staleTemp(t, f)
+			write(t, f.temp, "legacy.pptx", "Legacy slide", 0, nil)
+		}, []string{"legacy.pptx"}, "Legacy slide"},
+		{"legacy temp directory with plain reply", "继续", "已经完成。", func(t *testing.T, f fixture) {
+			write(t, f.temp, "slides-job/out/legacy.pptx", "Legacy slide", 0, nil)
+		}, []string{"legacy.pptx"}, "Legacy slide"},
+		// A session deck from the grace window must not hide this turn's
+		// deck in the system temp dir; the newest one leads the preview.
+		{"session and temp decks merge", "请生成演示文稿", "已经完成。", func(t *testing.T, f fixture) {
+			write(t, f.session, "ws/earlier-turn.pptx", "Earlier slide", 10*time.Second, nil)
+			write(t, f.temp, "this-turn.pptx", "This turn slide", 0, nil)
+		}, []string{"this-turn.pptx", "earlier-turn.pptx"}, "This turn slide"},
+		{"newest two decks win", "继续", "已经完成。", func(t *testing.T, f fixture) {
+			write(t, f.session, "ws/oldest.pptx", "Oldest slide", 20*time.Second, nil)
+			write(t, f.session, "ws/session.pptx", "Session slide", 5*time.Second, nil)
+			write(t, f.temp, "legacy.pptx", "Legacy slide", 0, nil)
+		}, []string{"legacy.pptx", "session.pptx"}, "Legacy slide"},
+		{"presentation request walks temp directories", "请生成演示文稿", "已经完成。", staleTemp, []string{"nested.pptx"}, "Nested slide"},
+		{"presentation reply walks temp directories", "请继续", "Your PowerPoint file is ready.", staleTemp, []string{"nested.pptx"}, "Nested slide"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tmp := t.TempDir()
 			t.Setenv("TMPDIR", tmp)
 			h, user := workbenchFixture(t)
 			const sessionID = "deck-discovery"
-			if err := os.WriteFile(filepath.Join(tmp, "legacy.pptx"), deck, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if tc.sessionDir != "" {
-				dir := filepath.Join(assistantConversationRoot(user.ID, sessionID), tc.sessionDir)
-				if err := os.MkdirAll(dir, 0o700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(filepath.Join(dir, "session.pptx"), deck, 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
+			tc.setup(t, fixture{temp: tmp, session: assistantConversationRoot(user.ID, sessionID)})
 			h.generate = func(context.Context, string, domain.User) (string, error) { return tc.answer, nil }
 			body, err := json.Marshal(assistantRequest{SessionID: sessionID, Messages: []assistantMessage{{Role: "user", Content: tc.request}}})
 			if err != nil {
@@ -56,12 +107,19 @@ func TestWorkbenchChatDeckDiscovery(t *testing.T) {
 			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &reply) != nil {
 				t.Fatalf("chat returned %d: %s", rec.Code, rec.Body)
 			}
-			if tc.want == "" {
-				if len(reply.Images) != 0 || reply.Message != tc.answer {
-					t.Fatalf("ordinary reply collected a deck: %+v", reply)
+			var got []string
+			for _, image := range reply.Images {
+				got = append(got, image.Name)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("attachments=%v want %v (reply %q)", got, tc.want, reply.Message)
+			}
+			if tc.preview == "" {
+				if reply.Message != tc.answer {
+					t.Fatalf("ordinary reply changed: %q", reply.Message)
 				}
-			} else if len(reply.Images) != 1 || reply.Images[0].Name != tc.want || !strings.Contains(reply.Message, "Fixture slide") {
-				t.Fatalf("wanted %s and its slide preview, got %+v", tc.want, reply)
+			} else if !strings.Contains(reply.Message, tc.preview) {
+				t.Fatalf("slide preview missing %q: %q", tc.preview, reply.Message)
 			}
 		})
 	}
@@ -134,7 +192,7 @@ func TestTempDirDeckFiles(t *testing.T) {
 	inLF := mk("loopforge-x/c.pptx")
 	mk("unrelated/d.pptx")
 
-	got, err := tempDirDeckFiles()
+	got, err := tempDirDeckFiles(time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,8 +203,29 @@ func TestTempDirDeckFiles(t *testing.T) {
 		t.Fatalf("temp decks=%v want %v", got, want)
 	}
 
+	// With a window, only directories modified inside it are entered.
+	since := time.Now()
+	old := since.Add(-time.Hour)
+	for _, dir := range []string{"my-ppt-job", "Slides/a", "Slides", "loopforge-x"} {
+		if err := os.Chtimes(filepath.Join(root, dir), old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	added := mk("loopforge-x/added.pptx")
+	fresh := mk("ppt-new/e.pptx")
+	got, err = tempDirDeckFiles(since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(got)
+	want = []string{inLF, added, fresh, top}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("windowed temp decks=%v want %v", got, want)
+	}
+
 	t.Setenv("TMPDIR", filepath.Join(root, "does-not-exist"))
-	if _, err := tempDirDeckFiles(); err == nil {
+	if _, err := tempDirDeckFiles(time.Time{}); err == nil {
 		t.Fatal("expected error for missing temp dir")
 	}
 }
