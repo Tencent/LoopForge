@@ -149,6 +149,9 @@ function filteredIssues(){
 }
 
 function renderIssues(){
+  const canCreate=issueProjectWritable(state.projectFilter);
+  const newIssue=$('#newIssue');
+  if(newIssue)newIssue.disabled=!canCreate;
   const tapdImport=document.querySelector("#importTAPDIssue");if(tapdImport)tapdImport.hidden=!currentProject()?.tapdWorkspaceId;
   watchClarifyingIssues();
   const accessibleProjectIds=new Set((state.data.projects||[]).map(p=>p.id));
@@ -201,7 +204,7 @@ function issueKanbanCard(i){
   const isFailed=!conversationWorkspaceIssue(i,run)&&Boolean(run&&(['failed','cancelled'].includes(run.status)||issueHasFailedNode(run)));
   const needsConfirm=clarificationNeedsConfirm(i);
   const cardTone=needsConfirm?' needs-confirm':(isFailed?' needs-attention':'');
-  return `<article class="kanban-card${cardTone}" draggable="true" data-id="${escapeHTML(i.id)}">
+  return `<article class="kanban-card${cardTone}" draggable="${issueProjectWritable(i.projectId)}" data-id="${escapeHTML(i.id)}">
     <div class="kanban-card-top"><b>${escapeHTML(key)}</b>${issueSelectionCheckbox(i)}</div>
     <h4 title="${escapeHTML(i.title)}" data-i18n-data>${issueTitleMarkup(i.title)}</h4>
     <div class="kanban-card-meta">

@@ -1,10 +1,19 @@
+function issueProjectWritable(projectId){
+  const userId=Number(state.currentUser?.id);
+  if(!state.authRequired||!userId||isPlatformAdmin())return true;
+  const project=(state.data?.projects||[]).find(item=>item.id===projectId);
+  if(!project||(!project.ownerId&&!project.members?.length))return true;
+  return Number(project.ownerId)===userId||!!project.members?.some(member=>
+    Number(member.userId)===userId&&projectMemberRole(member.role)!=='viewer');
+}
 function issueCanClose(issue){
   return issue?.closureAllowed===true&&!issueClarifying(issue.id);
 }
 function issueCanDelete(issue){
-  return issue?.deletionAllowed===true&&!issueClarifying(issue.id);
+  return issue?.deletionAllowed===true&&issueProjectWritable(issue.projectId)&&!issueClarifying(issue.id);
 }
 function issueDeletionBlock(issue){
+  if(!issueProjectWritable(issue?.projectId))return{code:'viewer',reason:lfT('此项目仅可查看','Read-only access to this project')};
   if(issueClarifying(issue?.id))return{code:'clarifying',reason:'正在澄清，请先停止澄清后再删除'};
   if(issueCanDelete(issue))return null;
   return issue?.deletionBlock?.reason?issue.deletionBlock:{code:'unknown',reason:'暂时无法确认删除条件，请刷新后重试'};
@@ -458,12 +467,14 @@ function retriggerButton(issue,run,{ghost=false,cls}={}){
   return `<button type="button" class="${klass}" data-retrigger-issue="${escapeHTML(issue.id)}" title="整条 LOOP 从头再开一条新运行，旧记录保留">重新触发</button>`;
 }
 function triggerSOPButton(issue,{ghost=false,cls='button primary small',text='触发'}={}){
+  if(!issueProjectWritable(issue.projectId))return '';
   if(issueWithoutSOP(issue))return `<button class="${ghost?'button ghost small':cls}" data-chat-issue="${escapeHTML(issue.id)}" title="这条需求不使用 LOOP">去对话处理</button>`;
   if(issueExecutionBlocked(issue))return issueTrackerClosed(issue)&&!issueManuallyClosed(issue)?closedTrackerHint(issue):deliveredHint(issue);
   if(clarificationNeedsConfirm(issue))return `<button class="${ghost?'button ghost small':cls}" data-start-clarify title="请先确认澄清结论并写回原单">去确认结论</button>`;
   return `<button class="${ghost?'button ghost small':cls}" data-dispatch-issue="${escapeHTML(issue.id)}">${text}</button>`;
 }
 function issueActionButtons(i){
+  if(!issueProjectWritable(i.projectId))return `<button type="button" class="issue-act" data-open-issue="${escapeHTML(i.id)}">查看</button>`;
   const {task,run}=issueExecution(i),stage=issueCurrentStage(i),health=issueRunHealth(i);
   const more=`<button type="button" class="issue-act-more" data-issue-menu="${escapeHTML(i.id)}" title="更多操作" aria-label="更多操作"><svg class="agent-icon harness-icon" data-icon="more-horizontal" width="16" height="16" aria-hidden="true" focusable="false"></svg></button>`;
   // 对话工作区没有节点，查看打开需求详情里的对话交付，而不是空的运行页。
