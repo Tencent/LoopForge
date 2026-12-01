@@ -133,14 +133,19 @@ func TestIssuesMoreDirectHelpers(t *testing.T) {
 		WorkflowID: "new-wf", TapdID: "2", BaseBranch: "new",
 		RepositoryBranches: map[string]string{"r": "new"}, Priority: "high",
 	}
-	if detail := issueChangeDetail(before, after); !strings.Contains(detail, "状态") || !strings.Contains(detail, "优先级") {
+	detail, changes := issueChangeDetail(before, after)
+	if !strings.Contains(detail, "状态") || !strings.Contains(detail, "优先级") {
 		t.Fatalf("incomplete change detail: %q", detail)
 	}
-	if detail := issueChangeDetail(before, after); !strings.Contains(detail, "标题 old → new") || !strings.Contains(detail, `描述 "old" → "new"`) || !strings.Contains(detail, "优先级 low → high") {
+	if !strings.Contains(detail, "标题 old → new") || !strings.Contains(detail, `描述 "old" → "new"`) || !strings.Contains(detail, "优先级 low → high") {
 		t.Fatalf("missing before-and-after values: %q", detail)
 	}
+	if changes[2] != (domain.IssueFieldChange{Field: "描述", Before: "old", After: "new"}) {
+		t.Fatalf("description change = %+v", changes[2])
+	}
 	after.TapdID, after.BaseBranch = "", ""
-	if detail := issueChangeDetail(before, after); !strings.Contains(detail, "清除") || !strings.Contains(detail, "自动新建") {
+	detail, _ = issueChangeDetail(before, after)
+	if !strings.Contains(detail, "清除") || !strings.Contains(detail, "自动新建") {
 		t.Fatalf("clear detail: %q", detail)
 	}
 
@@ -209,6 +214,40 @@ func TestIssuesMoreDirectHelpers(t *testing.T) {
 	}
 	if _, err := parseIssueListInt("nope", 0); err == nil {
 		t.Fatal("invalid integer accepted")
+	}
+}
+
+func TestIssueAuditDetailStoresChangedMarkdown(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	const id = "markdown-audit"
+	prefix := strings.Repeat("前文内容\n", 1000)
+	issue := domain.Issue{ID: id, ProjectID: "platform", Title: "Long requirement", Description: prefix + "## Old", Priority: "medium", Status: "todo", Kind: "requirement", Source: "local"}
+	if err := f.s.PutIssue(issue); err != nil {
+		t.Fatal(err)
+	}
+	issue.Description = prefix + "## New"
+	recording := cvBRequest(t, f, http.MethodPut, "/api/issues", issue, true)
+	if recording.Code != http.StatusOK {
+		t.Fatalf("save: %d %s", recording.Code, recording.Body.String())
+	}
+	detail := cvBRequest(t, f, http.MethodGet, "/api/issues/"+id, nil, true)
+	var result struct {
+		Issue domain.Issue `json:"issue"`
+	}
+	if detail.Code != http.StatusOK || json.Unmarshal(detail.Body.Bytes(), &result) != nil {
+		t.Fatalf("detail: %d %s", detail.Code, detail.Body.String())
+	}
+	if len(result.Issue.Operations) != 1 || len(result.Issue.Operations[0].Changes) != 1 {
+		t.Fatalf("operations = %+v", result.Issue.Operations)
+	}
+	change := result.Issue.Operations[0].Changes[0]
+	if change.Field != "描述" || !change.Truncated ||
+		!strings.HasSuffix(change.Before, "## Old") || !strings.HasSuffix(change.After, "## New") {
+		t.Fatalf("description change = %+v", change)
+	}
+	list := cvBRequest(t, f, http.MethodGet, "/api/issues", nil, true)
+	if list.Code != http.StatusOK || strings.Contains(list.Body.String(), `"changes":`) || !strings.Contains(list.Body.String(), `"action":"update"`) {
+		t.Fatalf("list should keep only compact operation summaries: %d", list.Code)
 	}
 }
 

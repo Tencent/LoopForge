@@ -113,6 +113,31 @@ function fillReqWorkflow(preferred){
   if(selected)select.value=selected;
   window.enhanceSelect?.(select)?.refresh?.();
 }
+function renderReqWorkflowPreview(){
+  const preview=$('#reqWorkflowPreview');
+  if(!preview)return;
+  const id=selectedReqWorkflowId();
+  const workflow=(state.data?.workflows||[]).find(item=>item.id===id);
+  preview.hidden=!workflow;
+  const host=preview.querySelector('[data-req-workflow-content]');
+  if(!workflow||!preview.open){
+    host.replaceChildren();
+    return;
+  }
+  const repositories=reqProjectRepositories(),selected=selectedReqRepositoryIds();
+  const checks=selected.length?selected:[''];
+  const artifacts=sopDeclaredArtifacts(workflow);
+  host.innerHTML=`<h3>${lfT('流程步骤','Workflow steps')}</h3>${workflowStepsHTML(workflow)}
+    <h3>${lfT('已声明产物','Declared artifacts')}</h3>
+    ${artifacts.length?`<ul>${artifacts.map(({name})=>`<li>${escapeHTML(name)}</li>`).join('')}</ul>`:`<p>${lfT('所选流程没有显式声明产物。','This workflow has no declared artifacts.')}</p>`}
+    ${checks.map(()=>'<div class="sop-readiness req-workflow-check" data-req-workflow-check></div>').join('')}`;
+  host.querySelectorAll('[data-req-workflow-check]').forEach((check,index)=>{
+    const repositoryId=checks[index];
+    const repo=repositories.find(item=>item.id===repositoryId);
+    const heading=checks.length>1?lfT(`运行条件 · ${repo?.name||repositoryId}`,`Run requirements · ${repo?.name||repositoryId}`):undefined;
+    void renderWorkflowStartPreflight(check,workflow,{projectId:state.projectFilter,repositoryId,hideSteps:true,heading});
+  });
+}
 function reqUsesSOP(){
   return state.reqDelivery!=='none'&&runnableWorkflowOptions().length>0;
 }
@@ -134,6 +159,7 @@ function renderReqDelivery(){
   if(hint)hint.textContent=hasSOP?'按选定的 LOOP 流程跑，可手动或定时触发':'当前项目还没有可运行的 LOOP';
   const field=$('#reqWorkflowField');
   if(field)field.hidden=delivery!=='sop';
+  renderReqWorkflowPreview();
   hydrateReqIcons($('#reqDelivery'));
 }
 function setReqDelivery(delivery){
@@ -158,6 +184,7 @@ function setReqRepositoryIds(ids){
   const known=new Set(reqProjectRepositories().map(r=>r.id));
   host.dataset.ids=JSON.stringify([...new Set((ids||[]).filter(id=>known.has(id)))]);
   renderReqRepositoryPicker();
+  renderReqWorkflowPreview();
   persistRequirementComposer();
 }
 function renderReqRepositoryPicker(){
@@ -334,6 +361,7 @@ function clearRequirementComposer(){
 }
 function resetRequirementComposer(){
   Object.assign(state,{reqCreating:'',reqTarget:'local',reqDelivery:'sop'});
+  const preview=$('#reqWorkflowPreview');if(preview)preview.open=false;
   ['#reqBaseBranch','#chatInput'].forEach(id=>{const el=$(id);if(el)el.value=''});
   reqImages.splice(0).forEach(({url})=>URL.revokeObjectURL(url));
   renderReqImages();

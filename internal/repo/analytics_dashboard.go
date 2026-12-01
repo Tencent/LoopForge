@@ -62,6 +62,11 @@ func (r *AnalyticsRepo) analyticsDashboard(filter domain.AnalyticsFilter, runs [
 		date := bucket(run.CreatedAt)
 		point(date).SOPRuns++
 		switch run.Status {
+		case "waiting":
+			if analyticsWaitsForApproval(run) {
+				d.AwaitingApprovalRuns++
+				point(date).AwaitingApprovalRuns++
+			}
 		case "succeeded":
 			d.SucceededRuns++
 			point(date).SucceededRuns++

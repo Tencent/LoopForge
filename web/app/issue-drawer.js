@@ -17,7 +17,7 @@ function closeIssueDrawer(){
   const d=$('#issueDetailDrawer');if(d){d.classList.remove('open');d.setAttribute('aria-hidden','true')}
   if(running)toast('澄清继续在后台进行');
 }
-async function openIssueDetail(id,tab){
+async function openIssueDetail(id,tab,{scrollTop=0,saved=false}={}){
   if(!id)return;
   const issueId=String(id);
   const request=++issueDetailRequest;
@@ -26,7 +26,9 @@ async function openIssueDetail(id,tab){
   if(drawer&&drawer.parentElement!==document.body)document.body.appendChild(drawer);
   drawer.classList.add('open');
   drawer.setAttribute('aria-hidden','false');
-  $('#issueDetailBody').innerHTML='<div class="detail-empty">正在加载需求详情…</div>';
+  const body=$('#issueDetailBody'),feedback=$('#issueDetailStatus');
+  if(feedback)feedback.textContent=saved?lfT('需求已保存','Requirement saved'):'';
+  body.innerHTML='<div class="detail-empty">正在加载需求详情…</div>';
   try{
     const detail=await api(`/api/issues/${encodeURIComponent(issueId)}`);const issue=detail.issue;const comments=detail.comments||[];
     const localIssue=(state.data.issues||[]).find(i=>i.id===issueId);
@@ -59,6 +61,7 @@ async function openIssueDetail(id,tab){
     state.issueDetailTab=tab||(issueClarifying(issueId)||needsConfirm?'clarify':((health==='attention'||health==='active'||stage.key==='waiting')?'sop':'overview'));
     $$('#issueDetailTabs .drawer-tab').forEach(b=>b.classList.toggle('active',b.dataset.dtab===state.issueDetailTab));
     renderIssueDetailTab();
+    body.scrollTop=scrollTop;
     if(issueClarifying(issueId)){
       restoreIssueClarifyThinking(issueId);
       attachIssueClarifyStream(issueId);
@@ -176,8 +179,11 @@ function renderIssueDetailTab(){
   const clarifyKey=state.issueDetailTab==='clarify'?issueClarifyViewKey(issue,project):'';
   if(clarifyKey&&clarifyKey===renderedIssueClarifyKey&&host.querySelector?.('.clarify-workspace'))return;
   const clarifyDraft=clarifyKey?captureIssueClarifyDraft(host):null;
-  const panes={conversations:'<div class="detail-empty">正在加载关联会话…</div>',overview:overviewPane(issue,data),operations:operationsPane(issue),clarify:clarifyPane(issue,project),sop:sopPane(issue,data),artifacts:artifactsPane(data),delivery:deliveryPane(issue,data),acceptance:acceptancePane(issue,data),activity:activityPane(issue,data)};
+  const expandedOperations=new Set(Array.from(host.querySelectorAll('details[data-issue-operation][open]'),el=>el.dataset.issueOperation));
+  const operations=state.issueDetailTab==='operations'?operationsPane(issue):'';
+  const panes={conversations:'<div class="detail-empty">正在加载关联会话…</div>',overview:overviewPane(issue,data),operations,clarify:clarifyPane(issue,project),sop:sopPane(issue,data),artifacts:artifactsPane(data),delivery:deliveryPane(issue,data),acceptance:acceptancePane(issue,data),activity:activityPane(issue,data)};
   host.innerHTML=panes[state.issueDetailTab]||'<div class="detail-empty">暂无内容</div>';
+  host.querySelectorAll('details[data-issue-operation]').forEach(el=>{el.open=expandedOperations.has(el.dataset.issueOperation)});
   const commentForm=host.querySelector('[data-issue-comment]');
   if(commentForm){
     const input=commentForm.elements.body;
@@ -186,7 +192,12 @@ function renderIssueDetailTab(){
   }
   if(state.issueDetailTab==='conversations')void renderIssueConversations(issue,host);
   renderedIssueClarifyKey=clarifyKey;
-  host.querySelectorAll('[data-edit-issue]').forEach(b=>b.onclick=()=>{closeIssueDrawer();openIssue(issue);rememberIssueEditReturn(issue.id)});
+  host.querySelectorAll('[data-edit-issue]').forEach(b=>b.onclick=()=>{
+    const scrollTop=host.scrollTop;
+    closeIssueDrawer();
+    openIssue(issue);
+    rememberIssueEditReturn(issue.id,scrollTop);
+  });
   host.querySelectorAll('[data-dispatch-issue]').forEach(b=>b.onclick=()=>triggerIssue(b.dataset.dispatchIssue,b.dataset.workflow));
   host.querySelectorAll('[data-retrigger-issue]').forEach(b=>b.onclick=()=>retriggerIssue(b.dataset.retriggerIssue,b.dataset.workflow));
   host.querySelectorAll('[data-chat-issue]').forEach(b=>b.onclick=()=>openIssueInChatById(b.dataset.chatIssue));
@@ -562,9 +573,10 @@ function overviewPane(issue,data){
   actions+=issueProgressActionsHTML(issue,run,{includeIssueActions:true});
 
   const ch=convo?conversationHeadState(issue):null;
-  const banner=ch?`<div class="issue-outcome conv-outcome ${escapeHTML(ch.tone)}"><span class="conv-outcome-kicker">对话交付</span><b>${escapeHTML(ch.label)}</b><p>${escapeHTML(ch.hint||'')}</p><div class="issue-outcome-actions">${actions}</div></div>`
-    :`<div class="issue-outcome ${out.key}"><b>${escapeHTML(out.title)}</b><p>${escapeHTML(out.body)}</p><div class="issue-outcome-actions">${actions}</div></div>`;
-  const facts=`<div class="detail-grid">${drawerFact('责任人',issueAssigneeName(issue)||'未指定')}${drawerFact('优先级',issuePriorityLabel(issue.priority))}${drawerFact('来源',issueSourceLabel(issue))}${metricsIssueSource(issue)==='local'?drawerFact('统计关联 TAPD',escapeHTML(issue.tapdId||'未绑定（仍参与统计）')):''}${drawerFact('触发方式',escapeHTML(issueTriggerLabel(issue,data,convo)))}${drawerFact('关联 LOOP',convo?'无 · 对话里直接改代码':(issueWithoutSOP(issue)?'不使用 LOOP':escapeHTML(workflow?.name||'未关联')))}${drawerFact('代码仓库',escapeHTML(repo?.name||'未绑定'))}${convo?drawerFact('工作分支',escapeHTML(conversationWorkBranchNames(issue,data)||'—')):drawerFact('继续开发分支',escapeHTML(storedIssueWorkBranch(issue)||'自动新建'))}</div>`;
+  const actionRegion=`<div class="issue-outcome-actions" role="group" aria-label="${lfT('需求操作','Requirement actions')}">${actions}</div>`;
+  const banner=ch?`<div class="issue-outcome conv-outcome ${escapeHTML(ch.tone)}"><span class="conv-outcome-kicker">对话交付</span><b>${escapeHTML(ch.label)}</b><p>${escapeHTML(ch.hint||'')}</p>${actionRegion}</div>`
+    :`<div class="issue-outcome ${out.key}"><b>${escapeHTML(out.title)}</b><p>${escapeHTML(out.body)}</p>${actionRegion}</div>`;
+  const facts=`<h3>${lfT('需求信息','Requirement information')}</h3><div class="detail-grid">${drawerFact('责任人',escapeHTML(issueAssigneeName(issue)||'未指定'))}${drawerFact('优先级',issuePriorityLabel(issue.priority))}${drawerFact('来源',issueSourceLabel(issue))}${metricsIssueSource(issue)==='local'?drawerFact('统计关联 TAPD',escapeHTML(issue.tapdId||'未绑定（仍参与统计）')):''}${drawerFact('触发方式',escapeHTML(issueTriggerLabel(issue,data,convo)))}${drawerFact('关联 LOOP',convo?'无 · 对话里直接改代码':(issueWithoutSOP(issue)?'不使用 LOOP':escapeHTML(workflow?.name||'未关联')))}${drawerFact('代码仓库',escapeHTML(repo?.name||'未绑定'))}${convo?drawerFact('工作分支',escapeHTML(conversationWorkBranchNames(issue,data)||'—')):drawerFact('继续开发分支',escapeHTML(storedIssueWorkBranch(issue)||'自动新建'))}</div>`;
   const description=issue.description?`<div class="markdown-body">${renderRequirementMarkdown(issue.description)}</div>`:'';
   const images=(data.images||[]).map(image=>{
     const url=`/api/issues/${encodeURIComponent(issue.id)}/images/${encodeURIComponent(image.id)}`;
@@ -893,7 +905,12 @@ function sopDeliveryPane(issue,data){
   const repoFacts=deliveryRepoFacts(issue,repos);
   const frozenBranches=[...new Set(frozen.map(r=>r.baseBranch).filter(Boolean))];
   const ctx=run?.executionContext;
-  const runFacts=`<div class="detail-grid">${drawerFact('Run ID',run?run.id.slice(-14):'—')}${drawerFact('Task ID',data.task?data.task.id.slice(-10):'—')}${drawerFact('触发方式',escapeHTML(taskTriggerInfo(data.task).label))}${drawerFact('状态',run?`<span class="status ${runDisplayStatusClass(run)}">${runDisplayStatus(run)}</span>`:'—')}${drawerFact('执行仓库',escapeHTML(frozen.map(r=>r.name).filter(Boolean).join('、')||'—'))}${drawerFact('冻结目标主分支',escapeHTML(frozenBranches.join('、')||'—'))}${drawerFact('Trace ID',ctx?.traceId?ctx.traceId.slice(-14):'—')}</div>`;
+  const clarificationInput={
+    included:lfT('含本次运行的澄清结论','Includes a clarification conclusion'),
+    not_ready:lfT('发起时结论尚未就绪','Conclusion was pending at launch'),
+    missing:lfT('发起时没有结论','No conclusion at launch')
+  }[ctx?.clarificationInput?.status];
+  const runFacts=`<div class="detail-grid">${drawerFact('Run ID',run?run.id.slice(-14):'—')}${drawerFact('Task ID',data.task?data.task.id.slice(-10):'—')}${drawerFact('触发方式',escapeHTML(taskTriggerInfo(data.task).label))}${drawerFact('状态',run?`<span class="status ${runDisplayStatusClass(run)}">${runDisplayStatus(run)}</span>`:'—')}${drawerFact('执行仓库',escapeHTML(frozen.map(r=>r.name).filter(Boolean).join('、')||'—'))}${drawerFact('冻结目标主分支',escapeHTML(frozenBranches.join('、')||'—'))}${clarificationInput?drawerFact(lfT('澄清输入','Clarification input'),clarificationInput):''}${drawerFact('Trace ID',ctx?.traceId?ctx.traceId.slice(-14):'—')}</div>`;
   return `<div class="detail-section"><h3>代码仓库与分支${repos.length>1?`<span class="sub">${repos.length} 个仓库</span>`:''}</h3>${repoFacts}</div><div class="detail-section"><h3>交付运行上下文<span class="sub">发起时冻结的仓库与 Trace 关联</span></h3>${run?runFacts+'<div style="margin-top:10px"><button class="button ghost small" data-open-run="'+escapeHTML(run.id)+'">查看运行详情与产物 →</button></div>':'<div class="detail-empty">尚未发起交付运行</div>'}</div>${run?.input?`<div class="detail-section"><h3>任务输入</h3><div class="detail-desc">${escapeHTML(run.input)}</div></div>`:''}`;
 }
 // Execution order of a LOOP's nodes, same rule as orderNodesByEdges in
@@ -964,14 +981,17 @@ function issueOperationOrigin(op){
   const named=(op.actorSenderName||'').trim();
   return `${channel} ${named?`${named}（${sender}）`:sender}`;
 }
+function issueOperationKey(op){return `${op.at}:${op.action}`}
 function issueOperationEntries(issue){
   const stored=(issue?.operations||[]).map(op=>({
+    id:issueOperationKey(op),
     t:new Date(op.at).getTime(),
     action:op.action||'',
     actor:op.actor||'',
     origin:issueOperationOrigin(op),
     label:issueOperationLabel(op.action),
-    detail:op.detail||''
+    detail:op.detail||'',
+    changes:Array.isArray(op.changes)?op.changes:[]
   })).filter(op=>!Number.isNaN(op.t));
   const inferred=[];
   if(issue?.createdAt&&!stored.some(op=>op.action==='create')){
@@ -985,6 +1005,16 @@ function issueOperationEntries(issue){
 function operationsPane(issue){
   const rows=issueOperationEntries(issue).map(e=>{
     const who=e.origin?(e.actor?`${e.origin}（平台账号 ${e.actor}）`:e.origin):e.actor;
+    if(e.action==='update'&&(e.changes.length||e.detail)){
+      const fields=e.changes.map(change=>change.field);
+      const changes=e.changes.map(change=>`<div class="issue-audit-field"><b>${escapeHTML(change.field)}</b><div class="issue-audit-values">
+        <div><small>${lfT('修改前','Before')}</small><pre data-i18n-skip>${escapeHTML(change.before||lfT('（空）','(Empty)'))}</pre></div>
+        <div><small>${lfT('修改后','After')}</small><pre data-i18n-skip>${escapeHTML(change.after||lfT('（空）','(Empty)'))}</pre></div>
+      </div>${change.truncated?`<small>${lfT('仅保留变更处的部分内容。','An excerpt around the change was recorded.')}</small>`:''}</div>`).join('');
+      const contents=changes||`<p>${lfT('这条历史记录保存的是变更摘要。','This earlier entry contains a change summary.')}</p><p class="issue-operation-detail" data-i18n-skip>${escapeHTML(e.detail)}</p>`;
+      return `<div class="activity-row"><time>${formatActivityTime(e.t)}</time><b>${escapeHTML(e.label)}</b><div>${who?`<p>${escapeHTML(who)}</p>`:''}
+        <details class="issue-audit-changes" data-issue-operation="${escapeHTML(e.id)}"><summary>${lfT('查看变更','View changes')}${fields.length?` · <span data-i18n-skip>${escapeHTML(fields.join(lfT('、',', ')))}</span>`:''}</summary>${contents}</details></div></div>`;
+    }
     const detail=[who,e.detail].filter(Boolean).join(' · ');
     return `<div class="activity-row"><time>${formatActivityTime(e.t)}</time><b>${escapeHTML(e.label)}</b><p class="issue-operation-detail">${escapeHTML(detail||'—')}</p></div>`;
   }).join('');

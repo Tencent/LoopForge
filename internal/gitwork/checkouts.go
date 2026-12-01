@@ -121,7 +121,7 @@ func ExistingSOPCheckout(ctx context.Context, dir, remote string) (bool, error) 
 	if !info.IsDir() {
 		return false, fmt.Errorf("检出路径 %q 不是普通目录", filepath.Base(dir))
 	}
-	if gitDir, err := os.Lstat(filepath.Join(dir, ".git")); err == nil && gitDir.IsDir() {
+	if gitDir, err := os.Lstat(filepath.Join(dir, ".git")); err == nil && (gitDir.IsDir() || gitDir.Mode().IsRegular()) {
 		origin, err := checkoutGit(ctx, dir, "config", "--local", "--no-includes", "--get", "remote.origin.url")
 		if err != nil || !SameCheckoutOrigin(origin, remote) {
 			return false, fmt.Errorf("检出目录 %q 已有其他来源的仓库", filepath.Base(dir))
@@ -209,17 +209,39 @@ func CleanupLocalSOPBranch(ctx context.Context, dir, branch, fallbackBranch stri
 // hooks, pager, editor, askpass, credential helpers); config reads skip
 // includes. Checkout uses the same restrictions and never forces a switch.
 func checkoutGit(ctx context.Context, dir string, args ...string) (string, error) {
+	gitDir, commonDir := filepath.Join(dir, ".git"), ""
+	gitArgs := []string{"--git-dir=.git", "--work-tree=."}
+	if info, err := os.Lstat(gitDir); err == nil && info.Mode().IsRegular() {
+		root, checkout, err := openCheckoutWorkspace(ctx, dir)
+		if err != nil {
+			return "", err
+		}
+		defer root.Close()
+		metadata, err := workspaceCheckoutMetadata(root, checkout)
+		if err != nil {
+			return "", err
+		}
+		gitArgs, err = linkedWorktreeGitArgs(checkout, metadata)
+		if err != nil {
+			return "", err
+		}
+		gitDir, commonDir = filepath.Join(root.Name(), metadata.dir), filepath.Join(root.Name(), metadata.common)
+	}
 	if run := workspaceExecutor(ctx); run != nil {
-		out, err := run(ctx, dir, WorkspaceCommand{Args: append([]string{"--git-dir=.git", "--work-tree=."}, args...), StdoutOnly: true})
+		out, err := run(ctx, dir, WorkspaceCommand{Args: append(gitArgs, args...), StdoutOnly: true})
 		return strings.TrimSpace(out), err
 	}
-	out, err := checkoutCommand(ctx, dir, args...).Output()
+	cmd := checkoutCommand(ctx, dir, gitDir, args...)
+	if commonDir != "" {
+		cmd.Env = append(cmd.Env, "GIT_COMMON_DIR="+commonDir)
+	}
+	out, err := cmd.Output()
 	return strings.TrimSpace(string(out)), err
 }
 
-func checkoutCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
+func checkoutCommand(ctx context.Context, dir, gitDir string, args ...string) *exec.Cmd {
 	base := []string{
-		"--git-dir=" + filepath.Join(dir, ".git"), "--work-tree=" + dir,
+		"--git-dir=" + gitDir, "--work-tree=" + dir,
 		"-c", "safe.directory=*",
 		"-c", "core.fsmonitor=",
 		"-c", "core.hooksPath=" + os.DevNull,

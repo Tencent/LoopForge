@@ -8,16 +8,16 @@ function syncRunModalKnowledgeSummary(){
   }
   if(reset)reset.hidden=override===null||override===undefined;
 }
-function openRunModal(workflowId,{dependenciesOnly=false}={}){
+function openRunModal(workflowId,{dependenciesOnly=false,projectId=state.projectFilter||currentProject()?.id||'',repositoryId}={}){
   const select=$('#runWorkflowChoice'),workflows=runnableWorkflowOptions();
   const chosen=(state.data?.workflows||[]).find(w=>w.id===workflowId)||state.workflow?.id===workflowId&&state.workflow;
   if(chosen&&!workflows.some(w=>w.id===chosen.id)&&(dependenciesOnly||!chosen.revision))workflows.unshift(chosen);
   select.innerHTML=workflows.map(w=>`<option value="${escapeHTML(w.id)}" ${w.id===workflowId?'selected':''}>${escapeHTML(w.name)}</option>`).join('')||'<option value="">暂无可运行 LOOP</option>';
   select.disabled=dependenciesOnly;
-  const project=currentProject(),projectId=state.projectFilter||project?.id||'';
+  const project=(state.data?.projects||[]).find(p=>p.id===projectId);
   const repository=$('#runRepositoryChoice');
   repository.innerHTML=`<option value="">${lfT('使用任务工作区','Use task workspace')}</option>`+(state.data?.repositories||[]).filter(r=>r.projectId===projectId).map(r=>`<option value="${escapeHTML(r.id)}">${escapeHTML(r.name||r.id)}</option>`).join('');
-  repository.value=project?.defaultRepositoryId||'';
+  repository.value=repositoryId??project?.defaultRepositoryId??'';
   if(!repository.value)repository.value='';
   $('#runModalTitle').textContent=dependenciesOnly?lfT('运行依赖','Run dependencies'):lfT('发起流程运行','Start a workflow run');
   $('#runModalTaskFields').hidden=dependenciesOnly;
@@ -29,7 +29,7 @@ function openRunModal(workflowId,{dependenciesOnly=false}={}){
   const refBtn=$('#runKnowledgeRefsBtn');
   if(refBtn)refBtn.onclick=()=>{
     if(typeof window.editKnowledgeRefs!=='function')return toast(lfT('知识库选择器尚未加载','The knowledge base picker has not loaded yet'));
-    window.editKnowledgeRefs(currentProject()?.id||state.projectFilter||'',state.runModalKnowledgeRefs||[],refs=>{
+      window.editKnowledgeRefs(state.runModalProjectId,state.runModalKnowledgeRefs||[],refs=>{
       state.runModalKnowledgeRefs=refs;
       syncRunModalKnowledgeSummary();
     });
@@ -56,8 +56,8 @@ function syncRunModalPreflight(){
     projectId:state.runModalProjectId,
     repositoryId,
     showSteps:true,
-    draft:current&&(state.workflowDirty||!workflow.revision),
-    onSaved:syncRunModalPreflight,
+    draft:current&&!flowReadOnly(workflow)&&(state.workflowDirty||!workflow.revision),
+    onSaved:state.runModalDependenciesOnly?undefined:syncRunModalPreflight,
     onResult:ready=>{
       if(button.getAttribute('aria-busy')!=='true')button.disabled=!ready||state.runModalDependenciesOnly;
     }

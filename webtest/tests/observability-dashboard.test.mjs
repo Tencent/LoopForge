@@ -242,21 +242,32 @@ test('weekly Run tracing loads full data and separates in-period traces from cum
   const app=await loadApp({lang:'en'});t.after(app.close);prepare(app);
   const data=snapshot('7');
   data.dashboard.deliveredIssues=7;
-  data.dashboard.trend=[{date:'2026-W49',sopRuns:2,succeededRuns:2,sopDelivered:2}];
-  data.runTraces=[{runId:'run-current',traceId:'trace-current',createdAt:'2026-12-01T00:00:00Z',status:'waiting'},
-    {runId:'run-prior',traceId:'trace-prior',createdAt:'2026-11-24T00:00:00Z',status:'succeeded'}];
+  data.dashboard.trend=[{date:'2026-W49',sopRuns:2,succeededRuns:0,awaitingApprovalRuns:1,sopDelivered:2}];
+  data.runTraces=[{runId:'run-current',traceId:'trace-current',createdAt:'2026-12-01T00:00:00Z',status:'waiting',awaitingApproval:true,approvalSteps:['Review changes']},
+    {runId:'run-paused',traceId:'trace-paused',createdAt:'2026-12-01T00:00:00Z',status:'waiting',paused:true},
+    {runId:'run-prior',traceId:'trace-prior',createdAt:'2026-11-24T00:00:00Z',status:'waiting',awaitingApproval:true}];
   data.nodes=[{key:'review',name:'Review',runs:1,nodeStatuses:{pending:1},startedNodes:0}];
   app.router.get(/^\/api\/analytics\?/,call=>call.url.searchParams.get('scope')==='overview'?{...data,runTraces:[],nodes:[]}:data);
   await app.evaluate(`state.obsTrendGrain='week';state.obsPeriodKey='2026-W49';refreshObs()`);
   assert.equal(stat(app,'delivered'),'2');
+  assert.equal(stat(app,'sop-success'),'—');
   app.document.querySelector('[data-obs-jump="traces"]').click();
   await settle(8);
   const detail=app.document.querySelector('#obsDetail');
   assert.ok(detail);
   assert.ok(detail.querySelector('tbody [title="trace-current"]'));
+  assert.equal(detail.querySelector('[data-open-run="run-current"] .status').textContent,'Awaiting approval');
+  assert.equal(detail.querySelector('[data-open-run="run-paused"] .status').textContent,'Paused');
   assert.equal(detail.querySelector('tbody [title="trace-prior"]'),null);
   assert.ok(app.router.calls.some(call=>call.path==='/api/analytics'&&call.url.searchParams.get('projectId')==='project-1'&&call.url.searchParams.get('grain')==='week'&&!call.url.searchParams.has('scope')));
-  detail.querySelector('[data-obs-detail="nodes"]').click();
+  const waiting=app.document.querySelector('[data-obs-jump="waiting"]');
+  assert.equal(waiting.textContent,'1 awaiting approval');
+  waiting.click();
+  await settle(4);
+  assert.deepEqual([...app.document.querySelectorAll('#obsDetail tbody [data-open-run]')].map(row=>row.dataset.openRun),['run-current']);
+  assert.match(app.document.querySelector('#obsDetail tbody').textContent,/Awaiting a decision · Review changes/);
+  assert.equal(app.document.querySelector('#obsDetail tbody button').textContent,'Review pending items');
+  app.document.querySelector('#obsDetail [data-obs-detail="nodes"]').click();
   assert.match(app.document.querySelector('#obsDetail tbody').textContent,/Not started 1/);
   assert.match(app.document.querySelector('#obsDetail .obs-dtable-title').textContent,/All time for the current filters/);
 });

@@ -176,16 +176,16 @@ const homeStarters = [
     id: "quick-access",
     icon: "sparkles",
     tone: "blue",
-    title: "快速接入",
-    description: "首次派发需求时，先连接项目、仓库和模型，选定默认交付流程。",
-    action: "打开接入向导",
+    title: "项目快速接入",
+    description: "为首次派发准备项目、仓库和模型，选定默认交付流程。",
+    action: "新建或接入项目",
   },
   {
     id: "environment",
     icon: "terminal",
     tone: "violet",
-    title: "配置运行环境",
-    description: "需要运行代码时，先检查项目的执行机器、容器镜像和隔离环境。",
+    title: "检查运行环境",
+    description: "列出运行代码所需的机器、镜像和沙箱，找到缺少的配置。",
     action: "填入环境检查问题",
     guidance: "补充要运行的仓库和命令，再发送给助手。",
     prompt:
@@ -196,7 +196,7 @@ const homeStarters = [
     icon: "workflow",
     tone: "green",
     title: "选用交付流程（LOOP）",
-    description: "按需求选用产品、前端或后端流程，了解各步骤由哪些角色完成。",
+    description: "得到产品、前端或后端的流程建议，以及步骤分工和交付方式。",
     action: "填入流程选择问题",
     guidance: "补充需求和验收标准，再发送给助手。",
     prompt:
@@ -685,6 +685,11 @@ export default function App() {
   const typedModel = chat.executor && chat.model?.startsWith(`${chat.executor}:`) ? chat.model.slice(chat.executor.length + 1) : chat.model;
   const modelLabel =
     (hasComposerExecutor && (selectedModel?.name || typedModel)?.replace(/^Claude-/, "").replace(/^GPT-/, "")) || "模型";
+  const codeBuddyCredentialAction = chat.executor === "codebuddy" && chat.user && !chat.user.isGuest ? {
+    label: chat.user.codeBuddyApiKeyConfigured ? "管理个人 CodeBuddy Key" : "配置个人 CodeBuddy Key",
+    hint: chat.sponsored ? "当前可使用平台启用的共享模型。添加个人 Key 可使用个人账号的模型。" : "",
+    run: () => openCredentialSettings("codeBuddyApiKey"),
+  } : undefined;
   // The CLI switch is only for a conversation that has not started. A reply
   // in flight, or one already saved, keeps that CLI; another CLI needs a new chat.
   const lockedExecutorId = chat.session
@@ -698,11 +703,12 @@ export default function App() {
     chat.projects,
     chat.user,
     chat.session,
+    chat.projectId,
   );
   const projectActions = [
     {
       id: "new-project",
-      label: "新建项目",
+      label: "新建或接入项目",
       icon: "plus",
       onSelect: () => setQuickAccessOpen(true),
     },
@@ -2872,6 +2878,8 @@ export default function App() {
                       disabled={composerLoading || !hasComposerExecutor}
                       value={chat.model}
                       label={modelLabel}
+                      credentialSource={chat.modelCredentialSource}
+                      credentialAction={codeBuddyCredentialAction}
                       onCustomModel={chat.canEnterCustomModel ? (id) => chat.setModel(`${chat.executor}:${id}`) : undefined}
                       open={menu?.type === "model"}
                       onOpenChange={(open) => setMenu(open ? { type: "model" } : null)}
@@ -2944,8 +2952,8 @@ export default function App() {
           <section className="home-starters" aria-label="可以这样开始">
             <p className="home-section-heading">
               {chat.projectId
-                ? "直接描述任务，让助手分析需求、修改代码或整理交付文档。第一次派发时，可按下方顺序准备。"
-                : "直接在上方输入问题。个人对话无法检查项目的仓库和流程，使用下面的项目引导前请先选择或新建项目。"}
+                ? "描述任务，获取可执行的步骤、配置草稿或交付流程建议。需要多个角色分工时，可用 LOOP 按步骤交付。"
+                : "输入问题即可获得建议或草稿。要检查代码仓库与交付流程，先选择项目，也可以通过快速接入新建。"}
             </p>
             <div className="home-starter-grid">
               {homeStarters.map((starter, index) => (

@@ -2,6 +2,47 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadApp, settle } from '../lib/load-app.mjs';
 
+test('draft configuration locates its gate without a save and the AI drawer restores the viewport', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.post('/api/runs/preflight', call => ({
+    workflowId: call.body.workflowId, responsibleUser: 'Test owner', repositories: [],
+  }));
+  app.evaluate(`
+    switchView('flow');
+    Object.defineProperties($('#canvas'), {clientWidth:{value:840}, clientHeight:{value:500}});
+    state.workflow={id:'unsaved-check',projectId:state.projectFilter,name:'Draft check',status:'draft',
+      nodes:[
+        {id:'plan',name:'Plan',type:'script',script:'true',position:{x:40,y:40}},
+        {id:'gate',name:'Review',type:'approval',position:{x:1100,y:80}},
+        {id:'deliver',name:'Deliver',type:'script',script:'true',position:{x:2200,y:40}}
+      ],edges:[
+        {id:'plan-review',source:'plan',target:'gate',when:'success'},
+        {id:'review-deliver',source:'gate',target:'deliver',when:'success'}
+      ]};
+    state.workflowDirty=true;
+    setFlowView('check');
+  `);
+  await settle(6);
+  const request = app.router.calls.find(call => call.method === 'POST' && call.path === '/api/runs/preflight');
+  assert.equal(request.body.draft.nodes[1].name, 'Review');
+  assert.equal(app.router.calls.some(call => call.method === 'PUT' && call.path === '/api/workflows'), false);
+  const gate = app.document.querySelector('[data-check-node="gate"]');
+  assert.match(gate.closest('.flow-check-item').textContent, /上游连接Plan.*确认后继续Deliver/s);
+  gate.click();
+  await settle(6);
+  assert.equal(app.evaluate('state.selectedNode'), 'gate');
+  assert.ok(app.evaluate('flowViewport.zoom >= .7'));
+  assert.match(app.document.querySelector('#properties .flow-gate-connections').textContent, /Plan.*Deliver/s);
+
+  app.evaluate(`flowViewport._set({x:71,y:58,zoom:1.08});flowViewport.apply();setAIOrchestratorOpen(true);`);
+  await settle(6);
+  assert.ok(app.evaluate('flowViewport.zoom >= .7'));
+  app.evaluate(`setAIOrchestratorOpen(false)`);
+  await settle(6);
+  assert.equal(app.evaluate('JSON.stringify([flowViewport.x,flowViewport.y,flowViewport.zoom,state.selectedNode])'), '[71,58,1.08,"gate"]');
+});
+
 test('flow designer adds, duplicates, connects, rejects, renames, arranges, and removes nodes', async (t) => {
   const app = await loadApp();
   t.after(app.close);

@@ -9,6 +9,38 @@ function enhanceIssueFilters(){
   ['#issueStatusFilter','#issueAssigneeFilter','#issueRunFilter','#sourceFilter'].forEach(sel=>window.enhanceSelect?.($(sel)));
 }
 
+const issueFilterKeys=['issueStatusFilter','issueAssigneeFilter','issueRunFilter','sourceFilter'];
+function captureIssueListSettings(){
+  return {
+    projectId:state.projectFilter,
+    filters:Object.fromEntries(issueFilterKeys.map(key=>[key,state[key]||''])),
+    query:state.issueQuery,
+    search:$('#issueSearch')?.value||'',
+    page:state.listPages?.issues||1,
+    view:state.issueView
+  };
+}
+function restoreIssueListSettings(snapshot){
+  Object.assign(state,snapshot.filters,{issueQuery:snapshot.query});
+  const search=$('#issueSearch');
+  if(search)search.value=snapshot.search;
+  state.listPages.issues=snapshot.page;
+  setIssueView(snapshot.view,false);
+  for(const key of issueFilterKeys){
+    const select=$('#'+key);
+    if(!select)continue;
+    select.value=snapshot.filters[key];
+    window.enhanceSelect?.(select)?.refresh?.();
+  }
+  renderIssues();
+}
+function clearIssueListFilters(){
+  restoreIssueListSettings({
+    filters:Object.fromEntries(issueFilterKeys.map(key=>[key,''])),
+    query:'',search:'',page:1,view:state.issueView
+  });
+}
+
 // Items keep the click handlers app.js assigns; the menu only adds open/close
 // and keyboard behaviour around them.
 function bindIssueHeadingMenu(){
@@ -163,8 +195,27 @@ function renderIssues(){
   const projectIssues=state.projectFilter
     ?(state.data.issues||[]).filter(i=>i.projectId===state.projectFilter)
     :(state.data.issues||[]).filter(i=>!i.projectId||accessibleProjectIds.has(i.projectId));
-  renderProjectContext(projectIssues);
+  renderProjectContext(projectIssues, state.issueSnapshotReady);
   renderIssueAssigneeFilter(projectIssues);
+  const loadStatus=$('#issueLoadStatus');
+  const board=$('#issueBoard');
+  if(loadStatus){
+    const error=Boolean(state.issueSnapshotError);
+    loadStatus.hidden=state.issueSnapshotReady&&!error&&!refreshIssuesPending;
+    loadStatus.querySelector('[data-issue-load-message]').textContent=error
+      ? state.issueSnapshotReady?lfT('刷新失败，显示上次加载的需求。','Refresh failed. Showing the last loaded requirements.'):lfT('无法加载需求。','Could not load requirements.')
+      : state.issueSnapshotReady?lfT('正在刷新需求…','Refreshing requirements…'):lfT('正在加载需求…','Loading requirements…');
+    const retry=loadStatus.querySelector('[data-issue-retry]');
+    retry.hidden=!error;
+    retry.onclick=()=>refreshIssues();
+  }
+  board.setAttribute('aria-busy',String(!state.issueSnapshotReady&&!state.issueSnapshotError));
+  if(!state.issueSnapshotReady){
+    board.classList.remove('kanban-mode');
+    board.replaceChildren();
+    renderIssueBulkActions([]);
+    return;
+  }
   const statusSel=$('#issueStatusFilter');if(statusSel&&statusSel.value!==state.issueStatusFilter)statusSel.value=state.issueStatusFilter||'';
   const issues=filteredIssues();
   syncIssueSelection(issues);
@@ -172,7 +223,6 @@ function renderIssues(){
   const visibleIssues=paged?paged.items:issues;
   renderIssueBulkActions(visibleIssues);
   $$('[data-issue-view]').forEach(b=>b.classList.toggle('active',b.dataset.issueView===state.issueView));
-  const board=$('#issueBoard');
   board.classList.toggle('kanban-mode',state.issueView==='kanban');
   const noProjects=!(state.data.projects||[]).length;
   const filtered=!!(state.sourceFilter||state.issueAssigneeFilter||state.issueStatusFilter||state.issueRunFilter);
@@ -191,7 +241,7 @@ function renderIssues(){
   }
   const keyWidth=issueKeyColumnWidth(paged.items);
   const pager=pagerHTML('issues',paged)||(paged.total?`<nav class="pager pager-summary" aria-label="分页"><span class="pager-meta">共 ${paged.total} 条</span></nav>`:'');
-  board.innerHTML=`<div class="issue-table-card"><div class="issue-table-scroll"><div class="issue-table${state.issueSelectionMode?' issue-table-selectable':''}" data-page-anchor="issues" style="--issue-col-key:${keyWidth}"><div class="issue-table-row issue-table-head" role="row">${state.issueSelectionMode?`<div class="issue-select-cell">${issueSelectAllCheckbox('全选本页可删除的需求')}</div>`:''}<span>编号</span><span>标题</span><span>来源</span><span>责任人</span><span>仓库</span><span>优先级</span><span>关联 LOOP</span><span>当前环节</span><span>进度</span><span>操作</span></div><div class="issue-table-body">${paged.items.map(issueRow).join('')||empty}</div></div></div>${pager}</div>`;
+  board.innerHTML=`<div class="issue-table-card"><div class="issue-table-scroll"><div class="issue-table${state.issueSelectionMode?' issue-table-selectable':''}" data-page-anchor="issues" style="--issue-col-key:${keyWidth}"><div class="issue-table-row issue-table-head" role="row">${state.issueSelectionMode?`<div class="issue-select-cell">${issueSelectAllCheckbox('全选本页可删除的需求')}</div>`:''}<span>编号</span><span>标题</span><span>来源</span><span>责任人</span><span>仓库</span><span>优先级</span><span>关联 LOOP</span><span>需求状态</span><span>当前环节</span><span>进度</span><span>操作</span></div><div class="issue-table-body">${paged.items.map(issueRow).join('')||empty}</div></div></div>${pager}</div>`;
   $$('.issue-table-row[data-id]').forEach(el=>el.onclick=()=>openIssueDetail(el.dataset.id));
   bindIssueRowActions(board);
   bindPager(board);
@@ -440,12 +490,55 @@ function issueRow(i){
   const rowTone=needsConfirm?' needs-confirm':(isFailed?' needs-attention':'');
   const owner=issueOwnerSummary(i);
   const pri=i.priority||'medium',status=issueStatusText(i);
-  const statusNote=state.issueStatusFilter&&status!==stage.label?`<small><span>需求状态</span> · <span>${escapeHTML(status)}</span></small>`:'';
-  return `<div class="issue-table-row${rowTone}" role="row" data-id="${escapeHTML(i.id)}">${state.issueSelectionMode?`<div class="issue-select-cell">${issueSelectionCheckbox(i)}</div>`:''}<div class="issue-key-cell" title="${escapeHTML(String(issueKeyLabel(i)||''))}">${issueKeyMarkup(i)}</div><div class="issue-title-cell">${issueTitleMarkup(i.title)}</div><div class="issue-source-cell">${issueSourceMarkup(i)}</div><div class="issue-assignee-cell" title="${escapeHTML(owner)}">${issueOwnerAvatar(i)}<span class="issue-assignee-name">${escapeHTML(owner)}</span></div><div class="issue-repository-cell" title="${escapeHTML(issueRepos.map(r=>r.name).join('、')||'未绑定')} · ${escapeHTML(i.baseBranch||repo?.defaultBranch||'')}">${escapeHTML(repoLabel)}</div><div class="issue-priority-cell">${issuePriorityMarkup(pri)}</div><div class="issue-workflow-cell" title="${escapeHTML(sop)}">${escapeHTML(sop)}${laneDots}</div><div class="issue-stage-cell ${stage.key}" title="${escapeHTML(stage.hint)}">${issueStageBadge(stage)}${statusNote}</div><div class="issue-progress-cell${progressCls}" title="${escapeHTML(progressTitle)}"><b>${escapeHTML(progressText)}</b><span class="issue-progress-track"><i style="width:${trackWidth}%"></i></span></div><div class="issue-actions-cell">${issueActionButtons(i)}</div></div>`;
+  return `<div class="issue-table-row${rowTone}" role="row" data-id="${escapeHTML(i.id)}">${state.issueSelectionMode?`<div class="issue-select-cell">${issueSelectionCheckbox(i)}</div>`:''}<div class="issue-key-cell" title="${escapeHTML(String(issueKeyLabel(i)||''))}">${issueKeyMarkup(i)}</div><div class="issue-title-cell">${issueTitleMarkup(i.title)}</div><div class="issue-source-cell">${issueSourceMarkup(i)}</div><div class="issue-assignee-cell" title="${escapeHTML(owner)}">${issueOwnerAvatar(i)}<span class="issue-assignee-name">${escapeHTML(owner)}</span></div><div class="issue-repository-cell" title="${escapeHTML(issueRepos.map(r=>r.name).join('、')||'未绑定')} · ${escapeHTML(i.baseBranch||repo?.defaultBranch||'')}">${escapeHTML(repoLabel)}</div><div class="issue-priority-cell">${issuePriorityMarkup(pri)}</div><div class="issue-workflow-cell" title="${escapeHTML(sop)}">${escapeHTML(sop)}${laneDots}</div><div class="issue-status-cell" title="${escapeHTML(status)}">${escapeHTML(status)}</div><div class="issue-stage-cell ${stage.key}" title="${escapeHTML(stage.hint)}">${issueStageBadge(stage)}</div><div class="issue-progress-cell${progressCls}" title="${escapeHTML(progressTitle)}"><b>${escapeHTML(progressText)}</b><span class="issue-progress-track"><i style="width:${trackWidth}%"></i></span></div><div class="issue-actions-cell">${issueActionButtons(i)}</div></div>`;
 }
 
 let refreshIssuesPending=null;
-async function refreshIssues(){if(refreshIssuesPending)return refreshIssuesPending;refreshIssuesPending=(async()=>{try{const opt={silent:true};const [issues,tasks,runs]=await Promise.all([api('/api/issues',opt),api('/api/tasks',opt),api('/api/runs',opt)]);state.data.issues=issues;state.data.tasks=tasks;state.data.runs=runs;updateApprovalBadge();renderIssues();if(state.drawerOpen&&state.issueDetailData?.issue?.id){const curId=state.issueDetailData.issue.id,updatedIssue=issues.find(i=>i.id===curId);if(updatedIssue){const curTask=latestIssueTask(updatedIssue),curRunId=curTask?.runId||latestIssueRun(updatedIssue,curTask)?.id,curRun=curRunId?(runs||[]).find(r=>r.id===curRunId):null;const keepClarifyStream=state.issueDetailTab==='clarify'&&(state.issueDetailData.issue.clarification?.status||'')==='analyzing'&&(updatedIssue.clarification?.status||'')==='analyzing';state.issueDetailData.issue=updatedIssue;state.issueDetailData.task=curTask;if(curRun){const previous=state.issueDetailData.run;state.issueDetailData.run=previous?.id===curRun.id&&previous.workflowSnapshot?.nodes?.length?{...previous,...curRun,workflowSnapshot:previous.workflowSnapshot}:curRun;}try{const snap=await api(`/api/issues/${encodeURIComponent(curId)}/requirement`,opt);if(snap)state.issueDetailData.requirement=snap}catch(e){}if(!keepClarifyStream)renderIssueDetailTab()}}}catch(e){toast(e.message)}finally{refreshIssuesPending=null}})();return refreshIssuesPending}
+function refreshIssues(){
+  if(refreshIssuesPending)return refreshIssuesPending;
+  const opt={silent:true};
+  state.issueSnapshotError='';
+  refreshIssuesPending=Promise.all([api('/api/issues',opt),api('/api/tasks',opt),api('/api/runs',opt)])
+    .then(results=>{
+      const [issues,tasks,runs]=results.map(result=>result===null?[]:result);
+      if(![issues,tasks,runs].every(Array.isArray))throw new Error(lfT('需求数据格式无效','Invalid requirement data'));
+      Object.assign(state.data,{issues,tasks,runs});
+      state.issueSnapshotReady=true;
+      updateApprovalBadge();
+      refreshOpenIssue(issues,runs,opt);
+    })
+    .catch(error=>{
+      state.issueSnapshotError=error.message||lfT('无法加载需求','Could not load requirements');
+      if(activeViewName()!=='issues')toast(state.issueSnapshotError,'err');
+    })
+    .finally(()=>{refreshIssuesPending=null;renderIssues()});
+  if(activeViewName()==='issues')renderIssues();
+  return refreshIssuesPending;
+}
+async function refreshOpenIssue(issues,runs,opt){
+  const detail=state.issueDetailData;
+  if(!state.drawerOpen||!detail?.issue?.id)return;
+  const id=detail.issue.id,item=issues.find(entry=>entry.id===id);
+  if(!item)return;
+  const previousChanges=new Map((detail.issue.operations||[]).filter(op=>op.changes?.length).map(op=>[issueOperationKey(op),op.changes]));
+  const operations=item.operations?.map(op=>({...op,changes:op.changes||previousChanges.get(issueOperationKey(op))}))??detail.issue.operations;
+  const issue={...item,operations};
+  const task=latestIssueTask(issue);
+  const runId=task?.runId||latestIssueRun(issue,task)?.id;
+  const run=runId?runs.find(item=>item.id===runId):null;
+  const keepClarifyStream=state.issueDetailTab==='clarify'&&detail.issue.clarification?.status==='analyzing'&&issue.clarification?.status==='analyzing';
+  detail.issue=issue;
+  detail.task=task;
+  if(run){
+    const previous=detail.run;
+    detail.run=previous?.id===run.id&&previous.workflowSnapshot?.nodes?.length?{...previous,...run,workflowSnapshot:previous.workflowSnapshot}:run;
+  }
+  try{
+    const snapshot=await api(`/api/issues/${encodeURIComponent(id)}/requirement`,opt);
+    if(snapshot&&detail.issue===issue)detail.requirement=snapshot;
+  }catch{}
+  if(!keepClarifyStream&&state.drawerOpen&&state.issueDetailData===detail&&detail.issue===issue)renderIssueDetailTab();
+}
 function fillIssueRepositories(projectId,selected){
   const f=$('#issueForm'),project=(state.data.projects||[]).find(p=>p.id===projectId),repos=(state.data.repositories||[]).filter(r=>r.projectId===projectId),box=$('#issueRepoChecks');
   if(!box)return;
@@ -511,9 +604,13 @@ function fillIssueAssignees(projectId,value=''){
 }
 // Editing from the detail drawer goes back to it, on the tab it came from,
 // after save or cancel; editing from the list stays on the list.
-function rememberIssueEditReturn(issueId){state.issueEditReturn={id:String(issueId),tab:state.issueDetailTab||''}}
+function rememberIssueEditReturn(issueId,scrollTop){state.issueEditReturn={id:String(issueId),tab:state.issueDetailTab||'',scrollTop}}
 function takeIssueEditReturn(id){const back=state.issueEditReturn;state.issueEditReturn=null;return back&&(!id||back.id===String(id))?back:null}
-function returnFromIssueEdit(id){const back=takeIssueEditReturn(id);if(back)openIssueDetail(back.id,back.tab||undefined);return !!back}
+function returnFromIssueEdit(id,saved=false){
+  const back=takeIssueEditReturn(id);
+  if(back)openIssueDetail(back.id,back.tab||undefined,{scrollTop:back.scrollTop,saved});
+  return !!back;
+}
 // The close button, Escape and the backdrop all cancel the editor the same way.
 function cancelIssueEdit(){$('#issueModal').classList.remove('open');returnFromIssueEdit()}
 function openIssue(issue=null){
@@ -726,6 +823,7 @@ async function persistIssue(issue){
   if(bound)payload.externalRef=bound;
   else if(payload.externalRef&&!(payload.externalRef.externalId||payload.externalRef.externalIid))delete payload.externalRef;
   delete payload.syncTarget;
+  delete payload.operations;
   const isNew=!id;
   if(isNew){
     const target=issue.syncTarget||document.querySelector('#issueForm [name="syncTarget"]:checked')?.value;
@@ -736,7 +834,20 @@ async function persistIssue(issue){
   rememberIssue(saved, id);
   return saved;
 }
-async function saveIssue(e){e.preventDefault();const button=e.currentTarget.querySelector('button[type="submit"]');try{button.disabled=true;button.textContent='正在保存…';const saved=await persistIssue(issueFromForm());state.selectedIssue=saved.id;const back=takeIssueEditReturn(saved.id);$('#issueModal').classList.remove('open');renderIssues();if(back)openIssueDetail(saved.id,back.tab||undefined);toast('需求已保存')}catch(err){toast(err.message)}finally{button.disabled=false;button.textContent='保存'}}
+async function saveIssue(e){
+  e.preventDefault();
+  const button=e.currentTarget.querySelector('button[type="submit"]');
+  try{
+    button.disabled=true;
+    button.textContent='正在保存…';
+    const saved=await persistIssue(issueFromForm());
+    state.selectedIssue=saved.id;
+    $('#issueModal').classList.remove('open');
+    renderIssues();
+    if(!returnFromIssueEdit(saved.id,true))toast('需求已保存');
+  }catch(err){toast(err.message)}
+  finally{button.disabled=false;button.textContent='保存'}
+}
 async function dispatchIssue(){
   const button=$('#dispatchIssue'),form=$('#issueForm');
   if(button.disabled)return;

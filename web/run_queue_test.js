@@ -126,8 +126,8 @@ async function main() {
   const machinePaths=[];
   const machine=load({state:{selectedRun:'auto',runners:[{id:'m',name:'local',ownerUserId:9}]},escapeHTML:String,
     api:async path=>{machinePaths.push(path);return [{id:'shared',name:'Team machine',ownerUserId:3}]}},
-  ['runnerConcurrencyLabel','runExecutionChipHTML','loadRunMachineMetadata','queuedRunCalloutHTML']);
-  assert.match(machine.runExecutionChipHTML({executionContext:{executionMode:'runner',executionRunnerId:'m'}}),/执行机器 local/);
+  ['runnerConcurrencyLabel','runSandboxDetails','runExecutionChipHTML','loadRunMachineMetadata','queuedRunCalloutHTML']);
+  assert.match(machine.runExecutionChipHTML({executionContext:{executionMode:'runner',executionRunnerId:'m'},workflowSnapshot:{sandboxProfileId:'native'}}),/自托管 Runner · local · 沙箱 native/);
   assert.match(machine.runnerConcurrencyLabel({runLimit:0}),/不限同时运行数/);
   assert.match(machine.runnerConcurrencyLabel({runLimit:3}),/最多同时运行 3 条/);
   machine.state.runners[0].runLimit=4;
@@ -141,13 +141,13 @@ async function main() {
   assert.match(machine.queuedRunCalloutHTML({status:'queued'}),/平台所有项目共用名额，默认 10 条/);
   auto.status='running';
   auto.executionContext.executionMode='cloud';
-  assert.match(machine.runExecutionChipHTML(auto),/自动分配 · 平台云端/);
+  assert.match(machine.runExecutionChipHTML(auto),/自动分配 · 平台服务端执行/);
   auto.executionContext.executionMode='runner';
   auto.executionContext.executionRunnerId='pool-backend';
-  assert.match(machine.runExecutionChipHTML(auto),/自动分配 · 平台云端/);
+  assert.match(machine.runExecutionChipHTML(auto),/自动分配 · 执行机器（Runner） · pool-backend/);
   auto.executionContext.executionRunnerId='shared';
   auto.concurrencyExempt=true;
-  assert.match(machine.runExecutionChipHTML(auto),/自动分配 · Team machine/);
+  assert.match(machine.runExecutionChipHTML(auto),/自动分配 · 自托管 Runner · Team machine/);
 
   const limitUI=load({escapeHTML:s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))},['platformRunnerLabel','runnerRunLimitHTML']);
   assert.equal(limitUI.runnerRunLimitHTML({id:'cloud',ownerUserId:0}),'','platform machines have no per-machine limit');

@@ -74,6 +74,7 @@ type workspaceRepositoryDetail struct {
 
 type workspaceLocation struct {
 	MachineName string `json:"machineName"`
+	Kind        string `json:"kind"`
 	HostPath    string `json:"hostPath,omitempty"`
 
 	showHostPath bool
@@ -84,11 +85,11 @@ func (h *runsHandlers) nativeWorkspaceLocation(r *http.Request, run domain.Run, 
 		return nil
 	}
 	if runnerID == "" {
-		return &workspaceLocation{MachineName: domain.PlatformRunnerName, showHostPath: h.isPlatformAdmin(r)}
+		return &workspaceLocation{MachineName: domain.PlatformRunnerName, Kind: "platform", showHostPath: h.isPlatformAdmin(r)}
 	}
 	runner, ok := h.repo.Runner(runnerID)
 	if !ok {
-		return &workspaceLocation{MachineName: runnerID}
+		return &workspaceLocation{MachineName: runnerID, Kind: "runner"}
 	}
 	name := runner.Name
 	if strings.TrimSpace(name) == "" {
@@ -99,7 +100,7 @@ func (h *runsHandlers) nativeWorkspaceLocation(r *http.Request, run domain.Run, 
 	if runner.OwnerUserID == 0 {
 		showHostPath = h.isPlatformAdmin(r)
 	}
-	return &workspaceLocation{MachineName: name, showHostPath: showHostPath}
+	return &workspaceLocation{MachineName: name, Kind: "runner", showHostPath: showHostPath}
 }
 
 func workspaceRepositoryDetails(run domain.Run) []workspaceRepositoryDetail {
@@ -331,6 +332,7 @@ func (h *runsHandlers) respondWorkspaceUnavailable(c *gin.Context, run, owner do
 		return
 	}
 	payload := workspaceUnavailablePayload(run, reason)
+	payload["unavailableStatus"] = status
 	if owner.ID != "" {
 		if runnerID := h.engine.RunExecutionRunner(owner); runnerID != "" || owner.WorkspaceHost != "" {
 			if location := h.nativeWorkspaceLocation(c.Request, run, runnerID); location != nil {

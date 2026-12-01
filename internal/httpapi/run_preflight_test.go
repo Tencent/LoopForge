@@ -71,9 +71,25 @@ func TestWorkflowRunPreflightIsReadOnly(t *testing.T) {
 	manual := requestJSON[engine.SOPRunPreflight](t, handler, http.MethodPost, "/api/runs/preflight", req, http.StatusOK)
 	issueCheck := requestJSON[engine.SOPRunPreflight](t, handler, http.MethodPost, "/api/issues/"+issue.ID+"/dispatch-preflight", nil, http.StatusOK)
 	for _, check := range []engine.SOPRunPreflight{manual, issueCheck} {
-		if check.Blocker != "" || check.WorkflowID != workflow.ID || len(check.Repositories) != 1 || check.Repositories[0] != repository.Name || len(check.Warnings) == 0 {
+		if check.Blocker != "" || check.WorkflowID != workflow.ID || check.ResponsibleUser == "" || len(check.Repositories) != 1 || check.Repositories[0] != repository.Name || len(check.Warnings) == 0 {
 			t.Fatalf("wrong readiness for selected repository: %+v", check)
 		}
+	}
+	savedWorkflow, _ := store.Workflow(workflow.ID)
+	draft := savedWorkflow
+	draft.Nodes = []domain.WorkflowNode{{ID: "gate", Name: "Draft gate", Type: "approval"}}
+	req["draft"] = draft
+	preview := requestJSON[engine.SOPRunPreflight](t, handler, http.MethodPost, "/api/runs/preflight", req, http.StatusOK)
+	if preview.Blocker != "" || len(preview.Steps) != 1 || preview.Steps[0].Name != "Draft gate" {
+		t.Fatalf("preflight did not inspect the unsaved steps: %+v", preview)
+	}
+	requestJSON[map[string]string](t, handler, http.MethodPost, "/api/runs", req, http.StatusBadRequest)
+	draft.ProjectID = "another-project"
+	req["draft"] = draft
+	requestJSON[map[string]string](t, handler, http.MethodPost, "/api/runs/preflight", req, http.StatusBadRequest)
+	storedWorkflow, _ := store.Workflow(workflow.ID)
+	if storedWorkflow.Revision != savedWorkflow.Revision || storedWorkflow.Nodes[0].ID != "build" {
+		t.Fatalf("draft preflight modified the saved workflow: %+v", storedWorkflow)
 	}
 	storedIssue, _ := store.Issue(issue.ID)
 	if storedIssue.Status != originalIssue.Status || storedIssue.AssigneeUserID != originalIssue.AssigneeUserID ||

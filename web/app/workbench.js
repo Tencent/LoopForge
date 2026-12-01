@@ -789,9 +789,18 @@ function credentialGroupHTML(group,user){
 function credentialPanelHTML(user){
   const hasCLI=CREDENTIAL_KINDS.some(kind=>kind.group==='model'&&credentialConfigured(kind,user));
   return `<div class="credential-list">
+    <div class="credential-task-preparation" data-i18n-skip>
+      <div><b data-credential-configured-count>${credentialConfiguredCount(user)}</b>
+      <p>${lfT('按任务和执行方式选择所需凭据。访问私有仓库或推送代码时，检查对应仓库的授权。','Add credentials as needed for the task and execution method. Check repository access when using a private repository or pushing code.')}</p></div>
+      <button type="button" class="button ghost small" data-credential-check-workflow>${lfT('到流程模板检查运行条件','Check run requirements in templates')}</button>
+    </div>
     ${CREDENTIAL_GROUPS.map(group=>credentialGroupHTML(group,user)).join('')}
     ${hasCLI?`<section class="credential-group credential-defaults" aria-labelledby="credentialDefaultsTitle" data-credential-defaults>${credentialDefaultsHeader()}<p class="credential-default-status" role="status">正在读取执行器…</p></section>`:''}
   </div>`;
+}
+function credentialConfiguredCount(user){
+  const count=CREDENTIAL_KINDS.filter(kind=>credentialConfigured(kind,user)).length;
+  return lfT(`已添加 ${count} 类个人凭据`,`${count} personal credential ${count===1?'type':'types'} configured`);
 }
 function credentialGitRowsHTML(http,ssh,showGitHub){
   return [...http.filter(item=>item.host!=='github.com'||!showGitHub).map(item=>({...item,kind:'http'})),...ssh.map(item=>({...item,kind:'ssh'}))].map(item=>{
@@ -1089,6 +1098,8 @@ function setCredentialButtonBusy(button,label){
 function storeCredentialUser(saved){
   const users=state.data.users||(state.data.users=[]),index=users.findIndex(u=>Number(u.id)===Number(saved.id));
   if(index>=0)users[index]=saved;else users.push(saved);
+  const count=$('#credentialPanel [data-credential-configured-count]');
+  if(count)count.textContent=credentialConfiguredCount(credentialUser());
 }
 function notifyCredentialsChanged(){
   $('#chatNextFrame')?.contentWindow?.postMessage({type:'agentflow-credentials-changed'},location.origin);
@@ -1225,6 +1236,7 @@ function activateCredentialRow(row){
 function bindCredentialPanel(panel){
   panel.onclick=event=>{
     const target=event.target;
+    if(target.closest('[data-credential-check-workflow]'))return switchView('sops');
     const git=target.closest('[data-credential-git-kind]');
     if(git)return git.dataset.credentialGitKind==='ssh'?openGitSSHKeys('',{id:git.dataset.credentialGitId}):openGitHTTPCredentials({id:git.dataset.credentialGitId});
     const eye=target.closest('[data-credential-eye]');if(eye)return toggleCredentialSecret(eye);

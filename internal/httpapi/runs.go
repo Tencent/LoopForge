@@ -153,13 +153,19 @@ func (h *runsHandlers) runs(c *gin.Context) {
 	}
 	if r.Method == http.MethodPost {
 		var req struct {
-			WorkflowID    string                 `json:"workflowId"`
-			Input         string                 `json:"input"`
-			ProjectID     string                 `json:"projectId"`
-			RepositoryID  *string                `json:"repositoryId,omitempty"`
-			KnowledgeRefs *[]domain.KnowledgeRef `json:"knowledgeRefs,omitempty"`
+			WorkflowID    string                     `json:"workflowId"`
+			Input         string                     `json:"input"`
+			ProjectID     string                     `json:"projectId"`
+			RepositoryID  *string                    `json:"repositoryId,omitempty"`
+			KnowledgeRefs *[]domain.KnowledgeRef     `json:"knowledgeRefs,omitempty"`
+			Draft         *domain.WorkflowDefinition `json:"draft,omitempty"`
 		}
 		if !decode(c, &req) {
+			return
+		}
+		preflight := c.FullPath() == "/api/runs/preflight"
+		if req.Draft != nil && !preflight {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "请先保存草稿再发起运行"})
 			return
 		}
 		req.ProjectID = strings.TrimSpace(req.ProjectID)
@@ -228,8 +234,17 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		if scopedWorkflow {
 			executionContext.SharedScheduleID, executionContext.SharedScheduleVersion = scope.Version.ID, scope.Version.Version
 		}
-		if c.FullPath() == "/api/runs/preflight" {
-			check, err := h.engine.PreflightSOPRun(r.Context(), req.WorkflowID, repositories, executionContext)
+		if preflight {
+			var check engine.SOPRunPreflight
+			var err error
+			if draft := req.Draft; draft != nil {
+				if !h.authorizePreflightDraft(c, draft, req.WorkflowID, req.ProjectID, workflow, workflowFound) {
+					return
+				}
+				check, err = h.engine.PreflightSOPDefinition(r.Context(), *draft, repositories, executionContext)
+			} else {
+				check, err = h.engine.PreflightSOPRun(r.Context(), req.WorkflowID, repositories, executionContext)
+			}
 			if err != nil {
 				check.Blocker = err.Error()
 			}
@@ -250,6 +265,45 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		return
 	}
 }
+
+func (h *runsHandlers) authorizePreflightDraft(c *gin.Context, draft *domain.WorkflowDefinition, workflowID, projectID string, stored domain.WorkflowDefinition, exists bool) bool {
+	if workflowID == "" || draft.ID != workflowID || projectID == "" ||
+		(!stored.Generic && (draft.ProjectID != projectID || (exists && stored.ProjectID != projectID))) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请选择草稿所属项目后检查运行条件"})
+		return false
+	}
+	if stored.Generic && !h.isPlatformAdmin(c.Request) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "只有平台管理员可以检查内置模板的未保存草稿"})
+		return false
+	}
+	draft.Generic, draft.Shared = stored.Generic, stored.Shared
+	if draft.Generic {
+		draft.ProjectID = stored.ProjectID
+	}
+	draft.Status = "draft"
+	if exists {
+		draft.Status = stored.Status
+	}
+	if !draft.Generic {
+		if err := h.repo.ValidateWorkflowAgentScopes(*draft); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return false
+		}
+	}
+	if !draft.AutoSelectSandbox {
+		profile, found := h.repo.Sandbox(draft.SandboxProfileID)
+		if !found || !domain.CatalogVisible(profile.ProjectID, profile.Shared, projectID) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "所选运行沙箱在当前项目不可用，请重新选择"})
+			return false
+		}
+	}
+	if err := h.repo.ValidateWorkflowSharing(*draft); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return false
+	}
+	return true
+}
+
 func (h *runsHandlers) run(c *gin.Context) {
 	id := c.Param("id")
 	switch c.FullPath() {
@@ -586,17 +640,9 @@ func slimWorkflowSnapshot(wf domain.WorkflowDefinition) domain.WorkflowDefinitio
 func expandedTelemetryEvent(event domain.TelemetryEvent) domain.TelemetryEvent {
 	safe := slimTelemetryEvent(event)
 	safe.Message = clipRunText(event.Message, 64<<10)
-	// The conversation needs the normalized tool identity, not arbitrary raw
-	// provider attributes. Preserve only the published file's public metadata.
+	// The conversation needs the normalized tool identity, not raw provider
+	// attributes.
 	safe.Tool = event.Tool
-	if event.Category == "artifact" && event.Name == "artifact.published" {
-		safe.Attributes = map[string]any{}
-		for _, key := range []string{"artifactId", "path", "mediaType", "size"} {
-			if value, ok := event.Attributes[key]; ok {
-				safe.Attributes[key] = value
-			}
-		}
-	}
 	return safe
 }
 
@@ -614,6 +660,15 @@ func slimTelemetryEvent(e domain.TelemetryEvent) domain.TelemetryEvent {
 	} else if e.Name == "knowledge.call" {
 		safe := map[string]any{}
 		for _, key := range []string{"knowledgeReadId", "attempt", "query", "targets", "hits", "origin"} {
+			if value, ok := e.Attributes[key]; ok {
+				safe[key] = value
+			}
+		}
+		e.Attributes = safe
+		e.Source = domain.TelemetrySource{Adapter: e.Source.Adapter, Protocol: e.Source.Protocol}
+	} else if e.Category == "artifact" && e.Name == "artifact.published" {
+		safe := map[string]any{}
+		for _, key := range []string{"artifactId", "path", "mediaType", "size"} {
 			if value, ok := e.Attributes[key]; ok {
 				safe[key] = value
 			}

@@ -69,3 +69,30 @@ func TestSOPPreflightChecksSelectedRunnerBeforeStarting(t *testing.T) {
 		t.Fatal("preflight created a run")
 	}
 }
+
+func TestSOPPreflightUnconditionalRepositorySteps(t *testing.T) {
+	wf := domain.WorkflowDefinition{
+		Nodes: []domain.WorkflowNode{
+			{ID: "route", DefaultTarget: "fallback"}, {ID: "optional"}, {ID: "fallback"},
+			{ID: "always"}, {ID: "join-all"}, {ID: "join-any", JoinRule: "none_failed_min_one_success"},
+		},
+		Edges: []domain.WorkflowEdge{
+			{Source: "route", Target: "optional", Condition: &domain.WorkflowCondition{Type: "route"}},
+			{Source: "route", Target: "fallback"},
+			{Source: "route", Target: "always"},
+			{Source: "always", Target: "join-all"}, {Source: "optional", Target: "join-all"},
+			{Source: "always", Target: "join-any"}, {Source: "optional", Target: "join-any"},
+		},
+	}
+	results := unconditionalSOPSteps(wf)
+	for _, id := range []string{"route", "always", "join-any"} {
+		if !results[id] {
+			t.Errorf("%s is an unconditional step", id)
+		}
+	}
+	for _, id := range []string{"optional", "fallback", "join-all"} {
+		if results[id] {
+			t.Errorf("%s is a conditional step", id)
+		}
+	}
+}

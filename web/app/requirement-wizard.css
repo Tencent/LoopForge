@@ -270,6 +270,12 @@
 
 /* ---------- 表单通用 ---------- */
 #requirementModal .req-field { min-width: 0; }
+#requirementModal .req-workflow-preview { margin-top:8px; color:var(--hui-secondary); font-size:12px; }
+#requirementModal .req-workflow-preview > summary { width:fit-content; cursor:pointer; }
+#requirementModal .req-workflow-preview h3 { margin:10px 0 4px; font-size:12px; color:var(--hui-text); }
+#requirementModal .req-workflow-preview :is(ol, ul) { margin:4px 0; padding-inline-start:20px; }
+#requirementModal .req-workflow-preview p { margin:4px 0; }
+#requirementModal .req-workflow-check { margin-top:8px; }
 #requirementModal .req-f-label {
   display: flex;
   align-items: center;

@@ -300,15 +300,14 @@ function runStatusBadgeHTML(r){
 }
 function runTriggerChip(task){const info=taskTriggerInfo(task);return `<span class="run-chip" title="${escapeHTML(info.title||'触发来源')}">${escapeHTML(info.label)}</span>`}
 function runWorkspaceReclaimed(r){const at=String(r?.workspaceCleanedAt||'');return Boolean(at)&&!at.startsWith('0001-')}
+function runRecordDeletable(r){return r.status!=='queued'&&(!['running','waiting'].includes(r.status)||r.pauseRequested)}
 function runRowHTML(r,workflows){
   const p=runProgress(r),ctx=runContext(r),group=runIsGroupMode(r),sop=r.workflowSnapshot?.name||workflows.find(w=>w.id===r.workflowId)?.name||r.workflowId,title=ctx.issue?.title||sop||'自由协作';
-  const isPaused=Boolean(r.pauseRequested||r.status==='paused');
-  const isDeletable=r.status!=='queued'&&(!['running','waiting'].includes(r.status)||isPaused);
   const sep='<span class="run-sep">·</span>';
   const meta=group?`<span>${relativeTime(r.createdAt)}</span>${runTriggerChip(ctx.task)}`:`${ctx.issue?`<span class="run-ref">${escapeHTML(issueKeyFor(ctx.issue,ctx.project))}</span>${sep}`:''}<span class="run-meta-sop">${escapeHTML(sop)}</span>${sep}<span>${relativeTime(r.createdAt)}</span>${runTriggerChip(ctx.task)}`;
   const progress=group?'<div class="run-row-progress is-empty">—</div>':`<div class="run-row-progress"><span class="run-progress-text">${p.done}/${p.total}</span><div class="run-progress tone-${runStatusTone(r)}"><i style="width:${p.pct}%"></i></div></div>`;
   const time=group?'<span class="run-row-time"></span>':`<span class="run-row-time" title="${escapeHTML(runTimingTitle(r))}">${runElapsed(r)}</span>`;
-  const actions=`<button type="button" class="run-row-action run-view-btn" data-view-run="${escapeHTML(r.id)}" aria-label="查看详情" title="查看详情">${runIconSlot('eye',15)}</button>${isDeletable?`<button type="button" class="run-row-action run-del-btn" data-delete-run="${escapeHTML(r.id)}" aria-label="删除记录" title="删除记录">${runIconSlot('trash',15)}</button>`:''}`;
+  const actions=`<button type="button" class="run-row-action run-view-btn" data-view-run="${escapeHTML(r.id)}" aria-label="查看详情" title="查看详情">${runIconSlot('eye',15)}</button>`;
   return `<div class="run-card run-row ${state.selectedRun===r.id?'active':''}" data-id="${escapeHTML(r.id)}" role="listitem" tabindex="0">${runIconSlot(group?'chat':'workflow',15,'run-glyph')}<div class="run-row-main"><b class="run-row-title" title="${escapeHTML(title)}" data-i18n-data>${escapeHTML(title)}</b><div class="run-row-meta">${r.workflowSnapshot?.generic?'<span class="run-chip">通用</span>':''}${meta}</div></div><span class="run-row-status">${runStatusBadgeHTML(r)}</span>${progress}${time}<div class="run-row-actions">${actions}</div></div>`;
 }
 function renderRunFilterCounts(base){
@@ -316,15 +315,35 @@ function renderRunFilterCounts(base){
   for(const r of base)for(const k of RUN_FILTER_KEYS)if(runMatchesFilter(r,k))counts[k]++;
   $$('#runFilters [data-run-filter]').forEach(btn=>{
     const key=btn.dataset.runFilter,n=counts[key]||0,count=btn.querySelector('.sliding-tab-count');
+    const active=key===(state.runFilter||'all');
+    btn.classList.toggle('active',active);
+    btn.setAttribute('aria-selected',String(active));
     if(count&&count.textContent!==String(n))count.textContent=String(n);
     btn.classList.toggle('is-zero',!n);
     btn.classList.toggle('is-warn',n>0&&(key==='paused'||key==='waiting'));
     btn.classList.toggle('is-danger',n>0&&key==='failed');
   });
 }
+function openScopedRunList(filter='all',workflowId=''){
+  state.runFilter=filter;
+  state.runWorkflowFilter=workflowId;
+  state.runQuery='';
+  $('#runSearch').value='';
+  resetListPage('runs');
+  if(activeViewName()==='runs')showRunList();else switchView('runs');
+}
 function renderRuns(){
-  renderRunOverview();const workflows=catalogWorkflows();$('#runWorkflowFilter').innerHTML='<option value="">全部 LOOP</option>'+workflows.map(w=>`<option value="${escapeHTML(w.id)}" ${state.runWorkflowFilter===w.id?'selected':''}>${escapeHTML(w.name)}</option>`).join('');
   const projectRuns=sortRunsDescending(scopedRuns(sopRuns(state.data.runs)));
+  const workflows=new Map(catalogWorkflows().map(w=>[w.id,w]));
+  for(const run of projectRuns){
+    if(!run.workflowId||workflows.has(run.workflowId))continue;
+    const workflow=(state.data.workflows||[]).find(w=>w.id===run.workflowId);
+    workflows.set(run.workflowId,{id:run.workflowId,name:workflow?.name||run.workflowSnapshot?.name||run.workflowId});
+  }
+  const selected=(state.data.workflows||[]).find(w=>w.id===state.runWorkflowFilter);
+  if(selected&&!workflows.has(selected.id))workflows.set(selected.id,selected);
+  renderRunOverview();
+  $('#runWorkflowFilter').innerHTML='<option value="">全部 LOOP</option>'+[...workflows.values()].map(w=>`<option value="${escapeHTML(w.id)}" ${state.runWorkflowFilter===w.id?'selected':''}>${escapeHTML(w.name)}</option>`).join('');
   let base=projectRuns;
   if(state.runWorkflowFilter)base=base.filter(r=>r.workflowId===state.runWorkflowFilter);
   if(state.runQuery)base=base.filter(r=>{const ctx=runContext(r);return `${r.id} ${r.input} ${r.workflowSnapshot?.name||''} ${ctx.issue?.title||''}`.toLowerCase().includes(state.runQuery)});
@@ -351,22 +370,25 @@ function renderRuns(){
   renderRunFilterCounts(base);
   const runs=base.filter(r=>runMatchesFilter(r,state.runFilter||'all'));
   $('#runListCount')&&($('#runListCount').textContent=`${runs.length} 条`);const list=$('#runList');
-  const focusedRow=document.activeElement?.closest?.('#runList .run-card'),focusedPart=focusedRow&&['.run-view-btn','.run-del-btn'].find(s=>document.activeElement.matches(s));
+  const focusedRow=document.activeElement?.closest?.('#runList .run-card'),focusedPart=focusedRow&&document.activeElement.matches('.run-view-btn')?'.run-view-btn':'';
   const pagedRuns=paginateList('runs', runs);
   const hasFilters=Boolean(state.runWorkflowFilter||state.runQuery||(state.runFilter&&state.runFilter!=='all'));
   const empty=projectRuns.length&&hasFilters
-    ? ['search',lfT('没有匹配的运行','No matching runs'),lfT('清除筛选条件，或换一个关键词。','Clear the filters or try another search term.')]
-    : ['workflow',lfT('当前范围还没有运行记录','No runs in this scope yet'),lfT('从需求派发 LOOP 后，可在这里查看进度和交付结果。','Start a LOOP from a requirement to see its progress and deliverables here.')];
-  list.innerHTML=pagedRuns.items.map(r=>runRowHTML(r,workflows)).join('')||`<div class="run-list-empty" data-i18n-data>${runIconSlot(empty[0],17,'run-glyph')}<b>${escapeHTML(empty[1])}</b><p>${escapeHTML(empty[2])}</p></div>`;
+    ? ['search',lfT('没有匹配的运行','No matching runs'),lfT('清除筛选条件，或换一个关键词。','Clear the filters or try another search term.'),[['clear',lfT('清除筛选','Clear filters')]]]
+    : ['workflow',lfT('当前范围还没有运行记录','No runs in this scope yet'),lfT('从需求派发 LOOP 后，可在这里查看进度和交付结果。','Start a LOOP from a requirement to see its progress and deliverables here.'),[['issues',lfT('前往需求列表','Go to requirements')],['sops',lfT('选择流程','Choose a workflow')]]];
+  const definitions=[...workflows.values()];
+  list.innerHTML=pagedRuns.items.map(r=>runRowHTML(r,definitions)).join('')||`<div class="run-list-empty" data-i18n-data>${runIconSlot(empty[0],17,'run-glyph')}<b>${escapeHTML(empty[1])}</b><p>${escapeHTML(empty[2])}</p><div class="run-empty-actions">${empty[3].map(([action,label])=>`<button class="button ghost small" type="button" data-run-empty-action="${action}">${escapeHTML(label)}</button>`).join('')}</div></div>`;
+  list.querySelectorAll('[data-run-empty-action]').forEach(button=>button.onclick=()=>{
+    if(button.dataset.runEmptyAction==='clear')openScopedRunList();else switchView(button.dataset.runEmptyAction);
+  });
   const pager=$('#runPager');
   pager.innerHTML=`<span class="run-total">共 ${runs.length} 条</span>${pagerHTML('runs', pagedRuns)}`;
   hydrateRunIcons($('#runsView'));
   list.querySelectorAll('.run-card').forEach(el=>{
-    el.onclick=(e)=>{if(e.target.closest('.run-view-btn,.run-del-btn'))return;showRunDetail(el.dataset.id)};
+    el.onclick=(e)=>{if(e.target.closest('.run-view-btn'))return;showRunDetail(el.dataset.id)};
     el.onkeydown=(e)=>{if(e.key==='Enter'&&e.target===el){e.preventDefault();showRunDetail(el.dataset.id)}};
   });
   list.querySelectorAll('.run-view-btn').forEach(btn=>btn.onclick=(e)=>{e.stopPropagation();showRunDetail(btn.dataset.viewRun)});
-  list.querySelectorAll('.run-del-btn').forEach(btn=>btn.onclick=(e)=>{e.stopPropagation();deleteRun(btn.dataset.deleteRun)});
   bindPager(pager);
   if(focusedRow){const row=list.querySelector(`[data-id="${CSS.escape(focusedRow.dataset.id)}"]`);(focusedPart?row?.querySelector(focusedPart):row)?.focus({preventScroll:true})}
   syncQueuedRunRefresh();
@@ -1068,7 +1090,20 @@ function telemetryItemHTML(e){
   const code=details?[e.name,e.phase,e.toolCallId].filter(Boolean).join(' · '):'';
   const note=String(e.message||'').trim();
   const message=details||['output','reasoning'].includes(e.category)?note:note.split('\n')[0].slice(0,320);
-  return `<article class="telemetry-event ${escapeHTML(e.category||'')}"><time>${new Date(e.timestamp).toLocaleTimeString()}</time><span class="telemetry-category">${escapeHTML(telemetryLabel(e))}${tag?`<em class="adapter-tag">${tag}</em>`:''}</span><div><b data-i18n-data>${escapeHTML(title)}</b>${message?`<p class="msg" data-i18n-data>${escapeHTML(message)}</p>`:''}${knowledgeArtifactCitations(e)}${details&&hook?hookTraceDetails(e):''}<small data-i18n-data>${[node,repository,hook&&e.source?.provider,e.model].filter(Boolean).map(escapeHTML).join(' · ')}</small>${code?`<small class="telemetry-event-code"><code>${escapeHTML(code)}</code></small>`:''}</div></article>`;
+  return `<article class="telemetry-event ${escapeHTML(e.category||'')}"><time>${new Date(e.timestamp).toLocaleTimeString()}</time><span class="telemetry-category">${escapeHTML(telemetryLabel(e))}${tag?`<em class="adapter-tag">${tag}</em>`:''}</span><div><b data-i18n-data>${escapeHTML(title)}</b>${message?`<p class="msg" data-i18n-data>${escapeHTML(message)}</p>`:''}${traceArtifactPreviewHTML(e)}${knowledgeArtifactCitations(e)}${details&&hook?hookTraceDetails(e):''}<small data-i18n-data>${[node,repository,hook&&e.source?.provider,e.model].filter(Boolean).map(escapeHTML).join(' · ')}</small>${code?`<small class="telemetry-event-code"><code>${escapeHTML(code)}</code></small>`:''}</div></article>`;
+}
+function traceArtifactPreviewHTML(event){
+  if(event.category!=='artifact'||event.name!=='artifact.published')return '';
+  const runId=event.runId||state.runTelemetry?.runId||state.activeRun?.id;
+  if(!runId)return '';
+  let artifactId=event.attributes?.artifactId;
+  if(!artifactId&&event.attributes?.path&&event.nodeId){
+    const run=state.activeRun?.id===runId?state.activeRun:childRunState(runId);
+    const matches=(run?.artifacts||[]).filter(a=>a.nodeId===event.nodeId&&a.path===event.attributes.path);
+    if(matches.length===1)artifactId=matches[0].id;
+  }
+  return typeof artifactId==='string'&&artifactId
+    ?`<button type="button" class="button ghost small trace-artifact-preview" data-review-run="${escapeHTML(runId)}" data-review-artifact="${escapeHTML(artifactId)}" data-i18n-data>${lfT('预览产物','Preview artifact')}</button>`:'';
 }
 function runDetailLevelButton(detail,attr){
   return `<button type="button" class="button ghost small" ${attr} aria-pressed="${Boolean(detail)}" data-i18n-data>${detail?lfT('切换到简洁视图','Show summary'):lfT('显示技术细节','Show technical details')}</button>`;
@@ -1137,7 +1172,14 @@ function matchTelemetryAdapter(e,view){
   return a===view;
 }
 function telemetrySectionTitle(adapter){return ({live:'节点实时轨迹',hooks:'Hook 轨迹',otel:'OTEL 轨迹'})[adapter]||'节点轨迹'}
-function telemetryEmptyHint(adapter){return ({live:'该节点没有实时轨迹',hooks:'还没有 Hook 事件。角色级 Hook 在 Claude Code、Codex 或 CodeBuddy 触发后会写到这里。',otel:'还没有 OTEL span。请检查所用 CLI 的 OTLP 导出配置。'})[adapter]||'该节点没有轨迹'}
+function telemetryEmptyHint(adapter){
+  if(adapter==='hooks')return lfT('此步骤尚未收到 Hook 事件。支持 Hook 的 CLI 触发角色级 Hook 后会在这里显示。','No Hook events have arrived for this step. Role-level Hook events from supported CLIs appear here.');
+  if(adapter==='otel')return lfT('此步骤尚未收到 OTEL span。可检查所用 CLI 的 OTLP 导出配置。','No OTEL spans have arrived for this step. Check the CLI’s OTLP export configuration.');
+  return lfT('此步骤尚未上报实时事件。可切到 Worker 日志查看已采集的输出。','No live events have been reported for this step. Check Worker logs for captured output.');
+}
+function runWorkerLogsHTML(items){
+  return visibleWorkerLogs(items).map(logLineHTML).join('')||`<div class="empty-inline"><p>${lfT('此步骤尚未收到 Worker 日志。','No Worker logs have arrived for this step.')}</p></div>`;
+}
 function telemetrySourceTabs(adapter,attr){
   return `<div class="trace-source-tabs">${[['live','实时'],['hooks','Hook'],['otel','OTEL']].map(([id,label])=>`<button type="button" class="${adapter===id?'active':''}" ${attr}="${id}">${label}</button>`).join('')}</div>`;
 }
@@ -1399,8 +1441,15 @@ function patchRunLive(r){
   const logPage=state.runLogs?.runId===pg.runId&&state.runLogs.nodeId===pg.nodeId&&state.runLogs.loaded?state.runLogs:null;
   const telAdapter=state.runTelemetryAdapter||'live';
   const telPage=state.runTelemetry?.runId===pg.runId&&state.runTelemetry.nodeId===pg.nodeId&&state.runTelemetry.adapter===telAdapter&&state.runTelemetry.loaded?state.runTelemetry:null;
-  if(feed&&logPage){const html=visibleWorkerLogs(logPage.items).map(logLineHTML).join('')||'<div class="empty-inline"><p>该节点没有日志</p></div>';if(feed.innerHTML!==html){feed.innerHTML=html;if(state.uiScroll.feedStick)feed.scrollTop=feed.scrollHeight;else feed.scrollTop=state.uiScroll.feedTop}}
-  if(tel&&telPage){const html=telemetryFeedHTML(compactTelemetry(telPage.items),telAdapter);if(tel.innerHTML!==html){tel.innerHTML=html;if(state.uiScroll.telStick)tel.scrollTop=0;else tel.scrollTop=state.uiScroll.telTop}}
+  if(feed&&logPage){const html=runWorkerLogsHTML(logPage.items);if(feed.innerHTML!==html){feed.innerHTML=html;if(state.uiScroll.feedStick)feed.scrollTop=feed.scrollHeight;else feed.scrollTop=state.uiScroll.feedTop}}
+  if(tel&&telPage){
+    const html=telemetryFeedHTML(compactTelemetry(telPage.items),telAdapter);
+    if(tel.innerHTML!==html){
+      tel.innerHTML=html;
+      bindReviewArtifactActions(tel,r);
+      tel.scrollTop=state.uiScroll.telStick?0:state.uiScroll.telTop;
+    }
+  }
   const heading=host.querySelector('.trace-section h3');if(heading)heading.textContent=telemetrySectionTitle(telAdapter);
   host.querySelectorAll('[data-tel-adapter]').forEach(b=>b.classList.toggle('active',b.dataset.telAdapter===telAdapter));
   syncHistoryButton(host.querySelector('.worker-log-section'),'data-logs-more','加载更早的 100 条',!!logPage?.hasMore,()=>loadRunLogs(pg.runId,pg.nodeId,true),logPage?`${visibleWorkerLogs(logPage.items).length} 条`:'');
@@ -2048,10 +2097,17 @@ function artifactDeliveryName(artifact){
   if(name&&!/[\\/]/.test(name)&&!/^[a-f0-9]{12,}(?:\.[a-z]+)?$/i.test(name))return name;
   return (path||name).split(/[\\/]/).filter(Boolean).at(-1)||lfT('交付文件','Deliverable');
 }
+function isRunRetrospectiveArtifact(artifact){
+  return artifact.name==='loop-retro'||/^\.agentflow\/loop-retro-[^/]+\.md$/.test(String(artifact.path||'').replaceAll('\\','/'));
+}
 function nodeArtifactGroups(artifacts,node){
   const current=new Map();
-  const history=[];
+  const history=[],retrospectives=[];
   for(const artifact of artifacts){
+    if(isRunRetrospectiveArtifact(artifact)){
+      retrospectives.push(artifact);
+      continue;
+    }
     if(artifact.stale||Number(artifact.attempt)!==Number(node.attempt)||!Number(node.attempt)){
       history.push(artifact);
       continue;
@@ -2065,7 +2121,8 @@ function nodeArtifactGroups(artifacts,node){
       current.set(key,artifact);
     }
   }
-  return {current:[...current.values()],history};
+  const newestFirst=(a,b)=>(Date.parse(b.createdAt)||0)-(Date.parse(a.createdAt)||0)||Number(b.attempt||0)-Number(a.attempt||0);
+  return {current:[...current.values()],history:history.sort(newestFirst),retrospectives:retrospectives.sort(newestFirst)};
 }
 function nodeArtifactCardHTML(artifact,final=false){
   const name=artifactDeliveryName(artifact);
@@ -2080,20 +2137,19 @@ function nodeArtifactCardHTML(artifact,final=false){
 }
 function nodeArtifactsHTML(artifacts,node){
   if(!artifacts.length)return `<div class="empty-inline"><p>${lfT('此节点还没有登记交付物','This step has no deliverables yet')}</p></div>`;
-  const {current,history}=nodeArtifactGroups(artifacts,node);
-  return `<div class="node-artifact-list">${current.map(artifact=>nodeArtifactCardHTML(artifact,node.status==='succeeded')).join('')}</div>${
-    history.length?`<details class="node-artifact-history"><summary data-i18n-data>${lfT('历史快照','Historical snapshots')} · ${history.length}</summary><div class="node-artifact-list">${history.map(artifact=>nodeArtifactCardHTML(artifact)).join('')}</div></details>`:''
-  }`;
+  const {current,history,retrospectives}=nodeArtifactGroups(artifacts,node);
+  const disclosure=(group,label,items)=>items.length?`<details class="node-artifact-history" data-artifact-group="${group}"><summary data-i18n-data>${label} · ${items.length}</summary><div class="node-artifact-list">${items.map(artifact=>nodeArtifactCardHTML(artifact)).join('')}</div></details>`:'';
+  const deliverables=current.length?`<div class="node-artifact-list" data-artifact-group="current">${current.map(artifact=>nodeArtifactCardHTML(artifact,node.status==='succeeded')).join('')}</div>`:'';
+  return deliverables+disclosure('history',lfT('历史快照','Historical snapshots'),history)+disclosure('retrospectives',lfT('执行复盘','Execution retrospectives'),retrospectives);
 }
 function renderNodeArtifactList(list,run,nodeId){
   const node=run.nodes?.[nodeId]||{};
   const artifacts=(run.artifacts||[]).filter(artifact=>artifact.nodeId===nodeId);
   const signature=JSON.stringify([node.status,node.attempt,artifacts.map(artifact=>[artifact.id,artifact.stale])]);
   if(list.dataset.signature===signature)return;
-  const historyOpen=list.querySelector('.node-artifact-history')?.open;
+  const openGroups=new Set([...list.querySelectorAll('details[data-artifact-group][open]')].map(group=>group.dataset.artifactGroup));
   list.innerHTML=nodeArtifactsHTML(artifacts,node);
-  const history=list.querySelector('.node-artifact-history');
-  if(history&&historyOpen)history.open=true;
+  list.querySelectorAll('details[data-artifact-group]').forEach(group=>group.open=openGroups.has(group.dataset.artifactGroup));
   list.dataset.signature=signature;
   const count=list.parentElement.querySelector('[data-node-artifact-count]');
   if(count)count.textContent=lfT(`${artifacts.length} 个版本`,`${artifacts.length} versions`);
@@ -2104,7 +2160,7 @@ function renderNodeArtifactList(list,run,nodeId){
 function runNodeFailureHTML(node){
   if(node.status!=='failed')return '';
   const reason=String(node.error||'').trim();
-  return `<div class="run-node-failure" role="alert"><b data-i18n-data>${lfT('节点失败原因','Step failure reason')}</b><p data-i18n-data>${escapeHTML(reason||lfT('未记录失败原因，请查看实时轨迹和执行日志。','No failure reason was recorded. Check the execution trace and logs.'))}</p></div>`;
+  return `<div class="run-node-failure" role="alert"><b data-i18n-data>${lfT('节点失败原因','Step failure reason')}</b><p data-i18n-data>${escapeHTML(reason||lfT('未记录失败原因，请查看实时轨迹和执行日志。','No failure reason was recorded. Check the execution trace and logs.'))}</p>${credentialActionHTML(reason)}</div>`;
 }
 function renderRunDetail(r){
   const host=$('#runDetail');if(!r){host.innerHTML='<div class="empty-properties"><div>◷</div><b>选择一次运行</b><p>节点状态、产物和执行轨迹会显示在这里</p></div>';delete host.dataset.runId;delete host.dataset.nodeId;return}
@@ -2149,7 +2205,7 @@ function renderRunDetail(r){
     if(child!==workspacePane)child.remove();
   }
   workspacePane.hidden=runDetailTab!=='workspace';
-  workspacePane.insertAdjacentHTML('beforebegin',`<header class="run-detail-header"><div class="run-detail-topbar"><button class="button ghost small run-back-inline" data-run-back>← 返回运行列表</button><div class="run-breadcrumb"><span>${issueRef}</span><i>›</i><span>${escapeHTML(wf.name)}</span></div>${r.executionContext?.parentRunId?`<button class="button ghost small" data-open-parent-run="${escapeHTML(r.executionContext.parentRunId)}">↑ 返回父 LOOP 运行</button>`:''}<div class="run-header-actions">${issueId?`<button class="button primary small" data-open-issue="${escapeHTML(issueId)}">打开需求</button>`:''}${!r.pauseRequested?refreshRunSOPButtonHTML(r):''}<button class="button ghost small" data-open-flow>查看流程定义</button>${['queued','running','waiting'].includes(r.status)?'<button class="button danger-outline small" data-cancel-run>取消运行</button>':'<details class="run-detail-more"><summary class="button ghost small">更多操作</summary><button type="button" class="button danger-outline small" data-delete-run>删除记录</button></details>'}</div></div><div class="run-header-main"><div><h2 data-i18n-data>${escapeHTML(runTitle)}</h2>${runHeaderDescription(runDescription,ctx.issue?.title,descriptionExpanded)}</div><div class="run-status-wrap">${workspaceRestoreButtonHTML()}<span class="status ${runDisplayStatusClass(r)}">${runDisplayStatus(r)}</span>${r.status==='failed'&&!gongfengIssueClosed(ctx.issue)?'<button class="button primary small" data-resume-run>↻ '+(failedNodeId(r)?'重试失败步骤':'重新启动运行')+'</button>':''}${canManuallyPassFailedNode(r)&&!gongfengIssueClosed(ctx.issue)?`<button class="button ghost small" data-pass-node="${escapeHTML(r.id)}" data-node="${escapeHTML(failedNodeId(r))}">手动通过</button>`:''}</div></div><div class="run-header-meta"><span class="run-meta-chip run-id-chip" title="${escapeHTML(r.id)}">Run <code>${escapeHTML(r.id.slice(-12))}</code><button type="button" class="run-id-copy" data-copy-run title="复制完整 Run ID" aria-label="复制 Run ID"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9A1.5 1.5 0 0 0 3.5 10.5H5.5"/></svg></button></span>${runModeChipHTML(r,wf)}${runExecutionChipHTML(r)}<span class="run-meta-chip"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-1px;margin-right:4px;"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>启动于 ${new Date(r.createdAt).toLocaleString()}</span><span class="run-meta-chip" title="${escapeHTML(runTimingTitle(r))}"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-1px;margin-right:4px;"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>执行 ${runElapsed(r)}${runWallNote(r)}</span></div></header><div class="run-section-label"><b>执行详情</b><div class="run-section-label-actions"><button class="button ghost small" data-export-logs title="下载本次运行全部节点的 Worker 日志">导出全部日志</button><div class="run-tabs" role="tablist">${runTabs.map(t=>{const[k,label]=t.split(':');return `<button class="run-tab ${runDetailTab===k?'active':''}" data-run-tab="${k}">${label}</button>`}).join('')}</div></div></div><div class="run-pane" data-run-pane="overview" ${runDetailTab==='overview'?'':'hidden'}><section class="run-context-grid">${runProgressCellHTML(r,wf,progress,graphNodes)}<div data-run-usage>${liveUsageHTML(r)}</div><div><span>交付物</span><b>${(r.artifacts||[]).length} 个不可变快照</b><small>按节点和尝试次数保留版本</small></div></section></section>${alignPanelHTML}${runIsGroupMode(r)?`<details class="run-sop-snapshot"><summary><div><b>已冷冻 LOOP 快照</b><span>历史协作 · ${graphNodes.length} 个节点可展开审计</span></div></summary>`:''}<section class="run-graph-section"><div class="section-heading"><div><h3>节点执行拓扑</h3><span>点击节点查看该节点的输出、产物和执行事件</span></div><div class="graph-legend"><span><i class="succeeded"></i>完成</span><span><i class="running"></i>运行中</span><span><i class="waiting_approval"></i>待确认</span><span><i></i>未开始</span></div></div><div class="run-graph">${graphNodes.map((n,index)=>{const gv=graphNodeView(r,n.id),meta=nodeMeta(n),arts=(r.artifacts||[]).filter(a=>a.nodeId===n.id).length;return `${index?'<span class="graph-arrow">→</span>':''}<button class="graph-node ${gv.cls} ${state.selectedRunNode===n.id?'selected':''}" data-run-node="${escapeHTML(n.id)}"><span class="node-icon ${meta.kind}">${runNodeIcon(meta.kind)}</span><div><b>${escapeHTML(n.name)}</b><small>${escapeHTML(gv.text)}</small></div>${arts?`<em>${arts} 产物</em>`:''}</button>`}).join('')}</div></section><div class="node-drilldown"><section class="node-inspector" data-kb-sig="${escapeHTML(nodeKBSig)}"><div class="section-heading"><div class="node-inspector-title"><h3>${escapeHTML(selected?.name||'节点详情')}</h3><span class="node-activity-inline${inspectorRunning?' is-running':''}" ${nr.activity?'':'hidden'}>当前活动：<b>${escapeHTML(nr.activity||'')}</b></span><span class="node-inspector-model">${escapeHTML(nr.provider||'未分配')}${nr.model?` · ${escapeHTML(nr.model)}`:''}</span></div><span class="status node-inspector-status ${nr.status||'pending'}${inspectorRunning?' is-running':''}">${statusText(nr.status)||'待执行'}</span></div><div class="node-facts"><div><span>执行次数</span><b>${nr.attempt||0}</b></div><div><span>返工</span><b>${nr.reworkCount||0}</b></div><div><span>Token</span><b>${formatTokens(nr.usage?.totalTokens)}</b></div><div><span>工具调用</span><b>${nr.toolCalls||0}</b></div></div>${childSOPPanelHTML(r,selected?.id)}${gateResultCardHTML(nr,selected?.type,wf,selected)}${runNodeFailureHTML(nr)}${nodeKBHTML}${canRerunFromHere(r,selected?.id)?`<div class="node-rerun-row"><button type="button" class="button ghost small" data-rerun-from-here="${escapeHTML(selected.id)}">从这里重跑</button><small>保留上游结果，从本节点及下游重跑</small></div>`:''}${nr.output?`<div class="node-output"><div><b>节点输出</b><button data-copy-output>复制</button></div><pre data-output-raw="${escapeHTML(nodeOutputText)}">${nodeOutputHTML}</pre></div>`:'<div class="node-output empty"><b>节点输出</b><p>节点完成后，结构化输出会显示在这里。</p></div>'}<div class="runtime-details"><span>Sandbox <code>${escapeHTML(nr.sandboxId||'—')}</code></span><span>Session <code>${escapeHTML(nr.sessionId||'—')}</code></span></div></section><section class="node-artifacts"><div class="section-heading"><div><h3>节点交付物</h3><span data-node-artifact-count>${nodeArtifacts.length} 个版本</span></div></div><div data-run-artifact-list>${nodeArtifactsHTML(nodeArtifacts,nr)}</div></section></div>${runIsGroupMode(r)?'</details>':''}</div><div class="run-pane" data-run-pane="trace" ${runDetailTab==='trace'?'':'hidden'}><section class="trace-section"><div class="section-heading"><div><h3>${telemetrySectionTitle(telAdapter)}</h3><span>${telPage?`${telemetry.length} 条已加载`:'加载最近 100 条'}</span></div><div class="trace-heading-actions">${telemetrySourceTabs(telAdapter,'data-tel-adapter')}${runDetailLevelButton(state.runTelemetryDetails,'data-tel-detail')}${telPage?.hasMore?`<button class="button ghost small" data-tel-more>加载更早的 100 条</button>`:''}</div></div><div class="telemetry-feed">${telPage?telemetryFeedHTML(telemetry,telAdapter):'<div class="empty-inline"><p>正在加载轨迹…</p></div>'}</div></section></div><div class="run-pane" data-run-pane="logs" ${runDetailTab==='logs'?'':'hidden'}><section class="worker-log-section"><div class="section-heading"><div><h3>执行日志</h3><span>${logPage?`${visibleWorkerLogs(logPage.items).length} 条调用`:(logBusy?'正在接收…':'实时加载最近调用')}</span></div><div class="worker-log-heading-actions">${runDetailLevelButton(state.runLogDetails,'data-log-detail')}${logPage?.hasMore?`<button class="button ghost small" data-logs-more>加载更早的 100 条</button>`:''}</div></div><div class="worker-log-feed">${logPage?(visibleWorkerLogs(logPage.items).map(logLineHTML).join('')||'<div class="empty-inline"><p>该节点没有日志</p></div>'):'<div class="empty-inline"><p>正在加载执行日志…</p></div>'}</div></section></div>`);
+  workspacePane.insertAdjacentHTML('beforebegin',`<header class="run-detail-header"><div class="run-detail-topbar"><button class="button ghost small run-back-inline" data-run-back>← 返回运行列表</button><div class="run-breadcrumb"><span>${issueRef}</span><i>›</i><span>${escapeHTML(wf.name)}</span></div>${r.executionContext?.parentRunId?`<button class="button ghost small" data-open-parent-run="${escapeHTML(r.executionContext.parentRunId)}">↑ 返回父 LOOP 运行</button>`:''}<div class="run-header-actions">${issueId?`<button class="button primary small" data-open-issue="${escapeHTML(issueId)}">打开需求</button>`:''}${!r.pauseRequested?refreshRunSOPButtonHTML(r):''}<button class="button ghost small" data-open-flow>查看流程定义</button>${['queued','running','waiting'].includes(r.status)?'<button class="button danger-outline small" data-cancel-run>取消运行</button>':''}${runRecordDeletable(r)?'<details class="run-detail-more"><summary class="button ghost small">更多操作</summary><button type="button" class="button danger-outline small" data-delete-run>删除记录</button></details>':''}</div></div><div class="run-header-main"><div><h2 data-i18n-data>${escapeHTML(runTitle)}</h2>${runHeaderDescription(runDescription,ctx.issue?.title,descriptionExpanded)}</div><div class="run-status-wrap">${workspaceRestoreButtonHTML()}<span class="status ${runDisplayStatusClass(r)}">${runDisplayStatus(r)}</span>${r.status==='failed'&&!gongfengIssueClosed(ctx.issue)?'<button class="button primary small" data-resume-run>↻ '+(failedNodeId(r)?'重试失败步骤':'重新启动运行')+'</button>':''}${canManuallyPassFailedNode(r)&&!gongfengIssueClosed(ctx.issue)?`<button class="button ghost small" data-pass-node="${escapeHTML(r.id)}" data-node="${escapeHTML(failedNodeId(r))}">手动通过</button>`:''}</div></div><div class="run-header-meta"><span class="run-meta-chip run-id-chip" title="${escapeHTML(r.id)}">Run <code>${escapeHTML(r.id.slice(-12))}</code><button type="button" class="run-id-copy" data-copy-run title="复制完整 Run ID" aria-label="复制 Run ID"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9A1.5 1.5 0 0 0 3.5 10.5H5.5"/></svg></button></span>${runModeChipHTML(r,wf)}${runExecutionChipHTML(r)}${clarificationEvidenceHTML(r,'run')}<span class="run-meta-chip"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-1px;margin-right:4px;"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>启动于 ${new Date(r.createdAt).toLocaleString()}</span><span class="run-meta-chip" title="${escapeHTML(runTimingTitle(r))}"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-1px;margin-right:4px;"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>执行 ${runElapsed(r)}${runWallNote(r)}</span></div></header><div class="run-section-label"><b>执行详情</b><div class="run-section-label-actions"><button class="button ghost small" data-export-logs title="下载本次运行全部节点的 Worker 日志">导出全部日志</button><div class="run-tabs" role="tablist">${runTabs.map(t=>{const[k,label]=t.split(':');return `<button class="run-tab ${runDetailTab===k?'active':''}" data-run-tab="${k}">${label}</button>`}).join('')}</div></div></div><div class="run-pane" data-run-pane="overview" ${runDetailTab==='overview'?'':'hidden'}><section class="run-context-grid">${runProgressCellHTML(r,wf,progress,graphNodes)}<div data-run-usage>${liveUsageHTML(r)}</div><div><span>交付物</span><b>${(r.artifacts||[]).length} 个不可变快照</b><small>按节点和尝试次数保留版本</small></div></section></section>${alignPanelHTML}${runIsGroupMode(r)?`<details class="run-sop-snapshot"><summary><div><b>已冷冻 LOOP 快照</b><span>历史协作 · ${graphNodes.length} 个节点可展开审计</span></div></summary>`:''}<section class="run-graph-section"><div class="section-heading"><div><h3>节点执行拓扑</h3><span>点击节点查看该节点的输出、产物和执行事件</span></div><div class="graph-legend"><span><i class="succeeded"></i>完成</span><span><i class="running"></i>运行中</span><span><i class="waiting_approval"></i>待确认</span><span><i></i>未开始</span></div></div><div class="run-graph">${graphNodes.map((n,index)=>{const gv=graphNodeView(r,n.id),meta=nodeMeta(n),arts=(r.artifacts||[]).filter(a=>a.nodeId===n.id).length;return `${index?'<span class="graph-arrow">→</span>':''}<button class="graph-node ${gv.cls} ${state.selectedRunNode===n.id?'selected':''}" data-run-node="${escapeHTML(n.id)}"><span class="node-icon ${meta.kind}">${runNodeIcon(meta.kind)}</span><div><b>${escapeHTML(n.name)}</b><small>${escapeHTML(gv.text)}</small></div>${arts?`<em>${arts} 产物</em>`:''}</button>`}).join('')}</div></section><div class="node-drilldown"><section class="node-inspector" data-kb-sig="${escapeHTML(nodeKBSig)}"><div class="section-heading"><div class="node-inspector-title"><h3>${escapeHTML(selected?.name||'节点详情')}</h3><span class="node-activity-inline${inspectorRunning?' is-running':''}" ${nr.activity?'':'hidden'}>当前活动：<b>${escapeHTML(nr.activity||'')}</b></span><span class="node-inspector-model">${escapeHTML(nr.provider||'未分配')}${nr.model?` · ${escapeHTML(nr.model)}`:''}</span></div><span class="status node-inspector-status ${nr.status||'pending'}${inspectorRunning?' is-running':''}">${statusText(nr.status)||'待执行'}</span></div><div class="node-facts"><div><span>执行次数</span><b>${nr.attempt||0}</b></div><div><span>返工</span><b>${nr.reworkCount||0}</b></div><div><span>Token</span><b>${formatTokens(nr.usage?.totalTokens)}</b></div><div><span>工具调用</span><b>${nr.toolCalls||0}</b></div></div>${childSOPPanelHTML(r,selected?.id)}${gateResultCardHTML(nr,selected?.type,wf,selected)}${runNodeFailureHTML(nr)}${nodeKBHTML}${canRerunFromHere(r,selected?.id)?`<div class="node-rerun-row"><button type="button" class="button ghost small" data-rerun-from-here="${escapeHTML(selected.id)}">从这里重跑</button><small>保留上游结果，从本节点及下游重跑</small></div>`:''}${nr.output?`<div class="node-output"><div><b>节点输出</b><button data-copy-output>复制</button></div><pre data-output-raw="${escapeHTML(nodeOutputText)}">${nodeOutputHTML}</pre></div>`:'<div class="node-output empty"><b>节点输出</b><p>节点完成后，结构化输出会显示在这里。</p></div>'}<div class="runtime-details"><span>Sandbox <code>${escapeHTML(nr.sandboxId||'—')}</code></span><span>Session <code>${escapeHTML(nr.sessionId||'—')}</code></span></div></section><section class="node-artifacts"><div class="section-heading"><div><h3>节点交付物</h3><span data-node-artifact-count>${nodeArtifacts.length} 个版本</span></div></div><div data-run-artifact-list>${nodeArtifactsHTML(nodeArtifacts,nr)}</div></section></div>${runIsGroupMode(r)?'</details>':''}</div><div class="run-pane" data-run-pane="trace" ${runDetailTab==='trace'?'':'hidden'}><section class="trace-section"><div class="section-heading"><div><h3>${telemetrySectionTitle(telAdapter)}</h3><span>${telPage?`${telemetry.length} 条已加载`:'加载最近 100 条'}</span></div><div class="trace-heading-actions">${telemetrySourceTabs(telAdapter,'data-tel-adapter')}${runDetailLevelButton(state.runTelemetryDetails,'data-tel-detail')}${telPage?.hasMore?`<button class="button ghost small" data-tel-more>加载更早的 100 条</button>`:''}</div></div><p class="trace-source-note" data-i18n-data>${lfT('这里显示执行环境与 CLI 已上报的事件。工具、消息与 Hook 的上报范围因 CLI 而异。','This trace shows events reported by the execution environment and CLI. Tool, message, and Hook coverage varies by CLI.')}</p><div class="telemetry-feed">${telPage?telemetryFeedHTML(telemetry,telAdapter):'<div class="empty-inline"><p>正在加载轨迹…</p></div>'}</div></section></div><div class="run-pane" data-run-pane="logs" ${runDetailTab==='logs'?'':'hidden'}><section class="worker-log-section"><div class="section-heading"><div><h3>执行日志</h3><span>${logPage?`${visibleWorkerLogs(logPage.items).length} 条调用`:(logBusy?'正在接收…':'实时加载最近调用')}</span></div><div class="worker-log-heading-actions">${runDetailLevelButton(state.runLogDetails,'data-log-detail')}${logPage?.hasMore?`<button class="button ghost small" data-logs-more>加载更早的 100 条</button>`:''}</div></div><div class="worker-log-feed">${logPage?runWorkerLogsHTML(logPage.items):'<div class="empty-inline"><p>正在加载执行日志…</p></div>'}</div></section></div>`);
   workspacePane.insertAdjacentHTML('afterend',`${previewEnabled?`<div class="run-pane" data-run-pane="preview" ${runDetailTab==='preview'?'':'hidden'}>${previewPaneHTML(r)}</div>`:''}<div class="run-pane" data-run-pane="eval" ${runDetailTab==='eval'?'':'hidden'}>${runEvalPaneHTML(r)}</div>`);
   if(keepPreview){const fresh=host.querySelector('iframe[data-preview-frame]');if(fresh)fresh.replaceWith(existingPreviewFrame);}
   const headerActions=host.querySelector('.run-header-actions');if(r.status==='running'&&headerActions)headerActions.querySelector('[data-cancel-run]')?.insertAdjacentHTML('beforebegin','<button class="button ghost small" data-pause-run>暂停运行</button>');
@@ -2882,7 +2938,15 @@ async function previewArtifact(run,artifactId,opener){
     if((artifact.size||0)>ARTIFACT_PREVIEW_MAX_BYTES){renderDownloadOnly('文件超过 5 MiB，请下载后查看。');return}
     if(artifactHasBinaryType(artifact)){renderDownloadOnly('此类型请下载后查看。');return}
     const res=await fetch(url,{signal});
-    if(!res.ok)throw new Error(`HTTP ${res.status}`);
+    if(!res.ok){
+      const details=res.headers?.get('content-type')?.includes('application/json')?await res.json().catch(()=>null):null;
+      const reason=({
+        401:lfT('登录已失效，请重新登录后重试。','Sign in again, then retry.'),
+        403:lfT('当前账号没有查看这个交付物的权限。','Your account does not have permission to view the deliverable.'),
+        404:lfT('找不到这个交付物，请刷新运行记录。','The deliverable could not be found. Refresh the run record.')
+      })[res.status];
+      throw new Error(String(details?.error||reason||`HTTP ${res.status}`));
+    }
     const content=await res.text();
     if(signal.aborted)return;
     if(artifactLooksBinary(content)){renderDownloadOnly('无法按文本显示，请下载后查看。');return}
@@ -2949,7 +3013,8 @@ async function previewArtifact(run,artifactId,opener){
     renderModal();
   }catch(e){
     if(signal.aborted)return;
-    host.innerHTML=`<div class="empty-properties"><b>交付物加载失败</b><p>${escapeHTML(e.message)}</p></div>`;
+    host.innerHTML=`<div class="empty-properties"><b>${lfT('交付物加载失败','Could not load deliverable')}</b><p>${escapeHTML(e.message)}</p><button type="button" class="button ghost small" data-retry-artifact>${lfT('重试','Retry')}</button></div>`;
+    host.querySelector('[data-retry-artifact]').onclick=()=>previewArtifact(run,artifactId,opener);
   }
 }
 async function runAction(id,action,body){
@@ -2974,30 +3039,32 @@ async function loadRunMachineMetadata(r){
 }
 function runExecutionChipHTML(r){
   const ec=r.executionContext||{};
-  const auto=ec.executionPool==='project-auto';
-  if(ec.executionMode!=='runner'&&!auto){
-    if(r.status==='queued')return '';
-    return `<span class="run-meta-chip" data-run-execution-chip title="${lfT('由平台托管的执行环境运行','Runs in a platform-managed environment')}" data-i18n-data>${lfT('平台端执行','Platform execution')}</span>`;
-  }
+  const auto=ec.executionPool==='project-auto',cloudPool=ec.executionPool==='cloud';
   const id=ec.executionRunnerId||'';
   const metadata=state.runMachineMetadata;
   const list=metadata&&metadata.runId===r.id?metadata.runners:state.runners||[];
   const machine=list.find(m=>m.id===id);
   const personal=r.concurrencyExempt===true||Number(machine?.ownerUserId)>0;
-  const machineName=machine?.name||id.slice(-8);
+  const machineName=machine?.name||id||lfT('机器未记录','Machine unrecorded');
   const machineLimit=Number(machine?.runLimit)||0;
-  let label,title=id||'尚未分配';
-  if(auto){
-    if(!ec.executionMode&&!id)label=r.status==='queued'?'自动分配 · 等待可用机器':'自动分配 · 尚未分配';
-    else if(personal&&id)label=`自动分配 · ${machineName}`;
-    else{label='自动分配 · 平台云端';title='平台执行机器（云端）'}
-  }else if(personal){
-    label=`执行机器 ${machineName}${machineLimit>0?` · 本机最多 ${machineLimit} 条`:''}`;
+  const limitLabel=personal&&machineLimit>0?lfT(`本机最多 ${machineLimit} 条`,`Machine limit ${machineLimit}`):'';
+  let label;
+  if(auto&&!ec.executionMode&&!id){
+    label=r.status==='queued'?lfT('自动分配 · 等待可用机器','Automatic · Waiting for a machine'):lfT('自动分配 · 尚未分配','Automatic · Unassigned');
+  }else if(cloudPool&&!id){
+    label=lfT('平台执行池 · 等待机器','Platform machine pool · Waiting for a machine');
+  }else if(id||ec.executionMode==='runner'){
+    const location=cloudPool?lfT('平台执行池','Platform machine pool'):personal?lfT('自托管 Runner','Self-hosted Runner'):lfT('执行机器（Runner）','Runner machine');
+    label=[auto?lfT('自动分配','Automatic'):'',location,machineName,limitLabel].filter(Boolean).join(' · ');
+  }else if(ec.executionMode==='cloud'){
+    label=[auto?lfT('自动分配','Automatic'):'',lfT('平台服务端执行','Runs on the platform server')].filter(Boolean).join(' · ');
   }else{
-    label=ec.executionPool==='cloud'?(id?'云端执行池':'等待云端执行机器'):`执行机器 ${machineName}`;
+    if(r.status==='queued')return '';
+    label=lfT('执行位置未记录','Execution location unrecorded');
   }
-  if(id&&ec.executionPool!=='cloud'&&(!auto||personal))title=lfT(`由 Runner 在所选机器上执行 · ${title}`,`Runner executes on the selected machine · ${title}`);
-  return `<span class="run-meta-chip" data-run-execution-chip title="${escapeHTML(title)}">${escapeHTML(label)}</span>`;
+  const sandbox=runSandboxDetails(r);
+  const sandboxLabel=sandbox.id==='—'?lfT('沙箱未记录','Sandbox unrecorded'):lfT(`沙箱 ${sandbox.id}`,`Sandbox ${sandbox.id}`);
+  return `<span class="run-meta-chip" data-run-execution-chip title="${escapeHTML([id,sandbox.title].filter(Boolean).join(' · '))}" data-i18n-data>${escapeHTML(`${label} · ${sandboxLabel}`)}</span>`;
 }
 function queuedRunCalloutHTML(r){
   const ec=r.executionContext||{};

@@ -2,6 +2,42 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadApp, settle } from '../lib/load-app.mjs';
 
+test('a workflow card opens only its waiting runs and keeps delivered artifacts separate from retrospectives', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    const flow = state.data.workflows[0], other={...flow,id:'other-scope',name:'Other LOOP'};
+    state.data.workflows.push(other);
+    const now=new Date().toISOString();
+    const base={workflowId:flow.id,createdAt:now,updatedAt:now,executionContext:{projectId:state.projectFilter}};
+    state.data.runs=[
+      {...base,id:'scope-waiting',status:'waiting'},
+      {...base,id:'scope-running',status:'running'},
+      {...base,id:'other-waiting',workflowId:other.id,status:'waiting'}
+    ];
+    switchView('sops');
+  `);
+  const waiting = app.document.querySelector('#sopCatalog [data-sop="flow-1"] [data-sop-waiting]');
+  assert.match(waiting.textContent, /1待确认/);
+  assert.match(waiting.closest('article').textContent, /1执行中/);
+  waiting.click();
+  assert.equal(app.document.querySelector('#runWorkflowFilter').value, 'flow-1');
+  assert.equal(app.document.querySelector('[data-run-filter="waiting"]').getAttribute('aria-selected'), 'true');
+  assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id), ['scope-waiting']);
+  const html = app.evaluate(`nodeArtifactsHTML([
+    {id:'final',name:'Report',path:'report.md',attempt:2},
+    {id:'old',name:'Report',path:'report.md',attempt:1,stale:true},
+    {id:'retro',name:'loop-retro',path:'.agentflow/loop-retro-build.md',attempt:2},
+  ],{attempt:2,status:'succeeded'})`);
+  const artifacts=app.document.createElement('div');
+  artifacts.innerHTML=html;
+  assert.match(artifacts.querySelector('[data-artifact="final"]').textContent,/最终版/);
+  assert.equal(artifacts.querySelector('[data-artifact="old"]').closest('details').dataset.artifactGroup,'history');
+  assert.equal(artifacts.querySelector('[data-artifact="retro"]').closest('details').dataset.artifactGroup,'retrospectives');
+  assert.match(app.evaluate(`traceArtifactPreviewHTML({runId:'scope-waiting',category:'artifact',
+      name:'artifact.published',attributes:{artifactId:'final'}})`),/data-review-artifact="final"/);
+});
+
 test('run detail loads logs, telemetry, preview, workspace, evaluation, and child runs', async (t) => {
   const app = await loadApp();
   t.after(app.close);
@@ -9,6 +45,7 @@ test('run detail loads logs, telemetry, preview, workspace, evaluation, and chil
     ...app.evaluate('structuredClone(state.data.runs[0])'), status: 'succeeded',
     finishedAt: '2026-10-21T10:05:00Z', artifactCount: 1,
     usage: { totalTokens: 2400, inputTokens: 1600, outputTokens: 800, costUsd: 0.24 },
+    executionContext: {projectId:'project-1',clarificationInput:{status:'included',revision:'clarification-0123'}},
     workflowSnapshot: app.evaluate('structuredClone(state.data.workflows[0])'),
     nodes: {
       'node-1': { status: 'succeeded', attempt: 2, output: 'Implemented', startedAt: '2026-10-21T10:00:00Z',
@@ -60,6 +97,7 @@ test('run detail loads logs, telemetry, preview, workspace, evaluation, and chil
     await settle(2);
   }
   assert.match(app.document.querySelector('#runsView').textContent, /Implemented|Strong result|Report|2400|2\.4k/i);
+  assert.match(app.document.querySelector('.run-clarification-evidence').textContent,/本次运行已携带澄清结论.*clarification-0123/s);
 });
 
 for (const entry of ['showRunDetail', 'applyRunPayload']) {

@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 
 	"agentflow/internal/apperr"
@@ -15,28 +14,38 @@ import (
 )
 
 type SOPRunPreflight struct {
-	WorkflowID   string                   `json:"workflowId"`
-	Steps        []SOPPreflightStep       `json:"steps,omitempty"`
-	Edges        []SOPPreflightEdge       `json:"edges,omitempty"`
-	Target       string                   `json:"target,omitempty"`
-	Machine      string                   `json:"machine,omitempty"`
-	Sandbox      string                   `json:"sandbox,omitempty"`
-	AutoSandbox  bool                     `json:"autoSandbox,omitempty"`
-	Executors    []SOPExecutorRequirement `json:"executors,omitempty"`
-	Repositories []string                 `json:"repositories"`
-	Warnings     []string                 `json:"warnings,omitempty"`
-	Blocker      string                   `json:"blocker,omitempty"`
+	WorkflowID        string                   `json:"workflowId"`
+	ResponsibleUser   string                   `json:"responsibleUser,omitempty"`
+	Steps             []SOPPreflightStep       `json:"steps,omitempty"`
+	Edges             []SOPPreflightEdge       `json:"edges,omitempty"`
+	Target            string                   `json:"target,omitempty"`
+	Machine           string                   `json:"machine,omitempty"`
+	Sandbox           string                   `json:"sandbox,omitempty"`
+	AutoSandbox       bool                     `json:"autoSandbox,omitempty"`
+	Executors         []SOPExecutorRequirement `json:"executors,omitempty"`
+	Repositories      []string                 `json:"repositories"`
+	RequirementChecks []SOPRequirementCheck    `json:"requirementChecks,omitempty"`
+	Warnings          []string                 `json:"warnings,omitempty"`
+	Blocker           string                   `json:"blocker,omitempty"`
 }
 
 type SOPPreflightStep struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Type string `json:"type"`
+	ID       string                  `json:"id"`
+	Name     string                  `json:"name"`
+	Type     string                  `json:"type"`
+	Role     string                  `json:"role,omitempty"`
+	Executor *SOPExecutorRequirement `json:"executor,omitempty"`
 }
 
 type SOPPreflightEdge struct {
 	Source string `json:"source"`
 	Target string `json:"target"`
+}
+
+type SOPRequirementCheck struct {
+	Key    string `json:"key"`
+	NodeID string `json:"nodeId,omitempty"`
+	Status string `json:"status"` // configured, missing, pending
 }
 
 func (e *Engine) prepareWorkflowForRun(wf domain.WorkflowDefinition) (domain.WorkflowDefinition, error) {
@@ -81,16 +90,24 @@ func (e *Engine) bindSOPConversationWorkspace(ec *domain.TelemetryContext, repos
 // PreflightSOPRun uses a read-only plan to inspect locally verifiable run
 // requirements for manual starts and issue dispatches.
 func (e *Engine) PreflightSOPRun(ctx context.Context, workflowID string, repositories []domain.RepositoryContext, ec domain.TelemetryContext) (SOPRunPreflight, error) {
-	out := SOPRunPreflight{WorkflowID: workflowID}
+	wf, ok := e.repo.Workflow(workflowID)
+	if !ok {
+		return SOPRunPreflight{WorkflowID: workflowID}, fmt.Errorf("LOOP 不存在")
+	}
+	return e.PreflightSOPDefinition(ctx, wf, repositories, ec)
+}
+
+// PreflightSOPDefinition evaluates a caller-authorized in-memory draft without saving it.
+func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowDefinition, repositories []domain.RepositoryContext, ec domain.TelemetryContext) (SOPRunPreflight, error) {
+	out := SOPRunPreflight{WorkflowID: wf.ID}
+	if user, ok := e.repo.User(ec.ResponsibleUserID); ok {
+		out.ResponsibleUser = cmp.Or(user.ChineseName, user.LoginName)
+	}
 	e.mu.Lock()
 	draining := e.draining
 	e.mu.Unlock()
 	if draining {
 		return out, ErrExecutionDisabled
-	}
-	wf, ok := e.repo.Workflow(workflowID)
-	if !ok {
-		return out, fmt.Errorf("LOOP 不存在")
 	}
 	if wf.Status == "archived" {
 		return out, fmt.Errorf("该 LOOP 已归档，请先恢复或选择其他流程")
@@ -125,12 +142,11 @@ func (e *Engine) PreflightSOPRun(ctx context.Context, workflowID string, reposit
 		out.Repositories = append(out.Repositories, cmp.Or(repository.Name, repository.RepositoryID, "代码仓库"))
 	}
 	if len(repositories) == 0 {
-		conditional := slices.ContainsFunc(wf.Edges, func(edge domain.WorkflowEdge) bool { return edge.Condition != nil }) ||
-			slices.ContainsFunc(wf.Nodes, func(node domain.WorkflowNode) bool { return node.DefaultTarget != "" })
+		unconditional := unconditionalSOPSteps(wf)
 		for _, node := range wf.Nodes {
 			if node.Type != "approval" && normalizeExecutionScope(node.ExecutionScope) == domain.ExecutionScopeRepositories {
 				name := cmp.Or(node.Name, node.ID)
-				if !conditional {
+				if unconditional[node.ID] {
 					return out, fmt.Errorf("步骤「%s」按仓库执行，请先绑定代码仓库", name)
 				}
 				out.Warnings = append(out.Warnings, fmt.Sprintf("如运行到步骤「%s」，需要绑定代码仓库。", name))
@@ -157,7 +173,8 @@ func (e *Engine) PreflightSOPRun(ctx context.Context, workflowID string, reposit
 	case wf.AutoSelectSandbox:
 		profile, _, err = e.selectSOPSandbox(ctx, wf, &ec, repositories, "", workspaceSandboxID, true)
 	default:
-		if profile, ok = e.repo.Sandbox(wf.SandboxProfileID); !ok {
+		var found bool
+		if profile, found = e.repo.Sandbox(wf.SandboxProfileID); !found {
 			err = fmt.Errorf("沙箱 %q 已不可用，请在流程设置中选择可用沙箱", wf.SandboxProfileID)
 		}
 	}
@@ -170,18 +187,23 @@ func (e *Engine) PreflightSOPRun(ctx context.Context, workflowID string, reposit
 		return out, err
 	}
 	if autoAssign {
+		out.Machine = cmp.Or(candidates[0].runner.Name, candidates[0].runner.ID, "平台服务端")
 		ec = candidates[0].bind(ec)
 	} else if ec.ExecutionPool == domain.ExecutionModeCloud {
 		out.Target = "cloud_pool"
 		if ec.ExecutionRunnerID == "" {
 			out.Warnings = append(out.Warnings, "平台执行机器池暂无在线机器，运行可能需要等待机器上线。")
+		} else if machine, found := e.repo.Runner(ec.ExecutionRunnerID); found {
+			out.Machine = cmp.Or(machine.Name, machine.ID)
 		}
 	} else if ec.ExecutionRunnerID != "" {
 		runner, found := e.repo.Runner(ec.ExecutionRunnerID)
+		if found {
+			out.Target, out.Machine = "runner", cmp.Or(runner.Name, runner.ID)
+		}
 		if !found || runner.Status != domain.RunnerStatusOnline {
 			return out, fmt.Errorf("所选执行机器当前离线，请上线后重试或切换执行机器")
 		}
-		out.Target, out.Machine = "runner", cmp.Or(runner.Name, runner.ID)
 		if profile.Driver != domain.SandboxDriverDocker && !runner.SupportsNativeSandbox(profile.Driver) {
 			return out, fmt.Errorf("所选执行机器不支持沙箱「%s」", out.Sandbox)
 		}
@@ -203,7 +225,7 @@ func (e *Engine) PreflightSOPRun(ctx context.Context, workflowID string, reposit
 	if err := e.requireRunnerRepositoryCapabilities(ec.ExecutionRunnerID, repositories); err != nil {
 		return out, err
 	}
-	_, out.Executors, err = e.planSOPExecutors(wf, ec, true)
+	_, out.Executors, err = e.planSOPExecutorSteps(wf, ec, true, out.Steps)
 	if err != nil {
 		return out, err
 	}
@@ -211,6 +233,12 @@ func (e *Engine) PreflightSOPRun(ctx context.Context, workflowID string, reposit
 		if !executor.Configured {
 			out.Warnings = append(out.Warnings, fmt.Sprintf("执行器「%s」在当前环境不可用。运行到对应步骤时会失败，可配置后重试。", cmp.Or(executor.Name, executor.Kind, "责任人的默认执行器")))
 		}
+	}
+	gitTokenStatus := "pending"
+	checkedHTTPS, missingHTTPS := 0, false
+	var configuredHTTP map[string]string
+	if len(repositories) > 0 {
+		configuredHTTP = e.repo.GitHTTPWorkspaceHosts(ec.ResponsibleUserID)
 	}
 	for _, repository := range repositories {
 		name := cmp.Or(repository.Name, repository.RepositoryID, "代码仓库")
@@ -223,10 +251,82 @@ func (e *Engine) PreflightSOPRun(ctx context.Context, workflowID string, reposit
 				out.Warnings = append(out.Warnings, fmt.Sprintf("仓库「%s」未找到匹配的个人 SSH 密钥，请核对检出权限。", name))
 			}
 		} else if endpoint, ok := gitwork.GitHTTPRemoteEndpoint(remote); ok {
-			if _, configured := e.repo.GitHTTPCredentialForHost(ctx, ec.ResponsibleUserID, endpoint.Scope()); !configured {
+			checkedHTTPS++
+			if _, configured := configuredHTTP[endpoint.Scope()]; !configured {
+				missingHTTPS = true
 				out.Warnings = append(out.Warnings, fmt.Sprintf("仓库「%s」未配置匹配主机的 Git 令牌。公开仓库可能可以读取，私有仓库检出和推送需要凭据。", name))
 			}
 		}
 	}
+	if missingHTTPS {
+		gitTokenStatus = "missing"
+	} else if checkedHTTPS > 0 && checkedHTTPS == len(repositories) {
+		gitTokenStatus = "configured"
+	}
+	out.RequirementChecks = e.preflightSOPRequirements(wf, ec, gitTokenStatus)
 	return out, nil
+}
+
+func (e *Engine) preflightSOPRequirements(wf domain.WorkflowDefinition, ec domain.TelemetryContext, gitTokenStatus string) []SOPRequirementCheck {
+	nodes := nodesByID(wf)
+	checks := make([]SOPRequirementCheck, 0, len(wf.Requirements))
+	for _, requirement := range wf.Requirements {
+		check := SOPRequirementCheck{Key: requirement.Key, NodeID: requirement.NodeID, Status: "pending"}
+		switch check.Key {
+		case repo.RequirementGongfengGitToken:
+			check.Status = gitTokenStatus
+		case repo.RequirementGongfengMCP, repo.RequirementTAPDMCP:
+			agent, ok := workflowAgent(e.repo, wf, nodes[check.NodeID].AgentID)
+			if ok {
+				check.Status = "missing"
+				for _, id := range agent.MCPServers {
+					server, found := e.repo.MCPServer(id)
+					if found {
+						found = roleMCPServerVisible(server, ec.ProjectID, ec.ResponsibleUserID)
+					} else {
+						server, found = e.projectMarketMCP(id, ec.ProjectID)
+					}
+					identity := strings.ToLower(strings.Join([]string{id, server.Name, server.MarketID, server.URL}, " "))
+					alias := strings.TrimSuffix(check.Key, "-mcp")
+					if found && (strings.Contains(identity, alias) || (alias == "gongfeng" && strings.Contains(identity, "工蜂"))) {
+						check.Status = "configured"
+						break
+					}
+				}
+			}
+		}
+		checks = append(checks, check)
+	}
+	return checks
+}
+
+// A step is unconditional when successful upstream steps always select the
+// inputs its join rule needs. Runtime failures and approvals are checked separately.
+func unconditionalSOPSteps(wf domain.WorkflowDefinition) map[string]bool {
+	nodes := nodesByID(wf)
+	incoming := make(map[string][]domain.WorkflowEdge, len(nodes))
+	for _, edge := range wf.Edges {
+		incoming[edge.Target] = append(incoming[edge.Target], edge)
+	}
+	cache := make(map[string]bool, len(nodes))
+	var reaches func(string) bool
+	reaches = func(id string) bool {
+		if result, checked := cache[id]; checked {
+			return result
+		}
+		edges := incoming[id]
+		matched := 0
+		for _, edge := range edges {
+			if edge.Condition == nil && nodes[edge.Source].DefaultTarget != id && reaches(edge.Source) {
+				matched++
+			}
+		}
+		result := matched == len(edges) || (matched > 0 && nodes[id].JoinRule == "none_failed_min_one_success")
+		cache[id] = result
+		return result
+	}
+	for _, node := range wf.Nodes {
+		reaches(node.ID)
+	}
+	return cache
 }

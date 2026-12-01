@@ -2,16 +2,19 @@ function renderProjectSwitcher(){
   const projects=state.data.projects||[];
   const switcher=$('#projectSwitcher');if(!switcher)return;
   if(!projects.some(p=>p.id===state.projectFilter))state.projectFilter=defaultProjectId(projects,state.currentUser?.id);
-  switcher.innerHTML=projects.map(p=>`<option value="${escapeHTML(p.id)}" ${p.id===state.projectFilter?'selected':''}>${escapeHTML(p.key||'PROJECT')} · ${escapeHTML(p.name)}</option>`).join('')||'<option value="">暂无项目</option>';
+  const current=projects.find(p=>p.id===state.projectFilter);
+  const ordered=current?[current,...projects.filter(p=>p!==current)]:projects;
+  switcher.innerHTML=ordered.map(p=>`<option value="${escapeHTML(p.id)}" ${p.id===state.projectFilter?'selected':''}>${escapeHTML(p.key||'PROJECT')} · ${escapeHTML(p.name)}</option>`).join('')||'<option value="">暂无项目</option>';
   window.enhanceSelect?.(switcher);
 }
-function renderProjectContext(projectIssues){
+function renderProjectContext(projectIssues,ready=true){
   const projects=state.data.projects||[],project=projects.find(p=>p.id===state.projectFilter);renderProjectSwitcher();
   $('#projectContextMark').textContent=(project?.key||project?.name||'P').slice(0,2).toUpperCase();$('#projectContextMark').style.background=safeColor(project?.color);
   $('#projectContextName').textContent=project?.name||'暂无项目';$('#projectContextDescription').textContent=project?.description||'工作台数据会按项目整体切换';
   const active=projectIssues.filter(i=>issueMatchesRunFilter(i,'active')).length,attention=projectIssues.filter(issueNeedsMe).length,pendingMRs=projectIssues.reduce((n,i)=>n+pendingDeliveryMRCount(i),0),repo=(state.data.repositories||[]).find(r=>r.id===project?.defaultRepositoryId);
   const repoCount=(state.data.repositories||[]).filter(r=>r.projectId===project?.id).length;
-  $('#projectContextMetrics').innerHTML=`<button type="button" data-issue-filter="" class="${!state.issueRunFilter?'on':''}"><span>工作项</span><b>${projectIssues.length}</b></button><button type="button" data-issue-filter="active" class="${state.issueRunFilter==='active'?'on':''}"><span>正在推进</span><b>${active}</b></button><button type="button" data-issue-filter="attention" class="${attention?'danger':''} ${state.issueRunFilter==='attention'?'on':''}" title="点此只看待你审批、待确认澄清结论、运行失败或已中断的工作项"><span>需要介入</span><b>${attention}</b></button><button type="button" data-issue-filter="mr" class="${state.issueRunFilter==='mr'?'on':''}" title="已提 MR 但还没合入的 MR 数（按 MR 计，点击只看涉及的需求）"><span>待处理 MR</span><b>${pendingMRs}</b></button><div class="project-default-sop"><span>代码仓库（${repoCount}）</span><b title="${escapeHTML(repo?.gongfengProjectId||'未绑定')}">默认：${escapeHTML(repo?.name||'未绑定')}</b></div>`;
+  const count=value=>ready?value:'—';
+  $('#projectContextMetrics').innerHTML=`<button type="button" data-issue-filter="" class="${!state.issueRunFilter?'on':''}"><span>工作项</span><b>${count(projectIssues.length)}</b></button><button type="button" data-issue-filter="active" class="${state.issueRunFilter==='active'?'on':''}"><span>正在推进</span><b>${count(active)}</b></button><button type="button" data-issue-filter="attention" class="${attention?'danger':''} ${state.issueRunFilter==='attention'?'on':''}" title="点此只看待你审批、待确认澄清结论、运行失败或已中断的工作项"><span>需要介入</span><b>${count(attention)}</b></button><button type="button" data-issue-filter="mr" class="${state.issueRunFilter==='mr'?'on':''}" title="已提 MR 但还没合入的 MR 数（按 MR 计，点击只看涉及的需求）"><span>待处理 MR</span><b>${count(pendingMRs)}</b></button><div class="project-default-sop"><span>代码仓库（${repoCount}）</span><b title="${escapeHTML(repo?.gongfengProjectId||'未绑定')}">默认：${escapeHTML(repo?.name||'未绑定')}</b></div>`;
   $('#projectContextMetrics').querySelectorAll('[data-issue-filter]').forEach(btn=>btn.onclick=()=>setIssueRunFilter(btn.dataset.issueFilter));
 }
 function clarificationNeedsConfirm(i){
@@ -125,9 +128,18 @@ function projectCounts(projectId,issues,runs){
     runs:runs?.filter(run=>isSOPRun(run)&&runProjectId(run)===projectId).length??'—'
   };
 }
-function projectCountsHTML(counts){
+function projectCountsHTML(counts,projectId=''){
+  const requirementsHint=lfT('本项目可见的工作项，包括平台需求和已同步的 Issue','Visible work items in this project, including local requirements and synced issues');
   const runsHint=lfT('包含从流程设计或 API 直接启动的运行','Includes runs started directly from the designer or API');
-  return `<span data-i18n-skip><b>${counts.requirements}</b> ${lfT('个需求',counts.requirements===1?'requirement':'requirements')}</span><span title="${runsHint}" data-i18n-skip><b>${counts.runs}</b> ${lfT('次 LOOP 运行',counts.runs===1?'LOOP run':'LOOP runs')}</span>${counts.active>0?`<span class="pa-live" data-i18n-skip><i></i><b>${counts.active}</b> ${lfT('个需求推进中',counts.active===1?'requirement in progress':'requirements in progress')}</span>`:''}`;
+  const metric=(view,value,label,hint)=>{
+    const content=`<b>${value}</b> ${label}`;
+    return projectId
+      ?`<a href="?projectId=${encodeURIComponent(projectId)}#/${view}" data-project-metric="${view}" title="${escapeHTML(hint)}" data-i18n-skip>${content}</a>`
+      :`<span title="${escapeHTML(hint)}" data-i18n-skip>${content}</span>`;
+  };
+  return metric('issues',counts.requirements,lfT('个需求',counts.requirements===1?'requirement':'requirements'),requirementsHint)
+    +metric('runs',counts.runs,lfT('次 LOOP 运行',counts.runs===1?'LOOP run':'LOOP runs'),runsHint)
+    +(counts.active>0?`<span class="pa-live" data-i18n-skip><i></i><b>${counts.active}</b> ${lfT('个需求推进中',counts.active===1?'requirement in progress':'requirements in progress')}</span>`:'');
 }
 
 function projectCardHTML(p,ctx={}){
@@ -181,21 +193,22 @@ function renderProjectList(){
   if(filter==='all')loadProjectDirectory();
   const projects=filter==='all'&&Array.isArray(state.projectDirectory)?state.projectDirectory:(state.data.projects||[]);
   const repos=state.data.repositories||[];
-  const current=(state.data.projects||[]).find(project=>project.id===state.projectFilter);
+  const current=(state.data.projects||[]).find(project=>project.id===state.projectFilter&&!project.restricted);
   const shortcut=$('#currentProjectSettings');
   if(shortcut){
     shortcut.hidden=!current;
-    shortcut.textContent=current?lfT(`当前项目 · ${current.name||current.id}`,`Current project · ${current.name||current.id}`):'';
+    shortcut.textContent=current?lfT(`配置当前项目 · ${current.name||current.id}`,`Configure current project · ${current.name||current.id}`):'';
     shortcut.onclick=()=>{if(current)openProjectAdminDetail(current.id)};
   }
   const list=filterAdminProjects(projects,repos,query,filter,state.currentUser?.id);
+  list.sort((a,b)=>Number(b.id===current?.id)-Number(a.id===current?.id));
   $('#projectAdminCount').textContent=list.length;
   $$('#projectAdminFilters [data-project-filter]').forEach(b=>{const on=b.dataset.projectFilter===filter;b.classList.toggle('on',on);b.setAttribute('aria-selected',String(on))});
   const search=$('#projectAdminSearch');if(search&&document.activeElement!==search&&search.value!==query)search.value=query;
   if(!projects.length&&filter!=='mine')host.innerHTML=projectAdminEmptyHTML('repo','还没有项目','项目是需求、仓库与团队的统一边界，先创建第一个项目。','<button type="button" class="button primary" data-project-new>＋ 新建项目</button>');
   else if(!list.length&&filter==='mine'&&!query)host.innerHTML=projectAdminEmptyHTML('repo','还没有加入任何项目','你可以新建一个项目，或切换到「全部」申请加入已有项目。','<div style="display:flex;gap:8px;justify-content:center"><button type="button" class="button primary" data-project-new>＋ 新建项目</button><button type="button" class="button ghost" data-project-browse-all>浏览全部项目</button></div>');
   else if(!list.length)host.innerHTML=projectAdminEmptyHTML('search','没有匹配的项目','换个关键词试试，或者新建一个项目。','<button type="button" class="button ghost" data-project-clear>清除筛选</button>');
-  else host.innerHTML=`<div class="pa-grid">${list.map(p=>projectCardHTML(p,{repos,issues:state.data.issues,runs:state.data.runs,currentId:state.projectFilter,workflowName:projectWorkflowName})).join('')}</div>`;
+  else host.innerHTML=`<div class="pa-grid">${list.map(p=>projectCardHTML(p,{repos,issues:state.issueSnapshotReady?state.data.issues:undefined,runs:state.issueSnapshotReady?state.data.runs:undefined,currentId:state.projectFilter,workflowName:projectWorkflowName})).join('')}</div>`;
   host.querySelectorAll('[data-project-open]').forEach(card=>{card.onclick=()=>openProjectAdminDetail(card.dataset.projectOpen);card.onkeydown=e=>{if(e.target===card&&(e.key==='Enter'||e.key===' ')){e.preventDefault();openProjectAdminDetail(card.dataset.projectOpen)}}});
   host.querySelectorAll('[data-project-join]').forEach(b=>b.onclick=e=>{e.stopPropagation();applyProjectJoin(b.dataset.projectJoin)});
   host.querySelectorAll('[data-project-join-withdraw]').forEach(b=>b.onclick=e=>{e.stopPropagation();withdrawProjectJoin(Number(b.dataset.projectJoinWithdraw))});
@@ -266,9 +279,22 @@ function renderProjectAdminHead(){
   const name=String(d.name||'').trim()||(creating?'新项目':saved?.name||''),key=String(d.key||'').trim().toUpperCase();
   const crumb=$('#projectAdminCrumb');if(crumb){crumb.textContent=creating?'新建项目':name;crumb.title=crumb.textContent}
   const head=$('#projectAdminHead');if(!head)return;
-  const counts=projectCounts(state.projectAdminDetailId,state.data.issues,state.data.runs),sop=projectWorkflowName(d.workflowId),members=projectPeopleIds(d).length;
+  const counts=projectCounts(state.projectAdminDetailId,state.issueSnapshotReady?state.data.issues:undefined,state.issueSnapshotReady?state.data.runs:undefined),sop=projectWorkflowName(d.workflowId),members=projectPeopleIds(d).length;
   const permission=canManageProjectSettings(saved)?lfT('可修改项目配置','Can edit project settings'):lfT('项目配置只读','Read-only project settings');
-  head.innerHTML=`<span class="pa-mark lg" style="background:${safeColor(d.color)}">${escapeHTML((key||(creating?'NEW':name)||'P').slice(0,2).toUpperCase())}</span><div class="pa-dhd-m"><h1><span title="${escapeHTML(name)}">${escapeHTML(name)}</span>${key?`<span class="pa-chip">${escapeHTML(key)}</span>`:''}${!creating&&saved?.id===state.projectFilter?'<span class="pa-chip cur">当前工作台项目</span>':''}${creating?'':`<span class="pa-chip" data-i18n-skip>${permission}</span>`}</h1><p>${escapeHTML(creating?'填写项目名称并创建，之后即可绑定代码仓库、邀请成员。':(d.description||''))}</p>${creating?'':`<div class="pa-dmeta"><span data-i18n-skip>${paIcon('user',12)}<b>${members}</b> ${lfT('位成员',members===1?'member':'members')}</span>${projectCountsHTML(counts)}${sop?`<span>${paIcon('flow',12)}${escapeHTML(sop)}</span>`:''}</div>`}</div>`;
+  head.innerHTML=`<span class="pa-mark lg" style="background:${safeColor(d.color)}">${escapeHTML((key||(creating?'NEW':name)||'P').slice(0,2).toUpperCase())}</span><div class="pa-dhd-m"><h1><span title="${escapeHTML(name)}">${escapeHTML(name)}</span>${key?`<span class="pa-chip">${escapeHTML(key)}</span>`:''}${!creating&&saved?.id===state.projectFilter?'<span class="pa-chip cur">当前工作台项目</span>':''}${creating?'':`<span class="pa-chip" data-i18n-skip>${permission}</span>`}</h1><p>${escapeHTML(creating?'填写项目名称并创建，之后即可绑定代码仓库、邀请成员。':(d.description||''))}</p>${creating?'':`<div class="pa-dmeta"><span data-i18n-skip>${paIcon('user',12)}<b>${members}</b> ${lfT('位成员',members===1?'member':'members')}</span>${projectCountsHTML(counts,saved?.id)}${sop?`<span>${paIcon('flow',12)}${escapeHTML(sop)}</span>`:''}</div><p class="pa-count-scope" data-i18n-skip>${lfT('需求包含可见的平台需求和已同步的 Issue。LOOP 运行也包含从流程设计或 API 直接启动的记录。','Requirements include visible local work items and synced issues. LOOP runs include those started directly from the designer or API.')}</p>`}</div>`;
+  head.querySelectorAll('[data-project-metric]').forEach(link=>link.onclick=event=>{
+    if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+    event.preventDefault();
+    void openProjectMetric(saved.id,link.dataset.projectMetric);
+  });
+}
+async function openProjectMetric(id,view){
+  if(!await confirmDiscardProjectDraft())return;
+  if(projectAdminDirty())resetProjectAdminDetail();
+  if(id!==state.projectFilter&&!await selectProject(id))return;
+  if(view==='runs')return openScopedRunList();
+  clearIssueListFilters();
+  switchView('issues');
 }
 function syncProjectAdminTabs(){
   const bar=$('#projectAdminTabs');if(!bar)return;
@@ -465,8 +491,10 @@ async function confirmDiscardProjectDraft(){
   const name=String(state.projectDraft?.name||'').trim()||'新项目';
   return afConfirm({title:'放弃未保存的修改？',message:`「${name}」有未保存的修改，离开后这些修改会丢失。`,danger:true,confirmText:'放弃修改',cancelText:'继续编辑'});
 }
+let projectAdminListScroll=0;
 function openProjectAdminDetail(id,tab='basic'){
   if(id==='new')return openProjectWizard();
+  if(!state.projectAdminDetailId)projectAdminListScroll=$('#projectsView')?.scrollTop||0;
   resetProjectAdminDetail();
   state.projectAdminDetailId=id;state.projectAdminTab=id==='new'?'basic':tab;
   const next=projectAdminHash(id,state.projectAdminTab);
@@ -482,6 +510,7 @@ async function leaveProjectAdminDetail(){
   if(history.state?.paDetail)history.back();
   else if(location.hash!==projectAdminHash(''))history.pushState(null,'',projectAdminHash(''));
   renderProjectAdmin();
+  $('#projectsView').scrollTop=projectAdminListScroll;
   return true;
 }
 // hashchange inside the projects view: back/forward between list and details.
@@ -493,6 +522,7 @@ async function applyProjectAdminRoute(){
   resetProjectAdminDetail();
   state.projectAdminDetailId=route.id||null;state.projectAdminTab=route.tab;
   renderProjectAdmin({force:true});
+  if(!route.id)$('#projectsView').scrollTop=projectAdminListScroll;
 }
 function discardProjectAdminDraft(){
   if(state.projectAdminDetailId==='new'){resetProjectAdminDetail();if(history.state?.paDetail)history.back();else history.pushState(null,'',projectAdminHash(''));renderProjectAdmin();return}

@@ -138,7 +138,7 @@ reset('skills', {});
 ctx.state.selectedAsset = '__new__';
 head = ctx.assetDetailHeadHTML({ id: '', name: '' }, { creating: true });
 assert.deepStrictEqual(buttons(head), ['back', 'cancel', 'save']);
-assert.ok(head.includes('新建技能') && head.includes('创建技能') && head.includes('创建后即可上传文件'));
+assert.ok(head.includes('新建技能') && head.includes('创建技能') && head.includes('在「文件」里上传本地技能'));
 assert.ok(!head.includes('asset-badge'), 'no status badge while creating');
 
 reset('rules', { rules: [{ id: 'tapd', name: 'TAPD', projectId: 'p2', shared: true }] });

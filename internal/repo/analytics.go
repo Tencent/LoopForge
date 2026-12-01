@@ -326,9 +326,18 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 		trace := domain.AnalyticsRunTrace{
 			ProjectID: projectID, IssueID: issueID, IssueSource: analyticsIssueSource(issue), WorkflowTaskID: run.ExecutionContext.TaskID,
 			RunID: run.ID, TraceID: traceID, Status: run.Status, DurationMs: duration,
-			Tokens: run.Usage.TotalTokens, CostUSD: run.Usage.CostUSD, CostKnown: usageCostKnown(run.Usage),
+			AwaitingApproval: !isExternal && analyticsWaitsForApproval(run) && analyticsSOPCohortRun(run, filter, issue),
+			Paused:           run.Status == "waiting" && run.PauseRequested,
+			Tokens:           run.Usage.TotalTokens, CostUSD: run.Usage.CostUSD, CostKnown: usageCostKnown(run.Usage),
 			ToolCalls: run.ToolCalls, ErrorNodeID: errorNodeID, ErrorMessage: errorMessage,
 			CreatedAt: run.CreatedAt,
+		}
+		if trace.AwaitingApproval && !overview {
+			for _, step := range run.WorkflowSnapshot.Nodes {
+				if node := run.Nodes[step.ID]; node != nil && node.Status == "waiting_approval" && step.Name != "" {
+					trace.ApprovalSteps = append(trace.ApprovalSteps, step.Name)
+				}
+			}
 		}
 		if tapdID := issue.RequirementTAPDID(); tapdID != "" {
 			trace.ExternalID = tapdID
@@ -471,7 +480,7 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 			if model != "" {
 				accumulateNode(models, model, model, nodeRun, nodeDuration, nodeComplete)
 			}
-			if nodeRun.Error != "" {
+			if nodeRun.Status == "failed" && strings.TrimSpace(nodeRun.Error) != "" {
 				code := normalizeFailure(nodeRun.Error)
 				failureKey := nodeID + "\x00" + code
 				if failures[failureKey] == nil {
@@ -771,7 +780,7 @@ func (r *AnalyticsRepo) accumulateToolSignals(out map[string]analyticsRunSignals
 func analyticsRunError(run domain.Run) (string, string) {
 	ids := make([]string, 0, len(run.Nodes))
 	for id, node := range run.Nodes {
-		if node != nil && strings.TrimSpace(node.Error) != "" {
+		if node != nil && node.Status == "failed" && strings.TrimSpace(node.Error) != "" {
 			ids = append(ids, id)
 		}
 	}
@@ -1308,8 +1317,8 @@ func finalizeWorkflowVersions(values map[string]*analyticsVersionAccumulator) []
 		if len(value.execDurations) > 0 {
 			value.item.AverageExecutionDurationMs = value.execDuration / int64(len(value.execDurations))
 		}
-		// 样本量不足时标注，避免版本对比被单次执行误导。
-		value.item.InsufficientSample = value.item.Runs < 5
+		// Only completed outcomes contribute to the success-rate sample.
+		value.item.InsufficientSample = terminal < 5
 		out = append(out, value.item)
 	}
 	sort.Slice(out, func(i, j int) bool {

@@ -28,7 +28,8 @@ function obsSummaryCard(){
     ?points.reduce((n,p)=>n+Number(p.vibeDelivered||0),0)
     :Number(stats?.vibeDelivered||0);
   const deliveredSub=stats&&(sopDel||vibeDel)?`LOOP ${sopDel} · Vibe ${vibeDel}`:'';
-  const successSub=attempts?lfT(`成功 ${stats.succeededRuns||0} · 失败 ${stats.failedRuns||0}`,`${stats.succeededRuns||0} succeeded · ${stats.failedRuns||0} failed`):'';
+  const successSub=attempts?lfT(`成功 ${stats.succeededRuns||0} · 失败 ${stats.failedRuns||0}`,`${stats.succeededRuns||0} succeeded · ${stats.failedRuns||0} failed`)
+    :stats?.performance?.finishedRuns?lfT('暂无成功或失败的运行','No succeeded or failed runs'):lfT('暂无已结束运行','No finished runs');
   const humanSub=stats?.sopRuns?lfT(`${stats.humanRuns||0} / ${stats.sopRuns} 次运行`,`${stats.humanRuns||0} / ${stats.sopRuns} runs`):'';
   const metrics=obsSummaryValues([
     ['delivered',lfT('已交付需求','Delivered issues'),stats?String(stats.delivered):'—','',{icon:'flag',tone:'accent',sub:deliveredSub}],
@@ -39,7 +40,9 @@ function obsSummaryCard(){
   spec.empty=!points.some(p=>p.sopDelivered||p.vibeDelivered);spec.emptyText=lfT('暂无交付','No deliveries');
   const deliveryBlock=`<div class="obs-delivery-section"><div class="obs-delivery-head"><span class="obs-delivery-title">${lfT('交付趋势','Delivery trend')}</span>${obsSummaryLegend('delivery')}</div>${obsChartSlot('dashboard-delivery',spec,210)}</div>`;
   const trace=`<button type="button" class="obs-btn" data-obs-jump="traces" aria-expanded="${!!state.obsDetailsOpen}">${lfT('关联与追溯','Run tracing')}</button>`;
-  return obsCard('summary',lfT('总览','Overview'),escapeHTML(obsRangeCaption()),trace,`<div class="obs-summary-overview">${metrics}${deliveryBlock}</div>`);
+  const waiting=Number(stats?.awaitingApprovalRuns)||0;
+  const approvals=stats?`<button type="button" class="obs-btn" data-obs-jump="waiting"${waiting?'':' disabled'}>${lfT(`待确认 ${waiting}`,`${waiting} awaiting approval`)}</button>`:'';
+  return obsCard('summary',lfT('总览','Overview'),escapeHTML(obsRangeCaption()),approvals+trace,`<div class="obs-summary-overview">${metrics}${deliveryBlock}</div>`);
 }
 function obsVibeCard(){
   const spec=obsVibeSpec(),tabs=obsSeg('data-obs-vibe-view',[['activity',lfT('会话','Conversations')],['outcomes',lfT('产出','Outcomes')]],obsVibeView(),true);
@@ -94,19 +97,13 @@ function obsVibeSpec(){
   spec.empty=!points.some(p=>p.sessions||p.collaborativeSessions);spec.emptyText=lfT('暂无会话','No sessions');
   return spec;
 }
-// 部分执行无法计价时仍显示已识别金额并标注，一分钱都无法识别时才显示「未识别」。
-// 金额直接复用 costLabel 的格式（不足 ¥0.01 保留三位有效数字），与 KPI 和导出报告逐字一致。
-function obsDashboardCostText(view){
-  const known=!!view?.costKnown,text=obsPlain(costLabel(view?.cost,known));
-  if(known)return text;
-  if(Number(view?.cost||0)<=0)return lfT('未识别','Unknown');
-  return lfT(text,text.replace('（部分未识别）',' (partially unrecognized)'));
-}
 function obsSummaryCostCard(){
   const view=obsScopedView(),membersView=obsTokenView()==='members';
+  const costNote=obsNoCostSamples(view)?lfT('当前范围内暂无费用样本','No cost samples in this scope')
+    :!view.costKnown?lfT('部分或全部用量缺少费用归集','Cost is missing for some or all usage'):'';
   const values=obsSummaryValues([
     ['tokens',lfT('Token 用量','Tokens'),formatTokens(view.tokens)],
-    ['cost',lfT('费用（人民币）','Cost (CNY)'),obsDashboardCostText(view)],
+    ['cost',lfT('费用（人民币）','Cost (CNY)'),obsDashboardCostText(view),'',{sub:costNote}],
   ],'obs-cost-head-kpis');
   const tabs=obsSeg('data-obs-token-view',[
     ['members',lfT('按成员','By member')],['models',lfT('各模型','By model')],

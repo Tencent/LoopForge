@@ -30,6 +30,8 @@ const chat = {
   ],
   setExecutor: vi.fn(),
   sponsoredModel: "m1",
+  sponsored: false,
+  modelCredentialSource: "",
   generation: null,
   live: { answer: "", thinking: "", tools: [], activity: [] },
   error: "",
@@ -764,7 +766,7 @@ describe("App", () => {
     const user = userEvent.setup();
     const view = render(<App />);
 
-    expect(screen.getByText("快速接入")).toBeInTheDocument();
+    expect(screen.getByText("项目快速接入")).toBeInTheDocument();
     const settings = screen.queryByLabelText("设置");
     if (settings) await user.click(settings);
     fireEvent.keyDown(document, { key: "k", ctrlKey: true });
@@ -775,8 +777,8 @@ describe("App", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     // With no project the picker is highlighted so newcomers notice it.
     expect(screen.getByLabelText("选择项目")).toHaveClass("is-unset");
-    expect(screen.getByText(/个人对话无法检查项目的仓库和流程/)).toBeInTheDocument();
-    await user.click(screen.getByText("配置运行环境"));
+    expect(screen.getByText(/要检查代码仓库与交付流程，先选择项目/)).toBeInTheDocument();
+    await user.click(screen.getByText("检查运行环境"));
     expect(screen.getByRole("listbox", { name: "项目" })).toBeInTheDocument();
     expect(screen.getByRole("textbox").value).toBe("");
     expect(screen.queryByText("接入测试环境")).not.toBeInTheDocument();
@@ -785,7 +787,7 @@ describe("App", () => {
     try {
       chat.projectId = "p1";
       view.rerender(<App />);
-      await user.click(screen.getByText("配置运行环境"));
+      await user.click(screen.getByText("检查运行环境"));
       expect(screen.getByRole("textbox").value).toMatch(/^帮我检查当前项目的执行机器/);
       expect(screen.getByText(/补充要运行的仓库和命令，再发送给助手/)).toBeInTheDocument();
       await user.click(screen.getByText("选用交付流程（LOOP）"));
@@ -793,6 +795,49 @@ describe("App", () => {
       expect(chat.send).not.toHaveBeenCalled();
     } finally {
       chat.projectId = previousProject;
+    }
+  });
+
+  test("the CodeBuddy model menu displays the current credential source and personal settings action", async () => {
+    const saved = { ...chat };
+    const user = userEvent.setup();
+    Object.assign(chat, { sponsored: true, modelCredentialSource: "平台共享模型" });
+    try {
+      const view = render(<App />);
+      await user.click(screen.getByRole("button", { name: "选择模型" }));
+      const menu = screen.getByRole("menu", { name: "模型" });
+      expect(within(menu).getAllByText("平台共享模型")).toHaveLength(2);
+      expect(within(menu).getByRole("menuitem", { name: "配置个人 CodeBuddy Key" })).toBeInTheDocument();
+      Object.assign(chat, { user: { ...chat.user, codeBuddyApiKeyConfigured: true }, sponsored: false, modelCredentialSource: "个人 API Key" });
+      view.rerender(<App />);
+      expect(within(menu).getAllByText("个人 API Key")).toHaveLength(2);
+      expect(within(menu).getByRole("menuitem", { name: "管理个人 CodeBuddy Key" })).toBeInTheDocument();
+    } finally {
+      Object.assign(chat, saved);
+    }
+  });
+
+  test("conversation search finds an unloaded conversation by message text", async () => {
+    const originalFetch = globalThis.fetch;
+    const user = userEvent.setup();
+    const query = "上线顺序";
+    globalThis.fetch = vi.fn(async url => {
+      const path = new URL(url, location.origin);
+      const hit = path.pathname === "/api/assistant/sessions" && path.searchParams.get("messageQuery") === query;
+      return {
+        ok: true,
+        json: async () => hit ? [{
+          id: "from-history", title: "交付讨论", projectId: "p1", updatedAt: "2026-10-21T10:00:00Z",
+        }] : [],
+      };
+    });
+    try {
+      render(<App />);
+      fireEvent.keyDown(document, { key: "k", ctrlKey: true });
+      await user.type(screen.getByLabelText("搜索会话标题、项目或消息"), query);
+      expect(await within(screen.getByRole("dialog")).findByText("交付讨论")).toBeInTheDocument();
+    } finally {
+      globalThis.fetch = originalFetch;
     }
   });
 

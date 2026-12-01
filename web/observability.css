@@ -18,6 +18,7 @@
 .runs-detail-section[hidden]{display:none}
 .run-back-btn{flex:0 0 auto;align-self:flex-start;width:auto;margin-bottom:8px;font-size:12px;height:30px;padding:0 12px;border-radius:7px}
 .run-list-empty p{font-size:10.5px;margin:4px 0 0}
+.run-empty-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:12px}
 
 /* 运行详情 */
 .run-detail{min-height:0;max-height:none;padding:0;overflow:hidden;display:flex;flex-direction:column;background:var(--panel)}
@@ -176,11 +177,17 @@
 .run-detail-more>summary{list-style:none;cursor:pointer}
 .run-detail-more>summary::-webkit-details-marker{display:none}
 .run-detail-more>button{position:absolute;z-index:2;right:0;top:calc(100% + 4px);white-space:nowrap;background:var(--hui-surface)}
+.trace-source-note{margin:6px 0 8px;color:var(--hui-tertiary);font-size:12px}
 .approval-artifacts{display:flex;flex-wrap:wrap;gap:6px}
 .approval-review-links{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px;min-width:0}
 .approval-review-links .callout-label{display:block;margin-bottom:3px;font-size:12px;color:var(--hui-muted)}
 .approval-question p,.approval-evidence p{margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .approval-question>b{font-size:12px;color:var(--hui-muted)}
+.approval-question{display:grid;gap:7px}
+.approval-question .callout-findings{margin:4px 0 0}
+.approval-action-scope,.approval-clarification{color:var(--hui-muted);font-size:12px}
+.approval-action-scope{margin:0}
+.trace-artifact-preview{margin:4px 0}
 .approval-evidence-content{display:grid;gap:8px;padding:8px 12px;border:1px solid var(--hui-border);border-radius:8px;background:var(--hui-surface)}
 .approval-artifacts>button{max-width:100%;min-width:0;text-align:left}
 .approval-artifacts>button>svg{flex:none}

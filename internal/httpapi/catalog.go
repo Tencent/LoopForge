@@ -1130,6 +1130,7 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 	if c.Request.Method == http.MethodPut {
 		var v domain.WorkflowDefinition
 		if decode(c, &v) && v.ID != "" {
+			v.Sharing = nil
 			needsNotificationAccess := len(v.Notifications) > 0
 			for _, node := range v.Nodes {
 				if len(node.Notifications) > 0 {
@@ -1262,6 +1263,15 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 				}
 			} else {
 				v.SourceTemplateVersion = 0
+			}
+			if v.Shared {
+				if user, ok := h.requestUser(c.Request, true); ok {
+					name := strings.TrimSpace(user.ChineseName)
+					if name == "" {
+						name = user.LoginName
+					}
+					v.Sharing = &domain.WorkflowSharing{By: name}
+				}
 			}
 			if err := h.repo.PutWorkflow(v); err != nil {
 				respondWorkflowSaveError(c, err)

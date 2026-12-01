@@ -696,6 +696,18 @@ func (r *CatalogRepo) putWorkflow(v domain.WorkflowDefinition, publishing bool) 
 	}
 	now := time.Now().UTC()
 	old, ok := r.storedWorkflow(v.ID)
+	switch {
+	case !v.Shared || v.Generic:
+		v.Sharing = nil
+	case ok && old.Shared:
+		v.Sharing = old.Sharing
+	default:
+		by := ""
+		if v.Sharing != nil {
+			by = v.Sharing.By
+		}
+		v.Sharing = &domain.WorkflowSharing{By: by, At: now}
+	}
 	if ok {
 		v.ProjectID = domain.KeepCatalogProjectID(v.ProjectID, old.ProjectID)
 		v.SourceTemplateVersion = old.SourceTemplateVersion
@@ -1049,6 +1061,7 @@ func (r *CatalogRepo) RestoreWorkflowRevision(id string) (domain.WorkflowDefinit
 		return domain.WorkflowDefinition{}, fmt.Errorf("workflow %s not found", wf.ID)
 	}
 	wf.Revision = current.Revision
+	wf.Sharing = nil
 	// Version numbers the published releases. The restored content is a new
 	// draft on top of the latest release, so publishing it must not reuse a
 	// version number that already names different content.

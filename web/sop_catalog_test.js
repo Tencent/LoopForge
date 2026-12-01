@@ -25,6 +25,7 @@ const ctx = {
   isPlatformAdmin: () => ctx.admin,
   lfT: zh => zh,
   userById: () => ({}),
+  runMatchesFilter: (run, filter) => filter === 'active' ? run.status === 'running' : run.status === filter,
   requestAnimationFrame: fn => frames.push(fn),
   setTimeout: () => 0,
   clock: 1000,
@@ -52,7 +53,7 @@ const wf = id => ctx.state.data.workflows.find(w => w.id === id);
 const count = (html, needle) => html.split(needle).length - 1;
 
 // ---------- One primary action per card ----------
-const own = ctx.projectSOPCard(wf('own'), { totalRuns: 4, succeededRuns: 3, failedRuns: 1, successRate: 75, lastRunAt: 'x' }, 0);
+const own = ctx.projectSOPCard(wf('own'), { totalRuns: 4, succeededRuns: 3, failedRuns: 1, successRate: 75, lastRunAt: 'x' });
 assert.ok(own.includes('<article class="sop-card" data-sop="own" tabindex="0" role="button"'), own);
 assert.strictEqual(count(own, 'class="sop-card-primary"'), 1, own);
 assert.ok(own.includes('data-open-sop="own"') && own.includes('>打开</button>'), own);
@@ -67,7 +68,9 @@ const foreign = ctx.sopCatalogCard(wf('foreign'), new Map(), []);
 assert.strictEqual(count(foreign, 'class="sop-card-primary"'), 1, foreign);
 assert.ok(foreign.includes('data-clone-workflow="foreign"') && foreign.includes('复制到本项目'), foreign);
 assert.ok(!foreign.includes('data-sop-menu'), 'shared cards have no ⋯');
-assert.ok(foreign.includes('<span class="sop-card-tag">来自 平台基础设施</span>'), 'source tag sits in the meta row');
+assert.match(foreign, /class="sop-share-provenance"[^>]*>来自 平台基础设施 · 分享者未记录/);
+const attributed = ctx.sharedSOPCard({...wf('foreign'),sharing:{by:'Example sharer',at:'2026-12-01'}});
+assert.match(attributed, /来自 平台基础设施 · 由 Example sharer 分享 · T/);
 assert.strictEqual(ctx.sopCardMenuItems(wf('foreign')).length, 0);
 
 const generic = ctx.genericSOPCard(wf('gen'));
@@ -101,7 +104,13 @@ const tone = (m, live = 0) => ctx.sopHealthTone(ctx.metricHealth(m, live)).tone;
 assert.strictEqual(tone({ totalRuns: 3 }, 1), 'info');
 assert.ok(ctx.sopHealthBadge(ctx.metricHealth({}, 1)).includes('sop-lamp'), 'running breathes');
 assert.strictEqual(tone({ totalRuns: 3, waitingRuns: 1 }), 'warn');
-assert.ok(ctx.sopCatalogCard(wf('own'), new Map(), [{workflowId:'own',status:'waiting'}]).includes('待确认'));
+const withLive = ctx.sopCatalogCard(wf('own'), new Map(), [
+  {workflowId:'own',status:'waiting'},
+  {workflowId:'own',status:'running'},
+  {workflowId:'foreign',status:'waiting'}
+]);
+assert.match(withLive, /<span><b>1<\/b>执行中<\/span>/);
+assert.match(withLive, /data-sop-waiting="own"[^>]*><b>1<\/b>待确认/);
 assert.ok(adopted.includes('平台版 v2') && adopted.includes('项目副本草稿'));
 assert.strictEqual(tone({ totalRuns: 3, succeededRuns: 3 }), 'success');
 assert.strictEqual(tone({ totalRuns: 3, failedRuns: 1, succeededRuns: 2, lastRunStatus: 'failed' }), 'error');

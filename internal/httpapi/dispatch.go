@@ -169,6 +169,28 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 	}, nil
 }
 
+func issueRunInput(issue domain.Issue) (string, domain.ClarificationInput) {
+	description, embedded := splitClarificationDescription(issue.Description)
+	input := issue.Title + "\n\n" + description
+	if block := issue.IdentityBlock(); block != "" {
+		input += "\n\n" + block
+	}
+	status := issue.Clarification.Status
+	if status != domain.ClarificationReady && status != "" {
+		return input, domain.ClarificationInput{Status: "not_ready"}
+	}
+	summary := strings.TrimSpace(issue.Clarification.Summary)
+	if summary == "" {
+		summary = embedded // Older issues may only have a conclusion in the description.
+	}
+	if summary == "" {
+		return input, domain.ClarificationInput{Status: "missing"}
+	}
+	revision := sha256.Sum256([]byte(summary))
+	return input + "\n\nClarification summary:\n" + summary,
+		domain.ClarificationInput{Status: "included", Revision: fmt.Sprintf("%x", revision[:6])}
+}
+
 func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	issue, responsibleUserID, err := loadIssueForDispatch(d, req.IssueID, false)
 	if err != nil {
@@ -194,17 +216,11 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	}
 	project, workflowID, repositories := plan.project, plan.workflowID, plan.repositories
 	scheduled := plan.execution.ScheduleJobID != ""
-	input := issue.Title + "\n\n" + issue.Description
-	if block := issue.IdentityBlock(); block != "" {
-		input += "\n\n" + block
-	}
+	input, clarification := issueRunInput(issue)
 	// Assign workspace directories before building the prompt so the Agent
 	// sees the real per-repository directories. The engine re-assigns the
 	// same values.
 	domain.AssignRepositoryDirs(repositories)
-	if summary := strings.TrimSpace(issue.Clarification.Summary); summary != "" {
-		input += "\n\nClarification summary:\n" + summary
-	}
 	if len(repositories) > 0 && req.WorkspaceRunID == "" {
 		if len(repositories) == 1 {
 			input += "\n\nRepository context (frozen): the repository is checked out in a first-level subdirectory; LOOP deliverables stay at the workspace root"
@@ -259,10 +275,12 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 		}
 		return domain.Task{}, HTTPError{http.StatusConflict, "该需求的这条 LOOP 正在创建或已经完成首次执行，请选择重新运行"}
 	}
-	issue.LatestTaskID = stored.ID
-	issue.Status = "in_progress"
 	if req.WorkspaceRunID == "" {
-		if err := d.repo.PutIssue(issue); err != nil {
+		if _, err := d.repo.PatchIssue(issue.ID, func(current *domain.Issue) error {
+			current.LatestTaskID = stored.ID
+			current.Status = "in_progress"
+			return nil
+		}); err != nil {
 			task.Status = "failed"
 			_ = d.repo.PutTask(task)
 			return domain.Task{}, err
@@ -270,6 +288,7 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	}
 	exec := plan.execution
 	exec.TaskID = taskID
+	exec.ClarificationInput = &clarification
 	origin := req.ChatOrigin
 	if origin != nil && origin.ProjectID == issue.ProjectID {
 		origin.IssueID, origin.RunID = issue.ID, ""
@@ -292,8 +311,12 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 		}
 		task.Status = "failed"
 		_ = d.repo.PutTask(task)
-		issue.Status = "blocked"
-		_ = d.repo.PutIssue(issue)
+		_, _ = d.repo.PatchIssue(issue.ID, func(current *domain.Issue) error {
+			if current.LatestTaskID == task.ID {
+				current.Status = "blocked"
+			}
+			return nil
+		})
 		return domain.Task{}, err
 	}
 	if exec.BotOriginID != "" {
@@ -305,21 +328,27 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	// Bind only after the run actually starts. A second lane keeps the LOOP
 	// that already ran; a stored list of several LOOPs is left unchanged.
 	// A failed start returns above and does not reach this write.
-	if issue.WithoutSOP() {
-		issue.SOPMode, issue.AutomationState = domain.IssueSOPUse, "eligible"
-	}
 	alreadyStarted := strings.TrimSpace(issue.WorkflowID) != "" && issue.WorkflowID != workflowID && d.repo.IssueHasTaskForWorkflow(issue.ID, issue.WorkflowID)
-	if len(issue.SOPBindings) > 1 {
-		if strings.TrimSpace(issue.WorkflowID) == "" {
-			issue.WorkflowID = workflowID
+	if _, err := d.repo.PatchIssue(issue.ID, func(current *domain.Issue) error {
+		if req.WorkspaceRunID != "" {
+			current.LatestTaskID = stored.ID
+			current.Status = "in_progress"
 		}
-	} else if !alreadyStarted {
-		issue.WorkflowID = workflowID
-		if len(issue.SOPBindings) == 1 {
-			issue.SOPBindings[0].WorkflowID = workflowID
+		if current.WithoutSOP() {
+			current.SOPMode, current.AutomationState = domain.IssueSOPUse, "eligible"
 		}
-	}
-	if err := d.repo.PutIssue(issue); err != nil {
+		if len(current.SOPBindings) > 1 {
+			if strings.TrimSpace(current.WorkflowID) == "" {
+				current.WorkflowID = workflowID
+			}
+		} else if !alreadyStarted && current.WorkflowID == issue.WorkflowID {
+			current.WorkflowID = workflowID
+			if len(current.SOPBindings) == 1 {
+				current.SOPBindings[0].WorkflowID = workflowID
+			}
+		}
+		return nil
+	}); err != nil {
 		return domain.Task{}, err
 	}
 	// Starting the issue over is not a retry of the previous run, so the

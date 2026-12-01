@@ -15,6 +15,9 @@ test('current-project shortcut reveals read-only permissions and separates direc
   const head = app.document.querySelector('#projectAdminHead');
   assert.match(head.textContent, /项目配置只读/);
   assert.match(head.textContent, /0 个需求.*1 次 LOOP 运行/);
+  assert.match(head.textContent, /平台需求和已同步的 Issue/);
+  assert.equal(head.querySelector('[data-project-metric="issues"]').getAttribute('href'), '?projectId=project-1#/issues');
+  assert.equal(head.querySelector('[data-project-metric="runs"]').getAttribute('href'), '?projectId=project-1#/runs');
   assert.equal(app.document.querySelector('#projectAdminForm [name="name"]').disabled, true);
   assert.equal(app.document.querySelector('[data-pa-ident-edit]').hidden, true);
   assert.equal(app.evaluate(`projectAdminDirty()`), false);

@@ -155,6 +155,11 @@ type GroupSOPHandoff struct {
 	CreatedAt            time.Time `json:"createdAt"`
 }
 
+type WorkflowSharing struct {
+	By string    `json:"by,omitempty"`
+	At time.Time `json:"at"`
+}
+
 type WorkflowDefinition struct {
 	GroupSOPHandoff   *GroupSOPHandoff      `json:"groupSopHandoff,omitempty"`
 	GroupCompletion   *GroupCompletion      `json:"groupCompletion,omitempty"`
@@ -173,6 +178,7 @@ type WorkflowDefinition struct {
 	Status            string                `json:"status"` // draft, published, archived
 	ProjectID         string                `json:"projectId,omitempty"`
 	Shared            bool                  `json:"shared,omitempty"`
+	Sharing           *WorkflowSharing      `json:"sharing,omitempty"`
 	Owner             string                `json:"owner,omitempty"`
 	Tags              []string              `json:"tags,omitempty"`
 	Description       string                `json:"description"`

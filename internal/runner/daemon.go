@@ -1232,6 +1232,7 @@ func checkoutInvocationRepositories(ctx context.Context, workspace string, inv *
 	}
 	ctx = gitwork.WithSSHKeys(ctx, inv.GitSSHKeys)
 	ctx = invocationGitHTTPContext(ctx, inv)
+	ctx = gitwork.WithWorkspaceCheckoutRoot(ctx, workspace)
 	repos := invocationRepositories(inv)
 	for i := range repos {
 		repo := repos[i]

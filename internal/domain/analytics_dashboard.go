@@ -8,6 +8,7 @@ type AnalyticsDashboard struct {
 	Performance AnalyticsSOPPerformance `json:"performance"`
 
 	SOPRuns                int                          `json:"sopRuns"`
+	AwaitingApprovalRuns   int                          `json:"awaitingApprovalRuns"`
 	SucceededRuns          int                          `json:"succeededRuns"`
 	FailedRuns             int                          `json:"failedRuns"`
 	HumanRuns              int                          `json:"humanRuns"`
@@ -25,13 +26,14 @@ type AnalyticsDashboardPoint struct {
 	Coding      AnalyticsCodingOutcome  `json:"coding"`
 	Performance AnalyticsSOPPerformance `json:"performance"`
 
-	Date          string `json:"date"`
-	SOPRuns       int    `json:"sopRuns"`
-	SucceededRuns int    `json:"succeededRuns"`
-	FailedRuns    int    `json:"failedRuns"`
-	HumanRuns     int    `json:"humanRuns"`
-	SOPDelivered  int    `json:"sopDelivered"`
-	VibeDelivered int    `json:"vibeDelivered"`
+	Date                 string `json:"date"`
+	SOPRuns              int    `json:"sopRuns"`
+	AwaitingApprovalRuns int    `json:"awaitingApprovalRuns"`
+	SucceededRuns        int    `json:"succeededRuns"`
+	FailedRuns           int    `json:"failedRuns"`
+	HumanRuns            int    `json:"humanRuns"`
+	SOPDelivered         int    `json:"sopDelivered"`
+	VibeDelivered        int    `json:"vibeDelivered"`
 }
 
 // Coding outcomes describe the current PR/delivery state of distinct issues

@@ -58,7 +58,12 @@ function runArtifact(run, artifact) {
 function NodeDeliverables({ run, node, artifacts, onPreview }) {
   const current = new Map();
   const history = [];
+  const retrospectives = [];
   for (const artifact of artifacts) {
+    if (artifact.name === "loop-retro" || /^\.agentflow\/loop-retro-[^/]+\.md$/.test(String(artifact.path || "").replaceAll("\\", "/"))) {
+      retrospectives.push(artifact);
+      continue;
+    }
     if (artifact.stale || !node.attempt || artifact.attempt !== node.attempt) {
       history.push(artifact);
       continue;
@@ -94,12 +99,12 @@ function NodeDeliverables({ run, node, artifacts, onPreview }) {
   return (
     <div className="node-artifacts">
       {[...current.values()].map((artifact) => row(artifact, node.status === "succeeded"))}
-      {history.length ? (
-        <details className="node-artifact-history">
-          <summary>历史快照 · {history.length}</summary>
-          {history.map((artifact) => row(artifact))}
+      {[[history, "历史快照"], [retrospectives, "执行复盘"]].map(([items, label]) => items.length ? (
+        <details className="node-artifact-history" key={label}>
+          <summary>{label} · {items.length}</summary>
+          {items.map((artifact) => row(artifact))}
         </details>
-      ) : null}
+      ) : null)}
       {!artifacts.length ? <p className="muted">这个节点尚未生成产物。</p> : null}
     </div>
   );

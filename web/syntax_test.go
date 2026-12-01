@@ -1533,7 +1533,8 @@ assert.ok(code.includes('info.available'), 'standalone vscode must refuse to boo
 assert.ok(code.includes("'git.enabled': false"), 'vscode-web has no git CLI; keep builtin git off against the virtual folder');
 assert.ok(code.includes("params.set('changes'"), 'vscode-web must pass workspace git changes into the workspace folder query');
 assert.ok(code.includes('info.repositories'), 'vscode-web must use backend git roots instead of treating every top-level path as a repo');
-assert.ok(!code.includes("entry.type === 'directory'"), 'vscode-web must not treat workspace folders as nested git repositories');
+const repoKeys = code.slice(code.indexOf('info.repositories'), code.indexOf("params.set('changes'"));
+assert.ok(!repoKeys.includes("entry.type === 'directory'"), 'vscode-web must not treat workspace folders as nested git repositories');
 const extension = require('node:fs').readFileSync('extensions/agentflow-workspace/extension.js', 'utf8');
 const pkg = require('node:fs').readFileSync('extensions/agentflow-workspace/package.json', 'utf8');
 assert.ok(code.includes("'scm.defaultViewMode': 'list'"), 'vscode-web must keep native SCM list/tree toggle defaults');
@@ -1685,6 +1686,7 @@ const mockEl = () => ({
   dataset: {},
   innerHTML: '',
   appendChild: () => {},
+  setAttribute: () => {},
   addEventListener: () => {},
   querySelector: () => mockEl(),
   querySelectorAll: () => []
@@ -1692,6 +1694,7 @@ const mockEl = () => ({
 global.window = global;
 global.addEventListener = () => {};
 global.removeEventListener = () => {};
+global.lfT = zh => zh;
 global.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 global.location = { origin: 'http://localhost', hash: '', href: 'http://localhost/', search: '' };
 global.document = {
@@ -1709,6 +1712,7 @@ global.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () =
 global.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
 eval(code + '; global.state = state; global.renderIssues = renderIssues; global.issueMatchesStatusFilter = issueMatchesStatusFilter; global.issueFinished = issueFinished; global.issueRunHealth = issueRunHealth; global.issueStatusBucket = issueStatusBucket; global.deliveryLockedLabel = deliveryLockedLabel; global.reopenDeliveredButton = reopenDeliveredButton; global.canRetriggerIssue = canRetriggerIssue; global.issueOutcome = issueOutcome; global.issueCurrentStage = issueCurrentStage; global.issueListProgress = issueListProgress;');
 state.data = { issues: [], projects: [], repositories: [], workflows: [], runs: [], tasks: [] };
+state.issueSnapshotReady = true;
 state.listPages = {};
 renderIssues();
 state.data.issues = [{ id: 'iss-1', projectId: 'p1', number: 1, title: 'test', status: 'backlog' }];
@@ -2411,7 +2415,10 @@ assert.match(html, /Agent 判断依据/);
 assert.match(html, /合流检查 block=true/);
 assert.match(html, /摘要/);
 assert.match(html, /MR 559 未合并/);
-assert.match(html, /待确认项与证据/);
+assert.match(html, /待答事项/);
+assert.match(html, /逐项证据/);
+assert.ok(html.indexOf('MR 559 未合并') < html.indexOf('class="approval-evidence"'));
+assert.ok(html.indexOf('合流检查失败') < html.indexOf('class="approval-evidence"'));
 assert.match(html, /合流检查失败/);
 assert.match(html, /build 241981168/);
 assert.match(html, /确认通过，继续下游/);
@@ -2420,8 +2427,8 @@ assert.match(callout, /需要你确认/);
 assert.match(callout, /请打开流水线 &lt;build&gt; 判断失败原因/);
 assert.match(callout, /等待人工确认/);
 const bare = humanDecisionPanelHTML('run-1','summary',{status:'waiting_approval'},node,[node]);
-assert.match(bare, /判断依据/);
-assert.match(bare, /门禁未通过。请看产物和日志后决定。/);
+assert.doesNotMatch(bare, /class="approval-evidence"/);
+assert.match(bare, /请核对交付物和依据，再决定下一步。/);
 // Decision controls follow the server's run write guard (projectMemberWrites).
 state.authRequired = true;
 state.currentUser = {id:7, isPlatformAdmin:false};
@@ -2761,10 +2768,15 @@ func TestApprovalBadgeRefreshesOutsideApprovals(t *testing.T) {
 	if !strings.Contains(read("app/approvals.js"), "async function preloadApprovalBadge(){try{const runs=await api('/api/runs',{silent:true});") {
 		t.Fatal("preloadApprovalBadge must fetch /api/runs silently")
 	}
+	issues := strings.Join(strings.Fields(read("app/issues.js")), "")
+	for _, want := range []string{"Object.assign(state.data,{issues,tasks,runs});state.issueSnapshotReady=true;updateApprovalBadge();", "refreshIssuesPending=null;renderIssues()"} {
+		if !strings.Contains(issues, want) {
+			t.Fatalf("app/issues.js must refresh the approval badge and requirements after loading runs: missing %q", want)
+		}
+	}
 	for file, want := range map[string]string{
-		"app/issues.js": "state.data.runs=runs;updateApprovalBadge();renderIssues();",
-		"app/runs.js":   "state.data.runs=list;updateApprovalBadge();renderRuns();",
-		"app/sops.js":   "state.data.runs=runs;updateApprovalBadge();renderSOPCatalog()",
+		"app/runs.js": "state.data.runs=list;updateApprovalBadge();renderRuns();",
+		"app/sops.js": "state.data.runs=runs;updateApprovalBadge();renderSOPCatalog()",
 	} {
 		if !strings.Contains(strings.Join(strings.Fields(read(file)), ""), want) {
 			t.Fatalf("%s must refresh the approval badge after loading runs: missing %q", file, want)

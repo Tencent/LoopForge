@@ -507,11 +507,13 @@ function fireVisible(ctx) {
     'LOOP 编排画像': ['LOOP', '节点数', '节点类型构成', '统计标签', '使用频次'],
     '节点质量明细': ['节点', '节点状态', '已启动', '返工', '重试率', '均执行耗时', 'Tokens', '工具调用'],
     '失败原因': ['节点', '错误', '次数'],
-    '慢节点': ['节点', '执行', '均耗时', 'P95', '成功率', 'Tokens'],
+    '慢节点': ['节点', '状态', '已启动', '均耗时', 'P95', '成功率', 'Tokens'],
   };
   for (const [name, headers] of Object.entries(legacy)) assert.ok(has(headers), `detail keeps ${name}`);
   const pendingNode = tables.find(t => t.title === '节点质量明细').rows[0];
   assert.deepEqual(Array.from(pendingNode.cells.slice(1, 3)), ['未启动 1', '0']);
+  assert.equal(tables.find(t => t.title === '慢节点').rows[0].cells[5], '—');
+  assert.equal(tables.find(t => t.title === 'LOOP 版本对比').rows[0].cells[3], '—');
   const keys = groups.flatMap(g => g.items).map(i => i.key);
   for (const key of ['traces', 'recent', 'trend', 'sops', 'models', 'users', 'dist', 'nodes', 'fails', 'versions']) assert.ok(keys.includes(key), key);
   const delivery = ctx.obsDeliveryTableDef();
