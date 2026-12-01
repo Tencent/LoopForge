@@ -299,3 +299,66 @@ func TestPreviewHostSecretSyncAndRedaction(t *testing.T) {
 		}
 	}
 }
+
+// B2: re-registering with the preview host's public runner id must not give
+// another user the platform preview secret.
+func TestPreviewHostSecretNotObtainableByReregistering(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	users := map[string]domain.User{}
+	for _, name := range []string{"b2-admin", "b2-ops", "b2-member"} {
+		if err := st.PutUser(domain.User{LoginName: name}); err != nil {
+			t.Fatal(err)
+		}
+		users[name], _ = st.UserByLoginName(name)
+	}
+	if _, err := st.GrantPlatformAdmin("b2-admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutRunner(domain.Runner{ID: "b2-host", OwnerUserID: users["b2-ops"].ID, Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionComposePreview}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetRunnerPreviewHost("b2-host", &domain.RunnerPreviewHost{HostIP: "192.0.2.10", EdgePort: 8088, SecretSource: domain.PreviewSecretPlatform}); err != nil {
+		t.Fatal(err)
+	}
+	d := &deps{repo: st, engine: engine.New(st, nil)}
+	runners := &runnersHandlers{deps: d, runnerBindCodes: map[string]runnerBindCode{}}
+	h := &previewHostHandlers{deps: d, runners: runners}
+	c, rec := workbenchContext(users["b2-admin"], http.MethodPut, "/", bytes.NewBufferString(""))
+	c.Params = gin.Params{{Key: "id", Value: "b2-host"}}
+	h.set(c)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("set = %d %s", rec.Code, rec.Body.String())
+	}
+	secret := func() string { host, _ := st.ComposePreviewHost(); return host.Secret }()
+
+	c, rec = workbenchContext(users["b2-member"], http.MethodPost, "/", bytes.NewBufferString(`{"runnerId":"b2-host","name":"x","version":"`+domain.RunnerVersionComposePreview+`"}`))
+	// The member presents their own login credential (resolved from the context).
+	c.Request.Header.Set("Authorization", "Bearer afp_member-token")
+	runners.runnerRegister(c)
+	if rec.Code != http.StatusOK {
+		return // registration refused outright: nothing to leak
+	}
+	var reg struct {
+		RunnerID     string `json:"runnerId"`
+		SessionToken string `json:"sessionToken"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &reg); err != nil {
+		t.Fatal(err)
+	}
+	cfg := httptest.NewRecorder()
+	gc, _ := gin.CreateTestContext(cfg)
+	gc.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+	gc.Request.Header.Set("Authorization", "Bearer "+reg.SessionToken)
+	h.selfConfig(gc)
+	if strings.Contains(cfg.Body.String(), secret) || reg.RunnerID == "b2-host" {
+		t.Fatalf("member re-registered as %s and got: %s", reg.RunnerID, cfg.Body.String())
+	}
+	if host, _ := st.ComposePreviewHost(); host.RunnerID != "b2-host" {
+		t.Fatalf("preview host moved: %+v", host)
+	}
+}
