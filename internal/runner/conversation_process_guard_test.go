@@ -197,3 +197,49 @@ func TestConversationProcessReportsWorkspaceSetupFailure(t *testing.T) {
 		t.Fatalf("workspace startup failure lost its cause or code: %+v", got)
 	}
 }
+
+func TestBotRunnerCleanupRejectsRedirectedNamespace(t *testing.T) {
+	base, outside := t.TempDir(), t.TempDir()
+	key := strings.Repeat("a", 64)
+	if err := os.MkdirAll(filepath.Join(base, ".conversations"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(outside, key)
+	if err := os.Mkdir(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := filepath.Join(target, "keep")
+	if err := os.WriteFile(sentinel, []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(base, ".conversations", ".transient")); err != nil {
+		t.Fatal(err)
+	}
+	d := &Daemon{cfg: Config{DefaultWorkspaceRoot: base}}
+	d.conversationForward = func(context.Context, string, json.RawMessage) (json.RawMessage, error) { return nil, nil }
+	got := d.conversationProcess(t.Context(), domain.RunnerWorkspaceRequest{Conversation: conversationRequest(t, runtime.ConversationProcessRequest{Operation: "discard", Transient: true, SessionKey: key})})
+	if got.Status == 200 {
+		t.Fatalf("accepted redirected namespace: %+v", got)
+	}
+	if data, err := os.ReadFile(sentinel); err != nil || string(data) != "private" {
+		t.Fatalf("outside changed: %q %v", data, err)
+	}
+}
+
+func TestBotRunnerCleanupRelativeWorkspaceRoot(t *testing.T) {
+	t.Chdir(t.TempDir())
+	key := strings.Repeat("b", 64)
+	root := filepath.Join("workspaces", ".conversations", ".transient", key)
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	d := &Daemon{cfg: Config{DefaultWorkspaceRoot: "workspaces"}}
+	d.conversationForward = func(context.Context, string, json.RawMessage) (json.RawMessage, error) { return nil, nil }
+	got := d.conversationProcess(t.Context(), domain.RunnerWorkspaceRequest{Conversation: conversationRequest(t, runtime.ConversationProcessRequest{Operation: "discard", Transient: true, SessionKey: key})})
+	if got.Status != 200 {
+		t.Fatalf("relative configured root: %+v", got)
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatalf("root still exists: %v", err)
+	}
+}

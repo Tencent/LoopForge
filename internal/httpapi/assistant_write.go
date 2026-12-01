@@ -124,6 +124,11 @@ func (h *assistantHandlers) mergeIssueSaveBody(body any, path map[string]string)
 func (h *assistantHandlers) applyAssistantDrafts(ctx context.Context, user domain.User, projectID string, drafts []assistantDraft) []assistantDraft {
 	out := make([]assistantDraft, 0, len(drafts))
 	for _, draft := range drafts {
+		if err := authorizeBotTurnAction(ctx); err != nil {
+			draft.SaveError = err.Error()
+			out = append(out, draft)
+			continue
+		}
 		applied := draft
 		args := map[string]any{}
 		if draft.Path != nil {

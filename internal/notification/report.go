@@ -29,7 +29,13 @@ func reportFailureReason(err error) string {
 	return "整体汇报生成失败，已使用标准完成消息"
 }
 
-type ReportGenerator func(context.Context, domain.Run, string, string) (domain.AINotificationContent, error)
+// ReportExecution carries the server-selected run and channel, not a sender
+// or recipient whose credentials could replace the responsible user's.
+type ReportExecution struct {
+	Run domain.Run
+	Bot domain.NotificationBot
+}
+type ReportGenerator func(context.Context, ReportExecution, string, string) (domain.AINotificationContent, error)
 
 // ReportPrompt collects only persisted data from this run, including earlier attempts.
 func ReportPrompt(run domain.Run, request domain.NotificationReportRequest) string {
@@ -75,13 +81,21 @@ func ReportPrompt(run domain.Run, request domain.NotificationReportRequest) stri
 func (s *Service) generateReport(ctx context.Context, item *domain.NotificationDelivery) error {
 	var request domain.NotificationReportRequest
 	err := json.Unmarshal([]byte(item.ReportRequest), &request)
+	if err == nil && request.Binding.BotID != "" && request.Binding.BotID != item.BotID {
+		err = errors.New("汇报与通道投递不匹配")
+	}
 	if err == nil {
 		run, ok := s.Store.RunState(item.RunID)
 		if !ok {
 			return errors.New("汇报对应的运行已删除")
 		}
+		request.Binding.BotID = item.BotID
 		var content, source string
-		content, source, err = s.renderAIReport(ctx, run, item.ReportModel, request)
+		if item.ProjectID != run.ExecutionContext.ProjectID {
+			err = ErrReportCredentials
+		} else {
+			content, source, err = s.renderAIReport(ctx, run, item.ReportModel, request)
+		}
 		if err == nil {
 			item.Content = content
 			item.ContentSource = source
@@ -106,8 +120,16 @@ func (s *Service) renderAIReport(ctx context.Context, run domain.Run, model stri
 	if s.GenerateReport == nil {
 		return "", "", errors.New("独立汇报服务不可用")
 	}
+	execution := ReportExecution{Run: run}
+	if s.Store != nil && request.Binding.BotID != "" {
+		bot, err := s.Store.NotificationBot(request.Binding.BotID)
+		if err != nil || !bot.Enabled || bot.ProjectID != run.ExecutionContext.ProjectID {
+			return "", "", ErrReportCredentials
+		}
+		execution.Bot = bot
+	}
 	reportCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	ai, err := s.GenerateReport(reportCtx, run, model, ReportPrompt(run, request))
+	ai, err := s.GenerateReport(reportCtx, execution, model, ReportPrompt(run, request))
 	cancel()
 	if err != nil {
 		return "", "", err

@@ -112,7 +112,10 @@ func (h *assistantHandlers) conversationExecutor(s *AgentToolSession, root strin
 			}
 		}()
 		sum := sha256.Sum256([]byte(fmt.Sprintf("%d/%s", s.ChatOwnerID, s.ChatSessionID)))
-		key := hex.EncodeToString(sum[:])
+		key := s.processSessionKey
+		if key == "" {
+			key = hex.EncodeToString(sum[:])
+		}
 		request := domain.RunnerWorkspaceRequest{Operation: domain.RunnerWorkspaceOperationConversationCLI}
 		workspace := ""
 		var projectCredentialEnv map[string]string
@@ -237,6 +240,11 @@ func (h *assistantHandlers) conversationExecutor(s *AgentToolSession, root strin
 				if runnerErr != nil {
 					return preDispatchError(runnerErr)
 				}
+				if checkAccess {
+					if authErr := s.authorizeCurrentOperation(callCtx); authErr != nil {
+						return preDispatchError(authErr)
+					}
+				}
 				if len(projectCredentialEnv) > 0 && !runner.SupportsProjectCredentials() {
 					return preDispatchError(&runtime.ConversationWorkspaceSetupError{Cause: fmt.Errorf("执行机器需升级至 %s 才能使用项目凭据", domain.RunnerVersionProjectCredentials)})
 				}
@@ -282,7 +290,7 @@ func (h *assistantHandlers) conversationExecutor(s *AgentToolSession, root strin
 			err = json.Unmarshal(response.Payload, &result)
 			return result, err
 		}
-		if s.transient {
+		if s.transient && !s.retainTransient {
 			defer func() {
 				cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 				defer cancel()

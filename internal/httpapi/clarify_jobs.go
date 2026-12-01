@@ -33,16 +33,17 @@ type clarifyJobEvent struct {
 }
 
 type clarifyJob struct {
-	issueID   string
-	startedAt time.Time
-	mu        stdsync.Mutex
-	seq       int
-	events    []clarifyJobEvent
-	subs      map[chan clarifyJobEvent]struct{}
-	cancel    context.CancelFunc
-	done      chan struct{}
-	err       string
-	result    map[string]any
+	botExecution *botClarifyExecution
+	issueID      string
+	startedAt    time.Time
+	mu           stdsync.Mutex
+	seq          int
+	events       []clarifyJobEvent
+	subs         map[chan clarifyJobEvent]struct{}
+	cancel       context.CancelFunc
+	done         chan struct{}
+	err          string
+	result       map[string]any
 }
 
 type clarifyHub struct {
@@ -178,6 +179,7 @@ func historyToClarify(history []domain.ClarificationMessage) []struct {
 
 // clarifyJobOptions adapt a clarification job for chat clarification.
 type clarifyJobOptions struct {
+	BotExecution *botClarifyExecution
 	// HoldReady keeps a ready conclusion out of the requirement: the
 	// analysis is recorded in the history and handed to OnDone, and the
 	// conclusion is saved later by an authorized member.
@@ -196,9 +198,16 @@ func (h *streamHandlers) startClarifyJob(issue domain.Issue, request chatClarify
 	if strings.TrimSpace(issue.ID) == "" {
 		return nil, fmt.Errorf("issue id is required")
 	}
+	if opts.BotExecution != nil {
+		snapshot := *opts.BotExecution
+		opts.BotExecution = &snapshot
+	}
 	h.jobs.mu.Lock()
 	if existing := h.jobs.jobs[issue.ID]; existing != nil && !existing.finished() {
 		h.jobs.mu.Unlock()
+		if !sameBotClarifyExecution(existing.botExecution, opts.BotExecution) {
+			return nil, fmt.Errorf("该需求正在由另一会话或账号澄清，请等待当前轮次完成")
+		}
 		return existing, nil
 	}
 	if h.predecessorActive() {
@@ -209,11 +218,12 @@ func (h *streamHandlers) startClarifyJob(issue domain.Issue, request chatClarify
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), clarifyJobTimeout)
 	job := &clarifyJob{
-		issueID:   issue.ID,
-		startedAt: time.Now().UTC(),
-		subs:      map[chan clarifyJobEvent]struct{}{},
-		cancel:    cancel,
-		done:      make(chan struct{}),
+		botExecution: opts.BotExecution,
+		issueID:      issue.ID,
+		startedAt:    time.Now().UTC(),
+		subs:         map[chan clarifyJobEvent]struct{}{},
+		cancel:       cancel,
+		done:         make(chan struct{}),
 	}
 	h.jobs.jobs[issue.ID] = job
 	h.jobs.mu.Unlock()
@@ -430,6 +440,9 @@ func (h *streamHandlers) runClarifyJob(ctx context.Context, job *clarifyJob, iss
 	if len(opts) > 0 {
 		opt = opts[0]
 	}
+	if opt.BotExecution != nil {
+		ctx = withBotClarifyExecution(ctx, opt.BotExecution)
+	}
 	done := func(model clarifyModelResult, err error) {
 		if opt.OnDone != nil {
 			opt.OnDone(model, err)
@@ -466,7 +479,18 @@ func (h *streamHandlers) runClarifyJob(ctx context.Context, job *clarifyJob, iss
 			job.publish(event, payload)
 		}
 	}
+	if opt.BotExecution != nil {
+		if _, _, _, authErr := h.clarificationExecution(ctx, issue, request); authErr != nil {
+			job.fail(authErr.Error())
+			h.revertAnalyzing(issueID, authErr)
+			done(clarifyModelResult{}, authErr)
+			return
+		}
+	}
 	parsed, raw, repoInfo, err := h.jobs.runner()(ctx, issue, request, emit)
+	if err == nil && opt.BotExecution != nil {
+		_, _, _, err = h.clarificationExecution(ctx, issue, request)
+	}
 	if err != nil {
 		msg := err.Error()
 		if ctx.Err() == context.DeadlineExceeded {

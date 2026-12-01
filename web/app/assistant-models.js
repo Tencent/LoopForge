@@ -167,8 +167,8 @@
   function qualifiedModel(engine, id) {
     return id.startsWith(engine + ':') ? id : engine + ':' + id;
   }
-  function featureExecutors(source) {
-    const engines = (source.engines || []).filter(engine => engine.personal ?? engine.configured)
+  function featureExecutors(source, allowRunnerLogin = false) {
+    const engines = (source.engines || []).filter(engine => (engine.personal ?? engine.configured) || (allowRunnerLogin && engine.id === 'codex' && engine.runnerLogin))
       .map(engine => ({...engine, models: []}));
     for (const model of source.models || []) {
       if (!concreteModelId(model.id)) continue;
@@ -186,20 +186,22 @@
     }
     return models[0]?.id || '';
   }
-  function bindFeaturePicker(host, {model = '', legacyModel = '', readOnly = false, keepSaved = false, onChange, loadCatalog = fetchCatalog} = {}) {
+  function bindFeaturePicker(host, {model = '', legacyModel = '', readOnly = false, keepSaved = false, allowRunnerLogin = false, onChange, loadCatalog = fetchCatalog} = {}) {
     if (!host || host.modelPickerReady) return host?.modelPickerReady;
     const executor = host.querySelector('[data-feature-executor]');
     const models = host.querySelector('[data-feature-model]');
     if (!executor || !models) return;
+    const status = host.querySelector('[data-feature-status]');
+    const showStatus = text => { if (status) { status.textContent = text; status.hidden = !text; } };
     host.modelPickerReady = loadCatalog().then(source => {
       if (!host.isConnected) return;
-      const engines = featureExecutors(source);
+      const engines = featureExecutors(source, allowRunnerLogin);
       let selected = concreteModelId(model || (!source.preferences?.executor && legacyModel));
       const savedExecutor = selected && engineOf(selected, source);
       let engine = engines.find(item => item.id === savedExecutor);
       if (keepSaved && savedExecutor && !engine) {
         const saved = source.engines?.find(item => item.id === savedExecutor);
-        engine = {id: savedExecutor, name: saved?.name || savedExecutor, models: [], unavailable: true};
+        engine = {id: savedExecutor, name: saved?.name || savedExecutor, models: [], unavailable: true, runnerLoginError: saved?.runnerLoginError};
         engines.push(engine);
       }
       if (engine && !engine.unavailable) selected = qualifiedModel(engine.id, selected);
@@ -220,6 +222,13 @@
       executor.value = engine?.id || '';
       executor.disabled = readOnly || !engines.some(item => item.models.length && !item.unavailable);
 
+      const paintStatus = current => {
+        if (!allowRunnerLogin) return;
+        if (current?.runnerLogin) showStatus('当前目录来自你的本人默认执行机器；每次执行仍会校验实际执行者的登录与模型权限。');
+        else if (current?.unavailable || !engines.some(item => item.models.length && !item.unavailable)) {
+          showStatus(current?.runnerLoginError || source.engines?.find(item => item.id === 'codex')?.runnerLoginError || '请在个人配置填写 API Key，或配置本人默认执行机器并登录 Codex。');
+        } else showStatus('');
+      };
       const remembered = new Map();
       const paintModels = (current, value) => {
         const items = current?.models || [];
@@ -230,17 +239,24 @@
         models.disabled = readOnly || current?.unavailable || !items.length;
       };
       paintModels(engine, selected);
+      paintStatus(engine);
       executor.onchange = () => {
         if (engine) remembered.set(engine.id, models.value);
         engine = engines.find(item => item.id === executor.value);
         paintModels(engine, remembered.get(engine?.id));
+        paintStatus(engine);
         onChange?.(models.value);
       };
       models.onchange = () => onChange?.(models.value);
-    }).catch(() => {
+    }).catch(error => {
       if (!host.isConnected) return;
-      executor.options[0].text = '暂无可用执行器';
-      models.options[0].text = '暂无可选模型';
+      const saved = keepSaved && concreteModelId(model);
+      executor.replaceChildren(new Option(saved ? engineOf(saved) + '（目录不可用）' : '暂无可用执行器', saved ? engineOf(saved) : ''));
+      models.replaceChildren(new Option(saved || '暂无可选模型', saved || ''));
+      executor.value = saved ? engineOf(saved) : '';
+      models.value = saved || '';
+      executor.disabled = models.disabled = true;
+      showStatus((error?.message || '模型列表加载失败') + '，请检查项目权限和执行机器后重试。');
     });
     return host.modelPickerReady;
   }

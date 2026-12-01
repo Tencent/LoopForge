@@ -721,7 +721,17 @@ paths:
           in: query
           schema: {type: integer, enum: [1]}
           description: Include built-in models for CLIs configured to use account login on the signed-in user's default execution machine.
+        - name: feature
+          in: query
+          schema: {type: string, enum: [bot]}
+          description: For a signed-in channel editor, include the personal default Codex Runner login catalog when no personal Codex API Key is configured. Does not grant login execution to other features.
+        - name: projectId
+          in: query
+          schema: {type: string}
+          description: Required for feature=bot; the signed-in user must have access to this project.
       responses:
+        "403":
+          description: Missing projectId or no access to the requested project
         "200":
           description: Model catalog
           content:
@@ -741,7 +751,9 @@ paths:
                         id: {type: string}
                         name: {type: string}
                         configured: {type: boolean}
-                        personal: {type: boolean}
+                        personal: {type: boolean, description: Whether the user has a personal API Key for this CLI}
+                        runnerLogin: {type: boolean, description: Bot-only personal default Codex Runner account-login capability; distinct from personal API Key}
+                        runnerLoginError: {type: string, description: Bot-only actionable reason why the personal default Codex Runner cannot be used}
                         credential: {type: string, description: Configuration field name}
                   models:
                     type: array

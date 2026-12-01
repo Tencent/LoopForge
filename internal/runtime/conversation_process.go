@@ -192,8 +192,12 @@ func (p *ConversationProcessPool) Handle(ctx context.Context, root, workspace st
 	if err != nil {
 		return ConversationProcessResult{}, err
 	}
+	bound, _ := ctx.Value(conversationCleanupRootKey{}).(*conversationCleanupRoot)
+	if bound != nil && root != filepath.Join(bound.base, bound.relative) {
+		return ConversationProcessResult{}, fmt.Errorf("conversation root mismatch")
+	}
 	if req.Operation == "start" {
-		return p.start(ctx, root, workspace, sandbox, req, forward, factories...)
+		return p.start(ctx, root, bound, workspace, sandbox, req, forward, factories...)
 	}
 	var removedSkillLinks []string
 	if req.Operation == "prepare" || req.Operation == "sync" || req.Operation == "resetAssets" || req.Operation == "discard" {
@@ -210,6 +214,17 @@ func (p *ConversationProcessPool) Handle(ctx context.Context, root, workspace st
 		if active {
 			return ConversationProcessResult{}, fmt.Errorf("会话原生进程仍在运行，不能替换资产或启动新进程")
 		}
+		if req.Operation == "discard" {
+			if !req.Transient {
+				return ConversationProcessResult{}, fmt.Errorf("only transient conversations can be discarded")
+			}
+			if bound != nil {
+				return ConversationProcessResult{}, RemoveConversationRootAt(bound.base, bound.relative)
+			}
+		}
+		if err = bound.ensure(); err != nil {
+			return ConversationProcessResult{}, err
+		}
 		if req.Operation == "prepare" {
 			removedSkillLinks, err = RemoveConversationSkillLinks(root)
 		} else {
@@ -219,9 +234,6 @@ func (p *ConversationProcessPool) Handle(ctx context.Context, root, workspace st
 			return ConversationProcessResult{}, err
 		}
 		if req.Operation == "discard" {
-			if !req.Transient {
-				return ConversationProcessResult{}, fmt.Errorf("only transient conversations can be discarded")
-			}
 			return ConversationProcessResult{}, os.RemoveAll(root)
 		}
 		for _, dir := range []string{"home/tmp", "ws"} {
@@ -460,7 +472,7 @@ func (p *ConversationProcessPool) reapProcessAfter(id string, proc *conversation
 	})
 }
 
-func (p *ConversationProcessPool) start(ctx context.Context, root, workspace string, spec *domain.RunnerSandboxSpec, req ConversationProcessRequest, forward ConversationToolForward, factories ...ConversationSandboxFactory) (result ConversationProcessResult, err error) {
+func (p *ConversationProcessPool) start(ctx context.Context, root string, bound *conversationCleanupRoot, workspace string, spec *domain.RunnerSandboxSpec, req ConversationProcessRequest, forward ConversationToolForward, factories ...ConversationSandboxFactory) (result ConversationProcessResult, err error) {
 	if req.Command == nil || len(req.Command.Argv) == 0 {
 		return ConversationProcessResult{}, fmt.Errorf("missing conversation command")
 	}
@@ -504,6 +516,7 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 	var stdin io.Closer
 	var cleanupLogin func() error
 	var background *codeBuddyBackgroundStream
+	rootReady := false
 	// Set once a terminal result line has been followed by the drain window
 	// and this process is stopped so a lingering CLI cannot pin the turn.
 	var stopAfterTerminalResult atomic.Bool
@@ -514,18 +527,21 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 			background.stop()
 			backgroundWarning = background.timeoutEvent()
 		}
-		if req.SourceRoot != "" && req.SourceRoot != root {
-			_ = os.RemoveAll(filepath.Join(root, conversationPromptInputDir))
-		}
-		// Cancellation can skip the shell EXIT trap. Clean ephemeral ZCode
-		// credentials before publishing completion or releasing this root.
-		credentialCleanupErr := cleanupConversationCredentialFiles(root, req.Command.Provider)
-		if cleanupLogin != nil {
-			credentialCleanupErr = errors.Join(credentialCleanupErr, cleanupLogin())
-		}
+		var credentialCleanupErr error
 		var gitScrubbed []string
-		if slices.Contains(req.Command.Bindings, BindGitWorkspace) {
-			gitScrubbed = scrubConversationGitSecrets(root, sb)
+		if rootReady {
+			if req.SourceRoot != "" && req.SourceRoot != root {
+				_ = os.RemoveAll(filepath.Join(root, conversationPromptInputDir))
+			}
+			// Cancellation can skip the shell EXIT trap. Clean credentials
+			// before publishing completion or releasing this root.
+			credentialCleanupErr = cleanupConversationCredentialFiles(root, req.Command.Provider)
+			if cleanupLogin != nil {
+				credentialCleanupErr = errors.Join(credentialCleanupErr, cleanupLogin())
+			}
+			if slices.Contains(req.Command.Bindings, BindGitWorkspace) {
+				gitScrubbed = scrubConversationGitSecrets(root, sb)
+			}
 		}
 		if stdin != nil {
 			_ = stdin.Close()
@@ -594,9 +610,13 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 	if err = procCtx.Err(); err != nil {
 		return ConversationProcessResult{}, err
 	}
+	if err = bound.ensure(); err != nil {
+		return ConversationProcessResult{}, err
+	}
 	if err = ValidateConversationRoot(root); err != nil {
 		return ConversationProcessResult{}, err
 	}
+	rootReady = true
 	for _, dir := range []string{"home/tmp", "ws"} {
 		if err = os.MkdirAll(filepath.Join(root, dir), 0700); err != nil {
 			return ConversationProcessResult{}, NewConversationStateError("创建会话目录", dir, err)

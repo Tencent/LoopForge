@@ -53,11 +53,13 @@ func assistantModelEngine(id string) (engine, model string) {
 // assistantEngineOption is one entry of the chat composer's CLI switch.
 // Credential names the 个人配置 field that enables it.
 type assistantEngineOption struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Configured bool   `json:"configured"`
-	Personal   bool   `json:"personal"`
-	Credential string `json:"credential"`
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	Configured       bool   `json:"configured"`
+	Personal         bool   `json:"personal"`
+	RunnerLogin      bool   `json:"runnerLogin,omitempty"`
+	RunnerLoginError string `json:"runnerLoginError,omitempty"`
+	Credential       string `json:"credential"`
 	// Missing and installable are reported only for a cloud chat hosted by this platform.
 	ServerMissing     bool `json:"serverMissing,omitempty"`
 	ServerInstallable bool `json:"serverInstallable,omitempty"`

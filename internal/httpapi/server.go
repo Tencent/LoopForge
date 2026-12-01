@@ -334,6 +334,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 
 	api.botIdentities = &botIdentityHandlers{deps: d, publicURL: api.notifications.service.PublicAddress}
 	asst := &assistantHandlers{deps: d, runnerControls: runnerControls, sourceRoot: assistantSourceRoot(), notifications: api.notifications, identities: api.botIdentities, attachmentSweepWake: make(chan struct{}, 1), clarify: stream}
+	stream.botActor, stream.botCLI = asst.authorizeBotActor, asst.newBotCLIExecution
 	e.SelectSOPSandbox = asst.selectSOPSandbox
 	e.GenerateSOPWorkBranch = asst.generateSOPWorkBranch
 	if schedulerEnabled() {
@@ -345,11 +346,11 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	api.runs.assistant = asst
 	api.runners.assistant = asst
 	api.schedule.assistant = asst
-	api.notifications.service.GenerateReport = asst.generateSOPReport
+	api.notifications.service.GenerateReport = asst.generateChannelSOPReport
 	if api.notifications.service.Interactions != nil {
 		api.notifications.service.Interactions.Generate = asst.generateBotReply
 		api.notifications.service.Interactions.Action = asst.handleBotCardAction
-		api.notifications.service.Interactions.NativeLogs = cleanBotNativeLogs
+		api.notifications.service.Interactions.NativeLogs = asst.cleanBotNativeLogs
 	}
 	if flag.Lookup("test.v") == nil && notification.BotWorkersEnabled() {
 		// Timers of chat clarifications (next round, pause, rerun).

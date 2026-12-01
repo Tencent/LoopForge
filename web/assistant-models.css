@@ -49,3 +49,5 @@
 .ai-model-option.is-active{background:var(--blue-soft);color:var(--blue)}
 .ai-model-option:hover{background:var(--hover)}
 .ai-mode-option .ai-model-name{font-weight:640}
+
+.feature-model-picker [data-feature-status]{grid-column:1/-1}

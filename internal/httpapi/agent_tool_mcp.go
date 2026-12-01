@@ -208,6 +208,9 @@ func (h *agentToolGateway) callTool(ctx context.Context, session *AgentToolSessi
 	if !validAgentToolToken(ctx, session) {
 		return nil, errAgentToolInvalidSession
 	}
+	if err := session.authorizeCurrentOperation(ctx); err != nil {
+		return nil, err
+	}
 	if session.ctx != nil {
 		// Tool calls arrive on independent HTTP requests. Stopping the model
 		// turn must also stop any in-flight work using its gateway.
@@ -330,6 +333,9 @@ func (h *agentToolGateway) callTool(ctx context.Context, session *AgentToolSessi
 				session.mu.Lock()
 				priorReads := append([]domain.KnowledgeRead(nil), session.knowledgeReads...)
 				session.mu.Unlock()
+				if err := session.authorizeCurrentOperation(ctx); err != nil {
+					return nil, err
+				}
 				caller := h.buildSessionUsageCaller(session)
 				read, text, err := exec.ExecuteReferenceToolWithHistory(knowledge.WithUsageCaller(ctx, caller), session.UserID, ref, tool.UpstreamName, args, domain.KnowledgeCallOriginModelTool, priorReads)
 				read.Query = knowledge.KnowledgeCallQuerySummary(args)
@@ -501,6 +507,9 @@ func (h *agentToolGateway) dispatch(ctx context.Context, session *AgentToolSessi
 			ctx = session.workspaceTurn.withLease(ctx, assistantToolInput(call).Path["id"])
 		}
 		asst := h.assistant()
+		if err := session.authorizeCurrentOperation(ctx); err != nil {
+			return "", err
+		}
 		text, err := asst.callAssistantPlatform(ctx, session.User, session.ProjectID, call)
 		if err != nil {
 			return "", err
@@ -553,6 +562,9 @@ func (h *agentToolGateway) dispatch(ctx context.Context, session *AgentToolSessi
 			}
 		}
 		return "", fmt.Errorf("只允许只读 MCP，拒绝 %s", name)
+	}
+	if err := session.authorizeCurrentOperation(ctx); err != nil {
+		return "", err
 	}
 	asst := h.assistant()
 	if session.Mode == AgentToolClarify {

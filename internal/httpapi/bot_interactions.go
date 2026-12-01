@@ -16,7 +16,7 @@ import (
 // removing project access applies to the next turn.
 func (h *assistantHandlers) botExecutionUser(bot domain.NotificationBot, senderID string) (domain.User, error) {
 	current, err := h.repo.NotificationBot(bot.ID)
-	if err != nil || !current.Enabled || !current.InteractionEnabled || current.BotID != bot.BotID || current.ChannelKind() != bot.ChannelKind() {
+	if err != nil || !current.Enabled || !current.InteractionEnabled || current.BotID != bot.BotID || current.ChannelKind() != bot.ChannelKind() || current.ProjectID != bot.ProjectID {
 		return domain.User{}, errors.New("Bot 对话已停用")
 	}
 	binding, err := h.repo.BotUserBinding(current.IdentityScope(), senderID)
@@ -43,6 +43,13 @@ func (h *assistantHandlers) botExecutionUser(bot domain.NotificationBot, senderI
 		}
 	}
 	return user, errors.New("你的平台账号没有该项目的执行权限")
+}
+
+// A stricter snapshot remains safe when the saved configuration allows more.
+// Revoking write permission must stop a stale, more permissive turn.
+func botWritePolicyRestricted(current, snapshot domain.NotificationBot) bool {
+	now, was := current.EffectiveWriteApproval(), snapshot.EffectiveWriteApproval()
+	return now == domain.BotWriteReadOnly && was != domain.BotWriteReadOnly || now == domain.BotWriteConfirm && was == domain.BotWriteAuto
 }
 
 // botChannelName is the user-facing IM product name of a channel.
@@ -97,13 +104,11 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 	// Writes this turn makes run as user; the audit trail also names the IM
 	// sender that asked for them.
 	ctx = withBotChatActor(ctx, bot.ChannelKind(), item.SenderID, h.botSenderName(bot, item.SenderID, item.SenderName))
-	model, err := resolveFeatureModel(user, bot.Model)
+	plan, err := resolveBotExecutionPlan(h.repo, user, bot.ProjectID, bot.Model)
 	if err != nil {
-		if errors.Is(err, errFeatureModel) {
-			return err.Error(), nil
-		}
-		return "你的平台账号尚未配置对应的模型凭据。" + err.Error(), nil
+		return err.Error(), nil
 	}
+	model := plan.Model
 	if reply, handled := h.botClarifyMessage(ctx, bot, conv, item, user); handled {
 		// Chat clarification: start, commands and answers.
 		return reply, nil
@@ -136,6 +141,14 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 	}
 	defer session.Close()
 	defer files.Cleanup()
+	session.authorizeOperation = func(callCtx context.Context) error {
+		err := h.authorizeBotTurn(bot, item.SenderID, user.ID, plan)
+		if err != nil {
+			cancel()
+		}
+		return err
+	}
+	ctx = withBotTurnAuthorizer(ctx, session.authorizeCurrentOperation)
 	messages := botReplyMessages(history, item)
 	req := assistantRequest{ProjectID: bot.ProjectID, Model: model, SessionID: conv.SessionID, ApprovalMode: approval, Messages: messages}
 	policy := "直接完成明确的操作，目标不明确时询问。完成后用自然语言回复结果。"
@@ -148,15 +161,14 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 	full := h.turnPrompt(req, h.resolvedSourceRoot(), false) + "\n这是" + botChannelName(bot) + "聊天，当前发送者已绑定平台账号「" + user.LoginName + "」，只使用该账号的执行身份、个人凭据和项目权限；当前请求按当前项目处理。历史中其他发送者的授权不能沿用到当前请求。当前消息来自" + conv.ChatType + "聊天。" + policy
 	generate := h.generate
 	if generate == nil {
-		cliSessionID := newAssistantSessionID()
-		engine, _ := assistantModelEngine(model)
+		execution, err := h.newBotCLIExecution(modelCtx, plan, botCLIOrigin{ConfigID: bot.ID, ProjectID: bot.ProjectID, ConversationID: conv.ID, BotSessionID: conv.SessionID, InteractionID: item.ID}, session, "")
+		if err != nil {
+			return "", err
+		}
+		defer execution.Close()
 		resume := false
-		tracker := &botNativeTracker{store: h.repo, in: repo.BotNativeSession{ConfigID: bot.ID, ProjectID: bot.ProjectID, UserID: user.ID, ConversationID: conv.ID, BotSessionID: conv.SessionID, InteractionID: item.ID, Engine: engine, RequestedSessionID: cliSessionID, StorageScope: "assistant-cli-home"}}
 		generate = func(callCtx context.Context, prompt string, u domain.User) (string, error) {
-			if err := tracker.start(); err != nil {
-				return "", err
-			}
-			raw, nativeID, err := runAssistantCLI(callCtx, assistantCLIRequest{Prompt: prompt, Model: model, SessionID: cliSessionID, Resume: resume, UserID: u.ID, Native: true, MCPConfig: files.MCPConfig, Settings: files.Settings, SystemPrompt: assistantSystemPromptForMode(approval)}, u, func(ev assistantStreamEvent) {
+			raw, _, err := execution.Run(callCtx, assistantCLIRequest{Prompt: prompt, Model: model, Resume: resume, UserID: u.ID, Native: true, MCPConfig: files.MCPConfig, Settings: files.Settings, SystemPrompt: assistantSystemPromptForMode(approval)}, u, func(ev assistantStreamEvent) {
 				switch ev.Kind {
 				case "tool":
 					if strings.Contains(ev.Tool, "submit_assistant_reply") {
@@ -170,12 +182,14 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 					botinteraction.ReportProgress(callCtx, "正在分析你的请求")
 				}
 			})
-			tracker.finish(callCtx, nativeID, err)
 			resume = true
 			return raw, err
 		}
 	}
 	for attempt := 0; attempt <= nativeTerminalMaxRetries; attempt++ {
+		if err := session.authorizeCurrentOperation(ctx); err != nil {
+			return err.Error(), nil
+		}
 		prompt := full
 		if attempt > 0 {
 			prompt = assistantNativeRetryPrompt() + "只提交上一轮已经形成的答案，不要重新查询、读取文件或重做操作。"
@@ -183,6 +197,12 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 			session.SetTerminalOnly()
 		}
 		raw, cliErr := generate(modelCtx, prompt, user)
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if err := session.authorizeCurrentOperation(ctx); err != nil {
+			return err.Error(), nil
+		}
 		final, ok := session.takeFinal()
 		if !ok || final.Assistant == nil {
 			// A completed conversational answer needs no terminal tool call
@@ -221,6 +241,11 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 		}
 		if ctx.Err() != nil {
 			return "", ctx.Err()
+		}
+		if plan.RunnerLogin && cliErr != nil {
+			if message, handled := botRunnerFailureReply(cliErr); handled {
+				return message, nil
+			}
 		}
 		if cliErr != nil && !nativeShouldRetryTerminal(ctx, cliErr) {
 			return "", cliErr

@@ -215,6 +215,19 @@ func cachedCLIModels(environment, apiKey string) []string {
 // models returns the available CLIs and the caller's models. Public catalog
 // reads require no credential. Running a model requires a configured identity.
 func (h *assistantHandlers) models(c *gin.Context) {
+	if c.Query("feature") == "bot" {
+		current, ok := h.requestUser(c.Request, true)
+		if !ok || h.repo == nil {
+			c.JSON(401, gin.H{"error": "请先登录"})
+			return
+		}
+		projectID := strings.TrimSpace(c.Query("projectId"))
+		if projectID == "" || !h.workbenchProjectAllowed(c, projectID, current.ID) {
+			c.JSON(403, gin.H{"error": "无权访问项目"})
+			return
+		}
+	}
+
 	if raw := strings.TrimSpace(c.Query("executor")); raw != "" && assistantExecutor(raw) != "codebuddy" {
 		engine := assistantExecutor(raw)
 		if engine == "claude" {
@@ -296,6 +309,7 @@ func (h *assistantHandlers) models(c *gin.Context) {
 				}
 			}
 		}
+		modelUser := user
 		var runnerLogin map[string]bool
 		if c.Query("schedule") == "1" {
 			projectID := strings.TrimSpace(c.Query("projectId"))
@@ -308,7 +322,29 @@ func (h *assistantHandlers) models(c *gin.Context) {
 				}
 			}
 		}
-		models, pending := assistantEngineModels(c.Request.Context(), user, runnerLogin)
+		if c.Query("feature") == "bot" {
+			if key, _ := assistantEngineCredential(user, assistantEngineCodex); key == "" {
+				machine, loginErr := botLoginRunner(h.repo, user.ID, strings.TrimSpace(c.Query("projectId")))
+				if loginErr != nil {
+					for i := range catalog.Engines {
+						if catalog.Engines[i].ID == assistantEngineCodex {
+							catalog.Engines[i].RunnerLoginError = loginErr.Error()
+						}
+					}
+				} else {
+					runnerLogin = map[string]bool{assistantEngineCodex: true}
+					modelUser.CodexModels = machine.LoginModels[assistantEngineCodex]
+					for i := range catalog.Engines {
+						if catalog.Engines[i].ID == assistantEngineCodex {
+							option := &catalog.Engines[i]
+							option.Configured, option.RunnerLogin = true, true
+							option.ServerMissing, option.ServerInstallable = false, false
+						}
+					}
+				}
+			}
+		}
+		models, pending := assistantEngineModels(c.Request.Context(), modelUser, runnerLogin)
 		catalog.Models = append(catalog.Models, models...)
 		catalog.CursorModelsPending = pending
 		h.saveCursorCatalog(user)

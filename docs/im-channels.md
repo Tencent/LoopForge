@@ -380,6 +380,18 @@ LOOP 的任意 Agent 节点缺信息时，会提交“需要人工确认”并�
 4. 不以“回答：”开头、也没有引用问题消息的消息，按普通对话处理。
 5. 飞书卡片的输入框留空提交时，卡片提示“请先填写答案”，不会提交。
 
+### 8.10 使用本人 Codex Runner 登录
+
+通道对话、需求澄清和 AI 完成汇报支持复用执行账号自己的 Codex 登录。选择规则为**对应个人 API Key 优先**；没有 Codex Key 时，才使用本人默认执行机器的账号登录。本次不扩展其他 CLI 的登录方式，也不改变评估、进化等功能的凭据规则。
+
+1. 在执行机器上安装并登录 Codex，Runner 升级至 0.10.2 或更新版本，启用 Codex 的账号登录运行时，保持在线。Bot 临时目录在准备、同步和启动前的命名空间校验，以及远程日志自动安全清理，需要 Runner 0.13.3 或更新版本。旧 Runner 沿用原执行路径，不具备本次新增目录校验，并会保留日志、提示升级。
+2. 在平台将这台本人所有的机器设为默认执行机器，并按需保存其登录模型目录。本人有项目执行权限即可用于本人对话，无须额外共享给项目；共享来的他人机器不能借用其登录。
+3. 在项目的通道管理选择 Codex 和具体模型，保存。通道只保存模型，机器按实际执行者解析；编辑人看到的目录不代表所有成员都有同一模型权限。
+
+普通回复与回答分类使用当前发言者绑定的账号；澄清分析使用原发起者；完成报告使用运行负责人的账号，包括从网页启动的运行。每次调用重新检查绑定、通道状态、项目权限与机器。模型不可用时提示修改配置；离线、登录失效或启动状态不确定时不自动切换机器、凭据或重放写入。报告失败沿用标准完成通知降级，不重跑 LOOP。
+
+升级已有安装时，在维护窗口按部署方式执行 `migrations/050_bot_runner_sessions.sql`（可重复执行），再启动包含本功能的版本。该脚本仅为 `bot_native_sessions` 增加 Runner 定位字段和租约列，不搬运任何登录文件。平台增量 DDL 也兼容这些新增列。退回旧版本时保留新增列即可；旧版本不会使用 Runner 登录执行通道调用。测试范围见 [验证记录](testing/channel-codex-runner-login.md)。
+
 ## 9. 数据保留（阶段 H）
 
 ### 9.1 规则
@@ -401,7 +413,7 @@ LOOP 的任意 Agent 节点缺信息时，会提交“需要人工确认”并�
 
 ### 9.2 原生 CLI 日志
 
-Bot 轮次在用户共用的 CLI HOME（`AGENTFLOW_ASSISTANT_SESSION_DIR/<用户 ID>/home`）中运行，同一目录里还有其他来源的日志。清理只处理同时满足以下条件的文件：
+使用个人 API Key 的 Bot 轮次在用户共用的 CLI HOME（`AGENTFLOW_ASSISTANT_SESSION_DIR/<用户 ID>/home`）中运行，同一目录里还有其他来源的日志。清理只处理同时满足以下条件的文件：
 
 - 对应的 `bot_native_sessions` 映射已结束（完成、失败、中断），且结束时间早于正文保留期；
 - 文件名等于映射记录的请求 session ID 或 CLI 报告的 session ID：CodeBuddy 在 `.codebuddy/projects`、`.codebuddy/sessions` 下，Claude Code 在 `.claude/projects` 下，Codex 按线程 ID 匹配 `.codex/sessions/**/rollout-*-<线程 ID>.jsonl`，并从 `codex-threads.json` 删除对应条目；
@@ -415,7 +427,11 @@ SELECT engine, cleanup_status, COUNT(*) FROM bot_native_sessions GROUP BY engine
 SELECT id, user_id, requested_session_id, native_session_id, cleanup_detail FROM bot_native_sessions WHERE cleanup_status IN ('error', 'unsupported');
 ```
 
-多个 API 副本部署时，`AGENTFLOW_ASSISTANT_SESSION_DIR` 需要是共享存储；否则没有执行该轮的副本找不到文件，会记为 `missing`，日志留在原副本上。状态为 `started` 的映射（进程在运行中退出）保留追踪状态，不自动清理。
+多个 API 副本部署时，`AGENTFLOW_ASSISTANT_SESSION_DIR` 需要是共享存储；否则没有执行该轮的副本找不到文件，会记为 `missing`，日志留在原副本上。本机范围状态为 `started` 的旧映射（进程在运行中退出）保留追踪状态，不自动清理。
+
+使用 Codex Runner 登录的轮次使用 `runner-bot-transient` 范围：映射记录 Runner ID 和隔离会话键，同轮重试复用该目录。正文到期后，通过原 Runner 的 transient discard 定向删除，不扫描平台本机日志或机器的实际登录目录。同目录仍有活动或未到期映射时跳过；离线、活动进程、所有者变化或不安全路径均记录 `error` 供后续重试。
+
+远程调用持有数据库时钟的两分钟租约，每 30 秒续约。工具调用、原生启动和最终结果接收重新校验账号与通道权限；自动执行的多项草稿逐项检查，已完成操作不重放。进程退出后未续约的 `started` 记录，在保留清理扫描中转为 `interrupted`，从租约过期时间计算保留期；恢复不会重新启动模型或业务写入。另一实例仍续约的任务不受影响。
 
 **升级前的历史日志**没有映射，清理永远不会触碰它们。`migrations/037_bot_binding_ownership.sql` 第 4 段在升级时列出 `legacy_unmapped` 交互清单，请在开启 worker 之前导出保存：记录保留期到期后这些交互会被删除，清单就无法再生成。按清单人工核查后再决定是否删除对应日志。
 

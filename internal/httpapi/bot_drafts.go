@@ -242,6 +242,9 @@ func (h *assistantHandlers) confirmBotDrafts(ctx context.Context, bot domain.Not
 		}
 		pending.SOP = sop
 	}
+	if err := authorizeBotTurnAction(ctx); err != nil {
+		return "\n\n" + err.Error()
+	}
 	saved, err := h.repo.CreateBotPendingDraft(pending, time.Now().UTC())
 	if err != nil {
 		return "\n\n操作草稿无法保存，没有执行。请稍后重试或到平台页面完成。"

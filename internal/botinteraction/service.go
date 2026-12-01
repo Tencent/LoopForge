@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -30,12 +31,14 @@ type Service struct {
 	Retention  *repo.BotRetentionPolicy
 	NativeLogs NativeLogCleaner
 	// PublicURL returns the platform address for links in cards.
-	PublicURL func() string
-	mu        sync.Mutex
-	running   map[string]*connection
-	channels  map[string]Channel
-	Done      chan struct{}
-	start     sync.Once
+	PublicURL        func() string
+	mu               sync.Mutex
+	running          map[string]*connection
+	channels         map[string]Channel
+	Done             chan struct{}
+	start            sync.Once
+	retentionRunning atomic.Bool
+	retentionWG      sync.WaitGroup
 }
 type connection struct {
 	bot    domain.NotificationBot
@@ -108,6 +111,7 @@ func (s *Service) Start(ctx context.Context) {
 				for _, c := range connections {
 					<-c.done
 				}
+				s.retentionWG.Wait()
 				close(s.Done)
 			}()
 			nextCleanup := time.Time{}

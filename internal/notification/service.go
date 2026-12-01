@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"gorm.io/gorm"
 )
 
 type Service struct {
@@ -258,8 +260,11 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 		return finish("expired", "通知已超过有效期")
 	}
 	bot, err := s.Store.NotificationBot(item.BotID)
-	if err != nil {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return finish("cancelled", "机器人已删除")
+	}
+	if err != nil {
+		return s.retryBotLookup(*item, now)
 	}
 	if !bot.Enabled {
 		return finish("cancelled", "机器人已停用")
@@ -316,6 +321,16 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 		content = strings.ReplaceAll(content, "{{url}}", link)
 	}
 	beforeSend := func() error {
+		current, lookupErr := s.Store.NotificationBot(item.BotID)
+		if errors.Is(lookupErr, gorm.ErrRecordNotFound) {
+			return errNotificationExpired
+		}
+		if lookupErr != nil {
+			return lookupErr
+		}
+		if !current.Enabled || current.ProjectID != item.ProjectID || current.ConnectionFingerprint() != bot.ConnectionFingerprint() || notificationTargetKey(current) != notificationTargetKey(bot) {
+			return errNotificationExpired
+		}
 		if item.EventType != "waiting" || item.WaitingPolicy == "event" {
 			return nil
 		}
@@ -369,4 +384,23 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 	_, _ = rand.Read(jitter)
 	delay += time.Duration(jitter[0]%10) * time.Second
 	return true, s.Store.FinishNotification(*item, status, detail, now.Add(delay))
+}
+
+func (s *Service) retryBotLookup(item domain.NotificationDelivery, now time.Time) (bool, error) {
+	if item.Attempts >= 5 {
+		if item.SendStartedAtUS > 0 {
+			return true, s.Store.FinishNotification(item, "send_unknown", "此前发送结果未知，无法核验机器人配置，请核对后确认收到或再次发送", now)
+		}
+		return true, s.Store.FinishNotification(item, "failed", "多次读取机器人配置失败，请重试", now)
+	}
+	// A previous push may already have started. Releasing the lease must
+	// preserve its send key and start time for the next attempt.
+	return true, s.Store.FinishNotification(item, "pending", "暂时无法读取机器人配置，等待重试", now.Add(notificationBackoff(item.Attempts)))
+}
+
+func notificationTargetKey(bot domain.NotificationBot) string {
+	if bot.Target == nil {
+		return ""
+	}
+	return bot.Target.Type + "/" + bot.Target.ID
 }

@@ -30,9 +30,9 @@ func TestIndependentReportFrozenAcrossSendRetries(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := 0
-	svc.GenerateReport = func(_ context.Context, actual domain.Run, model, prompt string) (domain.AINotificationContent, error) {
+	svc.GenerateReport = func(_ context.Context, execution ReportExecution, model, prompt string) (domain.AINotificationContent, error) {
 		calls++
-		if model != "gpt-6.1-sol" || actual.ID != run.ID || !strings.Contains(prompt, "旧尝试发现错误") || !strings.Contains(prompt, "最新验证无错误") || !strings.Contains(prompt, "最终验证通过") {
+		if model != "gpt-6.1-sol" || execution.Run.ID != run.ID || !strings.Contains(prompt, "旧尝试发现错误") || !strings.Contains(prompt, "最新验证无错误") || !strings.Contains(prompt, "最终验证通过") {
 			t.Fatal("missing run artifacts or selected model")
 		}
 		return domain.AINotificationContent{Title: "整体成果", Body: "需求已实现，最终验证通过。"}, nil
@@ -72,7 +72,7 @@ func TestIndependentReportFailureUsesStandardMessage(t *testing.T) {
 	if err := svc.Store.PutRun(run); err != nil {
 		t.Fatal(err)
 	}
-	svc.GenerateReport = func(context.Context, domain.Run, string, string) (domain.AINotificationContent, error) {
+	svc.GenerateReport = func(context.Context, ReportExecution, string, string) (domain.AINotificationContent, error) {
 		return domain.AINotificationContent{}, errors.New("missing key")
 	}
 	if _, err := svc.ProcessOne(context.Background()); err != nil {

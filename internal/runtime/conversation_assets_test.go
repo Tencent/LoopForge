@@ -133,3 +133,66 @@ func TestConversationSkillPreparationKeepsProtectedPathChecks(t *testing.T) {
 		}
 	}
 }
+
+// Bot retention uses this existing protocol; it must never delete an active
+// process home, a Studio home, or the target of a native cache symlink.
+func TestBotRunnerCleanupTransientDiscard(t *testing.T) {
+	pool := &ConversationProcessPool{}
+	root, outside := t.TempDir(), t.TempDir()
+	sentinel := filepath.Join(outside, "keep")
+	if err := os.WriteFile(sentinel, []byte("owner login"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Handle(t.Context(), root, "", nil, ConversationProcessRequest{Operation: "prepare"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "home", "cache")); err != nil {
+		t.Fatal(err)
+	}
+	req := ConversationProcessRequest{Operation: "discard", Transient: true}
+	pool.mu.Lock()
+	pool.roots = map[string]string{root: "active"}
+	pool.mu.Unlock()
+	if _, err := pool.Handle(t.Context(), root, "", nil, req, nil); err == nil {
+		t.Fatal("discarded active process")
+	}
+	pool.mu.Lock()
+	delete(pool.roots, root)
+	pool.mu.Unlock()
+	req.Transient = false
+	if _, err := pool.Handle(t.Context(), root, "", nil, req, nil); err == nil {
+		t.Fatal("discarded Studio conversation")
+	}
+	req.Transient = true
+	if _, err := pool.Handle(t.Context(), root, "", nil, req, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("home still exists: %v", err)
+	}
+	if data, err := os.ReadFile(sentinel); err != nil || string(data) != "owner login" {
+		t.Fatalf("login changed: %q %v", data, err)
+	}
+}
+
+func TestBotRunnerCleanupRejectsNamespaceLinks(t *testing.T) {
+	base, outside := t.TempDir(), t.TempDir()
+	key := strings.Repeat("a", 64)
+	target := filepath.Join(outside, key)
+	if err := os.Mkdir(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := filepath.Join(target, "keep")
+	if err := os.WriteFile(sentinel, []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(base, ".conversations")); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveConversationRootAt(base, filepath.Join(".conversations", key)); err == nil {
+		t.Fatal("followed symlinked namespace")
+	}
+	if data, err := os.ReadFile(sentinel); err != nil || string(data) != "private" {
+		t.Fatalf("outside changed: %q %v", data, err)
+	}
+}

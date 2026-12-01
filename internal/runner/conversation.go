@@ -28,6 +28,7 @@ func (d *Daemon) conversationProcess(ctx context.Context, request domain.RunnerW
 			return domain.RunnerWorkspaceResponse{Status: 400, Code: domain.WorkspaceErrorConversationProcess, Error: "transient processes cannot use a run workspace"}
 		}
 		root = filepath.Join(d.cfg.DefaultWorkspaceRoot, ".conversations", ".transient", req.SessionKey)
+		ctx = runtime.WithConversationCleanupRoot(ctx, d.cfg.DefaultWorkspaceRoot, filepath.Join(".conversations", ".transient", req.SessionKey))
 	}
 	workspace := ""
 	if request.RunID != "" {
