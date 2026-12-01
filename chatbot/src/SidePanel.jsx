@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useSyncExternalStore } from "react";
 import HarnessIcon from "./HarnessIcon";
 import SlidingTabs from "./SlidingTabs";
 import HarnessSelect from "./HarnessSelect";
@@ -15,6 +15,9 @@ import {
   operationValidation,
   repositoryIds,
   operationError,
+  operationReferenceLookups,
+  operationReferenceProject,
+  operationTargetReference,
 } from "./operations.js";
 
 const File = (props) => <HarnessIcon name="artifact" {...props} />;
@@ -47,6 +50,90 @@ function useCountdown(expiresAt) {
 
 function formatCountdown(seconds) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+// Display names for the IDs a confirmation card shows (LOOP, repositories,
+// target). Looked up one ID at a time so a project with many issues or runs
+// is not listed in full; cached briefly so re-rendered cards do not refetch.
+// Only found names are kept, and a saved draft drops the name of the object it
+// wrote: a conversation often saves an object and acts on it in the next card
+// (create a requirement, then dispatch it), which must name it as it is now.
+// Cards already on screen (the save and the dispatch can arrive in one reply)
+// look their names up again when a save drops one.
+const REFERENCE_NAME_TTL = 60_000;
+const referenceNames = new Map();
+let referenceNamesVersion = 0;
+const referenceNameListeners = new Set();
+const subscribeReferenceNames = (listener) => {
+  referenceNameListeners.add(listener);
+  return () => referenceNameListeners.delete(listener);
+};
+const referenceNamesSnapshot = () => referenceNamesVersion;
+function forgetReferenceName(key) {
+  referenceNames.delete(key);
+  referenceNamesVersion += 1;
+  for (const listener of referenceNameListeners) listener();
+}
+const referenceNameKey = (projectId, { type, id }) =>
+  JSON.stringify([projectId, type, id]);
+function lookupReferenceName(projectId, { type, id }) {
+  const key = referenceNameKey(projectId, { type, id });
+  const hit = referenceNames.get(key);
+  if (hit && Date.now() - hit.at < REFERENCE_NAME_TTL) return hit.promise;
+  const entry = { at: Date.now() };
+  const forget = () => {
+    if (referenceNames.get(key) === entry) referenceNames.delete(key);
+    return null;
+  };
+  entry.promise = api(
+    "/api/assistant/references?" +
+      new URLSearchParams({ projectId, type, q: id }),
+  )
+    .then((rows) => {
+      const match = (Array.isArray(rows) ? rows : rows?.items || []).find(
+        (row) => row.id === id && (!row.type || row.type === type),
+      );
+      return match?.name ? { type, id, name: match.name } : forget();
+    })
+    .catch(forget);
+  referenceNames.set(key, entry);
+  return entry.promise;
+}
+function useOperationReferences(draft, contextProjectId, runs = [], projects = []) {
+  const projectId = operationReferenceProject(draft, contextProjectId, projects);
+  const written = draft?.saved && projectId ? operationTargetReference(draft) : null;
+  const writtenKey = written ? referenceNameKey(projectId, written) : "";
+  useEffect(() => {
+    if (writtenKey) forgetReferenceName(writtenKey);
+  }, [writtenKey]);
+  const version = useSyncExternalStore(
+    subscribeReferenceNames,
+    referenceNamesSnapshot,
+    referenceNamesSnapshot,
+  );
+  // The conversation's own runs are already loaded with their LOOP names.
+  const lookups = projectId
+    ? operationReferenceLookups(draft).filter(
+        (r) => r.type !== "run" || !runs.some((run) => run?.id === r.id),
+      )
+    : [];
+  const key = JSON.stringify([projectId, lookups]);
+  const [state, setState] = useState({ key: "", references: [] });
+  useEffect(() => {
+    if (!lookups.length) return undefined;
+    let current = true;
+    Promise.all(lookups.map((lookup) => lookupReferenceName(projectId, lookup))).then(
+      (rows) => {
+        if (current) setState({ key, references: rows.filter(Boolean) });
+      },
+    );
+    return () => {
+      current = false;
+    };
+    // `key` covers projectId and every looked-up ID; `version` changes when a
+    // save drops a cached name, so a card already shown picks up the new one.
+  }, [key, version]);
+  return state.key === key ? state.references : [];
 }
 
 export function DraftCard({
@@ -127,9 +214,15 @@ export function DraftCard({
   const reviewed = bodyPatch
     ? { ...draft, body: { ...draft.body, ...bodyPatch } }
     : draft;
+  const named = useOperationReferences(
+    draft,
+    context.projectId || "",
+    context.runs,
+    context.projects,
+  );
   const summary = operationSummary(reviewed, {
     ...context,
-    references: [...repositories, ...(context.references || [])],
+    references: [...repositories, ...named, ...(context.references || [])],
   });
   const validation = operationValidation(reviewed);
   const savedIssue =

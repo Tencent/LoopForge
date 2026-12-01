@@ -11,6 +11,7 @@ import HarnessIcon from "./HarnessIcon";
 import {
   credentialGuide,
   credentialHint,
+  credentialFieldConfigured,
   openCredentialSettings,
 } from "./credentials";
 import { runProblems } from "./runs.js";
@@ -171,9 +172,7 @@ function RunAlert({
     : null;
   const ownerName =
     owner?.chineseName || owner?.name || owner?.loginName || "运行责任人";
-  const flag = hint ? `${hint.field}Configured` : "";
-  const configured =
-    mine && hint && !!(users.find((u) => u.id === user?.id) || user)?.[flag];
+  const configured = mine && hint && credentialFieldConfigured(users.find((u) => u.id === user?.id) || user, hint.field);
   // The engine says 未配置 when the token was absent at failure time; a token
   // present now was then added afterwards and a retry is all that is left.
   const fixedSince = configured && /未配置/.test(item.reason);

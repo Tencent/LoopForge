@@ -102,8 +102,7 @@ type InvocationOptions struct {
 	RunnerLogin     bool
 	// BrowserMCP is resolved on the executing host, never sent to a runner.
 	BrowserMCP *domain.MCPServerDefinition `json:"-"`
-	// DisableBrowser keeps restricted validation runs from gaining an
-	// automatically provisioned browser MCP after their assets were filtered.
+	// DisableBrowser skips automatic browser provisioning for this invocation.
 	DisableBrowser bool
 }
 
@@ -115,6 +114,10 @@ type CommandSpec struct {
 	// The cwd is mounted at the same absolute path in host and Docker modes.
 	WorkingDir         string
 	OwnProcessGroup    bool
+	// NetworkIsolated runs this single command in an ephemeral `--network none`
+	// Docker container mounted to the run workspace (no outbound network).
+	// Non-Docker and privileged sandboxes fail closed.
+	NetworkIsolated    bool
 	Argv               []string
 	Provider           string
 	CredentialBindings []CredentialBinding
@@ -132,9 +135,8 @@ type CommandSpec struct {
 	// credential binding. Empty or missing credentials export as empty
 	// strings, clearing any value inherited from the host process.
 	ExtraCredentialEnv map[string]string
-	// credentialEnvKeys records the environment variable names populated from
-	// Extra credentials (set by bindCommand) so process telemetry can redact
-	// them by origin instead of relying on naming conventions.
+	// credentialEnvKeys identifies sensitive values in environment for
+	// name-only Docker forwarding and process telemetry redaction.
 	credentialEnvKeys []string
 	// Project values are set just before launching a sandbox command.
 	projectCredentialEnv map[string]string
@@ -149,6 +151,8 @@ type CommandSpec struct {
 	// privateBinds are host directories bwrap binds into this one process
 	// only (for example a terminal's own SSH agent).
 	privateBinds []string
+	// gitSSHRelay keeps the signing endpoint on the executing host.
+	gitSSHRelay *dockerGitSSHRelay
 	// Only the selected managed installation is exposed beneath bwrap's /tmp.
 	managedCLIInstall string
 	// Conversation preparation binds credentials before acknowledging start.
