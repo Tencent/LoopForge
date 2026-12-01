@@ -127,7 +127,7 @@ test('run detail: tabs render and a waiting approval is approved from the UI', a
 
   const errors = watchErrors(page);
   await page.goto(`/#/runs/${encodeURIComponent(id)}`);
-  const approve = page.locator('[data-approve="gate"]').first();
+  const approve = page.locator(`#runDetail [data-approve="${id}"][data-node="gate"]`).first();
   const gate = page.locator('[data-run-node="gate"]');
   await gate.click();
   await expect(approve).toBeVisible();
@@ -164,7 +164,7 @@ test('run detail: tabs render and a waiting approval is approved from the UI', a
   await expect(page.locator('[data-artifact]').first()).toBeVisible();
 
   await page.locator('[data-run-node="gate"]').click();
-  await page.locator('[data-approve="gate"]').first().click();
+  await approve.click();
   const run = await waitRun(id, r => r.status === 'succeeded', { label: 'succeeded after UI approval' });
   expect(run.nodes.finish.status).toBe('succeeded');
   await expect(page.locator('.run-status-wrap .status')).toContainText(/成功|完成|已完成|succeeded/, { timeout: 30_000 });
