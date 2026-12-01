@@ -104,6 +104,11 @@ func TestConversationImageRoutingAcrossEngines(t *testing.T) {
 					t.Fatal(err)
 				}
 				checkAssistantImageStdin(t, inv.command, prompt, pngData)
+			case "grok":
+				opts.RunnerLogin = true
+				if _, err := prepareAssistantGrokInvocation(opts); err == nil || !strings.Contains(err.Error(), "text chat") {
+					t.Fatalf("Grok image input must fail closed as text-only, got %v", err)
+				}
 			case assistantEngineCodex:
 				inv, err := prepareAssistantCodexInvocation(opts)
 				if err != nil {

@@ -13,3 +13,20 @@ test("an unprefixed reply stays on the session executor saved before model prefi
   assert.equal(conversationEngine([{ role: "assistant", model: "codex:gpt-5.4", content: "ok" }], [], "codebuddy"), "codex");
   assert.equal(conversationEngine([{ role: "assistant", model: "gpt-5.4", speakerAgentId: "role", content: "ok" }], [], "codex"), "");
 });
+
+import { EXECUTORS, engineBrand, engineDetail, engineMissingKeyMessage } from "../src/engines.js";
+
+test("Grok Build is presented as OAuth on a personal Runner, not an API-key CLI", () => {
+  const grok = EXECUTORS.find((item) => item.id === "grok");
+  assert.ok(grok);
+  assert.equal(grok.label, "Grok Build");
+  assert.equal(engineBrand("grok"), "grok");
+  assert.match(engineDetail({ id: "grok", name: "Grok Build", configured: false }, []), /Runner/i);
+  assert.match(engineMissingKeyMessage({ id: "grok", name: "Grok Build" }), /Runner/i);
+});
+
+import { CREDENTIALS } from "../src/credentials.js";
+
+test("Grok Build does not expose a misleading personal API-key credential", () => {
+  assert.equal(CREDENTIALS["agentCli.grok"], undefined);
+});

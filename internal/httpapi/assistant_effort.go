@@ -14,6 +14,9 @@ import (
 // custom gateways. Cursor uses the saved family mapping that drives its CLI.
 func assistantModelEfforts(ctx context.Context, user domain.User, model string) []string {
 	engine, _ := assistantModelEngine(model)
+	if engine == "grok" {
+		return nil
+	}
 	if engine == assistantEngineCodeBuddy || engine == runtime.AgentCLICursor {
 		return assistantModelEffortsIn(model, assistantEngineCustomModels(user, engine))
 	}

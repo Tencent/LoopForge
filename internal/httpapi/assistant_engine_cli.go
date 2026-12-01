@@ -25,6 +25,25 @@ import (
 // CLI's own stdout line into CodeBuddy-style stream-json lines; nil means the
 // CLI already speaks stream-json. sessionRef is the ID the CLI names in
 // "No conversation found with session ID: …".
+func prepareAssistantGrokInvocation(o assistantEngineInvocationOpts) (assistantCLIInvocation, error) {
+	if !o.RunnerLogin || o.Workspace || len(o.ImagePaths) != 0 || o.ImageInput || o.ReviewOnly || o.ReportOnly {
+		return assistantCLIInvocation{}, fmt.Errorf("Grok Build is currently available only for text chat on your personal OAuth Runner")
+	}
+	model := strings.TrimSpace(o.Model)
+	if !assistantValidEngineModel(model) || model == "" || model == "default" {
+		return assistantCLIInvocation{}, fmt.Errorf("select a concrete Grok model from your Runner catalog")
+	}
+	prompt := strings.TrimSpace(o.Prompt)
+	if strings.TrimSpace(prompt) == "" || len(prompt) > 8<<20 {
+		return assistantCLIInvocation{}, fmt.Errorf("Grok text prompt is empty or exceeds the size limit")
+	}
+	command := runtime.CommandSpec{
+		Argv: []string{"grok"}, Provider: "grok", Stdin: strings.NewReader(prompt),
+		GrokText: &runtime.GrokTextExecution{Model: model, SessionID: assistantClaudeSessionID(o.SessionID), SystemPrompt: strings.TrimSpace(o.SystemPrompt), Resume: o.Resume},
+	}
+	return assistantCLIInvocation{command: command, sessionRef: assistantClaudeSessionID(o.SessionID)}, nil
+}
+
 type assistantCLIInvocation struct {
 	command     runtime.CommandSpec
 	credentials runtime.RunCredentials

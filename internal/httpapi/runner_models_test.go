@@ -330,3 +330,46 @@ func TestAntigravityGenerationUsesLiveRunnerCatalog(t *testing.T) {
 		t.Fatalf("available legacy variant was not preserved: %q %v", got, err)
 	}
 }
+
+func TestGrokModelProbeUsesOwnersOAuthRunnerAndLiveCatalog(t *testing.T) {
+	h, owner := workbenchFixture(t)
+	row := domain.Runner{
+		ID: "grok-models-runner", OwnerUserID: owner.ID, Status: domain.RunnerStatusOnline,
+		RunnerVersion: domain.RunnerVersionCLISettings,
+		Runtimes:      []domain.RunnerRuntime{{Provider: "grok", Status: domain.RuntimeStatusDisabled, AuthMode: domain.RuntimeAuthLocal, Capabilities: []string{domain.RuntimeCapabilityGrokAccountProbe, domain.RuntimeCapabilityGrokModelCatalog, domain.RuntimeCapabilityGrokText}}},
+	}
+	if err := h.repo.PutRunner(row); err != nil {
+		t.Fatal(err)
+	}
+	hub := quietRunnerHub()
+	conn := testRunnerConn(row.ID)
+	registerTestConn(hub, conn)
+	t.Cleanup(conn.close)
+	handlers := &runnersHandlers{deps: h.deps, runnerControls: hub}
+	probe := func(user domain.User) (*gin.Context, *httptest.ResponseRecorder) {
+		c, w := workbenchContext(user, http.MethodPost, "/", bytes.NewBufferString(`{"provider":"grok"}`))
+		c.Params = gin.Params{{Key: "id", Value: row.ID}}
+		return c, w
+	}
+	other := domain.User{ID: owner.ID + 100, LoginName: "not-owner"}
+	c, w := probe(other)
+	handlers.probeRunnerModels(c)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("non-owner status=%d body=%s", w.Code, w.Body)
+	}
+	c, w = probe(owner)
+	done := make(chan struct{})
+	go func() { handlers.probeRunnerModels(c); close(done) }()
+	request := answerOnce(t, hub, conn, domain.RunnerWorkspaceResponse{Status: 200, Payload: []byte(`{"authenticated":true,"models":["grok-4.1","grok-4.7"],"defaultModel":"grok-4.7"}`)})
+	<-done
+	if request.Operation != domain.RunnerWorkspaceOperationGrokAccountProbe || request.Query != "models" {
+		t.Fatalf("Grok catalog request=%+v", request)
+	}
+	var catalog cliModelProbeResult
+	if err := json.Unmarshal(w.Body.Bytes(), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != http.StatusOK || len(catalog.Models) != 2 || catalog.Models[0].ID != "grok-4.7" || catalog.Models[1].ID != "grok-4.1" || catalog.Source != "runner" {
+		t.Fatalf("catalog status=%d body=%s", w.Code, w.Body)
+	}
+}

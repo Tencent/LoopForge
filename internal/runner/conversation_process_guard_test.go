@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
 	"time"
 
 	"agentflow/internal/domain"
@@ -195,5 +196,97 @@ func TestConversationProcessReportsWorkspaceSetupFailure(t *testing.T) {
 	})
 	if got.Status != 400 || got.Code != domain.WorkspaceErrorConversationSetup || !strings.Contains(got.Error, "legacy per-node workspace layout") {
 		t.Fatalf("workspace startup failure lost its cause or code: %+v", got)
+	}
+}
+
+func TestConversationProcessStartsAndPollsTypedGrokText(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	profile := filepath.Join(home, ".loopforge-grok-account")
+	if err := os.MkdirAll(filepath.Join(profile, ".grok"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "grok")
+	script := `#!/bin/sh
+set -eu
+sid=
+while [ "$#" -gt 0 ]; do
+ case "$1" in --session-id|--resume) shift; sid="$1";; esac
+ shift
+done
+printf '{"type":"system","subtype":"init","session_id":"%s","model":"grok-4.7","apiKeySource":"oauth","permissionMode":"dontAsk","tools":[],"mcp_servers":[]}\n' "$sid"
+printf '{"type":"assistant","message":{"content":[{"type":"text","text":"hello grok"}]}}\n'
+printf '{"type":"result","subtype":"success","session_id":"%s","is_error":false,"result":"hello grok"}\n' "$sid"
+`
+	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	key := strings.Repeat("a", 64)
+	sessionID := "01234567-89ab-4cde-8fab-0123456789ab"
+	d := &Daemon{cfg: Config{DefaultWorkspaceRoot: t.TempDir(), ExtraBinaries: map[string]string{"grok": bin}}, runtimes: []domain.RunnerRuntime{{Provider: "grok", BinaryPath: bin, Version: "grok 2.0.6", Status: domain.RuntimeStatusDisabled, Capabilities: []string{domain.RuntimeCapabilityGrokText}}}}
+	d.conversationForward = func(context.Context, string, json.RawMessage) (json.RawMessage, error) { return nil, nil }
+	processID, err := runtime.NewConversationProcessID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := runtime.ConversationProcessRequest{
+		Operation: "start", ID: processID, SessionKey: key,
+		GrokText: &runtime.GrokTextTurn{Model: "grok-4.7", SessionID: sessionID, Prompt: "say hello"},
+	}
+	got := d.conversationProcess(t.Context(), domain.RunnerWorkspaceRequest{Operation: domain.RunnerWorkspaceOperationConversationCLI, Conversation: conversationRequest(t, start)})
+	if got.Status != 200 {
+		t.Fatalf("typed start = %+v", got)
+	}
+	var started runtime.ConversationProcessResult
+	if err := json.Unmarshal(got.Payload, &started); err != nil {
+		t.Fatal(err)
+	}
+	if started.ID != processID {
+		t.Fatalf("start id=%q", started.ID)
+	}
+	d.conversationForward = nil // Text-only polling does not need the tool relay.
+	for i := 0; i < 30; i++ {
+		poll := runtime.ConversationProcessRequest{Operation: "poll", ID: started.ID, SessionKey: key}
+		got = d.conversationProcess(t.Context(), domain.RunnerWorkspaceRequest{Operation: domain.RunnerWorkspaceOperationConversationCLI, Conversation: conversationRequest(t, poll)})
+		if got.Status != 200 {
+			t.Fatalf("poll = %+v", got)
+		}
+		var result runtime.ConversationProcessResult
+		if err := json.Unmarshal(got.Payload, &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.Done {
+			if result.Error != "" {
+				t.Fatalf("Grok process error: %s", result.Error)
+			}
+			if len(result.Events) == 0 {
+				t.Fatal("Grok output was not polled")
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("Grok process did not finish")
+}
+
+func TestConversationProcessRejectsGrokTextWithWorkspaceOrGenericCommand(t *testing.T) {
+	key := strings.Repeat("c", 64)
+	turn := &runtime.GrokTextTurn{Model: "grok-4.7", SessionID: "01234567-89ab-4cde-8fab-0123456789ab", Prompt: "hello"}
+	for _, tc := range []struct {
+		name string
+		req  domain.RunnerWorkspaceRequest
+	}{
+		{"workspace", domain.RunnerWorkspaceRequest{RunID: "run-1", Sandbox: &domain.RunnerSandboxSpec{Profile: domain.SandboxProfile{Driver: domain.SandboxDriverNative}}, Conversation: conversationRequest(t, runtime.ConversationProcessRequest{Operation: "start", SessionKey: key, GrokText: turn})}},
+		{"generic command", domain.RunnerWorkspaceRequest{Conversation: conversationRequest(t, runtime.ConversationProcessRequest{Operation: "start", SessionKey: key, GrokText: turn, Command: &runtime.ConversationCommand{Provider: "grok", Argv: []string{"grok", "--dangerous"}}})}},
+		{"gateway", domain.RunnerWorkspaceRequest{Conversation: conversationRequest(t, runtime.ConversationProcessRequest{Operation: "start", SessionKey: key, GrokText: turn, Gateway: "http://127.0.0.1"})}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &Daemon{cfg: Config{DefaultWorkspaceRoot: t.TempDir()}}
+			d.conversationForward = func(context.Context, string, json.RawMessage) (json.RawMessage, error) { return nil, nil }
+			got := d.conversationProcess(t.Context(), tc.req)
+			if got.Status != 400 || !strings.Contains(got.Error, "invalid typed Grok text request") {
+				t.Fatalf("unsafe typed request = %+v", got)
+			}
+		})
 	}
 }

@@ -68,3 +68,30 @@ test("known CLI status errors localize without changing unfamiliar diagnostics",
     assert.equal(chatServerErrorText("安装失败：registry unreachable"), "安装失败：registry unreachable");
   });
 });
+
+test("Grok OAuth Runner errors localize without turning them into API-key setup", () => {
+  const raw = "Grok Build 需要个人 Runner 上已登录 OAuth。请在「机器可用」中选择已登录的 Runner。";
+  withLocale("vi", () => {
+    const translated = chatServerErrorText(raw);
+    assert.match(translated, /Grok Build cần đăng nhập OAuth trên Runner cá nhân/);
+    assert.doesNotMatch(translated, /API Key|[\u3400-\u9fff]/u);
+  });
+  withLocale("en", () => assert.match(chatServerErrorText(raw), /Sign in to Grok Build OAuth on your personal Runner/));
+  withLocale("zh", () => assert.equal(chatServerErrorText(raw), raw));
+});
+
+test("Grok Runner model-discovery errors localize in Chinese, Vietnamese, and English", () => {
+  const cases = [
+    ["Grok OAuth Runner is unavailable", "Grok OAuth 执行机器不可用", "Runner OAuth Grok không khả dụng", "Grok OAuth Runner is unavailable"],
+    ["Update Runner to enable Grok text", "请升级执行机器以启用 Grok 文本对话", "Hãy cập nhật Runner để bật chat văn bản Grok", "Update the Runner to enable Grok text chat"],
+    ["Grok OAuth model discovery failed on the Runner", "无法从执行机器获取 Grok OAuth 模型列表", "Không tải được mô hình Grok OAuth từ Runner", "Could not load Grok OAuth models from the Runner"],
+    ["Runner returned an invalid Grok model catalog", "执行机器返回了无效的 Grok 模型列表", "Runner trả về danh sách mô hình Grok không hợp lệ", "The Runner returned an invalid Grok model catalog"],
+    ["Sign in to Grok Build on your personal Runner", "请先在个人执行机器上登录 Grok Build", "Hãy đăng nhập Grok Build trên Runner cá nhân", "Sign in to Grok Build on your personal Runner"],
+    ["Runner returned an invalid Grok model ID", "执行机器返回了无效的 Grok 模型 ID", "Runner trả về ID mô hình Grok không hợp lệ", "The Runner returned an invalid Grok model ID"],
+  ];
+  for (const [raw, zh, vi, en] of cases) {
+    withLocale("zh", () => assert.equal(chatServerErrorText(raw), zh));
+    withLocale("vi", () => assert.equal(chatServerErrorText(raw), vi));
+    withLocale("en", () => assert.equal(chatServerErrorText(raw), en));
+  }
+});

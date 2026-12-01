@@ -202,8 +202,12 @@ function runnerRuntimeHTML(runner,runtime,shared){
       const key=escapeHTML(runner.id);
       const busy=runnerRuntimeTests.has(runner.id+'|grok');
       const disabled=busy||runner.status!=='online'?'disabled':'';
+      const chatSupported=runtime.capabilities.includes('grok_text');
+      const capabilityText=chatSupported
+        ?lfT('仅支持个人 Runner 文本对话','Personal Runner text chat only','Chỉ chat văn bản trên Runner cá nhân')
+        :lfT('仅账号及模型测试','Account and model test only','Chỉ kiểm tra tài khoản và LLM');
       return `<div class="runner-runtime-row runner-grok-probe">
-        <span class="runner-runtime-label"><span class="runner-runtime-icon" aria-hidden="true">${huiIcon("terminal")}</span><span class="runner-runtime-name"><b>Grok Build</b><small>${escapeHTML(runtime.version||'')}</small><small>${lfT('仅账号及模型测试','Account and model test only','Chỉ kiểm tra tài khoản và LLM')}</small></span></span>
+        <span class="runner-runtime-label"><span class="runner-runtime-icon" aria-hidden="true">${huiIcon("terminal")}</span><span class="runner-runtime-name"><b>Grok Build</b><small>${escapeHTML(runtime.version||'')}</small><small>${capabilityText}</small></span></span>
         <span class="runner-auth-fixed">OAuth</span>
         ${shared?'':`<div class="runner-grok-actions"><button type="button" class="button ghost small" data-grok-login="${key}">${lfT('登录','Sign in','Đăng nhập')}</button><button type="button" class="button ghost small" data-grok-probe="${key}" data-grok-action="status" ${disabled}>${lfT('检查账号','Check account','Kiểm tra tài khoản')}</button>${runtime.capabilities.includes('grok_model_catalog')?`<button type="button" class="button ghost small" data-grok-probe="${key}" data-grok-action="models" ${disabled}>${lfT('获取模型列表','Load models','Tải danh sách model')}</button>` : ''}<button type="button" class="button ghost small" data-grok-probe="${key}" data-grok-action="test" title="${lfT('可能消耗账号额度','May consume account quota','Có thể sử dụng hạn mức tài khoản')}" ${disabled}>${lfT('测试模型','Test model','Test LLM')}</button></div>`}
       </div>`;
@@ -580,7 +584,13 @@ async function probeGrokAccount(runnerId,action){
     if(action==='models'){
       const models=Array.isArray(out.models)?out.models:[];
       if(!models.length){toast(lfT('没有可用模型','No available models','Không có model khả dụng'),'err');return}
-      afAlert({title:'Grok Build — '+lfT('可用模型','Available models','Model khả dụng'),message:models.map(id=>String(id)+(id===out.defaultModel?' ('+lfT('默认','Default','Mặc định')+')':'')).join('\n')+'\n\n'+lfT('暂不支持对话执行','Chat execution is not supported yet','Chưa hỗ trợ thực thi Chat')});
+      const runner=(state.runners||[]).find(item=>item.id===runnerId);
+      const grokRuntime=(runner?.runtimes||[]).find(item=>item.provider==='grok');
+      const chatSupported=!!grokRuntime?.capabilities?.includes('grok_text');
+      const chatNote=chatSupported
+        ?lfT('模型可在 Chat 中使用；仅支持个人 Runner 文本对话','Models are available in Chat; text chat runs on your personal Runner','Model dùng được trong Chat; chỉ chat văn bản trên Runner cá nhân')
+        :lfT('当前 Runner 版本暂不支持 Chat 执行，请升级 Runner','Chat execution requires a newer Runner version','Runner hiện tại chưa hỗ trợ Chat; hãy nâng cấp Runner');
+      afAlert({title:'Grok Build — '+lfT('可用模型','Available models','Model khả dụng'),message:models.map(id=>String(id)+(id===out.defaultModel?' ('+lfT('默认','Default','Mặc định')+')':'')).join('\n')+'\n\n'+chatNote});
       return
     }
     if(action==='test'&&!out.modelVerified){toast(lfT('模型未验证','Model not verified','Chưa xác minh LLM'),'err');return}

@@ -1742,6 +1742,8 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 		Workspace: req.Workspace, RunnerLogin: req.RunnerLogin, ImagePaths: req.ImagePaths, ImageInput: req.ImageInput,
 	}
 	switch engine {
+	case "grok":
+		inv, err = prepareAssistantGrokInvocation(engineOpts)
 	case assistantEngineClaude:
 		if !req.RunnerLogin {
 			engineOpts.User = runtime.ProviderCredential{APIKey: user.ClaudeCodeAPIKey, BaseURL: user.ClaudeCodeBaseURL}

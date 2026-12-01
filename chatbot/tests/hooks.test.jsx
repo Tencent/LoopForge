@@ -606,6 +606,45 @@ describe("conversation hooks", () => {
     }
   });
 
+  test("loads Grok Build account models from the selected personal Runner and sends chat there", async () => {
+    const originalAPI = apiMock.getMockImplementation();
+    const originalWrite = writeMock.getMockImplementation();
+    const runner = {
+      id: "grok-runner", status: "online", ownerUserId: 1, supportsConversation: true,
+      runtimes: [{ provider: "grok", authMode: "local", capabilities: ["grok_text"] }],
+      loginModels: {},
+    };
+    writeComposerPreference("executor", "grok");
+    apiMock.mockImplementation(async (path, options) => {
+      if (path.startsWith("/api/runners?")) return [runner];
+      if (path.startsWith("/api/runners/default?")) return { runnerId: runner.id, online: true };
+      return originalAPI(path, options);
+    });
+    writeMock.mockImplementation(async (path, body) => {
+      if (path === "/api/runners/" + runner.id + "/models/probe")
+        return { models: [{ id: "grok-4.7", name: "Grok 4.7" }] };
+      if (path === "/api/assistant/generations") return { id: "grok-generation", status: "running", events: [] };
+      return originalWrite(path, body);
+    });
+    const view = renderHook(useChat);
+    try {
+      const { result } = view;
+      await waitFor(() => expect(result.current).toMatchObject({ ready: true, machinesReady: true, executor: "grok" }));
+      await waitFor(() => expect(result.current.models.map((model) => model.id)).toEqual(["grok:grok-4.7"]));
+      await act(async () => expect(await result.current.send({ text: "Grok chat test" })).toBe(true));
+      expect(writeMock).toHaveBeenCalledWith("/api/assistant/generations", expect.objectContaining({
+        executor: "grok", model: "grok:grok-4.7",
+        executionTarget: { pool: "runner", runnerId: runner.id },
+      }));
+    } finally {
+      view.unmount();
+      apiMock.mockImplementation(originalAPI);
+      writeMock.mockImplementation(originalWrite);
+      writeComposerPreference("executor", null);
+      localStorage.removeItem("loopforge.assistant.executor");
+    }
+  });
+
   test.each([
     ["codex", "gpt-5.5", false],
     ["claude-code", "claude-sonnet-4-6", true],

@@ -106,6 +106,9 @@ func (h *assistantHandlers) assistantLoginRunner(userID int64, target *domain.As
 	}
 	runner, ok := h.repo.Runner(target.RunnerID)
 	if ok && runner.OwnerUserID == userID && runnerUsesLocalLogin(runner, engine) {
+		if engine == "grok" && !runnerHasGrokTextCapability(runner) {
+			return domain.Runner{}
+		}
 		return runner
 	}
 	return domain.Runner{}

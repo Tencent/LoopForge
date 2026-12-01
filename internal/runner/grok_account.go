@@ -1,9 +1,9 @@
 package runner
 
 import (
-	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runtime"
 )
 
 // Grok's official CLI owns authentication and refresh in a dedicated profile.
@@ -85,27 +86,41 @@ func (d *Daemon) grokAccountProbe(ctx context.Context, action string) domain.Run
 	if !result.Authenticated || action == "status" {
 		return runnerWorkspacePayload(result)
 	}
+	// Discover the exact account model before invoking the narrow native adapter.
+	output, err = runGrokAccountCommand(ctx, binary, profile, scratch, []string{"models"})
+	if err != nil {
+		return domain.RunnerWorkspaceResponse{Status: 502, Error: "Grok model discovery failed"}
+	}
+	models, defaultModel := parseGrokAccountModels(output)
+	if len(models) == 0 {
+		return domain.RunnerWorkspaceResponse{Status: 502, Error: "Grok returned an unsupported model list"}
+	}
 	if action == "models" {
-		output, err := runGrokAccountCommand(ctx, binary, profile, scratch, []string{"models"})
-		if err != nil {
-			return domain.RunnerWorkspaceResponse{Status: 502, Error: "Grok model discovery failed"}
-		}
-		result.Models, result.DefaultModel = parseGrokAccountModels(output)
-		if len(result.Models) == 0 {
-			return domain.RunnerWorkspaceResponse{Status: 502, Error: "Grok returned an unsupported model list"}
-		}
+		result.Models, result.DefaultModel = models, defaultModel
 		return runnerWorkspacePayload(result)
 	}
-	// Fixed prompt, no repository, no MCP configuration and no user-supplied
-	// command/arguments. The vendor permission and sandbox flags are mandatory.
-	// General workspace execution still requires a separately reviewed adapter.
-	output, err = runGrokAccountCommand(ctx, binary, profile, scratch, []string{
-		"--permission-mode", "dontAsk", "--sandbox", "strict", "--tools", "",
-		"--deny", "Bash", "--deny", "Read", "--deny", "Edit", "--deny", "Grep", "--deny", "MCPTool(*)",
-		"--disable-web-search", "--no-subagents", "--no-memory", "--no-plan", "--max-turns", "1",
-		"--output-format", "streaming-messages-json", "-p", "Respond with exactly LOOPFORGE_OK. Do not use tools.",
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return domain.RunnerWorkspaceResponse{Status: 500, Error: "Cannot allocate Grok session"}
+	}
+	id[6] = (id[6] & 0x0f) | 0x40
+	id[8] = (id[8] & 0x3f) | 0x80
+	session := fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
+	// This remains a fixed owner-requested probe. No remote prompt, tools,
+	// workspace, executable arguments, or credential values are accepted.
+	verified := false
+	err = runtime.RunGrokTextTurn(ctx, binary, runtime.GrokTextTurn{
+		Model: defaultModel, SessionID: session, Prompt: "Respond with exactly LOOPFORGE_OK. Do not use tools.",
+	}, func(event domain.TelemetryEvent) {
+		var frame struct {
+			Type, Subtype, Result string
+			IsError               bool `json:"is_error"`
+		}
+		if json.Unmarshal([]byte(event.Message), &frame) == nil && frame.Type == "result" {
+			verified = frame.Subtype == "success" && !frame.IsError && strings.TrimSpace(frame.Result) == "LOOPFORGE_OK"
+		}
 	})
-	if err != nil || !grokAccountProbeSucceeded(output) {
+	if err != nil || !verified {
 		return domain.RunnerWorkspaceResponse{Status: 502, Error: "Grok model check did not complete; verify account entitlement and CLI compatibility"}
 	}
 	result.ModelVerified = true
@@ -150,48 +165,6 @@ func parseGrokAccountModels(output []byte) ([]string, string) {
 		return nil, ""
 	}
 	return models, defaultModel
-}
-
-// Only a terminal success with the expected text is a successful model check.
-// Never forward raw CLI streams, which may contain account metadata.
-func grokAccountProbeSucceeded(output []byte) bool {
-	scanner := bufio.NewScanner(bytes.NewReader(output))
-	scanner.Buffer(make([]byte, 4096), 256<<10)
-	success, oauth := false, false
-	for scanner.Scan() {
-		if success {
-			return false
-		}
-		var event struct {
-			Type, Subtype, Result string
-			APIKeySource          string `json:"apiKeySource"`
-			IsError               bool   `json:"is_error"`
-			Message               struct{ Content []struct{ Type string } }
-		}
-		if json.Unmarshal(scanner.Bytes(), &event) != nil {
-			return false
-		}
-		if event.Type == "system" && event.Subtype == "init" {
-			if oauth || event.APIKeySource != "oauth" {
-				return false
-			}
-			oauth = true
-		}
-		if event.Type == "assistant" {
-			for _, part := range event.Message.Content {
-				if part.Type == "tool_use" {
-					return false
-				}
-			}
-		}
-		if event.Type == "user" || event.Type == "tool_call" {
-			return false
-		}
-		if event.Type == "result" {
-			success = !event.IsError && event.Subtype == "success" && strings.TrimSpace(event.Result) == "LOOPFORGE_OK"
-		}
-	}
-	return scanner.Err() == nil && success && oauth
 }
 
 type grokProbeOutput struct{ bytes.Buffer }

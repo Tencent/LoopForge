@@ -4,7 +4,7 @@ import { EXECUTORS, personalEngineConfigured } from "./engines.js";
 // Personal credentials configured under 个人配置 → 个人凭证. Field names match
 // the inputs there so the parent page can scroll to and focus the right card.
 // Keep the rules in sync with credentialHint in web/app/access.js.
-const agentCLIFields = EXECUTORS.filter(({ id }) => !["codebuddy", "codex", "claude-code"].includes(id))
+const agentCLIFields = EXECUTORS.filter(({ id }) => !["codebuddy", "codex", "claude-code", "grok"].includes(id))
   .map(({ id, label }) => [`agentCli.${id}`, id === "cursor" ? "Cursor CLI" : label]);
 
 export const CREDENTIALS = {

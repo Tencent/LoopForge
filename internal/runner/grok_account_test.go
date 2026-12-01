@@ -15,7 +15,7 @@ func TestGrokAccountProbeDoesNotUseHostCredentials(t *testing.T) {
 	t.Setenv("XAI_API_KEY", "fixture-not-to-be-forwarded")
 	t.Setenv("GROK_HOME", filepath.Join(home, "unrelated-profile"))
 	profile := filepath.Join(home, ".loopforge-grok-account")
-	if err := os.Mkdir(profile, 0700); err != nil {
+	if err := os.MkdirAll(filepath.Join(profile, ".grok"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(t.TempDir(), "grok")
@@ -34,9 +34,15 @@ case "$1" in
   *)
     test "$1" = "--permission-mode"
     test "$2" = "dontAsk"
-    case "$*" in *"--max-turns 1"*"LOOPFORGE_OK"*) ;; *) exit 2;; esac
-    echo '{"type":"system","subtype":"init","apiKeySource":"oauth"}'
-    echo '{"type":"result","subtype":"success","is_error":false,"result":"LOOPFORGE_OK"}'
+    case "$*" in *"--disallowed-tools"*"--deny *"*"--max-turns 1"*"--model grok-4.7"*) ;; *) exit 2;; esac
+    sid=; prompt=
+    while [ "$#" -gt 0 ]; do
+      case "$1" in --session-id) shift; sid="$1";; --prompt-file) shift; prompt="$1";; esac
+      shift
+    done
+    test "$(cat "$prompt")" = "Respond with exactly LOOPFORGE_OK. Do not use tools."
+    printf '{"type":"system","subtype":"init","apiKeySource":"oauth","session_id":"%s","model":"grok-4.7","permissionMode":"dontAsk","tools":[],"mcp_servers":[]}\n' "$sid"
+    printf '{"type":"result","subtype":"success","session_id":"%s","is_error":false,"result":"LOOPFORGE_OK"}\n' "$sid"
     ;;
 esac
 `
@@ -71,28 +77,6 @@ func TestGrokAccountProbeRejectsUnapprovedOperation(t *testing.T) {
 	res := d.readRunnerWorkspace(t.Context(), domain.RunnerWorkspaceRequest{Operation: "grok_account_probe", Query: "shell"})
 	if res.Status != 400 {
 		t.Fatalf("unexpected status %d", res.Status)
-	}
-}
-
-func TestGrokProbeRequiresOAuthAndNoToolCalls(t *testing.T) {
-	init := `{"type":"system","subtype":"init","apiKeySource":"oauth"}`
-	ok := `{"type":"result","subtype":"success","is_error":false,"result":"LOOPFORGE_OK"}`
-	for _, tc := range []struct {
-		name, stream string
-		want         bool
-	}{
-		{"OAuth", init + "\n" + ok, true},
-		{"API key", `{"type":"system","subtype":"init","apiKeySource":"user"}` + "\n" + ok, false},
-		{"missing init", ok, false},
-		{"tool", init + "\n" + `{"type":"assistant","message":{"content":[{"type":"tool_use"}]}}` + "\n" + ok, false},
-		{"duplicate result", init + "\n" + ok + "\n" + ok, false},
-		{"error", init + "\n" + `{"type":"result","subtype":"error","is_error":true,"result":"LOOPFORGE_OK"}`, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := grokAccountProbeSucceeded([]byte(tc.stream)); got != tc.want {
-				t.Fatalf("got %v want %v", got, tc.want)
-			}
-		})
 	}
 }
 

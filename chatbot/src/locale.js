@@ -69,7 +69,22 @@ export function chatDateTime(value) {
  export function chatServerErrorText(value) {
    const text = String(value ?? "");
    const lang = chatLocale();
+   const grokErrors = {
+     "Grok OAuth Runner is unavailable": ["Grok OAuth 执行机器不可用", "Grok OAuth Runner is unavailable", "Runner OAuth Grok không khả dụng"],
+     "Update Runner to enable Grok text": ["请升级执行机器以启用 Grok 文本对话", "Update the Runner to enable Grok text chat", "Hãy cập nhật Runner để bật chat văn bản Grok"],
+     "Grok OAuth model discovery failed on the Runner": ["无法从执行机器获取 Grok OAuth 模型列表", "Could not load Grok OAuth models from the Runner", "Không tải được mô hình Grok OAuth từ Runner"],
+     "Runner returned an invalid Grok model catalog": ["执行机器返回了无效的 Grok 模型列表", "The Runner returned an invalid Grok model catalog", "Runner trả về danh sách mô hình Grok không hợp lệ"],
+     "Sign in to Grok Build on your personal Runner": ["请先在个人执行机器上登录 Grok Build", "Sign in to Grok Build on your personal Runner", "Hãy đăng nhập Grok Build trên Runner cá nhân"],
+     "Runner returned an invalid Grok model ID": ["执行机器返回了无效的 Grok 模型 ID", "The Runner returned an invalid Grok model ID", "Runner trả về ID mô hình Grok không hợp lệ"],
+   };
+   const grokTranslation = grokErrors[text];
+   if (grokTranslation) return grokTranslation[lang === "en" ? 1 : lang === "vi" ? 2 : 0];
    if (lang === "zh") return text;
+   if (text === "Grok Build 需要个人 Runner 上已登录 OAuth。请在「机器可用」中选择已登录的 Runner。") {
+     return lang === "en"
+       ? "Sign in to Grok Build OAuth on your personal Runner, then select it in Available Machines."
+       : "Grok Build cần đăng nhập OAuth trên Runner cá nhân; chọn Runner đã đăng nhập trong Máy khả dụng.";
+   }
    // Keep canonical errors for credential routing; translate only the displayed copy.
    const sponsored = text.match(/^平台共享 CodeBuddy 支持以下模型（(.*)）。使用其他模型时，请选择已配置个人凭据的执行器$/s);
    if (sponsored) {

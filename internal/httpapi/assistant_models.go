@@ -283,6 +283,12 @@ func (h *assistantHandlers) models(c *gin.Context) {
 			invalidateAssistantEngineDiscoveryCache(user)
 		}
 		catalog.Engines = assistantEngineOptions(user, usingSharedKey)
+		for i := range catalog.Engines {
+			if catalog.Engines[i].ID == "grok" {
+				catalog.Engines[i].Configured = h.hasGrokTextRunner(user.ID)
+				catalog.Engines[i].Personal = catalog.Engines[i].Configured
+			}
+		}
 		cloudPool := false
 		if h.engine != nil {
 			cloudPool, _ = h.engine.CloudPoolStatus()
@@ -290,6 +296,9 @@ func (h *assistantHandlers) models(c *gin.Context) {
 		if !cloudPool {
 			for i := range catalog.Engines {
 				option := &catalog.Engines[i]
+				if option.ID == "grok" { // Grok executes only on the owner's personal Runner.
+					continue
+				}
 				if _, err := resolveAssistantEngineBin(option.ID); errors.Is(err, errAssistantCLIMissing) {
 					option.ServerMissing = true
 					option.ServerInstallable = runtime.OnDemandInstallable(option.ID)
@@ -521,4 +530,22 @@ func assistantAllowedModel(id string, catalog assistantModelCatalog) string {
 		}
 	}
 	return catalog.Default
+}
+
+func (h *assistantHandlers) hasGrokTextRunner(userID int64) bool {
+	if h.repo == nil || userID <= 0 {
+		return false
+	}
+	for _, runner := range h.repo.Runners() {
+		if runner.OwnerUserID != userID || runner.Status != domain.RunnerStatusOnline ||
+			!runner.SupportsConversationCLI() || runner.RuntimeAuthModeForUser("grok", userID) != domain.RuntimeAuthLocal {
+			continue
+		}
+		for _, rt := range runner.Runtimes {
+			if rt.Provider == "grok" && slices.Contains(rt.Capabilities, domain.RuntimeCapabilityGrokText) {
+				return true
+			}
+		}
+	}
+	return false
 }

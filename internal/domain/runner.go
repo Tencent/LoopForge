@@ -471,7 +471,7 @@ func (r Runner) RuntimeAuthModeForUser(provider string, userID int64) string {
 
 func SupportsRunnerLogin(provider string) bool {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
-	case "codex", "claude-code", "agy":
+	case "codex", "claude-code", "agy", "grok":
 		return true
 	default:
 		return false
@@ -489,6 +489,7 @@ const (
 	RuntimeCapabilityDetectedOnly     = "detected_only"
 	RuntimeCapabilityGrokAccountProbe = "grok_account_probe"
 	RuntimeCapabilityGrokModelCatalog = "grok_model_catalog"
+	RuntimeCapabilityGrokText         = "grok_text"
 )
 
 // Dispatchable excludes recognized but not integrated runtimes, even if a

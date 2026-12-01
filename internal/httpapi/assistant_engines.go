@@ -34,7 +34,7 @@ const (
 
 // assistantCLIEngines are the CLIs other than CodeBuddy, in switch order.
 func assistantCLIEngines() []string {
-	return append([]string{assistantEngineCodex, assistantEngineClaude}, runtime.AgentCLIKinds...)
+	return append([]string{assistantEngineCodex, assistantEngineClaude, "grok"}, runtime.AgentCLIKinds...)
 }
 
 func assistantModelEngine(id string) (engine, model string) {
@@ -68,6 +68,8 @@ func assistantEngineCredentialField(engine string) string {
 	switch engine {
 	case assistantEngineCodeBuddy:
 		return "codeBuddyApiKey"
+	case "grok":
+		return "runnerOAuth"
 	case assistantEngineCodex:
 		return "codexApiKey"
 	case assistantEngineClaude:
@@ -103,6 +105,8 @@ func assistantEngineLabel(engine string) string {
 		return "Claude Code"
 	case assistantEngineCodeBuddy, "":
 		return "CodeBuddy"
+	case "grok":
+		return "Grok Build"
 	}
 	return runtime.AgentCLILabel(engine)
 }
@@ -115,6 +119,8 @@ func assistantEngineCredential(user domain.User, engine string) (apiKey, baseURL
 		return strings.TrimSpace(user.ClaudeCodeAPIKey), strings.TrimSpace(user.ClaudeCodeBaseURL)
 	case assistantEngineCodeBuddy:
 		return strings.TrimSpace(user.CodeBuddyAPIKey), strings.TrimSpace(user.CodeBuddyBaseURL)
+	case "grok":
+		return "", ""
 	}
 	cred := user.AgentCLICredentials[engine]
 	if runtime.IsAgentCLI(engine) && engine != runtime.AgentCLICursor {
@@ -253,6 +259,9 @@ func assistantEngineSwitchRefusal(locked, model string) string {
 }
 
 func assistantEngineMissingKey(engine string) string {
+	if engine == "grok" {
+		return "Grok Build 需要个人 Runner 上已登录 OAuth。请在「机器可用」中选择已登录的 Runner。"
+	}
 	return fmt.Sprintf("请先在个人配置中配置 %s API Key 后再使用 %s 模型", assistantEngineLabel(engine), assistantEngineLabel(engine))
 }
 

@@ -104,6 +104,9 @@ func (h *assistantHandlers) conversationExecutor(s *AgentToolSession, root strin
 				_ = h.repo.ReleaseNativeApprovals(s.ChatOwnerID, s.ChatSessionID, generation, phase)
 			}
 		}()
+		if command.Provider == "grok" {
+			return h.executeGrokTextConversation(ctx, s, root, command, sink)
+		}
 		preparing := true
 		preparingWorkspace := false
 		defer func() {
@@ -475,6 +478,8 @@ func assistantEngineBinary(kind string) string {
 		return "codex"
 	case assistantEngineClaude:
 		return "claude"
+	case "grok":
+		return "grok"
 	default:
 		return runtime.AgentCLIBinary(kind)
 	}

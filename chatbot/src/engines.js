@@ -8,6 +8,7 @@ export const EXECUTORS = [
   { id: "codebuddy", icon: "sparkles", label: "CodeBuddy", detail: chatT("使用 CodeBuddy 模型与个人 API Key。", "Dùng mô hình CodeBuddy và API Key cá nhân.") },
   { id: "codex", icon: "terminal", label: "Codex", detail: chatT("使用 Codex CLI 与个人 Codex API Key。", "Dùng Codex CLI và Codex API Key cá nhân.") },
   { id: "claude-code", icon: "brain", label: "Claude Code", detail: chatT("使用 Claude Code CLI 与个人 Claude Code API Key。", "Dùng Claude Code CLI và Claude Code API Key cá nhân.") },
+  { id: "grok", icon: "sparkles", label: "Grok Build", detail: chatT("使用 Grok Build OAuth 登录态，仅在个人 Runner 上进行文本对话。", "Dùng OAuth Grok Build trên Runner cá nhân; hiện chỉ hỗ trợ chat văn bản.", "Use Grok Build OAuth on a personal Runner; text chat only.") },
   { id: "opencode", icon: "terminal", label: "OpenCode", detail: chatT("使用 OpenCode 与个人 API Key。", "Dùng OpenCode và API Key cá nhân.") },
   { id: "cursor", icon: "terminal", label: "Cursor", detail: chatT("使用 Cursor CLI 与个人 API Key。", "Dùng Cursor CLI và API Key cá nhân.") },
   { id: "agy", icon: "sparkles", label: "Antigravity", detail: chatT("使用 Antigravity 与个人 API Key。", "Dùng Antigravity và API Key cá nhân.") },
@@ -19,7 +20,7 @@ export const EXECUTORS = [
 
 // Bundled logo per CLI; an unknown CLI falls back to its model's brand.
 const brands = {
-  codebuddy: "codebuddy", codex: "codex", "claude-code": "claude",
+  codebuddy: "codebuddy", codex: "codex", "claude-code": "claude", grok: "grok",
   opencode: "opencode", cursor: "cursor", agy: "antigravity", kimi: "kimi-code", pi: "pi", dsh: "deepseek", zcode: "zhipu",
 };
 export const engineBrand = (id) => Object.hasOwn(brands, id) ? brands[id] : "";
@@ -29,6 +30,7 @@ export function personalEngineConfigured(user, engine) {
     case "codebuddy": return Boolean(user?.codeBuddyApiKeyConfigured);
     case "codex": return Boolean(user?.codexApiKeyConfigured);
     case "claude-code": return Boolean(user?.claudeCodeApiKeyConfigured);
+    case "grok": return false;
     default: return Boolean(user?.agentCliCredentials?.[engine]?.apiKeyConfigured);
   }
 }
@@ -60,6 +62,7 @@ export const engineModels = (models, engine) =>
 // Mirrors assistantEngineMissingKey in internal/httpapi/assistant_engines.go;
 // credentialHint turns it into a "去配置" button.
 export function engineMissingKeyMessage(engine) {
+  if (engine.id === "grok") return chatT("Grok Build 需要在个人 Runner 上登录 OAuth；请在「机器可用」中选择已登录的 Runner。", "Grok Build cần đăng nhập OAuth trên Runner cá nhân; chọn Runner đã đăng nhập trong Máy khả dụng.", "Sign in to Grok Build OAuth on your personal Runner, then select it in Available Machines.");
   if (engine.id === defaultEngine) return chatT("请先在个人配置中配置自己的 CodeBuddy API Key", "Trước tiên cấu hình CodeBuddy API Key riêng trong Cài đặt cá nhân");
   return chatT(`请先在个人配置中配置 ${engine.name} API Key 后再使用 ${engine.name} 模型`, `Cấu hình API Key ${engine.name} trong Cài đặt cá nhân trước khi dùng mô hình ${engine.name}`);
 }
@@ -99,6 +102,10 @@ export function conversationEngine(messages, models = [], legacyExecutor = "") {
 }
 
 export function engineDetail(engine, models) {
+  if (engine.id === "grok") {
+    const count = engineModels(models, engine.id).length;
+    return count ? chatT("OAuth Runner · " + count + " 个可用模型", "Runner OAuth · " + count + " mô hình khả dụng", "OAuth Runner · " + count + " available models") : chatT("需要已登录 OAuth 的个人 Runner；仅文本对话", "Cần Runner cá nhân đã đăng nhập OAuth; chỉ chat văn bản", "Requires a personal Runner signed in with OAuth; text chat only");
+  }
   if (!engine.configured) return chatT(`未配置 ${engine.name} API Key，选择后去个人配置填写`, `Chưa cấu hình API Key ${engine.name}; sau khi chọn, điền trong Cài đặt cá nhân`);
   const count = engineModels(models, engine.id).length;
   return count ? chatT(`${count} 个可用模型`, `${count} mô hình khả dụng`) : chatT("暂无可用模型", "Chưa có mô hình khả dụng");

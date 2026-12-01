@@ -106,6 +106,9 @@ func (h *runnersHandlers) saveRunnerLoginModels(c *gin.Context) {
 }
 
 func runnerLoginModelCatalog(ctx context.Context, controls *runnerControlHub, runner domain.Runner, provider string, saved []domain.CLIModel) (int, cliModelProbeResult) {
+	if provider == "grok" {
+		return runnerGrokModelCatalog(ctx, controls, runner)
+	}
 	if models := runnerLoginModelsWithEfforts(provider, saved); len(models) > 0 {
 		return http.StatusOK, cliModelProbeResult{Models: models, Source: "saved"}
 	}
@@ -153,4 +156,58 @@ func runnerLoginModelsWithEfforts(provider string, models []domain.CLIModel) []d
 		}
 	}
 	return models
+}
+
+func runnerGrokModelCatalog(ctx context.Context, controls *runnerControlHub, runner domain.Runner) (int, cliModelProbeResult) {
+	if runner.Status != domain.RunnerStatusOnline || controls == nil || !runner.SupportsCLISettings() ||
+		runner.RuntimeAuthMode("grok") != domain.RuntimeAuthLocal {
+		return http.StatusServiceUnavailable, cliModelProbeResult{Error: "Grok OAuth Runner is unavailable"}
+	}
+	supported := false
+	for _, rt := range runner.Runtimes {
+		if rt.Provider == "grok" && slices.Contains(rt.Capabilities, domain.RuntimeCapabilityGrokAccountProbe) &&
+			slices.Contains(rt.Capabilities, domain.RuntimeCapabilityGrokModelCatalog) &&
+			slices.Contains(rt.Capabilities, domain.RuntimeCapabilityGrokText) {
+			supported = true
+			break
+		}
+	}
+	if !supported {
+		return http.StatusConflict, cliModelProbeResult{Error: "Update Runner to enable Grok text"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	response, err := controls.requestWorkspace(ctx, runner.ID, domain.RunnerWorkspaceRequest{
+		Operation: domain.RunnerWorkspaceOperationGrokAccountProbe, Query: "models",
+	})
+	if err != nil || response.Status != http.StatusOK {
+		return http.StatusBadGateway, cliModelProbeResult{Error: "Grok OAuth model discovery failed on the Runner"}
+	}
+	var result domain.GrokAccountProbeResult
+	if json.Unmarshal(response.Payload, &result) != nil {
+		return http.StatusBadGateway, cliModelProbeResult{Error: "Runner returned an invalid Grok model catalog"}
+	}
+	if !result.Authenticated {
+		return http.StatusConflict, cliModelProbeResult{Error: "Sign in to Grok Build on your personal Runner"}
+	}
+	if len(result.Models) == 0 || len(result.Models) > 128 || !slices.Contains(result.Models, result.DefaultModel) {
+		return http.StatusBadGateway, cliModelProbeResult{Error: "Runner returned an invalid Grok model catalog"}
+	}
+	models := make([]domain.CLIModel, 0, len(result.Models))
+	seen := make(map[string]bool, len(result.Models))
+	for _, id := range result.Models {
+		if !assistantValidEngineModel(id) || seen[id] {
+			return http.StatusBadGateway, cliModelProbeResult{Error: "Runner returned an invalid Grok model ID"}
+		}
+		seen[id] = true
+		models = append(models, domain.CLIModel{ID: id, Name: id})
+	}
+	// The CLI's default is first so a new chat selects the account default.
+	for i := range models {
+		if models[i].ID == result.DefaultModel {
+			models[0], models[i] = models[i], models[0]
+			break
+		}
+	}
+	return http.StatusOK, cliModelProbeResult{Models: models, Source: "runner"}
 }

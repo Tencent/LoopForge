@@ -283,3 +283,27 @@ func ProbeGrokBuildVersion(ctx context.Context, binary string) string {
 	}
 	return line
 }
+
+// GrokTextTransportSupported gates the deliberately narrow headless adapter
+// to the unified Grok CLI versions whose JSON protocol and deny-all controls
+// were verified. Unknown prerelease banners fail closed.
+func GrokTextTransportSupported(version string) bool {
+	version = strings.TrimSpace(strings.TrimPrefix(strings.ToLower(strings.TrimSpace(version)), "grok "))
+	fields := strings.Fields(version)
+	if len(fields) == 0 {
+		return false
+	}
+	parts := strings.Split(fields[0], ".")
+	if len(parts) < 3 {
+		return false
+	}
+	var v [3]int
+	for i := range v {
+		n, err := strconv.Atoi(parts[i])
+		if err != nil || n < 0 {
+			return false
+		}
+		v[i] = n
+	}
+	return v[0] > 2 || v[0] == 2 && (v[1] > 0 || v[1] == 0 && v[2] >= 6)
+}
