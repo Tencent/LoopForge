@@ -1013,6 +1013,21 @@ func TestRunnerAdditionalSuccessAndDecodePaths(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
 	runnerID, session := registerTestRunner(t, f.h)
 	auth := map[string]string{"Authorization": "Bearer " + session}
+	// The machine proves its held session to keep its id while re-registering.
+	reregister := requestWithHeaders(t, f.h, http.MethodPost, "/runners/register", map[string]any{
+		"runnerId": runnerID, "name": "updated", "maxConcurrency": 0,
+		"runtimes": []domain.RunnerRuntime{{Provider: "codebuddy", Status: domain.RuntimeStatusOnline}},
+	}, map[string]string{"X-Bootstrap-Token": "boot-secret", runnerSessionProofHeader: session})
+	if reregister.Code != http.StatusOK {
+		t.Fatalf("reregister = %d: %s", reregister.Code, reregister.Body.String())
+	}
+	var rotated struct {
+		RunnerID     string `json:"runnerId"`
+		SessionToken string `json:"sessionToken"`
+	}
+	if json.Unmarshal(reregister.Body.Bytes(), &rotated) != nil || rotated.SessionToken == "" || rotated.RunnerID != runnerID {
+		t.Fatalf("rotated session: %s", reregister.Body.String())
+	}
 	runner, _ := f.s.Runner(runnerID)
 	runner.OwnerUserID = f.user.ID
 	if err := f.s.PutRunner(runner); err != nil {
@@ -1020,19 +1035,6 @@ func TestRunnerAdditionalSuccessAndDecodePaths(t *testing.T) {
 	}
 	if rec := cvBRequest(t, f, http.MethodGet, "/api/runners?mine=1", nil, true); rec.Code != http.StatusOK {
 		t.Fatalf("mine = %d: %s", rec.Code, rec.Body.String())
-	}
-	reregister := requestWithHeaders(t, f.h, http.MethodPost, "/runners/register", map[string]any{
-		"runnerId": runnerID, "name": "updated", "maxConcurrency": 0,
-		"runtimes": []domain.RunnerRuntime{{Provider: "codebuddy", Status: domain.RuntimeStatusOnline}},
-	}, map[string]string{"X-Bootstrap-Token": "boot-secret"})
-	if reregister.Code != http.StatusOK {
-		t.Fatalf("reregister = %d: %s", reregister.Code, reregister.Body.String())
-	}
-	var rotated struct {
-		SessionToken string `json:"sessionToken"`
-	}
-	if json.Unmarshal(reregister.Body.Bytes(), &rotated) != nil || rotated.SessionToken == "" {
-		t.Fatalf("rotated session: %s", reregister.Body.String())
 	}
 	auth = map[string]string{"Authorization": "Bearer " + rotated.SessionToken}
 	if rec := requestWithHeaders(t, f.h, http.MethodPost, "/runners/previews/anything/complete", "ignored", auth); rec.Code != http.StatusOK {

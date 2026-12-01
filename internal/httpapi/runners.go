@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"slices"
@@ -265,8 +266,9 @@ func (h *runnersHandlers) runnerDefault(c *gin.Context) {
 	})
 }
 
-// runnerRemove unbinds one of the caller's own offline machines, for a machine
-// that is gone for good and can no longer deregister itself.
+// runnerRemove unbinds an offline machine that is gone for good and can no
+// longer deregister itself: the caller's own, or any machine for a platform
+// admin.
 // 路由: g.DELETE("/api/runners/:id", h.runnerRemove)
 func (h *runnersHandlers) runnerRemove(c *gin.Context) {
 	user, ok := h.requestUser(c.Request, true)
@@ -279,7 +281,10 @@ func (h *runnersHandlers) runnerRemove(c *gin.Context) {
 		c.JSON(http.StatusOK, map[string]bool{"ok": true})
 		return
 	}
-	if runner.OwnerUserID != user.ID {
+	// Platform admins may remove any offline machine, including shared
+	// (owner 0) ones and the entries older runners leave behind when they
+	// re-register under a new id.
+	if runner.OwnerUserID != user.ID && !h.isPlatformAdmin(c.Request) {
 		c.JSON(http.StatusForbidden, map[string]string{"error": "只能移除自己绑定的执行机器"})
 		return
 	}
@@ -584,6 +589,48 @@ func (h *runnersHandlers) runnerDeregister(c *gin.Context) {
 	c.JSON(http.StatusOK, map[string]bool{"ok": true})
 }
 
+// runnerSessionProofHeader carries the session token a machine already holds
+// when it re-registers, proving it is the machine behind the reused id.
+const runnerSessionProofHeader = "X-Runner-Session"
+
+// runnerSessionReclaimGrace lets a machine that was offline past its session
+// expiry still reclaim its id. The token is only replaced by registration, so
+// a stale token from before a later registration never matches.
+const runnerSessionReclaimGrace = 7 * 24 * time.Hour
+
+// reclaimableRunner returns the existing runner a registration may reuse. Reuse
+// requires the runner's current session token (unexpired or within the grace
+// period) and the same owner the registration credential resolves to; the
+// shared bootstrap token resolves to owner 0, so it can only reclaim unowned
+// machines. Anything else registers as a new machine instead of taking over
+// the existing record, its session or its queued tasks.
+func (h *runnersHandlers) reclaimableRunner(id, proof string, owner int64, clientIP string, now time.Time) (domain.Runner, bool) {
+	if id == "" {
+		return domain.Runner{}, false
+	}
+	existing, ok := h.repo.Runner(id)
+	if !ok {
+		return domain.Runner{}, false
+	}
+	reason := ""
+	proof = strings.TrimSpace(proof)
+	sum := sha256.Sum256([]byte(proof))
+	switch {
+	case proof == "":
+		reason = "no session proof"
+	case existing.SessionTokenHash == "" || !constantTimeEqual(hex.EncodeToString(sum[:]), existing.SessionTokenHash):
+		reason = "session proof mismatch"
+	case existing.SessionExpiresAt != nil && !existing.SessionExpiresAt.Add(runnerSessionReclaimGrace).After(now):
+		reason = "session proof expired beyond grace"
+	case existing.OwnerUserID != owner:
+		reason = fmt.Sprintf("owner mismatch (existing owner %d)", existing.OwnerUserID)
+	default:
+		return existing, true
+	}
+	log.Printf("runner register: not reusing runner id %s: %s (requester owner %d, client %s); registering as a new machine", existing.ID, reason, owner, clientIP)
+	return domain.Runner{}, false
+}
+
 // 路由: g.POST("/api/runners/register", h.runnerRegister)
 //
 //	g.POST("/runners/register", h.runnerRegister)
@@ -631,8 +678,8 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 	if input.MaxConcurrency > 32 {
 		input.MaxConcurrency = 32
 	}
-	// A re-registration with a known runner id rotates the session token and
-	// re-binds ownership to the token used for this registration.
+	// A re-registration keeps a known runner id only when the caller proves it
+	// is that machine (see reclaimableRunner); otherwise it gets a fresh id.
 	now := time.Now().UTC()
 	runner := domain.Runner{
 		Name:           strings.TrimSpace(input.Name),
@@ -646,10 +693,13 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 		OwnerUserID:    owner,
 		LastSeenAt:     &now,
 	}
-	if existing, ok := h.repo.Runner(strings.TrimSpace(input.RunnerID)); ok {
+	clientIP := c.ClientIP()
+	reclaimHash := ""
+	if existing, ok := h.reclaimableRunner(strings.TrimSpace(input.RunnerID), c.GetHeader(runnerSessionProofHeader), owner, clientIP, now); ok {
 		runner.ID = existing.ID
 		runner.CreatedAt = existing.CreatedAt
 		runner.Runtimes = normalizeRunnerRuntimes(input.Runtimes, existing.Runtimes)
+		reclaimHash = existing.SessionTokenHash
 	} else {
 		runner.ID = "runner-" + randomID()
 	}
@@ -661,9 +711,27 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 	expires := now.Add(runnerSessionTTL)
 	runner.SessionTokenHash = hash
 	runner.SessionExpiresAt = &expires
-	if err := h.repo.PutRunner(runner); err != nil {
-		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
+	if reclaimHash != "" {
+		// The proof is consumed atomically: a concurrent registration that
+		// rotated the session first wins, and this one becomes a new machine.
+		reclaimed, err := h.repo.ReclaimRunner(runner, reclaimHash)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if !reclaimed {
+			log.Printf("runner register: not reusing runner id %s: session proof already used (requester owner %d, client %s); registering as a new machine", runner.ID, owner, clientIP)
+			reclaimHash = ""
+			runner.ID = "runner-" + randomID()
+			runner.CreatedAt = time.Time{}
+			runner.Runtimes = normalizeRunnerRuntimes(input.Runtimes, nil)
+		}
+	}
+	if reclaimHash == "" {
+		if err := h.repo.PutRunner(runner); err != nil {
+			c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
 	}
 	c.JSON(http.StatusOK, map[string]any{
 		"runnerId":          runner.ID,

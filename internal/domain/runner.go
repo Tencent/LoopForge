@@ -151,13 +151,37 @@ func (r Runner) SupportsCodeBuddyBaseURL() bool {
 	return versionAtLeast(r.RunnerVersion, RunnerVersionCodeBuddyBaseURL)
 }
 
+// Fork-only runner capabilities are numbered from 0.14.0, above every upstream
+// runner version (upstream main reports 0.13.2), so an upstream-built runner is
+// never mistaken for one that has them. Constants shared with upstream keep
+// upstream's numbers.
+
 // RunnerVersionFeishu is the first runner that exports the platform's Feishu
 // (lark-cli) tokens to a CLI. An older one rejects the conversation binding
 // and ignores the SOP invocation fields, so it only gets no Feishu identity.
-const RunnerVersionFeishu = "0.11.3"
+const RunnerVersionFeishu = "0.14.0"
+
+// RunnerVersionSessionReclaim is the first runner that proves its held session
+// when re-registering. An older one is given a new runner id on re-registration.
+// The server checks the X-Runner-Session proof, not this version.
+const RunnerVersionSessionReclaim = "0.14.1"
+
+// legacyForkFeishuRunner reports a runner built before the renumbering, when
+// Feishu shipped as 0.11.3 and session reclaim as 0.11.4. Upstream never
+// released those versions (it went from 0.11.2 to 0.12.0), so an exact match
+// is always a fork runner.
+// ponytail: transition shim; delete once upstream sync is done and deployed
+// runners report 0.14.x.
+func legacyForkFeishuRunner(version string) bool {
+	switch strings.TrimPrefix(strings.TrimSpace(version), "v") {
+	case "0.11.3", "0.11.4":
+		return true
+	}
+	return false
+}
 
 func (r Runner) SupportsFeishu() bool {
-	return versionAtLeast(r.RunnerVersion, RunnerVersionFeishu)
+	return versionAtLeast(r.RunnerVersion, RunnerVersionFeishu) || legacyForkFeishuRunner(r.RunnerVersion)
 }
 
 // RunnerVersionComposePreview is the first runner that executes the

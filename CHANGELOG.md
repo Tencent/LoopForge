@@ -2,6 +2,13 @@
 
 Platform releases use `vX.Y.Z` tags. This fork (goodloris/LoopForge) publishes `ghcr.io/goodloris/loopforge` from 0.5.0 on; 0.4.0 and earlier were published upstream as `ghcr.io/tencent/loopforge`. LoopForge Local packages use `local-vX.Y.Z` tags and are published by manually running the `release-local` workflow.
 
+## Unreleased
+
+### Changes
+
+- Runner capability versions unique to this fork move above every upstream runner version so an upstream-built runner is never mistaken for a fork one: Feishu credentials now need Runner 0.14.0 (was 0.11.3), session-proof re-registration is 0.14.1 (was 0.11.4), and the runner reports 0.14.1. Runners already deployed as 0.11.3 or 0.11.4 keep Feishu through a transition check that will be removed after the upstream sync, and re-registration still depends only on the presented session, so no runner has to be upgraded with the platform. Shared upstream constants keep upstream's numbers.
+- 后端发给模型的提示词、平台 MCP 名称与说明、界面能看到的报错和提示中的产品名由 LoopForge 改为 Loopool。git 提交作者与 `LoopForge:` 前缀、HTTP User-Agent、`LOOPFORGE_*`/`AGENTFLOW_*` 环境变量、`.loopforge/` 路径、镜像名、Go 模块名和 `LoopForgeApproval` 插件 ID 保持不变。已存数据里旧的「（LoopForge）」后缀和「## LoopForge 澄清结论」标题仍能识别。新增护栏测试 `internal/httpapi/brand_test.go`。无数据迁移，无需手动执行 SQL。
+
 ## 0.9.0 — Self-hosted GitLab delivery, Kiro credits and Loopool
 
 **Upgrading an existing installation (from 0.8.0)**:

@@ -189,6 +189,31 @@ func (r *RunnersRepo) PutRunner(v domain.Runner) error {
 	})
 }
 
+// ReclaimRunner re-registers an existing runner only while its session hash
+// still equals oldHash (compare-and-swap), so of two concurrent registrations
+// presenting the same session only one keeps the id. It reports whether the
+// row was updated; created_at and run_limit are left as stored.
+func (r *RunnersRepo) ReclaimRunner(v domain.Runner, oldHash string) (bool, error) {
+	if strings.TrimSpace(v.ID) == "" || strings.TrimSpace(oldHash) == "" {
+		return false, fmt.Errorf("runner id and previous session hash are required")
+	}
+	now := time.Now().UTC()
+	if v.MaxConcurrency < 1 {
+		v.MaxConcurrency = 1
+	}
+	res := r.DB.Table("runners").Where("id = ? AND session_token_hash = ?", v.ID, oldHash).Updates(map[string]any{
+		"name": v.Name, "status": v.Status, "os": v.OS, "arch": v.Arch,
+		"runner_version": v.RunnerVersion, "labels": jsonBytes(v.Labels), "max_concurrency": v.MaxConcurrency,
+		"owner_user_id": nullableInt64(v.OwnerUserID), "session_token_hash": v.SessionTokenHash,
+		"session_expires_at": v.SessionExpiresAt, "runtimes": jsonBytes(v.Runtimes),
+		"last_seen_at": v.LastSeenAt, "updated_at": now,
+	})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected == 1, nil
+}
+
 // MaxRunnerRunLimit bounds the user-configurable per-machine run limit.
 const MaxRunnerRunLimit = 100
 

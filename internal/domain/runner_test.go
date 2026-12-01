@@ -152,3 +152,20 @@ func TestPublicRunnerRepositoryScrubsCredentialsOnly(t *testing.T) {
 		t.Fatal("publicRunnerRepository must not mutate its argument")
 	}
 }
+
+// Fork capability numbers sit above every upstream runner version, and
+// runners built before the renumbering (0.11.3/0.11.4) keep Feishu.
+func TestRunnerSupportsFeishuAboveUpstreamVersions(t *testing.T) {
+	for version, want := range map[string]bool{
+		"0.11.2": false, "0.11.3": true, "v0.11.4": true, "0.11.5": false,
+		"0.12.0": false, "0.13.2": false, "0.13.9": false,
+		RunnerVersionFeishu: true, RunnerVersionSessionReclaim: true, "0.15.0": true,
+	} {
+		if got := (Runner{RunnerVersion: version}).SupportsFeishu(); got != want {
+			t.Errorf("SupportsFeishu(%q) = %v, want %v", version, got, want)
+		}
+	}
+	if !versionAtLeast(RunnerVersionFeishu, "0.14.0") || !versionAtLeast(RunnerVersionSessionReclaim, RunnerVersionFeishu) {
+		t.Fatal("fork runner versions must stay at or above 0.14.0 in capability order")
+	}
+}
