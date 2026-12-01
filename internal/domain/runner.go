@@ -221,6 +221,12 @@ func (r Runner) SupportsPrivilegedSandboxSettings() bool {
 	return versionAtLeast(r.RunnerVersion, RunnerVersionPrivilegedSandbox)
 }
 
+const RunnerVersionWorkspaceRootSettings = "0.13.3"
+
+func (r Runner) SupportsWorkspaceRootSettings() bool {
+	return versionAtLeast(r.RunnerVersion, RunnerVersionWorkspaceRootSettings)
+}
+
 const RunnerVersionDockerSandboxLimits = "0.12.6"
 
 const RunnerDockerSandboxLimitsUpgradeMessage = "配置了 CPU 或内存上限的 Docker 沙箱需要 Runner " + RunnerVersionDockerSandboxLimits + " 或更新版本，请先升级执行机器"

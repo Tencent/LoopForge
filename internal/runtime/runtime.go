@@ -112,8 +112,8 @@ type InvocationOptions struct {
 type CommandSpec struct {
 	// WorkingDir and OwnProcessGroup are used by durable conversation processes.
 	// The cwd is mounted at the same absolute path in host and Docker modes.
-	WorkingDir         string
-	OwnProcessGroup    bool
+	WorkingDir      string
+	OwnProcessGroup bool
 	// NetworkIsolated runs this single command in an ephemeral `--network none`
 	// Docker container mounted to the run workspace (no outbound network).
 	// Non-Docker and privileged sandboxes fail closed.
@@ -146,11 +146,15 @@ type CommandSpec struct {
 	// codeBuddySOPInput is the first frame of a CodeBuddy SOP's stdin stream.
 	// The protocol observer opens and owns the pipe on the executing machine.
 	codeBuddySOPInput []byte
+	// codexSOP describes the noninteractive app-server turn for Seatbelt.
+	codexSOP *codexSOP
 	// observeOutput receives raw bytes before process telemetry splits lines.
 	observeOutput func(stream string, data []byte)
 	// privateBinds are host directories bwrap binds into this one process
 	// only (for example a terminal's own SSH agent).
 	privateBinds []string
+	// gitSSHRelay keeps the signing endpoint on the executing host.
+	gitSSHRelay *dockerGitSSHRelay
 	// Only the selected managed installation is exposed beneath bwrap's /tmp.
 	managedCLIInstall string
 	// Conversation preparation binds credentials before acknowledging start.
