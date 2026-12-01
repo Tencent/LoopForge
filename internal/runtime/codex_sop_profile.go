@@ -4,9 +4,11 @@ import (
 	"crypto/rand"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -136,11 +138,43 @@ func readCodexProfileTOML(home *os.Root, name string) (map[string]any, error) {
 }
 
 func mergeCodexProfileTOML(base, overlay map[string]any) {
+	const policy = "shell_environment_policy"
+	inherited, _ := base[policy].(map[string]any)
+	selected, _ := overlay[policy].(map[string]any)
+	_, filters := selected["filters"]
+	_, exclude := selected["exclude"]
+	_, includeOnly := selected["include_only"]
+	// The higher layer selects the filter representation even when it is empty.
+	switch {
+	case filters:
+		delete(inherited, "exclude")
+		delete(inherited, "include_only")
+		lower, lowerOK := inherited["filters"].(map[string]any)
+		upper, upperOK := selected["filters"].(map[string]any)
+		if lowerOK && upperOK {
+			inherited["filters"] = normalizeCodexProfileFilters(lower)
+			selected["filters"] = normalizeCodexProfileFilters(upper)
+		}
+	case exclude || includeOnly:
+		delete(inherited, "filters")
+	}
+	mergeCodexTOMLTables(base, overlay)
+}
+
+func normalizeCodexProfileFilters(filters map[string]any) map[string]any {
+	normalized := make(map[string]any, len(filters))
+	for _, key := range slices.Sorted(maps.Keys(filters)) {
+		normalized[strings.ToLower(key)] = filters[key]
+	}
+	return normalized
+}
+
+func mergeCodexTOMLTables(base, overlay map[string]any) {
 	for key, value := range overlay {
 		dst, dstIsTable := base[key].(map[string]any)
 		src, srcIsTable := value.(map[string]any)
 		if dstIsTable && srcIsTable {
-			mergeCodexProfileTOML(dst, src)
+			mergeCodexTOMLTables(dst, src)
 		} else {
 			base[key] = value
 		}

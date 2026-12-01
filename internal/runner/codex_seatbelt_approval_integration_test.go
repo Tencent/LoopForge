@@ -36,24 +36,40 @@ func TestCodexSeatbeltNodePreservesMCPApprovals(t *testing.T) {
 	}
 	t.Setenv("AGENTFLOW_MCP_USERNAME", "")
 	t.Run("local gate with hooks disabled", func(t *testing.T) {
-		runCodexSeatbeltApprovalFixture(t, binary, false, true, "")
+		runCodexSeatbeltApprovalFixture(t, binary, codexSeatbeltFixture{disableHooks: true})
 	})
 	t.Run("local gate without project trust", func(t *testing.T) {
-		runCodexSeatbeltApprovalFixture(t, binary, false, false, "")
+		runCodexSeatbeltApprovalFixture(t, binary, codexSeatbeltFixture{})
 	})
 	t.Run("local gate with explicit project trust", func(t *testing.T) {
-		runCodexSeatbeltApprovalFixture(t, binary, false, false, "trusted")
+		runCodexSeatbeltApprovalFixture(t, binary, codexSeatbeltFixture{trust: "trusted"})
 	})
 	t.Run("local gate preserves explicit untrusted project", func(t *testing.T) {
-		runCodexSeatbeltApprovalFixture(t, binary, false, false, "untrusted")
+		runCodexSeatbeltApprovalFixture(t, binary, codexSeatbeltFixture{trust: "untrusted"})
 	})
 	t.Run("runner daemon native", func(t *testing.T) {
-		runCodexSeatbeltApprovalFixture(t, binary, true, true, "trusted")
+		runCodexSeatbeltApprovalFixture(t, binary, codexSeatbeltFixture{useDaemon: true, disableHooks: true, trust: "trusted"})
+	})
+	t.Run("runner daemon native preserves linked worktree trust denial", func(t *testing.T) {
+		runCodexSeatbeltApprovalFixture(t, binary, codexSeatbeltFixture{
+			useDaemon: true, disableHooks: true, linkedWorktree: true, trust: "untrusted",
+		})
+	})
+	t.Run("runner daemon native saves linked worktree trust at the main checkout", func(t *testing.T) {
+		runCodexSeatbeltApprovalFixture(t, binary, codexSeatbeltFixture{
+			useDaemon: true, disableHooks: true, linkedWorktree: true, trust: "trusted",
+		})
 	})
 }
 
-func runCodexSeatbeltApprovalFixture(t *testing.T, binary string, useDaemon, disableHooks bool, trust string) {
+type codexSeatbeltFixture struct {
+	useDaemon, disableHooks, linkedWorktree bool
+	trust                                   string
+}
+
+func runCodexSeatbeltApprovalFixture(t *testing.T, binary string, fixture codexSeatbeltFixture) {
 	t.Helper()
+	useDaemon, disableHooks, trust := fixture.useDaemon, fixture.disableHooks, fixture.trust
 	const model = "seatbelt-approval-test"
 	const header = "loopforge-approval-fixture"
 	const workspaceFile = "seatbelt-approval.txt"
@@ -72,11 +88,17 @@ func runCodexSeatbeltApprovalFixture(t *testing.T, binary string, useDaemon, dis
 	}
 
 	type action struct{ namespace, name, args string }
-	steps := []action{{name: "shell", args: "printf seatbelt-ok > " + workspaceFile}}
+	write := "printf seatbelt-ok > " + workspaceFile
+	if useDaemon {
+		write = `test "$LOOPFORGE_PROFILE_FIXTURE" = inherited && ` + write
+	}
+	steps := []action{{name: "shell", args: write}}
 	for _, name := range tools {
 		steps = append(steps, action{namespace: "mcp__fixture", name: name, args: "{}"})
 	}
-	steps = append(steps, action{"mcp__agentflow_gate", "submit_gate_result", "{\"decision\":\"pass\",\"reason\":\"fixture approved\"}"})
+	if !fixture.linkedWorktree {
+		steps = append(steps, action{"mcp__agentflow_gate", "submit_gate_result", "{\"decision\":\"pass\",\"reason\":\"fixture approved\"}"})
+	}
 
 	var seen sync.Map
 	var requests atomic.Int32
@@ -165,16 +187,33 @@ func runCodexSeatbeltApprovalFixture(t *testing.T, binary string, useDaemon, dis
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	workspace := t.TempDir()
-	if output, err := exec.CommandContext(ctx, "git", "-C", workspace, "init", "-q").CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v (%s)", err, output)
+	main := workspace
+	if fixture.linkedWorktree {
+		main = t.TempDir()
 	}
-	repoConfig := filepath.Join(workspace, ".codex")
-	if err := os.Mkdir(repoConfig, 0700); err != nil {
-		t.Fatal(err)
+	runGit := func(args ...string) {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", main, "-c", "core.hooksPath=" + os.DevNull}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v (%s)", args, err, output)
+		}
 	}
-	const repositoryHook = `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"printf fixture > repository-hook-ran"}]}]}}`
-	if err := os.WriteFile(filepath.Join(repoConfig, "hooks.json"), []byte(repositoryHook), 0600); err != nil {
-		t.Fatal(err)
+	runGit("init", "-q", "--template=")
+	checkout := workspace
+	if fixture.linkedWorktree {
+		checkout = filepath.Join(workspace, "linked")
+		runGit("-c", "user.name=LoopForge Fixture", "-c", "user.email=fixture@example.invalid",
+			"commit", "--allow-empty", "-qm", "Init")
+		runGit("worktree", "add", "--detach", "-q", checkout, "HEAD")
+	} else {
+		repoConfig := filepath.Join(workspace, ".codex")
+		if err := os.Mkdir(repoConfig, 0700); err != nil {
+			t.Fatal(err)
+		}
+		const repositoryHook = `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"printf fixture > repository-hook-ran"}]}]}}`
+		if err := os.WriteFile(filepath.Join(repoConfig, "hooks.json"), []byte(repositoryHook), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	profile := domain.SandboxProfile{Driver: domain.SandboxDriverNative}
 	inv := &domain.RunnerInvocation{
@@ -205,25 +244,29 @@ func runCodexSeatbeltApprovalFixture(t *testing.T, binary string, useDaemon, dis
 	if trust != "" {
 		inv.Executor.Args = append(inv.Executor.Args, "--trust")
 	}
+	if fixture.linkedWorktree {
+		inv.Executor.Args = append(inv.Executor.Args, "--cd=linked")
+		inv.GateResultPath = ""
+	}
 	home := filepath.Join(workspace, ".agentflow", "private-home", "codex", ".codex")
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	var saved string
 	if trust == "untrusted" {
-		saved := "projects={" + strconv.Quote(workspace) + "={trust_level=\"untrusted\"}}"
-		if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(saved), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		saved = "projects={" + strconv.Quote(main) + "={trust_level=\"untrusted\"}}\n"
 		inv.Executor.Args = append(inv.Executor.Args, "-c",
-			"projects={"+strconv.Quote(workspace)+"={trust_level=\"trusted\"}}")
+			"projects={"+strconv.Quote(checkout)+"={trust_level=\"trusted\"}}")
 	}
 	const prompt = "Run the approval fixture."
 	var output string
 	if useDaemon {
 		// Use a named profile with base and profile headers, plus a tool policy
 		// that the explicit CLI override above must take precedence over.
-		base := "model = \"base\"\n[mcp_servers.fixture.http_headers]\nX-Base = \"base\"\n"
-		profileConfig := "model = " + strconv.Quote(model) + "\n[mcp_servers.fixture.http_headers]\nX-Profile = \"profile\"\n" +
+		base := "model = \"base\"\n" + saved + "[shell_environment_policy]\nexclude = ['LOOPFORGE_PROFILE_FIXTURE']\n" +
+			"set = {LOOPFORGE_PROFILE_FIXTURE = 'inherited'}\n[mcp_servers.fixture.http_headers]\nX-Base = \"base\"\n"
+		profileConfig := "model = " + strconv.Quote(model) + "\n[shell_environment_policy.filters]\nLOOPFORGE_PROFILE_FIXTURE = 'include'\n" +
+			"[mcp_servers.fixture.http_headers]\nX-Profile = \"profile\"\n" +
 			"[mcp_servers.fixture.tools.explicit_prompt]\napproval_mode = \"approve\"\n"
 		if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(base), 0o600); err != nil {
 			t.Fatal(err)
@@ -233,15 +276,27 @@ func runCodexSeatbeltApprovalFixture(t *testing.T, binary string, useDaemon, dis
 		}
 		inv.Executor.Model = ""
 		inv.Executor.Args = append(inv.Executor.Args, "--profile=workflow")
-		output = runCodexSeatbeltDaemonTask(t, ctx, profile, workspace, prompt, inv, func() {
+		output = runCodexSeatbeltDaemonTask(t, ctx, profile, workspace, prompt, inv, trust == "untrusted", func() {
 			requests.Store(0)
 			seen.Clear()
 		})
 		if data, err := os.ReadFile(filepath.Join(home, "config.toml")); err != nil || string(data) != base {
 			t.Fatalf("profile changed base config: %v", err)
 		}
-		assertCodexFixtureTrust(t, workspace, filepath.Join(home, "workflow.config.toml"))
+		if trust == "untrusted" {
+			data, err := os.ReadFile(filepath.Join(home, "workflow.config.toml"))
+			if err != nil || string(data) != profileConfig || requests.Load() != 0 {
+				t.Fatalf("linked worktree denial changed profile or started a turn: %v\n%s", err, output)
+			}
+			return
+		}
+		assertCodexFixtureTrust(t, main, filepath.Join(home, "workflow.config.toml"))
 	} else {
+		if saved != "" {
+			if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(saved), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
 		inv.Executor.Args = append(inv.Executor.Args, "--ephemeral")
 		sb, err := flowruntime.OpenRemoteSandbox(ctx, "codex-approval", workspace,
 			profile, flowruntime.ProviderRequirements("codex"), flowruntime.SandboxResources{})
@@ -268,7 +323,7 @@ func runCodexSeatbeltApprovalFixture(t *testing.T, binary string, useDaemon, dis
 		t.Fatalf("Codex did not finish exactly the scripted model turns (%d requests, %d unexpected)\n%s",
 			requests.Load(), unexpectedRequests.Load(), output)
 	}
-	if data, err := os.ReadFile(filepath.Join(workspace, workspaceFile)); err != nil || string(data) != "seatbelt-ok" {
+	if data, err := os.ReadFile(filepath.Join(checkout, workspaceFile)); err != nil || string(data) != "seatbelt-ok" {
 		t.Fatalf("workspace write = %q, %v\n%s", data, err, output)
 	}
 	repositoryHookAllowed := !disableHooks && trust == "trusted"
@@ -287,6 +342,9 @@ func runCodexSeatbeltApprovalFixture(t *testing.T, binary string, useDaemon, dis
 		if called != want {
 			t.Errorf("MCP tool %s called=%t, want %t\n%s", name, called, want, output)
 		}
+	}
+	if fixture.linkedWorktree {
+		return
 	}
 	var gate domain.GateResult
 	data, err := os.ReadFile(filepath.Join(workspace, gatePath))
@@ -318,7 +376,7 @@ func assertCodexFixtureTrust(t *testing.T, workspace, configPath string) {
 	}
 }
 
-func runCodexSeatbeltDaemonTask(t *testing.T, ctx context.Context, profile domain.SandboxProfile, workspace, prompt string, inv *domain.RunnerInvocation, resetFixture func()) string {
+func runCodexSeatbeltDaemonTask(t *testing.T, ctx context.Context, profile domain.SandboxProfile, workspace, prompt string, inv *domain.RunnerInvocation, expectUntrusted bool, resetFixture func()) string {
 	t.Helper()
 	server, store, _ := newDaemonTestServer(t)
 	daemon, err := New(Config{
@@ -390,6 +448,12 @@ func runCodexSeatbeltDaemonTask(t *testing.T, ctx context.Context, profile domai
 			final, _ = store.RunnerTask(task.ID)
 			return final.Status == domain.RunnerTaskSuccess || final.Status == domain.RunnerTaskFailed
 		})
+		if expectUntrusted && final.Status == domain.RunnerTaskFailed && strings.Contains(final.Error, "marked as untrusted") {
+			return final.Result, ""
+		}
+		if expectUntrusted {
+			t.Fatalf("Codex runner task accepted worktree --trust despite saved denial: %s\n%s\n%s", final.Status, final.Error, final.Result)
+		}
 		if final.Status != domain.RunnerTaskSuccess || !strings.Contains(final.Result, "FIXTURE_DONE") {
 			t.Fatalf("Codex runner task %s: %s\n%s", final.Status, final.Error, final.Result)
 		}
@@ -403,7 +467,13 @@ func runCodexSeatbeltDaemonTask(t *testing.T, ctx context.Context, profile domai
 		t.Fatalf("runner task %s produced no Codex session ID", task.ID)
 		return "", ""
 	}
-	_, session := runTask(task)
+	output, session := runTask(task)
+	if expectUntrusted {
+		if n := rawNativeClaims.Load(); n != 1 {
+			t.Fatalf("daemon received %d raw native claims, want 1", n)
+		}
+		return output
+	}
 	resetFixture()
 	resumed := *inv
 	resumed.InvocationID += "-resume"

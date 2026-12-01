@@ -1,9 +1,15 @@
 package runtime
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
 	goruntime "runtime"
 	"strings"
 	"testing"
+
+	"github.com/pelletier/go-toml/v2"
 
 	"agentflow/internal/domain"
 )
@@ -42,6 +48,101 @@ func TestCodexSeatbeltProfileOptionForms(t *testing.T) {
 		if _, err := (codexProvider{}).Prepare(providerInvocation{Executor: ex, Driver: "seatbelt", SOP: true}); err == nil {
 			t.Fatalf("accepted invalid Codex option %s", flag)
 		}
+	}
+}
+
+func TestMergeCodexProfileShellEnvironmentPolicy(t *testing.T) {
+	const policy = "shell_environment_policy"
+	const inherited = "[shell_environment_policy]\ninherit = 'core'\n"
+	for _, test := range []struct {
+		name, base, profile, want string
+	}{
+		{"replace legacy arrays", "exclude = ['a']\ninclude_only = ['b']\n",
+			"filters = {}\n", "filters = {}\n"},
+		{"replace filters", "filters = {a = 'include'}\n",
+			"include_only = []\n", "include_only = []\n"},
+		{"merge case insensitive patterns", "filters = {A = 'exclude', b = 'include'}\n",
+			"filters = {a = 'include'}\n", "filters = {a = 'include', b = 'include'}\n"},
+		{"preserve inherited filters", "filters = {a = 'include'}\n",
+			"ignore_default_excludes = true\n", "filters = {a = 'include'}\nignore_default_excludes = true\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			parse := func(raw string) map[string]any {
+				t.Helper()
+				var config map[string]any
+				if err := toml.Unmarshal([]byte(raw), &config); err != nil {
+					t.Fatal(err)
+				}
+				return config
+			}
+			base := parse(inherited + test.base)
+			mergeCodexProfileTOML(base, parse("["+policy+"]\n"+test.profile))
+			want := parse(inherited + test.want)
+			if !reflect.DeepEqual(base, want) {
+				t.Fatalf("merged profile = %#v, want %#v", base, want)
+			}
+		})
+	}
+}
+
+func TestCodexProjectTrustLinkedWorktree(t *testing.T) {
+	parent := codexTrustPath(t.TempDir())
+	main := filepath.Join(parent, "main")
+	worktree := filepath.Join(parent, "linked")
+	cwd := filepath.Join(worktree, "subdir")
+	admin := filepath.Join(main, ".git", "worktrees", "linked")
+	for _, dir := range []string{admin, cwd} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(path, data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(worktree, ".git"), "gitdir: ../main/.git/worktrees/linked\n")
+	write(filepath.Join(admin, "gitdir"), filepath.Join(worktree, ".git")+"\n")
+	write(filepath.Join(admin, "commondir"), "../..\n")
+	config := func(projects map[string]any) json.RawMessage {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{
+			"layers": []map[string]any{
+				{"name": map[string]string{"type": "sessionFlags"}, "config": map[string]any{
+					"projects": map[string]any{worktree: map[string]string{"trust_level": "trusted"}},
+				}},
+				{"name": map[string]string{"type": "user"}, "config": map[string]any{"projects": projects}},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	if target, err := codexProjectTrustTarget(worktree, cwd, config(nil)); err != nil || target != main {
+		t.Fatalf("new linked worktree trust target = %q, %v, want %q", target, err, main)
+	}
+	alias := filepath.Join(parent, "main-alias")
+	if err := os.Symlink(main, alias); err != nil {
+		t.Fatal(err)
+	}
+	saved := map[string]any{
+		main:  map[string]string{"trust_level": "untrusted"},
+		alias: map[string]string{"trust_level": "trusted"},
+	}
+	if target, err := codexProjectTrustTarget(worktree, cwd, config(saved)); target != "" ||
+		err == nil || !strings.Contains(err.Error(), "marked as untrusted") {
+		t.Fatalf("linked worktree with saved denial = %q, %v", target, err)
+	}
+	saved[worktree] = map[string]string{"trust_level": "trusted"}
+	if target, err := codexProjectTrustTarget(worktree, cwd, config(saved)); err != nil || target != "" {
+		t.Fatalf("existing checkout trust = %q, %v", target, err)
+	}
+	delete(saved, worktree)
+	write(filepath.Join(admin, "gitdir"), filepath.Join(parent, "other", ".git")+"\n")
+	if target, err := codexProjectTrustTarget(worktree, cwd, config(saved)); err != nil || target != worktree {
+		t.Fatalf("unregistered worktree trust target = %q, %v, want %q", target, err, worktree)
 	}
 }
 
