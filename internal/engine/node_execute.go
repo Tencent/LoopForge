@@ -4,6 +4,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
 	"agentflow/internal/knowledge"
+	"agentflow/internal/preview"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 	"context"
@@ -825,7 +826,12 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			return
 		}
 	}
+	var repositoryPreview *domain.RepositoryPreviewBuild
+	var localPreviewBuild *preview.RepositoryBuild
 	if domain.IsPreviewBuildNode(node.ID) {
+		repositoryPreview = current.RepositoryPreviewBuild(executionAttempt)
+	}
+	if domain.IsPreviewBuildNode(node.ID) && repositoryPreview == nil {
 		found, evidence := false, ""
 		if facts, ok := e.RunWorkspaceFacts(runID); reported != nil && ok {
 			found, evidence = facts.Frontend, facts.FrontendEvidence
@@ -850,6 +856,17 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				return
 			}
 			repositoryFallback = preparationErr.Error()
+		}
+	}
+	if repositoryPreview != nil && runnerID == "" && repositoryFallback == "" {
+		localPreviewBuild, err = preview.InspectRepositoryBuild(sb.Workspace(), repositoryPreview)
+		if errors.Is(err, preview.ErrNoFrontendRepositories) {
+			e.completeSkippedPreviewBuild(runID, node, executionGeneration, executionAttempt, current, err.Error())
+			return
+		}
+		if err != nil {
+			failNode(err, false)
+			return
 		}
 	}
 	// The environment is ready and this node's inputs are in place; parallel
@@ -985,6 +1002,11 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			break
 		}
 		effectiveNode.ArtifactOutputs = mergeArtifactContracts(agent.ArtifactOutputs, node.ArtifactOutputs)
+		if repositoryPreview != nil {
+			agent.Prompt = preview.RepositoryBuildPrompt(repositoryPreview)
+			effectiveNode.ExecutionScope = domain.ExecutionScopeRun
+			effectiveNode.ArtifactOutputs = mergeArtifactContracts(effectiveNode.ArtifactOutputs, []domain.ArtifactContract{repositoryPreview.Artifact()})
+		}
 		gates = gates[:0]
 		for _, gate := range agent.Verification {
 			gates = append(gates, verificationRun{gate: gate, onFailure: resolveGateOnFailure(gate.OnFailure, defaultFailure)})
@@ -1032,7 +1054,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			if !hadCatalog && artifactContext != "" {
 				prompt += "\n\n# Upstream artifacts\n\n" + artifactContext
 			}
-			prompt = appendArtifactContract(prompt, effectiveNode, current.RepositoryContexts())
+			if repositoryPreview == nil {
+				prompt = appendArtifactContract(prompt, effectiveNode, current.RepositoryContexts())
+			}
 			if feedback != "" && feedback != gateMissingRetryMarker {
 				template := agent.Loop.FeedbackPrompt
 				if template == "" {
@@ -1178,6 +1202,10 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		if e.dropLostCLISession(runID, node.ID, output, err) {
 			output, err = runOnce("")
 		}
+		if errors.Is(err, preview.ErrNoFrontendRepositories) {
+			e.completeSkippedPreviewBuild(runID, node, executionGeneration, executionAttempt, current, err.Error())
+			return
+		}
 		if err != nil && strings.Contains(err.Error(), "without a terminal result") {
 			e.observe(runID, node.ID, domain.TelemetryEvent{Category: "orchestration", Name: "agent.loop", Phase: "finish", Message: "执行器未返回 result，按工作区产物继续门禁，不再重跑 Agent", Attributes: map[string]any{"iteration": iteration}})
 			err = nil
@@ -1253,12 +1281,24 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		if err == nil {
 			err = completeRepositoryFallback()
 		}
+		if err == nil && repositoryPreview != nil && runnerID == "" {
+			if localPreviewBuild == nil {
+				localPreviewBuild, err = preview.InspectRepositoryBuild(sb.Workspace(), repositoryPreview)
+			}
+			if errors.Is(err, preview.ErrNoFrontendRepositories) {
+				e.completeSkippedPreviewBuild(runID, node, executionGeneration, executionAttempt, current, err.Error())
+				return
+			}
+			if err == nil {
+				err = localPreviewBuild.PublishIndex()
+			}
+		}
 		if err == nil {
 			live, _ := e.repo.RunProgress(runID)
 			var recovered []string
 			if reported != nil {
 				recovered = reported.takeRecovered()
-			} else {
+			} else if repositoryPreview == nil {
 				recovered = recoverMisplacedArtifacts(sb.Workspace(), live.Repository.LocalPath, effectiveNode)
 			}
 			if len(recovered) > 0 {

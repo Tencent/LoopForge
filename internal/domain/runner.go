@@ -702,8 +702,9 @@ type RunnerInvocation struct {
 	// Artifacts are the node's artifact contracts: the runner uploads the
 	// content of each declared path when it completes, and the engine writes
 	// them into the run workspace so verification and handoff keep working.
-	Artifacts         []ArtifactContract `json:"artifacts,omitempty"`
-	ArtifactDirectory string             `json:"artifactDirectory,omitempty"`
+	Artifacts         []ArtifactContract      `json:"artifacts,omitempty"`
+	ArtifactDirectory string                  `json:"artifactDirectory,omitempty"`
+	RepositoryPreview *RepositoryPreviewBuild `json:"repositoryPreview,omitempty"`
 	// Inputs are upstream artifacts the runner writes read-only into the
 	// task workspace before the invocation (paths under .agentflow/inputs).
 	Inputs []RunnerInputFile `json:"inputs,omitempty"`
@@ -841,6 +842,9 @@ type RunnerTaskOutputs struct {
 	// Recovered lists "path ← source" moves made for RecoverOutputs.
 	Recovered []string              `json:"recovered,omitempty"`
 	Facts     *RunnerWorkspaceFacts `json:"facts,omitempty"`
+	// RepositoryPreview is ready after the runner has verified the sites and
+	// written their index, or skipped when its checkouts contain no frontend.
+	RepositoryPreview string `json:"repositoryPreview,omitempty"`
 }
 
 // RunnerWorkspaceFacts are workspace properties the control plane used to

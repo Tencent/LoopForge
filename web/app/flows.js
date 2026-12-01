@@ -1090,7 +1090,7 @@ function renderPreviewBuildProperties(host,n){
   host.innerHTML=`${flowDrawerHead(n,'preview','系统步骤 · 前端预览')}
     <div class="fd-db">
       <section class="fd-sec"><div class="fd-sec-h"><span class="fd-sec-t">主配置</span></div><div class="fd-sec-b">
-        <p class="prop-hint">运行到该节点时用所选模型构建静态站点，不必再手写脚本节点；Run 成功后平台归档预览。它只有成功出口。</p>
+        <p class="prop-hint">使用所选模型构建各前端仓库的静态站点。构建通过后归档，多个绑定仓库可在运行详情中按站点打开。</p>
         <div class="fd-field">
           <label for="previewNodeExecutor">执行器</label>
           <select class="select" id="previewNodeExecutor" aria-describedby="previewNodeExecutorStatus"></select>

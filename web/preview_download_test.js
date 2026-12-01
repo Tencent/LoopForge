@@ -62,10 +62,23 @@ async function testDownload({status = 200, type = 'application/zip', message = '
   const run = {id: 'run-1'};
   assert.match(context.previewPaneHTML(run), /data-preview-download/);
   assert.match(context.previewPaneHTML(run), /下载静态文件/);
+  assert.doesNotMatch(context.previewPaneHTML(run), /data-preview-sites/);
+  context.state.runPreview.info.repositorySites = true;
+  assert.match(context.previewPaneHTML(run), /data-preview-sites/);
+  const siteFrame = {getAttribute: () => 'https://preview.test/'};
+  const siteButton = {addEventListener: (_, callback) => callback()};
+  vm.runInContext(extract('bindPreviewPane'), context);
+  context.bindPreviewPane(run, {querySelector: selector => ({
+    '[data-preview-sites]': siteButton, '[data-preview-frame]': siteFrame
+  })[selector]});
+  assert.equal(siteFrame.src, 'https://preview.test/');
   for (const status of ['pending', 'archiving', 'failed', 'expired', 'deleted']) {
     context.state.runPreview.info.status = status;
     assert.doesNotMatch(context.previewPaneHTML(run), /data-preview-download/, status);
   }
+  context.state.runPreview.info = {status: 'pending'};
+  run.nodes = {'af-preview-build': {status: 'failed', error: 'admin 缺少预览入口'}};
+  assert.match(context.previewPaneHTML(run), /admin 缺少预览入口/);
   let result = await testDownload();
   assert.deepEqual(result.calls.slice(1), [
     ['click', 'blob:download', 'preview-run?test.zip'], ['remove'], ['revoke', 'blob:download']

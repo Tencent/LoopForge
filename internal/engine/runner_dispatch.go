@@ -12,6 +12,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
+	"agentflow/internal/preview"
 	"agentflow/internal/runtime"
 )
 
@@ -285,6 +286,9 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 		}
 	}
 	bindRunnerRepositories(invocation, run, sb.credentialSnapshot().GitUserName, sb.credentialSnapshot().GitUserEmail)
+	if nr := run.Nodes[node.ID]; domain.IsPreviewBuildNode(node.ID) && nr != nil {
+		invocation.RepositoryPreview = run.RepositoryPreviewBuild(nr.Attempt)
+	}
 	reported := sb.reportedOutputs(node.ID)
 	e.setRunnerArtifactInputs(run, node.ID, invocation, reported)
 	if reported != nil {
@@ -294,7 +298,7 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 		if path := strings.TrimSpace(options.GateResultPath); path != "" {
 			invocation.OutputFiles = append(invocation.OutputFiles, path)
 		}
-		invocation.RecoverOutputs = normalizeExecutionScope(node.ExecutionScope) != domain.ExecutionScopeRepositories
+		invocation.RecoverOutputs = invocation.RepositoryPreview == nil && normalizeExecutionScope(node.ExecutionScope) != domain.ExecutionScopeRepositories
 	}
 	invocation.MCPCallServers = e.resolveRunScriptMCPAssets(run).MCPServers
 	task := domain.RunnerTask{
@@ -339,6 +343,14 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 	}
 	switch final.Status {
 	case domain.RunnerTaskSuccess:
+		if invocation.RepositoryPreview != nil {
+			switch {
+			case final.Outputs != nil && final.Outputs.RepositoryPreview == domain.PreviewSkipped:
+				return final.Result, preview.ErrNoFrontendRepositories
+			case final.Outputs == nil || final.Outputs.RepositoryPreview != domain.PreviewReady:
+				return final.Result, errors.New("执行机器未返回多仓库预览结果，请更新 Runner 后重试")
+			}
+		}
 		if reported == nil {
 			if err := restoreRunnerArtifacts(sb.Workspace(), task.Invocation.Artifacts, final.Artifacts); err != nil {
 				return final.Result, fmt.Errorf("restore runner artifacts: %w", err)
@@ -672,6 +684,9 @@ func (e *Engine) queueRunnerPreviewArchive(run domain.Run, spec domain.RunnerPre
 	}
 	if _, ok := e.repo.Runner(runnerID); !ok {
 		return fmt.Errorf("preview archive runner %s is unavailable", runnerID)
+	}
+	if sharesWorkspace(run) && run.ExecutionContext.RunnerWorkspaceLayout == domain.RunnerWorkspaceLayoutShared {
+		spec.WorkspaceRunID = safeRunnerPath(workspaceRunID(run))
 	}
 	task := domain.RunnerTask{
 		ID:             taskID,

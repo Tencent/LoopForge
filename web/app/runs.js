@@ -1435,8 +1435,13 @@ function previewPaneHTML(run){
   if(!pv||pv.runId!==run.id||pv.loading)return '<div class="workspace-loading"><span class="workspace-spinner"></span><b>正在读取前端预览</b><p>确认交付物是否已经归档…</p></div>';
   if(pv.error)return `<div class="workspace-unavailable"><span>!</span><b>预览加载失败</b><p>${escapeHTML(pv.error)}</p><button class="button ghost small" data-preview-refresh>重试</button></div>`;
   const info=pv.info||{};
+  const build=run.nodes?.['af-preview-build'];
+  if(!info.id&&build?.status==='failed'){
+    return `<div class="workspace-unavailable"><span>!</span><b>预览构建失败</b><p>${escapeHTML(build.error||'请查看构建静态站点步骤的日志。')}</p></div>`;
+  }
   if(info.status==='pending'||info.status==='archiving'){
-    return `<div class="workspace-loading"><span class="workspace-spinner"></span><b>正在生成前端预览</b><p>来源 ${escapeHTML(info.sourcePath||run.workflowSnapshot?.preview?.sourcePath||'')}，打包完成后即可打开。</p><button class="button ghost small" data-preview-refresh>刷新</button></div>`;
+    const detail=info.repositorySites?'各站点正在打包。':`来源 ${escapeHTML(info.sourcePath||run.workflowSnapshot?.preview?.sourcePath||'')}，打包完成后即可打开。`;
+    return `<div class="workspace-loading"><span class="workspace-spinner"></span><b>正在生成前端预览</b><p>${detail}</p><button class="button ghost small" data-preview-refresh>刷新</button></div>`;
   }
   if(info.status==='failed'){
     return `<div class="workspace-unavailable"><span>!</span><b>预览生成失败</b><p>${escapeHTML(info.error||'归档未能完成')}</p><small>业务交付结果不受影响，工作区仍会按成功 Run 策略清理。</small></div>`;
@@ -1456,7 +1461,8 @@ function previewPaneHTML(run){
   const backendLabel=backend?`<code title="${escapeHTML(backend)}">${escapeHTML(backend)}</code>`:'<em>未设置</em>';
   const backendAction=backend?'更改':'设置';
   const frameUrl=window.location.protocol==='https:'?previewCandidateHttpsURL(session.url):session.url;
-  return `<section class="run-preview-pane"><div class="run-preview-toolbar"><span>预览 · ${escapeHTML(info.entryFile||'index.html')} · ${info.fileCount||0} 个文件</span><div class="run-preview-backend"><small>当前后端</small>${backendLabel}<button type="button" class="button ghost small" data-preview-backend-edit>${backendAction}</button></div><div><button type="button" class="button ghost small" data-preview-download title="下载完整静态站点 ZIP 包">下载静态文件</button><button class="button ghost small" data-preview-refresh>刷新</button><button class="button ghost small" data-preview-copy>复制地址</button><button class="button ghost small" data-preview-open>独立窗口</button></div></div><iframe data-preview-frame data-run-id="${escapeHTML(run.id)}" title="前端预览" src="${escapeHTML(frameUrl)}" sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-same-origin" referrerpolicy="no-referrer"></iframe></section>`;
+  const sites=info.repositorySites?'<button type="button" class="button ghost small" data-preview-sites>站点列表</button>':'';
+  return `<section class="run-preview-pane"><div class="run-preview-toolbar"><span>预览 · ${escapeHTML(info.entryFile||'index.html')} · ${info.fileCount||0} 个文件</span><div class="run-preview-backend"><small>当前后端</small>${backendLabel}<button type="button" class="button ghost small" data-preview-backend-edit>${backendAction}</button></div><div>${sites}<button type="button" class="button ghost small" data-preview-download title="下载完整静态站点 ZIP 包">下载静态文件</button><button class="button ghost small" data-preview-refresh>刷新</button><button class="button ghost small" data-preview-copy>复制地址</button><button class="button ghost small" data-preview-open>独立窗口</button></div></div><iframe data-preview-frame data-run-id="${escapeHTML(run.id)}" title="前端预览" src="${escapeHTML(frameUrl)}" sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-same-origin" referrerpolicy="no-referrer"></iframe></section>`;
 }
 function stopPreviewPoll(){
   if(state.previewPoll){clearTimeout(state.previewPoll);state.previewPoll=null}
@@ -1541,6 +1547,10 @@ function renderPreviewPane(run){
 }
 function bindPreviewPane(run,pane){
   if(!pane)return;
+  pane.querySelector('[data-preview-sites]')?.addEventListener('click',()=>{
+    const frame=pane.querySelector('[data-preview-frame]');
+    if(frame)frame.src=frame.getAttribute('src');
+  });
   pane.querySelector('[data-preview-download]')?.addEventListener('click',event=>downloadRunPreview(run.id,event.currentTarget));
   pane.querySelector('[data-preview-refresh]')?.addEventListener('click',()=>{stopPreviewPoll();state.runPreview=null;loadRunPreview(run.id)});
   pane.querySelector('[data-preview-copy]')?.addEventListener('click',()=>{const url=state.runPreview?.session?.url;if(url)copyText(url,'预览地址已复制')});

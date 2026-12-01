@@ -20,6 +20,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
+	"agentflow/internal/preview"
 	"agentflow/internal/procwatch"
 	"agentflow/internal/runtime"
 )
@@ -879,6 +880,50 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 	if err := d.prepareTaskInvocation(ctx, workspace, task); err != nil {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}, nil
 	}
+	var previewBuild *preview.RepositoryBuild
+	if inv.RepositoryPreview != nil && !repositoryFallback {
+		previewBuild, err = preview.InspectRepositoryBuild(workspace, inv.RepositoryPreview)
+		if errors.Is(err, preview.ErrNoFrontendRepositories) {
+			if err := d.client.StartTask(ctx, task.ID); err != nil {
+				return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("start: %v", err)}, nil
+			}
+			return skippedRepositoryPreview(), nil
+		}
+		if err != nil {
+			return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}, nil
+		}
+	}
+	finish := func(result execResult) (execResult, map[string]string) {
+		// The engine can accept a gate and its artifacts after a provider stream
+		// drops its final event. Publish the index in that case too.
+		missingTerminal := !repositoryFallback && strings.Contains(result.errMsg, "without a terminal result")
+		if inv.RepositoryPreview != nil && (result.status == domain.RunnerTaskSuccess || missingTerminal) {
+			if previewBuild == nil {
+				var err error
+				previewBuild, err = preview.InspectRepositoryBuild(workspace, inv.RepositoryPreview)
+				if errors.Is(err, preview.ErrNoFrontendRepositories) {
+					return skippedRepositoryPreview(), nil
+				}
+				if err != nil {
+					return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}, nil
+				}
+			}
+			if err := previewBuild.PublishIndex(); err != nil {
+				return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error(), exitCode: 1}, nil
+			}
+		}
+		result.outputs = collectTaskOutputs(workspace, inv)
+		if result.status != domain.RunnerTaskSuccess {
+			return result, nil
+		}
+		if inv.RepositoryPreview != nil {
+			if result.outputs == nil {
+				result.outputs = &domain.RunnerTaskOutputs{}
+			}
+			result.outputs.RepositoryPreview = domain.PreviewReady
+		}
+		return result, collectRunnerInvocationArtifacts(workspace, inv)
+	}
 	driver := "runner"
 	if task.Sandbox != nil {
 		driver = task.Sandbox.Profile.Driver
@@ -924,7 +969,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("start: %v", err)}, nil
 		}
 		_ = d.client.SendEvents(ctx, task.ID, []domain.RunnerTaskEvent{{Seq: 1, Type: "system", Data: "builtin executor completed in-process", Ts: time.Now().UTC()}})
-		return execResult{status: domain.RunnerTaskSuccess, exitCode: 0, result: prepared.BuiltinResult, outputs: collectTaskOutputs(workspace, inv)}, collectRunnerInvocationArtifacts(workspace, inv)
+		return finish(execResult{status: domain.RunnerTaskSuccess, exitCode: 0, result: prepared.BuiltinResult})
 	}
 	argv := prepared.Command.Argv
 	if sandbox == nil || !strings.EqualFold(task.Sandbox.Profile.Driver, "docker") {
@@ -1030,17 +1075,16 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 	} else {
 		result = d.executeHostCommand(ctx, task, command, runtime.CommandEnvironment(command))
 	}
-	result.outputs = collectTaskOutputs(workspace, inv)
-	if result.status != domain.RunnerTaskSuccess {
-		return result, nil
-	}
-	if repositoryFallback {
+	if result.status == domain.RunnerTaskSuccess && repositoryFallback {
 		if err := runtime.VerifyGitPreparation(invocationGitHTTPContext(checkoutCtx, inv), workspace, invocationRepositoryContexts(inv)); err != nil {
 			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("Agent repository preparation failed validation: %v", err)}, nil
 		}
 	}
-	artifacts := collectRunnerInvocationArtifacts(workspace, inv)
-	return result, artifacts
+	return finish(result)
+}
+
+func skippedRepositoryPreview() execResult {
+	return execResult{status: domain.RunnerTaskSuccess, outputs: &domain.RunnerTaskOutputs{RepositoryPreview: domain.PreviewSkipped}}
 }
 
 func writeRunnerHumanContext(workspace, context string) error {

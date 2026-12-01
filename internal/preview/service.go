@@ -94,7 +94,8 @@ func (s *Service) beginFinalization(run domain.Run, fromBuild bool) bool {
 	if !contract.Static() {
 		return false
 	}
-	if _, err := SanitizeRelPath(contract.SourcePath); err != nil {
+	source := run.BuiltPreviewSource()
+	if _, err := SanitizeRelPath(source); err != nil {
 		s.failNew(run, contract, err)
 		return false
 	}
@@ -109,7 +110,7 @@ func (s *Service) beginFinalization(run domain.Run, fromBuild bool) bool {
 		ProjectID:     run.WorkflowSnapshot.ProjectID,
 		Kind:          contract.KindOrStatic(),
 		Status:        domain.PreviewPending,
-		SourcePath:    contract.SourcePath,
+		SourcePath:    source,
 		EntryFile:     contract.Index(),
 		SPAFallback:   contract.SPAFallback,
 		OwnerRunnerID: strings.TrimSpace(run.ExecutionContext.ExecutionRunnerID),
@@ -131,6 +132,9 @@ func (s *Service) beginFinalization(run domain.Run, fromBuild bool) bool {
 		}
 		preview = existing
 		preview.Status = domain.PreviewPending
+		preview.SourcePath = source
+		preview.EntryFile = contract.Index()
+		preview.SPAFallback = contract.SPAFallback
 		preview.ErrorText = ""
 		preview.StorageKey = ""
 		preview.ContentSHA256 = ""
@@ -145,7 +149,7 @@ func (s *Service) beginFinalization(run domain.Run, fromBuild bool) bool {
 	// The build node already decided this workspace has a frontend. Runner
 	// workspaces are not on the control plane, so a missing local checkout
 	// must not turn a finished build into a skip.
-	if !fromBuild && s.host != nil {
+	if !fromBuild && !preview.HasRepositorySites() && s.host != nil {
 		skip := false
 		if facts, ok := s.host.RunWorkspaceFacts(run.ID); ok {
 			skip = !facts.Frontend
@@ -173,7 +177,7 @@ func (s *Service) beginFinalization(run domain.Run, fromBuild bool) bool {
 		log.Printf("preview hold %s: %v", run.ID, err)
 		return false
 	}
-	s.event(run.ID, "preview.archive.queued", "preview finalizer queued for "+contract.SourcePath)
+	s.event(run.ID, "preview.archive.queued", "preview finalizer queued for "+source)
 	if s.host == nil {
 		return true
 	}
@@ -195,7 +199,7 @@ func (s *Service) beginFinalization(run domain.Run, fromBuild bool) bool {
 		spec := domain.RunnerPreviewArchiveSpec{
 			PreviewID:   preview.ID,
 			RunID:       run.ID,
-			SourcePath:  contract.SourcePath,
+			SourcePath:  source,
 			IndexFile:   contract.Index(),
 			SPAFallback: contract.SPAFallback,
 			MaxFiles:    s.cfg.MaxFiles,
@@ -207,7 +211,7 @@ func (s *Service) beginFinalization(run domain.Run, fromBuild bool) bool {
 			s.Fail(preview, err)
 			return false
 		}
-		s.event(run.ID, "preview.archive.started", "waiting for runner to archive "+contract.SourcePath)
+		s.event(run.ID, "preview.archive.started", "waiting for runner to archive "+source)
 		return true
 	}
 	go s.finalizeLocal(run, preview)
@@ -277,7 +281,7 @@ func (s *Service) ArchiveLocal(ctx context.Context, run domain.Run, preview doma
 	}()
 	result, err := ArchiveDir(workspace, preview.SourcePath, preview.EntryFile, s.limits(), tmp)
 	if err != nil {
-		if s.skipIfNonFrontend(run, workspace, err) {
+		if !preview.HasRepositorySites() && s.skipIfNonFrontend(run, workspace, err) {
 			return nil
 		}
 		return err

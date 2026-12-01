@@ -242,5 +242,8 @@ func publicPreview(p domain.RunPreview) map[string]any {
 	if p.ErrorText != "" {
 		out["error"] = p.ErrorText
 	}
+	if p.HasRepositorySites() {
+		out["repositorySites"] = true
+	}
 	return out
 }
