@@ -22,7 +22,7 @@ const context = {
 };
 vm.createContext(context);
 vm.runInContext(['runnerApplyPreviewHostFlag', 'runnerVersionAtLeast', 'runnerPreviewHostBlocker', 'runnerPreviewDefaultBaseURL',
-  'runnerPreviewEdgeLabel', 'runnerPreviewHostHTML', 'runnerPreviewHostStatusText'].map(extract).join('\n'), context);
+  'runnerPreviewEdgeLabel', 'runnerPreviewSecretUnsynced', 'runnerPreviewHostHTML', 'runnerPreviewHostStatusText'].map(extract).join('\n'), context);
 els.bindPreviewHost.checked = true;
 context.runnerApplyPreviewHostFlag();
 assert.equal(els.bindPreviewHostFlag.hidden, false);
@@ -63,4 +63,22 @@ assert.doesNotMatch(card, /data-preview-(set|rotate|clear|base-url)/);
 context.state.previewHost = {source: 'env', runnerId: 'other', canManage: false, minRunnerVersion: '0.12.0'};
 assert.match(context.runnerPreviewHostBlocker(runner), /AGENTFLOW_COMPOSE_PREVIEW_/);
 assert.match(context.runnerPreviewHostStatusText(context.state.previewHost), /环境变量/);
+
+// S2: explicit-secret runners cannot be chosen; an out-of-date host is flagged.
+context.state.previewHost = {source: '', runnerId: '', canManage: true, minRunnerVersion: '0.12.0'};
+card = context.runnerPreviewHostHTML({...runner, status: 'online', previewHost: {...report, secretSource: 'explicit'}});
+assert.match(card, /disabled title="这台机器配置了 LOOPFORGE_PREVIEW_SECRET/);
+const hostView = {source: 'settings', runnerId: 'r1', baseUrl: 'http://{id}.x.sslip.io', canManage: true, minRunnerVersion: '0.12.0', version: 3};
+context.state.previewHost = hostView;
+card = context.runnerPreviewHostHTML({...runner, status: 'online', previewHost: {...report, verify: 'listening', configVersion: 2}});
+assert.match(card, /密钥未同步/);
+assert.doesNotMatch(card, /runner-preview-edge ok/);
+card = context.runnerPreviewHostHTML({...runner, status: 'online', previewHost: {...report, verify: 'listening', configVersion: 3}});
+assert.doesNotMatch(card, /密钥未同步/);
+// S8: offline machines say so.
+assert.match(context.runnerPreviewHostHTML({...runner, status: 'offline', previewHost: {...report, configVersion: 3}}), /机器离线：部署预览环境会失败/);
+// S1: admins merge in other people's preview hosts; members do not.
+assert.match(code, /async function runnerListWithPreviewHosts\(mine,host\)\{\n  if\(!host\?\.canManage\)return mine;/);
+assert.match(code, /filter\(r=>!ids\.has\(r\.id\)&&\(r\.previewHost\|\|r\.id===host\.runnerId\)\)/);
+assert.match(code, /\$\{foreign\|\|isDefault\?'':/);
 console.log('runner preview host ok');

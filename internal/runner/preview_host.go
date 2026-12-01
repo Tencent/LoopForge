@@ -110,7 +110,7 @@ func (d *Daemon) ensurePreviewEdgeStack(ctx context.Context) error {
 	running, workdir := d.previewCaddyState(ctx)
 	if running && !samePreviewDir(workdir, dir) {
 		log.Printf("preview host: using the running %s container, which this runner did not start", d.cfg.PreviewCaddy)
-		return nil
+		return d.checkPreviewCaddyRoutes(ctx)
 	}
 	if d.cfg.PreviewCaddy != defaultPreviewCaddy {
 		return fmt.Errorf("Caddy container %s is not running, and the edge stack this runner starts is always named %s (unset LOOPFORGE_PREVIEW_CADDY)", d.cfg.PreviewCaddy, defaultPreviewCaddy)
@@ -127,6 +127,20 @@ func (d *Daemon) ensurePreviewEdgeStack(ctx context.Context) error {
 	if up, _ := d.previewCaddyState(ctx); !up {
 		logs, _ := previewHostDocker(ctx, nil, "logs", "--tail", "20", d.cfg.PreviewCaddy)
 		return fmt.Errorf("%s is not running after docker compose up (port %d taken?): %s", d.cfg.PreviewCaddy, d.cfg.PreviewEdgePort, tailString(logs, previewOutputLimit))
+	}
+	return d.checkPreviewCaddyRoutes(ctx)
+}
+
+// checkPreviewCaddyRoutes refuses a Caddy that reads its routes from another
+// directory than the one this runner writes to: every preview would be 404.
+func (d *Daemon) checkPreviewCaddyRoutes(ctx context.Context) error {
+	want := filepath.Join(d.cfg.PreviewRoot, "caddy", "routes")
+	out, err := previewHostDocker(ctx, nil, "inspect", "-f", `{{range .Mounts}}{{if eq .Destination "/etc/caddy/routes"}}{{.Source}}{{end}}{{end}}`, d.cfg.PreviewCaddy)
+	if err != nil {
+		return fmt.Errorf("inspect %s mounts: %v (%s)", d.cfg.PreviewCaddy, err, tailString(strings.TrimSpace(out), previewOutputLimit))
+	}
+	if got := strings.TrimSpace(out); !samePreviewDir(got, want) {
+		return fmt.Errorf("%s reads its routes from %q, but this runner writes them to %s: start it with LOOPFORGE_PREVIEW_ROOT=%s or set LOOPFORGE_PREVIEW_ROOT to match", d.cfg.PreviewCaddy, got, want, d.cfg.PreviewRoot)
 	}
 	return nil
 }
@@ -181,7 +195,10 @@ func (d *Daemon) previewHostReport(ctx context.Context) *domain.RunnerPreviewHos
 	if !d.cfg.PreviewHost {
 		return nil
 	}
-	report := &domain.RunnerPreviewHost{HostIP: d.previewHostIP, EdgePort: d.cfg.PreviewEdgePort, ConfigVersion: d.previewConfigVersion.Load()}
+	report := &domain.RunnerPreviewHost{HostIP: d.previewHostIP, EdgePort: d.cfg.PreviewEdgePort, ConfigVersion: d.previewConfigVersion.Load(), SecretSource: domain.PreviewSecretPlatform}
+	if d.cfg.PreviewSecret != "" {
+		report.SecretSource = domain.PreviewSecretExplicit
+	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	report.CaddyRunning, _ = d.previewCaddyState(ctx)

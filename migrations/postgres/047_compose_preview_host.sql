@@ -16,4 +16,4 @@ CREATE TABLE IF NOT EXISTS compose_preview_hosts (
   created_at TIMESTAMPTZ,
   updated_at TIMESTAMPTZ
 );
-ALTER TABLE runners ADD COLUMN IF NOT EXISTS preview_host JSONB;
+ALTER TABLE runners ADD COLUMN IF NOT EXISTS preview_host JSON;

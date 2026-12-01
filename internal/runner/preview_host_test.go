@@ -30,6 +30,7 @@ type fakePreviewDocker struct {
 	gwErr    error
 	running  bool
 	workdir  string
+	routes   string // source of the Caddy /etc/caddy/routes mount
 	upCalled int
 }
 
@@ -41,6 +42,8 @@ func (f *fakePreviewDocker) run(_ context.Context, env []string, args ...string)
 	switch {
 	case slices.Equal(args[:3], []string{"network", "inspect", "bridge"}):
 		return f.gateway, f.gwErr
+	case args[0] == "inspect" && strings.Contains(strings.Join(args, " "), "Mounts"):
+		return f.routes + "\n", nil
 	case args[0] == "inspect":
 		if f.workdir == "" && !f.running {
 			return "Error: No such object", errors.New("exit status 1")
@@ -54,6 +57,7 @@ func (f *fakePreviewDocker) run(_ context.Context, env []string, args ...string)
 		f.upCalled++
 		f.running = true
 		f.workdir = filepath.Dir(args[slices.Index(args, "-f")+1])
+		f.routes = filepath.Join(filepath.Dir(f.workdir), "caddy", "routes")
 		return "", nil
 	}
 	return "", nil
@@ -136,11 +140,19 @@ func TestPreparePreviewHostDefaultsAndEdgeStack(t *testing.T) {
 		t.Fatal("changed Caddyfile was not reloaded")
 	}
 
-	// A running Caddy this runner did not start is left alone.
+	// A running Caddy this runner did not start is left alone, as long as it
+	// reads routes from this runner's root.
 	fake.workdir = "/opt/manual/preview-edge"
 	ups := fake.upCalled
 	if err := d.ensurePreviewEdgeStack(t.Context()); err != nil || fake.upCalled != ups {
 		t.Fatalf("manual Caddy touched: %v (up %d -> %d)", err, ups, fake.upCalled)
+	}
+	fake.routes = "/srv/other/caddy/routes"
+	if err := d.ensurePreviewEdgeStack(t.Context()); err == nil || !strings.Contains(err.Error(), "/srv/other/caddy/routes") || !strings.Contains(err.Error(), "LOOPFORGE_PREVIEW_ROOT") {
+		t.Fatalf("routes mismatch accepted: %v", err)
+	}
+	if fake.upCalled != ups {
+		t.Fatal("mismatched manual Caddy was replaced")
 	}
 
 	// Explicit settings win over the derived ones.
@@ -150,7 +162,13 @@ func TestPreparePreviewHostDefaultsAndEdgeStack(t *testing.T) {
 	if err := explicit.preparePreviewHost(t.Context()); err != nil || explicit.cfg.PreviewAuthAddr != "127.0.0.1:9100" {
 		t.Fatalf("explicit: %v %s", err, explicit.cfg.PreviewAuthAddr)
 	}
-	if up := fake.envs[len(fake.envs)-2]; !slices.Contains(up, "LF_PREVIEW_EDGE_PORT=9088") {
+	last := -1
+	for i, c := range fake.calls {
+		if c[0] == "compose" {
+			last = i
+		}
+	}
+	if up := fake.envs[last]; !slices.Contains(up, "LF_PREVIEW_EDGE_PORT=9088") {
 		t.Fatalf("edge port not passed: %v", up)
 	}
 	if previewAuthPort("host.docker.internal:9301") != "9301" || previewAuthPort("bad") != defaultPreviewAuthPort {
@@ -227,7 +245,7 @@ func TestPreviewHostFetchesAndRotatesSecret(t *testing.T) {
 	if err := d.requirePreviewHostReady(t.Context()); err == nil || !strings.Contains(err.Error(), "preview host") {
 		t.Fatalf("deploy before designation: %v", err)
 	}
-	if report := d.previewHostReport(t.Context()); report == nil || report.Verify != domain.PreviewVerifyWaiting || report.ConfigVersion != 0 {
+	if report := d.previewHostReport(t.Context()); report == nil || report.Verify != domain.PreviewVerifyWaiting || report.ConfigVersion != 0 || report.SecretSource != domain.PreviewSecretPlatform {
 		t.Fatalf("waiting report = %+v", report)
 	}
 
@@ -273,6 +291,9 @@ func TestPreviewHostFetchesAndRotatesSecret(t *testing.T) {
 	pinned.syncPreviewConfig(t.Context(), 0)
 	if fetches.Load() != n || !pinned.previewAuth.ready() {
 		t.Fatal("explicit secret was touched")
+	}
+	if report := pinned.previewHostReport(t.Context()); report.SecretSource != domain.PreviewSecretExplicit {
+		t.Fatalf("explicit secret not reported: %+v", report)
 	}
 	// Without --preview-host the old rule holds: a secret is required.
 	if err := (&Daemon{cfg: Config{PreviewAuthAddr: "127.0.0.1:0"}}).startPreviewAuth(t.Context()); err == nil {

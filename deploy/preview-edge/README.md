@@ -24,14 +24,16 @@
    - verify 监听绑定在 docker bridge 网关（`docker network inspect bridge` 读到的 Gateway，通常 `172.17.0.1`）`:9001`；
      读不到网关时报错退出；
    - 把边缘栈写到 `/srv/lfpreview/edge/` 并执行 `docker compose -p lf-preview-edge up -d`（幂等：配置没变时不重建，
-     Caddyfile 变了会 reload；已有一个不是它启动的 `lf-caddy` 在运行时直接沿用）。起不来时报出原因并退出；
+     Caddyfile 变了会 reload；已有一个不是它启动的 `lf-caddy` 在运行时直接沿用，但它的 `/etc/caddy/routes` 必须挂载
+     `<root>/caddy/routes`，否则报错退出）。起不来时报出原因并退出；
    - 心跳上报主机 IP、边缘端口、Caddy 与 verify 状态。
    这时 verify 已经监听，但在被设为预览主机之前对所有请求返回 503，日志里写着「等待管理员设为预览主机」；
    runner 照常接其他任务。
 3. 平台管理员在「执行机器」页这台机器的卡片上点「设为预览主机」。访问地址模板默认是
    `http://{id}.<短横线 IP>.sslip.io:8088`，可以直接改。平台生成 32 字节密钥并存库，runner 在下一次心跳（30 秒内）
    经自己的会话取到密钥，verify 开始工作。「轮换密钥」生成新密钥，runner 同样在一次心跳内热更新，无需重启；
-   已打开的预览需要从 LoopForge 重新打开。
+   已打开的预览需要从 LoopForge 重新打开。机器取到新密钥之前（卡片显示「密钥未同步」），「打开预览」会提示稍后再试。
+   设置了 `LOOPFORGE_PREVIEW_SECRET` 的机器不能在页面上设为预览主机。
 
 控制面若配置了 `AGENTFLOW_COMPOSE_PREVIEW_RUNNER_ID` / `_BASE_URL` / `_SECRET`，以环境变量为准，页面只读。
 
@@ -91,7 +93,8 @@ LOOPFORGE_PREVIEW_SECRET=<≥32 字节>                   # 显式设置时不�
 - 构建镜像由 runner 的覆盖文件打上 `lf.preview=<envId>` 与 `com.docker.compose.project=lf-<envId>` 标签，
   teardown 按标签删除（含自定义 tag），残留计入 `leftover.images`；被拉取的基础镜像不删。
 - 改了 `LOOPFORGE_PREVIEW_AUTH_UPSTREAM` 后，已有路由要重新部署才会更新。
-- 取消预览主机后，已部署的环境留在原机器上；重新设置预览主机后，清理任务按 `runner_id` 回到原机器销毁它们。
+- 换预览主机后，同一需求再部署会先在记录里的旧主机上销毁原环境，再部署到新主机；旧主机离线或销毁失败时部署失败并说明，记录仍指向旧主机。
+- 取消预览主机后，清理任务照常运行，按环境记录的 `runner_id` 回到原机器销毁已结束需求的环境。
 
 ## 附录：手工安装（不用 --preview-host）
 

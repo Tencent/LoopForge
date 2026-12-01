@@ -51,10 +51,11 @@ type previewHostView struct {
 func (h *previewHostHandlers) view(c *gin.Context) previewHostView {
 	cfg := h.engine.ComposePreview()
 	problem := cfg.Problem()
+	admin := !authRequired() || h.isPlatformAdmin(c.Request)
 	v := previewHostView{
 		Source: cfg.Source, Enabled: problem == "", Problem: problem, RunnerID: cfg.RunnerID, BaseURL: cfg.BaseURL,
 		SecretSet: len(cfg.Secret) > 0, Version: cfg.Version, MinRunnerVersion: domain.RunnerVersionComposePreview,
-		CanManage: cfg.Source != engine.ComposePreviewSourceEnv && (!authRequired() || h.isPlatformAdmin(c.Request)),
+		CanManage: cfg.Source != engine.ComposePreviewSourceEnv && admin,
 	}
 	if cfg.Source == engine.ComposePreviewSourceSettings {
 		if host, ok := h.repo.ComposePreviewHost(); ok {
@@ -62,10 +63,39 @@ func (h *previewHostHandlers) view(c *gin.Context) previewHostView {
 		}
 	}
 	if runner, ok := h.repo.Runner(cfg.RunnerID); ok && cfg.RunnerID != "" {
-		public := domain.PublicRunner(runner)
+		public := previewHostPublicRunner(domain.PublicRunner(runner), admin)
 		v.Runner = &public
 	}
 	return v
+}
+
+// previewHostPublicRunner drops the edge error text, which can carry host
+// details, for callers other than platform administrators.
+func previewHostPublicRunner(r domain.Runner, admin bool) domain.Runner {
+	if r.PreviewHost != nil && !admin {
+		report := *r.PreviewHost
+		report.Error = ""
+		r.PreviewHost = &report
+	}
+	return r
+}
+
+// composePreviewSyncProblem explains why a ticket would be refused right now:
+// the preview host still verifies with an older secret than the one the
+// control plane signs with (just set or rotated, synced on its next
+// heartbeat). Empty when it is in sync or reports nothing.
+func composePreviewSyncProblem(store *repo.Store, cfg engine.ComposePreviewConfig) string {
+	if cfg.Source != engine.ComposePreviewSourceSettings || cfg.RunnerID == "" {
+		return ""
+	}
+	runner, ok := store.Runner(cfg.RunnerID)
+	if !ok || runner.PreviewHost == nil || runner.PreviewHost.SecretSource == domain.PreviewSecretExplicit {
+		return ""
+	}
+	if runner.PreviewHost.ConfigVersion != cfg.Version {
+		return "预览主机正在同步新密钥，请约 30 秒后再试"
+	}
+	return ""
 }
 
 // get returns the preview host without its secret.
@@ -128,6 +158,10 @@ func (h *previewHostHandlers) set(c *gin.Context) {
 	}
 	if reason := runner.PreviewHostBlocker(); reason != "" {
 		c.JSON(http.StatusConflict, gin.H{"error": reason})
+		return
+	}
+	if runner.PreviewHost != nil && runner.PreviewHost.SecretSource == domain.PreviewSecretExplicit {
+		c.JSON(http.StatusConflict, gin.H{"error": "这台机器配置了 LOOPFORGE_PREVIEW_SECRET，不会使用平台生成的密钥：请删除该变量并重启 runner 后再设为预览主机，或改用控制面的 AGENTFLOW_COMPOSE_PREVIEW_* 配置"})
 		return
 	}
 	baseURL := strings.TrimSpace(input.BaseURL)

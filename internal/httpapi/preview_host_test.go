@@ -221,3 +221,81 @@ func TestPreviewHostSettingLifecycle(t *testing.T) {
 		t.Fatalf("report not cleared: %+v", r.PreviewHost)
 	}
 }
+
+// S2/S3/S6: an explicit-secret runner cannot be chosen, tickets wait for the
+// host to sync the current secret, and only admins see the edge error.
+func TestPreviewHostSecretSyncAndRedaction(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	users := map[string]domain.User{}
+	for _, name := range []string{"ps-admin", "ps-owner"} {
+		if err := st.PutUser(domain.User{LoginName: name}); err != nil {
+			t.Fatal(err)
+		}
+		users[name], _ = st.UserByLoginName(name)
+	}
+	if _, err := st.GrantPlatformAdmin("ps-admin"); err != nil {
+		t.Fatal(err)
+	}
+	for id, report := range map[string]*domain.RunnerPreviewHost{
+		"ps-explicit": {HostIP: "192.0.2.11", EdgePort: 8088, SecretSource: domain.PreviewSecretExplicit},
+		"ps-host":     {HostIP: "192.0.2.10", EdgePort: 8088, SecretSource: domain.PreviewSecretPlatform, Error: "lf-caddy is not running"},
+	} {
+		if err := st.PutRunner(domain.Runner{ID: id, Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionComposePreview}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetRunnerPreviewHost(id, report); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.PutProject(domain.Project{ID: "ps-proj", Name: "P", OwnerID: users["ps-owner"].ID}); err != nil {
+		t.Fatal(err)
+	}
+	env := domain.PreviewEnvironment{ID: domain.PreviewEnvID("ps-issue", "repo"), ProjectID: "ps-proj", RepositoryID: "repo", RunnerID: "ps-host", Status: domain.PreviewEnvReady}
+	if err := repo.SeedPreviewEnvironment(st, env, ""); err != nil {
+		t.Fatal(err)
+	}
+	d := &deps{repo: st, engine: engine.New(st, nil)}
+	h := &previewHostHandlers{deps: d, runners: &runnersHandlers{deps: d}}
+	envs := &previewEnvHandlers{deps: d}
+	call := func(user string, handler gin.HandlerFunc, method, id, body string) *httptest.ResponseRecorder {
+		c, rec := workbenchContext(users[user], method, "/", bytes.NewBufferString(body))
+		c.Params = gin.Params{{Key: "id", Value: id}}
+		handler(c)
+		return rec
+	}
+	if rec := call("ps-admin", h.set, http.MethodPut, "ps-explicit", ""); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "LOOPFORGE_PREVIEW_SECRET") {
+		t.Fatalf("explicit-secret runner set = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := call("ps-admin", h.set, http.MethodPut, "ps-host", ""); rec.Code != http.StatusOK {
+		t.Fatalf("set = %d %s", rec.Code, rec.Body.String())
+	}
+	// The host still reports configVersion 0: tickets wait.
+	if rec := call("ps-owner", envs.ticket, http.MethodPost, env.ID, ""); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "同步") {
+		t.Fatalf("ticket before sync = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := st.SetRunnerPreviewHost("ps-host", &domain.RunnerPreviewHost{HostIP: "192.0.2.10", EdgePort: 8088, SecretSource: domain.PreviewSecretPlatform, ConfigVersion: 1, Error: "lf-caddy is not running"}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := call("ps-owner", envs.ticket, http.MethodPost, env.ID, ""); rec.Code != http.StatusOK {
+		t.Fatalf("ticket after sync = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := call("ps-admin", h.rotate, http.MethodPost, "ps-host", ""); rec.Code != http.StatusOK {
+		t.Fatalf("rotate = %d", rec.Code)
+	}
+	if rec := call("ps-owner", envs.ticket, http.MethodPost, env.ID, ""); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("ticket right after rotation = %d", rec.Code)
+	}
+	// Edge error text: admins only, in both the host view and the runner list.
+	for user, visible := range map[string]bool{"ps-admin": true, "ps-owner": false} {
+		for _, rec := range []*httptest.ResponseRecorder{call(user, h.get, http.MethodGet, "", ""), call(user, h.runners.runners, http.MethodGet, "", "")} {
+			if strings.Contains(rec.Body.String(), "lf-caddy is not running") != visible {
+				t.Fatalf("%s sees edge error = %v: %s", user, !visible, rec.Body.String())
+			}
+		}
+	}
+}

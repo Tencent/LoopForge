@@ -463,6 +463,7 @@ AI 助手页（`#assistantView`，路由 `#/assistant`）在设置导航「管�
 | `web/app/harness-ui.css` | 唯一设计规范：`--hui-*` 令牌、按钮、Status Badge、面板、输入、Selector 与菜单、设置区旧令牌映射和 1200px 外层容器 |
 | `web/app/issues-list.css` | 需求列表页独有的操作列、看板与响应式样式 |
 | `web/app/approvals.js`、`web/app/approvals-harness.css` | 待我确认页的卡片外壳（`approvalCardHTML`）、状态标签、⋯ 菜单交互与 Harness 样式 |
+| `web/app/runners.js`、`web/product-v4.css`（`.runner-preview-host*`、`.runner-preview-note`、`.runner-tag.preview`） | 执行机器页：接入命令的「作为预览主机」勾选（追加 `--preview-host`），卡片内预览主机区块（边缘状态、访问地址模板、设为/取消预览主机、轮换密钥、离线与密钥未同步提示）；平台管理员额外看到他人绑定的预览主机，只读其余控件 |
 | `web/app/hui-select.js` | Harness Selector（原地与触发器两种模式），以及共用的 `HuiPopover`（浮层互斥与定位）和 `HuiAuto`（自动增强与移除清理） |
 | `web/app/business-domains.js`、`web/app/business-harness.css` | 业务领域报表页的模板（`businessReportHTML`）、图表 option（`businessDeliveryOption` 等）、`biz-` 图表挂载与释放、静态 SVG 导出与 Harness 样式 |
 | `web/knowledge.js`、`web/knowledge.css` | 知识中心的概览指标（`kbMetricsHTML`）、四个标签的面板与行模板（`kbPanel`、`kbRow`、`kbBadge`）、通用右侧抽屉 |

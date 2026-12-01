@@ -17,6 +17,9 @@ import (
 const (
 	PreviewVerifyListening = "listening" // secret loaded, answering Caddy
 	PreviewVerifyWaiting   = "waiting"   // bound, waiting to be chosen as the preview host
+
+	PreviewSecretExplicit = "explicit" // LOOPFORGE_PREVIEW_SECRET
+	PreviewSecretPlatform = "platform" // fetched from the control plane
 )
 
 // RunnerPreviewHost is the preview host capability a runner reports.
@@ -27,9 +30,12 @@ type RunnerPreviewHost struct {
 	Verify       string `json:"verify,omitempty"`
 	// ConfigVersion is the platform preview configuration the verify
 	// listener currently uses; 0 when it has none.
-	ConfigVersion int64     `json:"configVersion,omitempty"`
-	Error         string    `json:"error,omitempty"`
-	ReportedAt    time.Time `json:"reportedAt,omitempty"`
+	ConfigVersion int64 `json:"configVersion,omitempty"`
+	// SecretSource is PreviewSecretExplicit when LOOPFORGE_PREVIEW_SECRET is
+	// set: the runner never takes the platform secret then.
+	SecretSource string    `json:"secretSource,omitempty"`
+	Error        string    `json:"error,omitempty"`
+	ReportedAt   time.Time `json:"reportedAt,omitempty"`
 }
 
 // ComposePreviewHost is the platform preview host setting. Secret never

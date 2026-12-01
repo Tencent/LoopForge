@@ -236,6 +236,10 @@ func (h *runnersHandlers) runners(c *gin.Context) {
 		}
 		list = mine
 	}
+	admin := !authRequired() || h.isPlatformAdmin(c.Request)
+	for i := range list {
+		list[i] = previewHostPublicRunner(list[i], admin)
+	}
 	c.JSON(http.StatusOK, list)
 }
 

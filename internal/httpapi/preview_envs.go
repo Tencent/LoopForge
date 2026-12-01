@@ -100,7 +100,12 @@ func (h *previewEnvHandlers) ticket(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "预览环境当前状态为 " + env.Status + "，部署完成后才能打开"})
 		return
 	}
-	url, err := h.engine.ComposePreview().TicketURL(env.ID, time.Now())
+	cfg := h.engine.ComposePreview()
+	if problem := composePreviewSyncProblem(h.repo, cfg); problem != "" {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": problem})
+		return
+	}
+	url, err := cfg.TicketURL(env.ID, time.Now())
 	if err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
 		return
