@@ -295,8 +295,11 @@ func agentCLICommand(kind string, o AgentCLICommandOptions, input *AgentCLIConve
 			}
 			argv = append(argv, "--tools", tools)
 		}
-		if readOnly {
-			argv = append(argv, "--exclude-tools", "bash,edit,write")
+		if readOnly && !o.Chat {
+			// Pi has no exclude list, and passing an unknown flag makes it exit
+			// before the first turn. Chat already passes the read-only loadout
+			// through --tools above; LOOP turns allow the full toolset.
+			argv = append(argv, "--tools", "read,codemode")
 		}
 		argv = append(argv, extra...)
 		if len(o.ImagePaths) > 0 {

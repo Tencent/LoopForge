@@ -52,6 +52,23 @@ func TestAgentCLIPiCredentialNamesEnvVariable(t *testing.T) {
 	}
 }
 
+// Read-only chat keeps Pi inside an allowlist. Pi has no exclude list; an
+// unknown flag makes the CLI exit before the first turn, so it must not appear.
+func TestAgentCLIPiReadOnlyUsesOnlyAllowlist(t *testing.T) {
+	for _, argv := range [][]string{
+		AgentCLICommand(AgentCLIPi, AgentCLICommandOptions{Model: "deepseek-flash", Prompt: "hi", Chat: true}).Argv,
+		AgentCLICommand(AgentCLIPi, AgentCLICommandOptions{Model: "deepseek-flash", Prompt: "hi"}).Argv,
+	} {
+		if slices.Contains(argv, "--exclude-tools") {
+			t.Fatalf("Pi argv carries the unsupported --exclude-tools: %q", argv)
+		}
+	}
+	chat := AgentCLICommand(AgentCLIPi, AgentCLICommandOptions{Model: "deepseek-flash", Prompt: "hi", Chat: true}).Argv
+	if i := slices.Index(chat, "--tools"); i < 0 || i+1 >= len(chat) || chat[i+1] != "read,codemode" {
+		t.Fatalf("read-only chat allowlist = %q", chat)
+	}
+}
+
 // Pi names new sessions itself and saves them under its HOME; --session only
 // resolves existing sessions. A new turn must not pass a session at all, and a
 // continued turn must use the flag Pi actually has.
