@@ -86,6 +86,40 @@ func TestCodexGitBindingInspectsDockerSandboxBeforeFirstExec(t *testing.T) {
 	}
 }
 
+func TestWorkspaceGitEnvironmentRebindHonorsCommandSystemConfig(t *testing.T) {
+	host := filepath.Join(t.TempDir(), "host.gitconfig")
+	command := filepath.Join(t.TempDir(), "command.gitconfig")
+	for file, value := range map[string]string{host: "host", command: "command"} {
+		if err := os.WriteFile(file, []byte("[fixture]\n  origin = "+value+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("GIT_CONFIG_SYSTEM", host)
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "0")
+	creds := RunCredentials{GitHTTPHosts: map[string]string{"git.example.com": domain.GitPlatformOther}, GitUserName: "SOP User", GitUserEmail: "sop@example.com"}
+	for _, tc := range []struct{ name, system, disabled, want string }{{"command file", command, "0", "command"}, {"disabled", command, "1", ""}} {
+		t.Run(tc.name, func(t *testing.T) {
+			work := t.TempDir()
+			env := map[string]string{SessionGatewayEnv: "http://127.0.0.1:1/relay", "GIT_CONFIG_SYSTEM": tc.system, "GIT_CONFIG_NOSYSTEM": tc.disabled}
+			for i := 1; i <= 3; i++ {
+				if err := bindWorkspaceGitEnvironment(t.Context(), nil, work, env, creds); err != nil {
+					t.Fatal(err)
+				}
+				cmd := exec.Command("git", "-C", work, "config", "--default", "", "--get", "fixture.origin")
+				cmd.Env = append(os.Environ(), "GIT_CONFIG_SYSTEM="+env["GIT_CONFIG_SYSTEM"], "GIT_CONFIG_NOSYSTEM="+env["GIT_CONFIG_NOSYSTEM"])
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatal(err, string(out))
+				}
+				if got := strings.TrimSpace(string(out)); got != tc.want {
+					t.Fatalf("bind %d: origin %q, want %q", i, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
 func TestWorkspaceGitEnvironmentRebindKeepsSystemConfig(t *testing.T) {
 	system := filepath.Join(t.TempDir(), "system")
 	if err := os.WriteFile(system, []byte("[http]\n\tsslCAInfo = /fixture/company.pem\n"), 0o600); err != nil {

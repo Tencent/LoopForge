@@ -43,6 +43,8 @@ func bindCommand(ctx context.Context, sandbox Sandbox, workspace string, command
 	for key, value := range command.environment {
 		bound.environment[key] = value
 	}
+	clearGitBindingSources(bound.environment)
+	defer clearGitBindingSources(bound.environment)
 	// Known host credentials are cleared for every child by default. A provider
 	// receives them only by explicitly requesting a controlled binding.
 	bound.environment["CODEBUDDY_API_KEY"] = ""
@@ -440,6 +442,18 @@ func sandboxBasePath(sandbox Sandbox) string {
 	return os.Getenv("PATH")
 }
 
+// These keys belong to the binding pass. Remove them before releasing the
+// command environment to any child process.
+const (
+	gitBindingSystemSource   = "AGENTFLOW_BINDING_ORIGINAL_GIT_CONFIG_SYSTEM"
+	gitBindingNoSystemSource = "AGENTFLOW_BINDING_ORIGINAL_GIT_CONFIG_NOSYSTEM"
+)
+
+func clearGitBindingSources(env map[string]string) {
+	delete(env, gitBindingSystemSource)
+	delete(env, gitBindingNoSystemSource)
+}
+
 // Resolve the system file with Git inside the target (its installation prefix
 // may differ from the host). The probe reads names only and skips user and repo
 // config. Git returns no system entries when the file is missing or disabled.
@@ -454,11 +468,18 @@ func gitSystemConfigInclude(ctx context.Context, sandbox Sandbox, workspace stri
 		Argv:        []string{"git", "--git-dir=" + null, "config", "--null", "--no-includes", "--show-scope", "--show-origin", "--name-only", "--list"},
 		environment: map[string]string{"GIT_CONFIG_GLOBAL": null, "GIT_CONFIG_COUNT": "0", "GIT_CONFIG_PARAMETERS": ""},
 	}
-	if env["GIT_CONFIG_SYSTEM"] != managed {
-		for _, key := range []string{"GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM"} {
+	rebind := env["GIT_CONFIG_SYSTEM"] == managed
+	for _, pair := range [][2]string{{"GIT_CONFIG_SYSTEM", gitBindingSystemSource}, {"GIT_CONFIG_NOSYSTEM", gitBindingNoSystemSource}} {
+		key, saved := pair[0], pair[1]
+		if !rebind {
 			if value, ok := env[key]; ok {
-				probe.environment[key] = value
+				env[saved] = value
+			} else {
+				delete(env, saved)
 			}
+		}
+		if value, ok := env[saved]; ok {
+			probe.environment[key] = value
 		}
 	}
 	target := unwrapSandbox(sandbox)
