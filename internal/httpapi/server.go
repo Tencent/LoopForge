@@ -80,21 +80,22 @@ type Server struct {
 	projects        *projectsHandlers
 	insights        *insightsHandlers
 	businessDomains *businessDomainsHandlers
-	catalog         *catalogHandlers    // catalog.go
-	mcp             *mcpHandlers        // mcp.go
-	market          *marketHandlers     // mcp_market.go
-	skillhub        *skillhubHandlers   // skillhub_market.go
-	issues          *issuesHandlers     // issues.go（依赖 tasks/stream）
-	tasks           *tasksHandlers      // tasks.go
-	runs            *runsHandlers       // runs.go
-	previews        *previewsHandlers   // run_preview.go
-	previewEnvs     *previewEnvHandlers // preview_envs.go
-	browser         *browserHandlers    // browser.go
-	stream          *streamHandlers     // stream.go
-	runners         *runnersHandlers    // runners.go
-	schedule        *scheduleHandlers   // schedule.go（align.go 并入）
-	tokens          *tokenHandlers      // auth_tokens.go
-	syncAPI         *syncHandlers       // tracker.go
+	catalog         *catalogHandlers     // catalog.go
+	mcp             *mcpHandlers         // mcp.go
+	market          *marketHandlers      // mcp_market.go
+	skillhub        *skillhubHandlers    // skillhub_market.go
+	issues          *issuesHandlers      // issues.go（依赖 tasks/stream）
+	tasks           *tasksHandlers       // tasks.go
+	runs            *runsHandlers        // runs.go
+	previews        *previewsHandlers    // run_preview.go
+	previewEnvs     *previewEnvHandlers  // preview_envs.go
+	previewHost     *previewHostHandlers // preview_host.go（依赖 runners）
+	browser         *browserHandlers     // browser.go
+	stream          *streamHandlers      // stream.go
+	runners         *runnersHandlers     // runners.go
+	schedule        *scheduleHandlers    // schedule.go（align.go 并入）
+	tokens          *tokenHandlers       // auth_tokens.go
+	syncAPI         *syncHandlers        // tracker.go
 	notifications   *notificationHandlers
 	botInteractions *botInteractionHandlers
 	botIdentities   *botIdentityHandlers
@@ -187,6 +188,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		syncAPI:         &syncHandlers{deps: d},
 		know:            &knowledgeHandlers{deps: d, svc: knowledge.NewService(d.repo, randomID), activity: &knowledgeActivityLog{}},
 	}
+	api.previewHost = &previewHostHandlers{deps: d, runners: api.runners}
 	e.WorkspaceActive = func(run domain.Run) bool { return api.runs.terminals.HasRunScope(run.ID) }
 	e.FeishuCredential = d.feishuRunCredential
 	api.catalog.notifications = api.notifications
@@ -604,6 +606,10 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/issues/:id/preview-envs", api.previewEnvs.issueEnvs)
 	g.POST("/api/preview-envs/:id/ticket", api.previewEnvs.ticket)
 	g.DELETE("/api/preview-envs/:id", api.previewEnvs.destroy)
+	g.GET("/api/preview-host", api.previewHost.get)
+	g.PUT("/api/runners/:id/preview-host", api.previewHost.set)
+	g.DELETE("/api/runners/:id/preview-host", api.previewHost.clear)
+	g.POST("/api/runners/:id/preview-host/rotate-secret", api.previewHost.rotate)
 	g.GET("/api/runs/:id/stream", api.stream.streamRun)
 
 	// --- sync & schedule ---
@@ -675,6 +681,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.POST("/runners/tasks/:id/events", api.runners.runnerTaskEventsIngest)
 	g.POST("/runners/tasks/:id/complete", api.runners.runnerTaskComplete)
 	g.GET("/runners/tasks/:id/control", api.runners.runnerTaskControl)
+	g.GET("/runners/self/preview-config", api.previewHost.selfConfig)
 	g.Any(knowledge.ProxyPath, api.know.proxyMCP)
 	g.PUT("/runners/previews/:previewId/content", api.runners.runnerPreviewContent)
 	g.POST("/runners/previews/:previewId/complete", api.runners.runnerPreviewComplete)

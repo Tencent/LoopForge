@@ -251,6 +251,12 @@ func runnerFromRow(row runnerRow) domain.Runner {
 	if len(row.Runtimes) > 0 {
 		_ = json.Unmarshal(row.Runtimes, &v.Runtimes)
 	}
+	if len(row.PreviewHost) > 0 && string(row.PreviewHost) != "null" {
+		var host domain.RunnerPreviewHost
+		if json.Unmarshal(row.PreviewHost, &host) == nil {
+			v.PreviewHost = &host
+		}
+	}
 	if row.SessionExpiresAt != nil {
 		t := *row.SessionExpiresAt
 		v.SessionExpiresAt = &t
@@ -347,6 +353,21 @@ func (r *RunnersRepo) RunnerHeartbeat(id string, runtimes []domain.RunnerRuntime
 		return ErrRunnerNotFound
 	}
 	return nil
+}
+
+// SetRunnerPreviewHost stores the preview host capability from a heartbeat;
+// nil clears it once the runner no longer runs with --preview-host. Separate
+// from RunnerHeartbeat so ordinary runners pay no extra write.
+func (r *RunnersRepo) SetRunnerPreviewHost(id string, host *domain.RunnerPreviewHost) error {
+	var value any
+	if host != nil {
+		raw, err := json.Marshal(host)
+		if err != nil {
+			return err
+		}
+		value = string(raw)
+	}
+	return r.DB.Model(&runnerRow{}).Where("id = ?", id).Update("preview_host", value).Error
 }
 
 // SetRunnerRuntimeAuthMode selects local CLI login or the responsible user's

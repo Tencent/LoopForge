@@ -39,6 +39,7 @@ func main() {
 	autoUpdate := flag.Bool("auto-update", true, "check for platform updates before claiming queued work")
 	labels := flag.String("labels", "", "comma-separated runner labels")
 	reuseSandbox := flag.Bool("reuse-run-sandbox", true, "run all nodes of a run in one sandbox per definition instead of one per task")
+	previewHost := flag.Bool("preview-host", false, "serve compose preview environments: run the edge Caddy and wait to be chosen as the preview host (or LOOPFORGE_PREVIEW_HOST=1)")
 	flag.Parse()
 	loadDotEnv()
 	// Docker sandboxes mount this directory read-only for CLIs their image
@@ -66,6 +67,14 @@ func main() {
 		PreviewAuthAddr:        os.Getenv("LOOPFORGE_PREVIEW_AUTH_ADDR"),
 		PreviewSecret:          os.Getenv("LOOPFORGE_PREVIEW_SECRET"),
 		PreviewAuthUpstream:    os.Getenv("LOOPFORGE_PREVIEW_AUTH_UPSTREAM"),
+		PreviewHost:            *previewHost || os.Getenv("LOOPFORGE_PREVIEW_HOST") == "1",
+	}
+	if raw := strings.TrimSpace(os.Getenv("LOOPFORGE_PREVIEW_EDGE_PORT")); raw != "" {
+		port, err := strconv.Atoi(raw)
+		if err != nil || port < 1 || port > 65535 {
+			log.Fatalf("LOOPFORGE_PREVIEW_EDGE_PORT=%q is not a TCP port", raw)
+		}
+		cfg.PreviewEdgePort = port
 	}
 	cfg.MaxConcurrency = concurrencyFromEnv(cfg.MaxConcurrency)
 	cfg.Labels = parseLabels(*labels)

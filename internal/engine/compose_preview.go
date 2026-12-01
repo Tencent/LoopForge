@@ -2,7 +2,10 @@ package engine
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -38,13 +41,23 @@ const (
 	PreviewAdminUser = "preview"
 )
 
-// ComposePreviewConfig is read from AGENTFLOW_COMPOSE_PREVIEW_*. The feature
-// is off unless all three values are present and valid.
+// ComposePreviewConfig is the effective compose preview configuration:
+// AGENTFLOW_COMPOSE_PREVIEW_* when any of them is set, otherwise the preview
+// host a platform administrator chose on the 执行机器 page. The feature is off
+// unless runner, URL template and secret are all present and valid.
 type ComposePreviewConfig struct {
 	RunnerID string
 	BaseURL  string // contains {id}, e.g. http://{id}.10-0-0-1.sslip.io:8088
 	Secret   []byte
+	// Version changes whenever the runner must fetch the secret again.
+	Version int64
+	Source  string // ComposePreviewSourceEnv or ComposePreviewSourceSettings
 }
+
+const (
+	ComposePreviewSourceEnv      = "env"
+	ComposePreviewSourceSettings = "settings"
+)
 
 func LoadComposePreviewConfig() ComposePreviewConfig {
 	return ComposePreviewConfig{
@@ -54,34 +67,56 @@ func LoadComposePreviewConfig() ComposePreviewConfig {
 	}
 }
 
+// set reports whether any value was configured explicitly.
+func (c ComposePreviewConfig) set() bool {
+	return c.RunnerID != "" || c.BaseURL != "" || len(c.Secret) > 0
+}
+
+// envVersion is a stable version for environment configuration that every
+// control-plane instance computes alike and that reveals nothing about the
+// secret.
+func envVersion(secret []byte) int64 {
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte("loopforge-preview-config-version"))
+	return int64(binary.BigEndian.Uint32(mac.Sum(nil))) + 1
+}
+
 // Problem explains why compose previews are disabled; empty means enabled.
 func (c ComposePreviewConfig) Problem() string {
+	const off = "Compose 预览环境未启用："
+	if !c.set() {
+		return off + "请平台管理员在「执行机器」页把一台以 --preview-host 接入的执行机器设为预览主机（或配置 AGENTFLOW_COMPOSE_PREVIEW_RUNNER_ID、AGENTFLOW_COMPOSE_PREVIEW_BASE_URL、AGENTFLOW_COMPOSE_PREVIEW_SECRET）"
+	}
+	baseURL := "AGENTFLOW_COMPOSE_PREVIEW_BASE_URL"
+	if c.Source == ComposePreviewSourceSettings {
+		baseURL = "预览主机访问地址模板"
+	}
 	var missing []string
 	if c.RunnerID == "" {
 		missing = append(missing, "AGENTFLOW_COMPOSE_PREVIEW_RUNNER_ID")
 	}
 	if c.BaseURL == "" {
-		missing = append(missing, "AGENTFLOW_COMPOSE_PREVIEW_BASE_URL")
+		missing = append(missing, baseURL)
 	}
 	if len(c.Secret) == 0 {
 		missing = append(missing, "AGENTFLOW_COMPOSE_PREVIEW_SECRET")
 	}
 	if len(missing) > 0 {
-		return "Compose 预览环境未启用：缺少 " + strings.Join(missing, "、")
+		return off + "缺少 " + strings.Join(missing, "、")
 	}
 	if !strings.Contains(c.BaseURL, "{id}") {
-		return "Compose 预览环境未启用：AGENTFLOW_COMPOSE_PREVIEW_BASE_URL 必须包含 {id}"
+		return off + baseURL + " 必须包含 {id}"
 	}
 	if u, err := url.Parse(c.URL("pe-0000000000")); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
-		return "Compose 预览环境未启用：AGENTFLOW_COMPOSE_PREVIEW_BASE_URL 不是 http(s) 地址"
+		return off + baseURL + " 不是 http(s) 地址"
 	}
 	// Each environment needs its own host: the Caddy route and the
 	// host-only gateway cookie are keyed by it.
 	if c.Host("pe-aaaaaaaaaa") == c.Host("pe-bbbbbbbbbb") {
-		return "Compose 预览环境未启用：AGENTFLOW_COMPOSE_PREVIEW_BASE_URL 的 {id} 必须在主机名里，例如 http://{id}.preview.example:8088"
+		return off + baseURL + " 的 {id} 必须在主机名里，例如 http://{id}.preview.example:8088"
 	}
 	if len(c.Secret) < previewenv.MinSecretLen {
-		return fmt.Sprintf("Compose 预览环境未启用：AGENTFLOW_COMPOSE_PREVIEW_SECRET 至少 %d 字节", previewenv.MinSecretLen)
+		return fmt.Sprintf(off+"AGENTFLOW_COMPOSE_PREVIEW_SECRET 至少 %d 字节", previewenv.MinSecretLen)
 	}
 	return ""
 }
@@ -112,16 +147,37 @@ func (c ComposePreviewConfig) TicketURL(envID string, now time.Time) (string, er
 	return c.URL(envID) + "/?" + previewenv.TicketParam + "=" + url.QueryEscape(ticket), nil
 }
 
+// SetComposePreview pins an explicit configuration (environment variables
+// or tests); the zero value falls back to the platform preview host setting.
 func (e *Engine) SetComposePreview(cfg ComposePreviewConfig) {
+	if cfg.set() {
+		if cfg.Source == "" {
+			cfg.Source = ComposePreviewSourceEnv
+		}
+		if cfg.Version == 0 {
+			cfg.Version = envVersion(cfg.Secret)
+		}
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.composePreview = cfg
 }
 
+// ComposePreview is the single place the control plane reads the preview
+// runner, URL template and secret from: explicit configuration first, then
+// the preview host chosen on the 执行机器 page.
 func (e *Engine) ComposePreview() ComposePreviewConfig {
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.composePreview
+	cfg := e.composePreview
+	e.mu.Unlock()
+	if cfg.set() || e.repo == nil {
+		return cfg
+	}
+	host, ok := e.repo.ComposePreviewHost()
+	if !ok {
+		return ComposePreviewConfig{}
+	}
+	return ComposePreviewConfig{RunnerID: host.RunnerID, BaseURL: host.BaseURL, Secret: []byte(host.Secret), Version: host.Version, Source: ComposePreviewSourceSettings}
 }
 
 // composePreviewRunner returns the configured preview runner or why it

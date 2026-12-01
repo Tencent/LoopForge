@@ -416,7 +416,9 @@ func attachPreviewStore(e *engine.Engine, s *repo.Store) {
 	e.SetPreview(preview.NewService(s, preview.NewDBStore(s), cfg))
 	compose := engine.LoadComposePreviewConfig()
 	e.SetComposePreview(compose)
-	if problem := compose.Problem(); problem != "" {
+	if compose.RunnerID == "" && compose.BaseURL == "" && len(compose.Secret) == 0 {
+		log.Printf("compose preview: AGENTFLOW_COMPOSE_PREVIEW_* not set; using the preview host chosen on the runners page")
+	} else if problem := compose.Problem(); problem != "" {
 		log.Printf("compose preview: %s", problem)
 	} else {
 		log.Printf("compose preview runner=%s base=%s", compose.RunnerID, compose.BaseURL)

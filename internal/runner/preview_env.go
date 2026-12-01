@@ -65,6 +65,9 @@ func (d *Daemon) executePreviewDeploy(ctx context.Context, task domain.RunnerTas
 		if !previewHostPattern.MatchString(spec.Host) {
 			return domain.RunnerPreviewResult{}, fmt.Errorf("preview host %q is invalid", spec.Host)
 		}
+		if err := d.requirePreviewHostReady(ctx); err != nil {
+			return domain.RunnerPreviewResult{}, err
+		}
 		return d.previewDeploy(ctx, task.Invocation, spec)
 	})
 }

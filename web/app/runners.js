@@ -9,10 +9,12 @@ let runnerRuntimeMenu=null,runnerRuntimeTrigger=null;
 async function refreshRunners(silent){
   try{
     await ensureRunnerBindCode(silent);
-    const [runners,def]=await Promise.all([
+    const [runners,def,previewHost]=await Promise.all([
       api('/api/runners?mine=1',{silent:true}).catch(()=>[]),
-      api('/api/runners/default',{silent:true}).catch(()=>({runnerId:''}))
+      api('/api/runners/default',{silent:true}).catch(()=>({runnerId:''})),
+      api('/api/preview-host',{silent:true}).catch(()=>null)
     ]);
+    state.previewHost=previewHost||null;
     state.runners=runners||[];
     state.defaultRunnerId=def?.runnerId||'';
     state.cloudPool=def?.cloudPool||null;
@@ -134,6 +136,14 @@ function renderRunnersView(){
   if(bindHTTPS)bindHTTPS.textContent=httpsOrigin;if(bindHTTP)bindHTTP.textContent=httpOrigin;if(bindHost)bindHost.textContent=host;
   const tokenSpan=$('#bindToken');
   if(tokenSpan)tokenSpan.textContent=state.runnerBindCode?.code||'生成中…';
+  const previewToggle=$('#bindPreviewHost');
+  if(previewToggle)previewToggle.onchange=runnerApplyPreviewHostFlag;
+  runnerApplyPreviewHostFlag();
+  const previewStatus=$('#runnerPreviewHostStatus');
+  if(previewStatus){
+    const text=runnerPreviewHostStatusText(state.previewHost);
+    previewStatus.textContent=text;previewStatus.hidden=!text;
+  }
   const copyBtn=$('#copyBindCommand');
   if(copyBtn)copyBtn.onclick=()=>{
     const text=$('#bindCliCommand')?.innerText||'';
@@ -176,11 +186,12 @@ function renderRunnersView(){
     const osLabel=runnerOSLabels[r.os]||r.os||'?';
     const defaultBlocker=isDefault?'':runnerDefaultBlocker(r);
     const checking=runnerMaintenancePending.has(r.id);
+    const previewHost=state.previewHost?.runnerId===r.id;
     return `<article class="runner-card panel ${isDefault?'is-default':''}">
       <div class="runner-card-head">
         <span class="runner-machine-icon" aria-hidden="true">${huiIcon('monitor')}</span>
         <div class="runner-card-title">
-          <div class="runner-card-name"><b title="${escapeHTML(r.name||r.id)}">${escapeHTML(r.name||r.id)}</b>${isDefault?'<span class="runner-tag default">默认</span>':''}${shared?'<span class="runner-tag">共享</span>':''}</div>
+          <div class="runner-card-name"><b title="${escapeHTML(r.name||r.id)}">${escapeHTML(r.name||r.id)}</b>${isDefault?'<span class="runner-tag default">默认</span>':''}${previewHost?'<span class="runner-tag preview">预览主机</span>':''}${shared?'<span class="runner-tag">共享</span>':''}</div>
           <small>${escapeHTML(osLabel)} · ${escapeHTML(r.arch||'?')} · Runner ${escapeHTML(r.runnerVersion||'未知')}</small>
         </div>
         <div class="runner-head-actions">${runnerStatusLabel(r.status,r.lastSeenAt)}${shared?'':`<button class="button ghost runner-check-update" type="button" data-runner-check-update="${escapeHTML(r.id)}" ${r.status!=='online'?'disabled':checking?'aria-disabled="true"':''}>${huiIcon(checking?'arc-spinner':'refresh')}${checking?'处理中…':'检查更新'}</button>`}</div>
@@ -189,6 +200,7 @@ function renderRunnersView(){
         ${cliRows?`<div class="runner-runtime-heading"><span>CLI</span><button class="runner-auth-help" type="button" data-runner-auth-help aria-label="模型认证说明" aria-haspopup="dialog">模型认证 ${huiIcon('info')}</button></div>`:''}
         ${cliSection}
       </div>
+      ${runnerPreviewHostHTML(r)}
       <div class="runner-card-action">
         ${runnerRunLimitHTML(r)}
         <span class="runner-card-spacer"></span>
@@ -203,6 +215,13 @@ function renderRunnersView(){
     setDefaultRunner(btn.dataset.setDefault||'');
   });
   list.querySelectorAll('[data-remove-runner]').forEach(btn=>btn.onclick=()=>removeRunner(btn.dataset.removeRunner));
+  list.querySelectorAll('[data-preview-set]').forEach(btn=>btn.onclick=()=>setPreviewHost(btn.dataset.previewSet,''));
+  list.querySelectorAll('[data-preview-clear]').forEach(btn=>btn.onclick=()=>clearPreviewHost(btn.dataset.previewClear));
+  list.querySelectorAll('[data-preview-rotate]').forEach(btn=>btn.onclick=()=>rotatePreviewHostSecret(btn.dataset.previewRotate));
+  list.querySelectorAll('[data-preview-base-url]').forEach(input=>{
+    input.onchange=()=>{const value=input.value.trim();if(value&&value!==state.previewHost?.baseUrl)setPreviewHost(input.dataset.previewBaseUrl,value)};
+    input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();input.blur()}};
+  });
   list.querySelectorAll('[data-runner-cli]').forEach(cb=>cb.onchange=()=>{
     cb.closest('.runner-runtime-row')?.classList.toggle('off',!cb.checked);
     const [runnerId,provider]=cb.dataset.runnerCli.split('|');
@@ -238,7 +257,7 @@ function renderRunnersView(){
   });
   window.AgentFlowHarnessIcons?.hydrate?.(list);
   if(!runnerRefreshTimer)runnerRefreshTimer=setInterval(()=>{
-    if(!document.hidden&&activeViewName()==='runners'&&!runnerRuntimeTrigger&&!document.activeElement?.matches?.('[data-runner-run-limit],[data-runner-auth],[data-runner-key-help]'))refreshRunners(true);
+    if(!document.hidden&&activeViewName()==='runners'&&!runnerRuntimeTrigger&&!document.activeElement?.matches?.('[data-runner-run-limit],[data-runner-auth],[data-runner-key-help],[data-preview-base-url]'))refreshRunners(true);
   },15000);
 }
 async function removeRunner(runnerId){
@@ -264,6 +283,78 @@ function runnerDefaultBlocker(r){
   const min=state.minRunnerVersion||'';
   if(min&&!runnerVersionAtLeast(r.runnerVersion,min))return `执行机器版本 ${r.runnerVersion||'未知'} 过低，需升级至 ${min} 及以上`;
   return '';
+}
+// ---------- Compose 预览主机（平台管理员） ----------
+// 接入命令加 --preview-host：runner 自动拉起边缘 Caddy 并上报 hostIp/edgePort，
+// 管理员在卡片上「设为预览主机」后它经自己的会话取到密钥。
+function runnerApplyPreviewHostFlag(){
+  const on=!!$('#bindPreviewHost')?.checked,flag=$('#bindPreviewHostFlag');
+  if(flag)flag.hidden=!on;
+}
+// Mirrors domain.Runner.PreviewHostBlocker and the env-override check of PUT /api/runners/{id}/preview-host.
+function runnerPreviewHostBlocker(r){
+  const host=state.previewHost||{};
+  if(host.source==='env')return '预览主机已由控制面环境变量 AGENTFLOW_COMPOSE_PREVIEW_* 配置';
+  const min=host.minRunnerVersion||'';
+  if(min&&!runnerVersionAtLeast(r.runnerVersion,min))return `执行机器版本 ${r.runnerVersion||'未知'} 过低，需升级至 ${min} 及以上才能设为预览主机`;
+  return '';
+}
+// Mirrors domain.DefaultPreviewBaseURL: sslip.io needs the dashed IP.
+function runnerPreviewDefaultBaseURL(report){
+  const ip=String(report?.hostIp||'').trim();
+  if(!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip))return '';
+  const port=Number(report?.edgePort)||0;
+  return `http://{id}.${ip.replaceAll('.','-')}.sslip.io${port&&port!==80?':'+port:''}`;
+}
+function runnerPreviewEdgeLabel(report){
+  if(!report)return '未以 --preview-host 接入';
+  const verify=report.verify==='listening'?'校验已启用':report.verify==='waiting'?'校验等待设为预览主机':'校验未启动';
+  return `${report.caddyRunning?'Caddy 运行中':'Caddy 未运行'} · ${verify}`;
+}
+function runnerPreviewHostHTML(r){
+  const host=state.previewHost;
+  if(!host)return '';
+  const isHost=host.runnerId===r.id,report=r.previewHost,id=escapeHTML(r.id);
+  if(!isHost&&!report)return '';
+  const manage=!!host.canManage,blocker=runnerPreviewHostBlocker(r);
+  const base=isHost?(host.baseUrl||''):runnerPreviewDefaultBaseURL(report);
+  const healthy=report?.caddyRunning&&report?.verify==='listening';
+  const url=isHost&&manage
+    ?`<input class="runner-preview-url" type="text" value="${escapeHTML(base)}" data-preview-base-url="${id}" aria-label="预览访问地址模板" title="{id} 会替换为预览环境 ID；修改后回车保存" spellcheck="false">`
+    :`<code class="runner-preview-url" title="预览访问地址模板">${escapeHTML(base||'—')}</code>`;
+  const actions=!manage?'':isHost
+    ?`<button class="button ghost small runner-text-button" type="button" data-preview-rotate="${id}">轮换密钥</button><button class="button ghost small runner-text-button" type="button" data-preview-clear="${id}">取消预览主机</button>`
+    :`<button class="button hui-btn-soft small" type="button" ${blocker?`disabled title="${escapeHTML(blocker)}"`:''} data-preview-set="${id}">设为预览主机</button>`;
+  return `<div class="runner-preview-host${isHost?' is-host':''}">
+    <div class="runner-preview-host-head"><b>${isHost?'预览主机':'可作预览主机'}</b><span class="runner-preview-edge${healthy?' ok':''}">${escapeHTML(runnerPreviewEdgeLabel(report))}</span></div>
+    <div class="runner-preview-host-body">${url}${actions}</div>
+  </div>`;
+}
+function runnerPreviewHostStatusText(host){
+  if(!host)return '';
+  if(host.source==='env')return `预览主机：${host.runnerId||'未知'}（控制面环境变量配置）`;
+  if(!host.runnerId)return host.canManage?'未设置预览主机：勾选「作为预览主机」接入一台 Linux 机器后，在它的卡片上点「设为预览主机」':'';
+  return `预览主机：${host.runner?.name||host.runnerId} · ${host.baseUrl||''}`;
+}
+async function setPreviewHost(runnerId,baseUrl){
+  try{
+    state.previewHost=await api(`/api/runners/${encodeURIComponent(runnerId)}/preview-host`,{method:'PUT',body:JSON.stringify(baseUrl?{baseUrl}:{})});
+    toast(baseUrl?'访问地址已保存':'已设为预览主机，机器会在 30 秒内取到密钥','ok');renderRunnersView();
+  }catch(err){toast(err.message);refreshRunners(true)}
+}
+async function clearPreviewHost(runnerId){
+  if(!await afConfirm({title:'取消预览主机',message:'取消后 SOP 的「部署预览环境」节点会失败。已部署的预览环境留在这台机器上，重新设置预览主机后按规则自动清理。',confirmText:'取消预览主机',isDanger:true}))return;
+  try{
+    state.previewHost=await api(`/api/runners/${encodeURIComponent(runnerId)}/preview-host`,{method:'DELETE'});
+    toast('已取消预览主机','ok');renderRunnersView();
+  }catch(err){toast(err.message);refreshRunners(true)}
+}
+async function rotatePreviewHostSecret(runnerId){
+  if(!await afConfirm({title:'轮换预览密钥',message:'生成新密钥后，已打开的预览需要从 LoopForge 重新打开；机器会在 30 秒内取到新密钥。',confirmText:'轮换密钥'}))return;
+  try{
+    state.previewHost=await api(`/api/runners/${encodeURIComponent(runnerId)}/preview-host/rotate-secret`,{method:'POST',body:'{}'});
+    toast('密钥已轮换','ok');renderRunnersView();
+  }catch(err){toast(err.message);refreshRunners(true)}
 }
 async function setDefaultRunner(runnerId){
   try{

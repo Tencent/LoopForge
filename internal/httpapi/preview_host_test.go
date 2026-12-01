@@ -1,0 +1,223 @@
+package httpapi
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/engine"
+	"agentflow/internal/repo"
+
+	"github.com/gin-gonic/gin"
+)
+
+func TestPreviewHostSettingLifecycle(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	users := map[string]domain.User{}
+	for _, name := range []string{"ph-admin", "ph-member"} {
+		if err := st.PutUser(domain.User{LoginName: name}); err != nil {
+			t.Fatal(err)
+		}
+		users[name], _ = st.UserByLoginName(name)
+	}
+	if _, err := st.GrantPlatformAdmin("ph-admin"); err != nil {
+		t.Fatal(err)
+	}
+	session := func(id string) string {
+		plain := "afr_" + id
+		sum := sha256.Sum256([]byte(plain))
+		report := &domain.RunnerPreviewHost{HostIP: "192.0.2.10", EdgePort: 8088}
+		version := domain.RunnerVersionComposePreview
+		if id == "ph-old" {
+			version, report = domain.RunnerVersionFeishu, nil
+		}
+		if err := st.PutRunner(domain.Runner{ID: id, Status: domain.RunnerStatusOnline, RunnerVersion: version, SessionTokenHash: hex.EncodeToString(sum[:])}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetRunnerPreviewHost(id, report); err != nil {
+			t.Fatal(err)
+		}
+		return plain
+	}
+	hostToken, otherToken := session("ph-host"), session("ph-other")
+	session("ph-old")
+
+	eng := engine.New(st, nil)
+	d := &deps{repo: st, engine: eng}
+	runners := &runnersHandlers{deps: d}
+	h := &previewHostHandlers{deps: d, runners: runners}
+	call := func(user string, handler gin.HandlerFunc, method, id, body string) *httptest.ResponseRecorder {
+		c, rec := workbenchContext(users[user], method, "/", bytes.NewBufferString(body))
+		c.Params = gin.Params{{Key: "id", Value: id}}
+		handler(c)
+		return rec
+	}
+	view := func(rec *httptest.ResponseRecorder) previewHostView {
+		t.Helper()
+		var out previewHostView
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+			t.Fatalf("response = %d %s", rec.Code, rec.Body.String())
+		}
+		return out
+	}
+	runnerCall := func(token string, handler gin.HandlerFunc, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		c.Request.Header.Set("Authorization", "Bearer "+token)
+		handler(c)
+		return rec
+	}
+	selfConfig := func(token string) map[string]any {
+		t.Helper()
+		rec := runnerCall(token, h.selfConfig, "")
+		var out map[string]any
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("self config = %d %s", rec.Code, rec.Body.String())
+		}
+		return out
+	}
+	heartbeatVersion := func(token string) float64 {
+		t.Helper()
+		rec := runnerCall(token, runners.runnerHeartbeat, `{"status":"idle","previewHost":{"hostIp":"192.0.2.10","edgePort":8088,"caddyRunning":true,"verify":"waiting"}}`)
+		var out map[string]any
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+			t.Fatalf("heartbeat = %d %s", rec.Code, rec.Body.String())
+		}
+		version, _ := out["previewConfigVersion"].(float64)
+		return version
+	}
+
+	// Off: the problem points at the runners page.
+	if got := view(call("ph-member", h.get, http.MethodGet, "", "")); got.Enabled || got.Source != "" || got.CanManage || !strings.Contains(got.Problem, "设为预览主机") {
+		t.Fatalf("initial view = %+v", got)
+	}
+	if v := heartbeatVersion(hostToken); v != 0 {
+		t.Fatalf("heartbeat before designation = %v", v)
+	}
+	if r, _ := st.Runner("ph-host"); r.PreviewHost == nil || !r.PreviewHost.CaddyRunning || r.PreviewHost.ReportedAt.IsZero() {
+		t.Fatalf("heartbeat did not store the preview host report: %+v", r.PreviewHost)
+	}
+	if got := selfConfig(hostToken); got["previewHost"] != false || got["secret"] != nil {
+		t.Fatalf("self config before designation = %v", got)
+	}
+
+	// Only platform administrators, only 0.12.0+ runners.
+	if rec := call("ph-member", h.set, http.MethodPut, "ph-host", ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("member set = %d", rec.Code)
+	}
+	if rec := call("ph-admin", h.set, http.MethodPut, "ph-old", `{"baseUrl":"http://{id}.192-0-2-11.sslip.io:8088"}`); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), domain.RunnerVersionComposePreview) {
+		t.Fatalf("old runner set = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := call("ph-admin", h.set, http.MethodPut, "ph-host", `{"baseUrl":"http://fixed.example:8088"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad base url = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// The default URL comes from the reported host IP and edge port.
+	set := call("ph-admin", h.set, http.MethodPut, "ph-host", "")
+	got := view(set)
+	if !got.Enabled || got.Source != engine.ComposePreviewSourceSettings || got.BaseURL != "http://{id}.192-0-2-10.sslip.io:8088" || !got.SecretSet || got.Version != 1 || !got.CanManage || got.Runner == nil {
+		t.Fatalf("set view = %+v", got)
+	}
+	stored, _ := st.ComposePreviewHost()
+	if len(stored.Secret) != 64 || strings.Contains(set.Body.String(), stored.Secret) {
+		t.Fatalf("secret %d bytes, or leaked: %s", len(stored.Secret), set.Body.String())
+	}
+	if v := heartbeatVersion(hostToken); v != 1 {
+		t.Fatalf("host heartbeat version = %v", v)
+	}
+	if v := heartbeatVersion(otherToken); v != 0 {
+		t.Fatalf("other runner heartbeat version = %v", v)
+	}
+	if got := selfConfig(hostToken); got["previewHost"] != true || got["secret"] != stored.Secret || got["version"] != float64(1) {
+		t.Fatalf("host self config = %v", got)
+	}
+	if got := selfConfig(otherToken); got["previewHost"] != false || got["secret"] != nil {
+		t.Fatalf("other runner got the secret: %v", got)
+	}
+	if rec := runnerCall("afr_wrong", h.selfConfig, ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("bad session = %d", rec.Code)
+	}
+	for _, rec := range []*httptest.ResponseRecorder{call("ph-member", h.get, http.MethodGet, "", ""), call("ph-admin", h.get, http.MethodGet, "", "")} {
+		if strings.Contains(rec.Body.String(), stored.Secret) {
+			t.Fatal("GET /api/preview-host leaked the secret")
+		}
+	}
+
+	// Editing the URL keeps the secret; the version still moves.
+	got = view(call("ph-admin", h.set, http.MethodPut, "ph-host", `{"baseUrl":"http://{id}.preview.example:8088"}`))
+	if again, _ := st.ComposePreviewHost(); again.Secret != stored.Secret || got.Version != 2 || got.BaseURL != "http://{id}.preview.example:8088" {
+		t.Fatalf("url edit: %+v", got)
+	}
+
+	// Rotation: admins only, the current host only, new secret, version+1.
+	if rec := call("ph-member", h.rotate, http.MethodPost, "ph-host", ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("member rotate = %d", rec.Code)
+	}
+	if rec := call("ph-admin", h.rotate, http.MethodPost, "ph-other", ""); rec.Code != http.StatusConflict {
+		t.Fatalf("rotate other runner = %d", rec.Code)
+	}
+	rotated := call("ph-admin", h.rotate, http.MethodPost, "ph-host", "")
+	got = view(rotated)
+	after, _ := st.ComposePreviewHost()
+	if got.Version != 3 || after.Secret == stored.Secret || strings.Contains(rotated.Body.String(), after.Secret) {
+		t.Fatalf("rotate: %+v", got)
+	}
+	if v := heartbeatVersion(hostToken); v != 3 {
+		t.Fatalf("heartbeat after rotate = %v", v)
+	}
+
+	// Moving the host to another runner issues a new secret.
+	view(call("ph-admin", h.set, http.MethodPut, "ph-other", ""))
+	moved, _ := st.ComposePreviewHost()
+	if moved.RunnerID != "ph-other" || moved.Secret == after.Secret || moved.Version != 4 {
+		t.Fatalf("move: %+v", moved)
+	}
+	if got := selfConfig(hostToken); got["previewHost"] != false {
+		t.Fatalf("previous host still gets config: %v", got)
+	}
+
+	// Clear: admins only, the current host only.
+	if rec := call("ph-member", h.clear, http.MethodDelete, "ph-other", ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("member clear = %d", rec.Code)
+	}
+	if rec := call("ph-admin", h.clear, http.MethodDelete, "ph-host", ""); rec.Code != http.StatusConflict {
+		t.Fatalf("clear non-host = %d", rec.Code)
+	}
+	if got := view(call("ph-admin", h.clear, http.MethodDelete, "ph-other", "")); got.Enabled || got.RunnerID != "" {
+		t.Fatalf("clear view = %+v", got)
+	}
+	if v := heartbeatVersion(otherToken); v != 0 {
+		t.Fatalf("heartbeat after clear = %v", v)
+	}
+
+	// Environment variables win, and the page cannot change them.
+	eng.SetComposePreview(engine.ComposePreviewConfig{RunnerID: "ph-host", BaseURL: "http://{id}.env.example:8088", Secret: []byte(strings.Repeat("e", 32))})
+	if got := view(call("ph-admin", h.get, http.MethodGet, "", "")); got.Source != engine.ComposePreviewSourceEnv || got.CanManage || got.RunnerID != "ph-host" || got.Version == 0 {
+		t.Fatalf("env view = %+v", got)
+	}
+	if rec := call("ph-admin", h.set, http.MethodPut, "ph-other", ""); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "AGENTFLOW_COMPOSE_PREVIEW_") {
+		t.Fatalf("set under env = %d %s", rec.Code, rec.Body.String())
+	}
+	if got := selfConfig(hostToken); got["secret"] != strings.Repeat("e", 32) {
+		t.Fatalf("env host self config = %v", got)
+	}
+	// A runner that stops reporting has its report cleared.
+	if rec := runnerCall(hostToken, runners.runnerHeartbeat, `{"status":"idle"}`); rec.Code != http.StatusOK {
+		t.Fatalf("plain heartbeat = %d", rec.Code)
+	}
+	if r, _ := st.Runner("ph-host"); r.PreviewHost != nil {
+		t.Fatalf("report not cleared: %+v", r.PreviewHost)
+	}
+}

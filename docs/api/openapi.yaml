@@ -2899,6 +2899,68 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           description: Nothing was claimed — a deploy or teardown is still in progress, or the environment is already destroyed (error explains which). Failed teardowns and claims stuck past their timeout are taken over.
+  /api/preview-host:
+    get:
+      tags: [Runs]
+      operationId: getPreviewHost
+      description: The platform compose preview host. AGENTFLOW_COMPOSE_PREVIEW_* on the control plane (source env) take precedence over the runner chosen on the runners page (source settings). The secret is never returned; secretSet tells whether one exists. Any signed-in user may read it; canManage is true for platform administrators when the page setting is in effect.
+      responses:
+        "200":
+          $ref: "#/components/responses/PreviewHost"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/runners/{runnerId}/preview-host:
+    parameters:
+      - $ref: "#/components/parameters/RunnerId"
+    put:
+      tags: [Runs]
+      operationId: setPreviewHost
+      description: Make the runner the compose preview host, or change the URL template of the current host (platform administrators). The runner must report version 0.12.0 or later. baseUrl defaults to the current template of the same runner, else to http://{id}.<dashed host IP>.sslip.io:<edge port> from what a runner started with --preview-host reports. Choosing a different runner generates a new 32-byte secret; the runner fetches it with its own session within one heartbeat. Refused with 409 while AGENTFLOW_COMPOSE_PREVIEW_* configure the host.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                baseUrl: {type: string, description: "URL template containing {id} in the host name"}
+      responses:
+        "200":
+          $ref: "#/components/responses/PreviewHost"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+    delete:
+      tags: [Runs]
+      operationId: clearPreviewHost
+      description: Stop using the runner as the compose preview host (platform administrators). Compose preview nodes fail until a host is chosen again; liveEnvironments counts environments left on the runner, which the teardown sweep removes once a host is set again.
+      responses:
+        "200":
+          $ref: "#/components/responses/PreviewHost"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/runners/{runnerId}/preview-host/rotate-secret:
+    parameters:
+      - $ref: "#/components/parameters/RunnerId"
+    post:
+      tags: [Runs]
+      operationId: rotatePreviewHostSecret
+      description: Replace the secret shared with the preview host and increase the configuration version (platform administrators). The runner swaps it into its verify listener on the next heartbeat; open previews must be opened again from LoopForge.
+      responses:
+        "200":
+          $ref: "#/components/responses/PreviewHost"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /api/runs/{runId}/telemetry:
     parameters:
       - $ref: "#/components/parameters/RunId"
@@ -4040,6 +4102,11 @@ components:
       required: true
       schema:
         type: string
+    RunnerId:
+      name: runnerId
+      in: path
+      required: true
+      schema: {type: string}
     PreviewEnvId:
       name: envId
       in: path
@@ -4229,6 +4296,12 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
+    PreviewHost:
+      description: Platform compose preview host (never includes the secret)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/PreviewHost"
     PreviewEnvironmentList:
       description: Compose preview environments
       content:
@@ -4374,6 +4447,22 @@ components:
             items:
               $ref: "#/components/schemas/ScheduleJob"
   schemas:
+    PreviewHost:
+      type: object
+      required: [source, enabled, secretSet, version, canManage, minRunnerVersion]
+      properties:
+        source: {type: string, enum: ["", env, settings], description: "env: AGENTFLOW_COMPOSE_PREVIEW_* on the control plane; settings: chosen on the runners page; empty: not configured"}
+        enabled: {type: boolean}
+        problem: {type: string, description: Why compose previews are off}
+        runnerId: {type: string}
+        runner: {type: object, additionalProperties: true, description: "The host runner with its reported previewHost {hostIp, edgePort, caddyRunning, verify, configVersion, error, reportedAt}"}
+        baseUrl: {type: string}
+        secretSet: {type: boolean}
+        version: {type: integer, format: int64, description: Grows whenever the runner must fetch the secret again}
+        updatedAt: {type: string, format: date-time}
+        canManage: {type: boolean}
+        minRunnerVersion: {type: string}
+        liveEnvironments: {type: integer, description: "DELETE only: environments still on the runner"}
     PreviewEnvironment:
       type: object
       required: [id, projectId, repositoryId, runnerId, status, createdAt, updatedAt]

@@ -746,11 +746,12 @@
           <li><span class="runner-step-no">3</span><div><b>选择认证来源</b><small>Claude Code、Codex 和 Antigravity 可用账号登录</small></div></li>
         </ol>
         <div class="runner-command-box">
-          <pre id="bindCliCommand" class="mono">(curl -fsSL --connect-timeout 5 <span id="bindHttpsOrigin">https://</span>/runners/install.sh || curl -fsSL <span id="bindHttpOrigin">http://</span>/runners/install.sh ) | bash -s -- --server <span id="bindServerHost"></span> --token <span id="bindToken">生成中…</span> --service</pre>
+          <pre id="bindCliCommand" class="mono">(curl -fsSL --connect-timeout 5 <span id="bindHttpsOrigin">https://</span>/runners/install.sh || curl -fsSL <span id="bindHttpOrigin">http://</span>/runners/install.sh ) | bash -s -- --server <span id="bindServerHost"></span> --token <span id="bindToken">生成中…</span> --service<span id="bindPreviewHostFlag" hidden> --preview-host</span></pre>
           <button id="copyBindCommand" class="button dark small" type="button">复制命令</button>
         </div>
         <div class="runner-command-foot">
           <p class="runner-command-note"><span aria-hidden="true">✓</span>仅主动连接平台，不开放本机端口</p>
+          <label class="runner-preview-host-option" title="Linux + Docker 主机：runner 自动拉起边缘 Caddy（端口 8088），接入后由平台管理员在下方列表点「设为预览主机」"><input id="bindPreviewHost" type="checkbox">作为预览主机<small>Compose 预览环境 · Linux + Docker</small></label>
           <details class="runner-uninstall">
             <summary>卸载执行器</summary>
             <div class="runner-command-box compact">
@@ -761,7 +762,7 @@
         </div>
       </div>
 
-      <div class="runner-list-heading"><h2>我的机器</h2><span class="runner-count" id="runnerCount">0</span><p class="runner-pool-status" id="runnerPoolStatus" aria-live="polite"></p></div>
+      <div class="runner-list-heading"><h2>我的机器</h2><span class="runner-count" id="runnerCount">0</span><p class="runner-pool-status" id="runnerPoolStatus" aria-live="polite"></p><p class="runner-preview-host-status" id="runnerPreviewHostStatus" aria-live="polite" hidden></p></div>
       <div id="runnersList" class="runner-grid"></div>
     </section>
 

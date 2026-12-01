@@ -75,7 +75,7 @@ preview_teardown：`down -v --remove-orphans --rmi local`、删路由并 reload�
 
 ## 7. 控制面
 
-- 配置：`AGENTFLOW_COMPOSE_PREVIEW_RUNNER_ID`、`AGENTFLOW_COMPOSE_PREVIEW_BASE_URL`、`AGENTFLOW_COMPOSE_PREVIEW_SECRET`。缺任一项则功能关闭，compose 预览节点直接失败并说明缺什么。
+- 配置：「执行机器」页设为预览主机（§9），或 `AGENTFLOW_COMPOSE_PREVIEW_RUNNER_ID`、`AGENTFLOW_COMPOSE_PREVIEW_BASE_URL`、`AGENTFLOW_COMPOSE_PREVIEW_SECRET`（任一设置时以环境变量为准）。缺任一项则功能关闭，compose 预览节点直接失败并说明缺什么。
 - 数据：`PreviewsRepo` 新增 `preview_environments` 表：`id`(envId)、`project_id`、`issue_id`、`repository_id`、`runner_id`、`last_run_id`、`branch`、`sha`、`status`(deploying/ready/failed/destroying/destroyed)、`url`、`admin_password`、`last_error`、`deployed_at`、`destroyed_at`、`created_at`、`updated_at`。按仓库约定补 `migrations/NNN_*.sql`。
 - SOP 接入：`PreviewContract.Kind` 新增 `compose`（可选 `composeFile`）。启用后，复用现有合成预览节点的插入位置，节点执行改为：对 run 绑定的每个含 compose 文件的仓库，确保工作分支当前提交已推到远端，然后派发 `preview_deploy` 并等待；全部成功 → 节点成功并把 URL 写入节点输出；任一失败 → 节点失败（可重试）。仓库里没有 compose 文件 → 跳过该仓库并在日志说明。
 - 销毁触发：需求 MR 合并或关闭（`tracker/mr_delivery_sync.go` 观察到状态变化时）、需求转为 done/cancelled/closed、手动 `DELETE /api/preview-envs/:id`。销毁走 `preview_teardown`，成功后标记 destroyed。
@@ -85,3 +85,22 @@ preview_teardown：`down -v --remove-orphans --rmi local`、删路由并 reload�
 ## 8. 实测数据（PoC）
 
 merchant-hub：冷构建约 7 分钟，改前端后约 3.5 分钟，无改动重部署约 30 秒，同 SHA no-op 即时；空闲内存约 9 MB/容器。老内核（3.10）上 alpine + pnpm 11 的 SQLite 写入被默认 seccomp 拒绝，仓库 Dockerfile 需用 glibc 基础镜像。
+
+## 9. 预览主机接入（--preview-host）
+
+目标：接入一台预览主机只需三步——「执行机器」页勾选「作为预览主机」复制接入命令、在主机上执行、在列表里点「设为预览主机」。§6 的手工方式（自己起 Caddy、手配 AUTH_ADDR 与密钥）保留为附录（`deploy/preview-edge/README.md`）。
+
+runner（`--preview-host` 或 `LOOPFORGE_PREVIEW_HOST=1`；安装脚本 `--preview-host` 把 `-preview-host` 写进服务启动参数，`LOOPFORGE_PREVIEW_*` 写进服务环境）：
+
+1. 默认值：`ROOT=/srv/lfpreview`；`AUTH_ADDR=<docker bridge 网关>:<AUTH_UPSTREAM 的端口，默认 9001>`，网关取 `docker network inspect bridge` 的 IPv4 Gateway，读不到则报错退出；`AUTH_UPSTREAM=host.docker.internal:9001`；`LOOPFORGE_PREVIEW_EDGE_PORT` 默认 8088。显式设置的变量都优先。
+2. 边缘栈：`deploy/preview-edge/{compose.yaml,Caddyfile}` 经 `go:embed` 编进 runner，启动时原地写到 `<root>/edge/`，执行 `docker compose -p lf-preview-edge -f <root>/edge/compose.yaml up -d`（带 `LOOPFORGE_PREVIEW_ROOT`、`LF_PREVIEW_EDGE_PORT`）。compose 对未变化的配置不重建；Caddyfile 变化时 `caddy reload`；已有一个不是由它启动（compose working_dir 不同）的 `lf-caddy` 在运行时直接沿用。之后 `lf-caddy` 仍未运行则带 `docker logs` 报错退出。
+3. 密钥：未设置 `LOOPFORGE_PREVIEW_SECRET` 时 verify 照常绑定（端口冲突仍在启动时失败），在拿到密钥前对所有请求返回 503；心跳响应的 `previewConfigVersion` 变化时调用 `GET /runners/self/preview-config`（runner 会话鉴权）取密钥并原子替换，版本为 0 时丢弃密钥。被调度到 `preview_deploy` 而尚未拿到密钥时先强制拉取一次，仍没有则任务失败并说明。显式设置的密钥不拉取、不轮换。
+4. 心跳 `previewHost`：`hostIp`（主出口 IPv4）、`edgePort`、`caddyRunning`、`verify`（listening/waiting）、`configVersion`、`error`；控制面存入 `runners.preview_host`（JSON），runner 不再上报时清空。
+
+控制面：
+
+- 存储：`PreviewsRepo` 的 `compose_preview_hosts` 单行表（id `default`）：`runner_id`、`base_url`、`secret`、`version`（只增不减）、`updated_by`。迁移 `migrations/047_compose_preview_host.sql` 与 PostgreSQL 版，AutoMigrate 也会建。
+- 读取：`Engine.ComposePreview()` 是唯一入口。任一 `AGENTFLOW_COMPOSE_PREVIEW_*` 设置时以环境变量为准（版本取密钥的 HMAC 摘要，跨实例一致且不泄露密钥），否则读库。都没有时节点失败，提示「在执行机器页把一台以 --preview-host 接入的执行机器设为预览主机」。
+- API（平台管理员写，登录用户读）：`GET /api/preview-host`（不含密钥，只返回 `secretSet`）、`PUT /api/runners/{id}/preview-host`（`baseUrl` 可选，默认同一台机器的现值，否则由上报的 hostIp/edgePort 生成 `http://{id}.<短横线 IP>.sslip.io:<port>`；换一台机器时用 crypto/rand 生成新的 32 字节密钥）、`DELETE /api/runners/{id}/preview-host`、`POST /api/runners/{id}/preview-host/rotate-secret`。runner 版本低于 0.12.0 拒绝；环境变量生效时写接口返回 409。每次变更版本加一。密钥只出现在 `/runners/self/preview-config` 对当前预览主机的响应里。
+- Studio：接入命令区「作为预览主机」勾选追加 `--preview-host`；以 `--preview-host` 接入或当前为预览主机的机器卡片显示边缘状态与访问地址模板，平台管理员可「设为预览主机」「取消预览主机」「轮换密钥」并就地修改模板。
+- 取消预览主机后已部署的环境留在原机器，清理按环境记录的 `runner_id` 进行，重新设置预览主机后由清理任务回收。

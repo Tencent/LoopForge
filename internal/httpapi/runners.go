@@ -709,10 +709,11 @@ func (h *runnersHandlers) runnerHeartbeat(c *gin.Context) {
 		return
 	}
 	var input struct {
-		Status       string                 `json:"status"`
-		RunningTasks int                    `json:"runningTasks"`
-		Version      string                 `json:"version"`
-		Runtimes     []domain.RunnerRuntime `json:"runtimes"`
+		Status       string                    `json:"status"`
+		RunningTasks int                       `json:"runningTasks"`
+		Version      string                    `json:"version"`
+		Runtimes     []domain.RunnerRuntime    `json:"runtimes"`
+		PreviewHost  *domain.RunnerPreviewHost `json:"previewHost"`
 	}
 	if !decode(c, &input) {
 		return
@@ -723,7 +724,22 @@ func (h *runnersHandlers) runnerHeartbeat(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, map[string]any{"ok": true, "serverTime": now, "expiresAt": expires})
+	// Only --preview-host runners report this; clear it once they stop.
+	if input.PreviewHost != nil || runner.PreviewHost != nil {
+		if input.PreviewHost != nil {
+			input.PreviewHost.ReportedAt = now
+		}
+		if err := h.repo.SetRunnerPreviewHost(runner.ID, input.PreviewHost); err != nil {
+			c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+	}
+	response := map[string]any{"ok": true, "serverTime": now, "expiresAt": expires}
+	if h.engine != nil {
+		// A change tells the preview host to fetch /runners/self/preview-config.
+		response["previewConfigVersion"] = previewConfigVersion(h.engine.ComposePreview(), runner.ID)
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 // ---------- task collection (management) ----------

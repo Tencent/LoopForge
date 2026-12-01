@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"agentflow/internal/previewenv"
@@ -18,7 +19,9 @@ import (
 // /verify?env=<envId>). It checks gateway credentials locally with the secret
 // shared with the control plane; see docs/proposals/compose-preview-environments.md §5.
 type previewAuth struct {
-	secret []byte
+	// secret is swapped in place when the platform rotates it; nil while a
+	// --preview-host runner waits to be chosen as the preview host.
+	secret atomic.Pointer[[]byte]
 	nonces *previewenv.Nonces
 	now    func() time.Time
 
@@ -27,8 +30,23 @@ type previewAuth struct {
 }
 
 func newPreviewAuth(secret []byte) *previewAuth {
-	return &previewAuth{secret: secret, nonces: previewenv.NewNonces(), now: time.Now, access: map[string]time.Time{}}
+	a := &previewAuth{nonces: previewenv.NewNonces(), now: time.Now, access: map[string]time.Time{}}
+	a.setSecret(secret)
+	return a
 }
+
+// setSecret installs a new secret, or none (empty), without restarting the
+// listener. Tickets and cookies signed with the old secret stop working.
+func (a *previewAuth) setSecret(secret []byte) {
+	if len(secret) == 0 {
+		a.secret.Store(nil)
+		return
+	}
+	copied := append([]byte(nil), secret...)
+	a.secret.Store(&copied)
+}
+
+func (a *previewAuth) ready() bool { return a != nil && a.secret.Load() != nil }
 
 func (a *previewAuth) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/verify" || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
@@ -36,18 +54,26 @@ func (a *previewAuth) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	stored := a.secret.Load()
+	if stored == nil {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte("preview host is not configured yet\n"))
+		return
+	}
+	secret := *stored
 	// Only the env id Caddy wrote into the route counts, never the client's Host.
 	envID := r.URL.Query().Get("env")
 	now := a.now()
 	if cookie, err := r.Cookie(previewenv.CookieName); err == nil && envID != "" &&
-		previewenv.VerifyCookie(a.secret, cookie.Value, envID, now) == nil {
+		previewenv.VerifyCookie(secret, cookie.Value, envID, now) == nil {
 		a.touch(envID, now)
 		w.WriteHeader(http.StatusOK)
 		return
 	}
 	rest, ticket := previewenv.StripTicket(r.Header.Get("X-Forwarded-Uri"))
-	if ticket != "" && envID != "" && previewenv.VerifyTicket(a.secret, ticket, envID, now, a.nonces) == nil {
-		value, err := previewenv.MintCookie(a.secret, envID, now)
+	if ticket != "" && envID != "" && previewenv.VerifyTicket(secret, ticket, envID, now, a.nonces) == nil {
+		value, err := previewenv.MintCookie(secret, envID, now)
 		if err == nil {
 			a.touch(envID, now)
 			http.SetCookie(w, &http.Cookie{
@@ -108,13 +134,17 @@ func (d *Daemon) PreviewLastAccess() map[string]time.Time {
 // startPreviewAuth runs the verify listener until ctx ends when
 // PreviewAuthAddr is set. A short secret or an address that cannot be bound
 // is a configuration error: without the listener every preview answers 401,
-// so the runner must not keep running as if it were healthy.
+// so the runner must not keep running as if it were healthy. A
+// --preview-host runner without LOOPFORGE_PREVIEW_SECRET binds at once (so a
+// taken port still fails at startup) and answers 503 until it fetches the
+// secret from the platform.
 func (d *Daemon) startPreviewAuth(ctx context.Context) error {
 	addr := d.cfg.PreviewAuthAddr
 	if addr == "" {
 		return nil
 	}
-	if len(d.cfg.PreviewSecret) < previewenv.MinSecretLen {
+	waiting := d.cfg.PreviewHost && d.cfg.PreviewSecret == ""
+	if !waiting && len(d.cfg.PreviewSecret) < previewenv.MinSecretLen {
 		return fmt.Errorf("LOOPFORGE_PREVIEW_AUTH_ADDR is set but LOOPFORGE_PREVIEW_SECRET is shorter than %d bytes", previewenv.MinSecretLen)
 	}
 	listener, err := net.Listen("tcp", addr)
@@ -134,6 +164,10 @@ func (d *Daemon) startPreviewAuth(ctx context.Context) error {
 			log.Printf("preview verify listener: %v", err)
 		}
 	}()
-	log.Printf("preview verify listener on %s", listener.Addr())
+	if waiting {
+		log.Printf("preview verify listener on %s, waiting for a platform administrator to choose this runner as the preview host (执行机器 → 设为预览主机)", listener.Addr())
+	} else {
+		log.Printf("preview verify listener on %s", listener.Addr())
+	}
 	return nil
 }
