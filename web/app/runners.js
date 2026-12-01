@@ -34,6 +34,7 @@ let runnerRefreshRequest=0;
 const runnerRuntimeTests=new Set();
 const runnerAuthChanges=new Map();
 const runnerMaintenancePending=new Set();
+const runnerWorkspaceRootPending=new Set();
 const runnerPrivilegedSandboxPending=new Map();
 let runnerRuntimeMenu=null,runnerRuntimeTrigger=null;
 async function refreshRunners(silent){
@@ -229,6 +230,9 @@ function runnerCopyCommand(btn,text,message){
   if(!navigator.clipboard){failed();return}
   navigator.clipboard.writeText(text).then(done).catch(failed);
 }
+function runnerWorkspacePathValid(path){
+  return path.startsWith('/')&&!/[\x00-\x1f\x7f-\x9f]/.test(path);
+}
 function runnerProjectWritable(project){
   const userId=Number(state.currentUser?.id)||0;
   return !!(userId>0&&project&&!project.archivedAt&&(Number(project.ownerId)===userId||
@@ -268,6 +272,21 @@ function renderRunnersView(){
   const tokenSpan=$('#bindToken');
   if(tokenSpan)tokenSpan.textContent=state.runnerBindCode?.code||lfT('生成中…','Generating…');
   const copyBtn=$('#copyBindCommand');
+  const workspaceInput=$('#bindWorkspaceRoot');
+  const workspaceArg=$('#bindWorkspaceArg');
+  const workspaceError=$('#bindWorkspaceError');
+  if(workspaceInput&&workspaceArg&&workspaceError){
+    const syncWorkspaceArg=()=>{
+      const path=workspaceInput.value.trim()?workspaceInput.value:'';
+      const valid=!path||runnerWorkspacePathValid(path);
+      workspaceInput.setAttribute('aria-invalid',String(!valid));
+      workspaceError.hidden=valid;
+      workspaceArg.textContent=path&&valid?" --workspace '"+path.replaceAll("'","'\"'\"'")+"'":'';
+      if(copyBtn)copyBtn.disabled=!valid;
+    };
+    workspaceInput.oninput=syncWorkspaceArg;
+    syncWorkspaceArg();
+  }
   if(copyBtn)copyBtn.onclick=()=>{
     const text=$('#bindCliCommand')?.textContent||'';
     runnerCopyCommand(copyBtn,text,lfT('已复制，10 分钟内有效','Copied; valid for 10 minutes'));
@@ -342,6 +361,7 @@ function renderRunnersView(){
   const focusedMenu=document.activeElement?.dataset.runnerRuntimeMenu;
   const focusedUpdate=document.activeElement?.dataset.runnerCheckUpdate;
   const focusedShare=document.activeElement?.dataset.runnerShare;
+  const focusedWorkspaceRoot=document.activeElement?.dataset.runnerWorkspaceRoot;
   const focusedPrivilege=document.activeElement?.dataset.runnerPrivilegedSandbox;
   const focusedPlatform=document.activeElement?.hasAttribute('data-runner-platform-default');
   closeRunnerRuntimeMenu();
@@ -381,6 +401,7 @@ function renderRunnersView(){
         ${shared?`<span class="runner-limit-label">${runnerConcurrencyLabel(r)}</span>`:runnerRunLimitHTML(r)}
         ${runnerPrivilegedSandboxHTML(r,!shared)}
         <span class="runner-card-spacer"></span>
+        ${shared?'':`<button class="button ghost small runner-text-button" type="button" data-runner-workspace-root="${escapeHTML(r.id)}" aria-haspopup="dialog" ${r.status==='online'?'':'disabled'}>${lfT('工作区目录','Workspace root')}</button>`}
         ${shared?'':`<button class="button ghost small runner-text-button" type="button" data-runner-share="${escapeHTML(r.id)}" aria-haspopup="dialog">${lfT('共享项目','Shared projects')}${r.sharedProjectIds?.length?lfT(`（${r.sharedProjectIds.length}）`,` (${r.sharedProjectIds.length})`):''}</button>`}
         ${isPersonalDefault?'<button class="button ghost small runner-text-button" type="button" data-set-default="">清除个人默认</button>':''}
         ${shared||r.status==='online'?'':`<button class="button ghost small runner-text-button" type="button" data-remove-runner="${escapeHTML(r.id)}" title="机器已不再使用时移除绑定">移除</button>`}
@@ -402,6 +423,10 @@ function renderRunnersView(){
   });
   list.querySelectorAll('[data-set-project-default]').forEach(btn=>{
     btn.onclick=()=>setDefaultRunner(btn.dataset.setProjectDefault,projectId);
+  });
+  list.querySelectorAll('[data-runner-workspace-root]').forEach(button=>{
+    button.onclick=()=>editRunnerWorkspaceRoot(button.dataset.runnerWorkspaceRoot);
+    if(!button.disabled&&button.dataset.runnerWorkspaceRoot===focusedWorkspaceRoot)button.focus({preventScroll:true});
   });
   list.querySelectorAll('[data-runner-share]').forEach(btn=>{
     btn.onclick=()=>editRunnerSharing(runners.find(r=>r.id===btn.dataset.runnerShare));
@@ -451,6 +476,39 @@ function renderRunnersView(){
   if(!runnerRefreshTimer)runnerRefreshTimer=setInterval(()=>{
     if(!document.hidden&&activeViewName()==='runners'&&!runnerRuntimeTrigger&&!$('#confirmModal.open')&&!document.activeElement?.matches?.('[data-runner-run-limit],[data-platform-run-limit],[data-runner-auth],[data-runner-key-help]'))refreshRunners(true);
   },15000);
+}
+async function editRunnerWorkspaceRoot(runnerId){
+  if(runnerWorkspaceRootPending.has(runnerId))return;
+  runnerWorkspaceRootPending.add(runnerId);
+  const endpoint=`/api/runners/${encodeURIComponent(runnerId)}/workspace-root`;
+  try{
+    const {path:current}=await api(endpoint,{silent:true});
+    let value=current;
+    let message=lfT('保存后，新建工作区使用此目录。已有工作区沿用各自的路径。','New workspaces use this folder after saving. Existing workspaces keep their paths.');
+    for(;;){
+      value=await afPrompt({
+        title:lfT('更改工作区根目录','Change workspace root'),
+        label:lfT('执行机器上的绝对路径','Absolute path on the execution machine'),
+        message,defaultValue:value,confirmText:lfT('保存','Save')
+      });
+      if(value===null||value===current)return;
+      if(!runnerWorkspacePathValid(value)){
+        message=lfT('请输入执行机器上的绝对路径。','Enter an absolute path on the execution machine.');
+        continue;
+      }
+      try{
+        await api(endpoint,{method:'PUT',body:JSON.stringify({path:value}),silent:true});
+        toast(lfT('工作区根目录已更新','Workspace root updated'),'ok');
+        return;
+      }catch(err){message=err.message}
+    }
+  }catch(err){
+    toast(err.code==='runner_workspace_root_upgrade_required'
+      ?lfT('请先更新 Runner，再在线修改工作区根目录','Update the Runner to change its workspace root online')
+      :err.message,'err');
+  }finally{
+    runnerWorkspaceRootPending.delete(runnerId);
+  }
 }
 async function editRunnerSharing(runner){
   const projects=(state.data.projects||[]).filter(runnerProjectWritable);

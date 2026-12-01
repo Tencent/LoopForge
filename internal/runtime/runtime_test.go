@@ -760,6 +760,56 @@ func TestAgentFlowGitExcludeSurvivesStashUntracked(t *testing.T) {
 	}
 }
 
+func TestAgentFlowGitExcludeSurvivesStashInLinkedWorktree(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	main := t.TempDir()
+	testRuntimeGit(t, main, "init", "-b", "main", "--template=")
+	testRuntimeGit(t, main, "config", "user.email", "agentflow@test.local")
+	testRuntimeGit(t, main, "config", "user.name", "AgentFlow Test")
+	testRuntimeGit(t, main, "commit", "--allow-empty", "-m", "baseline")
+	sharedExclude := filepath.Join(main, ".git", "info", "exclude")
+	putSecurityFixture(t, sharedExclude, "local-build/\n")
+
+	workspace := filepath.Join(t.TempDir(), "linked")
+	testRuntimeGit(t, main, "worktree", "add", "--detach", workspace, "HEAD")
+	gitFilePath := filepath.Join(workspace, ".git")
+	gitFile, err := os.ReadFile(gitFilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ignore := filepath.Join(workspace, ".agentflow", ".gitignore")
+	putSecurityFixture(t, ignore, "# existing local rules\n*.tmp")
+	if err := EnsureControlRoot(workspace); err != nil {
+		t.Fatal(err)
+	}
+	rules, err := os.ReadFile(ignore)
+	if err != nil || !strings.HasPrefix(string(rules), "# existing local rules\n*.tmp\n") {
+		t.Fatalf("worktree ignore rules lost existing contents: %q, %v", rules, err)
+	}
+	if err := EnsureControlRoot(workspace); err != nil {
+		t.Fatal(err)
+	}
+	checkSecurityFixture(t, ignore, string(rules))
+	checkSecurityFixture(t, gitFilePath, string(gitFile))
+	checkSecurityFixture(t, sharedExclude, "local-build/\n")
+
+	hookRel := ".agentflow/hooks/fixture"
+	hookPath := filepath.Join(workspace, hookRel)
+	putSecurityFixture(t, hookPath, "runtime hook")
+	putSecurityFixture(t, filepath.Join(workspace, "source.txt"), "source")
+	testRuntimeGit(t, workspace, "check-ignore", "--", hookRel, ".agentflow/.gitignore")
+	testRuntimeGit(t, workspace, "add", "--all")
+	if staged := testRuntimeGit(t, workspace, "diff", "--cached", "--name-only"); staged != "source.txt" {
+		t.Fatalf("unexpected staged paths: %s", staged)
+	}
+	testRuntimeGit(t, workspace, "stash", "push", "-u", "-m", "agentflow-linked-worktree")
+	checkSecurityFixture(t, hookPath, "runtime hook")
+	if status := testRuntimeGit(t, workspace, "status", "--short"); status != "" {
+		t.Fatalf("worktree is dirty after stash: %s", status)
+	}
+}
+
 func testRuntimeGit(t *testing.T, workspace string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", workspace}, args...)...)

@@ -1800,4 +1800,7 @@ Object.assign(window.LF_I18N_EN, {
   "节点已跳过": "Step skipped",
   "该步骤负责选择下游分支，必须重试以生成有效路由。": "This step picks the downstream branch; retry it to produce a valid route.",
   "该脚本节点负责选路，必须重试以生成有效路由后才能继续": "This script step picks the branch; retry it to produce a valid route before continuing",
+  "工作区根目录（可选）": "Workspace root (optional)",
+  "安装时设为初始目录。接入后可在执行机器卡片上更改新工作区的默认目录。": "Sets the initial directory at installation. Open the connected machine’s card to change the default for new workspaces.",
+  "请输入执行机器上的绝对路径。": "Enter an absolute path on the execution machine.",
 });
