@@ -1763,3 +1763,8 @@ Object.assign(window.LF_I18N_EN, {
   "说明本次调整，供订阅项目决定是否升级": "Describe this change so subscribing projects can decide whether to upgrade",
   "订阅版本对比": "Subscription version comparison",
 });
+Object.assign(window.LF_I18N_EN, {
+  "交付快照": "Delivery snapshot",
+  "查看原图": "View full image",
+  "预览已过期，静态包已按 TTL 回收；以上为交付完成时自动保存的页面快照。": "The preview has expired and the static bundle was recycled at TTL. Below is the page snapshot captured automatically at delivery time.",
+});

@@ -5,6 +5,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"strings"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/preview"
@@ -239,8 +240,48 @@ func publicPreview(p domain.RunPreview) map[string]any {
 		"createdAt":      p.CreatedAt,
 		"updatedAt":      p.UpdatedAt,
 	}
+	if p.ScreenshotKey != "" {
+		out["screenshotUrl"] = "/api/runs/" + p.RunID + "/preview/screenshot"
+		out["screenshotAt"] = p.ScreenshotAt
+	}
 	if p.ErrorText != "" {
 		out["error"] = p.ErrorText
 	}
 	return out
+}
+
+// runPreviewScreenshot serves the delivered-screenshot PNG for a run. Unlike
+// the bundle it stays available after the preview expires, so the Run
+// overview can still show what was delivered.
+func (h *previewsHandlers) runPreviewScreenshot(c *gin.Context) {
+	svc := h.engine.Preview()
+	if svc == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "preview is not enabled"})
+		return
+	}
+	runID := c.Param("id")
+	if _, ok := h.repo.Run(runID); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "run not found"})
+		return
+	}
+	p, ok := h.repo.PreviewByRun(runID)
+	if !ok || strings.TrimSpace(p.ScreenshotKey) == "" {
+		c.JSON(http.StatusNotFound, gin.H{"error": "preview screenshot not found"})
+		return
+	}
+	file, _, err := svc.Store().Open(c.Request.Context(), p.ScreenshotKey)
+	if err != nil {
+		log.Printf("preview screenshot %s: open blob: %v", runID, err)
+		c.JSON(http.StatusNotFound, gin.H{"error": "preview screenshot not found"})
+		return
+	}
+	defer file.Close()
+	c.Header("Content-Type", "image/png")
+	c.Header("Cache-Control", "private, no-store")
+	c.Header("X-Content-Type-Options", "nosniff")
+	modTime := p.ScreenshotAt
+	if modTime.IsZero() {
+		modTime = p.UpdatedAt
+	}
+	http.ServeContent(c.Writer, c.Request, "preview-screenshot.png", modTime, file)
 }

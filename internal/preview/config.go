@@ -20,6 +20,11 @@ const (
 	DefaultFinalizeAfter  = 15 * time.Minute
 	DefaultSessionTTL     = 30 * time.Minute
 	DefaultIdleGCInterval = time.Minute
+
+	DefaultScreenshotWidth   = 1440
+	DefaultScreenshotHeight  = 900
+	DefaultScreenshotTimeout = 15 * time.Second
+	MaxScreenshotBytes       = 12 << 20
 )
 
 // Config is the control-plane preview policy. Defaults are conservative and
@@ -35,6 +40,19 @@ type Config struct {
 	DefaultRetention    time.Duration
 	FinalizationTimeout time.Duration
 	SessionTTL          time.Duration
+
+	// Screenshot capture (Phase 1.5): after a bundle is ready, a headless
+	// Chromium renders the gateway URL once and the PNG is stored in the
+	// same blob store so the Run overview can still show the delivery after
+	// the bundle expires. Capture stays opt-in: it only runs when a base
+	// URL is configured and a browser binary is found, and it never blocks
+	// the preview lifecycle.
+	ScreenshotDisabled bool
+	ScreenshotBaseURL  string
+	ScreenshotBin      string
+	ScreenshotWidth    int
+	ScreenshotHeight   int
+	ScreenshotTimeout  time.Duration
 }
 
 func LoadConfig() Config {
@@ -70,6 +88,26 @@ func LoadConfig() Config {
 	if scheme, host, ok := SplitPublicURL(cfg.PublicURL); ok {
 		cfg.PublicScheme = scheme
 		cfg.PublicHost = host
+	}
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("AGENTFLOW_PREVIEW_SCREENSHOT"))) {
+	case "off", "false", "0", "disabled":
+		cfg.ScreenshotDisabled = true
+	}
+	if cfg.ScreenshotBaseURL == "" {
+		cfg.ScreenshotBaseURL = strings.TrimSpace(os.Getenv("AGENTFLOW_PREVIEW_SCREENSHOT_BASE_URL"))
+	}
+	if cfg.ScreenshotBaseURL != "" {
+		cfg.ScreenshotBaseURL = strings.TrimRight(cfg.ScreenshotBaseURL, "/")
+	}
+	cfg.ScreenshotBin = strings.TrimSpace(os.Getenv("AGENTFLOW_PREVIEW_SCREENSHOT_BIN"))
+	if cfg.ScreenshotWidth <= 0 {
+		cfg.ScreenshotWidth = intFromEnv("AGENTFLOW_PREVIEW_SCREENSHOT_WIDTH", DefaultScreenshotWidth)
+	}
+	if cfg.ScreenshotHeight <= 0 {
+		cfg.ScreenshotHeight = intFromEnv("AGENTFLOW_PREVIEW_SCREENSHOT_HEIGHT", DefaultScreenshotHeight)
+	}
+	if cfg.ScreenshotTimeout <= 0 {
+		cfg.ScreenshotTimeout = durationFromEnv("AGENTFLOW_PREVIEW_SCREENSHOT_TIMEOUT", DefaultScreenshotTimeout)
 	}
 	return cfg
 }

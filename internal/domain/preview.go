@@ -210,6 +210,7 @@ type RunPreview struct {
 	BackendURL        string    `json:"backendUrl,omitempty"`
 	OwnerRunnerID     string    `json:"ownerRunnerId,omitempty"`
 	ScreenshotKey     string    `json:"screenshotKey,omitempty"`
+	ScreenshotAt      time.Time `json:"screenshotAt,omitempty"`
 	ErrorText         string    `json:"errorText,omitempty"`
 	UploadTokenHash   string    `json:"-"`
 	UploadMaxBytes    int64     `json:"-"`

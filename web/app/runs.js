@@ -1445,6 +1445,9 @@ function previewPaneHTML(run){
     return `<div class="workspace-unavailable"><span>◇</span><b>已跳过前端预览</b><p>${escapeHTML(info.error||'该仓库没有可构建的前端工程。')}</p><small>业务交付结果不受影响，主流程已成功结束。</small></div>`;
   }
   if(info.status==='expired'||info.status==='deleted'){
+    if(info.screenshotUrl){
+      return `<section class="run-preview-pane"><div class="run-preview-toolbar"><span>交付快照 · ${escapeHTML(info.screenshotAt?new Date(info.screenshotAt).toLocaleString():'')}</span><button type="button" class="button ghost small" data-preview-screenshot-open>查看原图</button></div><div class="run-preview-screenshot"><img src="${escapeHTML(info.screenshotUrl)}" alt="交付时预览快照" loading="lazy" data-preview-screenshot-img></div><p class="run-preview-note">预览已过期，静态包已按 TTL 回收；以上为交付完成时自动保存的页面快照。</p></section>`;
+    }
     return `<div class="workspace-unavailable"><span>◇</span><b>预览已过期</b><p>该交付物已超过 TTL，静态包已被回收。</p></div>`;
   }
   if(info.status!=='ready'){
@@ -1545,6 +1548,8 @@ function bindPreviewPane(run,pane){
   pane.querySelector('[data-preview-refresh]')?.addEventListener('click',()=>{stopPreviewPoll();state.runPreview=null;loadRunPreview(run.id)});
   pane.querySelector('[data-preview-copy]')?.addEventListener('click',()=>{const url=state.runPreview?.session?.url;if(url)copyText(url,'预览地址已复制')});
   pane.querySelector('[data-preview-open]')?.addEventListener('click',()=>{const url=state.runPreview?.session?.url;if(url)window.open(url,'_blank','noopener')});
+  pane.querySelector('[data-preview-screenshot-open]')?.addEventListener('click',()=>{const url=state.runPreview?.info?.screenshotUrl;if(url)window.open(url,'_blank','noopener')});
+  pane.querySelector('[data-preview-screenshot-img]')?.addEventListener('click',()=>{const url=state.runPreview?.info?.screenshotUrl;if(url)window.open(url,'_blank','noopener')});
   pane.querySelector('[data-preview-backend-edit]')?.addEventListener('click',()=>editPreviewBackend(run));
 }
 async function downloadRunPreview(runId,button){
