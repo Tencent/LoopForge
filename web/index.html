@@ -12,14 +12,14 @@
   <link rel="stylesheet" href="/app/hui-controls.css">
   <link rel="stylesheet" href="/styles.css?v=20261031v1">
   <link rel="stylesheet" href="/assets.css?v=20260823v1">
-  <link rel="stylesheet" href="/platform.css?v=20261121settingsrows">
+  <link rel="stylesheet" href="/platform.css?v=20261127toasthome">
   <link rel="stylesheet" href="/observability.css?v=20261031metrics2">
   <link rel="stylesheet" href="/artifacts.css?v=20261122artifactfeedback">
   <link rel="stylesheet" href="/sops.css?v=20261030cards1">
   <link rel="stylesheet" href="/sync.css?v=20261021schedule1">
   <link rel="stylesheet" href="/access.css?v=20261031v1">
   <link rel="stylesheet" href="/product-v3.css?v=20261030runs1">
-  <link rel="stylesheet" href="/product-v4.css?v=20261123run-eval">
+  <link rel="stylesheet" href="/product-v4.css?v=20261201-workspace-location">
   <link rel="stylesheet" href="/app/harness-ui.css?v=20261031req1">
   <link rel="stylesheet" href="/app/project-credentials.css">
   <link rel="stylesheet" href="/assistant-models.css">
@@ -511,6 +511,13 @@
               <select id="workflowSandbox" class="select flow-select"></select>
               <div class="flow-field-hint">本次运行的所有节点共用所选沙箱。选「由 Agent 选择」后，每次运行按项目和任务决定。</div>
             </div>
+            <div class="flow-field-wrap">
+              <label for="workflowBrowserVerification" class="flow-field-label">
+                浏览器验证
+                <input id="workflowBrowserVerification" type="checkbox" role="switch" aria-describedby="workflowBrowserVerificationHint" disabled>
+              </label>
+              <div id="workflowBrowserVerificationHint" class="flow-field-hint">开启后为 LOOP 中的 Agent 准备 Chromium 和 Playwright MCP。</div>
+            </div>
             <div id="workflowProjectCredentials" class="flow-field-wrap" hidden>
               <div class="flow-field-label">项目凭据</div>
               <div class="project-credential-choices" data-workflow-credential-list role="group" aria-label="项目凭据"></div>
@@ -585,7 +592,7 @@
             <div class="fd-pal-group" data-pal-group="collab"><div class="fd-pal-gh">协作</div>
               <div class="fd-pal-item" role="button" tabindex="0" draggable="true" data-add="approval" data-tip="人工门禁"><span class="fd-tile t-approval" data-fd-ic="shield"></span><div class="fd-pal-text"><b>人工门禁</b><small>停下等待人工确认</small></div><span class="fd-grip" data-fd-ic="grip" data-s="14"></span></div>
             </div>
-            <div class="fd-pal-empty" id="flowPaletteEmpty" hidden></div>
+            <div class="fd-pal-empty" id="flowPaletteEmpty" data-i18n-data hidden></div>
           </div>
           <div class="fd-pal-foot"><span data-fd-ic="hand" data-s="13"></span><span>拖到画布放置，或点击添加</span></div>
         </aside>
@@ -678,7 +685,7 @@
             <button id="newProject" class="button primary" type="button">＋ 新建项目</button>
           </div>
         </header>
-        <div class="pa-toolbar"><span>共 <b id="projectAdminCount">0</b> 个项目</span><div class="pa-seg" id="projectAdminFilters" role="tablist" aria-label="项目筛选"><button type="button" role="tab" data-project-filter="all">全部</button><button type="button" role="tab" data-project-filter="mine">我参与的</button><button type="button" role="tab" data-project-filter="setup">待完善</button></div></div>
+        <div class="pa-toolbar"><span>共 <b id="projectAdminCount">0</b> 个项目</span><div class="pa-seg" id="projectAdminFilters" role="tablist" aria-label="项目筛选"><button type="button" role="tab" data-project-filter="mine">我参与的</button><button type="button" role="tab" data-project-filter="setup">待完善</button><button type="button" role="tab" data-project-filter="all">全部</button></div></div>
         <div id="projectAdminList"></div>
       </div>
       <div id="projectDetailView" class="pa-level" hidden>
@@ -810,8 +817,14 @@
           <li><span class="runner-step-no">2</span><div><b>执行接入命令</b><small>绑定码 10 分钟有效</small></div></li>
           <li><span class="runner-step-no">3</span><div><b>选择认证来源</b><small>Claude Code、Codex 和 Antigravity 可用账号登录</small></div></li>
         </ol>
+        <label class="runner-workspace-field" for="bindWorkspaceRoot">
+          <span>工作区根目录（可选）</span>
+          <input id="bindWorkspaceRoot" type="text" placeholder="/mnt/loopforge-workspaces" autocomplete="off" spellcheck="false" aria-describedby="bindWorkspaceHint" aria-errormessage="bindWorkspaceError">
+        </label>
+        <p class="runner-workspace-hint" id="bindWorkspaceHint">安装时设为初始目录。接入后可在执行机器卡片上更改新工作区的默认目录。</p>
+        <p class="runner-workspace-error" id="bindWorkspaceError" role="status" hidden>请输入执行机器上的绝对路径。</p>
         <div class="runner-command-box">
-          <pre id="bindCliCommand" class="mono">(curl -fsSL --connect-timeout 5 <span id="bindHttpsOrigin">https://</span>/runners/install.sh || curl -fsSL <span id="bindHttpOrigin">http://</span>/runners/install.sh) | bash -s -- --server <span id="bindServerHost"></span> --token <span id="bindToken">生成中…</span> --service</pre>
+          <pre id="bindCliCommand" class="mono">curl -fsSL '<span id="bindInstallURL"></span>' | bash -s -- --server '<span id="bindServerURL"></span>' --token <span id="bindToken">生成中…</span> --service<span id="bindWorkspaceArg" data-i18n-data></span></pre>
           <button id="copyBindCommand" class="button dark small" type="button">复制命令</button>
         </div>
         <div class="runner-command-foot">
@@ -819,7 +832,7 @@
           <details class="runner-uninstall">
             <summary>卸载执行器</summary>
             <div class="runner-command-box compact">
-              <pre class="mono">(curl -fsSL --connect-timeout 5 <span id="uninstallHttpsOrigin">https://</span>/runners/install.sh || curl -fsSL <span id="uninstallHttpOrigin">http://</span>/runners/install.sh) | bash -s -- --uninstall</pre>
+              <pre id="uninstallCliCommand" class="mono">curl -fsSL '<span id="uninstallInstallURL"></span>' | bash -s -- --uninstall</pre>
               <button id="copyUninstallCommand" class="button ghost small" type="button">复制</button>
             </div>
           </details>
@@ -830,7 +843,7 @@
         <div class="runner-dispatch-copy">
           <div class="runner-dispatch-head">
             <span class="runner-dispatch-label" id="runnerDispatchLabel">当前执行调度</span>
-            <p class="runner-pool-status" id="runnerPoolStatus" aria-live="polite"></p>
+            <p class="runner-pool-status" id="runnerPoolStatus" aria-live="polite" data-i18n-data></p>
           </div>
           <p class="runner-dispatch-hint" id="runnerDispatchHint" hidden></p>
         </div>
@@ -1444,9 +1457,9 @@
   <script src="/app/assistant-settings.js"></script>
   <script src="/app/flow-history.js?v=20261030fd2"></script>
   <script src="/app/flow-viewport.js?v=20261125arrange"></script>
-  <script src="/app/flow-palette.js?v=20261126publish"></script>
+  <script src="/app/flow-palette.js?v=20261129i18n"></script>
   <script src="/app/knowledge-refs.js"></script>
-  <script src="/app/flows.js?v=20261125publish"></script>
+  <script src="/app/flows.js?v=20261129i18n"></script>
   <script src="/app/agents.js"></script>
   <script src="/app/mcp.js"></script>
   <script src="/app/assets.js"></script>
@@ -1477,7 +1490,7 @@
   <script src="/app/evolution-review.js?v=20261125rsi7"></script>
   <script src="/app/evolution-story.js?v=20261125rsi7"></script>
   <script src="/app/evolution-home.js?v=20261125rsi8"></script>
-  <script src="/app/evolution-sop.js?v=20261126rsi19"></script>
+  <script src="/app/evolution-sop.js?v=20261127rsi22"></script>
   <script src="/app/start.js"></script>
   </div>
   </div>

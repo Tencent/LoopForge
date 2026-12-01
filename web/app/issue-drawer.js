@@ -748,15 +748,16 @@ function conversationRepoCards(issue,data){
     const root=safeURL(String(c.webUrl||'').trim().replace(/\.git$/,'').replace(/\/+$/,''));
     const ns=c.path&&lower(c.path).endsWith(`/${lower(c.name)}`)?c.path.slice(0,-c.name.length):'';
     const nameHTML=`${ns?`<span>${escapeHTML(ns)}</span>`:''}<b>${escapeHTML(c.name)}</b>`;
-    const name=root&&root!=='#'?`<a class="conv-repo-name" href="${escapeHTML(root)}" ${newTab} title="在${platform}打开仓库 ${escapeHTML(c.path||c.name)}">${nameHTML}</a>`:`<div class="conv-repo-name">${nameHTML}</div>`;
+    const repoPath=c.path||c.name;
+    const name=root&&root!=='#'?`<a class="conv-repo-name" href="${escapeHTML(root)}" ${newTab} title="${escapeHTML(lfT(`在${platform}打开仓库 ${repoPath}`,`Open repository ${repoPath} in ${platform}`))}">${nameHTML}</a>`:`<div class="conv-repo-name">${nameHTML}</div>`;
     const badge=mr?`<span class="hui-badge" data-size="sm" data-tone="${conversationMRBadgeTone[state]||'neutral'}"><span class="hui-badge-label">${mrWord} ${escapeHTML(deliveryMRStateText[state]||'状态未知')}</span></span>`
       :`<span class="hui-badge" data-size="sm" data-tone="${directPush?'info':'muted'}"><span class="hui-badge-label">${directPush?'已直推':`未提交 ${mrWord}`}</span></span>`;
-    const work=c.work?(links.tree?`<a class="conv-branch" href="${escapeHTML(safeURL(links.tree))}" ${newTab} title="在${platform}打开分支 ${escapeHTML(c.work)}">${escapeHTML(c.work)}</a>`:`<span class="conv-branch">${escapeHTML(c.work)}</span>`):'<span class="conv-branch is-empty">没有工作分支记录</span>';
+    const work=c.work?(links.tree?`<a class="conv-branch" href="${escapeHTML(safeURL(links.tree))}" ${newTab} data-i18n-data data-i18n-data-attrs="title" title="${escapeHTML(lfT(`在${platform}打开分支 ${c.work}`,`Open branch ${c.work} in ${platform}`))}">${escapeHTML(c.work)}</a>`:`<span class="conv-branch" data-i18n-data>${escapeHTML(c.work)}</span>`):'<span class="conv-branch is-empty">没有工作分支记录</span>';
     const tail=!target?'':target===c.work?'<span class="conv-flow-note">直接提交在这个分支上</span>':`<span class="conv-arrow" aria-hidden="true">→</span><span class="conv-branch is-base" title="目标分支">${escapeHTML(target)}</span>`;
     const flow=`<div class="conv-repo-flow">${work}${tail}</div>`;
     const acts=[
       ...c.mrs.map(m=>{const ref=deliveryMRRef(m),word=deliveryMRWord(m);return `<a class="button ghost small" href="${escapeHTML(safeURL(m.url))}" ${newTab}>${escapeHTML(ref?`${word} ${ref}`:`打开 ${word}`)} ↗</a>`}),
-      links.compare?`<a class="button ghost small" href="${escapeHTML(safeURL(links.compare))}" ${newTab} title="${escapeHTML(target)}...${escapeHTML(c.work)}">查看改动 ↗</a>`:''
+      links.compare?`<a class="button ghost small" href="${escapeHTML(safeURL(links.compare))}" ${newTab} data-i18n-data-attrs="title" title="${escapeHTML(target)}...${escapeHTML(c.work)}">查看改动 ↗</a>`:''
     ].filter(Boolean).join('');
     return `<div class="conv-repo"><div class="conv-repo-head">${name}${badge}</div>${flow}${acts?`<div class="conv-repo-actions">${acts}</div>`:''}</div>`;
   }).join('')}</div>`;
@@ -820,7 +821,7 @@ function sopPane(issue,data){
     const wf=(state.data.workflows||[]).find(w=>w.id===lane.workflowId);
     const laneRun=lane.latestRunId?(state.data.runs||[]).find(r=>r.id===lane.latestRunId):null;
     const open=openId===lane.workflowId;
-    const stageRows=(stages,depth)=>(stages||[]).map(n=>`<div class="node-progress-row${depth?' is-child-stage':''}"${depth?` style="padding-left:${depth*20}px"`:''}><span class="node-name">${depth?'└ ':''}${escapeHTML(n.name||n.nodeId)}</span><div class="node-progress-track"><i style="width:${n.status==='succeeded'||n.status==='failed'?100:n.status==='running'||n.status==='waiting_approval'?55:0}%;background:${n.status==='succeeded'?'#34d399':n.status==='failed'?'#f87171':n.status==='waiting_approval'?'#fbbf24':n.status==='running'?'#5b8cff':'#64748b'}"></i></div><span class="status ${n.status}" style="flex-shrink:0">${statusText(n.status)||'未开始'}</span>${n.childRunId?`<button type="button" class="button ghost small" data-open-run="${escapeHTML(n.childRunId)}" title="查看这个子 LOOP 的运行">查看</button>`:''}${!depth&&!issueManuallyClosed(issue)&&!issueTrackerClosed(issue)&&canRerunFromHere(laneRun,n.nodeId)?`<button type="button" class="button ghost small" data-rerun-from-here="${escapeHTML(n.nodeId)}" data-run="${escapeHTML(lane.latestRunId)}">从这里重跑</button>`:''}</div>${stageRows(n.children,depth+1)}`).join('');
+    const stageRows=(stages,depth)=>(stages||[]).map(n=>`<div class="node-progress-row${depth?' is-child-stage':''}"${depth?` style="padding-left:${depth*20}px"`:''}><span class="node-name">${depth?'└ ':''}${escapeHTML(n.name||n.nodeId)}</span><div class="node-progress-track"><i style="width:${['succeeded','failed','skipped'].includes(n.status)?100:n.status==='running'||n.status==='waiting_approval'?55:0}%;background:${n.status==='succeeded'?'#34d399':n.status==='failed'?'#f87171':n.status==='waiting_approval'?'#fbbf24':n.status==='running'?'#5b8cff':'#64748b'}"></i></div><span class="status ${n.status}" style="flex-shrink:0">${statusText(n.status)||'未开始'}</span>${n.childRunId?`<button type="button" class="button ghost small" data-open-run="${escapeHTML(n.childRunId)}" title="查看这个子 LOOP 的运行">查看</button>`:''}${!depth&&!issueManuallyClosed(issue)&&!issueTrackerClosed(issue)&&canRerunFromHere(laneRun,n.nodeId)?`<button type="button" class="button ghost small" data-rerun-from-here="${escapeHTML(n.nodeId)}" data-run="${escapeHTML(lane.latestRunId)}">从这里重跑</button>`:''}</div>${stageRows(n.children,depth+1)}`).join('');
     const nodeRows=stageRows(plannedSOPNodes(lane,wf),0);
     const singleSOP=effectiveIssueSOPBindings(issue).length<=1;
     const actionWorkflow=singleSOP&&String(issue.workflowId||'').trim()?issue.workflowId:lane.workflowId;
@@ -915,6 +916,7 @@ function acceptancePane(issue,data){
   const nodes=wf?.nodes||[];
   const gates=nodesInExecutionOrder(wf).map(n=>{const nr=run.nodes?.[n.id]||{},agent=(state.data.agents||[]).find(a=>a.id===n.agentId),verif=roleGates(agent);const isApproval=n.type==='approval';const manual=verif.some(g=>g.mode==='manual');const commands=verif.filter(g=>g.mode==='command');let verdict='—';
     if(nr.status==='succeeded')verdict=isApproval?'已批准':(commands.length||manual)?'门禁通过':'完成';
+    if(nr.status==='skipped')verdict=statusText(nr.status);
     if(nr.status==='waiting_approval')verdict=turnsExhausted(nr)?'等待确认是否重试':(isApproval?'等待人工判断':'等待人工验收');
     if(nr.status==='failed')verdict='门禁失败';
     if(nr.status==='running')verdict='执行中';
@@ -932,7 +934,7 @@ function formatActivityTime(ts){
 function activityEventLabel(type){
   return ({
     'run.started':'开始执行','run.failed':'执行失败','run.succeeded':'执行完成','run.cancelled':'已取消',
-    'node.started':'节点开始','node.failed':'节点失败','node.retry':'准备重试','node.succeeded':'节点完成','node.passed':'人工通过节点',
+    'node.started':'节点开始','node.failed':'节点失败','node.retry':'准备重试','node.succeeded':'节点完成','node.skipped':'节点已跳过','node.passed':'人工通过节点',
     'task.created':'创建任务'
   }[type]||String(type||'').replace(/^node\./,'节点 · ').replace(/^run\./,'运行 · '));
 }
@@ -981,7 +983,17 @@ function activityPane(issue,data){
   for(const item of [task,data.deletionTask].filter((t,i,all)=>t&&all.findIndex(x=>x?.id===t.id)===i)){
     items.push({t:new Date(item.createdAt).getTime(),type:'task.created',label:item.id===data.deletionTask?.id?'阻止删除的任务':'创建任务',detail:`${taskStatusLabel(item.status)} · ${item.id}${item.agentId?' · '+item.agentId:''}`});
   }
-  for(const e of run?.events||[])items.push({t:new Date(e.timestamp).getTime(),type:e.type||'',label:activityEventLabel(e.type),detail:e.message||''});
+  const recordedSkips=new Set();
+  for(const e of run?.events||[]){
+    items.push({t:new Date(e.timestamp).getTime(),type:e.type||'',label:activityEventLabel(e.type),detail:e.message||''});
+    if(e.type==='node.skipped')recordedSkips.add(e.nodeId);
+  }
+  const nodeNames=new Map((run?.workflowSnapshot?.nodes||[]).map(node=>[node.id,node.name||node.id]));
+  for(const [id,node] of Object.entries(run?.nodes||{})){
+    if(node?.status!=='skipped'||!node.finishedAt||recordedSkips.has(id))continue;
+    const detail=[nodeNames.get(id)||id,node.skipReason].filter(Boolean).join(' · ');
+    items.push({t:new Date(node.finishedAt).getTime(),type:'node.skipped',label:activityEventLabel('node.skipped'),detail});
+  }
   items.sort((a,b)=>b.t-a.t);
   const rows=items.map(e=>{
     const fail=/fail|error/i.test(e.type);

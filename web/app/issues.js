@@ -101,6 +101,18 @@ function normalizeIssueTitleSearch(value){
   return String(value||'').normalize('NFKC').toLocaleLowerCase().replace(/[\s\p{P}\p{S}]+/gu,'');
 }
 
+// issueKeyFor is the requirement key shown everywhere (list, drawer, runs,
+// approvals, search): 工蜂 and GitHub issues keep their tracker #iid, TAPD
+// stories their TAPD ID, platform requirements <project key>-<number>.
+// Tracker-synced issues store the tracker number in issue.number, so the
+// project-key form would collide with platform requirements of the same number.
+function issueKeyFor(issue,project){
+  const ref=issue?.externalRef;
+  if((issue?.source==='gongfeng'||issue?.source==='github')&&ref?.externalIid)return `#${ref.externalIid}`;
+  if(issue?.source==='tapd'&&ref?.externalId)return String(ref.externalId);
+  return `${project?.key||'ISS'}-${issue?.number||''}`;
+}
+
 function issueMatchesQuery(issue,project,query){
   const raw=String(query||'').trim().toLocaleLowerCase();
   if(!raw)return true;
@@ -108,13 +120,16 @@ function issueMatchesQuery(issue,project,query){
   const titleTokens=raw.split(/[\s\p{P}\p{S}]+/u).map(normalizeIssueTitleSearch).filter(Boolean);
   if(normalizedQuery&&normalizedTitle.includes(normalizedQuery))return true;
   if(titleTokens.length&&titleTokens.every(token=>normalizedTitle.includes(token)))return true;
-  const key=`${project?.key||'ISS'}-${issue?.number||''}`,external=issue?.externalRef?.externalId||issue?.externalRef?.externalIid||'';
+  const key=issueKeyFor(issue,project),external=issue?.externalRef?.externalId||issue?.externalRef?.externalIid||'';
   return `${key} ${title} ${issue?.description||''} ${external}`.toLocaleLowerCase().includes(raw);
 }
 
 function filteredIssues(){
   const projects=state.data.projects||[];
-  let issues=(state.data.issues||[]).filter(i=>!state.projectFilter||i.projectId===state.projectFilter);
+  const accessibleProjectIds=new Set(projects.map(p=>p.id));
+  let issues=state.projectFilter
+    ?(state.data.issues||[]).filter(i=>i.projectId===state.projectFilter)
+    :(state.data.issues||[]).filter(i=>!i.projectId||accessibleProjectIds.has(i.projectId));
   if(state.sourceFilter)issues=issues.filter(i=>(i.source||'local')===state.sourceFilter);
   if(state.issueStatusFilter)issues=issues.filter(i=>issueMatchesStatusFilter(i,state.issueStatusFilter));
   if(state.issueAssigneeFilter){
@@ -136,7 +151,10 @@ function filteredIssues(){
 function renderIssues(){
   const tapdImport=document.querySelector("#importTAPDIssue");if(tapdImport)tapdImport.hidden=!currentProject()?.tapdWorkspaceId;
   watchClarifyingIssues();
-  const projectIssues=(state.data.issues||[]).filter(i=>!state.projectFilter||i.projectId===state.projectFilter);
+  const accessibleProjectIds=new Set((state.data.projects||[]).map(p=>p.id));
+  const projectIssues=state.projectFilter
+    ?(state.data.issues||[]).filter(i=>i.projectId===state.projectFilter)
+    :(state.data.issues||[]).filter(i=>!i.projectId||accessibleProjectIds.has(i.projectId));
   renderProjectContext(projectIssues);
   renderIssueAssigneeFilter(projectIssues);
   const statusSel=$('#issueStatusFilter');if(statusSel&&statusSel.value!==state.issueStatusFilter)statusSel.value=state.issueStatusFilter||'';
@@ -154,8 +172,9 @@ function renderIssues(){
     bindIssueSelection(visibleIssues);
     return;
   }
-  const emptyTitle=state.issueRunFilter==='attention'?'没有需要介入的工作项':state.issueRunFilter==='mr'?'没有待处理 MR 的需求':'当前项目没有匹配的工作项';
-  const emptyHint=state.issueRunFilter==='attention'?'待确认澄清结论、门禁失败、运行失败或已中断的工作项会显示在这里。':state.issueRunFilter==='mr'?'已提 MR 但还没合入的需求会显示在这里。':'从 GitHub 同步，或在本平台新建需求。';
+  const noProjects=!(state.data.projects||[]).length;
+  const emptyTitle=noProjects?'暂无已加入的项目':state.issueRunFilter==='attention'?'没有需要介入的工作项':state.issueRunFilter==='mr'?'没有待处理 MR 的需求':'当前项目没有匹配的工作项';
+  const emptyHint=noProjects?'请先在「项目配置」中新建项目，或切换到「全部」申请加入已有项目。':state.issueRunFilter==='attention'?'待确认澄清结论、门禁失败、运行失败或已中断的工作项会显示在这里。':state.issueRunFilter==='mr'?'已提 MR 但还没合入的需求会显示在这里。':'从 GitHub 同步，或在本平台新建需求。';
   const keyWidth=issueKeyColumnWidth(paged.items);
   const pager=pagerHTML('issues',paged)||(paged.total?`<nav class="pager pager-summary" aria-label="分页"><span class="pager-meta">共 ${paged.total} 条</span></nav>`:'');
   board.innerHTML=`<div class="issue-table-card"><div class="issue-table-scroll"><div class="issue-table${state.issueSelectionMode?' issue-table-selectable':''}" data-page-anchor="issues" style="--issue-col-key:${keyWidth}"><div class="issue-table-row issue-table-head" role="row">${state.issueSelectionMode?`<div class="issue-select-cell">${issueSelectAllCheckbox('全选本页可删除的需求')}</div>`:''}<span>编号</span><span>标题</span><span>来源</span><span>责任人</span><span>仓库</span><span>优先级</span><span>关联 LOOP</span><span>当前环节</span><span>进度</span><span>操作</span></div><div class="issue-table-body">${paged.items.map(issueRow).join('')||`<div class="issue-table-empty">${huiIcon('search')}<b>${emptyTitle}</b><p>${emptyHint}</p></div>`}</div></div></div>${pager}</div>`;
@@ -184,7 +203,7 @@ function issueKanbanCard(i){
   const cardTone=needsConfirm?' needs-confirm':(isFailed?' needs-attention':'');
   return `<article class="kanban-card${cardTone}" draggable="true" data-id="${escapeHTML(i.id)}">
     <div class="kanban-card-top"><b>${escapeHTML(key)}</b>${issueSelectionCheckbox(i)}</div>
-    <h4 title="${escapeHTML(i.title)}">${issueTitleMarkup(i.title)}</h4>
+    <h4 title="${escapeHTML(i.title)}" data-i18n-data>${issueTitleMarkup(i.title)}</h4>
     <div class="kanban-card-meta">
       ${issuePriorityMarkup(i.priority)}
       <span class="kanban-stage ${stage.key}" title="${escapeHTML(stage.hint||'')}">${issueStageBadge(stage)}</span>
@@ -330,10 +349,7 @@ function issueMatchesStatusFilter(issue,filter){
 function issuePriorityLabel(value){return ({urgent:'紧急',high:'高',medium:'中',low:'低'}[value]||value||'—')}
 function taskStatusLabel(value){return ({queued:'排队中',dispatched:'已调度',running:'运行中',completed:'已完成',failed:'失败',cancelled:'已取消'}[value]||value||'—')}
 function issueKeyLabel(i){
-  if(i.source==='gongfeng'&&i.externalRef?.externalIid) return `#${i.externalRef.externalIid}`;
-  if(i.source==='tapd'&&i.externalRef?.externalId) return String(i.externalRef.externalId);
-  const p=(state.data.projects||[]).find(x=>x.id===i.projectId);
-  return `${p?.key||'ISS'}-${i.number||''}`;
+  return issueKeyFor(i,(state.data.projects||[]).find(x=>x.id===i?.projectId));
 }
 function issueKeyMarkup(i){
   const raw=String(issueKeyLabel(i)||'');
@@ -497,7 +513,7 @@ function openIssue(issue=null){
   renderIssueRepositoryBranchInputs(f.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),selectedIssueRepositoryIds(),v.repositoryBranches||{[v.repositoryId]:storedIssueWorkBranch(v)});
   f.elements.projectId.onchange=()=>{fillIssueRepositories(f.elements.projectId.value);fillIssueAssignees(f.elements.projectId.value,'');renderIssueRepositoryBranchInputs(f.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),selectedIssueRepositoryIds(),{})};
   $('#issueRepoChecks').onchange=refreshIssueBaseBranchInput;
-  $('#issueModalTitle').textContent=issue?`${(projects.find(p=>p.id===v.projectId)?.key||'ISS')}-${v.number} ${v.title}`:'新建工作项';
+  $('#issueModalTitle').textContent=issue?`${issueKeyFor(v,projects.find(p=>p.id===v.projectId))} ${v.title}`:'新建工作项';
   const task=(state.data.tasks||[]).find(t=>t.id===v.latestTaskId);
   let stateHtml=task?`最近任务 ${escapeHTML(task.id)} · ${taskStatusLabel(task.status)} · Run ${escapeHTML(task.runId)}`:'';
   if(v.automationState==='ignored')stateHtml+=`${stateHtml?'<br>':''}定时 LOOP：<b>已忽略</b>`;
@@ -858,13 +874,29 @@ function runNodeChoices(r){
   const seen=new Set();
   const out=[];
   const upstreamReady=id=>{
+    const node=defs.find(n=>n.id===id),incoming=(wf.edges||[]).map((edge,index)=>({...edge,index})).filter(e=>e.target===id);
+    let selected=0,skipped=0;
+    for(const edge of incoming){
+      const upstream=r.nodes?.[edge.source];
+      if(upstream?.status==='skipped'){skipped++;continue}
+      if(upstream?.status!=='succeeded')return false;
+      const source=defs.find(n=>n.id===edge.source);
+      if(edge.condition||source?.defaultTarget===id){
+        const decision=upstream.routeDecision;
+        if(!decision)return false;
+        const key=decision.edgeKeyVersion? (edge.id?'id:'+edge.id:'index:'+edge.index):String(edge.index);
+        if(!decision?.selectedEdges?.[key]){skipped++;continue}
+      }
+      selected++;
+    }
+    if(incoming.length&&(node?.joinRule==='none_failed_min_one_success'?selected===0:skipped>0))return false;
     const visited=new Set([id]);
     const queue=[id];
     while(queue.length){
       const target=queue.shift();
       for(const edge of wf.edges||[]){
         if(edge.target!==target||visited.has(edge.source))continue;
-        if(r.nodes?.[edge.source]?.status!=='succeeded')return false;
+        if(!['succeeded','skipped'].includes(r.nodes?.[edge.source]?.status))return false;
         visited.add(edge.source);
         queue.push(edge.source);
       }

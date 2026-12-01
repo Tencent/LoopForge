@@ -709,32 +709,47 @@ func (h *assistantHandlers) workbenchReferences(c *gin.Context) {
 		}
 		out = append(out, domain.AssistantReference{Type: kind, ID: id, Name: name, ProjectID: objectProject, ProjectName: projectNames[objectProject]})
 	}
-	for _, v := range h.repo.Agents() {
-		add("agent", v.ID, v.Name, v.ProjectID, v.Shared)
+	// A typed lookup (the confirmation card names one LOOP, repository or
+	// target at a time) reads only that kind's table.
+	wants := func(kind string) bool { return kindFilter == "" || kindFilter == kind }
+	if wants("agent") {
+		for _, v := range h.repo.Agents() {
+			add("agent", v.ID, v.Name, v.ProjectID, v.Shared)
+		}
 	}
-	for _, v := range h.repo.Workflows() {
-		add("sop", v.ID, v.Name, v.ProjectID, v.Shared || v.Generic)
+	if wants("sop") {
+		for _, v := range h.repo.Workflows() {
+			add("sop", v.ID, v.Name, v.ProjectID, v.Shared || v.Generic)
+		}
 	}
-	for _, v := range h.repo.Skills() {
-		add("skill", v.ID, v.Name, v.ProjectID, v.Shared)
+	if wants("skill") {
+		for _, v := range h.repo.Skills() {
+			add("skill", v.ID, v.Name, v.ProjectID, v.Shared)
+		}
 	}
-	for _, v := range h.repo.Issues() {
-		add("issue", v.ID, v.Title, v.ProjectID, false)
+	if wants("issue") {
+		for _, v := range h.repo.Issues() {
+			add("issue", v.ID, v.Title, v.ProjectID, false)
+		}
 	}
-	filter := domain.AnalyticsFilter{}
-	if !global {
-		filter.ProjectID = project
+	if wants("run") {
+		filter := domain.AnalyticsFilter{}
+		if !global {
+			filter.ProjectID = project
+		}
+		runs, err := h.repo.RunSummariesFor(filter, "")
+		if err != nil {
+			c.JSON(500, gin.H{"error": "读取运行失败"})
+			return
+		}
+		for _, v := range runs {
+			add("run", v.ID, v.WorkflowSnapshot.Name+" · "+v.ID, v.ExecutionContext.ProjectID, false)
+		}
 	}
-	runs, err := h.repo.RunSummariesFor(filter, "")
-	if err != nil {
-		c.JSON(500, gin.H{"error": "读取运行失败"})
-		return
-	}
-	for _, v := range runs {
-		add("run", v.ID, v.WorkflowSnapshot.Name+" · "+v.ID, v.ExecutionContext.ProjectID, false)
-	}
-	for _, v := range h.repo.Repositories() {
-		add("repository", v.ID, v.Name, v.ProjectID, false)
+	if wants("repository") {
+		for _, v := range h.repo.Repositories() {
+			add("repository", v.ID, v.Name, v.ProjectID, false)
+		}
 	}
 	sortAssistantReferences(out)
 	if global {
@@ -1485,8 +1500,11 @@ func (h *assistantHandlers) downloadAttachment(c *gin.Context) {
 			// changes, so a matching validator can be answered without decoding the image again.
 			if attachmentETagMatches(c.Request.Header.Values("If-None-Match"), thumbTag) {
 				c.Header("ETag", thumbTag)
-				c.Status(http.StatusNotModified)
-				c.Writer.WriteHeaderNow()
+				// ServeContent reads only the first If-None-Match line. Pass the matched tag
+				// so it checks higher-priority preconditions without reading the image.
+				req := c.Request.Clone(c.Request.Context())
+				req.Header.Set("If-None-Match", thumbTag)
+				http.ServeContent(c.Writer, req, "", info.ModTime(), bytes.NewReader(nil))
 				return
 			}
 			thumb := h.attachmentThumbnail(ownerID, id, file, info.Size())
