@@ -2972,7 +2972,7 @@ paths:
     put:
       tags: [Runs]
       operationId: setPreviewHost
-      description: Make the runner the compose preview host, or change the URL template of the current host (platform administrators). The runner must report version 0.12.0 or later. baseUrl defaults to the current template of the same runner, else to http://{id}.<dashed host IP>.sslip.io:<edge port> from what a runner started with --preview-host reports. Choosing a different runner generates a new 32-byte secret; the runner fetches it with its own session within one heartbeat. Refused with 409 while AGENTFLOW_COMPOSE_PREVIEW_* configure the host.
+      description: Make the runner the compose preview host, or change the URL template of the current host (platform administrators). The runner must report version 0.14.2 or later. baseUrl defaults to the current template of the same runner, else to http://{id}.<dashed host IP>.sslip.io:<edge port> from what a runner started with --preview-host reports. Choosing a different runner generates a new 32-byte secret; the runner fetches it with its own session within one heartbeat. Refused with 409 while AGENTFLOW_COMPOSE_PREVIEW_* configure the host.
       requestBody:
         required: false
         content:

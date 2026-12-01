@@ -101,7 +101,7 @@ runner（`--preview-host` 或 `LOOPFORGE_PREVIEW_HOST=1`；安装脚本 `--previ
 
 - 存储：`PreviewsRepo` 的 `compose_preview_hosts` 单行表（id `default`）：`runner_id`、`base_url`、`secret`、`version`（只增不减）、`updated_by`。迁移 `migrations/047_compose_preview_host.sql` 与 PostgreSQL 版，AutoMigrate 也会建。
 - 读取：`Engine.ComposePreview()` 是唯一入口。任一 `AGENTFLOW_COMPOSE_PREVIEW_*` 设置时以环境变量为准（版本取密钥的 HMAC 摘要，跨实例一致且不泄露密钥），否则读库。都没有时节点失败，提示「在执行机器页把一台以 --preview-host 接入的执行机器设为预览主机」。
-- API（平台管理员写，登录用户读）：`GET /api/preview-host`（不含密钥，只返回 `secretSet`）、`PUT /api/runners/{id}/preview-host`（`baseUrl` 可选，默认同一台机器的现值，否则由上报的 hostIp/edgePort 生成 `http://{id}.<短横线 IP>.sslip.io:<port>`；换一台机器时用 crypto/rand 生成新的 32 字节密钥）、`DELETE /api/runners/{id}/preview-host`、`POST /api/runners/{id}/preview-host/rotate-secret`。runner 版本低于 0.12.0 拒绝；环境变量生效时写接口返回 409。每次变更版本加一。密钥只出现在 `/runners/self/preview-config` 对当前预览主机的响应里。
+- API（平台管理员写，登录用户读）：`GET /api/preview-host`（不含密钥，只返回 `secretSet`）、`PUT /api/runners/{id}/preview-host`（`baseUrl` 可选，默认同一台机器的现值，否则由上报的 hostIp/edgePort 生成 `http://{id}.<短横线 IP>.sslip.io:<port>`；换一台机器时用 crypto/rand 生成新的 32 字节密钥）、`DELETE /api/runners/{id}/preview-host`、`POST /api/runners/{id}/preview-host/rotate-secret`。runner 版本低于 0.14.2 拒绝；环境变量生效时写接口返回 409。每次变更版本加一。密钥只出现在 `/runners/self/preview-config` 对当前预览主机的响应里。
 - Studio：接入命令区「作为预览主机」勾选追加 `--preview-host`；以 `--preview-host` 接入或当前为预览主机的机器卡片显示边缘状态与访问地址模板，平台管理员可「设为预览主机」「取消预览主机」「轮换密钥」并就地修改模板。
 - 换主机：部署 claim（`ClaimPreviewEnvironmentDeploy`）拒绝 `runner_id` 不同且未 destroyed 的记录（`ErrPreviewEnvOnOtherRunner`）；引擎的共用 claim 先向记录里的旧 runner 同步派发 `preview_teardown`，成功后再在新主机 claim。旧 runner 离线、未注册或销毁失败时部署失败，提示「旧预览主机 X 上的环境尚未清理」，不改写 `runner_id`。
 - 清理任务不再要求已设置预览主机：teardown 一律派发到记录里的 `runner_id`，取消预览主机后已结束需求的环境照常回收。

@@ -1491,8 +1491,8 @@ func (d *Daemon) defaultWorkspace(taskID string) string {
 }
 
 // runnerVersion is reported at registration; it matches the module build.
-// RunnerVersionComposePreview (0.12.0) also includes the session reclaim
-// proof of RunnerVersionSessionReclaim (0.11.4).
+// RunnerVersionComposePreview (0.14.2) also includes Feishu (0.14.0) and the
+// session reclaim proof of RunnerVersionSessionReclaim (0.14.1).
 var runnerVersion = domain.RunnerVersionComposePreview
 
 // Version returns the runner build version reported at registration.

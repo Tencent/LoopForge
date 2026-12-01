@@ -36,20 +36,20 @@ assert.equal(context.runnerPreviewDefaultBaseURL({hostIp: '192.0.2.10', edgePort
 assert.equal(context.runnerPreviewDefaultBaseURL({hostIp: '2001:db8::1', edgePort: 8088}), '');
 
 const report = {hostIp: '192.0.2.10', edgePort: 8088, caddyRunning: true, verify: 'waiting'};
-const runner = {id: 'r1', runnerVersion: '0.12.0', previewHost: report};
-context.state.previewHost = {source: '', runnerId: '', canManage: true, minRunnerVersion: '0.12.0'};
+const runner = {id: 'r1', runnerVersion: '0.14.2', previewHost: report};
+context.state.previewHost = {source: '', runnerId: '', canManage: true, minRunnerVersion: '0.14.2'};
 let card = context.runnerPreviewHostHTML(runner);
 assert.match(card, /data-preview-set="r1"/);
 assert.doesNotMatch(card, /disabled/);
 assert.match(card, /http:\/\/\{id\}\.192-0-2-10\.sslip\.io:8088/);
 assert.match(card, /Caddy 运行中 · 校验等待设为预览主机/);
 // Old runners cannot be chosen, with the API's reason.
-card = context.runnerPreviewHostHTML({...runner, runnerVersion: '0.11.3'});
-assert.match(card, /disabled title="执行机器版本 0\.11\.3 过低，需升级至 0\.12\.0 及以上才能设为预览主机"/);
+card = context.runnerPreviewHostHTML({...runner, runnerVersion: '0.14.1'});
+assert.match(card, /disabled title="执行机器版本 0\.14\.1 过低，需升级至 0\.14\.2 及以上才能设为预览主机"/);
 // A runner that was not started with --preview-host gets no section.
-assert.equal(context.runnerPreviewHostHTML({id: 'r2', runnerVersion: '0.12.0'}), '');
+assert.equal(context.runnerPreviewHostHTML({id: 'r2', runnerVersion: '0.14.2'}), '');
 // The current host: editable URL, rotate and clear.
-context.state.previewHost = {source: 'settings', runnerId: 'r1', baseUrl: 'http://{id}.preview.example:8088', canManage: true, minRunnerVersion: '0.12.0', runner: {name: 'edge-1'}};
+context.state.previewHost = {source: 'settings', runnerId: 'r1', baseUrl: 'http://{id}.preview.example:8088', canManage: true, minRunnerVersion: '0.14.2', runner: {name: 'edge-1'}};
 card = context.runnerPreviewHostHTML({...runner, previewHost: {...report, verify: 'listening'}});
 assert.match(card, /data-preview-base-url="r1"/);
 assert.match(card, /data-preview-rotate="r1"/);
@@ -60,15 +60,15 @@ assert.match(context.runnerPreviewHostStatusText(context.state.previewHost), /�
 context.state.previewHost = {...context.state.previewHost, canManage: false};
 card = context.runnerPreviewHostHTML(runner);
 assert.doesNotMatch(card, /data-preview-(set|rotate|clear|base-url)/);
-context.state.previewHost = {source: 'env', runnerId: 'other', canManage: false, minRunnerVersion: '0.12.0'};
+context.state.previewHost = {source: 'env', runnerId: 'other', canManage: false, minRunnerVersion: '0.14.2'};
 assert.match(context.runnerPreviewHostBlocker(runner), /AGENTFLOW_COMPOSE_PREVIEW_/);
 assert.match(context.runnerPreviewHostStatusText(context.state.previewHost), /环境变量/);
 
 // S2: explicit-secret runners cannot be chosen; an out-of-date host is flagged.
-context.state.previewHost = {source: '', runnerId: '', canManage: true, minRunnerVersion: '0.12.0'};
+context.state.previewHost = {source: '', runnerId: '', canManage: true, minRunnerVersion: '0.14.2'};
 card = context.runnerPreviewHostHTML({...runner, status: 'online', previewHost: {...report, secretSource: 'explicit'}});
 assert.match(card, /disabled title="这台机器配置了 LOOPFORGE_PREVIEW_SECRET/);
-const hostView = {source: 'settings', runnerId: 'r1', baseUrl: 'http://{id}.x.sslip.io', canManage: true, minRunnerVersion: '0.12.0', version: 3};
+const hostView = {source: 'settings', runnerId: 'r1', baseUrl: 'http://{id}.x.sslip.io', canManage: true, minRunnerVersion: '0.14.2', version: 3};
 context.state.previewHost = hostView;
 card = context.runnerPreviewHostHTML({...runner, status: 'online', previewHost: {...report, verify: 'listening', configVersion: 2}});
 assert.match(card, /密钥未同步/);

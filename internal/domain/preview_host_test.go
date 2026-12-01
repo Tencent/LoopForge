@@ -22,7 +22,7 @@ func TestDefaultPreviewBaseURLAndHostBlocker(t *testing.T) {
 		}
 	}
 	if (Runner{RunnerVersion: RunnerVersionComposePreview}).PreviewHostBlocker() != "" {
-		t.Fatal("0.12.0 runner refused")
+		t.Fatal("0.14.2 runner refused")
 	}
 	if reason := (Runner{RunnerVersion: RunnerVersionFeishu}).PreviewHostBlocker(); !strings.Contains(reason, RunnerVersionComposePreview) {
 		t.Fatalf("old runner reason = %q", reason)

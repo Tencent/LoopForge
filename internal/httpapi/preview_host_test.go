@@ -116,7 +116,7 @@ func TestPreviewHostSettingLifecycle(t *testing.T) {
 		t.Fatalf("self config before designation = %v", got)
 	}
 
-	// Only platform administrators, only 0.12.0+ runners.
+	// Only platform administrators, only 0.14.2+ runners.
 	if rec := call("ph-member", h.set, http.MethodPut, "ph-host", ""); rec.Code != http.StatusForbidden {
 		t.Fatalf("member set = %d", rec.Code)
 	}
