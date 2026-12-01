@@ -126,6 +126,9 @@ func (d *Daemon) readRunnerWorkspace(ctx context.Context, request domain.RunnerW
 	if request.Operation == domain.RunnerWorkspaceOperationConversationCLI {
 		return d.conversationProcess(ctx, request)
 	}
+	if request.Operation == domain.RunnerWorkspaceOperationGrokAccountProbe {
+		return d.grokAccountProbe(ctx, request.Query)
+	}
 	if request.Operation == domain.RunnerWorkspaceOperationLoginModels {
 		return d.runnerLoginModels(ctx, request.ModelProvider)
 	}

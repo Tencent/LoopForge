@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -24,12 +25,13 @@ func (h *runnersHandlers) runnerRuntimeTest(c *gin.Context) {
 	var input struct {
 		RunnerID string `json:"runnerId"`
 		Provider string `json:"provider"`
+		Action   string `json:"action"`
 	}
 	if !decode(c, &input) {
 		return
 	}
 	provider := strings.TrimSpace(input.Provider)
-	if provider != assistantEngineCodeBuddy && !slices.Contains(assistantCLIEngines(), provider) {
+	if provider != "grok" && provider != assistantEngineCodeBuddy && !slices.Contains(assistantCLIEngines(), provider) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "不支持的 CLI"})
 		return
 	}
@@ -48,6 +50,10 @@ func (h *runnersHandlers) runnerRuntimeTest(c *gin.Context) {
 	}
 	if !runner.SupportsCLISettings() {
 		c.JSON(http.StatusConflict, gin.H{"error": fmt.Sprintf("执行机器需升级至 %s 才能测试 CLI", domain.RunnerVersionCLISettings)})
+		return
+	}
+	if provider == "grok" {
+		h.probeGrokAccount(c, runner, input.Action)
 		return
 	}
 	if !runner.SupportsProvider(provider) {
@@ -80,4 +86,38 @@ func (h *runnersHandlers) runnerRuntimeTest(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// No credentials or workspace data are sent to the Runner. Only the owner
+// can request the fixed, bounded account/model check on their machine.
+func (h *runnersHandlers) probeGrokAccount(c *gin.Context, runner domain.Runner, action string) {
+	if action != "status" && action != "test" {
+		c.JSON(400, gin.H{"error": "Unsupported Grok probe action"})
+		return
+	}
+	supported := false
+	for _, rt := range runner.Runtimes {
+		if rt.Provider == "grok" && slices.Contains(rt.Capabilities, domain.RuntimeCapabilityGrokAccountProbe) {
+			supported = true
+			break
+		}
+	}
+	if !supported || h.runnerControls == nil {
+		c.JSON(409, gin.H{"error": "Update Runner to check Grok account"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), runnerRuntimeTestTimeout)
+	defer cancel()
+	response, err := h.runnerControls.requestWorkspace(ctx, runner.ID, domain.RunnerWorkspaceRequest{Operation: domain.RunnerWorkspaceOperationGrokAccountProbe, Query: action})
+	if err != nil || response.Status != 200 {
+		c.JSON(502, gin.H{"error": "Grok account/model check failed on the execution machine"})
+		return
+	}
+	var result domain.GrokAccountProbeResult
+	if json.Unmarshal(response.Payload, &result) != nil || result.ModelVerified && !result.Authenticated {
+		c.JSON(502, gin.H{"error": "Invalid Grok probe response"})
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	c.JSON(200, result)
 }

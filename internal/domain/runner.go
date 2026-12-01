@@ -479,14 +479,15 @@ func SupportsRunnerLogin(provider string) bool {
 }
 
 const (
-	RuntimeStatusOnline            = "online"
-	RuntimeStatusOffline           = "offline"
-	RuntimeStatusDisabled          = "disabled"
-	RuntimeAuthLocal               = "local"
-	RuntimeAuthPersonal            = "personal"
-	RuntimeCapabilityManagedUpdate = "managed_update"
-	RuntimeCapabilityNativeUpdate  = "native_update"
-	RuntimeCapabilityDetectedOnly  = "detected_only"
+	RuntimeStatusOnline               = "online"
+	RuntimeStatusOffline              = "offline"
+	RuntimeStatusDisabled             = "disabled"
+	RuntimeAuthLocal                  = "local"
+	RuntimeAuthPersonal               = "personal"
+	RuntimeCapabilityManagedUpdate    = "managed_update"
+	RuntimeCapabilityNativeUpdate     = "native_update"
+	RuntimeCapabilityDetectedOnly     = "detected_only"
+	RuntimeCapabilityGrokAccountProbe = "grok_account_probe"
 )
 
 // Dispatchable excludes recognized but not integrated runtimes, even if a
