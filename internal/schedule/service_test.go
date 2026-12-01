@@ -780,7 +780,8 @@ func TestCronDropsOccurrencesDuringRun(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(st.Close)
-			start := time.Date(2026, 10, 12, 2, 0, 0, 0, time.UTC)
+			// Saving switches the jobs on now, so their runs sit after that.
+			start := time.Now().UTC().Truncate(time.Hour).Add(2 * time.Hour)
 			finish := start.Add(150 * time.Minute)
 			job := domain.ScheduleJob{ID: "job", Enabled: true, Cron: "0 * * * *", LastStatus: status, LastRunAt: start}
 			// The other job is due by schedule (its last occurrence has passed),
@@ -851,7 +852,8 @@ func TestTimerRunsAsyncAndSkipsOverlap(t *testing.T) {
 		return "ok", nil
 	})
 	returned := make(chan struct{})
-	go func() { svc.runDueJobs(); close(returned) }()
+	// A new job waits one period after it is saved before the timer starts it.
+	go func() { svc.runDueJobsAt(time.Now().UTC().Add(2 * time.Minute)); close(returned) }()
 	select {
 	case <-returned:
 	case <-time.After(2 * time.Second):

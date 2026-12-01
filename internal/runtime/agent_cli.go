@@ -611,12 +611,19 @@ func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol,
 		env[agentCLIKeyEnv] = key
 		provider := "agentflow"
 		modelConfig := map[string]any{"id": model}
-		// The official Zhipu Flash endpoint rejects the Harness default output
-		// limit for this model. Keep custom gateways on their own defaults.
+		// The official Zhipu endpoint enforces a different output limit for each Flash model.
 		if endpoint, err := url.Parse(baseURL); err == nil &&
 			endpoint.Scheme == "https" && strings.EqualFold(endpoint.Hostname(), "open.bigmodel.cn") &&
-			model == "glm-4-flash-250414" && protocol == AgentCLIProtocolChat {
-			modelConfig["maxTokens"] = 16384
+			protocol == AgentCLIProtocolChat {
+			// Zhipu model ids are case-insensitive, so a hand-typed GLM-4.5-Flash hits the same limit.
+			switch strings.ToLower(model) {
+			case "glm-4-flash-250414":
+				modelConfig["maxTokens"] = 16384
+			case "glm-z1-flash":
+				modelConfig["maxTokens"] = 32768
+			case "glm-4.5-flash":
+				modelConfig["maxTokens"] = 98304
+			}
 		}
 		if imageInput {
 			modelConfig["input"] = []string{"text", "image"}

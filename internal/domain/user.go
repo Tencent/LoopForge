@@ -43,9 +43,17 @@ type User struct {
 	CodeBuddyBaseURL             string     `json:"codeBuddyBaseUrl,omitempty"`
 	CodeBuddyInternetEnvironment string     `json:"codeBuddyInternetEnvironment,omitempty"`
 	CodeBuddyModels              []CLIModel `json:"codeBuddyModels,omitempty"`
-	CreatedAt                    time.Time  `json:"createdAt"`
-	UpdatedAt                    time.Time  `json:"updatedAt"`
+	// DisabledAt is set while a platform administrator has 停用 the account:
+	// it cannot sign in and its sessions and API tokens stop working. Its
+	// data is kept, and 启用 restores access.
+	DisabledAt *time.Time `json:"disabledAt,omitempty"`
+	DisabledBy string     `json:"disabledBy,omitempty"`
+	CreatedAt  time.Time  `json:"createdAt"`
+	UpdatedAt  time.Time  `json:"updatedAt"`
 }
+
+// Disabled reports whether the account has been 停用.
+func (u User) Disabled() bool { return u.DisabledAt != nil && !u.DisabledAt.IsZero() }
 
 // HasExecutorCredential reports whether the user has their own key for a CLI.
 func (u User) HasExecutorCredential(kind string) bool {
