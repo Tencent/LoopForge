@@ -76,6 +76,9 @@ LOOPFORGE_PREVIEW_SECRET=<≥32 字节>                   # 显式设置时不�
 - compose 进程只拿到 `PATH`/`HOME`/`DOCKER_*` 等 docker CLI 必需变量和平台注入的
   `LF_PREVIEW_ID`、`PREVIEW_ADMIN_PASSWORD`，runner 自己的令牌与密钥不会进入 `${VAR}` 插值。
 - runner 能调用 Docker 即等同主机 root：预览主机应专用，不要与生产或个人开发机混用。
+- 同一预览主机上所有预览构建共享 BuildKit 缓存，恶意仓库理论上可以投毒缓存、影响其他仓库的构建：预览主机只应构建受信仓库。
+- 镜像自带 `VOLUME`（如 postgres）生成的匿名卷不带 compose 或 `lf.preview` 标签：runner 部署时记下卷名，teardown 在 `down -v`
+  之后按名删除，并计入残留统计。
 - 入口是 HTTP（本期不做 HTTPS）。cookie 为 host-only，不同预览子域互不通用。
 
 ## 已知坑

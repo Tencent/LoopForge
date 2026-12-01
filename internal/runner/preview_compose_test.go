@@ -252,3 +252,13 @@ func TestPreviewPathWithin(t *testing.T) {
 		}
 	}
 }
+
+func TestPreviewAnonymousNames(t *testing.T) {
+	got := previewAnonymousNames("lf-pe-1", []string{"lf-pe-1_db", "3f9c0a", "", "3f9c0a", "b7e1"})
+	if strings.Join(got, ",") != "3f9c0a,b7e1" {
+		t.Fatalf("anonymous = %v", got)
+	}
+	if merged := mergePreviewNames([]string{"a"}, []string{"b", "a"}); strings.Join(merged, ",") != "a,b" {
+		t.Fatalf("merge = %v", merged)
+	}
+}

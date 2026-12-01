@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -116,7 +117,9 @@ services:
 volumes:
   html: {}
 `)
-	writeFile(t, filepath.Join(repo, ".loopforge/preview/Dockerfile"), "FROM nginx:alpine\n")
+	// VOLUME gives the container an anonymous volume without compose or
+	// lf.preview labels, as base images like postgres do.
+	writeFile(t, filepath.Join(repo, ".loopforge/preview/Dockerfile"), "FROM nginx:alpine\nVOLUME /var/lib/lf-preview-it\n")
 	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "."}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init"}} {
 		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v %s", args, err, out)
@@ -184,9 +187,34 @@ func exercisePreviewDocker(t *testing.T, d *Daemon, envID, port, secret, repo, s
 	if ids, err := previewImageIDs(ctx, envID); err != nil || len(ids) != 1 {
 		t.Fatalf("built image not labelled: %v %v", ids, err)
 	}
+	var state previewState
+	raw, _ := os.ReadFile(filepath.Join(d.previewDir(envID), "state.json"))
+	if err := json.Unmarshal(raw, &state); err != nil || len(state.AnonymousVolumes) != 1 {
+		t.Fatalf("image VOLUME not recorded: %s %v", raw, err)
+	}
+	anonymous := state.AnonymousVolumes[0]
+	if out := docker(t, "volume", "inspect", "-f", "{{json .Labels}}", anonymous); strings.Contains(out, previewLabel) {
+		t.Fatalf("anonymous volume unexpectedly labelled: %s", out)
+	}
+	// Its leftover is counted while it exists.
+	if left, err := previewLeftover(ctx, envID, state.AnonymousVolumes); err != nil || left.Volumes < 1 {
+		t.Fatalf("anonymous volume not counted: %+v %v", left, err)
+	}
+	// The container goes away on its own (orphan removed by a redeploy,
+	// crash, manual cleanup): down -v can no longer see the volume, only
+	// the name recorded at deploy can.
+	for _, id := range strings.Fields(docker(t, "ps", "-aq", "--filter", "label=com.docker.compose.project="+previewProject(envID))) {
+		docker(t, "rm", "-f", id)
+	}
+	if out, err := exec.Command("docker", "volume", "inspect", anonymous).CombinedOutput(); err != nil {
+		t.Fatalf("anonymous volume gone with its container, the test no longer covers the leak: %s", out)
+	}
 	down, err := d.previewTeardown(ctx, envID)
 	if err != nil || down.Status != domain.PreviewEnvDestroyed || down.Leftover == nil || *down.Leftover != (domain.RunnerPreviewLeftover{}) {
 		t.Fatalf("teardown: %+v %v", down, err)
+	}
+	if out, err := exec.Command("docker", "volume", "inspect", anonymous).CombinedOutput(); err == nil {
+		t.Fatalf("anonymous volume %s left after teardown: %s", anonymous, out)
 	}
 	if again, err := d.previewTeardown(ctx, envID); err != nil || again.Status != domain.PreviewEnvDestroyed {
 		t.Fatalf("second teardown: %+v %v", again, err)

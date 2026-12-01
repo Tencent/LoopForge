@@ -42,6 +42,10 @@ type previewState struct {
 	SHA    string `json:"sha"`
 	Host   string `json:"host"`
 	Port   int    `json:"port,omitempty"`
+	// AnonymousVolumes are volumes the containers got from an image VOLUME
+	// (e.g. postgres). They carry no compose or lf.preview label, so
+	// `down -v` does not reliably remove them; teardown does by name.
+	AnonymousVolumes []string `json:"anonymousVolumes,omitempty"`
 }
 
 func (d *Daemon) previewDir(envID string) string {
@@ -138,8 +142,9 @@ func (d *Daemon) previewDeploy(ctx context.Context, inv *domain.RunnerInvocation
 			return domain.RunnerPreviewResult{Status: domain.PreviewEnvReady, SHA: state.SHA}, nil
 		}
 	}
+	anonymous := state.AnonymousVolumes
 	failed := func(sha, logs string, err error) (domain.RunnerPreviewResult, error) {
-		writePreviewState(statePath, previewState{Status: domain.PreviewEnvFailed, SHA: sha, Host: spec.Host})
+		writePreviewState(statePath, previewState{Status: domain.PreviewEnvFailed, SHA: sha, Host: spec.Host, AnonymousVolumes: anonymous})
 		if logs != "" {
 			err = fmt.Errorf("%w\n--- docker compose logs --tail %s ---\n%s", err, previewLogsTail, logs)
 		}
@@ -193,6 +198,13 @@ func (d *Daemon) previewDeploy(ctx context.Context, inv *domain.RunnerInvocation
 	}
 	upOut, upErr := previewDocker(ctx, env, "compose", "-p", project, "-f", composeFile, "-f", overrideFile,
 		"up", "-d", "--build", "--remove-orphans", "--wait", "--wait-timeout", previewWaitTimeoutSeconds)
+	// Record image-VOLUME volumes now, while the containers exist, even
+	// when up failed: a teardown after a crash still finds them.
+	if found, err := previewAnonymousVolumes(ctx, project); err != nil {
+		log.Printf("preview %s: list anonymous volumes: %v", envID, err)
+	} else {
+		anonymous = mergePreviewNames(anonymous, found)
+	}
 	logs, _ := previewDocker(ctx, env, "compose", "-p", project, "logs", "--no-color", "--tail", previewLogsTail)
 	logs = tailString(strings.TrimSpace(logs), previewLogsLimit)
 	if upErr != nil {
@@ -201,7 +213,7 @@ func (d *Daemon) previewDeploy(ctx context.Context, inv *domain.RunnerInvocation
 	if err := d.writePreviewRoute(ctx, spec.Host, envID, target.Port); err != nil {
 		return failed(sha, logs, err)
 	}
-	writePreviewState(statePath, previewState{Status: domain.PreviewEnvReady, SHA: sha, Host: spec.Host, Port: target.Port})
+	writePreviewState(statePath, previewState{Status: domain.PreviewEnvReady, SHA: sha, Host: spec.Host, Port: target.Port, AnonymousVolumes: anonymous})
 	return domain.RunnerPreviewResult{Status: domain.PreviewEnvReady, SHA: sha, Seconds: int(time.Since(started).Seconds()), LogsTail: logs}, nil
 }
 
@@ -317,10 +329,27 @@ func (d *Daemon) reloadPreviewCaddy(ctx context.Context) error {
 func (d *Daemon) previewTeardown(ctx context.Context, envID string) (domain.RunnerPreviewResult, error) {
 	project := previewProject(envID)
 	env := previewComposeEnv(envID, nil, os.Environ())
+	// Anonymous volumes: those recorded at deploy plus those the remaining
+	// containers mount now, collected before down removes the containers.
+	var state previewState
+	if raw, err := os.ReadFile(filepath.Join(d.previewDir(envID), "state.json")); err == nil {
+		_ = json.Unmarshal(raw, &state)
+	}
+	anonymous := state.AnonymousVolumes
+	if found, err := previewAnonymousVolumes(ctx, project); err != nil {
+		return domain.RunnerPreviewResult{Status: domain.PreviewEnvFailed}, err
+	} else {
+		anonymous = mergePreviewNames(anonymous, found)
+	}
 	if out, err := previewDocker(ctx, env, "compose", "-p", project, "down", "-v", "--remove-orphans", "--rmi", "local"); err != nil {
 		return domain.RunnerPreviewResult{Status: domain.PreviewEnvFailed}, fmt.Errorf("docker compose down: %v\n%s", err, tailString(out, previewOutputLimit))
 	}
 	var notes []string
+	for _, name := range anonymous {
+		if out, err := previewDocker(ctx, nil, "volume", "rm", name); err != nil && !strings.Contains(strings.ToLower(out), "no such volume") {
+			notes = append(notes, fmt.Sprintf("volume rm %s: %s", name, tailString(strings.TrimSpace(out), previewOutputLimit)))
+		}
+	}
 	// --rmi local keeps built images with a custom tag (image: x:${LF_PREVIEW_ID}).
 	if ids, err := previewImageIDs(ctx, envID); err != nil {
 		notes = append(notes, err.Error())
@@ -345,7 +374,7 @@ func (d *Daemon) previewTeardown(ctx context.Context, envID string) (domain.Runn
 	if err := os.RemoveAll(d.previewDir(envID)); err != nil {
 		return domain.RunnerPreviewResult{Status: domain.PreviewEnvFailed}, err
 	}
-	leftover, err := previewLeftover(ctx, envID)
+	leftover, err := previewLeftover(ctx, envID, anonymous)
 	if err != nil {
 		return domain.RunnerPreviewResult{Status: domain.PreviewEnvFailed}, err
 	}
@@ -356,8 +385,8 @@ func (d *Daemon) previewTeardown(ctx context.Context, envID string) (domain.Runn
 }
 
 // previewLeftover counts resources labelled lf.preview=<envId> or belonging
-// to the compose project.
-func previewLeftover(ctx context.Context, envID string) (domain.RunnerPreviewLeftover, error) {
+// to the compose project, plus the named anonymous volumes still present.
+func previewLeftover(ctx context.Context, envID string, anonymous []string) (domain.RunnerPreviewLeftover, error) {
 	filters := []string{"label=" + previewLabel + "=" + envID, "label=com.docker.compose.project=" + previewProject(envID)}
 	count := func(kind ...string) (int, error) {
 		ids := map[string]bool{}
@@ -380,12 +409,58 @@ func previewLeftover(ctx context.Context, envID string) (domain.RunnerPreviewLef
 	if left.Volumes, err = count("volume", "ls"); err != nil {
 		return left, err
 	}
+	for _, name := range anonymous {
+		if _, err := previewDocker(ctx, nil, "volume", "inspect", name); err == nil {
+			left.Volumes++
+		}
+	}
 	if left.Networks, err = count("network", "ls"); err != nil {
 		return left, err
 	}
 	ids, err := previewImageIDs(ctx, envID)
 	left.Images = len(ids)
 	return left, err
+}
+
+// previewAnonymousVolumes lists the volumes mounted by the project's
+// containers that compose did not create from the file's volumes (those are
+// named <project>_<name>): the ones an image VOLUME produced. Every volume a
+// preview container mounts belongs to it (the validator allows only volumes
+// declared in the file), so deleting these by name is safe.
+func previewAnonymousVolumes(ctx context.Context, project string) ([]string, error) {
+	ids, err := previewDockerStdout(ctx, nil, "ps", "-aq", "--filter", "label=com.docker.compose.project="+project)
+	if err != nil {
+		return nil, fmt.Errorf("docker ps: %w", err)
+	}
+	if len(strings.Fields(ids)) == 0 {
+		return nil, nil
+	}
+	out, err := previewDockerStdout(ctx, nil, append([]string{"inspect", "-f", `{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}} {{end}}{{end}}`}, strings.Fields(ids)...)...)
+	if err != nil {
+		return nil, fmt.Errorf("docker inspect: %w", err)
+	}
+	return previewAnonymousNames(project, strings.Fields(out)), nil
+}
+
+// previewAnonymousNames keeps the mount names that are not compose-named
+// project volumes.
+func previewAnonymousNames(project string, names []string) []string {
+	var out []string
+	for _, name := range names {
+		if name != "" && !strings.HasPrefix(name, project+"_") {
+			out = mergePreviewNames(out, []string{name})
+		}
+	}
+	return out
+}
+
+func mergePreviewNames(have, add []string) []string {
+	for _, name := range add {
+		if !slices.Contains(have, name) {
+			have = append(have, name)
+		}
+	}
+	return have
 }
 
 // previewImageIDs lists images built for the preview, which the override
