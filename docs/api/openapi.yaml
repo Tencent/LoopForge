@@ -1042,6 +1042,9 @@ paths:
       tags: [Assistant]
       operationId: saveAssistantTask
       summary: Create or update an assistant scheduled prompt
+      description: |
+        Saving `enabled: true` for a task whose project is deleted returns 409;
+        restore the project first. Saving it disabled or deleting it stays allowed.
       requestBody:
         required: true
         content:
@@ -1068,6 +1071,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /api/assistant/tasks/{id}:
     parameters:
       - name: id
@@ -1095,6 +1100,7 @@ paths:
       tags: [Assistant]
       operationId: runAssistantTask
       summary: Run an assistant scheduled prompt immediately
+      description: Returns 409 while the task's project is deleted.
       responses:
         "202":
           description: Execution started
@@ -1104,6 +1110,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "429":
           description: The user already has a generation in progress
   /api/capabilities:
