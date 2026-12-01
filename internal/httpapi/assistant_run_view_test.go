@@ -64,7 +64,8 @@ func TestAssistantRunDetailKeepsDiagnosis(t *testing.T) {
 	if mr.Kind != "waiting_approval" || !strings.Contains(mr.Reason, "没有写权限") || !strings.Contains(mr.Reason, "Developer") {
 		t.Fatalf("human gate must explain what it waits for: %+v", mr)
 	}
-	if !strings.Contains(approve.Reason, "人工门禁") || !strings.Contains(approve.Reason, "「提交 MR」已完成") || !strings.Contains(approve.Reason, "确认后运行结束") {
+	// The preceding MR step is itself waiting for approval.
+	if !strings.Contains(approve.Reason, "人工门禁，需要有权限的成员确认，确认后运行结束。") {
 		t.Fatalf("approval node reason = %q", approve.Reason)
 	}
 }
