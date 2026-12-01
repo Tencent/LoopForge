@@ -482,13 +482,13 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 // (node.KnowledgeRefs + node role agent.KnowledgeBase) or @需求 (issue.WorkflowID
 // expanded to its bound SOP) in the current turn's user message, following the
 // A-Union precedence rule:
-//   1) Session saved.KnowledgeRefs take highest priority per ConnectorID.
-//   2) @SOP node.KnowledgeRefs owned by userID come next (across multiple nodes in
-//      the same SOP, mode="all" wins over "allowlist", and multiple "allowlist"
-//      entries for the same ConnectorID union their Sources).
-//   3) Any remaining enabled connectors owned by userID are appended with mode="all"
-//      if an explicitly @-mentioned role (or an @-mentioned SOP's node role) has
-//      KnowledgeBase == true.
+//  1. Session saved.KnowledgeRefs take highest priority per ConnectorID.
+//  2. @SOP node.KnowledgeRefs owned by userID come next (across multiple nodes in
+//     the same SOP, mode="all" wins over "allowlist", and multiple "allowlist"
+//     entries for the same ConnectorID union their Sources).
+//  3. Any remaining enabled connectors owned by userID are appended with mode="all"
+//     if an explicitly @-mentioned role (or an @-mentioned SOP's node role) has
+//     KnowledgeBase == true.
 func (h *assistantHandlers) resolveMentionedKnowledgeRefs(userID int64, projectID string, saved assistantConversation, messages []assistantMessage) ([]domain.KnowledgeRef, bool) {
 	if saved.RunID != "" || saved.Shared || userID <= 0 || (saved.UserID > 0 && saved.UserID != userID) || h.deps == nil || h.deps.knowledgeSvc == nil || len(messages) == 0 {
 		return saved.KnowledgeRefs, false
@@ -907,26 +907,47 @@ type workspaceDeck struct {
 	Slides string
 }
 
+const pptxMIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+
 var (
+	deckMention   = regexp.MustCompile(`(?i)幻[灯燈]|投影片|演示文稿|演示稿|\b(?:pptx?|powerpoint|slides?|decks?|presentations?|workbuddy\.cn)\b`)
 	workbuddyLink = regexp.MustCompile(`\[[^\]\n]*\]\(https?://[^)\s]*workbuddy\.cn[^)\s]*\)|https?://[^\s)]*workbuddy\.cn[^\s)]*`)
 	pptxTextRun   = regexp.MustCompile(`<a:t[^>]*>([^<]*)</a:t>`)
 	pptxParagraph = regexp.MustCompile(`(?s)<a:p(?:\s[^>]*)?>.*?</a:p>`)
 	slideXMLName  = regexp.MustCompile(`(?:^|/)slide(\d+)\.xml$`)
 )
 
-func workspaceDecks(userID int64, since, until time.Time) workspaceDeck {
-	return workspaceDecksIn(assistantSessionRoot(userID), userID, since, until)
+// Some older tools leave presentations in the system temp directory. Only
+// search it for turns that mention a deck or supply one for editing.
+func shouldSearchTempDecks(request assistantMessage, answer string) bool {
+	if deckMention.MatchString(request.Content) || deckMention.MatchString(answer) {
+		return true
+	}
+	return slices.ContainsFunc(request.Attachments, func(a domain.AssistantAttachment) bool {
+		return strings.EqualFold(filepath.Ext(a.Name), ".pptx") || a.MimeType == pptxMIME
+	})
 }
 
-// workspaceDecksIn imports fresh decks produced under a CLI session root
-// (its ws and home/tmp) into the attachment store of owner.
-func workspaceDecksIn(root string, owner int64, since, until time.Time) workspaceDeck {
-	userID := owner
-	var deck workspaceDeck
-	paths := recentDeckPathsIn(root, since, until)
-	if len(paths) == 0 {
+func workspaceDecks(userID int64, since, until time.Time) workspaceDeck {
+	return workspaceDecksIn(assistantSessionRoot(userID), userID, since, until, true)
+}
+
+// Prefer the CLI session's own output. Older presentation tools can use the
+// system temp directory when the session has no usable deck.
+func workspaceDecksIn(root string, owner int64, since, until time.Time, searchTemp bool) workspaceDeck {
+	paths := deckFilesUnder(filepath.Join(root, "ws"), 0)
+	paths = append(paths, deckFilesUnder(filepath.Join(root, "home", "tmp"), 0)...)
+	deck := importRecentDecks(owner, paths, since, until)
+	if len(deck.Files) > 0 || !searchTemp {
 		return deck
 	}
+	tempPaths, _ := tempDirDeckFiles()
+	return importRecentDecks(owner, tempPaths, since, until)
+}
+
+func importRecentDecks(owner int64, paths []string, since, until time.Time) workspaceDeck {
+	var deck workspaceDeck
+	paths = filterRecentRegularFiles(uniquePaths(paths), since, until)
 	sort.Slice(paths, func(i, j int) bool {
 		ai, _ := os.Stat(paths[i])
 		aj, _ := os.Stat(paths[j])
@@ -948,7 +969,7 @@ func workspaceDecksIn(root string, owner int64, since, until time.Time) workspac
 			continue
 		}
 		name := filepath.Base(path)
-		item, err := saveWorkbenchImage(userID, name, "application/vnd.openxmlformats-officedocument.presentationml.presentation", data)
+		item, err := saveWorkbenchImage(owner, name, pptxMIME, data)
 		if err != nil {
 			continue
 		}
@@ -958,18 +979,6 @@ func workspaceDecksIn(root string, owner int64, since, until time.Time) workspac
 		}
 	}
 	return deck
-}
-
-func recentDeckPathsIn(root string, since, until time.Time) []string {
-	var out []string
-	out = append(out, deckFilesUnder(filepath.Join(root, "ws"), 0)...)
-	out = append(out, deckFilesUnder(filepath.Join(root, "home", "tmp"), 0)...)
-	tmp, err := tempDirDeckFiles()
-	if err != nil {
-		return uniquePaths(out)
-	}
-	out = append(out, tmp...)
-	return filterRecentRegularFiles(uniquePaths(out), since, until)
 }
 
 // tempDirDeckFiles collects pptx files directly under the system temp dir and
@@ -1032,14 +1041,10 @@ func deckFilesUnder(root string, depth int) []string {
 			break
 		}
 		name := entry.Name()
-		if name == "" || strings.HasPrefix(name, ".") {
+		if name == "" || strings.HasPrefix(name, ".") || entry.Type()&os.ModeSymlink != 0 {
 			continue
 		}
 		path := filepath.Join(root, name)
-		info, err := entry.Info()
-		if err != nil || info.Mode()&os.ModeSymlink != 0 {
-			continue
-		}
 		if entry.IsDir() {
 			out = append(out, deckFilesUnder(path, depth+1)...)
 			continue
