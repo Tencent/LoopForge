@@ -1,7 +1,11 @@
 package repo
 
 import (
+	"fmt"
+	"os"
+	"sync"
 	"testing"
+	"time"
 
 	"agentflow/internal/domain"
 )
@@ -114,5 +118,76 @@ func TestPutIssueKeepsTrackerNumberWhenMoved(t *testing.T) {
 	}
 	if got, _ := s.Issue(issue.ID); got.ProjectID != "pb" || got.Number != 42 {
 		t.Fatalf("tracker number must survive a move: %s #%d", got.ProjectID, got.Number)
+	}
+}
+
+// Multiple repository instances have independent mutexes, as separate API processes do.
+func TestIssueNumbersAcrossMySQLInstances(t *testing.T) {
+	dsn := os.Getenv("AGENTFLOW_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("requires MySQL or MariaDB")
+	}
+	store, err := Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	prefix := fmt.Sprintf("move-test-%d", time.Now().UnixNano())
+	from, to := prefix+"-from", prefix+"-to"
+	t.Cleanup(func() {
+		store.DB.Where("id LIKE ?", prefix+"%").Delete(&issueRow{})
+		store.DB.Where("id IN ?", []string{from, to}).Delete(&projectRow{})
+	})
+	for _, id := range []string{from, to} {
+		if err := store.PutProject(domain.Project{ID: id, Key: id, Name: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const writers = 8
+	issues := make([]domain.Issue, writers)
+	instances := make([]*IssuesRepo, writers)
+	for i := range issues {
+		issue := domain.Issue{ID: fmt.Sprintf("%s-%d", prefix, i), Title: "Number allocation", ProjectID: to, Source: "local"}
+		if i%2 == 0 {
+			issue.ProjectID = from
+			if err := store.PutIssue(issue); err != nil {
+				t.Fatal(err)
+			}
+			issue, _ = store.Issue(issue.ID)
+			issue.ProjectID = to
+		}
+		issues[i] = issue
+		instances[i] = newStore(store.DB).IssuesRepo
+	}
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	results := make(chan error, writers)
+	for i, issue := range issues {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if i%4 == 1 {
+				results <- instances[i].CreateIssueWithImages(issue, nil)
+				return
+			}
+			results <- instances[i].PutIssue(issue)
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+	for err := range results {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	numbers := map[int]bool{}
+	for _, issue := range issues {
+		saved, ok := store.Issue(issue.ID)
+		if !ok || saved.ProjectID != to || saved.Number <= 0 || numbers[saved.Number] {
+			t.Fatalf("missing or duplicate target number for %s: %d", issue.ID, saved.Number)
+		}
+		numbers[saved.Number] = true
 	}
 }

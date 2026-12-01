@@ -37,11 +37,7 @@ func (r *IssuesRepo) IssueImage(issueID, imageID string) (IssueImage, error) {
 func (r *IssuesRepo) CreateIssueWithImages(issue domain.Issue, images []IssueImage) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	issue, err := r.prepareIssueForSave(issue, false, false)
-	if err != nil {
-		return err
-	}
-	return r.DB.Transaction(func(tx *gorm.DB) error {
+	return r.withPreparedIssue(issue, false, false, func(tx *gorm.DB, issue domain.Issue) error {
 		if err := tx.Table("issues").Create(issueValues(issue)).Error; err != nil {
 			return err
 		}
@@ -60,11 +56,7 @@ func (r *IssuesRepo) CreateIssueWithImages(issue domain.Issue, images []IssueIma
 func (r *IssuesRepo) PutIssueWithCopiedImages(issue domain.Issue, previousID string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	issue, err := r.prepareIssueForSave(issue, false, false)
-	if err != nil {
-		return err
-	}
-	return r.DB.Transaction(func(tx *gorm.DB) error {
+	return r.withPreparedIssue(issue, false, false, func(tx *gorm.DB, issue domain.Issue) error {
 		if err := upsert(tx, "issues", issueValues(issue)); err != nil {
 			return err
 		}

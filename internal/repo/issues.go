@@ -1,8 +1,12 @@
 package repo
 
 import (
+	"context"
+	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -230,25 +234,24 @@ func (r *IssuesRepo) putIssueLocked(v domain.Issue) error {
 }
 
 func (r *IssuesRepo) saveIssueLocked(v domain.Issue, fromSync, existingOnly bool) error {
-	v, err := r.prepareIssueForSave(v, fromSync, existingOnly)
-	if err != nil {
-		return err
-	}
-	if existingOnly {
-		result := r.DB.Model(&issueRow{}).Where("id = ?", v.ID).Updates(issueValues(v))
+	return r.withPreparedIssue(v, fromSync, existingOnly, func(tx *gorm.DB, issue domain.Issue) error {
+		if !existingOnly {
+			return upsert(tx, "issues", issueValues(issue))
+		}
+		result := tx.Model(&issueRow{}).Where("id = ?", issue.ID).Updates(issueValues(issue))
 		if result.Error == nil && result.RowsAffected == 0 {
 			return ErrIssueNotFound
 		}
 		return result.Error
-	}
-	return r.writeIssue(v)
+	})
 }
 
-func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly bool) (domain.Issue, error) {
+func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly bool) (domain.Issue, bool, error) {
+	assignNumber := false
 	now := time.Now().UTC()
 	old, ok := r.Issue(v.ID)
 	if existingOnly && !ok {
-		return v, ErrIssueNotFound
+		return v, false, ErrIssueNotFound
 	}
 	preserveStatus := fromSync && ok
 	if ok {
@@ -263,11 +266,7 @@ func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly 
 			// Platform numbers are a per-project sequence shown as
 			// <project key>-<number>. Keeping the old number after a move
 			// would duplicate a key that already exists in the target project.
-			number, err := r.nextIssueNumber(v.ProjectID)
-			if err != nil {
-				return v, err
-			}
-			v.Number = number
+			assignNumber = true
 		case v.Number == 0:
 			v.Number = old.Number
 		}
@@ -295,11 +294,7 @@ func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly 
 	} else {
 		v.CreatedAt = now
 		if v.Number == 0 {
-			number, err := r.nextIssueNumber(v.ProjectID)
-			if err != nil {
-				return v, err
-			}
-			v.Number = number
+			assignNumber = true
 		}
 	}
 	if !preserveStatus {
@@ -351,17 +346,54 @@ func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly 
 		bindDefaultWorkflow(&v, r.projectWorkflowID(v.ProjectID), r.projectIssueWorkflowID(v.ProjectID))
 	}
 	v.UpdatedAt = now
-	return v, nil
+	return v, assignNumber, nil
 }
 
-// nextIssueNumber is the next number in a project's sequence. Callers hold
-// r.mu, which serializes it with the save that uses the number.
-func (r *IssuesRepo) nextIssueNumber(projectID string) (int, error) {
-	var maxNumber sql.NullInt64
-	if err := r.DB.Raw(`SELECT MAX(number) FROM issues WHERE project_id=?`, projectID).Scan(&maxNumber).Error; err != nil {
-		return 0, err
+// withPreparedIssue allocates a number and writes the issue in one transaction.
+// On MySQL the same project may have writers on several platform instances.
+func (r *IssuesRepo) withPreparedIssue(input domain.Issue, fromSync, existingOnly bool, write func(*gorm.DB, domain.Issue) error) error {
+	issue, assignNumber, err := r.prepareIssueForSave(input, fromSync, existingOnly)
+	if err != nil {
+		return err
 	}
-	return int(maxNumber.Int64) + 1, nil
+	persist := func(db *gorm.DB) error {
+		return db.Transaction(func(tx *gorm.DB) error {
+			if assignNumber {
+				var maxNumber sql.NullInt64
+				if err := tx.Raw("SELECT MAX(number) FROM issues WHERE project_id=?", issue.ProjectID).Scan(&maxNumber).Error; err != nil {
+					return err
+				}
+				issue.Number = int(maxNumber.Int64) + 1
+			}
+			return write(tx, issue)
+		})
+	}
+	if !assignNumber || !r.isMySQL() {
+		return persist(r.DB)
+	}
+	// Named locks also work for legacy issues with no corresponding project row.
+	// Pin the transaction and lock to one connection, and release after commit.
+	return r.DB.Connection(func(db *gorm.DB) error {
+		conn := db.Statement.ConnPool.(*sql.Conn)
+		sum := sha256.Sum256([]byte(issue.ProjectID))
+		lock := fmt.Sprintf("loopforge.issue-number.%x", sum[:20])
+		var acquired sql.NullInt64
+		if err := conn.QueryRowContext(db.Statement.Context, "SELECT GET_LOCK(?, 30)", lock).Scan(&acquired); err != nil {
+			return err
+		}
+		if !acquired.Valid || acquired.Int64 != 1 {
+			return fmt.Errorf("timed out allocating an issue number in project %q", issue.ProjectID)
+		}
+		defer func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if _, err := conn.ExecContext(ctx, "DO RELEASE_LOCK(?)", lock); err != nil {
+				// A pooled connection must not carry this lock into another request.
+				_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+			}
+		}()
+		return persist(db)
+	})
 }
 
 func (r *IssuesRepo) writeIssue(v domain.Issue) error {
