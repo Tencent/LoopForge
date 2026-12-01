@@ -49,6 +49,9 @@ class InstallerTests(unittest.TestCase):
         shutil.copyfile(ROOT / 'migrations' / artifact_migration, self.root / 'migrations' / artifact_migration)
         (self.root / 'migrations/seed/001_test.sql').write_text('INSERT IGNORE INTO agents (id) VALUES (1);\n')
         (self.root / 'mock').mkdir()
+        # The Docker group, sudo and Compose plugin cases exercise Linux. The
+        # Docker Desktop case supplies its own Darwin response below.
+        self.executable('uname', '#!/usr/bin/env bash\nif [[ "$1" == -s ]]; then echo Linux; else exec /usr/bin/uname "$@"; fi\n')
         self.executable('docker', '''#!/usr/bin/env bash
 printf '%s %s\\n' "${MOCK_PRIVILEGED:-0}" "$*" >> "$MOCK_LOG"
 if [[ "$1" == info ]]; then
