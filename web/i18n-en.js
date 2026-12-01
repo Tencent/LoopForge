@@ -2014,3 +2014,9 @@ Object.assign(window.LF_I18N_EN, {
  "未发现需处理的运行轨迹问题": "No run trace issues to fix",
  "LOOP 检测发现效率问题": "LOOP detection found efficiency problems"
 });
+
+Object.assign(window.LF_I18N_EN, {
+  "外观": "Appearance",
+  "浅色": "Light",
+  "跟随系统": "System default"
+});
