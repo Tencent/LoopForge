@@ -423,4 +423,5 @@ INSERT INTO user_configs (user_id, git_token, gongfeng_refresh_token) VALUES (91
 	run("038_generic_sop_host_credentials.sql")
 	run("039_platform_git_ssh_hosts.sql")
 	run("039_schedule_execution_legacy_stats.sql")
+	run("040_assistant_approval_review_model.sql")
 }

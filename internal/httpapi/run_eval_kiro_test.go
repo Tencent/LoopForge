@@ -73,7 +73,7 @@ func TestRunEvalOnKiroModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	setRunEvalExecForTest(func(_ context.Context, rec domain.RunEvalRecord, _ domain.Run, _ domain.User, _ func(string, any)) (domain.RunEvalResult, error) {
-		if !assistantCodeBuddyModel(rec.Model) {
+		if engine, _ := assistantModelEngine(rec.Model); engine != assistantEngineCodeBuddy {
 			t.Errorf("CodeBuddy eval model = %q", rec.Model)
 		}
 		return domain.RunEvalResult{Score: 1}, nil

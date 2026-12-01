@@ -6,6 +6,7 @@ Platform releases use `vX.Y.Z` tags. This fork (goodloris/LoopForge) publishes `
 
 ### Changes
 
+- Synchronized upstream LoopForge `v0.4.2` by merge (#1216, #1261, #1265; see the 0.4.2 section below). In 「帮我批准」 mode the AI review is now final: an approved draft runs, a denied or unavailable review blocks it. The reviewer follows the conversation's CLI and model by default (CodeBuddy conversations no longer switch to the cheapest catalog model), or uses another configured CLI or a standalone API chosen in assistant settings. Drafts proposed from a workspace phase still wait for a person in every mode; the review is shown as a reference. Kiro CLI conversations are reviewed on Kiro CLI without a key, and Kiro skill directories get the same symbolic-link recovery as the other CLIs. New optional `AGENTFLOW_APPROVAL_EGRESS_ALLOW_CIDRS`. Startup AutoMigrate adds the three `assistant_preferences.approval_review_*` columns; `migrations/040_assistant_approval_review_model.sql` (MySQL) and `migrations/postgres/040_assistant_approval_review_model.sql` are optional, repeatable equivalents. No Runner version change.
 - Runner capability versions unique to this fork move above every upstream runner version so an upstream-built runner is never mistaken for a fork one: Feishu credentials now need Runner 0.14.0 (was 0.11.3), session-proof re-registration is 0.14.1 (was 0.11.4), and the runner reports 0.14.1. Runners already deployed as 0.11.3 or 0.11.4 keep Feishu through a transition check that will be removed after the upstream sync, and re-registration still depends only on the presented session, so no runner has to be upgraded with the platform. Shared upstream constants keep upstream's numbers.
 - 后端发给模型的提示词、平台 MCP 名称与说明、界面能看到的报错和提示中的产品名由 LoopForge 改为 Loopool。git 提交作者与 `LoopForge:` 前缀、HTTP User-Agent、`LOOPFORGE_*`/`AGENTFLOW_*` 环境变量、`.loopforge/` 路径、镜像名、Go 模块名和 `LoopForgeApproval` 插件 ID 保持不变。已存数据里旧的「（LoopForge）」后缀和「## LoopForge 澄清结论」标题仍能识别。新增护栏测试 `internal/httpapi/brand_test.go`。无数据迁移，无需手动执行 SQL。
 
@@ -200,6 +201,15 @@ New environment variable `AGENTFLOW_DEFAULT_EXECUTOR`: unset means CodeBuddy and
 - The installer, `./start.sh pull` and `scripts/dev.sh` print the manual migration still missing from the database, with the command to run it: `migrations/033_generic_sop_mr_node.sql` while a built-in code SOP has no 「发起 MR」 node, `migrations/037_generic_test_role_requires_tests.sql` while a built-in 测试验证 role still has its pre-037 prompt. The check is read-only and never fails the script. A skipped 033 used to go unnoticed: runs succeeded without pushing or opening a PR.
 - The 测试验证 role of the built-in backend, frontend and defect-fix SOPs writes 「未通过」 and fails the node when it cannot run the project's tests, instead of passing on manual checks. New installs get the prompt from the seed; existing installs run `migrations/037_generic_test_role_requires_tests.sql` by hand, which rewrites only unedited shipped prompts.
 - The platform image, the built-in `generic-backend` Dockerfile and the isolated sandbox add `python3-pip` and `python3-venv`, so a role can install Python test tools. The installer and `./start.sh pull` run `migrations/036_generic_backend_pip.sql` after 031, which updates the row only while it still holds the unedited previous default.
+
+## 0.4.2 — Conversation recovery and assisted approvals
+
+- Existing conversations can resume after a skill installation leaves an unsupported symbolic link in their managed skill directory. The platform and Runner remove these links during asset preparation, record the cleanup in the turn activity, and report filesystem failures separately from session locks (#1261).
+- In `Assisted` (「帮我批准」) mode, AI review makes the final decision. An unavailable review blocks the action. The reviewer can follow the conversation's CLI and model, use another configured CLI and model, or use a standalone API (#1216).
+
+**Upgrading from v0.4.1.** Check out `v0.4.2` and run `./start.sh pull` for a Compose installation. The platform adds the new approval review columns on startup. For workspaces on remote execution machines, update the connected Runner from its machine card after upgrading the platform, then start a new turn in the affected conversation. See the [Runner update instructions](docs/conversation-native-cli.md).
+
+For a direct upgrade from `v0.4.0`, follow the [GitHub credential migration instructions](docs/deployment.md#migrating-existing-github-credentials) before starting the new version.
 
 ## 0.4.1 — Git and MCP credentials, SOP orchestration and conversation workspaces
 

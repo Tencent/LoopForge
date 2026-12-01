@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -181,6 +183,37 @@ func assistantTitleFallbackEngine(user domain.User, candidates ...string) string
 // titleSummarizer is replaceable so tests can see which model a scheduled
 // title summary asks for without starting a CLI.
 var titleSummarizer = summarizeAssistantTitle
+
+// Numeric comparison, including zero-cost models; ties preserve catalog order.
+func assistantApprovalReviewModel(catalog assistantModelCatalog) string {
+	return cheapestAssistantReviewModel(catalog, false)
+}
+
+func cheapestAssistantReviewModel(catalog assistantModelCatalog, paidOnly bool) string {
+	selected, lowest := "", math.Inf(1)
+	for _, model := range catalog.Models {
+		cost, err := strconv.ParseFloat(strings.Trim(strings.ToLower(strings.TrimSpace(model.Credits)), "x× "), 64)
+		if err == nil && !math.IsNaN(cost) && !math.IsInf(cost, 0) && cost >= 0 && (!paidOnly || cost > 0) && cost < lowest {
+			selected, lowest = model.ID, cost
+		}
+	}
+	return selected
+}
+
+func assistantApprovalReviewModels(catalog assistantModelCatalog) []string {
+	primary := assistantApprovalReviewModel(catalog)
+	if primary == "" {
+		if catalog.Default == "" {
+			return nil
+		}
+		return []string{catalog.Default}
+	}
+	models := []string{primary}
+	if paid := cheapestAssistantReviewModel(catalog, true); paid != "" && paid != primary {
+		models = append(models, paid)
+	}
+	return models
+}
 
 func summarizeAssistantTitle(ctx context.Context, user domain.User, model, prompt string, shared []string) (string, error) {
 	model, effort := assistantTitleModel(ctx, user, model, shared)
