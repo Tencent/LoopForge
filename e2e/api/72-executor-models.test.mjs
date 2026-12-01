@@ -4,31 +4,44 @@
 // Docker is used.
 //
 // Written against origin/main. PR #72 (feature/requirement-9-20261126-0915)
-// changes these semantics; every assertion it affects is marked
-// "PR #72:" with what it should become once that PR is merged.
+// changes these semantics; the assertions it affects are marked "PR #72:"
+// with what they become on that branch (observed on c9c67bc5).
 //
-// Needs a browser session of the token owner, because personal credentials and
-// the Base URL probe refuse API tokens: LOOPFORGE_TEST_USER/LOOPFORGE_TEST_PASSWORD
-// (password login, as .loopforge/e2e passes) or the local.sh acceptance login.
-// The platform must reach the gateway: it binds 127.0.0.1 unless
-// E2E_FAKE_GATEWAY_HOST names an address the platform can reach (for a
-// platform in Docker, for example host.docker.internal).
+// No existing account is touched: the token owner (a platform admin) creates
+// a throwaway password account e2e-auto-user-<tag>-<rand>, adds it to the e2e
+// project as a member, and every credential, catalog, probe and role save
+// goes through that account's browser session (personal credentials and the
+// probe refuse API tokens). after() clears its credentials, checks they are
+// gone, locks it with a random password and removes the membership; any
+// failure there fails this file. There is no account delete API, so the
+// account itself stays; cleanup.mjs sweeps accounts with that prefix the same
+// way.
+//
+// The platform must reach the gateway. It binds 127.0.0.1 unless
+// E2E_FAKE_GATEWAY_BIND says otherwise; E2E_FAKE_GATEWAY_HOST is the address
+// the platform dials (default 127.0.0.1). Platform in Docker Desktop:
+// E2E_FAKE_GATEWAY_HOST=host.docker.internal is enough, Desktop forwards it to
+// the host loopback. Docker Engine on Linux: also set E2E_FAKE_GATEWAY_BIND to
+// the bridge gateway address (e.g. 172.17.0.1), not 0.0.0.0: the gateway
+// accepts any key and /_fake/requests has no auth.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { api, get, put, del, list, track, cleanup, ensureProject, tokenOwner, browserSession } from '../lib/api.mjs';
+import { randomBytes } from 'node:crypto';
+import { api, get, put, del, list, track, cleanup, ensureProject, tokenOwner } from '../lib/api.mjs';
 import { cfg, uid } from '../lib/env.mjs';
 import { startFakeGateway } from '../fake-gateway/server.mjs';
 
 const advertised = (process.env.E2E_FAKE_GATEWAY_HOST || '127.0.0.1').trim();
-const bind = process.env.E2E_FAKE_GATEWAY_BIND || (/^(127\.|localhost$|\[?::1\]?$)/.test(advertised) ? '127.0.0.1' : '0.0.0.0');
+const bind = (process.env.E2E_FAKE_GATEWAY_BIND || '127.0.0.1').trim();
 // Discovery gives up after 4 s (assistantDiscoveryTimeout); the probe after 10 s.
-const SLOW_MS = 6_000;
-
-let owner;
-let cookie;
-let skip = false;
+const SLOW_MS = 8_000;
 const builtinCodex = 'gpt-5.5';
 const builtinClaude = 'claude-sonnet-4-6';
+const CLEARED = { codexApiKeyClear: true, claudeCodeApiKeyClear: true, codexBaseUrl: '', claudeCodeBaseUrl: '', codexModels: [], claudeCodeModels: [] };
+
+let skip = false;
+const user = { id: 0, loginName: '', cookie: '' };
+let originalMembers = null;
 
 async function gateway(options) {
   const gw = await startFakeGateway({ host: bind, ...options });
@@ -36,49 +49,62 @@ async function gateway(options) {
   return { ...gw, url: `http://${advertised}:${gw.port}` };
 }
 // A fresh key per scenario: the platform caches discovery by (protocol, Base URL, key).
-const freshKey = label => `fake-${label}-${cfg.runTag}-${Math.random().toString(36).slice(2, 8)}`;
-const session = { cookie: undefined };
-const asSession = (opts = {}) => ({ ...opts, cookie: session.cookie, headers: { Origin: cfg.base, ...(opts.headers || {}) } });
-const saveCredentials = body => put(`/api/users/${owner.id}/credentials`, body, asSession());
-const catalogs = () => get('/api/executor-models');
+const freshKey = label => `fake-${label}-${cfg.runTag}-${randomBytes(3).toString('hex')}`;
+const password = () => randomBytes(18).toString('base64url');
+// Requests as the throwaway account (session cookie, same-origin).
+const asUser = (opts = {}) => ({ ...opts, cookie: user.cookie, headers: { Origin: cfg.base, ...(opts.headers || {}) } });
+const saveCredentials = body => put(`/api/users/${user.id}/credentials`, body, asUser());
+const catalogs = () => get('/api/executor-models', asUser());
+const probe = body => api('POST', `/api/users/${user.id}/cli-models/probe`, body, asUser());
 const ids = catalog => (catalog?.models || []).map(m => m.id);
 
-async function passwordSession() {
-  const login = process.env.LOOPFORGE_TEST_USER || 'admin';
-  const password = process.env.LOOPFORGE_TEST_PASSWORD;
-  if (!password) return null;
-  const res = await api('POST', '/api/auth/password', { login, password }, { auth: false, headers: { Origin: cfg.base }, raw: true });
-  return res.headers.getSetCookie().map(c => c.split(';')[0]).find(c => c.startsWith('agentflow_user=')) || null;
+async function signIn(loginName, secret) {
+  const res = await api('POST', '/api/auth/password', { login: loginName, password: secret }, { auth: false, headers: { Origin: cfg.base }, raw: true });
+  const cookie = res.headers.getSetCookie().map(c => c.split(';')[0]).find(c => c.startsWith('agentflow_user=') && c !== 'agentflow_user=');
+  assert.ok(cookie, `password login for ${loginName} set no session cookie`);
+  return cookie;
 }
 
 before(async () => {
-  await ensureProject();
-  owner = await tokenOwner();
-  cookie = (await passwordSession()) || (await browserSession());
-  if (!cookie) {
-    skip = 'no browser session: set LOOPFORGE_TEST_USER/LOOPFORGE_TEST_PASSWORD (personal credentials refuse API tokens)';
+  const project = await ensureProject();
+  if (!(await tokenOwner()).isPlatformAdmin) {
+    skip = 'the API token owner is not a platform admin (needed to create the throwaway account)';
     return;
   }
-  session.cookie = cookie;
-  const me = await get('/api/auth/current', { auth: false, cookie });
-  if ((me.user?.loginName || me.loginName) !== owner.loginName) {
-    skip = `browser session user ${me.user?.loginName || me.loginName} is not the API token owner ${owner.loginName}`;
-    return;
-  }
-  const stored = list(await get('/api/users')).find(u => u.id === owner.id);
-  // Keys are write-only, so real ones could not be restored afterwards.
-  if (stored?.codexApiKeyConfigured || stored?.claudeCodeApiKeyConfigured) {
-    skip = `${owner.loginName} already has a Codex or Claude Code key; use a dedicated test account`;
-    return;
-  }
-  track('restore Codex/Claude Code credentials', () => saveCredentials({
-    codexApiKeyClear: true, claudeCodeApiKeyClear: true,
-    codexBaseUrl: stored?.codexBaseUrl || '', claudeCodeBaseUrl: stored?.claudeCodeBaseUrl || '',
-    codexModels: stored?.codexModels || [], claudeCodeModels: stored?.claudeCodeModels || [],
-  }));
-  await saveCredentials({ codexApiKeyClear: true, claudeCodeApiKeyClear: true, codexBaseUrl: '', claudeCodeBaseUrl: '', codexModels: [], claudeCodeModels: [] });
+  user.loginName = uid('user').slice(0, 64);
+  const secret = password();
+  const account = await api('POST', '/api/platform/accounts', { loginName: user.loginName, password: secret }, { expect: 201 });
+  user.id = account.userId;
+  assert.ok(user.id > 0, `account creation returned ${JSON.stringify(account)}`);
+  user.cookie = await signIn(user.loginName, secret);
+  originalMembers = project.members || [];
+  await put('/api/projects', { ...(await get(`/api/projects/${cfg.projectId}`)), members: [...originalMembers.filter(m => m.userId !== user.id), { userId: user.id, role: 'member' }] });
 });
-after(cleanup);
+
+// Explicit teardown: unlike track(), a failure here fails the file.
+after(async () => {
+  const failures = [];
+  const attempt = async (label, fn) => { try { await fn(); } catch (err) { failures.push(`${label}: ${err.message}`); } };
+  if (user.id) {
+    await attempt('clear credentials', async () => {
+      await saveCredentials(CLEARED);
+      const stored = list(await get('/api/users')).find(u => u.id === user.id);
+      assert.ok(stored, `user ${user.id} not listed`);
+      assert.ok(!stored.codexApiKeyConfigured && !stored.claudeCodeApiKeyConfigured && !stored.codexBaseUrl && !stored.claudeCodeBaseUrl,
+        `credentials of ${user.loginName} still set`);
+    });
+    await attempt('sign out', () => api('POST', '/api/auth/logout', {}, asUser({ expect: [200, 204] })));
+    await attempt('lock account', () => put(`/api/platform/accounts/${user.id}/password`, { password: password() }));
+  }
+  if (originalMembers) {
+    await attempt('restore project members', async () => {
+      await put('/api/projects', { ...(await get(`/api/projects/${cfg.projectId}`)), members: originalMembers });
+      assert.ok(!(await get(`/api/projects/${cfg.projectId}`)).members?.some(m => m.userId === user.id), 'membership not removed');
+    });
+  }
+  await attempt('cleanup', cleanup);
+  if (failures.length) throw new Error(`teardown failed:\n  ${failures.join('\n  ')}`);
+});
 
 const t = (name, fn) => test(name, async ctx => (skip ? ctx.skip(skip) : fn(ctx)));
 
@@ -86,6 +112,8 @@ t('without credentials Codex and Claude Code offer the built-in catalog', async 
   const { codex, claude } = await catalogs();
   assert.equal(codex.customModel, true);
   assert.equal(claude.customModel, true);
+  // PR #72: source becomes 'none' ('builtin' with availability 'unverified'
+  // when the account owns a runner that signs in with a local account).
   assert.equal(codex.source, undefined);
   // PR #72: availability becomes 'none' with a notice, and models becomes [].
   assert.ok(ids(codex).includes(builtinCodex), `codex models: ${ids(codex)}`);
@@ -106,10 +134,10 @@ t('Codex Base URL: the gateway model list replaces the catalog (OpenAI style)', 
   assert.deepEqual([call.method, call.path, call.scheme, call.anthropicVersion], ['GET', '/v1/models', 'bearer', '']);
 
   // 「获取可用模型」 probes the same endpoint and stores nothing.
-  const probe = await api('POST', `/api/users/${owner.id}/cli-models/probe`, { engine: 'codex' }, asSession());
-  assert.equal(probe.connected, true, probe.error);
-  assert.equal(probe.source, 'remote');
-  assert.deepEqual(probe.models.map(m => m.id), ['fake-codex-a', 'fake-codex-b']);
+  const probed = await probe({ engine: 'codex' });
+  assert.equal(probed.connected, true, probed.error);
+  assert.equal(probed.source, 'remote');
+  assert.deepEqual(probed.models.map(m => m.id), ['fake-codex-a', 'fake-codex-b']);
 });
 
 t('Claude Code Base URL: Anthropic headers, Bearer first then x-api-key', async () => {
@@ -152,9 +180,10 @@ t('rejected keys (401/403) and a slow gateway fall back to the built-in catalog'
     const started = Date.now();
     const catalog = (await catalogs())[engine];
     assert.ok(gw.requests.length > 0, `${engine} ${label}: gateway not called`);
+    // PR #72: source becomes 'builtin'.
     assert.equal(catalog.source, undefined, `${engine} ${label}`);
     // PR #72: availability becomes 'unverified' (a key without a list the
-    // server can check: the built-in models labeled 未验证, none preselected).
+    // server can check); these built-in model assertions still hold there.
     assert.ok(ids(catalog).includes(engine === 'codex' ? builtinCodex : builtinClaude), `${engine} ${label}: ${ids(catalog)}`);
     assert.ok(!ids(catalog).includes('never-listed'));
     if (options.delayMs) assert.ok(Date.now() - started < SLOW_MS, 'discovery must give up before the gateway answers');
@@ -162,11 +191,10 @@ t('rejected keys (401/403) and a slow gateway fall back to the built-in catalog'
     if (engine === 'claude') assert.deepEqual(gw.requests.map(r => r.scheme), ['bearer', 'x-api-key']);
   }
   // The probe reports a rejected key instead of falling back.
-  const key = freshKey('probe');
   const gw = await gateway({ key: 'expected-key' });
-  const probe = await api('POST', `/api/users/${owner.id}/cli-models/probe`, { engine: 'codex', apiKey: key, baseUrl: `${gw.url}/v1` }, asSession());
-  assert.equal(probe.connected, undefined);
-  assert.match(probe.error, /HTTP 401/);
+  const probed = await probe({ engine: 'codex', apiKey: freshKey('probe'), baseUrl: `${gw.url}/v1` });
+  assert.equal(probed.connected, undefined);
+  assert.match(probed.error, /HTTP 401/);
 });
 
 t('PUT /api/agents checks the executor and effort, not the model (origin/main)', async () => {
@@ -175,36 +203,37 @@ t('PUT /api/agents checks the executor and effort, not the model (origin/main)',
   await saveCredentials({ codexApiKey: key, codexBaseUrl: `${gw.url}/v1`, codexModels: [] });
   assert.deepEqual(ids((await catalogs()).codex), ['fake-codex-a']);
 
-  const project = cfg.projectId;
+  // Roles are saved by the throwaway account: PR #72 checks the saver's list.
+  const save = (body, opts) => api('PUT', '/api/agents', body, asUser(opts));
   const role = (label, extra) => {
     const id = uid(`exm-${label}`);
     track(`agent ${id}`, () => del(`/api/agents/${id}`));
-    return { id, name: `E2E 模型校验 ${label}`, projectId: project, prompt: 'e2e', ...extra };
+    return { id, name: `E2E 模型校验 ${label}`, projectId: cfg.projectId, prompt: 'e2e', ...extra };
   };
-  const listed = await put('/api/agents', role('listed', { executorId: 'codex', model: 'fake-codex-a', effort: 'high' }));
+  const listed = await save(role('listed', { executorId: 'codex', model: 'fake-codex-a', effort: 'high' }));
   assert.deepEqual([listed.executorId, listed.model, listed.effort], ['codex', 'fake-codex-a', 'high']);
 
-  // PR #72: 400 (not in the saver's verified list) unless the body sets
-  // customModel: true, which then answers 200 with `warnings` and does not
-  // store customModel.
-  const unlisted = await put('/api/agents', role('unlisted', { executorId: 'codex', model: 'not-in-the-gateway-list' }));
+  // PR #72: 400 「不在当前可用模型内」 (not in the saver's verified list);
+  // send customModel: true to get 200 with `warnings` (customModel is not stored).
+  const unlisted = await save(role('unlisted', { executorId: 'codex', model: 'not-in-the-gateway-list' }));
   assert.equal(unlisted.model, 'not-in-the-gateway-list');
-  // PR #72: re-saving an existing role with unchanged executor and model
-  // stays 200 without a check, so this holds after the merge too.
-  await put('/api/agents', { ...unlisted, prompt: 'e2e v2' });
+  // PR #72: re-saving with unchanged executor and model is never re-checked,
+  // so this stays 200 once the save above sends customModel: true and the
+  // role exists.
+  await save({ ...unlisted, prompt: 'e2e v2' });
 
-  // PR #72: 400 (malformed model ID: whitespace or quotes).
-  const malformed = await put('/api/agents', role('malformed', { executorId: 'codex', model: 'bad model "id"' }));
+  // PR #72: 400 「模型 ID 无效」 (whitespace or quotes).
+  const malformed = await save(role('malformed', { executorId: 'codex', model: 'bad model "id"' }));
   assert.equal(malformed.model, 'bad model "id"', 'origin/main stores the model as sent');
 
-  // Claude Code has no verified list here: discovery has no key.
-  // PR #72: 200 with a `warnings` entry (availability none).
-  await put('/api/agents', role('claude', { executorId: 'claude', model: 'claude-anything' }));
+  // Claude Code holds a key here (the 403 case above saved one) but no list
+  // the server can check. PR #72: 200 with a `warnings` entry (unverified).
+  await save(role('claude', { executorId: 'claude', model: 'claude-anything' }));
 
   // Unchanged by PR #72: unknown executors and efforts the CLI lacks are rejected.
-  const unknown = await api('PUT', '/api/agents', role('bad-cli', { executorId: 'not-a-cli', model: 'x' }), { expect: 400 });
+  const unknown = await save(role('bad-cli', { executorId: 'not-a-cli', model: 'x' }), { expect: 400 });
   assert.match(unknown.error, /不支持的 CLI/);
-  const effort = await api('PUT', '/api/agents', role('bad-effort', { executorId: 'codex', model: 'fake-codex-a', effort: 'ultracode' }), { expect: 400 });
+  const effort = await save(role('bad-effort', { executorId: 'codex', model: 'fake-codex-a', effort: 'ultracode' }), { expect: 400 });
   assert.match(effort.error, /思考强度/);
-  await put('/api/agents', role('ultra', { executorId: 'codex', model: 'fake-codex-a', effort: 'ultra' }));
+  await save(role('ultra', { executorId: 'codex', model: 'fake-codex-a', effort: 'ultra' }));
 });

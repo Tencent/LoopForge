@@ -261,7 +261,7 @@ test('starting a run validates its input', async () => {
   if (!project.defaultRepositoryId && template.status === 200 && template.data?.generic) {
     const requirements = await get(`/api/workflows/generic-backend-delivery/executor-requirements?projectId=${encodeURIComponent(cfg.projectId)}`);
     assert.ok(Array.isArray(requirements));
-    const run = await startRun('generic-backend-delivery', 'Check repository-free admission');
+    const run = await startRun('generic-backend-delivery', `Check repository-free admission ${cfg.runTag}`);
     assert.deepEqual(run.repositories || [], []);
     const cancel = await api('POST', `/api/runs/${run.id}/cancel`, {}, { expect: [200, 400], raw: true });
     if (cancel.status === 400) {

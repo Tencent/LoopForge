@@ -31,22 +31,30 @@ export function parseModels(spec) {
   });
 }
 
+// normalize reads only the options object: a library caller (an e2e case)
+// must not be changed by FAKE_GATEWAY_* in its environment. The CLI entry
+// below maps the environment and flags onto these options.
 function normalize(options = {}) {
-  const env = process.env;
-  const pick = (key, envKey, fallback) => options[key] ?? env[envKey] ?? fallback;
-  const auth = String(pick('auth', 'FAKE_GATEWAY_AUTH', 'any'));
+  const pick = (key, fallback) => options[key] ?? fallback;
+  const auth = String(pick('auth', 'any'));
   if (!['any', 'bearer', 'x-api-key'].includes(auth)) throw new Error(`auth must be any, bearer or x-api-key, not ${auth}`);
-  const status = Number(pick('status', 'FAKE_GATEWAY_STATUS', 200));
+  const status = Number(pick('status', 200));
   if (!Number.isInteger(status) || status < 100 || status > 599) throw new Error(`invalid status ${status}`);
   return {
-    host: String(pick('host', 'FAKE_GATEWAY_HOST', '127.0.0.1')),
-    port: Number(pick('port', 'FAKE_GATEWAY_PORT', 0)),
-    models: parseModels(pick('models', 'FAKE_GATEWAY_MODELS', DEFAULT_MODELS)),
-    key: String(pick('key', 'FAKE_GATEWAY_KEY', '')),
+    host: String(pick('host', '127.0.0.1')),
+    port: Number(pick('port', 0)),
+    models: parseModels(pick('models', DEFAULT_MODELS)),
+    key: String(pick('key', '')),
     auth,
     status,
-    delayMs: Number(pick('delayMs', 'FAKE_GATEWAY_DELAY_MS', 0)),
+    delayMs: Number(pick('delayMs', 0)),
   };
+}
+
+// Options from FAKE_GATEWAY_* (CLI only; flags override them).
+export function envOptions(env = process.env) {
+  const names = { host: 'FAKE_GATEWAY_HOST', port: 'FAKE_GATEWAY_PORT', models: 'FAKE_GATEWAY_MODELS', key: 'FAKE_GATEWAY_KEY', auth: 'FAKE_GATEWAY_AUTH', status: 'FAKE_GATEWAY_STATUS', delayMs: 'FAKE_GATEWAY_DELAY_MS' };
+  return Object.fromEntries(Object.entries(names).filter(([, name]) => env[name] !== undefined).map(([key, name]) => [key, env[name]]));
 }
 
 // Which credential the request carries, and through which header.
@@ -78,8 +86,8 @@ function modelsBody(anthropic, models) {
     : { object: 'list', data };
 }
 
-// startFakeGateway listens and resolves to a handle. Options override the
-// FAKE_GATEWAY_* environment; see README.md.
+// startFakeGateway listens and resolves to a handle; see README.md for the
+// options. It never reads the environment.
 export async function startFakeGateway(options = {}) {
   const cfg = normalize(options);
   const requests = [];
@@ -144,7 +152,7 @@ function parseArgs(argv) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const gateway = await startFakeGateway(parseArgs(process.argv.slice(2)));
+  const gateway = await startFakeGateway({ ...envOptions(), ...parseArgs(process.argv.slice(2)) });
   // One machine-readable line so scripts can read the address.
   console.log(`fake-gateway listening ${gateway.url}`);
   const stop = () => gateway.close().then(() => process.exit(0));

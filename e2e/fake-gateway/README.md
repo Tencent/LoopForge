@@ -25,11 +25,11 @@
 
 ## 配置
 
-命令行参数优先于环境变量；`startFakeGateway(options)` 的同名选项优先于两者。
+命令行入口读环境变量，命令行参数优先于环境变量。作为库调用 `startFakeGateway(options)` 时只认传入的选项，不读 `FAKE_GATEWAY_*`，用例不会被调用方的环境影响。
 
 | 参数 | 环境变量 | 默认 | 作用 |
 | --- | --- | --- | --- |
-| `--host` | `FAKE_GATEWAY_HOST` | `127.0.0.1` | 监听地址；平台在 Docker 里时用 `0.0.0.0` |
+| `--host` | `FAKE_GATEWAY_HOST` | `127.0.0.1` | 监听地址。平台在 Docker Desktop 里时保持默认即可（`host.docker.internal` 会转发到宿主回环）；Linux Docker Engine 下用网桥网关地址（如 `172.17.0.1`）。不要用 `0.0.0.0`：网关接受任意 Key，`/_fake/requests` 也不鉴权 |
 | `--port` | `FAKE_GATEWAY_PORT` | `0`（随机） | 监听端口 |
 | `--models` | `FAKE_GATEWAY_MODELS` | `fake-model-a=Fake Model A,fake-model-b=Fake Model B` | 返回的模型，`id[=显示名]` 逗号分隔；空串返回空列表 |
 | `--key` | `FAKE_GATEWAY_KEY` | 空（任意非空 Key 都接受） | 只接受这个 Key，其他 Key 返回 401 |
@@ -54,7 +54,17 @@ console.log(gw.requests); // 平台发来的请求
 await gw.close();
 ```
 
-状态对照（PR #72 合并后 `GET /api/executor-models` 的 `availability`）：网关返回模型 → `verified`；有 Key 但网关 401/403/超时 → `unverified`；无凭据 → `none`。合并前（origin/main）对应为：`source: "personal"` 且只列网关模型；无 `source`、回退内置目录；回退内置目录。用法示例见 `e2e/api/72-executor-models.test.mjs`。
+状态对照（`GET /api/executor-models` 的 codex/claude 条目）：
+
+| 场景 | origin/main | PR #72（c9c67bc5 实测） |
+| --- | --- | --- |
+| 无凭据 | 无 `source`，回退内置目录 | `source: "none"`、`availability: "none"`、`models: []` 并带 notice（名下 Runner 用本机账号登录时为 `source: "builtin"`、`unverified`） |
+| 网关返回模型 / 已保存目录 | `source: "personal"`，只列这些模型 | 同左，另加 `availability: "verified"` |
+| 有 Key 但网关 401/403/超时 | 无 `source`，回退内置目录 | `source: "builtin"`、`availability: "unverified"`，仍列内置目录 |
+
+用法示例见 `e2e/api/72-executor-models.test.mjs`。
+
+覆盖不到的分支：Base URL 恰好是 Anthropic 官方地址（`https://api.anthropic.com`）时，平台只发 `x-api-key`，不先试 Bearer。假网关的地址不可能是它，所以这条路径不在覆盖范围内。
 
 ## 自测
 

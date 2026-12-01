@@ -5,15 +5,27 @@
 //   AGENTFLOW_E2E_RUN_TAG=<tag> node cleanup.mjs  delete this invocation
 //   node cleanup.mjs --all       sweep the dedicated test project (no concurrent suites)
 //   node cleanup.mjs --dry-run  only list them
-import { api, get, del, post, list } from './lib/api.mjs';
+//   --project                    also retire the shared fixtures afterwards:
+//                                deactivate business domain e2e-auto-domain and
+//                                delete (archive) the test project; the next
+//                                run's ensureProject restores it
+// Runs are matched by tag or by belonging to one of the matched issues (a
+// schedule-job dispatch runs leftover todo issues on the project default SOP,
+// so those runs carry no tag). Issues are deleted (force), not just closed.
+// Throwaway accounts e2e-auto-user-* (api/72) cannot be deleted: their
+// personal credentials are cleared and their password is reset to a random one.
+// Exit code 1 when anything could not be removed.
+import { randomBytes } from 'node:crypto';
+import { api, get, del, post, put, list } from './lib/api.mjs';
 import { cfg, requireToken } from './lib/env.mjs';
 
 requireToken();
 const dry = process.argv.includes('--dry-run');
 const all=process.argv.includes('--all');
+const retireProject=process.argv.includes('--project');
 const tag=process.env.AGENTFLOW_E2E_RUN_TAG;
 if(!all&&!tag){console.log('No run tag supplied; nothing deleted. Use AGENTFLOW_E2E_RUN_TAG, or --all for an idle test project.');process.exit(0)}
-const ours=item=>!!item&&(all?item.projectId===cfg.projectId:[item.id,item.name,item.title,item.workflowId,item.workflowSnapshot?.id].some(value=>String(value||'').includes(tag)));
+const ours=item=>!!item&&(all?(item.projectId??item.executionContext?.projectId)===cfg.projectId:[item.id,item.name,item.title,item.input,item.workflowId,item.workflowSnapshot?.id].some(value=>String(value||'').includes(tag)));
 const failures = [];
 let removed = 0;
 
@@ -37,17 +49,27 @@ async function sweepCollection(label, path, filter = ours, deletePath = item => 
 }
 
 const LIVE = new Set(['queued', 'pending', 'running', 'waiting', 'waiting_approval']);
+const issues = list(await get(`/api/issues?projectId=${encodeURIComponent(cfg.projectId)}&limit=500`)).filter(ours);
+const issueRuns = new Set();
+for (const issue of issues) {
+  for (const run of list(await get(`/api/issues/${encodeURIComponent(issue.id)}/runs`, { expect: [200, 404] }))) issueRuns.add(run.id);
+}
 const runs = list(await get(`/api/runs?projectId=${encodeURIComponent(cfg.projectId)}&limit=500`))
-  .filter(ours);
+  .filter(run => ours(run) || issueRuns.has(run.id));
 await sweep('run', runs, async run => {
   if (LIVE.has(run.status)) await post(`/api/runs/${run.id}/cancel`, {}, { expect: [200, 202, 400, 409] });
-  await api('DELETE', `/api/runs/${run.id}`, undefined, { expect: [200, 204, 400, 404, 409] });
+  // A just-cancelled run refuses deletion until it has settled.
+  for (let attempt = 1; ; attempt++) {
+    const res = await api('DELETE', `/api/runs/${run.id}`, undefined, { expect: [200, 204, 400, 404, 409], raw: true });
+    if (![400, 409].includes(res.status)) break;
+    if (attempt === 15) throw new Error(`DELETE -> HTTP ${res.status}: ${JSON.stringify(res.data).slice(0, 200)}`);
+    await new Promise(r => setTimeout(r, 2000));
+  }
 });
 
-// Open issues keep their SOP binding and block the workflow delete.
-const openIssues = list(await get(`/api/issues?projectId=${encodeURIComponent(cfg.projectId)}&limit=500`))
-  .filter(issue => issue.status !== 'closed' && ours(issue));
-await sweep('issue (close)', openIssues, issue => post(`/api/issues/${issue.id}/close`, {}, { expect: [200, 404, 409] }));
+// Open issues keep their SOP binding and block the workflow delete; with
+// their runs gone they can be deleted outright.
+await sweep('issue', issues, issue => api('DELETE', `/api/issues/${encodeURIComponent(issue.id)}?force=true`, undefined, { expect: [200, 204, 404] }));
 
 await sweepCollection('schedule job', '/api/schedule-jobs');
 await sweepCollection('assistant task', '/api/assistant/tasks');
@@ -66,6 +88,33 @@ await sweepCollection('repository', '/api/repositories', ours, item => `/api/rep
 // deregister itself, so its offline record is removed here.
 const staleRunners = list(await get('/api/runners?mine=1')).filter(r => ours(r) && r.status !== 'online');
 await sweep('runner', staleRunners, r => api('DELETE', `/api/runners/${encodeURIComponent(r.id)}`, undefined, { expect: [200, 404, 409] }));
+
+// Throwaway accounts: no delete API, so neutralise them.
+const accountPrefix = `${cfg.prefix}-user-`;
+const accounts = (await get('/api/platform/accounts', { expect: [200, 403] })).accounts || [];
+const users = new Map(list(await get('/api/users')).map(u => [u.id, u]));
+const credentialsSet = u => u && (u.codexApiKeyConfigured || u.claudeCodeApiKeyConfigured || u.codexBaseUrl || u.claudeCodeBaseUrl || u.codexModels?.length || u.claudeCodeModels?.length);
+const staleAccounts = accounts.filter(a => a.loginName.startsWith(accountPrefix) && (all || a.loginName.includes(tag)) && credentialsSet(users.get(a.userId)))
+  .map(a => ({ ...a, id: a.loginName }));
+const secret = () => randomBytes(18).toString('base64url');
+await sweep('account credentials', staleAccounts, async account => {
+  const password = secret();
+  await put(`/api/platform/accounts/${account.userId}/password`, { password });
+  const res = await api('POST', '/api/auth/password', { login: account.loginName, password }, { auth: false, headers: { Origin: cfg.base }, raw: true });
+  const cookie = res.headers.getSetCookie().map(c => c.split(';')[0]).find(c => c.startsWith('agentflow_user=') && c !== 'agentflow_user=');
+  if (!cookie) throw new Error('password login set no session cookie');
+  const session = { cookie, headers: { Origin: cfg.base } };
+  await put(`/api/users/${account.userId}/credentials`, { codexApiKeyClear: true, claudeCodeApiKeyClear: true, codexBaseUrl: '', claudeCodeBaseUrl: '', codexModels: [], claudeCodeModels: [] }, session);
+  await api('POST', '/api/auth/logout', {}, { ...session, expect: [200, 204] });
+  await put(`/api/platform/accounts/${account.userId}/password`, { password: secret() });
+});
+
+if (retireProject) {
+  const domain = (await get('/api/business-domains', { expect: [200, 403] })).items?.find(i => i.domain?.id === 'e2e-auto-domain')?.domain;
+  await sweep('business domain (deactivate)', domain?.active ? [domain] : [], d => put('/api/business-domains', { ...d, active: false }));
+  const project = await get(`/api/projects/${encodeURIComponent(cfg.projectId)}`, { expect: [200, 404] });
+  await sweep('project (archive)', project?.id === cfg.projectId ? [project] : [], p => api('DELETE', `/api/projects/${encodeURIComponent(p.id)}`, undefined, { expect: [200, 204, 404] }));
+}
 
 console.log(dry ? 'dry run finished' : `removed ${removed} item(s)`);
 if (failures.length) {

@@ -116,7 +116,7 @@ test('dispatch starts a run linked to the issue and it succeeds', async () => {
 });
 
 test('close then reopen', async () => {
-  const closeable=await post('/api/issues',{projectId:P,title:'E2E close and reopen',kind:'issue',status:'todo'});
+  const closeable=await post('/api/issues',{projectId:P,title:`E2E close and reopen ${cfg.runTag}`,kind:'issue',status:'todo'});
   removeLater(closeable.id);
   const closed = await post(`/api/issues/${closeable.id}/close`, {});
   assert.equal(closed.status, 'closed');
@@ -131,7 +131,7 @@ test('TAPD resync is refused for a local issue', async () => {
 });
 
 test('deleting a separate draft issue returns 204 and removes it',async()=>{
- const draft=await post('/api/issues',{projectId:P,title:'E2E deletable draft',kind:'issue',status:'todo'});
+ const draft=await post('/api/issues',{projectId:P,title:`E2E deletable draft ${cfg.runTag}`,kind:'issue',status:'todo'});
  assert.equal(draft.deletionAllowed, true);
  assert.equal(draft.deletionBlock ?? null, null);
  await api('DELETE',`/api/issues/${draft.id}`,undefined,{expect:204});

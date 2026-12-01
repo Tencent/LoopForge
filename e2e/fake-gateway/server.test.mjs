@@ -51,6 +51,14 @@ test('forced status and delay', async t => {
   await assert.rejects(get(`${slow.url}/v1/models`, { Authorization: 'Bearer x' }, 300), /TimeoutError|aborted/);
 });
 
+test('library calls ignore FAKE_GATEWAY_* (only the CLI reads it)', async t => {
+  process.env.FAKE_GATEWAY_STATUS = '500';
+  t.after(() => { delete process.env.FAKE_GATEWAY_STATUS; });
+  const gw = await startFakeGateway({ models: 'm' });
+  t.after(gw.close);
+  assert.equal((await get(`${gw.url}/v1/models`, { Authorization: 'Bearer x' })).status, 200);
+});
+
 test('CLI prints its address and reads FAKE_GATEWAY_* env', async t => {
   const child = spawn(process.execPath, [fileURLToPath(new URL('./server.mjs', import.meta.url)), '--port', '0'], {
     env: { ...process.env, FAKE_GATEWAY_MODELS: 'env-model', FAKE_GATEWAY_KEY: 'env-key' }, stdio: ['ignore', 'pipe', 'inherit'],
