@@ -419,11 +419,40 @@ test('feishu bot editor renders the permission checklist with copy and console l
     'wiki:node:read',
     'docx:document:readonly',
   ]);
+  const rows = [...perms.querySelectorAll('.bot-perm-row')];
+  const required = rows.slice(0, 2).map(r => r.querySelector('input'));
+  for (const box of required) {
+    assert.equal(box.checked, true, 'required scopes are pre-ticked');
+    assert.equal(box.disabled, true, 'required scopes cannot be unticked');
+  }
+  const groupAt = rows[2].querySelector('input');
+  assert.equal(groupAt.checked, true, 'group-chat scope defaults to ticked');
+  const optional = rows.slice(3).map(r => r.querySelector('input'));
+  for (const box of optional) {
+    assert.equal(box.checked, false, 'optional scopes default to unticked');
+    assert.equal(box.disabled, false);
+  }
+  // The card guides credentials: it sits before the form, not after it.
+  assert.equal(perms.nextElementSibling.id, 'botForm');
+  // Selection drives what gets copied.
+  const scopeCodes = () => app.document.querySelectorAll('[data-feishu-scope]:checked').length;
+  assert.equal(scopeCodes(), 3, 'required + group-chat scopes pre-ticked by default');
+  optional[0].checked = true;
+  assert.equal(scopeCodes(), 4, 'ticking an optional scope adds it to the selection');
+  optional[1].checked = true;
+  optional[1].checked = false;
+  assert.equal(scopeCodes(), 4, 'unticking removes it from the selection');
   const link = perms.querySelector('[data-bot-open-auth]');
   assert.equal(link.getAttribute('href'), 'https://open.feishu.cn/app/cli_123/auth');
   assert.equal(link.getAttribute('target'), '_blank');
   assert.equal(link.getAttribute('rel'), 'noopener');
-  assert.equal(perms.querySelector('[data-bot-copy-perms]').textContent.trim(), '一键复制权限码');
+  // The console link follows the App ID field.
+  const idInput = app.document.querySelector('#botForm [name=botId]');
+  idInput.value = 'cli_ab-cd_99';
+  idInput.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  await settle();
+  assert.equal(link.getAttribute('href'), 'https://open.feishu.cn/app/cli_ab-cd_99/auth');
+  assert.equal(perms.querySelector('[data-bot-copy-perms]').textContent.trim(), '复制已选权限码');
 });
 
 test('wecom bot editor does not render the feishu permission checklist', async (t) => {
