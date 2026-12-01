@@ -258,7 +258,17 @@ func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly 
 			v.AutomationState = old.AutomationState
 		}
 		v.CreatedAt = old.CreatedAt
-		if v.Number == 0 {
+		switch {
+		case !fromSync && strings.TrimSpace(v.ProjectID) != "" && v.ProjectID != old.ProjectID && !old.TrackerNumbered():
+			// Platform numbers are a per-project sequence shown as
+			// <project key>-<number>. Keeping the old number after a move
+			// would duplicate a key that already exists in the target project.
+			number, err := r.nextIssueNumber(v.ProjectID)
+			if err != nil {
+				return v, err
+			}
+			v.Number = number
+		case v.Number == 0:
 			v.Number = old.Number
 		}
 		if strings.TrimSpace(v.AutomationState) == "" {
@@ -285,14 +295,11 @@ func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly 
 	} else {
 		v.CreatedAt = now
 		if v.Number == 0 {
-			v.Number = 1
-			var maxNumber sql.NullInt64
-			if err := r.DB.Raw(`SELECT MAX(number) FROM issues WHERE project_id=?`, v.ProjectID).Scan(&maxNumber).Error; err != nil {
+			number, err := r.nextIssueNumber(v.ProjectID)
+			if err != nil {
 				return v, err
 			}
-			if maxNumber.Valid {
-				v.Number = int(maxNumber.Int64) + 1
-			}
+			v.Number = number
 		}
 	}
 	if !preserveStatus {
@@ -345,6 +352,16 @@ func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly 
 	}
 	v.UpdatedAt = now
 	return v, nil
+}
+
+// nextIssueNumber is the next number in a project's sequence. Callers hold
+// r.mu, which serializes it with the save that uses the number.
+func (r *IssuesRepo) nextIssueNumber(projectID string) (int, error) {
+	var maxNumber sql.NullInt64
+	if err := r.DB.Raw(`SELECT MAX(number) FROM issues WHERE project_id=?`, projectID).Scan(&maxNumber).Error; err != nil {
+		return 0, err
+	}
+	return int(maxNumber.Int64) + 1, nil
 }
 
 func (r *IssuesRepo) writeIssue(v domain.Issue) error {

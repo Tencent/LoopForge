@@ -603,6 +603,10 @@ func issueStatusName(status string) string {
 
 func issueChangeDetail(before, after domain.Issue) string {
 	var parts []string
+	if before.ProjectID != after.ProjectID && after.ProjectID != "" {
+		// A move also renumbers the requirement in the target project.
+		parts = append(parts, "移到其他项目")
+	}
 	if before.Status != after.Status && after.Status != "" {
 		parts = append(parts, "状态 "+issueStatusName(before.Status)+" → "+issueStatusName(after.Status))
 	}
