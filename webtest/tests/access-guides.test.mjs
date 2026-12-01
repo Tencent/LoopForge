@@ -16,6 +16,20 @@ test('global search finds a requirement by its displayed key after a cold start'
   assert.match(result.textContent, /CARE-17/);
 });
 
+test('opening a search result keeps its project and requirement in the URL until the drawer closes', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const issue = { id: 'handoff', projectId: 'night', number: 3, title: 'Shift report' };
+  app.router.get('/api/issues/handoff', { issue, comments: [] });
+  app.evaluate(`state.data.projects=[{id:'night',name:'Night',key:'NT'}];state.projectFilter='previous'`);
+  await app.evaluate(`openCommandIssue(${JSON.stringify(issue)})`);
+  assert.equal(app.evaluate('state.projectFilter'), 'night');
+  assert.equal(app.evaluate('location.hash'), '#/issues');
+  assert.equal(app.evaluate("new URL(location.href).searchParams.get('issueId')"), 'handoff');
+  app.evaluate('closeIssueDrawer()');
+  assert.equal(app.evaluate("new URL(location.href).searchParams.has('issueId')"), false);
+});
+
 test('token management renders client specs, revealed prompts, and credential hints', async (t) => {
   const app = await loadApp();
   t.after(app.close);

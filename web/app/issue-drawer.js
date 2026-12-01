@@ -10,6 +10,11 @@ function issueClarifying(id){
 function closeIssueDrawer(){
   const id=state.issueDetailData?.issue?.id;
   const running=issueClarifying(id);
+  const url=new URL(location.href);
+  if(state.drawerOpen&&url.searchParams.get('issueId')===state.selectedIssue){
+    url.searchParams.delete('issueId');
+    history.replaceState(history.state,'',url);
+  }
   state.drawerOpen=false;
   const d=$('#issueDetailDrawer');if(d){d.classList.remove('open');d.setAttribute('aria-hidden','true')}
   if(running)toast('澄清继续在后台进行');
@@ -17,6 +22,13 @@ function closeIssueDrawer(){
 async function openIssueDetail(id,tab){
   if(!id)return;
   const issueId=String(id);
+  if(state.currentView==='issues'){
+    const url=new URL(location.href);
+    if(url.searchParams.get('issueId')!==issueId){
+      url.searchParams.set('issueId',issueId);
+      history.replaceState(history.state,'',url);
+    }
+  }
   state.drawerOpen=true;state.selectedIssue=issueId;state.issueDetailData=null;
   const drawer=$('#issueDetailDrawer');
   if(drawer&&drawer.parentElement!==document.body)document.body.appendChild(drawer);
