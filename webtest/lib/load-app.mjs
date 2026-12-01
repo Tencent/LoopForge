@@ -194,7 +194,7 @@ class ObserverStub {
   takeRecords() { return []; }
 }
 
-export async function loadApp({ routes = [], hash = '', dispatchReady = true, origin = 'http://127.0.0.1', lang = '' } = {}) {
+export async function loadApp({ routes = [], hash = '', dispatchReady = true, origin = 'http://127.0.0.1', lang = '', chatPaint = true } = {}) {
   const html = await readFile(path.join(WEB_ROOT, 'index.html'), 'utf8');
   const dom = new JSDOM(html, {
     runScripts: 'outside-only',
@@ -273,15 +273,49 @@ export async function loadApp({ routes = [], hash = '', dispatchReady = true, or
     lang === 'en' && element.dataset.dictionarySrc
       ? [element.dataset.dictionarySrc, element.src]
       : [element.src]);
-  const files = sourcesForLanguage.map(source => {
-    const src = new URL(source, window.location.href);
-    return path.join(WEB_ROOT, decodeURIComponent(src.pathname).replace(/^\/+/, ''));
-  });
+  const scriptPath = source => path.join(WEB_ROOT, new URL(source, window.location.href).pathname.slice(1));
+  const templates = [...window.document.querySelector('#platformScripts').content.querySelectorAll('script[src]')];
+  const paths = [...sourcesForLanguage, ...templates.map(script => script.getAttribute('src'))].map(scriptPath);
+  const sources = new Map(await Promise.all(paths.map(async file => [file, await readFile(file, 'utf8')])));
   const context = dom.getInternalVMContext();
-  const sources = await Promise.all(files.map((filename) => readFile(filename, 'utf8')));
-  for (let index = 0; index < files.length; index += 1) {
-    new vm.Script(sources[index], { filename: files[index] }).runInContext(context);
+  const files = [];
+  const run = file => {
+    new vm.Script(sources.get(file), { filename: file }).runInContext(context);
+    files.push(file);
+  };
+  // The outside-only DOM has no resource loader. Execute requested scripts in
+  // insertion order and deliver the load events that a browser would send.
+  const head = window.document.head;
+  const append = head.append.bind(head);
+  head.append = (...nodes) => {
+    append(...nodes);
+    for (const node of nodes) {
+      if (node.tagName === 'SCRIPT' && sources.has(scriptPath(node.src))) {
+        window.queueMicrotask(() => { run(scriptPath(node.src)); node.dispatchEvent(new window.Event('load')); });
+      }
+    }
+  };
+  for (const group of head.querySelectorAll('template.platform-styles')) {
+    const replace = group.replaceWith.bind(group);
+    group.replaceWith = fragment => {
+      const sheets = [...fragment.children];
+      replace(fragment);
+      window.queueMicrotask(() => sheets.forEach(sheet => sheet.dispatchEvent(new window.Event('load'))));
+    };
   }
+  if (chatPaint) {
+    const frame = window.document.querySelector('#chatNextFrame');
+    const src = Object.getOwnPropertyDescriptor(window.HTMLIFrameElement.prototype, 'src');
+    Object.defineProperty(frame, 'src', { get: () => src.get.call(frame), set(value) {
+      src.set.call(frame, value);
+      window.queueMicrotask(() => window.dispatchEvent(new window.MessageEvent('message', {
+        source: frame.contentWindow, origin: window.location.origin, data: { type: 'agentflow-chat-visible' },
+      })));
+    } });
+  }
+  for (const source of sourcesForLanguage) run(scriptPath(source));
+  // Let modules register even when a test dispatches DOMContentLoaded itself.
+  await settle(1);
   if (dispatchReady) {
     window.document.dispatchEvent(new window.Event('DOMContentLoaded', { bubbles: true }));
     window.dispatchEvent(new window.Event('load'));
