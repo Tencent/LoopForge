@@ -158,6 +158,7 @@ var (
 	diagnosticRequestID    = regexp.MustCompile(`(?i)\b(?:request[ _-]?id|x-request-id)\s*[=:]\s*["']?([A-Za-z0-9_.:/-]{4,160})`)
 	diagnosticTraceID      = regexp.MustCompile(`(?i)\b(?:trace[ _-]?id|x-trace-id)\s*[=:]\s*["']?([A-Za-z0-9_.:/-]{4,160})`)
 	diagnosticHTTPStatus   = regexp.MustCompile(`(?i)\b(?:HTTP(?:/[0-9.]+)?\s+|status(?:\s+code)?[\s:=]+)([1-5][0-9]{2})\b`)
+	bareAuthStatus         = regexp.MustCompile(`(?i)\b(401|403)\s+(?:unauthorized|forbidden)\b`)
 	codexDiagnosticVersion = regexp.MustCompile(`\b[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?`)
 )
 
@@ -168,9 +169,25 @@ func diagnosticTextMetadata(e *domain.AssistantDiagnosticEvent) {
 	if match := diagnosticTraceID.FindStringSubmatch(e.Message); e.TraceID == "" && len(match) > 1 {
 		e.TraceID = match[1]
 	}
-	if match := diagnosticHTTPStatus.FindStringSubmatch(e.Message); e.StatusCode == 0 && len(match) > 1 {
-		e.StatusCode, _ = strconv.Atoi(match[1])
+	if e.StatusCode == 0 {
+		e.StatusCode = assistantHTTPStatus(e.Message)
 	}
+}
+
+func assistantHTTPStatus(text string) int {
+	if match := diagnosticHTTPStatus.FindStringSubmatch(text); len(match) > 1 {
+		status, _ := strconv.Atoi(match[1])
+		return status
+	}
+	if isCredentialRejection(text) {
+		status, _ := strconv.Atoi(strings.TrimSpace(text)[:3])
+		return status
+	}
+	if match := bareAuthStatus.FindStringSubmatch(text); len(match) > 1 {
+		status, _ := strconv.Atoi(match[1])
+		return status
+	}
+	return 0
 }
 
 func isPlaceholderRetryEvent(e *domain.AssistantDiagnosticEvent) bool {

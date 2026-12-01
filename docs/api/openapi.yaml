@@ -6255,6 +6255,9 @@ components:
           type: integer
         output:
           type: string
+        outputTail:
+          type: string
+          description: Last 600 Unicode characters of long output on failed nodes. Omitted from run summaries.
         error:
           type: string
         activity:
