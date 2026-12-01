@@ -16,6 +16,8 @@ x-dsn: &dsn postgres://loopforge:loopforge-preview@postgres:5432/loopforge?sslmo
 services:
   postgres:
     image: postgres:17
+    # Comes back with the host; same-SHA redeploys are no-ops and would not.
+    restart: unless-stopped
     environment:
       POSTGRES_DB: loopforge
       POSTGRES_USER: loopforge
@@ -33,11 +35,13 @@ services:
   # scripts/install-schema-extensions.sh: the admin account (its repo.Open
   # builds the tables), then the baseline extensions and the starter catalog
   # with the welcome project. Every step is safe to repeat on redeploys.
+  # The SQL list must stay in step with the PostgreSQL branch of
+  # scripts/install-schema-extensions.sh (baseline + seed), which cannot run
+  # here: its db_sql goes through `docker compose exec`.
+  # Same build and image as platform (BuildKit builds it once).
   init:
-    build:
-      <<: *build
-      target: init
-    image: lf-preview/loopforge-init:${LF_PREVIEW_ID:-local}
+    build: *build
+    image: lf-preview/loopforge:${LF_PREVIEW_ID:-local}
     depends_on:
       postgres:
         condition: service_healthy
@@ -66,9 +70,7 @@ services:
     restart: "no"
 
   platform:
-    build:
-      <<: *build
-      target: platform
+    build: *build
     image: lf-preview/loopforge:${LF_PREVIEW_ID:-local}
     depends_on:
       init:
@@ -101,7 +103,10 @@ services:
       - "8080"
     volumes:
       - platform-data:/data
-      - secrets:/secrets
+      - type: volume
+        source: secrets
+        target: /secrets
+        read_only: true
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/api/health"]
       interval: 3s
