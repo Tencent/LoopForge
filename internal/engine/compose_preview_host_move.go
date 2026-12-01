@@ -40,6 +40,8 @@ func (e *Engine) movePreviewEnvironment(ctx context.Context, want domain.Preview
 	}
 	if err != nil {
 		if current, ok := e.repo.PreviewEnvironment(want.ID); ok && current.RunnerID != want.RunnerID {
+			// Teardown output can echo the injected password, as deploy logs can.
+			err = errors.New(redactPreviewPassword(err.Error(), current.AdminPassword))
 			if markErr := e.repo.MarkPreviewEnvironmentFailed(want.ID, current.RunnerID, err.Error()); markErr != nil {
 				log.Printf("compose preview %s: %v", want.ID, markErr)
 			}

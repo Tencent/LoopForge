@@ -208,3 +208,41 @@ func TestConversationPreviewMovesFromOldHostInBackground(t *testing.T) {
 		t.Fatalf("moved env = %+v tasks = %+v", ready, tasks)
 	}
 }
+
+// A failed move writes last_error with the admin password masked, as a
+// failed deploy does.
+func TestConversationPreviewMoveFailureRedactsPassword(t *testing.T) {
+	e, st := cvEEngine(t)
+	cfg := previewTestConfig()
+	e.SetComposePreview(cfg)
+	for _, r := range []domain.Runner{{ID: cfg.RunnerID, Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionComposePreview}, {ID: "old-host", Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionComposePreview}} {
+		if err := st.PutRunner(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const password = "s3cret-admin-pw"
+	startFakePreviewRunner(t, e, func(domain.RunnerTask) (string, string, string) {
+		return domain.RunnerTaskFailed, "", "docker compose down: PREVIEW_ADMIN_PASSWORD=" + password
+	})
+	bare, _, _ := previewTestRepo(t)
+	run := domain.Run{ID: "ws-redact", Kind: domain.RunKindWorkspace, Status: "waiting", Nodes: map[string]*domain.NodeRun{},
+		ExecutionContext: domain.TelemetryContext{ProjectID: "proj", ResponsibleUserID: 1}}
+	if err := st.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	root := cloneAt(t, bare, "with")
+	envID := domain.PreviewEnvID("conv-redact", "repo-a")
+	if err := repo.SeedPreviewEnvironment(st, domain.PreviewEnvironment{ID: envID, ProjectID: "proj", ConversationID: "conv-redact", RepositoryID: "repo-a", RunnerID: "old-host", LastRunID: run.ID, Status: domain.PreviewEnvReady, AdminPassword: password}, ""); err != nil {
+		t.Fatal(err)
+	}
+	req := ConversationPreviewRequest{ConversationID: "conv-redact", ProjectID: "proj", WorkspaceRunID: run.ID, RequesterID: 1,
+		Repositories: []domain.RepositoryContext{{RepositoryID: "repo-a", Name: "repo-a", CloneURL: bare, BaseBranch: "main", DefaultBranch: "main"}},
+		Checkouts: func(ctx context.Context, _ domain.Run) ([]gitwork.Checkout, error) { return gitwork.Checkouts(ctx, root), nil }}
+	if _, err := e.StartConversationPreview(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	failed := waitPreviewStatus(t, e, envID, domain.PreviewEnvFailed)
+	if failed.RunnerID != "old-host" || !strings.Contains(failed.LastError, "尚未清理") || !strings.Contains(failed.LastError, "PREVIEW_ADMIN_PASSWORD=***") || strings.Contains(failed.LastError, password) {
+		t.Fatalf("failed env = %+v", failed)
+	}
+}
