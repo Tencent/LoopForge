@@ -353,6 +353,28 @@ test('a stage that has not started or finished hides the zero default time', asy
   assert.ok(times.every((text) => !text.includes('0001')), times.join(' | '));
 });
 
+test('a skipped node explains the skip with the upstream step name and its own name', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const workflow = app.evaluate('structuredClone(state.data.workflows[0])');
+  const [first, second] = workflow.nodes;
+  first.name = '收集证据';
+  second.name = '放大分支';
+  const run = {
+    ...app.evaluate('structuredClone(state.data.runs[0])'), status: 'succeeded', artifacts: [],
+    workflowSnapshot: workflow,
+    nodes: {
+      [first.id]: { status: 'succeeded', attempt: 1 },
+      [second.id]: { status: 'skipped', attempt: 0, skipReason: `${first.id} 路由 [large] 未选择此分支` },
+    },
+  };
+  app.evaluate(`state.activeRun=${JSON.stringify(run)};state.selectedRun=state.activeRun.id;
+    state.selectedRunNode=${JSON.stringify(second.id)};renderRunDetail(state.activeRun)`);
+  const reason = app.document.querySelector('#runDetail .node-skip-reason p');
+  assert.ok(reason, 'skipped node shows its reason');
+  assert.equal(reason.textContent, '上游收集证据 路由 [large] 未选择此分支，因此跳过 放大分支');
+});
+
 /** 渲染正在执行的节点，保留真实详情页与实时更新入口。 */
 function renderActivityFixture(app) {
   app.evaluate(`
