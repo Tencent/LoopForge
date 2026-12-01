@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -908,7 +909,8 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 			RunID: inv.RunID, NodeID: inv.NodeID, ResumeSessionID: inv.ResumeSessionID,
 			GateResultPath: inv.GateResultPath, Repositories: invocationRepositoryContexts(inv),
 			BrowserMCP: browserMCP, RunnerLogin: inv.CredentialSource == domain.RuntimeAuthLocal,
-			DisableBrowser: inv.DisableBrowser,
+			DisableBrowser:         inv.DisableBrowser,
+			ProjectCredentialNames: slices.Sorted(maps.Keys(task.ProjectCredentialEnv)),
 		},
 		Driver: driver,
 	})

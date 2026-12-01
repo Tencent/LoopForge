@@ -10,9 +10,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -195,6 +197,12 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 	if err != nil {
 		return "", err
 	}
+	if len(command.codexShellNames) > 0 {
+		command.Argv, err = s.codexShellArgv(ctx, command)
+		if err != nil {
+			return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
+		}
+	}
 	if relay := command.gitSSHRelay; relay != nil {
 		stop, err := s.startGitSSHRelay(ctx, relay)
 		if err != nil {
@@ -260,6 +268,29 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 	}
 	cmd.Stdin = command.Stdin
 	return runCommand(cmd, sink, command)
+}
+
+// docker exec inherits image variables as well as the explicit -e settings.
+// Inspect only names, then unset any aliases before starting the Codex process.
+func (s *dockerSandbox) codexShellArgv(ctx context.Context, command CommandSpec) ([]string, error) {
+	const names = `{{range .Config.Env}}{{println (index (split . "=") 0)}}{{end}}`
+	out, err := exec.CommandContext(ctx, "docker", "inspect", "--format", names, s.name).Output()
+	if err != nil {
+		return nil, fmt.Errorf("inspect Codex sandbox environment: %w", err)
+	}
+	candidates := strings.Split(string(out), "\n")
+	candidates = slices.AppendSeq(candidates, maps.Keys(s.profile.Environment))
+	candidates = slices.AppendSeq(candidates, maps.Keys(command.environment))
+	var unset []string
+	for _, name := range candidates {
+		if command.codexShellAlias(name) {
+			unset = append(unset, "-u", name)
+		}
+	}
+	if len(unset) == 0 {
+		return command.Argv, nil
+	}
+	return slices.Concat([]string{"env"}, unset, command.Argv), nil
 }
 
 // execNetworkIsolated runs a single command (such as an evolution-replay

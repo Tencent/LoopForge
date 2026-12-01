@@ -1137,7 +1137,7 @@ Object.assign(window.LF_I18N_EN, {
 Object.assign(window.LF_I18N_EN, {
   "凭据管理": "Credentials",
   "项目凭据": "Project credentials",
-  "选中的凭据会作为环境变量注入本 LOOP 的沙箱进程。": "Selected credentials are injected as environment variables into this LOOP's sandbox processes.",
+  "保存流程后，新运行的节点可读取勾选的环境变量。Shell 脚本用 \"$变量名\"，Agent 提示词中可直接写变量名。": "Save the LOOP to use the selected variables in new runs. In a shell script, use \"$VARIABLE\". In an agent prompt, refer to the variable by name.",
   "加密保存项目级账号、令牌与密钥；在 LOOP 中选用后，将作为环境变量注入沙箱进程，并在输出中自动脱敏。": "Encrypt and store project credentials, tokens, and keys. Selected items are injected as sandbox environment variables and redacted from output.",
   "新增凭据": "Add credential",
   "编辑凭据": "Edit credential",

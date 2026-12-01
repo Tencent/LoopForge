@@ -56,7 +56,7 @@ func (s *localSandbox) command(ctx context.Context, command CommandSpec, base []
 	}
 	cmd := exec.CommandContext(ctx, command.Argv[0], command.Argv[1:]...)
 	cmd.Dir = workspace
-	cmd.Env = appendEnvironment(base, s.environment, command.environment, command.projectCredentialEnv)
+	cmd.Env = command.codexParentEnvironment(appendEnvironment(base, s.environment, command.environment, command.projectCredentialEnv))
 	cmd.Env = upsertEnv(cmd.Env, "PWD", workspace)
 	cmd.Env = upsertEnv(cmd.Env, "GIT_CEILING_DIRECTORIES", filepath.Dir(workspace))
 	cmd.Stdin = command.Stdin

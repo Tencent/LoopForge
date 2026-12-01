@@ -100,6 +100,10 @@ type InvocationOptions struct {
 	GateResultPath  string
 	Repositories    []domain.RepositoryContext
 	RunnerLogin     bool
+	// ProjectCredentialNames are resolved on the executing host. Only names
+	// belong in provider configuration; values travel via the process environment.
+	ProjectCredentialNames []string `json:"-"`
+	codexIsolationEnv      map[string]string
 	// BrowserMCP is resolved on the executing host, never sent to a runner.
 	BrowserMCP *domain.MCPServerDefinition `json:"-"`
 	// DisableBrowser skips automatic browser provisioning for this invocation.
@@ -112,8 +116,8 @@ type InvocationOptions struct {
 type CommandSpec struct {
 	// WorkingDir and OwnProcessGroup are used by durable conversation processes.
 	// The cwd is mounted at the same absolute path in host and Docker modes.
-	WorkingDir         string
-	OwnProcessGroup    bool
+	WorkingDir      string
+	OwnProcessGroup bool
 	// NetworkIsolated runs this single command in an ephemeral `--network none`
 	// Docker container mounted to the run workspace (no outbound network).
 	// Non-Docker and privileged sandboxes fail closed.
@@ -140,6 +144,7 @@ type CommandSpec struct {
 	credentialEnvKeys []string
 	// Project values are set just before launching a sandbox command.
 	projectCredentialEnv map[string]string
+	codexShellNames      []string
 	// Stdin is forwarded by local, Docker and remote conversation execution.
 	Stdin       io.Reader
 	environment map[string]string
