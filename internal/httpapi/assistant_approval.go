@@ -92,6 +92,12 @@ func (h *assistantHandlers) resolveAssistantDraftsFor(ctx context.Context, user 
 		draft.Warnings = h.assistantDraftWarnings(draft)
 		if mode == AssistantApprovalAssisted {
 			draft.Auto = true
+			if len(draft.Warnings) > 0 && humanOnly {
+				// A workspace draft with warnings stays a card showing them.
+				draft.Auto = false
+				out = append(out, draft)
+				continue
+			}
 			if len(draft.Warnings) > 0 {
 				draft.Review = &assistantApprovalReview{
 					Outcome:           "deny",

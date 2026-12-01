@@ -423,7 +423,9 @@ func (h *assistantHandlers) approvalReviewer(req assistantRequest, user domain.U
 				result = assistantApprovalReview{Outcome: "unavailable", Model: candidate.Model, Rationale: "自动审批暂时不可用，操作未执行"}
 			}
 		}
-		if result.Outcome == "" || errors.Is(ctx.Err(), context.Canceled) {
+		if len(active) == 0 {
+			result = assistantApprovalReview{Outcome: "unavailable", Rationale: "没有可用的审查者：请在助手设置中配置审查模型或其凭据，操作未执行"}
+		} else if result.Outcome == "" || errors.Is(ctx.Err(), context.Canceled) {
 			result = assistantApprovalReview{Outcome: "unavailable", Rationale: "自动审批已取消，操作未执行"}
 		} else if ctx.Err() != nil && result.Rationale == "" {
 			result = assistantApprovalReview{Outcome: "unavailable", Rationale: "自动审批超时，操作未执行"}
@@ -477,7 +479,7 @@ func runAssistantApprovalReviewWithEffort(ctx context.Context, input assistantAp
 	key, _ := assistantEngineCredential(user, engine)
 	_, login := helperCLIExecution(ctx, "", user.ID, engine)
 	// Kiro CLI has no key and names a missing login itself; the review is
-	// then unavailable and the user confirms by hand.
+	// then unavailable and the action is refused.
 	if model == "" || (key == "" && !login && engine != runtime.AgentCLIKiro) {
 		return assistantApprovalReview{}, fmt.Errorf("review model or credential unavailable")
 	}
