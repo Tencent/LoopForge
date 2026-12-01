@@ -129,7 +129,7 @@ function toast(message, type='info', duration=2600, opts={}){
   item.className=`toast-item toast-${kind}`;
   item.setAttribute('role','status');
   item.innerHTML=`<span class="toast-item-icon"><svg class="agent-icon harness-icon" data-icon="${icons[kind]}" width="16" height="16" aria-hidden="true" focusable="false"></svg></span><span class="toast-item-msg"${opts.data?' data-i18n-data':''}>${escapeHTML(message)}</span><button type="button" class="toast-item-close" title="关闭" aria-label="关闭"><svg class="agent-icon harness-icon" data-icon="close" width="14" height="14" aria-hidden="true" focusable="false"></svg></button>`;
-  const action=toastActions.get(message);
+  const action=opts.action||toastActions.get(message);
   if(action){
     const button=document.createElement('button');button.type='button';button.className='button primary small toast-item-action';button.textContent=action.label;
     button.onclick=()=>{remove();action.run()};item.insertBefore(button,item.querySelector('.toast-item-close'));duration=Math.max(duration,8000);
@@ -1391,10 +1391,13 @@ function bind(){
     const pop=$('#reqRepoPopover');
     if(pop&&!pop.hidden&&!e.target.closest?.('#reqRepoChip, .hui-select-panel'))toggleReqRepoPopover(false);
   });
-  $('#chatInput').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();createIssueFromChat(undefined,'chat')}});
+  $$('#reqTitle, #chatInput').forEach(input=>input.addEventListener('keydown',e=>{
+    if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();createIssueFromChat(undefined,'chat')}
+  }));
   $('#reqWorkflow')&&($('#reqWorkflow').onchange=()=>{renderReqWorkflowPreview();renderReqFooter();persistRequirementComposer()});
   $('#reqWorkflowPreview')?.addEventListener('toggle',renderReqWorkflowPreview);
   $('#reqBaseBranch')?.addEventListener('input',onReqBaseBranchInput);
+  $('#reqTitle').addEventListener('input',onReqTitleInput);
   $('#chatInput').addEventListener('input',onReqDescriptionInput);
   $('#chatInput').addEventListener('paste',onReqDescriptionPaste);
   $('#reqPreviewToggle').onclick=()=>setReqPreview($('#reqMarkdownPreview').hidden);
@@ -1652,6 +1655,7 @@ function postNativeChatProject(frame){
 // requirement already @-mentioned. It waits here until the chat frame can
 // take it: in the frame URL on first mount, otherwise once the chat is ready.
 let pendingChatIssueMention=null;
+let pendingNativeChatSearch=false;
 let pendingQuickAccessReturn=false;
 const QUICK_ACCESS_EXECUTOR_SETTINGS='#/settings/executors/quick-access';
 let quickAccessExecutorSettingsActive=false;
@@ -1659,6 +1663,15 @@ function postQuickAccessReturn(frame){
   if(!pendingQuickAccessReturn||!nativeChatReady||!frame?.contentWindow)return;
   pendingQuickAccessReturn=false;
   frame.contentWindow.postMessage({type:'agentflow-chat-resume-quick-access'},location.origin);
+}
+function postNativeChatSearch(frame){
+  if(!pendingNativeChatSearch||!nativeChatReady||activeViewName()!=='collaboration'||!frame?.contentWindow)return;
+  pendingNativeChatSearch=false;
+  frame.contentWindow.postMessage({type:'agentflow-chat-open-search'},location.origin);
+}
+function openNativeChatSearch(){
+  pendingNativeChatSearch=true;
+  switchView('collaboration');
 }
 function returnToQuickAccess(){
   if(location.hash!==QUICK_ACCESS_EXECUTOR_SETTINGS)return;
@@ -1765,6 +1778,7 @@ function mountNativeChat(){
         postPendingChatIssueMention(frame);
         postNativeChatProject(frame);
         postQuickAccessReturn(frame);
+        postNativeChatSearch(frame);
         finishBootLoader();
       }
       if(message.type==='agentflow-chat-layout'){
@@ -2369,6 +2383,8 @@ function switchView(name){
   document.body.classList.toggle('no-sidebar', noSidebarViews.includes(name));
   document.body.classList.toggle('chat-next-active', name==='collaboration');
   if(name==='collaboration'||isPureManagement)mountNativeChat();
+  if(name==='collaboration')postNativeChatSearch($('#chatNextFrame'));
+  else pendingNativeChatSearch=false;
   showDirectRunButton(name==='flow');
   closeIssueDrawer();
   if(name!=='sops'&&typeof hideSOPCardMenu==='function')hideSOPCardMenu();

@@ -105,6 +105,7 @@
 @keyframes reqSpin { to { transform: rotate(360deg); } }
 
 /* ---------- ① Chat Composer ---------- */
+#requirementModal .req-title-field { margin-bottom: 12px; }
 #requirementModal .req-chat-composer {
   border: 1px solid color-mix(in srgb, var(--hui-border-strong) 70%, transparent);
   border-radius: 20px;

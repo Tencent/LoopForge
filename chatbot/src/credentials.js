@@ -17,6 +17,14 @@ export const CREDENTIALS = {
   gitHttpCredentials: "Git 访问令牌",
 };
 
+export function credentialFieldForEngine(engine) {
+  if (engine === "codebuddy") return "codeBuddyApiKey";
+  if (engine === "codex") return "codexApiKey";
+  if (engine === "claude-code") return "claudeCodeApiKey";
+  const field = `agentCli.${engine}`;
+  return Object.hasOwn(CREDENTIALS, field) ? field : "executors";
+}
+
 // A CodeBuddy key only works on the edition that issued it, and the CLI
 // treats an unrecognized environment as 国际站. Keep in sync with
 // CODEBUDDY_ENVIRONMENTS in web/app/workbench.js and
@@ -150,6 +158,9 @@ export function credentialGuide(field, owner) {
   }
   const guide = CREDENTIAL_GUIDES[field];
   if (!guide || field !== "codeBuddyApiKey") return guide || null;
+  if (owner?.codeBuddyBaseUrl) {
+    return { steps: ["在个人配置核对 CodeBuddy 自定义网关的 Base URL、密钥和模型权限", "使用「测试连接」验证网关，再返回重试"] };
+  }
   const env =
     codeBuddyEnvironmentIntent(owner?.codeBuddyInternetEnvironment) ||
     CODEBUDDY_ENVIRONMENTS[0];

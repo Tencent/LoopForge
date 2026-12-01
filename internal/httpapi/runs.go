@@ -469,7 +469,7 @@ func (h *runsHandlers) run(c *gin.Context) {
 			if rejectBlockedIssueRun(h.deps, c, id) {
 				return
 			}
-			respond(c, h.engine.Pass(id, req.NodeID, req.Context))
+			respond(c, h.engine.Pass(id, req.NodeID, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
 		}
 	default:
 		c.Status(http.StatusNotFound)
@@ -533,6 +533,8 @@ func publicRun(run domain.Run, summary bool) domain.Run {
 			continue
 		}
 		cp := *n
+		cp.FailureKind = n.RecoveryKind()
+		cp.Error = gitwork.Redact(cp.Error)
 		if summary {
 			cp.Output = ""
 			cp.OutputTail = ""

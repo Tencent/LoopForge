@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>LoopForge · Agent 编排平台</title>
+  <title>LoopForge · AI 协作交付平台</title>
   <script src="/boot-theme.js?v=20261031boot1"></script>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2">
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png?v=2">
@@ -465,6 +465,7 @@
         <span class="fd-vsep"></span>
         <button id="saveWorkflow" class="fd-btn save" type="button" disabled data-tip="所有修改已保存"><span class="ud"></span><span class="ok-ic" data-fd-ic="check" data-s="14"></span><span class="lbl" id="saveStateLabel">已保存</span><kbd>⌘S</kbd></button>
         <button id="publishWorkflow" class="fd-btn primary pub" type="button" data-tip="发布为新版本"><span data-fd-ic="upload" data-s="14"></span><span class="lbl">发布版本</span></button>
+        <button id="flowCopyToProject" class="fd-btn primary" type="button" hidden data-i18n-data><span data-fd-ic="copy" data-s="14"></span><span class="lbl">复制到本项目并编辑</span></button>
         <div class="fd-pop" id="flowSwitchPop" hidden>
           <label class="fd-search"><span data-fd-ic="search" data-s="14"></span><input id="flowSwitchQ" type="search" placeholder="搜索 LOOP" autocomplete="off"></label>
           <div class="fd-pop-list" id="flowSwitchList" role="listbox"></div>
@@ -1010,7 +1011,7 @@
     </form>
   </div>
 
-  <div id="sopCreateModal" class="modal"><form id="sopCreateForm" class="modal-card definition-wizard-card sop-wizard-card"><button type="button" class="modal-close sop-create-close">×</button><div class="wizard-head"><div><p class="eyebrow">新建 LOOP</p><h2>创建 LOOP 流程</h2><p>先确定用途和起点，再进入可视化流程设计器完善节点。</p></div><span class="pill">草稿</span></div><div class="wizard-steps" data-wizard-steps="sop"><button type="button" class="active" data-step-target="1"><i>1</i><span>流程信息</span></button><button type="button" data-step-target="2"><i>2</i><span>选择起点</span></button><button type="button" data-step-target="3"><i>3</i><span>确认创建</span></button></div><div class="wizard-body"><section class="wizard-pane active" data-step="1"><div class="wizard-intro"><b>这条 LOOP 解决什么问题？</b><p>清晰的用途能帮助团队快速选择正确流程。</p></div><div class="wizard-grid"><label class="wide">流程名称<input name="name" required placeholder="例如：服务端需求交付流程"></label><label>负责人<input name="owner" placeholder="团队或姓名"></label><label>标签<input name="tags" placeholder="需求, 后端, 生产"></label><label class="wide">流程说明<textarea name="description" rows="4" placeholder="适用范围、入口条件和预期交付"></textarea></label></div></section><section class="wizard-pane" data-step="2"><div class="wizard-intro"><b>选择一个流程起点</b><p>复制模板会保留节点、门禁和返工策略，之后仍可自由编辑。</p></div><div id="sopTemplateChoices" class="template-choice-grid"></div><div class="wizard-grid sop-sandbox-settings"><label class="wide" for="sopCreateSandbox">运行沙箱<select class="select" id="sopCreateSandbox" name="sandboxProfileId" aria-describedby="sopSandboxHint"></select></label><p id="sopSandboxHint" class="wide" role="status"></p><div class="wide sop-sandbox-actions"><a class="button ghost small" href="/#/sandboxes" target="_blank" rel="noopener">配置沙箱</a><button id="sopRefreshSandboxes" type="button" class="button ghost small">刷新沙箱</button></div></div></section><section class="wizard-pane" data-step="3"><div class="wizard-intro"><b>准备创建</b><p>创建后将进入流程设计器：绑定角色、连线、配置打回。任务书和门禁在角色定义里改。</p></div><div id="sopCreateSummary" class="create-summary"></div></section></div><div class="wizard-actions"><button id="sopPrev" type="button" class="button ghost" disabled>上一步</button><span id="sopStepHint">第 1 步，共 3 步</span><button id="sopNext" type="button" class="button primary">下一步</button><button id="sopFinish" type="submit" class="button primary" hidden>创建并设计流程</button></div></form></div>
+  <div id="sopCreateModal" class="modal"><form id="sopCreateForm" class="modal-card definition-wizard-card sop-wizard-card"><button type="button" class="modal-close sop-create-close">×</button><div class="wizard-head"><div><p class="eyebrow">新建 LOOP</p><h2>创建 LOOP 流程</h2><p>先确定用途和起点，再进入可视化流程设计器完善节点。</p></div><span class="pill">草稿</span></div><div class="wizard-steps" data-wizard-steps="sop"><button type="button" class="active" data-step-target="1"><i>1</i><span>流程信息</span></button><button type="button" data-step-target="2"><i>2</i><span>选择起点</span></button><button type="button" data-step-target="3"><i>3</i><span>确认创建</span></button></div><div class="wizard-body"><section class="wizard-pane active" data-step="1"><div class="wizard-intro"><b>这条 LOOP 解决什么问题？</b><p>清晰的用途能帮助团队快速选择正确流程。</p><p id="sopImportFromChatHint" data-i18n-data></p><button id="sopImportFromChat" type="button" class="button ghost small" data-i18n-data>从对话导入 SOP</button></div><div class="wizard-grid"><label class="wide">流程名称<input name="name" required placeholder="例如：服务端需求交付流程"></label><label>负责人<input name="owner" placeholder="团队或姓名"></label><label>标签<input name="tags" placeholder="需求, 后端, 生产"></label><label class="wide">流程说明<textarea name="description" rows="4" placeholder="适用范围、入口条件和预期交付"></textarea></label></div></section><section class="wizard-pane" data-step="2"><div class="wizard-intro"><b>选择一个流程起点</b><p>复制模板会保留节点、门禁和返工策略，之后仍可自由编辑。</p></div><div id="sopTemplateChoices" class="template-choice-grid"></div><div class="wizard-grid sop-sandbox-settings"><label class="wide" for="sopCreateSandbox">运行沙箱<select class="select" id="sopCreateSandbox" name="sandboxProfileId" aria-describedby="sopSandboxHint"></select></label><p id="sopSandboxHint" class="wide" role="status"></p><div class="wide sop-sandbox-actions"><a class="button ghost small" href="/#/sandboxes" target="_blank" rel="noopener">配置沙箱</a><button id="sopRefreshSandboxes" type="button" class="button ghost small">刷新沙箱</button></div></div></section><section class="wizard-pane" data-step="3"><div class="wizard-intro"><b>准备创建</b><p>创建后将进入流程设计器：绑定角色、连线、配置打回。任务书和门禁在角色定义里改。</p></div><div id="sopCreateSummary" class="create-summary"></div></section></div><div class="wizard-actions"><button id="sopPrev" type="button" class="button ghost" disabled>上一步</button><span id="sopStepHint">第 1 步，共 3 步</span><button id="sopNext" type="button" class="button primary">下一步</button><button id="sopFinish" type="submit" class="button primary" hidden>创建并设计流程</button></div></form></div>
 
   <div id="requirementModal" class="modal">
     <div class="modal-card req-composer req-wizard" role="dialog" aria-modal="true" aria-labelledby="reqWizardTitle">
@@ -1020,6 +1021,11 @@
       </header>
       <div class="req-wizard-body">
         <section id="reqStepDescribe" class="req-pane" aria-label="描述需求">
+          <div class="req-field req-title-field">
+            <label class="req-f-label" for="reqTitle">需求标题</label>
+            <input id="reqTitle" class="input" type="text" maxlength="80" autocomplete="off" aria-describedby="reqTitleHint">
+            <p id="reqTitleHint" class="req-help">留空时使用需求描述的第一行。</p>
+          </div>
           <div class="req-chat-composer">
             <textarea id="chatInput" aria-label="需求描述" aria-describedby="reqMarkdownHint" placeholder="要做什么？例如：个人主页增加徽章，需要兼容现有成就体系。" rows="6"></textarea>
             <div id="reqMarkdownPreview" class="req-markdown-preview markdown-body" aria-label="需求描述预览" hidden></div>
@@ -1075,8 +1081,8 @@
       </div>
       <footer id="reqFooter" class="req-wizard-foot">
         <span id="reqComposerHint" class="req-foot-note" aria-live="polite"></span>
-        <button id="reqCreate" type="button" class="button" title="先写一句需求">创建需求</button>
-        <button id="reqCreateChat" type="button" class="button primary" title="先写一句需求"><svg class="agent-icon harness-icon" data-icon="chat" width="13" height="13" aria-hidden="true"></svg>创建并去对话澄清</button>
+        <button id="reqCreate" type="button" class="button" title="请填写标题或描述">创建需求</button>
+        <button id="reqCreateChat" type="button" class="button primary" title="请填写标题或描述"><svg class="agent-icon harness-icon" data-icon="chat" width="13" height="13" aria-hidden="true"></svg>创建并去对话澄清</button>
       </footer>
     </div>
   </div>

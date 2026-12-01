@@ -357,8 +357,65 @@ test('conversation workspaces stay out of LOOP run lists and counts but keep the
   assert.ok(out.row.includes('对话工作区'), JSON.stringify(out.row));
   assert.equal(out.palette, 1);
   // A direct link from the conversation still opens the workspace detail.
-  const detail = app.evaluate(`showRunDetail('ws-review');document.querySelector('#runDetail')?.textContent||''`);
-  assert.match(detail, /对话工作区/);
+  app.router.get('/api/runs/ws-review', app.evaluate("structuredClone(state.data.runs.find(r=>r.id==='ws-review'))"));
+  app.evaluate(`showRunDetail('ws-review')`);
+  await settle(8);
+  assert.match(app.document.querySelector('#runDetail').textContent, /对话工作区/);
+});
+
+test('run detail waits for an authoritative response and reacts to a failure while sibling work changes', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const workflow = app.evaluate('structuredClone(state.data.workflows[0])');
+  const run = {id:'run-loading',workflowId:workflow.id,workflowSnapshot:workflow,
+    revision:3,status:'running',createdAt:new Date().toISOString(),executionContext:{projectId:'project-1'},
+    nodes:{'node-1':{status:'failed',error:'exit 1'},'node-2':{status:'succeeded',attempt:1}}};
+  let release;
+  app.router.get('/api/runs/run-loading',()=>new Promise(resolve=>{release=resolve}));
+  app.evaluate(`state.data.runs=[${JSON.stringify({...run,revision:2,nodes:{},workflowSnapshot:{id:workflow.id,name:workflow.name}})}];
+    switchView('runs');showRunDetail('run-loading');`);
+  const host = app.document.querySelector('#runDetail');
+  assert.match(host.querySelector('[role="status"]').textContent,/正在读取运行详情/);
+  assert.equal(host.querySelector('.run-detail-header'),null);
+  release(run);
+  await settle(8);
+  assert.match(host.querySelector('.run-header-main .status').textContent,/节点失败，正在收尾/);
+  assert.equal(host.querySelector('[data-pause-run],[data-cancel-run]'),null);
+  assert.match(host.querySelector('[data-run-node="node-2"]').textContent,/执行完成/);
+  assert.ok(host.querySelector('[data-run-node="node-2"] .run-step-done'));
+  app.evaluate(`applyRunPayload(${JSON.stringify({...run,revision:4,nodes:{...run.nodes,'node-2':{status:'running',attempt:2}}})})`);
+  assert.match(host.querySelector('.run-header-main .status').textContent,/运行中 · 有节点失败/);
+  assert.ok(host.querySelector('[data-pause-run]'));
+  assert.ok(host.querySelector('[data-cancel-run]'));
+});
+
+test('a failed script override requires opening advanced recovery and confirming the exact attempt', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const workflow=app.evaluate('structuredClone(state.data.workflows[0])');
+  workflow.nodes[0].type='script';
+  const run={id:'run-script-recovery',workflowId:workflow.id,workflowSnapshot:workflow,status:'failed',createdAt:new Date().toISOString(),
+    nodes:{'node-1':{status:'failed',error:'exit status 1',attempt:3,reworkCount:1}}};
+  app.router.get('/api/runs/run-script-recovery',run);
+  app.router.post('/api/runs/run-script-recovery/pass',{ok:true});
+  app.evaluate(`switchView('runs');showRunDetail('run-script-recovery');
+    var overrideConfirmed=false,overrideDialog=null;
+    afConfirm=async options=>{overrideDialog=options;return overrideConfirmed}`);
+  await settle(8);
+  const host=app.document.querySelector('#runDetail');
+  assert.equal(host.querySelector('.run-detail-header [data-pass-node], [data-approve]'),null);
+  const advance=host.querySelector('.run-advanced-recovery');
+  assert.equal(advance.open,false);
+  advance.open=true;
+  const pass=advance.querySelector('[data-pass-node]');
+  await pass.onclick();
+  assert.equal(app.router.calls.some(c=>c.path==='/api/runs/run-script-recovery/pass'),false);
+  assert.equal(app.evaluate('overrideDialog.isDanger'),true);
+  app.evaluate('overrideConfirmed=true');
+  await pass.onclick();
+  const call=app.router.calls.find(c=>c.path==='/api/runs/run-script-recovery/pass');
+  assert.equal(call.body.nodeId,'node-1');
+  assert.deepEqual(call.body.expected,{status:'failed',attempt:3,reworkCount:1});
 });
 
 test('run detail topology shows each stage time window beside its stage label', async (t) => {

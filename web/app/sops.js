@@ -23,7 +23,7 @@ function replaceCatalogItem(kind,saved){
   if(kind==='workflow'&&state.workflow?.id===saved.id)state.workflow=clone(saved);
   if(kind==='agent'&&state.selectedAgent===saved.id)state.selectedAgent=saved.id;
 }
-async function toggleShare(kind,id){
+async function toggleShare(kind,id,targetShared){
   const list=kind==='workflow'?state.data.workflows:state.data.agents;
   const item=list.find(x=>x.id===id);
   if(!item||!catalogOwned(item.projectId))return toast('只能共享本项目的内容');
@@ -31,11 +31,12 @@ async function toggleShare(kind,id){
   try{
     const full=await catalogItemFull(kind,id);
     if(!catalogOwned(full.projectId))return toast('只能共享本项目的内容');
+    if(targetShared!==undefined&&targetShared===Boolean(full.shared))return;
     if(kind==='workflow'&&!(await afConfirm({
       title:full.shared?lfT('撤回共享 LOOP','Unshare LOOP'):lfT('共享 LOOP','Share LOOP'),
       message:full.shared
         ?lfT('其他项目将不能再从团队共享里选择这条 LOOP。已经复制的版本由各自项目独立维护。','Other projects will lose access through Team shared. Existing copies remain independent.')
-        :lfT('其他项目可以查看、运行和复制这条 LOOP。你可以从本项目撤回共享，已经复制的版本由各自项目独立维护。','Other projects can view, run, and copy this LOOP. You can unshare it from this project. Existing copies remain independent.'),
+        :lfT('平台内其他项目将能在「流程模板 → 团队共享」查看、运行和复制这条 LOOP。你可以从本项目撤回共享，已经复制的版本由各自项目独立维护。','Other projects on this platform can find, run, and copy this LOOP under LOOP templates → Team shared. You can unshare it from this project. Existing copies remain independent.'),
       confirmText:full.shared?lfT('取消共享','Unshare'):lfT('共享','Share')
     })))return;
     if(kind==='agent'&&!full.shared&&(full.skills||[]).length)state.data.skills=await api('/api/skills',{silent:true});
@@ -44,7 +45,11 @@ async function toggleShare(kind,id){
     replaceCatalogItem(kind,saved);
     if(kind==='agent'&&saved.shared){(state.data.rules||[]).forEach(item=>{if((saved.rules||[]).includes(item.id)&&item.projectId===saved.projectId)item.shared=true});(state.data.skills||[]).forEach(item=>{if((saved.skills||[]).includes(item.id)&&item.projectId===saved.projectId)item.shared=true})}
     kind==='workflow'?renderSOPCatalog():renderAgents();
-    toast(saved.shared?'已共享，其他项目可在共享页看到':'已取消共享');
+    if(kind==='workflow'&&saved.shared){
+      toast(lfT(`「${saved.name}」已共享。其他项目可在「流程模板 → 团队共享」中找到。`,`“${saved.name}” is available to other projects under LOOP templates → Team shared.`),'ok',10000,{data:true,action:{label:lfT('撤回共享','Unshare'),run:()=>toggleShare('workflow',id,false)}});
+    }else{
+      toast(saved.shared?'已共享，其他项目可在共享页看到':lfT('已撤回共享','Unshared'));
+    }
   }catch(e){toast(e.message)}
 }
 // --- 通用模板：依赖预检与复制 -------------------------------------------------
@@ -334,7 +339,8 @@ function projectSOPCard(w,m={},counts={active:0,waiting:0}){
   const meta=[w.owner||'未分配负责人',workflowVersionLabel(w),recent?`最近 ${recent}`:'尚未运行'].filter(Boolean).join(' · ');
   const copied=(w.tags||[]).some(tag=>tag.startsWith('generic-source:'));
   const recovery=copied?`<button type="button" class="sop-status-link sop-dependency-link" data-workflow-dependencies="${escapeHTML(w.id)}">${lfT('查看运行依赖','View run dependencies')}</button>`:'';
-  return `<article class="sop-card" data-sop="${escapeHTML(w.id)}" tabindex="0" role="button" aria-label="打开流程设计器：${escapeHTML(w.name)}">${sopRunCardBody(w,m,counts)}${recovery}<div class="sop-card-foot"><span class="sop-card-meta" title="${escapeHTML(meta)}">${escapeHTML(meta)}</span>${sopCardPrimary('data-open-sop',w.id,'打开')}${sopCardMoreButton(w)}</div></article>`;
+  const shared=w.shared?`<button type="button" class="sop-status-link sop-dependency-link" data-revoke-sop-share="${escapeHTML(w.id)}" data-i18n-data>${lfT('已共享 · 撤回','Shared · Unshare')}</button>`:'';
+  return `<article class="sop-card" data-sop="${escapeHTML(w.id)}" tabindex="0" role="button" aria-label="打开流程设计器：${escapeHTML(w.name)}">${sopRunCardBody(w,m,counts)}${recovery}${shared}<div class="sop-card-foot"><span class="sop-card-meta" title="${escapeHTML(meta)}">${escapeHTML(meta)}</span>${sopCardPrimary('data-open-sop',w.id,'打开')}${sopCardMoreButton(w)}</div></article>`;
 }
 function sharedSOPCard(w,m={},counts={active:0,waiting:0}){
   const source=w.sourceProjectName||(state.data.projects||[]).find(p=>p.id===w.projectId)?.name||w.projectId;
@@ -631,6 +637,7 @@ function bindSOPCatalogEvents(root){
       if(btn.dataset.openSop)openSOPDesigner(btn.dataset.openSop,'项目副本不存在或已删除');
       else if(btn.dataset.sopWaiting)openScopedRunList('waiting',btn.dataset.sopWaiting);
       else if(btn.dataset.workflowDependencies)openWorkflowDependencies(btn.dataset.workflowDependencies);
+      else if(btn.dataset.revokeSopShare)toggleShare('workflow',btn.dataset.revokeSopShare,false);
       else if(btn.dataset.cloneWorkflow)cloneWorkflow(btn.dataset.cloneWorkflow);
       else if(btn.dataset.adoptGeneric)openGenericTemplateModal(btn.dataset.adoptGeneric);
       return;
@@ -692,7 +699,7 @@ async function adoptGenericTemplate(){
     state.workflow=clone(copied);state.selectedNode=null;state.sopScope='project';markWorkflowClean();
     $('#genericTemplateModal').classList.remove('open');
     renderAll();switchView('flow');
-    notifyWorkflowCopy(await reloadCopiedWorkflowRoles(copied));
+    notifyWorkflowCopy(await reloadCopiedWorkflowRoles(copied),copied);
   }catch(e){toast(e.message||'复制通用模板失败')}
   finally{button.disabled=false;button.textContent='复制到本项目'}
 }

@@ -24,7 +24,7 @@ function load(context, names) {
 }
 async function flush() { for (let i=0; i<12; i++) await Promise.resolve(); }
 async function main() {
-  const statuses = load({}, ['runStatus','runDisplayStatus','runDisplayStatusClass','runControlSignature','runControlToast']);
+  const statuses = load({}, ['runStatus','runFailurePhase','runDisplayStatus','runDisplayStatusClass','runControlSignature','runControlToast']);
   assert.equal(statuses.runStatus('queued'), '排队中');
   assert.equal(statuses.runDisplayStatusClass({status:'queued'}), 'queued');
   assert.match(statuses.runControlToast({status:'queued'},'continued'), /排队/);
@@ -52,7 +52,7 @@ async function main() {
 
   const calls=[],messages=[],run={id:'run/1',status:'waiting',pauseRequested:true,admissionState:'released',workspaceCleanedAt:'2026-11-25T00:00:00Z'};
   const control={state:{selectedRun:run.id,activeRun:run,data:{runs:[run],issues:[]},issueDetailData:{run}},api:async(path,opts)=>{calls.push([path,opts?.method||'GET']);return{id:run.id,status:'queued',pauseRequested:false,admissionState:'queued'};},toast:m=>messages.push(m),readHumanContext:()=>'',refreshIssues:async()=>{},refreshRuns:async()=>{},startLiveRun:id=>calls.push(['stream',id]),stopLiveRun:()=>{},renderRunDetail:()=>{},renderRuns:()=>{},renderIssueDetailTab:()=>{}};
-  load(control,['cachedRun','queuedRunActionBlocked','patchCachedRun','paintRunControl','runStatus','runDisplayStatus','runControlToast','sortRunsDescending','syncRunControlState','resumePausedRun']);
+  load(control,['cachedRun','queuedRunActionBlocked','patchCachedRun','paintRunControl','runStatus','runFailurePhase','runDisplayStatus','runControlToast','sortRunsDescending','syncRunControlState','resumePausedRun']);
   control.$=()=>null;
   vm.runInContext('const runActivationRequests=new Map();',control);
   load(control,['paintRunActivationProgress','requestRunActivation']);
@@ -104,13 +104,13 @@ async function main() {
     const context={
       state:{selectedRun:'previous',data:{runs:[]}},
       runEvalStream:{source:{close:()=>{evaluationClosed=true}}},
-      $:()=>({hidden:false,classList:{add:()=>{}},dataset:{}}),
+      $:()=>({hidden:false,classList:{add:()=>{}},dataset:{},querySelector:()=>null}),
       document:{querySelector:()=>({setAttribute:()=>{}})},
       stopQueuedRunRefresh:()=>{},stopLiveRun:()=>{},stopPreviewPoll:()=>{},syncRunHash:()=>{},
       api:async()=>({id:'r',status:'queued'}),shouldPatchRunLive:()=>false,
       renderRunDetail:()=>{},renderRuns:()=>{},startLiveRun:id=>streams.push(id),toast:()=>{},
     };
-    load(context,['loadRunMachineMetadata','stopRunEvalStream',name]);
+    load(context,['loadRunMachineMetadata','stopRunEvalStream','renderRunLoadState','loadSelectedRunDetail',name]);
     context[name]('r');
     await flush();
     assert.deepEqual(streams,['r'],name);

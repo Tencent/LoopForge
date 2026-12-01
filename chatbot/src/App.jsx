@@ -57,11 +57,11 @@ import { useWorkspaceChanges } from "./useWorkspaceChanges";
 import { localId } from "./local-id.js";
 import RunAlerts from "./RunAlerts";
 import { runProblems, useConversationRuns } from "./runs.js";
-import { reconcileOperation, visibleSidebarArtifact } from "./platform.js";
+import { isWorkflowDocument, reconcileOperation, visibleSidebarArtifact } from "./platform.js";
 import { isGeneratedArtifact, shouldRevealArtifactPanel } from "./artifact-autoreveal.js";
 import { IconButton, Dialog, Menu, SelectMenu, CredentialAction } from "./ui";
 import { CLIInstallAction, isCLIInstallNotice } from "./cli-install.jsx";
-import { openCredentialSettings } from "./credentials";
+import { credentialFieldForEngine, openCredentialSettings } from "./credentials";
 import { groupSessionHistory, scheduledSession, sessionProjectName } from "./session-history.js";
 import { runSessionState, sessionReplyStatus, sessionTooltip, sidebarReplyStatus } from "./session-status.js";
 import { unreadReply, useReadReplies } from "./session-unread.js";
@@ -118,6 +118,8 @@ const sessionApprovalScope = ({ id, projectId }) => `approval.session:${JSON.str
 const draftApprovalScope = (slot, projectId) =>
   slot.startsWith("issue:") ? `approval.${JSON.stringify([slot, projectId])}` : `approval.${slot}`;
 const maxMessageAttachments = 8;
+const incompleteDownload = /\.(?:crdownload|part|partial|download)$/i;
+const workflowDraftRequest = "请把已确认的流程存为当前项目的 LOOP 草稿，交给我确认。";
 const draftSnapshot = ({ text, attachments, references }) => JSON.stringify({ text, attachments, references });
 const sidebarWidthKey = "agentflow.sidebarWidth";
 const sidebarLayoutKey = "agentflow.sidebarLayoutVersion";
@@ -177,7 +179,7 @@ const homeStarters = [
     icon: "sparkles",
     tone: "blue",
     title: "项目快速接入",
-    description: "为首次派发准备项目、仓库和模型，选定默认交付流程。",
+    description: "打算首次派发时，按需准备项目、仓库和模型，并选择默认流程。",
     action: "新建或接入项目",
   },
   {
@@ -185,7 +187,7 @@ const homeStarters = [
     icon: "terminal",
     tone: "violet",
     title: "检查运行环境",
-    description: "列出运行代码所需的机器、镜像和沙箱，找到缺少的配置。",
+    description: "需要运行代码时，先检查 Agent 的执行机器、镜像和沙箱。",
     action: "填入环境检查问题",
     guidance: "补充要运行的仓库和命令，再发送给助手。",
     prompt:
@@ -196,7 +198,7 @@ const homeStarters = [
     icon: "workflow",
     tone: "green",
     title: "选用交付流程（LOOP）",
-    description: "得到产品、前端或后端的流程建议，以及步骤分工和交付方式。",
+    description: "为产品、宣发或研发任务安排角色分工、人工确认和交付产物。",
     action: "填入流程选择问题",
     guidance: "补充需求和验收标准，再发送给助手。",
     prompt:
@@ -673,6 +675,12 @@ export default function App() {
     currentProject?.name ||
     (chat.projectId && (chat.session?.projectName || chat.projectId)) ||
     "个人对话";
+  const protectsKnowledge = chat.session?.knowledgeRestricted ||
+    chat.session?.knowledgeRefs?.length || chat.knowledgeRefs?.length;
+  const linkViewable = chat.projectId && !chat.session?.runId && !protectsKnowledge;
+  const conversationVisibility = chat.projectId
+    ? `有项目访问权的用户可查看会话与已发送的附件。${linkViewable ? "其他登录用户持链接可只读查看。" : ""}`
+    : "个人对话和已发送的附件仅自己可见。";
   const sessionLoading = !!chat.activeId && chat.session?.id !== chat.activeId;
   const composerLoading = sessionLoading || chat.replyStatePending;
   const hasComposerExecutor = !!chat.executor || chat.local;
@@ -685,11 +693,27 @@ export default function App() {
   const typedModel = chat.executor && chat.model?.startsWith(`${chat.executor}:`) ? chat.model.slice(chat.executor.length + 1) : chat.model;
   const modelLabel =
     (hasComposerExecutor && (selectedModel?.name || typedModel)?.replace(/^Claude-/, "").replace(/^GPT-/, "")) || "模型";
-  const codeBuddyCredentialAction = chat.executor === "codebuddy" && chat.user && !chat.user.isGuest ? {
-    label: chat.user.codeBuddyApiKeyConfigured ? "管理个人 CodeBuddy Key" : "配置个人 CodeBuddy Key",
-    hint: chat.sponsored ? "当前可使用平台启用的共享模型。添加个人 Key 可使用个人账号的模型。" : "",
-    run: () => openCredentialSettings("codeBuddyApiKey"),
-  } : undefined;
+  const hasConcreteModel = chat.models.some(({ id, disabled, unavailable }) =>
+    !disabled && !unavailable && id && id !== "default" && id !== `${chat.executor}:default`);
+  let modelCredentialAction;
+  if (chat.executor && chat.user && !chat.user.isGuest) {
+    if (chat.executor === "codebuddy") {
+      modelCredentialAction = {
+        label: chat.user.codeBuddyApiKeyConfigured ? "管理个人 CodeBuddy Key" : "配置个人 CodeBuddy Key",
+        hint: chat.sponsored ? "当前可使用平台启用的共享模型。添加个人 Key 可使用个人账号的模型。" : "",
+        run: () => openCredentialSettings("codeBuddyApiKey"),
+      };
+    } else if (!hasConcreteModel) {
+      const runnerLogin = chat.modelCredentialSource === "执行机器本机登录";
+      modelCredentialAction = {
+        label: runnerLogin ? "管理执行机器模型" : "去添加模型",
+        hint: runnerLogin ? "本机账号尚未提供具体模型。请检查 CLI 登录与账号模型目录。"
+          : chat.canEnterCustomModel ? "凭据尚未提供具体模型。可以输入模型 ID，或在个人配置中添加模型。"
+            : "该执行器尚未提供具体模型。请在个人配置检查凭据和模型目录。",
+        run: () => runnerLogin ? navigate("runners") : openCredentialSettings(credentialFieldForEngine(chat.executor)),
+      };
+    }
+  }
   // The CLI switch is only for a conversation that has not started. A reply
   // in flight, or one already saved, keeps that CLI; another CLI needs a new chat.
   const lockedExecutorId = chat.session
@@ -725,6 +749,9 @@ export default function App() {
   }
   const currentStarter = starterDraft?.key === draftKey && text.startsWith(starterDraft.prompt)
     ? starterDraft : null;
+  const isWorkflowDraftRequest = text.trimStart().startsWith(workflowDraftRequest);
+  const canPrepareWorkflowDraft = Boolean(chat.projectId && chat.user && !chat.user.isGuest &&
+    !chat.local && !chat.readOnly && !chat.session?.runId && !chat.session?.shared && !sessionLoading);
   function useStarter(starter) {
     const current = (currentStarter ? text.slice(currentStarter.prompt.length) : text).trim();
     setText(current ? `${starter.prompt}\n${current}` : starter.prompt);
@@ -750,6 +777,22 @@ export default function App() {
       return;
     }
     useStarter(starter);
+  }
+  function prepareWorkflowDraft({ attachment, workspacePath } = {}) {
+    if (!canPrepareWorkflowDraft) return;
+    let source = "请使用我指定的会话文件或已确认的流程。如果来源不明确，先请我选择产物或上传文件。";
+    if (attachment)
+      source = `以本会话已发布的文件 ${JSON.stringify(attachment.name)}（附件 ID ${attachment.id}）为准。`;
+    else if (workspacePath)
+      source = `请读取本会话当前工作区中我选定的文件，工作区相对路径为 ${JSON.stringify(workspacePath)}。`;
+    useStarter({
+      prompt: [
+        workflowDraftRequest,
+        source,
+        "保留步骤、人工门禁及交付产物。核对现有项目角色与依赖，缺少信息时先请我确认，不要发布或启动流程。",
+      ].join("\n"),
+    });
+    closeMenu();
   }
   function closeQuickAccess() {
     setQuickAccessOpen(false);
@@ -834,6 +877,11 @@ export default function App() {
       ) return;
       if (event.data?.type === "agentflow-chat-resume-quick-access") {
         setQuickAccessOpen(true);
+        return;
+      }
+      if (event.data?.type === "agentflow-chat-open-search") {
+        setMenu(null);
+        setDialog({ type: "search" });
         return;
       }
       if (event.data?.type !== "agentflow-chat-mention-issue") return;
@@ -1048,7 +1096,7 @@ export default function App() {
       text,
       attachments,
       references,
-      approvalMode: approval,
+      approvalMode: isWorkflowDraftRequest ? "confirm" : approval,
       onSessionCreated,
       isDraftActive: draftApproval ? () => visibleDraft.current.key === draftKey &&
         draftSnapshot(visibleDraft.current) === snapshot : undefined,
@@ -1124,14 +1172,19 @@ export default function App() {
   }
   async function upload(files) {
     if (!files.length) return;
-    if (files.length + attachments.length > maxMessageAttachments) {
+    const completed = files.filter(file => !incompleteDownload.test(file.name.trim()));
+    if (completed.length !== files.length)
+      chat.setError("有文件尚未下载完成。请等待下载结束后再上传。");
+    if (!completed.length) return;
+    if (completed.length + attachments.length > maxMessageAttachments) {
       chat.setError("每轮最多上传 8 个文件。");
       return;
     }
+    const origin = visibleDraft.current.key;
     setUploading(true);
+    const results = [];
     try {
-      const results = [];
-      for (const file of files) {
+      for (const file of completed) {
         if (file.size > 10 * 1024 * 1024) throw Error("单个附件不能超过 10 MB");
         // Show the picture as soon as it is pasted or dropped. A filename
         // chip alone leaves people unable to tell which screenshot is queued.
@@ -1197,10 +1250,11 @@ export default function App() {
             );
         }
       }
-      setAttachments((old) => [...old, ...results]);
     } catch (e) {
       chat.setError(e.message);
     } finally {
+      if (results.length && visibleDraft.current.key === origin)
+        setAttachments((old) => [...old, ...results]);
       setUploading(false);
     }
   }
@@ -1721,6 +1775,11 @@ export default function App() {
                   {pinnedExecutor.label}
                 </span>
               ) : null}
+              {!chat.local ? <span className="conversation-visibility" role="note" title={conversationVisibility}>
+                <HarnessIcon name={chat.projectId ? "users" : "lock"} size={12} aria-hidden="true" />
+                {chat.projectId ? "项目可见" : "仅自己可见"}
+                <span className="sr-only">{conversationVisibility}</span>
+              </span> : null}
               {chat.local ? <span className="preview-badge">示例</span> : null}
             </>
           ) : null}
@@ -2469,15 +2528,19 @@ export default function App() {
                     ) : null}
                     {message.attachments?.length ? (
                       <div className="message-attachments">
-                        {message.attachments.map((a) => (
-                          <Attachment
-                            key={a.id}
-                            attachment={a}
-                            localPreviewURL={previews.uploaded.get(a.id)}
-                            sessionId={chat.session.id}
-                            onOpen={openArtifact}
-                          />
-                        ))}
+                        {message.attachments.map((a) => {
+                          const file = <Attachment key={a.id} attachment={a}
+                            localPreviewURL={previews.uploaded.get(a.id)} sessionId={chat.session.id} onOpen={openArtifact} />;
+                          if (!canPrepareWorkflowDraft || !isWorkflowDocument(a.name)) return file;
+                          return <div key={a.id} className="workflow-document">
+                            {file}
+                            <button type="button" disabled={uploading || chat.busy}
+                              aria-label={`存为流程草稿 ${a.name}`} onClick={() => prepareWorkflowDraft({ attachment: a })}>
+                              <HarnessIcon name="workflow" size={13} />
+                              存为流程草稿
+                            </button>
+                          </div>;
+                        })}
                       </div>
                     ) : null}
                     {message.role === "assistant" ? (
@@ -2626,7 +2689,9 @@ export default function App() {
                   void upload([...e.dataTransfer.files]);
                 }}
               >
-                {!chat.activeId && currentStarter ? (
+                {isWorkflowDraftRequest ? (
+                  <p className="home-starter-guidance" role="status">本条消息将生成待确认的 LOOP 草稿。核对后可保存到流程设计器。</p>
+                ) : !chat.activeId && currentStarter ? (
                   <p className="home-starter-guidance" role="status">{currentStarter.guidance}</p>
                 ) : null}
                 {!conversationStarted ? (
@@ -2637,7 +2702,7 @@ export default function App() {
                     <button
                       ref={projectPicker}
                       className={`context-pill project-picker${chat.projectId ? "" : " is-unset"}`}
-                      title="对话所属的项目：需求、仓库、角色和 LOOP 都按项目区分"
+                      title={`需求、仓库、角色和 LOOP 随项目切换。 ${conversationVisibility}`}
                       aria-label="选择项目"
                       aria-haspopup="listbox"
                       aria-expanded={menu?.type === "project"}
@@ -2816,6 +2881,7 @@ export default function App() {
                         >
                           <button
                             role="menuitem"
+                            title={conversationVisibility}
                             onClick={() => {
                               fileInput.current.click();
                               closeMenu();
@@ -2831,6 +2897,10 @@ export default function App() {
                             <HarnessIcon name="connector" size={15} />
                             引用项目资产
                           </button>
+                          {canPrepareWorkflowDraft ? <button role="menuitem" onClick={() => prepareWorkflowDraft()}>
+                            <HarnessIcon name="workflow" size={15} />
+                            从 SOP 文件生成 LOOP 草稿
+                          </button> : null}
                           <button role="menuitem" onClick={() => {
                             closeMenu();
                             setDialog({ type: "advanced" });
@@ -2879,7 +2949,7 @@ export default function App() {
                       value={chat.model}
                       label={modelLabel}
                       credentialSource={chat.modelCredentialSource}
-                      credentialAction={codeBuddyCredentialAction}
+                      credentialAction={modelCredentialAction}
                       onCustomModel={chat.canEnterCustomModel ? (id) => chat.setModel(`${chat.executor}:${id}`) : undefined}
                       open={menu?.type === "model"}
                       onOpenChange={(open) => setMenu(open ? { type: "model" } : null)}
@@ -2898,8 +2968,8 @@ export default function App() {
                       onOpenChange={(open) => setMenu(open ? { type: "effort" } : null)}
                     />
                     <PermissionPicker
-                      disabled={sessionLoading}
-                      value={approval}
+                      disabled={sessionLoading || isWorkflowDraftRequest}
+                      value={isWorkflowDraftRequest ? "confirm" : approval}
                       onSelect={setApproval}
                       open={menu?.type === "approval"}
                       onOpenChange={(open) => setMenu(open ? { type: "approval" } : null)}
@@ -2950,11 +3020,14 @@ export default function App() {
         </div>
         {!chat.activeId && !chat.readOnly ? (
           <section className="home-starters" aria-label="可以这样开始">
-            <p className="home-section-heading">
-              {chat.projectId
-                ? "描述任务，获取可执行的步骤、配置草稿或交付流程建议。需要多个角色分工时，可用 LOOP 按步骤交付。"
-                : "输入问题即可获得建议或草稿。要检查代码仓库与交付流程，先选择项目，也可以通过快速接入新建。"}
-            </p>
+            <div className="home-section-heading">
+              <span>{chat.projectId
+                ? "描述任务可获得文档草稿或交付流程建议。下方接入和环境检查按需选择。"
+                : "输入问题即可获得建议或草稿。要检查代码仓库与交付流程，先选择项目。"}</span>
+              <button className="quiet-button" type="button" onClick={() => setDialog({ type: "delivery-example" })}>
+                查看交付示例
+              </button>
+            </div>
             <div className="home-starter-grid">
               {homeStarters.map((starter, index) => (
                 <button
@@ -3016,6 +3089,7 @@ export default function App() {
           browserRequest={browserRequest}
           onBrowserRequestHandled={browserRequestHandled}
           onAddElement={chat.readOnly ? null : addElementReference}
+          onPrepareWorkflowDraft={canPrepareWorkflowDraft && !chat.busy && !uploading ? prepareWorkflowDraft : null}
           onClose={() => setPanel(false)}
         />
       ) : null}
@@ -3044,6 +3118,7 @@ export default function App() {
               edit: dialog.fork ? "创建分支" : "编辑消息",
               settings: "设置",
               advanced: "高级设置",
+              "delivery-example": "查看交付示例",
             }[dialog.type]
           }
           onClose={closeDialog}
@@ -3138,6 +3213,16 @@ export default function App() {
                   <p className="end-label">没有匹配的会话</p>
                 ) : null}
               </div>
+            </>
+          ) : dialog.type === "delivery-example" ? (
+            <>
+              <p>以产品发布为例，把“准备下周发布”拆成可核对的步骤。</p>
+              <ol>
+                <li>说明发布内容、受众及上线日期。</li>
+                <li>让流程角色起草公告和发布计划，由负责人确认。</li>
+                <li>确认后输出发布清单，列明渠道、时间、责任人和回退步骤。</li>
+              </ol>
+              <p className="muted">示例仅供查看，无需配置执行器、仓库或执行机器。</p>
             </>
           ) : dialog.type === "delete" ? (
             <p>

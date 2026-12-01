@@ -241,8 +241,8 @@ function renderAccessTokens(openCreate=false){
   const form = `<form id="accessTokenForm" class="token-create-form">
     <label>密钥名称<input class="input" name="name" required maxlength="128" placeholder="例如：我的 Cursor"></label>
     <label>有效期<select class="select" name="expiresInDays">
-      <option value="30">30 天</option><option value="90" selected>90 天</option>
-      <option value="180">180 天</option><option value="365">365 天</option>
+      <option value="30">${lfT('30 天','30 days')}</option><option value="90" selected>${lfT('90 天','90 days')}</option>
+      <option value="180">${lfT('180 天','180 days')}</option><option value="365">${lfT('365 天','365 days')}</option>
     </select></label>
     <button type="submit" class="button ${reveal ? 'ghost' : 'primary'}">创建访问密钥</button>
   </form>`;
@@ -307,7 +307,10 @@ function commandCatalog(){
       }};
     });
   const agents=(state.data.agents||[]).filter(a=>ownProject(a.projectId)||catalogShared(a.projectId,a.shared)).map(a=>({kind:'Agent',title:a.name,id:a.id,key:a.id,project:projectName(a.projectId),meta:a.description,action:()=>commandInProject(a.shared?'':a.projectId,async()=>{await switchView('agents');if(activeViewName()==='agents')openAgentWizard(a)})}));
-  const actions=[{kind:'操作',title:'新建 LOOP',meta:'创建流程草稿',workflowShortcut:true,action:openSOPWizard}];
+  const actions=[
+    {kind:'操作',title:'新建 LOOP',meta:'创建流程草稿',workflowShortcut:true,action:openSOPWizard},
+    {kind:'操作',title:'搜索会话',meta:'按标题、项目或消息查找有权查看的会话',action:openNativeChatSearch}
+  ];
   return [...actions,...pages,...issues,...runs,...sops,...agents];
 }
 let commandOpener,commandLoad;

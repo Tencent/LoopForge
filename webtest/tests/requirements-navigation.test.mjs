@@ -113,6 +113,29 @@ test('SOP search returns authorized workflows and opens the owning project', asy
   assert.equal(app.evaluate('state.workflow.id'), 'another-flow');
 });
 
+test('global conversation search opens in the workbench after the chat frame is ready', async t => {
+  const app = await loadApp({ hash: '/issues' });
+  t.after(app.close);
+  app.evaluate(`{
+    window.searchTestMessages=[];
+    const frame=$('#chatNextFrame');
+    frame.dataset.src='native';
+    frame.contentWindow.postMessage=message=>window.searchTestMessages.push(message.type);
+    nativeChatReady=false;
+    openCommandPalette();
+  }`);
+  const search = app.document.querySelector('#commandSearch');
+  search.value = '搜索会话';
+  search.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  app.document.querySelector('#commandResults button[data-command-index="0"]').click();
+  assert.equal(app.evaluate('activeViewName()'), 'collaboration');
+  assert.equal(app.evaluate("window.searchTestMessages.includes('agentflow-chat-open-search')"), false);
+  app.evaluate(`window.dispatchEvent(new MessageEvent('message',{
+    source:$('#chatNextFrame').contentWindow,origin:location.origin,data:{type:'agentflow-chat-ready'}
+  }))`);
+  assert.equal(app.evaluate("window.searchTestMessages.filter(msg=>msg==='agentflow-chat-open-search').length"), 1);
+});
+
 test('the selected workflow previews declared artifacts and asks the server about the task', async t => {
   const shell = sampleBootstrap();
   shell.workflows[0].nodes[0].artifactOutputs = [{ name: 'Delivery notes', required: true }];
@@ -132,4 +155,48 @@ test('the selected workflow previews declared artifacts and asks the server abou
   assert.deepEqual(app.router.calls.find(call => call.path === '/api/runs/preflight').body,
     { workflowId: 'flow-1', projectId: 'project-1', repositoryId: 'repo-1' });
   assert.equal(app.router.calls.some(call => call.method === 'POST' && call.path === '/api/runs'), false);
+});
+
+test('an independent requirement title survives the draft and is sent with its own description', async t => {
+  const shell = sampleBootstrap();
+  shell.projects.push({ id: 'project-2', name: 'Launch', key: 'LAUNCH' });
+  const app = await loadApp({ hash: '/issues', routes: [{ path: '/api/bootstrap', body: shell }] });
+  t.after(app.close);
+  app.router.post('/api/issues', request => ({ ...request.body, id: 'requirement-new' }));
+  await app.evaluate("selectProject('project-2')");
+  const doc = app.document;
+  doc.querySelector('#newIssue').click();
+  const title = doc.querySelector('#reqTitle');
+  const desc = doc.querySelector('#chatInput');
+  title.value = '发布复盘';
+  title.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  desc.value = '### 详情的第一行\n明确验收条件';
+  desc.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  const raw = JSON.parse(app.window.sessionStorage.getItem('agentflow.requirementComposer'));
+  assert.equal(raw.title, '发布复盘');
+  assert.equal(raw.projectId, 'project-2');
+  title.value = '';
+  app.evaluate('restoreRequirementComposer()');
+  assert.equal(title.value, '发布复盘');
+  await app.evaluate("createIssueFromChat(undefined,'chat')");
+  assert.deepEqual(app.router.calls.find(call => call.path === '/api/issues' && call.method === 'POST').body, {
+    projectId: 'project-2',
+    status: 'backlog',
+    kind: 'requirement',
+    sopMode: 'none',
+    workflowId: '',
+    playbookId: '',
+    repositoryId: '',
+    repositoryIds: [],
+    baseBranch: '',
+    assigneeUserId: 0,
+    title: '发布复盘',
+    description: '### 详情的第一行\n明确验收条件',
+    priority: 'medium',
+  });
+
+  const legacy = JSON.stringify({ input: '\n## 旧版草稿首行\n保留内容' });
+  app.evaluate(`applyRequirementComposerDraft(${legacy})`);
+  assert.equal(title.value, '');
+  assert.equal(app.evaluate('collectRequirementDraft().title'), '旧版草稿首行');
 });

@@ -37,6 +37,10 @@ test('credential wizard selects a provider, validates input, saves, and finishes
   const secret = wizard().querySelector('input[name="secret"]');
   secret.value = 'placeholder-codebuddy-key';
   secret.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(wizard().querySelector('[data-wizard-next]').disabled, true);
+  const site = wizard().querySelector('select[name="extra"]');
+  site.value = ''; // An explicit selection of International still saves the legacy empty value.
+  site.dispatchEvent(new app.window.Event('input', { bubbles: true }));
   wizard().querySelector('[data-wizard-next]').click();
   await settle(3);
   wizard().querySelector('[data-wizard-next]').click();
@@ -84,10 +88,12 @@ test('CodeBuddy wizard supports a custom Base URL alongside its network environm
   const select = pane().querySelector('select[name="extra"]');
   assert.ok(select, 'network environment is a list, not free text');
   assert.equal(pane().querySelector('input[name="extra"]'), null);
-  assert.deepEqual([...select.options].map((option) => option.value), ['', 'internal', 'ioa']);
+  assert.deepEqual([...select.options].slice(1).map((option) => option.value), ['', 'internal', 'ioa']);
+  assert.equal(select.selectedIndex, 0);
   const guideLink = () => pane().querySelector('[data-environment-link]');
   const hintLink = () => pane().querySelector('[data-credential-key-link]');
-  assert.equal(guideLink().getAttribute('href'), 'https://www.codebuddy.ai/profile/keys');
+  assert.equal(guideLink().getAttribute('href'), null);
+  assert.equal(guideLink().hidden, true);
   select.value = 'internal';
   select.dispatchEvent(new app.window.Event('input', { bubbles: true }));
   assert.equal(guideLink().getAttribute('href'), 'https://copilot.tencent.com/profile/');
@@ -116,6 +122,40 @@ test('CodeBuddy wizard supports a custom Base URL alongside its network environm
   assert.equal(app.document.querySelector('#credentialWizard'), null);
   const saved = app.router.calls.find((call) => call.path === '/api/users/1/credentials');
   assert.deepEqual(saved.body, { codeBuddyApiKey: 'sk-third-party', codeBuddyInternetEnvironment: 'internal', codeBuddyBaseUrl: baseUrl });
+});
+
+test('new CodeBuddy credential can test the selected site and retry in place', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`state.data.users[0].id=1;state.currentUser={...state.data.users[0],id:1,isGuest:false};state.data.users[0]=state.currentUser`);
+  const endpoint = '/api/users/1/cli-models/probe';
+  app.router.post(endpoint, ({ body }) => body.environment === 'internal'
+    ? { code: 'credential_rejected', error: '国内站拒绝 Key（HTTP 401）' } : { connected: true });
+  app.router.put('/api/users/1/credentials', { id: 1, codeBuddyApiKeyConfigured: true, codeBuddyInternetEnvironment: 'ioa' });
+  await app.evaluate('renderPersonalSettings();openCredentialWizard("codeBuddyApiKey")');
+  const pane = () => app.document.querySelector('#credentialWizard .credential-pane:not(.is-leaving)');
+  const edit = (selector, value) => {
+    const field = pane().querySelector(selector);
+    field.value = value;
+    field.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  };
+  const testConnection = () => pane().querySelector('[data-wizard-test]');
+  edit('input[name="secret"]', 'ck_fixture');
+  assert.equal(testConnection().disabled, true);
+  edit('select[name="extra"]', 'internal');
+  testConnection().click();
+  await settle(6);
+  assert.match(pane().querySelector('[data-wizard-test-result]').textContent, /国内站.*401/);
+  assert.match(testConnection().textContent, /重试/);
+  pane().querySelector('[data-wizard-source]').click();
+  assert.equal(app.document.activeElement.name, 'extra');
+  edit('select[name="extra"]', 'ioa');
+  testConnection().click();
+  await settle(6);
+  assert.match(pane().querySelector('[data-wizard-test-result]').textContent, /连接成功/);
+  app.document.querySelector('#credentialWizard [data-wizard-next]').click();
+  await settle(6);
+  assert.deepEqual(app.router.calls.filter((entry) => entry.path === endpoint).map((entry) => [entry.body.environment, entry.body.connectOnly]), [['internal', true], ['ioa', true]]);
 });
 
 test('CodeBuddy inline editor changes only the network environment and keeps the key link in step', async (t) => {

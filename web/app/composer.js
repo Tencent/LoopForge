@@ -7,6 +7,9 @@ function hydrateReqIcons(root){
 function reqDescription(){
   return ($('#chatInput')?.value||'').trim();
 }
+function reqTitle(){
+  return ($('#reqTitle')?.value||'').trim();
+}
 const reqImageTypes=new Set(['image/png','image/jpeg','image/webp','image/gif']);
 const reqImages=[];
 
@@ -268,7 +271,8 @@ function reqFooterNote(){
 }
 function renderReqFooter(){
   const creating=!!state.reqCreating;
-  const reason=reqDescription()||reqImages.length?'':'先写一句需求';
+  const reason=reqTitle()||reqDescription()||reqImages.length?'':'请填写标题或描述';
+  $('#reqTitle').readOnly=creating;
   $('#chatInput').readOnly=creating;
   $$('#reqImages button').forEach(button=>{button.disabled=creating});
   const create=$('#reqCreate'),chat=$('#reqCreateChat');
@@ -323,6 +327,10 @@ function onReqDescriptionInput(){
   renderReqFooter();
   persistRequirementComposer();
 }
+function onReqTitleInput(){
+  renderReqFooter();
+  persistRequirementComposer();
+}
 function onReqBaseBranchInput(){
   renderReqRepoChip();
   persistRequirementComposer();
@@ -334,7 +342,7 @@ function requirementComposerBusy(){
   return !!state.reqCreating;
 }
 function requirementComposerDirty(){
-  return requirementComposerBusy()||!!reqDescription();
+  return requirementComposerBusy()||!!(reqTitle()||reqDescription()||reqImages.length);
 }
 function persistRequirementComposer(){
   const modal=$('#requirementModal');
@@ -346,6 +354,7 @@ function persistRequirementComposer(){
   const draft={
     open:requirementComposerOpen(),
     projectId:currentProject()?.id||'',
+    title:$('#reqTitle')?.value||'',
     input:$('#chatInput')?.value||'',
     target:state.reqTarget||'local',
     delivery:reqUsesSOP()?'sop':'none',
@@ -362,7 +371,7 @@ function clearRequirementComposer(){
 function resetRequirementComposer(){
   Object.assign(state,{reqCreating:'',reqTarget:'local',reqDelivery:'sop'});
   const preview=$('#reqWorkflowPreview');if(preview)preview.open=false;
-  ['#reqBaseBranch','#chatInput'].forEach(id=>{const el=$(id);if(el)el.value=''});
+  ['#reqBaseBranch','#reqTitle','#chatInput'].forEach(id=>{const el=$(id);if(el)el.value=''});
   reqImages.splice(0).forEach(({url})=>URL.revokeObjectURL(url));
   renderReqImages();
   setReqPreview(false);
@@ -386,6 +395,7 @@ function applyRequirementComposerDraft(raw){
   renderReqRepoChip();
   fillReqWorkflow(raw.workflowId||raw.playbookId);
   renderReqDelivery();
+  const title=$('#reqTitle');if(title)title.value=typeof raw.title==='string'?raw.title:'';
   const input=$('#chatInput');if(input)input.value=raw.input||'';
   renderReqTarget();
   updateReqCharCount();
@@ -415,7 +425,7 @@ function openRequirementWizard(){
   clearRequirementComposer();
   $('#requirementModal').classList.add('open');
   persistRequirementComposer();
-  setTimeout(()=>$('#chatInput').focus(),0);
+  setTimeout(()=>$('#reqTitle').focus(),0);
 }
 function parseClarifyPayload(data){
   if(data?.parsed && typeof data.parsed==='object') return normalizeClarifyParsed(data.parsed);
@@ -442,7 +452,7 @@ function clarifyToolLabel(tool){
 function collectRequirementDraft(){
   const description=reqDescription();
   const first=(description.split('\n').map(l=>l.trim()).find(Boolean)||'').replace(/^#{1,6}\s+/,'');
-  return {title:first.slice(0,80),description};
+  return {title:Array.from(reqTitle()||first).slice(0,80).join(''),description};
 }
 function rememberIssue(saved, prevId){
   if(!saved||!saved.id)return saved;
@@ -479,7 +489,7 @@ async function createIssueFromChat(target,mode){
   const toChat=mode==='chat';
   if(target!=='local'&&target!=='tapd')return toast('请选择平台或 TAPD');
   const draft=collectRequirementDraft();
-  if(!draft.description&&!reqImages.length){$('#chatInput')?.focus();return toast('先写一句需求')}
+  if(!draft.title&&!draft.description&&!reqImages.length){$('#reqTitle')?.focus();return toast('请填写标题或描述')}
   if(target==='tapd'&&!projectTAPDReady())return toast('当前项目未配置 TAPD');
   if(state.reqCreating)return toast('正在建单，请勿重复点击');
   const useSOP=reqUsesSOP();

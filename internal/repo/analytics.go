@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/gitwork"
 	"gorm.io/gorm"
 )
 
@@ -89,7 +90,7 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 		tokenUsage = map[analyticsTokenUsageKey]int64{}
 	}
 	projects := map[string]*analyticsProjectAccumulator{}
-	failures := map[string]*domain.AnalyticsFailure{}
+	currentFailures := map[analyticsRunNode]analyticsCurrentFailure{}
 	var terminalDurations, terminalExecDurations []int64
 	var terminalDuration, terminalExecDuration, terminalWaitDuration int64
 	terminal, firstPassSucceeded := 0, 0
@@ -481,12 +482,9 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 				accumulateNode(models, model, model, nodeRun, nodeDuration, nodeComplete)
 			}
 			if nodeRun.Status == "failed" && strings.TrimSpace(nodeRun.Error) != "" {
-				code := normalizeFailure(nodeRun.Error)
-				failureKey := nodeID + "\x00" + code
-				if failures[failureKey] == nil {
-					failures[failureKey] = &domain.AnalyticsFailure{Code: code, NodeID: nodeID}
+				currentFailures[analyticsRunNode{run.ID, nodeID}] = analyticsCurrentFailure{
+					code: normalizeFailure(nodeRun.Error), startedAt: nodeRun.StartedAt,
 				}
-				failures[failureKey].Count++
 			}
 			if !overview {
 				if node.AgentID != "" {
@@ -634,10 +632,16 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 	applyBreakdownShares(out.IssueSources, out.Summary.TotalTokens, out.Summary.TotalCostUSD)
 	applyBreakdownShares(out.Models, out.Summary.TotalTokens, out.Summary.TotalCostUSD)
 	applyBreakdownShares(out.Nodes, out.Summary.TotalTokens, out.Summary.TotalCostUSD)
-	for _, failure := range failures {
-		out.Failures = append(out.Failures, *failure)
+	var failureRunIDs []string
+	if !overview {
+		failureRunIDs = includedRunIDs
 	}
-	sort.Slice(out.Failures, func(i, j int) bool { return out.Failures[i].Count > out.Failures[j].Count })
+	var err error
+	out.Failures, err = r.analyticsNodeFailures(failureRunIDs, currentFailures)
+	if err != nil {
+		out.DataErrors = append(out.DataErrors, "节点失败历史读取失败")
+		return out
+	}
 	merged, missingMergeTime, mergeErr := r.mrMergeAnalytics(filter, issuesByID)
 	if mergeErr != nil {
 		out.DataErrors = append(out.DataErrors, "交付统计读取失败")
@@ -744,6 +748,57 @@ func (r *AnalyticsRepo) analyticsRunSignals(runIDs []string) (map[string]analyti
 		}
 	}
 	return out, nil
+}
+
+type analyticsRunNode struct{ runID, nodeID string }
+
+type analyticsCurrentFailure struct {
+	code      string
+	startedAt time.Time
+}
+
+// Run nodes only keep the latest attempt. Count failed attempts from the
+// event stream and use the current node as a fallback for older runs.
+func (r *AnalyticsRepo) analyticsNodeFailures(runIDs []string, current map[analyticsRunNode]analyticsCurrentFailure) ([]domain.AnalyticsFailure, error) {
+	type failureKey struct{ nodeID, code string }
+	counts := map[failureKey]int{}
+	const retryPrefix = "执行失败，准备重试："
+	for start := 0; start < len(runIDs); start += 500 {
+		batch := runIDs[start:min(start+500, len(runIDs))]
+		var events []runEventRow
+		if err := r.DB.Select("run_id", "node_id", "type", "message", "ts").
+			Where("run_id IN ? AND type IN ? AND node_id <> ''", batch, []string{"node.failed", "node.retry"}).Find(&events).Error; err != nil {
+			return nil, err
+		}
+		for _, event := range events {
+			code := normalizeFailure(strings.TrimPrefix(event.Message, retryPrefix))
+			counts[failureKey{event.NodeID, code}]++
+			if event.Type == "node.failed" {
+				key := analyticsRunNode{event.RunID, event.NodeID}
+				if latest, ok := current[key]; ok && latest.code == code &&
+					(event.Ts == nil || !event.Ts.Before(latest.startedAt.Truncate(time.Millisecond))) {
+					delete(current, key)
+				}
+			}
+		}
+	}
+	for key, latest := range current {
+		counts[failureKey{key.nodeID, latest.code}]++
+	}
+	var failures []domain.AnalyticsFailure
+	for key, count := range counts {
+		failures = append(failures, domain.AnalyticsFailure{NodeID: key.nodeID, Code: key.code, Count: count})
+	}
+	sort.Slice(failures, func(i, j int) bool {
+		if failures[i].Count != failures[j].Count {
+			return failures[i].Count > failures[j].Count
+		}
+		if failures[i].NodeID != failures[j].NodeID {
+			return failures[i].NodeID < failures[j].NodeID
+		}
+		return failures[i].Code < failures[j].Code
+	})
+	return failures, nil
 }
 
 func (r *AnalyticsRepo) accumulateToolSignals(out map[string]analyticsRunSignals, batch []string) {
@@ -1472,7 +1527,8 @@ func percentile(values []int64, pct int) int64 {
 }
 
 func normalizeFailure(message string) string {
-	message = strings.TrimSpace(strings.Split(message, "\n")[0])
+	firstLine, _, _ := strings.Cut(message, "\n")
+	message = gitwork.Redact(strings.TrimSpace(firstLine))
 	if len(message) > 160 {
 		message = message[:160]
 	}

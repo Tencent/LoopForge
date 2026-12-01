@@ -1185,6 +1185,42 @@ small {
   margin: 15px 0;
   max-width: 100%;
 }
+.workflow-document {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  max-width: 100%;
+  gap: 4px 8px;
+}
+.workflow-document > button:last-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 12px;
+}
+.workflow-document > button:last-child:is(:hover,:focus-visible):not(:disabled) {
+  color: var(--text);
+  background: var(--hover);
+}
+.workflow-document > button:last-child:disabled {
+  opacity: .6;
+  cursor: default;
+}
+.conversation-visibility {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
 .message-image {
   border: 1px solid var(--line);
   border-radius: 14px;

@@ -147,10 +147,14 @@ async function reloadCopiedWorkflowRoles(workflow){
   if(state.workflow?.id===workflow.id){renderWorkflowMeta();renderCanvas();renderProperties()}
   return loaded&&!missing.length;
 }
-function notifyWorkflowCopy(loaded){
-  toast(loaded
-    ?lfT('副本已创建。可在配置检查中查看运行依赖。','Copy created. Check run requirements in Configuration check.')
-    :lfT('副本已保留。请在设计器中重新加载角色。','The copy is saved. Reload its roles in the designer.'),loaded?'ok':'');
+function notifyWorkflowCopy(loaded,workflow){
+  const project=workflow&&(state.data.projects||[]).find(item=>item.id===workflow.projectId);
+  const destination=project&&(project.name||project.id);
+  const saved=destination?lfT(`副本已保存到「${destination}」。`,`Copy saved to “${destination}”.`)
+    :loaded?lfT('副本已创建。','Copy created.'):lfT('副本已保留。','The copy is saved.');
+  const next=loaded?lfT('可在配置检查中查看运行依赖。','Check run requirements in Configuration check.')
+    :lfT('请在设计器中重新加载角色。','Reload its roles in the designer.');
+  toast(`${saved} ${next}`,loaded?'ok':'info',4200,{data:!!destination});
 }
 function workflowNeedsPublish(wf=state.workflow){
   return !!wf&&(state.workflowDirty||wf.status!=='published'||(wf.publishedRevision||wf.revision)!==wf.revision);
@@ -189,6 +193,15 @@ function renderFlowHeader(){
     if(label)label.textContent=wf?.autoSelectSandbox?sopAutoSandboxLabel():sb?.name||wf?.sandboxProfileId||'未设置沙箱';
   }
   const ro=flowReadOnly(wf),pending=!!(wf&&state.workflowDirty&&!ro);
+  const canCopy=Boolean(wf&&ro&&state.projectFilter&&wf.status!=='archived'&&(catalogGeneric(wf)||wf.shared));
+  const copyToProject=$('#flowCopyToProject');
+  if(copyToProject){
+    const label=lfT('复制到本项目并编辑','Copy to this project and edit');
+    copyToProject.hidden=!canCopy;
+    copyToProject.onclick=()=>cloneWorkflow(wf.id);
+    copyToProject.setAttribute('aria-label',label);
+    copyToProject.querySelector('.lbl').textContent=label;
+  }
   const arrangeButton=$('#canvasArrange');if(arrangeButton)arrangeButton.disabled=ro||!wf?.nodes?.length;
   const save=$('#saveWorkflow');
   if(save){
@@ -198,7 +211,7 @@ function renderFlowHeader(){
   const label=$('#saveStateLabel');if(label)label.textContent=pending?'保存':'已保存';
   const top=$('#saveState');if(top){top.textContent=state.workflowDirty?'有未保存更改':'已同步';top.style.color=state.workflowDirty?'#e59a24':''}
   const publish=$('#publishWorkflow');
-  if(publish){publish.disabled=ro||workflowPublishing||!workflowNeedsPublish(wf);publish.dataset.tip=workflowPublishing?'正在发布':!workflowNeedsPublish(wf)?'当前内容已发布，修改后可发布新版本':'发布为新版本';publish.setAttribute('aria-busy',String(workflowPublishing))}
+  if(publish){publish.hidden=canCopy;publish.disabled=ro||workflowPublishing||!workflowNeedsPublish(wf);publish.dataset.tip=workflowPublishing?'正在发布':!workflowNeedsPublish(wf)?'当前内容已发布，修改后可发布新版本':'发布为新版本';publish.setAttribute('aria-busy',String(workflowPublishing))}
   const quickSave=$('#flowSettingsQuickSave');if(quickSave)quickSave.disabled=ro;
   const discard=$('#discardWorkflow');if(discard)discard.hidden=!(wf&&state.workflowDirty);
   $('#flowView')?.classList.toggle('fd-readonly',!!wf&&ro);
@@ -1492,6 +1505,17 @@ function newWorkflow(){
 }
 function openSOPWizard(){
   const f=$('#sopCreateForm');f.reset();delete $('#sopCreateSandbox').dataset.source;
+  const importFromChat=$('#sopImportFromChat');
+  importFromChat.textContent=lfT('从对话导入 SOP','Import a SOP from a conversation');
+  $('#sopImportFromChatHint').textContent=lfT('打开项目对话，在 SOP 附件旁选择「存为流程草稿」。','Open a project conversation and select “Save as workflow draft” next to the SOP attachment.');
+  importFromChat.onclick=async()=>{
+    if(['name','owner','description','tags'].some(field=>f.elements[field]?.value.trim())&&!await afConfirm({
+      message:lfT('搜索会话会退出新建向导，并放弃当前填写的内容。','Searching conversations will discard the information entered in this wizard.'),
+      confirmText:lfT('搜索会话','Search conversations'),
+    }))return;
+    $('#sopCreateModal').classList.remove('open');
+    openNativeChatSearch();
+  };
   $('#sopRefreshSandboxes').onclick=refreshSOPSandboxes;
   const generic=(state.data.workflows||[]).filter(w=>catalogGeneric(w));
   const recommended=(state.data.workflows||[]).filter(w=>!catalogGeneric(w)&&w.status!=='archived'&&['issue-fix-production','requirement-development-production'].includes(w.id));
@@ -1553,7 +1577,7 @@ async function createSOPFromWizard(e){
     else state.data.workflows.unshift(saved);
     state.workflow=clone(saved);state.selectedNode=null;markWorkflowClean();
     $('#sopCreateModal').classList.remove('open');renderAll();switchView('flow');
-    if(generic)notifyWorkflowCopy(await reloadCopiedWorkflowRoles(saved));
+    if(generic)notifyWorkflowCopy(await reloadCopiedWorkflowRoles(saved),saved);
     else toast('LOOP 草稿已创建，请继续设计节点','ok');
   }catch(err){
     toast(/sandbox profile.*not found/i.test(err.message)
@@ -1563,20 +1587,25 @@ async function createSOPFromWizard(e){
 async function cloneWorkflow(id){
   const src=id?(state.data.workflows||[]).find(w=>w.id===id):state.workflow;
   if(!src?.id)return toast('先选择一条 LOOP');
+  const projectId=state.projectFilter;
+  if(!projectId)return toast(lfT('请先在顶部选择目标项目','Select the destination project at the top of the page first'));
+  const project=(state.data.projects||[]).find(item=>item.id===projectId);
+  const destination=project?.name||projectId;
   const name=await afPrompt({
     title:lfT('复制 LOOP','Copy LOOP'),
-    message:lfT('副本默认仅当前项目可见，可以独立修改。从「查看运行依赖」继续准备。请输入副本名称。','The copy belongs to the current project and starts out private. Edit it independently and use View run dependencies to continue setup. Enter a name for the copy.'),
+    message:lfT(`副本将保存到「${destination}」，仅该项目可见，可以独立编辑。请输入副本名称。`,`This creates an independently editable copy visible to the “${destination}” project. Enter a name for the copy.`),
+    messageData:true,
     defaultValue:`${src.name} - ${lfT('副本','copy')}`
   });
   if(!name)return;
   const owner=await afPrompt({title:lfT('LOOP 负责人','LOOP maintainer'),message:lfT('请输入负责人（可留空）','Enter a maintainer (optional)'),defaultValue:src.owner||''});
   if(owner===null)return;
   try{
-    const copied=await api(`/api/workflows/${encodeURIComponent(src.id)}/clone`,{method:'POST',body:JSON.stringify({id:uid('sop'),name,owner:owner||'',projectId:state.projectFilter||''})});
+    const copied=await api(`/api/workflows/${encodeURIComponent(src.id)}/clone`,{method:'POST',body:JSON.stringify({id:uid('sop'),name,owner:owner||'',projectId})});
     prepareWorkflowCopy(copied,catalogGeneric(src));
     state.workflow=clone(copied);state.selectedNode=null;state.sopScope='project';markWorkflowClean();renderAll();
     switchView('flow');
-    notifyWorkflowCopy(await reloadCopiedWorkflowRoles(copied));
+    notifyWorkflowCopy(await reloadCopiedWorkflowRoles(copied),copied);
   }catch(e){toast(e.message)}
 }
 

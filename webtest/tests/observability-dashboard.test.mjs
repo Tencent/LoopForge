@@ -247,6 +247,8 @@ test('weekly Run tracing loads full data and separates in-period traces from cum
     {runId:'run-paused',traceId:'trace-paused',createdAt:'2026-12-01T00:00:00Z',status:'waiting',paused:true},
     {runId:'run-prior',traceId:'trace-prior',createdAt:'2026-11-24T00:00:00Z',status:'waiting',awaitingApproval:true}];
   data.nodes=[{key:'review',name:'Review',runs:1,nodeStatuses:{pending:1},startedNodes:0}];
+  data.runTraces[0].tokens=160;
+  data.executors=[{key:'codex',name:'Codex',runs:1,tokens:160,tokenSharePct:62,costUnknownRuns:0}];
   app.router.get(/^\/api\/analytics\?/,call=>call.url.searchParams.get('scope')==='overview'?{...data,runTraces:[],nodes:[]}:data);
   await app.evaluate(`state.obsTrendGrain='week';state.obsPeriodKey='2026-W49';refreshObs()`);
   assert.equal(stat(app,'delivered'),'2');
@@ -270,6 +272,11 @@ test('weekly Run tracing loads full data and separates in-period traces from cum
   app.document.querySelector('#obsDetail [data-obs-detail="nodes"]').click();
   assert.match(app.document.querySelector('#obsDetail tbody').textContent,/Not started 1/);
   assert.match(app.document.querySelector('#obsDetail .obs-dtable-title').textContent,/All time for the current filters/);
+  app.document.querySelector('#obsDetail [data-obs-detail="execution"]').click();
+  const usage=app.document.querySelector('#obsDetail');
+  assert.match(usage.querySelector('tbody').textContent,/In-platform LOOPs\s*160\s*62%/);
+  assert.match(usage.querySelector('tbody').textContent,/Coding in chat\s*100\s*38%/);
+  assert.match(usage.querySelectorAll('tbody')[1].textContent,/Codex\s*1\s*160\s*62%/);
 });
 
 test('dashboard switches retain chart instances, update tooltips and replace click handlers with reduced motion', async t => {

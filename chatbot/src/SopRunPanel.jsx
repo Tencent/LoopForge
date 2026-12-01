@@ -15,7 +15,8 @@ import {
   groupNodeActivity,
   nodeConversationItems,
 } from "./node-conversation.js";
-import { approvalWaitReason } from "./runs.js";
+import { approvalWaitReason, loopRunStatusLabel, openLoopRun, runFailureGuidance } from "./runs.js";
+export { loopRunStatus as runStatus } from "./runs.js";
 
 const GitBranch = (props) => <HarnessIcon name="workflow" {...props} />;
 const X = (props) => <HarnessIcon name="close" {...props} />;
@@ -157,19 +158,6 @@ function NodeArtifact({ run, artifact, onPreview }) {
   );
 }
 
-export const runStatus = {
-  succeeded: "已完成",
-  running: "运行中",
-  waiting: "等待审批",
-  waiting_approval: "等待审批",
-  pending: "待执行",
-  queued: "排队中",
-  failed: "失败",
-  canceled: "已取消",
-  cancelled: "已取消",
-  skipped: "已跳过",
-  paused: "已暂停",
-};
 const statusIcon = (status) =>
   status === "succeeded"
     ? Check
@@ -182,6 +170,7 @@ const statusIcon = (status) =>
           : Circle;
 
 function NodeConversation({ run, node, definition, onPreview }) {
+  const recovery = run.pauseRequested ? null : runFailureGuidance(node);
   const [events, setEvents] = useState([]),
     [more, setMore] = useState(false),
     [loading, setLoading] = useState(false),
@@ -311,6 +300,15 @@ function NodeConversation({ run, node, definition, onPreview }) {
   const opening = run.input || "";
   return (
     <div className="node-conversation">
+      {recovery ? (
+        <article className="node-message node-message-assistant node-approval-reason">
+          <strong>执行恢复</strong>
+          <p>{recovery.reason}</p>
+          <p>{recovery.next}</p>
+          <button type="button" className="quiet-button" onClick={() => openLoopRun(run.id)}>查看运行与恢复方式</button>
+          {node.error ? <details><summary>技术诊断</summary><pre>{node.error}</pre></details> : null}
+        </article>
+      ) : null}
       {opening || handoffs.length ? (
         <article
           className="node-message node-message-user"
@@ -414,7 +412,7 @@ function NodeConversation({ run, node, definition, onPreview }) {
           containerRef={sourcesRef}
         />
       ) : null}
-      {node.error ? (
+      {node.error && !recovery ? (
         <p className="error">
           {node.error}
           <CredentialAction text={node.error} />
@@ -487,7 +485,7 @@ export default function SopRunPanel({
           <div className="sop-run-heading">
             <h2>{title}</h2>
             <span className={`sop-status status-${run.status}`}>
-              {runStatus[run.status] || run.status}
+              {loopRunStatusLabel(run)}
             </span>
             <small>
               {completed} / {nodes.length} 个节点已完成
@@ -571,7 +569,7 @@ export default function SopRunPanel({
                     <span>
                       <strong>{definition.name || definition.id}</strong>
                       <small>
-                        {runStatus[node.status] || node.status}
+                        {loopRunStatusLabel(node, { step: true })}
                         {node.activity && node.status === "running"
                           ? ` · ${node.activity}`
                           : ""}

@@ -2,6 +2,56 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadApp, settle } from '../lib/load-app.mjs';
 
+test('sharing names the team catalog and offers a direct revoke action', async t => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  let workflow = { id: 'share-test', name: 'Launch SOP', projectId: 'project-1', nodes: [], edges: [] };
+  app.router.get('/api/workflows/share-test', () => workflow);
+  app.router.put('/api/workflows', call => workflow = call.body);
+  app.evaluate(`state.projectFilter='project-1';state.data.workflows=[${JSON.stringify(workflow)}];renderSOPCatalog()`);
+
+  const sharing = app.evaluate(`toggleShare('workflow','share-test')`);
+  await settle(3);
+  assert.match(app.document.querySelector('#confirmMessage').textContent, /other projects.*Team shared/i);
+  app.document.querySelector('#confirmOkBtn').click();
+  await sharing;
+  assert.equal(workflow.shared, true);
+  assert.ok(app.document.querySelector('[data-revoke-sop-share="share-test"]'));
+  const receipt = app.document.querySelector('.toast-item:last-child');
+  assert.match(receipt.textContent, /Launch SOP.*Team shared/);
+  receipt.querySelector('.toast-item-action').click();
+  await settle(3);
+  assert.match(app.document.querySelector('#confirmTitle').textContent, /Unshare LOOP/);
+  app.document.querySelector('#confirmOkBtn').click();
+  await settle(4);
+  assert.equal(workflow.shared, false);
+  assert.equal(app.document.querySelector('[data-revoke-sop-share="share-test"]'), null);
+});
+
+test('a shared read-only workflow offers to copy into the selected project in the designer', async t => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const source = { id: 'foreign-copy', name: 'Release SOP', projectId: 'other', status: 'published',
+    shared: true, revision: 1, nodes: [], edges: [] };
+  app.router.post('/api/workflows/foreign-copy/clone', call => ({ ...source, ...call.body, id: 'project-copy', shared: false, status: 'draft' }));
+  app.evaluate(`state.projectFilter='project-1';state.data.projects=[{id:'project-1',name:'Team Alpha'}];
+    state.workflow=${JSON.stringify(source)};state.data.workflows=[state.workflow];renderFlowHeader()`);
+  const copy = app.document.querySelector('#flowCopyToProject');
+  assert.equal(copy.hidden, false);
+  assert.match(copy.textContent, /Copy to this project and edit/);
+  assert.equal(app.document.querySelector('#publishWorkflow').hidden, true);
+  copy.click();
+  assert.match(app.document.querySelector('#confirmMessage').textContent, /Team Alpha/);
+  app.document.querySelector('#confirmOkBtn').click();
+  await settle(2);
+  app.document.querySelector('#confirmOkBtn').click();
+  await settle(6);
+  const request = app.router.calls.find(call => call.path === '/api/workflows/foreign-copy/clone');
+  assert.equal(request.body.projectId, 'project-1');
+  assert.equal(app.evaluate('state.workflow.id'), 'project-copy');
+  assert.equal(copy.hidden, true);
+});
+
 test('draft configuration locates its gate without a save and the AI drawer restores the viewport', async t => {
   const app = await loadApp();
   t.after(app.close);
