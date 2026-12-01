@@ -160,12 +160,15 @@ func TestApplyDeepSeekCredentialSetsTurnEffort(t *testing.T) {
 func TestDeepSeekHarnessZhipuFlashOutputLimit(t *testing.T) {
 	for _, tc := range []struct {
 		name, baseURL, model, protocol string
-		limit                          bool
+		limit                          string
 	}{
-		{"Zhipu Flash", "https://open.bigmodel.cn/api/paas/v4/", "glm-4-flash-250414", AgentCLIProtocolChat, true},
-		{"another model", "https://open.bigmodel.cn/api/paas/v4", "glm-4.7-flash", AgentCLIProtocolChat, false},
-		{"custom gateway", "https://open.bigmodel.cn.example.com/v1", "glm-4-flash-250414", AgentCLIProtocolChat, false},
-		{"different protocol", "https://open.bigmodel.cn/api/anthropic", "glm-4-flash-250414", AgentCLIProtocolMessages, false},
+		{"Zhipu Flash", "https://open.bigmodel.cn/api/paas/v4/", "glm-4-flash-250414", AgentCLIProtocolChat, "16384"},
+		{"Zhipu 4.5 Flash", "https://open.bigmodel.cn/api/paas/v4", "glm-4.5-flash", AgentCLIProtocolChat, "98304"},
+		{"4.5 via custom gateway", "https://example.com/v1", "glm-4.5-flash", AgentCLIProtocolChat, ""},
+		{"4.5 via messages protocol", "https://open.bigmodel.cn/api/anthropic", "glm-4.5-flash", AgentCLIProtocolMessages, ""},
+		{"another model", "https://open.bigmodel.cn/api/paas/v4", "glm-4.7-flash", AgentCLIProtocolChat, ""},
+		{"custom gateway", "https://open.bigmodel.cn.example.com/v1", "glm-4-flash-250414", AgentCLIProtocolChat, ""},
+		{"different protocol", "https://open.bigmodel.cn/api/anthropic", "glm-4-flash-250414", AgentCLIProtocolMessages, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
@@ -176,12 +179,30 @@ func TestDeepSeekHarnessZhipuFlashOutputLimit(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			patch, err := os.ReadFile(filepath.Join(home, ".dsh", "agentflow-model.json"))
+			data, err := os.ReadFile(filepath.Join(home, ".dsh", "agentflow-model.json"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := strings.Contains(string(patch), `"maxTokens": 16384`); got != tc.limit {
-				t.Fatalf("model patch has output limit=%v, want %v", got, tc.limit)
+			var patch []struct {
+				Config struct {
+					Providers map[string]struct{ Models []map[string]json.RawMessage }
+				}
+			}
+			if err := json.Unmarshal(data, &patch); err != nil {
+				t.Fatal(err)
+			}
+			var models []map[string]json.RawMessage
+			for _, module := range patch {
+				if provider, ok := module.Config.Providers["agentflow"]; ok {
+					models = provider.Models
+					break
+				}
+			}
+			if len(models) != 1 {
+				t.Fatalf("got %d configured gateway models, want 1", len(models))
+			}
+			if got := string(models[0]["maxTokens"]); got != tc.limit {
+				t.Errorf("maxTokens = %q, want %q", got, tc.limit)
 			}
 		})
 	}
