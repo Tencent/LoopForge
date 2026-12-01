@@ -2913,8 +2913,6 @@ window.LF_I18N_VI = {
   "搜索用户名...": "Tìm tên đăng nhập...",
   "用户名密码": "Đăng nhập bằng mật khẩu",
   "GitHub / 网关登录": "Đăng nhập GitHub / gateway",
-  "已配 CodeBuddy Key": "Có key CodeBuddy",
-  "未配 CodeBuddy Key": "Không có key CodeBuddy",
   "无平台密码": "Không có mật khẩu nền tảng",
   "重置密码": "Đặt lại mật khẩu",
   "没有匹配的账号": "Không có tài khoản phù hợp",
@@ -4333,7 +4331,6 @@ window.LF_I18N_VI = {
   "CodeBuddy API Key 通常以 ck_ 开头，请确认复制的是 CodeBuddy 的 Key": "API key CodeBuddy thường bắt đầu bằng ck_; bảo đảm bạn đã sao chép key CodeBuddy",
   "未配置 API Key，暂时无法发送": "Thêm API key để gửi tin nhắn",
   "配置模型 API Key": "Cấu hình API key mô hình",
-  "在个人设置里填入 CodeBuddy API Key，Agent 才能开始工作。": "Thêm CodeBuddy API key trong cài đặt cá nhân để tác tử có thể làm việc.",
   "项目用来归集需求、SOP 和运行记录。可以直接用体验项目，也可以新建项目并绑定 GitHub 仓库。": "Dự án nhóm các yêu cầu, SOP và lượt chạy. Dùng dự án demo hoặc tạo dự án và liên kết kho GitHub.",
   "描述一个想法，Main Bot 会帮你拆解需求、推荐 SOP。": "Mô tả ý tưởng; Main Bot phân rã và đề xuất SOP.",
   "在需求列表里新建需求并选择 SOP，观察执行、产物和人工审批。": "Tạo yêu cầu, chọn SOP rồi theo dõi thực thi, sản phẩm đầu ra và phê duyệt.",
@@ -6821,12 +6818,9 @@ Object.assign(window.LF_I18N_VI, {
   "LOOP 触发": "Kích hoạt LOOP",
   "LOOP 自动派发": "Tự điều phối LOOP",
   "按计划执行提示词，或自动派发 LOOP，整理需求、巡检项目或汇总进展。": "Chạy prompt theo lịch hoặc tự điều phối LOOP để phân loại yêu cầu, kiểm tra dự án hoặc tóm tắt tiến độ.",
-  "成员没配自己的 CodeBuddy API Key 时，对话和 LOOP 会用这里的 Key，并且只能用下面勾选的模型。成员配了自己的 Key 就用自己的，不受限制。": "Thành viên không có CodeBuddy API Key riêng trò chuyện và chạy LOOP bằng key này, giới hạn ở mô hình được chọn bên dưới. Thành viên có key riêng tiếp tục dùng key đó không giới hạn.",
-  "还没有配置共享 Key，没配 Key 的成员需要先配自己的 Key 才能对话和跑 LOOP。": "Chưa có key dùng chung; thành viên không có key riêng phải thêm key trước khi trò chuyện hoặc chạy LOOP.",
   "停用后，没配自己 Key 的成员将不能再用共享 Key 对话和跑 LOOP。确定停用？": "Thành viên không có key riêng sẽ không còn trò chuyện hoặc chạy LOOP bằng key dùng chung. Tắt?",
   "没指定模型时用它；LOOP 角色的模型不在允许范围内时也改用它。": "Dùng khi chưa chọn mô hình và cho vai trò LOOP có mô hình không được phép.",
   "AI 对话与 LOOP 的 CodeBuddy 执行器": "Trò chuyện AI và trình thực thi CodeBuddy trong LOOP",
-  "AI 对话（含 Claude、GPT 等模型）和 LOOP 的 CodeBuddy 执行器都使用它；网络环境按账号所在环境配置。": "Dùng cho trò chuyện AI (gồm Claude, GPT và mô hình khác) và trình thực thi CodeBuddy trong LOOP. Chọn môi trường mạng tương ứng tài khoản.",
   "AI 对话选择 Codex 执行器，以及以 Codex 运行的 LOOP 节点": "Trò chuyện AI bằng trình thực thi Codex và bước LOOP chạy trên Codex",
   "AI 对话选择 Claude 执行器，以及以 Claude Code 运行的 LOOP 节点": "Trò chuyện AI bằng trình thực thi Claude và bước LOOP chạy trên Claude Code",
   "LOOP 使用需求责任人（未指定时为项目 Owner）的个人凭证，保存后对下一次任务生效。": "LOOP dùng thông tin xác thực cá nhân của người phụ trách yêu cầu (chủ dự án nếu chưa có). Thay đổi áp dụng từ tác vụ tiếp theo.",
@@ -7931,4 +7925,16 @@ Object.assign(window.LF_I18N_VI, {
   "你可以新建一个项目，或切换到「全部」申请加入已有项目。": "Bạn có thể tạo dự án mới hoặc chuyển sang «Tất cả» để yêu cầu tham gia dự án hiện có.",
   "浏览全部项目": "Duyệt tất cả dự án",
   "只有项目成员、项目 Owner 或平台管理员可以查看该项目的内容": "Chỉ thành viên dự án, chủ sở hữu dự án hoặc quản trị viên nền tảng mới có thể xem nội dung dự án này"
+});
+
+// Personal executor and manual model picker labels.
+Object.assign(window.LF_I18N_VI, {
+  "成员选择 CodeBuddy 且没有个人 CodeBuddy Key 时，可以使用下方勾选的模型。": "Thành viên chọn CodeBuddy và chưa có khóa CodeBuddy cá nhân có thể dùng các mô hình được chọn bên dưới.",
+  "选择 CodeBuddy 的对话和 LOOP 节点使用此 Key。请选择签发 Key 的网络环境。": "Hội thoại và các node LOOP chọn CodeBuddy sẽ dùng khóa này. Hãy chọn môi trường mạng đã cấp khóa.",
+  "输入模型 ID": "Nhập ID mô hình",
+  "清空模型 ID": "Xóa ID mô hình",
+  "使用此模型 ID": "Dùng ID mô hình này",
+  "平台共享 CodeBuddy 支持以下模型": "CodeBuddy dùng chung của nền tảng hỗ trợ các mô hình sau",
+  "使用其他模型时，请选择已配置个人凭据的执行器": "Để dùng mô hình khác, hãy chọn trình thực thi đã cấu hình thông tin xác thực cá nhân",
+  "请先在个人配置中配置至少一个 CLI 的凭据": "Trước tiên cấu hình thông tin xác thực cho ít nhất một CLI trong Cài đặt cá nhân"
 });
