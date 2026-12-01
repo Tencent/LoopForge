@@ -454,6 +454,35 @@ test('sync configuration and issue push persist project-scoped integration setti
 });
 
 
+test('manual sync unlocks the controls when refreshing issues fails after sync completes', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const button = app.document.querySelector('#syncNowBtn');
+  app.router.get('/api/sync/status', { syncing: false, logs: [] });
+  app.router.get('/api/issues', { error: 'temporary issue refresh failure' }, 503);
+  let poll;
+  const setInterval = app.window.setInterval;
+  app.window.setInterval = (callback) => {
+    poll = callback;
+    return 0;
+  };
+  try {
+    await app.evaluate('syncNow()');
+    assert.equal(button.disabled, true);
+    await poll();
+    assert.equal(button.disabled, false);
+    assert.match(app.document.body.textContent, /同步已结束.*刷新需求列表失败/);
+
+    app.router.get('/api/issues', [{ id: 'refreshed-issue', title: 'Refreshed' }]);
+    await app.evaluate('syncNow()');
+    await poll();
+    assert.equal(button.disabled, false);
+    assert.equal(app.evaluate('state.data.issues[0].id'), 'refreshed-issue');
+  } finally {
+    app.window.setInterval = setInterval;
+  }
+});
+
 test('external sync controls are platform-admin only because they sync every project', async (t) => {
   const app = await loadApp();
   t.after(app.close);
