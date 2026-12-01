@@ -572,7 +572,7 @@ func (h *evolutionHandlers) sopModelCredentialsFor(user domain.User, requested s
 	}
 	chosen, allowed := key.Model(id)
 	if !allowed {
-		return user, "", errors.New(errAssistantSponsoredModel(key.Models))
+		return user, "", errors.New(errAssistantSponsoredModel("CodeBuddy", key.Models))
 	}
 	user.CodeBuddyAPIKey = key.APIKey
 	user.CodeBuddyBaseURL = ""

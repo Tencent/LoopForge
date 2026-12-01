@@ -1135,6 +1135,13 @@ Object.assign(window.LF_I18N_EN, {
 });
 
 Object.assign(window.LF_I18N_EN, {
+  "共享模型 Key": "Shared model keys",
+  "成员没配自己的 API Key 时，对话和 LOOP 会用这里对应 CLI 的共享 Key，并且只能用下面勾选的模型。成员配了自己的 Key 就用自己的，不受限制。": "Members without their own API key chat and run LOOPs on the shared key of the matching CLI, limited to the models checked below. Members with their own key keep using it without limits.",
+  "还没有读到模型，可以点「获取可用模型」或直接填模型 ID。": "No models read yet; fetch them or type model IDs below.",
+  "共享 Key 对应的 CLI": "CLI of the shared key",
+});
+
+Object.assign(window.LF_I18N_EN, {
   "凭据管理": "Credentials",
   "项目凭据": "Project credentials",
   "选中的凭据会作为环境变量注入本 LOOP 的沙箱进程。": "Selected credentials are injected as environment variables into this LOOP's sandbox processes.",
@@ -1524,6 +1531,8 @@ Object.assign(window.LF_I18N_EN, {
   "创建后可点击底部「保存并立即执行」马上试跑一次": "After creating it, click “Save and run now” below to try it right away",
   "执行器与模型": "CLI and model",
   "平台共享 CodeBuddy 支持以下模型": "Platform-shared CodeBuddy supports these models",
+  "平台共享 Codex 支持以下模型": "Platform-shared Codex supports these models",
+  "平台共享 Claude Code 支持以下模型": "Platform-shared Claude Code supports these models",
   "使用其他模型时，请选择已配置个人凭据的执行器": "For other models, select an executor with your own credentials",
   "请先在个人配置中配置至少一个 CLI 的凭据": "Add credentials for at least one CLI in Personal settings first",
   "每次新开会话": "New conversation each run",

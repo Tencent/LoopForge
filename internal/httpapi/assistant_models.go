@@ -47,6 +47,9 @@ type assistantModelCatalog struct {
 	// SponsoredModel is the first (the default).
 	SponsoredModel  string   `json:"sponsoredModel,omitempty"`
 	SponsoredModels []string `json:"sponsoredModels,omitempty"`
+	// SharedEngines lists, per CLI, the models the platform lends to a
+	// signed-in user who configured no key of their own for it.
+	SharedEngines map[string][]string `json:"sharedEngines,omitempty"`
 	// Engines lists the CLIs a signed-in user can switch between.
 	Engines             []assistantEngineOption   `json:"engines,omitempty"`
 	Preferences         *domain.AssistantDefaults `json:"preferences,omitempty"`
@@ -234,8 +237,13 @@ func (h *assistantHandlers) models(c *gin.Context) {
 		models, pending := assistantModelsForEngine(c.Request.Context(), user, engine, false)
 		key, baseURL := assistantEngineCredential(user, engine)
 		result := assistantModelCatalog{Models: models, CustomModel: key != "" && baseURL != "", CursorModelsPending: pending}
-		if len(models) > 0 {
-			result.Default = models[0].ID
+		if sharedEngine(engine) && user.ID > 0 && key == "" {
+			if allowed := assistantSharedEngineModels(h.repo, user)[engine]; len(allowed) > 0 {
+				result.Models = assistantSharedPickerModels(engine, models, allowed)
+			}
+		}
+		if len(result.Models) > 0 {
+			result.Default = result.Models[0].ID
 		}
 		c.JSON(200, result)
 		return
@@ -248,6 +256,7 @@ func (h *assistantHandlers) models(c *gin.Context) {
 		user, signedIn = h.repo.User(current.ID)
 	}
 	usingSharedKey := signedIn && shared && strings.TrimSpace(user.CodeBuddyAPIKey) == ""
+	sharedModels := assistantSharedEngineModels(h.repo, user)
 	switch {
 	case usingSharedKey:
 		// Chat runs on the shared key, so list what that key's environment offers.
@@ -282,7 +291,10 @@ func (h *assistantHandlers) models(c *gin.Context) {
 		if strings.TrimSpace(c.Query("refresh")) == "1" {
 			invalidateAssistantEngineDiscoveryCache(user)
 		}
-		catalog.Engines = assistantEngineOptions(user, usingSharedKey)
+		catalog.Engines = assistantEngineOptions(user, sharedModels)
+		if len(sharedModels) > 0 {
+			catalog.SharedEngines = sharedModels
+		}
 		cloudPool := false
 		if h.engine != nil {
 			cloudPool, _ = h.engine.CloudPoolStatus()
@@ -308,7 +320,7 @@ func (h *assistantHandlers) models(c *gin.Context) {
 				}
 			}
 		}
-		models, pending := assistantEngineModels(c.Request.Context(), user, runnerLogin)
+		models, pending := assistantEngineModels(c.Request.Context(), user, runnerLogin, sharedModels)
 		catalog.Models = append(catalog.Models, models...)
 		catalog.CursorModelsPending = pending
 		h.saveCursorCatalog(user)
