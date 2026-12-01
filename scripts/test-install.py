@@ -33,7 +33,7 @@ class InstallerTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         (self.root / 'scripts').mkdir()
-        (self.root / 'migrations/seed').mkdir(parents=True)
+        (self.root / 'migrations').mkdir()
         for name in ('install.sh', 'configure.sh', 'docker-access.sh', 'ghcr-mirror.sh', 'install-address.py', 'install-compose.py', 'install-observability-schema.sh', 'install-schema-extensions.sh'):
             shutil.copyfile(ROOT / 'scripts' / name, self.root / 'scripts' / name)
         shutil.copyfile(ROOT / 'start.sh', self.root / 'start.sh')
@@ -47,7 +47,7 @@ class InstallerTests(unittest.TestCase):
             (self.root / 'migrations' / name).write_text((ROOT / 'migrations' / name).read_text())
         artifact_migration = '042_run_artifacts_content_mediumtext.sql'
         shutil.copyfile(ROOT / 'migrations' / artifact_migration, self.root / 'migrations' / artifact_migration)
-        (self.root / 'migrations/seed/001_test.sql').write_text('INSERT IGNORE INTO agents (id) VALUES (1);\n')
+        shutil.copytree(ROOT / 'migrations/seed', self.root / 'migrations/seed')
         (self.root / 'mock').mkdir()
         self.executable('docker', '''#!/usr/bin/env bash
 printf '%s %s\\n' "${MOCK_PRIVILEGED:-0}" "$*" >> "$MOCK_LOG"
@@ -86,7 +86,7 @@ if [[ "$*" == *'exec -T mysql'* ]]; then
   fi
   query=$(cat)
   printf '%s\n' "$query" >> "$MOCK_SQL_LOG"
-  if [[ "$query" == *'information_schema.columns'* ]]; then printf '%s\n' "${MOCK_COLUMN_COUNT:-1}"; fi
+  if [[ "$query" == *'ALTER TABLE run_telemetry'* && "${MOCK_OBSERVABILITY_FAILURE:-0}" == 1 ]]; then exit 1; fi
   if [[ "$query" == 'SELECT COUNT(*) FROM information_schema.tables'* ]]; then
     printf '%s\\n' "${MOCK_LEGACY_SANDBOX_TABLES:-0}"
   fi
@@ -95,6 +95,9 @@ if [[ "$*" == *'exec -T mysql'* ]]; then
   fi
 fi
 ''')
+        # The sudo and Compose plugin fixtures exercise Linux. macOS tests
+        # override this shim explicitly, including when the suite runs on Linux.
+        self.executable('uname', '#!/usr/bin/env bash\nif [[ "$1" == -s ]]; then echo Linux; else /usr/bin/uname "$@"; fi\n')
         self.executable('id', '#!/usr/bin/env bash\nif [[ "$1" == -u ]]; then echo "${MOCK_USER:-0}"; else /usr/bin/id "$@"; fi\n')
         self.executable('sudo', '''#!/usr/bin/env bash
 [[ "${MOCK_SUDO_DENIED:-0}" != 1 ]] || exit 1
@@ -106,7 +109,7 @@ exec "$@"
         self.environ = dict(os.environ, PATH=str(self.root / 'mock') + ':' + os.environ['PATH'], MOCK_LOG=str(self.root / 'docker.log'), MOCK_SQL_LOG=str(self.root / 'mysql.log'), AGENTFLOW_HTTP_PORT='18765', LOOPFORGE_PUBLIC_URL='https://team.example.test', LOOPFORGE_BIND='0.0.0.0')
         for name in ('LOOPFORGE_DOCKER_USE_SUDO', 'LOOPFORGE_DATA_DIR', 'LOOPFORGE_IMAGE', 'COMPOSE_FILE', 'LOOPFORGE_BUILD_FROM_SOURCE', 'LOOPFORGE_PULL_POLICY', 'MIRROR', 'MOCK_USER', 'MOCK_DIRECT', 'MOCK_SUDO_DENIED', 'MOCK_IMAGE_PRESENT', 'MOCK_PULL_FAIL', 'MOCK_TAG_FAIL', 'MOCK_MIRROR_GHCR', 'MOCK_MIRROR_NJU', 'MOCK_CURL_LOG'):
             self.environ.pop(name, None)
-        self.environ.pop('MOCK_COLUMN_COUNT', None)
+        self.environ.pop('MOCK_OBSERVABILITY_FAILURE', None)
         self.environ.pop('MOCK_MIGRATION_PLATFORM', None)
         self.environ.pop('AGENTFLOW_PROJECT_CREDENTIAL_KEY', None)
         for name in ('MOCK_SANDBOX_CATALOG', 'MOCK_LEGACY_SANDBOX_TABLES', 'MOCK_BACKUP_FAILURE', 'MOCK_SANDBOX_MIGRATION_FAILURE'):
@@ -153,9 +156,7 @@ exec "$@"
 
     def test_root_install_and_repeat_preserve_secrets(self):
         self.assert_success(self.install(MOCK_SANDBOX_CATALOG='inline'))
-        sql = (self.root / 'mysql.log').read_text()
-        self.assertIn('INSERT IGNORE', sql)
-        self.assertNotIn('DROP TABLE IF EXISTS dockerfiles', sql)
+        self.assertIn('compose --profile platform up -d --no-build --wait', (self.root / 'docker.log').read_text())
         secrets = (self.root / '.env').read_text()
         self.assert_success(self.install())
         self.assertEqual((self.root / '.env').read_text(), secrets)
@@ -573,27 +574,24 @@ esac
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(env.read_text(), configured)
 
-    def test_start_pull_reapplies_schema_extensions_after_containers_are_up(self):
-        self.assert_success(self.install())
-        (self.root / 'docker.log').unlink()
-        result = subprocess.run([self.shell(), 'start.sh', 'pull'], cwd=self.root, env=dict(self.environ, MOCK_COLUMN_COUNT='0'), text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=15)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        log = (self.root / 'docker.log').read_text()
+    def test_catalog_init_applies_only_the_repeatable_sql_in_order(self):
+        result = subprocess.run([self.shell(), 'scripts/install-schema-extensions.sh'], cwd=self.root,
+                                env=self.environ, text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
         sql = (self.root / 'mysql.log').read_text()
-        self.assertIn('Installed: run_telemetry.adapter', result.stdout)
-        self.assertIn('Installed: run_logs.level', result.stdout)
-        self.assertIn('ALTER TABLE run_telemetry', sql)
-        self.assertIn('ALTER TABLE run_logs', sql)
-        self.assertIn('INSERT IGNORE', sql)
+        steps = ['ALTER TABLE run_telemetry', 'ALTER TABLE run_logs', 'INSERT IGNORE',
+                 'JSON_ARRAY_APPEND', 'SET @new_mr_auth', '-- Align shipped template names']
+        offsets = [sql.index(step) for step in steps]
+        self.assertEqual(offsets, sorted(offsets))
         self.assertNotIn('DROP TABLE IF EXISTS dockerfiles', sql)
-        # The 「发起 MR」 node of the code delivery LOOPs is replayed too, instead
-        # of waiting for an operator to run migration 033 by hand.
-        self.assertIn('JSON_ARRAY_APPEND', sql)
-        self.assertIn('git credential fill', sql)
-        self.assertLess(sql.index('JSON_ARRAY_APPEND'), sql.index('SET @new_mr_auth'))
-        self.assertLess(sql.index('SET @new_mr_auth'), sql.index('-- Align shipped template names'))
-        # Recreated containers come first; the old volume then gets the columns.
-        self.assertLess(log.index('up -d --no-build --wait'), log.index('exec -T mysql'))
+
+    def test_catalog_init_rejects_an_incomplete_seed_directory(self):
+        (self.root / 'migrations/seed/001_public_catalog.sql').unlink()
+        result = subprocess.run([self.shell(), 'scripts/install-schema-extensions.sh'], cwd=self.root,
+                                env=self.environ, text=True, capture_output=True, timeout=15)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Missing migrations/seed/001_public_catalog.sql', result.stderr)
+        self.assertFalse((self.root / 'mysql.log').exists())
 
     def test_live_install_fixture_copies_every_replayed_migration(self):
         # test-install-live.sh runs install.sh from a trimmed copy of the repo,
@@ -627,7 +625,6 @@ esac
         self.assertLess(migration_start, offsets[-1])
         sql = (self.root / 'mysql.log').read_text()
         self.assertLess(sql.index('FROM information_schema.tables'), sql.index('DROP TABLE IF EXISTS dockerfiles'))
-        self.assertLess(sql.index('DROP TABLE IF EXISTS dockerfiles'), sql.index('INSERT IGNORE'))
         backup, = (self.root / '.local').glob('loopforge-before-041.*/loopforge.sql')
         self.assertEqual(backup.read_text(), 'database backup\n')
         self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
@@ -642,10 +639,11 @@ esac
                 log = (self.root / 'docker.log').read_text()
                 self.assertNotIn('stop platform', log)
                 self.assertNotIn('mysqldump', log)
-                sql = (self.root / 'mysql.log').read_text()
+                sql_path = self.root / 'mysql.log'
+                sql = sql_path.read_text() if sql_path.exists() else ''
                 self.assertEqual('FROM information_schema.tables' in sql, target == 'inline')
                 self.assertNotIn('DROP TABLE IF EXISTS dockerfiles', sql)
-                self.assertIn('INSERT IGNORE', sql)
+                self.assertIn('up -d --no-build --wait', log)
 
     def test_start_pull_keeps_platform_stopped_on_backup_or_migration_failure(self):
         for failure, message in (('MOCK_BACKUP_FAILURE', 'Database backup failed'), ('MOCK_SANDBOX_MIGRATION_FAILURE', 'Sandbox migration 041 failed')):
@@ -705,12 +703,13 @@ esac
         migration = self.root / 'migrations/041_native_sandbox_inline_assets.sql'
         self.assertEqual((self.root / 'mysql.log').read_text(), migration.read_text())
 
-    def test_start_pull_names_the_migration_when_columns_cannot_be_checked(self):
-        self.assert_success(self.install())
-        result = subprocess.run([self.shell(), 'start.sh', 'pull'], cwd=self.root, env=dict(self.environ, MOCK_COLUMN_COUNT='?'), text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=15)
+    def test_catalog_init_stops_at_the_failed_sql_file(self):
+        result = subprocess.run([self.shell(), 'scripts/install-schema-extensions.sh'], cwd=self.root,
+                                env=dict(self.environ, MOCK_OBSERVABILITY_FAILURE='1'),
+                                text=True, capture_output=True, timeout=15)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('Could not inspect run_telemetry.adapter', result.stderr)
         self.assertIn('migrations/001_run_obs_generated_columns.sql', result.stderr)
+        self.assertNotIn('INSERT IGNORE', (self.root / 'mysql.log').read_text())
 
     def test_start_pull_with_nju_mirror_does_not_contact_ghcr_for_platform(self):
         self.assert_success(self.install())

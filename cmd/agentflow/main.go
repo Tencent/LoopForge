@@ -91,6 +91,7 @@ func main() {
 	tlsCert := flag.String("tls-cert", "", "optional TLS certificate path")
 	tlsKey := flag.String("tls-key", "", "optional TLS private key path")
 	mysqlDSN := flag.String("mysql-dsn", "", "MySQL DSN; overrides AGENTFLOW_MYSQL_DSN. MySQL is the only data source.")
+	schemaOnly := flag.Bool("schema-only", false, "create missing database tables, columns and indexes, then exit")
 	roleFlag := flag.String("role", "", "process role: api, worker, or all (default all)")
 	cliAction := flag.String("cli-action", "", "local managed CLI administration: status, update, or rollback; exits without starting services")
 	cliProvider := flag.String("cli-provider", "", "managed CLI provider to roll back")
@@ -99,6 +100,14 @@ func main() {
 	credentialAction := flag.String("credential-action", "", "Bot credential administration: status or reencrypt; exits without starting services")
 	flag.Parse()
 	loadDotEnv()
+	if *schemaOnly {
+		s, err := repo.Open(*mysqlDSN)
+		if err != nil {
+			log.Fatal(err)
+		}
+		s.Close()
+		return
+	}
 	if *browserImage {
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		image, err := runtime.EnsureBrowserImage(ctx)

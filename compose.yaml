@@ -1,4 +1,8 @@
 name: loopforge
+# Keep the release pin in sync with AGENTFLOW_ISOLATED_IMAGE below.
+x-platform-image: &platform-image
+  image: ${LOOPFORGE_IMAGE:-ghcr.io/tencent/loopforge:0.4.3}
+
 services:
   mysql:
     image: mysql:8.4
@@ -23,7 +27,14 @@ services:
     image: mysql:8.4
     entrypoint: ["sh", "-ec"]
     command:
-      - exec mysql -h mysql -u loopforge loopforge < /migrations/042_run_artifacts_content_mediumtext.sql
+      - |
+        legacy=$$(mysql -h mysql -u loopforge loopforge -Nse "SELECT COUNT(*) FROM information_schema.tables
+          WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' AND table_name IN ('dockerfiles', 'environments')")
+        if [ "$$legacy" != 0 ]; then
+          echo 'Legacy sandbox tables need migration 041. Check the image matches this checkout and run ./start.sh pull for a backed-up release upgrade. For source builds, see docs/deployment.md.' >&2
+          exit 1
+        fi
+        exec mysql -h mysql -u loopforge loopforge < /migrations/042_run_artifacts_content_mediumtext.sql
     environment:
       MYSQL_PWD: ${LOOPFORGE_DB_PASSWORD:?Run scripts/configure.sh first}
     volumes:
@@ -36,18 +47,55 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
+  platform-schema:
+    profiles: [platform]
+    <<: *platform-image
+    environment:
+      AGENTFLOW_MYSQL_DSN: &mysql-dsn loopforge:${LOOPFORGE_DB_PASSWORD}@tcp(mysql:3306)/loopforge
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        if /app/bin/agentflow -help 2>&1 | grep -q -- '-schema-only'; then
+          exec /app/bin/agentflow -schema-only
+        fi
+        # The pinned 0.4.3 image opens the same store before its read-only
+        # credential status command. Neither path starts the API or workers.
+        exec /app/bin/agentflow -credential-action status >/dev/null
+    depends_on:
+      artifact-migration:
+        condition: service_completed_successfully
+  catalog-init:
+    profiles: [platform]
+    image: mysql:8.4
+    entrypoint: ["bash", "/bootstrap/scripts/install-schema-extensions.sh", "--mysql-client"]
+    environment:
+      MYSQL_PWD: ${LOOPFORGE_DB_PASSWORD:?Run scripts/configure.sh first}
+    volumes:
+      - type: bind
+        source: ./scripts/install-schema-extensions.sh
+        target: /bootstrap/scripts/install-schema-extensions.sh
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./migrations
+        target: /bootstrap/migrations
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      platform-schema:
+        condition: service_completed_successfully
   platform:
     profiles: [platform]
-    # Published release stack: never builds. Bump the pinned tag (here and in
-    # AGENTFLOW_ISOLATED_IMAGE) with each release; source builds use compose.dev.yaml.
-    image: ${LOOPFORGE_IMAGE:-ghcr.io/tencent/loopforge:0.4.3}
+    <<: *platform-image
     ports:
       - "${LOOPFORGE_BIND:-0.0.0.0}:${AGENTFLOW_HTTP_PORT:-8090}:8080"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
       AGENTFLOW_HTTP_PORT: 8080
-      AGENTFLOW_MYSQL_DSN: loopforge:${LOOPFORGE_DB_PASSWORD}@tcp(mysql:3306)/loopforge
+      AGENTFLOW_MYSQL_DSN: *mysql-dsn
       AGENTFLOW_SESSION_SECRET: ${AGENTFLOW_SESSION_SECRET:?Run scripts/configure.sh first}
       AGENTFLOW_PROJECT_CREDENTIAL_KEY: ${AGENTFLOW_PROJECT_CREDENTIAL_KEY:-}
       AGENTFLOW_AUTH_REQUIRED: "true"
@@ -98,7 +146,7 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
-      artifact-migration:
+      catalog-init:
         condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=2).close()"]

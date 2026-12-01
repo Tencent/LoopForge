@@ -121,13 +121,11 @@ PY
     if mirror_published_ghcr always; then
       compose pull --policy always mysql
     else
-      compose pull --ignore-buildable --policy always
+      compose pull --ignore-buildable --policy always platform mysql
     fi
     upgrade_sandbox_catalog
     # Use the images just pulled and inspected, including for mutable tags.
     compose up -d --no-build --wait --wait-timeout 180 --pull never
-    # A newer image may read generated columns the old volume never got.
-    bash scripts/install-schema-extensions.sh
     ;;
   migrate-sandboxes)
     [[ -f .env ]] || docker_access_fail 'Not installed yet. Run ./start.sh first.'
