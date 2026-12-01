@@ -81,4 +81,23 @@ assert.match(context.runnerPreviewHostHTML({...runner, status: 'offline', previe
 assert.match(code, /async function runnerListWithPreviewHosts\(mine,host\)\{\n  if\(!host\?\.canManage\)return mine;/);
 assert.match(code, /filter\(r=>!ids\.has\(r\.id\)&&\(r\.previewHost\|\|r\.id===host\.runnerId\)\)/);
 assert.match(code, /\$\{foreign\|\|isDefault\?'':/);
+
+// Connect command target: AGENTFLOW_PUBLIC_URL wins, a loopback page is flagged.
+vm.runInContext(['runnerIsLoopbackHost', 'runnerCommandTarget'].map(extract).join('\n'), context);
+context.URL = URL;
+const loc = (href) => { const u = new URL(href); return {host: u.host, hostname: u.hostname}; };
+let target = context.runnerCommandTarget('', loc('http://127.0.0.1:8091/#/runners'));
+assert.equal(target.server, '127.0.0.1:8091');
+assert.equal(target.loopback, true);
+target = context.runnerCommandTarget('https://loopforge.example.com/', loc('http://127.0.0.1:8091/'));
+assert.deepEqual({...target}, {https: 'https://loopforge.example.com', http: 'https://loopforge.example.com', server: 'https://loopforge.example.com', loopback: false});
+target = context.runnerCommandTarget('', loc('http://192.0.2.5:8090/'));
+assert.equal(target.server, '192.0.2.5:8090');
+assert.equal(target.loopback, false);
+for (const h of ['localhost', 'app.localhost', '[::1]', '127.1.2.3', '0.0.0.0']) assert.equal(context.runnerIsLoopbackHost(h), true, h);
+assert.equal(context.runnerIsLoopbackHost('10.0.0.1'), false);
+// A malformed public URL falls back to the page address.
+assert.equal(context.runnerCommandTarget('ftp://x', loc('http://192.0.2.5/')).server, '192.0.2.5');
+assert.match(html, /<p id="bindLoopbackWarning" class="runner-command-warn" role="alert" hidden>此地址仅本机可用/);
+assert.match(code, /if\(loopbackWarn\)loopbackWarn\.hidden=!target\.loopback;/);
 console.log('runner preview host ok');

@@ -22,6 +22,18 @@ async function refreshRunners(silent){
     renderRunnersView();
   }catch(e){if(!silent)toast(e.message)}
 }
+// The connect command must reach the platform from another machine: prefer
+// AGENTFLOW_PUBLIC_URL (returned with the bind code), else the page address,
+// and flag a loopback page address that only works on this host.
+function runnerIsLoopbackHost(hostname){
+  const h=String(hostname||'').toLowerCase().replace(/^\[|\]$/g,'');
+  return h==='localhost'||h.endsWith('.localhost')||h==='::1'||h==='0.0.0.0'||/^127\./.test(h);
+}
+function runnerCommandTarget(publicUrl,loc){
+  const pub=String(publicUrl||'').replace(/\/+$/,'');
+  if(/^https?:\/\/[^/]+$/.test(pub))return {https:pub,http:pub,server:pub,loopback:runnerIsLoopbackHost(new URL(pub).hostname)};
+  return {https:`https://${loc.host}`,http:`http://${loc.host}`,server:loc.host,loopback:runnerIsLoopbackHost(loc.hostname)};
+}
 // Platform admins also see machines bound by others that run --preview-host
 // or are the preview host, read-only except for the preview host controls.
 async function runnerListWithPreviewHosts(mine,host){
@@ -139,10 +151,12 @@ function runnerCopyCommand(btn,text,message){
 }
 function renderRunnersView(){
   const list=$('#runnersList');if(!list)return;
-  const host=location.host;
-  const httpsOrigin=`https://${host}`,httpOrigin=`http://${host}`;
+  const target=runnerCommandTarget(state.runnerBindCode?.publicUrl,location);
+  const httpsOrigin=target.https,httpOrigin=target.http;
   const bindHTTPS=$('#bindHttpsOrigin'),bindHTTP=$('#bindHttpOrigin'),bindHost=$('#bindServerHost');
-  if(bindHTTPS)bindHTTPS.textContent=httpsOrigin;if(bindHTTP)bindHTTP.textContent=httpOrigin;if(bindHost)bindHost.textContent=host;
+  if(bindHTTPS)bindHTTPS.textContent=httpsOrigin;if(bindHTTP)bindHTTP.textContent=httpOrigin;if(bindHost)bindHost.textContent=target.server;
+  const loopbackWarn=$('#bindLoopbackWarning');
+  if(loopbackWarn)loopbackWarn.hidden=!target.loopback;
   const tokenSpan=$('#bindToken');
   if(tokenSpan)tokenSpan.textContent=state.runnerBindCode?.code||'生成中…';
   const previewToggle=$('#bindPreviewHost');

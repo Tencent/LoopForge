@@ -10,6 +10,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -542,7 +543,19 @@ func (h *runnersHandlers) issueRunnerBindCode(c *gin.Context) {
 	}
 	h.runnerBindCodes[code] = runnerBindCode{userID: user.ID, expiresAt: now.Add(runnerBindCodeTTL)}
 	h.runnerBindMu.Unlock()
-	c.JSON(http.StatusOK, map[string]any{"code": code, "expiresAt": now.Add(runnerBindCodeTTL)})
+	c.JSON(http.StatusOK, map[string]any{"code": code, "expiresAt": now.Add(runnerBindCodeTTL), "publicUrl": runnerPublicURL()})
+}
+
+// runnerPublicURL is AGENTFLOW_PUBLIC_URL when it is an http(s) origin: the
+// connect command uses it instead of the address the browser happened to
+// open the page with (often 127.0.0.1 on the platform host itself).
+func runnerPublicURL() string {
+	raw := strings.TrimRight(strings.TrimSpace(os.Getenv("AGENTFLOW_PUBLIC_URL")), "/")
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 // ---------- registration ----------

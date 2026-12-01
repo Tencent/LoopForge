@@ -2580,6 +2580,8 @@ html[data-theme="dark"] #runnersView{--rv-term:#0a0a0b;--rv-codex:#3f3f46}
 #runnersView .runner-command-box.compact .button{min-width:64px;border-color:#3f3f46;background:transparent;color:#e4e4e7}
 #runnersView .runner-command-box.compact .button:hover{background:#27272a}
 #runnersView .runner-command-box.compact .button.copied{border-color:#166534;background:transparent;color:#86efac}
+#runnersView .runner-command-warn{margin:8px 0 0;padding:6px 10px;border:1px solid var(--rv-warn-line);border-radius:8px;background:var(--rv-warn-fill);color:var(--rv-warn);font-size:12px;line-height:1.5}
+#runnersView .runner-command-warn[hidden]{display:none}
 #runnersView .runner-command-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;margin-top:10px}
 #runnersView .runner-command-note{display:flex;align-items:center;gap:4px;margin:0;color:var(--rv-muted);font-size:12px}
 #runnersView .runner-command-note span{color:var(--rv-ok);font-weight:700}

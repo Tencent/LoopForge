@@ -83,7 +83,12 @@ services:
       AGENTFLOW_ASSISTANT_MODELS: ${AGENTFLOW_ASSISTANT_MODELS:-}
       AGENTFLOW_DEFAULT_EXECUTOR: ${AGENTFLOW_DEFAULT_EXECUTOR:-}
       AGENTFLOW_PREVIEW_PUBLIC_URL: ${AGENTFLOW_PREVIEW_PUBLIC_URL:-}
-      # Compose preview environments; all three or the feature stays off.
+      # Address other machines use to reach the platform, e.g.
+      # https://loopforge.example.com: notification links and the runners
+      # page connect command use it instead of the browser's address.
+      AGENTFLOW_PUBLIC_URL: ${AGENTFLOW_PUBLIC_URL:-}
+      # Compose preview environments: choose the preview host on the runners
+      # page, or set all three (they then take precedence).
       # See docs/deployment.md#compose-preview-environments.
       AGENTFLOW_COMPOSE_PREVIEW_RUNNER_ID: ${AGENTFLOW_COMPOSE_PREVIEW_RUNNER_ID:-}
       AGENTFLOW_COMPOSE_PREVIEW_BASE_URL: ${AGENTFLOW_COMPOSE_PREVIEW_BASE_URL:-}

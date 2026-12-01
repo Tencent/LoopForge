@@ -415,3 +415,36 @@ func TestPreviewHostSecretNotObtainableByReregistering(t *testing.T) {
 		t.Fatalf("preview host moved: %+v", host)
 	}
 }
+
+// The connect command prefers AGENTFLOW_PUBLIC_URL; malformed values are ignored.
+func TestRunnerBindCodeCarriesPublicURL(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	if err := st.PutUser(domain.User{LoginName: "pu-user"}); err != nil {
+		t.Fatal(err)
+	}
+	user, _ := st.UserByLoginName("pu-user")
+	h := &runnersHandlers{deps: &deps{repo: st}, runnerBindCodes: map[string]runnerBindCode{}}
+	for env, want := range map[string]string{
+		"https://loopforge.example.com/": "https://loopforge.example.com",
+		"http://192.0.2.5:8090":          "http://192.0.2.5:8090",
+		"loopforge.example.com":          "",
+		"https://x.example/sub":          "",
+		"":                               "",
+	} {
+		t.Setenv("AGENTFLOW_PUBLIC_URL", env)
+		c, rec := workbenchContext(user, http.MethodPost, "/", bytes.NewBufferString("{}"))
+		h.issueRunnerBindCode(c)
+		var out struct {
+			Code      string `json:"code"`
+			PublicURL string `json:"publicUrl"`
+		}
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.Code == "" || out.PublicURL != want {
+			t.Fatalf("AGENTFLOW_PUBLIC_URL=%q: %d %s", env, rec.Code, rec.Body.String())
+		}
+	}
+}

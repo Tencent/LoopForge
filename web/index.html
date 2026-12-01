@@ -749,6 +749,7 @@
           <pre id="bindCliCommand" class="mono">(curl -fsSL --connect-timeout 5 <span id="bindHttpsOrigin">https://</span>/runners/install.sh || curl -fsSL <span id="bindHttpOrigin">http://</span>/runners/install.sh ) | bash -s -- --server <span id="bindServerHost"></span> --token <span id="bindToken">生成中…</span> --service<span id="bindPreviewHostFlag" hidden> --preview-host</span></pre>
           <button id="copyBindCommand" class="button dark small" type="button">复制命令</button>
         </div>
+        <p id="bindLoopbackWarning" class="runner-command-warn" role="alert" hidden>此地址仅本机可用：其他机器执行这条命令会连不上平台。请用对外地址打开本页，或在平台配置 AGENTFLOW_PUBLIC_URL（如 https://loopforge.example.com）后刷新。</p>
         <div class="runner-command-foot">
           <p class="runner-command-note"><span aria-hidden="true">✓</span>仅主动连接平台，不开放本机端口</p>
           <label class="runner-preview-host-option" title="Linux + Docker 主机：runner 自动拉起边缘 Caddy（端口 8088），接入后由平台管理员在下方列表点「设为预览主机」"><input id="bindPreviewHost" type="checkbox">作为预览主机<small>Compose 预览环境 · Linux + Docker</small></label>
