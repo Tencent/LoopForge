@@ -1,0 +1,16 @@
+[
+ {
+  "id": "task-legacy-repro-0000",
+  "userId": 900001,
+  "name": "复现·legacy助手任务·cron01:17",
+  "prompt": "用一句话报告 sw0000 项目的需求数量。",
+  "model": "deepseek-v4.1-flash",
+  "projectId": "sw0000",
+  "cron": "17 1 * * *",
+  "enabled": true,
+  "lastStatus": "idle",
+  "lastRunAt": "2026-12-01T17:14:21.230529828Z",
+  "createdAt": "2026-12-01T17:14:21.230529828Z",
+  "updatedAt": "2026-12-01T17:14:21.23Z"
+ }
+]
