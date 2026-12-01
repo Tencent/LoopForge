@@ -667,8 +667,11 @@ export default function App() {
   const needsExecutor = chat.ready && chat.user && !chat.user.isGuest && !chat.readOnly &&
     !hasComposerExecutor && !composerLoading && (chat.machinesReady || chat.machineError);
   const selectedModel = chat.models.find((m) => m.id === chat.model) || (!chat.local ? chat.modelDetails : null);
+  // A model ID typed by hand has no catalog entry; show it without the
+  // "<cli>:" prefix it is stored with, like the listed models.
+  const typedModel = chat.executor && chat.model?.startsWith(`${chat.executor}:`) ? chat.model.slice(chat.executor.length + 1) : chat.model;
   const modelLabel =
-    (hasComposerExecutor && (selectedModel?.name || chat.model)?.replace(/^Claude-/, "").replace(/^GPT-/, "")) || chatT("模型", "Mô hình", "Model");
+    (hasComposerExecutor && (selectedModel?.name || typedModel)?.replace(/^Claude-/, "").replace(/^GPT-/, "")) || chatT("模型", "Mô hình", "Model");
   // The CLI switch is only for a conversation that has not started. A reply
   // in flight, or one already saved, keeps that CLI; another CLI needs a new chat.
   const lockedExecutorId = chat.session
@@ -2817,6 +2820,7 @@ export default function App() {
                       disabled={composerLoading || !hasComposerExecutor}
                       value={chat.model}
                       label={modelLabel}
+                      onCustomModel={chat.canEnterCustomModel ? (id) => chat.setModel(`${chat.executor}:${id}`) : undefined}
                       open={menu?.type === "model"}
                       onOpenChange={(open) => setMenu(open ? { type: "model" } : null)}
                       onSelect={(id) => {

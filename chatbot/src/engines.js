@@ -48,6 +48,12 @@ export const concreteModel = (model, engine = modelEngine(model)) =>
   !!model?.id && model.id !== "default" && model.id !== `${engine}:default` &&
   (engine !== "codebuddy" || (model.id !== "default-model" && model.id !== "codebuddy:default-model"));
 
+// Match assistantValidEngineModel and reserve the platform default sentinel.
+export function validCustomModelID(id) {
+  return !!id && id !== "default" && new TextEncoder().encode(id).length <= 128 &&
+    !id.startsWith("-") && !/[\x00-\x20\x7f"'\x60\\]/u.test(id);
+}
+
 export const engineModels = (models, engine) =>
   (models || []).filter((m) => modelEngine(m) === engine && concreteModel(m, engine));
 

@@ -1101,6 +1101,7 @@ async function boot(){
       history.pushState({assetFrom:assetViewHash(state.assetType)},'',assetDetailHash);
       return;
     }
+    if(name==='settings'&&routePart(1)==='credential'){gotoCredential(routePart(2));return}
     if(name==='settings'&&routePart(1)==='executors'){gotoCredential('executors');return}
     if(activeViewName()!==name){
       if(name==='flow')await applyFlowRoute();
@@ -1152,7 +1153,8 @@ async function boot(){
   const view=restoredView();
   if(view==='projects')syncProjectAdminRouteState();
   renderAll();
-  if(view==='settings'&&routePart(1)==='executors')gotoCredential('executors');
+  if(view==='settings'&&routePart(1)==='credential')gotoCredential(routePart(2));
+  else if(view==='settings'&&routePart(1)==='executors')gotoCredential('executors');
   else switchView(view);
   settleBootLoader();
   if(!['approvals','issues','runs','sops'].includes(state.currentView))preloadApprovalBadge();

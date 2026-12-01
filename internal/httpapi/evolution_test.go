@@ -179,18 +179,25 @@ func TestEvolutionDiagnoseMergesSnoozesAndArchives(t *testing.T) {
 
 func TestEvolutionProposalReplayReleaseRollback(t *testing.T) {
 	env := newEvoTestEnv(t)
+	const model = "claude-code:fixture-flash"
+	if _, err := env.store.UpdateUserCredentials(env.user.ID, repo.UserCredentialUpdate{
+		CodeBuddyAPIKeyClear: true, ClaudeCodeAPIKey: "fixture",
+		ClaudeCodeModels: &[]domain.CLIModel{{ID: "fixture-flash"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	env.seedRun(t, "evo-src-fail-1", "failed", "failed", "单元测试失败：缺少边界校验")
 	env.seedRun(t, "evo-src-fail-2", "failed", "failed", "编译失败")
 	env.seedRun(t, "evo-src-ok", "succeeded", "succeeded", "")
 
 	var mu sync.Mutex
 	var seenPrompt string
-	setEvoImproveForTest(func(_ context.Context, _ domain.EvoProposal, system, prompt string, user domain.User) (string, error) {
+	setEvoImproveForTest(func(_ context.Context, proposal domain.EvoProposal, system, prompt string, user domain.User) (string, error) {
 		mu.Lock()
 		seenPrompt = prompt
 		mu.Unlock()
-		if user.CodeBuddyAPIKey == "" {
-			t.Errorf("improver must run with the requester's own key")
+		if user.CodeBuddyAPIKey != "" || user.ClaudeCodeAPIKey != "fixture" || proposal.Model != model {
+			t.Errorf("improver must use the requester's Claude credential and model, got %q", proposal.Model)
 		}
 		return `{"title":"补充自测要求","rationale":"失败都缺少自测","content":"原始正文：请完成开发任务并自测。\n提交前必须运行单元测试。` + evoTestCandidateMark + `","review":{"problem":"提交前缺少自测","reason":"增加测试步骤","changes":[{"title":"提交前执行测试","before":"","after":"提交前必须运行单元测试。","sourceRunIds":["evo-src-fail-1","evo-src-ok"]}]}}`, nil
 	})
