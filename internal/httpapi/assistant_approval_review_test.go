@@ -395,15 +395,30 @@ func TestClaudeReviewOnlyInvocationIsolatesTurnsAndSettings(t *testing.T) {
 	}
 }
 
+// Platform-phase assisted turns write directly and may not submit drafts; a
+// workspace phase has no platform write tools and keeps drafts for a person.
+// The draft is valid, so only the assisted rule can refuse it.
 func TestAssistedModeBlocksSubmitAssistantReplyTool(t *testing.T) {
-	g := &agentToolGateway{}
-	session := &AgentToolSession{Mode: AgentToolAssistant, ExecMode: assistantExecModeForApproval(AssistantApprovalAssisted)}
-	res, err := g.callTerminal(session, submitAssistantReplyTool, json.RawMessage(`{"message":"hi","drafts":[{"tool":"rules_save","body":{"id":"r1"}}]}`))
-	if err != nil {
-		t.Fatalf("unexpected transport error: %v", err)
+	const refusal = "当前为「帮我批准」模式"
+	submit := func(mode, runtimeMode string) map[string]any {
+		t.Helper()
+		g := &agentToolGateway{}
+		session := &AgentToolSession{Mode: AgentToolAssistant, ExecMode: assistantExecModeForApproval(mode), RuntimeMode: runtimeMode, ProjectID: "p1"}
+		res, err := g.callTerminal(session, submitAssistantReplyTool, json.RawMessage(`{"message":"已准备规则","drafts":[{"tool":"rules_save","body":{"id":"r1","name":"R1","content":"规则内容","projectId":"p1"}}]}`))
+		if err != nil {
+			t.Fatalf("%s/%s: unexpected transport error: %v", mode, runtimeMode, err)
+		}
+		return res
 	}
-	if res["isError"] != true {
-		t.Fatalf("assisted mode must reject submit_assistant_reply: %#v", res)
+	text := func(res map[string]any) string { b, _ := json.Marshal(res); return string(b) }
+	if res := submit(AssistantApprovalConfirm, domain.AssistantModePlatform); res["isError"] == true {
+		t.Fatalf("baseline: the draft must be valid in confirm mode: %s", text(res))
+	}
+	if res := submit(AssistantApprovalAssisted, domain.AssistantModePlatform); res["isError"] != true || !strings.Contains(text(res), refusal) {
+		t.Fatalf("platform phase in assisted mode must refuse drafts: %s", text(res))
+	}
+	if res := submit(AssistantApprovalAssisted, domain.AssistantModeWorkspace); res["isError"] == true || strings.Contains(text(res), refusal) {
+		t.Fatalf("workspace phase keeps drafts for a person in assisted mode: %s", text(res))
 	}
 }
 
