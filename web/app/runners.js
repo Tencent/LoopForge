@@ -350,7 +350,7 @@ async function clearPreviewHost(runnerId){
   }catch(err){toast(err.message);refreshRunners(true)}
 }
 async function rotatePreviewHostSecret(runnerId){
-  if(!await afConfirm({title:'轮换预览密钥',message:'生成新密钥后，已打开的预览需要从 LoopForge 重新打开；机器会在 30 秒内取到新密钥。',confirmText:'轮换密钥'}))return;
+  if(!await afConfirm({title:'轮换预览密钥',message:'生成新密钥后，已打开的预览需要从平台重新打开；机器会在 30 秒内取到新密钥。',confirmText:'轮换密钥'}))return;
   try{
     state.previewHost=await api(`/api/runners/${encodeURIComponent(runnerId)}/preview-host/rotate-secret`,{method:'POST',body:'{}'});
     toast('密钥已轮换','ok');renderRunnersView();
