@@ -718,8 +718,13 @@ func (h *evolutionHandlers) createProposal(c *gin.Context) {
 		return
 	}
 	user, ok := h.repo.User(current.ID)
-	if !ok || strings.TrimSpace(user.CodeBuddyAPIKey) == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请先在个人配置中配置自己的 CodeBuddy API Key"})
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "账号不可用"})
+		return
+	}
+	model, err := resolveFeatureModel(user, req.Model)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	if finding.ID == "" {
@@ -730,7 +735,6 @@ func (h *evolutionHandlers) createProposal(c *gin.Context) {
 		}
 		finding = f
 	}
-	catalog := assistantModelsForRequest(c.Request.Context(), user, req.Model)
 	p := domain.EvoProposal{
 		ID:          "evp-" + randomID(),
 		ProjectID:   req.ProjectID,
@@ -742,7 +746,7 @@ func (h *evolutionHandlers) createProposal(c *gin.Context) {
 		BaseContent: asset.Content,
 		BaseHash:    domain.ContentHash(asset.Content),
 		Status:      domain.EvoProposalDrafting,
-		Model:       assistantAllowedModel(req.Model, catalog),
+		Model:       model,
 		CreatedBy:   user.ID,
 	}
 	p, queued, created, err := h.repo.SubmitEvoProposal(p, "evq-"+randomID(), startID)
