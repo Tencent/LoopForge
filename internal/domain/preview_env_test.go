@@ -78,8 +78,8 @@ func TestPreviewContractStaticUnchanged(t *testing.T) {
 
 func TestComposePreviewRunnerVersionAndPublicTask(t *testing.T) {
 	if !(Runner{RunnerVersion: RunnerVersionComposePreview}).SupportsComposePreview() ||
-		(Runner{RunnerVersion: RunnerVersionFeishu}).SupportsComposePreview() ||
-		!versionAtLeast(RunnerVersionComposePreview, RunnerVersionFeishu) {
+		(Runner{RunnerVersion: RunnerVersionSessionReclaim}).SupportsComposePreview() ||
+		(Runner{RunnerVersion: "0.13.2"}).SupportsComposePreview() {
 		t.Fatal("compose preview version gate")
 	}
 	if reason := (Runner{RunnerVersion: RunnerVersionFeishu}).ComposePreviewUnsupportedReason(); !strings.Contains(reason, RunnerVersionComposePreview) {

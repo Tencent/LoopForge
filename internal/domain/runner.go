@@ -185,8 +185,9 @@ func (r Runner) SupportsFeishu() bool {
 }
 
 // RunnerVersionComposePreview is the first runner that executes the
-// preview_deploy and preview_teardown actions.
-const RunnerVersionComposePreview = "0.12.0"
+// preview_deploy and preview_teardown actions. It continues the fork-only
+// range above upstream (see RunnerVersionFeishu).
+const RunnerVersionComposePreview = "0.14.2"
 
 func (r Runner) SupportsComposePreview() bool {
 	return versionAtLeast(r.RunnerVersion, RunnerVersionComposePreview)
