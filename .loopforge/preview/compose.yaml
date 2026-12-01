@@ -1,0 +1,121 @@
+# LoopForge preview environment: this checkout's platform with a PostgreSQL
+# database, for UI and API acceptance before a PR is merged. See README.md.
+# The preview runner injects LF_PREVIEW_ID and PREVIEW_ADMIN_PASSWORD; nothing
+# here publishes a port or reaches the host Docker daemon.
+x-loopforge-preview:
+  service: platform
+  port: 8080
+
+x-build: &build
+  context: ../..
+  dockerfile: .loopforge/preview/Dockerfile
+
+# In-network only (the preview networks are internal), so a fixed password is enough.
+x-dsn: &dsn postgres://loopforge:loopforge-preview@postgres:5432/loopforge?sslmode=disable
+
+services:
+  postgres:
+    image: postgres:17
+    # Comes back with the host; same-SHA redeploys are no-ops and would not.
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: loopforge
+      POSTGRES_USER: loopforge
+      POSTGRES_PASSWORD: loopforge-preview
+      POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C.UTF-8
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U loopforge -d loopforge"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+  # One-shot, the same explicit steps as scripts/dev.sh and
+  # scripts/install-schema-extensions.sh: the admin account (its repo.Open
+  # builds the tables), then the baseline extensions and the starter catalog
+  # with the welcome project. Every step is safe to repeat on redeploys.
+  # The SQL list must stay in step with the PostgreSQL branch of
+  # scripts/install-schema-extensions.sh (baseline + seed), which cannot run
+  # here: its db_sql goes through `docker compose exec`.
+  # Same build and image as platform (BuildKit builds it once).
+  init:
+    build: *build
+    image: lf-preview/loopforge:${LF_PREVIEW_ID:-local}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      AGENTFLOW_DATABASE_DSN: *dsn
+      # Optional in the file so `down` works without it; init refuses to run without it.
+      PREVIEW_ADMIN_PASSWORD: ${PREVIEW_ADMIN_PASSWORD:-}
+      PGHOST: postgres
+      PGUSER: loopforge
+      PGPASSWORD: loopforge-preview
+      PGDATABASE: loopforge
+      # Repeated runs print one "already exists, skipping" NOTICE per object.
+      PGOPTIONS: -c client_min_messages=warning
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        [ -n "$$PREVIEW_ADMIN_PASSWORD" ] || { echo 'PREVIEW_ADMIN_PASSWORD is required' >&2; exit 1; }
+        if [ ! -s /secrets/session ]; then
+          (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/session)
+        fi
+        printf '%s\n' "$$PREVIEW_ADMIN_PASSWORD" | loopforge-account -user admin -admin
+        cat /migrations/001_baseline_extensions.sql /migrations/seed/*.sql /migrations/038_generic_sop_host_credentials.sql \
+          | psql -X -q -v ON_ERROR_STOP=1
+    volumes:
+      - secrets:/secrets
+    restart: "no"
+
+  platform:
+    build: *build
+    image: lf-preview/loopforge:${LF_PREVIEW_ID:-local}
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    environment:
+      AGENTFLOW_HTTP_PORT: "8080"
+      AGENTFLOW_DATABASE_DSN: *dsn
+      AGENTFLOW_AUTH_REQUIRED: "true"
+      # Accounts come from init; the preview is reviewed, not signed up to.
+      AGENTFLOW_ALLOW_SIGNUP: "false"
+      AGENTFLOW_SECURE_COOKIES: "false"
+      # No Docker daemon and no outbound network: never claim SOP nodes, never
+      # start scheduled jobs or assistant prompts. AGENTFLOW_LOCAL_SANDBOX stays
+      # unset, so no sandbox image is prebuilt.
+      AGENTFLOW_EXECUTE_RUNS: "false"
+      AGENTFLOW_SCHEDULER_ENABLED: "false"
+      AGENTFLOW_ASSISTANT_TASKS: "0"
+      AGENTFLOW_ASSISTANT_SESSION_DIR: /data/assistant
+      AGENTFLOW_CONVERSATION_DIR: /data/conversations
+      AGENTFLOW_CLARIFY_SESSION_DIR: /data/clarify
+      HOME: /data/home
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        AGENTFLOW_SESSION_SECRET="$$(cat /secrets/session)"
+        export AGENTFLOW_SESSION_SECRET
+        mkdir -p /data/home /data/workspaces
+        exec agentflow -workspaces /data/workspaces
+    expose:
+      - "8080"
+    volumes:
+      - platform-data:/data
+      - type: volume
+        source: secrets
+        target: /secrets
+        read_only: true
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/api/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  platform-data:
+  secrets:
