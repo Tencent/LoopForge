@@ -74,6 +74,41 @@ test('the LOOP update button is not offered once a node has made a route decisio
   assert.equal(result.afterRouting, '');
 });
 
+test('the LOOP update button follows the server guard for gates waiting on a route', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const result = app.evaluate(`
+    (() => {
+      const edges=[{id:'c-small',source:'triage',target:'quick',condition:{type:'route',values:['small']}},
+        {id:'c-large',source:'triage',target:'design',condition:{type:'route',values:['large']}}];
+      const plain=[{id:'t-q',source:'triage',target:'quick'}];
+      const run=(snapEdges,triage)=>({id:'gate-run',status:'waiting',workflowId:'gate-flow',
+        workflowSnapshot:{id:'gate-flow',version:1,revision:2,nodes:[{id:'triage',type:'agent'},{id:'quick',type:'agent'},{id:'design',type:'agent'}],edges:snapEdges},
+        nodes:{triage,quick:{status:'pending'},design:{status:'pending'}}});
+      const human=route=>({status:'waiting_approval',activity:'等待人工确认',gateResult:{decision:'human',route}});
+      const check=(snapEdges,latestEdges,triage)=>{state.data.workflows=[{id:'gate-flow',version:2,revision:4,edges:latestEdges}];return refreshRunSOPButtonHTML(run(snapEdges,triage))};
+      return {
+        pendingRoute:check(edges,edges,human(['large'])),
+        pendingRouteNewBranches:check(plain,edges,human(['large'])),
+        noRouteNewBranches:check(plain,edges,human()),
+        noRouteSameGraph:check(edges,plain,human()),
+        paused:check(edges,edges,{status:'waiting_approval',activity:'用户暂停',gateResult:{decision:'human',route:['large']}}),
+        finishedGainsBranches:check(plain,edges,{status:'succeeded'}),
+        finishedStaysPlain:check(plain,plain,{status:'succeeded'}),
+      };
+    })()
+  `);
+  // RefreshRunSOP refuses these, so the button would only end in an error toast.
+  assert.equal(result.pendingRoute, '');
+  assert.equal(result.pendingRouteNewBranches, '');
+  assert.equal(result.noRouteNewBranches, '');
+  assert.equal(result.finishedGainsBranches, '');
+  assert.match(result.finishedStaysPlain, /data-refresh-run-sop="gate-run"/);
+  // The escape hatch for a wrong conditional edge and operator pauses stay available.
+  assert.match(result.noRouteSameGraph, /data-refresh-run-sop="gate-run"/);
+  assert.match(result.paused, /data-refresh-run-sop="gate-run"/);
+});
+
 test('paused script guidance offers manual pass only when the button is available', async (t) => {
   const app = await loadApp();
   t.after(app.close);

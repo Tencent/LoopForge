@@ -340,6 +340,18 @@ function refreshRunSOPButtonHTML(run){
   const same=
     (Number(latest.version||0)===Number(current.version||0)&&Number(latest.revision||0)===Number(current.revision||0));
   if(same)return '';
+  // A gate waiting with a submitted route value is refused the same way; so
+  // is one whose new LOOP would add a branch it was never asked to pick.
+  // Operator pauses re-run the node, so they keep the update available.
+  const edges=current.edges||cachedRun(run.id)?.workflowSnapshot?.edges||[];
+  const routes=(list,id)=>(list||[]).some(e=>e.source===id&&e.condition);
+  const pendingRoute=Object.entries(run.nodes||{}).some(([id,n])=>{
+    // A finished step that never routed cannot answer branches added later.
+    if(n?.status==='succeeded'&&!n.routeDecision)return routes(latest.edges,id);
+    if(n?.status!=='waiting_approval'||n.routeDecision||String(n.activity||'').includes('用户暂停'))return false;
+    return n.gateResult?.route?.length?routes(edges,id)||routes(latest.edges,id):routes(latest.edges,id);
+  });
+  if(pendingRoute)return '';
   const version=`v${latest.version||1} #${latest.revision||0}`;
   return `<button class="button ghost small" data-refresh-run-sop="${escapeHTML(run.id)}">更新为最新 LOOP（${escapeHTML(version)}）</button>`;
 }
