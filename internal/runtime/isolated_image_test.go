@@ -55,6 +55,24 @@ esac
 	}
 }
 
+func TestInheritedPlatformEntrypoint(t *testing.T) {
+	bin := t.TempDir()
+	script := `#!/bin/sh
+case "$*" in
+  "image inspect --format {{json .Config.Entrypoint}} derived") echo '["/app/bin/agentflow"]' ;;
+  "image inspect --format {{json .Config.Entrypoint}} wrapped") echo '["/usr/local/bin/init-workspace"]' ;;
+  *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if !inheritsPlatformEntrypoint(context.Background(), "derived") || inheritsPlatformEntrypoint(context.Background(), "wrapped") {
+		t.Fatal("only the inherited platform server needs a shell entrypoint")
+	}
+}
+
 func TestRunnerAdoptsLegacyCacheOutsidePlatformCollection(t *testing.T) {
 	root := t.TempDir()
 	recipe := domain.DockerfileDefinition{ID: "handoff", Content: "FROM scratch\n"}
