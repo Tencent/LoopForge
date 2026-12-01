@@ -1939,10 +1939,21 @@ function renderRunDetail(r){
   }else if(r.status==='failed'&&r.executionContext?.executionPool==='project-auto'&&!r.executionContext.executionMode){
     const reason=(r.events||[]).findLast(event=>event.type==='run.failed')?.message;
     if(reason)host.querySelector('.run-detail-header')?.insertAdjacentHTML('afterend',`<div class="approval-callout"><b>自动分配失败</b><p>${escapeHTML(reason)}</p></div>`);
-  }else if(!nonSOP&&r.pauseRequested){
+  }else if(!nonSOP&&r.pauseRequested&&pausedPanelApplies(r)){
     const header=host.querySelector('.run-detail-header');header?.insertAdjacentHTML('afterend',pausedRunPanelHTML(r));
     host.querySelector('.node-inspector .approval-callout')?.remove();
     const status=host.querySelector('.run-header-main .status');if(status){status.textContent='已暂停';status.className='status paused'}
+  }else if(!nonSOP&&r.pauseRequested){
+    // Paused while an ordinary human gate waits: keep the gate's decision
+    // callout actionable (approving or rejecting also clears the pause); only
+    // badge the status. Resume refuses to approve the gate, so the paused
+    // panel's 直接继续 button must not replace the gate decision here.
+    const status=host.querySelector('.run-header-main .status');if(status){status.textContent='已暂停';status.className='status paused'}
+    if(focusNode&&focusNr&&focusNr.status==='waiting_approval'){
+      const header=host.querySelector('.run-detail-header');
+      header?.insertAdjacentHTML('afterend',approvalCalloutHTML(focusNode,focusNr,nodes,r));
+      host.querySelector('.node-inspector .approval-callout')?.remove();
+    }
   }else if(!nonSOP&&focusNode&&focusNr&&(focusNr.status==='waiting_approval'||(r.status==='failed'&&focusNr.status==='failed'&&focusNode.type!=='sop'))){
     const header=host.querySelector('.run-detail-header');
     const callout=focusNr.status==='waiting_approval'?approvalCalloutHTML(focusNode,focusNr,nodes,r):failedNodeRecoveryCalloutHTML(r.id,focusNode,focusNr);

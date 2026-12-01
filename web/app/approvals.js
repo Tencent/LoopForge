@@ -318,13 +318,22 @@ function pausedWorkflowNodes(run){
   let paused=nodes.filter(node=>{const nr=run?.nodes?.[node.id];return nr?.status==='waiting_approval'&&String(nr.activity||'').includes('用户暂停')});
   const restored=restoredSOPResumeNode(run);
   if(!paused.length&&restored)paused=[restored];
-  if(!paused.length&&run?.pauseRequested){
-    paused=nodes.filter(node=>run?.nodes?.[node.id]?.status==='waiting_approval');
-  }
   return paused;
 }
 function isRunPausedForAgent(run){
   return pausedWorkflowNodes(run).some(node=>!isScriptWorkflowNode(node));
+}
+// A pause is actionable as a pause only when resume can continue it: a node
+// the user paused mid-execution, a restored group checkpoint, or a settled
+// graph with nothing waiting at a gate. A run paused while an ordinary human
+// gate waits is decided by approving or rejecting that gate — the server
+// clears the pause flag with the decision, and resume deliberately refuses
+// to approve a gate ("paused node not found"), so the paused panel's
+// 直接继续 button must not render for that state.
+function pausedPanelApplies(run){
+  if(!run?.pauseRequested)return false;
+  if(pausedWorkflowNodes(run).length)return true;
+  return !waitingNodeId(run);
 }
 function refreshRunSOPButtonHTML(run){
   if(!run||!['waiting','failed','cancelled','succeeded'].includes(run.status)||
@@ -612,7 +621,7 @@ function approvalCardHTML(r){
   const sep='<span class="ap-sep" aria-hidden="true">·</span>';
   const sideButton=issue?`<button class="button ghost small" data-open-issue="${escapeHTML(issue.id)}">打开需求</button>`:`<button class="button ghost small" data-open-logs="${escapeHTML(r.id)}">${alignRun?'查看对齐详情':'排查日志'}</button>`;
   const more=canDecideRun(r)?`<div class="ap-more"><button type="button" class="ap-more-toggle" data-ap-more title="更多操作" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false">${huiIcon('more-horizontal')}</button><div class="ap-more-menu" role="menu" hidden><button type="button" class="ap-menu-item danger" role="menuitem" data-cancel-run="${escapeHTML(r.id)}">${huiIcon('close')}<span>取消流程</span></button></div></div>`:'';
-  const decision=r.pauseRequested?(canDecideRun(r)?pausedRunPanelHTML(r):humanDecisionPanelHTML(r.id,nodeId,r.nodes?.[nodeId],node,r.workflowSnapshot?.nodes||[],r)):humanDecisionPanelHTML(r.id,nodeId,r.nodes?.[nodeId],node,r.workflowSnapshot?.nodes||[],r);
+  const decision=pausedPanelApplies(r)&&canDecideRun(r)?pausedRunPanelHTML(r):humanDecisionPanelHTML(r.id,nodeId,r.nodes?.[nodeId],node,r.workflowSnapshot?.nodes||[],r);
   return `<div class="ap-card${approvalSelectable(r)&&approvalSelection().has(approvalKey(r.id,waitingNodeId(r)))?' is-selected':''}"><div class="ap-card-head">${approvalSelectBoxHTML(r)}<div class="ap-main"><div class="ap-head"><b${alignRun?'':' data-i18n-data'}>${escapeHTML(title)}</b>${approvalStatusBadgeHTML(r.pauseRequested)}</div><div class="ap-meta">${keyHTML}${sep}${approvalStepMetaHTML(r.pauseRequested,node?.name||nodeId)}${sep}${waitingForText(r,nodeId)}</div></div><div class="ap-side">${sideButton}${!r.pauseRequested?refreshRunSOPButtonHTML(r):''}${more}</div></div>${decision?`<div class="ap-body">${decision}</div>`:''}</div>`;
 }
 function closeApprovalMoreMenus(except){

@@ -70,6 +70,53 @@ test('paused script guidance offers manual pass only when the button is availabl
   }
 });
 
+test('a run paused while a human gate waits keeps the gate decision, not a dead resume button', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const result = app.evaluate(`
+    (() => {
+      const gate={id:'accept',name:'人工验收',type:'approval',rejectTo:'implement',taskPrompt:'检查结果'};
+      const wf={id:'flow-gate',name:'交付 LOOP',version:1,revision:1,nodes:[
+        {id:'implement',name:'开发实现',type:'agent'},{...gate},{id:'deliver',name:'交付',type:'agent'}],
+        edges:[{source:'implement',target:'accept'},{source:'accept',target:'deliver'}]};
+      const base={id:'paused-gate-run',status:'waiting',workflowId:'flow-gate',workflowSnapshot:wf,
+        executionContext:{responsibleUserId:7,projectId:'project-1'},
+        nodes:{implement:{status:'succeeded'},accept:{status:'waiting_approval',gateResult:{decision:'human',summary:'需要确认'}}}};
+      state.currentUser={id:7,loginName:'reviewer'};
+      state.data.projects=[{id:'project-1',key:'PRJ',name:'项目'}];
+      state.data.tasks=[{id:'task-1',runId:'paused-gate-run',issueId:'issue-1'}];
+      state.data.issues=[{id:'issue-1',projectId:'project-1',number:3,title:'暂停在门禁的需求'}];
+      const pausedAtGate={...base,pauseRequested:true};
+      const userPaused={...base,pauseRequested:true,nodes:{...base.nodes,accept:{status:'waiting_approval',activity:'已由用户暂停，等待补充信息'}}};
+      const idlePause={...base,pauseRequested:true,nodes:{implement:{status:'succeeded'},accept:{status:'succeeded'},deliver:{status:'succeeded'}}};
+      state.data.runs=[pausedAtGate];state.data.workflows=[wf];
+      return {
+        gateApplies:pausedPanelApplies(pausedAtGate),
+        gateNodes:pausedWorkflowNodes(pausedAtGate).map(n=>n.id),
+        gateCard:approvalCardHTML(pausedAtGate),
+        userApplies:pausedPanelApplies(userPaused),
+        userCard:approvalCardHTML(userPaused),
+        idleApplies:pausedPanelApplies(idlePause),
+        idlePanel:pausedRunPanelHTML(idlePause),
+      };
+    })()
+  `);
+  // Paused while an ordinary human gate waits: not a pause checkpoint. The card
+  // keeps the gate's approve / rework buttons, and the paused panel's 直接继续
+  // (which the server rejects with "paused node not found") must not render.
+  assert.equal(result.gateApplies, false);
+  assert.equal(result.gateNodes.length, 0);
+  assert.equal(result.gateCard.includes('data-resume-paused'), false);
+  assert.match(result.gateCard, /data-approve="paused-gate-run" data-node="accept"/);
+  assert.match(result.gateCard, /退回上游「开发实现」/);
+  assert.match(result.gateCard, /已暂停/);
+  // A node the user paused mid-execution and a settled graph stay resumable.
+  assert.equal(result.userApplies, true);
+  assert.match(result.userCard, /data-resume-paused/);
+  assert.equal(result.idleApplies, true);
+  assert.match(result.idlePanel, /data-resume-paused/);
+});
+
 test('approval list sends context and removes the approved run after refreshing', async (t) => {
   const app = await loadApp();
   t.after(app.close);
