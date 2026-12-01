@@ -76,18 +76,24 @@ func resolveAssistantEngineBin(engine string) (string, error) {
 	} else if runtime.IsAgentCLI(engine) {
 		binary, override, managed = runtime.AgentCLIBinary(engine), "AGENTFLOW_"+strings.ToUpper(strings.ReplaceAll(engine, "-", "_"))+"_BIN", engine
 	}
-	if path := strings.TrimSpace(os.Getenv(override)); path != "" && fileExecutable(path) {
+	check := func(path string) (string, error) {
+		if engine == runtime.AgentCLICursor && runtime.KnownCursorBinaryMismatch(path) {
+			return "", fmt.Errorf("Cursor CLI: cursor-agent resolves to Grok; configure the official Cursor executable")
+		}
 		return path, nil
+	}
+	if path := strings.TrimSpace(os.Getenv(override)); path != "" && fileExecutable(path) {
+		return check(path)
 	}
 	if root := strings.TrimSpace(os.Getenv("AGENTFLOW_MANAGED_CLI_ROOT")); root != "" && managedcli.Supports(managed) {
 		if inventory, err := managedcli.ReadInventory(root); err == nil {
 			if path, ok := inventory.BinaryFor(managed); ok {
-				return path, nil
+				return check(path)
 			}
 		}
 	}
 	if path, err := exec.LookPath(binary); err == nil {
-		return path, nil
+		return check(path)
 	}
 	home, _ := os.UserHomeDir()
 	if strings.TrimSpace(home) == "" {
@@ -99,11 +105,11 @@ func resolveAssistantEngineBin(engine string) (string, error) {
 	}
 	for _, candidate := range candidates {
 		if fileExecutable(candidate) {
-			return candidate, nil
+			return check(candidate)
 		}
 	}
 	if path, ok := runtime.OnDemandCLIPath(engine); ok {
-		return path, nil
+		return check(path)
 	}
 	return "", assistantCLIMissingError{engine: engine, binary: binary}
 }

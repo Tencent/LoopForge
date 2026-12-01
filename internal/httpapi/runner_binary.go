@@ -23,7 +23,9 @@ import (
 //
 //  1. AGENTFLOW_RUNNER_BINARY — a prebuilt binary path. The path may contain
 //     {os} and {arch} placeholders for production multi-platform bundles.
-//  2. AGENTFLOW_SOURCE_ROOT, or the server working directory — a source
+//  2. A bundled executable beside the running platform, unless the operator
+//     explicitly set AGENTFLOW_SOURCE_ROOT.
+//  3. AGENTFLOW_SOURCE_ROOT, or the server working directory — a source
 //     checkout; the handler builds ./cmd/agentflow-runner on demand with
 //     GOOS/GOARCH from the request and caches the artifact.
 var runnerBinaryMu sync.Mutex
@@ -44,6 +46,11 @@ func serveRunnerBinary(c *gin.Context) {
 			c.JSON(http.StatusNotFound, map[string]string{"error": fmt.Sprintf("runner binary %s/%s is not deployed", targetOS, targetArch)})
 			return
 		}
+		serveRunnerArtifact(c, path)
+		return
+	}
+
+	if path := bundledHelperBinary("agentflow-runner", targetOS, targetArch); path != "" {
 		serveRunnerArtifact(c, path)
 		return
 	}

@@ -120,3 +120,28 @@ func TestCachedCursorModelsRefreshInBackground(t *testing.T) {
 		t.Fatal("fresh cache re-ran cursor-agent")
 	}
 }
+
+func TestResolveCursorRejectsGrokAlias(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("PATH", dir)
+	t.Setenv("AGENTFLOW_CURSOR_BIN", "")
+	t.Setenv("AGENTFLOW_MANAGED_CLI_ROOT", "")
+	target := filepath.Join(dir, ".grok", "agent-host")
+	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(dir, "cursor-agent")
+	if err := os.Symlink(target, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, override := range []string{"", alias} {
+		t.Setenv("AGENTFLOW_CURSOR_BIN", override)
+		if _, err := resolveAssistantEngineBin("cursor"); err == nil || !strings.Contains(err.Error(), "Grok") {
+			t.Fatalf("mismatched Cursor executable accepted: %v", err)
+		}
+	}
+}

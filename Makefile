@@ -54,12 +54,11 @@ test-mysql:
 clean-mysql:
 	-@docker rm -f $(MYSQL_CONTAINER) >/dev/null 2>&1 || true
 
+# The native build must distribute the same platform-specific helpers as
+# the container build. Keep the legacy host runner filename for local callers.
 build: build-chatbot
-	mkdir -p bin
-	GOCACHE=$(GOCACHE) go build -o bin/agentflow ./cmd/agentflow
-	GOCACHE=$(GOCACHE) go build -o bin/agentflow-mcp ./cmd/agentflow-mcp
-	GOCACHE=$(GOCACHE) go build -o bin/agentflow-runner ./cmd/agentflow-runner
-	$(MAKE) build-gate-mcp
+	GOCACHE=$(GOCACHE) bash scripts/build-binaries.sh bin
+	cp bin/agentflow-runner-$(shell go env GOOS)-$(shell go env GOARCH) bin/agentflow-runner
 
 build-chatbot:
 	bash scripts/build-chatbot.sh

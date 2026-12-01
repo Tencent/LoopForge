@@ -33,6 +33,9 @@ func upsertEnv(env []string, key, value string) []string {
 }
 
 func bindCommand(ctx context.Context, sandbox Sandbox, workspace string, command CommandSpec, credentials RunCredentials) (CommandSpec, error) {
+	if err := rejectKnownCursorMismatch(sandbox, command.Provider, command.Argv); err != nil {
+		return CommandSpec{}, err
+	}
 	if command.bindingsPrepared {
 		return command, nil
 	}
@@ -281,6 +284,9 @@ func AgentCLIPrivateHomeKey(kind, agentID string) string {
 // the environment (HOME and TMPDIR included) to run it with. Agent CLIs always
 // run in that HOME, sandboxed or not, because their MCP configuration is there.
 func BindAgentCLICommand(sandbox Sandbox, workspace string, command CommandSpec, cred ProviderCredential, argv []string) ([]string, map[string]string, error) {
+	if err := rejectKnownCursorMismatch(sandbox, command.Provider, argv); err != nil {
+		return nil, nil, err
+	}
 	name := PrivateHomeName(command)
 	_, homeEnv := privateHomePaths(sandbox, workspace, command)
 	// Every level is Lstat-checked: the workspace is writable from the sandbox,
@@ -471,6 +477,14 @@ func writeGitAskPass(workspace, path string) error {
 	}
 	if err := writeManagedFile(workspace, path, []byte(gitAskPassScript), 0o700); err != nil {
 		return fmt.Errorf("write git askpass: %w", err)
+	}
+	return nil
+}
+
+// A container's executable is resolved in its own filesystem, not the host.
+func rejectKnownCursorMismatch(sandbox Sandbox, provider string, argv []string) error {
+	if provider == AgentCLICursor && len(argv) > 0 && sandboxDriver(sandbox) != "docker" && KnownCursorBinaryMismatch(argv[0]) {
+		return fmt.Errorf("Cursor CLI: cursor-agent resolves to Grok; configure the official Cursor executable")
 	}
 	return nil
 }

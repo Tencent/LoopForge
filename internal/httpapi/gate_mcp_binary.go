@@ -34,6 +34,11 @@ func serveGateMCPBinary(c *gin.Context) {
 		return
 	}
 
+	if path := bundledHelperBinary("agentflow-gate-mcp", targetOS, targetArch); path != "" {
+		serveGateMCPFile(c, path)
+		return
+	}
+
 	gateMCPBinaryMu.Lock()
 	defer gateMCPBinaryMu.Unlock()
 	root := runnerSourceRoot()
