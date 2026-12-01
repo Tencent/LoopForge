@@ -313,6 +313,7 @@ func workspaceTurnCheckpointText(t *testing.T, h *assistantHandlers, id string) 
 }
 
 func TestAssistantWorkspaceTurnCheckpointsOnlyOnSwitchAndEnd(t *testing.T) {
+	requireNativeSandbox(t)
 	h, _, s, gateway, ids := workspaceTurnFixture(t)
 	call := func(name string, args map[string]any) {
 		t.Helper()
@@ -380,6 +381,7 @@ func TestAssistantWorkspaceTurnCheckpointsOnlyOnSwitchAndEnd(t *testing.T) {
 }
 
 func TestAssistantWorkspaceTurnGenerationAlwaysCheckpoints(t *testing.T) {
+	requireNativeSandbox(t)
 	for _, outcome := range []string{"completed", "failed", "cancelled", "panic"} {
 		t.Run(outcome, func(t *testing.T) {
 			h, user, fixtureSession, gateway, ids := workspaceTurnFixture(t)
@@ -479,6 +481,7 @@ func (e *workspaceTurnCheckpointBarrier) EndConversationWorkspaceUseAsync(ctx co
 // timeout) must not strand the turn: the switch proceeds and the old
 // workspace keeps its files for the idle sweep, which saves before reclaiming.
 func TestAssistantWorkspaceTurnSwitchesDespiteFailedCheckpoint(t *testing.T) {
+	requireNativeSandbox(t)
 	h, _, s, gateway, ids := workspaceTurnFixture(t)
 	if _, err := gateway.callMainBotWorkspace(context.Background(), s, "workbench_workspace_tree", map[string]any{}); err != nil {
 		t.Fatal(err)
@@ -585,6 +588,7 @@ func TestAssistantWorkspaceTurnClosedRefusesSwitch(t *testing.T) {
 }
 
 func TestAssistantWorkspaceTurnGenerationDoesNotWaitForCheckpoint(t *testing.T) {
+	requireNativeSandbox(t)
 	h, user, fixtureSession, gateway, ids := workspaceTurnFixture(t)
 	barrier := &workspaceTurnCheckpointBarrier{assistantWorkspaceLeaseEngine: h.engine, entered: make(chan struct{}), release: make(chan struct{}), err: errors.New("test checkpoint warning")}
 	var release sync.Once
@@ -647,6 +651,7 @@ func TestAssistantWorkspaceTurnGenerationDoesNotWaitForCheckpoint(t *testing.T) 
 }
 
 func TestAssistantCancelledGenerationDoesNotWaitForCheckpoint(t *testing.T) {
+	requireNativeSandbox(t)
 	h, user, fixtureSession, gateway, ids := workspaceTurnFixture(t)
 	barrier := &workspaceTurnCheckpointBarrier{assistantWorkspaceLeaseEngine: h.engine, entered: make(chan struct{}), release: make(chan struct{})}
 	var release sync.Once

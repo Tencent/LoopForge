@@ -19,6 +19,7 @@ import (
 )
 
 func TestRunStreamDeliversLiveSnapshots(t *testing.T) {
+	requireNativeSandbox(t)
 	dir := t.TempDir()
 	s, err := repo.OpenTest()
 	if err != nil {

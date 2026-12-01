@@ -34,6 +34,7 @@ func TestOpeningAConversationKeepsALocalTurnAfterSlowHeartbeat(t *testing.T) {
 // tool takes, before the turn ends, so a reader that reaps the turn after its process died can free
 // exactly that lease.
 func TestGenerationRecordsTheWorkspaceLeaseItsToolTakes(t *testing.T) {
+	requireNativeSandbox(t)
 	h, user, fixtureSession, gateway, ids := workspaceTurnFixture(t)
 	type recorded struct {
 		RunID string `gorm:"column:workspace_run_id"`

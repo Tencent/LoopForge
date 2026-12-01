@@ -16,6 +16,7 @@ import (
 )
 
 func TestWorkspaceTerminalRequiresProjectMembership(t *testing.T) {
+	requireNativeSandbox(t)
 	a, owner, peer, out, _ := sharedWorkbenchFixture(t)
 	root := t.TempDir()
 	h := &runsHandlers{deps: a.deps}

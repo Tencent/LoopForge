@@ -14,6 +14,7 @@ import (
 )
 
 func TestNestedSOPWorkspaceReviewAndRestore(t *testing.T) {
+	requireNativeSandbox(t)
 	f := cvBNewHTTPFixture(t)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

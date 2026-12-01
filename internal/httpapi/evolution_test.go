@@ -178,6 +178,7 @@ func TestEvolutionDiagnoseMergesSnoozesAndArchives(t *testing.T) {
 }
 
 func TestEvolutionProposalReplayReleaseRollback(t *testing.T) {
+	requireNativeSandbox(t)
 	env := newEvoTestEnv(t)
 	const model = "claude-code:fixture-flash"
 	if _, err := env.store.UpdateUserCredentials(env.user.ID, repo.UserCredentialUpdate{
@@ -328,6 +329,7 @@ func TestEvolutionProposalFailsStaticCheckAndReopensFinding(t *testing.T) {
 }
 
 func TestEvolutionQueueAPIStartsFreshAndReauthorizes(t *testing.T) {
+	requireNativeSandbox(t)
 	env := newEvoTestEnv(t)
 	env.seedRun(t, "queue-source", "failed", "failed", "缺少单测")
 	current := env.seedPendingProposal(t, "queue-current")

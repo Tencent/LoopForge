@@ -54,6 +54,7 @@ func waitRunStatus(t *testing.T, s *repo.Store, runID, want string) domain.Run {
 }
 
 func TestPassFailedScriptContinuesDownstreamHTTP(t *testing.T) {
+	requireNativeSandbox(t)
 	root := t.TempDir()
 	s := openPassTestStore(t)
 	suffix := time.Now().UTC().UnixNano()

@@ -17,6 +17,7 @@ import (
 )
 
 func TestWorkspacePreparationAPISeparatesReadersAndWriters(t *testing.T) {
+	requireNativeSandbox(t)
 	a, owner, peer, out, _ := sharedWorkbenchFixture(t)
 	if err := a.repo.PutUser(domain.User{LoginName: "read-only-workspace"}); err != nil {
 		t.Fatal(err)

@@ -15,6 +15,7 @@ import (
 )
 
 func TestEvolutionP0ToolTraceAndReflectRefineLoop(t *testing.T) {
+	requireNativeSandbox(t)
 	env := newEvoTestEnv(t)
 	_, err := env.store.UpdateUserCredentials(env.user.ID, repo.UserCredentialUpdate{
 		CodeBuddyAPIKeyClear: true, ClaudeCodeAPIKey: "fixture",

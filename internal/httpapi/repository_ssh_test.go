@@ -25,6 +25,7 @@ import (
 )
 
 func TestSSHRepositoryCheckoutAndDelivery(t *testing.T) {
+	requireNativeSandbox(t)
 	if _, err := exec.LookPath("ssh"); err != nil {
 		t.Skip("OpenSSH client is not installed")
 	}

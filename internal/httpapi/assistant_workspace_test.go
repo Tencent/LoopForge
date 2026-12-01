@@ -72,6 +72,7 @@ func TestMainBotLegacyArtifactRepairExplainsPartialRebuild(t *testing.T) {
 // The user cannot open a path on the execution machine, so Main Bot hands a
 // workspace file over as an attachment of its reply instead.
 func TestMainBotAttachesWorkspaceFilesToReply(t *testing.T) {
+	requireNativeSandbox(t)
 	a, owner, peer, _, _ := sharedWorkbenchFixture(t)
 	en := engine.New(a.repo, runtime.NewManager(t.TempDir()))
 	r, _ := a.repo.RunState("shared-run")

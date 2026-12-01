@@ -519,6 +519,7 @@ func TestGenericTemplateRunsDirectlyByReference(t *testing.T) {
 
 // Repository-free admission applies to every generic template and its copies.
 func TestGenericTemplatesAndCopiesRunWithoutRepository(t *testing.T) {
+	requireNativeSandbox(t)
 	for _, id := range []string{repo.GenericProductDeliveryWorkflowID, repo.GenericBackendDeliveryWorkflowID, repo.GenericFrontendDeliveryWorkflowID} {
 		for _, clone := range []bool{false, true} {
 			name := id
