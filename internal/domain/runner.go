@@ -153,6 +153,10 @@ func (r Runner) SupportsCodeBuddyBaseURL() bool {
 // and ignores the SOP invocation fields, so it only gets no Feishu identity.
 const RunnerVersionFeishu = "0.11.3"
 
+// RunnerVersionSessionReclaim is the first runner that proves its held session
+// when re-registering. An older one is given a new runner id on re-registration.
+const RunnerVersionSessionReclaim = "0.11.4"
+
 func (r Runner) SupportsFeishu() bool {
 	return versionAtLeast(r.RunnerVersion, RunnerVersionFeishu)
 }
