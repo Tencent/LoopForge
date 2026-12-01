@@ -112,6 +112,56 @@ test('switching the active project retargets the open settings form and its acti
   assert.equal(app.document.querySelector('#projectDetailView').hidden, true);
 });
 
+test('Back after switching the project on the settings page stays consistent', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    state.currentUser={id:1,loginName:'owner',isPlatformAdmin:true};
+    state.data.projects.push({...state.data.projects[0], id:'second', name:'Second project'});
+    state.currentView='projects';
+    openProjectAdminDetail('project-1','members');
+  `);
+  await settle(2);
+  assert.equal(app.evaluate('state.projectAdminDetailId'), 'project-1');
+  assert.equal(await app.evaluate(`selectProject('second')`), true);
+  await settle(2);
+  assert.equal(app.window.location.hash, '#/projects/second/members');
+  assert.equal(app.evaluate('state.projectAdminDetailId'), 'second');
+  // 按浏览器「返回」后不允许出现表单/删除按钮仍指旧项目、切换器却显示新项目的错位。
+  app.window.history.back();
+  await settle(6);
+  const detail = app.evaluate('state.projectAdminDetailId');
+  const filter = app.evaluate('state.projectFilter');
+  assert.equal(filter, 'second', 'the switcher keeps the new project');
+  if (detail) assert.equal(detail, 'second', 'an open settings detail always follows the switcher');
+  const route = app.evaluate('parseProjectAdminRoute(location.hash)');
+  if (route && route.id) assert.equal(route.id, 'second', 'a projects-route hash always matches the switcher');
+  assert.notEqual(detail, 'project-1', 'no stale project-1 detail after Back');
+});
+
+test('a LOOP link to another project opens that LOOP from the open settings page', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    state.currentUser={id:1,loginName:'owner',isPlatformAdmin:true};
+    state.data.projects.push({...state.data.projects[0], id:'second', name:'Second project'});
+    state.data.workflows.push({id:'flow-2',projectId:'second',name:'Second Flow',description:'',nodes:[],edges:[]});
+    state.currentView='projects';
+    openProjectAdminDetail('project-1','members');
+  `);
+  await settle(2);
+  assert.equal(app.evaluate('state.projectAdminDetailId'), 'project-1');
+  assert.equal(app.evaluate('activeViewName()'), 'projects');
+  app.window.location.hash = '#/flow/flow-2';
+  await settle(6);
+  assert.equal(app.evaluate('state.currentView'), 'flow', 'the LOOP view opens');
+  assert.equal(app.evaluate('state.workflow?.id'), 'flow-2', 'the linked LOOP is open');
+  assert.equal(app.evaluate('state.projectFilter'), 'second', 'the project switched with the link');
+  assert.equal(app.window.location.hash, '#/flow/flow-2', 'the flow route survives the switch');
+  assert.equal(app.evaluate('state.projectAdminDetailId'), 'second', 'the settings page follows for later');
+});
+
+
 test('repository drawer detects Git SSH URLs and persists a default repository', async (t) => {
   const app = await loadApp();
   t.after(app.close);
