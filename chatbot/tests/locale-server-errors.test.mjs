@@ -1,6 +1,8 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
 import { chatServerErrorText } from "../src/locale.js";
+import { sponsoredModelMessage } from "../src/useChat.js";
+import { credentialHint } from "../src/credentials.js";
 
 function withLocale(lang, fn) {
   const previous = localStorage.getItem("loopforge.lang");
@@ -43,5 +45,26 @@ test("Chinese locale and arbitrary user-authored or diagnostic text remain exact
     const custom = "Tên model 中文 do người dùng đặt";
     assert.equal(chatServerErrorText(custom), custom);
     assert.equal(chatServerErrorText("network failed with strange provider response"), "network failed with strange provider response");
+  });
+});
+
+
+test("sponsored model notices keep their credential action in Vietnamese and English", () => {
+  for (const [lang, expected] of [["vi", "Để dùng mô hình khác"], ["en", "For other models"]]) withLocale(lang, () => {
+    const raw = sponsoredModelMessage(["gateway/model-alpha", "gateway/model-beta"]);
+    assert.equal(credentialHint(raw)?.field, "executors");
+    const shown = chatServerErrorText(raw);
+    assert.ok(shown.includes(expected));
+    assert.ok(shown.includes("gateway/model-alpha"));
+    assert.ok(shown.includes("gateway/model-beta"));
+  });
+});
+
+test("known CLI status errors localize without changing unfamiliar diagnostics", () => {
+  withLocale("vi", () => {
+    assert.equal(chatServerErrorText("无法读取安装状态"), "Không đọc được trạng thái cài đặt");
+    assert.equal(chatServerErrorText("暂时无法查询安装状态。"), "Tạm thời không thể kiểm tra trạng thái cài đặt.");
+    assert.equal(chatServerErrorText("服务器未找到安装任务，请重试。"), "Máy chủ không tìm thấy tác vụ cài đặt, vui lòng thử lại.");
+    assert.equal(chatServerErrorText("安装失败：registry unreachable"), "安装失败：registry unreachable");
   });
 });

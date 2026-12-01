@@ -1,4 +1,4 @@
-import { chatT } from "./locale.js";
+import { chatT, chatServerErrorText } from "./locale.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, elapsedSeconds, formatElapsed, formatFileSize } from "./api.js";
 import HarnessIcon from "./HarnessIcon";
@@ -206,7 +206,7 @@ function CLIInstallControl({ engine, label, onResult }) {
       ) : null}
       {failed || unavailable ? (
         <small className="cli-install-error" role="alert">
-          {view.error || chatT("安装失败。", "Cài đặt thất bại.", "Installation failed.")}
+          {view.error ? chatServerErrorText(view.error) : chatT("安装失败。", "Cài đặt thất bại.", "Installation failed.")}
         </small>
       ) : null}
       {status === "missing" || failed || unavailable ? (

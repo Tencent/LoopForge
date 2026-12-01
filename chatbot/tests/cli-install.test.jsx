@@ -202,3 +202,17 @@ test("Vietnamese install progress preserves the engine and canonical result", as
     if (old === null) localStorage.removeItem("loopforge.lang"); else localStorage.setItem("loopforge.lang", old);
   }
 });
+
+
+test("Vietnamese unavailable install status is localized with a retry action", async () => {
+  const old = localStorage.getItem("loopforge.lang");
+  localStorage.setItem("loopforge.lang", "vi");
+  try {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
+    render(<CLIInstallAction executor={{ engine: "pi", label: "Pi" }} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Tạm thời không thể kiểm tra trạng thái cài đặt.");
+    expect(screen.getByRole("button", { name: "Kiểm tra lại" })).toBeEnabled();
+  } finally {
+    if (old === null) localStorage.removeItem("loopforge.lang"); else localStorage.setItem("loopforge.lang", old);
+  }
+});
