@@ -8,6 +8,8 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
 )
@@ -21,8 +23,25 @@ import (
 type previewEnvHandlers struct {
 	*deps
 	// assistant resolves conversation access and lists workspace checkouts
-	// for conversation deploys.
+	// for conversation deploys; runs holds the conversation workspace lease
+	// while a deploy reads, commits and pushes the workspace.
 	assistant *assistantHandlers
+	runs      *runsHandlers
+}
+
+// previewEnvOutsiderErrorRunes caps lastError for callers who are not
+// readers of the environment's project; readers get the full error.
+const previewEnvOutsiderErrorRunes = 800
+
+// redactForOutsider removes what only project readers may see.
+func (h *previewEnvHandlers) redactForOutsider(c *gin.Context, env *domain.PreviewEnvironment) {
+	if h.envReader(c, *env) {
+		return
+	}
+	env.AdminPassword = ""
+	if runes := []rune(env.LastError); len(runes) > previewEnvOutsiderErrorRunes {
+		env.LastError = string(runes[:previewEnvOutsiderErrorRunes]) + "…"
+	}
 }
 
 // envReader decides who may see an environment's admin password and open it:
@@ -63,9 +82,7 @@ func (h *previewEnvHandlers) list(c *gin.Context, items []domain.PreviewEnvironm
 		items = []domain.PreviewEnvironment{}
 	}
 	for i := range items {
-		if !h.envReader(c, items[i]) {
-			items[i].AdminPassword = ""
-		}
+		h.redactForOutsider(c, &items[i])
 	}
 	reason := h.engine.ComposePreview().Problem()
 	c.JSON(http.StatusOK, previewEnvList{Enabled: reason == "", Reason: reason, AdminUser: engine.PreviewAdminUser, Items: items})
@@ -113,8 +130,23 @@ func (h *previewEnvHandlers) ticket(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"url": url})
 }
 
+// conversationCreator reports whether the caller created the conversation
+// that owns env, an environment without a requirement.
+func (h *previewEnvHandlers) conversationCreator(c *gin.Context, env domain.PreviewEnvironment) bool {
+	if env.IssueID != "" || env.ConversationID == "" {
+		return false
+	}
+	user, ok := h.requestUser(c.Request, true)
+	if !ok || user.ID <= 0 {
+		return false
+	}
+	s, ok := h.repo.AssistantSession(user.ID, env.ConversationID)
+	return ok && s.UserID == user.ID
+}
+
 // destroy starts a teardown and answers 202 with the environment. Writers of
-// its project may destroy it; an environment without a project follows
+// its project and, for an environment of a conversation without a
+// requirement, the conversation's creator may destroy it; an environment without a project follows
 // envReader (platform administrators and the run's responsible user). When
 // nothing was claimed it answers 409 with the reason: a deploy or a teardown
 // still in progress, or already destroyed. A failed teardown and stale
@@ -125,12 +157,16 @@ func (h *previewEnvHandlers) destroy(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "preview environment not found"})
 		return
 	}
-	if env.ProjectID == "" {
+	switch {
+	case h.conversationCreator(c, env):
+		// The creator of the conversation that owns an environment without a
+		// requirement may destroy it, as they may publish it.
+	case env.ProjectID == "":
 		if !h.envReader(c, env) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "只有平台管理员或运行责任人可以销毁该预览环境"})
 			return
 		}
-	} else if !h.requireProjectWriter(c, env.ProjectID) {
+	case !h.requireProjectWriter(c, env.ProjectID):
 		return
 	}
 	current, claimed, err := h.engine.StartPreviewTeardown(env.ID)
@@ -210,8 +246,14 @@ func (h *previewEnvHandlers) deployConversation(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": problem})
 		return
 	}
-	if s.WorkspaceRunID == "" {
-		c.JSON(http.StatusConflict, gin.H{"error": "对话还没有工作区，请先让助手打开工作区、提交并推送代码"})
+	run, ok := h.repo.RunState(s.WorkspaceRunID)
+	if s.WorkspaceRunID == "" || !ok || domain.TerminalRunStatus(run.Status) {
+		c.JSON(http.StatusConflict, gin.H{"error": "对话还没有可用的工作区，请先让助手打开工作区、提交并推送代码"})
+		return
+	}
+	// Pushing a borrowed SOP workspace writes the SOP's work branch.
+	if !run.IsWorkspace() && !h.projectWriterAllowed(c, s.ProjectID, user.ID) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "对话借用了 SOP 工作区，发布预览会推送 SOP 的工作分支，需要项目写权限"})
 		return
 	}
 	var body struct {
@@ -226,11 +268,25 @@ func (h *previewEnvHandlers) deployConversation(c *gin.Context) {
 			repos = append(repos, repositoryRunContext(r))
 		}
 	}
-	// The push and the claims finish even if the client goes away.
-	result, err := h.engine.StartConversationPreview(context.WithoutCancel(c.Request.Context()), engine.ConversationPreviewRequest{
-		ConversationID: s.ID, ProjectID: s.ProjectID, IssueID: s.IssueID, WorkspaceRunID: s.WorkspaceRunID,
-		RequesterID: user.ID, Repositories: repos, Branch: body.Branch, Checkouts: h.assistant.workspaceCheckouts,
+	// The scan, commit, push and claims run under the conversation workspace
+	// lease, reusing the caller's (a Main Bot turn) or taking one, so a turn
+	// editing the workspace or the idle sweep cannot interleave. The lease is
+	// released before the 202; the background deploy only talks to the
+	// preview runner. The push and claims finish even if the client leaves.
+	var result engine.ConversationPreviewResult
+	err = h.runs.withPreparedWorkspace(c, s.WorkspaceRunID, func(runtime.WorkspacePreparationStatus) error {
+		var startErr error
+		result, startErr = h.engine.StartConversationPreview(context.WithoutCancel(c.Request.Context()), engine.ConversationPreviewRequest{
+			ConversationID: s.ID, ProjectID: s.ProjectID, IssueID: s.IssueID, WorkspaceRunID: s.WorkspaceRunID,
+			RequesterID: user.ID, Repositories: repos, Branch: body.Branch, Checkouts: h.assistant.workspaceCheckouts,
+		})
+		return startErr
 	})
+	if errors.Is(err, repo.ErrWorkspaceInUse) {
+		c.Header("Retry-After", "2")
+		c.JSON(http.StatusConflict, gin.H{"error": "工作区正在被对话或其他操作使用（例如助手正在改代码或保存快照），稍后再发布", "code": "workspace_busy"})
+		return
+	}
 	if err != nil {
 		status := http.StatusUnprocessableEntity
 		if errors.As(err, new(engine.PreviewEnvBusyError)) {
@@ -240,9 +296,7 @@ func (h *previewEnvHandlers) deployConversation(c *gin.Context) {
 		return
 	}
 	for i := range result.Items {
-		if !h.envReader(c, result.Items[i]) {
-			result.Items[i].AdminPassword = ""
-		}
+		h.redactForOutsider(c, &result.Items[i])
 	}
 	c.JSON(http.StatusAccepted, gin.H{"enabled": true, "adminUser": engine.PreviewAdminUser, "items": result.Items, "skipped": result.Skipped, "errors": result.Errors})
 }

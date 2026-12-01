@@ -467,7 +467,7 @@ paths:
     post:
       tags: [Assistant]
       operationId: deployConversationPreviewEnvironments
-      description: "Publish compose previews from the conversation's workspace. A borrowed SOP workspace with bound repositories is committed and pushed first (default commit message); otherwise each project repository cloned in the workspace is deployed from the pushed remote branch whose tip is a local branch head (the default branch is ignored; body.branch picks one when several match). Repositories whose pushed commit has no compose file are skipped. The environments are claimed and returned as deploying at once; the deploy (2-7 minutes) finishes in the background. Environment id: the requirement's when the conversation is bound to one (same URL as its SOP), else the conversation's. Requires project write access or being the conversation's creator; runs with the requester's Git credentials. Unbound environments are torn down when the conversation is deleted or archived and 72 hours after their last deploy."
+      description: "Publish compose previews from the conversation's workspace. A borrowed SOP workspace with bound repositories is committed and pushed first (default commit message); otherwise each project repository cloned in the workspace is deployed from the pushed remote branch whose tip is a local branch head (the default branch, read from the remote HEAD and else the registered one, is ignored; body.branch picks one when several match). The scan, commit and push run under the conversation workspace lease; 409 workspace_busy while another turn or a save holds it. Repositories whose pushed commit has no compose file are skipped. The environments are claimed and returned as deploying at once; the deploy (2-7 minutes) finishes in the background. Environment id: the requirement's when the conversation is bound to one (same URL as its SOP), else the conversation's. Requires project write access or being the conversation's creator (a borrowed SOP workspace always needs project write access); runs with the requester's Git credentials. Unbound environments are torn down when the conversation is deleted or archived and 72 hours after their last deploy."
       requestBody:
         required: false
         content:
@@ -500,7 +500,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: No workspace yet, an SOP task conversation, or the environment is being deployed or torn down by another operation
+          description: No workspace yet, an SOP task conversation, the workspace lease is held elsewhere (code workspace_busy), or the environment is being deployed or torn down by another operation
         "422":
           description: Nothing could be deployed (no pushed branch, no compose file, push failed); error, skipped and errors explain why
         "503":
@@ -2940,7 +2940,7 @@ paths:
     delete:
       tags: [Runs]
       operationId: deletePreviewEnvironment
-      description: Start tearing the environment down on the preview runner (preview_teardown) and return it as destroying. Requires project write access; environments without a project are limited to platform administrators and the run's responsible user. Environments are also torn down automatically once the requirement's MRs are merged or closed or the requirement is done, cancelled or closed.
+      description: Start tearing the environment down on the preview runner (preview_teardown) and return it as destroying. Requires project write access, or being the creator of the conversation that owns an environment without a requirement; other environments without a project are limited to platform administrators and the run's responsible user. Environments are also torn down automatically once the requirement's MRs are merged or closed or the requirement is done, cancelled or closed.
       responses:
         "202":
           description: Teardown started

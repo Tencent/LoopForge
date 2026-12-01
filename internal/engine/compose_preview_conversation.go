@@ -152,7 +152,8 @@ func (e *Engine) StartConversationPreview(ctx context.Context, req ConversationP
 // conversationPushedTargets maps the agent's clones in the workspace to the
 // project's repositories by remote, and picks for each the remote branch
 // whose tip is a local branch head: the work the agent pushed. The default
-// branch is ignored. Several candidates need req.Branch.
+// branch (the remote HEAD, else the registered one) is ignored. Several
+// candidates need req.Branch. The caller holds the workspace lease.
 func (e *Engine) conversationPushedTargets(ctx context.Context, owner composePreviewOwner, run domain.Run, req ConversationPreviewRequest) ([]composePreviewTarget, []string, error) {
 	if req.Checkouts == nil {
 		return nil, nil, errors.New("无法读取工作区里的代码仓库")
@@ -168,7 +169,7 @@ func (e *Engine) conversationPushedTargets(ctx context.Context, owner composePre
 		if heads == nil {
 			continue
 		}
-		branches, err := e.remoteBranchTips(ctx, owner.UserID, rc)
+		branches, defaultBranch, err := e.remoteBranchTips(ctx, owner.UserID, rc)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s：读取远端分支失败：%w", rc.Name, err)
 		}
@@ -180,8 +181,14 @@ func (e *Engine) conversationPushedTargets(ctx context.Context, owner composePre
 			}
 			picked = []string{branch}
 		} else {
+			// The remote HEAD is the default branch; the registered values
+			// are only a fallback (registration defaults them to main).
+			excluded := map[string]bool{defaultBranch: true}
+			if defaultBranch == "" {
+				excluded = map[string]bool{rc.DefaultBranch: true, rc.BaseBranch: true}
+			}
 			for branch, sha := range branches {
-				if heads[sha] && branch != rc.DefaultBranch && branch != rc.BaseBranch {
+				if heads[sha] && !excluded[branch] {
 					picked = append(picked, branch)
 				}
 			}
@@ -225,27 +232,43 @@ func checkoutHeadsFor(checkouts []gitwork.Checkout, cloneURL string) map[string]
 	return heads
 }
 
-// remoteBranchTips lists rc's remote branches and their tips with userID's
-// Git credentials.
-func (e *Engine) remoteBranchTips(ctx context.Context, userID int64, rc domain.RepositoryContext) (map[string]string, error) {
+// remoteBranchTips lists rc's remote branches with their tips and the
+// branch the remote HEAD points at (empty when the remote does not say),
+// with userID's Git credentials.
+func (e *Engine) remoteBranchTips(ctx context.Context, userID int64, rc domain.RepositoryContext) (map[string]string, string, error) {
 	ctx = e.previewGitContext(ctx, userID, rc)
 	dir, err := os.MkdirTemp("", "lf-preview-remote-")
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer os.RemoveAll(dir)
-	raw, err := gitwork.C(ctx, dir, "ls-remote", "--heads", rc.CloneURL)
+	raw, err := gitwork.C(ctx, dir, "ls-remote", "--symref", rc.CloneURL)
 	if err != nil {
-		return nil, explainGitAuthFailure(err, true)
+		return nil, "", explainGitAuthFailure(err, true)
 	}
-	tips := map[string]string{}
+	tips, defaultBranch := parseRemoteBranchTips(raw)
+	return tips, defaultBranch, nil
+}
+
+// parseRemoteBranchTips reads `git ls-remote --symref` output.
+func parseRemoteBranchTips(raw string) (map[string]string, string) {
+	tips, defaultBranch := map[string]string{}, ""
 	for _, line := range strings.Split(raw, "\n") {
-		sha, ref, ok := strings.Cut(strings.TrimSpace(line), "\t")
-		if branch, isHead := strings.CutPrefix(ref, "refs/heads/"); ok && isHead {
-			tips[branch] = sha
+		left, ref, ok := strings.Cut(strings.TrimSpace(line), "\t")
+		if !ok {
+			continue
+		}
+		if target, symref := strings.CutPrefix(left, "ref: "); symref {
+			if ref == "HEAD" {
+				defaultBranch, _ = strings.CutPrefix(target, "refs/heads/")
+			}
+			continue
+		}
+		if branch, isHead := strings.CutPrefix(ref, "refs/heads/"); isHead {
+			tips[branch] = left
 		}
 	}
-	return tips, nil
+	return tips, defaultBranch
 }
 
 // TeardownConversationPreviews starts tearing down the environments a
@@ -270,6 +293,9 @@ func (e *Engine) TeardownConversationPreviews(conversationID string) int {
 // conversationPreviewDue reports whether an environment of a conversation
 // without a requirement should go: the conversation was deleted or archived,
 // or its last deploy is older than composePreviewConversationTTL.
+// ponytail: the sweep looks each conversation up by primary key, once per
+// environment per minute; batch these lookups with the issue lookups if
+// conversation previews grow into the hundreds.
 func (e *Engine) conversationPreviewDue(env domain.PreviewEnvironment, now time.Time) bool {
 	exists, archived, err := e.repo.AssistantSessionPresence(env.ConversationID)
 	if err != nil {

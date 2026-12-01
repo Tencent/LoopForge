@@ -446,6 +446,14 @@ func (h *agentToolGateway) dispatch(ctx context.Context, session *AgentToolSessi
 			defer releaseTurn()
 			ctx = session.workspaceTurn.withLease(ctx, assistantToolInput(call).Path["id"])
 		}
+		// Publishing a preview reads, commits and pushes the conversation's
+		// workspace: hold the turn's operation lock and reuse its lease, so a
+		// turn that already leased the workspace is not refused by itself.
+		if session.workspaceTurn != nil && tool.UpstreamName == "preview_envs_deploy" {
+			releaseTurn := session.workspaceTurn.lockOperation()
+			defer releaseTurn()
+			ctx = session.workspaceTurn.withLease(ctx, session.conversationWorkspace())
+		}
 		asst := h.assistant()
 		text, err := asst.callAssistantPlatform(ctx, session.User, session.ProjectID, call)
 		if err != nil {

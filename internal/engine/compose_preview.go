@@ -253,18 +253,18 @@ func (e *Engine) deployComposePreviews(ctx context.Context, run domain.Run, node
 	for _, head := range heads {
 		headByRepo[head.RepositoryID] = head
 	}
-	var targets []composePreviewTarget
-	var lines []string
+	// Lines follow repository order, as before the shared deploy step.
+	var lines, failures []string
+	composeFile := run.WorkflowSnapshot.Preview.ComposeFileOrDefault()
 	for _, rc := range composePreviewRepositories(run) {
 		head, ok := headByRepo[rc.RepositoryID]
 		if !ok || strings.TrimSpace(head.Head) == "" {
 			lines = append(lines, e.skipComposePreview(owner, rc, "工作分支没有改动"))
 			continue
 		}
-		targets = append(targets, composePreviewTarget{Repo: rc, Branch: writableWorkBranch(rc), SHA: head.Head})
+		deployed, failed := e.deployComposePreviewTargets(ctx, owner, cfg, runner, []composePreviewTarget{{Repo: rc, Branch: writableWorkBranch(rc), SHA: head.Head}}, composeFile)
+		lines, failures = append(lines, deployed...), append(failures, failed...)
 	}
-	deployed, failures := e.deployComposePreviewTargets(ctx, owner, cfg, runner, targets, run.WorkflowSnapshot.Preview.ComposeFileOrDefault())
-	lines = append(lines, deployed...)
 	if len(failures) > 0 {
 		return "", fmt.Errorf("Compose 预览部署失败：%s", strings.Join(failures, "；"))
 	}
@@ -400,6 +400,9 @@ func (e *Engine) completeComposePreview(ctx context.Context, owner composePrevie
 		}
 		env.Status, env.SHA, env.LastError = domain.PreviewEnvReady, sha, ""
 	} else {
+		// Compose output and container logs may echo the injected
+		// password; keep it out of last_error, node output and tools.
+		err = errors.New(redactPreviewPassword(err.Error(), env.AdminPassword))
 		env.Status, env.LastError = domain.PreviewEnvFailed, err.Error()
 	}
 	// Written even when the node context was cancelled while waiting, but
@@ -411,7 +414,11 @@ func (e *Engine) completeComposePreview(ctx context.Context, owner composePrevie
 	} else if !ok {
 		log.Printf("compose preview %s: deploy outcome of run %s dropped, the environment was claimed by another operation", envID, owner.RunID)
 		if err == nil {
-			err = fmt.Errorf("预览环境 %s 在部署期间被其他操作接管，请重试", envID)
+			retry := "请重试本节点"
+			if owner.ConversationID != "" {
+				retry = "请重新发布"
+			}
+			err = fmt.Errorf("预览环境 %s 在部署期间被其他操作接管，%s", envID, retry)
 		}
 	}
 	e.observe(owner.RunID, owner.NodeID, domain.TelemetryEvent{Category: "preview", Name: "preview.env." + env.Status, Phase: "finish", Message: rc.Name + " → " + env.URL, Attributes: map[string]any{"envId": envID, "sha": env.SHA}})
@@ -469,6 +476,14 @@ func (e *Engine) previewGitContext(ctx context.Context, userID int64, rc domain.
 	ctx = withRunGitCredentials(ctx, runtime.RunCredentials{GitHTTPCredentials: e.repo.GitHTTPCredentialSecrets(ctx, userID)})
 	ctx = gitwork.WithSSHKeys(e.withSSHKnownHosts(ctx), e.repo.GitSSHKeysForRemotes(userID, sshRepositoryURLs([]domain.RepositoryContext{rc})))
 	return withRepositoryGit(ctx, rc)
+}
+
+// redactPreviewPassword replaces password in text with ***.
+func redactPreviewPassword(text, password string) string {
+	if password == "" {
+		return text
+	}
+	return strings.ReplaceAll(text, password, "***")
 }
 
 func randomHex(n int) (string, error) {

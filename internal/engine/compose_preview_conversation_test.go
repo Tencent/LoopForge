@@ -54,7 +54,8 @@ func TestConversationComposePreview(t *testing.T) {
 	fake := startFakePreviewRunner(t, e, func(task domain.RunnerTask) (string, string, string) {
 		<-gate
 		if fail {
-			return domain.RunnerTaskFailed, "", "compose up: boom"
+			// Container logs can echo the injected password.
+			return domain.RunnerTaskFailed, "", "compose up: boom PREVIEW_ADMIN_PASSWORD=" + task.Preview.Env["PREVIEW_ADMIN_PASSWORD"]
 		}
 		raw, _ := json.Marshal(domain.RunnerPreviewResult{Status: domain.PreviewEnvReady, SHA: task.Preview.SHA})
 		return domain.RunnerTaskSuccess, string(raw), ""
@@ -101,7 +102,7 @@ func TestConversationComposePreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	gate <- struct{}{}
-	if failed := waitPreviewStatus(t, e, envID, domain.PreviewEnvFailed); !strings.Contains(failed.LastError, "boom") || failed.AdminPassword != env.AdminPassword {
+	if failed := waitPreviewStatus(t, e, envID, domain.PreviewEnvFailed); !strings.Contains(failed.LastError, "boom PREVIEW_ADMIN_PASSWORD=***") || strings.Contains(failed.LastError, env.AdminPassword) || failed.AdminPassword != env.AdminPassword {
 		t.Fatalf("failed env = %+v", failed)
 	}
 	fail = false
@@ -226,5 +227,82 @@ func TestConversationPreviewTeardown(t *testing.T) {
 	waitPreviewStatus(t, e, "pe-del", domain.PreviewEnvDestroyed)
 	if started := e.TeardownConversationPreviews("gone"); started != 0 {
 		t.Fatalf("requirement environment torn down with its conversation")
+	}
+}
+
+func TestParseRemoteBranchTips(t *testing.T) {
+	tips, head := parseRemoteBranchTips("ref: refs/heads/develop\tHEAD\naaa\tHEAD\naaa\trefs/heads/develop\nbbb\trefs/heads/feature\nccc\trefs/tags/v1\n")
+	if head != "develop" || len(tips) != 2 || tips["feature"] != "bbb" {
+		t.Fatalf("tips = %v head = %q", tips, head)
+	}
+	if _, head := parseRemoteBranchTips("aaa\trefs/heads/main\n"); head != "" {
+		t.Fatalf("head without symref = %q", head)
+	}
+}
+
+// S3: a fresh clone of the remote default branch is not a work branch, even
+// when the registered default branch says otherwise. B1: the idle sweep
+// cannot reclaim a workspace while a publish holds its lease.
+func TestConversationPreviewRemoteDefaultAndLease(t *testing.T) {
+	e, st := cvEEngine(t)
+	cfg := previewTestConfig()
+	e.SetComposePreview(cfg)
+	if err := st.PutRunner(domain.Runner{ID: cfg.RunnerID, Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionComposePreview}); err != nil {
+		t.Fatal(err)
+	}
+	bare, _, _ := previewTestRepo(t)
+	testGit(t, bare, "symbolic-ref", "HEAD", "refs/heads/with")
+	run := domain.Run{ID: "ws-default", Kind: domain.RunKindWorkspace, Status: "waiting", Nodes: map[string]*domain.NodeRun{}, ExecutionContext: domain.TelemetryContext{ProjectID: "proj", ResponsibleUserID: 1}}
+	if err := st.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	root := cloneAt(t, bare, "with")
+	token, err := e.BeginConversationWorkspaceUse(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reclaimed := true
+	_, err = e.StartConversationPreview(context.Background(), ConversationPreviewRequest{ConversationID: "conv-d", ProjectID: "proj", WorkspaceRunID: run.ID, RequesterID: 1,
+		// Registered as main: only the remote HEAD says "with" is the default.
+		Repositories: []domain.RepositoryContext{{RepositoryID: "repo-a", Name: "repo-a", CloneURL: bare, BaseBranch: "main", DefaultBranch: "main"}},
+		Checkouts: func(ctx context.Context, current domain.Run) ([]gitwork.Checkout, error) {
+			// The idle sweep saves before it reclaims, and its save claim
+			// is refused while the publish holds the lease.
+			_, saveErr := st.BeginWorkspaceCheckpointSave(current.ID, time.Now().UTC())
+			reclaimed = saveErr == nil
+			return gitwork.Checkouts(ctx, root), nil
+		}})
+	if err == nil || !strings.Contains(err.Error(), "没有已推送的工作分支") {
+		t.Fatalf("remote default branch deployed: %v", err)
+	}
+	if reclaimed {
+		t.Fatal("idle sweep reclaimed a workspace during a publish")
+	}
+	// This engine has no workspace directory, so the release's save fails.
+	_ = e.EndConversationWorkspaceUse(context.Background(), run.ID, token)
+}
+
+// S5: SOP node lines follow repository order.
+func TestDeployComposePreviewsKeepsRepositoryOrder(t *testing.T) {
+	e, st := cvEEngine(t)
+	cfg := previewTestConfig()
+	runner := domain.Runner{ID: cfg.RunnerID, Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionComposePreview}
+	if err := st.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	bare, withSHA, _ := previewTestRepo(t)
+	_ = startFakePreviewRunner(t, e, func(task domain.RunnerTask) (string, string, string) {
+		raw, _ := json.Marshal(domain.RunnerPreviewResult{Status: domain.PreviewEnvReady, SHA: task.Preview.SHA})
+		return domain.RunnerTaskSuccess, string(raw), ""
+	})
+	run := previewTestRun(bare, "with", "with")
+	heads := []domain.RunnerWorkBranchHead{{RepositoryID: "repo-b", Head: withSHA}} // repo-a unchanged
+	out, err := e.deployComposePreviews(context.Background(), run, domain.PreviewDeployNodeID, cfg, runner, heads)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := strings.Index(out, "repo-a：已跳过"), strings.Index(out, "- repo-b：http")
+	if a < 0 || b < 0 || a > b {
+		t.Fatalf("output order = %s", out)
 	}
 }
