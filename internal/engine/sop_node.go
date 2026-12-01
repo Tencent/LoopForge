@@ -283,6 +283,9 @@ func importChildArtifacts(parentID string, node domain.WorkflowNode, attempt int
 	latest := map[string]domain.Artifact{}
 	var order []string
 	for _, art := range child.Artifacts {
+		if inheritedSOPInput(art) {
+			continue
+		}
 		if ref := child.WorkflowSnapshot.GroupSOPHandoff; ref != nil && art.NodeID == groupSOPHandoffNode && (art.ID == ref.SummaryArtifactID || art.ID == ref.TranscriptArtifactID) {
 			continue // inherited context is not a child deliverable
 		}

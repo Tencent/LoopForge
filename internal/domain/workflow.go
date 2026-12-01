@@ -56,6 +56,8 @@ type WorkflowNode struct {
 	ExecutorID  string `json:"executorId,omitempty"`
 	// SOPWorkflowID is the referenced workflow when Type is "sop".
 	SOPWorkflowID string `json:"sopWorkflowId,omitempty"`
+	// SOPArtifactInputs selects immutable artifacts from successful ancestor nodes.
+	SOPArtifactInputs []SOPArtifactInput `json:"sopArtifactInputs,omitempty"`
 	// RunOnWorkspaceRebuild replays this script when restoring an already-used environment.
 	RunOnWorkspaceRebuild bool   `json:"runOnWorkspaceRebuild,omitempty"`
 	ScriptLanguage        string `json:"scriptLanguage,omitempty"` // shell, python
@@ -78,6 +80,12 @@ type WorkflowNode struct {
 	MaxReworks      int                `json:"maxReworks"`
 	Notifications   []NodeNotification `json:"notifications,omitempty"`
 	Position        Position           `json:"position"`
+}
+
+// SOPArtifactInput names a required, run-scoped artifact from an ancestor of a SOP node.
+type SOPArtifactInput struct {
+	SourceNodeID string `json:"sourceNodeId"`
+	Name         string `json:"name"`
 }
 
 // ValidateWorkflowMetricStages prevents silently dropping a mistyped stage.

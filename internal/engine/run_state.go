@@ -74,6 +74,23 @@ func (e *Engine) updateRunAtErr(id string, allowExpiredLease bool, mutate func(*
 	return true, nil
 }
 
+// parkRunForApproval rechecks the graph under the same state lock used by
+// Approve. An approval committed after the scheduler read its snapshot must
+// not be overwritten by a stale transition to waiting.
+func (e *Engine) parkRunForApproval(runID string, generation int, wf domain.WorkflowDefinition) bool {
+	parked := false
+	updated := e.updateRunAt(runID, false, func(current *domain.Run) {
+		if current.Generation != generation || !e.ownsRun(*current) || current.Status != "running" || current.CancelRequested || current.PauseRequested {
+			return
+		}
+		if hasWaiting(wf, *current) && len(readyNodes(wf, *current)) == 0 {
+			current.Status = "waiting"
+			parked = true
+		}
+	})
+	return updated && parked
+}
+
 // Subscribe provides provider-neutral live run snapshots. Slow clients receive
 // the newest state rather than blocking execution workers.
 func (e *Engine) Subscribe(runID string) (<-chan domain.Run, func(), error) {

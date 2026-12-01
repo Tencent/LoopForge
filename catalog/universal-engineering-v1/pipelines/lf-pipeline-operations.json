@@ -2,9 +2,9 @@
   "id": "lf-pipeline-operations",
   "name": "Production Operations",
   "version": 1,
-  "revision": 1,
+  "revision": 0,
   "status": "draft",
-  "description": "Pipeline dự thảo; kiểm thử SOP lồng nhau và artifact handoff trên staging trước khi publish.",
+  "description": "Pipeline SDLC dự thảo: SOP con thực thi theo dependency; bàn giao artifact có SHA từ các chặng đã thành công. Phê duyệt độc lập trước bàn giao; không tự merge/deploy.",
   "sandboxProfileId": "generic-docker",
   "tags": [
     "lf-universal-v1",
@@ -20,7 +20,39 @@
       "position": {
         "x": 100,
         "y": 150
-      }
+      },
+      "artifactOutputs": [
+        {
+          "name": "lf-route",
+          "path": "lf-route.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-sre-report",
+          "path": "lf-sre-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-engineering-plan",
+          "path": "lf-engineering-plan.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-security-review",
+          "path": "lf-security-review.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-documentation",
+          "path": "lf-documentation.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ]
     },
     {
       "id": "stage-2",
@@ -31,7 +63,55 @@
       "position": {
         "x": 345,
         "y": 150
-      }
+      },
+      "artifactOutputs": [
+        {
+          "name": "lf-engineering-plan",
+          "path": "lf-engineering-plan.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-devops-report",
+          "path": "lf-devops-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-security-review",
+          "path": "lf-security-review.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-test-report",
+          "path": "lf-test-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ],
+      "sopArtifactInputs": [
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-route"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-sre-report"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-engineering-plan"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-security-review"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-documentation"
+        }
+      ]
     },
     {
       "id": "stage-3",
@@ -42,7 +122,77 @@
       "position": {
         "x": 590,
         "y": 150
-      }
+      },
+      "artifactOutputs": [
+        {
+          "name": "lf-engineering-plan",
+          "path": "lf-engineering-plan.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-devops-report",
+          "path": "lf-devops-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-sre-report",
+          "path": "lf-sre-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-security-review",
+          "path": "lf-security-review.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-release-report",
+          "path": "lf-release-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ],
+      "sopArtifactInputs": [
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-route"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-sre-report"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-engineering-plan"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-security-review"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-documentation"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-engineering-plan"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-devops-report"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-security-review"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-test-report"
+        }
+      ]
     },
     {
       "id": "accept",

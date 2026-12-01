@@ -1,6 +1,6 @@
 {
   "format": "loopforge-universal-catalog-draft",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "baseline": "33a21a24d4de013820f5b2d023ca0bd01a84ac90",
   "status": "draft",
   "certified": false,
@@ -14,5 +14,5 @@
     "skillhubPinned": 0,
     "skillhubInstalled": 0
   },
-  "notes": "No automatic seed or live install; independent review, behavioral tests, source verification and CI pending."
+  "notes": "Integrated staging candidate only. Real API import, explicit nested SOP artifact contracts; no automatic seed, publish, marketplace installation or certification."
 }

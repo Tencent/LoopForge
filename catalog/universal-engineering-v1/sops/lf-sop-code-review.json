@@ -2,7 +2,7 @@
   "id": "lf-sop-code-review",
   "name": "Independent Code Review",
   "version": 1,
-  "revision": 1,
+  "revision": 0,
   "status": "draft",
   "description": "SOP Independent Code Review. Dùng đúng role, kiểm chứng artifacts và human gate; không tự deploy/merge.",
   "sandboxProfileId": "generic-docker",
@@ -24,7 +24,7 @@
       },
       "artifactOutputs": [
         {
-          "name": "Review mã độc lập",
+          "name": "lf-code-review",
           "path": "lf-code-review.md",
           "mediaType": "text/markdown",
           "required": true
@@ -44,7 +44,7 @@
       },
       "artifactOutputs": [
         {
-          "name": "Phản biện thiết kế và hành vi",
+          "name": "lf-critique",
           "path": "lf-critique.md",
           "mediaType": "text/markdown",
           "required": true
@@ -64,7 +64,7 @@
       },
       "artifactOutputs": [
         {
-          "name": "Audit độc lập",
+          "name": "lf-security-review",
           "path": "lf-security-review.md",
           "mediaType": "text/markdown",
           "required": true
@@ -75,7 +75,7 @@
       "id": "accept",
       "name": "Nghiệm thu độc lập",
       "type": "approval",
-      "taskPrompt": "Kiểm tra artifacts đúng revision, findings và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có blocker và quyền đúng phạm vi; nếu không, reject kèm finding. Không chấp thuận tự động.",
+      "taskPrompt": "Kiểm tra artifacts đúng revision, findings và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có blocker và quyền đúng phạm vi; nếu không, reject kèm finding. Không chấp thuận tự động. Kiểm tra artifact của lần chạy hiện tại, đối chiếu SHA, không duyệt chỉ vì file tồn tại.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "senior-code-reviewer",

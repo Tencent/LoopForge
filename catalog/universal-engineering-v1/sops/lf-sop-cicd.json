@@ -2,7 +2,7 @@
   "id": "lf-sop-cicd",
   "name": "CI/CD Setup",
   "version": 1,
-  "revision": 1,
+  "revision": 0,
   "status": "draft",
   "description": "SOP CI/CD Setup. Dùng đúng role, kiểm chứng artifacts và human gate; không tự deploy/merge.",
   "sandboxProfileId": "generic-docker",
@@ -24,7 +24,7 @@
       },
       "artifactOutputs": [
         {
-          "name": "Kế hoạch kỹ thuật và phân rã",
+          "name": "lf-engineering-plan",
           "path": "lf-engineering-plan.md",
           "mediaType": "text/markdown",
           "required": true
@@ -35,7 +35,7 @@
       "id": "approve-plan",
       "name": "Phê duyệt phạm vi trước thay đổi",
       "type": "approval",
-      "taskPrompt": "Người phê duyệt kiểm tra yêu cầu, phương án, quyền, rủi ro, tiêu chí nghiệm thu và rollback; reject nếu thiếu. Không tự triển khai production hoặc thay đổi dữ liệu thật.",
+      "taskPrompt": "Người phê duyệt kiểm tra yêu cầu, phương án, quyền, rủi ro, tiêu chí nghiệm thu và rollback; reject nếu thiếu. Không tự triển khai production hoặc thay đổi dữ liệu thật. Kiểm tra artifact của lần chạy hiện tại, đối chiếu SHA, không duyệt chỉ vì file tồn tại.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "engineering-lead-plan",
@@ -57,7 +57,7 @@
       },
       "artifactOutputs": [
         {
-          "name": "CI/CD, build và triển khai",
+          "name": "lf-devops-report",
           "path": "lf-devops-report.md",
           "mediaType": "text/markdown",
           "required": true
@@ -77,7 +77,7 @@
       },
       "artifactOutputs": [
         {
-          "name": "Audit độc lập",
+          "name": "lf-security-review",
           "path": "lf-security-review.md",
           "mediaType": "text/markdown",
           "required": true
@@ -97,7 +97,7 @@
       },
       "artifactOutputs": [
         {
-          "name": "Kiểm thử tự động",
+          "name": "lf-test-report",
           "path": "lf-test-report.md",
           "mediaType": "text/markdown",
           "required": true
@@ -108,7 +108,7 @@
       "id": "accept",
       "name": "Nghiệm thu độc lập",
       "type": "approval",
-      "taskPrompt": "Kiểm tra artifacts đúng revision, findings và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có blocker và quyền đúng phạm vi; nếu không, reject kèm finding. Không chấp thuận tự động.",
+      "taskPrompt": "Kiểm tra artifacts đúng revision, findings và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có blocker và quyền đúng phạm vi; nếu không, reject kèm finding. Không chấp thuận tự động. Kiểm tra artifact của lần chạy hiện tại, đối chiếu SHA, không duyệt chỉ vì file tồn tại.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "devops-engineer",

@@ -188,8 +188,10 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 					})
 					continue
 				}
-				e.updateRun(runID, func(current *domain.Run) { current.Status = "waiting" })
-				return
+				if e.parkRunForApproval(runID, generation, wf) {
+					return
+				}
+				continue
 			}
 			if hasFailed(wf, r) {
 				e.finishAt(runID, generation, "failed", pipelineFailedMessage)

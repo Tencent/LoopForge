@@ -1,25 +1,58 @@
-# Universal Engineering Pack — candidate v0.1.0
+# Universal Engineering Pack — integrated candidate v0.2.0
 
-Bản nháp dữ liệu cho LoopForge v0.4.2, baseline 33a21a24d4de013820f5b2d023ca0bd01a84ac90. Không tự động seed, cài, chia sẻ, publish hoặc chạy. Không sửa engine, DB hay CI. 104 tài nguyên tự biên soạn, 50 năng lực SkillHub mục tiêu (18 lead công khai được khảo sát trong Wave 2; 0 gói tải/pin/audit/cài). Chưa được hội đồng độc lập phê duyệt.
+104 tài nguyên tự biên soạn: 32 Role, 24 Rule, 16 Core Skill, 24 SOP, 8 Pipeline.
+50 năng lực SkillHub mục tiêu và 7 nhóm năng lực MCP được ánh xạ trong
+integration-plan.json; đây là yêu cầu năng lực, không phải package đã pin hoặc
+server được cấp quyền. Trạng thái toàn bộ catalog: draft, chưa certified.
 
-## Dùng thử có kiểm soát
-1. Chạy `node catalog/universal-engineering-v1/tests/validate.mjs` từ root. Dùng staging có tài khoản và sandbox riêng; không dùng production.
-2. Tạo dự án thư viện trung tâm. Tạo ZIP capability pack bằng `python3 catalog/universal-engineering-v1/export.py <thư mục output mới>` rồi dùng preflight/import của platform. Kiểm tra ID xung đột và nội dung trước khi xác nhận.
-3. Import role-pack.json sau Rules/Skills; executor/model để trống, xác minh hệ thống cho phép kế thừa cấu hình người phụ trách trên instance.
-4. SOP và pipeline JSON là payload dự thảo, không phải pack import được hỗ trợ. Kiểm tra API PUT /api/workflows, gán projectId và sandbox hợp lệ, import SOP trước pipeline. Không ghi đè ID có sẵn; API PUT là upsert, không atomic. Chỉ dùng instance thử nghiệm và một writer.
-5. Chạy các tình huống trong reviews/acceptance.md; không dùng riêng validator để công bố runtime ready. Chỉ publish/share sau khi kiểm quyền và được phê duyệt. Rules/Skills phải share trước Role; test cross-project. Không có credential, MCP, hook hay script node trong pack.
+## Thử nghiệm staging
 
-## SkillHub
-Dùng marketplace API /api/skillhub/skills, detail/versions/files/file/evaluation và POST /api/skillhub/install với namespace, slug, version, projectId, id. Các lead trong skillhub/targets.json chỉ là ứng viên tìm kiếm, chưa xác minh version/license/hash hay nội dung. Không cài latest ngầm, không tự cập nhật, không trộn SkillHub Source với core skills. Sau review file và license, pin version và kiểm checksum của snapshot thật, cài private staging, kiểm hành vi rồi mới share.
+1. Chạy validator từ repository root:
+   node catalog/universal-engineering-v1/tests/validate.mjs
+2. Export bundle vào thư mục mới bằng:
+   python3 catalog/universal-engineering-v1/export.py /tmp/lf-sdlc-bundle --project-id STAGING_PROJECT_ID --sandbox-id STAGING_SANDBOX_ID
+   Thay ID bằng ID đã xác minh. Bundle chứa capability-pack.zip, role-pack.json,
+   24 SOP, 8 pipeline, integration-plan.json và install-plan.json (thứ tự và SHA256).
+3. Kiểm tra checksum, project, sandbox, quyền và tất cả ID xung đột trước khi ghi.
+   Import capability pack bằng preflight/import, sau đó role pack. Role để trống
+   executor/model, cần cấu hình executor hợp lệ tại instance để chạy Agent thật.
+4. Dùng API PUT /api/workflows để tạo SOP trước pipeline. Payload mới có revision=0.
+   Không ghi đè ID có sẵn. API là upsert, không atomic; chỉ dùng staging riêng
+   với một writer. Kiểm tra kết quả từng bước, không publish/share/run tự động.
+5. SOP con nhận artifact được khai báo trong sopArtifactInputs từ các ancestor
+   đã thành công trong cùng project và cùng người chịu trách nhiệm. Engine kiểm
+   tra attempt, tên, đường dẫn, media type, kích thước và SHA256 của nội dung
+   lưu trữ; chỉ văn bản UTF-8 (tối đa 1 MiB/file, 2 MiB tổng, 64 tham chiếu).
+   Đọc manifest artifact trong prompt, không dựa vào file còn lại của workspace.
+   Hợp đồng cần Engine v0.2 candidate này và runtime prefix từ starter templates.
+6. Chạy reviews/acceptance.md và behavioral-protocol.vi-VN.md; không coi
+   structural validation, API import hoặc fixture shell là chứng nhận LLM.
 
-## Giới hạn
-SOP generic template hiện tại dùng seed SQL riêng; pack này không đổi seed và chưa tự động trở thành template. Chưa kiểm chứng nested SOP, artifact propagation, agent loop/approval execution, reject path, runtime model inheritance hay cross-project auth. Các profile là policy hướng dẫn, không phải loại entity runtime. Không có auto-deploy. Không tự xưng review độc lập.
+## Evidence và giới hạn
 
-## Wave 2/6 continuation
-Xem `skillhub/curation.vi-VN.md`, `reviews/resource-matrix.json` (154 resources/targets, 308 behavioral case specs), `reviews/behavioral-protocol.vi-VN.md`, và `reviews/2026-11-24-wave2-6-evidence.json`. Test evidence gate không phải kiểm thử model. 0 independent reviews; chưa certify.
+API import test dùng HTTP handlers và test store thật, không cần credential
+production. Native topology test chạy cả 8 pipeline với shell thay cho Agent
+và approval do test harness thực hiện. Test này chứng minh orchestration và
+artifact handoff, không chứng minh chất lượng Agent, approval của con người,
+hay quyền trên production. UI editor chưa có giao diện chuyên dụng để chỉnh
+sopArtifactInputs; dùng payload API. Chưa thay đổi SQL seed, chưa auto deploy.
 
-## SkillHub-first gate
-The approved execution order is now enforced as a documented release gate. See [ranking workflow](skillhub/skillhub-first.vi-VN.md), [release status](reviews/release-gate-status.json). Existing resources are drafts; selection, package audit, live Agent execution, independent review and seed remain blocked until evidence exists.
+## SkillHub-first và MCP
 
-## Manual verification 2026-11-26
-Đã đọc snapshot 1.000 bản ghi SkillHub ngày 25/11 từ Best Skills by Linkly AI (CC BY 4.0); sàng lọc 42, ưu tiên 20. Xem `skillhub/manual-screening-2026-11-26.json`. Đã đọc đầy đủ 2 thư mục Skill upstream chính thức của Tencent và tái hiện lỗi validator TRACE qua Python; xem `reviews/upstream-skill-audit-2026-11-26.json`. Đây không phải chứng nhận marketplace ZIP hay review độc lập. Không tự động seed/publish.
+Theo skillhub/skillhub-first.vi-VN.md và reviews/release-gate-status.json:
+chỉ cài package sau khi xác minh namespace/slug/version/license/hash, đọc toàn
+bộ file, đánh giá provenance, kiểm hành vi staging và review độc lập.
+Không cài latest ngầm, không thay thế core skills bằng package chưa duyệt.
+MCP binding cần server/tool allowlist, quyền tối thiểu và negative tests;
+integration-plan.json không cấp quyền hoặc bật kết nối.
+Hiện chưa có SkillHub pin/install/certification hay MCP binding được duyệt.
+
+## Hồ sơ trước đây
+
+reviews/resource-matrix.json và reviews/2026-11-24-wave2-6-evidence.json
+là hồ sơ lịch sử (154 resources/targets, 308 behavioral case specs).
+Các artifact contract và role prompt đã đổi trong v0.2; cần cập nhật review
+matrix, đối chiếu source revision và chạy lại evidence trước certification.
+Xem skillhub/manual-screening-2026-11-26.json,
+reviews/upstream-skill-audit-2026-11-26.json và các ledger hiện hữu.
+Không tự nhận review độc lập hoặc nâng trạng thái release dựa trên test fixture.

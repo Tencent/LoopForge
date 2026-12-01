@@ -2,9 +2,9 @@
   "id": "lf-pipeline-bug",
   "name": "Bug Resolution",
   "version": 1,
-  "revision": 1,
+  "revision": 0,
   "status": "draft",
-  "description": "Pipeline dự thảo; kiểm thử SOP lồng nhau và artifact handoff trên staging trước khi publish.",
+  "description": "Pipeline SDLC dự thảo: SOP con thực thi theo dependency; bàn giao artifact có SHA từ các chặng đã thành công. Phê duyệt độc lập trước bàn giao; không tự merge/deploy.",
   "sandboxProfileId": "generic-docker",
   "tags": [
     "lf-universal-v1",
@@ -20,7 +20,39 @@
       "position": {
         "x": 100,
         "y": 150
-      }
+      },
+      "artifactOutputs": [
+        {
+          "name": "lf-engineering-plan",
+          "path": "lf-engineering-plan.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-qa-plan",
+          "path": "lf-qa-plan.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-fullstack-report",
+          "path": "lf-fullstack-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-code-review",
+          "path": "lf-code-review.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-test-report",
+          "path": "lf-test-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ]
     },
     {
       "id": "stage-2",
@@ -31,7 +63,49 @@
       "position": {
         "x": 345,
         "y": 150
-      }
+      },
+      "artifactOutputs": [
+        {
+          "name": "lf-code-review",
+          "path": "lf-code-review.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-critique",
+          "path": "lf-critique.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-security-review",
+          "path": "lf-security-review.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ],
+      "sopArtifactInputs": [
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-engineering-plan"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-qa-plan"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-fullstack-report"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-code-review"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-test-report"
+        }
+      ]
     },
     {
       "id": "stage-3",
@@ -42,7 +116,61 @@
       "position": {
         "x": 590,
         "y": 150
-      }
+      },
+      "artifactOutputs": [
+        {
+          "name": "lf-qa-plan",
+          "path": "lf-qa-plan.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-test-report",
+          "path": "lf-test-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-code-review",
+          "path": "lf-code-review.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ],
+      "sopArtifactInputs": [
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-engineering-plan"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-qa-plan"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-fullstack-report"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-code-review"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-test-report"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-code-review"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-critique"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-security-review"
+        }
+      ]
     },
     {
       "id": "accept",

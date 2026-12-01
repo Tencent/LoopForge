@@ -32,7 +32,7 @@ func materializeInputs(workspace string, wf domain.WorkflowDefinition, node doma
 		}
 	}
 	prior := ancestors(wf, node.ID)
-	selected := latestInputArtifacts(run.Artifacts, sources, prior)
+	selected := selectedRunInputArtifacts(run, sources, prior)
 	var manifest strings.Builder
 	for _, artifact := range selected {
 		if artifact.Name == "repository-patch" {

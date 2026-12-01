@@ -2,9 +2,9 @@
   "id": "lf-pipeline-modernization",
   "name": "Modernization",
   "version": 1,
-  "revision": 1,
+  "revision": 0,
   "status": "draft",
-  "description": "Pipeline dự thảo; kiểm thử SOP lồng nhau và artifact handoff trên staging trước khi publish.",
+  "description": "Pipeline SDLC dự thảo: SOP con thực thi theo dependency; bàn giao artifact có SHA từ các chặng đã thành công. Phê duyệt độc lập trước bàn giao; không tự merge/deploy.",
   "sandboxProfileId": "generic-docker",
   "tags": [
     "lf-universal-v1",
@@ -20,7 +20,39 @@
       "position": {
         "x": 100,
         "y": 150
-      }
+      },
+      "artifactOutputs": [
+        {
+          "name": "lf-architecture",
+          "path": "lf-architecture.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-refactor-report",
+          "path": "lf-refactor-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-database-design",
+          "path": "lf-database-design.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-code-review",
+          "path": "lf-code-review.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-test-report",
+          "path": "lf-test-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ]
     },
     {
       "id": "stage-2",
@@ -31,7 +63,61 @@
       "position": {
         "x": 345,
         "y": 150
-      }
+      },
+      "artifactOutputs": [
+        {
+          "name": "lf-database-design",
+          "path": "lf-database-design.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-security-hardening",
+          "path": "lf-security-hardening.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-backend-report",
+          "path": "lf-backend-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-test-report",
+          "path": "lf-test-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-security-review",
+          "path": "lf-security-review.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ],
+      "sopArtifactInputs": [
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-architecture"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-refactor-report"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-database-design"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-code-review"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-test-report"
+        }
+      ]
     },
     {
       "id": "stage-3",
@@ -42,7 +128,69 @@
       "position": {
         "x": 590,
         "y": 150
-      }
+      },
+      "artifactOutputs": [
+        {
+          "name": "lf-qa-plan",
+          "path": "lf-qa-plan.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-test-report",
+          "path": "lf-test-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-code-review",
+          "path": "lf-code-review.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ],
+      "sopArtifactInputs": [
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-architecture"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-refactor-report"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-database-design"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-code-review"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-test-report"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-database-design"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-security-hardening"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-backend-report"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-test-report"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-security-review"
+        }
+      ]
     },
     {
       "id": "accept",

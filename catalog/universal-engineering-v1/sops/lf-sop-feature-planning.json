@@ -2,7 +2,7 @@
   "id": "lf-sop-feature-planning",
   "name": "Feature Planning",
   "version": 1,
-  "revision": 1,
+  "revision": 0,
   "status": "draft",
   "description": "SOP Feature Planning. Dùng đúng role, kiểm chứng artifacts và human gate; không tự deploy/merge.",
   "sandboxProfileId": "generic-docker",
@@ -24,7 +24,7 @@
       },
       "artifactOutputs": [
         {
-          "name": "Yêu cầu và nghiệp vụ",
+          "name": "lf-requirements",
           "path": "lf-requirements.md",
           "mediaType": "text/markdown",
           "required": true
@@ -44,7 +44,7 @@
       },
       "artifactOutputs": [
         {
-          "name": "Kiến trúc tổng thể và ADR",
+          "name": "lf-architecture",
           "path": "lf-architecture.md",
           "mediaType": "text/markdown",
           "required": true
@@ -55,7 +55,7 @@
       "id": "approve-plan",
       "name": "Phê duyệt kế hoạch",
       "type": "approval",
-      "taskPrompt": "Kiểm tra artifacts đúng revision, findings và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có blocker và quyền đúng phạm vi; nếu không, reject kèm finding. Không chấp thuận tự động.",
+      "taskPrompt": "Kiểm tra artifacts đúng revision, findings và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có blocker và quyền đúng phạm vi; nếu không, reject kèm finding. Không chấp thuận tự động. Kiểm tra artifact của lần chạy hiện tại, đối chiếu SHA, không duyệt chỉ vì file tồn tại.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "business-analyst",
@@ -77,7 +77,7 @@
       },
       "artifactOutputs": [
         {
-          "name": "Kế hoạch kỹ thuật và phân rã",
+          "name": "lf-engineering-plan",
           "path": "lf-engineering-plan.md",
           "mediaType": "text/markdown",
           "required": true
@@ -97,7 +97,7 @@
       },
       "artifactOutputs": [
         {
-          "name": "Chiến lược nghiệm thu",
+          "name": "lf-qa-plan",
           "path": "lf-qa-plan.md",
           "mediaType": "text/markdown",
           "required": true
@@ -108,7 +108,7 @@
       "id": "accept",
       "name": "Nghiệm thu độc lập",
       "type": "approval",
-      "taskPrompt": "Kiểm tra artifacts đúng revision, findings và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có blocker và quyền đúng phạm vi; nếu không, reject kèm finding. Không chấp thuận tự động.",
+      "taskPrompt": "Kiểm tra artifacts đúng revision, findings và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có blocker và quyền đúng phạm vi; nếu không, reject kèm finding. Không chấp thuận tự động. Kiểm tra artifact của lần chạy hiện tại, đối chiếu SHA, không duyệt chỉ vì file tồn tại.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "engineering-lead",
