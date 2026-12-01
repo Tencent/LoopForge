@@ -1805,6 +1805,20 @@ Object.assign(window.LF_I18N_EN, {
   "工作区根目录（可选）": "Workspace root (optional)",
   "安装时设为初始目录。接入后可在执行机器卡片上更改新工作区的默认目录。": "Sets the initial directory at installation. Open the connected machine’s card to change the default for new workspaces.",
   "请输入执行机器上的绝对路径。": "Enter an absolute path on the execution machine.",
+  "飞书应用权限清单": "Feishu app permission checklist",
+  "必需": "Required",
+  "群聊": "Group chat",
+  "接收用户发给机器人的单聊消息": "Receive direct messages users send to the bot",
+  "原消息回复、试发与主动通知": "Message replies, test sends, and proactive notifications",
+  "接收群聊中 @ 机器人消息（用群聊时必需）": "Receive group messages that @mention the bot (required when using group chats)",
+  "企业确认页展示企业名称与 tenant_key": "Show the tenant name and tenant_key on the confirmation page",
+  "知识库列空间与查节点（仅知识库集成）": "List wiki spaces and look up nodes (knowledge integration only)",
+  "读知识库文档正文（仅知识库集成）": "Read wiki document content (knowledge integration only)",
+  "长连接模式无需配置回调地址；在开放平台「事件与回调」中订阅事件“接收消息”，卡片审批另加回调“卡片回传交互”。权限开通后需创建版本并发布才生效；读文档与知识库还需把应用添加为对应文档或知识库的成员。": "The long-connection mode needs no callback URL; subscribe to the “Receive message” event under Events & Callbacks, and add the “Card action trigger” callback for card approvals. Permissions only take effect after a version is created and published; reading docs and wikis also requires adding the app as a collaborator or member of each document or wiki space.",
+  "一键复制权限码": "Copy all scope codes",
+  "打开权限管理页": "Open the permissions console",
+  "权限码已复制": "Scope codes copied",
+  "复制失败，请手动复制": "Copy failed; please copy manually",
 });
 
 // 进化页（RSI 工作台）静态文案：首页、偏好/预算/结果验收弹窗、LOOP 详情与灰度表格。

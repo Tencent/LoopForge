@@ -106,7 +106,7 @@ function botWriteFieldHTML(bot){
 }
 function botCredentialPaneHTML(bot,manage){
  const c=botChannelInfo(bot),plaintext=bot.credentialFormat==='plaintext';
- return (bot.id?'':botCredentialPreparationHTML(bot))+`<form id="botForm" novalidate><fieldset ${!manage||botUI.busy?'disabled':''}><div class="bot-fields"><label>名称<input class="input" name="name" required maxlength="80" value="${escapeHTML(bot.name)}" placeholder="例如：研发进展通知"></label>${botChannelFieldHTML(bot)}<label>${escapeHTML(c.app)}<input class="input" name="botId" required maxlength="191" value="${escapeHTML(bot.botId)}" autocomplete="off" placeholder="${escapeHTML(c.appHint)}" ${bot.id&&botChannel(bot)!=='wecom'?'readonly':''}></label><label>${escapeHTML(c.secret)}<input class="input" name="secret" type="password" value="${escapeHTML(bot._secret||'')}" maxlength="512" ${bot.id?'':'required'} autocomplete="new-password" placeholder="${bot.secretConfigured?'已配置 · 留空保留，填写则替换':'填写'+escapeHTML(c.secret)}">${plaintext?'<small class="bot-record-error">Secret 仍为旧格式存储，等待管理员执行加密迁移。</small>':''}</label>${botCorpFieldHTML(bot)}<div class="bot-model-field"><span>执行器与模型</span>${botModelPickerHTML()}<small class="muted">Bot 回答对话和生成完成汇报时使用；对话使用发送者绑定的平台账号凭据，LOOP 汇报使用本次执行者凭据。</small></div>${botWriteFieldHTML(bot)}<label class="bot-check"><input name="enabled" type="checkbox" role="switch" ${bot.enabled?'checked':''}>启用此 Bot</label><label class="bot-check"><input name="interactionEnabled" type="checkbox" role="switch" ${bot.interactionEnabled?'checked':''}>启用对话</label></div><p class="muted bot-hint">${botChannel(bot)==='wecom'?'首次对话请按 Bot 提示关联平台账号；新单聊和群聊会自动建立上下文。发送 /new 或“开启新会话”开始新的对话。':botChannel(bot)==='dingtalk'?'处理单聊和群聊中 @ Bot 的文字消息。保存时会校验凭据；首条消息的企业与 CorpId 一致时自动确认企业。':'处理单聊和群聊中 @ Bot 的文字消息。保存时会校验凭据；首次收到消息后，需在第②步确认所属企业。'}</p><div class="bot-save-row"><button type="submit" class="button primary">${botBusyLabel('save','','保存并下一步','保存中…')}</button></div></fieldset></form>`;
+ return (bot.id?'':botCredentialPreparationHTML(bot))+`<form id="botForm" novalidate><fieldset ${!manage||botUI.busy?'disabled':''}><div class="bot-fields"><label>名称<input class="input" name="name" required maxlength="80" value="${escapeHTML(bot.name)}" placeholder="例如：研发进展通知"></label>${botChannelFieldHTML(bot)}<label>${escapeHTML(c.app)}<input class="input" name="botId" required maxlength="191" value="${escapeHTML(bot.botId)}" autocomplete="off" placeholder="${escapeHTML(c.appHint)}" ${bot.id&&botChannel(bot)!=='wecom'?'readonly':''}></label><label>${escapeHTML(c.secret)}<input class="input" name="secret" type="password" value="${escapeHTML(bot._secret||'')}" maxlength="512" ${bot.id?'':'required'} autocomplete="new-password" placeholder="${bot.secretConfigured?'已配置 · 留空保留，填写则替换':'填写'+escapeHTML(c.secret)}">${plaintext?'<small class="bot-record-error">Secret 仍为旧格式存储，等待管理员执行加密迁移。</small>':''}</label>${botCorpFieldHTML(bot)}<div class="bot-model-field"><span>执行器与模型</span>${botModelPickerHTML()}<small class="muted">Bot 回答对话和生成完成汇报时使用；对话使用发送者绑定的平台账号凭据，LOOP 汇报使用本次执行者凭据。</small></div>${botWriteFieldHTML(bot)}<label class="bot-check"><input name="enabled" type="checkbox" role="switch" ${bot.enabled?'checked':''}>启用此 Bot</label><label class="bot-check"><input name="interactionEnabled" type="checkbox" role="switch" ${bot.interactionEnabled?'checked':''}>启用对话</label></div><p class="muted bot-hint">${botChannel(bot)==='wecom'?'首次对话请按 Bot 提示关联平台账号；新单聊和群聊会自动建立上下文。发送 /new 或“开启新会话”开始新的对话。':botChannel(bot)==='dingtalk'?'处理单聊和群聊中 @ Bot 的文字消息。保存时会校验凭据；首条消息的企业与 CorpId 一致时自动确认企业。':'处理单聊和群聊中 @ Bot 的文字消息。保存时会校验凭据；首次收到消息后，需在第②步确认所属企业。'}</p><div class="bot-save-row"><button type="submit" class="button primary">${botBusyLabel('save','','保存并下一步','保存中…')}</button></div></fieldset></form>${botChannel(bot)==='feishu'?botFeishuPermissionsHTML(bot):''}`;
 }
 function botCredentialPreparationHTML(bot){
  const instructions={
@@ -115,6 +115,19 @@ function botCredentialPreparationHTML(bot){
   dingtalk:lfT('在钉钉开放平台创建企业内部应用，启用机器人的 Stream 模式，准备 Client ID、Client Secret 和企业 CorpId。','In DingTalk Open Platform, create an internal enterprise app, enable the bot’s Stream mode, and prepare the Client ID, Client Secret, and CorpId.'),
  };
  return `<p class="muted bot-hint">${instructions[botChannel(bot)]} <a href="https://github.com/Tencent/LoopForge/blob/main/docs/im-channels.md" target="_blank" rel="noopener noreferrer">${lfT('查看接入手册','Setup guide')}</a></p>`;
+}
+// Feishu scope codes verified against the Open Platform API docs (2026-12);
+// grouped the way the admin console lists them.
+const FEISHU_PERMISSION_GROUPS=[
+ {title:'必需',perms:[['im:message.p2p_msg:readonly','接收用户发给机器人的单聊消息'],['im:message:send_as_bot','原消息回复、试发与主动通知']]},
+ {title:'群聊',perms:[['im:message.group_at_msg:readonly','接收群聊中 @ 机器人消息（用群聊时必需）']]},
+ {title:'可选',perms:[['tenant:tenant:readonly','企业确认页展示企业名称与 tenant_key'],['wiki:node:read','知识库列空间与查节点（仅知识库集成）'],['docx:document:readonly','读知识库文档正文（仅知识库集成）']]},
+];
+function feishuScopeText(){return FEISHU_PERMISSION_GROUPS.flatMap(g=>g.perms.map(p=>p[0])).join('\n')}
+function botFeishuPermissionsHTML(bot){
+ const appId=escapeHTML(bot.botId||'');
+ const authUrl=appId?`https://open.feishu.cn/app/${appId}/auth`:'';
+ return `<details class="bot-perms" data-bot-perms open><summary>飞书应用权限清单</summary>${FEISHU_PERMISSION_GROUPS.map(g=>`<div class="bot-perm-group"><b>${g.title}</b>${g.perms.map(([code,use])=>`<div class="bot-perm-row"><code>${code}</code><small class="muted">${use}</small></div>`).join('')}</div>`).join('')}<p class="muted bot-hint">长连接模式无需配置回调地址；在开放平台「事件与回调」中订阅事件“接收消息”，卡片审批另加回调“卡片回传交互”。权限开通后需创建版本并发布才生效；读文档与知识库还需把应用添加为对应文档或知识库的成员。</p><div class="bot-save-row"><button type="button" class="button ghost" data-bot-copy-perms>一键复制权限码</button>${authUrl?`<a class="button ghost" data-bot-open-auth href="${authUrl}" target="_blank" rel="noopener">打开权限管理页</a>`:''}</div></details>`;
 }
 // DingTalk: the administrator enters the expected CorpId; it can be
 // corrected until the first matching message locks it.
@@ -400,6 +413,7 @@ function bindBots(host){
  host.querySelectorAll('[data-bot-edit]').forEach(el=>el.onclick=()=>{const bot=botUI.items.find(b=>b.id===el.dataset.botEdit);if(bot)botOpenEditor(bot)});
  host.querySelectorAll('[data-bot-delete]').forEach(el=>el.onclick=()=>{const bot=botUI.items.find(b=>b.id===el.dataset.botDelete);if(bot)botDelete(bot,el.closest('tr'))});
  host.querySelectorAll('[data-bot-step]').forEach(el=>el.onclick=()=>botGoStep(Number(el.dataset.botStep)));
+ host.querySelectorAll('[data-bot-copy-perms]').forEach(el=>el.onclick=async()=>{try{await navigator.clipboard.writeText(feishuScopeText());toast('权限码已复制')}catch(e){toast('复制失败，请手动复制','err')}});
  host.querySelectorAll('[data-bot-records]').forEach(el=>el.onclick=()=>botSwitchRecords(el.dataset.botRecords));
  bindBotRetry(host);
  bindBotEditor(host);

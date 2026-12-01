@@ -397,3 +397,44 @@ test('new bot form picks an executor and model and submits the concrete model', 
   const post = app.router.calls.find(c => c.method === 'POST' && c.path === '/api/notification-bots');
   assert.equal(post.body.model, 'codex:gpt-x');
 });
+
+test('feishu bot editor renders the permission checklist with copy and console link', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  await settle();
+  app.evaluate(`
+    botUI.projectId=state.projectFilter;botUI.loading=false;
+    const bot={id:'saved-feishu',projectId:state.projectFilter,name:'Feishu Bot',channel:'feishu',botId:'cli_123',enabled:true};
+    botUI.items=[bot];botOpenEditor(bot);renderBots();
+  `);
+  await settle();
+  const perms = app.document.querySelector('[data-bot-perms]');
+  assert.ok(perms, 'checklist renders for feishu bots');
+  const codes = [...perms.querySelectorAll('.bot-perm-row code')].map(el => el.textContent);
+  assert.deepEqual(codes, [
+    'im:message.p2p_msg:readonly',
+    'im:message:send_as_bot',
+    'im:message.group_at_msg:readonly',
+    'tenant:tenant:readonly',
+    'wiki:node:read',
+    'docx:document:readonly',
+  ]);
+  const link = perms.querySelector('[data-bot-open-auth]');
+  assert.equal(link.getAttribute('href'), 'https://open.feishu.cn/app/cli_123/auth');
+  assert.equal(link.getAttribute('target'), '_blank');
+  assert.equal(link.getAttribute('rel'), 'noopener');
+  assert.equal(perms.querySelector('[data-bot-copy-perms]').textContent.trim(), '一键复制权限码');
+});
+
+test('wecom bot editor does not render the feishu permission checklist', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  await settle();
+  app.evaluate(`
+    botUI.projectId=state.projectFilter;botUI.loading=false;
+    const bot={id:'saved-wecom',projectId:state.projectFilter,name:'WeCom Bot',channel:'wecom',botId:'wx-9',enabled:true};
+    botUI.items=[bot];botOpenEditor(bot);renderBots();
+  `);
+  await settle();
+  assert.equal(app.document.querySelector('[data-bot-perms]'), null);
+});

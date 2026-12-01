@@ -240,3 +240,9 @@
 }
 .bot-channel-fixed{display:flex;align-items:center;gap:8px;min-height:32px}
 .bot-entry-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.bot-perms{max-width:820px;margin-top:16px;border:1px solid var(--bot-line-soft);border-radius:8px;padding:12px 16px}
+.bot-perms summary{cursor:pointer;font-weight:600}
+.bot-perm-group{margin-top:10px}
+.bot-perm-group>b{display:block;font-size:13px;color:inherit;opacity:.75}
+.bot-perm-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;padding:4px 0}
+.bot-perm-row code{font-size:13px}
