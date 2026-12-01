@@ -2952,6 +2952,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`home-starter home-starter-${starter.tone}`}
+                  data-starter={starter.id}
                   key={starter.id || starter.title}
                   style={{ "--card-index": index }}
                   onClick={() => handleStarter(starter)}

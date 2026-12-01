@@ -219,7 +219,7 @@ func (e *Engine) PreflightSOPRun(ctx context.Context, workflowID string, reposit
 			continue
 		}
 		if gitwork.UsesSSH(withRepositoryGit(ctx, repository)) {
-			if len(e.repo.GitSSHKeysForRemotes(ec.ResponsibleUserID, []string{remote})) == 0 {
+			if key := e.repo.GitSSHKeysForRemotes(ec.ResponsibleUserID, []string{remote})[remote]; strings.TrimSpace(key) == "" {
 				out.Warnings = append(out.Warnings, fmt.Sprintf("仓库「%s」未找到匹配的个人 SSH 密钥，请核对检出权限。", name))
 			}
 		} else if endpoint, ok := gitwork.GitHTTPRemoteEndpoint(remote); ok {
