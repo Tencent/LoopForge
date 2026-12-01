@@ -117,6 +117,9 @@ type RegisterRequest struct {
 	Labels         []string               `json:"labels,omitempty"`
 	MaxConcurrency int                    `json:"maxConcurrency"`
 	Runtimes       []domain.RunnerRuntime `json:"runtimes,omitempty"`
+	// SessionProof is the session token held for RunnerID, sent as the
+	// X-Runner-Session header so the server lets this machine keep its id.
+	SessionProof string `json:"-"`
 }
 
 type RegisterResponse struct {
@@ -141,6 +144,9 @@ func (c *Client) Register(ctx context.Context, bootstrapToken string, req Regist
 	request.ContentLength = int64(len(raw))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("X-Bootstrap-Token", bootstrapToken)
+	if req.RunnerID != "" && req.SessionProof != "" {
+		request.Header.Set("X-Runner-Session", req.SessionProof)
+	}
 	resp, err := c.http.Do(request)
 	if err != nil {
 		return nil, err

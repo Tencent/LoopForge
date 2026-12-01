@@ -329,8 +329,17 @@ func (d *Daemon) registerLocked(ctx context.Context, runnerID string) error {
 	if name == "" {
 		name = "runner"
 	}
+	// The held session (even if expired or rejected) proves this machine owns
+	// runnerID; without it the server registers a new machine id.
+	d.mu.Lock()
+	proof := ""
+	if d.state.RunnerID == runnerID {
+		proof = d.state.SessionToken
+	}
+	d.mu.Unlock()
 	resp, err := d.client.Register(ctx, d.cfg.BootstrapToken, RegisterRequest{
 		RunnerID:       runnerID,
+		SessionProof:   proof,
 		Name:           name,
 		OS:             goruntime.GOOS,
 		Arch:           goruntime.GOARCH,
@@ -1482,6 +1491,8 @@ func (d *Daemon) defaultWorkspace(taskID string) string {
 }
 
 // runnerVersion is reported at registration; it matches the module build.
+// RunnerVersionComposePreview (0.12.0) also includes the session reclaim
+// proof of RunnerVersionSessionReclaim (0.11.4).
 var runnerVersion = domain.RunnerVersionComposePreview
 
 // Version returns the runner build version reported at registration.
