@@ -777,3 +777,93 @@ func TestRetryPlansExecutorForNodesWithoutChoice(t *testing.T) {
 		}
 	}
 }
+
+// Retry and reject both re-run nodes the latest LOOP may bind to another
+// role; going through the engine entry points pins that both plan the node
+// the run start would have planned instead of leaving it on the CodeBuddy pin.
+func TestRetryAndRejectPlanExecutorForReboundBuiltInRole(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		nodes map[string]*domain.NodeRun
+		act   func(*Engine, string) error
+	}{
+		{"retry", map[string]*domain.NodeRun{
+			"work": {NodeID: "work", Status: "failed", Error: "boom"},
+			"gate": {NodeID: "gate", Status: "pending"},
+		}, func(e *Engine, id string) error { return e.Retry(id, "work", "", "") }},
+		{"reject", map[string]*domain.NodeRun{
+			"work": {NodeID: "work", Status: "succeeded"},
+			"gate": {NodeID: "gate", Status: "waiting_approval"},
+		}, func(e *Engine, id string) error {
+			return e.Reject(id, domain.RejectRequest{NodeID: "gate", TargetID: "work", Reason: "redo"})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, st := newRecoveryEngine(t)
+			e.executeRuns = false
+			if err := st.PutGenericTemplate(repo.GenericTemplate{Workflow: domain.WorkflowDefinition{ID: "backend-template", Name: "Backend"}, Agents: []domain.AgentDefinition{{ID: "implement"}}}); err != nil {
+				t.Fatal(err)
+			}
+			for _, agent := range []domain.AgentDefinition{
+				{ID: "implement", Name: "Implement", ProjectID: "beta", ExecutorID: "codebuddy"},
+				{ID: "custom", Name: "Custom", ProjectID: "beta", ExecutorID: "codebuddy"},
+			} {
+				if err := st.PutAgent(agent); err != nil {
+					t.Fatal(err)
+				}
+			}
+			defaults := domain.AssistantDefaults{Executor: "pi", Model: "deepseek-flash"}
+			if _, err := st.UpdateUserCredentials(1, repo.UserCredentialUpdate{
+				AgentCLICredentials: map[string]repo.AgentCLICredentialUpdate{"pi": {APIKey: "fixture-key"}},
+				AssistantDefaults:   &defaults,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			edges := []domain.WorkflowEdge{{ID: "work-gate", Source: "work", Target: "gate", When: "success"}}
+			// The LOOP now runs "work" with the built-in implement role; the
+			// run started while it was bound to a custom role.
+			latest := domain.WorkflowDefinition{ID: "rebind-" + tc.name, Name: "Rebind", ProjectID: "beta", Nodes: []domain.WorkflowNode{
+				{ID: "work", Name: "work", Type: "agent", AgentID: "implement"},
+				{ID: "gate", Name: "gate", Type: "approval", RejectTo: "work"},
+			}, Edges: edges}
+			if err := st.PutWorkflow(latest); err != nil {
+				t.Fatal(err)
+			}
+			run := domain.Run{ID: "run-rebind-" + tc.name, WorkflowID: latest.ID, Status: "failed",
+				ExecutionContext: domain.TelemetryContext{ResponsibleUserID: 1, ProjectID: "beta"},
+				WorkflowSnapshot: domain.WorkflowDefinition{ID: latest.ID, ProjectID: "beta", Nodes: []domain.WorkflowNode{
+					{ID: "work", Name: "work", Type: "agent", AgentID: "custom"},
+					{ID: "gate", Name: "gate", Type: "approval", RejectTo: "work"},
+				}, Edges: edges},
+				Nodes: tc.nodes,
+			}
+			if tc.name == "reject" {
+				run.Status = "waiting"
+			}
+			if err := st.PutRun(run); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.act(e, run.ID); err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			got, _ := st.Run(run.ID)
+			wf := got.WorkflowSnapshot
+			var node domain.WorkflowNode
+			for _, n := range wf.Nodes {
+				if n.ID == "work" {
+					node = n
+				}
+			}
+			if node.AgentID != "implement" {
+				t.Fatalf("work role after %s = %q, want implement", tc.name, node.AgentID)
+			}
+			role, _ := workflowAgent(st, wf, node.AgentID)
+			ex, err := workflowNodeExecutor(st, wf, node, role)
+			if err != nil || ex.Kind != "pi" || ex.Model != "deepseek-flash" {
+				t.Fatalf("work executor after %s = %+v, err = %v; want pi / deepseek-flash", tc.name, ex, err)
+			}
+		})
+	}
+}
