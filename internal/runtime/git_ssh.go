@@ -24,7 +24,11 @@ func bindCommandGitSSH(ctx context.Context, sandbox Sandbox, workspace string, c
 	if !slices.Contains(command.CredentialBindings, BindGit) {
 		return func() {}, nil
 	}
-	return BindGitSSH(ctx, sandbox, workspace, command, credentials.GitSSHKeys)
+	stop, err := BindGitSSH(ctx, sandbox, workspace, command, credentials.GitSSHKeys)
+	if err == nil && command.Provider == "codex" {
+		command.Argv = CodexRunGitArgv(command.Argv, command.environment, "")
+	}
+	return stop, err
 }
 
 func bindSandboxGitSSH(ctx context.Context, sandbox Sandbox, workspace string, command *CommandSpec, keys map[string]string, byHost bool) (func(), error) {
