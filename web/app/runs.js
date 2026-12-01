@@ -814,7 +814,7 @@ async function resolvePreviewSessionURL(rawUrl){
   }
 }
 function previewPaneHTML(run){
-  if(runPreviewIsCompose(run))return previewEnvCardsHTML(state.runPreviewEnvs?.runId===run.id?state.runPreviewEnvs.list:null);
+  if(runPreviewIsCompose(run))return previewEnvCardsHTML(state.runPreviewEnvs?.runId===run.id?state.runPreviewEnvs.list:null,run.id);
   const pv=state.runPreview;
   if(!runPreviewDeclared(run)&&!(pv&&pv.runId===run.id&&pv.info)){
     return `<div class="workspace-unavailable"><span>◇</span><b>该 SOP 未开启前端预览</b><p>在流程编辑页左侧「流程步骤」面板添加「预览」节点并连线到需要构建的位置，运行时自动构建静态站点并归档。</p></div>`;

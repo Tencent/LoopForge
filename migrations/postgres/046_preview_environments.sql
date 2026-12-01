@@ -26,6 +26,9 @@ CREATE TABLE IF NOT EXISTS preview_environments (
   created_at TIMESTAMPTZ,
   updated_at TIMESTAMPTZ
 );
+-- Databases that ran an earlier draft of this file have the table without
+-- conversation_id.
+ALTER TABLE preview_environments ADD COLUMN IF NOT EXISTS conversation_id VARCHAR(64) NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_preview_envs_issue ON preview_environments (issue_id);
 CREATE INDEX IF NOT EXISTS idx_preview_envs_conversation ON preview_environments (conversation_id);
 CREATE INDEX IF NOT EXISTS idx_preview_envs_run ON preview_environments (last_run_id);

@@ -1689,6 +1689,7 @@ html[data-theme="dark"] .agent-studio-v2{box-shadow:0 18px 56px rgba(0,0,0,.42),
 .preview-env-card .detail-fact b{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .preview-env-url{overflow-wrap:anywhere}
 .preview-env-error{margin:0;color:var(--hui-error);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.preview-env-note{margin:0;font-size:12px}
 .preview-env-actions{display:flex;gap:8px;justify-content:flex-end}
 #runsView .worker-log-section{
   flex:1 1 auto;

@@ -32,3 +32,23 @@ CREATE TABLE IF NOT EXISTS preview_environments (
   INDEX idx_preview_envs_run (last_run_id),
   INDEX idx_preview_envs_status (status)
 ) DEFAULT CHARSET=utf8mb4;
+
+-- Databases that ran an earlier draft of this file have the table without
+-- conversation_id; add the column and its index only when missing (MySQL 8
+-- has no ADD COLUMN IF NOT EXISTS).
+SET @lf_has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'preview_environments' AND COLUMN_NAME = 'conversation_id');
+SET @lf_sql := IF(@lf_has_col = 0,
+  'ALTER TABLE preview_environments ADD COLUMN conversation_id VARCHAR(64) NOT NULL DEFAULT '''' AFTER issue_id',
+  'DO 0');
+PREPARE lf_stmt FROM @lf_sql;
+EXECUTE lf_stmt;
+DEALLOCATE PREPARE lf_stmt;
+SET @lf_has_idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'preview_environments' AND INDEX_NAME = 'idx_preview_envs_conversation');
+SET @lf_sql := IF(@lf_has_idx = 0,
+  'CREATE INDEX idx_preview_envs_conversation ON preview_environments (conversation_id)',
+  'DO 0');
+PREPARE lf_stmt FROM @lf_sql;
+EXECUTE lf_stmt;
+DEALLOCATE PREPARE lf_stmt;

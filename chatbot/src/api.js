@@ -14,7 +14,7 @@ export async function api(path, options = {}) {
   if (!response.ok)
     throw Object.assign(
       new Error(data?.error || `请求失败（${response.status}）`),
-      { status: response.status },
+      { status: response.status, data },
     );
   return data;
 }

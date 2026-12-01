@@ -30,6 +30,16 @@ function load(extra = {}) {
   assert.match(html, /pw&lt;1>/, 'password is escaped');
   assert.match(html, /data-tone="success"/);
 
+  // On the run page an environment redeployed elsewhere says by whom.
+  html = ctx.previewEnvCardsHTML({items: [{...ready, lastRunId: 'ws-1', conversationId: 'conv-9'}]}, 'run-1');
+  assert.match(html, /已被对话 conv-9 的部署更新/);
+  html = ctx.previewEnvCardsHTML({items: [{...ready, lastRunId: 'run-2'}]}, 'run-1');
+  assert.match(html, /已被运行 run-2 的部署更新/);
+  html = ctx.previewEnvCardsHTML({items: [{...ready, lastRunId: 'run-1'}]}, 'run-1');
+  assert.doesNotMatch(html, /部署更新/);
+  html = ctx.previewEnvCardsHTML({items: [{...ready, lastRunId: 'ws-1', conversationId: 'conv-9'}]});
+  assert.doesNotMatch(html, /部署更新/, 'requirement drawer has no run context');
+
   // Outsiders get no password: no open button, a member-only hint instead.
   html = ctx.previewEnvCardsHTML({adminUser: 'preview', items: [{...ready, adminPassword: undefined}]});
   assert.doesNotMatch(html, /data-preview-env-open/);

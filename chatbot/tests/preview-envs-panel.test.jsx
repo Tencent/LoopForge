@@ -99,3 +99,25 @@ test("the side panel offers a 预览 tab that opens the conversation's environme
   expect(await screen.findByText("pw-1")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "发布预览" })).toBeEnabled();
 });
+
+test("asks which pushed branch to publish and resends with it", async () => {
+  const bodies = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path, options = {}) => {
+      if ((options.method || "GET") === "GET") return { ok: true, status: 200, json: async () => ({ enabled: true, items: [] }) };
+      bodies.push(options.body);
+      if (bodies.length === 1)
+        return { ok: false, status: 422, json: async () => ({ error: "多个已推送分支", code: "branch_choice", choices: [{ repositoryId: "r", name: "app", branches: ["base", "feature"] }] }) };
+      return { ok: true, status: 202, json: async () => ({ items: [{ ...ready, status: "deploying", branch: "feature" }] }) };
+    }),
+  );
+  render(<PreviewEnvsPanel sessionId="conv-5" workspaceRunId="ws" />);
+  await screen.findByText(/还没有预览环境/);
+  fireEvent.click(screen.getByRole("button", { name: "发布预览" }));
+  expect(await screen.findByRole("group", { name: "选择要发布的分支" })).toHaveTextContent("app 有多个已推送分支");
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "feature" }));
+  expect(await screen.findByText(/已开始部署 1 个预览环境/)).toBeInTheDocument();
+  expect(bodies).toEqual(["{}", '{"branch":"feature"}']);
+});

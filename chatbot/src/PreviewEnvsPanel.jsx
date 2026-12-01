@@ -137,6 +137,8 @@ export default function PreviewEnvsPanel({ sessionId, workspaceRunId = "", readO
   const [list, setList] = useState(null);
   const [deploying, setDeploying] = useState(false);
   const [notice, setNotice] = useState(null);
+  // Pushed branches to choose from when the workspace does not settle it.
+  const [choices, setChoices] = useState(null);
   const alive = useRef(true);
   const load = useCallback(async () => {
     if (!sessionId) return;
@@ -151,6 +153,7 @@ export default function PreviewEnvsPanel({ sessionId, workspaceRunId = "", readO
     alive.current = true;
     setList(null);
     setNotice(null);
+    setChoices(null);
     load();
     return () => {
       alive.current = false;
@@ -162,20 +165,26 @@ export default function PreviewEnvsPanel({ sessionId, workspaceRunId = "", readO
     const timer = setInterval(load, POLL_MS);
     return () => clearInterval(timer);
   }, [busy, load]);
-  const deploy = async () => {
+  const deploy = async (branch = "") => {
     setDeploying(true);
     setNotice(null);
+    setChoices(null);
     try {
-      const res = await api(`${sessionPath(sessionId)}/preview-envs`, { method: "POST", body: "{}" });
+      const res = await api(`${sessionPath(sessionId)}/preview-envs`, { method: "POST", body: JSON.stringify(branch ? { branch } : {}) });
       const extra = [...(res.skipped || []), ...(res.errors || [])];
       setNotice({ tone: "ok", text: `已开始部署 ${res.items?.length || 0} 个预览环境，通常需要 2–7 分钟。${extra.length ? extra.join("；") : ""}` });
     } catch (reason) {
-      setNotice({ tone: "error", text: reason.message });
+      if (reason.data?.code === "branch_choice" && reason.data.choices?.length) {
+        setChoices(reason.data.choices);
+      } else {
+        setNotice({ tone: "error", text: reason.message });
+      }
     } finally {
       setDeploying(false);
       load();
     }
   };
+  const choiceBranches = [...new Set((choices || []).flatMap((c) => c.branches || []))];
   const items = list?.items || [];
   const disabledReason = !workspaceRunId
     ? "本次会话还没有工作区"
@@ -191,7 +200,7 @@ export default function PreviewEnvsPanel({ sessionId, workspaceRunId = "", readO
             className="preview-env-primary"
             disabled={deploying || !!disabledReason}
             title={disabledReason || "提交并推送工作区的工作分支后，部署为可访问的预览环境"}
-            onClick={deploy}
+            onClick={() => deploy()}
           >
             <HarnessIcon name="globe" size={14} />
             <span>{deploying ? "正在发布…" : "发布预览"}</span>
@@ -201,6 +210,23 @@ export default function PreviewEnvsPanel({ sessionId, workspaceRunId = "", readO
           <HarnessIcon name="refresh" size={14} />
         </button>
       </div>
+      {choiceBranches.length ? (
+        <div className="preview-envs-choice" role="group" aria-label="选择要发布的分支">
+          <p className="preview-envs-notice">
+            {(choices || []).map((c) => c.name).join("、")} 有多个已推送分支，请选择要发布的分支：
+          </p>
+          <div className="preview-env-actions">
+            {choiceBranches.map((branch) => (
+              <button key={branch} type="button" className="preview-env-link" disabled={deploying} onClick={() => deploy(branch)}>
+                <code>{branch}</code>
+              </button>
+            ))}
+            <button type="button" className="preview-env-link" onClick={() => setChoices(null)}>
+              取消
+            </button>
+          </div>
+        </div>
+      ) : null}
       {notice ? (
         <p className={`preview-envs-notice is-${notice.tone}`} role={notice.tone === "error" ? "alert" : "status"}>
           {notice.text}
