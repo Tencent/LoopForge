@@ -604,6 +604,7 @@ func TestDaemonRestartImmediatelyRestoresPresence(t *testing.T) {
 	if before.Status != domain.RunnerStatusOffline {
 		t.Fatal("daemon shutdown did not mark runner offline")
 	}
+	cfg.BootstrapToken = "" // The one-time binding code is no longer available after the initial setup.
 	restarted, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -621,6 +622,21 @@ func TestDaemonRestartImmediatelyRestoresPresence(t *testing.T) {
 	})
 	if restarted.runnerID() != first.runnerID() || restarted.clientSession() != first.clientSession() || len(s.Runners()) != 1 {
 		t.Fatal("restart must retain the runner identity and session")
+	}
+}
+
+func TestSavedSessionIsBoundToItsServer(t *testing.T) {
+	cfg := Config{ServerURL: "http://localhost:8001", StatePath: filepath.Join(t.TempDir(), "state.json"), DefaultWorkspaceRoot: t.TempDir()}
+	state := daemonState{RunnerID: "sample", SessionToken: "example", ServerURL: "http://localhost:8002"}
+	data, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg.StatePath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "different server") {
+		t.Fatalf("mismatching server: %v", err)
 	}
 }
 
