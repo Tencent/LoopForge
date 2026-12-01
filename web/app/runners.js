@@ -9,16 +9,39 @@ let runnerRuntimeMenu=null,runnerRuntimeTrigger=null;
 async function refreshRunners(silent){
   try{
     await ensureRunnerBindCode(silent);
-    const [runners,def]=await Promise.all([
+    const [runners,def,previewHost]=await Promise.all([
       api('/api/runners?mine=1',{silent:true}).catch(()=>[]),
-      api('/api/runners/default',{silent:true}).catch(()=>({runnerId:''}))
+      api('/api/runners/default',{silent:true}).catch(()=>({runnerId:''})),
+      api('/api/preview-host',{silent:true}).catch(()=>null)
     ]);
-    state.runners=runners||[];
+    state.previewHost=previewHost||null;
+    state.runners=await runnerListWithPreviewHosts(runners||[],state.previewHost);
     state.defaultRunnerId=def?.runnerId||'';
     state.cloudPool=def?.cloudPool||null;
     state.minRunnerVersion=def?.minRunnerVersion||'';
     renderRunnersView();
   }catch(e){if(!silent)toast(e.message)}
+}
+// The connect command must reach the platform from another machine: prefer
+// AGENTFLOW_PUBLIC_URL (returned with the bind code), else the page address,
+// and flag a loopback page address that only works on this host.
+function runnerIsLoopbackHost(hostname){
+  const h=String(hostname||'').toLowerCase().replace(/^\[|\]$/g,'');
+  return h==='localhost'||h.endsWith('.localhost')||h==='::1'||h==='0.0.0.0'||/^127\./.test(h);
+}
+function runnerCommandTarget(publicUrl,loc){
+  const pub=String(publicUrl||'').replace(/\/+$/,'');
+  if(/^https?:\/\/[^/]+$/.test(pub))return {https:pub,http:pub,server:pub,loopback:runnerIsLoopbackHost(new URL(pub).hostname)};
+  return {https:`https://${loc.host}`,http:`http://${loc.host}`,server:loc.host,loopback:runnerIsLoopbackHost(loc.hostname)};
+}
+// Platform admins also see machines bound by others that run --preview-host
+// or are the preview host, read-only except for the preview host controls.
+async function runnerListWithPreviewHosts(mine,host){
+  if(!host?.canManage)return mine;
+  const all=await api('/api/runners',{silent:true}).catch(()=>[]);
+  const ids=new Set(mine.map(r=>r.id));
+  const others=(all||[]).filter(r=>!ids.has(r.id)&&(r.previewHost||r.id===host.runnerId)).map(r=>({...r,foreign:true}));
+  return mine.concat(others);
 }
 // 接入命令携带一次性绑定码（10 分钟有效）：复制即用，无需先创建访问密钥。
 async function ensureRunnerBindCode(silent){
@@ -128,12 +151,22 @@ function runnerCopyCommand(btn,text,message){
 }
 function renderRunnersView(){
   const list=$('#runnersList');if(!list)return;
-  const host=location.host;
-  const httpsOrigin=`https://${host}`,httpOrigin=`http://${host}`;
+  const target=runnerCommandTarget(state.runnerBindCode?.publicUrl,location);
+  const httpsOrigin=target.https,httpOrigin=target.http;
   const bindHTTPS=$('#bindHttpsOrigin'),bindHTTP=$('#bindHttpOrigin'),bindHost=$('#bindServerHost');
-  if(bindHTTPS)bindHTTPS.textContent=httpsOrigin;if(bindHTTP)bindHTTP.textContent=httpOrigin;if(bindHost)bindHost.textContent=host;
+  if(bindHTTPS)bindHTTPS.textContent=httpsOrigin;if(bindHTTP)bindHTTP.textContent=httpOrigin;if(bindHost)bindHost.textContent=target.server;
+  const loopbackWarn=$('#bindLoopbackWarning');
+  if(loopbackWarn)loopbackWarn.hidden=!target.loopback;
   const tokenSpan=$('#bindToken');
   if(tokenSpan)tokenSpan.textContent=state.runnerBindCode?.code||'生成中…';
+  const previewToggle=$('#bindPreviewHost');
+  if(previewToggle)previewToggle.onchange=runnerApplyPreviewHostFlag;
+  runnerApplyPreviewHostFlag();
+  const previewStatus=$('#runnerPreviewHostStatus');
+  if(previewStatus){
+    const text=runnerPreviewHostStatusText(state.previewHost);
+    previewStatus.textContent=text;previewStatus.hidden=!text;
+  }
   const copyBtn=$('#copyBindCommand');
   if(copyBtn)copyBtn.onclick=()=>{
     const text=$('#bindCliCommand')?.innerText||'';
@@ -170,17 +203,18 @@ function renderRunnersView(){
   list.innerHTML=runners.map(r=>{
     const isDefault=r.id===defaultId;
     const discoveredCLIs=(r.runtimes||[]).filter(rt=>runnerCLILabels[rt.provider]);
-    const shared=!(Number(r.ownerUserId)>0);
+    const foreign=!!r.foreign,shared=foreign||!(Number(r.ownerUserId)>0);
     const cliRows=discoveredCLIs.map(rt=>runnerRuntimeHTML(r,rt,shared)).join('');
     const cliSection=cliRows||'<div class="runner-runtime-empty">未发现支持的 Agent CLI</div>';
     const osLabel=runnerOSLabels[r.os]||r.os||'?';
     const defaultBlocker=isDefault?'':runnerDefaultBlocker(r);
     const checking=runnerMaintenancePending.has(r.id);
+    const previewHost=state.previewHost?.runnerId===r.id;
     return `<article class="runner-card panel ${isDefault?'is-default':''}">
       <div class="runner-card-head">
         <span class="runner-machine-icon" aria-hidden="true">${huiIcon('monitor')}</span>
         <div class="runner-card-title">
-          <div class="runner-card-name"><b title="${escapeHTML(r.name||r.id)}">${escapeHTML(r.name||r.id)}</b>${isDefault?'<span class="runner-tag default">默认</span>':''}${shared?'<span class="runner-tag">共享</span>':''}</div>
+          <div class="runner-card-name"><b title="${escapeHTML(r.name||r.id)}">${escapeHTML(r.name||r.id)}</b>${isDefault?'<span class="runner-tag default">默认</span>':''}${previewHost?'<span class="runner-tag preview">预览主机</span>':''}${foreign?'<span class="runner-tag">他人绑定</span>':shared?'<span class="runner-tag">共享</span>':''}</div>
           <small>${escapeHTML(osLabel)} · ${escapeHTML(r.arch||'?')} · Runner ${escapeHTML(r.runnerVersion||'未知')}</small>
         </div>
         <div class="runner-head-actions">${runnerStatusLabel(r.status,r.lastSeenAt)}${shared?'':`<button class="button ghost runner-check-update" type="button" data-runner-check-update="${escapeHTML(r.id)}" ${r.status!=='online'?'disabled':checking?'aria-disabled="true"':''}>${huiIcon(checking?'arc-spinner':'refresh')}${checking?'处理中…':'检查更新'}</button>`}</div>
@@ -189,12 +223,13 @@ function renderRunnersView(){
         ${cliRows?`<div class="runner-runtime-heading"><span>CLI</span><button class="runner-auth-help" type="button" data-runner-auth-help aria-label="模型认证说明" aria-haspopup="dialog">模型认证 ${huiIcon('info')}</button></div>`:''}
         ${cliSection}
       </div>
+      ${runnerPreviewHostHTML(r)}
       <div class="runner-card-action">
-        ${runnerRunLimitHTML(r)}
+        ${foreign?'':runnerRunLimitHTML(r)}
         <span class="runner-card-spacer"></span>
-        ${isDefault?'<button class="button ghost small runner-text-button" type="button" data-set-default="">切回云端</button>':''}
-        ${r.status==='online'?'':`<button class="button ghost small runner-text-button" type="button" data-remove-runner="${escapeHTML(r.id)}" title="机器已不再使用时移除绑定">移除</button>`}
-        ${isDefault?'':`<button class="button hui-btn-soft small" type="button" ${defaultBlocker?`disabled title="${escapeHTML(defaultBlocker)}"`:''} data-set-default="${escapeHTML(r.id)}">设为默认</button>`}
+        ${foreign?'':isDefault?'<button class="button ghost small runner-text-button" type="button" data-set-default="">切回云端</button>':''}
+        ${foreign||r.status==='online'?'':`<button class="button ghost small runner-text-button" type="button" data-remove-runner="${escapeHTML(r.id)}" title="机器已不再使用时移除绑定">移除</button>`}
+        ${foreign||isDefault?'':`<button class="button hui-btn-soft small" type="button" ${defaultBlocker?`disabled title="${escapeHTML(defaultBlocker)}"`:''} data-set-default="${escapeHTML(r.id)}">设为默认</button>`}
       </div>
     </article>`;
   }).join('')||'<div class="runner-empty"><b>还没有机器</b><span>执行上方命令后自动出现</span></div>';
@@ -203,6 +238,13 @@ function renderRunnersView(){
     setDefaultRunner(btn.dataset.setDefault||'');
   });
   list.querySelectorAll('[data-remove-runner]').forEach(btn=>btn.onclick=()=>removeRunner(btn.dataset.removeRunner));
+  list.querySelectorAll('[data-preview-set]').forEach(btn=>btn.onclick=()=>setPreviewHost(btn.dataset.previewSet,''));
+  list.querySelectorAll('[data-preview-clear]').forEach(btn=>btn.onclick=()=>clearPreviewHost(btn.dataset.previewClear));
+  list.querySelectorAll('[data-preview-rotate]').forEach(btn=>btn.onclick=()=>rotatePreviewHostSecret(btn.dataset.previewRotate));
+  list.querySelectorAll('[data-preview-base-url]').forEach(input=>{
+    input.onchange=()=>{const value=input.value.trim();if(value&&value!==state.previewHost?.baseUrl)setPreviewHost(input.dataset.previewBaseUrl,value)};
+    input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();input.blur()}};
+  });
   list.querySelectorAll('[data-runner-cli]').forEach(cb=>cb.onchange=()=>{
     cb.closest('.runner-runtime-row')?.classList.toggle('off',!cb.checked);
     const [runnerId,provider]=cb.dataset.runnerCli.split('|');
@@ -238,7 +280,7 @@ function renderRunnersView(){
   });
   window.AgentFlowHarnessIcons?.hydrate?.(list);
   if(!runnerRefreshTimer)runnerRefreshTimer=setInterval(()=>{
-    if(!document.hidden&&activeViewName()==='runners'&&!runnerRuntimeTrigger&&!document.activeElement?.matches?.('[data-runner-run-limit],[data-runner-auth],[data-runner-key-help]'))refreshRunners(true);
+    if(!document.hidden&&activeViewName()==='runners'&&!runnerRuntimeTrigger&&!document.activeElement?.matches?.('[data-runner-run-limit],[data-runner-auth],[data-runner-key-help],[data-preview-base-url]'))refreshRunners(true);
   },15000);
 }
 async function removeRunner(runnerId){
@@ -264,6 +306,96 @@ function runnerDefaultBlocker(r){
   const min=state.minRunnerVersion||'';
   if(min&&!runnerVersionAtLeast(r.runnerVersion,min))return `执行机器版本 ${r.runnerVersion||'未知'} 过低，需升级至 ${min} 及以上`;
   return '';
+}
+// ---------- Compose 预览主机（平台管理员） ----------
+// 接入命令加 --preview-host：runner 自动拉起边缘 Caddy 并上报 hostIp/edgePort，
+// 管理员在卡片上「设为预览主机」后它经自己的会话取到密钥。
+function runnerApplyPreviewHostFlag(){
+  const on=!!$('#bindPreviewHost')?.checked,flag=$('#bindPreviewHostFlag');
+  if(flag)flag.hidden=!on;
+}
+// Mirrors domain.Runner.PreviewHostBlocker and the env-override check of PUT /api/runners/{id}/preview-host.
+function runnerPreviewHostBlocker(r){
+  const host=state.previewHost||{};
+  if(host.source==='env')return '预览主机已由控制面环境变量 AGENTFLOW_COMPOSE_PREVIEW_* 配置';
+  const min=host.minRunnerVersion||'';
+  if(min&&!runnerVersionAtLeast(r.runnerVersion,min))return `执行机器版本 ${r.runnerVersion||'未知'} 过低，需升级至 ${min} 及以上才能设为预览主机`;
+  return '';
+}
+// Mirrors domain.DefaultPreviewBaseURL: sslip.io needs the dashed IP.
+function runnerPreviewDefaultBaseURL(report){
+  const ip=String(report?.hostIp||'').trim();
+  if(!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip))return '';
+  const port=Number(report?.edgePort)||0;
+  return `http://{id}.${ip.replaceAll('.','-')}.sslip.io${port&&port!==80?':'+port:''}`;
+}
+function runnerPreviewEdgeLabel(report){
+  if(!report)return '未以 --preview-host 接入';
+  const verify=report.verify==='listening'?'校验已启用':report.verify==='waiting'?'校验等待设为预览主机':'校验未启动';
+  return `${report.caddyRunning?'Caddy 运行中':'Caddy 未运行'} · ${verify}`;
+}
+function runnerPreviewHostHTML(r){
+  const host=state.previewHost;
+  if(!host)return '';
+  const isHost=host.runnerId===r.id,report=r.previewHost,id=escapeHTML(r.id);
+  if(!isHost&&!report)return '';
+  const manage=!!host.canManage,blocker=runnerPreviewHostBlocker(r);
+  const base=isHost?(host.baseUrl||''):runnerPreviewDefaultBaseURL(report);
+  const unsynced=runnerPreviewSecretUnsynced(r,host);
+  const healthy=report?.caddyRunning&&report?.verify==='listening'&&!unsynced;
+  const notes=[];
+  if(r.status!=='online')notes.push(isHost?'机器离线：部署预览环境会失败，请启动这台机器':'机器离线：可以先设为预览主机，部署前需启动它');
+  if(report?.secretSource==='explicit')notes.push(isHost?'这台机器配置了 LOOPFORGE_PREVIEW_SECRET，平台密钥不会生效':'这台机器配置了 LOOPFORGE_PREVIEW_SECRET，不能设为预览主机');
+  else if(unsynced)notes.push('密钥未同步：机器会在下一次心跳取到新密钥，期间打开预览会失败');
+  if(report?.error&&manage)notes.push(report.error);
+  const url=isHost&&manage
+    ?`<input class="runner-preview-url" type="text" value="${escapeHTML(base)}" data-preview-base-url="${id}" aria-label="预览访问地址模板" title="{id} 会替换为预览环境 ID；修改后回车保存" spellcheck="false">`
+    :`<code class="runner-preview-url" title="预览访问地址模板">${escapeHTML(base||'—')}</code>`;
+  const actions=!manage?'':isHost
+    ?`<button class="button ghost small runner-text-button" type="button" data-preview-rotate="${id}">轮换密钥</button><button class="button ghost small runner-text-button" type="button" data-preview-clear="${id}">取消预览主机</button>`
+    :`<button class="button hui-btn-soft small" type="button" ${blocker||report?.secretSource==='explicit'?`disabled title="${escapeHTML(blocker||'这台机器配置了 LOOPFORGE_PREVIEW_SECRET，不能设为预览主机')}"`:''} data-preview-set="${id}">设为预览主机</button>`;
+  return `<div class="runner-preview-host${isHost?' is-host':''}">
+    <div class="runner-preview-host-head"><b>${isHost?'预览主机':'可作预览主机'}</b><span class="runner-preview-edge${healthy?' ok':''}">${escapeHTML(runnerPreviewEdgeLabel(report))}</span></div>
+    <div class="runner-preview-host-body">${url}${actions}</div>
+    ${notes.map(n=>`<p class="runner-preview-note">${escapeHTML(n)}</p>`).join('')}
+  </div>`;
+}
+// The host verifies with an older secret than the platform signs with: just
+// set or rotated, picked up on its next heartbeat. Mirrors composePreviewSyncProblem.
+function runnerPreviewSecretUnsynced(r,host){
+  const report=r.previewHost;
+  return !!(host?.source==='settings'&&host.runnerId===r.id&&report&&report.secretSource!=='explicit'&&Number(report.configVersion||0)!==Number(host.version||0));
+}
+function runnerPreviewHostStatusText(host){
+  if(!host)return '';
+  if(host.source==='env')return `预览主机：${host.runnerId||'未知'}（控制面环境变量配置）`;
+  if(!host.runnerId)return host.canManage?'未设置预览主机：勾选「作为预览主机」接入一台 Linux 机器后，在它的卡片上点「设为预览主机」':'';
+  return `预览主机：${host.runner?.name||host.runnerId} · ${host.baseUrl||''}`;
+}
+async function setPreviewHost(runnerId,baseUrl){
+  try{
+    state.previewHost=await api(`/api/runners/${encodeURIComponent(runnerId)}/preview-host`,{method:'PUT',body:JSON.stringify(baseUrl?{baseUrl}:{})});
+    toast(baseUrl?'访问地址已保存':'已设为预览主机，机器会在 30 秒内取到密钥','ok');renderRunnersView();
+  }catch(err){toast(err.message);refreshRunners(true)}
+}
+async function clearPreviewHost(runnerId){
+  if(!await afConfirm({title:'取消预览主机',message:'取消后 SOP 的「部署预览环境」节点会失败。已部署的预览环境留在这台机器上，重新设置预览主机后按规则自动清理。',confirmText:'取消预览主机',isDanger:true}))return;
+  try{
+    state.previewHost=await api(`/api/runners/${encodeURIComponent(runnerId)}/preview-host`,{method:'DELETE'});
+    toast('已取消预览主机','ok');renderRunnersView();
+  }catch(err){toast(err.message);refreshRunners(true)}
+}
+// The rotate-secret body: the checkbox selects the immediate mode.
+function runnerRotateBody(choice){
+  return choice?.checked?{immediate:true}:{};
+}
+async function rotatePreviewHostSecret(runnerId){
+  const choice=await afConfirmWithOption({title:'轮换预览密钥',message:'机器约 1 分钟内换上新密钥，期间预览照常打开。换上后已打开的预览还能访问约 2 分钟，之后需从平台重新打开。',checkboxLabel:'密钥疑似泄露，立即失效：不保留旧密钥，机器换上新密钥后旧的登录立即失效，此前新打开预览会提示稍后再试',confirmText:'轮换密钥'});
+  if(!choice)return;
+  try{
+    state.previewHost=await api(`/api/runners/${encodeURIComponent(runnerId)}/preview-host/rotate-secret`,{method:'POST',body:JSON.stringify(runnerRotateBody(choice))});
+    toast(choice.checked?'密钥已轮换，旧密钥将在机器同步后立即失效':'密钥已轮换','ok');renderRunnersView();
+  }catch(err){toast(err.message);refreshRunners(true)}
 }
 async function setDefaultRunner(runnerId){
   try{

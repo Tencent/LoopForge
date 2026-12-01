@@ -176,7 +176,8 @@ function openGitHTTPCredentials(options = {}) {
     setStatus('正在校验…');
     try {
       const result = await api(`${endpoint}/${encodeURIComponent(id)}/verify`, {method:'POST', silent:true});
-      if (result?.valid) setStatus(result.login ? `令牌有效，账号 ${result.login}` : '令牌有效');
+      if (result?.valid) setStatus(result.note || (result.login ? `令牌有效，账号 ${result.login}` : '令牌有效'));
+      else if (!result?.error && result?.note) setStatus(result.note);
       else setStatus(result?.error || '令牌校验未通过', true);
     } catch (error) {
       setStatus(error.message, true);

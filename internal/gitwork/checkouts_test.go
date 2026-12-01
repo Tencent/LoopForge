@@ -53,6 +53,16 @@ func TestCheckoutsFindsClonesBelowTheWorkspace(t *testing.T) {
 	if c := got["src/api"]; len(c.Remotes) != 1 || c.Remotes[0] != "git@github.com:acme/api.git" || len(c.Heads) != 1 || c.Heads[0] != nested {
 		t.Fatalf("src/api = %+v", c)
 	}
+	if c := got["web"]; c.HeadBranch != "fix" || c.HeadCommit != fix {
+		t.Fatalf("web HEAD = %q %q", c.HeadBranch, c.HeadCommit)
+	}
+	// A detached HEAD has a commit and no branch.
+	git(filepath.Join(root, "src/api"), "checkout", "-q", "--detach")
+	for _, c := range Checkouts(context.Background(), root) {
+		if c.Dir == "src/api" && (c.HeadBranch != "" || c.HeadCommit != nested) {
+			t.Fatalf("detached HEAD = %+v", c)
+		}
+	}
 }
 
 // A checkout belongs to the sandbox user; scanning it from the host must not

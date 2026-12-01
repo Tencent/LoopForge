@@ -60,6 +60,12 @@ type Daemon struct {
 	workspaceTerminals   runtime.TerminalPool
 	checkpointTransfers  runtime.CheckpointTransfers
 	workspaceGates       sync.Map // run ID -> *sync.RWMutex; fences manual writes locally
+	previewLocks         sync.Map // preview env ID -> *sync.Mutex; serializes deploy/teardown
+	previewAuth          *previewAuth
+	// --preview-host state (preview_host.go).
+	previewHostIP        string
+	previewConfigVersion atomic.Int64
+	previewConfigMu      sync.Mutex
 }
 
 type Config struct {
@@ -83,6 +89,17 @@ type Config struct {
 	// ManagedCLIRoot explicitly opts platform runners into managed CLI coordination.
 	// Empty leaves ordinary user runners unchanged; it is never inferred from PATH.
 	ManagedCLIRoot string
+	// Compose preview environments (docs/proposals/compose-preview-environments.md §6).
+	PreviewRoot         string // LOOPFORGE_PREVIEW_ROOT, default /srv/lfpreview
+	PreviewCaddy        string // LOOPFORGE_PREVIEW_CADDY, Caddy container name, default lf-caddy
+	PreviewAuthAddr     string // LOOPFORGE_PREVIEW_AUTH_ADDR, verify listener; empty disables it
+	PreviewSecret       string // LOOPFORGE_PREVIEW_SECRET, shared with the control plane, >= 32 bytes
+	PreviewAuthUpstream string // LOOPFORGE_PREVIEW_AUTH_UPSTREAM, verify address written into Caddy routes
+	// PreviewHost (--preview-host / LOOPFORGE_PREVIEW_HOST=1) derives the
+	// verify address, runs the edge stack and fetches the secret from the
+	// platform once an administrator picks this runner (preview_host.go).
+	PreviewHost     bool
+	PreviewEdgePort int // LOOPFORGE_PREVIEW_EDGE_PORT, default 8088
 }
 
 type daemonState struct {
@@ -131,6 +148,10 @@ func New(cfg Config) (*Daemon, error) {
 		home, _ := os.UserHomeDir()
 		cfg.DefaultWorkspaceRoot = filepath.Join(home, ".agentflow-runner", "workspace")
 	}
+	cfg.PreviewRoot = firstPreviewSetting(cfg.PreviewRoot, defaultPreviewRoot)
+	cfg.PreviewCaddy = firstPreviewSetting(cfg.PreviewCaddy, defaultPreviewCaddy)
+	cfg.PreviewAuthUpstream = firstPreviewSetting(cfg.PreviewAuthUpstream, defaultPreviewAuthUpstream)
+	cfg.PreviewAuthAddr = strings.TrimSpace(cfg.PreviewAuthAddr)
 	if cfg.Name == "" {
 		host, _ := os.Hostname()
 		cfg.Name = host
@@ -151,6 +172,14 @@ func trimTrailingSlash(s string) string {
 func (d *Daemon) Run(ctx context.Context) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
+	// Fail before registering: a runner without its edge stack or verify
+	// listener would claim preview work while every preview answers 401.
+	if err := d.preparePreviewHost(ctx); err != nil {
+		return err
+	}
+	if err := d.startPreviewAuth(ctx); err != nil {
+		return err
+	}
 	if err := d.ensureRegistered(ctx); err != nil {
 		return err
 	}
@@ -423,6 +452,7 @@ func (d *Daemon) heartbeatLoop(ctx context.Context) {
 			RunningTasks: int(atomic.LoadInt32(&d.running)),
 			Version:      runnerVersion,
 			Runtimes:     d.currentRuntimes(),
+			PreviewHost:  d.previewHostReport(ctx),
 		}
 		if req.RunningTasks > 0 {
 			req.Status = "busy"
@@ -438,6 +468,7 @@ func (d *Daemon) heartbeatLoop(ctx context.Context) {
 			log.Printf("heartbeat: %v", err)
 		} else if response != nil {
 			d.refreshSessionExpiry(response.ExpiresAt)
+			d.syncPreviewConfig(ctx, response.PreviewConfigVersion)
 		}
 		select {
 		case <-ctx.Done():
@@ -587,6 +618,10 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 		result = d.executeIntegrate(ctx, task)
 	case task.Action == domain.RunnerTaskActionAlignBaseline:
 		result = d.executeAlignBaseline(ctx, task)
+	case task.Action == domain.RunnerTaskActionPreviewDeploy:
+		result = d.executePreviewDeploy(ctx, task)
+	case task.Action == domain.RunnerTaskActionPreviewTeardown:
+		result = d.executePreviewTeardown(ctx, task)
 	case task.Action != "":
 		// Never fall through to the shell/Agent paths for an action this
 		// build does not know.
@@ -1456,7 +1491,9 @@ func (d *Daemon) defaultWorkspace(taskID string) string {
 }
 
 // runnerVersion is reported at registration; it matches the module build.
-var runnerVersion = domain.RunnerVersionSessionReclaim
+// RunnerVersionComposePreview (0.14.2) also includes Feishu (0.14.0) and the
+// session reclaim proof of RunnerVersionSessionReclaim (0.14.1).
+var runnerVersion = domain.RunnerVersionComposePreview
 
 // Version returns the runner build version reported at registration.
 func Version() string { return runnerVersion }

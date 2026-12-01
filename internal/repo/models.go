@@ -485,6 +485,51 @@ type runPreviewRow struct {
 
 func (runPreviewRow) TableName() string { return "run_previews" }
 
+// previewEnvironmentRow is one compose preview environment (requirement ×
+// repository). ponytail: admin_password is plain text, sandbox previews only.
+type previewEnvironmentRow struct {
+	ID             string     `gorm:"column:id;primaryKey;size:64"`
+	ProjectID      string     `gorm:"column:project_id;size:64;not null;default:''"`
+	IssueID        string     `gorm:"column:issue_id;index:idx_preview_envs_issue;size:64;not null;default:''"`
+	ConversationID string     `gorm:"column:conversation_id;index:idx_preview_envs_conversation;size:64;not null;default:''"`
+	RepositoryID   string     `gorm:"column:repository_id;size:64;not null;default:''"`
+	RunnerID       string     `gorm:"column:runner_id;size:64;not null;default:''"`
+	LastRunID      string     `gorm:"column:last_run_id;index:idx_preview_envs_run;size:64;not null;default:''"`
+	Branch         string     `gorm:"column:branch;size:255;not null;default:''"`
+	SHA            string     `gorm:"column:sha;size:64;not null;default:''"`
+	Status         string     `gorm:"column:status;index:idx_preview_envs_status;size:32;not null;default:''"`
+	URL            string     `gorm:"column:url;size:1024;not null;default:''"`
+	AdminPassword  string     `gorm:"column:admin_password;size:128;not null;default:''"`
+	LastError      string     `gorm:"column:last_error;type:text"`
+	ClaimNonce     string     `gorm:"column:claim_nonce;size:32;not null;default:''"` // attempt holding the deploying/destroying claim
+	DeployedAt     *time.Time `gorm:"column:deployed_at"`
+	DestroyedAt    *time.Time `gorm:"column:destroyed_at"`
+	Created        *time.Time `gorm:"column:created_at"`
+	Updated        *time.Time `gorm:"column:updated_at"`
+}
+
+func (previewEnvironmentRow) TableName() string { return "preview_environments" }
+
+// composePreviewHostRow is the single platform preview host setting (id
+// "default"). ponytail: secret is plain text like other platform secrets in
+// this schema; encrypt it together with them.
+type composePreviewHostRow struct {
+	ID       string `gorm:"column:id;primaryKey;size:32"`
+	RunnerID string `gorm:"column:runner_id;size:64;not null;default:''"`
+	BaseURL  string `gorm:"column:base_url;size:1024;not null;default:''"`
+	Secret   string `gorm:"column:secret;size:128;not null;default:''"`
+	// PreviousSecret is the secret a rotation replaced, kept until
+	// PreviousUntil so tickets can be signed with it while the host syncs.
+	PreviousSecret string     `gorm:"column:previous_secret;size:128;not null;default:''"`
+	PreviousUntil  *time.Time `gorm:"column:previous_until"`
+	Version        int64      `gorm:"column:version;not null;default:0"`
+	UpdatedBy      int64      `gorm:"column:updated_by;not null;default:0"`
+	Created        *time.Time `gorm:"column:created_at"`
+	Updated        *time.Time `gorm:"column:updated_at"`
+}
+
+func (composePreviewHostRow) TableName() string { return "compose_preview_hosts" }
+
 type previewSessionRow struct {
 	ID             string     `gorm:"column:id;primaryKey;size:64"`
 	PreviewID      string     `gorm:"column:preview_id;index:idx_preview_sessions_preview;size:64"`
@@ -554,6 +599,7 @@ type runnerRow struct {
 	SessionTokenHash string     `gorm:"column:session_token_hash;index:idx_runners_session;size:64"`
 	SessionExpiresAt *time.Time `gorm:"column:session_expires_at"`
 	Runtimes         []byte     `gorm:"column:runtimes;type:json"`
+	PreviewHost      []byte     `gorm:"column:preview_host;type:json"` // domain.RunnerPreviewHost, --preview-host runners only
 	LastSeenAt       *time.Time `gorm:"column:last_seen_at"`
 	Created          *time.Time `gorm:"column:created_at"`
 	Updated          *time.Time `gorm:"column:updated_at"`
@@ -771,7 +817,7 @@ func allModels() []any {
 		workflowRow{}, syncConfigRow{}, scheduleJobRow{}, scheduleJobExecutionRow{}, scheduleJobExecutionStatRow{}, sharedScheduleVersionRow{},
 		issueRow{}, issueCommentRow{}, taskRow{},
 		runAdmissionLockRow{}, runRow{}, runNodeRow{}, runEventRow{}, runTelemetryRow{}, runLogRow{}, runArtifactRow{}, runEvalRow{},
-		runPreviewRow{}, previewSessionRow{}, previewBlobRow{}, WorkspaceCheckpoint{}, workspaceCheckpointChunk{},
+		runPreviewRow{}, previewSessionRow{}, previewBlobRow{}, previewEnvironmentRow{}, composePreviewHostRow{}, WorkspaceCheckpoint{}, workspaceCheckpointChunk{},
 		mrDeliveryStateRow{}, definitionRevisionRow{},
 		runnerRow{}, runnerTaskRow{}, runnerTaskEventRow{}, userRunnerPrefRow{},
 		assistantSessionRow{}, assistantTaskRow{}, assistantGenerationRow{}, assistantSessionReadRow{}, assistantPreferenceRow{}, assistantDiagnosticsRow{},

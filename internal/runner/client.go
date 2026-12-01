@@ -163,14 +163,38 @@ func (c *Client) Register(ctx context.Context, bootstrapToken string, req Regist
 }
 
 type HeartbeatRequest struct {
-	Status       string                 `json:"status"`
-	RunningTasks int                    `json:"runningTasks"`
-	Version      string                 `json:"version,omitempty"`
-	Runtimes     []domain.RunnerRuntime `json:"runtimes,omitempty"`
+	Status       string                    `json:"status"`
+	RunningTasks int                       `json:"runningTasks"`
+	Version      string                    `json:"version,omitempty"`
+	Runtimes     []domain.RunnerRuntime    `json:"runtimes,omitempty"`
+	PreviewHost  *domain.RunnerPreviewHost `json:"previewHost,omitempty"`
 }
 
 type HeartbeatResponse struct {
 	ExpiresAt time.Time `json:"expiresAt"`
+	// PreviewConfigVersion is 0 unless this runner is the platform preview
+	// host; a change means the secret must be fetched again.
+	PreviewConfigVersion int64 `json:"previewConfigVersion"`
+}
+
+// PreviewConfigResponse carries the shared preview secret; only the chosen
+// preview host receives it.
+type PreviewConfigResponse struct {
+	PreviewHost bool   `json:"previewHost"`
+	Version     int64  `json:"version"`
+	Secret      string `json:"secret"`
+	BaseURL     string `json:"baseUrl"`
+	// Grace is false after an immediate rotation: cookies signed with the
+	// replaced secret are refused at once.
+	Grace bool `json:"grace"`
+}
+
+func (c *Client) PreviewConfig(ctx context.Context) (*PreviewConfigResponse, error) {
+	var out PreviewConfigResponse
+	if err := c.do(ctx, http.MethodGet, "/runners/self/preview-config", nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 func (c *Client) Heartbeat(ctx context.Context, req HeartbeatRequest) (*HeartbeatResponse, error) {

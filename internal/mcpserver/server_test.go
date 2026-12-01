@@ -226,3 +226,22 @@ func TestLocalInvokerForwardsIncomingAuth(t *testing.T) {
 		t.Fatalf("Authorization = %q, want forwarded bearer", gotAuth)
 	}
 }
+
+func TestPreviewEnvToolsAndPasswordRedaction(t *testing.T) {
+	ops := map[string]application.Operation{}
+	for _, op := range application.PublicOperations() {
+		ops[op.Name] = op
+	}
+	list, deploy := ops["preview_envs_list"], ops["preview_envs_deploy"]
+	if !list.ReadOnly || list.Method != "GET" || deploy.ReadOnly || deploy.Method != "POST" || deploy.Path != "/api/assistant/sessions/{id}/preview-envs" || list.Path != deploy.Path {
+		t.Fatalf("preview tools = %+v %+v", list, deploy)
+	}
+	body := []byte(`{"adminUser":"preview","items":[{"id":"pe-1","adminPassword":"pw","seconds":12345678901234567}]}`)
+	out := string(ToolResultBody(list, body))
+	if strings.Contains(out, "pw\"") || strings.Contains(out, "adminPassword") || !strings.Contains(out, "12345678901234567") || !strings.Contains(out, `"pe-1"`) {
+		t.Fatalf("redacted = %s", out)
+	}
+	if got := ToolResultBody(ops["runs_get"], body); string(got) != string(body) {
+		t.Fatalf("other tools must stay untouched: %s", got)
+	}
+}

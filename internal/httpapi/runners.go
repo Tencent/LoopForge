@@ -10,6 +10,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -236,6 +237,10 @@ func (h *runnersHandlers) runners(c *gin.Context) {
 			}
 		}
 		list = mine
+	}
+	admin := !authRequired() || h.isPlatformAdmin(c.Request)
+	for i := range list {
+		list[i] = previewHostPublicRunner(list[i], admin)
 	}
 	c.JSON(http.StatusOK, list)
 }
@@ -538,7 +543,19 @@ func (h *runnersHandlers) issueRunnerBindCode(c *gin.Context) {
 	}
 	h.runnerBindCodes[code] = runnerBindCode{userID: user.ID, expiresAt: now.Add(runnerBindCodeTTL)}
 	h.runnerBindMu.Unlock()
-	c.JSON(http.StatusOK, map[string]any{"code": code, "expiresAt": now.Add(runnerBindCodeTTL)})
+	c.JSON(http.StatusOK, map[string]any{"code": code, "expiresAt": now.Add(runnerBindCodeTTL), "publicUrl": runnerPublicURL()})
+}
+
+// runnerPublicURL is AGENTFLOW_PUBLIC_URL when it is an http(s) origin: the
+// connect command uses it instead of the address the browser happened to
+// open the page with (often 127.0.0.1 on the platform host itself).
+func runnerPublicURL() string {
+	raw := strings.TrimRight(strings.TrimSpace(os.Getenv("AGENTFLOW_PUBLIC_URL")), "/")
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 // ---------- registration ----------
@@ -777,10 +794,11 @@ func (h *runnersHandlers) runnerHeartbeat(c *gin.Context) {
 		return
 	}
 	var input struct {
-		Status       string                 `json:"status"`
-		RunningTasks int                    `json:"runningTasks"`
-		Version      string                 `json:"version"`
-		Runtimes     []domain.RunnerRuntime `json:"runtimes"`
+		Status       string                    `json:"status"`
+		RunningTasks int                       `json:"runningTasks"`
+		Version      string                    `json:"version"`
+		Runtimes     []domain.RunnerRuntime    `json:"runtimes"`
+		PreviewHost  *domain.RunnerPreviewHost `json:"previewHost"`
 	}
 	if !decode(c, &input) {
 		return
@@ -791,7 +809,22 @@ func (h *runnersHandlers) runnerHeartbeat(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, map[string]any{"ok": true, "serverTime": now, "expiresAt": expires})
+	// Only --preview-host runners report this; clear it once they stop.
+	if input.PreviewHost != nil || runner.PreviewHost != nil {
+		if input.PreviewHost != nil {
+			input.PreviewHost.ReportedAt = now
+		}
+		if err := h.repo.SetRunnerPreviewHost(runner.ID, input.PreviewHost); err != nil {
+			c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+	}
+	response := map[string]any{"ok": true, "serverTime": now, "expiresAt": expires}
+	if h.engine != nil {
+		// A change tells the preview host to fetch /runners/self/preview-config.
+		response["previewConfigVersion"] = previewConfigVersion(h.engine.ComposePreview(), runner.ID)
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 // ---------- task collection (management) ----------

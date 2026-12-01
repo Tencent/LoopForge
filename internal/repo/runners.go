@@ -37,6 +37,7 @@ type runnerTaskPayload struct {
 	Command           string                           `json:"command,omitempty"`
 	Action            string                           `json:"action,omitempty"`
 	PreviewArchive    *domain.RunnerPreviewArchiveSpec `json:"previewArchive,omitempty"`
+	Preview           *domain.RunnerPreviewSpec        `json:"preview,omitempty"`
 	WorkBranchMessage string                           `json:"workBranchMessage,omitempty"`
 	IntegrationLabel  string                           `json:"integrationLabel,omitempty"`
 	// Artifacts holds artifact content uploaded by the runner at completion
@@ -121,6 +122,7 @@ func runnerTaskFromRow(row runnerTaskRow) domain.RunnerTask {
 		t.Command = p.Command
 		t.Action = p.Action
 		t.PreviewArchive = p.PreviewArchive
+		t.Preview = p.Preview
 		t.WorkBranchMessage = p.WorkBranchMessage
 		t.IntegrationLabel = p.IntegrationLabel
 		t.Artifacts = p.Artifacts
@@ -141,7 +143,7 @@ func runnerTaskPayloadBytes(v domain.RunnerTask) []byte {
 		Result: v.Result, Error: v.Error, StartedAt: newRunnerTaskTime(v.StartedAt),
 		CompletedAt: newRunnerTaskTime(v.CompletedAt), RunID: v.RunID, NodeID: v.NodeID,
 		Invocation: v.Invocation, Sandbox: v.Sandbox, Command: v.Command, Action: v.Action,
-		PreviewArchive: v.PreviewArchive, WorkBranchMessage: v.WorkBranchMessage, Artifacts: v.Artifacts,
+		PreviewArchive: v.PreviewArchive, Preview: v.Preview, WorkBranchMessage: v.WorkBranchMessage, Artifacts: v.Artifacts,
 		Outputs: v.Outputs, IntegrationLabel: v.IntegrationLabel,
 	})
 }
@@ -274,6 +276,12 @@ func runnerFromRow(row runnerRow) domain.Runner {
 	if len(row.Runtimes) > 0 {
 		_ = json.Unmarshal(row.Runtimes, &v.Runtimes)
 	}
+	if len(row.PreviewHost) > 0 && string(row.PreviewHost) != "null" {
+		var host domain.RunnerPreviewHost
+		if json.Unmarshal(row.PreviewHost, &host) == nil {
+			v.PreviewHost = &host
+		}
+	}
 	if row.SessionExpiresAt != nil {
 		t := *row.SessionExpiresAt
 		v.SessionExpiresAt = &t
@@ -370,6 +378,21 @@ func (r *RunnersRepo) RunnerHeartbeat(id string, runtimes []domain.RunnerRuntime
 		return ErrRunnerNotFound
 	}
 	return nil
+}
+
+// SetRunnerPreviewHost stores the preview host capability from a heartbeat;
+// nil clears it once the runner no longer runs with --preview-host. Separate
+// from RunnerHeartbeat so ordinary runners pay no extra write.
+func (r *RunnersRepo) SetRunnerPreviewHost(id string, host *domain.RunnerPreviewHost) error {
+	var value any
+	if host != nil {
+		raw, err := json.Marshal(host)
+		if err != nil {
+			return err
+		}
+		value = string(raw)
+	}
+	return r.DB.Model(&runnerRow{}).Where("id = ?", id).Update("preview_host", value).Error
 }
 
 // SetRunnerRuntimeAuthMode selects local CLI login or the responsible user's

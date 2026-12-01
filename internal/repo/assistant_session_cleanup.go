@@ -74,3 +74,18 @@ func inferredAssistantSessionSource(item domain.AssistantSession) string {
 	}
 	return domain.AssistantSourceChat
 }
+
+// AssistantSessionPresence reports whether conversation id still exists and
+// whether it is archived, reading only its metadata. A lookup error is
+// returned so callers do not mistake it for a deleted conversation.
+func (r *AssistantRepo) AssistantSessionPresence(id string) (exists, archived bool, err error) {
+	id = assistantRecordID(id)
+	if id == "" {
+		return false, false, nil
+	}
+	rows, err := r.findAssistantSessionSummaries("id = ?", id)
+	if err != nil || len(rows) == 0 {
+		return false, false, err
+	}
+	return true, decodeAssistantSession(rows[0]).Archived, nil
+}

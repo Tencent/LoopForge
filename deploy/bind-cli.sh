@@ -22,6 +22,9 @@
 #   --no-start             只安装配置，不立即启动
 #   --no-auto-update       禁止从平台自动更新（自定义二进制默认禁用）
 #   --upgrade              原地升级已绑定的 runner，保留配置、机器绑定和工作区
+#   --preview-host         作为 Compose 预览主机（Linux + Docker）：准备 /srv/lfpreview，runner 启动时
+#                          自动拉起边缘 Caddy；之后由平台管理员在「执行机器」页点「设为预览主机」。
+#                          LOOPFORGE_PREVIEW_ROOT、LOOPFORGE_PREVIEW_EDGE_PORT 等变量会写进服务环境
 #   --uninstall            卸载：通知平台注销机器、停止服务、删除全部文件和配置
 #
 # 默认直接从平台下载对应 OS/架构的二进制（由服务端 /runners/agentflow-runner 分发）。
@@ -45,6 +48,7 @@ UNINSTALL=0
 UPGRADE=0
 STRICT_HTTPS=0
 AUTO_UPDATE=1
+PREVIEW_HOST=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -62,6 +66,7 @@ while [[ $# -gt 0 ]]; do
     --no-auto-update) AUTO_UPDATE=0; shift ;;
     --upgrade) UPGRADE=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
+    --preview-host) PREVIEW_HOST=1; shift ;;
     *) echo "未知参数: $1" >&2; exit 1 ;;
   esac
 done
@@ -306,6 +311,7 @@ start_background_runner() {
     echo 'trap '\''if [[ "$child" != 0 ]]; then kill "$child" 2>/dev/null || true; fi; exit 0'\'' TERM INT'
     echo "export PATH=$(shell_quote "$USER_PATH")"
     echo "export AGENTFLOW_GATE_MCP_BINARY=$(shell_quote "$GATE_BINARY_PATTERN")"
+    for kv in ${PREVIEW_ENV[@]+"${PREVIEW_ENV[@]}"}; do echo "export $(shell_quote "$kv")"; done
     echo 'while true; do'
     printf '  %s' "$(shell_quote "$BINARY")"
     for arg in "${RUN_ARGS[@]}"; do
@@ -482,6 +488,28 @@ if [[ "$UNINSTALL" == "1" ]]; then
   info "已删除配置目录及全部工作区 ${RUNNER_HOME}"
   info "卸载完成。"
   exit 0
+fi
+
+# ---------- 预览主机预检 ----------
+# 在下载之前失败：没有 Docker 或预览目录不可写时，runner 启动也会退出。
+PREVIEW_ENV=()
+if [[ "$PREVIEW_HOST" == "1" ]]; then
+  [[ "$UPGRADE" != "1" ]] || fail "--preview-host 不能与 --upgrade 同用：重新执行接入命令（不加 --upgrade）即可把这台机器改为预览主机"
+  [[ "$OS" == "linux" ]] || warn "预览主机按 Linux + Docker Engine 设计；其他系统需要自行设置 LOOPFORGE_PREVIEW_AUTH_ADDR"
+  command -v docker >/dev/null 2>&1 || fail "--preview-host 需要 Docker：请先安装 Docker Engine 和 Compose 插件"
+  docker info >/dev/null 2>&1 || fail "--preview-host：当前用户无法访问 Docker（可执行 sudo usermod -aG docker $(id -un) 后重新登录）"
+  docker compose version >/dev/null 2>&1 || fail "--preview-host 需要 Docker Compose 插件（docker compose）"
+  PREVIEW_ROOT="${LOOPFORGE_PREVIEW_ROOT:-/srv/lfpreview}"
+  if ! mkdir -p "$PREVIEW_ROOT" 2>/dev/null || [[ ! -w "$PREVIEW_ROOT" ]]; then
+    { run_privileged mkdir -p "$PREVIEW_ROOT" && run_privileged chown "$(id -u):$(id -g)" "$PREVIEW_ROOT"; } >/dev/null 2>&1 ||
+      fail "无法创建或写入 ${PREVIEW_ROOT}：请执行 sudo mkdir -p ${PREVIEW_ROOT} && sudo chown $(id -u) ${PREVIEW_ROOT} 后重试"
+  fi
+  for key in LOOPFORGE_PREVIEW_ROOT LOOPFORGE_PREVIEW_EDGE_PORT LOOPFORGE_PREVIEW_AUTH_ADDR LOOPFORGE_PREVIEW_AUTH_UPSTREAM LOOPFORGE_PREVIEW_CADDY; do
+    if [[ -n "${!key:-}" ]]; then
+      PREVIEW_ENV+=("${key}=${!key}")
+    fi
+  done
+  info "预览主机：目录 ${PREVIEW_ROOT}；runner 启动时自动拉起边缘 Caddy（lf-caddy，端口 ${LOOPFORGE_PREVIEW_EDGE_PORT:-8088}）"
 fi
 
 if [[ "$UPGRADE" == "1" ]]; then
@@ -952,6 +980,12 @@ AGENTFLOW_RUNNER_CONCURRENCY=${CONCURRENCY}
 AGENTFLOW_GATE_MCP_BINARY=${GATE_BINARY_PATTERN}
 AGENTFLOW_RUNNER_BINARY=${AGENTFLOW_RUNNER_BINARY:-}
 EOF
+if [[ "$PREVIEW_HOST" == "1" ]]; then
+  {
+    echo "LOOPFORGE_PREVIEW_HOST=1"
+    for kv in ${PREVIEW_ENV[@]+"${PREVIEW_ENV[@]}"}; do echo "$kv"; done
+  } >> "$ENV_FILE"
+fi
 chmod 600 "$ENV_FILE"
 info "配置已写入 ${ENV_FILE}（权限 600）"
 export AGENTFLOW_GATE_MCP_BINARY="$GATE_BINARY_PATTERN"
@@ -960,6 +994,10 @@ export AGENTFLOW_GATE_MCP_BINARY="$GATE_BINARY_PATTERN"
 RUN_ARGS=(-server "$SERVER" -token "$TOKEN" -name "${NAME:-$(hostname)}" -concurrency "$CONCURRENCY" -state "$STATE_FILE")
 if [[ "$AUTO_UPDATE" == "0" ]]; then
   RUN_ARGS+=(-auto-update=false)
+fi
+if [[ "$PREVIEW_HOST" == "1" ]]; then
+  RUN_ARGS+=(-preview-host)
+  for kv in ${PREVIEW_ENV[@]+"${PREVIEW_ENV[@]}"}; do export "${kv?}"; done
 fi
 RUNNER_LAUNCH=("$BINARY")
 if [[ "$OS" == "darwin" && "${#runner_arches[@]}" -gt 1 ]]; then
@@ -978,6 +1016,7 @@ if [[ "$NO_START" == "1" ]]; then
   if [[ "${AGENTFLOW_RUNNER_BINARY:-}" == *"{os}"* ]]; then
     runner_command="AGENTFLOW_RUNNER_BINARY=$(shell_quote "$AGENTFLOW_RUNNER_BINARY") "
   fi
+  for kv in ${PREVIEW_ENV[@]+"${PREVIEW_ENV[@]}"}; do runner_command+="$(shell_quote "$kv") "; done
   for arg in "${RUNNER_LAUNCH[@]}" "${RUN_ARGS[@]}"; do
     runner_command+="$(shell_quote "$arg") "
   done
@@ -1004,6 +1043,11 @@ EOF
     <key>PATH</key><string>${ESCAPED_PATH}</string>
     <key>AGENTFLOW_GATE_MCP_BINARY</key><string>${ESCAPED_GATE_PATTERN}</string>
     <key>AGENTFLOW_RUNNER_BINARY</key><string>${ESCAPED_RUNNER_PATTERN}</string>
+EOF
+    for kv in ${PREVIEW_ENV[@]+"${PREVIEW_ENV[@]}"}; do
+      printf '    <key>%s</key><string>%s</string>\n' "${kv%%=*}" "$(printf '%s' "${kv#*=}" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')" >> "$PLIST"
+    done
+    cat >> "$PLIST" <<EOF
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
@@ -1024,6 +1068,7 @@ EOF
       echo "[Service]"
       echo "Environment=PATH=${USER_PATH}"
       echo "Environment=AGENTFLOW_GATE_MCP_BINARY=${GATE_BINARY_PATTERN}"
+      for kv in ${PREVIEW_ENV[@]+"${PREVIEW_ENV[@]}"}; do echo "Environment=${kv}"; done
       printf 'ExecStart=%s' "$BINARY"
       for arg in "${RUN_ARGS[@]}"; do printf ' %s' "$arg"; done
       echo ""

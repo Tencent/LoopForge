@@ -148,6 +148,19 @@ func (h *assistantHandlers) callAssistantPlatform(ctx context.Context, user doma
 			body["projectId"] = projectID
 		}
 	}
+	// preview_envs_deploy/list default to the conversation the tool runs in.
+	if op.Name == "preview_envs_deploy" || op.Name == "preview_envs_list" {
+		if id := strings.TrimSpace(input.Path["id"]); id == "" || id == "current" {
+			current, _ := ctx.Value(conversationSessionKey{}).(string)
+			if current == "" {
+				return "", fmt.Errorf("%s 需要 path.id：当前不在普通对话里，请传对话 ID", op.Name)
+			}
+			if input.Path == nil {
+				input.Path = map[string]string{}
+			}
+			input.Path["id"] = current
+		}
+	}
 	if op.Name == "runs_control_get" {
 		run, ok := h.repo.RunState(input.Path["id"])
 		if !ok || run.ExecutionContext.ProjectID != projectID {
@@ -201,6 +214,7 @@ func (h *assistantHandlers) callAssistantPlatform(ctx context.Context, user doma
 	if err != nil {
 		return "", err
 	}
+	result.Body = mcpserver.ToolResultBody(op, result.Body)
 	text := strings.TrimSpace(string(result.Body))
 	if result.Status < 200 || result.Status >= 300 {
 		if text == "" {

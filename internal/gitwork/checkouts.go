@@ -15,6 +15,11 @@ type Checkout struct {
 	Dir     string   `json:"dir"`
 	Remotes []string `json:"remotes"`
 	Heads   []string `json:"heads"`
+	// HeadBranch and HeadCommit describe what is checked out: the branch
+	// HEAD is on (empty when detached) and its commit. Execution machines
+	// with an older runner leave them empty.
+	HeadBranch string `json:"headBranch,omitempty"`
+	HeadCommit string `json:"headCommit,omitempty"`
 }
 
 const (
@@ -65,6 +70,8 @@ func Checkouts(ctx context.Context, root string) []Checkout {
 		}
 		rel, _ := filepath.Rel(root, dir)
 		checkout := Checkout{Dir: filepath.ToSlash(rel), Heads: uniqueLines(heads)}
+		checkout.HeadBranch, _ = checkoutGit(ctx, dir, "symbolic-ref", "-q", "--short", "HEAD")
+		checkout.HeadCommit, _ = checkoutGit(ctx, dir, "rev-parse", "-q", "--verify", "HEAD^{commit}")
 		for _, line := range strings.Split(remotes, "\n") {
 			if _, url, ok := strings.Cut(strings.TrimSpace(line), " "); ok && strings.TrimSpace(url) != "" {
 				checkout.Remotes = append(checkout.Remotes, strings.TrimSpace(url))

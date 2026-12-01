@@ -5,6 +5,7 @@ import { ArtifactPreview, RichContent } from "./RichContent";
 import { DraftCard } from "./SidePanel";
 import SopRunPanel, { runStatus } from "./SopRunPanel";
 import ChangesPanel from "./ChangesPanel";
+import PreviewEnvsPanel from "./PreviewEnvsPanel";
 import AgentBrowser from "./AgentBrowser";
 import WorkspaceIDE from "./WorkspaceIDE";
 import { SubagentSession, subagentName, subagentStatus } from "./SubagentSession";
@@ -201,7 +202,8 @@ export default function ArtifactPanel({
   const [search, setSearch] = useState("");
   const browsing = view === "browser";
   const coding = view === "ide";
-  const listView = view !== "changes" && !browsing && !coding;
+  const previewing = view === "preview";
+  const listView = view !== "changes" && !browsing && !coding && !previewing;
   const live = !!chat?.busy;
   const subagents = collectSubagents(
     chat?.session?.messages || [],
@@ -432,7 +434,7 @@ export default function ArtifactPanel({
         id="conversation-artifacts"
         role={layout.compact ? "dialog" : "complementary"}
         aria-modal={layout.compact && open ? "true" : undefined}
-        aria-label={view === "changes" ? "会话改动" : browsing ? "Agent 浏览器" : coding ? "工作区 IDE" : "会话产物"}
+        aria-label={view === "changes" ? "会话改动" : browsing ? "Agent 浏览器" : coding ? "工作区 IDE" : previewing ? "预览环境" : "会话产物"}
         aria-hidden={!open || undefined}
         inert={!open}
         data-compact={layout.compact || undefined}
@@ -504,6 +506,18 @@ export default function ArtifactPanel({
             >
               <HarnessIcon name="stage-ide" size={14} />
               <span>IDE</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={previewing}
+              className={previewing ? "is-active" : ""}
+              onClick={() => onViewChange("preview")}
+              disabled={!chat.session?.id}
+              title="发布并查看本次会话的 Compose 预览环境"
+            >
+              <HarnessIcon name="globe" size={14} />
+              <span>预览</span>
             </button>
           </div>
           <div className="artifact-panel-actions">
@@ -595,6 +609,16 @@ export default function ArtifactPanel({
         {view === "changes" ? (
           <div className="artifact-panel-content">
             <ChangesPanel changes={workspaceChanges} />
+          </div>
+        ) : null}
+        {previewing && chat.session?.id ? (
+          <div className="artifact-panel-content">
+            <PreviewEnvsPanel
+              key={chat.session.id}
+              sessionId={chat.session.id}
+              workspaceRunId={workspaceRunId}
+              readOnly={!!chat.readOnly}
+            />
           </div>
         ) : null}
         {coding ? (

@@ -376,7 +376,58 @@ func (s *Server) callTool(ctx context.Context, raw json.RawMessage) (map[string]
 	if err != nil {
 		return toolError(err.Error(), 0), nil
 	}
+	result.Body = ToolResultBody(op, result.Body)
 	return resultAsTool(result), nil
+}
+
+// toolLastErrorRunes caps a preview environment's lastError (compose output
+// and container logs) in tool results.
+const toolLastErrorRunes = 800
+
+// ToolResultBody strips what a tool result must never carry into an agent
+// transcript: the preview account password of compose preview environments,
+// which project readers see only on the Studio preview card, also where it
+// appears inside lastError, which is truncated as well.
+func ToolResultBody(op application.Operation, body []byte) []byte {
+	if !strings.Contains(op.Path, "preview-envs") {
+		return body
+	}
+	var value any
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	if decoder.Decode(&value) != nil {
+		return body
+	}
+	var strip func(any)
+	strip = func(v any) {
+		switch t := v.(type) {
+		case map[string]any:
+			password, _ := t["adminPassword"].(string)
+			delete(t, "adminPassword")
+			if lastError, ok := t["lastError"].(string); ok {
+				if password != "" {
+					lastError = strings.ReplaceAll(lastError, password, "***")
+				}
+				if runes := []rune(lastError); len(runes) > toolLastErrorRunes {
+					lastError = string(runes[:toolLastErrorRunes]) + "…（完整错误见预览环境卡片）"
+				}
+				t["lastError"] = lastError
+			}
+			for _, child := range t {
+				strip(child)
+			}
+		case []any:
+			for _, child := range t {
+				strip(child)
+			}
+		}
+	}
+	strip(value)
+	out, err := json.Marshal(value)
+	if err != nil {
+		return body
+	}
+	return out
 }
 
 func resultAsTool(result InvokeResult) map[string]any {
