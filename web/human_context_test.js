@@ -44,7 +44,7 @@ async function main() {
     renderApprovals: async () => {}, refreshIssues: async () => {}, refreshRuns: async () => {},
     issueIdForRun: () => '', issueExecutionBlocked: () => '', runRetryNeedsContext: () => false,
     openIssueDetail: () => {}, lfT: s => s, isScriptWorkflowNode: () => true, afConfirm: async () => true, startLiveRun: () => {},
-  }, ['withHumanContext', 'queuedRunActionBlocked', 'turnsExhausted', 'rejectRun', 'retryWaitingNode', 'resumeRun', 'approveRun', 'passFailedNode']);
+  }, ['withHumanContext', 'queuedRunActionBlocked', 'turnsExhausted', 'nodeHasRoutingEdges', 'nodeNeedsRoutingDecision', 'rejectRun', 'retryWaitingNode', 'resumeRun', 'approveRun', 'passFailedNode']);
   const el = { dataset: { target: 'implement', targetName: '开发实现' } };
   await control.rejectRun('r', 'accept', el);
   await control.retryWaitingNode('r', 'accept', el);
