@@ -14,9 +14,14 @@ function closeIssueDrawer(){
   const d=$('#issueDetailDrawer');if(d){d.classList.remove('open');d.setAttribute('aria-hidden','true')}
   if(running)toast('澄清继续在后台进行');
 }
+// Each openIssueDetail call takes a sequence number; only the latest call may
+// write the drawer, so a slower earlier response (or its failure) for another
+// requirement — or an older load of the same one — cannot overwrite it.
+let issueDetailRequestSeq=0;
 async function openIssueDetail(id,tab){
   if(!id)return;
-  const issueId=String(id);
+  const issueId=String(id),seq=++issueDetailRequestSeq;
+  const stale=()=>seq!==issueDetailRequestSeq||String(state.selectedIssue)!==issueId;
   state.drawerOpen=true;state.selectedIssue=issueId;state.issueDetailData=null;
   const drawer=$('#issueDetailDrawer');
   if(drawer&&drawer.parentElement!==document.body)document.body.appendChild(drawer);
@@ -49,6 +54,9 @@ async function openIssueDetail(id,tab){
       try{deletionTask=await api(`/api/tasks/${encodeURIComponent(issue.deletionBlock.taskId)}`,{silent:true})}catch(e){}
       if(deletionTask?.issueId!==issueId)deletionTask=null;
     }
+    // 用户在等待期间点了别的需求（或切了项目、重新打开）时，这次响应已过期：
+    // 丢弃，避免把抽屉内容覆盖成上一次点击的需求（三处 await 期间都可能已经切走）。
+    if(stale())return;
     state.issueDetailData={issue,comments,run,task,requirement,deletionTask,images:detail.images||[]};
     const health=issueRunHealth(issue),stage=issueCurrentStage(issue),needsConfirm=clarificationNeedsConfirm(issue);
     state.issueDetailTab=tab||(issueClarifying(issueId)||needsConfirm?'clarify':((health==='attention'||health==='active'||stage.key==='waiting')?'sop':'overview'));
@@ -58,7 +66,11 @@ async function openIssueDetail(id,tab){
       restoreIssueClarifyThinking(issueId);
       attachIssueClarifyStream(issueId);
     }
-  }catch(e){$('#issueDetailBody').innerHTML=`<div class="detail-empty">加载失败：${escapeHTML(e.message)}</div>`}
+  }catch(e){
+    // 过期请求的失败同样不能把「加载失败」写进当前需求的抽屉。
+    if(stale())return;
+    $('#issueDetailBody').innerHTML=`<div class="detail-empty">加载失败：${escapeHTML(e.message)}</div>`;
+  }
 }
 function issueClarifyViewKey(issue,project){
   const c=issue?.clarification||{};
@@ -541,7 +553,7 @@ function overviewPane(issue,data){
   const isRunning=(run&&['queued','running','waiting'].includes(run.status))||(task&&['queued','dispatched','running'].includes(task.status));
   let actions='';
   if(convo)actions=conversationSessionButton(issue,data)+deliveryMRButtons(issue)+reopenDeliveredButton(issue,{cls:'button ghost small'});
-  else if(issueManuallyClosed(issue)||deliveryLocked(issue))actions=reopenDeliveredButton(issue)+deliveryMRButtons(issue);
+  else if(issueCanReopen(issue)||deliveryLocked(issue))actions=reopenDeliveredButton(issue)+deliveryMRButtons(issue);
   else if(out.key==='waiting'&&run&&waitingId&&!gongfengIssueClosed(issue))actions=run.pauseRequested?pausedRunPanelHTML(run):humanDecisionPanelHTML(run.id,waitingId,run.nodes?.[waitingId],run.workflowSnapshot?.nodes?.find(n=>n.id===waitingId),run.workflowSnapshot?.nodes||[]);
   else if(run?.status==='failed')actions=issueExecutionBlocked(issue)?triggerSOPButton(issue):failedResumePanelHTML(run);
   else if(run?.status==='cancelled')actions=triggerSOPButton(issue);
@@ -765,6 +777,7 @@ function conversationRepoCards(issue,data){
 function conversationHeadState(issue){
   const st=issueCurrentStage(issue);
   if(issueManuallyClosed(issue))return{tone:'',label:'需求已关闭',hint:'需求已在 LoopForge 中手动关闭，需要继续时先重新打开'};
+  if(issueExternalReopened(issue))return{tone:'',label:st.label,hint:issueExecutionBlocked(issue)};
   if(issueTrackerClosed(issue)&&!issueMergedDelivery(issue))return{tone:'',label:st.label,hint:'外部工作项已关闭'};
   if(deliveryLocked(issue)){
     const merged=issueMergedDelivery(issue);
@@ -805,7 +818,7 @@ function sopPane(issue,data){
   const waitingId=run&&waitingNodeId(run);
   const nodes=run?.workflowSnapshot?.nodes||workflow?.nodes||[];
   let actions='';
-  if(issueManuallyClosed(issue)||deliveryLocked(issue))actions=reopenDeliveredButton(issue)+deliveryMRButtons(issue);
+  if(issueCanReopen(issue)||deliveryLocked(issue))actions=reopenDeliveredButton(issue)+deliveryMRButtons(issue);
   else if(out.key==='waiting'&&waitingId&&!gongfengIssueClosed(issue))actions=run.pauseRequested?pausedRunPanelHTML(run):humanDecisionPanelHTML(run.id,waitingId,run.nodes?.[waitingId],nodes.find(n=>n.id===waitingId),nodes);
   else if(run?.status==='failed')actions=issueExecutionBlocked(issue)?triggerSOPButton(issue):failedResumePanelHTML(run);
   else if(run?.status==='cancelled')actions=triggerSOPButton(issue);

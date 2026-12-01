@@ -530,7 +530,7 @@ function openIssue(issue=null){
   $('#issueTaskState').innerHTML=stateHtml;
   const reopenBtn=$('#reopenDeliveredIssue'),dispatchBtn=$('#dispatchIssue');
   if(reopenBtn){
-    const locked=issue&&deliveryLocked(v);
+    const locked=issue&&issueCanReopen(v);
     reopenBtn.hidden=!locked;
     reopenBtn.onclick=locked?()=>reopenDeliveredIssue(issue.id):null;
   }
@@ -835,7 +835,7 @@ async function setIssueSOPHandoff(issueId,workflowId,raw){
 async function retriggerIssue(issueId,workflowId){
   const issue=(state.data.issues||[]).find(i=>i.id===issueId)||state.issueDetailData?.issue;
   if(!issue)return toast('未找到工作项');
-  if(issueTrackerClosed(issue))return toast('外部工作项已关闭，请先在外部系统重新打开');
+  if(issueTrackerClosed(issue))return toast(issueExecutionBlocked(issue));
   if(issueManuallyClosed(issue))return toast('请先重新打开该需求，再触发 LOOP');
   if(clarificationNeedsConfirm(issue)){
     openIssueDetail(issue.id,'clarify');
@@ -962,7 +962,7 @@ async function openRerunFromNode(run,nodeId){
   if(!choice?.nodeId)return;
   const issueId=run.executionContext?.issueId||issueIdForRun(run.id);
   const issue=(state.data.issues||[]).find(i=>i.id===issueId);
-  if(issueTrackerClosed(issue))return toast('外部工作项已关闭，请先在外部系统重新打开');
+  if(issueTrackerClosed(issue))return toast(issueExecutionBlocked(issue));
   if(issueManuallyClosed(issue))return toast('请先重新打开该需求，再从这里重跑');
   try{
     if(deliveryLocked(issue))await reopenDeliveredIssueSilent(issue.id);

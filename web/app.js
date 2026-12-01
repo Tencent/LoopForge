@@ -2162,12 +2162,20 @@ async function selectProject(projectId){
   const frame=$('#chatNextFrame');
   if(frame?.contentWindow)frame.contentWindow.postMessage({type:'agentflow-project-context',projectId},location.origin);
   closeScheduleJobModal();
+  const previousProject=state.projectFilter;
   state.projectFilter=projectId;state.selectedIssue=null;
+
   if(followProjectDetail){
     const tab=state.projectAdminTab;
     resetProjectAdminDetail();
     if(projectId&&(state.data?.projects||[]).some(p=>p.id===projectId)){state.projectAdminDetailId=projectId;state.projectAdminTab=tab}
     if(activeViewName()==='projects'){const next=projectAdminHash(state.projectAdminDetailId||'',state.projectAdminTab);if(location.hash!==next)history.replaceState(history.state,'',next)}
+  }
+  // 切换项目时清空需求列表的搜索与筛选：上一项目的关键字/状态/责任人/来源
+  // 对另一项目的需求没有意义，留着会让列表看似「空了」或只显示一部分。
+  if(previousProject!==projectId){
+    state.issueQuery='';state.issueStatusFilter='';state.issueRunFilter='';state.issueAssigneeFilter='';state.sourceFilter='';
+    ['#issueSearch','#issueStatusFilter','#issueRunFilter','#issueAssigneeFilter','#sourceFilter'].forEach(sel=>{const el=$(sel);if(el)el.value=''});
   }
   if(state.currentView==='aiSchedules')refreshAISchedules();
   if(state.currentView==='runners')refreshRunners(true);
