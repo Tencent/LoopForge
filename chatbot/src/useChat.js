@@ -1268,7 +1268,7 @@ export function useChat() {
     }
     if (sandboxBusyRef.current) { setError(chatT("运行环境仍在保存，请稍后发送。", "Môi trường thực thi vẫn đang lưu; vui lòng gửi sau.")); return false; }
     if (executionMachines.machineSavingRef.current) { setError(chatT("执行机器仍在保存，请稍后发送。", "Máy thực thi vẫn đang lưu; vui lòng gửi sau.")); return false; }
-    if (!executionLocked(sessionRef.current) && !executionMachines.machinesReady) {
+    if (!executionLocked(sessionRef.current) && (!executionMachines.machinesReady || executionMachines.machineError)) {
       setError(executionMachines.machineError || chatT("执行机器仍在加载，请稍后发送。", "Máy thực thi vẫn đang tải; vui lòng gửi sau."));
       return false;
     }

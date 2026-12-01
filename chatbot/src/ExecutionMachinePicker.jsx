@@ -31,15 +31,18 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
   const machine = chat.machines?.find((row) => row.id === runnerId);
   const known = locked ? !!execution : chat.machinesReady;
   const loadError = locked ? "" : chat.machineError;
-  const label = !known
+  const machineLabel = !known
     ? loadError
       ? chatT("执行机器加载失败", "Không tải được máy thực thi")
       : chatT("加载执行机器…", "Đang tải máy thực thi…")
     : runnerId
       ? machine?.name || runnerId
       : chatT("LoopForge 云端", "Đám mây LoopForge");
+  const label = known && loadError
+    ? `${machineLabel} · ${chatT("需检查", "Cần kiểm tra", "Check required")}`
+    : machineLabel;
   const online =
-    known &&
+    known && !loadError &&
     (runnerId
       ? machine?.status === "online"
       : chat.cloudPool?.configured
@@ -88,7 +91,7 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
           label: row.name || row.id,
           icon: "monitor",
           description: [
-            row.ownerUserId && row.ownerUserId !== chat.user?.id ? "项目共享" : "",
+            row.ownerUserId && row.ownerUserId !== chat.user?.id ? chatT("项目共享", "Chia sẻ dự án", "Project shared") : "",
             row.status === "online" ? chatT("在线", "Trực tuyến") : chatT("离线，执行前需启动", "Ngoại tuyến, cần khởi động trước khi thực thi"),
           ].filter(Boolean).join(" · "),
         })),

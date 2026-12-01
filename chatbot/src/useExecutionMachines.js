@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { chatT } from "./locale.js";
+import { resolveExecutionMachine } from "./execution-target.js";
 
 // Machine selection belongs to the local draft until its first turn starts.
 export function useExecutionMachines(userId, busy, readOnly, onError, bindMachine, draftTarget, projectId = "") {
@@ -10,14 +12,15 @@ export function useExecutionMachines(userId, busy, readOnly, onError, bindMachin
   const machines = machinesReady ? loaded.machines : [];
   const availableMachines = machinesReady ? loaded.availableMachines : [];
   const cloudPool = machinesReady ? loaded.cloudPool : null;
-  let defaultRunnerId = "";
-  if (machinesReady) {
-    if (chosen !== null) defaultRunnerId = chosen;
-    else if (draftTarget?.pool === "runner" && availableMachines.some((row) => row.id === draftTarget.runnerId))
-      defaultRunnerId = draftTarget.runnerId;
-    else if (draftTarget?.pool !== "cloud") defaultRunnerId = loaded.suggestedRunner;
-  }
-  const [machineError, setMachineError] = useState("");
+  const { runnerId: defaultRunnerId, blocker } = machinesReady
+    ? resolveExecutionMachine({ chosen, draftTarget, suggestedRunner: loaded.suggestedRunner, availableMachines })
+    : { runnerId: "", blocker: "" };
+  const [machineLoadError, setMachineError] = useState("");
+  const machineError = machineLoadError || (blocker === "offline"
+    ? chatT("所选执行机器已离线，请启动机器或重新选择。", "Máy thực thi đã chọn đang ngoại tuyến. Hãy khởi động máy hoặc chọn lại.", "The selected execution machine is offline. Start it or choose again.")
+    : blocker === "unavailable"
+      ? chatT("所选执行机器不可用或无权访问，请重新选择。", "Máy thực thi đã chọn không khả dụng hoặc không đủ quyền truy cập. Hãy chọn lại.", "The selected execution machine is unavailable or inaccessible. Choose again.")
+      : "");
   const [machineSaving, setMachineSaving] = useState(false);
   const machineSavingRef = useRef(false);
   const revision = useRef(0);
@@ -38,13 +41,12 @@ export function useExecutionMachines(userId, busy, readOnly, onError, bindMachin
       const availableMachines = machines.filter((row) =>
         row.supportsConversation !== false && (!projectId || row.canUseInConversation),
       );
-      const hasMachine = (id) => availableMachines.some((row) => row.id === id);
-      setChosen((current) => current && !hasMachine(current) ? null : current);
+      // Do not discard an explicit selection when inventory changes.
       setLoaded({
         scope,
         machines,
         availableMachines,
-        suggestedRunner: hasMachine(selected.runnerId) ? selected.runnerId : "",
+        suggestedRunner: selected.runnerId || "",
         cloudPool: selected.cloudPool || null,
       });
       setMachineError("");
@@ -93,7 +95,6 @@ export function useExecutionMachines(userId, busy, readOnly, onError, bindMachin
       const selected = await bindMachine(runnerId);
       if (request !== revision.current) return false;
       setChosen(selected.runnerId || "");
-      setMachineError("");
       return true;
     } catch (e) {
       if (request === revision.current) onError(e.message);
