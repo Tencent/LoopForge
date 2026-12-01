@@ -241,3 +241,24 @@ test('custom LOOP cards only require keys for pinned executors', async (t) => {
   assert.doesNotMatch(chips.inherited, /CodeBuddy/);
   assert.match(chips.explicit, /CodeBuddy API Key/);
 });
+
+test('HuiTooltip leaves opt-out descendants of a titled element alone', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+
+  const host = app.document.createElement('div');
+  host.innerHTML = '<button title="Parent hint"><span data-native><span class="native">Native</span></span><span class="regular">Regular</span></button>';
+  app.document.body.append(host);
+  const regular = host.querySelector('.regular');
+  const native = host.querySelector('.native');
+  const tooltip = app.window.HuiTooltip;
+
+  assert.equal(tooltip.findTarget(regular), host.firstElementChild);
+  assert.equal(tooltip.findTarget(native), null);
+
+  tooltip.show(host.firstElementChild);
+  assert.equal(tooltip.current(), host.firstElementChild);
+  native.dispatchEvent(new app.window.MouseEvent('pointerover', { bubbles: true }));
+  assert.equal(tooltip.current(), null);
+  assert.equal(host.firstElementChild.getAttribute('title'), 'Parent hint');
+});
