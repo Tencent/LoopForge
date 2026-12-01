@@ -1102,6 +1102,11 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
 			}
+			engine.NormalizeWorkflowRoutingEdgeIDs(&v)
+			if err := engine.ValidateWorkflowRoutingWithStore(h.repo, v); err != nil {
+				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
 			// The built-in baseline-align LOOP reworks its resolver in place.
 			if v.ID != engine.BaselineAlignWorkflowID {
 				if err := domain.ValidateWorkflowRejectTargets(v); err != nil {
