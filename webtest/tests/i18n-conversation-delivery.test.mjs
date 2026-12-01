@@ -106,3 +106,42 @@ test('English designer and run graph edge tooltips are fully English', async () 
   assert.equal(out, 'Generate acceptance report → Please confirm the acceptance report · click to set the condition');
   dom.window.close();
 });
+
+// The outcome card bodies are whole sentences; a short entry such as "MR 已合入"
+// must not be applied mid-sentence, which used to glue "MR mergedDefault branch".
+test('English MR outcome card translates as a whole sentence', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const bodies = app.evaluate(`(() => {
+    const base=${JSON.stringify({ id: 'conv-mr', projectId: 'p1', number: 8, source: 'local', title: 'MR delivery', status: 'in_review', conversationSessionId: 'chat-8' })};
+    const mk=(state)=>({...base,deliveryState:'merged',deliveryMrState:state,deliveryMrs:[{url:'https://git.example.com/team/svc/-/merge_requests/3',state}]});
+    return {merged:issueOutcome(mk('merged')).body,integrated:issueOutcome(mk('integrated')).body};
+  })()`);
+  const { dom, host } = await translatedInEnglish(bodies.merged + bodies.integrated);
+  t.after(() => dom.window.close());
+  const text = squash(host.textContent);
+  assert.match(text, /Linked MR merged into the default branch\. To keep changing it, retrigger to start a new LOOP run\./);
+  assert.match(text, /Linked MR merged into the integration branch, not yet the default branch\./);
+  assert.ok(!/mergedDefault|mergedIntegration/.test(text), `Glued MR outcome copy: ${text}`);
+  assert.ok(!HAN.test(text), `Chinese left in the English MR outcome card: ${text.match(/.{0,30}[㐀-鿿].{0,30}/)?.[0]}`);
+});
+
+// Branch names are user data: a Chinese-named branch must stay as typed while
+// the tooltip around it is still translated.
+test('English branch chip keeps a Chinese branch name verbatim', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const branch = { ...BRANCH, workBranch: 'feature/待验收' };
+  const html = app.evaluate(`(() => {
+    state.data.projects=[{id:'p1',key:'SWP',name:'Sweep',ownerId:7,members:[]}];state.projectFilter='p1';
+    state.data.runs=[{id:'run-ws',kind:'workspace',projectId:'p1',executionContext:{issueId:'conv-1',projectId:'p1'},repositories:[${JSON.stringify(branch)}]}];
+    const issue=${JSON.stringify(ISSUE)};
+    const data={run:state.data.runs[0],requirement:{conversation:{sessionId:'chat-1',available:true,branches:[${JSON.stringify(branch)}]}}};
+    return conversationDeliveryHTML(issue,data);
+  })()`);
+  const { dom, host } = await translatedInEnglish(html);
+  t.after(() => dom.window.close());
+  assert.ok(host.textContent.includes('feature/待验收'), 'branch name was rewritten');
+  const titles = [...host.querySelectorAll('.conv-branch')].map((el) => el.getAttribute('title') || '');
+  assert.ok(titles.some((title) => title === 'Open branch feature/待验收 in GitHub'), `tooltip not translated: ${titles.join(' | ')}`);
+});
