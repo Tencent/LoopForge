@@ -67,6 +67,16 @@ html[data-theme="dark"] #sopsView {
 }
 #sopsView .sop-card-head > div { display: flex; align-items: center; gap: 6px; min-width: 0; }
 #sopsView .sop-card-hint { min-width: 0; overflow: hidden; color: var(--hui-tertiary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+#sopsView .generic .sop-card-hint { white-space: normal; }
+#sopsView .sop-step-preview {
+  color: var(--hui-tertiary);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin: 0 0 10px;
+}
+#sopProjectDefault { margin: 10px 0; }
 
 #sopsView .sop-card-title { display: flex; align-items: center; gap: 10px; min-width: 0; margin: 14px 0 8px; }
 #sopsView .sop-card-tile {

@@ -573,6 +573,9 @@ func normalizeCLIModels(models []domain.CLIModel) ([]domain.CLIModel, error) {
 		if name == id {
 			name = ""
 		}
+		if model.ContextWindow < 0 || model.ContextWindow > domain.MaxConfiguredContextWindow {
+			return nil, fmt.Errorf("模型 %s 的上下文大小需在 1–%d Token 之间，或留空使用默认值", id, domain.MaxConfiguredContextWindow)
+		}
 		efforts, defaultEffort, err := normalizeCLIModelEfforts(model.Efforts, model.DefaultEffort)
 		if err != nil {
 			return nil, fmt.Errorf("模型 %s：%w", id, err)
@@ -586,7 +589,7 @@ func normalizeCLIModels(models []domain.CLIModel) ([]domain.CLIModel, error) {
 			return nil, fmt.Errorf("模型 %s：%w", id, err)
 		}
 		out = append(out, domain.CLIModel{
-			ID: id, Name: name, Efforts: efforts, DefaultEffort: defaultEffort,
+			ID: id, Name: name, ContextWindow: model.ContextWindow, Efforts: efforts, DefaultEffort: defaultEffort,
 			ReasoningEfforts: reasoningEfforts, DiscoveredReasoningEfforts: discoveredEfforts,
 		})
 	}

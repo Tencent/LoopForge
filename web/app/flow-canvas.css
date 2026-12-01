@@ -182,6 +182,7 @@ html[data-theme="dark"] #flowView{
 
 /* ---------- stage / canvas ---------- */
 #flowView .fd-stagewrap{--fd-drawer-width:368px;position:relative;flex:1;min-width:0;min-height:0;overflow:hidden}
+#flowView .fd-stagewrap.ai-open{--fd-drawer-width:min(368px,55%)}
 #flowView .fd-canvas{position:absolute;inset:0;min-height:0;overflow:hidden;border:0;border-radius:0;background-color:var(--fd-canvas);background-image:radial-gradient(circle,var(--fd-dot) 1px,transparent 1.2px);background-size:18px 18px;cursor:default;touch-action:none;outline:0}
 #flowView .fd-canvas.panning{cursor:grabbing}
 #flowView .fd-canvas.dragover{box-shadow:inset 0 0 0 2px rgb(var(--fd-accent) / .45)}
@@ -304,9 +305,22 @@ html[data-theme="dark"] #flowView{
 #flowView .fd-stagewrap.check-mode .fd-bl,#flowView .fd-stagewrap.check-mode .fd-minimap{display:none}
 #flowView .flow-check-panel{position:absolute;inset:0;overflow:auto;padding:64px 24px 24px;background:var(--fd-canvas)}
 /* 属性抽屉打开时让出右侧宽度，检查卡片按剩余宽度自适应列数，长文字换行 */
-#flowView .fd-stagewrap.has-drawer .flow-check-panel{right:368px}
+#flowView .fd-stagewrap.has-drawer .flow-check-panel{right:var(--fd-drawer-width)}
 #flowView .flow-check-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr))}
 #flowView .flow-check-item{min-width:0;overflow-wrap:anywhere}
+#flowView .flow-check-heading{margin-bottom:14px}
+#flowView .flow-check-heading h1{font-size:17px}
+#flowView .flow-check-label{margin:16px 0 10px;font-size:14px}
+
+[data-workflow-readiness]{margin-top:14px;padding:12px;border:1px solid var(--hui-border);border-radius:12px;background:var(--hui-surface);overflow-wrap:anywhere}
+[data-workflow-readiness] h2{margin:0 0 8px;font-size:14px}
+[data-workflow-readiness] :is(p,dl,ul,ol){margin:6px 0}
+[data-workflow-readiness] :is(ul,ol){padding-inline-start:22px}
+[data-workflow-readiness] dl div{display:flex;flex-wrap:wrap;column-gap:12px}
+[data-workflow-readiness] dt,[data-workflow-readiness] small{color:var(--hui-tertiary)}
+[data-workflow-readiness] dd{margin:0}
+[data-workflow-readiness] .sop-readiness-blocker{color:var(--hui-error)}
+[data-workflow-readiness] summary{cursor:pointer}
 
 /* empty state */
 #flowView .fd-empty{position:absolute;inset:0;z-index:4;display:grid;place-items:center;pointer-events:none}

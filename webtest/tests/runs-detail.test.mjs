@@ -256,6 +256,35 @@ test('run filtering, paging, status actions, and list/detail transitions remain 
   assert.match(app.document.querySelector('#runsView').textContent, /共 28 条|运行记录/);
 });
 
+test('run search counts respect the keyword while project totals stay cumulative', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    const project=state.data.projects[0].id, flow=state.data.workflows[0].id;
+    const template={workflowId:flow,executionContext:{projectId:project},input:'验收',createdAt:new Date().toISOString()};
+    state.projectFilter=project;
+    state.data.runs=[
+      {...template,id:'pending-review',status:'waiting',usage:{totalTokens:12}},
+      {...template,id:'ready',input:'安排发布',status:'succeeded',usage:{totalTokens:30}},
+    ];
+    state.runFilter='waiting';
+    state.runWorkflowFilter=flow;
+    state.runQuery='发布';
+    document.querySelector('#runSearch').value='发布';
+    renderRuns();
+  `);
+  const total = app.document.querySelector('#runOverview').textContent;
+  assert.match(total, /本项目累计.*Token42/);
+  assert.match(app.document.querySelector('#runFilterScope').textContent, /当前搜索结果/);
+  assert.equal(app.document.querySelector('[data-run-filter="waiting"] .sliding-tab-count').textContent, '0');
+  app.document.querySelector('#clearRunSearch').click();
+  assert.equal(app.document.querySelector('#runSearch').value, '');
+  assert.equal(app.evaluate('state.runFilter'), 'waiting');
+  assert.equal(app.evaluate('state.runWorkflowFilter === state.data.workflows[0].id'), true);
+  assert.equal(app.document.querySelector('[data-run-filter="waiting"] .sliding-tab-count').textContent, '1');
+  assert.equal(app.document.querySelector('#runOverview').textContent, total);
+});
+
 test('conversation workspaces stay out of LOOP run lists and counts but keep their requirement', async (t) => {
   const app = await loadApp();
   t.after(app.close);

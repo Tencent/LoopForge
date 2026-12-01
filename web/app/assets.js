@@ -9,7 +9,7 @@ function assetPageCopy(type=state.assetType){
     sandboxes:{group:'运行环境',page:'沙箱管理',crumb:'沙箱管理',tab:'沙箱',desc:'维护当前项目的运行沙箱：隔离方式、Dockerfile 和环境变量。',create:'新建沙箱'}
   })[type]||{group:'运行环境',page:'沙箱管理',crumb:'沙箱管理',tab:'沙箱',desc:'维护当前项目的运行沙箱：隔离方式、Dockerfile 和环境变量。',create:'新建沙箱'};
 }
-function assetSharedDescription(type=state.assetType){return type==='rules'?'查看其他项目共享的规则；共享规则只读，可直接绑定到本项目角色。':type==='skills'?'查看其他项目共享的技能；共享技能只读，会自动装入平台上所有对话和定时任务，也可绑定到本项目角色。':'查看其他项目共享的沙箱；共享沙箱只读，可直接用于本项目。'}
+function assetSharedDescription(type=state.assetType){return type==='rules'?'查看其他项目共享的规则；共享规则只读，可直接绑定到本项目角色。':type==='skills'?lfT('共享技能的 SKILL.md 会加载到平台上的个人对话、各项目对话和定时任务。引用或绑定时才加载其他文件。','Shared SKILL.md files load in personal chats, project chats and scheduled tasks across this platform. Referencing or attaching the skill loads the other files.'):'查看其他项目共享的沙箱；共享沙箱只读，可直接用于本项目。'}
 function assetIconName(type=state.assetType){return ({rules:'gate',skills:'skills',sandboxes:'server'})[type]||'layers'}
 function assetRefIconName(type=state.assetType){return ({rules:'robot',skills:'robot',sandboxes:'workflow'})[type]||'layers'}
 function assetScopeItems(scope){return (state.data[state.assetType]||[]).filter(item=>scope==='shared'?catalogShared(item.projectId,item.shared):catalogOwned(item.projectId))}
@@ -327,6 +327,27 @@ function resolveAssetSaveIdentity(items,selectedID,requestedID){if(selectedID!==
 function assetPaneTabs(type=state.assetType){return ({rules:[['edit','编辑'],['preview','预览']],skills:[['files','文件']],sandboxes:[['setup','配置']]})[type]||[['edit','编辑']]}
 function assetPaneHint(type=state.assetType){return ({rules:lfT('支持 Markdown','Markdown supported'),skills:'每次上传都会完整替换现有文件',sandboxes:'隔离方式决定沙箱在哪里、怎样执行'})[type]||''}
 function assetFieldLabel(text,help,forId=''){return `<div class="asset-field-label">${forId?`<label for="${forId}">${escapeHTML(text)}</label>`:`<span>${escapeHTML(text)}</span>`}${help?`<button type="button" class="field-help" aria-label="${escapeHTML(/说明$/.test(text)?text:`${text}说明`)}" title="${escapeHTML(help)}">?</button>`:''}</div>`}
+function sandboxContextFileHTML(path='',content=''){
+  return `<div class="sandbox-context-file" data-context-file><div><input class="asset-input is-mono" data-context-path aria-label="${lfT('相对路径','Relative path')}" value="${escapeHTML(path)}" placeholder="packages.txt" spellcheck="false"><button class="button ghost small" type="button" data-context-remove>${lfT('移除文件','Remove file')}</button></div><textarea class="asset-editor is-compact" rows="3" data-context-content aria-label="${lfT('文件内容','File contents')}" spellcheck="false">\n${escapeHTML(content)}</textarea></div>`;
+}
+function sandboxContextFiles(form){
+  const files=new Map();
+  for(const row of form.querySelectorAll('[data-context-file]')){
+    const input=row.querySelector('[data-context-path]');
+    const path=input.value.trim(),content=row.querySelector('[data-context-content]').value;
+    if(!path&&!content)continue;
+    if(!path||path.includes(':')||path.includes('\\')||path.split('/').some(part=>!part||part==='.'||part==='..')){
+      input.focus();
+      throw new Error(lfT('请输入构建上下文中的相对文件路径，例如 scripts/setup.sh。','Enter a relative path inside the build context, such as scripts/setup.sh.'));
+    }
+    if(files.has(path)){
+      input.focus();
+      throw new Error(lfT(`文件路径「${path}」重复。`,`The file path "${path}" is duplicated.`));
+    }
+    files.set(path,content);
+  }
+  return Object.fromEntries(files);
+}
 function sandboxSetupHTML(a){
   const driver=sandboxDriverOption(a.driver);
   const privilegeHelp=lfT('执行机器须允许特权沙箱。容器内进程可访问宿主机设备，并可能控制执行机器。','The execution machine must allow privileged sandboxes. Processes in the container can access host devices and may take control of the machine.');
@@ -355,8 +376,9 @@ function sandboxSetupHTML(a){
       <textarea id="assetDockerfile" name="dockerfileContent" class="asset-editor is-dockerfile" rows="9" spellcheck="false" placeholder="FROM node:22-bookworm-slim">${escapeHTML(a.dockerfile?.content||'')}</textarea>
     </div>
     <div class="sandbox-field">
-      ${assetFieldLabel('构建上下文文件','JSON 对象：键是构建上下文里的相对路径，值是文件内容，和 Dockerfile 一起保存，可在 Dockerfile 里 COPY。','assetDockerfileFiles')}
-      <textarea id="assetDockerfileFiles" name="dockerfileFiles" class="asset-editor is-compact" rows="4" spellcheck="false" placeholder='{"packages.txt":"git\\ncurl"}'>${escapeHTML(JSON.stringify(a.dockerfile?.files||{},null,2))}</textarea>
+      ${assetFieldLabel(lfT('构建上下文文件','Build context files'),lfT('使用相对路径。内容随 Dockerfile 保存，可在 Dockerfile 中用 COPY 引用。','Use relative paths. These files are saved with the Dockerfile and can be referenced with COPY.'))}
+      <div class="sandbox-context-files" data-context-files>${Object.entries(a.dockerfile?.files||{}).map(([path,content])=>sandboxContextFileHTML(path,content)).join('')}</div>
+      <button class="button ghost small" type="button" data-context-add>${huiIcon('plus')}${lfT('添加文件','Add file')}</button>
     </div>
     <div class="asset-switch-row">
       <label for="assetReadOnlyRootFS"><b>容器根文件系统只读</b><small>开启后系统目录只读、/tmp 使用内存盘，仅工作区 /workspace 可写；默认建议关闭。</small></label>
@@ -364,6 +386,10 @@ function sandboxSetupHTML(a){
         <button type="button" class="field-help" aria-label="容器根文件系统只读说明" title="开启后 /usr、/etc 等系统目录只读，/tmp 使用临时内存盘，缺少的 CLI 无法在容器内自动安装；工作区 /workspace 仍可写。默认建议关闭。">?</button>
         <input id="assetReadOnlyRootFS" name="readOnlyRootFS" type="checkbox" class="asset-switch" role="switch" ${a.readOnlyRootFS?'checked':''}>
       </span>
+    </div>
+    <div class="asset-switch-row">
+      <label for="assetDependencyCache"><b>${lfT('保留依赖下载缓存','Keep dependency download cache')}</b><small>${lfT('同一工作区在平台机器上恢复时可复用下载。需要联网、根文件系统可写，并关闭特权模式。','Reuse downloads when the same workspace is restored on the platform host. Requires network access, a writable root filesystem and unprivileged mode.')}</small></label>
+      <input id="assetDependencyCache" name="dependencyCache" type="checkbox" class="asset-switch" role="switch" ${a.dependencyCache?'checked':''}>
     </div>
     <details class="sandbox-advanced">
       <summary>${lfT('高级设置','Advanced settings')}</summary>
@@ -466,6 +492,32 @@ function renderAssetForm(a){
     const advanced=f.querySelector('.sandbox-advanced');
     advanced?.addEventListener('invalid',()=>{advanced.open=true},true);
     f.querySelectorAll('.field-help').forEach(button=>button.addEventListener('click',event=>window.HuiTooltip?.show(event.currentTarget)));
+    const cache=f.elements.dependencyCache;
+    if(cache){
+      const security=[f.elements.readOnlyRootFS,f.elements.privileged];
+      const syncCache=()=>{
+        cache.disabled=readonly||security.some(input=>input.checked);
+        if(cache.disabled&&!readonly)cache.checked=false;
+      };
+      security.forEach(input=>input.addEventListener('change',syncCache));
+      syncCache();
+    }
+    const files=f.querySelector('[data-context-files]'),add=f.querySelector('[data-context-add]');
+    if(add){
+      add.disabled=readonly;
+      add.onclick=()=>{
+        files.insertAdjacentHTML('beforeend',sandboxContextFileHTML());
+        files.lastElementChild.querySelector('[data-context-path]').focus();
+        markAssetDirty();
+      };
+    }
+    files?.addEventListener('click',event=>{
+      const remove=event.target.closest('[data-context-remove]');
+      if(readonly||!remove)return;
+      remove.closest('[data-context-file]').remove();
+      markAssetDirty();
+    });
+    if(readonly)files?.querySelectorAll('[data-context-remove]').forEach(button=>button.disabled=true);
   }
   f.querySelectorAll('select.asset-select').forEach(sel=>window.enhanceSelect?.(sel));
   if(readonly)f.querySelectorAll('input,textarea,select,.repo-picker-tag').forEach(el=>{if(el.type!=='file')el.disabled=true});
@@ -794,8 +846,9 @@ async function saveAsset(e){e.preventDefault();const f=e.currentTarget,items=sta
     const driver=f.elements.driver.value;
     const sandbox={driver,toolchain:f.elements.toolchain.value.trim(),environment:JSON.parse(f.elements.environment.value||'{}')};
     if(driver==='docker'){
-      sandbox.dockerfile={content:f.elements.dockerfileContent.value,files:JSON.parse(f.elements.dockerfileFiles.value||'{}')};
+      sandbox.dockerfile={content:f.elements.dockerfileContent.value,files:sandboxContextFiles(f)};
       sandbox.readOnlyRootFS=f.elements.readOnlyRootFS.checked;
+      if(f.elements.dependencyCache?.checked&&!f.elements.dependencyCache.disabled)sandbox.dependencyCache=true;
       sandbox.privileged=f.elements.privileged.checked;
       if(f.elements.cpuCores.value)sandbox.cpuMillicores=Math.round(Number(f.elements.cpuCores.value)*1000);
       if(f.elements.memoryMiB.value)sandbox.memoryMiB=Number(f.elements.memoryMiB.value);

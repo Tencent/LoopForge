@@ -730,6 +730,7 @@ type RunnerInvocation struct {
 	CodeBuddyInternetEnvironment string   `json:"codebuddyInternetEnvironment,omitempty"`
 	CodexAPIKey                  string   `json:"codexApiKey,omitempty"`
 	CodexBaseURL                 string   `json:"codexBaseUrl,omitempty"`
+	CodexContextWindow           int64    `json:"codexContextWindow,omitempty"`
 	ClaudeCodeAPIKey             string   `json:"claudeCodeApiKey,omitempty"`
 	ClaudeCodeBaseURL            string   `json:"claudeCodeBaseUrl,omitempty"`
 	AgentCLIAPIKey               string   `json:"agentCliApiKey,omitempty"`

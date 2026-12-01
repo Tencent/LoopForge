@@ -278,7 +278,7 @@ function bindConfirmModal(modal){
     if(tag==='BUTTON'||tag==='SELECT')return;
     if(tag==='TEXTAREA'&&!(e.ctrlKey||e.metaKey))return;
     e.preventDefault();
-    confirmPromiseResolve(true);
+    if(!$('#confirmOkBtn').disabled)confirmPromiseResolve(true);
   });
 }
 function afConfirm(options){
@@ -788,12 +788,14 @@ function genericMCPChecked(id,selected){
 function assetVisible(item){return !item?.projectId||item.projectId===state.projectFilter}
 function catalogWorkflows(){return (state.data?.workflows||[]).filter(w=>!catalogGeneric(w)&&catalogVisible(w.projectId,w.shared))}
 // Runnable options = stored LOOPs + platform generic templates (run by reference).
-function runnableWorkflowOptions(){return catalogWorkflows().concat((state.data?.workflows||[]).filter(catalogGeneric).map(w=>({...w,name:`通用 · ${w.name}`})))}
+function runnableWorkflowOptions(){
+  return catalogWorkflows().filter(w=>w.status!=='archived').concat((state.data?.workflows||[]).filter(w=>catalogGeneric(w)&&w.status!=='archived').map(w=>({...w,name:`${lfT('通用','Built-in')} · ${w.name}`})));
+}
 function scopedWorkflows(){
   const all=state.data?.workflows||[];
   if(state.sopScope==='generic')return all.filter(w=>catalogGeneric(w));
-  if(state.sopScope==='shared')return all.filter(w=>!catalogGeneric(w)&&catalogShared(w.projectId,w.shared));
-  return all.filter(w=>!catalogGeneric(w)&&catalogOwned(w.projectId));
+  if(state.sopScope==='shared')return all.filter(w=>!catalogGeneric(w)&&w.status!=='archived'&&catalogShared(w.projectId,w.shared));
+  return all.filter(w=>!catalogGeneric(w)&&catalogOwned(w.projectId)&&(w.status==='archived')===(state.sopScope==='archived'));
 }
 function catalogAgents(){return (state.data?.agents||[]).filter(a=>catalogVisible(a.projectId,a.shared))}
 function projectWorkflowAgent(agent,projectId){
@@ -863,7 +865,7 @@ function scopedRuns(runs){const pid=state.projectFilter,list=runs||[];return pid
 function isSOPRun(r){return r?.kind!=='workspace'}
 function sopRuns(runs){return (runs||[]).filter(isSOPRun)}
 function preferredWorkflow(){
-  const usable=catalogWorkflows(), mine=usable.filter(w=>catalogOwned(w.projectId));
+  const usable=catalogWorkflows().filter(w=>w.status!=='archived'), mine=usable.filter(w=>catalogOwned(w.projectId));
   return mine.find(w=>w.id==='issue-fix-production')||mine[0]||usable.find(w=>w.id==='issue-fix-production')||usable[0]||null;
 }
 function syncWorkflowToProject(){
@@ -1123,7 +1125,9 @@ function bind(){
       resetProjectAdminDetail();
     }
     if(btn.id==='railSettingsEntry'&&(settingsRouteTransition?.target?isSettingsManagementView(settingsRouteTransition.target):document.body.classList.contains('management-mode'))){
-      switchView('collaboration');
+      returnToWorkbench();
+    }else if(btn.dataset.view==='collaboration'&&isSettingsManagementView(activeViewName())){
+      returnToWorkbench();
     }else switchView(btn.dataset.view);
   });
   $('#settingsSidebarToggle')?.addEventListener('click',()=>{cancelSettingsRouteTransition();setSettingsSidebarExpanded(!settingsSidebarExpanded())});
@@ -1158,7 +1162,6 @@ function bind(){
     state.workflow.browserVerification=e.target.checked;
     dirty();
   };
-  $('#workflowStatus').onchange=e=>{if(!state.workflow)return;state.workflow.status=e.target.value;dirty()};
   $('#workflowTags').oninput=e=>{if(!state.workflow)return;state.workflow.tags=e.target.value.split(',').map(x=>x.trim()).filter(Boolean);dirty()};
   $('#workflowMetricCategory').onchange=e=>{if(!state.workflow)return;state.workflow.metricCategory=e.target.value;dirty()};
   $('#workflowSOPLane').onchange=e=>{if(!state.workflow)return;state.workflow.sopLane=e.target.value;dirty()};
@@ -1222,6 +1225,7 @@ function bind(){
     });
   }
   $('#commandPaletteTrigger').onclick=openCommandPalette;
+  $('#commandScopeFilter').onchange=renderCommandResults;
   $('#commandPalette').onclick=e=>{if(e.target===$('#commandPalette'))closeCommandPalette()};
   $('#commandSearch').oninput=renderCommandResults;
   $('#commandResults').onclick=e=>{const item=e.target.closest('[data-command-index]');if(item)executeCommand(Number(item.dataset.commandIndex))};
@@ -1389,6 +1393,7 @@ function bind(){
   $('#chatInput').addEventListener('paste',onReqDescriptionPaste);
   $('#reqPreviewToggle').onclick=()=>setReqPreview($('#reqMarkdownPreview').hidden);
   window.addEventListener('beforeunload',()=>persistRequirementComposer());
+  window.addEventListener('beforeunload',event=>{if(projectAdminDirty()){event.preventDefault();event.returnValue=''}});
   if($('#sopCreateForm')){$('#sopCreateForm').onsubmit=createSOPFromWizard;$('#sopPrev').onclick=()=>setSOPWizardStep(state.sopWizardStep-1);$('#sopNext').onclick=()=>setSOPWizardStep(state.sopWizardStep+1);$$('[data-wizard-steps="sop"] [data-step-target]').forEach(b=>b.onclick=()=>setSOPWizardStep(Number(b.dataset.stepTarget)));$$('.sop-create-close').forEach(b=>b.onclick=()=>$('#sopCreateModal').classList.remove('open'))}
   $('#newSOP')&&($('#newSOP').onclick=openSOPWizard);
   $('#newSOPFromFlow')&&($('#newSOPFromFlow').onclick=openSOPWizard);
@@ -1407,6 +1412,8 @@ function bind(){
   $('#syncNowBtn').onclick=syncNow;
   $('#saveSyncConfig').onclick=saveSyncConfig;
   $('#scheduleJobForm').onsubmit=saveScheduleJob;
+  $('#scheduleJobForm').elements.cron.addEventListener('input',refreshScheduleTimingPreview);
+  $('#scheduleJobForm').elements.intervalSec.addEventListener('change',refreshScheduleTimingPreview);
   const scheduleSaveAndRun=$('#scheduleSaveAndRun');
   if(scheduleSaveAndRun)scheduleSaveAndRun.onclick=()=>saveScheduleJob({preventDefault(){},currentTarget:$('#scheduleJobForm')},{runNow:true});
   $('#scheduleTimingTabs')?.addEventListener('click',e=>{
@@ -1443,6 +1450,7 @@ function bind(){
       // Keys that drive an IME candidate window belong to the IME, not the palette.
       if(e.isComposing||e.keyCode===229)return;
       if(e.key==='Escape'){closeCommandPalette();return}
+      if(e.target===$('#commandScopeFilter')||e.target.closest?.('#commandResults button'))return;
       if(e.key==='ArrowDown'){e.preventDefault();moveCommandSelection(1);return}
       if(e.key==='ArrowUp'){e.preventDefault();moveCommandSelection(-1);return}
       if(e.key==='Enter'){e.preventDefault();executeCommand(commandSelectedIndex);return}
@@ -1490,8 +1498,9 @@ function bind(){
   $('#dashImportTAPD')&&($('#dashImportTAPD').onclick=openImportTAPDModal);
   $('#dashNewRequirement').onclick=openRequirementWizard;
   $('#dashNewRun').onclick=()=>switchView('issues');
-  $$('[data-jump]').forEach(el=>el.onclick=()=>switchView(el.dataset.jump));
+  $$('[data-jump]').forEach(el=>el.onclick=()=>el.classList.contains('management-back')?returnToWorkbench():switchView(el.dataset.jump));
   $('#refreshApprovals').onclick=()=>renderApprovals(false);
+  bindApprovalReminders();
   $('#refreshObs').onclick=refreshObs;
   $('#exportObsReport').onclick=exportObsReport;
   $$('.obs-tab').forEach(btn=>btn.onclick=()=>switchObsTab(btn.dataset.obsTab));
@@ -1606,6 +1615,20 @@ function bindGlobalModals(){
 function nativeChatProjectId(){
   const chosen=new URL(location.href).searchParams.has('projectId')||!!localStorage.getItem('agentflow.activeProject');
   return chosen?($('#projectSwitcher')?.value||state.projectFilter||''):'';
+}
+let workbenchReturnProjectId;
+async function returnToWorkbench(){
+  if(!await confirmAssetLeave()||!await confirmDiscardProjectDraft())return;
+  if(activeViewName()==='projects'&&projectAdminDirty())resetProjectAdminDetail();
+  const projectId=workbenchReturnProjectId;
+  const canRestore=projectId===''||(state.data.projects||[]).some(project=>project.id===projectId);
+  if(canRestore){
+    if(projectId&&projectId!==state.projectFilter&&!await selectProject(projectId))return;
+    rememberActiveProject(projectId);
+    if(projectId==='')$('#chatNextFrame')?.contentWindow?.postMessage({type:'agentflow-project-context',projectId},location.origin);
+  }
+  workbenchReturnProjectId=undefined;
+  switchView('collaboration');
 }
 function postNativeChatProject(frame){
   frame.contentWindow?.postMessage({type:'agentflow-project-context',projectId:nativeChatProjectId(),initial:true},location.origin);
@@ -1739,14 +1762,10 @@ function mountNativeChat(){
       if(message.type==='agentflow-chat-project'){
         const projectId=typeof message.projectId==='string'?message.projectId:'';
         const known=()=>!projectId||(state.data.projects||[]).some(project=>project.id===projectId);
-        const follow=()=>{
+        const follow=async()=>{
           if(!known())return;
-          localStorage.setItem('agentflow.activeProject',projectId);
-          if(state.projectFilter===projectId)return;
-          const select=$('#projectSwitcher');
-          const option=[...select.options].find(item=>item.value===projectId);
-          if(option)option.selected=true;else select.value=projectId;
-          select.dispatchEvent(new Event('change',{bubbles:true}));
+          if(!projectId||state.projectFilter===projectId){rememberActiveProject(projectId);return}
+          if(!await selectProject(projectId))frame.contentWindow?.postMessage({type:'agentflow-project-context',projectId:state.projectFilter},location.origin);
         };
         if(known())follow();
         else reloadShellProjects().then(follow).catch(()=>{});
@@ -1968,7 +1987,7 @@ function setSettingsSidebarExpanded(expanded,focusToggle=false){
   document.body.classList.toggle('sidebar-open',open&&matchMedia('(max-width:1000px)').matches);
   const settingsEntry=$('#railSettingsEntry');
   if(settingsEntry){
-    const label=managing?'返回首页':'设置';
+    const label=managing?'返回工作台':'设置';
     settingsEntry.setAttribute('aria-expanded',String(open));
     settingsEntry.setAttribute('aria-pressed',String(managing));
     settingsEntry.setAttribute('aria-label',label);
@@ -2162,6 +2181,7 @@ async function selectProject(projectId){
   const frame=$('#chatNextFrame');
   if(frame?.contentWindow)frame.contentWindow.postMessage({type:'agentflow-project-context',projectId},location.origin);
   closeScheduleJobModal();
+  if(state.projectFilter!==projectId&&state.drawerOpen)closeIssueDrawer();
   state.projectFilter=projectId;state.selectedIssue=null;
   if(followProjectDetail){
     const tab=state.projectAdminTab;
@@ -2256,6 +2276,15 @@ function switchView(name){
   // 手敲 #/platform 或者从别的账号留下的 localStorage 恢复进来，都要挡住。
   if(name==='platform'&&!isPlatformAdmin())name='collaboration';
   const previous=activeViewName();
+  if(previous==='projects'&&name!=='projects'&&projectAdminDirty()){
+    const detailHash=projectAdminHash(state.projectAdminDetailId,state.projectAdminTab);
+    return confirmDiscardProjectDraft().then(discard=>{
+      if(!discard){if(location.hash!==detailHash)history.replaceState(history.state,'',detailHash);return}
+      resetProjectAdminDetail();
+      switchView(name);
+    });
+  }
+  if(previous==='collaboration'&&isSettingsManagementView(name)&&!settingsRouteApplying)workbenchReturnProjectId=nativeChatProjectId();
   if(previous==='projectCredentials'&&name!=='projectCredentials')closeProjectCredentialsPage();
   if(name!=='settings')cancelCredentialFocus();
   if(previous==='settings'&&name!=='settings'){
@@ -2278,7 +2307,11 @@ function switchView(name){
   if(previous==='evolution'&&name!=='evolution'&&typeof evoDispose==='function')evoDispose();
   state.currentView=name;
   if(name!=='runs')stopQueuedRunRefresh();
-  $$('.nav[data-view]').forEach(n=>n.classList.toggle('active',settingsNavMatches(n,name)));
+  $$('.nav[data-view]').forEach(n=>{
+    const active=settingsNavMatches(n,name);
+    n.classList.toggle('active',active);
+    if(active)n.setAttribute('aria-current','page');else n.removeAttribute('aria-current');
+  });
   syncAssetTypeTabs(name);
   $$('.view').forEach(v=>v.classList.remove('active'));
   $(`#${target}View`).classList.add('active');
@@ -2350,7 +2383,10 @@ function switchView(name){
   if(name==='agents'){api('/api/agents',{silent:true}).then(agents=>{state.data.agents=agents;renderAgents()}).catch(e=>toast(e.message));renderAgents();applyAgentRoute()}
   if(name==='settings')renderPersonalSettings();
   if(name==='platform')renderPlatformAdminPanel();
-  if(name==='projects')renderProjectAdmin();
+  if(name==='projects'){
+    renderProjectAdmin();
+    if(!staying)refreshIssues().then(()=>{if(activeViewName()==='projects')renderProjectAdmin()});
+  }
   if(name==='projectCredentials')loadProjectCredentialsPage();
   if(assetViews.includes(name)){
     if(staying&&state.assetType===name){if(state.selectedAsset)closeAssetDetail({force:true});else renderAssets()}

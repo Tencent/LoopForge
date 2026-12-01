@@ -156,12 +156,14 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			WorkflowID    string                 `json:"workflowId"`
 			Input         string                 `json:"input"`
 			ProjectID     string                 `json:"projectId"`
+			RepositoryID  *string                `json:"repositoryId,omitempty"`
 			KnowledgeRefs *[]domain.KnowledgeRef `json:"knowledgeRefs,omitempty"`
 		}
 		if !decode(c, &req) {
 			return
 		}
 		req.ProjectID = strings.TrimSpace(req.ProjectID)
+		req.WorkflowID = strings.TrimSpace(req.WorkflowID)
 		var project domain.Project
 		if req.ProjectID != "" {
 			var ok bool
@@ -171,12 +173,13 @@ func (h *runsHandlers) runs(c *gin.Context) {
 				return
 			}
 		}
+		workflow, workflowFound := h.repo.Workflow(req.WorkflowID)
 		workflowProject := ""
-		if workflow, ok := h.repo.Workflow(strings.TrimSpace(req.WorkflowID)); ok && !workflow.Shared && !workflow.Generic {
+		if workflowFound && !workflow.Shared && !workflow.Generic {
 			workflowProject = workflow.ProjectID
 		}
 		scope := scheduledAssetsFrom(r.Context())
-		scopedWorkflow := scope.Version.ID != "" && scope.ProjectID == req.ProjectID && scope.Version.HasAsset("sop", strings.TrimSpace(req.WorkflowID))
+		scopedWorkflow := scope.Version.ID != "" && scope.ProjectID == req.ProjectID && scope.Version.HasAsset("sop", req.WorkflowID)
 		if scopedWorkflow {
 			if err := h.repo.ValidateSharedScheduleAssets(scope.Version); err != nil {
 				respond(c, err)
@@ -207,11 +210,16 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			runKnowledgeRefs = &copied
 		}
 		var repositories []domain.RepositoryContext
-		if wf, ok := h.repo.Workflow(req.WorkflowID); ok && wf.Generic && strings.TrimSpace(project.DefaultRepositoryID) != "" {
-			repositoryID := strings.TrimSpace(project.DefaultRepositoryID)
+		var repositoryID string
+		if req.RepositoryID != nil {
+			repositoryID = strings.TrimSpace(*req.RepositoryID)
+		} else if workflow.Generic {
+			repositoryID = strings.TrimSpace(project.DefaultRepositoryID)
+		}
+		if repositoryID != "" {
 			repoDef, found := h.repo.Repository(repositoryID)
-			if !found || repoDef.ProjectID != req.ProjectID {
-				c.JSON(http.StatusConflict, map[string]string{"error": "项目默认代码仓库无效，请重新绑定", "code": "repository_required"})
+			if !found || req.ProjectID == "" || repoDef.ProjectID != req.ProjectID {
+				c.JSON(http.StatusConflict, map[string]string{"error": "所选代码仓库在当前项目不可用，请重新选择", "code": "repository_required"})
 				return
 			}
 			repositories = []domain.RepositoryContext{repositoryRunContext(repoDef)}
@@ -219,6 +227,15 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		executionContext.KnowledgeRefs = runKnowledgeRefs
 		if scopedWorkflow {
 			executionContext.SharedScheduleID, executionContext.SharedScheduleVersion = scope.Version.ID, scope.Version.Version
+		}
+		if c.FullPath() == "/api/runs/preflight" {
+			check, err := h.engine.PreflightSOPRun(r.Context(), req.WorkflowID, repositories, executionContext)
+			if err != nil {
+				check.Blocker = err.Error()
+			}
+			c.Header("Cache-Control", "private, no-store")
+			c.JSON(http.StatusOK, check)
+			return
 		}
 		v, err := h.engine.StartWithRepositories(r.Context(), req.WorkflowID, req.Input, repositories, executionContext)
 		if err != nil {

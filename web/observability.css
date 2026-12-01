@@ -166,8 +166,22 @@
 .node-artifact-info{display:flex;flex:1;flex-direction:column;gap:3px;min-width:0;text-align:left}
 .node-artifact-info>b{font-size:11px;overflow-wrap:anywhere}
 .node-artifact-info>span,.node-artifact-info>small{font-size:10px;color:var(--muted-2);overflow-wrap:anywhere}
-.node-artifact-card>i{flex:none;white-space:nowrap}
+.node-artifact-open{flex:none;white-space:nowrap;font-size:11px;color:var(--hui-accent)}
+.node-artifact-history{margin-top:8px}
+.node-artifact-history summary,.approval-evidence summary{padding:6px 0;color:var(--hui-muted);cursor:pointer;font-size:12px}
+.node-artifact-history[open] summary,.approval-evidence[open] summary{margin-bottom:5px}
+.run-node-failure{margin:10px 0;padding:10px 12px;border:1px solid var(--hui-border);border-radius:8px;color:var(--hui-error);background:var(--hui-surface)}
+.run-node-failure p{margin:5px 0 0;color:var(--hui-text);white-space:pre-wrap;overflow-wrap:anywhere}
+.run-detail-more{position:relative}
+.run-detail-more>summary{list-style:none;cursor:pointer}
+.run-detail-more>summary::-webkit-details-marker{display:none}
+.run-detail-more>button{position:absolute;z-index:2;right:0;top:calc(100% + 4px);white-space:nowrap;background:var(--hui-surface)}
 .approval-artifacts{display:flex;flex-wrap:wrap;gap:6px}
+.approval-review-links{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px;min-width:0}
+.approval-review-links .callout-label{display:block;margin-bottom:3px;font-size:12px;color:var(--hui-muted)}
+.approval-question p,.approval-evidence p{margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.approval-question>b{font-size:12px;color:var(--hui-muted)}
+.approval-evidence-content{display:grid;gap:8px;padding:8px 12px;border:1px solid var(--hui-border);border-radius:8px;background:var(--hui-surface)}
 .approval-artifacts>button{max-width:100%;min-width:0;text-align:left}
 .approval-artifacts>button>svg{flex:none}
 .approval-artifacts>button>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -230,6 +244,8 @@
 .telemetry-category.verification{color:var(--green)}
 .telemetry-category.error{color:var(--red)}
 .telemetry-event .msg{color:var(--muted);word-break:break-word}
+.telemetry-event .msg{white-space:pre-wrap}
+.telemetry-event-code{display:block;overflow-wrap:anywhere}
 .hook-trace-facts{display:flex;flex-wrap:wrap;gap:5px 12px;margin:7px 0}
 .hook-trace-facts div{display:flex;align-items:center;gap:4px}
 .hook-trace-facts dt{color:var(--muted-2);font-size:9px}
@@ -252,6 +268,7 @@
 .worker-log-line span{color:#77a7ff}
 .worker-log-line b{overflow:hidden;text-overflow:ellipsis;color:#a8b6ca}
 .worker-log-line pre{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#d8e1ee}
+.worker-log-line.is-detailed pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .worker-log-line.error pre{color:#ff9f9f}
 .worker-log-line.error span{color:#ff7373}
 html[data-theme="light"] .worker-log-section,html[data-theme="dark"] .worker-log-section{background:#0d1420}
@@ -272,6 +289,12 @@ html[data-theme="light"] .worker-log-line pre,html[data-theme="dark"] .worker-lo
 .run-preview-backend code{min-width:0;max-width:min(420px,46vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#d8e1ee;font-size:11px;background:transparent;padding:0}
 .run-preview-backend em{font-style:normal;color:#6d7c93}
 .run-preview-pane iframe{flex:1;width:100%;min-height:0;border:0;background:#10141c;display:block}
+.design-comparison{display:grid;grid-template-columns:minmax(0,1fr);flex:1;min-height:0}
+.design-comparison:has(figure:not([hidden])){grid-template-columns:repeat(2,minmax(0,1fr))}
+.design-comparison figure{margin:0;padding:8px;border-left:1px solid var(--hui-border);background:var(--hui-surface);color:var(--hui-text);overflow:auto}
+.design-comparison figure img{display:block;width:100%;height:auto}
+.design-comparison figcaption{margin:0 0 6px;overflow-wrap:anywhere}
+@media(max-width:700px){.design-comparison:has(figure:not([hidden])){grid-template-columns:minmax(0,1fr)}.design-comparison figure{border-left:0;border-top:1px solid var(--hui-border)}}
 .workspace-spinner{width:20px;height:20px;border:2px solid var(--line-strong);border-top-color:var(--blue);border-radius:50%;animation:workspaceSpin .8s linear infinite}@keyframes workspaceSpin{to{transform:rotate(360deg)}}
 
 @media(max-width:1250px){.runs-layout{grid-template-columns:290px minmax(0,1fr)}.node-workspace,.node-drilldown{grid-template-columns:1fr}.node-artifacts{border-left:0;border-top:1px solid var(--line)}}

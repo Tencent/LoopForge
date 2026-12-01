@@ -2279,6 +2279,10 @@ small {
   max-height: 420px;
   overflow: auto;
 }
+.session-search-scope {
+  margin: 0 0 6px;
+  color: var(--muted);
+}
 .search-results > button,
 .search-results > section > button {
   display: flex;
@@ -2488,6 +2492,22 @@ a.project-entry {
 }
 .artifact-row small {
   font-size: 10px;
+}
+.node-artifacts .node-deliverable-preview {
+  display: inline-flex;
+  flex: none;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.node-artifact-history > summary {
+  padding: 7px 0;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
 }
 .artifact-preview {
   min-width: 0;
@@ -2902,6 +2922,15 @@ a.project-entry {
 .reply-timing {
   color: var(--muted);
   font-size: 12px;
+}
+.execution-total strong[data-outcome] {
+  font-weight: 600;
+}
+.execution-total strong[data-outcome="completed"] {
+  color: var(--hui-success);
+}
+.execution-total strong[data-outcome="failed"] {
+  color: var(--hui-error);
 }
 .reply-timing summary {
   display: inline-flex;

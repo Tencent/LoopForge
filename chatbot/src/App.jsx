@@ -177,31 +177,30 @@ const homeStarters = [
     icon: "sparkles",
     tone: "blue",
     title: "快速接入",
-    description: "提供最低限度的鉴权与仓库，用默认角色与 LOOP 立即开始。",
-    steps: ["鉴权", "仓库", "默认 LOOP"],
+    description: "首次派发需求时，先连接项目、仓库和模型，选定默认交付流程。",
+    action: "打开接入向导",
   },
-  // New users asked how to set up where agents run and how roles and LOOPs
-  // work; these two cards start a guided conversation instead of dropping them
-  // on a settings page.
   {
     id: "environment",
     icon: "terminal",
     tone: "violet",
     title: "配置运行环境",
-    description: "助手先查执行机器、镜像和沙箱，再按缺口一步步带你配好。",
-    steps: ["执行机器", "镜像", "沙箱"],
+    description: "需要运行代码时，先检查项目的执行机器、容器镜像和隔离环境。",
+    action: "填入环境检查问题",
+    guidance: "补充要运行的仓库和命令，再发送给助手。",
     prompt:
-      "带我一步步配置运行环境（执行机器、镜像和沙箱）：先查看当前项目已有的执行机器、容器镜像、环境脚本和沙箱，告诉我还缺什么、按什么顺序配、每一步在哪里操作；能由你提交的配置，直接起草出来给我。",
+      "帮我检查当前项目的执行机器、镜像、环境脚本和沙箱，列出缺少的配置，并告诉我在哪里补齐。\n我要运行的仓库和命令：",
   },
   {
     id: "sop",
     icon: "workflow",
     tone: "green",
-    title: "选用 LOOP 与角色",
-    description: "了解产品、前端、后端三套交付 LOOP 和其中的角色，按需求推荐一套。",
-    steps: ["产品", "前端", "后端"],
+    title: "选用交付流程（LOOP）",
+    description: "按需求选用产品、前端或后端流程，了解各步骤由哪些角色完成。",
+    action: "填入流程选择问题",
+    guidance: "补充需求和验收标准，再发送给助手。",
     prompt:
-      "我准备写需求了。平台内置的产品、前端、后端交付 LOOP 分别适合什么场景、好在哪里、里面有哪些角色？请结合当前项目推荐一套，并告诉我怎么绑定和派发第一条需求。我的需求是：",
+      "结合当前项目，帮我从内置的产品、前端和后端交付流程中选一套。请列出各步怎么分工，以及怎样派发和验收。\n我的需求和验收标准：",
   },
 ];
 
@@ -240,7 +239,7 @@ function copiedReply(message, generation, live) {
   }
   return reply;
 }
-function ReplyHeading({ message, steps, deferredActivity }) {
+function ReplyHeading({ message, steps, deferredActivity, outcome }) {
   return (
     <div className="reply-heading">
       <ActivityTrace
@@ -249,12 +248,18 @@ function ReplyHeading({ message, steps, deferredActivity }) {
         finishedAt={message.createdAt}
         interrupted={!!message.unfinished}
         deferredActivity={deferredActivity}
+        outcome={outcome}
       />
     </div>
   );
 }
 function AssistantTurn({ message, steps, deferredActivity, assets, projectId, sessionId, local, readOnly, onCLIInstall }) {
   const reply = parseReply(message);
+  const outcome = message.failure || message.unfinished === "AI 助手生成失败，请稍后重试" ? "failed"
+    : message.unfinished === "生成已停止" ? "cancelled"
+    : message.unfinished ? "interrupted"
+    : reply.stopped ? "cancelled"
+    : message.generationId && !local ? "completed" : "";
   const answer = hasTextSegments(steps)
     ? finalReply(reply.message, steps)
     : message;
@@ -288,12 +293,14 @@ function AssistantTurn({ message, steps, deferredActivity, assets, projectId, se
           startedAt={message.startedAt}
           finishedAt={message.createdAt}
           deferredActivity={deferredActivity}
+          interrupted={!!message.unfinished}
+          outcome={outcome}
           knowledgeReads={message.knowledgeReads}
           knowledgeSummary={knowledgeSummary}
           onCitationClick={handleCitationClick}
         />
       ) : (
-        <ReplyHeading message={message} steps={steps} deferredActivity={deferredActivity} />
+        <ReplyHeading message={message} steps={steps} deferredActivity={deferredActivity} outcome={outcome} />
       )}
       <div className="message-body">
         <RichContent
@@ -325,6 +332,7 @@ function AssistantTurn({ message, steps, deferredActivity, assets, projectId, se
 function LiveMessage({ live, generation, finished = false, local = false, readOnly = false, hasKnowledgeRefs = false, approvals = [] }) {
   const steps = live.activity || [];
   const textual = hasTextSegments(steps);
+  const outcome = finished ? generation?.status : "";
   // A streamed paragraph followed by tool calls stays in the process above;
   // only the paragraph still being written shows as the answer.
   const answer =
@@ -346,6 +354,7 @@ function LiveMessage({ live, generation, finished = false, local = false, readOn
           finishedAt={generation?.updatedAt}
           live={!finished}
           interrupted={finished}
+          outcome={outcome}
           citationsEnabled={hasKnowledgeRefs}
           streaming={!finished}
           approvals={approvals}
@@ -358,6 +367,7 @@ function LiveMessage({ live, generation, finished = false, local = false, readOn
             finishedAt={generation?.updatedAt}
             live={!finished}
             interrupted={finished}
+            outcome={outcome}
             citationProps={{
               citationsEnabled: hasKnowledgeRefs,
               streaming: !finished,
@@ -471,7 +481,8 @@ export default function App() {
     [sessionContext, setSessionContext] = useState(null),
     [dialog, setDialog] = useState(null),
     [issueContextOpen, setIssueContextOpen] = useState(false),
-    [query, setQuery] = useState(""),
+    [searchQuery, setSearchQuery] = useState(""),
+    [transcriptSearch, setTranscriptSearch] = useState(null),
     [archived, setArchived] = useState(false),
     [mineOnly, setMineOnly] = useState(false),
     [collapsedProjects, setCollapsedProjects] = useState({}),
@@ -489,6 +500,8 @@ export default function App() {
     [repositorySelections, setRepositorySelections] = useState({}),
     [uploading, setUploading] = useState(false),
     [runsRefresh, setRunsRefresh] = useState(0),
+    [starterDraft, setStarterDraft] = useState(null),
+    [completedSetupProject, setCompletedSetupProject] = useState(null),
     [quickAccessOpen, setQuickAccessOpen] = useState(
       () => new URLSearchParams(location.search).get("quickAccess") === "1",
     ),
@@ -655,8 +668,9 @@ export default function App() {
   const pinned =
     pins[chat.user?.id] ||
     readJSON(`agentflow.native-chat.pins.${chat.user?.id}`, []);
+  const currentProject = chat.projects.find((p) => p.id === chat.projectId);
   const projectName =
-    chat.projects.find((p) => p.id === chat.projectId)?.name ||
+    currentProject?.name ||
     (chat.projectId && (chat.session?.projectName || chat.projectId)) ||
     "个人对话";
   const sessionLoading = !!chat.activeId && chat.session?.id !== chat.activeId;
@@ -703,15 +717,20 @@ export default function App() {
     }
     void chat.selectProject(id);
   }
-  function useStarter(prompt) {
-    setText(prompt);
+  const currentStarter = starterDraft?.key === draftKey && text.startsWith(starterDraft.prompt)
+    ? starterDraft : null;
+  function useStarter(starter) {
+    const current = (currentStarter ? text.slice(currentStarter.prompt.length) : text).trim();
+    setText(current ? `${starter.prompt}\n${current}` : starter.prompt);
+    setStarterDraft({ ...starter, key: draftKey });
     setMention(null);
     requestAnimationFrame(() => {
-      input.current?.focus();
-      if (input.current) {
-        input.current.style.height = "auto";
-        input.current.style.height = `${Math.min(input.current.scrollHeight, 220)}px`;
-      }
+      const editor = input.current;
+      if (!editor) return;
+      editor.focus();
+      editor.setSelectionRange(editor.value.length, editor.value.length);
+      editor.style.height = "auto";
+      editor.style.height = `${Math.min(editor.scrollHeight, 220)}px`;
     });
   }
   function handleStarter(starter) {
@@ -719,11 +738,12 @@ export default function App() {
       setQuickAccessOpen(true);
       return;
     }
-    if (starter.view) {
-      navigate(starter.view);
+    if (!chat.projectId) {
+      setMenu({ type: "project" });
+      projectPicker.current?.focus();
       return;
     }
-    if (starter.prompt) useStarter(starter.prompt);
+    useStarter(starter);
   }
   function closeQuickAccess() {
     setQuickAccessOpen(false);
@@ -949,7 +969,6 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setDialog({ type: "search" });
-        setQuery("");
       }
       if (
         (e.ctrlKey || e.metaKey) &&
@@ -976,7 +995,6 @@ export default function App() {
   }, [chat.newChat]);
   const closeMenu = () => setMenu(null),
     closeDialog = () => {
-      if (dialog?.type === "search") setQuery("");
       setDialog(null);
     };
   function togglePin(id) {
@@ -1291,7 +1309,6 @@ export default function App() {
     archived,
     mineOnly,
     currentUserId: chat.user?.id,
-    query,
     pinned,
     activeId: chat.activeId,
     hideIdleRuns: true,
@@ -1305,7 +1322,6 @@ export default function App() {
             archived,
             mineOnly,
             currentUserId: chat.user?.id,
-            query,
             pinned,
             activeId: chat.activeId,
             readReplies,
@@ -1322,7 +1338,6 @@ export default function App() {
       archived,
       mineOnly,
       chat.user?.id,
-      query,
       pinned,
       chat.activeId,
       readReplies,
@@ -1330,10 +1345,52 @@ export default function App() {
       chat.busy,
     ],
   );
-  const searchGroups = groupSessionHistory(chat.sessions, chat.projects, {
-    query,
+  const searchOpen = dialog?.type === "search";
+  const searchTerm = searchQuery.trim();
+  const searchUser = chat.user?.isGuest ? null : chat.user?.id;
+  const canSearchMessages = Boolean(searchUser) && [...searchTerm].length >= 2;
+  useEffect(() => {
+    setSearchQuery("");
+    setTranscriptSearch(null);
+  }, [searchUser]);
+  useEffect(() => {
+    if (!searchOpen || !canSearchMessages) return;
+    const request = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const items = await api(`/api/assistant/sessions?${new URLSearchParams({ messageQuery: searchTerm })}`, { signal: request.signal });
+        if (!Array.isArray(items)) throw new Error("Invalid conversation search response");
+        if (!request.signal.aborted) setTranscriptSearch({ searchTerm, searchUser, items, failed: false });
+      } catch {
+        if (!request.signal.aborted) setTranscriptSearch({ searchTerm, searchUser, items: [], failed: true });
+      }
+    }, 250);
+    return () => {
+      clearTimeout(timer);
+      request.abort();
+    };
+  }, [searchOpen, canSearchMessages, searchUser, searchTerm]);
+  const transcriptResult = transcriptSearch?.searchTerm === searchTerm && transcriptSearch.searchUser === searchUser
+    ? transcriptSearch : null;
+  const searchSessions = new Map(searchOpen ? chat.sessions.map((session) => [session.id, session]) : []);
+  const messageMatches = new Set();
+  if (searchOpen && searchTerm) {
+    for (const session of transcriptResult?.items || []) {
+      messageMatches.add(session.id);
+      if (!searchSessions.has(session.id)) searchSessions.set(session.id, session);
+    }
+    const needle = searchTerm.toLocaleLowerCase();
+    for (const session of searchSessions.values()) {
+      if (session.messages?.some((message) => ["user", "assistant"].includes(message.role) && (parseReply(message).message || "").toLocaleLowerCase().includes(needle))) {
+        messageMatches.add(session.id);
+      }
+    }
+  }
+  const searchGroups = searchOpen ? groupSessionHistory([...searchSessions.values()], chat.projects, {
+    query: searchTerm,
     pinned,
-  });
+    messageMatches,
+  }) : [];
   useEffect(() => {
     // A search result or project switch should reveal the selected conversation.
     setCollapsedProjects((previous) => ({
@@ -1450,7 +1507,6 @@ export default function App() {
           }
           setSessionContext(null);
           chat.open(s.id);
-          setQuery("");
           if (innerWidth < 850) setSidebar(false);
         }}
       >
@@ -1786,10 +1842,7 @@ export default function App() {
             </button>
             <IconButton
               label="搜索会话"
-              onClick={() => {
-                setDialog({ type: "search" });
-                setQuery("");
-              }}
+              onClick={() => setDialog({ type: "search" })}
             >
               <HarnessIcon name="search" size={16} />
             </IconButton>
@@ -1937,13 +1990,12 @@ export default function App() {
                     scheduledTaskGroups.map((group) => {
                       const stored = collapsedTasks[group.key];
                       const expanded =
-                        !!query ||
-                        (stored === undefined
+                        stored === undefined
                           ? group.sessions.some((item) => item.id === chat.activeId) ||
                             group.running ||
                             scheduledTaskGroups.indexOf(group) < 3
-                          : !stored);
-                      const showAll = !!query || !!expandedTasks[group.key];
+                          : !stored;
+                      const showAll = !!expandedTasks[group.key];
                       const rows = showAll
                         ? group.sessions
                         : previewSessions(
@@ -2079,7 +2131,7 @@ export default function App() {
                     {sidebarSections.groups.length ? (
                       sidebarSections.groups.map((group) => {
                         const stored = collapsedProjects[`sched:${group.projectId}`];
-                        const expanded = !!query || stored !== true;
+                        const expanded = stored !== true;
                         return (
                           <SidebarSection
                             key={`sched-${group.projectId}`}
@@ -2119,7 +2171,7 @@ export default function App() {
                     title="置顶"
                     icon="pin"
                     count={sidebarSections.pinnedSessions.length}
-                    expanded={!!query || pinnedOpen}
+                    expanded={pinnedOpen}
                     onToggle={() => setPinnedOpen((open) => !open)}
                   >
                     {sidebarSections.pinnedSessions.map((session) =>
@@ -2137,11 +2189,10 @@ export default function App() {
                     {sidebarSections.groups.map((group) => {
                       const stored = collapsedProjects[group.projectId];
                       const expanded =
-                        !!query ||
-                        (stored === undefined
+                        stored === undefined
                           ? group.projectId === chat.projectId || !group.projectId
-                          : !stored);
-                      const showAll = !!query || !!expandedProjects[group.projectId];
+                          : !stored;
+                      const showAll = !!expandedProjects[group.projectId];
                       const sessions = showAll
                         ? group.sessions
                         : previewSessions(
@@ -2569,6 +2620,9 @@ export default function App() {
                   void upload([...e.dataTransfer.files]);
                 }}
               >
+                {!chat.activeId && currentStarter ? (
+                  <p className="home-starter-guidance" role="status">{currentStarter.guidance}</p>
+                ) : null}
                 {!conversationStarted ? (
                 <div className="composer-context">
                   <ExecutionMachinePicker chat={chat} onManage={() => navigate("runners")} />
@@ -2888,6 +2942,11 @@ export default function App() {
         </div>
         {!chat.activeId && !chat.readOnly ? (
           <section className="home-starters" aria-label="可以这样开始">
+            <p className="home-section-heading">
+              {chat.projectId
+                ? "直接描述任务，让助手分析需求、修改代码或整理交付文档。第一次派发时，可按下方顺序准备。"
+                : "直接在上方输入问题。个人对话无法检查项目的仓库和流程，使用下面的项目引导前请先选择或新建项目。"}
+            </p>
             <div className="home-starter-grid">
               {homeStarters.map((starter, index) => (
                 <button
@@ -2912,13 +2971,16 @@ export default function App() {
                   <span className="home-starter-description">
                     {starter.description}
                   </span>
-                  <span className="home-starter-flow" aria-hidden="true">
-                    {starter.steps.map((step) => (
-                      <span key={step}>
-                        <i />
-                        {step}
-                      </span>
-                    ))}
+                  <span className="home-starter-action">
+                    {starter.id === "quick-access" && completedSetupProject && completedSetupProject === chat.projectId
+                      ? "本项目已完成接入 · 查看配置"
+                      : starter.id === "quick-access" && currentProject?.workflowId && currentProject?.defaultRepositoryId
+                        ? "已绑定仓库和流程 · 查看配置"
+                      : currentStarter?.id === starter.id
+                        ? "已填入 · 补充后发送"
+                        : !chat.projectId && starter.id !== "quick-access"
+                          ? "先选择项目"
+                          : starter.action}
                   </span>
                 </button>
               ))}
@@ -3025,12 +3087,16 @@ export default function App() {
                 <HarnessIcon name="search" size={17} />
                 <input
                   autoFocus
-                  aria-label="搜索会话名称"
-                  placeholder="搜索会话名称或项目"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
+                  aria-label="搜索会话标题、项目或消息"
+                  placeholder="搜索标题、项目或消息"
+                  maxLength={120}
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
                 />
               </label>
+              <p className="session-search-scope">搜索所有可见会话，包含个人对话、项目对话和已归档会话。</p>
+              {canSearchMessages && !transcriptResult ? <p className="session-search-scope" role="status">正在搜索消息…</p> : null}
+              {transcriptResult?.failed ? <p className="session-search-scope" role="alert">消息搜索失败，当前显示标题和项目匹配。编辑搜索词可重试。</p> : null}
               <div className="search-results">
                 {searchGroups.map((group) => (
                   <section
@@ -3044,7 +3110,6 @@ export default function App() {
                         onClick={() => {
                           chat.open(s.id);
                           closeDialog();
-                          setQuery("");
                         }}
                       >
                         <HarnessIcon name="new-request" size={16} />
@@ -3053,13 +3118,14 @@ export default function App() {
                           <small>
                             {sessionProjectName(s.projectId, chat.projects)}
                             {s.archived ? " · 已归档" : ""}
+                            {messageMatches.has(s.id) ? " · 消息正文匹配" : ""}
                           </small>
                         </span>
                       </button>
                     ))}
                   </section>
                 ))}
-                {!searchGroups.length ? (
+                {!searchGroups.length && (!canSearchMessages || transcriptResult) ? (
                   <p className="end-label">没有匹配的会话</p>
                 ) : null}
               </div>
@@ -3151,7 +3217,10 @@ export default function App() {
         onCredentialsSaved={chat.refreshCredentials}
         onCompleted={async (nextProjectId) => {
           await chat.refresh();
-          if (nextProjectId) await chat.selectProject(nextProjectId);
+          if (nextProjectId) {
+            await chat.selectProject(nextProjectId);
+            setCompletedSetupProject(nextProjectId);
+          }
         }}
       />
     </div>

@@ -278,17 +278,48 @@ async function revokePersonalToken(id){
 
 
 let commandMatches=[],commandSelectedIndex=0;
+async function commandInProject(projectId,action){
+  if(projectId&&projectId!==state.projectFilter&&(state.data.projects||[]).some(p=>p.id===projectId)){
+    if(!await selectProject(projectId))return;
+  }
+  return action();
+}
 function commandCatalog(){
   const pages=[['collaboration','AI 工作台','和 AI 对话，派发与跟进任务'],['issues','需求列表','查看进度，触发或重试'],['approvals','待我确认','批准或退回卡住的需求'],['observability','统计','用量分析 · Token 与质量'],['settings','个人配置','账号、模型与执行凭据'],['projects','项目配置','项目、成员和仓库'],['bots','通道管理','企业微信、飞书、钉钉机器人通道'],['sops','流程模板','Issue 修复与需求开发'],['runs','运行记录','查看节点日志和产物'],['aiSchedules','定时任务','提示词任务、LOOP 触发与共享任务'],['agents','角色定义','管理角色和能力资产'],['evolution','RSI工作台','诊断问题、运行记录与修复提案'],['mcp','能力资产 · MCP','添加项目级或个人 MCP'],['rules','能力资产 · 规则','当前项目的行为与执行约束'],['skills','能力资产 · 技能','当前项目的技能和附加文件'],['runners','执行机器','用自己的电脑或 CVM 跑任务'],['sandboxes','沙箱管理','隔离方式、Dockerfile 与环境变量'],['guide','访问密钥','创建和撤销访问密钥']].map(([view,title,meta])=>({kind:'页面',title,meta,action:()=>switchView(view)}));
-  const issues=(state.data.issues||[]).map(i=>({kind:'需求',title:i.title,meta:`${i.priority||'—'} · ${issueStatusLabel(i.status)}`,action:()=>openIssueDetail(i.id)}));
-  const runs=sopRuns(state.data.runs).map(r=>({kind:'运行',title:runIssueTitle(r),meta:`${runDisplayStatus(r)} · ${r.workflowSnapshot?.name||r.workflowId}`,action:()=>openRunFromId(r.id)}));
-  const sops=catalogWorkflows().map(w=>({kind:'LOOP',title:w.name,meta:`${w.status==='published'?'已发布':'草稿'} · ${w.nodes?.length||0} 个节点`,action:()=>{state.workflow=clone(w);state.selectedNode=null;switchView('flow')}}));
-  const agents=(state.data.agents||[]).map(a=>({kind:'Agent',title:a.name,meta:a.description||a.id,action:()=>{switchView('agents');openAgentWizard(a)}}));
+  const projects=new Map((state.data.projects||[]).map(project=>[project.id,project]));
+  const projectName=id=>projects.get(id)?.name||(id?lfT('共享来源项目','Shared source project'):lfT('平台','Platform'));
+  const currentOnly=$('#commandScopeFilter')?.value==='project'&&!!state.projectFilter;
+  const ownProject=id=>currentOnly?id===state.projectFilter:!id||projects.has(id);
+  const issues=(state.data.issues||[]).filter(i=>ownProject(i.projectId)).map(i=>({kind:'需求',title:i.title,id:i.id,key:issueKeyFor(i,projects.get(i.projectId)),project:projectName(i.projectId),meta:issueStatusText(i),match:q=>issueMatchesQuery(i,projects.get(i.projectId),q),action:()=>commandInProject(i.projectId,()=>openIssueDetail(i.id))}));
+  const runs=sopRuns(state.data.runs).filter(r=>ownProject(runProjectId(r))).map(r=>({kind:'运行',title:runIssueTitle(r),id:r.id,key:r.id,project:projectName(runProjectId(r)),meta:`${runDisplayStatus(r)} · ${r.workflowSnapshot?.name||r.workflowId}`,action:()=>commandInProject(runProjectId(r),()=>openRunFromId(r.id,{forceRuns:true}))}));
+  const sops=catalogWorkflows().map(w=>({kind:'LOOP',title:w.name,id:w.id,key:w.id,project:projectName(w.projectId),meta:w.status==='archived'?'已归档':w.status==='published'?'已发布':'草稿',action:async()=>{
+    if(!state.workflowDirty)return openSOPDesigner(w.id);
+    if(state.workflow?.id===w.id||await switchFlowWorkflow(w.id))switchView('flow');
+  }}));
+  const agents=(state.data.agents||[]).filter(a=>ownProject(a.projectId)||catalogShared(a.projectId,a.shared)).map(a=>({kind:'Agent',title:a.name,id:a.id,key:a.id,project:projectName(a.projectId),meta:a.description,action:()=>commandInProject(a.projectId,async()=>{await switchView('agents');if(activeViewName()==='agents')openAgentWizard(a)})}));
   const actions=[{kind:'操作',title:'新建 LOOP',meta:'创建流程草稿',action:openSOPWizard}];
   return [...actions,...pages,...issues,...runs,...sops,...agents];
 }
-function openCommandPalette(){const host=$('#commandPalette');host.hidden=false;$('#commandSearch').value='';renderCommandResults();requestAnimationFrame(()=>$('#commandSearch').focus())}
-function closeCommandPalette(){$('#commandPalette').hidden=true}
+let commandOpener,commandLoad;
+function openCommandPalette(){
+  if(!state.data)return;
+  const host=$('#commandPalette');
+  if(host.hidden)commandOpener=document.activeElement;
+  host.hidden=false;
+  $('#commandSearch').value='';
+  if(!commandLoad){
+    const missing=['issues','runs'].filter(key=>!Array.isArray(state.data[key]));
+    if(missing.length){
+      commandLoad=Promise.allSettled(missing.map(async key=>{
+        const items=await api(`/api/${key}`,{silent:true});
+        if(!Array.isArray(state.data[key])&&Array.isArray(items))state.data[key]=items;
+      })).then(()=>{commandLoad=null;if(!host.hidden)renderCommandResults()});
+    }
+  }
+  renderCommandResults();
+  requestAnimationFrame(()=>{if(!host.hidden)$('#commandSearch').focus()});
+}
+function closeCommandPalette(){$('#commandPalette').hidden=true;commandOpener?.focus?.({preventScroll:true})}
 function moveCommandSelection(delta){
   if(!commandMatches.length)return;
   commandSelectedIndex=(commandSelectedIndex+delta+commandMatches.length)%commandMatches.length;
@@ -302,10 +333,15 @@ function highlightCommandSelection(){
 }
 function renderCommandResults(){
   const q=$('#commandSearch').value.trim().toLowerCase();
-  commandMatches=commandCatalog().filter(x=>!q||`${x.kind} ${x.title} ${x.meta}`.toLowerCase().includes(q)).slice(0,12);
+  const project=(state.data.projects||[]).find(p=>p.id===state.projectFilter);
+  const scope=$('#commandScope');
+  const scopeFilter=$('#commandScopeFilter');
+  if(scopeFilter){scopeFilter.querySelector('[value="project"]').disabled=!project;if(!project)scopeFilter.value='all'}
+  if(scope)scope.textContent=project?lfT(`LOOP · ${project.name||project.id} 与共享模板`,`LOOPs · ${project.name||project.id} and shared workflows`):lfT('含共享流程与平台页面','Includes shared workflows and platform pages');
+  commandMatches=commandCatalog().filter(x=>!q||x.match?.(q)||[x.kind,x.title,x.key,x.id,x.project,x.meta,window.lfTranslate?.(x.title)].filter(Boolean).join(' ').toLowerCase().includes(q)).slice(0,12);
   commandSelectedIndex=0;
   $('#commandResults').innerHTML=commandMatches.length
-    ?commandMatches.map((x,i)=>`<button data-command-index="${i}" class="${i===0?'selected':''}"><span class="command-kind">${escapeHTML(x.kind)}</span><span><b>${escapeHTML(x.title)}</b><small>${escapeHTML(x.meta||'')}</small></span><em>↵</em></button>`).join('')
-    :`<div class="command-empty"><b>没有匹配结果</b><span>换一个标题、编号或页面名称试试</span></div>`;
+    ?commandMatches.map((x,i)=>`<button data-command-index="${i}" type="button" class="${i===0?'selected':''}"><span class="command-kind">${escapeHTML(x.kind)}</span><span><b${x.id?' data-i18n-data':''}>${escapeHTML(x.title)}</b><small>${[x.key,x.project,x.meta].filter(Boolean).map((value,index)=>`<span${x.id&&index<2?' data-i18n-skip':''}>${escapeHTML(value)}</span>`).join(' · ')}</small></span><em aria-hidden="true">↵</em></button>`).join('')
+    :commandLoad?`<div class="command-empty" data-i18n-skip>${lfT('正在加载当前范围内的需求与运行…','Loading requirements and runs in this scope…')}</div>`:`<div class="command-empty"><b>没有匹配结果</b><span>换一个标题、编号或页面名称试试</span></div>`;
 }
 function executeCommand(index){const item=commandMatches[index];if(!item)return;closeCommandPalette();item.action()}

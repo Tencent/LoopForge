@@ -213,6 +213,11 @@ func checkoutGit(ctx context.Context, dir string, args ...string) (string, error
 		out, err := run(ctx, dir, WorkspaceCommand{Args: append([]string{"--git-dir=.git", "--work-tree=."}, args...), StdoutOnly: true})
 		return strings.TrimSpace(out), err
 	}
+	out, err := checkoutCommand(ctx, dir, args...).Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+func checkoutCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	base := []string{
 		"--git-dir=" + filepath.Join(dir, ".git"), "--work-tree=" + dir,
 		"-c", "safe.directory=*",
@@ -226,8 +231,7 @@ func checkoutGit(ctx context.Context, dir string, args ...string) (string, error
 	cmd := exec.CommandContext(ctx, "git", append(base, args...)...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_PAGER=cat", "GIT_ASKPASS=", "SSH_ASKPASS=")
-	out, err := cmd.Output()
-	return strings.TrimSpace(string(out)), err
+	return cmd
 }
 
 func uniqueLines(text string) []string {

@@ -496,6 +496,7 @@ func TestCredentialListAndWizard(t *testing.T) {
 const assert = require('node:assert/strict');
 const code = require('node:fs').readFileSync('` + appBundlePath(t) + `', 'utf8');
 const user = {id: 1, gitHubCredentialConfigured: true, codexApiKeyConfigured: true, codexBaseUrl: 'https://proxy.example.com/v1'};
+const lfT = zh => zh;
 const state = {currentUser: {id: 1}, data: {users: [user]}};
 const userById = id => state.data.users.find(u => u.id === id);
 const escapeHTML = v => String(v), toast = () => {};
@@ -791,6 +792,7 @@ func TestGenericTemplateRequirementPreflight(t *testing.T) {
 const assert = require('node:assert/strict');
 const code = require('node:fs').readFileSync('` + appBundlePath(t) + `', 'utf8');
 global.escapeHTML = value => String(value);
+global.lfT = chinese => chinese;
 global.state = {
   currentUser: {id: 7}, projectFilter: 'alpha',
   mcpMarket: [{id: '61', aliases: ['gongfeng'], url: 'https://mcp-gateway.example.com/gongfeng'}],
@@ -808,6 +810,8 @@ assert.deepEqual(rows.map(r => r.ok), [true, false, false]);
 assert.equal(rows[0].fix, 'settings');
 assert.equal(rows[2].fix, 'mcp');
 assert.equal(rows[2].nodeId, 'mr');
+assert.match(rows[1].effect, /可继续运行/);
+assert.match(rows[2].effect, /无法通过工蜂 MCP 创建 MR/);
 state.data.mcpServers = [{scope: 'project', projectId: 'alpha', marketId: '61'}];
 rows = genericRequirementRows(workflow);
 assert.deepEqual(rows.map(r => r.ok), [true, false, true]);
@@ -1195,10 +1199,9 @@ func TestTAPDImportUI(t *testing.T) {
 	projectGroup := strings.Index(page, `<p>项目</p>`)
 	flowGroup := strings.Index(page, `<p>流程与任务</p>`)
 	agentGroup := strings.Index(page, `<p>Agent 能力</p>`)
-	runsNav := strings.Index(page, `data-view="runs"`)
 	projectsNav := strings.Index(page, `data-view="projects"`)
-	if flowGroup < 0 || agentGroup < 0 || !(flowGroup < runsNav && runsNav < agentGroup) {
-		t.Fatal("运行记录 must sit under 流程与任务")
+	if flowGroup < 0 || agentGroup <= flowGroup || !strings.Contains(page[flowGroup:agentGroup], `data-view="runs"`) {
+		t.Fatal("运行记录 also needs an entry under 流程与任务 in settings navigation")
 	}
 	if projectGroup < 0 || !(projectGroup < projectsNav && projectsNav < flowGroup) {
 		t.Fatal("项目配置 must sit under 项目, before 流程与任务")
@@ -2398,8 +2401,11 @@ const nr = {status:'waiting_approval', activity:'等待人工确认', gateResult
   findings:[{title:'合流检查失败', evidence:'build 241981168'}]
 }};
 const html = humanDecisionPanelHTML('run-1','summary',nr,node,[node]);
-assert.match(html, /human-gate-brief/);
-assert.match(html, /需要确认/);
+assert.match(html, /approval-question/);
+assert.match(html, /需要你确认/);
+assert.match(html, /你的答复（可选）/);
+assert.match(html, /<details class="approval-evidence">/);
+assert.ok(html.indexOf('data-approve') < html.indexOf('class="approval-evidence"'), 'questions and actions precede collapsed evidence');
 assert.match(html, /请打开流水线 &lt;build&gt; 判断失败原因/);
 assert.match(html, /Agent 判断依据/);
 assert.match(html, /合流检查 block=true/);
@@ -2410,7 +2416,7 @@ assert.match(html, /合流检查失败/);
 assert.match(html, /build 241981168/);
 assert.match(html, /确认通过，继续下游/);
 const callout = approvalCalloutHTML(node, nr, [node]);
-assert.match(callout, /需要确认/);
+assert.match(callout, /需要你确认/);
 assert.match(callout, /请打开流水线 &lt;build&gt; 判断失败原因/);
 assert.match(callout, /等待人工确认/);
 const bare = humanDecisionPanelHTML('run-1','summary',{status:'waiting_approval'},node,[node]);
@@ -2612,22 +2618,19 @@ func TestCodexStyleLeftMiniRailLayout(t *testing.T) {
 		t.Fatal("#platformRail must sit before .platform-sidebar in DOM")
 	}
 
-	// 2. 左侧小栏只留 4 个日常入口和设置；流程模板、运行记录、定时任务收进设置导航。
-	for _, view := range []string{"collaboration", "observability", "issues", "approvals", "settings"} {
+	// 2. 流程模板、运行记录和其他日常页面可以从左侧小栏直达。
+	for _, view := range []string{"collaboration", "observability", "issues", "approvals", "sops", "runs", "settings"} {
 		needle := `data-view="` + view + `"`
 		sub := page[railIdx:sidebarIdx]
 		if !strings.Contains(sub, needle) {
 			t.Fatalf("#platformRail must contain %s nav button", needle)
 		}
 	}
-	for _, view := range []string{"sops", "runs", "aiSchedules"} {
-		needle := `data-view="` + view + `"`
-		if strings.Contains(page[railIdx:sidebarIdx], needle) {
-			t.Fatalf("#platformRail must not contain %s; it lives in the settings navigation", needle)
-		}
-		if !strings.Contains(page[sidebarIdx:], needle) {
-			t.Fatalf("settings navigation must contain %s", needle)
-		}
+	if strings.Contains(page[railIdx:sidebarIdx], `data-view="aiSchedules"`) || !strings.Contains(page[sidebarIdx:], `data-view="aiSchedules"`) {
+		t.Fatal("scheduled tasks must remain reachable from the settings navigation")
+	}
+	if !strings.Contains(page[railIdx:sidebarIdx], `data-view="sops" data-nav-match="flow"`) {
+		t.Fatal("workflow designer must keep the workflow rail entry selected")
 	}
 	// 图标栏第 2 位仍是统计；需求列表紧跟其后，两者都是日常工作入口。
 	railNav := page[railIdx:sidebarIdx]

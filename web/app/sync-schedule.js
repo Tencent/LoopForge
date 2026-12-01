@@ -441,7 +441,60 @@ function syncScheduleJobTiming(){
     b.setAttribute('aria-selected',on?'true':'false');
   });
   const hint=f.querySelector('[data-schedule-hint]');
-  if(hint)hint.textContent=cron?'东八区 5 段：分 时 日 月 周。例 0 * * * * 每小时，0 9 * * 1-5 工作日 9:00。日和周都填时满足任一即执行，如 0 9 1 * 1 为每月 1 号和每周一。':'按所选间隔循环执行，保存后满一个间隔才首次执行。';
+  if(hint)hint.textContent=cron?lfT('输入 5 段（分、时、日、月、周），例如 0 9 * * 1-5 表示工作日 9:00。','Enter five fields (minute, hour, day, month, weekday). For example, 0 9 * * 1-5 means 9:00 on weekdays.'):lfT('按所选间隔循环执行，首次启用后等待一个完整间隔。','Runs on this interval, starting one full interval after activation.');
+  refreshScheduleTimingPreview();
+}
+let scheduleTimingTimer=0,scheduleTimingRequest;
+function finishScheduleTimingPreview(host,times,zone){
+  const options={dateStyle:'medium',timeStyle:'short',hourCycle:'h23',timeZone:zone};
+  const formatter=new Intl.DateTimeFormat(document.documentElement.lang||undefined,options);
+  const dated=times.map(at=>formatter.format(new Date(at)));
+  host.textContent=dated.length
+    ?lfT(`预计执行时间（${zone||scheduleTimeZoneLabel(new Date(times[0]))}）`, `Estimated runs (${zone||scheduleTimeZoneLabel(new Date(times[0]))})`)+` · ${dated.join(' · ')}`
+    :lfT('一年内没有符合此表达式的执行时间。','This expression has no matching time within the next year.');
+}
+function scheduleCronMeaning(expression){
+  const [minute,hour,day,month,weekday]=expression.split(/\s+/);
+  if([hour,day,month,weekday].every(v=>v==='*')&&/^\d+$/.test(minute)){
+    return lfT(`每小时第 ${Number(minute)} 分钟执行。`,`Runs at minute ${Number(minute)} of every hour.`);
+  }
+  if(day==='*'&&month==='*'&&['*','1-5'].includes(weekday)&&[minute,hour].every(v=>/^\d+$/.test(v))){
+    const time=`${String(Number(hour)).padStart(2,'0')}:${String(Number(minute)).padStart(2,'0')}`;
+    return weekday==='*'?lfT(`每天 ${time} 执行。`,`Runs daily at ${time}.`):lfT(`周一至周五 ${time} 执行。`,`Runs Monday to Friday at ${time}.`);
+  }
+  const bothRestricted=!day.startsWith('*')&&!weekday.startsWith('*');
+  return lfT(`分钟 ${minute} · 小时 ${hour} · 日期 ${day} · 月份 ${month} · 星期 ${weekday}。`,`Minute ${minute} · Hour ${hour} · Day ${day} · Month ${month} · Weekday ${weekday}.`)
+    +(bothRestricted?lfT('日期和星期满足任一即可。',' Either the day or the weekday can match.'):'');
+}
+function refreshScheduleTimingPreview(){
+  clearTimeout(scheduleTimingTimer);
+  scheduleTimingRequest?.abort();
+  const form=$('#scheduleJobForm'),host=form?.querySelector('#scheduleTimingPreview'),meaning=form?.querySelector('#scheduleCronMeaning');
+  if(!host||!meaning)return;
+  host.textContent='';meaning.textContent='';
+  if(form.elements.scheduleMode.value!=='cron'){
+    const seconds=Math.max(30,Number(form.elements.intervalSec.value)||3600);
+    const saved=(state.data.scheduleJobs||[]).find(job=>job.id===form.elements.id.value);
+    const now=Date.now(),next=knownTime(saved?.nextRunAt);
+    const first=saved?.enabled&&!saved.cron&&Number(saved.intervalSec)===seconds&&next&&next.getTime()>now?next.getTime():now+seconds*1000;
+    finishScheduleTimingPreview(host,[first,first+seconds*1000,first+2*seconds*1000]);
+    return;
+  }
+  const expression=form.elements.cron.value.trim();
+  if(!expression)return;
+  const version=scheduleModalVersion;
+  scheduleTimingTimer=setTimeout(async()=>{
+    const controller=new AbortController();scheduleTimingRequest=controller;
+    try{
+      const preview=await api(`/api/schedule-jobs/cron-preview?cron=${encodeURIComponent(expression)}`,{silent:true,signal:controller.signal});
+      if(controller.signal.aborted||version!==scheduleModalVersion||!Array.isArray(preview?.next))return;
+      meaning.textContent=scheduleCronMeaning(expression);
+      finishScheduleTimingPreview(host,preview.next,preview.timezone);
+    }catch(error){
+      if(controller.signal.aborted||version!==scheduleModalVersion)return;
+      host.textContent=lfT(`无法预览：${error.message}`,'Preview unavailable. Check the Cron expression and try again.');
+    }
+  },250);
 }
 function syncScheduleJobKind(){
   const f=$('#scheduleJobForm');if(!f)return;
@@ -532,6 +585,8 @@ function projectTriggerJob(){return scheduleJobsInView(state.data.scheduleJobs,s
 function resetScheduleJobForm(){fillScheduleJobForm(scheduleEditorKind==='dispatch'?(projectTriggerJob()||{}):{})}
 function closeScheduleJobModal(){
   scheduleModalVersion++;
+  clearTimeout(scheduleTimingTimer);
+  scheduleTimingRequest?.abort();
   const modal=$('#scheduleModal');
   if(!modal.classList.contains('open'))return;
   // A menu left open behind a closed editor would swallow the next Esc.
@@ -1007,12 +1062,14 @@ async function runScheduleJob(id,{openAfterRun=false,stayInModal=false}={}){
 }
 async function deleteScheduleJob(id){
   const job=(state.data.scheduleJobs||[]).find(j=>j.id===id);
-  const label=job?.skipDispatch?'AI 定时任务':'触发配置';
-  if(!await afConfirm({title:`删除${label}`,message:`确定删除这个${label}吗？此操作不可恢复。`,confirmText:'确认删除',isDanger:true}))return;
+  const assistant=job?.skipDispatch;
+  const title=assistant?lfT('删除 AI 定时任务','Delete scheduled AI task'):lfT('删除触发配置','Delete trigger configuration');
+  const message=assistant?lfT('确定删除这条 AI 定时任务吗？此操作不可恢复。','Permanently delete this scheduled AI task?'):lfT('确定删除此触发配置吗？此操作不可恢复。','Permanently delete this trigger configuration?');
+  if(!await afConfirm({title,message,confirmText:'确认删除',danger:true}))return;
   try{
     await api(`/api/schedule-jobs/${encodeURIComponent(id)}`,{method:'DELETE'});
     state.data.scheduleJobs=(state.data.scheduleJobs||[]).filter(j=>j.id!==id);
-    resetScheduleJobForm();renderScheduleJobs();toast(`${label}已删除`);
+    resetScheduleJobForm();renderScheduleJobs();toast(assistant?lfT('AI 定时任务已删除','Scheduled AI task deleted'):lfT('触发配置已删除','Trigger configuration deleted'));
   }catch(err){toast(err.message)}
 }
 async function refreshSyncStatus(){try{const wasSyncing=!!state.data.syncing,[status,jobs]=await Promise.all([api('/api/sync/status',{silent:true}),api('/api/schedule-jobs',{silent:true})]);state.data.syncLogs=status.logs||[];state.data.syncing=status.syncing||false;state.data.syncConfig=status.config||state.data.syncConfig;state.data.scheduleJobs=jobs||[];renderSync();if(wasSyncing&&!state.data.syncing)await refreshIssues()}catch(e){if(!state.data.syncing)$('#syncBadge').textContent='连接异常'}}

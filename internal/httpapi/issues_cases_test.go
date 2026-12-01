@@ -27,7 +27,7 @@ func TestIssueRouteLifecycleBranches(t *testing.T) {
 		want         int
 	}{
 		{http.MethodGet, "/api/issues/cvb-issue", nil, 200},
-		{http.MethodPost, "/api/issues/cvb-issue/comments", map[string]any{"body": ""}, 200},
+		{http.MethodPost, "/api/issues/cvb-issue/comments", map[string]any{"body": ""}, http.StatusBadRequest},
 		{http.MethodPost, "/api/issues/cvb-issue/comments", map[string]any{"body": "hello"}, 200},
 		{http.MethodGet, "/api/issues/cvb-issue/runs", nil, 200},
 		{http.MethodPost, "/api/issues/cvb-issue/clarification", map[string]any{"ready": true}, 400},
@@ -135,6 +135,9 @@ func TestIssuesMoreDirectHelpers(t *testing.T) {
 	}
 	if detail := issueChangeDetail(before, after); !strings.Contains(detail, "状态") || !strings.Contains(detail, "优先级") {
 		t.Fatalf("incomplete change detail: %q", detail)
+	}
+	if detail := issueChangeDetail(before, after); !strings.Contains(detail, "标题 old → new") || !strings.Contains(detail, `描述 "old" → "new"`) || !strings.Contains(detail, "优先级 low → high") {
+		t.Fatalf("missing before-and-after values: %q", detail)
 	}
 	after.TapdID, after.BaseBranch = "", ""
 	if detail := issueChangeDetail(before, after); !strings.Contains(detail, "清除") || !strings.Contains(detail, "自动新建") {

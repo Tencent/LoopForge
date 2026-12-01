@@ -70,6 +70,8 @@ func (r *AnalyticsRepo) analyticsDashboard(filter domain.AnalyticsFilter, runs [
 			point(date).FailedRuns++
 		}
 		if run.Status == "succeeded" || run.Status == "failed" || run.Status == "cancelled" {
+			d.Performance.FinishedRuns++
+			point(date).Performance.FinishedRuns++
 			if elapsed := runExecutionDuration(run); elapsed > 0 {
 				durations = append(durations, elapsed)
 				periodDurations[date] = append(periodDurations[date], elapsed)

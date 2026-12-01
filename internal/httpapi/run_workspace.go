@@ -20,6 +20,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/gitwork"
 	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
@@ -196,7 +197,7 @@ func (h *runsHandlers) runWorkspace(c *gin.Context) {
 				return
 			}
 		}
-		h.respondWorkspaceUnavailable(c, run, owner, http.StatusGone, "工作区已回收；有保存的快照时可按需恢复，空闲 1 小时后再次回收", true)
+		h.respondWorkspaceUnavailable(c, run, owner, http.StatusGone, "工作区已回收。有保存的快照时可按需恢复，达到空闲时限后会再次回收", true)
 		return
 	}
 	if runnerID != "" {
@@ -282,6 +283,10 @@ func (h *runsHandlers) runWorkspace(c *gin.Context) {
 		}
 		c.JSON(http.StatusOK, gin.H{"id": strings.TrimSpace(c.Query("id")), "files": files})
 	case "/api/runs/:id/workspace/diff":
+		if c.Query("base") == "recorded" {
+			c.JSON(http.StatusOK, gitwork.WorkspaceReviewDiff(c.Request.Context(), root, run.RepositoryContexts()))
+			return
+		}
 		path := strings.TrimSpace(c.Query("path"))
 		diff, truncated, err := readWorkspaceDiff(c.Request.Context(), root, run, path)
 		if err != nil {
@@ -401,6 +406,9 @@ func (h *runsHandlers) proxyRunnerWorkspace(c *gin.Context, run, owner domain.Ru
 		operation = domain.RunnerWorkspaceOperationCommit
 	case "/api/runs/:id/workspace/diff":
 		operation = domain.RunnerWorkspaceOperationDiff
+		if c.Query("base") == "recorded" {
+			operation = domain.RunnerWorkspaceOperationReviewDiff
+		}
 	case "/api/runs/:id/workspace/search":
 		operation = domain.RunnerWorkspaceOperationSearch
 	default:

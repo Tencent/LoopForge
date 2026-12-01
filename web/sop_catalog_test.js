@@ -7,7 +7,7 @@ const sopsSrc = fs.readFileSync(process.argv[2], 'utf8');
 const dashboardsSrc = fs.readFileSync(process.argv[3], 'utf8');
 const metricHealthStart = dashboardsSrc.indexOf('function metricHealth(');
 assert.ok(metricHealthStart >= 0, 'metricHealth not found');
-const metricHealthSrc = dashboardsSrc.slice(metricHealthStart, dashboardsSrc.indexOf('\n', metricHealthStart));
+const metricHealthSrc = dashboardsSrc.slice(metricHealthStart);
 
 const frames = [];
 const ctx = {
@@ -85,7 +85,8 @@ assert.ok(!adopted.includes('data-adopt-generic'), adopted);
 const ownMenu = ctx.sopCardMenuHTML(wf('own'));
 assert.ok(ownMenu.includes('data-share-workflow="own"') && ownMenu.includes('共享给其他项目'), ownMenu);
 assert.ok(ownMenu.includes('class="issue-popover-item danger" data-sop-action="delete" data-delete-workflow="own"'), ownMenu);
-assert.strictEqual(count(ownMenu, 'role="menuitem"'), 2, ownMenu);
+assert.strictEqual(count(ownMenu, 'role="menuitem"'), 4, ownMenu);
+assert.ok(ownMenu.includes('data-archive-workflow="own"') && ownMenu.includes('data-workflow-dependencies="own"'));
 assert.ok(ctx.sopCardMenuHTML(wf('own-shared')).includes('取消共享'));
 ctx.admin = false;
 let genMenu = ctx.sopCardMenuHTML(wf('gen'));
@@ -100,6 +101,8 @@ const tone = (m, live = 0) => ctx.sopHealthTone(ctx.metricHealth(m, live)).tone;
 assert.strictEqual(tone({ totalRuns: 3 }, 1), 'info');
 assert.ok(ctx.sopHealthBadge(ctx.metricHealth({}, 1)).includes('sop-lamp'), 'running breathes');
 assert.strictEqual(tone({ totalRuns: 3, waitingRuns: 1 }), 'warn');
+assert.ok(ctx.sopCatalogCard(wf('own'), new Map(), [{workflowId:'own',status:'waiting'}]).includes('待确认'));
+assert.ok(adopted.includes('平台版 v2') && adopted.includes('项目副本草稿'));
 assert.strictEqual(tone({ totalRuns: 3, succeededRuns: 3 }), 'success');
 assert.strictEqual(tone({ totalRuns: 3, failedRuns: 1, succeededRuns: 2, lastRunStatus: 'failed' }), 'error');
 assert.strictEqual(tone({ totalRuns: 2, cancelledRuns: 2 }), 'error');

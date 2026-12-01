@@ -1748,7 +1748,7 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 		inv, err = prepareAssistantClaudeInvocation(engineOpts)
 	case assistantEngineCodex:
 		if !req.RunnerLogin {
-			engineOpts.User = runtime.ProviderCredential{APIKey: user.CodexAPIKey, BaseURL: user.CodexBaseURL}
+			engineOpts.User = runtime.ProviderCredential{APIKey: user.CodexAPIKey, BaseURL: user.CodexBaseURL, Models: user.CodexModels}
 		}
 		inv, err = prepareAssistantCodexInvocation(engineOpts)
 	default:

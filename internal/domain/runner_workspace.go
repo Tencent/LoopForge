@@ -26,6 +26,7 @@ const (
 	RunnerWorkspaceOperationTree              = "tree"
 	RunnerWorkspaceOperationFile              = "file"
 	RunnerWorkspaceOperationDiff              = "diff"
+	RunnerWorkspaceOperationReviewDiff        = "review_diff"
 	RunnerWorkspaceOperationSearch            = "search"
 	RunnerWorkspaceOperationLog               = "log"
 	RunnerWorkspaceOperationCommit            = "commit"

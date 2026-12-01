@@ -235,6 +235,9 @@ type AnalyticsBreakdown struct {
 	RetryRate    float64 `json:"retryRate,omitempty"`
 	FailedNodes  int     `json:"failedNodes,omitempty"`
 	ReworkNodes  int     `json:"reworkNodes,omitempty"`
+	// NodeStatuses includes scheduled nodes before their first attempt.
+	NodeStatuses map[string]int `json:"nodeStatuses,omitempty"`
+	StartedNodes int            `json:"startedNodes"`
 
 	// 模型与编排画像。
 	Model     string            `json:"model,omitempty"`

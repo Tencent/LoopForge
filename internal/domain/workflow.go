@@ -188,9 +188,12 @@ type WorkflowDefinition struct {
 	MetricCategory string `json:"metricCategory,omitempty"`
 	// SOPLane 是受控的角色链标签（产品/前端/后端/修复），一条需求上可并列多条。
 	// 和 MetricCategory 正交：category 回答「需求还是 Bug」，lane 回答「哪条角色链」。
-	SOPLane      string                `json:"sopLane,omitempty"`
-	Generic      bool                  `json:"generic,omitempty"`
-	Requirements []WorkflowRequirement `json:"requirements,omitempty"`
+	SOPLane string `json:"sopLane,omitempty"`
+	Generic bool   `json:"generic,omitempty"`
+	// SourceTemplateVersion records the platform version at copy time. Older
+	// copies only have the generic-source tag and leave the version unset.
+	SourceTemplateVersion int                   `json:"sourceTemplateVersion,omitempty"`
+	Requirements          []WorkflowRequirement `json:"requirements,omitempty"`
 	// SandboxSnapshot is populated only on Run.WorkflowSnapshot. It freezes
 	// the resolved profile plus Dockerfile/environment payload so retries can
 	// reconstruct the original environment after catalog definitions change.

@@ -1,7 +1,7 @@
 // Pan/zoom viewport for the flow designer canvas. Node positions stay in
 // logical canvas coordinates; only #canvasStage is transformed.
 const flowViewport=(()=>{
-  const MIN=.25,MAX=2,GRID=18,NODE_W=244,NODE_H=132,PAL_W=256,PAL_MINI=48,MINIMAP_KEY='agentflow.flowMinimap';
+  const MIN=.05,MAX=2,GRID=18,NODE_W=244,NODE_H=132,PAL_W=256,PAL_MINI=48,MINIMAP_KEY='agentflow.flowMinimap';
   const vp={x:40,y:40,zoom:1};
   let fittedId=null,autoCollapsed=false,animTimer=0,bound=false,onBlankClick=null,minimapRaf=0,drawerFitRaf=0;
   const byId=id=>document.getElementById(id);
@@ -50,8 +50,9 @@ const flowViewport=(()=>{
     return {x:x0,y:y0,w:x1-x0,h:y1-y0};
   }
   function fit(opts={}){
-    const smooth=opts.smooth!==false,pad=opts.padding??72,v=visible();
+    const smooth=opts.smooth!==false,v=visible();
     if(!v.w||!v.h)return;
+    const pad=Math.min(opts.padding??40,v.w*.12,v.h*.12);
     const b=bounds();
     if(!b){vp.zoom=1;vp.x=40;vp.y=40;apply(smooth);return}
     vp.zoom=clamp(Math.min(opts.maxZoom??1,(v.w-pad*2)/b.w,(v.h-pad*2)/b.h));
@@ -66,7 +67,7 @@ const flowViewport=(()=>{
       drawerFitRaf=0;
       fit({smooth:false});
       // The palette can change width when the drawer opens or closes.
-      if(palette?.getAnimations().some(a=>a.transitionProperty==='width'&&a.playState==='running')){
+      if(palette?.getAnimations?.().some(a=>a.transitionProperty==='width'&&a.playState==='running')){
         drawerFitRaf=requestAnimationFrame(update);
       }
     };
@@ -136,7 +137,7 @@ const flowViewport=(()=>{
   // Called after every canvas render; fits once per opened workflow.
   function afterRender(){
     const id=state.workflow?.id||null,c=canvas();
-    if(id&&id!==fittedId&&c&&c.clientWidth){fittedId=id;requestAnimationFrame(()=>fit({smooth:false}))}
+    if(id&&id!==fittedId&&c?.clientWidth&&c?.clientHeight){fittedId=id;requestAnimationFrame(()=>fit({smooth:false}))}
     else renderMinimap();
   }
   function bind(opts={}){
@@ -171,8 +172,13 @@ const flowViewport=(()=>{
       mm.onpointermove=e=>{if(down)go(e)};
       mm.onpointerup=mm.onpointercancel=()=>{down=false};
     }
-    const body=byId('flowBody');
-    if(body&&typeof ResizeObserver==='function')new ResizeObserver(()=>{layoutTight();renderMinimap()}).observe(body);
+    if(typeof ResizeObserver==='function'){
+      new ResizeObserver(()=>{
+        layoutTight();
+        if(byId('flowStageWrap')?.classList.contains('ai-open'))fitAfterDrawerChange();
+        else renderMinimap();
+      }).observe(c);
+    }
     apply();
   }
   return {toWorld,zoomBy,setZoom,fit,fitAfterDrawerChange,centerOn,reveal,reset,apply,layoutTight,freeSpot,afterRender,bind,paletteToggled,renderMinimap,

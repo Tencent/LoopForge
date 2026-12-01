@@ -762,7 +762,7 @@ describe("App", () => {
 
   test("renders the ready empty state and opens primary controls", async () => {
     const user = userEvent.setup();
-    render(<App />);
+    const view = render(<App />);
 
     expect(screen.getByText("快速接入")).toBeInTheDocument();
     const settings = screen.queryByLabelText("设置");
@@ -775,11 +775,25 @@ describe("App", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     // With no project the picker is highlighted so newcomers notice it.
     expect(screen.getByLabelText("选择项目")).toHaveClass("is-unset");
+    expect(screen.getByText(/个人对话无法检查项目的仓库和流程/)).toBeInTheDocument();
     await user.click(screen.getByText("配置运行环境"));
-    expect(screen.getByRole("textbox").value).toMatch(/^带我一步步配置运行环境（执行机器、镜像和沙箱）/);
+    expect(screen.getByRole("listbox", { name: "项目" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox").value).toBe("");
     expect(screen.queryByText("接入测试环境")).not.toBeInTheDocument();
-    await user.click(screen.getByText("选用 LOOP 与角色"));
-    expect(screen.getByRole("textbox").value).toMatch(/产品、前端、后端交付 LOOP/);
+    fireEvent.keyDown(document, { key: "Escape" });
+    const previousProject = chat.projectId;
+    try {
+      chat.projectId = "p1";
+      view.rerender(<App />);
+      await user.click(screen.getByText("配置运行环境"));
+      expect(screen.getByRole("textbox").value).toMatch(/^帮我检查当前项目的执行机器/);
+      expect(screen.getByText(/补充要运行的仓库和命令，再发送给助手/)).toBeInTheDocument();
+      await user.click(screen.getByText("选用交付流程（LOOP）"));
+      expect(screen.getByRole("textbox").value).toMatch(/产品、前端和后端交付流程/);
+      expect(chat.send).not.toHaveBeenCalled();
+    } finally {
+      chat.projectId = previousProject;
+    }
   });
 
   test("questions and replies show when they were sent, and the header switches project", async () => {
@@ -912,7 +926,10 @@ describe("App", () => {
     await user.click(await screen.findByLabelText("筛选会话"));
     await user.click(screen.getByText("已归档"));
     await user.click(screen.getByLabelText("搜索会话"));
-    await user.type(screen.getByLabelText("搜索会话名称"), "已有");
+    await user.type(screen.getByLabelText("搜索会话标题、项目或消息"), "已有");
+    fireEvent.keyDown(document, { key: "Escape" });
+    await user.click(screen.getByLabelText("搜索会话"));
+    expect(screen.getByLabelText("搜索会话标题、项目或消息")).toHaveValue("已有");
     fireEvent.keyDown(document, { key: "Escape" });
     fireEvent.keyDown(document, { key: ",", ctrlKey: true });
     expect(screen.getByText("个人配置与模型凭据")).toBeInTheDocument();

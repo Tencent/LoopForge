@@ -15,7 +15,8 @@ function jumpBind(host){if(!host)return;host.querySelectorAll('[data-jump],[data
 function openRunFromId(id,opts={}){
   const issueId=issueIdForRun(id);
   if(!opts.forceRuns&&issueId){openIssueDetail(issueId,opts.tab||'sop');return}
-  switchView('runs');
+  const navigation=switchView('runs');
+  if(navigation?.then)return navigation.then(()=>{if(activeViewName()==='runs')showRunDetail(id)});
   showRunDetail(id);
 }
 function updateApprovalBadge(){
@@ -154,17 +155,19 @@ function credentialCatalogModels(value){
   return (Array.isArray(value)?value:[]).map(model=>{
     const id=String(model?.id||'').trim(),name=String(model?.name||'').trim();
     const metadata={
+      ...(model?.contextWindow!=null?{contextWindow:Number(model.contextWindow)}:{}),
       ...(model?.efforts?{efforts:model.efforts,defaultEffort:model.defaultEffort}:{}),
       ...(Array.isArray(model?.reasoningEfforts)?{reasoningEfforts:model.reasoningEfforts}:{}),
       ...(Array.isArray(model?.discoveredReasoningEfforts)?{discoveredReasoningEfforts:model.discoveredReasoningEfforts}:{}),
     };
     return {id,name:name===id?'':name,...metadata};
-  }).filter(model=>model.id||model.name);
+  }).filter(model=>model.id||model.name||model.contextWindow!=null);
 }
 function credentialCatalogStored(models){return credentialCatalogModels(models).map(({name,...model})=>name?{...model,name}:model)}
 function credentialCatalogKey(models){
   return JSON.stringify(credentialCatalogModels(models).map(model=>[
     model.id,model.name,
+    model.contextWindow??null,
     model.reasoningEfforts?.slice().sort()??null,
     model.discoveredReasoningEfforts?.slice().sort()??null,
     Object.entries(model.efforts||{}).sort(([a],[b])=>a.localeCompare(b)),model.defaultEffort||'',
@@ -173,14 +176,17 @@ function credentialCatalogKey(models){
 function credentialCatalogError(models){
   const seen=new Set();
   if(models.length>CREDENTIAL_CATALOG_MAX)return {index:CREDENTIAL_CATALOG_MAX,error:`模型目录最多 ${CREDENTIAL_CATALOG_MAX} 个`};
-  for(const [index,{id='',name=''}] of models.entries()){
-    const model={id,name};
-    if(!model.id)return {index,field:'id',error:'模型 ID 不能为空'};
-    if(model.id.length>128)return {index,field:'id',error:'模型 ID 不能超过 128 个字符'};
-    if(/[\s"'`\\\u0000-\u001f\u007f]/.test(model.id))return {index,field:'id',error:`模型 ID「${model.id}」不能包含空格、引号或反斜杠`};
-    if(seen.has(model.id))return {index,field:'id',error:`模型 ID「${model.id}」重复`};
-    if([...model.name].length>64)return {index,field:'name',error:'显示名称不能超过 64 个字符'};
-    seen.add(model.id);
+  for(const [index,model] of models.entries()){
+    const {id='',name=''}=model;
+    if(!id)return {index,field:'id',error:'模型 ID 不能为空'};
+    if(id.length>128)return {index,field:'id',error:'模型 ID 不能超过 128 个字符'};
+    if(/[\s"'`\\\u0000-\u001f\u007f]/.test(id))return {index,field:'id',error:`模型 ID「${id}」不能包含空格、引号或反斜杠`};
+    if(seen.has(id))return {index,field:'id',error:`模型 ID「${id}」重复`};
+    if([...name].length>64)return {index,field:'name',error:'显示名称不能超过 64 个字符'};
+    if(model.contextWindow!=null&&(!Number.isInteger(model.contextWindow)||model.contextWindow<1||model.contextWindow>100000000)){
+      return {index,field:'contextWindow',error:lfT('上下文大小须为 1 到 100,000,000 之间的整数。','Context size must be a whole number between 1 and 100,000,000.')};
+    }
+    seen.add(id);
   }
   return null;
 }
@@ -221,9 +227,10 @@ function refreshCredentialCatalogEfforts(catalog){
     });
   });
 }
-function credentialCatalogRowHTML(model={},engine=''){
+function credentialCatalogRowHTML(model={},engine='',contextWindow=engine==='codex'){
   const metadata=` data-catalog-metadata="${escapeHTML(JSON.stringify(credentialCatalogModels([model])[0]||{}))}"`;
-  return `<li class="credential-catalog-row" data-catalog-row${metadata}><button type="button" class="credential-catalog-grip" data-catalog-grip aria-label="拖动排序，也可以按 ↑ ↓ 移动">${credentialGlyph('grip',14)}</button><span class="credential-input is-plain"><input class="credential-mono" data-catalog-field="id" value="${escapeHTML(model.id||'')}" placeholder="模型 ID，如 gpt-5.5" aria-label="模型 ID" autocomplete="off" spellcheck="false"></span><span class="credential-input is-plain"><input data-catalog-field="name" value="${escapeHTML(model.name||'')}" placeholder="显示名称（可选）" aria-label="显示名称" autocomplete="off"></span><button type="button" class="credential-btn ghost icon danger credential-ink" data-catalog-act="remove" aria-label="移除模型">${credentialGlyph('trash',14)}</button>${credentialCatalogEffortHTML(model,engine)}</li>`;
+  const context=contextWindow?`<label class="credential-catalog-context">${lfT('上下文大小（Token）','Context size (tokens)')}<input type="number" class="credential-mono" min="1" max="100000000" step="1" data-catalog-field="contextWindow" value="${escapeHTML(model.contextWindow??'')}" placeholder="${lfT('Codex 默认','Codex default')}"></label>`:'';
+  return `<li class="credential-catalog-row" data-catalog-row${metadata}><button type="button" class="credential-catalog-grip" data-catalog-grip aria-label="拖动排序，也可以按 ↑ ↓ 移动">${credentialGlyph('grip',14)}</button><span class="credential-input is-plain"><input class="credential-mono" data-catalog-field="id" value="${escapeHTML(model.id||'')}" placeholder="模型 ID，如 gpt-5.5" aria-label="模型 ID" autocomplete="off" spellcheck="false"></span><span class="credential-input is-plain"><input data-catalog-field="name" value="${escapeHTML(model.name||'')}" placeholder="显示名称（可选）" aria-label="显示名称" autocomplete="off"></span><button type="button" class="credential-btn ghost icon danger credential-ink" data-catalog-act="remove" aria-label="移除模型">${credentialGlyph('trash',14)}</button>${credentialCatalogEffortHTML(model,engine)}${context}</li>`;
 }
 function credentialCatalogCopy(mode,kind){
   const name=kind?.name||'该 CLI';
@@ -246,7 +253,7 @@ function credentialCatalogHTML(kind,user,{runnerLogin=false,label='模型目录'
     <div class="credential-catalog-body" data-catalog-body>
     <div class="credential-catalog-head"><div>${label?`<b>${escapeHTML(label)}</b>`:''}<small data-catalog-count>${credentialCatalogCountText(models.length)}</small></div><div>${runnerLogin?'':'<button type="button" class="credential-btn secondary credential-ink" data-catalog-act="connection">测试连接</button>'}<button type="button" class="credential-btn secondary credential-ink" data-catalog-act="probe">${credentialGlyph('download',14)}<span>获取可用模型</span></button><button type="button" class="credential-btn secondary credential-ink" data-catalog-act="add"><span class="credential-turn">${credentialGlyph('plus',14)}</span><span>添加模型</span></button></div></div>
     <div class="credential-catalog-probe" data-catalog-probe hidden></div>
-    <ol class="credential-catalog-list" data-catalog-list${empty?' hidden':''}>${models.map(model=>credentialCatalogRowHTML(model,kind.models.engine)).join('')}</ol>
+    <ol class="credential-catalog-list" data-catalog-list${empty?' hidden':''}>${models.map(model=>credentialCatalogRowHTML(model,kind.models.engine,!runnerLogin&&kind.models.engine==='codex')).join('')}</ol>
     <div class="credential-catalog-empty" data-catalog-empty${empty?'':' hidden'}>${credentialGlyph('layers',16)}<div><b data-catalog-empty-title>${escapeHTML(copy.title)}</b><small data-catalog-empty-detail>${credentialCatalogDetailHTML(mode,kind,protocol)}</small></div></div>
     <div class="credential-catalog-foot" data-catalog-foot${empty?' hidden':''}><button type="button" class="credential-btn link credential-ink" data-catalog-act="reset">${credentialGlyph('undo',13)}<span>恢复默认</span></button><small data-catalog-reset-note>${escapeHTML(copy.reset)}</small></div>
     </div>
@@ -263,6 +270,11 @@ function credentialCatalogRowModel(row){
   if(mode){
     delete model.reasoningEfforts;
     if(mode.value==='custom')model.reasoningEfforts=[...row.querySelectorAll('[data-catalog-effort]:checked')].map(input=>input.dataset.catalogEffort);
+  }
+  const context=row.querySelector('[data-catalog-field="contextWindow"]');
+  if(context){
+    delete model.contextWindow;
+    if(context.value!=='')model.contextWindow=Number(context.value);
   }
   return model;
 }
@@ -311,7 +323,7 @@ function resetCredentialCatalog(row){
 }
 function addCredentialCatalogRow(catalog,model={}){
   const list=catalog.querySelector('[data-catalog-list]');
-  list.insertAdjacentHTML('beforeend',credentialCatalogRowHTML(model,catalog.dataset.catalogEngine));
+  list.insertAdjacentHTML('beforeend',credentialCatalogRowHTML(model,catalog.dataset.catalogEngine,catalog.dataset.catalogMode!=='runner'&&catalog.dataset.catalogEngine==='codex'));
   const row=list.lastElementChild;
   hydrateCredentialIcons(row);
   credentialCatalogChanged(catalog);
@@ -715,7 +727,7 @@ function credentialRuntimeStatus(kind) {
 function credentialRowMainHTML(kind,user){
   const managed=!!kind.dialog,on=credentialConfigured(kind,user),open=on&&credentialUI().open===kind.key,status=credentialStatus(kind,user);
   const end=on&&!managed
-    ?`${kind.key==='gitToken'?`${credentialBadgeHTML(status)}<span class="credential-tip" data-tip="重新校验"><button type="button" class="credential-btn ghost icon credential-ink git-token-verify" data-credential-act="verify" aria-label="重新校验"${status==='busy'?' disabled':''}>${credentialGlyph('refresh',15)}</button></span>`:''}<span class="credential-row-action" aria-hidden="true"><span data-credential-fold-label>${open?'收起':'编辑'}</span><span class="credential-chevron">${credentialGlyph('chevron-down',14)}</span></span>`
+    ?`${credentialBadgeHTML(status)}${kind.key==='gitToken'?`<span class="credential-tip" data-tip="重新校验"><button type="button" class="credential-btn ghost icon credential-ink git-token-verify" data-credential-act="verify" aria-label="重新校验"${status==='busy'?' disabled':''}>${credentialGlyph('refresh',15)}</button></span>`:''}<span class="credential-row-action" aria-hidden="true"><span data-credential-fold-label>${open?'收起':'编辑'}</span><span class="credential-chevron">${credentialGlyph('chevron-down',14)}</span></span>`
     :`${credentialBadgeHTML(status)}<button type="button" class="credential-btn secondary credential-ink" data-credential-act="setup"${managed?' aria-haspopup="dialog"':''}>${managed?kind.action:'去配置'}<span class="credential-nudge">${credentialGlyph('chevron-right',13)}</span></button>`;
   const interaction=managed?'':` role="button" tabindex="0"${on?` aria-expanded="${open}"`:''}`;
   const preferred=credentialDefaultsExecutor(credentialUI().catalog);
@@ -758,7 +770,7 @@ function credentialGroupHTML(group,user){
   return `<section class="credential-group" data-credential-group="${group.id}" aria-labelledby="credential-group-${group.id}">
     <header class="credential-group-title">
       <h2 id="credential-group-${group.id}" class="credential-group-heading">${group.name}</h2>
-      ${git?`<p class="credential-group-note"${scope?'':' hidden'}>按仓库地址的协议、主机和端口匹配</p>`:''}
+      <p class="credential-group-note">${git?(scope?lfT('按仓库地址的协议、主机和端口匹配','Matches the protocol, host, and port of your repository URL'):lfT('访问私有仓库或推送代码时，配置该仓库对应的授权。','Set up authorization for a repository when you need private access or to push code.')):lfT('先选一个可用的执行器。可填写 API Key、在执行机器上登录，或使用管理员开放的共享 CodeBuddy 模型。','Start with one executor. Use an API key, sign in on a runner, or select a shared CodeBuddy model if an administrator has enabled one.')}</p>
     </header>
     <div class="credential-group-body">
       <div class="credential-rows">${kinds.map(kind=>credentialRowHTML(kind,user)).join('')}${git?'<div data-credential-git-rows></div>':''}</div>
@@ -1352,7 +1364,7 @@ function credentialWizardSecretHint(kind,wizard,validity=credentialWizardValid(w
 }
 function credentialWizardStepOneHTML(user){
   const wizard=credentialWizard,all=CREDENTIAL_KINDS.every(kind=>credentialConfigured(kind,user));
-  const groups=CREDENTIAL_GROUPS.map(group=>`<p class="credential-opt-label">${escapeHTML(group.name)}</p><div class="credential-opts" role="radiogroup" aria-label="${escapeHTML(group.name)}">${CREDENTIAL_KINDS.filter(kind=>kind.group===group.id).map((kind,index)=>{
+  const groups=CREDENTIAL_GROUPS.filter(group=>!wizard.direct||group.id==='model').map(group=>`<p class="credential-opt-label">${escapeHTML(group.name)}</p><div class="credential-opts" role="radiogroup" aria-label="${escapeHTML(group.name)}">${CREDENTIAL_KINDS.filter(kind=>kind.group===group.id).map((kind,index)=>{
     const on=credentialConfigured(kind,user),selected=wizard.kind===kind.key;
     return `<button type="button" class="credential-opt${selected?' is-selected':''}" style="--i:${index}" role="radio" aria-checked="${selected}" data-wizard-kind="${kind.key}"${on&&!kind.dialog?' disabled':''}><span class="credential-radio">${credentialGlyph('check',10)}</span>${credentialLogo(kind)}<span class="credential-opt-text"><b>${escapeHTML(kind.name)}</b><small>${escapeHTML(kind.short)}</small></span>${on?'<span class="credential-pill is-ok">已配置</span>':CREDENTIAL_RECOMMENDED.includes(kind.key)?'<span class="credential-pill">推荐</span>':''}</button>`;
   }).join('')}</div>`).join('');
@@ -1384,7 +1396,7 @@ function credentialWizardStepTwoHTML(kind){
   </div>`:'';
   if(isDirectExecutorForm(wizard)){
     const error=wizard.error?`<p class="credential-vline is-err" role="alert">${escapeHTML(wizard.error)}</p>`:'';
-    return `<div class="credential-direct-heading">${credentialLogo(kind)}<h3>新增 ${escapeHTML(kind.name)}</h3></div>
+    return `<div class="credential-direct-heading">${credentialLogo(kind)}<h3>新增 ${escapeHTML(kind.name)}</h3><button type="button" class="credential-btn ghost" data-wizard-choose-executor${wizard.saving?' disabled':''}>${lfT('更换执行器','Change executor')}</button></div>
       ${runtimeNotice || credentialRuntimeStatus(kind)}
       <fieldset class="credential-fields"${wizard.saving?' disabled':''}>${fields}</fieldset>
       <details class="credential-direct-help"><summary>如何获取密钥</summary><ol class="credential-guide">${guide}</ol></details>${error}`;
@@ -1526,6 +1538,12 @@ function credentialWizardClick(event){
   const wizard=credentialWizard,target=event.target;if(!wizard)return;
   if(target.closest('[data-wizard-close]'))return closeCredentialWizard();
   if(target.closest('[data-wizard-done]'))return closeCredentialWizard();
+  if(target.closest('[data-wizard-choose-executor]')&&!wizard.saving){
+    wizard.step=1;
+    paintCredentialWizard(-1);
+    setTimeout(focusCredentialWizard,220);
+    return;
+  }
   const eye=target.closest('[data-credential-eye]');if(eye)return toggleCredentialSecret(eye);
   const link=target.closest('[data-wizard-link]');if(link)return markCredentialGuide(Number(link.dataset.wizardLink));
   const option=target.closest('[data-wizard-kind]');
@@ -2316,10 +2334,12 @@ function renderUserProfilePopover() {
   const displayName = user?.chineseName || user?.loginName || '访客';
   const initial = (displayName[0] || '访').toUpperCase();
   const version = document.querySelector('meta[name="loopforge-release-version"]')?.content;
+  const buildDate = document.querySelector('meta[name="loopforge-build-date"]')?.content;
   const build = $('.loopforge-build');
-  const versionRow = version || build ? `<div class="upp-build" title="${escapeHTML(build?.title||'')}">
-    <span>${version?'版本':'构建'}</span><code>${escapeHTML(version||build.textContent)}${version&&build?` · ${escapeHTML(build.textContent)}`:''}</code>
-  </div>` : '';
+  const buildLabel = [version, buildDate, build?.textContent].filter(Boolean).join(' · ');
+  const versionRow = buildLabel ? `<div class="upp-build" title="${escapeHTML(build?.title||'')}">
+    <span>${version?'版本':'构建'}</span><code>${escapeHTML(buildLabel)}</code>
+  </div><div class="upp-release" data-platform-release hidden></div>` : '';
   let authErr = null;
   try { authErr = sessionStorage.getItem('agentflow_auth_err'); } catch (_) {}
 
@@ -2416,6 +2436,28 @@ function renderUserProfilePopover() {
     }
   }
   bindThemeSegment(popover);
+  if (version) renderAvailablePlatformRelease(popover);
+}
+
+let platformReleaseRequest;
+function renderAvailablePlatformRelease(popover) {
+  const notice = popover.querySelector('[data-platform-release]');
+  if (!notice || typeof api !== 'function') return;
+  platformReleaseRequest ??= api('/api/platform/release').catch(() => null);
+  platformReleaseRequest.then(release => {
+    if (!notice.isConnected || !release?.version || !release?.url) return;
+    const label = lfT('新版本可用', 'Update available');
+    notice.innerHTML = `<strong data-i18n-data>${escapeHTML(label)} · ${escapeHTML(release.version)}${release.date ? ` · ${escapeHTML(release.date)}` : ''}</strong><div>
+      <a href="${escapeHTML(release.url)}" target="_blank" rel="noopener noreferrer" data-i18n-data>${lfT('发布说明', 'Release notes')}</a>
+      <a href="https://github.com/Tencent/LoopForge/blob/${encodeURIComponent(release.version)}/docs/deployment.md#container-installation" target="_blank" rel="noopener noreferrer" data-i18n-data>${lfT('升级方式', 'Upgrade instructions')}</a>
+    </div>`;
+    notice.hidden = false;
+    const badge = $('#userBadge');
+    if (badge) {
+      badge.dataset.platformUpdate = 'true';
+      badge.setAttribute('aria-label', `${badge.getAttribute('aria-label')} · ${label}`);
+    }
+  });
 }
 
 const THEME_SEGMENT_OPTIONS = [['light', 'sun', '浅色'], ['dark', 'moon', '深色'], ['system', 'monitor', '跟随系统']];

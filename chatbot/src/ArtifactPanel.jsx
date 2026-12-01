@@ -823,6 +823,7 @@ export default function ArtifactPanel({
                 <div className="artifact-panel-empty" role="status">
                   <HarnessIcon name="artifact" size={28} />
                   <p>{query ? "没有匹配的产物。" : "此会话还没有产物。"}</p>
+                  {!query ? <p>会话生成的文档、图片、代码文件和 LOOP 节点交付物会出现在这里。</p> : null}
                 </div>
               ) : null}
             </>

@@ -98,7 +98,13 @@
     const details = [editing ? '任务 IDE · 可编辑' : '任务 IDE · 只读'];
     if (editing && busy) details.push('等待工作区空闲…');
     else if (editing && preparing) details.push('正在准备终端环境…');
-    details.push('空闲 1 小时后回收');
+    const seconds = Number(currentInfo.idleTimeoutSeconds);
+    if (seconds > 0) {
+      const [amount, unit] = seconds % 3600 === 0 ? [seconds / 3600, 'hour']
+        : seconds % 60 === 0 ? [seconds / 60, 'minute'] : [seconds, 'second'];
+      const idle = new Intl.NumberFormat(english ? 'en' : 'zh', { style: 'unit', unit, unitDisplay: 'long' }).format(amount);
+      details.push(english ? `Reclaimed after ${idle} idle` : `空闲 ${idle}后回收`);
+    }
     if (currentInfo.checkpointWarning) details.push(currentInfo.checkpointWarning);
     const summary = details.join(' · ');
     if (status.textContent !== summary) status.textContent = summary;

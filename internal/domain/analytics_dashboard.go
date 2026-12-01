@@ -43,6 +43,7 @@ type AnalyticsCodingOutcome struct {
 }
 
 type AnalyticsSOPPerformance struct {
+	FinishedRuns               int   `json:"finishedRuns"`
 	MeasuredRuns               int   `json:"measuredRuns"`
 	AverageExecutionDurationMs int64 `json:"averageExecutionDurationMs"`
 	P95ExecutionDurationMs     int64 `json:"p95ExecutionDurationMs"`

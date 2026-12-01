@@ -456,6 +456,14 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 				name = nodeID
 			}
 			accumulateNode(nodes, key, name, nodeRun, nodeDuration, nodeComplete)
+			breakdown := &nodes[key].item
+			if breakdown.NodeStatuses == nil {
+				breakdown.NodeStatuses = make(map[string]int)
+			}
+			breakdown.NodeStatuses[nodeRun.Status]++
+			if !nodeRun.StartedAt.IsZero() || nodeRun.Attempt > 0 || nodeRun.Status == "succeeded" || nodeRun.Status == "failed" {
+				breakdown.StartedNodes++
+			}
 			model := nodeRun.Model
 			if model == "" && node.ExecutorID != "" {
 				model = executorDefs[node.ExecutorID].Model

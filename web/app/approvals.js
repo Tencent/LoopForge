@@ -1,8 +1,10 @@
 // ================= 待办验收 =================
 function waitingNodeId(run){return run.status==='queued'?undefined:Object.keys(run.nodes||{}).find(id=>run.nodes[id]?.status==='waiting_approval')}
 function turnsExhausted(nr){const t=`${nr?.error||''} ${nr?.activity||''}`;return /max turns|轮次用尽|是否重试/i.test(t)}
-function humanContextFieldHTML(){
-  return `<label class="human-context-field"><span class="human-context-label">补充上下文（可选）</span><textarea data-human-context rows="3" placeholder="例如：报告里缺少性能数据，补充后再继续；或告诉 Agent 下一步要注意什么"></textarea></label>`;
+function humanContextFieldHTML(question=''){
+  const label=question?lfT('你的答复（可选）','Your answer (optional)'):lfT('给后续步骤的说明（可选）','Notes for the next steps (optional)');
+  const placeholder=question?lfT('直接回答上面的问题，必要时附上约束或验收标准','Answer the question above and include any constraints or acceptance criteria'):lfT('例如：补齐性能数据后再继续','Example: add the performance data before continuing');
+  return `<label class="human-context-field"><span class="human-context-label" data-i18n-data>${escapeHTML(label)}</span><textarea data-human-context rows="3" data-i18n-data-attrs="placeholder" placeholder="${escapeHTML(placeholder)}"></textarea></label>`;
 }
 function readHumanContext(fromEl){
   const root=fromEl?.closest?.('[data-human-context-root], .approval-callout, .ap-card, .issue-outcome, .node-inspector, .human-decision');
@@ -83,10 +85,19 @@ function approvalArtifactLinksHTML(run,node) {
   });
   if (!links.length) return '';
   return `<div class="callout-section"><strong class="callout-label">待审交付物</strong><div class="approval-artifacts">
-    ${links.map(artifact => `<button type="button" class="button ghost small" data-review-run="${escapeHTML(run.id)}" data-review-artifact="${escapeHTML(artifact.id)}" title="${escapeHTML(artifact.path||artifact.name)}">${huiIcon('doc')}<span>${escapeHTML(artifact.name||artifact.path)}</span></button>`).join('')}
+    ${links.map(artifact => `<button type="button" class="button ghost small" data-review-run="${escapeHTML(run.id)}" data-review-artifact="${escapeHTML(artifact.id)}" title="${escapeHTML(artifact.path||artifact.name)}">${huiIcon('doc')}<span data-i18n-data>${escapeHTML(artifactDeliveryName(artifact))}</span></button>`).join('')}
   </div></div>`;
 }
+function approvalReviewLinksHTML(run,node){
+  const artifacts=approvalArtifactLinksHTML(run,node);
+  const hasRepositories=(run?.repositories||[]).length||run?.repository?.repositoryId||run?.repository?.name;
+  const diff=hasRepositories?`<button type="button" class="button ghost small" data-review-diff="${escapeHTML(run.id)}" data-i18n-data>${huiIcon('doc')}${lfT('查看已提交的代码变更','Review committed code changes')}</button>`:'';
+  return artifacts||diff?`<div class="approval-review-links">${artifacts}${diff}</div>`:'';
+}
 function bindReviewArtifactActions(root,run) {
+  root.querySelectorAll('[data-review-diff]').forEach(button=>{
+    button.onclick=()=>previewReviewDiff(button.dataset.reviewDiff,button);
+  });
   root.querySelectorAll('[data-review-artifact]').forEach(button => {
     button.onclick = async () => {
       const {reviewRun,reviewArtifact} = button.dataset;
@@ -107,9 +118,6 @@ function humanGateSectionsHTML(nr,run,node){
   const gate=nr?.gateResult;
   const sections=[];
   if(gate){
-    if(gate.actionRequired){
-      sections.push(`<div class="callout-section"><strong class="callout-label">需要确认</strong><p class="callout-text" data-i18n-data>${escapeHTML(gate.actionRequired)}</p></div>`);
-    }
     if(gate.reason){
       sections.push(`<div class="callout-section"><strong class="callout-label">Agent 判断依据</strong><p class="callout-text" data-i18n-data>${escapeHTML(gate.reason)}</p></div>`);
     }
@@ -125,11 +133,16 @@ function humanGateSectionsHTML(nr,run,node){
     const why=approvalWaitReason(run,node.id);
     if(why)sections.push(`<div class="callout-section"><strong class="callout-label">为什么需要人工确认</strong><p class="callout-text" data-i18n-data>${escapeHTML(why)}</p></div>`);
   }
-  if(!sections.length){
+  if(!sections.length&&!gate?.actionRequired){
     const err=nr?.error||nr?.feedback||'门禁未通过。请看产物和日志后决定。';
     sections.push(`<div class="callout-section"><strong class="callout-label">判断依据</strong><p class="callout-text">${escapeHTML(err)}</p></div>`);
   }
-  return sections.join('')+approvalArtifactLinksHTML(run,node);
+  return sections.length?`<details class="approval-evidence"><summary data-i18n-data>${lfT('查看判断依据','Review the evidence')}</summary><div class="approval-evidence-content">${sections.join('')}</div></details>`:'';
+}
+function approvalQuestionHTML(nr){
+  const requested=String(nr?.gateResult?.actionRequired||'').trim();
+  const question=turnsExhausted(nr)?lfT('是否重试当前节点？','Retry this step?'):requested;
+  return question?`<div class="approval-question"><b data-i18n-data>${lfT('需要你确认','Your decision is needed')}</b><p data-i18n-data>${escapeHTML(question)}</p></div>`:'';
 }
 // The server rejects write actions from readers; hide the controls so a
 // viewer does not have to click through a 403 to find out. Mirrors
@@ -173,10 +186,13 @@ function runReadOnlyHTML(run){
 function waitingSince(run,nodeId){
   const events=(run?.events||[]).filter(e=>e.type==='gate.waiting'&&(!nodeId||e.nodeId===nodeId));
   if(events.length)return events[events.length-1].timestamp;
-  return run?.nodes?.[nodeId]?.startedAt||run?.updatedAt||run?.createdAt||'';
+  const node=run?.nodes?.[nodeId];
+  return [node?.finishedAt,run?.updatedAt,node?.startedAt,run?.createdAt].find(at=>Date.parse(at)>0)||'';
 }
 function waitingForText(run,nodeId){
-  const since=waitingSince(run,nodeId),seconds=since?Math.max(0,Math.floor((Date.now()-new Date(since))/1000)):0;
+  const since=Date.parse(waitingSince(run,nodeId));
+  if(!(since>0))return lfT('未记录等待开始时间','Waiting start time unavailable');
+  const seconds=Math.max(0,Math.floor((Date.now()-since)/1000));
   if(seconds<60)return lfT('刚刚进入等待','Just started waiting');
   const plural=(n,one,many)=>`${n} ${n===1?one:many}`;
   if(seconds<3600){const n=Math.floor(seconds/60);return lfT(`已等待 ${n} 分钟`,`Waiting ${n} min`)}
@@ -189,11 +205,101 @@ function approvalStepMetaHTML(paused,stepName){
   const name=escapeHTML(stepName||lfT('确认','Approval'));
   return `<span data-i18n-data>${paused?lfT(`暂停于「${name}」`,`Paused at “${name}”`):lfT(`卡在「${name}」`,`Stuck at “${name}”`)}</span>`;
 }
+const APPROVAL_REMINDER_DELAY_MS=60*60*1000;
+function approvalOverdue(run,nodeId=waitingNodeId(run)){
+  const start=Date.parse(waitingSince(run,nodeId));
+  return Boolean(nodeId)&&!run.pauseRequested&&start>0&&Date.now()-start>=APPROVAL_REMINDER_DELAY_MS;
+}
+
+function approvalReminderPreferenceKey(){
+  const user=state.currentUser;
+  return user?.id&&!user.isGuest?`agentflow.approvalReminders.v1.${user.id}`:'';
+}
+function approvalRemindersEnabled(key=approvalReminderPreferenceKey()){
+  try{return Boolean(key&&localStorage.getItem(key)==='on'&&window.Notification?.permission==='granted')}
+  catch{return false}
+}
+let approvalReminderInFlight=false;
+async function checkApprovalReminders(){
+  const key=approvalReminderPreferenceKey();
+  if(!approvalRemindersEnabled(key)||approvalReminderInFlight)return;
+  approvalReminderInFlight=true;
+  try{
+    const runs=await api('/api/runs?responsible=me',{silent:true});
+    if(key!==approvalReminderPreferenceKey()||!approvalRemindersEnabled(key))return;
+    const seen=new Map(JSON.parse(localStorage.getItem(key+'.seen')||'[]'));
+    const waiting=new Map();
+    let newlyPending=0,overdue=0;
+    for(const run of runs||[]){
+      const nodeId=waitingNodeId(run);
+      if(run.status!=='waiting'||run.kind==='workspace'||run.workflowSnapshot?.collaborationMode==='group'||
+        run.workflowId==='scheduled-baseline-align'||Number(run.executionContext?.responsibleUserId)!==Number(state.currentUser.id)||
+        !nodeId||run.pauseRequested||!canDecideRun(run))continue;
+      const node=run.nodes[nodeId];
+      const marker=JSON.stringify([run.id,nodeId,node.attempt,node.reworkCount]);
+      const late=approvalOverdue(run,nodeId);
+      if(late&&seen.get(marker)!=='overdue')overdue++;
+      if(!late&&!seen.has(marker))newlyPending++;
+      waiting.set(marker,late||seen.get(marker)==='overdue'?'overdue':'pending');
+    }
+    if(newlyPending||overdue){
+      const lines=[
+        newlyPending?lfT(`${newlyPending} 条运行需要你确认。`,`${newlyPending} runs need your decision.`):'',
+        overdue?lfT(`${overdue} 条运行已等待至少 1 小时。`,`${overdue} runs have been waiting for at least an hour.`):'',
+      ];
+      const notification=new window.Notification(lfT('LOOP 等待确认','LOOP awaiting approval'),{body:lines.filter(Boolean).join(' '),tag:key});
+      notification.onclick=()=>{
+        window.focus();
+        switchView('approvals');
+        notification.close();
+      };
+    }
+    localStorage.setItem(key+'.seen',JSON.stringify([...waiting]));
+  }catch{}finally{approvalReminderInFlight=false}
+}
+function paintApprovalReminderButton(){
+  const button=$('#approvalReminderToggle');
+  if(!button)return;
+  button.hidden=typeof window.Notification?.requestPermission!=='function'||!approvalReminderPreferenceKey();
+  if(button.hidden)return;
+  const enabled=approvalRemindersEnabled();
+  button.textContent=enabled?lfT('关闭浏览器提醒','Turn off browser reminders'):lfT('开启浏览器提醒','Enable browser reminders');
+  button.title=lfT('页面开启时，提醒分派给我的待确认运行，并在等待 1 小时后再次提醒。','While this page is open, get notified of assigned approvals and reminded after one hour.');
+  button.setAttribute('aria-pressed',String(enabled));
+}
+function bindApprovalReminders(){
+  const button=$('#approvalReminderToggle');
+  if(!button||typeof window.Notification?.requestPermission!=='function'||button.dataset.bound)return;
+  button.dataset.bound='true';
+  button.onclick=async()=>{
+    const key=approvalReminderPreferenceKey();
+    if(!key)return;
+    try{
+      if(approvalRemindersEnabled(key)){
+        localStorage.removeItem(key);
+        paintApprovalReminderButton();
+        return;
+      }
+      if(await window.Notification.requestPermission()!=='granted'){
+        toast(lfT('请在浏览器的网站权限中允许通知。','Allow notifications in your browser’s site permissions.'));
+        return;
+      }
+      if(key!==approvalReminderPreferenceKey())return;
+      localStorage.setItem(key,'on');
+      paintApprovalReminderButton();
+      void checkApprovalReminders();
+    }catch{
+      toast(lfT('浏览器无法保存提醒设置。','Could not save the browser reminder preference.'),'err');
+    }
+  };
+  window.addEventListener('focus',()=>void checkApprovalReminders());
+  setInterval(()=>void checkApprovalReminders(),60000);
+}
 function humanDecisionPanelHTML(runId,nodeId,nr,node,nodes,run=cachedRun(runId)){
   if(run?.status==='queued')return '';
-  if(!canDecideRun(run))return runReadOnlyHTML(run);
-  const field=isScriptWorkflowNode(node)?'':humanContextFieldHTML();
-  return `<div class="human-decision" data-human-context-root><div class="human-gate-brief">${humanGateSectionsHTML(nr,run,node)}</div>${field}<div class="ap-buttons">${waitingActionButtons(runId,nodeId,nr,node,nodes)}</div></div>`;
+  const field=isScriptWorkflowNode(node)?'':humanContextFieldHTML(nr?.gateResult?.actionRequired);
+  const actions=canDecideRun(run)?`${field}<div class="ap-buttons">${waitingActionButtons(runId,nodeId,nr,node,nodes)}</div>`:runReadOnlyHTML(run);
+  return `<div class="human-decision" data-human-context-root>${approvalQuestionHTML(nr)}${actions}${approvalReviewLinksHTML(run,node)}${humanGateSectionsHTML(nr,run,node)}</div>`;
 }
 function failedNodeId(run){
   const nodes=run?.workflowSnapshot?.nodes||[];
@@ -363,9 +469,9 @@ function pausedRunPanelHTML(run){
   const resumeLabel='直接继续';
   return `<div class="approval-callout paused-run-callout" data-human-context-root><div class="callout-head"><div class="callout-title-row"><span class="callout-badge human">运行已暂停</span><b class="callout-title">流程已暂停执行</b></div></div><div class="callout-content"><p class="callout-text" data-i18n-data>${detail}</p></div>${agentPaused?humanContextFieldHTML():''}<div class="ap-buttons"><button class="button primary" data-resume-paused="${escapeHTML(run.id)}">${resumeLabel}</button>${passButton}${refreshRunSOPButtonHTML(run)}</div></div>`;
 }
-function approvalCalloutHTML(node,nr,nodes,run){
+function approvalCalloutHTML(node,nr,nodes,run=state.activeRun){
   nodes=nodes||state.activeRun?.workflowSnapshot?.nodes||[];
-  const field=isScriptWorkflowNode(node)?'':humanContextFieldHTML();
+  const field=isScriptWorkflowNode(node)?'':humanContextFieldHTML(nr?.gateResult?.actionRequired);
   const nodeTitle=escapeHTML(node?.name||node?.id||'当前节点');
   const gate=nr?.gateResult;
   const target=reworkTarget(node,nodes);
@@ -374,7 +480,8 @@ function approvalCalloutHTML(node,nr,nodes,run){
     ? `<button class="button primary" data-retry-node="${node.id}">重试本节点</button><button class="button ghost" data-decline-retry="${node.id}">不重试</button>`
     : `<button class="button primary" data-approve="${node.id}">确认通过，继续下游</button><button class="button ghost" data-retry-node="${node.id}">补充信息，重跑当前节点</button>${rework}`;
   const title=turnsExhausted(nr)?'对话轮次已用尽':(gate?.decision==='human'?'等待人工确认':'需要人工判断');
-  return `<div class="approval-callout human" data-human-context-root><div class="callout-head"><div class="callout-title-row"><span class="callout-badge human">待确认</span><b class="callout-title">${title}</b><span class="callout-node-name">${lfT('步骤：','Step: ')}<b data-i18n-data>${nodeTitle}</b></span></div></div><div class="callout-content">${humanGateSectionsHTML(nr,run,node)}</div>${field}<div class="ap-buttons">${buttons}</div></div>`;
+  const actions=canDecideRun(run)?`${field}<div class="ap-buttons">${buttons}</div>`:runReadOnlyHTML(run);
+  return `<div class="approval-callout human" data-human-context-root><div class="callout-head"><div class="callout-title-row"><span class="callout-badge human">待确认</span><b class="callout-title">${title}</b><span class="callout-node-name">${lfT('步骤：','Step: ')}<b data-i18n-data>${nodeTitle}</b></span></div></div>${approvalQuestionHTML(nr)}${actions}${approvalReviewLinksHTML(run,node)}${humanGateSectionsHTML(nr,run,node)}</div>`;
 }
 async function retryWaitingNode(runId,nodeId,fromEl){
   if(queuedRunActionBlocked(runId))return;
@@ -613,7 +720,8 @@ function approvalCardHTML(r){
   const sideButton=issue?`<button class="button ghost small" data-open-issue="${escapeHTML(issue.id)}">打开需求</button>`:`<button class="button ghost small" data-open-logs="${escapeHTML(r.id)}">${alignRun?'查看对齐详情':'排查日志'}</button>`;
   const more=canDecideRun(r)?`<div class="ap-more"><button type="button" class="ap-more-toggle" data-ap-more title="更多操作" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false">${huiIcon('more-horizontal')}</button><div class="ap-more-menu" role="menu" hidden><button type="button" class="ap-menu-item danger" role="menuitem" data-cancel-run="${escapeHTML(r.id)}">${huiIcon('close')}<span>取消流程</span></button></div></div>`:'';
   const decision=r.pauseRequested?(canDecideRun(r)?pausedRunPanelHTML(r):humanDecisionPanelHTML(r.id,nodeId,r.nodes?.[nodeId],node,r.workflowSnapshot?.nodes||[],r)):humanDecisionPanelHTML(r.id,nodeId,r.nodes?.[nodeId],node,r.workflowSnapshot?.nodes||[],r);
-  return `<div class="ap-card${approvalSelectable(r)&&approvalSelection().has(approvalKey(r.id,waitingNodeId(r)))?' is-selected':''}"><div class="ap-card-head">${approvalSelectBoxHTML(r)}<div class="ap-main"><div class="ap-head"><b${alignRun?'':' data-i18n-data'}>${escapeHTML(title)}</b>${approvalStatusBadgeHTML(r.pauseRequested)}</div><div class="ap-meta">${keyHTML}${sep}${approvalStepMetaHTML(r.pauseRequested,node?.name||nodeId)}${sep}${waitingForText(r,nodeId)}</div></div><div class="ap-side">${sideButton}${!r.pauseRequested?refreshRunSOPButtonHTML(r):''}${more}</div></div>${decision?`<div class="ap-body">${decision}</div>`:''}</div>`;
+  const overdue=approvalOverdue(r,nodeId);
+  return `<div class="ap-card${approvalSelectable(r)&&approvalSelection().has(approvalKey(r.id,waitingNodeId(r)))?' is-selected':''}"><div class="ap-card-head">${approvalSelectBoxHTML(r)}<div class="ap-main"><div class="ap-head"><b${alignRun?'':' data-i18n-data'}>${escapeHTML(title)}</b>${approvalStatusBadgeHTML(r.pauseRequested)}</div><div class="ap-meta">${keyHTML}${sep}${approvalStepMetaHTML(r.pauseRequested,node?.name)}${sep}<span${overdue?' class="approval-overdue"':''} data-i18n-data>${waitingForText(r,nodeId)}</span></div></div><div class="ap-side">${sideButton}${!r.pauseRequested?refreshRunSOPButtonHTML(r):''}${more}</div></div>${decision?`<div class="ap-body">${decision}</div>`:''}</div>`;
 }
 function closeApprovalMoreMenus(except){
   document.querySelectorAll('#approvalsView .ap-more.is-open').forEach(more=>{
@@ -666,7 +774,9 @@ async function renderApprovals(background=false){
   $('#approvalLiveState').classList.toggle('active',items.length>0);
   const updated=$('#approvalLiveState [data-updated]');if(updated)updated.textContent=`更新于 ${new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}`;
   updateApprovalBadge();
-  $('#approvalStats').innerHTML=`<span class="issue-stat"><b>${items.length}</b> 条待确认</span>`;
+  paintApprovalReminderButton();
+  const overdue=items.filter(run=>approvalOverdue(run)).length;
+  $('#approvalStats').innerHTML=`<span class="issue-stat"><b>${items.length}</b> 条待确认</span>${overdue?`<span class="issue-stat approval-overdue" data-i18n-data>${lfT(`${overdue} 条等待超过 1 小时`,`${overdue} waiting at least an hour`)}</span>`:''}`;
   state.approvalItems=items;pruneApprovalSelection(items);
   const batch=$('#approvalBatch');
   if(batch){batch.innerHTML=approvalBatchBarHTML(items);batch.hidden=!batch.innerHTML;bindApprovalBatch()}

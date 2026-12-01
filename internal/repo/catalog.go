@@ -698,6 +698,7 @@ func (r *CatalogRepo) putWorkflow(v domain.WorkflowDefinition, publishing bool) 
 	old, ok := r.storedWorkflow(v.ID)
 	if ok {
 		v.ProjectID = domain.KeepCatalogProjectID(v.ProjectID, old.ProjectID)
+		v.SourceTemplateVersion = old.SourceTemplateVersion
 		if v.Revision != old.Revision {
 			return fmt.Errorf("workflow revision conflict: current revision is %d", old.Revision)
 		}
@@ -1149,6 +1150,7 @@ func normalizeSandboxProfile(profile domain.SandboxProfile) domain.SandboxProfil
 	if profile.Driver != domain.SandboxDriverDocker {
 		profile.Dockerfile = nil
 		profile.Privileged = false
+		profile.DependencyCache = false
 	}
 	switch profile.Driver {
 	case domain.SandboxDriverLocal, domain.SandboxDriverNative, domain.SandboxDriverSeatbelt, domain.SandboxDriverBwrap:

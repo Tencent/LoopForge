@@ -37,33 +37,31 @@ func botStartOriginFrom(ctx context.Context) (domain.BotChatOrigin, bool) {
 	return origin, ok
 }
 
-func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
-	issue, ok := d.repo.Issue(req.IssueID)
+type issueDispatchPlan struct {
+	project      domain.Project
+	workflowID   string
+	repositories []domain.RepositoryContext
+	execution    domain.TelemetryContext
+}
+
+func loadIssueForDispatch(d *deps, issueID string, afterReopen bool) (domain.Issue, int64, error) {
+	issue, ok := d.repo.Issue(issueID)
 	if !ok {
-		return domain.Task{}, HTTPError{http.StatusNotFound, "issue not found"}
+		return domain.Issue{}, 0, HTTPError{http.StatusNotFound, "issue not found"}
 	}
-	if reason := issue.ExecutionBlockedReason(); reason != "" {
-		return domain.Task{}, HTTPError{http.StatusConflict, reason}
+	if reason := issue.ExecutionBlockedReason(); reason != "" &&
+		!(afterReopen && issue.DeliveryLocked() && !issue.ManuallyClosed() && !issue.TrackerClosed() && issue.CloseSource != "external") {
+		return domain.Issue{}, 0, HTTPError{http.StatusConflict, reason}
 	}
 	responsible, err := d.repo.ResponsibleUser(issue)
 	if err != nil {
-		return domain.Task{}, HTTPError{http.StatusConflict, err.Error()}
+		return domain.Issue{}, 0, HTTPError{http.StatusConflict, err.Error()}
 	}
-	if issue.AssigneeUserID == 0 {
-		issue, err = d.repo.PatchIssue(issue.ID, func(current *domain.Issue) error {
-			if current.AssigneeUserID == 0 {
-				current.AssigneeUserID = responsible.ID
-			}
-			return nil
-		})
-		if err != nil {
-			if errors.Is(err, repo.ErrIssueNotFound) {
-				return domain.Task{}, HTTPError{http.StatusNotFound, err.Error()}
-			}
-			return domain.Task{}, err
-		}
-	}
-	runUserID := responsible.ID
+	return issue, responsible.ID, nil
+}
+
+func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, responsibleUserID int64) (issueDispatchPlan, error) {
+	runUserID := responsibleUserID
 	if req.TriggerUserID > 0 {
 		if user, ok := d.repo.User(req.TriggerUserID); ok && user.ID > 0 {
 			runUserID = user.ID
@@ -72,10 +70,10 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	scheduled := strings.TrimSpace(req.ScheduleJobID) != ""
 	if issue.WithoutSOP() {
 		if scheduled {
-			return domain.Task{}, HTTPError{http.StatusConflict, "该需求不使用 LOOP"}
+			return issueDispatchPlan{}, HTTPError{http.StatusConflict, "该需求不使用 LOOP"}
 		}
 		if strings.TrimSpace(req.WorkflowID) == "" {
-			return domain.Task{}, HTTPError{http.StatusBadRequest, "该需求不使用 LOOP，请先选择要运行的 LOOP"}
+			return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, "该需求不使用 LOOP，请先选择要运行的 LOOP"}
 		}
 	}
 	project, _ := d.repo.Project(issue.ProjectID)
@@ -100,7 +98,15 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 		workflowID = project.WorkflowID
 	}
 	if workflowID == "" {
-		return domain.Task{}, HTTPError{http.StatusBadRequest, "issue requires a workflow (bind to LOOP first)"}
+		return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, "issue requires a workflow (bind to LOOP first)"}
+	}
+	if wf, ok := d.repo.Workflow(workflowID); ok {
+		if !wf.Generic && !wf.Shared && wf.ProjectID != "" && wf.ProjectID != issue.ProjectID {
+			return issueDispatchPlan{}, HTTPError{http.StatusForbidden, "不能运行其他项目的私有 LOOP"}
+		}
+		if wf.Status == "archived" {
+			return issueDispatchPlan{}, HTTPError{http.StatusConflict, "该 LOOP 已归档，请先恢复或选择其他流程"}
+		}
 	}
 	if issue.SOPBindings != nil {
 		if binding, ok := domain.ResolveSOPBinding(issue, project, workflowID); ok && binding.AssigneeUserID > 0 {
@@ -112,25 +118,23 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	hasSameSOP := d.repo.IssueHasTaskForWorkflow(issue.ID, workflowID)
 	// A schedule only picks up untouched issues; another LOOP lane is a human decision.
 	if scheduled && d.repo.IssueHasTask(issue.ID) {
-		return domain.Task{}, HTTPError{http.StatusConflict, "该需求已经跑过 LOOP"}
+		return issueDispatchPlan{}, HTTPError{http.StatusConflict, "该需求已经跑过 LOOP"}
 	}
 	if !scheduled && !req.Rerun && hasSameSOP {
-		return domain.Task{}, HTTPError{http.StatusConflict, "该需求的这条 LOOP 已经跑过，如需重新执行请明确选择重新运行"}
+		return issueDispatchPlan{}, HTTPError{http.StatusConflict, "该需求的这条 LOOP 已经跑过，如需重新执行请明确选择重新运行"}
 	}
 	if req.Rerun && !hasSameSOP {
-		return domain.Task{}, HTTPError{http.StatusBadRequest, "该需求尚未运行这条 LOOP，不能使用重新运行"}
+		return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, "该需求尚未运行这条 LOOP，不能使用重新运行"}
 	}
 	repositoryIDs := issue.EffectiveRepositoryIDs()
-	if len(repositoryIDs) == 0 {
-		if p, ok := d.repo.Project(issue.ProjectID); ok && strings.TrimSpace(p.DefaultRepositoryID) != "" {
-			repositoryIDs = []string{p.DefaultRepositoryID}
-		}
+	if len(repositoryIDs) == 0 && strings.TrimSpace(project.DefaultRepositoryID) != "" {
+		repositoryIDs = []string{project.DefaultRepositoryID}
 	}
 	var boundRepositories []domain.Repository
 	for _, id := range repositoryIDs {
 		repository, found := d.repo.Repository(id)
 		if !found || repository.ProjectID != issue.ProjectID {
-			return domain.Task{}, HTTPError{http.StatusBadRequest, "bound repository is invalid"}
+			return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, "bound repository is invalid"}
 		}
 		boundRepositories = append(boundRepositories, repository)
 	}
@@ -139,7 +143,7 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 		branchSelection.BaseBranch = ""
 	}
 	if err := normalizeIssueRepositoryBranches(&branchSelection, boundRepositories); err != nil {
-		return domain.Task{}, HTTPError{http.StatusBadRequest, err.Error()}
+		return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, err.Error()}
 	}
 	var repositories []domain.RepositoryContext
 	for _, repo := range boundRepositories {
@@ -156,6 +160,40 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 		}
 		repositories = append(repositories, rc)
 	}
+	execution := domain.TelemetryContext{
+		ProjectID: issue.ProjectID, IssueID: issue.ID, TAPDID: issue.RequirementTAPDID(), ResponsibleUserID: runUserID, IssueNumber: issue.Number,
+		ScheduleJobID: strings.TrimSpace(req.ScheduleJobID), WorkspaceRunID: req.WorkspaceRunID,
+	}
+	return issueDispatchPlan{
+		project: project, workflowID: workflowID, repositories: repositories, execution: execution,
+	}, nil
+}
+
+func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
+	issue, responsibleUserID, err := loadIssueForDispatch(d, req.IssueID, false)
+	if err != nil {
+		return domain.Task{}, err
+	}
+	if issue.AssigneeUserID == 0 {
+		issue, err = d.repo.PatchIssue(issue.ID, func(current *domain.Issue) error {
+			if current.AssigneeUserID == 0 {
+				current.AssigneeUserID = responsibleUserID
+			}
+			return nil
+		})
+		if err != nil {
+			if errors.Is(err, repo.ErrIssueNotFound) {
+				return domain.Task{}, HTTPError{http.StatusNotFound, err.Error()}
+			}
+			return domain.Task{}, err
+		}
+	}
+	plan, err := planIssueDispatch(d, req, issue, responsibleUserID)
+	if err != nil {
+		return domain.Task{}, err
+	}
+	project, workflowID, repositories := plan.project, plan.workflowID, plan.repositories
+	scheduled := plan.execution.ScheduleJobID != ""
 	input := issue.Title + "\n\n" + issue.Description
 	if block := issue.IdentityBlock(); block != "" {
 		input += "\n\n" + block
@@ -230,11 +268,8 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 			return domain.Task{}, err
 		}
 	}
-	tapdID := issue.RequirementTAPDID()
-	exec := domain.TelemetryContext{
-		ProjectID: issue.ProjectID, IssueID: issue.ID, TAPDID: tapdID, ResponsibleUserID: runUserID, IssueNumber: issue.Number,
-		TaskID: taskID, ScheduleJobID: strings.TrimSpace(req.ScheduleJobID), WorkspaceRunID: req.WorkspaceRunID,
-	}
+	exec := plan.execution
+	exec.TaskID = taskID
 	origin := req.ChatOrigin
 	if origin != nil && origin.ProjectID == issue.ProjectID {
 		origin.IssueID, origin.RunID = issue.ID, ""

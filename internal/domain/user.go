@@ -232,6 +232,7 @@ func PublicUser(u User) User {
 type CLIModel struct {
 	ID            string            `json:"id"`
 	Name          string            `json:"name,omitempty"`
+	ContextWindow int64             `json:"contextWindow,omitempty"`
 	Efforts       map[string]string `json:"efforts,omitempty"`
 	DefaultEffort string            `json:"defaultEffort,omitempty"`
 	// ReasoningEfforts is the user's override. An empty list permits only the native default.
@@ -239,6 +240,8 @@ type CLIModel struct {
 	// DiscoveredReasoningEfforts is supplied by model discovery and used in automatic mode.
 	DiscoveredReasoningEfforts *[]string `json:"discoveredReasoningEfforts,omitempty"`
 }
+
+const MaxConfiguredContextWindow = 100_000_000
 
 // AgentCLICredential is the personal configuration of one agent CLI. An
 // empty BaseURL means the CLI's official endpoint; Protocol is the wire

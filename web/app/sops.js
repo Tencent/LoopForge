@@ -1,12 +1,13 @@
 function renderCatalogScopes(){
   const workflows=state.data?.workflows||[],agents=state.data?.agents||[];
-  const sopProject=workflows.filter(w=>!catalogGeneric(w)&&catalogOwned(w.projectId)).length;
-  const sopShared=workflows.filter(w=>!catalogGeneric(w)&&catalogShared(w.projectId,w.shared)).length;
+  const owned=workflows.filter(w=>!catalogGeneric(w)&&catalogOwned(w.projectId));
+  const sopArchived=owned.filter(w=>w.status==='archived').length;
+  const sopShared=workflows.filter(w=>!catalogGeneric(w)&&w.status!=='archived'&&catalogShared(w.projectId,w.shared)).length;
   const sopGeneric=workflows.filter(w=>catalogGeneric(w)).length;
   const agentProject=agents.filter(a=>catalogOwned(a.projectId)).length;
   const agentShared=agents.filter(a=>catalogShared(a.projectId,a.shared)).length;
   const set=(id,n)=>{const el=document.querySelector(`[data-scope-count="${id}"]`);if(el)el.textContent=n};
-  set('sop-project',sopProject);set('sop-shared',sopShared);set('sop-generic',sopGeneric);set('agent-project',agentProject);set('agent-shared',agentShared);
+  set('sop-project',owned.length-sopArchived);set('sop-shared',sopShared);set('sop-generic',sopGeneric);set('sop-archived',sopArchived);set('agent-project',agentProject);set('agent-shared',agentShared);
   document.querySelectorAll('[data-scope-for]').forEach(bar=>{
     const current=bar.dataset.scopeFor==='agent'?state.agentScope:state.sopScope;
     bar.querySelectorAll('[data-scope]').forEach(btn=>btn.classList.toggle('on',btn.dataset.scope===current));
@@ -26,9 +27,17 @@ async function toggleShare(kind,id){
   const list=kind==='workflow'?state.data.workflows:state.data.agents;
   const item=list.find(x=>x.id===id);
   if(!item||!catalogOwned(item.projectId))return toast('只能共享本项目的内容');
+  if(kind==='workflow'&&state.workflow?.id===id&&state.workflowDirty)return toast(lfT('请先保存或放弃画布修改','Save or discard your canvas changes first'));
   try{
     const full=await catalogItemFull(kind,id);
     if(!catalogOwned(full.projectId))return toast('只能共享本项目的内容');
+    if(kind==='workflow'&&!(await afConfirm({
+      title:full.shared?lfT('撤回共享 LOOP','Unshare LOOP'):lfT('共享 LOOP','Share LOOP'),
+      message:full.shared
+        ?lfT('其他项目将不能再从团队共享里选择这条 LOOP。已经复制的版本由各自项目独立维护。','Other projects will lose access through Team shared. Existing copies remain independent.')
+        :lfT('其他项目可以查看、运行和复制这条 LOOP。你可以从本项目撤回共享，已经复制的版本由各自项目独立维护。','Other projects can view, run, and copy this LOOP. You can unshare it from this project. Existing copies remain independent.'),
+      confirmText:full.shared?lfT('取消共享','Unshare'):lfT('共享','Share')
+    })))return;
     // Sharing a role also shares the project's skills bound to it, and a
     // shared skill is installed into every conversation, so name them first.
     // The list is reloaded: a skill may have been added since the page loaded.
@@ -47,10 +56,18 @@ async function toggleShare(kind,id){
 // Token to push and a 工蜂 MCP to create the merge
 // request, so the catalog surfaces that dependency before adoption.
 const GENERIC_REQUIREMENT_CHECKS={
-  'gongfeng-git-token':{label:'Git 访问令牌',hint:'按主机认证并推送工作分支。',fix:'settings',fixLabel:'去个人配置配置',check:()=>!!(userById(state.currentUser?.id)||{}).gitHttpCredentialsConfigured},
-  'gongfeng-mcp':{label:'工蜂 MCP',hint:'调用工蜂接口创建 MR；未安装时复制出的 LOOP 需安装后为「交付工程师」角色绑定。',fix:'mcp',fixLabel:'去能力资产添加',check:()=>gongfengMCPInstalled()},
-  'tapd-mcp':{label:'TAPD MCP',hint:'把验收结论回写 TAPD；未安装时只产出待人工粘贴的说明。',fix:'mcp',fixLabel:'去能力资产添加',check:()=>tapdMCPInstalled()}
+  'gongfeng-git-token':{label:'Git 访问令牌',fix:'settings',fixLabel:'配置个人凭证',check:()=>!!(userById(state.currentUser?.id)||{}).gitHttpCredentialsConfigured},
+  'gongfeng-mcp':{label:'工蜂 MCP',fix:'mcp',fixLabel:'去能力资产添加',check:()=>gongfengMCPInstalled()},
+  'tapd-mcp':{label:'TAPD MCP',fix:'mcp',fixLabel:'去能力资产添加',check:()=>tapdMCPInstalled()}
 };
+function genericRequirementEffect(key){
+  switch(key){
+    case 'gongfeng-git-token':return lfT('没有目标主机的访问凭证时，私有仓库检出和推送会受阻。','Checkout of private repositories and pushes require a credential for the target host.');
+    case 'gongfeng-mcp':return lfT('未安装时无法通过工蜂 MCP 创建 MR。复制后可安装并在交付角色中绑定。','The Gongfeng MCP cannot create an MR until it is installed. Bind it to the delivery role in your project copy.');
+    case 'tapd-mcp':return lfT('流程可继续运行。验收结论保留为产物，由人工回写 TAPD。','The run can continue with an acceptance artifact for manual write-back to TAPD.');
+    default:return lfT('请在试运行前核对依赖，具体影响由使用它的步骤决定。','Verify this dependency before starting. The effect depends on the step that uses it.');
+  }
+}
 function gongfengMarketItem(){
   return (state.mcpMarket||[]).find(item=>(item.aliases||[]).includes('gongfeng')||/gongfeng/i.test(item.url||''))||null;
 }
@@ -77,7 +94,7 @@ function genericRequirementRows(w){
     const meta=GENERIC_REQUIREMENT_CHECKS[req.key]||{};
     let ok=false;
     try{ok=typeof meta.check==='function'?!!meta.check():false}catch(e){ok=false}
-    return {key:req.key,label:req.label||meta.label||req.key,hint:req.hint||meta.hint||'',nodeId:req.nodeId||'',ok,fix:meta.fix||'',fixLabel:meta.fixLabel||'去处理'};
+    return {key:req.key,label:req.label||meta.label||req.key,hint:req.hint||'',effect:ok?'':genericRequirementEffect(req.key),nodeId:req.nodeId||'',ok,fix:meta.fix||'',fixLabel:meta.fixLabel||'去处理'};
   });
 }
 function workflowNodeName(w,id){return (w?.nodes||[]).find(n=>n.id===id)?.name||id}
@@ -116,10 +133,10 @@ function sopRunRequirements(w){
     const known={codebuddy:['CodeBuddy','codeBuddyApiKey','codeBuddyApiKeyConfigured'],codex:['Codex','codexApiKey','codexApiKeyConfigured'],'claude-code':['Claude Code','claudeCodeApiKey','claudeCodeApiKeyConfigured']}[kind];
     const [label,field,flag]=known||[agentLabels[kind]||kind,'agentCli.'+kind,'agentCliConfigured'];
     if(!known){
-      rows.push({key:'run-key-'+kind,field,fix:'settings',fixLabel:'去个人配置配置',label:label+' API Key',ok:!!user.agentCliCredentials?.[kind]?.apiKeyConfigured,hint:lfT('Agent 节点使用 '+label+'，请在个人配置里配置对应 API Key。','Agent nodes use '+label+'. Configure its API key in Settings.')});
+      rows.push({key:'run-key-'+kind,field,fix:'settings',fixLabel:'配置个人凭证',label:label+' API Key',ok:!!user.agentCliCredentials?.[kind]?.apiKeyConfigured,hint:lfT('Agent 节点使用 '+label+'，请在个人配置里配置对应 API Key。','Agent nodes use '+label+'. Configure its API key in Settings.')});
       continue;
     }
-    rows.push({key:'run-key-'+kind,field,fix:'settings',fixLabel:'去个人配置配置',label:label+' API Key',ok:!!user[flag]||!!window.AgentFlowAssistantModels?.catalog().engines?.find(engine=>engine.id===kind&&engine.configured),hint:lfT('Agent 节点使用 '+label+'，请在个人配置里配置对应 API Key。','Agent nodes use '+label+'. Configure its API key in Settings.')});
+    rows.push({key:'run-key-'+kind,field,fix:'settings',fixLabel:'配置个人凭证',label:label+' API Key',ok:!!user[flag]||!!window.AgentFlowAssistantModels?.catalog().engines?.find(engine=>engine.id===kind&&engine.configured),hint:lfT('Agent 节点使用 '+label+'，请在个人配置里配置对应 API Key。','Agent nodes use '+label+'. Configure its API key in Settings.')});
   }
   return [...rows,...resources];
 }
@@ -130,13 +147,17 @@ function sopRunRequirementChips(w){
 }
 // --- 流程模板卡片 -------------------------------------------------------------
 // Each card exposes one primary action; the rest live in the ⋯ popover.
-const SOP_HEALTH_TONES={'运行中':{tone:'info',icon:'lamp'},'待审批':{tone:'warn',icon:'user-hold'},'已闭环':{tone:'success',icon:'check'},'有阻塞':{tone:'error',icon:'alert'},'未闭环':{tone:'error',icon:'alert'},'从未运行':{tone:'neutral',icon:'circle'}};
+const SOP_HEALTH_TONES={'运行中':{tone:'info',icon:'lamp'},'待确认':{tone:'warn',icon:'user-hold'},'已闭环':{tone:'success',icon:'check'},'有阻塞':{tone:'error',icon:'alert'},'未闭环':{tone:'error',icon:'alert'},'从未运行':{tone:'neutral',icon:'circle'}};
 function sopHealthTone(health){return SOP_HEALTH_TONES[health?.label]||{tone:'neutral',icon:'circle'}}
 function sopBadge(label,tone,icon,title){
   const mark=icon==='lamp'?'<span class="sop-lamp" aria-hidden="true"><i></i></span>':icon?huiIcon(icon):'';
   return `<span class="sop-badge tone-${tone}"${title?` title="${escapeHTML(title)}"`:''}>${mark}<span class="sop-badge-label">${escapeHTML(label)}</span></span>`;
 }
-function sopHealthBadge(health){const {tone,icon}=sopHealthTone(health);return sopBadge(health?.label||'',tone,icon)}
+function sopHealthBadge(health){
+  const {tone,icon}=sopHealthTone(health);
+  const english={'运行中':'Running','待确认':'Awaiting confirmation','已闭环':'Completed','有阻塞':'Blocked','未闭环':'Incomplete','从未运行':'Never run'};
+  return sopBadge(lfT(health.label,english[health.label]||health.label),tone,icon);
+}
 function workflowVersionLabel(w){
   return w.publishedRevision||w.status==='published' ? `v${w.version||1}` : '';
 }
@@ -151,21 +172,133 @@ function sopCardTitle(w){return `<div class="sop-card-title"><span class="sop-ca
 function sopCardPrimary(attr,id,label,icon='',title=''){return `<button type="button" class="sop-card-primary" ${attr}="${escapeHTML(id)}" data-hover-ink-control${title?` title="${escapeHTML(title)}"`:''}>${icon?huiIcon(icon):''}${escapeHTML(label)}</button>`}
 function sopCardMoreButton(w){return `<button type="button" class="sop-card-more" data-sop-menu="${escapeHTML(w.id)}" data-hover-ink-control aria-haspopup="menu" aria-expanded="false" aria-label="更多操作" title="更多操作">${huiIcon('more-horizontal')}</button>`}
 function sopRunKpis(m,liveCount){return `<div class="sop-kpis"><span><b>${m.totalRuns||0}</b>运行</span><span><b>${m.succeededRuns||0}</b>成功</span><span${m.failedRuns>0?' class="is-bad"':''}><b>${m.failedRuns||0}</b>失败</span><span><b>${liveCount}</b>进行中</span></div>`}
-function sopRunCardBody(w,m,liveCount){
-  const health=metricHealth(m,liveCount);
-  return `${sopCardHead(sopHealthBadge(health),m.totalRuns?`${percent(m.successRate)} 成功率`:health.hint,sopStatusBadge(w))}${sopCardTitle(w)}<p>${escapeHTML(w.description||'暂无流程说明')}</p>${sopRunRequirementChips(w)}${sopRunKpis(m,liveCount)}`;
+function workflowStepGroups(w){
+  const nodes=w?.nodes||[],pending=new Map(nodes.map(node=>[node.id,node]));
+  const incoming=new Map(nodes.map(node=>[node.id,0])),outgoing=new Map();
+  for(const edge of w?.edges||[]){
+    if(!pending.has(edge.source)||!pending.has(edge.target))continue;
+    incoming.set(edge.target,incoming.get(edge.target)+1);
+    if(!outgoing.has(edge.source))outgoing.set(edge.source,[]);
+    outgoing.get(edge.source).push(edge.target);
+  }
+  const groups=[];
+  let ready=nodes.filter(node=>incoming.get(node.id)===0);
+  while(ready.length){
+    groups.push(ready);
+    const next=[];
+    for(const node of ready){
+      pending.delete(node.id);
+      for(const target of outgoing.get(node.id)||[]){
+        incoming.set(target,incoming.get(target)-1);
+        if(incoming.get(target)===0)next.push(pending.get(target));
+      }
+    }
+    ready=next;
+  }
+  if(pending.size)groups.push([...pending.values()]);
+  return groups;
 }
-function projectSOPCard(w,m={},liveCount=0){
+function workflowStepLabel(node){
+  const name=node.name||node.id||lfT('未命名步骤','Unnamed step');
+  return node.type==='approval'?`${name} (${lfT('人工确认','human confirmation')})`:name;
+}
+function sopStepPreview(w){
+  const steps=workflowStepGroups(w).flat();
+  if(!steps.length)return '';
+  const text=steps.slice(0,3).map(workflowStepLabel).join(' · ')+(steps.length>3?` · ${lfT(`等 ${steps.length} 步`,`${steps.length} steps total`)}`:'');
+  return `<div class="sop-step-preview" title="${escapeHTML(text)}">${escapeHTML(text)}</div>`;
+}
+function workflowStepsHTML(workflow){
+  const groups=workflowStepGroups(workflow);
+  if(!groups.length)return `<p>${lfT('还没有步骤','No steps yet')}</p>`;
+  return `<ol class="sop-readiness-steps">${groups.map(group=>`<li>${escapeHTML(group.map(workflowStepLabel).join(lfT('、',', ')))}${group.length>1?` <small>${lfT('同一阶段','same stage')}</small>`:''}</li>`).join('')}</ol>`;
+}
+function workflowReadinessDetails(workflow,check){
+  const target={automatic:lfT('项目自动分配','Project automatic assignment'),runner:check.machine,cloud:lfT('平台端','Platform server'),cloud_pool:lfT('平台执行机器池','Platform execution machine pool')}[check.target];
+  const repositories=Array.isArray(check.repositories)
+    ?check.repositories.join(lfT('、',', '))||lfT('无绑定仓库，使用任务工作区','No repository bound. Uses the task workspace.')
+    :'';
+  const sandbox=check.autoSandbox?lfT(`运行时自动选择，当前可用沙箱为「${check.sandbox}」`,`The run selects a sandbox automatically. ${check.sandbox} is currently available.`):check.sandbox;
+  const rows=[
+    [lfT('执行位置','Execution location'),target],
+    [lfT('运行沙箱','Run sandbox'),sandbox],
+    [lfT('代码仓库','Repository'),repositories],
+    ...(check.executors||[]).map(ex=>[ex.name||ex.kind||lfT('默认执行器','Default executor'),ex.configured?lfT('已配置','Configured'):lfT('不可用','Unavailable')])
+  ].filter(([,value])=>value);
+  const requirements=check.issueDispatch?[]:genericRequirementRows(workflow).filter(row=>!row.ok);
+  const warnings=[...(check.warnings||[]),...requirements.map(row=>`${row.label} · ${row.effect}`)];
+  return `${check.blocker?`<p class="sop-readiness-blocker"><b>${lfT('无法启动','Cannot start')}</b> ${escapeHTML(check.blocker)}</p>`:`<p><b>${warnings.length?lfT('可以发起，仍有条件待核对','Can start with conditions to verify'):lfT('已通过运行前配置检查','Pre-run configuration check passed')}</b></p>`}<dl>${rows.map(([label,value])=>`<div><dt>${escapeHTML(label)}</dt><dd>${escapeHTML(value)}</dd></div>`).join('')}</dl>${warnings.length?`<ul>${warnings.map(warning=>`<li>${escapeHTML(warning)}</li>`).join('')}</ul>`:''}`;
+}
+async function renderWorkflowStartPreflight(host,workflow,options={}){
+  if(!host)return;
+  const request=Symbol('workflow preflight');
+  host.workflowPreflightRequest=request;
+  const projectId=options.projectId??state.projectFilter??'';
+  const project=(state.data?.projects||[]).find(p=>p.id===projectId);
+  const repositoryId=options.repositoryId??project?.defaultRepositoryId??'';
+  host.innerHTML=`<h2>${lfT('本次运行条件','Run requirements')}</h2><div data-preflight-result></div><details class="sop-readiness-graph" ${options.showSteps?'open':''}><summary>${lfT('流程步骤','Workflow steps')}</summary><div data-preflight-steps>${workflowStepsHTML(workflow)}</div></details>`;
+  const result=host.querySelector('[data-preflight-result]');
+  const current=()=>host.isConnected&&host.workflowPreflightRequest===request;
+  options.onResult?.(false);
+  if(options.draft){
+    result.innerHTML=`<p>${lfT('画布有未保存的工作稿，保存后才能检查该内容。','Save the canvas draft to check these steps.')}</p><button type="button" class="button ghost small" data-check-save>${lfT('保存草稿并检查','Save draft and check')}</button>`;
+    const save=result.querySelector('[data-check-save]');
+    save.onclick=async()=>{
+      save.disabled=true;
+      try{
+        const saved=await saveWorkflow();
+        if(current())options.onSaved?.(saved);
+      }catch{
+        if(current())save.disabled=false;
+      }
+    };
+    return;
+  }
+  result.textContent=lfT('正在检查当前配置…','Checking current configuration…');
+  try{
+    const check=options.loadCheck
+      ?await options.loadCheck()
+      :await api('/api/runs/preflight',{method:'POST',silent:true,body:JSON.stringify({workflowId:workflow.id,projectId,repositoryId})});
+    if(!current())return;
+    const selected=(state.data?.workflows||[]).find(w=>w.id===check.workflowId)||workflow;
+    host.querySelector('[data-preflight-steps]').innerHTML=workflowStepsHTML(Array.isArray(check.steps)?{nodes:check.steps,edges:check.edges}:selected);
+    result.innerHTML=workflowReadinessDetails(selected,check);
+    options.onResult?.(!check.blocker);
+  }catch(error){
+    if(!current())return;
+    result.innerHTML=`<p class="sop-readiness-blocker">${escapeHTML(error.message||lfT('未能检查运行条件','Could not check run requirements'))}</p><button type="button" class="button ghost small" data-check-retry>${lfT('重新检查','Check again')}</button>`;
+    result.querySelector('[data-check-retry]').onclick=()=>renderWorkflowStartPreflight(host,workflow,options);
+  }
+}
+function sopRunCardBody(w,m,liveCount,waitingCount){
+  const health=metricHealth(m,liveCount,waitingCount);
+  const hint=m.totalRuns&&!['active','waiting'].includes(health.key)?lfT(`${percent(m.successRate)} 成功率`,`${percent(m.successRate)} success rate`):health.hint;
+  return `${sopCardHead(sopHealthBadge(health),hint,sopStatusBadge(w))}${sopCardTitle(w)}<p>${escapeHTML(w.description||lfT('暂无流程说明','No workflow description'))}</p>${sopStepPreview(w)}${sopRunRequirementChips(w)}${sopRunKpis(m,Math.max(liveCount, waitingCount??0))}`;
+}
+function openWorkflowDependencies(id){openRunModal(id,{dependenciesOnly:true})}
+function projectSOPCard(w,m={},liveCount=0,waitingCount){
   const recent=formatTimestamp(m.lastRunAt);
   const meta=[w.owner||'未分配负责人',workflowVersionLabel(w),recent?`最近 ${recent}`:'尚未运行'].filter(Boolean).join(' · ');
-  return `<article class="sop-card" data-sop="${escapeHTML(w.id)}" tabindex="0" role="button" aria-label="打开流程设计器：${escapeHTML(w.name)}">${sopRunCardBody(w,m,liveCount)}<div class="sop-card-foot"><span class="sop-card-meta" title="${escapeHTML(meta)}">${escapeHTML(meta)}</span>${sopCardPrimary('data-open-sop',w.id,'打开')}${sopCardMoreButton(w)}</div></article>`;
+  return `<article class="sop-card" data-sop="${escapeHTML(w.id)}" tabindex="0" role="button" aria-label="打开流程设计器：${escapeHTML(w.name)}">${sopRunCardBody(w,m,liveCount,waitingCount)}<div class="sop-card-foot"><span class="sop-card-meta" title="${escapeHTML(meta)}">${escapeHTML(meta)}</span>${sopCardPrimary('data-open-sop',w.id,'打开')}${sopCardMoreButton(w)}</div></article>`;
 }
-function sharedSOPCard(w,m={},liveCount=0){
-  const from=!w.projectId?'平台':`来自 ${(state.data.projects||[]).find(p=>p.id===w.projectId)?.name||w.projectId}`;
-  const meta=[w.owner,workflowVersionLabel(w)].filter(Boolean).join(' · ');
-  return `<article class="sop-card" data-sop="${escapeHTML(w.id)}" tabindex="0" role="button" aria-label="打开流程设计器：${escapeHTML(w.name)}">${sopRunCardBody(w,m,liveCount)}<div class="sop-card-foot"><span class="sop-card-meta" title="${escapeHTML([from,meta].filter(Boolean).join(' · '))}"><span class="sop-card-tag">${escapeHTML(from)}</span>${escapeHTML(meta)}</span>${sopCardPrimary('data-clone-workflow',w.id,'复制到本项目','copy')}</div></article>`;
+function sharedSOPCard(w,m={},liveCount=0,waitingCount){
+  const source=w.sourceProjectName||(state.data.projects||[]).find(p=>p.id===w.projectId)?.name||w.projectId;
+  const from=source?lfT(`来自 ${source}`,`From ${source}`):lfT('平台','Platform');
+  const maintainer=w.owner?lfT(`维护人 ${w.owner}`,`Maintainer ${w.owner}`):lfT('未分配维护人','Maintainer unassigned');
+  const meta=[maintainer,workflowVersionLabel(w)].filter(Boolean).join(' · ');
+  return `<article class="sop-card" data-sop="${escapeHTML(w.id)}" tabindex="0" role="button" aria-label="打开流程设计器：${escapeHTML(w.name)}">${sopRunCardBody(w,m,liveCount,waitingCount)}<div class="sop-card-foot"><span class="sop-card-meta" title="${escapeHTML([from,meta].join(' · '))}"><span class="sop-card-tag">${escapeHTML(from)}</span>${escapeHTML(meta)}</span>${sopCardPrimary('data-clone-workflow',w.id,'复制到本项目','copy')}</div></article>`;
 }
-function genericProjectCopy(w){return (state.data?.workflows||[]).find(x=>!catalogGeneric(x)&&x.projectId===state.projectFilter&&(x.tags||[]).includes(`generic-source:${w.id}`))}
+function genericProjectCopy(w){return (state.data?.workflows||[]).find(x=>!catalogGeneric(x)&&x.status!=='archived'&&x.projectId===state.projectFilter&&(x.tags||[]).includes(`generic-source:${w.id}`))}
+function genericVersionComparison(w,copy=genericProjectCopy(w)){
+  const platform=`v${w.version||1}`;
+  const labels=[lfT(`平台版 ${platform}`,`Platform ${platform}`)];
+  if(copy){
+    const version=workflowVersionLabel(copy);
+    labels.push(version?lfT(`项目副本 ${version}`,`Project copy ${version}`):lfT('项目副本草稿','Project copy draft'));
+    if(copy.sourceTemplateVersion>0)labels.push(lfT(`复制自平台 v${copy.sourceTemplateVersion}`,`Copied from platform v${copy.sourceTemplateVersion}`));
+  }else labels.push(lfT('尚无项目副本','No project copy'));
+  return labels.join(' · ');
+}
 function genericSOPCard(w){
   const nodes=w.nodes||[],agentCount=nodes.filter(n=>n.type==='agent').length,gates=nodes.filter(n=>n.type==='approval').length;
   const copy=genericProjectCopy(w);
@@ -173,16 +306,22 @@ function genericSOPCard(w){
     ?sopCardPrimary('data-open-sop',copy.id,'查看项目副本','eye')
     :sopCardPrimary('data-adopt-generic',w.id,'复制到本项目','copy','复制后归本项目所有、可自由修改，不再跟随平台更新');
   const tags=(w.tags||[]).filter(t=>!t.startsWith('generic-source:')).join(' · ')||'通用模板';
-  return `<article class="sop-card generic" data-generic-id="${escapeHTML(w.id)}" tabindex="0" role="button" aria-label="使用通用模板：${escapeHTML(w.name)}">${sopCardHead(sopStatusBadge(w),'平台维护 · 与项目无关',sopBadge(`v${w.version||1}`,'neutral',''))}${sopCardTitle(w)}<p>${escapeHTML(w.description||'平台提供的通用流程模板')}</p>${sopRunRequirementChips(w)}${genericRequirementChips(w)}<div class="sop-kpis"><span><b>${nodes.length}</b>节点</span><span><b>${agentCount}</b>角色节点</span><span><b>${gates}</b>人工门禁</span><span><b>v${w.version||1}</b>版本</span></div><div class="sop-card-foot"><span class="sop-card-meta" title="${escapeHTML(`${w.owner||'平台'} · ${tags}`)}"><span class="sop-card-tag">${escapeHTML(w.owner||'平台')}</span>${escapeHTML(tags)}</span>${primary}${sopCardMoreButton(w)}</div></article>`;
+  const versions=genericVersionComparison(w,copy);
+  const maintainer=w.owner||lfT('平台维护','Platform maintained');
+  return `<article class="sop-card generic" data-generic-id="${escapeHTML(w.id)}" tabindex="0" role="button" aria-label="使用通用模板：${escapeHTML(w.name)}">${sopCardHead(sopStatusBadge(w),versions,'')}${sopCardTitle(w)}<p>${escapeHTML(w.description||'平台提供的通用流程模板')}</p>${sopStepPreview(w)}${sopRunRequirementChips(w)}${genericRequirementChips(w)}<div class="sop-kpis"><span><b>${nodes.length}</b>节点</span><span><b>${agentCount}</b>角色节点</span><span><b>${gates}</b>人工门禁</span><span><b>v${w.version||1}</b>版本</span></div><div class="sop-card-foot"><span class="sop-card-meta" title="${escapeHTML(`${maintainer} · ${tags}`)}"><span class="sop-card-tag">${escapeHTML(maintainer)}</span>${escapeHTML(tags)}</span>${primary}${sopCardMoreButton(w)}</div></article>`;
 }
 function sopCatalogCard(w,metrics,live){
   if(catalogGeneric(w))return genericSOPCard(w);
-  const m=metrics.get(w.id)||{},liveCount=live.filter(r=>r.workflowId===w.id).length;
-  return catalogOwned(w.projectId)?projectSOPCard(w,m,liveCount):sharedSOPCard(w,m,liveCount);
+  const m=metrics.get(w.id)||{},runs=live.filter(r=>r.workflowId===w.id);
+  const waitingCount=runs.length?runs.filter(r=>r.status==='waiting').length:m.waitingRuns;
+  return catalogOwned(w.projectId)?projectSOPCard(w,m,runs.length,waitingCount):sharedSOPCard(w,m,runs.length,waitingCount);
 }
 // --- 流程模板卡片 · ⋯ 菜单 -----------------------------------------------------
 const SOP_MENU_ACTIONS={
   share:{hook:'data-share-workflow',run:id=>toggleShare('workflow',id)},
+  archive:{hook:'data-archive-workflow',run:id=>changeWorkflowArchive(id,true)},
+  restore:{hook:'data-restore-workflow',run:id=>changeWorkflowArchive(id,false)},
+  dependencies:{hook:'data-workflow-dependencies',run:id=>openWorkflowDependencies(id)},
   delete:{hook:'data-delete-workflow',run:id=>deleteWorkflow(id)},
   run:{hook:'data-run-generic',run:id=>openRunModal(id)},
   edit:{hook:'data-edit-generic',run:id=>openGenericTemplateEditor(id)}
@@ -191,7 +330,31 @@ function sopCardMenuItems(w){
   if(!w)return [];
   if(catalogGeneric(w))return [{action:'run',label:'直接运行',icon:'play'},...(isPlatformAdmin()?[{action:'edit',label:'编辑模板',icon:'edit'}]:[])];
   if(!catalogOwned(w.projectId))return [];
-  return [{action:'share',label:w.shared?'取消共享':'共享给其他项目',icon:w.shared?'close':'arrow-up'},'-',{action:'delete',label:'删除',icon:'trash',danger:true}];
+  const actions=[{action:'dependencies',label:lfT('查看运行依赖','View run dependencies'),icon:'check'}];
+  if(w.status==='archived')actions.push({action:'restore',label:lfT('恢复为草稿','Restore as draft'),icon:'refresh'});
+  else actions.push(
+    {action:'share',label:w.shared?'取消共享':'共享给其他项目',icon:w.shared?'close':'arrow-up'},
+    {action:'archive',label:lfT('归档','Archive'),icon:'layers'});
+  return [...actions,'-',{action:'delete',label:'删除',icon:'trash',danger:true}];
+}
+async function changeWorkflowArchive(id,archive){
+  if(state.workflow?.id===id&&state.workflowDirty)return toast(lfT('请先保存或放弃画布修改','Save or discard your canvas changes first'));
+  try{
+    const workflow=await catalogItemFull('workflow',id);
+    if(!catalogOwned(workflow.projectId)||(workflow.status==='archived')===archive)return;
+    if(!(await afConfirm({
+      title:archive?lfT('归档 LOOP','Archive LOOP'):lfT('恢复 LOOP','Restore LOOP'),
+      message:archive
+        ?lfT('归档后将停止接受新运行，历史运行会保留。可以在「已归档」中恢复。','Archiving prevents new runs and keeps run history. You can restore this LOOP from Archived.')
+        :lfT('恢复为草稿后可以继续编辑和运行。','Restore this LOOP as a draft to edit or run it again.'),
+      confirmText:archive?lfT('归档','Archive'):lfT('恢复','Restore')
+    })))return;
+    const saved=await api('/api/workflows',{method:'PUT',body:JSON.stringify({...workflow,status:archive?'archived':'draft'})});
+    replaceCatalogItem('workflow',saved);
+    if(state.workflow?.id===id){markWorkflowClean();renderWorkflowMeta();renderCanvas();renderProperties()}
+    renderSOPCatalog();
+    toast(archive?lfT('LOOP 已归档','LOOP archived'):lfT('LOOP 已恢复为草稿','LOOP restored as a draft'));
+  }catch(error){toast(error.message)}
 }
 function sopCardMenuHTML(w){
   return sopCardMenuItems(w).map(item=>item==='-'?'<span class="sop-popover-sep" role="separator"></span>':`<button type="button" role="menuitem" tabindex="-1" class="issue-popover-item${item.danger?' danger':''}" data-sop-action="${item.action}" ${SOP_MENU_ACTIONS[item.action].hook}="${escapeHTML(w.id)}">${huiIcon(item.icon,'popover-icon')}${escapeHTML(item.label)}</button>`).join('');
@@ -374,9 +537,20 @@ function restoreSOPCatalogFocus(root,focus){
 function liveSOPCards(root){return [...root.querySelectorAll('.sop-card:not(.is-leaving)')]}
 function openSOPDesigner(id,missing='LOOP 不存在或已删除'){
   const wf=(state.data.workflows||[]).find(x=>x.id===id);
-  if(!wf)return toast(missing);
-  state.workflow=clone(wf);state.selectedNode=null;if(typeof markWorkflowClean==='function')markWorkflowClean();renderWorkflowMeta();renderCanvas();renderProperties();switchView('flow');
-  if(typeof syncWorkflowFromServer==='function')void syncWorkflowFromServer(id);
+  if(!wf){toast(missing);return false}
+  if(state.workflow?.id!==id){
+    if(state.workflowDirty)return switchFlowWorkflow(id).then(switched=>{
+      if(switched)switchView('flow');
+      return switched;
+    });
+    state.workflow=clone(wf);
+    state.selectedNode=null;
+    if(typeof markWorkflowClean==='function')markWorkflowClean();
+    if(typeof flowHistory!=='undefined')flowHistory.clear();
+  }
+  switchView('flow');
+  if(!state.workflowDirty&&typeof syncWorkflowFromServer==='function')void syncWorkflowFromServer(id);
+  return true;
 }
 function activateSOPCard(card){
   if(card.dataset.genericId)openGenericTemplateModal(card.dataset.genericId);
@@ -419,17 +593,14 @@ function renderGenericRequirementRows(w,executors,loading=false){
     hint:loading?'正在检查任务责任人的执行器配置。':'请关闭后重新打开，重试执行器检查。'
   }];
   const rows=[...executorRows,...sopResourceRequirements(w),...genericRequirementRows(w)];
-  host.innerHTML=rows.map(r=>`<div class="req-row ${r.status?'':r.ok?'ok':'missing'}"><span class="req-mark">${r.status?'…':r.ok?'✓':'!'}</span><div><b>${escapeHTML(r.label)}</b><p>${escapeHTML(r.hint)}${r.nodeId?` · 节点「${escapeHTML(workflowNodeName(w,r.nodeId))}」`:''}</p></div><span class="req-state">${r.status||(r.ok?'已配置':'未配置')}</span>${r.fix?`<button type="button" class="button ghost small" data-fix-requirement="${escapeHTML(r.key)}">${escapeHTML(r.fixLabel)}</button>`:''}</div>`).join('')||'<div class="req-row ok"><span class="req-mark">✓</span><div><b>无额外依赖</b><p>复制到本项目后即可直接运行。</p></div></div>';
+  host.innerHTML=rows.map(r=>`<div class="req-row ${r.status?'':r.ok?'ok':'missing'}"><span class="req-mark">${r.status?'…':r.ok?'✓':'!'}</span><div><b>${escapeHTML(r.label)}</b><p>${escapeHTML(r.hint)}${r.nodeId?` · 节点「${escapeHTML(workflowNodeName(w,r.nodeId))}」`:''}</p>${r.effect?`<p>${escapeHTML(r.effect)}</p>`:''}</div><span class="req-state">${escapeHTML(r.status||(r.ok?lfT('已配置','Configured'):lfT('未配置','Missing')))}</span>${r.fix&&!r.ok?`<button type="button" class="button ghost small" data-fix-requirement="${escapeHTML(r.key)}">${escapeHTML(r.fixLabel)}</button>`:''}</div>`).join('')||`<div class="req-row ok"><span class="req-mark">✓</span><div><b>${lfT('无额外依赖','No extra dependencies')}</b></div></div>`;
   host.querySelectorAll('[data-fix-requirement]').forEach(btn=>btn.onclick=()=>openGenericRequirementTarget(btn.dataset.fixRequirement));
 }
 async function openGenericTemplateEditor(id){
   const w=(state.data?.workflows||[]).find(x=>x.id===id&&catalogGeneric(x));
   if(!w)return toast('通用模板不存在或已下架');
   if(!isPlatformAdmin())return toast('只有平台管理员可以编辑通用模板');
-  state.workflow=clone(w);state.selectedNode=null;markWorkflowClean();
-  clearGenericTemplateAgents();
-  renderWorkflowMeta();renderCanvas();renderProperties();switchView('flow');
-  await refreshGenericWorkflowRoles();
+  if(await openSOPDesigner(id))await refreshGenericWorkflowRoles();
 }
 let genericRequirementRequest=0;
 async function openGenericTemplateModal(id){
@@ -439,7 +610,7 @@ async function openGenericTemplateModal(id){
   $('#genericTemplateTitle').textContent=`使用「${w.name}」`;
   $('#genericTemplateIntro').textContent=w.description||'平台提供的通用流程模板，复制后归本项目所有。';
   const nodes=w.nodes||[],agentCount=nodes.filter(n=>n.type==='agent').length,gates=nodes.filter(n=>n.type==='approval').length;
-  $('#genericTemplateStructure').innerHTML=`<span>${nodes.length} 个节点</span><span>${agentCount} 个角色节点</span><span>${gates} 个人工门禁</span>${nodes.some(n=>n.id==='mr')?'<span class="highlight">含「发起 PR」节点</span>':''}<span>复制=归本项目、可自由修改、不再跟随平台更新</span><span>直接运行=始终使用平台最新版</span>`;
+  $('#genericTemplateStructure').innerHTML=`<span>${escapeHTML(genericVersionComparison(w))}</span><span>${nodes.length} 个节点</span><span>${agentCount} 个角色节点</span><span>${gates} 个人工门禁</span>${nodes.some(n=>n.id==='mr')?'<span class="highlight">含「发起 PR」节点</span>':''}<span>复制=归本项目、可自由修改、不再跟随平台更新</span><span>直接运行=始终使用平台最新版</span>`;
   const request=++genericRequirementRequest,modal=$('#genericTemplateModal');
   const needsExecutor=agentCount>0||w.preview?.enabled;
   renderGenericRequirementRows(w,needsExecutor?null:[],true);
@@ -492,13 +663,24 @@ function renderSOPCatalog(){
   const metrics=new Map((state.data.workflowMetrics||[]).map(m=>[m.workflowId,m]));
   const live=liveRuns();
   const all=[...metrics.values()],totalRuns=all.reduce((n,m)=>n+m.totalRuns,0),succeeded=all.reduce((n,m)=>n+m.succeededRuns,0),failed=all.reduce((n,m)=>n+m.failedRuns,0),active=live.length,tokens=all.reduce((n,m)=>n+m.totalTokens,0);
-  const scopeLabel=state.sopScope==='generic'?'通用':state.sopScope==='shared'?'共享':'项目';
+  const scopeLabel=state.sopScope==='generic'?'通用':state.sopScope==='shared'?'共享':state.sopScope==='archived'?'已归档':'项目';
   $('#sopOverview').innerHTML=`<div class="overview-metric primary"><span>本项目运行</span><b>${totalRuns}</b><small>${workflows.length} 条${scopeLabel} LOOP</small></div><div class="overview-metric success"><span>已闭环</span><b>${succeeded}</b><small>${totalRuns?percent(succeeded*100/totalRuns):'暂无运行'}</small></div><div class="overview-metric live"><span>进行中 / 待审批</span><b>${active}</b><small>实时更新 · 不含中断残留</small></div><div class="overview-metric danger${failed>0?' is-bad':''}"><span>失败运行</span><b>${failed}</b><small>${totalRuns?percent(failed*100/totalRuns):'0%'}</small></div><div class="overview-metric"><span>Token 消耗</span><b>${formatTokens(tokens)}</b><small>当前项目累计</small></div>`;
   const filter=$('#sopHealthFilter')?.value||'all',sort=$('#sopSort')?.value||'recent';
-  if(filter!=='all')workflows=workflows.filter(w=>metricHealth(metrics.get(w.id), live.filter(r=>r.workflowId===w.id).length).key===filter);
+  if(filter!=='all')workflows=workflows.filter(w=>{
+    const runs=live.filter(r=>r.workflowId===w.id),m=metrics.get(w.id);
+    return metricHealth(m,runs.length,runs.length?runs.filter(r=>r.status==='waiting').length:m?.waitingRuns).key===filter;
+  });
   workflows.sort((a,b)=>{const x=metrics.get(a.id)||{},y=metrics.get(b.id)||{};if(sort==='runs')return (y.totalRuns||0)-(x.totalRuns||0);if(sort==='closure')return (y.closureRate||0)-(x.closureRate||0);if(sort==='failures')return (y.failedRuns||0)-(x.failedRuns||0);return new Date(y.lastRunAt||0)-new Date(x.lastRunAt||0)});
   $('#sopStats').innerHTML=`<span class="issue-stat">${workflows.length} LOOPs</span><span class="issue-stat">${workflows.filter(w=>w.status==='published').length} 已发布</span><span class="issue-stat">${new Set(workflows.map(w=>w.owner).filter(Boolean)).size} 负责人</span>`;
-  const empty=state.sopScope==='generic'?'通用模板暂时不可用。它们由平台维护、与项目无关，所有项目都能复制使用。':state.sopScope==='shared'?'还没有共享给当前项目的 LOOP。把本项目模板设为共享后，其他项目会在这里看到。':'当前项目还没有 LOOP。可以新建，或从共享模板 / 通用模板复制一份。';
+  const defaultHost=$('#sopProjectDefault');
+  const project=(state.data?.projects||[]).find(p=>p.id===state.projectFilter);
+  const projectDefault=(state.data?.workflows||[]).find(w=>w.id===project?.workflowId);
+  if(defaultHost){
+    defaultHost.hidden=!projectDefault;
+    defaultHost.textContent=projectDefault?lfT(`项目默认 LOOP · ${projectDefault.name}`,`Project default LOOP · ${projectDefault.name}`):'';
+    defaultHost.onclick=()=>catalogGeneric(projectDefault)?openGenericTemplateModal(projectDefault.id):openSOPDesigner(projectDefault.id);
+  }
+  const empty=state.sopScope==='generic'?'通用模板暂时不可用。它们由平台维护、与项目无关，所有项目都能复制使用。':state.sopScope==='shared'?'还没有共享给当前项目的 LOOP。把本项目模板设为共享后，其他项目会在这里看到。':state.sopScope==='archived'?lfT('本项目没有已归档的 LOOP。','This project has no archived LOOPs.'):projectDefault?lfT('本项目还没有自建或复制的 LOOP。可以使用上方默认 LOOP，也可以复制一个模板开始。','This project has no custom LOOPs. Use the default above or copy a template to get started.'):'当前项目还没有 LOOP。可以新建，或从共享模板 / 通用模板复制一份。';
   const emptyText=filter!=='all'&&scopedWorkflows().length?'当前筛选下没有 LOOP。可以切换健康状态查看全部。':empty;
   const sopCatalog=$('#sopCatalog');
   bindSOPCatalogEvents(sopCatalog);

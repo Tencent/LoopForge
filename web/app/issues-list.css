@@ -319,6 +319,10 @@ html[data-theme="dark"] #issuesView .issue-title-cell .issue-title-tag.tone-dang
 #issuesView .issue-priority.low { color: var(--hui-tertiary); }
 
 #issuesView .issue-stage-cell { overflow: hidden; }
+#issuesView .issue-stage-cell small { display:block; margin-top:3px; color:var(--hui-muted); font-size:11px; }
+#issuesView .issue-first-delivery { margin:0 0 12px; padding:8px 12px; color:var(--hui-muted); }
+#issuesView .issue-first-delivery summary { width:fit-content; cursor:pointer; font-size:13px; }
+#issuesView .issue-first-delivery ol { margin:8px 0 0; padding-inline-start:22px; line-height:1.7; }
 
 /* Progress */
 #issuesView .issue-progress-cell { gap: 6px; color: var(--hui-secondary); font-size: 12.5px; }
