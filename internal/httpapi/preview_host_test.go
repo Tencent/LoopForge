@@ -341,7 +341,7 @@ func TestPreviewHostSecretNotObtainableByReregistering(t *testing.T) {
 	c.Request.Header.Set("Authorization", "Bearer afp_member-token")
 	runners.runnerRegister(c)
 	if rec.Code != http.StatusOK {
-		return // registration refused outright: nothing to leak
+		t.Fatalf("member registration = %d %s", rec.Code, rec.Body.String())
 	}
 	var reg struct {
 		RunnerID     string `json:"runnerId"`
@@ -355,8 +355,14 @@ func TestPreviewHostSecretNotObtainableByReregistering(t *testing.T) {
 	gc.Request = httptest.NewRequest(http.MethodGet, "/", nil)
 	gc.Request.Header.Set("Authorization", "Bearer "+reg.SessionToken)
 	h.selfConfig(gc)
-	if strings.Contains(cfg.Body.String(), secret) || reg.RunnerID == "b2-host" {
-		t.Fatalf("member re-registered as %s and got: %s", reg.RunnerID, cfg.Body.String())
+	if reg.RunnerID == "" || reg.RunnerID == "b2-host" {
+		t.Fatalf("member reused the preview host id: %q", reg.RunnerID)
+	}
+	if cfg.Code != http.StatusOK || strings.Contains(cfg.Body.String(), secret) || !strings.Contains(cfg.Body.String(), `"previewHost":false`) {
+		t.Fatalf("new runner %s got: %d %s", reg.RunnerID, cfg.Code, cfg.Body.String())
+	}
+	if r, _ := st.Runner("b2-host"); r.OwnerUserID != users["b2-ops"].ID {
+		t.Fatalf("preview host ownership changed: %d", r.OwnerUserID)
 	}
 	if host, _ := st.ComposePreviewHost(); host.RunnerID != "b2-host" {
 		t.Fatalf("preview host moved: %+v", host)
