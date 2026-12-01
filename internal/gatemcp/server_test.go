@@ -107,3 +107,48 @@ func makeLabels(n int) []string {
 	}
 	return labels
 }
+
+func TestToolsCallAcceptsPrefixedGateToolNames(t *testing.T) {
+	accepted := []string{
+		"submit_gate_result",
+		" submit_gate_result ",
+		"mcp__agentflow-gate__submit_gate_result",
+		"agentflow-gate__submit_gate_result",
+		"agentflow-gate_submit_gate_result",
+		"agentflow-gate:submit_gate_result",
+		"agentflow-gate/submit_gate_result",
+		"agentflow-gate.submit_gate_result",
+	}
+	for _, toolName := range accepted {
+		t.Run(toolName, func(t *testing.T) {
+			resultPath := filepath.Join(t.TempDir(), "result.json")
+			input := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":` + strconvQuote(toolName) + `,"arguments":{"decision":"pass","reason":"ok"}}}` + "\n"
+			var output bytes.Buffer
+			if err := Run(strings.NewReader(input), &output, resultPath); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(output.String(), "Gate result submitted") {
+				t.Fatalf("expected tool %q to succeed, got: %s", toolName, output.String())
+			}
+		})
+	}
+	rejected := []string{"", "unknown_tool", "submit_gate_result_extra", "other_submit_gate_result_v2", "__submit_gate_result"}
+	for _, toolName := range rejected {
+		t.Run("reject_"+toolName, func(t *testing.T) {
+			resultPath := filepath.Join(t.TempDir(), "result.json")
+			input := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":` + strconvQuote(toolName) + `,"arguments":{"decision":"pass","reason":"ok"}}}` + "\n"
+			var output bytes.Buffer
+			if err := Run(strings.NewReader(input), &output, resultPath); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(output.String(), "unknown tool") {
+				t.Fatalf("expected tool %q to be rejected, got: %s", toolName, output.String())
+			}
+		})
+	}
+}
+
+func strconvQuote(s string) string {
+	raw, _ := json.Marshal(s)
+	return string(raw)
+}
