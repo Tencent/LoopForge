@@ -57,22 +57,22 @@ func assistantMessageHashes(messages []assistantMessage) []string {
 
 func openAssistantNativeSession(req assistantRequest, saved domain.AssistantSession, user domain.User, sourceRoot string) (*assistantNativeSession, error) {
 	root := assistantSharedSessionRoot(saved.ID)
-	if err := runtime.ValidateConversationRoot(root); err != nil {
+	if _, err := runtime.ConversationSkillLinks(root); err != nil {
 		return nil, err
 	}
 	if err := os.MkdirAll(root, 0o700); err != nil {
-		return nil, err
+		return nil, runtime.NewConversationStateError("创建共享会话目录", ".", err)
 	}
 	lock, err := os.OpenFile(filepath.Join(root, "session.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return nil, err
+		return nil, runtime.NewConversationStateError("打开共享会话锁", "session.lock", err)
 	}
 	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = lock.Close()
 		if err == syscall.EWOULDBLOCK || err == syscall.EAGAIN {
 			return nil, errAssistantNativeBusy
 		}
-		return nil, err
+		return nil, runtime.NewConversationStateError("获取共享会话锁", "session.lock", err)
 	}
 	native := &assistantNativeSession{root: root, lock: lock}
 	if data, err := os.ReadFile(filepath.Join(root, "session.json")); err == nil {
@@ -81,7 +81,7 @@ func openAssistantNativeSession(req assistantRequest, saved domain.AssistantSess
 		}
 	} else if !os.IsNotExist(err) {
 		native.Close()
-		return nil, err
+		return nil, runtime.NewConversationStateError("读取共享会话缓存", "session.json", err)
 	}
 	// Model settings, mode, approval and selected assets can change without
 	// replacing the CLI journal. History edits explicitly bump its revision.
@@ -116,7 +116,12 @@ func (n *assistantNativeSession) Close() {
 	}
 }
 
-func (n *assistantNativeSession) writeCheckpoint() error {
+func (n *assistantNativeSession) writeCheckpoint() (err error) {
+	defer func() {
+		if err != nil {
+			err = runtime.NewConversationStateError("写入共享会话缓存", "session.json", err)
+		}
+	}()
 	data, err := json.Marshal(n.checkpoint)
 	if err != nil {
 		return err
@@ -191,7 +196,7 @@ func assistantProjectScopeNote(projectID string) string {
 func assistantTurnContext(req assistantRequest) string {
 	session, _ := json.Marshal(map[string]string{"projectId": req.ProjectID, "runId": req.RunID})
 	if req.workspaceMode {
-		return fmt.Sprintf("当前会话（数据）：%s\n%s\n审批模式：%s。工作区原生文件、补丁和命令直接执行；平台与外部操作按该审批模式处理。\n%s\n%s", session, assistantWorkspaceSystemPrompt, assistantRequestApprovalMode(req), assistantClockNote(), req.contextText)
+		return fmt.Sprintf("当前会话（数据）：%s\n%s\n审批模式：%s。工作区原生文件、补丁和命令直接执行；外部操作按该审批模式处理。工作区阶段的平台写入在任何审批模式下都通过 submit_assistant_reply 提交草稿，由用户确认后执行（「帮我批准」的 AI 审查结论只作参考），不要因为审批模式说不提交 drafts 就放弃平台写入。\n%s\n%s", session, assistantWorkspaceSystemPrompt, assistantRequestApprovalMode(req), assistantClockNote(), req.contextText)
 	}
 	mode := assistantPlatformExecutionReminder + "\n" + assistantModeTurnReminder(assistantRequestApprovalMode(req)) + "\n普通问答和只读查询直接用自然语言回复，无需调用 mcp__agentflow_session__submit_assistant_reply。\n" + assistantGeneralChatPrompt + assistantClockNote() + assistantProjectScopeNote(req.ProjectID) + "\n" + req.contextText
 	mode += "\n待确认的平台写入仍须通过 mcp__agentflow_session__submit_assistant_reply 提交草稿。"

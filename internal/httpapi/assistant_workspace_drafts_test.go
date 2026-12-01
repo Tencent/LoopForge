@@ -19,7 +19,7 @@ import (
 func TestWorkspaceModeTurnSubmitsPlatformDraftsInSameConversation(t *testing.T) {
 	// 完全权限 would apply a platform-mode draft on its own; from the
 	// workspace it must still wait in this conversation for a person.
-	for _, mode := range []string{AssistantApprovalConfirm, AssistantApprovalAuto} {
+	for _, mode := range []string{AssistantApprovalConfirm, AssistantApprovalAssisted, AssistantApprovalAuto} {
 		t.Run(mode, func(t *testing.T) { workspaceDraftConversation(t, mode) })
 	}
 }
@@ -145,5 +145,39 @@ func TestWorkspaceDraftsAlwaysNeedHumanConfirmation(t *testing.T) {
 	}
 	if _, ok := h.repo.Agent("a"); ok {
 		t.Fatal("a workspace draft was applied")
+	}
+}
+
+// A workspace draft with dependency warnings stays a card that shows them in
+// assisted mode; it is neither applied nor turned into an AI rejection.
+func TestWorkspaceDraftWithWarningsStaysACardInAssistedMode(t *testing.T) {
+	h, _ := workbenchFixture(t)
+	draft := assistantDraft{Tool: "agents_delete", Path: map[string]any{"id": "missing-role"}}
+	out := h.resolveAssistantDraftsFor(context.Background(), domain.User{}, "workbench", []assistantDraft{draft}, AssistantApprovalAssisted, true)
+	if len(out) != 1 || len(out[0].Warnings) == 0 {
+		t.Fatalf("expected a draft with warnings: %+v", out)
+	}
+	if out[0].Auto || out[0].Saved || out[0].Decision != "" {
+		t.Fatalf("workspace draft with warnings must wait for a person: %+v", out[0])
+	}
+}
+
+// With no reviewer at all, the refusal says so instead of reading as a
+// cancellation.
+func TestApprovalReviewWithoutReviewerSaysSo(t *testing.T) {
+	t.Setenv("AGENTFLOW_KIRO_BIN", "")
+	h := &assistantHandlers{}
+	result := h.approvalReviewer(assistantRequest{Model: "codex:gpt-5.5"}, domain.User{ID: 1}, nil)(context.Background(), "rules_save", "保存规则", map[string]any{"id": "demo"})
+	if result.allows() || result.Outcome != "unavailable" || !strings.Contains(result.Rationale, "没有可用的审查者") {
+		t.Fatalf("review = %+v", result)
+	}
+}
+
+// The workspace turn context keeps platform writes on drafts in every mode,
+// so the assisted "no drafts" rule of the platform phase does not carry over.
+func TestWorkspaceTurnContextKeepsDraftsInAssistedMode(t *testing.T) {
+	req := assistantRequest{workspaceMode: true, ApprovalMode: AssistantApprovalAssisted}
+	if text := assistantTurnContext(req); !strings.Contains(text, "通过 submit_assistant_reply 提交草稿") {
+		t.Fatalf("workspace turn context must keep platform drafts: %s", text)
 	}
 }

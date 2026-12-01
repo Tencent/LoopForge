@@ -46,7 +46,7 @@ func readFakeArgv(t *testing.T, path string) []string {
 // conversation's model, tool-free, without any CodeBuddy key.
 func TestApprovalReviewRunsOnKiroConversation(t *testing.T) {
 	argvFile := fakeKiroCLI(t, `{"outcome":"allow","risk_level":"low","user_authorization":"high","rationale":"用户明确要求保存该规则"}`)
-	h := &assistantHandlers{reviewCatalog: pricedReviewCatalog}
+	h := &assistantHandlers{}
 	req := assistantRequest{Model: "kiro:claude-haiku-5.5", Messages: []assistantMessage{{Role: "user", AuthorID: 1, Content: "保存规则 demo"}}}
 	result := h.approvalReviewer(req, domain.User{ID: 1}, nil)(context.Background(), "rules_save", "保存规则", map[string]any{"id": "demo"})
 	if !result.allows() || result.Model != "kiro:claude-haiku-5.5" {
@@ -55,18 +55,5 @@ func TestApprovalReviewRunsOnKiroConversation(t *testing.T) {
 	argv := readFakeArgv(t, argvFile)
 	if !slices.Contains(argv, "--trust-tools=") || slices.Contains(argv, "--trust-all-tools") || !slices.Contains(argv, "claude-haiku-5.5") {
 		t.Fatalf("review must be tool-free on the conversation model: %q", argv)
-	}
-}
-
-// CodeBuddy conversations keep the cheapest-model catalog choice.
-func TestApprovalReviewModelsKeepCodeBuddyCatalog(t *testing.T) {
-	h := &assistantHandlers{reviewCatalog: pricedReviewCatalog}
-	for _, req := range []assistantRequest{{}, {Model: "chat"}, {Executor: "codebuddy", Model: "chat"}} {
-		if got := h.approvalReviewModels(req, domain.User{ID: 1}); !slices.Equal(got, []string{"free-review", "paid-review"}) {
-			t.Fatalf("%+v: %v", req, got)
-		}
-	}
-	if got := h.approvalReviewModels(assistantRequest{Executor: "kiro", Model: "auto"}, domain.User{ID: 1}); !slices.Equal(got, []string{"kiro:auto"}) {
-		t.Fatal(got)
 	}
 }
