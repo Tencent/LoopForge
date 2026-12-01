@@ -15,6 +15,28 @@ import (
 	"time"
 )
 
+var nodeDrainGraceTimeout = 15 * time.Second
+
+func waitGroupWithGrace(wg *sync.WaitGroup, grace time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	if grace <= 0 {
+		<-done
+		return true
+	}
+	timer := time.NewTimer(grace)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+
 func (e *Engine) execute(ctx context.Context, runID string) {
 	r, ok := e.repo.RunProgress(runID)
 	if !ok || r.IsWorkspace() || r.HistoricalGroup() || r.Status == "queued" || r.AdmissionState == "unstarted" {
@@ -74,10 +96,12 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 		wake       = make(chan struct{}, 1)
 	)
 	// stopNodes cancels and drains in-flight nodes before the run settles, so a
-	// terminal or paused status is never written under a running branch.
+	// terminal or paused status is never written under a running branch. The
+	// wait is bounded so a wedged node goroutine cannot make Cancel/Pause hang
+	// forever or keep e.running[runID] pinned permanently.
 	stopNodes := func() {
 		cancel()
-		nodesWG.Wait()
+		waitGroupWithGrace(&nodesWG, nodeDrainGraceTimeout)
 	}
 	var prepareWorkspace func() error
 	if borrowsConversationWorkspace(r) {
@@ -87,17 +111,18 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 	}
 	defer func() {
 		cancel()
-		nodesWG.Wait()
+		waitGroupWithGrace(&nodesWG, nodeDrainGraceTimeout)
 		<-heartbeatDone
 		_ = e.repo.ReleaseRunLease(runID, e.instanceID, generation)
 		e.mu.Lock()
 		delete(e.running, runID)
 		e.mu.Unlock()
 	}()
+	orphanRunningTicks := 0
 	for {
 		select {
 		case <-ctx.Done():
-			nodesWG.Wait()
+			waitGroupWithGrace(&nodesWG, nodeDrainGraceTimeout)
 			e.finishInterruptedAt(runID, generation)
 			return
 		default:
@@ -131,6 +156,7 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 		running := len(inflight)
 		inflightMu.Unlock()
 		if len(ready) == 0 && running > 0 {
+			orphanRunningTicks = 0
 			// A sibling is still running: its result may unblock more nodes, and
 			// a failed or waiting branch must not settle the run under it.
 			select {
@@ -175,9 +201,44 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 				e.finishAt(runID, generation, "failed", "节点「"+node.Name+"」已取消，流水线无法继续；请从该节点重跑")
 				return
 			}
+			// No goroutines are inflight and no node is ready/waiting/failed/cancelled.
+			// If DB still shows a node as running/pending_input after several ticks,
+			// its executor exited without committing terminal state; converge it so
+			// the scheduler does not spin forever.
+			var orphanNodes []domain.WorkflowNode
+			for _, def := range wf.Nodes {
+				if nr := r.Nodes[def.ID]; nr != nil && (nr.Status == "running" || nr.Status == "pending_input") {
+					orphanNodes = append(orphanNodes, def)
+				}
+			}
+			if len(orphanNodes) > 0 {
+				orphanRunningTicks++
+				if orphanRunningTicks >= 10 {
+					orphanRunningTicks = 0
+					e.updateRun(runID, func(current *domain.Run) {
+						if current.Generation != generation || domain.TerminalRunStatus(current.Status) {
+							return
+						}
+						now := time.Now().UTC()
+						for _, def := range orphanNodes {
+							if nr := current.Nodes[def.ID]; nr != nil && (nr.Status == "running" || nr.Status == "pending_input") {
+								nr.Status = "failed"
+								nr.Activity = ""
+								nr.Error = "执行器已退出但节点终态未能保存，已自动收敛为失败；请重试本节点"
+								nr.FinishedAt = now
+								e.event(current, def.ID, "node.failed", nr.Error)
+							}
+						}
+					})
+					continue
+				}
+			} else {
+				orphanRunningTicks = 0
+			}
 			time.Sleep(80 * time.Millisecond)
 			continue
 		}
+		orphanRunningTicks = 0
 		for _, node := range ready {
 			node := node
 			inflightMu.Lock()
@@ -363,6 +424,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		nr.Status = "running"
 		if !continuingInterruptedAttempt(nr) {
 			nr.Attempt++
+			// A fresh attempt must not show the previous attempt's output next
+			// to its own error; failure paths only fill an empty Output.
+			nr.Output = ""
 		}
 		executionAttempt = nr.Attempt
 		nr.StartedAt = time.Now().UTC()
@@ -546,6 +610,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		spec, err := runtime.CommandSpecWithCredentialEnv(runtime.CommandSpec{
 			Argv:               []string{"sh", "-lc", bindExecutionTarget(command, target)},
 			Provider:           "verification",
+			OwnProcessGroup:    true,
 			CredentialBindings: bindings,
 			NetworkIsolated:    isReplay,
 		}, node.CredentialEnv, sb.credentialSnapshot())
@@ -766,7 +831,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				if err := runtime.ProvisionMCPAssets(ctx, sb, sb.Workspace(), scriptAssets, targetSink); err != nil {
 					return "", err
 				}
-				scriptSpec, err := runtime.CommandSpecWithCredentialEnv(runtime.CommandSpec{Argv: []string{"sh", "-lc", bound}, Provider: "script", CredentialBindings: []runtime.CredentialBinding{runtime.BindGit, runtime.BindMCP}}, effectiveNode.CredentialEnv, sb.credentialSnapshot())
+				scriptSpec, err := runtime.CommandSpecWithCredentialEnv(runtime.CommandSpec{Argv: []string{"sh", "-lc", bound}, Provider: "script", OwnProcessGroup: true, CredentialBindings: []runtime.CredentialBinding{runtime.BindGit, runtime.BindMCP}}, effectiveNode.CredentialEnv, sb.credentialSnapshot())
 				if err != nil {
 					return "", err
 				}
@@ -793,7 +858,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				Message:    fmt.Sprintf("%s 脚本执行%s · %d ms · 输出 %d bytes", scriptLanguageLabel(language), status, duration.Milliseconds(), len(rawOutput)),
 				Attributes: map[string]any{"language": language, "status": status, "durationMs": duration.Milliseconds(), "outputBytes": len(rawOutput)},
 			})
-			if strings.TrimSpace(rawOutput) == "" {
+			// A failed script keeps an empty output so the run card shows the
+			// error instead of a "no stdout" summary as the script's last lines.
+			if runErr == nil && strings.TrimSpace(rawOutput) == "" {
 				rawOutput = fmt.Sprintf("# 脚本执行结果\n\n- 语言：%s\n- 状态：%s\n- 耗时：%d ms\n- 标准输出：无\n", scriptLanguageLabel(language), status, duration.Milliseconds())
 			}
 			return rawOutput, runErr
@@ -1182,6 +1249,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		loopFeedback = err.Error()
 		e.observe(runID, node.ID, domain.TelemetryEvent{Category: "orchestration", Name: "agent.loop", Phase: "progress", Message: fmt.Sprintf("第 %d 轮未通过，进入自修正", iteration), Attributes: map[string]any{"iteration": iteration, "maxIterations": maxIterations, "feedback": loopFeedback}})
 	}
+	if err != nil && ctx.Err() != nil {
+		return
+	}
 	e.attachLoopRetro(runID, node.ID, retroWorkspace, lastIteration, err, failedAction)
 	if err != nil {
 		frozen := e.freezeAvailableArtifacts(runID, effectiveNode, sb.Workspace(), reported, output)
@@ -1195,8 +1265,18 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			failNode(err, false)
 			return
 		}
+		commitWaiting := func(mutate func(*domain.Run)) bool {
+			writeErr := repo.RetryDeadlock(func() error {
+				return e.updateRunErr(runID, mutate)
+			})
+			if writeErr == nil || errors.Is(writeErr, repo.ErrRunLeaseLost) || errors.Is(writeErr, repo.ErrRunLeaseHeld) {
+				return true
+			}
+			failNode(fmt.Errorf("保存节点等待确认状态失败（%v）：%w", writeErr, err), false)
+			return false
+		}
 		if isMaxTurnsErr(err) {
-			e.updateRun(runID, func(r *domain.Run) {
+			if !commitWaiting(func(r *domain.Run) {
 				nr := r.Nodes[node.ID]
 				if !shouldCommitNodeOutcome(*r, nr, executionGeneration, executionAttempt, false) {
 					return
@@ -1204,12 +1284,14 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				nr.Output, nr.Error, nr.Status, nr.Activity, nr.FinishedAt = output, err.Error(), "waiting_approval", "对话轮次用尽，等待确认是否重试", time.Now().UTC()
 				markKnowledgeReadsCited(nr.KnowledgeReads, executionAttempt, output, frozen)
 				e.event(r, node.ID, "agent.turns.exhausted", "对话轮次已用尽，请确认是否重试本节点")
-			})
+			}) {
+				return
+			}
 			e.persistCitedKnowledgeReads(runID, node.ID, executionAttempt)
 			return
 		}
 		if failedAction == "human" {
-			e.updateRun(runID, func(r *domain.Run) {
+			if !commitWaiting(func(r *domain.Run) {
 				nr := r.Nodes[node.ID]
 				if !shouldCommitNodeOutcome(*r, nr, executionGeneration, executionAttempt, false) {
 					return
@@ -1223,12 +1305,14 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					message += "：" + clipHumanGateDetail(detail)
 				}
 				e.event(r, node.ID, "gate.waiting", message)
-			})
+			}) {
+				return
+			}
 			e.persistCitedKnowledgeReads(runID, node.ID, executionAttempt)
 			return
 		}
 		if maxIterations > 1 && loopOnExhausted == "human" {
-			e.updateRun(runID, func(r *domain.Run) {
+			if !commitWaiting(func(r *domain.Run) {
 				nr := r.Nodes[node.ID]
 				if !shouldCommitNodeOutcome(*r, nr, executionGeneration, executionAttempt, false) {
 					return
@@ -1236,7 +1320,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				nr.Output, nr.Error, nr.Status, nr.FinishedAt = output, err.Error(), "waiting_approval", time.Now().UTC()
 				markKnowledgeReadsCited(nr.KnowledgeReads, executionAttempt, output, frozen)
 				e.event(r, node.ID, "agent.loop.exhausted", agentLoopHumanMessage(lastIteration, maxIterations, failedAction)+err.Error())
-			})
+			}) {
+				return
+			}
 			e.persistCitedKnowledgeReads(runID, node.ID, executionAttempt)
 			return
 		}

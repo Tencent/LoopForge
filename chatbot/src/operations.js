@@ -1,4 +1,4 @@
-import { actionName } from "./platform.js";
+import { actionName, draftName } from "./platform.js";
 
 const canonical = (value) =>
   Array.isArray(value)
@@ -89,6 +89,7 @@ export function operationSummary(
   const named = (type, id) =>
     references.find((r) => r.type === type && r.id === id)?.name || id;
   const target = draft.path?.id || body.id;
+  const name = draftName(draft);
   const existingProject =
     draft.tool === "projects_save" && projects.some((p) => p.id === target);
   // Mirrors saveProject: a new project without a workflowId is bound to the
@@ -124,17 +125,16 @@ export function operationSummary(
     body.nodeId &&
     (run?.workflowSnapshot?.nodes?.find((n) => n.id === body.nodeId)?.name ||
       body.nodeId);
-  const displayName = draft.tool === "issues_save" ? body.title : body.name || body.title;
   const fields = [
     [
       "项目",
       project ? projects.find((p) => p.id === project)?.name || project : "",
     ],
-    ["名称", displayName],
+    ["名称", name],
     // A resolved target that repeats the name says nothing new.
     [
       "目标",
-      targetName === (displayName) && targetName !== target
+      targetName === name && targetName !== target
         ? ""
         : targetName,
     ],
@@ -207,9 +207,17 @@ export function operationReferenceLookups(draft) {
   add("sop", body.workflowId);
   if (draft.tool !== "issues_import_tapd")
     for (const id of repositoryIds(body)) add("repository", id);
-  const type = targetReferenceType(draft.tool);
-  if (type) add(type, draft.path?.id || body.id);
+  const target = operationTargetReference(draft);
+  if (target) add(target.type, target.id);
   return out;
+}
+// The object an operation writes or acts on, as a reference lookup; null when
+// the draft names none (a new object whose ID the platform will assign).
+export function operationTargetReference(draft) {
+  const type = targetReferenceType(draft?.tool);
+  const raw = draft?.path?.id || draft?.body?.id;
+  const id = typeof raw === "string" ? raw.trim() : "";
+  return type && id ? { type, id } : null;
 }
 export function operationError(value) {
   const text =

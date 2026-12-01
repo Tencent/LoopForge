@@ -1,6 +1,6 @@
 import { mergeActivity } from "./activity.js";
 import { formatLineRange, parseCodeBlockMeta } from "./code-block.js";
-import { actionName } from "./platform.js";
+import { actionName, draftName } from "./platform.js";
 export async function api(path, options = {}) {
   const headers = { accept: "application/json", ...options.headers };
   if (options.body && !(options.body instanceof FormData))
@@ -146,11 +146,7 @@ export function collectArtifacts(session) {
       const resource = draft.savedResult?.data || draft.savedResult;
       artifacts.push({
         id: `draft-${messageIndex}-${index}`,
-        // Requirements are saved by title; a stray `name` would mislabel the card.
-        name:
-          (draft.tool === "issues_save"
-            ? draft.body?.title
-            : draft.body?.name || draft.body?.title) || actionName(draft.tool),
+        name: draftName(draft) || actionName(draft.tool),
         kind,
         resourceKey:
           draft.saved && resource?.id && ["sop", "role"].includes(kind)
