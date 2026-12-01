@@ -875,4 +875,13 @@ test('scheduled jobs show when they run next, and only while they are switched o
   assert.match(app.evaluate(`scheduleNextRunHTML({enabled:true,nextRunAt:new Date(2026,11,5,9,0,0).toISOString()}, new Date(2026,11,1,11,9,0))`), /下次执行：12-05 09:00 \(UTC/);
   assert.match(app.evaluate(`scheduleNextRunHTML({enabled:true,nextRunAt:new Date(2027,0,1,9,0,0).toISOString()}, new Date(2026,11,1,11,9,0))`), /下次执行：2027-01-01 09:00 \(UTC/);
   assert.equal(app.evaluate(`scheduleNextRunHTML({enabled:true})`), '');
+
+  // The editor's latest-run bar reuses the same readable next-run time and
+  // does not repeat 尚未运行 next to the 尚未运行 badge.
+  app.evaluate(`fillScheduleJobForm(state.data.scheduleJobs.find(j=>j.id==='job-new'))`);
+  const bar = app.document.querySelector('#scheduleLatestExecBar');
+  const barText = bar.textContent;
+  assert.equal(barText.match(/尚未运行/g)?.length, 1, '尚未运行 is only shown once in the badge');
+  assert.match(bar.querySelector('.schedule-next-run').textContent, /下次执行：(今天|明天|\d{2}-\d{2}) \d{2}:\d{2} \(UTC/);
+  assert.match(bar.querySelector('.schedule-next-run').getAttribute('title'), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \(UTC([+-]\d+(:\d{2})?)?\)$/);
 });

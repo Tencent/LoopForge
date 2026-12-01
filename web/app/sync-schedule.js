@@ -122,14 +122,15 @@ function renderScheduleLatestExecBar(job){
   const badge=typeof scheduleExecBadgeHTML==='function'
     ?(job.lastStatus?scheduleExecBadgeHTML({status:job.lastStatus}):'<span class="hui-badge" data-size="sm" data-tone="neutral"><span class="hui-badge-label">尚未运行</span></span>')
     :`<span class="hui-badge" data-size="sm" data-tone="neutral"><span class="hui-badge-label">${escapeHTML(job.lastStatus||'尚未运行')}</span></span>`;
-  const when=knownTime(job.lastRunAt)?new Date(job.lastRunAt).toLocaleString():'尚未运行';
+  const lastRunAt=knownTime(job.lastRunAt);
+  const when=lastRunAt?lastRunAt.toLocaleString():'';
   const summary=running?'正在服务端执行，会话就绪后可直接点击跳转实时观看。':(job.lastError||job.lastAssistantMessage||'');
   const action=scheduleLatestExecutionAction(job);
   const jumpBtn=action
     ?`<button type="button" class="button ghost small schedule-latest-btn" data-tone="${escapeHTML(action.tone)}" data-modal-jump-latest="${escapeHTML(job.id)}">${escapeHTML(action.label)}</button>`
     :'';
   const runBtn=`<button type="button" class="button ghost small" data-modal-run-schedule="${escapeHTML(job.id)}" ${running||!canRun?'disabled':''}>${running?'运行中…':'立即执行一次'}</button>`;
-  host.innerHTML=`<div class="schedule-latest-exec-head"><div class="schedule-latest-exec-meta"><b>最近一次执行</b>${badge}<span>${escapeHTML(when)}</span>${scheduleNextRunHTML(job)}</div><div class="schedule-latest-exec-actions">${runBtn}${jumpBtn}</div></div>${summary?`<p class="schedule-latest-exec-summary${job.lastStatus==='failed'?' is-error':''}"${running?'':(job.lastError?' data-i18n-data':' data-i18n-skip')}>${escapeHTML(String(summary).slice(0,220))}</p>`:''}`;
+  host.innerHTML=`<div class="schedule-latest-exec-head"><div class="schedule-latest-exec-meta"><b>最近一次执行</b>${badge}${when?`<span>${escapeHTML(when)}</span>`:''}${scheduleNextRunHTML(job)}</div><div class="schedule-latest-exec-actions">${runBtn}${jumpBtn}</div></div>${summary?`<p class="schedule-latest-exec-summary${job.lastStatus==='failed'?' is-error':''}"${running?'':(job.lastError?' data-i18n-data':' data-i18n-skip')}>${escapeHTML(String(summary).slice(0,220))}</p>`:''}`;
   window.AgentFlowHarnessIcons?.hydrate(host);
   const runEl=host.querySelector('[data-modal-run-schedule]');
   if(runEl)runEl.onclick=()=>{
