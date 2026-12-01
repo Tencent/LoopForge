@@ -30,6 +30,24 @@ var (
 	cliVersionLine  = regexp.MustCompile(`(?i)^(?:([a-z][a-z0-9 -]*?)[ /:]+)?(v?` + cliVersionNumber + `)(?:\s+\([^()]+\))?$`)
 )
 
+// KnownCursorBinaryMismatch rejects an observed launcher collision with Grok.
+// This is a targeted compatibility check, not executable attestation.
+func KnownCursorBinaryMismatch(binary string) bool {
+	if resolved, err := exec.LookPath(binary); err == nil {
+		binary = resolved
+	}
+	resolved, err := filepath.EvalSymlinks(binary)
+	if err != nil {
+		return false
+	}
+	for _, part := range strings.Split(filepath.Clean(resolved), string(filepath.Separator)) {
+		if strings.EqualFold(part, ".grok") {
+			return true
+		}
+	}
+	return strings.EqualFold(filepath.Base(resolved), "grok")
+}
+
 // NormalizeCLIVersion accepts only a version number, without its display prefix.
 func NormalizeCLIVersion(value string) string {
 	value = strings.TrimPrefix(strings.TrimSpace(value), "v")

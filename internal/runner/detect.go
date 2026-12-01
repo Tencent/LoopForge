@@ -15,6 +15,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/managedcli"
+	"agentflow/internal/runtime"
 )
 
 // providerSpec maps a platform executor kind to the local CLI binary the
@@ -131,11 +132,19 @@ func detectRuntimes(ctx context.Context, extraBinaries map[string]string, invent
 		if !ok {
 			continue
 		}
+		if spec.Kind == runtime.AgentCLICursor && runtime.KnownCursorBinaryMismatch(path) {
+			log.Printf("Cursor CLI unavailable: configured executable resolves to Grok")
+			continue
+		}
 		var env map[string]string
 		if managed {
 			env = managedcli.AutoUpdateEnvironment(spec.Kind)
 		}
 		version := probeVersion(ctx, path, spec.VersionFlags, env)
+		if spec.Kind == runtime.AgentCLICursor && strings.HasPrefix(strings.ToLower(version), "grok ") {
+			log.Printf("Cursor CLI unavailable: executable reports Grok")
+			continue
+		}
 		if version == "" && len(spec.VersionFlags) > 0 {
 			continue
 		}
