@@ -3056,10 +3056,11 @@ func TestDockerImageBuildNotice(t *testing.T) {
 	if got := dockerImageBuildLabel(snap); got != "Skillhub Backend" {
 		t.Fatalf("named label = %q", got)
 	}
-	if !dockerImageNeedsBuild(context.Background(), nil) {
+	engine := &Engine{sandboxes: runtime.NewManager(t.TempDir())}
+	if !engine.dockerImageNeedsBuild(context.Background(), nil) {
 		t.Fatal("missing snapshot must look like a first build")
 	}
-	if !dockerImageNeedsBuild(context.Background(), snap) {
+	if !engine.dockerImageNeedsBuild(context.Background(), snap) {
 		t.Fatal("unknown image tag must look like a first build")
 	}
 	if formatElapsedCN(12*time.Second) != "12 秒" || formatElapsedCN(2*time.Minute) != "2 分钟" || formatElapsedCN(2*time.Minute+15*time.Second) != "2 分 15 秒" {

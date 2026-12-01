@@ -317,10 +317,10 @@ func TestCachedDockerImageNameIgnoresCatalogMetadata(t *testing.T) {
 	if cachedDockerImageName(b) != got {
 		t.Fatalf("same recipe must share cache tag: %q vs %q", got, cachedDockerImageName(b))
 	}
-	if DockerImageCached(context.Background(), domain.DockerfileDefinition{}) {
+	if (&Manager{}).DockerImageCached(context.Background(), domain.DockerfileDefinition{}) {
 		t.Fatal("empty dockerfile must not look cached")
 	}
-	if DockerImageCached(context.Background(), a) {
+	if (&Manager{}).DockerImageCached(context.Background(), a) {
 		t.Fatal("missing cache tag must not look cached")
 	}
 	b.Files["conf/php.ini"] = "memory_limit=2G\n"
@@ -336,15 +336,19 @@ func TestCachedDockerImageNameIgnoresCatalogMetadata(t *testing.T) {
 }
 
 func TestStaleCachedDockerImagesKeepsCatalogAndInUseTags(t *testing.T) {
-	keep := map[string]struct{}{"agentflow-img-livehash": {}}
-	inUse := map[string]struct{}{"agentflow-img-building": {}}
-	listed := []string{"agentflow-img-livehash", "agentflow-img-building", "agentflow-img-oldhash", "debian"}
-	got := staleCachedDockerImages(listed, keep, inUse)
-	if len(got) != 1 || got[0] != "agentflow-img-oldhash" {
-		t.Fatalf("stale = %v, want only oldhash", got)
+	cache := dockerImageCache(t.TempDir())
+	prefix := cache.namespace() + dockerCachedImagePrefix
+	other := dockerImageCache(t.TempDir()).namespace() + dockerCachedImagePrefix
+	runner := dockerImageCache("").namespace() + dockerCachedImagePrefix
+	keep := map[string]struct{}{prefix + "live": {}}
+	inUse := map[string]struct{}{prefix + "busy": {}}
+	listed := []string{prefix + "live", prefix + "busy", prefix + "obsolete", other + "foreign", runner + "active", "agentflow-img-legacy", "debian"}
+	got := cache.staleCachedDockerImages(listed, keep, inUse)
+	if len(got) != 1 || got[0] != prefix+"obsolete" {
+		t.Fatalf("stale = %v, want only this installation's unused tag", got)
 	}
-	parsed := parseCachedDockerImageNames("agentflow-img-abc\nagentflow-img-abc:latest\nnode:22-bookworm-slim\n")
-	if len(parsed) != 1 || parsed[0] != "agentflow-img-abc" {
+	parsed := cache.parseCachedDockerImageNames(strings.Join([]string{prefix + "abc", prefix + "abc:latest", other + "abc", runner + "abc", "agentflow-img-abc", "node:22-bookworm-slim"}, "\n"))
+	if len(parsed) != 1 || parsed[0] != prefix+"abc" {
 		t.Fatalf("parsed = %v", parsed)
 	}
 }

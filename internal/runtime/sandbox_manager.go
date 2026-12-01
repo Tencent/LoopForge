@@ -95,6 +95,9 @@ func (m *Manager) open(ctx context.Context, id, dir string, profile domain.Sandb
 	if err != nil {
 		return fail(err)
 	}
+	if docker, ok := sandbox.(*dockerSandbox); ok {
+		docker.imageCache = dockerImageCache(m.root)
+	}
 	return &managedSandbox{Sandbox: sandbox, slots: m.slots, lock: lock, ephemeral: ephemeral, workspace: workspace, credentials: credentials}, nil
 }
 
@@ -200,17 +203,18 @@ func (m *Manager) ReclaimDockerSandboxes(ctx context.Context, liveRunIDs []strin
 // Dockerfile still produces and that no container is using. Live recipes and
 // in-flight sandboxes keep their tags so the next run does not rebuild.
 func (m *Manager) ReclaimCachedDockerImages(ctx context.Context, dockerfiles []domain.DockerfileDefinition) (int, error) {
-	if m == nil || !dockerAvailable() {
+	if m == nil || strings.TrimSpace(m.root) == "" || !dockerAvailable() {
 		return 0, nil
 	}
+	cache := dockerImageCache(m.root)
 	keep := make(map[string]struct{}, len(dockerfiles))
 	for _, dockerfile := range dockerfiles {
 		if strings.TrimSpace(dockerfile.Content) == "" {
 			continue
 		}
-		keep[cachedDockerImageName(dockerfile)] = struct{}{}
+		keep[cache.namespace()+cachedDockerImageName(effectiveIsolatedDockerfile(dockerfile))] = struct{}{}
 	}
-	return reclaimCachedDockerImages(ctx, keep)
+	return cache.reclaimCachedDockerImages(ctx, keep)
 }
 
 // staleSandboxContainers narrows container -> workspace pairs to those whose

@@ -227,6 +227,7 @@ esac
 				}
 				t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 				t.Setenv("CVR_DOCKER_LOG", logFile)
+				t.Setenv("CVR_DOCKER_CACHE", dockerImageCache(workspace).namespace()+dockerCachedImagePrefix)
 				t.Setenv("CVR_DOCKER_WORKSPACE", workspace)
 				if tc.reuse {
 					t.Setenv("CVR_DOCKER_REUSE", "1")
@@ -379,22 +380,24 @@ func TestDockerDiscoveryImagesAndBuildHelpers(t *testing.T) {
 	if !dockerObjectGone("No such container", os.ErrNotExist) || dockerObjectGone("", nil) {
 		t.Fatal("docker gone classification")
 	}
-	listed, err := listCachedDockerImages(ctx)
+	cache := dockerImageCache(workspace)
+	prefix := cache.namespace() + dockerCachedImagePrefix
+	listed, err := cache.listCachedDockerImages(ctx)
 	if err != nil || len(listed) != 2 {
 		t.Fatalf("listed=%v err=%v", listed, err)
 	}
-	inUse, err := cachedDockerImagesInUse(ctx)
+	inUse, err := cache.cachedDockerImagesInUse(ctx)
 	if err != nil || len(inUse) != 1 {
 		t.Fatalf("inUse=%v err=%v", inUse, err)
 	}
-	removed, err := reclaimCachedDockerImages(ctx, map[string]struct{}{})
+	removed, err := cache.reclaimCachedDockerImages(ctx, map[string]struct{}{})
 	if err != nil || removed != 1 {
 		t.Fatalf("removed=%d err=%v", removed, err)
 	}
-	if got := staleCachedDockerImages([]string{"agentflow-img-a", "other"}, map[string]struct{}{}, map[string]struct{}{}); len(got) != 1 {
+	if got := cache.staleCachedDockerImages([]string{prefix + "a", "other"}, map[string]struct{}{}, map[string]struct{}{}); len(got) != 1 {
 		t.Fatalf("stale=%v", got)
 	}
-	if normalizeCachedDockerImageName("agentflow-img-a:latest") != "agentflow-img-a" || normalizeCachedDockerImageName("ubuntu") != "" {
+	if cache.normalizeCachedDockerImageName(prefix+"a:latest") != prefix+"a" || cache.normalizeCachedDockerImageName("ubuntu") != "" {
 		t.Fatal("image normalization")
 	}
 	dockerfile := domain.DockerfileDefinition{ID: "../bad", Content: "FROM scratch", Files: map[string]string{"Dockerfile": "ignored", "sub/a": "a"}}
@@ -405,8 +408,8 @@ func TestDockerDiscoveryImagesAndBuildHelpers(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "sub", "a")); err != nil {
 		t.Fatal(err)
 	}
-	image, err := ensureDockerImage(ctx, workspace, dockerfile)
-	if err != nil || !strings.HasPrefix(image, dockerCachedImagePrefix) {
+	image, err := cache.ensureDockerImage(ctx, workspace, dockerfile)
+	if err != nil || !strings.HasPrefix(image, prefix) {
 		t.Fatalf("image=%q err=%v", image, err)
 	}
 	if _, err := createDocker(ctx, "x", workspace, domain.SandboxProfile{}, SandboxRequirements{}, domain.DockerfileDefinition{}); err == nil {
@@ -486,6 +489,7 @@ exit 0
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("CVR_DOCKER_CACHE", dockerImageCache(workspace).namespace()+dockerCachedImagePrefix)
 	t.Setenv("CVR_DOCKER_WORKSPACE", workspace)
 	t.Setenv("CVR_DOCKER_MARKER", marker)
 	sb := &dockerSandbox{id: "recover", name: "box", workspace: workspace, started: true}
@@ -541,6 +545,7 @@ exit 0
 	workspace := t.TempDir()
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("CVR_DOCKER_STATE", state)
+	t.Setenv("CVR_DOCKER_CACHE", dockerImageCache(workspace).namespace()+dockerCachedImagePrefix)
 	t.Setenv("CVR_DOCKER_WORKSPACE", workspace)
 	for name, value := range map[string]string{"status": "running", "generation": "1", "starts": "1"} {
 		if err := os.WriteFile(filepath.Join(state, name), []byte(value+"\n"), 0o644); err != nil {
@@ -596,8 +601,8 @@ case "$*" in
   "inspect --format {{.State.Running}}|{{.Id}}|{{.State.StartedAt}} "*) echo 'true|container-id|now'; exit 0 ;;
   "image inspect --format {{.Config.User}} "*) exit 0 ;;
   "image inspect "*) exit 1 ;;
-  "images --format {{.Repository}} --filter reference=agentflow-img-*"*) printf 'agentflow-img-a:latest\nagentflow-img-b\nagentflow-img-a\n'; exit 0 ;;
-  "ps -a --format {{.Image}}"*) echo agentflow-img-b; exit 0 ;;
+  "images --format {{.Repository}} --filter reference="*) printf '%sa:latest\n%sb\n%sa\n' "$CVR_DOCKER_CACHE" "$CVR_DOCKER_CACHE" "$CVR_DOCKER_CACHE"; exit 0 ;;
+  "ps -a --format {{.Image}}"*) echo "${CVR_DOCKER_CACHE}b"; exit 0 ;;
   "ps -aq --filter "*) echo id1; exit 0 ;;
   "inspect "*) exit 1 ;;
   "exec "*) echo /workspace; exit 0 ;;
@@ -611,6 +616,7 @@ esac
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("CVR_DOCKER_CACHE", dockerImageCache(workspace).namespace()+dockerCachedImagePrefix)
 	t.Setenv("CVR_DOCKER_WORKSPACE", workspace)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }

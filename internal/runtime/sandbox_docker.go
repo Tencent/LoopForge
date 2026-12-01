@@ -27,6 +27,7 @@ type dockerSandbox struct {
 	privilegedSetting    privilegedSandboxSettingLookup
 	limits               dockerSandboxLimits
 	builtImage           string
+	imageCache           dockerImageCache
 	mu                   sync.Mutex
 	browserMu            sync.Mutex
 	started              bool
@@ -280,7 +281,7 @@ func (s *dockerSandbox) execNetworkIsolated(ctx context.Context, command Command
 	}
 	image := strings.TrimSpace(s.builtImage)
 	if image == "" {
-		image, err = ensureDockerImage(ctx, workspace, s.dockerfile)
+		image, err = s.imageCache.ensureDockerImage(ctx, workspace, s.dockerfile)
 		if err != nil {
 			return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
 		}
@@ -807,6 +808,23 @@ func dropEphemeralDockerImage(image string) {
 	_ = exec.Command("docker", "rmi", "-f", image).Run()
 }
 
+// A platform may collect images belonging to its workspace root. Runner and
+// conversation sandboxes own their workspaces outside that catalog. Their
+// tags must also survive collectors from older platforms on a shared daemon.
+type dockerImageCache string
+
+func (c dockerImageCache) namespace() string {
+	if c == "" {
+		return "loopforge-runner/"
+	}
+	root, err := filepath.Abs(string(c))
+	if err != nil {
+		root = filepath.Clean(string(c))
+	}
+	sum := sha256.Sum256([]byte(root))
+	return "loopforge-cache-" + hex.EncodeToString(sum[:8]) + "/"
+}
+
 func cachedDockerImageName(dockerfile domain.DockerfileDefinition) string {
 	sum := sha256.Sum256(dockerImageCacheKey(dockerfile))
 	return dockerCachedImagePrefix + hex.EncodeToString(sum[:])[:16]
@@ -840,27 +858,28 @@ func dockerImageExists(ctx context.Context, image string) bool {
 // DockerImageCached reports whether this Dockerfile already has a local cache
 // tag. Used by the engine to tell first-run users that a long image build is
 // about to start, instead of looking like the node never began.
-func DockerImageCached(ctx context.Context, dockerfile domain.DockerfileDefinition) bool {
+func (m *Manager) DockerImageCached(ctx context.Context, dockerfile domain.DockerfileDefinition) bool {
 	if strings.TrimSpace(dockerfile.Content) == "" {
 		return false
 	}
 	if image := isolatedRuntimeImage(dockerfile); image != "" {
 		return dockerImageExists(ctx, image)
 	}
-	return dockerImageExists(ctx, cachedDockerImageName(effectiveIsolatedDockerfile(dockerfile)))
+	legacy := cachedDockerImageName(effectiveIsolatedDockerfile(dockerfile))
+	return dockerImageExists(ctx, dockerImageCache(m.Root()).namespace()+legacy) || dockerImageExists(ctx, legacy)
 }
 
-func reclaimCachedDockerImages(ctx context.Context, keep map[string]struct{}) (int, error) {
-	listed, err := listCachedDockerImages(ctx)
+func (c dockerImageCache) reclaimCachedDockerImages(ctx context.Context, keep map[string]struct{}) (int, error) {
+	listed, err := c.listCachedDockerImages(ctx)
 	if err != nil {
 		return 0, err
 	}
-	inUse, err := cachedDockerImagesInUse(ctx)
+	inUse, err := c.cachedDockerImagesInUse(ctx)
 	if err != nil {
 		return 0, err
 	}
 	removed := 0
-	for _, image := range staleCachedDockerImages(listed, keep, inUse) {
+	for _, image := range c.staleCachedDockerImages(listed, keep, inUse) {
 		if out, err := exec.CommandContext(ctx, "docker", "rmi", "-f", image).CombinedOutput(); err != nil {
 			return removed, fmt.Errorf("docker rmi %s: %w: %s", image, err, strings.TrimSpace(string(out)))
 		}
@@ -869,31 +888,31 @@ func reclaimCachedDockerImages(ctx context.Context, keep map[string]struct{}) (i
 	return removed, nil
 }
 
-func listCachedDockerImages(ctx context.Context) ([]string, error) {
-	out, err := exec.CommandContext(ctx, "docker", "images", "--format", "{{.Repository}}", "--filter", "reference="+dockerCachedImagePrefix+"*").Output()
+func (c dockerImageCache) listCachedDockerImages(ctx context.Context) ([]string, error) {
+	out, err := exec.CommandContext(ctx, "docker", "images", "--format", "{{.Repository}}", "--filter", "reference="+c.namespace()+dockerCachedImagePrefix+"*").Output()
 	if err != nil {
 		return nil, fmt.Errorf("docker images: %w: %s", err, strings.TrimSpace(string(out)))
 	}
-	return parseCachedDockerImageNames(string(out)), nil
+	return c.parseCachedDockerImageNames(string(out)), nil
 }
 
-func cachedDockerImagesInUse(ctx context.Context) (map[string]struct{}, error) {
+func (c dockerImageCache) cachedDockerImagesInUse(ctx context.Context) (map[string]struct{}, error) {
 	out, err := exec.CommandContext(ctx, "docker", "ps", "-a", "--format", "{{.Image}}").Output()
 	if err != nil {
 		return nil, fmt.Errorf("docker ps: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	used := map[string]struct{}{}
-	for _, image := range parseCachedDockerImageNames(string(out)) {
+	for _, image := range c.parseCachedDockerImageNames(string(out)) {
 		used[image] = struct{}{}
 	}
 	return used, nil
 }
 
-func parseCachedDockerImageNames(out string) []string {
+func (c dockerImageCache) parseCachedDockerImageNames(out string) []string {
 	var names []string
 	seen := map[string]struct{}{}
 	for _, line := range strings.Split(out, "\n") {
-		name := normalizeCachedDockerImageName(line)
+		name := c.normalizeCachedDockerImageName(line)
 		if name == "" {
 			continue
 		}
@@ -906,7 +925,7 @@ func parseCachedDockerImageNames(out string) []string {
 	return names
 }
 
-func normalizeCachedDockerImageName(raw string) string {
+func (c dockerImageCache) normalizeCachedDockerImageName(raw string) string {
 	name := strings.TrimSpace(raw)
 	if name == "" {
 		return ""
@@ -914,16 +933,16 @@ func normalizeCachedDockerImageName(raw string) string {
 	if tag := strings.LastIndex(name, ":"); tag > 0 && !strings.Contains(name[tag:], "/") {
 		name = name[:tag]
 	}
-	if !strings.HasPrefix(name, dockerCachedImagePrefix) {
+	if !strings.HasPrefix(name, c.namespace()+dockerCachedImagePrefix) {
 		return ""
 	}
 	return name
 }
 
-func staleCachedDockerImages(listed []string, keep, inUse map[string]struct{}) []string {
+func (c dockerImageCache) staleCachedDockerImages(listed []string, keep, inUse map[string]struct{}) []string {
 	var stale []string
 	for _, image := range listed {
-		if !strings.HasPrefix(image, dockerCachedImagePrefix) {
+		if !strings.HasPrefix(image, c.namespace()+dockerCachedImagePrefix) {
 			continue
 		}
 		if _, ok := keep[image]; ok {
@@ -1064,7 +1083,7 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	if err != nil {
 		return err
 	}
-	built, err := ensureDockerImage(ctx, workspace, s.dockerfile)
+	built, err := s.imageCache.ensureDockerImage(ctx, workspace, s.dockerfile)
 	if err != nil {
 		return err
 	}
@@ -1325,7 +1344,7 @@ func prepareDockerfileBuildContext(workspace string, dockerfile domain.Dockerfil
 	return root, nil
 }
 
-func ensureDockerImage(ctx context.Context, workspace string, dockerfile domain.DockerfileDefinition) (string, error) {
+func (c dockerImageCache) ensureDockerImage(ctx context.Context, workspace string, dockerfile domain.DockerfileDefinition) (string, error) {
 	if image := isolatedRuntimeImage(dockerfile); image != "" {
 		if !dockerImageExists(ctx, image) {
 			return "", fmt.Errorf("isolated runtime image %q is not available in the sandbox Docker daemon", image)
@@ -1333,8 +1352,14 @@ func ensureDockerImage(ctx context.Context, workspace string, dockerfile domain.
 		return image, nil
 	}
 	dockerfile = effectiveIsolatedDockerfile(dockerfile)
-	image := cachedDockerImageName(dockerfile)
+	legacy := cachedDockerImageName(dockerfile)
+	image := c.namespace() + legacy
 	if dockerImageExists(ctx, image) {
+		return image, nil
+	}
+	// Retag a warm legacy cache without deleting its shared tag. If another
+	// deployment collects it concurrently, build into our own namespace.
+	if dockerImageExists(ctx, legacy) && exec.CommandContext(ctx, "docker", "tag", legacy, image).Run() == nil {
 		return image, nil
 	}
 	contextDir, err := prepareDockerfileBuildContext(workspace, dockerfile)

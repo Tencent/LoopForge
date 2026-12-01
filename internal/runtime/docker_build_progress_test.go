@@ -141,7 +141,7 @@ func TestDockerBuildReportsStepsBeforeQuietBuildCompletes(t *testing.T) {
 	done := make(chan error, 1)
 	workspace := t.TempDir()
 	go func() {
-		_, err := ensureDockerImage(ctx, workspace, slowDockerfile())
+		_, err := dockerImageCache(workspace).ensureDockerImage(ctx, workspace, slowDockerfile())
 		done <- err
 	}()
 	next := func() domain.WorkspaceImageBuildProgress {
