@@ -111,4 +111,57 @@ func TestAgentRevisionRestore(t *testing.T) {
 	if restored.Prompt != "v1" {
 		t.Fatalf("restore instructions = %q", restored.Prompt)
 	}
+	stored, _ := s.Agent(agent.ID)
+	if restored.Version != stored.Version || !restored.UpdatedAt.Equal(stored.UpdatedAt) {
+		t.Fatalf("restore must return the stored agent: got version %d updated %v, stored version %d updated %v", restored.Version, restored.UpdatedAt, stored.Version, stored.UpdatedAt)
+	}
+}
+
+// The editor keeps the restore response as its working copy and sends its
+// revision back on the next save, so the response must be the stored row.
+func TestWorkflowRevisionRestoreReturnsStoredDefinition(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	wf := domain.WorkflowDefinition{ID: "rev-stored", Name: "Rev Stored", Status: "draft", Description: "first"}
+	if err := s.PutWorkflow(wf); err != nil {
+		t.Fatal(err)
+	}
+	v1, err := s.PublishWorkflow(wf.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1.Description = "second"
+	if err := s.PutWorkflow(v1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PublishWorkflow(wf.ID); err != nil {
+		t.Fatal(err)
+	}
+	var first domain.DefinitionRevision
+	for _, rev := range s.Revisions("workflow", wf.ID) {
+		var snap domain.WorkflowDefinition
+		if json.Unmarshal(rev.Payload, &snap) == nil && snap.Description == "first" {
+			first = rev
+			break
+		}
+	}
+	if first.ID == "" {
+		t.Fatal("no revision holds the first description")
+	}
+	restored, err := s.RestoreWorkflowRevision(first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, _ := s.Workflow(wf.ID)
+	if restored.Revision != stored.Revision || restored.PublishedRevision != stored.PublishedRevision || restored.Status != stored.Status || !restored.UpdatedAt.Equal(stored.UpdatedAt) {
+		t.Fatalf("restore must return the stored workflow: got rev %d published %d status %s, stored rev %d published %d status %s",
+			restored.Revision, restored.PublishedRevision, restored.Status, stored.Revision, stored.PublishedRevision, stored.Status)
+	}
+	restored.Description = "edited after restore"
+	if err := s.PutWorkflow(restored); err != nil {
+		t.Fatalf("saving the restored definition must not conflict: %v", err)
+	}
 }
