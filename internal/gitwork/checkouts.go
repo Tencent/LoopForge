@@ -166,6 +166,53 @@ func ContinueSOPCheckout(ctx context.Context, dir, branch string) error {
 	return nil
 }
 
+// CleanupLocalSOPBranch removes a cancelled SOP run's local work branch from a
+// shared workspace (such as a borrowed conversation checkout) without losing
+// uncommitted working-tree edits. If HEAD is currently on branch, it first
+// switches back to fallbackBranch (or a safe local/detached target) without
+// --force before deleting the branch ref.
+func CleanupLocalSOPBranch(ctx context.Context, dir, branch, fallbackBranch string) (bool, error) {
+	branch = strings.TrimSpace(branch)
+	if dir == "" || branch == "" {
+		return false, nil
+	}
+	if _, err := checkoutGit(ctx, dir, "show-ref", "--verify", "refs/heads/"+branch); err != nil {
+		return false, nil
+	}
+	current, _ := checkoutGit(ctx, dir, "symbolic-ref", "--quiet", "HEAD")
+	if current == "refs/heads/"+branch {
+		candidates := make([]string, 0, 4)
+		if fb := strings.TrimSpace(fallbackBranch); fb != "" && fb != branch {
+			candidates = append(candidates, fb)
+		}
+		for _, name := range []string{"main", "master"} {
+			if name != branch {
+				candidates = append(candidates, name)
+			}
+		}
+		switched := false
+		for _, candidate := range candidates {
+			if _, err := checkoutGit(ctx, dir, "show-ref", "--verify", "refs/heads/"+candidate); err != nil {
+				continue
+			}
+			if _, err := checkoutGit(ctx, dir, "checkout", "--quiet", candidate); err != nil {
+				return false, err
+			}
+			switched = true
+			break
+		}
+		if !switched {
+			if _, err := checkoutGit(ctx, dir, "checkout", "--quiet", "--detach", "HEAD"); err != nil {
+				return false, err
+			}
+		}
+	}
+	if _, err := checkoutGit(ctx, dir, "branch", "-D", branch); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // checkoutGit reads a checkout the sandbox user controls from the platform or
 // execution-machine host. safe.directory=* alone would let that repository's
 // config run programs here, so it pins the repository to <dir>/.git, ignores

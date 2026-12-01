@@ -74,7 +74,7 @@ const shared = ctx.assetCardHTML(ctx.state.data.rules[1]);
 assert.ok(shared.includes('<span class="asset-status is-on"><i></i>已共享</span>'), shared);
 assert.ok(shared.includes('暂无说明') && shared.includes('未被引用'), shared);
 const foreign = ctx.assetCardHTML(ctx.state.data.rules[2]);
-assert.ok(foreign.includes('<span class="asset-status is-from"><i></i>来自 平台公共</span>'), foreign);
+assert.ok(foreign.includes('<span class="asset-status is-from"><i></i>来自 <span data-i18n-skip>平台公共</span></span>'), foreign);
 assert.ok(foreign.includes('查看<i data-icon="chevron-right">'), foreign);
 for (const html of [own, shared, foreign]) {
   assert.ok(!/<button/.test(html), 'cards carry no buttons');
@@ -144,7 +144,7 @@ assert.ok(!head.includes('asset-badge'), 'no status badge while creating');
 reset('rules', { rules: [{ id: 'tapd', name: 'TAPD', projectId: 'p2', shared: true }] });
 head = ctx.assetDetailHeadHTML(ctx.state.data.rules[0], {});
 assert.deepStrictEqual(buttons(head), ['back']);
-assert.ok(head.includes('来自 平台公共') && head.includes('只读 · 可直接在本项目使用'));
+assert.ok(head.includes('来自 <span data-i18n-skip>平台公共</span>') && head.includes('只读 · 可直接在本项目使用'));
 
 // ---------- Routes ----------
 const route = hash => { ctx.location.hash = hash; return ctx.assetRouteId(); };
@@ -186,7 +186,7 @@ async function save(type, existing, values) {
   const base = { name: 'N', description: 'D' };
   const sandboxFields = [
     'cpuCores', 'description', 'dockerfileContent', 'dockerfileFiles', 'driver',
-    'environment', 'id', 'memoryMiB', 'name', 'privileged', 'readOnlyRootFS', 'toolchain',
+    'environment', 'id', 'memoryMiB', 'name', 'privileged', 'readOnlyRootFS', 'storageMiB', 'toolchain',
   ];
   const cases = [
     ['rules', { id: 'r', projectId: 'p1', shared: true, priority: 100, content: 'x' },
@@ -201,19 +201,19 @@ async function save(type, existing, values) {
       {
         id: 'x', ...base, driver: 'docker', toolchain: ' Python 3.12 ', environment: '{}',
         dockerfileContent: 'FROM x', dockerfileFiles: '{"a":"b"}', readOnlyRootFS: true,
-        privileged: true, cpuCores: '1.25', memoryMiB: '1536',
+        privileged: true, cpuCores: '1.25', memoryMiB: '1536', storageMiB: '8192',
       },
       {
         id: 'x', ...base, projectId: 'p1', shared: false, driver: 'docker', toolchain: 'Python 3.12',
         environment: {}, dockerfile: { content: 'FROM x', files: { a: 'b' } }, readOnlyRootFS: true,
-        privileged: true, cpuMillicores: 1250, memoryMiB: 1536,
+        privileged: true, cpuMillicores: 1250, memoryMiB: 1536, storageMiB: 8192,
       },
       sandboxFields],
     ['sandboxes', { id: 'n', projectId: 'p1', driver: 'native', toolchain: 'JDK 21' },
       {
         id: 'n', ...base, driver: 'native', toolchain: '', environment: '{"JAVA_HOME":"/opt/jdk"}',
         dockerfileContent: 'FROM x', dockerfileFiles: '{}', readOnlyRootFS: true,
-        privileged: true, cpuCores: '1.25', memoryMiB: '1536',
+        privileged: true, cpuCores: '1.25', memoryMiB: '1536', storageMiB: '8192',
       },
       { id: 'n', name: 'N', description: 'D', projectId: 'p1', shared: false, driver: 'native', toolchain: '', environment: { JAVA_HOME: '/opt/jdk' } },
       sandboxFields],

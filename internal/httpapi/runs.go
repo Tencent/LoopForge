@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
@@ -60,6 +61,22 @@ func (h *runsHandlers) analytics(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "origin 必须为 all、internal 或 external"})
 		return
 	}
+	if projectID := strings.TrimSpace(filter.ProjectID); projectID != "" {
+		if !h.requireProjectReader(c, projectID) {
+			return
+		}
+	} else if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
+		ids := make([]string, 0, len(allowedProjects))
+		for id := range allowedProjects {
+			ids = append(ids, id)
+		}
+		filter.ProjectIDs = ids
+	}
+	if wfID := strings.TrimSpace(filter.WorkflowID); wfID != "" {
+		if wf, ok := h.repo.Workflow(wfID); ok && !wf.Generic && !wf.Shared && !h.requireProjectReader(c, wf.ProjectID) {
+			return
+		}
+	}
 	snap := h.repo.Analytics(filter)
 	if len(snap.DataErrors) > 0 {
 		c.JSON(503, gin.H{"error": snap.DataErrors[0]})
@@ -69,7 +86,22 @@ func (h *runsHandlers) analytics(c *gin.Context) {
 }
 
 func (h *runsHandlers) workflowMetrics(c *gin.Context) {
-	c.JSON(200, h.repo.WorkflowMetricsFor(c.Query("projectId")))
+	projectID := strings.TrimSpace(c.Query("projectId"))
+	if projectID != "" && !h.requireProjectReader(c, projectID) {
+		return
+	}
+	metrics := h.repo.WorkflowMetricsFor(projectID)
+	if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
+		visible := make([]domain.WorkflowMetrics, 0, len(metrics))
+		for _, m := range metrics {
+			if wf, ok := h.repo.Workflow(m.WorkflowID); ok && !h.workflowVisible(wf, allowedProjects, true) {
+				continue
+			}
+			visible = append(visible, m)
+		}
+		metrics = visible
+	}
+	c.JSON(200, metrics)
 }
 
 func (h *runsHandlers) runs(c *gin.Context) {
@@ -90,10 +122,29 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			return
 		}
 		user, authenticated := h.requestUser(r, true)
+		allowedProjects, restricted := h.visibleProjectIDSet(r)
+		var issueProjects map[string]string
+		if restricted {
+			issueProjects = map[string]string{}
+			for _, issue := range h.repo.Issues() {
+				issueProjects[issue.ID] = issue.ProjectID
+			}
+		}
 		visible := runs[:0]
 		for _, run := range runs {
-			if run.IsPersonalWorkspace() && (!authenticated || user.ID <= 0 || user.ID != run.ExecutionContext.ResponsibleUserID) {
-				continue
+			if run.IsPersonalWorkspace() {
+				if !authenticated || user.ID <= 0 || user.ID != run.ExecutionContext.ResponsibleUserID {
+					continue
+				}
+			} else if restricted {
+				projectID := domain.RunProjectID(run, issueProjects[run.ExecutionContext.IssueID])
+				if projectID == "" {
+					if !authenticated || user.ID <= 0 || run.ExecutionContext.ResponsibleUserID != user.ID {
+						continue
+					}
+				} else if !allowedProjects[projectID] {
+					continue
+				}
 			}
 			visible = append(visible, run)
 		}
@@ -102,9 +153,10 @@ func (h *runsHandlers) runs(c *gin.Context) {
 	}
 	if r.Method == http.MethodPost {
 		var req struct {
-			WorkflowID string `json:"workflowId"`
-			Input      string `json:"input"`
-			ProjectID  string `json:"projectId"`
+			WorkflowID    string                 `json:"workflowId"`
+			Input         string                 `json:"input"`
+			ProjectID     string                 `json:"projectId"`
+			KnowledgeRefs *[]domain.KnowledgeRef `json:"knowledgeRefs,omitempty"`
 		}
 		if !decode(c, &req) {
 			return
@@ -144,6 +196,16 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			c.JSON(http.StatusConflict, map[string]string{"error": "手动运行需要登录用户或已配置 Owner 的项目"})
 			return
 		}
+		var runKnowledgeRefs *[]domain.KnowledgeRef
+		if req.KnowledgeRefs != nil {
+			if err := h.validateUserKnowledgeRefs(executionContext.ResponsibleUserID, *req.KnowledgeRefs); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				return
+			}
+			copied := make([]domain.KnowledgeRef, len(*req.KnowledgeRefs))
+			copy(copied, *req.KnowledgeRefs)
+			runKnowledgeRefs = &copied
+		}
 		var repositories []domain.RepositoryContext
 		if wf, ok := h.repo.Workflow(req.WorkflowID); ok && wf.Generic && strings.TrimSpace(project.DefaultRepositoryID) != "" {
 			repositoryID := strings.TrimSpace(project.DefaultRepositoryID)
@@ -154,6 +216,7 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			}
 			repositories = []domain.RepositoryContext{repositoryRunContext(repoDef)}
 		}
+		executionContext.KnowledgeRefs = runKnowledgeRefs
 		if scopedWorkflow {
 			executionContext.SharedScheduleID, executionContext.SharedScheduleVersion = scope.Version.ID, scope.Version.Version
 		}
@@ -400,11 +463,23 @@ func publicRun(run domain.Run, summary bool) domain.Run {
 		cp := *n
 		if summary {
 			cp.Output = ""
+			cp.OutputTail = ""
 			cp.Error = clipRunText(cp.Error, 160)
 			cp.Feedback = ""
 			cp.Activity = ""
 		} else {
-			cp.Output = clipRunText(cp.Output, 2500)
+			cp.Output = clipRunText(n.Output, domain.RunOutputPreviewChars)
+			if cp.Status != "failed" {
+				cp.OutputTail = ""
+			} else if cp.OutputTail == "" && cp.Output != n.Output {
+				// SSE can supply the whole output instead of the SQL projection.
+				start := len(n.Output)
+				for i := 0; i < domain.RunFailureTailChars && start > 0; i++ {
+					_, size := utf8.DecodeLastRuneInString(n.Output[:start])
+					start -= size
+				}
+				cp.OutputTail = n.Output[start:]
+			}
 			cp.Error = clipRunText(cp.Error, 1200)
 			cp.Feedback = clipRunText(cp.Feedback, 800)
 			cp.Activity = clipRunText(cp.Activity, 300)
@@ -518,6 +593,15 @@ func slimTelemetryEvent(e domain.TelemetryEvent) domain.TelemetryEvent {
 		}
 		e.Attributes = safe
 		e.Source = domain.TelemetrySource{Layer: e.Source.Layer, Adapter: e.Source.Adapter, Provider: e.Source.Provider, Protocol: e.Source.Protocol}
+	} else if e.Name == "knowledge.call" {
+		safe := map[string]any{}
+		for _, key := range []string{"knowledgeReadId", "attempt", "query", "targets", "hits", "origin"} {
+			if value, ok := e.Attributes[key]; ok {
+				safe[key] = value
+			}
+		}
+		e.Attributes = safe
+		e.Source = domain.TelemetrySource{Adapter: e.Source.Adapter, Protocol: e.Source.Protocol}
 	} else {
 		e.Attributes = nil
 		e.Source = domain.TelemetrySource{Adapter: e.Source.Adapter, Protocol: e.Source.Protocol}
@@ -544,10 +628,20 @@ func logDumpNodeLabel(nodeID string) string {
 }
 
 func clipRunText(value string, n int) string {
-	if len(value) <= n {
+	if n <= 0 {
+		return ""
+	}
+	runes := []rune(value)
+	if len(runes) <= n {
 		return value
 	}
-	return value[:n] + "…"
+	clipped := string(runes[:n])
+	if openIdx := strings.LastIndex(clipped, "[[knowledge:"); openIdx >= 0 {
+		if !strings.Contains(clipped[openIdx:], "]]") {
+			clipped = strings.TrimRight(clipped[:openIdx], " \t")
+		}
+	}
+	return clipped + "…"
 }
 
 func decisionExpectation(nodeID string, expected *domain.NodeDecisionExpectation) []engine.NodeExpectation {

@@ -37,6 +37,7 @@ type WorkflowRequirement struct {
 }
 
 type WorkflowNode struct {
+	KnowledgeRefs []KnowledgeRef `json:"knowledgeRefs,omitempty"`
 	// TaskPrompt is what an approval node asks its approver to check
 	// (「需要确认什么」). Role nodes take their whole brief from the role's
 	// prompt; the field is not read for them.
@@ -167,6 +168,8 @@ type WorkflowDefinition struct {
 	SandboxProfileID  string                `json:"sandboxProfileId"`
 	// AutoSelectSandbox resolves a sandbox for each new run in its target project.
 	AutoSelectSandbox bool `json:"autoSelectSandbox,omitempty"`
+	// BrowserVerification opts LOOP agents into preparing the built-in browser.
+	BrowserVerification bool `json:"browserVerification,omitempty"`
 
 	ProjectCredentialIDs []string `json:"projectCredentialIds,omitempty"`
 	// MetricCategory 是受控的统计标签（需求开发/Bug 修复/…），用于交付指标归类。
