@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/previewenv"
 	"gorm.io/gorm"
 )
 
@@ -24,10 +25,21 @@ func (r *PreviewsRepo) ComposePreviewHost() (domain.ComposePreviewHost, bool) {
 	if err := r.DB.Where("id = ?", composePreviewHostID).Take(&row).Error; err != nil || row.RunnerID == "" {
 		return domain.ComposePreviewHost{}, false
 	}
-	return domain.ComposePreviewHost{
+	host := domain.ComposePreviewHost{
 		RunnerID: row.RunnerID, BaseURL: row.BaseURL, Secret: row.Secret, Version: row.Version,
 		UpdatedBy: row.UpdatedBy, UpdatedAt: timeOrZero(row.Updated),
-	}, true
+	}
+	if row.PreviousUntil != nil && time.Now().Before(*row.PreviousUntil) {
+		host.PreviousSecret = row.PreviousSecret
+	}
+	return host, true
+}
+
+// ExpireComposePreviewPreviousSecret drops a rotated-out secret whose grace
+// window has passed, so it does not stay in the database.
+func (r *PreviewsRepo) ExpireComposePreviewPreviousSecret(now time.Time) error {
+	return r.DB.Model(&composePreviewHostRow{}).Where("previous_secret <> '' AND (previous_until IS NULL OR previous_until <= ?)", now.UTC()).
+		Updates(map[string]any{"previous_secret": "", "previous_until": nil}).Error
 }
 
 // SetComposePreviewHost makes runnerID the preview host with baseURL. A new
@@ -53,7 +65,8 @@ func (r *PreviewsRepo) SetComposePreviewHost(runnerID, baseURL, newSecret string
 		}
 		updates := map[string]any{"runner_id": runnerID, "base_url": baseURL, "version": gorm.Expr("version + 1"), "updated_by": by, "updated_at": now}
 		if row.RunnerID != runnerID || row.Secret == "" {
-			updates["secret"] = newSecret
+			// The new runner never had the old secret: no grace.
+			updates["secret"], updates["previous_secret"], updates["previous_until"] = newSecret, "", nil
 		}
 		res := tx.Model(&composePreviewHostRow{}).Where("id = ? AND version = ?", composePreviewHostID, row.Version).Updates(updates)
 		if res.Error == nil && res.RowsAffected == 0 {
@@ -72,7 +85,7 @@ func (r *PreviewsRepo) SetComposePreviewHost(runnerID, baseURL, newSecret string
 // still runnerID. The secret is dropped; setting a host again creates one.
 func (r *PreviewsRepo) ClearComposePreviewHost(runnerID string, by int64) error {
 	res := r.DB.Model(&composePreviewHostRow{}).Where("id = ? AND runner_id = ?", composePreviewHostID, strings.TrimSpace(runnerID)).
-		Updates(map[string]any{"runner_id": "", "secret": "", "version": gorm.Expr("version + 1"), "updated_by": by, "updated_at": time.Now().UTC()})
+		Updates(map[string]any{"runner_id": "", "secret": "", "previous_secret": "", "previous_until": nil, "version": gorm.Expr("version + 1"), "updated_by": by, "updated_at": time.Now().UTC()})
 	if res.Error != nil {
 		return res.Error
 	}
@@ -83,13 +96,27 @@ func (r *PreviewsRepo) ClearComposePreviewHost(runnerID string, by int64) error 
 }
 
 // RotateComposePreviewSecret replaces the secret of the preview host
-// runnerID and bumps the version so the runner fetches it again.
+// runnerID and bumps the version so the runner fetches it again. The old
+// secret is kept for previewenv.RotationGrace for signing tickets until the
+// host has synced.
 func (r *PreviewsRepo) RotateComposePreviewSecret(runnerID, newSecret string, by int64) (domain.ComposePreviewHost, error) {
 	if newSecret == "" {
 		return domain.ComposePreviewHost{}, errors.New("secret is required")
 	}
-	res := r.DB.Model(&composePreviewHostRow{}).Where("id = ? AND runner_id = ? AND runner_id <> ''", composePreviewHostID, strings.TrimSpace(runnerID)).
-		Updates(map[string]any{"secret": newSecret, "version": gorm.Expr("version + 1"), "updated_by": by, "updated_at": time.Now().UTC()})
+	// Read the current secret and swap it with a version check, so the
+	// value kept for the grace window is the one actually replaced.
+	var row composePreviewHostRow
+	if err := r.DB.Where("id = ? AND runner_id = ? AND runner_id <> ''", composePreviewHostID, strings.TrimSpace(runnerID)).Take(&row).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return domain.ComposePreviewHost{}, ErrPreviewHostChanged
+		}
+		return domain.ComposePreviewHost{}, err
+	}
+	now := time.Now().UTC()
+	until := now.Add(previewenv.RotationGrace)
+	res := r.DB.Model(&composePreviewHostRow{}).Where("id = ? AND runner_id = ? AND version = ?", composePreviewHostID, row.RunnerID, row.Version).
+		Updates(map[string]any{"previous_secret": row.Secret, "previous_until": &until,
+			"secret": newSecret, "version": gorm.Expr("version + 1"), "updated_by": by, "updated_at": now})
 	if res.Error != nil {
 		return domain.ComposePreviewHost{}, res.Error
 	}

@@ -261,6 +261,12 @@ func (d *Daemon) syncPreviewConfig(ctx context.Context, version int64) {
 	d.previewAuth.setSecret([]byte(cfg.Secret))
 	d.previewConfigVersion.Store(cfg.Version)
 	log.Printf("preview host: chosen as the platform preview host (config version %d), verify listener active", cfg.Version)
+	// Report the new version at once: the control plane signs tickets with
+	// the previous secret until it sees it.
+	select {
+	case d.heartbeatWake <- struct{}{}:
+	default:
+	}
 }
 
 // requirePreviewHostReady refuses a deploy a --preview-host runner could not

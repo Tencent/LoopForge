@@ -3010,7 +3010,7 @@ paths:
     post:
       tags: [Runs]
       operationId: rotatePreviewHostSecret
-      description: Replace the secret shared with the preview host and increase the configuration version (platform administrators). The runner swaps it into its verify listener on the next heartbeat; open previews must be opened again from LoopForge.
+      description: Replace the secret shared with the preview host and increase the configuration version (platform administrators). The runner swaps it into its verify listener on the next heartbeat. For two minutes the previous secret is kept: tickets are signed with it until the host reports the new version, and the host still accepts cookies signed with it, so previews keep opening during the rotation.
       responses:
         "200":
           $ref: "#/components/responses/PreviewHost"

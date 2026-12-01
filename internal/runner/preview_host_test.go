@@ -315,3 +315,45 @@ func TestPreviewHostFetchesAndRotatesSecret(t *testing.T) {
 		t.Fatal("ordinary runner reported a preview host")
 	}
 }
+
+// After a rotation, cookies signed with the old secret stay valid for
+// previewenv.RotationGrace; tickets need the new secret.
+func TestPreviewAuthRotationGrace(t *testing.T) {
+	oldSecret, newSecret := []byte(strings.Repeat("o", 64)), []byte(strings.Repeat("n", 64))
+	now := time.Now()
+	auth := newPreviewAuth(oldSecret)
+	auth.now = func() time.Time { return now }
+	const env = "pe-0123456789"
+	oldCookie, _ := previewenv.MintCookie(oldSecret, env, now)
+	verify := func(cookie, ticketSecret []byte) int {
+		req := httptest.NewRequest(http.MethodGet, "/verify?env="+env, nil)
+		if cookie != nil {
+			req.AddCookie(&http.Cookie{Name: previewenv.CookieName, Value: string(cookie)})
+		}
+		if ticketSecret != nil {
+			ticket, _ := previewenv.MintTicket(ticketSecret, env, auth.now())
+			req.Header.Set("X-Forwarded-Uri", "/?"+previewenv.TicketParam+"="+ticket)
+		}
+		rec := httptest.NewRecorder()
+		auth.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	auth.setSecret(newSecret)
+	if verify([]byte(oldCookie), nil) != http.StatusOK {
+		t.Fatal("old cookie refused inside the grace window")
+	}
+	if verify(nil, oldSecret) != http.StatusUnauthorized || verify(nil, newSecret) != http.StatusFound {
+		t.Fatal("tickets must use the new secret only")
+	}
+	// Setting the same secret again does not move the grace window.
+	auth.setSecret(newSecret)
+	now = now.Add(previewenv.RotationGrace + time.Second)
+	if verify([]byte(oldCookie), nil) != http.StatusUnauthorized {
+		t.Fatal("old cookie accepted after the grace window")
+	}
+	// Losing the preview host role drops both secrets.
+	auth.setSecret(nil)
+	if auth.previous.Load() != nil || verify(nil, newSecret) != http.StatusServiceUnavailable {
+		t.Fatal("secrets kept after clearing")
+	}
+}

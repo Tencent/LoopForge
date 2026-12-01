@@ -17,3 +17,6 @@ CREATE TABLE IF NOT EXISTS compose_preview_hosts (
   updated_at TIMESTAMPTZ
 );
 ALTER TABLE runners ADD COLUMN IF NOT EXISTS preview_host JSON;
+-- Rotation grace: the secret a rotation replaced, kept until previous_until.
+ALTER TABLE compose_preview_hosts ADD COLUMN IF NOT EXISTS previous_secret VARCHAR(128) NOT NULL DEFAULT '';
+ALTER TABLE compose_preview_hosts ADD COLUMN IF NOT EXISTS previous_until TIMESTAMPTZ;

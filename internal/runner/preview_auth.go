@@ -22,8 +22,11 @@ type previewAuth struct {
 	// secret is swapped in place when the platform rotates it; nil while a
 	// --preview-host runner waits to be chosen as the preview host.
 	secret atomic.Pointer[[]byte]
-	nonces *previewenv.Nonces
-	now    func() time.Time
+	// previous is the secret replaced by the last rotation; cookies signed
+	// with it stay valid until its deadline (previewenv.RotationGrace).
+	previous atomic.Pointer[graceSecret]
+	nonces   *previewenv.Nonces
+	now      func() time.Time
 
 	mu     sync.Mutex
 	access map[string]time.Time // envId -> last authorized request
@@ -40,10 +43,28 @@ func newPreviewAuth(secret []byte) *previewAuth {
 func (a *previewAuth) setSecret(secret []byte) {
 	if len(secret) == 0 {
 		a.secret.Store(nil)
+		a.previous.Store(nil)
 		return
 	}
 	copied := append([]byte(nil), secret...)
-	a.secret.Store(&copied)
+	if old := a.secret.Swap(&copied); old != nil && string(*old) != string(copied) {
+		a.previous.Store(&graceSecret{secret: *old, until: a.now().Add(previewenv.RotationGrace)})
+	}
+}
+
+type graceSecret struct {
+	secret []byte
+	until  time.Time
+}
+
+// cookieValid accepts cookies signed with the current secret, or with the
+// previous one while its grace lasts. Tickets only use the current secret.
+func (a *previewAuth) cookieValid(secret []byte, cookie, envID string, now time.Time) bool {
+	if previewenv.VerifyCookie(secret, cookie, envID, now) == nil {
+		return true
+	}
+	prev := a.previous.Load()
+	return prev != nil && now.Before(prev.until) && previewenv.VerifyCookie(prev.secret, cookie, envID, now) == nil
 }
 
 func (a *previewAuth) ready() bool { return a != nil && a.secret.Load() != nil }
@@ -66,7 +87,7 @@ func (a *previewAuth) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	envID := r.URL.Query().Get("env")
 	now := a.now()
 	if cookie, err := r.Cookie(previewenv.CookieName); err == nil && envID != "" &&
-		previewenv.VerifyCookie(secret, cookie.Value, envID, now) == nil {
+		a.cookieValid(secret, cookie.Value, envID, now) {
 		a.touch(envID, now)
 		w.WriteHeader(http.StatusOK)
 		return

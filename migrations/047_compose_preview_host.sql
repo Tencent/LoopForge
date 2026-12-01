@@ -26,3 +26,16 @@ SET @runners_preview_host_ddl = IF(
 PREPARE runners_preview_host_stmt FROM @runners_preview_host_ddl;
 EXECUTE runners_preview_host_stmt;
 DEALLOCATE PREPARE runners_preview_host_stmt;
+
+-- Rotation grace: the secret a rotation replaced, kept until previous_until
+-- (two minutes) so tickets can still be signed with it while the preview host
+-- syncs the new one. Added separately so the script also upgrades a database
+-- that ran an earlier copy of it.
+SET @preview_prev_secret_ddl = IF(
+ (SELECT COUNT(*) FROM information_schema.columns
+  WHERE table_schema=DATABASE() AND table_name='compose_preview_hosts' AND column_name='previous_secret')=0,
+ 'ALTER TABLE compose_preview_hosts ADD COLUMN previous_secret VARCHAR(128) NOT NULL DEFAULT '''', ADD COLUMN previous_until DATETIME(3) NULL',
+ 'SELECT 1');
+PREPARE preview_prev_secret_stmt FROM @preview_prev_secret_ddl;
+EXECUTE preview_prev_secret_stmt;
+DEALLOCATE PREPARE preview_prev_secret_stmt;

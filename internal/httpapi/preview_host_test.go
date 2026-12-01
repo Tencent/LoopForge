@@ -7,11 +7,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/previewenv"
 	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
@@ -284,11 +287,55 @@ func TestPreviewHostSecretSyncAndRedaction(t *testing.T) {
 	if rec := call("ps-owner", envs.ticket, http.MethodPost, env.ID, ""); rec.Code != http.StatusOK {
 		t.Fatalf("ticket after sync = %d %s", rec.Code, rec.Body.String())
 	}
+	before, _ := st.ComposePreviewHost()
 	if rec := call("ps-admin", h.rotate, http.MethodPost, "ps-host", ""); rec.Code != http.StatusOK {
 		t.Fatalf("rotate = %d", rec.Code)
 	}
-	if rec := call("ps-owner", envs.ticket, http.MethodPost, env.ID, ""); rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("ticket right after rotation = %d", rec.Code)
+	after, _ := st.ComposePreviewHost()
+	if after.PreviousSecret != before.Secret || after.Secret == before.Secret {
+		t.Fatalf("rotation did not keep the old secret for the grace window")
+	}
+	// Right after a rotation the host still verifies with the old secret:
+	// tickets are signed with it instead of being refused.
+	ticketSecret := func() string {
+		t.Helper()
+		rec := call("ps-owner", envs.ticket, http.MethodPost, env.ID, "")
+		var body struct{ URL string }
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &body) != nil {
+			t.Fatalf("ticket = %d %s", rec.Code, rec.Body.String())
+		}
+		u, _ := url.Parse(body.URL)
+		for _, secret := range []string{before.Secret, after.Secret} {
+			if previewenv.VerifyTicket([]byte(secret), u.Query().Get(previewenv.TicketParam), env.ID, time.Now(), previewenv.NewNonces()) == nil {
+				return secret
+			}
+		}
+		t.Fatal("ticket verifies with neither secret")
+		return ""
+	}
+	if ticketSecret() != before.Secret {
+		t.Fatal("ticket during sync not signed with the previous secret")
+	}
+	if err := st.SetRunnerPreviewHost("ps-host", &domain.RunnerPreviewHost{HostIP: "192.0.2.10", EdgePort: 8088, SecretSource: domain.PreviewSecretPlatform, ConfigVersion: after.Version, Error: "lf-caddy is not running"}); err != nil {
+		t.Fatal(err)
+	}
+	if ticketSecret() != after.Secret {
+		t.Fatal("ticket after sync not signed with the new secret")
+	}
+	// After the grace window the previous secret is gone (and purged).
+	if err := st.DB.Table("compose_preview_hosts").Where("id = ?", "default").Update("previous_until", time.Now().UTC().Add(-time.Second)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if expired, _ := st.ComposePreviewHost(); expired.PreviousSecret != "" {
+		t.Fatal("expired previous secret still served")
+	}
+	if err := st.ExpireComposePreviewPreviousSecret(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var left int64
+	st.DB.Table("compose_preview_hosts").Where("previous_secret <> ''").Count(&left)
+	if left != 0 {
+		t.Fatal("expired previous secret not purged")
 	}
 	// Edge error text: admins only, in both the host view and the runner list.
 	for user, visible := range map[string]bool{"ps-admin": true, "ps-owner": false} {

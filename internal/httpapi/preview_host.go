@@ -80,22 +80,24 @@ func previewHostPublicRunner(r domain.Runner, admin bool) domain.Runner {
 	return r
 }
 
-// composePreviewSyncProblem explains why a ticket would be refused right now:
-// the preview host still verifies with an older secret than the one the
-// control plane signs with (just set or rotated, synced on its next
-// heartbeat). Empty when it is in sync or reports nothing.
-func composePreviewSyncProblem(store *repo.Store, cfg engine.ComposePreviewConfig) string {
+// composePreviewTicketConfig picks the secret a ticket is signed with. While
+// the preview host still verifies with an older configuration than the
+// current one (just set or rotated, synced on its next heartbeat), a
+// rotation's previous secret is used within its grace window, so previews
+// keep opening; without one the ticket is refused with a reason.
+func composePreviewTicketConfig(store *repo.Store, cfg engine.ComposePreviewConfig) (engine.ComposePreviewConfig, string) {
 	if cfg.Source != engine.ComposePreviewSourceSettings || cfg.RunnerID == "" {
-		return ""
+		return cfg, ""
 	}
 	runner, ok := store.Runner(cfg.RunnerID)
-	if !ok || runner.PreviewHost == nil || runner.PreviewHost.SecretSource == domain.PreviewSecretExplicit {
-		return ""
+	if !ok || runner.PreviewHost == nil || runner.PreviewHost.SecretSource == domain.PreviewSecretExplicit || runner.PreviewHost.ConfigVersion == cfg.Version {
+		return cfg, ""
 	}
-	if runner.PreviewHost.ConfigVersion != cfg.Version {
-		return "预览主机正在同步新密钥，请约 1 分钟后再试"
+	if len(cfg.PreviousSecret) > 0 {
+		cfg.Secret = cfg.PreviousSecret
+		return cfg, ""
 	}
-	return ""
+	return cfg, "预览主机正在同步新密钥，请约 1 分钟后再试"
 }
 
 // get returns the preview host without its secret.

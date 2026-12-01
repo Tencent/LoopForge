@@ -514,14 +514,18 @@ func (previewEnvironmentRow) TableName() string { return "preview_environments" 
 // "default"). ponytail: secret is plain text like other platform secrets in
 // this schema; encrypt it together with them.
 type composePreviewHostRow struct {
-	ID        string     `gorm:"column:id;primaryKey;size:32"`
-	RunnerID  string     `gorm:"column:runner_id;size:64;not null;default:''"`
-	BaseURL   string     `gorm:"column:base_url;size:1024;not null;default:''"`
-	Secret    string     `gorm:"column:secret;size:128;not null;default:''"`
-	Version   int64      `gorm:"column:version;not null;default:0"`
-	UpdatedBy int64      `gorm:"column:updated_by;not null;default:0"`
-	Created   *time.Time `gorm:"column:created_at"`
-	Updated   *time.Time `gorm:"column:updated_at"`
+	ID       string `gorm:"column:id;primaryKey;size:32"`
+	RunnerID string `gorm:"column:runner_id;size:64;not null;default:''"`
+	BaseURL  string `gorm:"column:base_url;size:1024;not null;default:''"`
+	Secret   string `gorm:"column:secret;size:128;not null;default:''"`
+	// PreviousSecret is the secret a rotation replaced, kept until
+	// PreviousUntil so tickets can be signed with it while the host syncs.
+	PreviousSecret string     `gorm:"column:previous_secret;size:128;not null;default:''"`
+	PreviousUntil  *time.Time `gorm:"column:previous_until"`
+	Version        int64      `gorm:"column:version;not null;default:0"`
+	UpdatedBy      int64      `gorm:"column:updated_by;not null;default:0"`
+	Created        *time.Time `gorm:"column:created_at"`
+	Updated        *time.Time `gorm:"column:updated_at"`
 }
 
 func (composePreviewHostRow) TableName() string { return "compose_preview_hosts" }

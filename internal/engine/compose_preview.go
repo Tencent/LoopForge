@@ -52,6 +52,9 @@ type ComposePreviewConfig struct {
 	Secret   []byte
 	// Version changes whenever the runner must fetch the secret again.
 	Version int64
+	// PreviousSecret is the secret the last rotation replaced, within
+	// previewenv.RotationGrace; tickets use it until the host has synced.
+	PreviousSecret []byte
 	Source  string // ComposePreviewSourceEnv or ComposePreviewSourceSettings
 }
 
@@ -178,7 +181,11 @@ func (e *Engine) ComposePreview() ComposePreviewConfig {
 	if !ok {
 		return ComposePreviewConfig{}
 	}
-	return ComposePreviewConfig{RunnerID: host.RunnerID, BaseURL: host.BaseURL, Secret: []byte(host.Secret), Version: host.Version, Source: ComposePreviewSourceSettings}
+	cfg = ComposePreviewConfig{RunnerID: host.RunnerID, BaseURL: host.BaseURL, Secret: []byte(host.Secret), Version: host.Version, Source: ComposePreviewSourceSettings}
+	if host.PreviousSecret != "" {
+		cfg.PreviousSecret = []byte(host.PreviousSecret)
+	}
+	return cfg
 }
 
 // composePreviewRunner returns the configured preview runner or why it
@@ -735,6 +742,9 @@ func (e *Engine) previewTeardownLoop(ctx context.Context) {
 			// runner recorded on each environment and need no secret, so
 			// environments are still reclaimed after the host was cleared.
 			e.SweepPreviewTeardowns()
+			if err := e.repo.ExpireComposePreviewPreviousSecret(time.Now()); err != nil {
+				log.Printf("compose preview: expire rotated secret: %v", err)
+			}
 		}
 	}
 }

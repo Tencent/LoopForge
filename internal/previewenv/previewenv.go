@@ -33,6 +33,12 @@ const (
 	TicketParam  = "__lf"
 	MinSecretLen = 32
 	nonceLen     = 16
+	// RotationGrace is how long a rotated-out secret still counts: the
+	// verifier accepts cookies signed with it, and the control plane signs
+	// tickets with it until the preview host reports the new configuration.
+	// ponytail: fixed window covering one or two heartbeats; a host offline
+	// for longer simply needs its previews reopened.
+	RotationGrace = 2 * time.Minute
 )
 
 var (
