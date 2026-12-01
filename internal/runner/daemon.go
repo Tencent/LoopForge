@@ -587,13 +587,16 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 	if task.RunID != "" && task.Action == "" {
 		workspaceErr = d.bindWorkspace(relativeWorkspaceOwner(task.Workspace), true)
 	}
+	if workspaceErr == nil {
+		workspaceErr = d.workspaceRoots.checkAccess(d.taskWorkspace(task))
+	}
 	switch {
 	case len(task.ProjectCredentialIDs) > 0 && len(task.ProjectCredentialEnv) == 0:
 		result = execResult{status: domain.RunnerTaskFailed, errMsg: "未收到任务绑定的项目凭据"}
 	case managed != nil && managed.err != nil:
 		result = execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("pin managed CLI inventory: %v", managed.err)}
 	case workspaceErr != nil:
-		result = execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("bind workspace: %v", workspaceErr)}
+		result = execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("prepare workspace: %v", workspaceErr)}
 	case task.Action == domain.RunnerTaskActionCleanupRun:
 		result = d.executeRunCleanup(ctx, task)
 	case task.Action == domain.RunnerTaskActionArchivePreview:

@@ -198,7 +198,7 @@ test('a runner owner can edit the root for new workspaces', async (t) => {
   const app = await loadApp();
   t.after(app.close);
   const endpoint = '/api/runners/laptop/workspace-root';
-  app.router.get(endpoint, { path: '/Volumes/Old Workspace' });
+  app.router.get(endpoint, { path: '/Volumes/Old Workspace', allowedRoots: ['/Volumes'] });
   app.router.put(endpoint, { path: '/Volumes/New Workspace' });
   app.evaluate(`
     state.currentUser={id:1};
@@ -215,6 +215,7 @@ test('a runner owner can edit the root for new workspaces', async (t) => {
   await settle(5);
   const input = app.document.querySelector('#confirmPromptInput');
   assert.equal(input.value, '/Volumes/Old Workspace');
+  assert.match(app.document.querySelector('#confirmMessage').textContent, /\/Volumes/);
   input.value = '/Volumes/New Workspace';
   app.document.querySelector('#confirmOkBtn').click();
   await settle(5);

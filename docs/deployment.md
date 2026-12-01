@@ -327,6 +327,8 @@ In **Execution machines → Connect a new machine**, enter an absolute workspace
 
 With Runner 0.13.3 or later, open **Workspace root** on a connected personal machine's card to change the default for new LOOP and conversation workspaces. The Runner checks that it can write there and saves the setting locally. The saved setting takes effect when the next workspace is allocated and survives restarts. Existing workspaces keep their assigned paths for execution, editing, and snapshot restoration. Both Native and Docker workspaces use these settings. The Native workspace IDE shows the execution machine and lets its owner copy the host path while the workspace is available.
 
+To restrict the Runner's workspace paths, create `allowlist.json` in the directory named by appending `.workspaces` to its state file path. For a default installation this is `~/.agentflow-runner/state.json.workspaces/allowlist.json`. Save a JSON array of absolute directory paths, for example `["/mnt/loopforge-workspaces", "/mnt/loopforge-archive"]`, then restart the Runner. Include the current default and any older workspace roots that people still need to access. The **Workspace root** dialog displays the allowed roots to the machine owner. The allowlist controls the location of Runner-managed workspaces. The selected sandbox controls filesystem access for Agent commands.
+
 SOP deliverables support up to 20 MiB per file. Runner 0.13.0 and later transfer
 declared files separately from the task completion report, so several files
 can be handed off together. Installations with automatic Runner updates

@@ -6567,6 +6567,11 @@ components:
       required: [path]
       properties:
         path: {type: string, description: Absolute path on the execution machine}
+        allowedRoots:
+          type: array
+          readOnly: true
+          description: Workspace paths approved by the machine operator, if configured.
+          items: {type: string}
     RunWorkspace:
       type: object
       required: [available, readOnly, runStatus]
