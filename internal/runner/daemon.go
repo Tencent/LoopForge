@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -158,6 +159,8 @@ func New(cfg Config) (*Daemon, error) {
 		if !state.usable() {
 			return nil, errors.New("a new runner binding code is required when there is no valid saved session")
 		}
+	} else if err := d.rebindStateFromOtherServer(); err != nil {
+		return nil, err
 	}
 	return d, nil
 }
@@ -242,11 +245,48 @@ func (d *Daemon) loadState() (daemonState, error) {
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return daemonState{}, err
 	}
-	if st.ServerURL != "" && st.ServerURL != d.cfg.ServerURL {
-		return daemonState{}, errors.New("runner state belongs to a different server; use a separate state path")
+	if st.ServerURL != "" && !sameServerURL(st.ServerURL, d.cfg.ServerURL) {
+		return daemonState{}, fmt.Errorf("runner state belongs to a different server %s; use a separate state path or a new runner binding code", st.ServerURL)
 	}
 	d.state = st
 	return st, nil
+}
+
+// rebindStateFromOtherServer drops a saved session that belongs to another
+// server address when a (new) binding code is provided, so the machine can
+// switch platforms, domains, or http/https without deleting state.json by hand.
+// The stale session is never sent to the new address; registration follows.
+func (d *Daemon) rebindStateFromOtherServer() error {
+	raw, err := os.ReadFile(d.cfg.StatePath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("load runner session: %w", err)
+	}
+	var st daemonState
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return nil // malformed state is replaced by registration
+	}
+	if st.ServerURL == "" || sameServerURL(st.ServerURL, d.cfg.ServerURL) {
+		return nil
+	}
+	log.Printf("saved runner session belongs to %s; binding to %s with the supplied binding code", st.ServerURL, d.cfg.ServerURL)
+	return os.Remove(d.cfg.StatePath)
+}
+
+// sameServerURL ignores differences that do not identify another server, such
+// as a trailing slash, case, or localhost vs 127.0.0.1.
+func sameServerURL(a, b string) bool {
+	normalize := func(raw string) string {
+		raw = strings.ToLower(trimTrailingSlash(strings.TrimSpace(raw)))
+		if u, err := url.Parse(raw); err == nil && u.Hostname() == "localhost" {
+			u.Host = "127.0.0.1" + strings.TrimPrefix(u.Host, "localhost")
+			return u.String()
+		}
+		return raw
+	}
+	return normalize(a) == normalize(b)
 }
 
 func (d *Daemon) saveState(st daemonState) error {

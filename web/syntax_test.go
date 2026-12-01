@@ -84,10 +84,12 @@ const deliveryLocked = () => false;
 const issueClarifying = () => false;
 const clarificationNeedsConfirm = () => false;
 const conversationWorkspaceIssue = () => false;
+let projectWritable = true;
+const issueProjectWritable = () => projectWritable;
 const isScriptWorkflowNode = node => node?.type==='script'||node?.type==='command';
 const cachedRun = () => null;
 eval(code.slice(code.indexOf('function canRerunFromNode('), code.indexOf('function afRerunFromNode(')));
-eval(code.slice(code.indexOf('function issueActionButtons('), code.indexOf('function setIssueRunFilter(')));
+eval(code.slice(code.indexOf('function triggerSOPButton('), code.indexOf('function setIssueRunFilter(')));
 eval(code.slice(code.indexOf('function refreshRunSOPButtonHTML('), code.indexOf('function pausedRunPanelHTML(')));
 const run = {status:'failed', workflowId:'wf', workflowSnapshot:{id:'wf',nodes:[{id:'a'}]}, nodes:{a:{status:'failed'}}};
 for (const status of ['waiting','failed','cancelled','succeeded']) {
@@ -119,6 +121,12 @@ assert.ok(!failed.includes('data-resume-run') && !failed.includes('data-pass-nod
 const waiting = issueActionButtons({id:'issue-1',run:{...run,status:'waiting'},stage:'waiting'});
 assert.ok(waiting.includes('去确认'));
 assert.equal((waiting.match(/class="issue-act /g)||[]).length, 1);
+projectWritable = false;
+const readOnly = issueActionButtons({id:'issue-1',run,stage:'failed'});
+assert.ok(readOnly.includes('data-open-issue="issue-1"'), '只读成员只能查看');
+assert.ok(!readOnly.includes('data-issue-menu') && !readOnly.includes('data-resume-run') && !readOnly.includes('data-open-logs'), '只读成员看不到其它操作');
+assert.equal(triggerSOPButton({id:'issue-1',projectId:1}), '', '只读成员不能触发');
+projectWritable = true;
 state.data.workflows = [{id:'wf',version:2,revision:1}];
 assert.equal(refreshRunSOPButtonHTML({...run,workflowSnapshot:{}}), '');
 assert.ok(refreshRunSOPButtonHTML({...run,workflowSnapshot:{id:'wf',version:1,revision:1}}).includes('更新为最新 LOOP'));

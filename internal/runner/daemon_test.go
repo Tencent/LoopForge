@@ -640,6 +640,87 @@ func TestSavedSessionIsBoundToItsServer(t *testing.T) {
 	}
 }
 
+// A machine bound to server A that is bound again to server B with a valid
+// code must drop the stale session and register on B instead of exiting.
+func TestRebindWithBindingCodeSwitchesServer(t *testing.T) {
+	server, _, _ := newDaemonTestServer(t)
+	cfg := Config{ServerURL: server.URL, BootstrapToken: "boot-secret", StatePath: filepath.Join(t.TempDir(), "state.json"), DefaultWorkspaceRoot: t.TempDir()}
+	first, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.ensureRegistered(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	staleToken := first.clientSession()
+
+	// Switching platforms (another address) or the same platform written
+	// differently (localhost vs 127.0.0.1) both must re-register.
+	for _, otherURL := range []string{"http://127.0.0.1:8002", strings.Replace(server.URL, "127.0.0.1", "localhost", 1)} {
+		if err := rewriteStateServer(cfg.StatePath, otherURL); err != nil {
+			t.Fatal(err)
+		}
+		rebound, err := New(cfg)
+		if err != nil {
+			t.Fatalf("rebind from %s: %v", otherURL, err)
+		}
+		if err := rebound.ensureRegistered(context.Background()); err != nil {
+			t.Fatalf("rebind from %s: %v", otherURL, err)
+		}
+		if rebound.clientSession() == staleToken {
+			t.Fatal("stale session from the previous server was reused")
+		}
+		if saved, err := rebound.loadState(); err != nil || saved.SessionToken != rebound.clientSession() {
+			t.Fatalf("state was not rebound: %+v %v", saved, err)
+		}
+	}
+
+	// A different address is persisted as the new server; a different
+	// spelling of the same address keeps the original value.
+	if err := rewriteStateServer(cfg.StatePath, "http://127.0.0.1:8002"); err != nil {
+		t.Fatal(err)
+	}
+	rebound, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rebound.ensureRegistered(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := rebound.loadState(); err != nil || saved.ServerURL != cfg.ServerURL {
+		t.Fatalf("state was not rebound to %s: %+v %v", cfg.ServerURL, saved, err)
+	}
+
+	// Without a binding code the mismatch still stops with a clear error
+	// instead of silently skipping registration.
+	if err := rewriteStateServer(cfg.StatePath, "http://127.0.0.1:8002"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(Config{ServerURL: server.URL, StatePath: cfg.StatePath, DefaultWorkspaceRoot: t.TempDir()}); err == nil || !strings.Contains(err.Error(), "different server") {
+		t.Fatalf("mismatching server without binding code must fail: %v", err)
+	}
+	if _, err := os.Stat(cfg.StatePath); err != nil {
+		t.Fatal("state file must be left untouched without a binding code")
+	}
+}
+
+func rewriteStateServer(path, serverURL string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var st daemonState
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return err
+	}
+	st.ServerURL = serverURL
+	raw, err = json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, raw, 0o600)
+}
+
 func TestDaemonExecuteProcessRunsRealCommand(t *testing.T) {
 	server, s, _ := newDaemonTestServer(t)
 	_ = server
