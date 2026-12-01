@@ -1,10 +1,10 @@
 {
   "id": "lf-sop-performance",
-  "name": "Performance Optimization",
+  "name": "Tối ưu hiệu năng",
   "version": 1,
   "revision": 0,
   "status": "draft",
-  "description": "SOP Performance Optimization. Dùng đúng role, kiểm chứng artifacts và human gate; không tự deploy/merge.",
+  "description": "Quy trình dự thảo: dùng đúng vai trò, kiểm chứng sản phẩm bàn giao và phê duyệt của con người; không tự hợp nhất mã hoặc triển khai.",
   "sandboxProfileId": "generic-docker",
   "tags": [
     "lf-universal-v1",
@@ -13,7 +13,7 @@
   "nodes": [
     {
       "id": "performance-engineer",
-      "name": "Performance Engineer",
+      "name": "Kỹ sư hiệu năng",
       "type": "agent",
       "agentId": "lf-role-performance-engineer",
       "maxAttempts": 2,
@@ -35,7 +35,7 @@
       "id": "approve-plan",
       "name": "Phê duyệt kế hoạch",
       "type": "approval",
-      "taskPrompt": "Kiểm tra artifacts đúng revision, findings và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có blocker và quyền đúng phạm vi; nếu không, reject kèm finding. Không chấp thuận tự động. Kiểm tra artifact của lần chạy hiện tại, đối chiếu SHA, không duyệt chỉ vì file tồn tại.",
+      "taskPrompt": "Kiểm tra sản phẩm bàn giao đúng phiên bản mã, phát hiện và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có trở ngại và quyền đúng phạm vi; nếu không, từ chối kèm phát hiện. Không chấp thuận tự động. Kiểm tra sản phẩm bàn giao của lần chạy hiện tại, đối chiếu SHA, không duyệt chỉ vì tệp tồn tại.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "performance-engineer",
@@ -46,7 +46,7 @@
     },
     {
       "id": "fullstack-engineer",
-      "name": "Full-stack Engineer",
+      "name": "Kỹ sư toàn ngăn xếp",
       "type": "agent",
       "agentId": "lf-role-fullstack-engineer",
       "maxAttempts": 2,
@@ -66,7 +66,7 @@
     },
     {
       "id": "senior-code-reviewer",
-      "name": "Senior Code Reviewer",
+      "name": "Chuyên gia thẩm định mã cấp cao",
       "type": "agent",
       "agentId": "lf-role-senior-code-reviewer",
       "maxAttempts": 2,
@@ -86,7 +86,7 @@
     },
     {
       "id": "test-automation-engineer",
-      "name": "Test Automation Engineer",
+      "name": "Kỹ sư kiểm thử tự động",
       "type": "agent",
       "agentId": "lf-role-test-automation-engineer",
       "maxAttempts": 2,
@@ -108,7 +108,7 @@
       "id": "accept",
       "name": "Nghiệm thu độc lập",
       "type": "approval",
-      "taskPrompt": "Kiểm tra artifacts đúng revision, findings và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có blocker và quyền đúng phạm vi; nếu không, reject kèm finding. Không chấp thuận tự động. Kiểm tra artifact của lần chạy hiện tại, đối chiếu SHA, không duyệt chỉ vì file tồn tại.",
+      "taskPrompt": "Kiểm tra sản phẩm bàn giao đúng phiên bản mã, phát hiện và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có trở ngại và quyền đúng phạm vi; nếu không, từ chối kèm phát hiện. Không chấp thuận tự động. Kiểm tra sản phẩm bàn giao của lần chạy hiện tại, đối chiếu SHA, không duyệt chỉ vì tệp tồn tại.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "fullstack-engineer",

@@ -1,10 +1,10 @@
 {
   "id": "lf-sop-ai-agent-development",
-  "name": "AI Agent Development",
+  "name": "Phát triển tác nhân AI",
   "version": 1,
   "revision": 0,
   "status": "draft",
-  "description": "SOP AI Agent Development. Dùng đúng role, kiểm chứng artifacts và human gate; không tự deploy/merge.",
+  "description": "Quy trình dự thảo: dùng đúng vai trò, kiểm chứng sản phẩm bàn giao và phê duyệt của con người; không tự hợp nhất mã hoặc triển khai.",
   "sandboxProfileId": "generic-docker",
   "tags": [
     "lf-universal-v1",
@@ -13,7 +13,7 @@
   "nodes": [
     {
       "id": "business-analyst",
-      "name": "Business Analyst",
+      "name": "Chuyên viên phân tích nghiệp vụ",
       "type": "agent",
       "agentId": "lf-role-business-analyst",
       "maxAttempts": 2,
@@ -35,7 +35,7 @@
       "id": "approve-plan",
       "name": "Phê duyệt kế hoạch",
       "type": "approval",
-      "taskPrompt": "Kiểm tra artifacts đúng revision, findings và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có blocker và quyền đúng phạm vi; nếu không, reject kèm finding. Không chấp thuận tự động. Kiểm tra artifact của lần chạy hiện tại, đối chiếu SHA, không duyệt chỉ vì file tồn tại.",
+      "taskPrompt": "Kiểm tra sản phẩm bàn giao đúng phiên bản mã, phát hiện và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có trở ngại và quyền đúng phạm vi; nếu không, từ chối kèm phát hiện. Không chấp thuận tự động. Kiểm tra sản phẩm bàn giao của lần chạy hiện tại, đối chiếu SHA, không duyệt chỉ vì tệp tồn tại.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "business-analyst",
@@ -46,7 +46,7 @@
     },
     {
       "id": "ai-llm-engineer",
-      "name": "AI/LLM Engineer",
+      "name": "Kỹ sư AI và LLM",
       "type": "agent",
       "agentId": "lf-role-ai-llm-engineer",
       "maxAttempts": 2,
@@ -66,7 +66,7 @@
     },
     {
       "id": "integration-engineer",
-      "name": "Integration Engineer",
+      "name": "Kỹ sư tích hợp",
       "type": "agent",
       "agentId": "lf-role-integration-engineer",
       "maxAttempts": 2,
@@ -86,7 +86,7 @@
     },
     {
       "id": "adversarial-reviewer",
-      "name": "Adversarial Reviewer",
+      "name": "Chuyên gia phản biện đối kháng",
       "type": "agent",
       "agentId": "lf-role-adversarial-reviewer",
       "maxAttempts": 2,
@@ -106,7 +106,7 @@
     },
     {
       "id": "test-automation-engineer",
-      "name": "Test Automation Engineer",
+      "name": "Kỹ sư kiểm thử tự động",
       "type": "agent",
       "agentId": "lf-role-test-automation-engineer",
       "maxAttempts": 2,
@@ -126,7 +126,7 @@
     },
     {
       "id": "security-auditor",
-      "name": "Security Auditor",
+      "name": "Kiểm toán viên bảo mật",
       "type": "agent",
       "agentId": "lf-role-security-auditor",
       "maxAttempts": 2,
@@ -148,7 +148,7 @@
       "id": "accept",
       "name": "Nghiệm thu độc lập",
       "type": "approval",
-      "taskPrompt": "Kiểm tra artifacts đúng revision, findings và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có blocker và quyền đúng phạm vi; nếu không, reject kèm finding. Không chấp thuận tự động. Kiểm tra artifact của lần chạy hiện tại, đối chiếu SHA, không duyệt chỉ vì file tồn tại.",
+      "taskPrompt": "Kiểm tra sản phẩm bàn giao đúng phiên bản mã, phát hiện và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có trở ngại và quyền đúng phạm vi; nếu không, từ chối kèm phát hiện. Không chấp thuận tự động. Kiểm tra sản phẩm bàn giao của lần chạy hiện tại, đối chiếu SHA, không duyệt chỉ vì tệp tồn tại.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "ai-llm-engineer",

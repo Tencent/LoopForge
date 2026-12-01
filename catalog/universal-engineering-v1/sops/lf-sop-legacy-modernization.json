@@ -1,10 +1,10 @@
 {
   "id": "lf-sop-legacy-modernization",
-  "name": "Legacy Modernization",
+  "name": "Hiện đại hóa hệ thống cũ",
   "version": 1,
   "revision": 0,
   "status": "draft",
-  "description": "SOP Legacy Modernization. Dùng đúng role, kiểm chứng artifacts và human gate; không tự deploy/merge.",
+  "description": "Quy trình dự thảo: dùng đúng vai trò, kiểm chứng sản phẩm bàn giao và phê duyệt của con người; không tự hợp nhất mã hoặc triển khai.",
   "sandboxProfileId": "generic-docker",
   "tags": [
     "lf-universal-v1",
@@ -13,7 +13,7 @@
   "nodes": [
     {
       "id": "solution-architect",
-      "name": "Solution Architect",
+      "name": "Kiến trúc sư giải pháp",
       "type": "agent",
       "agentId": "lf-role-solution-architect",
       "maxAttempts": 2,
@@ -35,7 +35,7 @@
       "id": "approve-plan",
       "name": "Phê duyệt kế hoạch",
       "type": "approval",
-      "taskPrompt": "Kiểm tra artifacts đúng revision, findings và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có blocker và quyền đúng phạm vi; nếu không, reject kèm finding. Không chấp thuận tự động. Kiểm tra artifact của lần chạy hiện tại, đối chiếu SHA, không duyệt chỉ vì file tồn tại.",
+      "taskPrompt": "Kiểm tra sản phẩm bàn giao đúng phiên bản mã, phát hiện và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có trở ngại và quyền đúng phạm vi; nếu không, từ chối kèm phát hiện. Không chấp thuận tự động. Kiểm tra sản phẩm bàn giao của lần chạy hiện tại, đối chiếu SHA, không duyệt chỉ vì tệp tồn tại.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "solution-architect",
@@ -46,7 +46,7 @@
     },
     {
       "id": "refactoring-specialist",
-      "name": "Refactoring Specialist",
+      "name": "Chuyên gia tái cấu trúc",
       "type": "agent",
       "agentId": "lf-role-refactoring-specialist",
       "maxAttempts": 2,
@@ -66,7 +66,7 @@
     },
     {
       "id": "database-architect",
-      "name": "Database Architect",
+      "name": "Kiến trúc sư cơ sở dữ liệu",
       "type": "agent",
       "agentId": "lf-role-database-architect",
       "maxAttempts": 2,
@@ -86,7 +86,7 @@
     },
     {
       "id": "senior-code-reviewer",
-      "name": "Senior Code Reviewer",
+      "name": "Chuyên gia thẩm định mã cấp cao",
       "type": "agent",
       "agentId": "lf-role-senior-code-reviewer",
       "maxAttempts": 2,
@@ -106,7 +106,7 @@
     },
     {
       "id": "test-automation-engineer",
-      "name": "Test Automation Engineer",
+      "name": "Kỹ sư kiểm thử tự động",
       "type": "agent",
       "agentId": "lf-role-test-automation-engineer",
       "maxAttempts": 2,
@@ -128,7 +128,7 @@
       "id": "accept",
       "name": "Nghiệm thu độc lập",
       "type": "approval",
-      "taskPrompt": "Kiểm tra artifacts đúng revision, findings và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có blocker và quyền đúng phạm vi; nếu không, reject kèm finding. Không chấp thuận tự động. Kiểm tra artifact của lần chạy hiện tại, đối chiếu SHA, không duyệt chỉ vì file tồn tại.",
+      "taskPrompt": "Kiểm tra sản phẩm bàn giao đúng phiên bản mã, phát hiện và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có trở ngại và quyền đúng phạm vi; nếu không, từ chối kèm phát hiện. Không chấp thuận tự động. Kiểm tra sản phẩm bàn giao của lần chạy hiện tại, đối chiếu SHA, không duyệt chỉ vì tệp tồn tại.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "refactoring-specialist",

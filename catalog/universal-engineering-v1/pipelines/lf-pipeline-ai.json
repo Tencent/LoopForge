@@ -1,10 +1,10 @@
 {
   "id": "lf-pipeline-ai",
-  "name": "AI Agent Engineering",
+  "name": "Phát triển hệ thống tác nhân AI",
   "version": 1,
   "revision": 0,
   "status": "draft",
-  "description": "Pipeline SDLC dự thảo: SOP con thực thi theo dependency; bàn giao artifact có SHA từ các chặng đã thành công. Phê duyệt độc lập trước bàn giao; không tự merge/deploy.",
+  "description": "Quy trình SDLC dự thảo: chạy quy trình con theo phụ thuộc; bàn giao sản phẩm có SHA từ các chặng thành công. Phê duyệt độc lập trước bàn giao; không tự hợp nhất mã hoặc triển khai.",
   "sandboxProfileId": "generic-docker",
   "tags": [
     "lf-universal-v1",
@@ -13,7 +13,7 @@
   "nodes": [
     {
       "id": "stage-1",
-      "name": "Requirements Analysis",
+      "name": "Phân tích yêu cầu",
       "type": "sop",
       "sopWorkflowId": "lf-sop-requirements-analysis",
       "maxAttempts": 1,
@@ -44,7 +44,7 @@
     },
     {
       "id": "stage-2",
-      "name": "AI Agent Development",
+      "name": "Phát triển tác nhân AI",
       "type": "sop",
       "sopWorkflowId": "lf-sop-ai-agent-development",
       "maxAttempts": 1,
@@ -107,7 +107,7 @@
     },
     {
       "id": "stage-3",
-      "name": "Security Audit",
+      "name": "Kiểm toán bảo mật",
       "type": "sop",
       "sopWorkflowId": "lf-sop-security-audit",
       "maxAttempts": 1,
@@ -182,7 +182,7 @@
     },
     {
       "id": "stage-4",
-      "name": "Test Automation",
+      "name": "Kiểm thử tự động",
       "type": "sop",
       "sopWorkflowId": "lf-sop-test-automation",
       "maxAttempts": 1,
@@ -269,7 +269,7 @@
       "id": "accept",
       "name": "Phê duyệt tổng thể",
       "type": "approval",
-      "taskPrompt": "Kiểm tra artifacts đúng revision, findings và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có blocker và quyền đúng phạm vi; nếu không, reject kèm finding. Không chấp thuận tự động.",
+      "taskPrompt": "Kiểm tra sản phẩm bàn giao đúng phiên bản mã, phát hiện và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có trở ngại và quyền đúng phạm vi; nếu không, từ chối kèm phát hiện. Không chấp thuận tự động.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "stage-1",

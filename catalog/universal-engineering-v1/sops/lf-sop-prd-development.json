@@ -1,10 +1,10 @@
 {
   "id": "lf-sop-prd-development",
-  "name": "PRD Development",
+  "name": "Soạn tài liệu yêu cầu sản phẩm",
   "version": 1,
   "revision": 0,
   "status": "draft",
-  "description": "SOP PRD Development. Dùng đúng role, kiểm chứng artifacts và human gate; không tự deploy/merge.",
+  "description": "Quy trình dự thảo: dùng đúng vai trò, kiểm chứng sản phẩm bàn giao và phê duyệt của con người; không tự hợp nhất mã hoặc triển khai.",
   "sandboxProfileId": "generic-docker",
   "tags": [
     "lf-universal-v1",
@@ -13,7 +13,7 @@
   "nodes": [
     {
       "id": "product-owner",
-      "name": "Product Owner",
+      "name": "Chủ sở hữu sản phẩm",
       "type": "agent",
       "agentId": "lf-role-product-owner",
       "maxAttempts": 2,
@@ -33,7 +33,7 @@
     },
     {
       "id": "business-analyst",
-      "name": "Business Analyst",
+      "name": "Chuyên viên phân tích nghiệp vụ",
       "type": "agent",
       "agentId": "lf-role-business-analyst",
       "maxAttempts": 2,
@@ -53,7 +53,7 @@
     },
     {
       "id": "technical-writer",
-      "name": "Technical Writer",
+      "name": "Chuyên viên tài liệu kỹ thuật",
       "type": "agent",
       "agentId": "lf-role-technical-writer",
       "maxAttempts": 2,
@@ -73,7 +73,7 @@
     },
     {
       "id": "adversarial-reviewer",
-      "name": "Adversarial Reviewer",
+      "name": "Chuyên gia phản biện đối kháng",
       "type": "agent",
       "agentId": "lf-role-adversarial-reviewer",
       "maxAttempts": 2,
@@ -95,7 +95,7 @@
       "id": "accept",
       "name": "Nghiệm thu độc lập",
       "type": "approval",
-      "taskPrompt": "Kiểm tra artifacts đúng revision, findings và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có blocker và quyền đúng phạm vi; nếu không, reject kèm finding. Không chấp thuận tự động. Kiểm tra artifact của lần chạy hiện tại, đối chiếu SHA, không duyệt chỉ vì file tồn tại.",
+      "taskPrompt": "Kiểm tra sản phẩm bàn giao đúng phiên bản mã, phát hiện và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có trở ngại và quyền đúng phạm vi; nếu không, từ chối kèm phát hiện. Không chấp thuận tự động. Kiểm tra sản phẩm bàn giao của lần chạy hiện tại, đối chiếu SHA, không duyệt chỉ vì tệp tồn tại.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "product-owner",
