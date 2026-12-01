@@ -4,11 +4,30 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runtime"
 )
+
+func TestAssistantRetryKeepsTerminalHTTPStatus(t *testing.T) {
+	for _, tc := range []struct {
+		message, code string
+		status        int
+	}{
+		{"retry: HTTP 402 Payment Required; final status 401 Unauthorized", "AUTHENTICATION_FAILED", 401},
+		{"retry: HTTP 401 Unauthorized; final status 402 Payment Required", "QUOTA_EXCEEDED", 402},
+		{"HTTP/2 403 Forbidden", "PERMISSION_DENIED", 403},
+		{"forbidden", "PERMISSION_DENIED", 0},
+	} {
+		got := classifyAssistantFailure(context.Background(), errors.New(tc.message))
+		if got.Code != tc.code || got.StatusCode != tc.status {
+			t.Errorf("%q: code=%s status=%d; want %s %d", tc.message, got.Code, got.StatusCode, tc.code, tc.status)
+		}
+	}
+}
 
 func TestAssistantFailureClassifiesErrorBeforeStderrNoise(t *testing.T) {
 	for _, tc := range []struct {
@@ -87,6 +106,72 @@ func TestAssistantDiagnosticPrefersNewestStructuredErrorOverStderrText(t *testin
 	a.recordEvent(domain.AssistantDiagnosticEvent{Kind: "provider.error", Message: "rate limit", StatusCode: 429})
 	if f := d.fail(context.Background(), errors.New("prompt is too long"), domain.User{}); f.Code != "CONTEXT_LIMIT_EXCEEDED" {
 		t.Fatalf("explicit error overridden: %+v", f)
+	}
+}
+
+func TestCodexProviderFailureSurvivesCLITranslation(t *testing.T) {
+	for _, tc := range []struct {
+		status       int
+		reason, code string
+	}{
+		{401, "Unauthorized", "AUTHENTICATION_FAILED"},
+		{403, "Forbidden", "PERMISSION_DENIED"},
+		{402, "Insufficient Balance", "QUOTA_EXCEEDED"},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			d := newAssistantDiagnosticsCollector(domain.AssistantGeneration{ID: "turn", Status: "running"})
+			ctx := context.WithValue(t.Context(), assistantDiagnosticsKey{}, d)
+			user := domain.User{ID: 1, CodexAPIKey: "private-test-value"}
+			message := fmt.Sprintf("unexpected status %d %s: %s", tc.status, tc.reason, user.CodexAPIKey)
+			_, _, err := runAssistantCLI(ctx, assistantCLIRequest{
+				Executor: "codex", Model: "codex:flash", Native: true, RemoteBinary: true,
+				SessionRoot: t.TempDir(), Prompt: "test",
+				Execute: func(_ context.Context, _ string, _ runtime.CommandSpec, _ runtime.RunCredentials, sink runtime.EventSink) (string, error) {
+					sink(domain.TelemetryEvent{Name: "process.stdout", Message: fmt.Sprintf(`{"method":"turn/completed","params":{"turn":{"status":"failed","error":{"message":%q,"codexErrorInfo":{"httpConnectionFailed":{"httpStatusCode":%d}}}}}}`, message, tc.status)})
+					return "", nil
+				},
+			}, user, nil)
+			if err == nil {
+				t.Fatal("failed turn produced no error")
+			}
+			f := d.fail(ctx, err, user)
+			if f.Code != tc.code || f.StatusCode != tc.status || !strings.Contains(f.Message, fmt.Sprint(tc.status)) || strings.Contains(f.Message, user.CodexAPIKey) {
+				t.Fatalf("failure = %+v", f)
+			}
+		})
+	}
+}
+
+func TestAssistantFailureUsesOnlyObservedProviderStatus(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		want   string
+		err    error
+	}{
+		{403, "PERMISSION_DENIED", assistantCredentialError{engine: "codex"}},
+		{422, "PROVIDER_HTTP_ERROR", errors.New("exit status 1")},
+	} {
+		d := newAssistantDiagnosticsCollector(domain.AssistantGeneration{ID: "turn", Status: "running"})
+		attempt := d.begin("codex", "flash", false, domain.User{})
+		attempt.recordEvent(domain.AssistantDiagnosticEvent{Kind: "provider.error", StatusCode: tc.status, Message: "private provider detail"})
+		f := d.fail(t.Context(), tc.err, domain.User{})
+		if f.Code != tc.want || f.StatusCode != tc.status || strings.Contains(f.Message, "private") {
+			t.Fatalf("failure = %+v", f)
+		}
+	}
+	if assistantAuthFailureText("invalid invoice (request ID req-403)") {
+		t.Fatal("an unrelated request ID became an HTTP failure")
+	}
+	d := newAssistantDiagnosticsCollector(domain.AssistantGeneration{ID: "retried"})
+	first := d.begin("codex", "flash", false, domain.User{})
+	first.recordEvent(domain.AssistantDiagnosticEvent{Kind: "provider.error", StatusCode: 403})
+	d.begin("codex", "flash", false, domain.User{})
+	if f := d.fail(t.Context(), assistantCredentialError{engine: "codex"}, domain.User{}); f.StatusCode != 0 {
+		t.Fatalf("previous attempt supplied a status for a later failure: %+v", f)
+	}
+	runner := assistantAuthFailure("codex", true, "status 403 Forbidden")
+	if f := classifyAssistantFailure(t.Context(), runner); f.Code != "PERMISSION_DENIED" || !strings.Contains(f.Message, "执行机器") || strings.Contains(f.Message, "API Key") {
+		t.Fatalf("runner guidance = %+v", f)
 	}
 }
 

@@ -71,6 +71,22 @@ vi.mock("mermaid", () => ({
 import App from "../src/App.jsx";
 
 describe("App", () => {
+  test("a model ID typed by hand shows without its CLI prefix", () => {
+    const original = { executor: chat.executor, executors: chat.executors, models: chat.models, model: chat.model, canEnterCustomModel: chat.canEnterCustomModel };
+    try {
+      Object.assign(chat, {
+        executor: "opencode", executors: [{ id: "opencode", icon: "terminal", label: "OpenCode", detail: "OpenCode" }],
+        models: [], model: "opencode:glm-5.3-flash", canEnterCustomModel: true,
+      });
+      const view = render(<App />);
+      expect([...view.container.querySelectorAll(".model-picker-label")].map((el) => el.textContent)).toContain("glm-5.3-flash");
+      expect(view.container.textContent).not.toContain("opencode:glm-5.3-flash");
+      view.unmount();
+    } finally {
+      Object.assign(chat, original);
+    }
+  });
+
   test("tells the workbench whether the composer is centred (home) or at the bottom (conversation)", () => {
     const parent = { postMessage: vi.fn() };
     const descriptor = Object.getOwnPropertyDescriptor(window, "parent");
