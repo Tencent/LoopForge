@@ -700,3 +700,234 @@ func TestIssueBoundSOPVisibilityAndGuidanceEdges(t *testing.T) {
 		t.Fatalf("personal conversation must not inject issue guidance:\n%s", personalReq.contextText)
 	}
 }
+
+// Platform-level roles, skills and LOOPs belong to no project and every project
+// may reference them. Another project's unshared asset stays refused with the
+// same errors, and a personal conversation keeps its own permission rules.
+func TestWorkbenchReferencesPlatformLevelAssets(t *testing.T) {
+	h, u := workbenchFixture(t)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(h.repo.PutProject(domain.Project{ID: "other", Name: "Other", OwnerID: u.ID}))
+	check(h.repo.PutProject(domain.Project{ID: "stranger", Name: "Stranger", OwnerID: u.ID + 100}))
+	// Platform assets carry no projectId at all.
+	check(h.repo.PutAgent(domain.AgentDefinition{ID: "platform-role", Name: "平台角色", Prompt: "平台提示"}))
+	check(h.repo.PutSkill(domain.SkillDefinition{ID: "platform-skill", Name: "平台技能"}))
+	check(h.repo.PutWorkflow(domain.WorkflowDefinition{ID: "platform-sop", Name: "平台 LOOP", Nodes: []domain.WorkflowNode{{ID: "approve", Name: "Approve", Type: "approval"}}}))
+	// Another project's unshared assets stay private.
+	check(h.repo.PutAgent(domain.AgentDefinition{ID: "foreign-role", Name: "他项目角色", ProjectID: "other"}))
+	check(h.repo.PutSkill(domain.SkillDefinition{ID: "foreign-skill", Name: "他项目技能", ProjectID: "other"}))
+	check(h.repo.PutWorkflow(domain.WorkflowDefinition{ID: "foreign-sop", Name: "他项目 LOOP", ProjectID: "other"}))
+	check(h.repo.PutAgent(domain.AgentDefinition{ID: "stranger-role", Name: "陌生项目角色", ProjectID: "stranger"}))
+	c, _ := workbenchContext(u, "POST", "/", bytes.NewBuffer(nil))
+
+	for _, ref := range []domain.AssistantReference{
+		{Type: "agent", ID: "platform-role"},
+		{Type: "skill", ID: "platform-skill"},
+		{Type: "sop", ID: "platform-sop"},
+	} {
+		canonical, text, err := h.accessibleWorkbenchReference(c, u.ID, ref, "workbench")
+		if err != nil {
+			t.Fatalf("platform %s reference refused: %v", ref.Type, err)
+		}
+		if canonical.ProjectID != "" || !strings.Contains(text, ref.ID) || text == "" {
+			t.Fatalf("platform %s canonical=%+v text=%q", ref.Type, canonical, text)
+		}
+		if _, direct, err := h.workbenchReference(ref, "workbench"); err != nil || !strings.Contains(direct, ref.ID) {
+			t.Fatalf("direct platform %s reference: %v %q", ref.Type, err, direct)
+		}
+	}
+	for _, ref := range []domain.AssistantReference{
+		{Type: "agent", ID: "foreign-role"},
+		{Type: "skill", ID: "foreign-skill"},
+		{Type: "sop", ID: "foreign-sop"},
+	} {
+		if _, _, err := h.accessibleWorkbenchReference(c, u.ID, ref, "workbench"); err == nil {
+			t.Fatalf("another project's unshared %s reference was allowed", ref.Type)
+		}
+	}
+
+	// A personal conversation may reference platform assets and its own project's
+	// objects, but another owner's project is still refused.
+	if _, _, err := h.accessibleWorkbenchReference(c, u.ID, domain.AssistantReference{Type: "agent", ID: "platform-role"}, ""); err != nil {
+		t.Fatalf("personal conversation refused a platform role: %v", err)
+	}
+	if _, _, err := h.accessibleWorkbenchReference(c, u.ID, domain.AssistantReference{Type: "agent", ID: "stranger-role"}, ""); err == nil {
+		t.Fatal("personal conversation reached another owner's project")
+	}
+}
+
+// The reference picker lists platform-level roles, skills and LOOPs beside the
+// project's own and other projects' shared ones, for both the project scope and
+// the global search. Issues, repositories and personal-workspace runs keep the
+// strict project match.
+func TestReferencePickerListsPlatformLevelAssets(t *testing.T) {
+	h, u := workbenchFixture(t)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(h.repo.PutProject(domain.Project{ID: "other", Name: "Other", OwnerID: u.ID}))
+	check(h.repo.PutAgent(domain.AgentDefinition{ID: "own-role", Name: "picker 本项目角色", ProjectID: "workbench"}))
+	check(h.repo.PutAgent(domain.AgentDefinition{ID: "shared-role", Name: "picker 共享角色", ProjectID: "other", Shared: true}))
+	check(h.repo.PutAgent(domain.AgentDefinition{ID: "foreign-role", Name: "picker 他项目角色", ProjectID: "other"}))
+	check(h.repo.PutAgent(domain.AgentDefinition{ID: "platform-role", Name: "picker 平台角色"}))
+	check(h.repo.PutSkill(domain.SkillDefinition{ID: "platform-skill", Name: "picker 平台技能"}))
+	check(h.repo.PutSkill(domain.SkillDefinition{ID: "foreign-skill", Name: "picker 他项目技能", ProjectID: "other"}))
+	check(h.repo.PutWorkflow(domain.WorkflowDefinition{ID: "platform-sop", Name: "picker 平台 LOOP", Nodes: []domain.WorkflowNode{{ID: "approve", Name: "Approve", Type: "approval"}}}))
+	check(h.repo.PutWorkflow(domain.WorkflowDefinition{ID: "foreign-sop", Name: "picker 他项目 LOOP", ProjectID: "other"}))
+	check(h.repo.PutRun(domain.Run{ID: "personal-workspace-run", Status: "waiting", ExecutionContext: domain.TelemetryContext{}, Nodes: map[string]*domain.NodeRun{}}))
+	// The project scope answers with an array; the global search answers with a
+	// page of items and the next offset.
+	list := func(query string) []domain.AssistantReference {
+		t.Helper()
+		c, rec := workbenchContext(u, "GET", "/api/assistant/references?"+query, bytes.NewBuffer(nil))
+		h.workbenchReferences(c)
+		if rec.Code != 200 {
+			t.Fatalf("%s: status=%d %s", query, rec.Code, rec.Body.String())
+		}
+		var refs []domain.AssistantReference
+		if raw := rec.Body.Bytes(); len(raw) > 0 && raw[0] == '[' {
+			if err := json.Unmarshal(raw, &refs); err != nil {
+				t.Fatal(err)
+			}
+			return refs
+		}
+		var page struct {
+			Items []domain.AssistantReference `json:"items"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+			t.Fatal(err)
+		}
+		return page.Items
+	}
+	ids := func(refs []domain.AssistantReference) map[string]bool {
+		out := map[string]bool{}
+		for _, ref := range refs {
+			out[ref.ID] = true
+		}
+		return out
+	}
+	project := ids(list("projectId=workbench&q=picker"))
+	for _, want := range []string{"own-role", "shared-role", "platform-role", "platform-skill", "platform-sop"} {
+		if !project[want] {
+			t.Fatalf("project picker is missing %q: %v", want, project)
+		}
+	}
+	for _, unwanted := range []string{"foreign-role", "foreign-skill", "foreign-sop"} {
+		if project[unwanted] {
+			t.Fatalf("project picker leaked %q: %v", unwanted, project)
+		}
+	}
+
+	// The global search keeps its own rule (every project the reader belongs to)
+	// and gains the platform assets; it still pages.
+	global := list("scope=all&type=agent&q=picker")
+	if !ids(global)["platform-role"] || !ids(global)["shared-role"] || len(global) != 4 {
+		t.Fatalf("global picker = %+v", global)
+	}
+	offsetPage := list("scope=all&type=agent&q=picker&offset=1")
+	if len(offsetPage) != 3 {
+		t.Fatalf("global picker offset page = %+v", offsetPage)
+	}
+	for _, ref := range offsetPage {
+		if !ids(global)[ref.ID] {
+			t.Fatalf("global picker page %d returned %q outside the first page", 1, ref.ID)
+		}
+	}
+	// A personal-workspace run has no project either, but is not a platform
+	// asset: it must not appear in any project's picker or in the global search.
+	for _, query := range []string{"projectId=workbench&type=run", "scope=all&type=run"} {
+		if ids(list(query))["personal-workspace-run"] {
+			t.Fatalf("%s leaked a personal-workspace run", query)
+		}
+	}
+}
+
+// A project member (not the owner) can reference the project's own roles and
+// LOOPs, platform assets, and other projects' shared assets, in chat, in a
+// scheduled task and when saving a LOOP. Unshared cross-project assets stay
+// refused by every entry point.
+func TestMemberReferencesProjectAndPlatformAssets(t *testing.T) {
+	h, owner := workbenchFixture(t)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(h.repo.PutUser(domain.User{LoginName: "workbench-member", CodeBuddyAPIKey: "test-only"}))
+	member, ok := h.repo.UserByLoginName("workbench-member")
+	if !ok {
+		t.Fatal("member user not created")
+	}
+	project, _ := h.repo.Project("workbench")
+	project.Members = []domain.ProjectMember{{UserID: member.ID, Role: "member"}}
+	check(h.repo.PutProject(project))
+	check(h.repo.PutProject(domain.Project{ID: "other", Name: "Other", OwnerID: owner.ID}))
+	check(h.repo.PutAgent(domain.AgentDefinition{ID: "own-role", Name: "本项目角色", ProjectID: "workbench"}))
+	check(h.repo.PutWorkflow(domain.WorkflowDefinition{ID: "own-sop", Name: "本项目 LOOP", ProjectID: "workbench", Nodes: []domain.WorkflowNode{{ID: "approve", Name: "Approve", Type: "approval"}}}))
+	check(h.repo.PutAgent(domain.AgentDefinition{ID: "platform-role", Name: "平台角色"}))
+	check(h.repo.PutWorkflow(domain.WorkflowDefinition{ID: "platform-sop", Name: "平台 LOOP", Nodes: []domain.WorkflowNode{{ID: "approve", Name: "Approve", Type: "approval"}}}))
+	check(h.repo.PutAgent(domain.AgentDefinition{ID: "shared-role", Name: "共享角色", ProjectID: "other", Shared: true}))
+	check(h.repo.PutAgent(domain.AgentDefinition{ID: "foreign-role", Name: "他项目角色", ProjectID: "other"}))
+	check(h.repo.PutWorkflow(domain.WorkflowDefinition{ID: "foreign-sop", Name: "他项目 LOOP", ProjectID: "other"}))
+	c, _ := workbenchContext(member, "POST", "/", bytes.NewBuffer(nil))
+
+	for _, ref := range []domain.AssistantReference{
+		{Type: "agent", ID: "own-role"},
+		{Type: "sop", ID: "own-sop"},
+		{Type: "agent", ID: "platform-role"},
+		{Type: "sop", ID: "platform-sop"},
+		{Type: "agent", ID: "shared-role"},
+	} {
+		if _, text, err := h.accessibleWorkbenchReference(c, member.ID, ref, "workbench"); err != nil || text == "" {
+			t.Fatalf("member reference %s/%s: %v", ref.Type, ref.ID, err)
+		}
+	}
+	for _, ref := range []domain.AssistantReference{{Type: "agent", ID: "foreign-role"}, {Type: "sop", ID: "foreign-sop"}} {
+		if _, _, err := h.accessibleWorkbenchReference(c, member.ID, ref, "workbench"); err == nil {
+			t.Fatalf("member reached another project's unshared %s", ref.Type)
+		}
+	}
+
+	normalized, err := h.normalizeScheduledReferences("workbench", []domain.AssistantReference{
+		{Type: "agent", ID: "own-role", Name: "伪造"},
+		{Type: "sop", ID: "own-sop"},
+		{Type: "agent", ID: "platform-role"},
+		{Type: "sop", ID: "platform-sop"},
+	})
+	if err != nil {
+		t.Fatalf("member scheduled references: %v", err)
+	}
+	if len(normalized) != 4 {
+		t.Fatalf("normalized references = %+v", normalized)
+	}
+	for _, ref := range normalized {
+		if ref.Name != "" || ref.ProjectID != "" {
+			t.Fatalf("scheduled reference kept presentation data: %+v", ref)
+		}
+	}
+	if _, err := h.normalizeScheduledReferences("workbench", []domain.AssistantReference{{Type: "agent", ID: "foreign-role"}}); err == nil || !strings.Contains(err.Error(), "定时任务引用资产") {
+		t.Fatalf("member scheduled another project's unshared role: %v", err)
+	}
+
+	workflow := func(agentID string) domain.WorkflowDefinition {
+		return domain.WorkflowDefinition{ID: "member-sop-" + agentID, Name: "Member LOOP", ProjectID: "workbench",
+			Nodes: []domain.WorkflowNode{{ID: agentID, Name: agentID, Type: "agent", AgentID: agentID}}}
+	}
+	for _, id := range []string{"own-role", "platform-role"} {
+		if err := h.repo.ValidateWorkflowAgentScopes(workflow(id)); err != nil {
+			t.Fatalf("save LOOP with %q: %v", id, err)
+		}
+	}
+	if err := h.repo.ValidateWorkflowAgentScopes(workflow("foreign-role")); err == nil || !strings.Contains(err.Error(), "不属于当前项目且尚未共享") {
+		t.Fatalf("save LOOP with another project's unshared role: %v", err)
+	}
+}

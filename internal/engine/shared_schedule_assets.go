@@ -2,7 +2,6 @@ package engine
 
 import (
 	"fmt"
-	"strings"
 
 	"agentflow/internal/domain"
 )
@@ -34,8 +33,7 @@ func (e *Engine) validateSharedScheduleWorkflow(wf domain.WorkflowDefinition, pr
 }
 
 func sharedScheduleAssetVisible(projectID, kind, owner string, shared bool) error {
-	projectID, owner = strings.TrimSpace(projectID), strings.TrimSpace(owner)
-	if shared || projectID != "" && owner == projectID {
+	if domain.CatalogVisible(owner, shared, projectID) {
 		return nil
 	}
 	return fmt.Errorf("共享任务使用的%s不属于当前项目且尚未共享", kind)

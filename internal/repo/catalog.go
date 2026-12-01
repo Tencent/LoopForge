@@ -509,6 +509,9 @@ func platformSandboxOwner(projectID string) bool {
 // marked local reads as native, never as the runtime's unisolated driver.
 func platformSandboxProfile(profile domain.SandboxProfile) domain.SandboxProfile {
 	if isDefaultSandboxID(profile.ID) && platformSandboxOwner(profile.ProjectID) {
+		// Seeded rows may predate the built-in recipe; restore it before the
+		// platform ownership below turns the row into the shared default.
+		profile = withGenericDockerfile(profile)
 		profile.ID = DefaultSandboxProfileID
 		profile.ProjectID = "platform"
 		profile.Shared = true

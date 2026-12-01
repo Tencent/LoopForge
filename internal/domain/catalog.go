@@ -26,8 +26,23 @@ func CatalogSharedWith(itemProjectID string, shared bool, currentProjectID strin
 
 // CatalogVisible reports whether a project can see a catalog item: it owns it,
 // the item was shared, or the item is a legacy global record.
+//
+// This is the single visibility rule for catalog assets (roles, skills, rules,
+// LOOPs, sandboxes) on every read path: chat references, reference pickers,
+// scheduled tasks, LOOP save checks and run-time injection. Platform-level
+// records belong to no project and every project may read them. It only decides
+// reading; write authorization stays with the owning handler.
 func CatalogVisible(itemProjectID string, shared bool, currentProjectID string) bool {
 	return CatalogOwned(itemProjectID, currentProjectID) || CatalogSharedWith(itemProjectID, shared, currentProjectID)
+}
+
+// CatalogSharedAcrossProjects reports whether a catalog asset is available to
+// every project regardless of who reads it: it was already shared, or it is
+// platform-level (no projectId). Sharing a scheduled task uses it because a
+// shared schedule is published for all projects; a platform asset therefore
+// needs no second sharing step and its row is left untouched.
+func CatalogSharedAcrossProjects(itemProjectID string, shared bool) bool {
+	return shared || strings.TrimSpace(itemProjectID) == ""
 }
 
 // KeepCatalogProjectID keeps an existing catalog item in its project when a

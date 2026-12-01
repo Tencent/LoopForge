@@ -62,7 +62,7 @@ func workbenchProjectAllowsUser(p domain.Project, userID int64, platformAdmin bo
 }
 
 func (h *assistantHandlers) workbenchReference(ref domain.AssistantReference, project string) (domain.AssistantReference, string, error) {
-	allowed := func(id string, shared bool) bool { return project != "" && (id == project || shared) }
+	allowed := func(id string, shared bool) bool { return domain.CatalogVisible(id, shared, project) }
 	var data any
 	switch ref.Type {
 	case "issue":
@@ -185,9 +185,12 @@ func (h *assistantHandlers) accessibleWorkbenchReference(c *gin.Context, userID 
 	if !shared && !h.workbenchProjectAllowed(c, project, userID) {
 		return ref, "", fmt.Errorf("无权访问引用对象")
 	}
-	// A project conversation only sees its own project's objects plus shared
-	// roles and LOOPs; a personal conversation keeps cross-project references.
-	if currentProject != "" && !shared && project != currentProject {
+	// A project conversation only sees its own project's objects plus shared and
+	// platform-level roles, skills and LOOPs; a personal conversation keeps
+	// cross-project references. Only catalog assets can be available to every
+	// project: a run in a personal workspace also has no project, but must not
+	// leak into every project's references.
+	if currentProject != "" && project != currentProject && !(isCatalogAsset(ref.Type) && domain.CatalogSharedAcrossProjects(project, shared)) {
 		return ref, "", errForeignReference
 	}
 	resolveProject := project
@@ -206,6 +209,18 @@ func (h *assistantHandlers) accessibleWorkbenchReference(c *gin.Context, userID 
 		canonical.ProjectName = p.Name
 	}
 	return canonical, data, err
+}
+
+// isCatalogAsset reports the reference types stored in the shared catalog.
+// Roles, skills and LOOPs may be platform-level (no project), issues,
+// repositories and runs always belong to a project or a personal workspace.
+func isCatalogAsset(kind string) bool {
+	switch kind {
+	case "agent", "skill", "sop":
+		return true
+	default:
+		return false
+	}
 }
 
 var errForeignReference = fmt.Errorf("只能引用当前项目的需求、角色、技能、LOOP、仓库和运行；其他项目的对象请到对应项目的对话里引用")
@@ -317,12 +332,12 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 			if i != len(req.Messages)-1 {
 				// Shared roles and skills mentioned earlier stay available for follow-ups.
 				if ref.Type == "agent" {
-					if role, ok := h.repo.Agent(ref.ID); ok && req.ProjectID != "" && (role.ProjectID == req.ProjectID || role.Shared) {
+					if role, ok := h.repo.Agent(ref.ID); ok && req.ProjectID != "" && domain.CatalogVisible(role.ProjectID, role.Shared, req.ProjectID) {
 						addRole(role)
 					}
 				}
 				if ref.Type == "skill" {
-					if skill, ok := h.repo.Skill(ref.ID); ok && (req.ProjectID == "" || skill.ProjectID == req.ProjectID || skill.Shared) {
+					if skill, ok := h.repo.Skill(ref.ID); ok && (req.ProjectID == "" || domain.CatalogVisible(skill.ProjectID, skill.Shared, req.ProjectID)) {
 						addSkill(skill)
 					}
 				}
@@ -368,7 +383,7 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 			}
 			if ref.Type == "issue" && req.ProjectID != "" {
 				if issue, ok := h.repo.Issue(ref.ID); ok && issue.ProjectID == req.ProjectID && issue.WorkflowID != "" {
-					if wf, ok := h.repo.Workflow(issue.WorkflowID); ok && (wf.Generic || wf.ProjectID == req.ProjectID || wf.Shared) {
+					if wf, ok := h.repo.Workflow(issue.WorkflowID); ok && (wf.Generic || domain.CatalogVisible(wf.ProjectID, wf.Shared, req.ProjectID)) {
 						issueSOPs = append(issueSOPs, wf)
 					}
 				}
@@ -558,10 +573,7 @@ func (h *assistantHandlers) resolveMentionedKnowledgeRefs(userID int64, projectI
 	}
 
 	allowed := func(itemProject string, shared bool) bool {
-		if projectID == "" {
-			return itemProject == "" || shared
-		}
-		return itemProject == projectID || shared
+		return domain.CatalogVisible(itemProject, shared, projectID)
 	}
 
 	roleToggle := false
@@ -712,19 +724,23 @@ func (h *assistantHandlers) workbenchReferences(c *gin.Context) {
 	// A typed lookup (the confirmation card names one LOOP, repository or
 	// target at a time) reads only that kind's table.
 	wants := func(kind string) bool { return kindFilter == "" || kindFilter == kind }
+	// Catalog assets are listed for their own project, for every project when
+	// they are shared, and always when they are platform-level. Issues,
+	// repositories and runs keep the strict project match: a personal-workspace
+	// run also has no project, but is not a platform asset.
 	if wants("agent") {
 		for _, v := range h.repo.Agents() {
-			add("agent", v.ID, v.Name, v.ProjectID, v.Shared)
+			add("agent", v.ID, v.Name, v.ProjectID, domain.CatalogSharedAcrossProjects(v.ProjectID, v.Shared))
 		}
 	}
 	if wants("sop") {
 		for _, v := range h.repo.Workflows() {
-			add("sop", v.ID, v.Name, v.ProjectID, v.Shared || v.Generic)
+			add("sop", v.ID, v.Name, v.ProjectID, domain.CatalogSharedAcrossProjects(v.ProjectID, v.Shared || v.Generic))
 		}
 	}
 	if wants("skill") {
 		for _, v := range h.repo.Skills() {
-			add("skill", v.ID, v.Name, v.ProjectID, v.Shared)
+			add("skill", v.ID, v.Name, v.ProjectID, domain.CatalogSharedAcrossProjects(v.ProjectID, v.Shared))
 		}
 	}
 	if wants("issue") {
@@ -1574,7 +1590,7 @@ func runNodeAgentID(r domain.Run, id string) string {
 
 func workflowVisibleToProject(wf domain.WorkflowDefinition, project string) bool {
 	project = strings.TrimSpace(project)
-	return project != "" && (wf.Generic || wf.ProjectID == project || wf.Shared)
+	return project != "" && domain.CatalogVisible(wf.ProjectID, wf.Shared || wf.Generic, project)
 }
 
 func (h *assistantHandlers) issueBoundSOPs(issue domain.Issue) []gin.H {

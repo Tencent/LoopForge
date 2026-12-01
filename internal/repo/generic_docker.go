@@ -1,6 +1,8 @@
 package repo
 
 import (
+	"strings"
+
 	"agentflow/internal/domain"
 	"time"
 )
@@ -85,4 +87,27 @@ func GenericDockerSandbox() domain.SandboxProfile {
 		Driver:     "docker",
 		Dockerfile: &domain.SandboxDockerfile{Content: genericBackendDockerfileContent},
 	}
+}
+
+// withGenericDockerfile restores the built-in recipe when the stored platform
+// default lost its Dockerfile. Rows seeded before the recipe lived in the
+// catalog carry the reserved ID with driver docker and no Dockerfile, which
+// used to leave conversation workspaces and the generic LOOP without a
+// runnable environment. Only the Dockerfile is filled in, on the returned
+// value: the stored payload keeps the operator's name, environment and
+// resource limits, and nothing is written back. A default switched to another
+// driver is left alone so an explicit execution policy is never overridden.
+func withGenericDockerfile(profile domain.SandboxProfile) domain.SandboxProfile {
+	if !isDefaultSandboxID(profile.ID) || !platformSandboxOwner(profile.ProjectID) {
+		return profile
+	}
+	if strings.TrimSpace(profile.Driver) != "docker" {
+		return profile
+	}
+	if profile.Dockerfile != nil && strings.TrimSpace(profile.Dockerfile.Content) != "" {
+		return profile
+	}
+	recipe := GenericDockerSandbox().Dockerfile
+	profile.Dockerfile = &domain.SandboxDockerfile{Content: recipe.Content, Files: recipe.Files}
+	return profile
 }

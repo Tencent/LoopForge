@@ -223,3 +223,31 @@ exec sleep 30
 		t.Fatalf("EnsureSandboxBrowser ID = %q, want %q", mcp.ID, runtime.BrowserMCPServerID)
 	}
 }
+
+// A stored default sandbox that lost its Dockerfile must still produce a runner
+// spec carrying the built-in recipe, so the generic LOOP starts instead of
+// failing with `docker sandbox "generic-docker" has no Dockerfile`. No
+// container is started: only the resolved spec is inspected.
+func TestResolveSandboxCarriesBuiltInDockerfileForDefaultSandbox(t *testing.T) {
+	t.Parallel()
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	seeded := `{"id":"generic-docker","name":"Docker 隔离沙箱","driver":"docker","dockerfile":null}`
+	if err := st.DB.Table("sandboxes").Where("id = ?", repo.GenericDockerSandboxID).Update("payload", seeded).Error; err != nil {
+		t.Fatal(err)
+	}
+	profile, ok := st.Sandbox(repo.GenericDockerSandboxID)
+	if !ok {
+		t.Fatal("default sandbox not found")
+	}
+	spec, err := resolveSandbox(profile)
+	if err != nil {
+		t.Fatalf("default sandbox did not resolve: %v", err)
+	}
+	if spec.Dockerfile == nil || strings.TrimSpace(spec.Dockerfile.Content) == "" || spec.Profile.ID != repo.GenericDockerSandboxID {
+		t.Fatalf("runner spec lost the built-in recipe: %+v", spec)
+	}
+}

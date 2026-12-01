@@ -86,7 +86,7 @@ func (e *Engine) resolveAssets(agent domain.AgentDefinition, projectID, workflow
 	bundle := domain.AgentAssetBundle{}
 	for _, id := range agent.Rules {
 		if v, ok := e.repo.Rule(id); ok {
-			if v.ProjectID != projectID && !v.Shared {
+			if !domain.CatalogVisible(v.ProjectID, v.Shared, projectID) {
 				if tmpl, found := e.repo.GenericRuleByID(id); found {
 					bundle.Rules = append(bundle.Rules, tmpl)
 				}
@@ -101,7 +101,7 @@ func (e *Engine) resolveAssets(agent domain.AgentDefinition, projectID, workflow
 	}
 	for _, id := range agent.Skills {
 		if v, ok := e.repo.Skill(id); ok {
-			if v.ProjectID != projectID && !v.Shared {
+			if !domain.CatalogVisible(v.ProjectID, v.Shared, projectID) {
 				if tmpl, found := e.repo.GenericSkillByID(id); found {
 					bundle.Skills = append(bundle.Skills, tmpl)
 				}
@@ -327,7 +327,7 @@ func (e *Engine) appendWorkflowGlobalRules(bundle *domain.AgentAssetBundle, proj
 		if _, ok := have[rule.ID]; ok {
 			continue
 		}
-		if rule.ProjectID != projectID && !rule.Shared {
+		if !domain.CatalogVisible(rule.ProjectID, rule.Shared, projectID) {
 			continue
 		}
 		if !ruleTargetsWorkflow(rule, workflowID) {

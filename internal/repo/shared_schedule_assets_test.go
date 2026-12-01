@@ -473,3 +473,55 @@ func TestSharedScheduleVersionConflictDoesNotShareNewReference(t *testing.T) {
 		t.Fatalf("version conflict changed asset or history: %+v %v", versions, err)
 	}
 }
+
+// Platform-level roles and LOOPs belong to every project already, so a shared
+// task may reference them without a second sharing step. The platform rows keep
+// their own sharing state: publication must not call ShareAgent/ShareWorkflow
+// on data no project owns.
+func TestSharedScheduleAcceptsPlatformLevelAssets(t *testing.T) {
+	st, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(st.PutAgent(domain.AgentDefinition{ID: "platform-role", Name: "平台角色", ProjectID: ""}))
+	check(st.PutWorkflow(domain.WorkflowDefinition{ID: "platform-sop", Name: "平台 LOOP", ProjectID: "", Nodes: []domain.WorkflowNode{{ID: "approve", Name: "Approve", Type: "approval"}}}))
+	job := domain.ScheduleJob{ID: "platform-task", Name: "Task", ProjectID: "source", SkipDispatch: true, AssistantPrompt: "inspect", References: []domain.AssistantReference{
+		{Type: "agent", ID: "platform-role"},
+		{Type: "sop", ID: "platform-sop"},
+	}}
+	check(st.PutScheduleJob(job))
+	v, err := st.PublishSharedSchedule(job.ID, job.ProjectID, domain.SharedScheduleVersion{Name: "Shared", Prompt: "inspect"}, 0)
+	check(err)
+	if len(v.Assets) != 2 || !v.HasAsset("agent", "platform-role") || !v.HasAsset("sop", "platform-sop") {
+		t.Fatalf("platform assets missing from the version: %+v", v.Assets)
+	}
+	for _, asset := range v.Assets {
+		if asset.ProjectID != "" {
+			t.Fatalf("platform asset was stamped with a project: %+v", asset)
+		}
+	}
+	check(st.ValidateSharedScheduleAssets(v))
+	role, _ := st.Agent("platform-role")
+	sop, _ := st.Workflow("platform-sop")
+	if role.Shared || sop.Shared {
+		t.Fatalf("publication changed platform sharing state: role=%v sop=%v", role.Shared, sop.Shared)
+	}
+	if len(st.Revisions("agent", "platform-role")) != 0 {
+		t.Fatal("publication wrote a revision onto a platform role")
+	}
+
+	// Another project's unshared asset is still refused, with the same text.
+	check(st.PutAgent(domain.AgentDefinition{ID: "foreign-role", Name: "他项目角色", ProjectID: "other"}))
+	job.ID, job.References = "foreign-task", []domain.AssistantReference{{Type: "agent", ID: "foreign-role"}}
+	check(st.PutScheduleJob(job))
+	if _, err := st.PublishSharedSchedule(job.ID, job.ProjectID, domain.SharedScheduleVersion{Name: "Shared", Prompt: "inspect"}, 0); !errors.Is(err, ErrSharedScheduleReferences) {
+		t.Fatalf("foreign unshared role was published: %v", err)
+	}
+}

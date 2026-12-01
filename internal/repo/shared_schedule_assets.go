@@ -87,21 +87,23 @@ func (r *CatalogRepo) shareScheduleReference(ref domain.AssistantReference, proj
 
 // Resolve direct references through the same catalog records used by chat.
 // Template-internal roles and skills are resolved by the LOOP engine, not here.
+// The boolean reports "usable by every project" (shared or platform-level), so a
+// platform asset needs no second sharing step and keeps its real owner.
 func (r *CatalogRepo) sharedScheduleReference(ref domain.AssistantReference) (domain.AssistantReference, bool, bool) {
 	ref = domain.AssistantReference{Type: strings.TrimSpace(ref.Type), ID: strings.TrimSpace(ref.ID)}
 	switch ref.Type {
 	case "agent":
 		v, ok := r.Agent(ref.ID)
 		ref.Name, ref.ProjectID = v.Name, v.ProjectID
-		return ref, v.Shared, ok
+		return ref, domain.CatalogSharedAcrossProjects(v.ProjectID, v.Shared), ok
 	case "skill":
 		v, ok := r.Skill(ref.ID)
 		ref.Name, ref.ProjectID = v.Name, v.ProjectID
-		return ref, v.Shared, ok
+		return ref, domain.CatalogSharedAcrossProjects(v.ProjectID, v.Shared), ok
 	case "sop":
 		v, ok := r.Workflow(ref.ID)
 		ref.Name, ref.ProjectID = v.Name, v.ProjectID
-		return ref, v.Shared || v.Generic, ok
+		return ref, domain.CatalogSharedAcrossProjects(v.ProjectID, v.Shared || v.Generic), ok
 	default:
 		return ref, false, false
 	}

@@ -269,3 +269,34 @@ func TestSharedScheduleRejectsPrivateNestedDependencies(t *testing.T) {
 		})
 	}
 }
+
+// Admission of a shared task run checks every bound asset of the LOOP. A
+// platform-level LOOP or role belongs to no project and needs no second sharing
+// step; another project's unshared role is still refused.
+func TestSharedScheduleAdmitsPlatformLevelAssets(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(st.PutAgent(domain.AgentDefinition{ID: "platform-role", Name: "平台角色"}))
+	check(st.PutAgent(domain.AgentDefinition{ID: "private-role", Name: "他项目角色", ProjectID: "source"}))
+	e := New(st, runtime.NewManager(t.TempDir()))
+	wf := domain.WorkflowDefinition{
+		ID: "platform-sop", Name: "平台 LOOP",
+		Nodes: []domain.WorkflowNode{{ID: "role", Name: "Role", Type: "agent", AgentID: "platform-role"}},
+	}
+	if err := e.validateSharedScheduleWorkflow(wf, "target", repo.GenericDockerSandbox()); err != nil {
+		t.Fatalf("platform LOOP with a platform role was refused: %v", err)
+	}
+	wf.Nodes[0].AgentID = "private-role"
+	if err := e.validateSharedScheduleWorkflow(wf, "target", repo.GenericDockerSandbox()); err == nil || !strings.Contains(err.Error(), "角色") {
+		t.Fatalf("another project's unshared role was admitted: %v", err)
+	}
+}

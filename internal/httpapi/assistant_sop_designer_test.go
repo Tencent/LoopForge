@@ -407,21 +407,23 @@ func TestSOPDesignerRolesMatchTheSaveRule(t *testing.T) {
 		{ID: "own-dev", Name: "本项目开发", ProjectID: "workbench"},
 		{ID: "other-shared", Name: "别的项目共享", ProjectID: "other", Shared: true},
 		{ID: "other-private", Name: "别的项目私有", ProjectID: "other"},
-		{ID: "global-builtin", Name: "无项目内置", Shared: true},
+		{ID: "platform-role", Name: "平台级角色"},
 	} {
 		if err := h.repo.PutAgent(role); err != nil {
 			t.Fatal(err)
 		}
 	}
+	// A role without a project (and without the shared flag) is platform-level:
+	// every project may save it into a LOOP, so the designer offers it.
 	text := sopDesignerRolesContext(h.repo.Agents(), "workbench")
-	for id, want := range map[string]bool{"own-dev": true, "other-shared": true, "other-private": false, "global-builtin": false} {
+	for id, want := range map[string]bool{"own-dev": true, "other-shared": true, "platform-role": true, "other-private": false} {
 		if strings.Contains(text, "- "+id+"：") != want {
 			t.Fatalf("role %s offered=%v, want %v:\n%s", id, !want, want, text)
 		}
 	}
-	draft := assistantDraft{Tool: "workflows_save", Body: json.RawMessage(`{"projectId":"workbench","nodes":[{"id":"a","name":"A","type":"agent","agentId":"global-builtin"},{"id":"b","name":"B","type":"agent","agentId":"own-dev"},{"id":"c","name":"C","type":"agent","agentId":"other-shared"}],"edges":[]}`)}
+	draft := assistantDraft{Tool: "workflows_save", Body: json.RawMessage(`{"projectId":"workbench","nodes":[{"id":"a","name":"A","type":"agent","agentId":"platform-role"},{"id":"b","name":"B","type":"agent","agentId":"own-dev"},{"id":"c","name":"C","type":"agent","agentId":"other-shared"},{"id":"d","name":"D","type":"agent","agentId":"other-private"}],"edges":[]}`)}
 	warns := h.assistantDraftWarnings(draft)
-	if len(warns) != 1 || !strings.Contains(warns[0], "节点 A") || !strings.Contains(warns[0], "保存会失败") {
+	if len(warns) != 1 || !strings.Contains(warns[0], "节点 D") || !strings.Contains(warns[0], "保存会失败") {
 		t.Fatalf("warnings = %v", warns)
 	}
 }

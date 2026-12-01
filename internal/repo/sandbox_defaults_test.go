@@ -214,3 +214,135 @@ func TestConversationSandboxAcceptsDockerNativeAndBoundLocal(t *testing.T) {
 		t.Fatalf("an unmigrated local sandbox reads as native: %+v", legacy)
 	}
 }
+
+// The public catalog seed stored generic-docker with driver docker but without
+// the built-in recipe. Conversation workspaces and the generic LOOP must read
+// the built-in recipe back instead of failing with "没有 Dockerfile", and the
+// stored payload must stay untouched: the fallback is a read, not a migration.
+func TestStoredGenericDockerWithoutDockerfileFallsBackToBuiltInRecipe(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	const seeded = `{"id":"generic-docker","name":"Docker 隔离沙箱","driver":"docker","environment":{"PRESERVE":"yes"},"dockerfile":null}`
+	if err := s.DB.Table("sandboxes").Where("id = ?", GenericDockerSandboxID).Update("payload", seeded).Error; err != nil {
+		t.Fatal(err)
+	}
+	var rowsBefore int64
+	if err := s.DB.Table("sandboxes").Count(&rowsBefore).Error; err != nil {
+		t.Fatal(err)
+	}
+	profile, ok := s.Sandbox(GenericDockerSandboxID)
+	if !ok {
+		t.Fatal("stored default sandbox not found")
+	}
+	builtIn := GenericDockerSandbox().Dockerfile
+	if profile.Dockerfile == nil || profile.Dockerfile.Content != builtIn.Content {
+		t.Fatalf("built-in recipe was not restored: %+v", profile.Dockerfile)
+	}
+	// Only the recipe is restored; the operator's own fields stay as stored.
+	if profile.Name != "Docker 隔离沙箱" || profile.Environment["PRESERVE"] != "yes" || !profile.Shared || profile.ID != GenericDockerSandboxID {
+		t.Fatalf("operator configuration changed: %+v", profile)
+	}
+	listed := 0
+	for _, candidate := range s.Sandboxes() {
+		if candidate.ID != GenericDockerSandboxID {
+			continue
+		}
+		listed++
+		if candidate.Dockerfile == nil || candidate.Dockerfile.Content != builtIn.Content {
+			t.Fatalf("list and lookup disagree: %+v", candidate.Dockerfile)
+		}
+	}
+	if listed != 1 {
+		t.Fatalf("default listed %d times", listed)
+	}
+	for _, chosen := range []string{"", GenericDockerSandboxID} {
+		resolved, err := s.ResolveConversationSandbox("any-project", chosen)
+		if err != nil || resolved.ID != GenericDockerSandboxID || resolved.Dockerfile == nil {
+			t.Fatalf("ResolveConversationSandbox(%q) = %+v, %v", chosen, resolved, err)
+		}
+	}
+	inList := false
+	for _, candidate := range s.ConversationSandboxes("any-project") {
+		inList = inList || candidate.ID == GenericDockerSandboxID
+	}
+	if !inList {
+		t.Fatal("generic-docker missing from the project's conversation sandboxes")
+	}
+	var stored string
+	if err := s.DB.Table("sandboxes").Select("payload").Where("id = ?", GenericDockerSandboxID).Scan(&stored).Error; err != nil {
+		t.Fatal(err)
+	}
+	var rowsAfter int64
+	if err := s.DB.Table("sandboxes").Count(&rowsAfter).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored != seeded || rowsAfter != rowsBefore {
+		t.Fatalf("read path wrote catalog data: rows %d->%d payload %s", rowsBefore, rowsAfter, stored)
+	}
+}
+
+// A blank recipe is as unusable as a missing one, and an operator who switched
+// the default to another driver keeps that decision. A project-owned docker
+// sandbox without a Dockerfile stays broken: the built-in recipe must never
+// replace another project's toolchain choice.
+func TestGenericDockerFallbackRespectsBlankRecipeDriverAndOwner(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	builtIn := GenericDockerSandbox().Dockerfile.Content
+	for _, tc := range []struct {
+		name    string
+		payload string
+		filled  bool
+	}{
+		{name: "blank recipe", payload: `{"id":"generic-docker","name":"Docker 隔离沙箱","driver":"docker","dockerfile":{"content":"   "}}`, filled: true},
+		{name: "native default", payload: `{"id":"generic-docker","name":"Docker 隔离沙箱","driver":"native"}`},
+		{name: "no driver", payload: `{"id":"generic-docker","name":"Docker 隔离沙箱"}`},
+		{name: "stored recipe wins", payload: `{"id":"generic-docker","name":"Docker 隔离沙箱","driver":"docker","dockerfile":{"content":"FROM debian"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := s.DB.Table("sandboxes").Where("id = ?", GenericDockerSandboxID).Update("payload", tc.payload).Error; err != nil {
+				t.Fatal(err)
+			}
+			profile, ok := s.Sandbox(GenericDockerSandboxID)
+			if !ok {
+				t.Fatal("stored default sandbox not found")
+			}
+			if tc.name == "stored recipe wins" {
+				if profile.Dockerfile == nil || profile.Dockerfile.Content != "FROM debian" {
+					t.Fatalf("stored recipe replaced: %+v", profile.Dockerfile)
+				}
+				return
+			}
+			if tc.filled {
+				if profile.Dockerfile == nil || profile.Dockerfile.Content != builtIn {
+					t.Fatalf("blank recipe was not restored: %+v", profile.Dockerfile)
+				}
+				return
+			}
+			if profile.Dockerfile != nil {
+				t.Fatalf("another driver received the docker recipe: %+v", profile.Dockerfile)
+			}
+		})
+	}
+	// Historical rows may hold a project docker sandbox without a recipe; the
+	// row is written directly because the catalog API refuses to create one.
+	if err := s.DB.Table("sandboxes").Create(map[string]any{
+		"id":      "project-docker",
+		"name":    "Project docker",
+		"payload": `{"id":"project-docker","name":"Project docker","projectId":"p","driver":"docker","dockerfile":null}`,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ConversationSandbox("p", "project-docker"); err == nil || !strings.Contains(err.Error(), "没有 Dockerfile") {
+		t.Fatalf("project sandbox without a Dockerfile was silently fixed: %v", err)
+	}
+	if profile, _ := s.Sandbox("project-docker"); profile.Dockerfile != nil {
+		t.Fatalf("built-in recipe leaked into a project sandbox: %+v", profile.Dockerfile)
+	}
+}

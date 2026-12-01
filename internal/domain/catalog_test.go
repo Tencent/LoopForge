@@ -24,6 +24,41 @@ func TestCatalogVisibility(t *testing.T) {
 	if !CatalogVisible("gslb", false, "gslb") || CatalogVisible("gslb", false, "igtm") {
 		t.Fatal("private catalog visibility is wrong")
 	}
+	// CatalogVisible is the single visibility rule for chat references,
+	// reference pickers, scheduled tasks and run-time injection: an item is
+	// visible to its own project, to every project when shared, and always when
+	// it is platform-level (no projectId).
+	for _, tc := range []struct {
+		item, current string
+		shared, want  bool
+	}{
+		{"", "gslb", false, true},
+		{"gslb", "gslb", false, true},
+		{"igtm", "gslb", false, false},
+		{"igtm", "gslb", true, true},
+		{"", "", false, true},
+		{"igtm", "", false, false},
+		{"igtm", "", true, true},
+		{" gslb ", "gslb", false, true},
+	} {
+		if got := CatalogVisible(tc.item, tc.shared, tc.current); got != tc.want {
+			t.Fatalf("CatalogVisible(%q, %t, %q) = %t, want %t", tc.item, tc.shared, tc.current, got, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		item   string
+		shared bool
+		want   bool
+	}{
+		{"", false, true},
+		{"  ", false, true},
+		{"gslb", false, false},
+		{"gslb", true, true},
+	} {
+		if got := CatalogSharedAcrossProjects(tc.item, tc.shared); got != tc.want {
+			t.Fatalf("CatalogSharedAcrossProjects(%q, %t) = %t, want %t", tc.item, tc.shared, got, tc.want)
+		}
+	}
 	if !AssetVisible("", "gslb") || !AssetVisible("gslb", "gslb") || AssetVisible("igtm", "gslb") {
 		t.Fatal("asset visibility is wrong")
 	}

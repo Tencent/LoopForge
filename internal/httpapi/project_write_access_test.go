@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -452,5 +453,78 @@ func TestProjectContentReadsRequireMembership(t *testing.T) {
 		if w := request(cookie, "GET", "/api/issues?projectId=p1"); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list) != 1 {
 			t.Fatalf("%s /api/issues?projectId=p1: want 1, got %d %+v", name, w.Code, list)
 		}
+	}
+}
+
+// Platform-level assets stay read-only for project members: the visibility fix
+// only widens reads. An administrator still cannot create a projectless row
+// through the HTTP catalog, which is why the write paths reject it as well.
+func TestMemberCannotWritePlatformLevelAssets(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	t.Setenv("AGENTFLOW_SCHEDULER_ENABLED", "false")
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	h := New(s, engine.New(s, runtime.NewManager(t.TempDir())), nil, "", "")
+	session := func(login string) *http.Cookie {
+		r := httptest.NewRequest("POST", "http://localhost/api/auth/register", bytes.NewBufferString(`{"login":"`+login+`","password":"secret1"}`))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Origin", "http://localhost")
+		r.RemoteAddr = "192.0.2.11:1234"
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 200 || len(w.Result().Cookies()) != 1 {
+			t.Fatalf("register %s: %d %s", login, w.Code, w.Body.String())
+		}
+		return w.Result().Cookies()[0]
+	}
+	request := func(cookie *http.Cookie, method, path, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "http://localhost"+path, bytes.NewBufferString(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Origin", "http://localhost")
+		r.AddCookie(cookie)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	admin, member := session("platform-admin"), session("platform-member")
+	adminUser, _ := s.UserByLoginName("platform-admin")
+	if err := s.SetUserPlatformRole(adminUser.ID, domain.PlatformRoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	memberUser, _ := s.UserByLoginName("platform-member")
+	if err := s.PutProject(domain.Project{ID: "p1", Name: "P1", OwnerID: memberUser.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutAgent(domain.AgentDefinition{ID: "platform-role", Name: "平台角色"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutRule(domain.RuleDefinition{ID: "platform-rule", Name: "平台规则"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutSkill(domain.SkillDefinition{ID: "platform-skill", Name: "平台技能"}); err != nil {
+		t.Fatal(err)
+	}
+
+	w := request(member, "PUT", "/api/agents", `{"id":"platform-role","name":"被改角色"}`)
+	if w.Code != 403 || !strings.Contains(w.Body.String(), "只有平台管理员可以修改平台级配置") {
+		t.Fatalf("member edited a platform role: %d %s", w.Code, w.Body.String())
+	}
+	for _, tc := range []struct{ path, body string }{
+		{"/api/rules", `{"id":"platform-rule","name":"被改规则","projectId":""}`},
+		{"/api/skills", `{"id":"platform-skill","name":"被改技能","projectId":""}`},
+	} {
+		if w := request(member, "PUT", tc.path, tc.body); w.Code != 403 {
+			t.Fatalf("member wrote %s: %d %s", tc.path, w.Code, w.Body.String())
+		}
+	}
+	// The HTTP catalog has no projectless write path, not even for an admin.
+	if w := request(admin, "PUT", "/api/rules", `{"id":"platform-rule","name":"管理员改规则","projectId":""}`); w.Code != 400 {
+		t.Fatalf("projectless rule write: %d %s", w.Code, w.Body.String())
+	}
+	if role, ok := s.Agent("platform-role"); !ok || role.Name != "平台角色" || role.ProjectID != "" {
+		t.Fatalf("platform role changed: %+v", role)
 	}
 }

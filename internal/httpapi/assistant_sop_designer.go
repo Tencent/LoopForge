@@ -496,10 +496,9 @@ func sopDesignerWorkflowsContext(workflows []domain.WorkflowDefinition, projectI
 	return b.String()
 }
 
-// workflowCanUseRole mirrors validateWorkflowAgentScopes, the rule a LOOP save
-// enforces: a role of this project, or one another project shares. A role
-// that belongs to no project cannot be saved into a LOOP.
+// workflowCanUseRole mirrors ValidateWorkflowAgentScopes, the rule a LOOP save
+// enforces: a role of this project, one another project shares, or a
+// platform-level role every project may use.
 func workflowCanUseRole(role domain.AgentDefinition, projectID string) bool {
-	owner := strings.TrimSpace(role.ProjectID)
-	return owner != "" && (owner == strings.TrimSpace(projectID) || role.Shared)
+	return domain.CatalogVisible(role.ProjectID, role.Shared, projectID)
 }

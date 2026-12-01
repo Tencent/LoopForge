@@ -90,7 +90,7 @@ func (r *CatalogRepo) ValidateWorkflowAgentScopes(workflow domain.WorkflowDefini
 			return fmt.Errorf("角色 %q 不存在", agentID)
 		}
 		owner := strings.TrimSpace(agent.ProjectID)
-		if owner == "" || (owner != projectID && !agent.Shared) {
+		if !domain.CatalogVisible(owner, agent.Shared, projectID) {
 			return fmt.Errorf("角色 %q 不属于当前项目且尚未共享", agent.Name)
 		}
 	}

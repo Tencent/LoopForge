@@ -221,18 +221,16 @@ func (h *assistantHandlers) scheduledMessageReferences(projectID string, refs []
 				ownerProject = v.ProjectID
 			}
 		case "agent":
-			if v, ok := h.repo.Agent(ref.ID); ok && v.Shared {
+			if v, ok := h.repo.Agent(ref.ID); ok && domain.CatalogSharedAcrossProjects(v.ProjectID, v.Shared) {
 				ownerProject = v.ProjectID
 			}
 		case "skill":
-			if v, ok := h.repo.Skill(ref.ID); ok && v.Shared {
+			if v, ok := h.repo.Skill(ref.ID); ok && domain.CatalogSharedAcrossProjects(v.ProjectID, v.Shared) {
 				ownerProject = v.ProjectID
 			}
 		case "sop":
-			if v, ok := h.repo.Workflow(ref.ID); ok && (v.Shared || v.Generic) {
-				if v.ProjectID != "" {
-					ownerProject = v.ProjectID
-				}
+			if v, ok := h.repo.Workflow(ref.ID); ok && domain.CatalogSharedAcrossProjects(v.ProjectID, v.Shared || v.Generic) {
+				ownerProject = v.ProjectID
 			}
 		}
 		canonical.ProjectID = ownerProject

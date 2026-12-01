@@ -178,11 +178,13 @@ func TestResolveAssetsEnforcesProjectAndPersonalScope(t *testing.T) {
 		Skills:     []string{"legacy-skill", "p1-skill", "p2-skill", "shared-skill"},
 		MCPServers: []string{"legacy", "p1-mcp", "p2-mcp", "mine", "other"},
 	}
+	// Records without a project are platform-level and every project may use
+	// them; another project's unshared records stay out of the bundle.
 	assets := e.resolveAssets(agent, "p1", "", 2)
-	if len(assets.Rules) != 2 || assets.Rules[0].ID != "p1-rule" || assets.Rules[1].ID != "shared-rule" {
+	if len(assets.Rules) != 3 || assets.Rules[0].ID != "legacy-rule" || assets.Rules[1].ID != "p1-rule" || assets.Rules[2].ID != "shared-rule" {
 		t.Fatalf("resolved rules = %#v", assets.Rules)
 	}
-	if len(assets.Skills) != 2 || assets.Skills[0].ID != "p1-skill" || assets.Skills[1].ID != "shared-skill" {
+	if len(assets.Skills) != 3 || assets.Skills[0].ID != "legacy-skill" || assets.Skills[1].ID != "p1-skill" || assets.Skills[2].ID != "shared-skill" {
 		t.Fatalf("resolved skills = %#v", assets.Skills)
 	}
 	if len(assets.MCPServers) != 2 || assets.MCPServers[0].ID != "p1-mcp" || assets.MCPServers[1].ID != "mine" {
@@ -195,6 +197,101 @@ func TestResolveAssetsEnforcesProjectAndPersonalScope(t *testing.T) {
 	}
 	if len(got) != 2 || !got["p1-mcp"] || !got["mine"] {
 		t.Fatalf("script MCPs = %#v", script.MCPServers)
+	}
+}
+
+// A platform-level record (no projectId) belongs to every project, so a role
+// that binds one gets it injected in any project run, files included. Another
+// project's unshared record stays out of the bundle.
+func TestResolveAssetsInjectsPlatformLevelRuleAndSkill(t *testing.T) {
+	t.Parallel()
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	if err := st.PutRule(domain.RuleDefinition{ID: "platform-rule", Name: "平台规则", Content: "平台规则内容"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutSkill(domain.SkillDefinition{ID: "platform-skill", Name: "平台技能", Content: "# 平台技能"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutSkillFiles("platform-skill", []repo.SkillFileInput{
+		{Path: "scripts/check.sh", Content: []byte("#!/bin/sh\n"), Mode: 0o755},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutRule(domain.RuleDefinition{ID: "foreign-rule", Name: "他项目规则", ProjectID: "other"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutSkill(domain.SkillDefinition{ID: "foreign-skill", Name: "他项目技能", ProjectID: "other"}); err != nil {
+		t.Fatal(err)
+	}
+	e := &Engine{repo: st}
+	assets := e.resolveAssets(domain.AgentDefinition{
+		Rules:  []string{"platform-rule", "foreign-rule"},
+		Skills: []string{"platform-skill", "foreign-skill"},
+	}, "p1", "", 1)
+	if len(assets.Rules) != 1 || assets.Rules[0].ID != "platform-rule" {
+		t.Fatalf("platform rule was filtered out or a foreign rule leaked in: %#v", assets.Rules)
+	}
+	if len(assets.Skills) != 1 || assets.Skills[0].ID != "platform-skill" {
+		t.Fatalf("platform skill was filtered out or a foreign skill leaked in: %#v", assets.Skills)
+	}
+	if got := string(assets.SkillFiles["platform-skill"]["scripts/check.sh"]); got != "#!/bin/sh\n" {
+		t.Fatalf("platform skill files were not bundled: %q", got)
+	}
+
+	// A platform rule and a generic template skill resolve side by side, once each.
+	if err := repo.SeedTestGenericTemplates(st); err != nil {
+		t.Fatal(err)
+	}
+	mixed := e.resolveAssets(domain.AgentDefinition{
+		Rules:  []string{"platform-rule"},
+		Skills: []string{repo.GenericSkillClarifyRequirements},
+	}, "p1", "", 1)
+	if len(mixed.Rules) != 1 || mixed.Rules[0].ID != "platform-rule" {
+		t.Fatalf("platform rule lost beside a template skill: %#v", mixed.Rules)
+	}
+	if len(mixed.Skills) != 1 || mixed.Skills[0].ID != repo.GenericSkillClarifyRequirements {
+		t.Fatalf("template skill not resolved: %#v", mixed.Skills)
+	}
+}
+
+// Workflow-global rules reach every agent node of a LOOP. A platform-level rule
+// bound to the LOOP is injected like a project one; another project's unshared
+// rule is not.
+func TestAppendWorkflowGlobalRulesIncludesPlatformRules(t *testing.T) {
+	t.Parallel()
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	for _, rule := range []domain.RuleDefinition{
+		{ID: "platform-global", Name: "平台全局规则", Global: true, WorkflowIDs: []string{"sop"}},
+		{ID: "own-global", Name: "本项目全局规则", ProjectID: "p1", Global: true, WorkflowIDs: []string{"sop"}},
+		{ID: "foreign-global", Name: "他项目全局规则", ProjectID: "other", Global: true, WorkflowIDs: []string{"sop"}},
+		{ID: "platform-other-loop", Name: "平台其他 LOOP 规则", Global: true, WorkflowIDs: []string{"other-sop"}},
+	} {
+		if err := st.PutRule(rule); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bundle := domain.AgentAssetBundle{}
+	(&Engine{repo: st}).appendWorkflowGlobalRules(&bundle, "p1", "sop")
+	got := map[string]int{}
+	for _, rule := range bundle.Rules {
+		got[rule.ID]++
+	}
+	if len(bundle.Rules) != 2 || got["platform-global"] != 1 || got["own-global"] != 1 {
+		t.Fatalf("global rules = %#v", bundle.Rules)
+	}
+	if _, ok := got["foreign-global"]; ok {
+		t.Fatalf("another project's unshared rule was injected: %#v", bundle.Rules)
+	}
+	if _, ok := got["platform-other-loop"]; ok {
+		t.Fatalf("a rule bound to another LOOP was injected: %#v", bundle.Rules)
 	}
 }
 
