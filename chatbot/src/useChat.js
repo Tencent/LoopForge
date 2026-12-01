@@ -93,7 +93,7 @@ function preferredModel(list, executor, allowCustom, ...preferences) {
 // Mirrors errAssistantSponsoredModel in internal/httpapi/assistant_sponsor.go;
 // credentialHint turns it into a "去配置" button.
 export function sponsoredModelMessage(models = []) {
-  return chatT(`平台共享 CodeBuddy 支持以下模型（${models.join("、")}）。使用其他模型时，请选择已配置个人凭据的执行器`, `CodeBuddy dùng chung của nền tảng hỗ trợ các mô hình sau (${models.join(", ")}). Để dùng mô hình khác, hãy chọn trình thực thi đã cấu hình thông tin xác thực cá nhân.`, `Shared CodeBuddy supports these models (${models.join(", ")}). For other models, select an executor with personal credentials.`);
+  return `平台共享 CodeBuddy 支持以下模型（${models.join("、")}）。使用其他模型时，请选择已配置个人凭据的执行器`;
 }
 
 // The models a user without their own key may chat with, the default first.

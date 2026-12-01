@@ -2532,7 +2532,7 @@ export default function App() {
             {chat.missingServerCLI && !chat.busy && (!chat.error || cliInstalled) && !chat.readOnly ? (
               <div className="runtime-cli-notice">
                 <HarnessIcon name="terminal" size={16} aria-hidden="true" />
-                <span role="status">{chat.missingServerCLI.name} 未安装在平台服务器上。{chat.missingServerCLI.serverInstallable ? "" : "请联系管理员安装。"}</span>
+                <span role="status">{chat.missingServerCLI.name}{chatT(" 未安装在平台服务器上。", " chưa được cài trên máy chủ nền tảng.", " is not installed on the platform server.")}{chat.missingServerCLI.serverInstallable ? "" : chatT("请联系管理员安装。", " Vui lòng liên hệ quản trị viên để cài đặt.", " Contact an administrator to install it.")}</span>
                 {chat.missingServerCLI.serverInstallable ? (
                   <CLIInstallAction
                     key={chat.missingServerCLI.id}

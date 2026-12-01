@@ -71,6 +71,21 @@ vi.mock("mermaid", () => ({
 import App from "../src/App.jsx";
 
 describe("App", () => {
+  test("Vietnamese missing server CLI notice preserves its name and explains admin installation", () => {
+    const previous = localStorage.getItem("loopforge.lang");
+    const original = chat.missingServerCLI;
+    localStorage.setItem("loopforge.lang", "vi");
+    chat.missingServerCLI = { id: "opencode", name: "OpenCode", serverInstallable: false };
+    try {
+      const view = render(<App />);
+      expect(view.container.querySelector(".runtime-cli-notice")).toHaveTextContent("OpenCode chưa được cài trên máy chủ nền tảng. Vui lòng liên hệ quản trị viên để cài đặt.");
+      view.unmount();
+    } finally {
+      chat.missingServerCLI = original;
+      if (previous === null) localStorage.removeItem("loopforge.lang"); else localStorage.setItem("loopforge.lang", previous);
+    }
+  });
+
   test("a model ID typed by hand shows without its CLI prefix", () => {
     const original = { executor: chat.executor, executors: chat.executors, models: chat.models, model: chat.model, canEnterCustomModel: chat.canEnterCustomModel };
     try {

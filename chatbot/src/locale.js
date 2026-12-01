@@ -70,6 +70,17 @@ export function chatDateTime(value) {
    const text = String(value ?? "");
    const lang = chatLocale();
    if (lang === "zh") return text;
+   // Keep canonical errors for credential routing; translate only the displayed copy.
+   const sponsored = text.match(/^平台共享 CodeBuddy 支持以下模型（(.*)）。使用其他模型时，请选择已配置个人凭据的执行器$/s);
+   if (sponsored) {
+     const models = sponsored[1].replaceAll("、", ", ");
+     return lang === "en"
+       ? `Shared CodeBuddy supports these models (${models}). For other models, select an executor with personal credentials.`
+       : `CodeBuddy dùng chung của nền tảng hỗ trợ các mô hình sau (${models}). Để dùng mô hình khác, hãy chọn trình thực thi đã cấu hình thông tin xác thực cá nhân.`;
+   }
+   if (text === "无法读取安装状态") return lang === "en" ? "Could not read installation status" : "Không đọc được trạng thái cài đặt";
+   if (text === "暂时无法查询安装状态。") return lang === "en" ? "Installation status is temporarily unavailable." : "Tạm thời không thể kiểm tra trạng thái cài đặt.";
+   if (text === "服务器未找到安装任务，请重试。") return lang === "en" ? "The server could not find the installation task. Please try again." : "Máy chủ không tìm thấy tác vụ cài đặt, vui lòng thử lại.";
    const missing = text.match(/^(?:(Claude Code|Codex|CodeBuddy|OpenCode|Cursor|Kimi Code|Pi|ZCode):\s*)?请先在个人配置中配置 (.+?) API Key 后再使用 \2 (?:模型|Mô hình)$/);
    if (missing) {
      const engine = missing[2];
