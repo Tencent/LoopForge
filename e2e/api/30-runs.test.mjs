@@ -28,7 +28,8 @@ test('approval gate: reject reworks upstream in the same workspace, approve comp
       artifactOutputs: [{ name: 'result', path: 'out/result.md', mediaType: 'text/markdown', required: true }],
     }),
     approval('gate', 'prep'),
-    script('finish', 'test -f notes.txt && echo "LINES=$(wc -l < notes.txt)" && echo FINISH_DONE'),
+    // tr: BSD wc (macOS hosts with the local sandbox) pads the count with spaces.
+    script('finish', 'test -f notes.txt && echo "LINES=$(wc -l < notes.txt | tr -d \' \')" && echo FINISH_DONE'),
   ]);
   const { id } = await startRun(wf, 'e2e 审批流');
   let run = await waitRun(id, r => nodeStatus(r, 'gate') === 'waiting_approval', { label: 'gate waiting' });
@@ -62,9 +63,9 @@ test('approval gate: reject reworks upstream in the same workspace, approve comp
   assert.match(logs, /LINES=2/, 'rework must reuse the workspace so notes.txt has two lines');
 
   const artifacts = run.artifacts || [];
-  const result = artifacts.find(a => a.name === 'result');
-  assert.ok(result, `declared artifact missing: ${JSON.stringify(artifacts.map(a => a.name))}`);
-  assert.equal(result.nodeId, 'prep');
+  // finish declares no outputs, so its console output is also named "result".
+  const result = artifacts.find(a => a.name === 'result' && a.nodeId === 'prep');
+  assert.ok(result, `declared artifact missing: ${JSON.stringify(artifacts.map(a => `${a.nodeId}/${a.name}`))}`);
   const content = await api('GET', `/api/runs/${id}/artifacts/${encodeURIComponent(result.id)}`, undefined, { raw: true });
   assert.match(content.text, /E2E result/);
   await api('GET', `/api/runs/${id}/artifacts/artifact-e2e-missing`, undefined, { expect: 404 });
@@ -260,7 +261,7 @@ test('starting a run validates its input', async () => {
   if (!project.defaultRepositoryId && template.status === 200 && template.data?.generic) {
     const requirements = await get(`/api/workflows/generic-backend-delivery/executor-requirements?projectId=${encodeURIComponent(cfg.projectId)}`);
     assert.ok(Array.isArray(requirements));
-    const run = await startRun('generic-backend-delivery', 'Check repository-free admission');
+    const run = await startRun('generic-backend-delivery', `Check repository-free admission ${cfg.runTag}`);
     assert.deepEqual(run.repositories || [], []);
     const cancel = await api('POST', `/api/runs/${run.id}/cancel`, {}, { expect: [200, 400], raw: true });
     if (cancel.status === 400) {
