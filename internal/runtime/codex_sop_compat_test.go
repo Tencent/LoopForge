@@ -55,16 +55,26 @@ func TestMergeCodexProfileShellEnvironmentPolicy(t *testing.T) {
 	const policy = "shell_environment_policy"
 	const inherited = "[shell_environment_policy]\ninherit = 'core'\n"
 	for _, test := range []struct {
-		name, base, profile, want string
+		name, base, profile, want, wantError string
 	}{
 		{"replace legacy arrays", "exclude = ['a']\ninclude_only = ['b']\n",
-			"filters = {}\n", "filters = {}\n"},
+			"filters = {}\n", "filters = {}\n", ""},
 		{"replace filters", "filters = {a = 'include'}\n",
-			"include_only = []\n", "include_only = []\n"},
+			"include_only = []\n", "include_only = []\n", ""},
 		{"merge case insensitive patterns", "filters = {A = 'exclude', b = 'include'}\n",
-			"filters = {a = 'include'}\n", "filters = {a = 'include', b = 'include'}\n"},
+			"filters = {a = 'include'}\n", "filters = {a = 'include', b = 'include'}\n", ""},
+		{"preserve distinct Unicode patterns", "filters = {'İ' = 'exclude', i = 'include'}\n",
+			"filters = {}\n", "filters = {'i\u0307' = 'exclude', i = 'include'}\n", ""},
 		{"preserve inherited filters", "filters = {a = 'include'}\n",
-			"ignore_default_excludes = true\n", "filters = {a = 'include'}\nignore_default_excludes = true\n"},
+			"ignore_default_excludes = true\n", "filters = {a = 'include'}\nignore_default_excludes = true\n", ""},
+		{"reject duplicates in a layer", "filters = {A = 'exclude', a = 'include'}\n",
+			"filters = {}\n", "", "duplicate shell environment filter"},
+		{"reject mixed forms in a layer", "filters = {}\nexclude = []\n",
+			"exclude = []\n", "", "cannot mix filters"},
+		{"reject invalid displaced action", "filters = {a = 'unknown'}\n",
+			"exclude = []\n", "", "must be include or exclude"},
+		{"reject invalid displaced array", "include_only = [1]\n",
+			"filters = {}\n", "", "must be an array of strings"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			parse := func(raw string) map[string]any {
@@ -76,7 +86,16 @@ func TestMergeCodexProfileShellEnvironmentPolicy(t *testing.T) {
 				return config
 			}
 			base := parse(inherited + test.base)
-			mergeCodexProfileTOML(base, parse("["+policy+"]\n"+test.profile))
+			err := mergeCodexProfileTOML(base, parse("["+policy+"]\n"+test.profile))
+			if test.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), test.wantError) {
+					t.Fatalf("merge error = %v, want %q", err, test.wantError)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
 			want := parse(inherited + test.want)
 			if !reflect.DeepEqual(base, want) {
 				t.Fatalf("merged profile = %#v, want %#v", base, want)
@@ -91,7 +110,7 @@ func TestCodexProjectTrustLinkedWorktree(t *testing.T) {
 	worktree := filepath.Join(parent, "linked")
 	cwd := filepath.Join(worktree, "subdir")
 	admin := filepath.Join(main, ".git", "worktrees", "linked")
-	for _, dir := range []string{admin, cwd} {
+	for _, dir := range []string{admin, filepath.Join(cwd, ".git")} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -108,9 +127,13 @@ func TestCodexProjectTrustLinkedWorktree(t *testing.T) {
 	config := func(projects map[string]any) json.RawMessage {
 		t.Helper()
 		raw, err := json.Marshal(map[string]any{
+			"config": map[string]any{"project_root_markers": []string{}},
 			"layers": []map[string]any{
 				{"name": map[string]string{"type": "sessionFlags"}, "config": map[string]any{
 					"projects": map[string]any{worktree: map[string]string{"trust_level": "trusted"}},
+				}},
+				{"name": map[string]string{"type": "project"}, "config": map[string]any{
+					"project_root_markers": []string{},
 				}},
 				{"name": map[string]string{"type": "user"}, "config": map[string]any{"projects": projects}},
 			},
@@ -120,28 +143,29 @@ func TestCodexProjectTrustLinkedWorktree(t *testing.T) {
 		}
 		return raw
 	}
-	if target, err := codexProjectTrustTarget(worktree, cwd, config(nil)); err != nil || target != main {
+	if target, err := codexProjectTrustTarget(cwd, config(nil)); err != nil || target != main {
 		t.Fatalf("new linked worktree trust target = %q, %v, want %q", target, err, main)
 	}
 	alias := filepath.Join(parent, "main-alias")
 	if err := os.Symlink(main, alias); err != nil {
 		t.Fatal(err)
 	}
-	saved := map[string]any{
-		main:  map[string]string{"trust_level": "untrusted"},
-		alias: map[string]string{"trust_level": "trusted"},
+	saved := map[string]any{alias: map[string]string{"trust_level": "trusted"}}
+	if target, err := codexProjectTrustTarget(cwd, config(saved)); err != nil || target != main {
+		t.Fatalf("unrelated trust alias = %q, %v, want %q", target, err, main)
 	}
-	if target, err := codexProjectTrustTarget(worktree, cwd, config(saved)); target != "" ||
+	saved[main] = map[string]string{"trust_level": "untrusted"}
+	if target, err := codexProjectTrustTarget(cwd, config(saved)); target != "" ||
 		err == nil || !strings.Contains(err.Error(), "marked as untrusted") {
 		t.Fatalf("linked worktree with saved denial = %q, %v", target, err)
 	}
 	saved[worktree] = map[string]string{"trust_level": "trusted"}
-	if target, err := codexProjectTrustTarget(worktree, cwd, config(saved)); err != nil || target != "" {
+	if target, err := codexProjectTrustTarget(cwd, config(saved)); err != nil || target != "" {
 		t.Fatalf("existing checkout trust = %q, %v", target, err)
 	}
 	delete(saved, worktree)
 	write(filepath.Join(admin, "gitdir"), filepath.Join(parent, "other", ".git")+"\n")
-	if target, err := codexProjectTrustTarget(worktree, cwd, config(saved)); err != nil || target != worktree {
+	if target, err := codexProjectTrustTarget(cwd, config(saved)); err != nil || target != worktree {
 		t.Fatalf("unregistered worktree trust target = %q, %v, want %q", target, err, worktree)
 	}
 }

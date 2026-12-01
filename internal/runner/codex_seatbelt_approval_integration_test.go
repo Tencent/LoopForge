@@ -55,6 +55,11 @@ func TestCodexSeatbeltNodePreservesMCPApprovals(t *testing.T) {
 			useDaemon: true, disableHooks: true, linkedWorktree: true, trust: "untrusted",
 		})
 	})
+	t.Run("runner daemon native preserves linked worktree trust above workspace", func(t *testing.T) {
+		runCodexSeatbeltApprovalFixture(t, binary, codexSeatbeltFixture{
+			useDaemon: true, disableHooks: true, linkedWorktree: true, workspaceInsideWorktree: true, trust: "untrusted",
+		})
+	})
 	t.Run("runner daemon native saves linked worktree trust at the main checkout", func(t *testing.T) {
 		runCodexSeatbeltApprovalFixture(t, binary, codexSeatbeltFixture{
 			useDaemon: true, disableHooks: true, linkedWorktree: true, trust: "trusted",
@@ -64,6 +69,7 @@ func TestCodexSeatbeltNodePreservesMCPApprovals(t *testing.T) {
 
 type codexSeatbeltFixture struct {
 	useDaemon, disableHooks, linkedWorktree bool
+	workspaceInsideWorktree                 bool
 	trust                                   string
 }
 
@@ -205,6 +211,12 @@ func runCodexSeatbeltApprovalFixture(t *testing.T, binary string, fixture codexS
 		runGit("-c", "user.name=LoopForge Fixture", "-c", "user.email=fixture@example.invalid",
 			"commit", "--allow-empty", "-qm", "Init")
 		runGit("worktree", "add", "--detach", "-q", checkout, "HEAD")
+		if fixture.workspaceInsideWorktree {
+			workspace = filepath.Join(checkout, "node")
+			if err := os.Mkdir(workspace, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
 	} else {
 		repoConfig := filepath.Join(workspace, ".codex")
 		if err := os.Mkdir(repoConfig, 0700); err != nil {
@@ -245,7 +257,9 @@ func runCodexSeatbeltApprovalFixture(t *testing.T, binary string, fixture codexS
 		inv.Executor.Args = append(inv.Executor.Args, "--trust")
 	}
 	if fixture.linkedWorktree {
-		inv.Executor.Args = append(inv.Executor.Args, "--cd=linked")
+		if !fixture.workspaceInsideWorktree {
+			inv.Executor.Args = append(inv.Executor.Args, "--cd=linked")
+		}
 		inv.GateResultPath = ""
 	}
 	home := filepath.Join(workspace, ".agentflow", "private-home", "codex", ".codex")
@@ -254,7 +268,11 @@ func runCodexSeatbeltApprovalFixture(t *testing.T, binary string, fixture codexS
 	}
 	var saved string
 	if trust == "untrusted" {
-		saved = "projects={" + strconv.Quote(main) + "={trust_level=\"untrusted\"}}\n"
+		trustKey, err := filepath.EvalSymlinks(main)
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved = "projects={" + strconv.Quote(trustKey) + "={trust_level=\"untrusted\"}}\n"
 		inv.Executor.Args = append(inv.Executor.Args, "-c",
 			"projects={"+strconv.Quote(checkout)+"={trust_level=\"trusted\"}}")
 	}

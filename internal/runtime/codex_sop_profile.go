@@ -4,14 +4,14 @@ import (
 	"crypto/rand"
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
 )
 
 func validCodexProfileName(name string) bool {
@@ -66,7 +66,9 @@ func prepareCodexSOPProfile(cmd *exec.Cmd, workspace, profile string, trust bool
 	if base == nil {
 		base = map[string]any{}
 	}
-	mergeCodexProfileTOML(base, overlay)
+	if err := mergeCodexProfileTOML(base, overlay); err != nil {
+		return nil, fmt.Errorf("merge Codex profile %q: %w", profile, err)
+	}
 	content, err := toml.Marshal(base)
 	if err != nil {
 		return nil, fmt.Errorf("encode Codex profile: %w", err)
@@ -137,36 +139,78 @@ func readCodexProfileTOML(home *os.Root, name string) (map[string]any, error) {
 	return cfg, nil
 }
 
-func mergeCodexProfileTOML(base, overlay map[string]any) {
+func mergeCodexProfileTOML(base, overlay map[string]any) error {
 	const policy = "shell_environment_policy"
 	inherited, _ := base[policy].(map[string]any)
 	selected, _ := overlay[policy].(map[string]any)
-	_, filters := selected["filters"]
+	lower, err := codexProfileShellFilters(inherited)
+	if err != nil {
+		return fmt.Errorf("invalid shell environment policy in config.toml: %w", err)
+	}
+	upper, err := codexProfileShellFilters(selected)
+	if err != nil {
+		return fmt.Errorf("invalid shell environment policy in the profile: %w", err)
+	}
 	_, exclude := selected["exclude"]
 	_, includeOnly := selected["include_only"]
 	// The higher layer selects the filter representation even when it is empty.
 	switch {
-	case filters:
+	case upper != nil:
 		delete(inherited, "exclude")
 		delete(inherited, "include_only")
-		lower, lowerOK := inherited["filters"].(map[string]any)
-		upper, upperOK := selected["filters"].(map[string]any)
-		if lowerOK && upperOK {
-			inherited["filters"] = normalizeCodexProfileFilters(lower)
-			selected["filters"] = normalizeCodexProfileFilters(upper)
+		if lower != nil {
+			inherited["filters"] = lower
+			selected["filters"] = upper
 		}
 	case exclude || includeOnly:
 		delete(inherited, "filters")
 	}
 	mergeCodexTOMLTables(base, overlay)
+	return nil
 }
 
-func normalizeCodexProfileFilters(filters map[string]any) map[string]any {
-	normalized := make(map[string]any, len(filters))
-	for _, key := range slices.Sorted(maps.Keys(filters)) {
-		normalized[strings.ToLower(key)] = filters[key]
+// Validate each file's filters before an override can discard invalid fields.
+// A nil result means this layer did not select the keyed representation.
+func codexProfileShellFilters(policy map[string]any) (map[string]any, error) {
+	raw, hasFilters := policy["filters"]
+	for _, field := range []string{"exclude", "include_only"} {
+		value, exists := policy[field]
+		if !exists {
+			continue
+		}
+		if hasFilters {
+			return nil, fmt.Errorf("cannot mix filters with legacy exclude or include_only")
+		}
+		patterns, ok := value.([]any)
+		if !ok {
+			return nil, fmt.Errorf("%s must be an array of strings", field)
+		}
+		for _, pattern := range patterns {
+			if _, ok := pattern.(string); !ok {
+				return nil, fmt.Errorf("%s must be an array of strings", field)
+			}
+		}
 	}
-	return normalized
+	if !hasFilters {
+		return nil, nil
+	}
+	filters, ok := raw.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("filters must be a table")
+	}
+	normalized := make(map[string]any, len(filters))
+	lower := cases.Lower(language.Und)
+	for pattern, action := range filters {
+		if action != "include" && action != "exclude" {
+			return nil, fmt.Errorf("shell environment filter %q must be include or exclude", pattern)
+		}
+		key := lower.String(pattern)
+		if _, exists := normalized[key]; exists {
+			return nil, fmt.Errorf("duplicate shell environment filter %q ignoring case", pattern)
+		}
+		normalized[key] = action
+	}
+	return normalized, nil
 }
 
 func mergeCodexTOMLTables(base, overlay map[string]any) {

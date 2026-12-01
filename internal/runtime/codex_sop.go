@@ -284,7 +284,7 @@ func (c *codexSOPClient) translate(line string) string {
 			return c.fail(err)
 		}
 	case "4":
-		target, err := codexProjectTrustTarget(c.workspace, c.cwd, message.Result)
+		target, err := codexProjectTrustTarget(c.cwd, message.Result)
 		if err != nil {
 			return c.fail(err)
 		}

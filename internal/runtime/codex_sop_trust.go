@@ -14,16 +14,14 @@ import (
 
 // Read Codex's persisted layers before saving trust. Session flags and project
 // files can affect discovery but cannot replace a saved trust decision.
-func codexProjectTrustTarget(workspace, cwd string, raw json.RawMessage) (string, error) {
+func codexProjectTrustTarget(cwd string, raw json.RawMessage) (string, error) {
 	type projectConfig struct {
-		Projects map[string]struct {
+		RootMarkers []string `json:"project_root_markers"`
+		Projects    map[string]struct {
 			TrustLevel string `json:"trust_level"`
 		}
 	}
 	var result struct {
-		Config struct {
-			RootMarkers []string `json:"project_root_markers"`
-		}
 		Layers []struct {
 			Name           struct{ Type string }
 			Config         projectConfig
@@ -36,52 +34,32 @@ func codexProjectTrustTarget(workspace, cwd string, raw json.RawMessage) (string
 	if result.Layers == nil {
 		return "", fmt.Errorf("Codex did not return the saved config layers needed for --trust")
 	}
-	workspace, cwd = codexTrustPath(workspace), codexTrustPath(cwd)
-	markers := result.Config.RootMarkers
-	if markers == nil {
-		markers = []string{".git"}
+	cwd = filepath.Clean(cwd)
+	markers := []string{".git"}
+	// Discovery happens before Codex loads project-local config. Session
+	// flags may specify markers while trust decisions must come from disk.
+	for _, layer := range result.Layers {
+		if layer.Name.Type != "project" && layer.DisabledReason == "" && layer.Config.RootMarkers != nil {
+			markers = layer.Config.RootMarkers
+			break
+		}
 	}
-	project, repository := codexTrustRoots(workspace, cwd, markers)
+	project, repository := codexTrustRoots(cwd, markers)
 	for _, dir := range []string{cwd, project, repository} {
-		var trust string
-		// config/read returns layers from highest to lowest precedence.
-		for _, layer := range result.Layers {
-			if layer.Name.Type == "sessionFlags" || layer.Name.Type == "project" {
-				continue
-			}
-			// Prefer the canonical key, as Codex does. Keep recognizing saved
-			// aliases, but never let map iteration choose between two aliases.
-			if canonical := layer.Config.Projects[dir].TrustLevel; canonical != "" {
-				trust = canonical
-				break
-			}
-			if trust != "" {
-				continue
-			}
-			for name, saved := range layer.Config.Projects {
-				if !filepath.IsAbs(name) || codexTrustPath(name) != dir {
+		// Codex checks the canonical key before the original spelling.
+		// Within each key, config/read orders layers from highest to lowest.
+		for _, key := range codexTrustKeys(dir) {
+			for _, layer := range result.Layers {
+				if layer.Name.Type == "sessionFlags" || layer.Name.Type == "project" || layer.DisabledReason != "" {
 					continue
 				}
-				if trust == "" || saved.TrustLevel == "untrusted" {
-					trust = saved.TrustLevel
-				}
-				if trust == "untrusted" {
-					break
+				switch layer.Config.Projects[key].TrustLevel {
+				case "untrusted":
+					return "", fmt.Errorf("Codex project %q is marked as untrusted", key)
+				case "trusted":
+					return "", nil
 				}
 			}
-		}
-		switch trust {
-		case "untrusted":
-			return "", fmt.Errorf("Codex project %q is marked as untrusted", dir)
-		case "trusted":
-			return "", nil
-		}
-	}
-	for _, layer := range result.Layers {
-		// The native loader can discover a linked worktree's root outside
-		// the node workspace. Respect its explicit denial in that case.
-		if layer.Name.Type == "project" && strings.Contains(layer.DisabledReason, "marked as untrusted") {
-			return "", fmt.Errorf("Codex project %q is marked as untrusted", cwd)
 		}
 	}
 	return repository, nil
@@ -94,34 +72,41 @@ func codexTrustPath(path string) string {
 	return filepath.Clean(path)
 }
 
-func codexTrustRoots(workspace, cwd string, markers []string) (project, repository string) {
-	rel, err := filepath.Rel(workspace, cwd)
-	if err != nil || !filepath.IsLocal(rel) {
-		return cwd, cwd
+func codexTrustKeys(path string) []string {
+	if canonical := codexTrustPath(path); canonical != path {
+		return []string{canonical, path}
 	}
+	return []string{path}
+}
+
+func codexTrustRoots(cwd string, markers []string) (project, repository string) {
+	// The node workspace can be a subdirectory of the checkout. Codex's
+	// saved trust lookup follows cwd ancestry across that boundary.
+	foundGit := false
 	for dir := cwd; ; dir = filepath.Dir(dir) {
+		git := codexTrustMarker(dir, ".git")
 		if project == "" {
 			for _, marker := range markers {
-				if !filepath.IsLocal(marker) {
-					continue
+				info := git
+				if marker != ".git" {
+					info = codexTrustMarker(dir, marker)
 				}
-				if _, err := os.Lstat(filepath.Join(dir, marker)); err == nil {
+				if info != nil {
 					project = dir
 					break
 				}
 			}
 		}
-		if repository == "" {
-			if info, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+		if !foundGit && git != nil {
+			foundGit = true
+			switch {
+			case git.IsDir():
 				repository = dir
-				if info.Mode().IsRegular() {
-					if main := codexLinkedWorktreeRoot(dir); main != "" {
-						repository = codexTrustPath(main)
-					}
-				}
+			case git.Mode().IsRegular():
+				repository = codexLinkedWorktreeRoot(dir)
 			}
 		}
-		if dir == workspace {
+		if (project != "" && foundGit) || dir == filepath.Dir(dir) {
 			break
 		}
 	}
@@ -132,6 +117,23 @@ func codexTrustRoots(workspace, cwd string, markers []string) (project, reposito
 		repository = project
 	}
 	return project, repository
+}
+
+func codexTrustMarker(dir, marker string) os.FileInfo {
+	if !filepath.IsLocal(marker) {
+		return nil
+	}
+	path := filepath.Join(dir, marker)
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil
+	}
+	if marker == ".git" && info.IsDir() {
+		if _, err := os.Stat(filepath.Join(path, "HEAD")); err != nil {
+			return nil
+		}
+	}
+	return info
 }
 
 // A linked checkout inherits the main checkout's trust decision. Check both
@@ -152,7 +154,7 @@ func codexLinkedWorktreeRoot(checkout string) string {
 	}
 	registered := readCodexGitPath(filepath.Join(canonicalDir, "gitdir"), "")
 	common := readCodexGitPath(filepath.Join(canonicalDir, "commondir"), "")
-	if filepath.Base(registered) != ".git" || codexTrustPath(filepath.Dir(registered)) != checkout ||
+	if filepath.Base(registered) != ".git" || codexTrustPath(filepath.Dir(registered)) != codexTrustPath(checkout) ||
 		common == "" || codexTrustPath(common) != filepath.Dir(worktrees) {
 		return ""
 	}
@@ -219,13 +221,14 @@ func saveCodexProjectTrust(workspace, homePath, filename, target string) error {
 		projects = map[string]any{}
 		cfg["projects"] = projects
 	}
-	for path, value := range projects {
-		project, _ := value.(map[string]any)
-		if project["trust_level"] == "untrusted" && codexTrustPath(path) == target {
-			return fmt.Errorf("Codex project %q is marked as untrusted", target)
+	keys := codexTrustKeys(target)
+	for _, key := range keys {
+		project, _ := projects[key].(map[string]any)
+		if project["trust_level"] == "untrusted" {
+			return fmt.Errorf("Codex project %q is marked as untrusted", key)
 		}
 	}
-	mergeCodexTOMLTables(projects, map[string]any{target: map[string]any{"trust_level": "trusted"}})
+	mergeCodexTOMLTables(projects, map[string]any{keys[0]: map[string]any{"trust_level": "trusted"}})
 	data, err := toml.Marshal(cfg)
 	if err != nil {
 		return fmt.Errorf("encode Codex project trust: %w", err)
