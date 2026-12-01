@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -93,6 +94,12 @@ func resolveAssistantEngineBin(engine string) (string, error) {
 		}
 	}
 	if path, err := exec.LookPath(binary); err == nil {
+		if engine == runtime.AgentCLICursor && runtime.KnownCursorBinaryMismatch(path) {
+			home, _ := os.UserHomeDir()
+			if legacy := runtime.FindLegacyCursorBinary(context.Background(), home); legacy != "" {
+				return legacy, nil
+			}
+		}
 		return check(path)
 	}
 	home, _ := os.UserHomeDir()
@@ -105,6 +112,11 @@ func resolveAssistantEngineBin(engine string) (string, error) {
 	}
 	for _, candidate := range candidates {
 		if fileExecutable(candidate) {
+			if engine == runtime.AgentCLICursor && runtime.KnownCursorBinaryMismatch(candidate) {
+				if legacy := runtime.FindLegacyCursorBinary(context.Background(), home); legacy != "" {
+					return legacy, nil
+				}
+			}
 			return check(candidate)
 		}
 	}

@@ -406,6 +406,11 @@ func (r *RunnersRepo) RunnerHeartbeat(id string, runtimes []domain.RunnerRuntime
 		}
 	}
 	for i := range runtimes {
+		if slices.Contains(runtimes[i].Capabilities, domain.RuntimeCapabilityDetectedOnly) {
+			runtimes[i].Status = domain.RuntimeStatusDisabled
+			runtimes[i].AuthMode = domain.RuntimeAuthPersonal
+			continue
+		}
 		if disabled[runtimes[i].Provider] {
 			runtimes[i].Status = domain.RuntimeStatusDisabled
 		}
@@ -458,6 +463,9 @@ func (r *RunnersRepo) SetRunnerRuntimeAuthMode(runnerID, provider, authMode stri
 		found := false
 		for i := range runtimes {
 			if strings.EqualFold(runtimes[i].Provider, provider) {
+				if slices.Contains(runtimes[i].Capabilities, domain.RuntimeCapabilityDetectedOnly) {
+					return false, fmt.Errorf("runtime %q is detected only and has no authentication adapter", provider)
+				}
 				runtimes[i].AuthMode = authMode
 				found = true
 			}
@@ -479,6 +487,9 @@ func (r *RunnersRepo) SetRunnerRuntimeStatus(runnerID, provider, status string, 
 		found := false
 		for i := range runtimes {
 			if strings.EqualFold(runtimes[i].Provider, provider) {
+				if status == domain.RuntimeStatusOnline && slices.Contains(runtimes[i].Capabilities, domain.RuntimeCapabilityDetectedOnly) {
+					return false, fmt.Errorf("runtime %q is detected only and cannot execute tasks", provider)
+				}
 				runtimes[i].Status = status
 				found = true
 			}

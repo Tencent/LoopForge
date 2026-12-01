@@ -67,13 +67,18 @@ func OnDemandCLIPath(engine string) (string, bool) {
 		return "", false
 	}
 	if engine == AgentCLICursor {
-		if path := sharedCursorCLIPath(); fileIsExecutable(path) {
+		if path := sharedCursorCLIPath(); fileIsExecutable(path) && !KnownCursorBinaryMismatch(path) {
 			return path, true
 		}
 	}
 	path := onDemandBinary(spec)
 	if path == "" || !fileIsExecutable(path) {
 		return "", false
+	}
+	if engine == AgentCLICursor && KnownCursorBinaryMismatch(path) {
+		home, _ := os.UserHomeDir()
+		legacy := FindLegacyCursorBinary(context.Background(), home)
+		return legacy, legacy != ""
 	}
 	return path, true
 }

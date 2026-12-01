@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"os"
 	"strings"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/managedcli"
+	"agentflow/internal/runtime"
 )
 
 // managedTask retains pin failures so already-claimed tasks are completed as
@@ -104,7 +106,14 @@ func (d *Daemon) taskProviderBinary(task domain.RunnerTask) (string, bool) {
 			binary = explicit
 		}
 		if binary != "" {
-			return lookupCLI(binary)
+			path, ok := lookupCLI(binary)
+			if task.Provider == runtime.AgentCLICursor && strings.TrimSpace(d.cfg.ExtraBinaries[task.Provider]) == "" && (!ok || runtime.KnownCursorBinaryMismatch(path)) {
+				home, _ := os.UserHomeDir()
+				if legacy := runtime.FindLegacyCursorBinary(context.Background(), home); legacy != "" {
+					return legacy, true
+				}
+			}
+			return path, ok
 		}
 	}
 	return providerBinaryPath(d.currentRuntimes(), task.Provider)
@@ -121,6 +130,10 @@ func (d *Daemon) invocationExecutor(task domain.RunnerTask) domain.ExecutorDefin
 	executor := task.Invocation.Executor
 	if binary, ok := d.managedBinary(task); ok {
 		executor.Binary = binary
+	} else if executor.Kind == runtime.AgentCLICursor && !strings.EqualFold(runnerTaskSandboxDriver(task), "docker") && (executor.Binary == "" || executor.Binary == "cursor-agent") {
+		if binary, ok := d.taskProviderBinary(task); ok {
+			executor.Binary = binary
+		}
 	}
 	return executor
 }

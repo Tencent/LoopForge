@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	goruntime "runtime"
+	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 const cursorCLIBinary = "cursor-agent"
@@ -101,4 +104,40 @@ func installedCursorPackage(home string) string {
 		return ""
 	}
 	return filepath.Dir(binary)
+}
+
+// FindLegacyCursorBinary finds a retained vendor distribution after the
+// official Grok channel replaces the common launcher. No aliases are changed.
+// Only a versioned, executable package whose isolated version matches its
+// directory is eligible; this is compatibility validation, not attestation.
+func FindLegacyCursorBinary(ctx context.Context, home string) string {
+	if home == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	root := filepath.Join(home, ".local", "share", cursorCLIBinary, "versions")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return ""
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() > entries[j].Name() })
+	valid := regexp.MustCompile(`^[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[a-f0-9]{7,40}$`)
+	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return ""
+		}
+		if !entry.IsDir() || !valid.MatchString(entry.Name()) {
+			continue
+		}
+		path := filepath.Join(root, entry.Name(), cursorCLIBinary)
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 || KnownCursorBinaryMismatch(path) {
+			continue
+		}
+		if probeHostCLIVersion(ctx, nil, AgentCLICursor, path) == entry.Name() {
+			return path
+		}
+	}
+	return ""
 }

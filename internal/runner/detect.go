@@ -121,6 +121,9 @@ func detectRuntimes(ctx context.Context, extraBinaries map[string]string, invent
 	out := make([]domain.RunnerRuntime, 0, len(specs)+2)
 	out = append(out, builtinRuntimes()...)
 	for _, spec := range specs {
+		if spec.Kind == "grok" {
+			continue
+		}
 		binary, managed := inventory.BinaryFor(spec.Kind)
 		if !managed {
 			binary = spec.Binary
@@ -129,6 +132,13 @@ func detectRuntimes(ctx context.Context, extraBinaries map[string]string, invent
 			binary, managed = explicit, false
 		}
 		path, ok := lookupCLI(binary)
+		recoveredLegacy := false
+		if spec.Kind == runtime.AgentCLICursor && !managed && strings.TrimSpace(extraBinaries[spec.Kind]) == "" && (!ok || runtime.KnownCursorBinaryMismatch(path)) {
+			home, _ := os.UserHomeDir()
+			if legacy := runtime.FindLegacyCursorBinary(ctx, home); legacy != "" {
+				path, ok, recoveredLegacy = legacy, true, true
+			}
+		}
 		if !ok {
 			continue
 		}
@@ -151,7 +161,7 @@ func detectRuntimes(ctx context.Context, extraBinaries map[string]string, invent
 		capabilities := []string{"non_interactive"}
 		if managed && slices.Contains(enabledProviders, spec.Kind) {
 			capabilities = append(capabilities, domain.RuntimeCapabilityManagedUpdate)
-		} else if !managed && spec.Update != "" {
+		} else if !managed && spec.Update != "" && !recoveredLegacy {
 			// Inspect the installed CLI's subcommands only when asked to update.
 			capabilities = append(capabilities, domain.RuntimeCapabilityNativeUpdate)
 		}
@@ -162,6 +172,12 @@ func detectRuntimes(ctx context.Context, extraBinaries map[string]string, invent
 			Capabilities: capabilities,
 			Status:       domain.RuntimeStatusOnline,
 		})
+	}
+	if path, ok := lookupCLI("grok"); ok {
+		version := runtime.ProbeGrokBuildVersion(ctx, path)
+		if version != "" {
+			out = append(out, domain.RunnerRuntime{Provider: "grok", BinaryPath: path, Version: version, Status: domain.RuntimeStatusDisabled, Capabilities: []string{domain.RuntimeCapabilityDetectedOnly}})
+		}
 	}
 	return out
 }
@@ -240,7 +256,7 @@ func probeVersion(ctx context.Context, path string, flags []string, environments
 // runner's own runtime inventory.
 func providerBinaryPath(runtimes []domain.RunnerRuntime, provider string) (string, bool) {
 	for _, rt := range runtimes {
-		if strings.EqualFold(rt.Provider, provider) && rt.Status != domain.RuntimeStatusDisabled {
+		if strings.EqualFold(rt.Provider, provider) && rt.Dispatchable() {
 			return rt.BinaryPath, true
 		}
 	}

@@ -258,3 +258,28 @@ with tempfile.TemporaryFile(dir=home) as output:
         output.seek(0)
         sys.stdout.buffer.write(output.read())
 `
+
+// ProbeGrokBuildVersion identifies the new CLI by its own version banner.
+// No account settings or environment credentials enter the version process.
+func ProbeGrokBuildVersion(ctx context.Context, binary string) string {
+	ctx, cancel := context.WithTimeout(ctx, cliVersionTimeout)
+	defer cancel()
+	home, err := os.MkdirTemp("", "loopforge-grok-version-")
+	if err != nil {
+		return ""
+	}
+	defer os.RemoveAll(home)
+	cmd := exec.CommandContext(ctx, binary, "--version")
+	cmd.Dir = home
+	cmd.Env = []string{"HOME=" + home, "TMPDIR=" + home, "PATH=" + os.Getenv("PATH"), "LANG=C"}
+	output := strings.TrimSpace(runCLIVersionProbe(cmd))
+	line, _, _ := strings.Cut(output, "\n")
+	if !strings.HasPrefix(strings.ToLower(line), "grok ") || len(line) > 128 {
+		return ""
+	}
+	fields := strings.Fields(line)
+	if len(fields) < 2 || NormalizeCLIVersion(fields[1]) == "" {
+		return ""
+	}
+	return line
+}
