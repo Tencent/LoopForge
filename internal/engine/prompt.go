@@ -102,7 +102,7 @@ func applyPromptPlaceholders(st *repo.Store, wf domain.WorkflowDefinition, node 
 	for id, nodeRun := range run.Nodes {
 		prompt = strings.ReplaceAll(prompt, "{{node."+id+".output}}", nodeRun.Output)
 	}
-	for _, artifact := range run.Artifacts {
+	for _, artifact := range activeRoutingArtifacts(run) {
 		placeholder := "{{artifact." + artifact.NodeID + "." + artifact.Name + "}}"
 		if !strings.Contains(prompt, placeholder) {
 			continue
@@ -232,7 +232,7 @@ func compileTaskPrompt(node domain.WorkflowNode, roleName, rolePrompt string, ga
 	rolePrompt = strings.TrimSpace(rolePrompt)
 	nodePrompt := ""
 	if node.Type == "agent" {
-		nodePrompt = strings.TrimSpace(node.Prompt)
+		nodePrompt = strings.TrimSpace(node.NodePrompt)
 	}
 	if rolePrompt == "" && nodePrompt == "" {
 		return ""
@@ -241,7 +241,7 @@ func compileTaskPrompt(node domain.WorkflowNode, roleName, rolePrompt string, ga
 	b.WriteString("# 节点任务书\n\n")
 	writePromptSection(&b, "执行角色", roleName)
 	writePromptSection(&b, "任务说明", rolePrompt)
-	writePromptSection(&b, "本节点任务", nodePrompt)
+	writePromptSection(&b, "本节点补充要求", nodePrompt)
 	var deliverables []string
 	for _, artifact := range node.ArtifactOutputs {
 		deliverables = append(deliverables, artifact.Name+"：在工作区创建 `"+artifact.Path+"`")

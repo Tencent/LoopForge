@@ -241,7 +241,7 @@ func TestWorkflowDraftWarningsAcceptPreviewBuildNode(t *testing.T) {
 }
 
 const designerOpsCanvas = `{"id":"sop-a","projectId":"workbench","sandboxProfileId":"test-native","name":"交付","description":"旧说明","preview":{"enabled":true},
-"nodes":[{"id":"plan","name":"计划","type":"agent","agentId":"dev","prompt":"写计划","position":{"x":10,"y":20}},
+"nodes":[{"id":"plan","name":"计划","type":"agent","agentId":"dev","nodePrompt":"写计划","position":{"x":10,"y":20}},
 {"id":"impl","name":"实现","type":"script","script":"make build","position":{"x":300,"y":20}},
 {"id":"old","name":"旧节点","type":"approval","position":{"x":600,"y":20}},
 {"id":"af-preview-build","name":"构建静态站点","type":"agent","agentId":"af-preview-builder","position":{"x":900,"y":20}}],
@@ -279,7 +279,7 @@ func designerNode(body map[string]any, id string) map[string]any {
 func TestSOPDesignerOperationsEditTheCanvas(t *testing.T) {
 	body, err := expandDesignerOps(t, `[
 		{"op":"add_node","node":{"id":"review","name":"人工评审","type":"approval","position":{"x":1,"y":1}}},
-		{"op":"update_node","id":"plan","set":{"prompt":"写详细计划","position":{"x":0,"y":0},"agentId":null}},
+		{"op":"update_node","id":"plan","set":{"nodePrompt":"写详细计划","position":{"x":0,"y":0},"agentId":null}},
 		{"op":"remove_node","id":"old"},
 		{"op":"add_edge","source":"impl","target":"review"},
 		{"op":"remove_edge","source":"plan","target":"impl"},
@@ -295,7 +295,7 @@ func TestSOPDesignerOperationsEditTheCanvas(t *testing.T) {
 		t.Fatal("operations leaked into the saved body")
 	}
 	plan := designerNode(body, "plan")
-	if plan["prompt"] != "写详细计划" || plan["agentId"] != nil || plan["position"].(map[string]any)["x"] != float64(10) {
+	if plan["nodePrompt"] != "写详细计划" || plan["agentId"] != nil || plan["position"].(map[string]any)["x"] != float64(10) {
 		t.Fatalf("update_node = %+v", plan)
 	}
 	if impl := designerNode(body, "impl"); impl["script"] != "make build" {
@@ -467,7 +467,7 @@ func TestSOPDesignerNodePromptReachesRun(t *testing.T) {
 		t.Fatalf("create workflow = %d: %s", saved.Code, saved.Body.String())
 	}
 	const task = "Verify the node-specific evidence for {{input}}."
-	raw := json.RawMessage(`{"message":"已调整节点任务","drafts":[{"tool":"workflows_save","body":{"operations":[{"op":"update_node","id":"review","set":{"prompt":"` + task + `"}}]}}]}`)
+	raw := json.RawMessage(`{"message":"已调整节点任务","drafts":[{"tool":"workflows_save","body":{"operations":[{"op":"update_node","id":"review","set":{"nodePrompt":"` + task + `"}}]}}]}`)
 	expanded, err := expandSOPDesignerReply(raw, saved.Body.Bytes())
 	if err != nil {
 		t.Fatal(err)
@@ -481,7 +481,7 @@ func TestSOPDesignerNodePromptReachesRun(t *testing.T) {
 	}
 	loaded := cvBRequest(t, f, http.MethodGet, "/api/workflows/"+wfID, nil, true)
 	if err := json.Unmarshal(loaded.Body.Bytes(), &wf); loaded.Code != http.StatusOK || err != nil ||
-		len(wf.Nodes) != 1 || wf.Nodes[0].Prompt != task {
+		len(wf.Nodes) != 1 || wf.Nodes[0].NodePrompt != task {
 		t.Fatalf("reload workflow = %d: %s, err = %v", loaded.Code, loaded.Body.String(), err)
 	}
 	if res := cvBRequest(t, f, http.MethodPost, "/api/workflows/"+wfID+"/publish", nil, true); res.Code != http.StatusOK {
@@ -511,7 +511,7 @@ func TestSOPDesignerNodePromptReachesRun(t *testing.T) {
 
 func TestSOPDesignerOperationClearsNodePromptExplicitly(t *testing.T) {
 	for _, value := range []string{`null`, `""`} {
-		raw := json.RawMessage(`{"message":"清空","drafts":[{"tool":"workflows_save","body":{"operations":[{"op":"update_node","id":"plan","set":{"prompt":` + value + `}}]}}]}`)
+		raw := json.RawMessage(`{"message":"清空","drafts":[{"tool":"workflows_save","body":{"operations":[{"op":"update_node","id":"plan","set":{"nodePrompt":` + value + `}}]}}]}`)
 		out, err := expandSOPDesignerReply(raw, json.RawMessage(designerOpsCanvas))
 		if err != nil {
 			t.Fatal(err)
@@ -528,9 +528,9 @@ func TestSOPDesignerOperationClearsNodePromptExplicitly(t *testing.T) {
 		}
 		// The canvas keeps fields a draft leaves out, so a clear must stay
 		// in the draft as an empty prompt rather than a missing key.
-		prompt, ok := reply.Drafts[0].Body.Nodes[0]["prompt"]
+		prompt, ok := reply.Drafts[0].Body.Nodes[0]["nodePrompt"]
 		if !ok || prompt != "" {
-			t.Fatalf("set prompt %s: node = %v", value, reply.Drafts[0].Body.Nodes[0])
+			t.Fatalf("set nodePrompt %s: node = %v", value, reply.Drafts[0].Body.Nodes[0])
 		}
 	}
 }

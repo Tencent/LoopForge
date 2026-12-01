@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +39,7 @@ type assistantModel struct {
 
 type assistantModelCatalog struct {
 	Default        string           `json:"default"`
+	CustomModel    bool             `json:"customModel,omitempty"`
 	DefaultEfforts []string         `json:"defaultEfforts,omitempty"`
 	Models         []assistantModel `json:"models"`
 	// SponsoredModels is set when users without their own CodeBuddy API Key
@@ -215,39 +217,25 @@ func cachedCLIModels(environment, apiKey string) []string {
 func (h *assistantHandlers) models(c *gin.Context) {
 	if raw := strings.TrimSpace(c.Query("executor")); raw != "" && assistantExecutor(raw) != "codebuddy" {
 		engine := assistantExecutor(raw)
-		id := engine
-		if engine == assistantEngineClaude {
-			id = "claude"
-		} else if id == "claude" {
+		if engine == "claude" {
 			engine = assistantEngineClaude
 		}
+		if !slices.Contains(assistantCLIEngines(), engine) {
+			c.JSON(400, gin.H{"error": "不支持的执行器"})
+			return
+		}
+		c.Header("Cache-Control", "private, no-store")
 		var user domain.User
-		if h.repo != nil && (engine == runtime.AgentCLIKimi || engine == runtime.AgentCLIAntigravity) {
+		if h.repo != nil && c.Query("builtin") != "1" {
 			if current, signedIn := h.requestUser(c.Request, true); signedIn {
 				user, _ = h.repo.User(current.ID)
 			}
 		}
-		_, kimiBaseURL := assistantEngineCredential(user, runtime.AgentCLIKimi)
-		catalog, ok := executorModelCatalogs(kimiBaseURL, assistantFixedCatalog())[id]
-		if !ok {
-			c.JSON(400, gin.H{"error": "不支持的执行器"})
-			return
-		}
-		result := assistantModelCatalog{Models: make([]assistantModel, 0, len(catalog.Models))}
-		if engine == runtime.AgentCLIAntigravity && antigravityUsesCustomEndpoint(user) {
-			c.Header("Cache-Control", "private, no-store")
-			c.JSON(200, result)
-			return
-		}
-		for _, item := range catalog.Models {
-			levels := make([]string, 0, len(item.Efforts))
-			for _, option := range item.Efforts {
-				levels = append(levels, option.Value)
-			}
-			result.Models = append(result.Models, assistantModel{ID: item.ID, Name: item.Name, Family: item.Family, Engine: engine, Efforts: levels})
-		}
-		if len(result.Models) > 0 {
-			result.Default = result.Models[0].ID
+		models, pending := assistantModelsForEngine(c.Request.Context(), user, engine, false)
+		key, baseURL := assistantEngineCredential(user, engine)
+		result := assistantModelCatalog{Models: models, CustomModel: key != "" && baseURL != "", CursorModelsPending: pending}
+		if len(models) > 0 {
+			result.Default = models[0].ID
 		}
 		c.JSON(200, result)
 		return

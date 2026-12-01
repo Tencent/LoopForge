@@ -163,11 +163,19 @@ function parseStreamingOperations(buffer) {
 
 function shellForAIWorkflow(raw) {
   const existing = (state.data?.workflows || []).find(item => item.id && item.id === raw.id);
+  const current = state.workflow && state.workflow.id === raw.id ? state.workflow : null;
+  const revision = (existing || current)
+    ? Math.max(
+        Number(existing?.revision) || 0,
+        Number(current?.revision) || 0,
+        Number.isFinite(raw.revision) ? raw.revision : 0
+      )
+    : 0;
   const shell = existing ? clone(existing) : {
     id: raw.id || uid('sop'),
     name: raw.name || 'AI 编排 LOOP',
-    version: 1,
-    revision: 0,
+    version: Number.isFinite(raw.version) ? raw.version : 1,
+    revision,
     status: 'draft',
     projectId: raw.projectId || state.projectFilter || '',
     shared: false,
@@ -178,6 +186,7 @@ function shellForAIWorkflow(raw) {
     nodes: [],
     edges: []
   };
+  if (existing && revision > (Number(shell.revision) || 0)) shell.revision = revision;
   shell.name = raw.name || shell.name;
   shell.description = raw.description || shell.description;
   if (!existing) shell.status = 'draft';
@@ -693,6 +702,17 @@ function mergeAIEdit(base, incoming) {
     .filter(edge => known.has(edge.source) && known.has(edge.target) && edge.source !== edge.target);
   const shell = {...(base || {}), ...(incoming || {}), nodes, edges};
   shell.name = incoming?.name || base?.name;
+  // Preserve server revision & lifecycle metadata from the active workflow so
+  // AI drafts or replayed earlier drafts never overwrite it with a stale revision.
+  if (base) {
+    if (base.id) shell.id = base.id;
+    if (base.revision != null) shell.revision = base.revision;
+    if (base.publishedRevision != null) shell.publishedRevision = base.publishedRevision;
+    if (base.version != null) shell.version = base.version;
+    if (base.status) shell.status = base.status;
+    if (base.createdAt) shell.createdAt = base.createdAt;
+    if (base.updatedAt) shell.updatedAt = base.updatedAt;
+  }
   return shell;
 }
 

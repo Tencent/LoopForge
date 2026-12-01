@@ -71,6 +71,49 @@ vi.mock("mermaid", () => ({
 import App from "../src/App.jsx";
 
 describe("App", () => {
+  test("a model ID typed by hand shows without its CLI prefix", () => {
+    const original = { executor: chat.executor, executors: chat.executors, models: chat.models, model: chat.model, canEnterCustomModel: chat.canEnterCustomModel };
+    try {
+      Object.assign(chat, {
+        executor: "opencode", executors: [{ id: "opencode", icon: "terminal", label: "OpenCode", detail: "OpenCode" }],
+        models: [], model: "opencode:glm-5.3-flash", canEnterCustomModel: true,
+      });
+      const view = render(<App />);
+      expect([...view.container.querySelectorAll(".model-picker-label")].map((el) => el.textContent)).toContain("glm-5.3-flash");
+      expect(view.container.textContent).not.toContain("opencode:glm-5.3-flash");
+      view.unmount();
+    } finally {
+      Object.assign(chat, original);
+    }
+  });
+
+  test("tells the workbench whether the composer is centred (home) or at the bottom (conversation)", () => {
+    const parent = { postMessage: vi.fn() };
+    const descriptor = Object.getOwnPropertyDescriptor(window, "parent");
+    const original = { activeId: chat.activeId, session: chat.session };
+    Object.defineProperty(window, "parent", { configurable: true, get: () => parent });
+    const layouts = () => parent.postMessage.mock.calls.filter(([m]) => m?.type === "agentflow-chat-layout").map(([m, origin]) => [m.layout, origin]);
+    try {
+      Object.assign(chat, { activeId: null, session: null });
+      const view = render(<App />);
+      expect(layouts()).toEqual([["home", location.origin]]);
+      Object.assign(chat, { activeId: "s1", session: { id: "s1", messages: [{ role: "user", content: "hi" }] } });
+      view.rerender(<App />);
+      expect(layouts()).toEqual([["home", location.origin], ["conversation", location.origin]]);
+      Object.assign(chat, { activeId: "s2", session: { id: "s2", messages: [{ role: "user", content: "hi" }] } });
+      view.rerender(<App />);
+      expect(layouts()).toHaveLength(2);
+      Object.assign(chat, { activeId: null, session: null });
+      view.rerender(<App />);
+      expect(layouts().at(-1)).toEqual(["home", location.origin]);
+      view.unmount();
+    } finally {
+      Object.assign(chat, original);
+      if (descriptor) Object.defineProperty(window, "parent", descriptor);
+      else delete window.parent;
+    }
+  });
+
   test("pages the transcript without losing the reading position or original message indexes", () => {
     const original = { activeId: chat.activeId, session: chat.session };
     const messages = Array.from({ length: 85 }, (_, index) => ({

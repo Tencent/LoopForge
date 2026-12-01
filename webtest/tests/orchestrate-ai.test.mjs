@@ -112,18 +112,18 @@ test('an edit keeps the canvas, applies the expanded draft, and a failed turn re
   const last = original.nodes.at(-1).id;
   await send({ type: 'agentflow-sop-designer-draft', buffer: `{"drafts":[{"tool":"workflows_save","body":{"operations":[{"op":"add_node","node":{"id":"final","name":"Final approval","type":"approval"}}` });
   assert.ok(app.evaluate(`state.workflow.nodes.some(n=>n.id==='final')`), 'an added node appears while the edit streams');
-  const existingNodes = original.nodes.map((node, index) => index === 0 ? { ...node, prompt: 'Verify the edge cases' } : node);
+  const existingNodes = original.nodes.map((node, index) => index === 0 ? { ...node, nodePrompt: 'Verify the edge cases' } : node);
   const body = { ...original, nodes: [...existingNodes, { id: 'final', name: 'Final approval', type: 'approval' }], edges: [...original.edges, { id: 'edge-final', source: last, target: 'final', when: 'success' }] };
   await send({ type: 'agentflow-sop-designer-reply', draft: { body } });
   assert.equal(app.evaluate('state.workflow.nodes.length'), original.nodes.length + 1);
   assert.equal(app.evaluate(`state.workflow.nodes.find(n=>n.id===${JSON.stringify(original.nodes[0].id)}).position.x`), original.nodes[0].position.x);
   assert.ok(app.evaluate(`Number.isFinite(state.workflow.nodes.find(n=>n.id==='final').position.x)`));
   app.evaluate('state.selectedNode=state.workflow.nodes[0].id;renderProperties()');
-  assert.equal(app.document.querySelector('#workflowNodePrompt').value, 'Verify the edge cases');
+  assert.equal(app.document.querySelector('textarea[data-p="nodePrompt"]').value, 'Verify the edge cases');
   app.router.put('/api/workflows', (call) => call.body);
   await app.evaluate('saveWorkflow()');
   const saved = app.router.calls.find((call) => call.method === 'PUT' && call.path === '/api/workflows');
-  assert.equal(saved.body.nodes[0].prompt, 'Verify the edge cases');
+  assert.equal(saved.body.nodes[0].nodePrompt, 'Verify the edge cases');
 
   const edited = app.evaluate('structuredClone(state.workflow)');
   await send({ type: 'agentflow-sop-designer-begin', requestId: 'e2' });
