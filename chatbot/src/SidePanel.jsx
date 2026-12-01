@@ -16,6 +16,8 @@ import {
   operationValidation,
   repositoryIds,
   operationError,
+  operationReferenceLookups,
+  operationReferenceProject,
 } from "./operations.js";
 
 const File = (props) => <HarnessIcon name="artifact" {...props} />;
@@ -48,6 +50,58 @@ function useCountdown(expiresAt) {
 
 function formatCountdown(seconds) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+// Display names for the IDs a confirmation card shows (LOOP, repositories,
+// target). Looked up one ID at a time so a project with many issues or runs
+// is not listed in full; cached briefly so re-rendered cards do not refetch.
+const REFERENCE_NAME_TTL = 60_000;
+const referenceNames = new Map();
+function lookupReferenceName(projectId, { type, id }) {
+  const key = JSON.stringify([projectId, type, id]);
+  const hit = referenceNames.get(key);
+  if (hit && Date.now() - hit.at < REFERENCE_NAME_TTL) return hit.promise;
+  const promise = api(
+    "/api/assistant/references?" +
+      new URLSearchParams({ projectId, type, q: id }),
+  )
+    .then((rows) => {
+      const match = (Array.isArray(rows) ? rows : rows?.items || []).find(
+        (row) => row.id === id && (!row.type || row.type === type),
+      );
+      return match?.name ? { type, id, name: match.name } : null;
+    })
+    .catch(() => {
+      referenceNames.delete(key);
+      return null;
+    });
+  referenceNames.set(key, { at: Date.now(), promise });
+  return promise;
+}
+function useOperationReferences(draft, contextProjectId, runs = [], projects = []) {
+  const projectId = operationReferenceProject(draft, contextProjectId, projects);
+  // The conversation's own runs are already loaded with their LOOP names.
+  const lookups = projectId
+    ? operationReferenceLookups(draft).filter(
+        (r) => r.type !== "run" || !runs.some((run) => run?.id === r.id),
+      )
+    : [];
+  const key = JSON.stringify([projectId, lookups]);
+  const [state, setState] = useState({ key: "", references: [] });
+  useEffect(() => {
+    if (!lookups.length) return undefined;
+    let current = true;
+    Promise.all(lookups.map((lookup) => lookupReferenceName(projectId, lookup))).then(
+      (rows) => {
+        if (current) setState({ key, references: rows.filter(Boolean) });
+      },
+    );
+    return () => {
+      current = false;
+    };
+    // `key` covers projectId and every looked-up ID.
+  }, [key]);
+  return state.key === key ? state.references : [];
 }
 
 export function DraftCard({
@@ -128,9 +182,15 @@ export function DraftCard({
   const reviewed = bodyPatch
     ? { ...draft, body: { ...draft.body, ...bodyPatch } }
     : draft;
+  const named = useOperationReferences(
+    draft,
+    context.projectId || "",
+    context.runs,
+    context.projects,
+  );
   const summary = operationSummary(reviewed, {
     ...context,
-    references: [...repositories, ...(context.references || [])],
+    references: [...repositories, ...named, ...(context.references || [])],
   });
   const validation = operationValidation(reviewed);
   const savedIssue =

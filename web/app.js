@@ -11,7 +11,7 @@ const state = {
   data:null, currentUser:null, authRequired:false, currentView:'', analytics:null, workflow:null, workflowSaved:null, workflowDirty:false, selectedNode:null, connectFrom:null, connectCursor:null, activeRun:null,
   selectedAgent:null, selectedRun:null, selectedRunNode:null, runFilter:'all', runQuery:'', runWorkflowFilter:'',
   selectedIssue:null, projectFilter:'', projectDraft:null, requirementIssueId:null, sourceFilter:'',
-  projectAdminDetailId:null, projectAdminTab:'basic', projectAdminQuery:'', projectAdminFilter:'all', projectDraftFor:'', projectDraftBase:null, projectIdentCustom:false, projectIdentSeed:'', projectAdminErrors:{},
+  projectAdminDetailId:null, projectAdminTab:'basic', projectAdminQuery:'', projectAdminFilter:'', projectDraftFor:'', projectDraftBase:null, projectIdentCustom:false, projectIdentSeed:'', projectAdminErrors:{},
   sopScope:'project', agentScope:'project', ruleScope:'project', skillScope:'project', sandboxScope:'project',
   issueRunFilter:'', issueStatusFilter:'', issueAssigneeFilter:'', issueQuery:'', issueView:localStorage.getItem('agentflow.issueView')||'table',
   assetType:'sandboxes', selectedAsset:null, assetQuery:'', assetDirty:false, mcpTab:'installed', mcpScope:'project', mcpMarket:[], mcpQuery:'', editingMCPId:'', poll:null, runStream:null,
@@ -107,7 +107,10 @@ async function api(path, options={}) {
   }
 }
 const toastActions=new Map();
-function toast(message, type='info', duration=2600, messageLocalized=false){
+// opts.data: the message already quotes user data (a step or LOOP name) in the
+// current language, so English mode must not re-translate pieces of it.
+function toast(message, type='info', duration=2600, opts={}){
+  const messageLocalized=opts===true || opts?.data===true;
   const container=$('#artifactModal[open] #artifactToastContainer')||$('#toastContainer');
   const legacy=$('#toast');
   if(!container&&legacy){
@@ -126,7 +129,7 @@ function toast(message, type='info', duration=2600, messageLocalized=false){
   const item=document.createElement('div');
   item.className=`toast-item toast-${kind}`;
   item.setAttribute('role','status');
-  item.innerHTML=`<span class="toast-item-icon"><svg class="agent-icon harness-icon" data-icon="${icons[kind]}" width="16" height="16" aria-hidden="true" focusable="false"></svg></span><span class="toast-item-msg"${messageLocalized?' data-i18n-skip':''}>${escapeHTML(message)}</span><button type="button" class="toast-item-close" title="关闭" aria-label="关闭"><svg class="agent-icon harness-icon" data-icon="close" width="14" height="14" aria-hidden="true" focusable="false"></svg></button>`;
+  item.innerHTML=`<span class="toast-item-icon"><svg class="agent-icon harness-icon" data-icon="${icons[kind]}" width="16" height="16" aria-hidden="true" focusable="false"></svg></span><span class="toast-item-msg"${messageLocalized?' data-i18n-skip data-i18n-data':''}>${escapeHTML(message)}</span><button type="button" class="toast-item-close" title="关闭" aria-label="关闭"><svg class="agent-icon harness-icon" data-icon="close" width="14" height="14" aria-hidden="true" focusable="false"></svg></button>`;
   const action=toastActions.get(message);
   if(action){
     const button=document.createElement('button');button.type='button';button.className='button primary small toast-item-action';button.textContent=action.label;
@@ -214,9 +217,10 @@ function afNextDialog(){
   if(rerunFields)rerunFields.hidden=true;
   const okBtn=$('#confirmOkBtn'),cancelBtn=$('#confirmCancelBtn');
   cancelBtn.hidden=false;
-  // afConfirm({messageData}) marks the shared message node for one dialog; clear it first so afPrompt,
-  // afAlert and other setups that write #confirmMessage directly translate normally.
-  $('#confirmMessage')?.removeAttribute('data-i18n-data');
+  // afConfirm/afPrompt({messageData,titleData}) mark the shared title, message and prompt
+  // label nodes for one dialog; clear them first so afAlert and other setups that write them directly
+  // translate normally.
+  for(const sel of ['#confirmMessage','#confirmTitle','#confirmPromptLabel'])$(sel)?.removeAttribute('data-i18n-data');
   let opened;
   for(const id of ['#confirmTitle','#confirmMessage','#confirmPromptLabel'])$(id)?.removeAttribute?.('data-i18n-skip');
   try{opened=job.setup(modal)||{}}catch(err){job.resolve(null);console.error(err);return afNextDialog()}
@@ -263,7 +267,7 @@ function bindConfirmModal(modal){
     }
   },true);
   modal.addEventListener('keydown',e=>{
-    if(!confirmPromiseResolve||e.isComposing)return;
+    if(!confirmPromiseResolve||e.isComposing||e.keyCode===229)return;
     if(e.key==='Tab'){
       const items=afDialogFocusables(modal);
       if(!items.length)return;
@@ -307,8 +311,14 @@ function afPrompt(options, defaultVal=''){
     const title=opt.title||'请输入内容';
     if(opt.titleLocalized)$('#confirmTitle').setAttribute('data-i18n-skip','');
     if(opt.messageLocalized)$('#confirmMessage').setAttribute('data-i18n-skip','');
+    // titleData: the title quotes user data (a step name), so English mode takes whole-title hits only.
+    if(opt.titleData)$('#confirmTitle').setAttribute('data-i18n-data','');
     $('#confirmTitle').textContent=title;
-    $('#confirmMessage').textContent=opt.message||'';
+    // messageData: same as afConfirm — the message quotes user data, so English
+    // mode takes whole-message dictionary hits only.
+    const promptMessage=$('#confirmMessage');
+    if(opt.messageData)promptMessage.setAttribute('data-i18n-data','');
+    promptMessage.textContent=opt.message||'';
     const single=$('#confirmPromptInput'),multi=$('#confirmPromptMultiline');
     const promptInput=opt.multiline?multi:single;
     single.hidden=!!opt.multiline;
@@ -316,6 +326,8 @@ function afPrompt(options, defaultVal=''){
     const promptLabel=$('#confirmPromptLabel');
     $('#confirmPromptWrap').hidden=false;
     if(opt.titleLocalized&&!opt.label)promptLabel.setAttribute('data-i18n-skip','');
+    // The label repeats the title when no label is given, so it carries the same user data.
+    if(opt.titleData&&!opt.label)promptLabel.setAttribute('data-i18n-data','');
     promptLabel.textContent=opt.label||title;
     promptLabel.htmlFor=promptInput.id;
     promptInput.value=opt.defaultValue||'';
@@ -1072,7 +1084,7 @@ async function boot(){
   if(linkedWorkflow&&!openableWorkflow(linkedWorkflow)&&!catalogGeneric((state.data?.workflows||[]).find(w=>w.id===linkedWorkflow))){
     // An explicit ?projectId wins; otherwise follow the LOOP to its project.
     const linkedProject=urlParams.get('projectId')?'':linkedWorkflowProjectId(linkedWorkflow);
-    if(linkedProject){state.projectFilter=linkedProject;localStorage.setItem('agentflow.activeProject',linkedProject)}
+    if(linkedProject){state.projectFilter=linkedProject;rememberActiveProject(linkedProject)}
     else missingWorkflowLinkToast();
   }
   state.workflow = clone(restoreOpenWorkflow());
@@ -1082,7 +1094,7 @@ async function boot(){
   renderProjectSwitcher(); updateApprovalBadge();
   ensureMCPMarketCatalog().then(()=>{if(activeViewName()==='sops')renderSOPCatalog()});
   listenForGongfengOAuth();
-  window.addEventListener('hashchange',async()=>{
+  const applyHashRoute=async()=>{
     const name=restoredView();
     const assetDetailHash=state.selectedAsset&&isProjectSharedAsset(activeViewName())?assetViewHash(state.assetType,state.selectedAsset):'';
     if(assetDetailHash&&location.hash!==assetDetailHash&&!(await confirmAssetLeave())){
@@ -1102,7 +1114,7 @@ async function boot(){
       else if(state.selectedRun)showRunList();
       return;
     }
-    if(name==='flow')applyFlowRoute();
+    if(name==='flow')await applyFlowRoute();
     if(name==='evolution'&&typeof evoApplyRoute==='function')evoApplyRoute();
     if(name==='agents')applyAgentRoute();
     if(isProjectSharedAsset(name))applyAssetRoute();
@@ -1111,6 +1123,31 @@ async function boot(){
       const id=routePart(1);
       if(id){const url=new URL(location.href);url.searchParams.set('chatSession',id);history.replaceState({},'',url);const frame=$('#chatNextFrame');if(frame){frame.dataset.src='';mountNativeChat()}}
     }
+  };
+  // Switching projects rewrites ?projectId on the current history entry only.
+  // Back / Forward to an entry from before the switch changes the query as
+  // well as the hash, and browsers then fire popstate without hashchange.
+  // Keep the active project in the address bar (Back moves between pages, it
+  // does not switch projects) and route the hash here instead. The exception
+  // is a #/flow/<id> entry for a LOOP of the pinned project (a shared LOOP
+  // link): like the same link without ?projectId, it opens that LOOP in its
+  // project, so the pin stays and applyFlowRoute switches to it.
+  let poppedRoute='';
+  window.addEventListener('popstate',async()=>{
+    poppedRoute='';
+    const pinned=pinnedProjectId();
+    if(!pinned||pinned===state.projectFilter)return;
+    const followLoop=restoredView()==='flow'&&linkedWorkflowProjectId(flowRouteId())===pinned;
+    if(!followLoop)rememberActiveProject(state.projectFilter);
+    poppedRoute=location.href;
+    await applyHashRoute();
+    // The user kept the current project (unsaved edits, failed switch): the address follows it.
+    if(followLoop&&pinnedProjectId()!==state.projectFilter)rememberActiveProject(state.projectFilter);
+  });
+  window.addEventListener('hashchange',()=>{
+    const routed=poppedRoute===location.href;
+    poppedRoute='';
+    if(!routed)applyHashRoute();
   });
   const view=restoredView();
   if(view==='projects')syncProjectAdminRouteState();
@@ -1193,6 +1230,11 @@ function bind(){
   $('#workflowName').oninput=e=>{if(!state.workflow)return;state.workflow.name=e.target.value;dirty()};
   $('#workflowOwner').oninput=e=>{if(!state.workflow)return;state.workflow.owner=e.target.value;dirty()};
   $('#workflowSandbox').onchange=e=>{if(!state.workflow)return;setSOPSandboxChoice(state.workflow,e.target.value);dirty()};
+  $('#workflowBrowserVerification').onchange=e=>{
+    if(flowReadOnly())return;
+    state.workflow.browserVerification=e.target.checked;
+    dirty();
+  };
   $('#workflowStatus').onchange=e=>{if(!state.workflow)return;state.workflow.status=e.target.value;dirty()};
   $('#workflowTags').oninput=e=>{if(!state.workflow)return;state.workflow.tags=e.target.value.split(',').map(x=>x.trim()).filter(Boolean);dirty()};
   $('#workflowMetricCategory').onchange=e=>{if(!state.workflow)return;state.workflow.metricCategory=e.target.value;dirty()};
@@ -1474,6 +1516,8 @@ function bind(){
     if($('#artifactModal').open)return;
     if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openCommandPalette();return}
     if(!$('#commandPalette').hidden){
+      // Keys that drive an IME candidate window belong to the IME, not the palette.
+      if(e.isComposing||e.keyCode===229)return;
       if(e.key==='Escape'){closeCommandPalette();return}
       if(e.key==='ArrowDown'){e.preventDefault();moveCommandSelection(1);return}
       if(e.key==='ArrowUp'){e.preventDefault();moveCommandSelection(-1);return}
@@ -1710,6 +1754,19 @@ function openIssueInChat(issue,opts){
 function reloadShellProjects(){
   return api('/api/bootstrap',{silent:true}).then(shell=>{Object.assign(state.data,shell);renderAll();return state.data.projects||[]});
 }
+// /api/bootstrap only returns the repositories, LOOPs and AI schedules of
+// projects the caller has joined, and /api/issues only their requirements.
+// When a join request is approved while the page is open, the new project
+// arrives through its roster alone; reload these lists so the project shows
+// its repositories, LOOPs and requirements without a page refresh.
+const MEMBERSHIP_SCOPED_SHELL_KEYS=['repositories','workflows','scheduleJobs'];
+async function reloadMembershipScopedData(){
+  try{
+    const shell=await api('/api/bootstrap',{silent:true});
+    for(const key of MEMBERSHIP_SCOPED_SHELL_KEYS)if(Array.isArray(shell?.[key]))state.data[key]=shell[key];
+  }catch{}
+  if(typeof refreshIssues==='function')await refreshIssues();
+}
 // Adopting a built-in template copies its roles, rules, skills and default MCPs
 // into the project on the server. Reload the catalog lists the designer and the
 // role editor read from: otherwise every node of the new SOP shows an
@@ -1784,7 +1841,7 @@ function mountNativeChat(){
           const pid=typeof message.projectId==='string'?message.projectId:'';
           if(pid&&(state.data.projects||[]).some(p=>p.id===pid)){
             state.projectFilter=pid;
-            localStorage.setItem('agentflow.activeProject',pid);
+            rememberActiveProject(pid);
           }
           renderAll();
         }).catch(()=>{});
@@ -1801,7 +1858,7 @@ function mountNativeChat(){
         else if(message.view==='aiSchedules'){
           if(message.projectId&&state.projectFilter!==message.projectId&&(state.data.projects||[]).some(p=>p.id===message.projectId)){
             state.projectFilter=message.projectId;
-            localStorage.setItem('agentflow.activeProject',message.projectId);
+            rememberActiveProject(message.projectId);
             const select=$('#projectSwitcher');
             if(select&&[...select.options].some(o=>o.value===message.projectId))select.value=message.projectId;
           }
@@ -2126,6 +2183,17 @@ function linkedWorkflowRoute(id){
 function linkedWorkflowProjectId(id){return linkedWorkflowRoute(id)?.project||''}
 // ?projectId= pins the project a #/flow/<id> link must open in.
 function pinnedProjectId(){return new URLSearchParams(window.location.search).get('projectId')||''}
+// Records the project the user is now working in. A ?projectId left in the
+// address bar by the link that opened the page follows the switch; otherwise
+// a reload, a copied URL or a later #/flow link would go back to that project.
+function rememberActiveProject(projectId){
+  projectId=projectId||'';
+  localStorage.setItem('agentflow.activeProject',projectId);
+  const url=new URL(location.href);
+  if(!url.searchParams.has('projectId')||url.searchParams.get('projectId')===projectId)return;
+  if(projectId)url.searchParams.set('projectId',projectId);else url.searchParams.delete('projectId');
+  history.replaceState(history.state,'',url.pathname+url.search+url.hash);
+}
 // A LOOP that exists but is pinned out by an explicit ?projectId is not
 // missing; say which project holds it so the user can drop the pin.
 function missingWorkflowLinkToast(){
@@ -2169,7 +2237,7 @@ async function selectProject(projectId){
   state.projectFilter=projectId;state.selectedIssue=null;
   if(state.currentView==='aiSchedules')refreshAISchedules();
   if(state.currentView==='runners')refreshRunners(true);
-  localStorage.setItem('agentflow.activeProject',state.projectFilter);
+  rememberActiveProject(state.projectFilter);
   if($('#botsView')?.classList.contains('active'))loadBots();
   if(state.currentView==='projectCredentials')loadProjectCredentialsPage();
   resetListPages();

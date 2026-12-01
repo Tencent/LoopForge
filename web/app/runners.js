@@ -262,22 +262,23 @@ function platformRunnerCardHTML(runner,isDefault,canSetDefault){
 }
 function renderRunnersView(){
   const list=$('#runnersList');if(!list)return;
-  const host=location.host;
-  const httpsOrigin=`https://${host}`,httpOrigin=`http://${host}`;
-  const bindHTTPS=$('#bindHttpsOrigin'),bindHTTP=$('#bindHttpOrigin'),bindHost=$('#bindServerHost');
-  if(bindHTTPS)bindHTTPS.textContent=httpsOrigin;if(bindHTTP)bindHTTP.textContent=httpOrigin;if(bindHost)bindHost.textContent=host;
+  const origin=location.origin.replaceAll("'", "'\"'\"'");
+  const installerURL=`${origin}/runners/install.sh`;
+  const bindInstallURL=$('#bindInstallURL'),bindServerURL=$('#bindServerURL');
+  if(bindInstallURL)bindInstallURL.textContent=installerURL;
+  if(bindServerURL)bindServerURL.textContent=origin;
   const tokenSpan=$('#bindToken');
   if(tokenSpan)tokenSpan.textContent=state.runnerBindCode?.code||lfT('生成中…','Generating…');
   const copyBtn=$('#copyBindCommand');
   if(copyBtn)copyBtn.onclick=()=>{
-    const text=$('#bindCliCommand')?.innerText||'';
+    const text=$('#bindCliCommand')?.textContent||'';
     runnerCopyCommand(copyBtn,text,lfT('已复制，10 分钟内有效','Copied; valid for 10 minutes'));
   };
-  const uninstallHTTPS=$('#uninstallHttpsOrigin'),uninstallHTTP=$('#uninstallHttpOrigin');
-  if(uninstallHTTPS)uninstallHTTPS.textContent=httpsOrigin;if(uninstallHTTP)uninstallHTTP.textContent=httpOrigin;
+  const uninstallInstallURL=$('#uninstallInstallURL');
+  if(uninstallInstallURL)uninstallInstallURL.textContent=installerURL;
   const copyUnBtn=$('#copyUninstallCommand');
-  if(copyUnBtn)copyUnBtn.onclick=(e)=>{
-    const text=e.currentTarget.parentElement?.querySelector('pre')?.innerText||'';
+  if(copyUnBtn)copyUnBtn.onclick=()=>{
+    const text=$('#uninstallCliCommand')?.textContent||'';
     runnerCopyCommand(copyUnBtn,text,lfT('已复制卸载命令','Uninstall command copied'));
   };
   const project=currentProject();
@@ -667,8 +668,11 @@ function showRunnerModels(runner,runtime){
     catalog.onkeydown=event=>{
       credentialCatalogKeydown(event);
       if(event.key==='Enter'&&event.target.tagName==='INPUT'){
-        event.preventDefault();
+        // Enter that picks an IME candidate stays in the field and must not
+        // reach the dialog, which would confirm it.
         event.stopPropagation();
+        if(event.isComposing||event.keyCode===229)return;
+        event.preventDefault();
         if(event.target.matches('[data-catalog-field]')&&!ok.disabled)ok.click();
       }
     };

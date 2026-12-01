@@ -82,7 +82,7 @@ const flowPalette=(()=>{
       group.hidden=!visibleItems;shown+=visibleItems;
     });
     const empty=document.getElementById('flowPaletteEmpty');
-    if(empty){empty.setAttribute('data-i18n-skip','');empty.hidden=!!shown||!q;empty.textContent=window.lfT(`没有匹配「${raw}」的节点`,`No steps match “${raw}”`,`Không tìm thấy bước phù hợp với “${raw}”`)}
+    if(empty){empty.setAttribute('data-i18n-skip','');empty.hidden=!!shown||!q;empty.textContent=window.lfT(`没有匹配「${raw}」的节点`,`No nodes match “${raw}”`,`Không tìm thấy bước phù hợp với “${raw}”`)}
     const pal=document.getElementById('flowPalette');
     pal?.classList.toggle('readonly',typeof flowReadOnly==='function'&&flowReadOnly());
   }
@@ -186,7 +186,7 @@ const flowPalette=(()=>{
     });
     const q=document.getElementById('flowSwitchQ');
     q?.addEventListener('input',renderSwitcher);
-    q?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();document.querySelector('#flowSwitchList [data-switch-workflow]')?.click()}});
+    q?.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();document.querySelector('#flowSwitchList [data-switch-workflow]')?.click()}});
     document.getElementById('flowSwitchList')?.addEventListener('click',e=>{
       const copy=e.target.closest('[data-copy-sop-name]');
       if(copy){

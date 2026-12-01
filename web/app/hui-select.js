@@ -334,6 +334,7 @@
 
     search.addEventListener('input', applyFilter);
     panel.addEventListener('keydown', event => {
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation?.(); close(true); return; }
       if (event.key === 'Tab') { close(false); anchor.focus(); return; }
       if (event.key === 'ArrowDown') { event.preventDefault(); move(1); return; }

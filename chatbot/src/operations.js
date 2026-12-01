@@ -81,7 +81,7 @@ const GLOBAL_SAVE_TOOLS = new Set([
 const DEFAULT_PROJECT_WORKFLOW = "generic-backend-delivery";
 export function operationSummary(
   draft,
-  { projects = [], references = [], projectId = "" } = {},
+  { projects = [], references = [], projectId = "", runs = [] } = {},
 ) {
   const body = draft.body || {};
   const project = GLOBAL_SAVE_TOOLS.has(draft.tool)
@@ -107,14 +107,38 @@ export function operationSummary(
       : draft.tool === "projects_save" && !existingProject
         ? `${references.find((r) => r.type === "sop" && r.id === DEFAULT_PROJECT_WORKFLOW)?.name || chatT("通用后端交付 LOOP", "LOOP bàn giao backend dùng chung")}${chatT("（默认）", " (mặc định)")}`
         : "";
+  const targetType = targetReferenceType(draft.tool);
+  // A run of this conversation is already loaded with its LOOP snapshot.
+  const run =
+    targetType === "run" ? runs.find((r) => r?.id === target) : undefined;
+  const runLoop = run?.workflowSnapshot?.name;
+  const targetName = !target
+    ? ""
+    : draft.tool?.startsWith("projects_")
+      ? projects.find((p) => p.id === target)?.name || target
+      : runLoop
+        ? `${runLoop} · ${target}`
+        : targetType
+          ? named(targetType, target)
+          : target;
+  const nodeName =
+    body.nodeId &&
+    (run?.workflowSnapshot?.nodes?.find((n) => n.id === body.nodeId)?.name ||
+      body.nodeId);
   const fields = [
     [
       chatT("项目", "Dự án"),
       project ? projects.find((p) => p.id === project)?.name || project : "",
     ],
-    [chatT("名称", "Tên"), body.name || body.title],
-    [chatT("目标", "Đích"), draft.path?.id || body.id],
-    [chatT("TAPD 链接", "Liên kết TAPD"), body.url],
+    [chatT("名称", "Tên", "Name"), body.name || body.title],
+    // A resolved target that repeats the name says nothing new.
+    [
+      chatT("目标", "Đích", "Target"),
+      targetName === (body.name || body.title) && targetName !== target
+        ? ""
+        : targetName,
+    ],
+    [chatT("TAPD 链接", "Liên kết TAPD", "TAPD link"), body.url],
     [
       chatT("代码仓库", "Kho mã"),
       repositoryIds(body)
@@ -122,8 +146,8 @@ export function operationSummary(
         .join("、"),
     ],
     ["LOOP", sop],
-    [chatT("节点", "Nút"), body.nodeId],
-    [chatT("说明", "Mô tả"), body.description || body.reason],
+    [chatT("节点", "Nút", "Step"), nodeName],
+    [chatT("说明", "Mô tả", "Description"), body.description || body.reason],
   ].filter(
     ([, value]) => value !== undefined && value !== null && value !== "",
   );
@@ -141,6 +165,51 @@ export function operationSummary(
         : chatT("新建一个独立项目，不归属当前对话所在的项目。", "Tạo dự án độc lập, không thuộc dự án của hội thoại hiện tại."),
     }[draft.tool] || `${actionName(draft.tool)}${chatT("，使用下方列出的目标与参数。", ": sử dụng đích và tham số được liệt kê bên dưới.")}`;
   return { title: actionName(draft.tool), fields, effect };
+}
+// The object an operation acts on, as the reference type the workbench
+// reference API returns. Projects come from the project list instead.
+const TARGET_REFERENCE_TYPES = [
+  ["issues_", "issue"],
+  ["runs_", "run"],
+  ["workflows_", "sop"],
+  ["agents_", "agent"],
+  ["skills_", "skill"],
+];
+function targetReferenceType(tool) {
+  return (
+    TARGET_REFERENCE_TYPES.find(([prefix]) => tool?.startsWith(prefix))?.[1] ||
+    ""
+  );
+}
+// For an existing project edit, resolve its private references in that project.
+// A new project has no reference catalog yet, so use the chat's project.
+export function operationReferenceProject(draft, projectId = "", projects = []) {
+  if (draft?.tool === "projects_save") {
+    const target = draft.path?.id || draft.body?.id;
+    if (target && projects.some((item) => item.id === target)) return target;
+  }
+  return GLOBAL_SAVE_TOOLS.has(draft?.tool)
+    ? projectId
+    : draft?.body?.projectId || projectId;
+}
+// IDs on the confirmation card that need a display name: the bound LOOP, the
+// repositories and the object the operation acts on. TAPD import loads its
+// repository choices separately.
+export function operationReferenceLookups(draft) {
+  if (!draft?.tool) return [];
+  const body = draft.body || {};
+  const out = [];
+  const add = (type, id) => {
+    const value = typeof id === "string" ? id.trim() : "";
+    if (value && !out.some((r) => r.type === type && r.id === value))
+      out.push({ type, id: value });
+  };
+  add("sop", body.workflowId);
+  if (draft.tool !== "issues_import_tapd")
+    for (const id of repositoryIds(body)) add("repository", id);
+  const type = targetReferenceType(draft.tool);
+  if (type) add(type, draft.path?.id || body.id);
+  return out;
 }
 export function operationError(value) {
   const text =

@@ -13,7 +13,7 @@ test('approval counters and human-gate names localize at the source',()=>{
  const reason=s.slice(s.indexOf('function approvalWaitReason('),s.indexOf('function humanGateSectionsHTML('));
  const run={workflowSnapshot:{name:'Tên 小熊',nodes:[{id:'a',name:'Bước 原 bản'},{id:'b',type:'approval'}],edges:[{source:'a',target:'b'}]}};
  for(const [lang,count,upstream] of [['vi','Đã chọn 3 mục','“Bước 原 bản”'],['zh','已选 3 条','「Bước 原 bản」']]){
-  const c=vm.createContext({window:{lfLang:()=>lang},run});
+  const c=vm.createContext({window:{lfLang:()=>lang},lfT:(zh,en,vi)=>lang==='vi'?(vi??en??zh):lang==='en'?en:zh,run});
   vm.runInContext(helper+label+reason,c);
   assert.equal(vm.runInContext('approvalBatchSelectedLabel(3)',c),count);
   assert.ok(vm.runInContext("approvalWaitReason(run,'b')",c).includes(upstream));

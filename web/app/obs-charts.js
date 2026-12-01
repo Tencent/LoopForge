@@ -79,7 +79,7 @@ function obsChartBase(o,extra){
   },extra||{});
 }
 function obsTooltipBase(t){
-  return {confine:true,backgroundColor:t.panel3,borderColor:t.lineStrong,borderWidth:1,padding:[8,10],textStyle:{color:t.text,fontSize:11.5},extraCssText:'box-shadow:none;border-radius:9px;'};
+  return {confine:true,backgroundColor:t.panel,borderColor:t.line,borderWidth:1,padding:[9,11],textStyle:{color:t.text,fontSize:12},extraCssText:'box-shadow:var(--hui-popover-shadow,0 8px 28px rgba(0,0,0,.08));border-radius:10px;'};
 }
 function obsCategoryAxis(t,labels,extra){
   return Object.assign({type:'category',data:labels,axisLine:{lineStyle:{color:t.line}},axisTick:{show:false},axisLabel:{color:t.muted2,fontSize:10.5,hideOverlap:true}},extra||{});

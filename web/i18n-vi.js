@@ -7896,3 +7896,39 @@ Object.assign(window.LF_I18N_VI, {
   "导出能力包": "Xuất gói năng lực",
   "跳过会放弃本步骤未保存的修改。": "Bỏ qua sẽ hủy các thay đổi chưa lưu ở bước này."
 });
+
+// Tencent upstream sync: new catalogue keys.
+Object.assign(window.LF_I18N_VI, {
+  "重试失败节点": "Thử lại bước bị lỗi",
+  "补充信息并重试失败节点": "Bổ sung thông tin và thử lại bước bị lỗi",
+  "正在取消运行，正在终止执行中的节点": "Đang hủy lượt chạy và dừng các bước đang thực thi",
+  "排队中，获得运行名额后自动启动": "Đang xếp hàng, tự khởi chạy khi có suất thực thi",
+  "平台所有项目共用名额，默认 10 条，平台管理员可调整。失败、暂停、待确认的 LOOP 空闲 1 小时后归档并释放名额。排队期间可以取消运行。": "Mọi dự án trên nền tảng dùng chung suất thực thi, mặc định 10 lượt; quản trị viên có thể điều chỉnh. LOOP bị lỗi, tạm dừng hoặc chờ xác nhận sẽ được lưu trữ và giải phóng suất sau 1 giờ không hoạt động. Có thể hủy lượt chạy khi đang xếp hàng.",
+  "系统会选择兼容且有空余名额的执行机器。失败、暂停、待确认的 LOOP 空闲 1 小时后归档并释放名额。排队期间可以取消运行。": "Hệ thống chọn máy thực thi tương thích còn suất trống. LOOP bị lỗi, tạm dừng hoặc chờ xác nhận sẽ được lưu trữ và giải phóng suất sau 1 giờ không hoạt động. Có thể hủy lượt chạy khi đang xếp hàng.",
+  "此机器的所有共享项目共用本机名额。失败、暂停、待确认的 LOOP 空闲 1 小时后归档并释放名额。排队期间可以取消运行。": "Mọi dự án chia sẻ máy này dùng chung suất thực thi của máy. LOOP bị lỗi, tạm dừng hoặc chờ xác nhận sẽ được lưu trữ và giải phóng suất sau 1 giờ không hoạt động. Có thể hủy lượt chạy khi đang xếp hàng.",
+  "编辑属性": "Chỉnh sửa thuộc tính",
+  "点击删除": "Nhấp để xóa",
+  "点击取消": "Nhấp để hủy",
+  "浏览器验证": "Kiểm chứng bằng trình duyệt",
+  "开启后为 LOOP 中的 Agent 准备 Chromium 和 Playwright MCP。": "Khi bật, hệ thống chuẩn bị Chromium và Playwright MCP cho Agent trong LOOP.",
+  "选中后自动提醒失败、待人工处理，并在 LOOP 完成后发送汇报。": "Khi chọn, hệ thống tự động nhắc khi có lỗi hoặc cần xử lý thủ công và gửi báo cáo sau khi LOOP hoàn thành.",
+  "整个 LOOP 完成后，汇总所有节点的状态与结果": "Tổng hợp trạng thái và kết quả của mọi bước sau khi toàn bộ LOOP hoàn thành",
+  "刷新 Bot": "Làm mới Bot",
+  "Bot 管理": "Quản lý Bot",
+  "关联知识库": "Liên kết kho tri thức",
+  "运行时跟随责任人默认执行器": "Khi chạy, sử dụng trình thực thi mặc định của người phụ trách",
+  "这条需求不使用 LOOP": "Yêu cầu này không sử dụng LOOP",
+  "这条需求不使用 LOOP，在对话里澄清和改代码": "Yêu cầu này không sử dụng LOOP; làm rõ và sửa mã qua hội thoại"
+});
+
+Object.assign(window.LF_I18N_VI, {"LoopForge用量报告": "LoopForge-bao-cao-su-dung"});
+
+// Tencent project membership and directory copy.
+Object.assign(window.LF_I18N_VI, {
+  "仅项目成员可见项目详情": "Chỉ thành viên dự án mới có thể xem chi tiết dự án",
+  "未加入 · 申请通过后可见详情": "Chưa tham gia · Có thể xem chi tiết sau khi yêu cầu được phê duyệt",
+  "还没有加入任何项目": "Chưa tham gia dự án nào",
+  "你可以新建一个项目，或切换到「全部」申请加入已有项目。": "Bạn có thể tạo dự án mới hoặc chuyển sang «Tất cả» để yêu cầu tham gia dự án hiện có.",
+  "浏览全部项目": "Duyệt tất cả dự án",
+  "只有项目成员、项目 Owner 或平台管理员可以查看该项目的内容": "Chỉ thành viên dự án, chủ sở hữu dự án hoặc quản trị viên nền tảng mới có thể xem nội dung dự án này"
+});

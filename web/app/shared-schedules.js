@@ -70,7 +70,7 @@ function renderSharedScheduleMarket(){
   host.querySelectorAll('[data-subscribe-shared]').forEach(b=>b.onclick=()=>{
     if(state.projectFilter!==projectId||!projectId)return toast('请先选择项目');
     const v=items.find(v=>v.id===b.dataset.subscribeShared);if(!v)return;
-    openScheduleJobModal('assistant',{name:v.name,skipDispatch:true,sharedTaskId:v.id,sharedTaskVersion:v.version,parameterValues:{},assistantModel:v.model,cron:v.cron,intervalSec:v.intervalSec});
+    openScheduleJobModal('assistant',{name:v.name,skipDispatch:true,sharedTaskId:v.id,sharedTaskVersion:v.version,parameterValues:{},assistantModel:v.model,cron:v.cron,intervalSec:v.intervalSec,timeoutMinutes:v.timeoutMinutes});
   });
   window.AgentFlowHarnessIcons?.hydrate(host);
   if(focusId)[...host.querySelectorAll('[data-read-shared],[data-subscribe-shared]')].find(el=>el.dataset[action]===focusId)?.focus();
