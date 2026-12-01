@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -760,6 +761,56 @@ func TestAgentFlowGitExcludeSurvivesStashUntracked(t *testing.T) {
 	testRuntimeGit(t, workspace, "stash", "push", "-u", "-m", "agentflow-test")
 	if _, err := os.Stat(hookPath); err != nil {
 		t.Fatalf("hook.py should survive git stash -u when .agentflow/ is excluded: %v", err)
+	}
+}
+
+func TestAgentFlowGitExcludeSurvivesStashInLinkedWorktree(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	main := t.TempDir()
+	testRuntimeGit(t, main, "init", "-b", "main", "--template=")
+	testRuntimeGit(t, main, "config", "user.email", "agentflow@test.local")
+	testRuntimeGit(t, main, "config", "user.name", "AgentFlow Test")
+	testRuntimeGit(t, main, "commit", "--allow-empty", "-m", "baseline")
+	sharedExclude := filepath.Join(main, ".git", "info", "exclude")
+	putSecurityFixture(t, sharedExclude, "local-build/\n")
+
+	workspace := filepath.Join(t.TempDir(), "linked")
+	testRuntimeGit(t, main, "worktree", "add", "--detach", workspace, "HEAD")
+	gitFilePath := filepath.Join(workspace, ".git")
+	gitFile, err := os.ReadFile(gitFilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ignore := filepath.Join(workspace, ".agentflow", ".gitignore")
+	putSecurityFixture(t, ignore, "# existing local rules\n*.tmp")
+	if err := EnsureControlRoot(workspace); err != nil {
+		t.Fatal(err)
+	}
+	rules, err := os.ReadFile(ignore)
+	if err != nil || !strings.HasPrefix(string(rules), "# existing local rules\n*.tmp\n") {
+		t.Fatalf("worktree ignore rules lost existing contents: %q, %v", rules, err)
+	}
+	if err := EnsureControlRoot(workspace); err != nil {
+		t.Fatal(err)
+	}
+	checkSecurityFixture(t, ignore, string(rules))
+	checkSecurityFixture(t, gitFilePath, string(gitFile))
+	checkSecurityFixture(t, sharedExclude, "local-build/\n")
+
+	hookRel := ".agentflow/hooks/fixture"
+	hookPath := filepath.Join(workspace, hookRel)
+	putSecurityFixture(t, hookPath, "runtime hook")
+	putSecurityFixture(t, filepath.Join(workspace, "source.txt"), "source")
+	testRuntimeGit(t, workspace, "check-ignore", "--", hookRel, ".agentflow/.gitignore")
+	testRuntimeGit(t, workspace, "add", "--all")
+	if staged := testRuntimeGit(t, workspace, "diff", "--cached", "--name-only"); staged != "source.txt" {
+		t.Fatalf("unexpected staged paths: %s", staged)
+	}
+	testRuntimeGit(t, workspace, "stash", "push", "-u", "-m", "agentflow-linked-worktree")
+	checkSecurityFixture(t, hookPath, "runtime hook")
+	if status := testRuntimeGit(t, workspace, "status", "--short"); status != "" {
+		t.Fatalf("worktree is dirty after stash: %s", status)
 	}
 }
 
@@ -1658,7 +1709,7 @@ func TestIsolateClaudeFlagsUsesHostUserSettings(t *testing.T) {
 }
 
 func TestCodexInDockerUsesTheContainerAsItsSandbox(t *testing.T) {
-	for driver, want := range map[string]string{"docker": "danger-full-access", "bwrap": "danger-full-access", "local": "workspace-write"} {
+	for driver, want := range map[string]string{"docker": "danger-full-access", "bwrap": "danger-full-access", "seatbelt": "danger-full-access", "local": "workspace-write"} {
 		ex := domain.ExecutorDefinition{Kind: "codex", Binary: "codex", Args: []string{"exec", "--json", "--sandbox", "workspace-write", "--skip-git-repo-check"}}
 		command, err := PrepareProviderCommand(ex, "probe", driver, InvocationOptions{ResumeSessionID: "thread-1"})
 		if err != nil {
@@ -1675,6 +1726,78 @@ func TestCodexInDockerUsesTheContainerAsItsSandbox(t *testing.T) {
 		}
 		if n := len(command.Argv); n < 3 || command.Argv[n-3] != "resume" || command.Argv[n-1] != "probe" {
 			t.Fatalf("%s: resume and prompt must stay last: %v", driver, command.Argv)
+		}
+	}
+}
+
+func TestCodexSeatbeltReplacesEverySandboxFlagForm(t *testing.T) {
+	for _, flag := range [][]string{
+		{"--sandbox", "workspace-write"},
+		{"--sandbox=workspace-write"},
+		{"-s", "workspace-write"},
+		{"-s=danger-full-access"},
+		{"-sread-only"},
+		{"-sworkspace-write"},
+		{"-sdanger-full-access"},
+	} {
+		ex := domain.ExecutorDefinition{Kind: "codex", Binary: "codex", Args: append([]string{"exec", "--json"}, append(flag, "--skip-git-repo-check")...)}
+		command, err := PrepareProviderCommand(ex, "probe", "seatbelt", InvocationOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, arg := range command.Argv {
+			if strings.HasPrefix(arg, "-s") || strings.HasPrefix(arg, "--sandbox=") {
+				t.Fatalf("%v: stale sandbox flag %q kept: %v", flag, arg, command.Argv)
+			}
+		}
+		sandboxes := 0
+		for _, arg := range command.Argv {
+			if arg == "--sandbox" {
+				sandboxes++
+			}
+		}
+		if sandboxes != 1 || !containsArgPair(command.Argv, "--sandbox", "danger-full-access") {
+			t.Fatalf("%v: want a single --sandbox danger-full-access: %v", flag, command.Argv)
+		}
+	}
+}
+
+func TestCodexSeatbeltApprovalPolicyIsScopedToWorkflowNodes(t *testing.T) {
+	for _, tc := range []struct {
+		driver string
+		sop    bool
+		want   bool
+	}{
+		{driver: "seatbelt", sop: true, want: true},
+		{driver: "seatbelt"},
+		{driver: "docker", sop: true},
+		{driver: "bwrap", sop: true},
+		{driver: "local", sop: true},
+	} {
+		ex := domain.ExecutorDefinition{Kind: "codex", Binary: "codex", Args: []string{
+			"exec", "--json", "--disable=hooks", "--disable", "plugins", "--yolo",
+			"-c", `hooks.state={"example"={enabled=false}}`,
+		}}
+		command, err := (codexProvider{}).Prepare(providerInvocation{
+			Executor: ex, Driver: tc.driver, SOP: tc.sop, Prompt: "probe",
+			Options: InvocationOptions{ResumeSessionID: "thread-1"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		argv := command.Argv
+		hooksDisabled := containsArg(argv, "--disable=hooks") || containsArgPair(argv, "--disable", "hooks")
+		if (command.codexSOP != nil) != tc.want || !hooksDisabled ||
+			!containsArgPair(argv, "-c", `hooks.state={"example"={enabled=false}}`) ||
+			!containsArgPair(argv, "--disable", "plugins") || containsArg(argv, "--yolo") == tc.want {
+			t.Fatalf("driver=%s SOP=%t: unexpected approval policy in %v", tc.driver, tc.sop, argv)
+		}
+		if tc.want {
+			if argv[1] != "app-server" || command.codexSOP.resume != "thread-1" || command.codexSOP.prompt != "probe" {
+				t.Fatalf("expected app-server resume of thread-1, got %v", argv)
+			}
+		} else if !slices.Equal(argv[len(argv)-3:], []string{"resume", "thread-1", "probe"}) {
+			t.Fatalf("driver=%s SOP=%t: resume and prompt must follow options: %v", tc.driver, tc.sop, argv)
 		}
 	}
 }

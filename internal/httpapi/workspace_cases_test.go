@@ -332,6 +332,86 @@ func TestWorkspaceMoreRemoteProxyMatrix(t *testing.T) {
 	}
 }
 
+func TestNativeSharedRunnerWorkspaceLocationUsesMachineOwner(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	const runnerID = "location-runner"
+	const machineName = "Build Mac"
+	const hostPath = "/Volumes/LoopForge Data/runs/location-parent/workspace"
+	if err := f.s.PutRunner(domain.Runner{
+		ID: runnerID, Name: machineName, OwnerUserID: f.user.ID, Status: domain.RunnerStatusOnline,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	parent := domain.Run{
+		ID: "location-parent", Status: "running",
+		ExecutionContext: domain.TelemetryContext{
+			ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: runnerID, RunnerWorkspaceLayout: domain.RunnerWorkspaceLayoutShared,
+		},
+		WorkflowSnapshot: domain.WorkflowDefinition{
+			SandboxSnapshot: domain.RunnerSandbox(domain.SandboxProfile{Driver: domain.SandboxDriverNative}),
+		},
+	}
+	child := parent
+	child.ID = "location-child"
+	child.ExecutionContext.ExecutionRunnerID = "different-runner"
+	child.ExecutionContext.WorkspaceRunID = parent.ID
+	if err := f.s.PutRun(parent); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.PutRun(child); err != nil {
+		t.Fatal(err)
+	}
+
+	hub := newRunnerControlHub()
+	conn := &runnerControlConn{runnerID: runnerID, send: make(chan runnerControlMessage, 1), done: make(chan struct{})}
+	hub.conns[runnerID] = conn
+	h := &runsHandlers{deps: &deps{repo: f.s, engine: f.e}, runnerControls: hub}
+	requests := make(chan domain.RunnerWorkspaceRequest, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for message := range conn.send {
+			requests <- *message.WorkspaceRequest
+			hub.resolveWorkspace(conn, message.RequestID, domain.RunnerWorkspaceResponse{
+				Status: http.StatusOK, HostPath: hostPath, Payload: json.RawMessage(`{"available":true}`),
+			})
+		}
+	}()
+	t.Cleanup(func() { close(conn.send); <-done })
+	router := gin.New()
+	router.GET("/api/runs/:id/workspace", h.runWorkspace)
+	for _, tc := range []struct {
+		name     string
+		user     domain.User
+		wantPath string
+	}{
+		{"machine owner", f.user, hostPath},
+		{"other user", domain.User{ID: f.user.ID + 1, LoginName: "workspace-member"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "/api/runs/"+child.ID+"/workspace", nil)
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, authedRequest(t, request, tc.user))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("workspace status %d: %s", rec.Code, rec.Body)
+			}
+			var info struct {
+				Location workspaceLocation `json:"location"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &info); err != nil {
+				t.Fatal(err)
+			}
+			got := <-requests
+			if got.RunID != parent.ID || got.IncludeHostPath != (tc.wantPath != "") {
+				t.Fatalf("unexpected workspace request: %+v", got)
+			}
+			if info.Location.MachineName != machineName || info.Location.HostPath != tc.wantPath {
+				t.Fatalf("unexpected workspace location: %+v", info.Location)
+			}
+		})
+	}
+}
+
 func TestWorkspaceMoreEditAuthorizationAndErrors(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
 	run := domain.Run{ID: "cvb-edit-more", Status: "succeeded", ExecutionContext: domain.TelemetryContext{ProjectID: "cvb-view-only"}, Nodes: map[string]*domain.NodeRun{}}

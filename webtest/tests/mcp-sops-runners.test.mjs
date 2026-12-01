@@ -136,6 +136,33 @@ test('runner cards expose runtime controls and persist limits, defaults, and aut
   assert.ok(app.router.calls.some(c => c.method === 'DELETE' && c.path === '/api/runners/runner-local'));
 });
 
+test('a runner owner can edit the root for new workspaces', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const endpoint = '/api/runners/laptop/workspace-root';
+  app.router.get(endpoint, { path: '/Volumes/Old Workspace' });
+  app.router.put(endpoint, { path: '/Volumes/New Workspace' });
+  app.evaluate(`
+    state.currentUser={id:1};
+    state.runners=[
+      {id:'laptop',name:'Laptop',ownerUserId:1,status:'online'},
+      {id:'shared',name:'Another laptop',ownerUserId:2,status:'online'},
+      {id:'offline',name:'Offline laptop',ownerUserId:1,status:'offline'}
+    ];
+    renderRunnersView();
+  `);
+  assert.equal(app.document.querySelector('[data-runner-workspace-root="shared"]'), null);
+  assert.equal(app.document.querySelector('[data-runner-workspace-root="offline"]').disabled, true);
+  app.document.querySelector('[data-runner-workspace-root="laptop"]').click();
+  await settle(5);
+  const input = app.document.querySelector('#confirmPromptInput');
+  assert.equal(input.value, '/Volumes/Old Workspace');
+  input.value = '/Volumes/New Workspace';
+  app.document.querySelector('#confirmOkBtn').click();
+  await settle(5);
+  assert.deepEqual(app.router.calls.find(c => c.method === 'PUT' && c.path === endpoint)?.body, { path: '/Volumes/New Workspace' });
+});
+
 test('runner sharing saves multiple projects and offers project defaults for eligible machines', async (t) => {
   const app = await loadApp();
   t.after(app.close);

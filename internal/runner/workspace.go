@@ -120,6 +120,9 @@ func (d *Daemon) readRunnerWorkspace(ctx context.Context, request domain.RunnerW
 	if d.updateReady.Load() {
 		return domain.RunnerWorkspaceResponse{Status: http.StatusConflict, Error: "Runner 即将重启，请稍后重试"}
 	}
+	if request.Operation == domain.RunnerWorkspaceOperationRootSettings {
+		return d.workspaceRootSettings(ctx, request.WorkspaceRootSettings)
+	}
 	ctx = d.withDockerRunnerHelperWait(ctx)
 	ctx = gitwork.WithSSHKnownHosts(ctx, request.GitSSHKnownHosts)
 	if request.Operation == domain.RunnerWorkspaceOperationConversationCLI {
@@ -313,7 +316,11 @@ func (d *Daemon) readRunnerWorkspace(ctx context.Context, request domain.RunnerW
 			"available": true, "readOnly": true, "runStatus": request.RunStatus,
 			"changes": changes, "repositories": runnerCollectWorkspaceGitRepositories(ctx, root, request.Repositories), "warning": warning,
 		}
-		return runnerWorkspacePayload(payload)
+		response := runnerWorkspacePayload(payload)
+		if request.IncludeHostPath && response.Error == "" {
+			response.HostPath = root
+		}
+		return response
 	case domain.RunnerWorkspaceOperationCheckouts:
 		if request.Sandbox != nil {
 			task, err := d.workspaceSandboxTask(root, request)
@@ -422,19 +429,28 @@ func (d *Daemon) workspaceBrowseGit(ctx context.Context, root string, request do
 
 func (d *Daemon) runnerWorkspaceRoot(request domain.RunnerWorkspaceRequest) (string, error) {
 	runID := strings.TrimSpace(request.RunID)
-	if runID == "" || runID == "." || runID == ".." || safeWorkspaceComponent(runID) != runID {
+	if !validWorkspaceOwner(runID) {
 		return "", fmt.Errorf("invalid run id")
 	}
-	root, err := filepath.Abs(d.cfg.DefaultWorkspaceRoot)
+	ownerID := requestGateKey(request)
+	if !validWorkspaceOwner(ownerID) {
+		return "", fmt.Errorf("invalid workspace owner run id")
+	}
+	switch request.Operation {
+	case domain.RunnerWorkspaceOperationPrepare, domain.RunnerWorkspaceOperationConversationCLI:
+		if request.WorkspaceLayout == domain.RunnerWorkspaceLayoutShared && request.Sandbox != nil && request.Workflow != nil {
+			if err := d.bindWorkspace(ownerID, true); err != nil {
+				return "", err
+			}
+		}
+	case domain.RunnerWorkspaceOperationRestore, domain.RunnerWorkspaceOperationCheckpointUpload, domain.RunnerWorkspaceOperationCheckpointCommit:
+		if err := d.bindWorkspace(ownerID, false); err != nil {
+			return "", err
+		}
+	}
+	root, err := filepath.Abs(d.workspaceBase(ownerID))
 	if err != nil {
 		return "", err
-	}
-	ownerID := runID
-	if request.WorkspaceLayout == domain.RunnerWorkspaceLayoutShared && request.WorkspaceRunID != "" {
-		ownerID = strings.TrimSpace(request.WorkspaceRunID)
-		if ownerID == "" || ownerID == "." || ownerID == ".." || safeWorkspaceComponent(ownerID) != ownerID {
-			return "", fmt.Errorf("invalid workspace owner run id")
-		}
 	}
 	target := filepath.Join(root, "runs", ownerID)
 	if request.WorkspaceLayout == domain.RunnerWorkspaceLayoutShared {
@@ -445,6 +461,10 @@ func (d *Daemon) runnerWorkspaceRoot(request domain.RunnerWorkspaceRequest) (str
 		return "", fmt.Errorf("workspace escapes runner root")
 	}
 	return target, nil
+}
+
+func validWorkspaceOwner(owner string) bool {
+	return owner != "" && owner != "." && owner != ".." && safeWorkspaceComponent(owner) == owner
 }
 
 func safeWorkspaceComponent(value string) string {

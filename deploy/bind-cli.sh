@@ -12,6 +12,7 @@
 # 可选参数：
 #   --name <名称>          机器显示名（默认主机名）
 #   --concurrency <N>      最大并发任务数（默认 1）
+#   --workspace <目录>     工作区根目录（绝对路径，默认 ~/.agentflow-runner/workspace）
 #   --bin-dir <目录>       二进制安装目录（默认 ~/.local/bin）
 #   --from <文件>          使用本地已编译的 agentflow-runner 二进制
 #   --download-url <URL>   从指定 URL 下载二进制（含 {os} {arch} 占位符）
@@ -21,7 +22,7 @@
 #   --no-start             只安装配置，不立即启动
 #   --no-auto-update       禁止从平台自动更新（自定义二进制默认禁用）
 #   --upgrade              原地升级已绑定的 runner，保留配置、机器绑定和工作区
-#   --uninstall            卸载：通知平台注销机器、停止服务、删除全部文件和配置
+#   --uninstall            卸载：通知平台注销机器、停止服务、删除 Runner 安装目录
 #
 # 默认直接从平台下载对应 OS/架构的二进制（由服务端 /runners/agentflow-runner 分发）。
 # 脚本安装 agentflow-runner 和跨沙箱 Git/MCP、Gate MCP helper、写配置并启动
@@ -33,6 +34,7 @@ SERVER=""
 TOKEN=""
 NAME=""
 CONCURRENCY="1"
+WORKSPACE_ROOT=""
 BIN_DIR="${HOME}/.local/bin"
 LOCAL_BINARY=""
 DOWNLOAD_URL=""
@@ -50,6 +52,12 @@ while [[ $# -gt 0 ]]; do
     --token) TOKEN="${2:-}"; shift 2 ;;
     --name) NAME="${2:-}"; shift 2 ;;
     --concurrency) CONCURRENCY="${2:-1}"; shift 2 ;;
+    --workspace)
+      if [[ "${2:-}" != /* || "${2:-}" == *[[:cntrl:]]* ]]; then
+        echo "[bind-cli] 错误: --workspace 需要执行机器上的绝对路径" >&2
+        exit 1
+      fi
+      WORKSPACE_ROOT="$2"; shift 2 ;;
     --bin-dir) BIN_DIR="${2:-}"; shift 2 ;;
     --from) LOCAL_BINARY="${2:-}"; shift 2 ;;
     --download-url) DOWNLOAD_URL="${2:-}"; shift 2 ;;
@@ -174,6 +182,16 @@ linux_has_systemd() {
 }
 
 shell_quote() { printf '%q' "$1"; }
+xml_escape() { printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
+
+systemd_exec_arg() {
+  local arg="$1"
+  arg="${arg//\\/\\\\}"
+  arg="${arg//\"/\\\"}"
+  arg="${arg//%/%%}"
+  arg="${arg//\$/\$\$}"
+  printf '"%s"' "$arg"
+}
 
 # 判断 pid 是不是正在执行 run-service.sh 的进程：argv[0] 就是这个脚本，或 argv[0]
 # 是 bash/sh、argv[1] 是这个脚本。PID 文件可能是重启前留下的旧值，那个 PID 已被
@@ -393,6 +411,10 @@ UNIT="${HOME}/.config/systemd/user/agentflow-runner.service"
 BACKGROUND_SCRIPT="${RUNNER_HOME}/run-service.sh"
 BACKGROUND_PID="${RUNNER_HOME}/service.pid"
 
+if [[ -n "$WORKSPACE_ROOT" && ( "$UPGRADE" == "1" || "$UNINSTALL" == "1" ) ]]; then
+  fail "--workspace 用于接入执行机器"
+fi
+
 # ---------- 卸载 ----------
 if [[ "$UNINSTALL" == "1" ]]; then
   info "停止并移除 agentflow-runner..."
@@ -477,7 +499,7 @@ if [[ "$UNINSTALL" == "1" ]]; then
     "${BIN_DIR}"/agentflow-gate-mcp-linux-arm64
   rm -rf "$RUNNER_HOME"
   info "已删除二进制 ${BINARY}"
-  info "已删除配置目录及全部工作区 ${RUNNER_HOME}"
+  info "已删除配置目录 ${RUNNER_HOME}"
   info "卸载完成。"
   exit 0
 fi
@@ -503,6 +525,11 @@ server_address="${SERVER#*://}"
 SERVER="${SERVER%/}"
 if [[ "$SERVER" == http://* ]]; then
   warn "使用明文 HTTP，绑定码和任务通信仅适用于可信内网"
+fi
+
+if [[ -n "$WORKSPACE_ROOT" ]]; then
+  (umask 077; mkdir -p -- "$WORKSPACE_ROOT") || fail "无法创建工作区根目录 ${WORKSPACE_ROOT}"
+  [[ -w "$WORKSPACE_ROOT" && -x "$WORKSPACE_ROOT" ]] || fail "工作区根目录不可写入 ${WORKSPACE_ROOT}"
 fi
 
 # ---------- 0. 预检本机 CLI ----------
@@ -908,7 +935,7 @@ if [[ "$UPGRADE" == "1" ]]; then
 fi
 
 # ---------- 2. 写入配置 ----------
-mkdir -p "$RUNNER_HOME" "$RUNNER_HOME/workspace"
+mkdir -p "$RUNNER_HOME" "${WORKSPACE_ROOT:-$RUNNER_HOME/workspace}"
 chmod 700 "$RUNNER_HOME"
 cat > "$ENV_FILE" <<EOF
 AGENTFLOW_SERVER_URL=${SERVER}
@@ -918,12 +945,18 @@ AGENTFLOW_RUNNER_CONCURRENCY=${CONCURRENCY}
 AGENTFLOW_GATE_MCP_BINARY=${GATE_BINARY_PATTERN}
 AGENTFLOW_RUNNER_BINARY=${AGENTFLOW_RUNNER_BINARY:-}
 EOF
+if [[ -n "$WORKSPACE_ROOT" ]]; then
+  printf 'AGENTFLOW_RUNNER_WORKSPACE=%s\n' "$WORKSPACE_ROOT" >> "$ENV_FILE"
+fi
 chmod 600 "$ENV_FILE"
 info "配置已写入 ${ENV_FILE}（权限 600）"
 export AGENTFLOW_GATE_MCP_BINARY="$GATE_BINARY_PATTERN"
 
 # ---------- 3. 注册 / 启动 ----------
 RUN_ARGS=(-server "$SERVER" -token "$TOKEN" -name "${NAME:-$(hostname)}" -concurrency "$CONCURRENCY" -state "$STATE_FILE")
+if [[ -n "$WORKSPACE_ROOT" ]]; then
+  RUN_ARGS+=(--workspace "$WORKSPACE_ROOT")
+fi
 if [[ "$AUTO_UPDATE" == "0" ]]; then
   RUN_ARGS+=(-auto-update=false)
 fi
@@ -957,24 +990,20 @@ elif [[ "$INSTALL_SERVICE" == "1" ]]; then
 <plist version="1.0"><dict>
   <key>Label</key><string>com.agentflow.runner</string>
   <key>ProgramArguments</key><array>
-    <string>${BINARY}</string>
+    <string>$(xml_escape "$BINARY")</string>
 EOF
-    for arg in "${RUN_ARGS[@]}"; do printf '    <string>%s</string>\n' "$arg" >> "$PLIST"; done
-    # plist 值需要 XML 转义（& 等）
-    ESCAPED_PATH=$(printf '%s' "$USER_PATH" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
-    ESCAPED_GATE_PATTERN=$(printf '%s' "$GATE_BINARY_PATTERN" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
-    ESCAPED_RUNNER_PATTERN=$(printf '%s' "$AGENTFLOW_RUNNER_BINARY" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
+    for arg in "${RUN_ARGS[@]}"; do printf '    <string>%s</string>\n' "$(xml_escape "$arg")" >> "$PLIST"; done
     cat >> "$PLIST" <<EOF
   </array>
   <key>EnvironmentVariables</key><dict>
-    <key>PATH</key><string>${ESCAPED_PATH}</string>
-    <key>AGENTFLOW_GATE_MCP_BINARY</key><string>${ESCAPED_GATE_PATTERN}</string>
-    <key>AGENTFLOW_RUNNER_BINARY</key><string>${ESCAPED_RUNNER_PATTERN}</string>
+    <key>PATH</key><string>$(xml_escape "$USER_PATH")</string>
+    <key>AGENTFLOW_GATE_MCP_BINARY</key><string>$(xml_escape "$GATE_BINARY_PATTERN")</string>
+    <key>AGENTFLOW_RUNNER_BINARY</key><string>$(xml_escape "$AGENTFLOW_RUNNER_BINARY")</string>
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
-  <key>StandardOutPath</key><string>${RUNNER_HOME}/runner.log</string>
-  <key>StandardErrorPath</key><string>${RUNNER_HOME}/runner.log</string>
+  <key>StandardOutPath</key><string>$(xml_escape "$RUNNER_HOME")/runner.log</string>
+  <key>StandardErrorPath</key><string>$(xml_escape "$RUNNER_HOME")/runner.log</string>
 </dict></plist>
 EOF
     launchctl unload "$PLIST" >/dev/null 2>&1 || true
@@ -990,8 +1019,8 @@ EOF
       echo "[Service]"
       echo "Environment=PATH=${USER_PATH}"
       echo "Environment=AGENTFLOW_GATE_MCP_BINARY=${GATE_BINARY_PATTERN}"
-      printf 'ExecStart=%s' "$BINARY"
-      for arg in "${RUN_ARGS[@]}"; do printf ' %s' "$arg"; done
+      printf 'ExecStart=%s' "$(systemd_exec_arg "$BINARY")"
+      for arg in "${RUN_ARGS[@]}"; do printf ' %s' "$(systemd_exec_arg "$arg")"; done
       echo ""
       echo "Restart=always"
       echo "RestartSec=5"

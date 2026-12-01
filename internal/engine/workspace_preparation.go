@@ -35,6 +35,12 @@ func (e *Engine) workspaceSandboxProfile(run domain.Run) (domain.SandboxProfile,
 	return spec.Profile, sandboxResourcesFromSnapshot(spec), nil
 }
 
+// RunUsesNativeSandbox uses the same frozen sandbox as workspace execution.
+func (e *Engine) RunUsesNativeSandbox(run domain.Run) bool {
+	profile, _, err := e.workspaceSandboxProfile(run)
+	return err == nil && runtime.NativeSandboxDriver(profile.Driver)
+}
+
 // acquireConversationEnvironment does not acquire or steal the LOOP scheduler
 // lease. The workspace-use lease fences cleanup; the sandbox's workspace flock
 // fences another process. An active local scheduler shares its existing handle.
