@@ -279,6 +279,11 @@ test('LOOP designer: all nodes stay in view when the AI assistant closes', async
     await expect(assistant).toBeVisible();
     await expect.poll(paletteWidth).toBe(48);
     await expect.poll(nodesFit).toBe(true);
+    await page.setViewportSize({ width: 1120, height: 820 });
+    await expect.poll(nodesFit).toBe(true);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect.poll(paletteWidth).toBe(48);
+    await expect.poll(nodesFit).toBe(true);
     await page.locator('#closeAIOrchestrator').click();
     await expect(assistant).toBeHidden();
     await expect.poll(paletteWidth).toBe(256);

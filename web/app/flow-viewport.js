@@ -6,6 +6,7 @@ const flowViewport=(()=>{
   let fittedId=null,autoCollapsed=false,animTimer=0,bound=false,onBlankClick=null,minimapRaf=0,drawerFitRaf=0,beforeAIDrawer=null;
   const byId=id=>document.getElementById(id);
   const canvas=()=>byId('canvas');
+  const aiDrawerOpen=()=>byId('flowStageWrap')?.classList.contains('ai-open');
   const clamp=z=>Math.min(MAX,Math.max(MIN,z));
 
   function apply(anim){
@@ -22,7 +23,7 @@ const flowViewport=(()=>{
   function toWorld(clientX,clientY){const r=rect();return {x:(clientX-r.left-vp.x)/vp.zoom,y:(clientY-r.top-vp.y)/vp.zoom}}
   function drawerWidth(){
     const wrap=byId('flowStageWrap');if(!wrap||!wrap.classList.contains('has-drawer'))return 0;
-    const open=wrap.querySelector('.fd-drawer.open,.fd-ai-panel:not([hidden])');
+    const open=aiDrawerOpen()?byId('aiOrchestrator'):wrap.querySelector('.fd-drawer.open');
     return open?open.offsetWidth:368;
   }
   // Visible canvas size, minus the drawer that overlays its right edge.
@@ -81,7 +82,7 @@ const flowViewport=(()=>{
     const palette=byId('flowPalette');
     const update=()=>{
       drawerFitRaf=0;
-      fit({smooth:false,readable:true});
+      fit({smooth:false});
       // The palette can change width when the drawer opens or closes.
       if(palette?.getAnimations?.().some(a=>a.transitionProperty==='width'&&a.playState==='running')){
         drawerFitRaf=requestAnimationFrame(update);
@@ -98,7 +99,7 @@ const flowViewport=(()=>{
     if(beforeAIDrawer&&beforeAIDrawer.id===state.workflow?.id){
       Object.assign(vp,beforeAIDrawer.viewport);
       apply(false);
-    }else fit({smooth:false,readable:true});
+    }else fit({smooth:false});
     beforeAIDrawer=null;
   }
   function centerOn(x,y,opts={}){
@@ -174,7 +175,7 @@ const flowViewport=(()=>{
     const id=state.workflow?.id||null,c=canvas();
     if(id&&id!==fittedId&&c?.clientWidth&&c?.clientHeight){
       fittedId=id;
-      requestAnimationFrame(()=>{if(state.workflow?.id===id)fit({smooth:false,readable:true})});
+      requestAnimationFrame(()=>{if(state.workflow?.id===id)fit({smooth:false,readable:!aiDrawerOpen()})});
     }
     else renderMinimap();
   }
@@ -213,7 +214,8 @@ const flowViewport=(()=>{
     if(typeof ResizeObserver==='function'){
       new ResizeObserver(()=>{
         layoutTight();
-        renderMinimap();
+        if(aiDrawerOpen())fitAfterDrawerChange();
+        else renderMinimap();
       }).observe(c);
     }
     apply();

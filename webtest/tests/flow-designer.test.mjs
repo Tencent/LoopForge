@@ -52,7 +52,7 @@ test('a shared read-only workflow offers to copy into the selected project in th
   assert.equal(copy.hidden, true);
 });
 
-test('draft configuration locates its gate without a save and the AI drawer restores the viewport', async t => {
+test('draft configuration locates its gate and the AI drawer fits the workflow and restores the viewport', async t => {
   const app = await loadApp();
   t.after(app.close);
   app.router.post('/api/runs/preflight', call => ({
@@ -85,9 +85,19 @@ test('draft configuration locates its gate without a save and the AI drawer rest
   assert.ok(app.evaluate('flowViewport.zoom >= .7'));
   assert.match(app.document.querySelector('#properties .flow-gate-connections').textContent, /Plan.*Deliver/s);
 
-  app.evaluate(`flowViewport._set({x:71,y:58,zoom:1.08});flowViewport.apply();setAIOrchestratorOpen(true);`);
+  app.evaluate(`
+    Object.defineProperty($('#aiOrchestrator'),'offsetWidth',{value:368});
+    flowViewport._set({x:71,y:58,zoom:1.08});flowViewport.apply();setAIOrchestratorOpen(true);
+  `);
   await settle(6);
-  assert.ok(app.evaluate('flowViewport.zoom >= .7'));
+  assert.ok(app.evaluate(`
+    state.workflow.nodes.every(node=>{
+      const {x,y,zoom}=flowViewport;
+      const left=node.position.x*zoom+x,top=node.position.y*zoom+y;
+      const right=left+244*zoom,bottom=top+132*zoom;
+      return left>=0&&right<=$('#canvas').clientWidth-$('#aiOrchestrator').offsetWidth&&top>=0&&bottom<=$('#canvas').clientHeight;
+    })
+  `), 'the assistant leaves every node inside the unobstructed part of the canvas');
   app.evaluate(`setAIOrchestratorOpen(false)`);
   await settle(6);
   assert.equal(app.evaluate('JSON.stringify([flowViewport.x,flowViewport.y,flowViewport.zoom,state.selectedNode])'), '[71,58,1.08,"gate"]');
