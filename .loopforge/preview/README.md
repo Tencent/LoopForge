@@ -8,7 +8,7 @@ SOP 在人工验收前，由预览主机上的 runner 用本目录的 `compose.y
 | --- | --- |
 | `postgres` | `postgres:17`（Debian），数据在 named volume `postgres-data` |
 | `init` | 一次性，复用 `platform` 镜像：建管理员账号，然后执行 `migrations/postgres/` 的基线扩展与 seed（公共目录 + 体验项目），与 `scripts/dev.sh`、`scripts/install-schema-extensions.sh` 的手动步骤相同，可重复执行；同时生成会话密钥（volume `secrets`，platform 只读挂载）。SQL 清单须与 `scripts/install-schema-extensions.sh` 的 PostgreSQL 分支保持同步 |
-| `platform` | 本分支源码构建的平台（入口服务，容器端口 8080），只含 `agentflow` 服务端，不含 agent CLI 与 Docker CLI |
+| `platform` | 本分支源码构建的平台（入口服务，容器端口 8080）。镜像含 `agentflow` 服务端、`loopforge-account`、psql 客户端与 `/migrations`（`migrations/postgres/`），`init` 与 `platform` 共用该镜像；不含 agent CLI 与 Docker CLI |
 
 `postgres` 与 `platform` 都是 `restart: unless-stopped`，预览主机重启后自动恢复。
 
