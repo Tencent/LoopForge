@@ -819,12 +819,12 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) ex
 			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("prepare git credentials: %v", err)}
 		}
 		defer closeGit()
-		cleanup, err := runtime.BindGitSSH(ctx, sandbox, workspace, gitEnv, task.Invocation.GitSSHKeys)
+		command = runtime.WithCommandEnvironment(command, gitEnv)
+		cleanup, err := runtime.BindGitSSH(ctx, sandbox, workspace, &command, task.Invocation.GitSSHKeys)
 		if err != nil {
 			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("prepare git credentials: %v", err)}
 		}
 		defer cleanup()
-		command = runtime.WithCommandEnvironment(command, gitEnv)
 	}
 	var result execResult
 	if sandbox != nil {
@@ -987,17 +987,14 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 	for key, value := range credentialEnv {
 		commandEnv[key] = value
 	}
+	var gitSSHKeys map[string]string
 	if slices.Contains(prepared.Command.CredentialBindings, runtime.BindGit) {
 		gitEnv, closeGit, gitErr := runtime.RunGitEnvironment(ctx, sandbox, workspace, invocationGitCredentials(inv))
 		if gitErr != nil {
 			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("prepare git credentials: %v", gitErr)}, nil
 		}
 		defer closeGit()
-		cleanup, gitErr := runtime.BindGitSSH(ctx, sandbox, workspace, gitEnv, inv.GitSSHKeys)
-		if gitErr != nil {
-			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("prepare git credentials: %v", gitErr)}, nil
-		}
-		defer cleanup()
+		gitSSHKeys = inv.GitSSHKeys
 		for key, value := range gitEnv {
 			commandEnv[key] = value
 		}
@@ -1022,11 +1019,16 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 	var result execResult
 	command := prepared.Command
 	command.Argv = argv
+	command = runtime.WithCommandEnvironment(command, commandEnv)
+	stopSSH, err := runtime.BindGitSSH(ctx, sandbox, workspace, &command, gitSSHKeys)
+	if err != nil {
+		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("prepare git credentials: %v", err)}, nil
+	}
+	defer stopSSH()
 	if sandbox != nil {
-		command = runtime.WithCommandEnvironment(command, commandEnv)
 		result = d.executeSandboxProcess(ctx, task, sandbox, command)
 	} else {
-		result = d.executeHostCommand(ctx, task, command, commandEnv)
+		result = d.executeHostCommand(ctx, task, command, runtime.CommandEnvironment(command))
 	}
 	result.outputs = collectTaskOutputs(workspace, inv)
 	if result.status != domain.RunnerTaskSuccess {
