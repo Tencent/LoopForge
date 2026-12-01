@@ -1,4 +1,4 @@
-package runtime
+package runner
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	flowruntime "agentflow/internal/runtime"
 )
 
 // Opt-in: runs the installed Codex CLI inside Seatbelt against local fixtures.
@@ -29,19 +31,23 @@ func TestCodexSeatbeltNodePreservesMCPApprovals(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("AGENTFLOW_MCP_USERNAME", "")
-	t.Run("local gate", func(t *testing.T) {
-		runCodexSeatbeltApprovalFixture(t, binary, ".agentflow/gate-results/approval-probe/attempt-1.json")
+	t.Run("local gate with hooks disabled", func(t *testing.T) {
+		runCodexSeatbeltApprovalFixture(t, binary, false, true)
 	})
-	t.Run("runner without gate", func(t *testing.T) {
-		runCodexSeatbeltApprovalFixture(t, binary, "")
+	t.Run("local gate with hook state", func(t *testing.T) {
+		runCodexSeatbeltApprovalFixture(t, binary, false, false)
+	})
+	t.Run("runner daemon native", func(t *testing.T) {
+		runCodexSeatbeltApprovalFixture(t, binary, true, true)
 	})
 }
 
-func runCodexSeatbeltApprovalFixture(t *testing.T, binary, gatePath string) {
+func runCodexSeatbeltApprovalFixture(t *testing.T, binary string, useDaemon, disableHooks bool) {
 	t.Helper()
 	const model = "seatbelt-approval-test"
 	const header = "loopforge-approval-fixture"
 	const workspaceFile = "seatbelt-approval.txt"
+	const gatePath = ".agentflow/gate-results/approval-probe/attempt-1.json"
 	tools := []string{"explicit_prompt", "default_prompt", "read_only", "explicit_approve"}
 	mcpTools := make([]map[string]any, 0, len(tools))
 	for _, name := range tools {
@@ -60,13 +66,11 @@ func runCodexSeatbeltApprovalFixture(t *testing.T, binary, gatePath string) {
 	for _, name := range tools {
 		steps = append(steps, action{namespace: "mcp__fixture", name: name, args: "{}"})
 	}
-	if gatePath != "" {
-		steps = append(steps, action{"mcp__agentflow_gate", "submit_gate_result", "{\"decision\":\"pass\",\"reason\":\"fixture approved\"}"})
-	}
+	steps = append(steps, action{"mcp__agentflow_gate", "submit_gate_result", "{\"decision\":\"pass\",\"reason\":\"fixture approved\"}"})
 
 	var seen sync.Map
 	var requests atomic.Int32
-	var modelSawDenial atomic.Bool
+	var unexpectedRequests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -109,14 +113,10 @@ func runCodexSeatbeltApprovalFixture(t *testing.T, binary, gatePath string) {
 		case "/v1/responses":
 			var request struct {
 				Tools []codexApprovalFixtureTool
-				Input json.RawMessage
 			}
 			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 				http.Error(w, "invalid model request", http.StatusBadRequest)
 				return
-			}
-			if strings.Contains(string(request.Input), codexUnattendedApprovalDenial) {
-				modelSawDenial.Store(true)
 			}
 			turn := int(requests.Add(1))
 			var item map[string]any
@@ -125,6 +125,7 @@ func runCodexSeatbeltApprovalFixture(t *testing.T, binary, gatePath string) {
 				step := steps[turn-1]
 				item = codexApprovalFixtureCall(request.Tools, step.namespace, step.name, step.args)
 				if item == nil {
+					unexpectedRequests.Add(1)
 					http.Error(w, "expected tool "+step.name, http.StatusBadRequest)
 					return
 				}
@@ -133,6 +134,7 @@ func runCodexSeatbeltApprovalFixture(t *testing.T, binary, gatePath string) {
 				item = map[string]any{"type": "message", "role": "assistant",
 					"content": []any{map[string]any{"type": "output_text", "text": "FIXTURE_DONE", "annotations": []any{}}}}
 			default:
+				unexpectedRequests.Add(1)
 				http.Error(w, "unexpected model or reviewer request", http.StatusBadRequest)
 				return
 			}
@@ -157,50 +159,69 @@ func runCodexSeatbeltApprovalFixture(t *testing.T, binary, gatePath string) {
 	if err := os.WriteFile(filepath.Join(repoConfig, "hooks.json"), []byte(repositoryHook), 0600); err != nil {
 		t.Fatal(err)
 	}
-	sb, err := OpenRemoteSandbox(ctx, "codex-approval", workspace,
-		domain.SandboxProfile{Driver: domain.SandboxDriverNative}, ProviderRequirements("codex"), SandboxResources{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = sb.Close(context.Background()) })
-
-	inv := RemoteInvocation{
-		InvocationID: "codex-approval", Driver: sandboxDriver(sb), Options: InvocationOptions{GateResultPath: gatePath, DisableBrowser: true},
-		Executor: domain.ExecutorDefinition{Kind: "codex", Binary: binary, Model: model, Args: []string{
-			"exec", "--json", "-sdanger-full-access", "--skip-git-repo-check", "--ephemeral",
-			"--disable=hooks", "--yolo", "-c", "features.plugins=false", "-c", "approval_policy=\"never\"",
+	profile := domain.SandboxProfile{Driver: domain.SandboxDriverNative}
+	inv := &domain.RunnerInvocation{
+		RunID: "codex-approval", NodeID: "approval-probe", InvocationID: "codex-approval",
+		GateResultPath: gatePath, DisableBrowser: true, CredentialSource: domain.RuntimeAuthPersonal,
+		CodexAPIKey: "fixture", CodexBaseURL: server.URL + "/v1",
+		Executor: domain.ExecutorDefinition{Kind: "codex", Binary: binary, Protocol: "jsonl", Model: model, Args: []string{
+			"exec", "--json", "-sworkspace-write", "--skip-git-repo-check",
+			"-c", "features.plugins=false", "-c", "approval_policy=\"never\"",
+			"-c", "approvals_reviewer=\"auto_review\"",
+			"-c", "projects={" + strconv.Quote(workspace) + "={trust_level=\"trusted\"}}",
 			"-c", "mcp_servers.fixture.tools.explicit_prompt.approval_mode=\"prompt\"",
 			"-c", "mcp_servers.fixture.tools.explicit_approve.approval_mode=\"approve\"",
 		}},
-		Agent: domain.AgentDefinition{ID: "approval-probe", Name: "Approval probe"},
+		Agent: domain.AgentDefinition{ID: "approval-probe", Name: "Approval probe", Hooks: []domain.AgentHook{{
+			ID: "approval-probe-start", Name: "Test start hook", Event: "SessionStart", Language: "shell",
+			Script: "printf fixture > role-hook-ran",
+		}}},
 		Assets: domain.AgentAssetBundle{MCPServers: []domain.MCPServerDefinition{{
 			ID: "fixture", Transport: "http", URL: server.URL + "/mcp", Headers: map[string]string{"X-Fixture": header},
 		}}},
-		Prompt: "Run the approval fixture.",
 	}
-	bound := WithSandboxCredentials(sb, RunCredentials{Codex: ProviderCredential{APIKey: "fixture", BaseURL: server.URL + "/v1"}})
-	runner := NewExecutorRunner()
-	var output string
-	if gatePath != "" {
-		output, err = runner.Run(ctx, bound, inv.InvocationID, inv.Executor, inv.Agent, inv.Assets, inv.Prompt, inv.Options, nil)
+	if disableHooks {
+		inv.Executor.Args = append(inv.Executor.Args, "--disable=hooks")
 	} else {
-		prepared, prepareErr := runner.PrepareRemote(workspace, inv)
-		if prepareErr != nil {
-			t.Fatal(prepareErr)
-		}
-		output, err = bound.Exec(ctx, prepared.Command, nil)
+		inv.Executor.Args = append(inv.Executor.Args,
+			"-c", `hooks.state={"/<session-flags>/config.toml:session_start:0:0"={enabled=false}}`)
 	}
-	if err != nil || !strings.Contains(output, "FIXTURE_DONE") || int(requests.Load()) != len(steps)+1 {
-		t.Fatalf("Codex did not finish the scripted workflow: %v\n%s", err, output)
+	const prompt = "Run the approval fixture."
+	var output string
+	if useDaemon {
+		output = runCodexSeatbeltDaemonTask(t, ctx, profile, workspace, prompt, inv, func() {
+			requests.Store(0)
+			seen.Clear()
+		})
+	} else {
+		inv.Executor.Args = append(inv.Executor.Args, "--ephemeral")
+		sb, err := flowruntime.OpenRemoteSandbox(ctx, "codex-approval", workspace,
+			profile, flowruntime.ProviderRequirements("codex"), flowruntime.SandboxResources{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = sb.Close(context.Background()) })
+		bound := flowruntime.WithSandboxCredentials(sb, flowruntime.RunCredentials{
+			Codex: flowruntime.ProviderCredential{APIKey: inv.CodexAPIKey, BaseURL: inv.CodexBaseURL},
+		})
+		output, err = flowruntime.NewExecutorRunner().Run(ctx, bound, inv.InvocationID, inv.Executor,
+			inv.Agent, inv.Assets, prompt, flowruntime.InvocationOptions{GateResultPath: gatePath, DisableBrowser: true}, nil)
+		if err != nil {
+			t.Fatalf("run local Codex workflow: %v\n%s", err, output)
+		}
+	}
+	if !strings.Contains(output, "FIXTURE_DONE") || int(requests.Load()) != len(steps)+1 || unexpectedRequests.Load() != 0 {
+		t.Fatalf("Codex did not finish exactly the scripted model turns (%d requests, %d unexpected)\n%s",
+			requests.Load(), unexpectedRequests.Load(), output)
 	}
 	if data, err := os.ReadFile(filepath.Join(workspace, workspaceFile)); err != nil || string(data) != "seatbelt-ok" {
 		t.Fatalf("workspace write = %q, %v\n%s", data, err, output)
 	}
-	if _, err := os.Stat(filepath.Join(workspace, "repository-hook-ran")); !os.IsNotExist(err) {
-		t.Fatalf("repository hook was not isolated: %v\n%s", err, output)
+	if _, err := os.Stat(filepath.Join(workspace, "repository-hook-ran")); (disableHooks && !os.IsNotExist(err)) || (!disableHooks && err != nil) {
+		t.Fatalf("repository hook with hooks disabled=%t: %v\n%s", disableHooks, err, output)
 	}
-	if !modelSawDenial.Load() && !strings.Contains(output, codexUnattendedApprovalDenial) {
-		t.Fatalf("no denial from the approval hook:\n%s", output)
+	if _, err := os.Stat(filepath.Join(workspace, "role-hook-ran")); !os.IsNotExist(err) {
+		t.Fatalf("disabled role hook executed: %v\n%s", err, output)
 	}
 	for _, name := range tools {
 		_, called := seen.Load(name)
@@ -209,13 +230,76 @@ func runCodexSeatbeltApprovalFixture(t *testing.T, binary, gatePath string) {
 			t.Errorf("MCP tool %s called=%t, want %t\n%s", name, called, want, output)
 		}
 	}
-	if gatePath != "" {
-		var gate domain.GateResult
-		data, err := os.ReadFile(filepath.Join(workspace, gatePath))
-		if err != nil || json.Unmarshal(data, &gate) != nil || gate.Decision != "pass" {
-			t.Fatalf("gate result = %q, %v\n%s", data, err, output)
-		}
+	var gate domain.GateResult
+	data, err := os.ReadFile(filepath.Join(workspace, gatePath))
+	if err != nil || json.Unmarshal(data, &gate) != nil || gate.Decision != "pass" {
+		t.Fatalf("gate result = %q, %v\n%s", data, err, output)
 	}
+}
+
+func runCodexSeatbeltDaemonTask(t *testing.T, ctx context.Context, profile domain.SandboxProfile, workspace, prompt string, inv *domain.RunnerInvocation, resetFixture func()) string {
+	t.Helper()
+	server, store, _ := newDaemonTestServer(t)
+	daemon, err := New(Config{
+		ServerURL: server.URL, BootstrapToken: "boot-secret", Name: "codex-native-test",
+		StatePath: filepath.Join(t.TempDir(), "runner-state.json"), DefaultWorkspaceRoot: workspace,
+		MaxConcurrency: 1, HeartbeatInterval: time.Second, LongPollTimeout: time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- daemon.Run(ctx) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil && err != context.Canceled {
+			t.Errorf("runner daemon: %v", err)
+		}
+	}()
+	waitFor(t, 10*time.Second, "runner registration", func() bool {
+		runners := store.Runners()
+		return len(runners) == 1 && runners[0].Status == domain.RunnerStatusOnline
+	})
+	task := domain.RunnerTask{
+		ID: "codex-native-test", Provider: "codex", Prompt: prompt, Workspace: ".",
+		Status: domain.RunnerTaskQueued, MaxAttempts: 1, Invocation: inv,
+		Sandbox: &domain.RunnerSandboxSpec{Profile: profile},
+	}
+	runTask := func(task domain.RunnerTask) (string, string) {
+		if err := store.PutRunnerTask(task); err != nil {
+			t.Fatal(err)
+		}
+		var final domain.RunnerTask
+		waitFor(t, 30*time.Second, "Codex runner task "+task.ID, func() bool {
+			final, _ = store.RunnerTask(task.ID)
+			return final.Status == domain.RunnerTaskSuccess || final.Status == domain.RunnerTaskFailed
+		})
+		if final.Status != domain.RunnerTaskSuccess || !strings.Contains(final.Result, "FIXTURE_DONE") {
+			t.Fatalf("Codex runner task %s: %s\n%s", final.Status, final.Error, final.Result)
+		}
+		for _, event := range store.RunnerTaskEvents(task.ID) {
+			var observation domain.TelemetryEvent
+			if event.Type == "observation" && json.Unmarshal([]byte(event.Data), &observation) == nil &&
+				observation.Name == "agent.initialized" && observation.SessionID != "" {
+				return final.Result, observation.SessionID
+			}
+		}
+		t.Fatalf("runner task %s produced no Codex session ID", task.ID)
+		return "", ""
+	}
+	_, session := runTask(task)
+	resetFixture()
+	resumed := *inv
+	resumed.InvocationID += "-resume"
+	resumed.ResumeSessionID = session
+	task.ID += "-resume"
+	task.Invocation = &resumed
+	output, sessionAfterResume := runTask(task)
+	if sessionAfterResume != session {
+		t.Fatalf("runner resumed Codex session %s as %s", session, sessionAfterResume)
+	}
+	return output
 }
 
 type codexApprovalFixtureTool struct {

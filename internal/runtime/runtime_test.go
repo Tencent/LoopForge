@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1722,7 +1721,8 @@ func TestCodexSeatbeltApprovalPolicyIsScopedToWorkflowNodes(t *testing.T) {
 		{driver: "local", sop: true},
 	} {
 		ex := domain.ExecutorDefinition{Kind: "codex", Binary: "codex", Args: []string{
-			"exec", "--json", "--disable", "hooks", "--disable", "plugins", "--yolo",
+			"exec", "--json", "--disable=hooks", "--disable", "plugins", "--yolo",
+			"-c", `hooks.state={"example"={enabled=false}}`,
 		}}
 		command, err := (codexProvider{}).Prepare(providerInvocation{
 			Executor: ex, Driver: tc.driver, SOP: tc.sop, Prompt: "probe",
@@ -1732,19 +1732,17 @@ func TestCodexSeatbeltApprovalPolicyIsScopedToWorkflowNodes(t *testing.T) {
 			t.Fatal(err)
 		}
 		argv := command.Argv
-		hook := slices.ContainsFunc(argv, func(arg string) bool {
-			return strings.HasPrefix(arg, "hooks.PermissionRequest=") && strings.Contains(arg, codexUnattendedApprovalDenial)
-		})
-		scopedTrust := slices.ContainsFunc(argv, func(arg string) bool {
-			return strings.HasPrefix(arg, "hooks.state={"+strconv.Quote(codexUnattendedApprovalHookKey)+"=")
-		})
-		keepExecutorFlags := !tc.want
-		if hook != tc.want || scopedTrust != tc.want || containsArg(argv, "--dangerously-bypass-hook-trust") ||
-			containsArgPair(argv, "--disable", "hooks") != keepExecutorFlags || containsArg(argv, "--yolo") != keepExecutorFlags ||
-			!containsArgPair(argv, "--disable", "plugins") {
+		hooksDisabled := containsArg(argv, "--disable=hooks") || containsArgPair(argv, "--disable", "hooks")
+		if (command.codexSOP != nil) != tc.want || !hooksDisabled ||
+			!containsArgPair(argv, "-c", `hooks.state={"example"={enabled=false}}`) ||
+			!containsArgPair(argv, "--disable", "plugins") || containsArg(argv, "--yolo") == tc.want {
 			t.Fatalf("driver=%s SOP=%t: unexpected approval policy in %v", tc.driver, tc.sop, argv)
 		}
-		if !slices.Equal(argv[len(argv)-3:], []string{"resume", "thread-1", "probe"}) {
+		if tc.want {
+			if argv[1] != "app-server" || command.codexSOP.resume != "thread-1" || command.codexSOP.prompt != "probe" {
+				t.Fatalf("expected app-server resume of thread-1, got %v", argv)
+			}
+		} else if !slices.Equal(argv[len(argv)-3:], []string{"resume", "thread-1", "probe"}) {
 			t.Fatalf("driver=%s SOP=%t: resume and prompt must follow options: %v", tc.driver, tc.sop, argv)
 		}
 	}

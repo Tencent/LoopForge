@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -196,6 +197,9 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 		return clipExecutorOutput(output), err
 	}
 	if output != "" {
+		if command.codexSOP != nil {
+			return clipExecutorOutput(output), err
+		}
 		return clipExecutorOutput(output), nil
 	}
 	if !adapter.Finished() {
@@ -251,7 +255,10 @@ func (r *ExecutorRunner) PrepareRemote(workspace string, inv RemoteInvocation) (
 		inv.Options.BrowserMCP = nil
 	}
 	provider := providerForKind(inv.Executor.Kind)
-	driver := strings.TrimSpace(inv.Driver)
+	driver, err := domain.ResolveSandboxDriver(inv.Driver, goruntime.GOOS)
+	if err != nil {
+		return nil, err
+	}
 	if driver == "" || driver == "local" {
 		// Driver "runner" keeps the CLI's own host login state usable: no
 		// private HOME and no user-config isolation flags.
