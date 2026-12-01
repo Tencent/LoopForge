@@ -130,14 +130,14 @@ test('list summaries keep the LOOP update for paused routing nodes but not for r
       };
     })()
   `);
-  assert.match(result.pausedSummary, /data-refresh-run-sop="sum-run"/);
+  assert.equal(result.pausedSummary, '');
   assert.equal(result.routeGateInPausedRun, '');
   assert.equal(result.gateWithoutPause, '');
   // classify finished without routing, so the conditional edges still block the update.
   assert.equal(result.approvalStepInPausedRun, '');
 });
 
-test('the approvals page keeps the LOOP update for a paused routing script', async (t) => {
+test('the approvals page distinguishes a paused routing step from a human gate', async (t) => {
   const app = await loadApp();
   t.after(app.close);
   const edges = [{ id: 'c-a', source: 'classify', target: 'a', condition: { type: 'route', values: ['a'] } }];
@@ -151,21 +151,27 @@ test('the approvals page keeps the LOOP update for a paused routing script', asy
   };
   const summary = { ...detail, workflowSnapshot: { id: 'route-flow', name: '选路 LOOP' },
     nodes: { classify: { status: 'waiting_approval', activity: '' }, a: { status: 'pending' } } };
-  app.router.get('/api/runs/paused-run', detail);
   app.router.get('/api/runs', [summary]);
   app.router.get('/api/tasks', []);
   app.router.get('/api/issues', []);
-  for (const cached of [false, true]) {
-    app.evaluate(`
-      state.currentUser={id:7,loginName:'reviewer'};
-      state.data.workflows=[{id:'route-flow',name:'选路 LOOP',version:1,revision:2,nodes:${JSON.stringify(nodes)},edges:${JSON.stringify(edges)}}];
-      state.activeRun=${cached ? JSON.stringify(detail) : 'null'};
-      state.data.runs=${JSON.stringify([summary])};
-    `);
-    await app.evaluate(`renderApprovals(false)`);
-    const card = app.document.querySelector('#approvalList .ap-card');
-    assert.ok(card, `card rendered (cached=${cached})`);
-    assert.ok(card.querySelector('[data-refresh-run-sop="paused-run"]'), `update button shown (cached=${cached})`);
+  for (const [activity, canRefresh] of [
+    ['已由用户暂停，继续后脚本将从头执行', true],
+    ['对话轮次用尽，等待确认是否重试', false],
+  ]) {
+    const current = { ...detail, nodes: { ...detail.nodes, classify: { status: 'waiting_approval', activity } } };
+    app.router.get('/api/runs/paused-run', current);
+    for (const cached of [false, true]) {
+      app.evaluate(`
+        state.currentUser={id:7,loginName:'reviewer'};
+        state.data.workflows=[{id:'route-flow',name:'选路 LOOP',version:1,revision:2,nodes:${JSON.stringify(nodes)},edges:${JSON.stringify(edges)}}];
+        state.activeRun=${cached ? JSON.stringify(current) : 'null'};
+        state.data.runs=${JSON.stringify([summary])};
+      `);
+      await app.evaluate(`renderApprovals(false)`);
+      const card = app.document.querySelector('#approvalList .ap-card');
+      assert.ok(card);
+      assert.equal(!!card.querySelector('[data-refresh-run-sop="paused-run"]'), canRefresh, `${activity}, cached=${cached}`);
+    }
   }
 });
 

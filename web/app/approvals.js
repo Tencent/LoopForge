@@ -345,16 +345,10 @@ function refreshRunSOPButtonHTML(run){
   // Operator pauses re-run the node, so they keep the update available.
   const edges=current.edges||cachedRun(run.id)?.workflowSnapshot?.edges||[];
   const routes=(list,id)=>(list||[]).some(e=>e.source===id&&e.condition);
-  const defs=[...(current.nodes||[]),...(latest.nodes||[])];
-  // List summaries (/api/runs) drop node activity, so a paused run's node is
-  // only known by the run flag: pausing clears the gate result, and approval
-  // steps are never interrupted by a pause.
-  const userPaused=(id,n)=>String(n.activity||'').includes('用户暂停')||
-    (run.pauseRequested&&!n.activity&&!n.gateResult&&defs.find(d=>d.id===id)?.type!=='approval');
   const pendingRoute=Object.entries(run.nodes||{}).some(([id,n])=>{
     // A finished step that never routed cannot answer branches added later.
     if(n?.status==='succeeded'&&!n.routeDecision)return routes(latest.edges,id);
-    if(n?.status!=='waiting_approval'||n.routeDecision||userPaused(id,n))return false;
+    if(n?.status!=='waiting_approval'||n.routeDecision||String(n.activity||'').includes('用户暂停'))return false;
     return n.gateResult?.route?.length?routes(edges,id)||routes(latest.edges,id):routes(latest.edges,id);
   });
   if(pendingRoute)return '';
@@ -670,9 +664,11 @@ async function renderApprovals(background=false){
   if(!background){try{const [runs,tasks,issues]=await Promise.all([api('/api/runs'),api('/api/tasks'),api('/api/issues')]);state.data.runs=runs;state.data.tasks=tasks;state.data.issues=issues}catch(e){toast(e.message,'err')}}
   const items=(await Promise.all(approvalItems().map(async summary=>{
     const cached=cachedRun(summary.id);
-    if(cached?.workflowSnapshot?.id && (cached.artifacts?.length||0)===(summary.artifactCount||0) &&
-      (!summary.artifactCount || cached.updatedAt===summary.updatedAt)){
-      return {...cached,...summary,workflowSnapshot:cached.workflowSnapshot,artifacts:cached.artifacts};
+    // A list summary omits node activity and routing decisions. Use current
+    // detail for the approval actions, including when the artifact count is zero.
+    if(cached?.workflowSnapshot?.nodes?.length && cached.updatedAt===summary.updatedAt &&
+      cached.revision===summary.revision && (cached.artifacts?.length||0)===(summary.artifactCount||0)){
+      return {...cached,...summary,workflowSnapshot:cached.workflowSnapshot,nodes:cached.nodes,artifacts:cached.artifacts};
     }
     try{
       const full=await api(`/api/runs/${encodeURIComponent(summary.id)}`,{silent:true});
