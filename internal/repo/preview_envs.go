@@ -11,6 +11,12 @@ import (
 
 // Compose preview environments (preview_environments), owned by PreviewsRepo.
 
+// ErrPreviewEnvOnOtherRunner refuses a deploy claim for an environment that
+// still lives on another runner (the preview host changed): taking it over
+// would rewrite runner_id and orphan the containers on the old host. The
+// caller tears it down there first.
+var ErrPreviewEnvOnOtherRunner = errors.New("preview environment still lives on another runner")
+
 func previewEnvFromRow(row previewEnvironmentRow) domain.PreviewEnvironment {
 	return domain.PreviewEnvironment{
 		ID: row.ID, ProjectID: row.ProjectID, IssueID: row.IssueID, RepositoryID: row.RepositoryID,
@@ -65,8 +71,10 @@ func (r *PreviewsRepo) LivePreviewEnvironments() []domain.PreviewEnvironment {
 // deployer died), or from a deploying claim of the same run (a new attempt
 // of that run takes over its own earlier attempt). Concurrent first deploys
 // therefore create exactly one row and one password; the stored admin
-// password wins over env.AdminPassword. On success the stored row is
-// returned; otherwise the current row with ok=false.
+// password wins over env.AdminPassword. A row recorded on another runner and
+// not destroyed is never claimed: ErrPreviewEnvOnOtherRunner with the current
+// row. On success the stored row is returned; otherwise the current row with
+// ok=false.
 func (r *PreviewsRepo) ClaimPreviewEnvironmentDeploy(env domain.PreviewEnvironment, nonce string, deployStaleBefore time.Time) (domain.PreviewEnvironment, bool, error) {
 	id := strings.TrimSpace(env.ID)
 	if id == "" || strings.TrimSpace(env.LastRunID) == "" || nonce == "" {
@@ -89,6 +97,7 @@ func (r *PreviewsRepo) ClaimPreviewEnvironmentDeploy(env domain.PreviewEnvironme
 	claimed := r.DB.Model(&previewEnvironmentRow{}).
 		Where("id = ? AND (status IN ? OR (status = ? AND (updated_at < ? OR last_run_id = ?)))", id,
 			[]string{domain.PreviewEnvReady, domain.PreviewEnvFailed, domain.PreviewEnvDestroyed}, domain.PreviewEnvDeploying, deployStaleBefore.UTC(), env.LastRunID).
+		Where("runner_id = ? OR runner_id = '' OR status = ?", env.RunnerID, domain.PreviewEnvDestroyed).
 		Updates(map[string]any{
 			"project_id": env.ProjectID, "issue_id": env.IssueID, "repository_id": env.RepositoryID, "runner_id": env.RunnerID,
 			"last_run_id": env.LastRunID, "branch": env.Branch, "url": env.URL, "status": domain.PreviewEnvDeploying,
@@ -99,7 +108,13 @@ func (r *PreviewsRepo) ClaimPreviewEnvironmentDeploy(env domain.PreviewEnvironme
 		return domain.PreviewEnvironment{}, false, claimed.Error
 	}
 	stored, _ := r.PreviewEnvironment(id)
-	return stored, claimed.RowsAffected == 1, nil
+	if claimed.RowsAffected == 1 {
+		return stored, true, nil
+	}
+	if stored.RunnerID != "" && stored.RunnerID != env.RunnerID && stored.Status != domain.PreviewEnvDestroyed {
+		return stored, false, ErrPreviewEnvOnOtherRunner
+	}
+	return stored, false, nil
 }
 
 // FinishPreviewEnvironmentDeploy records a deploy outcome (ready with sha,

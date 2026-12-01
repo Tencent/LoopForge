@@ -328,11 +328,11 @@ func (e *Engine) deployComposePreview(ctx context.Context, run domain.Run, nodeI
 	if err != nil {
 		return domain.PreviewEnvironment{}, err
 	}
-	env, claimed, err := e.repo.ClaimPreviewEnvironmentDeploy(domain.PreviewEnvironment{
+	env, claimed, err := e.claimPreviewEnvironmentDeploy(ctx, domain.PreviewEnvironment{
 		ID: envID, ProjectID: run.ExecutionContext.ProjectID, IssueID: strings.TrimSpace(run.ExecutionContext.IssueID),
 		RepositoryID: rc.RepositoryID, RunnerID: runner.ID, LastRunID: run.ID, Branch: writableWorkBranch(rc),
 		URL: cfg.URL(envID), AdminPassword: password,
-	}, nonce, time.Now().Add(-composePreviewDeployStale))
+	}, nonce)
 	if err != nil {
 		return env, err
 	}
@@ -474,14 +474,15 @@ func (e *Engine) StartPreviewTeardown(envID string) (domain.PreviewEnvironment, 
 		current, _ := e.repo.PreviewEnvironment(envID)
 		return current, false, err
 	}
-	go e.teardownPreviewEnvironment(context.Background(), env, nonce)
+	go func() { _ = e.teardownPreviewEnvironment(context.Background(), env, nonce) }()
 	return env, true, nil
 }
 
 // teardownPreviewEnvironment dispatches preview_teardown for a claimed
 // (destroying) environment. Failure leaves it destroying with last_error,
-// which the next sweep or a manual retry claims again at once.
-func (e *Engine) teardownPreviewEnvironment(ctx context.Context, env domain.PreviewEnvironment, nonce string) {
+// which the next sweep or a manual retry claims again at once. It returns the
+// teardown error, or the claim being lost meanwhile.
+func (e *Engine) teardownPreviewEnvironment(ctx context.Context, env domain.PreviewEnvironment, nonce string) error {
 	runnerID := env.RunnerID
 	if runnerID == "" {
 		runnerID = e.ComposePreview().RunnerID
@@ -512,9 +513,16 @@ func (e *Engine) teardownPreviewEnvironment(ctx context.Context, env domain.Prev
 	}
 	if ok, finishErr := e.repo.FinishPreviewEnvironmentTeardown(env.ID, nonce, err == nil, lastError); finishErr != nil {
 		log.Printf("compose preview teardown %s: %v", env.ID, finishErr)
+		if err == nil {
+			err = finishErr
+		}
 	} else if !ok {
 		log.Printf("compose preview teardown %s: outcome dropped, the environment left destroying meanwhile", env.ID)
+		if err == nil {
+			err = errors.New("销毁期间环境被其他操作接管")
+		}
 	}
+	return err
 }
 
 // previewTeardownDue reports whether env's requirement has ended: the
@@ -593,9 +601,10 @@ func (e *Engine) previewTeardownLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if e.ComposePreview().Problem() == "" {
-				e.SweepPreviewTeardowns()
-			}
+			// Not gated on a configured preview host: teardowns go to the
+			// runner recorded on each environment and need no secret, so
+			// environments are still reclaimed after the host was cleared.
+			e.SweepPreviewTeardowns()
 		}
 	}
 }
