@@ -52,6 +52,8 @@ function load({ workflows = [], projectId = 'p1', elements = {}, groups = [], ag
     rememberOpenWorkflow: () => {},
     renderAll: () => {},
   };
+  ctx.window = ctx;
+  ctx.lfT = zh => zh;
   vm.createContext(ctx);
   for (const f of files) vm.runInContext(fs.readFileSync(path.join(web, f), 'utf8'), ctx, { filename: f });
   const run = code => vm.runInContext(code, ctx);

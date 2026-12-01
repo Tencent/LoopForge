@@ -8,7 +8,7 @@ import { chromium } from '@playwright/test';
 // authentication fixtures, or dependencies from the separate webtest package.
 test('execution metrics fit the content area at 1040px and smaller widths', async (t) => {
   const template = await readFile(new URL('../../web/app/schedule-executions.js', import.meta.url), 'utf8');
-  const context = vm.createContext({});
+  const context = vm.createContext({ lfT: zh => zh });
   vm.runInContext(template, context, { filename: 'schedule-executions.js' });
   const css = await readFile(new URL('../../web/sync.css', import.meta.url), 'utf8');
   const browser = await chromium.launch({ headless: true });
