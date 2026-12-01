@@ -970,13 +970,15 @@ async function runScheduleJob(id,{openAfterRun=false,stayInModal=false}={}){
   }
 }
 async function deleteScheduleJob(id){
+  const version=scheduleModalVersion;
   const job=(state.data.scheduleJobs||[]).find(j=>j.id===id);
   const label=job?.skipDispatch?'AI 定时任务':'触发配置';
   if(!await afConfirm({title:`删除${label}`,message:`确定删除这个${label}吗？此操作不可恢复。`,confirmText:'确认删除',isDanger:true}))return;
   try{
     await api(`/api/schedule-jobs/${encodeURIComponent(id)}`,{method:'DELETE'});
     state.data.scheduleJobs=(state.data.scheduleJobs||[]).filter(j=>j.id!==id);
-    resetScheduleJobForm();renderScheduleJobs();toast(`${label}已删除`);
+    if(version===scheduleModalVersion)resetScheduleJobForm();
+    renderScheduleJobs();toast(`${label}已删除`);
   }catch(err){toast(err.message)}
 }
 async function refreshSyncStatus(){try{const wasSyncing=!!state.data.syncing,[status,jobs]=await Promise.all([api('/api/sync/status',{silent:true}),api('/api/schedule-jobs',{silent:true})]);state.data.syncLogs=status.logs||[];state.data.syncing=status.syncing||false;state.data.syncConfig=status.config||state.data.syncConfig;state.data.scheduleJobs=jobs||[];renderSync();if(wasSyncing&&!state.data.syncing)await refreshIssues()}catch(e){if(!state.data.syncing)$('#syncBadge').textContent='连接异常'}}
