@@ -947,7 +947,9 @@ async function boot(){
   if (!state.currentUser) {
     try {
       const returnUrl = encodeURIComponent(window.location.href);
-      const curRes = await api('/api/auth/current?return_url=' + returnUrl, {silent: true});
+      const early = window.lfChatEntryAuth;
+      const current = early?.href === window.location.href ? await early.response : null;
+      const curRes = current || await api('/api/auth/current?return_url=' + returnUrl, {silent: true});
       state.currentUser = curRes.user || null;
       state.loginUrl = curRes.loginUrl || '';
       state.authRequired = !!curRes.authRequired;

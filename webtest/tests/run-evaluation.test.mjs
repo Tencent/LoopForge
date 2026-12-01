@@ -217,14 +217,15 @@ test('a rejected start follows the evaluation that is already running', async (t
 test('the gate preview translates its yes and no values without a dictionary entry', async (t) => {
   const app = await loadApp();
   t.after(app.close);
-  const preview = () => app.evaluate(`runEvalChange({
+  const preview = viewer => viewer.evaluate(`runEvalChange({
     gate: { id: 'unit', name: '单元测试', mode: 'mr', required: false },
   }, 'agent.upsert_gate')`);
-  const required = () => preview().fields.find(([label]) => label === '是否必需')[1];
-  assert.equal(required(), '否');
-  app.evaluate('window.lfT = (_zh, en) => en');
-  assert.equal(required(), 'No');
-  assert.equal(app.window.LF_I18N_EN['否'], undefined); // A typed 「否」 must not be rewritten.
+  const required = viewer => preview(viewer).fields.find(([label]) => label === '是否必需')[1];
+  assert.equal(required(app), '否');
+  const english = await loadApp({ lang: 'en' });
+  t.after(english.close);
+  assert.equal(required(english), 'No');
+  assert.equal(english.window.LF_I18N_EN['否'], undefined); // A typed 「否」 must not be rewritten.
 });
 
 test('a LOOP trace detection record is titled with the LOOP wording', async (t) => {

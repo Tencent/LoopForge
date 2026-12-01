@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>LoopForge · Agent 编排平台</title>
   <script src="/boot-theme.js?v=20261031boot1"></script>
+  <meta name="loopforge-chat-assets" content="">
+  <script src="/boot.js"></script>
+  <link rel="preload" as="script" href="/app.js">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2">
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png?v=2">
   <link rel="icon" href="/favicon.ico?v=2" sizes="any">
@@ -64,9 +67,7 @@
     @keyframes boot-loader-spin{to{transform:rotate(360deg)}}
     @media (prefers-reduced-motion:reduce){.boot-loader-spin{animation:none}.boot-loader{transition:none}}
   </style>
-  <script src="/boot.js"></script>
-  <script src="/i18n-en.js"></script>
-  <script src="/i18n.js"></script>
+  <script src="/i18n.js" data-dictionary-src="/i18n-en.js"></script>
 </head>
 <body class="booting">
   <div id="bootLoader" class="boot-loader" role="status" aria-live="polite" aria-busy="true">

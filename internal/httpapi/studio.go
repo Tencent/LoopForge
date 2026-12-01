@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 )
 
 var studioReleaseVersion = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
@@ -19,6 +21,9 @@ var studioAssetRef = regexp.MustCompile(`((?:href|src)=")(/[^"]+\.(?:js|css))(\?
 
 // Vite emits content-hashed files in assets/ using eight-character URL-safe hashes.
 var studioHashedChatAsset = regexp.MustCompile(`^assets/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$`)
+
+// Only preload the entry points listed by Vite for the native chat document.
+var studioChatEntryAsset = regexp.MustCompile(`(?:src|href)="(/chatbot/assets/[a-zA-Z0-9_-]+\.(?:js|css))"`)
 
 func stampStudioIndex(static fs.FS, raw []byte) []byte {
 	html := string(raw)
@@ -35,6 +40,16 @@ func stampStudioIndex(static fs.FS, raw []byte) []byte {
 		sum := sha256.Sum256(body)
 		return sub[1] + sub[2] + "?v=" + hex.EncodeToString(sum[:8]) + sub[4]
 	})
+	const entryAssets = `<meta name="loopforge-chat-assets" content="`
+	if strings.Contains(html, entryAssets+`">`) {
+		if entry, err := fs.ReadFile(static, "native-chat/index.html"); err == nil {
+			var urls []string
+			for _, match := range studioChatEntryAsset.FindAllSubmatch(entry, -1) {
+				urls = append(urls, string(match[1]))
+			}
+			html = strings.Replace(html, entryAssets+`">`, entryAssets+strings.Join(urls, " ")+`">`, 1)
+		}
+	}
 	domain := strings.TrimSpace(os.Getenv("AGENTFLOW_APP_DOMAIN"))
 	if domain == "" {
 		domain = strings.TrimSpace(os.Getenv("APP_DOMAIN"))
@@ -151,9 +166,12 @@ func studioFileServer(static fs.FS) http.Handler {
 			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-cache")
-			// 显式写状态码：gin 的 NoRoute 预设 404，隐式 WriteHeader 会沿用。
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(stampStudioIndex(static, raw))
+			page := stampStudioIndex(static, raw)
+			// The representation is the same across compression choices. A deploy, a
+			// changed asset or updated deployment metadata gives it a different tag.
+			digest := sha256.Sum256(page)
+			w.Header().Set("ETag", fmt.Sprintf(`W/"%x"`, digest[:16]))
+			http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(page))
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/extensions/agentflow-workspace/") ||

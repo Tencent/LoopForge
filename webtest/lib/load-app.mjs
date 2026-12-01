@@ -267,8 +267,14 @@ export async function loadApp({ routes = [], hash = '', dispatchReady = true, or
   window.WebSocket = WebSocketStub;
 
   const scriptElements = [...window.document.querySelectorAll('script[src]')];
-  const files = scriptElements.map((element) => {
-    const src = new URL(element.getAttribute('src'), window.location.href);
+  // The VM does not fetch dynamically appended scripts. Supply the same
+  // dictionary that the real English page loads before translating its DOM.
+  const sourcesForLanguage = scriptElements.flatMap(element =>
+    lang === 'en' && element.dataset.dictionarySrc
+      ? [element.dataset.dictionarySrc, element.src]
+      : [element.src]);
+  const files = sourcesForLanguage.map(source => {
+    const src = new URL(source, window.location.href);
     return path.join(WEB_ROOT, decodeURIComponent(src.pathname).replace(/^\/+/, ''));
   });
   const context = dom.getInternalVMContext();
