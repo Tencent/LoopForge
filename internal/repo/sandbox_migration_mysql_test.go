@@ -11,7 +11,7 @@ import (
 	"github.com/go-sql-driver/mysql"
 )
 
-func TestMySQLSandboxMigrationAllocatesUnusedIDs(t *testing.T) {
+func TestMySQLSandboxMigration(t *testing.T) {
 	dsn := os.Getenv("AGENTFLOW_SANDBOX_MIGRATION_TEST_DSN")
 	if dsn == "" {
 		t.Skip("requires an empty, disposable MySQL database")
@@ -46,10 +46,15 @@ SET @hash_id = UPPER(CONCAT('dockerfile-', LEFT(SHA2(@legacy_id, 256), 53)));
 INSERT INTO sandboxes (id, name, payload) VALUES
   (@legacy_id, 'Original', JSON_OBJECT('id', @legacy_id, 'driver', 'native')),
   (@hash_id, 'Prior fallback', JSON_OBJECT('id', @hash_id, 'driver', 'native')),
-  ('DOCKERFILE-1', 'Occupied number', JSON_OBJECT('id', 'DOCKERFILE-1', 'driver', 'native'));
+  ('DOCKERFILE-1', 'Occupied number', JSON_OBJECT('id', 'DOCKERFILE-1', 'driver', 'native')),
+  ('generic-docker', 'Null recipe', JSON_OBJECT('id', 'generic-docker', 'driver', 'docker', 'dockerfileId', 'generic-backend', 'dockerfile', NULL)),
+  ('old-sandbox', 'No inline field', JSON_OBJECT('id', 'old-sandbox', 'driver', 'docker', 'dockerfileId', 'generic-backend')),
+  ('configured', 'Inline recipe', JSON_OBJECT('id', 'configured', 'driver', 'docker', 'dockerfileId', 'generic-backend',
+    'dockerfile', JSON_OBJECT('content', 'FROM busybox', 'files', JSON_OBJECT('tool', 'inline'))));
 INSERT INTO dockerfiles (id, name, payload) VALUES
   (@legacy_id, 'Legacy', JSON_OBJECT('content', 'FROM alpine:3.20', 'projectId', 'project', 'shared', CAST('true' AS JSON))),
-  ('dockerfile-2', 'Keep original ID', JSON_OBJECT('content', 'FROM alpine:3.21'));
+  ('dockerfile-2', 'Keep original ID', JSON_OBJECT('content', 'FROM alpine:3.21')),
+  ('generic-backend', 'Referenced', JSON_OBJECT('content', 'FROM alpine', 'files', JSON_OBJECT('tool', 'legacy')));
 `); err != nil {
 		t.Fatal(err)
 	}
@@ -80,8 +85,25 @@ INSERT INTO dockerfiles (id, name, payload) VALUES
 		}
 		migratedID = id
 		var count int
-		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sandboxes").Scan(&count); err != nil || count != 5 {
+		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sandboxes").Scan(&count); err != nil || count != 8 {
 			t.Fatalf("migration %d: sandbox count %d, err=%v", attempt, count, err)
+		}
+		for _, want := range []struct{ id, content, file string }{
+			{"generic-docker", "FROM alpine", "legacy"},
+			{"old-sandbox", "FROM alpine", "legacy"},
+			{"configured", "FROM busybox", "inline"},
+		} {
+			var content, file sql.NullString
+			var legacyRef bool
+			if err := db.QueryRowContext(ctx, `
+SELECT payload->>'$.dockerfile.content', payload->>'$.dockerfile.files.tool',
+       JSON_CONTAINS_PATH(payload, 'one', '$.dockerfileId')
+FROM sandboxes WHERE id = ?`, want.id).Scan(&content, &file, &legacyRef); err != nil {
+				t.Fatal(err)
+			}
+			if content.String != want.content || file.String != want.file || legacyRef {
+				t.Fatalf("migration %d, sandbox %s: content=%q, file=%q, legacyRef=%t", attempt, want.id, content.String, file.String, legacyRef)
+			}
 		}
 	}
 }
