@@ -1,8 +1,10 @@
 package runtime
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	goruntime "runtime"
@@ -167,6 +169,129 @@ func TestCodexProjectTrustLinkedWorktree(t *testing.T) {
 	write(filepath.Join(admin, "gitdir"), filepath.Join(parent, "other", ".git")+"\n")
 	if target, err := codexProjectTrustTarget(cwd, config(saved)); err != nil || target != worktree {
 		t.Fatalf("unregistered worktree trust target = %q, %v, want %q", target, err, worktree)
+	}
+}
+
+func TestCodexSOPNamedProfileTrustHandshake(t *testing.T) {
+	workspace := codexTrustPath(t.TempDir())
+	home := filepath.Join(workspace, "codex")
+	if err := os.MkdirAll(filepath.Join(home, "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(workspace, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const base = "model = 'base'\n[shell_environment_policy]\nexclude = ['FIXTURE']\n"
+	for name, content := range map[string]string{
+		"config.toml":          base,
+		"review.config.toml":   "model = 'review'\n[shell_environment_policy.filters]\nFIXTURE = 'include'\n",
+		"sessions/fixture.txt": "previous session",
+	} {
+		if err := os.WriteFile(filepath.Join(home, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := &exec.Cmd{Env: []string{"CODEX_HOME=" + home}}
+	cleanup, err := prepareCodexSOPProfile(cmd, workspace, "review", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	staged := lookupEnvSlice(cmd.Env, "CODEX_HOME")
+	if staged == home || lookupEnvSlice(cmd.Env, "CODEX_SQLITE_HOME") != home {
+		t.Fatalf("unexpected Codex profile home or SQLite location: %v", cmd.Env)
+	}
+	if session, err := os.ReadFile(filepath.Join(staged, "sessions", "fixture.txt")); err != nil || string(session) != "previous session" {
+		t.Fatalf("staged profile lost the original session: %q, %v", session, err)
+	}
+
+	input := &codexSOPTestInput{}
+	client := &codexSOPClient{
+		input: input, threadMethod: "thread/start", thread: map[string]any{}, turn: map[string]any{},
+		workspace: workspace, cwd: workspace, home: home, configHome: staged, profile: "review", trust: true,
+	}
+	decoder := json.NewDecoder(input)
+	expectRequest := func(method string, id int) {
+		t.Helper()
+		var request struct {
+			Method string
+			ID     int
+		}
+		if err := decoder.Decode(&request); err != nil || request.Method != method || request.ID != id {
+			t.Fatalf("request = %+v, %v, want %s (%d)", request, err, method, id)
+		}
+	}
+	client.translate(`{"id":1,"result":{}}`)
+	expectRequest("initialized", 0)
+	expectRequest("config/read", 4)
+	if output := client.translate(`{"id":4,"result":{"layers":[]}}`); client.err != nil || output != "" {
+		t.Fatalf("saving profile trust failed: %v (%s)", client.err, output)
+	}
+	expectRequest("thread/start", 2)
+	if output := client.translate(`{"id":2,"result":{"thread":{"id":"fixture"},"approvalsReviewer":"user","approvalPolicy":{"granular":{}}}}`); !strings.Contains(output, "thread.started") {
+		t.Fatalf("thread did not start with unattended policy: %v (%s)", client.err, output)
+	}
+	expectRequest("turn/start", 3)
+
+	for _, path := range []string{filepath.Join(staged, "config.toml"), filepath.Join(home, "review.config.toml")} {
+		var config struct {
+			Model  string
+			Policy struct {
+				Filters map[string]string
+				Exclude []string
+			} `toml:"shell_environment_policy"`
+			Projects map[string]struct {
+				TrustLevel string `toml:"trust_level"`
+			}
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := toml.Unmarshal(content, &config); err != nil {
+			t.Fatal(err)
+		}
+		if config.Model != "review" || config.Projects[workspace].TrustLevel != "trusted" ||
+			config.Policy.Filters["FIXTURE"] != "include" || config.Policy.Exclude != nil {
+			t.Fatalf("profile config did not preserve the selected settings and trust in %s: %+v", path, config)
+		}
+	}
+	if content, err := os.ReadFile(filepath.Join(home, "config.toml")); err != nil || string(content) != base {
+		t.Fatalf("named-profile trust modified the base config: %q, %v", content, err)
+	}
+}
+
+type codexSOPTestInput struct{ bytes.Buffer }
+
+func (*codexSOPTestInput) Close() error { return nil }
+
+func TestCodexSOPDeclinesUnattendedRequests(t *testing.T) {
+	input := &codexSOPTestInput{}
+	client := &codexSOPClient{input: input}
+	decoder := json.NewDecoder(input)
+	for _, test := range []struct {
+		message  string
+		id, code int
+		action   string
+	}{
+		{`{"id":7,"method":"item/commandExecution/requestApproval"}`, 7, -32601, ""},
+		{`{"id":8,"method":"mcpServer/elicitation/request"}`, 8, 0, "cancel"},
+	} {
+		if output := client.translate(test.message); client.err != nil || output != "" {
+			t.Fatalf("failed to answer unattended request: %v (%s)", client.err, output)
+		}
+		var reply struct {
+			ID     int
+			Error  struct{ Code int }
+			Result struct{ Action string }
+		}
+		if err := decoder.Decode(&reply); err != nil || reply.ID != test.id ||
+			reply.Error.Code != test.code || reply.Result.Action != test.action {
+			t.Fatalf("unexpected reply to %s: %+v, %v", test.message, reply, err)
+		}
 	}
 }
 
