@@ -640,6 +640,111 @@ func TestSavedSessionIsBoundToItsServer(t *testing.T) {
 	}
 }
 
+// newDaemonTestServers exposes one platform behind two addresses so a runner
+// can rebind after an address change without leaking the previous session.
+func newDaemonTestServers(t *testing.T) (*httptest.Server, *httptest.Server, *repo.Store) {
+	t.Helper()
+	root := t.TempDir()
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	e := engine.New(s, runtime.NewManager(filepath.Join(root, "workspaces")))
+	h := httpapi.New(s, e, tracker.NewService(), "", "")
+	first, second := httptest.NewServer(h), httptest.NewServer(h)
+	t.Cleanup(first.Close)
+	t.Cleanup(second.Close)
+	t.Setenv("AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN", "boot-secret")
+	return first, second, s
+}
+
+func TestDaemonRebindsToANewServerAddressWithFreshBindingCode(t *testing.T) {
+	first, second, s := newDaemonTestServers(t)
+	cfg := Config{ServerURL: first.URL, BootstrapToken: "boot-secret", StatePath: filepath.Join(t.TempDir(), "state.json"), DefaultWorkspaceRoot: t.TempDir()}
+	original, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := original.ensureRegistered(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// The platform moves to a new address (new domain, TLS, or just a
+	// different spelling); the operator rebinds with a fresh binding code
+	// and the same state file.
+	cfg.ServerURL = second.URL
+	rebound, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rebound.ensureRegistered(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if rebound.runnerID() != original.runnerID() {
+		t.Fatalf("rebinding the same platform must renew the runner identity: %q vs %q", rebound.runnerID(), original.runnerID())
+	}
+	if session := rebound.clientSession(); session == "" || session == original.clientSession() {
+		t.Fatal("rebinding must issue a fresh session")
+	}
+	var saved daemonState
+	raw, err := os.ReadFile(cfg.StatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.ServerURL != second.URL || saved.RunnerID != original.runnerID() {
+		t.Fatalf("rebind must rewrite the state for the new address: %+v", saved)
+	}
+	if runner, _ := s.Runner(original.runnerID()); runner.Status != domain.RunnerStatusOnline {
+		t.Fatalf("rebound runner must be online: %+v", runner)
+	}
+}
+
+func TestDaemonDiscardsForeignStateWithFreshBindingCode(t *testing.T) {
+	server, s, _ := newDaemonTestServer(t)
+	cfg := Config{ServerURL: server.URL, BootstrapToken: "boot-secret", StatePath: filepath.Join(t.TempDir(), "state.json"), DefaultWorkspaceRoot: t.TempDir()}
+	// A state file saved by a different platform while holding a session
+	// that is still valid there.
+	foreign := daemonState{RunnerID: "runner-foreign", SessionToken: "foreign-session", ServerURL: "http://192.0.2.10:8001", ExpiresAt: time.Now().Add(time.Hour)}
+	data, err := json.Marshal(foreign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg.StatePath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.ensureRegistered(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if session := d.clientSession(); session == "" || session == foreign.SessionToken {
+		t.Fatal("rebinding must issue a fresh session and never send the foreign one")
+	}
+	var saved daemonState
+	raw, err := os.ReadFile(cfg.StatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.ServerURL != server.URL || saved.RunnerID == "" || saved.RunnerID == foreign.RunnerID {
+		t.Fatalf("rebind must rewrite the state with a new identity for this server: %+v", saved)
+	}
+	runner, ok := s.Runner(saved.RunnerID)
+	if !ok || runner.Status != domain.RunnerStatusOnline {
+		t.Fatalf("rebound runner must be online: %+v", runner)
+	}
+	if _, ok := s.Runner(foreign.RunnerID); ok {
+		t.Fatal("the foreign runner identity must not leak into this server")
+	}
+}
+
 func TestDaemonExecuteProcessRunsRealCommand(t *testing.T) {
 	server, s, _ := newDaemonTestServer(t)
 	_ = server

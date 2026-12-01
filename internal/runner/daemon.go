@@ -243,7 +243,10 @@ func (d *Daemon) loadState() (daemonState, error) {
 		return daemonState{}, err
 	}
 	if st.ServerURL != "" && st.ServerURL != d.cfg.ServerURL {
-		return daemonState{}, errors.New("runner state belongs to a different server; use a separate state path")
+		// Return the parsed state so a caller holding a fresh binding code
+		// can rebind this machine (keeping the runner ID for renewal)
+		// instead of treating the mismatch as fatal.
+		return st, errors.New("runner state belongs to a different server; rebind with a new runner binding code or use a separate state path")
 	}
 	d.state = st
 	return st, nil
@@ -318,7 +321,16 @@ func (d *Daemon) ensureRegistered(ctx context.Context) error {
 	}
 	st, err := d.loadState()
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("load runner session: %w", err)
+		if d.cfg.BootstrapToken == "" {
+			return fmt.Errorf("load runner session: %w", err)
+		}
+		// A fresh binding code rebinds this machine, including to a new
+		// server address (new platform, domain change, or a different
+		// spelling of the same one). The saved session never travels to
+		// the new address: drop it, keep the runner ID so the server can
+		// renew it, and register with the binding code.
+		log.Printf("discarding saved runner session (%v); re-registering with a new binding code", err)
+		st = daemonState{RunnerID: st.RunnerID}
 	}
 	if st.usable() {
 		d.client.SetSession(st.SessionToken)
