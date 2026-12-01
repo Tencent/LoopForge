@@ -139,6 +139,10 @@ func classifyAssistantFailure(ctx context.Context, err error) domain.AssistantFa
 	// error itself first so unrelated stderr words (an earlier retry warning,
 	// sandbox notices) cannot outrank the real cause; stderr is the fallback.
 	f, _ = classifyAssistantFailureParts(f, err)
+	var compacted assistantContextCompactedError
+	if f.Code == "CONTEXT_LIMIT_EXCEEDED" && errors.As(err, &compacted) {
+		f.Suggestion = "系统已尝试压缩早期历史但仍超出上限，请缩短本轮输入、切换上下文更大的模型，或开启新对话。"
+	}
 	return f
 }
 
@@ -165,6 +169,18 @@ func classifyAssistantFailureParts(f domain.AssistantFailure, err error) (domain
 var assistantModelMissingRe = regexp.MustCompile("(?i)\\bmodel\\s+[`'\"]?[^\\s`'\"]*[`'\"]?\\s*(?:does not exist|not found|is not available)")
 
 func classifyAssistantFailureText(f domain.AssistantFailure, err error, text string) domain.AssistantFailure {
+	var credential assistantCredentialError
+	if errors.As(err, &credential) {
+		f.Code, f.Phase, f.Message = "AUTHENTICATION_FAILED", "provider", credential.Error()
+		f.StatusCode = credential.status
+		f.Suggestion = "请检查所用 CLI 的 API Key 和 Base URL。"
+		if credential.status == http.StatusForbidden {
+			f.Code = "PERMISSION_DENIED"
+			f.Suggestion = "请向模型服务管理员确认该账号的项目和模型授权。"
+		}
+		return f
+	}
+	status := assistantHTTPStatus(text)
 	message := strings.ToLower(text)
 	has := func(parts ...string) bool {
 		for _, p := range parts {
@@ -175,6 +191,13 @@ func classifyAssistantFailureText(f domain.AssistantFailure, err error, text str
 		return false
 	}
 	switch {
+	case status == http.StatusPaymentRequired:
+		f.Code, f.Phase, f.Message, f.Suggestion = "QUOTA_EXCEEDED", "provider", "模型服务要求付款（HTTP 402）", "请检查模型服务账户的余额和计费状态。"
+		if has("insufficient balance", "insufficient_balance", "余额不足") {
+			f.Message = "模型服务账户余额不足（HTTP 402）"
+		}
+	case has("insufficient balance", "insufficient_balance"):
+		f.Code, f.Phase, f.Message, f.Suggestion = "QUOTA_EXCEEDED", "provider", "模型服务额度不足，无法继续生成", "请检查模型服务的余额或额度。"
 	case has("本机登录态"):
 		f.Code, f.Phase, f.Message, f.Suggestion = "RUNNER_LOGIN_REQUIRED", "setup", "执行机器上的 CLI 本机登录态不可用，请检查执行机器上的 CLI 登录", "请在运行 Runner 的系统账户下检查 CLI 登录，或切换到个人凭证。"
 	case has("执行机器需升级至"):
@@ -183,17 +206,15 @@ func classifyAssistantFailureText(f domain.AssistantFailure, err error, text str
 		f.Code, f.Phase, f.Message, f.Suggestion = "QUOTA_EXCEEDED", "provider", "模型服务额度不足，无法继续生成", "请检查模型服务的余额或额度。"
 	case has("rate limit", "rate_limit", "too many requests", "http 429", "status 429", "status code 429", "status=429"):
 		f.Code, f.Phase, f.Message, f.Suggestion = "RATE_LIMITED", "provider", "模型服务请求过于频繁（429）", "请稍后再试，或检查模型服务的限流配置。"
-	case errors.Is(err, errAssistantCredentialRejected), has("unauthorized", "invalid api key", "invalid_api_key", "invalid token", "api key expired", "invalid credential", "http 401", "status 401", "status code 401", "status=401", "authentication_error"):
+	case status == http.StatusForbidden:
+		f.Code, f.Phase, f.Message, f.Suggestion = "PERMISSION_DENIED", "provider", "模型服务拒绝访问（HTTP 403）", "请检查 API Key 的权限及模型访问范围。"
+	case errors.Is(err, errAssistantCredentialRejected), status == http.StatusUnauthorized, has("unauthorized", "invalid api key", "invalid_api_key", "invalid token", "api key expired", "invalid credential", "authentication_error"):
 		f.Code, f.Phase, f.Message, f.Suggestion = "AUTHENTICATION_FAILED", "provider", "模型服务凭据无效或已过期，请检查个人配置后重试", "请检查所用 CLI 的 API Key 和 Base URL。"
-		var credential assistantCredentialError
-		if errors.As(err, &credential) {
-			f.Message = credential.Error()
-		}
 		if err == errAssistantCredentialRejected {
 			f.Message = err.Error()
 		}
-	case has("forbidden", "http 403", "status 403", "status code 403", "status=403"):
-		f.Code, f.Phase, f.Message, f.Suggestion = "PERMISSION_DENIED", "provider", "模型服务拒绝访问（403）", "请检查 API Key 的权限及模型访问范围。"
+	case has("forbidden"):
+		f.Code, f.Phase, f.Message, f.Suggestion = "PERMISSION_DENIED", "provider", "模型服务拒绝访问", "请检查 API Key 的权限及模型访问范围。"
 	case has("context_length", "context window", "maximum context", "prompt is too long", "too many tokens"):
 		f.Code, f.Phase, f.Message, f.Suggestion = "CONTEXT_LIMIT_EXCEEDED", "provider", "对话内容超过模型的上下文上限", "请缩短输入、开启新对话，或使用上下文更大的模型。"
 	case has("model_not_found", "model not found", "unknown model", "model does not exist") || assistantModelMissingRe.MatchString(text):
@@ -213,6 +234,9 @@ func classifyAssistantFailureText(f domain.AssistantFailure, err error, text str
 		case errors.As(err, &exit), has("exit status"):
 			f.Code, f.Message = "CLI_EXIT_NONZERO", "CLI 异常退出，未完成本轮回复"
 		}
+	}
+	if f.Phase == "provider" && status >= 400 && status <= 599 {
+		f.StatusCode = status
 	}
 	return f
 }

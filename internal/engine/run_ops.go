@@ -16,9 +16,10 @@ func (e *Engine) persistControlDecision(runID string, r domain.Run, expected ...
 		r.CancelRequested = false
 		r.PauseRequested = false
 	}
-	// pause_requested is not part of the run snapshot write. Clear it whenever
-	// the decision itself released the pause, including a group that stays
-	// waiting because nothing was in flight.
+	// pause_requested/cancel_requested are not part of PutRun's snapshot write.
+	// When expected is provided, PutRunAtRevision clears them atomically inside
+	// the same revision-guarded transaction; only unguarded PutRun needs an
+	// explicit ClearRunControl.
 	if len(expected) == 0 && !r.PauseRequested && !r.CancelRequested {
 		if err := e.repo.ClearRunControl(runID); err != nil {
 			return err
@@ -318,6 +319,15 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 	}
 	reset := descendants(wf, target)
 	reset[target] = true
+	if req.NodeID != "" && req.NodeID != target {
+		if descendants(wf, req.NodeID)[target] {
+			return fmt.Errorf("reject target %s is downstream of %s", target, req.NodeID)
+		}
+		reset[req.NodeID] = true
+	}
+	if !workflowUpstreamSucceeded(wf, r, target) {
+		return fmt.Errorf("reject target %s has unfinished upstream nodes", target)
+	}
 	overlayLatestNodeBindings(e.repo, &r, reset)
 	var stale []string
 	interrupted := map[string]bool{}
@@ -329,9 +339,11 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 				// attempt is abandoned, and the rerun must count as a new attempt
 				// rather than continue the interrupted one.
 				interrupted[id] = true
-				nr.Activity = ""
 			}
 			nr.Status = "pending"
+			nr.Activity = ""
+			nr.ResumeSessionID = ""
+			nr.GateResult = nil
 			nr.Error = ""
 			nr.Output = ""
 			nr.ChildRunID = ""
@@ -536,7 +548,10 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 	if strings.TrimSpace(reason) == "" {
 		if waitingRetry {
 			reason = "对话轮次用尽后人工确认重试"
-		} else if replaySucceeded {
+		} else if replaySucceeded || explicitNode {
+			// The chatbot's retry card names the failed node without a
+			// reason; falling back to "从中断处继续" there would label the
+			// event "从指定节点重跑：从中断处继续".
 			reason = "从指定节点重跑"
 		} else {
 			reason = "从中断处继续"
@@ -605,11 +620,11 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 	if explicitNode {
 		retryLabel = "从指定节点重跑"
 	}
-	e.event(&r, nodeID, "node.retry_requested", retryLabel+"："+note)
+	e.event(&r, nodeID, "node.retry_requested", labelRetryMessage(retryLabel, note))
 	if len(revived) > 0 {
 		e.event(&r, "", "node.retry_requested", "一并恢复被取消的并行分支："+strings.Join(revived, "、"))
 	}
-	appendControlTelemetry(&r, nodeID, "node.retry_requested", retryLabel+"："+strings.TrimSpace(reason))
+	appendControlTelemetry(&r, nodeID, "node.retry_requested", labelRetryMessage(retryLabel, reason))
 	r.CancelRequested = false
 	r.PauseRequested = false
 	r.Status = "running"
@@ -629,6 +644,18 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 	}
 	e.cancelLiveChildRuns(stale)
 	return e.persistControlDecision(runID, r, expected...)
+}
+
+// labelRetryMessage prefixes a retry note with how the run was resumed. The
+// web and chatbot send that same wording as the reason, and Retry falls back
+// to it when none is given, so a note that already opens with the label is
+// kept as is rather than reading "从中断处继续：从中断处继续".
+func labelRetryMessage(label, note string) string {
+	note = strings.TrimSpace(note)
+	if note == label || strings.HasPrefix(note, label+"\n") {
+		return note
+	}
+	return label + "：" + note
 }
 
 // ResumePaused continues every node interrupted by an operator pause. It is a
