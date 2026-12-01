@@ -242,7 +242,8 @@ func (e *Engine) remoteBranchTips(ctx context.Context, userID int64, rc domain.R
 		return nil, "", err
 	}
 	defer os.RemoveAll(dir)
-	raw, err := gitwork.C(ctx, dir, "ls-remote", "--symref", rc.CloneURL)
+	// Only HEAD and branches: hosts can carry many refs/pull/* or similar.
+	raw, err := gitwork.C(ctx, dir, "ls-remote", "--symref", rc.CloneURL, "HEAD", "refs/heads/*")
 	if err != nil {
 		return nil, "", explainGitAuthFailure(err, true)
 	}

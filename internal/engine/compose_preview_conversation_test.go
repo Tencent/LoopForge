@@ -306,3 +306,20 @@ func TestDeployComposePreviewsKeepsRepositoryOrder(t *testing.T) {
 		t.Fatalf("output order = %s", out)
 	}
 }
+
+// ls-remote asks for HEAD and branches only; other refs (pull heads, tags)
+// are not branches and do not reach the result.
+func TestRemoteBranchTipsListsHeadAndBranches(t *testing.T) {
+	e, _ := cvEEngine(t)
+	bare, withSHA, withoutSHA := previewTestRepo(t)
+	testGit(t, bare, "symbolic-ref", "HEAD", "refs/heads/without")
+	testGit(t, bare, "update-ref", "refs/pull/1/head", withSHA)
+	testGit(t, bare, "update-ref", "refs/tags/v1", withSHA)
+	tips, head, err := e.remoteBranchTips(context.Background(), 0, domain.RepositoryContext{RepositoryID: "r", Name: "r", CloneURL: bare})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if head != "without" || len(tips) != 2 || tips["with"] != withSHA || tips["without"] != withoutSHA {
+		t.Fatalf("tips = %v head = %q", tips, head)
+	}
+}
