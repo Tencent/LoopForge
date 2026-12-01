@@ -27,6 +27,17 @@ AGENTFLOW_E2E_CODEBUDDY_API_KEY=ck_... ./local.sh api/40-model.test.mjs   # 带�
 
 全新库里没有知识库、通用模板和内置角色，依赖这些的断言在本地会跳过。`local.sh` 还会：开启仅限本机的验收登录（`AGENTFLOW_LOCAL_LOGIN_USER`，给只认网页登录态的接口用）、创建第二个非管理员用户 B 及其 Token、在表就绪后执行 `migrations/001_run_obs_generated_columns.sql`（迁移不随启动执行，缺了它运行详情的遥测筛选会 400）。
 
+### 对已启动的实例跑（`.loopforge/e2e`）
+
+实例已经在跑（例如 `scripts/dev.sh` 或 SOP 的预览实例），只有管理员账号密码、没有 API Token 时，在仓库根目录执行：
+
+```bash
+E2E_ADMIN_PASSWORD_FILE=.local/admin-password .loopforge/e2e http://127.0.0.1:18197
+E2E_BASE_URL=https://preview.example E2E_ADMIN_USER=admin E2E_ADMIN_PASSWORD=... .loopforge/e2e
+```
+
+脚本等待 `/api/health`，按需 `npm ci`，先跑[假模型网关](fake-gateway/README.md)自测，再用密码登录创建临时 API Token（退出时吊销）跑 `api/*.test.mjs`，最后按本次 run tag 清理。真实模型、真实 Docker、第二个账号、代码仓库相关的用例由各文件自行跳过；整文件排除项和原因列在脚本头部。实例在 Docker 里时设 `E2E_FAKE_GATEWAY_HOST`（如 `host.docker.internal`），让平台能连到本机起的假网关。退出码非零即失败。
+
 | 变量 | 用途 |
 | --- | --- |
 | `AGENTFLOW_E2E_TOKEN` | 测试账号的 API Token，必须显式提供；不读取其他应用的本机配置 |
@@ -84,6 +95,7 @@ node e2e/setup-model-keys.mjs
 - `api/62-integrations`：通知机器人（Secret 只写不回显）、外部数据源与采集 Token、业务域与项目归属历史、IM 账号绑定（只认网页登录态）。全程不连接外部 IM。
 - `api/64-auth-permissions`：本机验收登录（仅回环 + 同源）、个人 Token 只能用登录态管理、登出、非成员/viewer/member/maintainer 的读写边界、助手附件仅上传者可见。
 - `api/68-workspace-edit`：人工接管已停止的运行工作区：运行中不可写、viewer 不可接管、`expectedSha256` 防覆盖与路径校验、其他成员接力编辑、diff 投影、审批点上 `resume` 不能跳过审批。
+- `api/72-executor-models`：用[假模型网关](fake-gateway/README.md)配置 Codex/Claude Code 的 Key 与 Base URL，断言 `GET /api/executor-models` 的模型发现（OpenAI/Anthropic 请求头、Bearer→x-api-key 回退、保存目录优先、401/403/超时回退内置目录）、「获取可用模型」探测，以及 `PUT /api/agents` 的执行器与思考强度校验。需要 Token 所属用户的网页会话（`LOOPFORGE_TEST_PASSWORD` 或 `local.sh` 的验收登录）；标注了 PR #72 合并后要调整的断言。
 - `api/69-assistant-sessions`：AI 会话保存（作者不可伪造）、改名、关联需求（乐观并发）、分支与编辑、归档、删除，项目会话的共享与权限。
 - `ui/01-views`：真实密码会话下，在体验项目和测试项目逐页巡检；检查页面内容、控制台和失败请求，不模拟登录接口。
 - `ui/02-interactions`：需求创建后列表可见 → 点击打开抽屉 → 启动脚本 SOP；从侧栏进入审批队列、填写上下文并审批；运行详情审批与必需页签断言；设计器编辑保存与可选真实 AI 分析。

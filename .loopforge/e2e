@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+# LoopForge acceptance E2E against an already running instance.
+#
+#   .loopforge/e2e [BASE_URL]
+#   E2E_BASE_URL=http://host:port E2E_ADMIN_PASSWORD=... .loopforge/e2e
+#
+# Like .loopforge/verify it treats the current directory as the repository
+# root (the SOP copies it to /tmp and runs it from the checkout), never
+# dirname "$0". Only the exit code matters: non-zero means failure.
+#
+# Inputs (argument wins over environment):
+#   $1 / E2E_BASE_URL       instance address (falls back to AGENTFLOW_E2E_BASE)
+#   E2E_ADMIN_USER          login of an administrator account (default admin)
+#   E2E_ADMIN_PASSWORD      its password, or E2E_ADMIN_PASSWORD_FILE to read it
+#   E2E_HEALTH_TIMEOUT      seconds to wait for /api/health (default 180)
+#   E2E_FAKE_GATEWAY_HOST   address the instance uses to reach the fake model
+#                           gateway this host starts (default 127.0.0.1; e.g.
+#                           host.docker.internal for an instance in Docker)
+#   AGENTFLOW_E2E_PROJECT   test project (default e2e-auto, created if missing)
+# The administrator signs in once with the password; the script creates a
+# temporary API token for the suite and revokes it on exit. The password is
+# also handed to api/72-executor-models, which needs a browser session.
+#
+# Steps:
+#   [1/4] wait for GET /api/health
+#   [2/4] npm ci in e2e/ (only when node_modules is missing; 56-sandbox-preview
+#         imports @playwright/test), then the fake model gateway self-test
+#   [3/4] sign in, create the temporary API token
+#   [4/4] node --test e2e/api/*.test.mjs minus the exclusions below, then the
+#         e2e cleanup sweep for this run tag
+#
+# Excluded files:
+#   api/35-runner-mode.test.mjs  only on hosts other than Linux x86_64: it
+#       downloads the linux/amd64 runner from the instance and executes it on
+#       this host (spawn ENOEXEC elsewhere, e.g. macOS). On Linux x86_64 it runs.
+#
+# Real Docker and real model cases are not excluded file by file: the files
+# skip them themselves, because this script forces AGENTFLOW_E2E_MODEL=0 and
+# unsets AGENTFLOW_E2E_DOCKER / AGENTFLOW_E2E_TOKEN_B. Skipped cases, by reason:
+#   real model (AGENTFLOW_E2E_MODEL=0): every case of 40-model and
+#       45-delivery-model, 56 static preview, 60-assistant-lifecycle
+#       scheduled prompt and durable generation
+#   real Docker sandbox (AGENTFLOW_E2E_DOCKER unset): 56 Docker sandbox case
+#   second non-admin account (AGENTFLOW_E2E_TOKEN_B / LOOPFORGE_UNCONFIGURED_USER
+#       unset): user-B cases of 58, 64, 69 (and 68, already skipped below)
+#   a Git repository the instance can clone (AGENTFLOW_E2E_REPO_CLONE_URL
+#       unset; local.sh provides a bare repository on the same host): the
+#       repository-bound cases of 30 and 35, and all of 68-workspace-edit
+#   acceptance login (only local.sh enables it): 62 WeCom bindings; 64
+#       acceptance login, personal API tokens and logout
+#   knowledge base not configured on the instance: 50 knowledge search
+# Every other case runs. A new exclusion goes into EXCLUDED with its reason.
+#
+# Requirements: Node 20+, npm (registry access for the first npm ci), curl.
+set -euo pipefail
+
+EXCLUDED=()
+if [ "$(uname -s)/$(uname -m)" != Linux/x86_64 ]; then
+  EXCLUDED+=("api/35-runner-mode.test.mjs")
+fi
+
+if [ ! -f e2e/package.json ] || [ ! -d e2e/api ]; then
+  echo "FAILED: preflight (run from the LoopForge repository root; cwd=$(pwd))" >&2
+  exit 2
+fi
+for tool in node npm curl; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "FAILED: preflight ($tool not found in PATH)" >&2; exit 2; }
+done
+
+BASE="${1:-${E2E_BASE_URL:-${AGENTFLOW_E2E_BASE:-}}}"
+BASE="${BASE%/}"
+[ -n "$BASE" ] || { echo "FAILED: preflight (pass BASE_URL or set E2E_BASE_URL)" >&2; exit 2; }
+ADMIN_USER="${E2E_ADMIN_USER:-admin}"
+if [ -z "${E2E_ADMIN_PASSWORD:-}" ] && [ -n "${E2E_ADMIN_PASSWORD_FILE:-}" ]; then
+  E2E_ADMIN_PASSWORD="$(tr -d '\r\n' <"$E2E_ADMIN_PASSWORD_FILE")"
+fi
+[ -n "${E2E_ADMIN_PASSWORD:-}" ] || { echo "FAILED: preflight (set E2E_ADMIN_PASSWORD or E2E_ADMIN_PASSWORD_FILE)" >&2; exit 2; }
+export E2E_ADMIN_PASSWORD
+echo "target: $BASE  user: $ADMIN_USER  node: $(node --version)"
+
+WORK="$(mktemp -d /tmp/loopforge-e2e.XXXXXX)"
+TOKEN_ID=''
+COOKIE=''
+finish() {
+  # Revoke the temporary token even when the suite failed.
+  if [ -n "$TOKEN_ID" ] && [ -n "$COOKIE" ]; then
+    curl -s -o /dev/null -X DELETE -H "Origin: $BASE" -H "Cookie: $COOKIE" "$BASE/api/auth/tokens/$TOKEN_ID" || true
+  fi
+  rm -rf "$WORK"
+}
+trap finish EXIT
+
+summary=()
+step() {
+  local id="$1" name="$2"
+  shift 2
+  local start=$SECONDS rc=0
+  echo "==> [$id/4] $name"
+  "$@" || rc=$?
+  summary+=("[$id/4] $name: exit $rc, $((SECONDS - start))s")
+  if [ "$rc" -ne 0 ]; then
+    echo "FAILED: [$id/4] $name (exit $rc)" >&2
+    printf '%s\n' "---- e2e summary ----" "${summary[@]}"
+    exit "$rc"
+  fi
+}
+
+wait_health() {
+  local deadline=$((SECONDS + ${E2E_HEALTH_TIMEOUT:-180}))
+  until curl -sf -o /dev/null --max-time 5 "$BASE/api/health"; do
+    [ "$SECONDS" -lt "$deadline" ] || { echo "no healthy /api/health at $BASE" >&2; return 1; }
+    sleep 2
+  done
+  echo "healthy: $(curl -sf --max-time 5 "$BASE/api/health" | head -c 200)"
+}
+
+prepare() {
+  if [ ! -d e2e/node_modules/@playwright/test ]; then
+    npm --prefix e2e ci --no-audit --no-fund || return
+  fi
+  node --test --test-reporter=spec e2e/fake-gateway/server.test.mjs
+}
+
+# Password login, then a token through the session. Secrets travel through
+# the environment and files under $WORK (mode 700), never the command line.
+sign_in() {
+  local out
+  out="$(BASE="$BASE" LOGIN="$ADMIN_USER" node --input-type=module -e '
+    const { BASE: base, LOGIN: login, E2E_ADMIN_PASSWORD: password } = process.env;
+    const headers = { Origin: base, "Content-Type": "application/json" };
+    const res = await fetch(base + "/api/auth/password", { method: "POST", headers, body: JSON.stringify({ login, password }) });
+    if (!res.ok) { console.error(`password login: HTTP ${res.status}`); process.exit(1); }
+    const cookie = res.headers.getSetCookie().map(c => c.split(";")[0]).find(c => c.startsWith("agentflow_user="));
+    if (!cookie) { console.error("password login set no session cookie"); process.exit(1); }
+    const made = await fetch(base + "/api/auth/tokens", { method: "POST", headers: { ...headers, Cookie: cookie }, body: JSON.stringify({ name: "loopforge-e2e-" + Date.now(), expiresInDays: 1 }) });
+    if (!made.ok) { console.error(`token creation: HTTP ${made.status}`); process.exit(1); }
+    const data = await made.json();
+    const id = data.metadata?.id || "";
+    if (!data.token) { console.error("token response has no token"); process.exit(1); }
+    console.log(JSON.stringify({ cookie, token: data.token, id }));
+  ')" || return
+  (umask 077 && printf '%s' "$out" >"$WORK/auth.json")
+  COOKIE="$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).cookie)' "$WORK/auth.json")"
+  TOKEN_ID="$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).id)' "$WORK/auth.json")"
+  echo "signed in as $ADMIN_USER; temporary API token ${TOKEN_ID:-<id unknown, not revoked>}"
+}
+
+run_api() {
+  local files=() f name skip
+  for f in e2e/api/*.test.mjs; do
+    name="${f#e2e/}"
+    skip=0
+    for x in "${EXCLUDED[@]+"${EXCLUDED[@]}"}"; do [ "${x%% *}" = "$name" ] && skip=1; done
+    if [ "$skip" = 1 ]; then echo "excluded: $name"; else files+=("$name"); fi
+  done
+  local rc=0
+  (
+    cd e2e
+    export AGENTFLOW_E2E_BASE="$BASE"
+    AGENTFLOW_E2E_TOKEN="$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).token)' "$WORK/auth.json")"
+    export AGENTFLOW_E2E_TOKEN
+    export AGENTFLOW_E2E_RUN_TAG="${AGENTFLOW_E2E_RUN_TAG:-$(date -u +%y%m%d%H%M%S)-$$}"
+    export LOOPFORGE_TEST_USER="$ADMIN_USER" LOOPFORGE_TEST_PASSWORD="$E2E_ADMIN_PASSWORD"
+    export AGENTFLOW_E2E_MODEL=0
+    unset AGENTFLOW_E2E_TOKEN_B AGENTFLOW_E2E_DOCKER
+    status=0
+    node --test --test-concurrency=1 --test-reporter=spec "${files[@]}" || status=$?
+    node cleanup.mjs || true
+    exit "$status"
+  ) || rc=$?
+  return "$rc"
+}
+
+step 1 "wait for $BASE/api/health" wait_health
+step 2 "e2e dependencies + fake gateway self-test" prepare
+step 3 "sign in and create a temporary API token" sign_in
+step 4 "e2e/api suite" run_api
+
+echo "e2e: all steps passed"
+printf '%s\n' "---- e2e summary ----" "${summary[@]}"
