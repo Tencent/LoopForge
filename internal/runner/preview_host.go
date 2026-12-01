@@ -128,7 +128,9 @@ func (d *Daemon) ensurePreviewEdgeStack(ctx context.Context) error {
 		logs, _ := previewHostDocker(ctx, nil, "logs", "--tail", "20", d.cfg.PreviewCaddy)
 		return fmt.Errorf("%s is not running after docker compose up (port %d taken?): %s", d.cfg.PreviewCaddy, d.cfg.PreviewEdgePort, tailString(logs, previewOutputLimit))
 	}
-	return d.checkPreviewCaddyRoutes(ctx)
+	// The mounts of the stack this runner started come from the embedded
+	// compose file, so only a Caddy it did not start is checked.
+	return nil
 }
 
 // checkPreviewCaddyRoutes refuses a Caddy that reads its routes from another
@@ -139,7 +141,7 @@ func (d *Daemon) checkPreviewCaddyRoutes(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("inspect %s mounts: %v (%s)", d.cfg.PreviewCaddy, err, tailString(strings.TrimSpace(out), previewOutputLimit))
 	}
-	if got := strings.TrimSpace(out); !samePreviewDir(got, want) {
+	if got := strings.TrimSpace(out); !samePreviewDir(dockerHostPath(got), want) {
 		return fmt.Errorf("%s reads its routes from %q, but this runner writes them to %s: start it with LOOPFORGE_PREVIEW_ROOT=%s or set LOOPFORGE_PREVIEW_ROOT to match", d.cfg.PreviewCaddy, got, want, d.cfg.PreviewRoot)
 	}
 	return nil
@@ -154,6 +156,15 @@ func (d *Daemon) previewCaddyState(ctx context.Context) (bool, string) {
 	}
 	state, workdir, _ := strings.Cut(strings.TrimSpace(out), "|")
 	return state == "true", workdir
+}
+
+// dockerHostPath maps a bind mount source as Docker Desktop reports it
+// (/host_mnt/<host path>) back to the host path; Linux sources are unchanged.
+func dockerHostPath(source string) string {
+	if rest, ok := strings.CutPrefix(source, "/host_mnt/"); ok {
+		return "/" + rest
+	}
+	return source
 }
 
 func samePreviewDir(a, b string) bool {

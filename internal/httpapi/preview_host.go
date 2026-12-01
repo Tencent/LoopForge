@@ -93,7 +93,7 @@ func composePreviewSyncProblem(store *repo.Store, cfg engine.ComposePreviewConfi
 		return ""
 	}
 	if runner.PreviewHost.ConfigVersion != cfg.Version {
-		return "预览主机正在同步新密钥，请约 30 秒后再试"
+		return "预览主机正在同步新密钥，请约 1 分钟后再试"
 	}
 	return ""
 }

@@ -116,6 +116,9 @@ func TestPreparePreviewHostDefaultsAndEdgeStack(t *testing.T) {
 		t.Fatalf("compose env misses root/port: %v", env)
 	}
 
+	if fake.called("inspect", "-f", `{{range .Mounts}}{{if eq .Destination "/etc/caddy/routes"}}{{.Source}}{{end}}{{end}}`) != 0 {
+		t.Fatal("self-managed edge stack had its mounts checked")
+	}
 	// Again with nothing changed: compose may confirm, Caddy is not reloaded.
 	if err := d.ensurePreviewEdgeStack(t.Context()); err != nil {
 		t.Fatal(err)
@@ -146,6 +149,15 @@ func TestPreparePreviewHostDefaultsAndEdgeStack(t *testing.T) {
 	ups := fake.upCalled
 	if err := d.ensurePreviewEdgeStack(t.Context()); err != nil || fake.upCalled != ups {
 		t.Fatalf("manual Caddy touched: %v (up %d -> %d)", err, ups, fake.upCalled)
+	}
+	// Docker Desktop reports the VM-side source; it is the same directory.
+	resolved, _ := filepath.EvalSymlinks(filepath.Join(d.cfg.PreviewRoot, "caddy", "routes"))
+	fake.routes = "/host_mnt" + resolved
+	if err := d.ensurePreviewEdgeStack(t.Context()); err != nil {
+		t.Fatalf("/host_mnt source rejected: %v", err)
+	}
+	if dockerHostPath("/srv/x") != "/srv/x" || dockerHostPath("/host_mnt/private/var/x") != "/private/var/x" {
+		t.Fatal("dockerHostPath")
 	}
 	fake.routes = "/srv/other/caddy/routes"
 	if err := d.ensurePreviewEdgeStack(t.Context()); err == nil || !strings.Contains(err.Error(), "/srv/other/caddy/routes") || !strings.Contains(err.Error(), "LOOPFORGE_PREVIEW_ROOT") {
