@@ -755,7 +755,7 @@ function obsInsights(view,kind){
       const worst=funnel.worst>=0?funnel.stages[funnel.worst]:null;
       const prevName=worst?funnel.stages[funnel.worst-1]?.name:'';
       const ratio=`<b>${d.delivered||0} / ${d.issues}</b>`;
-      items.push({text:lfT(`${ratio} 单已交付${worst?`，最大流失在「${escapeHTML(prevName)} → ${escapeHTML(worst.name)}」（${worst.lost} 单）`:''}`,
+      items.push({text:lfT(`${ratio} 单已交付${worst?`，阶段降幅最大的是「${escapeHTML(prevName)} → ${escapeHTML(worst.name)}」（${worst.lost} 单）`:''}`,
         `${ratio} delivered${worst?`; the biggest drop is "${escapeHTML(prevName)} → ${escapeHTML(worst.name)}" (${worst.lost})`:''}`),action:`data-obs-funnel="${worst?.key||'all'}"`,label:lfT('查看','View')});
     }
     // 端到端按需求平均、执行按运行平均，分母不同，只能并列，不能写成「其中」
@@ -1485,7 +1485,7 @@ function obsFunnelCard(){
     fallback:()=>{const st=obsFunnelStats(stages);const max=Math.max(1,...st.stages.map(s=>s.value));return `<div class="obs-funnel-fallback">${st.stages.map(s=>`<button type="button" data-obs-funnel="${s.key}"><span>${escapeHTML(s.name)}</span>${obsMeter(s.value*100/max)}<b>${s.value}</b><em class="${s.worst?'bad':''}">${s.conv==null?'':`↓ ${Math.round(s.drop)}%`}</em></button>`).join('')}</div>`},
     on:{click:p=>obsSetDeliveryFilter(stages[p.dataIndex]?.key||'all',true)}
   },210);
-  return obsCard('funnel',lfT('交付漏斗','Delivery funnel'),lfT('点一层筛选下方明细；红字为最大流失','Click a stage to filter the details below; red marks the biggest drop'),filter!=='all'?`<button type="button" class="obs-btn ghost" data-obs-delivery="all">${lfT('清除筛选','Clear filter')}</button>`:'',chart,{expand:true});
+  return obsCard('funnel',lfT('交付漏斗','Delivery funnel'),lfT('各阶段数量包含进行中的需求。点击阶段可筛选明细。','Stage counts include work in progress. Click a stage to filter the details below.'),filter!=='all'?`<button type="button" class="obs-btn ghost" data-obs-delivery="all">${lfT('清除筛选','Clear filter')}</button>`:'',chart,{expand:true});
 }
 function obsOwnerRows(){
   const bag=new Map();

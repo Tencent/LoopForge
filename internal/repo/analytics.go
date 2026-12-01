@@ -463,7 +463,7 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 			if model != "" {
 				accumulateNode(models, model, model, nodeRun, nodeDuration, nodeComplete)
 			}
-			if nodeRun.Error != "" {
+			if nodeRun.Status == "failed" && nodeRun.Error != "" {
 				code := normalizeFailure(nodeRun.Error)
 				failureKey := nodeID + "\x00" + code
 				if failures[failureKey] == nil {
