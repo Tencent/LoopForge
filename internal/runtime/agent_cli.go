@@ -526,8 +526,11 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 		if options.ImageInput {
 			modelConfig["input"] = []string{"text", "image"}
 		}
+		// Pi resolves a configured apiKey as an environment variable name (or
+		// a "!command") and otherwise sends the text as-is, so the name is
+		// written bare: "$AGENTFLOW_CLI_API_KEY" reached the endpoint literally.
 		models, _ := json.MarshalIndent(map[string]any{"providers": map[string]any{"agentflow": map[string]any{
-			"baseUrl": baseURL, "api": api, "apiKey": "$" + agentCLIKeyEnv,
+			"baseUrl": baseURL, "api": api, "apiKey": agentCLIKeyEnv,
 			"models": []map[string]any{modelConfig},
 		}}}, "", "  ")
 		if err := writeAgentCLIFile(home, ".pi/agent/models.json", models); err != nil {
