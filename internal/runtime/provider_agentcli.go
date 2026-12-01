@@ -269,11 +269,14 @@ func agentCLICommand(kind string, o AgentCLICommandOptions, input *AgentCLIConve
 		}
 		argv = append(append(argv, extra...), promptArgs...)
 	case AgentCLIPi:
-		session := resume
-		if session == "" {
-			session = newAgentCLISessionID()
+		// Every turn is a new session unless it continues one. Pi saves it
+		// under its HOME (PI_CODING_AGENT_DIR); it has no flag that names a new
+		// session, and --session resolves existing ones only, so a fresh
+		// session must not pass an ID (Pi exits "No session found matching").
+		argv = []string{binary, "--mode", "json"}
+		if resume != "" {
+			argv = append(argv, "--session", resume)
 		}
-		argv = []string{binary, "--mode", "json", "--session-id", session}
 		if model != "" {
 			argv = append(argv, "--model", "agentflow/"+model)
 		}

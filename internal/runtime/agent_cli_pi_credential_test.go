@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -48,5 +49,25 @@ func TestAgentCLIPiCredentialNamesEnvVariable(t *testing.T) {
 	}
 	if strings.Contains(string(raw), "fixture-key") {
 		t.Fatalf("Pi models.json must not carry the key itself")
+	}
+}
+
+// Pi names new sessions itself and saves them under its HOME; --session only
+// resolves existing sessions. A new turn must not pass a session at all, and a
+// continued turn must use the flag Pi actually has.
+func TestAgentCLIPiSessionFlags(t *testing.T) {
+	fresh := AgentCLICommand(AgentCLIPi, AgentCLICommandOptions{Model: "deepseek-flash", Prompt: "hi"}).Argv
+	for _, bad := range []string{"--session-id", "--session"} {
+		if slices.Contains(fresh, bad) {
+			t.Fatalf("fresh Pi turn passes %s: %q", bad, fresh)
+		}
+	}
+	resumed := AgentCLICommand(AgentCLIPi, AgentCLICommandOptions{Model: "deepseek-flash", Prompt: "again", Resume: "session-1"}).Argv
+	if slices.Contains(resumed, "--session-id") {
+		t.Fatalf("resumed Pi turn uses the removed --session-id: %q", resumed)
+	}
+	i := slices.Index(resumed, "--session")
+	if i < 0 || i+1 >= len(resumed) || resumed[i+1] != "session-1" {
+		t.Fatalf("resumed Pi turn does not name its session: %q", resumed)
 	}
 }
