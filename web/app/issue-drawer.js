@@ -731,7 +731,7 @@ function conversationRepoCards(issue,data){
     const project=String(mr.project||''),repo=lower(mr.repository||project.split('/').pop());
     let card=cards.find(c=>(project&&lower(c.path)===lower(project))||lower(c.name)===repo);
     if(!card){card={name:mr.repository||project.split('/').pop()||'仓库',path:project,webUrl:'',work:'',base:'',mrs:[]};cards.push(card)}
-    const mrRoot=String(mr.url||'').match(/^(https?:\/\/.+?)\/(?:(?:-\/)?merge_requests|pull)\//)?.[1];
+    const mrRoot=String(mr.url||'').match(/^(https?:\/\/.+?)\/(?:(?:-\/)?merge_requests|pulls?)\//)?.[1];
     if(!card.webUrl&&mrRoot)card.webUrl=mrRoot;
     if(!card.path)card.path=project;
     card.mrs.push(mr);

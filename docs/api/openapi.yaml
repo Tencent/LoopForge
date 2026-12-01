@@ -1731,7 +1731,7 @@ paths:
               type: object
               required: [platform, addresses]
               properties:
-                platform: {type: string, enum: [github, gitlab, other]}
+                platform: {type: string, enum: [github, gitlab, gitea, other]}
                 addresses: {type: array, minItems: 1, items: {type: string}}
       responses:
         "200":
@@ -5511,7 +5511,7 @@ components:
           type: string
           example: "[fd00::2]:8443"
           description: Git hostname or IPv6 address. An IPv6 address with a port uses brackets.
-        platform: {type: string, enum: [github, gitlab, other]}
+        platform: {type: string, enum: [github, gitlab, gitea, other]}
     PlatformGitHTTPHost:
       type: object
       required: [host]

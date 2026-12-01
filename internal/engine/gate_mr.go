@@ -58,7 +58,7 @@ func (e *Engine) verifyRunMRs(run domain.Run, gitToken string, pending func(doma
 		if pushed.Ahead == 0 {
 			continue
 		}
-		project := strings.TrimSpace(rc.GongfengProjectID)
+		project := e.deliveryMRProject(run, rc)
 		if e.FindBranchMRsInto == nil || project == "" {
 			problems = append(problems, fmt.Sprintf("%s：托管平台不支持自动核验 MR，请人工确认已创建 %s → %s 的 MR", label, work, base))
 			unverifiable = true
@@ -82,6 +82,19 @@ func (e *Engine) verifyRunMRs(run domain.Run, gitToken string, pending func(doma
 		return fmt.Errorf("%w：%w", errMRUnverifiable, err)
 	}
 	return err
+}
+
+// deliveryMRProject is the MR project a run repository's PRs are looked up
+// in: its Gongfeng or GitHub project, else the Gitea project of an HTTPS
+// repository whose host the run's responsible user has a Gitea credential for.
+func (e *Engine) deliveryMRProject(run domain.Run, rc domain.RepositoryContext) string {
+	if project := strings.TrimSpace(rc.GongfengProjectID); project != "" {
+		return project
+	}
+	if e.ExternalMRProject == nil || rc.Provider != domain.RepositoryProviderHTTPS || rc.CloneURL == "" {
+		return ""
+	}
+	return e.ExternalMRProject(rc.CloneURL, run.ExecutionContext.ResponsibleUserID)
 }
 
 // mrCoverageProblem returns "" when one of mrs carries tip, else what is wrong.

@@ -80,6 +80,7 @@ type GitSSHKey struct {
 const (
 	GitPlatformGitHub = "github"
 	GitPlatformGitLab = "gitlab"
+	GitPlatformGitea  = "gitea"
 	GitPlatformOther  = "other"
 )
 
@@ -124,6 +125,8 @@ func (c GitHTTPCredential) APIBase() string {
 		return "https://" + c.Host + "/api/v3"
 	case GitPlatformGitLab:
 		return "https://" + c.Host + "/api/v4"
+	case GitPlatformGitea:
+		return "https://" + c.Host + "/api/v1"
 	default:
 		return ""
 	}
@@ -131,10 +134,13 @@ func (c GitHTTPCredential) APIBase() string {
 
 // APIAuthHeader is the header that authenticates the token against APIBase:
 // a bearer token for GitHub and GitLab OAuth tokens, PRIVATE-TOKEN for other
-// GitLab tokens.
+// GitLab tokens, and the "token" scheme that every Gitea version accepts.
 func (c GitHTTPCredentialSecret) APIAuthHeader() (string, string) {
 	if c.Platform == GitPlatformGitLab && c.Username != "oauth2" {
 		return "PRIVATE-TOKEN", c.Token
+	}
+	if c.Platform == GitPlatformGitea {
+		return "Authorization", "token " + c.Token
 	}
 	return "Authorization", "Bearer " + c.Token
 }
@@ -157,10 +163,10 @@ type GitHTTPExecutionCredential struct {
 	ExpiresAt time.Time `json:"expiresAt,omitempty"`
 }
 
-// NormalizeGitPlatform reports ok=false for a platform outside the three kinds.
+// NormalizeGitPlatform reports ok=false for a platform outside the known kinds.
 func NormalizeGitPlatform(raw string) (string, bool) {
 	switch p := strings.ToLower(strings.TrimSpace(raw)); p {
-	case GitPlatformGitHub, GitPlatformGitLab, GitPlatformOther:
+	case GitPlatformGitHub, GitPlatformGitLab, GitPlatformGitea, GitPlatformOther:
 		return p, true
 	default:
 		return "", false

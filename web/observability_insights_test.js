@@ -139,5 +139,7 @@ assert.equal(ctx.obsMRIsPR({project:'g',iid:9,url:'https://git.example.com/g/pul
 assert.equal(ctx.obsMRIsPR({project:'g',iid:9,url:'https://gitlab.com/o/pull-requests/repo/-/merge_requests/9'}),false);
 assert.equal(ctx.obsMRIsPR({project:'g',iid:9,url:'https://git.example.com/g/repo/merge_requests/9'}),false);
 assert.equal(ctx.obsMRIsPR({url:'https://github.com/o/r/pull/3/files'}),true);
+assert.equal(ctx.obsMRIsPR({project:'gitea:gitea.example.com/team/app',iid:57,url:'https://gitea.example.com/team/app/pulls/57'}),true);
+assert.equal(ctx.obsMRIsPR({url:'https://gitea.example.com/team/app/pulls'}),false);
 assert.equal(ctx.obsMRRefText({project:'g',iid:9,url:'https://git.example.com/g/pull/3/-/merge_requests/9'}),'g !9');
 assert.equal(ctx.obsMRRefText({project:'github:o/r',iid:3,url:'https://github.com/o/r/pull/3'}),'o/r #3');

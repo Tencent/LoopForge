@@ -183,12 +183,19 @@ func (s *Service) FindBranchMR(project, sourceBranch string) (domain.DeliveryMR,
 // caller can tell an earlier merged MR from one that carries the current tip.
 // It reads with the run's credentials: GitHub uses the token the run pushed
 // with, else the Owner of the run's project; Gongfeng uses the MCP binding of
-// the run's project.
+// the run's project; Gitea uses the responsible user's Gitea credential.
 func (s *Service) FindBranchMRsInto(q domain.BranchMRQuery) ([]domain.DeliveryMR, error) {
 	project := strings.TrimSpace(q.RemoteProject)
 	src, target := strings.TrimSpace(q.SourceBranch), strings.TrimSpace(q.TargetBranch)
 	if project == "" || src == "" || target == "" {
 		return nil, nil
+	}
+	if strings.HasPrefix(project, domain.MRProjectGitea) {
+		pulls, err := s.giteaBranchPulls(project, q.ResponsibleUserID, src, target)
+		if err != nil {
+			return nil, fmt.Errorf("以本轮责任人的 Gitea 令牌查询 PR 失败：%w", err)
+		}
+		return pulls, nil
 	}
 	if strings.HasPrefix(project, "github:") {
 		g, identity, err := s.githubClientForRun(project, q.ProjectID, q.GitToken)

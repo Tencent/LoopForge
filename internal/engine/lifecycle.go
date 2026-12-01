@@ -177,6 +177,7 @@ func orphanSettleStatus(reason string) string {
 
 // deliveryMRsFromRun resolves one delivery MR per run repository: Gongfeng
 // lookup by work branch first, MR-bearing artifacts of the same project next.
+// An HTTPS repository on a Gitea host is looked up as its Gitea project.
 func (e *Engine) deliveryMRsFromRun(run domain.Run) []domain.DeliveryMR {
 	run.Artifacts = append([]domain.Artifact(nil), run.Artifacts...)
 	for i, artifact := range run.Artifacts {
@@ -187,9 +188,16 @@ func (e *Engine) deliveryMRsFromRun(run domain.Run) []domain.DeliveryMR {
 			run.Artifacts[i] = stored
 		}
 	}
+	run.Repositories = e.withDeliveryMRProjects(run)
 	var byBranch func(domain.RepositoryContext) (domain.DeliveryMR, bool)
-	if e.FindBranchMR != nil {
+	if e.FindBranchMR != nil || e.FindBranchMRsInto != nil {
 		byBranch = func(rc domain.RepositoryContext) (domain.DeliveryMR, bool) {
+			if strings.HasPrefix(rc.GongfengProjectID, domain.MRProjectGitea) {
+				return e.giteaDeliveryMR(run, rc)
+			}
+			if e.FindBranchMR == nil {
+				return domain.DeliveryMR{}, false
+			}
 			mr, ok, err := e.FindBranchMR(rc.GongfengProjectID, rc.WorkBranch)
 			if err != nil {
 				log.Printf("resolve delivery MR run=%s project=%s branch=%s: %v", run.ID, rc.GongfengProjectID, rc.WorkBranch, err)
@@ -199,4 +207,52 @@ func (e *Engine) deliveryMRsFromRun(run domain.Run) []domain.DeliveryMR {
 		}
 	}
 	return domain.ResolveRunDeliveryMRs(run, byBranch)
+}
+
+// withDeliveryMRProjects copies the run repositories with the MR project they
+// are looked up in. Only this resolution sees a Gitea project: elsewhere an
+// empty project still means "no hosting adapter".
+func (e *Engine) withDeliveryMRProjects(run domain.Run) []domain.RepositoryContext {
+	repos := append([]domain.RepositoryContext(nil), run.RepositoryContexts()...)
+	for i := range repos {
+		if !repos[i].AlignOnly {
+			repos[i].GongfengProjectID = e.deliveryMRProject(run, repos[i])
+		}
+	}
+	return repos
+}
+
+// giteaDeliveryMR is the newest open or merged PR from the work branch into
+// the run's target branch, else the newest closed one.
+func (e *Engine) giteaDeliveryMR(run domain.Run, rc domain.RepositoryContext) (domain.DeliveryMR, bool) {
+	if e.FindBranchMRsInto == nil || strings.TrimSpace(rc.WorkBranch) == "" {
+		return domain.DeliveryMR{}, false
+	}
+	mrs, err := e.FindBranchMRsInto(domain.BranchMRQuery{ProjectID: run.ExecutionContext.ProjectID, RemoteProject: rc.GongfengProjectID, SourceBranch: rc.WorkBranch, TargetBranch: repositoryBaseBranch(rc), ResponsibleUserID: run.ExecutionContext.ResponsibleUserID})
+	if err != nil {
+		log.Printf("resolve delivery PR run=%s project=%s branch=%s: %v", run.ID, rc.GongfengProjectID, rc.WorkBranch, err)
+		return domain.DeliveryMR{}, false
+	}
+	var best domain.DeliveryMR
+	found, bestClosed := false, false
+	for _, mr := range mrs {
+		closed := deliveryMRState(mr) == "closed"
+		if found && (closed && !bestClosed || closed == bestClosed && mr.IID <= best.IID) {
+			continue
+		}
+		best, found, bestClosed = mr, true, closed
+	}
+	return best, found
+}
+
+// markSOPDelivery records a succeeded LOOP's MRs on its issue. Gitea PRs are
+// refreshed with a user's credential, so the responsible user registers them.
+func (e *Engine) markSOPDelivery(run domain.Run, deliveredAt time.Time) {
+	mrs := e.deliveryMRsFromRun(run)
+	_ = e.repo.MarkIssueDeliveredFromSOPMRs(run.ExecutionContext.IssueID, mrs, deliveredAt)
+	for _, mr := range mrs {
+		if strings.HasPrefix(mr.Project, domain.MRProjectGitea) {
+			_ = e.repo.SetMRDeliveryRegisteredBy(mr.Project, mr.IID, run.ExecutionContext.ResponsibleUserID)
+		}
+	}
 }

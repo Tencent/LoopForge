@@ -1414,7 +1414,7 @@ function obsMRIsPR(mr) {
     // Match the request at the end, including GitHub file and commit views.
     // A namespace such as /g/pull/8/-/merge_requests/3 still identifies an MR.
     return (url.protocol === 'http:' || url.protocol === 'https:') &&
-      /\/pull\/\d+(?:\/(?:files|changes|commits|checks)(?:\/[a-f\d]+)?)?\/?$/i.test(url.pathname);
+      /\/pulls?\/\d+(?:\/(?:files|changes|commits|checks)(?:\/[a-f\d]+)?)?\/?$/i.test(url.pathname);
   } catch {
     return false;
   }

@@ -732,6 +732,7 @@ const GIT_ADD_OPTIONS=[
   {id:'gitToken',name:'GitHub',logo:'github',monochrome:true},
   {id:'gitlab',name:'GitLab',logo:'gitlab',monochrome:true},
   {id:'github',name:'GitHub Enterprise',logo:'github',monochrome:true},
+  {id:'gitea',name:'Gitea',icon:'branch'},
   {id:'other',name:'其他 Git',icon:'globe'},
   {id:'gitSshKey',name:'Git SSH',icon:'key'},
 ];
