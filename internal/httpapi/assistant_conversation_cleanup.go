@@ -21,6 +21,9 @@ func (h *assistantHandlers) deleteConversation(userID int64, id string) error {
 		h.settleDeletedConversation(conv)
 		h.queueConversationAttachments(conv)
 	}
+	if h.engine != nil {
+		h.engine.TeardownConversationPreviews(id)
+	}
 	return nil
 }
 

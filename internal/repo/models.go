@@ -488,23 +488,24 @@ func (runPreviewRow) TableName() string { return "run_previews" }
 // previewEnvironmentRow is one compose preview environment (requirement ×
 // repository). ponytail: admin_password is plain text, sandbox previews only.
 type previewEnvironmentRow struct {
-	ID            string     `gorm:"column:id;primaryKey;size:64"`
-	ProjectID     string     `gorm:"column:project_id;size:64;not null;default:''"`
-	IssueID       string     `gorm:"column:issue_id;index:idx_preview_envs_issue;size:64;not null;default:''"`
-	RepositoryID  string     `gorm:"column:repository_id;size:64;not null;default:''"`
-	RunnerID      string     `gorm:"column:runner_id;size:64;not null;default:''"`
-	LastRunID     string     `gorm:"column:last_run_id;index:idx_preview_envs_run;size:64;not null;default:''"`
-	Branch        string     `gorm:"column:branch;size:255;not null;default:''"`
-	SHA           string     `gorm:"column:sha;size:64;not null;default:''"`
-	Status        string     `gorm:"column:status;index:idx_preview_envs_status;size:32;not null;default:''"`
-	URL           string     `gorm:"column:url;size:1024;not null;default:''"`
-	AdminPassword string     `gorm:"column:admin_password;size:128;not null;default:''"`
-	LastError     string     `gorm:"column:last_error;type:text"`
-	ClaimNonce    string     `gorm:"column:claim_nonce;size:32;not null;default:''"` // attempt holding the deploying/destroying claim
-	DeployedAt    *time.Time `gorm:"column:deployed_at"`
-	DestroyedAt   *time.Time `gorm:"column:destroyed_at"`
-	Created       *time.Time `gorm:"column:created_at"`
-	Updated       *time.Time `gorm:"column:updated_at"`
+	ID             string     `gorm:"column:id;primaryKey;size:64"`
+	ProjectID      string     `gorm:"column:project_id;size:64;not null;default:''"`
+	IssueID        string     `gorm:"column:issue_id;index:idx_preview_envs_issue;size:64;not null;default:''"`
+	ConversationID string     `gorm:"column:conversation_id;index:idx_preview_envs_conversation;size:64;not null;default:''"`
+	RepositoryID   string     `gorm:"column:repository_id;size:64;not null;default:''"`
+	RunnerID       string     `gorm:"column:runner_id;size:64;not null;default:''"`
+	LastRunID      string     `gorm:"column:last_run_id;index:idx_preview_envs_run;size:64;not null;default:''"`
+	Branch         string     `gorm:"column:branch;size:255;not null;default:''"`
+	SHA            string     `gorm:"column:sha;size:64;not null;default:''"`
+	Status         string     `gorm:"column:status;index:idx_preview_envs_status;size:32;not null;default:''"`
+	URL            string     `gorm:"column:url;size:1024;not null;default:''"`
+	AdminPassword  string     `gorm:"column:admin_password;size:128;not null;default:''"`
+	LastError      string     `gorm:"column:last_error;type:text"`
+	ClaimNonce     string     `gorm:"column:claim_nonce;size:32;not null;default:''"` // attempt holding the deploying/destroying claim
+	DeployedAt     *time.Time `gorm:"column:deployed_at"`
+	DestroyedAt    *time.Time `gorm:"column:destroyed_at"`
+	Created        *time.Time `gorm:"column:created_at"`
+	Updated        *time.Time `gorm:"column:updated_at"`
 }
 
 func (previewEnvironmentRow) TableName() string { return "preview_environments" }

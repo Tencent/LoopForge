@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"agentflow/internal/domain"
@@ -26,6 +27,27 @@ func (e *Engine) claimPreviewEnvironmentDeploy(ctx context.Context, env domain.P
 		return current, false, err
 	}
 	return e.repo.ClaimPreviewEnvironmentDeploy(env, nonce, time.Now().Add(-composePreviewDeployStale))
+}
+
+// movePreviewEnvironment is the deferred form of claimPreviewEnvironmentDeploy
+// for a claim answered before the old host was cleaned: it tears the
+// environment down there and claims want. A failure marks the record failed
+// with the reason, still on the old runner, so the conversation sees why.
+func (e *Engine) movePreviewEnvironment(ctx context.Context, want domain.PreviewEnvironment, nonce string) (domain.PreviewEnvironment, error) {
+	moved, claimed, err := e.claimPreviewEnvironmentDeploy(ctx, want, nonce)
+	if err == nil && !claimed {
+		err = fmt.Errorf("预览环境 %s 正在部署或销毁，完成后再发布", want.ID)
+	}
+	if err != nil {
+		if current, ok := e.repo.PreviewEnvironment(want.ID); ok && current.RunnerID != want.RunnerID {
+			if markErr := e.repo.MarkPreviewEnvironmentFailed(want.ID, current.RunnerID, err.Error()); markErr != nil {
+				log.Printf("compose preview %s: %v", want.ID, markErr)
+			}
+			moved, _ = e.repo.PreviewEnvironment(want.ID)
+		}
+		return moved, err
+	}
+	return moved, nil
 }
 
 // teardownOnPreviousHost synchronously tears env down on the runner recorded

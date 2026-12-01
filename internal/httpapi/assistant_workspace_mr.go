@@ -128,7 +128,7 @@ func (h *assistantHandlers) registerTurnDeliveries(ctx context.Context, s *Agent
 			heads[head] = true
 		}
 		for _, remote := range checkout.Remotes {
-			host, path, ok := remoteRepository(remote)
+			host, path, ok := gitwork.RemoteRepository(remote)
 			if !ok || count >= turnDeliveryRepoMax || slices.Contains(repos[host], path) {
 				continue
 			}
@@ -198,31 +198,6 @@ func (h *assistantHandlers) registerTurnDeliveries(ctx context.Context, s *Agent
 		return fmt.Sprintf("已新建需求 %s「%s」并登记 %s，合入后需求自动完成。", issue.ID, truncateRunes(issue.Title, 60), strings.Join(links, "、"))
 	}
 	return fmt.Sprintf("已把 %s 登记到需求 %s「%s」，合入后需求自动完成。", strings.Join(links, "、"), issue.ID, truncateRunes(issue.Title, 60))
-}
-
-// remoteRepository reads the HTTPS host and repository path of an HTTPS or
-// SSH remote; the host's API is HTTPS whichever protocol Git uses.
-func remoteRepository(remote string) (host, path string, ok bool) {
-	remote = withoutURLUserinfo(remote)
-	if host, ok = gitwork.HTTPSRemoteHost(remote); ok {
-		u, err := url.Parse(remote)
-		if err != nil {
-			return "", "", false
-		}
-		path = u.Path
-	} else if parsed, err := gitwork.ParseSSHRemote(remote); err == nil {
-		if host, err = gitwork.HTTPSHostScope(parsed.Host); err != nil {
-			return "", "", false
-		}
-		path = parsed.Path
-	} else {
-		return "", "", false
-	}
-	path = strings.TrimSuffix(strings.Trim(path, "/"), ".git")
-	if strings.Count(path, "/") < 1 || strings.Contains(path, "..") {
-		return "", "", false
-	}
-	return host, path, true
 }
 
 func sortedKeys[V any](m map[string]V) []string {
@@ -395,13 +370,4 @@ func gitHostGet(ctx context.Context, client *http.Client, cred domain.GitHTTPCre
 		return fmt.Errorf("%s returned HTTP %d", cred.Host, res.StatusCode)
 	}
 	return json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(out)
-}
-
-func withoutURLUserinfo(raw string) string {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.User == nil {
-		return raw
-	}
-	u.User = nil
-	return u.String()
 }

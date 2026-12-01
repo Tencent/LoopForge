@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/gitwork"
 	"agentflow/internal/repo"
 )
 
@@ -120,5 +121,90 @@ func TestComposePreviewSweepWithoutHostUsesRecordedRunner(t *testing.T) {
 	}
 	if tasks := fake.dispatched(); len(tasks) != 1 || tasks[0].RunnerID != "old-host" {
 		t.Fatalf("tasks = %+v", tasks)
+	}
+}
+
+// A conversation publish whose environment still lives on a previous preview
+// host answers deploying at once; the teardown there and the deploy on the
+// new host happen in the background. An unreachable old host leaves the
+// environment failed, still recorded on it, with the reason.
+func TestConversationPreviewMovesFromOldHostInBackground(t *testing.T) {
+	e, st := cvEEngine(t)
+	cfg := previewTestConfig()
+	e.SetComposePreview(cfg)
+	oldHost := domain.Runner{ID: "old-host", Status: domain.RunnerStatusOffline, RunnerVersion: domain.RunnerVersionComposePreview}
+	for _, r := range []domain.Runner{{ID: cfg.RunnerID, Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionComposePreview}, oldHost} {
+		if err := st.PutRunner(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bare, withSHA, _ := previewTestRepo(t)
+	gate := make(chan struct{}, 4)
+	fake := startFakePreviewRunner(t, e, func(task domain.RunnerTask) (string, string, string) {
+		<-gate
+		status := domain.PreviewEnvReady
+		if task.Action == domain.RunnerTaskActionPreviewTeardown {
+			status = domain.PreviewEnvDestroyed
+		}
+		raw, _ := json.Marshal(domain.RunnerPreviewResult{Status: status, SHA: task.Preview.SHA, Leftover: &domain.RunnerPreviewLeftover{}})
+		return domain.RunnerTaskSuccess, string(raw), ""
+	})
+	run := domain.Run{ID: "ws-move", Kind: domain.RunKindWorkspace, Status: "waiting", Nodes: map[string]*domain.NodeRun{},
+		ExecutionContext: domain.TelemetryContext{ProjectID: "proj", ResponsibleUserID: 1}}
+	if err := st.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	root := cloneAt(t, bare, "with")
+	req := ConversationPreviewRequest{ConversationID: "conv-move", ProjectID: "proj", WorkspaceRunID: run.ID, RequesterID: 1,
+		Repositories: []domain.RepositoryContext{{RepositoryID: "repo-a", Name: "repo-a", CloneURL: bare, BaseBranch: "main", DefaultBranch: "main"}},
+		Checkouts: func(ctx context.Context, _ domain.Run) ([]gitwork.Checkout, error) { return gitwork.Checkouts(ctx, root), nil }}
+	envID := domain.PreviewEnvID("conv-move", "repo-a")
+	seed := func() {
+		t.Helper()
+		if err := repo.SeedPreviewEnvironment(st, domain.PreviewEnvironment{ID: envID, ProjectID: "proj", ConversationID: "conv-move", RepositoryID: "repo-a", RunnerID: oldHost.ID, LastRunID: run.ID, Status: domain.PreviewEnvReady, AdminPassword: "pw"}, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := context.Background()
+
+	// Old host offline: the request still answers deploying, the background
+	// marks the environment failed on the old host and dispatches nothing.
+	seed()
+	res, err := e.StartConversationPreview(ctx, req)
+	if err != nil || len(res.Items) != 1 || res.Items[0].Status != domain.PreviewEnvDeploying || res.Items[0].RunnerID != cfg.RunnerID {
+		t.Fatalf("offline start = %+v %v", res, err)
+	}
+	failed := waitPreviewStatus(t, e, envID, domain.PreviewEnvFailed)
+	if failed.RunnerID != oldHost.ID || !strings.Contains(failed.LastError, "旧预览主机 old-host 上的环境") || !strings.Contains(failed.LastError, "尚未清理") || len(fake.dispatched()) != 0 {
+		t.Fatalf("offline move = %+v, %d tasks", failed, len(fake.dispatched()))
+	}
+
+	// Old host online: the request returns before the teardown runs.
+	oldHost.Status = domain.RunnerStatusOnline
+	if err := st.PutRunner(oldHost); err != nil {
+		t.Fatal(err)
+	}
+	seed()
+	start := time.Now()
+	res, err = e.StartConversationPreview(ctx, req)
+	if err != nil || len(res.Items) != 1 || res.Items[0].Status != domain.PreviewEnvDeploying || time.Since(start) > 5*time.Second {
+		t.Fatalf("online start = %+v %v", res, err)
+	}
+	gate <- struct{}{} // teardown on the old host
+	gate <- struct{}{} // deploy on the new host
+	var ready domain.PreviewEnvironment
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if ready, _ = st.PreviewEnvironment(envID); ready.RunnerID == cfg.RunnerID && ready.Status == domain.PreviewEnvReady {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("not moved: %+v", ready)
+		}
+	}
+	tasks := fake.dispatched()
+	if ready.RunnerID != cfg.RunnerID || ready.SHA != withSHA || ready.AdminPassword != "pw" || len(tasks) != 2 ||
+		tasks[0].Action != domain.RunnerTaskActionPreviewTeardown || tasks[0].RunnerID != oldHost.ID ||
+		tasks[1].Action != domain.RunnerTaskActionPreviewDeploy || tasks[1].RunnerID != cfg.RunnerID {
+		t.Fatalf("moved env = %+v tasks = %+v", ready, tasks)
 	}
 }

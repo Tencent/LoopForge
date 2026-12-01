@@ -1,6 +1,9 @@
 package gitwork
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestHTTPSHostScope(t *testing.T) {
 	cases := map[string]string{
@@ -79,6 +82,27 @@ func TestHTTPSRemoteHost(t *testing.T) {
 		got, ok := HTTPSRemoteHost(remote)
 		if ok != (want != "") || got != want {
 			t.Errorf("HTTPSRemoteHost(%q) = %q, %v; want %q", remote, got, ok, want)
+		}
+	}
+}
+
+func TestRemoteRepositoryMatchesAcrossProtocols(t *testing.T) {
+	want := func(remote string) {
+		t.Helper()
+		host, path, ok := RemoteRepository(remote)
+		if !ok || host != "github.com" || !strings.EqualFold(path, "org/repo") {
+			t.Fatalf("%s = %q %q %v", remote, host, path, ok)
+		}
+	}
+	for _, remote := range []string{
+		"https://github.com/org/repo.git", "https://github.com/Org/Repo", "https://x-access-token:tok@github.com/org/repo.git",
+		"ssh://git@github.com/org/repo", "ssh://git@github.com/org/repo.git", "git@github.com:org/repo", "git@github.com:org/repo.git",
+	} {
+		want(remote)
+	}
+	for _, remote := range []string{"https://github.com.evil.example/org/repo.git", "git@github.com.evil.example:org/repo.git", "ssh://git@evil.example/github.com/org/repo"} {
+		if host, path, ok := RemoteRepository(remote); ok && host == "github.com" && path == "org/repo" {
+			t.Fatalf("lookalike %s matched", remote)
 		}
 	}
 }

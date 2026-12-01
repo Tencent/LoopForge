@@ -332,6 +332,8 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	api.botIdentities = &botIdentityHandlers{deps: d, publicURL: api.notifications.service.PublicURL}
 	asst := &assistantHandlers{deps: d, runnerControls: runnerControls, sourceRoot: assistantSourceRoot(), notifications: api.notifications, identities: api.botIdentities, attachmentSweepWake: make(chan struct{}, 1)}
 	api.runs.assistant = asst
+	api.previewEnvs.assistant = asst
+	api.previewEnvs.runs = api.runs
 	api.runners.assistant = asst
 	api.schedule.assistant = asst
 	api.notifications.service.GenerateReport = asst.generateSOPReport
@@ -610,6 +612,8 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.PUT("/api/runners/:id/preview-host", api.previewHost.set)
 	g.DELETE("/api/runners/:id/preview-host", api.previewHost.clear)
 	g.POST("/api/runners/:id/preview-host/rotate-secret", api.previewHost.rotate)
+	g.GET("/api/assistant/sessions/:id/preview-envs", api.previewEnvs.conversationEnvs)
+	g.POST("/api/assistant/sessions/:id/preview-envs", api.previewEnvs.deployConversation)
 	g.GET("/api/runs/:id/stream", api.stream.streamRun)
 
 	// --- sync & schedule ---

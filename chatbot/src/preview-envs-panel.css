@@ -1,0 +1,116 @@
+/* "预览" view of the conversation side panel: publish button and compose
+ * preview environment cards (PreviewEnvsPanel.jsx). */
+.preview-envs-panel {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 16px 16px;
+}
+.preview-envs-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.preview-envs-panel button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 7px;
+  font-size: 12px;
+}
+.preview-envs-panel button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.preview-env-primary {
+  height: 28px;
+  padding: 0 10px;
+  color: var(--surface);
+  background: var(--text);
+}
+.preview-env-danger {
+  height: 26px;
+  padding: 0 10px;
+  color: #fff;
+  background: var(--error);
+}
+.preview-env-link {
+  height: 26px;
+  padding: 0 6px;
+  color: var(--muted);
+}
+.preview-env-link:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+.preview-envs-notice,
+.preview-envs-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.preview-envs-notice.is-error,
+.preview-env-error {
+  color: var(--error);
+}
+.preview-env-list {
+  display: grid;
+  gap: 10px;
+}
+.preview-env-card {
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--surface);
+  font-size: 12px;
+}
+.preview-env-card header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.preview-env-card dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 10px;
+  margin: 0;
+}
+.preview-env-card dt {
+  color: var(--muted);
+}
+.preview-env-card dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.preview-env-card .preview-env-error {
+  margin: 0;
+}
+.preview-env-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.preview-env-badge {
+  border-radius: 999px;
+  padding: 1px 8px;
+  color: var(--muted);
+  background: var(--subtle);
+  font-size: 11px;
+}
+.preview-env-badge[data-tone="success"] {
+  color: #15803d;
+}
+.preview-env-badge[data-tone="error"] {
+  color: var(--error);
+}
+.preview-env-badge[data-tone="info"],
+.preview-env-badge[data-tone="warn"] {
+  color: var(--accent);
+}

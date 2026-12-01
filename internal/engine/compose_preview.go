@@ -19,6 +19,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
 	"agentflow/internal/previewenv"
+	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 )
 
@@ -259,46 +260,72 @@ func composePreviewRepositories(run domain.Run) []domain.RepositoryContext {
 	return out
 }
 
+// composePreviewOwner says on whose behalf environments are deployed: the
+// requirement, conversation and run they belong to, and the user whose Git
+// credentials fetch the code.
+type composePreviewOwner struct {
+	ProjectID      string
+	IssueID        string
+	ConversationID string // set for conversation deploys
+	RunID          string // last_run_id and the run telemetry goes to
+	NodeID         string // telemetry node; empty for conversations
+	UserID         int64
+}
+
+// envID keys environments by requirement, then conversation, then run, so
+// a conversation bound to a requirement shares the SOP's environment and URL.
+func (o composePreviewOwner) envID(repositoryID string) string {
+	key := strings.TrimSpace(o.IssueID)
+	if key == "" {
+		key = strings.TrimSpace(o.ConversationID)
+	}
+	if key == "" {
+		key = o.RunID
+	}
+	return domain.PreviewEnvID(key, repositoryID)
+}
+
+// composePreviewTarget is one pushed work branch head to deploy.
+type composePreviewTarget struct {
+	Repo   domain.RepositoryContext
+	Branch string
+	SHA    string
+}
+
+// composePreviewClaim is an environment this attempt holds as deploying.
+type composePreviewClaim struct {
+	Env    domain.PreviewEnvironment
+	Nonce  string
+	Target composePreviewTarget
+	// Move is set when the environment still lives on a previous preview
+	// host and the claim was deferred: completeComposePreview tears it
+	// down there and claims Move before deploying (conversation publishes,
+	// which must not wait for a teardown inside the request).
+	Move *domain.PreviewEnvironment
+}
+
 // deployComposePreviews deploys each pushed repository whose commit carries
 // the compose file and returns the node output. Every repository is tried;
 // any failure fails the node after the others were attempted.
 // ponytail: repositories deploy one after another; run them in parallel if
 // multi-repository previews become common.
 func (e *Engine) deployComposePreviews(ctx context.Context, run domain.Run, nodeID string, cfg ComposePreviewConfig, runner domain.Runner, heads []domain.RunnerWorkBranchHead) (string, error) {
-	composeFile := run.WorkflowSnapshot.Preview.ComposeFileOrDefault()
+	owner := composePreviewOwner{ProjectID: run.ExecutionContext.ProjectID, IssueID: strings.TrimSpace(run.ExecutionContext.IssueID), RunID: run.ID, NodeID: nodeID, UserID: run.ExecutionContext.ResponsibleUserID}
 	headByRepo := map[string]domain.RunnerWorkBranchHead{}
 	for _, head := range heads {
 		headByRepo[head.RepositoryID] = head
 	}
-	skip := func(lines *[]string, rc domain.RepositoryContext, reason string) {
-		*lines = append(*lines, fmt.Sprintf("- %s：已跳过，%s", rc.Name, reason))
-		e.observe(run.ID, nodeID, domain.TelemetryEvent{Category: "preview", Name: "preview.env.skipped", Phase: "finish", Message: rc.Name + "：" + reason, Attributes: map[string]any{"repositoryId": rc.RepositoryID}})
-	}
+	// Lines follow repository order, as before the shared deploy step.
 	var lines, failures []string
+	composeFile := run.WorkflowSnapshot.Preview.ComposeFileOrDefault()
 	for _, rc := range composePreviewRepositories(run) {
 		head, ok := headByRepo[rc.RepositoryID]
 		if !ok || strings.TrimSpace(head.Head) == "" {
-			skip(&lines, rc, "工作分支没有改动")
+			lines = append(lines, e.skipComposePreview(owner, rc, "工作分支没有改动"))
 			continue
 		}
-		found, err := e.composeFileAt(ctx, run, rc, composeFile)
-		if err != nil {
-			failures = append(failures, fmt.Sprintf("%s：读取 %s 失败：%v", rc.Name, composeFile, err))
-			continue
-		}
-		if !found {
-			skip(&lines, rc, "提交 "+shortSHA(head.Head)+" 中没有 "+composeFile)
-			continue
-		}
-		env, err := e.deployComposePreview(ctx, run, nodeID, cfg, runner, rc, head.Head, composeFile)
-		if err != nil {
-			failures = append(failures, fmt.Sprintf("%s：%v", rc.Name, err))
-			continue
-		}
-		// The admin password stays out of run-level views (node output,
-		// events, upstream handoff); project readers get it from the
-		// preview environment card.
-		lines = append(lines, fmt.Sprintf("- %s：%s（%s，管理员账号 %s，密码见预览环境卡片）", rc.Name, env.URL, shortSHA(env.SHA), PreviewAdminUser))
+		deployed, failed := e.deployComposePreviewTargets(ctx, owner, cfg, runner, []composePreviewTarget{{Repo: rc, Branch: writableWorkBranch(rc), SHA: head.Head}}, composeFile)
+		lines, failures = append(lines, deployed...), append(failures, failed...)
 	}
 	if len(failures) > 0 {
 		return "", fmt.Errorf("Compose 预览部署失败：%s", strings.Join(failures, "；"))
@@ -309,42 +336,121 @@ func (e *Engine) deployComposePreviews(ctx context.Context, run domain.Run, node
 	return "# 预览环境\n\n" + strings.Join(lines, "\n") + "\n", nil
 }
 
-// deployComposePreview upserts one environment as deploying, dispatches
-// preview_deploy and records the outcome. The env id, URL and admin password
-// survive reruns of the same requirement and repository.
-func (e *Engine) deployComposePreview(ctx context.Context, run domain.Run, nodeID string, cfg ComposePreviewConfig, runner domain.Runner, rc domain.RepositoryContext, sha, composeFile string) (domain.PreviewEnvironment, error) {
-	owner := strings.TrimSpace(run.ExecutionContext.IssueID)
-	if owner == "" {
-		owner = run.ID
+func (e *Engine) skipComposePreview(owner composePreviewOwner, rc domain.RepositoryContext, reason string) string {
+	e.observe(owner.RunID, owner.NodeID, domain.TelemetryEvent{Category: "preview", Name: "preview.env.skipped", Phase: "finish", Message: rc.Name + "：" + reason, Attributes: map[string]any{"repositoryId": rc.RepositoryID}})
+	return fmt.Sprintf("- %s：已跳过，%s", rc.Name, reason)
+}
+
+// deployComposePreviewTargets deploys pushed heads one after another:
+// claimComposePreview then completeComposePreview, the two steps the SOP
+// node and conversation deploys share. It returns one line per deployed or
+// skipped repository and one per failure.
+func (e *Engine) deployComposePreviewTargets(ctx context.Context, owner composePreviewOwner, cfg ComposePreviewConfig, runner domain.Runner, targets []composePreviewTarget, composeFile string) (lines, failures []string) {
+	for _, t := range targets {
+		claim, skip, err := e.claimComposePreview(ctx, owner, cfg, runner, t, composeFile)
+		switch {
+		case err != nil:
+			failures = append(failures, fmt.Sprintf("%s：%v", t.Repo.Name, err))
+			continue
+		case skip != "":
+			lines = append(lines, e.skipComposePreview(owner, t.Repo, skip))
+			continue
+		}
+		env, err := e.completeComposePreview(ctx, owner, cfg, runner, claim, composeFile)
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("%s：%v", t.Repo.Name, err))
+			continue
+		}
+		lines = append(lines, composePreviewLine(t.Repo.Name, env))
 	}
-	envID := domain.PreviewEnvID(owner, rc.RepositoryID)
+	return lines, failures
+}
+
+// composePreviewLine describes a deployed environment. The admin password
+// stays out of it: lines reach node output, events, upstream handoff and
+// conversation tool results; project readers get it from the card.
+func composePreviewLine(name string, env domain.PreviewEnvironment) string {
+	return fmt.Sprintf("- %s：%s（%s，管理员账号 %s，密码见预览环境卡片）", name, env.URL, shortSHA(env.SHA), PreviewAdminUser)
+}
+
+// claimComposePreview checks that the pushed branch carries composeFile and
+// claims the environment as deploying. A missing compose file is a skip
+// reason, not an error. The env id, URL and admin password survive reruns
+// of the same requirement (or conversation) and repository.
+func (e *Engine) claimComposePreview(ctx context.Context, owner composePreviewOwner, cfg ComposePreviewConfig, runner domain.Runner, t composePreviewTarget, composeFile string) (composePreviewClaim, string, error) {
+	found, err := e.composeFileAt(ctx, owner.UserID, t.Repo, t.Branch, composeFile)
+	if err != nil {
+		return composePreviewClaim{}, "", fmt.Errorf("读取 %s 失败：%w", composeFile, err)
+	}
+	if !found {
+		return composePreviewClaim{}, "提交 " + shortSHA(t.SHA) + " 中没有 " + composeFile, nil
+	}
+	envID := owner.envID(t.Repo.RepositoryID)
 	password, err := randomHex(12)
 	if err != nil {
-		return domain.PreviewEnvironment{}, err
+		return composePreviewClaim{}, "", err
 	}
 	// The nonce identifies this attempt: a later attempt of the same run
 	// may take the claim over, and then this attempt's outcome is dropped.
 	nonce, err := randomHex(16)
 	if err != nil {
-		return domain.PreviewEnvironment{}, err
+		return composePreviewClaim{}, "", err
 	}
-	env, claimed, err := e.claimPreviewEnvironmentDeploy(ctx, domain.PreviewEnvironment{
-		ID: envID, ProjectID: run.ExecutionContext.ProjectID, IssueID: strings.TrimSpace(run.ExecutionContext.IssueID),
-		RepositoryID: rc.RepositoryID, RunnerID: runner.ID, LastRunID: run.ID, Branch: writableWorkBranch(rc),
+	want := domain.PreviewEnvironment{
+		ID: envID, ProjectID: owner.ProjectID, IssueID: strings.TrimSpace(owner.IssueID), ConversationID: owner.ConversationID,
+		RepositoryID: t.Repo.RepositoryID, RunnerID: runner.ID, LastRunID: owner.RunID, Branch: t.Branch,
 		URL: cfg.URL(envID), AdminPassword: password,
-	}, nonce)
+	}
+	var env domain.PreviewEnvironment
+	var claimed bool
+	if owner.ConversationID != "" {
+		env, claimed, err = e.repo.ClaimPreviewEnvironmentDeploy(want, nonce, time.Now().Add(-composePreviewDeployStale))
+		if errors.Is(err, repo.ErrPreviewEnvOnOtherRunner) {
+			// Answer deploying now; the old host is cleaned in the background.
+			shown := want
+			shown.Status, shown.CreatedAt, shown.UpdatedAt = domain.PreviewEnvDeploying, env.CreatedAt, time.Now()
+			shown.AdminPassword = env.AdminPassword
+			return composePreviewClaim{Env: shown, Nonce: nonce, Target: t, Move: &want}, "", nil
+		}
+	} else {
+		env, claimed, err = e.claimPreviewEnvironmentDeploy(ctx, want, nonce)
+	}
 	if err != nil {
-		return env, err
+		return composePreviewClaim{}, "", err
 	}
 	if !claimed {
 		busy := "部署"
 		if env.Status == domain.PreviewEnvDestroying {
 			busy = "销毁"
 		}
-		return env, fmt.Errorf("预览环境 %s 正在%s，稍后重试本节点", envID, busy)
+		retry := "稍后重试本节点"
+		if owner.ConversationID != "" {
+			retry = "完成后再发布"
+		}
+		return composePreviewClaim{}, "", PreviewEnvBusyError{Message: fmt.Sprintf("预览环境 %s 正在%s，%s", envID, busy, retry)}
 	}
-	e.observe(run.ID, nodeID, domain.TelemetryEvent{Category: "preview", Name: "preview.env.deploying", Phase: "start", Message: rc.Name + " → " + env.URL, Attributes: map[string]any{"envId": envID, "sha": sha, "runnerId": runner.ID}})
-	userID := run.ExecutionContext.ResponsibleUserID
+	return composePreviewClaim{Env: env, Nonce: nonce, Target: t}, "", nil
+}
+
+// PreviewEnvBusyError is a deploy refused because the environment is being
+// deployed or torn down by another operation.
+type PreviewEnvBusyError struct{ Message string }
+
+func (e PreviewEnvBusyError) Error() string { return e.Message }
+
+// completeComposePreview dispatches preview_deploy for a claimed environment
+// and records the outcome while the claim still holds.
+func (e *Engine) completeComposePreview(ctx context.Context, owner composePreviewOwner, cfg ComposePreviewConfig, runner domain.Runner, claim composePreviewClaim, composeFile string) (domain.PreviewEnvironment, error) {
+	if claim.Move != nil {
+		moved, err := e.movePreviewEnvironment(ctx, *claim.Move, claim.Nonce)
+		if err != nil {
+			return moved, err
+		}
+		claim.Env = moved
+	}
+	env, rc, sha := claim.Env, claim.Target.Repo, claim.Target.SHA
+	envID := env.ID
+	e.observe(owner.RunID, owner.NodeID, domain.TelemetryEvent{Category: "preview", Name: "preview.env.deploying", Phase: "start", Message: rc.Name + " → " + env.URL, Attributes: map[string]any{"envId": envID, "sha": sha, "runnerId": runner.ID}})
 	useSSH := rc.Provider == domain.RepositoryProviderSSH || gitwork.IsSSHReference(rc.CloneURL)
 	task := domain.RunnerTask{
 		ID:          fmt.Sprintf("rt-%d-%s-deploy", time.Now().UnixNano(), envID),
@@ -354,7 +460,7 @@ func (e *Engine) deployComposePreview(ctx context.Context, run domain.Run, nodeI
 		Workspace:   "preview/" + envID,
 		Status:      domain.RunnerTaskQueued,
 		MaxAttempts: 1,
-		Invocation: &domain.RunnerInvocation{GitHTTPUserID: userID, Repositories: []domain.RunnerRepository{{
+		Invocation: &domain.RunnerInvocation{GitHTTPUserID: owner.UserID, Repositories: []domain.RunnerRepository{{
 			RepositoryID: rc.RepositoryID, Name: rc.Name, CloneURL: rc.CloneURL, Ref: env.Branch, WorkBranch: env.Branch, UseSSH: useSSH,
 		}}},
 		Preview: &domain.RunnerPreviewSpec{
@@ -367,7 +473,7 @@ func (e *Engine) deployComposePreview(ctx context.Context, run domain.Run, nodeI
 		},
 	}
 	if useSSH {
-		task.Invocation.GitSSHUserID = userID
+		task.Invocation.GitSSHUserID = owner.UserID
 	}
 	final, err := e.runPreviewTask(ctx, task, composePreviewDeployTimeout)
 	if err == nil {
@@ -377,21 +483,28 @@ func (e *Engine) deployComposePreview(ctx context.Context, run domain.Run, nodeI
 		}
 		env.Status, env.SHA, env.LastError = domain.PreviewEnvReady, sha, ""
 	} else {
+		// Compose output and container logs may echo the injected
+		// password; keep it out of last_error, node output and tools.
+		err = errors.New(redactPreviewPassword(err.Error(), env.AdminPassword))
 		env.Status, env.LastError = domain.PreviewEnvFailed, err.Error()
 	}
 	// Written even when the node context was cancelled while waiting, but
-	// only while this run still holds the deploying claim.
-	if ok, finishErr := e.repo.FinishPreviewEnvironmentDeploy(envID, nonce, env.Status, env.SHA, env.LastError); finishErr != nil {
+	// only while this attempt still holds the deploying claim.
+	if ok, finishErr := e.repo.FinishPreviewEnvironmentDeploy(envID, claim.Nonce, env.Status, env.SHA, env.LastError); finishErr != nil {
 		if err == nil {
 			err = finishErr
 		}
 	} else if !ok {
-		log.Printf("compose preview %s: deploy outcome of run %s dropped, the environment was claimed by another operation", envID, run.ID)
+		log.Printf("compose preview %s: deploy outcome of run %s dropped, the environment was claimed by another operation", envID, owner.RunID)
 		if err == nil {
-			err = fmt.Errorf("预览环境 %s 在部署期间被其他操作接管，请重试本节点", envID)
+			retry := "请重试本节点"
+			if owner.ConversationID != "" {
+				retry = "请重新发布"
+			}
+			err = fmt.Errorf("预览环境 %s 在部署期间被其他操作接管，%s", envID, retry)
 		}
 	}
-	e.observe(run.ID, nodeID, domain.TelemetryEvent{Category: "preview", Name: "preview.env." + env.Status, Phase: "finish", Message: rc.Name + " → " + env.URL, Attributes: map[string]any{"envId": envID, "sha": env.SHA}})
+	e.observe(owner.RunID, owner.NodeID, domain.TelemetryEvent{Category: "preview", Name: "preview.env." + env.Status, Phase: "finish", Message: rc.Name + " → " + env.URL, Attributes: map[string]any{"envId": envID, "sha": env.SHA}})
 	return env, err
 }
 
@@ -418,14 +531,11 @@ func (e *Engine) runPreviewTask(ctx context.Context, task domain.RunnerTask, tim
 	return final, nil
 }
 
-// composeFileAt reports whether the pushed work branch of rc carries file.
+// composeFileAt reports whether the pushed branch of rc carries file.
 // It fetches only the branch tip's trees into a scratch repository, so it
 // works whether the run's checkout lives here or on an execution machine.
-func (e *Engine) composeFileAt(ctx context.Context, run domain.Run, rc domain.RepositoryContext, file string) (bool, error) {
-	userID := run.ExecutionContext.ResponsibleUserID
-	ctx = withRunGitCredentials(ctx, runtime.RunCredentials{GitHTTPCredentials: e.repo.GitHTTPCredentialSecrets(ctx, userID)})
-	ctx = gitwork.WithSSHKeys(e.withSSHKnownHosts(ctx), e.repo.GitSSHKeysForRemotes(userID, sshRepositoryURLs([]domain.RepositoryContext{rc})))
-	ctx = withRepositoryGit(ctx, rc)
+func (e *Engine) composeFileAt(ctx context.Context, userID int64, rc domain.RepositoryContext, branch, file string) (bool, error) {
+	ctx = e.previewGitContext(ctx, userID, rc)
 	dir, err := os.MkdirTemp("", "lf-compose-check-")
 	if err != nil {
 		return false, err
@@ -434,7 +544,7 @@ func (e *Engine) composeFileAt(ctx context.Context, run domain.Run, rc domain.Re
 	if _, err := gitwork.C(ctx, dir, "init", "-q"); err != nil {
 		return false, err
 	}
-	if _, err := gitwork.C(ctx, dir, "fetch", "-q", "--depth=1", "--filter=blob:none", rc.CloneURL, "refs/heads/"+writableWorkBranch(rc)); err != nil {
+	if _, err := gitwork.C(ctx, dir, "fetch", "-q", "--depth=1", "--filter=blob:none", rc.CloneURL, "refs/heads/"+branch); err != nil {
 		return false, explainGitAuthFailure(err, true)
 	}
 	out, err := gitwork.C(ctx, dir, "ls-tree", "--name-only", "FETCH_HEAD", "--", file)
@@ -442,6 +552,21 @@ func (e *Engine) composeFileAt(ctx context.Context, run domain.Run, rc domain.Re
 		return false, err
 	}
 	return strings.TrimSpace(out) != "", nil
+}
+
+// previewGitContext carries userID's Git credentials for reading rc.
+func (e *Engine) previewGitContext(ctx context.Context, userID int64, rc domain.RepositoryContext) context.Context {
+	ctx = withRunGitCredentials(ctx, runtime.RunCredentials{GitHTTPCredentials: e.repo.GitHTTPCredentialSecrets(ctx, userID)})
+	ctx = gitwork.WithSSHKeys(e.withSSHKnownHosts(ctx), e.repo.GitSSHKeysForRemotes(userID, sshRepositoryURLs([]domain.RepositoryContext{rc})))
+	return withRepositoryGit(ctx, rc)
+}
+
+// redactPreviewPassword replaces password in text with ***.
+func redactPreviewPassword(text, password string) string {
+	if password == "" {
+		return text
+	}
+	return strings.ReplaceAll(text, password, "***")
 }
 
 func randomHex(n int) (string, error) {
@@ -529,11 +654,16 @@ func (e *Engine) teardownPreviewEnvironment(ctx context.Context, env domain.Prev
 // requirement is done/cancelled/closed or deleted, or its delivery MRs were
 // all merged or closed. The MR rule is skipped while the environment's last
 // run is still active, since a rerun of a reopened requirement can still
-// carry the old MR state. Environments without a requirement are only
-// destroyed by hand. A failed lookup skips the environment this round.
+// carry the old MR state. Environments of a conversation without a
+// requirement follow conversationPreviewDue; other environments without a
+// requirement are only destroyed by hand. A failed lookup skips the
+// environment this round.
 func (e *Engine) previewTeardownDue(env domain.PreviewEnvironment) bool {
-	if env.IssueID == "" || env.Status == domain.PreviewEnvDestroyed {
+	if env.Status == domain.PreviewEnvDestroyed {
 		return false
+	}
+	if env.IssueID == "" {
+		return env.ConversationID != "" && e.conversationPreviewDue(env, time.Now())
 	}
 	exists, err := e.repo.IssueExists(env.IssueID)
 	if err != nil {

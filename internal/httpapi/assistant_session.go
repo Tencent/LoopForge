@@ -181,6 +181,9 @@ func (h *assistantHandlers) archiveSession(c *gin.Context) {
 		c.JSON(404, gin.H{"error": err.Error()})
 		return
 	}
+	if *body.Archived && h.engine != nil {
+		h.engine.TeardownConversationPreviews(c.Param("id"))
+	}
 	c.JSON(200, gin.H{"ok": true})
 }
 
