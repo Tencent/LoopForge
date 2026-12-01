@@ -1,7 +1,14 @@
+import { EXECUTORS, personalEngineConfigured } from "./engines.js";
+
 // Personal credentials configured under 个人配置 → 个人凭证. Field names match
 // the inputs there so the parent page can scroll to and focus the right card.
 // Keep the rules in sync with credentialHint in web/app/access.js.
+const agentCLIFields = EXECUTORS.filter(({ id }) => !["codebuddy", "codex", "claude-code"].includes(id))
+  .map(({ id, label }) => [`agentCli.${id}`, id === "cursor" ? "Cursor CLI" : label]);
+
 export const CREDENTIALS = {
+  executors: "执行器",
+  ...Object.fromEntries(agentCLIFields.map(([field, name]) => [field, `${name} API Key`])),
   codeBuddyApiKey: "CodeBuddy API Key",
   codexApiKey: "Codex API Key",
   claudeCodeApiKey: "Claude Code API Key",
@@ -137,6 +144,10 @@ export const CREDENTIAL_GUIDES = {
 // credentialGuide points the CodeBuddy link at the key page of the edition
 // the credential owner has selected.
 export function credentialGuide(field, owner) {
+  if (field === "executors") return { steps: ["在个人配置中添加要使用的执行器，再重试"] };
+  if (field?.startsWith("agentCli.") && Object.hasOwn(CREDENTIALS, field)) {
+    return { steps: [`到「个人配置 → ${CREDENTIALS[field]}」检查凭据，保存后重试`] };
+  }
   const guide = CREDENTIAL_GUIDES[field];
   if (!guide || field !== "codeBuddyApiKey") return guide || null;
   const env =
@@ -145,12 +156,20 @@ export function credentialGuide(field, owner) {
   return { ...guide, url: env.keyUrl, link: `打开 CodeBuddy ${env.label}创建 Key` };
 }
 
+export function credentialFieldConfigured(user, field) {
+  if (field === "executors") return EXECUTORS.some(({ id }) => personalEngineConfigured(user, id));
+  if (field.startsWith("agentCli.")) return personalEngineConfigured(user, field.slice("agentCli.".length));
+  return Boolean(user?.[`${field}Configured`]);
+}
+
 const RULES = [
+  ["executors", /配置至少一个 CLI 的凭据|选择已配置个人凭据的执行器/],
+  ...agentCLIFields.map(([field, name]) => [field, new RegExp(`\\b${name}[^。\\n]{0,20}API Key`, "i")]),
   ["codexApiKey", /Codex[^。\n]{0,16}API Key/i],
   ["claudeCodeApiKey", /Claude Code[^。\n]{0,16}API Key/i],
   [
     "codeBuddyApiKey",
-    /CodeBuddy[^。\n]{0,20}(API Key|Key|凭据)|拒绝了你的 API Key/i,
+    /CodeBuddy[^。\n]{0,20}(API Key|Key|凭据)/i,
   ],
   [
     "gitSshKey",
@@ -202,6 +221,6 @@ export function openCredentialSettings(field, sshRemote, { returnToQuickAccess =
     settings.hash = "/settings/executors/quick-access";
     location.assign(settings);
   } else {
-    location.href = credential === "executors" ? "/#/settings/executors" : "/#/settings";
+    location.href = credential === "executors" ? "/#/settings/executors" : credential ? `/#/settings/credential/${encodeURIComponent(credential)}` : "/#/settings";
   }
 }

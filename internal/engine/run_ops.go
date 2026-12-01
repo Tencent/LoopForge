@@ -16,9 +16,10 @@ func (e *Engine) persistControlDecision(runID string, r domain.Run, expected ...
 		r.CancelRequested = false
 		r.PauseRequested = false
 	}
-	// pause_requested is not part of the run snapshot write. Clear it whenever
-	// the decision itself released the pause, including a group that stays
-	// waiting because nothing was in flight.
+	// pause_requested/cancel_requested are not part of PutRun's snapshot write.
+	// When expected is provided, PutRunAtRevision clears them atomically inside
+	// the same revision-guarded transaction; only unguarded PutRun needs an
+	// explicit ClearRunControl.
 	if len(expected) == 0 && !r.PauseRequested && !r.CancelRequested {
 		if err := e.repo.ClearRunControl(runID); err != nil {
 			return err
@@ -318,6 +319,15 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 	}
 	reset := descendants(wf, target)
 	reset[target] = true
+	if req.NodeID != "" && req.NodeID != target {
+		if descendants(wf, req.NodeID)[target] {
+			return fmt.Errorf("reject target %s is downstream of %s", target, req.NodeID)
+		}
+		reset[req.NodeID] = true
+	}
+	if !workflowUpstreamSucceeded(wf, r, target) {
+		return fmt.Errorf("reject target %s has unfinished upstream nodes", target)
+	}
 	overlayLatestNodeBindings(e.repo, &r, reset)
 	var stale []string
 	interrupted := map[string]bool{}
@@ -329,9 +339,11 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 				// attempt is abandoned, and the rerun must count as a new attempt
 				// rather than continue the interrupted one.
 				interrupted[id] = true
-				nr.Activity = ""
 			}
 			nr.Status = "pending"
+			nr.Activity = ""
+			nr.ResumeSessionID = ""
+			nr.GateResult = nil
 			nr.Error = ""
 			nr.Output = ""
 			nr.ChildRunID = ""
