@@ -3,6 +3,7 @@ package engine
 import (
 	"agentflow/internal/domain"
 	"agentflow/internal/runtime"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -216,7 +217,12 @@ func (e *Engine) freezeAvailableArtifacts(runID string, node domain.WorkflowNode
 	if !ok {
 		return nil
 	}
-	var outputs nodeOutputs = workspaceOutputs(workspace)
+	var outputs nodeOutputs = archivedWorkspaceOutputs{
+		workspaceOutputs: workspaceOutputs(workspace),
+		save: func(id string, body io.Reader) (domain.ArtifactBlob, error) {
+			return e.repo.SaveArtifactBlob(context.Background(), runID, id, body)
+		},
+	}
 	recovered := []string(nil)
 	if reported != nil {
 		outputs = reported
@@ -296,7 +302,7 @@ func collectArtifactsMode(outputs nodeOutputs, run domain.Run, node domain.Workf
 	contracts := node.ArtifactOutputs
 	out := make([]domain.Artifact, 0, len(contracts)+2)
 	if len(contracts) == 0 && !bestEffort {
-		out = append(out, newArtifact(run.ID, node.ID, attempt, "result", "result.md", "text/markdown", []byte(output)))
+		out = append(out, newArtifact(run.ID, node.ID, attempt, "result", "result.md", "text/markdown", boundArtifactPayload([]byte(output))))
 	}
 	contractTargets := []domain.RepositoryContext{{}}
 	if normalizeExecutionScope(node.ExecutionScope) == domain.ExecutionScopeRepositories {
@@ -353,6 +359,10 @@ func collectArtifactsMode(outputs nodeOutputs, run domain.Run, node domain.Workf
 		if len(patch) == 0 {
 			continue
 		}
+		if len(patch) > domain.MaxSOPArtifactBytes {
+			warn(fmt.Sprintf("跳过超大仓库变更清单 %s（%d 字节，超过 %d 字节上限）", rc.WorkspaceDir, len(patch), domain.MaxSOPArtifactBytes))
+			continue
+		}
 		name := "repository.patch"
 		if rc.WorkspaceDir != "" {
 			name = fmt.Sprintf("repository-%s.patch", rc.WorkspaceDir)
@@ -365,9 +375,21 @@ func collectArtifactsMode(outputs nodeOutputs, run domain.Run, node domain.Workf
 		if bestEffort {
 			return nil, nil
 		}
-		out = append(out, newArtifact(run.ID, node.ID, attempt, "result", "result.md", "text/markdown", []byte(output)))
+		out = append(out, newArtifact(run.ID, node.ID, attempt, "result", "result.md", "text/markdown", boundArtifactPayload([]byte(output))))
 	}
 	return out, nil
+}
+
+func boundArtifactPayload(body []byte) []byte {
+	if len(body) <= domain.MaxSOPArtifactBytes {
+		return body
+	}
+	const notice = "\n\n... [truncated: exceeded 20 MiB artifact limit]\n"
+	limit := domain.MaxSOPArtifactBytes - len(notice)
+	if limit < 0 {
+		limit = 0
+	}
+	return append(append([]byte(nil), body[:limit]...), notice...)
 }
 
 func reportedArtifactBlob(outputs nodeOutputs, rel string) (domain.ArtifactBlob, bool) {

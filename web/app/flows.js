@@ -164,6 +164,9 @@ function renderFlowHeader(){
 function renderWorkflowMeta(){
   const workflows=catalogWorkflows();
   const wf=state.workflow;
+  const browserVerification=$('#workflowBrowserVerification');
+  browserVerification.checked=!!wf?.browserVerification;
+  browserVerification.disabled=flowReadOnly(wf);
   if(typeof renderWorkflowProjectCredentials==='function')renderWorkflowProjectCredentials(wf);
   // Generic templates and an unsaved AI draft are not in the project LOOP list.
   // Keep the open workflow selected while it is being previewed.
@@ -426,7 +429,7 @@ function bindNodeRename(input){
     if(commit&&n&&name&&name!==n.name){flowHistory.record();n.name=name;dirty()}
     renderCanvas();if(state.selectedNode===id)renderProperties();
   };
-  input.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter'){e.preventDefault();done(true)}else if(e.key==='Escape'){e.preventDefault();done(false)}});
+  input.addEventListener('keydown',e=>{e.stopPropagation();if(e.isComposing||e.keyCode===229)return;if(e.key==='Enter'){e.preventDefault();done(true)}else if(e.key==='Escape'){e.preventDefault();done(false)}});
   input.addEventListener('blur',()=>done(true));
   input.addEventListener('pointerdown',e=>e.stopPropagation());
 }

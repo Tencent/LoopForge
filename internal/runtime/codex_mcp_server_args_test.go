@@ -156,3 +156,27 @@ func TestCodexApprovesOnlyInjectedGateTool(t *testing.T) {
 		})
 	}
 }
+
+// Codex skips an env_http_headers variable whose value is blank, so an
+// explicit empty header must travel as a static http_headers entry.
+func TestCodexConfigArgsSendsBlankHeadersStatically(t *testing.T) {
+	t.Setenv("AGENTFLOW_MCP_USERNAME", "")
+	servers := []domain.MCPServerDefinition{{
+		ID: "docs", Transport: "http", URL: "https://mcp.example/x",
+		Headers: map[string]string{"Authorization": "Bearer token", "X-Empty": "", "X-Space": " "},
+	}}
+	args, headerEnv, err := codexConfigArgs("", nil, servers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := strings.Join(args, "\n")
+	if !strings.Contains(config, `mcp_servers.docs.http_headers={ "X-Empty" = "", "X-Space" = " " }`) {
+		t.Fatalf("blank headers must be static: %v", args)
+	}
+	if !strings.Contains(config, `mcp_servers.docs.env_http_headers={ "Authorization" = "AGENTFLOW_CODEX_MCP_HEADER_1" }`) {
+		t.Fatalf("non-blank header must stay in the environment: %v", args)
+	}
+	if !reflect.DeepEqual(headerEnv, map[string]string{"AGENTFLOW_CODEX_MCP_HEADER_1": "Bearer token"}) {
+		t.Fatalf("header environment = %v", headerEnv)
+	}
+}

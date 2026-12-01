@@ -370,7 +370,7 @@ describe("QuickAccessWizard", () => {
     expect(await screen.findByText("快速接入已完成")).toBeInTheDocument();
     expect(writeMock).toHaveBeenCalledWith(
       "/api/sandboxes",
-      expect.objectContaining({ driver: "local" }),
+      expect.objectContaining({ driver: "native" }),
       "PUT",
     );
     expect(writeMock).toHaveBeenCalledWith(
@@ -382,6 +382,9 @@ describe("QuickAccessWizard", () => {
         defaultBranch: "main",
       }),
     );
+    const roleWrites = writeMock.mock.calls.filter(([path]) => path === "/api/agents");
+    expect(roleWrites).toHaveLength(7);
+    for (const [, role] of roleWrites) expect(role.executorId).toBeFalsy();
     mockState.failClone = false;
   });
 });
@@ -437,6 +440,28 @@ describe("QuickAccessWizard repository permission (#122)", () => {
     expect(screen.getByRole("tab", { name: /新建项目/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByPlaceholderText("https://github.com/owner/repo")).toHaveValue("https://github.com/team/repo");
     expect(screen.queryByRole("note")).toBeNull();
+    apiMock.mockReset();
+  });
+
+  test("creating a project without binding a repository leaves the previous project's default behind", async () => {
+    apiMock.mockImplementation(async (path) => {
+      if (path === "/api/projects") return [welcome];
+      if (path === "/api/users") return [member];
+      if (path === "/api/repositories") return [{id: "previous-repo", projectId: welcome.id, name: "previous"}];
+      if (path === "/api/workflows") return [{id:"generic-backend-delivery", name:"通用后端交付 LOOP", generic:true, nodes:[]}];
+      return [];
+    });
+    writeMock.mockClear();
+    const action = userEvent.setup();
+    renderWizard();
+    await openProjectStep(action);
+    await action.click(screen.getByRole("tab", {name:/新建项目/}));
+    await action.type(screen.getByPlaceholderText("例如：智能网关"), "new-workspace");
+    await action.click(screen.getByRole("switch", {name:"添加或绑定代码仓库"}));
+    await action.click(screen.getByRole("button", {name:"下一步"}));
+    await action.click(screen.getByRole("button", {name:"完成接入"}));
+    expect(await screen.findByText("快速接入已完成")).toBeInTheDocument();
+    expect(writeMock).toHaveBeenCalledWith("/api/projects", expect.objectContaining({id:"new-workspace", defaultRepositoryId:""}), "PUT");
     apiMock.mockReset();
   });
 
