@@ -859,6 +859,12 @@ func (r *CatalogRepo) PutScheduleJob(v domain.ScheduleJob) error {
 			v.CreatedAt = now
 		}
 		v.UpdatedAt = now
+		v.NextRunAt = nil
+		if v.Enabled && (old.ID == "" || !old.Enabled) {
+			v.EnabledAt = now
+		} else {
+			v.EnabledAt = old.EnabledAt
+		}
 		if strings.TrimSpace(v.Cron) == "" && v.IntervalSec < 30 {
 			v.IntervalSec = 30
 		}
@@ -897,8 +903,13 @@ func (r *CatalogRepo) SetScheduleJobEnabled(id string, enabled bool) (domain.Sch
 		if err := json.Unmarshal(row.Payload, &out); err != nil {
 			return err
 		}
+		now := time.Now().UTC()
+		if enabled && !out.Enabled {
+			out.EnabledAt = now
+		}
 		out.Enabled = enabled
-		out.UpdatedAt = time.Now().UTC()
+		out.UpdatedAt = now
+		out.NextRunAt = nil
 		flag := 0
 		if enabled {
 			flag = 1

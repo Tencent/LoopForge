@@ -180,18 +180,18 @@ const homeStarters = [
     description: "提供最低限度的鉴权与仓库，用默认角色与 LOOP 立即开始。",
     steps: ["鉴权", "仓库", "默认 LOOP"],
   },
-  // New users asked how to hook up a test environment and how roles and LOOPs
+  // New users asked how to set up where agents run and how roles and LOOPs
   // work; these two cards start a guided conversation instead of dropping them
   // on a settings page.
   {
     id: "environment",
     icon: "terminal",
     tone: "violet",
-    title: "接入测试环境",
+    title: "配置运行环境",
     description: "助手先查执行机器、镜像和沙箱，再按缺口一步步带你配好。",
     steps: ["执行机器", "镜像", "沙箱"],
     prompt:
-      "带我一步步接入测试环境：先查看当前项目已有的执行机器、容器镜像、环境脚本和沙箱，告诉我还缺什么、按什么顺序配、每一步在哪里操作；能由你提交的配置，直接起草出来给我。",
+      "带我一步步配置运行环境（执行机器、镜像和沙箱）：先查看当前项目已有的执行机器、容器镜像、环境脚本和沙箱，告诉我还缺什么、按什么顺序配、每一步在哪里操作；能由你提交的配置，直接起草出来给我。",
   },
   {
     id: "sop",
