@@ -2147,6 +2147,8 @@ function rememberOpenWorkflow(){
 async function selectProject(projectId){
   const select=$('#projectSwitcher');
   if(!await confirmAssetLeave()){if(select)select.value=state.projectFilter||'';return false}
+  const switchDetail=activeViewName()==='projects'&&state.projectAdminDetailId&&state.projectAdminDetailId!==projectId;
+  if(switchDetail&&!await confirmDiscardProjectDraft()){if(select)select.value=state.projectFilter||'';return false}
   if(select)select.value=projectId;
   const frame=$('#chatNextFrame');
   if(frame?.contentWindow)frame.contentWindow.postMessage({type:'agentflow-project-context',projectId},location.origin);
@@ -2159,6 +2161,13 @@ async function selectProject(projectId){
   if(state.currentView==='projectCredentials')loadProjectCredentialsPage();
   resetListPages();
   syncWorkflowToProject();
+  if(switchDetail){
+    const tab=state.projectAdminTab;
+    resetProjectAdminDetail();
+    const target=(state.data.projects||[]).find(p=>p.id===projectId&&!p.restricted);
+    if(target){state.projectAdminDetailId=target.id;state.projectAdminTab=tab}
+    history.pushState({paDetail:!!target},'',projectAdminHash(target?.id,tab));
+  }
   renderProjectSwitcher();renderIssues();renderSync();renderProjectAdmin();
   renderSOPCatalog();renderAgents();renderAssets();renderMCPManagement();renderRuns();renderWorkflowMeta();
   renderApprovals(true);
