@@ -3,6 +3,19 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { loadApp, settle } from '../lib/load-app.mjs';
 
+test('global search finds a requirement by its displayed key after a cold start', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.get('/api/issues', [{id:'refund', projectId:'support', number:17, title:'Refund handoff'}]);
+  app.evaluate(`state.data.projects=[{id:'support',key:'CARE'}];state.data.issues=[];openCommandPalette()`);
+  app.document.querySelector('#commandSearch').value = 'care-17';
+  app.evaluate('renderCommandResults()');
+  await settle(5);
+  const result = app.document.querySelector('#commandResults button');
+  assert.match(result.textContent, /Refund handoff/);
+  assert.match(result.textContent, /CARE-17/);
+});
+
 test('token management renders client specs, revealed prompts, and credential hints', async (t) => {
   const app = await loadApp();
   t.after(app.close);
