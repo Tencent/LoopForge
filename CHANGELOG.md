@@ -2,10 +2,12 @@
 
 Platform releases use `vX.Y.Z` tags. This fork (goodloris/LoopForge) publishes `ghcr.io/goodloris/loopforge` from 0.5.0 on; 0.4.0 and earlier were published upstream as `ghcr.io/tencent/loopforge`. LoopForge Local packages use `local-vX.Y.Z` tags and are published by manually running the `release-local` workflow.
 
-## 0.10.0 — Compose preview environments, runner re-registration fix
+## Unreleased — next release (version TBD, candidate 0.10.0; ships after the upstream sync)
 
-**Upgrading an existing installation (from 0.9.0)**:
-1. `git checkout v0.10.0 && ./start.sh pull`. Nothing has to run before the platform starts: startup AutoMigrate creates the new `preview_environments` and `compose_preview_hosts` tables and adds the nullable `runners.preview_host` column. No existing row is rewritten.
+> Placeholder, to be written once `sync/upstream-v0.4.2` → `v0.4.3` → `upstream/main` are merged (see the release checklist §1.5): PostgreSQL ports of the 17 upstream MySQL-only migrations; `041_native_sandbox_inline_assets` drops `dockerfiles`/`environments` and runs automatically on `./start.sh pull` (back up first); new required `AGENTFLOW_CREDENTIAL_KEYS` / `AGENTFLOW_PROJECT_CREDENTIAL_KEY`; SOP → LOOP terminology (`043_loop_terminology`); admission slots kept for an hour before reclaim (upstream policy); IM Bot from upstream #1114; runner version after the sync; project-member read access. The step "nothing has to run before the platform starts" below holds for the fork changes only and must be re-checked then.
+
+**Upgrading an existing installation (from 0.9.0), fork changes**:
+1. `git checkout v<version> && ./start.sh pull`. Nothing has to run before the platform starts: startup AutoMigrate creates the new `preview_environments` and `compose_preview_hosts` tables and adds the nullable `runners.preview_host` column. No existing row is rewritten.
 2. Optional: `046_preview_environments.sql` and `047_compose_preview_host.sql` are the same DDL for operators who manage the schema by hand. Both are idempotent (`CREATE TABLE IF NOT EXISTS`, columns added only when missing), so running them before or after startup, or twice, is safe.
    - MySQL: `docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge loopforge' < migrations/046_preview_environments.sql` (then the same with `047_compose_preview_host.sql`)
    - PostgreSQL: `docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U loopforge -d loopforge < migrations/postgres/046_preview_environments.sql` (then `047_compose_preview_host.sql`)
