@@ -64,6 +64,7 @@ const assistantSOPDesignerSystemPrompt = `你是 LoopForge LOOP 设计器里的�
 节点规则：
 - agent 节点必须绑定可用角色列表里已有的 agentId，并写清这个节点要做什么的 prompt；需要新角色时先提交角色草稿。人工确认用 approval，确定的脚本任务用 script。
 - script 节点必须带非空脚本；sop 节点必须填 sopWorkflowId，且不能引用正在编辑的这条 LOOP。
+- script 节点默认在 Run 工作区根目录执行，绑定的代码仓库检出在它的子目录里。要在代码仓库里执行的脚本（安装依赖、测试、构建、git 等）必须设 "executionScope":"repositories"，平台会在每个仓库根目录各执行一次，不要在脚本里猜仓库目录或手写 cd；只处理报告和产物的脚本用 "executionScope":"run"。
 - 平台节点「构建静态站点」不在角色列表里：id 固定为 af-preview-build，agentId 为 af-preview-builder。当前画布或参考 LOOP 有它时必须保留它、它的连线和 preview 字段，除非用户明确要求去掉前端预览。
 连线规则：edges 用 {"source","target","when":"success"} 按成功路径连线，可以并行分支再汇合；流程必须是有向无环图，不能连成环，返工用节点自身的打回设置（rejectTo），不要用回连的边。
 ` + assistantModePresentationPrompt + `

@@ -6092,6 +6092,10 @@ components:
           enum: [shell, python]
         script:
           type: string
+        executionScope:
+          type: string
+          enum: [run, repositories]
+          description: Where a script node runs. run (the default) starts once at the Run workspace root, where bound repositories are checked out in subdirectories; use it for reports and artifacts. repositories runs the script once inside each bound repository checkout; use it for installs, tests, builds and git commands.
         command:
           type: string
           deprecated: true
