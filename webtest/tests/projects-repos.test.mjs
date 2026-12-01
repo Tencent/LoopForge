@@ -85,6 +85,33 @@ test('project identity, filtering, payload validation, and project form behavior
   assert.equal(app.evaluate(`state.data.projects[0].description`), 'Updated project scope');
 });
 
+test('switching the active project retargets the open settings form and its actions', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    state.data.projects.push({...state.data.projects[0], id:'second', name:'Second project'});
+    state.projectFilter='project-1';
+    switchView('projects');
+    openProjectAdminDetail('project-1','members');
+  `);
+  const form = app.document.querySelector('#projectAdminForm');
+  assert.equal(await app.evaluate("selectProject('second')"), true);
+  assert.equal(app.window.location.hash, '#/projects/second/members');
+  assert.equal(form.dataset.projectFor, 'second');
+  assert.equal(form.querySelector('[data-project-delete]').dataset.projectDelete, 'second');
+
+  form.elements.description.value = 'Unsaved description';
+  form.elements.description.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  app.evaluate('afConfirm=async()=>false');
+  assert.equal(await app.evaluate("selectProject('project-1')"), false);
+  assert.equal(app.evaluate('state.projectFilter'), 'second');
+  assert.equal(form.elements.description.value, 'Unsaved description');
+  app.evaluate('afConfirm=async()=>true');
+  assert.equal(await app.evaluate("selectProject('')"), true);
+  assert.equal(app.window.location.hash, '#/projects');
+  assert.equal(app.document.querySelector('#projectDetailView').hidden, true);
+});
+
 test('repository drawer detects Git SSH URLs and persists a default repository', async (t) => {
   const app = await loadApp();
   t.after(app.close);
