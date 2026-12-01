@@ -74,22 +74,30 @@ func TestCodexSeatbeltNodePreservesMCPApprovals(t *testing.T) {
 			useDaemon: true, disableHooks: true, linkedWorktree: true, trust: "trusted",
 		})
 	})
+	t.Run("runner daemon native starts with a linked worktree as its workspace", func(t *testing.T) {
+		runCodexSeatbeltApprovalFixture(t, binary, codexSeatbeltFixture{
+			useDaemon: true, disableHooks: true, linkedWorktree: true, worktreeAsWorkspace: true, trust: "trusted",
+		})
+	})
 }
 
 type codexSeatbeltFixture struct {
 	useDaemon, disableHooks, linkedWorktree   bool
 	workspaceInsideWorktree, workspaceSymlink bool
 	projectCredential                         bool
+	worktreeAsWorkspace                       bool
 	trust                                     string
 }
 
 func runCodexSeatbeltApprovalFixture(t *testing.T, binary string, fixture codexSeatbeltFixture) {
 	t.Helper()
 	useDaemon, disableHooks, trust := fixture.useDaemon, fixture.disableHooks, fixture.trust
+	gateEnabled := !fixture.linkedWorktree || fixture.worktreeAsWorkspace
 	const model = "seatbelt-approval-test"
 	const header = "loopforge-approval-fixture"
 	const workspaceFile = "seatbelt-approval.txt"
 	const gatePath = ".agentflow/gate-results/approval-probe/attempt-1.json"
+	const gitProbe = ".agentflow/worktree-git-check.log"
 	tools := []string{"explicit_prompt", "default_prompt", "read_only", "explicit_approve"}
 	mcpTools := make([]map[string]any, 0, len(tools))
 	for _, name := range tools {
@@ -114,11 +122,14 @@ func runCodexSeatbeltApprovalFixture(t *testing.T, binary string, fixture codexS
 	if useDaemon {
 		write = `test "$LOOPFORGE_PROFILE_FIXTURE" = inherited && ` + write
 	}
+	if fixture.worktreeAsWorkspace {
+		write = "git check-ignore -v -- .agentflow/.gitignore > " + gitProbe + " 2>&1 && " + write
+	}
 	steps := []action{{name: "shell", args: write}}
 	for _, name := range tools {
 		steps = append(steps, action{namespace: "mcp__fixture", name: name, args: "{}"})
 	}
-	if !fixture.linkedWorktree {
+	if gateEnabled {
 		steps = append(steps, action{"mcp__agentflow_gate", "submit_gate_result", "{\"decision\":\"pass\",\"reason\":\"fixture approved\"}"})
 	}
 
@@ -228,7 +239,9 @@ func runCodexSeatbeltApprovalFixture(t *testing.T, binary string, fixture codexS
 		runGit("-c", "user.name=LoopForge Fixture", "-c", "user.email=fixture@example.invalid",
 			"commit", "--allow-empty", "-qm", "Init")
 		runGit("worktree", "add", "--detach", "-q", checkout, "HEAD")
-		if fixture.workspaceInsideWorktree {
+		if fixture.worktreeAsWorkspace {
+			workspace = checkout
+		} else if fixture.workspaceInsideWorktree {
 			workspace = filepath.Join(checkout, "node")
 			if err := os.Mkdir(workspace, 0o700); err != nil {
 				t.Fatal(err)
@@ -280,10 +293,12 @@ func runCodexSeatbeltApprovalFixture(t *testing.T, binary string, fixture codexS
 	if trust != "" {
 		inv.Executor.Args = append(inv.Executor.Args, "--trust")
 	}
-	if fixture.linkedWorktree {
+	if fixture.linkedWorktree && !fixture.worktreeAsWorkspace {
 		if !fixture.workspaceInsideWorktree {
 			inv.Executor.Args = append(inv.Executor.Args, "--cd=linked")
 		}
+	}
+	if !gateEnabled {
 		inv.GateResultPath = ""
 	}
 	home := filepath.Join(workspace, ".agentflow", "private-home", "codex", ".codex")
@@ -307,8 +322,11 @@ func runCodexSeatbeltApprovalFixture(t *testing.T, binary string, fixture codexS
 		// that the explicit CLI override above must take precedence over.
 		base := "model = \"base\"\n" + saved + "[shell_environment_policy]\nexclude = ['LOOPFORGE_PROFILE_FIXTURE']\n" +
 			"set = {LOOPFORGE_PROFILE_FIXTURE = 'inherited'}\n[mcp_servers.fixture.http_headers]\nX-Base = \"base\"\n"
-		profileConfig := "model = " + strconv.Quote(model) + "\n[shell_environment_policy.filters]\nLOOPFORGE_PROFILE_FIXTURE = 'include'\n" +
-			"[mcp_servers.fixture.http_headers]\nX-Profile = \"profile\"\n" +
+		profileConfig := "model = " + strconv.Quote(model) + "\n[shell_environment_policy.filters]\nLOOPFORGE_PROFILE_FIXTURE = 'include'\n"
+		if fixture.worktreeAsWorkspace {
+			profileConfig += "PATH = 'include'\n"
+		}
+		profileConfig += "[mcp_servers.fixture.http_headers]\nX-Profile = \"profile\"\n" +
 			"[mcp_servers.fixture.tools.explicit_prompt]\napproval_mode = \"approve\"\n"
 		if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(base), 0o600); err != nil {
 			t.Fatal(err)
@@ -366,6 +384,10 @@ func runCodexSeatbeltApprovalFixture(t *testing.T, binary string, fixture codexS
 			requests.Load(), unexpectedRequests.Load(), output)
 	}
 	if data, err := os.ReadFile(filepath.Join(checkout, workspaceFile)); err != nil || string(data) != "seatbelt-ok" {
+		if fixture.worktreeAsWorkspace {
+			diagnostic, probeErr := os.ReadFile(filepath.Join(workspace, gitProbe))
+			t.Logf("sandbox Git check: %s (%v)", diagnostic, probeErr)
+		}
 		t.Fatalf("workspace write = %q, %v\n%s", data, err, output)
 	}
 	repositoryHookAllowed := !disableHooks && trust == "trusted"
@@ -385,7 +407,7 @@ func runCodexSeatbeltApprovalFixture(t *testing.T, binary string, fixture codexS
 			t.Errorf("MCP tool %s called=%t, want %t\n%s", name, called, want, output)
 		}
 	}
-	if fixture.linkedWorktree {
+	if !gateEnabled {
 		return
 	}
 	var gate domain.GateResult
