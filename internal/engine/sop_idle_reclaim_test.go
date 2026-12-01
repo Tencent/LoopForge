@@ -248,6 +248,18 @@ func TestStoppedSOPCheckpointFailureReleasesAdmissionOnly(t *testing.T) {
 			if content, err := os.ReadFile(filepath.Join(restored, "kept.txt")); err != nil || string(content) != sopIdleFile {
 				t.Fatalf("restored retry checkpoint: %q, %v", content, err)
 			}
+			// Restoring the archived checkout clears the cleanup marker. The
+			// original release event stays in history, but its warning is over.
+			if err := s.ResetRunWorkspaceCleanup(run.ID); err != nil {
+				t.Fatal(err)
+			}
+			if view, ok := s.RunView(run.ID); !ok || slices.ContainsFunc(view.Events, func(ev domain.RunEvent) bool { return ev.Type == domain.RunEventAdmissionReleased }) {
+				t.Fatalf("restored checkout still has a release warning: %+v", view.Events)
+			}
+			if history, ok := s.RunState(run.ID); !ok || len(history.Events) == 0 || history.Events[0].Type != domain.RunEventAdmissionReleased {
+				t.Fatal("the original slot release is missing from run history")
+			}
+
 		})
 	}
 }
