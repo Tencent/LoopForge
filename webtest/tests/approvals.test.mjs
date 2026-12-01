@@ -106,3 +106,37 @@ test('approval list sends context and removes the approved run after refreshing'
   await app.evaluate(`window.__pauseRun`);
   assert.ok(app.router.calls.some(c => c.method === 'POST' && c.path === '/api/runs/approval-run/pause'));
 });
+
+test('approval list shows a dispatched run to the requirement assignee and project owner', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const run = (id, responsibleUserId, issueId) => ({
+    id, status: 'waiting', workflowId: 'flow-approval', createdAt: '2026-11-30T10:00:00Z',
+    executionContext: { responsibleUserId, projectId: 'project-1', issueId },
+    workflowSnapshot: { id: 'flow-approval', name: '交付 LOOP', version: 1, revision: 1,
+      nodes: [{ id: 'review', name: '验收', type: 'approval' }], edges: [] },
+    nodes: { review: { status: 'waiting_approval' } },
+  });
+  app.evaluate(`
+    state.data.runs=[
+      ${JSON.stringify(run('started-by-admin', 1, 'issue-assigned'))},
+      ${JSON.stringify(run('started-by-admin-2', 1, 'issue-unassigned'))},
+      ${JSON.stringify(run('started-by-admin-3', 1, 'issue-other'))},
+      ${JSON.stringify(run('legacy-unowned', 0, ''))}
+    ];
+    state.data.issues=[
+      {id:'issue-assigned',projectId:'project-1',assigneeUserId:7},
+      {id:'issue-unassigned',projectId:'project-1'},
+      {id:'issue-other',projectId:'project-1',assigneeUserId:8}
+    ];
+    state.data.projects=[{id:'project-1',ownerId:9,members:[{userId:7,role:'member'},{userId:8,role:'member'}]}];
+  `);
+  const visible = (uid) => app.evaluate(`
+    state.currentUser={id:${uid},loginName:'u${uid}'};approvalItems().map(r=>r.id).sort()
+  `);
+  assert.equal(JSON.stringify(await visible(1)), JSON.stringify(['legacy-unowned','started-by-admin','started-by-admin-2','started-by-admin-3']));
+  assert.equal(JSON.stringify(await visible(7)), JSON.stringify(['legacy-unowned','started-by-admin']));
+  assert.equal(JSON.stringify(await visible(9)), JSON.stringify(['legacy-unowned','started-by-admin','started-by-admin-2','started-by-admin-3']));
+  assert.equal(JSON.stringify(await visible(8)), JSON.stringify(['legacy-unowned','started-by-admin-3']));
+  assert.equal(JSON.stringify(await visible(10)), JSON.stringify(['legacy-unowned']));
+});
