@@ -40,6 +40,7 @@ E2E_ALLOW_SHARED_TARGET=1 E2E_ADMIN_PASSWORD=... .loopforge/e2e https://preview.
 脚本会先等待 `/api/health`，按需执行 `npm ci`，再跑[假模型网关](fake-gateway/README.md)自测。之后用密码登录，创建 1 天有效的临时 API Token 跑 `api/*.test.mjs`，最后执行 `cleanup.mjs --project` 清理本次资源（清理失败也算失败）。退出时吊销 Token 并登出会话。退出码非零即失败。
 
 - **目标保护**：默认只接受回环地址，其他地址直接 `exit 2`。套件会在目标实例上增删资源，在它的 `local` 沙箱里（即目标主机上）执行脚本，还会创建一个临时账号。因此 `E2E_ALLOW_SHARED_TARGET=1` 只能用于可丢弃的实例，不要对共享或生产实例使用。
+- **不要并发**：同一实例同时只跑一套。收尾清理会归档共享的测试项目，正在跑的另一套会因此失败。归档项目、停用业务域只针对 `e2e-auto` 前缀的项目和业务域；`AGENTFLOW_E2E_PROJECT` 指向其他项目时，清理会跳过这两步并打印提示。
 - **跑完后留下的数据**：已归档的 `e2e-auto` 项目（下次运行会自动恢复）、已停用的业务域 `e2e-auto-domain` 及项目归属历史、清空了凭据并随机改过密码的 `e2e-auto-user-*` 临时账号、已吊销的 Token 记录。
 - **跳过与排除**：需要真实模型、真实 Docker、第二个账号或代码仓库的用例由各文件自行跳过；整文件排除项及原因列在脚本头部。
 - **实例在 Docker 里**：设 `E2E_FAKE_GATEWAY_HOST`（Docker Desktop 用 `host.docker.internal`），让平台能连到本机起的假网关。Linux Docker Engine 还要把 `E2E_FAKE_GATEWAY_BIND` 设为网桥网关地址，不要用 `0.0.0.0`。

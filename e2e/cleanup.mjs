@@ -8,7 +8,9 @@
 //   --project                    also retire the shared fixtures afterwards:
 //                                deactivate business domain e2e-auto-domain and
 //                                delete (archive) the test project; the next
-//                                run's ensureProject restores it
+//                                run's ensureProject restores it. Skipped, with
+//                                a notice, when AGENTFLOW_E2E_PROJECT is not an
+//                                e2e-auto* project
 // Runs are matched by tag or by belonging to one of the matched issues (a
 // schedule-job dispatch runs leftover todo issues on the project default SOP,
 // so those runs carry no tag). Issues are deleted (force), not just closed.
@@ -17,7 +19,7 @@
 // Exit code 1 when anything could not be removed.
 import { randomBytes } from 'node:crypto';
 import { api, get, del, post, put, list } from './lib/api.mjs';
-import { cfg, requireToken } from './lib/env.mjs';
+import { cfg, requireToken, suiteOwned } from './lib/env.mjs';
 
 requireToken();
 const dry = process.argv.includes('--dry-run');
@@ -109,8 +111,13 @@ await sweep('account credentials', staleAccounts, async account => {
   await put(`/api/platform/accounts/${account.userId}/password`, { password: secret() });
 });
 
-if (retireProject) {
-  const domain = (await get('/api/business-domains', { expect: [200, 403] })).items?.find(i => i.domain?.id === 'e2e-auto-domain')?.domain;
+// Only suite-owned fixtures (e2e-auto prefix) are retired: AGENTFLOW_E2E_PROJECT
+// may name a real project, which must never be archived by a sweep.
+if (retireProject && !suiteOwned(cfg.projectId)) {
+  console.log(`--project: ${cfg.projectId} is not an ${cfg.prefix}* project; leaving it and the business domain as they are`);
+} else if (retireProject) {
+  const domainId = `${cfg.prefix}-domain`;
+  const domain = (await get('/api/business-domains', { expect: [200, 403] })).items?.find(i => i.domain?.id === domainId && suiteOwned(i.domain.id))?.domain;
   await sweep('business domain (deactivate)', domain?.active ? [domain] : [], d => put('/api/business-domains', { ...d, active: false }));
   const project = await get(`/api/projects/${encodeURIComponent(cfg.projectId)}`, { expect: [200, 404] });
   await sweep('project (archive)', project?.id === cfg.projectId ? [project] : [], p => api('DELETE', `/api/projects/${encodeURIComponent(p.id)}`, undefined, { expect: [200, 204, 404] }));

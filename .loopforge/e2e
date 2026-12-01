@@ -17,6 +17,11 @@
 # for a disposable instance (the SOP's 「验收 E2E」 node sets it for its
 # one-off preview instance), never for a shared or production one.
 #
+# One run per instance at a time: the final sweep archives the shared test
+# project, which breaks a concurrent run on the same instance. Archiving and
+# deactivating only ever apply to e2e-auto* fixtures; with
+# AGENTFLOW_E2E_PROJECT naming another project the sweep leaves it alone.
+#
 # Inputs (argument wins over environment):
 #   $1 / E2E_BASE_URL       instance address (falls back to AGENTFLOW_E2E_BASE)
 #   E2E_ALLOW_SHARED_TARGET 1 to accept a non-loopback BASE_URL (see above)
