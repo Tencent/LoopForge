@@ -232,9 +232,11 @@ WHERE EXISTS (SELECT 1 FROM projects WHERE id = 'welcome' AND name IN ('LoopForg
    OR EXISTS (SELECT 1 FROM generic_templates WHERE id IN ('generic-backend-delivery', 'generic-frontend-delivery', 'issue-fix-production', 'generic-product-delivery')
      AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.Workflow.owner')) IN ('LoopForge', 'Bagel'));
 SQL
+# projects.name uses a case-insensitive collation, so only BINARY tells
+# 「LooPool」 from 「Loopool」; the JSON_UNQUOTE comparison is already binary.
 check 045_loopool_lowercase_builtin_labels.sql <<'SQL'
 SELECT 1 FROM DUAL
-WHERE EXISTS (SELECT 1 FROM projects WHERE id = 'welcome' AND name = 'LooPool 体验项目')
+WHERE EXISTS (SELECT 1 FROM projects WHERE id = 'welcome' AND BINARY name = 'LooPool 体验项目')
    OR EXISTS (SELECT 1 FROM generic_templates WHERE id IN ('generic-backend-delivery', 'generic-frontend-delivery', 'issue-fix-production', 'generic-product-delivery')
      AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.Workflow.owner')) = 'LooPool');
 SQL
