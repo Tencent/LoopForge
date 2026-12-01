@@ -52,7 +52,7 @@ function pickerFixture() {
   const executor = field(), model = field();
   const host = {
     isConnected: true,
-    querySelector(selector) { return selector === '[data-feature-executor]' ? executor : model; },
+    querySelector(selector) { return selector === '[data-feature-executor]' ? executor : selector === '[data-feature-model]' ? model : null; },
   };
   return {host, executor, model};
 }
@@ -164,5 +164,17 @@ vm.runInContext(moduleSource, ctx);
   })});
   assert.equal(saved.executor.value, 'claude-code');
   assert.equal(saved.model.value, 'claude-code:old-model');
+  const loginCatalog = {engines:[{id:'codex',name:'Codex',configured:true,personal:false,runnerLogin:true}],models:[{id:'codex:login-model',engine:'codex'}]};
+  const ordinary = pickerFixture();
+  await api.bindFeaturePicker(ordinary.host,{loadCatalog:async()=>loginCatalog});
+  assert.equal(ordinary.executor.value,'','ordinary features must still require a personal Key');
+  const login = pickerFixture();
+  await api.bindFeaturePicker(login.host,{allowRunnerLogin:true,loadCatalog:async()=>loginCatalog});
+  assert.equal(login.executor.value,'codex','Bot may explicitly opt into personal Runner login');
+  assert.equal(login.model.value,'codex:login-model');
+  const failed = pickerFixture();
+  await api.bindFeaturePicker(failed.host,{model:'codex:saved-model',keepSaved:true,allowRunnerLogin:true,loadCatalog:async()=>{throw new Error('offline')}});
+  assert.equal(failed.model.value,'codex:saved-model','failed catalog must retain the saved selection');
+  assert.equal(failed.model.disabled,true);
   console.log('assistant models ok');
 })().catch(err => { console.error(err); process.exit(1); });

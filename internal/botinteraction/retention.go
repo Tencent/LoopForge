@@ -57,6 +57,9 @@ func RetentionPolicyFromEnv() repo.BotRetentionPolicy {
 // number of mappings whose logs were handled.
 func (s *Service) RunRetention(ctx context.Context, now time.Time, policy repo.BotRetentionPolicy) (repo.BotRetentionResult, int, error) {
 	var res repo.BotRetentionResult
+	if _, err := s.Store.RecoverBotNativeSessions(ctx); err != nil {
+		return res, 0, err
+	}
 	for _, purge := range []func(context.Context, time.Time, repo.BotRetentionPolicy) (repo.BotRetentionResult, error){s.Store.PurgeBotInteractions, s.Store.PurgeBotNotifications, s.Store.PurgeBotChatRecords} {
 		part, err := purge(ctx, now, policy)
 		res.Add(part)
@@ -86,10 +89,21 @@ func (s *Service) RunRetention(ctx context.Context, now time.Time, policy repo.B
 }
 
 func (s *Service) retentionTick(ctx context.Context, now time.Time) {
-	if s.Retention == nil {
+	if s.Retention == nil || ctx.Err() != nil || !s.retentionRunning.CompareAndSwap(false, true) {
 		return
 	}
-	res, logs, err := s.RunRetention(ctx, now, *s.Retention)
+	policy := *s.Retention
+	s.retentionWG.Add(1)
+	go func() {
+		defer s.retentionWG.Done()
+		defer s.retentionRunning.Store(false)
+		sweepCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		s.runRetentionTick(sweepCtx, now, policy)
+	}()
+}
+func (s *Service) runRetentionTick(ctx context.Context, now time.Time, policy repo.BotRetentionPolicy) {
+	res, logs, err := s.RunRetention(ctx, now, policy)
 	if err != nil {
 		log.Printf("bot retention: cleanup failed: %v", err)
 	}

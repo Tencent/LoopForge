@@ -14,13 +14,13 @@ func TestRenderAIReportErrors(t *testing.T) {
 		t.Fatalf("missing generator err = %v", err)
 	}
 	failed := errors.New("generator failed")
-	svc := &Service{GenerateReport: func(context.Context, domain.Run, string, string) (domain.AINotificationContent, error) {
+	svc := &Service{GenerateReport: func(context.Context, ReportExecution, string, string) (domain.AINotificationContent, error) {
 		return domain.AINotificationContent{}, failed
 	}}
 	if _, _, err := svc.renderAIReport(context.Background(), domain.Run{}, "m", request); !errors.Is(err, failed) {
 		t.Fatalf("generator err = %v", err)
 	}
-	svc.GenerateReport = func(context.Context, domain.Run, string, string) (domain.AINotificationContent, error) {
+	svc.GenerateReport = func(context.Context, ReportExecution, string, string) (domain.AINotificationContent, error) {
 		return domain.AINotificationContent{Title: "t", Body: "  "}, nil
 	}
 	if _, _, err := svc.renderAIReport(context.Background(), domain.Run{}, "m", request); err == nil || err.Error() != "AI 未返回有效整体报告" {
@@ -35,7 +35,7 @@ func TestRenderAIReportRendersBindingTemplate(t *testing.T) {
 	}
 	var gotModel string
 	var hasDeadline bool
-	svc := &Service{GenerateReport: func(ctx context.Context, _ domain.Run, model, _ string) (domain.AINotificationContent, error) {
+	svc := &Service{GenerateReport: func(ctx context.Context, _ ReportExecution, model, _ string) (domain.AINotificationContent, error) {
 		gotModel = model
 		_, hasDeadline = ctx.Deadline()
 		return domain.AINotificationContent{Title: "整体成果", Body: "需求已交付"}, nil

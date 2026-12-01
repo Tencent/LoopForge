@@ -47,3 +47,5 @@ AGENTFLOW_TEST_NATIVE_PROVIDERS=1 go test ./internal/httpapi ./internal/runtime 
 ```
 
 Run this from the repository root with Node.js 22+. It sends no request to a paid model service. The CI platform job runs the same pinned CLIs.
+
+`bot-runner-models.spec.mjs` uses real password auth and platform persistence for a disabled fixture channel. It intercepts only the per-account Bot model catalog to cover Runner-login capability, saved-model preservation, permission errors, keyboard focus and 390 px layout without contacting a paid model or an IM service. It deletes the fixture channel afterward.

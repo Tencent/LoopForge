@@ -45,7 +45,7 @@ func newClarifyChatFixture(t *testing.T, channel string) *clarifyChatFixture {
 		t.Fatal(err)
 	}
 	f := &clarifyChatFixture{s: s, h: h, bot: bot}
-	stream := &streamHandlers{deps: h.deps}
+	stream := &streamHandlers{deps: h.deps, botActor: h.authorizeBotActor, botCLI: h.newBotCLIExecution}
 	stream.jobs = newClarifyHub(stream)
 	stream.clarifyRun = func(ctx context.Context, issue domain.Issue, request chatClarifyRequest, emit func(string, any)) (any, string, map[string]any, error) {
 		f.mu.Lock()

@@ -136,7 +136,10 @@ func (s *Service) processPush(ctx context.Context, item *domain.NotificationDeli
 	}
 	if beforeSend != nil {
 		if err := beforeSend(); err != nil {
-			return done(repo.NotificationPushResult{Status: "expired", Detail: err.Error()})
+			if errors.Is(err, errNotificationExpired) {
+				return done(repo.NotificationPushResult{Status: "expired", Detail: err.Error()})
+			}
+			return s.retryBotLookup(*item, now)
 		}
 	}
 	begun, elapsed, resumed, err := s.Store.BeginNotificationPush(*item)

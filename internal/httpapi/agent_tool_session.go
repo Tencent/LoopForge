@@ -52,24 +52,27 @@ type AgentTerminalResult struct {
 // The token is CSPRNG random and is never logged or returned to
 // the browser.
 type AgentToolSession struct {
-	toolsMu           sync.RWMutex
-	pendingMode       string
-	modeAction        func(context.Context) error
-	knowledgeReads    []domain.KnowledgeRead
-	KnowledgeRefs     []domain.KnowledgeRef
-	SelectedMCPIDs    map[string]bool
-	ExecutionRunnerID string
-	runnerLogin       bool
-	transient         bool
-	RuntimeMode       string
-	Notify            func(string, any)
-	Token             string
-	UserID            int64
-	ProjectID         string
-	Mode              AgentToolMode
-	IssueID           string
-	WorkspaceToken    string
-	RunID             string
+	toolsMu            sync.RWMutex
+	pendingMode        string
+	modeAction         func(context.Context) error
+	knowledgeReads     []domain.KnowledgeRead
+	KnowledgeRefs      []domain.KnowledgeRef
+	SelectedMCPIDs     map[string]bool
+	ExecutionRunnerID  string
+	runnerLogin        bool
+	transient          bool
+	retainTransient    bool                        // Bot lifecycle defers discard until retention
+	processSessionKey  string                      // isolated native home; never a Studio identity
+	authorizeOperation func(context.Context) error // optional live source authorization
+	RuntimeMode        string
+	Notify             func(string, any)
+	Token              string
+	UserID             int64
+	ProjectID          string
+	Mode               AgentToolMode
+	IssueID            string
+	WorkspaceToken     string
+	RunID              string
 	// ChatSessionID/ChatOwnerID identify the ordinary conversation this turn
 	// belongs to, so Main Bot can open and bind a temporary workspace there.
 	ChatSessionID string
@@ -570,4 +573,14 @@ func (s *AgentToolSession) diagnostics() *assistantDiagnosticsCollector {
 // workflows_save draft, no workspace, browser or external MCP.
 func (s *AgentToolSession) sopDesigner() bool {
 	return s != nil && s.Surface == assistantSurfaceSOPDesigner
+}
+
+func (s *AgentToolSession) authorizeCurrentOperation(ctx context.Context) error {
+	if s.authorizeOperation != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return s.authorizeOperation(ctx)
+	}
+	return nil
 }

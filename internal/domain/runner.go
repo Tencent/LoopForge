@@ -903,3 +903,11 @@ func SafeWorkspaceRelPath(p string) bool {
 	clean := path.Clean(p)
 	return clean == p && clean != "." && clean != ".." && !strings.HasPrefix(clean, "../")
 }
+
+// RunnerVersionSafeBotCleanup validates transient setup and anchors discard
+// to real namespace directories. Older Runners retain legacy execution and logs.
+const RunnerVersionSafeBotCleanup = "0.13.3"
+
+func (r Runner) SupportsSafeBotCleanup() bool {
+	return versionAtLeast(r.RunnerVersion, RunnerVersionSafeBotCleanup)
+}

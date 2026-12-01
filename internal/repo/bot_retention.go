@@ -198,6 +198,7 @@ func (r *AssistantRepo) PurgeBotChatRecords(ctx context.Context, now time.Time, 
 // BotNativeCleanup is one finished Bot turn whose native CLI log is due.
 type BotNativeCleanup struct {
 	ID, Engine, StorageScope     string
+	RunnerID, RunnerSessionKey   string
 	UserID                       int64
 	RequestedSessionID, NativeID string
 	FinishedAt                   time.Time
@@ -218,21 +219,25 @@ type BotNativeCleanupResult struct {
 // shared native log is only removed when every turn using it has expired.
 func (r *AssistantRepo) DueBotNativeCleanups(cut time.Time, limit int) ([]BotNativeCleanup, error) {
 	var rows []botNativeSessionRow
-	if err := r.DB.Where("status IN ? AND finished_at < ? AND (cleanup_status = '' OR cleanup_status IS NULL OR cleanup_status = ?)", botNativeFinished, cut, BotNativeCleanupError).Order("finished_at").Limit(limit).Find(&rows).Error; err != nil {
+	// Filter shared active homes before LIMIT, and rotate failed attempts behind
+	// homes that have not been attempted. Retired machines cannot own the queue.
+	busy := `NOT EXISTS (SELECT 1 FROM bot_native_sessions AS other
+ WHERE other.id <> bot_native_sessions.id
+ AND (other.status NOT IN ? OR other.finished_at IS NULL OR other.finished_at >= ?)
+ AND ((bot_native_sessions.storage_scope = ? AND other.storage_scope = bot_native_sessions.storage_scope
+       AND other.runner_id = bot_native_sessions.runner_id AND other.runner_session_key = bot_native_sessions.runner_session_key)
+ OR (bot_native_sessions.storage_scope <> ? AND other.storage_scope = bot_native_sessions.storage_scope
+     AND other.user_id = bot_native_sessions.user_id AND other.engine = bot_native_sessions.engine
+     AND ((bot_native_sessions.native_session_id <> '' AND (other.native_session_id = bot_native_sessions.native_session_id OR other.requested_session_id = bot_native_sessions.native_session_id))
+       OR (bot_native_sessions.requested_session_id <> '' AND (other.native_session_id = bot_native_sessions.requested_session_id OR other.requested_session_id = bot_native_sessions.requested_session_id))))))`
+	if err := r.DB.Where("status IN ? AND finished_at < ? AND (cleanup_status = '' OR cleanup_status IS NULL OR cleanup_status = ?)", botNativeFinished, cut, BotNativeCleanupError).
+		Where(busy, botNativeFinished, cut, BotNativeScopeRunner, BotNativeScopeRunner).
+		Order("COALESCE(cleaned_at, finished_at), id").Limit(limit).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	out := make([]BotNativeCleanup, 0, len(rows))
 	for _, row := range rows {
-		if shared := sharedNativeIDs(row); len(shared) > 0 {
-			var busy int64
-			if err := r.DB.Model(&botNativeSessionRow{}).Where("id <> ? AND user_id = ? AND (native_session_id IN ? OR requested_session_id IN ?) AND (status NOT IN ? OR finished_at IS NULL OR finished_at >= ?)", row.ID, row.UserID, shared, shared, botNativeFinished, cut).Count(&busy).Error; err != nil {
-				return nil, err
-			}
-			if busy > 0 {
-				continue
-			}
-		}
-		item := BotNativeCleanup{ID: row.ID, Engine: row.Engine, StorageScope: row.StorageScope, UserID: row.UserID, RequestedSessionID: row.RequestedSessionID, NativeID: row.NativeSessionID}
+		item := BotNativeCleanup{ID: row.ID, Engine: row.Engine, StorageScope: row.StorageScope, UserID: row.UserID, RequestedSessionID: row.RequestedSessionID, NativeID: row.NativeSessionID, RunnerID: row.RunnerID, RunnerSessionKey: row.RunnerSessionKey}
 		if row.FinishedAt != nil {
 			item.FinishedAt = *row.FinishedAt
 		}
@@ -268,4 +273,24 @@ func (r *AssistantRepo) BotNativeCleanupState(id string) (status, paths, detail 
 		return
 	}
 	return row.CleanupStatus, row.LogPath, row.CleanupDetail, nil
+}
+
+// RecoverBotNativeSessions closes expired remote work without re-running a
+// model or tool. Finish and renewal are fenced by the same database lease.
+func (r *AssistantRepo) RecoverBotNativeSessions(ctx context.Context) (int64, error) {
+	db := r.DB.WithContext(ctx)
+	var rows []botNativeSessionRow
+	if err := db.Where("storage_scope = ? AND status = 'started' AND lease_until_us > 0 AND lease_until_us <= "+r.dbNowUSSQL(), BotNativeScopeRunner).Limit(1000).Find(&rows).Error; err != nil {
+		return 0, err
+	}
+	var count int64
+	for _, row := range rows {
+		finished := time.UnixMicro(row.LeaseUntilUS).UTC()
+		q := db.Model(&botNativeSessionRow{}).Where("id = ? AND status = 'started' AND lease_until_us = ? AND lease_until_us <= "+r.dbNowUSSQL(), row.ID, row.LeaseUntilUS).Updates(map[string]any{"status": "interrupted", "finished_at": finished, "lease_until_us": 0})
+		if q.Error != nil {
+			return count, q.Error
+		}
+		count += q.RowsAffected
+	}
+	return count, nil
 }

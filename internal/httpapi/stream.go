@@ -35,6 +35,8 @@ type streamHandlers struct {
 	clarifyRepoLock map[string]*stdsync.Mutex
 	jobs            *clarifyHub
 	clarifyRun      clarifyExecFunc
+	botActor        botActorAuthorizer
+	botCLI          botCLIExecutionFactory
 	// predecessor closes when the process this one took over from exits.
 	predecessor <-chan struct{}
 }
@@ -432,11 +434,8 @@ func (h *streamHandlers) executeClarify(ctx context.Context, issue domain.Issue,
 		emit = func(string, any) {}
 	}
 	emit("thought", map[string]string{"kind": "status", "text": "正在准备分析…"})
-	responsible, responsibleErr := h.clarifyUser(issue, request)
-	if responsibleErr != nil {
-		return nil, "", nil, responsibleErr
-	}
-	modelID, err := resolveFeatureModel(responsible, request.Model)
+	responsible, plan, botSource, err := h.clarificationExecution(ctx, issue, request)
+	modelID := plan.Model
 	if err != nil {
 		return nil, "", nil, err
 	}
@@ -474,6 +473,26 @@ func (h *streamHandlers) executeClarify(ctx context.Context, issue domain.Issue,
 	}
 	defer toolSession.Close()
 	defer toolFiles.Cleanup()
+	if botSource != nil {
+		toolSession.authorizeOperation = func(callCtx context.Context) error {
+			if _, err := h.botActor(botSource.Origin, botSource.SenderID, botSource.UserID); err != nil {
+				cancelModel()
+				return err
+			}
+			return authorizeBotRunner(h.repo, plan)
+		}
+	}
+	var botExecution *botCLIExecution
+	if botSource != nil && plan.RunnerLogin {
+		if h.botCLI == nil {
+			return nil, "", nil, fmt.Errorf("通道执行服务未就绪")
+		}
+		botExecution, err = h.botCLI(modelCtx, plan, botSource.Origin, toolSession, invocationRoot)
+		if err != nil {
+			return nil, "", nil, err
+		}
+		defer botExecution.Close()
+	}
 	intro := fmt.Sprintf("你是研发工作项分析师，正在澄清一张已有的%s。这是多轮澄清：结合「对话」里已经问过和回答过的内容继续，不要重复已问过的问题。", workItemType)
 	mcpStep := "2. 若下文列出了可用 MCP 工具：必须先用这些工具读取外部原单及其评论；正文或评论里的文档链接在对应工具可用时也要同步读取。不要声称看不到评论或文档。"
 	if strings.TrimSpace(issue.ID) == "" {
@@ -729,32 +748,45 @@ func (h *streamHandlers) executeClarify(ctx context.Context, issue domain.Issue,
 	emit("thought", map[string]string{"kind": "status", "text": "正在分析需求…"})
 	turnOpts := clarifyTurnOpts{Native: true, MCPConfig: toolFiles.MCPConfig, Settings: toolFiles.Settings}
 	runTurn := func(prompt string, resume bool) (string, string, error) {
+		if botSource != nil {
+			if _, err := h.botActor(botSource.Origin, botSource.SenderID, botSource.UserID); err != nil {
+				return "", "", err
+			}
+		}
 		if useCodeBuddy {
 			_, raw, captured, err := h.runClarifyTurn(modelCtx, workDir, bin, model, prompt, clarifyID, sessionID, homeDir, resume, credentials, emit, turnOpts)
 			return raw, captured, err
 		}
-		return runAssistantCLI(modelCtx, assistantCLIRequest{
-			Prompt: prompt, SystemPrompt: systemPrompt, Model: modelID, UserID: responsible.ID,
-			SessionRoot: invocationRoot, SessionID: sessionID, Resume: resume, Native: true, MCPConfig: toolFiles.MCPConfig,
-		}, responsible, func(event assistantStreamEvent) {
+		cliRequest := assistantCLIRequest{Prompt: prompt, SystemPrompt: systemPrompt, Model: modelID, UserID: responsible.ID,
+			SessionRoot: invocationRoot, SessionID: sessionID, Resume: resume, Native: true, MCPConfig: toolFiles.MCPConfig, Settings: toolFiles.Settings}
+		notify := func(event assistantStreamEvent) {
 			if event.Kind == "tool" && event.Tool != "" {
 				emit("thought", map[string]string{"kind": "tool", "tool": event.Tool, "text": "正在调用 " + event.Tool})
 			} else if event.Kind == "thinking" && event.Text != "" {
 				emit("thought", map[string]string{"kind": "thinking", "text": redactAssistantSecrets(event.Text, responsible)})
 			}
-		})
+		}
+		if botExecution != nil {
+			return botExecution.Run(modelCtx, cliRequest, responsible, notify)
+		}
+		return runAssistantCLI(modelCtx, cliRequest, responsible, notify)
 	}
 	jsonRetries := 0
 	var recoveredParsed any
 	var recoveredRaw string
 	for {
 		turnRaw, captured, err := runTurn(turnPrompt, resume)
+		if botSource != nil {
+			if authErr := toolSession.authorizeCurrentOperation(ctx); authErr != nil {
+				return nil, "", repoInfo, authErr
+			}
+		}
 		if captured != "" {
 			sessionID = captured
 			repoInfo["sessionId"] = sessionID
 			h.rememberClarifySession(issue.ID, sessionID, responsible.ID)
 		}
-		if err != nil && resume {
+		if err != nil && resume && botExecution == nil {
 			// Never reuse the missing/incompatible session ID when starting over.
 			sessionID = newAssistantSessionID()
 			fallbackPrompt := sessionContext
@@ -774,6 +806,11 @@ func (h *streamHandlers) executeClarify(ctx context.Context, issue domain.Issue,
 		}
 		if cand, candRaw, ok := recoverNativeClarification(turnRaw); ok && recoveredParsed == nil {
 			recoveredParsed, recoveredRaw = cand, candRaw
+		}
+		if botExecution != nil && err != nil {
+			if message, known := botRunnerFailureReply(err); known {
+				return nil, "", repoInfo, fmt.Errorf("%s", message)
+			}
 		}
 		if nativeShouldRetryTerminal(modelCtx, err) && jsonRetries < nativeTerminalMaxRetries {
 			jsonRetries++
