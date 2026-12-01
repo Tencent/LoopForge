@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -416,5 +418,127 @@ func TestPreviewEnvLastErrorRedaction(t *testing.T) {
 	out := string(mcpserver.ToolResultBody(application.Operation{Path: "/api/assistant/sessions/{id}/preview-envs"}, body))
 	if strings.Contains(out, "pw-secret") || !strings.Contains(out, "boom ***") || len(out) > 1500 {
 		t.Fatalf("tool result = %s", out)
+	}
+}
+
+// D1: an ambiguous publish answers 422 branch_choice with the candidates,
+// and resending with body.branch publishes that branch.
+func TestConversationPreviewBranchChoice(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	git := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.email=t@example.com", "-c", "user.name=T"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	root := t.TempDir()
+	bare, src := filepath.Join(root, "origin.git"), filepath.Join(root, "src")
+	git(root, "init", "-q", "--bare", bare)
+	git(root, "init", "-q", src)
+	if err := os.MkdirAll(filepath.Join(src, ".loopforge", "preview"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, ".loopforge", "preview", "compose.yaml"), []byte("services: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git(src, "add", ".")
+	git(src, "commit", "-q", "-m", "base")
+	git(src, "push", "-q", bare, "HEAD:refs/heads/base", "HEAD:refs/heads/feature")
+
+	eng := engine.New(st, runtime.NewManager(t.TempDir()))
+	cfg := engine.ComposePreviewConfig{RunnerID: "preview-host", BaseURL: "http://{id}.10-0-0-1.sslip.io:8088", Secret: []byte(strings.Repeat("k", 32))}
+	eng.SetComposePreview(cfg)
+	if err := st.PutRunner(domain.Runner{ID: cfg.RunnerID, Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionComposePreview}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutProject(domain.Project{ID: "bc-proj", Name: "P"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutRepository(domain.Repository{ID: "bc-repo", ProjectID: "bc-proj", Name: "app", CloneURL: bare, DefaultBranch: "main"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutRun(domain.Run{ID: "bc-ws", Kind: domain.RunKindWorkspace, Status: "waiting", Nodes: map[string]*domain.NodeRun{}, ExecutionContext: domain.TelemetryContext{ProjectID: "bc-proj", ResponsibleUserID: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutAssistantSession(1, domain.AssistantSession{ID: "bc-conv", Title: "c", ProjectID: "bc-proj"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetAssistantSessionWorkspaceRun(1, "bc-conv", "bc-proj", "bc-ws", true); err != nil {
+		t.Fatal(err)
+	}
+	// Detached clone: both remote branches match its head.
+	clone := filepath.Join(eng.RunWorkspace("bc-ws"), "app")
+	if out, err := exec.Command("git", "clone", "-q", "-b", "base", bare, clone).CombinedOutput(); err != nil {
+		t.Fatalf("clone: %v %s", err, out)
+	}
+	git(clone, "branch", "feature", "origin/feature")
+	git(clone, "checkout", "-q", "--detach")
+	d := &deps{repo: st, engine: eng}
+	h := &previewEnvHandlers{deps: d, assistant: &assistantHandlers{deps: d}, runs: &runsHandlers{deps: d}}
+	post := func(body string) *httptest.ResponseRecorder {
+		c, rec := workbenchContext(domain.User{ID: 1}, http.MethodPost, "/", bytes.NewBufferString(body))
+		c.Request.ContentLength = int64(len(body))
+		c.Params = gin.Params{{Key: "id", Value: "bc-conv"}}
+		h.deployConversation(c)
+		return rec
+	}
+	rec := post("{}")
+	var got struct {
+		Code    string                       `json:"code"`
+		Choices []engine.PreviewBranchChoice `json:"choices"`
+	}
+	if rec.Code != http.StatusUnprocessableEntity || json.Unmarshal(rec.Body.Bytes(), &got) != nil || got.Code != "branch_choice" || len(got.Choices) != 1 || strings.Join(got.Choices[0].Branches, ",") != "base,feature" {
+		t.Fatalf("ambiguous publish = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := post(`{"branch":"feature"}`); rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"branch":"feature"`) {
+		t.Fatalf("publish with branch = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// O4: a requirement-bound conversation redeploying an SOP's environment
+// keeps it on the SOP run's tab; runs without compose previews list only
+// what they deployed last.
+func TestRunPreviewEnvsKeepRedeployedEnvironments(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	compose := domain.WorkflowDefinition{Preview: &domain.PreviewContract{Enabled: true, Kind: domain.PreviewKindCompose}}
+	repos := []domain.RepositoryContext{{RepositoryID: "repo", Name: "repo", CloneURL: "https://example.test/r.git", WorkBranch: "w"}}
+	for _, run := range []domain.Run{
+		{ID: "sop-1", Status: "waiting", WorkflowSnapshot: compose, Repositories: repos, ExecutionContext: domain.TelemetryContext{IssueID: "iss"}},
+		{ID: "plain", Status: "waiting", Repositories: repos, ExecutionContext: domain.TelemetryContext{IssueID: "iss"}},
+	} {
+		run.Nodes = map[string]*domain.NodeRun{}
+		if err := st.PutRun(run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shared := domain.PreviewEnvironment{ID: domain.PreviewEnvID("iss", "repo"), IssueID: "iss", ConversationID: "conv-1", RepositoryID: "repo", LastRunID: "ws-conv", Status: domain.PreviewEnvReady}
+	if err := repo.SeedPreviewEnvironment(st, shared, ""); err != nil {
+		t.Fatal(err)
+	}
+	h := &previewEnvHandlers{deps: &deps{repo: st, engine: engine.New(st, nil)}}
+	list := func(runID string) []domain.PreviewEnvironment {
+		c, rec := workbenchContext(domain.User{ID: 1}, http.MethodGet, "/", bytes.NewBuffer(nil))
+		c.Params = gin.Params{{Key: "id", Value: runID}}
+		h.runEnvs(c)
+		var got previewEnvList
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil {
+			t.Fatalf("%s = %d %s", runID, rec.Code, rec.Body.String())
+		}
+		return got.Items
+	}
+	if items := list("sop-1"); len(items) != 1 || items[0].ID != shared.ID || items[0].LastRunID != "ws-conv" || items[0].ConversationID != "conv-1" {
+		t.Fatalf("sop run tab = %+v", items)
+	}
+	if items := list("plain"); len(items) != 0 {
+		t.Fatalf("run without compose previews = %+v", items)
 	}
 }

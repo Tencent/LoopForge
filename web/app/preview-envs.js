@@ -27,7 +27,16 @@ function previewEnvDestroyLabel(env,now=Date.now()){
   if(env.status==='deploying'&&now-Date.parse(env.updatedAt||'')>PREVIEW_ENV_DEPLOY_STALE_MS)return previewEnvT('销毁','Destroy');
   return '';
 }
-function previewEnvCardHTML(env,adminUser){
+// On a run page, an environment a later run or a conversation of the same
+// requirement redeployed says so; empty otherwise.
+function previewEnvUpdatedByHTML(env,runId){
+  if(!runId||!env.lastRunId||env.lastRunId===runId)return '';
+  const text=env.conversationId
+    ?previewEnvT(`已被对话 ${env.conversationId} 的部署更新`,`Updated by a deploy from conversation ${env.conversationId}`)
+    :previewEnvT(`已被运行 ${env.lastRunId} 的部署更新`,`Updated by a deploy from run ${env.lastRunId}`);
+  return `<p class="preview-env-note muted">${escapeHTML(text)}</p>`;
+}
+function previewEnvCardHTML(env,adminUser,runId=''){
   const id=escapeHTML(env.id);
   const sha=env.sha?`<code title="${escapeHTML(env.sha)}">${escapeHTML(env.sha.slice(0,8))}</code>`:'—';
   const live=env.status!=='destroyed'&&env.status!=='destroying';
@@ -40,10 +49,11 @@ function previewEnvCardHTML(env,adminUser){
     previewEnvDestroyLabel(env)?`<button type="button" class="button danger-outline small" data-preview-env-destroy="${id}">${escapeHTML(previewEnvDestroyLabel(env))}</button>`:''
   ].join('');
   const error=env.lastError?`<p class="preview-env-error">${escapeHTML(env.lastError)}</p>`:'';
-  return `<article class="preview-env-card" data-preview-env="${id}"><header><b>${escapeHTML(previewEnvRepoName(env))}</b>${previewEnvBadgeHTML(env.status)}</header><div class="detail-grid"><div class="detail-fact"><span>${escapeHTML(previewEnvT('提交','Commit'))}</span><b>${sha}</b></div><div class="detail-fact"><span>${escapeHTML(previewEnvT('分支','Branch'))}</span><b>${escapeHTML(env.branch||'—')}</b></div><div class="detail-fact"><span>URL</span><b>${url}</b></div><div class="detail-fact"><span>${escapeHTML(previewEnvT('管理员账号','Admin account'))}</span><b>${password}</b></div></div>${error}${actions?`<div class="preview-env-actions">${actions}</div>`:''}</article>`;
+  return `<article class="preview-env-card" data-preview-env="${id}"><header><b>${escapeHTML(previewEnvRepoName(env))}</b>${previewEnvBadgeHTML(env.status)}</header><div class="detail-grid"><div class="detail-fact"><span>${escapeHTML(previewEnvT('提交','Commit'))}</span><b>${sha}</b></div><div class="detail-fact"><span>${escapeHTML(previewEnvT('分支','Branch'))}</span><b>${escapeHTML(env.branch||'—')}</b></div><div class="detail-fact"><span>URL</span><b>${url}</b></div><div class="detail-fact"><span>${escapeHTML(previewEnvT('管理员账号','Admin account'))}</span><b>${password}</b></div></div>${previewEnvUpdatedByHTML(env,runId)}${error}${actions?`<div class="preview-env-actions">${actions}</div>`:''}</article>`;
 }
 // list: undefined while loading, {error} on failure, or the API payload.
-function previewEnvCardsHTML(list){
+// runId marks the run page, where redeployed environments are labelled.
+function previewEnvCardsHTML(list,runId=''){
   if(!list)return `<div class="workspace-loading"><span class="workspace-spinner"></span><b>${escapeHTML(previewEnvT('正在读取预览环境','Loading preview environments'))}</b></div>`;
   if(list.error)return `<div class="workspace-unavailable"><span>!</span><b>${escapeHTML(previewEnvT('预览环境加载失败','Failed to load preview environments'))}</b><p>${escapeHTML(list.error)}</p><button class="button ghost small" data-preview-env-refresh>${escapeHTML(previewEnvT('重试','Retry'))}</button></div>`;
   const items=list.items||[];
@@ -51,7 +61,7 @@ function previewEnvCardsHTML(list){
     const hint=list.enabled===false&&list.reason?list.reason:previewEnvT('「部署预览环境」步骤完成后，每个含 compose 文件的仓库会在这里出现一个环境。','After the preview deploy step, each repository with a compose file gets an environment here.');
     return `<div class="workspace-unavailable"><span>◇</span><b>${escapeHTML(previewEnvT('还没有预览环境','No preview environments yet'))}</b><p>${escapeHTML(hint)}</p><button class="button ghost small" data-preview-env-refresh>${escapeHTML(previewEnvT('刷新','Refresh'))}</button></div>`;
   }
-  return `<div class="preview-env-list">${items.map(env=>previewEnvCardHTML(env,list.adminUser||'preview')).join('')}</div>`;
+  return `<div class="preview-env-list">${items.map(env=>previewEnvCardHTML(env,list.adminUser||'preview',runId)).join('')}</div>`;
 }
 async function fetchPreviewEnvs(scope,id){
   try{return await api(`/api/${scope}/${encodeURIComponent(id)}/preview-envs`,{silent:true})}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"agentflow/internal/domain"
@@ -88,13 +89,37 @@ func (h *previewEnvHandlers) list(c *gin.Context, items []domain.PreviewEnvironm
 	c.JSON(http.StatusOK, previewEnvList{Enabled: reason == "", Reason: reason, AdminUser: engine.PreviewAdminUser, Items: items})
 }
 
+// runEnvs lists the environments a run deployed: those it deployed last,
+// plus, for a compose-preview SOP, the environment ids it deploys to (one
+// per repository, keyed by its requirement), which a later run or a
+// conversation of the same requirement may have redeployed since. The card
+// tells those apart by lastRunId and conversationId.
 func (h *previewEnvHandlers) runEnvs(c *gin.Context) {
 	runID := c.Param("id")
-	if !h.repo.RunExists(runID) {
+	run, ok := h.repo.RunState(runID)
+	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "run not found"})
 		return
 	}
-	h.list(c, h.repo.PreviewEnvironmentsByRun(runID))
+	items := h.repo.PreviewEnvironmentsByRun(runID)
+	if preview := run.WorkflowSnapshot.Preview; preview != nil && preview.Enabled && preview.Kind == domain.PreviewKindCompose {
+		owner := strings.TrimSpace(run.ExecutionContext.IssueID)
+		if owner == "" {
+			owner = run.ID
+		}
+		seen := map[string]bool{}
+		for _, env := range items {
+			seen[env.ID] = true
+		}
+		for _, rc := range run.RepositoryContexts() {
+			id := domain.PreviewEnvID(owner, rc.RepositoryID)
+			if env, found := h.repo.PreviewEnvironment(id); found && !seen[id] {
+				seen[id] = true
+				items = append(items, env)
+			}
+		}
+	}
+	h.list(c, items)
 }
 
 func (h *previewEnvHandlers) issueEnvs(c *gin.Context) {
@@ -297,7 +322,14 @@ func (h *previewEnvHandlers) deployConversation(c *gin.Context) {
 		if errors.As(err, new(engine.PreviewEnvBusyError)) {
 			status = http.StatusConflict
 		}
-		c.JSON(status, gin.H{"error": err.Error(), "skipped": result.Skipped, "errors": result.Errors})
+		response := gin.H{"error": err.Error(), "skipped": result.Skipped, "errors": result.Errors}
+		// Several pushed branches fit: the client picks one and resends
+		// with body.branch.
+		var choice engine.PreviewBranchChoiceError
+		if errors.As(err, &choice) {
+			response["code"], response["choices"] = "branch_choice", choice.Choices
+		}
+		c.JSON(status, response)
 		return
 	}
 	for i := range result.Items {

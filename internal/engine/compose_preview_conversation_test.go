@@ -125,7 +125,7 @@ func TestConversationComposePreview(t *testing.T) {
 	root = cloneAt(t, bare, "with")
 	dir := filepath.Join(root, "app")
 	testGit(t, dir, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "local")
-	if _, err := e.StartConversationPreview(ctx, request("")); err == nil || !strings.Contains(err.Error(), "没有已推送的工作分支") {
+	if _, err := e.StartConversationPreview(ctx, request("")); err == nil || !strings.Contains(err.Error(), "当前分支 with 的最新提交还没推送") {
 		t.Fatalf("unpushed err = %v", err)
 	}
 	if n := len(fake.dispatched()); n != before {
@@ -321,5 +321,66 @@ func TestRemoteBranchTipsListsHeadAndBranches(t *testing.T) {
 	}
 	if head != "without" || len(tips) != 2 || tips["with"] != withSHA || tips["without"] != withoutSHA {
 		t.Fatalf("tips = %v head = %q", tips, head)
+	}
+}
+
+// D1 (E2E): the agent clones the baseline branch, creates a new branch and
+// pushes it, so baseline, new branch and other remote branches share one
+// commit. The checked-out branch wins; a default-branch checkout falls back
+// to local heads; what stays ambiguous returns the candidates.
+func TestConversationPreviewPicksCheckedOutBranch(t *testing.T) {
+	e, st := cvEEngine(t)
+	cfg := previewTestConfig()
+	e.SetComposePreview(cfg)
+	if err := st.PutRunner(domain.Runner{ID: cfg.RunnerID, Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionComposePreview}); err != nil {
+		t.Fatal(err)
+	}
+	bare, withSHA, _ := previewTestRepo(t)
+	testGit(t, bare, "update-ref", "refs/heads/other-same", withSHA)
+	_ = startFakePreviewRunner(t, e, func(task domain.RunnerTask) (string, string, string) {
+		raw, _ := json.Marshal(domain.RunnerPreviewResult{Status: domain.PreviewEnvReady, SHA: task.Preview.SHA})
+		return domain.RunnerTaskSuccess, string(raw), ""
+	})
+	run := domain.Run{ID: "ws-pick", Kind: domain.RunKindWorkspace, Status: "waiting", Nodes: map[string]*domain.NodeRun{}, ExecutionContext: domain.TelemetryContext{ProjectID: "proj", ResponsibleUserID: 1}}
+	if err := st.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	var root string
+	start := func(conv string) (ConversationPreviewResult, error) {
+		return e.StartConversationPreview(context.Background(), ConversationPreviewRequest{ConversationID: conv, ProjectID: "proj", WorkspaceRunID: run.ID, RequesterID: 1,
+			Repositories: []domain.RepositoryContext{{RepositoryID: "repo-a", Name: "repo-a", CloneURL: bare, BaseBranch: "main", DefaultBranch: "main"}},
+			Checkouts: func(ctx context.Context, _ domain.Run) ([]gitwork.Checkout, error) {
+				return gitwork.Checkouts(ctx, root), nil
+			}})
+	}
+	root = cloneAt(t, bare, "with")
+	dir := filepath.Join(root, "app")
+	testGit(t, dir, "checkout", "-q", "-b", "e2e/chat-preview")
+	testGit(t, dir, "push", "-q", "origin", "e2e/chat-preview")
+	res, err := start("conv-pick-1")
+	if err != nil || len(res.Items) != 1 || res.Items[0].Branch != "e2e/chat-preview" {
+		t.Fatalf("checked-out branch = %+v %v", res, err)
+	}
+	waitPreviewStatus(t, e, res.Items[0].ID, domain.PreviewEnvReady)
+
+	// Detached HEAD: local heads with and e2e/chat-preview match three
+	// remote branches; the caller is asked to choose.
+	testGit(t, dir, "checkout", "-q", "--detach")
+	_, err = start("conv-pick-2")
+	var choice PreviewBranchChoiceError
+	if !errors.As(err, &choice) || len(choice.Choices) != 1 || strings.Join(choice.Choices[0].Branches, ",") != "e2e/chat-preview,other-same,with" || !strings.Contains(err.Error(), "body.branch") {
+		t.Fatalf("detached = %v", err)
+	}
+
+	// Checked out on the remote default branch: fall back to local heads,
+	// the default branch excluded.
+	testGit(t, bare, "symbolic-ref", "HEAD", "refs/heads/with")
+	root = cloneAt(t, bare, "with")
+	dir = filepath.Join(root, "app")
+	testGit(t, dir, "branch", "pushed-side")
+	testGit(t, dir, "push", "-q", "origin", "pushed-side")
+	_, err = start("conv-pick-3")
+	if !errors.As(err, &choice) || strings.Join(choice.Choices[0].Branches, ",") != "e2e/chat-preview,other-same,pushed-side" {
+		t.Fatalf("default checkout = %v", err)
 	}
 }
