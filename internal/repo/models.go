@@ -473,6 +473,7 @@ type runPreviewRow struct {
 	BackendURL        string     `gorm:"column:backend_url;size:1024"`
 	OwnerRunnerID     string     `gorm:"column:owner_runner_id;size:64"`
 	ScreenshotKey     string     `gorm:"column:screenshot_key;size:1024"`
+	ScreenshotAt      *time.Time `gorm:"column:screenshot_at"`
 	ErrorText         string     `gorm:"column:error_text;type:text"`
 	UploadTokenHash   string     `gorm:"column:upload_token_hash;size:64"`
 	UploadMaxBytes    int64      `gorm:"column:upload_max_bytes"`

@@ -26,6 +26,9 @@ func previewFromRow(row runPreviewRow) domain.RunPreview {
 		ScreenshotKey: row.ScreenshotKey, ErrorText: row.ErrorText, UploadTokenHash: row.UploadTokenHash,
 		UploadMaxBytes: row.UploadMaxBytes,
 	}
+	if row.ScreenshotAt != nil {
+		p.ScreenshotAt = *row.ScreenshotAt
+	}
 	if row.UploadExpiresAt != nil {
 		p.UploadExpiresAt = *row.UploadExpiresAt
 	}
@@ -53,7 +56,7 @@ func previewRowValues(p domain.RunPreview) map[string]any {
 		"source_path": p.SourcePath, "storage_key": p.StorageKey, "content_sha256": p.ContentSHA256,
 		"compressed_size": p.CompressedSize, "expanded_size": p.ExpandedSize, "file_count": p.FileCount,
 		"entry_file": p.EntryFile, "spa_fallback": p.SPAFallback, "backend_url": p.BackendURL, "owner_runner_id": p.OwnerRunnerID,
-		"screenshot_key": p.ScreenshotKey, "error_text": p.ErrorText, "upload_token_hash": p.UploadTokenHash,
+		"screenshot_key": p.ScreenshotKey, "screenshot_at": timePtr(p.ScreenshotAt), "error_text": p.ErrorText, "upload_token_hash": p.UploadTokenHash,
 		"upload_max_bytes": p.UploadMaxBytes, "upload_expires_at": timePtr(p.UploadExpiresAt),
 		"archive_lease_until": timePtr(p.ArchiveLeaseUntil),
 		"last_accessed_at":    timePtr(p.LastAccessedAt), "expires_at": timePtr(p.ExpiresAt),
@@ -160,6 +163,28 @@ func (r *PreviewsRepo) PreviewByRun(runID string) (domain.RunPreview, bool) {
 		return domain.RunPreview{}, false
 	}
 	return previewFromRow(row), true
+}
+
+// UpdatePreviewScreenshot records the delivered-screenshot blob key after the
+// capture worker finishes. It never revives a row that is no longer ready.
+func (r *PreviewsRepo) UpdatePreviewScreenshot(id, key string, capturedAt time.Time) error {
+	updates := map[string]any{"screenshot_key": key, "screenshot_at": timePtr(capturedAt), "updated_at": timePtr(time.Now().UTC())}
+	result := r.DB.Model(&runPreviewRow{}).Where("id = ?", id).Updates(updates)
+	if result.Error != nil {
+		return result.Error
+	}
+	return nil
+}
+
+// CountReadyScreenshotKey reports how many ready previews still reference a
+// screenshot blob, mirroring the storage-key dedupe used for bundles.
+func (r *PreviewsRepo) CountReadyScreenshotKey(key string) (int64, error) {
+	if strings.TrimSpace(key) == "" {
+		return 0, nil
+	}
+	var n int64
+	err := r.DB.Model(&runPreviewRow{}).Where("screenshot_key = ? AND status = ?", key, domain.PreviewReady).Count(&n).Error
+	return n, err
 }
 
 func (r *PreviewsRepo) PreviewsByStatus(status string) []domain.RunPreview {

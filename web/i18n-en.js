@@ -2014,3 +2014,8 @@ Object.assign(window.LF_I18N_EN, {
  "未发现需处理的运行轨迹问题": "No run trace issues to fix",
  "LOOP 检测发现效率问题": "LOOP detection found efficiency problems"
 });
+Object.assign(window.LF_I18N_EN, {
+  "交付快照": "Delivery snapshot",
+  "查看原图": "View full image",
+  "预览已过期，静态包已按 TTL 回收；以上为交付完成时自动保存的页面快照。": "The preview has expired and the static bundle was recycled at TTL. Below is the page snapshot captured automatically at delivery time.",
+});

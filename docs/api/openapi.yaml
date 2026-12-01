@@ -3483,6 +3483,23 @@ paths:
           description: Preview has expired or been deleted
         "500":
           $ref: "#/components/responses/ServerError"
+  /api/runs/{runId}/preview/screenshot:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+    get:
+      tags: [Runs]
+      operationId: runPreviewScreenshot
+      description: Download the PNG snapshot captured automatically when the preview was archived. Unlike the bundle it stays available after preview expiry, so the Run overview can still show what was delivered. Requires screenshot capture to be configured on the deployment.
+      responses:
+        "200":
+          description: Captured page snapshot
+          content:
+            image/png:
+              schema: {type: string, format: binary}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/runs/{runId}/telemetry:
     parameters:
       - $ref: "#/components/parameters/RunId"

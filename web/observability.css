@@ -272,6 +272,9 @@ html[data-theme="light"] .worker-log-line pre,html[data-theme="dark"] .worker-lo
 .run-preview-backend code{min-width:0;max-width:min(420px,46vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#d8e1ee;font-size:11px;background:transparent;padding:0}
 .run-preview-backend em{font-style:normal;color:#6d7c93}
 .run-preview-pane iframe{flex:1;width:100%;min-height:0;border:0;background:#10141c;display:block}
+.run-preview-screenshot{flex:1;min-height:0;overflow:auto;background:#10141c;padding:16px;text-align:center}
+.run-preview-screenshot img{max-width:100%;height:auto;border:1px solid #223049;border-radius:6px;cursor:zoom-in;background:#0d1420}
+.run-preview-note{margin:0;padding:8px 12px;border-top:1px solid #223049;color:#8fa0b8;font-size:10.5px;background:#0d1420}
 .workspace-spinner{width:20px;height:20px;border:2px solid var(--line-strong);border-top-color:var(--blue);border-radius:50%;animation:workspaceSpin .8s linear infinite}@keyframes workspaceSpin{to{transform:rotate(360deg)}}
 
 @media(max-width:1250px){.runs-layout{grid-template-columns:290px minmax(0,1fr)}.node-workspace,.node-drilldown{grid-template-columns:1fr}.node-artifacts{border-left:0;border-top:1px solid var(--line)}}

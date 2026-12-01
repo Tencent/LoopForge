@@ -54,6 +54,10 @@ func (s *Service) SetHost(h Host) { s.host = h }
 
 func (s *Service) Enabled() bool { return s != nil }
 
+// Store exposes the blob store so the HTTP layer can serve stored
+// screenshots without the preview package importing httpapi.
+func (s *Service) Store() Store { return s.store }
+
 func (s *Service) Config() Config {
 	if s == nil {
 		return Config{}
@@ -378,6 +382,10 @@ func (s *Service) markReady(preview domain.RunPreview, result Result, run domain
 	if s.host != nil {
 		s.host.ReleaseWorkspace(preview.RunID)
 	}
+	// Phase 1.5: render the delivered preview once so the Run overview can
+	// still show it after the bundle expires. Best-effort and async; it must
+	// never delay or fail the ready transition.
+	go s.captureScreenshot(preview)
 	return nil
 }
 
@@ -670,6 +678,11 @@ func (s *Service) DeletePreview(preview domain.RunPreview) error {
 	if preview.StorageKey != "" {
 		if n, err := s.repo.CountReadyStorageKey(preview.StorageKey); err == nil && n == 0 {
 			_ = s.store.Delete(context.Background(), preview.StorageKey)
+		}
+	}
+	if preview.ScreenshotKey != "" {
+		if n, err := s.repo.CountReadyScreenshotKey(preview.ScreenshotKey); err == nil && n == 0 {
+			_ = s.store.Delete(context.Background(), preview.ScreenshotKey)
 		}
 	}
 	if err := s.repo.DeletePreview(preview.ID); err != nil {

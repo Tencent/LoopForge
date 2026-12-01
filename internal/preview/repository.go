@@ -30,6 +30,8 @@ type Repository interface {
 	TouchPreviewSession(id string, expiresAt, accessedAt time.Time) error
 	DeletePreview(id string) error
 	CountReadyStorageKey(key string) (int64, error)
+	UpdatePreviewScreenshot(id, key string, capturedAt time.Time) error
+	CountReadyScreenshotKey(key string) (int64, error)
 	Run(id string) (domain.Run, bool)
 }
 
