@@ -3,6 +3,7 @@ package runner
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -260,5 +261,34 @@ func TestPreviewAnonymousNames(t *testing.T) {
 	}
 	if merged := mergePreviewNames([]string{"a"}, []string{"b", "a"}); strings.Join(merged, ",") != "a,b" {
 		t.Fatalf("merge = %v", merged)
+	}
+}
+
+// Teardown removes only names that look like anonymous volume ids, whatever
+// state.json says.
+func TestPreviewTeardownRemovesOnlyAnonymousVolumeIDs(t *testing.T) {
+	hex := strings.Repeat("ab12", 16)
+	for name, ok := range map[string]bool{hex: true, strings.ToUpper(hex): false, hex[:63]: false, "lf-pe-1_db": false, "-f": false, "postgres_data": false, "": false} {
+		if previewAnonymousVolumeName.MatchString(name) != ok {
+			t.Errorf("%q matched = %v", name, !ok)
+		}
+	}
+	fake := t.TempDir()
+	logPath := filepath.Join(fake, "calls.log")
+	script := "#!/bin/sh\necho \"$*\" >> " + logPath + "\ncase \" $* \" in\n  *\" volume inspect \"*) exit 1 ;;\n  *) exit 0 ;;\nesac\n"
+	writeFile(t, filepath.Join(fake, "docker"), script)
+	if err := os.Chmod(filepath.Join(fake, "docker"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
+	d := &Daemon{cfg: Config{PreviewRoot: t.TempDir(), PreviewCaddy: "lf-caddy"}}
+	envID := "pe-0123456789"
+	writeFile(t, filepath.Join(d.previewDir(envID), "state.json"), `{"status":"ready","anonymousVolumes":["`+hex+`","important-data","-f"]}`)
+	if _, err := d.previewTeardown(t.Context(), envID); err != nil {
+		t.Fatal(err)
+	}
+	calls, _ := os.ReadFile(logPath)
+	if !strings.Contains(string(calls), "volume rm "+hex) || strings.Contains(string(calls), "volume rm important-data") || strings.Contains(string(calls), "volume rm -f") {
+		t.Fatalf("docker calls:\n%s", calls)
 	}
 }

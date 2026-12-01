@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -346,6 +347,11 @@ func (d *Daemon) previewTeardown(ctx context.Context, envID string) (domain.Runn
 	}
 	var notes []string
 	for _, name := range anonymous {
+		if !previewAnonymousVolumeName.MatchString(name) {
+			// state.json is a local file; never pass it an arbitrary name.
+			log.Printf("preview %s teardown: skipping volume %q, not an anonymous volume id", envID, name)
+			continue
+		}
 		if out, err := previewDocker(ctx, nil, "volume", "rm", name); err != nil && !strings.Contains(strings.ToLower(out), "no such volume") {
 			notes = append(notes, fmt.Sprintf("volume rm %s: %s", name, tailString(strings.TrimSpace(out), previewOutputLimit)))
 		}
@@ -441,6 +447,10 @@ func previewAnonymousVolumes(ctx context.Context, project string) ([]string, err
 	}
 	return previewAnonymousNames(project, strings.Fields(out)), nil
 }
+
+// previewAnonymousVolumeName is how Docker names an anonymous volume: 64
+// lowercase hex digits. Only such names are removed by teardown.
+var previewAnonymousVolumeName = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // previewAnonymousNames keeps the mount names that are not compose-named
 // project volumes.
