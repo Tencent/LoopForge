@@ -167,6 +167,15 @@ func classifyAssistantFailureParts(f domain.AssistantFailure, err error) (domain
 	return c, false
 }
 
+// assistantQuotaWording names an exhausted balance or quota in the
+// provider's own words.
+var assistantQuotaWording = []string{"insufficient_quota", "insufficient quota", "配额不足", "quota exceeded", "credit balance", "insufficient balance", "insufficient credits", "insufficient account balance", "insufficient_balance", "billing", "额度不足", "余额不足"}
+
+func assistantQuotaExceeded(f domain.AssistantFailure) domain.AssistantFailure {
+	f.Code, f.Phase, f.Message, f.Suggestion = "QUOTA_EXCEEDED", "provider", "模型服务额度不足，无法继续生成", "请检查模型服务的余额或额度。"
+	return f
+}
+
 // Short Chinese wordings such as 服务不可用 or 连接超时 also appear in platform
 // and tool errors, so they only name a model-service failure right after the
 // provider's HTTP status (`502 服务暂时不可用`, `504 连接超时`).
@@ -208,14 +217,19 @@ func classifyAssistantFailureText(f domain.AssistantFailure, err error, text str
 		if has("insufficient balance", "insufficient_balance", "余额不足") {
 			f.Message = "模型服务账户余额不足（HTTP 402）"
 		}
-	case has("insufficient balance", "insufficient_balance"):
-		f.Code, f.Phase, f.Message, f.Suggestion = "QUOTA_EXCEEDED", "provider", "模型服务额度不足，无法继续生成", "请检查模型服务的余额或额度。"
 	case has("本机登录态"):
 		f.Code, f.Phase, f.Message, f.Suggestion = "RUNNER_LOGIN_REQUIRED", "setup", "执行机器上的 CLI 本机登录态不可用，请检查执行机器上的 CLI 登录", "请在运行 Runner 的系统账户下检查 CLI 登录，或切换到个人凭证。"
 	case has("执行机器需升级至"):
 		f.Code, f.Phase, f.Message, f.Suggestion = "EXECUTION_MACHINE_UPDATE_REQUIRED", "setup", "执行机器版本过低，请升级 Runner 后重试", "请升级执行机器上的 Runner 后重试。"
-	case has("insufficient_quota", "quota exceeded", "insufficient quota", "credit balance", "billing", "额度不足", "余额不足", "配额不足"):
-		f.Code, f.Phase, f.Message, f.Suggestion = "QUOTA_EXCEEDED", "provider", "模型服务额度不足，无法继续生成", "请检查模型服务的余额或额度。"
+	case has("执行机器未安装 cli"):
+		// Reported by the runner (internal/runner, internal/runtime) when the
+		// session's CLI is not on that machine; installing it on the platform
+		// server would not help, so this is not CLI_NOT_INSTALLED.
+		f.Code, f.Phase, f.Message, f.Suggestion = "EXECUTION_MACHINE_CLI_MISSING", "setup", "执行机器未安装当前对话所选的 CLI", "请在执行机器上安装该 CLI 并重启 Runner，或切换到这台机器已安装的执行器，或改用其他执行机器。"
+	case has(assistantQuotaWording...):
+		// Quota wording outranks the status it arrives with: OpenAI reports
+		// an exhausted quota as HTTP 429 insufficient_quota.
+		f = assistantQuotaExceeded(f)
 	case has("rate limit", "rate_limit", "too many requests", "http 429", "status 429", "status code 429", "status=429", "请求过于频繁", "请求太频繁", "频率超限", "触发限流"):
 		f.Code, f.Phase, f.Message, f.Suggestion = "RATE_LIMITED", "provider", "模型服务请求过于频繁（429）", "请稍后再试，或检查模型服务的限流配置。"
 	case status == http.StatusForbidden:
@@ -225,6 +239,8 @@ func classifyAssistantFailureText(f domain.AssistantFailure, err error, text str
 		if err == errAssistantCredentialRejected {
 			f.Message = err.Error()
 		}
+	case has("payment required"):
+		f = assistantQuotaExceeded(f)
 	case has("forbidden"):
 		f.Code, f.Phase, f.Message, f.Suggestion = "PERMISSION_DENIED", "provider", "模型服务拒绝访问", "请检查 API Key 的权限及模型访问范围。"
 	case has("context_length", "context window", "maximum context", "prompt is too long", "too many tokens"):

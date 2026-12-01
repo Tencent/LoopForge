@@ -13,6 +13,7 @@
   const svg=d=>`<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   const ICONS={
     terminal:svg('<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M4.5 6l2 2-2 2M8 10.5h3.5"/>'),
+    copy:svg('<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M3 10.5v-6A1.5 1.5 0 0 1 4.5 3h6"/>'),
     popout:svg('<path d="M9 2.5h4.5V7M13.5 2.5L7.5 8.5M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3"/>')
   };
   function toolbarAction(icon,label,title){const b=document.createElement('button');b.type='button';b.className='vscode-action';b.title=title;b.setAttribute('aria-label',title);b.innerHTML=ICONS[icon]+'<span>'+label+'</span>';return b}
@@ -23,7 +24,53 @@
   // corner; embedded views now offer it right in the toolbar.
   if(embedded){const popout=toolbarAction('popout','新窗口打开','在新窗口打开 VS Code');popout.onclick=()=>postParent('popout');actions.append(popout)}
   toolbar.append(status,actions);host.before(toolbar);
-  const environment=document.createElement('section');environment.className='vscode-environment';environment.setAttribute('aria-live','polite');environment.hidden=true;toolbar.after(environment);
+  let english = false;
+  try { english = localStorage.getItem('loopforge.lang') === 'en'; } catch { /* Use the default language. */ }
+  const locationBar = document.createElement('div');
+  locationBar.className = 'vscode-location';
+  locationBar.hidden = true;
+  const machineName = document.createElement('span');
+  machineName.className = 'vscode-location-machine';
+  const hostPath = document.createElement('code');
+  const copyLabel = english ? 'Copy workspace path' : '复制工作区路径';
+  const copyPath = toolbarAction('copy', '', copyLabel);
+  const copyStatus = document.createElement('span');
+  copyStatus.className = 'vscode-location-copy-status';
+  copyStatus.setAttribute('role', 'status');
+  locationBar.append(machineName, hostPath, copyPath, copyStatus);
+  toolbar.after(locationBar);
+
+  function paintWorkspaceLocation(info) {
+    const name = info.location?.machineName || '';
+    const path = info.available ? info.location?.hostPath || '' : '';
+    machineName.textContent = english && name === '平台执行机器（云端）' ? 'Platform runner (cloud)' : name;
+    machineName.title = machineName.textContent;
+    hostPath.textContent = hostPath.title = path;
+    hostPath.hidden = copyPath.hidden = !path;
+    copyStatus.textContent = '';
+    locationBar.hidden = !name;
+  }
+
+  copyPath.onclick = async () => {
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(hostPath.textContent);
+      copied = true;
+    } catch {
+      const selection = window.getSelection();
+      if (selection) {
+        const range = document.createRange();
+        range.selectNodeContents(hostPath);
+        selection.removeAllRanges();
+        selection.addRange(range);
+        try { copied = document.execCommand('copy'); } catch { /* Keep the path selected for manual copying. */ }
+        if (copied) selection.removeAllRanges();
+      }
+    }
+    copyStatus.textContent = copied ? (english ? 'Copied' : '已复制') : (english ? 'Copy the selected path' : '请手动复制路径');
+  };
+
+  const environment=document.createElement('section');environment.className='vscode-environment';environment.setAttribute('aria-live','polite');environment.hidden=true;locationBar.after(environment);
   let environmentState=null,preparingEnvironment=false,environmentPoll=0,environmentEpoch=0,environmentRetry=0;
   function paintEnvironment(info){
     environmentState=info;environment.hidden=info.status!=='failed';environment.replaceChildren();
@@ -138,10 +185,12 @@
     let workspaceReadOnly = true;
     try {
       let info = await workspaceInfo();
+      paintWorkspaceLocation(info);
       if (!info.available && info.restorable) {
         status.textContent='正在恢复工作区…';
         await action('restore');
         info=await workspaceInfo();
+        paintWorkspaceLocation(info);
       }
       if (!info.available) {
         showError('当前无法浏览工作区', info.reason || '工作区不可用');
