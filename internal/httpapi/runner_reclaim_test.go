@@ -5,7 +5,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -161,5 +163,91 @@ func TestRunnerRegisterReclaimGraceAndLegacyRunners(t *testing.T) {
 	}
 	if runner, _ := f.s.Runner(id); runner.OwnerUserID != f.user.ID {
 		t.Fatalf("old record owner = %d", runner.OwnerUserID)
+	}
+}
+
+// Two registrations racing with the same session proof: the CAS lets exactly
+// one keep the id; the other is registered as a new machine.
+func TestRunnerRegisterConcurrentReclaimHasOneWinner(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	alice := reclaimUserToken(t, f, f.user.ID)
+	for round := 0; round < 5; round++ {
+		id, session := reclaimRegister(t, f, alice, "", "")
+		const racers = 4
+		got := make(chan string, racers)
+		var start sync.WaitGroup
+		start.Add(1)
+		for i := 0; i < racers; i++ {
+			go func() {
+				start.Wait()
+				rec := requestWithHeaders(t, f.h, http.MethodPost, "/api/runners/register",
+					map[string]any{"runnerId": id, "name": "mac", "maxConcurrency": 1},
+					map[string]string{"Authorization": "Bearer " + alice, runnerSessionProofHeader: session})
+				var out struct {
+					RunnerID string `json:"runnerId"`
+				}
+				_ = json.Unmarshal(rec.Body.Bytes(), &out)
+				got <- out.RunnerID
+			}()
+		}
+		start.Done()
+		winners := 0
+		for i := 0; i < racers; i++ {
+			switch rid := <-got; {
+			case rid == id:
+				winners++
+			case rid == "":
+				t.Fatal("a racing registration failed")
+			}
+		}
+		if winners != 1 {
+			t.Fatalf("round %d: %d registrations reused %s, want exactly 1", round, winners, id)
+		}
+	}
+}
+
+func TestRunnerRemovePlatformAdminMayRemoveAnyOfflineRunner(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	t.Setenv("AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN", "boot-secret")
+	bob := domain.User{ID: 77, LoginName: "bob"}
+	if err := f.s.PutUser(bob); err != nil {
+		t.Fatal(err)
+	}
+	owned, _ := reclaimRegister(t, f, reclaimUserToken(t, f, f.user.ID), "", "")
+	shared, _ := reclaimRegister(t, f, "boot-secret", "", "")
+	online, _ := reclaimRegister(t, f, "boot-secret", "", "")
+	now := time.Now().UTC()
+	for _, id := range []string{owned, shared} {
+		if err := f.s.MarkRunnerOffline(id, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remove := func(user domain.User, id string) int {
+		req := httptest.NewRequest(http.MethodDelete, "/api/runners/"+id, nil)
+		rec := httptest.NewRecorder()
+		f.h.ServeHTTP(rec, authedRequest(t, req, user))
+		return rec.Code
+	}
+	// A member may not remove another user's or a shared machine.
+	if code := remove(bob, owned); code != http.StatusForbidden {
+		t.Fatalf("member removing another user's runner = %d, want 403", code)
+	}
+	if code := remove(bob, shared); code != http.StatusForbidden {
+		t.Fatalf("member removing a shared runner = %d, want 403", code)
+	}
+	if _, err := f.s.GrantPlatformAdmin(bob.LoginName); err != nil {
+		t.Fatal(err)
+	}
+	// An admin still cannot remove an online machine.
+	if code := remove(bob, online); code != http.StatusConflict {
+		t.Fatalf("admin removing an online runner = %d, want 409", code)
+	}
+	for _, id := range []string{owned, shared} {
+		if code := remove(bob, id); code != http.StatusOK {
+			t.Fatalf("admin removing %s = %d, want 200", id, code)
+		}
+		if _, ok := f.s.Runner(id); ok {
+			t.Fatalf("runner %s still present after admin removal", id)
+		}
 	}
 }
