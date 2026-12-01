@@ -194,6 +194,9 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		evolution:       newEvolutionHandlers(d),
 	}
 	e.WorkspaceActive = func(run domain.Run) bool { return api.runs.terminals.HasRunScope(run.ID) }
+	e.ResolveGitCommitIdentity = func(ctx context.Context, _ int64, cred domain.GitHTTPCredentialSecret) (string, string) {
+		return resolveGitCommitIdentity(ctx, s, cred)
+	}
 	api.catalog.notifications = api.notifications
 	api.schedule.notifications = api.notifications
 	if syncSvc != nil {
@@ -693,6 +696,8 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.PUT("/api/runners/:id/shared-projects", api.runners.runnerSharedProjectsSet)
 	g.GET("/api/runners/:id/maintenance", api.runners.runnerMaintenance)
 	g.POST("/api/runners/:id/maintenance", api.runners.runnerMaintenance)
+	g.GET("/api/runners/:id/workspace-root", api.runners.runnerWorkspaceRoot)
+	g.PUT("/api/runners/:id/workspace-root", api.runners.runnerWorkspaceRoot)
 	g.POST("/api/runners/:id/models/probe", api.runners.probeRunnerModels)
 	g.PUT("/api/runners/:id/models", api.runners.saveRunnerLoginModels)
 	g.POST("/api/runners/heartbeat", api.runners.runnerHeartbeat)
@@ -866,6 +871,23 @@ func (s *Server) bootstrap(c *gin.Context) {
 			assistantDefaults = user.AssistantDefaults
 			break
 		}
+	}
+	projects = s.filterVisibleProjects(c.Request, projects)
+	if allowedProjects, restricted := s.visibleProjectIDSet(c.Request); restricted {
+		visibleRepos := make([]domain.Repository, 0, len(repositories))
+		for _, r := range repositories {
+			if r.ProjectID == "" || allowedProjects[r.ProjectID] {
+				visibleRepos = append(visibleRepos, r)
+			}
+		}
+		repositories = visibleRepos
+		visibleWorkflows := make([]domain.WorkflowDefinition, 0, len(workflows))
+		for _, wf := range workflows {
+			if s.workflowVisible(wf, allowedProjects, true) {
+				visibleWorkflows = append(visibleWorkflows, wf)
+			}
+		}
+		workflows = visibleWorkflows
 	}
 	mcpServers = domain.PublicMCPServers(withMarketIcons(visibleMCPServersForUser(mcpServers, currentUserID)))
 	sharedModels := s.repo.SharedCodeBuddyModels()
