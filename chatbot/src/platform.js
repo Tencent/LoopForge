@@ -58,6 +58,12 @@ export const actionName = (tool) => {
       ? `执行 ${tool}`
       : "未指定操作";
 };
+// The name a draft saves. A requirement's name is its title: an issue has no
+// name field, so a "name" a model adds to an issues_* body is never stored.
+export const draftName = (draft) => {
+  const body = draft?.body || {};
+  return draft?.tool?.startsWith("issues_") ? body.title : body.name || body.title;
+};
 export const visibleSidebarArtifact = (a) =>
   !a.draft ||
   !!definitionTarget(a) ||

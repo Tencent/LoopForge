@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
@@ -473,11 +474,23 @@ func publicRun(run domain.Run, summary bool) domain.Run {
 		cp := *n
 		if summary {
 			cp.Output = ""
+			cp.OutputTail = ""
 			cp.Error = clipRunText(cp.Error, 160)
 			cp.Feedback = ""
 			cp.Activity = ""
 		} else {
-			cp.Output = clipRunText(cp.Output, 2500)
+			cp.Output = clipRunText(n.Output, domain.RunOutputPreviewChars)
+			if cp.Status != "failed" {
+				cp.OutputTail = ""
+			} else if cp.OutputTail == "" && cp.Output != n.Output {
+				// SSE can supply the whole output instead of the SQL projection.
+				start := len(n.Output)
+				for i := 0; i < domain.RunFailureTailChars && start > 0; i++ {
+					_, size := utf8.DecodeLastRuneInString(n.Output[:start])
+					start -= size
+				}
+				cp.OutputTail = n.Output[start:]
+			}
 			cp.Error = clipRunText(cp.Error, 1200)
 			cp.Feedback = clipRunText(cp.Feedback, 800)
 			cp.Activity = clipRunText(cp.Activity, 300)
