@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadApp } from '../lib/load-app.mjs';
+import { loadApp, settle } from '../lib/load-app.mjs';
 
 const HAN = /[㐀-鿿「」，。：（）、；！？]/;
 
@@ -94,4 +94,50 @@ test('Chinese mode keeps the existing routing wording', async () => {
   assert.equal(zh.artifactReason, '上游元数据 的产物 meta 字段 /size/kind 未匹配条件 "big"，因此跳过 大改动');
   assert.equal(zh.nested, '上游慢速分支 已跳过（脚本选路 路由 [fast] 未选择此分支）；元数据 已命中其他条件，未选择默认分支，因此跳过 汇总');
   assert.equal(zh.fallback, '上游分支未被选中');
+});
+
+// The run topology builds its stage captions and parent prefixes at render
+// time, so the i18n dictionary never sees them; English mode has to generate
+// both through lfT as well.
+async function graphText(lang) {
+  const app = await loadApp({ lang });
+  try {
+    app.router.get('/api/runs/route-run', { ...run, status: 'succeeded' });
+    const out = app.evaluate(`
+      (() => {
+        const run=${JSON.stringify(run)};
+        state.data.runs=[run];state.selectedRun=run.id;state.activeRun=run;
+        switchView('runs');showRunDetail('run.id'.replace('run.id',run.id));
+        const host=document.querySelector('#runsView');
+        return {
+          stages:[...host.querySelectorAll('.graph-stage-name')].map(el=>el.textContent),
+          nodes:[...host.querySelectorAll('[data-run-node] small')].map(el=>el.textContent),
+        };
+      })()
+    `);
+    await settle(4);
+    out.stages = [...app.document.querySelectorAll('#runsView .graph-stage-name')].map((el) => el.textContent);
+    out.nodes = [...app.document.querySelectorAll('#runsView [data-run-node] small')].map((el) => el.textContent);
+    return out;
+  } finally {
+    app.close();
+  }
+}
+
+test('English mode writes topology stage titles and parent prefixes in English', async () => {
+  const en = await graphText('en');
+  assert.ok(en.stages.length >= 2, JSON.stringify(en.stages));
+  en.stages.forEach((text) => assert.match(text, /^Stage \d/, text));
+  const conditional = en.stages.find((text) => text.includes('Conditional branches'));
+  assert.ok(conditional, JSON.stringify(en.stages));
+  const upstream = en.nodes.filter((text) => text.includes('Upstream'));
+  assert.ok(upstream.length, JSON.stringify(en.nodes));
+  for (const text of [...en.stages, ...en.nodes]) assert.doesNotMatch(text, /阶段|并行|上游/, text);
+});
+
+test('Chinese mode keeps the topology stage titles and parent prefixes', async () => {
+  const zh = await graphText('zh');
+  zh.stages.forEach((text) => assert.match(text, /^阶段 \d/, text));
+  assert.ok(zh.stages.some((text) => text.includes('条件分支')), JSON.stringify(zh.stages));
+  assert.ok(zh.nodes.some((text) => text.includes('上游')), JSON.stringify(zh.nodes));
 });
