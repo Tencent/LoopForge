@@ -216,10 +216,24 @@ async function switchFlowWorkflow(id){
   if(!id||id===state.workflow?.id)return false;
   const next=(state.data?.workflows||[]).find(w=>w.id===id);
   if(!next){toast('LOOP 不存在或已删除');return false}
-  if(state.workflowDirty&&!(await afConfirm({title:'放弃修改并切换流程？',message:'当前流程有未保存修改。切换后将丢弃这些修改。',danger:true,confirmText:'放弃修改并切换',cancelText:'继续编辑'}))){renderWorkflowMeta();return false}
+  if(state.workflowDirty&&!(await afConfirm({title:lfT('放弃修改并切换流程？','Discard changes and switch LOOP?'),message:lfT('当前流程有未保存修改。切换后将丢弃这些修改。','The current LOOP has unsaved changes that will be discarded when you switch.'),danger:true,confirmText:lfT('放弃修改并切换','Discard and switch'),cancelText:lfT('继续编辑','Keep editing')}))){renderWorkflowMeta();return false}
   state.workflow=clone(next);state.selectedNode=null;state.connectFrom=null;state.connectCursor=null;state.renamingNode=null;
   markWorkflowClean();flowHistory.clear();rememberOpenWorkflow();renderAll();refreshGenericWorkflowRoles();
   void syncWorkflowFromServer(id);
+  return true;
+}
+// Every path that opens a LOOP in the designer (catalog card, command
+// palette, write-back link) goes through here so unsaved edits are confirmed
+// and dirty/saved state belongs to the LOOP that is actually shown.
+async function openWorkflowInDesigner(id,missing='LOOP 不存在或已删除'){
+  const next=(state.data?.workflows||[]).find(w=>w.id===id);
+  if(!next){toast(missing);return false}
+  if(id===state.workflow?.id){
+    // Same LOOP: keep unsaved edits; otherwise pick up the stored version.
+    if(!state.workflowDirty){state.workflow=clone(next);state.selectedNode=null;markWorkflowClean();flowHistory.clear()}
+    void syncWorkflowFromServer(id);
+  }else if(!(await switchFlowWorkflow(id)))return false;
+  switchView('flow');renderAll();
   return true;
 }
 function sopWorkflowChoices(exceptId){
@@ -1459,7 +1473,7 @@ async function cloneWorkflow(id){const src=id?(state.data.workflows||[]).find(w=
 async function deleteWorkflow(id){
   const w=(state.data.workflows||[]).find(x=>x.id===id);
   if(!w)return toast('LOOP 不存在或已删除');
-  if(!await afConfirm({title:'删除 LOOP 确认',message:`确认删除 LOOP「${w.name}」？此操作不可恢复，关联的运行记录会保留但流程定义将移除。`,confirmText:'确认删除',isDanger:true}))return;
+  if(!await afConfirm({title:lfT('删除 LOOP 确认','Delete LOOP'),message:lfT(`确认删除 LOOP「${w.name}」？此操作不可恢复，关联的运行记录会保留但流程定义将移除。`,`Delete LOOP "${w.name}"? This can't be undone. Run records are kept, but the flow definition is removed.`),messageData:true,confirmText:'确认删除',isDanger:true}))return;
   try{
     await api(`/api/workflows/${encodeURIComponent(id)}`,{method:'DELETE'});
     state.data.workflows=state.data.workflows.filter(x=>x.id!==id);
