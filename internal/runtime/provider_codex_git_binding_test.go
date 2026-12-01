@@ -169,3 +169,49 @@ func TestWorkspaceGitEnvironmentRebindKeepsSystemConfig(t *testing.T) {
 		t.Fatalf("managed system config includes itself: %q %v", data, err)
 	}
 }
+
+// An earlier invocation layer may already restrict tool shells through
+// include_only (a project credential binding adds the selected variable
+// names). The Git binding replaces the filter, so those literal names must
+// survive it or the selected credentials stop reaching tool shells.
+func TestCodexGitBindingKeepsEarlierIncludeOnlyNames(t *testing.T) {
+	workspace := t.TempDir()
+	installCodexGitFakeDocker(t, workspace, true)
+	sandbox, err := createDocker(t.Context(), "codex-git-policy", workspace, domain.SandboxProfile{Driver: "docker"}, SandboxRequirements{},
+		domain.DockerfileDefinition{Content: "FROM alpine:3.20\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := CommandSpec{Provider: "codex", Argv: []string{
+		"codex", "exec",
+		"-c", `shell_environment_policy.inherit="core"`,
+		"-c", `shell_environment_policy.include_only=["HOME","LANG","LC_ALL","LC_CTYPE","LOGNAME","PATH","PORTAL_PASSWORD","PORTAL_USER","SHELL","TEMP","TMP","TMPDIR","USER","ZDOTDIR"]`,
+		"-c", `shell_environment_policy.set.ZDOTDIR="/private/zdot"`,
+		"prompt",
+	}, environment: map[string]string{
+		SessionGatewayEnv: "fixture-relay", GitHostsEnv: "git.example.com=other", "GIT_CONFIG_COUNT": "2",
+	}}
+	if err := bindCodexRunGit(t.Context(), sandbox, workspace, &cmd); err != nil {
+		t.Fatalf("bind Codex Git: %v", err)
+	}
+	// Codex applies later -c values over earlier ones, so the binding's
+	// include_only (appended last) is the effective filter.
+	lastInclude := ""
+	for i := len(cmd.Argv) - 2; i >= 0; i-- {
+		if cmd.Argv[i] == "-c" && strings.HasPrefix(cmd.Argv[i+1], "shell_environment_policy.include_only=") {
+			lastInclude = cmd.Argv[i+1]
+			break
+		}
+	}
+	if lastInclude == "" {
+		t.Fatalf("missing include_only policy: %v", cmd.Argv)
+	}
+	for _, name := range []string{"PORTAL_PASSWORD", "PORTAL_USER", "ZDOTDIR", SessionGatewayEnv, "GIT_CONFIG_COUNT", "PATH"} {
+		if !strings.Contains(lastInclude, `"`+name+`"`) {
+			t.Fatalf("effective include_only dropped %s: %s\nargv: %v", name, lastInclude, cmd.Argv)
+		}
+	}
+	if !containsArgPair(cmd.Argv, "-c", `shell_environment_policy.inherit="all"`) {
+		t.Fatalf("missing inherit=all policy: %v", cmd.Argv)
+	}
+}

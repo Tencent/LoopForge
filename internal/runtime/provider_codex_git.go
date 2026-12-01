@@ -42,6 +42,15 @@ func bindCodexRunGit(ctx context.Context, sandbox Sandbox, workspace string, cmd
 			allowed = append(allowed, name)
 		}
 	}
+	// Codex keeps one shell_environment_policy table and this binding replaces
+	// its filter, so keep the literal variable names an earlier invocation
+	// layer (for example a project credential binding) already allowed through
+	// include_only. A wildcard pattern is not a variable name and stays out.
+	for _, pattern := range includes {
+		if codexShellVariable.MatchString(pattern) && !codexShellMatch(excludes, pattern) {
+			allowed = append(allowed, pattern)
+		}
+	}
 	// The binding installs git and its helpers on PATH, including when a
 	// named profile previously used only shell builtins.
 	allowed = append(allowed, "PATH")
