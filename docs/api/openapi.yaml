@@ -599,7 +599,9 @@ paths:
         schedule jobs, publish, start run, and so on) plus assistant_tasks_save.
         The browser applies those drafts with a separate MCP tools/call after
         the user confirms. Assistant scheduled prompts are saved with
-        PUT /api/assistant/tasks and are isolated per project. Send
+        PUT /api/schedule-jobs using skipDispatch (the legacy
+        PUT /api/assistant/tasks does not fire on a schedule) and are isolated
+        per project. Send
         `Accept: text/event-stream` to receive thought events and a final
         result event; otherwise the response is a single JSON object.
       requestBody:
@@ -1022,10 +1024,14 @@ paths:
       operationId: listAssistantTasks
       summary: List the current user's assistant scheduled prompts
       description: |
-        These tasks make the Studio assistant run a user-written prompt on an
-        interval, scoped to one Studio project. They persist in MySQL
-        `assistant_tasks` and are not TAPD/Gongfeng LOOP schedule jobs. Each run
-        starts a fresh session on the selected CLI.
+        Legacy endpoint for assistant scheduled prompts, scoped to one Studio
+        project. They persist in MySQL `assistant_tasks` and are not
+        TAPD/Gongfeng LOOP schedule jobs. Studio no longer starts a scheduler
+        for this table: saved `cron` and `intervalSec` values do not fire on
+        their own, and a task runs only through
+        `POST /api/assistant/tasks/{id}/run`. Scheduled AI prompts belong on
+        `PUT /api/schedule-jobs` with `skipDispatch: true`, which the platform
+        scheduler fires. Each run starts a fresh session on the selected CLI.
         During execution the server may invoke that project's HTTP MCP servers
         (for example TAPD) on the model's `mcpCalls`.
       parameters:
@@ -1042,7 +1048,13 @@ paths:
     put:
       tags: [Assistant]
       operationId: saveAssistantTask
-      summary: Create or update an assistant scheduled prompt
+      summary: Create or update an assistant scheduled prompt (legacy)
+      description: |
+        Legacy save path. The stored `cron` and `intervalSec` values are kept
+        for record and returned by the list endpoint, but Studio no longer
+        starts a scheduler for this table, so they do not fire on their own.
+        For scheduled firing create an AI job through
+        `PUT /api/schedule-jobs` with `skipDispatch: true`.
       requestBody:
         required: true
         content:
@@ -1055,8 +1067,8 @@ paths:
                 name: {type: string}
                 prompt: {type: string}
                 notifications: {type: array, maxItems: 3, items: {$ref: "#/components/schemas/NotificationBinding"}}
-                intervalSec: {type: integer, minimum: 60, description: Used when cron is empty. Minimum 60 seconds.}
-                cron: {type: string, description: Optional 5-field cron (minute hour day month weekday) in Asia/Shanghai. When set, intervalSec is ignored.}
+                intervalSec: {type: integer, minimum: 60, description: Stored for record only; this legacy endpoint does not fire on a schedule. Minimum 60 seconds.}
+                cron: {type: string, description: Stored for record only; this legacy endpoint does not fire on a schedule. 5-field cron (minute hour day month weekday) in Asia/Shanghai. When set, intervalSec is ignored.}
                 enabled: {type: boolean}
                 model: {type: string, description: Model ID on the selected CLI. Prefix non-CodeBuddy models with the CLI ID.}
                 projectId: {type: string, description: Studio project that owns this assistant task}
