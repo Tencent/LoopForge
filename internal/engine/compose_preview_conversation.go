@@ -35,8 +35,12 @@ type ConversationPreviewRequest struct {
 	// Repositories are the project's registered repositories; agent clones
 	// in the workspace are matched against them by remote.
 	Repositories []domain.RepositoryContext
-	// Branch, when set, deploys that pushed branch instead of guessing it.
+	// Branch, when set, deploys that pushed branch instead of guessing it,
+	// in every repository without an entry in Branches.
 	Branch string
+	// Branches picks the pushed branch per repository id, for several
+	// repositories that are each ambiguous.
+	Branches map[string]string
 	// Checkouts lists the workspace's git checkouts (on the machine that
 	// holds it); only needed when the workspace has no bound repositories.
 	Checkouts func(context.Context, domain.Run) ([]gitwork.Checkout, error)
@@ -157,7 +161,8 @@ type PreviewBranchChoice struct {
 	Branches     []string `json:"branches"`
 }
 
-// PreviewBranchChoiceError asks the caller to pick a branch (body.branch).
+// PreviewBranchChoiceError asks the caller to pick a branch per repository
+// (body.branches, or body.branch when there is one repository).
 type PreviewBranchChoiceError struct{ Choices []PreviewBranchChoice }
 
 func (e PreviewBranchChoiceError) Error() string {
@@ -165,7 +170,7 @@ func (e PreviewBranchChoiceError) Error() string {
 	for _, c := range e.Choices {
 		parts = append(parts, fmt.Sprintf("%s：工作区对应多个已推送分支（%s）", c.Name, strings.Join(c.Branches, "、")))
 	}
-	return strings.Join(parts, "；") + "。请选择要发布的分支后重新发布（preview_envs_deploy 传 body.branch）"
+	return strings.Join(parts, "；") + "。请为每个仓库选择要发布的分支后重新发布（preview_envs_deploy 传 body.branches：{仓库 ID: 分支}；只有一个仓库时也可传 body.branch）"
 }
 
 // conversationPushedTargets maps the agent's clones in the workspace to the
@@ -196,7 +201,11 @@ func (e *Engine) conversationPushedTargets(ctx context.Context, owner composePre
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s：读取远端分支失败：%w", rc.Name, err)
 		}
-		if branch := strings.TrimSpace(req.Branch); branch != "" {
+		branch := strings.TrimSpace(req.Branches[rc.RepositoryID])
+		if branch == "" {
+			branch = strings.TrimSpace(req.Branch)
+		}
+		if branch != "" {
 			if branches[branch] == "" {
 				skipped = append(skipped, e.skipComposePreview(owner, rc, "远端没有分支 "+branch))
 			} else {

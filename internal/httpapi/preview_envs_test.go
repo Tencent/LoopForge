@@ -498,6 +498,21 @@ func TestConversationPreviewBranchChoice(t *testing.T) {
 	if rec := post(`{"branch":"feature"}`); rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"branch":"feature"`) {
 		t.Fatalf("publish with branch = %d %s", rec.Code, rec.Body.String())
 	}
+	// Per-repository form: branches maps repository ids to branches.
+	if err := st.PutAssistantSession(1, domain.AssistantSession{ID: "bc-conv2", Title: "c", ProjectID: "bc-proj"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetAssistantSessionWorkspaceRun(1, "bc-conv2", "bc-proj", "bc-ws", true); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"branches":{"bc-repo":"base"}}`
+	c, rec2 := workbenchContext(domain.User{ID: 1}, http.MethodPost, "/", bytes.NewBufferString(body))
+	c.Request.ContentLength = int64(len(body))
+	c.Params = gin.Params{{Key: "id", Value: "bc-conv2"}}
+	h.deployConversation(c)
+	if rec2.Code != http.StatusAccepted || !strings.Contains(rec2.Body.String(), `"branch":"base"`) {
+		t.Fatalf("publish with branches = %d %s", rec2.Code, rec2.Body.String())
+	}
 }
 
 // O4: a requirement-bound conversation redeploying an SOP's environment

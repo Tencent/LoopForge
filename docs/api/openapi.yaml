@@ -467,7 +467,7 @@ paths:
     post:
       tags: [Assistant]
       operationId: deployConversationPreviewEnvironments
-      description: "Publish compose previews from the conversation's workspace. A borrowed SOP workspace with bound repositories is committed and pushed first (default commit message); otherwise each project repository cloned in the workspace is deployed from the branch the clone has checked out, when the remote tip of that branch equals the checked-out commit; a clone on the default branch (the remote HEAD, else the registered one) or a detached HEAD falls back to the pushed remote branch whose tip is a local branch head. Several candidates answer 422 with code branch_choice and choices [{repositoryId, name, branches}]; resend with body.branch. The scan, commit and push run under the conversation workspace lease; 409 workspace_busy while another turn or a save holds it. Repositories whose pushed commit has no compose file are skipped. The environments are claimed and returned as deploying at once; the deploy (2-7 minutes) finishes in the background. Environment id: the requirement's when the conversation is bound to one (same URL as its SOP), else the conversation's. Requires project write access or being the conversation's creator (a borrowed SOP workspace always needs project write access); runs with the requester's Git credentials. Unbound environments are torn down when the conversation is deleted or archived and 72 hours after their last deploy."
+      description: "Publish compose previews from the conversation's workspace. A borrowed SOP workspace with bound repositories is committed and pushed first (default commit message); otherwise each project repository cloned in the workspace is deployed from the branch the clone has checked out, when the remote tip of that branch equals the checked-out commit; a clone on the default branch (the remote HEAD, else the registered one) or a detached HEAD falls back to the pushed remote branch whose tip is a local branch head. Several candidates answer 422 with code branch_choice and choices [{repositoryId, name, branches}], one entry per ambiguous repository; resend with body.branches ({repositoryId: branch}), or body.branch when one branch fits all. The scan, commit and push run under the conversation workspace lease; 409 workspace_busy while another turn or a save holds it. Repositories whose pushed commit has no compose file are skipped. The environments are claimed and returned as deploying at once; the deploy (2-7 minutes) finishes in the background. Environment id: the requirement's when the conversation is bound to one (same URL as its SOP), else the conversation's. Requires project write access or being the conversation's creator (a borrowed SOP workspace always needs project write access); runs with the requester's Git credentials. Unbound environments are torn down when the conversation is deleted or archived and 72 hours after their last deploy."
       requestBody:
         required: false
         content:
@@ -475,7 +475,11 @@ paths:
             schema:
               type: object
               properties:
-                branch: {type: string, description: Pushed branch to deploy when several match}
+                branch: {type: string, description: Pushed branch to deploy when several match, for every repository without an entry in branches}
+                branches:
+                  type: object
+                  additionalProperties: {type: string}
+                  description: Pushed branch per repository id, when several repositories each have several candidates
       responses:
         "202":
           description: Environments claimed and deploying

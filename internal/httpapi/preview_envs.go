@@ -288,6 +288,9 @@ func (h *previewEnvHandlers) deployConversation(c *gin.Context) {
 	}
 	var body struct {
 		Branch string `json:"branch"`
+		// Branches picks the branch per repository id (several ambiguous
+		// repositories); branch still applies to the others.
+		Branches map[string]string `json:"branches"`
 	}
 	if c.Request.ContentLength > 0 && !decode(c, &body) {
 		return
@@ -308,7 +311,7 @@ func (h *previewEnvHandlers) deployConversation(c *gin.Context) {
 		var startErr error
 		result, startErr = h.engine.StartConversationPreview(context.WithoutCancel(c.Request.Context()), engine.ConversationPreviewRequest{
 			ConversationID: s.ID, ProjectID: s.ProjectID, IssueID: s.IssueID, WorkspaceRunID: s.WorkspaceRunID,
-			RequesterID: user.ID, Repositories: repos, Branch: body.Branch, Checkouts: h.assistant.workspaceCheckouts,
+			RequesterID: user.ID, Repositories: repos, Branch: body.Branch, Branches: body.Branches, Checkouts: h.assistant.workspaceCheckouts,
 		})
 		return startErr
 	})

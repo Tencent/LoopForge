@@ -1,7 +1,7 @@
 import React from "react";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import PreviewEnvsPanel, { previewEnvDestroyLabel, previewEnvsBusy } from "../src/PreviewEnvsPanel.jsx";
+import PreviewEnvsPanel, { previewDeployBody, previewEnvDestroyLabel, previewEnvsBusy } from "../src/PreviewEnvsPanel.jsx";
 
 const ready = { id: "pe-1", repositoryId: "app", status: "ready", sha: "0123456789abcdef", branch: "feature", url: "http://pe-1.example:8088", adminPassword: "pw-1" };
 
@@ -115,9 +115,55 @@ test("asks which pushed branch to publish and resends with it", async () => {
   render(<PreviewEnvsPanel sessionId="conv-5" workspaceRunId="ws" />);
   await screen.findByText(/还没有预览环境/);
   fireEvent.click(screen.getByRole("button", { name: "发布预览" }));
-  expect(await screen.findByRole("group", { name: "选择要发布的分支" })).toHaveTextContent("app 有多个已推送分支");
+  expect(await screen.findByRole("radiogroup", { name: "app 要发布的分支" })).toBeInTheDocument();
   expect(screen.queryByRole("alert")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "feature" }));
+  // One ambiguous repository publishes on the click.
+  fireEvent.click(screen.getByRole("radio", { name: "feature" }));
   expect(await screen.findByText(/已开始部署 1 个预览环境/)).toBeInTheDocument();
-  expect(bodies).toEqual(["{}", '{"branch":"feature"}']);
+  expect(bodies).toEqual(["{}", '{"branches":{"r":"feature"}}']);
+});
+
+test("groups branch candidates by repository and sends one branch per repository", async () => {
+  const bodies = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path, options = {}) => {
+      if ((options.method || "GET") === "GET") return { ok: true, status: 200, json: async () => ({ enabled: true, items: [] }) };
+      bodies.push(options.body);
+      if (bodies.length === 1)
+        return {
+          ok: false,
+          status: 422,
+          json: async () => ({
+            error: "多个已推送分支",
+            code: "branch_choice",
+            choices: [
+              { repositoryId: "web", name: "web", branches: ["feat-a", "feat-b"] },
+              { repositoryId: "api", name: "api", branches: ["feat-a", "fix-c"] },
+            ],
+          }),
+        };
+      return { ok: true, status: 202, json: async () => ({ items: [{ ...ready, status: "deploying" }, { ...ready, id: "pe-2", status: "deploying" }] }) };
+    }),
+  );
+  render(<PreviewEnvsPanel sessionId="conv-6" workspaceRunId="ws" />);
+  await screen.findByText(/还没有预览环境/);
+  fireEvent.click(screen.getByRole("button", { name: "发布预览" }));
+  const web = await screen.findByRole("radiogroup", { name: "web 要发布的分支" });
+  const api = screen.getByRole("radiogroup", { name: "api 要发布的分支" });
+  const publish = screen.getByRole("button", { name: "发布所选分支" });
+  expect(publish).toBeDisabled();
+  fireEvent.click(within(web).getByRole("radio", { name: "feat-b" }));
+  expect(within(web).getByRole("radio", { name: "feat-b" })).toHaveAttribute("aria-checked", "true");
+  expect(bodies).toHaveLength(1); // nothing sent until every repository has a branch
+  expect(publish).toBeDisabled();
+  fireEvent.click(within(api).getByRole("radio", { name: "feat-a" }));
+  fireEvent.click(publish);
+  expect(await screen.findByText(/已开始部署 2 个预览环境/)).toBeInTheDocument();
+  expect(JSON.parse(bodies[1])).toEqual({ branches: { web: "feat-b", api: "feat-a" } });
+});
+
+test("previewDeployBody keeps only chosen branches", () => {
+  expect(previewDeployBody(null)).toEqual({});
+  expect(previewDeployBody({ web: "feat", api: "" })).toEqual({ branches: { web: "feat" } });
 });

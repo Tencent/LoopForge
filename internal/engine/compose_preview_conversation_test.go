@@ -384,3 +384,66 @@ func TestConversationPreviewPicksCheckedOutBranch(t *testing.T) {
 		t.Fatalf("default checkout = %v", err)
 	}
 }
+
+// Several ambiguous repositories: one choice per repository, and
+// Branches publishes each from its own branch (Branch still covers the rest).
+func TestConversationPreviewBranchesPerRepository(t *testing.T) {
+	e, st := cvEEngine(t)
+	cfg := previewTestConfig()
+	e.SetComposePreview(cfg)
+	if err := st.PutRunner(domain.Runner{ID: cfg.RunnerID, Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionComposePreview}); err != nil {
+		t.Fatal(err)
+	}
+	_ = startFakePreviewRunner(t, e, func(task domain.RunnerTask) (string, string, string) {
+		raw, _ := json.Marshal(domain.RunnerPreviewResult{Status: domain.PreviewEnvReady, SHA: task.Preview.SHA})
+		return domain.RunnerTaskSuccess, string(raw), ""
+	})
+	run := domain.Run{ID: "ws-multi", Kind: domain.RunKindWorkspace, Status: "waiting", Nodes: map[string]*domain.NodeRun{}, ExecutionContext: domain.TelemetryContext{ProjectID: "proj", ResponsibleUserID: 1}}
+	if err := st.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	var repos []domain.RepositoryContext
+	for _, name := range []string{"web", "api"} {
+		bare, withSHA, _ := previewTestRepo(t)
+		testGit(t, bare, "update-ref", "refs/heads/"+name+"-alt", withSHA)
+		dir := filepath.Join(root, name)
+		if out, err := exec.Command("git", "clone", "-q", "-b", "with", bare, dir).CombinedOutput(); err != nil {
+			t.Fatalf("clone: %v %s", err, out)
+		}
+		testGit(t, dir, "branch", name+"-alt", "origin/"+name+"-alt")
+		testGit(t, dir, "checkout", "-q", "--detach")
+		repos = append(repos, domain.RepositoryContext{RepositoryID: "repo-" + name, Name: name, CloneURL: bare, BaseBranch: "main", DefaultBranch: "main"})
+	}
+	start := func(conv string, branch string, branches map[string]string) (ConversationPreviewResult, error) {
+		return e.StartConversationPreview(context.Background(), ConversationPreviewRequest{ConversationID: conv, ProjectID: "proj", WorkspaceRunID: run.ID, RequesterID: 1,
+			Repositories: repos, Branch: branch, Branches: branches,
+			Checkouts: func(ctx context.Context, _ domain.Run) ([]gitwork.Checkout, error) { return gitwork.Checkouts(ctx, root), nil }})
+	}
+	_, err := start("conv-multi-1", "", nil)
+	var choice PreviewBranchChoiceError
+	if !errors.As(err, &choice) || len(choice.Choices) != 2 || choice.Choices[0].RepositoryID != "repo-web" || choice.Choices[1].RepositoryID != "repo-api" ||
+		strings.Join(choice.Choices[0].Branches, ",") != "web-alt,with" || !strings.Contains(err.Error(), "body.branches") {
+		t.Fatalf("choices = %+v %v", choice, err)
+	}
+	res, err := start("conv-multi-2", "", map[string]string{"repo-web": "web-alt", "repo-api": "with"})
+	if err != nil || len(res.Items) != 2 {
+		t.Fatalf("per-repository start = %+v %v", res, err)
+	}
+	got := map[string]string{}
+	for _, item := range res.Items {
+		got[item.RepositoryID] = item.Branch
+	}
+	if got["repo-web"] != "web-alt" || got["repo-api"] != "with" {
+		t.Fatalf("branches = %v", got)
+	}
+	// Branch covers repositories without an entry in Branches.
+	res, err = start("conv-multi-3", "with", map[string]string{"repo-api": "api-alt"})
+	got = map[string]string{}
+	for _, item := range res.Items {
+		got[item.RepositoryID] = item.Branch
+	}
+	if err != nil || got["repo-web"] != "with" || got["repo-api"] != "api-alt" {
+		t.Fatalf("mixed = %v %v", got, err)
+	}
+}

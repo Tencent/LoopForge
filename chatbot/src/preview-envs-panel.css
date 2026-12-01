@@ -114,3 +114,21 @@
 .preview-env-badge[data-tone="warn"] {
   color: var(--accent);
 }
+.preview-envs-choice-repo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 6px;
+}
+.preview-envs-choice-name {
+  min-width: 64px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+.preview-env-link.is-picked {
+  color: var(--text);
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--line, currentColor);
+}

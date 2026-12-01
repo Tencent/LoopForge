@@ -133,12 +133,21 @@ function PreviewEnvCard({ env, adminUser, onChanged, readOnly }) {
   );
 }
 
+// previewDeployBody is the publish request: branches maps repository ids to
+// the branch picked for each ambiguous repository.
+export function previewDeployBody(branches) {
+  const picked = Object.fromEntries(Object.entries(branches || {}).filter(([, branch]) => branch));
+  return Object.keys(picked).length ? { branches: picked } : {};
+}
+
 export default function PreviewEnvsPanel({ sessionId, workspaceRunId = "", readOnly = false }) {
   const [list, setList] = useState(null);
   const [deploying, setDeploying] = useState(false);
   const [notice, setNotice] = useState(null);
-  // Pushed branches to choose from when the workspace does not settle it.
+  // Pushed branches to choose from when the workspace does not settle it,
+  // one entry per ambiguous repository, and the branch picked for each.
   const [choices, setChoices] = useState(null);
+  const [picked, setPicked] = useState({});
   const alive = useRef(true);
   const load = useCallback(async () => {
     if (!sessionId) return;
@@ -165,12 +174,13 @@ export default function PreviewEnvsPanel({ sessionId, workspaceRunId = "", readO
     const timer = setInterval(load, POLL_MS);
     return () => clearInterval(timer);
   }, [busy, load]);
-  const deploy = async (branch = "") => {
+  const deploy = async (branches = null) => {
     setDeploying(true);
     setNotice(null);
     setChoices(null);
+    setPicked({});
     try {
-      const res = await api(`${sessionPath(sessionId)}/preview-envs`, { method: "POST", body: JSON.stringify(branch ? { branch } : {}) });
+      const res = await api(`${sessionPath(sessionId)}/preview-envs`, { method: "POST", body: JSON.stringify(previewDeployBody(branches)) });
       const extra = [...(res.skipped || []), ...(res.errors || [])];
       setNotice({ tone: "ok", text: `已开始部署 ${res.items?.length || 0} 个预览环境，通常需要 2–7 分钟。${extra.length ? extra.join("；") : ""}` });
     } catch (reason) {
@@ -184,7 +194,14 @@ export default function PreviewEnvsPanel({ sessionId, workspaceRunId = "", readO
       load();
     }
   };
-  const choiceBranches = [...new Set((choices || []).flatMap((c) => c.branches || []))];
+  const choiceList = (choices || []).filter((c) => c.branches?.length);
+  const allPicked = choiceList.length > 0 && choiceList.every((c) => picked[c.repositoryId]);
+  const pick = (repositoryId, branch) => {
+    const next = { ...picked, [repositoryId]: branch };
+    setPicked(next);
+    // One ambiguous repository: publish on the click, as before.
+    if (choiceList.length === 1) deploy(next);
+  };
   const items = list?.items || [];
   const disabledReason = !workspaceRunId
     ? "本次会话还没有工作区"
@@ -210,18 +227,43 @@ export default function PreviewEnvsPanel({ sessionId, workspaceRunId = "", readO
           <HarnessIcon name="refresh" size={14} />
         </button>
       </div>
-      {choiceBranches.length ? (
+      {choiceList.length ? (
         <div className="preview-envs-choice" role="group" aria-label="选择要发布的分支">
-          <p className="preview-envs-notice">
-            {(choices || []).map((c) => c.name).join("、")} 有多个已推送分支，请选择要发布的分支：
-          </p>
+          <p className="preview-envs-notice">以下仓库有多个已推送分支，请为每个仓库选择要发布的分支：</p>
+          {choiceList.map((c) => (
+            <div key={c.repositoryId} className="preview-envs-choice-repo" role="radiogroup" aria-label={`${c.name} 要发布的分支`}>
+              <span className="preview-envs-choice-name">{c.name}</span>
+              <div className="preview-env-actions">
+                {c.branches.map((branch) => (
+                  <button
+                    key={branch}
+                    type="button"
+                    role="radio"
+                    aria-checked={picked[c.repositoryId] === branch}
+                    className={`preview-env-link${picked[c.repositoryId] === branch ? " is-picked" : ""}`}
+                    disabled={deploying}
+                    onClick={() => pick(c.repositoryId, branch)}
+                  >
+                    <code>{branch}</code>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
           <div className="preview-env-actions">
-            {choiceBranches.map((branch) => (
-              <button key={branch} type="button" className="preview-env-link" disabled={deploying} onClick={() => deploy(branch)}>
-                <code>{branch}</code>
+            {choiceList.length > 1 ? (
+              <button type="button" className="preview-env-primary" disabled={deploying || !allPicked} onClick={() => deploy(picked)}>
+                发布所选分支
               </button>
-            ))}
-            <button type="button" className="preview-env-link" onClick={() => setChoices(null)}>
+            ) : null}
+            <button
+              type="button"
+              className="preview-env-link"
+              onClick={() => {
+                setChoices(null);
+                setPicked({});
+              }}
+            >
               取消
             </button>
           </div>
