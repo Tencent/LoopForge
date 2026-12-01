@@ -250,7 +250,15 @@ func TestPreviewHostFetchesAndRotatesSecret(t *testing.T) {
 		d.previewAuth.ServeHTTP(rec, req)
 		return rec.Code
 	}
-	first, second := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	verifyCookie := func(cookieSecret string) int {
+		cookie, _ := previewenv.MintCookie([]byte(cookieSecret), "pe-0123456789", time.Now())
+		req := httptest.NewRequest(http.MethodGet, "/verify?env=pe-0123456789", nil)
+		req.AddCookie(&http.Cookie{Name: previewenv.CookieName, Value: cookie})
+		rec := httptest.NewRecorder()
+		d.previewAuth.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	first, second, third := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
 	if d.previewAuth.ready() || verify(first) != http.StatusServiceUnavailable {
 		t.Fatal("waiting listener must not authorize anything")
 	}
@@ -278,18 +286,31 @@ func TestPreviewHostFetchesAndRotatesSecret(t *testing.T) {
 	}
 
 	mu.Lock()
-	config = PreviewConfigResponse{PreviewHost: true, Version: 4, Secret: second}
+	config = PreviewConfigResponse{PreviewHost: true, Version: 4, Secret: second, Grace: true}
 	mu.Unlock()
 	d.syncPreviewConfig(t.Context(), 4)
 	if verify(first) != http.StatusUnauthorized || verify(second) != http.StatusFound {
 		t.Fatal("rotation not applied in place")
 	}
+	// grace:true (a graceful rotation): the old secret's cookies still pass.
+	if verifyCookie(first) != http.StatusOK || verifyCookie(second) != http.StatusOK {
+		t.Fatal("graceful rotation refused the old cookie")
+	}
 	if err := d.requirePreviewHostReady(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	// grace:false (immediate rotation): the replaced secret's cookies are
+	// refused at once, and so is the earlier grace secret.
+	mu.Lock()
+	config = PreviewConfigResponse{PreviewHost: true, Version: 5, Secret: third, Grace: false}
+	mu.Unlock()
+	d.syncPreviewConfig(t.Context(), 5)
+	if verifyCookie(second) != http.StatusUnauthorized || verifyCookie(first) != http.StatusUnauthorized || verifyCookie(third) != http.StatusOK {
+		t.Fatal("immediate rotation kept an old cookie valid")
+	}
 
 	d.syncPreviewConfig(t.Context(), 0)
-	if d.previewAuth.ready() || verify(second) != http.StatusServiceUnavailable {
+	if d.previewAuth.ready() || verify(third) != http.StatusServiceUnavailable {
 		t.Fatal("secret kept after the runner stopped being the preview host")
 	}
 

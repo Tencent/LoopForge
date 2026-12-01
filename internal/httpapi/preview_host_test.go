@@ -180,11 +180,24 @@ func TestPreviewHostSettingLifecycle(t *testing.T) {
 	if v := heartbeatVersion(hostToken); v != 3 {
 		t.Fatalf("heartbeat after rotate = %v", v)
 	}
+	// The host learns the mode from its preview config: grace after a
+	// graceful rotation, none after an immediate one.
+	if got := selfConfig(hostToken); got["grace"] != true || got["secret"] != after.Secret {
+		t.Fatalf("self config after graceful rotate = %v", got)
+	}
+	if rec := call("ph-admin", h.rotate, http.MethodPost, "ph-host", `{"immediate":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("immediate rotate = %d %s", rec.Code, rec.Body.String())
+	}
+	revoked, _ := st.ComposePreviewHost()
+	if got := selfConfig(hostToken); got["grace"] != false || got["secret"] != revoked.Secret || got["version"] != float64(revoked.Version) {
+		t.Fatalf("self config after immediate rotate = %v", got)
+	}
+	after = revoked
 
 	// Moving the host to another runner issues a new secret.
 	view(call("ph-admin", h.set, http.MethodPut, "ph-other", ""))
 	moved, _ := st.ComposePreviewHost()
-	if moved.RunnerID != "ph-other" || moved.Secret == after.Secret || moved.Version != 4 {
+	if moved.RunnerID != "ph-other" || moved.Secret == after.Secret || moved.Version != 5 {
 		t.Fatalf("move: %+v", moved)
 	}
 	if got := selfConfig(hostToken); got["previewHost"] != false {
