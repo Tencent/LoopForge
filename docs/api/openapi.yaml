@@ -5488,6 +5488,7 @@ components:
           description: Requested role while pending, granted role once approved.
         reason: {type: string}
         status: {type: string, enum: [pending, approved, rejected, withdrawn]}
+        viewerIsProjectMember: {type: boolean, description: Current membership of the caller in this project. Included in list responses.}
         reviewerId: {type: integer, format: int64}
         createdAt: {type: string, format: date-time}
         updatedAt: {type: string, format: date-time}

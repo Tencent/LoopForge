@@ -52,13 +52,17 @@ func TestProjectJoinRequests(t *testing.T) {
 		_ = json.Unmarshal(w.Body.Bytes(), &v)
 		return v
 	}
-	list := func(cookie *http.Cookie, query string) []domain.ProjectJoinRequest {
+	type listedRequest struct {
+		domain.ProjectJoinRequest
+		ViewerIsProjectMember *bool `json:"viewerIsProjectMember"`
+	}
+	list := func(cookie *http.Cookie, query string) []listedRequest {
 		t.Helper()
 		w := call(cookie, "GET", "/api/project-join-requests"+query, "")
 		if w.Code != 200 {
 			t.Fatalf("list: %d %s", w.Code, w.Body.String())
 		}
-		var out []domain.ProjectJoinRequest
+		var out []listedRequest
 		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 			t.Fatal(err)
 		}
@@ -117,6 +121,14 @@ func TestProjectJoinRequests(t *testing.T) {
 	if p, _ := s.Project("p1"); domain.ProjectMemberRole(p, user("alice")) != domain.ProjectRoleViewer {
 		t.Fatalf("approved applicant not added as viewer: %+v", p.Members)
 	}
+	assertAliceMembership := func(want bool) {
+		t.Helper()
+		rows := list(alice, "?status=approved")
+		if len(rows) != 1 || rows[0].ID != req.ID || rows[0].ViewerIsProjectMember == nil || *rows[0].ViewerIsProjectMember != want {
+			t.Fatalf("expected approved history to report current membership %v: %+v", want, rows)
+		}
+	}
+	assertAliceMembership(true)
 	stale.Description = "Owner edited an old draft in another session"
 	body, err := json.Marshal(stale)
 	if err != nil {
@@ -165,6 +177,20 @@ func TestProjectJoinRequests(t *testing.T) {
 	if stored.Status != domain.JoinRequestPending || domain.ProjectMemberRole(p, user("bob")) != "viewer" {
 		t.Fatalf("conflicting approval changed request or existing role: %+v %+v", stored, p.Members)
 	}
+
+	remaining := []domain.ProjectMember{}
+	for _, member := range p.Members {
+		if member.UserID != user("alice") {
+			remaining = append(remaining, member)
+		}
+	}
+	p.Members = remaining
+	body, err = json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(call(owner, "PUT", "/api/projects", string(body)), 200, "owner removes former applicant")
+	assertAliceMembership(false)
 
 	otherReq := expect(call(other, "POST", "/api/projects/p1/join-requests", `{}`), 200, "other applies before archive")
 	expect(call(owner, "DELETE", "/api/projects/p1", ""), 200, "owner archives project")
