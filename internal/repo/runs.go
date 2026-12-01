@@ -441,8 +441,8 @@ func (r *RunsRepo) RunView(id string) (domain.Run, bool) {
 				return domain.Run{}, false
 			}
 		}
-		if run.FailedBeforeAutoAssignment() {
-			if err := r.loadRunViewEvent(&run, domain.RunEventFailed, "seq DESC"); err != nil {
+		if notice := run.AdmissionNoticeEventType(); notice != "" {
+			if err := r.loadRunViewEvent(&run, notice, "seq DESC"); err != nil {
 				return domain.Run{}, false
 			}
 		}

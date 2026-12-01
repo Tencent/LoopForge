@@ -1950,6 +1950,10 @@ function renderRunDetail(r){
     host.querySelector('.node-inspector .approval-callout')?.remove();
   }
   const childCallout=r.status==='queued'?'':childSOPCalloutHTML(r);if(childCallout)host.querySelector('.run-detail-header')?.insertAdjacentHTML('afterend',childCallout);
+  if(!nonSOP){
+    const release=(r.events||[]).findLast(event=>event.type==='run.admission_released');
+    if(release?.message)host.querySelector('.run-detail-header')?.insertAdjacentHTML('afterend',`<div class="approval-callout" role="status"><p>${escapeHTML(release.message)}</p></div>`);
+  }
   if(pg.child){const note=`<p class="child-sop-trace-note">这是 LOOP 节点，下面显示的是子 LOOP 运行 <code>${escapeHTML(pg.runId.slice(-12))}</code> 全部节点的内容。</p>`;host.querySelectorAll('.trace-section>.section-heading,.worker-log-section>.section-heading').forEach(h=>h.insertAdjacentHTML('afterend',note))}
   const runMeta=host.querySelector('.run-header-meta');
   const sandbox=runSandboxDetails(r);

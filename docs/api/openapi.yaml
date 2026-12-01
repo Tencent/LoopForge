@@ -6161,7 +6161,10 @@ components:
           type: string
           enum: [queued, held, unstarted, released]
           readOnly: true
-          description: Server-managed admission state; failed, paused, and cancelled runs that already started retain their concurrency slot.
+          description: >-
+            Server-managed execution slot. Failed and waiting runs become eligible
+            for reclamation after one idle hour. A failed or cancelled local run
+            can release its slot while its workspace archive awaits a retry.
         queueEnteredAt:
           type: string
           format: date-time

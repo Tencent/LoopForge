@@ -428,8 +428,15 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 	if exists && meta.LastUsedAt.After(idleSinceBeforeLease) {
 		idleSinceBeforeLease = meta.LastUsedAt
 	}
-	if sopIdleReclaim && (idleSinceBeforeLease.IsZero() || now.Before(idleSinceBeforeLease.Add(ConversationWorkspaceIdleTTL)) || now.Before(run.WorkspaceCleanupNotBefore)) ||
-		meta.SaveRetryAt != nil && now.Before(*meta.SaveRetryAt) {
+	if sopIdleReclaim && (idleSinceBeforeLease.IsZero() || now.Before(idleSinceBeforeLease.Add(ConversationWorkspaceIdleTTL)) || now.Before(run.WorkspaceCleanupNotBefore)) {
+		return true, false, nil, nil
+	}
+	if meta.SaveRetryAt != nil && now.Before(*meta.SaveRetryAt) {
+		// An archive can keep failing on the same stopped checkout. Its owner
+		// can release execution capacity without claiming the files were saved.
+		if meta.Error != "" && !run.IsWorkspace() && (run.Status == "failed" || run.Status == "cancelled") {
+			e.releaseStoppedSOPAdmission(run, now)
+		}
 		return true, false, nil, nil
 	}
 	released := exists && meta.Released()

@@ -520,9 +520,9 @@ func publicLiveRun(run domain.Run) domain.Run {
 				break
 			}
 		}
-		if run.FailedBeforeAutoAssignment() {
+		if notice := run.AdmissionNoticeEventType(); notice != "" {
 			for i := len(events) - 1; i >= 0; i-- {
-				if events[i].Type == domain.RunEventFailed {
+				if events[i].Type == notice {
 					run.Events = append(run.Events, events[i])
 					break
 				}
