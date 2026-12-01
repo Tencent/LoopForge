@@ -1762,4 +1762,7 @@ Object.assign(window.LF_I18N_EN, {
   "版本说明": "Version notes",
   "说明本次调整，供订阅项目决定是否升级": "Describe this change so subscribing projects can decide whether to upgrade",
   "订阅版本对比": "Subscription version comparison",
+  "工作区根目录（可选）": "Workspace root (optional)",
+  "安装时设为初始目录。接入后可在执行机器卡片上更改新工作区的默认目录。": "Sets the initial directory at installation. Open the connected machine’s card to change the default for new workspaces.",
+  "请输入执行机器上的绝对路径。": "Enter an absolute path on the execution machine.",
 });

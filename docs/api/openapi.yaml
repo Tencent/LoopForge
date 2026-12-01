@@ -25,6 +25,7 @@ tags:
   - name: Assets
   - name: Workflows
   - name: Runs
+  - name: Runners
   - name: Sync
   - name: Scheduling
   - name: Analytics
@@ -3312,6 +3313,43 @@ paths:
                 $ref: "#/components/schemas/OpenObject"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /api/runners/{runnerId}/workspace-root:
+    parameters:
+      - {name: runnerId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Runners]
+      operationId: getRunnerWorkspaceRoot
+      summary: Read the default workspace root from an online personal Runner
+      responses:
+        "200":
+          description: The root used for new workspaces
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RunnerWorkspaceRoot"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {description: Runner upgrade required}
+        "503": {description: Runner offline}
+    put:
+      tags: [Runners]
+      operationId: setRunnerWorkspaceRoot
+      summary: Change the root for new workspaces on an online personal Runner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RunnerWorkspaceRoot"}
+      responses:
+        "200":
+          description: The saved root on the execution machine
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RunnerWorkspaceRoot"}
+        "400": {description: The Runner could not use or save the requested path}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {description: Runner upgrade required}
+        "503": {description: Runner offline}
   /api/runs:
     get:
       tags: [Runs]
@@ -3519,7 +3557,7 @@ paths:
     get:
       tags: [Runs]
       operationId: getRunWorkspace
-      summary: Inspect availability and Git changes for the read-only Run workspace
+      summary: Inspect availability, execution location, and Git changes for the Run workspace
       responses:
         "200":
           description: Workspace availability and change summary
@@ -6204,6 +6242,11 @@ components:
           format: date-time
         revision:
           type: integer
+    RunnerWorkspaceRoot:
+      type: object
+      required: [path]
+      properties:
+        path: {type: string, description: Absolute path on the execution machine}
     RunWorkspace:
       type: object
       required: [available, readOnly, runStatus]
@@ -6213,6 +6256,15 @@ components:
         runStatus: {type: string}
         reason: {type: string}
         warning: {type: string}
+        location:
+          type: object
+          description: Execution location for a Native workspace.
+          required: [machineName]
+          properties:
+            machineName: {type: string}
+            hostPath:
+              type: string
+              description: Absolute workspace path on the execution machine, available to the Runner owner or an administrator for a platform machine.
         changes:
           type: array
           items:
