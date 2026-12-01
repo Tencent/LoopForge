@@ -2,9 +2,13 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import {evidenceGate} from './evidence-gate.mjs';
+import {validateMatrix} from './matrix-integrity.mjs';
+import {fileURLToPath} from 'node:url';
 const [recordFile,traceDir,revision]=process.argv.slice(2);
 if(!recordFile||!traceDir||!revision||!/^[a-f0-9]{40}$/.test(revision))throw Error('Usage: node check-evidence.mjs records.json trace-directory exact-candidate-sha');
 const matrix=JSON.parse(fs.readFileSync(new URL('./resource-matrix.json',import.meta.url),'utf8'));
+const matrixErrors=validateMatrix(fileURLToPath(new URL('../',import.meta.url)),matrix);
+if(matrixErrors.length){console.log(JSON.stringify({eligibleForHumanReview:false,certified:false,errors:matrixErrors},null,2));process.exit(1)}
 const records=JSON.parse(fs.readFileSync(recordFile,'utf8'));
 const cases=matrix.resources.flatMap(r=>r.cases);
 const result=evidenceGate(cases,records,revision);

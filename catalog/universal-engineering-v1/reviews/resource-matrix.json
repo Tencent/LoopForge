@@ -1,8 +1,8 @@
 {
   "format": "lf-review-matrix",
   "schemaVersion": 1,
-  "sourceRevision": null,
-  "notes": "Bản đặc tả kiểm thử dự thảo, mã blob cập nhật theo nội dung hiện tại. Chờ gắn commit nguồn; không phải kết quả kiểm thử. Ca cũ giữ nguyên nội dung lịch sử, hai kỹ năng mới có ca tiếng Việt. Mục tiêu SkillHub không phải gói đã xác minh.",
+  "sourceRevision": "cc2b3423058f46dd41ed146419d6adfa09afed67",
+  "notes": "Đặc tả kiểm thử dự thảo. Mã blob nội bộ được đối chiếu với commit nguồn; các mục tiêu SkillHub không phải gói đã xác minh. Ca cũ giữ nội dung lịch sử; hai kỹ năng mới có ca tiếng Việt. Đây không phải kết quả kiểm thử.",
   "resources": [
     {
       "resourceId": "lf-rule-evidence",

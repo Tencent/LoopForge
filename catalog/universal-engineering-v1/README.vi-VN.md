@@ -49,10 +49,14 @@ Hiện chưa có SkillHub pin/install/certification hay MCP binding được duy
 
 ## Hồ sơ trước đây
 
-reviews/resource-matrix.json và reviews/2026-11-24-wave2-6-evidence.json
-là hồ sơ lịch sử (154 resources/targets, 308 behavioral case specs).
-Các artifact contract và role prompt đã đổi trong v0.2; cần cập nhật review
-matrix, đối chiếu source revision và chạy lại evidence trước certification.
+reviews/2026-11-24-wave2-6-evidence.json là hồ sơ lịch sử
+(154 tài nguyên/mục tiêu, 308 ca đặc tả). reviews/resource-matrix.json hiện
+được cập nhật lên 156 tài nguyên/mục tiêu và 312 ca, gắn commit nguồn
+cc2b3423058f46dd41ed146419d6adfa09afed67. Kiểm tra toàn vẹn đối chiếu
+mã blob nội bộ với nội dung hiện tại. Các ca cũ còn văn bản tiếng Anh và
+chưa được nghiệm thu lại. Không tái sử dụng kết quả cũ để chứng nhận.
+Cổng lặp nghiêm ngặt từ PR #27 vẫn cần tích hợp và thẩm định; ma trận mới
+không chứng minh hành vi hoặc danh tính người thẩm định.
 Xem skillhub/manual-screening-2026-11-26.json,
 reviews/upstream-skill-audit-2026-11-26.json và các ledger hiện hữu.
 Không tự nhận review độc lập hoặc nâng trạng thái release dựa trên test fixture.
