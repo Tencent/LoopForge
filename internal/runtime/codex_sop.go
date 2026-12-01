@@ -15,10 +15,11 @@ import (
 // app-server so this client can explicitly decline approvals on each turn.
 type codexSOP struct {
 	prompt, resume, cwd      string
+	profile                  string
 	thread                   map[string]any
 	images, additionalDirs   []string
 	outputSchema, outputLast string
-	bypassHookTrust          bool
+	bypassHookTrust, trust   bool
 }
 
 func prepareCodexSOP(command CommandSpec, resume string) (CommandSpec, error) {
@@ -37,7 +38,7 @@ func prepareCodexSOP(command CommandSpec, resume string) (CommandSpec, error) {
 		flag, value, hasValue := strings.Cut(raw, "=")
 		if len(flag) > 2 {
 			switch flag[:2] {
-			case "-c", "-m", "-C", "-i", "-o":
+			case "-c", "-m", "-C", "-i", "-o", "-p":
 				flag, value, hasValue = flag[:2], raw[2:], true
 			}
 		}
@@ -53,10 +54,19 @@ func prepareCodexSOP(command CommandSpec, resume string) (CommandSpec, error) {
 			sop.thread["ephemeral"] = true
 			continue
 		case "--dangerously-bypass-hook-trust":
+			if hasValue {
+				return CommandSpec{}, fmt.Errorf("Codex option %s does not take a value", flag)
+			}
 			sop.bypassHookTrust = true
 			continue
+		case "--trust":
+			if hasValue {
+				return CommandSpec{}, fmt.Errorf("Codex option %s does not take a value", flag)
+			}
+			sop.trust = true
+			continue
 		case "-c", "--config", "--enable", "--disable", "-m", "--model", "-C", "--cd",
-			"-i", "--image", "--add-dir", "--thread-source", "--output-schema", "-o", "--output-last-message",
+			"-i", "--image", "-p", "--profile", "--add-dir", "--thread-source", "--output-schema", "-o", "--output-last-message",
 			"--sandbox", "--color":
 			if !hasValue {
 				i++
@@ -75,6 +85,11 @@ func prepareCodexSOP(command CommandSpec, resume string) (CommandSpec, error) {
 			sop.thread["model"] = value
 		case "-C", "--cd":
 			sop.cwd = value
+		case "-p", "--profile":
+			if !validCodexProfileName(value) {
+				return CommandSpec{}, fmt.Errorf("invalid Codex profile name %q", value)
+			}
+			sop.profile = value
 		case "-i", "--image":
 			sop.images = append(sop.images, strings.Split(value, ",")...)
 		case "--add-dir":
@@ -98,13 +113,19 @@ type codexSOPClient struct {
 	thread, turn            map[string]any
 	threadMethod, threadID  string
 	usage                   map[string]any
+	plan                    map[string]any
 	lastMessage, outputLast string
 	workspace               string
+	cwd, home, configHome   string
+	profile                 string
+	trust                   bool
+	cleanup                 func()
 	err                     error
 	done                    bool
 }
 
 func newCodexSOPClient(cmd *exec.Cmd, sop *codexSOP) (*codexSOPClient, error) {
+	workspace := cmd.Dir
 	thread, turn := maps.Clone(sop.thread), map[string]any{}
 	policy := map[string]any{"granular": map[string]bool{
 		"sandbox_approval": false, "rules": false, "mcp_elicitations": false,
@@ -114,11 +135,17 @@ func newCodexSOPClient(cmd *exec.Cmd, sop *codexSOP) (*codexSOPClient, error) {
 	if sop.bypassHookTrust {
 		thread["config"] = map[string]bool{"bypass_hook_trust": true}
 	}
-	cwd := cmd.Dir
+	cwd := workspace
 	if sop.cwd != "" {
-		cwd = codexSOPPath(cwd, sop.cwd)
+		cwd = codexSOPPath(workspace, sop.cwd)
+		cmd.Dir = cwd
+		cmd.Env = upsertEnv(cmd.Env, "PWD", cwd)
 	}
-	thread["cwd"] = cwd
+	// An explicit cwd on thread/start can implicitly trust a project. Use
+	// the process cwd and handle --trust explicitly before starting the turn.
+	if sop.resume != "" {
+		thread["cwd"] = cwd
+	}
 	if len(sop.additionalDirs) != 0 {
 		roots := []string{cwd}
 		for _, dir := range sop.additionalDirs {
@@ -132,7 +159,7 @@ func newCodexSOPClient(cmd *exec.Cmd, sop *codexSOP) (*codexSOPClient, error) {
 	}
 	turn["input"] = userInput
 	if sop.outputSchema != "" {
-		raw, err := readWorkspaceFile(cmd.Dir, codexSOPPath(cwd, sop.outputSchema))
+		raw, err := readWorkspaceFile(workspace, codexSOPPath(cwd, sop.outputSchema))
 		if err != nil {
 			return nil, fmt.Errorf("read Codex output schema: %w", err)
 		}
@@ -141,11 +168,26 @@ func newCodexSOPClient(cmd *exec.Cmd, sop *codexSOP) (*codexSOPClient, error) {
 		}
 		turn["outputSchema"] = json.RawMessage(raw)
 	}
-	input, err := cmd.StdinPipe()
+	homePath := lookupEnvSlice(cmd.Env, "CODEX_HOME")
+	cleanup, err := prepareCodexSOPProfile(cmd, workspace, sop.profile, sop.trust)
 	if err != nil {
 		return nil, err
 	}
-	client := &codexSOPClient{input: input, thread: thread, turn: turn, threadMethod: "thread/start", workspace: cmd.Dir}
+	if sop.resume == "" && lookupEnvSlice(cmd.Env, "CODEX_HOME") != homePath {
+		// Profile invocations use a temporary config home and a persistent
+		// rollout. The paginated store requires the original home pathname.
+		thread["historyMode"] = "legacy"
+	}
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	client := &codexSOPClient{
+		input: input, thread: thread, turn: turn, threadMethod: "thread/start",
+		workspace: workspace, cwd: cwd, home: homePath, configHome: lookupEnvSlice(cmd.Env, "CODEX_HOME"),
+		profile: sop.profile, trust: sop.trust, cleanup: cleanup,
+	}
 	if sop.outputLast != "" {
 		client.outputLast = codexSOPPath(cwd, sop.outputLast)
 	}
@@ -161,10 +203,15 @@ func newCodexSOPClient(cmd *exec.Cmd, sop *codexSOP) (*codexSOPClient, error) {
 		},
 	})
 	if err != nil {
-		_ = input.Close()
+		client.close()
 		return nil, err
 	}
 	return client, nil
+}
+
+func (c *codexSOPClient) close() {
+	_ = c.input.Close()
+	c.cleanup()
 }
 
 func codexSOPPath(cwd, path string) string {
@@ -208,8 +255,17 @@ func (c *codexSOPClient) translate(line string) string {
 		return ""
 	}
 	if message.Error != nil {
-		if string(message.ID) == "2" && c.threadMethod == "thread/resume" &&
-			(strings.HasPrefix(message.Error.Message, "no rollout found") || strings.HasPrefix(message.Error.Message, "thread not found")) {
+		if string(message.ID) == "2" && c.threadMethod == "thread/resume" && codexMissingRollout(message.Error.Message) {
+			if c.thread["path"] == nil {
+				session := stringValue(c.thread["threadId"])
+				if path := codexSOPRolloutPath(c.workspace, c.home, session); path != "" {
+					c.thread["path"] = path
+					if err := c.openThread(); err != nil {
+						return c.fail(err)
+					}
+					return ""
+				}
+			}
 			return c.fail(fmt.Errorf("Codex session not found: %s", message.Error.Message))
 		}
 		return c.fail(fmt.Errorf("Codex app-server: %s", message.Error.Message))
@@ -219,7 +275,30 @@ func (c *codexSOPClient) translate(line string) string {
 		if err := c.send(map[string]any{"method": "initialized"}); err != nil {
 			return c.fail(err)
 		}
-		if err := c.send(map[string]any{"id": 2, "method": c.threadMethod, "params": c.thread}); err != nil {
+		if c.trust {
+			if err := c.send(map[string]any{"id": 4, "method": "config/read",
+				"params": map[string]any{"cwd": c.cwd, "includeLayers": true}}); err != nil {
+				return c.fail(err)
+			}
+		} else if err := c.openThread(); err != nil {
+			return c.fail(err)
+		}
+	case "4":
+		target, err := codexProjectTrustTarget(c.workspace, c.cwd, message.Result)
+		if err != nil {
+			return c.fail(err)
+		}
+		if target != "" {
+			if err := saveCodexProjectTrust(c.workspace, c.configHome, "config.toml", target); err != nil {
+				return c.fail(err)
+			}
+			if c.profile != "" {
+				if err := saveCodexProjectTrust(c.workspace, c.home, c.profile+".config.toml", target); err != nil {
+					return c.fail(err)
+				}
+			}
+		}
+		if err := c.openThread(); err != nil {
 			return c.fail(err)
 		}
 	case "2":
@@ -247,6 +326,20 @@ func (c *codexSOPClient) translate(line string) string {
 	switch message.Method {
 	case "turn/started":
 		return c.event("turn.started", nil)
+	case "turn/plan/updated":
+		updates, _ := message.Params["plan"].([]any)
+		items := make([]map[string]any, 0, len(updates))
+		for _, update := range updates {
+			step, _ := update.(map[string]any)
+			items = append(items, map[string]any{"text": step["step"], "completed": step["status"] == "completed"})
+		}
+		event := "item.updated"
+		if c.plan == nil {
+			event = "item.started"
+			c.plan = map[string]any{"type": "todo_list", "id": stringValue(message.Params["turnId"]) + "-plan"}
+		}
+		c.plan["items"] = items
+		return c.event(event, map[string]any{"item": c.plan})
 	case "thread/tokenUsage/updated":
 		usage, _ := message.Params["tokenUsage"].(map[string]any)
 		total, _ := usage["total"].(map[string]any)
@@ -261,7 +354,7 @@ func (c *codexSOPClient) translate(line string) string {
 		turn, _ := message.Params["turn"].(map[string]any)
 		if stringValue(turn["status"]) != "completed" {
 			failure, _ := turn["error"].(map[string]any)
-			return c.fail(fmt.Errorf("Codex turn %s: %s", turn["status"], stringValue(failure["message"])))
+			return c.finishPlan(c.fail(fmt.Errorf("Codex turn %s: %s", turn["status"], stringValue(failure["message"]))))
 		}
 		if c.outputLast != "" {
 			if err := writeManagedFile(c.workspace, c.outputLast, []byte(c.lastMessage), 0o600); err != nil {
@@ -270,9 +363,27 @@ func (c *codexSOPClient) translate(line string) string {
 		}
 		c.done = true
 		_ = c.input.Close()
-		return c.event("turn.completed", map[string]any{"usage": c.usage})
+		return c.finishPlan(c.event("turn.completed", map[string]any{"usage": c.usage}))
 	}
 	return ""
+}
+
+func codexMissingRollout(message string) bool {
+	return strings.HasPrefix(message, "no rollout found") || strings.HasPrefix(message, "thread not found") ||
+		(strings.HasPrefix(message, "failed to resolve rollout path") && strings.Contains(message, "file does not exist"))
+}
+
+func (c *codexSOPClient) finishPlan(turnEvent string) string {
+	if c.plan == nil {
+		return turnEvent
+	}
+	planEvent := c.event("item.completed", map[string]any{"item": c.plan})
+	c.plan = nil
+	return planEvent + "\n" + turnEvent
+}
+
+func (c *codexSOPClient) openThread() error {
+	return c.send(map[string]any{"id": 2, "method": c.threadMethod, "params": c.thread})
 }
 
 func (c *codexSOPClient) item(method string, item map[string]any) string {
@@ -292,6 +403,31 @@ func (c *codexSOPClient) item(method string, item map[string]any) string {
 		item = map[string]any{"type": "reasoning", "id": item["id"], "text": strings.Join(text, "\n")}
 	case "commandExecution":
 		item["type"], item["exit_code"], item["aggregated_output"] = "command_execution", item["exitCode"], item["aggregatedOutput"]
+	case "fileChange":
+		changes, _ := item["changes"].([]any)
+		paths := make([]map[string]any, 0, len(changes))
+		for _, entry := range changes {
+			change, _ := entry.(map[string]any)
+			kind, _ := change["kind"].(map[string]any)
+			paths = append(paths, map[string]any{"path": change["path"], "kind": kind["type"]})
+		}
+		status := stringValue(item["status"])
+		if status == "declined" {
+			status = "failed"
+		}
+		item = map[string]any{"type": "file_change", "id": item["id"], "changes": paths, "status": status}
+	case "webSearch":
+		action, _ := item["action"].(map[string]any)
+		switch stringValue(action["type"]) {
+		case "search":
+		case "openPage":
+			action["type"] = "open_page"
+		case "findInPage":
+			action["type"] = "find_in_page"
+		default:
+			action = map[string]any{"type": "other"}
+		}
+		item = map[string]any{"type": "web_search", "id": item["id"], "query": item["query"], "action": action, "results": item["results"]}
 	case "mcpToolCall":
 		item["type"] = "mcp_tool_call"
 		if failure, ok := item["error"].(map[string]any); ok {
@@ -299,6 +435,9 @@ func (c *codexSOPClient) item(method string, item map[string]any) string {
 		}
 	default:
 		return ""
+	}
+	if item["status"] == "inProgress" {
+		item["status"] = "in_progress"
 	}
 	return c.event(strings.Replace(method, "/", ".", 1), map[string]any{"item": item})
 }

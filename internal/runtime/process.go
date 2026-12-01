@@ -60,7 +60,7 @@ func runCommand(cmd *exec.Cmd, sink EventSink, commands ...CommandSpec) (string,
 		if err != nil {
 			return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
 		}
-		defer codex.input.Close()
+		defer codex.close()
 	}
 	var buf bytes.Buffer
 	var mu sync.Mutex
@@ -195,11 +195,17 @@ func (w *processWriter) emitLines(includePartial bool) {
 
 func (w *processWriter) emit(line string) {
 	if w.translate != nil {
-		line = w.translate(line)
-		if line == "" {
-			return
+		for _, event := range strings.Split(w.translate(line), "\n") {
+			if event != "" {
+				w.emitLine(event)
+			}
 		}
+		return
 	}
+	w.emitLine(line)
+}
+
+func (w *processWriter) emitLine(line string) {
 	if w.filter != nil && !w.filter(line) {
 		return
 	}

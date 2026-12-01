@@ -255,9 +255,11 @@ func (r *ExecutorRunner) PrepareRemote(workspace string, inv RemoteInvocation) (
 		inv.Options.BrowserMCP = nil
 	}
 	provider := providerForKind(inv.Executor.Kind)
-	driver, err := domain.ResolveSandboxDriver(inv.Driver, goruntime.GOOS)
-	if err != nil {
-		return nil, err
+	driver := strings.TrimSpace(inv.Driver)
+	if driver == domain.SandboxDriverNative && goruntime.GOOS == "darwin" && provider.Kind() == "codex" {
+		// Older control planes can send the native alias. Only the macOS
+		// Codex path needs to prepare for Seatbelt in this case.
+		driver = domain.SandboxDriverSeatbelt
 	}
 	if driver == "" || driver == "local" {
 		// Driver "runner" keeps the CLI's own host login state usable: no
