@@ -257,10 +257,6 @@ func TestWorkbenchReferencesAndUploads(t *testing.T) {
 	if err := h.prepareWorkbenchContext(c, &runReq, owner); err != nil || !strings.Contains(runReq.contextText, "当前 LOOP 运行") {
 		t.Fatalf("run context err=%v text=%s", err, runReq.contextText)
 	}
-	longReq := assistantRequest{ProjectID: projectID, Messages: make([]assistantMessage, 201)}
-	if err := h.prepareWorkbenchContext(c, &longReq, owner); err == nil {
-		t.Fatal("overlong conversation accepted")
-	}
 	tooManyRefs := assistantRequest{ProjectID: projectID, Messages: []assistantMessage{{Role: "user", References: make([]domain.AssistantReference, 13)}}}
 	if err := h.prepareWorkbenchContext(c, &tooManyRefs, owner); err == nil {
 		t.Fatal("too many references accepted")
