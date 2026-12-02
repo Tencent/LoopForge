@@ -3,7 +3,28 @@ package runtime
 import (
 	"slices"
 	"testing"
+
+	"agentflow/internal/domain"
 )
+
+func TestCodexModelContextWindowBeforeResume(t *testing.T) {
+	models := []domain.CLIModel{{ID: "custom", ContextWindow: 65536}}
+	if got := CodexModelContextWindow(models, "other"); got != 0 {
+		t.Fatalf("different model inherited the override: %d", got)
+	}
+	command, err := (codexProvider{}).Prepare(providerInvocation{
+		Executor: domain.ExecutorDefinition{Kind: "codex", Binary: "codex", Model: "custom", Args: []string{"exec"}},
+		Prompt:   "review",
+		Options:  InvocationOptions{ResumeSessionID: "session-one", CodexContextWindow: CodexModelContextWindow(models, "custom")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	window, resume := slices.Index(command.Argv, "model_context_window=65536"), slices.Index(command.Argv, "resume")
+	if window < 0 || resume <= window {
+		t.Fatalf("context override must precede resume: %v", command.Argv)
+	}
+}
 
 func TestCodexUserProviderArgvInsertsProviderBeforePrompt(t *testing.T) {
 	providerArgs := func(baseURL string) []string {

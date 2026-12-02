@@ -35,6 +35,10 @@ function load({ workflows = [], projectId = 'p1', elements = {}, groups = [], ag
     state: { workflow: null, data: { workflows, agents: [], executors: [], projects: [], sandboxes: [] }, projectFilter: projectId },
     $: () => null, $$: () => [],
     toast: m => toasts.push(m),
+    // flow-palette.js renders its empty state through the page's lfT i18n
+    // helper (window.lfT in the browser); stub it with the default Chinese
+    // text the assertions below expect.
+    window: { lfT: zh => zh },
     uid: p => `${p}-${Math.random().toString(36).slice(2, 8)}`,
     clone: v => JSON.parse(JSON.stringify(v)),
     escapeHTML: v => String(v ?? ''),
@@ -74,12 +78,20 @@ function withWorkflow(wf = graph(), opts) {
 }
 
 test('setRejectTo sets one reject route with onFailure=reject and clears back to fail', () => {
-  const { ctx, run } = withWorkflow();
+  const { ctx, run, toasts } = withWorkflow();
   const b = ctx.state.workflow.nodes[1];
+  const c = ctx.state.workflow.nodes[2];
   assert.equal(run("setRejectTo('b','a')"), true);
   assert.deepEqual([b.rejectTo, b.onFailure], ['a', 'reject']);
-  assert.equal(run("setRejectTo('b','c')"), true);
-  assert.deepEqual([b.rejectTo, b.onFailure], ['c', 'reject'], 'a second drag replaces the single reject target');
+  // The failure route only accepts strict ancestors (#1613): a downstream
+  // target is refused with a toast instead of being wired up.
+  assert.equal(run("setRejectTo('b','c')"), false, 'a downstream target is refused');
+  assert.deepEqual([b.rejectTo, b.onFailure], ['a', 'reject']);
+  assert.equal(toasts.includes('失败只能打回到上游节点'), true);
+  assert.equal(run("setRejectTo('c','b')"), true);
+  assert.deepEqual([c.rejectTo, c.onFailure], ['b', 'reject']);
+  assert.equal(run("setRejectTo('c','a')"), true, 'a second drag replaces the single reject target');
+  assert.deepEqual([c.rejectTo, c.onFailure], ['a', 'reject']);
   assert.equal(run("setRejectTo('b','b')"), false, 'cannot reject to itself');
   assert.equal(run("setRejectTo('b','missing')"), false);
   assert.equal(run("setRejectTo('b','')"), true);
