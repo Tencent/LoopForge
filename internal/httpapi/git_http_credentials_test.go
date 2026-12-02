@@ -161,6 +161,9 @@ func TestGitHTTPAccountsSwitchPerEndpoint(t *testing.T) {
 	assertSecrets("work")
 	request(http.MethodPut, "", map[string]any{"id": first.ID, "host": "github.com", "name": "Personal updated"})
 	assertSecrets("work")
+	request(http.MethodPut, "", map[string]any{"id": first.ID, "host": "github.com", "name": "Personal updated", "active": true})
+	assertSecrets("personal")
+	request(http.MethodPost, "/"+work.ID+"/activate", nil)
 	request(http.MethodDelete, "/"+work.ID, nil)
 	assertSecrets("personal")
 	if resp := cvBRequest(t, f, http.MethodPost, endpoint+"/"+work.ID+"/activate", nil, true); resp.Code != http.StatusNotFound {

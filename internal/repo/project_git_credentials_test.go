@@ -2,6 +2,7 @@ package repo
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -40,6 +41,7 @@ func TestProjectSharedGitCredentials(t *testing.T) {
 		{ID: "shared-repo", Name: "Private repo", ProjectID: project, CloneURL: remote},
 		{ID: "other-repo", Name: "Other repo", ProjectID: other, CloneURL: remote},
 		{ID: "plain-repo", Name: "Plain repo", ProjectID: project, CloneURL: plainRemote},
+		{ID: "ssh-only-repo", Name: "SSH repo", ProjectID: project, CloneURL: "git@ssh.example.test:group/repo.git"},
 	} {
 		if err := store.PutRepository(repository); err != nil {
 			t.Fatal(err)
@@ -96,6 +98,90 @@ func TestProjectSharedGitCredentials(t *testing.T) {
 	if !slices.Equal(store.ProjectGitCredentialWorkspaceHosts(ctx, project, member), []string{host}) {
 		t.Fatal("workspace helper did not advertise the authorized Git endpoint")
 	}
+	t.Run("rotation keeps the existing token until the write succeeds", func(t *testing.T) {
+		rotated := domain.ProjectGitCredentialInput{Host: host, Username: "rotated-service", Token: "synthetic-rotated-test-token"}
+		checkOriginal := func() {
+			t.Helper()
+			got, ok := store.ProjectGitCredentialForEndpoint(ctx, project, member, host)
+			if !ok || got.Token != token || got.GitUsername() != input.Username {
+				t.Fatal("failed rotation changed the stored credential")
+			}
+		}
+		for _, invalid := range []domain.ProjectGitCredentialInput{
+			{Host: "invalid host", Username: rotated.Username, Token: rotated.Token},
+			{Host: host, Username: "invalid\nname", Token: rotated.Token},
+			{Host: host, Username: rotated.Username},
+		} {
+			if _, err := store.SaveProjectGitCredential(ctx, project, invalid); err == nil {
+				t.Fatal("invalid rotation was accepted")
+			}
+		}
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+		if _, err := store.SaveProjectGitCredential(cancelled, project, rotated); err == nil {
+			t.Fatal("cancelled rotation was accepted")
+		}
+		if err := store.DeleteProjectGitCredential(cancelled, project, listed.ID); err == nil {
+			t.Fatal("cancelled delete was accepted")
+		}
+		t.Run("key unavailable", func(t *testing.T) {
+			t.Setenv("AGENTFLOW_PROJECT_CREDENTIAL_KEY", "")
+			if _, err := store.SaveProjectGitCredential(ctx, project, rotated); !errors.Is(err, ErrProjectCredentialKey) {
+				t.Fatalf("unexpected key error: %v", err)
+			}
+			if _, ok := store.ProjectGitCredentialForEndpoint(ctx, project, member, host); ok {
+				t.Fatal("credential resolved with the encryption key unavailable")
+			}
+		})
+		checkOriginal()
+		replacement, err := store.SaveProjectGitCredential(ctx, project, rotated)
+		got, available := store.ProjectGitCredentialForEndpoint(ctx, project, member, host)
+		if err != nil || replacement.ID != listed.ID || !available || got.Token != rotated.Token || got.GitUsername() != rotated.Username {
+			t.Fatal("successful rotation did not replace the credential in place")
+		}
+	})
+
+	t.Run("plaintext endpoint trust is enforced on every resolution", func(t *testing.T) {
+		const scope = "http://plain.example.test"
+		entry := PlatformGitHTTPHost{Host: "plain.example.test"}
+		if err := store.CreatePlatformGitHTTPHost(ctx, &entry); err != nil {
+			t.Fatal(err)
+		}
+		plain, err := store.SaveProjectGitCredential(ctx, project, domain.ProjectGitCredentialInput{Host: scope, Token: "synthetic-plain-test-token"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := store.ProjectGitCredentialForEndpoint(ctx, project, member, scope); !ok || got.Host != scope {
+			t.Fatal("trusted bound endpoint did not resolve")
+		}
+		if err := store.DeletePlatformGitHTTPHost(ctx, entry.Host, entry.Revision); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := store.ProjectGitCredentialForEndpoint(ctx, project, member, scope); ok {
+			t.Fatal("credential resolved after its endpoint authorization was revoked")
+		}
+		if slices.Contains(store.ProjectGitCredentialWorkspaceHosts(ctx, project, member), scope) {
+			t.Fatal("workspace advertised a revoked endpoint")
+		}
+		if err := store.DeleteProjectGitCredential(ctx, project, plain.ID); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("a disabled project member cannot resolve credentials", func(t *testing.T) {
+		if _, err := store.SetUserDisabled(member, true, "test-admin"); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if _, err := store.SetUserDisabled(member, false, "test-admin"); err != nil {
+				t.Error(err)
+			}
+		}()
+		if _, ok := store.ProjectGitCredentialForEndpoint(ctx, project, member, host); ok || len(store.ProjectGitCredentialWorkspaceHosts(ctx, project, member)) != 0 {
+			t.Fatal("disabled member received access to project credentials")
+		}
+	})
+
 	if err := store.SaveGitHTTPCredential(member, "", domain.GitHTTPCredentialSecret{
 		GitHTTPCredential: domain.GitHTTPCredential{Host: host, Name: "Account", Platform: domain.GitPlatformOther},
 		Token:             "synthetic-personal-test-token",
@@ -110,5 +196,8 @@ func TestProjectSharedGitCredentials(t *testing.T) {
 	}
 	if _, available := store.ProjectGitCredentialForEndpoint(ctx, project, member, host); available {
 		t.Fatal("deleted token still available through the credential helper")
+	}
+	if err := store.DeleteProjectGitCredential(ctx, project, listed.ID); !errors.Is(err, ErrProjectCredentialUnavailable) {
+		t.Fatalf("repeated delete should report an unavailable credential: %v", err)
 	}
 }
