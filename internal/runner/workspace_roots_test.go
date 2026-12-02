@@ -244,7 +244,7 @@ func TestWorkspaceAllowlistChecksSettingsTasksAndWorkspaceRequests(t *testing.T)
 	if response := d.readRunnerWorkspace(ctx, request); !strings.Contains(response.Error, errWorkspaceOutsideAllowlist.Error()) {
 		t.Fatalf("workspace request through outside alias: %+v", response)
 	}
-	for _, path := range []string{outside, alias, filepath.Join(current, "..", "..", "approved-other")} {
+	for _, path := range []string{outside, alias, "../../approved-other"} {
 		d.executeTask(ctx, domain.RunnerTask{ID: "task", Workspace: path, Command: "printf marker > marker"})
 		if result := <-completed; result.Status != domain.RunnerTaskFailed || !strings.Contains(result.Error, errWorkspaceOutsideAllowlist.Error()) {
 			t.Errorf("task workspace %q: %+v", path, result)

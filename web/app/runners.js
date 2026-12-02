@@ -274,6 +274,32 @@ function runnerProjectWritable(project){
   return !!(userId>0&&project&&!project.archivedAt&&(Number(project.ownerId)===userId||
     project.members?.some(m=>Number(m.userId)===userId&&String(m.role||'').trim().toLowerCase()!=='viewer')));
 }
+async function loadProjectRunnerOptions(select,projectId,selected,inheritedLabel){
+  if(!select)return;
+  const request=Symbol();
+  select.runnerOptionsRequest=request;
+  const render=(runners,value,unavailable)=>{
+    const options=[new Option(inheritedLabel,'')];
+    for(const runner of runners){
+      if(!runner.canUseInProject)continue;
+      const suffix=runner.status==='online'?'':lfT(' · 离线',' · Offline');
+      options.push(new Option((runner.name||runner.id)+suffix,runner.id));
+    }
+    if(value&&!options.some(option=>option.value===value))options.push(new Option(unavailable,value));
+    select.replaceChildren(...options);
+    select.value=value;
+  };
+  render([],selected,lfT('正在加载已绑定的机器…','Loading the bound machine…'));
+  if(!projectId)return;
+  try{
+    const runners=await api(`/api/runners?projectId=${encodeURIComponent(projectId)}`,{silent:true})||[];
+    if(select.isConnected&&select.runnerOptionsRequest===request)
+      render(runners,select.value,lfT('已绑定的机器不可用','Bound machine unavailable'));
+  }catch(_err){
+    if(select.isConnected&&select.runnerOptionsRequest===request)
+      render([],select.value,lfT('无法加载已绑定的机器','Could not load the bound machine'));
+  }
+}
 // The server always names the platform runner domain.PlatformRunnerName; show it in the page language.
 function platformRunnerLabel(){
   return lfT('平台执行机器（云端）','Platform runner (cloud)');

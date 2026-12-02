@@ -791,7 +791,7 @@ func (d *Daemon) taskWorkspace(task domain.RunnerTask) string {
 		return d.defaultWorkspace(task.ID)
 	}
 	if filepath.IsAbs(ws) {
-		return ws
+		return filepath.Clean(ws)
 	}
 	return filepath.Join(d.taskWorkspaceBase(task), filepath.FromSlash(ws))
 }

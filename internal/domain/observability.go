@@ -39,8 +39,9 @@ type TelemetryContext struct {
 	// ExecutionMode and ExecutionRunnerID freeze the execution target when a
 	// run starts. Retries reconnect to this target instead of following a
 	// user's later default-runner changes.
-	ExecutionMode     string `json:"executionMode,omitempty"` // cloud, runner
-	ExecutionRunnerID string `json:"executionRunnerId,omitempty"`
+	ExecutionMode        string `json:"executionMode,omitempty"` // cloud, runner
+	ExecutionRunnerID    string `json:"executionRunnerId,omitempty"`
+	WorkflowRunnerPinned bool   `json:"workflowRunnerPinned,omitempty"`
 	// ExecutionPool records cloud-pool or automatic project assignment.
 	// A project-auto run without an ExecutionMode still awaits assignment.
 	ExecutionPool string `json:"executionPool,omitempty"`

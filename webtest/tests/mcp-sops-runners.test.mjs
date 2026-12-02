@@ -445,3 +445,29 @@ test('platform runner card and auto assignment respect project and admin permiss
   assert.match(card().textContent, /不限同时运行数/);
   assert.equal(card().querySelector('.runner-status').textContent, '离线');
 });
+
+test('role and LOOP step machine pickers load the machines shared with their project', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.get('/api/runners?projectId=one', [
+    { id: 'personal', name: 'Personal machine', status: 'online' },
+    { id: 'shared', name: 'Team machine', status: 'online', canUseInProject: true },
+  ]);
+  app.evaluate(`
+    state.currentUser={id:1};
+    state.projectFilter='one';
+    state.data.projects=[{id:'one', name:'One', ownerId:1}];
+    state.workflow={id:'bound',projectId:'one',nodes:[{id:'script',name:'Script',type:'script'}],edges:[]};
+    state.selectedNode='script';
+    renderProperties();
+    openAgentWizard({id:'role',name:'Role',projectId:'one',prompt:'Write',executionRunnerId:'shared'});
+  `);
+  await settle(5);
+  const role = app.document.querySelector('#agentForm [name="executionRunnerId"]');
+  assert.equal(role.value, 'shared');
+  assert.deepEqual([...role.options].map(option => option.value), ['', 'shared']);
+  const node = app.document.querySelector('#flowExecutionRunner');
+  node.value = 'shared';
+  node.dispatchEvent(new app.window.Event('input', {bubbles: true}));
+  assert.equal(app.evaluate('state.workflow.nodes[0].executionRunnerId'), 'shared');
+});

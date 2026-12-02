@@ -6310,6 +6310,9 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AgentHook"
+        executionRunnerId:
+          type: string
+          description: Optional project-shared execution machine used by LOOP steps that inherit this role's configuration.
         executorId:
           type: string
         model:
@@ -6476,6 +6479,9 @@ components:
           type: string
         executorId:
           type: string
+        executionRunnerId:
+          type: string
+          description: Optional project-shared execution machine that overrides the role binding.
         scriptLanguage:
           type: string
           enum: [shell, python]
