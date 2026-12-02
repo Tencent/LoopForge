@@ -75,7 +75,7 @@ npm run dev                    # http://127.0.0.1:5173
 
 ```bash
 cd frontend && npm ci && npm run build     # 产物 dist/index.html，资源为相对路径
-cd ../server && STATIC_DIR=../frontend/dist node src/server.js
+cd ../server && npm start        # STATIC_DIR 默认解析到 frontend/dist，同源打开看板
 ```
 
 ## 3. 环境变量
@@ -88,9 +88,13 @@ cd ../server && STATIC_DIR=../frontend/dist node src/server.js
 | `DB_HOST` / `DB_PORT` | `127.0.0.1` / `3306` | 数据库地址 |
 | `DB_USER` / `DB_PASSWORD` / `DB_NAME` | `ticket` / 空 / `knot_ticket` | 由部署注入，不写死在代码里 |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | 逗号分隔白名单，精确匹配回显 |
-| `STATIC_DIR` | `../frontend/dist` | 前端产物目录 |
+| `STATIC_DIR` | 内置解析为 `frontend/dist` | 前端产物目录；相对 `server/src/server.js` 解析，`npm start` 即可同源打开看板 |
 | `AUTO_MIGRATE` | `true` | 启动时执行幂等 DDL |
 | `DB_POOL_SIZE` | `10` | 连接池上限 |
+| `DB_QUEUE_LIMIT` | `DB_POOL_SIZE × 5` | 排队上限（有限队列，满了立即 503，不再无界排队） |
+| `DB_CONNECT_TIMEOUT_MS` | `3000` | 建连超时（≤5000） |
+| `DB_ACQUIRE_TIMEOUT_MS` | `2000` | 取连接的截止时间；超时返回 503，迟到的连接立即归还 |
+| `DB_QUERY_TIMEOUT_MS` | `5000` | 单条语句超时（同时设置会话 `max_execution_time`） |
 
 ### 前端（构建期）
 
@@ -145,6 +149,7 @@ cd ../server && STATIC_DIR=../frontend/dist node src/server.js
 | 404 | `NOT_FOUND` | 记录不存在；`/api/**` 下未定义路由 |
 | 405 | `METHOD_NOT_ALLOWED` | 已定义路径用了未支持的方法 |
 | 409 | `SAME_STATUS` / `INVALID_TRANSITION` | 状态冲突 |
+| 503 | `SERVICE_UNAVAILABLE` | 连接池排队超时 / 队列已满 / 语句超时 / 数据库不可达；快速失败，不暴露 SQL 与堆栈 |
 | 500 | `INTERNAL` | 未捕获异常，响应不含堆栈/SQL/连接串 |
 
 ### curl 验收示例
@@ -177,11 +182,15 @@ curl -s -X PATCH $BASE/api/tickets/1/status -H 'Content-Type: application/json' 
 ```bash
 cd server
 export DB_HOST=127.0.0.1 DB_PORT=3306 DB_USER=ticket DB_PASSWORD=change_me DB_NAME=knot_ticket
-npm test                       # node --test tests/*.test.js
+npm test                       # node --test --test-concurrency=1 tests/*.test.js
 ```
 
+- 三个需要数据库的测试文件共用同一个测试库 `knot_ticket_test`，所以 `npm test` 以
+  `--test-concurrency=1` 串行执行文件；单独跑某个文件也可用 `npm run test:pagination` / `npm run test:pool`。
 - `tests/validate.unit.test.js`：纯函数（码点长度、枚举、分页、状态机矩阵），不需要数据库。
 - `tests/api.e2e.test.js`：连**真实 MySQL 8**（默认使用独立测试库 `knot_ticket_test`，`before` 里自动建库建表、`after` 清库），覆盖创建、列表筛选、分页越界、非法流转、终态、404、双入口等价、并发只前进一级、CORS、注入串按文本处理。
+- `tests/pagination.deep.test.js`（F-01 回归）：包装真实连接记录每条 SQL，验证极端页（`page=2^53-1`）与越界页只执行 `COUNT(*)` 就短路返回准确 `total` + 空 `items`，界内页仍正常带 `OFFSET`，`offset` 始终为安全整数。
+- `tests/pool.bounds.test.js`（F-02 回归）：真实 MySQL 上验证 `queueLimit`/`connectTimeout` 有界、池耗尽与队列满在约 2 秒内 503（不挂起、不 500）、语句超时后连接被丢弃且服务可继续、迟到连接归还、恢复后连续请求全部 200。
 
 前端键转换往返测试：
 
@@ -195,9 +204,11 @@ cd frontend && npm run test:keys
 cd server
 node scripts/seed.js --count 10000 --clear        # 灌 1 万条虚构工单
 node scripts/loadtest.js --concurrency 50 --duration 20   # 列表接口 P50/P95/P99
+node scripts/loadtest.js --concurrency 50 --duration 10 --page 99999   # 深分页不退化（F-01）
 ```
 
-`loadtest.js` 只压 `GET /api/tickets?status=…&page=1&pageSize=20`；脚本在 P95 > 200ms 时以退出码 2 失败。
+`loadtest.js` 压 `GET /api/tickets?status=…&page=<page>&pageSize=<pageSize>`（默认 1/20）；脚本在 P95 > 200ms 时以退出码 2 失败。
+`--page 99999` 用于验证越界页走短路分支：应与第 1 页同量级，且不出现 5xx。
 
 ## 7. 前端行为要点
 

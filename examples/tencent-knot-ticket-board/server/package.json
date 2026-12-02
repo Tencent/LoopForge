@@ -12,7 +12,9 @@
     "migrate": "node scripts/migrate.js",
     "seed": "node scripts/seed.js",
     "loadtest": "node scripts/loadtest.js",
-    "test": "node --test tests/*.test.js"
+    "test": "node --test --test-concurrency=1 tests/*.test.js",
+    "test:pagination": "node --test tests/pagination.deep.test.js",
+    "test:pool": "node --test tests/pool.bounds.test.js"
   },
   "dependencies": {
     "express": "4.21.2",

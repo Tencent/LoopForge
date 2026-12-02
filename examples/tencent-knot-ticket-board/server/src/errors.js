@@ -55,6 +55,12 @@ export const apiNotFound = () => new ApiError(404, 'NOT_FOUND', '接口不存在
 
 export const internalError = () => new ApiError(500, 'INTERNAL', '服务暂不可用');
 
+/**
+ * 基础设施不可用（连接池排队超时 / 队列已满 / 语句超时 / 数据库连接失败）→ 503 快速失败。
+ * 契约 A1–A7 的既有错误码不变，这是新增的基础设施错误码（implementation.md「契约扩展」）。
+ */
+export const dbUnavailable = () => new ApiError(503, 'SERVICE_UNAVAILABLE', '服务繁忙，请稍后重试');
+
 /** 统一错误响应装配：ApiError → 契约错误体；其余 → 500 且只记日志。 */
 export function errorHandler(err, req, res, _next) {
   if (err instanceof ApiError) {

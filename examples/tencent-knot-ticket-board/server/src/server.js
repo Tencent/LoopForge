@@ -5,7 +5,10 @@ import { createRepo } from './tickets.repo.js';
 import { runMigrations } from '../scripts/migrate.js';
 
 const PORT = Number(process.env.PORT || 8080);
-const STATIC_DIR = process.env.STATIC_DIR || new URL('../frontend/dist', import.meta.url).pathname;
+// server/src/server.js → ../../frontend/dist（同源托管前端构建产物；修前写成 ../frontend/dist
+// 指向不存在的 server/frontend/dist，导致默认 `npm start` 打开 http://127.0.0.1:8080/ 是 404）
+const STATIC_DIR =
+  process.env.STATIC_DIR || new URL('../../frontend/dist', import.meta.url).pathname;
 
 async function main() {
   // 先建库建表：使用不带 database 的独立连接，保证首次部署时库不存在也能成功

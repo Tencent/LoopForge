@@ -1,6 +1,6 @@
 // 列表接口压力测试：默认 50 并发、持续 20 秒，统计 P50/P95/P99（契约 B15）。
-// 只压 GET /api/tickets?status=待处理&page=1&pageSize=20。
-// 用法：node scripts/loadtest.js [--base http://127.0.0.1:8080] [--concurrency 50] [--duration 20]
+// 默认压 GET /api/tickets?status=待处理&page=1&pageSize=20；--page 可验证深分页（F-01）。
+// 用法：node scripts/loadtest.js [--base http://127.0.0.1:8080] [--concurrency 50] [--duration 20] [--page 1] [--pageSize 20]
 const args = process.argv.slice(2);
 const getArg = (name, fallback) => {
   const i = args.indexOf(`--${name}`);
@@ -10,7 +10,11 @@ const getArg = (name, fallback) => {
 const BASE = getArg('base', 'http://127.0.0.1:8080');
 const CONCURRENCY = Number(getArg('concurrency', 50));
 const DURATION = Number(getArg('duration', 20));
-const URL_UNDER_TEST = `${BASE}/api/tickets?status=${encodeURIComponent('待处理')}&page=1&pageSize=20`;
+const PAGE = getArg('page', 1); // 深分页用例：--page 99999
+const PAGE_SIZE = getArg('pageSize', 20);
+const URL_UNDER_TEST =
+  `${BASE}/api/tickets?status=${encodeURIComponent('待处理')}` +
+  `&page=${PAGE}&pageSize=${PAGE_SIZE}`;
 
 function percentile(sorted, p) {
   if (!sorted.length) return 0;
@@ -42,7 +46,7 @@ async function main() {
   }
 
   console.log(`[loadtest] target=${URL_UNDER_TEST}`);
-  console.log(`[loadtest] concurrency=${CONCURRENCY} duration=${DURATION}s`);
+  console.log(`[loadtest] concurrency=${CONCURRENCY} duration=${DURATION}s page=${PAGE} pageSize=${PAGE_SIZE}`);
   await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
 
   latencies.sort((a, b) => a - b);
@@ -58,6 +62,8 @@ async function main() {
     maxMs: Number((latencies[latencies.length - 1] || 0).toFixed(2)),
     concurrency: CONCURRENCY,
     durationSec: DURATION,
+    page: Number(PAGE),
+    pageSize: Number(PAGE_SIZE),
   };
   console.log('[loadtest] result:', JSON.stringify(report));
   if (report.p95Ms > 200) {
