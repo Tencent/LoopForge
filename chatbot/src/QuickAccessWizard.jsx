@@ -1126,11 +1126,9 @@ export default function QuickAccessWizard({
         : await api(`${userPath}/git-token/verify`);
       if (result.valid && secret) {
         const endpoint = `${userPath}/git-http-credentials`;
-        const credentials = await api(endpoint);
-        const existing = credentials.find(credential => credential.host === "github.com");
         await write(endpoint, {
-          ...(existing ? { id: existing.id } : {}),
-          host: "github.com", platform: "github", name: "GitHub", username: "x-access-token", token: secret,
+          host: "github.com", platform: "github", name: result.login ? `GitHub · ${result.login}` : "GitHub",
+          username: "x-access-token", token: secret, active: true,
         }, "PUT");
         setCredentialUser({ ...storedUser, id: userId, gitHubCredentialConfigured: true, gitHttpCredentialsConfigured: true });
         setGitToken("");

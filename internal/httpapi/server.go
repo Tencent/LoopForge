@@ -328,6 +328,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/users/:id/git-http-credentials", api.users.gitHTTPCredentials)
 	g.PUT("/api/users/:id/git-http-credentials", api.users.gitHTTPCredentials)
 	g.DELETE("/api/users/:id/git-http-credentials/:credID", api.users.gitHTTPCredentials)
+	g.POST("/api/users/:id/git-http-credentials/:credID/activate", api.users.gitHTTPCredentials)
 	g.POST("/api/users/:id/git-http-credentials/:credID/verify", api.users.verifyGitHTTPCredential)
 	g.POST("/api/users/:id/cli-models/probe", api.users.probeCLIModels)
 	g.Any("/api/users/:id", func(c *gin.Context) {

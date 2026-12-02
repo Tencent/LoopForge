@@ -108,6 +108,7 @@ type GitHTTPCredential struct {
 	Host     string `json:"host"`
 	Username string `json:"username,omitempty"`
 	Managed  bool   `json:"managed,omitempty"`
+	Active   bool   `json:"active,omitempty"` // The effective account for this endpoint.
 }
 
 // GitUsername is the Basic-auth user Git sends with the token.

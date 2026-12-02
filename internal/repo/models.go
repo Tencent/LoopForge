@@ -68,16 +68,18 @@ type gitSSHKeyRow struct {
 func (gitSSHKeyRow) TableName() string { return "user_git_ssh_keys" }
 
 type gitHTTPCredentialRow struct {
-	UserID   int64      `gorm:"primaryKey;autoIncrement:false"`
-	ID       string     `gorm:"primaryKey;size:64"`
-	Name     string     `gorm:"size:80;not null"`
-	Platform string     `gorm:"size:16;not null"`
-	Host     string     `gorm:"size:255;not null"`
-	HTTPHost string     `gorm:"size:267;not null;default:''"`
-	Username string     `gorm:"size:128;not null"`
-	Token    string     `gorm:"type:text;not null"`
-	Created  *time.Time `gorm:"column:created_at"`
-	Updated  *time.Time `gorm:"column:updated_at"`
+	UserID       int64      `gorm:"primaryKey;autoIncrement:false"`
+	ID           string     `gorm:"primaryKey;size:64"`
+	Name         string     `gorm:"size:80;not null"`
+	Platform     string     `gorm:"size:16;not null"`
+	Host         string     `gorm:"size:255;not null"`
+	HTTPHost     string     `gorm:"size:267;not null;default:''"`
+	Username     string     `gorm:"size:128;not null"`
+	Active       bool       `gorm:"column:active_for_host;not null;default:false"`
+	OAuthAccount string     `gorm:"column:github_oauth_account;size:128;not null;default:''"`
+	Token        string     `gorm:"type:text;not null"`
+	Created      *time.Time `gorm:"column:created_at"`
+	Updated      *time.Time `gorm:"column:updated_at"`
 }
 
 func (gitHTTPCredentialRow) TableName() string { return "user_git_http_credentials" }

@@ -1382,6 +1382,62 @@ paths:
                 $ref: "#/components/schemas/User"
         "403":
           $ref: "#/components/responses/Unauthorized"
+  /api/users/{id}/git-http-credentials:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: integer, format: int64}
+    get:
+      tags: [Users]
+      operationId: listOwnGitHTTPCredentials
+      summary: List the current user's Git HTTP accounts
+      responses:
+        "200":
+          $ref: "#/components/responses/GitHTTPCredentialList"
+        "403": {description: The requested user is not the current user}
+    put:
+      tags: [Users]
+      operationId: saveOwnGitHTTPCredential
+      summary: Add an account or update an existing account for its endpoint
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [host, name]
+              properties:
+                id: {type: string, description: Existing account ID. Omit to add another account.}
+                host: {type: string, description: An HTTPS authority or an authorized HTTP endpoint including its port.}
+                name: {type: string}
+                platform: {type: string, enum: [github, gitlab, other]}
+                username: {type: string}
+                token: {type: string, writeOnly: true, description: Required for new accounts. Blank retains the stored token when editing.}
+                active: {type: boolean, description: Select this account for its endpoint after saving.}
+      responses:
+        "200":
+          $ref: "#/components/responses/GitHTTPCredentialList"
+        "403": {description: Account ownership or HTTP host authorization is required}
+  /api/users/{id}/git-http-credentials/{credID}/activate:
+    post:
+      tags: [Users]
+      operationId: activateOwnGitHTTPCredential
+      summary: Select this account for its protocol, host and port
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+        - name: credID
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        "200":
+          $ref: "#/components/responses/GitHTTPCredentialList"
+        "403": {description: The requested user is not the current user}
+        "404": {description: Account does not exist}
   /api/platform/accounts:
     get:
       tags: [Users]
@@ -5277,6 +5333,23 @@ components:
           schema:
             $ref: "#/components/schemas/ScheduleJob"
   responses:
+    GitHTTPCredentialList:
+      description: Account metadata with one effective account per endpoint. Tokens are withheld.
+      content:
+        application/json:
+          schema:
+            type: array
+            items:
+              type: object
+              required: [id, name, host, platform]
+              properties:
+                id: {type: string}
+                name: {type: string}
+                host: {type: string}
+                platform: {type: string, enum: [github, gitlab, other]}
+                username: {type: string}
+                active: {type: boolean}
+                managed: {type: boolean}
     BadRequest:
       description: Invalid request
       content:
