@@ -242,7 +242,7 @@ function credentialCatalogCopy(mode,kind){
 }
 function credentialCatalogDetailHTML(mode,kind,protocol){
   const copy=credentialCatalogCopy(mode,kind);
-  return mode!=='remote'?escapeHTML(copy.detail):`目录为空时，AI 对话列出 Base URL 的 <code data-catalog-endpoint>${escapeHTML(credentialModelsEndpoint(kind,protocol))}</code> 返回的模型。`;
+  return mode!=='remote'?escapeHTML(copy.detail):lfT(`目录为空时，AI 对话列出 Base URL 的 <code data-catalog-endpoint>${escapeHTML(credentialModelsEndpoint(kind,protocol))}</code> 返回的模型。`,`When the catalog is empty, AI conversations list the models the Base URL returns at <code data-catalog-endpoint>${escapeHTML(credentialModelsEndpoint(kind,protocol))}</code>.`);
 }
 function credentialCatalogHTML(kind,user,{runnerLogin=false,label='模型目录',savedModels=credentialValue(user,kind.models.name)}={}){
   const baseUrl=credentialValue(user,kind.baseURL||(kind.extra?.url?kind.extra.name:'')),protocol=credentialProtocol(kind,user);
@@ -342,7 +342,7 @@ function moveCredentialCatalogRow(catalog,row,step){
   if(step<0)target.before(row);else target.after(row);
   row.querySelector('[data-catalog-grip]')?.focus({preventScroll:true});
   credentialCatalogChanged(catalog);
-  announceCredentialCatalog(catalog,`已移到第 ${credentialCatalogRows(catalog).indexOf(row)+1} 位`);
+  announceCredentialCatalog(catalog,lfT(`已移到第 ${credentialCatalogRows(catalog).indexOf(row)+1} 位`,`Moved to position ${credentialCatalogRows(catalog).indexOf(row)+1}`));
 }
 function startCredentialCatalogDrag(event,grip){
   if(event.button!==0)return;
@@ -373,7 +373,7 @@ function credentialCatalogProbeHTML(catalog,kind){
   }).join('');
   const protocol=catalog.closest('.credential-editor-form')?.querySelector('select[name="protocol"]')?.value||catalog.dataset.catalogProtocol;
   const sources={builtin:'CLI 内置模型',official:'来自官方服务',runner:'来自这台机器的账号登录'};
-  const source=sources[probe.source]||`来自 Base URL 的 ${escapeHTML(credentialModelsEndpoint(kind,protocol))}`;
+  const source=sources[probe.source]||lfT(`来自 Base URL 的 ${escapeHTML(credentialModelsEndpoint(kind,protocol))}`,`From the Base URL ${escapeHTML(credentialModelsEndpoint(kind,protocol))}`);
   return `<div class="credential-catalog-probe-top"><span class="credential-input is-plain is-search">${credentialGlyph('search',14)}<input data-catalog-search placeholder="搜索模型" aria-label="搜索模型" autocomplete="off" spellcheck="false"></span><span class="credential-catalog-picked" data-catalog-picked></span><button type="button" class="credential-btn link credential-ink" data-catalog-act="toggle-all">全选</button></div>
     <div class="credential-catalog-probe-list" role="group" aria-label="可用模型">${items}</div>
     <div class="credential-catalog-probe-foot"><small>${source} · 勾选的模型会加入目录，取消勾选会移出</small><div><button type="button" class="credential-btn ghost credential-ink" data-catalog-act="probe-close">取消</button><button type="button" class="credential-btn primary credential-ink" data-catalog-act="probe-apply">更新列表</button></div></div>`;

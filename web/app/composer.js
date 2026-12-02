@@ -237,7 +237,7 @@ function reqRepoNames(ids){
   const repos=reqProjectRepositories();
   const names=(ids||[]).map(id=>repos.find(r=>r.id===id)?.name||id);
   if(!names.length)return '未选择';
-  return names.length===1?names[0]:`${names[0]} 等 ${names.length} 个`;
+  return names.length===1?names[0]:lfT(`${names[0]} 等 ${names.length} 个`,`${names[0]} and ${names.length} more`);
 }
 function renderReqRepoChip(){
   const chip=$('#reqRepoChip');
@@ -478,7 +478,7 @@ async function pushIssueToTAPDFromDetail(issueId){
     if(!projectTAPDReady((state.data.projects||[]).find(p=>p.id===current.projectId)))return toast('当前项目未配置 TAPD，无法同步');
     const updated=await pushExistingIssueToTAPD(current);
     renderIssues();
-    toast(`已在 TAPD 创建需求 ${updated.externalRef?.externalId||''}`,'ok');
+    toast(lfT(`已在 TAPD 创建需求 ${updated.externalRef?.externalId||''}`,`Issue created in TAPD ${updated.externalRef?.externalId||''}`),'ok');
     if(state.drawerOpen)openIssueDetail(updated.id);
   }catch(e){toast(e.message,'err')}
 }

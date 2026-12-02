@@ -73,3 +73,24 @@ default and preserving behavior:
   security review, outside this translation change.
 - The web shell translator only translates text nodes and a fixed attribute
   list; dynamically composed server strings remain as delivered.
+
+## Final audit (2026-12-02)
+
+After the dictionary batches, unit/date patterns with CJK guards, the
+whole-node key list, and per-site `lfT` fixes, a runtime audit of every
+remaining Chinese-bearing template in `web/` (excluding `lfT(...)` arguments,
+which are never rendered in English, plus test fixtures and vendored files)
+was checked against the real translator (`lfTranslate` via the EN test
+harness):
+
+- **0 chunks still contain Chinese after real translation**, except:
+  - `app/approvals.js` lines 52-55: Chinese `zh`-string pieces inside
+    `lfT(zh, en)` composition helpers; a full parallel English branch exists
+    and renders in EN mode (verified in source). Static scanners flag them as
+    false positives.
+  - `app/observability.js` line 99 / 580 and `evolution-sop.js` reflection
+    strings: Chinese template arguments of existing `lfT(...)` calls (EN is
+    used directly at render time).
+- Number/date/unit leftovers that simulation-only audits report are covered
+  at runtime by the pattern list (e.g. `第 N 页`, `每 N 天`, `N 字`) and by
+  whole-node entries for composed captions (`逐月/周/日数据`).

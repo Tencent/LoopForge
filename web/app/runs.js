@@ -2074,10 +2074,10 @@ function childSOPCalloutHTML(r){
     const parentName=(r.workflowSnapshot?.nodes||[]).find(n=>n.id===nodeId)?.name||nodeId,childName=child.workflowSnapshot?.name||child.workflowId||'';
     const nodeName=focus.node.name||focus.node.id,result=child.nodes?.[focus.node.id];
     const recovery=runRecoveryGuidance(result),review=focus.status==='waiting_approval'&&!recovery;
-    const title=review?`「${parentName}」里的子 LOOP 待人工确认`:`「${parentName}」里的子 LOOP 需要恢复执行`;
+    const title=review?lfT(`「${parentName}」里的子 LOOP 待人工确认`,`Sub-LOOP in \u201c${parentName}\u201d awaits manual confirmation`):lfT(`「${parentName}」里的子 LOOP 需要恢复执行`,`Sub-LOOP in \u201c${parentName}\u201d needs resume`);
     const reason=recovery?.reason||(result?.error?`失败原因 ${String(result.error).slice(0,200)}`:'');
     const detail=review?`子 LOOP「${childName}」的节点「${nodeName}」需要人工判断，请在子 LOOP 运行里处理，处理完父流程会自动继续。`:
-      `子 LOOP「${childName}」的节点「${nodeName}」停止执行。${reason} 请打开子 LOOP 查看恢复入口。`;
+      lfT(`子 LOOP「${childName}」的节点「${nodeName}」停止执行。${reason} 请打开子 LOOP 查看恢复入口。`,`Sub-LOOP \u201c${childName}\u201d node \u201c${nodeName}\u201d stopped execution. ${reason} Open the sub-LOOP for the resume entry.`);
     out.push(`<div class="child-sop-callout ${focus.status}"><div><b>${escapeHTML(title)}</b><p>${escapeHTML(detail)}</p></div><button type="button" class="button primary small" data-open-child-run="${escapeHTML(x.childRunId)}">${review?'去确认':'查看子 LOOP 运行'}</button></div>`);
   }
   return out.join('');
@@ -2106,7 +2106,7 @@ function runProgressCellHTML(r,wf,progress,graphNodes){
     return `<div class="run-progress-cell"><span>执行进度</span><b>${progress.done} / ${progress.total} 节点已结束</b><div class="run-progress large"><i style="width:${progress.pct}%"></i></div><small class="run-progress-pct">${progress.pct}% 已完成</small></div>`;
   }
   const live=(wf.nodes||[]).filter(n=>n.requestId).length;
-  return `<div class="run-progress-cell"><span>协作模式</span><b>历史协作记录</b><small class="run-progress-pct">LOOP 主干已冷冻 · ${graphNodes.length} 步可展开 · 群内任务 ${live} 个</small></div>`;
+  return lfT(`<div class="run-progress-cell"><span>协作模式</span><b>历史协作记录</b><small class="run-progress-pct">LOOP 主干已冷冻 · ${graphNodes.length} 步可展开 · 群内任务 ${live} 个</small></div>`,`<div class="run-progress-cell"><span>Collab mode</span><b>Collaboration history</b><small class="run-progress-pct">LOOP trunk frozen · ${graphNodes.length} expandable steps · ${live} group tasks</small></div>`);
 }
 function runModeChipHTML(r,wf){if(r?.kind==='workspace')return '<span class="run-meta-chip">对话工作区</span>';
   if(runIsGroupMode(r))return `<span class="run-meta-chip">历史协作记录</span><span class="run-meta-chip">冷冻 LOOP v${wf.sopCheckpoint?.workflow?.version||wf.version||1}</span>`;

@@ -418,10 +418,10 @@ function evoIssueListHTML(){
   evo.page=Math.max(0,Math.min(evo.page,pages-1));
   const valid=new Set(list.map(evoIssueKey));evo.selected=new Set([...evo.selected].filter(k=>valid.has(k)));
   const page=list.slice(evo.page*10,(evo.page+1)*10),checked=page.filter(r=>evo.selected.has(evoIssueKey(r))).length;
-  const batch=evo.selected.size?`<div class="evo-batch"><span>已选择 ${evo.selected.size} 类问题</span><button type="button" class="kb-btn" data-evo-batch-snooze>暂缓所属资产 7 天</button><button type="button" class="kb-btn quiet" data-evo-clear-selection>清除选择</button></div>`:'';
+  const batch=evo.selected.size?`<div class="evo-batch"><span>${lfT(`已选择 ${evo.selected.size} 类问题`,`${evo.selected.size} issue classes selected`)}</span><button type="button" class="kb-btn" data-evo-batch-snooze>暂缓所属资产 7 天</button><button type="button" class="kb-btn quiet" data-evo-clear-selection>清除选择</button></div>`:'';
   const nearby=[...new Set([0,evo.page-1,evo.page,evo.page+1,pages-1].filter(p=>p>=0&&p<pages))].sort((a,b)=>a-b);
   const pager=nearby.map((p,i)=>`${i&&p-nearby[i-1]>1?'<span>…</span>':''}<button type="button" data-evo-list-page="${p}" aria-label="第 ${p+1} 页"${p===evo.page?' aria-current="page"':''}>${p+1}</button>`).join('');
-  return `${batch}<div class="evo-issue-columns"><input type="checkbox" aria-label="选择本页问题" data-evo-select-page${checked===page.length&&page.length?' checked':''}${page.length?'':' disabled'} data-partial="${checked>0&&checked<page.length}"><span>发生了什么问题</span><span>涉及哪个对象</span><span>准备怎么改 / 当前进展</span><span>操作</span></div>${page.map(evoIssueRow).join('')||'<div class="kb-empty">没有匹配的问题。可调整筛选，或点「检查最近运行」更新问题。</div>'}<footer class="evo-list-footer"><span>共 ${list.length} 类问题</span><nav aria-label="问题分页"><button type="button" data-evo-list-page="${evo.page-1}" aria-label="上一页"${evo.page===0?' disabled':''}>‹</button>${pager}<button type="button" data-evo-list-page="${evo.page+1}" aria-label="下一页"${evo.page===pages-1?' disabled':''}>›</button></nav></footer>`;
+  return `${batch}<div class="evo-issue-columns"><input type="checkbox" aria-label="选择本页问题" data-evo-select-page${checked===page.length&&page.length?' checked':''}${page.length?'':' disabled'} data-partial="${checked>0&&checked<page.length}"><span>发生了什么问题</span><span>涉及哪个对象</span><span>准备怎么改 / 当前进展</span><span>操作</span></div>${page.map(evoIssueRow).join('')||'<div class="kb-empty">没有匹配的问题。可调整筛选，或点「检查最近运行」更新问题。</div>'}<footer class="evo-list-footer"><span>${lfT(`共 ${list.length} 类问题`,`Total ${list.length} issue classes`)}</span><nav aria-label="问题分页"><button type="button" data-evo-list-page="${evo.page-1}" aria-label="上一页"${evo.page===0?' disabled':''}>‹</button>${pager}<button type="button" data-evo-list-page="${evo.page+1}" aria-label="下一页"${evo.page===pages-1?' disabled':''}>›</button></nav></footer>`;
 }
 function evoUpdateIssueList(reset=false){
   if(reset){evo.page=0;evo.selected.clear()}
@@ -1311,7 +1311,7 @@ async function evoSnoozeSelected(btn){
   const pid=evo.projectId,selected=evoFilteredIssues().filter(r=>evo.selected.has(evoIssueKey(r))),findings=[...new Map(selected.map(r=>[r.f.id,r.f])).values()];
   if(!findings.length)return;
   if(findings.some(f=>f.status!=='open'))return toast('仅待处理资产可以暂缓，请取消选择已提案或已关闭的问题','warn');
-  if(!await afConfirm({title:'暂缓所选资产',message:`将暂缓 ${findings.length} 个资产 7 天，包含这些资产的所有报错，不限于选中的类别。`,confirmText:'暂缓 7 天'}))return;
+  if(!await afConfirm({title:'暂缓所选资产',message:lfT(`将暂缓 ${findings.length} 个资产 7 天，包含这些资产的所有报错，不限于选中的类别。`,`This will defer ${findings.length} assets for 7 days, including all issues for these assets, not only the selected classes.`),confirmText:'暂缓 7 天'}))return;
   if(pid!==evoProjectId())return;
   evo.busy.add('batch');btn.disabled=true;
   try{
