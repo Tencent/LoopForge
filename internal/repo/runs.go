@@ -174,10 +174,12 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 	// Keep the frozen LOOP identity, collaboration mode, and publication metadata
 	// used in analytics. The graph, scripts, and commands stay in the database.
 	snapshotExpr := `json_object('id', json_extract(snapshot, '$.id'), 'name', json_extract(snapshot, '$.name'),
+		'projectId', json_extract(snapshot, '$.projectId'),
 		'collaborationMode', json_extract(snapshot, '$.collaborationMode'), 'status', json_extract(snapshot, '$.status'),
 		'version', json_extract(snapshot, '$.version'), 'publishedRevision', json_extract(snapshot, '$.publishedRevision')) AS snapshot`
 	if r.isMySQL() {
 		snapshotExpr = `JSON_OBJECT('id', JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.id')), 'name', JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.name')),
+			'projectId', JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.projectId')),
 			'collaborationMode', JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.collaborationMode')), 'status', JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.status')),
 			'version', JSON_EXTRACT(snapshot, '$.version'), 'publishedRevision', JSON_EXTRACT(snapshot, '$.publishedRevision')) AS snapshot`
 	}
@@ -735,6 +737,7 @@ func (r *RunsRepo) runNodeSummaries(ids []string) (map[string]map[string]*domain
 	byRun := map[string]map[string]*domain.NodeRun{}
 	projection := `JSON_OBJECT(
 		'reworkCount', JSON_EXTRACT(payload, '$.reworkCount'),
+		'approval', JSON_EXTRACT(payload, '$.approval'),
 		'provider', JSON_EXTRACT(payload, '$.provider'),
 		'model', JSON_EXTRACT(payload, '$.model'),
 		'childRunId', JSON_EXTRACT(payload, '$.childRunId'),
@@ -774,8 +777,8 @@ func summarizeNode(node domain.NodeRun, nodeID, status string, attempt int) doma
 	summary := domain.NodeRun{
 		NodeID: nodeID, Status: status, Attempt: attempt,
 		ReworkCount: node.ReworkCount, Provider: node.Provider, Model: node.Model,
-		ChildRunID: node.ChildRunID,
-		Usage:      node.Usage, ToolCalls: node.ToolCalls,
+		ChildRunID: node.ChildRunID, Approval: node.Approval,
+		Usage: node.Usage, ToolCalls: node.ToolCalls,
 		StartedAt: node.StartedAt, FinishedAt: node.FinishedAt,
 	}
 	if len(node.Error) > 160 {

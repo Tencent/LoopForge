@@ -688,6 +688,9 @@ func (r *CatalogRepo) putWorkflow(v domain.WorkflowDefinition, publishing bool) 
 	if err := domain.ValidateWorkflowMetricStages(v); err != nil {
 		return err
 	}
+	if err := domain.ValidateWorkflowApprovals(v); err != nil {
+		return err
+	}
 	v = normalizeWorkflowDefinition(v)
 	if !v.AutoSelectSandbox {
 		if _, ok := r.Sandbox(v.SandboxProfileID); !ok {

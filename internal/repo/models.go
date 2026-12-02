@@ -113,6 +113,7 @@ type projectMemberRow struct {
 	ProjectID string     `gorm:"column:project_id;primaryKey:idx_project_members_project;size:64"`
 	UserID    int64      `gorm:"column:user_id;primaryKey:idx_project_members_user"`
 	Role      string     `gorm:"column:role;size:32"`
+	Duties    []string   `gorm:"column:duties;serializer:json;type:json"`
 	Created   *time.Time `gorm:"column:created_at"`
 }
 

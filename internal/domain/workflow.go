@@ -41,7 +41,8 @@ type WorkflowNode struct {
 	// TaskPrompt is what an approval node asks its approver to check
 	// (「需要确认什么」). Role nodes take their whole brief from the role's
 	// prompt; the field is not read for them.
-	TaskPrompt string `json:"taskPrompt,omitempty"`
+	TaskPrompt string         `json:"taskPrompt,omitempty"`
+	Approval   ApprovalPolicy `json:"approval,omitzero"`
 	// NodePrompt adds execution-specific instructions after the bound role
 	// prompt. Approval nodes keep using TaskPrompt for their human question.
 	NodePrompt   string   `json:"nodePrompt,omitempty"`

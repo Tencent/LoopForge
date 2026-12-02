@@ -1294,6 +1294,16 @@ function flowRoutingPane(n){
   }).join('');
   return `<section class="fd-sec"><div class="fd-sec-h"><span class="fd-sec-t">分支与汇合</span></div><div class="fd-sec-b"><div class="fd-field"><label>汇合规则</label><select class="select" data-p="joinRule"><option value="" ${!n.joinRule||n.joinRule==='all_success'?'selected':''}>全部上游成功</option><option value="none_failed_min_one_success" ${n.joinRule==='none_failed_min_one_success'?'selected':''}>至少一个成功，允许其他分支跳过</option></select>${warning}</div>${rows}${outgoing.length?`<div class="fd-field"><label>默认分支</label><select class="select" data-p="defaultTarget"><option value="">不设置</option>${options}</select><p class="prop-hint">默认分支应选择无条件连线；没有命中且未设置默认分支时节点失败。</p></div>`:''}${n.type==='script'?'<p class="prop-hint">脚本通过环境变量 LOOPFORGE_ROUTE_FILE 指定的文件提交 JSON，例如 {"route":"small"}。</p>':''}</div></section>`;
 }
+function flowApproversHTML(node){
+  const policy=node.approval||{};
+  const project=(state.data.projects||[]).find(p=>p.id===(state.workflow.projectId||state.projectFilter));
+  const writers=(project?.members||[]).filter(m=>m.role!=='viewer');
+  const users=[...new Set([Number(project?.ownerId),...writers.map(m=>Number(m.userId)),...(policy.userIds||[])].filter(Boolean))];
+  const duties=[...new Set([...Object.keys(DEFAULT_PROJECT_DUTIES),...writers.flatMap(m=>m.duties||[]),...(policy.duties||[])])];
+  const checks=(values,selected,key,label)=>values.map(value=>`<label class="fd-check"><input type="checkbox" data-approval-${key}="${escapeHTML(value)}"${(selected||[]).includes(value)?' checked':''}><span data-i18n-data>${escapeHTML(label(value))}</span></label>`).join('');
+  const people=checks(users,policy.userIds,'user',id=>{const user=userById(id);return user?userDisplay(user):lfT(`用户 ${id}`,`User ${id}`)});
+  return `<div class="fd-field"><label data-i18n-data>${lfT('审批人','Approvers')}</label><fieldset><legend data-i18n-data>${lfT('按成员职责','By member duty')}</legend>${checks(duties,policy.duties,'duty',projectDutyLabel)}</fieldset>${people?`<fieldset><legend data-i18n-data>${lfT('按项目成员','By project member')}</legend>${people}</fieldset>`:''}<p class="prop-hint" data-i18n-data>${lfT('任一指定成员或具有所选职责的成员都可以审批。留空沿用项目审批权限。','Any selected member or member with a selected duty can approve. Leave both empty to use project approval permissions.')}</p></div>`;
+}
 function renderProperties(){
   const host=$('#properties');if(!host)return;
   const n=state.workflow?.nodes.find(node=>node.id===state.selectedNode);
@@ -1311,7 +1321,7 @@ function renderProperties(){
     const scriptCountText=scriptLines?`已编写 ${scriptLines} 行 (${n.scriptLanguage==='python'?'Python':'Shell'})`:'未配置 (点击编写)';
     const scriptPreview=scriptLines?`<div class="script-snippet-preview" id="previewScriptNodeEditor" title="点击在代码编辑器中修改"><code>${escapeHTML(n.script.slice(0, 120))}${n.script.length>120?'…':''}</code></div>`:'';
     const scriptPane=n.type==='script'?`<div class="fd-row2"><div class="fd-field"><label>脚本语言</label><select class="select" data-p="scriptLanguage"><option value="shell" ${n.scriptLanguage!=='python'?'selected':''}>Shell</option><option value="python" ${n.scriptLanguage==='python'?'selected':''}>Python</option></select></div><div class="fd-field"><label>执行范围</label><select class="select" data-p="executionScope"><option value="run" ${n.executionScope!=='repositories'?'selected':''}>Run 工作区</option><option value="repositories" ${n.executionScope==='repositories'?'selected':''}>每个代码仓库</option></select></div></div><div class="fd-field"><label>脚本内容</label><button type="button" class="script-editor-launch-btn btn-open-code-editor" id="openScriptNodeEditor"><span>${flowPalette.icon('code',14)} 打开代码编辑器编写脚本</span><span class="script-btn-badge">${scriptCountText}</span></button>${scriptPreview}<p class="prop-hint">逐仓库执行时会自动进入每个仓库根目录，无需手写 cd。</p></div>`:'';
-    const approvalPane=n.type==='approval'?`<div class="fd-field"><label>需要确认什么（可选）</label><textarea class="input" rows="4" data-p="taskPrompt" placeholder="例如：检查 MR 的改动范围和测试结果，确认可以上线">${escapeHTML(n.taskPrompt||'')}</textarea><p class="prop-hint">确认步骤会停在「待我确认」，批准后才继续；这段说明会和上下游一起展示给确认人。</p></div><div class="fd-field"><label>${lfT('当前连接','Current connections')}</label>${flowGateConnectionList(flowGateConnections(n))}<p class="prop-hint">${lfT('若希望门禁控制某一步，请在画布上把门禁连到对应的前后步骤。','Connect the gate to the appropriate steps to control when they run.')}</p></div>`:'';
+    const approvalPane=n.type==='approval'?`<div class="fd-field"><label>需要确认什么（可选）</label><textarea class="input" rows="4" data-p="taskPrompt" placeholder="例如：检查 MR 的改动范围和测试结果，确认可以上线">${escapeHTML(n.taskPrompt||'')}</textarea><p class="prop-hint">确认步骤会停在「待我确认」，批准后才继续；这段说明会和上下游一起展示给确认人。</p></div>${flowApproversHTML(n)}<div class="fd-field"><label>${lfT('当前连接','Current connections')}</label>${flowGateConnectionList(flowGateConnections(n))}<p class="prop-hint">${lfT('若希望门禁控制某一步，请在画布上把门禁连到对应的前后步骤。','Connect the gate to the appropriate steps to control when they run.')}</p></div>`:'';
     const nodePromptPane=n.type==='agent'?flowFold('nodePrompt','节点提示词','本节点额外要求',`<div class="fd-field"><label>本节点补充提示词（可选）</label><textarea class="input" rows="4" data-p="nodePrompt" placeholder="例如：只检查登录限流相关代码，并补充边界测试">${escapeHTML(n.nodePrompt||'')}</textarea><p class="prop-hint">执行时会追加到角色 Prompt 后面；同一个角色可以在不同节点使用不同要求。</p></div>`,false):'';
     const scriptArtifacts=n.type==='script'?`<div class="fd-field"><label>本节点产物契约</label><div id="artifactContractRows">${artifactRowsHTML(n)}</div><button type="button" class="fd-btn ghost sm" id="addSOPHandoff">${flowPalette.icon('plus',13)}<span>增加产物</span></button></div>`:'';
     const knowledgeBtn=n.type==='agent'?`<div class="fd-field"><button type="button" id="nodeKnowledgeRefs" class="fd-btn ghost sm">${flowPalette.icon('layers',13)}<span>关联知识库 · ${(n.knowledgeRefs||[]).length}</span></button><p class="prop-hint">为当前节点指定要检索的个人知识库连接器（若角色开启了「接入我的知识库」则自动取并集，同一连接器以节点指定的子知识库范围为准），引用会标记在产物里。</p></div>`:'';
@@ -1341,6 +1351,14 @@ function renderProperties(){
   setFlowDrawer(true,n.id);
 }
 function bindNodeProperties(host,n){
+  host.querySelectorAll('[data-approval-user],[data-approval-duty]').forEach(el=>el.onchange=()=>{
+    flowHistory.record();
+    const userIds=[...host.querySelectorAll('[data-approval-user]:checked')].map(input=>Number(input.dataset.approvalUser));
+    const duties=[...host.querySelectorAll('[data-approval-duty]:checked')].map(input=>input.dataset.approvalDuty);
+    if(userIds.length||duties.length)n.approval={userIds,duties};
+    else delete n.approval;
+    dirty();
+  });
   host.querySelectorAll('[data-route-edge]').forEach(row=>{
     const edge=state.workflow.edges.filter(e=>e.source===n.id)[Number(row.dataset.routeEdgeIndex)];if(!edge)return;
     row.querySelectorAll('[data-route-field]').forEach(el=>el.onchange=()=>{

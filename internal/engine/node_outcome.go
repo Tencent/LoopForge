@@ -18,6 +18,7 @@ func (e *Engine) waitApproval(runID string, node domain.WorkflowNode, msg string
 	e.updateRun(runID, func(r *domain.Run) {
 		nr := r.Nodes[node.ID]
 		nr.Status = "waiting_approval"
+		nr.Approval = node.Approval
 		nr.FinishedAt = time.Now().UTC()
 		e.event(r, node.ID, "gate.waiting", msg)
 	})

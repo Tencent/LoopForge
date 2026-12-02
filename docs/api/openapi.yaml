@@ -3523,6 +3523,11 @@ paths:
     get:
       tags: [Runs]
       operationId: listRuns
+      parameters:
+        - in: query
+          name: approval
+          schema: {type: string, enum: [me]}
+          description: List runs with a pending node that the authenticated caller is assigned to approve.
       responses:
         "200":
           $ref: "#/components/responses/RunList"
@@ -4030,13 +4035,18 @@ paths:
           application/json:
             schema:
               type: object
-              required: [nodeId, reason]
+              required: [nodeId]
               properties:
                 nodeId:
                   type: string
                 targetId:
                   type: string
+                endRun:
+                  type: boolean
+                  description: Reject a waiting node and end this run. Omit targetId when using this action.
                 reason:
+                  type: string
+                context:
                   type: string
       responses:
         "200":
@@ -4045,6 +4055,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
   /api/runs/{runId}/retry:
@@ -5767,6 +5779,12 @@ components:
         role:
           type: string
           enum: [maintainer, member, viewer]
+        duties:
+          type: array
+          maxItems: 20
+          uniqueItems: true
+          items: {type: string, minLength: 1, maxLength: 40}
+          description: Duties used to assign human approvals. Omit to preserve existing values; send an empty array to clear them.
     ProjectJoinRequest:
       type: object
       required: [id, projectId, userId, role, status]
@@ -6441,6 +6459,19 @@ components:
         type:
           type: string
           enum: [agent, script, command, approval, sop]
+        approval:
+          type: object
+          description: Approval nodes only. A writable project member must match any listed account or duty, or be a platform administrator. An empty policy keeps the default permissions.
+          properties:
+            userIds:
+              type: array
+              uniqueItems: true
+              items: {type: integer, format: int64, minimum: 1}
+            duties:
+              type: array
+              maxItems: 20
+              uniqueItems: true
+              items: {type: string, minLength: 1, maxLength: 40}
         agentId:
           type: string
         executorId:
