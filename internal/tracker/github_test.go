@@ -414,4 +414,7 @@ func TestGitHubMergeErrorNamesTheRunToken(t *testing.T) {
 	if strings.Contains(err.Error(), "run-token") {
 		t.Fatalf("merge error leaks the token: %q", err)
 	}
+	if strings.Contains(err.Error(), "project owner") {
+		t.Fatalf("merge error still points at the project Owner's token: %q", err)
+	}
 }

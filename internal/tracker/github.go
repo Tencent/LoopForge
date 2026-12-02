@@ -110,7 +110,9 @@ func (g *githubClient) request(method, suffix string, input, output any) error {
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("GitHub returned HTTP %d; check the project owner's Git token and repository permissions", res.StatusCode)
+		// No credential owner here: callers know which token they passed and
+		// wrap the error with that identity.
+		return fmt.Errorf("GitHub returned HTTP %d; check the Git token and repository permissions", res.StatusCode)
 	}
 	if output == nil {
 		_, err = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<20))
