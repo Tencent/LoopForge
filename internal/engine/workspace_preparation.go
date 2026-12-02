@@ -34,6 +34,12 @@ func (e *Engine) workspaceSandboxProfile(run domain.Run) (domain.SandboxProfile,
 	return spec.Profile, sandboxResourcesFromSnapshot(spec), nil
 }
 
+// RunUsesNativeSandbox uses the same frozen sandbox as workspace execution.
+func (e *Engine) RunUsesNativeSandbox(run domain.Run) bool {
+	profile, _, err := e.workspaceSandboxProfile(run)
+	return err == nil && runtime.NativeSandboxDriver(profile.Driver)
+}
+
 // acquireConversationEnvironment does not acquire or steal the LOOP scheduler
 // lease. The workspace-use lease fences cleanup; the sandbox's workspace flock
 // fences another process. An active local scheduler shares its existing handle.
@@ -64,6 +70,7 @@ func (e *Engine) acquireConversationEnvironment(ctx context.Context, run domain.
 		return nil, err
 	}
 	credentials := e.resolveRunCredentials(run)
+	ctx = runtime.WithPrivilegedSandboxSetting(ctx, e.repo.PlatformRunnerPrivilegedSandbox)
 	sb, err := e.sandboxes.AcquireRunIn(ctx, run.ID, workspaceRunID(run), profile, requirements, credentials, resources)
 	if err != nil {
 		return nil, err
@@ -106,7 +113,7 @@ func (e *Engine) prepareLocalEnvironment(ctx context.Context, run domain.Run, en
 			return runtime.WorkspacePreparationStatus{Status: "failed", Error: err.Error(), Steps: []runtime.WorkspacePreparationStep{}}, err
 		}
 	}
-	assets := e.resolveScriptMCPAssets(run.ExecutionContext.ProjectID, run.ExecutionContext.ResponsibleUserID)
+	assets := e.resolveRunScriptMCPAssets(run)
 	if len(runtime.PreparationNodes(workspacePreparationPlan(run))) > 0 {
 		if err := runtime.ProvisionMCPAssets(ctx, env, env.Workspace(), assets, nil); err != nil {
 			return runtime.WorkspacePreparationStatus{Status: "failed", Error: err.Error(), Steps: []runtime.WorkspacePreparationStep{}}, err
@@ -165,7 +172,7 @@ func (e *Engine) preparedWorkspaceRequest(run domain.Run, request domain.RunnerW
 	bindRunnerRepositories(invocation, run, credentials.GitUserName, credentials.GitUserEmail)
 	invocation.GitSSHUserID = 0
 	invocation.GitHTTPUserID = 0
-	assets := e.resolveScriptMCPAssets(run.ExecutionContext.ProjectID, run.ExecutionContext.ResponsibleUserID)
+	assets := e.resolveRunScriptMCPAssets(run)
 	invocation.Assets = assets
 	invocation.MCPCallServers = assets.MCPServers
 	request.PreparationInvocation = invocation

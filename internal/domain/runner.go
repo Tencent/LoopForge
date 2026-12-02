@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"path"
@@ -46,6 +47,8 @@ type PlatformRunnerStatus struct {
 	CloudPool       bool        `json:"cloudPool"`
 	CloudPoolOnline int         `json:"cloudPoolOnline"`
 	Load            *RunnerLoad `json:"load"`
+
+	AllowPrivilegedSandbox bool `json:"allowPrivilegedSandbox"`
 }
 
 // RunnerTask states. LEASED sits between QUEUED and RUNNING so a claim that
@@ -200,15 +203,28 @@ func (r Runner) SupportsGitPlainHTTP() bool {
 
 const RunnerGitPlainHTTPUpgradeMessage = "Git HTTP 仓库需要 Runner " + RunnerVersionGitPlainHTTP + " 或更新版本，请先升级执行机器"
 
-// RunnerVersionPrivilegedSandbox is the first runner that applies the Docker
-// privilege setting in a frozen sandbox profile.
-const RunnerVersionPrivilegedSandbox = "0.12.5"
+// RunnerVersionPrivilegedSandbox is the minimum version that enforces the
+// execution machine's saved permission for privileged Docker sandboxes.
+const RunnerVersionPrivilegedSandbox = "0.13.2"
+
+const RunnerPrivilegedSandboxHeader = "X-AgentFlow-Privileged-Sandbox-Settings"
+const RunnerPrivilegedSandboxUpgradeMessage = "特权 Docker 沙箱需要 Runner " + RunnerVersionPrivilegedSandbox + " 或更新版本，请先升级执行机器"
 
 func (r Runner) ValidatePrivilegedSandboxVersion(profile SandboxProfile) error {
-	if profile.Privileged && !versionAtLeast(r.RunnerVersion, RunnerVersionPrivilegedSandbox) {
-		return fmt.Errorf("特权 Docker 沙箱需要 Runner %s 或更新版本，请先升级执行机器", RunnerVersionPrivilegedSandbox)
+	if profile.Privileged && !r.SupportsPrivilegedSandboxSettings() {
+		return errors.New(RunnerPrivilegedSandboxUpgradeMessage)
 	}
 	return nil
+}
+
+func (r Runner) SupportsPrivilegedSandboxSettings() bool {
+	return versionAtLeast(r.RunnerVersion, RunnerVersionPrivilegedSandbox)
+}
+
+const RunnerVersionWorkspaceRootSettings = "0.13.3"
+
+func (r Runner) SupportsWorkspaceRootSettings() bool {
+	return versionAtLeast(r.RunnerVersion, RunnerVersionWorkspaceRootSettings)
 }
 
 const RunnerVersionDockerSandboxLimits = "0.12.6"
@@ -245,10 +261,18 @@ func (r Runner) SupportsProjectCredentials() bool {
 // RunnerVersionArtifactTransfer introduced task-scoped streaming for SOP files.
 const RunnerVersionArtifactTransfer = "0.13.0"
 
+// RunnerVersionEvolutionReplay is the first runner version that honors
+// RunnerInvocation.DisableBrowser during isolated evolution replays.
+const RunnerVersionEvolutionReplay = "0.13.1"
+
 const RunnerResultReportError = "执行结果回传失败"
 
 func (r Runner) SupportsArtifactTransfer() bool {
 	return versionAtLeast(r.RunnerVersion, RunnerVersionArtifactTransfer)
+}
+
+func (r Runner) SupportsEvolutionReplayDisableBrowser() bool {
+	return versionAtLeast(r.RunnerVersion, RunnerVersionEvolutionReplay)
 }
 
 // RunnerVersionConversationSOPWorkspace discovers nested conversation checkouts
@@ -301,6 +325,8 @@ type Runner struct {
 	SessionExpiresAt *time.Time            `json:"-"`
 	CreatedAt        time.Time             `json:"createdAt"`
 	UpdatedAt        time.Time             `json:"updatedAt"`
+
+	AllowPrivilegedSandbox bool `json:"allowPrivilegedSandbox"`
 }
 
 // PublicRunner strips credential material before returning runner data to
@@ -675,6 +701,7 @@ type RunnerInvocation struct {
 	InvocationID    string                  `json:"invocationId,omitempty"`
 	ResumeSessionID string                  `json:"resumeSessionId,omitempty"`
 	GateResultPath  string                  `json:"gateResultPath,omitempty"`
+	DisableBrowser  bool                    `json:"disableBrowser,omitempty"`
 	Executor        ExecutorDefinition      `json:"executor"`
 	Agent           AgentDefinition         `json:"agent"`
 	Assets          AgentAssetBundle        `json:"assets"`
@@ -703,6 +730,7 @@ type RunnerInvocation struct {
 	CodeBuddyInternetEnvironment string   `json:"codebuddyInternetEnvironment,omitempty"`
 	CodexAPIKey                  string   `json:"codexApiKey,omitempty"`
 	CodexBaseURL                 string   `json:"codexBaseUrl,omitempty"`
+	CodexContextWindow           int64    `json:"codexContextWindow,omitempty"`
 	ClaudeCodeAPIKey             string   `json:"claudeCodeApiKey,omitempty"`
 	ClaudeCodeBaseURL            string   `json:"claudeCodeBaseUrl,omitempty"`
 	AgentCLIAPIKey               string   `json:"agentCliApiKey,omitempty"`
@@ -808,6 +836,7 @@ type RunnerInputFile struct {
 // RunnerTaskOutputs is what a runner reports about the task workspace after
 // an invocation or script.
 type RunnerTaskOutputs struct {
+	RecoveryState string `json:"recoveryState,omitempty"`
 	// Files maps a workspace-relative OutputFiles path to its content. Missing
 	// files and non-regular files are absent; oversized ones are in TooLarge.
 	Files      map[string]string       `json:"files,omitempty"`

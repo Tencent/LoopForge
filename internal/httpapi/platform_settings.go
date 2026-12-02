@@ -25,6 +25,10 @@ func (d deps) platformAdminWrite(c *gin.Context) bool {
 		c.JSON(http.StatusForbidden, gin.H{"error": "只有平台管理员可以执行该操作"})
 		return false
 	}
+	return requireWriteOrigin(c)
+}
+
+func requireWriteOrigin(c *gin.Context) bool {
 	if _, bearer := bearerToken(c.Request); bearer {
 		return true
 	}
@@ -147,6 +151,68 @@ func (h *usersHandlers) resetPlatformAccountPassword(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, account)
+}
+
+// setPlatformAccountDisabled 停用 or 启用 an account. A disabled account
+// cannot sign in and its sessions and API tokens stop working at once; its
+// data is kept. Administrators cannot disable themselves or the last
+// administrator who can still sign in.
+func (h *usersHandlers) setPlatformAccountDisabled(c *gin.Context) {
+	if !h.platformAdminWrite(c) {
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "valid user id is required"})
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
+	var input struct {
+		Disabled *bool `json:"disabled"`
+	}
+	if c.ShouldBindJSON(&input) != nil || input.Disabled == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "disabled is required"})
+		return
+	}
+	accounts, err := h.repo.ListPlatformAccounts()
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	var target *repo.PlatformAccount
+	activeAdmins := 0
+	for i := range accounts {
+		if accounts[i].UserID == id {
+			target = &accounts[i]
+		}
+		if accounts[i].Admin && !accounts[i].Disabled {
+			activeAdmins++
+		}
+	}
+	if target == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "账号不存在"})
+		return
+	}
+	actor, _ := h.requestUser(c.Request, true)
+	if *input.Disabled {
+		if actor != nil && (actor.ID == id || actor.LoginName == target.LoginName) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "不能停用自己的账号"})
+			return
+		}
+		if target.Admin && !target.Disabled && activeAdmins <= 1 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "这是最后一个可用的平台管理员，不能停用"})
+			return
+		}
+	}
+	by := ""
+	if actor != nil {
+		by = actor.LoginName
+	}
+	if _, err := h.repo.SetUserDisabled(id, *input.Disabled, by); err != nil {
+		respond(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, h.platformAccount(id))
 }
 
 var sharedModelPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`)

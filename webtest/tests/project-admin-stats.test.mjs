@@ -25,7 +25,7 @@ test('the project list counts requirements when opened directly', async t => {
   await settle();
   assert.ok(app.router.calls.some(c => c.method === 'GET' && c.path === '/api/issues'), 'requirements were fetched');
   const stats = app.document.querySelector('[data-project-open="project-1"] .pa-stats').textContent.replace(/\s+/g, ' ').trim();
-  assert.match(stats, /^2 需求/);
+  assert.match(stats, /^2 个需求/);
 });
 
 test('the project header counts requirements when opened directly', async t => {

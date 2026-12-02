@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pull path for the published ghcr.io image. Sourced by start.sh and install.sh.
+# Pull path for published ghcr.io images. Sourced by start.sh and install.sh.
 # MIRROR is unset: time ghcr.io and ghcr.nju.edu.cn, then pull the faster one.
 # MIRROR=<host> replaces the ghcr.io host, for example MIRROR=ghcr.nju.edu.cn,
 # and tags the image back so compose.yaml stays unchanged. MIRROR=ghcr.io keeps
@@ -7,6 +7,7 @@
 
 mirror_published_ghcr() {
   local policy="${1:-missing}"
+  local requested_image="${2:-}"
   local mirror_host=""
   local auto=0
 
@@ -28,7 +29,7 @@ mirror_published_ghcr() {
   fi
 
   local decision
-  if ! decision=$(python3 - "$auto" <<'PY'
+  if ! decision=$(python3 - "$auto" "$requested_image" <<'PY'
 import os, re, pathlib, sys
 
 auto = sys.argv[1] == '1'
@@ -54,10 +55,10 @@ def skip():
     print('skip')
     raise SystemExit(0)
 
-if stored('COMPOSE_FILE') == 'compose.yaml:compose.dev.yaml':
+if not sys.argv[2] and stored('COMPOSE_FILE') == 'compose.yaml:compose.dev.yaml':
     skip()
 
-image = stored('LOOPFORGE_IMAGE')
+image = sys.argv[2] or stored('LOOPFORGE_IMAGE')
 if not image:
     compose = pathlib.Path('compose.yaml')
     if not compose.is_file():
@@ -403,5 +404,17 @@ PY
   if ! docker_access tag "$mirror_image" "$image"; then
     printf '\n✗ Could not tag %s as %s. Stopped without starting.\n' "$mirror_image" "$image" >&2
     exit 1
+  fi
+}
+
+pull_release_browser_image() {
+  local policy="$1" image
+  image="$(release_browser_image)" || return 1
+  [[ -n "$image" ]] || return 0
+  if [[ "$policy" != always ]] && docker_access image inspect "$image" >/dev/null 2>&1; then
+    return 0
+  fi
+  if ! mirror_published_ghcr "$policy" "$image" && ! docker_access image pull "$image"; then
+    printf '\n▸ Browser image %s is unavailable. Browser setup will retry when needed.\n' "$image" >&2
   fi
 }

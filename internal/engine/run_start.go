@@ -8,7 +8,6 @@ import (
 
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
 )
 
 // assignWorkBranches gives every repository without a branch the first
@@ -64,6 +63,9 @@ func (e *Engine) StartWithRepositories(ctx context.Context, workflowID, input st
 	if !ok {
 		return domain.Run{}, fmt.Errorf("workflow not found")
 	}
+	if wf.Status == "archived" {
+		return domain.Run{}, apperr.New(apperr.Conflict, "该 LOOP 已归档，请先恢复或选择其他流程")
+	}
 	if executionContext.SharedScheduleID != "" {
 		version, err := e.repo.SharedScheduleVersion(executionContext.SharedScheduleID, executionContext.SharedScheduleVersion)
 		if err != nil {
@@ -94,6 +96,17 @@ func (e *Engine) StartWithRepositories(ctx context.Context, workflowID, input st
 // startWorkflowDefinition also accepts a run-only conversation workspace definition.
 // It never writes a template to the catalog.
 func (e *Engine) startWorkflowDefinition(ctx context.Context, wf domain.WorkflowDefinition, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, workspace bool) (domain.Run, error) {
+	return e.startWorkflowDefinitionSeeded(ctx, wf, input, repositories, executionContext, workspace, nil)
+}
+
+// startWorkflowDefinitionSeeded lets seed adjust the new run (node states,
+// artifacts) after every node is initialized and before it is persisted.
+func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.WorkflowDefinition, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, workspace bool, seed func(*domain.Run)) (domain.Run, error) {
+	if executionContext.IsEvolutionReplay() {
+		if err := e.validateEvolutionReplayDefinition(wf, repositories); err != nil {
+			return domain.Run{}, err
+		}
+	}
 	workflowID := wf.ID
 	repositories = normalizeRepositories(repositories)
 	if executionContext.ParentRunID == "" || !executionContext.ExecutionPinned || executionContext.WorkspaceRunID == "" {
@@ -128,16 +141,8 @@ func (e *Engine) startWorkflowDefinition(ctx context.Context, wf domain.Workflow
 			return domain.Run{}, apperr.New(apperr.Forbidden, "只能在当前项目运行其私有 LOOP")
 		}
 	}
-	wf = defaultWorkflowSandboxProfile(wf)
-	wf, err := configureBaselineAlignCLI(wf)
+	wf, err := e.prepareWorkflowForRun(wf)
 	if err != nil {
-		return domain.Run{}, err
-	}
-	wf, err = domain.AttachPreviewBuild(wf)
-	if err != nil {
-		return domain.Run{}, err
-	}
-	if err := validate(wf); err != nil {
 		return domain.Run{}, err
 	}
 	var workspaceSandboxID string
@@ -159,29 +164,10 @@ func (e *Engine) startWorkflowDefinition(ctx context.Context, wf domain.Workflow
 		}
 	}
 	if !workspace && executionContext.ParentRunID == "" && executionContext.WorkspaceRunID != "" {
-		owner, err := e.sopConversationWorkspace(executionContext)
+		workspaceSandboxID, err = e.bindSOPConversationWorkspace(&executionContext, repositories)
 		if err != nil {
 			return domain.Run{}, err
 		}
-		if domain.TerminalRunStatus(owner.Status) || owner.CancelRequested {
-			return domain.Run{}, fmt.Errorf("对话工作区已结束")
-		}
-		workspaceSandboxID = owner.WorkflowSnapshot.SandboxProfileID
-		executionContext.ExecutionRunnerID = e.defaultExecutionRunner(owner)
-		if executionContext.ExecutionRunnerID != "" {
-			runner, ok := e.repo.Runner(executionContext.ExecutionRunnerID)
-			if !ok || !runner.SupportsWorkspaceOwnerPreparation() || owner.ExecutionContext.RunnerWorkspaceLayout != domain.RunnerWorkspaceLayoutShared {
-				return domain.Run{}, fmt.Errorf("原执行机器或工作区不支持共享检出目录，请更新执行机器并重新打开工作区")
-			}
-			if runner.OwnerUserID > 0 && !e.repo.CanUseRunner(runner, executionContext.ProjectID, executionContext.ResponsibleUserID) {
-				return domain.Run{}, apperr.New(apperr.Forbidden, repo.ErrRunnerProjectDenied.Error())
-			}
-			if len(repositories) > 0 && !runner.SupportsConversationSOPWorkspace() {
-				return domain.Run{}, fmt.Errorf("复用对话中的仓库检出需要执行机器升级至 %s", domain.RunnerVersionConversationSOPWorkspace)
-			}
-		}
-		executionContext.ExecutionPinned = true
-		executionContext.ExecutionPool = ""
 	}
 	autoAssign := e.selectSOPExecutionTarget(&executionContext, !workspace)
 	if len(wf.ProjectCredentialIDs) > 0 {
@@ -196,9 +182,9 @@ func (e *Engine) startWorkflowDefinition(ctx context.Context, wf domain.Workflow
 	case workspace:
 		profile, err = e.repo.ConversationSandbox(executionContext.ProjectID, wf.SandboxProfileID)
 	case autoAssign:
-		candidates, profile, sandboxSelection, err = e.prepareAutoAssign(ctx, wf, executionContext, repositories, input)
+		candidates, profile, sandboxSelection, err = e.prepareAutoAssign(ctx, wf, executionContext, repositories, input, false)
 	case wf.AutoSelectSandbox:
-		profile, sandboxSelection, err = e.selectSOPSandbox(ctx, wf, &executionContext, repositories, input, workspaceSandboxID)
+		profile, sandboxSelection, err = e.selectSOPSandbox(ctx, wf, &executionContext, repositories, input, workspaceSandboxID, false)
 	default:
 		var ok bool
 		if profile, ok = e.repo.Sandbox(wf.SandboxProfileID); !ok {
@@ -252,6 +238,11 @@ func (e *Engine) startWorkflowDefinition(ctx context.Context, wf domain.Workflow
 	}
 	executionContext.RunID, executionContext.TraceID, executionContext.WorkflowID, executionContext.WorkflowVersion = id, id, workflowID, wf.Version
 	wf.SandboxSnapshot = sandbox
+	wf.RoutingRoleFingerprints = captureRoutingRoleFingerprints(e.repo, wf)
+	var canaryNames []string
+	if !workspace {
+		executionContext.EvolutionCanaryIDs, canaryNames = e.assignEvolutionCanaries(id, wf, executionContext)
+	}
 	r := domain.Run{
 		ID: id, WorkflowID: workflowID, WorkflowSnapshot: wf, Status: "running", Input: input,
 		Repository: firstRepository, ExecutionContext: executionContext, Nodes: map[string]*domain.NodeRun{},
@@ -283,6 +274,12 @@ func (e *Engine) startWorkflowDefinition(ctx context.Context, wf domain.Workflow
 			e.event(&r, "", "workspace.shared", "复用对话工作区 "+workspaceRunID(r))
 		}
 	}
+	if len(canaryNames) > 0 {
+		e.event(&r, "", "evolution.canary", "本次运行参与进化试用，使用「"+strings.Join(canaryNames, "、")+"」的候选正文")
+	}
+	if seed != nil {
+		seed(&r)
+	}
 	executeHere := executeRuns && !workspace && (!borrowsConversationWorkspace(r) || !e.workspaceBlocked(r))
 	if executeHere {
 		if strings.TrimSpace(instanceID) == "" || ttl <= 0 {
@@ -303,6 +300,9 @@ func (e *Engine) startWorkflowDefinition(ctx context.Context, wf domain.Workflow
 	}
 	if current, ok := e.repo.RunState(r.ID); ok {
 		r = current
+	}
+	if !workspace {
+		e.recordRunAssetPins(r)
 	}
 	e.publish(r.ID)
 	if r.Status == "queued" {

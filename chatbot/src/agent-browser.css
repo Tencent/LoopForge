@@ -13,6 +13,10 @@
   min-width: 0;
   min-height: 0;
 }
+.example-address small {
+  color: var(--muted);
+  font-size: .82em;
+}
 .agent-browser-bar {
   display: flex;
   flex: none;

@@ -53,9 +53,20 @@ test('requirement composer: create, find and dispatch a requirement from its dra
 
   const dispatch = drawer.locator(`[data-dispatch-issue="${issue.id}"][data-workflow="${wf}"]`);
   await expect(dispatch).toBeVisible();
+  const [preflight] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === `/api/issues/${issue.id}/dispatch-preflight` && r.request().method() === 'POST'),
+    dispatch.click(),
+  ]);
+  expect(preflight.ok()).toBe(true);
+  const readiness = await preflight.json();
+  expect(readiness.blocker || '').toBe('');
+  expect(readiness.steps).toContainEqual(expect.objectContaining({ id: 'only', type: 'script' }));
+  expect(list(await get(`/api/issues/${issue.id}/runs`))).toHaveLength(0);
+  const confirm = page.getByRole('dialog', { name: '启动 LOOP' }).getByRole('button', { name: '确认启动' });
+  await expect(confirm).toBeEnabled();
   const [dispatched] = await Promise.all([
     page.waitForResponse(r => new URL(r.url()).pathname === `/api/issues/${issue.id}/dispatch` && r.request().method() === 'POST'),
-    dispatch.click(),
+    confirm.click(),
   ]);
   expect(dispatched.ok()).toBe(true);
   const runId = await waitFor('UI-dispatched requirement run', async () => {
@@ -116,7 +127,7 @@ test('run detail: tabs render and a waiting approval is approved from the UI', a
 
   const errors = watchErrors(page);
   await page.goto(`/#/runs/${encodeURIComponent(id)}`);
-  const approve = page.locator('[data-approve="gate"]').first();
+  const approve = page.locator(`#runDetail [data-approve="${id}"][data-node="gate"]`).first();
   const gate = page.locator('[data-run-node="gate"]');
   await gate.click();
   await expect(approve).toBeVisible();
@@ -153,7 +164,7 @@ test('run detail: tabs render and a waiting approval is approved from the UI', a
   await expect(page.locator('[data-artifact]').first()).toBeVisible();
 
   await page.locator('[data-run-node="gate"]').click();
-  await page.locator('[data-approve="gate"]').first().click();
+  await approve.click();
   const run = await waitRun(id, r => r.status === 'succeeded', { label: 'succeeded after UI approval' });
   expect(run.nodes.finish.status).toBe('succeeded');
   await expect(page.locator('.run-status-wrap .status')).toContainText(/成功|完成|已完成|succeeded/, { timeout: 30_000 });
@@ -268,6 +279,11 @@ test('LOOP designer: all nodes stay in view when the AI assistant closes', async
     await expect(assistant).toBeVisible();
     await expect.poll(paletteWidth).toBe(48);
     await expect.poll(nodesFit).toBe(true);
+    await page.setViewportSize({ width: 1120, height: 820 });
+    await expect.poll(nodesFit).toBe(true);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect.poll(paletteWidth).toBe(48);
+    await expect.poll(nodesFit).toBe(true);
     await page.locator('#closeAIOrchestrator').click();
     await expect(assistant).toBeHidden();
     await expect.poll(paletteWidth).toBe(256);
@@ -335,6 +351,26 @@ test('LOOP designer: the agent drawer shows name, role and on-failure in the fir
     expect(box.y + box.height, `${sel} in the first screen`).toBeLessThanOrEqual(body.y + body.height + 1);
   }
   expect(errors).toEqual([]);
+});
+
+test('LOOP designer: Auto layout stays clickable beside the step drawer', async ({ page }) => {
+  const wf = await createWorkflow('ui-arrange-drawer', [script('first', 'echo 1'), script('second', 'echo 2')]);
+  await page.setViewportSize({ width: 1060, height: 800 });
+  await page.goto(`/#/flow/${encodeURIComponent(wf)}`);
+  await page.locator('#nodes .flow-node[data-id="first"]').click();
+  await expect(page.locator('#properties')).toHaveClass(/\bopen\b/);
+  const arrange = page.locator('#canvasArrange');
+  const toolbar = page.locator('#canvasToolbar');
+  for (const width of [1060, 1080]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect.poll(() => toolbar.evaluate(el => {
+      const canvas = el.parentElement.getBoundingClientRect();
+      const drawer = document.getElementById('properties').getBoundingClientRect();
+      return Math.abs(drawer.right - canvas.right) < 1 && el.getBoundingClientRect().right <= drawer.left;
+    })).toBe(true);
+    await arrange.click();
+    await expect(page.locator('#flowToastMsg')).toContainText('已按依赖层级整理画布');
+  }
 });
 
 // The reply to "让 AI 分析" must stay between the question and the alert while
