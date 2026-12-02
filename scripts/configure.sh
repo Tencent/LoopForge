@@ -7,6 +7,9 @@ p=pathlib.Path('.env')
 data_dir=os.path.abspath(os.environ.get('LOOPFORGE_DATA_DIR','.data'))
 project_key_name='AGENTFLOW_PROJECT_CREDENTIAL_KEY'
 project_key_only=sys.argv[1:] == ['--project-credential-key']
+offline=os.environ.get('LOOPFORGE_OFFLINE')
+if offline not in (None, '', '0', '1'):
+ sys.exit('LOOPFORGE_OFFLINE must be 0 or 1')
 def random_credential_key():
  return base64.b64encode(secrets.token_bytes(32)).decode()
 def credential_keys():
@@ -54,6 +57,14 @@ if p.exists():
  configured = configure_project_credential(text)
  if configured != text:
   added.append(project_key_name)
+ if offline in ('0', '1'):
+  value='LOOPFORGE_OFFLINE='+offline
+  updated,n=re.subn(r'(?m)^[ \t]*(?:export[ \t]+)?LOOPFORGE_OFFLINE[ \t]*=[^\r\n]*', value, configured)
+  if not n:
+   updated=configured.rstrip('\n')+'\n'+value+'\n'
+  if updated != configured:
+   configured=updated
+   added.append('LOOPFORGE_OFFLINE')
  if added:
   save_existing_env(configured)
  print('Configured '+', '.join(added)+' in existing .env' if added else 'Keeping existing .env')
@@ -61,9 +72,34 @@ elif project_key_only:
  sys.exit('Not installed yet. Run ./start.sh first.')
 else:
  password=secrets.token_hex(24)
- http_port=os.environ.get('AGENTFLOW_HTTP_PORT','8090');mysql_port=os.environ.get('LOOPFORGE_MYSQL_PORT','33315')
- data={'LOOPFORGE_DB_PASSWORD':password,'LOOPFORGE_DB_ROOT_PASSWORD':secrets.token_hex(24),'LOOPFORGE_MYSQL_PORT':mysql_port,'COMPOSE_PROJECT_NAME':os.environ.get('COMPOSE_PROJECT_NAME','loopforge'),'AGENTFLOW_HTTP_PORT':http_port,'AGENTFLOW_MYSQL_DSN':f'loopforge:{password}@tcp(127.0.0.1:{mysql_port})/loopforge','AGENTFLOW_SESSION_SECRET':secrets.token_hex(32),'AGENTFLOW_CREDENTIAL_KEYS':credential_keys(),'AGENTFLOW_AUTH_REQUIRED':'true','LOOPFORGE_DATA_DIR':data_dir,'LOOPFORGE_BIND':os.environ.get('LOOPFORGE_BIND','0.0.0.0'),'LOOPFORGE_PUBLIC_URL':os.environ.get('LOOPFORGE_PUBLIC_URL',''),'LOOPFORGE_IMAGE':os.environ.get('LOOPFORGE_IMAGE',''),'AGENTFLOW_GITHUB_CLIENT_ID':os.environ.get('AGENTFLOW_GITHUB_CLIENT_ID','')}
- data[project_key_name]=project_credential_key()
+ mysql_port=os.environ.get('LOOPFORGE_MYSQL_PORT') or '33315'
+ data={
+  'LOOPFORGE_DB_PASSWORD': password,
+  'LOOPFORGE_DB_ROOT_PASSWORD': secrets.token_hex(24),
+  'AGENTFLOW_MYSQL_DSN': f'loopforge:{password}@tcp(127.0.0.1:{mysql_port})/loopforge',
+  'AGENTFLOW_SESSION_SECRET': secrets.token_hex(32),
+  'AGENTFLOW_CREDENTIAL_KEYS': credential_keys(),
+  'LOOPFORGE_DATA_DIR': data_dir,
+  project_key_name: project_credential_key(),
+ }
+ defaults={
+  'LOOPFORGE_MYSQL_PORT': '33315',
+  'COMPOSE_PROJECT_NAME': 'loopforge',
+  'AGENTFLOW_HTTP_PORT': '8090',
+  'LOOPFORGE_BIND': '0.0.0.0',
+  'LOOPFORGE_PUBLIC_URL': '',
+  'LOOPFORGE_IMAGE': '',
+  'LOOPFORGE_MYSQL_IMAGE': '',
+  'AGENTFLOW_GITHUB_CLIENT_ID': '',
+  'AGENTFLOW_BROWSER': '',
+  'AGENTFLOW_BROWSER_IMAGE': '',
+ }
+ for name, default in defaults.items():
+  value=os.environ.get(name)
+  if value and value != default:
+   data[name]=value
+ if offline in ('0', '1'):
+  data['LOOPFORGE_OFFLINE']=offline
  fd=os.open(str(p),os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
  with os.fdopen(fd,'w') as f: f.write(''.join(f'{k}={shlex.quote(v)}\n' for k,v in data.items()))
  print('Created .env with unique local secrets')

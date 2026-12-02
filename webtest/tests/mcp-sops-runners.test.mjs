@@ -2,6 +2,27 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadApp, settle } from '../lib/load-app.mjs';
 
+test('MCP lists published tool examples and opens local JSON import in the selected scope', async (t) => {
+  const app=await loadApp({lang:'en'});
+  t.after(app.close);
+  app.evaluate(`
+    state.mcpScope='project';
+    state.mcpQuery='issue_read';
+    state.mcpMarket=[{id:'docs',name:'Example MCP',toolExamples:['issue_read']}];
+    renderMCPManagement();
+  `);
+  const details=app.document.querySelector('.mcp-catalog-entry details');
+  assert.match(details.textContent,/Example tools.*issue_read/s);
+  assert.match(details.textContent,/credential permissions/);
+  const importButton=app.document.querySelector('#importMcpConfig');
+  assert.equal(importButton.hidden,false);
+  importButton.click();
+  await settle();
+  assert.equal(app.document.querySelector('#mcpJsonImport').open,true);
+  assert.equal(app.document.activeElement.id,'mcpJsonInput');
+  assert.equal(app.document.querySelector('#customMcpForm').elements.scope.value,'project');
+});
+
 test('MCP import accepts common formats, validates bad input, and saves HTTP configuration', async (t) => {
   const app = await loadApp();
   t.after(app.close);
@@ -32,6 +53,35 @@ test('MCP import accepts common formats, validates bad input, and saves HTTP con
   assert.equal(call.body.projectId, 'project-1');
 });
 
+test('failed stdio file upload keeps the saved configuration and retries against the same MCP', async (t) => {
+  const app=await loadApp();
+  t.after(app.close);
+  const server={id:'project-1-local-tools',name:'Local tools',transport:'stdio',scope:'project',projectId:'project-1'};
+  let attempts=0;
+  app.router.post('/api/mcp-servers/custom',server);
+  app.router.put('/api/mcp-servers',server);
+  app.router.post('/api/mcp-servers/project-1-local-tools/files',()=>{
+    if(++attempts===1)return {status:500,body:{error:'upload unavailable'}};
+    return {...server,fileRefs:[{path:'server.js'}]};
+  });
+  app.evaluate(`openCustomMCPModal();mcpApplyImportedServer(mcpNormalizeImportedServer({id:'local-tools',name:'Local tools',transport:'stdio',command:'node'}))`);
+  const form=app.document.querySelector('#customMcpForm');
+  const pick=app.document.querySelector('#mcpFolderPick');
+  Object.defineProperty(pick,'files',{value:[new app.window.File([''], 'server.js')]});
+  const submit=()=>form.dispatchEvent(new app.window.Event('submit',{bubbles:true,cancelable:true}));
+  submit();
+  await settle(8);
+  assert.equal(app.evaluate('state.editingMCPId'),server.id);
+  assert.equal(app.evaluate(`state.data.mcpServers.some(item=>item.id==='project-1-local-tools')`),true);
+  assert.ok(app.document.querySelector('#customMcpModal').classList.contains('open'));
+  submit();
+  await settle(8);
+  assert.equal(attempts,2);
+  assert.equal(app.router.calls.filter(call=>call.path==='/api/mcp-servers/custom').length,1);
+  assert.equal(app.router.calls.find(call=>call.method==='PUT'&&call.path==='/api/mcp-servers').body.id,server.id);
+  assert.equal(app.document.querySelector('#customMcpModal').classList.contains('open'),false);
+});
+
 test('generic LOOP requirements reflect credentials and installed MCPs, then clone through API', async (t) => {
   const app = await loadApp();
   t.after(app.close);
@@ -48,7 +98,14 @@ test('generic LOOP requirements reflect credentials and installed MCPs, then clo
     ...generic, ...call.body, generic: false, tags: ['generic-source:generic-delivery'],
   }));
   let executors = [{ kind: 'codex', name: 'Codex', configured: true }];
-  app.router.get('/api/workflows/generic-delivery/executor-requirements', () => executors);
+  app.router.post('/api/runs/preflight', () => ({
+    workflowId: generic.id, responsibleUser: 'owner', repositories: [], executors,
+    requirementChecks: [
+      { key: 'gongfeng-git-token', nodeId: 'mr', status: 'pending' },
+      { key: 'tapd-mcp', nodeId: 'mr', status: 'missing' },
+      { key: 'gongfeng-mcp', nodeId: 'mr', status: 'configured' },
+    ],
+  }));
   await app.evaluate(`
     state.currentUser={id:1,loginName:'owner',isPlatformAdmin:false};
     state.data.users=[{id:1,loginName:'owner',gitHttpCredentialsConfigured:true}];
@@ -61,9 +118,10 @@ test('generic LOOP requirements reflect credentials and installed MCPs, then clo
   const rows = app.document.querySelector('#genericTemplateRequirements').textContent;
   assert.match(rows, /执行器 · Codex.*已配置/s);
   assert.doesNotMatch(rows, /CodeBuddy/);
-  assert.match(rows, /Git 访问令牌.*已配置/s);
+  assert.match(rows, /Git 访问令牌.*待核验/s);
   assert.match(rows, /TAPD MCP.*未配置/s);
   assert.match(rows, /工蜂 MCP.*已配置/s);
+  assert.match(rows, /凭据核验身份.*owner/s);
   const sopHTML = app.evaluate(`({
     card:genericSOPCard(state.data.workflows[0]),
     chips:genericRequirementChips(state.data.workflows[0]),

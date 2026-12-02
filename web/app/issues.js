@@ -9,6 +9,38 @@ function enhanceIssueFilters(){
   ['#issueStatusFilter','#issueAssigneeFilter','#issueRunFilter','#sourceFilter'].forEach(sel=>window.enhanceSelect?.($(sel)));
 }
 
+const issueFilterKeys=['issueStatusFilter','issueAssigneeFilter','issueRunFilter','sourceFilter'];
+function captureIssueListSettings(){
+  return {
+    projectId:state.projectFilter,
+    filters:Object.fromEntries(issueFilterKeys.map(key=>[key,state[key]||''])),
+    query:state.issueQuery,
+    search:$('#issueSearch')?.value||'',
+    page:state.listPages?.issues||1,
+    view:state.issueView
+  };
+}
+function restoreIssueListSettings(snapshot){
+  Object.assign(state,snapshot.filters,{issueQuery:snapshot.query});
+  const search=$('#issueSearch');
+  if(search)search.value=snapshot.search;
+  state.listPages.issues=snapshot.page;
+  setIssueView(snapshot.view,false);
+  for(const key of issueFilterKeys){
+    const select=$('#'+key);
+    if(!select)continue;
+    select.value=snapshot.filters[key];
+    window.enhanceSelect?.(select)?.refresh?.();
+  }
+  renderIssues();
+}
+function clearIssueListFilters(){
+  restoreIssueListSettings({
+    filters:Object.fromEntries(issueFilterKeys.map(key=>[key,''])),
+    query:'',search:'',page:1,view:state.issueView
+  });
+}
+
 // Items keep the click handlers app.js assigns; the menu only adds open/close
 // and keyboard behaviour around them.
 function bindIssueHeadingMenu(){
@@ -147,6 +179,14 @@ function filteredIssues(){
   const priority={urgent:0,high:1,medium:2,low:3};
   return [...issues].sort((a,b)=>issueHealthRank(a)-issueHealthRank(b)||(priority[a.priority]??4)-(priority[b.priority]??4)||(b.number||0)-(a.number||0));
 }
+function issueListEmptyState({noProjects,filtered}){
+  if(noProjects)return ['暂无已加入的项目','请先在「项目配置」中新建项目，或切换到「全部」申请加入已有项目。'];
+  if(state.issueQuery)return [lfT('没有找到匹配的需求','No requirements match your search'),lfT('检查编号或关键词，或清除筛选后再试。','Check the requirement ID or keyword, or clear filters and try again.')];
+  if(state.issueRunFilter==='attention')return ['没有需要介入的工作项','待你审批的门禁、待确认的澄清结论，以及运行失败或已中断的工作项会显示在这里。'];
+  if(state.issueRunFilter==='mr')return ['没有待处理 MR 的需求','已提 MR 但还没合入的需求会显示在这里。'];
+  if(filtered)return [lfT('没有符合筛选条件的需求','No requirements match these filters'),lfT('调整筛选条件后再试。','Change or clear the filters and try again.')];
+  return [lfT('当前项目还没有需求','This project has no requirements yet'),lfT('新建需求，或同步已连接的 GitHub 仓库。','Create a requirement or sync a connected GitHub repository.')];
+}
 
 function renderIssues(){
   const tapdImport=document.querySelector("#importTAPDIssue");if(tapdImport)tapdImport.hidden=!currentProject()?.tapdWorkspaceId;
@@ -155,8 +195,27 @@ function renderIssues(){
   const projectIssues=state.projectFilter
     ?(state.data.issues||[]).filter(i=>i.projectId===state.projectFilter)
     :(state.data.issues||[]).filter(i=>!i.projectId||accessibleProjectIds.has(i.projectId));
-  renderProjectContext(projectIssues);
+  renderProjectContext(projectIssues, state.issueSnapshotReady);
   renderIssueAssigneeFilter(projectIssues);
+  const loadStatus=$('#issueLoadStatus');
+  const board=$('#issueBoard');
+  if(loadStatus){
+    const error=Boolean(state.issueSnapshotError);
+    loadStatus.hidden=state.issueSnapshotReady&&!error&&!refreshIssuesPending;
+    loadStatus.querySelector('[data-issue-load-message]').textContent=error
+      ? state.issueSnapshotReady?lfT('刷新失败，显示上次加载的需求。','Refresh failed. Showing the last loaded requirements.'):lfT('无法加载需求。','Could not load requirements.')
+      : state.issueSnapshotReady?lfT('正在刷新需求…','Refreshing requirements…'):lfT('正在加载需求…','Loading requirements…');
+    const retry=loadStatus.querySelector('[data-issue-retry]');
+    retry.hidden=!error;
+    retry.onclick=()=>refreshIssues();
+  }
+  board.setAttribute('aria-busy',String(!state.issueSnapshotReady&&!state.issueSnapshotError));
+  if(!state.issueSnapshotReady){
+    board.classList.remove('kanban-mode');
+    board.replaceChildren();
+    renderIssueBulkActions([]);
+    return;
+  }
   const statusSel=$('#issueStatusFilter');if(statusSel&&statusSel.value!==state.issueStatusFilter)statusSel.value=state.issueStatusFilter||'';
   const issues=filteredIssues();
   syncIssueSelection(issues);
@@ -164,20 +223,25 @@ function renderIssues(){
   const visibleIssues=paged?paged.items:issues;
   renderIssueBulkActions(visibleIssues);
   $$('[data-issue-view]').forEach(b=>b.classList.toggle('active',b.dataset.issueView===state.issueView));
-  const board=$('#issueBoard');
   board.classList.toggle('kanban-mode',state.issueView==='kanban');
+  const noProjects=!(state.data.projects||[]).length;
+  const filtered=!!(state.sourceFilter||state.issueAssigneeFilter||state.issueStatusFilter||state.issueRunFilter);
+  const [emptyTitle,emptyHint]=issueListEmptyState({noProjects,filtered});
+  const empty=`<div class="issue-table-empty">${huiIcon('search')}<b>${emptyTitle}</b><p>${emptyHint}</p></div>`;
   if(state.issueView==='kanban'){
-    board.innerHTML=renderIssueKanban(issues);
-    bindIssueKanban();
+    if(!issues.length&&(filtered||state.issueQuery||noProjects)){
+      board.classList.remove('kanban-mode');
+      board.innerHTML=`<div class="issue-table-card">${empty}</div>`;
+    }else{
+      board.innerHTML=renderIssueKanban(issues);
+      bindIssueKanban();
+    }
     bindIssueSelection(visibleIssues);
     return;
   }
-  const noProjects=!(state.data.projects||[]).length;
-  const emptyTitle=noProjects?'暂无已加入的项目':state.issueRunFilter==='attention'?'没有需要介入的工作项':state.issueRunFilter==='mr'?'没有待处理 MR 的需求':'当前项目没有匹配的工作项';
-  const emptyHint=noProjects?'请先在「项目配置」中新建项目，或切换到「全部」申请加入已有项目。':state.issueRunFilter==='attention'?'待你审批的门禁、待确认的澄清结论，以及运行失败或已中断的工作项会显示在这里。':state.issueRunFilter==='mr'?'已提 MR 但还没合入的需求会显示在这里。':'从 GitHub 同步，或在本平台新建需求。';
   const keyWidth=issueKeyColumnWidth(paged.items);
   const pager=pagerHTML('issues',paged)||(paged.total?`<nav class="pager pager-summary" aria-label="分页"><span class="pager-meta">共 ${paged.total} 条</span></nav>`:'');
-  board.innerHTML=`<div class="issue-table-card"><div class="issue-table-scroll"><div class="issue-table${state.issueSelectionMode?' issue-table-selectable':''}" data-page-anchor="issues" style="--issue-col-key:${keyWidth}"><div class="issue-table-row issue-table-head" role="row">${state.issueSelectionMode?`<div class="issue-select-cell">${issueSelectAllCheckbox('全选本页可删除的需求')}</div>`:''}<span>编号</span><span>标题</span><span>来源</span><span>责任人</span><span>仓库</span><span>优先级</span><span>关联 LOOP</span><span>当前环节</span><span>进度</span><span>操作</span></div><div class="issue-table-body">${paged.items.map(issueRow).join('')||`<div class="issue-table-empty">${huiIcon('search')}<b>${emptyTitle}</b><p>${emptyHint}</p></div>`}</div></div></div>${pager}</div>`;
+  board.innerHTML=`<div class="issue-table-card"><div class="issue-table-scroll"><div class="issue-table${state.issueSelectionMode?' issue-table-selectable':''}" data-page-anchor="issues" style="--issue-col-key:${keyWidth}"><div class="issue-table-row issue-table-head" role="row">${state.issueSelectionMode?`<div class="issue-select-cell">${issueSelectAllCheckbox('全选本页可删除的需求')}</div>`:''}<span>编号</span><span>标题</span><span>来源</span><span>责任人</span><span>仓库</span><span>优先级</span><span>关联 LOOP</span><span>需求状态</span><span>当前环节</span><span>进度</span><span>操作</span></div><div class="issue-table-body">${paged.items.map(issueRow).join('')||empty}</div></div></div>${pager}</div>`;
   $$('.issue-table-row[data-id]').forEach(el=>el.onclick=()=>openIssueDetail(el.dataset.id));
   bindIssueRowActions(board);
   bindPager(board);
@@ -425,12 +489,56 @@ function issueRow(i){
   }
   const rowTone=needsConfirm?' needs-confirm':(isFailed?' needs-attention':'');
   const owner=issueOwnerSummary(i);
-  const pri=i.priority||'medium';
-  return `<div class="issue-table-row${rowTone}" role="row" data-id="${escapeHTML(i.id)}">${state.issueSelectionMode?`<div class="issue-select-cell">${issueSelectionCheckbox(i)}</div>`:''}<div class="issue-key-cell" title="${escapeHTML(String(issueKeyLabel(i)||''))}">${issueKeyMarkup(i)}</div><div class="issue-title-cell">${issueTitleMarkup(i.title)}</div><div class="issue-source-cell">${issueSourceMarkup(i)}</div><div class="issue-assignee-cell" title="${escapeHTML(owner)}">${issueOwnerAvatar(i)}<span class="issue-assignee-name">${escapeHTML(owner)}</span></div><div class="issue-repository-cell" title="${escapeHTML(issueRepos.map(r=>r.name).join('、')||'未绑定')} · ${escapeHTML(i.baseBranch||repo?.defaultBranch||'')}">${escapeHTML(repoLabel)}</div><div class="issue-priority-cell">${issuePriorityMarkup(pri)}</div><div class="issue-workflow-cell" title="${escapeHTML(sop)}">${escapeHTML(sop)}${laneDots}</div><div class="issue-stage-cell ${stage.key}" title="${escapeHTML(stage.hint)}">${issueStageBadge(stage)}</div><div class="issue-progress-cell${progressCls}" title="${escapeHTML(progressTitle)}"><b>${escapeHTML(progressText)}</b><span class="issue-progress-track"><i style="width:${trackWidth}%"></i></span></div><div class="issue-actions-cell">${issueActionButtons(i)}</div></div>`;
+  const pri=i.priority||'medium',status=issueStatusText(i);
+  return `<div class="issue-table-row${rowTone}" role="row" data-id="${escapeHTML(i.id)}">${state.issueSelectionMode?`<div class="issue-select-cell">${issueSelectionCheckbox(i)}</div>`:''}<div class="issue-key-cell" title="${escapeHTML(String(issueKeyLabel(i)||''))}">${issueKeyMarkup(i)}</div><div class="issue-title-cell">${issueTitleMarkup(i.title)}</div><div class="issue-source-cell">${issueSourceMarkup(i)}</div><div class="issue-assignee-cell" title="${escapeHTML(owner)}">${issueOwnerAvatar(i)}<span class="issue-assignee-name">${escapeHTML(owner)}</span></div><div class="issue-repository-cell" title="${escapeHTML(issueRepos.map(r=>r.name).join('、')||'未绑定')} · ${escapeHTML(i.baseBranch||repo?.defaultBranch||'')}">${escapeHTML(repoLabel)}</div><div class="issue-priority-cell">${issuePriorityMarkup(pri)}</div><div class="issue-workflow-cell" title="${escapeHTML(sop)}">${escapeHTML(sop)}${laneDots}</div><div class="issue-status-cell" title="${escapeHTML(status)}">${escapeHTML(status)}</div><div class="issue-stage-cell ${stage.key}" title="${escapeHTML(stage.hint)}">${issueStageBadge(stage)}</div><div class="issue-progress-cell${progressCls}" title="${escapeHTML(progressTitle)}"><b>${escapeHTML(progressText)}</b><span class="issue-progress-track"><i style="width:${trackWidth}%"></i></span></div><div class="issue-actions-cell">${issueActionButtons(i)}</div></div>`;
 }
 
 let refreshIssuesPending=null;
-async function refreshIssues(){if(refreshIssuesPending)return refreshIssuesPending;refreshIssuesPending=(async()=>{try{const opt={silent:true};const [issues,tasks,runs]=await Promise.all([api('/api/issues',opt),api('/api/tasks',opt),api('/api/runs',opt)]);state.data.issues=issues;state.data.tasks=tasks;state.data.runs=runs;updateApprovalBadge();renderIssues();if(state.drawerOpen&&state.issueDetailData?.issue?.id){const curId=state.issueDetailData.issue.id,updatedIssue=issues.find(i=>i.id===curId);if(updatedIssue){const curTask=latestIssueTask(updatedIssue),curRunId=curTask?.runId||latestIssueRun(updatedIssue,curTask)?.id,curRun=curRunId?(runs||[]).find(r=>r.id===curRunId):null;const keepClarifyStream=state.issueDetailTab==='clarify'&&(state.issueDetailData.issue.clarification?.status||'')==='analyzing'&&(updatedIssue.clarification?.status||'')==='analyzing';state.issueDetailData.issue=updatedIssue;state.issueDetailData.task=curTask;if(curRun){const previous=state.issueDetailData.run;state.issueDetailData.run=previous?.id===curRun.id&&previous.workflowSnapshot?.nodes?.length?{...previous,...curRun,workflowSnapshot:previous.workflowSnapshot}:curRun;}try{const snap=await api(`/api/issues/${encodeURIComponent(curId)}/requirement`,opt);if(snap)state.issueDetailData.requirement=snap}catch(e){}if(!keepClarifyStream)renderIssueDetailTab()}}}catch(e){toast(e.message)}finally{refreshIssuesPending=null}})();return refreshIssuesPending}
+function refreshIssues(){
+  if(refreshIssuesPending)return refreshIssuesPending;
+  const opt={silent:true};
+  state.issueSnapshotError='';
+  refreshIssuesPending=Promise.all([api('/api/issues',opt),api('/api/tasks',opt),api('/api/runs',opt)])
+    .then(results=>{
+      const [issues,tasks,runs]=results.map(result=>result===null?[]:result);
+      if(![issues,tasks,runs].every(Array.isArray))throw new Error(lfT('需求数据格式无效','Invalid requirement data'));
+      Object.assign(state.data,{issues,tasks,runs});
+      state.issueSnapshotReady=true;
+      updateApprovalBadge();
+      refreshOpenIssue(issues,runs,opt);
+    })
+    .catch(error=>{
+      state.issueSnapshotError=error.message||lfT('无法加载需求','Could not load requirements');
+      if(activeViewName()!=='issues')toast(state.issueSnapshotError,'err');
+    })
+    .finally(()=>{refreshIssuesPending=null;renderIssues()});
+  if(activeViewName()==='issues')renderIssues();
+  return refreshIssuesPending;
+}
+async function refreshOpenIssue(issues,runs,opt){
+  const detail=state.issueDetailData;
+  if(!state.drawerOpen||!detail?.issue?.id)return;
+  const id=detail.issue.id,item=issues.find(entry=>entry.id===id);
+  if(!item)return;
+  const previousChanges=new Map((detail.issue.operations||[]).filter(op=>op.changes?.length).map(op=>[issueOperationKey(op),op.changes]));
+  const operations=item.operations?.map(op=>({...op,changes:op.changes||previousChanges.get(issueOperationKey(op))}))??detail.issue.operations;
+  const issue={...item,operations};
+  const task=latestIssueTask(issue);
+  const runId=task?.runId||latestIssueRun(issue,task)?.id;
+  const run=runId?runs.find(item=>item.id===runId):null;
+  const keepClarifyStream=state.issueDetailTab==='clarify'&&detail.issue.clarification?.status==='analyzing'&&issue.clarification?.status==='analyzing';
+  detail.issue=issue;
+  detail.task=task;
+  if(run){
+    const previous=detail.run;
+    detail.run=previous?.id===run.id&&previous.workflowSnapshot?.nodes?.length?{...previous,...run,workflowSnapshot:previous.workflowSnapshot}:run;
+  }
+  try{
+    const snapshot=await api(`/api/issues/${encodeURIComponent(id)}/requirement`,opt);
+    if(snapshot&&detail.issue===issue)detail.requirement=snapshot;
+  }catch{}
+  if(!keepClarifyStream&&state.drawerOpen&&state.issueDetailData===detail&&detail.issue===issue)renderIssueDetailTab();
+}
 function fillIssueRepositories(projectId,selected){
   const f=$('#issueForm'),project=(state.data.projects||[]).find(p=>p.id===projectId),repos=(state.data.repositories||[]).filter(r=>r.projectId===projectId),box=$('#issueRepoChecks');
   if(!box)return;
@@ -496,12 +604,17 @@ function fillIssueAssignees(projectId,value=''){
 }
 // Editing from the detail drawer goes back to it, on the tab it came from,
 // after save or cancel; editing from the list stays on the list.
-function rememberIssueEditReturn(issueId){state.issueEditReturn={id:String(issueId),tab:state.issueDetailTab||''}}
+function rememberIssueEditReturn(issueId,scrollTop){state.issueEditReturn={id:String(issueId),tab:state.issueDetailTab||'',scrollTop}}
 function takeIssueEditReturn(id){const back=state.issueEditReturn;state.issueEditReturn=null;return back&&(!id||back.id===String(id))?back:null}
-function returnFromIssueEdit(id){const back=takeIssueEditReturn(id);if(back)openIssueDetail(back.id,back.tab||undefined);return !!back}
+function returnFromIssueEdit(id,saved=false){
+  const back=takeIssueEditReturn(id);
+  if(back)openIssueDetail(back.id,back.tab||undefined,{scrollTop:back.scrollTop,saved});
+  return !!back;
+}
 // The close button, Escape and the backdrop all cancel the editor the same way.
 function cancelIssueEdit(){$('#issueModal').classList.remove('open');returnFromIssueEdit()}
 function openIssue(issue=null){
+  if(issue&&issueManuallyClosed(issue))return toast(lfT('请先重新打开需求再编辑','Reopen the requirement before editing'),'warn');
   state.issueEditReturn=null;
   state.selectedIssue=issue?.id||null;
   const f=$('#issueForm'),projects=state.data.projects||[];
@@ -710,6 +823,7 @@ async function persistIssue(issue){
   if(bound)payload.externalRef=bound;
   else if(payload.externalRef&&!(payload.externalRef.externalId||payload.externalRef.externalIid))delete payload.externalRef;
   delete payload.syncTarget;
+  delete payload.operations;
   const isNew=!id;
   if(isNew){
     const target=issue.syncTarget||document.querySelector('#issueForm [name="syncTarget"]:checked')?.value;
@@ -720,12 +834,95 @@ async function persistIssue(issue){
   rememberIssue(saved, id);
   return saved;
 }
-async function saveIssue(e){e.preventDefault();const button=e.currentTarget.querySelector('button[type="submit"]');try{button.disabled=true;button.textContent='正在保存…';const saved=await persistIssue(issueFromForm());state.selectedIssue=saved.id;const back=takeIssueEditReturn(saved.id);$('#issueModal').classList.remove('open');renderIssues();if(back)openIssueDetail(saved.id,back.tab||undefined);toast('需求已保存')}catch(err){toast(err.message)}finally{button.disabled=false;button.textContent='保存'}}
-async function dispatchIssue(){try{let issue=issueFromForm();const blocked=issueExecutionBlocked(issue);if(blocked)return toast(blocked);const current=latestIssueTask(issue),rerun=!!current;if(current&&!await afConfirm({title:'重新运行确认',message:['queued','dispatched','running'].includes(current.status)?'该需求已有进行中的任务，确定额外发起一次重新运行吗？':'该需求已经处理过，确定整条 LOOP 重新运行吗？',confirmText:'确认重新运行'}))return;const button=$('#dispatchIssue');button.disabled=true;button.textContent='正在调度…';issue=await persistIssue(issue);button.textContent=sopSandboxPendingText(issue.workflowId||defaultSOPForIssue(issue))||'正在调度…';const task=await api(`/api/issues/${issue.id}/dispatch`,{method:'POST',body:JSON.stringify({rerun,workflowId:issue.workflowId||''})});issue.latestTaskId=task.id;issue.status='in_progress';const idx=state.data.issues.findIndex(i=>i.id===issue.id);if(idx>=0)state.data.issues[idx]=issue;if(!state.data.tasks)state.data.tasks=[];const existingTaskIdx=state.data.tasks.findIndex(t=>t.id===task.id);if(existingTaskIdx>=0)state.data.tasks[existingTaskIdx]=task;else state.data.tasks.unshift(task);if(task.runId){startLiveRun(task.runId);try{const run=await api(`/api/runs/${encodeURIComponent(task.runId)}`,{silent:true});if(run?.id){if(!state.data.runs)state.data.runs=[];const rIdx=state.data.runs.findIndex(r=>r.id===run.id);if(rIdx>=0)state.data.runs[rIdx]={...state.data.runs[rIdx],...run};else state.data.runs=sortRunsDescending([run,...state.data.runs]);}}catch(e){}}$('#issueModal').classList.remove('open');renderIssues();await openIssueDetail(issue.id,'sop');toast(rerun?'已创建重新运行':'已创建执行任务并启动工作流','ok');Promise.all([refreshIssues(),refreshRuns(true)]).catch(()=>{});}catch(err){toast(err.message)}finally{const button=$('#dispatchIssue');button.disabled=false;button.textContent='启动 LOOP'}}
-async function dispatchIssueById(issueId,rerun=false,workflowId=''){try{const issue=(state.data.issues||[]).find(i=>i.id===issueId),blocked=issueExecutionBlocked(issue);if(blocked)return toast(blocked);if(clarificationNeedsConfirm(issue)){openIssueDetail(issueId,'clarify');return toast('请先确认澄清结论后再触发 LOOP')}
-const sandboxStatus=sopSandboxPendingText(workflowId||issue?.workflowId||defaultSOPForIssue(issue));
-const dismiss=sandboxStatus?toast(sandboxStatus,'info',0):null;
-const task=await api(`/api/issues/${issueId}/dispatch`,{method:'POST',body:JSON.stringify({rerun,workflowId})}).finally(()=>dismiss?.());if(issue){issue.latestTaskId=task.id;issue.status='in_progress';if(issueWithoutSOP(issue)&&workflowId){issue.sopMode='';issue.workflowId=workflowId}}if(!state.data.tasks)state.data.tasks=[];const existingTaskIdx=state.data.tasks.findIndex(t=>t.id===task.id);if(existingTaskIdx>=0)state.data.tasks[existingTaskIdx]=task;else state.data.tasks.unshift(task);if(task.runId){startLiveRun(task.runId);try{const run=await api(`/api/runs/${encodeURIComponent(task.runId)}`,{silent:true});if(run?.id){if(!state.data.runs)state.data.runs=[];const rIdx=state.data.runs.findIndex(r=>r.id===run.id);if(rIdx>=0)state.data.runs[rIdx]={...state.data.runs[rIdx],...run};else state.data.runs=sortRunsDescending([run,...state.data.runs]);}}catch(e){}}renderIssues();await openIssueDetail(issueId,'sop');toast(rerun?'已创建重新运行':'已启动 LOOP','ok');Promise.all([refreshIssues(),refreshRuns(true)]).catch(()=>{});setTimeout(()=>refreshIssues(),2000);setTimeout(()=>refreshIssues(),10000);}catch(err){if(/澄清/.test(err.message||'')){state.issueDetailTab='clarify';openIssueDetail(issueId,'clarify')}toast(err.message,'err')}}
+async function saveIssue(e){
+  e.preventDefault();
+  const button=e.currentTarget.querySelector('button[type="submit"]');
+  try{
+    button.disabled=true;
+    button.textContent='正在保存…';
+    const saved=await persistIssue(issueFromForm());
+    state.selectedIssue=saved.id;
+    $('#issueModal').classList.remove('open');
+    renderIssues();
+    if(!returnFromIssueEdit(saved.id,true))toast('需求已保存');
+  }catch(err){toast(err.message)}
+  finally{button.disabled=false;button.textContent='保存'}
+}
+async function dispatchIssue(){
+  const button=$('#dispatchIssue'),form=$('#issueForm');
+  if(button.disabled)return;
+  button.disabled=true;
+  try{
+    const draft=issueFromForm(),blocked=issueExecutionBlocked(draft);
+    if(blocked)return toast(blocked);
+    button.textContent=lfT('正在保存…','Saving…');
+    const issue=await persistIssue(draft);
+    form.elements.id.value=issue.id;
+    const workflowId=issue.workflowId||defaultSOPForIssue(issue);
+    const rerun=(state.data.tasks||[]).some(task=>task.issueId===issue.id&&task.workflowId===workflowId);
+    const message=rerun?lfT('需求已保存，确认后将从头开始一条新运行。','The requirement is saved. Confirm to start a new run from the first step.'):
+      lfT('需求已保存，确认后启动运行。','The requirement is saved. Confirm to start the run.');
+    if(!await confirmIssueDispatch(issue,{workflowId,rerun,message}))return;
+    if(await dispatchIssueById(issue.id,rerun,workflowId))$('#issueModal').classList.remove('open');
+  }catch(error){toast(error.message)}
+  finally{
+    button.disabled=false;
+    button.textContent=lfT('启动 LOOP','Start LOOP');
+  }
+}
+const issueDispatchInFlight=new Set();
+async function dispatchIssueById(issueId,rerun=false,workflowId=''){
+  if(issueDispatchInFlight.has(issueId))return null;
+  const issue=(state.data.issues||[]).find(i=>i.id===issueId);
+  const blocked=issueExecutionBlocked(issue);
+  if(blocked){toast(blocked);return null}
+  if(clarificationNeedsConfirm(issue)){
+    openIssueDetail(issueId,'clarify');
+    toast('请先确认澄清结论后再触发 LOOP');
+    return null;
+  }
+  issueDispatchInFlight.add(issueId);
+  const sandboxStatus=sopSandboxPendingText(workflowId||issue?.workflowId||defaultSOPForIssue(issue));
+  const dismiss=sandboxStatus?toast(sandboxStatus,'info',0):null;
+  try{
+    const task=await api(`/api/issues/${encodeURIComponent(issueId)}/dispatch`,{method:'POST',body:JSON.stringify({rerun,workflowId})});
+    if(issue){
+      issue.latestTaskId=task.id;
+      issue.status='in_progress';
+      if(issueWithoutSOP(issue)&&workflowId){issue.sopMode='';issue.workflowId=workflowId}
+    }
+    if(!state.data.tasks)state.data.tasks=[];
+    const existingTaskIdx=state.data.tasks.findIndex(t=>t.id===task.id);
+    if(existingTaskIdx>=0)state.data.tasks[existingTaskIdx]=task;
+    else state.data.tasks.unshift(task);
+    if(task.runId){
+      startLiveRun(task.runId);
+      try{
+        const run=await api(`/api/runs/${encodeURIComponent(task.runId)}`,{silent:true});
+        if(run?.id){
+          if(!state.data.runs)state.data.runs=[];
+          const index=state.data.runs.findIndex(r=>r.id===run.id);
+          if(index>=0)state.data.runs[index]={...state.data.runs[index],...run};
+          else state.data.runs=sortRunsDescending([run,...state.data.runs]);
+        }
+      }catch{}
+    }
+    renderIssues();
+    await openIssueDetail(issueId,'sop');
+    toast(rerun?'已创建重新运行':'已启动 LOOP','ok');
+    Promise.all([refreshIssues(),refreshRuns(true)]).catch(()=>{});
+    setTimeout(()=>refreshIssues(),2000);
+    setTimeout(()=>refreshIssues(),10000);
+    return task;
+  }catch(err){
+    if(/澄清/.test(err.message||'')){state.issueDetailTab='clarify';openIssueDetail(issueId,'clarify')}
+    toast(err.message,'err');
+    return null;
+  }finally{
+    dismiss?.();
+    issueDispatchInFlight.delete(issueId);
+  }
+}
 function defaultSOPForIssue(issue){
   if(issueWithoutSOP(issue))return '';
   const projectId=issue?.projectId||state.projectFilter;
@@ -777,15 +974,55 @@ async function triggerIssue(issueId,workflowId){
   const issue=(state.data.issues||[]).find(i=>i.id===issueId);
   if(!issue)return toast('未找到工作项');
   const blocked=issueExecutionBlocked(issue);if(blocked)return toast(blocked);
+  if(clarificationNeedsConfirm(issue)){openIssueDetail(issueId,'clarify');return toast('请先确认澄清结论后再触发 LOOP')}
   if(issueWithoutSOP(issue)&&!String(workflowId||'').trim()){openIssueDetail(issueId,'sop');return toast('这条需求不使用 LOOP，请先选择要运行的 LOOP')}
   const targetWorkflow=String(workflowId||'').trim()||issue.workflowId||defaultSOPForIssue(issue);
   const laneTask=(state.data.tasks||[]).find(t=>t.issueId===issue.id&&t.workflowId===targetWorkflow);
-  const latestRun=laneTask?latestIssueRun(issue,laneTask):null;
-  if(laneTask&&['queued','dispatched','running'].includes(laneTask.status)&&!await afConfirm({title:'发起新运行确认',message:'这条 LOOP 已有进行中的任务，确定再次发起一个新运行吗？',confirmText:'确认发起'}))return;
-  if(['failed','cancelled','succeeded'].includes(latestRun?.status)&&!await afConfirm({title:'触发整条 LOOP 确认',message:'「触发」会把这条 LOOP 从头再跑，已完成的步骤也会重做。要从失败节点继续请用「重试」。确定触发？',confirmText:'确认触发'}))return;
+  const active=laneTask&&['queued','dispatched','running'].includes(laneTask.status);
+  const message=active?lfT('这条 LOOP 已有进行中的任务。确认后会另外启动一条运行。','This LOOP already has an active task. Confirm to start another run.'):
+    laneTask?lfT('从头开始一条新运行。要从失败节点继续，请使用「重试」。','Start a new run from the first step. To continue from a failed step, use Retry.'):'';
+  if(!await confirmIssueDispatch(issue,{workflowId:targetWorkflow,rerun:!!laneTask,message}))return;
   try{
     await dispatchIssueById(issue.id,!!laneTask,targetWorkflow);
   }catch(err){toast(err.message)}
+}
+const issueDispatchPreflights=new Set();
+async function confirmIssueDispatch(issue,{workflowId,rerun=false,reopen=false,message=''}){
+  if(issueDispatchPreflights.has(issue.id)||issueDispatchInFlight.has(issue.id))return false;
+  issueDispatchPreflights.add(issue.id);
+  try{
+    return await afOpenDialog(modal=>{
+      const workflow=(state.data?.workflows||[]).find(w=>w.id===workflowId);
+      const start=$('#confirmOkBtn'),cancel=$('#confirmCancelBtn');
+      $('#confirmTitle').textContent=rerun?lfT('重新运行 LOOP','Run LOOP again'):lfT('启动 LOOP','Start LOOP');
+      $('#confirmMessage').setAttribute('data-i18n-data','');
+      $('#confirmMessage').textContent=[workflow?.name,message].filter(Boolean).join(' · ')||issue.title;
+      setConfirmIcon('info','workflow');
+      start.className='button primary';
+      start.textContent=lfT('确认启动','Start run');
+      start.disabled=true;
+      cancel.textContent=lfT('取消','Cancel');
+      const host=document.createElement('section');
+      host.setAttribute('data-workflow-readiness','');
+      host.setAttribute('aria-live','polite');
+      modal.querySelector('.confirm-modal-footer').before(host);
+      renderWorkflowStartPreflight(host,workflow,{
+        showSteps:true,
+        projectId:issue.projectId,
+        loadCheck:async()=>{
+          const result=await api(`/api/issues/${encodeURIComponent(issue.id)}/dispatch-preflight`,{method:'POST',silent:true,body:JSON.stringify({workflowId,rerun,reopen})});
+          return {...result,issueDispatch:true};
+        },
+        onResult:ready=>{start.disabled=!ready}
+      });
+      return {focus:cancel,value:confirmed=>{
+        const ready=!start.disabled;
+        host.remove();
+        start.disabled=false;
+        return confirmed&&ready;
+      }};
+    });
+  }finally{issueDispatchPreflights.delete(issue.id)}
 }
 async function saveIssueSOPS(issueId,bindings){
   const issue=await api(`/api/issues/${encodeURIComponent(issueId)}/sops`,{method:'PUT',body:JSON.stringify({bindings})});
@@ -841,13 +1078,16 @@ async function retriggerIssue(issueId,workflowId){
     openIssueDetail(issue.id,'clarify');
     return toast('请先确认澄清结论再重新触发');
   }
-  if(!await afConfirm({title:'重新触发确认',message:'会整条 LOOP 从头再开一条新运行，已完成步骤也会重做，旧记录还在。失败时若只想从失败点继续，请用「重试」。',confirmText:'确认重新触发'}))return;
+  const wf=String(workflowId||'').trim()||issue.workflowId||defaultSOPForIssue(issue);
+  const ran=!!(state.data.tasks||[]).some(t=>t.issueId===issue.id&&t.workflowId===wf);
+  const reopen=deliveryLocked(issue);
+  const message=reopen?lfT('将重新打开需求，并从头启动一条新的 LOOP 运行。','Reopen the requirement and start a new LOOP run from the first step.'):
+    lfT('已完成的步骤会重新执行，原运行记录会保留。','Completed steps run again. Existing run history is retained.');
+  if(!await confirmIssueDispatch(issue,{workflowId:wf,rerun:ran,reopen,message}))return;
   try{
     let target=issue;
-    if(deliveryLocked(target))target=await reopenDeliveredIssueSilent(target.id);
-    const wf=String(workflowId||'').trim()||target.workflowId||defaultSOPForIssue(target);
+    if(reopen)target=await reopenDeliveredIssueSilent(target.id);
     if(!String(target.workflowId||'').trim())target=await persistIssue({...target,workflowId:wf});
-    const ran=!!(state.data.tasks||[]).some(t=>t.issueId===target.id&&t.workflowId===wf);
     await dispatchIssueById(target.id,ran,wf);
   }catch(err){toast(err.message)}
 }

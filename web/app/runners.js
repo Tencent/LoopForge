@@ -8,24 +8,60 @@ function syncRunModalKnowledgeSummary(){
   }
   if(reset)reset.hidden=override===null||override===undefined;
 }
-function openRunModal(workflowId){
+function openRunModal(workflowId,{dependenciesOnly=false,projectId=state.projectFilter||currentProject()?.id||'',repositoryId}={}){
   const select=$('#runWorkflowChoice'),workflows=runnableWorkflowOptions();
+  const chosen=(state.data?.workflows||[]).find(w=>w.id===workflowId)||state.workflow?.id===workflowId&&state.workflow;
+  if(chosen&&!workflows.some(w=>w.id===chosen.id)&&(dependenciesOnly||!chosen.revision))workflows.unshift(chosen);
   select.innerHTML=workflows.map(w=>`<option value="${escapeHTML(w.id)}" ${w.id===workflowId?'selected':''}>${escapeHTML(w.name)}</option>`).join('')||'<option value="">暂无可运行 LOOP</option>';
+  select.disabled=dependenciesOnly;
+  const project=(state.data?.projects||[]).find(p=>p.id===projectId);
+  const repository=$('#runRepositoryChoice');
+  repository.innerHTML=`<option value="">${lfT('使用任务工作区','Use task workspace')}</option>`+(state.data?.repositories||[]).filter(r=>r.projectId===projectId).map(r=>`<option value="${escapeHTML(r.id)}">${escapeHTML(r.name||r.id)}</option>`).join('');
+  repository.value=repositoryId??project?.defaultRepositoryId??'';
+  if(!repository.value)repository.value='';
+  $('#runModalTitle').textContent=dependenciesOnly?lfT('运行依赖','Run dependencies'):lfT('发起流程运行','Start a workflow run');
+  $('#runModalTaskFields').hidden=dependenciesOnly;
+  $('#confirmRun').hidden=dependenciesOnly;
+  state.runModalProjectId=projectId;
+  state.runModalDependenciesOnly=dependenciesOnly;
   state.runModalKnowledgeRefs=null;
   syncRunModalKnowledgeSummary();
   const refBtn=$('#runKnowledgeRefsBtn');
   if(refBtn)refBtn.onclick=()=>{
     if(typeof window.editKnowledgeRefs!=='function')return toast(lfT('知识库选择器尚未加载','The knowledge base picker has not loaded yet'));
-    window.editKnowledgeRefs(currentProject()?.id||state.projectFilter||'',state.runModalKnowledgeRefs||[],refs=>{
+      window.editKnowledgeRefs(state.runModalProjectId,state.runModalKnowledgeRefs||[],refs=>{
       state.runModalKnowledgeRefs=refs;
       syncRunModalKnowledgeSummary();
     });
   };
   const resetBtn=$('#runKnowledgeRefsResetBtn');
   if(resetBtn)resetBtn.onclick=()=>{state.runModalKnowledgeRefs=null;syncRunModalKnowledgeSummary()};
-  $('#confirmRun').disabled=!workflows.length;
   $('#runModal').classList.add('open');
-  setTimeout(()=>$('#runInput').focus(),0);
+  select.onchange=repository.onchange=syncRunModalPreflight;
+  syncRunModalPreflight();
+  setTimeout(()=>(dependenciesOnly?$('#runModal .modal-close'):$('#runInput'))?.focus(),0);
+}
+function syncRunModalPreflight(){
+  const workflowId=$('#runWorkflowChoice').value,repositoryId=$('#runRepositoryChoice').value;
+  const current=state.workflow?.id===workflowId&&$('#flowView').classList.contains('active');
+  const workflow=current?state.workflow:(state.data?.workflows||[]).find(w=>w.id===workflowId);
+  const button=$('#confirmRun'),host=$('#runWorkflowReadiness');
+  button.disabled=true;
+  if(!workflow){
+    host.workflowPreflightRequest=null;
+    host.textContent=lfT('暂无可运行 LOOP','No runnable LOOPs');
+    return;
+  }
+  renderWorkflowStartPreflight(host,workflow,{
+    projectId:state.runModalProjectId,
+    repositoryId,
+    showSteps:true,
+    draft:current&&!flowReadOnly(workflow)&&(state.workflowDirty||!workflow.revision),
+    onSaved:state.runModalDependenciesOnly?undefined:syncRunModalPreflight,
+    onResult:ready=>{
+      if(button.getAttribute('aria-busy')!=='true')button.disabled=!ready||state.runModalDependenciesOnly;
+    }
+  });
 }
 
 // ---------- 执行机器 ----------
@@ -81,7 +117,7 @@ function runnerRunLimitHTML(runner,platform=false){
   const scope=platform
     ?lfT('默认 10 条，平台所有项目共用此名额。按顶层 LOOP 计数。','Defaults to 10, shared by every project on the platform. Counts top-level LOOPs. ')
     :lfT('新绑定机器默认 10 条。按顶层 LOOP 计数，共享项目共用机器名额。','Newly bound machines default to 10. Counts top-level LOOPs; shared projects share the machine\'s slots. ');
-  const tip=scope+lfT('超出名额后排队。失败、暂停、待确认的 LOOP 空闲 1 小时后自动归档并回收工作区，释放名额。继续或重试时自动恢复工作区。输入 0 或留空表示不限。','Runs over the limit queue. Failed, paused and awaiting-confirmation LOOPs idle for 1 hour are archived and their workspaces reclaimed to free slots; continuing or retrying restores the workspace. Enter 0 or leave blank for no limit.');
+  const tip=scope+lfT('超出名额后排队。失败、暂停、待确认的 LOOP 默认空闲 1 小时后自动归档并回收工作区，释放名额。继续或重试时自动恢复工作区。输入 0 或留空表示不限。','Runs over the limit queue. Failed, paused and awaiting-confirmation LOOPs default to a 1-hour idle limit before archiving and freeing their slots. Continuing or retrying restores the workspace. Enter 0 or leave blank for no limit.');
   const id=platform?'runLimit-platform-runner':`runLimit-${escapeHTML(runner.id)}`;
   const control=platform?'data-platform-run-limit':`data-runner-run-limit="${escapeHTML(runner.id)}"`;
   return `<div class="runner-run-limit"><label for="${id}">${lfT('最多同时运行','Max concurrent')}<input id="${id}" type="number" inputmode="numeric" min="0" step="1" placeholder="${lfT('不限','Unlimited')}" value="${limit>0?limit:''}" ${control} data-i18n-data aria-label="${escapeHTML(platform?platformRunnerLabel():runner.name||runner.id)} ${lfT('最多同时运行条数','max concurrent runs')}">${lfT('条','runs')}</label><span class="runner-tip" tabindex="0" role="note" aria-label="${tip}" data-tip="${tip}">?</span></div>`;
