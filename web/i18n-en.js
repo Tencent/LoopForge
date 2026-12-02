@@ -3582,7 +3582,6 @@ Object.assign(window.LF_I18N_EN, {
 "自带的模型":"'s built-in models",
 "支持的模型。获取可用模型可以改成自己的目录，也可以手动添加。":"-compatible models. Fetching available models can use your own catalog, or add them manually.",
 "返回的模型。":" returned models.",
-"已移到第":"Moved to round ",
 "模型目录已更新：新增":"Model catalog updated: ",
 "个，移除":" added, ",
 "原来填写的「":"The originally configured \"",

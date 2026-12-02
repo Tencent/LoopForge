@@ -140,6 +140,7 @@
     [/共\s*(\d+)\s*(条|个|项)/g, (_, n) => `${n} ${Number(n) === 1 ? 'item' : 'items'}`],
     [/每\s*(\d+)\s*(天|小时|分钟|秒钟?|d|h|min|s)(?![\u3400-\u9fff])/g, (_, n, u) => 'Every ' + n + {天: 'd', 小时: 'h', 分钟: ' min', 秒: ' s', 秒钟: ' s', d: 'd', h: 'h', min: ' min', s: ' s'}[u]],
   [/第\s*(\d+)\s*页/g, 'Page $1'],
+  [/已移到第\s*(\d+)\s*位/g, 'Moved to position $1'],
   [/第\s*(\d+)\s*\/\s*(\d+)\s*页/g, 'Page $1 / $2'],
   [/第\s*(\d+)\s*步\s*，\s*共\s*(\d+)\s*步/g, 'Step $1 of $2'],
   [/已移动?到第\s*(\d+)\s*位/g, 'Moved to position $1'],
