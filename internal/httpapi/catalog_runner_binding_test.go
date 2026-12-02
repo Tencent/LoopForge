@@ -3,6 +3,8 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 
 	"agentflow/internal/domain"
@@ -83,4 +85,97 @@ func TestWorkflowApproversMustBeWritableProjectMembers(t *testing.T) {
 			t.Errorf("%s: PUT = %d, want %d: %s", tc.name, rec.Code, tc.want, rec.Body)
 		}
 	}
+}
+
+func TestCrossProjectSharedWorkflowApprovers(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	ownerA := domain.User{ID: 250, LoginName: "project-a-owner"}
+	bob := domain.User{ID: 251, LoginName: "project-a-bob"}
+	alice := domain.User{ID: 252, LoginName: "project-b-alice"}
+	for _, user := range []domain.User{ownerA, bob, alice} {
+		if err := f.s.PutUser(user); err != nil {
+			t.Fatal(err)
+		}
+	}
+	projectA := domain.Project{ID: "proj-a", Name: "Project A", OwnerID: ownerA.ID, Members: []domain.ProjectMember{{UserID: bob.ID, Role: "member"}}}
+	projectB := domain.Project{ID: "proj-b", Name: "Project B", OwnerID: alice.ID}
+	for _, project := range []domain.Project{projectA, projectB} {
+		if err := f.s.PutProject(project); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.s.PutSandbox(domain.SandboxProfile{ID: "shared-native", Name: "Shared Native", Driver: "native", Shared: true}); err != nil {
+		t.Fatal(err)
+	}
+	sharedWF := domain.WorkflowDefinition{
+		ID: "shared-approval-wf", Name: "Shared Approval", ProjectID: projectA.ID, Shared: true,
+		SandboxProfileID: "shared-native",
+		Nodes: []domain.WorkflowNode{{
+			ID: "gate", Name: "人工审批", Type: "approval",
+			Approval: domain.ApprovalPolicy{UserIDs: []int64{bob.ID}, Duties: []string{"testing"}},
+		}},
+	}
+	saved := requestJSONAuthed[domain.WorkflowDefinition](t, f.h, ownerA, http.MethodPut, "/api/workflows", sharedWF, http.StatusOK)
+	requestJSONAuthed[domain.WorkflowDefinition](t, f.h, ownerA, http.MethodPost, "/api/workflows/"+saved.ID+"/publish", map[string]any{}, http.StatusOK)
+
+	// Cross-project clone strips source-project designated member IDs while keeping portable duties.
+	copiedB := requestJSONAuthed[domain.WorkflowDefinition](t, f.h, alice, http.MethodPost, "/api/workflows/"+saved.ID+"/clone", map[string]any{
+		"id": "proj-b-copy", "name": "Copy in B", "projectId": projectB.ID,
+	}, http.StatusCreated)
+	if len(copiedB.Nodes) != 1 || len(copiedB.Nodes[0].Approval.UserIDs) != 0 || !slices.Equal(copiedB.Nodes[0].Approval.Duties, []string{"testing"}) {
+		t.Fatalf("cross-project clone should clear UserIDs and keep Duties: %+v", copiedB.Nodes)
+	}
+	// Copy in B can be saved and published cleanly.
+	copiedB.Nodes[0].Approval.Duties = nil
+	requestJSONAuthed[domain.WorkflowDefinition](t, f.h, alice, http.MethodPut, "/api/workflows", copiedB, http.StatusOK)
+	requestJSONAuthed[domain.WorkflowDefinition](t, f.h, alice, http.MethodPost, "/api/workflows/"+copiedB.ID+"/publish", map[string]any{}, http.StatusOK)
+
+	// Same-project clone keeps designated approvers.
+	copiedA := requestJSONAuthed[domain.WorkflowDefinition](t, f.h, ownerA, http.MethodPost, "/api/workflows/"+saved.ID+"/clone", map[string]any{
+		"id": "proj-a-copy", "name": "Copy in A", "projectId": projectA.ID,
+	}, http.StatusCreated)
+	if len(copiedA.Nodes) != 1 || !slices.Equal(copiedA.Nodes[0].Approval.UserIDs, []int64{bob.ID}) {
+		t.Fatalf("same-project clone should keep UserIDs: %+v", copiedA.Nodes)
+	}
+
+	// Running A's shared LOOP directly from B is blocked in both preflight and start.
+	preflightB := requestJSONAuthed[map[string]any](t, f.h, alice, http.MethodPost, "/api/runs/preflight", map[string]any{
+		"workflowId": saved.ID, "projectId": projectB.ID,
+	}, http.StatusOK)
+	if blocker, _ := preflightB["blocker"].(string); !strings.Contains(blocker, "审批人") {
+		t.Fatalf("cross-project preflight blocker = %q, want approver error", blocker)
+	}
+	errResp := requestJSONAuthed[map[string]string](t, f.h, alice, http.MethodPost, "/api/runs", map[string]any{
+		"workflowId": saved.ID, "projectId": projectB.ID,
+	}, http.StatusBadRequest)
+	if !strings.Contains(errResp["error"], "审批人") {
+		t.Fatalf("cross-project start error = %q, want approver error", errResp["error"])
+	}
+
+	// Running A's shared LOOP inside A succeeds because Bob is a writable member of A.
+	runA := requestJSONAuthed[domain.Run](t, f.h, ownerA, http.MethodPost, "/api/runs", map[string]any{
+		"workflowId": saved.ID, "projectId": projectA.ID,
+	}, http.StatusCreated)
+	if runA.ID == "" {
+		t.Fatal("expected run in project A to start")
+	}
+
+	// Removing Bob from Project A blocks publishing, restoring, and starting with Bob still designated.
+	currentA, _ := f.s.Project(projectA.ID)
+	currentA.Members = []domain.ProjectMember{}
+	if err := f.s.PutProject(currentA); err != nil {
+		t.Fatal(err)
+	}
+	requestJSONAuthed[map[string]string](t, f.h, ownerA, http.MethodPost, "/api/workflows/"+saved.ID+"/publish", map[string]any{}, http.StatusBadRequest)
+	requestJSONAuthed[map[string]string](t, f.h, ownerA, http.MethodPost, "/api/runs", map[string]any{
+		"workflowId": saved.ID, "projectId": projectA.ID,
+	}, http.StatusBadRequest)
+	revs := requestJSONAuthed[[]struct {
+		ID string `json:"id"`
+	}](t, f.h, ownerA, http.MethodGet, "/api/workflows/"+saved.ID+"/revisions", nil, http.StatusOK)
+	if len(revs) == 0 {
+		t.Fatal("expected workflow revision to exist")
+	}
+	requestJSONAuthed[map[string]string](t, f.h, ownerA, http.MethodPost, "/api/workflows/"+saved.ID+"/revisions/"+revs[0].ID+"/restore", map[string]any{}, http.StatusBadRequest)
 }

@@ -147,14 +147,15 @@ async function reloadCopiedWorkflowRoles(workflow){
   if(state.workflow?.id===workflow.id){renderWorkflowMeta();renderCanvas();renderProperties()}
   return loaded&&!missing.length;
 }
-function notifyWorkflowCopy(loaded,workflow){
+function notifyWorkflowCopy(loaded,workflow,clearedApprovers=false){
   const project=workflow&&(state.data.projects||[]).find(item=>item.id===workflow.projectId);
   const destination=project&&(project.name||project.id);
   const saved=destination?lfT(`副本已保存到「${destination}」。`,`Copy saved to “${destination}”.`)
     :loaded?lfT('副本已创建。','Copy created.'):lfT('副本已保留。','The copy is saved.');
+  const approvers=clearedApprovers?lfT('原项目的指定审批人已清空，请在审批节点重新选择。','Designated approvers from the source project were cleared; reselect them on the approval step.'):'';
   const next=loaded?lfT('可在配置检查中查看运行依赖。','Check run requirements in Configuration check.')
     :lfT('请在设计器中重新加载角色。','Reload its roles in the designer.');
-  toast(`${saved} ${next}`,loaded?'ok':'info',4200,{data:!!destination});
+  toast([saved,approvers,next].filter(Boolean).join(' '),loaded&&!clearedApprovers?'ok':'info',clearedApprovers?6000:4200,{data:!!destination});
 }
 function workflowNeedsPublish(wf=state.workflow){
   return !!wf&&(state.workflowDirty||wf.status!=='published'||(wf.publishedRevision||wf.revision)!==wf.revision);
@@ -1625,10 +1626,11 @@ async function cloneWorkflow(id){
   if(owner===null)return;
   try{
     const copied=await api(`/api/workflows/${encodeURIComponent(src.id)}/clone`,{method:'POST',body:JSON.stringify({id:uid('sop'),name,owner:owner||'',projectId})});
+    const clearedApprovers=src.projectId!==copied.projectId&&(src.nodes||[]).some(node=>node.type==='approval'&&(node.approval?.userIds||[]).length>0);
     prepareWorkflowCopy(copied,catalogGeneric(src));
     state.workflow=clone(copied);state.selectedNode=null;state.sopScope='project';markWorkflowClean();renderAll();
     switchView('flow');
-    notifyWorkflowCopy(await reloadCopiedWorkflowRoles(copied),copied);
+    notifyWorkflowCopy(await reloadCopiedWorkflowRoles(copied),copied,clearedApprovers);
   }catch(e){toast(e.message)}
 }
 

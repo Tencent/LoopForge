@@ -1411,7 +1411,7 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 		if workflowHasNotifications(restored) && !h.notifications.access(c, v.ProjectID, true) {
 			return
 		}
-		if !h.validateWorkflowProjectCredentials(c, restored) || !h.validateWorkflowRunnerBindings(c, restored) {
+		if !h.validateWorkflowProjectCredentials(c, restored) || !h.validateWorkflowRunnerBindings(c, restored) || !h.validateWorkflowApprovers(c, restored) {
 			return
 		}
 		if v.Shared && !restored.Shared && h.sharedScheduleReferences("sop", id) {
@@ -1487,7 +1487,7 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": "请先恢复已归档的 LOOP"})
 			return
 		}
-		if !h.validateWorkflowProjectCredentials(c, v) {
+		if !h.validateWorkflowProjectCredentials(c, v) || !h.validateWorkflowApprovers(c, v) {
 			return
 		}
 		if v.ID != engine.BaselineAlignWorkflowID {
@@ -1571,6 +1571,7 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 		if v.ProjectID != req.ProjectID {
 			for i := range v.Nodes {
 				v.Nodes[i].ExecutionRunnerID = ""
+				v.Nodes[i].Approval.UserIDs = nil
 			}
 		}
 		v.ProjectID = req.ProjectID

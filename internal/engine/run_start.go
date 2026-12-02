@@ -170,6 +170,9 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		}
 	}
 	if !workspace {
+		if err := e.validateRunApprovers(wf, executionContext); err != nil {
+			return domain.Run{}, err
+		}
 		if err := e.applyWorkflowRunnerBinding(wf, &executionContext); err != nil {
 			return domain.Run{}, err
 		}

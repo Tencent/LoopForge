@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"fmt"
 	"log"
 	"strings"
@@ -9,6 +10,68 @@ import (
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
 )
+
+// validateRunApprovers rejects launching a LOOP in a project where any
+// designated member cannot approve (for example, running a shared LOOP from
+// another project or after a member left), so a run never stalls on an
+// unapprovable gate.
+func (e *Engine) validateRunApprovers(wf domain.WorkflowDefinition, execution domain.TelemetryContext) error {
+	if execution.IsEvolutionReplay() {
+		return nil
+	}
+	projectID := strings.TrimSpace(execution.ProjectID)
+	if projectID == "" && execution.IssueID != "" {
+		if issue, ok := e.repo.Issue(execution.IssueID); ok {
+			projectID = strings.TrimSpace(issue.ProjectID)
+		}
+	}
+	if projectID == "" {
+		projectID = strings.TrimSpace(wf.ProjectID)
+	}
+	var project domain.Project
+	loaded := false
+	seen := make(map[string]bool)
+	var visit func(domain.WorkflowDefinition, int) error
+	visit = func(current domain.WorkflowDefinition, depth int) error {
+		if depth > maxSOPNesting || (current.ID != "" && seen[current.ID]) {
+			return nil
+		}
+		if current.ID != "" {
+			seen[current.ID] = true
+		}
+		for _, node := range current.Nodes {
+			if node.Type == "approval" && len(node.Approval.UserIDs) > 0 {
+				if !loaded {
+					if projectID != "" {
+						project, _ = e.repo.Project(projectID)
+					}
+					loaded = true
+				}
+				for _, userID := range node.Approval.UserIDs {
+					if projectID == "" || !project.HasWritableMember(userID) {
+						step := cmp.Or(node.Name, node.ID)
+						if current.ProjectID != "" && projectID != "" && current.ProjectID != projectID {
+							return apperr.Newf(apperr.Invalid, "节点「%s」的指定审批人不是当前项目的 Owner 或可写成员，请先复制到本项目并重新选择审批人", step)
+						}
+						return apperr.Newf(apperr.Invalid, "节点「%s」的审批人必须是项目 Owner 或可写成员，请先更新审批配置", step)
+					}
+				}
+			}
+			if node.Type == "sop" {
+				childID := strings.TrimSpace(node.SOPWorkflowID)
+				if childID != "" && !seen[childID] {
+					if child, ok := e.repo.Workflow(childID); ok {
+						if err := visit(child, depth+1); err != nil {
+							return err
+						}
+					}
+				}
+			}
+		}
+		return nil
+	}
+	return visit(wf, 0)
+}
 
 func (e *Engine) approvalIdentity(run domain.Run, nodeID string, userID int64) (*domain.ApprovalIdentity, error) {
 	policy := run.ApprovalPolicy(nodeID)

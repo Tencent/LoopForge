@@ -163,6 +163,9 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 			return out, err
 		}
 	}
+	if err := e.validateRunApprovers(wf, ec); err != nil {
+		return out, err
+	}
 	if err := e.applyWorkflowRunnerBinding(wf, &ec); err != nil {
 		return out, err
 	}
