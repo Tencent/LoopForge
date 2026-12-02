@@ -740,6 +740,7 @@ func (r *RunsRepo) runNodeSummaries(ids []string) (map[string]map[string]*domain
 		'approval', JSON_EXTRACT(payload, '$.approval'),
 		'provider', JSON_EXTRACT(payload, '$.provider'),
 		'model', JSON_EXTRACT(payload, '$.model'),
+		'recoveryState', JSON_EXTRACT(payload, '$.recoveryState'),
 		'childRunId', JSON_EXTRACT(payload, '$.childRunId'),
 		'usage', JSON_EXTRACT(payload, '$.usage'),
 		'toolCalls', JSON_EXTRACT(payload, '$.toolCalls'),
@@ -776,7 +777,7 @@ func (r *RunsRepo) runNodeSummaries(ids []string) (map[string]map[string]*domain
 func summarizeNode(node domain.NodeRun, nodeID, status string, attempt int) domain.NodeRun {
 	summary := domain.NodeRun{
 		NodeID: nodeID, Status: status, Attempt: attempt,
-		ReworkCount: node.ReworkCount, Provider: node.Provider, Model: node.Model,
+		ReworkCount: node.ReworkCount, Provider: node.Provider, Model: node.Model, RecoveryState: node.RecoveryState,
 		ChildRunID: node.ChildRunID, Approval: node.Approval,
 		Usage: node.Usage, ToolCalls: node.ToolCalls,
 		StartedAt: node.StartedAt, FinishedAt: node.FinishedAt,

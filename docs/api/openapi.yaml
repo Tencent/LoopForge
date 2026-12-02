@@ -588,9 +588,10 @@ paths:
       tags: [System]
       operationId: getPlatformReleaseUpdate
       summary: Check whether a newer stable LoopForge platform release is available
+      description: Only platform administrators can start a background lookup or receive update information.
       responses:
         "200":
-          description: Release information when an update is available; otherwise an empty object.
+          description: Release information, a checking flag while an update lookup is running, or an empty object.
           content:
             application/json:
               schema:
@@ -599,6 +600,7 @@ paths:
                   version: {type: string}
                   date: {type: string, format: date}
                   url: {type: string, format: uri}
+                  checking: {type: boolean}
   /api/assistant/chat:
     post:
       tags: [Assistant]
@@ -6807,6 +6809,14 @@ components:
           description: Last 600 Unicode characters of long output on failed nodes. Omitted from run summaries.
         error:
           type: string
+        recoveryState:
+          type: string
+          enum: [none, missing_node_result, repository_snapshot_mismatch, retry_decision_required]
+          description: Recovery required by a failed or waiting node. The none value includes ordinary human approvals.
+        failureKind:
+          type: string
+          enum: [missing_node_result, repository_snapshot_mismatch]
+          description: Technical recovery category retained for earlier clients.
         activity:
           type: string
         feedback:

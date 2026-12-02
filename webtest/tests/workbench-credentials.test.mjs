@@ -2,6 +2,29 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadApp, settle } from '../lib/load-app.mjs';
 
+test('the version notice waits for the background check only for administrators', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const meta = app.document.createElement('meta');
+  meta.name = 'loopforge-release-version';
+  meta.content = 'v0.4.3';
+  app.document.head.append(meta);
+  let checks = 0;
+  app.router.get('/api/platform/release', () => ++checks === 1
+    ? { checking: true }
+    : { version: 'v0.4.5', url: 'https://github.com/Tencent/LoopForge/releases/tag/v0.4.5' });
+  app.evaluate(`state.currentUser={id:1,loginName:'member'};renderUserProfilePopover()`);
+  assert.equal(checks, 0);
+  const notice = () => app.document.querySelector('[data-platform-release]');
+  assert.equal(notice().hidden, true);
+  app.evaluate(`state.currentUser.isPlatformAdmin=true;renderUserProfilePopover();renderUserProfilePopover()`);
+  assert.equal(notice().hidden, true);
+  await app.evaluate('platformReleaseRequest');
+  assert.equal(checks, 2);
+  assert.equal(notice().hidden, false);
+  assert.match(notice().textContent, /v0\.4\.5/);
+});
+
 test('personal settings lists a managed Git credential even without personal Git records', async (t) => {
   const app = await loadApp();
   t.after(app.close);

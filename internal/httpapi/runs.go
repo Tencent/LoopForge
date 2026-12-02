@@ -586,6 +586,7 @@ func publicRun(run domain.Run, summary bool) domain.Run {
 		}
 		cp := *n
 		cp.FailureKind = n.RecoveryKind()
+		cp.RecoveryState = n.EffectiveRecoveryState()
 		cp.Error = gitwork.Redact(cp.Error)
 		if summary {
 			cp.Output = ""

@@ -29,12 +29,13 @@ export function openLoopRun(runId) {
 export function runFailureGuidance(node) {
   if (!["failed", "waiting_approval"].includes(node?.status)) return null;
   const error = node.error || "";
-  let kind = node.failureKind;
+  let kind = node.recoveryState || node.failureKind;
+  if (kind === "verification_failed" && node.status !== "failed") return null;
   if (!kind) {
     if (/origin differs from the frozen clone url/i.test(error)) kind = "repository_snapshot_mismatch";
     else if (!node.gateResult && /clear submit_gate_result:/i.test(error)) kind = "node_result_storage";
-    else if (!node.gateResult && /submit_gate_result /i.test(error)) kind = "invalid_node_result";
     else if (!node.gateResult && /(未收到 |未调用 )submit_gate_result|without a terminal result/i.test(error)) kind = "missing_node_result";
+    else if (!node.gateResult && /submit_gate_result /i.test(error)) kind = "invalid_node_result";
     else if (/artifact contract:/i.test(error)) kind = "artifact_contract";
     else if (node.status === "failed" && /verification /i.test(error)) kind = "verification_failed";
   }

@@ -14,13 +14,17 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// linkedReviewSnapshot exposes only the linked repository's local object files
+// reviewSnapshot exposes only the repository's local object files
 // to the host Git diff. Git never loads the workspace's config, worktree
 // settings, attributes, replacement refs, or object store alternates.
-func linkedReviewSnapshot(ctx context.Context, workspace *os.Root, metadata checkoutMetadata, baseline string) (dir, head string, err error) {
-	head, err = linkedReviewHEAD(workspace, metadata)
+func reviewSnapshot(ctx context.Context, workspace *os.Root, metadata checkoutMetadata, baseline string) (dir, head string, err error) {
+	common := metadata.common
+	if common == "" {
+		common = metadata.dir
+	}
+	head, err = reviewHEAD(workspace, metadata.dir, common)
 	if err != nil || len(head) != len(baseline) {
-		return "", "", fmt.Errorf("linked worktree HEAD is unavailable")
+		return "", "", fmt.Errorf("checkout HEAD is unavailable")
 	}
 	// Start on the checkout's filesystem so a large pack can be reused by
 	// link even when the workspace lives on a different device from /tmp.
@@ -31,7 +35,7 @@ func linkedReviewSnapshot(ctx context.Context, workspace *os.Root, metadata chec
 	if err != nil {
 		return "", "", err
 	}
-	objects := filepath.Join(metadata.common, "objects")
+	objects := filepath.Join(common, "objects")
 	if err = createReviewSnapshot(ctx, workspace, objects, dir, head); err != nil {
 		_ = os.RemoveAll(dir)
 		return "", "", err
@@ -39,8 +43,8 @@ func linkedReviewSnapshot(ctx context.Context, workspace *os.Root, metadata chec
 	return dir, head, nil
 }
 
-func linkedReviewHEAD(workspace *os.Root, metadata checkoutMetadata) (string, error) {
-	value, err := readMetadataFile(workspace, filepath.Join(metadata.dir, "HEAD"), 8192)
+func reviewHEAD(workspace *os.Root, gitDir, common string) (string, error) {
+	value, err := readMetadataFile(workspace, filepath.Join(gitDir, "HEAD"), 8192)
 	if err != nil {
 		return "", err
 	}
@@ -50,16 +54,16 @@ func linkedReviewHEAD(workspace *os.Root, metadata checkoutMetadata) (string, er
 	}
 	ref, ok := strings.CutPrefix(head, "ref: ")
 	if !ok || !strings.HasPrefix(ref, "refs/heads/") || !filepath.IsLocal(ref) || filepath.Clean(ref) != ref || strings.ContainsAny(ref, "\x00\r\n") {
-		return "", fmt.Errorf("invalid HEAD in linked worktree")
+		return "", fmt.Errorf("invalid checkout HEAD")
 	}
-	value, err = readMetadataFile(workspace, filepath.Join(metadata.common, ref), 80)
+	value, err = readMetadataFile(workspace, filepath.Join(common, ref), 80)
 	if err == nil && isObjectID(strings.TrimSpace(value)) {
 		return strings.TrimSpace(value), nil
 	}
 	if !os.IsNotExist(err) {
-		return "", fmt.Errorf("invalid linked worktree ref")
+		return "", fmt.Errorf("invalid checkout ref")
 	}
-	packedRefs, err := readMetadataFile(workspace, filepath.Join(metadata.common, "packed-refs"), 4<<20)
+	packedRefs, err := readMetadataFile(workspace, filepath.Join(common, "packed-refs"), 4<<20)
 	if err != nil {
 		return "", err
 	}
@@ -68,7 +72,7 @@ func linkedReviewHEAD(workspace *os.Root, metadata checkoutMetadata) (string, er
 			return oid, nil
 		}
 	}
-	return "", fmt.Errorf("linked worktree ref is unavailable")
+	return "", fmt.Errorf("checkout ref is unavailable")
 }
 
 func createReviewSnapshot(ctx context.Context, workspace *os.Root, source, target, head string) error {

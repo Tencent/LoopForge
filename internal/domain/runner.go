@@ -849,6 +849,7 @@ type RunnerInputFile struct {
 // RunnerTaskOutputs is what a runner reports about the task workspace after
 // an invocation or script.
 type RunnerTaskOutputs struct {
+	RecoveryState string `json:"recoveryState,omitempty"`
 	// Files maps a workspace-relative OutputFiles path to its content. Missing
 	// files and non-regular files are absent; oversized ones are in TooLarge.
 	Files      map[string]string       `json:"files,omitempty"`

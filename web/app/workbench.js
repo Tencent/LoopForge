@@ -2508,14 +2508,23 @@ function renderUserProfilePopover() {
     }
   }
   bindThemeSegment(popover);
-  if (version) renderAvailablePlatformRelease(popover);
+  if (version && isPlatformAdmin()) renderAvailablePlatformRelease(popover);
 }
 
 let platformReleaseRequest;
+async function checkAvailablePlatformRelease() {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const release = await api('/api/platform/release', {silent: true});
+    if (!release?.checking) return release;
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  return null;
+}
+
 function renderAvailablePlatformRelease(popover) {
   const notice = popover.querySelector('[data-platform-release]');
   if (!notice || typeof api !== 'function') return;
-  platformReleaseRequest ??= api('/api/platform/release').catch(() => null);
+  platformReleaseRequest ??= checkAvailablePlatformRelease().catch(() => null);
   platformReleaseRequest.then(release => {
     if (!notice.isConnected || !release?.version || !release?.url) return;
     const label = lfT('新版本可用', 'Update available');

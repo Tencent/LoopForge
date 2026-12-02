@@ -512,6 +512,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		started = true
 		r.Status = "running"
 		nr.Status = "running"
+		nr.RecoveryState = ""
 		if !continuingInterruptedAttempt(nr) {
 			nr.Attempt++
 			// A fresh attempt must not show the previous attempt's output next
@@ -1182,7 +1183,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			})
 			if reported == nil {
 				if clearErr := clearGateResult(sb.Workspace(), submitPath); clearErr != nil {
-					err = fmt.Errorf("clear submit_gate_result: %w", clearErr)
+					err = domain.WithRunRecovery(fmt.Errorf("clear submit_gate_result: %w", clearErr), domain.RunRecoveryResultStorage)
 					failedAction = "human"
 					break
 				}
@@ -1201,8 +1202,10 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			submitted, err = readGateResultFrom(outputs, submitPath)
 			if err != nil || submitted == nil {
 				firstProblem := "未调用 submit_gate_result"
+				recovery := domain.RunRecoveryMissingResult
 				if err != nil {
 					firstProblem = err.Error()
+					recovery = domain.RunRecoveryForError(err)
 					if reported == nil {
 						_ = clearGateResult(sb.Workspace(), submitPath)
 					}
@@ -1214,7 +1217,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					sessionID = strings.TrimSpace(nr.SessionID)
 				}
 				if sessionID == "" {
-					err = fmt.Errorf("%s，且执行器没有返回可恢复的 CLI session ID", firstProblem)
+					err = domain.WithRunRecovery(fmt.Errorf("%s，且执行器没有返回可恢复的 CLI session ID", firstProblem), recovery)
 				} else {
 					e.observe(runID, node.ID, domain.TelemetryEvent{Category: "verification", Name: "gate.submit.missing", Phase: "progress", Level: "warn", Message: firstProblem + "，恢复同一 CLI session 要求重新提交", Attributes: map[string]any{"iteration": iteration, "sessionId": sessionID}})
 					prevOutput := output
@@ -1230,7 +1233,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				}
 			}
 			if err == nil && submitted == nil {
-				err = fmt.Errorf("未收到 submit_gate_result，恢复 CLI session 后仍未提交")
+				err = domain.WithRunRecovery(errors.New("未收到 submit_gate_result，恢复 CLI session 后仍未提交"), domain.RunRecoveryMissingResult)
 			}
 			if err != nil {
 				failedAction = "human"
@@ -1279,7 +1282,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				e.observe(runID, node.ID, domain.TelemetryEvent{Category: "artifact", Name: "artifact.recovered", Phase: "progress", Message: "从错误写入位置收回交付物：" + strings.Join(recovered, "；")})
 			}
 			if validateErr := validateArtifactOutputs(outputs, live, effectiveNode); validateErr != nil {
-				err = fmt.Errorf("artifact contract: %w", validateErr)
+				err = domain.WithRunRecovery(fmt.Errorf("artifact contract: %w", validateErr), domain.RunRecoveryArtifactContract)
 			} else if len(effectiveNode.ArtifactOutputs) > 0 {
 				e.observe(runID, node.ID, domain.TelemetryEvent{Category: "artifact", Name: "artifact.contract.validated", Phase: "finish", Message: "产物契约校验通过", Attributes: map[string]any{"contracts": len(effectiveNode.ArtifactOutputs), "iteration": iteration}})
 			}
@@ -1305,7 +1308,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					})
 					if mrErr != nil {
 						e.observe(runID, node.ID, domain.TelemetryEvent{Category: "verification", Name: "gate.mr.failed", Phase: "finish", Level: "error", Message: "门禁未通过：" + gate.Name, Attributes: map[string]any{"gateId": gate.ID, "gateName": gate.Name, "iteration": iteration, "detail": mrErr.Error()}})
-						err = fmt.Errorf("verification %s: %w", gate.Name, mrErr)
+						err = domain.WithRunRecovery(fmt.Errorf("verification %s: %w", gate.Name, mrErr), domain.RunRecoveryVerification)
 						failedAction = candidate.onFailure
 						if errors.Is(mrErr, errMRUnverifiable) {
 							failedAction = "human"
@@ -1352,7 +1355,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					if detail == "" {
 						detail = "no command output"
 					}
-					err = fmt.Errorf("verification %s command %q: %w (%s)", gate.Name, gateCmd, verifyErr, detail)
+					err = domain.WithRunRecovery(fmt.Errorf("verification %s command %q: %w (%s)", gate.Name, gateCmd, verifyErr, detail), domain.RunRecoveryVerification)
 					failedAction = candidate.onFailure
 					gateRejected = failedAction == "reject"
 				}
@@ -1397,13 +1400,14 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			failNode(fmt.Errorf("保存节点等待确认状态失败（%v）：%w", writeErr, err), false)
 			return false
 		}
-		if isMaxTurnsErr(err) {
+		if errors.Is(err, runtime.ErrMaxTurns) || domain.RunRecoveryForError(err) == domain.RunRecoveryRetryDecision {
 			if !commitWaiting(func(r *domain.Run) {
 				nr := r.Nodes[node.ID]
 				if !shouldCommitNodeOutcome(*r, nr, executionGeneration, executionAttempt, false) {
 					return
 				}
 				nr.Output, nr.Error, nr.Status, nr.Activity, nr.FinishedAt = output, err.Error(), "waiting_approval", "对话轮次用尽，等待确认是否重试", time.Now().UTC()
+				nr.RecoveryState = domain.RunRecoveryRetryDecision
 				markKnowledgeReadsCited(nr.KnowledgeReads, executionAttempt, output, frozen)
 				e.event(r, node.ID, "agent.turns.exhausted", "对话轮次已用尽，请确认是否重试本节点")
 			}) {
@@ -1419,6 +1423,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					return
 				}
 				nr.Output, nr.Error, nr.Status, nr.Activity, nr.FinishedAt = output, err.Error(), "waiting_approval", "等待人工确认", time.Now().UTC()
+				nr.RecoveryState = domain.RunRecoveryForError(err)
 				markKnowledgeReadsCited(nr.KnowledgeReads, executionAttempt, output, frozen)
 				message := "Agent 请求人工确认"
 				if nr.GateResult != nil && strings.TrimSpace(nr.GateResult.ActionRequired) != "" {
@@ -1440,6 +1445,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					return
 				}
 				nr.Output, nr.Error, nr.Status, nr.FinishedAt = output, err.Error(), "waiting_approval", time.Now().UTC()
+				nr.RecoveryState = domain.RunRecoveryForError(err)
 				markKnowledgeReadsCited(nr.KnowledgeReads, executionAttempt, output, frozen)
 				e.event(r, node.ID, "agent.loop.exhausted", agentLoopHumanMessage(lastIteration, maxIterations, failedAction)+err.Error())
 			}) {
@@ -1468,7 +1474,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	})
 	if err != nil {
 		e.markNodeKnowledgeReads(runID, node.ID, executionGeneration, executionAttempt, output, nil)
-		failNode(fmt.Errorf("artifact contract: %w", err), nodeRejects(node) && !isArtifactHandoffFailure(err))
+		failNode(domain.WithRunRecovery(fmt.Errorf("artifact contract: %w", err), domain.RunRecoveryArtifactContract), nodeRejects(node) && !isArtifactHandoffFailure(err))
 		return
 	}
 	var route domain.RouteValues
@@ -1514,6 +1520,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		markKnowledgeReadsCited(nr.KnowledgeReads, executionAttempt, output, artifacts)
 		if manualGateName != "" {
 			nr.Status = "waiting_approval"
+			nr.RecoveryState = domain.RunRecoveryNone
 			nr.FinishedAt = time.Now().UTC()
 			e.event(r, node.ID, "gate.waiting", "等待人工验证："+manualGateName)
 		} else {

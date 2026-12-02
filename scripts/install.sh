@@ -190,6 +190,7 @@ elif [[ "${COMPOSE_FILE:-}" != "$dev_compose" ]]; then
     step "Pulling the published LoopForge image ${LOOPFORGE_IMAGE:-pinned in compose.yaml}"
     docker_access compose --profile platform pull --policy "$pull_policy" platform mysql
   fi
+  pull_release_browser_image "$pull_policy"
   docker_access compose --profile platform up -d --no-build --wait --wait-timeout 180
 else
   step 'Building LoopForge from source (first install takes several minutes; frontend, Go and runtime stages build in parallel)'

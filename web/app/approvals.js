@@ -4,7 +4,10 @@ function waitingNodeId(run){
   const waiting=Object.keys(run.nodes||{}).filter(id=>run.nodes[id]?.status==='waiting_approval');
   return waiting.find(id=>approvalAssignedToMe(run,id))||waiting[0];
 }
-function turnsExhausted(nr){const t=`${nr?.error||''} ${nr?.activity||''}`;return /max turns|轮次用尽|是否重试/i.test(t)}
+function turnsExhausted(nr){
+  if(nr?.recoveryState)return nr.recoveryState==='retry_decision_required';
+  return /max turns|轮次用尽|是否重试/i.test(`${nr?.error||''} ${nr?.activity||''}`);
+}
 function humanContextFieldHTML(question=false){
   const label=question?lfT('你的答复（可选）','Your answer (optional)'):lfT('给后续步骤的说明（可选）','Notes for the next steps (optional)');
   const placeholder=question?lfT('逐项回答上面的问题，可附约束或验收标准','Answer the items above and include any constraints or acceptance criteria'):lfT('例如：补齐性能数据后再继续','Example: add the performance data before continuing');
@@ -420,12 +423,17 @@ function runAcceptsApproval(run){
 }
 function runRecoveryKind(result){
   if(!['waiting_approval','failed'].includes(result?.status))return '';
+  if(result.recoveryState){
+    const kind=result.recoveryState;
+    if(kind==='none'||kind==='retry_decision_required'||(kind==='verification_failed'&&result.status!=='failed'))return '';
+    return kind;
+  }
   if(result.failureKind)return result.failureKind;
   const detail=String(result.error||'');
   if(/origin differs from the frozen clone url/i.test(detail))return 'repository_snapshot_mismatch';
   if(!result.gateResult&&/clear submit_gate_result:/i.test(detail))return 'node_result_storage';
-  if(!result.gateResult&&/submit_gate_result /i.test(detail))return 'invalid_node_result';
   if(!result.gateResult&&/(未收到 |未调用 )submit_gate_result|without a terminal result/i.test(detail))return 'missing_node_result';
+  if(!result.gateResult&&/submit_gate_result /i.test(detail))return 'invalid_node_result';
   if(/artifact contract:/i.test(detail))return 'artifact_contract';
   if(result.status==='failed'&&/verification /i.test(detail))return 'verification_failed';
   return '';
@@ -758,7 +766,7 @@ async function cancelRunFlow(runId){
   if(!await afConfirm({title:'取消流程确认',message:'确定取消该流程？取消后将不再出现在待我确认列表，对应需求可重新派发。',confirmText:'确认取消',isDanger:true}))return;
   try{await api(`/api/runs/${encodeURIComponent(runId)}/cancel`,{method:'POST'});toast('流程已取消','ok');await renderApprovals()}catch(e){toast(e.message,'err')}
 }
-async function approveRun(runId,nodeId,fromEl){if(queuedRunActionBlocked(runId))return;const run=cachedRun(runId),node=run?.nodes?.[nodeId];if(!runAcceptsApproval(run)||(node&&(node.status!=='waiting_approval'||runRecoveryKind(node))))return toast(lfT('当前节点需要恢复或已经处理。请刷新运行。','This step needs recovery or has already been handled. Refresh the run.'),'err');try{await api(`/api/runs/${encodeURIComponent(runId)}/approve`,{method:'POST',body:JSON.stringify(withHumanContext({nodeId,context:readHumanContext(fromEl)}))});toast('已批准，流程继续','ok');await renderApprovals();if(state.drawerOpen&&state.issueDetailData?.issue)openIssueDetail(state.issueDetailData.issue.id,'sop')}catch(e){toast(e.message,'err')}}
+async function approveRun(runId,nodeId,fromEl){if(queuedRunActionBlocked(runId))return;const run=cachedRun(runId),node=run?.nodes?.[nodeId];if(!runAcceptsApproval(run)||(node&&(node.status!=='waiting_approval'||runRecoveryKind(node)||turnsExhausted(node))))return toast(lfT('当前节点需要恢复或已经处理。请刷新运行。','This step needs recovery or has already been handled. Refresh the run.'),'err');try{await api(`/api/runs/${encodeURIComponent(runId)}/approve`,{method:'POST',body:JSON.stringify(withHumanContext({nodeId,context:readHumanContext(fromEl)}))});toast('已批准，流程继续','ok');await renderApprovals();if(state.drawerOpen&&state.issueDetailData?.issue)openIssueDetail(state.issueDetailData.issue.id,'sop')}catch(e){toast(e.message,'err')}}
 async function rejectRun(runId,nodeId,fromEl,submit){
   if(queuedRunActionBlocked(runId))return;
   const endRun=fromEl?.hasAttribute?.('data-end-run')||false;

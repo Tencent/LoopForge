@@ -19,6 +19,7 @@ func (e *Engine) waitApproval(runID string, node domain.WorkflowNode, msg string
 		nr := r.Nodes[node.ID]
 		nr.Status = "waiting_approval"
 		nr.Approval = node.Approval
+		nr.RecoveryState = domain.RunRecoveryNone
 		nr.FinishedAt = time.Now().UTC()
 		e.event(r, node.ID, "gate.waiting", msg)
 	})
@@ -62,6 +63,7 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 		}
 		previousStatus := nr.Status
 		nr.Error = err.Error()
+		nr.RecoveryState = domain.RunRecoveryForError(err)
 		nr.FinishedAt = time.Now().UTC()
 		reworkBudget := node.RejectTo != "" && r.Nodes[node.RejectTo] != nil && r.Nodes[node.RejectTo].ReworkCount >= max(1, node.MaxReworks)
 		if shouldRetryFailedAttempt(node, nr.Attempt, err) && !gateReworkReject(allowReject, nr) {
@@ -78,6 +80,7 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 			// the node on a human gate instead: approve accepts the current
 			// upstream output and continues; anything else stays a human call.
 			nr.Status = "waiting_approval"
+			nr.RecoveryState = domain.RunRecoveryNone
 			nr.Activity = "返工预算耗尽，等待人工决策"
 			nr.Error = fmt.Sprintf("上游节点 %s 返工次数已用尽（MaxReworks=%d），无法再次打回，等待人工决策（批准=接受当前结果继续下游）。Agent 理由：%s", node.RejectTo, max(1, node.MaxReworks), err.Error())
 			e.event(r, node.ID, "gate.waiting", "返工预算耗尽，等待人工决策："+err.Error())
@@ -171,7 +174,7 @@ func isMaxTurnsErr(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, runtime.ErrMaxTurns) {
+	if errors.Is(err, runtime.ErrMaxTurns) || domain.RunRecoveryForError(err) == domain.RunRecoveryRetryDecision {
 		return true
 	}
 	msg := strings.ToLower(err.Error())
@@ -239,6 +242,7 @@ func (e *Engine) nodeCancelled(runID string, node domain.WorkflowNode) {
 		nr := r.Nodes[node.ID]
 		if r.PauseRequested {
 			nr.Status = "waiting_approval"
+			nr.RecoveryState = domain.RunRecoveryNone
 			nr.Error = ""
 			nr.Activity = "已由用户暂停，等待补充信息"
 			if isScriptNode(node) {
@@ -326,6 +330,7 @@ func (e *Engine) pauseAt(runID string, generation int, message string) {
 				continue
 			}
 			nr.Status = "waiting_approval"
+			nr.RecoveryState = domain.RunRecoveryNone
 			nr.Error = ""
 			nr.Activity = "已由用户暂停，等待补充信息"
 			for _, node := range r.WorkflowSnapshot.Nodes {

@@ -13,7 +13,7 @@ offline_compose_images() {
   docker_access compose --profile platform config --images | sort -u
 }
 
-offline_browser_image() {
+release_browser_image() {
   local settings platform_image browser
   settings="$(docker_access compose --profile platform config --format json platform | python3 -c '
 import json, sys
@@ -43,7 +43,7 @@ require_offline_images() {
     docker_access image inspect "$image" >/dev/null 2>&1 ||
       docker_access_fail "Offline image $image is missing. Load the matching release archive and try again."
   done <<< "$images"
-  browser="$(offline_browser_image)" || return 1
+  browser="$(release_browser_image)" || return 1
   if [[ -n "$browser" ]] && ! docker_access image inspect "$browser" >/dev/null 2>&1; then
     docker_access_fail "Offline browser image $browser is missing. Load the archive that includes it."
   fi
@@ -62,7 +62,7 @@ export_offline_images() (
     [[ "$image" != *@* ]] || docker_access_fail "Use a version tag for $image when exporting a portable image archive."
     docker_access image inspect "$image" >/dev/null 2>&1 || docker_access image pull "$image"
   done
-  browser="$(offline_browser_image)"
+  browser="$(release_browser_image)"
   if [[ -n "$browser" ]]; then
     [[ "$browser" != *@* ]] || docker_access_fail "Use a version tag for $browser when exporting a portable image archive."
     docker_access image inspect "$browser" >/dev/null 2>&1 || docker_access image pull "$browser"
