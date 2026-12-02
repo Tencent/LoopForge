@@ -23,6 +23,7 @@ const (
 
 type giteaPullBranch struct {
 	Ref    string `json:"ref"`
+	Label  string `json:"label"`
 	SHA    string `json:"sha"`
 	RepoID int64  `json:"repo_id"`
 }
@@ -51,6 +52,17 @@ func (p giteaPull) mergedAt() time.Time {
 		return time.Time{}
 	}
 	return p.MergedAt.UTC()
+}
+
+// headBranch is the source branch of the pull request. Once a merged pull
+// request's source branch is deleted, Gitea reports its internal
+// refs/pull/<number>/head as head.ref and keeps the branch name in head.label.
+func (p giteaPull) headBranch() string {
+	ref := strings.TrimSpace(p.Head.Ref)
+	if label := strings.TrimSpace(p.Head.Label); label != "" && ref == "refs/pull/"+strconv.Itoa(p.Number)+"/head" {
+		return label
+	}
+	return ref
 }
 
 // GiteaMRProject names the "gitea:" MR project of an HTTPS repository when
@@ -132,7 +144,7 @@ func (s *Service) giteaRecentBranchPulls(ctx context.Context, lookup gitegress.H
 		}
 		var out []domain.DeliveryMR
 		for _, p := range list {
-			if p.Number <= 0 || !domain.SameGitBranch(p.Head.Ref, sourceBranch) || (targetBranch != "" && !domain.SameGitBranch(p.Base.Ref, targetBranch)) {
+			if p.Number <= 0 || !domain.SameGitBranch(p.headBranch(), sourceBranch) || (targetBranch != "" && !domain.SameGitBranch(p.Base.Ref, targetBranch)) {
 				continue
 			}
 			if p.Head.RepoID != 0 && p.Base.RepoID != 0 && p.Head.RepoID != p.Base.RepoID {

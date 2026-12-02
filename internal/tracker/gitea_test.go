@@ -171,3 +171,53 @@ func TestSyncRefreshesGiteaDeliveries(t *testing.T) {
 		t.Fatalf("Gitea delivery = %+v", got)
 	}
 }
+
+// After a merged pull request's source branch is deleted, Gitea reports
+// refs/pull/<number>/head as head.ref and keeps the branch name in head.label.
+func TestGiteaLookupMergedPRAfterSourceBranchDeletion(t *testing.T) {
+	st, userID := giteaTestStore(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("state") != "closed" || q.Get("page") != "1" {
+			fmt.Fprint(w, "[]")
+			return
+		}
+		fmt.Fprint(w, `[{
+			"number": 17,
+			"state": "closed",
+			"merged": true,
+			"head": {
+				"ref": "refs/pull/17/head",
+				"label": "feature/example",
+				"sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"repo_id": 5
+			},
+			"base": {"ref": "main", "label": "main", "repo_id": 5}
+		}, {
+			"number": 16,
+			"state": "closed",
+			"head": {"ref": "refs/pull/9/head", "label": "feature/example", "sha": "b", "repo_id": 5},
+			"base": {"ref": "main", "label": "main", "repo_id": 5}
+		}, {
+			"number": 15,
+			"state": "closed",
+			"head": {"ref": "other", "label": "feature/example", "sha": "c", "repo_id": 5},
+			"base": {"ref": "main", "label": "main", "repo_id": 5}
+		}]`)
+	}))
+	defer srv.Close()
+	s := NewService()
+	s.ConfigureWithStore(domain.SyncConfig{}, st)
+	s.gitHostAPIBase = srv.URL
+
+	got, err := s.FindBranchMRsInto(domain.BranchMRQuery{
+		RemoteProject:     "gitea:gitea.example.com/team/app",
+		SourceBranch:      "feature/example",
+		TargetBranch:      "main",
+		ResponsibleUserID: userID,
+	})
+	// head.label stands in only for this pull request's own internal ref.
+	if err != nil || len(got) != 1 || got[0].IID != 17 || got[0].GongfengState != "merged" {
+		t.Fatalf("wanted merged PR #17 after source branch deletion, got %v, err=%v", got, err)
+	}
+}
