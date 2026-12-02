@@ -39,6 +39,14 @@ The [local E2E suite](local/tests/e2e/README.md) uses a fake host and recorded o
 
 Public pull requests must not contain credentials, private infrastructure, employee access defaults or production datasets. Preserve existing user files. Keep source attribution and third-party licenses. Describe the problem, resulting behavior and the validation actually performed in the PR.
 
+## Advisory AI CI review
+
+The `AI CI review` workflow reviews same-repository PRs targeting the default branch after `validate` succeeds. It checks behavioral regressions, SQL performance, compatibility, maintainability, and test coverage gaps. Findings are advisory and appear in the run summary and a seven-day Markdown and JSON artifact. Each finding references a changed line.
+
+To enable it, create the `ai-ci-review` GitHub Environment and set its `DEEPSEEK_API_KEY` secret. Set the repository variable `AI_GATES_ENABLED=true` once the workflow is on the default branch. Enabling the checker sends selected source diffs to DeepSeek. It uses `deepseek-flash` by default, with `DEEPSEEK_MODEL=deepseek-v4-pro` available as a repository variable. [GitHub Environment setup](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
+
+The checker reviews up to 48,000 bytes of source diff and skips generated, vendored, and credential file paths. Changes that exceed the limit or contain possible credentials are marked for manual review. Run the offline checker tests with `python3 -m unittest discover -s .ci/ai-gates -v`.
+
 ## Issue status labels
 
 To help external contributors tell which issues are still under evaluation versus ready to work on, the repository uses a mutually exclusive set of status labels:

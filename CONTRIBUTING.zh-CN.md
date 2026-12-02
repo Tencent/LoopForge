@@ -36,6 +36,14 @@ bash scripts/scan-secrets.sh
 
 PR 不应包含凭据、内部基础设施、员工权限默认值或生产数据。保留用户文件和第三方许可，并记录贡献来源。PR 说明应写清问题、最终行为和实际验证结果。
 
+## AI CI 辅助评审
+
+`AI CI review` 在 `validate` 通过后评审提交到默认分支的同仓库 PR，检查功能回归、SQL 性能、兼容性、可维护性和测试缺口。发现会定位到改动行，供人工审阅。可以在 Actions 作业摘要或保留 7 天的 Markdown 和 JSON 产物中查看。
+
+启用时，在 GitHub 创建 `ai-ci-review` Environment，并添加环境 Secret `DEEPSEEK_API_KEY`。工作流进入默认分支后，将仓库变量 `AI_GATES_ENABLED` 设为 `true`。启用后，选中的源码差异会发送给 DeepSeek。默认模型是 `deepseek-flash`，也可通过仓库变量 `DEEPSEEK_MODEL` 选择 `deepseek-v4-pro`。[GitHub Environment 配置](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
+
+评审跳过生成文件、第三方分发文件和凭据路径，源码差异上限为 48,000 字节。超过上限或发现疑似凭据时，报告会提示转人工评审。使用 `python3 -m unittest discover -s .ci/ai-gates -v` 运行离线测试。
+
 ## Issue 状态标签
 
 为方便外部贡献者判断 Issue 的当前评估阶段与参与时机，仓库使用以下互斥的状态标签：
