@@ -29,14 +29,28 @@ func (h issuesHandlers) issueDetail(c *gin.Context, issue domain.Issue) {
 
 func (h issuesHandlers) addIssueComment(c *gin.Context, issue domain.Issue) {
 	var v domain.IssueComment
-	if decode(c, &v) && v.Body != "" {
-		v.ID = fmt.Sprintf("comment-%d", time.Now().UnixNano())
-		v.IssueID = issue.ID
-		if v.AuthorType == "" {
-			v.AuthorType = "member"
-		}
-		respond(c, h.repo.PutComment(v))
+	if !decode(c, &v) {
+		return
 	}
+	v.Body = strings.TrimSpace(v.Body)
+	if v.Body == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请填写评论"})
+		return
+	}
+	v.ID = "comment-" + randomID()
+	v.IssueID = issue.ID
+	v.CreatedAt = time.Now().UTC()
+	if user, ok := h.requestUser(c.Request, true); ok && user.ID > 0 {
+		v.AuthorType = "member"
+		v.AuthorID, _ = actorLabel(user)
+	} else if v.AuthorType == "" {
+		v.AuthorType = "member"
+	}
+	if err := h.repo.PutComment(v); err != nil {
+		respond(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true, "comment": v})
 }
 
 func (h issuesHandlers) issueRuns(c *gin.Context, issue domain.Issue) {
@@ -313,6 +327,7 @@ func (h issuesHandlers) dispatchIssueRoute(c *gin.Context, issue domain.Issue) {
 	var request struct {
 		Rerun      bool   `json:"rerun"`
 		WorkflowID string `json:"workflowId"`
+		Reopen     bool   `json:"reopen"`
 	}
 	if !decodeOptional(c, &request) {
 		return
@@ -324,6 +339,25 @@ func (h issuesHandlers) dispatchIssueRoute(c *gin.Context, issue domain.Issue) {
 	req := dispatchRequest{
 		IssueID: issue.ID, WorkflowID: request.WorkflowID, Rerun: request.Rerun, TriggerUserID: triggerUserID,
 		WorkspaceRunID: dispatchConversationWorkspace(h.deps, c.Request, triggerUserID, issue.ProjectID),
+	}
+	if c.FullPath() == "/api/issues/:id/dispatch-preflight" {
+		issue, responsibleUserID, err := loadIssueForDispatch(h.deps, issue.ID, request.Reopen)
+		if err != nil {
+			respond(c, err)
+			return
+		}
+		plan, err := planIssueDispatch(h.deps, req, issue, responsibleUserID)
+		if err != nil {
+			respond(c, err)
+			return
+		}
+		check, err := h.engine.PreflightSOPRun(c.Request.Context(), plan.workflowID, plan.repositories, plan.execution)
+		if err != nil {
+			check.Blocker = err.Error()
+		}
+		c.Header("Cache-Control", "private, no-store")
+		c.JSON(http.StatusOK, check)
+		return
 	}
 	if origin, ok := botStartOriginFrom(c.Request.Context()); ok {
 		req.ChatOrigin = &origin

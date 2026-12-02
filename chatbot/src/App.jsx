@@ -26,11 +26,14 @@ import {
   api,
   write,
   attachmentURL,
+  attachmentThumbnailURL,
   parseReply,
   collectArtifacts,
+  messageOffset,
   visibleText,
   elapsedSeconds,
   formatElapsed,
+  formatFileSize,
   confirmationCaption,
   isProposalTimeout,
   canChatInProject,
@@ -54,11 +57,11 @@ import { useWorkspaceChanges } from "./useWorkspaceChanges";
 import { localId } from "./local-id.js";
 import RunAlerts from "./RunAlerts";
 import { runProblems, useConversationRuns } from "./runs.js";
-import { reconcileOperation, visibleSidebarArtifact } from "./platform.js";
+import { isWorkflowDocument, reconcileOperation, visibleSidebarArtifact } from "./platform.js";
 import { isGeneratedArtifact, shouldRevealArtifactPanel } from "./artifact-autoreveal.js";
 import { IconButton, Dialog, Menu, SelectMenu, CredentialAction } from "./ui";
-import { CLIInstallAction } from "./cli-install.jsx";
-import { openCredentialSettings } from "./credentials";
+import { CLIInstallAction, isCLIInstallNotice } from "./cli-install.jsx";
+import { credentialFieldForEngine, openCredentialSettings } from "./credentials";
 import { groupSessionHistory, scheduledSession, sessionProjectName } from "./session-history.js";
 import { runSessionState, sessionReplyStatus, sessionTooltip, sidebarReplyStatus } from "./session-status.js";
 import { unreadReply, useReadReplies } from "./session-unread.js";
@@ -114,6 +117,9 @@ const environmentVisibilityKey = "agentflow.native-chat.environmentVisibility.v1
 const sessionApprovalScope = ({ id, projectId }) => `approval.session:${JSON.stringify([id, projectId || ""])}`;
 const draftApprovalScope = (slot, projectId) =>
   slot.startsWith("issue:") ? `approval.${JSON.stringify([slot, projectId])}` : `approval.${slot}`;
+const maxMessageAttachments = 8;
+const incompleteDownload = /\.(?:crdownload|part|partial|download)$/i;
+const workflowDraftRequest = "请把已确认的流程存为当前项目的 LOOP 草稿，交给我确认。";
 const draftSnapshot = ({ text, attachments, references }) => JSON.stringify({ text, attachments, references });
 const sidebarWidthKey = "agentflow.sidebarWidth";
 const sidebarLayoutKey = "agentflow.sidebarLayoutVersion";
@@ -172,32 +178,29 @@ const homeStarters = [
     id: "quick-access",
     icon: "sparkles",
     tone: "blue",
-    title: "快速接入",
-    description: "提供最低限度的鉴权与仓库，用默认角色与 LOOP 立即开始。",
-    steps: ["鉴权", "仓库", "默认 LOOP"],
+    title: "项目快速接入",
+    description: "打算首次派发时，按需准备项目、仓库和模型，并选择默认流程。",
+    action: "新建或接入项目",
   },
-  // New users asked how to hook up a test environment and how roles and LOOPs
-  // work; these two cards start a guided conversation instead of dropping them
-  // on a settings page.
   {
     id: "environment",
     icon: "terminal",
     tone: "violet",
-    title: "接入测试环境",
-    description: "助手先查执行机器、镜像和沙箱，再按缺口一步步带你配好。",
-    steps: ["执行机器", "镜像", "沙箱"],
+    title: "检查运行环境",
+    description: "需要运行代码时，先检查 Agent 的执行机器、镜像和沙箱。",
+    action: "填入环境检查问题",
     prompt:
-      "带我一步步接入测试环境：先查看当前项目已有的执行机器、容器镜像、环境脚本和沙箱，告诉我还缺什么、按什么顺序配、每一步在哪里操作；能由你提交的配置，直接起草出来给我。",
+      "帮我检查当前项目的执行机器、镜像、环境脚本和沙箱，列出缺少的配置，并告诉我在哪里补齐。\n我要运行的仓库和命令：",
   },
   {
     id: "sop",
     icon: "workflow",
     tone: "green",
-    title: "选用 LOOP 与角色",
-    description: "了解产品、前端、后端三套交付 LOOP 和其中的角色，按需求推荐一套。",
-    steps: ["产品", "前端", "后端"],
+    title: "选用交付流程（LOOP）",
+    description: "为产品、宣发或研发任务安排角色分工、人工确认和交付产物。",
+    action: "填入流程选择问题",
     prompt:
-      "我准备写需求了。平台内置的产品、前端、后端交付 LOOP 分别适合什么场景、好在哪里、里面有哪些角色？请结合当前项目推荐一套，并告诉我怎么绑定和派发第一条需求。我的需求是：",
+      "结合当前项目，帮我从内置的产品、前端和后端交付流程中选一套。请列出各步怎么分工，以及怎样派发和验收。\n我的需求和验收标准：",
   },
 ];
 
@@ -236,7 +239,7 @@ function copiedReply(message, generation, live) {
   }
   return reply;
 }
-function ReplyHeading({ message, steps }) {
+function ReplyHeading({ message, steps, deferredActivity, outcome }) {
   return (
     <div className="reply-heading">
       <ActivityTrace
@@ -244,12 +247,19 @@ function ReplyHeading({ message, steps }) {
         startedAt={message.startedAt}
         finishedAt={message.createdAt}
         interrupted={!!message.unfinished}
+        deferredActivity={deferredActivity}
+        outcome={outcome}
       />
     </div>
   );
 }
-function AssistantTurn({ message, steps, assets, projectId, sessionId, local, readOnly, onCLIInstall }) {
+function AssistantTurn({ message, steps, deferredActivity, assets, projectId, sessionId, local, readOnly, onCLIInstall }) {
   const reply = parseReply(message);
+  const outcome = message.failure || message.unfinished === "AI 助手生成失败，请稍后重试" ? "failed"
+    : message.unfinished === "生成已停止" ? "cancelled"
+    : message.unfinished ? "interrupted"
+    : reply.stopped ? "cancelled"
+    : message.generationId && !local ? "completed" : "";
   const answer = hasTextSegments(steps)
     ? finalReply(reply.message, steps)
     : message;
@@ -282,12 +292,15 @@ function AssistantTurn({ message, steps, assets, projectId, sessionId, local, re
           steps={steps}
           startedAt={message.startedAt}
           finishedAt={message.createdAt}
+          deferredActivity={deferredActivity}
+          interrupted={!!message.unfinished}
+          outcome={outcome}
           knowledgeReads={message.knowledgeReads}
           knowledgeSummary={knowledgeSummary}
           onCitationClick={handleCitationClick}
         />
       ) : (
-        <ReplyHeading message={message} steps={steps} />
+        <ReplyHeading message={message} steps={steps} deferredActivity={deferredActivity} outcome={outcome} />
       )}
       <div className="message-body">
         <RichContent
@@ -319,6 +332,7 @@ function AssistantTurn({ message, steps, assets, projectId, sessionId, local, re
 function LiveMessage({ live, generation, finished = false, local = false, readOnly = false, hasKnowledgeRefs = false, approvals = [] }) {
   const steps = live.activity || [];
   const textual = hasTextSegments(steps);
+  const outcome = finished ? generation?.status : "";
   // A streamed paragraph followed by tool calls stays in the process above;
   // only the paragraph still being written shows as the answer.
   const answer =
@@ -340,6 +354,7 @@ function LiveMessage({ live, generation, finished = false, local = false, readOn
           finishedAt={generation?.updatedAt}
           live={!finished}
           interrupted={finished}
+          outcome={outcome}
           citationsEnabled={hasKnowledgeRefs}
           streaming={!finished}
           approvals={approvals}
@@ -352,6 +367,7 @@ function LiveMessage({ live, generation, finished = false, local = false, readOn
             finishedAt={generation?.updatedAt}
             live={!finished}
             interrupted={finished}
+            outcome={outcome}
             citationProps={{
               citationsEnabled: hasKnowledgeRefs,
               streaming: !finished,
@@ -465,7 +481,8 @@ export default function App() {
     [sessionContext, setSessionContext] = useState(null),
     [dialog, setDialog] = useState(null),
     [issueContextOpen, setIssueContextOpen] = useState(false),
-    [query, setQuery] = useState(""),
+    [searchQuery, setSearchQuery] = useState(""),
+    [transcriptSearch, setTranscriptSearch] = useState(null),
     [archived, setArchived] = useState(false),
     [mineOnly, setMineOnly] = useState(false),
     [collapsedProjects, setCollapsedProjects] = useState({}),
@@ -483,6 +500,8 @@ export default function App() {
     [repositorySelections, setRepositorySelections] = useState({}),
     [uploading, setUploading] = useState(false),
     [runsRefresh, setRunsRefresh] = useState(0),
+    [starterDraft, setStarterDraft] = useState(null),
+    [completedSetupProject, setCompletedSetupProject] = useState(null),
     [quickAccessOpen, setQuickAccessOpen] = useState(
       () => new URLSearchParams(location.search).get("quickAccess") === "1",
     ),
@@ -514,8 +533,14 @@ export default function App() {
     draftOrigin = useRef(null),
     savingDraftApproval = useRef(null),
     previousArtifacts = useRef({ id: null, ids: new Set(), baselined: false }),
-    dialogInput = useRef(),
-    composerPreviews = useRef(new Map());
+    dialogInput = useRef();
+  const previews = useMemo(() => ({ uploaded: new Map(), pending: new Set() }), [chat.user?.id]);
+  useEffect(() => () => {
+    for (const url of previews.uploaded.values()) URL.revokeObjectURL(url);
+    for (const url of previews.pending) URL.revokeObjectURL(url);
+    previews.uploaded.clear();
+    previews.pending.clear();
+  }, [previews]);
   // A requirement handed over by the workbench drafts in its own slot so the
   // project's unsent new-conversation draft and attachments stay untouched.
   const newDraftSlot = issueDraft && issueDraft.projectId === chat.projectId ? "issue:" + issueDraft.issueId : "new:" + chat.projectId;
@@ -634,6 +659,8 @@ export default function App() {
     runId: chat.session?.runId,
     onLinkIssue: chat.linkIssue,
     references: historyReferences,
+    // Runs already loaded for this conversation name a run card's LOOP and node.
+    runs: conversationRuns,
     repositorySelections,
     onRepositorySelection: (id, ids, projectId) =>
       setRepositorySelections((old) => ({ ...old, [id]: { ids, projectId } })),
@@ -641,18 +668,50 @@ export default function App() {
   const pinned =
     pins[chat.user?.id] ||
     readJSON(`agentflow.native-chat.pins.${chat.user?.id}`, []);
+  const currentProject = chat.projects.find((p) => p.id === chat.projectId);
   const projectName =
-    chat.projects.find((p) => p.id === chat.projectId)?.name ||
+    currentProject?.name ||
     (chat.projectId && (chat.session?.projectName || chat.projectId)) ||
     "个人对话";
+  const protectsKnowledge = chat.session?.knowledgeRestricted ||
+    chat.session?.knowledgeRefs?.length || chat.knowledgeRefs?.length;
+  const linkViewable = chat.projectId && !chat.session?.runId && !protectsKnowledge;
+  const conversationVisibility = chat.projectId
+    ? `有项目访问权的用户可查看会话与已发送的附件。${linkViewable ? "其他登录用户持链接可只读查看。" : ""}`
+    : "个人对话和已发送的附件仅自己可见。";
   const sessionLoading = !!chat.activeId && chat.session?.id !== chat.activeId;
   const composerLoading = sessionLoading || chat.replyStatePending;
   const hasComposerExecutor = !!chat.executor || chat.local;
+  const cliInstalled = isCLIInstallNotice(chat.error);
   const needsExecutor = chat.ready && chat.user && !chat.user.isGuest && !chat.readOnly &&
     !hasComposerExecutor && !composerLoading && (chat.machinesReady || chat.machineError);
   const selectedModel = chat.models.find((m) => m.id === chat.model) || (!chat.local ? chat.modelDetails : null);
+  // A model ID typed by hand has no catalog entry; show it without the
+  // "<cli>:" prefix it is stored with, like the listed models.
+  const typedModel = chat.executor && chat.model?.startsWith(`${chat.executor}:`) ? chat.model.slice(chat.executor.length + 1) : chat.model;
   const modelLabel =
-    (hasComposerExecutor && (selectedModel?.name || chat.model)?.replace(/^Claude-/, "").replace(/^GPT-/, "")) || "模型";
+    (hasComposerExecutor && (selectedModel?.name || typedModel)?.replace(/^Claude-/, "").replace(/^GPT-/, "")) || "模型";
+  const hasConcreteModel = chat.models.some(({ id, disabled, unavailable }) =>
+    !disabled && !unavailable && id && id !== "default" && id !== `${chat.executor}:default`);
+  let modelCredentialAction;
+  if (chat.executor && chat.user && !chat.user.isGuest) {
+    if (chat.executor === "codebuddy") {
+      modelCredentialAction = {
+        label: chat.user.codeBuddyApiKeyConfigured ? "管理个人 CodeBuddy Key" : "配置个人 CodeBuddy Key",
+        hint: chat.sponsored ? "当前可使用平台启用的共享模型。添加个人 Key 可使用个人账号的模型。" : "",
+        run: () => openCredentialSettings("codeBuddyApiKey"),
+      };
+    } else if (!hasConcreteModel) {
+      const runnerLogin = chat.modelCredentialSource === "执行机器本机登录";
+      modelCredentialAction = {
+        label: runnerLogin ? "管理执行机器模型" : "去添加模型",
+        hint: runnerLogin ? "本机账号尚未提供具体模型。请检查 CLI 登录与账号模型目录。"
+          : chat.canEnterCustomModel ? "凭据尚未提供具体模型。可以输入模型 ID，或在个人配置中添加模型。"
+            : "该执行器尚未提供具体模型。请在个人配置检查凭据和模型目录。",
+        run: () => runnerLogin ? navigate("runners") : openCredentialSettings(credentialFieldForEngine(chat.executor)),
+      };
+    }
+  }
   // The CLI switch is only for a conversation that has not started. A reply
   // in flight, or one already saved, keeps that CLI; another CLI needs a new chat.
   const lockedExecutorId = chat.session
@@ -666,11 +725,12 @@ export default function App() {
     chat.projects,
     chat.user,
     chat.session,
+    chat.projectId,
   );
   const projectActions = [
     {
       id: "new-project",
-      label: "新建项目",
+      label: "新建或接入项目",
       icon: "plus",
       onSelect: () => setQuickAccessOpen(true),
     },
@@ -685,15 +745,23 @@ export default function App() {
     }
     void chat.selectProject(id);
   }
-  function useStarter(prompt) {
-    setText(prompt);
+  const currentStarter = starterDraft?.key === draftKey && text.startsWith(starterDraft.prompt)
+    ? starterDraft : null;
+  const isWorkflowDraftRequest = text.trimStart().startsWith(workflowDraftRequest);
+  const canPrepareWorkflowDraft = Boolean(chat.projectId && chat.user && !chat.user.isGuest &&
+    !chat.local && !chat.readOnly && !chat.session?.runId && !chat.session?.shared && !sessionLoading);
+  function useStarter(starter) {
+    const current = (currentStarter ? text.slice(currentStarter.prompt.length) : text).trim();
+    setText(current ? `${starter.prompt}\n${current}` : starter.prompt);
+    setStarterDraft({ ...starter, key: draftKey });
     setMention(null);
     requestAnimationFrame(() => {
-      input.current?.focus();
-      if (input.current) {
-        input.current.style.height = "auto";
-        input.current.style.height = `${Math.min(input.current.scrollHeight, 220)}px`;
-      }
+      const editor = input.current;
+      if (!editor) return;
+      editor.focus();
+      editor.setSelectionRange(editor.value.length, editor.value.length);
+      editor.style.height = "auto";
+      editor.style.height = `${Math.min(editor.scrollHeight, 220)}px`;
     });
   }
   function handleStarter(starter) {
@@ -701,11 +769,28 @@ export default function App() {
       setQuickAccessOpen(true);
       return;
     }
-    if (starter.view) {
-      navigate(starter.view);
+    if (!chat.projectId) {
+      setMenu({ type: "project" });
+      projectPicker.current?.focus();
       return;
     }
-    if (starter.prompt) useStarter(starter.prompt);
+    useStarter(starter);
+  }
+  function prepareWorkflowDraft({ attachment, workspacePath } = {}) {
+    if (!canPrepareWorkflowDraft) return;
+    let source = "请使用我指定的会话文件或已确认的流程。如果来源不明确，先请我选择产物或上传文件。";
+    if (attachment)
+      source = `以本会话已发布的文件 ${JSON.stringify(attachment.name)}（附件 ID ${attachment.id}）为准。`;
+    else if (workspacePath)
+      source = `请读取本会话当前工作区中我选定的文件，工作区相对路径为 ${JSON.stringify(workspacePath)}。`;
+    useStarter({
+      prompt: [
+        workflowDraftRequest,
+        source,
+        "保留步骤、人工门禁及交付产物。核对现有项目角色与依赖，缺少信息时先请我确认，不要发布或启动流程。",
+      ].join("\n"),
+    });
+    closeMenu();
   }
   function closeQuickAccess() {
     setQuickAccessOpen(false);
@@ -715,6 +800,14 @@ export default function App() {
     url.searchParams.delete("quickAccess");
     history.replaceState(history.state, "", url);
   }
+  // The workbench lifts its toasts over the composer only when the composer
+  // sits at the bottom (an open conversation). On the home page the composer
+  // is centred and grows downward, so a lifted toast would land on 发送.
+  const layout = chat.activeId ? "conversation" : "home";
+  useEffect(() => {
+    if (window.parent !== window)
+      window.parent.postMessage({ type: "agentflow-chat-layout", layout }, location.origin);
+  }, [layout]);
   useEffect(() => {
     const wide = sidebarViewport().matchMedia("(min-width:1001px)");
     const apply = () => setSidebarWidth(readSidebarWidth());
@@ -782,6 +875,11 @@ export default function App() {
       ) return;
       if (event.data?.type === "agentflow-chat-resume-quick-access") {
         setQuickAccessOpen(true);
+        return;
+      }
+      if (event.data?.type === "agentflow-chat-open-search") {
+        setMenu(null);
+        setDialog({ type: "search" });
         return;
       }
       if (event.data?.type !== "agentflow-chat-mention-issue") return;
@@ -858,6 +956,10 @@ export default function App() {
       previousArtifacts.current = previous;
     }
     if (!chat.activeId || chat.session?.id !== chat.activeId) return;
+    // A view=recent tail is still part of restoring the conversation. The
+    // full transcript adds the artifacts of earlier turns, which are not new,
+    // so the first complete snapshot is the baseline, as for any other open.
+    if (chat.session.messagesPartial) return;
     const entries = [...sidebarArtifacts, ...conversationRuns];
     const addedEntries = previous.baselined
       ? entries.filter((entry) => !previous.ids.has(entry.id)) : [];
@@ -896,6 +998,7 @@ export default function App() {
   }, [
     chat.activeId,
     chat.session?.id,
+    chat.session?.messagesPartial,
     artifactList,
     conversationRuns,
     panel,
@@ -918,7 +1021,6 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setDialog({ type: "search" });
-        setQuery("");
       }
       if (
         (e.ctrlKey || e.metaKey) &&
@@ -945,7 +1047,6 @@ export default function App() {
   }, [chat.newChat]);
   const closeMenu = () => setMenu(null),
     closeDialog = () => {
-      if (dialog?.type === "search") setQuery("");
       setDialog(null);
     };
   function togglePin(id) {
@@ -976,7 +1077,7 @@ export default function App() {
     closeMenu();
   }
   async function submit() {
-    if (!hasComposerExecutor || uploading || composerLoading || draftReady.current !== draftKey ||
+    if (!chat.ready || !hasComposerExecutor || uploading || composerLoading || draftReady.current !== draftKey ||
         (!chat.activeId && savingDraftApproval.current)) return;
     follow.current = true;
     const snapshot = draftSnapshot({ text, attachments, references });
@@ -993,7 +1094,7 @@ export default function App() {
       text,
       attachments,
       references,
-      approvalMode: approval,
+      approvalMode: isWorkflowDraftRequest ? "confirm" : approval,
       onSessionCreated,
       isDraftActive: draftApproval ? () => visibleDraft.current.key === draftKey &&
         draftSnapshot(visibleDraft.current) === snapshot : undefined,
@@ -1004,12 +1105,10 @@ export default function App() {
     if (ok) {
       const clearedDraft = clearDraftIfUnchanged(draftKey, snapshot);
       if (clearedDraft && savedDraftKey) clearDraftApproval(draftApproval.scope, savedApprovalMode);
-      let clearedVisible = clearedDraft && visible.key === draftKey;
       if (copiedFrom?.snapshot === snapshot && /^(new|issue):/.test(copiedFrom.slot)) {
         const originKey = draftKeyPrefix + copiedFrom.slot;
         if (clearDraftIfUnchanged(originKey, snapshot)) {
           if (copiedFrom.approvalScope) clearDraftApproval(copiedFrom.approvalScope, copiedFrom.mode);
-          clearedVisible ||= visible.key === originKey;
         }
       }
       if (!clearedDraft && copiedFrom) {
@@ -1023,10 +1122,6 @@ export default function App() {
           const { text, attachments, references } = stored;
           persistDraft(draftKey, { text, attachments, references });
         }
-      }
-      for (const attachment of attachments) {
-        if (clearedVisible || !visible.attachments.some((current) => current.id === attachment.id))
-          releaseComposerPreview(attachment.id);
       }
     } else if (visible.key === savedDraftKey && draftReady.current === savedDraftKey &&
         !visible.text && !visible.attachments.length && !visible.references.length) {
@@ -1059,30 +1154,35 @@ export default function App() {
   }
   function composerPreviewURL(a) {
     return (
-      composerPreviews.current.get(a.id) ||
+      previews.uploaded.get(a.id) ||
       attachmentURL(a, chat.session?.id || chat.activeId || "")
     );
   }
-  function releaseComposerPreview(id) {
-    const url = composerPreviews.current.get(id);
+  function releaseUploadedPreview(id) {
+    const url = previews.uploaded.get(id);
     if (!url) return;
     URL.revokeObjectURL(url);
-    composerPreviews.current.delete(id);
+    previews.uploaded.delete(id);
   }
   function removeAttachment(a) {
-    releaseComposerPreview(a.id);
+    releaseUploadedPreview(a.id);
     setAttachments((old) => old.filter((x) => x.id !== a.id));
   }
   async function upload(files) {
     if (!files.length) return;
-    if (files.length + attachments.length > 8) {
+    const completed = files.filter(file => !incompleteDownload.test(file.name.trim()));
+    if (completed.length !== files.length)
+      chat.setError("有文件尚未下载完成。请等待下载结束后再上传。");
+    if (!completed.length) return;
+    if (completed.length + attachments.length > maxMessageAttachments) {
       chat.setError("每轮最多上传 8 个文件。");
       return;
     }
+    const origin = visibleDraft.current.key;
     setUploading(true);
+    const results = [];
     try {
-      const results = [];
-      for (const file of files) {
+      for (const file of completed) {
         if (file.size > 10 * 1024 * 1024) throw Error("单个附件不能超过 10 MB");
         // Show the picture as soon as it is pasted or dropped. A filename
         // chip alone leaves people unable to tell which screenshot is queued.
@@ -1099,7 +1199,10 @@ export default function App() {
               previewURL,
             }
           : null;
-        if (slot) setPendingAttachments((old) => [...old, slot]);
+        if (slot) {
+          previews.pending.add(previewURL);
+          setPendingAttachments((old) => [...old, slot]);
+        }
         try {
           if (chat.local) {
             const localDataUrl = await new Promise((resolve, reject) => {
@@ -1125,10 +1228,18 @@ export default function App() {
             method: "POST",
             body,
           });
-          if (previewURL) composerPreviews.current.set(uploaded.id, previewURL);
+          if (previewURL) {
+            // A disposed view already revoked its pending URLs.
+            if (!previews.pending.delete(previewURL)) return;
+            // Keep a full turn of recent screenshots through optimistic sends
+            // and transcript refreshes, without persisting browser-local URLs.
+            if (previews.uploaded.size >= maxMessageAttachments)
+              releaseUploadedPreview(previews.uploaded.keys().next().value);
+            previews.uploaded.set(uploaded.id, previewURL);
+          }
           results.push(uploaded);
         } catch (err) {
-          if (previewURL) URL.revokeObjectURL(previewURL);
+          if (previews.pending.delete(previewURL)) URL.revokeObjectURL(previewURL);
           throw err;
         } finally {
           if (slot)
@@ -1137,10 +1248,11 @@ export default function App() {
             );
         }
       }
-      setAttachments((old) => [...old, ...results]);
     } catch (e) {
       chat.setError(e.message);
     } finally {
+      if (results.length && visibleDraft.current.key === origin)
+        setAttachments((old) => [...old, ...results]);
       setUploading(false);
     }
   }
@@ -1255,7 +1367,6 @@ export default function App() {
     archived,
     mineOnly,
     currentUserId: chat.user?.id,
-    query,
     pinned,
     activeId: chat.activeId,
     hideIdleRuns: true,
@@ -1269,7 +1380,6 @@ export default function App() {
             archived,
             mineOnly,
             currentUserId: chat.user?.id,
-            query,
             pinned,
             activeId: chat.activeId,
             readReplies,
@@ -1286,7 +1396,6 @@ export default function App() {
       archived,
       mineOnly,
       chat.user?.id,
-      query,
       pinned,
       chat.activeId,
       readReplies,
@@ -1294,10 +1403,52 @@ export default function App() {
       chat.busy,
     ],
   );
-  const searchGroups = groupSessionHistory(chat.sessions, chat.projects, {
-    query,
+  const searchOpen = dialog?.type === "search";
+  const searchTerm = searchQuery.trim();
+  const searchUser = chat.user?.isGuest ? null : chat.user?.id;
+  const canSearchMessages = Boolean(searchUser) && [...searchTerm].length >= 2;
+  useEffect(() => {
+    setSearchQuery("");
+    setTranscriptSearch(null);
+  }, [searchUser]);
+  useEffect(() => {
+    if (!searchOpen || !canSearchMessages) return;
+    const request = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const items = await api(`/api/assistant/sessions?${new URLSearchParams({ messageQuery: searchTerm })}`, { signal: request.signal });
+        if (!Array.isArray(items)) throw new Error("Invalid conversation search response");
+        if (!request.signal.aborted) setTranscriptSearch({ searchTerm, searchUser, items, failed: false });
+      } catch {
+        if (!request.signal.aborted) setTranscriptSearch({ searchTerm, searchUser, items: [], failed: true });
+      }
+    }, 250);
+    return () => {
+      clearTimeout(timer);
+      request.abort();
+    };
+  }, [searchOpen, canSearchMessages, searchUser, searchTerm]);
+  const transcriptResult = transcriptSearch?.searchTerm === searchTerm && transcriptSearch.searchUser === searchUser
+    ? transcriptSearch : null;
+  const searchSessions = new Map(searchOpen ? chat.sessions.map((session) => [session.id, session]) : []);
+  const messageMatches = new Set();
+  if (searchOpen && searchTerm) {
+    for (const session of transcriptResult?.items || []) {
+      messageMatches.add(session.id);
+      if (!searchSessions.has(session.id)) searchSessions.set(session.id, session);
+    }
+    const needle = searchTerm.toLocaleLowerCase();
+    for (const session of searchSessions.values()) {
+      if (session.messages?.some((message) => ["user", "assistant"].includes(message.role) && (parseReply(message).message || "").toLocaleLowerCase().includes(needle))) {
+        messageMatches.add(session.id);
+      }
+    }
+  }
+  const searchGroups = searchOpen ? groupSessionHistory([...searchSessions.values()], chat.projects, {
+    query: searchTerm,
     pinned,
-  });
+    messageMatches,
+  }) : [];
   useEffect(() => {
     // A search result or project switch should reveal the selected conversation.
     setCollapsedProjects((previous) => ({
@@ -1306,6 +1457,8 @@ export default function App() {
     }));
   }, [chat.activeId, chat.projectId]);
   const messages = chat.session?.messages || [];
+  // Stored index of messages[0]; artifacts name messages by that index.
+  const messageBase = messageOffset(chat.session);
   const conversationStarted = Boolean(
     chat.activeId && chat.session?.id === chat.activeId &&
     (messages.length || chat.busy || sidebarArtifacts.length || conversationRuns.length),
@@ -1412,7 +1565,6 @@ export default function App() {
           }
           setSessionContext(null);
           chat.open(s.id);
-          setQuery("");
           if (innerWidth < 850) setSidebar(false);
         }}
       >
@@ -1621,6 +1773,11 @@ export default function App() {
                   {pinnedExecutor.label}
                 </span>
               ) : null}
+              {!chat.local ? <span className="conversation-visibility" role="note" title={conversationVisibility}>
+                <HarnessIcon name={chat.projectId ? "users" : "lock"} size={12} aria-hidden="true" />
+                {chat.projectId ? "项目可见" : "仅自己可见"}
+                <span className="sr-only">{conversationVisibility}</span>
+              </span> : null}
               {chat.local ? <span className="preview-badge">示例</span> : null}
             </>
           ) : null}
@@ -1748,10 +1905,7 @@ export default function App() {
             </button>
             <IconButton
               label="搜索会话"
-              onClick={() => {
-                setDialog({ type: "search" });
-                setQuery("");
-              }}
+              onClick={() => setDialog({ type: "search" })}
             >
               <HarnessIcon name="search" size={16} />
             </IconButton>
@@ -1899,13 +2053,12 @@ export default function App() {
                     scheduledTaskGroups.map((group) => {
                       const stored = collapsedTasks[group.key];
                       const expanded =
-                        !!query ||
-                        (stored === undefined
+                        stored === undefined
                           ? group.sessions.some((item) => item.id === chat.activeId) ||
                             group.running ||
                             scheduledTaskGroups.indexOf(group) < 3
-                          : !stored);
-                      const showAll = !!query || !!expandedTasks[group.key];
+                          : !stored;
+                      const showAll = !!expandedTasks[group.key];
                       const rows = showAll
                         ? group.sessions
                         : previewSessions(
@@ -2041,7 +2194,7 @@ export default function App() {
                     {sidebarSections.groups.length ? (
                       sidebarSections.groups.map((group) => {
                         const stored = collapsedProjects[`sched:${group.projectId}`];
-                        const expanded = !!query || stored !== true;
+                        const expanded = stored !== true;
                         return (
                           <SidebarSection
                             key={`sched-${group.projectId}`}
@@ -2081,7 +2234,7 @@ export default function App() {
                     title="置顶"
                     icon="pin"
                     count={sidebarSections.pinnedSessions.length}
-                    expanded={!!query || pinnedOpen}
+                    expanded={pinnedOpen}
                     onToggle={() => setPinnedOpen((open) => !open)}
                   >
                     {sidebarSections.pinnedSessions.map((session) =>
@@ -2099,11 +2252,10 @@ export default function App() {
                     {sidebarSections.groups.map((group) => {
                       const stored = collapsedProjects[group.projectId];
                       const expanded =
-                        !!query ||
-                        (stored === undefined
+                        stored === undefined
                           ? group.projectId === chat.projectId || !group.projectId
-                          : !stored);
-                      const showAll = !!query || !!expandedProjects[group.projectId];
+                          : !stored;
+                      const showAll = !!expandedProjects[group.projectId];
                       const sessions = showAll
                         ? group.sessions
                         : previewSessions(
@@ -2257,6 +2409,7 @@ export default function App() {
             scroll={scroll}
             follow={follow}
             loading={!chat.session && !chat.error}
+            earlier={!!chat.session?.messagesPartial}
             renderMessage={(message, index) =>
                 isProposalTimeout(message, messages[index - 1]) ? null : confirmationCaption(message, messages[index - 1]) ? (
                   <div
@@ -2276,6 +2429,10 @@ export default function App() {
                     {message.role === "assistant" ? (
                       <AssistantTurn
                         message={message}
+                        deferredActivity={message.activityRef ? {
+                          sessionId: chat.session.id, index: messageBase + index,
+                          activityRef: message.activityRef, loadActivity: chat.loadActivity,
+                        } : null}
                         steps={activityForReply(
                           message,
                           chat.generation,
@@ -2331,7 +2488,7 @@ export default function App() {
                               <>
                                 <IconButton
                                   label="编辑消息"
-                                  disabled={chat.busy}
+                                  disabled={chat.busy || !!chat.session?.messagesPartial}
                                   onClick={() =>
                                     setDialog({
                                       type: "edit",
@@ -2345,7 +2502,7 @@ export default function App() {
                                 </IconButton>
                                 <IconButton
                                   label="从此处创建分支"
-                                  disabled={chat.busy}
+                                  disabled={chat.busy || !!chat.session?.messagesPartial}
                                   onClick={() =>
                                     setDialog({
                                       type: "edit",
@@ -2369,21 +2526,26 @@ export default function App() {
                     ) : null}
                     {message.attachments?.length ? (
                       <div className="message-attachments">
-                        {message.attachments.map((a) => (
-                          <Attachment
-                            key={a.id}
-                            attachment={a}
-                            sessionId={chat.session.id}
-                            onOpen={openArtifact}
-                          />
-                        ))}
+                        {message.attachments.map((a) => {
+                          const file = <Attachment key={a.id} attachment={a}
+                            localPreviewURL={previews.uploaded.get(a.id)} sessionId={chat.session.id} onOpen={openArtifact} />;
+                          if (!canPrepareWorkflowDraft || !isWorkflowDocument(a.name)) return file;
+                          return <div key={a.id} className="workflow-document">
+                            {file}
+                            <button type="button" disabled={uploading || chat.busy}
+                              aria-label={`存为流程草稿 ${a.name}`} onClick={() => prepareWorkflowDraft({ attachment: a })}>
+                              <HarnessIcon name="workflow" size={13} />
+                              存为流程草稿
+                            </button>
+                          </div>;
+                        })}
                       </div>
                     ) : null}
                     {message.role === "assistant" ? (
                       <>
                         <div className="message-drafts">
                           {artifactList
-                            .filter((a) => a.draft && a.messageIndex === index)
+                            .filter((a) => a.draft && a.messageIndex === messageBase + index)
                             .map((a) => (
                               <DraftCard
                                 key={a.id}
@@ -2474,8 +2636,8 @@ export default function App() {
         <div className="composer-region">
           <div className="composer-column">
             {chat.error && !(chat.generation?.failure && chat.error === chat.generation.error) ? (
-              <div role="alert" className="chat-error">
-                <span>{chat.error}</span>
+              <div className={cliInstalled ? "chat-error cli-install-success" : "chat-error"}>
+                <span role={cliInstalled ? "status" : "alert"}>{chat.error}</span>
                 <CredentialAction text={chat.error} />
                 <CLIInstallAction text={chat.error} onResult={chat.adoptCLIInstall} />
                 <IconButton label="关闭提示" onClick={() => chat.setError("")}>
@@ -2483,15 +2645,15 @@ export default function App() {
                 </IconButton>
               </div>
             ) : null}
-            {chat.missingServerCLI && !chat.busy && !chat.error && !chat.readOnly ? (
-              <div className="runtime-cli-notice" role="status">
+            {chat.missingServerCLI && !chat.busy && (!chat.error || cliInstalled) && !chat.readOnly ? (
+              <div className="runtime-cli-notice">
                 <HarnessIcon name="terminal" size={16} aria-hidden="true" />
-                <span>{chat.missingServerCLI.name} 未安装在平台服务器上。{chat.missingServerCLI.serverInstallable ? "" : "请联系管理员安装。"}</span>
+                <span role="status">{chat.missingServerCLI.name} 未安装在平台服务器上。{chat.missingServerCLI.serverInstallable ? "" : "请联系管理员安装。"}</span>
                 {chat.missingServerCLI.serverInstallable ? (
                   <CLIInstallAction
                     key={chat.missingServerCLI.id}
                     executor={{ engine: chat.missingServerCLI.id, label: chat.missingServerCLI.name }}
-                    onResult={() => chat.refreshCredentials()}
+                    onResult={chat.adoptCLIInstall}
                   />
                 ) : null}
               </div>
@@ -2525,6 +2687,9 @@ export default function App() {
                   void upload([...e.dataTransfer.files]);
                 }}
               >
+                {isWorkflowDraftRequest ? (
+                  <p className="home-starter-guidance" role="status">本条消息将生成待确认的 LOOP 草稿。核对后可保存到流程设计器。</p>
+                ) : null}
                 {!conversationStarted ? (
                 <div className="composer-context">
                   <ExecutionMachinePicker chat={chat} onManage={() => navigate("runners")} />
@@ -2533,7 +2698,7 @@ export default function App() {
                     <button
                       ref={projectPicker}
                       className={`context-pill project-picker${chat.projectId ? "" : " is-unset"}`}
-                      title="对话所属的项目：需求、仓库、角色和 LOOP 都按项目区分"
+                      title={`需求、仓库、角色和 LOOP 随项目切换。 ${conversationVisibility}`}
                       aria-label="选择项目"
                       aria-haspopup="listbox"
                       aria-expanded={menu?.type === "project"}
@@ -2611,7 +2776,7 @@ export default function App() {
                                 setImagePreview({ src: url, name: a.name })
                               }
                             >
-                              <img src={url} alt={a.name} />
+                              <img src={attachmentThumbnailURL(url, a.mimeType)} alt={a.name} />
                             </button>
                             <button
                               type="button"
@@ -2712,6 +2877,7 @@ export default function App() {
                         >
                           <button
                             role="menuitem"
+                            title={conversationVisibility}
                             onClick={() => {
                               fileInput.current.click();
                               closeMenu();
@@ -2727,6 +2893,10 @@ export default function App() {
                             <HarnessIcon name="connector" size={15} />
                             引用项目资产
                           </button>
+                          {canPrepareWorkflowDraft ? <button role="menuitem" onClick={() => prepareWorkflowDraft()}>
+                            <HarnessIcon name="workflow" size={15} />
+                            从 SOP 文件生成 LOOP 草稿
+                          </button> : null}
                           <button role="menuitem" onClick={() => {
                             closeMenu();
                             setDialog({ type: "advanced" });
@@ -2774,6 +2944,9 @@ export default function App() {
                       disabled={composerLoading || !hasComposerExecutor}
                       value={chat.model}
                       label={modelLabel}
+                      credentialSource={chat.modelCredentialSource}
+                      credentialAction={modelCredentialAction}
+                      onCustomModel={chat.canEnterCustomModel ? (id) => chat.setModel(`${chat.executor}:${id}`) : undefined}
                       open={menu?.type === "model"}
                       onOpenChange={(open) => setMenu(open ? { type: "model" } : null)}
                       onSelect={(id) => {
@@ -2791,8 +2964,8 @@ export default function App() {
                       onOpenChange={(open) => setMenu(open ? { type: "effort" } : null)}
                     />
                     <PermissionPicker
-                      disabled={sessionLoading}
-                      value={approval}
+                      disabled={sessionLoading || isWorkflowDraftRequest}
+                      value={isWorkflowDraftRequest ? "confirm" : approval}
                       onSelect={setApproval}
                       open={menu?.type === "approval"}
                       onOpenChange={(open) => setMenu(open ? { type: "approval" } : null)}
@@ -2821,6 +2994,7 @@ export default function App() {
                         title={chat.busy ? "当前回复结束后自动发送" : undefined}
                         disabled={
                           !chat.ready ||
+                          !!chat.session?.messagesPartial ||
                           !hasComposerExecutor ||
                           !!chat.missingServerCLI ||
                           chat.submitting ||
@@ -2842,11 +3016,17 @@ export default function App() {
         </div>
         {!chat.activeId && !chat.readOnly ? (
           <section className="home-starters" aria-label="可以这样开始">
+            <div className="home-section-heading">
+              <button className="quiet-button" type="button" onClick={() => setDialog({ type: "delivery-example" })}>
+                查看交付示例
+              </button>
+            </div>
             <div className="home-starter-grid">
               {homeStarters.map((starter, index) => (
                 <button
                   type="button"
                   className={`home-starter home-starter-${starter.tone}`}
+                  data-starter={starter.id}
                   key={starter.id || starter.title}
                   style={{ "--card-index": index }}
                   onClick={() => handleStarter(starter)}
@@ -2866,13 +3046,16 @@ export default function App() {
                   <span className="home-starter-description">
                     {starter.description}
                   </span>
-                  <span className="home-starter-flow" aria-hidden="true">
-                    {starter.steps.map((step) => (
-                      <span key={step}>
-                        <i />
-                        {step}
-                      </span>
-                    ))}
+                  <span className="home-starter-action">
+                    {starter.id === "quick-access" && completedSetupProject && completedSetupProject === chat.projectId
+                      ? "本项目已完成接入 · 查看配置"
+                      : starter.id === "quick-access" && currentProject?.workflowId && currentProject?.defaultRepositoryId
+                        ? "已绑定仓库和流程 · 查看配置"
+                      : currentStarter?.id === starter.id
+                        ? "已填入 · 补充后发送"
+                        : !chat.projectId && starter.id !== "quick-access"
+                          ? "先选择项目"
+                          : starter.action}
                   </span>
                 </button>
               ))}
@@ -2899,6 +3082,7 @@ export default function App() {
           browserRequest={browserRequest}
           onBrowserRequestHandled={browserRequestHandled}
           onAddElement={chat.readOnly ? null : addElementReference}
+          onPrepareWorkflowDraft={canPrepareWorkflowDraft && !chat.busy && !uploading ? prepareWorkflowDraft : null}
           onClose={() => setPanel(false)}
         />
       ) : null}
@@ -2927,6 +3111,7 @@ export default function App() {
               edit: dialog.fork ? "创建分支" : "编辑消息",
               settings: "设置",
               advanced: "高级设置",
+              "delivery-example": "查看交付示例",
             }[dialog.type]
           }
           onClose={closeDialog}
@@ -2979,12 +3164,16 @@ export default function App() {
                 <HarnessIcon name="search" size={17} />
                 <input
                   autoFocus
-                  aria-label="搜索会话名称"
-                  placeholder="搜索会话名称或项目"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
+                  aria-label="搜索会话标题、项目或消息"
+                  placeholder="搜索标题、项目或消息"
+                  maxLength={120}
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
                 />
               </label>
+              <p className="session-search-scope">搜索所有可见会话，包含个人对话、项目对话和已归档会话。</p>
+              {canSearchMessages && !transcriptResult ? <p className="session-search-scope" role="status">正在搜索消息…</p> : null}
+              {transcriptResult?.failed ? <p className="session-search-scope" role="alert">消息搜索失败，当前显示标题和项目匹配。编辑搜索词可重试。</p> : null}
               <div className="search-results">
                 {searchGroups.map((group) => (
                   <section
@@ -2998,7 +3187,6 @@ export default function App() {
                         onClick={() => {
                           chat.open(s.id);
                           closeDialog();
-                          setQuery("");
                         }}
                       >
                         <HarnessIcon name="new-request" size={16} />
@@ -3007,16 +3195,27 @@ export default function App() {
                           <small>
                             {sessionProjectName(s.projectId, chat.projects)}
                             {s.archived ? " · 已归档" : ""}
+                            {messageMatches.has(s.id) ? " · 消息正文匹配" : ""}
                           </small>
                         </span>
                       </button>
                     ))}
                   </section>
                 ))}
-                {!searchGroups.length ? (
+                {!searchGroups.length && (!canSearchMessages || transcriptResult) ? (
                   <p className="end-label">没有匹配的会话</p>
                 ) : null}
               </div>
+            </>
+          ) : dialog.type === "delivery-example" ? (
+            <>
+              <p>以产品发布为例，把“准备下周发布”拆成可核对的步骤。</p>
+              <ol>
+                <li>说明发布内容、受众及上线日期。</li>
+                <li>让流程角色起草公告和发布计划，由负责人确认。</li>
+                <li>确认后输出发布清单，列明渠道、时间、责任人和回退步骤。</li>
+              </ol>
+              <p className="muted">示例仅供查看，无需配置执行器、仓库或执行机器。</p>
             </>
           ) : dialog.type === "delete" ? (
             <p>
@@ -3105,7 +3304,10 @@ export default function App() {
         onCredentialsSaved={chat.refreshCredentials}
         onCompleted={async (nextProjectId) => {
           await chat.refresh();
-          if (nextProjectId) await chat.selectProject(nextProjectId);
+          if (nextProjectId) {
+            await chat.selectProject(nextProjectId);
+            setCompletedSetupProject(nextProjectId);
+          }
         }}
       />
     </div>
@@ -3116,10 +3318,4 @@ function ChevronRightSmall() {
   return (
     <HarnessIcon name="chevron-right" size={14} className="small-chevron" />
   );
-}
-function formatFileSize(size) {
-  const n = Number(size) || 0;
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }

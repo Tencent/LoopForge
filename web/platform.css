@@ -292,6 +292,9 @@ button.issue-stat:hover{border-color:var(--line-strong);color:var(--text)}
 
 .command-results button.selected,.command-results button:hover{background:var(--hover)}
 .command-results button.selected{outline:1px solid color-mix(in srgb,var(--blue) 35%,transparent)}
+.command-group,.command-result-status{margin:6px 11px;color:var(--muted);font-size:12px}
+.command-result-status{display:flex;align-items:center;gap:8px}
+.command-result-status [data-command-retry]{display:inline-flex;width:auto;min-height:0;padding:4px 8px}
 
 .dash-list .row-item.attention{background:color-mix(in srgb,var(--amber) 8%,transparent)}
 .dash-list .row-item .button.small{flex:0 0 auto;margin-right:6px}
@@ -517,7 +520,7 @@ html[data-theme="dark"] .issue-title-tag.tone-cyan{color:#67e8f9}
 .detail-section>h3{font-size:12.5px;font-weight:700;color:var(--text);margin:0 0 10px;display:flex;align-items:center;gap:8px}
 .detail-section>h3 .sub{margin-left:auto;font-weight:400;color:var(--muted-2);font-size:10.5px}
 .detail-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
-.detail-fact{background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:9px 11px}
+.detail-fact{border-bottom:1px solid var(--line);padding:9px 2px}
 .detail-fact span,.detail-fact b{display:block}
 .delivery-repo+.delivery-repo{margin-top:12px}
 .delivery-repo-name{margin:0 0 6px;font-size:12px;font-weight:600;color:var(--text)}
@@ -546,12 +549,28 @@ html[data-theme="dark"] .issue-title-tag.tone-cyan{color:#67e8f9}
 .comment-row{border-left:2px solid var(--blue-soft);background:var(--panel);border-radius:0 10px 10px 0;padding:10px 14px;margin-bottom:9px}
 .comment-row .muted{font-size:10.5px}
 .comment-row p{margin:5px 0 0;font-size:12.5px;white-space:pre-wrap}
+.issue-comment-form { display:grid; gap:8px; margin-top:14px; }
+.issue-comment-form label { color:var(--text); font-size:13px; font-weight:600; }
+.issue-comment-form textarea { width:100%; }
+.issue-comment-footer { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.issue-comment-footer small { color:var(--muted); }
+.issue-comment-form [role="status"] { margin:0; color:var(--red); font-size:12px; }
+.issue-comment-form [role="status"]:empty { display:none; }
 .activity-list{display:flex;flex-direction:column}
 .activity-row{display:grid;grid-template-columns:108px 88px minmax(0,1fr);column-gap:12px;align-items:start;padding:10px 0;border-bottom:1px solid var(--line);font-size:12px;color:var(--text)}
 .activity-row:last-child{border-bottom:0}
 .activity-row time{color:var(--muted);font-size:12px;line-height:1.45;white-space:nowrap;font-variant-numeric:tabular-nums;font-family:var(--mono)}
 .activity-row b{font-size:12px;font-weight:620;line-height:1.45}
 .activity-row p{margin:0;font-size:12px;line-height:1.45;color:var(--text);word-break:break-word}
+.activity-row p.issue-operation-detail{white-space:pre-wrap}
+.issue-detail-status{color:var(--green);margin:4px 0 0}
+.issue-detail-status:empty{display:none}
+.issue-audit-changes summary{width:fit-content;color:var(--hui-accent);cursor:pointer}
+.issue-audit-changes[open] summary{margin-bottom:8px}
+.issue-audit-field{padding:8px 0;border-top:1px solid var(--line)}
+.issue-audit-values{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr));gap:8px;margin:4px 0}
+.issue-audit-values small,.issue-audit-field > small{color:var(--muted)}
+.issue-audit-values pre{max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--hui-soft);padding:8px;margin:4px 0 0;font-size:12px}
 .activity-row.fail b{color:var(--red)}
 .detail-empty{padding:40px;text-align:center;color:var(--muted-2)}
 .detail-empty.compact{padding:16px;font-size:12px}
@@ -795,6 +814,8 @@ a.conv-branch::after{content:" ↗";opacity:.7}
 .pa-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px}
 .pa-card{position:relative;display:flex;flex-direction:column;gap:12px;min-width:0;min-height:188px;padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--pa-surface);cursor:pointer;transition:border-color .15s,box-shadow .2s,transform .2s var(--pa-ease)}
 .pa-card:hover{border-color:color-mix(in srgb,var(--blue) 40%,transparent);box-shadow:var(--pa-lift);transform:translateY(-1px)}
+.pa-card.is-restricted{cursor:default}
+.pa-card.is-restricted:hover{border-color:var(--line);box-shadow:none;transform:none}
 .pa-card:focus-visible{outline:none;box-shadow:var(--glow-blue);border-color:var(--blue)}
 .pa-card-top{display:flex;align-items:flex-start;gap:12px}
 .pa-card-m{flex:1;min-width:0}
@@ -817,8 +838,11 @@ a.conv-branch::after{content:" ↗";opacity:.7}
 .pa-av:first-child{margin-left:0}
 .pa-av .user-avatar-img{position:absolute;inset:0}
 .pa-av.more{background:var(--pa-elevated);color:var(--muted)}
-.pa-stats{display:flex;align-items:center;gap:12px;margin-left:auto;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.pa-stats{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:4px 12px;margin-left:auto;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
 .pa-stats b{color:var(--text);font-weight:600}
+.pa-dmeta a{color:var(--hui-accent);text-underline-offset:3px}
+.pa-dmeta a:hover{text-decoration:underline}
+.pa-count-scope{font-size:12px;color:var(--muted)}
 .pa-live{display:inline-flex;align-items:center;gap:5px}
 .pa-live i{width:6px;height:6px;border-radius:50%;background:var(--pa-ok);box-shadow:0 0 0 3px var(--pa-ok-bg)}
 .pa-rc-add{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;border:1px dashed var(--line-strong);border-radius:12px;background:transparent;color:var(--muted);cursor:pointer;transition:border-color .15s,color .15s,background .15s}
@@ -1373,6 +1397,13 @@ textarea.pa-input{height:auto;min-height:76px;padding:9px 11px;resize:vertical;l
   background:var(--line);
   color:var(--muted);
 }
+.platform-source-badge.source-disabled{
+  background:color-mix(in srgb,var(--red) 10%,transparent);
+  color:var(--red);
+  border:1px solid color-mix(in srgb,var(--red) 28%,transparent);
+}
+.platform-account-row.is-disabled .platform-admin-avatar,
+.platform-account-row.is-disabled .platform-admin-name{opacity:.55}
 
 .platform-admin-actions{
   display:flex;
@@ -2228,10 +2259,13 @@ html[data-theme="light"] body{color-scheme:light}html[data-theme="light"] .platf
 .confirm-modal-footer .button.danger-btn:hover{background:#be123c;border-color:#be123c}
 
 /* ================= 堆叠式 Toast 通知系统 ================= */
-.toast-container{position:fixed;top:20px;right:24px;z-index:99999;display:flex;flex-direction:column;gap:10px;pointer-events:none}
+/* Bottom-right: page headers keep their primary actions (发布版本, 新建…) in the
+   top-right corner, and a toast stacked there covered the very button the user
+   just pressed, kept alive by the hover pause. Other toasts already sit at the bottom. */
+.toast-container{position:fixed;right:24px;bottom:24px;z-index:99999;display:flex;flex-direction:column;align-items:flex-end;gap:10px;max-width:calc(100vw - 48px);pointer-events:none}
 .toast-item{pointer-events:auto;min-width:260px;max-width:400px;padding:11px 10px 11px 14px;border-radius:10px;background:var(--hui-surface);border:1px solid var(--hui-border);box-shadow:var(--hui-popover-shadow);display:flex;align-items:center;gap:10px;font:500 13px/1.45 var(--hui-sans);color:var(--hui-text);animation:toastItemIn .2s cubic-bezier(0.16, 1, 0.3, 1);transition:all .2s ease}
-.toast-item.leaving{opacity:0;transform:translateY(-8px) scale(0.96)}
-@keyframes toastItemIn{from{opacity:0;transform:translateY(-10px) scale(0.95)}to{opacity:1;transform:translateY(0) scale(1)}}
+.toast-item.leaving{opacity:0;transform:translateY(8px) scale(0.96)}
+@keyframes toastItemIn{from{opacity:0;transform:translateY(10px) scale(0.95)}to{opacity:1;transform:translateY(0) scale(1)}}
 .toast-item-icon{flex-shrink:0;display:inline-flex;line-height:0}
 .toast-item-icon svg{width:16px;height:16px}
 .toast-item-msg{flex:1;min-width:0;word-break:break-word}
@@ -2311,7 +2345,23 @@ html[data-theme="light"] body{color-scheme:light}html[data-theme="light"] .platf
 #settingsView .personal-settings-return{justify-self:start;margin:0 0 12px -8px}
 #settingsView .personal-settings-return[hidden]{display:none}
 #settingsView .personal-settings-heading{align-items:center;gap:12px 20px;margin-bottom:28px}
-body:has(#settingsView.active) #toastContainer{top:auto;bottom:84px}
+/* Lift the toast stack above sticky footers that sit in the bottom-right corner:
+   the settings save bar and the Save/Cancel row of the right-hand drawers. The
+   SkillHub drawer keeps its actions in the header, so it has nothing to lift over.
+   The project wizard is a centred dialog whose footer moves with the viewport, so
+   no fixed offset clears it; it is left alone. */
+body:has(#settingsView.active, #kbConnDrawer.open, #kbDrawer.open, #repoDrawer.open) #toastContainer{bottom:84px}
+/* The workbench chat keeps its composer and 发送 button at the bottom (about 125px
+   tall with the toolbar), and the hover pause would park a toast on the button.
+   Its top-right corner holds the artifact panel's tabs and close button, so the
+   stack stays at the bottom and clears the composer instead. Declared after the
+   footer lift so a drawer left open over the workbench keeps the higher offset,
+   which clears the drawer footer too. Only while a conversation is open: on the
+   home page the composer is centred and grows downward into that band on short
+   viewports, so the chat frame reports its layout and the stack stays at 24px
+   (84px under a drawer) there. :where() keeps the specificity equal to the
+   footer lift's so the order above still decides. */
+body:has(#collaborationView.active:not(:where([data-chat-layout="home"]))) #toastContainer{bottom:136px}
 .credential-account{display:flex;align-items:center;gap:8px;min-width:0;max-width:45%;color:var(--hui-secondary)}
 .credential-account[hidden]{display:none}
 .credential-account>div{min-width:0}
@@ -2329,6 +2379,9 @@ body:has(#settingsView.active) #toastContainer{top:auto;bottom:84px}
 .credential-group-title{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin-bottom:9px}
 .credential-group-heading{min-width:0;margin:0;color:var(--hui-text);font-size:15px;font-weight:600;line-height:1.4}
 .credential-group-note{margin:0;color:var(--hui-muted);font-size:12px;line-height:1.45}
+.credential-task-preparation{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 16px}
+.credential-task-preparation b{font-size:13px}
+.credential-task-preparation p{margin:4px 0;color:var(--hui-muted);font-size:12px}
 .credential-group-body{min-width:0;padding:0 14px;border:1px solid var(--hui-border);border-radius:11px;background:color-mix(in srgb,var(--hui-surface) 98%,var(--hui-text))}
 .credential-add-row,.credential-default-field{position:relative;min-width:0}
 .credential-add-row{display:flex;align-items:center;min-height:44px}
@@ -2684,6 +2737,9 @@ html[data-theme="dark"] .credential-scrim::before{background:rgb(0 0 0 / .55)}
 .credential-scrim.is-executor-form .credential-dialog-foot{justify-content:flex-end;gap:8px}
 .credential-direct-heading{display:flex;align-items:center;gap:10px;margin:0 0 18px}
 .credential-direct-heading h3{margin:0;color:var(--cr-text);font-size:17px;font-weight:600}
+.credential-direct-heading [data-wizard-choose-executor]{margin-inline-start:auto}
+.credential-catalog-context{grid-column:2/-2;display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--cr-muted);font-size:12px}
+.credential-catalog-context input{width:12ch}
 .credential-scrim.is-executor-form .credential-fields{min-width:0;margin:0;padding:0;border:0}
 .credential-direct-help{margin-top:13px;color:var(--cr-muted);font-size:12px}
 .credential-direct-help summary{width:fit-content;padding:3px 0;cursor:pointer}
