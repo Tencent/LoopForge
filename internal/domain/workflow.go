@@ -155,6 +155,11 @@ type GroupSOPHandoff struct {
 	CreatedAt            time.Time `json:"createdAt"`
 }
 
+type WorkflowSharing struct {
+	By string    `json:"by,omitempty"`
+	At time.Time `json:"at"`
+}
+
 type WorkflowDefinition struct {
 	Squad             *AgentSquad           `json:"squad,omitempty"` // run-only roster and turn budget
 	GroupSOPHandoff   *GroupSOPHandoff      `json:"groupSopHandoff,omitempty"`
@@ -174,6 +179,7 @@ type WorkflowDefinition struct {
 	Status            string                `json:"status"` // draft, published, archived
 	ProjectID         string                `json:"projectId,omitempty"`
 	Shared            bool                  `json:"shared,omitempty"`
+	Sharing           *WorkflowSharing      `json:"sharing,omitempty"`
 	Owner             string                `json:"owner,omitempty"`
 	Tags              []string              `json:"tags,omitempty"`
 	Description       string                `json:"description"`
@@ -189,9 +195,12 @@ type WorkflowDefinition struct {
 	MetricCategory string `json:"metricCategory,omitempty"`
 	// SOPLane 是受控的角色链标签（产品/前端/后端/修复），一条需求上可并列多条。
 	// 和 MetricCategory 正交：category 回答「需求还是 Bug」，lane 回答「哪条角色链」。
-	SOPLane      string                `json:"sopLane,omitempty"`
-	Generic      bool                  `json:"generic,omitempty"`
-	Requirements []WorkflowRequirement `json:"requirements,omitempty"`
+	SOPLane string `json:"sopLane,omitempty"`
+	Generic bool   `json:"generic,omitempty"`
+	// SourceTemplateVersion records the platform version at copy time. Older
+	// copies only have the generic-source tag and leave the version unset.
+	SourceTemplateVersion int                   `json:"sourceTemplateVersion,omitempty"`
+	Requirements          []WorkflowRequirement `json:"requirements,omitempty"`
 	// SandboxSnapshot is populated only on Run.WorkflowSnapshot. It freezes
 	// the resolved profile plus Dockerfile/environment payload so retries can
 	// reconstruct the original environment after catalog definitions change.

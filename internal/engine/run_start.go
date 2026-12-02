@@ -8,7 +8,6 @@ import (
 
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
 )
 
 // assignWorkBranches gives every repository without a branch the first
@@ -63,6 +62,9 @@ func (e *Engine) StartWithRepositories(ctx context.Context, workflowID, input st
 	wf, ok := e.repo.Workflow(workflowID)
 	if !ok {
 		return domain.Run{}, fmt.Errorf("workflow not found")
+	}
+	if wf.Status == "archived" {
+		return domain.Run{}, apperr.New(apperr.Conflict, "该 LOOP 已归档，请先恢复或选择其他流程")
 	}
 	if wf.Squad != nil {
 		return domain.Run{}, fmt.Errorf("请通过小队入口指定本次运行的成员")
@@ -142,16 +144,8 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 			return domain.Run{}, apperr.New(apperr.Forbidden, "只能在当前项目运行其私有 LOOP")
 		}
 	}
-	wf = defaultWorkflowSandboxProfile(wf)
-	wf, err := configureBaselineAlignCLI(wf)
+	wf, err := e.prepareWorkflowForRun(wf)
 	if err != nil {
-		return domain.Run{}, err
-	}
-	wf, err = domain.AttachPreviewBuild(wf)
-	if err != nil {
-		return domain.Run{}, err
-	}
-	if err := validateWithStore(e.repo, wf); err != nil {
 		return domain.Run{}, err
 	}
 	var workspaceSandboxID string
@@ -173,29 +167,10 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		}
 	}
 	if !workspace && executionContext.ParentRunID == "" && executionContext.WorkspaceRunID != "" {
-		owner, err := e.sopConversationWorkspace(executionContext)
+		workspaceSandboxID, err = e.bindSOPConversationWorkspace(&executionContext, repositories)
 		if err != nil {
 			return domain.Run{}, err
 		}
-		if domain.TerminalRunStatus(owner.Status) || owner.CancelRequested {
-			return domain.Run{}, fmt.Errorf("对话工作区已结束")
-		}
-		workspaceSandboxID = owner.WorkflowSnapshot.SandboxProfileID
-		executionContext.ExecutionRunnerID = e.defaultExecutionRunner(owner)
-		if executionContext.ExecutionRunnerID != "" {
-			runner, ok := e.repo.Runner(executionContext.ExecutionRunnerID)
-			if !ok || !runner.SupportsWorkspaceOwnerPreparation() || owner.ExecutionContext.RunnerWorkspaceLayout != domain.RunnerWorkspaceLayoutShared {
-				return domain.Run{}, fmt.Errorf("原执行机器或工作区不支持共享检出目录，请更新执行机器并重新打开工作区")
-			}
-			if runner.OwnerUserID > 0 && !e.repo.CanUseRunner(runner, executionContext.ProjectID, executionContext.ResponsibleUserID) {
-				return domain.Run{}, apperr.New(apperr.Forbidden, repo.ErrRunnerProjectDenied.Error())
-			}
-			if len(repositories) > 0 && !runner.SupportsConversationSOPWorkspace() {
-				return domain.Run{}, fmt.Errorf("复用对话中的仓库检出需要执行机器升级至 %s", domain.RunnerVersionConversationSOPWorkspace)
-			}
-		}
-		executionContext.ExecutionPinned = true
-		executionContext.ExecutionPool = ""
 	}
 	autoAssign := e.selectSOPExecutionTarget(&executionContext, !workspace)
 	if len(wf.ProjectCredentialIDs) > 0 {
@@ -210,9 +185,9 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 	case workspace:
 		profile, err = e.repo.ConversationSandbox(executionContext.ProjectID, wf.SandboxProfileID)
 	case autoAssign:
-		candidates, profile, sandboxSelection, err = e.prepareAutoAssign(ctx, wf, executionContext, repositories, input)
+		candidates, profile, sandboxSelection, err = e.prepareAutoAssign(ctx, wf, executionContext, repositories, input, false)
 	case wf.AutoSelectSandbox:
-		profile, sandboxSelection, err = e.selectSOPSandbox(ctx, wf, &executionContext, repositories, input, workspaceSandboxID)
+		profile, sandboxSelection, err = e.selectSOPSandbox(ctx, wf, &executionContext, repositories, input, workspaceSandboxID, false)
 	default:
 		var ok bool
 		if profile, ok = e.repo.Sandbox(wf.SandboxProfileID); !ok {

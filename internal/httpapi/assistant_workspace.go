@@ -123,7 +123,7 @@ func (h *agentToolGateway) callMainBotWorkspace(ctx context.Context, s *AgentToo
 		if json.Unmarshal([]byte(result), &payload) == nil && payload != nil {
 			if wasReclaimed {
 				payload["workspaceRestored"] = true
-				payload["workspaceNotice"] = "原工作区已回收；本次已恢复保存的文件快照。命令执行前会检查并准备当前运行环境，空闲 1 小时后再次回收。"
+				payload["workspaceNotice"] = "原工作区已回收，本次已恢复保存的文件快照。命令执行前会检查并准备当前运行环境。达到空闲时限后会再次回收。"
 			}
 			if len(restoredArtifacts) > 0 {
 				payload["restoredArtifacts"] = restoredArtifacts
