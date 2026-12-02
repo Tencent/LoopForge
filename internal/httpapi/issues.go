@@ -371,8 +371,6 @@ func (h issuesHandlers) issues(c *gin.Context) {
 		}
 		if !found {
 			h.recordIssueOperation(c, &v, "create", "创建需求")
-		} else if detail, changes := issueChangeDetail(existing, v); len(changes) != 0 {
-			h.recordIssueOperation(c, &v, "update", detail, changes...)
 		}
 		var err error
 		if len(files) > 0 {
@@ -381,6 +379,12 @@ func (h issuesHandlers) issues(c *gin.Context) {
 				return
 			}
 			err = h.repo.CreateIssueWithImages(v, images)
+		} else if found {
+			err = h.repo.UpdateIssueWithAudit(v, func(before domain.Issue, after *domain.Issue) {
+				if detail, changes := issueChangeDetail(before, *after); len(changes) != 0 {
+					h.recordIssueOperation(c, after, "update", detail, changes...)
+				}
+			})
 		} else {
 			err = h.repo.PutIssue(v)
 		}
@@ -655,11 +659,7 @@ func issueChangeDetail(before, after domain.Issue) (string, []domain.IssueFieldC
 	change("标题", strings.TrimSpace(before.Title), strings.TrimSpace(after.Title))
 	change("描述", strings.TrimSpace(before.Description), strings.TrimSpace(after.Description))
 	change("责任人", assignee(before), assignee(after))
-	// A requirement that stays without a LOOP drops any workflowId on save,
-	// so only a write that actually binds a LOOP records one.
-	if before.WorkflowID != after.WorkflowID && after.WorkflowID != "" && !after.WithoutSOP() {
-		change("关联 LOOP", before.WorkflowID, after.WorkflowID)
-	}
+	change("关联 LOOP", before.WorkflowID, after.WorkflowID)
 	change("统计关联 TAPD ID", before.TapdID, after.TapdID)
 	change("继续开发分支", branch(before.BaseBranch), branch(after.BaseBranch))
 	if !slices.Equal(before.RepositoryIDs, after.RepositoryIDs) || before.RepositoryID != after.RepositoryID {

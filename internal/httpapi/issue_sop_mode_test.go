@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net/http"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"agentflow/internal/domain"
@@ -152,25 +153,30 @@ func TestRequirementWithoutSOPEditAuditMatchesStoredLOOP(t *testing.T) {
 	}
 	e := engine.New(st, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces")))
 	h := New(st, e, tracker.NewService(), "", "")
-	lastDetail := func(issue domain.Issue) string {
+	checkChanges := func(issue domain.Issue, want ...domain.IssueFieldChange) {
+		t.Helper()
 		if len(issue.Operations) == 0 {
-			return ""
+			t.Fatal("missing audit event")
 		}
-		return issue.Operations[len(issue.Operations)-1].Detail
+		op := issue.Operations[len(issue.Operations)-1]
+		if op.Action != "update" || !slices.Equal(op.Changes, want) {
+			t.Fatalf("audit %q: got %+v, want %+v", op.Detail, op.Changes, want)
+		}
 	}
 
 	none := requestJSON[domain.Issue](t, h, http.MethodPost, "/api/issues", map[string]any{
 		"projectId": "sop-audit", "title": "先不走 LOOP", "kind": "requirement", "sopMode": "none",
 	}, http.StatusOK)
 	echoed := requestJSON[domain.Issue](t, h, http.MethodPut, "/api/issues", map[string]any{
-		"id": none.ID, "projectId": "sop-audit", "title": "先不走 LOOP", "sopMode": "none", "workflowId": "sop-audit-chosen", "priority": "high",
+		"id": none.ID, "projectId": "sop-audit", "title": "先不走 LOOP", "sopMode": "none", "workflowId": "sop-audit-chosen", "automationState": "eligible", "priority": "high",
 	}, http.StatusOK)
 	if echoed.SOPMode != domain.IssueSOPNone || echoed.WorkflowID != "" {
 		t.Fatalf("an echoed sopMode=none keeps the requirement without a LOOP: %+v", echoed)
 	}
-	if detail := lastDetail(echoed); detail != "优先级 medium → high" {
-		t.Fatalf("audit must record only what was stored, got %q", detail)
+	if echoed.AutomationState != "ignored" {
+		t.Fatalf("unbound issue became schedulable: %q", echoed.AutomationState)
 	}
+	checkChanges(echoed, domain.IssueFieldChange{Field: "优先级", Before: "medium", After: "high"})
 
 	bound := requestJSON[domain.Issue](t, h, http.MethodPut, "/api/issues", map[string]any{
 		"id": none.ID, "projectId": "sop-audit", "title": "先不走 LOOP", "sopMode": "sop", "workflowId": "sop-audit-chosen", "automationState": "", "priority": "high",
@@ -178,7 +184,11 @@ func TestRequirementWithoutSOPEditAuditMatchesStoredLOOP(t *testing.T) {
 	if bound.SOPMode != "" || bound.WorkflowID != "sop-audit-chosen" || bound.AutomationState != "eligible" {
 		t.Fatalf("sopMode=sop with a chosen LOOP must bind that LOOP and rejoin scheduled claims: %+v", bound)
 	}
-	if detail := lastDetail(bound); detail != "关联 LOOP 未设置 → sop-audit-chosen\n定时 LOOP 不参与 → 参与" {
-		t.Fatalf("binding a LOOP must be audited, got %q", detail)
+	checkChanges(bound, domain.IssueFieldChange{Field: "关联 LOOP", After: "sop-audit-chosen"}, domain.IssueFieldChange{Field: "定时 LOOP", Before: "不参与", After: "参与"})
+	removed := requestJSON[domain.Issue](t, h, http.MethodPut, "/api/issues", map[string]any{"id": none.ID, "projectId": "sop-audit", "title": "先不走 LOOP", "sopMode": "none", "priority": "high"}, http.StatusOK)
+	if removed.WorkflowID != "" || !removed.WithoutSOP() || removed.AutomationState != "ignored" {
+		t.Fatal("removing the binding did not put the requirement back into no-LOOP mode")
 	}
+	checkChanges(removed, domain.IssueFieldChange{Field: "关联 LOOP", Before: "sop-audit-chosen"}, domain.IssueFieldChange{Field: "定时 LOOP", Before: "参与", After: "不参与"})
+
 }

@@ -107,6 +107,17 @@ test('editing a no-LOOP requirement binds the LOOP the user picks', async (t) =>
   $('#issueForm [name="workflowId"]').value = workflowId;
   // dispatchIssue now stops at the preflight confirmation dialog: fire it, let
   // the confirm modal settle, then click through like the drawer case above.
+  const dispatchCount = () => app.router.calls.filter((c) => c.path.endsWith('/dispatch')).length;
+  const priorDispatches = dispatchCount();
+  const cancelled = app.evaluate(`dispatchIssue()`);
+  await settle(3);
+  assert.ok($('#confirmModal').classList.contains('open'), 'dispatch waits for confirmation');
+  $('#confirmCancelBtn').click();
+  await cancelled;
+  assert.equal(dispatchCount(), priorDispatches, 'cancelling keeps the issue saved without starting a run');
+
+  open();
+  $('#issueForm [name="workflowId"]').value = workflowId;
   const dispatched = app.evaluate(`dispatchIssue()`);
   await settle(6);
   assert.equal(putBodies.at(-1).sopMode, 'sop', 'starting with a picked LOOP saves the LOOP choice first');
