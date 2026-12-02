@@ -461,3 +461,107 @@ func TestProjectAssetBundleImportValidatesLikeASave(t *testing.T) {
 		t.Fatalf("imported preview LOOP has no build node: %+v", stored.Nodes)
 	}
 }
+
+// An imported LOOP routes artifact edges through role-level contracts and
+// enforces the designer's reject-target topology: the platform's own export
+// of a legal LOOP must import back, while hand-edited bundles that a designer
+// save would refuse stay refused.
+func TestProjectAssetBundleImportResolvesRoleArtifactsAndRejectTargets(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	store := f.s
+	save := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(store.PutProject(domain.Project{ID: "bundle-routing", Name: "Routing", OwnerID: f.user.ID}))
+	save(store.PutProject(domain.Project{ID: "bundle-routing-copy", Name: "Routing copy", OwnerID: f.user.ID}))
+	role := domain.AgentDefinition{
+		ID: "reporter", Name: "Reporter", ProjectID: "bundle-routing", ExecutorID: "codebuddy",
+		ArtifactOutputs: []domain.ArtifactContract{{Name: "report", Path: "report.md"}},
+	}
+	save(store.PutAgent(role))
+	workflow := domain.WorkflowDefinition{
+		ID: "report-loop", Name: "Report LOOP", ProjectID: "bundle-routing", AutoSelectSandbox: true,
+		Nodes: []domain.WorkflowNode{
+			{ID: "write", Name: "Write", Type: "agent", AgentID: "reporter", DefaultTarget: "fail"},
+			{ID: "pass", Name: "Pass", Type: "script", Script: "echo pass", OnFailure: "reject", RejectTo: "write"},
+			{ID: "fail", Name: "Fail", Type: "script", Script: "echo fail"},
+		},
+		Edges: []domain.WorkflowEdge{
+			{ID: "e-final", Source: "write", Target: "pass", When: "success",
+				Condition: &domain.WorkflowCondition{Type: "artifact", Artifact: "report", Pointer: "/kind", Equals: json.RawMessage(`"final"`)}},
+			{ID: "e-fallback", Source: "write", Target: "fail", When: "success"},
+		},
+	}
+	// The designer accepts the LOOP: the edge resolves the role-level contract.
+	res := cvBRequest(t, f, "PUT", "/api/workflows", workflow, true)
+	if res.Code != http.StatusOK {
+		t.Fatalf("designer save rejected the role-artifact LOOP: %d %s", res.Code, res.Body.String())
+	}
+	// The platform's own export of that LOOP must import back into a project.
+	res = cvBRequest(t, f, "POST", "/api/projects/bundle-routing/asset-bundles/export", map[string]any{
+		"assets": []domain.BundleAssetRef{{Kind: "sop", ID: "report-loop"}, {Kind: "agent", ID: "reporter"}},
+	}, true)
+	if res.Code != http.StatusOK {
+		t.Fatalf("export: %d %s", res.Code, res.Body.String())
+	}
+	var bundle domain.ProjectAssetBundle
+	if err := json.Unmarshal(res.Body.Bytes(), &bundle); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"preview", "import"} {
+		res := cvBRequest(t, f, "POST", "/api/projects/bundle-routing-copy/asset-bundles/"+action, bundle, true)
+		if res.Code != http.StatusOK && res.Code != http.StatusCreated {
+			t.Fatalf("%s rejected the platform's own export: %d %s", action, res.Code, res.Body.String())
+		}
+	}
+	// A hand-edited bundle that drops the role-level contract is refused, and
+	// so is the same edit in the designer: the contract stays identical.
+	roleLost := role
+	roleLost.ArtifactOutputs = nil
+	save(store.PutAgent(roleLost))
+	res = cvBRequest(t, f, "PUT", "/api/workflows", workflow, true)
+	if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "undeclared artifact") {
+		t.Fatalf("designer must refuse the lost contract: %d %s", res.Code, res.Body.String())
+	}
+	bundle.Agents[0].ArtifactOutputs = nil
+	for _, action := range []string{"preview", "import"} {
+		res := cvBRequest(t, f, "POST", "/api/projects/bundle-routing-copy/asset-bundles/"+action, bundle, true)
+		if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "undeclared artifact") {
+			t.Fatalf("%s must refuse the lost contract like a save: %d %s", action, res.Code, res.Body.String())
+		}
+	}
+	// A reject target outside the strict upstream is refused on import, with
+	// the same message a designer save produces.
+	rejectBundle := domain.ProjectAssetBundle{
+		Format: domain.ProjectAssetBundleFormat,
+		Agents: []domain.AgentDefinition{role},
+		Workflows: []domain.WorkflowDefinition{{
+			ID: "reject-loop", Name: "Reject LOOP", AutoSelectSandbox: true,
+			Nodes: []domain.WorkflowNode{
+				{ID: "write", Name: "Write", Type: "agent", AgentID: "reporter", OnFailure: "reject", RejectTo: "done"},
+				{ID: "done", Name: "Done", Type: "script", Script: "echo done"},
+			},
+			Edges: []domain.WorkflowEdge{{ID: "e1", Source: "write", Target: "done", When: "success"}},
+		}},
+	}
+	rejectWorkflow := rejectBundle.Workflows[0]
+	rejectWorkflow.ProjectID = "bundle-routing"
+	res = cvBRequest(t, f, "PUT", "/api/workflows", rejectWorkflow, true)
+	if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "只能打回到上游节点") {
+		t.Fatalf("designer must refuse the downstream reject target: %d %s", res.Code, res.Body.String())
+	}
+	for _, action := range []string{"preview", "import"} {
+		res := cvBRequest(t, f, "POST", "/api/projects/bundle-routing-copy/asset-bundles/"+action, rejectBundle, true)
+		if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "只能打回到上游节点") {
+			t.Fatalf("%s must refuse the downstream reject target like a save: %d %s", action, res.Code, res.Body.String())
+		}
+	}
+	for _, stored := range store.Workflows() {
+		if stored.ProjectID == "bundle-routing-copy" && stored.ID == "reject-loop" {
+			t.Fatal("a refused bundle saved LOOP reject-loop")
+		}
+	}
+}

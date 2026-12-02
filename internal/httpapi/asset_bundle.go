@@ -91,7 +91,7 @@ func (h *assetBundleHandlers) importBundle(c *gin.Context, save bool) {
 		}
 	}
 	for i := range bundle.Workflows {
-		workflow, err := validateBundleWorkflow(bundle.Workflows[i])
+		workflow, err := validateBundleWorkflow(bundle.Agents, bundle.Workflows[i])
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
@@ -122,9 +122,11 @@ func (h *assetBundleHandlers) importBundle(c *gin.Context, save bool) {
 // validateBundleWorkflow holds an imported LOOP to the same contract as a
 // LOOP saved in the designer (PUT /api/workflows): a supported preview CLI, a
 // valid preview contract with its build node attached, preparation and metric
-// stage rules, and the runtime graph checks. Without it a hand-edited or
-// cross-version bundle could store a LOOP the editor itself would reject.
-func validateBundleWorkflow(workflow domain.WorkflowDefinition) (domain.WorkflowDefinition, error) {
+// stage rules, the runtime graph checks with artifact edge conditions
+// resolved against the bundle's own roles, and the reject-target topology
+// rules. Without it a hand-edited or cross-version bundle could store a LOOP
+// the editor itself would reject.
+func validateBundleWorkflow(agents []domain.AgentDefinition, workflow domain.WorkflowDefinition) (domain.WorkflowDefinition, error) {
 	if id := workflow.Preview.SelectedExecutorID(); workflow.Preview.Static() && id != "" {
 		if _, supported := repo.BuiltInExecutor(id); !supported {
 			return workflow, errors.New("前端预览使用了不支持的 CLI：" + id)
@@ -146,7 +148,16 @@ func validateBundleWorkflow(workflow domain.WorkflowDefinition) (domain.Workflow
 	if strings.TrimSpace(graph.SandboxProfileID) == "" {
 		graph.SandboxProfileID = repo.DefaultSandboxProfileID
 	}
-	return workflow, engine.ValidateWorkflowGraph(graph)
+	if err := engine.ValidateWorkflowGraphWithAgents(agents, graph); err != nil {
+		return workflow, err
+	}
+	// The built-in baseline-align LOOP reworks its resolver in place.
+	if workflow.ID != engine.BaselineAlignWorkflowID {
+		if err := domain.ValidateWorkflowRejectTargets(workflow); err != nil {
+			return workflow, err
+		}
+	}
+	return workflow, nil
 }
 
 func readAssetBundleJSON(c *gin.Context, value any, limit int64) bool {
