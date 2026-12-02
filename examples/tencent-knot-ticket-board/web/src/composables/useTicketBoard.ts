@@ -14,7 +14,7 @@ const page = ref(1)
 const pageSize = PAGE_SIZE
 const items = ref<Ticket[]>([])
 const total = ref(0)
-const counts = ref<Record<Status, number>>({ pending: 0, processing: 0, resolved: 0 })
+const counts = ref<Record<Status, number | null>>({ pending: null, processing: null, resolved: null })
 const loading = ref(false)
 const error = ref<string | null>(null)
 
@@ -29,6 +29,11 @@ async function fetchList(): Promise<void> {
     if (requestId !== listReqId) return
     items.value = Array.isArray(result.items) ? result.items : []
     total.value = Number.isFinite(result.total) ? result.total : 0
+    const lastPage = Math.max(1, Math.ceil(total.value / pageSize))
+    if (page.value > lastPage) {
+      page.value = lastPage
+      return fetchList()
+    }
     error.value = null
   } catch (cause) {
     if (requestId !== listReqId) return
@@ -50,7 +55,7 @@ async function fetchCounts(): Promise<void> {
   )
   if (requestId !== countReqId) return
   for (const [status, value] of pairs) {
-    if (value !== null && Number.isFinite(value)) counts.value[status] = value
+    counts.value[status] = value !== null && Number.isFinite(value) ? value : null
   }
 }
 

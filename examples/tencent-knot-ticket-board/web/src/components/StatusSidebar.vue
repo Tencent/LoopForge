@@ -2,7 +2,7 @@
 import { STATUS_META, STATUS_ORDER } from '../constants'
 import type { Status } from '../types'
 
-defineProps<{ active: Status; counts: Record<Status, number> }>()
+defineProps<{ active: Status; counts: Record<Status, number | null> }>()
 const emit = defineEmits<{ select: [status: Status] }>()
 </script>
 

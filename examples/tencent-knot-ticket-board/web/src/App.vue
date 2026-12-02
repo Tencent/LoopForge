@@ -52,7 +52,7 @@ onMounted(() => { void refreshBoard() })
       <StatusSidebar :active="activeStatus" :counts="counts" @select="setStatus" />
       <section class="list-panel" aria-label="工单列表">
         <ErrorBar v-if="error" :message="error" @retry="retry" />
-        <TicketList :items="items" :loading="loading" @open="openDrawer" @create="openCreate" />
+        <TicketList v-if="!error || items.length > 0" :items="items" :loading="loading" @open="openDrawer" @create="openCreate" />
         <Pagination :page="page" :page-size="pageSize" :total="total" @change="setPage" />
       </section>
     </main>

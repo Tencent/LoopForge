@@ -232,3 +232,21 @@ test('终态不可再变更：已解决→处理中 → 409', async () => {
     .send({ status: '处理中' });
   assert.equal(res.status, 409);
 });
+
+test('连接池排满时在限定时间内返回 503，释放连接后恢复', async () => {
+  const pool = db.getPool();
+  const held = await Promise.all(Array.from({ length: config.db.connectionLimit }, () => pool.getConnection()));
+  try {
+    await request(app).get('/api/ready').timeout(4500).expect(503);
+  } finally {
+    for (const connection of held) connection.release();
+  }
+  await request(app).get('/api/ready').expect(200);
+});
+
+test('分页超过总数时仍返回正确 total 和空数组', async () => {
+  await createTicket();
+  const result = await request(app).get('/api/tickets').query({page: 1000000, pageSize: 100}).expect(200);
+  assert.equal(result.body.total, 1);
+  assert.deepEqual(result.body.items, []);
+});

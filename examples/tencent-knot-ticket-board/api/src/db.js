@@ -23,11 +23,46 @@ function createPool(dbConfig) {
     connectTimeout: 5000,
     namedPlaceholders: false,
   });
+  pool.on('connection', connection => {
+    connection.query("SET SESSION time_zone = '+00:00', innodb_lock_wait_timeout = 5, max_execution_time = 5000", error => {
+      if (error) connection.destroy();
+    });
+  });
   return pool;
 }
 
 function getPool() {
   return pool;
+}
+
+// mysql2 limits the queue length but doesn't time out a queued acquisition.
+function acquireConnection() {
+  return new Promise((resolve, reject) => {
+    let expired = false;
+    const timer = setTimeout(() => {
+      expired = true;
+      reject(Errors.dependencyUnavailable());
+    }, 2000);
+    pool.getConnection().then(conn => {
+      clearTimeout(timer);
+      if (expired) conn.release();
+      else resolve(conn);
+    }, error => {
+      clearTimeout(timer);
+      reject(wrapDbError(error));
+    });
+  });
+}
+
+async function withConnection(work) {
+  const conn = await acquireConnection();
+  try {
+    return await work(conn);
+  } catch (error) {
+    throw wrapDbError(error);
+  } finally {
+    conn.release();
+  }
 }
 
 // 应用启动时执行幂等 DDL（CREATE TABLE IF NOT EXISTS）。
@@ -42,7 +77,7 @@ async function bootstrap() {
     .split(';')
     .map((s) => s.trim())
     .filter((s) => s.length > 0);
-  const conn = await pool.getConnection();
+  const conn = await acquireConnection();
   try {
     for (const stmt of statements) {
       await conn.query(stmt);
@@ -57,7 +92,8 @@ function wrapDbError(err) {
   if (err && (err.code === 'ECONNREFUSED' || err.code === 'ETIMEDOUT' ||
       err.code === 'PROTOCOL_CONNECTION_LOST' || err.code === 'ER_BAD_DB_ERROR' ||
       err.code === 'ER_ACCESS_DENIED_ERROR' || err.code === 'ENOTFOUND' ||
-      err.code === 'EHOSTUNREACH')) {
+      err.code === 'EHOSTUNREACH' || err.code === 'ER_LOCK_WAIT_TIMEOUT' ||
+      err.code === 'ER_QUERY_TIMEOUT' || err.message === 'Queue limit reached.')) {
     return Errors.dependencyUnavailable();
   }
   return err;
@@ -65,24 +101,22 @@ function wrapDbError(err) {
 
 // A1 创建工单
 async function createTicket({ title, description, priority, submitter, status }) {
-  try {
-    const [result] = await pool.execute(
+  return withConnection(async conn => {
+    const [result] = await conn.execute(
       'INSERT INTO tickets (title, description, priority, status, submitter) VALUES (?, ?, ?, ?, ?)',
       [title, description, priority, status, submitter]
     );
-    const [rows] = await pool.execute(
+    const [rows] = await conn.execute(
       'SELECT created_at FROM tickets WHERE id = ?',
       [result.insertId]
     );
     return { id: Number(result.insertId), createdAt: rows[0].created_at };
-  } catch (err) {
-    throw wrapDbError(err);
-  }
+  });
 }
 
 // A2 列表：COUNT 与列表置于同一事务一致快照，避免 total/items 漂移。
 async function listTickets({ status, priority, page, pageSize }) {
-  const conn = await pool.getConnection().catch((e) => { throw wrapDbError(e); });
+  const conn = await acquireConnection();
   try {
     await conn.beginTransaction();
     const where = [];
@@ -94,6 +128,10 @@ async function listTickets({ status, priority, page, pageSize }) {
     const [countRows] = await conn.execute(`SELECT COUNT(*) AS total FROM tickets ${clause}`, params);
     const total = Number(countRows[0].total);
     const offset = (page - 1) * pageSize;
+    if (offset >= total) {
+      await conn.commit();
+      return { total, items: [], page, pageSize };
+    }
     const [items] = await conn.execute(
       `SELECT id, title, description, priority, status, submitter, created_at
        FROM tickets ${clause}
@@ -113,22 +151,20 @@ async function listTickets({ status, priority, page, pageSize }) {
 
 // A3 详情
 async function getTicketById(id) {
-  try {
-    const [rows] = await pool.execute(
+  return withConnection(async conn => {
+    const [rows] = await conn.execute(
       'SELECT id, title, description, priority, status, submitter, created_at FROM tickets WHERE id = ?',
       [id]
     );
     return rows.length ? rows[0] : null;
-  } catch (err) {
-    throw wrapDbError(err);
-  }
+  });
 }
 
 // A4 状态流转：事务内 SELECT ... FOR UPDATE 行锁 → transition → UPDATE → COMMIT。
 // 返回 { kind: 'NOT_FOUND' } | { kind: 'CONFLICT', current, target } |
 //        { kind: 'BAD_REQUEST' } | { kind: 'OK', ticket }
 async function transitionTicket(id, target, transitionFn) {
-  const conn = await pool.getConnection().catch((e) => { throw wrapDbError(e); });
+  const conn = await acquireConnection();
   try {
     await conn.beginTransaction();
     const [rows] = await conn.execute('SELECT * FROM tickets WHERE id = ? FOR UPDATE', [id]);
@@ -155,12 +191,10 @@ async function transitionTicket(id, target, transitionFn) {
 
 // /api/ready 就绪检查：执行 SELECT 1
 async function ping() {
-  try {
-    await pool.execute('SELECT 1');
+  return withConnection(async conn => {
+    await conn.execute('SELECT 1');
     return true;
-  } catch (err) {
-    throw wrapDbError(err);
-  }
+  });
 }
 
 module.exports = {
