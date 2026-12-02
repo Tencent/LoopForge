@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"log"
 	"net/http"
 	"os"
 	"strconv"
@@ -60,8 +61,16 @@ func (h *tokenHandlers) userAccessAuth() gin.HandlerFunc {
 		// key, login-gated tools (runs_cancel, etc.) see an anonymous
 		// call and return 请先登录 even though the outer /mcp or generation
 		// request was authenticated via cookie.
-		user, ok := h.requestUser(c.Request, true)
+		user, ok, err := h.accessUser(c.Request)
 		if authRequired() && protectedAccessPath(c.Request.URL.Path) && !ok {
+			if err != nil {
+				// A database failure is not a bad credential: answer 503 so
+				// clients retry instead of discarding a valid token.
+				log.Printf("[auth] api token lookup failed for %s: %v", c.Request.URL.Path, err)
+				c.JSON(http.StatusServiceUnavailable, map[string]string{"error": "authentication temporarily unavailable"})
+				c.Abort()
+				return
+			}
 			c.Header("WWW-Authenticate", `Bearer realm="AgentFlow"`)
 			c.JSON(http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 			c.Abort()
@@ -131,15 +140,8 @@ func (d deps) requestUser(r *http.Request, allowBearer bool) (*auth.User, bool) 
 	}
 	if allowBearer {
 		if raw, ok := bearerToken(r); ok {
-			sum := sha256.Sum256([]byte(raw))
-			token, valid := d.repo.ActiveAPITokenByHash(hex.EncodeToString(sum[:]), time.Now().UTC())
-			if valid {
-				// A 停用 account's API tokens stop working with its sessions.
-				if stored, exists := d.repo.User(token.UserID); exists && !stored.Disabled() {
-					return domainUserToAuth(stored), true
-				}
-			}
-			return nil, false
+			user, ok, _ := d.bearerUser(raw)
+			return user, ok
 		}
 	}
 	cookie, err := r.Cookie(authCookieName)
@@ -166,6 +168,34 @@ func (d deps) requestUser(r *http.Request, allowBearer bool) (*auth.User, bool) 
 		user.DeptName = stored.DeptName
 	}
 	return user, true
+}
+
+// accessUser is requestUser(r, true) for userAccessAuth: it also reports a
+// failed API token lookup instead of treating it like an invalid token.
+func (d deps) accessUser(r *http.Request) (*auth.User, bool, error) {
+	if current, ok := r.Context().Value(requestUserContextKey{}).(*auth.User); ok && current != nil && !current.IsGuest {
+		return current, true, nil
+	}
+	if raw, ok := bearerToken(r); ok {
+		return d.bearerUser(raw)
+	}
+	user, ok := d.requestUser(r, false)
+	return user, ok, nil
+}
+
+// bearerUser resolves a user API token. err is non-nil only when the token
+// lookup itself failed.
+func (d deps) bearerUser(raw string) (*auth.User, bool, error) {
+	sum := sha256.Sum256([]byte(raw))
+	token, valid, err := d.repo.ActiveAPITokenByHash(hex.EncodeToString(sum[:]), time.Now().UTC())
+	if err != nil || !valid {
+		return nil, false, err
+	}
+	// A 停用 account's API tokens stop working with its sessions.
+	if stored, exists := d.repo.User(token.UserID); exists && !stored.Disabled() {
+		return domainUserToAuth(stored), true, nil
+	}
+	return nil, false, nil
 }
 
 func bearerToken(r *http.Request) (string, bool) {

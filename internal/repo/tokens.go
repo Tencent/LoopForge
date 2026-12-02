@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+
+	"gorm.io/gorm"
 )
 
 // APITokens returns every token owned by a user, including revoked tokens so
@@ -43,15 +45,19 @@ func (r *TokensRepo) PutAPIToken(token domain.APIToken) error {
 
 // ActiveAPITokenByHash validates a token hash and updates last_used_at at most
 // once every five minutes to avoid turning every API call into a database write.
-func (r *TokensRepo) ActiveAPITokenByHash(hash string, now time.Time) (domain.APIToken, bool) {
+// A non-nil error means the lookup itself failed, not that the token is invalid.
+func (r *TokensRepo) ActiveAPITokenByHash(hash string, now time.Time) (domain.APIToken, bool, error) {
 	hash = strings.TrimSpace(hash)
 	if hash == "" {
-		return domain.APIToken{}, false
+		return domain.APIToken{}, false, nil
 	}
 	var row apiTokenRow
 	if err := r.DB.Where("token_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)", hash, now).
 		Take(&row).Error; err != nil {
-		return domain.APIToken{}, false
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return domain.APIToken{}, false, nil
+		}
+		return domain.APIToken{}, false, err
 	}
 	token := row.toDomain()
 	if token.LastUsedAt == nil || now.Sub(*token.LastUsedAt) >= 5*time.Minute {
@@ -62,7 +68,7 @@ func (r *TokensRepo) ActiveAPITokenByHash(hash string, now time.Time) (domain.AP
 			token.LastUsedAt = &used
 		}
 	}
-	return token, true
+	return token, true, nil
 }
 
 func (r *TokensRepo) RevokeAPIToken(id string, userID int64, now time.Time) bool {
