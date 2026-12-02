@@ -951,7 +951,7 @@ paths:
       tags: [Assistant]
       operationId: getAssistantRunCompletions
       summary: List completion reports for LOOPs launched from this conversation
-      description: Returns the last 30 terminal run reports in chronological order. Requires access to the conversation's project.
+      description: Returns the last 30 terminal run reports in chronological order. Project conversations require project access and personal conversations require ownership.
       responses:
         "200":
           description: Reports for the originating conversation
@@ -963,6 +963,7 @@ paths:
                   type: object
                   properties:
                     runId: {type: string}
+                    runAvailable: {type: boolean}
                     sequence: {type: integer}
                     workflowName: {type: string}
                     status: {type: string, enum: [succeeded, failed, cancelled]}

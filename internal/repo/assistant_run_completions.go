@@ -14,11 +14,11 @@ import (
 )
 
 type assistantRunCompletionRow struct {
-	SessionID  string `gorm:"primaryKey;size:191;index:idx_assistant_run_completion_time,priority:1"`
+	SessionID  string `gorm:"primaryKey;size:64;index:idx_assistant_run_completion_time,priority:1"`
 	RunID      string `gorm:"primaryKey;size:64"`
 	Sequence   int64  `gorm:"primaryKey;autoIncrement:false"`
 	OwnerID    int64
-	ProjectID  string    `gorm:"size:191"`
+	ProjectID  string    `gorm:"size:64"`
 	FinishedAt time.Time `gorm:"index:idx_assistant_run_completion_time,priority:2"`
 	Payload    []byte    `gorm:"type:json"`
 }
@@ -45,7 +45,7 @@ func (r *AssistantRepo) recordRunCompletion(tx *gorm.DB, run domain.Run, event d
 		return nil
 	}
 	var session assistantSessionRow
-	err := r.locking(tx.Select("id").Where("id = ? AND user_id = ? AND project_id = ?", origin.SessionID, origin.OwnerID, exec.ProjectID)).Take(&session).Error
+	err := r.locking(tx.Select("id").Where("id = ? AND user_id = ? AND COALESCE(project_id, '') = ?", origin.SessionID, origin.OwnerID, exec.ProjectID)).Take(&session).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil
 	}
@@ -88,12 +88,18 @@ func (r *AssistantRepo) recordRunCompletion(tx *gorm.DB, run domain.Run, event d
 
 func (r *AssistantRepo) AssistantRunCompletions(ctx context.Context, session domain.AssistantSession) ([]domain.AssistantRunCompletion, error) {
 	out := []domain.AssistantRunCompletion{}
-	if session.ProjectID == "" || session.RunID != "" || session.Shared {
+	if session.RunID != "" || session.Shared {
 		return out, nil
 	}
-	var rows []assistantRunCompletionRow
-	if err := r.DB.WithContext(ctx).Select("payload").Where("session_id = ? AND owner_id = ? AND project_id = ?", session.ID, session.UserID, session.ProjectID).
-		Order("finished_at DESC, run_id DESC, sequence DESC").Limit(30).Find(&rows).Error; err != nil {
+	var rows []struct {
+		Payload      []byte
+		RunAvailable bool
+	}
+	if err := r.DB.WithContext(ctx).Table("assistant_run_completions AS report").
+		Select("report.payload, runs.id IS NOT NULL AS run_available").
+		Joins("LEFT JOIN runs ON runs.id = report.run_id").
+		Where("report.session_id = ? AND report.owner_id = ? AND report.project_id = ?", session.ID, session.UserID, session.ProjectID).
+		Order("report.finished_at DESC, report.run_id DESC, report.sequence DESC").Limit(30).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	for _, row := range rows {
@@ -101,6 +107,7 @@ func (r *AssistantRepo) AssistantRunCompletions(ctx context.Context, session dom
 		if err := json.Unmarshal(row.Payload, &completion); err != nil {
 			return nil, err
 		}
+		completion.RunAvailable = row.RunAvailable
 		out = append(out, completion)
 	}
 	slices.Reverse(out)

@@ -58,6 +58,7 @@ type AssistantRunOrigin struct {
 
 type AssistantRunCompletion struct {
 	RunID        string    `json:"runId"`
+	RunAvailable bool      `json:"runAvailable"`
 	Sequence     int64     `json:"sequence"`
 	WorkflowName string    `json:"workflowName"`
 	Status       string    `json:"status"`

@@ -13,7 +13,11 @@ func (h *assistantHandlers) sessionRunCompletions(c *gin.Context) {
 		return
 	}
 	session, ok := h.repo.AssistantSessionMetadata(c.Param("id"))
-	if !ok || session.ProjectID == "" || session.RunID != "" || session.Shared || !h.workbenchProjectAllowed(c, session.ProjectID, user.ID) {
+	allowed := session.UserID == user.ID
+	if session.ProjectID != "" {
+		allowed = h.workbenchProjectAllowed(c, session.ProjectID, user.ID)
+	}
+	if !ok || session.RunID != "" || session.Shared || !allowed {
 		c.JSON(http.StatusNotFound, gin.H{"error": "对话不存在"})
 		return
 	}

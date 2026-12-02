@@ -30,9 +30,11 @@ export default function RunCompletionNotices({ sessionId }) {
         <article className="run-alert is-settled" key={`${report.runId}:${report.sequence}`}>
           <div className="run-alert-title-row">
             <strong>{report.workflowName || "LOOP"} · {loopRunStatusLabel(report)}</strong>
-            <button type="button" className="run-completion-link" onClick={() => openLoopRun(report.runId)}>
-              查看运行
-            </button>
+            {report.runAvailable ? (
+              <button type="button" className="run-completion-link" onClick={() => openLoopRun(report.runId)}>
+                查看运行
+              </button>
+            ) : null}
           </div>
           <div className="run-alert-meta">主 Agent · {new Date(report.finishedAt).toLocaleString()}</div>
           <div className="run-alert-reason">

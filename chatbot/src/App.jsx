@@ -2608,7 +2608,7 @@ export default function App() {
               }} />
               {!chat.local && !chat.busy && chat.generation?.failure && !messages.some((m) => m.generationId === chat.generation.id && m.failure) ? <GenerationDiagnostics sessionId={chat.session?.id} generationId={chat.generation.id} failure={chat.generation.failure} onCLIInstall={chat.adoptCLIInstall} readOnly={chat.readOnly} /> : null}
               {!chat.local && !chat.readOnly && !chat.busy && chat.generation?.id && chat.generation.status === "cancelled" && !chat.generation.failure && !messages.some((m) => m.generationId === chat.generation.id) ? <GenerationDiagnostics sessionId={chat.session?.id} generationId={chat.generation.id} compact /> : null}
-              {!chat.local && !chat.readOnly && chat.session?.id === chat.activeId && chat.session?.projectId && !chat.session?.runId ? (
+              {!chat.local && !chat.readOnly && chat.session?.id && chat.session.id === chat.activeId && !chat.session.runId ? (
                 <RunCompletionNotices key={chat.session.id} sessionId={chat.session.id} />
               ) : null}
               <RunAlerts

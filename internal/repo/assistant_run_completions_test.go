@@ -38,7 +38,7 @@ func TestRunCompletionIsKeptForItsOriginatingConversation(t *testing.T) {
 		}
 	}
 	reports, err := store.AssistantRunCompletions(t.Context(), source)
-	if err != nil || len(reports) != 1 || reports[0].RunID != run.ID || reports[0].Completed != 1 ||
+	if err != nil || len(reports) != 1 || reports[0].RunID != run.ID || !reports[0].RunAvailable || reports[0].Completed != 1 ||
 		reports[0].Skipped != 1 || reports[0].Total != 2 || reports[0].Result != "Generated the example report" {
 		t.Fatalf("originating conversation reports = %+v, err = %v", reports, err)
 	}
@@ -48,5 +48,11 @@ func TestRunCompletionIsKeptForItsOriginatingConversation(t *testing.T) {
 	stored, ok := store.AssistantSession(source.UserID, source.ID)
 	if !ok || len(stored.Messages) != 1 || stored.Messages[0].Content != source.Messages[0].Content {
 		t.Fatalf("stored conversation was replaced: %+v", stored.Messages)
+	}
+	if err := store.DeleteRun(run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if reports, err = store.AssistantRunCompletions(t.Context(), source); err != nil || len(reports) != 1 || reports[0].RunAvailable {
+		t.Fatalf("historical reports after run deletion = %+v, err = %v", reports, err)
 	}
 }

@@ -44,15 +44,12 @@ func requestConversation(d *deps, r *http.Request, userID int64, projectID strin
 }
 
 func dispatchConversation(d *deps, r *http.Request, userID int64, projectID string) (*domain.AssistantRunOrigin, string) {
-	if projectID == "" {
-		return nil, ""
-	}
 	session, ok := requestConversation(d, r, userID, projectID)
 	if !ok || session.Archived {
 		return nil, ""
 	}
 	origin := &domain.AssistantRunOrigin{SessionID: session.ID, OwnerID: session.UserID}
-	if session.WorkspaceRunID != "" {
+	if projectID != "" && session.WorkspaceRunID != "" {
 		if run, ok := d.repo.RunState(session.WorkspaceRunID); ok && run.IsWorkspace() && conversationMayBind(session, run, projectID) {
 			return origin, run.ID
 		}
