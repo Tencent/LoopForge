@@ -29,7 +29,7 @@ function element(value = "") {
 const elements = {};
 for (const id of [
   "reqRepository", "reqBaseBranch", "reqBaseBranchHint", "requirementModal", "reqRepoChip", "reqRepoChipLabel",
-  "chatInput", "reqComposerHint", "reqWorkflow",
+  "reqTitle", "chatInput", "reqComposerHint", "reqWorkflow",
   "importTAPDModal", "importTAPDURL", "importTAPDWorkflow",
   "importTAPDRepository", "importTAPDBaseBranch", "importTAPDBaseBranchHint", "importTAPDRepositoryBranches", "confirmImportTAPD",
 ]) elements["#" + id] = element();
@@ -58,7 +58,7 @@ const ctx = {
     ctx.renderReqRepositoryPicker();
   },
   projectTAPDReady: () => true,
-  renderIssues: () => {}, openIssueDetail: (id, tab) => opened.push([id, tab || ""]), openIssueInChat: issue => chats.push(issue.id),
+  renderIssues: () => {}, openIssueDetail: (id, tab) => opened.push([id, tab || ""]), openIssueInChat: (issue, opts) => chats.push([issue.id, opts?.intent || ""]),
   toast: message => notices.push(message),
   api: async (url, init) => {
     const body = JSON.parse(init.body);
@@ -69,8 +69,8 @@ const ctx = {
 vm.createContext(ctx);
 load(ctx, [
   "updateIssueBaseBranchInput", "reqProjectRepositories", "selectedReqRepositoryIds", "selectedReqRepositoryId", "selectedReqBaseBranch",
-  "renderReqRepositoryPicker", "syncReqBaseBranch", "setReqRepositoryIds",
-  "reqRepoNames", "renderReqRepoChip", "reqDescription", "collectRequirementDraft",
+  "renderReqRepositoryPicker", "syncReqBaseBranch", "setReqRepositoryIds", "renderReqWorkflowPreview",
+  "reqRepoNames", "renderReqRepoChip", "reqTitle", "reqDescription", "collectRequirementDraft",
   "persistRequirementComposer", "applyRequirementComposerDraft", "pushExistingIssueToTAPD",
   "createIssueFromChat", "rememberIssue", "clearRequirementComposer", "selectedImportTAPDRepositoryIds", "importTAPDStory",
   "selectedIssueRepositoryBranches", "renderIssueRepositoryBranchInputs", "renderImportTAPDRepositoryPicker", "setImportTAPDRepositoryIds",
@@ -110,23 +110,28 @@ assert.match(elements["#reqRepoChipLabel"].innerHTML, /未选择/);
 ctx.setReqRepositoryIds(["r1"]);
 input.value = " feature/continue ";
 elements["#chatInput"].value = "继续开发已有分支";
+elements["#reqTitle"].value = "独立的标题";
 ctx.state.reqTarget = "tapd";
 ctx.persistRequirementComposer();
 const draft = JSON.parse(storage.get("agentflow.requirementComposer"));
 assert.equal(draft.baseBranch, "feature/continue");
 assert.equal(draft.input, "继续开发已有分支");
+assert.equal(draft.title, "独立的标题");
 assert.equal(draft.target, "tapd");
 for (const gone of ["step", "history", "answers", "clarifyResult", "jobId"]) assert.ok(!(gone in draft), `the draft must not keep ${gone}`);
 input.value = "";
 elements["#chatInput"].value = "";
+elements["#reqTitle"].value = "";
 ctx.state.reqTarget = "local";
 ctx.applyRequirementComposerDraft(draft);
+assert.equal(elements["#reqTitle"].value, "独立的标题");
 assert.equal(input.value, "feature/continue");
 assert.equal(ctx.selectedReqRepositoryId(), "r1");
 assert.equal(ctx.state.reqTarget, "tapd");
 assert.equal(elements["#chatInput"].value, "继续开发已有分支");
 
 (async () => {
+  elements["#reqTitle"].value = "";
   input.value = "feature/continue";
   elements["#chatInput"].value = "个人主页增加徽章\n兼容现有成就体系";
   ctx.state.reqTarget = "local";
@@ -145,7 +150,7 @@ assert.equal(elements["#chatInput"].value, "继续开发已有分支");
   await ctx.createIssueFromChat(undefined, "chat");
   assert.equal(requests.length, before + 1, "creating for the chat only creates the issue, it does not dispatch");
   assert.equal(requests.at(-1).url, "/api/issues");
-  assert.deepEqual(chats, ["created"], "creating for the chat opens the issue in the chat");
+  assert.deepEqual(chats, [["created", "clarify"]], "creating for the chat opens the issue in the chat with clarify intent");
   assert.equal(opened.length, 1, "creating for the chat does not open the issue detail");
   assert.equal(ctx.state.reqCreating, "");
 
@@ -153,7 +158,7 @@ assert.equal(elements["#chatInput"].value, "继续开发已有分支");
   const blank = requests.length;
   await ctx.createIssueFromChat(undefined, "chat");
   assert.equal(requests.length, blank, "a blank description creates nothing");
-  assert.equal(notices.at(-1), "先写一句需求");
+  assert.equal(notices.at(-1), "请填写标题或描述");
 
   input.value = "";
   elements["#chatInput"].value = "空分支";

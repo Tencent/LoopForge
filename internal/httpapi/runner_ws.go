@@ -95,6 +95,7 @@ type runnerControlConn struct {
 	ownerUserID                 int64
 	supportsSSHHostKeyProbe     bool
 	supportsDockerSandboxLimits bool
+	supportsPrivilegedSandbox   bool
 	ws                          *websocket.Conn
 	send                        chan runnerControlMessage
 	done                        chan struct{}
@@ -125,7 +126,10 @@ var errRunnerWorkspaceUnavailable = errors.New("runner workspace unavailable")
 // request already handed to the socket is never replayed, so writes and
 // commands cannot run twice.
 func (h *runnerControlHub) requestWorkspace(ctx context.Context, runnerID string, request domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error) {
-	return h.request(ctx, runnerID, request, true, false)
+	// The settings endpoint checks presence before dispatch. Registration can
+	// mark a Runner online just before its first control socket connects.
+	waitForControl := request.Operation == domain.RunnerWorkspaceOperationRootSettings
+	return h.request(ctx, runnerID, request, true, waitForControl)
 }
 
 // requestRelayed serves a request a handed-over predecessor relayed here. It
@@ -238,7 +242,12 @@ func runnerWorkspaceSSHKnownHosts(ctx context.Context, request domain.RunnerWork
 // send delivers one request; sent reports whether it reached the socket's
 // queue, after which it must not be retried elsewhere.
 func (h *runnerControlHub) send(ctx context.Context, conn *runnerControlConn, request domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, bool, error) {
-	if request.Sandbox != nil && request.Sandbox.Profile.HasResourceLimits() && !conn.supportsDockerSandboxLimits {
+	if request.Sandbox != nil && request.Sandbox.Profile.Privileged && !conn.supportsPrivilegedSandbox {
+		return domain.RunnerWorkspaceResponse{
+			Status: http.StatusConflict, Code: domain.WorkspaceErrorConversationSetup, Error: domain.RunnerPrivilegedSandboxUpgradeMessage,
+		}, false, nil
+	}
+	if request.Sandbox != nil && request.Sandbox.Profile.HasCPUMemoryLimits() && !conn.supportsDockerSandboxLimits {
 		return domain.RunnerWorkspaceResponse{
 			Status: http.StatusConflict, Code: domain.WorkspaceErrorConversationSetup, Error: domain.RunnerDockerSandboxLimitsUpgradeMessage,
 		}, false, nil
@@ -256,6 +265,14 @@ func (h *runnerControlHub) send(ctx context.Context, conn *runnerControlConn, re
 			}, false, nil
 		}
 		request.SSHHostKeyOwnerID = 0
+	}
+	if request.Operation == domain.RunnerWorkspaceOperationRootSettings {
+		if request.WorkspaceRootOwnerID <= 0 || request.WorkspaceRootOwnerID != conn.ownerUserID {
+			return domain.RunnerWorkspaceResponse{
+				Status: http.StatusConflict, Error: "执行机器绑定已变更，请刷新后重试",
+			}, false, nil
+		}
+		request.WorkspaceRootOwnerID = 0
 	}
 	// Older runners ignore the optional workspace field when decoding JSON.
 	request.GitSSHKnownHosts = runnerWorkspaceSSHKnownHosts(gitwork.WithSSHKnownHostsLookup(ctx, h.sshHostLookup), request)
@@ -334,10 +351,11 @@ func (h *runnerControlHub) resolveWorkspace(conn *runnerControlConn, requestID s
 	}
 }
 
-func (h *runnerControlHub) register(runner domain.Runner, ws *websocket.Conn, supportsSSHHostKeyProbe, supportsDockerSandboxLimits bool) *runnerControlConn {
+func (h *runnerControlHub) register(runner domain.Runner, ws *websocket.Conn, supportsSSHHostKeyProbe, supportsDockerSandboxLimits, supportsPrivilegedSandbox bool) *runnerControlConn {
 	c := &runnerControlConn{
 		runnerID: runner.ID, ownerUserID: runner.OwnerUserID, ws: ws, supportsSSHHostKeyProbe: supportsSSHHostKeyProbe,
 		supportsDockerSandboxLimits: supportsDockerSandboxLimits,
+		supportsPrivilegedSandbox:   supportsPrivilegedSandbox,
 		send:                        make(chan runnerControlMessage, 64), done: make(chan struct{}),
 	}
 	h.mu.Lock()
@@ -646,7 +664,7 @@ func (h *runnersHandlers) runnerControlConnect(c *gin.Context) {
 		return
 	}
 	conn := h.runnerControls.register(runner, ws, c.GetHeader(domain.RunnerSSHHostKeyProbeHeader) == "1",
-		c.GetHeader(domain.RunnerDockerSandboxLimitsHeader) == "1")
+		c.GetHeader(domain.RunnerDockerSandboxLimitsHeader) == "1", c.GetHeader(domain.RunnerPrivilegedSandboxHeader) == "1")
 	defer h.runnerControls.unregister(conn)
 	connCtx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()

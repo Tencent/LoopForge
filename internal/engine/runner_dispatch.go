@@ -150,11 +150,11 @@ func runnerRepositoryCapabilityError(runner domain.Runner, repositories []domain
 }
 
 func (e *Engine) requireRunnerSandboxVersion(runnerID string, profile domain.SandboxProfile) error {
-	if runnerID == "" || !profile.Privileged && !profile.HasResourceLimits() {
+	if runnerID == "" || !profile.Privileged && !profile.HasCPUMemoryLimits() {
 		return nil
 	}
 	runner, _ := e.repo.Runner(runnerID)
-	if profile.HasResourceLimits() && !runner.SupportsDockerSandboxLimits() {
+	if profile.HasCPUMemoryLimits() && !runner.SupportsDockerSandboxLimits() {
 		return errors.New(domain.RunnerDockerSandboxLimitsUpgradeMessage)
 	}
 	return runner.ValidatePrivilegedSandboxVersion(profile)
@@ -215,6 +215,12 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 	runner, _ := e.repo.Runner(runnerID)
 	authMode := sopRunnerAuthMode(run.ExecutionContext, runner, ex.Kind)
 	projectShare := runner.OwnerUserID > 0 && runner.OwnerUserID != run.ExecutionContext.ResponsibleUserID
+	if run.ExecutionContext.IsEvolutionReplay() && authMode != domain.RuntimeAuthPersonal {
+		return "", errors.New("进化回放只允许个人模型 Key，不能使用执行机器的本机登录凭据")
+	}
+	if run.ExecutionContext.IsEvolutionReplay() && !runner.SupportsEvolutionReplayDisableBrowser() {
+		return "", fmt.Errorf("进化回放需要执行机器升级至 %s 或更新版本以禁用浏览器 MCP", domain.RunnerVersionEvolutionReplay)
+	}
 	resumeSessionID := resolveRunnerResumeSessionID(run, node.ID, options)
 	invocation := &domain.RunnerInvocation{
 		RunID:                         run.ID,
@@ -228,6 +234,7 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 		HumanContext:                  run.HumanContext,
 		CredentialSource:              authMode,
 		GateResultPath:                options.GateResultPath,
+		DisableBrowser:                options.DisableBrowser || run.ExecutionContext.IsEvolutionReplay(),
 		RepositoryPreparationFallback: firstRepositoryAgent(run.WorkflowSnapshot, node),
 	}
 	if strings.TrimSpace(options.GateResultPath) != "" {
@@ -244,6 +251,7 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 			}
 			invocation.CodexAPIKey = sb.credentialSnapshot().Codex.APIKey
 			invocation.CodexBaseURL = sb.credentialSnapshot().Codex.BaseURL
+			invocation.CodexContextWindow = options.CodexContextWindow
 		case "claude-code":
 			if strings.TrimSpace(sb.credentialSnapshot().ClaudeCode.APIKey) == "" {
 				if projectShare {
@@ -289,7 +297,7 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 		}
 		invocation.RecoverOutputs = normalizeExecutionScope(node.ExecutionScope) != domain.ExecutionScopeRepositories
 	}
-	invocation.MCPCallServers = e.resolveScriptMCPAssets(run.ExecutionContext.ProjectID, run.ExecutionContext.ResponsibleUserID).MCPServers
+	invocation.MCPCallServers = e.resolveRunScriptMCPAssets(run).MCPServers
 	task := domain.RunnerTask{
 		ID:          fmt.Sprintf("rt-%d-%s", time.Now().UnixNano(), safeRunnerPath(node.ID)),
 		RunnerID:    runnerID,
@@ -356,12 +364,23 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 		if final.ExitCode != nil {
 			msg = fmt.Sprintf("%s (exit %d)", msg, *final.ExitCode)
 		}
-		return "", explainGitAuthFailure(errors.New(msg), strings.TrimSpace(sb.credentialSnapshot().GitHTTPCredentials["github.com"].Token) != "")
+		return "", explainGitAuthFailure(runnerNodeError(final.Outputs, msg), strings.TrimSpace(sb.credentialSnapshot().GitHTTPCredentials["github.com"].Token) != "")
 	case domain.RunnerTaskCanceled:
 		return "", errors.New("runner task canceled")
 	default:
 		return "", fmt.Errorf("runner task ended in unexpected state %q", final.Status)
 	}
+}
+
+func runnerNodeError(outputs *domain.RunnerTaskOutputs, message string) error {
+	err := errors.New(message)
+	if outputs != nil && outputs.RecoveryState != "" {
+		return domain.WithRunRecovery(err, outputs.RecoveryState)
+	}
+	// Old runners only reported an error string. Classify it before the
+	// workflow persists the node outcome.
+	legacy := domain.NodeRun{Status: "waiting_approval", Error: message}
+	return domain.WithRunRecovery(err, legacy.EffectiveRecoveryState())
 }
 
 // resolveRunnerResumeSessionID picks the CLI session a runner-side invocation
@@ -381,6 +400,9 @@ func resolveRunnerResumeSessionID(run domain.Run, nodeID string, options runtime
 }
 
 func bindRunnerRepositories(invocation *domain.RunnerInvocation, run domain.Run, gitUserName, gitUserEmail string) {
+	if run.ExecutionContext.IsEvolutionReplay() {
+		return
+	}
 	if invocation == nil {
 		return
 	}
@@ -526,7 +548,7 @@ func (e *Engine) dispatchRunnerScript(ctx context.Context, runnerID string, run 
 		if message == "" {
 			message = "script failed on runner"
 		}
-		return final.Result, errors.New(message)
+		return final.Result, runnerNodeError(final.Outputs, message)
 	}
 }
 
@@ -733,7 +755,7 @@ func (e *Engine) dispatchRunnerCommand(ctx context.Context, runnerID, runID, nod
 		if msg == "" {
 			msg = "command failed on runner"
 		}
-		return final.Result, errors.New(msg)
+		return final.Result, runnerNodeError(final.Outputs, msg)
 	}
 }
 
@@ -742,10 +764,14 @@ func (e *Engine) dispatchRunnerCommand(ctx context.Context, runnerID, runID, nod
 // existing checkout is left in place, and the runner only uses the token to
 // authenticate that command.
 func (e *Engine) gateCommandInvocation(run domain.Run, nodeID string) *domain.RunnerInvocation {
-	assets := e.resolveScriptMCPAssets(run.ExecutionContext.ProjectID, run.ExecutionContext.ResponsibleUserID)
+	assets := e.resolveRunScriptMCPAssets(run)
 	invocation := &domain.RunnerInvocation{
 		RunID: run.ID, NodeID: nodeID, Assets: assets, MCPCallServers: assets.MCPServers}
-	identity := resolveGitIdentity(e.repo, run.ExecutionContext.ResponsibleUserID)
+	var creds map[string]domain.GitHTTPExecutionCredential
+	if e.repo != nil && run.ExecutionContext.ResponsibleUserID > 0 {
+		creds = e.repo.GitHTTPCredentialSecrets(context.Background(), run.ExecutionContext.ResponsibleUserID)
+	}
+	identity := e.resolveGitIdentityForRun(run, creds)
 	bindRunnerRepositories(invocation, run, identity.name, identity.email)
 	return invocation
 }

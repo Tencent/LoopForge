@@ -2,6 +2,27 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadApp, settle } from '../lib/load-app.mjs';
 
+test('MCP lists published tool examples and opens local JSON import in the selected scope', async (t) => {
+  const app=await loadApp({lang:'en'});
+  t.after(app.close);
+  app.evaluate(`
+    state.mcpScope='project';
+    state.mcpQuery='issue_read';
+    state.mcpMarket=[{id:'docs',name:'Example MCP',toolExamples:['issue_read']}];
+    renderMCPManagement();
+  `);
+  const details=app.document.querySelector('.mcp-catalog-entry details');
+  assert.match(details.textContent,/Example tools.*issue_read/s);
+  assert.match(details.textContent,/credential permissions/);
+  const importButton=app.document.querySelector('#importMcpConfig');
+  assert.equal(importButton.hidden,false);
+  importButton.click();
+  await settle();
+  assert.equal(app.document.querySelector('#mcpJsonImport').open,true);
+  assert.equal(app.document.activeElement.id,'mcpJsonInput');
+  assert.equal(app.document.querySelector('#customMcpForm').elements.scope.value,'project');
+});
+
 test('MCP import accepts common formats, validates bad input, and saves HTTP configuration', async (t) => {
   const app = await loadApp();
   t.after(app.close);
@@ -32,6 +53,35 @@ test('MCP import accepts common formats, validates bad input, and saves HTTP con
   assert.equal(call.body.projectId, 'project-1');
 });
 
+test('failed stdio file upload keeps the saved configuration and retries against the same MCP', async (t) => {
+  const app=await loadApp();
+  t.after(app.close);
+  const server={id:'project-1-local-tools',name:'Local tools',transport:'stdio',scope:'project',projectId:'project-1'};
+  let attempts=0;
+  app.router.post('/api/mcp-servers/custom',server);
+  app.router.put('/api/mcp-servers',server);
+  app.router.post('/api/mcp-servers/project-1-local-tools/files',()=>{
+    if(++attempts===1)return {status:500,body:{error:'upload unavailable'}};
+    return {...server,fileRefs:[{path:'server.js'}]};
+  });
+  app.evaluate(`openCustomMCPModal();mcpApplyImportedServer(mcpNormalizeImportedServer({id:'local-tools',name:'Local tools',transport:'stdio',command:'node'}))`);
+  const form=app.document.querySelector('#customMcpForm');
+  const pick=app.document.querySelector('#mcpFolderPick');
+  Object.defineProperty(pick,'files',{value:[new app.window.File([''], 'server.js')]});
+  const submit=()=>form.dispatchEvent(new app.window.Event('submit',{bubbles:true,cancelable:true}));
+  submit();
+  await settle(8);
+  assert.equal(app.evaluate('state.editingMCPId'),server.id);
+  assert.equal(app.evaluate(`state.data.mcpServers.some(item=>item.id==='project-1-local-tools')`),true);
+  assert.ok(app.document.querySelector('#customMcpModal').classList.contains('open'));
+  submit();
+  await settle(8);
+  assert.equal(attempts,2);
+  assert.equal(app.router.calls.filter(call=>call.path==='/api/mcp-servers/custom').length,1);
+  assert.equal(app.router.calls.find(call=>call.method==='PUT'&&call.path==='/api/mcp-servers').body.id,server.id);
+  assert.equal(app.document.querySelector('#customMcpModal').classList.contains('open'),false);
+});
+
 test('generic LOOP requirements reflect credentials and installed MCPs, then clone through API', async (t) => {
   const app = await loadApp();
   t.after(app.close);
@@ -48,7 +98,14 @@ test('generic LOOP requirements reflect credentials and installed MCPs, then clo
     ...generic, ...call.body, generic: false, tags: ['generic-source:generic-delivery'],
   }));
   let executors = [{ kind: 'codex', name: 'Codex', configured: true }];
-  app.router.get('/api/workflows/generic-delivery/executor-requirements', () => executors);
+  app.router.post('/api/runs/preflight', () => ({
+    workflowId: generic.id, responsibleUser: 'owner', repositories: [], executors,
+    requirementChecks: [
+      { key: 'gongfeng-git-token', nodeId: 'mr', status: 'pending' },
+      { key: 'tapd-mcp', nodeId: 'mr', status: 'missing' },
+      { key: 'gongfeng-mcp', nodeId: 'mr', status: 'configured' },
+    ],
+  }));
   await app.evaluate(`
     state.currentUser={id:1,loginName:'owner',isPlatformAdmin:false};
     state.data.users=[{id:1,loginName:'owner',gitHttpCredentialsConfigured:true}];
@@ -61,9 +118,10 @@ test('generic LOOP requirements reflect credentials and installed MCPs, then clo
   const rows = app.document.querySelector('#genericTemplateRequirements').textContent;
   assert.match(rows, /执行器 · Codex.*已配置/s);
   assert.doesNotMatch(rows, /CodeBuddy/);
-  assert.match(rows, /Git 访问令牌.*已配置/s);
+  assert.match(rows, /Git 访问令牌.*待核验/s);
   assert.match(rows, /TAPD MCP.*未配置/s);
   assert.match(rows, /工蜂 MCP.*已配置/s);
+  assert.match(rows, /凭据核验身份.*owner/s);
   const sopHTML = app.evaluate(`({
     card:genericSOPCard(state.data.workflows[0]),
     chips:genericRequirementChips(state.data.workflows[0]),
@@ -143,12 +201,12 @@ test('runner commands copy over HTTP and retain clipboard support in secure cont
   const bind = app.document.querySelector('#copyBindCommand');
   const uninstall = app.document.querySelector('#copyUninstallCommand');
   const bindCommand = app.document.querySelector('#bindCliCommand');
-  const uninstallCommand = uninstall.parentElement.querySelector('pre');
+  const uninstallCommand = app.document.querySelector('#uninstallCliCommand');
   uninstall.closest('details').open = true;
-  for (const command of [bindCommand, uninstallCommand]) {
-    // jsdom does not implement innerText, which the console uses to read the command.
-    Object.defineProperty(command, 'innerText', { get: () => command.textContent });
-  }
+  const workspace = app.document.querySelector('#bindWorkspaceRoot');
+  workspace.value = "/Volumes/Runner's Workspace";
+  workspace.dispatchEvent(new app.window.Event('input'));
+  assert.ok(bindCommand.textContent.endsWith(` --workspace '/Volumes/Runner'"'"'s Workspace'`));
   const writes = [];
   let legacyResult = true;
   app.document.execCommand = (action) => {
@@ -191,6 +249,33 @@ test('runner commands copy over HTTP and retain clipboard support in secure cont
   assert.equal(uninstall.textContent, '复制');
   assert.equal(app.window.getSelection().toString(), uninstallCommand.textContent);
   assert.match(app.document.querySelector('#toastContainer').textContent, /复制失败，请手动选择复制/);
+});
+
+test('a runner owner can edit the root for new workspaces', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const endpoint = '/api/runners/laptop/workspace-root';
+  app.router.get(endpoint, { path: '/Volumes/Old Workspace' });
+  app.router.put(endpoint, { path: '/Volumes/New Workspace' });
+  app.evaluate(`
+    state.currentUser={id:1};
+    state.runners=[
+      {id:'laptop',name:'Laptop',ownerUserId:1,status:'online'},
+      {id:'shared',name:'Another laptop',ownerUserId:2,status:'online'},
+      {id:'offline',name:'Offline laptop',ownerUserId:1,status:'offline'}
+    ];
+    renderRunnersView();
+  `);
+  assert.equal(app.document.querySelector('[data-runner-workspace-root="shared"]'), null);
+  assert.equal(app.document.querySelector('[data-runner-workspace-root="offline"]').disabled, true);
+  app.document.querySelector('[data-runner-workspace-root="laptop"]').click();
+  await settle(5);
+  const input = app.document.querySelector('#confirmPromptInput');
+  assert.equal(input.value, '/Volumes/Old Workspace');
+  input.value = '/Volumes/New Workspace';
+  app.document.querySelector('#confirmOkBtn').click();
+  await settle(5);
+  assert.deepEqual(app.router.calls.find(c => c.method === 'PUT' && c.path === endpoint)?.body, { path: '/Volumes/New Workspace' });
 });
 
 test('runner sharing saves multiple projects and offers project defaults for eligible machines', async (t) => {
@@ -258,6 +343,59 @@ test('runner sharing saves multiple projects and offers project defaults for eli
   assert.match(app.document.querySelector('.runner-card').textContent, /个人默认/);
 });
 
+test('execution machine cards control privileged sandboxes and require a compatible Runner', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const platform = {
+    name: '平台执行机器（云端）', status: 'online', canEditLimit: true,
+    allowPrivilegedSandbox: false,
+  };
+  const machines = [
+    { id: 'own', name: 'Owned', ownerUserId: 1, runnerVersion: '0.13.2', allowPrivilegedSandbox: false },
+    { id: 'shared', name: 'Shared', ownerUserId: 2, runnerVersion: '0.13.2', allowPrivilegedSandbox: true },
+    { id: 'old', name: 'Old', ownerUserId: 1, runnerVersion: '0.13.1', allowPrivilegedSandbox: false },
+  ];
+  app.router.get('/api/runners', machines);
+  app.router.get('/api/runners/default', () => ({ platformRunner: platform, minPrivilegedSandboxRunnerVersion: '0.13.2' }));
+  app.router.put('/api/runners/platform/privileged-sandbox', ({ body }) => {
+    platform.allowPrivilegedSandbox = body.allowed;
+    return {};
+  });
+  app.router.put('/api/runners/own/privileged-sandbox', ({ body }) => {
+    machines[0].allowPrivilegedSandbox = body.allowed;
+    return {};
+  });
+  app.evaluate(`
+    state.currentUser={id:1};
+    state.runnerBindCode={code:'fixture',expiresAt:'2099-01-01T00:00:00Z'};
+  `);
+  await app.evaluate('refreshRunners()');
+  const selector = '[data-runner-privileged-sandbox]';
+  const control = (target) => app.document.querySelector(`[data-runner-privileged-sandbox="${target}"]`);
+  const changes = () => app.router.calls.filter(call => call.method === 'PUT' && call.path.endsWith('/privileged-sandbox'));
+  assert.equal(app.document.querySelectorAll(selector).length, 2);
+  assert.equal(control('platform').checked, false);
+  assert.equal(control('own').checked, false);
+  assert.match(app.document.querySelector('#runnersList').children[2].textContent, /需升级 Runner/);
+  control('platform').click();
+  await settle(8);
+  control('own').click();
+  await settle(8);
+  assert.equal(control('own').checked, true);
+  control('own').click();
+  await settle(8);
+  assert.deepEqual(changes().map(call => [call.path, call.body.allowed]), [
+    ['/api/runners/platform/privileged-sandbox', true],
+    ['/api/runners/own/privileged-sandbox', true],
+    ['/api/runners/own/privileged-sandbox', false],
+  ]);
+  assert.equal(control('platform').checked, true);
+  assert.equal(control('own').checked, false);
+  platform.canEditLimit = false;
+  await app.evaluate('refreshRunners()');
+  assert.equal(control('platform'), null);
+});
+
 test('platform runner card and auto assignment respect project and admin permissions', async (t) => {
   const app = await loadApp();
   t.after(app.close);
@@ -320,15 +458,24 @@ test('platform runner card and auto assignment respect project and admin permiss
   assert.match(card().textContent, /运行中 2 · 不限/);
 
   const poolStatus = app.document.querySelector('#runnerPoolStatus');
+  const dispatchBar = app.document.querySelector('#runnerDispatchBar');
+  const dispatchHint = app.document.querySelector('#runnerDispatchHint');
   const toggle = app.document.querySelector('#runnerAutoAssign');
+  assert.ok(dispatchBar.contains(toggle) && dispatchBar.contains(poolStatus), 'auto-assign and pool status belong to the shared dispatch bar');
+  assert.equal(app.document.querySelector('.runner-list-heading')?.contains(toggle), false, 'auto-assign is not scoped to available machines only');
+  assert.ok(Boolean(dispatchBar.compareDocumentPosition(section) & app.window.Node.DOCUMENT_POSITION_FOLLOWING), 'dispatch bar precedes platform and available machine sections');
+  assert.equal(dispatchHint.hidden, false);
+  assert.match(dispatchHint.textContent, /平台机器.*可用机器/);
   assert.equal(toggle.hidden, false);
   toggle.click();
   await settle(8);
   assert.equal(toggle.getAttribute('aria-pressed'), 'true');
+  assert.equal(dispatchBar.classList.contains('is-auto'), true);
   assert.match(poolStatus.textContent, /此项目 LOOP 自动分配 · 2 台在线机器可用/);
   toggle.click();
   await settle(8);
   assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+  assert.equal(dispatchBar.classList.contains('is-auto'), false);
 
   const platformDefaultBtn = () => card().querySelector('[data-runner-platform-default]');
   assert.equal(platformDefaultBtn().textContent, '设为项目默认');
@@ -349,6 +496,7 @@ test('platform runner card and auto assignment respect project and admin permiss
   platform.status = 'offline';
   await app.evaluate(`state.projectFilter='read';refreshRunners()`);
   assert.equal(toggle.hidden, true);
+  assert.equal(dispatchHint.hidden, true);
   assert.equal(card().querySelector('[data-runner-platform-default], [data-platform-run-limit]'), null);
   assert.match(card().textContent, /不限同时运行数/);
   assert.equal(card().querySelector('.runner-status').textContent, '离线');

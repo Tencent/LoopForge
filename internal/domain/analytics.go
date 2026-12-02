@@ -31,6 +31,9 @@ type AnalyticsFilter struct {
 	// TimeZone is the IANA zone used by business-domain delivery trend buckets
 	// and by the analytics weekday × hour heatmap (default Asia/Shanghai).
 	TimeZone string
+	// IncludeEvolutionReplays keeps asset-evolution replay runs. Business
+	// lists and analytics leave it false so replays never skew metrics.
+	IncludeEvolutionReplays bool
 }
 
 type AnalyticsSummary struct {
@@ -232,6 +235,9 @@ type AnalyticsBreakdown struct {
 	RetryRate    float64 `json:"retryRate,omitempty"`
 	FailedNodes  int     `json:"failedNodes,omitempty"`
 	ReworkNodes  int     `json:"reworkNodes,omitempty"`
+	// NodeStatuses includes scheduled nodes before their first attempt.
+	NodeStatuses map[string]int `json:"nodeStatuses,omitempty"`
+	StartedNodes int            `json:"startedNodes"`
 
 	// 模型与编排画像。
 	Model     string            `json:"model,omitempty"`
@@ -257,17 +263,24 @@ type AnalyticsCoverage struct {
 }
 
 type AnalyticsDelivery struct {
-	IssueID      string `json:"issueId"`
-	ExternalID   string `json:"externalId,omitempty"`
-	ExternalIID  int    `json:"externalIid,omitempty"`
-	Title        string `json:"title"`
-	Source       string `json:"source"`
-	IssueURL     string `json:"issueUrl,omitempty"`
-	WorkflowID   string `json:"workflowId"`
-	WorkflowName string `json:"workflowName"`
-	RunID        string `json:"runId"`
-	RunStatus    string `json:"runStatus"`
-	SOPSucceeded bool   `json:"sopSucceeded"`
+	IssueID string `json:"issueId"`
+	// ProjectID and IssueNumber let the dashboard show a platform requirement
+	// by the same <project key>-<number> key as the requirement list instead
+	// of its internal ID.
+	ProjectID        string `json:"projectId,omitempty"`
+	IssueNumber      int    `json:"issueNumber,omitempty"`
+	ExternalID       string `json:"externalId,omitempty"`
+	ExternalIID      int    `json:"externalIid,omitempty"`
+	Title            string `json:"title"`
+	Source           string `json:"source"`
+	IssueURL         string `json:"issueUrl,omitempty"`
+	WorkflowID       string `json:"workflowId"`
+	WorkflowName     string `json:"workflowName"`
+	RunID            string `json:"runId"`
+	RunStatus        string `json:"runStatus"`
+	AwaitingApproval bool   `json:"awaitingApproval,omitempty"`
+	Paused           bool   `json:"paused,omitempty"`
+	SOPSucceeded     bool   `json:"sopSucceeded"`
 	// DirectDelivery marks a requirement delivered only from conversation
 	// workspaces, without a LOOP run: it counts as delivered once its MR merges.
 	DirectDelivery bool    `json:"directDelivery,omitempty"`
@@ -377,7 +390,7 @@ type AnalyticsWorkflowVersion struct {
 	Runs            int    `json:"runs"`
 	Succeeded       int    `json:"succeeded"`
 	Failed          int    `json:"failed"`
-	// 样本量不足（runs < 5）时置 true，前端标注"样本不足"。
+	// InsufficientSample uses the outcomes in the success-rate denominator.
 	InsufficientSample bool    `json:"insufficientSample"`
 	SuccessRate        float64 `json:"successRate"`
 	AverageDurationMs  int64   `json:"averageDurationMs"`
@@ -458,6 +471,9 @@ type AnalyticsRunTrace struct {
 	RunID               string    `json:"runId"`
 	TraceID             string    `json:"traceId"`
 	Status              string    `json:"status"`
+	AwaitingApproval    bool      `json:"awaitingApproval,omitempty"`
+	ApprovalSteps       []string  `json:"approvalSteps,omitempty"`
+	Paused              bool      `json:"paused,omitempty"`
 	DurationMs          int64     `json:"durationMs"`
 	Tokens              int64     `json:"tokens"`
 	CostUSD             float64   `json:"costUsd"`
