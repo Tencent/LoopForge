@@ -125,8 +125,18 @@ func gitHTTPCredentialRows(db *gorm.DB, userID int64, endpoint domain.GitHTTPEnd
 func (r *UsersRepo) withGitHTTPAccountLock(userID int64, update func(*gorm.DB) error) error {
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		var user userRow
-		if err := r.locking(tx).Select("id").Where("id = ?", userID).Take(&user).Error; err != nil {
-			return err
+		owner := r.locking(tx).Select("id").Where("id = ?", userID).Find(&user)
+		if owner.Error != nil {
+			return owner.Error
+		}
+		// Trusted callers can store credentials for an actor before a profile
+		// exists. Lock the first existing account for that actor when available.
+		if owner.RowsAffected == 0 {
+			var account gitHTTPCredentialRow
+			if err := r.locking(tx).Select("id").Where("user_id = ?", userID).
+				Order("id").Limit(1).Find(&account).Error; err != nil {
+				return err
+			}
 		}
 		return update(tx)
 	})
