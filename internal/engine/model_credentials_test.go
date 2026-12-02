@@ -284,3 +284,37 @@ func TestSharedKeyCountsAsExecutorCredential(t *testing.T) {
 		t.Fatalf("default executor = %q, want codex", got)
 	}
 }
+
+func TestSharedClaudeKeySelectsBuiltInExecutor(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	t.Setenv(repo.CodeBuddySponsorLoginEnv, "")
+	if err := st.PutUser(domain.User{ID: 72, LoginName: "shared-default"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetPlatformModelKey(repo.PlatformModelKeyUpdate{Provider: domain.SharedModelProviderClaude, APIKey: "fixture", Models: []string{"allow-a"}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	role := domain.AgentDefinition{ID: "shared-default-role", Name: "Default role"}
+	if err := st.PutAgent(role); err != nil {
+		t.Fatal(err)
+	}
+	node := domain.WorkflowNode{ID: "first", Type: "agent", AgentID: role.ID}
+	wf := domain.WorkflowDefinition{ID: "shared-default-flow", Nodes: []domain.WorkflowNode{node}}
+	e := &Engine{repo: st}
+	defaults, req, err := e.planSOPExecutors(wf, domain.TelemetryContext{ResponsibleUserID: 72}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if defaults[node.ID].Executor != "claude" || len(req) != 1 || req[0].Kind != "claude-code" || !req[0].Configured {
+		t.Fatalf("default %+v, preflight %+v", defaults[node.ID], req)
+	}
+	wf.ExecutorDefaults = defaults
+	resolved, err := workflowNodeExecutor(st, wf, node, role)
+	if err != nil || resolved.ID != "claude" {
+		t.Fatalf("resolve shared Claude executor: %+v, %v", resolved, err)
+	}
+}
