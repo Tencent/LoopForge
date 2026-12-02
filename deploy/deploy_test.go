@@ -14,6 +14,7 @@ import (
 func TestBindCLIServiceStartsUserBusWhenSessionMissing(t *testing.T) {
 	home := t.TempDir()
 	binDir := filepath.Join(home, "bin")
+	workspace := filepath.Join(home, `LoopForge Data %i $CACHE "one"\repo`)
 	runner := filepath.Join(home, "runner-source")
 	if err := os.WriteFile(runner, []byte("runner"), 0o755); err != nil {
 		t.Fatal(err)
@@ -85,6 +86,7 @@ exit 0
 		"--from", runner,
 		"--bin-dir", binDir,
 		"--service",
+		"--workspace", workspace,
 	)
 	cmd.Env = env
 	out, err := cmd.CombinedOutput()
@@ -112,6 +114,13 @@ exit 0
 	unit, err := os.ReadFile(filepath.Join(home, ".config/systemd/user/agentflow-runner.service"))
 	if err != nil || !strings.Contains(string(unit), "Restart=always") {
 		t.Fatalf("user unit missing: %q %v", unit, err)
+	}
+	if want := `"--workspace" "` + home + `/LoopForge Data %%i $$CACHE \"one\"\\repo"`; !strings.Contains(string(unit), want) {
+		t.Fatalf("user unit changed the workspace argument: %s", unit)
+	}
+	info, err := os.Stat(workspace)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+		t.Fatalf("private workspace root was not created: %v, %v", info, err)
 	}
 }
 
