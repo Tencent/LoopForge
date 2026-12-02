@@ -116,6 +116,17 @@ type RunnerWorkspaceRequest struct {
 	Repositories    []RepositoryContext `json:"repositories,omitempty"`
 }
 
+// ReadsGit distinguishes revision reads from ordinary file browsing.
+func (r RunnerWorkspaceRequest) ReadsGit() bool {
+	switch r.Operation {
+	case RunnerWorkspaceOperationInfo, RunnerWorkspaceOperationDiff, RunnerWorkspaceOperationLog, RunnerWorkspaceOperationCommit:
+		return true
+	case RunnerWorkspaceOperationFile:
+		return r.Ref != ""
+	}
+	return false
+}
+
 type RunnerWorkspaceRootSettings struct {
 	Path string `json:"path"`
 }

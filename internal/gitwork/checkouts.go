@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"agentflow/internal/domain"
 )
 
 // Checkout is a git checkout found in a workspace: its remote URLs and the
@@ -40,6 +42,47 @@ func CheckoutsIncludingNested(ctx context.Context, root string) []Checkout {
 }
 
 func checkouts(ctx context.Context, root string, includeNested bool) []Checkout {
+	dirs := checkoutDirectories(root, includeNested)
+	out := []Checkout{}
+	for _, dir := range dirs {
+		remotes, _ := checkoutGit(ctx, dir, "config", "--local", "--no-includes", "--get-regexp", `^remote\..*\.url$`)
+		heads, err := checkoutGit(ctx, dir, "for-each-ref", "--format=%(objectname)", "refs/heads")
+		if err != nil {
+			continue
+		}
+		rel, _ := filepath.Rel(root, dir)
+		checkout := Checkout{Dir: filepath.ToSlash(rel), Heads: uniqueLines(heads)}
+		for _, line := range strings.Split(remotes, "\n") {
+			if key, url, ok := strings.Cut(strings.TrimSpace(line), " "); ok && strings.TrimSpace(url) != "" {
+				url = strings.TrimSpace(url)
+				checkout.Remotes = append(checkout.Remotes, url)
+				if key == "remote.origin.url" {
+					checkout.Origin = url
+				}
+			}
+		}
+		out = append(out, checkout)
+	}
+	return out
+}
+
+// UnboundWorkspaceRepositories returns relative paths for clones created by a chat
+// inside an initially empty workspace. A checkout at the root already has
+// the standard workspace label.
+func UnboundWorkspaceRepositories(root string) []domain.RepositoryContext {
+	if _, err := os.Lstat(filepath.Join(root, ".git")); !os.IsNotExist(err) {
+		return nil
+	}
+	dirs := checkoutDirectories(root, false)
+	repositories := make([]domain.RepositoryContext, 0, len(dirs))
+	for _, dir := range dirs {
+		rel, _ := filepath.Rel(root, dir)
+		repositories = append(repositories, domain.RepositoryContext{WorkspaceDir: filepath.ToSlash(rel)})
+	}
+	return repositories
+}
+
+func checkoutDirectories(root string, includeNested bool) []string {
 	dirs := []string{}
 	var walk func(dir string, depth int)
 	walk = func(dir string, depth int) {
@@ -70,27 +113,7 @@ func checkouts(ctx context.Context, root string, includeNested bool) []Checkout 
 		}
 	}
 	walk(root, 0)
-	out := []Checkout{}
-	for _, dir := range dirs {
-		remotes, _ := checkoutGit(ctx, dir, "config", "--local", "--no-includes", "--get-regexp", `^remote\..*\.url$`)
-		heads, err := checkoutGit(ctx, dir, "for-each-ref", "--format=%(objectname)", "refs/heads")
-		if err != nil {
-			continue
-		}
-		rel, _ := filepath.Rel(root, dir)
-		checkout := Checkout{Dir: filepath.ToSlash(rel), Heads: uniqueLines(heads)}
-		for _, line := range strings.Split(remotes, "\n") {
-			if key, url, ok := strings.Cut(strings.TrimSpace(line), " "); ok && strings.TrimSpace(url) != "" {
-				url = strings.TrimSpace(url)
-				checkout.Remotes = append(checkout.Remotes, url)
-				if key == "remote.origin.url" {
-					checkout.Origin = url
-				}
-			}
-		}
-		out = append(out, checkout)
-	}
-	return out
+	return dirs
 }
 
 // SameCheckoutOrigin compares the configured URL or local path with origin,
