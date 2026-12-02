@@ -217,3 +217,28 @@ test('skip reasons keep route labels verbatim while naming upstream nodes', asyn
   assert.equal(texts.punctuationId, '上游Build Check 已跳过，因此跳过 Join');
   assert.equal(texts.punctuationPointer, '上游Build Check 的产物 classification 字段 /field；0 已跳过 未匹配条件 true；零点节点 已跳过，因此跳过 Join');
 });
+
+test('designated approvers see terminal rejection and other members see a read-only gate', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    state.authRequired=true;
+    state.data.projects=[{id:'team',ownerId:1,members:[{userId:2,role:'member',duties:['testing']}]}];
+    state.projectFilter='team';
+    state.currentUser={id:1};
+    state.data.runs=[{id:'assigned',status:'waiting',executionContext:{projectId:'team',responsibleUserId:1},
+      workflowSnapshot:{nodes:[{id:'gate',type:'approval',approval:{duties:['testing']}}]},
+      nodes:{gate:{status:'waiting_approval',approval:{duties:['testing']}}}}];
+  `);
+  assert.equal(app.evaluate('approvalItems().length'), 0);
+  assert.match(app.evaluate(`runReadOnlyHTML(state.data.runs[0],'gate')`), /指定审批人/);
+  app.evaluate('state.currentUser={id:2}');
+  assert.equal(app.evaluate('approvalItems().map(item=>item.id).join()'), 'assigned');
+  const actions = app.evaluate(`
+    (()=>{const run=state.data.runs[0], nodes=run.workflowSnapshot.nodes;
+      return waitingActionButtons(run.id,'gate',run.nodes.gate,nodes[0],nodes,run);
+    })()
+  `);
+  assert.match(actions, /确认通过，完成流程/);
+  assert.match(actions, /data-end-run/);
+});
