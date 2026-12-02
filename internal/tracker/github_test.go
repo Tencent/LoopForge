@@ -75,11 +75,11 @@ func TestGitHubImportPreservesLocalWorkAndMergeChecksConfirmation(t *testing.T) 
 	if got, _ := st.Issue(issue.ID); got.Description != issue.Description || got.Status != "in_progress" {
 		t.Fatalf("local work overwritten: %+v", got)
 	}
-	if _, err := s.EnsureAndMergeBranchMR(r.GongfengProjectID, "feature/work", "main", "Title", ""); err == nil {
+	if _, err := s.EnsureAndMergeBranchMR(r.GongfengProjectID, "feature/work", "main", "Title", "", ""); err == nil {
 		t.Fatal("HTTP success without merged=true was reported as merged")
 	}
 	mergeAllowed = true
-	if ref, err := s.EnsureAndMergeBranchMR(r.GongfengProjectID, "feature/work", "main", "Title", ""); err != nil || ref != "#7" {
+	if ref, err := s.EnsureAndMergeBranchMR(r.GongfengProjectID, "feature/work", "main", "Title", "", ""); err != nil || ref != "#7" {
 		t.Fatalf("merge: %s %v", ref, err)
 	}
 }
@@ -167,7 +167,7 @@ func TestGitHubMergeBranchShortCircuitsMergedPullAndReopensClosed(t *testing.T) 
 	s.githubAPIBase = srv.URL
 
 	for branch, want := range map[string]string{"merged-flag": "#11", "merged-at": "#12"} {
-		ref, err := s.EnsureAndMergeBranchMR(r.GongfengProjectID, branch, "main", "Title", "")
+		ref, err := s.EnsureAndMergeBranchMR(r.GongfengProjectID, branch, "main", "Title", "", "")
 		if err != nil || ref != want {
 			t.Fatalf("%s: ref=%q err=%v want %q", branch, ref, err, want)
 		}
@@ -175,7 +175,7 @@ func TestGitHubMergeBranchShortCircuitsMergedPullAndReopensClosed(t *testing.T) 
 	if len(writes) != 0 {
 		t.Fatalf("already merged pulls must not be re-created or re-merged: %v", writes)
 	}
-	ref, err := s.EnsureAndMergeBranchMR(r.GongfengProjectID, "closed", "main", "", "")
+	ref, err := s.EnsureAndMergeBranchMR(r.GongfengProjectID, "closed", "main", "", "", "")
 	if err != nil || ref != "#21" {
 		t.Fatalf("closed unmerged pull: ref=%q err=%v want #21", ref, err)
 	}
@@ -255,6 +255,64 @@ func TestGitHubImportUsesTheImportingProjectOwnersToken(t *testing.T) {
 		_, stored := st.Issue("gh-repo-" + c.project + "-2")
 		if c.imported != (err == nil && n == 1 && stored) {
 			t.Fatalf("%s: imported=%d stored=%v err=%v, want imported=%v", c.project, n, stored, err, c.imported)
+		}
+	}
+}
+
+// A project created without an Owner (a platform administrator may create
+// one) has no project-owner GitHub credential. The engine hands the merge and
+// resolution paths the Git token the run pushed its work branch with, so both
+// still authenticate instead of going out unauthenticated.
+func TestGitHubMergeAndFindUseRunTokenWhenProjectHasNoOwner(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	if err := st.PutProject(domain.Project{ID: "public", Name: "Public"}); err != nil {
+		t.Fatal(err)
+	}
+	r := domain.Repository{ID: "github-repo", ProjectID: "public", Provider: "github", Name: "repo", GongfengProjectID: "github:example/repo", DefaultBranch: "main", WebURL: "https://github.com/example/repo"}
+	if err := st.PutRepository(r); err != nil {
+		t.Fatal(err)
+	}
+	var auth []string
+	created := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		auth = append(auth, req.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case req.Method == "GET" && req.URL.Path == "/repos/example/repo/pulls":
+			_, _ = w.Write([]byte(`[{"number":7,"state":"open","head":{"ref":"feature/work","sha":"head-sha"},"base":{"ref":"main"}}]`))
+		case req.Method == "POST" && req.URL.Path == "/repos/example/repo/pulls":
+			created++
+			_, _ = w.Write([]byte(`{"number":7,"state":"open","head":{"ref":"feature/work","sha":"head-sha"},"base":{"ref":"main"}}`))
+		case req.Method == "PUT" && req.URL.Path == "/repos/example/repo/pulls/7/merge":
+			_ = json.NewEncoder(w).Encode(map[string]bool{"merged": true})
+		default:
+			t.Errorf("unexpected request %s %s", req.Method, req.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	s := NewService()
+	s.ConfigureWithStore(domain.SyncConfig{}, st)
+	s.githubAPIBase = srv.URL
+
+	ref, err := s.EnsureAndMergeBranchMR(r.GongfengProjectID, "feature/work", "main", "Title", "Body", "run-token")
+	if err != nil || ref != "#7" {
+		t.Fatalf("merge: ref=%q err=%v", ref, err)
+	}
+	delivery, found, err := s.FindBranchMR(r.GongfengProjectID, "feature/work", "run-token")
+	if err != nil || !found || delivery.IID != 7 {
+		t.Fatalf("find: found=%v iid=%v err=%v", found, delivery.IID, err)
+	}
+	if len(auth) == 0 {
+		t.Fatal("no requests reached GitHub")
+	}
+	for _, header := range auth {
+		if header != "Bearer run-token" {
+			t.Fatalf("GitHub saw Authorization %q, want the run's token", header)
 		}
 	}
 }

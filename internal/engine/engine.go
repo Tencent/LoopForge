@@ -52,12 +52,16 @@ type Engine struct {
 	// merges it (merge commit, source branch kept). Scheduled LOOP uses this
 	// to land each issue work branch on the integrate baseline. Nil means
 	// the engine falls back to a direct push (local/dev without Gongfeng).
-	// The default branch is never an automatic merge target.
-	MergeIntoBranch func(projectID, sourceBranch, targetBranch, title, description string) (string, error)
+	// The default branch is never an automatic merge target. GitHub reads
+	// runGitToken (the credential the run pushed with) before the project
+	// Owner's stored credential.
+	MergeIntoBranch func(projectID, sourceBranch, targetBranch, title, description, runGitToken string) (string, error)
 
 	// FindBranchMR resolves the Gongfeng MR whose source is a run repository's
 	// work branch. Nil (local/dev) falls back to MR links in run artifacts.
-	FindBranchMR func(projectID, sourceBranch string) (domain.DeliveryMR, bool, error)
+	// GitHub reads runGitToken (the credential the run pushed with) before
+	// the project Owner's stored credential.
+	FindBranchMR func(projectID, sourceBranch, runGitToken string) (domain.DeliveryMR, bool, error)
 
 	// FindBranchMRsInto lists the MRs from a work branch into one target
 	// branch with their head commits, for mode=mr gates. Nil cannot verify.

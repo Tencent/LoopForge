@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"log"
 	"strings"
 	"time"
@@ -190,8 +191,17 @@ func (e *Engine) deliveryMRsFromRun(run domain.Run) []domain.DeliveryMR {
 	}
 	var byBranch func(domain.RepositoryContext) (domain.DeliveryMR, bool)
 	if e.FindBranchMR != nil {
+		// Resolve delivery MRs with the credentials the run pushed with, so
+		// repositories in projects whose Owner has no stored credential (for
+		// example an ownerless project) still resolve their delivery MR. A
+		// bare engine without a store (unit tests) resolves none and the
+		// lookup falls back to its own identity.
+		credentials := map[string]domain.GitHTTPExecutionCredential{}
+		if e.repo != nil {
+			credentials = e.repo.GitHTTPCredentialSecrets(context.Background(), run.ExecutionContext.ResponsibleUserID)
+		}
 		byBranch = func(rc domain.RepositoryContext) (domain.DeliveryMR, bool) {
-			mr, ok, err := e.FindBranchMR(rc.GongfengProjectID, rc.WorkBranch)
+			mr, ok, err := e.FindBranchMR(rc.GongfengProjectID, rc.WorkBranch, gitRunToken(credentials, rc))
 			if err != nil {
 				log.Printf("resolve delivery MR run=%s project=%s branch=%s: %v", run.ID, rc.GongfengProjectID, rc.WorkBranch, err)
 				return domain.DeliveryMR{}, false
