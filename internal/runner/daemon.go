@@ -1062,9 +1062,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("prepare git credentials: %v", err)}, nil
 	}
 	defer stopSSH()
-	if strings.EqualFold(command.Provider, "codex") && slices.Contains(command.CredentialBindings, runtime.BindGit) {
-		command.Argv = runtime.ApplyCodexGitShellPolicy(command.Argv, command.environment)
-	}
+	command = applyCodexGitGitShellPolicy(command)
 	if sandbox != nil {
 		result = d.executeSandboxProcess(ctx, task, sandbox, command)
 	} else {
@@ -1081,6 +1079,16 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 	}
 	artifacts := collectRunnerInvocationArtifacts(workspace, inv)
 	return result, artifacts
+}
+
+// applyCodexGitGitShellPolicy is the final daemon-side policy step: all
+// credential bindings, including SSH, must have populated the command
+// environment before Codex's tool-shell allowlist is computed.
+func applyCodexGitGitShellPolicy(command runtime.CommandSpec) runtime.CommandSpec {
+	if strings.EqualFold(command.Provider, "codex") && slices.Contains(command.CredentialBindings, runtime.BindGit) {
+		command.Argv = runtime.ApplyCodexGitShellPolicy(command.Argv, runtime.CommandEnvironment(command))
+	}
+	return command
 }
 
 func writeRunnerHumanContext(workspace, context string) error {
