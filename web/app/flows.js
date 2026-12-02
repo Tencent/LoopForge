@@ -147,14 +147,15 @@ async function reloadCopiedWorkflowRoles(workflow){
   if(state.workflow?.id===workflow.id){renderWorkflowMeta();renderCanvas();renderProperties()}
   return loaded&&!missing.length;
 }
-function notifyWorkflowCopy(loaded,workflow){
+function notifyWorkflowCopy(loaded,workflow,clearedApprovers=false){
   const project=workflow&&(state.data.projects||[]).find(item=>item.id===workflow.projectId);
   const destination=project&&(project.name||project.id);
   const saved=destination?lfT(`副本已保存到「${destination}」。`,`Copy saved to “${destination}”.`)
     :loaded?lfT('副本已创建。','Copy created.'):lfT('副本已保留。','The copy is saved.');
+  const approvers=clearedApprovers?lfT('原项目的指定审批人已清空，请在审批节点重新选择。','Designated approvers from the source project were cleared; reselect them on the approval step.'):'';
   const next=loaded?lfT('可在配置检查中查看运行依赖。','Check run requirements in Configuration check.')
     :lfT('请在设计器中重新加载角色。','Reload its roles in the designer.');
-  toast(`${saved} ${next}`,loaded?'ok':'info',4200,{data:!!destination});
+  toast([saved,approvers,next].filter(Boolean).join(' '),loaded&&!clearedApprovers?'ok':'info',clearedApprovers?6000:4200,{data:!!destination});
 }
 function workflowNeedsPublish(wf=state.workflow){
   return !!wf&&(state.workflowDirty||wf.status!=='published'||(wf.publishedRevision||wf.revision)!==wf.revision);
@@ -1210,7 +1211,7 @@ function renderPreviewBuildProperties(host,n){
   host.innerHTML=`${flowDrawerHead(n,'preview','系统步骤 · 前端预览')}
     <div class="fd-db">
       <section class="fd-sec"><div class="fd-sec-h"><span class="fd-sec-t">主配置</span></div><div class="fd-sec-b">
-        <p class="prop-hint">运行到该节点时用所选模型构建静态站点，不必再手写脚本节点；Run 成功后平台归档预览。它只有成功出口。</p>
+        <p class="prop-hint">使用所选模型构建各前端仓库的静态站点。构建通过后归档，多个绑定仓库可在运行详情中按站点打开。</p>
         <div class="fd-field">
           <label for="previewNodeExecutor">执行器</label>
           <select class="select" id="previewNodeExecutor" aria-describedby="previewNodeExecutorStatus"></select>
@@ -1294,6 +1295,16 @@ function flowRoutingPane(n){
   }).join('');
   return `<section class="fd-sec"><div class="fd-sec-h"><span class="fd-sec-t">分支与汇合</span></div><div class="fd-sec-b"><div class="fd-field"><label>汇合规则</label><select class="select" data-p="joinRule"><option value="" ${!n.joinRule||n.joinRule==='all_success'?'selected':''}>全部上游成功</option><option value="none_failed_min_one_success" ${n.joinRule==='none_failed_min_one_success'?'selected':''}>至少一个成功，允许其他分支跳过</option></select>${warning}</div>${rows}${outgoing.length?`<div class="fd-field"><label>默认分支</label><select class="select" data-p="defaultTarget"><option value="">不设置</option>${options}</select><p class="prop-hint">默认分支应选择无条件连线；没有命中且未设置默认分支时节点失败。</p></div>`:''}${n.type==='script'?'<p class="prop-hint">脚本通过环境变量 LOOPFORGE_ROUTE_FILE 指定的文件提交 JSON，例如 {"route":"small"}。</p>':''}</div></section>`;
 }
+function flowApproversHTML(node){
+  const policy=node.approval||{};
+  const project=(state.data.projects||[]).find(p=>p.id===(state.workflow.projectId||state.projectFilter));
+  const writers=(project?.members||[]).filter(m=>m.role!=='viewer');
+  const users=[...new Set([Number(project?.ownerId),...writers.map(m=>Number(m.userId)),...(policy.userIds||[])].filter(Boolean))];
+  const duties=[...new Set([...Object.keys(DEFAULT_PROJECT_DUTIES),...writers.flatMap(m=>m.duties||[]),...(policy.duties||[])])];
+  const checks=(values,selected,key,label)=>values.map(value=>`<label class="fd-check"><input type="checkbox" data-approval-${key}="${escapeHTML(value)}"${(selected||[]).includes(value)?' checked':''}><span data-i18n-data>${escapeHTML(label(value))}</span></label>`).join('');
+  const people=checks(users,policy.userIds,'user',id=>{const user=userById(id);return user?userDisplay(user):lfT(`用户 ${id}`,`User ${id}`)});
+  return `<div class="fd-field"><label data-i18n-data>${lfT('审批人','Approvers')}</label><fieldset><legend data-i18n-data>${lfT('按成员职责','By member duty')}</legend>${checks(duties,policy.duties,'duty',projectDutyLabel)}</fieldset>${people?`<fieldset><legend data-i18n-data>${lfT('按项目成员','By project member')}</legend>${people}</fieldset>`:''}<p class="prop-hint" data-i18n-data>${lfT('任一指定成员或具有所选职责的成员都可以审批。留空沿用项目审批权限。','Any selected member or member with a selected duty can approve. Leave both empty to use project approval permissions.')}</p></div>`;
+}
 function renderProperties(){
   const host=$('#properties');if(!host)return;
   const n=state.workflow?.nodes.find(node=>node.id===state.selectedNode);
@@ -1311,11 +1322,14 @@ function renderProperties(){
     const scriptCountText=scriptLines?`已编写 ${scriptLines} 行 (${n.scriptLanguage==='python'?'Python':'Shell'})`:'未配置 (点击编写)';
     const scriptPreview=scriptLines?`<div class="script-snippet-preview" id="previewScriptNodeEditor" title="点击在代码编辑器中修改"><code>${escapeHTML(n.script.slice(0, 120))}${n.script.length>120?'…':''}</code></div>`:'';
     const scriptPane=n.type==='script'?`<div class="fd-row2"><div class="fd-field"><label>脚本语言</label><select class="select" data-p="scriptLanguage"><option value="shell" ${n.scriptLanguage!=='python'?'selected':''}>Shell</option><option value="python" ${n.scriptLanguage==='python'?'selected':''}>Python</option></select></div><div class="fd-field"><label>执行范围</label><select class="select" data-p="executionScope"><option value="run" ${n.executionScope!=='repositories'?'selected':''}>Run 工作区</option><option value="repositories" ${n.executionScope==='repositories'?'selected':''}>每个代码仓库</option></select></div></div><div class="fd-field"><label>脚本内容</label><button type="button" class="script-editor-launch-btn btn-open-code-editor" id="openScriptNodeEditor"><span>${flowPalette.icon('code',14)} 打开代码编辑器编写脚本</span><span class="script-btn-badge">${scriptCountText}</span></button>${scriptPreview}<p class="prop-hint">逐仓库执行时会自动进入每个仓库根目录，无需手写 cd。</p></div>`:'';
-    const approvalPane=n.type==='approval'?`<div class="fd-field"><label>需要确认什么（可选）</label><textarea class="input" rows="4" data-p="taskPrompt" placeholder="例如：检查 MR 的改动范围和测试结果，确认可以上线">${escapeHTML(n.taskPrompt||'')}</textarea><p class="prop-hint">确认步骤会停在「待我确认」，批准后才继续；这段说明会和上下游一起展示给确认人。</p></div><div class="fd-field"><label>${lfT('当前连接','Current connections')}</label>${flowGateConnectionList(flowGateConnections(n))}<p class="prop-hint">${lfT('若希望门禁控制某一步，请在画布上把门禁连到对应的前后步骤。','Connect the gate to the appropriate steps to control when they run.')}</p></div>`:'';
+    const approvalPane=n.type==='approval'?`<div class="fd-field"><label>需要确认什么（可选）</label><textarea class="input" rows="4" data-p="taskPrompt" placeholder="例如：检查 MR 的改动范围和测试结果，确认可以上线">${escapeHTML(n.taskPrompt||'')}</textarea><p class="prop-hint">确认步骤会停在「待我确认」，批准后才继续；这段说明会和上下游一起展示给确认人。</p></div>${flowApproversHTML(n)}<div class="fd-field"><label>${lfT('当前连接','Current connections')}</label>${flowGateConnectionList(flowGateConnections(n))}<p class="prop-hint">${lfT('若希望门禁控制某一步，请在画布上把门禁连到对应的前后步骤。','Connect the gate to the appropriate steps to control when they run.')}</p></div>`:'';
     const nodePromptPane=n.type==='agent'?flowFold('nodePrompt','节点提示词','本节点额外要求',`<div class="fd-field"><label>本节点补充提示词（可选）</label><textarea class="input" rows="4" data-p="nodePrompt" placeholder="例如：只检查登录限流相关代码，并补充边界测试">${escapeHTML(n.nodePrompt||'')}</textarea><p class="prop-hint">执行时会追加到角色 Prompt 后面；同一个角色可以在不同节点使用不同要求。</p></div>`,false):'';
     const scriptArtifacts=n.type==='script'?`<div class="fd-field"><label>本节点产物契约</label><div id="artifactContractRows">${artifactRowsHTML(n)}</div><button type="button" class="fd-btn ghost sm" id="addSOPHandoff">${flowPalette.icon('plus',13)}<span>增加产物</span></button></div>`:'';
     const knowledgeBtn=n.type==='agent'?`<div class="fd-field"><button type="button" id="nodeKnowledgeRefs" class="fd-btn ghost sm">${flowPalette.icon('layers',13)}<span>关联知识库 · ${(n.knowledgeRefs||[]).length}</span></button><p class="prop-hint">为当前节点指定要检索的个人知识库连接器（若角色开启了「接入我的知识库」则自动取并集，同一连接器以节点指定的子知识库范围为准），引用会标记在产物里。</p></div>`:'';
-    const main=`<section class="fd-sec"><div class="fd-sec-h"><span class="fd-sec-t">主配置</span></div><div class="fd-sec-b">${n.type==='agent'?agentBindCard(n)+knowledgeBtn:''}${sopSelect}${scriptPane}${approvalPane}${nodePromptPane}${scriptArtifacts}</div></section>`;
+    const runnerProjectId=!catalogGeneric(state.workflow)?state.workflow.projectId:'';
+    const runnerPane=runnerProjectId&&['agent','script','command','sop'].includes(n.type)
+      ?`<div class="fd-field"><label for="flowExecutionRunner">${lfT('执行机器','Execution machine')}</label><select class="select" id="flowExecutionRunner" data-p="executionRunnerId" aria-describedby="flowExecutionRunnerHint"></select><p class="prop-hint" id="flowExecutionRunnerHint">${lfT('共享同一工作区的步骤和子 LOOP 使用同一台执行机器。','Steps and nested LOOPs that share a workspace use the same execution machine.')}</p></div>`:'';
+    const main=`<section class="fd-sec"><div class="fd-sec-h"><span class="fd-sec-t">主配置</span></div><div class="fd-sec-b">${n.type==='agent'?agentBindCard(n)+knowledgeBtn:''}${sopSelect}${scriptPane}${approvalPane}${runnerPane}${nodePromptPane}${scriptArtifacts}</div></section>`;
     const gates=n.type==='agent'?flowFold('gates','校验顺序',`${effectiveNodeArtifacts(n,workflowAgent(n.agentId)).length} 产物 · ${roleGates(workflowAgent(n.agentId)).length} 门禁`,nodeGatePane(n),false):'';
     const wantReject=state.flowWantReject??(n.onFailure==='reject');
     const stale=n.rejectTo&&!flowRejectTargetOK(n.id,n.rejectTo)?state.workflow.nodes.find(x=>x.id===n.rejectTo):null;
@@ -1325,6 +1339,8 @@ function renderProperties(){
     const adv=flowFold('adv','高级','重试 · 返工 · 统计',`<div class="fd-row2"><div class="fd-field"><label>单轮最多试几次</label><input class="input" type="number" min="1" max="9" data-p="maxAttempts" value="${n.maxAttempts||1}"></div><div class="fd-field"><label>最多返工几轮</label><input class="input" type="number" min="1" max="20" data-p="maxReworks" value="${n.maxReworks||3}"></div></div><div class="fd-field"><label>返工策略</label><select class="select" data-p="retryStrategy"><option value="targeted_fix" ${n.retryStrategy!=='full_redo'?'selected':''}>只修失败项</option><option value="full_redo" ${n.retryStrategy==='full_redo'?'selected':''}>整步重做</option></select></div>${n.type==='script'?`<label class="fd-check"><input type="checkbox" data-p="runOnWorkspaceRebuild" ${n.runOnWorkspaceRebuild?'checked':''}><span>工作区重建时先执行（脚本需可重复执行）</span></label>`:''}${metric}`,false);
     host.innerHTML=`${flowDrawerHead(n,kind,FLOW_NODE_TYPES[kind].label)}<div class="fd-db">${main}${gates}${fail}${flowRoutingPane(n)}${adv}</div><div class="fd-df"><span class="fd-df-hint"><kbd>F2</kbd> 重命名 · <kbd>⌘D</kbd> 复制 · <kbd>Del</kbd> 删除 · <kbd>⌘Z</kbd> 撤销</span></div>`;
     bindNodeProperties(host,n);
+    const inherited=n.type==='agent'?lfT('跟随角色或项目执行设置','Follow role or project execution settings'):lfT('跟随 LOOP 的执行机器','Follow the LOOP execution machine');
+    void loadProjectRunnerOptions(host.querySelector('#flowExecutionRunner'),runnerProjectId,n.executionRunnerId||'',inherited);
     host.querySelector('#nodeKnowledgeRefs')?.addEventListener('click',()=>window.editKnowledgeRefs(state.workflow.projectId||state.projectFilter,n.knowledgeRefs||[],refs=>{
       if(flowReadOnly() || !state.workflow?.nodes.includes(n))throw new Error('流程版本已切换，请重新选择知识库');
       flowHistory.record();n.knowledgeRefs=refs;dirty();renderProperties();
@@ -1341,6 +1357,14 @@ function renderProperties(){
   setFlowDrawer(true,n.id);
 }
 function bindNodeProperties(host,n){
+  host.querySelectorAll('[data-approval-user],[data-approval-duty]').forEach(el=>el.onchange=()=>{
+    flowHistory.record();
+    const userIds=[...host.querySelectorAll('[data-approval-user]:checked')].map(input=>Number(input.dataset.approvalUser));
+    const duties=[...host.querySelectorAll('[data-approval-duty]:checked')].map(input=>input.dataset.approvalDuty);
+    if(userIds.length||duties.length)n.approval={userIds,duties};
+    else delete n.approval;
+    dirty();
+  });
   host.querySelectorAll('[data-route-edge]').forEach(row=>{
     const edge=state.workflow.edges.filter(e=>e.source===n.id)[Number(row.dataset.routeEdgeIndex)];if(!edge)return;
     row.querySelectorAll('[data-route-field]').forEach(el=>el.onchange=()=>{
@@ -1602,10 +1626,11 @@ async function cloneWorkflow(id){
   if(owner===null)return;
   try{
     const copied=await api(`/api/workflows/${encodeURIComponent(src.id)}/clone`,{method:'POST',body:JSON.stringify({id:uid('sop'),name,owner:owner||'',projectId})});
+    const clearedApprovers=src.projectId!==copied.projectId&&(src.nodes||[]).some(node=>node.type==='approval'&&(node.approval?.userIds||[]).length>0);
     prepareWorkflowCopy(copied,catalogGeneric(src));
     state.workflow=clone(copied);state.selectedNode=null;state.sopScope='project';markWorkflowClean();renderAll();
     switchView('flow');
-    notifyWorkflowCopy(await reloadCopiedWorkflowRoles(copied),copied);
+    notifyWorkflowCopy(await reloadCopiedWorkflowRoles(copied),copied,clearedApprovers);
   }catch(e){toast(e.message)}
 }
 

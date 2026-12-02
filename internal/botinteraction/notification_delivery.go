@@ -34,7 +34,7 @@ func ProjectVisible(store *repo.Store, projectID string, userID int64) bool {
 }
 
 func (s *Service) CheckWeComOriginTarget(bot domain.NotificationBot, delivery domain.NotificationDelivery) error {
-	if delivery.Origin != domain.NotificationOriginChat || delivery.TargetType == "group" {
+	if (delivery.Origin != domain.NotificationOriginChat && delivery.Origin != domain.NotificationOriginApproval) || delivery.TargetType == "group" {
 		return nil
 	}
 	binding, err := s.Store.BotUserBinding(bot.IdentityScope(), delivery.TargetID)
@@ -43,7 +43,23 @@ func (s *Service) CheckWeComOriginTarget(bot domain.NotificationBot, delivery do
 		!ProjectVisible(s.Store, delivery.ProjectID, binding.UserID) {
 		return ErrWeComOriginUnavailable
 	}
+	if delivery.Origin == domain.NotificationOriginApproval {
+		run, ok := s.Store.RunState(delivery.RunID)
+		if !ok || !ApprovalRecipientCurrent(s.Store, run, delivery) {
+			return ErrWeComOriginUnavailable
+		}
+	}
 	return nil
+}
+
+func ApprovalRecipientCurrent(store *repo.Store, run domain.Run, delivery domain.NotificationDelivery) bool {
+	if delivery.Origin != domain.NotificationOriginApproval {
+		return true
+	}
+	policy := run.ApprovalPolicy(delivery.NodeID)
+	project, projectFound := store.Project(delivery.ProjectID)
+	user, userFound := store.User(delivery.OriginUserID)
+	return projectFound && userFound && !user.Disabled() && policy.Restricted() && project.MatchesApprover(policy, user.ID)
 }
 
 // notificationInteractionID shares an interaction on automatic recovery and
