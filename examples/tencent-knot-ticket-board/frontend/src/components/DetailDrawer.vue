@@ -131,7 +131,7 @@ async function advance() {
         {{ advancing ? '推进中…' : '推进到下一状态' }}
       </button>
       <p v-else class="drawer-hint" data-testid="drawer-terminal-hint">
-        工单已解决，不可再变更状态。
+        该工单已到终态，不可再变更。
       </p>
     </footer>
   </aside>
