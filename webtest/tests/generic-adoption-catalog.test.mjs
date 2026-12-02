@@ -88,4 +88,27 @@ test('the adopted SOP stays open when the catalog reload fails', async t => {
   const id = app.evaluate('state.workflow.id');
   assert.match(id, /^sop/);
   assert.equal(app.evaluate(`state.data.workflows.filter(w=>w.id==='${id}').length`), 1);
+  assert.match(app.document.querySelector('#copyRoleNotice').textContent, /副本已保留.*开发实现/s);
+  app.router.get('/api/bootstrap', () => ({...sampleBootstrap(), agents: [adoptedRole], rules: [adoptedRule]}));
+  await app.document.querySelector('[data-reload-copy-roles]').onclick();
+  assert.equal(app.document.querySelector('#copyRoleNotice').hidden, true);
+  assertAdoptedRolesResolve(app);
+});
+
+test('a late catalog response preserves the newer copied workflow and role list', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  let releaseOlder;
+  const older = new Promise(resolve => { releaseOlder = resolve; });
+  let requestCount = 0;
+  app.router.get('/api/bootstrap', () => (++requestCount === 1
+    ? older
+    : {...sampleBootstrap(), agents: [adoptedRole]}));
+  app.evaluate(`state.data.workflows=[{id:'copy-a',revision:3},{id:'copy-b',revision:4}]`);
+  const first = app.evaluate(`reloadCatalogAfterAdoption({id:'copy-a',revision:1})`);
+  await app.evaluate(`reloadCatalogAfterAdoption({id:'copy-b',revision:1})`);
+  releaseOlder({...sampleBootstrap(), agents: []});
+  await first;
+  assert.equal(app.evaluate(`state.data.workflows.map(w=>w.revision).join(',')`),'3,4');
+  assert.equal(app.evaluate(`state.data.agents[0]?.id`),adoptedRole.id);
 });

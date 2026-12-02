@@ -10,6 +10,8 @@
     const current = root.dataset.lang === 'en' ? 'en' : 'zh';
     if (value === current || root.classList.contains('lang-leaving')) return;
     try { localStorage.setItem('loopforge.lang', value); } catch { /* A blocked store keeps the previous language after reload. */ }
+    // Pages that hold unsaved input (the login form) stash it before the reload.
+    try { window.dispatchEvent(new Event('loopforge:lang-leave')); } catch { /* Listeners must not block the switch. */ }
     const groups = [...document.querySelectorAll('.lang-switch')];
     for (const group of groups) {
       group.querySelectorAll('[data-lang-value]').forEach(btn => {
@@ -128,6 +130,9 @@
     [counted('每\\s*(\\d+)\\s*次'), (_, n) => `Every ${n} run${n === '1' ? '' : 's'}`],
   ];
   const patterns = [
+    // LOOP trace detection summary (internal/runeval/sop_detection.go): the fixed
+    // wording survives whole-string lookup, the count needs a pattern.
+    [/发现\s*(\d+)\s*条运行轨迹问题/g, (_, n) => `Found ${n} run trace issue${n === '1' ? '' : 's'}`],
     [/第\s*(\d+)\s*(?:阶段|Stage)/g, 'Stage $1'],
     [/第\s*(\d+)\s*(?:轮|Round)/g, 'Round $1'],
     [/ · (高|中|低) · /g, (_, p) => ` · ${{高: 'High', 中: 'Medium', 低: 'Low'}[p]} · `],

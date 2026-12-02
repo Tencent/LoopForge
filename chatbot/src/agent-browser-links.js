@@ -8,6 +8,22 @@ const localHost = /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])$/i;
 // Workspace files a browser can show; source files stay plain text.
 const viewable = /\.(html?|svg|pdf|png|jpe?g|gif|webp)$/i;
 
+// RFC-reserved example names are matched on the parsed host, including its
+// subdomains. Paths, query parameters, and lookalike domains are unrelated.
+export function reservedExampleAddress(raw) {
+  const text = String(raw || "").trim();
+  const bare = /^(?:[a-z0-9-]+\.)*[a-z0-9-]+\.?(?::\d+)?(?:[/?#]|$)/i.test(text);
+  if (!bare && !/^(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(text)) return false;
+  try {
+    const url = new URL(bare ? `https://${text}` : text, "https://localhost");
+    if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+    const host = url.hostname.toLowerCase().replace(/\.$/, "");
+    return /(?:^|\.)(?:example\.(?:com|net|org)|example|invalid)$/.test(host);
+  } catch {
+    return false;
+  }
+}
+
 // agentBrowserTarget returns the URL to open in the Agent browser for a link
 // or inline code the assistant wrote, or "" when it is not one. Only addresses
 // that live on the execution machine qualify: the user's own browser cannot

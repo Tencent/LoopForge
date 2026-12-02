@@ -15,7 +15,8 @@ import {
   groupNodeActivity,
   nodeConversationItems,
 } from "./node-conversation.js";
-import { approvalWaitReason } from "./runs.js";
+import { approvalWaitReason, loopRunStatusLabel, openLoopRun, runFailureGuidance } from "./runs.js";
+export { loopRunStatus as runStatus } from "./runs.js";
 
 const GitBranch = (props) => <HarnessIcon name="workflow" {...props} />;
 const X = (props) => <HarnessIcon name="close" {...props} />;
@@ -35,6 +36,9 @@ const Download = (props) => <HarnessIcon name="download" {...props} />;
 
 function runArtifact(run, artifact) {
   const path = artifact.path || artifact.name;
+  const name = String(artifact.name || "").trim();
+  const title = name && !/[\\/]/.test(name) && !/^[a-f0-9]{12,}(?:\.[a-z]+)?$/i.test(name)
+    ? name : String(path || "").split(/[\\/]/).filter(Boolean).at(-1) || "节点产物";
   const kind = /\.html?$/i.test(path)
     ? "html"
     : /\.svg$/i.test(path)
@@ -44,12 +48,67 @@ function runArtifact(run, artifact) {
         : "attachment";
   return {
     ...artifact,
-    name: path,
+    name: title,
     kind,
     url: `/api/runs/${encodeURIComponent(run.id)}/artifacts/${encodeURIComponent(artifact.id)}`,
     mimeType: artifact.mediaType,
     source: "节点产物",
   };
+}
+
+function NodeDeliverables({ run, node, artifacts, onPreview }) {
+  const current = new Map();
+  const history = [];
+  const retrospectives = [];
+  for (const artifact of artifacts) {
+    if (artifact.name === "loop-retro" || /^\.agentflow\/loop-retro-[^/]+\.md$/.test(String(artifact.path || "").replaceAll("\\", "/"))) {
+      retrospectives.push(artifact);
+      continue;
+    }
+    if (artifact.stale || !node.attempt || artifact.attempt !== node.attempt) {
+      history.push(artifact);
+      continue;
+    }
+    const key = JSON.stringify([artifact.repositoryDir || "", artifact.path || artifact.name]);
+    const previous = current.get(key);
+    if (previous && Date.parse(previous.createdAt) > Date.parse(artifact.createdAt)) {
+      history.push(artifact);
+      continue;
+    }
+    if (previous) history.push(previous);
+    current.set(key, artifact);
+  }
+  function row(artifact, final = false) {
+    const file = runArtifact(run, artifact);
+    return (
+      <button
+        type="button"
+        className="artifact-row"
+        key={artifact.id}
+        title={artifact.path}
+        onClick={() => onPreview(file)}
+      >
+        <FileText size={17} />
+        <span>
+          <strong>{file.name}</strong>
+          <small>{final ? "最终版 · " : ""}{artifact.attempt ? `第 ${artifact.attempt} 次执行 · ` : ""}{artifact.size} 字节</small>
+        </span>
+        <span className="node-deliverable-preview">预览 <ChevronRight size={14} /></span>
+      </button>
+    );
+  }
+  return (
+    <div className="node-artifacts">
+      {[...current.values()].map((artifact) => row(artifact, node.status === "succeeded"))}
+      {[[history, "历史快照"], [retrospectives, "执行复盘"]].map(([items, label]) => items.length ? (
+        <details className="node-artifact-history" key={label}>
+          <summary>{label} · {items.length}</summary>
+          {items.map((artifact) => row(artifact))}
+        </details>
+      ) : null)}
+      {!artifacts.length ? <p className="muted">这个节点尚未生成产物。</p> : null}
+    </div>
+  );
 }
 
 function NodeArtifact({ run, artifact, onPreview }) {
@@ -99,19 +158,6 @@ function NodeArtifact({ run, artifact, onPreview }) {
   );
 }
 
-export const runStatus = {
-  succeeded: "已完成",
-  running: "运行中",
-  waiting: "等待审批",
-  waiting_approval: "等待审批",
-  pending: "待执行",
-  queued: "排队中",
-  failed: "失败",
-  canceled: "已取消",
-  cancelled: "已取消",
-  skipped: "已跳过",
-  paused: "已暂停",
-};
 const statusIcon = (status) =>
   status === "succeeded"
     ? Check
@@ -124,6 +170,7 @@ const statusIcon = (status) =>
           : Circle;
 
 function NodeConversation({ run, node, definition, onPreview }) {
+  const recovery = run.pauseRequested ? null : runFailureGuidance(node);
   const [events, setEvents] = useState([]),
     [more, setMore] = useState(false),
     [loading, setLoading] = useState(false),
@@ -253,6 +300,15 @@ function NodeConversation({ run, node, definition, onPreview }) {
   const opening = run.input || "";
   return (
     <div className="node-conversation">
+      {recovery ? (
+        <article className="node-message node-message-assistant node-approval-reason">
+          <strong>执行恢复</strong>
+          <p>{recovery.reason}</p>
+          <p>{recovery.next}</p>
+          <button type="button" className="quiet-button" onClick={() => openLoopRun(run.id)}>查看运行与恢复方式</button>
+          {node.error ? <details><summary>技术诊断</summary><pre>{node.error}</pre></details> : null}
+        </article>
+      ) : null}
       {opening || handoffs.length ? (
         <article
           className="node-message node-message-user"
@@ -356,7 +412,7 @@ function NodeConversation({ run, node, definition, onPreview }) {
           containerRef={sourcesRef}
         />
       ) : null}
-      {node.error ? (
+      {node.error && !recovery ? (
         <p className="error">
           {node.error}
           <CredentialAction text={node.error} />
@@ -429,7 +485,7 @@ export default function SopRunPanel({
           <div className="sop-run-heading">
             <h2>{title}</h2>
             <span className={`sop-status status-${run.status}`}>
-              {runStatus[run.status] || run.status}
+              {loopRunStatusLabel(run)}
             </span>
             <small>
               {completed} / {nodes.length} 个节点已完成
@@ -490,27 +546,7 @@ export default function SopRunPanel({
                 onPreview={setArtifact}
               />
             ) : (
-              <div className="node-artifacts">
-                {artifacts.map((a) => (
-                  <button
-                    className="artifact-row"
-                    key={a.id}
-                    onClick={() => setArtifact(runArtifact(run, a))}
-                  >
-                    <FileText size={17} />
-                    <span>
-                      <strong>{a.path || a.name}</strong>
-                      <small>
-                        第 {a.attempt} 次执行 · {a.size} 字节
-                      </small>
-                    </span>
-                    <ChevronRight size={14} />
-                  </button>
-                ))}
-                {!artifacts.length ? (
-                  <p className="muted">这个节点尚未生成产物。</p>
-                ) : null}
-              </div>
+              <NodeDeliverables run={run} node={node} artifacts={artifacts} onPreview={setArtifact} />
             )}
           </>
         ) : (
@@ -533,7 +569,7 @@ export default function SopRunPanel({
                     <span>
                       <strong>{definition.name || definition.id}</strong>
                       <small>
-                        {runStatus[node.status] || node.status}
+                        {loopRunStatusLabel(node, { step: true })}
                         {node.activity && node.status === "running"
                           ? ` · ${node.activity}`
                           : ""}
