@@ -414,9 +414,15 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 				return
 			}
 			existing, hadExisting := h.repo.Agent(v.ID)
-			if hadExisting && existing.Shared && !v.Shared && h.sharedScheduleReferences("agent", v.ID) {
-				c.JSON(http.StatusConflict, map[string]string{"error": "该角色仍被共享任务引用，不能取消共享"})
-				return
+			if hadExisting && existing.Shared && !v.Shared {
+				if h.sharedWorkflowUsesAgent(existing) {
+					c.JSON(http.StatusConflict, map[string]string{"error": "该角色仍被共享 LOOP 引用，不能取消共享"})
+					return
+				}
+				if h.sharedScheduleReferences("agent", v.ID) {
+					c.JSON(http.StatusConflict, map[string]string{"error": "该角色仍被共享任务引用，不能取消共享"})
+					return
+				}
 			}
 			if v.Version == 0 {
 				v.Version = 1
@@ -537,9 +543,15 @@ func (h *catalogHandlers) agent(c *gin.Context) {
 		if !h.requireRunnerBinding(c, current.ProjectID, restored.ExecutionRunnerID) {
 			return
 		}
-		if current.Shared && !restored.Shared && h.sharedScheduleReferences("agent", id) {
-			c.JSON(http.StatusConflict, map[string]string{"error": "该角色仍被共享任务引用，不能取消共享"})
-			return
+		if current.Shared && !restored.Shared {
+			if h.sharedWorkflowUsesAgent(current) {
+				c.JSON(http.StatusConflict, map[string]string{"error": "该角色仍被共享 LOOP 引用，不能取消共享"})
+				return
+			}
+			if h.sharedScheduleReferences("agent", id) {
+				c.JSON(http.StatusConflict, map[string]string{"error": "该角色仍被共享任务引用，不能取消共享"})
+				return
+			}
 		}
 		stored, err := h.repo.RestoreAgentRevision(c.Param("rev"))
 		if err != nil {
@@ -1049,6 +1061,23 @@ func (h *catalogHandlers) sharedWorkflowUsesSandbox(id string) bool {
 	for _, workflow := range h.repo.Workflows() {
 		if workflow.Shared && workflow.SandboxProfileID == id {
 			return true
+		}
+	}
+	return false
+}
+
+func (h *catalogHandlers) sharedWorkflowUsesAgent(agent domain.AgentDefinition) bool {
+	for _, workflow := range h.repo.Workflows() {
+		if !workflow.Shared || workflow.Generic {
+			continue
+		}
+		if h.repo.AgentShadowsTemplateOutside(agent, workflow.ProjectID) {
+			continue
+		}
+		for _, node := range workflow.Nodes {
+			if node.Type == "agent" && strings.TrimSpace(node.AgentID) == agent.ID {
+				return true
+			}
 		}
 	}
 	return false
