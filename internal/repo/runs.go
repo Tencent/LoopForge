@@ -801,7 +801,11 @@ func summarizeNode(node domain.NodeRun, nodeID, status string, attempt int) doma
 		ReworkCount: node.ReworkCount, Provider: node.Provider, Model: node.Model, RecoveryState: node.RecoveryState,
 		ChildRunID: node.ChildRunID, Approval: node.Approval,
 		Usage: node.Usage, ToolCalls: node.ToolCalls,
-		StartedAt: node.StartedAt, FinishedAt: node.FinishedAt,
+		// The reminder card needs the reason and the repository it points at,
+		// on list views too, so the "去配置" target stays correct without
+		// re-parsing the error text.
+		CredentialIssue: node.CredentialIssue,
+		StartedAt:       node.StartedAt, FinishedAt: node.FinishedAt,
 	}
 	if len(node.Error) > 160 {
 		summary.Error = node.Error[:160]

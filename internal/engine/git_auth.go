@@ -250,7 +250,11 @@ func resolveGitHubToken(s *repo.Store, userID int64) string {
 
 var (
 	gitCommandFailure = regexp.MustCompile(`(?i)repository checkout|git (clone|fetch|pull|push|ls-remote)`)
-	gitAuthFailure    = regexp.MustCompile(`(?i)could not read Username|Authentication failed|HTTP Basic: Access denied|requested URL returned error: 40[13]|Invalid username or password`)
+	gitAuthFailure    = regexp.MustCompile(`(?i)could not read Username|Authentication failed|HTTP Basic: Access denied|requested URL returned error: 40[13]|Invalid username or password|Permission to \S+ denied to `)
+	// gitWriteFailure recognizes the pushes whose rejection an account's
+	// missing push permission explains. A checkout never matches, so a read
+	// failure is never explained as "cannot push".
+	gitWriteFailure = regexp.MustCompile(`(?i)git push|直推|remote rejected|pre-receive|protected branch`)
 )
 
 const gitTokenFixHint = "请责任人到「个人配置 → Git 访问令牌」为仓库的协议、主机和端口配置令牌，并填写该平台要求的用户名、确认仓库权限，然后重试本节点"
@@ -347,6 +351,44 @@ func (e *Engine) explainRepositoryAuthFailure(ctx context.Context, err error, ru
 		}
 	}
 	return explainGitAuthFailure(err, true)
+}
+
+// repositoryAuthCheck says how a failed git operation reached its
+// repositories, which changes what a failure means.
+type repositoryAuthCheck struct {
+	// write marks an operation that pushed or delivered. An account that can
+	// read but not push then explains the failure; a read failure never does.
+	write bool
+	// dialogue marks a workspace turn, which speaks to one member ("你").
+	dialogue bool
+}
+
+// repositoryAuthFailure names the repository account that explains a failed
+// push, delivery or merge. A write touches every repository of the run, so the
+// first repository whose account explains the failure names the fix; it
+// returns nil when nothing is classifiable, leaving the caller's own fallback.
+func (e *Engine) repositoryAuthFailure(ctx context.Context, err error, run domain.Run, repositories []domain.RepositoryContext, creds map[string]domain.GitHTTPExecutionCredential, check repositoryAuthCheck) error {
+	if err == nil {
+		return nil
+	}
+	if len(repositories) == 0 {
+		repositories = run.RepositoryContexts()
+	}
+	for _, rc := range repositories {
+		if _, _, github := domain.GitHubRepositoryKey(rc.CloneURL); !github {
+			continue
+		}
+		explained := e.explainRepositoryAuthFailure(ctx, err, run, rc, creds, check.write)
+		var accountErr *domain.GitHubAccountError
+		if !errors.As(explained, &accountErr) {
+			continue
+		}
+		if check.dialogue {
+			accountErr.Dialogue = true
+		}
+		return explained
+	}
+	return nil
 }
 
 // repositoryGitIdentities resolves the commit author of every GitHub

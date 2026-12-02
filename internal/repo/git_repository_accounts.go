@@ -114,8 +114,9 @@ func (r *UsersRepo) GitHTTPCredentialForRepository(ctx context.Context, userID i
 }
 
 // GitRepositoryAccountCredentialIDs lists the repository paths that chose one
-// account. It serves the delete confirmation and diagnostics; it never
-// returns a token.
+// account. The public contract counts the affected repositories from the GET
+// list (the delete confirmation calls that route), so this helper backs
+// repository-level diagnostics and tests only; it never returns a token.
 func (r *UsersRepo) GitRepositoryAccountCredentialIDs(userID int64, credentialID string) ([]string, error) {
 	var paths []string
 	err := r.DB.Model(&gitRepositoryAccountRow{}).

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"agentflow/internal/domain"
@@ -189,5 +190,72 @@ func TestRunnerRequiresGitHubRepositoryAccountsVersion(t *testing.T) {
 	// Only the repository using the current account: no upgrade required.
 	if err := e.requireRunnerGitHubRepositoryAccounts("old", userID, repositories[1:]); err != nil {
 		t.Fatalf("current account on an old runner = %v", err)
+	}
+}
+
+// A push rejected for lack of permission must name the account that cannot
+// write. The read path stays as it was: the same rejected push is never
+// explained as a checkout problem.
+func TestPushFailureStopsWithoutPushPermission(t *testing.T) {
+	store, userID, _, _ := repositoryAccountStore(t)
+	e := New(store, nil)
+	e.ClassifyGitHubAccountFailure = func(_ context.Context, cred domain.GitHTTPCredentialSecret, repoPath string, write bool) string {
+		if !write {
+			return ""
+		}
+		if repoPath != "acme/x" || cred.Token != "chosen-token" {
+			t.Errorf("classify(%q, token %q)", repoPath, cred.Token)
+		}
+		return domain.GitAccountNoAccess
+	}
+	run := domain.Run{
+		ExecutionContext: domain.TelemetryContext{ProjectID: "proj-engine", ResponsibleUserID: userID},
+		Repositories:     []domain.RepositoryContext{{RepositoryID: "repo-x", CloneURL: "https://github.com/acme/x.git"}},
+	}
+	credentials := RunGitHTTPCredentials(context.Background(), store, run, userID)
+	pushErr := errors.New("acme/x: git push work: remote: Permission to acme/x.git denied to acme-user\nfatal: unable to access 'https://github.com/acme/x/': The requested URL returned error: 403")
+	if read := e.repositoryAuthFailure(context.Background(), pushErr, run, nil, credentials, repositoryAuthCheck{}); read != nil {
+		t.Fatalf("a read check classified a rejected push: %v", read)
+	}
+	err := e.repositoryAuthFailure(context.Background(), pushErr, run, nil, credentials, repositoryAuthCheck{write: true, dialogue: true})
+	var accountErr *domain.GitHubAccountError
+	if !errors.As(err, &accountErr) {
+		t.Fatalf("error = %v, want a GitHubAccountError", err)
+	}
+	if accountErr.Code != domain.GitAccountNoAccess || !accountErr.Dialogue {
+		t.Fatalf("error = %+v", accountErr)
+	}
+	if !strings.Contains(err.Error(), "GitHub 账号 GitHub · chosen 无权访问 acme/x") {
+		t.Fatalf("error text = %q", err.Error())
+	}
+	issue := accountErr.Issue()
+	if issue == nil || issue.Code != domain.GitAccountNoAccess || issue.RepositoryID != "repo-x" || issue.ProjectID != "proj-engine" {
+		t.Fatalf("issue = %+v", issue)
+	}
+	// The account really is present, so nothing may report "no account".
+	if issue.Code == domain.GitAccountNoAccount || issue.Account != "GitHub · chosen" {
+		t.Fatalf("issue account = %+v", issue)
+	}
+}
+
+// Only a push counts as a write: a checkout failure must never be explained by
+// a missing push permission.
+func TestGitWriteFailureRecognizesOnlyPushes(t *testing.T) {
+	for _, message := range []string{
+		"acme/x: git push work: remote rejected",
+		"acme/x: 直推 integrate: failed",
+		"remote: pre-receive hook declined",
+	} {
+		if !gitWriteFailure.MatchString(message) {
+			t.Errorf("%q not recognized as a write", message)
+		}
+	}
+	for _, message := range []string{
+		"repository checkout: fatal: Authentication failed for 'https://github.com/acme/x'",
+		"git fetch origin: could not read Username for 'https://github.com'",
+	} {
+		if gitWriteFailure.MatchString(message) {
+			t.Errorf("%q wrongly recognized as a write", message)
+		}
 	}
 }

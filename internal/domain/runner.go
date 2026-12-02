@@ -258,6 +258,55 @@ func (r Runner) SupportsGitHubRepositoryAccounts() bool {
 
 const RunnerGitHubRepositoryAccountsUpgradeMessage = "为仓库指定 GitHub 账号需要 Runner " + RunnerVersionGitHubRepositoryAccounts + " 或更新版本，请先升级执行机器"
 
+// RunnerCapabilityVersions lists the version gate of every capability a
+// runner reports. A new capability adds its constant here, and the newest
+// entry becomes LatestRunnerVersion, which is what this module's runner
+// reports at registration: a capability can never ship behind a runner whose
+// self-reported version fails its own gate.
+var RunnerCapabilityVersions = []string{
+	RunnerVersionWorkBranchSync,
+	RunnerVersionCreateNewWorkBranch,
+	RunnerVersionReportedOutputs,
+	RunnerVersionIntegrate,
+	RunnerVersionAlignBaseline,
+	RunnerVersionWorkspacePreparation,
+	RunnerVersionExistingWorkBranch,
+	RunnerVersionWorkspaceOwnerPreparation,
+	RunnerVersionConversationWorkspace,
+	RunnerVersionProjectCredentials,
+	RunnerVersionConversationCLI,
+	RunnerVersionCLISettings,
+	RunnerVersionConversationSOPWorkspace,
+	RunnerVersionSharedPush,
+	RunnerVersionGitSSH,
+	RunnerVersionGitSSHKnownHosts,
+	RunnerVersionGitHTTP,
+	RunnerVersionCodeBuddyBaseURL,
+	RunnerVersionRepositoryCache,
+	RunnerVersionGitPlainHTTP,
+	RunnerVersionDockerSandboxLimits,
+	RunnerVersionArtifactTransfer,
+	RunnerVersionEvolutionReplay,
+	RunnerVersionPrivilegedSandbox,
+	RunnerVersionWorkspaceRootSettings,
+	RunnerVersionProjectSharedGitCredentials,
+	RunnerVersionGitHubRepositoryAccounts,
+}
+
+// LatestRunnerVersion is the newest capability version, reported by the runner
+// built from this module.
+var LatestRunnerVersion = latestRunnerVersion(RunnerCapabilityVersions)
+
+func latestRunnerVersion(versions []string) string {
+	latest := ""
+	for _, version := range versions {
+		if !versionAtLeast(latest, version) {
+			latest = version
+		}
+	}
+	return latest
+}
+
 // FilterGitHTTPCredentials limits a credential snapshot to the transports and
 // credential kinds the runner supports. The caller's map may also be used by
 // local execution.

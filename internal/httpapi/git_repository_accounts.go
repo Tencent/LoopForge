@@ -119,7 +119,9 @@ func (h *usersHandlers) saveGitRepositoryAccount(c *gin.Context, userID int64) {
 		respond(c, err)
 		return
 	}
-	selection := domain.GitRepositoryAccount{Host: host, RepoPath: repoPath, CredentialID: credentialID}
+	// The read-back carries the stored timestamp; if it fails the response still
+	// names when the choice was saved instead of dropping the field.
+	selection := domain.GitRepositoryAccount{Host: host, RepoPath: repoPath, CredentialID: credentialID, UpdatedAt: time.Now().UTC()}
 	if saved, err := h.repo.GitRepositoryAccounts(userID); err == nil {
 		for _, item := range saved {
 			if item.Host == host && item.RepoPath == repoPath {

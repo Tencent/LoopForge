@@ -32,15 +32,15 @@ func TestRunnerIntegrateAndConversationPushCanceled(t *testing.T) {
 	if _, err := e.integrateOnRunner(ctx, runner, run, run.Repositories[0], false); !errors.Is(err, context.Canceled) {
 		t.Fatalf("integrate cancel = %v", err)
 	}
-	if _, err := e.pushConversationOnRunner(ctx, runner.ID, run, run.Repositories, 0, "name", "mail", "message", ""); !errors.Is(err, context.Canceled) {
+	if _, err := e.pushConversationOnRunner(ctx, runner.ID, run, run.Repositories, 0, "name", "mail", "message", "", nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("push cancel = %v", err)
 	}
 	legacy := run
 	legacy.ExecutionContext.RunnerWorkspaceLayout = ""
-	if _, err := e.pushConversationOnRunner(context.Background(), runner.ID, legacy, legacy.Repositories, 0, "", "", "message", ""); err == nil {
+	if _, err := e.pushConversationOnRunner(context.Background(), runner.ID, legacy, legacy.Repositories, 0, "", "", "message", "", nil); err == nil {
 		t.Fatal("legacy runner layout pushed")
 	}
-	if _, err := e.pushConversationOnRunner(context.Background(), "missing", run, run.Repositories, 0, "", "", "message", ""); err == nil {
+	if _, err := e.pushConversationOnRunner(context.Background(), "missing", run, run.Repositories, 0, "", "", "message", "", nil); err == nil {
 		t.Fatal("missing runner pushed")
 	}
 	if _, err := e.PushConversationWorkspace(context.Background(), "missing", 0, "", "", "", ""); err == nil {

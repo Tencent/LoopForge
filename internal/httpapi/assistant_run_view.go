@@ -181,6 +181,12 @@ func assistantCredentialFixFor(text string, issue *domain.CredentialIssue, owner
 				},
 			}
 		}
+	case domain.GitAccountExpired, domain.GitAccountNoAccount:
+		// Both are fixed on the personal credential page below.
+	default:
+		// An unknown reason is not guessed at: fall back to the text rules the
+		// run record has always carried.
+		return assistantCredentialProblem(text, owner)
 	}
 	return &assistantCredentialFix{
 		Field: "gitHttpCredentials", Label: "GitHub 账号", Owner: owner,

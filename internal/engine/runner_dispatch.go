@@ -404,7 +404,14 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 		if final.ExitCode != nil {
 			msg = fmt.Sprintf("%s (exit %d)", msg, *final.ExitCode)
 		}
-		return "", explainGitAuthFailure(runnerNodeError(final.Outputs, msg), strings.TrimSpace(sb.credentialSnapshot().GitHTTPCredentials["github.com"].Token) != "")
+		taskErr := runnerNodeError(final.Outputs, msg)
+		// A sandbox that failed while pushing (or delivering) is explained by
+		// the account the repository resolves to, so the reminder card offers
+		// that repository's account settings instead of a generic token hint.
+		if explained := e.repositoryAuthFailure(ctx, taskErr, run, nil, sb.credentialSnapshot().GitHTTPCredentials, repositoryAuthCheck{write: gitWriteFailure.MatchString(msg)}); explained != nil {
+			return "", explained
+		}
+		return "", explainGitAuthFailure(taskErr, strings.TrimSpace(sb.credentialSnapshot().GitHTTPCredentials["github.com"].Token) != "")
 	case domain.RunnerTaskCanceled:
 		return "", errors.New("runner task canceled")
 	default:

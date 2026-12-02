@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"sort"
 	"strings"
 	"time"
@@ -20,8 +21,26 @@ var ErrProjectGitHostNotBound = errors.New("请选择该项目已绑定并获准
 // the member's own account (requirement #12, P1), so a project-shared GitHub
 // token is never used. Existing rows are kept for rollback; switching the
 // policy back only changes this function.
+//
+// The scope is a bare host or an explicit "http://host"; both name the same
+// endpoint, so the policy compares hostnames rather than the raw scope.
 func projectGitSharedAllowed(scope string) bool {
-	return scope != domain.GitRepositoryHostGitHub
+	return gitScopeHostname(scope) != domain.GitRepositoryHostGitHub
+}
+
+// gitScopeHostname reduces a credential scope to its lowercase hostname.
+func gitScopeHostname(scope string) string {
+	host := strings.ToLower(strings.TrimSpace(scope))
+	if i := strings.Index(host, "://"); i >= 0 {
+		host = host[i+3:]
+	}
+	if i := strings.IndexAny(host, "/?#"); i >= 0 {
+		host = host[:i]
+	}
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return host
 }
 
 type projectGitCredentialRow struct {

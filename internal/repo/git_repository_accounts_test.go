@@ -2,7 +2,9 @@ package repo
 
 import (
 	"errors"
+	"fmt"
 	"testing"
+	"time"
 
 	"agentflow/internal/domain"
 )
@@ -199,5 +201,61 @@ func TestProjectGitCredentialsSkipGitHub(t *testing.T) {
 	credentials := store.ExecutionGitHTTPCredentials(t.Context(), "proj-gh", alice, []string{"https://github.com/acme/api.git"})
 	if credential, ok := credentials["github.com"]; ok && credential.ProjectShared {
 		t.Fatalf("github.com project-shared fallback = %+v", credential)
+	}
+}
+
+// The reminder card reads credentialIssue from a run's list summary too, so
+// "no_access" can point at the repository's account settings without parsing
+// the error text. The summary projection whitelists fields in SQL, which is
+// exactly where the field can get lost.
+func TestRunSummariesKeepCredentialIssue(t *testing.T) {
+	store, _, _ := openGitRepositoryAccountsStore(t)
+	runID := fmt.Sprintf("credential-issue-%d", time.Now().UnixNano())
+	issue := &domain.CredentialIssue{
+		Code: domain.GitAccountNoAccess, Host: domain.GitRepositoryHostGitHub, RepoPath: "acme/api",
+		RepositoryID: "repo-gh", ProjectID: "proj-gh", Account: "GitHub · chosen",
+	}
+	if err := store.PutRun(domain.Run{ID: runID, Status: "failed", Nodes: map[string]*domain.NodeRun{
+		"n": {NodeID: "n", Status: "failed", Error: "GitHub 账号 GitHub · chosen 无权访问 acme/api", CredentialIssue: issue},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.DeleteRun(runID) })
+
+	summaries, err := store.runNodeSummaries([]string{runID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := summaries[runID]["n"]
+	if node == nil {
+		t.Fatal("missing summary node")
+	}
+	if node.CredentialIssue == nil {
+		t.Fatal("summary dropped credentialIssue")
+	}
+	if *node.CredentialIssue != *issue {
+		t.Fatalf("summary credentialIssue = %+v, want %+v", node.CredentialIssue, issue)
+	}
+	view, ok := store.RunView(runID)
+	if !ok || view.Nodes["n"] == nil || view.Nodes["n"].CredentialIssue == nil || view.Nodes["n"].CredentialIssue.Code != domain.GitAccountNoAccess {
+		t.Fatalf("run view credentialIssue = %+v", view.Nodes["n"])
+	}
+	if node := view.Nodes["n"]; node.CredentialIssue.RepositoryID != "repo-gh" || node.CredentialIssue.ProjectID != "proj-gh" {
+		t.Fatalf("run view target = %+v", node.CredentialIssue)
+	}
+}
+
+// The GitHub opt-out is by hostname, so an explicit http:// scope of the same
+// endpoint cannot slip past it.
+func TestProjectGitSharedPolicyMatchesByHostname(t *testing.T) {
+	for _, scope := range []string{"github.com", "GitHub.com", " http://github.com ", "https://github.com", "github.com:443"} {
+		if projectGitSharedAllowed(scope) {
+			t.Errorf("scope %q still allows a project-shared GitHub token", scope)
+		}
+	}
+	for _, scope := range []string{"gitlab.com", "http://git.example.test:8080", "scm.example.test"} {
+		if !projectGitSharedAllowed(scope) {
+			t.Errorf("scope %q lost its project-shared token", scope)
+		}
 	}
 }

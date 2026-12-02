@@ -116,6 +116,11 @@ func (e *Engine) integrateScheduledRun(id string) (bool, error) {
 		}
 		unlock()
 		if err != nil {
+			// Delivery pushes with the account of the repository being merged;
+			// a rejected push names that account instead of a generic hint.
+			if explained := e.repositoryAuthFailure(ctx, err, r, repositories, credentials.GitHTTPCredentials, repositoryAuthCheck{write: true}); explained != nil {
+				return false, explained
+			}
 			return false, err
 		}
 	}

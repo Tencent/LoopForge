@@ -167,4 +167,16 @@ func TestAssistantCredentialProblemGitHubAccountRules(t *testing.T) {
 	if fix := assistantCredentialFixFor("fatal: could not read Username for 'https://github.com'", nil, ""); fix == nil || fix.Field != "gitToken" {
 		t.Fatalf("regex fallback -> %+v", fix)
 	}
+	// An unknown reason is not guessed at: the text rules win, and with no
+	// matching text there is no fix to offer.
+	if fix := assistantCredentialFixFor("GitHub 账号 GitHub · alice 授权已过期，请重新连接", &domain.CredentialIssue{
+		Code: "something_new", Host: "github.com", RepoPath: "acme/api",
+	}, "alice"); fix == nil || fix.Field != "gitHttpCredentials" {
+		t.Fatalf("unknown code with matching text -> %+v", fix)
+	}
+	if fix := assistantCredentialFixFor("boom", &domain.CredentialIssue{
+		Code: "something_new", Host: "github.com", RepoPath: "acme/api",
+	}, "alice"); fix != nil {
+		t.Fatalf("unknown code without matching text -> %+v", fix)
+	}
 }
