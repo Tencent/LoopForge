@@ -229,7 +229,7 @@ func (m *Manager) ReclaimCachedDockerImages(ctx context.Context, dockerfiles []d
 		if strings.TrimSpace(dockerfile.Content) == "" {
 			continue
 		}
-		keep[cachedDockerImageName(dockerfile)] = struct{}{}
+		keep[cachedDockerImageName(effectiveIsolatedDockerfile(dockerfile))] = struct{}{}
 	}
 	return reclaimCachedDockerImages(ctx, keep)
 }
