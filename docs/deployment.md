@@ -451,6 +451,20 @@ For a published Compose release, check out the target release and run `./start.s
 
 If the backup or migration fails, the platform stays stopped. Fix the error and rerun `./start.sh pull`. Keep the original backup if you plan to roll back to a release that uses the old sandbox format, and restore it before starting that release.
 
+To roll back to a release that uses the old sandbox format, check that release out, keep the platform stopped, recreate the database and load the dump (both are plain SQL; replace `<stamp>` with the backup directory):
+
+```bash
+./start.sh stop platform
+# PostgreSQL
+docker compose exec -T postgres psql -U loopforge -d postgres -c 'DROP DATABASE loopforge' -c 'CREATE DATABASE loopforge OWNER loopforge'
+docker compose exec -T postgres psql -U loopforge -d loopforge -v ON_ERROR_STOP=1 < .local/loopforge-before-050.<stamp>/loopforge.sql
+# MySQL
+docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge -e "DROP DATABASE loopforge; CREATE DATABASE loopforge CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"'
+docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge loopforge' < .local/loopforge-before-050.<stamp>/loopforge.sql
+```
+
+Then start that release. The fork's `sandboxes_pre050`, `dockerfiles_pre050` and `environments_pre050` tables keep the original rows for inspection only; they are not a rollback path. Drop them once the upgrade is verified.
+
 For a Compose source upgrade, stop the old platform and any other processes using the database, and back up the database while MySQL remains running. Run these commands before starting the new platform with `./start.sh dev`.
 
 ```bash

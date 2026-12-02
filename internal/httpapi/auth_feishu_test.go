@@ -425,3 +425,58 @@ func TestFeishuDisabledWhenUnconfigured(t *testing.T) {
 		t.Fatal("feishu should be enabled with app credentials")
 	}
 }
+
+// Feishu provisioning shares the password path's first-account rule
+// (firstAccountBecomesAdmin): with AGENTFLOW_PLATFORM_ADMINS set only listed
+// accounts are administrators; without it the first account is.
+func TestFeishuFirstLoginAdminFollowsPlatformAdmins(t *testing.T) {
+	firstLogin := func(t *testing.T, admins string) (domain.User, *repo.Store) {
+		t.Helper()
+		fake := newFakeFeishu(t)
+		h, s, client := newFeishuTestHandler(t, fake.server.URL)
+		t.Setenv("AGENTFLOW_PLATFORM_ADMINS", admins)
+		if err := s.DB.Exec("DELETE FROM users").Error; err != nil || s.UserCount() != 0 {
+			t.Fatalf("empty store: %v (%d users)", err, s.UserCount())
+		}
+		state, cookie := feishuStartFlow(t, h)
+		rec := feishuCallback(t, h, state, cookie, "good")
+		if rec.Code != http.StatusFound {
+			t.Fatalf("callback = %d body=%s", rec.Code, rec.Body.String())
+		}
+		user, ok := s.User(signedCookieUser(t, client, rec).ID)
+		if !ok {
+			t.Fatal("signed-in user not stored")
+		}
+		return user, s
+	}
+	t.Run("no list: first Feishu login is admin", func(t *testing.T) {
+		if user, s := firstLogin(t, ""); !domain.IsPlatformAdmin(user) || !s.IsPlatformAdmin(user.LoginName) {
+			t.Fatalf("first Feishu account without AGENTFLOW_PLATFORM_ADMINS is not admin: %+v", user)
+		}
+	})
+	t.Run("list set: first Feishu login is not admin", func(t *testing.T) {
+		if user, s := firstLogin(t, "ops-admin"); domain.IsPlatformAdmin(user) || s.IsPlatformAdmin(user.LoginName) {
+			t.Fatalf("first Feishu account became admin with AGENTFLOW_PLATFORM_ADMINS set: %+v", user)
+		}
+	})
+	t.Run("list set: listed account signing in with Feishu is admin", func(t *testing.T) {
+		fake := newFakeFeishu(t)
+		h, s, client := newFeishuTestHandler(t, fake.server.URL)
+		t.Setenv("AGENTFLOW_PLATFORM_ADMINS", "ops-admin")
+		listed, err := s.CreateLocalAccount("ops-admin", "pw-secret", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.BindIdentity(listed.ID, repo.ExternalIdentity{Provider: repo.IdentityProviderFeishu, Tenant: "tenantA", Subject: "union-1", Name: "张三"}); err != nil {
+			t.Fatal(err)
+		}
+		state, cookie := feishuStartFlow(t, h)
+		rec := feishuCallback(t, h, state, cookie, "good")
+		if rec.Code != http.StatusFound {
+			t.Fatalf("callback = %d body=%s", rec.Code, rec.Body.String())
+		}
+		if user := signedCookieUser(t, client, rec); user.ID != listed.ID || !s.IsPlatformAdmin(user.LoginName) {
+			t.Fatalf("listed Feishu user = %+v, admin=%v", user, s.IsPlatformAdmin(user.LoginName))
+		}
+	})
+}

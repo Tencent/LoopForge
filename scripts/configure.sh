@@ -122,7 +122,9 @@ current=stored('AGENTFLOW_DATABASE_DSN')
 if (current is None and not (db=='mysql' and stored('AGENTFLOW_MYSQL_DSN'))) or (current is not None and is_postgres(current)!=(db=='postgres')):
  updates['AGENTFLOW_DATABASE_DSN']=host_dsn
 # Added once and never rotated: Bot secrets sealed with it need it to decrypt.
-if 'AGENTFLOW_CREDENTIAL_KEYS=' not in text:
+# Only an active, empty or missing line is filled (fork: a commented-out line no
+# longer blocks it); nothing is ever sealed without a key, so empty is safe.
+if not stored('AGENTFLOW_CREDENTIAL_KEYS'):
  updates['AGENTFLOW_CREDENTIAL_KEYS']=credential_keys()
 for k,v in updates.items():
  line=f'{k}={shlex.quote(v)}'

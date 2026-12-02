@@ -16,7 +16,8 @@
 -- 6. The legacy tables are retired.
 --
 -- Fork addition (both dialects): before anything changes, the original
--- sandboxes rows are copied to sandboxes_pre050, and the environments rows
+-- sandboxes and dockerfiles rows are copied to sandboxes_pre050 and
+-- dockerfiles_pre050, and the environments rows
 -- end in environments_pre050 instead of being dropped, so no definition is
 -- lost in the database (install scripts, PATH, local runner paths). The
 -- platform never reads these tables; drop them once the upgrade is verified.
@@ -48,6 +49,10 @@ BEGIN;
 -- Fork: keep the pre-migration sandbox definitions (first run wins).
 CREATE TABLE IF NOT EXISTS sandboxes_pre050 (LIKE sandboxes INCLUDING ALL);
 INSERT INTO sandboxes_pre050 SELECT * FROM sandboxes ON CONFLICT DO NOTHING;
+-- Fork: and the Dockerfile rows, including one a sandbox references while it
+-- already carries an inline Dockerfile (deleted below without being copied).
+CREATE TABLE IF NOT EXISTS dockerfiles_pre050 (LIKE dockerfiles INCLUDING ALL);
+INSERT INTO dockerfiles_pre050 (id, name, payload) SELECT id, name, payload FROM dockerfiles ON CONFLICT DO NOTHING;
 
 CREATE TEMPORARY TABLE sandbox_upgrade_state ON COMMIT DROP AS
 SELECT

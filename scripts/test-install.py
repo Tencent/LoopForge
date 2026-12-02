@@ -185,6 +185,12 @@ exec "$@"
         self.assertEqual(first.count('AGENTFLOW_CREDENTIAL_KEYS='), 1)
         self.assert_success(self.install())
         self.assertEqual(env.read_text(), first)
+        # Fork: a commented-out or empty line does not count as a key.
+        kept = [l for l in first.splitlines() if not l.startswith('AGENTFLOW_CREDENTIAL_KEYS=')]
+        for stale in ('# AGENTFLOW_CREDENTIAL_KEYS=old', 'AGENTFLOW_CREDENTIAL_KEYS='):
+            env.write_text(''.join(l + '\n' for l in kept + [stale]))
+            self.assert_success(self.install())
+            self.assertIsNotNone(re.search(r"^AGENTFLOW_CREDENTIAL_KEYS=k\d{6}:\S+$", env.read_text(), re.M), stale)
         compose = (ROOT / 'compose.yaml').read_text()
         for name in ('AGENTFLOW_CREDENTIAL_KEYS', 'AGENTFLOW_PUBLIC_URL', 'AGENTFLOW_BOT_WORKERS_ENABLED', 'AGENTFLOW_BOT_BODY_RETENTION_DAYS', 'AGENTFLOW_BOT_RECORD_RETENTION_DAYS'):
             self.assertIn(f'      {name}: ${{{name}:-', compose)
@@ -283,6 +289,8 @@ exec "$@"
         self.assertIn("'$.Agents[4].prompt'", sql)
         self.assertIn("JSON_EXTRACT(payload, '$.Workflow.nodes[3]')", sql)
         self.assertIn("SHA2('github.com', 256)", sql)
+        # Fork: legacy sandbox tables left behind (an upgrade without pull) are named.
+        self.assertIn("table_schema = DATABASE() AND (table_name = 'dockerfiles' OR table_name = 'environments')", sql)
 
     def test_postgres_checks_only_the_038_manual_migration(self):
         self.assert_success(self.install())
@@ -291,6 +299,7 @@ exec "$@"
         self.assertNotIn("'$.Agents[4].prompt'", sql)
         self.assertIn("payload::jsonb -> 'Workflow' -> 'nodes' -> 3", sql)
         self.assertIn("encode(sha256(convert_to('github.com', 'UTF8')), 'hex')", sql)
+        self.assertIn("table_schema = current_schema() AND (table_name = 'dockerfiles' OR table_name = 'environments')", sql)
         # The MR roles' Git credential instructions are replayed on PostgreSQL too.
         self.assertIn('git credential fill', sql)
 

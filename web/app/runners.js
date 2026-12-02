@@ -102,7 +102,9 @@ function runnerPrivilegedSandboxHTML(runner,canEdit,platform=false){
   if(typeof allowed!=='boolean')return '';
   const target=platform?'platform':runner.id;
   const minVersion=state.minPrivilegedSandboxRunnerVersion;
-  const supported=platform||minVersion&&runnerVersionAtLeast(runner.runnerVersion,minVersion);
+  // The server decides (privilegedSandboxSupported: pre-sync fork 0.14.x runners
+  // lack it although their number is higher); older servers omit the field.
+  const supported=platform||(typeof runner.privilegedSandboxSupported==='boolean'?runner.privilegedSandboxSupported:minVersion&&runnerVersionAtLeast(runner.runnerVersion,minVersion));
   const pending=runnerPrivilegedSandboxPending.get(target);
   const editable=canEdit&&supported;
   const status=supported?(allowed?lfT('已允许','Allowed'):lfT('已关闭','Off')):lfT('需升级 Runner','Runner upgrade required');

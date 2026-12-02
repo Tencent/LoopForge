@@ -18,7 +18,8 @@
 # LoopForge; 044 while either still holds the LoopForge or Bagel label; 045
 # while either still holds the earlier LooPool capitalisation; 048 (upstream
 # 036) while a Bot configuration has config_version 0; 055 (upstream 042)
-# while a skill still stores its body inline. 033 and 038_generic_sop_host_credentials are replayed by
+# while a skill still stores its body inline; 050 (upstream 041) while the
+# legacy dockerfiles/environments tables still exist. 033 and 038_generic_sop_host_credentials are replayed by
 # scripts/install-schema-extensions.sh and need no hint. PostgreSQL
 # installations started from a seed that already holds 033 and 037.
 #
@@ -37,6 +38,7 @@ pending_reason() {
     039_schedule_execution_legacy_stats.sql) echo '定时任务的历史执行缺少小时统计；需停服并备份后执行' ;;
     048_enterprise_im_channels.sql) echo '有 Bot 配置还没有回填 IM 渠道字段，不会建立接收连接；按 docs/im-channels.md 在维护窗口执行，再执行 049' ;;
     055_skill_bodies_to_files.sql) echo '有技能正文仍内嵌在目录记录里；暂停技能写入后执行' ;;
+    050_native_sandbox_inline_assets.sql) echo '库里仍有旧的 dockerfiles/environments 表，沙箱尚未迁移到内嵌格式；停平台、备份后执行' ;;
     *) echo '内置 SOP 仍是旧版本' ;;
   esac
 }
@@ -45,7 +47,10 @@ report() {
   local name=$1 dir=migrations
   [[ "$LOOPFORGE_DATABASE" == postgres ]] && dir=migrations/postgres
   printf '\n⚠ 需要手动执行 %s/%s（%s）：\n' "$dir" "$name" "$(pending_reason "$name")" >&2
-  if [[ "$LOOPFORGE_DATABASE" == postgres ]]; then
+  if [[ "$name" == 050_native_sandbox_inline_assets.sql ]]; then
+    # Fork: 050 drops tables; the wrapper stops nothing itself, so stop first.
+    printf '  ./start.sh stop platform && ./start.sh migrate-sandboxes（或 ./start.sh pull，会先备份数据库）\n' >&2
+  elif [[ "$LOOPFORGE_DATABASE" == postgres ]]; then
     printf '  docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U loopforge -d loopforge < %s/%s\n' "$dir" "$name" >&2
   else
     printf "  docker compose exec -T mysql sh -c 'MYSQL_PWD=\"\$MYSQL_PASSWORD\" mysql -u loopforge loopforge' < %s/%s\n" "$dir" "$name" >&2
@@ -148,6 +153,9 @@ SQL
 check 055_skill_bodies_to_files.sql <<'SQL'
 SELECT 1 FROM skills WHERE jsonb_typeof(payload -> 'content') = 'string' AND payload ->> 'content' <> '' LIMIT 1;
 SQL
+check 050_native_sandbox_inline_assets.sql <<'SQL'
+SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND (table_name = 'dockerfiles' OR table_name = 'environments') LIMIT 1;
+SQL
 exit 0
 fi
 
@@ -235,5 +243,8 @@ SELECT 1 FROM notification_bots WHERE config_version = 0 LIMIT 1;
 SQL
 check 055_skill_bodies_to_files.sql <<'SQL'
 SELECT 1 FROM skills WHERE JSON_TYPE(JSON_EXTRACT(payload, '$.content')) = 'STRING' AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.content')) <> '' LIMIT 1;
+SQL
+check 050_native_sandbox_inline_assets.sql <<'SQL'
+SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND (table_name = 'dockerfiles' OR table_name = 'environments') LIMIT 1;
 SQL
 exit 0

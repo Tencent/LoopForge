@@ -145,7 +145,7 @@ MySQL 的 `utf8mb4_unicode_ci` 让 `uq_users_login`、`uq_business_domains_name`
 |---|---|---|
 | 048_enterprise_im_channels | Bot 配置物理列（渠道、接收槽位等）从 JSON 回填 | **需要等价物**：本目录 048，Bot 维护窗口手动执行；`manual-migration-hints.sh` 在有 `config_version = 0` 的配置时提示 |
 | 049_bot_binding_ownership | 企微绑定归属回填，列出需人工确认的绑定 | **需要等价物**：本目录 049，048 之后执行 |
-| 050_native_sandbox_inline_assets | 沙箱内嵌 Dockerfile、local→native、删除 dockerfiles/environments | **需要等价物**：本目录 050。`./start.sh pull` 在目标镜像带 `io.loopforge.sandbox-catalog=inline` 且库里还有旧表时，停平台、`pg_dump` 备份后执行。fork 额外把原始行保存在 `sandboxes_pre050`、`environments_pre050` |
+| 050_native_sandbox_inline_assets | 沙箱内嵌 Dockerfile、local→native、删除 dockerfiles/environments | **需要等价物**：本目录 050。`./start.sh pull` 在目标镜像带 `io.loopforge.sandbox-catalog=inline` 且库里还有旧表时，停平台、`pg_dump` 备份后执行。fork 额外把原始行保存在 `sandboxes_pre050`、`dockerfiles_pre050`、`environments_pre050` |
 | 051_project_join_requests | 加入申请表 | 不需要，gorm 已建 |
 | 052_issue_images | 需求图片表（mediumblob） | 不需要，gorm 已建（PG 方言把 mediumblob 映射为 bytea） |
 | 053_project_credentials | 项目凭据表 | 不需要，gorm 已建 |
@@ -156,3 +156,7 @@ MySQL 的 `utf8mb4_unicode_ci` 让 `uq_users_login`、`uq_business_domains_name`
 | 058_product_delivery_review_rework | 产品方案 LOOP 评审打回 | **需要等价物**：本目录 058，手动执行（seed 未带，与上游一致） |
 | 059_evolution_asset_queue | 进化队列表、提案 revision 列 | 不需要，gorm 已建 |
 | 060_evolution_sop_policies | 按 LOOP 的进化策略表 | 不需要，gorm 已建 |
+
+### 050 回滚
+
+`./start.sh pull` 在执行 050 前把整库导出到 `.local/loopforge-before-050.<stamp>/loopforge.sql`（纯 SQL）。回滚到旧沙箱格式的版本时：切回该版本、保持平台停止，删库重建后导入（PG 与 MySQL 的具体命令见 `docs/deployment.md`「Migrating existing sandboxes to inline assets」）。`sandboxes_pre050`、`dockerfiles_pre050`、`environments_pre050` 只供查看原始行，不是回滚手段；确认升级无误后删除。

@@ -106,6 +106,7 @@ func (r *RunnersRepo) RunnersForUser(userID int64, projectID string) []RunnerPro
 		owned := userID > 0 && runner.OwnerUserID == userID
 		shared := writable && runnerSharedByWritableOwner(runner, project)
 		if owned || shared {
+			runner.PrivilegedSandboxSupported = runner.SupportsPrivilegedSandboxSettings()
 			out = append(out, RunnerProjectView{
 				Runner:               runner,
 				CanUseInProject:      shared,

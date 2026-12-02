@@ -588,7 +588,7 @@ func (h *authHandlers) resolveFeishuUser(subject string, info feishuUserInfo) (d
 		log.Printf("[feishu] sign-in skipped auto-provision: identity is connected to accounts %v", ids)
 		return domain.User{}, &feishuExistingAccountError{Logins: logins}
 	}
-	first := h.repo.UserCount() == 0
+	first := h.firstAccountBecomesAdmin()
 	if !first && !signupEnabled() {
 		return domain.User{}, errFeishuSignupDisabled
 	}

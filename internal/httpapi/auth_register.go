@@ -70,15 +70,24 @@ func (h *authHandlers) externalIdentityOnly() bool {
 	return trustGatewayIdentityHeaders() || sso
 }
 
+// firstAccountBecomesAdmin reports whether the next account created (browser
+// setup or Feishu provisioning) is the installation's first account and so
+// becomes the platform administrator: the database has no user and operators
+// did not name the admins (AGENTFLOW_PLATFORM_ADMINS or the built-in list),
+// in which case only listed accounts are administrators (upstream rule).
+func (h *authHandlers) firstAccountBecomesAdmin() bool {
+	return h.repo.UserCount() == 0 && len(repo.EnvPlatformAdmins()) == 0 && len(repo.BuiltinPlatformAdmins) == 0
+}
+
 // localSignupOptions reports whether the browser setup step (first account)
 // is pending and whether the password sign-up form is open. The first account
-// is decided by the total user count, the same rule Feishu provisioning uses
-// (resolveFeishuUser), and is skipped when operators configure the admins.
+// follows firstAccountBecomesAdmin, the rule Feishu provisioning shares
+// (resolveFeishuUser).
 func (h *authHandlers) localSignupOptions() (needsSetup, allowed bool, err error) {
 	if h.externalIdentityOnly() {
 		return false, false, nil
 	}
-	needsSetup = h.repo.UserCount() == 0 && len(repo.EnvPlatformAdmins()) == 0 && len(repo.BuiltinPlatformAdmins) == 0
+	needsSetup = h.firstAccountBecomesAdmin()
 	return needsSetup, needsSetup || passwordSignupEnabled(), nil
 }
 

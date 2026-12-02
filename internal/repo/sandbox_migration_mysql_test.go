@@ -83,5 +83,9 @@ INSERT INTO dockerfiles (id, name, payload) VALUES
 		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sandboxes").Scan(&count); err != nil || count != 5 {
 			t.Fatalf("migration %d: sandbox count %d, err=%v", attempt, count, err)
 		}
+		// Fork: the Dockerfile rows survive the dropped table (first run wins).
+		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM dockerfiles_pre050").Scan(&count); err != nil || count != 2 {
+			t.Fatalf("migration %d: dockerfiles_pre050 count %d, err=%v", attempt, count, err)
+		}
 	}
 }

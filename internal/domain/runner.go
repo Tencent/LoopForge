@@ -405,6 +405,10 @@ type Runner struct {
 	UpdatedAt        time.Time             `json:"updatedAt"`
 
 	AllowPrivilegedSandbox bool `json:"allowPrivilegedSandbox"`
+	// PrivilegedSandboxSupported is computed for management views
+	// (SupportsPrivilegedSandboxSettings, which treats pre-sync fork 0.14.x
+	// runners as lacking it) so the page never compares versions itself.
+	PrivilegedSandboxSupported bool `json:"privilegedSandboxSupported"`
 }
 
 // PublicRunner strips credential material before returning runner data to
@@ -412,6 +416,7 @@ type Runner struct {
 func PublicRunner(r Runner) Runner {
 	r.SessionTokenHash = ""
 	r.SessionExpiresAt = nil
+	r.PrivilegedSandboxSupported = r.SupportsPrivilegedSandboxSettings()
 	return r
 }
 

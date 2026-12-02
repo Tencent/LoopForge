@@ -379,3 +379,21 @@ test('another user\'s preview host is labelled 他人绑定', async (t) => {
   assert.match(names[1], /他人绑定/);
   assert.doesNotMatch(names[1], /项目共享/);
 });
+
+// The privileged-sandbox switch follows the server's capability flag: a fork
+// 0.14.x runner reports a higher number than the 0.13.2 threshold but lacks it.
+test('privileged sandbox switch is read-only when the server says the runner lacks it', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const html = (runner) => app.evaluate(`(() => {
+    state.minPrivilegedSandboxRunnerVersion='0.13.2';
+    const box=document.createElement('div');box.innerHTML=runnerPrivilegedSandboxHTML(${JSON.stringify(runner)},true);
+    return {toggle:!!box.querySelector('[data-runner-privileged-sandbox]'),text:box.textContent};
+  })()`);
+  const preSync = html({ id: 'r14', runnerVersion: '0.14.2', allowPrivilegedSandbox: false, privilegedSandboxSupported: false });
+  assert.equal(preSync.toggle, false, 'fork 0.14.x runner must not get an editable switch');
+  assert.match(preSync.text, /需升级 Runner/);
+  assert.equal(html({ id: 'r15', runnerVersion: '0.15.0', allowPrivilegedSandbox: false, privilegedSandboxSupported: true }).toggle, true);
+  // An older server without the flag keeps the version comparison.
+  assert.equal(html({ id: 'r13', runnerVersion: '0.13.2', allowPrivilegedSandbox: false }).toggle, true);
+});

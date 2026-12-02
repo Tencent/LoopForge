@@ -23,8 +23,9 @@
 --    workspace preference becomes native.
 -- 6. The legacy tables are dropped.
 --
--- Fork addition: before anything changes the original sandboxes rows are
--- copied to sandboxes_pre050, and the environments rows end in
+-- Fork addition: before anything changes the original sandboxes and
+-- dockerfiles rows are copied to sandboxes_pre050 and dockerfiles_pre050, and
+-- the environments rows end in
 -- environments_pre050 instead of being dropped, so no definition is lost in
 -- the database (install scripts, PATH, local runner paths). The platform never
 -- reads these tables; drop them once the upgrade is verified.
@@ -73,6 +74,13 @@ DEALLOCATE PREPARE assistant_workspace_driver_stmt;
 CREATE TABLE IF NOT EXISTS sandboxes_pre050 LIKE sandboxes;
 INSERT INTO sandboxes_pre050 SELECT * FROM sandboxes s
 WHERE NOT EXISTS (SELECT 1 FROM sandboxes_pre050 p WHERE p.id = s.id);
+-- Fork: and the Dockerfile rows, including one a sandbox references while it
+-- already carries an inline Dockerfile (step 6 deletes it without copying).
+CREATE TABLE IF NOT EXISTS dockerfiles_pre050 LIKE dockerfiles;
+-- Named columns: a rerun after the drop sees the recreated empty table, whose
+-- columns may differ from the original.
+INSERT INTO dockerfiles_pre050 (id, name, payload) SELECT id, name, payload FROM dockerfiles d
+WHERE NOT EXISTS (SELECT 1 FROM dockerfiles_pre050 p WHERE p.id = d.id);
 
 START TRANSACTION;
 

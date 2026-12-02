@@ -248,3 +248,28 @@ func TestDingTalkExpectedTenantAndSealedRoute(t *testing.T) {
 		t.Fatalf("no keyring = %v", err)
 	}
 }
+
+// Fork: status opens every sealed row, so a wrong key under a known id (or a
+// missing key) is reported as failed instead of only counted.
+func TestBotCredentialStatusDetectsUndecryptableRows(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.SetCredentialKeyring(testKeyring(t, "a1"))
+	if err := s.SaveNotificationBot(domain.NotificationBot{ID: "cfg", Channel: domain.BotChannelFeishu, BotID: "cli_x", ProjectID: "p", OwnerID: 1}, "app-secret"); err != nil {
+		t.Fatal(err)
+	}
+	if report, err := s.BotCredentialStatus(); err != nil || len(report.Failed) != 0 || report.ByKID["a1"] != 1 {
+		t.Fatalf("right key: %+v %v", report, err)
+	}
+	wrong, err := credcrypt.Parse("a1:" + base64.StdEncoding.EncodeToString([]byte("another-32-byte-credential-key!!")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetCredentialKeyring(wrong)
+	if report, err := s.BotCredentialStatus(); err != nil || len(report.Failed) != 1 || strings.Contains(strings.Join(report.Failed, ""), "app-secret") {
+		t.Fatalf("wrong key under the same id: %+v %v", report, err)
+	}
+}

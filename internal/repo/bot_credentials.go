@@ -169,7 +169,9 @@ func (c CredentialReport) String() string {
 	return strings.Join(parts, " ")
 }
 
-// BotCredentialStatus counts plaintext rows and sealed rows per key id.
+// BotCredentialStatus counts plaintext rows and sealed rows per key id, and
+// (fork) opens every sealed row with the configured keys: a missing key or a
+// wrong key under a known id is reported as failed instead of only counted.
 func (r *UsersRepo) BotCredentialStatus() (CredentialReport, error) {
 	report := CredentialReport{CurrentKID: r.credentialKeyring().CurrentKID(), ByKID: map[string]int{}}
 	var rows []botCredentialRow
@@ -180,6 +182,9 @@ func (r *UsersRepo) BotCredentialStatus() (CredentialReport, error) {
 		report.Total++
 		if kid := credcrypt.KID(row.Secret); kid != "" {
 			report.ByKID[kid]++
+			if _, err := r.openBotSecret(row.BotID, r.botChannel(r.DB, row.BotID), row.Secret); err != nil {
+				report.Failed = append(report.Failed, fmt.Sprintf("%s kid=%s: cannot decrypt", row.BotID, kid))
+			}
 		} else {
 			report.Plaintext++
 		}

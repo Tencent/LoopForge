@@ -510,6 +510,9 @@ INSERT INTO workflows (id, name, payload) VALUES ('v043-wf', 'W', '{"id":"v043-w
 	if got := one(`SELECT payload->>'installScript' FROM environments_pre050 WHERE id = 'v043-env'`); got != "pip install x" {
 		t.Fatalf("environment not kept: %q", got)
 	}
+	if got := one(`SELECT payload->>'content' FROM dockerfiles_pre050 WHERE id = 'v043-df'`); got != "FROM node:22\n" {
+		t.Fatalf("Dockerfile not kept: %q", got)
+	}
 
 	exec(`DELETE FROM skills WHERE id LIKE 'v043-%'; DELETE FROM skill_files WHERE skill_id LIKE 'v043-%';
 INSERT INTO skills (id, name, payload) VALUES ('v043-skill', 'S', '{"id":"v043-skill","content":"# body\n"}')`)

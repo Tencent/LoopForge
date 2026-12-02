@@ -256,3 +256,11 @@ func TestPreSyncForkRunnersLackUpstreamCapabilities(t *testing.T) {
 		t.Fatal("the synced runner version must stay above every capability threshold")
 	}
 }
+
+func TestPublicRunnerReportsPrivilegedSandboxSupport(t *testing.T) {
+	for version, want := range map[string]bool{"0.14.2": false, "0.13.2": true, RunnerVersionUpstreamSync: true, "0.11.4": false} {
+		if got := PublicRunner(Runner{RunnerVersion: version}).PrivilegedSandboxSupported; got != want {
+			t.Errorf("%s: privilegedSandboxSupported = %v, want %v", version, got, want)
+		}
+	}
+}
