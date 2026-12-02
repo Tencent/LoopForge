@@ -4,7 +4,7 @@ import express from 'express';
 import { createTicketRouter } from './tickets.routes.js';
 import { createCorsMiddleware, requestIdMiddleware } from './cors.js';
 import { createStaticMiddleware } from './static.js';
-import { apiNotFound, errorHandler, methodNotAllowed } from './errors.js';
+import { apiNotFound, badRequest, errorHandler, methodNotAllowed } from './errors.js';
 
 /** 已定义路径 → 允许的方法（用于 405 判定，契约 §5）。 */
 const ROUTE_METHODS = [
@@ -35,6 +35,17 @@ export function createApp({ repo, staticDir, corsOrigins }) {
   app.use(requestIdMiddleware);
   app.use(createCorsMiddleware(corsOrigins));
   app.use(express.json({ limit: '1mb', type: ['application/json', 'application/*+json'] }));
+
+  // 畸形百分号编码（/%、/%E0%A4%A、/api/tickets/%）会在路由参数解码阶段抛 URIError → 5xx。
+  // 这属于客户端输入错误，统一提前拦截为 400，不污染 5xx 指标、不写 URIError 堆栈日志。
+  app.use((req, _res, next) => {
+    try {
+      decodeURIComponent(req.originalUrl.split('?')[0] || '/');
+      return next();
+    } catch {
+      return next(badRequest('path', '请求路径编码非法'));
+    }
+  });
 
   app.use('/api', createTicketRouter(repo));
 

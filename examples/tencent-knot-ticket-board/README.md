@@ -201,6 +201,7 @@ npm test                       # node --test --test-concurrency=1 tests/*.test.j
 - `tests/api.e2e.test.js`：连**真实 MySQL 8**（默认使用独立测试库 `knot_ticket_test`，`before` 里自动建库建表、`after` 清库），覆盖创建、列表筛选、分页越界、非法流转、终态、404、双入口等价、并发只前进一级、CORS、注入串按文本处理。
 - `tests/pagination.deep.test.js`（F-01 回归）：包装真实连接记录每条 SQL，验证极端页（`page=2^53-1`）与越界页只执行 `COUNT(*)` 就短路返回准确 `total` + 空 `items`，界内页仍正常带 `OFFSET`，`offset` 始终为安全整数。
 - `tests/pool.bounds.test.js`（F-02 回归）：真实 MySQL 上验证 `queueLimit`/`connectTimeout` 有界、池耗尽与队列满在约 2 秒内 503（不挂起、不 500）、语句超时后连接被丢弃且服务可继续、迟到连接归还、恢复后连续请求全部 200。
+- `tests/static.safety.test.js`（评审 r1/r2/r4 回归，不需要数据库）：静态根同前缀兄弟目录不可读（`/..%2f<兄弟文件>` 必须 404）、畸形百分号编码与 NUL 路径返回 4xx 而非 5xx、条件更新命中 0 行时按最新状态重新分类 409（终态 `INVALID_TRANSITION` / 已是目标态 `SAME_STATUS`）。
 
 前端键转换往返测试：
 

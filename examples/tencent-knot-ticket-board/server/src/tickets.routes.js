@@ -81,8 +81,15 @@ export function createTicketRouter(repo) {
       // 条件更新：并发下同一工单只允许一次 200，其余退化为 409
       const affected = await repo.transition(id, target, current.status);
       if (affected === 0) {
+        // 条件更新命中 0 行：状态已被并发请求改变 → 按最新状态重新分类，
+        // 保证 code/message 与契约 §4/§5 的错误码表逐字一致（不能一律报 SAME_STATUS）
         const latest = await repo.findById(id);
         if (!latest) throw notFoundTicket();
+        const latestVerdict = classifyTransition(latest.status, target);
+        if (latestVerdict === 'TERMINAL') throw terminalTransition();
+        if (latestVerdict === 'JUMP') throw jumpTransition(latest.status, target);
+        if (latestVerdict === 'BACKWARD') throw backwardTransition(latest.status, target);
+        // SAME_STATUS，或已被他人推进到目标态（latestVerdict === null）
         throw sameStatus(latest.status);
       }
 

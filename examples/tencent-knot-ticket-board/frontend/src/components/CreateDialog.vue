@@ -5,7 +5,12 @@ import { ApiError, getApi } from '../api/client'
 import type { Ticket } from '../types'
 
 const props = defineProps<{ open: boolean }>()
-const emit = defineEmits<{ (e: 'close'): void; (e: 'created', ticket: Ticket): void }>()
+const emit = defineEmits<{
+  (e: 'close'): void
+  (e: 'created', ticket: Ticket): void
+  /** 5xx / 网络失败交给页面错误条 + 重试（契约 §5 / D7），弹窗内只保留 400 字段错误 */
+  (e: 'server-error', message: string): void
+}>()
 
 const form = reactive({
   title: '',
@@ -14,7 +19,6 @@ const form = reactive({
   submitter: '',
 })
 const errors = reactive<Record<string, string>>({})
-const serverError = ref('')
 const submitting = ref(false)
 const titleInput = ref<HTMLInputElement | null>(null)
 const dialogRef = ref<HTMLElement | null>(null)
@@ -27,7 +31,6 @@ const cpLength = (value: string) => Array.from(value).length
 
 function clearErrors() {
   for (const key of Object.keys(errors)) delete errors[key]
-  serverError.value = ''
 }
 
 function validateField(field: (typeof ORDER)[number]): string | null {
@@ -69,10 +72,9 @@ async function submit() {
   } catch (err) {
     if (err instanceof ApiError && err.status === 400 && err.field) {
       errors[err.field] = err.message
-    } else if (err instanceof ApiError) {
-      serverError.value = err.message
     } else {
-      serverError.value = '服务暂不可用，请重试'
+      // 5xx（含 503）/ 网络失败：统一走页面错误条 + 重试按钮
+      emit('server-error', err instanceof ApiError && err.message ? err.message : '服务暂不可用，请重试')
     }
   } finally {
     submitting.value = false
@@ -87,7 +89,6 @@ function close() {
 /** 用户修正输入后立即清除该字段的旧错误，避免过期提示误导提交。 */
 function clearFieldError(field: 'title' | 'description' | 'priority' | 'submitter') {
   if (errors[field]) delete errors[field]
-  if (serverError.value) serverError.value = ''
 }
 
 watch(
@@ -181,8 +182,6 @@ watch(
             {{ errors.submitter }}
           </em>
         </label>
-
-        <p v-if="serverError" class="form-error" data-testid="create-server-error">{{ serverError }}</p>
 
         <footer class="dialog-foot">
           <button type="button" class="btn" data-testid="cancel-create" @click="close">取消</button>
