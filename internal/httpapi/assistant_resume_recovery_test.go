@@ -225,6 +225,18 @@ func TestContextLimitSuggestionDistinguishesCompactedTurns(t *testing.T) {
 	}
 }
 
+func TestHarnessContextLimitAllowsCompactingHistory(t *testing.T) {
+	for _, message := range []string{
+		"dsh: CONTEXT_WINDOW_EXCEEDED: 400",
+		`400: {"code":"1261","message":"Prompt exceeds max length"}`,
+	} {
+		err := errors.New(message)
+		if !assistantContextLimitExceeded(context.Background(), err) {
+			t.Errorf("expected context limit for %q", message)
+		}
+	}
+}
+
 func TestPhaseProgressIgnoresStatusOnly(t *testing.T) {
 	if assistantPhaseProgress(assistantStreamEvent{Kind: "status"}) {
 		t.Fatal("status counted as progress")
