@@ -983,6 +983,52 @@ describe("content and panels", () => {
     expect(screen.getByText("返回节点产物")).toBeInTheDocument();
   });
 
+  test("a node conversation sends its credentialIssue to 我的账号", async () => {
+    const user = userEvent.setup();
+    const issue = {
+      code: "no_access",
+      host: "github.com",
+      repoPath: "acme/api",
+      repositoryId: "repo-gh",
+      projectId: "project-1",
+      account: "GitHub · alice",
+    };
+    const failed = {
+      ...run,
+      nodes: {
+        n1: {
+          nodeId: "n1",
+          status: "failed",
+          error: "GitHub 账号 GitHub · alice 无权访问 acme/api",
+          credentialIssue: issue,
+        },
+      },
+    };
+    const parent = { postMessage: vi.fn() };
+    const descriptor = Object.getOwnPropertyDescriptor(window, "parent");
+    Object.defineProperty(window, "parent", { configurable: true, get: () => parent });
+    try {
+      render(<SopRunPanel runs={[failed]} onClose={vi.fn()} />);
+      await user.click(screen.getByText("实现"));
+      // The node's credentialIssue decides the target, so a no_access failure
+      // opens the repository's 我的账号 instead of the text-rule fallback.
+      await user.click(await screen.findByRole("button", { name: /去配置 我的账号/ }));
+      expect(parent.postMessage).toHaveBeenCalledWith(
+        {
+          type: "agentflow-chat-open-view",
+          view: "settings",
+          credential: "githubRepoAccount",
+          projectId: "project-1",
+          repositoryId: "repo-gh",
+        },
+        location.origin,
+      );
+    } finally {
+      if (descriptor) Object.defineProperty(window, "parent", descriptor);
+      else delete window.parent;
+    }
+  });
+
   test("switches among runs and renders mixed node statuses", async () => {
     const user = userEvent.setup();
     const mixed = {

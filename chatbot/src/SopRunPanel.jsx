@@ -419,7 +419,7 @@ function NodeConversation({ run, node, definition, onPreview }) {
       {node.error && !recovery ? (
         <p className="error">
           {node.error}
-          <CredentialAction text={node.error} />
+          <CredentialAction text={node.error} issue={node.credentialIssue} />
         </p>
       ) : null}
     </div>
