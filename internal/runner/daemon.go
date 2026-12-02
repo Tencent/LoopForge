@@ -636,6 +636,15 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 	}
 
 	d.uploadTaskOutputs(ctx, task, result.outputs)
+	if task.Invocation != nil && result.status == domain.RunnerTaskFailed {
+		if result.outputs == nil {
+			result.outputs = &domain.RunnerTaskOutputs{}
+		}
+		result.outputs.RecoveryState = result.recoveryState
+		if result.outputs.RecoveryState == "" {
+			result.outputs.RecoveryState = domain.RunRecoveryNone
+		}
+	}
 	releaseGate()
 	completeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -816,7 +825,7 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) ex
 	if task.Invocation != nil {
 		checkoutCtx := taskRepositoryContext(ctx, task, sandbox, task.Invocation)
 		if err := checkoutInvocationRepositories(checkoutCtx, workspace, task.Invocation); err != nil {
-			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("repository checkout: %v", err)}
+			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("repository checkout: %v", err), recoveryState: runnerErrorRecoveryState(err)}
 		}
 		if err := writeRunnerHumanContext(workspace, task.Invocation.HumanContext); err != nil {
 			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("write human context: %v", err)}
@@ -896,7 +905,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 	repositoryFallback := checkoutErr != nil && !errors.Is(checkoutErr, gitwork.ErrWorkBranchExists) && inv.RepositoryPreparationFallback && ctx.Err() == nil
 	if checkoutErr != nil {
 		if !repositoryFallback {
-			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("repository checkout: %v", checkoutErr)}, nil
+			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("repository checkout: %v", checkoutErr), recoveryState: runnerErrorRecoveryState(checkoutErr)}, nil
 		}
 		task.Prompt = runtime.GitPreparationFallbackPrompt(invocationRepositoryContexts(inv), checkoutErr.Error()) + task.Prompt
 	}
@@ -935,7 +944,8 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 			RunID: inv.RunID, NodeID: inv.NodeID, ResumeSessionID: inv.ResumeSessionID,
 			GateResultPath: inv.GateResultPath, Repositories: invocationRepositoryContexts(inv),
 			BrowserMCP: browserMCP, RunnerLogin: inv.CredentialSource == domain.RuntimeAuthLocal,
-			DisableBrowser: inv.DisableBrowser,
+			DisableBrowser:     inv.DisableBrowser,
+			CodexContextWindow: inv.CodexContextWindow,
 		},
 		Driver: driver,
 	})
@@ -1063,7 +1073,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 	}
 	if repositoryFallback {
 		if err := runtime.VerifyGitPreparation(invocationGitHTTPContext(checkoutCtx, inv), workspace, invocationRepositoryContexts(inv)); err != nil {
-			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("Agent repository preparation failed validation: %v", err)}, nil
+			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("Agent repository preparation failed validation: %v", err), recoveryState: runnerErrorRecoveryState(err)}, nil
 		}
 	}
 	artifacts := collectRunnerInvocationArtifacts(workspace, inv)
@@ -1231,6 +1241,7 @@ func checkoutInvocationRepositories(ctx context.Context, workspace string, inv *
 	}
 	ctx = gitwork.WithSSHKeys(ctx, inv.GitSSHKeys)
 	ctx = invocationGitHTTPContext(ctx, inv)
+	ctx = gitwork.WithWorkspaceCheckoutRoot(ctx, workspace)
 	repos := invocationRepositories(inv)
 	for i := range repos {
 		repo := repos[i]

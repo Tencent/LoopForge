@@ -663,4 +663,14 @@
 #mcpView .mcp-catalog-suggest>div:first-child{display:flex;flex-direction:column;gap:2px;min-width:0}
 #mcpView .mcp-catalog-suggest b{color:var(--hui-text);font-size:13px;font-weight:500}
 #mcpView .mcp-catalog-suggest span{color:var(--hui-muted);font-size:12px}
-#mcpView .mcp-catalog-actions{display:flex;gap:8px;flex-wrap:wrap}
+#mcpView .mcp-catalog-entries{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px;width:100%}
+#mcpView .mcp-catalog-entry{display:grid;align-content:start;justify-items:start;gap:6px;padding:10px;border:1px solid var(--hui-border);border-radius:8px;background:var(--hui-surface)}
+#mcpView .mcp-catalog-entry p,#mcpView .mcp-stdio-help p{margin:0;color:var(--hui-secondary);overflow-wrap:anywhere}
+#mcpView .mcp-catalog-entry summary,#mcpView .mcp-stdio-help summary{cursor:pointer;color:var(--hui-accent)}
+#mcpView .mcp-probe-output:empty{display:none}
+#mcpView .mcp-probe-output[data-result="ok"]{color:var(--hui-success)}
+#mcpView .mcp-probe-output[data-result="error"]{color:var(--hui-error)}
+#assetsView .sandbox-context-files{display:grid;gap:8px;margin-bottom:8px}
+#assetsView .sandbox-context-file{display:grid;gap:6px;padding:8px;border:1px solid var(--hui-border);border-radius:8px}
+#assetsView .sandbox-context-file > div{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px}
+#assetsView .skillhub-card-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}

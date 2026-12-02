@@ -4,6 +4,7 @@ import (
 	"agentflow/internal/domain"
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -91,6 +92,9 @@ func (m *Manager) open(ctx context.Context, id, dir string, profile domain.Sandb
 	if err := os.MkdirAll(workspace, 0o700); err != nil {
 		return fail(err)
 	}
+	if !ephemeral && profile.DependencyCache && profile.SupportsDependencyCache() {
+		requirements.dependencyCacheRoot = m.dependencyCacheRoot(dir)
+	}
 	sandbox, err := createDriverSandbox(ctx, "sandbox", id, workspace, profile, requirements, resources.Dockerfile)
 	if err != nil {
 		return fail(err)
@@ -102,6 +106,16 @@ func (m *Manager) open(ctx context.Context, id, dir string, profile domain.Sandb
 // git checkout and any per-node directories. Artifacts must already be in the
 // store before calling this.
 func (m *Manager) DestroyRun(runID string) error {
+	return m.removeRunWorkspace(runID, false)
+}
+
+// RecycleRun removes a checkpointed workspace while keeping its local
+// package downloads available for a later restore on this host.
+func (m *Manager) RecycleRun(runID string) error {
+	return m.removeRunWorkspace(runID, true)
+}
+
+func (m *Manager) removeRunWorkspace(runID string, retainDependencyCache bool) error {
 	if m == nil || strings.TrimSpace(m.root) == "" {
 		return nil
 	}
@@ -116,6 +130,13 @@ func (m *Manager) DestroyRun(runID string) error {
 	_, err := m.removeMatching(func(name string) bool {
 		return name == id || strings.HasPrefix(name, id+"-") || name == "persist-"+id || strings.HasPrefix(name, "persist-"+id+"-")
 	})
+	if err == nil {
+		if retainDependencyCache {
+			_ = touchDependencyCacheRoot(m.dependencyCacheRoot(id))
+		} else if cacheErr := m.DiscardRunDependencyCache(id); cacheErr != nil {
+			log.Printf("remove dependency cache for %s: %v", id, cacheErr)
+		}
+	}
 	return err
 }
 
@@ -208,7 +229,7 @@ func (m *Manager) ReclaimCachedDockerImages(ctx context.Context, dockerfiles []d
 		if strings.TrimSpace(dockerfile.Content) == "" {
 			continue
 		}
-		keep[cachedDockerImageName(dockerfile)] = struct{}{}
+		keep[cachedDockerImageName(effectiveIsolatedDockerfile(dockerfile))] = struct{}{}
 	}
 	return reclaimCachedDockerImages(ctx, keep)
 }
