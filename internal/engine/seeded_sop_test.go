@@ -63,7 +63,7 @@ func TestSeededDefectFixSOPReworksImplementOnReviewAndVerifyExitCode(t *testing.
 	}
 	counter := filepath.Join(dir, "implement-runs")
 	wf := template.Workflow
-	wf.ID, wf.Generic, wf.SandboxProfileID = "seeded-defect-fix", false, "local"
+	wf.ID, wf.Generic, wf.SandboxProfileID = "seeded-defect-fix", false, "test-native"
 	for i := range wf.Nodes {
 		wf.Nodes[i].ExecutorID = "mock"
 		if wf.Nodes[i].ID != "implement" {

@@ -19,6 +19,7 @@ type AssistantGeneration struct {
 	ProjectID       string    `json:"projectId"`
 	Status          string    `json:"status"`
 	RuntimeMode     string    `json:"runtimeMode,omitempty"`
+	WorkspaceRunID  string    `json:"workspaceRunId,omitempty"`
 	// ApprovalMode and Executor are what this turn actually runs with, so
 	// members watching it are not shown their own settings instead.
 	ApprovalMode     string                     `json:"approvalMode,omitempty"`

@@ -28,11 +28,12 @@ var gongfengAPIBase string
 var requiredGitTokenScopes = []string{"read_repository", "write_repository"}
 
 type gitTokenVerifyResult struct {
-	Valid   bool     `json:"valid"`
-	Login   string   `json:"login,omitempty"`
-	Scopes  []string `json:"scopes,omitempty"`
-	Missing []string `json:"missing,omitempty"`
-	Error   string   `json:"error,omitempty"`
+	Valid              bool     `json:"valid"`
+	RepositoryReadable bool     `json:"repositoryReadable,omitempty"`
+	Login              string   `json:"login,omitempty"`
+	Scopes             []string `json:"scopes,omitempty"`
+	Missing            []string `json:"missing,omitempty"`
+	Error              string   `json:"error,omitempty"`
 	// Note explains a result that is not a plain pass or fail, such as a
 	// GitLab token that works for Git but has no API scope.
 	Note string `json:"note,omitempty"`

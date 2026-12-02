@@ -1,6 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const path = require('node:path');
 const vm = require('node:vm');
 const ctx = {
   lfT: zh => zh,
@@ -9,9 +10,9 @@ const ctx = {
   projectQuery:()=>'?projectId=p',currentProject:()=>({id:'p',ownerId:7,members:[{userId:8,role:'maintainer'}]}),
 };
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync('app/usage-format.js','utf8'),ctx);
-vm.runInContext(fs.readFileSync('app/obs-charts.js','utf8'),ctx);
-vm.runInContext(fs.readFileSync('app/observability.js','utf8'),ctx);
+vm.runInContext(fs.readFileSync('app/usage-format.js','utf8'),ctx,{filename:path.resolve('app/usage-format.js')});
+vm.runInContext(fs.readFileSync('app/obs-charts.js','utf8'),ctx,{filename:path.resolve('app/obs-charts.js')});
+vm.runInContext(fs.readFileSync('app/observability.js','utf8'),ctx,{filename:path.resolve('app/observability.js')});
 assert.match(ctx.analyticsQuery({overview:true}),/origin=external/);
 assert.match(ctx.analyticsQuery({overview:true}),/projectId=p/);
 assert.doesNotMatch(ctx.analyticsQuery({crossProject:true}),/projectId=/);
@@ -49,7 +50,7 @@ ctx.state.obsTrendGrain='all';
 ctx.state.analytics={activity:{sessions:3,collaborativeSessions:2,requirements:4,sopRuns:5},activityTrend:[{date:'2026-10-08',sessions:2,collaborativeSessions:1,requirements:1,sopRuns:0}]};
 assert.equal(ctx.obsActivityView().sessions,3);
 assert.match(ctx.obsActivityKpis(),/66\.7%/);
-assert.match(ctx.obsActivityKpis(),/需求 SOP/);
+assert.match(ctx.obsActivityKpis(),/需求 LOOP/);
 ctx.state.obsTrendGrain='day';ctx.state.obsPeriodKey='2026-10-08';
 assert.equal(ctx.obsActivityView().sessions,2);
 assert.match(ctx.obsActivityKpis(),/50\.0%/);
@@ -111,3 +112,14 @@ assert.doesNotMatch(kiro,/¥1\.50/,'credits must not be priced');
 const tokensOnly=usageKpis({totalTokens:0,costUnknownRuns:0});
 assert.doesNotMatch(tokensOnly,/credits|Credits/);
 console.log('kiro credits card checks passed');
+
+// Unknown conversation costs must remain partial in totals and period views.
+ctx.state.obsTrendGrain='all';
+ctx.state.analytics={summary:{costUnknownRuns:0,conversationWorkspaces:1,conversationCostUnknownWorkspaces:1,totalCostCny:0}};
+assert.equal(ctx.obsScopedView().costKnown,false);
+assert.equal(ctx.obsScopedView().conversationCostKnown,false);
+assert.match(ctx.costLabel(0,ctx.obsScopedView().costKnown),/未识别/);
+ctx.state.obsTrendGrain='day';ctx.state.obsPeriodKey='2026-10-08';
+ctx.state.analytics={runTraces:[],trend:[{date:'2026-10-08',costUnknownRuns:0,conversationWorkspaces:1,conversationCostUnknownWorkspaces:1}]};
+assert.equal(ctx.obsScopedView().costKnown,false);
+assert.equal(ctx.obsScopedView().conversationCostKnown,false);

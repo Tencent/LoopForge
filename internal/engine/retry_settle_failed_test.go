@@ -19,7 +19,7 @@ func TestRetryFailedRunWithAllNodesSucceededRerunsFinalNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	wf := domain.WorkflowDefinition{ID: "settle-failed", Name: "settle failed", SandboxProfileID: "local", Nodes: []domain.WorkflowNode{
+	wf := domain.WorkflowDefinition{ID: "settle-failed", Name: "settle failed", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{
 		{ID: "build", Name: "build", Type: "command", Command: "true", MaxAttempts: 1},
 		{ID: "summary", Name: "summary", Type: "command", Command: "true", MaxAttempts: 1},
 	}, Edges: []domain.WorkflowEdge{{ID: "build-summary", Source: "build", Target: "summary", When: "success"}}}

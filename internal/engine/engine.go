@@ -45,9 +45,10 @@ type Engine struct {
 	leaseTTL       time.Duration
 	executeRuns    bool
 	draining       bool
+	claimKick      chan struct{}
 
 	// MergeIntoBranch creates or reuses a Gongfeng MR from source→target and
-	// merges it (merge commit, source branch kept). Scheduled SOP uses this
+	// merges it (merge commit, source branch kept). Scheduled LOOP uses this
 	// to land each issue work branch on the integrate baseline. Nil means
 	// the engine falls back to a direct push (local/dev without Gongfeng).
 	// The default branch is never an automatic merge target.
@@ -106,6 +107,8 @@ type Engine struct {
 	// empty AppID means Agent nodes get no Feishu variables at all.
 	FeishuCredential             func(ctx context.Context, userID int64) runtime.FeishuCredential
 	WorkspaceCheckpointTransport func(context.Context, domain.Run, domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error)
+	SelectSOPSandbox             func(context.Context, SOPSandboxSelection) string
+	GenerateSOPWorkBranch        func(context.Context, SOPWorkBranchRequest) (string, error)
 	maintenanceOnce              sync.Once
 }
 
@@ -113,7 +116,7 @@ var ErrExecutionDisabled = errors.New("run execution is disabled on this instanc
 
 func New(s *repo.Store, sm *runtime.Manager) *Engine {
 	host, _ := os.Hostname()
-	e := &Engine{repo: s, sandboxes: sm, runner: runtime.NewExecutorRunner(), running: map[string]context.CancelFunc{}, runEnvs: map[string]*runEnvironment{}, workspaceFacts: map[string]domain.RunnerWorkspaceFacts{}, subs: map[string]map[chan domain.Run]struct{}{}, runnerTaskSubs: map[string]map[chan struct{}]struct{}{}, instanceID: fmt.Sprintf("%s-%d", host, os.Getpid()), workspaceHost: host, leaseTTL: 30 * time.Second, executeRuns: true, obsKick: make(chan struct{}, 1)}
+	e := &Engine{repo: s, sandboxes: sm, runner: runtime.NewExecutorRunner(), running: map[string]context.CancelFunc{}, runEnvs: map[string]*runEnvironment{}, workspaceFacts: map[string]domain.RunnerWorkspaceFacts{}, subs: map[string]map[chan domain.Run]struct{}{}, runnerTaskSubs: map[string]map[chan struct{}]struct{}{}, instanceID: fmt.Sprintf("%s-%d", host, os.Getpid()), workspaceHost: host, leaseTTL: 30 * time.Second, executeRuns: true, claimKick: make(chan struct{}, 1), obsKick: make(chan struct{}, 1)}
 	return e
 }
 

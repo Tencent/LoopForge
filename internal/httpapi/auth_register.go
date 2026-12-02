@@ -58,14 +58,41 @@ func passwordSignupClosedMessage() string {
 	return signupClosedMessage
 }
 
+// Local browser enrollment belongs to password installations. An external
+// identity deployment may never create a password account through this path.
+// SSO counts only when both the app token and login URL are set, the same
+// condition under which auth.Client.LoginURL leaves the password login page.
+// externalIdentityOnly reports a deployment whose users sign in through a
+// trusted gateway or SSO, where browser password sign-up is never offered.
+func (h *authHandlers) externalIdentityOnly() bool {
+	cfg := h.getAuthClient().Config()
+	sso := strings.TrimSpace(cfg.AppToken) != "" && strings.TrimSpace(cfg.LoginURL) != ""
+	return trustGatewayIdentityHeaders() || sso
+}
+
+// localSignupOptions reports whether the browser setup step (first account)
+// is pending and whether the password sign-up form is open. The first account
+// is decided by the total user count, the same rule Feishu provisioning uses
+// (resolveFeishuUser), and is skipped when operators configure the admins.
+func (h *authHandlers) localSignupOptions() (needsSetup, allowed bool, err error) {
+	if h.externalIdentityOnly() {
+		return false, false, nil
+	}
+	needsSetup = h.repo.UserCount() == 0 && len(repo.EnvPlatformAdmins()) == 0 && len(repo.BuiltinPlatformAdmins) == 0
+	return needsSetup, needsSetup || passwordSignupEnabled(), nil
+}
+
 func (h *authHandlers) authSetup(c *gin.Context) {
-	// The first account is decided by the total user count, the same rule
-	// Feishu provisioning uses (resolveFeishuUser).
-	needsSetup := h.repo != nil && h.repo.UserCount() == 0
+	needsSetup, passwordAllowed, err := h.localSignupOptions()
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "无法读取注册状态"})
+		return
+	}
+	local := !h.externalIdentityOnly()
 	c.JSON(http.StatusOK, gin.H{
 		"needsSetup":            needsSetup,
-		"signupEnabled":         needsSetup || signupEnabled(),
-		"passwordSignupEnabled": needsSetup || passwordSignupEnabled(),
+		"signupEnabled":         needsSetup || (local && signupEnabled()),
+		"passwordSignupEnabled": passwordAllowed,
 		"feishuEnabled":         feishuSignInEnabled(),
 	})
 }
@@ -129,10 +156,20 @@ func (h *authHandlers) authRegister(c *gin.Context) {
 		return
 	}
 	registerMu.Lock()
-	first := h.repo.UserCount() == 0
-	if !first && !passwordSignupEnabled() {
+	first, allowed, err := h.localSignupOptions()
+	if err != nil {
+		registerMu.Unlock()
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "无法读取注册状态"})
+		return
+	}
+	if !allowed {
 		registerMu.Unlock()
 		c.JSON(http.StatusForbidden, gin.H{"error": passwordSignupClosedMessage()})
+		return
+	}
+	if repo.IsAllowlistedPlatformAdmin(input.Login) {
+		registerMu.Unlock()
+		c.JSON(http.StatusForbidden, gin.H{"error": "该用户名是已配置的平台管理员，请由运维用账号命令创建，不能在浏览器中注册"})
 		return
 	}
 	u, err := h.repo.CreateLocalAccount(input.Login, input.Password, first)

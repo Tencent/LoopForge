@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -39,7 +40,7 @@ func TestResolveCodeBuddyAPIKeyFromUserOnly(t *testing.T) {
 	}
 }
 
-// A user without a key of their own runs SOPs on the sponsor's key, marked
+// A user without a key of their own runs LOOPs on the sponsor's key, marked
 // sponsored so the engine pins the sponsored model.
 func TestResolveCodeBuddyCredentialFallsBackToSponsor(t *testing.T) {
 	s, err := repo.OpenTest()
@@ -143,7 +144,7 @@ func TestSponsoredExecutorPinsModelAndExplains(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	wf := domain.WorkflowDefinition{ID: "sponsored", Name: "Sponsored", SandboxProfileID: "local", Nodes: []domain.WorkflowNode{{ID: "gate", Name: "Gate", Type: "approval", MaxAttempts: 1}}}
+	wf := domain.WorkflowDefinition{ID: "sponsored", Name: "Sponsored", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{{ID: "gate", Name: "Gate", Type: "approval", MaxAttempts: 1}}}
 	if err = st.PutWorkflow(wf); err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +187,9 @@ func TestAgentNodeChecksKeyBeforeOpeningSandbox(t *testing.T) {
 	t.Setenv(repo.CodeBuddySponsorLoginEnv, "")
 	t.Setenv("AGENTFLOW_KIRO_BIN", filepath.Join(t.TempDir(), "kiro-cli"))
 	t.Setenv("AGENTFLOW_CODEBUDDY_BIN", filepath.Join(t.TempDir(), "codebuddy"))
-	t.Setenv("PATH", t.TempDir())
+	// The native test sandbox needs the system tools (sandbox-exec, bwrap);
+	// no agent CLI lives there.
+	t.Setenv("PATH", t.TempDir()+string(os.PathListSeparator)+"/usr/bin"+string(os.PathListSeparator)+"/bin")
 	const passed = "sandbox opened"
 	cases := []struct {
 		name, executor string
@@ -215,7 +218,7 @@ func TestAgentNodeChecksKeyBeforeOpeningSandbox(t *testing.T) {
 			if err := s.PutAgent(domain.AgentDefinition{ID: "dev", Name: "dev", ExecutorID: tc.executor}); err != nil {
 				t.Fatal(err)
 			}
-			wf := domain.WorkflowDefinition{ID: "key-check", Name: "Key check", SandboxProfileID: "local",
+			wf := domain.WorkflowDefinition{ID: "key-check", Name: "Key check", SandboxProfileID: "test-native",
 				Nodes: []domain.WorkflowNode{{ID: "dev", Name: "Dev", Type: "agent", AgentID: "dev", MaxAttempts: 1}}}
 			if err := s.PutWorkflow(wf); err != nil {
 				t.Fatal(err)
@@ -254,7 +257,7 @@ func TestMissingKeyDoesNotRejectUpstream(t *testing.T) {
 	if err := s.PutAgent(domain.AgentDefinition{ID: "dev", Name: "dev", ExecutorID: "codebuddy"}); err != nil {
 		t.Fatal(err)
 	}
-	wf := domain.WorkflowDefinition{ID: "key-reject", Name: "Key reject", SandboxProfileID: "local",
+	wf := domain.WorkflowDefinition{ID: "key-reject", Name: "Key reject", SandboxProfileID: "test-native",
 		Nodes: []domain.WorkflowNode{
 			{ID: "prep", Name: "Prep", Type: "command", Command: "printf ready > ready.txt", MaxAttempts: 1},
 			{ID: "dev", Name: "Dev", Type: "agent", AgentID: "dev", RejectTo: "prep", MaxAttempts: 1, MaxReworks: 3},

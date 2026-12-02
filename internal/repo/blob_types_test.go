@@ -1,6 +1,8 @@
 package repo
 
 import (
+	"regexp"
+	"strings"
 	"testing"
 
 	"gorm.io/driver/mysql"
@@ -73,15 +75,41 @@ func TestJSONColumnsAreJSONBOnPostgres(t *testing.T) {
 				continue
 			}
 			seen++
-			if got := pg.Migrator().FullDataTypeOf(field).SQL; got != "jsonb" {
+			// Constraints (NOT NULL, DEFAULT) may follow the type.
+			if got := pg.Migrator().FullDataTypeOf(field).SQL; strings.Fields(got)[0] != "jsonb" {
 				t.Errorf("postgres %s.%s = %q, want jsonb", stmt.Schema.Table, field.DBName, got)
 			}
-			if got := my.Migrator().FullDataTypeOf(field).SQL; got != "json" {
+			if got := my.Migrator().FullDataTypeOf(field).SQL; strings.Fields(got)[0] != "json" {
 				t.Errorf("mysql %s.%s = %q, want json", stmt.Schema.Table, field.DBName, got)
 			}
 		}
 	}
 	if seen < 40 {
 		t.Fatalf("only %d json columns found; the model scan is broken", seen)
+	}
+}
+
+// Models may size large columns with MySQL-only types (mediumtext,
+// mediumblob, ...); PostgreSQL must get text/bytea for them, or AutoMigrate
+// fails and the platform cannot start on PostgreSQL.
+func TestPostgresModelsUseNoMySQLOnlyTypes(t *testing.T) {
+	pg, err := gorm.Open(mustPostgresDialector(t), &gorm.Config{DisableAutomaticPing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mysqlOnly := regexp.MustCompile(`(?i)\b(tiny|medium|long)(text|blob)\b|\bdatetime\b|\bunsigned\b`)
+	for _, model := range allModels() {
+		stmt := &gorm.Statement{DB: pg}
+		if err := stmt.Parse(model); err != nil {
+			t.Fatal(err)
+		}
+		for _, field := range stmt.Schema.Fields {
+			if field.DBName == "" {
+				continue
+			}
+			if got := pg.Migrator().FullDataTypeOf(field).SQL; mysqlOnly.MatchString(got) {
+				t.Errorf("postgres %s.%s = %q", stmt.Schema.Table, field.DBName, got)
+			}
+		}
 	}
 }

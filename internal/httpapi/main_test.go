@@ -14,7 +14,9 @@ import (
 func TestMain(m *testing.M) {
 	os.Unsetenv("AGENTFLOW_CONVERSATION_DIR")
 	kiroCLIInstalled = func() bool { return false }
+	cleanup := repo.UseSandboxVisibleTempDir()
 	code := m.Run()
+	cleanup()
 	repo.DropTestSchemas()
 	os.Exit(code)
 }

@@ -37,10 +37,10 @@ func (r *AnalyticsRepo) mergedMRLanding() func(mrDeliveryStateRow) (string, *tim
 // repositories for one requirement. Baseline promotion MRs have no work issue.
 // Only MRs merged into the default branch are returned; integrated counts
 // those merged into the integrate branch inside the window.
-func (r *AnalyticsRepo) mrMergeAnalytics(filter domain.AnalyticsFilter, issues map[string]domain.Issue) (items []domain.AnalyticsMRMerge, missingTime, integrated int) {
+func (r *AnalyticsRepo) mrMergeAnalytics(filter domain.AnalyticsFilter, issues map[string]domain.Issue) (items []domain.AnalyticsMRMerge, missingTime, integrated int, err error) {
 	items = []domain.AnalyticsMRMerge{}
 	if filter.ProjectIDs != nil && len(filter.ProjectIDs) == 0 {
-		return items, 0, 0
+		return items, 0, 0, nil
 	}
 	matchingRuns := map[string]bool{}
 	if filter.WorkflowID != "" || filter.UserID != "" {
@@ -48,7 +48,7 @@ func (r *AnalyticsRepo) mrMergeAnalytics(filter domain.AnalyticsFilter, issues m
 		runFilter.From, runFilter.To = time.Time{}, time.Time{}
 		runs, err := r.runs.RunSummariesFor(runFilter, "")
 		if err != nil {
-			return items, 0, 0
+			return items, 0, 0, err
 		}
 		for _, run := range runs {
 			issueID := run.ExecutionContext.IssueID
@@ -69,7 +69,7 @@ func (r *AnalyticsRepo) mrMergeAnalytics(filter domain.AnalyticsFilter, issues m
 	}
 	var rows []mrDeliveryStateRow
 	if err := q.Order("merged_at DESC, mr_project ASC, mr_iid ASC").Find(&rows).Error; err != nil {
-		return items, 0, 0
+		return items, 0, 0, err
 	}
 	landing := r.mergedMRLanding()
 	inWindow := func(at time.Time) bool {
@@ -125,5 +125,5 @@ func (r *AnalyticsRepo) mrMergeAnalytics(filter domain.AnalyticsFilter, issues m
 		}
 		return items[i].MRIID < items[j].MRIID
 	})
-	return items, missingTime, integrated
+	return items, missingTime, integrated, nil
 }

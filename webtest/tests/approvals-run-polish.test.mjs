@@ -47,8 +47,8 @@ test('approval inbox fetches full runs behind list summaries and only offers new
   assert.equal(result.summary, '', 'a summary snapshot has no version to compare');
   assert.equal(result.same, '');
   assert.equal(result.older, '');
-  assert.match(result.newerRevision, /更新为最新 SOP（v1 #2）/);
-  assert.match(result.newerVersion, /更新为最新 SOP（v2 #1）/);
+  assert.match(result.newerRevision, /更新为最新 LOOP（v1 #2）/);
+  assert.match(result.newerVersion, /更新为最新 LOOP（v2 #1）/);
   assert.match(result.approvalFallback, /这是人工确认节点/);
   assert.doesNotMatch(result.approvalFallback, /门禁未通过/);
   assert.match(result.gateFallback, /门禁未通过/);

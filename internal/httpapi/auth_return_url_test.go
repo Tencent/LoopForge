@@ -67,3 +67,21 @@ func TestAuthCurrentLoginURLDoesNotEmbedForeignReturnURL(t *testing.T) {
 		t.Fatalf("loginUrl must not carry a foreign return URL: %s", body)
 	}
 }
+
+// Fork: a Bot binding link sends a signed-out user to the login page, which
+// must return there so a Feishu login completes the binding.
+func TestAuthCurrentLoginPageReturnsToBindingPage(t *testing.T) {
+	handler, _ := newTestAuthServer(t, auth.NewClient(auth.Config{PaaSID: "app", AppToken: "token", AppDomain: "lf.test"}))
+	for raw, want := range map[string]string{
+		"http://lf.test/bot-bind.html":           `"/login.html?return_url=http%3A%2F%2Flf.test%2Fbot-bind.html"`,
+		"https://attacker.example/bot-bind.html": `"/login.html"`,
+		"":                                       `"/login.html"`,
+	} {
+		req := httptest.NewRequest(http.MethodGet, "http://lf.test/api/auth/current?return_url="+url.QueryEscape(raw), nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if !strings.Contains(rec.Body.String(), `"loginUrl":`+want) {
+			t.Errorf("return_url=%q: body %s, want loginUrl %s", raw, rec.Body.String(), want)
+		}
+	}
+}

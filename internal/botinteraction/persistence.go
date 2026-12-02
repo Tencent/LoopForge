@@ -10,8 +10,8 @@ import (
 
 // A legacy utf8mb3 table (or a non-UTF8 PostgreSQL database) cannot store emoji. Preserve a clear terminal reply
 // rather than reconnecting with an orphaned running request and no explanation.
-func (s *Service) saveReply(item domain.BotInteraction, reply, detail string) (string, string, error) {
-	err := s.Store.SaveBotReply(item, reply, detail)
+func (s *Service) saveReply(item domain.BotInteraction, lease repo.BotLease, reply, detail string) (string, string, error) {
+	err := s.Store.SaveBotReply(item, lease, reply, detail)
 	if err == nil {
 		return reply, detail, nil
 	}
@@ -28,6 +28,6 @@ func (s *Service) saveReply(item domain.BotInteraction, reply, detail string) (s
 		reply = "AI 回复已生成，但数据库无法保存部分字符。请联系管理员把数据库编码改为 UTF8，然后重新发送请求。"
 		detail = fmt.Sprintf("消息保存失败：%s，数据库编码不是 UTF8", code)
 	}
-	err = s.Store.SaveBotReply(item, reply, detail)
+	err = s.Store.SaveBotReply(item, lease, reply, detail)
 	return reply, detail, err
 }

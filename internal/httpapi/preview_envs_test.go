@@ -286,7 +286,11 @@ func TestConversationPreviewEnvHandlers(t *testing.T) {
 		}
 	}
 	// With an empty workspace there is nothing to deploy: a readable 422.
-	if err := st.PutRun(domain.Run{ID: "cp-ws", Kind: domain.RunKindWorkspace, Status: "waiting", Nodes: map[string]*domain.NodeRun{}, ExecutionContext: domain.TelemetryContext{ProjectID: "cp-proj", ResponsibleUserID: creator}}); err != nil {
+	// A native sandbox: the default generic-docker one would build an image.
+	native := &domain.RunnerSandboxSpec{Profile: domain.SandboxProfile{ID: repo.TestNativeSandboxID, Name: "Native", Driver: domain.SandboxDriverNative}}
+	if err := st.PutRun(domain.Run{ID: "cp-ws", Kind: domain.RunKindWorkspace, Status: "waiting", Nodes: map[string]*domain.NodeRun{},
+		WorkflowSnapshot: domain.WorkflowDefinition{SandboxProfileID: repo.TestNativeSandboxID, SandboxSnapshot: native},
+		ExecutionContext: domain.TelemetryContext{ProjectID: "cp-proj", ResponsibleUserID: creator}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SetAssistantSessionWorkspaceRun(creator, "cp-conv", "cp-proj", "cp-ws", true); err != nil {
@@ -357,7 +361,7 @@ func TestConversationPreviewEnvHandlers(t *testing.T) {
 		t.Fatalf("creator destroy of the conversation env = %d", code)
 	}
 	// A viewer creator may not push a borrowed SOP workspace's branch.
-	if rec := call("cp-creator", h.deployConversation, http.MethodPost); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "SOP") {
+	if rec := call("cp-creator", h.deployConversation, http.MethodPost); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "LOOP") {
 		t.Fatalf("viewer creator over a borrowed SOP = %d %s", rec.Code, rec.Body.String())
 	}
 	if _, err := asst.callAssistantPlatform(context.Background(), users["cp-owner"], "cp-proj", assistantMCPCall{Tool: "preview_envs_list", Arguments: map[string]any{"path": map[string]any{"id": "current"}}}); err == nil || !strings.Contains(err.Error(), "path.id") {
@@ -462,7 +466,10 @@ func TestConversationPreviewBranchChoice(t *testing.T) {
 	if err := st.PutRepository(domain.Repository{ID: "bc-repo", ProjectID: "bc-proj", Name: "app", CloneURL: bare, DefaultBranch: "main"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.PutRun(domain.Run{ID: "bc-ws", Kind: domain.RunKindWorkspace, Status: "waiting", Nodes: map[string]*domain.NodeRun{}, ExecutionContext: domain.TelemetryContext{ProjectID: "bc-proj", ResponsibleUserID: 1}}); err != nil {
+	native := &domain.RunnerSandboxSpec{Profile: domain.SandboxProfile{ID: repo.TestNativeSandboxID, Name: "Native", Driver: domain.SandboxDriverNative}}
+	if err := st.PutRun(domain.Run{ID: "bc-ws", Kind: domain.RunKindWorkspace, Status: "waiting", Nodes: map[string]*domain.NodeRun{},
+		WorkflowSnapshot: domain.WorkflowDefinition{SandboxProfileID: repo.TestNativeSandboxID, SandboxSnapshot: native},
+		ExecutionContext: domain.TelemetryContext{ProjectID: "bc-proj", ResponsibleUserID: 1}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.PutAssistantSession(1, domain.AssistantSession{ID: "bc-conv", Title: "c", ProjectID: "bc-proj"}); err != nil {

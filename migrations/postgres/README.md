@@ -18,6 +18,12 @@ postgres/
   044_loopool_builtin_labels.sql  # 体验项目名与内置 SOP 作者标签改为 LooPool，手动执行（见下表 044）
   046_preview_environments.sql    # Compose 预览环境表，可选 DDL，AutoMigrate 也会建
   047_compose_preview_host.sql    # 平台预览主机设置表与 runners.preview_host 列，可选 DDL，AutoMigrate 也会建
+  048_enterprise_im_channels.sql   # 上游 036：IM Bot 物理列回填，Bot 维护窗口手动执行（见下文「上游 v0.4.3」）
+  049_bot_binding_ownership.sql    # 上游 037：企微绑定归属回填，048 之后手动执行
+  050_native_sandbox_inline_assets.sql # 上游 041：沙箱内嵌 Dockerfile、local→native、退役旧表；./start.sh pull 自动执行（先备份）
+  055_skill_bodies_to_files.sql    # 上游 042：技能正文移入 skill_files，暂停技能写入后手动执行
+  057_loop_terminology.sql         # 上游 043：内置模板 SOP→LOOP 文案，安装脚本自动执行
+  058_product_delivery_review_rework.sql # 上游 044：产品方案 LOOP 评审打回设计，手动执行
   seed/
     001_public_catalog.sql      # 公共目录，等价于 ../seed/001_public_catalog.sql
     002_welcome_project.sql     # 体验项目，等价于 ../seed/002_welcome_project.sql
@@ -130,3 +136,23 @@ MySQL 的 `utf8mb4_unicode_ci` 让 `uq_users_login`、`uq_business_domains_name`
 
 - 生成列表达式只用 `->`、`->>`，payload 是 json 或 jsonb 都能建成。但生成列会固定 `payload` 列的类型：对已经执行过 baseline 的库改 `run_telemetry.payload` 或 `run_logs.payload` 的类型（例如 `json` 改 `jsonb`），需要先删掉 `adapter`、`level` 列，改完再执行一次 baseline。gorm 的增量 DDL 只加不改，不会自己触发这个问题。
 - collation 固定为 `C.UTF-8`（见「建库要求」），字符串排序会和 MySQL 不同。
+
+## 上游 v0.4.3（迁移 048–060）
+
+上游 v0.4.3 自带的 13 个 MySQL 脚本与 fork 的 036–047 同号不同名，合并时按上游顺序重编号到 fork 序列之后（上游号 → 本仓库号）：036→048、037→049、041 native_sandbox→050、041 project_join_requests→051、042 issue_images→052、042 project_credentials→053、042 run_artifacts_mediumtext→054、042 skill_bodies→055、043 asset_evolution→056、043 loop_terminology→057、044→058、045→059、046→060。以后同步上游时，上游新增的脚本继续接在当时 fork 的最大号之后。
+
+| 脚本 | 内容 | PG 结论 |
+|---|---|---|
+| 048_enterprise_im_channels | Bot 配置物理列（渠道、接收槽位等）从 JSON 回填 | **需要等价物**：本目录 048，Bot 维护窗口手动执行；`manual-migration-hints.sh` 在有 `config_version = 0` 的配置时提示 |
+| 049_bot_binding_ownership | 企微绑定归属回填，列出需人工确认的绑定 | **需要等价物**：本目录 049，048 之后执行 |
+| 050_native_sandbox_inline_assets | 沙箱内嵌 Dockerfile、local→native、删除 dockerfiles/environments | **需要等价物**：本目录 050。`./start.sh pull` 在目标镜像带 `io.loopforge.sandbox-catalog=inline` 且库里还有旧表时，停平台、`pg_dump` 备份后执行。fork 额外把原始行保存在 `sandboxes_pre050`、`environments_pre050` |
+| 051_project_join_requests | 加入申请表 | 不需要，gorm 已建 |
+| 052_issue_images | 需求图片表（mediumblob） | 不需要，gorm 已建（PG 方言把 mediumblob 映射为 bytea） |
+| 053_project_credentials | 项目凭据表 | 不需要，gorm 已建 |
+| 054_run_artifacts_content_mediumtext | MySQL TEXT→MEDIUMTEXT | 不需要，PG text 不限长度 |
+| 055_skill_bodies_to_files | 技能正文移入 skill_files | **需要等价物**：本目录 055，暂停技能写入后手动执行；hints 在仍有内嵌正文时提示 |
+| 056_asset_evolution | 进化中心表 | 不需要，gorm 已建 |
+| 057_loop_terminology | 内置模板与体验项目的 LOOP 文案 | **需要等价物**：本目录 057，安装脚本与 `./start.sh pull` 自动回放；新安装 seed 已带 |
+| 058_product_delivery_review_rework | 产品方案 LOOP 评审打回 | **需要等价物**：本目录 058，手动执行（seed 未带，与上游一致） |
+| 059_evolution_asset_queue | 进化队列表、提案 revision 列 | 不需要，gorm 已建 |
+| 060_evolution_sop_policies | 按 LOOP 的进化策略表 | 不需要，gorm 已建 |

@@ -265,7 +265,7 @@ func (h *previewEnvHandlers) deployConversation(c *gin.Context) {
 		return
 	}
 	if s.Shared || s.RunID != "" {
-		c.JSON(http.StatusConflict, gin.H{"error": "SOP 任务会话由 SOP 的「部署预览环境」节点发布预览"})
+		c.JSON(http.StatusConflict, gin.H{"error": "LOOP 任务会话由 LOOP 的「部署预览环境」节点发布预览"})
 		return
 	}
 	if s.UserID != user.ID && !h.projectWriterAllowed(c, s.ProjectID, user.ID) {
@@ -283,7 +283,7 @@ func (h *previewEnvHandlers) deployConversation(c *gin.Context) {
 	}
 	// Pushing a borrowed SOP workspace writes the SOP's work branch.
 	if !run.IsWorkspace() && !h.projectWriterAllowed(c, s.ProjectID, user.ID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "对话借用了 SOP 工作区，发布预览会推送 SOP 的工作分支，需要项目写权限"})
+		c.JSON(http.StatusForbidden, gin.H{"error": "对话借用了 LOOP 工作区，发布预览会推送 LOOP 的工作分支，需要项目写权限"})
 		return
 	}
 	var body struct {

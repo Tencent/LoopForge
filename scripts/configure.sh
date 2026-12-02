@@ -5,12 +5,55 @@
 # is a MySQL installation from before PostgreSQL became the default and keeps
 # MySQL. Editing LOOPFORGE_DATABASE in .env and rerunning rewrites only the
 # DSNs whose dialect no longer matches it.
+#
+# The credential keys (AGENTFLOW_CREDENTIAL_KEYS for chat Bot secrets,
+# AGENTFLOW_PROJECT_CREDENTIAL_KEY for project sandbox credentials) are only
+# ever added when missing or empty, never replaced: rows sealed with a key
+# cannot be read without it. Keep .env with the database backups.
+#
+# --project-credential-key only fills AGENTFLOW_PROJECT_CREDENTIAL_KEY
+# (./start.sh pull runs it before pulling a release that needs the key).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-python3 - <<'PY'
-import os,re,secrets,pathlib,shlex,sys
+python3 - "$@" <<'PY'
+import os,re,secrets,pathlib,shlex,sys,base64,datetime,stat,tempfile
 p=pathlib.Path('.env')
 data_dir=os.path.abspath(os.environ.get('LOOPFORGE_DATA_DIR','.data'))
+project_key_name='AGENTFLOW_PROJECT_CREDENTIAL_KEY'
+project_key_only=sys.argv[1:] == ['--project-credential-key']
+
+def random_credential_key():
+ return base64.b64encode(secrets.token_bytes(32)).decode()
+def credential_keys():
+ # AES-256 key sealing chat Bot secrets; keep it with the database backups.
+ return f"k{datetime.date.today():%Y%m}:{random_credential_key()}"
+def project_credential_key():
+ return os.environ.get(project_key_name) or random_credential_key()
+
+def configure_project_credential(text):
+ matches = list(re.finditer(rf'(?m)^[ \t]*(?:export[ \t]+)?{project_key_name}[ \t]*=([^\r\n]*)', text))
+ if not matches:
+  return text.rstrip('\n') + f'\n{project_key_name}={shlex.quote(project_credential_key())}\n'
+ match = matches[-1]
+ empty = re.fullmatch(r"""[ \t]*(?:""|'')?(?:[ \t]+(#.*))?[ \t]*""", match[1])
+ if empty is None:
+  return text
+ value = shlex.quote(project_credential_key())
+ if empty[1]:
+  value += ' ' + empty[1]
+ return text[:match.start(1)] + value + text[match.end(1):]
+
+def save_existing_env(text):
+ target = p.resolve()
+ mode = stat.S_IMODE(target.stat().st_mode)
+ fd, temporary = tempfile.mkstemp(prefix=f'{target.name}.', dir=target.parent)
+ try:
+  with os.fdopen(fd, 'w', newline='') as env:
+   env.write(text)
+   os.fchmod(env.fileno(), mode)
+  os.replace(temporary, target)
+ finally:
+  pathlib.Path(temporary).unlink(missing_ok=True)
 
 def dsns(db,password,mysql_port,postgres_port):
  if db=='postgres':
@@ -25,17 +68,29 @@ def check(db):
  return db
 
 if not p.exists():
+ if project_key_only: sys.exit('Not installed yet. Run ./start.sh first.')
  db=check(os.environ.get('LOOPFORGE_DATABASE','postgres'))
  password=secrets.token_hex(24)
  http_port=os.environ.get('AGENTFLOW_HTTP_PORT','8090');mysql_port=os.environ.get('LOOPFORGE_MYSQL_PORT','33315');postgres_port=os.environ.get('LOOPFORGE_POSTGRES_PORT','35432')
  compose_dsn,host_dsn=dsns(db,password,mysql_port,postgres_port)
- data={'LOOPFORGE_DATABASE':db,'LOOPFORGE_DB_PASSWORD':password,'LOOPFORGE_DB_ROOT_PASSWORD':secrets.token_hex(24),'LOOPFORGE_POSTGRES_PORT':postgres_port,'LOOPFORGE_MYSQL_PORT':mysql_port,'LOOPFORGE_COMPOSE_DSN':compose_dsn,'COMPOSE_PROFILES':db,'COMPOSE_PROJECT_NAME':os.environ.get('COMPOSE_PROJECT_NAME','loopforge'),'AGENTFLOW_HTTP_PORT':http_port,'AGENTFLOW_DATABASE_DSN':host_dsn,'AGENTFLOW_SESSION_SECRET':secrets.token_hex(32),'AGENTFLOW_AUTH_REQUIRED':'true','LOOPFORGE_DATA_DIR':data_dir,'LOOPFORGE_BIND':os.environ.get('LOOPFORGE_BIND','0.0.0.0'),'LOOPFORGE_PUBLIC_URL':os.environ.get('LOOPFORGE_PUBLIC_URL',''),'LOOPFORGE_IMAGE':os.environ.get('LOOPFORGE_IMAGE',''),'AGENTFLOW_GITHUB_CLIENT_ID':os.environ.get('AGENTFLOW_GITHUB_CLIENT_ID','')}
+ data={'LOOPFORGE_DATABASE':db,'LOOPFORGE_DB_PASSWORD':password,'LOOPFORGE_DB_ROOT_PASSWORD':secrets.token_hex(24),'LOOPFORGE_POSTGRES_PORT':postgres_port,'LOOPFORGE_MYSQL_PORT':mysql_port,'LOOPFORGE_COMPOSE_DSN':compose_dsn,'COMPOSE_PROFILES':db,'COMPOSE_PROJECT_NAME':os.environ.get('COMPOSE_PROJECT_NAME','loopforge'),'AGENTFLOW_HTTP_PORT':http_port,'AGENTFLOW_DATABASE_DSN':host_dsn,'AGENTFLOW_SESSION_SECRET':secrets.token_hex(32),'AGENTFLOW_CREDENTIAL_KEYS':credential_keys(),'AGENTFLOW_AUTH_REQUIRED':'true','LOOPFORGE_DATA_DIR':data_dir,'LOOPFORGE_BIND':os.environ.get('LOOPFORGE_BIND','0.0.0.0'),'LOOPFORGE_PUBLIC_URL':os.environ.get('LOOPFORGE_PUBLIC_URL',''),'LOOPFORGE_IMAGE':os.environ.get('LOOPFORGE_IMAGE',''),'AGENTFLOW_GITHUB_CLIENT_ID':os.environ.get('AGENTFLOW_GITHUB_CLIENT_ID','')}
+ data[project_key_name]=project_credential_key()
  fd=os.open(str(p),os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
  with os.fdopen(fd,'w') as f: f.write(''.join(f'{k}={shlex.quote(v)}\n' for k,v in data.items()))
  print(f'Created .env with unique local secrets ({db})')
  raise SystemExit(0)
 
-text=p.read_text()
+with p.open(newline='') as env:
+ text=env.read()
+if project_key_only:
+ configured=configure_project_credential(text)
+ if configured!=text:
+  save_existing_env(configured)
+  print(f'Configured {project_key_name} in existing .env')
+ else:
+  print('Keeping existing .env')
+ raise SystemExit(0)
+
 def stored(name):
  matches=re.findall(r'(?m)^%s=(.*)$'%re.escape(name),text)
  if not matches: return None
@@ -66,13 +121,19 @@ current=stored('AGENTFLOW_DATABASE_DSN')
 # A MySQL .env from before this key keeps its AGENTFLOW_MYSQL_DSN, which the platform still reads.
 if (current is None and not (db=='mysql' and stored('AGENTFLOW_MYSQL_DSN'))) or (current is not None and is_postgres(current)!=(db=='postgres')):
  updates['AGENTFLOW_DATABASE_DSN']=host_dsn
-if not updates:
- print('Keeping existing .env')
- raise SystemExit(0)
+# Added once and never rotated: Bot secrets sealed with it need it to decrypt.
+if 'AGENTFLOW_CREDENTIAL_KEYS=' not in text:
+ updates['AGENTFLOW_CREDENTIAL_KEYS']=credential_keys()
 for k,v in updates.items():
  line=f'{k}={shlex.quote(v)}'
  text,count=re.subn(r'(?m)^%s=.*$'%re.escape(k),lambda m:line,text)
  if not count: text=text.rstrip('\n')+'\n'+line+'\n'
-p.write_text(text)
+configured=configure_project_credential(text)
+if configured!=text:
+ updates[project_key_name]='(generated)'
+if not updates:
+ print('Keeping existing .env')
+ raise SystemExit(0)
+save_existing_env(configured)
 print('Updated .env: '+', '.join(updates))
 PY

@@ -31,11 +31,11 @@ func TestExternalRepoInfoGitLab(t *testing.T) {
 	}
 
 	reject := []string{
-		"https://evil.example.net/group/proj",     // other host, never send a token there
-		"git@evil.example.net:group/proj.git",      // other host via ssh
-		"https://code.example.net/onlygroup",       // single segment
-		"https://user:pw@code.example.net/g/p",     // embedded credentials
-		"https://github.com/owner/repo",            // different host
+		"https://evil.example.net/group/proj",  // other host, never send a token there
+		"git@evil.example.net:group/proj.git",  // other host via ssh
+		"https://code.example.net/onlygroup",   // single segment
+		"https://user:pw@code.example.net/g/p", // embedded credentials
+		"https://github.com/owner/repo",        // different host
 		"",
 	}
 	for _, raw := range reject {

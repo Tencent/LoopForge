@@ -513,7 +513,7 @@ func TestComposePreviewNodeRefusesSubSOP(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.executeComposePreviewNode(context.Background(), run.ID, node, 1, 0)
-	if r, _ := e.repo.RunState(run.ID); r.Nodes[node.ID].Status != "failed" || !strings.Contains(r.Nodes[node.ID].Error, "子 SOP") {
+	if r, _ := e.repo.RunState(run.ID); r.Nodes[node.ID].Status != "failed" || !strings.Contains(r.Nodes[node.ID].Error, "子 LOOP") {
 		t.Fatalf("sub-SOP node = %+v", r.Nodes[node.ID])
 	}
 }

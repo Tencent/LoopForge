@@ -9,7 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// verifyGateID is the command gate the built-in code SOPs give 测试验证: it runs
+// verifyGateID is the command gate the built-in code LOOPs give 测试验证: it runs
 // .loopforge/verify from each repository's target branch, and without that
 // file the test verdict stays the Agent's (migrations/038_generic_sop_gates.sql).
 const verifyGateID = "loopforge-verify"

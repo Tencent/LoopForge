@@ -168,7 +168,7 @@ func TestReconcileCompletedDeliveries(t *testing.T) {
 	}
 	locked, _ := s.Issue(issue.ID)
 	if !locked.DeliveryLocked() {
-		t.Fatalf("expected succeeded SOP to lock issue: %+v", locked)
+		t.Fatalf("expected succeeded LOOP to lock issue: %+v", locked)
 	}
 }
 
