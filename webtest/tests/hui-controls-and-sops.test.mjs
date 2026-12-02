@@ -172,6 +172,10 @@ test('HuiSelect supports trigger mode, inline mode, search filter, keyboard navi
   const search = api.panel.querySelector('.hui-select-search input');
   search.value = 'deepseek';
   search.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  search.focus();
+  search.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }));
+  search.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true, cancelable: true }));
+  assert.equal(api.isOpen(), true, 'IME Enter in the search box must not choose an option');
   api.panel.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   assert.equal(select.value, 'm1');
   assert.equal(api.isOpen(), false);
@@ -221,4 +225,19 @@ test('HuiSelect supports trigger mode, inline mode, search filter, keyboard navi
   const genMore = app.document.querySelector('[data-sop-menu="gen-wf"]');
   genMore?.click();
   await settle(4);
+});
+
+test('custom LOOP cards only require keys for pinned executors', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const chips = app.evaluate(`(() => {
+    const workflow = { id:'review', nodes:[{id:'check', type:'agent', agentId:'reviewer'}] };
+    state.data.agents = [{id:'reviewer'}];
+    const inherited = sopRunRequirementChips(workflow);
+    workflow.nodes[0].executorId = 'codebuddy';
+    const explicit = sopRunRequirementChips(workflow);
+    return { inherited, explicit };
+  })()`);
+  assert.doesNotMatch(chips.inherited, /CodeBuddy/);
+  assert.match(chips.explicit, /CodeBuddy API Key/);
 });

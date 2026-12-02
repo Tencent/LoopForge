@@ -53,6 +53,10 @@ SQL
     *) docker_access_fail 'Could not determine whether the database needs sandbox migration 041.' ;;
   esac
 
+  if [[ "$1" != migrate ]]; then
+    docker_access_fail 'This database needs sandbox migration 041. The platform was left as-is. Run ./start.sh pull when you are ready to stop it, back up the database, and upgrade.'
+  fi
+
   compose stop platform
   backup_dir="$(mktemp -d .local/loopforge-before-041.XXXXXX)"
   backup="$backup_dir/loopforge.sql"
