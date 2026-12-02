@@ -57,6 +57,94 @@ esac
 	}
 }
 
+func TestDockerConversationReusesMountedOnDemandCLI(t *testing.T) {
+	if goruntime.GOOS != "linux" {
+		t.Skip("mounted on-demand CLI reuse applies on Linux")
+	}
+	root := t.TempDir()
+	t.Setenv("AGENTFLOW_RUNTIME_CLI_DIR", root)
+	binary := filepath.Join(root, "opencode", "current", "node_modules", ".bin", "opencode")
+	if err := os.MkdirAll(filepath.Dir(binary), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\necho 1.2.3\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	setupMarker := filepath.Join(t.TempDir(), "setup")
+	t.Setenv("LOOPFORGE_TEST_CLI_SETUP", setupMarker)
+	useFakeCommands(t, map[string]string{"docker": `#!/bin/sh
+set -eu
+case "$*" in
+  *"id -u; id -g"*) printf '1000\n1000\n' ;;
+  *"inspect --type container"*) printf '%064d\n' 0 ;;
+  *loopforge-cli-available*) exit 127 ;;
+  *loopforge-cli-version*)
+    case "$*" in *"$AGENTFLOW_RUNTIME_CLI_DIR/opencode/current/node_modules/.bin/opencode"*) ;; *) exit 1 ;; esac
+    printf '1.2.3\n' ;;
+  *loopforge-cli-setup*)
+    for mode do :; done
+    test "$mode" = reuse
+    touch "$LOOPFORGE_TEST_CLI_SETUP" ;;
+  *loopforge-cli-verify*)
+    for last do :; done
+    test "$last" = "$AGENTFLOW_RUNTIME_CLI_DIR/opencode/current/node_modules/.bin/opencode"
+    printf '%s\n' "$last" ;;
+  *) exit 1 ;;
+esac
+`})
+	sandbox := &dockerSandbox{name: "workspace", started: true}
+	path, err := ensureConversationCLI(t.Context(), sandbox, "opencode", "/workspace/home")
+	if err != nil || path != binary {
+		t.Fatalf("mounted CLI reuse returned %q, want %q: %v", path, binary, err)
+	}
+	if _, err := os.Stat(setupMarker); err != nil {
+		t.Fatalf("expected setup to complete in reuse mode: %v", err)
+	}
+}
+
+func TestDockerConversationInstallsWhenMountedOnDemandCLIProbeFails(t *testing.T) {
+	if goruntime.GOOS != "linux" {
+		t.Skip("mounted on-demand CLI reuse applies on Linux")
+	}
+	root := t.TempDir()
+	t.Setenv("AGENTFLOW_RUNTIME_CLI_DIR", root)
+	binary := filepath.Join(root, "opencode", "current", "node_modules", ".bin", "opencode")
+	if err := os.MkdirAll(filepath.Dir(binary), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\necho incompatible\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	setupMarker := filepath.Join(t.TempDir(), "setup")
+	t.Setenv("LOOPFORGE_TEST_CLI_SETUP", setupMarker)
+	useFakeCommands(t, map[string]string{"docker": `#!/bin/sh
+set -eu
+case "$*" in
+  *"id -u; id -g"*) printf '1000\n1000\n' ;;
+  *"inspect --type container"*) printf '%064d\n' 0 ;;
+  *loopforge-cli-available*) exit 127 ;;
+  *loopforge-cli-version*) touch "$LOOPFORGE_TEST_CLI_SETUP.probed"; exit 1 ;;
+  *loopforge-cli-setup*)
+    for mode do :; done
+    test "$mode" = install
+    touch "$LOOPFORGE_TEST_CLI_SETUP" ;;
+  *loopforge-cli-verify*) printf '/opt/loopforge/conversation-cli/bin/opencode\n' ;;
+  *) exit 1 ;;
+esac
+`})
+	sandbox := &dockerSandbox{name: "workspace", started: true}
+	path, err := ensureConversationCLI(t.Context(), sandbox, "opencode", "/workspace/home")
+	if err != nil || path != "/opt/loopforge/conversation-cli/bin/opencode" {
+		t.Fatalf("container installation returned %q: %v", path, err)
+	}
+	if _, err := os.Stat(setupMarker); err != nil {
+		t.Fatalf("expected fallback installation: %v", err)
+	}
+	if _, err := os.Stat(setupMarker + ".probed"); err != nil {
+		t.Fatalf("expected mounted binary to be probed: %v", err)
+	}
+}
+
 func TestDockerCursorInstallsWhenSharedPackageCannotBePrepared(t *testing.T) {
 	if goruntime.GOOS != "linux" {
 		t.Skip("sharing a host Cursor package only applies on Linux")

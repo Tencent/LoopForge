@@ -220,6 +220,7 @@ func (s *dockerSandbox) ensureDockerCLI(ctx context.Context, provider, home stri
 	// The root login shell may see a private copy the task cannot execute.
 	taskArgs := append(append([]string{"exec", "--workdir", "/"}, toolchain...), s.name, "sh", "-lc")
 	taskPathSetup := dockerCLISharedPathSetup + toolchainPathSetup
+	verifyBinary := binary
 	probe, err := exec.CommandContext(ctx, "docker", append(taskArgs, taskPathSetup+dockerCLIProbe, "loopforge-cli-available", binary)...).CombinedOutput()
 	installMode := "reuse"
 	if err != nil {
@@ -227,14 +228,27 @@ func (s *dockerSandbox) ensureDockerCLI(ctx context.Context, provider, home stri
 			return "", fmt.Errorf("探测工作区 CLI %s 失败：%w: %s", binary, err, conversationSetupOutput(probe))
 		}
 		installMode = "install"
-		if provider == AgentCLICursor && goruntime.GOOS == "linux" {
-			shared, err := prepareSharedCursorCLI(ctx, false, nil)
-			// An unavailable shared directory must not block installation
-			// in the container. Probe any shared copy as the task user,
-			// since a different architecture or libc may need the installer.
-			if err == nil && shared != "" && s.probeCLIVersion(ctx, provider, shared) != "" {
-				taskPathSetup += "PATH=$PATH:" + shellSingleQuote(filepath.Dir(shared)) + "\nexport PATH\n"
-				installMode = "reuse"
+		if goruntime.GOOS == "linux" {
+			// RuntimeCLIDir is mounted read-only at the same absolute path in
+			// Docker sandboxes. Probe the mounted npm installation as the task
+			// user before downloading another copy into the container. The
+			// probe is important: a host-side executable bit does not prove
+			// that this container's architecture/libc can run the binary.
+			if spec := onDemandCLICatalog()[provider]; spec.Package != "" {
+				if shared, ok := OnDemandCLIPath(provider); ok && s.probeCLIVersion(ctx, provider, shared) != "" {
+					verifyBinary = shared
+					installMode = "reuse"
+				}
+			}
+			if installMode == "install" && provider == AgentCLICursor {
+				shared, err := prepareSharedCursorCLI(ctx, false, nil)
+				// An unavailable shared directory must not block installation
+				// in the container. Probe any shared copy as the task user,
+				// since a different architecture or libc may need the installer.
+				if err == nil && shared != "" && s.probeCLIVersion(ctx, provider, shared) != "" {
+					taskPathSetup += "PATH=$PATH:" + shellSingleQuote(filepath.Dir(shared)) + "\nexport PATH\n"
+					installMode = "reuse"
+				}
 			}
 		}
 	}
@@ -253,7 +267,7 @@ func (s *dockerSandbox) ensureDockerCLI(ctx context.Context, provider, home stri
 		return "", fmt.Errorf("准备 %s 原生CLI失败（工作区镜像需支持 Node.js/npm 和 Python3）：%w: %s", provider, err, conversationSetupOutput(output))
 	}
 	check := taskPathSetup + "python3 -c 'import os,pwd; pwd.getpwuid(os.geteuid())' || exit\n" + dockerCLIProbe
-	checkArgs := append(taskArgs, check, "loopforge-cli-verify", binary)
+	checkArgs := append(taskArgs, check, "loopforge-cli-verify", verifyBinary)
 	output, err = exec.CommandContext(ctx, "docker", checkArgs...).CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("验证工作区执行用户可使用 CLI %s 失败：%w: %s", binary, err, conversationSetupOutput(output))
