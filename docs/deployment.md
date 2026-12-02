@@ -76,7 +76,7 @@ For a single-machine evaluation, start with 2 vCPUs, 4 GiB RAM and 20 GiB of fre
 ./start.sh                        # install or start in the background (same as bash scripts/install.sh)
 ./start.sh logs                   # follow platform logs
 ./start.sh stop                   # stop; ./start.sh down removes containers but keeps data volumes
-./start.sh restart                # restart the platform container
+./start.sh restart                # restart the platform container (does not reload .env; use ./start.sh)
 ./start.sh pull                   # refresh images; times ghcr.io against ghcr.nju.edu.cn
 MIRROR=ghcr.io ./start.sh         # install from ghcr.io without the speed test
 MIRROR=ghcr.nju.edu.cn ./start.sh # force that host instead of the speed test
@@ -90,7 +90,7 @@ New installations save generated secrets, data paths and explicit overrides in `
 
 Run it as the installation owner, including an ordinary Linux user. If that user cannot access Docker directly, the installer validates sudo and uses `sudo -n docker` consistently for Compose, schema installation and seeds. Before each operation it checks whether sudo credentials expired during a long build, prompting again in a terminal or failing with instructions in unattended mode. It does not require adding the user to the Docker group or logging out. For unattended installations run `sudo -v` first; `LOOPFORGE_YES=1` accepts installation prompts but does not bypass operating-system permissions. Without sudo or Docker access it fails immediately with instructions. Rootless Docker uses its active context's Unix socket; remote Docker contexts need a separately configured deployment because sandbox workspaces are local bind mounts.
 
-`compose.yaml` is the published-image stack and never builds: `./start.sh`, `scripts/install.sh` and a plain `docker compose --profile platform up` all pull the GHCR release pinned there (currently `ghcr.io/goodloris/loopforge:0.9.0`). The pin matches the checkout's migrations and seeds, so check out a release tag when you install. Set `LOOPFORGE_IMAGE` (for example to an `@sha256:` digest) only to override it; a value saved in `.env` takes precedence over later pin changes.
+`compose.yaml` is the published-image stack and never builds: `./start.sh`, `scripts/install.sh` and a plain `docker compose --profile platform up` all pull the GHCR release pinned there (currently `ghcr.io/goodloris/loopforge:0.10.0`). The pin matches the checkout's migrations and seeds, so check out a release tag when you install. Set `LOOPFORGE_IMAGE` (for example to an `@sha256:` digest) only to override it; a value saved in `.env` takes precedence over later pin changes.
 
 To upgrade, update the checkout first, apply any manual migrations required by the release, then refresh the containers. The Compose upgrade applies sandbox migration 050 before starting the platform when needed. See [Migrating existing sandboxes to inline assets](#migrating-existing-sandboxes-to-inline-assets).
 
@@ -373,7 +373,7 @@ Behaviour:
 Credentials are needed to test end to end. Once you have them:
 
 1. In the Feishu console, add `https://<your-host>/api/auth/feishu/callback` under 安全设置 → 重定向 URL and enable the login capability; publish/enable the app for your tenant.
-2. Put `LOOPFORGE_FEISHU_APP_ID`, `LOOPFORGE_FEISHU_APP_SECRET` and your `LOOPFORGE_FEISHU_ALLOWED_TENANTS` (your real `tenant_key`) in `.env`, then `./start.sh restart`.
+2. Put `LOOPFORGE_FEISHU_APP_ID`, `LOOPFORGE_FEISHU_APP_SECRET` and your `LOOPFORGE_FEISHU_ALLOWED_TENANTS` (your real `tenant_key`) in `.env`, then `./start.sh` to recreate the container (`./start.sh restart` does not read `.env` again).
 3. Open the login page: the 飞书登录 button should appear. Click it, approve in Feishu, and confirm you land signed in. A first login auto-creates the account; signing out and back in reuses it.
 4. To find your `tenant_key`, attempt a sign-in once with an empty allowlist and read it from the error page or the platform log, then add it to `LOOPFORGE_FEISHU_ALLOWED_TENANTS` and restart.
 5. Check that password login and existing accounts are unaffected, and that a member from a tenant not on the allowlist is refused.
