@@ -126,8 +126,8 @@ onMounted(() => {
 
 <template>
   <div class="app">
-    <div v-if="IS_MOCK" class="mock-banner" data-testid="mock-banner">
-      模拟数据（未连接后端）
+    <div v-if="IS_MOCK" class="mock-banner" data-testid="mock-banner" role="status">
+      <strong>模拟数据演示</strong>：未连接后端，仅用于页面预览，<u>不可作为验收证据</u>。
     </div>
 
     <header class="topbar">

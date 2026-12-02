@@ -71,12 +71,22 @@ npm ci
 npm run dev                    # http://127.0.0.1:5173
 ```
 
-前端生产构建（由后端同源托管）：
+前端生产构建（由后端同源托管，**默认走真实 API**）：
 
 ```bash
 cd frontend && npm ci && npm run build     # 产物 dist/index.html，资源为相对路径
 cd ../server && npm start        # STATIC_DIR 默认解析到 frontend/dist，同源打开看板
 ```
+
+离线静态预览（显式模拟数据，用于没有可达后端时演示交互）：
+
+```bash
+cd frontend && VITE_USE_MOCK=true npx vite build --base=./ --outDir ../dist-demo --emptyOutDir
+npx serve ../dist-demo           # 或任意静态服务器；页面顶部有「模拟数据演示」横幅
+```
+
+> 该预览不发起任何网络请求（mock 在浏览器内存中），仅用于页面演示；集成验收必须使用上面的
+> 「后端同源托管 + 真实 MySQL」链路。
 
 ## 3. 环境变量
 
@@ -101,7 +111,7 @@ cd ../server && npm start        # STATIC_DIR 默认解析到 frontend/dist，�
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `VITE_API_BASE` | `/api` | API 前缀；前后端不同源时显式设为绝对地址 |
-| `VITE_USE_MOCK` | 未设置（关闭） | 仅当字面量 `"true"` 时启用内置模拟数据，页面顶部显示「模拟数据（未连接后端）」；**mock 结果不得作为集成验收证据** |
+| `VITE_USE_MOCK` | 未设置（关闭） | 仅当字面量 `"true"` 时启用内置模拟数据，页面顶部显示醒目横幅「**模拟数据演示**：未连接后端，仅用于页面预览，不可作为验收证据。」；**mock 结果不得作为集成验收证据** |
 
 ## 4. 接口
 
