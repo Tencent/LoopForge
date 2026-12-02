@@ -214,3 +214,63 @@ func TestConversationSandboxAcceptsDockerNativeAndBoundLocal(t *testing.T) {
 		t.Fatalf("an unmigrated local sandbox reads as native: %+v", legacy)
 	}
 }
+
+func TestWorkflowSandboxFallsBackFromLegacyLocalOnlyWhenRowMissing(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+
+	// Without a "local" row, strict catalog lookup still rejects "local", while
+	// workflow execution lookup falls back to DefaultSandboxProfileID.
+	if _, ok := s.Sandbox("local"); ok {
+		t.Fatal("strict Sandbox(\"local\") must stay false without a stored row")
+	}
+	for _, legacyID := range []string{"local", "LOCAL", " local "} {
+		profile, ok := s.WorkflowSandbox(legacyID)
+		if !ok || profile.ID != DefaultSandboxProfileID {
+			t.Fatalf("WorkflowSandbox(%q) = %+v, ok=%v; want %s", legacyID, profile, ok, DefaultSandboxProfileID)
+		}
+	}
+	if _, ok := s.WorkflowSandbox("missing-sandbox"); ok {
+		t.Fatal("unknown sandbox must not fall back to the default")
+	}
+
+	// Trimmed lookup resolves an existing profile.
+	if profile, ok := s.Sandbox(" " + TestNativeSandboxID + " "); !ok || profile.ID != TestNativeSandboxID {
+		t.Fatalf("Sandbox with whitespace = %+v, ok=%v", profile, ok)
+	}
+	if profile, ok := s.WorkflowSandbox(" " + TestNativeSandboxID + " "); !ok || profile.ID != TestNativeSandboxID {
+		t.Fatalf("WorkflowSandbox with whitespace = %+v, ok=%v", profile, ok)
+	}
+
+	// An operator-stored "local" row takes priority over the fallback.
+	if err := s.DB.Table("sandboxes").Create(map[string]any{
+		"id":      "local",
+		"name":    "Custom local",
+		"payload": `{"id":"local","name":"Custom local","projectId":"p","driver":"local","environment":{"CUSTOM":"1"}}`,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if profile, ok := s.WorkflowSandbox("local"); !ok || profile.ID != "local" || profile.Driver != domain.SandboxDriverNative || profile.Environment["CUSTOM"] != "1" {
+		t.Fatalf("stored local row did not win: %+v, ok=%v", profile, ok)
+	}
+
+	// Corrupt "local" row must not be masked by the default fallback.
+	if err := s.DB.Table("sandboxes").Where("id = ?", "local").Update("payload", `"corrupt"`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.WorkflowSandbox("local"); ok {
+		t.Fatal("corrupt stored local row must not fall back to the default")
+	}
+
+	// Database errors must not be masked either.
+	if err := s.DB.Exec("DELETE FROM sandboxes WHERE id = ?", "local").Error; err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if _, ok := s.WorkflowSandbox("local"); ok {
+		t.Fatal("database error must not fall back to the default")
+	}
+}

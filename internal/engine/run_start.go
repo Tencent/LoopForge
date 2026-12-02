@@ -187,7 +187,7 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		profile, sandboxSelection, err = e.selectSOPSandbox(ctx, wf, &executionContext, repositories, input, workspaceSandboxID, false)
 	default:
 		var ok bool
-		if profile, ok = e.repo.Sandbox(wf.SandboxProfileID); !ok {
+		if profile, ok = e.repo.WorkflowSandbox(wf.SandboxProfileID); !ok {
 			err = fmt.Errorf("sandbox profile %q not found", wf.SandboxProfileID)
 		}
 	}
@@ -206,7 +206,7 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 			return domain.Run{}, err
 		}
 	}
-	if wf.AutoSelectSandbox {
+	if profile.ID != "" {
 		wf.SandboxProfileID = profile.ID
 	}
 	wf.ExecutorDefaults = nil

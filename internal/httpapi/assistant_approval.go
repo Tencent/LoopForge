@@ -313,7 +313,7 @@ func (h *assistantHandlers) assistantDraftWarnings(d assistantDraft) []string {
 		}
 		return sharedAssetWarnings("技能", skill.Shared, h.agentNamesReferencing("skill", id), "角色")
 	case "sandboxes_delete":
-		if id == repo.GenericDockerSandboxID {
+		if strings.EqualFold(id, "local") || strings.EqualFold(id, repo.GenericDockerSandboxID) {
 			return []string{fmt.Sprintf("内置沙箱 %s 不能删除", id)}
 		}
 		item, ok := h.repo.Sandbox(id)
@@ -389,9 +389,18 @@ func (h *assistantHandlers) agentNamesReferencing(kind, id string) []string {
 }
 
 func (h *assistantHandlers) workflowNamesReferencingSandbox(id string) []string {
+	id = strings.TrimSpace(id)
+	canonicalID := id
+	if profile, ok := h.repo.Sandbox(id); ok && strings.TrimSpace(profile.ID) != "" {
+		canonicalID = strings.TrimSpace(profile.ID)
+	}
 	var names []string
 	for _, workflow := range h.repo.Workflows() {
-		if workflow.SandboxProfileID == id {
+		if workflow.AutoSelectSandbox {
+			continue
+		}
+		ref := strings.TrimSpace(workflow.SandboxProfileID)
+		if strings.EqualFold(ref, id) || strings.EqualFold(ref, canonicalID) {
 			names = append(names, workflow.Name)
 		}
 	}

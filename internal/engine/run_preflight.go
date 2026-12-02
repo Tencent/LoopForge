@@ -174,7 +174,7 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 		profile, _, err = e.selectSOPSandbox(ctx, wf, &ec, repositories, "", workspaceSandboxID, true)
 	default:
 		var found bool
-		if profile, found = e.repo.Sandbox(wf.SandboxProfileID); !found {
+		if profile, found = e.repo.WorkflowSandbox(wf.SandboxProfileID); !found {
 			err = fmt.Errorf("沙箱 %q 已不可用，请在流程设置中选择可用沙箱", wf.SandboxProfileID)
 		}
 	}

@@ -138,7 +138,7 @@ func (e *Engine) prepareAutoAssign(ctx context.Context, wf domain.WorkflowDefini
 	var profile domain.SandboxProfile
 	if !wf.AutoSelectSandbox {
 		var ok bool
-		if profile, ok = e.repo.Sandbox(wf.SandboxProfileID); !ok {
+		if profile, ok = e.repo.WorkflowSandbox(wf.SandboxProfileID); !ok {
 			return nil, profile, "", fmt.Errorf("sandbox profile %q not found", wf.SandboxProfileID)
 		}
 	}

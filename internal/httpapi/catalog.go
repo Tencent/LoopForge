@@ -893,7 +893,7 @@ func (h *catalogHandlers) deleteCatalogAsset(c *gin.Context, kind, notFound stri
 		c.JSON(http.StatusNotFound, map[string]string{"error": notFound})
 		return
 	}
-	if kind == "沙箱" && (id == "local" || id == repo.GenericDockerSandboxID) {
+	if kind == "沙箱" && (strings.EqualFold(id, "local") || strings.EqualFold(id, repo.GenericDockerSandboxID)) {
 		c.JSON(http.StatusConflict, map[string]string{"error": fmt.Sprintf("内置沙箱 %s 不能删除", id)})
 		return
 	}
@@ -930,9 +930,18 @@ func (h *catalogHandlers) agentNamesReferencing(kind, id string) []string {
 }
 
 func (h *catalogHandlers) workflowNamesReferencingSandbox(id string) []string {
+	id = strings.TrimSpace(id)
+	canonicalID := id
+	if profile, ok := h.repo.Sandbox(id); ok && strings.TrimSpace(profile.ID) != "" {
+		canonicalID = strings.TrimSpace(profile.ID)
+	}
 	var names []string
 	for _, workflow := range h.repo.Workflows() {
-		if workflow.SandboxProfileID == id {
+		if workflow.AutoSelectSandbox {
+			continue
+		}
+		ref := strings.TrimSpace(workflow.SandboxProfileID)
+		if strings.EqualFold(ref, id) || strings.EqualFold(ref, canonicalID) {
 			names = append(names, workflow.Name)
 		}
 	}
@@ -1025,8 +1034,17 @@ func (h *catalogHandlers) validateEnvironmentAsset(id, name, projectID, kind str
 }
 
 func (h *catalogHandlers) sharedWorkflowUsesSandbox(id string) bool {
+	id = strings.TrimSpace(id)
+	canonicalID := id
+	if profile, ok := h.repo.Sandbox(id); ok && strings.TrimSpace(profile.ID) != "" {
+		canonicalID = strings.TrimSpace(profile.ID)
+	}
 	for _, workflow := range h.repo.Workflows() {
-		if workflow.Shared && workflow.SandboxProfileID == id {
+		if !workflow.Shared || workflow.AutoSelectSandbox {
+			continue
+		}
+		ref := strings.TrimSpace(workflow.SandboxProfileID)
+		if strings.EqualFold(ref, id) || strings.EqualFold(ref, canonicalID) {
 			return true
 		}
 	}

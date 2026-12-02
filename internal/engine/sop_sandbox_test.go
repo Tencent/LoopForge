@@ -171,3 +171,71 @@ func TestAutomaticSOPSandboxFallbackAndFrozenRefresh(t *testing.T) {
 		t.Fatalf("refresh/retry changed the selected profile: snapshot=%+v selector calls=%d", frozen.WorkflowSnapshot, calls)
 	}
 }
+
+func TestLegacyLocalWorkflowStartsAndPreflightsWithDefaultSandbox(t *testing.T) {
+	store, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	const projectID = "legacy-local-project"
+	if err := store.PutProject(domain.Project{ID: projectID, Key: "LEG", Name: "Legacy", OwnerID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	e := New(store, nil)
+	e.executeRuns = false
+
+	// Simulate an unmigrated pre-041 workflow whose payload still references "local"
+	// with no "local" row in the sandboxes table.
+	payload := `{"id":"legacy-local-wf","name":"Legacy SOP","projectId":"legacy-local-project","version":1,"revision":1,"status":"published","sandboxProfileId":"local","nodes":[{"id":"approve","name":"Approve","type":"approval","maxAttempts":1}],"edges":[]}`
+	if err := store.DB.Table("workflows").Create(map[string]any{
+		"id": "legacy-local-wf", "name": "Legacy SOP", "version": 1, "revision": 1, "status": "published", "payload": payload,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	preflight, err := e.PreflightSOPRun(context.Background(), "legacy-local-wf", nil, domain.TelemetryContext{ProjectID: projectID})
+	if err != nil {
+		t.Fatalf("PreflightSOPRun failed for legacy local workflow: %v", err)
+	}
+	if preflight.Sandbox == "" {
+		t.Fatalf("expected resolved default sandbox in preflight, got %+v", preflight)
+	}
+
+	run, err := e.StartWithRepositoriesContext("legacy-local-wf", "run legacy", nil, domain.TelemetryContext{ProjectID: projectID})
+	if err != nil {
+		t.Fatalf("StartWithRepositoriesContext failed for legacy local workflow: %v", err)
+	}
+	if run.WorkflowSnapshot.SandboxProfileID != repo.DefaultSandboxProfileID {
+		t.Fatalf("run SandboxProfileID = %q, want %s", run.WorkflowSnapshot.SandboxProfileID, repo.DefaultSandboxProfileID)
+	}
+	if run.WorkflowSnapshot.SandboxSnapshot == nil || run.WorkflowSnapshot.SandboxSnapshot.Profile.ID != repo.DefaultSandboxProfileID {
+		t.Fatalf("run SandboxSnapshot = %+v, want %s", run.WorkflowSnapshot.SandboxSnapshot, repo.DefaultSandboxProfileID)
+	}
+
+	// Legacy run snapshots without SandboxSnapshot also resolve "local" -> default.
+	profile, _, err := e.workspaceSandboxProfile(domain.Run{WorkflowSnapshot: domain.WorkflowDefinition{SandboxProfileID: "local"}})
+	if err != nil || profile.ID != repo.DefaultSandboxProfileID {
+		t.Fatalf("workspaceSandboxProfile(local) = %+v, err=%v; want %s", profile, err, repo.DefaultSandboxProfileID)
+	}
+	if _, _, err := e.workspaceSandboxProfile(domain.Run{WorkflowSnapshot: domain.WorkflowDefinition{SandboxProfileID: "missing-box"}}); err == nil {
+		t.Fatal("missing sandbox profile must still fail")
+	}
+
+	// Auto-assign path also resolves legacy "local" workflow without returning "sandbox profile not found".
+	const poolLabel = "legacy-auto-pool"
+	e.ConfigureCloudRunnerPool(CloudRunnerPool{Label: poolLabel, Projects: []string{projectID}})
+	if err := store.PutRunner(domain.Runner{
+		ID: "legacy-docker-runner", Name: "Docker Runner", OS: "linux",
+		Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionGitSSH, Labels: []string{poolLabel},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wf, _ := store.Workflow("legacy-local-wf")
+	candidates, resolved, _, err := e.prepareAutoAssign(context.Background(), wf, domain.TelemetryContext{
+		ProjectID: projectID, ResponsibleUserID: 1, ExecutionPool: domain.ExecutionPoolProjectAuto,
+	}, nil, "auto-assign legacy", true)
+	if err != nil || len(candidates) == 0 || resolved.ID != repo.DefaultSandboxProfileID {
+		t.Fatalf("prepareAutoAssign legacy local = candidates:%d profile:%+v err:%v", len(candidates), resolved, err)
+	}
+}

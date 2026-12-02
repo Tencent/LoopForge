@@ -447,6 +447,10 @@ func (r *CatalogRepo) Sandboxes() []domain.SandboxProfile {
 }
 
 func (r *CatalogRepo) Sandbox(id string) (domain.SandboxProfile, bool) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return domain.SandboxProfile{}, false
+	}
 	isDefault := isDefaultSandboxID(id)
 	if isDefault {
 		id = DefaultSandboxProfileID
@@ -478,6 +482,30 @@ func (r *CatalogRepo) Sandbox(id string) (domain.SandboxProfile, bool) {
 		profile.ID = DefaultSandboxProfileID
 	}
 	return platformSandboxProfile(profile), true
+}
+
+// WorkflowSandbox resolves a stored workflow's sandbox profile for execution.
+// Pre-041 workflows that still reference the removed built-in "local" default
+// fall back to DefaultSandboxProfileID only when no "local" row exists in the
+// catalog; a stored "local" row, corrupt payload, or database error is never
+// masked.
+func (r *CatalogRepo) WorkflowSandbox(id string) (domain.SandboxProfile, bool) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		id = DefaultSandboxProfileID
+	}
+	if profile, ok := r.Sandbox(id); ok {
+		return profile, true
+	}
+	if !strings.EqualFold(id, domain.SandboxDriverLocal) {
+		return domain.SandboxProfile{}, false
+	}
+	var row struct{ ID string }
+	err := r.DB.Table("sandboxes").Select("id").Where("id = ?", id).Take(&row).Error
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return domain.SandboxProfile{}, false
+	}
+	return r.Sandbox(DefaultSandboxProfileID)
 }
 
 func isDefaultSandboxID(id string) bool {
@@ -549,6 +577,7 @@ func (r *CatalogRepo) PutSandbox(v domain.SandboxProfile) error {
 }
 
 func (r *CatalogRepo) DeleteSandbox(id string) error {
+	id = strings.TrimSpace(id)
 	reserved, err := r.IsReservedSandboxID(id)
 	if err != nil {
 		return err
@@ -556,8 +585,12 @@ func (r *CatalogRepo) DeleteSandbox(id string) error {
 	if reserved {
 		return errors.New("默认运行沙箱不能删除；可编辑配置或新建其他沙箱")
 	}
-	if _, ok := r.Sandbox(id); !ok {
+	profile, ok := r.Sandbox(id)
+	if !ok {
 		return fmt.Errorf("sandbox not found")
+	}
+	if profile.ID != "" {
+		id = profile.ID
 	}
 	return r.DB.Table("sandboxes").Where("id = ?", id).Delete(nil).Error
 }
