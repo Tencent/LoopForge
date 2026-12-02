@@ -24,6 +24,10 @@ postgres/
   055_skill_bodies_to_files.sql    # 上游 042：技能正文移入 skill_files，暂停技能写入后手动执行
   057_loop_terminology.sql         # 上游 043：内置模板 SOP→LOOP 文案，安装脚本自动执行
   058_product_delivery_review_rework.sql # 上游 044：产品方案 LOOP 评审打回设计，手动执行
+  061_knowledge_connectors.sql     # 上游 main 047：个人知识库连接器表，可选 DDL，AutoMigrate 也会建
+  062_knowledge_usage_counts.sql   # 上游 main 048：知识库调用计数表，可选 DDL
+  063_knowledge_usage_events.sql   # 上游 main 049：知识库调用明细表与 cited_count 列，可选 DDL（062 之后）
+  064_user_disabled.sql            # 上游 main 050：账号停用/启用两列，可选 DDL
   seed/
     001_public_catalog.sql      # 公共目录，等价于 ../seed/001_public_catalog.sql
     002_welcome_project.sql     # 体验项目，等价于 ../seed/002_welcome_project.sql
@@ -160,3 +164,14 @@ MySQL 的 `utf8mb4_unicode_ci` 让 `uq_users_login`、`uq_business_domains_name`
 ### 050 回滚
 
 `./start.sh pull` 在执行 050 前把整库导出到 `.local/loopforge-before-050.<stamp>/loopforge.sql`（纯 SQL）。回滚到旧沙箱格式的版本时：切回该版本、保持平台停止，删库重建后导入（PG 与 MySQL 的具体命令见 `docs/deployment.md`「Migrating existing sandboxes to inline assets」）。`sandboxes_pre050`、`dockerfiles_pre050`、`environments_pre050` 只供查看原始行，不是回滚手段；确认升级无误后删除。
+
+## 上游 main 88de4c63（迁移 061–064）
+
+上游 v0.4.3 之后到 main 88de4c63 新增 4 个脚本，同步时接在 fork 当时最大号 060 之后（上游号 → 本仓库号）：047_knowledge_connectors→061、048_knowledge_usage_counts→062、049_knowledge_usage_events→063、050_user_disabled→064。上游这一段没有改动任何已有迁移。四个都是增量 DDL，平台启动时 AutoMigrate 会在两种数据库上建出同样的表、列和索引；MySQL 版与本目录的 PG 版都可重复执行，供外部数据库预建或运维核对，安装脚本不执行。`TestPostgresUpstreamMainDDLMigrations` 在 AutoMigrate 之后把 PG 版各执行两遍。
+
+| 脚本 | 内容 | PG 结论 |
+|---|---|---|
+| 061_knowledge_connectors | 个人只读知识库连接器（`config_json` JSON、`secret_enc` 加密凭据） | 可选：本目录 061（jsonb、boolean、timestamptz） |
+| 062_knowledge_usage_counts | 连接器与文档调用计数（复合主键） | 可选：本目录 062 |
+| 063_knowledge_usage_events | `cited_count` 列 + 调用明细表（自增主键、4 个索引） | 可选：本目录 063（BIGSERIAL、`ADD COLUMN IF NOT EXISTS`） |
+| 064_user_disabled | `users.disabled_at`、`users.disabled_by` | 可选：本目录 064 |

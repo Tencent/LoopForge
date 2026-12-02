@@ -166,7 +166,10 @@ t('a saved model catalog wins over Base URL discovery', async () => {
   await saveCredentials({ codexModels: [] });
 });
 
-t('rejected keys (401/403) and a slow gateway fall back to the built-in catalog', async () => {
+// Upstream #1585: a custom Base URL owns its model names, so a gateway that
+// lists nothing (rejected key, timeout) leaves an empty catalog with manual
+// model IDs allowed instead of falling back to the official built-in list.
+t('rejected keys (401/403) and a slow gateway leave an empty catalog that accepts typed model IDs', async () => {
   const cases = [
     ['codex', 'HTTP 401 (wrong key)', { key: 'some-other-key' }],
     ['codex', 'timeout', { delayMs: SLOW_MS }],
@@ -184,8 +187,8 @@ t('rejected keys (401/403) and a slow gateway fall back to the built-in catalog'
     assert.equal(catalog.source, undefined, `${engine} ${label}`);
     // PR #72: availability becomes 'unverified' (a key without a list the
     // server can check); these built-in model assertions still hold there.
-    assert.ok(ids(catalog).includes(engine === 'codex' ? builtinCodex : builtinClaude), `${engine} ${label}: ${ids(catalog)}`);
-    assert.ok(!ids(catalog).includes('never-listed'));
+    assert.deepEqual(ids(catalog), [], `${engine} ${label}: ${ids(catalog)}`);
+    assert.equal(catalog.customModel, true, `${engine} ${label}: typed model IDs`);
     if (options.delayMs) assert.ok(Date.now() - started < SLOW_MS, 'discovery must give up before the gateway answers');
     // Anthropic-style discovery retries a rejected Bearer key with x-api-key.
     if (engine === 'claude') assert.deepEqual(gw.requests.map(r => r.scheme), ['bearer', 'x-api-key']);
