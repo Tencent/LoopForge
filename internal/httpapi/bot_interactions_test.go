@@ -111,7 +111,7 @@ func TestAutoModeStartsRecordTheChat(t *testing.T) {
 	project.WorkflowID = "wf-dev"
 	s.PutProject(project)
 	for _, id := range []string{"by-tool", "by-draft"} {
-		if err := s.PutIssue(domain.Issue{ID: id, ProjectID: "p", Title: id, Status: "open"}); err != nil {
+		if err := s.PutIssue(domain.Issue{ID: id, ProjectID: "p", Title: id, Status: "todo"}); err != nil {
 			t.Fatal(err)
 		}
 	}
