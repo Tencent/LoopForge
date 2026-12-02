@@ -29,27 +29,27 @@ type issueWriteRequest struct {
 	BaseBranch *string `json:"baseBranch"`
 }
 
-func decodeIssueWrite(c *gin.Context, req *issueWriteRequest) ([]*multipart.FileHeader, bool) {
+func decodeIssueWrite(c *gin.Context, req *issueWriteRequest) ([]*multipart.FileHeader, []*multipart.FileHeader, bool) {
 	r := c.Request
 	if r.Method != http.MethodPost || c.ContentType() != "multipart/form-data" {
-		return nil, decode(c, req)
+		return nil, nil, decode(c, req)
 	}
-	r.Body = http.MaxBytesReader(c.Writer, r.Body, issueImageTotalLimit+(2<<20)+(64<<10))
+	r.Body = http.MaxBytesReader(c.Writer, r.Body, issueAttachmentTotalLimit+issueImageTotalLimit+(2<<20)+(128<<10))
 	if err := r.ParseMultipartForm(1 << 20); err != nil {
 		var limit *http.MaxBytesError
 		if errors.As(err, &limit) || errors.Is(err, multipart.ErrMessageTooLarge) {
-			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "需求图片总大小不能超过 20 MB"})
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "需求附件总大小超出上限"})
 		} else {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "无法读取需求和图片"})
+			c.JSON(http.StatusBadRequest, gin.H{"error": "无法读取需求和附件"})
 		}
-		return nil, false
+		return nil, nil, false
 	}
 	fields := r.MultipartForm.Value["issue"]
 	if len(fields) != 1 || len(fields[0]) > 2<<20 || json.Unmarshal([]byte(fields[0]), req) != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无法读取需求内容"})
-		return nil, false
+		return nil, nil, false
 	}
-	return r.MultipartForm.File["images"], true
+	return r.MultipartForm.File["images"], r.MultipartForm.File["attachments"], true
 }
 
 func readIssueImages(c *gin.Context, files []*multipart.FileHeader) ([]repo.IssueImage, bool) {

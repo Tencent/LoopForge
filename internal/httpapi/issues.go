@@ -227,7 +227,7 @@ func (h issuesHandlers) issues(c *gin.Context) {
 	}
 	if r.Method == http.MethodPut || r.Method == http.MethodPost {
 		var req issueWriteRequest
-		files, ok := decodeIssueWrite(c, &req)
+		imageFiles, attachmentFiles, ok := decodeIssueWrite(c, &req)
 		if r.MultipartForm != nil {
 			defer r.MultipartForm.RemoveAll()
 		}
@@ -262,8 +262,8 @@ func (h issuesHandlers) issues(c *gin.Context) {
 		} else if !h.requireProjectWriter(c, v.ProjectID) {
 			return
 		}
-		if len(files) > 0 && (v.ID != "" || (req.SyncTarget != "" && !strings.EqualFold(req.SyncTarget, "local"))) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "图片只能随新需求一起保存到平台"})
+		if (len(imageFiles) > 0 || len(attachmentFiles) > 0) && (v.ID != "" || (req.SyncTarget != "" && !strings.EqualFold(req.SyncTarget, "local"))) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "附件只能随新需求一起保存到平台"})
 			return
 		}
 		// Clients such as the AI assistant echo a fetched issue back. Resending
@@ -375,12 +375,24 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			h.recordIssueOperation(c, &v, "update", detail, changes...)
 		}
 		var err error
-		if len(files) > 0 {
-			images, ok := readIssueImages(c, files)
-			if !ok {
-				return
+		if len(imageFiles) > 0 || len(attachmentFiles) > 0 {
+			var images []repo.IssueImage
+			if len(imageFiles) > 0 {
+				var ok bool
+				images, ok = readIssueImages(c, imageFiles)
+				if !ok {
+					return
+				}
 			}
-			err = h.repo.CreateIssueWithImages(v, images)
+			var attachments []repo.IssueAttachment
+			if len(attachmentFiles) > 0 {
+				var ok bool
+				attachments, ok = readIssueAttachments(c, attachmentFiles)
+				if !ok {
+					return
+				}
+			}
+			err = h.repo.CreateIssueWithAssets(v, images, attachments)
 		} else {
 			err = h.repo.PutIssue(v)
 		}
@@ -476,8 +488,10 @@ type issueRoute struct {
 }
 
 var issueRoutes = map[string]issueRoute{
-	"/api/issues/:id":                     {handle: issuesHandlers.issueDetail, methods: []string{http.MethodGet, http.MethodDelete}},
-	"/api/issues/:id/images/:imageId":     {handle: issuesHandlers.issueImage, methods: []string{http.MethodGet}},
+	"/api/issues/:id":                           {handle: issuesHandlers.issueDetail, methods: []string{http.MethodGet, http.MethodDelete}},
+	"/api/issues/:id/images/:imageId":           {handle: issuesHandlers.issueImage, methods: []string{http.MethodGet}},
+	"/api/issues/:id/attachments":               {handle: issuesHandlers.issueAttachments, methods: []string{http.MethodGet, http.MethodPost}},
+	"/api/issues/:id/attachments/:attachmentId": {handle: issuesHandlers.issueAttachment, methods: []string{http.MethodGet, http.MethodDelete}},
 	"/api/issues/:id/comments":            {handle: issuesHandlers.addIssueComment, methods: []string{http.MethodPost}},
 	"/api/issues/:id/runs":                {handle: issuesHandlers.issueRuns, methods: []string{http.MethodGet}},
 	"/api/issues/:id/clarification":       {handle: issuesHandlers.submitIssueClarification, methods: []string{http.MethodPost}},

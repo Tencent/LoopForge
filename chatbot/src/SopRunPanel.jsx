@@ -30,16 +30,20 @@ const Clock3 = (props) => <HarnessIcon name="clock" {...props} />;
 const ChevronLeft = (props) => <HarnessIcon name="chevron-left" {...props} />;
 const ChevronRight = (props) => <HarnessIcon name="chevron-right" {...props} />;
 const FileText = (props) => <HarnessIcon name="doc" {...props} />;
+const Globe = (props) => <HarnessIcon name="globe" {...props} />;
 const MessageSquare = (props) => <HarnessIcon name="chat" {...props} />;
 const FileImage = (props) => <HarnessIcon name="image" {...props} />;
 const Download = (props) => <HarnessIcon name="download" {...props} />;
 
 function runArtifact(run, artifact) {
-  const path = artifact.path || artifact.name;
+  const path = artifact.path || artifact.name || "";
   const name = String(artifact.name || "").trim();
   const title = name && !/[\\/]/.test(name) && !/^[a-f0-9]{12,}(?:\.[a-z]+)?$/i.test(name)
     ? name : String(path || "").split(/[\\/]/).filter(Boolean).at(-1) || "节点产物";
-  const kind = /\.html?$/i.test(path)
+  const isHtml =
+    /^text\/html\b/i.test(artifact.mediaType || "") ||
+    /\.html?$/i.test(path);
+  const kind = isHtml
     ? "html"
     : /\.svg$/i.test(path)
       ? "svg"
@@ -52,7 +56,7 @@ function runArtifact(run, artifact) {
     kind,
     url: `/api/runs/${encodeURIComponent(run.id)}/artifacts/${encodeURIComponent(artifact.id)}`,
     mimeType: artifact.mediaType,
-    source: "节点产物",
+    source: isHtml ? "HTML 原型" : "节点产物",
   };
 }
 
@@ -80,6 +84,7 @@ function NodeDeliverables({ run, node, artifacts, onPreview }) {
   }
   function row(artifact, final = false) {
     const file = runArtifact(run, artifact);
+    const isHtml = file.kind === "html";
     return (
       <button
         type="button"
@@ -88,12 +93,12 @@ function NodeDeliverables({ run, node, artifacts, onPreview }) {
         title={artifact.path}
         onClick={() => onPreview(file)}
       >
-        <FileText size={17} />
+        {isHtml ? <Globe size={17} /> : <FileText size={17} />}
         <span>
           <strong>{file.name}</strong>
-          <small>{final ? "最终版 · " : ""}{artifact.attempt ? `第 ${artifact.attempt} 次执行 · ` : ""}{artifact.size} 字节</small>
+          <small>{isHtml ? "HTML 原型 · " : ""}{final ? "最终版 · " : ""}{artifact.attempt ? `第 ${artifact.attempt} 次执行 · ` : ""}{artifact.size} 字节</small>
         </span>
-        <span className="node-deliverable-preview">预览 <ChevronRight size={14} /></span>
+        <span className="node-deliverable-preview">{isHtml ? "交互预览" : "预览"} <ChevronRight size={14} /></span>
       </button>
     );
   }
@@ -114,6 +119,7 @@ function NodeDeliverables({ run, node, artifacts, onPreview }) {
 function NodeArtifact({ run, artifact, onPreview }) {
   const file = runArtifact(run, artifact);
   const image = file.mimeType?.startsWith("image/");
+  const isHtml = file.kind === "html";
   const [zoom, setZoom] = useState(false);
   return (
     <div className="node-inline-artifact" data-artifact-id={artifact.id}>
@@ -133,11 +139,17 @@ function NodeArtifact({ run, artifact, onPreview }) {
       >
         {image ? <img src={file.url} alt={file.name} loading="lazy" /> : null}
         <span className="node-artifact-file">
-          {image ? <FileImage size={18} /> : <FileText size={18} />}
+          {image ? (
+            <FileImage size={18} />
+          ) : isHtml ? (
+            <Globe size={18} />
+          ) : (
+            <FileText size={18} />
+          )}
           <span>
             <strong>{file.name}</strong>
             <small>
-              {image ? "图片" : "文件"}
+              {image ? "图片" : isHtml ? "HTML 原型" : "文件"}
               {file.size
                 ? ` · ${file.size < 1024 ? `${file.size} B` : `${Math.ceil(file.size / 1024)} KB`}`
                 : ""}

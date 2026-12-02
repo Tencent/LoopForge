@@ -4,9 +4,11 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/engine"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -68,6 +70,34 @@ func (h *runnersHandlers) runnerTaskInputFile(c *gin.Context) {
 	for _, input := range task.Invocation.Inputs {
 		if input.Path != path || input.ArtifactID == "" {
 			continue
+		}
+		if attID, ok := strings.CutPrefix(input.ArtifactID, engine.RunnerIssueAttachmentPrefix); ok {
+			run, found := h.repo.RunState(task.RunID)
+			if !found || run.ExecutionContext.IssueID == "" {
+				c.JSON(http.StatusNotFound, gin.H{"error": "issue not found for task"})
+				return
+			}
+			att, err := h.repo.IssueAttachment(run.ExecutionContext.IssueID, attID)
+			if err != nil {
+				c.JSON(http.StatusNotFound, gin.H{"error": "read task issue attachment: " + err.Error()})
+				return
+			}
+			c.Data(http.StatusOK, "application/octet-stream", att.Data)
+			return
+		}
+		if imgID, ok := strings.CutPrefix(input.ArtifactID, engine.RunnerIssueImagePrefix); ok {
+			run, found := h.repo.RunState(task.RunID)
+			if !found || run.ExecutionContext.IssueID == "" {
+				c.JSON(http.StatusNotFound, gin.H{"error": "issue not found for task"})
+				return
+			}
+			img, err := h.repo.IssueImage(run.ExecutionContext.IssueID, imgID)
+			if err != nil {
+				c.JSON(http.StatusNotFound, gin.H{"error": "read task issue image: " + err.Error()})
+				return
+			}
+			c.Data(http.StatusOK, "application/octet-stream", img.Data)
+			return
 		}
 		art, body, err := h.repo.OpenArtifactContent(c.Request.Context(), task.RunID, input.ArtifactID)
 		if err != nil {

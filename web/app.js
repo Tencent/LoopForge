@@ -460,7 +460,7 @@ function renderMarkdown(md, options={}){
       if(inCode){
         const rawCode=codeLines.join('\n');
         const highlighted=highlightCode(rawCode, codeLang);
-        out.push(`<div class="md-code-block"><div class="md-code-header"><span class="md-code-lang">${escapeHTML(codeLang||'TEXT')}</span>${copyButton}</div><pre><code>${highlighted}</code></pre></div>`);
+        out.push(`<div class="md-code-block" data-lang="${escapeHTML((codeLang||'').toLowerCase())}"><div class="md-code-header"><span class="md-code-lang">${escapeHTML(codeLang||'TEXT')}</span>${copyButton}</div><pre><code>${highlighted}</code></pre></div>`);
         inCode=false;codeLang='';codeLines=[];
       } else {
         flushList();
@@ -577,7 +577,7 @@ function renderMarkdown(md, options={}){
   flushTable();
   if(inCode){
     const rawCode=codeLines.join('\n');
-    out.push(`<div class="md-code-block"><pre><code>${highlightCode(rawCode, codeLang)}</code></pre></div>`);
+    out.push(`<div class="md-code-block" data-lang="${escapeHTML((codeLang||'').toLowerCase())}"><pre><code>${highlightCode(rawCode, codeLang)}</code></pre></div>`);
   }
   return out.join('');
 }
@@ -619,10 +619,29 @@ function parseInlineMarkdown(text, allowImages=false){
   return s.replace(/\u0000(\d+)\u0000/g,(match,i)=>`<code>${codeSpans[Number(i)]}</code>`);
 }
 
+function isHTMLArtifact(artifact, content){
+  const name=String(artifact?.name||'').trim().toLowerCase();
+  const path=String(artifact?.path||'').trim().toLowerCase();
+  const type=String(artifact?.mediaType||'').split(';')[0].trim().toLowerCase();
+  if(type==='text/html' || name.endsWith('.html') || name.endsWith('.htm') || path.endsWith('.html') || path.endsWith('.htm')){
+    return true;
+  }
+  if(typeof content==='string'){
+    const trimmed=content.trimStart();
+    if(/^<!doctype\s+html\b/i.test(trimmed) || /^<html[\s>]/i.test(trimmed)){
+      return true;
+    }
+  }
+  return false;
+}
+
 function isMarkdownArtifact(artifact, content){
+  if(isHTMLArtifact(artifact, content)){
+    return false;
+  }
   const name=String(artifact?.name||'').toLowerCase();
   const path=String(artifact?.path||'').toLowerCase();
-  const type=String(artifact?.mediaType||'').toLowerCase();
+  const type=String(artifact?.mediaType||'').split(';')[0].trim().toLowerCase();
   if(name.endsWith('.md') || name.endsWith('.markdown') || path.endsWith('.md') || path.endsWith('.markdown') || type==='text/markdown'){
     return true;
   }
@@ -1401,6 +1420,17 @@ function bind(){
   $('#chatInput').addEventListener('input',onReqDescriptionInput);
   $('#chatInput').addEventListener('paste',onReqDescriptionPaste);
   $('#reqPreviewToggle').onclick=()=>setReqPreview($('#reqMarkdownPreview').hidden);
+  $('#reqAttachBtn')?.addEventListener('click',()=>{if(!requirementComposerBusy())$('#reqFileInput')?.click()});
+  $('#reqFileInput')?.addEventListener('change',e=>{
+    const files=Array.from(e.target.files||[]);
+    e.target.value='';
+    if(files.length)addReqAttachments(files);
+  });
+  $('#reqAddHtmlBtn')?.addEventListener('click',()=>{
+    if(requirementComposerBusy())return;
+    openHtmlPrototypeComposer(file=>addReqAttachments([file]));
+  });
+  bindReqComposerDropzone?.();
   window.addEventListener('beforeunload',()=>persistRequirementComposer());
   window.addEventListener('beforeunload',event=>{if(projectAdminDirty()){event.preventDefault();event.returnValue=''}});
   if($('#sopCreateForm')){$('#sopCreateForm').onsubmit=createSOPFromWizard;$('#sopPrev').onclick=()=>setSOPWizardStep(state.sopWizardStep-1);$('#sopNext').onclick=()=>setSOPWizardStep(state.sopWizardStep+1);$$('[data-wizard-steps="sop"] [data-step-target]').forEach(b=>b.onclick=()=>setSOPWizardStep(Number(b.dataset.stepTarget)));$$('.sop-create-close').forEach(b=>b.onclick=()=>$('#sopCreateModal').classList.remove('open'))}

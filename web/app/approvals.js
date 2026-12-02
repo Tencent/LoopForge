@@ -89,9 +89,22 @@ function approvalArtifactLinksHTML(run,node) {
       (!step?.attempt || !artifact.attempt || step.attempt === artifact.attempt);
   });
   if (!links.length) return '';
+  const isHtml = artifact => typeof isHTMLArtifact === 'function' && isHTMLArtifact(artifact);
+  const htmlLinks = links.filter(isHtml);
+  const inlineProtos = htmlLinks.slice(0, 3).map(artifact => {
+    const previewUrl = `/api/runs/${encodeURIComponent(run.id)}/artifacts/${encodeURIComponent(artifact.id)}`;
+    return `<details class="approval-proto-details" data-approval-proto-url="${escapeHTML(previewUrl)}" data-approval-proto-title="${escapeHTML(artifactDeliveryName(artifact)||artifact.path||'HTML 原型预览')}">
+      <summary>
+        <span class="req-asset-kind-pill" data-kind="html">HTML 原型</span>
+        <span>${escapeHTML(artifactDeliveryName(artifact))}</span>
+        <span class="approval-proto-hint">展开交互预览</span>
+      </summary>
+      <div class="approval-proto-body"></div>
+    </details>`;
+  }).join('');
   return `<div class="callout-section"><strong class="callout-label">待审交付物</strong><div class="approval-artifacts">
-    ${links.map(artifact => `<button type="button" class="button ghost small" data-review-run="${escapeHTML(run.id)}" data-review-artifact="${escapeHTML(artifact.id)}" title="${escapeHTML(artifact.path||artifact.name)}">${huiIcon('doc')}<span data-i18n-data>${escapeHTML(artifactDeliveryName(artifact))}</span></button>`).join('')}
-  </div></div>`;
+    ${links.map(artifact => `<button type="button" class="button ghost small" data-review-run="${escapeHTML(run.id)}" data-review-artifact="${escapeHTML(artifact.id)}" title="${escapeHTML(artifact.path||artifact.name)}">${huiIcon(isHtml(artifact)?'globe':'doc')}<span data-i18n-data>${escapeHTML(artifactDeliveryName(artifact))}</span>${isHtml(artifact)?'<span class="req-asset-kind-pill" data-kind="html">HTML 原型</span>':''}</button>`).join('')}
+  </div>${inlineProtos}</div>`;
 }
 function approvalReviewLinksHTML(run,node){
   const artifacts=approvalArtifactLinksHTML(run,node);
@@ -114,6 +127,21 @@ function bindReviewArtifactActions(root,run) {
         await previewArtifact(current,reviewArtifact,button);
       } catch(error) { toast(error.message,'err'); }
     };
+  });
+  root.querySelectorAll('.approval-proto-details').forEach(details => {
+    details.addEventListener('toggle', () => {
+      const hint = details.querySelector('.approval-proto-hint');
+      if (hint) hint.textContent = details.open ? '收起预览' : '展开交互预览';
+      if (!details.open) return;
+      const body = details.querySelector('.approval-proto-body');
+      if (!body || body.querySelector('iframe')) return;
+      const frame = document.createElement('iframe');
+      frame.title = details.dataset.approvalProtoTitle || 'HTML 原型预览';
+      frame.setAttribute('sandbox', 'allow-scripts allow-forms');
+      frame.setAttribute('referrerpolicy', 'no-referrer');
+      frame.src = details.dataset.approvalProtoUrl || '';
+      body.appendChild(frame);
+    });
   });
 }
 function humanGateSectionsHTML(nr){

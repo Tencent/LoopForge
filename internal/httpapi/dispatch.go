@@ -217,6 +217,9 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	project, workflowID, repositories := plan.project, plan.workflowID, plan.repositories
 	scheduled := plan.execution.ScheduleJobID != ""
 	input, clarification := issueRunInput(issue)
+	if summary := issueAssetsPromptSummary(d.repo, issue.ID); summary != "" {
+		input += "\n\n" + summary
+	}
 	// Assign workspace directories before building the prompt so the Agent
 	// sees the real per-repository directories. The engine re-assigns the
 	// same values.

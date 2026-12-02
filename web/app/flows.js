@@ -842,18 +842,42 @@ function ensureNodeDefaults(n){
   n.retryStrategy=n.retryStrategy||'targeted_fix';
   n.carryOver=n.carryOver||['failed_checks','last_error','upstream_artifacts'];
 }
+function inferArtifactOutputMediaType(path, current){
+  const p=String(path||'').trim().toLowerCase();
+  if(p.endsWith('.html')||p.endsWith('.htm'))return 'text/html';
+  if(p.endsWith('.json'))return 'application/json';
+  if(p.endsWith('.md')||p.endsWith('.markdown'))return 'text/markdown';
+  return current||'text/markdown';
+}
+function artifactMediaTypeSelectHTML(mediaType){
+  const cur=String(mediaType||'text/markdown').split(';')[0].trim().toLowerCase();
+  return `<select data-ak="mediaType"><option value="text/markdown" ${cur!=='application/json'&&cur!=='text/html'?'selected':''}>Markdown</option><option value="text/html" ${cur==='text/html'?'selected':''}>HTML 原型</option><option value="application/json" ${cur==='application/json'?'selected':''}>JSON</option></select>`;
+}
 function artifactRowsHTML(n){
   return (n.artifactOutputs||[]).map((a,i)=>`<article class="artifact-card" data-artifact-row="${i}">
       <header><input data-ak="name" value="${escapeHTML(a.name||'')}" placeholder="产物名称，如 checkers-report"><button type="button" data-remove-artifact="${i}" title="删除产物" aria-label="删除产物">${flowPalette.icon('x',12)}</button></header>
       <label>写入路径</label>
-      <input data-ak="path" value="${escapeHTML(a.path||'')}" placeholder="相对路径，如 checkers-report.md">
-      <footer><select data-ak="mediaType"><option value="application/json" ${a.mediaType==='application/json'?'selected':''}>JSON</option><option value="text/markdown" ${a.mediaType!=='application/json'?'selected':''}>Markdown</option></select>
+      <input data-ak="path" value="${escapeHTML(a.path||'')}" placeholder="相对路径，如 checkers-report.md 或 prototype.html">
+      <footer>${artifactMediaTypeSelectHTML(a.mediaType)}
         <label class="toggle-mini"><input type="checkbox" data-ak="required" ${a.required?'checked':''}> 必需</label></footer>
     </article>`).join('')||'<p class="empty-inline">还没有产物。点下面添加一项即可。</p>';
 }
 function bindArtifactRows(host,n){
   const box=host.querySelector('#artifactContractRows');if(!box)return;
-  box.querySelectorAll('[data-artifact-row]').forEach(row=>row.querySelectorAll('[data-ak]').forEach(el=>el.oninput=()=>{const value=el.dataset.ak==='required'?el.checked:el.value;n.artifactOutputs[Number(row.dataset.artifactRow)][el.dataset.ak]=value;dirty()}));
+  box.querySelectorAll('[data-artifact-row]').forEach(row=>row.querySelectorAll('[data-ak]').forEach(el=>el.oninput=el.onchange=()=>{
+    const art=n.artifactOutputs[Number(row.dataset.artifactRow)];
+    const value=el.dataset.ak==='required'?el.checked:el.value;
+    art[el.dataset.ak]=value;
+    if(el.dataset.ak==='path'){
+      const inferred=inferArtifactOutputMediaType(value, art.mediaType);
+      if(inferred!==art.mediaType){
+        art.mediaType=inferred;
+        const sel=row.querySelector('select[data-ak="mediaType"]');
+        if(sel)sel.value=inferred;
+      }
+    }
+    dirty();
+  }));
   box.querySelectorAll('[data-remove-artifact]').forEach(el=>el.onclick=()=>{
     n.artifactOutputs.splice(Number(el.dataset.removeArtifact),1);
     box.innerHTML=artifactRowsHTML(n);bindArtifactRows(host,n);dirty();
@@ -988,10 +1012,23 @@ function syncAgentGovernanceDraft(host,d){
 function renderAgentArtifactEditors(d){
   const host=$('#agentArtifactPanel');if(!host)return;
   const arts=d.artifactOutputs||[];
-  host.innerHTML=arts.length?arts.map((a,i)=>`<article class="as-artifact" data-artifact-row="${i}"><div class="as-artifact-head"><span class="as-file-icon">📄</span><input data-ak="name" value="${escapeHTML(a.name||'')}" placeholder="给文件起个名字，例如 根因报告"><button type="button" data-remove-artifact="${i}" title="删除">×</button></div><label>写到哪个文件</label><input data-ak="path" type="text" value="${escapeHTML(a.path||'')}" placeholder="fix-plan.md"><div class="as-artifact-foot"><select data-ak="mediaType"><option value="application/json" ${a.mediaType==='application/json'?'selected':''}>JSON</option><option value="text/markdown" ${a.mediaType!=='application/json'?'selected':''}>Markdown</option></select><label><input type="checkbox" data-ak="required" ${a.required?'checked':''}> 必须交</label></div></article>`).join(''):'<div class="as-empty">还没有要交的文件。一般至少加一份结论，比如 <code>fix-plan.md</code>。</div>';
+  host.innerHTML=arts.length?arts.map((a,i)=>`<article class="as-artifact" data-artifact-row="${i}"><div class="as-artifact-head"><span class="as-file-icon">📄</span><input data-ak="name" value="${escapeHTML(a.name||'')}" placeholder="给文件起个名字，例如 根因报告 或 交互原型"><button type="button" data-remove-artifact="${i}" title="删除">×</button></div><label>写到哪个文件</label><input data-ak="path" type="text" value="${escapeHTML(a.path||'')}" placeholder="fix-plan.md 或 prototype.html"><div class="as-artifact-foot">${artifactMediaTypeSelectHTML(a.mediaType)}<label><input type="checkbox" data-ak="required" ${a.required?'checked':''}> 必须交</label></div></article>`).join(''):'<div class="as-empty">还没有要交的文件。一般至少加一份结论，比如 <code>fix-plan.md</code> 或 <code>prototype.html</code>。</div>';
   host.insertAdjacentHTML('beforeend','<button type="button" class="as-add" id="agentAddArtifact">+ 添加要交的文件</button>');
   const touch=()=>renderAgentSummary();
-  host.querySelectorAll('[data-artifact-row]').forEach(row=>row.querySelectorAll('[data-ak]').forEach(el=>el.oninput=el.onchange=()=>{const art=d.artifactOutputs[Number(row.dataset.artifactRow)];art[el.dataset.ak]=el.dataset.ak==='required'?el.checked:el.value;touch();dirty()}));
+  host.querySelectorAll('[data-artifact-row]').forEach(row=>row.querySelectorAll('[data-ak]').forEach(el=>el.oninput=el.onchange=()=>{
+    const art=d.artifactOutputs[Number(row.dataset.artifactRow)];
+    const value=el.dataset.ak==='required'?el.checked:el.value;
+    art[el.dataset.ak]=value;
+    if(el.dataset.ak==='path'){
+      const inferred=inferArtifactOutputMediaType(value, art.mediaType);
+      if(inferred!==art.mediaType){
+        art.mediaType=inferred;
+        const sel=row.querySelector('select[data-ak="mediaType"]');
+        if(sel)sel.value=inferred;
+      }
+    }
+    touch();dirty();
+  }));
   host.querySelectorAll('[data-remove-artifact]').forEach(el=>el.onclick=()=>{d.artifactOutputs.splice(Number(el.dataset.removeArtifact),1);renderAgentGovernance(d);touch();dirty()});
   host.querySelector('#agentAddArtifact')?.addEventListener('click',()=>{d.artifactOutputs.push({name:'',path:'',mediaType:'text/markdown',required:true});renderAgentGovernance(d);touch();dirty()});
 }

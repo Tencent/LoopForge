@@ -821,20 +821,42 @@ async function openSkillFilePreview(skill, path, opener){
     const blob=await res.blob();
     const ext=(path.split('.').pop()||'').toLowerCase();
     const isImg=['png','jpg','jpeg','gif','webp','svg'].includes(ext);
+    const isHtml=['html','htm'].includes(ext);
     const isMd=['md','markdown'].includes(ext);
-    let viewMode=isMd?'preview':'source';
+    const canPreview=isHtml||isMd;
+    let viewMode=canPreview?'preview':'source';
+    let viewport='desktop';
     const text=isImg?'':await blob.text();
     if(signal.aborted)return;
     const objectURL=isImg?URL.createObjectURL(blob):'';
     if(objectURL)signal.addEventListener('abort',()=>URL.revokeObjectURL(objectURL),{once:true});
     const lang=skillFileLang(path);
+    const iconEl=$('#artifactPreviewHeading .artifact-preview-icon');
+    if(iconEl&&isHtml){iconEl.textContent='HTML';iconEl.classList.add('is-html')}
     function renderModal(){
+      const vpSwitch=isHtml&&viewMode==='preview'?`<div class="req-proto-vp-group artifact-proto-vp" role="group" aria-label="预览视口"><button type="button" class="button quiet small${viewport==='desktop'?' is-active':''}" data-vp="desktop">桌面</button><button type="button" class="button quiet small${viewport==='tablet'?' is-active':''}" data-vp="tablet">平板</button><button type="button" class="button quiet small${viewport==='mobile'?' is-active':''}" data-vp="mobile">手机</button></div>`:'';
       const body=isImg
         ? `<div class="artifact-body"><img src="${objectURL}" alt="${escapeHTML(path)}" style="max-width:100%"></div>`
-        : viewMode==='preview'
-          ? `<div class="artifact-body"><div class="markdown-body">${renderMarkdown(text)}</div></div>`
-          : `<div class="artifact-body"><pre class="artifact-content">${highlightCode(text, lang)}</pre></div>`;
-      host.innerHTML=`<div class="artifact-preview-toolbar"><div class="artifact-toolbar-left">${isMd?`<div class="artifact-view-mode"><button type="button" class="artifact-mode-btn ${viewMode==='preview'?'active':''}" data-mode="preview">渲染预览</button><button type="button" class="artifact-mode-btn ${viewMode==='source'?'active':''}" data-mode="source">源码</button></div>`:''}<div class="artifact-evidence-badges"><span>SHA-256: <code>${escapeHTML((ref.sha256||'—').slice(0,16))}${(ref.sha256||'').length>16?'…':''}</code></span><span>${fmtBytes(ref.size||blob.size||0)}</span></div></div></div>${body}`;
+        : isHtml&&viewMode==='preview'
+          ? `<div class="artifact-body is-html-preview"><div class="req-proto-stage is-${viewport}"><iframe class="req-proto-frame" title="${escapeHTML(path)}"></iframe></div></div>`
+          : viewMode==='preview'
+            ? `<div class="artifact-body"><div class="markdown-body">${renderMarkdown(text)}</div></div>`
+            : `<div class="artifact-body"><pre class="artifact-content">${highlightCode(text, lang)}</pre></div>`;
+      host.innerHTML=`<div class="artifact-preview-toolbar"><div class="artifact-toolbar-left">${canPreview?`<div class="artifact-view-mode"><button type="button" class="artifact-mode-btn ${viewMode==='preview'?'active':''}" data-mode="preview">${isHtml?'交互预览':'渲染预览'}</button><button type="button" class="artifact-mode-btn ${viewMode==='source'?'active':''}" data-mode="source">源码</button></div>`:''}${vpSwitch}<div class="artifact-evidence-badges"><span>SHA-256: <code>${escapeHTML((ref.sha256||'—').slice(0,16))}${(ref.sha256||'').length>16?'…':''}</code></span><span>${fmtBytes(ref.size||blob.size||0)}</span></div></div></div>${body}`;
+      if(isHtml&&viewMode==='preview'){
+        const frame=host.querySelector('.req-proto-frame');
+        if(frame&&typeof mountSandboxedHtmlFrame==='function')mountSandboxedHtmlFrame(frame,{source:text});
+        host.querySelectorAll('[data-vp]').forEach(btn=>{
+          btn.onclick=()=>{
+            viewport=btn.dataset.vp;
+            host.querySelectorAll('[data-vp]').forEach(b=>b.classList.toggle('is-active',b===btn));
+            const stage=host.querySelector('.req-proto-stage');
+            if(stage)stage.className=`req-proto-stage is-${viewport}`;
+          };
+        });
+      }else if(isMd&&viewMode==='preview'&&typeof enhanceMarkdownHtmlBlocks==='function'){
+        enhanceMarkdownHtmlBlocks(host);
+      }
       host.querySelectorAll('.artifact-mode-btn').forEach(btn=>btn.onclick=()=>{
         viewMode=btn.dataset.mode;
         renderModal();
