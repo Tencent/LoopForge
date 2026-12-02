@@ -244,7 +244,7 @@ func (s *Service) githubMergeBranch(project, branch, target, title, description,
 		Merged bool `json:"merged"`
 	}
 	if err := g.request("PUT", "/pulls/"+strconv.Itoa(p.Number)+"/merge", map[string]any{"merge_method": "merge", "sha": p.Head.SHA}, &result); err != nil {
-		return "", err
+		return "", fmt.Errorf("以%s合并 GitHub PR #%d 失败：%w", identity, p.Number, err)
 	}
 	if !result.Merged {
 		return "", fmt.Errorf("GitHub did not merge pull request #%d", p.Number)

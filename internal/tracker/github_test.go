@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -314,5 +315,50 @@ func TestGitHubMergeAndFindUseRunTokenWhenProjectHasNoOwner(t *testing.T) {
 		if header != "Bearer run-token" {
 			t.Fatalf("GitHub saw Authorization %q, want the run's token", header)
 		}
+	}
+}
+
+// A failed merge names the credential that actually sent the request. The run
+// token is used when the run pushed with one, so the error must not send the
+// user to the project Owner's (unused, possibly absent) token, and a run token
+// must never leak into the message.
+func TestGitHubMergeErrorNamesTheRunToken(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	if err := st.PutProject(domain.Project{ID: "public", Name: "Public"}); err != nil {
+		t.Fatal(err)
+	}
+	r := domain.Repository{ID: "github-repo", ProjectID: "public", Provider: "github", Name: "repo", GongfengProjectID: "github:example/repo", DefaultBranch: "main", WebURL: "https://github.com/example/repo"}
+	if err := st.PutRepository(r); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case req.Method == "GET" && req.URL.Path == "/repos/example/repo/pulls":
+			_, _ = w.Write([]byte(`[{"number":9,"state":"open","head":{"ref":"feature/work","sha":"head-sha"},"base":{"ref":"main"}}]`))
+		case req.Method == "PUT" && req.URL.Path == "/repos/example/repo/pulls/9/merge":
+			w.WriteHeader(http.StatusForbidden) // the token may push but not merge
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	s := NewService()
+	s.ConfigureWithStore(domain.SyncConfig{}, st)
+	s.githubAPIBase = srv.URL
+
+	_, err = s.EnsureAndMergeBranchMR(r.GongfengProjectID, "feature/work", "main", "Title", "Body", "run-token")
+	if err == nil {
+		t.Fatal("merge should fail with HTTP 403")
+	}
+	if !strings.Contains(err.Error(), "本轮责任人的 Git Token") || !strings.Contains(err.Error(), "#9") {
+		t.Fatalf("merge error should name the run token and the PR, got %q", err)
+	}
+	if strings.Contains(err.Error(), "run-token") {
+		t.Fatalf("merge error leaks the token: %q", err)
 	}
 }
