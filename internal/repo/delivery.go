@@ -285,11 +285,19 @@ func (r *DeliveryRepo) ReopenDeliveredIssue(issueID string) (domain.Issue, error
 	if !ok {
 		return domain.Issue{}, fmt.Errorf("issue not found")
 	}
-	if !strings.EqualFold(issue.Status, "closed") && !issue.DeliveryLocked() {
-		return domain.Issue{}, fmt.Errorf("工作项尚未完成交付，无需重新打开")
-	}
+	// A synced pull keeps the platform status (todo / in_progress) next to
+	// CloseSource=external, and a tracker reopened into one of its own states
+	// reads the same way; both are closed platform-side. Reopen those here
+	// unless the tracker itself is still closed. A stale "external" left by an
+	// ordinary edit counts too: reopening an open requirement only unlocks it.
 	if issue.TrackerClosed() {
 		return domain.Issue{}, fmt.Errorf("外部工作项仍处于关闭状态，请先在外部系统重新打开")
+	}
+	// Cleared where a synced pull rewrites the local close state; a stale
+	// "external" left behind by an earlier pull must not count as closed.
+	externallyClosed := strings.EqualFold(issue.CloseSource, "external")
+	if !strings.EqualFold(issue.Status, "closed") && !issue.DeliveryLocked() && !externallyClosed {
+		return domain.Issue{}, fmt.Errorf("工作项尚未完成交付，无需重新打开")
 	}
 	if issue.DeliveryLocked() {
 		issue.DeliveryState = "reopened"

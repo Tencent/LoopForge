@@ -643,7 +643,7 @@ function openIssue(issue=null){
   $('#issueTaskState').innerHTML=stateHtml;
   const reopenBtn=$('#reopenDeliveredIssue'),dispatchBtn=$('#dispatchIssue');
   if(reopenBtn){
-    const locked=issue&&issueCanReopen(v);
+    const locked=issue&&(issueCanReopen(v)||reopenedAfterTrackerSync(v));
     reopenBtn.hidden=!locked;
     reopenBtn.onclick=locked?()=>reopenDeliveredIssue(issue.id):null;
   }
