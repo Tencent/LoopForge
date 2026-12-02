@@ -151,6 +151,40 @@ test('the chat learns when the canvas switches to another LOOP', async (t) => {
   assert.equal(posted.length, count, 'an unchanged LOOP is not announced again');
 });
 
+test('the AI role edit review speaks the page language end to end', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.evaluate(`switchView('flow');renderAll()`);
+  app.document.querySelector('#openAIOrchestrator').click();
+  const { send } = bridge(app);
+  const role = { id: 'agent-1', name: 'Developer', projectId: 'project-1', prompt: 'Original prompt', updatedAt: '2026-12-02T07:00:00Z' };
+  app.router.get('/api/agents/agent-1', role);
+  app.router.put('/api/agents', (call) => ({ ...role, ...call.body.changes, updatedAt: '2026-12-02T07:30:00Z' }));
+  const draft = { id: role.id, name: role.name, updatedAt: role.updatedAt, changes: { prompt: 'Verify the evidence' } };
+  const review = (body) => send({ type: 'agentflow-sop-designer-role', projectId: role.projectId, workflowId: 'flow-1', role: body });
+  const saveCalls = () => app.router.calls.filter((call) => call.method === 'PUT' && call.path === '/api/agents');
+
+  // A draft without the revision it was read from is refused in English.
+  await review({ ...draft, updatedAt: '' });
+  await settle();
+  assert.match(app.document.querySelector('#toastContainer').textContent, /missing the role revision it was read from/);
+  assert.equal(saveCalls().length, 0);
+
+  // The confirm dialog stays English, quoting the role name, and so does the saved toast.
+  const confirmed = review(draft);
+  await settle();
+  const modal = app.document.querySelector('#confirmModal');
+  assert.equal(modal.classList.contains('open'), true);
+  assert.equal(modal.querySelector('#confirmTitle').textContent, 'Save role changes');
+  assert.equal(modal.querySelector('#confirmMessage').textContent, 'This updates "Developer". Flows that reference this role use the updated content on later runs.');
+  assert.equal(modal.querySelector('#confirmOkBtn').textContent, 'Save changes');
+  modal.querySelector('#confirmOkBtn').click();
+  await confirmed;
+  await settle();
+  assert.equal(saveCalls().length, 1);
+  assert.match(app.document.querySelector('#toastContainer').textContent, /Role changes saved/);
+});
+
 test('orchestration refreshes project roles and restores the canvas for an unavailable role', async (t) => {
   const app = await loadApp();
   t.after(app.close);
