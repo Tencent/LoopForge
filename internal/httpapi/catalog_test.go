@@ -248,6 +248,39 @@ func TestSharedWorkflowRequiresSharedSandbox(t *testing.T) {
 	}
 }
 
+func TestWorkflowTracksTheActualShareAuthorAndTime(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	f := cvBNewHTTPFixture(t)
+	const workflows = "/api/workflows"
+	input := domain.WorkflowDefinition{ID: "share-provenance", Name: "Release", ProjectID: "platform", AutoSelectSandbox: true}
+	put := func(workflow domain.WorkflowDefinition) domain.WorkflowDefinition {
+		t.Helper()
+		return requestJSONAuthed[domain.WorkflowDefinition](t, f.h, f.user, http.MethodPut, workflows, workflow, http.StatusOK)
+	}
+	input = put(input)
+	input.Shared = true
+	input.Sharing = &domain.WorkflowSharing{By: "client supplied", At: time.Unix(1, 0)}
+	shared := put(input)
+	author := strings.TrimSpace(f.user.ChineseName)
+	if author == "" {
+		author = f.user.LoginName
+	}
+	if shared.Sharing == nil || shared.Sharing.By != author || shared.Sharing.At.Before(time.Unix(2, 0)) {
+		t.Fatalf("sharing was not attributed by the server: %+v", shared.Sharing)
+	}
+	input = shared
+	input.Sharing = nil
+	input.Description = "Updated workflow"
+	edited := put(input)
+	if edited.Sharing == nil || *edited.Sharing != *shared.Sharing {
+		t.Fatalf("ordinary edits changed sharing metadata: %+v", edited.Sharing)
+	}
+	edited.Shared = false
+	if unshared := put(edited); unshared.Sharing != nil {
+		t.Fatalf("unshared workflow retained sharing metadata: %+v", unshared.Sharing)
+	}
+}
+
 func TestCatalogAgentsKeepsProjectScope(t *testing.T) {
 	source := []domain.AgentDefinition{{
 		ID: "gslb-fix", Name: "Fix", Version: 2, ProjectID: "gslb", Shared: true, PlatformMCP: true,

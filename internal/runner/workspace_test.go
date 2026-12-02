@@ -54,6 +54,17 @@ func TestReadRunnerWorkspaceProvidesBoundedReadOnlyViews(t *testing.T) {
 	if info.Error != "" {
 		t.Fatal(info.Error)
 	}
+	if info.HostPath != "" {
+		t.Fatalf("unrequested host path: %q", info.HostPath)
+	}
+	childRequest := request
+	childRequest.RunID = "child-run"
+	childRequest.WorkspaceRunID = request.RunID
+	childRequest.IncludeHostPath = true
+	childInfo := d.readRunnerWorkspace(context.Background(), childRequest)
+	if childInfo.Error != "" || childInfo.HostPath != workspace {
+		t.Fatalf("child returned %q, want owner path %q (error: %s)", childInfo.HostPath, workspace, childInfo.Error)
+	}
 	var infoPayload struct {
 		Available    bool                    `json:"available"`
 		Changes      []runnerWorkspaceChange `json:"changes"`

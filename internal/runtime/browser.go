@@ -151,10 +151,15 @@ func BrowserDeviceScale() string {
 
 func dockerBrowserContainerName(base string) string { return base + "-browser" }
 
-var browserImageMu sync.Mutex
+func configuredBrowserImage() string {
+	if image := strings.TrimSpace(os.Getenv("AGENTFLOW_BROWSER_IMAGE")); image != "" {
+		return image
+	}
+	return strings.TrimSpace(os.Getenv("LOOPFORGE_BROWSER_RELEASE_IMAGE"))
+}
 
 func browserImageName() (string, error) {
-	if image := strings.TrimSpace(os.Getenv("AGENTFLOW_BROWSER_IMAGE")); image != "" {
+	if image := configuredBrowserImage(); image != "" {
 		return image, nil
 	}
 	h := sha256.New()
@@ -176,19 +181,28 @@ func browserImageName() (string, error) {
 	return "agentflow-browser-" + hex.EncodeToString(h.Sum(nil))[:16], nil
 }
 
-// EnsureBrowserImage builds the sidecar image once per content hash. It is
-// exported for ensure-chromium style pre-warming.
+// EnsureBrowserImage pulls the release sidecar or builds a source checkout's
+// bundled sidecar once per content hash.
 func EnsureBrowserImage(ctx context.Context) (string, error) {
 	image, err := browserImageName()
 	if err != nil {
 		return "", err
 	}
-	browserImageMu.Lock()
-	defer browserImageMu.Unlock()
 	if dockerImageExists(ctx, image) {
 		return image, nil
 	}
-	if os.Getenv("AGENTFLOW_BROWSER_IMAGE") != "" {
+	unlock, err := lockDockerImage(ctx, image)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	if dockerImageExists(ctx, image) {
+		return image, nil
+	}
+	if os.Getenv("LOOPFORGE_OFFLINE") == "1" {
+		return "", fmt.Errorf("browser image %q is missing from the offline Docker daemon", image)
+	}
+	if configuredBrowserImage() != "" {
 		if out, err := exec.CommandContext(ctx, "docker", "pull", image).CombinedOutput(); err != nil {
 			return "", fmt.Errorf("docker pull %s: %w: %s", image, err, tailOutput(out))
 		}

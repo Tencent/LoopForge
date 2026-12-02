@@ -417,6 +417,7 @@ func (r *RunsRepo) RunView(id string) (domain.Run, bool) {
 	if err := r.loadArtifactMeta(&run); err != nil {
 		return domain.Run{}, false
 	}
+	run.MarkStaleArtifacts()
 	events, err := r.runTimingEvents([]string{run.ID})
 	if err != nil {
 		return domain.Run{}, false
@@ -684,7 +685,7 @@ func (r *RunsRepo) loadRunNodes(run *domain.Run) error {
 	return r.loadRunNodesFrom(r.DB, run)
 }
 
-// Keep one extra character beyond each HTTP byte limit so the existing
+// Keep one extra character beyond each HTTP character limit so the existing
 // clipRunText still decides whether to append an ellipsis, including UTF-8.
 // Engine state reads retain the complete payload through loadRunNodes.
 func (r *RunsRepo) runViewNodesQuery() *gorm.DB {
@@ -692,7 +693,7 @@ func (r *RunsRepo) runViewNodesQuery() *gorm.DB {
 	for _, field := range []struct {
 		name  string
 		limit int
-	}{{"output", 2501}, {"error", 1201}, {"feedback", 801}, {"activity", 301}} {
+	}{{"output", domain.RunOutputPreviewChars + 1}, {"error", 1201}, {"feedback", 801}, {"activity", 301}} {
 		path := "'$." + field.name + "'"
 		extract := "JSON_EXTRACT(payload, " + path + ")"
 		text := extract
@@ -702,6 +703,11 @@ func (r *RunsRepo) runViewNodesQuery() *gorm.DB {
 		parts = append(parts, path, fmt.Sprintf("CASE WHEN JSON_TYPE(%s) = 'STRING' THEN SUBSTR(%s, 1, %d) ELSE %s END", extract, text, field.limit, extract))
 		if !r.isMySQL() {
 			parts[len(parts)-1] = fmt.Sprintf("CASE WHEN JSON_TYPE(payload, %s) = 'text' THEN SUBSTR(%s, 1, %d) ELSE %s END", path, text, field.limit, extract)
+		}
+		if field.name == "output" {
+			// Read the suffix from the stored payload before clipping its prefix.
+			tail := fmt.Sprintf("CASE WHEN status = 'failed' AND SUBSTR(%s, %d, 1) <> '' THEN SUBSTR(%s, -%d) END", text, field.limit, text, domain.RunFailureTailChars)
+			parts = append(parts, "'$.outputTail'", tail)
 		}
 	}
 	return r.DB.Select("run_id, node_id, JSON_SET(" + strings.Join(parts, ", ") + ") AS payload")
@@ -731,6 +737,7 @@ func (r *RunsRepo) runNodeSummaries(ids []string) (map[string]map[string]*domain
 		'reworkCount', JSON_EXTRACT(payload, '$.reworkCount'),
 		'provider', JSON_EXTRACT(payload, '$.provider'),
 		'model', JSON_EXTRACT(payload, '$.model'),
+		'recoveryState', JSON_EXTRACT(payload, '$.recoveryState'),
 		'childRunId', JSON_EXTRACT(payload, '$.childRunId'),
 		'usage', JSON_EXTRACT(payload, '$.usage'),
 		'toolCalls', JSON_EXTRACT(payload, '$.toolCalls'),
@@ -767,7 +774,7 @@ func (r *RunsRepo) runNodeSummaries(ids []string) (map[string]map[string]*domain
 func summarizeNode(node domain.NodeRun, nodeID, status string, attempt int) domain.NodeRun {
 	summary := domain.NodeRun{
 		NodeID: nodeID, Status: status, Attempt: attempt,
-		ReworkCount: node.ReworkCount, Provider: node.Provider, Model: node.Model,
+		ReworkCount: node.ReworkCount, Provider: node.Provider, Model: node.Model, RecoveryState: node.RecoveryState,
 		ChildRunID: node.ChildRunID,
 		Usage:      node.Usage, ToolCalls: node.ToolCalls,
 		StartedAt: node.StartedAt, FinishedAt: node.FinishedAt,

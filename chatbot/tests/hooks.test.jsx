@@ -588,7 +588,7 @@ describe("conversation hooks", () => {
       if (path === "/api/runners?mine=1") return [
         { id: "codex-runner", ownerUserId: 1, runtimes: [{ provider: "codex", authMode: "local" }] },
       ];
-      if (path === "/api/assistant/models?executor=codex") return new Promise((resolve) => {
+      if (path === "/api/assistant/models?executor=codex&builtin=1") return new Promise((resolve) => {
         loadCatalog = () => resolve({ models: [{ id: "gpt-5.5", efforts: ["low", "medium", "high", "xhigh"] }] });
       });
       return original(path, options);
@@ -644,7 +644,7 @@ describe("conversation hooks", () => {
         const catalog = await original(path, options);
         return { ...catalog, engines: [{ id: executor, configured: true }], models: [gatewayModel] };
       }
-      if (path === `/api/assistant/models?executor=${executor}`)
+      if (path === `/api/assistant/models?executor=${executor}&builtin=1`)
         return { models: [{ id: accountID, efforts: ["high"] }] };
       return original(path, options);
     });
@@ -887,6 +887,67 @@ describe("conversation hooks", () => {
       expect(apiMock).not.toHaveBeenCalledWith("/api/assistant/sessions/s1/generation");
     } finally {
       rejectCatalog?.(Error("目录加载失败"));
+      apiMock.mockImplementation(original);
+    }
+  });
+
+  test.each([
+    ["account default", "codex", "gateway/flash", null],
+    ["local choice", "opencode", null, "opencode:glm-5.3-flash"],
+  ])("restores the saved custom %s when the personal gateway has no catalog", async (_name, executor, accountModel, storedModel) => {
+    const original = apiMock.getMockImplementation();
+    const preference = `loopforge.assistant.model.${executor}`;
+    const old = localStorage.getItem(preference);
+    if (storedModel) localStorage.setItem(preference, storedModel);
+    apiMock.mockImplementation(async (path, options) => {
+      if (path === "/api/assistant/models") return {
+        models: [], engines: [{ id: executor, configured: true }],
+        preferences: accountModel ? { executor, model: accountModel } : undefined,
+      };
+      if (path === `/api/assistant/models?executor=${executor}`) return { models: [], customModel: true };
+      return original(path, options);
+    });
+    const view = renderHook(useChat);
+    try {
+      await waitFor(() => expect(view.result.current.ready).toBe(true));
+      if (!accountModel) act(() => view.result.current.setExecutor(executor));
+      await waitFor(() => expect(view.result.current.canEnterCustomModel).toBe(true));
+      const expected = storedModel || `${executor}:${accountModel}`;
+      expect(view.result.current.model).toBe(expected);
+      await act(async () => expect(await view.result.current.send({ text: "Hello" })).toBe(true));
+      expect(writeMock).toHaveBeenCalledWith("/api/assistant/generations", expect.objectContaining({ executor, model: expected }));
+    } finally {
+      view.unmount();
+      if (old === null) localStorage.removeItem(preference); else localStorage.setItem(preference, old);
+      apiMock.mockImplementation(original);
+    }
+  });
+
+  test("sends the exact manual OpenCode model when its gateway has no catalog", async () => {
+    const original = apiMock.getMockImplementation();
+    apiMock.mockImplementation(async (path, options) => {
+      if (path === "/api/assistant/models") return { models: [], engines: [{ id: "opencode", configured: true }] };
+      if (path === "/api/assistant/models?executor=opencode") return { models: [], customModel: true };
+      return original(path, options);
+    });
+    const view = renderHook(useChat);
+    try {
+      await waitFor(() => expect(view.result.current.ready).toBe(true));
+      act(() => view.result.current.setExecutor("opencode"));
+      await waitFor(() => expect(view.result.current.canEnterCustomModel).toBe(true));
+      act(() => {
+        for (const id of ["opencode:default", "opencode:-bad", "opencode:two words", "claude-code:other"]) {
+          expect(view.result.current.setModel(id)).toBe(false);
+        }
+        expect(view.result.current.setModel("opencode:gateway/flash")).toBe(true);
+      });
+      expect(view.result.current.model).toBe("opencode:gateway/flash");
+      await act(async () => expect(await view.result.current.send({ text: "Hello" })).toBe(true));
+      expect(writeMock).toHaveBeenCalledWith("/api/assistant/generations", expect.objectContaining({
+        executor: "opencode", model: "opencode:gateway/flash", requireExactModel: true,
+      }));
+    } finally {
+      view.unmount();
       apiMock.mockImplementation(original);
     }
   });
@@ -1279,6 +1340,7 @@ describe("conversation hooks", () => {
       const { result } = renderHook(() => useChat());
       await waitFor(() => expect(result.current.ready).toBe(true));
       expect(result.current.sponsored).toBe(true);
+      expect(result.current.modelCredentialSource).toBe("平台共享模型");
       expect(result.current.sponsoredModels).toEqual(["glm-5.1", "kimi-k2.6"]);
       expect(result.current.model).toBe("glm-5.1");
       let accepted;
@@ -1289,6 +1351,7 @@ describe("conversation hooks", () => {
       expect(accepted).toBe(false);
       expect(result.current.model).toBe("kimi-k2.6");
       expect(result.current.error).toContain("glm-5.1、kimi-k2.6");
+      expect(result.current.error).toContain("选择已配置个人凭据的执行器");
     } finally {
       apiMock.mockImplementation(original);
     }
@@ -1811,6 +1874,17 @@ describe("conversation hooks", () => {
     await act(async () => {});
     expect(result.current.sessions).toEqual([]);
     expect(result.current.localSessions).toBe(false);
+  });
+
+  test("passes on whether the conversation took a model choice, so the picker can close", async () => {
+    history.replaceState({}, "", "/");
+    const setModel = vi.fn((id) => id === "opencode:glm-5.3-flash");
+    const real = { user: { id: 99 }, ready: true, activeId: null, sessions: [], model: "", models: [], setModel };
+    const { result } = renderHook(() => useLocalConversations(real));
+    await act(async () => {});
+    expect(result.current.setModel("opencode:glm-5.3-flash")).toBe(true);
+    expect(result.current.setModel("opencode:-bad")).toBe(false);
+    expect(setModel).toHaveBeenCalledTimes(2);
   });
 
   test("tracks opening and closing presence", () => {
