@@ -491,7 +491,7 @@ export default function SidePanel({
     }
     try {
       const [w, r] = await Promise.all([
-        api(`/api/workflows?projectId=${encodeURIComponent(projectId)}`),
+        api(`/api/workflows?projectId=${encodeURIComponent(projectId)}&includeShared=true`),
         api(`/api/runs?projectId=${encodeURIComponent(projectId)}`),
       ]);
       setWorkflows(w || []);

@@ -403,6 +403,7 @@ describe("content and panels", () => {
       </>,
     );
     expect(await screen.findByText("流程一")).toBeInTheDocument();
+    expect(apiMock).toHaveBeenCalledWith("/api/workflows?projectId=p1&includeShared=true");
     await user.type(screen.getByPlaceholderText("新流程或这次要做的事"), "新任务");
     await user.click(screen.getByText("派发 LOOP"));
     await waitFor(() => expect(writeMock).toHaveBeenCalled());
