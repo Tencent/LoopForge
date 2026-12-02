@@ -1217,9 +1217,11 @@ function displayNodeOutput(raw){
 function inspectorNeedsRefresh(host,r){
   const selected=state.selectedRunNode,nr=r.nodes?.[selected]||{};
   if((nr.status==='skipped')!==Boolean(host.querySelector('.node-skip-reason')))return true;
-  if(Boolean(r.pauseRequested)!==Boolean(host.querySelector('.paused-run-callout')))return true;
-  if(r.pauseRequested){
-    const hasContextField=Boolean(host.querySelector('.paused-run-callout [data-human-context]'));
+  const pausedPanel=host.querySelector('.paused-run-callout');
+  const needsPausedPanel=r.kind!=='workspace'&&!runIsGroupMode(r)&&pausedPanelApplies(r);
+  if(needsPausedPanel!==Boolean(pausedPanel))return true;
+  if(pausedPanel){
+    const hasContextField=Boolean(pausedPanel.querySelector('[data-human-context]'));
     if(hasContextField!==isRunPausedForAgent(r))return true;
   }
   const output=host.querySelector('.node-output');

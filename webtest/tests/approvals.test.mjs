@@ -115,6 +115,17 @@ test('a run paused while a human gate waits keeps the gate decision, not a dead 
   assert.match(result.userCard, /data-resume-paused/);
   assert.equal(result.idleApplies, true);
   assert.match(result.idlePanel, /data-resume-paused/);
+
+  app.evaluate(`state.selectedRunNode='accept';state.activeRun=state.data.runs[0];renderRunDetail(state.activeRun)`);
+  const host=app.document.querySelector('#runDetail');
+  const input=host.querySelector('.approval-callout [data-human-context]');
+  assert.ok(input);
+  input.value='请复核金额';
+  input.focus();
+  app.evaluate(`patchRunLive(state.activeRun)`);
+  assert.equal(host.querySelector('.approval-callout [data-human-context]'),input,'an ordinary update keeps the gate input mounted');
+  assert.equal(input.value,'请复核金额');
+  assert.equal(app.document.activeElement,input);
 });
 
 test('approval list sends context and removes the approved run after refreshing', async (t) => {
