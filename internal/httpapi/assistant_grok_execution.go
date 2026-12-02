@@ -90,9 +90,8 @@ func (h *assistantHandlers) executeGrokTextConversation(ctx context.Context, s *
 		}
 		return result, nil
 	}
-	if _, err := call(ctx, runtime.ConversationProcessRequest{Operation: "prepare"}, true); err != nil {
-		return "", err
-	}
+	// The typed start validates and reserves the Runner's conversation root.
+	// Text-only Grok has no generic CLI assets, so do not invoke prepare.
 	id, err := runtime.NewConversationProcessID()
 	if err != nil {
 		return "", err

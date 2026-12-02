@@ -44,6 +44,8 @@ func TestConversationProcessRejectsInvalidRequests(t *testing.T) {
 		{"run without sandbox", true, domain.RunnerWorkspaceRequest{RunID: "run-1", Conversation: conversationRequest(t, runtime.ConversationProcessRequest{Operation: "prepare", SessionKey: key})}, "只支持 Docker 或 native"},
 		{"non-docker sandbox", true, domain.RunnerWorkspaceRequest{RunID: "run-1", Sandbox: &domain.RunnerSandboxSpec{Profile: domain.SandboxProfile{Driver: "process"}}, Conversation: conversationRequest(t, runtime.ConversationProcessRequest{Operation: "prepare", SessionKey: key})}, "只支持 Docker 或 native"},
 		{"no control channel", false, domain.RunnerWorkspaceRequest{Conversation: conversationRequest(t, runtime.ConversationProcessRequest{Operation: "prepare", SessionKey: key})}, "control channel unavailable"},
+		{"sync without control channel", false, domain.RunnerWorkspaceRequest{Conversation: conversationRequest(t, runtime.ConversationProcessRequest{Operation: "sync", SessionKey: key})}, "control channel unavailable"},
+		{"reset without control channel", false, domain.RunnerWorkspaceRequest{Conversation: conversationRequest(t, runtime.ConversationProcessRequest{Operation: "resetAssets", SessionKey: key})}, "control channel unavailable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -224,7 +226,7 @@ printf '{"type":"result","subtype":"success","session_id":"%s","is_error":false,
 	key := strings.Repeat("a", 64)
 	sessionID := "01234567-89ab-4cde-8fab-0123456789ab"
 	d := &Daemon{cfg: Config{DefaultWorkspaceRoot: t.TempDir(), ExtraBinaries: map[string]string{"grok": bin}}, runtimes: []domain.RunnerRuntime{{Provider: "grok", BinaryPath: bin, Version: "grok 2.0.6", Status: domain.RuntimeStatusDisabled, Capabilities: []string{domain.RuntimeCapabilityGrokText}}}}
-	d.conversationForward = func(context.Context, string, json.RawMessage) (json.RawMessage, error) { return nil, nil }
+	// A typed text turn requires no native tool relay, including at start.
 	processID, err := runtime.NewConversationProcessID()
 	if err != nil {
 		t.Fatal(err)

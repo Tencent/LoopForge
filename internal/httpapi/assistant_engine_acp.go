@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -69,14 +70,15 @@ func (a *assistantInteractiveInput) enqueue(data []byte) {
 // whose one-shot print mode takes its prompt only on the command line.
 type assistantACP struct {
 	*assistantInteractiveInput
-	cwd      string
-	prompt   string
-	resume   string
-	session  string
-	text     strings.Builder
-	stream   runtime.ClaudeStream
-	routes   runtime.CursorRouteFilter
-	finished chan struct{}
+	cwd               string
+	prompt            string
+	resume            string
+	session           string
+	pendingResponseID string
+	text              strings.Builder
+	stream            runtime.ClaudeStream
+	routes            runtime.CursorRouteFilter
+	finished          chan struct{}
 }
 
 func newAssistantACP(cwd, prompt, resume string) (*assistantACP, error) {
@@ -110,6 +112,7 @@ func (a *assistantACP) send(frame map[string]any) {
 }
 
 func (a *assistantACP) request(id int, method string, params map[string]any) {
+	a.pendingResponseID = strconv.Itoa(id)
 	a.send(map[string]any{"id": id, "method": method, "params": params})
 }
 
@@ -184,6 +187,10 @@ func (a *assistantACP) translate(line string) []string {
 		}
 		return nil
 	}
+	// Only the outstanding client request may advance the handshake.
+	if string(message.ID) != a.pendingResponseID {
+		return a.result("ACP returned an unexpected response ID", true)
+	}
 	if message.Error != nil {
 		text := message.Error.Data.Message
 		if text == "" {
@@ -231,13 +238,17 @@ func (a *assistantACP) translate(line string) []string {
 		if json.Unmarshal(message.Result, &result) != nil {
 			return a.result("ACP 返回了无效的会话信息", true)
 		}
-		a.session = result.SessionID
-		if a.session == "" {
-			a.session = a.resume
+		session := result.SessionID
+		if session == "" {
+			session = a.resume
 		}
-		if !agentCLISessionValid(a.session) {
+		if a.resume != "" && session != a.resume {
+			return a.result("ACP returned a different session ID on resume", true)
+		}
+		if !agentCLISessionValid(session) {
 			return a.result("ACP 返回了无效的会话编号", true)
 		}
+		a.session = session
 		a.request(3, "session/prompt", map[string]any{
 			"sessionId": a.session, "prompt": []map[string]string{{"type": "text", "text": a.prompt}},
 		})

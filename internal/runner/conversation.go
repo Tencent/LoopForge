@@ -69,7 +69,10 @@ func (d *Daemon) conversationProcess(ctx context.Context, request domain.RunnerW
 	d.conversationMu.Lock()
 	forward := d.conversationForward
 	d.conversationMu.Unlock()
-	if forward == nil && req.Operation == "start" && req.GrokText == nil {
+	// The typed text start was handled above. Generic asset mutation and
+	// input require a live tool relay; allow polling/stopping an existing
+	// process so a lost relay cannot strand a text-only turn or its cleanup.
+	if forward == nil && req.Operation != "poll" && req.Operation != "stop" {
 		return domain.RunnerWorkspaceResponse{Status: 400, Code: domain.WorkspaceErrorConversationProcess, Error: "conversation control channel unavailable"}
 	}
 	var factory runtime.ConversationSandboxFactory

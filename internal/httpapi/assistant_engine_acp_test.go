@@ -106,10 +106,26 @@ func TestAssistantACPStopsCLIThatLingersAfterReply(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer acp.close()
+	wire := json.NewDecoder(acp.input)
+	var request json.RawMessage
+	if err := wire.Decode(&request); err != nil {
+		t.Fatal(err)
+	}
+	acp.translate(`{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}`)
+	if err := wire.Decode(&request); err != nil {
+		t.Fatal(err)
+	}
+	acp.translate(`{"jsonrpc":"2.0","id":2,"result":{"sessionId":"native-session"}}`)
+	if err := wire.Decode(&request); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
 	_, err = acp.execute(ctx, func(execCtx context.Context) (string, error) {
-		acp.translate(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
+		lines := acp.translate(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
+		if !strings.Contains(strings.Join(lines, "\n"), `"is_error":false`) {
+			t.Fatalf("completed turn did not produce success: %v", lines)
+		}
 		<-execCtx.Done()
 		return "", execCtx.Err()
 	})

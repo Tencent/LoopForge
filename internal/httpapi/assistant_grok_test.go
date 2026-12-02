@@ -127,8 +127,8 @@ func TestExecuteGrokTextConversationUsesTypedOwnerRunnerAndPolls(t *testing.T) {
 		}
 		return domain.RunnerWorkspaceRequest{}
 	}
-	preparePayload, _ := json.Marshal(runtime.ConversationProcessResult{Root: "runner-root"})
-	answer(domain.RunnerWorkspaceResponse{Status: 200, Payload: preparePayload})
+	// Typed Grok uses no generic conversation assets or tool relay.
+	// The first RPC must be the typed start, not a generic prepare.
 	var startMessage runnerControlMessage
 	select {
 	case startMessage = <-conn.send:
