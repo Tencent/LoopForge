@@ -191,19 +191,29 @@ exec "$@"
             env.write_text(''.join(l + '\n' for l in kept + [stale]))
             self.assert_success(self.install())
             self.assertIsNotNone(re.search(r"^AGENTFLOW_CREDENTIAL_KEYS=k\d{6}:\S+$", env.read_text(), re.M), stale)
-        # export and indented lines are set keys, as compose reads them: kept as is.
-        for active in ('export AGENTFLOW_CREDENTIAL_KEYS=k1:OLDKEY', '  AGENTFLOW_CREDENTIAL_KEYS=k1:OLDKEY'):
-            env.write_text(''.join(l + '\n' for l in kept + [active]))
-            self.assert_success(self.install())
-            text = env.read_text()
-            self.assertIn(active + '\n', text)
-            self.assertEqual(text.count('AGENTFLOW_CREDENTIAL_KEYS='), 1, active)
-        # An empty last line is filled in place; the earlier value stays in the file.
-        env.write_text(''.join(l + '\n' for l in kept + ['AGENTFLOW_CREDENTIAL_KEYS=k1:OLDKEY', 'AGENTFLOW_CREDENTIAL_KEYS=']))
-        self.assert_success(self.install())
-        text = env.read_text()
-        self.assertIn('AGENTFLOW_CREDENTIAL_KEYS=k1:OLDKEY\n', text)
-        self.assertEqual(len(re.findall(r"^AGENTFLOW_CREDENTIAL_KEYS=k\d{6}:\S+$", text, re.M)), 1)
+        # Any non-empty active value is a configured key, as compose reads it:
+        # nothing changes and the effective value stays the old one.
+        import json, shutil, subprocess
+        def effective():
+            docker = shutil.which('docker')
+            if not docker or subprocess.run([docker, 'compose', 'version'], capture_output=True).returncode:
+                return None
+            out = subprocess.run([docker, 'compose', '--env-file', str(env), '-f', str(ROOT / 'compose.yaml'), '--profile', 'postgres', '--profile', 'platform',
+                                  'config', '--format', 'json'], cwd=ROOT, capture_output=True, text=True, timeout=120)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            return json.loads(out.stdout)['services']['platform']['environment'].get('AGENTFLOW_CREDENTIAL_KEYS', '')
+        for lines in (['export AGENTFLOW_CREDENTIAL_KEYS=k1:OLDKEY'], ['  AGENTFLOW_CREDENTIAL_KEYS=k1:OLDKEY'],
+                      ["AGENTFLOW_CREDENTIAL_KEYS='k1:OLDKEY'"], ['AGENTFLOW_CREDENTIAL_KEYS=k1:OLDKEY # keep'],
+                      ['AGENTFLOW_CREDENTIAL_KEYS=k1:OLDKEY', 'AGENTFLOW_CREDENTIAL_KEYS=']):
+            with self.subTest(lines=lines):
+                written = ''.join(l + '\n' for l in kept + lines)
+                env.write_text(written)
+                before = effective()
+                self.assert_success(self.install())
+                self.assertEqual(env.read_text(), written)
+                self.assertEqual(effective(), before)
+                if before is not None and len(lines) == 1:
+                    self.assertEqual(before, 'k1:OLDKEY')
         compose = (ROOT / 'compose.yaml').read_text()
         for name in ('AGENTFLOW_CREDENTIAL_KEYS', 'AGENTFLOW_PUBLIC_URL', 'AGENTFLOW_BOT_WORKERS_ENABLED', 'AGENTFLOW_BOT_BODY_RETENTION_DAYS', 'AGENTFLOW_BOT_RECORD_RETENTION_DAYS'):
             self.assertIn(f'      {name}: ${{{name}:-', compose)
@@ -1268,7 +1278,7 @@ class ComposeFileTests(unittest.TestCase):
         for files in (['compose.yaml'], ['compose.yaml', 'compose.dev.yaml']):
             for profile in ('postgres', 'mysql'):
                 with self.subTest(files=files, profile=profile):
-                    args = ['docker', 'compose', '--profile', profile]
+                    args = ['docker', 'compose', '--profile', profile, '--profile', 'platform']
                     for f in files:
                         args += ['-f', str(ROOT / f)]
                     result = subprocess.run(args + ['config', '-q'], cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)

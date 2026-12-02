@@ -31,16 +31,18 @@ def project_credential_key():
  return os.environ.get(project_key_name) or random_credential_key()
 
 def fill_credential_key(text, name, generate):
- # The last active line wins (export and indentation included, as compose
- # reads them); only an empty one is filled in place, none appends one, and a
- # set value is never touched: data sealed with it needs it to decrypt.
+ # Active lines include export and indentation, as compose reads them. Any
+ # non-empty value means the key is configured: nothing changes (data sealed
+ # with it needs it to decrypt). Only when every line is empty (or there is
+ # none, commented-out lines do not count) is the last empty line filled in
+ # place, else one is appended. A non-empty line is never rewritten.
  matches = list(re.finditer(rf'(?m)^[ \t]*(?:export[ \t]+)?{name}[ \t]*=([^\r\n]*)', text))
  if not matches:
   return text.rstrip('\n') + f'\n{name}={shlex.quote(generate())}\n'
- match = matches[-1]
- empty = re.fullmatch(r"""[ \t]*(?:""|'')?(?:[ \t]+(#.*))?[ \t]*""", match[1])
- if empty is None:
+ empties = [(m, re.fullmatch(r"""[ \t]*(?:""|'')?(?:[ \t]+(#.*))?[ \t]*""", m[1])) for m in matches]
+ if any(empty is None for _, empty in empties):
   return text
+ match, empty = empties[-1]
  value = shlex.quote(generate())
  if empty[1]:
   value += ' ' + empty[1]
