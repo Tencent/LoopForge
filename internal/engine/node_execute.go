@@ -512,6 +512,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		started = true
 		r.Status = "running"
 		nr.Status = "running"
+		nr.RecoveryState = ""
 		if !continuingInterruptedAttempt(nr) {
 			nr.Attempt++
 			// A fresh attempt must not show the previous attempt's output next
@@ -1104,6 +1105,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				}
 			}
 			options := runtime.InvocationOptions{RunID: runID, NodeID: node.ID, ResumeSessionID: resumeSessionID, Repositories: current.RepositoryContexts()}
+			if ex.Kind == "codex" {
+				options.CodexContextWindow = runtime.CodexModelContextWindow(sb.credentialSnapshot().Codex.Models, ex.Model)
+			}
 			options.DisableBrowser = current.ExecutionContext.IsEvolutionReplay() || (!current.IsWorkspace() && !wf.BrowserVerification)
 			if requiresSubmit {
 				options.GateResultPath = gateResultPath(nodeControlKey(current, node.ID), attempt)
@@ -1125,6 +1129,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				// workspace. An empty selection keeps the cloud mode below.
 				workspace := runnerWorkspaceRel(current, node.ID)
 				result, dispatchErr := e.dispatchRunnerTask(ctx, execMachine, current, effectiveNode, sb, workspace, ex, agent, assets, prompt, invocationID, options, sink)
+				if ex.Kind == "codebuddy" && ctx.Err() == nil {
+					dispatchErr = runtime.ExplainCodeBuddyCredentialRejection(sb.credentialSnapshot().CodeBuddy, result, dispatchErr)
+				}
 				if dispatchErr == nil {
 					gateExec = func(command string, target executionTarget, gateSink runtime.EventSink) (string, error) {
 						if current.ExecutionContext.IsEvolutionReplay() {
@@ -1148,7 +1155,11 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			if bindErr != nil {
 				return "", bindErr
 			}
-			return e.runner.Run(ctx, sb, invocationID, ex, agent, boundAssets, prompt, options, sink)
+			result, runErr := e.runner.Run(ctx, sb, invocationID, ex, agent, boundAssets, prompt, options, sink)
+			if ex.Kind == "codebuddy" && ctx.Err() == nil {
+				runErr = runtime.ExplainCodeBuddyCredentialRejection(sb.credentialSnapshot().CodeBuddy, result, runErr)
+			}
+			return result, runErr
 		}
 	}
 	if err != nil {
@@ -1172,7 +1183,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			})
 			if reported == nil {
 				if clearErr := clearGateResult(sb.Workspace(), submitPath); clearErr != nil {
-					err = fmt.Errorf("clear submit_gate_result: %w", clearErr)
+					err = domain.WithRunRecovery(fmt.Errorf("clear submit_gate_result: %w", clearErr), domain.RunRecoveryMissingResult)
 					failedAction = "human"
 					break
 				}
@@ -1204,7 +1215,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					sessionID = strings.TrimSpace(nr.SessionID)
 				}
 				if sessionID == "" {
-					err = fmt.Errorf("%s，且执行器没有返回可恢复的 CLI session ID", firstProblem)
+					err = domain.WithRunRecovery(fmt.Errorf("%s，且执行器没有返回可恢复的 CLI session ID", firstProblem), domain.RunRecoveryMissingResult)
 				} else {
 					e.observe(runID, node.ID, domain.TelemetryEvent{Category: "verification", Name: "gate.submit.missing", Phase: "progress", Level: "warn", Message: firstProblem + "，恢复同一 CLI session 要求重新提交", Attributes: map[string]any{"iteration": iteration, "sessionId": sessionID}})
 					prevOutput := output
@@ -1216,11 +1227,14 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					}
 					if err == nil {
 						submitted, err = readGateResultFrom(outputs, submitPath)
+						if err != nil {
+							err = domain.WithRunRecovery(err, domain.RunRecoveryMissingResult)
+						}
 					}
 				}
 			}
 			if err == nil && submitted == nil {
-				err = fmt.Errorf("未收到 submit_gate_result，恢复 CLI session 后仍未提交")
+				err = domain.WithRunRecovery(errors.New("未收到 submit_gate_result，恢复 CLI session 后仍未提交"), domain.RunRecoveryMissingResult)
 			}
 			if err != nil {
 				failedAction = "human"
@@ -1387,13 +1401,14 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			failNode(fmt.Errorf("保存节点等待确认状态失败（%v）：%w", writeErr, err), false)
 			return false
 		}
-		if isMaxTurnsErr(err) {
+		if errors.Is(err, runtime.ErrMaxTurns) || domain.RunRecoveryForError(err) == domain.RunRecoveryRetryDecision {
 			if !commitWaiting(func(r *domain.Run) {
 				nr := r.Nodes[node.ID]
 				if !shouldCommitNodeOutcome(*r, nr, executionGeneration, executionAttempt, false) {
 					return
 				}
 				nr.Output, nr.Error, nr.Status, nr.Activity, nr.FinishedAt = output, err.Error(), "waiting_approval", "对话轮次用尽，等待确认是否重试", time.Now().UTC()
+				nr.RecoveryState = domain.RunRecoveryRetryDecision
 				markKnowledgeReadsCited(nr.KnowledgeReads, executionAttempt, output, frozen)
 				e.event(r, node.ID, "agent.turns.exhausted", "对话轮次已用尽，请确认是否重试本节点")
 			}) {
@@ -1409,6 +1424,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					return
 				}
 				nr.Output, nr.Error, nr.Status, nr.Activity, nr.FinishedAt = output, err.Error(), "waiting_approval", "等待人工确认", time.Now().UTC()
+				nr.RecoveryState = domain.RunRecoveryForError(err)
 				markKnowledgeReadsCited(nr.KnowledgeReads, executionAttempt, output, frozen)
 				message := "Agent 请求人工确认"
 				if nr.GateResult != nil && strings.TrimSpace(nr.GateResult.ActionRequired) != "" {
@@ -1430,6 +1446,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					return
 				}
 				nr.Output, nr.Error, nr.Status, nr.FinishedAt = output, err.Error(), "waiting_approval", time.Now().UTC()
+				nr.RecoveryState = domain.RunRecoveryForError(err)
 				markKnowledgeReadsCited(nr.KnowledgeReads, executionAttempt, output, frozen)
 				e.event(r, node.ID, "agent.loop.exhausted", agentLoopHumanMessage(lastIteration, maxIterations, failedAction)+err.Error())
 			}) {
@@ -1504,6 +1521,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		markKnowledgeReadsCited(nr.KnowledgeReads, executionAttempt, output, artifacts)
 		if manualGateName != "" {
 			nr.Status = "waiting_approval"
+			nr.RecoveryState = domain.RunRecoveryNone
 			nr.FinishedAt = time.Now().UTC()
 			e.event(r, node.ID, "gate.waiting", "等待人工验证："+manualGateName)
 		} else {

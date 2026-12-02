@@ -149,7 +149,7 @@ test('token management renders client specs, revealed prompts, and credential hi
 });
 
 test('personal token UI creates and revokes tokens through the API', async (t) => {
-  const app = await loadApp();
+  const app = await loadApp({ lang: 'en' });
   t.after(app.close);
   const token = { id: 'token-1', name: 'Cursor', prefix: 'af_', createdAt: '2026-10-20T10:00:00Z',
     expiresAt: '2099-01-01T00:00:00Z', revokedAt: null };
@@ -162,6 +162,8 @@ test('personal token UI creates and revokes tokens through the API', async (t) =
     switchView('guide');
   `);
   const form = app.document.querySelector('#accessTokenForm');
+  assert.deepEqual(Array.from(form.elements.expiresInDays.options, option => option.textContent),
+    ['30 days', '90 days', '180 days', '365 days']);
   form.elements.name.value = 'Automation';
   form.elements.expiresInDays.value = '180';
   form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));

@@ -20,7 +20,9 @@ test('saving an edit started from the detail drawer reopens that drawer on its t
   await app.evaluate(`openIssueDetail('edit-detail','overview')`);
   await settle(2);
   const drawer = app.document.querySelector('#issueDetailDrawer');
+  const drawerBody = drawer.querySelector('#issueDetailBody');
   const tab = app.evaluate('state.issueDetailTab');
+  drawerBody.scrollTop = 160;
   drawer.querySelector('[data-edit-issue]').click();
   assert.ok(app.document.querySelector('#issueModal').classList.contains('open'));
   assert.ok(!drawer.classList.contains('open'), 'the drawer steps aside while the editor is open');
@@ -32,6 +34,8 @@ test('saving an edit started from the detail drawer reopens that drawer on its t
   assert.ok(drawer.classList.contains('open'), 'saving returns to the detail drawer');
   assert.equal(app.evaluate('state.issueDetailData?.issue?.id'), 'edit-detail');
   assert.equal(app.evaluate('state.issueDetailTab'), tab, 'on the tab it came from');
+  assert.equal(drawerBody.scrollTop, 160, 'the previous reading position is restored');
+  assert.equal(drawer.querySelector('#issueDetailStatus').textContent, '需求已保存');
   assert.equal(stored.description, '新描述');
 
   // Cancelling the editor also goes back to the drawer.
@@ -59,4 +63,30 @@ test('saving an edit started from the detail drawer reopens that drawer on its t
   form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
   await settle(4);
   assert.ok(!drawer.classList.contains('open'), 'a list edit does not open the drawer');
+});
+
+test('audited changes disclose before and after, with an accessible summary for older edits', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const recorded = {
+    ...issue,
+    operations: [
+      { at: '2026-10-21T09:09:00Z', action: 'update', actor: 'Alex', detail: '描述 "旧" → "新"' },
+      { at: '2026-10-22T09:09:00Z', action: 'update', actor: 'Alex', detail: '描述 changed', changes: [
+        { field: '描述', before: '旧的 Markdown\n<unsafe>', after: '新的 Markdown', truncated: true },
+      ] },
+    ],
+  };
+  app.router.get('/api/issues/edit-detail', { issue: recorded, comments: [] });
+  await app.evaluate("openIssueDetail('edit-detail','operations')");
+  const [newEdit, oldEdit] = app.document.querySelectorAll('#issueDetailBody details');
+  assert.equal(newEdit.open, false);
+  assert.equal(oldEdit.open, false);
+  assert.match(newEdit.querySelector('summary').textContent, /查看变更.*描述/);
+  newEdit.open = true;
+  assert.deepEqual([...newEdit.querySelectorAll('pre')].map(el => el.textContent), ['旧的 Markdown\n<unsafe>', '新的 Markdown']);
+  assert.equal(newEdit.querySelector('unsafe'), null);
+  assert.match(newEdit.textContent, /仅保留变更处的部分内容/);
+  assert.match(oldEdit.textContent, /历史记录保存的是变更摘要/);
+  assert.match(oldEdit.querySelector('.issue-operation-detail').textContent, /旧.*新/);
 });
