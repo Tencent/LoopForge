@@ -28,7 +28,8 @@ function obsSummaryCard(){
     ?points.reduce((n,p)=>n+Number(p.vibeDelivered||0),0)
     :Number(stats?.vibeDelivered||0);
   const deliveredSub=stats&&(sopDel||vibeDel)?`LOOP ${sopDel} · Vibe ${vibeDel}`:'';
-  const successSub=attempts?lfT(`成功 ${stats.succeededRuns||0} · 失败 ${stats.failedRuns||0}`,`${stats.succeededRuns||0} succeeded · ${stats.failedRuns||0} failed`):'';
+  const successSub=attempts?lfT(`成功 ${stats.succeededRuns||0} · 失败 ${stats.failedRuns||0}`,`${stats.succeededRuns||0} succeeded · ${stats.failedRuns||0} failed`)
+    :stats?.performance?.finishedRuns?lfT('暂无成功或失败的运行','No succeeded or failed runs'):lfT('暂无已结束运行','No finished runs');
   const humanSub=stats?.sopRuns?lfT(`${stats.humanRuns||0} / ${stats.sopRuns} 次运行`,`${stats.humanRuns||0} / ${stats.sopRuns} runs`):'';
   const metrics=obsSummaryValues([
     ['delivered',lfT('已交付需求','Delivered issues'),stats?String(stats.delivered):'—','',{icon:'flag',tone:'accent',sub:deliveredSub}],
@@ -38,11 +39,14 @@ function obsSummaryCard(){
   const spec=obsDashboardSpec('delivery',points);
   spec.empty=!points.some(p=>p.sopDelivered||p.vibeDelivered);spec.emptyText=lfT('暂无交付','No deliveries');
   const deliveryBlock=`<div class="obs-delivery-section"><div class="obs-delivery-head"><span class="obs-delivery-title">${lfT('交付趋势','Delivery trend')}</span>${obsSummaryLegend('delivery')}</div>${obsChartSlot('dashboard-delivery',spec,210)}</div>`;
-  return obsCard('summary',lfT('总览','Overview'),'','',`<div class="obs-summary-overview">${metrics}${deliveryBlock}</div>`);
+  const trace=`<button type="button" class="obs-btn" data-obs-jump="traces" aria-expanded="${!!state.obsDetailsOpen}">${lfT('关联与追溯','Run tracing')}</button>`;
+  const waiting=Number(stats?.awaitingApprovalRuns)||0;
+  const approvals=stats?`<button type="button" class="obs-btn" data-obs-jump="waiting"${waiting?'':' disabled'}>${lfT(`待确认 ${waiting}`,`${waiting} awaiting approval`)}</button>`:'';
+  return obsCard('summary',lfT('总览','Overview'),escapeHTML(obsRangeCaption()),approvals+trace,`<div class="obs-summary-overview">${metrics}${deliveryBlock}</div>`);
 }
 function obsVibeCard(){
   const spec=obsVibeSpec(),tabs=obsSeg('data-obs-vibe-view',[['activity',lfT('会话','Conversations')],['outcomes',lfT('产出','Outcomes')]],obsVibeView(),true);
-  return obsCard('vibe','Vibe Coding','',tabs,`<div class="obs-vibe-values">${obsVibeValues()}</div>${obsChartSlot('dashboard-vibe',spec,210)}<div class="obs-vibe-legend"${obsVibeView()==='outcomes'?' hidden':''}>${obsSummaryLegend('vibe')}</div>`);
+  return obsCard('vibe','Vibe Coding',escapeHTML(obsRangeCaption()),tabs,`<div class="obs-vibe-values">${obsVibeValues()}</div>${obsChartSlot('dashboard-vibe',spec,210)}<div class="obs-vibe-legend"${obsVibeView()==='outcomes'?' hidden':''}>${obsSummaryLegend('vibe')}</div>`);
 }
 function obsVibeView(){return state.obsVibeView==='outcomes'?'outcomes':'activity'}
 function obsCodingStats(){
@@ -93,19 +97,13 @@ function obsVibeSpec(){
   spec.empty=!points.some(p=>p.sessions||p.collaborativeSessions);spec.emptyText=lfT('暂无会话','No sessions');
   return spec;
 }
-// 部分执行无法计价时仍显示已识别金额并标注，一分钱都无法识别时才显示「未识别」。
-// 金额直接复用 costLabel 的格式（不足 ¥0.01 保留三位有效数字），与 KPI 和导出报告逐字一致。
-function obsDashboardCostText(view){
-  const known=!!view?.costKnown,text=obsPlain(costLabel(view?.cost,known));
-  if(known)return text;
-  if(Number(view?.cost||0)<=0)return lfT('未识别','Unknown');
-  return lfT(text,text.replace('（部分未识别）',' (partially unrecognized)'));
-}
 function obsSummaryCostCard(){
   const view=obsScopedView(),membersView=obsTokenView()==='members';
+  const costNote=obsNoCostSamples(view)?lfT('当前范围内暂无费用样本','No cost samples in this scope')
+    :!view.costKnown?lfT('部分或全部用量缺少费用归集','Cost is missing for some or all usage'):'';
   const values=obsSummaryValues([
     ['tokens',lfT('Token 用量','Tokens'),formatTokens(view.tokens)],
-    ['cost',lfT('费用（人民币）','Cost (CNY)'),obsDashboardCostText(view)],
+    ['cost',lfT('费用（人民币）','Cost (CNY)'),obsDashboardCostText(view),'',{sub:costNote}],
   ],'obs-cost-head-kpis');
   const tabs=obsSeg('data-obs-token-view',[
     ['members',lfT('按成员','By member')],['models',lfT('各模型','By model')],
@@ -114,7 +112,7 @@ function obsSummaryCostCard(){
   const summaries=obsTokenMemberSummaries(memberRows);
   if(state.obsTokenSelectedUser&&!summaries.some(m=>m.userId===state.obsTokenSelectedUser))state.obsTokenSelectedUser='';
   const body=`<div class="obs-token-split${membersView?'':' is-models'}"><div class="obs-token-main"><div class="obs-token-caption"${membersView?'':' hidden'}>${obsTokenCaptionHTML(summaries)}</div>${obsChartSlot('dashboard-tokens',obsTokenSpec(),236)}</div><aside class="obs-member-panel"${membersView?'':' hidden'}>${obsTokenMemberPanelHTML(summaries)}</aside></div>`;
-  return obsCard('cost',lfT('用量与费用','Usage & cost'),'',tabs,body,{klass:'obs-summary-cost',expand:true,headExtra:values});
+  return obsCard('cost',lfT('用量与费用','Usage & cost'),escapeHTML(obsRangeCaption()),tabs,body,{klass:'obs-summary-cost',expand:true,headExtra:values});
 }
 function obsDashboardSeries(kind,points,metric){
   const defs=kind==='delivery'?[[lfT('LOOP 交付','LOOP deliveries'),'sopDelivered'],[lfT('Vibe Coding 交付','Vibe Coding deliveries'),'vibeDelivered']]:kind==='vibe'?[[lfT('会话','Sessions'),'sessions'],[lfT('协作会话','Collaborative sessions'),'collaborativeSessions']]:[[lfT('审批 / 放行','Approved / passed'),'approvals'],[lfT('驳回','Rejected'),'rejections'],[lfT('重试 / 拒绝续跑','Retry / declined'),'retries']];
@@ -183,14 +181,19 @@ function obsHumanTrendCard(){
     ['normalized',lfT('每百次运行','Per 100 runs')],['count',lfT('介入次数','Decisions')],
   ],state.obsDashboardMetric||'normalized',true);
   const performance=obsSOPView()==='performance',tabs=obsSeg('data-obs-sop-view',[['human',lfT('人工介入','Interventions')],['performance',lfT('执行效率','Performance')]],obsSOPView(),true);
-  return obsCard('human',performance?lfT('LOOP 执行效率','LOOP performance'):lfT('LOOP 人工介入点趋势','LOOP intervention trend'),'',tabs,`<div class="obs-human-controls"${performance?' hidden':''}>${node}${metric}</div><div class="obs-sop-values"${performance?'':' hidden'}>${performance?obsSOPValues():''}</div>${obsChartSlot('dashboard-human',obsSOPSpec(),210)}<div class="obs-sop-legend">${obsSOPLegend()}</div>`,{expand:true});
+  return obsCard('human',performance?lfT('LOOP 执行效率','LOOP performance'):lfT('LOOP 人工介入点趋势','LOOP intervention trend'),performance?escapeHTML(obsRangeCaption()):'',tabs,`<div class="obs-human-controls"${performance?' hidden':''}>${node}${metric}</div><div class="obs-sop-values"${performance?'':' hidden'}>${performance?obsSOPValues():''}</div>${obsChartSlot('dashboard-human',obsSOPSpec(),210)}<div class="obs-sop-legend">${obsSOPLegend()}</div>`,{expand:true});
 }
 function obsSOPView(){return state.obsSOPView==='performance'?'performance':'human'}
+function obsMissingRunTimings(points){
+  return points.some(p=>Number(p.performance?.finishedRuns??(Number(p.succeededRuns||0)+Number(p.failedRuns||0)))>0)
+    ?lfT('已结束的运行未采集执行耗时','No timings were recorded for finished runs')
+    :lfT('暂无已结束的运行','No finished runs');
+}
 function obsSOPValues(){
   const stats=obsSummaryStats(),p=stats?.performance||{},ok=Number(p.toolCallsSucceeded||0),bad=Number(p.toolCallsFailed||0);
   return obsSummaryValues([
     ['sop-runs',lfT('LOOP 运行','LOOP runs'),stats?String(stats.sopRuns||0):'—',stats?lfT(`成功 ${stats.succeededRuns||0} / 失败 ${stats.failedRuns||0}`,`${stats.succeededRuns||0} succeeded / ${stats.failedRuns||0} failed`):''],
-    ['sop-duration',lfT('平均执行耗时','Mean execution time'),p.measuredRuns?duration(p.averageExecutionDurationMs):'—',p.measuredRuns?`P95 ${duration(p.p95ExecutionDurationMs)}`:''],
+    ['sop-duration',lfT('平均执行耗时','Mean execution time'),p.measuredRuns?duration(p.averageExecutionDurationMs):'—','',{sub:p.measuredRuns?`P95 ${duration(p.p95ExecutionDurationMs)}`:obsMissingRunTimings(stats?[stats]:[])}],
     ['tool-success',lfT('工具成功率','Tool success rate'),ok+bad?Math.round(ok*100/(ok+bad))+'%':'—',ok+bad?lfT(`成功 ${ok} / 失败 ${bad}`,`${ok} succeeded / ${bad} failed`):''],
   ]);
 }
@@ -213,7 +216,7 @@ function obsPerformanceOption(points,opts){
 function obsSOPSpec(){
   if(obsSOPView()==='performance'){
     const points=obsTrendWindow(state.analytics?.dashboard?.trend||[]);
-    return {empty:!points.some(p=>p.performance?.measuredRuns),emptyText:lfT('暂无执行耗时记录','No execution timings'),option:(theme,reduced)=>obsPerformanceOption(points,{theme:obsDashboardPalette(theme),reduced}),fallback:()=>obsPerformanceFallback(points)};
+    return {empty:!points.some(p=>p.performance?.measuredRuns),emptyText:obsMissingRunTimings(points),option:(theme,reduced)=>obsPerformanceOption(points,{theme:obsDashboardPalette(theme),reduced}),fallback:()=>obsPerformanceFallback(points)};
   }
   const points=obsHumanPoints(),spec=obsDashboardSpec('human',points);spec.empty=!points.some(p=>p.sopRuns);spec.emptyText=lfT('暂无 LOOP 运行','No LOOP runs');return spec;
 }

@@ -9,6 +9,8 @@ function extract(name) {
   return (code.slice(start - 6, start) === 'async ' ? 'async ' : '') + code.slice(start, end);
 }
 
+const previewBindings = ['bindPreviewPane', 'syncPreviewPickerTheme', 'bindDesignReference'].map(extract).join('\n');
+
 async function testDownload({status = 200, type = 'application/zip', message = ''} = {}) {
   const calls = [], notifications = [], timers = [];
   const caption = {textContent: '下载静态文件'};
@@ -78,7 +80,7 @@ async function testDownload({status = 200, type = 'application/zip', message = '
   };
   context.document = {documentElement: {dataset: {theme: 'dark'}}};
   context.URL = URL;
-  vm.runInContext(extract('bindPreviewPane') + '\n' + extract('syncPreviewPickerTheme'), context);
+  vm.runInContext(previewBindings, context);
   context.bindPreviewPane(run, {querySelector: selector => ({
     '[data-preview-frame]': siteFrame
   })[selector]});
@@ -196,7 +198,7 @@ async function testDownload({status = 200, type = 'application/zip', message = '
     URL
   };
   vm.createContext(msgCtx);
-  vm.runInContext(extract('bindPreviewPane') + '\n' + extract('syncPreviewPickerTheme'), msgCtx);
+  vm.runInContext(previewBindings, msgCtx);
   msgCtx.bindPreviewPane({id: 'run-1'}, activePane);
   const onMessage = listeners.get('message');
   assert.ok(onMessage);
