@@ -58,8 +58,16 @@ func TestProjectSandboxesAndMCPServersRequireMembership(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := s.PutMCPServer(domain.MCPServerDefinition{ID: "mcp-private", Name: "private mcp", Scope: "project", ProjectID: "p1", Transport: "http", URL: "https://mcp.example/private"}); err != nil {
-		t.Fatal(err)
+	for _, server := range []domain.MCPServerDefinition{
+		{ID: "mcp-private", Name: "private mcp", Scope: "project", ProjectID: "p1", Transport: "http", URL: "https://mcp.example/private"},
+		// Saved without a scope but naming the project: still the project's.
+		{ID: "mcp-unscoped", Name: "unscoped mcp", ProjectID: "p1", Transport: "http", URL: "https://mcp.example/unscoped"},
+		// A legacy shared server names no project: listed for everyone, masked.
+		{ID: "mcp-legacy", Name: "legacy mcp", Transport: "http", URL: "https://mcp.example/legacy", Headers: map[string]string{"Authorization": "Bearer legacy-secret"}},
+	} {
+		if err := s.PutMCPServer(server); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	for _, path := range []string{"/api/sandboxes", "/api/sandboxes?projectId=p1", "/api/bootstrap"} {
@@ -77,11 +85,15 @@ func TestProjectSandboxesAndMCPServersRequireMembership(t *testing.T) {
 		}
 	}
 	for _, path := range []string{"/api/mcp-servers", "/api/bootstrap"} {
-		if body := get(other, path); strings.Contains(body, "mcp-private") {
+		body := get(other, path)
+		if strings.Contains(body, "mcp-private") || strings.Contains(body, "mcp-unscoped") {
 			t.Fatalf("non-member %s lists another project's MCP server", path)
 		}
-		if body := get(member, path); !strings.Contains(body, "mcp-private") {
-			t.Fatalf("member %s must list the project MCP server", path)
+		if !strings.Contains(body, "mcp-legacy") || strings.Contains(body, "legacy-secret") {
+			t.Fatalf("non-member %s must list the legacy server masked:\n%.2000s", path, body)
+		}
+		if body := get(member, path); !strings.Contains(body, "mcp-private") || !strings.Contains(body, "mcp-unscoped") {
+			t.Fatalf("member %s must list the project MCP servers", path)
 		}
 	}
 	var sandboxes []domain.SandboxProfile

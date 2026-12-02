@@ -411,8 +411,8 @@ func outsiderSandbox(item domain.SandboxProfile) domain.SandboxProfile {
 	return item
 }
 
-// visibleProjectMCPServers drops project-scoped MCP servers of projects the
-// caller cannot read (fork). Legacy shared servers (no scope) stay listed;
+// visibleProjectMCPServers drops MCP servers of projects the caller cannot
+// read (fork). Servers without a project stay listed;
 // PublicMCPServer masks their headers and secret environment values.
 func (d deps) visibleProjectMCPServers(r *http.Request, items []domain.MCPServerDefinition) []domain.MCPServerDefinition {
 	allowed, restricted := d.visibleProjectIDSet(r)
@@ -421,7 +421,9 @@ func (d deps) visibleProjectMCPServers(r *http.Request, items []domain.MCPServer
 	}
 	out := make([]domain.MCPServerDefinition, 0, len(items))
 	for _, item := range items {
-		if item.Scope == "project" && strings.TrimSpace(item.ProjectID) != "" && !allowed[item.ProjectID] {
+		// Any server that names a project, whatever its scope (a PUT without a
+		// scope still stores the project), belongs to that project's readers.
+		if id := strings.TrimSpace(item.ProjectID); id != "" && !allowed[id] {
 			continue
 		}
 		out = append(out, item)
