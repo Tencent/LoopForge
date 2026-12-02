@@ -811,7 +811,27 @@ func serveBindCLIScript(c *gin.Context) {
 }
 
 func (s *Server) health(c *gin.Context) {
+	if c.Query("ready") == "1" {
+		s.ready(c)
+		return
+	}
 	c.JSON(http.StatusOK, map[string]any{"status": "ok", "role": "api", "pid": os.Getpid()})
+}
+
+func (s *Server) ready(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	if s.repo != nil {
+		db, err := s.repo.DB.DB()
+		if err == nil {
+			ctx, cancel := context.WithTimeout(c.Request.Context(), time.Second)
+			defer cancel()
+			if db.PingContext(ctx) == nil {
+				c.JSON(http.StatusOK, gin.H{"status": "ready"})
+				return
+			}
+		}
+	}
+	c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unavailable"})
 }
 
 func (s *Server) capabilities(c *gin.Context) {

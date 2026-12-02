@@ -2,6 +2,7 @@ name: loopforge
 services:
   mysql:
     image: ${LOOPFORGE_MYSQL_IMAGE:-mysql:8.4}
+    restart: unless-stopped
     environment:
       MYSQL_DATABASE: loopforge
       MYSQL_USER: loopforge
@@ -108,7 +109,7 @@ services:
       artifact-migration:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=2).close()"]
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health?ready=1', timeout=2).close()"]
       interval: 3s
       timeout: 3s
       retries: 60
