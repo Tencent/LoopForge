@@ -177,3 +177,50 @@ func TestManualRunOfProjectLOOPBindsProjectDefaultRepository(t *testing.T) {
 		t.Fatalf("manual run of a project LOOP must bind the project default repository: %+v", stored.Repositories)
 	}
 }
+
+func TestManualRunOfProjectLOOPHonorsExplicitRepositoryChoices(t *testing.T) {
+	for _, tc := range []struct {
+		name, input string
+		code, count int
+	}{
+		{"explicit alternate", "alternate", http.StatusCreated, 1},
+		{"explicit empty", "", http.StatusCreated, 0},
+		{"unavailable", "missing", http.StatusConflict, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := cvBNewHTTPFixture(t)
+			if err := f.s.PutWorkflow(domain.WorkflowDefinition{ID: "project-copy", Name: "Project copy", ProjectID: "platform", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{{ID: "approval", Name: "Approval", Type: "approval", MaxAttempts: 1}}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.s.PutRepository(domain.Repository{ID: "project-default", Name: "app", ProjectID: "platform", Provider: "github", GongfengProjectID: "acme/app", DefaultBranch: "main", CloneURL: "https://github.com/acme/app.git"}); err != nil {
+				t.Fatal(err)
+			}
+			project, ok := f.s.Project("platform")
+			if !ok {
+				t.Fatal("platform project missing")
+			}
+			project.DefaultRepositoryID = "project-default"
+			if err := f.s.PutProject(project); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.s.PutRepository(domain.Repository{ID: "alternate", Name: "alternate", ProjectID: "platform", Provider: "github", GongfengProjectID: "acme/alternate", DefaultBranch: "main", CloneURL: "https://example.invalid/alternate.git"}); err != nil {
+				t.Fatal(err)
+			}
+			rec := cvBRequest(t, f, http.MethodPost, "/api/runs", map[string]any{"workflowId": "project-copy", "input": "x", "projectId": "platform", "repositoryId": tc.input}, true)
+			if rec.Code != tc.code {
+				t.Fatalf("status = %d, response %s", rec.Code, rec.Body.String())
+			}
+			if tc.code != http.StatusCreated {
+				return
+			}
+			var run domain.Run
+			if err := json.Unmarshal(rec.Body.Bytes(), &run); err != nil {
+				t.Fatal(err)
+			}
+			stored, ok := f.s.Run(run.ID)
+			if !ok || len(stored.Repositories) != tc.count || tc.count == 1 && stored.Repositories[0].RepositoryID != tc.input {
+				t.Fatalf("repositories = %+v", stored.Repositories)
+			}
+		})
+	}
+}

@@ -11,9 +11,10 @@ import HarnessIcon from "./HarnessIcon";
 import {
   credentialGuide,
   credentialHint,
+  credentialFieldConfigured,
   openCredentialSettings,
 } from "./credentials";
-import { runProblems } from "./runs.js";
+import { openLoopRun, runProblems } from "./runs.js";
 import { IconButton } from "./ui";
 import "./run-alerts.css";
 
@@ -27,14 +28,6 @@ function readDismissed() {
   } catch {
     return [];
   }
-}
-function openRunPage(runId) {
-  if (window.parent !== window)
-    window.parent.postMessage(
-      { type: "agentflow-chat-open-view", view: "runs", runId },
-      location.origin,
-    );
-  else location.href = `/#/runs/${encodeURIComponent(runId)}`;
 }
 const prefersReducedMotion = () =>
   !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -159,6 +152,7 @@ function RunAlert({
     [error, setError] = useState("");
   const { run } = item;
   const failed = item.kind === "failed";
+  const newRun = item.recovery?.kind === "repository_snapshot_mismatch";
   const hint = credentialHint(item.reason);
   const ownerId = run.executionContext?.responsibleUserId;
   const mine = !ownerId || ownerId === user?.id;
@@ -171,9 +165,7 @@ function RunAlert({
     : null;
   const ownerName =
     owner?.chineseName || owner?.name || owner?.loginName || "运行责任人";
-  const flag = hint ? `${hint.field}Configured` : "";
-  const configured =
-    mine && hint && !!(users.find((u) => u.id === user?.id) || user)?.[flag];
+  const configured = mine && hint && credentialFieldConfigured(users.find((u) => u.id === user?.id) || user, hint.field);
   // The engine says 未配置 when the token was absent at failure time; a token
   // present now was then added afterwards and a retry is all that is left.
   const fixedSince = configured && /未配置/.test(item.reason);
@@ -239,6 +231,8 @@ function RunAlert({
       </header>
       <div className="run-alert-body">
         <RunAlertReason text={item.reason} />
+        {item.recovery ? <p className="muted">{item.recovery.next}</p> : null}
+        {item.technicalDetail ? <details><summary>技术诊断</summary><pre>{item.technicalDetail}</pre></details> : null}
         {showFix ? (
           <div className={`run-alert-fix${fixedSince ? " is-ok" : ""}`}>
             <div className="run-alert-fix-title">
@@ -303,7 +297,7 @@ function RunAlert({
           </div>
         ) : null}
         <div className="run-alert-actions">
-          {failed && !readOnly ? (
+          {failed && !readOnly && !newRun ? (
             <button
               type="button"
               className={`run-alert-btn${retryPrimary ? " primary" : ""}${busy ? " is-spinning" : ""}`}
@@ -314,14 +308,14 @@ function RunAlert({
               {busy ? "正在重试…" : "重试节点"}
             </button>
           ) : null}
-          {!failed ? (
+          {!failed || newRun ? (
             <button
               type="button"
               className={`run-alert-btn${readOnly ? "" : " primary"}`}
-              onClick={() => openRunPage(run.id)}
+              onClick={() => openLoopRun(run.id)}
             >
               <HarnessIcon name="arrow-right" size={14} aria-hidden="true" />
-              去确认
+              {newRun ? "查看恢复方式" : "去确认"}
             </button>
           ) : null}
           <button

@@ -25,6 +25,8 @@ type compiledConfig struct {
 	// SystemPrompt is the agent-system.md body for providers that send it
 	// with the task.
 	SystemPrompt string
+
+	codexMCPHeaderEnv map[string]string
 }
 
 func materialize(workspace, invocationID string, ex domain.ExecutorDefinition, a domain.AgentDefinition, assets domain.AgentAssetBundle) (compiledConfig, error) {
@@ -201,7 +203,8 @@ func materializeInvocationForDriver(workspace, invocationID string, ex domain.Ex
 	err = provider.Materialize(&providerMaterializeContext{
 		Workspace: workspace, AgentID: agentID, AgentRel: agentRel, RuntimeRel: runtimeRel,
 		ConfigRoot: configRoot, AgentRoot: agentRoot, Content: content, SkillPaths: skillPaths,
-		MCPServers: runtimeMCP, Assets: assets, Compiled: &compiled,
+		MCPServers: runtimeMCP, GateMCP: strings.TrimSpace(options.GateResultPath) != "",
+		Assets: assets, Compiled: &compiled,
 	})
 	return compiled, err
 }

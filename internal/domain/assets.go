@@ -135,18 +135,21 @@ type DockerfileDefinition struct {
 }
 
 type SandboxProfile struct {
-	ID             string            `json:"id"`
-	Name           string            `json:"name"`
-	Description    string            `json:"description,omitempty"`
-	Toolchain      string            `json:"toolchain,omitempty"`
-	ProjectID      string            `json:"projectId,omitempty"`
-	Shared         bool              `json:"shared,omitempty"`
-	Driver         string            `json:"driver"` // native, docker (seatbelt / bwrap are resolved native values)
-	ReadOnlyRootFS bool              `json:"readOnlyRootFS"`
-	Privileged     bool              `json:"privileged,omitempty"`
-	CPUMillicores  int64             `json:"cpuMillicores,omitempty"`
-	MemoryMiB      int64             `json:"memoryMiB,omitempty"`
-	Environment    map[string]string `json:"environment,omitempty"`
+	ID              string            `json:"id"`
+	Name            string            `json:"name"`
+	Description     string            `json:"description,omitempty"`
+	Toolchain       string            `json:"toolchain,omitempty"`
+	ProjectID       string            `json:"projectId,omitempty"`
+	Shared          bool              `json:"shared,omitempty"`
+	Driver          string            `json:"driver"` // native, docker (seatbelt / bwrap are resolved native values)
+	ReadOnlyRootFS  bool              `json:"readOnlyRootFS"`
+	DependencyCache bool              `json:"dependencyCache,omitempty"`
+	Privileged      bool              `json:"privileged,omitempty"`
+	NetworkDisabled bool              `json:"networkDisabled,omitempty"`
+	CPUMillicores   int64             `json:"cpuMillicores,omitempty"`
+	MemoryMiB       int64             `json:"memoryMiB,omitempty"`
+	StorageMiB      int64             `json:"storageMiB,omitempty"`
+	Environment     map[string]string `json:"environment,omitempty"`
 	// Dockerfile is the image recipe of a docker sandbox.
 	Dockerfile *SandboxDockerfile `json:"dockerfile,omitempty"`
 	// DockerfileID names the recipe in runner specs (see RunnerSandbox);
@@ -165,24 +168,41 @@ const (
 	DockerSandboxMaxCPUMillicores = math.MaxInt64 / 1_000_000
 	DockerSandboxMinMemoryMiB     = 6
 	DockerSandboxMaxMemoryMiB     = math.MaxInt64 >> 20
+	DockerSandboxMaxStorageMiB    = math.MaxInt64 >> 20
 )
 
-func (p SandboxProfile) HasResourceLimits() bool {
+// HasCPUMemoryLimits reports limits that require a Runner capability check.
+func (p SandboxProfile) HasCPUMemoryLimits() bool {
 	return p.CPUMillicores != 0 || p.MemoryMiB != 0
 }
 
+// SupportsIsolatedCommandGate reports whether this sandbox can execute
+// evolution-replay command verification gates inside an ephemeral
+// `--network none` Docker container while keeping the Agent container's own
+// model API connectivity intact.
+func (p SandboxProfile) SupportsIsolatedCommandGate() bool {
+	return strings.EqualFold(strings.TrimSpace(p.Driver), SandboxDriverDocker) && !p.Privileged
+}
+
+func (p SandboxProfile) SupportsDependencyCache() bool {
+	return strings.TrimSpace(p.Driver) == SandboxDriverDocker && !p.Privileged && !p.ReadOnlyRootFS && !p.NetworkDisabled
+}
+
 func (p SandboxProfile) ValidateResourceLimits() error {
-	if !p.HasResourceLimits() {
+	if !p.HasCPUMemoryLimits() && p.StorageMiB == 0 {
 		return nil
 	}
 	if strings.TrimSpace(p.Driver) != SandboxDriverDocker {
-		return fmt.Errorf("只有 Docker 沙箱可以配置 CPU 和内存上限")
+		return fmt.Errorf("只有 Docker 沙箱可以配置 CPU、内存和存储上限")
 	}
 	if p.CPUMillicores != 0 && (p.CPUMillicores < DockerSandboxMinCPUMillicores || p.CPUMillicores > DockerSandboxMaxCPUMillicores) {
 		return fmt.Errorf("cpuMillicores 必须为 0 或 %d 至 %d 之间的整数", DockerSandboxMinCPUMillicores, DockerSandboxMaxCPUMillicores)
 	}
 	if p.MemoryMiB != 0 && (p.MemoryMiB < DockerSandboxMinMemoryMiB || p.MemoryMiB > DockerSandboxMaxMemoryMiB) {
 		return fmt.Errorf("memoryMiB 必须为 0 或 %d 至 %d 之间的整数", DockerSandboxMinMemoryMiB, DockerSandboxMaxMemoryMiB)
+	}
+	if p.StorageMiB < 0 || p.StorageMiB > DockerSandboxMaxStorageMiB {
+		return fmt.Errorf("storageMiB 必须为 0 至 %d 之间的整数", DockerSandboxMaxStorageMiB)
 	}
 	return nil
 }
@@ -201,6 +221,9 @@ func ValidateSandboxAssets(v SandboxProfile) error {
 		return err
 	}
 	docker := strings.TrimSpace(v.Driver) == SandboxDriverDocker
+	if v.DependencyCache && !v.SupportsDependencyCache() {
+		return fmt.Errorf("依赖下载缓存需要联网、非特权且根文件系统可写的 Docker 沙箱")
+	}
 	switch {
 	case docker && (v.Dockerfile == nil || strings.TrimSpace(v.Dockerfile.Content) == ""):
 		return fmt.Errorf("Docker 沙箱需要 Dockerfile 内容")
