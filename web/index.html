@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>LoopForge · Agent 编排平台</title>
+  <title>LoopForge · AI 协作交付平台</title>
   <script src="/boot-theme.js?v=20261031boot1"></script>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2">
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png?v=2">
@@ -19,7 +19,7 @@
   <link rel="stylesheet" href="/sync.css?v=20261021schedule1">
   <link rel="stylesheet" href="/access.css?v=20261031v1">
   <link rel="stylesheet" href="/product-v3.css?v=20261030runs1">
-  <link rel="stylesheet" href="/product-v4.css?v=20261123run-eval">
+  <link rel="stylesheet" href="/product-v4.css?v=20261201-workspace-location">
   <link rel="stylesheet" href="/app/harness-ui.css?v=20261031req1">
   <link rel="stylesheet" href="/app/project-credentials.css">
   <link rel="stylesheet" href="/assistant-models.css">
@@ -84,7 +84,7 @@
     <nav class="rail-nav">
       <span style="display:none">日常工作</span>
       <!-- 1. AI 工作台 (Codex 风格 Home 房子图标) -->
-      <button class="rail-btn nav" data-view="collaboration" data-tooltip="AI 工作台" aria-label="AI 工作台">
+      <button class="rail-btn nav" data-view="collaboration" data-tooltip="打开 AI 工作台" aria-label="AI 工作台">
         <svg class="agent-icon harness-icon" data-icon="home-start" data-icon-motion="idle" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m3.5 10 7.3-6a1.9 1.9 0 0 1 2.4 0l7.3 6"/><path d="M5.5 8.4v10.1A1.5 1.5 0 0 0 7 20h3v-5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v5h3a1.5 1.5 0 0 0 1.5-1.5V8.4"/></svg>
         <span class="rail-label">AI 工作台</span>
       </button>
@@ -106,6 +106,14 @@
         <svg class="agent-icon harness-icon" data-icon="gate" data-icon-motion="idle" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path class="gate-shield" d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/><path class="gate-check agent-check-draw" pathLength="1" d="m9 12 2 2 4-4"/></svg>
         <span class="rail-label">待我确认</span>
         <span id="approvalNavBadge" class="nav-badge" hidden></span>
+      </button>
+      <button class="rail-btn nav" data-view="sops" data-nav-match="flow" data-tooltip="流程模板" aria-label="流程模板">
+        <svg class="agent-icon harness-icon" data-icon="workflow" width="18" height="18" aria-hidden="true" focusable="false"></svg>
+        <span class="rail-label">流程模板</span>
+      </button>
+      <button class="rail-btn nav" data-view="runs" data-tooltip="运行记录" aria-label="运行记录">
+        <svg class="agent-icon harness-icon" data-icon="runs" width="18" height="18" aria-hidden="true" focusable="false"></svg>
+        <span class="rail-label">运行记录</span>
       </button>
     </nav>
 
@@ -307,7 +315,7 @@
     <!-- 需求与 Issue -->
     <section id="issuesView" class="view page-view">
       <div class="page-heading issue-heading">
-        <div><p class="eyebrow">需求与缺陷</p><h1>需求列表</h1><p>查看每条需求的执行结果。失败的点进去看卡在哪，再决定重试或修改。</p></div>
+        <div><p class="eyebrow">需求与缺陷</p><h1>需求列表</h1><p>新建需求并选择 LOOP，可按步骤交付文档、代码或 PR。点击已有需求的标题查看进度和产物。</p></div>
         <div class="heading-actions issue-heading-actions">
           <button id="refreshIssues" class="button ghost hui-icon-button" type="button" aria-label="刷新" title="刷新"><svg class="agent-icon harness-icon" data-icon="refresh" width="16" height="16" aria-hidden="true" focusable="false"></svg></button>
           <div class="hui-menu-anchor">
@@ -327,10 +335,17 @@
         <div class="project-context-main"><span id="projectContextMark" class="project-context-mark">P</span><div><small>当前项目</small><b id="projectContextName">选择项目</b><p id="projectContextDescription">在顶栏切换项目：需求、模板、角色、运行和用量会按项目切换</p></div></div>
         <div id="projectContextMetrics" class="project-context-metrics"></div>
       </div>
+      <div class="issue-first-delivery">
+        <details>
+          <summary>完成第一次交付</summary>
+          <ol><li>新建需求，写明目标与验收条件。要修改代码时选上目标仓库。</li><li>选择 LOOP 并查看步骤、产物和运行条件。支持本机登录的 CLI 可使用订阅账号已登录的执行机器。</li><li>在需求详情触发 LOOP。遇到人工确认时，确认后流程会继续，产物和 PR 可在需求详情查看。</li></ol>
+        </details>
+        <div class="issue-first-delivery-links"><button type="button" class="button ghost small" data-jump="sops">查看流程模板</button><button type="button" class="button ghost small" data-jump="settings">准备个人配置</button></div>
+      </div>
 
       <div class="issue-toolbar">
-        <div class="issue-search"><svg class="agent-icon harness-icon" data-icon="search" width="14" height="14" aria-hidden="true" focusable="false"></svg><input id="issueSearch" type="search" placeholder="模糊搜索标题、编号或描述"></div>
-        <select id="issueStatusFilter" class="select"><option value="">全部状态</option><option value="backlog">待规划</option><option value="todo">待处理 / 待执行</option><option value="in_progress">进行中</option><option value="in_review">评审中</option><option value="done">已完成</option><option value="closed">已关闭</option><option value="blocked">已阻塞</option><option value="cancelled">已取消</option></select>
+        <div class="issue-search"><svg class="agent-icon harness-icon" data-icon="search" width="14" height="14" aria-hidden="true" focusable="false"></svg><input id="issueSearch" type="search" placeholder="模糊搜索标题，也可搜索编号、描述或外部 ID"></div>
+        <select id="issueStatusFilter" class="select" aria-label="需求状态"><option value="">全部需求状态</option><option value="backlog">待规划</option><option value="todo">待处理 / 待执行</option><option value="in_progress">进行中</option><option value="in_review">评审中</option><option value="done">已完成</option><option value="closed">已关闭</option><option value="blocked">已阻塞</option><option value="cancelled">已取消</option></select>
         <select id="issueAssigneeFilter" class="select"><option value="">全部责任人</option><option value="unassigned">未指定责任人</option></select>
         <select id="issueRunFilter" class="select"><option value="">全部执行情况</option><option value="not_started">尚未执行</option><option value="active">正在推进</option><option value="attention">需要介入</option><option value="mr">待处理 PR</option><option value="closed">已闭环</option></select>
         <select id="sourceFilter" class="select"><option value="">全部来源</option><option value="github">GitHub</option><option value="local">平台新建</option></select>
@@ -341,6 +356,7 @@
         </div>
       </div>
       <div id="issueBulkActions" class="issue-bulk-actions" hidden></div>
+      <div id="issueLoadStatus" class="issue-load-status" hidden><span role="status" data-issue-load-message></span><button type="button" class="button ghost small" data-issue-retry hidden>重试</button></div>
       <div id="issueBoard" class="issue-board"></div>
     </section>
 
@@ -360,18 +376,20 @@
     <!-- 运行记录 -->
     <section id="runsView" class="view page-view">
       <div class="page-heading runs-heading">
-        <h1>运行记录<span class="info-tip" tabindex="0" role="note" aria-label="平台执行机器默认同时运行 10 条顶层 LOOP，所有项目共用，平台管理员可调整。"><span class="run-hint-icon" data-run-icon="info" aria-hidden="true"><svg width="15" height="15"></svg></span><span class="info-tip-panel" role="tooltip"><b>并发规则</b><span><strong>平台所有项目共用执行名额</strong>，默认 10 条顶层 LOOP，平台管理员可在「执行机器」调整。个人和共享机器按各自上限计数。</span><span>超出名额后按排队顺序启动。开启自动分配的 LOOP 等待兼容的执行机器，子 LOOP 共用父流程名额。</span><span>失败、暂停、待确认的 LOOP 空闲 1 小时后自动归档工作区并释放名额，继续或重试时自动恢复。已开始的 LOOP 取消后，工作区清理完成即释放名额。</span></span></span></h1>
+        <h1>运行记录<span class="info-tip" tabindex="0" role="note" aria-label="平台执行机器默认同时运行 10 条顶层 LOOP，所有项目共用，平台管理员可调整。"><span class="run-hint-icon" data-run-icon="info" aria-hidden="true"><svg width="15" height="15"></svg></span><span class="info-tip-panel" role="tooltip"><b>并发规则</b><span><strong>平台所有项目共用执行名额</strong>，默认 10 条顶层 LOOP，平台管理员可在「执行机器」调整。个人和共享机器按各自上限计数。</span><span>超出名额后按排队顺序启动。开启自动分配的 LOOP 等待兼容的执行机器，子 LOOP 共用父流程名额。</span><span>失败、暂停、待确认的 LOOP 默认空闲 1 小时后自动归档工作区并释放名额，继续或重试时自动恢复。已开始的 LOOP 取消后，工作区清理完成即释放名额。</span></span></span></h1>
         <span id="runsLiveState" class="run-live" role="status"><span class="run-lamp" aria-hidden="true"><i></i></span><span data-live-text>实时更新中</span></span>
         <div id="runOverview" class="run-kpis" aria-label="运行指标"></div>
         <button id="refreshRuns" class="run-icon-btn" type="button" aria-label="刷新" title="刷新"><span data-run-icon="refresh" aria-hidden="true"><svg width="15" height="15"></svg></span></button>
       </div>
       <section class="run-panel" aria-label="运行列表">
         <div class="run-panel-head">
-          <div id="runFilters" class="run-filters" role="tablist" aria-label="按状态筛选"><button type="button" class="active" data-run-filter="all">全部<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="active">进行中<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="queued">排队中<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="paused">已暂停<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="waiting">待确认<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="succeeded">已完成<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="failed">失败<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="cancelled">已取消<span class="sliding-tab-count">0</span></button></div>
+          <div id="runFilters" class="run-filters" role="tablist" aria-label="按状态筛选" aria-describedby="runFilterScope"><button type="button" class="active" data-run-filter="all">全部<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="active">进行中<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="queued">排队中<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="paused">已暂停<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="waiting">待确认<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="succeeded">已完成<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="failed">失败<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="cancelled">已取消<span class="sliding-tab-count">0</span></button></div>
           <div class="run-tools">
             <label class="run-search"><span data-run-icon="search" aria-hidden="true"><svg width="14" height="14"></svg></span><input id="runSearch" type="search" placeholder="搜索需求标题或 LOOP" aria-label="搜索需求标题或 LOOP"></label>
+            <button id="clearRunSearch" class="button ghost small" type="button" hidden></button>
             <span class="run-select"><select id="runWorkflowFilter" aria-label="按 LOOP 筛选"><option value="">全部 LOOP</option></select><span data-run-icon="chevron-down" aria-hidden="true"><svg width="14" height="14"></svg></span></span>
           </div>
+          <span id="runFilterScope" data-i18n-data hidden></span>
         </div>
         <div id="runsListSection" class="runs-layout">
           <div id="runList" class="run-list" role="list"></div>
@@ -389,6 +407,7 @@
         <div><p class="eyebrow">需要拍板</p><h1>待我确认</h1><p>流程跑到人工确认节点时会停在这里。你批准后继续，退回则按 LOOP 返工。</p></div>
         <div class="heading-actions">
           <span class="live-state" id="approvalLiveState" title="列表不会自动刷新，点右侧按钮获取最新"><i></i> <span data-updated>未加载</span></span>
+          <button id="approvalReminderToggle" class="button ghost" type="button" hidden></button>
           <button id="refreshApprovals" class="button ghost" type="button"><svg class="agent-icon harness-icon" data-icon="refresh" width="14" height="14" aria-hidden="true" focusable="false"></svg>刷新</button>
         </div>
       </div>
@@ -405,6 +424,7 @@
             <button type="button" data-scope="project" class="on">本项目<span data-scope-count="sop-project">0</span></button>
             <button type="button" data-scope="shared">团队共享<span data-scope-count="sop-shared">0</span></button>
             <button type="button" data-scope="generic">内置<span data-scope-count="sop-generic">0</span></button>
+            <button type="button" data-scope="archived" data-i18n-data>已归档<span data-scope-count="sop-archived">0</span></button>
           </div>
           <p class="eyebrow">生产流程</p><h1>LOOP 流程</h1><p class="sop-explainer"><b>LOOP</b> 是可复用的 AI 协作流程，由 Agent、脚本和人工审批节点组成：输入一条需求，按步骤产出文档、代码或 PR。</p><p>「本项目」的 LOOP 只在当前项目里用；共享后，其他项目可以在「团队共享」里选用；「内置」LOOP 由平台提供，复制到本项目后即可运行和修改。</p>
         </div>
@@ -412,9 +432,10 @@
       </div>
       <div class="sop-page">
         <div id="sopOverview" class="sop-overview"></div>
+        <button type="button" id="sopProjectDefault" class="button ghost small" data-i18n-data hidden></button>
         <div class="sop-toolbar">
           <div id="sopStats" class="issue-stats sop-stats"></div>
-          <div class="sop-toolbar-filters"><select id="sopHealthFilter" class="select"><option value="all">全部健康状态</option><option value="active">正在运行</option><option value="closed">成功完成</option><option value="blocked">存在失败</option><option value="never">从未运行</option></select><select id="sopSort" class="select"><option value="recent">最近运行</option><option value="runs">运行次数</option><option value="closure">成功率</option><option value="failures">失败数</option></select></div>
+          <div class="sop-toolbar-filters"><select id="sopHealthFilter" class="select"><option value="all">全部健康状态</option><option value="active">正在运行</option><option value="waiting">待确认</option><option value="closed">成功完成</option><option value="blocked">存在失败</option><option value="never">从未运行</option></select><select id="sopSort" class="select"><option value="recent">最近运行</option><option value="runs">运行次数</option><option value="closure">成功率</option><option value="failures">失败数</option></select></div>
         </div>
         <div id="sopCatalog" class="sop-catalog"></div>
       </div>
@@ -444,12 +465,14 @@
         <span class="fd-vsep"></span>
         <button id="saveWorkflow" class="fd-btn save" type="button" disabled data-tip="所有修改已保存"><span class="ud"></span><span class="ok-ic" data-fd-ic="check" data-s="14"></span><span class="lbl" id="saveStateLabel">已保存</span><kbd>⌘S</kbd></button>
         <button id="publishWorkflow" class="fd-btn primary pub" type="button" data-tip="发布为新版本"><span data-fd-ic="upload" data-s="14"></span><span class="lbl">发布版本</span></button>
+        <button id="flowCopyToProject" class="fd-btn primary" type="button" hidden data-i18n-data><span data-fd-ic="copy" data-s="14"></span><span class="lbl">复制到本项目并编辑</span></button>
         <div class="fd-pop" id="flowSwitchPop" hidden>
           <label class="fd-search"><span data-fd-ic="search" data-s="14"></span><input id="flowSwitchQ" type="search" placeholder="搜索 LOOP" autocomplete="off"></label>
           <div class="fd-pop-list" id="flowSwitchList" role="listbox"></div>
           <div class="fd-pop-foot"><button id="newSOPFromFlow" class="fd-btn" type="button"><span data-fd-ic="plus" data-s="14"></span><span class="lbl">新建 LOOP</span></button><button id="flowFromTemplate" class="fd-btn" type="button"><span data-fd-ic="layers" data-s="14"></span><span class="lbl">从模板创建</span></button></div>
         </div>
       </div>
+      <div id="copyRoleNotice" class="fd-copy-role-notice" hidden></div>
       <div id="flowSettingsPanel" class="flow-settings-panel" hidden>
         <div class="flow-settings-head">
           <div class="flow-settings-title-wrap">
@@ -511,6 +534,13 @@
               <select id="workflowSandbox" class="select flow-select"></select>
               <div class="flow-field-hint">本次运行的所有节点共用所选沙箱。选「由 Agent 选择」后，每次运行按项目和任务决定。</div>
             </div>
+            <div class="flow-field-wrap">
+              <label for="workflowBrowserVerification" class="flow-field-label">
+                浏览器验证
+                <input id="workflowBrowserVerification" type="checkbox" role="switch" aria-describedby="workflowBrowserVerificationHint" disabled>
+              </label>
+              <div id="workflowBrowserVerificationHint" class="flow-field-hint">开启后为 LOOP 中的 Agent 准备 Chromium 和 Playwright MCP。</div>
+            </div>
             <div id="workflowProjectCredentials" class="flow-field-wrap" hidden>
               <div class="flow-field-label">项目凭据</div>
               <div class="project-credential-choices" data-workflow-credential-list role="group" aria-label="项目凭据"></div>
@@ -519,7 +549,7 @@
             <div class="flow-form-row two-col">
               <div class="flow-field-wrap">
                 <label for="workflowStatus" class="flow-field-label">发布状态</label>
-                <select id="workflowStatus" class="select flow-select">
+                <select id="workflowStatus" class="select flow-select" disabled>
                   <option value="draft">草稿</option>
                   <option value="published">已发布</option>
                   <option value="archived">已归档</option>
@@ -674,6 +704,7 @@
         <header class="pa-ph">
           <div><h1>项目配置</h1><p>项目是需求、仓库、团队和默认 LOOP 的统一边界。点击项目进入详情配置。</p></div>
           <div class="pa-ph-act">
+            <button id="currentProjectSettings" class="button ghost" type="button" data-i18n-skip hidden></button>
             <label class="pa-search"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="projectAdminSearch" type="search" placeholder="搜索项目名称、标识、Key 或仓库" autocomplete="off" aria-label="搜索项目"></label>
             <button id="newProject" class="button primary" type="button">＋ 新建项目</button>
           </div>
@@ -708,8 +739,8 @@
     <!-- 能力资产 · MCP -->
     <section id="mcpView" class="view page-view">
       <div class="page-heading mcp-page-heading">
-        <div><p class="eyebrow">Agent 能力</p><h1>能力资产</h1><p>MCP、规则和技能统一在这里维护，角色按需绑定后即可使用。</p></div>
-        <div class="heading-actions"><a class="button ghost" href="https://github.com/modelcontextprotocol/servers" target="_blank" rel="noopener noreferrer">浏览公共 MCP ↗</a><button id="newCustomMcp" class="button primary" type="button">＋ 添加 MCP</button></div>
+        <div><p class="eyebrow">Agent 能力</p><h1>能力资产</h1><p>MCP 接入外部工具和数据，规则约束行为，技能复用任务步骤。</p></div>
+        <div class="heading-actions"><a class="button ghost" href="https://github.com/modelcontextprotocol/servers" target="_blank" rel="noopener noreferrer">浏览公共 MCP ↗</a><button id="importMcpConfig" class="button ghost" type="button" hidden></button><button id="newCustomMcp" class="button primary" type="button">＋ 添加 MCP</button></div>
       </div>
       <div class="asset-type-tabs" role="tablist" aria-label="能力资产类型" data-asset-type-group="capability"><button type="button" role="tab" data-asset-type-tab="mcp" class="active" aria-selected="true">MCP</button><button type="button" role="tab" data-asset-type-tab="rules" aria-selected="false" tabindex="-1">规则</button><button type="button" role="tab" data-asset-type-tab="skills" aria-selected="false" tabindex="-1">技能</button></div>
       <div class="mcp-toolbar">
@@ -721,7 +752,7 @@
       <div id="mcpMarketGrid" class="mcp-market-grid"></div>
     </section>
 
-    <div id="customMcpModal" class="modal"><form id="customMcpForm" class="modal-card issue-modal-card custom-mcp-card"><button type="button" class="modal-close custom-mcp-close">×</button><p class="eyebrow">自定义 MCP</p><h2 id="customMcpTitle">添加自定义 MCP</h2><p class="modal-hint">配置只保存在所选范围内；安装脚本仅在隔离 sandbox 内执行。</p><details id="mcpJsonImport" class="mcp-json-import"><summary>从 mcp.json 粘贴导入</summary><div class="mcp-json-import-body"><label for="mcpJsonInput">粘贴 mcp.json 或单条配置</label><textarea id="mcpJsonInput" rows="5" spellcheck="false" placeholder='"my-mcp": {&#10;  "url": "https://example.com/mcp",&#10;  "headers": {}&#10;}'></textarea><div class="mcp-upload-row"><button id="mcpJsonParseBtn" type="button" class="button ghost small">解析并填入</button><span class="modal-hint">支持完整 mcpServers / servers，也支持缺少最外层大括号的片段；解析不会直接保存</span></div></div></details><div class="form-grid"><div><label>安装范围</label><select name="scope" class="select"><option value="project">当前项目</option><option value="personal">个人</option></select></div><div><label>标识</label><input name="id" required placeholder="my-mcp"></div></div><div class="form-grid"><div><label>名称</label><input name="name" required placeholder="我的 MCP"></div><div><label>Transport</label><select name="transport" class="select"><option value="http">HTTP / Streamable HTTP</option><option value="stdio">stdio</option></select></div></div><label>描述</label><input name="description" placeholder="这个 MCP 能做什么"><div data-mcp-http><div class="form-grid"><div><label>认证方式</label><select name="authType" class="select"><option value="">无认证 / 自带认证</option><option value="github-token">GitHub 个人 Git Token</option></select></div><div><label>超时（秒）</label><input name="timeoutSecHttp" type="number" min="0" max="600" value="60"></div></div><label>HTTP URL *</label><input name="url" type="url" placeholder="https://example.example.com/mcp"><details class="mcp-advanced"><summary>高级配置</summary><label>Headers</label><div id="mcpHeadersEditor" class="kv-editor"></div><button type="button" class="button ghost small" data-mcp-kv-add="headers">+ 添加 Header</button></details></div><div data-mcp-stdio hidden><h3 class="mcp-section-title">MCP 程序</h3><div class="mcp-upload-row"><button id="mcpFolderBtn" type="button" class="button ghost small hui-button"><svg class="agent-icon harness-icon" data-icon="folder" width="14" height="14" aria-hidden="true" focusable="false"></svg>上传文件夹</button><button id="mcpZipBtn" type="button" class="button ghost small hui-button"><svg class="agent-icon harness-icon" data-icon="download" width="14" height="14" aria-hidden="true" focusable="false"></svg>上传 ZIP</button><input id="mcpFolderPick" type="file" webkitdirectory multiple hidden><input id="mcpZipPick" type="file" accept=".zip,application/zip" hidden><span id="mcpFileSummary" class="modal-hint"></span></div><label>安装脚本（可选）</label><textarea name="installScript" rows="4" placeholder="npm ci&#10;npm run build"></textarea><h3 class="mcp-section-title">启动配置</h3><label>Command *</label><input name="command" placeholder="node"><label>Arguments <small>每行一个</small></label><textarea name="args" rows="3" placeholder="dist/server.js&#10;--stdio"></textarea><label>Working Directory（可选）</label><input name="workingDirectory" placeholder="为空时上传 MCP 使用其目录，否则使用 workspace"><div class="form-grid"><div><label>超时（秒）</label><input name="timeoutSecStdio" type="number" min="0" max="600" value="60"></div></div><details class="mcp-advanced"><summary>高级配置</summary><label>Environment Variables</label><div id="mcpEnvironmentEditor" class="kv-editor"></div><button type="button" class="button ghost small" data-mcp-kv-add="environment">+ 添加环境变量</button></details></div><div class="modal-actions"><button type="button" class="button ghost custom-mcp-close">取消</button><button id="customMcpSubmit" type="submit" class="button primary">添加 MCP</button></div></form></div>
+    <div id="customMcpModal" class="modal"><form id="customMcpForm" class="modal-card issue-modal-card custom-mcp-card"><button type="button" class="modal-close custom-mcp-close">×</button><p class="eyebrow">自定义 MCP</p><h2 id="customMcpTitle">添加自定义 MCP</h2><p class="modal-hint">配置只保存在所选范围内；安装脚本仅在隔离 sandbox 内执行。</p><details id="mcpJsonImport" class="mcp-json-import"><summary>从 mcp.json 粘贴导入</summary><div class="mcp-json-import-body"><label for="mcpJsonInput">粘贴 mcp.json 或单条配置</label><textarea id="mcpJsonInput" rows="5" spellcheck="false" placeholder='"my-mcp": {&#10;  "url": "https://example.com/mcp",&#10;  "headers": {}&#10;}'></textarea><div class="mcp-upload-row"><label for="mcpJsonFile" class="sr-only">导入本地 MCP 配置</label><input id="mcpJsonFile" type="file" accept=".json,application/json"><button id="mcpJsonParseBtn" type="button" class="button ghost small">解析并填入</button><span class="modal-hint">可从本地选择文件，或粘贴 mcpServers / servers 配置</span></div></div></details><div class="form-grid"><div><label>安装范围</label><select name="scope" class="select"><option value="project">当前项目</option><option value="personal">个人</option></select></div><div><label>标识</label><input name="id" required placeholder="my-mcp"></div></div><div class="form-grid"><div><label>名称</label><input name="name" required placeholder="我的 MCP"></div><div><label>Transport</label><select name="transport" class="select"><option value="http">HTTP / Streamable HTTP</option><option value="stdio">stdio</option></select></div></div><label>描述</label><input name="description" placeholder="这个 MCP 能做什么"><div data-mcp-http><div class="form-grid"><div><label>认证方式</label><select name="authType" class="select"><option value="">无认证 / 自带认证</option><option value="github-token">GitHub 个人 Git Token</option></select></div><div><label>超时（秒）</label><input name="timeoutSecHttp" type="number" min="0" max="600" value="60"></div></div><label>HTTP URL *</label><input name="url" type="url" placeholder="https://example.example.com/mcp"><p class="modal-hint" data-i18n-key="mcp-bearer-help">如果服务要求令牌，请在 Authorization 请求头填写 Bearer 加一个空格和令牌。</p><button type="button" class="button ghost small" data-mcp-bearer>配置 Bearer Token</button><details class="mcp-advanced"><summary>高级配置</summary><label>Headers</label><div id="mcpHeadersEditor" class="kv-editor"></div><button type="button" class="button ghost small" data-mcp-kv-add="headers">+ 添加 Header</button></details></div><div data-mcp-stdio hidden><h3 class="mcp-section-title">MCP 程序</h3><div class="mcp-upload-row"><button id="mcpFolderBtn" type="button" class="button ghost small hui-button"><svg class="agent-icon harness-icon" data-icon="folder" width="14" height="14" aria-hidden="true" focusable="false"></svg>上传文件夹</button><button id="mcpZipBtn" type="button" class="button ghost small hui-button"><svg class="agent-icon harness-icon" data-icon="download" width="14" height="14" aria-hidden="true" focusable="false"></svg>上传 ZIP</button><input id="mcpFolderPick" type="file" webkitdirectory multiple hidden><input id="mcpZipPick" type="file" accept=".zip,application/zip" hidden><span id="mcpFileSummary" class="modal-hint"></span></div><label>安装脚本（可选）</label><textarea name="installScript" rows="4" placeholder="npm ci&#10;npm run build"></textarea><h3 class="mcp-section-title">启动配置</h3><label>Command *</label><input name="command" placeholder="node"><label>Arguments <small>每行一个</small></label><textarea name="args" rows="3" placeholder="dist/server.js&#10;--stdio"></textarea><label>Working Directory（可选）</label><input name="workingDirectory" placeholder="为空时上传 MCP 使用其目录，否则使用 workspace"><div class="form-grid"><div><label>超时（秒）</label><input name="timeoutSecStdio" type="number" min="0" max="600" value="60"></div></div><details class="mcp-advanced"><summary>高级配置</summary><label>Environment Variables</label><div id="mcpEnvironmentEditor" class="kv-editor"></div><button type="button" class="button ghost small" data-mcp-kv-add="environment">+ 添加环境变量</button></details></div><div class="modal-actions"><button type="button" class="button ghost custom-mcp-close">取消</button><button id="customMcpSubmit" type="submit" class="button primary">添加 MCP</button></div></form></div>
 
     <section id="evolutionView" class="view page-view">
       <div class="kb-page evo-page">
@@ -810,8 +841,14 @@
           <li><span class="runner-step-no">2</span><div><b>执行接入命令</b><small>绑定码 10 分钟有效</small></div></li>
           <li><span class="runner-step-no">3</span><div><b>选择认证来源</b><small>支持 Claude Code / Codex / Antigravity 账号登录</small></div></li>
         </ol>
+        <label class="runner-workspace-field" for="bindWorkspaceRoot">
+          <span>工作区根目录（可选）</span>
+          <input id="bindWorkspaceRoot" type="text" placeholder="/mnt/loopforge-workspaces" autocomplete="off" spellcheck="false" aria-describedby="bindWorkspaceHint" aria-errormessage="bindWorkspaceError">
+        </label>
+        <p class="runner-workspace-hint" id="bindWorkspaceHint">安装时设为初始目录。接入后可在执行机器卡片上更改新工作区的默认目录。</p>
+        <p class="runner-workspace-error" id="bindWorkspaceError" role="status" hidden>请输入执行机器上的绝对路径。</p>
         <div class="runner-command-box">
-          <pre id="bindCliCommand" class="mono">curl -fsSL '<span id="bindInstallURL"></span>' | bash -s -- --server '<span id="bindServerURL"></span>' --token <span id="bindToken">生成中…</span> --service</pre>
+          <pre id="bindCliCommand" class="mono">curl -fsSL '<span id="bindInstallURL"></span>' | bash -s -- --server '<span id="bindServerURL"></span>' --token <span id="bindToken">生成中…</span> --service<span id="bindWorkspaceArg" data-i18n-data></span></pre>
           <button id="copyBindCommand" class="button dark small" type="button">复制命令</button>
         </div>
         <div class="runner-command-foot">
@@ -864,6 +901,7 @@
           <span id="issueDetailKey" class="mono muted">ISSUE-0</span>
           <h2 id="issueDetailTitle">选择一条需求</h2>
           <p id="issueDetailSubtitle" class="muted"></p>
+          <p id="issueDetailStatus" class="issue-detail-status" role="status"></p>
         </div>
         <button class="modal-close drawer-close" data-close-drawer title="关闭">×</button>
       </header>
@@ -945,7 +983,7 @@
                 </div>
               </div>
               <label class="as-field" id="agentModelCustomField" hidden><span>自定义模型 ID <small>使用自定义 Base URL 时，填服务商提供的模型名</small></span><input name="model" placeholder="例如：gpt-5.6-terra"></label>
-              <label class="as-switch-row agent-edit-only"><span><b>共享给其他项目</b><small>其他项目可在「共享角色」里选用；绑定的本项目技能会一起共享，并自动装入所有对话</small></span><input name="shared" type="checkbox" role="switch"></label>
+              <label class="as-switch-row agent-edit-only"><span><b>共享给其他项目</b><small>其他项目可选用此角色。绑定的本项目技能也会共享，其 SKILL.md 会加载到本平台的个人与项目对话和定时任务。</small></span><input name="shared" type="checkbox" role="switch"></label>
             </div>
           </section>
           <section class="as-pane wizard-pane" data-agent-pane="create-review">
@@ -973,7 +1011,7 @@
     </form>
   </div>
 
-  <div id="sopCreateModal" class="modal"><form id="sopCreateForm" class="modal-card definition-wizard-card sop-wizard-card"><button type="button" class="modal-close sop-create-close" aria-label="关闭"><svg class="agent-icon harness-icon" data-icon="close" width="16" height="16" aria-hidden="true"></svg></button><div class="wizard-head"><div><p class="eyebrow">新建 LOOP</p><h2>创建 LOOP 流程</h2><p>先确定用途和起点，再进入可视化流程设计器完善节点。</p></div><span class="pill">草稿</span></div><div class="wizard-steps" data-wizard-steps="sop"><button type="button" class="active" data-step-target="1"><i>1</i><span>流程信息</span></button><button type="button" data-step-target="2"><i>2</i><span>选择起点</span></button><button type="button" data-step-target="3"><i>3</i><span>确认创建</span></button></div><div class="wizard-body"><section class="wizard-pane active" data-step="1"><div class="wizard-intro"><b>这条 LOOP 解决什么问题？</b><p>清晰的用途能帮助团队快速选择正确流程。</p></div><div class="wizard-grid"><label class="wide">流程名称<input name="name" required placeholder="例如：服务端需求交付流程"></label><label>负责人<input name="owner" placeholder="团队或姓名"></label><label>标签<input name="tags" placeholder="需求, 后端, 生产"></label><label class="wide">流程说明<textarea name="description" rows="4" placeholder="适用范围、入口条件和预期交付"></textarea></label></div></section><section class="wizard-pane" data-step="2"><div class="wizard-intro"><b>选择一个流程起点</b><p>复制模板会保留节点、门禁和返工策略，之后仍可自由编辑。</p></div><div id="sopTemplateChoices" class="template-choice-grid"></div><div class="wizard-grid sop-sandbox-settings"><label class="wide" for="sopCreateSandbox">运行沙箱<select class="select" id="sopCreateSandbox" name="sandboxProfileId" aria-describedby="sopSandboxHint"></select></label><p id="sopSandboxHint" class="wide" role="status"></p><div class="wide sop-sandbox-actions"><a class="button ghost small" href="/#/sandboxes" target="_blank" rel="noopener">配置沙箱</a><button id="sopRefreshSandboxes" type="button" class="button ghost small">刷新沙箱</button></div></div></section><section class="wizard-pane" data-step="3"><div class="wizard-intro"><b>准备创建</b><p>创建后将进入流程设计器：绑定角色、连线、配置打回。任务书和门禁在角色定义里改。</p></div><div id="sopCreateSummary" class="create-summary"></div></section></div><div class="wizard-actions"><button id="sopPrev" type="button" class="button ghost" disabled>上一步</button><span id="sopStepHint">第 1 步，共 3 步</span><button id="sopNext" type="button" class="button primary">下一步</button><button id="sopFinish" type="submit" class="button primary" hidden>创建并设计流程</button></div></form></div>
+  <div id="sopCreateModal" class="modal"><form id="sopCreateForm" class="modal-card definition-wizard-card sop-wizard-card"><button type="button" class="modal-close sop-create-close" aria-label="关闭"><svg class="agent-icon harness-icon" data-icon="close" width="16" height="16" aria-hidden="true"></svg></button><div class="wizard-head"><div><p class="eyebrow">新建 LOOP</p><h2>创建 LOOP 流程</h2><p>先确定用途和起点，再进入可视化流程设计器完善节点。</p></div><span class="pill">草稿</span></div><div class="wizard-steps" data-wizard-steps="sop"><button type="button" class="active" data-step-target="1"><i>1</i><span>流程信息</span></button><button type="button" data-step-target="2"><i>2</i><span>选择起点</span></button><button type="button" data-step-target="3"><i>3</i><span>确认创建</span></button></div><div class="wizard-body"><section class="wizard-pane active" data-step="1"><div class="wizard-intro"><b>这条 LOOP 解决什么问题？</b><p>清晰的用途能帮助团队快速选择正确流程。</p><p id="sopImportFromChatHint" data-i18n-data></p><button id="sopImportFromChat" type="button" class="button ghost small" data-i18n-data>从对话导入 SOP</button></div><div class="wizard-grid"><label class="wide">流程名称<input name="name" required placeholder="例如：服务端需求交付流程"></label><label>负责人<input name="owner" placeholder="团队或姓名"></label><label>标签<input name="tags" placeholder="需求, 后端, 生产"></label><label class="wide">流程说明<textarea name="description" rows="4" placeholder="适用范围、入口条件和预期交付"></textarea></label></div></section><section class="wizard-pane" data-step="2"><div class="wizard-intro"><b>选择一个流程起点</b><p>复制模板会保留节点、门禁和返工策略，之后仍可自由编辑。</p></div><div id="sopTemplateChoices" class="template-choice-grid"></div><div class="wizard-grid sop-sandbox-settings"><label class="wide" for="sopCreateSandbox">运行沙箱<select class="select" id="sopCreateSandbox" name="sandboxProfileId" aria-describedby="sopSandboxHint"></select></label><p id="sopSandboxHint" class="wide" role="status"></p><div class="wide sop-sandbox-actions"><a class="button ghost small" href="/#/sandboxes" target="_blank" rel="noopener">配置沙箱</a><button id="sopRefreshSandboxes" type="button" class="button ghost small">刷新沙箱</button></div></div></section><section class="wizard-pane" data-step="3"><div class="wizard-intro"><b>准备创建</b><p>创建后将进入流程设计器：绑定角色、连线、配置打回。任务书和门禁在角色定义里改。</p></div><div id="sopCreateSummary" class="create-summary"></div></section></div><div class="wizard-actions"><button id="sopPrev" type="button" class="button ghost" disabled>上一步</button><span id="sopStepHint">第 1 步，共 3 步</span><button id="sopNext" type="button" class="button primary">下一步</button><button id="sopFinish" type="submit" class="button primary" hidden>创建并设计流程</button></div></form></div>
 
   <div id="requirementModal" class="modal">
     <div class="modal-card req-composer req-wizard" role="dialog" aria-modal="true" aria-labelledby="reqWizardTitle">
@@ -983,6 +1021,11 @@
       </header>
       <div class="req-wizard-body">
         <section id="reqStepDescribe" class="req-pane" aria-label="描述需求">
+          <div class="req-field req-title-field">
+            <label class="req-f-label" for="reqTitle">需求标题</label>
+            <input id="reqTitle" class="input" type="text" maxlength="80" autocomplete="off" aria-describedby="reqTitleHint">
+            <p id="reqTitleHint" class="req-help">留空时使用需求描述的第一行。</p>
+          </div>
           <div class="req-chat-composer">
             <textarea id="chatInput" aria-label="需求描述" aria-describedby="reqMarkdownHint" placeholder="要做什么？例如：个人主页增加徽章，需要兼容现有成就体系。" rows="6"></textarea>
             <div id="reqMarkdownPreview" class="req-markdown-preview markdown-body" aria-label="需求描述预览" hidden></div>
@@ -1018,7 +1061,14 @@
                 <button type="button" class="req-choice" role="radio" aria-checked="false" data-req-delivery="none"><span class="req-choice-ind" aria-hidden="true"></span><span class="req-choice-body"><b>不使用 LOOP</b><span>只建单，在对话里澄清、直接改代码</span></span></button>
               </div>
             </div>
-            <div id="reqWorkflowField" class="req-field req-wide"><label class="req-f-label" for="reqWorkflow"><svg class="agent-icon harness-icon" data-icon="workflow" width="13" height="13" aria-hidden="true"></svg>LOOP 流程</label><select id="reqWorkflow" class="select"></select></div>
+            <div id="reqWorkflowField" class="req-field req-wide">
+              <label class="req-f-label" for="reqWorkflow"><svg class="agent-icon harness-icon" data-icon="workflow" width="13" height="13" aria-hidden="true"></svg>LOOP 流程</label>
+              <select id="reqWorkflow" class="select"></select>
+              <details class="req-workflow-preview" id="reqWorkflowPreview" hidden>
+                <summary>查看步骤、产物和运行条件</summary>
+                <div data-req-workflow-content></div>
+              </details>
+            </div>
             <div class="req-field req-wide">
               <div class="req-f-label" id="reqTargetLabel">建到哪里</div>
               <div id="reqTarget" class="req-dest" role="radiogroup" aria-labelledby="reqTargetLabel">
@@ -1031,17 +1081,27 @@
       </div>
       <footer id="reqFooter" class="req-wizard-foot">
         <span id="reqComposerHint" class="req-foot-note" aria-live="polite"></span>
-        <button id="reqCreate" type="button" class="button" title="先写一句需求">创建需求</button>
-        <button id="reqCreateChat" type="button" class="button primary" title="先写一句需求"><svg class="agent-icon harness-icon" data-icon="chat" width="13" height="13" aria-hidden="true"></svg>创建并去对话澄清</button>
+        <button id="reqCreate" type="button" class="button" title="请填写标题或描述">创建需求</button>
+        <button id="reqCreateChat" type="button" class="button primary" title="请填写标题或描述"><svg class="agent-icon harness-icon" data-icon="chat" width="13" height="13" aria-hidden="true"></svg>创建并去对话澄清</button>
       </footer>
     </div>
   </div>
 
   <div id="importTAPDModal" class="modal"><form id="importTAPDForm" class="modal-card"><button type="button" class="modal-close import-tapd-close">×</button><p class="eyebrow">外部需求</p><h2>导入 TAPD 工作项</h2><p class="modal-hint">支持 TAPD 需求、缺陷或任务链接，也可以粘贴「标题 + 链接」。导入时将读取 TAPD 最新标题和描述并写入当前项目。</p><label for="importTAPDURL">TAPD 链接或分享文本</label><textarea id="importTAPDURL" class="input" required rows="3" placeholder="【工作项标题】&#10;https://www.tapd.cn/tapd_fe/…/story/detail/…"></textarea><label>LOOP 流程</label><select id="importTAPDWorkflow" class="select"></select><label>代码仓库（可多选）</label><div id="importTAPDRepository" class="repo-picker"></div><p class="modal-hint">从下拉框添加仓库，点击标签可移除。导入前必须至少选择一个仓库。</p><label for="importTAPDBaseBranch">继续开发分支（可选）</label><input id="importTAPDBaseBranch" class="input" placeholder="留空从配置主分支新建工作分支" aria-describedby="importTAPDBaseBranchHint" autocomplete="off"><div id="importTAPDRepositoryBranches" class="repository-branches" hidden></div><p id="importTAPDBaseBranchHint" class="modal-hint">留空从配置主分支新建工作分支；填写时直接继续该已有分支，不新建。</p><div class="modal-actions"><button type="button" class="button ghost import-tapd-close">取消</button><button id="confirmImportTAPD" type="submit" class="button primary">导入</button></div></form></div>
 
-  <div id="runModal" class="modal"><div class="modal-card"><button class="modal-close">×</button><p class="eyebrow">手动运行</p><h2>发起流程运行</h2><p>选择 LOOP 并提供任务输入，内容会注入使用 <code>{{input}}</code> 的 Agent 节点。</p><label class="modal-label" for="runWorkflowChoice">LOOP 流程</label><select id="runWorkflowChoice" class="select"></select><label class="modal-label" for="runInput">任务输入</label><textarea id="runInput" placeholder="例如：实现用户登录接口，并补充单元测试"></textarea><div class="modal-knowledge-row"><button id="runKnowledgeRefsBtn" type="button" class="button ghost small">关联我的知识库</button><button id="runKnowledgeRefsResetBtn" type="button" class="button ghost small" hidden>恢复默认</button><span id="runKnowledgeRefsSummary" class="modal-hint">默认按节点或角色配置</span></div><div class="modal-actions"><button class="button ghost modal-close">取消</button><button id="confirmRun" class="button primary">开始运行</button></div></div></div>
+  <div id="runModal" class="modal"><div class="modal-card"><button class="modal-close">×</button>
+    <h2 id="runModalTitle" data-i18n-data>发起流程运行</h2>
+    <label class="modal-label" for="runWorkflowChoice">LOOP 流程</label><select id="runWorkflowChoice" class="select"></select>
+    <label class="modal-label" for="runRepositoryChoice">代码仓库</label><select id="runRepositoryChoice" class="select"></select>
+    <div id="runModalTaskFields">
+      <label class="modal-label" for="runInput">任务输入</label><textarea id="runInput" placeholder="例如：实现用户登录接口，并补充单元测试"></textarea>
+      <div class="modal-knowledge-row"><button id="runKnowledgeRefsBtn" type="button" class="button ghost small">关联我的知识库</button><button id="runKnowledgeRefsResetBtn" type="button" class="button ghost small" hidden>恢复默认</button><span id="runKnowledgeRefsSummary" class="modal-hint">默认按节点或角色配置</span></div>
+    </div>
+    <section id="runWorkflowReadiness" data-workflow-readiness aria-live="polite"></section>
+    <div class="modal-actions"><button class="button ghost modal-close">取消</button><button id="confirmRun" class="button primary">开始运行</button></div>
+  </div></div>
 
-  <div id="genericTemplateModal" class="modal"><div class="modal-card generic-template-card"><button type="button" class="modal-close generic-template-close" aria-label="关闭"><svg class="agent-icon harness-icon" data-icon="close" width="16" height="16" aria-hidden="true"></svg></button><p class="eyebrow">内置 LOOP</p><h2 id="genericTemplateTitle">使用通用模板</h2><p id="genericTemplateIntro" class="modal-hint"></p><div id="genericTemplateStructure" class="generic-structure"></div><div class="generic-requirement-head"><b>运行依赖</b><span>复制不检查依赖；未配置时对应节点会在运行中降级或失败。凭证按任务责任人注入。</span></div><div id="genericTemplateRequirements" class="generic-requirements"></div><div class="modal-actions"><button type="button" class="button ghost generic-template-close">取消</button><button id="runGenericTemplateDirect" type="button" class="button ghost">直接运行</button><button id="confirmGenericTemplate" type="button" class="button primary">复制到本项目</button></div></div></div>
+  <div id="genericTemplateModal" class="modal"><div class="modal-card generic-template-card"><button class="modal-close generic-template-close" aria-label="关闭"><svg class="agent-icon harness-icon" data-icon="close" width="16" height="16" aria-hidden="true"></svg></button><p class="eyebrow">内置 LOOP</p><h2 id="genericTemplateTitle">使用通用模板</h2><p id="genericTemplateIntro" class="modal-hint"></p><div id="genericTemplateStructure" class="generic-structure"></div><p class="modal-hint">复制会创建可独立编辑的项目草稿。直接运行使用平台当前版本。</p><div id="genericTemplateRequirements" data-workflow-readiness aria-live="polite"></div><div class="modal-actions"><button type="button" class="button ghost generic-template-close">取消</button><button id="runGenericTemplateDirect" type="button" class="button ghost">核对后运行</button><button id="confirmGenericTemplate" type="button" class="button primary">复制到本项目</button></div></div></div>
 
   <div id="issueModal" class="modal"><form id="issueForm" class="modal-card issue-modal-card"><button type="button" class="modal-close issue-close" aria-label="关闭"><svg class="agent-icon harness-icon" data-icon="close" width="16" height="16" aria-hidden="true"></svg></button><p class="eyebrow">需求</p><h2 id="issueModalTitle">新建 Issue</h2><input type="hidden" name="id"><div class="form-grid"><div><label>项目</label><select name="projectId" class="select"></select></div><div><label>优先级</label><select name="priority" class="select"><option value="urgent">Urgent</option><option value="high">High</option><option value="medium" selected>Medium</option><option value="low">Low</option></select></div><div><label>责任人</label><div id="issueAssigneePicker"></div></div></div><label>标题</label><input name="title" required><label>说明（Markdown）</label><textarea name="description" rows="7"></textarea><div id="issueSyncTargetBox" class="sync-target-box"><span>创建方式</span><label><input type="radio" name="syncTarget" value="local"> 平台需求</label><p>平台需求不需要同步外部系统，也可以进入效能统计。</p></div><div id="issueBoundNote" class="sync-target-box" hidden><span>外部单据</span><p id="issueBoundNoteText">保存只改本平台记录，不会回写外部系统。</p></div><div id="issueManualTapdBinding" hidden><label>关联 TAPD ID（可选，仅统计）</label><input name="tapdId" inputmode="numeric" pattern="[0-9]*" placeholder="不填写也会按平台需求统计"><small>不会自动同步或回写 TAPD；以后可以补填或清空。</small></div><div class="form-grid"><div><label>代码仓库（可多选）</label><div id="issueRepoChecks" class="repo-checks"></div><small>默认全选；可调整本次需求涉及的仓库。留空时各仓库从配置主分支新建工作分支。</small></div><div><label for="issueBaseBranch">继续开发分支（可选）</label><input id="issueBaseBranch" name="baseBranch" placeholder="留空从配置主分支新建工作分支" aria-describedby="issueBaseBranchHint" autocomplete="off"><div id="issueRepositoryBranches" class="repository-branches" hidden></div><small id="issueBaseBranchHint"></small></div></div><div class="form-grid"><div><label>状态</label><select name="status" class="select"><option value="backlog">待规划</option><option value="todo">待处理</option><option value="in_progress">进行中</option><option value="in_review">评审中</option><option value="done">已完成</option><option value="blocked">已阻塞</option><option value="cancelled">已取消</option></select></div><div><label>工作流</label><select name="workflowId" class="select"></select></div></div><label class="toggle-row"><input name="automationIgnored" type="checkbox"> 不参与定时 LOOP（适合已经人工处理的单据）</label><div id="issueTaskState" class="issue-task-state"></div><div class="modal-actions"><button type="button" class="button ghost issue-close">取消</button><button id="reopenDeliveredIssue" type="button" class="button ghost" hidden>重新打开</button><button id="dispatchIssue" type="button" class="button ghost">启动 LOOP</button><button type="submit" class="button primary">保存</button></div></form></div>
 
@@ -1074,6 +1134,10 @@
             <label class="pa-field"><span class="pa-field-l">集成分支 <i>可选</i></span><input class="pa-input mono" name="integrateBranch" placeholder="agentflow/integration"></label>
           </div>
           <p class="pa-fs-hint">集成分支用于检查多个 LOOP 执行后工作分支之间是否存在合并冲突；留空则跳过（部分仓库不允许创建 agentflow/ 分支）。</p>
+          <label class="pa-field"><span class="pa-field-l">首选沙箱 <i>可选</i></span>
+            <select class="pa-input select" name="preferredSandboxId"></select>
+            <span class="pa-fs-hint">用于自动选择沙箱的 LOOP。一次运行的多个仓库共用一个沙箱。</span>
+          </label>
           <label class="pa-field pa-repo-branch-naming">
             <span class="pa-field-l">工作分支命名</span>
             <select class="pa-input" name="workBranchNamingMode">
@@ -1200,6 +1264,14 @@
             </div>
             <section id="sharedScheduleVersionEditor" class="shared-schedule-version-editor" tabindex="-1" aria-label="订阅版本对比" hidden></section>
             <section id="sharedScheduleBinding" class="shared-schedule-binding" hidden></section>
+            <div data-schedule-kind="assistant" data-schedule-prompt hidden>
+              <label for="schedulePromptFallback">提示词</label>
+              <textarea id="schedulePromptFallback" name="assistantPrompt" class="input" rows="4" placeholder="到点后助手要做的事，原文执行。例如：给能确定仓库的 backlog 绑仓库；没把握的标 ignored。"></textarea>
+              <p class="schedule-field-hint">到点以与主页 AI 对话相同的完全权限执行提示词，可按需读写平台、启动 LOOP、操作工作区及浏览器。</p>
+            </div>
+            <div data-schedule-reference-editor hidden>
+              <div id="schedulePromptEditor"></div>
+            </div>
             <div>
               <label>调度</label>
               <div class="schedule-timing-row">
@@ -1208,16 +1280,18 @@
                   <button type="button" data-schedule-tab="cron" role="tab" aria-selected="false">Cron</button>
                 </div>
                 <div class="schedule-timing-value">
-                  <select class="select" name="intervalSec" aria-label="执行间隔">
+                  <select class="select" name="intervalSec" aria-label="执行间隔" aria-describedby="scheduleTimingPreview">
                     <option value="300">每 5 分钟</option>
                     <option value="900">每 15 分钟</option>
                     <option value="3600" selected>每小时</option>
                     <option value="86400">每天</option>
                   </select>
-                  <input class="input" name="cron" hidden placeholder="0 * * * *" autocomplete="off" spellcheck="false" aria-label="Cron 表达式">
+                  <input class="input" name="cron" hidden placeholder="0 * * * *" autocomplete="off" spellcheck="false" aria-label="Cron 表达式" aria-describedby="scheduleCronMeaning scheduleTimingPreview">
                 </div>
               </div>
-              <p class="schedule-field-hint" data-schedule-hint>按所选间隔循环执行。</p>
+              <p class="schedule-field-hint" data-schedule-hint>按所选间隔循环执行，保存后满一个间隔才首次执行。</p>
+              <p class="schedule-field-hint" id="scheduleCronMeaning" data-i18n-skip></p>
+              <p class="schedule-field-hint" id="scheduleTimingPreview" role="status" data-i18n-skip></p>
             </div>
             <div data-schedule-kind="dispatch">
               <label>默认 LOOP</label>
@@ -1270,7 +1344,8 @@
               <input id="scheduleTimeoutMinutes" class="input" name="timeoutMinutes" type="number" min="1" max="240" step="1" placeholder="30" aria-describedby="scheduleTimeoutHint">
               <p class="schedule-field-hint" id="scheduleTimeoutHint">默认 30 分钟。达到时限会停止本次 AI 执行，已启动的 LOOP 继续运行。</p>
             </div>
-            <div data-schedule-kind="assistant" hidden>
+            <details data-schedule-kind="assistant" class="schedule-session-settings" hidden>
+              <summary>会话设置</summary>
               <label for="scheduleSessionMode">会话</label>
               <select id="scheduleSessionMode" class="select" name="sessionMode">
                 <option value="">每次新开会话</option>
@@ -1287,15 +1362,7 @@
                 </select>
                 <p class="schedule-field-hint" id="scheduleSessionKeepHint">超过后每次执行结束时自动删除最早的会话，执行记录仍保留，但打不开已删除的会话。</p>
               </div>
-            </div>
-            <div data-schedule-kind="assistant" data-schedule-prompt hidden>
-              <label for="schedulePromptFallback">提示词</label>
-              <textarea id="schedulePromptFallback" name="assistantPrompt" class="input" rows="4" placeholder="到点后助手要做的事，原文执行。例如：给能确定仓库的 backlog 绑仓库；没把握的标 ignored。"></textarea>
-              <p class="schedule-field-hint">到点以与主页 AI 对话相同的完全权限执行提示词，可按需读写平台、启动 LOOP、操作工作区及浏览器。</p>
-            </div>
-            <div data-schedule-reference-editor hidden>
-              <div id="schedulePromptEditor"></div>
-            </div>
+            </details>
           </div>
           <div data-schedule-kind="assistant" class="schedule-notifications" hidden><h3>Bot 通知</h3><p class="schedule-field-hint">可把执行结果、AI 摘要或自定义消息发送到项目 Bot。</p><div id="scheduleNotificationEditor"></div></div>
           <div class="schedule-form-actions"><label class="schedule-check"><input name="enabled" type="checkbox" checked> 启用</label><label class="schedule-check schedule-open-after-run" data-schedule-kind="assistant" hidden><input name="openAfterRun" type="checkbox"> 立即执行后直接打开会话</label><div class="schedule-form-action-buttons"><button type="submit" class="button dark small">保存触发配置</button><button type="button" id="scheduleSaveAndRun" class="button primary small" data-schedule-kind="assistant" hidden>保存并立即执行</button></div></div>
@@ -1395,7 +1462,7 @@
       <div id="rerunFromNodeFields" class="confirm-prompt-wrap" hidden>
         <p id="rerunFromNodeHint" class="rerun-node-hint">会保留该节点之前的上游结果，从所选节点及其下游重跑。</p>
         <div id="rerunFromNodeContextFields">
-          <label for="rerunFromNodeContext">补充上下文</label>
+          <label for="rerunFromNodeContext">给这次重跑的说明</label>
           <textarea id="rerunFromNodeContext" class="input" rows="4" placeholder="例如：第二步输出偏了，请按验收标准重做，并带上某某约束"></textarea>
         </div>
       </div>
@@ -1411,7 +1478,8 @@
   </div>
   <div id="commandPalette" class="command-palette" hidden>
     <div class="command-dialog">
-      <div class="command-search"><span>⌕</span><input id="commandSearch" autocomplete="off" placeholder="搜索需求、运行、LOOP、Agent，或输入页面名称…"><kbd>ESC</kbd></div>
+      <div class="command-search"><span>⌕</span><input id="commandSearch" autocomplete="off" aria-describedby="commandScope" placeholder="搜索需求、运行、LOOP、Agent，或输入页面名称…"><kbd>ESC</kbd></div>
+      <div class="command-scope"><label for="commandScopeFilter">搜索范围</label><select id="commandScopeFilter" class="select"><option value="all">可访问项目</option><option value="project">当前项目</option></select><span id="commandScope" data-i18n-skip></span></div>
       <div id="commandResults" class="command-results"></div>
       <div class="command-footer"><span>↑↓ 浏览</span><span>Enter 打开</span><span>⌘K 快速唤起</span></div>
     </div>
@@ -1477,7 +1545,7 @@
   <script src="/app/evolution-review.js?v=20261125rsi7"></script>
   <script src="/app/evolution-story.js?v=20261125rsi7"></script>
   <script src="/app/evolution-home.js?v=20261125rsi8"></script>
-  <script src="/app/evolution-sop.js?v=20261126rsi19"></script>
+  <script src="/app/evolution-sop.js?v=20261127rsi22"></script>
   <script src="/app/start.js"></script>
   </div>
   </div>

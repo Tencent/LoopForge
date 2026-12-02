@@ -26,9 +26,10 @@ type Project struct {
 	OwnerID             int64             `json:"ownerId,omitempty"`
 	Members             []ProjectMember   `json:"members,omitempty"`
 	// MembersVersion is an opaque snapshot token for replacing the member list.
-	MembersVersion string              `json:"membersVersion,omitempty"`
-	RunEval        RunEvalPolicy       `json:"runEval,omitempty"`
-	SOPDetection   *SOPDetectionConfig `json:"sopDetection,omitempty"`
+	MembersVersion  string              `json:"membersVersion,omitempty"`
+	RunEval         RunEvalPolicy       `json:"runEval,omitempty"`
+	SOPDetection    *SOPDetectionConfig `json:"sopDetection,omitempty"`
+	EvolutionBudget *EvoBudgetConfig    `json:"evolutionBudget,omitempty"`
 	// Deprecated project-level credential fields are kept only so old payloads
 	// can be decoded and scrubbed by the schema migration.
 	GitToken                     string    `json:"-"`
@@ -171,6 +172,8 @@ type Repository struct {
 	UpdatedAt                  time.Time `json:"updatedAt"`
 
 	WorkBranchNaming *WorkBranchNaming `json:"workBranchNaming,omitempty"`
+	// PreferredSandboxID applies to LOOPs that select their sandbox automatically.
+	PreferredSandboxID string `json:"preferredSandboxId,omitempty"`
 }
 
 // PublicRepository strips the git token for API responses. Clone/push still

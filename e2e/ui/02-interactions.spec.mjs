@@ -53,9 +53,20 @@ test('requirement composer: create, find and dispatch a requirement from its dra
 
   const dispatch = drawer.locator(`[data-dispatch-issue="${issue.id}"][data-workflow="${wf}"]`);
   await expect(dispatch).toBeVisible();
+  const [preflight] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === `/api/issues/${issue.id}/dispatch-preflight` && r.request().method() === 'POST'),
+    dispatch.click(),
+  ]);
+  expect(preflight.ok()).toBe(true);
+  const readiness = await preflight.json();
+  expect(readiness.blocker || '').toBe('');
+  expect(readiness.steps).toContainEqual(expect.objectContaining({ id: 'only', type: 'script' }));
+  expect(list(await get(`/api/issues/${issue.id}/runs`))).toHaveLength(0);
+  const confirm = page.getByRole('dialog', { name: '启动 LOOP' }).getByRole('button', { name: '确认启动' });
+  await expect(confirm).toBeEnabled();
   const [dispatched] = await Promise.all([
     page.waitForResponse(r => new URL(r.url()).pathname === `/api/issues/${issue.id}/dispatch` && r.request().method() === 'POST'),
-    dispatch.click(),
+    confirm.click(),
   ]);
   expect(dispatched.ok()).toBe(true);
   const runId = await waitFor('UI-dispatched requirement run', async () => {
@@ -116,7 +127,7 @@ test('run detail: tabs render and a waiting approval is approved from the UI', a
 
   const errors = watchErrors(page);
   await page.goto(`/#/runs/${encodeURIComponent(id)}`);
-  const approve = page.locator('[data-approve="gate"]').first();
+  const approve = page.locator(`#runDetail [data-approve="${id}"][data-node="gate"]`).first();
   const gate = page.locator('[data-run-node="gate"]');
   await gate.click();
   await expect(approve).toBeVisible();
@@ -153,7 +164,7 @@ test('run detail: tabs render and a waiting approval is approved from the UI', a
   await expect(page.locator('[data-artifact]').first()).toBeVisible();
 
   await page.locator('[data-run-node="gate"]').click();
-  await page.locator('[data-approve="gate"]').first().click();
+  await approve.click();
   const run = await waitRun(id, r => r.status === 'succeeded', { label: 'succeeded after UI approval' });
   expect(run.nodes.finish.status).toBe('succeeded');
   await expect(page.locator('.run-status-wrap .status')).toContainText(/成功|完成|已完成|succeeded/, { timeout: 30_000 });

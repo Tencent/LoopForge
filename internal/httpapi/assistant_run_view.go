@@ -98,12 +98,15 @@ type assistantRunBrief struct {
 	UpdatedAt    time.Time             `json:"updatedAt"`
 }
 
-var assistantCredentialRules = []struct {
+type assistantCredentialRule struct {
 	field, label string
 	rule         *regexp.Regexp
 	help         string
 	steps        []string
-}{
+}
+
+var assistantCredentialRules = append([]assistantCredentialRule{
+	{"executors", "执行器", regexp.MustCompile(`配置至少一个 CLI 的凭据|选择已配置个人凭据的执行器`), "", []string{"在个人配置中添加要使用的执行器，再重试"}},
 	{"codexApiKey", "Codex API Key", regexp.MustCompile(`(?i)Codex[^。\n]{0,16}API Key`), "", []string{
 		"到 LoopForge「个人配置 → Codex API Key」填写 Key（及 Base URL）并保存，或把执行机器的认证方式切回本机登录",
 		"回到运行重试失败节点",
@@ -112,7 +115,7 @@ var assistantCredentialRules = []struct {
 		"到 LoopForge「个人配置 → Claude Code API Key」填写 Key（及 Base URL）并保存，或把执行机器的认证方式切回本机登录",
 		"回到运行重试失败节点",
 	}},
-	{"codeBuddyApiKey", "CodeBuddy API Key", regexp.MustCompile(`(?i)CodeBuddy[^。\n]{0,20}(API Key|Key|凭据)|拒绝了你的 API Key`), "https://www.codebuddy.ai/profile/keys", []string{
+	{"codeBuddyApiKey", "CodeBuddy API Key", regexp.MustCompile(`(?i)CodeBuddy[^。\n]{0,20}(API Key|Key|凭据)`), "https://www.codebuddy.ai/profile/keys", []string{
 		"确认 CodeBuddy 账号所在站点并在该站点创建 API Key：国际站 https://www.codebuddy.ai/profile/keys ，国内站 https://copilot.tencent.com/profile/ ，iOA https://tencent.sso.copilot.tencent.com/profile/keys",
 		"到 LoopForge「个人配置 → CodeBuddy API Key」选择同一网络环境，粘贴 Key 并保存；DeepSeek、OpenAI 等第三方模型的 Key 不能用作 CodeBuddy Key",
 		"回到运行重试失败节点",
@@ -128,6 +131,20 @@ var assistantCredentialRules = []struct {
 		"到 LoopForge「个人配置 → GitHub Git Token」粘贴，点「校验」，通过后自动保存",
 		"回到运行重试失败节点",
 	}},
+}, agentCLICredentialRules()...)
+
+func agentCLICredentialRules() []assistantCredentialRule {
+	var rules []assistantCredentialRule
+	for _, kind := range domain.AgentCLIExecutorKinds {
+		name := assistantEngineLabel(kind)
+		label := name + " API Key"
+		rules = append(rules, assistantCredentialRule{
+			field: assistantEngineCredentialField(kind), label: label,
+			rule:  regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(name) + `[^。\n]{0,20}API Key`),
+			steps: []string{"到「个人配置 → " + label + "」检查凭据，保存后重试"},
+		})
+	}
+	return rules
 }
 
 // assistantCredentialProblem mirrors credentialHint in chatbot/src/credentials.js.
@@ -304,6 +321,10 @@ func assistantRunProblems(run domain.Run, owner string, limit int) []assistantRu
 		name := def.Name
 		if name == "" {
 			name = id
+		}
+		if reason, next := node.RecoverySummary(); reason != "" && !run.PauseRequested {
+			out = append(out, assistantRunProblem{NodeID: id, NodeName: name, Kind: "failed", Reason: truncateRunes(reason+next, limit)})
+			continue
 		}
 		switch node.Status {
 		case "failed":

@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import vm from 'node:vm';
 import { JSDOM } from 'jsdom';
-import { WEB_ROOT } from '../lib/load-app.mjs';
+import { loadApp, WEB_ROOT } from '../lib/load-app.mjs';
 
 const HAN = /[\u3400-\u9fff]/;
 
@@ -22,7 +22,7 @@ test('English mode translates the issue search and runner onboarding copy in ind
   const window = await englishPage(await readFile(path.join(WEB_ROOT, 'index.html'), 'utf8'));
   await settle(window);
   const { document } = window;
-  assert.equal(document.querySelector('#issueSearch').getAttribute('placeholder'), 'Fuzzy search titles, IDs, or descriptions');
+  assert.equal(document.querySelector('#issueSearch').getAttribute('placeholder'), 'Fuzzy search titles, or search by ID, description, or external ID');
   const step = [...document.querySelectorAll('.runner-step-no')].find(el => el.textContent.trim() === '3').parentElement;
   assert.equal(step.querySelector('small').textContent, 'Account login for Claude Code, Codex and Antigravity');
 });
@@ -31,7 +31,6 @@ test('English mode translates guest, role empty-state and bind-code copy rendere
   const sources = {
     'app/workbench.js': ['访客会话 · 未登录'],
     'app/runners.js': ['<登录后自动生成>'],
-    'app/agents.js': ['没有匹配的角色', '尝试更换关键词，或清除筛选条件。', '调整搜索关键词，或新建一个角色。', '点击右上角「新建角色」即可创建第一个角色。'],
   };
   const strings = [];
   for (const [file, list] of Object.entries(sources)) {
@@ -55,9 +54,14 @@ test('English mode translates guest, role empty-state and bind-code copy rendere
   assert.deepEqual(out, [
     'Guest session · Not signed in',
     '<Generated after sign-in>',
-    'No matching Roles',
-    'Try different keywords, or clear the filters.',
-    'Adjust your search or create a Role.',
-    'Click "New role" in the top right to create your first Role.',
   ]);
+});
+
+test('role search renders English results and a clear-search action', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.evaluate("state.projectFilter='project-1';state.data.agents=[{id:'review',name:'Review',projectId:'project-1'}];document.querySelector('#agentSearch').value='unmatched';renderAgents()");
+  const list = app.document.querySelector('#agentList');
+  assert.match(list.textContent, /No matching roles/i);
+  assert.equal(list.querySelector('[data-agent-empty-action]').textContent, 'Clear search');
 });

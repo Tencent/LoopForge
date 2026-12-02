@@ -342,3 +342,29 @@ body.management-mode:is(.settings-sidebar-hidden, .settings-sidebar-entering) .p
   color: var(--hui-secondary);
   font-size: 12px;
 }
+
+#userBadge[data-platform-update]::after {
+  position: absolute;
+  inset: 3px 3px auto auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--hui-accent);
+  content: "";
+}
+
+.upp-release:not([hidden]) {
+  display: grid;
+  gap: 6px;
+  margin: 4px 12px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--hui-accent-soft);
+  font-size: 12px;
+}
+
+.upp-release > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
