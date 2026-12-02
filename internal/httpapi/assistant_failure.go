@@ -242,6 +242,11 @@ func classifyAssistantFailureText(f domain.AssistantFailure, err error, text str
 		f.Code, f.Phase, f.Message, f.Suggestion = "MODEL_UNAVAILABLE", "provider", "所选模型不存在或当前账号无权使用", "请检查模型名称和访问权限，或切换模型。"
 	case has("upstream unavailable", "service unavailable", "bad gateway", "gateway timeout", "http 502", "http 503", "http 504", "status 502", "status 503", "status 504", "status code 502", "status code 503", "status code 504", "overloaded", "servers are currently busy"):
 		f.Code, f.Phase, f.Message, f.Suggestion = "UPSTREAM_UNAVAILABLE", "provider", "模型服务暂时不可用", "请稍后再试，或切换模型服务。"
+	// Only the platform's own "Base URL not filled in" errors (internal/runtime/agent_cli.go,
+	// cli_models_probe.go). A configured-but-unreachable or malformed Base URL must keep its
+	// network / validation classification, so a bare "base url" mention is not enough.
+	case has("需要在个人配置中填写 base url", "请先在个人配置中填写模型服务的 base url", "fill in the base url", "missing base url", "base url is required", "base_url is required"):
+		f.Code, f.Phase, f.Message, f.Suggestion = "MODEL_CONFIG_INCOMPLETE", "setup", "所选 CLI 还没有配置模型服务地址（Base URL）", "请到「个人配置 → 模型与 API Key」为这个 CLI 填写 Base URL 后重试。"
 	case has("connection refused", "connection reset", "connection closed", "network interrupted", "network error", "network_error", "no such host", "dial tcp", "tls handshake", "tls: ", "i/o timeout", "broken pipe", "stream disconnected", "econnreset", "econnrefused", "unexpected eof"):
 		f.Code, f.Phase, f.Message, f.Suggestion = "NETWORK_ERROR", "connection", "CLI 与模型服务连接失败或连接中断", "请检查模型服务地址、网络与代理配置。"
 	default:

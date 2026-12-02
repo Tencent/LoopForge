@@ -138,3 +138,28 @@ test('issue model derives lanes, health, stages, outcomes, and action markup', a
   assert.match(app.document.querySelector('#issueActionPopover').textContent, /编辑需求/);
   assert.match(app.document.querySelector('#issueActionPopover').textContent, /关闭需求/);
 });
+
+test('a tracker reopened into its own state offers the local reopen', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const result = structuredClone(app.evaluate(`(() => {
+    const base={id:'t1',source:'tapd',status:'closed',closeSource:'external',externalRef:{externalId:'T-1'}};
+    const reopened=['progressing','new','status_4'].map(s=>issueExternalReopened({...base,externalRef:{...base.externalRef,externalState:s}}));
+    return {
+      reopened,
+      stillClosed: [issueExternalReopened({...base,externalRef:{...base.externalRef,externalState:'closed'}}), issueExternalReopened({...base,externalRef:{...base.externalRef,externalState:'已关闭'}})],
+      manual: issueExternalReopened({...base,closeSource:'manual'}),
+      noRef: issueExternalReopened({...base,externalRef:null}),
+      hint: issueExecutionBlocked({...base,externalRef:{...base.externalRef,externalState:'progressing'}}),
+      terminal: ['done','rejected'].map(externalState=>issueExecutionBlocked({...base,externalRef:{...base.externalRef,externalState}})),
+      canReopen: issueCanReopen({...base,externalRef:{...base.externalRef,externalState:'progressing'}}),
+    };
+  })()`));
+  assert.deepEqual(result.reopened, [true, true, true]);
+  for(const hint of result.terminal){assert.match(hint,/平台/);assert.doesNotMatch(hint,/已重新打开/);}
+  assert.deepEqual(result.stillClosed, [false, false]);
+  assert.equal(result.manual, false);
+  assert.equal(result.noRef, false);
+  assert.match(result.hint, /重新打开/);
+  assert.equal(result.canReopen, true);
+});

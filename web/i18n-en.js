@@ -2014,7 +2014,13 @@ Object.assign(window.LF_I18N_EN, {
  "未发现需处理的运行轨迹问题": "No run trace issues to fix",
  "LOOP 检测发现效率问题": "LOOP detection found efficiency problems"
 });
+
 Object.assign(window.LF_I18N_EN, {
+  "全选本页可删除的需求": "Select all deletable requirements on this page",
+  "正在加载关联会话…": "Loading related conversations…",
+  "仅展示你有权限访问的会话。私人会话仍仅自己可见。": "Only conversations you can access are shown. Private conversations stay visible to you alone.",
+  "围绕此需求新建会话": "Start a conversation about this requirement",
+  "还没有可见的关联会话": "No related conversations yet",
   "会话设置": "Conversation settings",
   "需求状态": "Requirement status",
   "全部需求状态": "All requirement statuses",
@@ -2076,9 +2082,7 @@ Object.assign(window.LF_I18N_EN, {
   "Owner 是项目的默认责任人，接收需要介入的通知。": "The owner is responsible for the project by default and receives alerts when intervention is needed.",
   "危险操作": "Danger zone",
   "删除项目": "Delete project",
-  "项目从列表中移除，需求、运行记录和设置保留，平台管理员可以恢复。有未结束的运行或启用中的定时任务时不能删除。": "Removes the project from the list and retains its requirements, runs and settings for admin recovery. Finish active runs and turn off scheduled tasks before deleting."
-});
-Object.assign(window.LF_I18N_EN, {
+  "项目从列表中移除，需求、运行记录和设置保留，平台管理员可以恢复。有未结束的运行或启用中的定时任务时不能删除。": "Removes the project from the list and retains its requirements, runs and settings for admin recovery. Finish active runs and turn off scheduled tasks before deleting.",
   "MCP 接入外部工具和数据，规则约束行为，技能复用任务步骤。": "Connect tools and data with MCP, set constraints with rules, and reuse task steps with skills.",
   "可从本地选择文件，或粘贴 mcpServers / servers 配置": "Choose a local file or paste an mcpServers / servers configuration",
   "导入本地 MCP 配置": "Import a local MCP configuration",
@@ -2090,5 +2094,5 @@ Object.assign(window.LF_I18N_EN, {
   "用于自动选择沙箱的 LOOP。一次运行的多个仓库共用一个沙箱。": "Used by LOOPs that select sandboxes automatically. All repositories in a run use the same sandbox.",
   "配置 Bearer Token": "Set Bearer token",
   "如果服务要求令牌，请在 Authorization 请求头填写 Bearer 加一个空格和令牌。": "If the service requires a token, set the Authorization header to Bearer, a space, and the token.",
-  "其他项目可复制此角色。已绑定的本项目技能也会共享，其中的 SKILL.md 会加载到同一平台的个人对话、各项目对话和定时任务。引用或绑定技能时加载其余文件。": "Other projects can copy this role. Its attached skills from this project are also shared. Their SKILL.md files load in personal chats, project chats, and scheduled tasks across this platform. Referencing or attaching a skill loads its other files."
+  "其他项目可复制此角色。已绑定的本项目技能也会共享，其中的 SKILL.md 会加载到同一平台的个人对话、各项目对话和定时任务。引用或绑定技能时加载其余文件。": "Other projects can copy this role. Its attached skills from this project are also shared. Their SKILL.md files load in personal chats, project chats, and scheduled tasks across this platform. Referencing or attaching a skill loads its other files.",
 });
