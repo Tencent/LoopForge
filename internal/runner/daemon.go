@@ -1069,7 +1069,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 		if sandbox == nil {
 			nativeWorkspace = workspace
 		}
-		command.Argv = runtime.CodexRunGitArgv(command.Argv, runtime.CommandEnvironment(command), nativeWorkspace)
+		command.Argv = runtime.CodexRunGitArgv(command.Argv, runtime.CommandEnvironment(command), nativeWorkspace, runtime.CodexProjectCredentialNames(ctx, command))
 	}
 	if sandbox != nil {
 		result = d.executeSandboxProcess(ctx, task, sandbox, command)

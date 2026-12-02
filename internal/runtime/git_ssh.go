@@ -26,7 +26,7 @@ func bindCommandGitSSH(ctx context.Context, sandbox Sandbox, workspace string, c
 	}
 	stop, err := BindGitSSH(ctx, sandbox, workspace, command, credentials.GitSSHKeys)
 	if err == nil && command.Provider == "codex" {
-		command.Argv = CodexRunGitArgv(command.Argv, command.environment, "")
+		command.Argv = CodexRunGitArgv(command.Argv, command.environment, "", CodexProjectCredentialNames(ctx, *command))
 	}
 	return stop, err
 }

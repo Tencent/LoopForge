@@ -186,7 +186,8 @@ func withCodexProjectCredentialEnv(argv []string, env map[string]string) []strin
 		}
 		key = strings.TrimSpace(key)
 		// An executor can supply its own allow rules. Keep that policy,
-		// including the representation Codex uses for its filters.
+		// including the representation Codex uses for its filters. A live
+		// Git binding already listed the credentials (CodexRunGitArgv).
 		if key == "shell_environment_policy" || key == "shell_environment_policy.include_only" ||
 			key == "shell_environment_policy.filters" || strings.HasPrefix(key, "shell_environment_policy.filters.") {
 			return argv
@@ -255,7 +256,10 @@ func codexIsolationEnvKey(key string) bool {
 
 // CodexRunGitArgv lets a SOP tool shell inherit its live Git binding by name.
 // The per-command relay URL must stay out of argv and persisted Codex config.
-func CodexRunGitArgv(argv []string, gitEnv map[string]string, nativeWorkspace string) []string {
+// Codex keeps only the last include_only, so the bound project credential
+// names (CodexProjectCredentialNames) belong to this same allowlist; the
+// later project credential pass keeps an existing include_only unchanged.
+func CodexRunGitArgv(argv []string, gitEnv map[string]string, nativeWorkspace string, projectCredentialNames []string) []string {
 	if len(argv) < 2 || gitEnv[SessionGatewayEnv] == "" || gitEnv[GitHostsEnv] == "" {
 		return argv
 	}
@@ -288,6 +292,11 @@ func CodexRunGitArgv(argv []string, gitEnv map[string]string, nativeWorkspace st
 		"GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM", "GH_CONFIG_DIR", "GLAB_CONFIG_DIR"} {
 		if _, bound := gitEnv[key]; bound {
 			allowed = append(allowed, key)
+		}
+	}
+	for _, name := range projectCredentialNames {
+		if name != "" && !strings.ContainsAny(name, "*?[]") && !slices.Contains(allowed, name) {
+			allowed = append(allowed, name)
 		}
 	}
 	names, _ := json.Marshal(allowed)

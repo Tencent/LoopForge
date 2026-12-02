@@ -234,7 +234,7 @@ NOT_EXPLICIT = "ignored-by-codex"
 		{"", []string{"codex", "exec", "prompt"}, false},
 		{filepath.Dir(home), []string{"codex", "exec", "--ignore-user-config", "prompt"}, false},
 	} {
-		args := CodexRunGitArgv(tc.args, env, tc.workspace)
+		args := CodexRunGitArgv(tc.args, env, tc.workspace, nil)
 		var names []string
 		for _, arg := range args {
 			if raw, ok := strings.CutPrefix(arg, "shell_environment_policy.include_only="); ok {
