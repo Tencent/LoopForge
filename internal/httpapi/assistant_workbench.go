@@ -254,9 +254,6 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 	}
 	req.attachmentIDs = map[string]bool{}
 	req.attachmentOwners = map[string]int64{}
-	if len(req.Messages) > 200 {
-		return fmt.Errorf("会话过长，请开启新会话")
-	}
 	var context strings.Builder
 	if s, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); ok && s.IssueID != "" && req.RunID == "" {
 		if err := h.validateSessionIssue(c, req.ProjectID, s.IssueID, user.ID); err != nil {
