@@ -1,0 +1,26 @@
+{
+  "name": "ticket-board-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "客户工单看板后端 REST API",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test test/*.test.js",
+    "test:unit": "node --test test/unit.test.js",
+    "test:api": "node --test test/api.test.js",
+    "perf:seed": "node test/perf/seed.js",
+    "perf:run": "autocannon -c 50 -d 30 http://127.0.0.1:3000/api/tickets"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "mysql2": "^3.11.5"
+  },
+  "devDependencies": {
+    "autocannon": "^7.15.0",
+    "supertest": "^7.0.0"
+  }
+}

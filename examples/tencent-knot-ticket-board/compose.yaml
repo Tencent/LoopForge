@@ -1,0 +1,35 @@
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+      MYSQL_DATABASE: ${DB_NAME:-ticket_board}
+      MYSQL_USER: ticket
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD for this demo}
+    volumes:
+      - ticket-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql -h 127.0.0.1 -u \"$$MYSQL_USER\" \"$$MYSQL_DATABASE\" -Ne 'SELECT 1'"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+  app:
+    build: .
+    environment:
+      DB_HOST: mysql
+      DB_NAME: ${DB_NAME:-ticket_board}
+      DB_USER: ticket
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD for this demo}
+      CORS_ALLOWED_ORIGIN: ${CORS_ALLOWED_ORIGIN:-}
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${TICKET_PORT:-8787}:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 25
+volumes:
+  ticket-data:
