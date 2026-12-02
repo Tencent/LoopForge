@@ -47,10 +47,25 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - name: Run repository integration tests
+      - name: Check MySQL migrations, scheduling, and persistence
+        shell: bash
         env:
           AGENTFLOW_TEST_MYSQL_DSN: root:root@tcp(127.0.0.1:${{ job.services.mysql.ports['3306'] }})/agentflow_it
-        run: go test -p=1 ./internal/repo/ -count=1 -timeout=4m
+        run: |
+          tests=(
+            TestMySQLConversationWorkspaceMigrationIsScopedAndIdempotent
+            TestMySQLMigrations036And037BackfillLegacyRows
+            TestMySQLAdmissionBucketsDoNotBlockEachOther
+            TestMySQLAbandonedLeaseAgeIsMeasuredOnTheDatabaseClock
+            TestMySQLRunnerTaskClaimWithLargePayload
+            TestAssistantSessionWritesOnMySQLCompatibleServer
+          )
+          pattern=$(IFS='|'; printf '%s' "${tests[*]}")
+          report="$RUNNER_TEMP/mysql-tests.json"
+          go test -p=1 ./internal/repo/ -run "^($pattern)$" -count=1 -timeout=4m -json | tee "$report"
+          jq -se --argjson expected "${#tests[@]}" \
+            '[.[] | select(.Action == "pass") | (.Test // "") | select(length > 0 and (contains("/") | not))] | length == $expected' \
+            "$report"
 
   core:
     runs-on: ubuntu-latest

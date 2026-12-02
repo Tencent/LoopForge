@@ -17,7 +17,7 @@ bash scripts/scan-secrets.sh
 
 平台 PR 会并行跑 `core`、`webtest`、`browser`、`first-run`、`repository-checks` 和 `MySQL 8.4`。六个作业均通过后，稳定检查 `platform-required` 才通过。仓库管理员可以在 GitHub 分支保护里将它设为必需检查。
 
-`repository-checks` 校验 Go repo 和 handler 的方法归属、GitHub Actions 配置和新增顶层 SQL 迁移的编号。新增迁移须命名为 `NNN_描述.sql`，编号须唯一且大于目标分支上的最大编号。`MySQL 8.4` 使用 Compose 默认的 MySQL 版本跑 repo 测试，本地可用 `make test-mysql MYSQL_IMAGE=mysql:8.4` 复现。
+`repository-checks` 校验 Go repo 和 handler 的方法归属、GitHub Actions 配置和新增顶层 SQL 迁移的编号。新增迁移须命名为 `NNN_描述.sql`，编号须唯一且大于目标分支上的最大编号。`MySQL 8.4` 使用 Compose 默认的 MySQL 版本覆盖关键迁移、准入、租约、runner 任务和助手会话。本地可用 `make test-mysql MYSQL_IMAGE=mysql:8.4` 跑数据库全量用例。
 
 LoopForge Local 请在 `local/` 内修改，遵循[本地开发约定](local/AGENTS.md)。先明确改动属于 Classic、Portable 或共享行为合同；三者与平台运行资产保持清晰边界。Portable 修改 `local/skills/`；Classic 的 Cursor/Claude 包在 `local/` 内运行 `python3 scripts/build-classic-hosts.py --write` 生成。工作流模板保持通用，可选工具放在 `local/tools/`，单独分发。
 

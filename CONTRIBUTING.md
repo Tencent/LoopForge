@@ -20,7 +20,7 @@ Run the [public browser acceptance suite](e2e/public/README.md) for authenticati
 
 Platform pull requests run `core`, `webtest`, `browser`, `first-run`, `repository-checks`, and `MySQL 8.4` in parallel. The stable check `platform-required` passes when all six succeed. A repository administrator can mark it as required in GitHub branch protection.
 
-`repository-checks` verifies Go repository and handler ownership, GitHub Actions syntax, and the numbering of new top-level SQL migrations. A new migration uses `NNN_description.sql` and a unique number greater than the target branch's highest number. `MySQL 8.4` runs the repository test suite against the MySQL version used by Compose. Run the database suite locally with `make test-mysql MYSQL_IMAGE=mysql:8.4`.
+`repository-checks` verifies Go repository and handler ownership, GitHub Actions syntax, and the numbering of new top-level SQL migrations. A new migration uses `NNN_description.sql` and a unique number greater than the target branch's highest number. `MySQL 8.4` checks selected migration, admission, lease, runner task, and assistant session cases against the MySQL version used by Compose. The full database suite is available locally with `make test-mysql MYSQL_IMAGE=mysql:8.4`.
 
 For LoopForge Local, work inside `local/` and follow [local agent instructions](local/AGENTS.md). Identify whether a change affects Classic, Portable or shared behavior contracts. Keep these workflow assets independent from the platform and each other. Change Portable assets in `local/skills/`; rebuild generated Classic Cursor/Claude bundles with `python3 scripts/build-classic-hosts.py --write` from `local/`. Keep workflow templates generic; optional tools under `local/tools/` are distributed separately.
 
