@@ -63,6 +63,23 @@ func (p Project) MatchesApprover(policy ApprovalPolicy, userID int64) bool {
 	return false
 }
 
+func (p Project) HasApprover(policy ApprovalPolicy) bool {
+	if !policy.Restricted() {
+		return p.OwnerID > 0 || slices.ContainsFunc(p.Members, func(member ProjectMember) bool {
+			return p.HasWritableMember(member.UserID)
+		})
+	}
+	if p.OwnerID > 0 && p.MatchesApprover(policy, p.OwnerID) {
+		return true
+	}
+	for _, member := range p.Members {
+		if p.MatchesApprover(policy, member.UserID) {
+			return true
+		}
+	}
+	return false
+}
+
 func ValidateApprovalDuties(duties []string) error {
 	if len(duties) > 20 {
 		return fmt.Errorf("最多可以设置 20 个职责")

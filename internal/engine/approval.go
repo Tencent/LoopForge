@@ -12,9 +12,10 @@ import (
 )
 
 // validateRunApprovers rejects launching a LOOP in a project where any
-// designated member cannot approve (for example, running a shared LOOP from
-// another project or after a member left), so a run never stalls on an
-// unapprovable gate.
+// designated member cannot approve or no active writable member satisfies a
+// restricted approval policy (for example, running a shared LOOP or a copy
+// whose duties have no assignee in the target project), so a run never stalls
+// on an unapprovable gate.
 func (e *Engine) validateRunApprovers(wf domain.WorkflowDefinition, execution domain.TelemetryContext) error {
 	if execution.IsEvolutionReplay() {
 		return nil
@@ -40,21 +41,27 @@ func (e *Engine) validateRunApprovers(wf domain.WorkflowDefinition, execution do
 			seen[current.ID] = true
 		}
 		for _, node := range current.Nodes {
-			if node.Type == "approval" && len(node.Approval.UserIDs) > 0 {
+			if node.Type == "approval" && node.Approval.Restricted() {
 				if !loaded {
 					if projectID != "" {
 						project, _ = e.repo.Project(projectID)
 					}
 					loaded = true
 				}
+				step := cmp.Or(node.Name, node.ID)
 				for _, userID := range node.Approval.UserIDs {
 					if projectID == "" || !project.HasWritableMember(userID) {
-						step := cmp.Or(node.Name, node.ID)
 						if current.ProjectID != "" && projectID != "" && current.ProjectID != projectID {
 							return apperr.Newf(apperr.Invalid, "节点「%s」的指定审批人不是当前项目的 Owner 或可写成员，请先复制到本项目并重新选择审批人", step)
 						}
 						return apperr.Newf(apperr.Invalid, "节点「%s」的审批人必须是项目 Owner 或可写成员，请先更新审批配置", step)
 					}
+				}
+				if projectID == "" || !e.projectHasActiveApprover(project, node.Approval) {
+					if len(node.Approval.Duties) > 0 {
+						return apperr.Newf(apperr.Invalid, "节点「%s」要求具备职责「%s」的审批人，当前项目暂无符合条件的可写成员，请先在项目成员中分配对应职责或调整审批配置", step, strings.Join(node.Approval.Duties, "、"))
+					}
+					return apperr.Newf(apperr.Invalid, "节点「%s」的指定审批人在当前项目中不可用，请先更新审批配置", step)
 				}
 			}
 			if node.Type == "sop" {
@@ -71,6 +78,27 @@ func (e *Engine) validateRunApprovers(wf domain.WorkflowDefinition, execution do
 		return nil
 	}
 	return visit(wf, 0)
+}
+
+func (e *Engine) projectHasActiveApprover(project domain.Project, policy domain.ApprovalPolicy) bool {
+	active := func(userID int64) bool {
+		if userID <= 0 || !project.MatchesApprover(policy, userID) {
+			return false
+		}
+		if user, found := e.repo.User(userID); found && user.Disabled() {
+			return false
+		}
+		return true
+	}
+	if active(project.OwnerID) {
+		return true
+	}
+	for _, member := range project.Members {
+		if active(member.UserID) {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *Engine) approvalIdentity(run domain.Run, nodeID string, userID int64) (*domain.ApprovalIdentity, error) {

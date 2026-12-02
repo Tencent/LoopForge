@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
@@ -89,17 +90,24 @@ func TestWorkflowApproversMustBeWritableProjectMembers(t *testing.T) {
 
 func TestCrossProjectSharedWorkflowApprovers(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
+	f.e.ConfigureExecution("approval-api", "test", time.Minute, false)
 	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
 	ownerA := domain.User{ID: 250, LoginName: "project-a-owner"}
 	bob := domain.User{ID: 251, LoginName: "project-a-bob"}
 	alice := domain.User{ID: 252, LoginName: "project-b-alice"}
-	for _, user := range []domain.User{ownerA, bob, alice} {
+	daveViewer := domain.User{ID: 253, LoginName: "project-b-viewer"}
+	carol := domain.User{ID: 254, LoginName: "project-b-carol"}
+	for _, user := range []domain.User{ownerA, bob, alice, daveViewer, carol} {
 		if err := f.s.PutUser(user); err != nil {
 			t.Fatal(err)
 		}
 	}
 	projectA := domain.Project{ID: "proj-a", Name: "Project A", OwnerID: ownerA.ID, Members: []domain.ProjectMember{{UserID: bob.ID, Role: "member"}}}
-	projectB := domain.Project{ID: "proj-b", Name: "Project B", OwnerID: alice.ID}
+	// Project B initially has only a viewer with the "testing" duty, which cannot approve.
+	projectB := domain.Project{ID: "proj-b", Name: "Project B", OwnerID: alice.ID, Members: []domain.ProjectMember{
+		{UserID: daveViewer.ID, Role: "viewer", Duties: []string{"testing"}},
+		{UserID: carol.ID, Role: "member"},
+	}}
 	for _, project := range []domain.Project{projectA, projectB} {
 		if err := f.s.PutProject(project); err != nil {
 			t.Fatal(err)
@@ -126,10 +134,46 @@ func TestCrossProjectSharedWorkflowApprovers(t *testing.T) {
 	if len(copiedB.Nodes) != 1 || len(copiedB.Nodes[0].Approval.UserIDs) != 0 || !slices.Equal(copiedB.Nodes[0].Approval.Duties, []string{"testing"}) {
 		t.Fatalf("cross-project clone should clear UserIDs and keep Duties: %+v", copiedB.Nodes)
 	}
-	// Copy in B can be saved and published cleanly.
-	copiedB.Nodes[0].Approval.Duties = nil
+	// Copy in B can be saved and published while keeping its duty requirement.
 	requestJSONAuthed[domain.WorkflowDefinition](t, f.h, alice, http.MethodPut, "/api/workflows", copiedB, http.StatusOK)
 	requestJSONAuthed[domain.WorkflowDefinition](t, f.h, alice, http.MethodPost, "/api/workflows/"+copiedB.ID+"/publish", map[string]any{}, http.StatusOK)
+
+	// Preflight and start of the duty-only copy in B are blocked until a writable member holds the duty.
+	preflightCopyB := requestJSONAuthed[map[string]any](t, f.h, alice, http.MethodPost, "/api/runs/preflight", map[string]any{
+		"workflowId": copiedB.ID, "projectId": projectB.ID,
+	}, http.StatusOK)
+	if blocker, _ := preflightCopyB["blocker"].(string); !strings.Contains(blocker, "testing") {
+		t.Fatalf("duty-only preflight blocker = %q, want missing duty error", blocker)
+	}
+	dutyErr := requestJSONAuthed[map[string]string](t, f.h, alice, http.MethodPost, "/api/runs", map[string]any{
+		"workflowId": copiedB.ID, "projectId": projectB.ID,
+	}, http.StatusBadRequest)
+	if !strings.Contains(dutyErr["error"], "testing") {
+		t.Fatalf("duty-only start error = %q, want missing duty error", dutyErr["error"])
+	}
+
+	// Assigning the "testing" duty to a writable member in B unblocks both preflight and start.
+	currentB, _ := f.s.Project(projectB.ID)
+	for i := range currentB.Members {
+		if currentB.Members[i].UserID == carol.ID {
+			currentB.Members[i].Duties = []string{"testing"}
+		}
+	}
+	if err := f.s.PutProject(currentB); err != nil {
+		t.Fatal(err)
+	}
+	preflightCopyBOK := requestJSONAuthed[map[string]any](t, f.h, alice, http.MethodPost, "/api/runs/preflight", map[string]any{
+		"workflowId": copiedB.ID, "projectId": projectB.ID,
+	}, http.StatusOK)
+	if blocker, _ := preflightCopyBOK["blocker"].(string); blocker != "" {
+		t.Fatalf("preflight after assigning duty should succeed, got blocker = %q", blocker)
+	}
+	runCopyB := requestJSONAuthed[domain.Run](t, f.h, alice, http.MethodPost, "/api/runs", map[string]any{
+		"workflowId": copiedB.ID, "projectId": projectB.ID,
+	}, http.StatusCreated)
+	if runCopyB.ID == "" {
+		t.Fatal("expected run of copied workflow in project B to start after assigning duty")
+	}
 
 	// Same-project clone keeps designated approvers.
 	copiedA := requestJSONAuthed[domain.WorkflowDefinition](t, f.h, ownerA, http.MethodPost, "/api/workflows/"+saved.ID+"/clone", map[string]any{
