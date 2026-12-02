@@ -31,6 +31,8 @@ type TelemetryContext struct {
 	// TAPDID is the external requirement key; local IssueID may differ across imports.
 	TAPDID            string `json:"tapdId,omitempty"`
 	ResponsibleUserID int64  `json:"responsibleUserId,omitempty"`
+	// ClarificationInput records which conclusion was included when dispatch froze the run input.
+	ClarificationInput *ClarificationInput `json:"clarificationInput,omitempty"`
 	// KnowledgeUserID records the authenticated user who starts their own
 	// run and is eligible to use personal connectors in it.
 	KnowledgeUserID int64 `json:"knowledgeUserId,omitempty"`
@@ -94,6 +96,11 @@ func (c TelemetryContext) AllowsPersonalKnowledge() bool {
 	return c.ResponsibleUserID > 0 && c.KnowledgeUserID == c.ResponsibleUserID
 }
 
+type ClarificationInput struct {
+	Status   string `json:"status"` // included, not_ready, missing
+	Revision string `json:"revision,omitempty"`
+}
+
 type MetricPoint struct {
 	Name       string            `json:"name"`
 	Value      float64           `json:"value"`
@@ -104,6 +111,7 @@ type MetricPoint struct {
 
 type ToolObservation struct {
 	Name       string `json:"name"`
+	Command    string `json:"command,omitempty"` // Shell command detail, when available.
 	Operation  string `json:"operation,omitempty"`
 	CallID     string `json:"callId,omitempty"`
 	Success    *bool  `json:"success,omitempty"`

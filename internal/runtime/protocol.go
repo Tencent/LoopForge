@@ -101,6 +101,16 @@ func (o *ProtocolObserver) CodeBuddySOPResultError() error {
 	return executorReportedError(o.adapter.Result(), "")
 }
 
+func (o *ProtocolObserver) SOPResultError() error {
+	if o == nil || o.adapter == nil || !o.adapter.Failed() {
+		return nil
+	}
+	if isMaxTurnsBudget(o.adapter.Result(), "", nil) {
+		return ErrMaxTurns
+	}
+	return executorReportedError(o.adapter.Result(), "")
+}
+
 func newProtocolAdapter(ex domain.ExecutorDefinition, sink EventSink) *protocolAdapter {
 	return providerForKind(ex.Kind).Protocol(ex, sink)
 }
@@ -221,7 +231,19 @@ func (a *protocolAdapter) snapshotPreGateCitedOutput() {
 
 func isSubmitGateToolName(name string) bool {
 	name = strings.TrimSpace(name)
-	return name == "submit_gate_result" || strings.HasSuffix(name, "__submit_gate_result")
+	if name == "submit_gate_result" {
+		return true
+	}
+	for _, sep := range []string{"__", ":", "/", ".", "_"} {
+		suffix := sep + "submit_gate_result"
+		if strings.HasSuffix(name, suffix) {
+			prefix := strings.TrimRight(strings.TrimSuffix(name, suffix), "_:/. ")
+			if prefix != "" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (a *protocolAdapter) emit(event domain.TelemetryEvent) {
@@ -411,7 +433,12 @@ func (a *protocolAdapter) handleAnthropicEvent(event map[string]any, sessionID, 
 		delta, _ := event["delta"].(map[string]any)
 		switch stringValue(delta["type"]) {
 		case "thinking_delta":
-			a.reasoningBuf.WriteString(stringValue(delta["thinking"]))
+			text := stringValue(delta["thinking"])
+			if a.ex.Kind == AgentCLIDeepSeek {
+				a.emit(domain.TelemetryEvent{Category: "reasoning", Name: "agent.reasoning", Phase: "progress", Message: text, SessionID: sessionID, ParentID: parentID})
+			} else {
+				a.reasoningBuf.WriteString(text)
+			}
 		case "input_json_delta":
 			a.appendToolJSON(stringValue(delta["partial_json"]))
 			// Accumulate in memory only; emit once on content_block_stop.
@@ -469,8 +496,12 @@ func (a *protocolAdapter) handleCodexJSON(raw map[string]any) {
 		switch itemType {
 		case "command_execution", "mcp_tool_call", "tool_call":
 			name := stringValue(item["command"])
-			if name == "" {
-				name = stringValue(item["name"])
+			var shellCommand string
+			if itemType == "command_execution" {
+				shellCommand = name
+				name = "Shell"
+			} else {
+				name = firstNonEmpty(name, stringValue(item["name"]), stringValue(item["tool"]))
 			}
 			if isSubmitGateToolName(name) {
 				a.snapshotPreGateCitedOutput()
@@ -482,8 +513,16 @@ func (a *protocolAdapter) handleCodexJSON(raw map[string]any) {
 				msg = summarizeToolResult(name, !success, out)
 			}
 			e := domain.TelemetryEvent{Category: "tool", Name: "tool.call", Phase: phase, Message: msg, SessionID: session, ToolCallID: id, Attributes: map[string]any{"status": item["status"], "exitCode": item["exit_code"]}}
+			if shellCommand != "" {
+				// Every command is now named Shell. Keep a short copy of the
+				// command as the call target, like Claude's Bash input, so tool
+				// traces still tell different commands apart.
+				e.Attributes["command"] = clipToolMsg(shellCommand)
+			}
 			if phase == "finish" {
-				e.Tool = &domain.ToolObservation{Name: name, Operation: itemType, CallID: id, Success: &success}
+				e.Tool = &domain.ToolObservation{Name: name, Command: shellCommand, Operation: itemType, CallID: id, Success: &success}
+			} else if itemType == "command_execution" {
+				e.Tool = &domain.ToolObservation{Name: name, Operation: e.Name, CallID: id}
 			}
 			a.emit(e)
 		case "agent_message":
