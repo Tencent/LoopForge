@@ -95,7 +95,7 @@ func TestAgentNodeLogsFeishuBotOnly(t *testing.T) {
 	if err := s.PutAgent(domain.AgentDefinition{ID: "feishu-agent", Name: "feishu-agent", ExecutorID: "mock"}); err != nil {
 		t.Fatal(err)
 	}
-	wf := domain.WorkflowDefinition{ID: "feishu-wf", Name: "Feishu", SandboxProfileID: "local",
+	wf := domain.WorkflowDefinition{ID: "feishu-wf", Name: "Feishu", SandboxProfileID: "test-native",
 		Nodes: []domain.WorkflowNode{{ID: "agent", Name: "Agent", Type: "agent", AgentID: "feishu-agent", ExecutorID: "mock", MaxAttempts: 1}}}
 	if err := s.PutWorkflow(wf); err != nil {
 		t.Fatal(err)

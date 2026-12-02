@@ -5,7 +5,7 @@
 
 ## 1. 目标与非目标
 
-目标：SOP 在人工验收前，把「需求 × 仓库」的工作分支部署成一套隔离的 `docker compose` 项目，审批人在浏览器里打开真实运行的应用；需求的 MR 合并/关闭或需求结束时自动销毁。
+目标：LOOP 在人工验收前，把「需求 × 仓库」的工作分支部署成一套隔离的 `docker compose` 项目，审批人在浏览器里打开真实运行的应用；需求的 MR 合并/关闭或需求结束时自动销毁。
 
 非目标（本期不做）：闲置自动停机（只记录最后访问时间）、HTTPS/正式域名、多台预览主机调度、registry 镜像归档、预览截图。
 
@@ -77,7 +77,7 @@ preview_teardown：`down -v --remove-orphans --rmi local`、删路由并 reload�
 
 - 配置：「执行机器」页设为预览主机（§9），或 `AGENTFLOW_COMPOSE_PREVIEW_RUNNER_ID`、`AGENTFLOW_COMPOSE_PREVIEW_BASE_URL`、`AGENTFLOW_COMPOSE_PREVIEW_SECRET`（任一设置时以环境变量为准）。缺任一项则功能关闭，compose 预览节点直接失败并说明缺什么。
 - 数据：`PreviewsRepo` 新增 `preview_environments` 表：`id`(envId)、`project_id`、`issue_id`、`repository_id`、`runner_id`、`last_run_id`、`branch`、`sha`、`status`(deploying/ready/failed/destroying/destroyed)、`url`、`admin_password`、`last_error`、`deployed_at`、`destroyed_at`、`created_at`、`updated_at`。按仓库约定补 `migrations/NNN_*.sql`。
-- SOP 接入：`PreviewContract.Kind` 新增 `compose`（可选 `composeFile`）。启用后，复用现有合成预览节点的插入位置，节点执行改为：对 run 绑定的每个含 compose 文件的仓库，确保工作分支当前提交已推到远端，然后派发 `preview_deploy` 并等待；全部成功 → 节点成功并把 URL 写入节点输出；任一失败 → 节点失败（可重试）。仓库里没有 compose 文件 → 跳过该仓库并在日志说明。
+- LOOP 接入：`PreviewContract.Kind` 新增 `compose`（可选 `composeFile`）。启用后，复用现有合成预览节点的插入位置，节点执行改为：对 run 绑定的每个含 compose 文件的仓库，确保工作分支当前提交已推到远端，然后派发 `preview_deploy` 并等待；全部成功 → 节点成功并把 URL 写入节点输出；任一失败 → 节点失败（可重试）。仓库里没有 compose 文件 → 跳过该仓库并在日志说明。
 - 销毁触发：需求 MR 合并或关闭（`tracker/mr_delivery_sync.go` 观察到状态变化时）、需求转为 done/cancelled/closed、手动 `DELETE /api/preview-envs/:id`。销毁走 `preview_teardown`，成功后标记 destroyed。
 - API（写进 OpenAPI，handler 新建 `previewEnvHandlers`）：`GET /api/runs/:id/preview-envs`、`GET /api/issues/:id/preview-envs`、`POST /api/preview-envs/:id/ticket`、`DELETE /api/preview-envs/:id`。
 - Studio：run 详情与需求详情里显示预览环境卡片（状态、SHA、管理员账号密码、「打开预览」按钮 → ticket → 新标签页打开）。

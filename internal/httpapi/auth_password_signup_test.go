@@ -321,8 +321,8 @@ func TestFirstAccountCountsAllUsers(t *testing.T) {
 		if cb := v.feishuSignIn("good-first"); cb.Code != http.StatusFound {
 			t.Fatalf("first feishu sign-in: %d %s", cb.Code, cb.Body.String())
 		}
-		if v.s.LocalAccountCount() != 0 || v.s.UserCount() != 1 {
-			t.Fatalf("users=%d local=%d", v.s.UserCount(), v.s.LocalAccountCount())
+		if local, _ := v.s.LocalAccountCount(); local != 0 || v.s.UserCount() != 1 {
+			t.Fatalf("users=%d local=%d", v.s.UserCount(), local)
 		}
 		if setup := v.setup(); setup["needsSetup"] != false {
 			t.Fatalf("feishu-only deployment needs no setup: %v", setup)

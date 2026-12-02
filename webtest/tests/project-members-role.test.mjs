@@ -82,7 +82,7 @@ test('project settings keep and change member roles', async (t) => {
     renderProjectDetail({force:true});
   `);
   const form = app.document.querySelector('#projectAdminForm');
-  assert.match(form.textContent, /查看者只能查看/);
+  assert.match(form.textContent, /只读成员只能查看/);
   const roles = [...form.querySelectorAll('#memberRows select.member-role')];
   assert.deepEqual(roles.map(s => s.value), ['viewer', 'member']);
   roles[1].value = 'maintainer';

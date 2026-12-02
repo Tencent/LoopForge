@@ -281,6 +281,12 @@ func (h *authHandlers) authCurrent(c *gin.Context) {
 	// 3. 兜底为访客身份，附带登录跳转链接 loginUrl
 	returnURL := h.getReturnURL(r)
 	loginURL := h.getAuthClient().LoginURL(returnURL)
+	if u, err := url.Parse(returnURL); loginURL == "/login.html" && err == nil && strings.Trim(u.Path, "/") != "" {
+		// Fork: the password/Feishu login page returns to the page that sent
+		// the user there (Bot binding links), so a Feishu login completes an
+		// upstream Bot binding without reopening the chat link.
+		loginURL += "?return_url=" + url.QueryEscape(returnURL)
+	}
 	c.JSON(http.StatusOK, map[string]any{
 		"user":         auth.FallbackGuestUser(),
 		"loginUrl":     loginURL,

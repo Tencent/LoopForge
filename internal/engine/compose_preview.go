@@ -228,7 +228,7 @@ func (e *Engine) executeComposePreviewNode(ctx context.Context, runID string, no
 	var heads []domain.RunnerWorkBranchHead
 	if len(composePreviewRepositories(run)) > 0 {
 		if WorkspaceRunID(run) != run.ID {
-			fail(errors.New("「部署预览环境」不能放在子 SOP 里：子 SOP 共享父任务的工作区，请把预览节点放到父 SOP 中所有改代码节点之后"))
+			fail(errors.New("「部署预览环境」不能放在子 LOOP 里：子 LOOP 共享父任务的工作区，请把预览节点放到父 LOOP 中所有改代码节点之后"))
 			return
 		}
 		identity := resolveGitIdentity(e.repo, run.ExecutionContext.ResponsibleUserID)

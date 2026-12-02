@@ -167,8 +167,15 @@ func escapeNUL(b []byte, isJSON bool) []byte {
 }
 
 func (d pgDialector) DataTypeOf(field *schema.Field) string {
-	if strings.EqualFold(string(field.DataType), "json") {
+	switch strings.ToLower(string(field.DataType)) {
+	case "json":
 		return "jsonb"
+	case "tinytext", "mediumtext", "longtext":
+		// MySQL caps text and blob at 64 KiB, so models size large columns
+		// with medium*/long* types; PostgreSQL text and bytea are unbounded.
+		return "text"
+	case "tinyblob", "mediumblob", "longblob":
+		return "bytea"
 	}
 	return d.Dialector.DataTypeOf(field)
 }

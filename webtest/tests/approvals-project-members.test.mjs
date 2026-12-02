@@ -15,7 +15,7 @@ test('approval inbox lists project members\' gates, grouped, and viewers read on
   t.after(app.close);
   const runs = [gate('mine', 'shop', 7), gate('teammate', 'shop', 8), gate('viewed', 'docs', 8), gate('foreign', 'other', 8)];
   app.evaluate(`
-    state.currentUser={id:7,loginName:'chenxi'};state.projectFilter='';
+    state.currentUser={id:7,loginName:'chenxi'};state.authRequired=true;state.projectFilter='';
     state.data.projects=[
       {id:'shop',ownerId:1,members:[{userId:7,role:'member'},{userId:8,role:'member'}]},
       {id:'docs',ownerId:1,members:[{userId:7,role:'viewer'}]},
@@ -31,7 +31,7 @@ test('approval inbox lists project members\' gates, grouped, and viewers read on
   assert.ok(cards[1].querySelector('[data-approve]'), 'members can approve a teammate\'s gate');
   assert.ok(cards[2].classList.contains('is-readonly'));
   assert.equal(cards[2].querySelector('[data-approve],[data-reject],[data-cancel-run]'), null, 'viewers cannot act');
-  assert.match(cards[2].textContent, /只能查看/);
+  assert.match(cards[2].textContent, /只读成员/);
   // The badge and the stats count what the user can act on.
   assert.equal(app.document.querySelector('#approvalNavBadge').textContent, '2');
   assert.match(app.document.querySelector('#approvalStats').textContent, /2 条待确认.*1 条仅可查看/);

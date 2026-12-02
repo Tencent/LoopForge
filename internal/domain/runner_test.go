@@ -1,6 +1,35 @@
 package domain
 
-import "testing"
+import (
+	"encoding/json"
+	"reflect"
+	"testing"
+)
+
+func TestFrozenNativeSandboxCarriesLegacyEnvironmentVariables(t *testing.T) {
+	for _, driver := range []string{"native", "seatbelt", "bwrap", "docker", "local"} {
+		t.Run(driver, func(t *testing.T) {
+			raw := `{
+				"profile":{"driver":"` + driver + `","environment":{"HTTPS_PROXY":"inline"}},
+				"environment":{"id":"tools","variables":{
+					"JAVA_HOME":"/opt/java","HTTPS_PROXY":"legacy","PATH":"old-path",
+					"BIN":"${PREFIX}/bin","LIB":"$AGENTFLOW_ENVIRONMENT_ROOT/lib"
+				},"installScript":"old script"}
+			}`
+			var spec RunnerSandboxSpec
+			if err := json.Unmarshal([]byte(raw), &spec); err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]string{"HTTPS_PROXY": "inline"}
+			if driver == "native" || driver == "seatbelt" || driver == "bwrap" {
+				want["JAVA_HOME"] = "/opt/java"
+			}
+			if !reflect.DeepEqual(spec.Profile.Environment, want) {
+				t.Fatalf("environment = %v, want %v", spec.Profile.Environment, want)
+			}
+		})
+	}
+}
 
 // TestPublicRunnerTaskScrubsMultiRepositoryTokens verifies that management
 // responses strip GitToken from every repository entry (legacy single field
@@ -109,6 +138,22 @@ func TestRunnerSupportsConversationCLIWithInterruptibleSnapshots(t *testing.T) {
 	}
 }
 
+func TestRunnerSupportsConversationSOPWorkspaceWithNestedCheckouts(t *testing.T) {
+	for version, want := range map[string]bool{"0.12.2": false, "0.12.3": true, "0.13.0": true} {
+		if got := (Runner{RunnerVersion: version}).SupportsConversationSOPWorkspace(); got != want {
+			t.Errorf("SupportsConversationSOPWorkspace(%q) = %v, want %v", version, got, want)
+		}
+	}
+}
+
+func TestRunnerSupportsEvolutionReplayDisableBrowser(t *testing.T) {
+	for version, want := range map[string]bool{"": false, "dev": false, "0.13.0": false, "0.13.1": true, "v0.13.1": true, "0.14.0": false, "0.15.0": true} {
+		if got := (Runner{RunnerVersion: version}).SupportsEvolutionReplayDisableBrowser(); got != want {
+			t.Errorf("SupportsEvolutionReplayDisableBrowser(%q) = %v, want %v", version, got, want)
+		}
+	}
+}
+
 func TestRunnerSupportsCreateNewWorkBranch(t *testing.T) {
 	for version, want := range map[string]bool{
 		"": false, "dev": false, "0.9.0": false, "0.9.1": true, "0.10.0": true, "1.0.0": true,
@@ -167,5 +212,55 @@ func TestRunnerSupportsFeishuAboveUpstreamVersions(t *testing.T) {
 	}
 	if !versionAtLeast(RunnerVersionFeishu, "0.14.0") || !versionAtLeast(RunnerVersionSessionReclaim, RunnerVersionFeishu) {
 		t.Fatal("fork runner versions must stay at or above 0.14.0 in capability order")
+	}
+}
+
+// Fork runners 0.14.x predate the upstream v0.4.3 sync: they keep the fork
+// capabilities but none of upstream's 0.12–0.13 ones. The synced runner
+// (RunnerVersionUpstreamSync) has both.
+func TestPreSyncForkRunnersLackUpstreamCapabilities(t *testing.T) {
+	type caps struct{ repoCache, projectCreds, plainHTTP, sopWorkspace, limits, artifacts, replay, privileged, codebuddyURL, feishu, compose bool }
+	check := func(version string) caps {
+		r := Runner{RunnerVersion: version}
+		return caps{
+			repoCache: versionAtLeast(version, RunnerVersionRepositoryCache), projectCreds: r.SupportsProjectCredentials(),
+			plainHTTP: r.SupportsGitPlainHTTP(), sopWorkspace: r.SupportsConversationSOPWorkspace(),
+			limits: r.SupportsDockerSandboxLimits(), artifacts: r.SupportsArtifactTransfer(),
+			replay: r.SupportsEvolutionReplayDisableBrowser(), privileged: r.SupportsPrivilegedSandboxSettings(),
+			codebuddyURL: r.SupportsCodeBuddyBaseURL(), feishu: r.SupportsFeishu(), compose: r.SupportsComposePreview(),
+		}
+	}
+	none := caps{codebuddyURL: true}
+	for _, version := range []string{"0.14.0", "0.14.1", "v0.14.2", "0.14.9"} {
+		got := check(version)
+		want := none
+		want.feishu = true
+		want.compose = version != "0.14.0" && version != "0.14.1"
+		if got != want {
+			t.Errorf("%s: got %+v, want %+v", version, got, want)
+		}
+	}
+	for _, version := range []string{"0.11.3", "0.11.4"} {
+		if got, want := check(version), (caps{codebuddyURL: true, feishu: true}); got != want {
+			t.Errorf("%s: got %+v, want %+v", version, got, want)
+		}
+	}
+	all := caps{true, true, true, true, true, true, true, true, true, true, true}
+	if got := check(RunnerVersionUpstreamSync); got != all {
+		t.Errorf("%s: got %+v, want every capability", RunnerVersionUpstreamSync, got)
+	}
+	if got := check("0.13.2"); got.feishu || got.compose || !got.privileged {
+		t.Errorf("upstream 0.13.2: got %+v", got)
+	}
+	if !versionAtLeast(RunnerVersionUpstreamSync, RunnerVersionComposePreview) || !versionAtLeast(RunnerVersionUpstreamSync, RunnerVersionPrivilegedSandbox) {
+		t.Fatal("the synced runner version must stay above every capability threshold")
+	}
+}
+
+func TestPublicRunnerReportsPrivilegedSandboxSupport(t *testing.T) {
+	for version, want := range map[string]bool{"0.14.2": false, "0.13.2": true, RunnerVersionUpstreamSync: true, "0.11.4": false} {
+		if got := PublicRunner(Runner{RunnerVersion: version}).PrivilegedSandboxSupported; got != want {
+			t.Errorf("%s: privilegedSandboxSupported = %v, want %v", version, got, want)
+		}
 	}
 }

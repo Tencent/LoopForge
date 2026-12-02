@@ -8,13 +8,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"time"
 )
 
 func (e *Engine) execute(ctx context.Context, runID string) {
-	r, ok := e.repo.RunState(runID)
+	r, ok := e.repo.RunProgress(runID)
 	if !ok || r.IsWorkspace() || r.HistoricalGroup() || r.Status == "queued" || r.AdmissionState == "unstarted" {
 		e.clearRunning(runID)
 		return
@@ -26,6 +27,13 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 		}
 		e.clearRunning(runID)
 		return
+	}
+	if r.ExecutionContext.IsEvolutionReplay() {
+		if err := e.validateEvolutionReplayDefinition(workflowForRun(e.repo, r), r.RepositoryContexts()); err != nil {
+			e.finishAt(runID, r.Generation, "failed", err.Error())
+			e.clearRunning(runID)
+			return
+		}
 	}
 	generation := r.Generation
 	ctx, cancel := context.WithCancel(ctx)
@@ -70,6 +78,12 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 		cancel()
 		nodesWG.Wait()
 	}
+	var prepareWorkspace func() error
+	if borrowsConversationWorkspace(r) {
+		prepareWorkspace = sync.OnceValue(func() error {
+			return e.prepareBorrowedConversationWorkspace(ctx, r)
+		})
+	}
 	defer func() {
 		cancel()
 		nodesWG.Wait()
@@ -87,7 +101,7 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 			return
 		default:
 		}
-		r, ok := e.repo.RunState(runID)
+		r, ok := e.repo.RunProgress(runID)
 		if !ok || domain.TerminalRunStatus(r.Status) || r.IsWorkspace() || r.HistoricalGroup() {
 			return
 		}
@@ -180,7 +194,7 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 					default:
 					}
 				}()
-				e.executeNode(ctx, runID, wf, node)
+				e.executeNode(ctx, runID, wf, node, prepareWorkspace)
 			}()
 		}
 	}
@@ -293,6 +307,11 @@ func (e *Engine) bindDockerWorkspace(ctx context.Context, runID, nodeID string, 
 		e.flushAllObservations()
 	}
 	started := time.Now()
+	if sb.activeExecutions.Load() == 0 {
+		if err := runtime.RefreshWorkspaceGitTools(ctx, sb); err != nil {
+			return err
+		}
+	}
 	if err := sb.BindWorkspace(ctx); err != nil {
 		return err
 	}
@@ -316,8 +335,8 @@ func dockerfileID(snap *domain.RunnerSandboxSpec) string {
 	return snap.Dockerfile.ID
 }
 
-func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.WorkflowDefinition, node domain.WorkflowNode) {
-	currentLease, ok := e.repo.RunState(runID)
+func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.WorkflowDefinition, node domain.WorkflowNode, prepareWorkspace ...func() error) {
+	currentLease, ok := e.repo.RunProgress(runID)
 	if !ok || !e.ownsRun(currentLease) {
 		return
 	}
@@ -378,6 +397,18 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			return
 		}
 	}
+	if currentLease.ExecutionContext.IsEvolutionReplay() {
+		if err := e.validateEvolutionReplayDefinition(wf, currentLease.RepositoryContexts()); err != nil {
+			failNode(err, false)
+			return
+		}
+	}
+	if len(prepareWorkspace) > 0 && prepareWorkspace[0] != nil && node.Type != "approval" {
+		if err := prepareWorkspace[0](); err != nil {
+			failNode(fmt.Errorf("准备对话工作区：%w", err), false)
+			return
+		}
+	}
 	if node.Type == "sop" {
 		e.executeSOPNode(ctx, runID, wf, node, executionAttempt, executionGeneration)
 		return
@@ -401,7 +432,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			return
 		}
 		reason := "等待人工批准"
-		if r, ok := e.repo.RunState(runID); ok {
+		if r, ok := e.repo.RunProgress(runID); ok {
 			if why := domain.ApprovalWaitReason(r, node.ID); why != "" {
 				reason += "：" + why
 			}
@@ -414,7 +445,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		e.executeComposePreviewNode(ctx, runID, node, executionAttempt, executionGeneration)
 		return
 	}
-	current, _ := e.repo.RunState(runID)
+	current, _ := e.repo.RunProgress(runID)
 	current, err := e.bindPoolRunner(ctx, current, node.ID)
 	if err != nil {
 		failNode(err, false)
@@ -436,6 +467,32 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			failNode(fmt.Errorf("sandbox profile %q not found", wf.SandboxProfileID), nodeRejects(node))
 			return
 		}
+	}
+	if err := domain.ValidateFrozenSandbox(profile); err != nil {
+		failNode(err, false)
+		return
+	}
+	executionRunner := e.defaultExecutionRunner(current)
+	if err := e.requireProjectCredentialRunner(current.WorkflowSnapshot, executionRunner); err != nil {
+		failNode(err, false)
+		return
+	}
+	var projectCredentialNote string
+	if len(current.WorkflowSnapshot.ProjectCredentialIDs) > 0 {
+		names, err := e.repo.ProjectCredentialVariableNames(ctx, current.ExecutionContext.ProjectID, current.WorkflowSnapshot.ProjectCredentialIDs)
+		if err != nil {
+			failNode(err, false)
+			return
+		}
+		projectCredentialNote = "\n\n项目凭据的环境变量为 " + strings.Join(names, "、") + "。访问对应服务时从进程环境读取，避免输出变量值。"
+	}
+	if executionRunner == "" {
+		env, err := e.ResolveRunProjectCredentialEnv(ctx, current)
+		if err != nil {
+			failNode(err, false)
+			return
+		}
+		ctx = runtime.WithProjectCredentialEnv(ctx, env)
 	}
 	requirements, err := workflowSandboxRequirements(e.repo, wf)
 	if err != nil {
@@ -461,7 +518,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	// plane keeps only a local staging workspace for prompt/materialization and
 	// artifact handoff; creating Docker here would put isolation on the wrong
 	// host and leave the runner CLI outside it.
-	if e.defaultExecutionRunner(current) != "" {
+	if executionRunner != "" {
 		acquireProfile = domain.SandboxProfile{ID: profile.ID + "-runner-staging", Name: profile.Name + " staging", Driver: "local"}
 	}
 	sb, created, err := e.acquireRunEnvironment(ctx, current, acquireProfile, requirements, func() {
@@ -505,7 +562,20 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		}
 		return sb.Exec(ctx, spec, gateSink)
 	}
-	current, _ = e.repo.RunState(runID)
+	current, _ = e.repo.RunProgress(runID)
+	runnerID := e.defaultExecutionRunner(current)
+	runner, runnerFound := e.repo.Runner(runnerID)
+	legacyRunner := runnerID != "" && !runner.SupportsArtifactTransfer()
+	if legacyRunner {
+		var ok bool
+		current, ok = e.repo.RunState(runID)
+		if !ok {
+			failNode(errors.New("读取旧版执行机器所需的产物归档失败"), false)
+			return
+		}
+	} else {
+		e.loadHandoffText(&current, wf, node.ID)
+	}
 	gitCredentials := sb.credentialSnapshot()
 	gitTok := gitCredentials.GitHTTPCredentials["github.com"].Token
 	ctx = withRunGitCredentials(ctx, sb.credentialSnapshot())
@@ -516,15 +586,19 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	// A runner that integrates on its own checkout needs nothing from a
 	// control-plane clone, so none is made.
 	stagingCheckout := true
-	if runner, ok := e.repo.Runner(e.defaultExecutionRunner(current)); ok && runner.SupportsIntegrate() {
-		stagingCheckout = false
+	if runnerID != "" {
+		stagingCheckout = !current.UsesConversationWorkspace() && !runner.SupportsIntegrate()
+	}
+	checkoutCtx := runtime.WithRepositoryCacheIn(ctx, sb.Unwrap())
+	if current.UsesConversationWorkspace() {
+		checkoutCtx = runtime.WithSandboxGit(ctx, sb.Unwrap(), gitCredentials)
 	}
 	repositoryFallback := ""
 	if err := sb.prepareRepositoriesOnce(func() error {
 		if !stagingCheckout {
 			return nil
 		}
-		if err := prepareRepositories(ctx, sb.Workspace(), current.RepositoryContexts()); err != nil {
+		if err := prepareRepositories(checkoutCtx, sb.Workspace(), current.RepositoryContexts(), current.UsesConversationWorkspace()); err != nil {
 			return explainGitAuthFailure(fmt.Errorf("repository checkout: %w", err), strings.TrimSpace(gitTok) != "" || len(gitCredentials.GitHTTPCredentials) > 0)
 		}
 		for _, rc := range current.RepositoryContexts() {
@@ -532,7 +606,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		}
 		return nil
 	}); err != nil {
-		if ctx.Err() != nil || !firstRepositoryAgent(wf, node) {
+		if ctx.Err() != nil || errors.Is(err, gitwork.ErrWorkBranchExists) || !firstRepositoryAgent(wf, node) {
 			failNode(err, nodeRejects(node))
 			return
 		}
@@ -548,17 +622,25 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	}
 	var reported *reportedOutputs
 	artifactContext := ""
-	if runner, ok := e.repo.Runner(e.defaultExecutionRunner(current)); ok && runner.SupportsReportedOutputs() {
+	if runnerFound && runner.SupportsReportedOutputs() {
 		var inputs []domain.RunnerInputFile
-		artifactContext, inputs = runnerArtifactInputs(wf, node, current)
+		artifactContext, inputs = runnerArtifactInputs(wf, node, current, runner.SupportsArtifactTransfer())
 		reported = sb.beginReportedOutputs(node.ID, inputs)
+		reported.transfer = runner.SupportsArtifactTransfer()
+		reported.openBlob = func(id string) (io.ReadCloser, error) {
+			_, body, err := e.repo.OpenArtifactBlob(ctx, runID, id)
+			return body, err
+		}
 		defer sb.endReportedOutputs(node.ID)
 	} else {
 		if err := runtime.EnsureControlRoot(sb.Workspace()); err != nil {
 			failNode(fmt.Errorf("prepare AgentFlow control root: %w", err), nodeRejects(node))
 			return
 		}
-		artifactContext, err = materializeInputs(sb.Workspace(), wf, node, current)
+		artifactContext, err = materializeInputs(sb.Workspace(), wf, node, current, func(id string) (io.ReadCloser, error) {
+			_, body, err := e.repo.OpenArtifactContent(ctx, runID, id)
+			return body, err
+		})
 		if err != nil {
 			failNode(fmt.Errorf("artifact handoff: %w", err), nodeRejects(node))
 			return
@@ -572,12 +654,17 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		e.observe(runID, node.ID, domain.TelemetryEvent{Category: "artifact", Name: "artifact.inputs.materialized", Phase: "finish", Message: artifactContext})
 	}
 	if reported == nil {
-		if _, err := runtime.RestoreMissingWorkspaceArtifacts(sb.Workspace(), e.legacyArchivedWorkspaceFiles(current, node.ID)); err != nil {
+		if err := e.restoreLocalArchivedOutputs(ctx, sb.Workspace(), current, node.ID); err != nil {
 			failNode(fmt.Errorf("restore archived outputs: %w", err), nodeRejects(node))
 			return
 		}
 	}
-	var outputs nodeOutputs = workspaceOutputs(sb.Workspace())
+	var outputs nodeOutputs = archivedWorkspaceOutputs{
+		workspaceOutputs: workspaceOutputs(sb.Workspace()),
+		save: func(id string, file io.Reader) (domain.ArtifactBlob, error) {
+			return e.repo.SaveArtifactBlob(ctx, runID, id, file)
+		},
+	}
 	retroWorkspace := sb.Workspace()
 	if reported != nil {
 		outputs = reported
@@ -618,6 +705,8 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	}
 	// The environment is ready and this node's inputs are in place; parallel
 	// branches execute from here on without holding the environment lock.
+	sb.activeExecutions.Add(1)
+	defer sb.activeExecutions.Add(-1)
 	if repositoryFallback == "" {
 		preparing = false
 		sb.nodeMu.Unlock()
@@ -629,7 +718,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			return nil
 		}
 		if e.defaultExecutionRunner(current) == "" {
-			if err := runtime.VerifyGitPreparation(ctx, sb.Workspace(), current.RepositoryContexts()); err != nil {
+			if err := runtime.VerifyGitPreparation(checkoutCtx, sb.Workspace(), current.RepositoryContexts()); err != nil {
 				return fmt.Errorf("Agent 仓库准备兜底校验失败: %w", err)
 			}
 		}
@@ -643,8 +732,6 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		e.observe(runID, node.ID, domain.TelemetryEvent{Category: "sandbox", Name: "repository.preparation.recovered", Phase: "finish", Message: "Agent 已完成仓库准备，冻结仓库和工作分支校验通过"})
 		return nil
 	}
-	sb.activeExecutions.Add(1)
-	defer sb.activeExecutions.Add(-1)
 	var output string
 	defaultFailure := "fail"
 	if nodeRejects(node) {
@@ -679,7 +766,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			rawOutput, runErr := executeForTargets(current, node.ExecutionScope, func(target executionTarget) (string, error) {
 				bound := bindExecutionTarget(command, target)
 				targetSink := executionTargetSink(sink, target)
-				scriptAssets := e.resolveScriptMCPAssets(current.ExecutionContext.ProjectID, current.ExecutionContext.ResponsibleUserID)
+				scriptAssets := e.resolveRunScriptMCPAssets(current)
 				if execMachine := e.defaultExecutionRunner(current); execMachine != "" {
 					workspace := runnerWorkspaceRel(current, node.ID)
 					return e.dispatchRunnerScript(ctx, execMachine, current, node.ID, workspace, "shell", bound, target.directory(), effectiveNode.ArtifactOutputs, sb, sb.credentialSnapshot().GitHTTPCredentials["github.com"].Token, sb.credentialSnapshot().GitUserName, sb.credentialSnapshot().GitUserEmail, scriptAssets, targetSink)
@@ -721,13 +808,14 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			return rawOutput, runErr
 		}
 	default:
-		// SOP agents submit a terminal decision for routing.
+		// LOOP agents submit a terminal decision for routing.
 		requiresSubmit = true
 		agent, found := workflowAgent(e.repo, wf, node.AgentID)
 		if !found {
 			err = fmt.Errorf("agent %q not found", node.AgentID)
 			break
 		}
+		agent = applyReplayAgent(e.repo, agent, current)
 		ex, errResolve := workflowNodeExecutor(e.repo, wf, node, agent)
 		if errResolve != nil {
 			err = errResolve
@@ -756,7 +844,10 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			if reported != nil {
 				reported.reset()
 			}
-			current, _ := e.repo.RunState(runID)
+			current, _ := e.repo.RunProgress(runID)
+			if legacyRunner {
+				current, _ = e.repo.RunState(runID)
+			}
 			invocationSeq++
 			attempt := 1
 			resumeSessionID := ""
@@ -798,6 +889,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			if repositoryFallback != "" {
 				prompt = runtime.GitPreparationFallbackPrompt(current.RepositoryContexts(), repositoryFallback) + prompt
 			}
+			prompt += projectCredentialNote
 			if current.ExecutionContext.SharedScheduleID != "" {
 				version, assetErr := e.repo.SharedScheduleVersion(current.ExecutionContext.SharedScheduleID, current.ExecutionContext.SharedScheduleVersion)
 				if assetErr != nil {
@@ -808,6 +900,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				}
 			}
 			assets := e.resolveAssets(agent, current.ExecutionContext.ProjectID, wf.ID, current.ExecutionContext.ResponsibleUserID)
+			applyReplayAssets(e.repo, &assets, current)
 			warnMCPSkipped := func(message string) {
 				sink(domain.TelemetryEvent{Category: "mcp", Name: "mcp.skipped", Phase: "start", Level: "warn", Message: message})
 			}
@@ -818,6 +911,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				sink(domain.TelemetryEvent{Category: "credential", Name: "feishu.bot_only", Phase: "start", Level: "warn", Message: notice})
 			}
 			options := runtime.InvocationOptions{RunID: runID, NodeID: node.ID, ResumeSessionID: resumeSessionID, Repositories: current.RepositoryContexts()}
+			options.DisableBrowser = current.ExecutionContext.IsEvolutionReplay()
 			if requiresSubmit {
 				options.GateResultPath = gateResultPath(nodeControlKey(current, node.ID), attempt)
 			}
@@ -904,7 +998,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					}
 				}
 				e.flushAllObservations()
-				resumable, _ := e.repo.RunState(runID)
+				resumable, _ := e.repo.RunProgress(runID)
 				sessionID := ""
 				if nr := resumable.Nodes[node.ID]; nr != nil {
 					sessionID = strings.TrimSpace(nr.SessionID)
@@ -961,7 +1055,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			err = completeRepositoryFallback()
 		}
 		if err == nil {
-			live, _ := e.repo.RunState(runID)
+			live, _ := e.repo.RunProgress(runID)
 			var recovered []string
 			if reported != nil {
 				recovered = reported.takeRecovered()
@@ -984,7 +1078,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					continue
 				}
 				if strings.EqualFold(gate.Mode, domain.VerificationModeMR) {
-					live, _ := e.repo.RunState(runID)
+					live, _ := e.repo.RunProgress(runID)
 					mrErr := e.verifyRunMRs(live, gitTok, func(rc domain.RepositoryContext) (pushedWork, error) {
 						target := executionTarget{Scope: domain.ExecutionScopeRepositories, Repository: &rc}
 						out, execErr := gateExec(mrPendingCommand, target, executionTargetSink(func(event domain.TelemetryEvent) {
@@ -1047,7 +1141,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				}
 			}
 		}
-		if err == nil || iteration == maxIterations || ctx.Err() != nil {
+		if err == nil || iteration == maxIterations || ctx.Err() != nil || isArtifactHandoffFailure(err) {
 			break
 		}
 		if failedAction != "loop" {
@@ -1064,6 +1158,10 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			if ctx.Err() == nil {
 				e.requeueInterruptedNode(runID, node.ID, executionAttempt, executionGeneration)
 			}
+			return
+		}
+		if isArtifactHandoffFailure(err) {
+			failNode(err, false)
 			return
 		}
 		if isMaxTurnsErr(err) {
@@ -1118,20 +1216,24 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			continue
 		}
 	}
-	current, _ = e.repo.RunState(runID)
-	artifacts, err := collectArtifactsMode(outputs, current, effectiveNode, output, false)
+	current, _ = e.repo.RunProgress(runID)
+	artifacts, err := collectArtifactsMode(outputs, current, effectiveNode, output, false, func(warning string) {
+		sink(domain.TelemetryEvent{Category: "artifact", Name: "artifact.optional.skipped", Phase: "finish", Level: "warn", Message: warning})
+	})
 	if err != nil {
-		failNode(fmt.Errorf("artifact contract: %w", err), nodeRejects(node))
+		failNode(fmt.Errorf("artifact contract: %w", err), nodeRejects(node) && !isArtifactHandoffFailure(err))
 		return
 	}
 	if !shouldCommitNodeOutcome(current, current.Nodes[node.ID], executionGeneration, executionAttempt, true) {
 		return
 	}
-	e.updateRun(runID, func(r *domain.Run) {
+	var outcomeNode *domain.NodeRun
+	commit := func(r *domain.Run) {
 		nr := r.Nodes[node.ID]
 		if !shouldCommitNodeOutcome(*r, nr, executionGeneration, executionAttempt, true) {
 			return
 		}
+		outcomeNode = nr
 		r.Artifacts = append(r.Artifacts, artifacts...)
 		nr.Output = output
 		nr.Error = ""
@@ -1144,7 +1246,34 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			nr.FinishedAt = time.Now().UTC()
 			e.event(r, node.ID, "node.succeeded", node.Name+" 已完成")
 		}
-	})
+	}
+	commitErr := e.updateRunErr(runID, commit)
+	if commitErr != nil && outcomeNode != nil && ctx.Err() == nil && !errors.Is(commitErr, repo.ErrRunLeaseLost) {
+		required := requiredNodeArtifacts(effectiveNode, artifacts)
+		if len(required) < len(artifacts) {
+			cause := commitErr
+			artifacts = required
+			outcomeNode = nil
+			commitErr = e.updateRunErr(runID, commit)
+			if commitErr == nil && outcomeNode != nil {
+				sink(domain.TelemetryEvent{Category: "artifact", Name: "artifact.optional.skipped", Phase: "finish", Level: "warn",
+					Message: fmt.Sprintf("可选产物归档失败，必需产物和节点终态已保存：%v", cause)})
+			}
+		}
+	}
+	if outcomeNode == nil {
+		return
+	}
+	if commitErr != nil {
+		if ctx.Err() == nil && !errors.Is(commitErr, repo.ErrRunLeaseLost) {
+			failure := fmt.Errorf("%w：%w", errNodeArtifactCommit, commitErr)
+			e.observe(runID, node.ID, domain.TelemetryEvent{
+				Category: "orchestration", Name: "node.commit.failed", Phase: "finish", Level: "error", Message: failure.Error(),
+			})
+			e.nodeFailedAt(runID, node, outcomeNode.Attempt, executionGeneration, failure, false)
+		}
+		return
+	}
 	for _, artifact := range artifacts {
 		e.observe(runID, node.ID, domain.TelemetryEvent{Category: "artifact", Name: "artifact.published", Phase: "finish", Message: artifact.Name, Attributes: map[string]any{"artifactId": artifact.ID, "path": artifact.Path, "mediaType": artifact.MediaType, "size": artifact.Size, "sha256": artifact.SHA256}})
 	}

@@ -253,7 +253,7 @@ func TestWorkbenchReferencesAndUploads(t *testing.T) {
 			{Type: "run", ID: run.ID}, {Type: "issue", ID: "cva-wb-i"},
 		}}},
 	}
-	if err := h.prepareWorkbenchContext(c, &runReq, owner); err != nil || !strings.Contains(runReq.contextText, "当前 SOP 运行") {
+	if err := h.prepareWorkbenchContext(c, &runReq, owner); err != nil || !strings.Contains(runReq.contextText, "当前 LOOP 运行") {
 		t.Fatalf("run context err=%v text=%s", err, runReq.contextText)
 	}
 	longReq := assistantRequest{ProjectID: projectID, Messages: make([]assistantMessage, 201)}
@@ -1025,7 +1025,7 @@ func TestRunnerAdditionalSuccessAndDecodePaths(t *testing.T) {
 		RunnerID     string `json:"runnerId"`
 		SessionToken string `json:"sessionToken"`
 	}
-	if json.Unmarshal(reregister.Body.Bytes(), &rotated) != nil || rotated.SessionToken == "" || rotated.RunnerID != runnerID {
+	if json.Unmarshal(reregister.Body.Bytes(), &rotated) != nil || rotated.RunnerID != runnerID || rotated.SessionToken == "" || rotated.SessionToken == session {
 		t.Fatalf("rotated session: %s", reregister.Body.String())
 	}
 	runner, _ := f.s.Runner(runnerID)
@@ -1117,7 +1117,7 @@ func TestRunnerAdditionalSuccessAndDecodePaths(t *testing.T) {
 func TestCatalogWorkflowOperations(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
 	const sandboxID = "cvb-r2-ops-sandbox"
-	if err := f.s.PutSandbox(domain.SandboxProfile{ID: sandboxID, Name: "Ops sandbox", ProjectID: "platform", Driver: "local"}); err != nil {
+	if err := f.s.PutSandbox(domain.SandboxProfile{ID: sandboxID, Name: "Ops sandbox", ProjectID: "platform", Driver: "native"}); err != nil {
 		t.Fatal(err)
 	}
 	makeWorkflow := func(id string) domain.WorkflowDefinition {

@@ -11,6 +11,9 @@ source scripts/docker-access.sh
 source scripts/database.sh
 mkdir -p .local/bin .local/workspaces
 docker compose up -d --wait "$LOOPFORGE_DATABASE"
+if [[ "$LOOPFORGE_DATABASE" == mysql ]]; then
+  docker compose --profile mysql run --rm --no-deps artifact-migration
+fi
 bash scripts/build-binaries.sh
 if [[ ! -f .local/admin-password ]]; then
   (umask 077; python3 -c 'import secrets; print(secrets.token_urlsafe(18))' > .local/admin-password)

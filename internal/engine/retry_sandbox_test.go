@@ -53,7 +53,7 @@ func retryEngine(t *testing.T) (*Engine, *repo.Store) {
 	return New(store, runtime.NewManager(t.TempDir())), store
 }
 
-// 从入口节点重跑等于整条 SOP 重来，旧容器的可写层里全是上一次的残留，
+// 从入口节点重跑等于整条 LOOP 重来，旧容器的可写层里全是上一次的残留，
 // 而且不主动关掉的话它会一直挂到 run 最终成功为止。
 func TestRetryFromEntryNodeDiscardsSandbox(t *testing.T) {
 	t.Parallel()
@@ -105,7 +105,7 @@ func TestSupersedeIssueRunsDiscardsReplacedSandbox(t *testing.T) {
 	}
 }
 
-// 同一需求触发另一条 SOP，不能把这条 SOP 等着重试的容器回收掉。
+// 同一需求触发另一条 LOOP，不能把这条 LOOP 等着重试的容器回收掉。
 func TestSupersedeIssueRunsKeepsOtherSOPRuns(t *testing.T) {
 	t.Parallel()
 	engine, store := retryEngine(t)
@@ -123,7 +123,7 @@ func TestSupersedeIssueRunsKeepsOtherSOPRuns(t *testing.T) {
 	engine.SupersedeIssueRuns("issue-1", "run-frontend")
 
 	if sandbox.closed {
-		t.Fatal("dispatching another SOP released the failed SOP's retry container")
+		t.Fatal("dispatching another LOOP released the failed LOOP's retry container")
 	}
 }
 
@@ -181,15 +181,11 @@ func TestDiscardIdleRunContainersWaitsForIdleThreshold(t *testing.T) {
 	engine.runEnvs["run-failed"] = &runEnvironment{sandbox: failed}
 	engine.runEnvs["run-waiting"] = &runEnvironment{sandbox: waiting}
 
-	if n := engine.discardIdleRunContainers(context.Background(), time.Now().UTC().Add(5*time.Minute)); n != 0 || failed.closed || waiting.closed {
-		t.Fatalf("a run that just failed or parked must keep its container for a quick decision (n=%d)", n)
+	if n := engine.discardIdleRunContainers(context.Background(), time.Now().UTC().Add(10*time.Minute)); n != 0 || failed.closed || waiting.closed {
+		t.Fatalf("a run that just failed must keep its container for a quick retry (n=%d)", n)
 	}
-	// A gate wait already released its admission slot; its container goes next.
-	if n := engine.discardIdleRunContainers(context.Background(), time.Now().UTC().Add(20*time.Minute)); n != 1 || failed.closed || !waiting.closed {
-		t.Fatalf("after 20 minutes only the waiting run is idle (n=%d failed=%v waiting=%v)", n, failed.closed, waiting.closed)
-	}
-	if n := engine.discardIdleRunContainers(context.Background(), time.Now().UTC().Add(time.Hour)); n != 1 || !failed.closed {
-		t.Fatalf("after an hour the failed run is idle too (n=%d failed=%v)", n, failed.closed)
+	if n := engine.discardIdleRunContainers(context.Background(), time.Now().UTC().Add(time.Hour)); n != 1 || !failed.closed || waiting.closed {
+		t.Fatalf("after an hour only the failed run is idle (n=%d failed=%v waiting=%v)", n, failed.closed, waiting.closed)
 	}
 }
 

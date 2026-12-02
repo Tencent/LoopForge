@@ -1,3 +1,4 @@
+import fcntl
 import importlib.util
 import hashlib
 import io
@@ -6,6 +7,7 @@ import pty
 import select
 import shlex
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -36,11 +38,20 @@ class InstallerTests(unittest.TestCase):
         for name in ('install.sh', 'configure.sh', 'database.sh', 'docker-access.sh', 'load-env.sh', 'ghcr-mirror.sh', 'install-address.py', 'install-compose.py', 'install-observability-schema.sh', 'install-schema-extensions.sh', 'manual-migration-hints.sh'):
             shutil.copyfile(ROOT / 'scripts' / name, self.root / 'scripts' / name)
         shutil.copyfile(ROOT / 'start.sh', self.root / 'start.sh')
-        for name in ('001_run_obs_generated_columns.sql', '031_generic_backend_openssh.sql', '033_generic_sop_mr_node.sql', '036_generic_backend_pip.sql', '038_generic_sop_host_credentials.sql'):
+        for name in (
+            '001_run_obs_generated_columns.sql',
+            '033_generic_sop_mr_node.sql',
+            '038_generic_sop_host_credentials.sql',
+            '050_native_sandbox_inline_assets.sql',
+            '057_loop_terminology.sql',
+        ):
             (self.root / 'migrations' / name).write_text((ROOT / 'migrations' / name).read_text())
+        artifact_migration = '054_run_artifacts_content_mediumtext.sql'
+        shutil.copyfile(ROOT / 'migrations' / artifact_migration, self.root / 'migrations' / artifact_migration)
         (self.root / 'migrations/seed/001_test.sql').write_text('INSERT IGNORE INTO agents (id) VALUES (1);\n')
         shutil.copyfile(ROOT / 'migrations/postgres/001_baseline_extensions.sql', self.root / 'migrations/postgres/001_baseline_extensions.sql')
-        shutil.copyfile(ROOT / 'migrations/postgres/038_generic_sop_host_credentials.sql', self.root / 'migrations/postgres/038_generic_sop_host_credentials.sql')
+        for name in ('038_generic_sop_host_credentials.sql', '050_native_sandbox_inline_assets.sql', '057_loop_terminology.sql'):
+            shutil.copyfile(ROOT / 'migrations/postgres' / name, self.root / 'migrations/postgres' / name)
         (self.root / 'migrations/postgres/seed/001_test.sql').write_text('INSERT INTO agents (id) VALUES (1) ON CONFLICT DO NOTHING;\n')
         (self.root / 'mock').mkdir()
         self.executable('docker', '''#!/usr/bin/env bash
@@ -49,18 +60,46 @@ if [[ "$1" == info ]]; then
   [[ "${MOCK_USER:-0}" == 0 || "${MOCK_PRIVILEGED:-0}" == 1 || "${MOCK_DIRECT:-0}" == 1 ]]
   exit
 fi
+if [[ "$*" == 'compose --profile platform '*'config --format json platform' ]]; then
+  printf '%s\\n' '{"services":{"mysql":{"image":"mysql:8.4"},"platform":{"image":"ghcr.io/example/target:next"}}}'
+  exit 0
+fi
+if [[ "$1" == image && "$2" == inspect && "$3" == --format ]]; then
+  [[ "$5" == ghcr.io/example/target:next ]] || exit 1
+  printf '%s\\n' "${MOCK_SANDBOX_CATALOG:-}"
+  exit 0
+fi
 if [[ "$1" == image && "$2" == inspect && "${MOCK_IMAGE_PRESENT:-0}" != 1 ]]; then exit 1; fi
 if [[ "$1" == pull && "${MOCK_PULL_FAIL:-0}" == 1 ]]; then exit 42; fi
 if [[ "$1" == tag && "${MOCK_TAG_FAIL:-0}" == 1 ]]; then exit 1; fi
 if [[ "$*" == 'compose version' && "${MOCK_COMPOSE_MISSING:-0}" == 1 && ! -f "$MOCK_COMPOSE_INSTALLED" ]]; then exit 1; fi
+if [[ "$*" == *'ps --all --status running --status restarting --status paused --services platform' ]]; then
+  case "${MOCK_MIGRATION_PLATFORM:-stopped}" in
+    running) echo platform ;;
+    error) exit 1 ;;
+  esac
+  exit 0
+fi
 if [[ "$*" == *'ps --status running'* ]]; then echo platform; fi
 if [[ "$*" == *'config --format json'* ]]; then echo '{"services":{"platform":{"image":"mock/platform:1"}}}'; fi
 if [[ "${MOCK_EXPIRE_AFTER_BUILD:-0}" == 1 && "$*" == *'build platform'* ]]; then touch "$MOCK_SUDO_EXPIRED_FILE"; fi
 if [[ "$*" == *'exec -T mysql'* || "$*" == *'exec -T postgres'* ]]; then
+  if [[ "$*" == *'count(*) from users'* ]]; then echo 0; exit 0; fi
+  if [[ "$*" == *mysqldump* || "$*" == *pg_dump* ]]; then
+    printf 'database backup\\n'
+    [[ "${MOCK_BACKUP_FAILURE:-0}" != 1 ]]
+    exit
+  fi
   query=$(cat)
   if [[ "$query" == *'count(*) from users'* ]]; then echo 0; exit 0; fi
   printf '%s\n' "$query" >> "$MOCK_SQL_LOG"
   if [[ "$query" == *'information_schema.columns'* ]]; then printf '%s\n' "${MOCK_COLUMN_COUNT:-1}"; fi
+  if [[ "$query" == 'SELECT COUNT(*) FROM information_schema.tables'* ]]; then
+    printf '%s\\n' "${MOCK_LEGACY_SANDBOX_TABLES:-0}"
+  fi
+  if [[ "$query" == *'DROP TABLE'*'dockerfiles, environments;'* && "${MOCK_SANDBOX_MIGRATION_FAILURE:-0}" == 1 ]]; then
+    exit 1
+  fi
 fi
 ''')
         self.executable('id', '#!/usr/bin/env bash\nif [[ "$1" == -u ]]; then echo "${MOCK_USER:-0}"; else /usr/bin/id "$@"; fi\n')
@@ -75,6 +114,10 @@ exec "$@"
         for name in ('LOOPFORGE_DOCKER_USE_SUDO', 'LOOPFORGE_DATA_DIR', 'LOOPFORGE_IMAGE', 'COMPOSE_FILE', 'LOOPFORGE_BUILD_FROM_SOURCE', 'LOOPFORGE_PULL_POLICY', 'MIRROR', 'LOOPFORGE_DATABASE', 'MOCK_USER', 'MOCK_DIRECT', 'MOCK_SUDO_DENIED', 'MOCK_IMAGE_PRESENT', 'MOCK_PULL_FAIL', 'MOCK_TAG_FAIL', 'MOCK_MIRROR_GHCR', 'MOCK_MIRROR_NJU', 'MOCK_CURL_LOG'):
             self.environ.pop(name, None)
         self.environ.pop('MOCK_COLUMN_COUNT', None)
+        self.environ.pop('MOCK_MIGRATION_PLATFORM', None)
+        self.environ.pop('AGENTFLOW_PROJECT_CREDENTIAL_KEY', None)
+        for name in ('MOCK_SANDBOX_CATALOG', 'MOCK_LEGACY_SANDBOX_TABLES', 'MOCK_BACKUP_FAILURE', 'MOCK_SANDBOX_MIGRATION_FAILURE'):
+            self.environ.pop(name, None)
 
     def executable(self, name, contents):
         target = self.root / 'mock' / name
@@ -105,17 +148,96 @@ exec "$@"
     def install(self, shell=None, **values):
         return subprocess.run([shell or self.shell(), 'scripts/install.sh'], cwd=self.root, env=dict(self.environ, **values), text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=15)
 
+    def pull(self, db=None, **values):
+        (self.root / '.env').touch()
+        if db and 'LOOPFORGE_DATABASE=' not in (self.root / '.env').read_text():
+            with (self.root / '.env').open('a') as env:
+                env.write(f'LOOPFORGE_DATABASE={db}\n')
+        return subprocess.run([self.shell(), 'start.sh', 'pull'], cwd=self.root,
+            env=dict(self.environ, **values), text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=15)
+
     def assert_success(self, result):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('https://team.example.test', result.stdout)
         self.assertNotIn('running at http://127.0.0.1', result.stdout)
 
     def test_root_install_and_repeat_preserve_secrets(self):
-        self.assert_success(self.install())
+        self.assert_success(self.install(MOCK_SANDBOX_CATALOG='inline', LOOPFORGE_DATABASE='mysql'))
+        sql = (self.root / 'sql.log').read_text()
+        self.assertIn('INSERT IGNORE', sql)
+        self.assertNotIn('DROP TABLE IF EXISTS dockerfiles', sql)
         secrets = (self.root / '.env').read_text()
         self.assert_success(self.install())
         self.assertEqual((self.root / '.env').read_text(), secrets)
         self.assertEqual((self.root / '.env').stat().st_mode & 0o777, 0o600)
+
+    def test_credential_key_generated_once_and_added_to_existing_env(self):
+        import base64, re
+        self.assert_success(self.install())
+        env = self.root / '.env'
+        match = re.search(r"^AGENTFLOW_CREDENTIAL_KEYS=k\d{6}:(\S+)$", env.read_text(), re.M)
+        self.assertIsNotNone(match, env.read_text())
+        self.assertEqual(len(base64.b64decode(match.group(1))), 32)
+        # An installation from before chat Bots gains a key; an existing key is kept.
+        env.write_text(''.join(l + '\n' for l in env.read_text().splitlines() if not l.startswith('AGENTFLOW_CREDENTIAL_KEYS=')))
+        self.assert_success(self.install())
+        first = env.read_text()
+        self.assertEqual(first.count('AGENTFLOW_CREDENTIAL_KEYS='), 1)
+        self.assert_success(self.install())
+        self.assertEqual(env.read_text(), first)
+        # Fork: a commented-out or empty line does not count as a key.
+        kept = [l for l in first.splitlines() if not l.startswith('AGENTFLOW_CREDENTIAL_KEYS=')]
+        for stale in ('# AGENTFLOW_CREDENTIAL_KEYS=old', 'AGENTFLOW_CREDENTIAL_KEYS='):
+            env.write_text(''.join(l + '\n' for l in kept + [stale]))
+            self.assert_success(self.install())
+            self.assertIsNotNone(re.search(r"^AGENTFLOW_CREDENTIAL_KEYS=k\d{6}:\S+$", env.read_text(), re.M), stale)
+        # Any non-empty active value is a configured key, as compose reads it:
+        # nothing changes and the effective value stays the old one.
+        import json, shutil, subprocess
+        def effective():
+            docker = shutil.which('docker')
+            if not docker or subprocess.run([docker, 'compose', 'version'], capture_output=True).returncode:
+                return None
+            out = subprocess.run([docker, 'compose', '--env-file', str(env), '-f', str(ROOT / 'compose.yaml'), '--profile', 'postgres', '--profile', 'platform',
+                                  'config', '--format', 'json'], cwd=ROOT, capture_output=True, text=True, timeout=120)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            return json.loads(out.stdout)['services']['platform']['environment'].get('AGENTFLOW_CREDENTIAL_KEYS', '')
+        for lines in (['export AGENTFLOW_CREDENTIAL_KEYS=k1:OLDKEY'], ['  AGENTFLOW_CREDENTIAL_KEYS=k1:OLDKEY'],
+                      ["AGENTFLOW_CREDENTIAL_KEYS='k1:OLDKEY'"], ['AGENTFLOW_CREDENTIAL_KEYS=k1:OLDKEY # keep'],
+                      ['AGENTFLOW_CREDENTIAL_KEYS=k1:OLDKEY', 'AGENTFLOW_CREDENTIAL_KEYS=']):
+            with self.subTest(lines=lines):
+                written = ''.join(l + '\n' for l in kept + lines)
+                env.write_text(written)
+                before = effective()
+                self.assert_success(self.install())
+                self.assertEqual(env.read_text(), written)
+                self.assertEqual(effective(), before)
+                if before is not None and len(lines) == 1:
+                    self.assertEqual(before, 'k1:OLDKEY')
+        compose = (ROOT / 'compose.yaml').read_text()
+        for name in ('AGENTFLOW_CREDENTIAL_KEYS', 'AGENTFLOW_PUBLIC_URL', 'AGENTFLOW_BOT_WORKERS_ENABLED', 'AGENTFLOW_BOT_BODY_RETENTION_DAYS', 'AGENTFLOW_BOT_RECORD_RETENTION_DAYS'):
+            self.assertIn(f'      {name}: ${{{name}:-', compose)
+
+    def test_project_credential_key_is_generated_and_preserved(self):
+        import base64
+        result = self.install()
+        self.assert_success(result)
+        env = self.root / '.env'
+        prefix = 'AGENTFLOW_PROJECT_CREDENTIAL_KEY='
+        first = env.read_text()
+        key, = [line[len(prefix):] for line in first.splitlines() if line.startswith(prefix)]
+        self.assertEqual(len(base64.b64decode(key, validate=True)), 32)
+        self.assertNotIn(key, result.stdout + result.stderr)
+        self.assert_success(self.install())
+        self.assertEqual(env.read_text(), first)
+
+        old_env = '\n'.join(line for line in first.splitlines() if not line.startswith(prefix))
+        env.write_text(old_env + '\n# ' + prefix + 'example\n')
+        provided = base64.b64encode(bytes(32)).decode()
+        self.assert_success(self.install(AGENTFLOW_PROJECT_CREDENTIAL_KEY=provided))
+        self.assertIn(prefix + provided, env.read_text().splitlines())
+        self.assert_success(self.install())
+        self.assertIn(prefix + provided, env.read_text().splitlines())
 
     def test_non_root_without_docker_group_uses_sudo_everywhere(self):
         self.assert_success(self.install(MOCK_USER='1000'))
@@ -184,12 +306,14 @@ exec "$@"
         sql = (self.root / 'sql.log').read_text()
         self.assertIn('ALTER TABLE run_telemetry', sql)
         self.assertIn('INSERT IGNORE', sql)
-        self.assertIn('python3-pip python3-venv', sql)
+        self.assertNotIn('UPDATE dockerfiles', sql)
         # 033 is replayed now; the hints check 037/038 and the Git token cutover.
         self.assertIn('JSON_ARRAY_APPEND', sql)
         self.assertIn("'$.Agents[4].prompt'", sql)
         self.assertIn("JSON_EXTRACT(payload, '$.Workflow.nodes[3]')", sql)
         self.assertIn("SHA2('github.com', 256)", sql)
+        # Fork: legacy sandbox tables left behind (an upgrade without pull) are named.
+        self.assertIn("table_schema = DATABASE() AND (table_name = 'dockerfiles' OR table_name = 'environments')", sql)
 
     def test_postgres_checks_only_the_038_manual_migration(self):
         self.assert_success(self.install())
@@ -198,6 +322,7 @@ exec "$@"
         self.assertNotIn("'$.Agents[4].prompt'", sql)
         self.assertIn("payload::jsonb -> 'Workflow' -> 'nodes' -> 3", sql)
         self.assertIn("encode(sha256(convert_to('github.com', 'UTF8')), 'hex')", sql)
+        self.assertIn("table_schema = current_schema() AND (table_name = 'dockerfiles' OR table_name = 'environments')", sql)
         # The MR roles' Git credential instructions are replayed on PostgreSQL too.
         self.assertIn('git credential fill', sql)
 
@@ -576,6 +701,42 @@ esac
         self.assertIn('pull --ignore-buildable --policy always', log)
         self.assertNotIn('ghcr.nju.edu.cn', log)
 
+    def test_start_pull_configures_project_credential_key_once(self):
+        import base64
+
+        env = self.root / '.env'
+        key_name = 'AGENTFLOW_PROJECT_CREDENTIAL_KEY'
+        legacy = "COMPOSE_PROJECT_NAME=existing\nAGENTFLOW_SESSION_SECRET=existing-session\n"
+        provided = base64.b64encode(bytes(32)).decode()
+        scenarios = (
+            ('missing', '', '', None),
+            ('empty', f'{key_name}=\n', '', None),
+            ('quoted empty', f'{key_name}="" # project key\n', '', None),
+            ('provided', '', provided, provided),
+            ('configured', f'{key_name}={provided}\n', '', provided),
+        )
+        for name, setting, override, expected in scenarios:
+            with self.subTest(name=name):
+                env.write_text(legacy + setting)
+                env.chmod(0o600)
+                result = self.pull(MIRROR='ghcr.io', AGENTFLOW_PROJECT_CREDENTIAL_KEY=override)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                configured = env.read_text()
+                self.assertTrue(configured.startswith(legacy))
+                entries = [line for line in configured.splitlines() if line.startswith(key_name + '=')]
+                self.assertEqual(len(entries), 1)
+                key = shlex.split(entries[0], comments=True)[0].split('=', 1)[1]
+                self.assertEqual(len(base64.b64decode(key, validate=True)), 32)
+                if expected is not None:
+                    self.assertEqual(key, expected)
+                self.assertNotIn(key, result.stdout + result.stderr)
+                self.assertNotIn('LOOPFORGE_DATA_DIR=', configured)
+                self.assertNotIn('AGENTFLOW_CREDENTIAL_KEYS=', configured)
+                self.assertEqual(env.stat().st_mode & 0o777, 0o600)
+                result = self.pull(MIRROR='ghcr.io')
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(env.read_text(), configured)
+
     def test_start_pull_reapplies_schema_extensions_after_containers_are_up(self):
         self.assert_success(self.install(LOOPFORGE_DATABASE='mysql'))
         (self.root / 'docker.log').unlink()
@@ -588,14 +749,141 @@ esac
         self.assertIn('ALTER TABLE run_telemetry', sql)
         self.assertIn('ALTER TABLE run_logs', sql)
         self.assertIn('INSERT IGNORE', sql)
-        self.assertIn('python3-pip python3-venv', sql)
-        # The 「发起 MR」 node of the code delivery SOPs is replayed too, instead
+        self.assertNotIn('DROP TABLE IF EXISTS dockerfiles', sql)
+        self.assertNotIn('UPDATE dockerfiles', sql)
+        # The 「发起 MR」 node of the code delivery LOOPs is replayed too, instead
         # of waiting for an operator to run migration 033 by hand.
         self.assertIn('JSON_ARRAY_APPEND', sql)
         self.assertIn('git credential fill', sql)
         self.assertLess(sql.index('JSON_ARRAY_APPEND'), sql.index('SET @new_mr_auth'))
+        self.assertLess(sql.index('SET @new_mr_auth'), sql.index('-- Align shipped template names'))
         # Recreated containers come first; the old volume then gets the columns.
         self.assertLess(log.index('up -d --no-build --wait'), log.index('exec -T mysql'))
+
+    def test_live_install_fixture_copies_every_replayed_migration(self):
+        # test-install-live.sh runs install.sh from a trimmed copy of the repo,
+        # so each migration the installer replays has to be in its copy list.
+        replayed = set()
+        for name in ('install-schema-extensions.sh', 'install-observability-schema.sh'):
+            replayed.update(re.findall(r'migrations/(\d{3}_[\w-]+\.sql)', (ROOT / 'scripts' / name).read_text()))
+        self.assertIn('057_loop_terminology.sql', replayed)
+        live = (ROOT / 'scripts/test-install-live.sh').read_text()
+        copy = re.search(r'^\s*cp (migrations/\d{3}_.*?)"\$fixture/migrations/"', live, re.M | re.S)
+        self.assertIsNotNone(copy, 'test-install-live.sh no longer copies migrations into the fixture')
+        copied = set(re.findall(r'migrations/(\d{3}_[\w-]+\.sql)', copy.group(1)))
+        self.assertEqual(replayed - copied, set())
+
+    def test_start_pull_migrates_legacy_sandboxes_before_startup(self):
+        result = self.pull('mysql', MOCK_SANDBOX_CATALOG='inline', MOCK_LEGACY_SANDBOX_TABLES='2')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        log = (self.root / 'docker.log').read_text()
+        steps = (
+            'pull --ignore-buildable',
+            'image inspect --format',
+            'up -d --no-build --no-recreate --wait --wait-timeout 180 --pull never mysql',
+            'stop platform',
+            'mysqldump',
+            'ps --all --status running',
+            'up -d --no-build --wait --wait-timeout 180 --pull never',
+        )
+        offsets = [log.index(step) for step in steps]
+        self.assertEqual(offsets, sorted(offsets))
+        migration_start = log.index('exec -T mysql', offsets[-2])
+        self.assertLess(migration_start, offsets[-1])
+        sql = (self.root / 'sql.log').read_text()
+        self.assertLess(sql.index('FROM information_schema.tables'), sql.index('DROP TABLE IF EXISTS dockerfiles'))
+        self.assertLess(sql.index('DROP TABLE IF EXISTS dockerfiles'), sql.index('INSERT IGNORE'))
+        backup, = (self.root / '.local').glob('loopforge-before-050.*/loopforge.sql')
+        self.assertEqual(backup.read_text(), 'database backup\n')
+        self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
+
+    def test_start_pull_migrates_legacy_sandboxes_on_postgres(self):
+        result = self.pull('postgres', MOCK_SANDBOX_CATALOG='inline', MOCK_LEGACY_SANDBOX_TABLES='2')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        log = (self.root / 'docker.log').read_text()
+        steps = ('up -d --no-build --no-recreate --wait --wait-timeout 180 --pull never postgres', 'stop platform', 'pg_dump', 'up -d --no-build --wait --wait-timeout 180 --pull never')
+        offsets = [log.index(step) for step in steps]
+        self.assertEqual(offsets, sorted(offsets))
+        self.assertNotIn('mysqldump', log)
+        sql = (self.root / 'sql.log').read_text()
+        self.assertIn('WHERE table_schema = current_schema()', sql)
+        self.assertIn((ROOT / 'migrations/postgres/050_native_sandbox_inline_assets.sql').read_text(), sql)
+        self.assertNotIn('JSON_MERGE_PATCH', sql)
+        backup, = (self.root / '.local').glob('loopforge-before-050.*/loopforge.sql')
+        self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
+
+    def test_start_pull_skips_migration_for_legacy_images_and_current_schemas(self):
+        for target, legacy_tables in (('', '2'), ('inline', '0')):
+            with self.subTest(target=target, legacy_tables=legacy_tables):
+                (self.root / 'docker.log').unlink(missing_ok=True)
+                (self.root / 'sql.log').unlink(missing_ok=True)
+                result = self.pull('mysql', MOCK_SANDBOX_CATALOG=target, MOCK_LEGACY_SANDBOX_TABLES=legacy_tables)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                log = (self.root / 'docker.log').read_text()
+                self.assertNotIn('stop platform', log)
+                self.assertNotIn('mysqldump', log)
+                sql = (self.root / 'sql.log').read_text()
+                self.assertEqual("table_name IN ('dockerfiles', 'environments')" in sql, target == 'inline')
+                self.assertNotIn('DROP TABLE IF EXISTS dockerfiles', sql)
+                self.assertIn('INSERT IGNORE', sql)
+
+    def test_start_pull_keeps_platform_stopped_on_backup_or_migration_failure(self):
+        for failure, message in (('MOCK_BACKUP_FAILURE', 'Database backup failed'), ('MOCK_SANDBOX_MIGRATION_FAILURE', 'Sandbox migration 050 failed')):
+            with self.subTest(failure=failure):
+                (self.root / 'docker.log').unlink(missing_ok=True)
+                (self.root / 'sql.log').unlink(missing_ok=True)
+                result = self.pull('mysql', MOCK_SANDBOX_CATALOG='inline', MOCK_LEGACY_SANDBOX_TABLES='1', **{failure: '1'})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                log = (self.root / 'docker.log').read_text()
+                self.assertIn('stop platform', log)
+                self.assertNotIn('up -d --no-build --wait', log)
+                sql = (self.root / 'sql.log').read_text()
+                self.assertNotIn('INSERT IGNORE', sql)
+                has_backup = any((self.root / '.local').glob('loopforge-before-050.*'))
+                self.assertEqual(has_backup, failure == 'MOCK_SANDBOX_MIGRATION_FAILURE')
+
+        result = self.pull('mysql', MOCK_SANDBOX_CATALOG='inline', MOCK_LEGACY_SANDBOX_TABLES='1')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('Applied sandbox migration 050', result.stdout)
+        self.assertEqual(len(list((self.root / '.local').glob('loopforge-before-050.*/loopforge.sql'))), 2)
+
+    def test_start_pull_and_manual_sandbox_migration_share_an_upgrade_lock(self):
+        (self.root / '.local').mkdir()
+        with (self.root / '.local/compose-upgrade.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            pull = self.pull('mysql', MOCK_SANDBOX_CATALOG='inline', MOCK_LEGACY_SANDBOX_TABLES='2')
+            migrate = subprocess.run([self.shell(), 'start.sh', 'migrate-sandboxes'], cwd=self.root,
+                env=self.environ, text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=15)
+        for result in (pull, migrate):
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Could not lock the installation', result.stderr)
+        self.assertFalse((self.root / 'sql.log').exists())
+
+    def test_migrate_sandboxes_requires_a_stopped_platform(self):
+        (self.root / '.env').write_text('LOOPFORGE_DATABASE=mysql\n')
+        command = [self.shell(), 'start.sh', 'migrate-sandboxes']
+        for state in ('running', 'error'):
+            with self.subTest(platform=state):
+                result = subprocess.run(command, cwd=self.root,
+                    env=dict(self.environ, MOCK_MIGRATION_PLATFORM=state),
+                    text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=15)
+                self.assertNotEqual(result.returncode, 0)
+                if state == 'running':
+                    self.assertIn('stop platform', result.stderr)
+                self.assertFalse((self.root / 'sql.log').exists())
+
+        result = subprocess.run([self.shell(), 'start.sh', 'stop', 'platform'],
+            cwd=self.root, env=self.environ, text=True, capture_output=True,
+            stdin=subprocess.DEVNULL, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('stop platform', (self.root / 'docker.log').read_text())
+
+        result = subprocess.run(command, cwd=self.root, env=self.environ,
+            text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        migration = self.root / 'migrations/050_native_sandbox_inline_assets.sql'
+        self.assertEqual((self.root / 'sql.log').read_text(), migration.read_text())
 
     def test_start_pull_names_the_migration_when_columns_cannot_be_checked(self):
         self.assert_success(self.install(LOOPFORGE_DATABASE='mysql'))
@@ -946,6 +1234,61 @@ class ComposeDownloadTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             with self.assertRaisesRegex(ValueError, 'architecture'):
                 compose_download.download(Path(root) / 'docker-compose', 'unknown', lambda *a, **kw: self.fail('unexpected download'))
+
+
+class ComposeFileTests(unittest.TestCase):
+    """Every compose file parses strictly: a merge that leaves a key twice
+    (docker compose refuses "mapping key ... already defined") fails here
+    before ./start.sh does."""
+
+    FILES = sorted(p for p in ROOT.rglob('*.y*ml')
+                   if re.fullmatch(r'(docker-)?compose(\.[\w-]+)?\.ya?ml', p.name)
+                   and 'node_modules' not in p.parts and '.git' not in p.parts)
+
+    def test_compose_files_have_no_duplicate_keys(self):
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest('PyYAML not installed')
+
+        class StrictLoader(yaml.SafeLoader):
+            pass
+
+        def mapping(loader, node, deep=False):
+            seen = set()
+            for key_node, _ in node.value:
+                key = loader.construct_object(key_node, deep=deep)
+                if key in seen:
+                    raise yaml.constructor.ConstructorError(None, None, f'duplicate key {key!r}', key_node.start_mark)
+                seen.add(key)
+            return loader.construct_mapping(node, deep)
+
+        StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, mapping)
+        self.assertIn(ROOT / 'compose.yaml', self.FILES)
+        for path in self.FILES:
+            with self.subTest(path=str(path.relative_to(ROOT))):
+                yaml.load(path.read_text(), Loader=StrictLoader)
+
+    def test_docker_compose_accepts_the_install_files(self):
+        import shutil, subprocess
+        if not shutil.which('docker') or subprocess.run(['docker', 'compose', 'version'], capture_output=True).returncode:
+            self.skipTest('docker compose not available')
+        env = {**os.environ, 'AGENTFLOW_SESSION_SECRET': 'x', 'LOOPFORGE_DATA_DIR': '/tmp/compose-check',
+               'LOOPFORGE_DB_PASSWORD': 'x', 'LOOPFORGE_DB_ROOT_PASSWORD': 'x', 'LOOPFORGE_COMPOSE_DSN': 'x'}
+        for files in (['compose.yaml'], ['compose.yaml', 'compose.dev.yaml']):
+            for profile in ('postgres', 'mysql'):
+                with self.subTest(files=files, profile=profile):
+                    args = ['docker', 'compose', '--profile', profile, '--profile', 'platform']
+                    for f in files:
+                        args += ['-f', str(ROOT / f)]
+                    result = subprocess.run(args + ['config', '-q'], cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+        for path in self.FILES:
+            if path.name == 'compose.dev.yaml' or path == ROOT / 'compose.yaml':
+                continue
+            with self.subTest(path=str(path.relative_to(ROOT))):
+                result = subprocess.run(['docker', 'compose', '-f', str(path), 'config', '-q'], cwd=path.parent, env=env, capture_output=True, text=True, timeout=120)
+                self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == '__main__':

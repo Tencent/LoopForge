@@ -41,8 +41,8 @@ func TestScheduleJobRunPullsGitHubThenDispatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, wf := range []domain.WorkflowDefinition{
-		{ID: "backend-sop", Name: "Backend", SandboxProfileID: "local", Nodes: []domain.WorkflowNode{{ID: "approval", Name: "Approval", Type: "approval", MaxAttempts: 1}}},
-		{ID: "fix-sop", Name: "Fix", SandboxProfileID: "local", Nodes: []domain.WorkflowNode{{ID: "approval", Name: "Approval", Type: "approval", MaxAttempts: 1}}},
+		{ID: "backend-sop", Name: "Backend", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{{ID: "approval", Name: "Approval", Type: "approval", MaxAttempts: 1}}},
+		{ID: "fix-sop", Name: "Fix", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{{ID: "approval", Name: "Approval", Type: "approval", MaxAttempts: 1}}},
 	} {
 		if err := st.PutWorkflow(wf); err != nil {
 			t.Fatal(err)

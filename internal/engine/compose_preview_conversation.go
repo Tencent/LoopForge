@@ -84,7 +84,7 @@ func (e *Engine) StartConversationPreview(ctx context.Context, req ConversationP
 	var out ConversationPreviewResult
 	if bound := composePreviewRepositories(run); len(bound) > 0 {
 		if !run.IsWorkspace() && (run.Status == "running" || run.Status == "queued") {
-			return ConversationPreviewResult{}, errors.New("对话借用的 SOP 正在执行，请等它的「部署预览环境」节点，或先暂停 SOP")
+			return ConversationPreviewResult{}, errors.New("对话借用的 LOOP 正在执行，请等它的「部署预览环境」节点，或先暂停 LOOP")
 		}
 		identity := resolveGitIdentity(e.repo, req.RequesterID)
 		// An empty message uses the push's default commit message rule.

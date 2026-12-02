@@ -84,7 +84,7 @@ async function openPreviewEnv(envId,button){
   }
 }
 async function destroyPreviewEnv(envId,reload){
-  const ok=await afConfirm({title:previewEnvT('销毁预览环境','Destroy preview environment'),message:previewEnvT('将停止并删除该预览环境的容器、卷和路由，URL 随之失效。重新运行 SOP 会以同一地址重建。','Stops and removes the containers, volumes and route of this environment; its URL stops working. Rerunning the SOP rebuilds it at the same address.'),danger:true,confirmText:previewEnvT('确认销毁','Destroy')});
+  const ok=await afConfirm({title:previewEnvT('销毁预览环境','Destroy preview environment'),message:previewEnvT('将停止并删除该预览环境的容器、卷和路由，URL 随之失效。重新运行 LOOP 会以同一地址重建。','Stops and removes the containers, volumes and route of this environment; its URL stops working. Rerunning the LOOP rebuilds it at the same address.'),danger:true,confirmText:previewEnvT('确认销毁','Destroy')});
   if(!ok)return;
   try{
     await api(`/api/preview-envs/${encodeURIComponent(envId)}`,{method:'DELETE'});

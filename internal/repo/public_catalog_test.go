@@ -84,7 +84,7 @@ func TestPublicCatalogPassesRunInputToEveryRole(t *testing.T) {
 	}
 }
 
-// A code SOP must not succeed with its changes only in the reclaimed
+// A code LOOP must not succeed with its changes only in the reclaimed
 // workspace: the MR node runs after acceptance and before the summary, and
 // its command gate blocks while a checkout has unpushed work.
 func TestPublicCodeSOPsOpenMRBeforeDeliver(t *testing.T) {
@@ -139,7 +139,7 @@ func TestPublicCodeSOPsOpenMRBeforeDeliver(t *testing.T) {
 	}
 	for _, node := range templates[GenericProductDeliveryWorkflowID].Workflow.Nodes {
 		if node.ID == "mr" {
-			t.Errorf("product SOP delivers documents only and must not open an MR")
+			t.Errorf("product LOOP delivers documents only and must not open an MR")
 		}
 	}
 }
@@ -169,19 +169,23 @@ func TestPublicTestRolesFailWithoutRunningTests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	match := regexp.MustCompile(`(?m)^INSERT IGNORE INTO dockerfiles .*VALUES \('generic-backend','[^']*','(.*)'\);$`).FindSubmatch(raw)
+	match := regexp.MustCompile(`(?m)^INSERT IGNORE INTO sandboxes .*VALUES \('generic-docker','[^']*','(.*)'\);$`).FindSubmatch(raw)
 	if match == nil {
-		t.Fatal("generic-backend Dockerfile missing from the seed")
+		t.Fatal("generic-docker sandbox missing from the seed")
 	}
-	var dockerfile domain.DockerfileDefinition
-	if err := json.Unmarshal([]byte(strings.NewReplacer(`\\`, `\`, `''`, `'`).Replace(string(match[1]))), &dockerfile); err != nil {
+	var profile domain.SandboxProfile
+	if err := json.Unmarshal([]byte(strings.NewReplacer(`\\`, `\`, `''`, `'`).Replace(string(match[1]))), &profile); err != nil {
 		t.Fatal(err)
 	}
+	if profile.Dockerfile == nil {
+		t.Fatal("generic-docker sandbox has no inline Dockerfile")
+	}
+	dockerfile := domain.DockerfileDefinition{Content: profile.Dockerfile.Content, Files: profile.Dockerfile.Files}
 	if !runtime.IsBuiltInIsolatedDockerfile(dockerfile) {
-		t.Errorf("seeded generic-backend Dockerfile is not a built-in isolated Dockerfile:\n%q\n%q", dockerfile.Content, runtime.IsolatedDockerfile)
+		t.Errorf("seeded generic-docker Dockerfile is not a built-in isolated Dockerfile:\n%q\n%q", dockerfile.Content, runtime.IsolatedDockerfile)
 	}
 	if !strings.Contains(dockerfile.Content, " python3-pip python3-venv ") {
-		t.Errorf("generic-backend Dockerfile lacks python3-pip/python3-venv: %q", dockerfile.Content)
+		t.Errorf("generic-docker Dockerfile lacks python3-pip/python3-venv: %q", dockerfile.Content)
 	}
 }
 

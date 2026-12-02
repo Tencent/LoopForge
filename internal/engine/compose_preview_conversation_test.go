@@ -165,7 +165,7 @@ func TestConversationComposePreviewRefusals(t *testing.T) {
 	if err := st.PutRun(sop); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.StartConversationPreview(context.Background(), ConversationPreviewRequest{ConversationID: "c", WorkspaceRunID: sop.ID}); err == nil || !strings.Contains(err.Error(), "SOP 正在执行") {
+	if _, err := e.StartConversationPreview(context.Background(), ConversationPreviewRequest{ConversationID: "c", WorkspaceRunID: sop.ID}); err == nil || !strings.Contains(err.Error(), "LOOP 正在执行") {
 		t.Fatalf("running SOP err = %v", err)
 	}
 }

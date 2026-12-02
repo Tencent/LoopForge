@@ -41,7 +41,8 @@ func canResumeClarifyAgentCLISession(root, engine, sessionID string, sessionUser
 	if sessionUserID != 0 && sessionUserID != userID || strings.TrimSpace(sessionID) == "" {
 		return false
 	}
-	return agentCLISessionValid(readAgentCLISession(root, engine, sessionID))
+	native, _ := readAgentCLISession(root, engine, sessionID)
+	return agentCLISessionValid(native)
 }
 
 // Older assessments have no owner metadata. Only resume those when the

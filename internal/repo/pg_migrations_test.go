@@ -142,9 +142,10 @@ func TestPostgresSeedMatchesMySQLSeed(t *testing.T) {
 		}
 	}
 	// The parser decodes MySQL escapes; prove it on a value that has them.
-	content, _ := pg["dockerfiles/generic-backend"]["payload"].(map[string]any)["content"].(string)
+	dockerfile, _ := pg["sandboxes/generic-docker"]["payload"].(map[string]any)["dockerfile"].(map[string]any)
+	content, _ := dockerfile["content"].(string)
 	if !strings.Contains(content, "\nWORKDIR /workspace\n") {
-		t.Errorf("generic-backend Dockerfile lost its newlines: %q", content)
+		t.Errorf("generic-docker Dockerfile lost its newlines: %q", content)
 	}
 
 	welcome := regexp.MustCompile(`'(\{"id": "welcome"[^']*)'`)
@@ -424,4 +425,140 @@ INSERT INTO user_configs (user_id, git_token, gongfeng_refresh_token) VALUES (91
 	run("039_platform_git_ssh_hosts.sql")
 	run("039_schedule_execution_legacy_stats.sql")
 	run("040_assistant_approval_review_model.sql")
+}
+
+// The PostgreSQL ports of upstream v0.4.3's data migrations (fork 048–058)
+// run twice on the AutoMigrate schema and give the MySQL scripts' results.
+// 050 recreates the legacy sandbox tables, so it runs on a schema that still
+// has the rows a fork 0.9.0 installation holds.
+func TestPostgresUpstreamV043Migrations(t *testing.T) {
+	if strings.TrimSpace(os.Getenv("AGENTFLOW_TEST_PG_DSN")) == "" {
+		t.Skip("AGENTFLOW_TEST_PG_DSN not set")
+	}
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	db, err := s.DB.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := func(query string) {
+		t.Helper()
+		if _, err := db.Exec(query); err != nil {
+			t.Fatalf("%v\n%.200s", err, query)
+		}
+	}
+	run := func(name string) {
+		t.Helper()
+		raw, err := os.ReadFile(pgMigrations + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			exec(string(raw))
+		}
+	}
+	one := func(query string, args ...any) string {
+		t.Helper()
+		var out sql.NullString
+		if err := db.QueryRow(query, args...).Scan(&out); err != nil {
+			t.Fatalf("%v: %s", err, query)
+		}
+		return out.String
+	}
+
+	exec(`CREATE TABLE IF NOT EXISTS dockerfiles (id varchar(64) PRIMARY KEY, name varchar(255), payload jsonb, updated_at timestamptz);
+CREATE TABLE IF NOT EXISTS environments (id varchar(64) PRIMARY KEY, name varchar(255), payload jsonb, updated_at timestamptz);
+DELETE FROM sandboxes WHERE id LIKE 'v043-%' OR id IN ('local', 'v043-orphan');
+INSERT INTO dockerfiles (id, name, payload) VALUES
+ ('v043-df', 'Team', '{"content":"FROM node:22\n","files":{"a.sh":"echo"},"projectId":"p"}'),
+ ('v043-orphan', 'Orphan', '{"content":"FROM alpine\n","shared":true}');
+INSERT INTO environments (id, name, payload) VALUES
+ ('v043-env', 'Env', '{"installScript":"pip install x","variables":{"KEEP":"1","PATH":"/x:$PATH","ROOT":"$PREFIX/lib"}}');
+INSERT INTO sandboxes (id, name, payload) VALUES
+ ('v043-docker', 'Docker', '{"id":"v043-docker","driver":"docker","dockerfileId":"v043-df"}'),
+ ('v043-local', 'Local', '{"id":"v043-local","driver":"local","projectId":"agenzo","shared":true,"environmentId":"v043-env","runnerId":"r","baseDir":"/b","environment":{"KEEP":"inline"},"install":"make"}'),
+ ('local', 'Local default', '{"id":"local","name":"Local default","driver":"local"}');
+INSERT INTO workflows (id, name, payload) VALUES ('v043-wf', 'W', '{"id":"v043-wf","sandboxProfileId":"local","nodes":[{"id":"a"}]}')
+ ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload`)
+	run("050_native_sandbox_inline_assets.sql")
+	if got := one(`SELECT payload->'dockerfile'->>'content' FROM sandboxes WHERE id = 'v043-docker'`); got != "FROM node:22\n" {
+		t.Fatalf("referenced Dockerfile not inlined: %q", got)
+	}
+	if got := one(`SELECT payload->'dockerfile'->'files'->>'a.sh' FROM sandboxes WHERE id = 'v043-docker'`); got != "echo" {
+		t.Fatalf("build context files not inlined: %q", got)
+	}
+	if got := one(`SELECT payload::text FROM sandboxes WHERE id = 'v043-orphan'`); !strings.Contains(got, `"shared": true`) || !strings.Contains(got, `"driver": "docker"`) {
+		t.Fatalf("unused Dockerfile not wrapped as a sandbox: %s", got)
+	}
+	// Fork: a configured local sandbox runs in Docker like 0.9.0 Compose did
+	// (AGENTFLOW_LOCAL_SANDBOX=docker): driver docker with the generic-docker
+	// Dockerfile, same id, project, sharing and ordinary variables.
+	local := one(`SELECT (payload - 'dockerfile')::text FROM sandboxes WHERE id = 'v043-local'`)
+	if !strings.Contains(local, `"driver": "docker"`) || !strings.Contains(local, `"KEEP": "inline"`) ||
+		!strings.Contains(local, `"projectId": "agenzo"`) || !strings.Contains(local, `"shared": true`) ||
+		strings.Contains(local, "runnerId") || strings.Contains(local, "install") || strings.Contains(local, "PATH") || strings.Contains(local, "ROOT") {
+		t.Fatalf("local sandbox not converted to docker: %s", local)
+	}
+	if got, want := one(`SELECT payload->'dockerfile'->>'content' FROM sandboxes WHERE id = 'v043-local'`), one(`SELECT payload->'dockerfile'->>'content' FROM sandboxes WHERE id = 'generic-docker'`); got == "" || got != want {
+		t.Fatalf("converted local sandbox Dockerfile = %q, want generic-docker's %q", got, want)
+	}
+	// The stock default stays native; its LOOPs move to generic-docker below.
+	if got := one(`SELECT payload->>'driver' FROM sandboxes WHERE id = 'local'`); got != "native" {
+		t.Fatalf("stock local default driver = %q, want native", got)
+	}
+	if got := one(`SELECT payload->>'sandboxProfileId' FROM workflows WHERE id = 'v043-wf'`); got != "generic-docker" {
+		t.Fatalf("old default not moved to generic-docker: %q", got)
+	}
+	if got := one(`SELECT COUNT(*)::text FROM information_schema.tables WHERE table_schema = current_schema() AND table_name IN ('dockerfiles', 'environments')`); got != "0" {
+		t.Fatalf("legacy tables left: %s", got)
+	}
+	// Fork: nothing the new model drops is lost from the database.
+	if got := one(`SELECT payload->>'install' FROM sandboxes_pre050 WHERE id = 'v043-local'`); got != "make" {
+		t.Fatalf("original sandbox not kept: %q", got)
+	}
+	if got := one(`SELECT payload->>'installScript' FROM environments_pre050 WHERE id = 'v043-env'`); got != "pip install x" {
+		t.Fatalf("environment not kept: %q", got)
+	}
+	if got := one(`SELECT payload->>'content' FROM dockerfiles_pre050 WHERE id = 'v043-df'`); got != "FROM node:22\n" {
+		t.Fatalf("Dockerfile not kept: %q", got)
+	}
+
+	exec(`DELETE FROM skills WHERE id LIKE 'v043-%'; DELETE FROM skill_files WHERE skill_id LIKE 'v043-%';
+INSERT INTO skills (id, name, payload) VALUES ('v043-skill', 'S', '{"id":"v043-skill","content":"# body\n"}')`)
+	run("055_skill_bodies_to_files.sql")
+	if got := one(`SELECT convert_from(content, 'UTF8') FROM skill_files WHERE skill_id = 'v043-skill' AND path = 'SKILL.md'`); got != "# body\n" {
+		t.Fatalf("skill body not moved: %q", got)
+	}
+	if got := one(`SELECT (payload ? 'content')::text || jsonb_array_length(payload->'fileRefs')::text FROM skills WHERE id = 'v043-skill'`); got != "false1" {
+		t.Fatalf("skill manifest = %s", got)
+	}
+
+	exec(`INSERT INTO generic_templates (id, name, payload) VALUES
+ ('generic-backend-delivery', '通用后端交付 SOP', '{"Workflow":{"name":"通用后端交付 SOP"},"Agents":[]}'),
+ ('generic-product-delivery', '通用产品方案 SOP', '{"Workflow":{"name":"通用产品方案 SOP","nodes":[{"id":"clarify"},{"id":"design"},{"id":"review","agentId":"generic-product-delivery-review"}]},"Agents":[]}')
+ ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, payload = EXCLUDED.payload;
+INSERT INTO projects (id, name, payload) VALUES ('welcome', 'W', '{"id":"welcome","description":"从创建需求、选择 SOP 到查看运行与审批，体验完整交付流程。"}')
+ ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload`)
+	run("057_loop_terminology.sql")
+	if got := one(`SELECT name || '|' || (payload #>> '{Workflow,name}') FROM generic_templates WHERE id = 'generic-backend-delivery'`); got != "通用后端交付 LOOP|通用后端交付 LOOP" {
+		t.Fatalf("template name = %q", got)
+	}
+	if got := one(`SELECT payload->>'description' FROM projects WHERE id = 'welcome'`); !strings.Contains(got, "选择 LOOP") {
+		t.Fatalf("welcome description = %q", got)
+	}
+	run("058_product_delivery_review_rework.sql")
+	if got := one(`SELECT (payload #>> '{Workflow,nodes,2,rejectTo}') || (payload #>> '{Workflow,nodes,2,maxReworks}') FROM generic_templates WHERE id = 'generic-product-delivery'`); got != "design2" {
+		t.Fatalf("product review rework = %q", got)
+	}
+
+	exec(`DELETE FROM notification_bots WHERE id = 'v043-bot';
+INSERT INTO notification_bots (id, project_id, payload) VALUES ('v043-bot', 'p', '{"channel":"wecom","botId":"wx-1","enabled":true,"interactionEnabled":true}')`)
+	run("048_enterprise_im_channels.sql")
+	run("049_bot_binding_ownership.sql")
+	if got := one(`SELECT channel || '|' || external_app_id || '|' || config_version::text || '|' || (receive_slot IS NOT NULL)::text FROM notification_bots WHERE id = 'v043-bot'`); got != "wecom|wx-1|1|true" {
+		t.Fatalf("bot backfill = %q", got)
+	}
 }

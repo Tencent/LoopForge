@@ -354,7 +354,7 @@ func (s *Service) gitlabMergeBranch(project, branch, target, title, description 
 			title = fmt.Sprintf("Loopool: %s → %s", branch, target)
 		}
 		if description == "" {
-			description = fmt.Sprintf("定时 SOP 将 `%s` 合入 `%s`。", branch, target)
+			description = fmt.Sprintf("定时 LOOP 将 `%s` 合入 `%s`。", branch, target)
 		}
 		if err := g.do("POST", g.projectPath("/merge_requests"), map[string]any{"source_branch": branch, "target_branch": target, "title": title, "description": description, "remove_source_branch": false}, &m); err != nil {
 			// A create race may have left a reusable open MR; search again.

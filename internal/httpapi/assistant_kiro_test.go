@@ -127,7 +127,7 @@ func TestKiroRoleAgentFile(t *testing.T) {
 // credits, not the session total an SOP node's cursor needs.
 func TestKiroChatResultUsesTurnCredits(t *testing.T) {
 	var native string
-	line := assistantAgentCLILine(runtime.AgentCLIKiro, `{"type":"result","result":"ok","usage":{"credits":0.5,"turn_credits":0.02}}`, &native)
+	line, _ := assistantAgentCLILine(runtime.AgentCLIKiro, `{"type":"result","result":"ok","usage":{"credits":0.5,"turn_credits":0.02}}`, &native)
 	usage := runtime.ParseTokenUsage(func() any {
 		var v struct{ Usage any }
 		_ = json.Unmarshal([]byte(line), &v)

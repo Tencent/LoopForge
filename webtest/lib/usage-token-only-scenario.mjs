@@ -1,6 +1,7 @@
 // Token-only (CodeBuddy / Codex) usage rendered on every page that now also
 // shows Kiro CLI credits. tests/fixtures/usage-token-only-golden.json holds
-// the output of this scenario on main before credits were added; the
+// the output of this scenario before credits were added (regenerated at the
+// upstream v0.4.3 sync: observability keys equal upstream v0.4.3); the
 // credits change must keep it byte-for-byte identical.
 export const TOKEN_ONLY_SCENARIO = `(() => {
   obsEChartsFailed=true;

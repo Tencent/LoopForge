@@ -43,8 +43,8 @@ func TestWorkflowVerifyGateReportsTargetBranchFile(t *testing.T) {
 		}
 	}
 	for _, wf := range []domain.WorkflowDefinition{
-		{ID: "gated", Name: "Gated", ProjectID: "shop", SandboxProfileID: "local", Nodes: []domain.WorkflowNode{{ID: "dev", Name: "开发", Type: "agent", AgentID: "shop-dev", MaxAttempts: 1}, {ID: "test", Name: "测试", Type: "agent", AgentID: "shop-test", MaxAttempts: 1}}},
-		{ID: "plain", Name: "Plain", ProjectID: "shop", SandboxProfileID: "local", Nodes: []domain.WorkflowNode{{ID: "dev", Name: "开发", Type: "agent", AgentID: "shop-dev", MaxAttempts: 1}}},
+		{ID: "gated", Name: "Gated", ProjectID: "shop", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{{ID: "dev", Name: "开发", Type: "agent", AgentID: "shop-dev", MaxAttempts: 1}, {ID: "test", Name: "测试", Type: "agent", AgentID: "shop-test", MaxAttempts: 1}}},
+		{ID: "plain", Name: "Plain", ProjectID: "shop", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{{ID: "dev", Name: "开发", Type: "agent", AgentID: "shop-dev", MaxAttempts: 1}}},
 	} {
 		if err := st.PutWorkflow(wf); err != nil {
 			t.Fatal(err)

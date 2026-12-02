@@ -24,6 +24,9 @@ function flag(name, fallback) {
 
 const stamp = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(2, 14);
 
+// ensureProject provisions this native sandbox for LOOP tests.
+export const defaultSandbox = 'e2e-native';
+
 export const cfg = {
   base: resolveBase(),
   token: (process.env.AGENTFLOW_E2E_TOKEN || (process.env.AGENTFLOW_E2E_TOKEN_FILE ? fs.readFileSync(process.env.AGENTFLOW_E2E_TOKEN_FILE,'utf8') : '')).trim(),
@@ -43,7 +46,7 @@ export const cfg = {
   // The AI assistant model, "<cli>:<model>" for a CLI other than CodeBuddy
   // (for example kiro:claude-haiku-5.5). Empty keeps the CodeBuddy default.
   assistantModel: (process.env.AGENTFLOW_E2E_ASSISTANT_MODEL || '').trim(),
-  sandbox: process.env.AGENTFLOW_E2E_SANDBOX || 'local',
+  sandbox: process.env.AGENTFLOW_E2E_SANDBOX || defaultSandbox,
   keep: flag('AGENTFLOW_E2E_KEEP', false),
   // Repository-bound scenarios clone this repository read-only; they never
   // push. Unset skips them. A local path works when the deployment runs on

@@ -48,7 +48,7 @@ async function toggleShare(kind,id){
 // request, so the catalog surfaces that dependency before adoption.
 const GENERIC_REQUIREMENT_CHECKS={
   'gongfeng-git-token':{label:'Git 访问令牌',hint:'按主机认证并推送工作分支。',fix:'settings',fixLabel:'去个人配置配置',check:()=>!!(userById(state.currentUser?.id)||{}).gitHttpCredentialsConfigured},
-  'gongfeng-mcp':{label:'工蜂 MCP',hint:'调用工蜂接口创建 MR；未安装时复制出的 SOP 需安装后为「交付工程师」角色绑定。',fix:'mcp',fixLabel:'去能力资产添加',check:()=>gongfengMCPInstalled()},
+  'gongfeng-mcp':{label:'工蜂 MCP',hint:'调用工蜂接口创建 MR；未安装时复制出的 LOOP 需安装后为「交付工程师」角色绑定。',fix:'mcp',fixLabel:'去能力资产添加',check:()=>gongfengMCPInstalled()},
   'tapd-mcp':{label:'TAPD MCP',hint:'把验收结论回写 TAPD；未安装时只产出待人工粘贴的说明。',fix:'mcp',fixLabel:'去能力资产添加',check:()=>tapdMCPInstalled()}
 };
 function gongfengMarketItem(){
@@ -92,7 +92,8 @@ function sopResourceRequirements(w){
   const usesRepo=(catalogGeneric(w)||(w?.tags||[]).some(t=>String(t).startsWith('generic-source:')))&&!!project?.defaultRepositoryId;
   const rows=[];
   if(usesRepo)rows.push({key:'run-repo',label:'GitHub 仓库（已绑定）',ok:true,hint:'使用项目已绑定的仓库。访问私有仓库或推送代码时需要在个人配置中配置 GitHub Token；未绑定仓库时可在任务工作区直接运行。'});
-  if(driver==='docker')rows.push({key:'run-docker',label:'Docker',ok:state.data?.capabilities?.docker!==false,hint:state.data?.capabilities?.docker===false?'平台连不上 Docker，这个 SOP 现在跑不了。重新运行 scripts/install.sh 会自动安装并挂载 Docker。':'在隔离的 Docker 沙箱里运行，首次运行会构建镜像，需要几分钟。'});
+  if(w?.autoSelectSandbox)rows.push({key:'run-sandbox',label:'由 Agent 选择沙箱',ok:true,hint:'启动时按项目和任务选择运行沙箱。'});
+  else if(driver==='docker')rows.push({key:'run-docker',label:'Docker',ok:state.data?.capabilities?.docker!==false,hint:state.data?.capabilities?.docker===false?'平台连不上 Docker，这个 LOOP 现在跑不了。重新运行 scripts/install.sh 会自动安装并挂载 Docker。':'在隔离的 Docker 沙箱里运行，首次运行会构建镜像，需要几分钟。'});
   return rows;
 }
 function sopRunRequirements(w){
@@ -164,7 +165,7 @@ function genericExecutorRequirementRows(w){
     label:ex.kind==='kiro'?`${ex.name||'Kiro CLI'} 本机登录`:(ex.name||'执行器'),
     hint:ex.kind==='kiro'
       ?lfT('Kiro CLI 节点使用 kiro-cli login 的订阅登录，不读取个人 API Key：在执行机器上运行时用该机器的登录，在平台上运行时用部署时挂载的登录（LOOPFORGE_KIRO_DATA_DIR）。','Kiro CLI nodes use the kiro-cli login subscription, not a personal API key: the execution machine\'s own login, or on the platform the login mounted at deployment (LOOPFORGE_KIRO_DATA_DIR).')
-      :ex.configured?'角色节点使用任务责任人的执行器配置。':`配置运行此 SOP 所需的 ${ex.name||'执行器'}。`
+      :ex.configured?'角色节点使用任务责任人的执行器配置。':`配置运行此 LOOP 所需的 ${ex.name||'执行器'}。`
   }));
 }
 function sopRunRequirementChips(w){
@@ -181,6 +182,9 @@ function sopBadge(label,tone,icon,title){
   return `<span class="sop-badge tone-${tone}"${title?` title="${escapeHTML(title)}"`:''}>${mark}<span class="sop-badge-label">${escapeHTML(label)}</span></span>`;
 }
 function sopHealthBadge(health){const {tone,icon}=sopHealthTone(health);return sopBadge(health?.label||'',tone,icon)}
+function workflowVersionLabel(w){
+  return w.publishedRevision||w.status==='published' ? `v${w.version||1}` : '';
+}
 function sopStatusBadge(w){
   if(catalogGeneric(w))return sopBadge('通用','accent','layers');
   if(w?.status==='published')return sopBadge('已发布','success','check');
@@ -198,13 +202,13 @@ function sopRunCardBody(w,m,liveCount){
 }
 function projectSOPCard(w,m={},liveCount=0){
   const recent=formatTimestamp(m.lastRunAt);
-  const meta=`${w.owner||'未分配负责人'} · v${w.version||1} · ${recent?`最近 ${recent}`:'尚未运行'}`;
+  const meta=[w.owner||'未分配负责人',workflowVersionLabel(w),recent?`最近 ${recent}`:'尚未运行'].filter(Boolean).join(' · ');
   return `<article class="sop-card" data-sop="${escapeHTML(w.id)}" tabindex="0" role="button" aria-label="打开流程设计器：${escapeHTML(w.name)}">${sopRunCardBody(w,m,liveCount)}<div class="sop-card-foot"><span class="sop-card-meta" title="${escapeHTML(meta)}">${escapeHTML(meta)}</span>${sopCardPrimary('data-open-sop',w.id,'打开')}${sopCardMoreButton(w)}</div></article>`;
 }
 function sharedSOPCard(w,m={},liveCount=0){
   const from=!w.projectId?'平台':`来自 ${(state.data.projects||[]).find(p=>p.id===w.projectId)?.name||w.projectId}`;
-  const meta=`${w.owner?`${w.owner} · `:''}v${w.version||1}`;
-  return `<article class="sop-card" data-sop="${escapeHTML(w.id)}" tabindex="0" role="button" aria-label="打开流程设计器：${escapeHTML(w.name)}">${sopRunCardBody(w,m,liveCount)}<div class="sop-card-foot"><span class="sop-card-meta" title="${escapeHTML(`${from} · ${meta}`)}"><span class="sop-card-tag">${escapeHTML(from)}</span>${escapeHTML(meta)}</span>${sopCardPrimary('data-clone-workflow',w.id,'复制到本项目','copy')}</div></article>`;
+  const meta=[w.owner,workflowVersionLabel(w)].filter(Boolean).join(' · ');
+  return `<article class="sop-card" data-sop="${escapeHTML(w.id)}" tabindex="0" role="button" aria-label="打开流程设计器：${escapeHTML(w.name)}">${sopRunCardBody(w,m,liveCount)}<div class="sop-card-foot"><span class="sop-card-meta" title="${escapeHTML([from,meta].filter(Boolean).join(' · '))}"><span class="sop-card-tag">${escapeHTML(from)}</span>${escapeHTML(meta)}</span>${sopCardPrimary('data-clone-workflow',w.id,'复制到本项目','copy')}</div></article>`;
 }
 function genericProjectCopy(w){return (state.data?.workflows||[]).find(x=>!catalogGeneric(x)&&x.projectId===state.projectFilter&&(x.tags||[]).includes(`generic-source:${w.id}`))}
 function genericSOPCard(w){
@@ -245,7 +249,7 @@ function ensureSOPMenuPopover(){
   menu.id='sopActionPopover';
   menu.className='issue-action-popover sop-action-popover';
   menu.setAttribute('role','menu');
-  menu.setAttribute('aria-label','SOP 更多操作');
+  menu.setAttribute('aria-label','LOOP 更多操作');
   menu.hidden=true;
   document.body.appendChild(menu);
   menu.addEventListener('click',e=>{
@@ -414,7 +418,7 @@ function restoreSOPCatalogFocus(root,focus){
   (card&&focus.part?card.querySelector(focus.part):card)?.focus({preventScroll:true});
 }
 function liveSOPCards(root){return [...root.querySelectorAll('.sop-card:not(.is-leaving)')]}
-function openSOPDesigner(id,missing='SOP 不存在或已删除'){
+function openSOPDesigner(id,missing='LOOP 不存在或已删除'){
   const wf=(state.data.workflows||[]).find(x=>x.id===id);
   if(!wf)return toast(missing);
   state.workflow=clone(wf);state.selectedNode=null;renderWorkflowMeta();renderCanvas();renderProperties();switchView('flow');
@@ -453,7 +457,7 @@ function renderGenericRequirementRows(w,executors,loading=false){
   const host=$('#genericTemplateRequirements');if(!host)return;
   const executorRows=executors?.map(ex=>({
     key:'run-executor',label:ex.name?`执行器 · ${ex.name}`:'执行器',ok:ex.configured,
-    hint:ex.configured?'角色节点使用任务责任人的执行器配置。':ex.name?`配置运行此 SOP 所需的 ${ex.name}。`:'在个人配置中添加当前执行环境可用的执行器，即可运行角色节点。',
+    hint:ex.configured?'角色节点使用任务责任人的执行器配置。':ex.name?`配置运行此 LOOP 所需的 ${ex.name}。`:'在个人配置中添加当前执行环境可用的执行器，即可运行角色节点。',
     fix:ex.configured?'':'settings',fixLabel:'配置执行器'
   }))??[{
     label:'执行器',status:loading?'检查中':'暂时无法检查',
@@ -541,18 +545,18 @@ function renderSOPCatalog(){
   const live=liveRuns();
   const all=[...metrics.values()],totalRuns=all.reduce((n,m)=>n+m.totalRuns,0),succeeded=all.reduce((n,m)=>n+m.succeededRuns,0),failed=all.reduce((n,m)=>n+m.failedRuns,0),active=live.length,tokens=all.reduce((n,m)=>n+m.totalTokens,0);
   const scopeLabel=state.sopScope==='generic'?'通用':state.sopScope==='shared'?'共享':'项目';
-  // The headline counts every run of the project; cards cover only the SOPs listed below, so say
+  // The headline counts every run of the project; cards cover only the LOOPs listed below, so say
   // how many of the runs those cards account for when the two differ (generic templates run
-  // directly, deleted SOPs, other scopes).
+  // directly, deleted LOOPs, other scopes).
   const listedRuns=workflows.reduce((n,w)=>n+(metrics.get(w.id)?.totalRuns||0),0);
-  const runsFoot=listedRuns===totalRuns?`${workflows.length} 条${scopeLabel} SOP`:`下方 ${workflows.length} 条${scopeLabel} SOP 共 ${listedRuns} 次`;
-  $('#sopOverview').innerHTML=`<div class="overview-metric primary" title="统计本项目全部 SOP 运行，包括直接运行的通用模板和已删除的 SOP"><span>本项目运行</span><b>${totalRuns}</b><small>${runsFoot}</small></div><div class="overview-metric success"><span>已闭环</span><b>${succeeded}</b><small>${totalRuns?percent(succeeded*100/totalRuns):'暂无运行'}</small></div><div class="overview-metric live"><span>进行中 / 待审批</span><b>${active}</b><small>实时更新 · 不含中断残留</small></div><div class="overview-metric danger${failed>0?' is-bad':''}"><span>失败运行</span><b>${failed}</b><small>${totalRuns?percent(failed*100/totalRuns):'0%'}</small></div><div class="overview-metric"><span>Token 消耗</span><b>${formatTokens(tokens)}</b><small>当前项目累计</small></div>`;
+  const runsFoot=listedRuns===totalRuns?`${workflows.length} 条${scopeLabel} LOOP`:`下方 ${workflows.length} 条${scopeLabel} LOOP 共 ${listedRuns} 次`;
+  $('#sopOverview').innerHTML=`<div class="overview-metric primary" title="统计本项目全部 LOOP 运行，包括直接运行的通用模板和已删除的 LOOP"><span>本项目运行</span><b>${totalRuns}</b><small>${runsFoot}</small></div><div class="overview-metric success"><span>已闭环</span><b>${succeeded}</b><small>${totalRuns?percent(succeeded*100/totalRuns):'暂无运行'}</small></div><div class="overview-metric live"><span>进行中 / 待审批</span><b>${active}</b><small>实时更新 · 不含中断残留</small></div><div class="overview-metric danger${failed>0?' is-bad':''}"><span>失败运行</span><b>${failed}</b><small>${totalRuns?percent(failed*100/totalRuns):'0%'}</small></div><div class="overview-metric"><span>Token 消耗</span><b>${formatTokens(tokens)}</b><small>当前项目累计</small></div>`;
   const filter=$('#sopHealthFilter')?.value||'all',sort=$('#sopSort')?.value||'recent';
   if(filter!=='all')workflows=workflows.filter(w=>metricHealth(metrics.get(w.id), live.filter(r=>r.workflowId===w.id).length).key===filter);
   workflows.sort((a,b)=>{const x=metrics.get(a.id)||{},y=metrics.get(b.id)||{};if(sort==='runs')return (y.totalRuns||0)-(x.totalRuns||0);if(sort==='closure')return (y.closureRate||0)-(x.closureRate||0);if(sort==='failures')return (y.failedRuns||0)-(x.failedRuns||0);return new Date(y.lastRunAt||0)-new Date(x.lastRunAt||0)});
-  $('#sopStats').innerHTML=`<span class="issue-stat">${workflows.length} SOPs</span><span class="issue-stat">${workflows.filter(w=>w.status==='published').length} 已发布</span><span class="issue-stat">${new Set(workflows.map(w=>w.owner).filter(Boolean)).size} 负责人</span>`;
-  const empty=state.sopScope==='generic'?'通用模板暂时不可用。它们由平台维护、与项目无关，所有项目都能复制使用。':state.sopScope==='shared'?'还没有共享给当前项目的 SOP。把本项目模板设为共享后，其他项目会在这里看到。':'当前项目还没有 SOP。可以新建，或从共享模板 / 通用模板复制一份。';
-  const emptyText=filter!=='all'&&scopedWorkflows().length?'当前筛选下没有 SOP。可以切换健康状态查看全部。':empty;
+  $('#sopStats').innerHTML=`<span class="issue-stat">${workflows.length} LOOPs</span><span class="issue-stat">${workflows.filter(w=>w.status==='published').length} 已发布</span><span class="issue-stat">${new Set(workflows.map(w=>w.owner).filter(Boolean)).size} 负责人</span>`;
+  const empty=state.sopScope==='generic'?'通用模板暂时不可用。它们由平台维护、与项目无关，所有项目都能复制使用。':state.sopScope==='shared'?'还没有共享给当前项目的 LOOP。把本项目模板设为共享后，其他项目会在这里看到。':'当前项目还没有 LOOP。可以新建，或从共享模板 / 通用模板复制一份。';
+  const emptyText=filter!=='all'&&scopedWorkflows().length?'当前筛选下没有 LOOP。可以切换健康状态查看全部。':empty;
   const sopCatalog=$('#sopCatalog');
   bindSOPCatalogEvents(sopCatalog);
   const before=sopCatalogMotion.snapshot(sopCatalog),focus=sopCatalogFocus(sopCatalog);
