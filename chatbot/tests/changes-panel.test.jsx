@@ -103,6 +103,13 @@ test("prepares a workflow draft from the selected workspace text preview", async
   expect(screen.queryByRole("button", { name: "存为流程草稿" })).toBeNull();
 });
 
+test("an unavailable Git view never reports a clean working tree", () => {
+  const warning = "当前无法读取 Git 变更和历史，工作区文件仍可浏览。";
+  render(<ChangesPanel changes={readyChanges({ files: [], gitUnavailable: true, warning })} />);
+  expect(screen.getByRole("alert")).toHaveTextContent(warning);
+  expect(screen.queryByText("工作区没有未提交改动。")).toBeNull();
+});
+
 test("shows the empty state and the workspace reason", () => {
   const { rerender } = render(
     <ChangesPanel changes={readyChanges({ files: [], additions: 0, deletions: 0 })} />,

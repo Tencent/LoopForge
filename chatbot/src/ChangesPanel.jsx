@@ -268,7 +268,7 @@ export default function ChangesPanel({ changes, onPrepareWorkflowDraft }) {
             />
           ))}
         </div>
-      ) : (
+      ) : changes?.gitUnavailable ? null : (
         <EmptyChanges repository={repository} />
       )}
       {changes?.truncated ? (

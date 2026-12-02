@@ -223,15 +223,25 @@ func (h *runsHandlers) runWorkspace(c *gin.Context) {
 
 	browseCtx := c.Request.Context()
 	read := domain.RunnerWorkspaceRequest{Operation: workspaceBrowseOperation(c.FullPath(), c.Query("base")), Ref: c.Query("ref")}
+	var isolatedGit, gitUnavailable bool
 	if run.IsWorkspace() && len(run.RepositoryContexts()) == 0 && read.ReadsGit() {
 		if discovered := gitwork.UnboundWorkspaceRepositories(root); len(discovered) > 0 {
+			run.Repositories = discovered
+			isolatedGit = true
 			var err error
 			browseCtx, err = h.engine.ConversationGitReadContext(browseCtx, workspace)
-			if err != nil {
-				h.respondWorkspaceUnavailable(c, run, owner, http.StatusConflict, err.Error(), true)
+			if err == nil && read.Operation != domain.RunnerWorkspaceOperationInfo {
+				// Docker can fail on first exec even after acquire succeeded.
+				// File history helpers otherwise treat missing objects as empty.
+				probe, cancel := context.WithTimeout(browseCtx, 5*time.Second)
+				_, err = gitwork.ReadWorkspaceGit(probe, root, "--version")
+				cancel()
+			}
+			gitUnavailable = err != nil
+			if gitUnavailable && read.Operation != domain.RunnerWorkspaceOperationInfo {
+				respondWorkspaceGitUnavailable(c, read.Operation, run)
 				return
 			}
-			run.Repositories = discovered
 		}
 	}
 
@@ -240,11 +250,19 @@ func (h *runsHandlers) runWorkspace(c *gin.Context) {
 	}
 	switch c.FullPath() {
 	case "/api/runs/:id/workspace":
-		changes, warning := collectWorkspaceChanges(browseCtx, root, run)
+		changes, warning := []workspaceChange{}, ""
+		if !gitUnavailable {
+			changes, warning = collectWorkspaceChanges(browseCtx, root, run)
+			gitUnavailable = isolatedGit && warning != ""
+		}
 		payload := gin.H{
 			"available": true, "readOnly": !h.workspaceWritable(c, run), "runStatus": run.Status, "pauseRequested": run.PauseRequested,
 			"changes": changes, "repositories": collectWorkspaceGitRepositories(root, run), "warning": warning,
 			"repositoryDetails": workspaceRepositoryDetails(run),
+		}
+		if gitUnavailable {
+			payload["gitUnavailable"] = true
+			payload["warning"] = workspaceGitUnavailableWarning
 		}
 		if location := h.nativeWorkspaceLocation(c.Request, run, ""); location != nil {
 			if location.showHostPath {
@@ -337,6 +355,32 @@ func (h *runsHandlers) runWorkspace(c *gin.Context) {
 	default:
 		c.JSON(http.StatusNotFound, map[string]string{"error": "not found"})
 	}
+}
+
+const workspaceGitUnavailableWarning = "当前无法读取 Git 变更和历史，工作区文件仍可浏览。"
+
+func respondWorkspaceGitUnavailable(c *gin.Context, operation string, run domain.Run) {
+	payload := gin.H{"gitUnavailable": true, "warning": workspaceGitUnavailableWarning}
+	switch operation {
+	case domain.RunnerWorkspaceOperationLog:
+		payload["repository"], payload["branch"], payload["head"], payload["commits"] = c.Query("repository"), "", "", []workspaceCommit{}
+	case domain.RunnerWorkspaceOperationCommit:
+		payload["id"], payload["files"] = c.Query("id"), []workspaceCommitFile{}
+	case domain.RunnerWorkspaceOperationDiff:
+		payload["diff"], payload["truncated"] = "", false
+	case domain.RunnerWorkspaceOperationReviewDiff:
+		sections := make([]gitwork.ReviewDiff, 0, len(run.Repositories))
+		for _, repo := range run.Repositories {
+			sections = append(sections, gitwork.ReviewDiff{Repository: repo.WorkspaceDir, Problem: "diff_unavailable"})
+		}
+		c.JSON(http.StatusOK, sections)
+		return
+	default: // A Git blob has no valid substitute in the working tree.
+		payload["error"] = workspaceGitUnavailableWarning
+		c.JSON(http.StatusServiceUnavailable, payload)
+		return
+	}
+	c.JSON(http.StatusOK, payload)
 }
 
 func (h *runsHandlers) respondWorkspaceUnavailable(c *gin.Context, run, owner domain.Run, status int, reason string, allowRestore bool) {
