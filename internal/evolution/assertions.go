@@ -691,7 +691,7 @@ func BuildAssertionGenPrompt(wf domain.WorkflowDefinition, sentence string, samp
 输出格式严格为 JSON 对象：{"assertions":[...]}`
 
 	var sb strings.Builder
-	sb.WriteString("SOP 名称：")
+	sb.WriteString("LOOP 名称：")
 	sb.WriteString(firstNonEmptyString(wf.Name, wf.ID))
 	sb.WriteString("\n")
 	if len(sampleRuns) > 0 {

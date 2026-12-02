@@ -94,7 +94,7 @@ const KnowledgeLookupInstruction = `当前会话/节点已由用户显式绑定�
 
 const SOPKnowledgeUsageRuleID = "agentflow-node-knowledge-usage"
 
-const SOPKnowledgeLookupInstruction = `当前 SOP 节点已绑定只读知识服务（见 <bound_knowledge_bases>）。请按以下策略执行任务：
+const SOPKnowledgeLookupInstruction = `当前 LOOP 节点已绑定只读知识服务（见 <bound_knowledge_bases>）。请按以下策略执行任务：
 1. 动手前先核对与检索：
    - 在设计方案、编写或修改代码、代码审查、故障排查或生成交付产物前，先查看 <bound_knowledge_bases> 中已绑定知识服务的简介、代表文档和可用工具名（mcp__*）。
    - 凡涉及团队规范、项目架构、私有接口、内部配置、历史决策、个人/团队背景或排障步骤，必须先调用对应只读工具检索并读取原文，不得仅凭通用经验假设内部事实。

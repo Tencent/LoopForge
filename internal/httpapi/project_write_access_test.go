@@ -358,6 +358,10 @@ func TestProjectContentReadsRequireMembership(t *testing.T) {
 		"/api/workflows/wf-priv/revisions",
 		"/api/workflow-metrics?projectId=p1",
 		"/api/analytics?projectId=p1",
+		// Fork read endpoints follow the same rule.
+		"/api/issues/i1/preview-envs",
+		"/api/runs/r1/preview-envs",
+		"/api/workflows/wf-priv/verify-gate",
 	} {
 		if w := request(other, "GET", path); w.Code != 403 {
 			t.Fatalf("non-member GET %s: want 403, got %d %s", path, w.Code, w.Body.String())

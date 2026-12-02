@@ -211,7 +211,7 @@ export default function SopDesigner({ search = location.search, canvas = window.
     if (!sessionId) return;
     let current = true;
     api(sessionPath(sessionId))
-      .then((stored) => current && setSession((old) => old?.id === stored.id && (old.messages?.length || 0) > (stored.messages?.length || 0) ? old : stored))
+      .then((stored) => current && setSession((old) => stored && old?.id === stored.id && (old.messages?.length || 0) > (stored.messages?.length || 0) ? old : (stored || old)))
       .catch((e) => current && e.status !== 404 && setError(e.message));
     return () => {
       current = false;

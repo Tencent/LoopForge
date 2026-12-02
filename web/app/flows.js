@@ -1487,8 +1487,8 @@ function bindNodeProperties(host,n){
     row.querySelectorAll('[data-route-field]').forEach(el=>el.onchange=()=>{
       const key=el.dataset.routeField;flowHistory.record();
       if(key==='type'){
-        if(el.value==='route'&&!flowRouteOptionAllowed(n,'route')){toast('子 SOP 或仓库级脚本不能配置路由标签');renderProperties();return}
-        if(el.value==='artifact'&&!flowRouteOptionAllowed(n,'artifact')){toast('子 SOP 或仓库级脚本不能配置 JSON 产物选路');renderProperties();return}
+        if(el.value==='route'&&!flowRouteOptionAllowed(n,'route')){toast('子 LOOP 或仓库级脚本不能配置路由标签');renderProperties();return}
+        if(el.value==='artifact'&&!flowRouteOptionAllowed(n,'artifact')){toast('子 LOOP 或仓库级脚本不能配置 JSON 产物选路');renderProperties();return}
         edge.condition=el.value?{type:el.value,...(el.value==='route'?{values:[]}:{artifact:'',pointer:'',equals:''})}:undefined;clearInvalidDefaultTargets(state.workflow);renderProperties()
       }
       else if(key==='values')edge.condition.values=el.value.split(',').map(x=>x.trim()).filter(Boolean);

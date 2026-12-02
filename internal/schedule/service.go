@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"agentflow/internal/cronexpr"
@@ -110,6 +111,7 @@ func (s *Service) StartAfter(recoveryGate <-chan struct{}) {
 	}
 	s.stopCh = make(chan struct{})
 	s.startedAt = time.Now().UTC()
+	legacyAnchor.Store(s.startedAt)
 	stop := s.stopCh
 	s.mu.Unlock()
 	if recoveryGate == nil {
@@ -204,6 +206,20 @@ func jobDue(job domain.ScheduleJob, now time.Time) bool {
 // change the anchor, so it starts nothing early. ok is false for a disabled
 // job, an invalid cron or a job with no timestamps.
 func NextRunAt(job domain.ScheduleJob) (next time.Time, ok bool) {
+	start, _ := legacyAnchor.Load().(time.Time)
+	return nextRunAt(job, start)
+}
+
+// legacyAnchor is when this process's scheduler started (fork D30). A job
+// that never ran and has neither EnabledAt nor ScheduleFrom was saved before
+// either existed; it counts from the scheduler start instead of its creation,
+// so an upgrade does not fire every such job at once. The list (下次执行) and
+// the timer both read it through NextRunAt, so they agree.
+// ponytail: process-wide; an API-only instance without a started scheduler
+// shows those legacy jobs from CreatedAt. They gain LastRunAt on first run.
+var legacyAnchor atomic.Value
+
+func nextRunAt(job domain.ScheduleJob, schedulerStart time.Time) (next time.Time, ok bool) {
 	if !job.Enabled {
 		return time.Time{}, false
 	}
@@ -211,14 +227,16 @@ func NextRunAt(job domain.ScheduleJob) (next time.Time, ok bool) {
 	if job.EnabledAt.After(anchor) {
 		anchor = job.EnabledAt
 	}
-	// Fork D30: ScheduleFrom also moves when the cron/interval changes (and
-	// for never-run jobs at startup, see claim), so missed occurrences before
-	// it are not made up.
+	// Fork D30: ScheduleFrom also moves when the cron/interval changes, so
+	// missed occurrences before it are not made up.
 	if job.ScheduleFrom.After(anchor) {
 		anchor = job.ScheduleFrom
 	}
 	if anchor.IsZero() {
 		anchor = job.CreatedAt
+		if schedulerStart.After(anchor) {
+			anchor = schedulerStart
+		}
 	}
 	if anchor.IsZero() {
 		// Fork D30: no timestamps at all (never stored) is not due; a stored
@@ -326,11 +344,6 @@ func (s *Service) claimJob(id string, dueAt time.Time) (domain.ScheduleJob, erro
 		// which continues to describe the actual execution shown in the UI.
 		if finished := s.lastFinishedAt[id]; strings.TrimSpace(job.Cron) != "" && finished.After(candidate.LastRunAt) {
 			candidate.LastRunAt = finished
-		}
-		// A job that never ran and predates this process (saved before
-		// ScheduleFrom existed) counts from startup, not from its creation.
-		if candidate.LastRunAt.IsZero() && s.startedAt.After(candidate.ScheduleFrom) {
-			candidate.ScheduleFrom = s.startedAt
 		}
 		if !jobDue(candidate, dueAt) {
 			return job, errNotDue

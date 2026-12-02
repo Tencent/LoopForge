@@ -444,7 +444,7 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 		for _, wf := range mentionedSOPs {
 			sops.WriteString("「" + wf.Name + "」(id=" + wf.ID + ")；")
 		}
-		context.WriteString("用户本轮 @ 了 SOP：" + sops.String() + "若用户要求执行或触发该 SOP，必须通过 runs_start（或对已有需求调用 issues_dispatch；非完全权限模式先用 workbench_tool_schema 查参数后放入 submit_assistant_reply 的 drafts）发起真实 SOP 运行，严禁在当前对话内直接代跑 SOP（门禁与产物契约仅在 SOP 运行时装配与强制校验）。若用户只是询问、修改该 SOP 定义，或希望结合该 SOP / 角色关联的知识库做内容概述、方案评估与判断，当前用户名下已匹配的个人知识库工具已自动挂载到本对话，可先调用知识库检索/读取工具查阅真实文档后再给出判断。\n")
+		context.WriteString("用户本轮 @ 了 LOOP：" + sops.String() + "若用户要求执行或触发该 LOOP，必须通过 runs_start（或对已有需求调用 issues_dispatch；非完全权限模式先用 workbench_tool_schema 查参数后放入 submit_assistant_reply 的 drafts）发起真实 LOOP 运行，严禁在当前对话内直接代跑 LOOP（门禁与产物契约仅在 LOOP 运行时装配与强制校验）。若用户只是询问、修改该 LOOP 定义，或希望结合该 LOOP / 角色关联的知识库做内容概述、方案评估与判断，当前用户名下已匹配的个人知识库工具已自动挂载到本对话，可先调用知识库检索/读取工具查阅真实文档后再给出判断。\n")
 	}
 	if req.RunID == "" && len(issueSOPs) > 0 {
 		seenSOP := make(map[string]bool, len(mentionedSOPs)+len(issueSOPs))
@@ -460,7 +460,7 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 			sops.WriteString("「" + wf.Name + "」(id=" + wf.ID + ")；")
 		}
 		if sops.Len() > 0 {
-			context.WriteString("用户本轮 @ 的需求已绑定 SOP：" + sops.String() + "若用户要求执行、派发或推进该需求，必须通过 issues_dispatch（非完全权限模式先用 workbench_tool_schema 查参数后放入 submit_assistant_reply 的 drafts）发起真实 SOP 运行，严禁在当前对话内直接代跑 SOP（门禁与产物契约仅在 SOP 运行时装配与强制校验）。若用户只是围绕该需求提问、讨论，或希望结合关联知识库做概述与判断，该 SOP 节点/角色关联的个人知识库工具已自动挂载到本对话，先调用知识库检索/读取工具查阅真实文档后再回答。\n")
+			context.WriteString("用户本轮 @ 的需求已绑定 LOOP：" + sops.String() + "若用户要求执行、派发或推进该需求，必须通过 issues_dispatch（非完全权限模式先用 workbench_tool_schema 查参数后放入 submit_assistant_reply 的 drafts）发起真实 LOOP 运行，严禁在当前对话内直接代跑 LOOP（门禁与产物契约仅在 LOOP 运行时装配与强制校验）。若用户只是围绕该需求提问、讨论，或希望结合关联知识库做概述与判断，该 LOOP 节点/角色关联的个人知识库工具已自动挂载到本对话，先调用知识库检索/读取工具查阅真实文档后再回答。\n")
 		}
 	}
 	if req.RunID == "" {

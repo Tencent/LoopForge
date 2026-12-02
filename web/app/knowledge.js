@@ -710,7 +710,7 @@
       <div class="kb-drawer-row">
         <label class="kb-check-inline">
           <input id="kbConnEnabled" type="checkbox" ${formTargetConn ? (formTargetConn.enabled !== false ? 'checked' : '') : 'checked'}>
-          <span>启用此连接器（供 AI 对话和 SOP 选用）</span>
+          <span>启用此连接器（供 AI 对话和 LOOP 选用）</span>
         </label>
         <div class="kb-field kb-timeout-field">
           <label for="kbConnTimeout">请求超时（秒）</label>
@@ -966,7 +966,7 @@
       <div class="sh-card kb-empty-panel">
         <div class="kb-empty-head">
           <h2>还没有接入个人知识库连接器</h2>
-          <p class="kb-muted">可从上方常用知识库模板快速配置，或选择一个连接器类型接入你的自有知识库；配置仅对你本人可见，可在 AI 对话、SOP 节点与手动运行中引用。</p>
+          <p class="kb-muted">可从上方常用知识库模板快速配置，或选择一个连接器类型接入你的自有知识库；配置仅对你本人可见，可在 AI 对话、LOOP 节点与手动运行中引用。</p>
         </div>
         <div class="kb-type-grid">
           ${types.map(t => `
@@ -1008,7 +1008,7 @@
     const kind = String(c.kind || 'chat').toLowerCase();
     const kindLabel = formatUsageCallerKindLabel(kind);
     if (kind === 'sop') {
-      const label = c.workflowName || c.workflowId || lfT('SOP 运行', 'SOP run');
+      const label = c.workflowName || c.workflowId || lfT('LOOP 运行', 'LOOP run');
       const subParts = [];
       if (c.agentName || c.agentId) subParts.push(c.agentName || c.agentId);
       if (c.nodeName || c.nodeId) subParts.push(c.nodeName || c.nodeId);
@@ -1048,7 +1048,7 @@
   function callerPillLabel(label, kind) {
     const text = String(label || '').trim();
     if (!text || (kind !== 'sop' && text === (CALLER_KIND_ZH[kind] || CALLER_KIND_ZH.chat))) return formatUsageCallerKindLabel(kind);
-    if (kind === 'sop' && text === 'SOP 运行') return lfT('SOP 运行', 'SOP run');
+    if (kind === 'sop' && (text === 'SOP 运行' || text === 'LOOP 运行')) return lfT('LOOP 运行', 'LOOP run');
     return text;
   }
 
@@ -1209,7 +1209,7 @@
         </select>
         <select class="kb-input kb-usage-select" data-kb-usage-filter="callerKind" aria-label="按调用方类型筛选">
           <option value=""${f.callerKind === '' ? ' selected' : ''}>全部调用方</option>
-          <option value="sop"${f.callerKind === 'sop' ? ' selected' : ''}>SOP 流程</option>
+          <option value="sop"${f.callerKind === 'sop' ? ' selected' : ''}>LOOP 流程</option>
           <option value="role"${f.callerKind === 'role' ? ' selected' : ''}>角色 / Agent</option>
           <option value="chat"${f.callerKind === 'chat' ? ' selected' : ''}>对话 / 助手</option>
         </select>

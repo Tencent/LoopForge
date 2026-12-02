@@ -339,7 +339,9 @@ function obsTokenMemberListHTML(summaries){
 function obsTokenMemberPanelHTML(summaries){
   const count=summaries.length;
   const search=count>5?`<label class="obs-member-search-wrap">${obsIcon('search',12)}<input type="search" class="obs-member-search" data-obs-token-search value="${escapeHTML(state.obsTokenMemberQuery||'')}" placeholder="${lfT('搜索成员','Filter members')}" aria-label="${lfT('搜索成员','Filter members')}"></label>`:'';
-  return `<div class="obs-member-head"><span class="obs-member-title">${lfT('成员排行','Members')}<span>(${count})</span></span>${search}</div><div class="obs-member-list">${obsTokenMemberListHTML(summaries)}</div>`;
+  // Fork: credit-metered usage (Kiro CLI) has no tokens, so the ranking leaves it out; say so.
+  const creditsNote=obsHasCredits()?`<div class="obs-member-note">${lfT('仅统计 Token；Kiro 等按 credits 计量的用量不计入排行','Tokens only; credit-metered usage such as Kiro CLI is not ranked')}</div>`:'';
+  return `<div class="obs-member-head"><span class="obs-member-title">${lfT('成员排行','Members')}<span>(${count})</span></span>${search}</div>${creditsNote}<div class="obs-member-list">${obsTokenMemberListHTML(summaries)}</div>`;
 }
 function obsTokenOption(view,rows,opts={}){
   const o=obsChartOpts(opts),t=o.theme,members=view==='members';

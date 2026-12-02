@@ -97,3 +97,25 @@ test('built-in SOP cards show the server executor requirement, shared with the �
   await settle(4);
   assert.match(app.document.querySelector('[data-generic-id="generic-kiro-demo"] .sop-requirements').textContent, /需要 Codex/);
 });
+
+// Kiro on the platform's own login is labelled 平台 Kiro 登录 in the 使用 dialog.
+test('the start preflight labels the platform Kiro login', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const template = {
+    id: 'generic-kiro-demo', name: '通用演示 SOP', generic: true, version: 1,
+    nodes: [{ id: 'build', name: '实现', type: 'agent', agentId: 'generic-kiro-demo-build' }],
+  };
+  app.router.get(/^\/api\/workflows\/generic-kiro-demo\/executor-requirements/, [{ kind: 'kiro', name: 'Kiro CLI', configured: true }]);
+  app.router.post('/api/runs/preflight', { workflowId: 'generic-kiro-demo', responsibleUser: { id: 1 }, executors: [{ kind: 'kiro', name: 'Kiro CLI', configured: true, credentialSource: 'platform_login' }] });
+  app.router.get('/api/workflows', [template]);
+  app.evaluate(`switchView('sops')`);
+  await settle(10);
+  app.evaluate(`state.data.workflows=[${JSON.stringify(template)}];state.sopScope='generic';renderSOPCatalog()`);
+  await settle(10);
+  await app.evaluate(`openGenericTemplateModal('generic-kiro-demo')`);
+  await settle(10);
+  await new Promise(resolve => setTimeout(resolve, 80));
+  await settle(4);
+  assert.match(app.document.querySelector('#genericTemplateRequirements').textContent, /平台 Kiro 登录/);
+});

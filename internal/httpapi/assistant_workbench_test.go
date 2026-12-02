@@ -353,7 +353,7 @@ func TestWorkbenchMentionedSOPInjectsDispatchGuidanceOnlyOutsideRun(t *testing.T
 	if err := h.prepareWorkbenchContext(c, &req, u); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"用户本轮 @ 了 SOP", "wf-kb-audit", "runs_start", "严禁在当前对话内直接代跑 SOP"} {
+	for _, want := range []string{"用户本轮 @ 了 LOOP", "wf-kb-audit", "runs_start", "严禁在当前对话内直接代跑 LOOP"} {
 		if !strings.Contains(req.contextText, want) {
 			t.Fatalf("expected contextText to contain %q, got:\n%s", want, req.contextText)
 		}
@@ -378,7 +378,7 @@ func TestWorkbenchMentionedSOPInjectsDispatchGuidanceOnlyOutsideRun(t *testing.T
 	if err := h.prepareWorkbenchContext(c, &runReq, u); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(runReq.contextText, "严禁在当前对话内直接代跑 SOP") {
+	if strings.Contains(runReq.contextText, "严禁在当前对话内直接代跑 LOOP") {
 		t.Fatalf("active run conversation should not inject new-SOP dispatch guidance:\n%s", runReq.contextText)
 	}
 }
@@ -601,7 +601,7 @@ func TestResolveMentionedKnowledgeRefsForIssueBoundSOP(t *testing.T) {
 	if err := h.prepareWorkbenchContext(c, &req, u); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"用户本轮 @ 的需求已绑定 SOP", "wf-issue-bound", "issues_dispatch", "严禁在当前对话内直接代跑 SOP"} {
+	for _, want := range []string{"用户本轮 @ 的需求已绑定 LOOP", "wf-issue-bound", "issues_dispatch", "严禁在当前对话内直接代跑 LOOP"} {
 		if !strings.Contains(req.contextText, want) {
 			t.Fatalf("expected contextText to contain %q, got:\n%s", want, req.contextText)
 		}
@@ -622,7 +622,7 @@ func TestResolveMentionedKnowledgeRefsForIssueBoundSOP(t *testing.T) {
 	if err := h.prepareWorkbenchContext(c, &dupReq, u); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(dupReq.contextText, "用户本轮 @ 了 SOP") || strings.Contains(dupReq.contextText, "用户本轮 @ 的需求已绑定 SOP") {
+	if !strings.Contains(dupReq.contextText, "用户本轮 @ 了 LOOP") || strings.Contains(dupReq.contextText, "用户本轮 @ 的需求已绑定 LOOP") {
 		t.Fatalf("expected deduplicated SOP guidance, got:\n%s", dupReq.contextText)
 	}
 }
@@ -713,7 +713,7 @@ func TestIssueBoundSOPVisibilityAndGuidanceEdges(t *testing.T) {
 	if err := h.prepareWorkbenchContext(c, &foreignReq, u); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(foreignReq.contextText, "用户本轮 @ 的需求已绑定 SOP") {
+	if strings.Contains(foreignReq.contextText, "用户本轮 @ 的需求已绑定 LOOP") {
 		t.Fatalf("foreign private SOP must not inject guidance:\n%s", foreignReq.contextText)
 	}
 
@@ -727,7 +727,7 @@ func TestIssueBoundSOPVisibilityAndGuidanceEdges(t *testing.T) {
 	if err := h.prepareWorkbenchContext(c, &dupReq, u); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(dupReq.contextText, "用户本轮 @ 的需求已绑定 SOP") || strings.Count(dupReq.contextText, "(id=wf-edge-visible)") != 1 {
+	if !strings.Contains(dupReq.contextText, "用户本轮 @ 的需求已绑定 LOOP") || strings.Count(dupReq.contextText, "(id=wf-edge-visible)") != 1 {
 		t.Fatalf("same-SOP issues must dedupe guidance, got:\n%s", dupReq.contextText)
 	}
 
@@ -747,7 +747,7 @@ func TestIssueBoundSOPVisibilityAndGuidanceEdges(t *testing.T) {
 	if err := h.prepareWorkbenchContext(c, &runReq, u); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(runReq.contextText, "用户本轮 @ 的需求已绑定 SOP") {
+	if strings.Contains(runReq.contextText, "用户本轮 @ 的需求已绑定 LOOP") {
 		t.Fatalf("run conversation must not inject issue guidance:\n%s", runReq.contextText)
 	}
 
@@ -776,7 +776,7 @@ func TestIssueBoundSOPVisibilityAndGuidanceEdges(t *testing.T) {
 	if err := h.prepareWorkbenchContext(c, &personalReq, u); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(personalReq.contextText, "用户本轮 @ 的需求已绑定 SOP") {
+	if strings.Contains(personalReq.contextText, "用户本轮 @ 的需求已绑定 LOOP") {
 		t.Fatalf("personal conversation must not inject issue guidance:\n%s", personalReq.contextText)
 	}
 }

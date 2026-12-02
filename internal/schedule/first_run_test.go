@@ -1,6 +1,7 @@
 package schedule
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -107,13 +108,91 @@ func TestReenableAndRescheduleDoNotCatchUp(t *testing.T) {
 	})
 }
 
-// A never-run job stored before ScheduleFrom existed counts from startup.
+// storeRaw rewrites a stored job's payload as an older release saved it
+// (PutScheduleJob would stamp EnabledAt/ScheduleFrom).
+func storeRaw(t *testing.T, st *repo.Store, job domain.ScheduleJob) {
+	t.Helper()
+	raw, err := json.Marshal(job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DB.Exec("UPDATE schedule_jobs SET payload = ? WHERE id = ?", raw, job.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func setSchedulerStart(t *testing.T, svc *Service, at time.Time) {
+	t.Helper()
+	prev := legacyAnchor.Load()
+	svc.startedAt = at
+	legacyAnchor.Store(at)
+	t.Cleanup(func() {
+		if prev == nil {
+			legacyAnchor.Store(time.Time{})
+		} else {
+			legacyAnchor.Store(prev)
+		}
+	})
+}
+
+// assertListedIsFirstRun checks the 下次执行 the list shows is exactly when
+// the timer first starts the job.
+func assertListedIsFirstRun(t *testing.T, st *repo.Store, svc *Service, id string, want time.Time) {
+	t.Helper()
+	job, _ := st.ScheduleJob(id)
+	listed, ok := NextRunAt(job)
+	if !ok || !listed.Equal(want) {
+		t.Fatalf("listed next run = %s %v, want %s", listed, ok, want)
+	}
+	assertFirstAt(t, svc, id, listed)
+}
+
+// A never-run job saved before EnabledAt/ScheduleFrom existed counts from the
+// scheduler start, and the list shows that same time (cron and interval).
 func TestLegacyNeverRunJobCountsFromStartup(t *testing.T) {
-	st, svc := firstRunService(t, domain.ScheduleJob{ID: "old", Name: "o", Enabled: true, Cron: hourly, SkipDispatch: true, AssistantPrompt: "p"})
-	job, _ := st.ScheduleJob("old")
-	svc.startedAt = job.CreatedAt.Add(3 * time.Hour) // created long before this process
-	next, _ := cronexpr.Next(hourly, svc.startedAt)
-	assertFirstAt(t, svc, "old", next)
+	st, svc := firstRunService(t,
+		domain.ScheduleJob{ID: "old", Name: "o", Enabled: true, Cron: hourly, SkipDispatch: true, AssistantPrompt: "p"},
+		domain.ScheduleJob{ID: "old-iv", Name: "i", Enabled: true, IntervalSec: 3600, SkipDispatch: true, AssistantPrompt: "p"})
+	for _, id := range []string{"old", "old-iv"} {
+		job, _ := st.ScheduleJob(id)
+		job.EnabledAt, job.ScheduleFrom = time.Time{}, time.Time{}
+		job.CreatedAt = time.Now().UTC().Add(-50 * time.Minute)
+		storeRaw(t, st, job)
+	}
+	start := time.Now().UTC().Truncate(time.Second)
+	setSchedulerStart(t, svc, start)
+	next, _ := cronexpr.Next(hourly, start)
+	assertListedIsFirstRun(t, st, svc, "old", next)
+	assertListedIsFirstRun(t, st, svc, "old-iv", start.Add(time.Hour))
+}
+
+// A never-run job that has EnabledAt keeps its anchor across a restart: the
+// scheduler start does not push it back, and the list agrees with the timer.
+func TestRestartDoesNotMoveANewJobsAnchor(t *testing.T) {
+	st, svc := firstRunService(t, domain.ScheduleJob{ID: "iv", Name: "i", Enabled: true, IntervalSec: 3600, SkipDispatch: true, AssistantPrompt: "p"})
+	job, _ := st.ScheduleJob("iv")
+	setSchedulerStart(t, svc, job.EnabledAt.Add(50*time.Minute))
+	assertListedIsFirstRun(t, st, svc, "iv", job.EnabledAt.Add(time.Hour))
+}
+
+// Editing the cron resets the anchor even when the job was enabled long ago.
+func TestCronEditResetsAnchorOfLongEnabledJob(t *testing.T) {
+	st, svc := firstRunService(t, domain.ScheduleJob{ID: "j", Name: "j", Enabled: true, Cron: "0 9 * * *", SkipDispatch: true, AssistantPrompt: "p"})
+	longAgo := time.Now().UTC().Add(-72 * time.Hour)
+	job, _ := st.ScheduleJob("j")
+	job.EnabledAt, job.ScheduleFrom, job.LastRunAt, job.LastStatus = longAgo, longAgo, longAgo, "success"
+	storeRaw(t, st, job)
+	job, _ = st.ScheduleJob("j")
+	job.Cron = hourly
+	if err := st.PutScheduleJob(job); err != nil {
+		t.Fatal(err)
+	}
+	job, _ = st.ScheduleJob("j")
+	if !job.ScheduleFrom.After(longAgo.Add(time.Hour)) {
+		t.Fatalf("cron edit did not move ScheduleFrom: %s", job.ScheduleFrom)
+	}
+	next, _ := cronexpr.Next(hourly, job.ScheduleFrom)
+	assertListedIsFirstRun(t, st, svc, "j", next)
 }
 
 func TestManualRunIgnoresSchedule(t *testing.T) {

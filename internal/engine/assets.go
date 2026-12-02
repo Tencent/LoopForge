@@ -224,7 +224,7 @@ func (e *Engine) resolveNodeAssets(ctx context.Context, agent domain.AgentDefini
 		bundle.Rules = append(bundle.Rules, domain.RuleDefinition{
 			ID:          domain.SOPKnowledgeUsageRuleID,
 			Name:        "节点知识库使用规范",
-			Description: "SOP 节点执行前先核对并检索当前执行人绑定的个人知识库，引用附精准出处",
+			Description: "LOOP 节点执行前先核对并检索当前执行人绑定的个人知识库，引用附精准出处",
 			Content:     domain.SOPKnowledgeLookupInstruction + "\n" + catalog,
 			Priority:    60,
 		})

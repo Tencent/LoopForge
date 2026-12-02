@@ -1002,12 +1002,12 @@ func (e *Engine) RefreshRunSOP(runID string) error {
 			// a stale intent or silently select a branch in the new one, so both
 			// sides are checked here.
 			if conditionalSources[node.ID] || latestConditionalSources[node.ID] {
-				return fmt.Errorf("节点 %s 存在待处理的路由决策，不能刷新 SOP；请先审批原 SOP 或重新开始运行", node.ID)
+				return fmt.Errorf("节点 %s 存在待处理的路由决策，不能刷新 LOOP；请先审批原 LOOP 或重新开始运行", node.ID)
 			}
 			continue
 		}
 		if latestConditionalSources[node.ID] {
-			return fmt.Errorf("节点 %s 正在等待人工确认，但新版 SOP 为它新增了条件分支；请先按原版 SOP 审批，或重新开始运行", node.ID)
+			return fmt.Errorf("节点 %s 正在等待人工确认，但新版 LOOP 为它新增了条件分支；请先按原版 LOOP 审批，或重新开始运行", node.ID)
 		}
 	}
 	// A graph/role update must not silently replace the environment underneath
@@ -1024,7 +1024,7 @@ func (e *Engine) RefreshRunSOP(runID string) error {
 		return err
 	}
 	if nodeID := missingRouteDecision(latest, r); nodeID != "" {
-		return fmt.Errorf("无法刷新 SOP：已完成的节点「%s」在新版 SOP 中需要路由决策，请创建新 Run 或调整 SOP", nodeID)
+		return fmt.Errorf("无法刷新 LOOP：已完成的节点「%s」在新版 LOOP 中需要路由决策，请创建新 Run 或调整 LOOP", nodeID)
 	}
 	for _, node := range latest.Nodes {
 		if r.Nodes[node.ID] == nil {
