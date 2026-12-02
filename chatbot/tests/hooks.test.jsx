@@ -1327,6 +1327,7 @@ describe("conversation hooks", () => {
       const { result } = renderHook(() => useChat());
       await waitFor(() => expect(result.current.ready).toBe(true));
       expect(result.current.sponsored).toBe(true);
+      expect(result.current.modelCredentialSource).toBe("平台共享模型");
       expect(result.current.sponsoredModels).toEqual(["glm-5.1", "kimi-k2.6"]);
       expect(result.current.model).toBe("glm-5.1");
       let accepted;

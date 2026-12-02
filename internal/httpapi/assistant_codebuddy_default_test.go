@@ -11,7 +11,32 @@ import (
 	"testing"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/repo"
 )
+
+func TestNewCodeBuddyCredentialsRequireExplicitOfficialSite(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	endpoint := "/api/users/" + strconv.FormatInt(f.user.ID, 10) + "/credentials"
+	save := func(body map[string]string, status int) {
+		t.Helper()
+		response := cvBRequest(t, f, http.MethodPut, endpoint, body, true)
+		if response.Code != status {
+			t.Fatalf("save status %d, want %d: %s", response.Code, status, response.Body.String())
+		}
+	}
+	const key = "ck_fixture_issuing_site"
+	save(map[string]string{"codeBuddyApiKey": key}, http.StatusBadRequest)
+	save(map[string]string{"codeBuddyApiKey": key, "codeBuddyBaseUrl": "https://models.example.test/v1"}, http.StatusOK)
+	if _, err := f.s.UpdateUserCredentials(f.user.ID, repo.UserCredentialUpdate{CodeBuddyAPIKeyClear: true}); err != nil {
+		t.Fatal(err)
+	}
+	save(map[string]string{"codeBuddyApiKey": key, "codeBuddyInternetEnvironment": ""}, http.StatusOK)
+	save(map[string]string{"codeBuddyApiKey": "ck_replacement"}, http.StatusOK)
+	stored, _ := f.s.User(f.user.ID)
+	if stored.CodeBuddyInternetEnvironment != "" || stored.CodeBuddyBaseURL != "" || stored.CodeBuddyAPIKey != "ck_replacement" {
+		t.Fatal("existing international credential did not keep its stored site")
+	}
+}
 
 func TestCodeBuddyBaseURLSettingsAndCatalog(t *testing.T) {
 	const key = "ck_fixture_gateway"
