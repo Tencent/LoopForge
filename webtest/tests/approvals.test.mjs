@@ -354,3 +354,30 @@ test('skip reasons keep route labels verbatim while naming upstream nodes', asyn
   assert.equal(texts.punctuationId, '上游Build Check 已跳过，因此跳过 Join');
   assert.equal(texts.punctuationPointer, '上游Build Check 的产物 classification 字段 /field；0 已跳过 未匹配条件 true；零点节点 已跳过，因此跳过 Join');
 });
+
+test('English refresh errors keep node identifiers and explain the blocked update', async (t) => {
+  const app = await loadApp({ lang:'en' });
+  t.after(app.close);
+  const node = '代码审查';
+  const run = { id:'localized-refresh', workflowId:'flow-1', workflowSnapshot:{ version:1, revision:1 } };
+  app.router.get('/api/runs/localized-refresh', run);
+  app.evaluate("state.data.workflows = [{id:'flow-1',version:2,revision:1}]");
+  const reasons = [
+    ['节点 ' + node + ' 已做出路由决策，不能刷新 SOP；请重新开始运行', 'Step ' + node + ' already made a routing decision. Start a new run to update the LOOP.'],
+    ['节点 ' + node + ' 存在待处理的路由决策，不能刷新 SOP；请先审批原 SOP 或重新开始运行', 'Step ' + node + ' has a pending routing decision. Approve the original LOOP or start a new run.'],
+    ['节点 ' + node + ' 正在等待人工确认，但新版 SOP 为它新增了条件分支；请先按原版 SOP 审批，或重新开始运行', 'Step ' + node + ' is waiting for approval and the new LOOP adds a conditional branch. Approve the original LOOP or start a new run.'],
+    ['无法刷新 SOP：已完成的节点「' + node + '」在新版 SOP 中需要路由决策，请创建新 Run 或调整 SOP', 'Completed step ' + node + ' needs a routing decision in the new LOOP. Start a new run or edit the LOOP.'],
+  ];
+  let error;
+  app.router.post('/api/runs/localized-refresh/refresh-sop', () => ({status:409,body:{error}}));
+  for (const [serverMessage, expected] of reasons) {
+    error = serverMessage;
+    const pending = app.evaluate("refreshRunSOP('localized-refresh')");
+    await settle();
+    app.document.querySelector('#confirmOkBtn').click();
+    await pending;
+    await settle();
+    const messages = [...app.document.querySelectorAll('.toast-item-msg')].map(el => el.textContent);
+    assert.ok(messages.includes(expected), JSON.stringify(messages));
+  }
+});

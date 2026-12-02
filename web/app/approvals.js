@@ -668,7 +668,7 @@ async function refreshRunSOP(runId){
     if($('#approvalsView')?.classList.contains('active'))await renderApprovals(true);
     if(state.drawerOpen&&state.issueDetailData?.issue)openIssueDetail(state.issueDetailData.issue.id,'sop');
     toast('已更新为最新 LOOP','ok');
-  }catch(e){toast(e.message,'err')}
+  }catch(e){toast(window.lfTranslate?.(e.message) ?? e.message,'err',2600,{data:true})}
 }
 function bindWaitingActions(root){
   if(!root)return;
