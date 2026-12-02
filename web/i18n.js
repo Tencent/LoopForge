@@ -99,6 +99,9 @@
   // user data, for an element whose own copy must still be translated (a card
   // labelled with the asset name it shows).
   const dataAttr = (el, name) => !!el.closest(DATA_SEL) || (el.getAttribute('data-i18n-data-attrs') || '').split(/\s+/).includes(name);
+  // data-i18n-skip-attrs="title" leaves those attributes untouched: the page
+  // already wrote them in the active language around a name people typed.
+  const skipAttr = (el, name) => (el.getAttribute('data-i18n-skip-attrs') || '').split(/\s+/).includes(name);
   const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const fragments = Object.keys(dict).filter(k => k.length > 1).sort((a, b) => b.length - a.length);
   const fragmentRE = fragments.length ? new RegExp('(?<![\\u3400-\\u9fff])(?:' + fragments.map(escape).join('|') + ')(?![\\u3400-\\u9fff])', 'g') : null;
@@ -118,6 +121,7 @@
     [counted('(?:共\\s*)?(\\d+)\\s*个模型'), (_, n) => `${n} model${n === '1' ? '' : 's'}`],
     [counted('(?:共\\s*)?(\\d+)\\s*个任务'), (_, n) => `${n} task${n === '1' ? '' : 's'}`],
     [counted('每\\s*(\\d+)\\s*次'), (_, n) => `Every ${n} run${n === '1' ? '' : 's'}`],
+    [/每\s*(\d+)\s*分钟/g, (_, n) => `Every ${n} min`],
   ];
   const patterns = [
     // LOOP trace detection summary (internal/runeval/sop_detection.go): the fixed
@@ -158,6 +162,13 @@
     for (const [re, rep] of shareCauses) if (re.test(cause)) return cause.replace(re, rep);
     return HAN.test(cause) ? translate(cause) : cause;
   };
+  // A slot in the chat sentences below holds either a placeholder the chat
+  // writes itself or a name someone typed. Only the placeholders are product
+  // copy; a name stays as typed even when it equals a dictionary key.
+  const PLACEHOLDERS = new Set(['LoopForge 云端', '加载执行机器…', '执行机器加载失败', '由 Agent 选择', '任务运行环境']);
+  const placeholder = name => PLACEHOLDERS.has(name) && Object.prototype.hasOwnProperty.call(dict, name) ? dict[name] : name;
+  const nword = (n, one, many) => `${n} ${n === '1' ? one : many}`;
+  const spoke = (n, partial) => `${nword(n, 'person', 'people')} spoke${partial ? ', some earlier speakers were not recorded' : ''}`;
   const wrapped = [
     // Issue LOOP scope (internal/httpapi/issues.go requireWorkflowInIssueProject). Names in
     // 「」 are user data; only the built-in 默认流程 playbook name is translated.
@@ -173,6 +184,47 @@
     [new RegExp(`共享任务引用资产不可用：${REF} 不存在(?=\\s*$)`), (_, ref) => `${SHARED_REF}${ref} doesn't exist`],
     [/共享任务引用资产不可用：最多引用 (\d+) 个资产(?=\s*$)/, (_, n) => `${SHARED_REF}a task can reference up to ${n} assets`],
     [/共享任务引用资产不可用：直接引用列表与共享版本不一致(?=\s*$)/, () => `${SHARED_REF}the referenced assets don't match the shared version`],
+    // Chat home: the count or the name is filled in, so no dictionary key can match.
+    [/^执行机器：(.+)$/, (_, name) => `Runner: ${placeholder(name)}`],
+    [/^运行环境：(.+)$/, (_, name) => `Environment: ${placeholder(name)}`],
+    [/^当前项目：(.+)，切换项目$/, (_, name) => `Current project: ${name}. Switch project`],
+    [/^当前项目：(.+)，点击切换项目$/, (_, name) => `Current project: ${name}. Click to switch`],
+    [/^查看改动，共 (\d+) 个文件$/, (_, n) => `View changes, ${nword(n, 'file', 'files')}`],
+    [/^(\d+) 个新产物$/, (_, n) => nword(n, 'new artifact', 'new artifacts')],
+    [/^(\d+) 条未读$/, (_, n) => `${n} unread`],
+    [/^(\d+) 个运行中$/, (_, n) => `${n} running`],
+    [/^(\d+) 个失败$/, (_, n) => `${n} failed`],
+    [/^(\d+) 个任务启用中$/, (_, n) => `${nword(n, 'task', 'tasks')} enabled`],
+    [/^展开其余 (\d+) 条$/, (_, n) => `Show ${n} more`],
+    [/^(.+) 未安装在平台服务器上。请联系管理员安装。$/, (_, name) => `${name} is not installed on the platform server. Ask an administrator to install it.`],
+    [/^(.+) 未安装在平台服务器上。$/, (_, name) => `${name} is not installed on the platform server.`],
+    [/^本对话使用 (.+)，对话开始后不能切换 CLI；换 CLI 请新建对话$/, (_, name) => `This conversation uses ${name}. The CLI can't be changed after it starts; start a new conversation to switch.`],
+    [/^定时任务 (.+) 的会话$/, (_, name) => `Conversations for scheduled task ${name}`],
+    [/^立即执行 (?!一次$)(.+)$/, (_, name) => `Run ${name} now`],
+    [/^打开 (.+) 设置$/, (_, name) => `Open settings for ${name}`],
+    [/^(.+)的会话$/, (_, name) => `${name} conversations`],
+    [/^(.+)的搜索结果$/, (_, name) => `Search results in ${name}`],
+    [/^移除引用 (.+)$/, (_, name) => `Remove reference ${name}`],
+    [/^已关联 · (.+)$/, (_, name) => `Linked · ${name}`],
+    [/^(\d+) 人发过言(，部分历史发言人未记录)?：(.+)$/, (_, n, partial, names) => `${spoke(n, partial)}: ${names}`],
+    [/^查看会话参与人，(\d+) 人发过言(，部分历史发言人未记录)?$/, (_, n, partial) => `View participants, ${spoke(n, partial)}`],
+    [/^(\d+) 人发过言(，部分历史发言人未记录)?$/, (_, n, partial) => spoke(n, partial)],
+    [/^你不是「(.+)」的成员，不能在这个项目里对话。请项目 Owner 把你加入项目，或先用「个人对话」。$/, (_, name) => `You aren't a member of “${name}”, so you can't chat in this project. Ask the owner to add you, or start from a personal chat.`],
+    [/^你不是「(.+)」的 Owner，不能为它绑定仓库。请新建自己的项目并绑定，或关闭「绑定仓库」继续体验。$/, (_, name) => `You aren't the owner of “${name}”, so you can't link a repository to it. Create your own project and link it, or turn off “Link repository” to continue.`],
+    [/^由 Runner 在所选机器上执行。会话已绑定到 (.+)。$/, (_, name) => `Runs on the selected machine via Runner. This conversation is bound to ${placeholder(name)}.`],
+    [/^由平台托管的执行环境运行。会话已绑定到 (.+)。$/, (_, name) => `Runs in the platform-hosted environment. This conversation is bound to ${placeholder(name)}.`],
+    [/^新建项目「(.+)」$/, (_, name) => `Create the project “${name}”`],
+    [/^绑定 (.+)$/, (_, name) => `Link ${name}`],
+    [/^使用 "(.+)"$/, (_, value) => `Use "${value}"`],
+    [/^以本会话已发布的文件 (.+)（附件 ID (.+)）为准。$/, (_, file, id) => `Use the file published in this conversation, ${file} (attachment ID ${id}).`],
+    [/^请读取本会话当前工作区中我选定的文件，工作区相对路径为 (.+)。$/, (_, path) => `Read the file I selected in this conversation's workspace. Workspace path: ${path}.`],
+    [/^使用已有项目「(.+)」$/, (_, name) => `Use the existing project “${name}”`],
+    [/^移除 (.+)$/, (_, name) => `Remove ${name}`],
+    [/^查看图片 (.+)$/, (_, name) => `View image ${name}`],
+    [/^正在上传 (.+)$/, (_, name) => `Uploading ${name}`],
+    [/^环境已不可用 · (.+)$/, (_, name) => `Environment unavailable · ${name}`],
+    [/^运行 (.+) 的「(.+)」节点失败了，帮我分析具体卡在哪里、原因是什么、需要谁做什么。$/, (_, run, node) => `Run ${run}, node “${node}”, failed. Help me see where it is stuck, why, and who needs to do what.`],
+    [/^运行 (.+) 的「(.+)」节点在等待人工确认，帮我分析具体卡在哪里、原因是什么、需要谁做什么。$/, (_, run, node) => `Run ${run}, node “${node}”, is waiting for approval. Help me see where it is stuck, why, and who needs to do what.`],
   ];
   // Text before the wrapped error (a caller's own prefix) still goes through the usual passes.
   function translateWrapped(text) {
@@ -244,6 +296,7 @@
   function translateAttrs(el) {
     if (el.closest && el.closest(SKIP_SEL)) return;
     for (const name of ATTRS) {
+      if (el.getAttribute && skipAttr(el, name)) continue;
       const value = el.getAttribute && el.getAttribute(name);
       if (value && HAN.test(value)) {
         const next = dataAttr(el, name) ? translateExact(value) : translate(value);
