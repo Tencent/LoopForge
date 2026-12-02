@@ -187,6 +187,11 @@ func bindCommand(ctx context.Context, sandbox Sandbox, workspace string, command
 		bound.environment["AGENTFLOW_HOOK_OUTPUT"] = command.HookOutput
 	}
 	bindTelemetryEnvironment(bound.environment, command.Telemetry, command.Provider)
+	// Codex keeps only its core set in tool shells. Now that the live Git
+	// binding is in the environment, let those shells inherit it by name.
+	if strings.EqualFold(bound.Provider, "codex") {
+		bound.Argv = withCodexGitShellEnv(bound.Argv, bound.environment)
+	}
 	return bound, nil
 }
 
