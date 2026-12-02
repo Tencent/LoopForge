@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {loadApp} from '../lib/load-app.mjs';
+import {loadApp, settle} from '../lib/load-app.mjs';
 
 async function submit(app) {
   await app.evaluate('createSOPFromWizard').call(null, {
@@ -64,6 +64,7 @@ test('automatic sandbox selection saves and reopens in the LOOP designer', async
 test('manual LOOP start shows sandbox selection while admission is pending', async t=>{
   const app=await loadApp();t.after(app.close);
   app.evaluate(`state.data.workflows[0].autoSelectSandbox=true;openRunModal('flow-1')`);
+  await settle();
   const reply=Promise.withResolvers();
   app.router.post('/api/runs',()=>reply.promise);
   const button=app.document.querySelector('#confirmRun');
@@ -74,6 +75,7 @@ test('manual LOOP start shows sandbox selection while admission is pending', asy
   assert.equal(app.router.calls.filter(call=>call.method==='POST'&&call.path==='/api/runs').length,1);
   reply.resolve({status:400,body:{error:'Run could not start'}});
   await Promise.all([pending,repeated]);
+  await settle();
   assert.equal(button.disabled,false);
   assert.equal(button.textContent,'开始运行');
 });

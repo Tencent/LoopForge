@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 
+	"agentflow/internal/domain"
 	"agentflow/internal/managedcli"
 	"agentflow/internal/runtime"
 )
@@ -138,13 +139,17 @@ func (e assistantCLIMissingError) Is(target error) bool {
 // Keep the CLI and observed HTTP status without exposing provider text in
 // shared transcripts. Matching errAssistantCredentialRejected prevents retries.
 type assistantCredentialError struct {
-	engine      string
-	status      int
-	runnerLogin bool
+	engine           string
+	status           int
+	runnerLogin      bool
+	codeBuddyMessage string
 }
 
 func (e assistantCredentialError) Error() string {
 	label := assistantEngineLabel(e.engine)
+	if e.codeBuddyMessage != "" {
+		return e.codeBuddyMessage
+	}
 	switch e.status {
 	case http.StatusForbidden:
 		if e.runnerLogin {
@@ -181,6 +186,15 @@ func assistantAuthFailure(engine string, runnerLogin bool, text string) error {
 		return assistantRunnerLoginError(engine)
 	}
 	return assistantCredentialError{engine: engine, status: status, runnerLogin: runnerLogin}
+}
+
+func codeBuddyAuthFailure(user domain.User, text string) error {
+	status := assistantHTTPStatus(text)
+	if status == 0 {
+		return assistantAuthFailure(assistantEngineCodeBuddy, false, text)
+	}
+	return assistantCredentialError{engine: assistantEngineCodeBuddy, status: status,
+		codeBuddyMessage: runtime.CodeBuddyCredentialRejectionMessage(runtime.CodeBuddyUserCredential(user), status)}
 }
 
 // Claude Code adds tools CodeBuddy does not have. Task is its subagent tool,

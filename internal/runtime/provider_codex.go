@@ -37,6 +37,7 @@ func (codexProvider) Prepare(in providerInvocation) (CommandSpec, error) {
 	if effort := strings.TrimSpace(in.Executor.Effort); effort != "" && !codexHasReasoningEffort(argv) {
 		argv = append(argv, "-c", "model_reasoning_effort="+strconv.Quote(effort))
 	}
+	argv = WithCodexContextWindow(argv, in.Options.CodexContextWindow)
 	if len(in.Compiled.Hooks) > 0 && !hasArg(argv, "--dangerously-bypass-hook-trust") {
 		argv = append(argv, "--dangerously-bypass-hook-trust")
 	}
@@ -65,6 +66,23 @@ func (codexProvider) Prepare(in providerInvocation) (CommandSpec, error) {
 		return prepareCodexSOP(command, in.Options.ResumeSessionID)
 	}
 	return command, nil
+}
+
+func CodexModelContextWindow(models []domain.CLIModel, model string) int64 {
+	for _, configured := range models {
+		if configured.ID == model {
+			return configured.ContextWindow
+		}
+	}
+	return 0
+}
+
+// WithCodexContextWindow adds a per-model override before any positional args.
+func WithCodexContextWindow(argv []string, tokens int64) []string {
+	if tokens <= 0 || tokens > domain.MaxConfiguredContextWindow {
+		return argv
+	}
+	return append(argv, "-c", "model_context_window="+strconv.FormatInt(tokens, 10))
 }
 
 func dropCodexResumeArgs(argv []string) []string {

@@ -122,6 +122,7 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 			if err != nil {
 				result.status = domain.RunnerTaskFailed
 				result.errMsg = err.Error()
+				result.recoveryState = runnerErrorRecoveryState(err)
 			} else {
 				result.status = domain.RunnerTaskSuccess
 			}
@@ -246,8 +247,9 @@ func (b *eventBatcher) finalizeProtocol(success bool) {
 }
 
 func (b *eventBatcher) protocolProcessError(err error, stoppedAfterDrain bool) error {
-	if err == nil || stoppedAfterDrain {
-		return b.observer.SOPResultError()
+	protocolErr := b.observer.SOPResultError()
+	if err == nil || stoppedAfterDrain || errors.Is(protocolErr, flowruntime.ErrMaxTurns) {
+		return protocolErr
 	}
 	return err
 }
@@ -305,11 +307,19 @@ func (b *eventBatcher) taskResult(rawFallback string) string {
 
 // execResult is the outcome reported to the control plane.
 type execResult struct {
-	status   string
-	exitCode int
-	result   string
-	errMsg   string
-	outputs  *domain.RunnerTaskOutputs
+	status        string
+	exitCode      int
+	result        string
+	errMsg        string
+	recoveryState string
+	outputs       *domain.RunnerTaskOutputs
+}
+
+func runnerErrorRecoveryState(err error) string {
+	if errors.Is(err, flowruntime.ErrMaxTurns) {
+		return domain.RunRecoveryRetryDecision
+	}
+	return domain.RunRecoveryForError(err)
 }
 
 // executeProcess spawns the Agent CLI in its own process group so a cancel
@@ -450,6 +460,7 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 			if err != nil {
 				result.status = domain.RunnerTaskFailed
 				result.errMsg = err.Error()
+				result.recoveryState = runnerErrorRecoveryState(err)
 			} else {
 				result.status = domain.RunnerTaskSuccess
 			}

@@ -235,13 +235,12 @@ function obsFunnelStats(stages){
 }
 function obsFunnelOption(stages,opts){
   const o=obsChartOpts(opts),t=o.theme;
-  const stats=obsFunnelStats(stages);
-  const list=stats.stages;
+  const list=obsFunnelStats(stages).stages;
   const active=opts&&opts.active!=null?opts.active:-1;
   const max=Math.max(1,...list.map(s=>s.value));
   return obsChartBase(o,{
     grid:{left:6,right:118,top:4,bottom:4,containLabel:true},
-    tooltip:{...obsTooltipBase(t),trigger:'item',formatter:p=>{const s=list[p.dataIndex];return obsTooltipRows(s.name,[[obsL('数量','Count'),String(s.value)],[obsL('转化率','Conversion'),s.conv==null?'—':Math.round(s.conv)+'%']],s.worst?obsL('最大阶段降幅','Biggest drop'):obsL('点击筛选明细','Click to filter the details'))}},
+    tooltip:{...obsTooltipBase(t),trigger:'item',formatter:p=>{const s=list[p.dataIndex];return obsTooltipRows(s.name,[[obsL('需求数','Requirements'),String(s.value)],[obsL('与上阶段数量比','Relative to previous stage'),s.conv==null?'—':Math.round(s.conv)+'%']],s.worst?obsL('最大阶段降幅','Biggest drop'):obsL('点击筛选明细','Click to filter the details'))}},
     xAxis:{type:'value',max,show:false},
     yAxis:{type:'category',inverse:true,data:list.map(s=>s.name),axisLine:{show:false},axisTick:{show:false},axisLabel:{color:t.muted,fontSize:12,formatter:(v,i)=>i===active?`{a|${v}}`:v,rich:{a:{color:t.text,fontWeight:600,fontSize:12}}}},
     series:[{type:'bar',barWidth:18,showBackground:true,backgroundStyle:{color:t.panel2,borderRadius:4},itemStyle:{borderRadius:4},
@@ -296,10 +295,11 @@ function obsPhaseStackOption(points,opts){
       const idx=list[0]?list[0].dataIndex:-1;
       const p=points[idx];
       if(!p)return '';
-      if(sums[idx]==null)return obsTooltipRows(labels[idx],[],'当日没有完成项样本');
+      if(sums[idx]==null)return obsTooltipRows(labels[idx],[],Number(p.deliveries)>0?obsL('完成项未采集阶段耗时','No stage timings were recorded for completed items'):obsL('该时段没有完成项样本','No completed items in this period'));
       const samples=p.samples||{};
-      const rows=OBS_PHASES.map(([key,name])=>[name,p[key]==null?'待采集':fd(p[key])+(samples[key]!=null?`（${samples[key]} 条）`:'')]);
-      rows.push(['三阶段均值之和',fd(sums[idx])],['已采集耗时（按条平均）',p.total==null?'待采集':fd(p.total)],['完成项样本',`${Number(p.deliveries)||0} 条`]);
+      const missing=obsL('未采集','Not recorded');
+      const rows=OBS_PHASES.map(([key,name])=>[name,p[key]==null?missing:fd(p[key])+(samples[key]!=null?` (${samples[key]})`:'')]);
+      rows.push([obsL('三阶段均值之和','Sum of mean stage durations'),fd(sums[idx])],[obsL('已采集耗时（按条平均）','Recorded duration per item'),p.total==null?missing:fd(p.total)],[obsL('完成项样本','Completed items'),String(Number(p.deliveries)||0)]);
       return obsTooltipRows(labels[idx],rows);
     }},
     xAxis:obsCategoryAxis(t,labels),

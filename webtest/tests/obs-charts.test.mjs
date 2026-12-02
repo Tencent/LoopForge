@@ -28,7 +28,7 @@ test('observability chart options expose meaningful series, labels, tooltips, an
       breakdownTip:breakdown.tooltip.formatter({name:'GPT',value:21}),
       heatCells:heat.series[0].data.length,heatTip:heat.tooltip.formatter({value:[9,1,3],data:{runs:3,tokens:100}}),
       peak:obsHeatPeak([{weekday:2,hour:11,runs:4,tokens:50},{weekday:3,hour:8,runs:1,tokens:90}],'tokens'),
-      funnel:obsFunnelStats([{name:'需求',value:10},{name:'运行',value:8},{name:'交付',value:3}]),
+      funnelValues:funnel.series[0].data.map(s=>s.value),
       funnelLabel:funnel.series[0].label.formatter({dataIndex:2}),
       ownerTip:owners.tooltip.formatter([{dataIndex:0}]),
       escaped:obsEsc('<x>'),
@@ -46,7 +46,7 @@ test('observability chart options expose meaningful series, labels, tooltips, an
   assert.equal(result.heatCells, 168);
   assert.match(result.heatTip, /周二 09:00|100 tok/);
   assert.equal(JSON.stringify(result.peak), JSON.stringify({ weekday: 3, hour: 8, value: 90 }));
-  assert.equal(result.funnel.worst, 2);
+  assert.equal(JSON.stringify(result.funnelValues), JSON.stringify([10,8,3]));
   assert.match(result.funnelLabel, /最大阶段降幅/);
   assert.match(result.ownerTip, /Alice|400 tok/);
   assert.equal(result.escaped, '&lt;x&gt;');
