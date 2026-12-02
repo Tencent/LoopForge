@@ -247,11 +247,18 @@ function workflowReadinessDetails(workflow,check){
   const statusByRequirement=new Map((check.requirementChecks||[]).map(row=>[requirementKey(row),row.status]));
   const requirements=genericRequirementRows(workflow).map(row=>({...row,status:statusByRequirement.get(requirementKey(row))||'pending'}));
   const configuredText=lfT('已配置','Configured'),missingText=lfT('未配置','Missing'),pendingText=lfT('待核验','To verify');
-  const credentialLabel=ex=>({
-    personal:lfT('个人凭据','Personal credentials'),
-    platform_shared:lfT('平台共享 CodeBuddy Key','Platform CodeBuddy key'),
-    runner_login:lfT('Runner 本机登录','Runner account sign-in')
-  })[ex?.credentialSource]||'';
+  const sharedCLINames={codebuddy:'CodeBuddy',codex:'Codex','claude-code':'Claude Code'};
+  const credentialLabel=ex=>{
+    if(!ex?.credentialSource)return '';
+    if(ex.credentialSource==='platform_shared'){
+      const cliName=sharedCLINames[ex.kind]||ex.name||ex.kind||'';
+      return cliName?lfT(`平台共享 ${cliName} Key`,`Platform ${cliName} key`):'';
+    }
+    return ({
+      personal:lfT('个人凭据','Personal credentials'),
+      runner_login:lfT('Runner 本机登录','Runner account sign-in')
+    })[ex.credentialSource]||'';
+  };
   const settingsButton=(key,label)=>`<button type="button" class="button ghost small" data-fix-requirement="${escapeHTML(key)}">${escapeHTML(label)}</button>`;
   const executors=(check.executors||[]).map(ex=>{
     const name=ex.name||ex.kind||lfT('责任人的默认执行器','Responsible user’s default executor');

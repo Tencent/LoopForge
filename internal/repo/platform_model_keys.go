@@ -84,7 +84,7 @@ func (platformModelKeyRow) TableName() string { return "platform_model_keys" }
 
 // platformCodeBuddyKeyRow is the CodeBuddy-only table older releases wrote.
 // It stays readable so an upgraded deployment keeps lending a key configured
-// before the per-engine table existed; migrations/051_platform_model_keys.sql copies it.
+// before the per-engine table existed; migrations/052_platform_model_keys.sql copies it.
 type platformCodeBuddyKeyRow struct {
 	ID                  int64      `gorm:"column:id;primaryKey;autoIncrement:false"`
 	APIKey              string     `gorm:"column:api_key;type:text;not null"`

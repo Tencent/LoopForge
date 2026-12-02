@@ -444,3 +444,48 @@ test('platform runner card and auto assignment respect project and admin permiss
   assert.match(card().textContent, /不限同时运行数/);
   assert.equal(card().querySelector('.runner-status').textContent, '离线');
 });
+
+test('platform-shared credential labels name the CLI that shares its key', async (t) => {
+  const shared = [
+    { kind: 'codebuddy', name: 'CodeBuddy' },
+    { kind: 'codex', name: 'Codex' },
+    { kind: 'claude-code', name: 'Claude Code' },
+  ];
+  for (const lang of ['', 'en']) {
+    const app = await loadApp(lang ? { lang } : {});
+    t.after(app.close);
+    const generic = {
+      id: 'generic-delivery', name: '通用交付', description: 'standard', generic: true, version: 2,
+      nodes: [{ id: 'mr', name: '发起 MR', type: 'agent' }],
+    };
+    for (const executor of shared) {
+      app.router.post('/api/runs/preflight', () => ({
+        workflowId: generic.id, responsibleUser: 'owner', repositories: [],
+        executors: [{ ...executor, configured: true, credentialSource: 'platform_shared' }],
+      }));
+      await app.evaluate(`
+        state.currentUser={id:1,loginName:'owner',isPlatformAdmin:false};
+        state.data.workflows=[${JSON.stringify(generic)}];
+        state.sopScope='generic';
+        openGenericTemplateModal('generic-delivery');
+      `);
+      const rows = app.document.querySelector('#genericTemplateRequirements').textContent;
+      const label = lang === 'en' ? `Platform ${executor.name} key` : `平台共享 ${executor.name} Key`;
+      assert.match(rows, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      for (const other of shared) {
+        if (other.kind !== executor.kind)
+          assert.doesNotMatch(rows, new RegExp((lang === 'en' ? `Platform ${other.name} key` : `平台共享 ${other.name} Key`).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), `${executor.kind} label must not say ${other.name}`);
+      }
+    }
+    // A user-named catalog executor still labels the CLI whose key is shared.
+    app.router.post('/api/runs/preflight', () => ({
+      workflowId: generic.id, responsibleUser: 'owner', repositories: [],
+      executors: [{ kind: 'codex', name: 'My Gateway', configured: true, credentialSource: 'platform_shared' }],
+    }));
+    await app.evaluate(`openGenericTemplateModal('generic-delivery')`);
+    const rows = app.document.querySelector('#genericTemplateRequirements').textContent;
+    assert.match(rows, lang === 'en' ? /Platform Codex key/ : /平台共享 Codex Key/);
+    assert.doesNotMatch(rows, /My Gateway Key|My Gateway key/);
+    app.close();
+  }
+});

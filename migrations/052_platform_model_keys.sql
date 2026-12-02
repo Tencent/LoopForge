@@ -1,4 +1,4 @@
--- 051: 平台共享模型凭据按 CLI 分开存放（platform_model_keys）
+-- 052: 平台共享模型凭据按 CLI 分开存放（platform_model_keys）
 --
 -- 说明：
 -- - 平台管理 → 共享模型 Key 从「只支持 CodeBuddy」扩展为按 CLI（codebuddy /
