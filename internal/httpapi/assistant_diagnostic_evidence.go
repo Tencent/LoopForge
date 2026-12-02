@@ -175,8 +175,9 @@ func diagnosticTextMetadata(e *domain.AssistantDiagnosticEvent) {
 }
 
 func assistantHTTPStatus(text string) int {
-	if match := diagnosticHTTPStatus.FindStringSubmatch(text); len(match) > 1 {
-		status, _ := strconv.Atoi(match[1])
+	// A retry can include both an earlier status and the terminal response.
+	if matches := diagnosticHTTPStatus.FindAllStringSubmatch(text, -1); len(matches) > 0 {
+		status, _ := strconv.Atoi(matches[len(matches)-1][1])
 		return status
 	}
 	if isCredentialRejection(text) {

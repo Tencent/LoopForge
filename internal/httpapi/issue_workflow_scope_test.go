@@ -103,15 +103,15 @@ func TestIssueWorkflowMustBeVisibleInIssueProject(t *testing.T) {
 
 	// Dispatch: a foreign override or a binding stored before this check is
 	// refused before any task or run exists.
-	requestJSON[map[string]string](t, h, http.MethodPost, "/api/issues/"+own.ID+"/dispatch", map[string]any{"workflowId": "scope-a-private"}, http.StatusBadRequest)
+	requestJSON[map[string]string](t, h, http.MethodPost, "/api/issues/"+own.ID+"/dispatch", map[string]any{"workflowId": "scope-a-private"}, http.StatusForbidden)
 	legacy := domain.Issue{ID: "scope-legacy-binding", ProjectID: "scope-b", Title: "旧数据里的跨项目绑定", Kind: "requirement", Status: "backlog", Priority: "medium", WorkflowID: "scope-a-private", AssigneeUserID: 1}
 	if err := st.PutIssue(legacy); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := dispatchIssue(d, dispatchRequest{IssueID: legacy.ID}); cvBHTTPStatusRound2(err) != http.StatusBadRequest || !strings.Contains(err.Error(), "不属于当前项目") {
+	if _, err := dispatchIssue(d, dispatchRequest{IssueID: legacy.ID}); cvBHTTPStatusRound2(err) != http.StatusForbidden || !strings.Contains(err.Error(), "私有 LOOP") {
 		t.Fatalf("legacy foreign binding dispatched: %v", err)
 	}
-	if _, err := dispatchIssue(d, dispatchRequest{IssueID: legacy.ID, ScheduleJobID: "scope-job"}); cvBHTTPStatusRound2(err) != http.StatusBadRequest {
+	if _, err := dispatchIssue(d, dispatchRequest{IssueID: legacy.ID, ScheduleJobID: "scope-job"}); cvBHTTPStatusRound2(err) != http.StatusForbidden {
 		t.Fatalf("scheduled dispatch of a legacy foreign binding: %v", err)
 	}
 	for _, id := range []string{own.ID, legacy.ID} {
