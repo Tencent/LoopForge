@@ -4,7 +4,7 @@ Platform releases use `vX.Y.Z` tags. This fork (goodloris/LoopForge) publishes `
 
 ## 0.10.0 — Compose preview environments and the upstream v0.4.2/v0.4.3 sync
 
-Released: YYYY-MM-DD
+Released: 2026-12-02
 
 This release carries every fork change since 0.9.0 (compose preview environments, the runner re-registration fix, runner version renumbering, Loopool backend copy) and the merge of upstream LoopForge `v0.4.2` and `v0.4.3`. Upstream `main` after v0.4.3 (including #1489, project-membership checks on read APIs) is not in this release.
 
