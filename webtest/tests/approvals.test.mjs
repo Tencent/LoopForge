@@ -352,3 +352,34 @@ test('skip reasons keep route labels verbatim while naming upstream nodes', asyn
   assert.equal(texts.punctuationId, '上游Build Check 已跳过，因此跳过 Join');
   assert.equal(texts.punctuationPointer, '上游Build Check 的产物 classification 字段 /field；0 已跳过 未匹配条件 true；零点节点 已跳过，因此跳过 Join');
 });
+
+test('a refreshed paused approval card uses the current target and attempt even with no artifacts', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const makeRun = (attempt, target) => ({
+    id: 'refund-gate', projectId: 'project-1', executionContext: { projectId: 'project-1', responsibleUserId: 7 }, workflowId: 'refund', status: 'waiting', pauseRequested: true,
+    revision: attempt, updatedAt: `2026-12-02T00:00:0${attempt}Z`, artifactCount: 0, artifacts: [],
+    workflowSnapshot: { id: 'refund', name: '退款复核', nodes: [
+      { id: target, name: target, type: 'script' }, { id: 'gate', name: '复核', type: 'approval', rejectTo: target },
+    ], edges: [{ source: target, target: 'gate' }] },
+    nodes: { [target]: { status: 'succeeded' }, gate: { status: 'waiting_approval', attempt, reworkCount: attempt - 1 } },
+  });
+  const old = makeRun(1, 'original-check');
+  const current = makeRun(2, 'amount-check');
+  const summary = { ...current, workflowSnapshot: { id: 'refund' } };
+  app.evaluate(`state.currentUser={id:7,loginName:"reviewer"};state.activeRun=${JSON.stringify(old)};state.data.runs=[${JSON.stringify(summary)}];state.data.issues=[];state.data.tasks=[];`);
+  app.router.get('/api/runs/refund-gate', current);
+  app.router.post('/api/runs/refund-gate/approve', { ok: true });
+  app.router.get('/api/runs', []);
+  app.router.get('/api/tasks', []);
+  app.router.get('/api/issues', []);
+  await app.evaluate('renderApprovals(true)');
+  const target = app.document.querySelector('#approvalList [data-reject]')?.dataset.target;
+  const approve = app.document.querySelector('#approvalList [data-approve]');
+  assert.ok(approve,app.document.querySelector('#approvalList')?.textContent);
+  await approve.onclick();
+  const request = app.router.calls.find((c) => c.method === 'POST' && c.path === '/api/runs/refund-gate/approve');
+  assert.deepEqual({ target, expected: request?.body?.expected }, {
+    target: 'amount-check', expected: { status: 'waiting_approval', attempt: 2, reworkCount: 1 },
+  });
+});

@@ -387,6 +387,10 @@ function pausedGateExpectation(run,node){
   if(!run?.pauseRequested||!node)return undefined;
   return {status:node.status,attempt:node.attempt||0,reworkCount:node.reworkCount||0};
 }
+function approvalDecision(run,nodeId){
+  const node=run?.nodes?.[nodeId];
+  return {run,node,expected:pausedGateExpectation(run,node)};
+}
 function runAcceptsApproval(run,node){
   if(!run)return true;
   if(run.cancelRequested||!['running','waiting'].includes(run.status))return false;
@@ -673,11 +677,16 @@ async function refreshRunSOP(runId){
     toast('已更新为最新 LOOP','ok');
   }catch(e){toast(e.message,'err')}
 }
-function bindWaitingActions(root){
+function bindWaitingActions(root, renderedRuns=[]){
   if(!root)return;
   bindReviewArtifactActions(root);
-  root.querySelectorAll('[data-approve]').forEach(b=>b.onclick=()=>approveRun(b.dataset.approve,b.dataset.node,b));
-  root.querySelectorAll('[data-reject]').forEach(b=>b.onclick=()=>rejectRun(b.dataset.reject,b.dataset.node,b));
+  root.querySelectorAll('[data-approve],[data-reject]').forEach(button=>{
+    const runId=button.dataset.approve||button.dataset.reject, nodeId=button.dataset.node;
+    const run=renderedRuns.find(item=>item.id===runId)||cachedRun(runId);
+    const snapshot=approvalDecision(run,nodeId);
+    const decide=button.dataset.approve?approveRun:rejectRun;
+    button.onclick=()=>decide(runId,nodeId,button,snapshot);
+  });
   root.querySelectorAll('[data-retry-node]').forEach(b=>b.onclick=()=>retryWaitingNode(b.dataset.retryNode,b.dataset.node,b));
   root.querySelectorAll('[data-pass-node]').forEach(b=>b.onclick=()=>passFailedNode(b.dataset.passNode,b.dataset.node,b));
   root.querySelectorAll('[data-run-recovery-new]').forEach(b=>b.onclick=()=>restartWithCurrentConfig(b.dataset.runRecoveryNew));
@@ -705,8 +714,15 @@ async function cancelRunFlow(runId){
   if(!await afConfirm({title:'取消流程确认',message:'确定取消该流程？取消后将不再出现在待我确认列表，对应需求可重新派发。',confirmText:'确认取消',isDanger:true}))return;
   try{await api(`/api/runs/${encodeURIComponent(runId)}/cancel`,{method:'POST'});toast('流程已取消','ok');await renderApprovals()}catch(e){toast(e.message,'err')}
 }
-async function approveRun(runId,nodeId,fromEl){if(queuedRunActionBlocked(runId))return;const run=cachedRun(runId),node=run?.nodes?.[nodeId];if(!runAcceptsApproval(run,node)||(node&&(node.status!=='waiting_approval'||runRecoveryKind(node)||turnsExhausted(node))))return toast(lfT('当前节点需要恢复或已经处理。请刷新运行。','This step needs recovery or has already been handled. Refresh the run.'),'err');try{await api(`/api/runs/${encodeURIComponent(runId)}/approve`,{method:'POST',body:JSON.stringify(withHumanContext({nodeId,context:readHumanContext(fromEl),expected:pausedGateExpectation(run,node)}))});toast('已批准，流程继续','ok');await renderApprovals();if(state.drawerOpen&&state.issueDetailData?.issue)openIssueDetail(state.issueDetailData.issue.id,'sop')}catch(e){toast(e.message,'err')}}
-async function rejectRun(runId,nodeId,fromEl){if(queuedRunActionBlocked(runId))return;const run=cachedRun(runId),expected=pausedGateExpectation(run,run?.nodes?.[nodeId]),context=readHumanContext(fromEl);const target=String(fromEl?.dataset?.target||'').trim(),targetName=String(fromEl?.dataset?.targetName||target).trim();if(!target)return toast(lfT('当前节点没有配置上游返工目标','This step has no upstream step to send work back to'),'err');const reason=await afPrompt({title:lfT(`退回上游「${targetName}」重做`,`Send work back to “${targetName}”`),titleData:true,message:lfT(`将重置「${targetName}」及其全部下游节点。请输入返工原因：`,`This resets “${targetName}” and everything after it. Enter the reason:`),messageData:true,defaultValue:lfT('验证未通过，请上游修复后重新提交','Verification failed — fix it upstream and resubmit')});if(reason===null||reason===undefined)return;try{await api(`/api/runs/${runId}/reject`,{method:'POST',body:JSON.stringify(withHumanContext({nodeId,targetId:target,reason,context,expected}))});toast(lfT(`已退回「${targetName}」，开始重跑后续流程`,`Sent back to “${targetName}”. Rerunning downstream`),'ok',undefined,{data:true});await renderApprovals();if(state.drawerOpen&&state.issueDetailData?.issue)openIssueDetail(state.issueDetailData.issue.id,'sop')}catch(e){toast(e.message,'err')}}
+async function approveRun(runId,nodeId,fromEl,snapshot){
+  if(queuedRunActionBlocked(runId))return;
+  const {run,node,expected}=snapshot||approvalDecision(cachedRun(runId),nodeId);
+  if(!runAcceptsApproval(run,node)||(node&&(node.status!=='waiting_approval'||runRecoveryKind(node)||turnsExhausted(node))))return toast(lfT('当前节点需要恢复或已经处理。请刷新运行。','This step needs recovery or has already been handled. Refresh the run.'),'err');try{await api(`/api/runs/${encodeURIComponent(runId)}/approve`,{method:'POST',body:JSON.stringify(withHumanContext({nodeId,context:readHumanContext(fromEl),expected}))});toast('已批准，流程继续','ok');await renderApprovals();if(state.drawerOpen&&state.issueDetailData?.issue)openIssueDetail(state.issueDetailData.issue.id,'sop')}catch(e){toast(e.message,'err')}}
+async function rejectRun(runId,nodeId,fromEl,snapshot){
+  if(queuedRunActionBlocked(runId))return;
+  const {expected}=snapshot||approvalDecision(cachedRun(runId),nodeId);
+  const context=readHumanContext(fromEl);
+  const target=String(fromEl?.dataset?.target||'').trim(),targetName=String(fromEl?.dataset?.targetName||target).trim();if(!target)return toast(lfT('当前节点没有配置上游返工目标','This step has no upstream step to send work back to'),'err');const reason=await afPrompt({title:lfT(`退回上游「${targetName}」重做`,`Send work back to “${targetName}”`),titleData:true,message:lfT(`将重置「${targetName}」及其全部下游节点。请输入返工原因：`,`This resets “${targetName}” and everything after it. Enter the reason:`),messageData:true,defaultValue:lfT('验证未通过，请上游修复后重新提交','Verification failed — fix it upstream and resubmit')});if(reason===null||reason===undefined)return;try{await api(`/api/runs/${runId}/reject`,{method:'POST',body:JSON.stringify(withHumanContext({nodeId,targetId:target,reason,context,expected}))});toast(lfT(`已退回「${targetName}」，开始重跑后续流程`,`Sent back to “${targetName}”. Rerunning downstream`),'ok',undefined,{data:true});await renderApprovals();if(state.drawerOpen&&state.issueDetailData?.issue)openIssueDetail(state.issueDetailData.issue.id,'sop')}catch(e){toast(e.message,'err')}}
 function approvalStatusBadgeHTML(paused){
   const [tone,icon,label]=paused?['neutral','pause','已暂停']:['warn','pending-review','待确认'];
   return `<span class="hui-badge" data-tone="${tone}" data-stage-icon="${icon}">${huiIcon(icon)}<span class="hui-badge-label">${label}</span></span>`;
@@ -894,9 +910,11 @@ async function renderApprovals(background=false){
   if(!background){try{const [runs,tasks,issues]=await Promise.all([api('/api/runs'),api('/api/tasks'),api('/api/issues')]);state.data.runs=runs;state.data.tasks=tasks;state.data.issues=issues}catch(e){toast(e.message,'err')}}
   const items=(await Promise.all(approvalItems().map(async summary=>{
     const cached=cachedRun(summary.id);
-    if(cached?.workflowSnapshot?.nodes?.length && (cached.artifacts?.length||0)===(summary.artifactCount||0) &&
-      (!summary.artifactCount || cached.updatedAt===summary.updatedAt)){
-      return {...cached,...summary,workflowSnapshot:cached.workflowSnapshot,artifacts:cached.artifacts};
+    // A list summary omits node activity and routing decisions. Use current
+    // detail for the approval actions, including when the artifact count is zero.
+    if(cached?.workflowSnapshot?.nodes?.length && cached.updatedAt===summary.updatedAt &&
+      cached.revision===summary.revision && (cached.artifacts?.length||0)===(summary.artifactCount||0)){
+      return {...cached,...summary,workflowSnapshot:cached.workflowSnapshot,nodes:cached.nodes,artifacts:cached.artifacts};
     }
     try{
       const full=await api(`/api/runs/${encodeURIComponent(summary.id)}`,{silent:true});
@@ -924,5 +942,5 @@ async function renderApprovals(background=false){
   host.querySelectorAll('[data-cancel-run]').forEach(b=>b.onclick=()=>{closeApprovalMoreMenus();cancelRunFlow(b.dataset.cancelRun)});
   bindApprovalMoreMenus(host);
   host.querySelectorAll('[data-ap-select]').forEach(box=>{box.onchange=()=>{const key=approvalKey(box.dataset.apSelect,box.dataset.apNode);if(box.checked)approvalSelection().add(key);else approvalSelection().delete(key);refreshApprovalBatchUI()}});
-  bindWaitingActions(host);
+  bindWaitingActions(host,items);
 }

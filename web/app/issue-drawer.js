@@ -246,7 +246,7 @@ function renderIssueDetailTab(){
     }
   });
   host.querySelectorAll('[data-clarify-model]').forEach(picker=>bindClarifyModelPicker(picker,issue));
-  bindWaitingActions(host);
+  bindWaitingActions(host,data.run?[data.run]:[]);
   if(state.issueDetailTab==='clarify'&&issueClarifying(issue.id))restoreIssueClarifyThinking(issue.id);
   if(clarifyDraft)restoreIssueClarifyDraft(host,clarifyDraft);
 }
