@@ -812,7 +812,7 @@ describe("App", () => {
       view.rerender(<App />);
       await user.click(screen.getByText("检查运行环境"));
       expect(screen.getByRole("textbox").value).toMatch(/^帮我检查当前项目的执行机器/);
-      expect(screen.getByText(/补充要运行的仓库和命令，再发送给助手/)).toBeInTheDocument();
+      expect(screen.queryByText(/补充要运行的仓库和命令，再发送给助手/)).not.toBeInTheDocument();
       await user.click(screen.getByText("选用交付流程（LOOP）"));
       expect(screen.getByRole("textbox").value).toMatch(/产品、前端和后端交付流程/);
       expect(chat.send).not.toHaveBeenCalled();
