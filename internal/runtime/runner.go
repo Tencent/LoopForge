@@ -174,7 +174,7 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 	}
 	output := strings.TrimSpace(adapter.VisibleOutput())
 	if adapter.Failed() {
-		if isMaxTurnsBudget(adapter.Result(), raw, err) {
+		if isMaxTurnsBudget(adapter.Result(), "", nil) || isMaxTurnsBudget("", raw, err) {
 			adapter.emit(domain.TelemetryEvent{
 				Category: "lifecycle",
 				Name:     "agent.completed",
