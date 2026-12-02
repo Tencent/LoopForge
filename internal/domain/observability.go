@@ -33,6 +33,9 @@ type TelemetryContext struct {
 	ResponsibleUserID int64  `json:"responsibleUserId,omitempty"`
 	// ClarificationInput records which conclusion was included when dispatch froze the run input.
 	ClarificationInput *ClarificationInput `json:"clarificationInput,omitempty"`
+	// KnowledgeUserID records the authenticated user who starts their own
+	// run and is eligible to use personal connectors in it.
+	KnowledgeUserID int64 `json:"knowledgeUserId,omitempty"`
 	// KnowledgeRefs optionally pins the running user's connector bindings for
 	// this SOP Run (nil = follow node KnowledgeRefs / role toggle).
 	KnowledgeRefs *[]KnowledgeRef `json:"knowledgeRefs,omitempty"`
@@ -87,6 +90,10 @@ type TelemetryContext struct {
 	// EvolutionCanaryIDs name the proposals in a trial whose candidate this
 	// business run uses instead of the live body (assigned at run start).
 	EvolutionCanaryIDs []string `json:"evolutionCanaryIds,omitempty"`
+}
+
+func (c TelemetryContext) AllowsPersonalKnowledge() bool {
+	return c.ResponsibleUserID > 0 && c.KnowledgeUserID == c.ResponsibleUserID
 }
 
 type ClarificationInput struct {

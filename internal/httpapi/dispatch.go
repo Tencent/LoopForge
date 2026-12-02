@@ -289,6 +289,9 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	exec := plan.execution
 	exec.TaskID = taskID
 	exec.ClarificationInput = &clarification
+	if req.TriggerUserID > 0 && req.TriggerUserID == exec.ResponsibleUserID {
+		exec.KnowledgeUserID = req.TriggerUserID
+	}
 	origin := req.ChatOrigin
 	if origin != nil && origin.ProjectID == issue.ProjectID {
 		origin.IssueID, origin.RunID = issue.ID, ""
