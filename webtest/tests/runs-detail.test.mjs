@@ -875,3 +875,32 @@ test('run detail knowledge citations handle stripped artifacts, attempt isolatio
   assert.match(enCard.textContent, /部署规范\.md/, 'document title in data-i18n-data must stay intact');
   assert.match(enCard.textContent, /Used in answer/);
 });
+
+test('run detail keeps the observation scope in both the trace and the logs pane', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const workflow = app.evaluate('structuredClone(state.data.workflows[0])');
+  const run = {
+    id: 'run-1', workflowId: workflow.id, workflowSnapshot: workflow, status: 'waiting',
+    createdAt: '2026-12-02T06:00:00Z',
+    // The waiting approval node is auto-selected, and its scope still opens on
+    // the whole run, so both panes offer the observation scope with value
+    // "all" (the browser e2e asserted the logs pane and caught it missing).
+    nodes: Object.fromEntries(workflow.nodes.map(({ id, type }) => [id,
+      { nodeId: id, status: type === 'approval' ? 'waiting_approval' : 'succeeded', attempt: 1 }])),
+  };
+  app.router.get('/api/runs/run-1', run);
+  app.router.get(/^\/api\/runs\/run-1\/logs\?/, { logs: [], hasMore: false });
+  app.router.get(/^\/api\/runs\/run-1\/telemetry\?/, { events: [], hasMore: false });
+  app.evaluate(`state.data.runs=[${JSON.stringify({ ...run, workflowSnapshot: { id: workflow.id, name: workflow.name, nodes: null } })}];switchView('runs');showRunDetail('run-1')`);
+  await settle(8);
+  await app.evaluate(`loadRunLogs('run-1')`);
+  await app.evaluate(`loadRunTelemetry('run-1')`);
+  app.evaluate(`renderRunDetail(state.activeRun)`);
+  await settle(2);
+  for (const pane of ['trace', 'logs']) {
+    const scope = app.document.querySelector(`#runDetail [data-run-pane="${pane}"] [data-run-observation-scope]`);
+    assert.ok(scope, `${pane} pane renders the observation scope`);
+    assert.equal(scope.value, 'all');
+  }
+});
