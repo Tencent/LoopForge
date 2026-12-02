@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/cronexpr"
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
 	"agentflow/internal/repo"
@@ -21,6 +22,27 @@ type scheduleHandlers struct {
 	*deps
 	notifications *notificationHandlers
 	assistant     *assistantHandlers
+}
+
+// previewScheduleCron uses the same parser and clock as the scheduler.
+func (h *scheduleHandlers) previewScheduleCron(c *gin.Context) {
+	expression := strings.TrimSpace(c.Query("cron"))
+	pattern, err := cronexpr.Parse(expression)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	next := make([]time.Time, 0, 3)
+	anchor := time.Now()
+	for range 3 {
+		at, err := pattern.Next(anchor)
+		if err != nil {
+			break
+		}
+		next = append(next, at)
+		anchor = at
+	}
+	c.JSON(http.StatusOK, gin.H{"timezone": cronexpr.Location.String(), "next": next})
 }
 
 // 路由: g.GET("/api/schedule-jobs", h.scheduleJobs)

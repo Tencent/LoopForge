@@ -2,16 +2,37 @@ package httpapi
 
 import (
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"agentflow/internal/cronexpr"
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 	"agentflow/internal/tracker"
 )
+
+func TestScheduleCronPreviewUsesSchedulerTimeZone(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	uri := "/api/schedule-jobs/cron-preview?cron=" + url.QueryEscape("0 9 * * 1-5")
+	result := requestJSON[struct {
+		Timezone string      `json:"timezone"`
+		Next     []time.Time `json:"next"`
+	}](t, f.h, http.MethodGet, uri, nil, http.StatusOK)
+	if result.Timezone != cronexpr.Location.String() || len(result.Next) != 3 {
+		t.Fatalf("preview = %+v", result)
+	}
+	for i, at := range result.Next {
+		local := at.In(cronexpr.Location)
+		if local.Minute() != 0 || local.Hour() != 9 || local.Weekday() < time.Monday || local.Weekday() > time.Friday || i > 0 && !at.After(result.Next[i-1]) {
+			t.Fatalf("invalid Cron execution %d = %s", i, local)
+		}
+	}
+	requestJSON[map[string]string](t, f.h, http.MethodGet, "/api/schedule-jobs/cron-preview?cron=invalid", nil, http.StatusBadRequest)
+}
 
 // Saving a job only schedules it: the response carries the computed first run
 // one period after it was switched on (issue #3), and the client cannot

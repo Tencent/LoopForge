@@ -2,6 +2,27 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadApp, settle } from '../lib/load-app.mjs';
 
+test('current-project shortcut reveals read-only permissions and separates direct runs from requirements', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`{
+    state.currentView='projects';state.authRequired=true;state.currentUser={id:8};
+    Object.assign(state.data.projects[0],{ownerId:2,members:[{userId:8,role:'viewer'}]});
+    state.data.issues=[];state.data.runs=[{id:'run-direct',executionContext:{projectId:'project-1'}}];
+    renderProjectAdmin();
+  }`);
+  app.document.querySelector('#currentProjectSettings').click();
+  const head = app.document.querySelector('#projectAdminHead');
+  assert.match(head.textContent, /项目配置只读/);
+  assert.match(head.textContent, /0 个需求.*1 次 LOOP 运行/);
+  assert.match(head.textContent, /平台需求和已同步的 Issue/);
+  assert.equal(head.querySelector('[data-project-metric="issues"]').getAttribute('href'), '?projectId=project-1#/issues');
+  assert.equal(head.querySelector('[data-project-metric="runs"]').getAttribute('href'), '?projectId=project-1#/runs');
+  assert.equal(app.document.querySelector('#projectAdminForm [name="name"]').disabled, true);
+  assert.equal(app.document.querySelector('[data-pa-ident-edit]').hidden, true);
+  assert.equal(app.evaluate(`projectAdminDirty()`), false);
+});
+
 test('project identity, filtering, payload validation, and project form behavior are deterministic', async (t) => {
   const app = await loadApp();
   t.after(app.close);
@@ -363,7 +384,8 @@ test('switching the top-bar project moves an open project detail page to that pr
   await settle(2);
   assert.equal(app.evaluate(`state.projectAdminDetailId`), 'project-2', 'the detail page follows the switcher');
   assert.equal(app.evaluate(`state.projectAdminTab`), 'tapd', 'the open tab is kept');
-  assert.equal(app.window.location.hash, '#/projects/project-2/tapd');
+  assert.equal(app.window.location.hash, '#/projects/project-2/advanced');
+  assert.equal(app.evaluate(`parseProjectAdminRoute('#/projects/project-2/tapd').tab`), 'tapd', 'existing bookmarks still select Advanced settings');
   const deleteButton = app.document.querySelector('#projectAdminForm [data-project-delete]');
   assert.equal(deleteButton?.dataset.projectDelete, 'project-2', 'the danger zone targets the new project');
   assert.equal(app.window.history.state?.paDetail, true, '返回 still pops the detail entry instead of pushing another');
