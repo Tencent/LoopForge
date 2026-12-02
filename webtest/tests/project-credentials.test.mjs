@@ -151,3 +151,25 @@ test('a project administrator can add a Git token for a bound host', async (t) =
   assert.doesNotMatch(current.textContent, /example-write-only-token/);
   assert.equal(current.querySelector('[name=token]').value, '');
 });
+
+test('the shared credential page says GitHub repositories need personal accounts', async (t) => {
+  const app = await loadApp({ hash: 'projectCredentials', routes: [
+    { path: endpoint, body: { credentials: [], canManage: true } },
+    { path: '/api/projects/project-1/git-http-credentials', body: { credentials: [], hosts: [], canManage: true } },
+  ] });
+  t.after(app.close);
+  await settle();
+  const panel = app.document.querySelector('#projectCredentialsContent');
+  assert.match(panel.querySelector('.project-credential-guide-steps').textContent, /GitHub 仓库需要成员个人账号/);
+  assert.match(panel.querySelector('[data-github-personal-account]').textContent, /GitHub 仓库需要成员个人账号/);
+  assert.match(panel.querySelector('[data-github-personal-account]').textContent, /不再使用项目共享凭据/);
+
+  app.router.get(endpoint, () => ({
+    credentials: [{ id: 'registry', name: 'Registry', kind: 'token', variables: ['SERVICE_API_TOKEN'] }],
+    canManage: true,
+  }));
+  await app.evaluate('loadProjectCredentialsPage()');
+  await settle(4);
+  const listed = app.document.querySelector('#projectCredentialsContent');
+  assert.match(listed.querySelector('[data-github-personal-account]').textContent, /GitHub 仓库需要成员个人账号/);
+});

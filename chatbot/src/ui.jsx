@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { credentialHint, openCredentialSettings } from "./credentials";
+import { credentialIssueTarget, openCredentialSettings } from "./credentials";
 import HarnessIcon from "./HarnessIcon";
 import {
   MENU_WIDTH,
@@ -11,16 +11,37 @@ import {
 import "./controls-motion.css";
 // CredentialAction adds a one-click link to personal settings when an error
 // was caused by a missing or rejected personal credential.
-export function CredentialAction({ text }) {
-  const hint = credentialHint(text);
+// CredentialAction adds a one-click link to the page that fixes the credential
+// a failed step needed. A run's credentialIssue decides the target first; plain
+// text (older runs, diagnostics) falls back to the message rules.
+export function CredentialAction({ text, issue, run, user }) {
+  const hint = credentialIssueTarget(issue, text);
   if (!hint) return null;
+  const ownerId = run?.executionContext?.responsibleUserId;
+  const mine = !ownerId || !user?.id || Number(ownerId) === Number(user.id);
+  if (!mine)
+    return (
+      <span className="credential-action">
+        <small>需由责任人本人在个人配置中配置</small>
+      </span>
+    );
   return (
     <span className="credential-action">
-      <button type="button" onClick={() => openCredentialSettings(hint.field)}>
+      <button
+        type="button"
+        onClick={() =>
+          openCredentialSettings(hint.field, undefined, {
+            projectId: hint.projectId,
+            repositoryId: hint.repositoryId,
+          })
+        }
+      >
         <HarnessIcon name="key" size={13} />
         去配置 {hint.label}
       </button>
-      {hint.owner ? <small>需由责任人本人在个人配置中配置</small> : null}
+      {hint.owner && !ownerId ? (
+        <small>需由责任人本人在个人配置中配置</small>
+      ) : null}
     </span>
   );
 }

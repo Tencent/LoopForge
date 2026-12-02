@@ -15,6 +15,7 @@ export const CREDENTIALS = {
   gitToken: "GitHub Git Token",
   gitSshKey: "Git SSH 密钥",
   gitHttpCredentials: "Git 访问令牌",
+  githubRepoAccount: "我的账号",
 };
 
 export function credentialFieldForEngine(engine) {
@@ -101,6 +102,18 @@ export function codeBuddyKeyWarning(key) {
 
 // Where and how to get each credential. Keep in sync with
 // assistantCredentialRules in internal/httpapi/assistant_run_view.go.
+// Repository-level GitHub account selection lives on the project page, not in
+// 个人配置. Keep in sync with web/app/access.js.
+export const REPO_ACCOUNT_FIELD = "githubRepoAccount";
+export const REPO_ACCOUNT_LABEL = "我的账号";
+export const REPO_ACCOUNT_GUIDE = {
+  steps: [
+    "打开「项目配置 → 代码仓库」，在该仓库卡片上点「我的账号」",
+    "选择自己的 GitHub 账号，或保留「跟随当前账号」，然后保存",
+    "回到这里点「重试节点」",
+  ],
+};
+
 export const CREDENTIAL_GUIDES = {
   gitSshKey: {
     steps: [
@@ -152,6 +165,7 @@ export const CREDENTIAL_GUIDES = {
 // credentialGuide points the CodeBuddy link at the key page of the edition
 // the credential owner has selected.
 export function credentialGuide(field, owner) {
+  if (field === REPO_ACCOUNT_FIELD) return REPO_ACCOUNT_GUIDE;
   if (field === "executors") return { steps: ["在个人配置中添加要使用的执行器，再重试"] };
   if (field?.startsWith("agentCli.") && Object.hasOwn(CREDENTIALS, field)) {
     return { steps: [`到「个人配置 → ${CREDENTIALS[field]}」检查凭据，保存后重试`] };
@@ -186,6 +200,17 @@ const RULES = [
     "gitSshKey",
     /Git SSH (?:密钥|私钥)/i,
   ],
+  // A GitHub account problem names the account and the repository, not a
+  // token, so it must win over the generic Git token rule below. Text alone
+  // cannot address a repository, so both rules point at 个人配置.
+  [
+    "gitHttpCredentials",
+    /GitHub 账号 .{1,80} 授权已过期|未连接可用的 GitHub 账号/,
+  ],
+  [
+    "gitHttpCredentials",
+    /GitHub 账号 .{1,80} 无权访问 [\w.-]+\/[\w.-]+/,
+  ],
   [
     "gitToken",
     /Git Token|工蜂[^。\n]{0,12}令牌|could not read Username|Authentication failed|HTTP Basic: Access denied|terminal prompts disabled|requested URL returned error: 40[13]/i,
@@ -208,13 +233,41 @@ export function credentialHint(text) {
   return null;
 }
 
-export function openCredentialSettings(field, sshRemote, { returnToQuickAccess = false } = {}) {
-  const credential = field === "executors" || Object.hasOwn(CREDENTIALS, field) ? field : "";
+// credentialIssueTarget picks the page that fixes a run's GitHub account
+// problem. Only the machine-readable code decides; an unknown code or a run
+// recorded before the field existed falls back to the text rules.
+export function credentialIssueTarget(issue, fallbackText) {
+  const code = issue && typeof issue === "object" ? String(issue.code || "") : "";
+  if (code === "no_access" && issue.repositoryId && issue.projectId)
+    return {
+      field: REPO_ACCOUNT_FIELD,
+      label: REPO_ACCOUNT_LABEL,
+      owner: false,
+      projectId: String(issue.projectId),
+      repositoryId: String(issue.repositoryId),
+      repoPath: String(issue.repoPath || ""),
+    };
+  if (code === "no_account" || code === "expired")
+    return { field: "gitHttpCredentials", label: CREDENTIALS.gitHttpCredentials, owner: true };
+  return credentialHint(fallbackText);
+}
+
+export function openCredentialSettings(
+  field,
+  sshRemote,
+  { returnToQuickAccess = false, projectId = "", repositoryId = "" } = {},
+) {
+  const repoAccount = field === REPO_ACCOUNT_FIELD;
+  const credential =
+    repoAccount || field === "executors" || Object.hasOwn(CREDENTIALS, field)
+      ? field
+      : "";
   const resume = credential === "executors" && returnToQuickAccess;
   if (window.parent !== window) {
     window.parent.postMessage(
       {
         type: "agentflow-chat-open-view", view: "settings", credential,
+        ...(repoAccount ? { projectId, repositoryId } : {}),
         ...(credential === "gitSshKey" && sshRemote ? { sshRemote } : {}),
         ...(resume ? { returnToQuickAccess: true } : {}),
       },
@@ -231,6 +284,10 @@ export function openCredentialSettings(field, sshRemote, { returnToQuickAccess =
     }
     settings.hash = "/settings/executors/quick-access";
     location.assign(settings);
+  } else if (repoAccount) {
+    // Outside the iframe the web app owns the project page; the credentials
+    // page is the closest place to fix an account problem.
+    location.href = "/#/settings/credential/gitHttpCredentials";
   } else {
     location.href = credential === "executors" ? "/#/settings/executors" : credential ? `/#/settings/credential/${encodeURIComponent(credential)}` : "/#/settings";
   }

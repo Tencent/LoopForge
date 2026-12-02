@@ -244,7 +244,7 @@ function repoCardHTML(r,isDefault){
   return `<article class="pa-rc" data-repo-card="${escapeHTML(r.id)}">
     <div class="pa-rc-top"><span class="pa-rc-ic">${paIcon('repo',15)}</span><div class="pa-rc-m"><h4 title="${escapeHTML(name)}">${escapeHTML(name)}</h4><code title="${escapeHTML(repoDisplayPath(info,path))}">${escapeHTML(repoDisplayPath(info,path))}</code></div><div class="pa-rc-acts"><button type="button" class="pa-icon-btn" data-repo-edit="${escapeHTML(r.id)}" title="编辑" aria-label="编辑仓库 ${escapeHTML(name)}">${paIcon('edit')}</button><button type="button" class="pa-icon-btn danger" data-repo-delete="${escapeHTML(r.id)}" title="删除" aria-label="删除仓库 ${escapeHTML(name)}">${paIcon('trash')}</button></div></div>
     <div class="pa-tags"><span class="pa-tag" title="主分支">${paIcon('branch',11)}${escapeHTML(r.defaultBranch||'main')}</span>${r.integrateBranch?`<span class="pa-tag" title="集成分支">${paIcon('merge',11)}${escapeHTML(r.integrateBranch)}</span>`:'<span class="pa-tag muted">未配置集成分支</span>'}${isDefault?'<span class="pa-tag def">默认</span>':''}</div>
-    <div class="pa-rc-foot"><small>${updated?`更新于 ${relativeTime(updated)}`:'&nbsp;'}</small>${web?`<a class="pa-link outline" href="${escapeHTML(web)}" target="_blank" rel="noopener noreferrer">${repoProviderLabel(info)} ${paIcon('ext',11)}</a>`:''}</div>
+    <div class="pa-rc-foot"><small>${updated?`更新于 ${relativeTime(updated)}`:'&nbsp;'}</small><span class="pa-rc-links">${typeof repoAccountPath==='function'&&repoAccountPath(r)?`<button type="button" class="pa-link" data-repo-account="${escapeHTML(r.id)}">我的账号</button>`:''}${web?`<a class="pa-link outline" href="${escapeHTML(web)}" target="_blank" rel="noopener noreferrer">${repoProviderLabel(info)} ${paIcon('ext',11)}</a>`:''}</span></div>
   </article>`;
 }
 function projectRepoListHTML(repos,defaultId){
@@ -430,6 +430,13 @@ function bindProjectAdminForm(form){
     if(t.closest('[data-pa-discard]')){discardProjectAdminDraft();return}
     if(t.closest('[data-repo-add]')){if(typeof openRepoDrawer==='function')openRepoDrawer('');return}
     const edit=t.closest('[data-repo-edit]');if(edit){if(typeof openRepoDrawer==='function')openRepoDrawer(edit.dataset.repoEdit);return}
+    const account=t.closest('[data-repo-account]');
+    if(account){
+      const repoId=account.dataset.repoAccount;
+      const repo=(state.data.repositories||[]).find(item=>item.id===repoId)||{id:repoId,projectId:state.projectAdminDetailId,provider:'github'};
+      if(typeof openRepoAccountDialog==='function')openRepoAccountDialog(repo);
+      return;
+    }
     const del=t.closest('[data-repo-delete]');if(del){deleteProjectRepository(del.dataset.repoDelete);return}
     const pdel=t.closest('[data-project-delete]');if(pdel){deleteProjectAdmin(pdel.dataset.projectDelete);return}
     const jok=t.closest('[data-join-approve]');if(jok){reviewProjectJoin(Number(jok.dataset.joinApprove),true,jok.closest('[data-join-row]')?.querySelector('[data-join-role]')?.value);return}
@@ -442,7 +449,7 @@ function protectProjectSettings(form,writable){
   form.classList.toggle('is-read-only',!writable);
   if(writable)return;
   form.querySelectorAll('input, select, textarea, button').forEach(control=>{
-    if(!control.matches('[data-join-role],[data-join-approve],[data-join-reject]'))control.disabled=true;
+    if(!control.matches('[data-join-role],[data-join-approve],[data-join-reject],[data-repo-account]'))control.disabled=true;
   });
   form.querySelectorAll('[data-pa-ident-edit],[data-repo-add],[data-repo-edit],[data-repo-delete],[data-remove-member],#addMember').forEach(control=>control.hidden=true);
 }

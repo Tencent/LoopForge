@@ -84,6 +84,11 @@ function projectGitCredentialsPath(projectID) {
   return '/api/projects/' + encodeURIComponent(projectID) + '/git-http-credentials';
 }
 
+// GitHub 操作按「仓库 × 成员」取个人账号，项目共享凭据只覆盖其他主机。
+function projectGitHubPersonalNoteHTML() {
+  return '<p class="project-credential-ro-note" data-github-personal-account>GitHub 仓库需要成员个人账号：GitHub 操作使用执行人在「代码仓库 → 我的账号」中选择的账号，不再使用项目共享凭据。</p>';
+}
+
 async function renderProjectGitCredentials(host, projectID, stamp) {
   host.querySelector('[data-project-git-credentials]')?.remove();
   const panel = document.createElement('section');
@@ -126,6 +131,7 @@ async function renderProjectGitCredentials(host, projectID, stamp) {
     <p>项目成员可在此项目中使用。个人 Git 凭据优先，项目令牌用于匹配的 HTTP(S) 仓库。</p>
     <p class="project-credential-ro-note">项目成员运行的 Agent 能读取该令牌。请使用只授予所需仓库权限的令牌。</p>
   </div>
+  ${projectGitHubPersonalNoteHTML()}
   <div class="project-credential-list">${list || '<p class="project-credential-ro-note">当前项目没有共享 Git 凭据。</p>'}</div>
   ${form}${canManage && !hosts.length ? '<p class="project-credential-ro-note">请先绑定已获准访问的 HTTP(S) 仓库。</p>' : ''}`;
   pcHydrate(panel);
@@ -206,6 +212,7 @@ async function loadProjectCredentialsPage() {
           ['加密存储', '保存后仅可替换，不回显明文'],
           ['按需绑定', '在「流程设计 → 流程设置 → 项目凭据」中勾选选用'],
           ['沙箱注入', '自动转为环境变量并脱敏输出'],
+          ['GitHub 账号', 'GitHub 仓库需要成员个人账号：在「代码仓库 → 我的账号」为每个仓库选择自己的账号'],
         ],
         actionHTML: canManage
           ? `<button type="button" class="button hui-btn-soft" data-empty-new>${pcIcon('plus')}新增凭据</button>`
@@ -224,6 +231,7 @@ async function loadProjectCredentialsPage() {
           ${!canManage ? '<span class="hui-badge" data-size="sm" data-tone="neutral"><span class="hui-badge-label">只读查看</span></span>' : ''}
         </div>
       </div>
+      ${projectGitHubPersonalNoteHTML()}
       <div class="project-credential-table-wrap">
         <div class="project-credential-row-head" aria-hidden="true">
           <span>凭据</span>

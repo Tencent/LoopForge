@@ -214,3 +214,69 @@ test('switches the effective Git account and offers an existing host when adding
   assert.equal(form.elements.name.closest('.credential-field').hidden, false);
   assert.equal(form.elements.token.value, '');
 });
+
+test('an expired verification offers a reconnect and deletion names the affected repositories', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const endpoint = '/api/users/1/git-http-credentials';
+  const selections = '/api/users/1/git-repository-accounts';
+  const creds = [
+    { id: 'gh', name: 'GitHub · alice', platform: 'github', host: 'github.com', authKind: 'oauth', active: true },
+    { id: 'corp', name: 'GitHub · alice-corp', platform: 'github', host: 'github.com', authKind: 'token' },
+  ];
+  app.router.get(endpoint, () => creds);
+  app.router.post(`${endpoint}/gh/verify`, { valid: false, code: 'expired', error: 'github.com 返回 HTTP 401，请检查令牌' });
+  app.router.get('/api/auth/github', { enabled: false });
+  app.router.get(selections, () => [
+    { host: 'github.com', repoPath: 'acme/api', credentialId: 'corp' },
+    { host: 'github.com', repoPath: 'acme/web', credentialId: 'corp' },
+    { host: 'gitlab.example.com', repoPath: 'team/lib', credentialId: 'corp' },
+  ]);
+  app.evaluate(`
+    state.currentUser={...state.data.users[0],id:1,isGuest:false};
+    openGitHTTPCredentials();
+  `);
+  await settle(6);
+  const dialog = app.document.querySelector('#gitHTTPCredentialDialog');
+
+  dialog.querySelector('[data-http-cred-verify="gh"]').click();
+  await settle(6);
+  assert.match(dialog.querySelector('.git-ssh-status').textContent, /授权已过期，请重新连接/);
+  const reconnect = dialog.querySelector('[data-http-cred-status-actions] button');
+  assert.equal(reconnect.textContent, '重新连接');
+  reconnect.click();
+  await settle(8);
+  assert.ok(dialog.querySelector('[data-http-cred-oauth] [data-github-connect]'), 'an OAuth account restarts the GitHub authorization');
+  assert.ok(app.router.calls.some(call => call.method === 'GET' && call.path === '/api/auth/github'));
+
+  // Only github.com selections count, and the list is named before deleting.
+  dialog.querySelector('[data-http-cred-delete="corp"]').click();
+  await settle(6);
+  assert.match(dialog.textContent, /有 2 个仓库指定了这个账号：acme\/api、acme\/web。删除后这些仓库改为跟随当前账号。/);
+  assert.equal(app.router.calls.some(call => call.method === 'DELETE'), false, 'nothing is deleted before confirming');
+
+  const many = ['a/1', 'a/2', 'a/3', 'a/4', 'a/5', 'a/6'].map(repoPath => ({
+    host: 'github.com', repoPath, credentialId: 'corp',
+  }));
+  app.router.get(selections, () => many);
+  dialog.querySelector('[data-http-cred-keep]').click();
+  dialog.querySelector('[data-http-cred-delete="corp"]').click();
+  await settle(6);
+  assert.match(dialog.textContent, /有 6 个仓库指定了这个账号：a\/1、a\/2、a\/3、a\/4、a\/5等。删除后这些仓库改为跟随当前账号。/);
+
+  app.router.get(selections, { status: 500, body: { error: '存储错误' } });
+  dialog.querySelector('[data-http-cred-keep]').click();
+  dialog.querySelector('[data-http-cred-delete="corp"]').click();
+  await settle(6);
+  assert.match(dialog.textContent, /无法读取指定了这个账号的仓库。删除后这些仓库会改为跟随当前账号。/);
+  assert.ok(dialog.querySelector('[data-http-cred-remove="corp"]'), 'deleting stays possible when the impact cannot be read');
+
+  // An account no repository uses keeps the historical confirmation text.
+  app.router.get(selections, () => [
+    { host: 'github.com', repoPath: 'acme/api', credentialId: 'corp' },
+  ]);
+  dialog.querySelector('[data-http-cred-keep]').click();
+  dialog.querySelector('[data-http-cred-delete="gh"]').click();
+  await settle(6);
+  assert.match(dialog.textContent, /删除后将切换到该主机的另一条令牌。/);
+});

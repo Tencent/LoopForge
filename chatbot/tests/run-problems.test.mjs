@@ -137,3 +137,26 @@ test("approval reason names completed upstream, downstream, rework and instructi
     reason.replace("「代码实现」、", ""),
   );
 });
+
+test("a GitHub account failure carries the issue that decides the fix target", async () => {
+  const { credentialIssueTarget } = await import("../src/credentials.js");
+  const issue = {
+    code: "no_access", host: "github.com", repoPath: "acme/api",
+    repositoryId: "repo-gh", projectId: "project-1", account: "GitHub · alice",
+  };
+  const problems = runProblems(
+    run("failed", {
+      design: {
+        status: "failed",
+        attempt: 1,
+        error: "GitHub 账号 GitHub · alice 无权访问 acme/api",
+        credentialIssue: issue,
+      },
+      mr: { status: "failed", attempt: 1, error: "构建失败" },
+    }),
+  );
+  assert.deepEqual(problems.map((p) => p.credentialIssue), [issue, undefined]);
+  assert.equal(credentialIssueTarget(problems[0].credentialIssue, problems[0].reason).field, "githubRepoAccount");
+  // A run recorded before credentialIssue existed still resolves from its text.
+  assert.equal(credentialIssueTarget(problems[1].credentialIssue, problems[1].reason), null);
+});

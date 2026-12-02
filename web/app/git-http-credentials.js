@@ -18,6 +18,8 @@ function openGitHTTPCredentials(options = {}) {
   let deleting = '';
   let busy = false;
   let repoCheckOpener = null;
+  // 打开删除确认时读一次「我的账号」，说明有几个仓库会被改成跟随当前账号。
+  let deleteImpact = null;
 
   const dialog = document.createElement('dialog');
   dialog.id = 'gitHTTPCredentialDialog';
@@ -30,6 +32,8 @@ function openGitHTTPCredentials(options = {}) {
     </header>
     <p class="git-ssh-description">${lfT('同一主机可以保存多个账号。平台与工作区按协议、主机和端口匹配，使用责任人或发言人设为当前的账号。','Save multiple accounts for each host. The platform and workspaces match the protocol, host and port, then use the active account of the person running the task.')}</p>
     <p class="git-ssh-status" role="status">正在读取凭据…</p>
+    <div class="git-ssh-form-actions" data-http-cred-status-actions hidden></div>
+    <div class="github-connect" data-http-cred-oauth hidden></div>
     <div class="git-ssh-key-list"></div>
     <button type="button" class="credential-btn primary" data-http-cred-add disabled>添加令牌</button>
     <form class="git-ssh-key-form" hidden>
@@ -69,6 +73,8 @@ function openGitHTTPCredentials(options = {}) {
 
   const list = dialog.querySelector('.git-ssh-key-list');
   const status = dialog.querySelector('.git-ssh-status');
+  const statusActions = dialog.querySelector('[data-http-cred-status-actions]');
+  const oauth = dialog.querySelector('[data-http-cred-oauth]');
   const add = dialog.querySelector('[data-http-cred-add]');
   const form = dialog.querySelector('form');
   const repoCheck = dialog.querySelector('[data-http-repo-check]');
@@ -85,7 +91,20 @@ function openGitHTTPCredentials(options = {}) {
   token.maxLength = 4096;
   host.required = true;
 
+  function setStatusActions(actions = []) {
+    statusActions.replaceChildren(...actions.map(({label, onClick}) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'credential-btn ghost';
+      button.textContent = label;
+      button.onclick = onClick;
+      return button;
+    }));
+    statusActions.hidden = !actions.length;
+  }
+
   function setStatus(message = '', error = false) {
+    setStatusActions();
     status.textContent = message;
     status.classList.toggle('is-error', error);
     status.hidden = !message;
@@ -98,6 +117,28 @@ function openGitHTTPCredentials(options = {}) {
     return `<div class="git-ssh-key-summary"><b>${escapeHTML(cred.name)}${active}</b><small><code>${escapeHTML(cred.host)}</code> · ${tags.map(escapeHTML).join(' · ')}</small></div>`;
   }
 
+  // removePrompt 说明删除这条账号会影响哪些仓库；读不到影响面时仍然允许删除。
+  function removePrompt(cred) {
+    const impact = deleteImpact && deleteImpact.credId === cred.id ? deleteImpact : null;
+    const switchNote = cred.active && creds.some(other => other.id !== cred.id && other.host === cred.host)
+      ? lfT('删除后将切换到该主机的另一条令牌。', 'Deleting this token switches to another token for this host.')
+      : '';
+    const paths = impact?.status === 'ready' ? impact.paths : null;
+    if (paths && paths.length) {
+      // 仓库名来自服务端，仍按不可信内容转义后再拼进提示。
+      const shown = paths.slice(0, 5).map(escapeHTML).join(lfT('、', ', ')) + (paths.length > 5 ? lfT('等', ' and others') : '');
+      return lfT(
+        `有 ${paths.length} 个仓库指定了这个账号：${shown}。删除后这些仓库改为跟随当前账号。`,
+        `${paths.length} repositories use this account: ${shown}. They will follow the active account after deleting.`,
+      ) + switchNote;
+    }
+    if (impact?.status === 'error') {
+      return lfT('无法读取指定了这个账号的仓库。删除后这些仓库会改为跟随当前账号。',
+        'Could not read which repositories use this account. They will follow the active account after deleting.');
+    }
+    return switchNote || lfT('删除这条令牌？', 'Delete this token?');
+  }
+
   function renderList() {
     list.innerHTML = creds.map(cred => {
       const id = escapeHTML(cred.id);
@@ -106,9 +147,7 @@ function openGitHTTPCredentials(options = {}) {
         : cred.platform !== 'other' || cred.managed ? `<button type="button" class="credential-btn ghost" data-http-cred-verify="${id}">校验令牌</button>` : '';
       const activate = cred.active || cred.managed ? '' :
         `<button type="button" class="credential-btn ghost" data-http-cred-activate="${id}">${lfT('设为当前', 'Set as active')}</button>`;
-      const remove = cred.active && creds.some(other => other.id !== cred.id && other.host === cred.host)
-        ? lfT('删除后将切换到该主机的另一条令牌。', 'Deleting this token switches to another token for this host.')
-        : lfT('删除这条令牌？', 'Delete this token?');
+      const remove = removePrompt(cred);
       const actions = cred.managed
         ? verify
         : deleting === cred.id
@@ -191,8 +230,10 @@ function openGitHTTPCredentials(options = {}) {
       renderCredentialGitGroup();
       notifyCredentialsChanged();
       deleting = '';
+      deleteImpact = null;
       renderList();
       if (method === 'PUT') closeForm();
+      if (method === 'DELETE' && typeof repoAccountReload === 'function') repoAccountReload();
       if (method === 'POST') list.querySelector('[data-http-cred-edit="'+CSS.escape(id)+'"]')?.focus();
       setStatus(doneText);
     } catch (error) {
@@ -225,6 +266,19 @@ function openGitHTTPCredentials(options = {}) {
     };
   }
 
+  // reconnect 修复授权过期：OAuth 账号重走 GitHub 授权，令牌账号打开编辑表单。
+  function reconnect(cred) {
+    const kind = String(cred?.authKind || 'token');
+    if (kind === 'oauth' && typeof githubConnectHTML === 'function' && typeof startGitHubConnect === 'function') {
+      oauth.hidden = false;
+      oauth.innerHTML = githubConnectHTML();
+      const host = oauth.querySelector('[data-github-connect]');
+      if (host) hydrateGitHubConnections(host).then(() => startGitHubConnect(host)).catch(() => {});
+      return;
+    }
+    openForm(cred || null);
+  }
+
   async function verify(cred, repoUrl) {
     if (busy) return;
     const body = repoUrl ? JSON.stringify({repoUrl}) : undefined;
@@ -232,7 +286,10 @@ function openGitHTTPCredentials(options = {}) {
     setStatus('正在校验…');
     try {
       const result = await api(`${endpoint}/${encodeURIComponent(cred.id)}/verify`, {method:'POST', silent:true, ...(body ? {body} : {})});
-      if (result?.repositoryReadable) setStatus(lfT('仓库可读', 'Repository is readable'));
+      if (result?.code === 'expired') {
+        setStatus(lfT('授权已过期，请重新连接', 'The authorization expired. Reconnect to continue.'), true);
+        setStatusActions([{label: lfT('重新连接', 'Reconnect'), onClick: () => reconnect(cred)}]);
+      } else if (result?.repositoryReadable) setStatus(lfT('仓库可读', 'Repository is readable'));
       else if (result?.valid) setStatus(result.login ? `令牌有效，账号 ${result.login}` : '令牌有效');
       else setStatus(result?.error || '令牌校验未通过', true);
     } catch (error) {
@@ -240,6 +297,25 @@ function openGitHTTPCredentials(options = {}) {
     } finally {
       setBusy(false);
     }
+  }
+
+  // 删除确认打开时读一次本人的仓库选择，说明删除会影响几个仓库。
+  async function loadDeleteImpact(id) {
+    try {
+      const rows = await api(`/api/users/${encodeURIComponent(user.id)}/git-repository-accounts`, {silent:true});
+      if (!dialog.open || deleting !== id) return;
+      deleteImpact = {
+        credId:id, status:'ready',
+        paths:(Array.isArray(rows) ? rows : [])
+          .filter(row => String(row?.host || '') === 'github.com' && row.credentialId === id)
+          .map(row => String(row.repoPath || ''))
+          .filter(Boolean),
+      };
+    } catch {
+      if (!dialog.open || deleting !== id) return;
+      deleteImpact = {credId:id, status:'error', paths:[]};
+    }
+    renderList();
   }
 
   dialog.onclick = event => {
@@ -262,8 +338,10 @@ function openGitHTTPCredentials(options = {}) {
     if (action.httpCredDelete || 'httpCredKeep' in action) {
       closeRepoCheck(false);
       deleting = action.httpCredDelete || '';
+      deleteImpact = deleting ? {credId:deleting, status:'loading', paths:[]} : null;
       renderList();
       (list.querySelector('[data-http-cred-remove]') || add).focus();
+      if (deleting) loadDeleteImpact(deleting);
     }
   };
   host.addEventListener('change', () => {
@@ -306,19 +384,31 @@ function openGitHTTPCredentials(options = {}) {
   document.body.append(dialog);
   dialog.showModal();
   hydrateCredentialIcons(dialog);
-  Promise.all([
-    api(endpoint, {silent:true}),
-    api('/api/git-https-hosts', {silent:true}).catch(() => []),
-    api('/api/git-http-hosts', {silent:true}).catch(() => []),
-  ]).then(([items, secureChoices, plainChoices]) => {
-    if (!dialog.open) return;
-    creds = Array.isArray(items) ? items : [];
-    instances = [secureChoices, plainChoices].flatMap(choices => Array.isArray(choices) ? choices : []);
-    add.disabled = false;
-    setStatus(creds.length ? '' : '还没有配置 Git 访问令牌');
-    renderList();
-    const selected = creds.find(cred => cred.id === options.id);
-    if (selected && !selected.managed) openForm(selected);
-    else if (options.add) openForm(null);
-  }).catch(error => setStatus(error.message, true));
+  async function load() {
+    try {
+      const [items, secureChoices, plainChoices] = await Promise.all([
+        api(endpoint, {silent:true}),
+        api('/api/git-https-hosts', {silent:true}).catch(() => []),
+        api('/api/git-http-hosts', {silent:true}).catch(() => []),
+      ]);
+      if (!dialog.open) return;
+      creds = Array.isArray(items) ? items : [];
+      instances = [secureChoices, plainChoices].flatMap(choices => Array.isArray(choices) ? choices : []);
+      add.disabled = false;
+      setStatus(creds.length ? '' : '还没有配置 Git 访问令牌');
+      renderList();
+      const selected = creds.find(cred => cred.id === options.id);
+      if (selected && !selected.managed) openForm(selected);
+      else if (options.add) openForm(null);
+    } catch (error) {
+      setStatus(error.message, true);
+    }
+  }
+  // 授权完成后重新读取账号列表，列表里会出现新的 GitHub 账号。
+  dialog.addEventListener('github-connected', () => {
+    oauth.hidden = true;
+    oauth.replaceChildren();
+    load();
+  });
+  return load();
 }

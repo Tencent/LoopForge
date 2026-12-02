@@ -446,3 +446,58 @@ test('the token list is only fetched once 访问密钥 is opened', async (t) => 
   await settle(4);
   assert.equal(tokenCalls(), 1, 'repaints reuse the loaded list');
 });
+
+test('a run credentialIssue picks the page that fixes it', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    state.authRequired=true;
+    state.currentUser={id:8,loginName:'alice',isGuest:false};
+    state.data.users=[{id:8,loginName:'alice'},{id:2,loginName:'owner'}];
+    state.data.repositories=[{id:'repo-gh',projectId:'project-1',name:'acme',provider:'github',
+      gongfengProjectId:'github:acme/api',webUrl:'https://github.com/acme/api'}];
+  `);
+  const target = (issue, text = '') =>
+    app.evaluate(`credentialIssueTarget(${JSON.stringify(issue)}, ${JSON.stringify(text)})`);
+
+  const noAccess = { code: 'no_access', host: 'github.com', repoPath: 'acme/api', repositoryId: 'repo-gh', projectId: 'project-1' };
+  assert.equal(target(noAccess).field, 'githubRepoAccount');
+  assert.equal(target(noAccess).projectId, 'project-1');
+  assert.equal(target(noAccess).repositoryId, 'repo-gh');
+  // Without a project the repository page cannot be opened; the text rules decide.
+  assert.equal(target({ ...noAccess, projectId: '' }), null);
+  assert.equal(target({ code: 'expired', account: 'GitHub · alice' }, '').field, 'gitHttpCredentials');
+  assert.equal(target({ code: 'no_account', repoPath: 'acme/api' }, '').field, 'gitHttpCredentials');
+  // An unknown code never guesses: the message rules still apply.
+  assert.equal(target({ code: 'mystery' }, '运行责任人未连接可用的 GitHub 账号，无法访问 acme/api').field, 'gitHttpCredentials');
+  assert.equal(target(null, 'GitHub 账号 GitHub · alice-corp 无权访问 acme/api').field, 'gitHttpCredentials');
+  assert.equal(target(null, 'git clone: exit status 128: Authentication failed').field, 'gitToken');
+
+  const action = app.evaluate(`credentialActionHTML('GitHub 账号 GitHub · alice 无权访问 acme/api', ${JSON.stringify(noAccess)})`);
+  assert.match(action, /data-goto-credential="githubRepoAccount"/);
+  assert.match(action, /data-goto-project="project-1"/);
+  assert.match(action, /data-goto-repository="repo-gh"/);
+  assert.match(action, /去配置 我的账号/);
+
+  // Only the responsible user can fix the account; others see the note alone.
+  const others = app.evaluate(`credentialActionHTML('运行责任人未连接可用的 GitHub 账号', null, {executionContext:{responsibleUserId:2}})`);
+  assert.doesNotMatch(others, /<button/);
+  assert.match(others, /需由责任人本人在个人配置中配置/);
+  const mine = app.evaluate(`credentialActionHTML('运行责任人未连接可用的 GitHub 账号', null, {executionContext:{responsibleUserId:8}})`);
+  assert.match(mine, /data-goto-credential="gitHttpCredentials"/);
+  assert.doesNotMatch(mine, /需由责任人本人在个人配置中配置/);
+  // Runs without a responsible user keep the historical text-based note.
+  assert.match(app.evaluate(`credentialActionHTML('项目责任人未配置工蜂 Git Token')`), /需由责任人本人在个人配置中配置/);
+  assert.equal(app.evaluate(`credentialActionHTML('没有任何凭据线索的失败')`), '');
+
+  // Clicking the button lands on the repository's 我的账号.
+  app.evaluate(`document.body.insertAdjacentHTML('beforeend', credentialActionHTML('x', ${JSON.stringify(noAccess)}))`);
+  app.router.get('/api/users/8/git-http-credentials', []);
+  app.router.get('/api/users/8/git-repository-accounts', []);
+  app.document.querySelector('[data-goto-credential="githubRepoAccount"]').click();
+  await settle(10);
+  assert.equal(app.evaluate('location.hash'), '#/projects/project-1/repos');
+  const dialog = app.document.querySelector('#repoAccountDialog');
+  assert.ok(dialog, 'the repository account dialog opens for the addressed repository');
+  assert.match(dialog.querySelector('[data-repo-account-repo]').textContent, /acme\/api/);
+});

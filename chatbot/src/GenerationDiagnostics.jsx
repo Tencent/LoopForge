@@ -165,7 +165,7 @@ export default function GenerationDiagnostics({
           {shown.suggestion ? (
             <p className="diagnostic-suggestion">{shown.suggestion}</p>
           ) : null}
-          <CredentialAction text={shown.message} />
+          <CredentialAction text={shown.message} issue={shown.credentialIssue} />
           <CLIInstallAction text={shown.message} onResult={onCLIInstall} />
         </>
       ) : null}

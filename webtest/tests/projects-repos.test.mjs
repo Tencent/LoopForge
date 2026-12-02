@@ -481,3 +481,28 @@ test('switching the top-bar project moves an open project detail page to that pr
   await settle(2);
   assert.equal(app.evaluate(`state.projectAdminDetailId`), null, 'clearing the project returns to the list');
 });
+
+test('a read-only member still gets the 我的账号 entry on GitHub repository cards', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`{
+    state.currentView='projects';state.authRequired=true;state.currentUser={id:8};
+    state.data.users=[{id:8,loginName:'viewer'},{id:2,loginName:'owner'}];
+    state.data.repositories=[
+      {id:'repo-gh',projectId:'project-1',name:'acme',provider:'github',
+        gongfengProjectId:'github:acme/api',webUrl:'https://github.com/acme/api',defaultBranch:'main'},
+      {id:'repo-gf',projectId:'project-1',name:'legacy',provider:'gongfeng',
+        gongfengProjectId:'1001',webUrl:'https://git.example/legacy',defaultBranch:'main'},
+    ];
+    Object.assign(state.data.projects[0],{ownerId:2,members:[{userId:8,role:'viewer'}]});
+    openProjectAdminDetail('project-1','repos');
+  }`);
+  await settle(4);
+  const card = app.document.querySelector('[data-repo-card="repo-gh"]');
+  const entry = card.querySelector('[data-repo-account="repo-gh"]');
+  assert.equal(entry.textContent, '我的账号');
+  assert.equal(entry.disabled, false, 'read-only settings keep the personal entry usable');
+  assert.equal(card.querySelector('[data-repo-edit]').hidden, true, 'repository editing stays hidden for viewers');
+  assert.equal(app.document.querySelector('[data-repo-card="repo-gf"] [data-repo-account]'), null,
+    'other hosts keep the existing card');
+});

@@ -1068,6 +1068,69 @@ describe("content and panels", () => {
     );
   });
 
+  test("a GitHub account alert sends its owner to the repository account page", async () => {
+    const issue = {
+      code: "no_access", host: "github.com", repoPath: "acme/api",
+      repositoryId: "repo-gh", projectId: "project-1", account: "GitHub · alice",
+    };
+    const failed = {
+      ...run,
+      nodes: {
+        n1: {
+          nodeId: "n1",
+          status: "failed",
+          attempt: 1,
+          error: "GitHub 账号 GitHub · alice 无权访问 acme/api",
+          credentialIssue: issue,
+        },
+      },
+    };
+    const parent = { postMessage: vi.fn() };
+    const descriptor = Object.getOwnPropertyDescriptor(window, "parent");
+    Object.defineProperty(window, "parent", { configurable: true, get: () => parent });
+    try {
+      const { unmount } = render(
+        <RunAlerts
+          runs={[failed]}
+          user={{ id: 1 }}
+          users={[]}
+          readOnly={false}
+          onOpenNode={vi.fn()}
+          onAsk={vi.fn()}
+          onChanged={vi.fn()}
+        />,
+      );
+      expect(screen.getAllByText(/无权访问/).length).toBeGreaterThan(0);
+      expect(screen.getByText("原因：你在该仓库指定的 GitHub 账号无权访问")).toBeInTheDocument();
+      await userEvent.setup().click(screen.getByRole("button", { name: /去配置 我的账号/ }));
+      expect(parent.postMessage).toHaveBeenCalledWith(
+        {
+          type: "agentflow-chat-open-view", view: "settings",
+          credential: "githubRepoAccount", projectId: "project-1", repositoryId: "repo-gh",
+        },
+        location.origin,
+      );
+      unmount();
+      // Another member's run cannot be fixed from here.
+      render(
+        <RunAlerts
+          runs={[{ ...failed, executionContext: { responsibleUserId: 2 } }]}
+          user={{ id: 1 }}
+          users={[{ id: 2, loginName: "owner" }]}
+          readOnly={false}
+          onOpenNode={vi.fn()}
+          onAsk={vi.fn()}
+          onChanged={vi.fn()}
+        />,
+      );
+      expect(screen.queryByRole("button", { name: /去配置/ })).toBeNull();
+      expect(screen.getByText("原因：owner在该仓库指定的 GitHub 账号无权访问")).toBeInTheDocument();
+    } finally {
+      if (descriptor) Object.defineProperty(window, "parent", descriptor);
+      else delete window.parent;
+    }
+  });
+
   test("renders a waiting approval alert", () => {
     render(
       <RunAlerts

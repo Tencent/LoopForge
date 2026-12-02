@@ -40,8 +40,9 @@ function accessPublicBaseURL(configured, page){
 function accessViewActive(){return !!$('#guideView')?.classList.contains('active')}
 let credentialFocusRequest=0;
 function cancelCredentialFocus(){credentialFocusRequest++}
-function gotoCredential(name,sshRemote){
+function gotoCredential(name,sshRemote,target){
   const request=++credentialFocusRequest;
+  if(name===REPO_ACCOUNT_FIELD)return gotoRepoAccount(target);
   if(!Object.hasOwn(CREDENTIAL_FIELDS,name)&&!credentialKind(name)?.agentCli){switchView('settings');return}
   if(name==='gitSshKey')return openGitSSHKeys(sshRemote);
   if(name==='gitHttpCredentials')return openGitHTTPCredentials();
@@ -75,6 +76,23 @@ function gotoCredential(name,sshRemote){
   };
   requestAnimationFrame(focusCredential);
 }
+// Repository-level GitHub account selection shares the credential jump targets
+// but lives on the project page, not in 个人配置. Keep in sync with
+// chatbot/src/credentials.js.
+const REPO_ACCOUNT_FIELD='githubRepoAccount',REPO_ACCOUNT_LABEL='我的账号';
+// gotoRepoAccount opens 我的账号 for one repository. A run issue carries the
+// project and repository ids; without a project the personal credentials page
+// is still the closest place to fix the account.
+function gotoRepoAccount(target={}){
+  const projectId=String(target?.projectId||'');
+  if(!projectId)return openGitHTTPCredentials();
+  const repositoryId=String(target.repositoryId||''),repoPath=String(target.repoPath||'').toLowerCase();
+  switchView('projects');
+  openProjectAdminDetail(projectId,'repos');
+  const repo=(state.data?.repositories||[]).find(item=>item.id===repositoryId)
+    ||{id:repositoryId,projectId,provider:'github',gongfengProjectId:repoPath?`github:${repoPath}`:''};
+  if(typeof openRepoAccountDialog==='function')openRepoAccountDialog(repo);
+}
 // Personal credential fields and the errors they cause. Keep the rules in
 // sync with chatbot/src/credentials.js.
 const CREDENTIAL_FIELDS={executors:'执行器',codeBuddyApiKey:'CodeBuddy API Key',codexApiKey:'Codex API Key',claudeCodeApiKey:'Claude Code API Key',gitToken:'GitHub Git Token',gitSshKey:'Git SSH 密钥',gitHttpCredentials:'Git 访问令牌'};
@@ -84,6 +102,10 @@ const CREDENTIAL_RULES=[
   ['claudeCodeApiKey',/Claude Code[^。\n]{0,16}API Key/i],
   ['codeBuddyApiKey',/CodeBuddy[^。\n]{0,20}(API Key|Key|凭据)/i],
   ['gitSshKey',/Git SSH (?:密钥|私钥)/i],
+  // GitHub account problems name the account and the repository instead of a
+  // token, so they must be matched before the generic Git token rule.
+  ['gitHttpCredentials',/GitHub 账号 .{1,80} 授权已过期|未连接可用的 GitHub 账号/],
+  ['gitHttpCredentials',/GitHub 账号 .{1,80} 无权访问 [\w.-]+\/[\w.-]+/],
   ['gitToken',/Git Token|工蜂[^。\n]{0,12}令牌|could not read Username|Authentication failed|HTTP Basic: Access denied|terminal prompts disabled|requested URL returned error: 40[13]/i],
 ];
 function credentialHint(text){
@@ -95,14 +117,45 @@ function credentialHint(text){
   const cli=CREDENTIAL_KINDS.find(kind=>kind.agentCli&&new RegExp(`\\b${kind.name}[^。\\n]{0,20}API Key`,'i').test(message));
   return cli?{field:cli.key,label:cli.short,owner}:null;
 }
-function credentialActionHTML(text){
-  const hint=credentialHint(text);
+// credentialIssueTarget picks the page that fixes a run's GitHub account
+// problem. Only the machine-readable code decides; an unknown code or a run
+// recorded before the field existed falls back to the text rules below so the
+// button never disappears from a historical run.
+function credentialIssueTarget(issue,fallbackText){
+  const code=issue&&typeof issue==='object'?String(issue.code||''):'';
+  if(code==='no_access'&&issue.repositoryId&&issue.projectId)
+    return {field:REPO_ACCOUNT_FIELD,label:REPO_ACCOUNT_LABEL,owner:false,kind:'repoAccount',
+      projectId:String(issue.projectId),repositoryId:String(issue.repositoryId),repoPath:String(issue.repoPath||'')};
+  if(code==='no_account'||code==='expired')
+    return {field:'gitHttpCredentials',label:CREDENTIAL_FIELDS.gitHttpCredentials,owner:true};
+  return credentialHint(fallbackText);
+}
+// credentialResponsibleUserId is the person whose GitHub account the run used;
+// null when the run does not say (older runs, or a caller without a run).
+function credentialResponsibleUserId(run){
+  const id=run?.executionContext?.responsibleUserId;
+  return id===undefined||id===null||id===''?null:(Number(id)||0);
+}
+function credentialActionHTML(text,issue,run){
+  const hint=credentialIssueTarget(issue,text);
   if(!hint)return '';
-  return `<div class="credential-action"><button type="button" class="button ghost small" data-goto-credential="${hint.field}">去配置 ${escapeHTML(hint.label)} →</button>${hint.owner?'<small>需由责任人本人在个人配置中配置</small>':''}</div>`;
+  const ownerId=credentialResponsibleUserId(run);
+  // Someone else's account cannot be fixed from here.
+  if(ownerId&&ownerId!==Number(state.currentUser?.id))return `<div class="credential-action"><small>需由责任人本人在个人配置中配置</small></div>`;
+  const attrs=hint.field===REPO_ACCOUNT_FIELD
+    ? ` data-goto-credential="${hint.field}" data-goto-project="${escapeHTML(hint.projectId)}" data-goto-repository="${escapeHTML(hint.repositoryId)}" data-goto-repo-path="${escapeHTML(hint.repoPath)}"`
+    : ` data-goto-credential="${hint.field}"`;
+  const note=hint.owner&&!ownerId?'<small>需由责任人本人在个人配置中配置</small>':'';
+  return `<div class="credential-action"><button type="button" class="button ghost small"${attrs}>去配置 ${escapeHTML(hint.label)} →</button>${note}</div>`;
 }
 document.addEventListener('click',e=>{
   const button=e.target.closest?.('[data-goto-credential]');
-  if(button)gotoCredential(button.dataset.gotoCredential);
+  if(!button)return;
+  const {gotoProject='',gotoRepository='',gotoRepoPath=''}=button.dataset;
+  const target=gotoProject||gotoRepository||gotoRepoPath
+    ?{projectId:gotoProject,repositoryId:gotoRepository,repoPath:gotoRepoPath}
+    :undefined;
+  gotoCredential(button.dataset.gotoCredential,button.dataset.gotoSshRemote||undefined,target);
 });
 // renderAll() repaints every page, so only the active 访问密钥 page may fetch
 // the token list; Bearer sessions get 401 there and would poison the state.

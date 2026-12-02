@@ -9,8 +9,9 @@ import React, {
 import { api } from "./api";
 import HarnessIcon from "./HarnessIcon";
 import {
+  REPO_ACCOUNT_FIELD,
   credentialGuide,
-  credentialHint,
+  credentialIssueTarget,
   credentialFieldConfigured,
   openCredentialSettings,
 } from "./credentials";
@@ -153,7 +154,10 @@ function RunAlert({
   const { run } = item;
   const failed = item.kind === "failed";
   const newRun = item.recovery?.kind === "repository_snapshot_mismatch";
-  const hint = credentialHint(item.reason);
+  // The machine-readable issue picks the target page; older runs only carry
+  // the message, which the text rules still recognize.
+  const hint = credentialIssueTarget(item.credentialIssue, item.reason);
+  const repoAccount = hint?.field === REPO_ACCOUNT_FIELD;
   const ownerId = run.executionContext?.responsibleUserId;
   const mine = !ownerId || ownerId === user?.id;
   const owner = users.find((u) => u.id === ownerId);
@@ -247,9 +251,11 @@ function RunAlert({
                   ? `已检测到你配置了${hint.label}，点「重试节点」继续`
                   : configured
                     ? `你的${hint.label}已配置。如果是失败之后才配的，直接点「重试节点」；否则它可能无效、已过期或权限不足，请按下面步骤重新生成`
-                    : mine
-                      ? `原因：你的${hint.label}未配置或无效`
-                      : `原因：${ownerName}的${hint.label}未配置或无效`}
+                    : repoAccount
+                      ? `原因：${mine ? "你" : ownerName}在该仓库指定的 GitHub 账号无权访问`
+                      : mine
+                        ? `原因：你的${hint.label}未配置或无效`
+                        : `原因：${ownerName}的${hint.label}未配置或无效`}
               </span>
             </div>
             {!fixedSince ? (
@@ -271,7 +277,12 @@ function RunAlert({
                   <button
                     type="button"
                     className="run-alert-btn primary"
-                    onClick={() => openCredentialSettings(hint.field)}
+                    onClick={() =>
+                      openCredentialSettings(hint.field, undefined, {
+                        projectId: hint.projectId,
+                        repositoryId: hint.repositoryId,
+                      })
+                    }
                   >
                     <HarnessIcon name="key" size={14} aria-hidden="true" />
                     去配置 {hint.label}

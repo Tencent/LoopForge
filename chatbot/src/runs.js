@@ -119,6 +119,8 @@ export function runProblems(run) {
         : {}),
       reason,
       ...(recovery ? { recovery, technicalDetail: node.error } : {}),
+      // Present only when the node failed because of a GitHub account problem.
+      ...(node.credentialIssue ? { credentialIssue: node.credentialIssue } : {}),
       expected: {
         status: node.status,
         attempt: node.attempt || 0,

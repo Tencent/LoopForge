@@ -958,6 +958,7 @@ textarea.pa-input{height:auto;min-height:76px;padding:9px 11px;resize:vertical;l
 .pa-tag.def{border-color:transparent;background:var(--blue-soft);color:var(--pa-ink);font-family:inherit;font-weight:600}
 .pa-rc-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:auto;padding-top:2px}
 .pa-rc-foot small{color:var(--muted-2);font-size:11px}
+.pa-rc-links{display:inline-flex;align-items:center;gap:6px}
 .pa-rc-add{min-height:138px;gap:8px}
 /* sticky save bar */
 .pa-savebar-dock{position:sticky;bottom:20px;z-index:20;height:0;display:flex;justify-content:center;pointer-events:none}

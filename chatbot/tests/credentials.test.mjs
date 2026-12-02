@@ -156,3 +156,68 @@ test("each agent CLI rejection links to its own credential and retry guide", () 
   }
   assert.equal(credentialHint("拒绝了你的 API Key"), null);
 });
+
+test("a run credentialIssue picks the page that fixes it", async () => {
+  const {
+    REPO_ACCOUNT_FIELD,
+    REPO_ACCOUNT_GUIDE,
+    credentialIssueTarget,
+    openCredentialSettings,
+  } = await import("../src/credentials.js");
+  const issue = {
+    code: "no_access", host: "github.com", repoPath: "acme/api",
+    repositoryId: "repo-gh", projectId: "project-1", account: "GitHub · alice",
+  };
+  const target = credentialIssueTarget(issue, "");
+  assert.equal(target.field, REPO_ACCOUNT_FIELD);
+  assert.equal(target.label, "我的账号");
+  assert.equal(target.projectId, "project-1");
+  assert.equal(target.repositoryId, "repo-gh");
+  // Without a project the repository page cannot be opened, and a bare code is
+  // not guessed into a page.
+  assert.equal(credentialIssueTarget({ ...issue, projectId: "" }, ""), null);
+  assert.equal(credentialIssueTarget({ code: "expired" }, "").field, "gitHttpCredentials");
+  assert.equal(credentialIssueTarget({ code: "no_account" }, "").field, "gitHttpCredentials");
+  assert.equal(
+    credentialIssueTarget({ code: "other" }, "运行责任人未连接可用的 GitHub 账号，无法访问 acme/api").field,
+    "gitHttpCredentials",
+  );
+  assert.equal(credentialIssueTarget(undefined, "git clone: Authentication failed").field, "gitToken");
+  // Text alone cannot address a repository, so it lands on 个人配置.
+  assert.equal(
+    credentialIssueTarget(undefined, "GitHub 账号 GitHub · alice 无权访问 acme/api").field,
+    "gitHttpCredentials",
+  );
+  // The new text rules must win over the generic Git token rule.
+  assert.equal(credentialHint("GitHub 账号 GitHub · alice 授权已过期，请重新连接").field, "gitHttpCredentials");
+  assert.equal(credentialHint("你未连接可用的 GitHub 账号，无法访问 acme/api").field, "gitHttpCredentials");
+  assert.equal(credentialHint("运行责任人未配置 Git Token，无法拉取仓库").field, "gitToken");
+  assert.equal(credentialGuide(REPO_ACCOUNT_FIELD), REPO_ACCOUNT_GUIDE);
+
+  // Inside the web shell the message carries the repository to open.
+  const descriptor = Object.getOwnPropertyDescriptor(window, "parent");
+  const parent = { postMessage: (message, origin) => parent.sent.push([message, origin]) };
+  parent.sent = [];
+  Object.defineProperty(window, "parent", { configurable: true, get: () => parent });
+  try {
+    openCredentialSettings(REPO_ACCOUNT_FIELD, undefined, {
+      projectId: issue.projectId,
+      repositoryId: issue.repositoryId,
+    });
+    assert.deepEqual(parent.sent, [[
+      {
+        type: "agentflow-chat-open-view", view: "settings",
+        credential: REPO_ACCOUNT_FIELD, projectId: "project-1", repositoryId: "repo-gh",
+      },
+      location.origin,
+    ]]);
+    // An expired or missing account still lands on the personal Git tokens.
+    openCredentialSettings("gitHttpCredentials");
+    assert.deepEqual(parent.sent[1][0], {
+      type: "agentflow-chat-open-view", view: "settings", credential: "gitHttpCredentials",
+    });
+  } finally {
+    if (descriptor) Object.defineProperty(window, "parent", descriptor);
+    else delete window.parent;
+  }
+});
