@@ -40,6 +40,12 @@ const HOME = [
   '添加一个执行器即可开始对话',
   '隐藏会话侧边栏',
   '显示会话侧边栏',
+  '正在回复',
+  '回复失败',
+  '有新回复未读',
+  '排队中的消息',
+  '打断当前回复，立即发送这条',
+  '图片与文件',
 ];
 
 test('the chat frame loads the same English rewrite as the shell', async () => {

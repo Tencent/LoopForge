@@ -2293,5 +2293,19 @@ Object.assign(window.LF_I18N_EN, {
   "独立审查代码改动的正确性、回归风险、安全边界与测试证据，给出评审结论。\n\n任务输入：{{input}}": "Review the change for correctness, regression risk, security boundaries and test evidence, and give a conclusion.\n\nTask input: {{input}}",
   "按验收标准执行自动化或回归测试，核对每条验收项并输出测试报告。\n\n任务输入：{{input}}": "Run automated or regression tests against the acceptance criteria, check each item, and write a test report.\n\nTask input: {{input}}",
   "将工作分支推送到代码仓库，创建或更新 Pull Request 并整理变更摘要。\n\n任务输入：{{input}}": "Push the work branch, create or update the pull request, and summarize the change.\n\nTask input: {{input}}",
-  "汇总本次交付的改动、验证结果与 MR 链接，提炼可复用的项目经验。\n\n任务输入：{{input}}": "Summarize the change, the verification and the MR link, and note what the project can reuse.\n\nTask input: {{input}}"
+  "汇总本次交付的改动、验证结果与 MR 链接，提炼可复用的项目经验。\n\n任务输入：{{input}}": "Summarize the change, the verification and the MR link, and note what the project can reuse.\n\nTask input: {{input}}",
+  "正在回复": "Replying",
+  "回复完成": "Reply finished",
+  "回复失败": "Reply failed",
+  "已停止回复": "Reply stopped",
+  "回复已中断": "Reply interrupted",
+  "当前没有生成中的回复": "No reply in progress",
+  "有新回复未读": "Unread reply",
+  "引导": "Steer",
+  "打断当前回复，立即发送这条": "Interrupt the current reply and send this now",
+  "立即发送这条": "Send this now",
+  "排队中的消息": "Queued messages",
+  "结束后继续发送": "Send when the reply finishes",
+  "继续发送": "Continue sending",
+  "图片与文件": "Images and files"
 });
