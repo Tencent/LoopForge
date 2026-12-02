@@ -636,10 +636,10 @@ async function reviewAIRoleChanges({id, changes, updatedAt}) {
   const fields = Object.entries(changes || {});
   if (!id || !fields.length || fields.some(([field, value]) =>
     !['name', 'description', 'prompt'].includes(field) || typeof value !== 'string')) {
-    return toast('角色修改草稿无效', 'err');
+    return toast(lfT('角色修改草稿无效', 'Invalid role change draft'), 'err');
   }
   if (typeof updatedAt !== 'string' || !updatedAt) {
-    return toast('这份角色修改草稿缺少读取时的角色版本，请让 AI 重新起草', 'err');
+    return toast(lfT('这份角色修改草稿缺少读取时的角色版本，请让 AI 重新起草', 'This role change draft is missing the role revision it was read from; ask the AI to draft it again'), 'err');
   }
   const context = aiOrchestratorContext();
   const userID = state.currentUser?.id;
@@ -651,15 +651,16 @@ async function reviewAIRoleChanges({id, changes, updatedAt}) {
     const current = await api('/api/agents/' + encodeURIComponent(id));
     if (!stillOnCanvas()) return;
     if (current.id !== id || current.projectId !== context.projectId) {
-      return toast('请在角色所属的项目修改该角色', 'err');
+      return toast(lfT('请在角色所属的项目修改该角色', 'Edit this role in the project it belongs to'), 'err');
     }
     if (current.updatedAt !== updatedAt && Date.parse(current.updatedAt) !== Date.parse(updatedAt)) {
-      return toast('「' + current.name + '」在 AI 起草后已被修改，请让 AI 重新读取后再起草', 'err');
+      return toast(lfT('「' + current.name + '」在 AI 起草后已被修改，请让 AI 重新读取后再起草', '"' + current.name + '" changed after the AI drafted it; ask the AI to re-read the role and draft again'), 'err');
     }
     const confirmed = await afConfirm({
-      title: '保存角色修改',
-      message: '将更新「' + current.name + '」。引用该角色的流程会在后续运行中使用更新后的角色内容。',
-      confirmText: '保存修改',
+      title: lfT('保存角色修改', 'Save role changes'),
+      message: lfT('将更新「' + current.name + '」。引用该角色的流程会在后续运行中使用更新后的角色内容。',
+        'This updates "' + current.name + '". Flows that reference this role use the updated content on later runs.'),
+      confirmText: lfT('保存修改', 'Save changes'),
       info: true,
     });
     if (!confirmed || !stillOnCanvas()) return;
@@ -676,7 +677,7 @@ async function reviewAIRoleChanges({id, changes, updatedAt}) {
       renderAgents();
       renderCanvas();
       renderProperties();
-      toast('角色修改已保存');
+      toast(lfT('角色修改已保存', 'Role changes saved'));
     }
   } catch (err) {
     if (stillOnCanvas()) toast(err.message, 'err');
