@@ -132,14 +132,14 @@ same(ids(ctx.filterAdminProjects(projects,repositories,"nothing","all",1)),[]);
 
 // Routes.
 same({...ctx.parseProjectAdminRoute("#/projects/agentflow/repos")},{id:"agentflow",tab:"repos"});
-same({...ctx.parseProjectAdminRoute("#/projects/agentflow/tapd")},{id:"agentflow",tab:"tapd"});
-same({...ctx.parseProjectAdminRoute("#/projects/agentflow/advanced")},{id:"agentflow",tab:"tapd"});
+same({...ctx.parseProjectAdminRoute("#/projects/agentflow/tapd")},{id:"agentflow",tab:"advanced"});
+same({...ctx.parseProjectAdminRoute("#/projects/agentflow/advanced")},{id:"agentflow",tab:"advanced"});
 same({...ctx.parseProjectAdminRoute("#/projects/agentflow/bogus")},{id:"agentflow",tab:"basic"});
 same({...ctx.parseProjectAdminRoute("#/projects/new/repos")},{id:"new",tab:"basic"});
 same({...ctx.parseProjectAdminRoute("#/projects")},{id:"",tab:"basic"});
 assert.equal(ctx.parseProjectAdminRoute("#/issues/x"),null);
 assert.equal(ctx.projectAdminHash("agentflow","basic"),"#/projects/agentflow");
-assert.equal(ctx.projectAdminHash("agentflow","tapd"),"#/projects/agentflow/advanced");
+assert.equal(ctx.projectAdminHash("agentflow","advanced"),"#/projects/agentflow/advanced");
 assert.equal(ctx.projectAdminHash("",""),"#/projects");
 assert.equal(ctx.projectAdminHash("a b","members"),"#/projects/a%20b/members");
 
@@ -189,7 +189,7 @@ assert.match(empty,/粘贴 Git HTTP\(S\) 链接或 Git SSH 地址[^]*确认分�
 assert.match(empty,/添加第一个仓库/);
 
 // Detail panels.
-same(vm.runInContext("PROJECT_ADMIN_TABS.map(t=>t.id)",ctx),["basic","repos","members","tapd"]);
+same(vm.runInContext("PROJECT_ADMIN_TABS.map(t=>t.id)",ctx),["basic","repos","members","advanced"]);
 const draft=ctx.projectDraftFrom(projects[0]);
 same(draft.members.map(m=>m.userId),[2,3,4,5]);
 same([...ctx.projectPeopleIds(draft)],[1,2,3,4,5]);
