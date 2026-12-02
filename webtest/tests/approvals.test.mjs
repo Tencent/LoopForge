@@ -381,3 +381,28 @@ test('English refresh errors keep node identifiers and explain the blocked updat
     assert.ok(messages.includes(expected), JSON.stringify(messages));
   }
 });
+
+test('designated approvers see terminal rejection and other members see a read-only gate', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    state.authRequired=true;
+    state.data.projects=[{id:'team',ownerId:1,members:[{userId:2,role:'member',duties:['testing']}]}];
+    state.projectFilter='team';
+    state.currentUser={id:1};
+    state.data.runs=[{id:'assigned',status:'waiting',executionContext:{projectId:'team',responsibleUserId:1},
+      workflowSnapshot:{nodes:[{id:'gate',type:'approval',approval:{duties:['testing']}}]},
+      nodes:{gate:{status:'waiting_approval',approval:{duties:['testing']}}}}];
+  `);
+  assert.equal(app.evaluate('approvalItems().length'), 0);
+  assert.match(app.evaluate(`runReadOnlyHTML(state.data.runs[0],'gate')`), /指定审批人/);
+  app.evaluate('state.currentUser={id:2}');
+  assert.equal(app.evaluate('approvalItems().map(item=>item.id).join()'), 'assigned');
+  const actions = app.evaluate(`
+    (()=>{const run=state.data.runs[0], nodes=run.workflowSnapshot.nodes;
+      return waitingActionButtons(run.id,'gate',run.nodes.gate,nodes[0],nodes,run);
+    })()
+  `);
+  assert.match(actions, /确认通过，完成流程/);
+  assert.match(actions, /data-end-run/);
+});

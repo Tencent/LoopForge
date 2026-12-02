@@ -44,6 +44,25 @@ func withRunGitCredentials(ctx context.Context, credentials runtime.RunCredentia
 	return gitwork.WithHTTPCredentials(ctx, hosts)
 }
 
+// RunGitHTTPCredentials resolves the caller's and project's available HTTPS
+// credentials for the frozen repositories of this execution.
+func RunGitHTTPCredentials(ctx context.Context, store *repo.Store, run domain.Run, userID int64) map[string]domain.GitHTTPExecutionCredential {
+	if run.ExecutionContext.IsEvolutionReplay() {
+		return nil
+	}
+	projectID := run.ExecutionContext.ProjectID
+	if projectID == "" && run.ExecutionContext.IssueID != "" {
+		if issue, ok := store.Issue(run.ExecutionContext.IssueID); ok {
+			projectID = issue.ProjectID
+		}
+	}
+	var remotes []string
+	for _, repository := range run.RepositoryContexts() {
+		remotes = append(remotes, repository.CloneURL)
+	}
+	return store.ExecutionGitHTTPCredentials(ctx, projectID, userID, remotes)
+}
+
 func sshRepositoryURLs(repositories []domain.RepositoryContext) []string {
 	var urls []string
 	for _, repository := range repositories {
@@ -105,7 +124,7 @@ func (e *Engine) resolveGitIdentityForRun(run domain.Run, creds map[string]domai
 	}
 	for _, host := range runGitCredentialHostOrder(run, creds) {
 		cred, ok := creds[host]
-		if !ok || cred.Token == "" || (cred.APIBase() == "" && !cred.Managed) {
+		if !ok || cred.Token == "" || cred.ProjectShared || (cred.APIBase() == "" && !cred.Managed) {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

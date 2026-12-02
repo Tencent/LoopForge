@@ -69,6 +69,12 @@ func (h *agentToolGateway) gitCredential(ctx context.Context, s *AgentToolSessio
 		return gitCredentialResult{}
 	}
 	cred, ok := h.repo.GitHTTPCredentialForHost(ctx, s.UserID, host)
+	if (!ok || cred.Token == "") && caller == "git" {
+		if shared, found := h.repo.ProjectGitCredentialForEndpoint(ctx, s.ProjectID, s.UserID, host); found {
+			cred = domain.GitHTTPCredentialSecret{GitHTTPCredential: shared.GitHTTPCredential, Token: shared.Token}
+			ok = true
+		}
+	}
 	if !ok || cred.Token == "" {
 		outcome = "not configured"
 		return gitCredentialResult{}
