@@ -772,6 +772,8 @@ html[data-theme="dark"] .status.paused{color:var(--amber)}
 .kanban-card:hover{transform:none;border-color:var(--v3-line-2);box-shadow:0 4px 12px rgba(0,0,0,.06)}
 .kanban-column.drop-target{border-color:color-mix(in srgb,var(--v3-accent) 45%,var(--v3-line));background:color-mix(in srgb,var(--v3-accent-soft) 70%,var(--v3-surface));box-shadow:0 0 0 2px var(--blue-soft)}
 .command-results button.selected{background:var(--hui-accent-soft,var(--v3-accent-soft));box-shadow:none}
+.command-scope{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 18px 0;color:var(--v3-ink-3);font-size:12px}
+.command-scope .select{width:auto;max-width:100%}
 .toast.toast-ok{border-color:color-mix(in srgb,var(--v3-success, #34d399) 40%,var(--v3-line));background:color-mix(in srgb,var(--v3-success, #34d399) 10%,var(--v3-surface))}
 .toast.toast-err{border-color:color-mix(in srgb,var(--v3-danger) 40%,var(--v3-line));background:color-mix(in srgb,var(--v3-danger) 10%,var(--v3-surface))}
 .global-progress.active::after{background:linear-gradient(90deg,transparent,var(--v3-accent),transparent)}
@@ -2279,6 +2281,22 @@ html[data-theme="dark"] #runnersView{--rv-term:#0a0a0b;--rv-codex:#3f3f46}
 #runnersView .runner-step-no{flex:none;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--rv-btn-dark);color:var(--rv-btn-dark-text);font-size:12px;font-weight:600;line-height:1}
 #runnersView .runner-steps b{display:block;color:var(--rv-text);font-size:13px;font-weight:500}
 #runnersView .runner-steps small{display:block;color:var(--rv-muted);font-size:12px}
+#runnersView .runner-workspace-field{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:6px 12px;
+  margin:0 0 5px;
+  color:var(--rv-text);
+  font-size:13px;
+}
+#runnersView .runner-workspace-field input{
+  flex:1 1 240px;
+  min-width:0;
+  max-width:420px;
+}
+#runnersView .runner-workspace-hint{margin:0 0 12px;color:var(--rv-muted);font-size:12px}
+#runnersView .runner-workspace-error{margin:-5px 0 10px;color:var(--hui-error);font-size:12px}
 #runnersView .runner-command-box{display:flex;align-items:center;gap:12px;padding:6px 6px 6px 16px;border:0;border-radius:10px;background:var(--rv-term)}
 #runnersView .runner-command-box pre{flex:1;min-width:0;margin:0;padding:8px 0;overflow-x:auto;overflow-y:hidden;white-space:nowrap;word-break:normal;border:0;background:transparent;color:var(--rv-term-text);font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace}
 /* The scrollbar track is always reserved and only the thumb colour changes on hover:
@@ -3187,6 +3205,7 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 #runsView .run-kpi b{margin:0 4px 0 6px;color:var(--rl-text);font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
 #runsView .run-kpi small{color:var(--rl-muted-2);font-size:12px}
 #runsView .run-kpi[title]{cursor:help}
+#runsView .run-scope-label,#runsView #runFilterScope{font-size:12px;color:var(--rl-muted)}
 #runsView .run-icon-btn{display:grid;place-items:center;flex:none;width:32px;height:32px;padding:0;border:1px solid var(--rl-line);border-radius:8px;background:var(--rl-surface);color:var(--rl-muted);cursor:pointer;transition:background-color .2s,color .2s,border-color .2s}
 #runsView .run-icon-btn:hover{background:var(--rl-hover);color:var(--rl-text);border-color:color-mix(in srgb,var(--rl-text) 18%,var(--rl-line))}
 #runsView [data-run-icon]{line-height:0}
@@ -3194,6 +3213,7 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 #runsView .run-panel{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 #runsView .run-panel[hidden],#runsView.detail-open .run-panel{display:none !important}
 #runsView .run-panel-head{flex:0 0 auto;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--rl-line)}
+#runsView #runFilterScope{flex-basis:100%}
 #runsView .run-filters.sliding-tabs[data-sliding-tabs]{--sliding-surface:var(--rl-surface);--sliding-text:var(--rl-text);--sliding-muted:var(--rl-muted);flex:0 1 auto;height:34px !important;min-height:34px !important;padding:3px !important;border-radius:9px !important;background:var(--rl-track) !important}
 #runsView .run-filters.sliding-tabs[data-sliding-tabs]>[data-sliding-indicator]{border-radius:6px;box-shadow:0 1px 3px #18181b0f,0 2px 5px #18181b06}
 #runsView .run-filters.sliding-tabs[data-sliding-tabs]>[data-sliding-tab]{flex:0 0 auto;height:28px !important;min-height:28px !important;padding:0 10px !important;gap:5px !important;border-radius:6px !important;font-size:13px !important;line-height:28px !important}

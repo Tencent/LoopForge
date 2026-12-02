@@ -1748,7 +1748,7 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 		inv, err = prepareAssistantClaudeInvocation(engineOpts)
 	case assistantEngineCodex:
 		if !req.RunnerLogin {
-			engineOpts.User = runtime.ProviderCredential{APIKey: user.CodexAPIKey, BaseURL: user.CodexBaseURL}
+			engineOpts.User = runtime.ProviderCredential{APIKey: user.CodexAPIKey, BaseURL: user.CodexBaseURL, Models: user.CodexModels}
 		}
 		inv, err = prepareAssistantCodexInvocation(engineOpts)
 	default:
@@ -1783,7 +1783,8 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 	var streamError error
 	var streamFilter assistantStreamFilter
 	var stderrTail []string
-	var missingSession, modelStarted, credentialRejected bool
+	var missingSession, modelStarted bool
+	var credentialRejection string
 	var usageCollector assistantCLIUsage
 	if engine == assistantEngineCodeBuddy || engine == assistantEngineClaude {
 		usageCollector.session = newAssistantSessionUsage(root, sessionID, req.Resume, engine)
@@ -1873,7 +1874,9 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 				// Claude can emit several complete text blocks with the same message ID.
 				resetClaudeText := result.Message.ID == "" || result.Message.ID != claudeMessageID
 				for _, block := range result.Message.Content {
-					credentialRejected = credentialRejected || isCredentialRejection(block.Text)
+					if isCredentialRejection(block.Text) {
+						credentialRejection = block.Text
+					}
 					if !captureClaudeText || result.ParentToolUseID != "" || block.Type != "text" {
 						continue
 					}
@@ -1926,18 +1929,30 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 	if req.Resume && missingSession && !modelStarted && final == "" && ctx.Err() == nil {
 		return "", sessionID, errAssistantSessionMissing
 	}
-	if engine != assistantEngineCodeBuddy && ctx.Err() == nil && strings.TrimSpace(final) == "" &&
-		(credentialRejected || (streamError != nil && assistantAuthFailureText(streamError.Error()))) {
-		if req.RunnerLogin {
-			return "", sessionID, assistantRunnerLoginError(engine)
+	if engine != assistantEngineCodeBuddy && ctx.Err() == nil && strings.TrimSpace(final) == "" {
+		if streamError != nil && assistantAuthFailureText(streamError.Error()) {
+			return "", sessionID, assistantAuthFailure(engine, req.RunnerLogin, streamError.Error())
 		}
-		return "", sessionID, assistantCredentialError{engine: engine}
+		if credentialRejection != "" && streamError == nil {
+			return "", sessionID, assistantAuthFailure(engine, req.RunnerLogin, credentialRejection)
+		}
 	}
-	if credentialRejected && strings.TrimSpace(final) == "" && err == nil && ctx.Err() == nil {
-		if user.CodeBuddyBaseURL != "" {
-			return "", sessionID, assistantCredentialError{engine: assistantEngineCodeBuddy}
+	if engine == assistantEngineCodeBuddy && ctx.Err() == nil && (strings.TrimSpace(final) == "" || resultError) {
+		evidence := []string{credentialRejection}
+		if streamError != nil {
+			evidence = append(evidence, streamError.Error())
 		}
-		return "", sessionID, errAssistantCredentialRejected
+		if resultError {
+			evidence = append(evidence, final)
+		}
+		if err != nil {
+			evidence = append(evidence, err.Error(), strings.Join(stderrTail, " | "))
+		}
+		for _, text := range evidence {
+			if assistantAuthFailureText(text) {
+				return "", sessionID, codeBuddyAuthFailure(user, text)
+			}
+		}
 	}
 	if ctx.Err() != nil {
 		err = ctx.Err()
@@ -1954,7 +1969,7 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 	if err != nil && req.RunnerLogin && ctx.Err() == nil && !errors.Is(err, runtime.ErrConversationNotStarted) {
 		text := strings.ToLower(err.Error())
 		if assistantAuthFailureText(text) || strings.Contains(text, "not logged in") || strings.Contains(text, "login expired") || strings.Contains(text, "please run /login") {
-			return "", sessionID, assistantRunnerLoginError(engine)
+			return "", sessionID, assistantAuthFailure(engine, true, text)
 		}
 	}
 	if err != nil {
@@ -2066,7 +2081,7 @@ func decodeAssistantCLIResult(final string, resultError bool, processErr error, 
 		// CodeBuddy often sets is_error on max-turns / envelope warnings while
 		// still returning the assistant JSON the control plane needs.
 		if _, ok := recoverAssistantProtocol(final, ""); !ok {
-			return "", fmt.Errorf("CodeBuddy 本轮未完成：%s", truncateRunes(final, 500))
+			return "", fmt.Errorf("CLI 本轮未完成：%s", truncateRunes(final, 500))
 		}
 		log.Printf("assistant CLI marked is_error=true with %d-byte structured result; using body", len(final))
 	}
