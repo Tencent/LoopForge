@@ -448,8 +448,28 @@ func (r *RunsRepo) RunView(id string) (domain.Run, bool) {
 				return domain.Run{}, false
 			}
 		}
+		if err := r.loadRunViewApprovalEvents(&run); err != nil {
+			return domain.Run{}, false
+		}
 	}
 	return run, true
+}
+
+// loadRunViewApprovalEvents adds the gate decisions that name their approver,
+// which the detail view shows as each node's approval history.
+func (r *RunsRepo) loadRunViewApprovalEvents(run *domain.Run) error {
+	var rows []runEventRow
+	if err := r.DB.Select("payload").Where("run_id = ? AND type IN ?", run.ID, []string{domain.RunEventGateApproved, domain.RunEventGateRejected}).
+		Order("seq").Find(&rows).Error; err != nil {
+		return err
+	}
+	for _, row := range rows {
+		var event domain.RunEvent
+		if json.Unmarshal(row.Payload, &event) == nil && event.Approver != nil {
+			run.Events = append(run.Events, event)
+		}
+	}
+	return nil
 }
 
 func (r *RunsRepo) loadRunViewEvent(run *domain.Run, kind, order string) error {

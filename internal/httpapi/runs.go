@@ -654,6 +654,11 @@ func publicLiveRun(run domain.Run) domain.Run {
 				}
 			}
 		}
+		for _, event := range events {
+			if event.Approver != nil && (event.Type == domain.RunEventGateApproved || event.Type == domain.RunEventGateRejected) {
+				run.Events = append(run.Events, event)
+			}
+		}
 	}
 	run.Input = clipRunText(run.Input, 500)
 	return run

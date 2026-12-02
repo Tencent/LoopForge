@@ -299,6 +299,8 @@ type TelemetryEvent struct {
 const (
 	RunEventSandboxSelected = "sandbox.selected"
 	RunEventFailed          = "run.failed"
+	RunEventGateApproved    = "gate.approved"
+	RunEventGateRejected    = "gate.rejected"
 )
 
 type RunEvent struct {
