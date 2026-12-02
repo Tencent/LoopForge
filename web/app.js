@@ -19,8 +19,7 @@ const state = {
   obsTab:'overview', obsDeliveryFilter:'all', obsTraceRunId:null, obsTraceAdapter:'live', obsScope:localStorage.getItem('agentflow.obsScope')==='project'?'project':'user', obsUserFilter:'', obsSourceFilter:'', obsUserFilterReady:false, obsTrendGrain:['day','week','month','all'].includes(localStorage.getItem('agentflow.obsTrendGrain'))?localStorage.getItem('agentflow.obsTrendGrain'):'all', obsPeriodKey:'', obsTrendMetric:['runs','issues','cost'].includes(localStorage.getItem('agentflow.obsTrendMetric'))?localStorage.getItem('agentflow.obsTrendMetric'):'tokens', obsCrossProject:null, drawerOpen:false, issueDetailTab:'overview', issueDetailData:null, propTab:'basic',
   uiScroll:{runId:'', nodeId:'', graphLeft:0, feedTop:0, telTop:0, feedStick:true, telStick:true},
   runLogs:null, runTelemetry:null, runTelemetryAdapter:'live', runWorkspace:null,
-  accessClient:'cursor',
-  accessTokens:[], accessTokensStatus:'idle', accessTokensError:'', revealedToken:'',
+  accessTokens:[], accessTokensStatus:'idle', accessTokensError:'', revealedToken:'', revealedTokenId:'', selectedMcpTokenId:'',
   issueSelectionMode:false, issueSelection:new Set(), issueSelectionScope:'', issueBulkDeleting:false, issueBulkDeleteProgress:null, issueBulkDeleteResult:null,
   listPages:{}
 };
@@ -2343,6 +2342,7 @@ function switchView(name){
     issueListSettingsReturn=undefined;
   }
   if(previous==='projectCredentials'&&name!=='projectCredentials')closeProjectCredentialsPage();
+  if(previous==='guide'&&name!=='guide'&&typeof resetAccessViewDraft==='function')resetAccessViewDraft();
   if(name!=='settings')cancelCredentialFocus();
   if(previous==='settings'&&name!=='settings'){
     window.HuiPopover?.closeAll?.();

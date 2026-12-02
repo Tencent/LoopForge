@@ -17,7 +17,7 @@ ARG CODEX_PACKAGE=@openai/codex
 ARG CODEBUDDY_PACKAGE=@tencent-ai/codebuddy-code
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends bash ca-certificates curl git jq openssh-client python3 ripgrep \
+    && apt-get install -y --no-install-recommends bash ca-certificates curl gh git jq openssh-client python3 ripgrep \
     && rm -rf /var/lib/apt/lists/* \
     && npm install -g "${CLAUDE_CODE_PACKAGE}" "${CODEX_PACKAGE}" \
     && if [ -n "${CODEBUDDY_PACKAGE}" ]; then npm install -g "${CODEBUDDY_PACKAGE}"; fi
@@ -79,7 +79,7 @@ func GenericDockerSandbox() domain.SandboxProfile {
 	return domain.SandboxProfile{
 		ID:         GenericDockerSandboxID,
 		Name:       "通用后端容器沙箱",
-		Toolchain:  "Node.js 22、npm、Go 1.22、Python 3、Git、GCC",
+		Toolchain:  "Node.js 22、npm、Go 1.22、Python 3、Git、GitHub CLI、GCC",
 		ProjectID:  "platform",
 		Shared:     true,
 		Driver:     "docker",

@@ -694,6 +694,9 @@ func (r *CatalogRepo) putWorkflow(v domain.WorkflowDefinition, publishing bool) 
 	if err := domain.ValidateWorkflowMetricStages(v); err != nil {
 		return err
 	}
+	if err := domain.ValidateWorkflowApprovals(v); err != nil {
+		return err
+	}
 	v = normalizeWorkflowDefinition(v)
 	if !v.AutoSelectSandbox {
 		if _, ok := r.Sandbox(v.SandboxProfileID); !ok {
@@ -802,6 +805,10 @@ func (r *CatalogRepo) Repositories() []domain.Repository {
 		return out[i].ProjectID < out[j].ProjectID
 	})
 	return out
+}
+
+func (r *CatalogRepo) RepositoriesForProject(projectID string) []domain.Repository {
+	return payloadList[domain.Repository](r.DB, "repositories", "project_id = ?", projectID)
 }
 
 func (r *CatalogRepo) Repository(id string) (domain.Repository, bool) {

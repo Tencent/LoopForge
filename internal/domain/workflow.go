@@ -41,7 +41,8 @@ type WorkflowNode struct {
 	// TaskPrompt is what an approval node asks its approver to check
 	// (「需要确认什么」). Role nodes take their whole brief from the role's
 	// prompt; the field is not read for them.
-	TaskPrompt string `json:"taskPrompt,omitempty"`
+	TaskPrompt string         `json:"taskPrompt,omitempty"`
+	Approval   ApprovalPolicy `json:"approval,omitzero"`
 	// NodePrompt adds execution-specific instructions after the bound role
 	// prompt. Approval nodes keep using TaskPrompt for their human question.
 	NodePrompt   string   `json:"nodePrompt,omitempty"`
@@ -54,9 +55,10 @@ type WorkflowNode struct {
 	Type         string   `json:"type"` // agent, script, approval, sop
 	// MetricStage explicitly assigns this node's execution time to a Loop phase.
 	// Empty means a legacy workflow without a classification; "none" opts out.
-	MetricStage string `json:"metricStage,omitempty"` // clarification, development, testing, none
-	AgentID     string `json:"agentId,omitempty"`
-	ExecutorID  string `json:"executorId,omitempty"`
+	MetricStage       string `json:"metricStage,omitempty"` // clarification, development, testing, none
+	AgentID           string `json:"agentId,omitempty"`
+	ExecutorID        string `json:"executorId,omitempty"`
+	ExecutionRunnerID string `json:"executionRunnerId,omitempty"` // overrides the role binding
 	// SOPWorkflowID is the referenced workflow when Type is "sop".
 	SOPWorkflowID string `json:"sopWorkflowId,omitempty"`
 	// RunOnWorkspaceRebuild replays this script when restoring an already-used environment.
@@ -79,6 +81,24 @@ type WorkflowNode struct {
 	MaxReworks      int                `json:"maxReworks"`
 	Notifications   []NodeNotification `json:"notifications,omitempty"`
 	Position        Position           `json:"position"`
+}
+
+// ValidateWorkflowRunnerBindings limits machine bindings to executable project nodes.
+func ValidateWorkflowRunnerBindings(wf WorkflowDefinition) error {
+	for _, node := range wf.Nodes {
+		if strings.TrimSpace(node.ExecutionRunnerID) == "" {
+			continue
+		}
+		if wf.Generic || strings.TrimSpace(wf.ProjectID) == "" {
+			return fmt.Errorf("请在项目 LOOP 中绑定执行机器")
+		}
+		switch node.Type {
+		case "agent", "script", "command", "sop":
+		default:
+			return fmt.Errorf("步骤「%s」不能绑定执行机器", node.Name)
+		}
+	}
+	return nil
 }
 
 // ValidateWorkflowMetricStages prevents silently dropping a mistyped stage.

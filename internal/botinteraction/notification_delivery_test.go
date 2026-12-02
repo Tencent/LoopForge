@@ -22,6 +22,19 @@ func (c notificationTestConn) updateActionCard(context.Context, domain.BotIntera
 }
 
 func TestWeComQueuedPrivateNotificationRechecksAccess(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		origin string
+	}{
+		{"membership removed", domain.NotificationOriginChat},
+		{"approval duty revoked", domain.NotificationOriginApproval},
+	} {
+		t.Run(tc.name, func(t *testing.T) { testWeComQueuedPrivateNotification(t, tc.origin) })
+	}
+}
+
+func testWeComQueuedPrivateNotification(t *testing.T, origin string) {
+	t.Helper()
 	store, err := repo.OpenTest()
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +48,7 @@ func TestWeComQueuedPrivateNotificationRechecksAccess(t *testing.T) {
 	if err := store.PutUser(domain.User{ID: 42, LoginName: "member"}); err != nil {
 		t.Fatal(err)
 	}
-	project := domain.Project{ID: bot.ProjectID, OwnerID: 1, Members: []domain.ProjectMember{{UserID: 42, Role: "member"}}}
+	project := domain.Project{ID: bot.ProjectID, OwnerID: 1, Members: []domain.ProjectMember{{UserID: 42, Role: "member", Duties: []string{"testing"}}}}
 	if err := store.PutProject(project); err != nil {
 		t.Fatal(err)
 	}
@@ -54,13 +67,16 @@ func TestWeComQueuedPrivateNotificationRechecksAccess(t *testing.T) {
 	run := domain.Run{ID: "private-run", Status: "waiting", Nodes: map[string]*domain.NodeRun{
 		"review": {NodeID: "review", Status: "waiting_approval", Attempt: 1},
 	}}
+	if origin == domain.NotificationOriginApproval {
+		run.Nodes["review"].Approval = domain.ApprovalPolicy{Duties: []string{"testing"}}
+	}
 	if err := store.PutRun(run); err != nil {
 		t.Fatal(err)
 	}
 	delivery := domain.NotificationDelivery{
 		ID: "private-notification", ProjectID: bot.ProjectID, BotID: bot.ID,
 		RunID: run.ID, NodeID: "review", Attempt: 1, EventType: "waiting",
-		Origin: domain.NotificationOriginChat, OriginUserID: 42, TargetID: "member", TargetType: "single",
+		Origin: origin, OriginUserID: 42, TargetID: "member", TargetType: "single",
 		Status: "sending", CreatedAt: now, NextAttemptAt: now,
 	}
 	if err := store.CreateNotificationDelivery(delivery); err != nil {
@@ -81,7 +97,11 @@ func TestWeComQueuedPrivateNotificationRechecksAccess(t *testing.T) {
 		}
 	}
 	project, _ = store.Project(project.ID)
-	project.Members = []domain.ProjectMember{}
+	if origin == domain.NotificationOriginApproval {
+		project.Members[0].Duties = []string{}
+	} else {
+		project.Members = []domain.ProjectMember{}
+	}
 	if err := store.PutProject(project); err != nil {
 		t.Fatal(err)
 	}

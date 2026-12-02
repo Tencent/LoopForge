@@ -42,7 +42,6 @@ func TestGitHTTPCredentialsSettings(t *testing.T) {
 		t.Fatalf("created credential = %+v", creds)
 	}
 	githubID := creds[0].ID
-	put(map[string]any{"host": "github.com", "name": "Again", "token": "other"}, http.StatusConflict)
 	put(map[string]any{"host": "http://github.com", "name": "Plain", "token": "x"}, http.StatusForbidden)
 	put(map[string]any{"host": "10.0.0.1", "name": "IP", "token": "x"}, http.StatusBadRequest)
 	put(map[string]any{"host": "gitlab.example.org", "name": "No token"}, http.StatusBadRequest)
@@ -116,6 +115,104 @@ func TestGitHTTPCredentialsSettings(t *testing.T) {
 	if _, ok := f.s.GitHTTPCredentialForHost(ctx, f.user.ID, "github.com"); ok {
 		t.Fatal("deleted credential still resolves")
 	}
+}
+
+func TestGitHTTPAccountsSwitchPerEndpoint(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	endpoint := fmt.Sprintf("/api/users/%d/git-http-credentials", f.user.ID)
+	request := func(method, suffix string, body map[string]any) []domain.GitHTTPCredential {
+		t.Helper()
+		resp := cvBRequest(t, f, method, endpoint+suffix, body, true)
+		if resp.Code != http.StatusOK || strings.Contains(resp.Body.String(), "test-only-secret") {
+			t.Fatalf("%s %s: HTTP %d %s", method, suffix, resp.Code, resp.Body.String())
+		}
+		var accounts []domain.GitHTTPCredential
+		if err := json.Unmarshal(resp.Body.Bytes(), &accounts); err != nil {
+			t.Fatal(err)
+		}
+		return accounts
+	}
+	first := request(http.MethodPut, "", map[string]any{"host": "https://github.com:443", "name": "Personal", "token": "test-only-secret-personal"})[0]
+	request(http.MethodPut, "", map[string]any{"host": "github.com", "name": "Work", "token": "test-only-secret-work"})
+	accounts := request(http.MethodPut, "", map[string]any{"host": "github.com:8443", "name": "Separate port", "token": "test-only-secret-port"})
+	var work domain.GitHTTPCredential
+	for _, account := range accounts {
+		if account.Name == "Work" {
+			work = account
+		}
+	}
+	if !first.Active || work.ID == "" || work.ID == first.ID || work.Active {
+		t.Fatalf("unexpected initial selection: %+v", accounts)
+	}
+	assertSecrets := func(want string) {
+		t.Helper()
+		secrets := f.s.GitHTTPCredentialSecrets(t.Context(), f.user.ID)
+		if len(secrets) != 2 || secrets["github.com"].Token != "test-only-secret-"+want || secrets["github.com:8443"].Token != "test-only-secret-port" {
+			t.Fatalf("wrong effective account for an endpoint, want GitHub %s", want)
+		}
+	}
+	assertSecrets("personal")
+	accounts = request(http.MethodPost, "/"+work.ID+"/activate", nil)
+	for _, account := range accounts {
+		if account.Host == "github.com" && account.Active != (account.ID == work.ID) {
+			t.Fatalf("incorrect effective account: %+v", accounts)
+		}
+	}
+	assertSecrets("work")
+	request(http.MethodPut, "", map[string]any{"id": first.ID, "host": "github.com", "name": "Personal updated"})
+	assertSecrets("work")
+	request(http.MethodPut, "", map[string]any{"id": first.ID, "host": "github.com", "name": "Personal updated", "active": true})
+	assertSecrets("personal")
+	request(http.MethodPost, "/"+work.ID+"/activate", nil)
+	request(http.MethodDelete, "/"+work.ID, nil)
+	assertSecrets("personal")
+	if resp := cvBRequest(t, f, http.MethodPost, endpoint+"/"+work.ID+"/activate", nil, true); resp.Code != http.StatusNotFound {
+		t.Fatalf("activate deleted account: HTTP %d", resp.Code)
+	}
+	if resp := cvBRequest(t, f, http.MethodPost, "/api/users/999/git-http-credentials/"+first.ID+"/activate", nil, true); resp.Code != http.StatusForbidden {
+		t.Fatalf("activate account for a different owner: HTTP %d", resp.Code)
+	}
+}
+
+func TestGitHubOAuthKeepsEachAccountAndReconnectsByIdentity(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	st, userID := f.s, f.user.ID
+	manual := domain.GitHTTPCredentialSecret{
+		GitHTTPCredential: domain.GitHTTPCredential{Name: "Manual", Host: "github.com", Platform: domain.GitPlatformGitHub},
+		Token:             "test-only-secret-manual",
+	}
+	if err := st.SaveGitHTTPCredential(userID, "", manual); err != nil {
+		t.Fatal(err)
+	}
+	saved := func(id int64, login, suffix string) domain.GitHTTPCredentialSecret {
+		t.Helper()
+		if err := st.SaveGitHubOAuthCredential(userID, id, login, "test-only-secret-"+suffix); err != nil {
+			t.Fatal(err)
+		}
+		current, ok := st.GitHTTPCredentialForHost(t.Context(), userID, "github.com")
+		if !ok || current.Token != "test-only-secret-"+suffix {
+			t.Fatal("new OAuth authorization did not activate its account")
+		}
+		return current
+	}
+	first := saved(101, "octo", "first")
+	second := saved(202, "minnow", "second")
+	refreshed := saved(101, "octo-renamed", "refreshed")
+	accounts, err := st.GitHTTPCredentials(userID)
+	if err != nil || len(accounts) != 3 || first.ID != refreshed.ID || first.ID == second.ID {
+		t.Fatalf("OAuth accounts = %+v: %v", accounts, err)
+	}
+	for _, account := range accounts {
+		if account.Name != manual.Name {
+			continue
+		}
+		secret, ok := st.GitHTTPCredentialByID(t.Context(), userID, account.ID)
+		if !ok || secret.Token != manual.Token {
+			t.Fatal("OAuth authorization replaced a personal token")
+		}
+		return
+	}
+	t.Fatal("manual account missing after OAuth")
 }
 
 func TestVerifyGitHTTPCredential(t *testing.T) {

@@ -172,6 +172,14 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 			return domain.Run{}, err
 		}
 	}
+	if !workspace {
+		if err := e.validateRunApprovers(wf, executionContext); err != nil {
+			return domain.Run{}, err
+		}
+		if err := e.applyWorkflowRunnerBinding(wf, &executionContext); err != nil {
+			return domain.Run{}, err
+		}
+	}
 	autoAssign := e.selectSOPExecutionTarget(&executionContext, !workspace)
 	if len(wf.ProjectCredentialIDs) > 0 {
 		if _, err := e.ResolveRunProjectCredentialEnv(context.Background(), domain.Run{WorkflowSnapshot: wf, ExecutionContext: executionContext}); err != nil {
@@ -200,6 +208,12 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 	sandbox, err := resolveSandbox(profile)
 	if err != nil {
 		return domain.Run{}, err
+	}
+	if executionContext.WorkflowRunnerPinned && profile.Driver != domain.SandboxDriverDocker {
+		runner, _ := e.repo.Runner(executionContext.ExecutionRunnerID)
+		if !runner.SupportsNativeSandbox(profile.Driver) {
+			return domain.Run{}, apperr.Newf(apperr.Conflict, "绑定的执行机器不支持沙箱「%s」", profile.ID)
+		}
 	}
 	if err := e.requireRunnerSandboxVersion(executionContext.ExecutionRunnerID, profile); err != nil {
 		return domain.Run{}, err
@@ -327,7 +341,7 @@ func (e *Engine) selectSOPExecutionTarget(executionContext *domain.TelemetryCont
 	if executionContext.ParentRunID != "" && executionContext.ExecutionPool == domain.ExecutionPoolProjectAuto {
 		return false
 	}
-	if executionContext.ParentRunID == "" && !executionContext.ExecutionPinned {
+	if executionContext.ParentRunID == "" && !executionContext.ExecutionPinned && !executionContext.WorkflowRunnerPinned {
 		defaults := e.repo.ResolveRunnerDefaults(executionContext.ResponsibleUserID, executionContext.ProjectID)
 		if allowAuto && executionContext.WorkspaceRunID == "" && executionContext.ProjectID != "" &&
 			defaults.ProjectRunnerMode == domain.RunnerSelectionModeAuto {
