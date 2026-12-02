@@ -7,6 +7,19 @@ import (
 	"testing"
 )
 
+func TestDeliveryScopePromptProtectsRepositoryTargets(t *testing.T) {
+	for name, prompt := range map[string]string{
+		"native":    assistantSystemPromptText(),
+		"workspace": assistantWorkspaceSystemPrompt,
+	} {
+		for _, want := range []string{"工作区只是执行环境", "projectDefault 只是候选线索", "先用自然语言向用户确认交付目标", "确认前不得写入交付内容", "临时工作区产物", "仓库内改动", "已合并交付"} {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("%s prompt missing delivery-scope guard %q", name, want)
+			}
+		}
+	}
+}
+
 func TestNativePromptsAreToolFirst(t *testing.T) {
 	prompts := []string{
 		assistantSystemPromptText(),
