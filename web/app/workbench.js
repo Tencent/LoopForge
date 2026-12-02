@@ -1974,9 +1974,9 @@ function platformAccountsHTML(){
 // The CLIs whose API Key the platform may share. Order matches
 // domain.SharedModelProviders.
 const SHARED_KEY_PROVIDERS=[
-  {id:'codebuddy',label:'CodeBuddy',keyPlaceholder:'ck_ 开头的 CodeBuddy API Key'},
-  {id:'codex',label:'Codex',keyPlaceholder:'Codex API Key，例如 sk-…',baseURLPlaceholder:'留空用官方地址；自建网关如 https://gateway.example.com/v1'},
-  {id:'claude-code',label:'Claude Code',keyPlaceholder:'Claude Code API Key',baseURLPlaceholder:'留空用官方地址；自建网关如 https://gateway.example.com'},
+  {id:'codebuddy',label:'CodeBuddy',keyPlaceholder:lfT('ck_ 开头的 CodeBuddy API Key','CodeBuddy API Key starting with ck_')},
+  {id:'codex',label:'Codex',keyPlaceholder:lfT('Codex API Key，例如 sk-…','Codex API Key, e.g. sk-…'),baseURLPlaceholder:lfT('留空用官方地址；自建网关如 https://gateway.example.com/v1','Empty keeps the official endpoint; a self-hosted gateway like https://gateway.example.com/v1')},
+  {id:'claude-code',label:'Claude Code',keyPlaceholder:lfT('Claude Code API Key','Claude Code API Key'),baseURLPlaceholder:lfT('留空用官方地址；自建网关如 https://gateway.example.com','Empty keeps the official endpoint; a self-hosted gateway like https://gateway.example.com')},
 ];
 function sharedProviderMeta(id){return SHARED_KEY_PROVIDERS.find(p=>p.id===id)||SHARED_KEY_PROVIDERS[0]}
 function platformSharedKeyHTML(){
@@ -2200,7 +2200,7 @@ async function loadPlatformSharedKey(host){
     const info=sharedProviderMeta(provider),codeBuddy=provider==='codebuddy',on=!!status?.configured;
     envField.hidden=!codeBuddy;baseURLField.hidden=codeBuddy;probe.hidden=codeBuddy;link.hidden=!codeBuddy;
     if(codeBuddy){renderLink();env.value=status?.internetEnvironment||''}
-    else{baseURL.value=status?.baseUrl||'';baseURL.placeholder=info.baseURLPlaceholder||'留空用官方地址'}
+    else{baseURL.value=status?.baseUrl||'';baseURL.placeholder=info.baseURLPlaceholder||lfT('留空用官方地址','Empty keeps the official endpoint')}
     key.placeholder=on?(codeBuddy?lfT('已配置，留空保持不变','Configured; leave blank to keep'):lfT('已配置，留空保持不变；改 Base URL 时需重新填写','Configured; leave blank to keep. Re-enter it when changing the Base URL')):info.keyPlaceholder;
     clear.hidden=!on;
   };

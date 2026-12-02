@@ -449,6 +449,36 @@ test('platform admins share model keys per CLI, limited to the models they pick'
 // A slow reply for the tab the admin already left must not fill the form of
 // the tab now shown; saving would otherwise write another CLI's models and an
 // empty Base URL under it.
+test('shared model key tabs keep the API Key and Base URL hints in the page language', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.evaluate(`state.currentUser={...state.data.users[0],isGuest:false,isPlatformAdmin:true}`);
+  const keys = {
+    codebuddy: { provider: 'codebuddy', configured: false, internetEnvironment: '', models: [] },
+    codex: { provider: 'codex', configured: false, baseUrl: '', models: [] },
+    'claude-code': { provider: 'claude-code', configured: false, baseUrl: '', models: [] },
+  };
+  app.router.get('/api/platform/admins', []);
+  app.router.get('/api/platform/accounts', { accounts: [], signupEnabled: true });
+  app.router.get('/api/platform/model-keys', () => ({ keys: Object.values(keys) }));
+  for (const provider of Object.keys(keys)) {
+    app.router.get(`/api/platform/model-keys/${provider}`, () => ({ ...keys[provider], catalog: [] }));
+  }
+  app.evaluate(`renderPlatformAdminPanel()`);
+  await settle(8);
+  const card = app.document.querySelector('#platformSharedKeyCard');
+  const form = card.querySelector('#platformSharedKeyForm');
+  assert.doesNotMatch(form.elements.apiKey.placeholder, /[\u3400-\u9fff]/, `api key placeholder stays English: ${form.elements.apiKey.placeholder}`);
+  card.querySelector('[data-shared-provider="codex"]').click();
+  await settle(6);
+  assert.equal(form.elements.apiKey.placeholder, 'Codex API Key, e.g. sk-…');
+  assert.doesNotMatch(form.elements.baseUrl.placeholder, /[\u3400-\u9fff]/, `base url placeholder stays English: ${form.elements.baseUrl.placeholder}`);
+  card.querySelector('[data-shared-provider="claude-code"]').click();
+  await settle(6);
+  assert.doesNotMatch(form.elements.apiKey.placeholder, /[\u3400-\u9fff]/, `claude api key placeholder stays English: ${form.elements.apiKey.placeholder}`);
+  assert.doesNotMatch(form.elements.baseUrl.placeholder, /[\u3400-\u9fff]/, `claude base url placeholder stays English: ${form.elements.baseUrl.placeholder}`);
+});
+
 test('shared model key tabs ignore a late reply from the tab that was left', async (t) => {
   const app = await loadApp();
   t.after(app.close);
