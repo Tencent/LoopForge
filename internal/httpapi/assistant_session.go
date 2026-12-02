@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -39,6 +40,11 @@ func (h *assistantHandlers) listSessions(c *gin.Context) {
 	current, ok := h.requestUser(c.Request, true)
 	if !ok {
 		c.JSON(401, gin.H{"error": "请先登录后使用 AI 助手"})
+		return
+	}
+	messageQuery := strings.TrimSpace(c.Query("messageQuery"))
+	if messageQuery != "" && (utf8.RuneCountInString(messageQuery) < 2 || utf8.RuneCountInString(messageQuery) > 120) {
+		c.JSON(400, gin.H{"error": "搜索消息时请输入 2 至 120 个字符"})
 		return
 	}
 	items, err := listAssistantConversations(h.repo, current.ID)
@@ -120,6 +126,22 @@ func (h *assistantHandlers) listSessions(c *gin.Context) {
 				}
 			}
 			if linked {
+				filtered = append(filtered, item)
+			}
+		}
+		out = filtered
+	}
+	if messageQuery != "" {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+		defer cancel()
+		matches, err := h.repo.MatchAssistantMessages(ctx, out, messageQuery)
+		if err != nil {
+			c.JSON(500, gin.H{"error": "搜索会话消息失败，请重试"})
+			return
+		}
+		filtered := out[:0]
+		for _, item := range out {
+			if matches[item.ID] {
 				filtered = append(filtered, item)
 			}
 		}

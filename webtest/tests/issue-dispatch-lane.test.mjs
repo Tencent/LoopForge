@@ -49,7 +49,10 @@ test('issue modal: switching to a LOOP that never ran starts it as a first run',
   form.elements.workflowId.value = 'flow-2';
   app.document.querySelector('#dispatchIssue').click();
   await settle(6);
-  assert.equal(confirmOpen(app), false, 'a new LOOP lane needs no rerun confirmation');
+  assert.equal(confirmOpen(app), true);
+  assert.equal(app.document.querySelector('#confirmTitle').textContent, '启动 LOOP');
+  app.document.querySelector('#confirmOkBtn').click();
+  await settle(6);
   const [call] = dispatches(app);
   assert.ok(call, 'dispatch was sent');
   assert.deepEqual(call.body, { rerun: false, workflowId: 'flow-2' });
@@ -61,7 +64,7 @@ test('issue modal: starting the LOOP that already ran asks first and sends rerun
   app.document.querySelector('#dispatchIssue').click();
   await settle(4);
   assert.equal(confirmOpen(app), true);
-  assert.match(app.document.querySelector('#confirmModal').textContent, /已经处理过/);
+  assert.match(app.document.querySelector('#confirmModal').textContent, /重新运行 LOOP/);
   assert.equal(dispatches(app).length, 0, 'nothing is sent before confirming');
   app.document.querySelector('#confirmOkBtn').click();
   await settle(6);
@@ -82,7 +85,11 @@ test('dispatch confirms a rerun when older tasks do not identify their LOOP', as
 
 test('list trigger and drawer retrigger keep deciding rerun per lane', async (t) => {
   const app = await setup(t);
-  await app.evaluate(`triggerIssue('issue-1','flow-2')`);
+  const trigger = app.evaluate("triggerIssue('issue-1','flow-2')");
+  await settle(4);
+  assert.equal(app.document.querySelector('#confirmTitle').textContent, '启动 LOOP');
+  app.document.querySelector('#confirmOkBtn').click();
+  await trigger;
   await settle(6);
   assert.deepEqual(dispatches(app).at(-1).body, { rerun: false, workflowId: 'flow-2' });
 

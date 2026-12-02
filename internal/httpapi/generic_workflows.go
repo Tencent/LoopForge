@@ -45,6 +45,7 @@ func (h *catalogHandlers) adoptGenericWorkflow(template domain.WorkflowDefinitio
 	adopted.Status = "draft"
 	adopted.Version = 1
 	adopted.Revision = 0
+	adopted.SourceTemplateVersion = template.Version
 	adopted.Generic = false
 	if strings.TrimSpace(adopted.SOPLane) == "" {
 		adopted.SOPLane = domain.InferSOPLane(template)
