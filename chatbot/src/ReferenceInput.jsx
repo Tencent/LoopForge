@@ -125,10 +125,11 @@ export default forwardRef(function ReferenceInput(
               ) : (
                 "@"
               )}
-              {asset.name || asset.id}
+              <span data-i18n-skip="">{asset.name || asset.id}</span>
               {!referencesReadOnly ? (
                 <button
                   type="button"
+                  data-reference-remove={`${asset.type}:${asset.id}`}
                   aria-label={`移除引用 ${asset.name || asset.id}`}
                   onClick={() => {
                     onChange({
