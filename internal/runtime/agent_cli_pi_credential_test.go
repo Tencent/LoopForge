@@ -9,9 +9,14 @@ import (
 	"testing"
 )
 
-// Pi reads a configured apiKey as an environment variable name; a literal key
-// (or a "$NAME" string) is sent to the endpoint unchanged and the turn fails
-// with 401.
+// Pi reads a configured apiKey through its config-value resolver, and the two
+// Pi builds in the wild disagree: @earendil-works/pi-coding-agent (what this
+// platform installs, 1.7.0) expands only "$NAME"/"${NAME}", while
+// @mariozechner/pi-coding-agent (0.73.x) expands only a bare environment
+// variable name. Both run a "!command" through the shell, so models.json
+// references the key with "!printenv <env>"; a literal key, a bare name or a
+// "$NAME" string is sent to the endpoint unchanged on one of the two builds
+// and the turn fails with 401.
 func TestAgentCLIPiCredentialNamesEnvVariable(t *testing.T) {
 	home := t.TempDir()
 	command := AgentCLICommand(AgentCLIPi, AgentCLICommandOptions{Model: "deepseek-flash", Prompt: "hi"})
@@ -41,8 +46,8 @@ func TestAgentCLIPiCredentialNamesEnvVariable(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := config.Providers["agentflow"]
-	if provider.APIKey != agentCLIKeyEnv {
-		t.Fatalf("Pi models.json apiKey = %q, want the env variable name %q", provider.APIKey, agentCLIKeyEnv)
+	if provider.APIKey != "!printenv "+agentCLIKeyEnv {
+		t.Fatalf("Pi models.json apiKey = %q, want the !printenv command for %q", provider.APIKey, agentCLIKeyEnv)
 	}
 	if provider.Base != "https://api.example.com/v1" || provider.API != "openai-completions" {
 		t.Fatalf("Pi provider = %+v", provider)
