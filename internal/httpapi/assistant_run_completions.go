@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net/http"
 
+	"agentflow/internal/repo"
 	"github.com/gin-gonic/gin"
 )
 
@@ -13,8 +14,8 @@ func (h *assistantHandlers) sessionRunCompletions(c *gin.Context) {
 		return
 	}
 	session, ok := h.repo.AssistantSessionMetadata(c.Param("id"))
-	allowed := session.UserID == user.ID
-	if session.ProjectID != "" {
+	allowed := session.UserID == user.ID || repo.ProjectSharedAssistantSession(session)
+	if allowed && session.ProjectID != "" {
 		allowed = h.workbenchProjectAllowed(c, session.ProjectID, user.ID)
 	}
 	if !ok || session.RunID != "" || session.Shared || !allowed {

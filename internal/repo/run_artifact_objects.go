@@ -133,6 +133,8 @@ func (r *RunsRepo) SweepArtifactObjects(ctx context.Context) error {
 	for _, ticket := range tickets {
 		if err := r.artifactObjects.Delete(ctx, ticket.ObjectKey); err != nil {
 			result = errors.Join(result, err)
+			// Retry later so a persistently failing key cannot hold the batch.
+			_ = r.DB.WithContext(ctx).Model(&ticket).Update("delete_at", time.Now().UTC().Add(10*time.Minute)).Error
 			continue
 		}
 		if err := r.DB.WithContext(ctx).Delete(&ticket).Error; err != nil {

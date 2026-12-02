@@ -150,3 +150,29 @@ func TestLargeArtifactObjectRetainsManifestAndIsCollectedAfterRunDeletion(t *tes
 		t.Fatalf("remaining stored objects = %d, err = %v", len(objects), err)
 	}
 }
+
+type failingArtifactObjects struct{ memoryArtifactObjects }
+
+func (failingArtifactObjects) Delete(context.Context, string) error { return io.ErrUnexpectedEOF }
+
+func TestFailedArtifactObjectCleanupIsPostponed(t *testing.T) {
+	store, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	store.SetArtifactObjectStore(failingArtifactObjects{memoryArtifactObjects{}})
+	if err := store.DB.Create(&runArtifactObjectCleanupRow{ObjectKey: "stuck", DeleteAt: time.Now().UTC().Add(-time.Minute)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SweepArtifactObjects(t.Context()); err == nil {
+		t.Fatal("a failed delete was not reported")
+	}
+	var ticket runArtifactObjectCleanupRow
+	if err := store.DB.Where("object_key = ?", "stuck").Take(&ticket).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !ticket.DeleteAt.After(time.Now().UTC()) {
+		t.Fatalf("failed ticket stays due at %v and would block later tickets", ticket.DeleteAt)
+	}
+}

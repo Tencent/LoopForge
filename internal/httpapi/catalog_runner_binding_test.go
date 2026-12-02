@@ -48,3 +48,39 @@ func TestCatalogRunnerBindingsRequireProjectSharing(t *testing.T) {
 	workflow.Nodes[0].Type = "approval"
 	put("/api/workflows", workflow, http.StatusBadRequest)
 }
+
+func TestWorkflowApproversMustBeWritableProjectMembers(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	reviewer := domain.User{ID: 240, LoginName: "approver-member"}
+	watcher := domain.User{ID: 241, LoginName: "approver-viewer"}
+	for _, user := range []domain.User{reviewer, watcher} {
+		if err := f.s.PutUser(user); err != nil {
+			t.Fatal(err)
+		}
+	}
+	project := domain.Project{ID: "approver-check", Name: "Approvers", OwnerID: f.user.ID, Members: []domain.ProjectMember{
+		{UserID: reviewer.ID, Role: "member"}, {UserID: watcher.ID, Role: "viewer"},
+	}}
+	if err := f.s.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	workflow := func(userIDs ...int64) domain.WorkflowDefinition {
+		return domain.WorkflowDefinition{
+			ID: "approver-check-workflow", Name: "Approvers", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
+			Nodes: []domain.WorkflowNode{{ID: "gate", Name: "Release gate", Type: "approval", Approval: domain.ApprovalPolicy{UserIDs: userIDs}}},
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		userIDs []int64
+		want    int
+	}{
+		{"viewer", []int64{watcher.ID}, http.StatusBadRequest},
+		{"outsider", []int64{999}, http.StatusBadRequest},
+		{"owner and member", []int64{f.user.ID, reviewer.ID}, http.StatusOK},
+	} {
+		if rec := cvBRequest(t, f, http.MethodPut, "/api/workflows", workflow(tc.userIDs...), true); rec.Code != tc.want {
+			t.Errorf("%s: PUT = %d, want %d: %s", tc.name, rec.Code, tc.want, rec.Body)
+		}
+	}
+}

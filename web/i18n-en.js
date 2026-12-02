@@ -2092,3 +2092,4 @@ Object.assign(window.LF_I18N_EN, {
   "如果服务要求令牌，请在 Authorization 请求头填写 Bearer 加一个空格和令牌。": "If the service requires a token, set the Authorization header to Bearer, a space, and the token.",
   "其他项目可复制此角色。已绑定的本项目技能也会共享，其中的 SKILL.md 会加载到同一平台的个人对话、各项目对话和定时任务。引用或绑定技能时加载其余文件。": "Other projects can copy this role. Its attached skills from this project are also shared. Their SKILL.md files load in personal chats, project chats, and scheduled tasks across this platform. Referencing or attaching a skill loads its other files."
 });
+Object.assign(window.LF_I18N_EN,{"项目成员可在此项目中使用。个人 Git 凭据优先，项目令牌用于匹配的 HTTP(S) 仓库。":"Project members can use these in this project. Personal Git credentials take precedence; a project token serves matching HTTP(S) repositories.","项目成员运行的 Agent 能读取该令牌。请使用只授予所需仓库权限的令牌。":"Agents run by project members can read this token. Use a token limited to the repositories it needs."});

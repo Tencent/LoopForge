@@ -68,7 +68,21 @@ func (e *Engine) settleRejectedApproval(runID string, req domain.RejectRequest, 
 	if !ok {
 		return r, fmt.Errorf("run not found")
 	}
+	if e.executes() && e.workspaceBlocked(r) {
+		return r, fmt.Errorf("run %s 的工作区绑定在 %s:%s，请在绑定实例上拒绝（或清理该 run 的 workspace 绑定后重试）", runID, r.WorkspaceHost, r.WorkspaceRoot)
+	}
+	if e.executes() {
+		var err error
+		r, err = e.acquireLease(r)
+		if err != nil {
+			return r, err
+		}
+		defer func() { _ = e.repo.ReleaseRunLease(runID, e.instanceID, r.Generation) }()
+	}
 	if err := checkNodeExpectation(r, expected); err != nil {
+		return r, err
+	}
+	if err := forbidClosedGongfengIssue(e.repo, r); err != nil {
 		return r, err
 	}
 	node := r.Nodes[req.NodeID]
@@ -89,6 +103,7 @@ func (e *Engine) settleRejectedApproval(runID string, req domain.RejectRequest, 
 	}
 	now := time.Now().UTC()
 	node.Status, node.Error, node.Activity, node.FinishedAt = "failed", message, "人工拒绝", now
+	node.RecoveryState = domain.RunRecoveryNone
 	for id, sibling := range r.Nodes {
 		if id == req.NodeID || sibling == nil {
 			continue
@@ -96,6 +111,7 @@ func (e *Engine) settleRejectedApproval(runID string, req domain.RejectRequest, 
 		switch sibling.Status {
 		case "pending", "running", "waiting_approval", "pending_input":
 			sibling.Status, sibling.Activity, sibling.FinishedAt = "cancelled", "审批拒绝，运行已结束", now
+			sibling.RecoveryState = domain.RunRecoveryNone
 		}
 	}
 	r.Status = "failed"

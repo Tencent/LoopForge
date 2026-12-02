@@ -124,6 +124,7 @@ async function renderProjectGitCredentials(host, projectID, stamp) {
   panel.innerHTML = `<div class="project-credential-panel-head">
     <h2>共享 Git 凭据</h2>
     <p>项目成员可在此项目中使用。个人 Git 凭据优先，项目令牌用于匹配的 HTTP(S) 仓库。</p>
+    <p class="project-credential-ro-note">项目成员运行的 Agent 能读取该令牌。请使用只授予所需仓库权限的令牌。</p>
   </div>
   <div class="project-credential-list">${list || '<p class="project-credential-ro-note">当前项目没有共享 Git 凭据。</p>'}</div>
   ${form}${canManage && !hosts.length ? '<p class="project-credential-ro-note">请先绑定已获准访问的 HTTP(S) 仓库。</p>' : ''}`;

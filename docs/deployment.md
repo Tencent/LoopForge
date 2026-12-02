@@ -206,9 +206,11 @@ image store. Other creation errors are reported normally.
 Image builds and browser sidecars run separately from the workspace container.
 
 `AGENTFLOW_DOCKER_SANDBOX_MAX_COUNT` caps the number of workspace and isolated
-verification containers on a Docker daemon. The count includes retained stopped
-containers. Existing containers can be reused at capacity, and new allocations
-report that the machine is full. Leave the setting empty or set it to `0` to
+verification containers on a Docker daemon. The count includes created, running
+and paused containers, including workspaces retained for a failed run. Stopped
+containers do not count. Existing containers can be reused at capacity. A new
+allocation fails the step with a message that the machine is full; retry it after
+other runs finish or release their workspaces. Leave the setting empty or set it to `0` to
 disable the cap. Configure the same cap and `AGENTFLOW_DOCKER_SANDBOX_LOCK_DIR`
 for each LoopForge process that uses the daemon. The lock directory must be
 shared by those processes. Native installs default to `loopforge-docker` under

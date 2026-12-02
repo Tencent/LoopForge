@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-var ErrDockerSandboxCapacity = errors.New("Docker 沙箱数量已达到执行机器上限")
+var ErrDockerSandboxCapacity = errors.New("Docker 沙箱数量已达到执行机器上限，请等待其他运行结束或释放空闲工作区后重试，也可调整 AGENTFLOW_DOCKER_SANDBOX_MAX_COUNT")
 
 // lockDockerSandboxCapacity serializes container allocation across processes
 // sharing one Docker daemon and lock directory. Running commands hold no lock.
@@ -72,7 +72,10 @@ func checkDockerSandboxCapacity(ctx context.Context, limit int64) error {
 	if limit == 0 {
 		return nil
 	}
-	ids, err := exec.CommandContext(ctx, "docker", "ps", "-aq", "--filter", "name=^/"+dockerSandboxPrefix).Output()
+	// Stopped containers hold no CPU or memory. Created ones are reservations
+	// made under the allocation lock and must still count.
+	ids, err := exec.CommandContext(ctx, "docker", "ps", "-aq", "--filter", "name=^/"+dockerSandboxPrefix,
+		"--filter", "status=created", "--filter", "status=running", "--filter", "status=restarting", "--filter", "status=paused").Output()
 	if err != nil {
 		return fmt.Errorf("count Docker sandboxes: %w", err)
 	}
@@ -89,7 +92,7 @@ func checkDockerSandboxCapacity(ctx context.Context, limit int64) error {
 		}
 	}
 	if count >= limit {
-		return fmt.Errorf("%w（%d）", ErrDockerSandboxCapacity, limit)
+		return fmt.Errorf("%w（上限 %d）", ErrDockerSandboxCapacity, limit)
 	}
 	return nil
 }

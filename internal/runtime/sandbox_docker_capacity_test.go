@@ -60,3 +60,27 @@ esac
 		t.Fatalf("admitted %d new containers with one free slot", admitted)
 	}
 }
+
+func TestDockerSandboxCapacityIgnoresStoppedContainers(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	const docker = `#!/bin/sh
+case "$1" in
+  ps)
+    printf 'live\n'
+    case "$*" in *status=running*) ;; *) printf 'stopped\n' ;; esac
+    ;;
+  inspect) for name in "$@"; do case "$name" in live|stopped) printf '/agentflow-%s\t/sandbox\n' "$name" ;; esac; done ;;
+  *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(docker), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkDockerSandboxCapacity(t.Context(), 2); err != nil {
+		t.Fatalf("a stopped sandbox consumed a slot: %v", err)
+	}
+	if err := checkDockerSandboxCapacity(t.Context(), 1); !errors.Is(err, ErrDockerSandboxCapacity) {
+		t.Fatalf("running sandbox not counted: %v", err)
+	}
+}

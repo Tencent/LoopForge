@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"cmp"
 	"net/http"
 	"strings"
 
@@ -44,6 +45,26 @@ func (h *catalogHandlers) validateWorkflowRunnerBindings(c *gin.Context, wf doma
 			return false
 		}
 		checked[runnerID] = true
+	}
+	return true
+}
+
+// validateWorkflowApprovers keeps designated approvers to people who can
+// currently approve in the project; a duty may still be assigned later.
+func (h *catalogHandlers) validateWorkflowApprovers(c *gin.Context, wf domain.WorkflowDefinition) bool {
+	var project domain.Project
+	loaded := false
+	for _, node := range wf.Nodes {
+		for _, userID := range node.Approval.UserIDs {
+			if !loaded {
+				project, _ = h.repo.Project(wf.ProjectID)
+				loaded = true
+			}
+			if strings.TrimSpace(wf.ProjectID) == "" || !project.HasWritableMember(userID) {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "节点「" + cmp.Or(node.Name, node.ID) + "」的审批人必须是项目 Owner 或可写成员"})
+				return false
+			}
+		}
 	}
 	return true
 }
