@@ -997,9 +997,17 @@ async function triggerIssue(issueId,workflowId){
   const laneTask=issueTaskForWorkflow(issue,targetWorkflow);
   const active=laneTask&&['queued','dispatched','running'].includes(laneTask.status);
   // 目标 LOOP 没跑过、但它跑过别的 LOOP 时，服务端同样会新建一条运行，确认框要说明这一点。
-  const otherLane=(state.data.tasks||[]).some(t=>t.issueId===issue.id&&t.id!==laneTask?.id);
+  // 只统计其它 LOOP 的任务：同一 LOOP 更早的任务不是「别的 LOOP」，空 workflowId 的
+  // 旧任务由 legacyIssueDispatchConfirmation 说明。
+  const otherLane=(state.data.tasks||[]).some(t=>{
+    const taskWF=String(t.workflowId||'').trim();
+    return t.issueId===issue.id&&taskWF&&taskWF!==targetWorkflow;
+  });
+  // 重跑提示按「这条 LOOP 是否跑出过运行」判定：最新一条任务可能因引擎启动失败
+  // 落成 runId=""，此时它之前带 runId 的旧任务仍说明这条 LOOP 跑过。
+  const ran=issueLaneRan(issue,targetWorkflow);
   const message=active?lfT('这条 LOOP 已有进行中的任务。确认后会另外启动一条运行。','This LOOP already has an active task. Confirm to start another run.'):
-    laneTask?.runId?lfT('从头开始一条新运行。要从失败节点继续，请使用「重试」。','Start a new run from the first step. To continue from a failed step, use Retry.'):
+    ran?lfT('从头开始一条新运行。要从失败节点继续，请使用「重试」。','Start a new run from the first step. To continue from a failed step, use Retry.'):
     otherLane?lfT('这条 LOOP 尚未运行过，确认后会启动一条新的运行。','This LOOP has not run yet. Confirm to start a new run.'):'';
   if(!await confirmIssueDispatch(issue,{workflowId:targetWorkflow,rerun:!!laneTask,message:dispatchConfirmationMessage(message,legacyIssueDispatchConfirmation(laneTask))}))return;
   try{

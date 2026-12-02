@@ -89,3 +89,28 @@ test('trigger on a failed target LOOP keeps the rerun guidance', async (t) => {
   modal.querySelector('#confirmCancelBtn').click();
   await pending;
 });
+test('trigger keeps the rerun guidance when the newest lane task failed to start', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  setup(app);
+  // The newest task of the target LOOP landed with runId:"" (engine failed to
+  // start it), while an older task of the same LOOP carries a run: the rerun
+  // guidance must stay instead of claiming the LOOP has never run.
+  app.evaluate(`state.data.tasks=[
+    {id:'lane-new',issueId:'issue-1',workflowId:'flow-1',status:'failed',runId:'',createdAt:'2026-01-03T00:00:00Z'},
+    {id:'lane-old',issueId:'issue-1',workflowId:'flow-1',status:'failed',runId:'run-1',createdAt:'2026-01-01T00:00:00Z'},
+  ]`);
+  await settle();
+  const pending = app.evaluate(`triggerIssue('issue-1','flow-1')`);
+  await settle(8);
+  const modal = app.document.querySelector('#confirmModal');
+  assert.match(modal.querySelector('#confirmMessage').textContent, /从头开始一条新运行。要从失败节点继续，请使用「重试」。/);
+  assert.doesNotMatch(modal.querySelector('#confirmMessage').textContent, /尚未运行过/);
+  assert.equal(modal.querySelector('#confirmTitle').textContent, '重新运行 LOOP');
+  modal.querySelector('#confirmOkBtn').click();
+  await pending;
+  const post = app.router.calls.find((c) => c.method === 'POST' && c.path === '/api/issues/issue-1/dispatch' && !c.path.endsWith('preflight'));
+  assert.ok(post, 'dispatch posted');
+  assert.equal(post.body.rerun, true, 'the lane has a task, so rerun stays true');
+  assert.equal(post.body.workflowId, 'flow-1');
+});

@@ -70,6 +70,20 @@ function issueTaskForWorkflow(i, workflowId){
   tasks.sort((a,b)=>new Date(b.createdAt||0)-new Date(a.createdAt||0)||String(b.id).localeCompare(String(a.id)));
   return tasks[0];
 }
+// 重跑提示按「这条 LOOP 是否真的跑出过一条运行」判定，而不是只看最新一条任务：
+// 目标 LOOP 最新一条任务可能在引擎启动失败时落成 runId=""（internal/httpapi/dispatch.go
+// 的失败路径），而它之前有带 runId 的旧任务；若只看最新一条，会误报「尚未运行过」，
+// 还会丢掉「要从失败节点继续，请使用「重试」」的指引。口径与 issueTaskForWorkflow
+// 相同：空 workflowId 的旧任务按这条需求自己处理。
+function issueLaneRan(i, workflowId){
+  const want=String(workflowId||'').trim();
+  return (state.data.tasks||[]).some(t=>{
+    if(t.issueId!==i.id||!t.runId)return false;
+    if(!want)return true;
+    const taskWF=String(t.workflowId||'').trim();
+    return taskWF===''||taskWF===want;
+  });
+}
 function latestIssueRun(i, task){
   const runs=state.data.runs||[];
   if(task){
