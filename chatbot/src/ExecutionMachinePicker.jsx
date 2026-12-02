@@ -37,6 +37,7 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
     : runnerId
       ? machine?.name || runnerId
       : "LoopForge 云端";
+  const named = known && !!runnerId;
   const online =
     known &&
     (runnerId
@@ -57,7 +58,7 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
       <span className={`machine-context machine-fixed${sandboxLabel ? " has-sandbox" : ""}`}>
         <span className="machine-name" title={title}>
           <HarnessIcon name="server" size={13} interactive={false} />
-          <span>{label}</span>
+          <span data-i18n-skip={named ? "" : undefined}>{label}</span>
           <HarnessIcon name="lock" size={11} interactive={false} />
         </span>
         {sandboxLabel ? (
@@ -66,7 +67,7 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
             title={sandboxLabel}
           >
             <HarnessIcon name={sandboxType.icon} size={13} interactive={false} />
-            <span>{sandbox.id}</span>
+            <span data-i18n-skip="">{sandbox.id}</span>
           </span>
         ) : null}
       </span>
@@ -77,6 +78,7 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
         {
           id: "",
           label: "LoopForge 云端",
+          system: true,
           icon: "server",
           description:
             chat.cloudPool?.configured && !chat.cloudPool.online
@@ -113,7 +115,7 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
         }}
       >
         <HarnessIcon name="server" size={13} interactive={false} />
-        <span>{label}</span>
+        <span data-i18n-skip={named ? "" : undefined}>{label}</span>
         <i
           className={`connection-dot${online ? " online" : ""}`}
           aria-hidden="true"

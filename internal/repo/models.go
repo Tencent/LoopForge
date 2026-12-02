@@ -68,30 +68,33 @@ type gitSSHKeyRow struct {
 func (gitSSHKeyRow) TableName() string { return "user_git_ssh_keys" }
 
 type gitHTTPCredentialRow struct {
-	UserID   int64      `gorm:"primaryKey;autoIncrement:false"`
-	ID       string     `gorm:"primaryKey;size:64"`
-	Name     string     `gorm:"size:80;not null"`
-	Platform string     `gorm:"size:16;not null"`
-	Host     string     `gorm:"size:255;not null"`
-	HTTPHost string     `gorm:"size:267;not null;default:''"`
-	Username string     `gorm:"size:128;not null"`
-	Token    string     `gorm:"type:text;not null"`
-	Created  *time.Time `gorm:"column:created_at"`
-	Updated  *time.Time `gorm:"column:updated_at"`
+	UserID       int64      `gorm:"primaryKey;autoIncrement:false"`
+	ID           string     `gorm:"primaryKey;size:64"`
+	Name         string     `gorm:"size:80;not null"`
+	Platform     string     `gorm:"size:16;not null"`
+	Host         string     `gorm:"size:255;not null"`
+	HTTPHost     string     `gorm:"size:267;not null;default:''"`
+	Username     string     `gorm:"size:128;not null"`
+	Active       bool       `gorm:"column:active_for_host;not null;default:false"`
+	OAuthAccount string     `gorm:"column:github_oauth_account;size:128;not null;default:''"`
+	Token        string     `gorm:"type:text;not null"`
+	Created      *time.Time `gorm:"column:created_at"`
+	Updated      *time.Time `gorm:"column:updated_at"`
 }
 
 func (gitHTTPCredentialRow) TableName() string { return "user_git_http_credentials" }
 
 type apiTokenRow struct {
-	ID         string     `gorm:"column:id;primaryKey;size:64"`
-	UserID     int64      `gorm:"column:user_id;index:idx_api_tokens_user"`
-	Name       string     `gorm:"column:name;size:128"`
-	Prefix     string     `gorm:"column:prefix;size:24"`
-	TokenHash  string     `gorm:"column:token_hash;uniqueIndex:uq_api_tokens_hash;size:64"`
-	LastUsedAt *time.Time `gorm:"column:last_used_at"`
-	ExpiresAt  *time.Time `gorm:"column:expires_at"`
-	Created    time.Time  `gorm:"column:created_at"`
-	RevokedAt  *time.Time `gorm:"column:revoked_at"`
+	ID          string     `gorm:"column:id;primaryKey;size:64"`
+	UserID      int64      `gorm:"column:user_id;index:idx_api_tokens_user"`
+	Name        string     `gorm:"column:name;size:128"`
+	Prefix      string     `gorm:"column:prefix;size:24"`
+	TokenHash   string     `gorm:"column:token_hash;uniqueIndex:uq_api_tokens_hash;size:64"`
+	SealedToken string     `gorm:"column:sealed_token;type:text"`
+	LastUsedAt  *time.Time `gorm:"column:last_used_at"`
+	ExpiresAt   *time.Time `gorm:"column:expires_at"`
+	Created     time.Time  `gorm:"column:created_at"`
+	RevokedAt   *time.Time `gorm:"column:revoked_at"`
 }
 
 func (apiTokenRow) TableName() string { return "api_tokens" }
@@ -113,6 +116,7 @@ type projectMemberRow struct {
 	ProjectID string     `gorm:"column:project_id;primaryKey:idx_project_members_project;size:64"`
 	UserID    int64      `gorm:"column:user_id;primaryKey:idx_project_members_user"`
 	Role      string     `gorm:"column:role;size:32"`
+	Duties    []string   `gorm:"column:duties;serializer:json;type:json"`
 	Created   *time.Time `gorm:"column:created_at"`
 }
 
@@ -471,6 +475,7 @@ type runPreviewRow struct {
 	EntryFile         string     `gorm:"column:entry_file;size:512"`
 	SPAFallback       bool       `gorm:"column:spa_fallback"`
 	BackendURL        string     `gorm:"column:backend_url;size:1024"`
+	SiteBackends      []byte     `gorm:"column:site_backends;type:longtext"`
 	OwnerRunnerID     string     `gorm:"column:owner_runner_id;size:64"`
 	ScreenshotKey     string     `gorm:"column:screenshot_key;size:1024"`
 	ErrorText         string     `gorm:"column:error_text;type:text"`
@@ -890,16 +895,16 @@ func allModels() []any {
 	return []any{domain.BotUserBinding{}, domain.BotBindingChallenge{}, domain.BotConnection{}, domain.BotConversation{}, domain.BotInteraction{}, notificationBotRow{}, botCredentialRow{}, botNativeSessionRow{}, botPendingDraftRow{}, botChatOriginRow{}, botClarifySessionRow{}, domain.NotificationDelivery{},
 		userRow{}, localAccountRow{}, userConfigRow{}, gitSSHKeyRow{}, gitHTTPCredentialRow{}, authIntegrationRow{}, platformCodeBuddyKeyRow{}, apiTokenRow{}, genericTemplateRow{},
 		insightSourceRow{}, insightExecutionRow{},
-		projectRow{}, projectMemberRow{}, projectJoinRequestRow{}, projectCredentialRow{}, repositoryRow{}, businessDomainRow{}, businessDomainAssignmentRow{},
+		projectRow{}, projectMemberRow{}, projectJoinRequestRow{}, projectCredentialRow{}, projectGitCredentialRow{}, repositoryRow{}, businessDomainRow{}, businessDomainAssignmentRow{},
 		agentRow{}, ruleRow{}, skillRow{}, skillFileRow{}, mcpServerRow{}, mcpFileRow{}, executorRow{},
 		sandboxRow{},
 		workflowRow{}, syncConfigRow{}, scheduleJobRow{}, scheduleJobExecutionRow{}, scheduleJobExecutionStatRow{}, sharedScheduleVersionRow{},
 		issueRow{}, issueCommentRow{}, issueImageRow{}, taskRow{},
-		runAdmissionLockRow{}, runRow{}, runNodeRow{}, runEventRow{}, runTelemetryRow{}, runLogRow{}, runArtifactRow{}, runArtifactBlobRow{}, runArtifactBlobChunk{}, runEvalRow{},
+		runAdmissionLockRow{}, runRow{}, runNodeRow{}, runEventRow{}, runTelemetryRow{}, runLogRow{}, runArtifactRow{}, runArtifactBlobRow{}, runArtifactBlobChunk{}, runArtifactObjectCleanupRow{}, runEvalRow{},
 		runPreviewRow{}, previewSessionRow{}, previewBlobRow{}, WorkspaceCheckpoint{}, workspaceCheckpointChunk{},
 		mrDeliveryStateRow{}, definitionRevisionRow{},
 		runnerRow{}, runnerTaskRow{}, runnerTaskEventRow{}, userRunnerPrefRow{}, userProjectRunnerPrefRow{}, platformRunnerSettingsRow{},
-		assistantSessionRow{}, assistantTaskRow{}, assistantGenerationRow{}, assistantSessionReadRow{}, assistantPreferenceRow{}, assistantDiagnosticsRow{},
+		assistantSessionRow{}, assistantTaskRow{}, assistantGenerationRow{}, assistantSessionReadRow{}, assistantPreferenceRow{}, assistantDiagnosticsRow{}, assistantRunCompletionRow{},
 		chatRoomRow{}, chatMessageRow{},
 		requirementSpaceRow{}, spaceMemberRow{}, spaceArtifactRow{}, spaceArtifactRevisionRow{}, spaceThreadRow{},
 		engineInstanceRow{},

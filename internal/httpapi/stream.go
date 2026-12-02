@@ -349,7 +349,7 @@ func (h *streamHandlers) prepareClarifyRepo(ctx context.Context, repo domain.Rep
 		return cacheDir, true, ""
 	}
 
-	credentials := engine.ResolveClarifyGitCredentials(h.repo, responsibleUserID)
+	credentials := runtime.RunCredentials{GitHTTPCredentials: h.repo.ExecutionGitHTTPCredentials(ctx, repo.ProjectID, responsibleUserID, []string{repo.CloneURL})}
 	prepCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 
