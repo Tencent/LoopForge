@@ -116,7 +116,11 @@ function obsSummaryCostCard(){
 }
 function obsDashboardSeries(kind,points,metric){
   const defs=kind==='delivery'?[[lfT('LOOP 交付','LOOP deliveries'),'sopDelivered'],[lfT('Vibe Coding 交付','Vibe Coding deliveries'),'vibeDelivered']]:kind==='vibe'?[[lfT('会话','Sessions'),'sessions'],[lfT('协作会话','Collaborative sessions'),'collaborativeSessions']]:[[lfT('审批 / 放行','Approved / passed'),'approvals'],[lfT('驳回','Rejected'),'rejections'],[lfT('重试 / 拒绝续跑','Retry / declined'),'retries']];
-  return defs.map(([name,key])=>({name,key,values:points.map(p=>kind==='human'&&metric!=='count'?(p.sopRuns?Number(p[key]||0)*100/p.sopRuns:0):Number(p[key]||0))}));
+  return defs.map(([name,key])=>({name,key,values:points.map(p=>{
+    const value=Number(p[key]||0);
+    if(kind==='human'&&metric!=='count')return p.sopRuns?Math.round(value*1000/p.sopRuns)/10:0;
+    return value;
+  })}));
 }
 function obsDashboardPalette(theme){
   const css=typeof getComputedStyle==='function'?getComputedStyle(document.documentElement):null;
