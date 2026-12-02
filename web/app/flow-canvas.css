@@ -70,6 +70,8 @@ html[data-theme="dark"] #flowView{
 #flowView .fd-ident.open .fd-chev{transform:rotate(180deg)}
 #flowView .fd-meta{display:flex;align-items:center;gap:6px;min-width:0;color:var(--fd-ink-3);font-size:12px;line-height:18px}
 #flowView .fd-meta-main{display:flex;align-items:center;gap:6px;flex:none}
+#flowView .fd-copy-role-notice{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;padding:5px 12px;border-bottom:1px solid var(--fd-line);color:var(--fd-ink);background:var(--fd-surface);font-size:12px}
+#flowView .fd-copy-role-notice[hidden]{display:none}
 #flowView .fd-dotsep{width:3px;height:3px;border-radius:50%;background:var(--fd-ink-4)}
 #flowView .fd-pill{display:inline-flex;align-items:center;gap:5px;height:18px;padding:0 7px;border-radius:9px;font-size:11px;font-weight:600;background:var(--fd-soft);color:var(--fd-ink-3)}
 #flowView .fd-pill .dot{width:6px;height:6px;border-radius:50%;background:currentColor}
@@ -182,6 +184,7 @@ html[data-theme="dark"] #flowView{
 
 /* ---------- stage / canvas ---------- */
 #flowView .fd-stagewrap{--fd-drawer-width:368px;position:relative;flex:1;min-width:0;min-height:0;overflow:hidden}
+#flowView .fd-stagewrap.ai-open{--fd-drawer-width:min(368px,55%)}
 #flowView .fd-canvas{position:absolute;inset:0;min-height:0;overflow:hidden;border:0;border-radius:0;background-color:var(--fd-canvas);background-image:radial-gradient(circle,var(--fd-dot) 1px,transparent 1.2px);background-size:18px 18px;cursor:default;touch-action:none;outline:0}
 #flowView .fd-canvas.panning{cursor:grabbing}
 #flowView .fd-canvas.dragover{box-shadow:inset 0 0 0 2px rgb(var(--fd-accent) / .45)}
@@ -304,9 +307,27 @@ html[data-theme="dark"] #flowView{
 #flowView .fd-stagewrap.check-mode .fd-bl,#flowView .fd-stagewrap.check-mode .fd-minimap{display:none}
 #flowView .flow-check-panel{position:absolute;inset:0;overflow:auto;padding:64px 24px 24px;background:var(--fd-canvas)}
 /* 属性抽屉打开时让出右侧宽度，检查卡片按剩余宽度自适应列数，长文字换行 */
-#flowView .fd-stagewrap.has-drawer .flow-check-panel{right:368px}
+#flowView .fd-stagewrap.has-drawer .flow-check-panel{right:var(--fd-drawer-width)}
 #flowView .flow-check-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr))}
 #flowView .flow-check-item{min-width:0;overflow-wrap:anywhere}
+#flowView .flow-gate-connections{margin:8px 0 10px;display:grid;gap:4px}
+#flowView .flow-gate-connections div{display:grid;grid-template-columns:minmax(5.5em,auto) minmax(0,1fr);gap:10px}
+#flowView .flow-gate-connections dd{margin:0;color:var(--text)}
+#flowView .flow-check-heading{margin-bottom:14px}
+#flowView .flow-check-heading h1{font-size:17px}
+#flowView .flow-check-label{margin:16px 0 10px;font-size:14px}
+
+[data-workflow-readiness]{margin-top:14px;padding:12px;border:1px solid var(--hui-border);border-radius:12px;background:var(--hui-surface);overflow-wrap:anywhere}
+[data-workflow-readiness] h2{margin:0 0 8px;font-size:14px}
+[data-workflow-readiness] :is(p,dl,ul,ol){margin:6px 0}
+[data-workflow-readiness] :is(ul,ol){padding-inline-start:22px}
+[data-workflow-readiness] dl div{display:flex;flex-wrap:wrap;column-gap:12px}
+[data-workflow-readiness] dt,[data-workflow-readiness] small{color:var(--hui-tertiary)}
+[data-workflow-readiness] dd{margin:0}
+[data-workflow-readiness] .sop-readiness-blocker{color:var(--hui-error)}
+[data-workflow-readiness] .sop-readiness-dependencies{display:grid;gap:6px;padding-inline-start:0;list-style:none}
+[data-workflow-readiness] .sop-readiness-dependencies .req-row{flex-wrap:wrap}
+[data-workflow-readiness] summary{cursor:pointer}
 
 /* empty state */
 #flowView .fd-empty{position:absolute;inset:0;z-index:4;display:grid;place-items:center;pointer-events:none}

@@ -88,18 +88,19 @@ type ProviderCredential struct {
 	APIKey   string
 	BaseURL  string
 	Protocol string
-	// Models is the user's saved model catalog for an agent CLI; Cursor
-	// resolves folded families from it (CursorModelID).
+	// Models is the user's saved model catalog, including the metadata used
+	// to resolve Cursor model families and Codex context window overrides.
 	Models []domain.CLIModel
 }
 
 type InvocationOptions struct {
-	RunID           string
-	NodeID          string
-	ResumeSessionID string
-	GateResultPath  string
-	Repositories    []domain.RepositoryContext
-	RunnerLogin     bool
+	RunID              string
+	NodeID             string
+	ResumeSessionID    string
+	GateResultPath     string
+	Repositories       []domain.RepositoryContext
+	RunnerLogin        bool
+	CodexContextWindow int64
 	// ImagePaths are staged, workspace-relative inputs for this invocation.
 	ImagePaths []string
 	// BrowserMCP is resolved on the executing host, never sent to a runner.

@@ -81,10 +81,11 @@ function skillhubCardHTML(item,index){
     :st.state==='update'?skillhubBadge('warn',`有新版本 v${item.version}`,skillhubLamp())
     :`<span class="asset-status">${escapeHTML(item.ownerName||item.namespace||'')}</span>`;
   const noProject=!state.projectFilter;
-  const action=st.state==='update'?`<button type="button" class="button small hui-btn-soft" data-skillhub-update="${index}">${huiIcon('refresh')}更新</button>`
-    :st.state==='installed'?`<span class="asset-card-go">详情${huiIcon('chevron-right')}</span>`
-    :`<button type="button" class="button small hui-btn-soft" data-skillhub-install="${index}"${noProject?' disabled title="请先选择项目"':''}>${huiIcon('plus')}安装</button>`;
-  return `<article class="asset-card skillhub-card" role="link" tabindex="0" data-skillhub-open="${index}" aria-label="查看「${escapeHTML(item.name||item.slug)}」"><div class="asset-card-top"><span class="asset-tile skillhub-tile">${skillhubTile(item.name||item.slug)}</span><div class="asset-card-name"><h3>${escapeHTML(item.name||item.slug)}</h3><code class="asset-mono">${escapeHTML(item.slug)}${item.version?` · v${escapeHTML(item.version)}`:''}</code></div></div><p class="asset-card-desc">${escapeHTML(item.description||'暂无说明')}</p><div class="asset-meta"><span>${huiIcon('download')}${escapeHTML(skillhubCount(item.downloads))}</span><span>${huiIcon('star')}${escapeHTML(skillhubCount(item.stars))}</span>${item.category?`<span>${huiIcon('layers')}${escapeHTML(skillhubCategoryName(item.category))}</span>`:''}${labels}</div><div class="asset-card-foot">${status}${action}</div></article>`;
+  const action=st.state==='update'?`<button type="button" class="button ghost small" data-skillhub-update="${index}">${huiIcon('refresh')}更新</button>`
+    :st.state==='installed'?''
+    :`<button type="button" class="button ghost small" data-skillhub-install="${index}"${noProject?' disabled title="请先选择项目"':''}>${huiIcon('plus')}安装</button>`;
+  const details=`<button type="button" class="button small hui-btn-soft" data-skillhub-details="${index}">${lfT('查看详情','View details')}${huiIcon('chevron-right')}</button>`;
+  return `<article class="asset-card skillhub-card" data-skillhub-open="${index}"><div class="asset-card-top"><span class="asset-tile skillhub-tile">${skillhubTile(item.name||item.slug)}</span><div class="asset-card-name"><h3 data-i18n-skip>${escapeHTML(item.name||item.slug)}</h3><code class="asset-mono">${escapeHTML(item.slug)}${item.version?` · v${escapeHTML(item.version)}`:''}</code></div></div><p class="asset-card-desc"${item.description?' data-i18n-skip':''}>${escapeHTML(item.description||'暂无说明')}</p><div class="asset-meta"><span>${huiIcon('download')}${escapeHTML(skillhubCount(item.downloads))}</span><span>${huiIcon('star')}${escapeHTML(skillhubCount(item.stars))}</span>${item.category?`<span>${huiIcon('layers')}${escapeHTML(skillhubCategoryName(item.category))}</span>`:''}${labels}</div><div class="asset-card-foot">${status}<div class="skillhub-card-actions">${action}${details}</div></div></article>`;
 }
 function skillhubSecurityRows(reports){
   return Object.entries(reports||{}).map(([vendor,r])=>({vendor,status:r?.status||'',text:r?.statusText||r?.status||'未知',url:skillhubSafeURL(r?.reportUrl),safe:!!r?.safe})).sort((a,b)=>a.vendor.localeCompare(b.vendor));
@@ -235,9 +236,8 @@ function bindSkillhubOnce(){
       const items=skillhubState().items;
       const ins=t.closest('[data-skillhub-install]');if(ins){e.stopPropagation();if(!ins.disabled)openSkillhubInstall(items[Number(ins.dataset.skillhubInstall)],ins);return}
       const up=t.closest('[data-skillhub-update]');if(up){e.stopPropagation();const item=items[Number(up.dataset.skillhubUpdate)];const skill=skillhubInstalledSkill(item);if(skill)openSkillhubUpdate(skill,{latest:item.version,opener:up});return}
-      const card=t.closest('[data-skillhub-open]');if(card)openSkillhubDrawer(items[Number(card.dataset.skillhubOpen)],card);
+      const card=t.closest('[data-skillhub-open]');if(card)openSkillhubDrawer(items[Number(card.dataset.skillhubOpen)],card.querySelector('[data-skillhub-details]'));
     });
-    market.addEventListener('keydown',e=>{const card=e.target instanceof Element?e.target.closest('[data-skillhub-open]'):null;if(card&&e.key==='Enter'&&e.target===card){e.preventDefault();openSkillhubDrawer(skillhubState().items[Number(card.dataset.skillhubOpen)],card)}});
   }
   $('#skillhubScrim')?.addEventListener('click',()=>closeSkillhubDrawer());
   $('#skillhubDrawer')?.addEventListener('click',onSkillhubDrawerClick);
@@ -331,13 +331,48 @@ function skillhubDrawerActionHTML(view,st){
   if(view.latest&&st.version!==view.latest)return `${skillhubBadge('warn',`有新版本 v${view.latest}`,skillhubLamp())}${go}<button type="button" class="button primary" data-skillhub-drawer-update>${huiIcon('refresh')}更新</button>`;
   return `${skillhubBadge('success','已是最新版本',huiIcon('check'))}${go}`;
 }
+// Package docs link to sibling files with relative paths. Left alone they
+// resolve against the platform origin and 404, so point them at the package
+// instead; a click opens the file in the 文件 tab.
+const SKILLHUB_PKG_LINK='#skillhub-file=';
+function skillhubResolvePackagePath(base,href){
+  let clean=String(href).split('#')[0].split('?')[0];
+  if(!clean)return null;
+  try{clean=decodeURIComponent(clean)}catch{}
+  const segs=base?base.split('/'):[];
+  for(const seg of clean.split('/')){
+    if(!seg||seg==='.')continue;
+    if(seg==='..'){if(!segs.length)return '';segs.pop();continue}
+    segs.push(seg);
+  }
+  return segs.join('/');
+}
+function skillhubPackageMarkdown(md,docPath){
+  const base=String(docPath||'').split('/').slice(0,-1).join('/');
+  const rewrite=href=>{
+    if(/^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(href))return href;
+    const path=skillhubResolvePackagePath(base,href);
+    return path===null?href:SKILLHUB_PKG_LINK+encodeURIComponent(path);
+  };
+  return String(md||'').split(/(^```[\s\S]*?^```)/m).map((part,i)=>i%2?part:part
+    .replace(/(!?)(\[[^\]\n]*\]\()(<?)([^)\s>]+)/g,(m,bang,open,lt,href)=>bang?m:open+lt+rewrite(href))
+    .replace(/^(\s{0,3}\[[^\]\n]+\]:\s*)(\S+)/gm,(m,head,href)=>head+rewrite(href))).join('');
+}
+function openSkillhubPackageLink(d,path){
+  if(!path)return toast('这个链接指向技能包以外，无法在预览中打开','warn');
+  if(!d.files)return toast('文件列表还在加载，请稍后再试','info');
+  if(!d.files.some(f=>f.path===path))return toast(`技能包里没有 ${path}`,'warn');
+  d.tab='files';
+  const body=$('#skillhubDrawer .skillhub-dbody');if(body)body.scrollTop=0;
+  openSkillhubFile(d,path);
+}
 function skillhubOverviewHTML(d,view){
   const trace=d.evaluation?.available?skillhubTraceScore(d.evaluation.dimensions):null;
   const versionRow=view.versions.find(v=>v.version===d.version);
   const reports=versionRow?.securityReports||(d.version===view.latest?d.detail?.securityReports:null);
   const md=d.skillMd?.content;
   let mdHTML;
-  if(md){const {body}=skillhubSplitFrontMatter(md);mdHTML=`<div class="skillhub-panel skillhub-md markdown-body">${renderMarkdown(body)}</div>`}
+  if(md){const {body}=skillhubSplitFrontMatter(md);mdHTML=`<div class="skillhub-panel skillhub-md markdown-body">${renderMarkdown(skillhubPackageMarkdown(body,d.skillMd?.path||'SKILL.md'))}</div>`}
   else if(d.files&&!d.files.some(f=>/(^|\/)SKILL\.md$/i.test(f.path)))mdHTML='<p class="skillhub-none">该版本没有 SKILL.md</p>';
   else mdHTML='<div class="skillhub-loading">正在加载 SKILL.md…</div>';
   const mdRef=(d.files||[]).find(f=>f.path===d.skillMd?.path);
@@ -367,7 +402,7 @@ function skillhubFilesHTML(d){
   else if(!f.previewable)view=`<p class="skillhub-none">${escapeHTML(f.reason||'不支持预览')}</p>`;
   else{
     const isMd=/\.(md|markdown)$/i.test(f.path);
-    if(isMd&&d.fileMode==='preview'){const {front,body}=skillhubSplitFrontMatter(f.content);view=`<div class="skillhub-md markdown-body">${front?`<pre class="skillhub-front">${escapeHTML(front)}</pre>`:''}${renderMarkdown(body)}</div>`}
+    if(isMd&&d.fileMode==='preview'){const {front,body}=skillhubSplitFrontMatter(f.content);view=`<div class="skillhub-md markdown-body">${front?`<pre class="skillhub-front">${escapeHTML(front)}</pre>`:''}${renderMarkdown(skillhubPackageMarkdown(body,f.path))}</div>`}
     else view=`<pre class="skillhub-code">${highlightCode(f.content||'',skillFileLang(f.path))}</pre>`;
   }
   const isMd=/\.(md|markdown)$/i.test(d.filePath||'');
@@ -404,6 +439,8 @@ function renderSkillhubDrawer(){
 }
 function onSkillhubDrawerClick(e){
   const d=state.skillhubDrawer,t=e.target instanceof Element?e.target:null;if(!d||!t)return;
+  const pkg=t.closest('a[href*="#skillhub-file="]');
+  if(pkg){e.preventDefault();let path='';try{path=decodeURIComponent(pkg.getAttribute('href').split(SKILLHUB_PKG_LINK)[1]||'')}catch{}openSkillhubPackageLink(d,path);return}
   if(t.closest('[data-skillhub-close]'))return closeSkillhubDrawer();
   const tab=t.closest('[data-skillhub-tab]');if(tab){d.tab=tab.dataset.skillhubTab;const body=$('#skillhubDrawer .skillhub-dbody');if(body)body.scrollTop=0;renderSkillhubDrawer();return}
   const file=t.closest('[data-skillhub-file]');if(file){openSkillhubFile(d,file.dataset.skillhubFile);return}

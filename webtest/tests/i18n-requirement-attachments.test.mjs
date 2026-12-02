@@ -29,14 +29,14 @@ test('English mode translates the requirement attachment copy and its server err
   const window = await englishPage();
   const html = await readFile(path.join(WEB_ROOT, 'index.html'), 'utf8');
   const composer = await readFile(path.join(WEB_ROOT, 'app/composer.js'), 'utf8');
-  const copy = ['添加附件', '需求附件', '填写需求描述或添加附件', '无法添加空文件', '每条需求最多添加 8 个附件', '单个附件最多 10 MB，合计最多 20 MB', '附件只能随新需求一起保存到平台'];
+  const copy = ['添加附件', '需求附件', '请填写标题、描述或添加附件', '无法添加空文件', '每条需求最多添加 8 个附件', '单个附件最多 10 MB，合计最多 20 MB', '附件只能随新需求一起保存到平台'];
   for (const text of copy.slice(0, 3)) assert.ok(html.includes(text), `index.html no longer shows ${text}`);
   for (const text of copy.slice(3, 6)) assert.ok(composer.includes(`'${text}'`), `composer.js no longer shows ${text}`);
   for (const text of [...copy, ...await attachmentServerErrors()]) {
     assert.doesNotMatch(window.lfTranslate(text), HAN, text);
   }
   assert.equal(window.lfTranslate('添加附件'), 'Add attachment');
-  assert.equal(window.lfTranslate('填写需求描述或添加附件'), 'Describe the requirement or add an attachment');
+  assert.equal(window.lfTranslate('请填写标题、描述或添加附件'), 'Enter a title or description, or add an attachment');
   assert.equal(window.lfTranslate('每条需求最多添加 8 个附件'), 'Up to 8 attachments per requirement');
   // A file name the user picked stays as written.
   assert.equal(window.lfTranslate('移除附件 设计稿.pdf'), 'Remove attachment 设计稿.pdf');

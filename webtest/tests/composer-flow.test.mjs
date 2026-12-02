@@ -93,7 +93,7 @@ test('the composer gates on the description and creates an undispatched issue wi
   assert.equal($('#reqSteps'), null, 'there is no step bar any more');
   assert.equal($('#reqCreate').disabled, true);
   assert.equal($('#reqCreateChat').disabled, true);
-  assert.equal($('#reqCreate').title, '填写需求描述或添加附件');
+  assert.equal($('#reqCreate').title, '请填写标题、描述或添加附件');
   assert.match($('#reqRepoChipLabel').textContent, /仓库 atlas-web/);
   assert.ok(!$('#reqRepository').textContent.includes('已全部选择'));
   assert.equal($('#reqTargetTAPDHint').textContent, '未配置');

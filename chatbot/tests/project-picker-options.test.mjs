@@ -36,6 +36,12 @@ test("unjoined projects carry the section and no description", () => {
   assert.equal(a.unavailable, undefined);
 });
 
+test("only a selected project the user can access is pinned above other options", () => {
+  const projects = [joined("a"), unjoined("b"), joined("c")];
+  assert.deepEqual(projectPickerOptions(projects, user, null, "c").map(option => option.id), ["c", "", "a", "b"]);
+  assert.deepEqual(projectPickerOptions(projects, user, null, "b").map(option => option.id), ["", "a", "c", "b"]);
+});
+
 test("platform admins see no unjoined section", () => {
   const options = projectPickerOptions(
     [unjoined("a"), unjoined("b")],

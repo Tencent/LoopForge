@@ -7,6 +7,9 @@ function hydrateReqIcons(root){
 function reqDescription(){
   return ($('#chatInput')?.value||'').trim();
 }
+function reqTitle(){
+  return ($('#reqTitle')?.value||'').trim();
+}
 const reqImageTypes=new Set(['image/png','image/jpeg','image/webp','image/gif']);
 const reqAttachments=[];
 
@@ -120,6 +123,31 @@ function fillReqWorkflow(preferred){
   if(selected)select.value=selected;
   window.enhanceSelect?.(select)?.refresh?.();
 }
+function renderReqWorkflowPreview(){
+  const preview=$('#reqWorkflowPreview');
+  if(!preview)return;
+  const id=selectedReqWorkflowId();
+  const workflow=(state.data?.workflows||[]).find(item=>item.id===id);
+  preview.hidden=!workflow;
+  const host=preview.querySelector('[data-req-workflow-content]');
+  if(!workflow||!preview.open){
+    host.replaceChildren();
+    return;
+  }
+  const repositories=reqProjectRepositories(),selected=selectedReqRepositoryIds();
+  const checks=selected.length?selected:[''];
+  const artifacts=sopDeclaredArtifacts(workflow);
+  host.innerHTML=`<h3>${lfT('流程步骤','Workflow steps')}</h3>${workflowStepsHTML(workflow)}
+    <h3>${lfT('已声明产物','Declared artifacts')}</h3>
+    ${artifacts.length?`<ul>${artifacts.map(({name})=>`<li>${escapeHTML(name)}</li>`).join('')}</ul>`:`<p>${lfT('所选流程没有显式声明产物。','This workflow has no declared artifacts.')}</p>`}
+    ${checks.map(()=>'<div class="sop-readiness req-workflow-check" data-req-workflow-check></div>').join('')}`;
+  host.querySelectorAll('[data-req-workflow-check]').forEach((check,index)=>{
+    const repositoryId=checks[index];
+    const repo=repositories.find(item=>item.id===repositoryId);
+    const heading=checks.length>1?lfT(`运行条件 · ${repo?.name||repositoryId}`,`Run requirements · ${repo?.name||repositoryId}`):undefined;
+    void renderWorkflowStartPreflight(check,workflow,{projectId:state.projectFilter,repositoryId,hideSteps:true,heading});
+  });
+}
 function reqUsesSOP(){
   return state.reqDelivery!=='none'&&runnableWorkflowOptions().length>0;
 }
@@ -141,6 +169,7 @@ function renderReqDelivery(){
   if(hint)hint.textContent=hasSOP?'按选定的 LOOP 流程跑，可手动或定时触发':'当前项目还没有可运行的 LOOP';
   const field=$('#reqWorkflowField');
   if(field)field.hidden=delivery!=='sop';
+  renderReqWorkflowPreview();
   hydrateReqIcons($('#reqDelivery'));
 }
 function setReqDelivery(delivery){
@@ -165,6 +194,7 @@ function setReqRepositoryIds(ids){
   const known=new Set(reqProjectRepositories().map(r=>r.id));
   host.dataset.ids=JSON.stringify([...new Set((ids||[]).filter(id=>known.has(id)))]);
   renderReqRepositoryPicker();
+  renderReqWorkflowPreview();
   persistRequirementComposer();
 }
 function renderReqRepositoryPicker(){
@@ -248,7 +278,8 @@ function reqFooterNote(){
 }
 function renderReqFooter(){
   const creating=!!state.reqCreating;
-  const reason=reqDescription()||reqAttachments.length?'':'填写需求描述或添加附件';
+  const reason=reqTitle()||reqDescription()||reqAttachments.length?'':'请填写标题、描述或添加附件';
+  $('#reqTitle').readOnly=creating;
   $('#chatInput').readOnly=creating;
   if($('#reqAttach'))$('#reqAttach').disabled=creating;
   $$('#reqAttachments button').forEach(button=>{button.disabled=creating});
@@ -304,6 +335,10 @@ function onReqDescriptionInput(){
   renderReqFooter();
   persistRequirementComposer();
 }
+function onReqTitleInput(){
+  renderReqFooter();
+  persistRequirementComposer();
+}
 function onReqBaseBranchInput(){
   renderReqRepoChip();
   persistRequirementComposer();
@@ -315,7 +350,7 @@ function requirementComposerBusy(){
   return !!state.reqCreating;
 }
 function requirementComposerDirty(){
-  return requirementComposerBusy()||!!reqDescription()||reqAttachments.length>0;
+  return requirementComposerBusy()||!!(reqTitle()||reqDescription()||reqAttachments.length);
 }
 function persistRequirementComposer(){
   const modal=$('#requirementModal');
@@ -327,6 +362,7 @@ function persistRequirementComposer(){
   const draft={
     open:requirementComposerOpen(),
     projectId:currentProject()?.id||'',
+    title:$('#reqTitle')?.value||'',
     input:$('#chatInput')?.value||'',
     target:state.reqTarget||'local',
     delivery:reqUsesSOP()?'sop':'none',
@@ -342,7 +378,8 @@ function clearRequirementComposer(){
 }
 function resetRequirementComposer(){
   Object.assign(state,{reqCreating:'',reqTarget:'local',reqDelivery:'sop'});
-  ['#reqBaseBranch','#chatInput'].forEach(id=>{const el=$(id);if(el)el.value=''});
+  const preview=$('#reqWorkflowPreview');if(preview)preview.open=false;
+  ['#reqBaseBranch','#reqTitle','#chatInput'].forEach(id=>{const el=$(id);if(el)el.value=''});
   reqAttachments.splice(0).forEach(({url})=>{if(url)URL.revokeObjectURL(url)});
   renderReqAttachments();
   setReqPreview(false);
@@ -366,6 +403,7 @@ function applyRequirementComposerDraft(raw){
   renderReqRepoChip();
   fillReqWorkflow(raw.workflowId||raw.playbookId);
   renderReqDelivery();
+  const title=$('#reqTitle');if(title)title.value=typeof raw.title==='string'?raw.title:'';
   const input=$('#chatInput');if(input)input.value=raw.input||'';
   renderReqTarget();
   updateReqCharCount();
@@ -395,7 +433,7 @@ function openRequirementWizard(){
   clearRequirementComposer();
   $('#requirementModal').classList.add('open');
   persistRequirementComposer();
-  setTimeout(()=>$('#chatInput').focus(),0);
+  setTimeout(()=>$('#reqTitle').focus(),0);
 }
 function parseClarifyPayload(data){
   if(data?.parsed && typeof data.parsed==='object') return normalizeClarifyParsed(data.parsed);
@@ -422,7 +460,7 @@ function clarifyToolLabel(tool){
 function collectRequirementDraft(){
   const description=reqDescription();
   const first=(description.split('\n').map(l=>l.trim()).find(Boolean)||'').replace(/^#{1,6}\s+/,'');
-  return {title:first.slice(0,80),description};
+  return {title:Array.from(reqTitle()||first).slice(0,80).join(''),description};
 }
 function rememberIssue(saved, prevId){
   if(!saved||!saved.id)return saved;
@@ -459,7 +497,7 @@ async function createIssueFromChat(target,mode){
   const toChat=mode==='chat';
   if(target!=='local'&&target!=='tapd')return toast('请选择平台或 TAPD');
   const draft=collectRequirementDraft();
-  if(!draft.description&&!reqAttachments.length){$('#chatInput')?.focus();return toast('填写需求描述或添加附件')}
+  if(!draft.title&&!draft.description&&!reqAttachments.length){$('#reqTitle')?.focus();return toast('请填写标题、描述或添加附件')}
   if(target==='tapd'&&!projectTAPDReady())return toast('当前项目未配置 TAPD');
   if(state.reqCreating)return toast('正在建单，请勿重复点击');
   const useSOP=reqUsesSOP();
