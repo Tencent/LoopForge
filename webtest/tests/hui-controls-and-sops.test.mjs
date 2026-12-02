@@ -78,6 +78,23 @@ test('HuiUpload enhances file inputs, validates drag/drop, lists files, and clea
   app.window.HuiUpload.destroy(folderInput);
 });
 
+test('HuiDate keeps the calendar keyboard focus after a programmatic value update', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const input = app.document.createElement('input');
+  input.type = 'date';
+  input.value = '2026-10-05';
+  app.document.body.append(input);
+  const picker = app.window.HuiDate.enhance(input);
+  picker.open();
+  assert.equal(app.document.activeElement.dataset.date, '2026-10-05');
+
+  input.value = '2026-10-08';
+  assert.equal(app.document.activeElement.dataset.date, '2026-10-05');
+  app.document.activeElement.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  assert.equal(app.document.activeElement.dataset.date, '2026-10-06');
+});
+
 test('HuiDate opens calendar, navigates months and keyboard grid, selects today/clear, and destroys', async (t) => {
   const app = await loadApp();
   t.after(app.close);
