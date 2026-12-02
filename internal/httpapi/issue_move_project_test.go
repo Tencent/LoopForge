@@ -46,7 +46,7 @@ func TestIssueEditMoveToAnotherProjectRenumbersAndLogs(t *testing.T) {
 		t.Fatalf("moved requirement must become PB-3, got %s-%d", moved.ProjectID, moved.Number)
 	}
 	last := moved.Operations[len(moved.Operations)-1]
-	if last.Action != "update" || last.Detail != "移到其他项目" {
+	if last.Action != "update" || len(last.Changes) != 1 || last.Changes[0].Field != "项目" || last.Changes[0].Before != "pa" || last.Changes[0].After != "pb" {
 		t.Fatalf("move not logged: %+v", moved.Operations)
 	}
 	if stored, _ := st.Issue(resident.ID); stored.Number != 2 {

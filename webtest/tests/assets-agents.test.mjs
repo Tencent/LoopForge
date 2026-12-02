@@ -93,7 +93,9 @@ test('sandbox form saves Docker limits and privilege and clears them when omitte
   form.elements.name.value = 'Docker sandbox';
   form.elements.environment.value = '{"CI":"1"}';
   form.elements.dockerfileContent.value = 'FROM node:22\nCOPY packages.txt /tmp/\n';
-  form.elements.dockerfileFiles.value = '{"packages.txt":"git"}';
+  form.querySelector('[data-context-add]').click();
+  form.querySelector('[data-context-path]').value = 'packages.txt';
+  form.querySelector('[data-context-content]').value = 'git';
   form.elements.cpuCores.value = '1.25';
   form.elements.memoryMiB.value = '1536';
   form.elements.storageMiB.value = '8192';
@@ -149,6 +151,18 @@ test('sandbox form saves Docker limits and privilege and clears them when omitte
   assert.equal(cleared.memoryMiB, undefined);
   assert.equal(cleared.storageMiB, undefined);
 
+  assert.equal(form.elements.dependencyCache.disabled, true, 'a read-only root cannot use the cache');
+  form.elements.readOnlyRootFS.click();
+  assert.equal(form.elements.dependencyCache.disabled, false);
+  form.elements.dependencyCache.click();
+  form.requestSubmit();
+  await settle(2);
+  const cached = app.router.calls.filter((c) => c.path === '/api/sandboxes' && c.method === 'PUT').at(-1).body;
+  assert.equal(cached.dependencyCache, true);
+  form.elements.privileged.click();
+  assert.equal(form.elements.dependencyCache.checked, false, 'enabling privilege clears the cache');
+  assert.equal(form.elements.dependencyCache.disabled, true);
+
   app.evaluate(`state.selectedAsset='__new__';state.assetDetailKey='';renderAssets()`);
   form = app.document.querySelector('#assetForm');
   form.elements.cpuCores.value = '0.001';
@@ -171,6 +185,7 @@ test('sandbox form saves Docker limits and privilege and clears them when omitte
   assert.equal(native.memoryMiB, undefined);
   assert.equal(native.storageMiB, undefined);
   assert.equal(native.privileged, undefined);
+  assert.equal(native.dependencyCache, undefined);
 
   app.evaluate(`
     state.data.sandboxes.push({id:'shared-docker',name:'Shared Docker',projectId:'other-project',shared:true,driver:'docker',privileged:true});

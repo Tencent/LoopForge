@@ -168,6 +168,15 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			}
 			items = visible
 		}
+		// The list keeps the compact audit summaries. Full field values are
+		// only needed by the detail drawer.
+		for index := range items {
+			operations := slices.Clone(items[index].Operations)
+			for op := range operations {
+				operations[op].Changes = nil
+			}
+			items[index].Operations = operations
+		}
 		if _, ok := c.GetQuery("limit"); !ok {
 			views, err := h.issueDeletionViews(items)
 			if err != nil {
@@ -226,6 +235,7 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			return
 		}
 		v := req.Issue
+		v.Operations = nil
 		branchesProvided := v.RepositoryBranches != nil
 		existing, found := h.repo.Issue(v.ID)
 		// Only a conversation workspace records which conversation created a
@@ -361,8 +371,8 @@ func (h issuesHandlers) issues(c *gin.Context) {
 		}
 		if !found {
 			h.recordIssueOperation(c, &v, "create", "创建需求")
-		} else if detail := issueChangeDetail(existing, v); detail != "" {
-			h.recordIssueOperation(c, &v, "update", detail)
+		} else if detail, changes := issueChangeDetail(existing, v); len(changes) != 0 {
+			h.recordIssueOperation(c, &v, "update", detail, changes...)
 		}
 		var err error
 		if len(files) > 0 {
@@ -480,6 +490,7 @@ var issueRoutes = map[string]issueRoute{
 	"/api/issues/:id/requirement":         {handle: issuesHandlers.issueRequirement, methods: []string{http.MethodGet}},
 	"/api/issues/:id/sops":                {handle: issuesHandlers.issueSOPs, methods: []string{http.MethodGet, http.MethodPut}},
 	"/api/issues/:id/dispatch":            {handle: issuesHandlers.dispatchIssueRoute, methods: []string{http.MethodPost}},
+	"/api/issues/:id/dispatch-preflight":  {handle: issuesHandlers.dispatchIssueRoute, methods: []string{http.MethodPost}},
 }
 
 func (h issuesHandlers) issue(c *gin.Context) {
@@ -549,13 +560,13 @@ func actorLabel(user *auth.User) (string, int64) {
 // recordIssueOperation appends one audit entry. Actor is always the platform
 // account whose permissions were used; a call made for a chat turn also
 // records the IM sender that asked for it (see botChatActor).
-func (h issuesHandlers) recordIssueOperation(c *gin.Context, issue *domain.Issue, action, detail string) {
+func (h issuesHandlers) recordIssueOperation(c *gin.Context, issue *domain.Issue, action, detail string, changes ...domain.IssueFieldChange) {
 	if issue == nil {
 		return
 	}
 	user, _ := h.requestUser(c.Request, true)
 	actor, id := actorLabel(user)
-	op := domain.IssueOperation{Actor: actor, ActorUserID: id, Action: action, Detail: detail}
+	op := domain.IssueOperation{Actor: actor, ActorUserID: id, Action: action, Detail: detail, Changes: changes}
 	if chat, ok := botChatActorFrom(c.Request.Context()); ok {
 		op.ActorChannel, op.ActorSender, op.ActorSenderName = chat.Channel, chat.SenderID, chat.SenderName
 	}
@@ -601,48 +612,126 @@ func issueStatusName(status string) string {
 	}
 }
 
-func issueChangeDetail(before, after domain.Issue) string {
+func issueChangeDetail(before, after domain.Issue) (string, []domain.IssueFieldChange) {
 	var parts []string
-	if before.ProjectID != after.ProjectID && after.ProjectID != "" {
-		// A move also renumbers the requirement in the target project.
-		parts = append(parts, "移到其他项目")
+	var changes []domain.IssueFieldChange
+	change := func(label, from, to string) {
+		if from == to {
+			return
+		}
+		changes = append(changes, issueFieldChange(label, from, to))
+		if label == "描述" {
+			from, to = issueDescriptionChanges(from, to)
+		}
+		if from == "" {
+			from = "未设置"
+		}
+		if to == "" {
+			to = "清除"
+		}
+		parts = append(parts, fmt.Sprintf("%s %s → %s", label, clipRunText(from, 240), clipRunText(to, 240)))
+	}
+	assignee := func(issue domain.Issue) string {
+		if issue.AssigneeUserID > 0 {
+			return "用户 " + strconv.FormatInt(issue.AssigneeUserID, 10)
+		}
+		return issue.AssigneeID
+	}
+	branch := func(name string) string {
+		if name == "" {
+			return "自动新建"
+		}
+		return name
 	}
 	if before.Status != after.Status && after.Status != "" {
-		parts = append(parts, "状态 "+issueStatusName(before.Status)+" → "+issueStatusName(after.Status))
+		change("状态", issueStatusName(before.Status), issueStatusName(after.Status))
 	}
-	if strings.TrimSpace(before.Title) != strings.TrimSpace(after.Title) && strings.TrimSpace(after.Title) != "" {
-		parts = append(parts, "标题")
-	}
-	if strings.TrimSpace(before.Description) != strings.TrimSpace(after.Description) {
-		parts = append(parts, "描述")
-	}
-	if before.AssigneeUserID != after.AssigneeUserID || before.AssigneeID != after.AssigneeID {
-		parts = append(parts, "责任人")
-	}
-	if before.WorkflowID != after.WorkflowID && after.WorkflowID != "" {
-		parts = append(parts, "关联 LOOP")
-	}
-	if before.TapdID != after.TapdID {
-		if after.TapdID == "" {
-			parts = append(parts, "清除统计关联 TAPD ID")
-		} else {
-			parts = append(parts, "统计关联 TAPD ID "+after.TapdID)
-		}
-	}
-	if before.BaseBranch != after.BaseBranch {
-		if after.BaseBranch == "" {
-			parts = append(parts, "工作分支改为自动新建")
-		} else {
-			parts = append(parts, "继续已有工作分支 "+after.BaseBranch)
-		}
+	change("标题", strings.TrimSpace(before.Title), strings.TrimSpace(after.Title))
+	change("描述", strings.TrimSpace(before.Description), strings.TrimSpace(after.Description))
+	change("责任人", assignee(before), assignee(after))
+	change("关联 LOOP", before.WorkflowID, after.WorkflowID)
+	change("统计关联 TAPD ID", before.TapdID, after.TapdID)
+	change("继续开发分支", branch(before.BaseBranch), branch(after.BaseBranch))
+	if !slices.Equal(before.RepositoryIDs, after.RepositoryIDs) || before.RepositoryID != after.RepositoryID {
+		change("代码仓库", strings.Join(issueAuditRepositoryIDs(before), "、"), strings.Join(issueAuditRepositoryIDs(after), "、"))
 	}
 	if !maps.Equal(before.RepositoryBranches, after.RepositoryBranches) {
-		parts = append(parts, "各仓库继续开发分支")
+		branches := make(map[string]string)
+		maps.Copy(branches, before.RepositoryBranches)
+		maps.Copy(branches, after.RepositoryBranches)
+		for _, repository := range slices.Sorted(maps.Keys(branches)) {
+			change("工作分支（"+repository+"）", branch(before.RepositoryBranches[repository]), branch(after.RepositoryBranches[repository]))
+		}
 	}
-	if before.Priority != after.Priority && after.Priority != "" {
-		parts = append(parts, "优先级")
+	change("优先级", before.Priority, after.Priority)
+	change("项目", before.ProjectID, after.ProjectID)
+	if before.AutomationState != after.AutomationState {
+		state := func(value string) string {
+			if value == "ignored" {
+				return "不参与"
+			}
+			return "参与"
+		}
+		change("定时 LOOP", state(before.AutomationState), state(after.AutomationState))
 	}
-	return strings.Join(parts, "、")
+	return strings.Join(parts, "\n"), changes
+}
+
+func issueFieldChange(field, before, after string) domain.IssueFieldChange {
+	const maxRunes = 4096
+	oldRunes, newRunes := []rune(before), []rune(after)
+	if len(oldRunes) <= maxRunes && len(newRunes) <= maxRunes {
+		return domain.IssueFieldChange{Field: field, Before: before, After: after}
+	}
+	prefix := issueChangePrefix(oldRunes, newRunes)
+	// Keep the changed portion in the excerpt even when a large, common
+	// Markdown prefix would fill the whole preview.
+	start := max(0, prefix-80)
+	excerpt := func(value []rune) string {
+		return string(value[start:min(start+maxRunes, len(value))])
+	}
+	return domain.IssueFieldChange{Field: field, Before: excerpt(oldRunes), After: excerpt(newRunes), Truncated: true}
+}
+
+func issueChangePrefix(before, after []rune) int {
+	limit := min(len(before), len(after))
+	prefix := 0
+	for prefix < limit && before[prefix] == after[prefix] {
+		prefix++
+	}
+	return prefix
+}
+
+func issueAuditRepositoryIDs(issue domain.Issue) []string {
+	if len(issue.RepositoryIDs) == 0 && issue.RepositoryID != "" {
+		return []string{issue.RepositoryID}
+	}
+	return issue.RepositoryIDs
+}
+
+func issueDescriptionChanges(before, after string) (string, string) {
+	if before == after {
+		return "", ""
+	}
+	oldRunes, newRunes := []rune(before), []rune(after)
+	limit := min(len(oldRunes), len(newRunes))
+	prefix := issueChangePrefix(oldRunes, newRunes)
+	suffix := 0
+	for suffix < limit-prefix && oldRunes[len(oldRunes)-suffix-1] == newRunes[len(newRunes)-suffix-1] {
+		suffix++
+	}
+	quote := func(runes []rune) string {
+		changed := runes[prefix : len(runes)-suffix]
+		if len(changed) == 0 {
+			return "空"
+		}
+		value := string(changed[:min(len(changed), 180)])
+		if len(changed) > 180 {
+			value += "…"
+		}
+		return strconv.Quote(value)
+	}
+	return quote(oldRunes), quote(newRunes)
 }
 
 // promoteClarifiedIssueTodo 澄清完成后，把尚未进入业务流转的需求归入「待处理」（todo）。
@@ -665,18 +754,26 @@ func appendClarificationDescription(description, summary string) string {
 		return description
 	}
 	block := clarificationHeading + "\n\n" + summary
-	desc := strings.TrimRight(description, " \t\n")
-	// Descriptions written before the rename still carry the old heading; replace
-	// that block too so a re-clarified issue keeps a single conclusion.
-	for _, heading := range []string{clarificationHeading, legacyClarificationHeading} {
-		if i := strings.Index(desc, heading); i >= 0 {
-			desc = strings.TrimRight(desc[:i], " \t\n")
-		}
-	}
+	desc, _ := splitClarificationDescription(description)
+	desc = strings.TrimRight(desc, " \t\r\n")
 	if desc == "" {
 		return block
 	}
 	return desc + "\n\n" + block
+}
+
+// splitClarificationDescription finds the generated conclusion, including the
+// heading used before the rename. The conclusion is stored at the end.
+func splitClarificationDescription(description string) (body, summary string) {
+	offset := 0
+	for line := range strings.SplitAfterSeq(description, "\n") {
+		heading := strings.TrimRight(line, " \t\r\n")
+		if heading == clarificationHeading || heading == legacyClarificationHeading {
+			return strings.TrimRight(description[:offset], " \t\r\n"), strings.TrimSpace(description[offset+len(line):])
+		}
+		offset += len(line)
+	}
+	return description, ""
 }
 
 func clarificationComment(issue domain.Issue, summary string) string {

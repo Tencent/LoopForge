@@ -503,7 +503,9 @@ func (r *IssuesRepo) Comments(issueID string) []domain.IssueComment {
 }
 
 func (r *IssuesRepo) PutComment(v domain.IssueComment) error {
-	v.CreatedAt = time.Now().UTC()
+	if v.CreatedAt.IsZero() {
+		v.CreatedAt = time.Now().UTC()
+	}
 	return upsert(r.DB, "issue_comments", map[string]any{
 		"id": v.ID, "issue_id": v.IssueID, "payload": mustJSON(v), "created_at": timePtr(v.CreatedAt),
 	})

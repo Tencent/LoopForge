@@ -9,8 +9,9 @@ import "./model-picker.css";
 const unavailable = (model) => !!(model.disabled || model.unavailable);
 const menuWidth = 240;
 
-export default function ModelPicker({ models, value, label, open: requestedOpen, disabled = false, onOpenChange, onSelect, onCustomModel }) {
-  const open = requestedOpen && !disabled;
+export default function ModelPicker({ models, value, label, open: requestedOpen, disabled = false, onOpenChange, onSelect, onCustomModel, credentialSource, credentialAction }) {
+  const canOpen = !disabled && (models.length > 0 || !!onCustomModel || !!credentialAction);
+  const open = requestedOpen && canOpen;
   const trigger = useRef(null);
   const panel = useRef(null);
   const search = useRef(null);
@@ -173,7 +174,7 @@ export default function ModelPicker({ models, value, label, open: requestedOpen,
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={presence.mounted ? identity : undefined}
-        disabled={disabled || (!models.length && !manual)}
+        disabled={!canOpen}
         onClick={() => onOpenChange(!open)}
         onKeyDown={(event) => {
           if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -225,14 +226,29 @@ export default function ModelPicker({ models, value, label, open: requestedOpen,
                 <ModelProviderIcon model={model} size={18} />
                 <span className="model-option-copy">
                   <strong>{model.name || model.id}</strong>
-                  {[model.family, model.credits].some((item) => item !== undefined && item !== null && String(item).trim()) ? <small>{[model.family, model.credits].filter((item) => item !== undefined && item !== null && String(item).trim()).join(" · ")}</small> : null}
+                  <ModelOptionMetadata model={model} credentialSource={unavailable(model) ? "" : credentialSource} />
                 </span>
                 <span className="model-option-check">{model.id === value ? <HarnessIcon name="check" size={14} motion="once" /> : null}</span>
               </button>
-            )) : <p className="model-picker-empty" role="status">没有匹配的模型</p>}
+            )) : models.length || !credentialAction?.hint ? <p className="model-picker-empty" role="status">{models.length ? "没有匹配的模型" : "暂时没有可用模型"}</p> : null}
           </div>
+          {credentialAction ? (
+            <div className="model-credential-footer">
+              {credentialAction.hint ? <p>{credentialAction.hint}</p> : null}
+              <button type="button" role="menuitem" onClick={() => {
+                callbacks.current.onOpenChange(false);
+                credentialAction.run();
+              }}>{credentialAction.label}</button>
+            </div>
+          ) : null}
         </div>, document.body,
       ) : null}
     </div>
   );
+}
+
+function ModelOptionMetadata({ model, credentialSource }) {
+  const text = [model.family, model.credits, credentialSource]
+    .filter((item) => item !== undefined && item !== null && String(item).trim()).join(" · ");
+  return text ? <small>{text}</small> : null;
 }

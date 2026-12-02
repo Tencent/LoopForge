@@ -30,6 +30,9 @@ func (h *assistantHandlers) botExecutionUser(bot domain.NotificationBot, senderI
 	if !ok {
 		return user, errors.New("绑定的平台账号不可用")
 	}
+	if user.Disabled() {
+		return user, errors.New("绑定的平台账号已停用")
+	}
 	project, ok := h.repo.Project(current.ProjectID)
 	if !ok {
 		return user, errors.New("Bot 项目不存在")
