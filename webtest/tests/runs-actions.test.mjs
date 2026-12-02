@@ -267,18 +267,20 @@ test('run helpers merge streams and format timing, output, logs, telemetry, prev
   await app.evaluate(`editPreviewBackend(state.activeRun)`);
   assert.equal(app.evaluate(`state.runPreview.backendUrl`), 'https://new-api.example');
   assert.equal(await app.evaluate(`resolvePreviewSessionURL('https://preview.example/probe')`), 'https://preview.example/probe');
-  // A same-port protocol flip can never succeed: one TCP port serves one
-  // protocol, so probing https on the preview session's own port only logs a
-  // failed request on http deployments (including the e2e default :8090).
-  // The session URL must resolve directly, with no speculative fetch at all.
+  // One TCP port serves one protocol, but only the panel's own origin is
+  // known to speak this page's protocol: another port on this host may still
+  // serve TLS, so the flip stays worth probing here. (The panel's own :8090
+  // origin skips the probe — see the dedicated test below.)
   const callsBeforeProbe = app.router.calls.length;
   assert.equal(await app.evaluate(`resolvePreviewSessionURL('http://127.0.0.1:8090/preview/token/')`),
-    'http://127.0.0.1:8090/preview/token/');
-  assert.equal(app.router.calls.length, callsBeforeProbe);
+    'https://127.0.0.1:8090/preview/token/');
+  assert.ok(app.router.calls.length > callsBeforeProbe);
   // Port 80 flips to 443, the one probe that can succeed; it stays speculative.
   const httpsProbe = await app.evaluate(`resolvePreviewSessionURL('http://127.0.0.1:80/preview/token/')`);
   assert.equal(httpsProbe, 'https://127.0.0.1/preview/token/');
   assert.ok(app.router.calls.length > callsBeforeProbe);
+  assert.equal(app.router.calls.at(-1).url.protocol, 'https:');
+
   assert.equal(app.router.calls.at(-1).url.protocol, 'https:');
 
   app.router.get('/api/runs/run-x', { ...app.evaluate('structuredClone(state.activeRun)'), status: 'cancelled' });
@@ -354,6 +356,28 @@ test('run helpers merge streams and format timing, output, logs, telemetry, prev
   `);
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(app.evaluate(`state.activeRun.id`), 'run-select');
+});
+
+test('preview session URL probing skips only the panel\'s own origin', async (t) => {
+  const app = await loadApp({ origin: 'http://127.0.0.1:8090' });
+  t.after(app.close);
+  // The e2e panel serves plain http on its own :8090, so a protocol flip on
+  // that exact origin can never answer: resolve directly, no probe at all.
+  const before = app.router.calls.length;
+  assert.equal(await app.evaluate(`resolvePreviewSessionURL('http://127.0.0.1:8090/preview/token/')`),
+    'http://127.0.0.1:8090/preview/token/');
+  assert.equal(app.router.calls.length, before);
+  // A cross-host public URL that kept its port may serve only TLS — the
+  // AGENTFLOW_PREVIEW_PUBLIC_URL=https://host:port deployment: probing is the
+  // only signal, and it must resolve to the https address.
+  assert.equal(await app.evaluate(`resolvePreviewSessionURL('http://preview.example.com:8090/preview/token/')`),
+    'https://preview.example.com:8090/preview/token/');
+  assert.ok(app.router.calls.length > before);
+  assert.equal(app.router.calls.at(-1).url.protocol, 'https:');
+  // Another port on this host may serve TLS too: keep probing it as well.
+  assert.equal(await app.evaluate(`resolvePreviewSessionURL('http://127.0.0.1:9443/preview/token/')`),
+    'https://127.0.0.1:9443/preview/token/');
+  assert.ok(app.router.calls.length > before);
 });
 
 test('run activation waits for workspace restoration, deduplicates intent, and freezes expected node state', async (t) => {

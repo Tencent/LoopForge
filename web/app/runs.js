@@ -1593,13 +1593,15 @@ async function resolvePreviewSessionURL(rawUrl){
     const httpsCandidate=previewCandidateHttpsURL(rawUrl);
     if(httpsCandidate===rawUrl)return rawUrl;
 
-    // One TCP port serves one protocol, so an https candidate that keeps the
-    // session URL's own port can never answer: the probe would only log a
-    // failed request on every http deployment with a custom port (including
-    // the e2e default :8090). Only port 80 flipping to 443 is worth probing.
+    // One TCP port serves one protocol, so an https candidate that targets
+    // the panel's own origin can never answer: that port demonstrably serves
+    // this plain-http page (including the e2e default :8090), so probing it
+    // would only log a failed request. Any other origin — a cross-host public
+    // URL that kept its port, or another port on this host — may still serve
+    // TLS, so it stays worth probing.
     const candidate=new URL(httpsCandidate,window.location.href);
     const portOf=u=>u.protocol==='https:'?(u.port||'443'):(u.port||'80');
-    if(portOf(candidate)===portOf(parsed)){
+    if(candidate.hostname===window.location.hostname&&portOf(candidate)===portOf(window.location)){
       return window.location.protocol==='https:'?httpsCandidate:rawUrl;
     }
 
