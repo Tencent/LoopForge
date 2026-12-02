@@ -340,6 +340,19 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 		modelCtx = context.WithValue(modelCtx, assistantDiagnosticsKey{}, diagnostics)
 		modelCtx = context.WithValue(modelCtx, assistantControlScopeKey{}, assistantControlScope{RunID: req.RunID, SessionID: req.SessionID, GenerationID: job.ID, MessageIndex: len(req.Messages) - 1})
 	}
+	recoveredWorkspace := false
+	if req.workspaceMode && req.RunID == "" && !req.sopDesigner() {
+		recovered, err := h.recoverReclaimedWorkspaceMode(modelCtx, ownerID, savedConversation)
+		if err != nil {
+			c.JSON(409, gin.H{"error": err.Error()})
+			return
+		}
+		if recovered {
+			recoveredWorkspace = true
+			req.workspaceMode = false
+			savedConversation.RuntimeMode = domain.AssistantModePlatform
+		}
+	}
 	var toolSession *AgentToolSession
 	var toolFiles agentToolFiles
 	if sess, files, err := h.openAssistantToolSession(modelCtx, user, req.ProjectID, assistantExecModeForApproval(approvalMode), cancelModel); err != nil {
@@ -492,6 +505,9 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 				return
 			}
 			forward(kind, value)
+		}
+		if recoveredWorkspace {
+			emit("runtime_mode", map[string]string{"mode": domain.AssistantModePlatform, "workspaceRunId": toolSession.conversationWorkspace()})
 		}
 		emit("thought", assistantStreamEvent{Kind: "status", Text: "正在调用模型…"})
 	}
