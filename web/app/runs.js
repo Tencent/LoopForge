@@ -2918,11 +2918,19 @@ async function previewReviewDiff(runId,opener){
       baseline_unavailable:lfT('本次运行没有可读取的仓库基准。','No recorded Git baseline is available.'),
       diff_unavailable:lfT('无法读取 Git 差异。','Git could not read the diff.'),
     };
-    host.innerHTML=`<div class="artifact-body">${sections.map(section=>`<section class="artifact-review-diff">
+    // A truncated diff is announced above the files, so the totals are not read as complete.
+    const sectionHTML=section=>{
+      const body=section.diff?(reviewDiffHTML(section.diff,{truncated:Boolean(section.truncated)})||`<pre class="artifact-content" data-i18n-data>${escapeHTML(section.diff)}</pre>`):'';
+      const notice=section.truncated?(section.diff?lfT('变更超过预览大小上限，下面只显示前面的部分。','Changes exceed the preview size limit; only the first part is shown below.'):lfT('变更超过预览大小上限。','Changes exceed the preview size limit.'))
+        :section.problem||!section.diff?(Object.hasOwn(problemText,section.problem)?problemText[section.problem]:lfT('没有已提交的代码变更。','There are no committed code changes.')):'';
+      const noticeHTML=notice?`<p class="${section.truncated?'review-diff-truncated':''}" data-i18n-data>${escapeHTML(notice)}</p>`:'';
+      return `<section class="artifact-review-diff">
       <h3 data-i18n-data>${escapeHTML(section.repository||lfT('仓库','Repository'))}</h3>
-      ${section.diff?`<pre class="artifact-content" data-i18n-data>${escapeHTML(section.diff)}</pre>`:''}
-      ${section.problem||section.truncated||!section.diff?`<p data-i18n-data>${escapeHTML(section.truncated?lfT('变更超过预览大小上限。','Changes exceed the preview size limit.'):Object.hasOwn(problemText,section.problem)?problemText[section.problem]:lfT('没有已提交的代码变更。','There are no committed code changes.'))}</p>`:''}
-    </section>`).join('')||`<p class="artifact-loading" data-i18n-data>${lfT('这次运行未绑定仓库。','This run has no linked repository.')}</p>`}</div>`;
+      ${section.truncated?noticeHTML+body:body+noticeHTML}
+    </section>`;
+    };
+    host.innerHTML=`<div class="artifact-body">${sections.map(sectionHTML).join('')||`<p class="artifact-loading" data-i18n-data>${lfT('这次运行未绑定仓库。','This run has no linked repository.')}</p>`}</div>`;
+    window.AgentFlowHarnessIcons?.hydrate(host);
   }catch(error){
     if(!signal.aborted)host.innerHTML=`<p class="artifact-loading" role="alert" data-i18n-data>${escapeHTML(error.message)}</p>`;
   }
