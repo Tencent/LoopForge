@@ -191,14 +191,20 @@ func withCodexProjectCredentialEnv(argv []string, env map[string]string) []strin
 		if argv[i-1] == "-c" && override == codexCoreShellEnvironment {
 			core = i
 		} else if key == setOverride {
+			// Codex replaces the value at this path, then validates the final
+			// config after later overrides have had a chance to repair it.
+			setKeys = nil
 			var config struct {
-				Set map[string]string `toml:"set"`
+				Set map[string]any `toml:"set"`
 			}
 			if err := toml.Unmarshal([]byte("set = "+value), &config); err != nil {
-				return argv
+				continue // Codex treats an unparsable CLI value as a string.
 			}
-			// A whole-table override replaces earlier set entries in the CLI layer.
-			setKeys = slices.Collect(maps.Keys(config.Set))
+			for name, value := range config.Set {
+				if _, ok := value.(string); ok {
+					setKeys = append(setKeys, name)
+				}
+			}
 		} else if name, ok := strings.CutPrefix(key, setOverride+"."); ok {
 			setKeys = append(setKeys, name)
 		}

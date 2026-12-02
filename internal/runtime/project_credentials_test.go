@@ -90,28 +90,45 @@ func TestCodexProjectCredentialShellEnvironment(t *testing.T) {
 
 func TestCodexProjectCredentialShellWithCustomEndpoint(t *testing.T) {
 	const baseURL = "https://gateway.example/v1"
-	argv, err := CodexUserProviderArgv([]string{"codex", "exec",
-		"-c", `shell_environment_policy.set.REPLACED_FIXTURE="old"`,
-		`--config=shell_environment_policy.set={INLINE_FIXTURE = 'enabled'}`,
-		"-c", codexCoreShellEnvironment,
-		`-c=shell_environment_policy.set.DOTTED_FIXTURE="enabled"`,
-		"prompt",
-	}, baseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	command := CommandSpec{Provider: "codex", Argv: argv, environment: map[string]string{"CODEX_API_KEY": "fixture-model-key"}}
-	ctx := WithProjectCredentialEnv(t.Context(), map[string]string{"PROJECT_TEST_TOKEN": "fixture-project-token"})
-	bound, err := projectCommandEnvironment(ctx, command, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := `shell_environment_policy.include_only=["DOTTED_FIXTURE","HOME","INLINE_FIXTURE","LANG","LC_ALL","LC_CTYPE","LOGNAME","PATH","PROJECT_TEST_TOKEN","SHELL","TEMP","TMP","TMPDIR","USER"]`
-	if !containsArgPair(bound.Argv, "-c", want) {
-		t.Fatalf("Codex shell policy lost effective set variables: %q", bound.Argv)
-	}
-	if !containsArgPair(bound.Argv, "-c", `model_providers.agentflow_user.base_url="`+baseURL+`"`) {
-		t.Fatalf("custom Codex endpoint was changed: %q", bound.Argv)
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"table replaces earlier name", []string{
+			`-c=shell_environment_policy.set={INLINE_FIXTURE = 'enabled'}`,
+			`-c=shell_environment_policy.set.DOTTED_FIXTURE="enabled"`,
+		}},
+		{"nonstring entry corrected by dotted override", []string{
+			`--config=shell_environment_policy.set={INLINE_FIXTURE = 'enabled', DOTTED_FIXTURE = 1}`,
+			"-c", `shell_environment_policy.set.DOTTED_FIXTURE="enabled"`,
+		}},
+		{"malformed table superseded", []string{
+			"-c", `shell_environment_policy.set={INLINE_FIXTURE = 'old', INLINE_FIXTURE = 'duplicate'}`,
+			`--config=shell_environment_policy.set={INLINE_FIXTURE = 'enabled'}`,
+			`-c=shell_environment_policy.set.DOTTED_FIXTURE="enabled"`,
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			argv := []string{"codex", "exec", "-c", `shell_environment_policy.set.REPLACED_FIXTURE="old"`}
+			argv = append(argv, tc.args...)
+			argv, err := CodexUserProviderArgv(append(argv, "-c", codexCoreShellEnvironment, "prompt"), baseURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			command := CommandSpec{Provider: "codex", Argv: argv, environment: map[string]string{"CODEX_API_KEY": "fixture-model-key"}}
+			ctx := WithProjectCredentialEnv(t.Context(), map[string]string{"PROJECT_TEST_TOKEN": "fixture-project-token"})
+			bound, err := projectCommandEnvironment(ctx, command, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := `shell_environment_policy.include_only=["DOTTED_FIXTURE","HOME","INLINE_FIXTURE","LANG","LC_ALL","LC_CTYPE","LOGNAME","PATH","PROJECT_TEST_TOKEN","SHELL","TEMP","TMP","TMPDIR","USER"]`
+			if !containsArgPair(bound.Argv, "-c", want) {
+				t.Fatalf("Codex shell policy lost effective set variables: %q", bound.Argv)
+			}
+			if !containsArgPair(bound.Argv, "-c", `model_providers.agentflow_user.base_url="`+baseURL+`"`) {
+				t.Fatalf("custom Codex endpoint was changed: %q", bound.Argv)
+			}
+		})
 	}
 }
 
