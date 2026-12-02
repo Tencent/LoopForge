@@ -237,15 +237,26 @@ func (r Runner) SupportsDockerSandboxLimits() bool {
 	return versionAtLeast(r.RunnerVersion, RunnerVersionDockerSandboxLimits)
 }
 
-// FilterGitHTTPCredentials limits a credential snapshot to the transports the
-// runner supports. The caller's map may also be used by local execution.
+// RunnerVersionProjectSharedGitCredentials is the first runner whose Git
+// credential relay serves project-shared tokens to git only. Older runners
+// hand every relayed token to any sandbox process.
+const RunnerVersionProjectSharedGitCredentials = "0.13.4"
+
+func (r Runner) SupportsProjectSharedGitCredentials() bool {
+	return versionAtLeast(r.RunnerVersion, RunnerVersionProjectSharedGitCredentials)
+}
+
+// FilterGitHTTPCredentials limits a credential snapshot to the transports and
+// credential kinds the runner supports. The caller's map may also be used by
+// local execution.
 func (r Runner) FilterGitHTTPCredentials(credentials map[string]GitHTTPExecutionCredential) map[string]GitHTTPExecutionCredential {
-	if r.SupportsGitPlainHTTP() {
+	plainHTTP, projectShared := r.SupportsGitPlainHTTP(), r.SupportsProjectSharedGitCredentials()
+	if plainHTTP && projectShared {
 		return credentials
 	}
 	filtered := maps.Clone(credentials)
-	maps.DeleteFunc(filtered, func(scope string, _ GitHTTPExecutionCredential) bool {
-		return strings.HasPrefix(scope, "http://")
+	maps.DeleteFunc(filtered, func(scope string, credential GitHTTPExecutionCredential) bool {
+		return (!plainHTTP && strings.HasPrefix(scope, "http://")) || (!projectShared && credential.ProjectShared)
 	})
 	return filtered
 }
