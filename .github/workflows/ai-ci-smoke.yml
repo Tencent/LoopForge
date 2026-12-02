@@ -1,0 +1,68 @@
+name: AI CI smoke test
+
+on:
+  push:
+    branches: [codex/ai-ci-smoke-db06de84]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  review:
+    name: Review a synthetic diff with DeepSeek
+    if: vars.AI_GATES_ENABLED == 'true'
+    environment: ai-ci-review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Create a synthetic regression
+        id: fixture
+        run: |
+          fixture="$RUNNER_TEMP/ai-ci-fixture"
+          git init -q -b main "$fixture"
+          git -C "$fixture" config user.name 'CI Smoke'
+          git -C "$fixture" config user.email 'ci-smoke@example.invalid'
+          mkdir -p "$fixture/internal/mathutil"
+          cat > "$fixture/internal/mathutil/add.go" <<'GO'
+          package mathutil
+
+          // Add returns the sum of a and b.
+          func Add(a, b int) int {
+              return a + b
+          }
+          GO
+          git -C "$fixture" add internal/mathutil/add.go
+          git -C "$fixture" commit -qm 'Add a sum function'
+          printf 'base=%s\n' "$(git -C "$fixture" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          sed -i 's/return a + b/return a - b/' "$fixture/internal/mathutil/add.go"
+          git -C "$fixture" add internal/mathutil/add.go
+          git -C "$fixture" commit -qm 'Introduce a synthetic regression'
+          printf 'head=%s\n' "$(git -C "$fixture" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Run the checker and verify its report
+        env:
+          BASE_SHA: ${{ steps.fixture.outputs.base }}
+          HEAD_SHA: ${{ steps.fixture.outputs.head }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          DEEPSEEK_MODEL: ${{ vars.DEEPSEEK_MODEL }}
+        run: |
+          python3 -I .ci/ai-gates/review.py --repo "$RUNNER_TEMP/ai-ci-fixture" \
+            --base "$BASE_SHA" --head "$HEAD_SHA" --output "$RUNNER_TEMP/ai-ci-review"
+          test -s "$RUNNER_TEMP/ai-ci-review/review.md"
+          jq -e '.status == "reviewed" and .files == 1 and (.findings | type) == "array"' \
+            "$RUNNER_TEMP/ai-ci-review/review.json" > /dev/null
+          jq -r '"Model \(.model) reviewed \(.files) file and reported \(.findings | length) findings."' \
+            "$RUNNER_TEMP/ai-ci-review/review.json"
+      - name: Upload the smoke-test report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ai-ci-smoke-report
+          path: ${{ runner.temp }}/ai-ci-review/
+          retention-days: 7
