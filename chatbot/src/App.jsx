@@ -1584,7 +1584,10 @@ export default function App() {
           if (innerWidth < 850) setSidebar(false);
         }}
       >
-        <span data-i18n-skip={options.label || sessionName(s) ? "" : undefined}>
+        <span
+          key={options.label || sessionName(s) ? "named" : "default"}
+          data-i18n-skip={options.label || sessionName(s) ? "" : undefined}
+        >
           {options.label || sessionName(s) || "新对话"}
         </span>
         {!options.hideScheduledTag && scheduledSession(s) ? (
@@ -1736,6 +1739,7 @@ export default function App() {
                 </span>
               ) : null}
               <button
+                key={sessionName(chat.session) ? "named" : "default"}
                 disabled={!canRenameSession}
                 data-i18n-skip={sessionName(chat.session) ? "" : undefined}
                 title={sessionTitle}
@@ -3224,7 +3228,12 @@ export default function App() {
                       >
                         <HarnessIcon name="new-request" size={16} />
                         <span>
-                          <span data-i18n-skip={sessionName(s) ? "" : undefined}>{sessionName(s) || "新对话"}</span>
+                          <span
+                            key={sessionName(s) ? "named" : "default"}
+                            data-i18n-skip={sessionName(s) ? "" : undefined}
+                          >
+                            {sessionName(s) || "新对话"}
+                          </span>
                           <small>
                             <span data-i18n-skip={s.projectId ? "" : undefined}>
                               {sessionProjectName(s.projectId, chat.projects)}

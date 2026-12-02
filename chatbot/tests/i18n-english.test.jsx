@@ -76,11 +76,41 @@ test("the artifact panel translates its own controls but keeps file names and co
   expect(container.querySelector('[aria-label="下载文件"]')).toBeNull();
 });
 
-test("a conversation still called 新对话 is product copy, a title someone gave it is not", () => {
+test("a conversation still called 新对话 is product copy, a title someone gave it is not", async () => {
   expect(sessionName({ title: "新对话" })).toBe("");
+  expect(sessionName({ title: "新对话", titleEdited: false })).toBe("");
+  expect(sessionName({ title: "新对话", titleEdited: true })).toBe("新对话");
   expect(sessionName({ title: "保存" })).toBe("保存");
   expect(sessionName({ title: "新对话", displayTitle: "修复登录" })).toBe("修复登录");
   expect(sessionName({})).toBe("");
+
+  const Row = ({ session }) => {
+    const named = sessionName(session);
+    return (
+      <span key={named ? "named" : "default"} data-i18n-skip={named ? "" : undefined}>
+        {named || "新对话"}
+      </span>
+    );
+  };
+  const { container, rerender } = render(
+    <div>
+      <div className="default-row"><Row session={{ title: "新对话", titleEdited: false }} /></div>
+      <div className="edited-row"><Row session={{ title: "新对话", titleEdited: true }} /></div>
+    </div>,
+  );
+  await settle();
+  expect(container.querySelector(".default-row").textContent).toBe("New chat");
+  expect(container.querySelector(".edited-row").textContent).toBe("新对话");
+
+  // Renaming a default session to the same literal text flips it to user copy.
+  rerender(
+    <div>
+      <div className="default-row"><Row session={{ title: "新对话", titleEdited: true }} /></div>
+      <div className="edited-row"><Row session={{ title: "新对话", titleEdited: true }} /></div>
+    </div>,
+  );
+  await settle();
+  expect(container.querySelector(".default-row").textContent).toBe("新对话");
 });
 
 test("the missing CLI notice keeps the CLI name and spaces both sentences", () => {
