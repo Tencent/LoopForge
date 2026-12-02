@@ -52,6 +52,13 @@ export function runSessionState(session) {
   return { ...state, label: session.runStatusLabel || state.label };
 }
 
+// The title someone gave the conversation, or "" while it still carries the
+// default 新对话 the server stores on creation. Only a given title is user text.
+export function sessionName(session) {
+  const title = session?.displayTitle || session?.title || "";
+  return title === "新对话" ? "" : title;
+}
+
 // The hover text of a history row. A run conversation's title says what the
 // run does, so its LOOP and run state are named here instead of in the row.
 export function sessionTooltip(session, { projectName = "", replyLabel = "" } = {}) {

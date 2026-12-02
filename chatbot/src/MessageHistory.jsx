@@ -37,10 +37,9 @@ export default function MessageHistory({ messages, renderMessage, scroll, follow
     setReadingFrom(atBottom ? null : first);
   }
 
-  // Messages carry what people and the model wrote; English mode must not rewrite them.
   return (
     <div className="message-scroll" ref={scroll} onScroll={onScroll}>
-      <div className="message-column" data-i18n-skip="">
+      <div className="message-column">
         {loading ? <div className="loading-session">正在恢复对话…</div> : null}
         {earlier ? <div className="loading-session">正在补齐更早的消息…</div> : null}
         {first > 0 ? (

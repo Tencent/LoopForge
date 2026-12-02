@@ -63,7 +63,8 @@ import { IconButton, Dialog, Menu, SelectMenu, CredentialAction } from "./ui";
 import { CLIInstallAction, isCLIInstallNotice } from "./cli-install.jsx";
 import { credentialFieldForEngine, openCredentialSettings } from "./credentials";
 import { groupSessionHistory, scheduledSession, sessionProjectName } from "./session-history.js";
-import { runSessionState, sessionReplyStatus, sessionTooltip, sidebarReplyStatus } from "./session-status.js";
+import { runSessionState, sessionName, sessionReplyStatus, sessionTooltip, sidebarReplyStatus } from "./session-status.js";
+import { displayCopy } from "./display-copy.js";
 import { unreadReply, useReadReplies } from "./session-unread.js";
 import ReferenceInput from "./ReferenceInput";
 import Participants, { Avatar, authorFor } from "./Participants";
@@ -171,13 +172,6 @@ function useTitleReveal(sessionId, title, revealId) {
   return reveal && reveal.id === sessionId && reveal.title === title
     ? reveal.timing
     : null;
-}
-
-// English mode rewrites text in the DOM, but a textarea value is left as typed.
-// Starter prompts are that value, so translate them before they are filled in.
-function displayCopy(text) {
-  if (typeof window.lfTranslate !== "function" || !text) return text;
-  return String(text).split("\n").map((line) => window.lfTranslate(line)).join("\n");
 }
 
 const homeStarters = [
@@ -1555,7 +1549,7 @@ export default function App() {
         title={sessionTooltip(
           {
             ...s,
-            displayTitle: s.displayTitle || s.title || displayCopy("新对话"),
+            displayTitle: sessionName(s) || displayCopy("新对话"),
             runStatusLabel: displayCopy(s.runStatusLabel),
           },
           {
@@ -1590,8 +1584,8 @@ export default function App() {
           if (innerWidth < 850) setSidebar(false);
         }}
       >
-        <span data-i18n-skip={options.label || s.displayTitle || s.title ? "" : undefined}>
-          {options.label || s.displayTitle || s.title || "新对话"}
+        <span data-i18n-skip={options.label || sessionName(s) ? "" : undefined}>
+          {options.label || sessionName(s) || "新对话"}
         </span>
         {!options.hideScheduledTag && scheduledSession(s) ? (
           <span className="session-project-tag session-source-tag" title="定时任务产生的会话">
@@ -1743,7 +1737,7 @@ export default function App() {
               ) : null}
               <button
                 disabled={!canRenameSession}
-                data-i18n-skip={chat.session.displayTitle || chat.session.title ? "" : undefined}
+                data-i18n-skip={sessionName(chat.session) ? "" : undefined}
                 title={sessionTitle}
                 aria-label={sessionTitle}
                 className={titleReveal ? "title-typing" : undefined}
@@ -2488,7 +2482,7 @@ export default function App() {
                                 chat.users,
                               )}
                             />
-                            <span>
+                            <span data-i18n-skip="">
                               {
                                 authorFor(message, chat.session, chat.users)
                                   .name
@@ -2496,12 +2490,13 @@ export default function App() {
                             </span>
                             <MessageTime messages={messages} index={index} />
                           </div>
-                          <div className="user-bubble">{message.content}</div>
+                          <div className="user-bubble" data-i18n-skip="">{message.content}</div>
                           {message.references?.length ? (
                             <div className="message-references">
                               {message.references.map((ref) => (
                                 <span
                                   key={ref.type + ref.id}
+                                  data-i18n-skip=""
                                   title={ref.type === "element" ? elementTitle(ref) : undefined}
                                 >
                                   {ref.type === "element" ? (
@@ -2679,7 +2674,9 @@ export default function App() {
             {chat.missingServerCLI && !chat.busy && (!chat.error || cliInstalled) && !chat.readOnly ? (
               <div className="runtime-cli-notice">
                 <HarnessIcon name="terminal" size={16} aria-hidden="true" />
-                <span role="status">{chat.missingServerCLI.name} 未安装在平台服务器上。{chat.missingServerCLI.serverInstallable ? "" : "请联系管理员安装。"}</span>
+                <span role="status" data-i18n-skip="">
+                  {displayCopy(`${chat.missingServerCLI.name} 未安装在平台服务器上。${chat.missingServerCLI.serverInstallable ? "" : "请联系管理员安装。"}`)}
+                </span>
                 {chat.missingServerCLI.serverInstallable ? (
                   <CLIInstallAction
                     key={chat.missingServerCLI.id}
@@ -3227,7 +3224,7 @@ export default function App() {
                       >
                         <HarnessIcon name="new-request" size={16} />
                         <span>
-                          <span data-i18n-skip="">{s.displayTitle || s.title}</span>
+                          <span data-i18n-skip={sessionName(s) ? "" : undefined}>{sessionName(s) || "新对话"}</span>
                           <small>
                             <span data-i18n-skip={s.projectId ? "" : undefined}>
                               {sessionProjectName(s.projectId, chat.projects)}

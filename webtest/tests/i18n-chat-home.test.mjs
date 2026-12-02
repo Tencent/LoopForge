@@ -83,7 +83,7 @@ test('English mode leaves names and messages people typed as written, even when 
     </button>
     <button class="session-link"><span>新对话</span></button>
     <div class="conversation-title"><button data-i18n-skip="" title="保存" aria-label="保存">保存</button></div>
-    <div class="message-column" data-i18n-skip=""><div class="user-bubble">取消</div><div class="markdown"><p>保存</p></div></div>
+    <div class="message-column"><div class="user-bubble" data-i18n-skip="">取消</div><div class="markdown" data-i18n-skip=""><p>保存</p></div><span class="live-elapsed">待审批</span></div>
     <section aria-label="个人的会话"><button class="sidebar-section-heading"><span data-i18n-skip="" title="个人">个人</span></button></section>
     <section aria-label="个人对话的会话"><button class="sidebar-section-heading"><span title="个人对话">个人对话</span></button></section>`;
   await new Promise((resolve) => window.setTimeout(resolve, 0));
@@ -98,6 +98,7 @@ test('English mode leaves names and messages people typed as written, even when 
   assert.equal($('.conversation-title button').getAttribute('aria-label'), '保存');
   assert.equal($('.user-bubble').textContent, '取消');
   assert.equal($('.markdown').textContent, '保存');
+  assert.doesNotMatch($('.live-elapsed').textContent, HAN);
   const sections = window.document.querySelectorAll('section');
   assert.equal(sections[0].querySelector('span').textContent, '个人');
   assert.equal(sections[0].getAttribute('aria-label'), '个人 conversations');

@@ -132,6 +132,7 @@ function Step({ step, live, interrupted, waitingItems = [] }) {
             {target ? (
               <span
                 className={`execution-step-target ${["read", "edit"].includes(face.kind) ? "is-file" : ""}`}
+                data-i18n-skip=""
                 title={step.detail || target}
                 aria-live={pending && step.tool === "workspace_docker_build" ? "polite" : undefined}
               >
@@ -168,11 +169,11 @@ function Step({ step, live, interrupted, waitingItems = [] }) {
                   {step.tool ? (
                     <div className="execution-tool-name">{step.tool}</div>
                   ) : null}
-                  <pre className="execution-detail">
+                  <pre className="execution-detail" data-i18n-skip={step.detail || step.text ? "" : undefined}>
                     {step.detail || step.text || "未返回更多详情"}
                   </pre>
                   {step.output ? (
-                    <pre className="execution-detail execution-output">
+                    <pre className="execution-detail execution-output" data-i18n-skip="">
                       {step.output}
                     </pre>
                   ) : null}

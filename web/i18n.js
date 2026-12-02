@@ -192,6 +192,8 @@
     [/^(\d+) 个失败$/, (_, n) => `${n} failed`],
     [/^(\d+) 个任务启用中$/, (_, n) => `${nword(n, 'task', 'tasks')} enabled`],
     [/^展开其余 (\d+) 条$/, (_, n) => `Show ${n} more`],
+    [/^(.+) 未安装在平台服务器上。请联系管理员安装。$/, (_, name) => `${name} is not installed on the platform server. Ask an administrator to install it.`],
+    [/^(.+) 未安装在平台服务器上。$/, (_, name) => `${name} is not installed on the platform server.`],
     [/^本对话使用 (.+)，对话开始后不能切换 CLI；换 CLI 请新建对话$/, (_, name) => `This conversation uses ${name}. The CLI can't be changed after it starts; start a new conversation to switch.`],
     [/^定时任务 (.+) 的会话$/, (_, name) => `Conversations for scheduled task ${name}`],
     [/^立即执行 (?!一次$)(.+)$/, (_, name) => `Run ${name} now`],
