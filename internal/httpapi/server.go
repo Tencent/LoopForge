@@ -280,6 +280,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/auth/photo/:spec/:username", api.auth.authPhoto)
 	g.GET("/api/auth/tokens", api.tokens.authTokens)
 	g.POST("/api/auth/tokens", api.tokens.authTokens)
+	g.POST("/api/auth/tokens/:id/reveal", api.tokens.authTokenReveal)
 	g.DELETE("/api/auth/tokens/:id", api.tokens.authToken)
 	g.GET("/api/users", api.users.users)
 	g.GET("/api/platform/admins", api.users.platformAdmins)

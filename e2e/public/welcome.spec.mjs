@@ -77,7 +77,7 @@ test('home starters prepare a question or open quick access without calling a mo
   await starter.click();
   await expect(input).toHaveValue(/LOOP|交付流程/);
   await expect(input).toBeFocused();
-  if(requiresProject)await expect(frame.locator('.home-starter-guidance')).toContainText('补充需求和验收标准');
+  await expect(frame.locator('.home-starter-guidance')).toHaveCount(0);
   await input.fill('');
   await frame.locator('.home-starter').filter({hasText:'快速接入'}).click();
   const wizard=frame.getByRole('dialog',{name:'快速接入'});
