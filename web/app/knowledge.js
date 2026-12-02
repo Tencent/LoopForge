@@ -986,7 +986,7 @@
 
   function formatUsageCallerKindLabel(kind) {
     switch (String(kind || '').toLowerCase()) {
-      case 'sop': return 'SOP';
+      case 'sop': return 'LOOP';
       case 'space': return lfT('协作空间', 'Workspace');
       case 'clarify': return lfT('需求澄清', 'Requirement clarification');
       case 'scheduled': return lfT('定时任务', 'Scheduled task');
@@ -1034,7 +1034,7 @@
   // ("开发实现 · 开发实现", or the server's "个人对话" next to the 个人对话 badge).
   const CALLER_KIND_ZH = { space: '协作空间', clarify: '需求澄清', scheduled: '定时任务', report: '分析报告', chat: '个人对话' };
   function callerSubLabel(subLabel, kind) {
-    const kindNames = [formatUsageCallerKindLabel(kind), kind === 'sop' ? '' : (CALLER_KIND_ZH[kind] || CALLER_KIND_ZH.chat)];
+    const kindNames = [formatUsageCallerKindLabel(kind), kind === 'sop' ? 'SOP' : (CALLER_KIND_ZH[kind] || CALLER_KIND_ZH.chat)];
     const parts = [];
     for (const part of String(subLabel || '').split(' · ').map(p => p.trim())) {
       if (!part || parts.includes(part) || kindNames.includes(part)) continue;
