@@ -845,6 +845,12 @@ function legacyIssueDispatchConfirmation(task){
     confirmText:lfT('确认启动','Start LOOP'),
   };
 }
+// 提示文案按调用点分支给出：重跑/重新打开的主提示不能被旧任务提示整体替换，
+// 否则会把「将重新打开需求」「已完成步骤会重新执行」等告示吞掉；旧任务提示改为追加在末尾。
+function dispatchConfirmationMessage(primary,legacy){
+  if(legacy&&primary)return `${primary} ${legacy.message}`;
+  return legacy?legacy.message:(primary||'');
+}
 async function saveIssue(e){
   e.preventDefault();
   const button=e.currentTarget.querySelector('button[type="submit"]');
@@ -873,7 +879,7 @@ async function dispatchIssue(){
     const laneTask=issueTaskForWorkflow(issue,workflowId),rerun=!!laneTask;
     const message=rerun?lfT('需求已保存，确认后将从头开始一条新运行。','The requirement is saved. Confirm to start a new run from the first step.'):
       lfT('需求已保存，确认后启动运行。','The requirement is saved. Confirm to start the run.');
-    if(!await confirmIssueDispatch(issue,{workflowId,rerun,message:legacyIssueDispatchConfirmation(laneTask)?.message||message}))return;
+    if(!await confirmIssueDispatch(issue,{workflowId,rerun,message:dispatchConfirmationMessage(message,legacyIssueDispatchConfirmation(laneTask))}))return;
     if(await dispatchIssueById(issue.id,rerun,workflowId))$('#issueModal').classList.remove('open');
   }catch(error){toast(error.message)}
   finally{
@@ -992,7 +998,7 @@ async function triggerIssue(issueId,workflowId){
   const active=laneTask&&['queued','dispatched','running'].includes(laneTask.status);
   const message=active?lfT('这条 LOOP 已有进行中的任务。确认后会另外启动一条运行。','This LOOP already has an active task. Confirm to start another run.'):
     laneTask?.runId?lfT('从头开始一条新运行。要从失败节点继续，请使用「重试」。','Start a new run from the first step. To continue from a failed step, use Retry.'):'';
-  if(!await confirmIssueDispatch(issue,{workflowId:targetWorkflow,rerun:!!laneTask,message:legacyIssueDispatchConfirmation(laneTask)?.message||message}))return;
+  if(!await confirmIssueDispatch(issue,{workflowId:targetWorkflow,rerun:!!laneTask,message:dispatchConfirmationMessage(message,legacyIssueDispatchConfirmation(laneTask))}))return;
   try{
     await dispatchIssueById(issue.id,!!laneTask,targetWorkflow);
   }catch(err){toast(err.message)}
@@ -1094,7 +1100,7 @@ async function retriggerIssue(issueId,workflowId){
   const reopen=deliveryLocked(issue);
   const message=reopen?lfT('将重新打开需求，并从头启动一条新的 LOOP 运行。','Reopen the requirement and start a new LOOP run from the first step.'):
     lfT('已完成的步骤会重新执行，原运行记录会保留。','Completed steps run again. Existing run history is retained.');
-  if(!await confirmIssueDispatch(issue,{workflowId:wf,rerun:ran,reopen,message:legacyIssueDispatchConfirmation(laneTask)?.message||message}))return;
+  if(!await confirmIssueDispatch(issue,{workflowId:wf,rerun:ran,reopen,message:dispatchConfirmationMessage(message,legacyIssueDispatchConfirmation(laneTask))}))return;
   try{
     let target=issue;
     if(reopen)target=await reopenDeliveredIssueSilent(target.id);
