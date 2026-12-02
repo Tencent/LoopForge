@@ -588,7 +588,7 @@ function pausedRunPanelHTML(run,{advanced=false}={}){
         `The agent resumes its existing CLI conversation when possible; if there was none before the pause, it starts again in the same workspace${scriptPaused?', while scripts keep the workspace and rerun from the start':''}. Extra context is only given to the agent.`)
     : lfT('继续时会在当前工作区从头执行已暂停的脚本。','Resuming runs the paused script from the beginning in the current workspace.');
   const recovery=advanced&&pausedScriptNode&&!restored?advancedScriptRecoveryHTML(run,pausedScriptNode):'';
-  const resumeLabel='直接继续';
+  const resumeLabel=lfT('直接继续','Resume now');
   return `<div class="approval-callout paused-run-callout" data-human-context-root><div class="callout-head"><div class="callout-title-row"><span class="callout-badge human">运行已暂停</span><b class="callout-title">流程已暂停执行</b></div></div><div class="callout-content"><p class="callout-text" data-i18n-data>${detail}</p></div>${agentPaused?humanContextFieldHTML():''}<div class="ap-buttons"><button class="button primary" data-resume-paused="${escapeHTML(run.id)}">${resumeLabel}</button>${refreshRunSOPButtonHTML(run)}</div>${recovery}</div>`;
 }
 function approvalCalloutHTML(node,nr,nodes,run=state.activeRun){

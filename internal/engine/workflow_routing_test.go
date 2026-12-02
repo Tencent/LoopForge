@@ -654,6 +654,68 @@ func TestConditionalRoutingRefreshRejectsNewConditionsOnCompletedNode(t *testing
 	waitFor(t, s, r.ID, "succeeded")
 }
 
+// A routing source that never routed (it failed before writing a decision) left
+// the run failed with no downstream choice to protect. Labeling it failed and
+// leaving it out of this run's graph is how the operator redraws and resumes the
+// run, so a refresh that still routes from it must stay available.
+func TestConditionalRoutingRefreshAllowsFailedSourceToGainADecision(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	// The script node failed, and the LOOP the operator now wants routes from
+	// that same node. Only a frozen run whose source already routed protects a
+	// decision here; this run never had one.
+	wf := routingWorkflow("small")
+	wf.ID = "refresh-failed-source-gains-route"
+	wf.Edges = []domain.WorkflowEdge{{ID: "small-edge", Source: "classify", Target: "small"}}
+	if err := s.PutWorkflow(wf); err != nil {
+		t.Fatal(err)
+	}
+	e := New(s, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces")))
+	r := domain.Run{ID: "refresh-failed-source-gains-route-run", WorkflowID: wf.ID, WorkflowSnapshot: wf, Status: "failed", Nodes: map[string]*domain.NodeRun{}}
+	for _, node := range wf.Nodes {
+		r.Nodes[node.ID] = &domain.NodeRun{NodeID: node.ID, Status: "pending"}
+	}
+	r.Nodes["classify"] = &domain.NodeRun{NodeID: "classify", Status: "failed", Error: "script exited with status 3", Attempt: 1}
+	if err := s.PutRun(r); err != nil {
+		t.Fatal(err)
+	}
+	latest, ok := s.Workflow(wf.ID)
+	if !ok {
+		t.Fatal("workflow disappeared")
+	}
+	latest.Version++
+	latest.Edges = []domain.WorkflowEdge{
+		{ID: "small-edge", Source: "classify", Target: "small", Condition: &domain.WorkflowCondition{Type: "route", Values: []string{"small"}}},
+		{ID: "large-edge", Source: "classify", Target: "large", Condition: &domain.WorkflowCondition{Type: "route", Values: []string{"large"}}},
+	}
+	if err := s.PutWorkflow(latest); err != nil {
+		t.Fatal(err)
+	}
+	// The page offers "更新为最新 LOOP" here because the run stops without ever
+	// having taken a branch (approvals.js refreshRunSOPButtonHTML). That button
+	// means the run can be redrawn against the new LOOP, so the refresh itself
+	// must accept it: retrying re-routes the source, and a source that never
+	// routed has no stale decision for the graph swap to lose.
+	if err := e.RefreshRunSOP(r.ID); err != nil {
+		t.Fatalf("a run that never took a branch must stay refreshable: %v", err)
+	}
+	refreshed, _ := s.Run(r.ID)
+	if refreshed.WorkflowSnapshot.Version != latest.Version {
+		t.Fatalf("the page offers the update but the run still carries LOOP v%d", refreshed.WorkflowSnapshot.Version)
+	}
+	// The failed original attempt stays as history for the inspector; what must
+	// not survive is a decision, because there was never one to protect.
+	if refreshed.Nodes["classify"].RouteDecision != nil || refreshed.Nodes["classify"].Status != "failed" {
+		t.Fatalf("refresh touched a source that never routed: %+v", refreshed.Nodes["classify"])
+	}
+	if refreshed.Nodes["small"].RouteDecision != nil || refreshed.Nodes["large"].RouteDecision != nil {
+		t.Fatalf("refresh invented a decision: %+v", refreshed.Nodes)
+	}
+}
+
 func TestConditionalRoutingRefreshRejectsPendingHumanRoute(t *testing.T) {
 	s, err := repo.OpenTest()
 	if err != nil {
