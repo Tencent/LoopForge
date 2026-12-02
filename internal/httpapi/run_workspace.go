@@ -180,6 +180,10 @@ type workspaceCommitFile struct {
 const workspaceLogLimit = 80
 
 func (h *runsHandlers) runWorkspace(c *gin.Context) {
+	// Workspace reads reflect live state that changes when a workspace is
+	// reclaimed or restored. Without a cache header Chrome keeps a 410 Gone as
+	// fresh indefinitely, so a restored workspace would still read as reclaimed.
+	c.Header("Cache-Control", "no-store")
 	run, ok := h.repo.RunState(c.Param("id"))
 	if !ok {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "run not found"})
