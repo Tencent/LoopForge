@@ -173,6 +173,43 @@ test('a run paused while a human gate waits keeps the gate decision, not a dead 
   assert.equal(app.document.activeElement,input);
 });
 
+for (const action of ['approve', 'reject']) {
+  test('paused run detail sends the displayed gate attempt on ' + action, async (t) => {
+    const app = await loadApp();
+    t.after(app.close);
+    const run = {
+      id: 'refund-detail', status: 'waiting', pauseRequested: true, workflowId: 'refund',
+      workflowSnapshot: {
+        id: 'refund', name: '退款',
+        nodes: [{id:'draft', name:'核对', type:'approval'}, {id:'check', name:'验收', type:'approval', rejectTo:'draft'}],
+        edges: [{source:'draft', target:'check'}],
+      },
+      nodes: {
+        draft: {nodeId:'draft', status:'succeeded'},
+        check: {nodeId:'check', status:'waiting_approval', attempt:3, reworkCount:2},
+      },
+    };
+    const path = '/api/runs/refund-detail/' + action;
+    app.router.post(path, {error:'节点已经变化'}, 409);
+    app.evaluate('state.currentUser={id:7};state.data.runs=[' + JSON.stringify(run) + '];state.selectedRunNode="check";state.activeRun=state.data.runs[0];renderRunDetail(state.activeRun)');
+    const card = app.document.querySelector('#runDetail .approval-callout');
+    card.querySelector('[data-human-context]').value = '复核金额';
+    const button = card.querySelector('[data-' + action + ']');
+    if (action === 'approve') app.evaluate('state.activeRun.nodes.check.attempt=4');
+    const decision = button.onclick();
+    if (action === 'reject') {
+      await settle(2);
+      app.evaluate('state.activeRun.nodes.check.attempt=4');
+      app.document.querySelector('#confirmOkBtn').click();
+    }
+    await decision;
+    const sent = app.router.calls.find(call => call.method === 'POST' && call.path === path);
+    assert.ok(sent);
+    assert.equal(sent.body.context, '复核金额');
+    assert.deepEqual(sent.body.expected, {status:'waiting_approval', attempt:3, reworkCount:2});
+  });
+}
+
 test('paused approval cards load the frozen gate definition before offering a return target', async (t) => {
   const app = await loadApp();
   t.after(app.close);
