@@ -11,7 +11,7 @@ import { SubagentSession, subagentName, subagentStatus } from "./SubagentSession
 import { DeferredActivity } from "./ActivityTrace";
 import { collectSubagents, resumeMissed } from "./activity";
 import { IconButton } from "./ui";
-import { definitionTarget, actionName } from "./platform.js";
+import { definitionTarget, actionName, isWorkflowDocument } from "./platform.js";
 import { useArtifactPanelLayout } from "./useArtifactPanelLayout";
 import "./artifact-panel.css";
 
@@ -195,6 +195,7 @@ export default function ArtifactPanel({
   browserRequest = null,
   onBrowserRequestHandled = () => {},
   onAddElement = null,
+  onPrepareWorkflowDraft = null,
 }) {
   const root = useRef(null);
   const searchInput = useRef(null);
@@ -259,6 +260,10 @@ export default function ArtifactPanel({
       (coding && workspaceRunId ? "workspace-ide" : null),
     open,
   );
+  const prepareWorkflowDraft = onPrepareWorkflowDraft ? (source) => {
+    onPrepareWorkflowDraft(source);
+    if (layout.compact) onClose();
+  } : null;
   useEffect(
     () => setNodeId(selected?.nodeId || null),
     [selected?.id, selected?.nodeId],
@@ -532,6 +537,13 @@ export default function ArtifactPanel({
               <ChevronLeft size={14} />
               <span>{nodeId ? "返回流程节点" : "返回产物列表"}</span>
             </button>
+            {prepareWorkflowDraft && selected?.kind === "attachment" && isWorkflowDocument(selected.name) ? (
+              <button type="button" className="artifact-preview-back"
+                onClick={() => prepareWorkflowDraft({ attachment: selected })}>
+                <HarnessIcon name="workflow" size={13} />
+                <span>存为流程草稿</span>
+              </button>
+            ) : null}
             {nodeId ? <span className="artifact-node-title">{nodeDefinition?.name || nodeId}</span> : null}
             {selectedAgent ? (
               <>
@@ -592,7 +604,8 @@ export default function ArtifactPanel({
         ) : null}
         {view === "changes" ? (
           <div className="artifact-panel-content">
-            <ChangesPanel changes={workspaceChanges} />
+            <ChangesPanel key={workspaceRunId} changes={workspaceChanges}
+              onPrepareWorkflowDraft={prepareWorkflowDraft} />
           </div>
         ) : null}
         {coding ? (
@@ -823,6 +836,7 @@ export default function ArtifactPanel({
                 <div className="artifact-panel-empty" role="status">
                   <HarnessIcon name="artifact" size={28} />
                   <p>{query ? "没有匹配的产物。" : "此会话还没有产物。"}</p>
+                  {!query ? <p>会话生成的文档、图片、代码文件和 LOOP 节点交付物会出现在这里。</p> : null}
                 </div>
               ) : null}
             </>

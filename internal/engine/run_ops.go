@@ -12,21 +12,22 @@ import (
 )
 
 func (e *Engine) persistControlDecision(runID string, r domain.Run, expected ...NodeExpectation) error {
+	// Applying a decision on a paused run must not clear a later cancel or a
+	// concurrent decision between reading the gate and saving the result.
+	guardRevision := len(expected) > 0 || (r.PauseRequested && r.Status == "running")
 	if r.Status == "running" {
 		r.CancelRequested = false
 		r.PauseRequested = false
 	}
 	// pause_requested/cancel_requested are not part of PutRun's snapshot write.
-	// When expected is provided, PutRunAtRevision clears them atomically inside
-	// the same revision-guarded transaction; only unguarded PutRun needs an
-	// explicit ClearRunControl.
-	if len(expected) == 0 && !r.PauseRequested && !r.CancelRequested {
+	// PutRunAtRevision clears them in the revision-guarded transaction.
+	if !guardRevision && !r.PauseRequested && !r.CancelRequested {
 		if err := e.repo.ClearRunControl(runID); err != nil {
 			return err
 		}
 	}
 	var err error
-	if len(expected) > 0 {
+	if guardRevision {
 		err = e.repo.PutRunAtRevision(r, r.Revision)
 	} else {
 		err = e.repo.PutRun(r)
@@ -143,6 +144,22 @@ func (e *Engine) Pause(runID string) error {
 	return nil
 }
 
+// A user may decide a normal gate after pausing the run at that gate. An
+// interrupted worker or a technical recovery still needs its own resume path.
+func pausedHumanGate(run domain.Run, node *domain.NodeRun) bool {
+	if !run.PauseRequested || run.Status != "waiting" || run.CancelRequested || run.HasActiveNode() ||
+		run.IsWorkspace() || run.HistoricalGroup() ||
+		node == nil || node.Status != "waiting_approval" || node.RecoveryKind() != "" || node.AwaitingRetryDecision() {
+		return false
+	}
+	for _, other := range run.Nodes {
+		if isUserPausedNode(other) {
+			return false
+		}
+	}
+	return true
+}
+
 func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExpectation) error {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
@@ -167,8 +184,11 @@ func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExp
 		return err
 	}
 	n := r.Nodes[nodeID]
-	if n == nil || n.Status != "waiting_approval" {
+	if n == nil || n.Status != "waiting_approval" || (!r.AcceptsApproval() && !pausedHumanGate(r, n)) {
 		return fmt.Errorf("node is not waiting for approval")
+	}
+	if n.RecoveryKind() != "" || n.AwaitingRetryDecision() {
+		return fmt.Errorf("节点执行失败，请先恢复执行")
 	}
 	wf := workflowForRun(e.repo, r)
 	var routeDecision *domain.RouteDecision
@@ -286,8 +306,8 @@ func (e *Engine) pass(runID, nodeID, humanContext string, expected ...NodeExpect
 	}
 	n.Status = "succeeded"
 	n.FinishedAt = time.Now().UTC()
-	n.Activity = "人工通过，未重新执行"
-	note := recordHumanContext(&r, nodeID, "人工通过该节点，继续下游", humanContext)
+	n.Activity = "人工跳过脚本，继续下游"
+	note := recordHumanContext(&r, nodeID, "人工跳过脚本，继续下游", humanContext)
 	decisionReason := "after the node failed"
 	if pausedScript {
 		decisionReason = "while the run was paused mid-execution"
@@ -297,8 +317,8 @@ func (e *Engine) pass(runID, nodeID, humanContext string, expected ...NodeExpect
 		decision += "\n" + note + "\n"
 	}
 	appendArtifact(&r, nodeID, n.Attempt, "decision", "decision.md", "text/markdown", []byte(decision))
-	e.event(&r, nodeID, "node.passed", "人工通过该节点，继续下游")
-	appendControlTelemetry(&r, nodeID, "node.passed", "人工通过该节点，继续下游")
+	e.event(&r, nodeID, "node.passed", "人工跳过脚本，继续下游")
+	appendControlTelemetry(&r, nodeID, "node.passed", "人工跳过脚本，继续下游")
 	r.CancelRequested = false
 	r.PauseRequested = false
 	r.Status = "running"
@@ -328,6 +348,9 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 	}
 	if err := forbidClosedGongfengIssue(e.repo, r); err != nil {
 		return err
+	}
+	if r.PauseRequested && !pausedHumanGate(r, r.Nodes[req.NodeID]) {
+		return fmt.Errorf("node is not waiting for approval")
 	}
 	wf := workflowForRun(e.repo, r)
 	target := req.TargetID

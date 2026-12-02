@@ -41,15 +41,16 @@ test('approval helpers explain gates, failures, pauses, and contextual payloads'
   assert.match(result.buttons, /退回上游「构建」/);
   assert.match(result.context.reason, /人工补充上下文/);
   assert.match(result.paused, /运行已暂停/);
-  assert.match(result.recovery, /手动通过，继续下游/);
-  assert.match(result.agentRecovery, /补充信息，重跑当前节点/);
+  assert.doesNotMatch(result.recovery, /data-pass-node|data-approve/);
+  assert.match(result.recovery, /重试当前节点/);
+  assert.match(result.agentRecovery, /重试当前节点/);
   assert.match(result.agentRecovery, /去配置 CodeBuddy API Key/);
   assert.match(result.callout, /等待人工确认/);
   assert.match(result.retryPanel, /重试失败节点/);
   assert.equal(JSON.stringify(result.pausedNodes), JSON.stringify(['review']));
 });
 
-test('paused script guidance offers manual pass only when the button is available', async (t) => {
+test('paused scripts can only be skipped from advanced recovery and still require a usable route', async (t) => {
   const app = await loadApp();
   t.after(app.close);
   const run = {
@@ -65,9 +66,53 @@ test('paused script guidance offers manual pass only when the button is availabl
     const panel = app.document.createElement('div');
     panel.innerHTML = app.evaluate(`pausedRunPanelHTML(${JSON.stringify(paused)})`);
     assert.ok(panel.querySelector('[data-resume-paused]'));
-    assert.equal(!!panel.querySelector('[data-pass-node]'), canPass);
-    assert.equal(panel.querySelector('.callout-text').textContent.includes('手动通过'), canPass);
+    assert.equal(panel.querySelector('[data-pass-node]'), null);
+    panel.innerHTML = app.evaluate(`pausedRunPanelHTML(${JSON.stringify(paused)},{advanced:true})`);
+    const advanced = panel.querySelector('.run-advanced-recovery');
+    assert.equal(Boolean(advanced?.querySelector('[data-pass-node]')), canPass);
+    if (advanced) assert.equal(advanced.open, false);
   }
+});
+
+test('technical waits are not approvable and show diagnostics with the correct recovery path', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const run = {
+    id: 'run-technical', status:'waiting', workflowId:'flow-1',
+    workflowSnapshot:{ id:'flow-1', nodes:[{id:'review',type:'agent',name:'评审节点'}] },
+    nodes:{review:{nodeId:'review',status:'waiting_approval',error:'未收到 submit_gate_result，恢复 CLI session 后仍未提交'}},
+  };
+  app.evaluate(`state.data.runs=[${JSON.stringify(run)}];state.activeRun=state.data.runs[0]`);
+  const output = app.document.createElement('div');
+  output.innerHTML = app.evaluate(`humanDecisionPanelHTML('run-technical','review',state.activeRun.nodes.review,
+    state.activeRun.workflowSnapshot.nodes[0],state.activeRun.workflowSnapshot.nodes,state.activeRun)`);
+  assert.match(output.querySelector('.callout-content').textContent, /退出前没有提交可验证的节点结果/);
+  assert.doesNotMatch(output.querySelector('.callout-content').textContent, /submit_gate_result/);
+  assert.match(output.querySelector('details pre').textContent, /submit_gate_result/);
+  assert.equal(output.querySelector('[data-approve]'), null);
+  assert.ok(output.querySelector('[data-retry-node="run-technical"]'));
+  assert.equal(app.evaluate('approvalSelectable(state.activeRun)'), false);
+  await app.evaluate(`approveRun('run-technical','review')`);
+  assert.equal(app.router.calls.some(c=>c.path==='/api/runs/run-technical/approve'), false);
+
+  app.evaluate(`Object.assign(state.activeRun.nodes.review,{recoveryState:'retry_decision_required',error:'Worker stopped'});`);
+  output.innerHTML = app.evaluate(`humanDecisionPanelHTML('run-technical','review',state.activeRun.nodes.review,
+    state.activeRun.workflowSnapshot.nodes[0],state.activeRun.workflowSnapshot.nodes,state.activeRun)`);
+  assert.ok(output.querySelector('[data-decline-retry]'));
+  assert.equal(output.querySelector('[data-approve]'), null);
+  await app.evaluate(`approveRun('run-technical','review')`);
+  assert.equal(app.router.calls.some(c=>c.path==='/api/runs/run-technical/approve'), false);
+
+  app.evaluate(`Object.assign(state.activeRun.nodes.review,{recoveryState:'none',error:'Please confirm even if the notes mention max turns'});`);
+  assert.equal(app.evaluate('approvalSelectable(state.activeRun)'), true);
+
+  app.evaluate(`state.activeRun.status='failed';state.activeRun.nodes.review={
+    nodeId:'review',status:'failed',error:'repository example: origin differs from the frozen clone URL'}`);
+  output.innerHTML = app.evaluate('failedResumePanelHTML(state.activeRun)');
+  assert.match(output.querySelector('.callout-content').textContent,/原运行重试.*沿用发起时保存的仓库/);
+  assert.ok(output.querySelector('[data-run-recovery-new].primary'));
+  assert.ok(output.querySelector('[data-retry-node].ghost'));
+  assert.match(output.querySelector('details pre').textContent,/origin differs from the frozen clone URL/);
 });
 
 test('a run paused while a human gate waits keeps the gate decision, not a dead resume button', async (t) => {
@@ -126,6 +171,35 @@ test('a run paused while a human gate waits keeps the gate decision, not a dead 
   assert.equal(host.querySelector('.approval-callout [data-human-context]'),input,'an ordinary update keeps the gate input mounted');
   assert.equal(input.value,'请复核金额');
   assert.equal(app.document.activeElement,input);
+});
+
+test('paused approval cards load the frozen gate definition before offering a return target', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const summary = {id:'paused-refund',status:'waiting',pauseRequested:true,workflowId:'refund',
+    nodes:{check:{nodeId:'check',status:'waiting_approval'}},workflowSnapshot:{id:'refund'}};
+  const full = {...summary,workflowSnapshot:{id:'refund',nodes:[
+    {id:'draft',name:'核对金额',type:'approval'}, {id:'check',name:'验收',type:'approval',rejectTo:'draft'}
+  ]}};
+  app.router.get('/api/runs',[summary]);
+  app.router.get('/api/tasks',[]);
+  app.router.get('/api/issues',[]);
+  app.router.get('/api/runs/paused-refund',full);
+  app.evaluate(`state.currentUser={id:7};state.projectFilter='';state.data.runs=[${JSON.stringify(summary)}];state.data.issues=[];state.data.tasks=[]`);
+  await app.evaluate('renderApprovals(true)');
+  const card = app.document.querySelector('#approvalList .ap-card');
+  assert.ok(card.querySelector('[data-approve="paused-refund"]'));
+  assert.equal(card.querySelector('[data-reject="paused-refund"]').dataset.target,'draft');
+  assert.ok(app.router.calls.some(c=>c.path==='/api/runs/paused-refund'));
+  const edit=card.querySelector('[data-human-context]');
+  edit.focus();edit.value='请复核金额';edit.setSelectionRange(1,3);
+  await app.evaluate('renderApprovals(true)');
+  const current=app.document.querySelector('#approvalList [data-human-context]');
+  assert.equal(current.value,'请复核金额');assert.equal(app.document.activeElement,current);
+  assert.deepEqual([current.selectionStart,current.selectionEnd],[1,3]);
+  app.evaluate("state.data.runs[0].nodes.check.attempt=2");
+  await app.evaluate('renderApprovals(true)');
+  assert.equal(app.document.querySelector('#approvalList [data-human-context]').value,'');
 });
 
 test('approval list sends context and removes the approved run after refreshing', async (t) => {
