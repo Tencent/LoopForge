@@ -126,7 +126,7 @@ export default function IssueContext({
             onClick={() => setInternalOpen(true)}
           >
             <HarnessIcon name="doc" size={14} />
-            <span>
+            <span data-i18n-skip={chat.issueId ? "" : undefined}>
               {chat.issueId ? issue?.title || chat.issueId : "关联需求"}
             </span>
           </button>
@@ -157,6 +157,7 @@ export default function IssueContext({
                   href={issueHref(chat.issueId, chat.projectId)}
                   target="_blank"
                   rel="noreferrer"
+                  data-i18n-skip=""
                 >
                   {issue?.title || chat.issueId}
                 </a>
@@ -190,7 +191,7 @@ export default function IssueContext({
                   aria-pressed={chat.issueId === row.id}
                 >
                   <HarnessIcon name="doc" size={16} />
-                  <span>
+                  <span data-i18n-skip="">
                     {row.name}
                     <small>{row.id}</small>
                   </span>
