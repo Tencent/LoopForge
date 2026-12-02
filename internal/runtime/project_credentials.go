@@ -14,6 +14,8 @@ import (
 
 type projectCredentialEnvKey struct{}
 
+const dshProjectCredentialKeysEnv = "AGENTFLOW_PROJECT_CREDENTIAL_ENV_KEYS"
+
 // WithProjectCredentialEnv scopes sensitive variables to commands launched
 // for one execution. It does not change the sandbox profile or the host env.
 func WithProjectCredentialEnv(ctx context.Context, env map[string]string) context.Context {
@@ -25,6 +27,16 @@ func WithProjectCredentialEnv(ctx context.Context, env map[string]string) contex
 
 func projectCommandEnvironment(ctx context.Context, command CommandSpec, profile map[string]string) (CommandSpec, error) {
 	env, _ := ctx.Value(projectCredentialEnvKey{}).(map[string]string)
+	if command.Provider == AgentCLIDeepSeek {
+		var keys []string
+		if !command.NetworkIsolated {
+			keys = slices.Sorted(maps.Keys(env))
+		}
+		// Replace an inherited marker even when the invocation has no bindings.
+		command.environment = mergeEnvironmentMaps(command.environment, map[string]string{
+			dshProjectCredentialKeysEnv: strings.Join(keys, ","),
+		})
+	}
 	if len(env) == 0 {
 		return command, nil
 	}
@@ -45,6 +57,9 @@ func projectCommandEnvironment(ctx context.Context, command CommandSpec, profile
 		}
 	}
 	command.projectCredentialEnv = env
+	if command.Provider == "codex" && !command.NetworkIsolated {
+		command.Argv = withCodexProjectCredentialEnv(command.Argv, env)
+	}
 	if command.environment["OTEL_LOG_TOOL_DETAILS"] != "" {
 		command.environment = mergeEnvironmentMaps(command.environment, map[string]string{"OTEL_LOG_TOOL_DETAILS": "0"})
 	}
