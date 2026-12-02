@@ -5,7 +5,7 @@ x-platform-image: &platform-image
 
 services:
   mysql:
-    image: mysql:8.4
+    image: ${LOOPFORGE_MYSQL_IMAGE:-mysql:8.4}
     environment:
       MYSQL_DATABASE: loopforge
       MYSQL_USER: loopforge
@@ -24,7 +24,7 @@ services:
   artifact-migration:
     profiles: [platform]
     # Upgrade existing volumes before the platform starts. Fresh schemas are created by the platform.
-    image: mysql:8.4
+    image: ${LOOPFORGE_MYSQL_IMAGE:-mysql:8.4}
     entrypoint: ["sh", "-ec"]
     command:
       - |
@@ -131,6 +131,11 @@ services:
       AGENTFLOW_DOCKER_SANDBOX_STORAGE_MIB: ${AGENTFLOW_DOCKER_SANDBOX_STORAGE_MIB:-}
       AGENTFLOW_DOCKER_SANDBOX_PIDS: ${AGENTFLOW_DOCKER_SANDBOX_PIDS:-}
       AGENTFLOW_ISOLATED_IMAGE: ${LOOPFORGE_IMAGE:-ghcr.io/tencent/loopforge:0.4.3}
+      LOOPFORGE_OFFLINE: ${LOOPFORGE_OFFLINE:-0}
+      LOOPFORGE_RELEASE_CHECK: ${LOOPFORGE_RELEASE_CHECK:-1}
+      AGENTFLOW_BROWSER: ${AGENTFLOW_BROWSER:-}
+      AGENTFLOW_BROWSER_IMAGE: ${AGENTFLOW_BROWSER_IMAGE:-}
+      AGENTFLOW_WORKSPACE_IDLE_TIMEOUT: ${AGENTFLOW_WORKSPACE_IDLE_TIMEOUT:-1h}
       HOME: ${LOOPFORGE_DATA_DIR:?Run scripts/configure.sh first}/home
       AGENTFLOW_RUNNER_BINARY: /app/bin/agentflow-runner-{os}-{arch}
       AGENTFLOW_GATE_MCP_BINARY: /app/bin/agentflow-gate-mcp-{os}-{arch}

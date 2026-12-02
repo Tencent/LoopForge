@@ -33,8 +33,8 @@ class InstallerTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         (self.root / 'scripts').mkdir()
-        (self.root / 'migrations').mkdir()
-        for name in ('install.sh', 'configure.sh', 'docker-access.sh', 'ghcr-mirror.sh', 'install-address.py', 'install-compose.py', 'install-observability-schema.sh', 'install-schema-extensions.sh'):
+        (self.root / 'migrations').mkdir(parents=True)
+        for name in ('install.sh', 'configure.sh', 'docker-access.sh', 'ghcr-mirror.sh', 'offline-images.sh', 'install-address.py', 'install-compose.py', 'install-observability-schema.sh', 'install-schema-extensions.sh'):
             shutil.copyfile(ROOT / 'scripts' / name, self.root / 'scripts' / name)
         shutil.copyfile(ROOT / 'start.sh', self.root / 'start.sh')
         for name in (
@@ -56,15 +56,26 @@ if [[ "$1" == info ]]; then
   exit
 fi
 if [[ "$*" == 'compose --profile platform config --format json platform' ]]; then
-  printf '%s\\n' '{"services":{"mysql":{"image":"mysql:8.4"},"platform":{"image":"ghcr.io/example/target:next"}}}'
+  printf '{"services":{"mysql":{"image":"mysql:8.4"},"platform":{"image":"ghcr.io/example/target:next","environment":{"AGENTFLOW_BROWSER":"%s","AGENTFLOW_BROWSER_IMAGE":"%s"}}}}\\n' "${MOCK_BROWSER_ENABLED:-}" "${MOCK_BROWSER_OVERRIDE:-}"
+  exit 0
+fi
+if [[ "$*" == 'compose --profile platform config --images' ]]; then
+  printf '%s\\n' mysql:8.4 ghcr.io/example/target:next mysql:8.4
   exit 0
 fi
 if [[ "$1" == image && "$2" == inspect && "$3" == --format ]]; then
   [[ "$5" == ghcr.io/example/target:next ]] || exit 1
-  printf '%s\\n' "${MOCK_SANDBOX_CATALOG:-}"
+  if [[ "$4" == *io.loopforge.browser-image* ]]; then
+    printf '%s\\n' "${MOCK_BROWSER_IMAGE:-}"
+  else
+    printf '%s\\n' "${MOCK_SANDBOX_CATALOG:-}"
+  fi
   exit 0
 fi
 if [[ "$1" == image && "$2" == inspect && "${MOCK_IMAGE_PRESENT:-0}" != 1 ]]; then exit 1; fi
+if [[ "$1" == image && "$2" == pull && "${MOCK_BROWSER_PULL_FAIL:-0}" == 1 ]]; then exit 42; fi
+if [[ "$1" == image && "$2" == save ]]; then printf 'image archive\\n'; exit 0; fi
+if [[ "$1" == image && "$2" == load ]]; then cat > "$MOCK_LOG.loaded"; exit 0; fi
 if [[ "$1" == pull && "${MOCK_PULL_FAIL:-0}" == 1 ]]; then exit 42; fi
 if [[ "$1" == tag && "${MOCK_TAG_FAIL:-0}" == 1 ]]; then exit 1; fi
 if [[ "$*" == 'compose version' && "${MOCK_COMPOSE_MISSING:-0}" == 1 && ! -f "$MOCK_COMPOSE_INSTALLED" ]]; then exit 1; fi
@@ -239,7 +250,54 @@ exec "$@"
         self.assertIn('pull --policy missing platform mysql', log)
         self.assertNotIn('build platform', log)
         self.assertNotIn('ghcr.nju.edu.cn', log)
-        self.assertIn("LOOPFORGE_IMAGE=''", (self.root / '.env').read_text())
+        self.assertNotIn('LOOPFORGE_IMAGE=', (self.root / '.env').read_text())
+
+    def test_offline_install_keeps_local_images_and_persists_setting(self):
+        self.use_compose_file()
+        browser = 'ghcr.io/example/target-browser:next'
+        self.assert_success(self.install(LOOPFORGE_OFFLINE='1', MOCK_IMAGE_PRESENT='1', MOCK_BROWSER_IMAGE=browser))
+        log = (self.root / 'docker.log').read_text()
+        self.assertIn('compose --profile platform up -d --no-build --wait --wait-timeout 180 --pull never', log)
+        self.assertIn(f'image inspect {browser}', log)
+        self.assertNotIn('compose --profile platform pull', log)
+        self.assertNotIn('image pull ', log)
+        self.assertIn('LOOPFORGE_OFFLINE=1', (self.root / '.env').read_text().splitlines())
+
+    def test_offline_install_reports_missing_images_before_starting(self):
+        self.use_compose_file()
+        result = self.install(LOOPFORGE_OFFLINE='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Offline image ghcr.io/example/target:next is missing', result.stderr)
+        self.assertNotIn('up -d', (self.root / 'docker.log').read_text())
+
+    def test_offline_source_request_preserves_release_configuration(self):
+        self.use_compose_file()
+        result = self.install(LOOPFORGE_OFFLINE='1', LOOPFORGE_BUILD_FROM_SOURCE='1', MOCK_IMAGE_PRESENT='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Offline installation uses the packaged release images', result.stderr)
+        self.assertNotIn('COMPOSE_FILE=', (self.root / '.env').read_text())
+        self.assertNotIn('build platform', (self.root / 'docker.log').read_text())
+
+    def test_offline_install_reads_quoted_setting_before_installing_prerequisites(self):
+        self.use_compose_file()
+        (self.root / '.env').write_text('LOOPFORGE_OFFLINE="1" # air-gapped host\n')
+        result = self.install(MOCK_COMPOSE_MISSING='1', LOOPFORGE_YES='0')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Install the Docker Compose plugin before starting the offline install', result.stderr)
+
+    def test_export_and_load_archive_keep_named_images(self):
+        self.use_compose_file()
+        browser = 'ghcr.io/example/target:browser-next'
+        env = dict(self.environ, MOCK_IMAGE_PRESENT='1', MOCK_BROWSER_IMAGE=browser)
+        command = [self.shell(), 'start.sh']
+        save = subprocess.run(command + ['export-images', 'offline.tar'], cwd=self.root, env=env, text=True, capture_output=True, timeout=15)
+        self.assertEqual(save.returncode, 0, save.stdout + save.stderr)
+        log = (self.root / 'docker.log').read_text()
+        self.assertIn(f'image save ghcr.io/example/target:next mysql:8.4 {browser}', log)
+        self.assertEqual((self.root / 'offline.tar').read_text(), 'image archive\n')
+        load = subprocess.run(command + ['load-images', 'offline.tar'], cwd=self.root, env=env, text=True, capture_output=True, timeout=15)
+        self.assertEqual(load.returncode, 0, load.stdout + load.stderr)
+        self.assertEqual((self.root / 'docker.log.loaded').read_text(), 'image archive\n')
 
     def test_mirror_host_replaces_ghcr_and_tags_the_pinned_name(self):
         self.use_compose_file()
@@ -263,6 +321,45 @@ exec "$@"
         self.assertNotIn('ghcr.nju.edu.cn', log)
         self.assertIn('pull --policy missing platform mysql', log)
         self.assertIn('Using local image', result.stdout)
+
+    def test_install_and_upgrade_prefetch_browser_through_the_mirror(self):
+        self.use_compose_file()
+        browser = 'ghcr.io/example/target:browser-next'
+        mirror_browser = 'mirror.example.test/example/target:browser-next'
+        log_path = self.root / 'docker.log'
+        env = dict(MIRROR='mirror.example.test', MOCK_BROWSER_IMAGE=browser)
+        self.assert_success(self.install(**env))
+        install_log = log_path.read_text()
+        log_path.unlink()
+        upgrade = subprocess.run([self.shell(), 'start.sh', 'pull'], cwd=self.root,
+                                 env=dict(self.environ, **env, MOCK_IMAGE_PRESENT='1'),
+                                 text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=15)
+        self.assertEqual(upgrade.returncode, 0, upgrade.stdout + upgrade.stderr)
+        for log in (install_log, log_path.read_text()):
+            pull = log.index(f'pull {mirror_browser}')
+            tag = log.index(f'tag {mirror_browser} {browser}')
+            self.assertLess(pull, tag)
+            self.assertLess(tag, log.index('up -d --no-build'))
+            self.assertNotIn(f'pull {browser}', log)
+
+    def test_browser_prefetch_honors_disabled_and_explicit_images(self):
+        self.use_compose_file()
+        browser = 'registry.example.test/loopforge/browser:custom'
+        log_path = self.root / 'docker.log'
+        env = dict(MIRROR='mirror.example.test', MOCK_BROWSER_OVERRIDE=browser)
+        self.assert_success(self.install(**env, MOCK_BROWSER_ENABLED='off'))
+        self.assertNotIn(browser, log_path.read_text())
+        log_path.unlink()
+        self.assert_success(self.install(**env))
+        self.assertIn(f'image pull {browser}', log_path.read_text())
+
+    def test_unavailable_upstream_browser_image_can_be_retried_after_startup(self):
+        browser = 'ghcr.io/example/target:browser-next'
+        result = self.install(MIRROR='ghcr.io', MOCK_BROWSER_IMAGE=browser, MOCK_BROWSER_PULL_FAIL='1')
+        self.assert_success(result)
+        self.assertIn(f'Browser image {browser} is unavailable', result.stderr)
+        log = (self.root / 'docker.log').read_text()
+        self.assertLess(log.index(f'image pull {browser}'), log.index('up -d --no-build'))
 
     def test_mirror_always_refreshes_from_the_configured_host(self):
         self.use_compose_file()
@@ -945,8 +1042,8 @@ if [[ "${!#}" == */docker-compose ]]; then touch "$MOCK_COMPOSE_INSTALLED"; fi
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn('Team URL', result.stdout)
         config = (self.root / '.env').read_text()
-        self.assertIn('LOOPFORGE_BIND=0.0.0.0', config)
-        self.assertIn("LOOPFORGE_PUBLIC_URL=''", config)
+        self.assertNotIn('LOOPFORGE_BIND=', config)
+        self.assertNotIn('LOOPFORGE_PUBLIC_URL=', config)
 
     def test_existing_empty_url_can_be_set_without_rotating_secrets(self):
         self.assert_success(self.install())
