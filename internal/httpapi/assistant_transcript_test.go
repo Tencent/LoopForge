@@ -615,3 +615,32 @@ func TestAssistantVisibleReplyPreservesIndentationAfterLoneBacktick(t *testing.T
 		t.Fatalf("indentation after a lone backtick was lost:\ngot  %q\nwant %q", got, block)
 	}
 }
+
+func TestAssistantVisibleReplyKeepsFlattenedRawString(t *testing.T) {
+	for _, lang := range []string{"go", "js"} {
+		for _, indent := range []string{"", "    "} {
+			block := "```" + lang + "\nconst msg = `line one\n" + indent + "line two`\n```"
+			flat := strings.Replace(block, "\n"+indent+"line two", " line two", 1)
+			for _, pre := range []string{"", "Earlier.\n\n"} {
+				events := []domain.AssistantActivityEvent{}
+				if pre != "" {
+					events = append(events, domain.AssistantActivityEvent{Kind: "text", Text: "Earlier."}, domain.AssistantActivityEvent{Kind: "tool", ID: "read"})
+				}
+				events = append(events, domain.AssistantActivityEvent{Kind: "text", Text: block})
+				for _, summary := range []string{"", "\n\nTests pass."} {
+					for _, final := range []string{flat + summary, pre + flat + summary} {
+						if got, want := assistantVisibleReply(final, events), pre+block+summary; got != want {
+							t.Errorf("%s: got %q, want %q", lang, got, want)
+						}
+					}
+				}
+			}
+		}
+	}
+	// A same-line change to the string's contents is still an explicit final correction.
+	original := "```js\nconst msg = `line  one\nline two`\n```"
+	final := "```js\nconst msg = `line one line two`\n```"
+	if got := assistantVisibleReply(final, []domain.AssistantActivityEvent{{Kind: "text", Text: original}}); got != final {
+		t.Fatalf("lost final correction inside the literal: %q", got)
+	}
+}

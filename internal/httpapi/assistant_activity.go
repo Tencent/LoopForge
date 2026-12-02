@@ -209,7 +209,20 @@ func replyCompact(text string) string {
 // (// split on the ` rune) inside a code block.
 var replyContentTokens = regexp.MustCompile("`{3,}" + `|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|` + "`[^`\n]*`" + `|[\pL\pN_]+`)
 
+// Some CLIs fold a newline and its indentation to a space in the final
+// rendering of a code literal. Preserve every other character, including
+// multiple spaces on the same line, when deciding whether it was reflowed.
+var replyLineBreak = regexp.MustCompile("[ \\t]*(?:\\r?\\n[ \\t]*)+")
+
+func replyCodeLinesFolded(streamed, final string) bool {
+	return strings.Contains(streamed, "`") && strings.Count(streamed, "\n") > strings.Count(final, "\n") &&
+		replyLineBreak.ReplaceAllString(streamed, " ") == replyLineBreak.ReplaceAllString(final, " ")
+}
+
 func replyRicher(streamed, final string) string {
+	if replyCodeLinesFolded(streamed, final) {
+		return streamed
+	}
 	if len(final) >= len(streamed) || !replySameContent(streamed, final) {
 		return final
 	}
@@ -287,6 +300,9 @@ func assistantVisibleReply(final string, events []domain.AssistantActivityEvent)
 		if replyCompact(repeated) == compactJoined {
 			return replyRicher(joined, repeated)
 		}
+		if rest, ok := cutReplyParagraph(repeated, joined); ok && rest != "" && replyCodeLinesFolded(joined, repeated[:len(repeated)-len(rest)]) {
+			return joined + rest
+		}
 		return repeated
 	}
 	// The CLI result is usually only the last paragraph, sometimes with a
@@ -363,7 +379,7 @@ func cutReplyParagraph(text, paragraph string) (string, bool) {
 		}
 		want = want[size:]
 	}
-	if want != "" || !replySameContent(text[:end], paragraph) {
+	if want != "" || (!replySameContent(text[:end], paragraph) && !replyCodeLinesFolded(paragraph, text[:end])) {
 		return "", false
 	}
 	return text[end:], true
