@@ -456,7 +456,7 @@ func (h *skillhubHandlers) install(c *gin.Context) {
 	}
 	now := time.Now().UTC()
 	skill := domain.SkillDefinition{
-		Name: name, ProjectID: projectID,
+		ID: id, Name: name, ProjectID: projectID,
 		Description: truncateSkillhubText(firstNonEmpty(detail.Skill.SummaryZh, detail.Skill.Summary)),
 		Source: &domain.SkillSource{
 			Provider: domain.SkillSourceSkillHub, Namespace: namespace, Slug: slug, Version: version,
