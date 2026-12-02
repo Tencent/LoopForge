@@ -70,6 +70,8 @@ test('built-in SOP cards show the server executor requirement, shared with the �
     nodes: [{ id: 'build', name: '实现', type: 'agent', agentId: 'generic-kiro-demo-build' }],
   };
   app.router.get(/^\/api\/workflows\/generic-kiro-demo\/executor-requirements/, [{ kind: 'kiro', name: 'Kiro CLI', configured: true }]);
+  // Upstream's 使用 dialog reads the server preflight, which resolves the same executor.
+  app.router.post('/api/runs/preflight', { workflowId: 'generic-kiro-demo', responsibleUser: { id: 1 }, executors: [{ kind: 'kiro', name: 'Kiro CLI', configured: true, credentialSource: 'runner_login' }] });
   app.router.get('/api/workflows', [template]);
   app.evaluate(`switchView('sops')`);
   await settle(10);

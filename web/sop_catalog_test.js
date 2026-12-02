@@ -7,7 +7,7 @@ const sopsSrc = fs.readFileSync(process.argv[2], 'utf8');
 const dashboardsSrc = fs.readFileSync(process.argv[3], 'utf8');
 const metricHealthStart = dashboardsSrc.indexOf('function metricHealth(');
 assert.ok(metricHealthStart >= 0, 'metricHealth not found');
-const metricHealthSrc = dashboardsSrc.slice(metricHealthStart, dashboardsSrc.indexOf('\n', metricHealthStart));
+const metricHealthSrc = dashboardsSrc.slice(metricHealthStart);
 
 const frames = [];
 const ctx = {
@@ -26,6 +26,7 @@ const ctx = {
   lfT: zh => zh,
   userById: () => ({}),
   defaultExecutorId: () => 'codebuddy',
+  runMatchesFilter: (run, filter) => filter === 'active' ? run.status === 'running' : run.status === filter,
   requestAnimationFrame: fn => frames.push(fn),
   setTimeout: () => 0,
   clock: 1000,
@@ -53,7 +54,7 @@ const wf = id => ctx.state.data.workflows.find(w => w.id === id);
 const count = (html, needle) => html.split(needle).length - 1;
 
 // ---------- One primary action per card ----------
-const own = ctx.projectSOPCard(wf('own'), { totalRuns: 4, succeededRuns: 3, failedRuns: 1, successRate: 75, lastRunAt: 'x' }, 0);
+const own = ctx.projectSOPCard(wf('own'), { totalRuns: 4, succeededRuns: 3, failedRuns: 1, successRate: 75, lastRunAt: 'x' });
 assert.ok(own.includes('<article class="sop-card" data-sop="own" tabindex="0" role="button"'), own);
 assert.strictEqual(count(own, 'class="sop-card-primary"'), 1, own);
 assert.ok(own.includes('data-open-sop="own"') && own.includes('>打开</button>'), own);
@@ -68,7 +69,9 @@ const foreign = ctx.sopCatalogCard(wf('foreign'), new Map(), []);
 assert.strictEqual(count(foreign, 'class="sop-card-primary"'), 1, foreign);
 assert.ok(foreign.includes('data-clone-workflow="foreign"') && foreign.includes('复制到本项目'), foreign);
 assert.ok(!foreign.includes('data-sop-menu'), 'shared cards have no ⋯');
-assert.ok(foreign.includes('<span class="sop-card-tag">来自 平台基础设施</span>'), 'source tag sits in the meta row');
+assert.match(foreign, /class="sop-share-provenance"[^>]*>来自 平台基础设施 · 分享者未记录/);
+const attributed = ctx.sharedSOPCard({...wf('foreign'),sharing:{by:'Example sharer',at:'2026-12-01'}});
+assert.match(attributed, /来自 平台基础设施 · 由 Example sharer 分享 · T/);
 assert.strictEqual(ctx.sopCardMenuItems(wf('foreign')).length, 0);
 
 const generic = ctx.genericSOPCard(wf('gen'));
@@ -86,8 +89,9 @@ assert.ok(!adopted.includes('data-adopt-generic'), adopted);
 const ownMenu = ctx.sopCardMenuHTML(wf('own'));
 assert.ok(ownMenu.includes('data-share-workflow="own"') && ownMenu.includes('共享给其他项目'), ownMenu);
 assert.ok(ownMenu.includes('class="issue-popover-item danger" data-sop-action="delete" data-delete-workflow="own"'), ownMenu);
-assert.strictEqual(count(ownMenu, 'role="menuitem"'), 3, ownMenu);
-assert.ok(ownMenu.includes('data-sop-action="copy" data-copy-workflow="own"') && ownMenu.includes('复制'), 'project SOPs can be copied (D17)');
+assert.strictEqual(count(ownMenu, 'role="menuitem"'), 5, ownMenu);
+assert.ok(ownMenu.includes('data-sop-action="copy" data-copy-workflow="own"') && ownMenu.includes('复制'), 'project LOOPs can be copied (D17)');
+assert.ok(ownMenu.includes('data-archive-workflow="own"') && ownMenu.includes('data-workflow-dependencies="own"'));
 assert.ok(ctx.sopCardMenuHTML(wf('own-shared')).includes('取消共享'));
 ctx.admin = false;
 let genMenu = ctx.sopCardMenuHTML(wf('gen'));
@@ -102,6 +106,14 @@ const tone = (m, live = 0) => ctx.sopHealthTone(ctx.metricHealth(m, live)).tone;
 assert.strictEqual(tone({ totalRuns: 3 }, 1), 'info');
 assert.ok(ctx.sopHealthBadge(ctx.metricHealth({}, 1)).includes('sop-lamp'), 'running breathes');
 assert.strictEqual(tone({ totalRuns: 3, waitingRuns: 1 }), 'warn');
+const withLive = ctx.sopCatalogCard(wf('own'), new Map(), [
+  {workflowId:'own',status:'waiting'},
+  {workflowId:'own',status:'running'},
+  {workflowId:'foreign',status:'waiting'}
+]);
+assert.match(withLive, /<span><b>1<\/b>执行中<\/span>/);
+assert.match(withLive, /data-sop-waiting="own"[^>]*><b>1<\/b>待确认/);
+assert.ok(adopted.includes('平台版 v2') && adopted.includes('项目副本草稿'));
 assert.strictEqual(tone({ totalRuns: 3, succeededRuns: 3 }), 'success');
 assert.strictEqual(tone({ totalRuns: 3, failedRuns: 1, succeededRuns: 2, lastRunStatus: 'failed' }), 'error');
 assert.strictEqual(tone({ totalRuns: 2, cancelledRuns: 2 }), 'error');
@@ -258,9 +270,12 @@ click(moreA);
 ctx.hideSOPCardMenu();
 assert.ok(!menuOpen());
 
-// ---------- Adopting a generic SOP reloads the catalog before the canvas ----------
+// ---------- Adopting a generic LOOP reloads the catalog for the canvas ----------
 // The clone endpoint creates the project roles; the canvas resolves node roles
 // from state.data.agents, so it must see them without a manual page refresh.
+// Upstream marks the copy as loading (prepareWorkflowCopy in flows.js), opens
+// the canvas, then reloads the roles; generic-adoption-catalog.test.mjs covers
+// the real flows.js path. Here the stubs stand in for the same steps.
 (async () => {
   const gen = { id: 'gen-adopt', name: '通用交付', generic: true, nodes: [{ id: 'n1', type: 'agent', agentId: 'tpl-dev' }] };
   const copied = { id: 'sop-new', name: '交付', projectId: 'p1', nodes: [{ id: 'n1', type: 'agent', agentId: 'p1-dev' }] };
@@ -272,7 +287,16 @@ assert.ok(!menuOpen());
     $: sel => (els[sel] ||= { classList: { remove() {}, add() {} }, disabled: false, textContent: '' }),
     uid: () => 'sop-new',
     markWorkflowClean() {},
-    renderAll: () => { agentsAtRender = ctx.state.data.agents.map(a => a.id); },
+    switchView() {},
+    prepareWorkflowCopy: wf => { if (!ctx.state.data.workflows.some(w => w.id === wf.id)) ctx.state.data.workflows.unshift(wf); },
+    reloadCopiedWorkflowRoles: async () => {
+      const shell = await ctx.api('/api/bootstrap');
+      ctx.state.data.agents = shell.agents;
+      agentsAtRender = ctx.state.data.agents.map(a => a.id);
+      return true;
+    },
+    notifyWorkflowCopy() {},
+    renderAll() {},
     api: async (url, opt) => {
       calls.push(url);
       if (url.endsWith('/clone')) return copied;
@@ -282,8 +306,8 @@ assert.ok(!menuOpen());
   });
   await ctx.adoptGenericTemplate();
   assert.deepStrictEqual(calls, ['/api/workflows/gen-adopt/clone', '/api/bootstrap']);
-  assert.deepStrictEqual(agentsAtRender, ['p1-dev'], 'cloned roles must be loaded before the canvas renders');
-  assert.strictEqual(ctx.state.data.workflows.filter(w => w.id === 'sop-new').length, 1, 'no duplicate SOP after reload');
+  assert.deepStrictEqual(agentsAtRender, ['p1-dev'], 'cloned roles are reloaded for the canvas');
+  assert.strictEqual(ctx.state.data.workflows.filter(w => w.id === 'sop-new').length, 1, 'no duplicate LOOP after reload');
   assert.strictEqual(ctx.state.workflow.id, 'sop-new');
 
   // ---------- A copy deleted elsewhere frees its generic card on view entry ----------

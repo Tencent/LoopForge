@@ -132,10 +132,14 @@ function obsStepPeriodKey(key,grain,delta){
   day.setUTCDate(day.getUTCDate()+delta);
   return day.toISOString().slice(0,10);
 }
+// 进行中（运行中 / 等待审批）的执行 finishedAt 是 Go 零值 0001-01-01，不算结束时间，
+// 按创建时间归入时段，和服务端趋势点的口径一致；否则日 / 周 / 月视图会漏掉它们的用量和费用。
 function obsTraceEventAt(t){
-  const raw=t?.finishedAt||t?.createdAt;
-  const at=raw?new Date(raw):null;
-  return at&&!Number.isNaN(at.getTime())?at:null;
+  for(const raw of [t?.finishedAt,t?.createdAt]){
+    const at=raw?new Date(raw):null;
+    if(at&&!Number.isNaN(at.getTime())&&at.getUTCFullYear()>1)return at;
+  }
+  return null;
 }
 function obsTraceInRange(t,range){
   if(!range)return true;
@@ -370,7 +374,7 @@ function obsAnalyticsMatchesCurrent(){
 let obsAnalyticsRequest=0;
 async function obsLoadAnalytics(){
   ensureObsUserFilter();
-  const request=++obsAnalyticsRequest,overview=state.obsTab!=='delivery',query=analyticsQuery({overview}),context=obsAnalyticsContext(query);
+  const request=++obsAnalyticsRequest,overview=state.obsTab!=='delivery'&&!state.obsDetailsOpen,query=analyticsQuery({overview}),context=obsAnalyticsContext(query);
   state.obsAnalyticsLoading=true;state.obsAnalyticsError='';
   renderObservability();
   try{
@@ -423,10 +427,13 @@ async function refreshObsCrossProject(){
 async function applyObsFilter(){return obsLoadAnalytics()}
 
 function obsUserName(id){
-  if(!id||id==='unassigned')return '未分配';
+  if(!id||id==='unassigned')return lfT('未分配','Unassigned');
   const user=userById(id);
   return user?userDisplay(user):String(id);
 }
+// 用户起的名字（需求标题、LOOP 名、项目名、人名）在英文界面原样显示：i18n.js 会按字典片段改写
+// 中文文本，「修复 X 的两个缺陷」会被改成「Fix X 的两个缺陷」，所以这些值不交给它翻译。
+function obsUserText(text){return `<span data-i18n-skip>${escapeHTML(text)}</span>`}
 function obsLinkedIssue(run){
   const task=(state.data.tasks||[]).find(t=>t.runId===run?.id);
   const issueId=task?.issueId||run?.executionContext?.issueId;
@@ -473,18 +480,23 @@ function obsFilterBar(){
   const originFilter=`<select id="obsOriginFilter" data-obs-select data-icon="run-live" aria-label="执行">${originChoices.map(([v,l])=>`<option value="${v}" ${(state.obsOriginFilter||'')===v?'selected':''}>${l}</option>`).join('')}</select>`;
   const sourceFilter=`<select id="obsSourceFilter" data-obs-select data-icon="connector" aria-label="需求来源">${sources}</select>`;
   const clear=(kind,title)=>`<button type="button" data-obs-clear-filter="${kind}" title="${title}" aria-label="${title}">${obsIcon('close',11)}</button>`;
+  // 项目名、责任人名是用户起的名字，英文界面不做片段翻译。
+  const pName=obsUserText(projectName),pLabel=obsUserText(label);
   const chips=[];
-  if(scope==='project')chips.push(`<span class="obs-chip">${lfT(`项目「${escapeHTML(projectName)}」全部成员`, `All members in "${escapeHTML(projectName)}"`)}</span>`);
-  else if(selected)chips.push(`<span class="obs-chip">${lfT(`「${escapeHTML(projectName)}」项目内 · ${escapeHTML(label)} 负责的执行`, `"${escapeHTML(projectName)}" · Runs owned by ${escapeHTML(label)}`)}${clear('user','清除责任人')}</span>`);
-  else chips.push(`<span class="obs-chip">${lfT(`「${escapeHTML(projectName)}」项目内 · 全部成员`, `"${escapeHTML(projectName)}" · All members`)}</span>`);
-  if(state.obsOriginFilter)chips.push(`<span class="obs-chip">${escapeHTML((originChoices.find(([v])=>v===state.obsOriginFilter)||[,state.obsOriginFilter])[1])}${clear('origin','清除执行来源')}</span>`);
-  if(state.obsSourceFilter)chips.push(`<span class="obs-chip">${escapeHTML(obsSourceLabel(state.obsSourceFilter))}需求${clear('source','清除需求来源')}</span>`);
-  if(grain!=='all'){
+  if(scope==='project')chips.push(`<span class="obs-chip">${lfT(`项目「${pName}」全部成员`, `All members in "${pName}"`)}</span>`);
+  else if(selected)chips.push(`<span class="obs-chip">${lfT(`「${pName}」项目内 · ${pLabel} 负责的执行`, `"${pName}" · Runs owned by ${pLabel}`)}${clear('user',lfT('清除责任人','Clear owner'))}</span>`);
+  else chips.push(`<span class="obs-chip">${lfT(`「${pName}」项目内 · 全部成员`, `"${pName}" · All members`)}</span>`);
+  if(state.obsOriginFilter)chips.push(`<span class="obs-chip">${escapeHTML((originChoices.find(([v])=>v===state.obsOriginFilter)||[,state.obsOriginFilter])[1])}${clear('origin',lfT('清除执行来源','Clear run origin'))}</span>`);
+  if(state.obsSourceFilter)chips.push(`<span class="obs-chip">${escapeHTML(lfT(`${obsSourceLabel(state.obsSourceFilter)}需求`,`${obsSourceLabel(state.obsSourceFilter)} requirements`))}${clear('source',lfT('清除需求来源','Clear requirement source'))}</span>`);
+  const cumulative=state.obsTab==='delivery';
+  if(grain!=='all'&&!cumulative){
     const range=obsPeriodRange(obsPeriodKey(),grain);
     chips.push(`<span class="obs-chip">${escapeHTML(range?range.label:obsRangeCaption())}${clear('period','回到全部')}</span>`);
   }
   const manage=obsCanManageSources()?`<button class="obs-btn ghost" id="obsManageSources" type="button" title="外部数据源" aria-label="外部数据源">${obsIcon('integration')}<span>外部数据源</span></button>`:'';
-  return `<div class="obs-fbar"><div class="obs-fbar-row">${obsSeg('data-obs-scope',[['user','个人',0,'','user'],['project','项目',0,'','users']],scope)}${userFilter}${originFilter}${sourceFilter}<span class="obs-sp"></span>${obsSeg('data-obs-grain',[['all','全部'],['day','日'],['week','周'],['month','月']],grain)}${obsPeriodPicker()}${manage}</div><div class="obs-scopeline">${chips.join('')}</div></div>`;
+  if(cumulative)chips.push(`<span class="obs-chip">${lfT('交付累计','All-time delivery')}</span>`);
+  const periodControls=cumulative?'':obsSeg('data-obs-grain',[['all','全部'],['day','日'],['week','周'],['month','月']],grain)+obsPeriodPicker();
+  return `<div class="obs-fbar"><div class="obs-fbar-row">${obsSeg('data-obs-scope',[['user','个人',0,'','user'],['project','项目',0,'','users']],scope)}${userFilter}${originFilter}${sourceFilter}<span class="obs-sp"></span>${periodControls}${manage}</div><div class="obs-scopeline">${chips.join('')}</div></div>`;
 }
 function obsFilteredRuns(){
   let runs=scopedRuns(state.data.runs||[]);
@@ -493,7 +505,7 @@ function obsFilteredRuns(){
   return runs;
 }
 function obsProjectName(id){
-  if(!id||id==='unassigned')return '未归属项目';
+  if(!id||id==='unassigned')return lfT('未归属项目','Unassigned project');
   const project=(state.data.projects||[]).find(p=>p.id===id);
   return project?.name||project?.key||id;
 }
@@ -517,14 +529,22 @@ function obsUserTotals(){
 function obsTableCard(title,sub,headers,rows,colspan,pageKey){
   const list=Array.isArray(rows)?rows:(rows?[rows]:[]);
   const paged=pageKey?paginateList(pageKey,list):{items:list,total:list.length,size:list.length||1,page:1,pages:1,start:0,end:list.length};
-  const body=paged.items.join('')||`<tr><td colspan="${colspan||headers.length}" class="detail-empty">暂无数据</td></tr>`;
+  const body=paged.items.join('')||`<tr><td colspan="${colspan||headers.length}" class="detail-empty">${lfT('暂无数据','No data')}</td></tr>`;
   return `<div class="obs-card" style="margin-bottom:14px"><div class="obs-card-title">${title}${sub?`<span class="sub">${sub}</span>`:''}</div><table class="obs-table"><thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table>${pageKey?pagerHTML(pageKey,paged):''}</div>`;
 }
 // costLabel 区分"成本为 0"与"成本未识别"，未识别时展示占位而不是 ¥0。
 function costLabel(value,known){
   const amount=Number(value||0);
-  if(known===false&&amount<=0)return '<span class="muted">未识别</span>';
-  return '¥'+(amount>0&&amount<.01?amount.toPrecision(3):amount.toFixed(2))+(known===false?'（部分未识别）':'');
+  if(known===false&&amount<=0)return `<span class="muted">${lfT('未识别','Unknown')}</span>`;
+  return '¥'+(amount>0&&amount<.01?amount.toPrecision(3):amount.toFixed(2))+(known===false?lfT('（部分未识别）',' (partially unrecognized)'):'');
+}
+function obsNoCostSamples(view){
+  return view?.total===0&&view.costKnown&&!view.conversationWorkspaces&&!view.tokens&&!view.cost;
+}
+function obsDashboardCostText(view){
+  if(obsNoCostSamples(view))return '—';
+  if(!view?.costKnown&&Number(view?.cost||0)<=0)return lfT('未识别','Unknown');
+  return costLabel(view.cost,!!view.costKnown);
 }
 function obsIcon(name,size){
   size=size||14;
@@ -609,6 +629,11 @@ function obsBindActions(root){
   root.querySelectorAll('[data-obs-delivery]').forEach(b=>b.onclick=()=>obsSetDeliveryFilter(b.dataset.obsDelivery));
   root.querySelectorAll('[data-obs-funnel]').forEach(b=>b.onclick=e=>{e.preventDefault();obsSetDeliveryFilter(b.dataset.obsFunnel,true)});
   root.querySelectorAll('[data-obs-jump]').forEach(b=>b.onclick=e=>{e.preventDefault();obsJumpDetail(b.dataset.obsJump,b.dataset.obsHl||'')});
+  root.querySelectorAll('[data-obs-close-details]').forEach(b=>b.onclick=()=>{
+    state.obsDetailsOpen=false;
+    renderObservability();
+    document.querySelector('[data-obs-jump="traces"]')?.focus();
+  });
   root.querySelectorAll('[data-obs-bd-dim]').forEach(b=>b.onclick=()=>{if(b.disabled)return;state.obsBdDim=b.dataset.obsBdDim;obsRefreshCard('breakdown')});
   root.querySelectorAll('[data-obs-credit-dim]').forEach(b=>b.onclick=()=>{if(b.disabled)return;state.obsCreditDim=b.dataset.obsCreditDim;obsRefreshCard('credits')});
   root.querySelectorAll('[data-obs-bd-metric]').forEach(b=>b.onclick=()=>{if(b.disabled)return;state.obsBdMetric=b.dataset.obsBdMetric;obsRefreshCard('breakdown')});
@@ -674,8 +699,8 @@ function obsSeg(attr,items,active,small){
 }
 function obsCard(key,title,sub,tools,body,opts){
   opts=opts||{};
-  const expand=opts.expand?`<button type="button" class="obs-x-btn" data-obs-expand="${escapeHTML(key)}" title="放大" aria-label="放大查看">${OBS_EXPAND_ICON}</button>`:'';
-  return `<section class="obs-card2 ${opts.klass||''}" data-obs-card="${escapeHTML(key)}"><header class="obs-card-head"><div class="obs-card-heading"><h3>${title}</h3>${sub?`<p>${sub}</p>`:''}</div><div class="obs-card-tools">${tools||''}${expand}</div></header>${body}</section>`;
+  const expand=opts.expand?`<button type="button" class="obs-x-btn" data-obs-expand="${escapeHTML(key)}" title="放大查看" aria-label="放大查看">${OBS_EXPAND_ICON}</button>`:'';
+  return `<section class="obs-card2 ${opts.klass||''}" data-obs-card="${escapeHTML(key)}"><header class="obs-card-head"><div class="obs-card-heading"><h3>${title}</h3>${opts.headExtra||''}${sub?`<p>${sub}</p>`:''}</div><div class="obs-card-tools">${tools||''}${expand}</div></header>${body}</section>`;
 }
 function obsSpark(values){
   const list=(values||[]).map(v=>Number(v)).filter(v=>Number.isFinite(v));
@@ -749,18 +774,26 @@ function obsInsights(view,kind){
   const items=[];
   if(kind==='delivery'){
     const d=a.delivery||{},summary=a.summary||{};
-    const funnel=obsFunnelStats(obsDeliveryStages());
     if(d.issues){
-      const worst=funnel.worst>=0?funnel.stages[funnel.worst]:null;
-      const prevName=worst?funnel.stages[funnel.worst-1]?.name:'';
-      items.push({text:`<b>${d.delivered||0} / ${d.issues}</b> 单已交付${worst?`，最大流失在「${escapeHTML(prevName)} → ${escapeHTML(worst.name)}」（${worst.lost} 单）`:''}`,action:`data-obs-funnel="${worst?.key||'all'}"`,label:'查看'});
+      const ratio=`<b>${d.delivered||0} / ${d.issues}</b>`;
+      const active=(a.deliveries||[]).filter(obsDeliveryInProgress);
+      const waiting=active.filter(obsDeliveryAwaitsApproval).length;
+      const running=active.length-waiting;
+      const statuses=[
+        running?lfT(`${running} 单进行中`,`${running} in progress`):'',
+        waiting?lfT(`${waiting} 单待确认`,`${waiting} awaiting approval`):'',
+      ].filter(Boolean);
+      items.push({text:[lfT(`${ratio} 单已交付`,`${ratio} delivered`),...statuses].join(' · '),
+        action:`data-obs-funnel="${waiting?'waiting':running?'in-progress':'all'}"`,label:lfT('查看','View')});
     }
     // 端到端按需求平均、执行按运行平均，分母不同，只能并列，不能写成「其中」
     if(d.averageDurationMs&&d.averageExecutionDurationMs){
-      items.push({text:`需求平均端到端 <b>${duration(d.averageDurationMs)}</b>，单次执行平均 ${duration(d.averageExecutionDurationMs)}`});
+      items.push({text:lfT(`需求平均端到端 <b>${duration(d.averageDurationMs)}</b>，单次执行平均 ${duration(d.averageExecutionDurationMs)}`,
+        `Requirements average <b>${duration(d.averageDurationMs)}</b> end to end; a single run averages ${duration(d.averageExecutionDurationMs)}`)});
     }
     if(summary.runsPerIssue!=null&&d.issues){
-      items.push({text:`每需求执行 <b>${Number(summary.runsPerIssue).toFixed(2)}</b> 次${summary.failuresPerIssue!=null?`，失败 ${Number(summary.failuresPerIssue).toFixed(2)} 次`:''}`});
+      const runs=`<b>${Number(summary.runsPerIssue).toFixed(2)}</b>`,fails=summary.failuresPerIssue!=null?Number(summary.failuresPerIssue).toFixed(2):null;
+      items.push({text:lfT(`每需求执行 ${runs} 次${fails!=null?`，失败 ${fails} 次`:''}`,`${runs} runs per requirement${fails!=null?`, ${fails} failed`:''}`)});
     }
     return obsInsightList(items);
   }
@@ -855,7 +888,7 @@ function obsDetailTable(tbl,query,highlight){
   const body=paged.items.map(r=>{
     const cls=[r.cls,hl&&obsRowText(r).includes(hl)?'obs-row-hl':''].filter(Boolean).join(' ');
     return `<tr${cls?` class="${cls}"`:''}${r.attrs?' '+r.attrs:''}>${r.cells.map(c=>`<td>${c}</td>`).join('')}</tr>`;
-  }).join('')||`<tr><td colspan="${tbl.headers.length}" class="detail-empty">${q?'没有匹配的行':escapeHTML(tbl.empty||'暂无数据')}</td></tr>`;
+  }).join('')||`<tr><td colspan="${tbl.headers.length}" class="detail-empty">${escapeHTML(q?lfT('没有匹配的行','No matching rows'):tbl.empty||lfT('暂无数据','No data'))}</td></tr>`;
   return `${tbl.title?`<h4 class="obs-dtable-title">${tbl.title}${tbl.sub?`<span>${tbl.sub}</span>`:''}</h4>`:''}${tbl.lead||''}<div class="obs-tw"><table class="obs-table obs-dtable"><thead><tr>${tbl.headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>${tbl.pageKey?pagerHTML(tbl.pageKey,paged):''}`;
 }
 function obsDetailPanel(groups,active){
@@ -866,7 +899,7 @@ function obsDetailPanel(groups,active){
   const nav=groups.map(g=>`<h6>${g.group}</h6>`+g.items.map(it=>`<button type="button" data-obs-detail="${escapeHTML(it.key)}" class="${it.key===item.key?'active':''}">${it.title}<i>${obsDetailCount(it)}</i></button>`).join('')).join('');
   const query=state.obsDetailQuery||'';
   const tables=item.tables?.length;
-  const tools=tables?`<input type="search" class="obs-dsearch" data-obs-detail-search placeholder="筛选当前表…" value="${escapeHTML(query)}" aria-label="筛选当前表"><button type="button" class="obs-btn" data-obs-export-csv="${escapeHTML(item.key)}">${obsIcon('download')}CSV</button>`:'';
+  const tools=(tables?`<input type="search" class="obs-dsearch" data-obs-detail-search placeholder="筛选当前表…" value="${escapeHTML(query)}" aria-label="筛选当前表"><button type="button" class="obs-btn" data-obs-export-csv="${escapeHTML(item.key)}">${obsIcon('download')}CSV</button>`:'')+`<button type="button" class="obs-btn" data-obs-close-details>${lfT('收起明细','Close details')}</button>`;
   const body=tables?item.tables.map(t=>obsDetailTable(t,query,state.obsDetailHighlight)).join(''):(item.html||'');
   return `<section class="obs-dx" data-obs-card="detail" id="obsDetail"><nav class="obs-dnav" aria-label="明细分组">${nav}</nav><div class="obs-dmain"><div class="obs-dtool"><div class="obs-dtool-title"><h3>${item.title}</h3>${item.sub?`<p>${item.sub}</p>`:''}</div>${tools}</div>${body}</div></section>`;
 }
@@ -880,17 +913,22 @@ function obsPageToHighlight(item,highlight){
     if(idx>=0){state.listPages=state.listPages||{};state.listPages[tbl.pageKey]=Math.floor(idx/listPageSize(tbl.pageKey))+1}
   }
 }
-function obsJumpDetail(key,highlight){
+async function obsJumpDetail(key,highlight){
   obsCollapse();
   if(state.obsTab==='delivery'){obsSetDeliveryFilter(key||'all',true);return}
   state.obsDetailKeys=state.obsDetailKeys||{};
   state.obsDetailKeys[obsDetailScope()]=key;
   state.obsDetailQuery='';
   state.obsDetailHighlight=highlight||'';
+  const opened=state.obsDetailsOpen;
+  state.obsDetailsOpen=true;
+  if(!state.obsAnalyticsFull||!obsAnalyticsMatchesCurrent())await obsLoadAnalytics();
+  else if(!opened)renderObservability();
+  if(!state.obsDetailsOpen||state.obsTab==='delivery'||state.obsAnalyticsError)return;
   obsPageToHighlight(obsDetailCurrent(),state.obsDetailHighlight);
   const card=obsRefreshCard('detail');
   if(!card)return;
-  card.scrollIntoView({behavior:obsReducedMotion()?'auto':'smooth',block:'start'});
+  card.scrollIntoView?.({behavior:obsReducedMotion()?'auto':'smooth',block:'start'});
   const row=card.querySelector('.obs-row-hl');
   const wrap=row?.closest('.obs-tw');
   if(row&&wrap)wrap.scrollTop=Math.max(0,row.offsetTop-48);
@@ -916,8 +954,10 @@ function obsCsvContent(tables){
 }
 function obsCsvFileName(title){
   const project=currentProject();
+  // Detail tables keep their built-in Chinese titles; the page shows them through the i18n pass, so the file name does the same.
+  if(window.lfLang?.()==='en'&&typeof window.lfTranslate==='function')title=window.lfTranslate(String(title||''));
   const clean=s=>String(s||'').replace(/<[^>]+>/g,'').replace(/[\\/:*?"<>|\s]+/g,'_').replace(/^_+|_+$/g,'');
-  return `${clean(title)||'明细'}-${clean(project?.name||project?.id||'全部项目')}-${new Date().toISOString().slice(0,10)}.csv`;
+  return `${clean(title)||lfT('明细','details')}-${clean(project?.name||project?.id||lfT('全部项目','all-projects'))}-${new Date().toISOString().slice(0,10)}.csv`;
 }
 function obsExportCsv(key){
   let item=null;
@@ -1007,7 +1047,7 @@ function obsCollapse(opts){
   const card=st.card;
   card.classList.remove('is-expanded');
   const btn=card.querySelector('[data-obs-expand]');
-  if(btn){btn.innerHTML=OBS_EXPAND_ICON;btn.title='放大';btn.setAttribute('aria-label','放大查看');obsHydrateIcons(btn)}
+  if(btn){btn.innerHTML=OBS_EXPAND_ICON;btn.title='放大查看';btn.setAttribute('aria-label','放大查看');obsHydrateIcons(btn)}
   if(st.holder.isConnected)st.holder.replaceWith(card);
   else{obsDisposeCharts(card);card.remove()}
   if(box)box.innerHTML='';
@@ -1042,14 +1082,15 @@ function obsCountUp(el){
   };
   requestAnimationFrame(step);
 }
-function obsSourceLabel(s){return s==='gongfeng'?'工蜂':s==='tapd'?'TAPD':s==='local'?'本地':s==='github'?'GitHub':s||'—'}
+function obsSourceLabel(s){return s==='gongfeng'?lfT('工蜂','Gongfeng'):s==='tapd'?'TAPD':s==='local'?lfT('本地','Local'):s==='github'?'GitHub':s||'—'}
 function obsCategoryLabel(k){return ({requirement:'需求开发',bugfix:'Bug 修复',refactor:'技术优化',other:'其他'}[k])||k||'未分类'}
-function obsTraceLabel(t){return [t.origin==='external'?'外部 · '+t.workflowName:obsSourceLabel(t.issueSource||'local'),t.externalId||t.issueId||t.runId].filter(Boolean).join(' ')}
+function obsTraceLabel(t){return [t.origin==='external'?lfT('外部','External')+' · '+(t.workflowName||''):obsSourceLabel(t.issueSource||'local'),t.externalId||t.issueId||t.runId].filter(Boolean).join(' ')}
 function obsOverview(){
-  obsCardBuilders={summary:obsSummaryCard,vibe:obsVibeCard,human:obsHumanTrendCard,cost:obsSummaryCostCard};
+  obsCardBuilders={summary:obsSummaryCard,vibe:obsVibeCard,human:obsHumanTrendCard,cost:obsSummaryCostCard,detail:obsDetailCard};
   const credits=obsHasCredits();
   if(credits)obsCardBuilders.credits=obsCreditsBreakdownCard;
-  return `<div class="obs-summary-layout">${obsSummaryCard()}<div class="obs-summary-pair">${obsVibeCard()}${obsHumanTrendCard()}</div>${obsSummaryCostCard()}${credits?obsCreditsBreakdownCard():''}</div>`;
+  const detail=state.obsDetailsOpen&&state.obsAnalyticsFull?obsDetailCard():'';
+  return `<div class="obs-summary-layout">${obsSummaryCard()}${detail}<div class="obs-summary-pair">${obsVibeCard()}${obsHumanTrendCard()}</div>${obsSummaryCostCard()}${credits?obsCreditsBreakdownCard():''}</div>`;
 }
 function obsActivityView(){
   const a=state.analytics||{};
@@ -1068,7 +1109,7 @@ function obsActivityUsageCard(a,collaborative){
     ?lfT(`${missing} 条回复未采集 · 仅含已记录部分`,`${missing} replies missing usage · reported usage only`)
     :lfT(`输入 ${input} / 输出 ${output}`,`Input ${input} / Output ${output}`))+(credits>0&&!creditsOnly?` · ${formatCredits(credits)} credits`:'');
   return {
-    label:collaborative?'协作会话 Token':'会话 Token',
+    label:collaborative?lfT('协作会话 Token','Collaborative session tokens'):lfT('会话 Token','Session tokens'),
     value:!usage?'—':(!reported&&missing?lfT('未采集','Not recorded'):creditsOnly?`${formatCredits(credits)} credits`:formatTokens(usage.tokens||0)),
     foot:usage?foot:lfT('暂无用量统计','No usage recorded'),
     tip:[
@@ -1203,7 +1244,7 @@ function obsBreakdownRowsFor(dim){
   if(dim==='src')return (a.issueSources||[]).map(s=>({key:s.key,name:obsSourceLabel(s.key),tokens:s.tokens,costCny:s.costCny}));
   if(dim==='cat')return (a.categories||[]).map(c=>({key:c.key,name:obsCategoryLabel(c.key),tokens:c.tokens,costCny:c.costCny}));
   if(dim==='origin'){
-    const bag={internal:{key:'internal',name:'平台内',tokens:0,costCny:0},external:{key:'external',name:'外部工作流',tokens:0,costCny:0}};
+    const bag={internal:{key:'internal',name:lfT('平台内 LOOP','In-platform LOOPs'),tokens:0,costCny:0},external:{key:'external',name:lfT('外部工作流','External workflows'),tokens:0,costCny:0}};
     for(const t of a.runTraces||[]){const b=bag[t.origin==='external'?'external':'internal'];b.tokens+=Number(t.tokens||0);b.costCny+=Number(t.costCny||0)}
     return Object.values(bag).filter(r=>r.tokens||r.costCny);
   }
@@ -1215,7 +1256,7 @@ function obsBreakdownRowsFor(dim){
 function obsBreakdownConversationRow(dim){
   const s=state.analytics?.summary||{};
   if(dim==='src'||!(s.conversationTokens||s.conversationCostCny))return null;
-  return {key:'__conversation',name:'对话改代码',tokens:Number(s.conversationTokens||0),costCny:Number(s.conversationCostCny||0),conversation:true};
+  return {key:'__conversation',name:lfT('对话改代码','Coding in chat'),tokens:Number(s.conversationTokens||0),costCny:Number(s.conversationCostCny||0),conversation:true};
 }
 function obsBreakdownRows(dim,metric){
   const conv=obsBreakdownConversationRow(dim);
@@ -1307,14 +1348,14 @@ function obsCreditsBreakdownCard(){
 // ---------- 质量 ----------
 function obsQualityCard(){
   const view=obsScopedView();
-  const failed=view.failed||0,reworked=view.reworked,cancelled=view.cancelled||0,total=view.total||0;
+  const failed=view.failed||0,reworked=view.reworked,cancelled=view.cancelled||0,attempts=(view.succeeded||0)+failed;
   const groups=obsFailureGroups().slice(0,4);
   const max=Math.max(1,...groups.map(g=>g.count));
   const reasons=groups.map(g=>{
     const latest=obsFailureLatest(g.code,view.traces);
     return `<button type="button" class="obs-fail-row" data-obs-jump="fails" data-obs-hl="${escapeHTML(g.code.slice(0,60))}"><span title="${escapeHTML(g.code)}">${escapeHTML(g.code.slice(0,80))}</span><b>${g.count}</b><div class="obs-fail-meta">${obsMeter(g.count*100/max)}<em>${g.nodes.size?escapeHTML([...g.nodes].slice(0,2).join('、')):'Run'}${latest?' · '+relativeTime(latest.toISOString()):''}</em></div></button>`;
   }).join('');
-  const body=`<div class="obs-signal-row"><div><b data-obs-count>${failed}</b><span>失败</span></div><div><b data-obs-count>${reworked==null?'—':reworked}</b><span>返工</span></div><div><b data-obs-count>${cancelled}</b><span>取消</span></div><div><b>${total?percent(view.successRate):'—'}</b><span>成功率</span></div></div>${reasons?`<h4 class="obs-sub-title">${view.period?'失败原因（累计）':'失败原因'}<span>${view.period?'不随所选时段变化；':''}点一条查看失败明细</span></h4><div class="obs-fails">${reasons}</div>`:'<div class="obs-ok">没有失败运行</div>'}`;
+  const body=`<div class="obs-signal-row"><div><b data-obs-count>${failed}</b><span>失败</span></div><div><b data-obs-count>${reworked==null?'—':reworked}</b><span>返工</span></div><div><b data-obs-count>${cancelled}</b><span>取消</span></div><div><b>${attempts?percent(view.successRate):'—'}</b><span>成功率</span></div></div>${reasons?`<h4 class="obs-sub-title">${view.period?'失败原因（累计）':'失败原因'}<span>${view.period?'不随所选时段变化；':''}点一条查看失败明细</span></h4><div class="obs-fails">${reasons}</div>`:'<div class="obs-ok">没有失败运行</div>'}`;
   return obsCard('quality','质量信号','失败优先处理',`<a href="#" class="obs-link" data-obs-jump="nodes">节点明细</a>`,body);
 }
 
@@ -1358,19 +1399,67 @@ function obsTimeZone(){
 }
 
 // ---------- 明细定义 ----------
+function obsDisplayRunStatus(run,status){
+  return run.paused?'paused':run.awaitingApproval?'waiting_approval':status;
+}
+function obsTraceStatusHTML(trace){
+  const status=obsDisplayRunStatus(trace,trace.status);
+  return `<span class="status ${escapeHTML(status||'')}">${escapeHTML(obsRunStatusText(status)||'—')}</span>`;
+}
+function obsOutcomeText(stats){
+  return stats.succeeded||stats.failed?percent(stats.successRate):'—';
+}
 function obsTraceRows(traces){
   return traces.map(t=>{
-    const source=t.origin==='external'?'外部 · '+(t.workflowName||''):obsSourceLabel(t.issueSource||'local');
+    const source=t.origin==='external'?lfT('外部','External')+' · '+(t.workflowName||''):obsSourceLabel(t.issueSource||'local');
     const issueRef=t.externalId||t.issueId||'—';
     const issue=t.externalUrl?`<a href="${escapeHTML(safeURL(t.externalUrl))}" target="_blank" rel="noopener noreferrer">${escapeHTML(source+' '+issueRef)}</a>`:`${escapeHTML(source+' '+issueRef)}`;
     const task=t.workflowTaskId?`<code title="${escapeHTML(t.workflowTaskId)}">${escapeHTML(t.workflowTaskId.slice(-12))}</code>`:'—';
     const runId=String(t.runId||''),traceId=String(t.traceId||t.runId||'');
-    const relation=t.origin==='external'?`<code title="${escapeHTML(t.externalId||'')}">外部执行 ${escapeHTML(t.externalId||'')}</code>`:`<div class="obs-trace-ids"><code title="${escapeHTML(runId)}">Run ${escapeHTML(runId.slice(-12))}</code><code title="${escapeHTML(traceId)}">Trace ${escapeHTML(traceId.slice(-12))}</code></div>`;
+    const relation=t.origin==='external'?`<code title="${escapeHTML(t.externalId||'')}">${lfT('外部执行','External run')} ${escapeHTML(t.externalId||'')}</code>`:`<div class="obs-trace-ids"><code title="${escapeHTML(runId)}">Run ${escapeHTML(runId.slice(-12))}</code><code title="${escapeHTML(traceId)}">Trace ${escapeHTML(traceId.slice(-12))}</code></div>`;
     const observed=(t.toolCallsSucceeded||0)+(t.toolCallsFailed||0);
-    const tools=observed?`${t.toolCallsSucceeded||0}/${observed} 成功`:(t.toolCalls?`${t.toolCalls} 次 · 结果未上报`:'—');
+    const tools=observed?lfT(`${t.toolCallsSucceeded||0}/${observed} 成功`,`${t.toolCallsSucceeded||0}/${observed} succeeded`):(t.toolCalls?lfT(`${t.toolCalls} 次 · 结果未上报`,`${t.toolCalls} ${t.toolCalls===1?'call':'calls'} · results unreported`):'—');
     const error=t.errorMessage?`<span class="obs-trace-error" title="${escapeHTML(t.errorMessage)}">${escapeHTML(t.errorNodeId||'Run')} · ${escapeHTML(t.errorMessage)}</span>`:'—';
-    return obsRow([issue,task,relation,`<span class="status ${escapeHTML(t.status||'')}">${runStatus(t.status)||escapeHTML(t.status||'—')}</span>`,t.durationMs?duration(t.durationMs):'—',formatTokens(t.tokens),costLabel(t.costCny,t.costKnown),tools,t.origin==='external'?'未上报':String(t.humanInterventions||0),error],t.origin==='external'?'':`data-open-run="${escapeHTML(runId)}"`,'run-row');
+    return obsRow([issue,task,relation,obsTraceStatusHTML(t),t.durationMs?duration(t.durationMs):'—',formatTokens(t.tokens),costLabel(t.costCny,t.costKnown),tools,t.origin==='external'?'未上报':String(t.humanInterventions||0),error],t.origin==='external'?'':`data-open-run="${escapeHTML(runId)}"`,'run-row');
   });
+}
+function obsApprovalTraceRows(traces){
+  return traces.filter(t=>t.awaitingApproval).map(t=>{
+    const runId=escapeHTML(t.runId||'');
+    const issue=escapeHTML(obsTraceLabel(t));
+    const steps=(t.approvalSteps||[]).join(lfT('、',', '));
+    const reason=steps?lfT(`等待人工处理 · ${steps}`,`Awaiting a decision · ${steps}`)
+      :lfT('运行等待人工处理','The run is waiting for a decision');
+    const open=`<button type="button" class="obs-btn">${lfT('查看待答事项','Review pending items')}</button>`;
+    return obsRow([issue,`<code>${runId}</code>`,escapeHTML(reason),open],`data-open-run="${runId}"`,'run-row');
+  });
+}
+function obsNodeStatuses(stats){
+  const counts=stats.nodeStatuses;
+  if(!counts)return '—';
+  const statuses=[
+    ['pending',lfT('未启动','Not started')],['running',lfT('运行中','Running')],
+    ['waiting_approval',lfT('待确认','Needs approval')],['paused',lfT('已暂停','Paused')],
+    ['succeeded',lfT('成功','Succeeded')],['failed',lfT('失败','Failed')],
+    ['skipped',lfT('已跳过','Skipped')],['cancelled',lfT('已取消','Cancelled')],
+  ];
+  const parts=statuses.filter(([key])=>counts[key]).map(([key,label])=>`${label} ${counts[key]}`);
+  const other=Object.entries(counts).reduce((sum,[key,count])=>sum+(statuses.some(([known])=>known===key)?0:count),0);
+  if(other)parts.push(`${lfT('其他','Other')} ${other}`);
+  return escapeHTML(parts.join(' · '))||'—';
+}
+function obsExecutionUsageTables(executors){
+  const origins=obsBreakdownRowsFor('origin');
+  const conversation=obsBreakdownConversationRow('origin');
+  if(conversation)origins.push(conversation);
+  const total=obsBreakdownTotal(origins,'tokens');
+  return [
+    {title:lfT('执行方式','Execution mode'),headers:[lfT('方式','Mode'),'Tokens',lfT('Token 占比','Token share'),lfT('已记录成本','Recorded cost')],
+      rows:origins.map(item=>obsRow([escapeHTML(item.name),formatTokens(item.tokens),total?percent(item.tokens*100/total):'—',costLabel(item.costCny)]))},
+    {title:lfT('按执行器','By executor'),sub:lfT('仅统计记录了执行器的 LOOP 节点','LOOP steps with a recorded executor'),
+      headers:[lfT('执行器','Executor'),lfT('节点执行','Step executions'),'Tokens',lfT('Token 占整体比','Share of total tokens'),lfT('成本','Cost')],
+      rows:executors.map(item=>obsRow([obsUserText(item.name||item.key),String(item.runs),formatTokens(item.tokens),percent(item.tokenSharePct||0),costLabel(item.costCny,item.costUnknownRuns<item.runs)]))},
+  ];
 }
 function obsUsageDetailGroups(view){
   const a=state.analytics||{};
@@ -1384,31 +1473,34 @@ function obsUsageDetailGroups(view){
   // Credits columns follow Tokens only when there are credits; token-only tables stay unchanged.
   const cr=obsHasCredits(),ch=cr?['Credits']:[],cc=x=>cr?[formatCredits(x?.credits)]:[];
   const traceTable={headers:['TAPD / 需求','workflow_task_id','Run / Trace','状态','耗时','Tokens','成本','工具','人工','错误位置'],rows:obsTraceRows(traces),pageKey:'obs-traces',empty:'暂无运行'};
-  const recent={headers:['需求 / 流程','状态','耗时','Tokens','成本'],rows:traces.slice(0,8).map(t=>obsRow([escapeHTML(obsTraceLabel(t)),`<span class="status ${escapeHTML(t.status||'')}">${runStatus(t.status)}</span>`,t.durationMs?duration(t.durationMs):'—',formatTokens(t.tokens),costLabel(t.costCny,t.costKnown)],t.origin==='external'?'':`data-open-run="${escapeHTML(t.runId||'')}"`,'run-row')),empty:'暂无运行'};
+  const waitingTable={headers:[lfT('关联需求','Linked requirement'),'Run',lfT('等待原因','Reason'),lfT('操作','Action')],rows:obsApprovalTraceRows(traces),pageKey:'obs-approval-runs',empty:lfT('当前范围内没有待确认的运行','No runs awaiting approval in this scope')};
+  const recent={headers:['需求 / 流程','状态','耗时','Tokens','成本'],rows:traces.slice(0,8).map(t=>obsRow([escapeHTML(obsTraceLabel(t)),obsTraceStatusHTML(t),t.durationMs?duration(t.durationMs):'—',formatTokens(t.tokens),costLabel(t.costCny,t.costKnown)],t.origin==='external'?'':`data-open-run="${escapeHTML(t.runId||'')}"`,'run-row')),empty:'暂无运行'};
   const trendTable={headers:[grainName,'运行','需求','成功','失败','Tokens',...ch,'输入 / 输出','成本','执行耗时',''],rows:trend.slice().reverse().map(t=>obsRow([escapeHTML(obsTrendLabel(t)),String(t.runs),String(t.issues||0),String(t.succeeded),String(t.failed||0),formatTokens(t.tokens),...cc(t),`${formatTokens(t.inputTokens)} / ${formatTokens(t.outputTokens)}`,costLabel(t.costCny,obsCostKnown(t)),t.executionDurationMs?duration(t.executionDurationMs):'—',`<span class="obs-mini-bar"><i style="width:${Math.round((t.tokens||0)*100/maxTrend)}%"></i></span>`],`data-obs-period="${escapeHTML(t.date||'')}"`,`run-row${t.date===selectedPeriod?' obs-period-active':''}`)),empty:'暂无趋势'};
-  const sopTable={headers:['LOOP','运行','成功率','返工率','取消率','Tokens',...ch,'输入 / 输出','Token 占比','成本','成本占比','均执行'],rows:stats.map(w=>obsRow([`<b>${escapeHTML(w.name)}</b>`,String(w.runs),percent(w.successRate),w.qualityUnknownRuns===w.runs?'—':percent(w.reworkRate),percent(w.cancelRate),formatTokens(w.tokens),...cc(w),`${formatTokens(w.inputTokens)} / ${formatTokens(w.outputTokens)}`,w.tokenSharePct!=null?w.tokenSharePct.toFixed(1)+'%':'—',costLabel(w.costCny,!w.costUnknownRuns),w.costSharePct!=null?w.costSharePct.toFixed(1)+'%':'—',w.averageExecutionDurationMs?duration(w.averageExecutionDurationMs):'—']))};
+  const sopTable={headers:['LOOP','运行','成功率','返工率','取消率','Tokens',...ch,'输入 / 输出','Token 占比','成本','成本占比','均执行'],rows:stats.map(w=>obsRow([`<b>${escapeHTML(w.name)}</b>`,String(w.runs),obsOutcomeText(w),w.qualityUnknownRuns===w.runs?'—':percent(w.reworkRate),percent(w.cancelRate),formatTokens(w.tokens),...cc(w),`${formatTokens(w.inputTokens)} / ${formatTokens(w.outputTokens)}`,w.tokenSharePct!=null?w.tokenSharePct.toFixed(1)+'%':'—',costLabel(w.costCny,!w.costUnknownRuns),w.costSharePct!=null?w.costSharePct.toFixed(1)+'%':'—',w.averageExecutionDurationMs?duration(w.averageExecutionDurationMs):'—']))};
   const modelTable={headers:['模型','调用','Tokens','输入 / 输出','Token 占比','成本','成本占比','成功率','均执行'],rows:(a.models||[]).map(m=>obsRow([`<span class="mono">${escapeHTML(m.name||m.key)}</span>`,String(m.runs),formatTokens(m.tokens),`${formatTokens(m.inputTokens)} / ${formatTokens(m.outputTokens)}`,m.tokenSharePct!=null?m.tokenSharePct.toFixed(1)+'%':'—',costLabel(m.costCny,!m.costUnknownRuns),m.costSharePct!=null?m.costSharePct.toFixed(1)+'%':'—',m.qualityUnknownRuns===m.runs?'—':percent(m.successRate),m.averageExecutionDurationMs?duration(m.averageExecutionDurationMs):'—']))};
   const memberTable={title:'成员汇总',sub:'当前项目全部责任人，按 Token 排序',headers:['成员','运行','成功','失败','Tokens','输入 / 输出','成本','执行耗时'],rows:obsUserTotals().map(u=>obsRow([`<b>${escapeHTML(obsUserName(u.userId))}</b>`,String(u.runs),String(u.success||0),String(u.failed||0),formatTokens(u.tokens),`${formatTokens(u.inputTokens)} / ${formatTokens(u.outputTokens)}`,costLabel(u.costCny,u.costKnown),u.executionDurationMs?duration(u.executionDurationMs):'—']))};
   const userTable={title:obsScope()==='project'?'每人每日用量':'',headers:['日期','成员','运行','Tokens','输入 / 输出','成本','执行耗时'],rows:(a.userUsage||[]).map(u=>obsRow([escapeHTML(u.date),`<b>${escapeHTML(obsUserName(u.userId))}</b>`,String(u.runs),formatTokens(u.tokens),`${formatTokens(u.inputTokens)} / ${formatTokens(u.outputTokens)}`,costLabel(u.costCny,u.costKnown),u.executionDurationMs?duration(u.executionDurationMs):'—'])),pageKey:'obs-users'};
   const srcTable={title:'需求类型分布',sub:'按需求来源聚合，已完成数按需求去重',headers:['来源','关联执行','LOOP 成功','已交付需求','Tokens','成本','平均执行'],rows:(a.issueSources||[]).map(s=>obsRow([`<b>${obsSourceLabel(s.key)}</b>`,String(s.runs),String(s.succeeded||0),String(s.completedIssues||0),formatTokens(s.tokens),costLabel(s.costCny,!s.costUnknownRuns),s.averageExecutionDurationMs?duration(s.averageExecutionDurationMs):'—']))};
   const catTable={title:'编排类型分布',sub:'按 LOOP 统计标签归类，完成需求数已按需求去重',headers:['统计标签','执行','成功','完成需求','Tokens','成本'],rows:(a.categories||[]).map(c=>obsRow([`<b>${escapeHTML(obsCategoryLabel(c.key))}</b>`,String(c.runs),String(c.succeeded||0),String(c.completedIssues||0),formatTokens(c.tokens),costLabel(c.costCny,!c.costUnknownRuns)]))};
-  const versionTable={title:'LOOP 版本对比',sub:'同一 LOOP 不同版本的执行效果；样本 < 5 标注样本不足',headers:['LOOP','版本','运行','成功率','均执行耗时','Tokens','成本','提示'],rows:(a.workflowVersions||[]).map(v=>obsRow([`<b>${escapeHTML(v.name||v.workflowId)}</b>`,`<span class="mono">v${v.version}</span>`,String(v.runs),percent(v.successRate),v.averageExecutionDurationMs?duration(v.averageExecutionDurationMs):'—',formatTokens(v.tokens),costLabel(v.costCny,!v.costUnknownRuns),v.insufficientSample?'<span class="muted">样本不足</span>':'—']))};
+  const versionTable={title:'LOOP 版本对比',sub:'同一 LOOP 不同版本的执行效果；成功与失败样本少于 5 次时标注样本不足',headers:['LOOP','版本','运行','成功率','均执行耗时','Tokens','成本','提示'],rows:(a.workflowVersions||[]).map(v=>obsRow([`<b>${escapeHTML(v.name||v.workflowId)}</b>`,`<span class="mono">v${v.version}</span>`,String(v.runs),obsOutcomeText(v),v.averageExecutionDurationMs?duration(v.averageExecutionDurationMs):'—',formatTokens(v.tokens),costLabel(v.costCny,!v.costUnknownRuns),v.insufficientSample?'<span class="muted">样本不足</span>':'—']))};
   const profileRows=stats.filter(w=>w.nodeCount>0).map(w=>obsRow([`<b>${escapeHTML(w.name)}</b>`,String(w.nodeCount),Object.entries(w.nodeTypes||{}).map(([k,v])=>`${escapeHTML(k)}×${v}`).join('，')||'—',escapeHTML(obsCategoryLabel(w.category)),String(w.runs)]));
   const profileTable={title:'LOOP 编排画像',sub:'节点数、节点类型构成与受控统计标签',headers:['LOOP','节点数','节点类型构成','统计标签','使用频次'],rows:profileRows};
-  const nodeTable={title:'节点质量明细',sub:'按失败节点数排序；重试率 = 重试节点 ÷ 节点执行次数',headers:['节点','执行','成功','失败','返工','重试率','均执行耗时','Tokens',...ch,'工具调用'],rows:[...nodeStats].sort((x,y)=>(y.failedNodes||0)-(x.failedNodes||0)).map(n=>obsRow([escapeHTML(n.name||n.key),String(n.runs),String(n.succeeded||0),String(n.failedNodes||0),String(n.reworkNodes||0),n.retryRate!=null?percent(n.retryRate):'—',n.averageExecutionDurationMs?duration(n.averageExecutionDurationMs):'—',formatTokens(n.tokens),...cc(n),String(n.toolCalls||0)]))};
-  const slowTable={title:'慢节点',sub:'按平均执行耗时排序',headers:['节点','执行','均耗时','P95','成功率','Tokens'],rows:[...nodeStats].filter(n=>n.averageExecutionDurationMs>0).sort((x,y)=>y.averageExecutionDurationMs-x.averageExecutionDurationMs).slice(0,10).map(n=>obsRow([escapeHTML(n.name||n.key),String(n.runs),duration(n.averageExecutionDurationMs),n.p95ExecutionDurationMs?duration(n.p95ExecutionDurationMs):'—',percent(n.successRate),formatTokens(n.tokens)]))};
-  const failReasonTable={title:'失败原因',sub:'节点错误归一化后的高频原因',headers:['节点','错误','次数'],rows:(a.failures||[]).map(f=>obsRow([escapeHTML(f.nodeId||'—'),`<span title="${escapeHTML(f.code||'')}">${escapeHTML((f.code||'').slice(0,80))}</span>`,String(f.count)])),empty:'没有失败记录'};
-  const failRunTable={title:'最近失败',headers:['最近失败','状态','错误','时间'],rows:traces.filter(t=>t.status==='failed').slice(0,20).map(t=>obsRow([escapeHTML(obsTraceLabel(t)),`<span class="status ${escapeHTML(t.status||'')}">${runStatus(t.status)}</span>`,t.errorMessage?`<span class="obs-trace-error" title="${escapeHTML(t.errorMessage)}">${escapeHTML(t.errorMessage.slice(0,80))}</span>`:'—',relativeTime(t.createdAt)],t.origin==='external'?'':`data-open-run="${escapeHTML(t.runId||'')}"`,'run-row')),empty:'没有失败运行'};
+  const nodeTable={title:'节点质量明细',sub:lfT('本筛选范围内累计 · 按失败节点数排序','All time for the current filters · sorted by failed nodes'),headers:[lfT('节点','Node'),lfT('节点状态','Node status'),lfT('已启动','Started'),lfT('返工','Reworked'),lfT('重试率','Retry rate'),lfT('均执行耗时','Mean execution time'),'Tokens',...ch,lfT('工具调用','Tool calls')],rows:[...nodeStats].sort((x,y)=>(y.failedNodes||0)-(x.failedNodes||0)).map(n=>obsRow([obsUserText(n.name||n.key),obsNodeStatuses(n),n.nodeStatuses?String(n.startedNodes||0):'—',String(n.reworkNodes||0),n.startedNodes?percent((n.retriedNodes||0)*100/n.startedNodes):'—',n.averageExecutionDurationMs?duration(n.averageExecutionDurationMs):'—',formatTokens(n.tokens),...cc(n),String(n.toolCalls||0)]))};
+  const slowTable={title:'慢节点',sub:'按平均执行耗时排序',headers:['节点','状态','已启动','均耗时','P95','成功率','Tokens'],rows:[...nodeStats].filter(n=>n.averageExecutionDurationMs>0).sort((x,y)=>y.averageExecutionDurationMs-x.averageExecutionDurationMs).slice(0,10).map(n=>obsRow([escapeHTML(n.name||n.key),obsNodeStatuses(n),n.nodeStatuses?String(n.startedNodes||0):'—',duration(n.averageExecutionDurationMs),n.p95ExecutionDurationMs?duration(n.p95ExecutionDurationMs):'—',obsOutcomeText(n),formatTokens(n.tokens)]))};
+  const failReasonTable={title:lfT('失败原因','Failure reasons'),sub:lfT('包含后来重试成功的失败尝试','Includes failed attempts from runs that later recovered'),headers:[lfT('节点','Node'),lfT('错误','Error'),lfT('次数','Count')],rows:(a.failures||[]).map(f=>obsRow([escapeHTML(f.nodeId||'—'),`<span title="${escapeHTML(f.code||'')}">${escapeHTML((f.code||'').slice(0,80))}</span>`,String(f.count)])),empty:'没有失败记录'};
+  const failRunTable={title:'最近失败',headers:['最近失败','状态','错误','时间'],rows:traces.filter(t=>t.status==='failed').slice(0,20).map(t=>obsRow([escapeHTML(obsTraceLabel(t)),obsTraceStatusHTML(t),t.errorMessage?`<span class="obs-trace-error" title="${escapeHTML(t.errorMessage)}">${escapeHTML(t.errorMessage.slice(0,80))}</span>`:'—',relativeTime(t.createdAt)],t.origin==='external'?'':`data-open-run="${escapeHTML(t.runId||'')}"`,'run-row')),empty:'没有失败运行'};
   const cross=obsCrossProjectTable();
   return [
     {group:'运行追溯',items:[
       {key:'traces',title:'关联与追溯',sub:'TAPD / 需求 → workflow_task_id → run_id / trace_id；点击一行查看事件明细',tables:[traceTable]},
+      {key:'waiting',title:lfT('待确认运行','Runs awaiting approval'),sub:lfT('按运行创建时间计入所选时段，点一行打开运行','Runs are grouped by creation time. Select a row to open the run.'),tables:[waitingTable]},
       {key:'recent',title:'最近运行',sub:'点击打开对应需求',tables:[recent]},
     ]},
     {group:'用量拆解',items:[
-      {key:'trend',title:'趋势明细',sub:`按${grainName}；点一行查看该时段`,tables:[trendTable]},
+      {key:'trend',title:'趋势明细',sub:lfT(`按${grainName}；点一行查看该时段`,`${{月:'Monthly',周:'Weekly',日:'Daily'}[grainName]} · select a row to view that period`),tables:[trendTable]},
       {key:'sops',title:'LOOP 一览',sub:'成功率、返工、取消和各流程占了多少 Token / 成本',tables:[sopTable]},
       {key:'models',title:'各模型用量',sub:'每个模型花了多少 Token 和钱',tables:[modelTable]},
+      {key:'execution',title:lfT('执行用量','Execution usage'),sub:lfT('本筛选范围内累计','All time for the current filters'),tables:obsExecutionUsageTables(a.executors||[])},
       {key:'users',title:obsScope()==='project'?'成员':'每人每日用量',sub:'责任人 × 自然日',tables:obsScope()==='project'?[memberTable,userTable]:[userTable],count:(a.userUsage||[]).length},
       {key:'dist',title:'类型分布',sub:'需求来源与 LOOP 统计标签',tables:[srcTable,catTable]},
     ]},
@@ -1434,15 +1526,47 @@ function obsCrossProjectTable(){
     :`该责任人目前只在当前项目有执行记录，个人与项目切换不会把其他项目加进来。`;
   return {key:'projects',title:'该责任人在各项目',sub:note,tables:[{headers:['项目','运行','需求','Tokens',...(cr?['Credits']:[]),'成本'],rows:rows.map(r=>obsRow([`<b>${escapeHTML(obsProjectName(r.projectId))}</b>${r.projectId===current?'<span class="obs-pill">当前</span>':''}`,String(r.runs||0),String(r.uniqueIssues||0),formatTokens(r.tokens),...(cr?[formatCredits(r.credits)]:[]),costLabel(r.costCny,r.costKnown)],'',r.projectId===current?'obs-current-project':''))}]};
 }
-const OBS_DELIVERY_FILTERS=[['all','全部'],['delivered','已交付'],['sop','LOOP 成功'],['direct','对话改代码'],['withmr','有 PR'],['mr','PR 已合入'],['baseline','已合入集成分支'],['github','GitHub'],['local','本地']];
+const OBS_DELIVERY_FILTERS=[['all','全部','All'],['in-progress','进行中','In progress'],['waiting','待确认','Awaiting approval'],['delivered','已交付','Delivered'],['sop','LOOP 成功','LOOP succeeded'],['direct','对话改代码','Changed in chat'],['withmr','有 PR','With a PR'],['mr','PR 已合入','PR merged'],['baseline','已合入集成分支','Merged into integration branch'],['github','GitHub','GitHub'],['local','本地','Local']];
 function obsDeliveryMRs(it){
   const list=it.mrs?.length?it.mrs:it.mrUrl?[{url:it.mrUrl,project:it.mrProject,iid:it.mrIid,state:it.mrState}]:[];
   const seen=new Map();
   for(const mr of list){const key=mr.project&&mr.iid?`${mr.project.toLowerCase()}#${mr.iid}`:String(mr.url||'').replace(/^http:/,'https:').replace('/-/merge_requests/','/merge_requests/');if(key&&!seen.has(key))seen.set(key,mr)}
   return [...seen.values()];
 }
-function obsDeliveryMRHTML(it){return obsDeliveryMRs(it).map(mr=>`<a href="${escapeHTML(safeURL(mr.url))}" target="_blank" rel="noopener noreferrer">${escapeHTML(`${mr.project?mr.project+' ':''}!${mr.iid||''}`)}</a> · ${obsMrLabel(mr.state)}`).join('<br>')||'—'}
+// GitHub 的合并请求是 PR，编号写 #4；工蜂 / GitLab 是 MR，写 !3。后端把 GitHub 仓库存成
+// github:owner/repo（domain.ParseGongfengMRs），给人看时去掉这个内部前缀。
+// runStatus() 只管中文文案；英文界面要另给一份，别让 CSV / 报告里中英混排。
+function obsRunStatusText(s){
+  const map={queued:lfT('排队中','Queued'),running:lfT('运行中','Running'),waiting:lfT('等待中','Waiting'),waiting_approval:lfT('待确认','Awaiting approval'),paused:lfT('已暂停','Paused'),succeeded:lfT('已完成','Succeeded'),failed:lfT('失败','Failed'),cancelled:lfT('已取消','Cancelled')};
+  return map[s]||s||'';
+}
+function obsMRIsPR(mr) {
+  if (String(mr?.project || '').startsWith('github:')) return true;
+  if (!mr?.url) return false;
+  try {
+    const url = new URL(mr.url, window.location.origin);
+    // Match the request at the end, including GitHub file and commit views.
+    // A namespace such as /g/pull/8/-/merge_requests/3 still identifies an MR.
+    return (url.protocol === 'http:' || url.protocol === 'https:') &&
+      /\/pull\/\d+(?:\/(?:files|changes|commits|checks)(?:\/[a-f\d]+)?)?\/?$/i.test(url.pathname);
+  } catch {
+    return false;
+  }
+}
+function obsMRRefText(mr){
+  const repo=String(mr?.project||'').replace(/^github:/,''),iid=Number(mr?.iid)||0;
+  return [repo,iid?`${obsMRIsPR(mr)?'#':'!'}${iid}`:''].filter(Boolean).join(' ')||lfT('打开','Open');
+}
+function obsDeliveryMRHTML(it){return obsDeliveryMRs(it).map(mr=>`<a href="${escapeHTML(safeURL(mr.url))}" target="_blank" rel="noopener noreferrer">${escapeHTML(obsMRRefText(mr))}</a> · ${obsMrLabel(mr.state)}`).join('<br>')||'—'}
+function obsDeliveryInProgress(it){
+  if(it.delivered)return false;
+  if(it.directDelivery)return obsDeliveryMRs(it).some(mr=>['opened','reopened'].includes(mr.state));
+  return ['running','waiting','queued','pending','paused'].includes(it.runStatus);
+}
+function obsDeliveryAwaitsApproval(it){return !!it.awaitingApproval&&!it.delivered&&!it.directDelivery}
 function obsDeliveryMatches(it,filter){
+  if(filter==='in-progress')return obsDeliveryInProgress(it);
+  if(filter==='waiting')return obsDeliveryAwaitsApproval(it);
   if(filter==='delivered')return it.delivered;
   if(filter==='sop')return it.sopSucceeded;
   if(filter==='direct')return !!it.directDelivery;
@@ -1456,7 +1580,8 @@ function obsDeliveryMatches(it,filter){
 }
 function obsDeliveryStages(){
   const d=state.analytics?.delivery||{};
-  return [{key:'all',name:'有执行的单',value:d.issues||0},{key:'done',name:d.directIssues?'LOOP 成功 / 对话已提 PR':'LOOP 成功',value:(d.sopSucceeded||0)+(d.directWithMr||0)},{key:'withmr',name:'有 PR 的单',value:d.withMr||0},{key:'mr',name:'有 PR 合入的单',value:d.issuesWithMergedMr??d.mrMerged??0},{key:'delivered',name:'已交付',value:d.delivered||0}];
+  // 名称也画在图表画布上，i18n.js 改写不到，所以这里直接按语言取。
+  return [{key:'all',name:lfT('有执行的单','With runs'),value:d.issues||0},{key:'done',name:d.directIssues?lfT('LOOP 成功 / 对话已提 PR','LOOP succeeded / PR from chat'):lfT('LOOP 成功','LOOP succeeded'),value:(d.sopSucceeded||0)+(d.directWithMr||0)},{key:'withmr',name:lfT('有 PR 的单','With a PR'),value:d.withMr||0},{key:'mr',name:lfT('有 PR 合入的单','With a merged PR'),value:d.issuesWithMergedMr??d.mrMerged??0},{key:'delivered',name:lfT('已交付','Delivered'),value:d.delivered||0}];
 }
 function obsSetDeliveryFilter(filter,scroll){
   state.obsDeliveryFilter=filter||'all';
@@ -1474,16 +1599,19 @@ function obsDelivery(){
   const d=state.analytics?.delivery||{};
   const summary=state.analytics?.summary||{};
   const kpis=obsKpiGroups([
-    obsKpiGroup('交付结果',[
-      {label:'已交付',value:String(d.delivered||0),meter:d.issues?d.delivered*100/d.issues:0,foot:`LOOP 成功或对话直接交付，且已在默认分支 · ${d.issues||0} 个有执行的单${d.directIssues?`（含 ${d.directIssues} 个只在对话里改）`:''}`,tip:['「已合入 / 已交付」只统计默认分支。','对话直接改代码的需求没有 LOOP，PR 合入默认分支即算交付。']},
-      {label:'执行过的需求 / Bug',value:`${d.requirementCount||0} / ${d.bugFixCount||0}`,foot:'按 LOOP 统计标签归类，需求去重'},
-      {label:'PR 已合入',value:String(d.mrMerged||0),meter:(d.totalMrs??d.withMr)?d.mrMerged*100/(d.totalMrs??d.withMr):0,foot:`按 PR 计数 · 默认分支；${d.mrIntegrated||0} 个已合入集成分支`},
-      ...(projectScope?[{label:'人均周吞吐',value:summary.weeklyActiveContributors?Number(summary.weeklyThroughputPerUser||0).toFixed(2):'—',foot:`近 7 天 ${summary.weeklyDeliveredIssues||0} 个交付 / ${summary.weeklyActiveContributors||0} 人`}]:[]),
+    obsKpiGroup(lfT('交付结果','Delivery results'),[
+      {label:lfT('已交付','Delivered'),value:String(d.delivered||0),meter:d.issues?d.delivered*100/d.issues:0,
+        foot:lfT(`LOOP 成功或对话直接交付，且已在默认分支 · ${d.issues||0} 个有执行的单${d.directIssues?`（含 ${d.directIssues} 个只在对话里改）`:''}`,
+          `LOOP succeeded or delivered from chat, and on the default branch · ${d.issues||0} with runs${d.directIssues?` (${d.directIssues} changed only in chat)`:''}`),
+        tip:[lfT('「已合入 / 已交付」只统计默认分支。','"Merged" and "Delivered" count the default branch only.'),lfT('对话直接改代码的需求没有 LOOP，PR 合入默认分支即算交付。','A requirement changed directly in chat has no LOOP; it counts as delivered once its PR merges into the default branch.')]},
+      {label:lfT('执行过的需求 / Bug','Requirements / bugs with runs'),value:`${d.requirementCount||0} / ${d.bugFixCount||0}`,foot:lfT('按 LOOP 统计标签归类，需求去重','Grouped by LOOP labels, requirements deduplicated')},
+      {label:lfT('PR 已合入','PRs merged'),value:String(d.mrMerged||0),meter:(d.totalMrs??d.withMr)?d.mrMerged*100/(d.totalMrs??d.withMr):0,foot:lfT(`按 PR 计数 · 默认分支；${d.mrIntegrated||0} 个已合入集成分支`,`Counted per PR · default branch; ${d.mrIntegrated||0} merged into the integration branch`)},
+      ...(projectScope?[{label:lfT('人均周吞吐','Weekly throughput per person'),value:summary.weeklyActiveContributors?Number(summary.weeklyThroughputPerUser||0).toFixed(2):'—',foot:lfT(`近 7 天 ${summary.weeklyDeliveredIssues||0} 个交付 / ${summary.weeklyActiveContributors||0} 人`,`Last 7 days: ${summary.weeklyDeliveredIssues||0} delivered / ${summary.weeklyActiveContributors||0} people`)}]:[]),
     ]),
-    obsKpiGroup('耗时与返工',[
-      {label:'平均执行耗时',value:d.averageExecutionDurationMs?duration(d.averageExecutionDurationMs):'—',foot:`P50 ${d.p50ExecutionDurationMs?duration(d.p50ExecutionDurationMs):'—'} · P95 ${d.p95ExecutionDurationMs?duration(d.p95ExecutionDurationMs):'—'}`,tip:['执行耗时 = 该需求全部执行按 LOOP 节点求和。']},
-      {label:'平均端到端耗时',value:d.averageDurationMs?duration(d.averageDurationMs):'—',foot:`累计 ${formatTokens(d.totalTokens||0)} tokens`,tip:['端到端 = 该需求最近一次执行的开始到结束，含等待。']},
-      {label:'每需求平均执行次数',value:summary.runsPerIssue!=null?Number(summary.runsPerIssue).toFixed(2):'—',foot:`失败 ${summary.failuresPerIssue!=null?Number(summary.failuresPerIssue).toFixed(2):'—'} 次/需求 · 进行中 ${summary.inProgressIssues||0} 个`},
+    obsKpiGroup(lfT('耗时与返工','Time and rework'),[
+      {label:lfT('平均执行耗时','Avg run time'),value:d.averageExecutionDurationMs?duration(d.averageExecutionDurationMs):'—',foot:`P50 ${d.p50ExecutionDurationMs?duration(d.p50ExecutionDurationMs):'—'} · P95 ${d.p95ExecutionDurationMs?duration(d.p95ExecutionDurationMs):'—'}`,tip:[lfT('执行耗时 = 该需求全部执行按 LOOP 节点求和。','Run time = the sum of every run of the requirement, node by node.')]},
+      {label:lfT('平均端到端耗时','Avg end-to-end time'),value:d.averageDurationMs?duration(d.averageDurationMs):'—',foot:lfT(`累计 ${formatTokens(d.totalTokens||0)} tokens`,`${formatTokens(d.totalTokens||0)} tokens in total`),tip:[lfT('端到端 = 该需求最近一次执行的开始到结束，含等待。','End to end = from start to finish of the latest run of the requirement, waiting included.')]},
+      {label:lfT('每需求平均执行次数','Avg runs per requirement'),value:summary.runsPerIssue!=null?Number(summary.runsPerIssue).toFixed(2):'—',foot:lfT(`失败 ${summary.failuresPerIssue!=null?Number(summary.failuresPerIssue).toFixed(2):'—'} 次/需求 · 进行中 ${summary.inProgressIssues||0} 个`,`${summary.failuresPerIssue!=null?Number(summary.failuresPerIssue).toFixed(2):'—'} failures per requirement · ${summary.inProgressIssues||0} in progress`)},
     ]),
   ]);
   return `${obsInsights(obsScopedView(),'delivery')}${kpis}${projectScope?`<div class="obs-grid2">${obsFunnelCard()}${obsOwnersCard()}</div>`:obsFunnelCard()}${obsDeliveriesCard()}`;
@@ -1494,12 +1622,12 @@ function obsFunnelCard(){
   const active=stages.findIndex(s=>s.key===filter);
   const empty=!stages[0].value;
   const chart=obsChartSlot('funnel',{
-    empty,emptyText:'还没有带需求上下文的运行',
+    empty,emptyText:lfT('还没有带需求上下文的运行','No runs with requirement context yet'),
     option:(theme,reduced)=>obsFunnelOption(stages,{...obsChartFormatters(theme,reduced),active}),
-    fallback:()=>{const st=obsFunnelStats(stages);const max=Math.max(1,...st.stages.map(s=>s.value));return `<div class="obs-funnel-fallback">${st.stages.map(s=>`<button type="button" data-obs-funnel="${s.key}"><span>${escapeHTML(s.name)}</span>${obsMeter(s.value*100/max)}<b>${s.value}</b><em class="${s.worst?'bad':''}">${s.conv==null?'':`↓ ${Math.round(s.drop)}%`}</em></button>`).join('')}</div>`},
+    fallback:()=>{const max=Math.max(1,...stages.map(s=>s.value));return `<div class="obs-funnel-fallback">${stages.map(s=>`<button type="button" data-obs-funnel="${s.key}"><span>${escapeHTML(s.name)}</span>${obsMeter(s.value*100/max)}<b>${s.value}</b></button>`).join('')}</div>`},
     on:{click:p=>obsSetDeliveryFilter(stages[p.dataIndex]?.key||'all',true)}
   },210);
-  return obsCard('funnel','交付漏斗','点一层筛选下方明细；红字为最大流失',filter!=='all'?`<button type="button" class="obs-btn ghost" data-obs-delivery="all">清除筛选</button>`:'',chart,{expand:true});
+  return obsCard('funnel',lfT('交付阶段','Delivery stages'),lfT('选择阶段以筛选下方需求','Select a stage to filter the requirements below'),filter!=='all'?`<button type="button" class="obs-btn ghost" data-obs-delivery="all">${lfT('清除筛选','Clear filter')}</button>`:'',chart,{expand:true});
 }
 function obsOwnerRows(){
   const bag=new Map();
@@ -1508,8 +1636,7 @@ function obsOwnerRows(){
     const r=bag.get(id)||{id,name:obsUserName(it.userId),delivered:0,active:0,undelivered:0,total:0,durationMs:0,durations:0,tokens:0,costCny:0,costKnown:true};
     r.total++;
     if(it.delivered)r.delivered++;
-    else if(!it.directDelivery&&['running','waiting','queued','pending'].includes(it.runStatus))r.active++;
-    else if(it.directDelivery&&obsDeliveryMRs(it).some(mr=>mr.state==='opened'||mr.state==='reopened'))r.active++;
+    else if(obsDeliveryInProgress(it))r.active++;
     else r.undelivered++;
     if(it.durationMs){r.durationMs+=Number(it.durationMs);r.durations++}
     r.tokens+=Number(it.tokens||0);
@@ -1524,57 +1651,82 @@ function obsOwnersCard(){
   const top=rows.slice(0,8);
   const filter=state.obsDeliveryFilter||'all';
   const chart=obsChartSlot('owners',{
-    empty:!rows.length,emptyText:'暂无负责人数据',
+    empty:!rows.length,emptyText:lfT('暂无负责人数据','No owner data yet'),
     option:(theme,reduced)=>obsOwnersOption(top,obsChartFormatters(theme,reduced)),
-    fallback:()=>`<div class="obs-bd-bars">${top.map(r=>`<div><span>${escapeHTML(r.name)}</span>${obsMeter(r.total?r.delivered*100/r.total:0)}<b>${r.delivered}/${r.total}</b></div>`).join('')}</div>`,
+    fallback:()=>`<div class="obs-bd-bars">${top.map(r=>`<div><span>${obsUserText(r.name)}</span>${obsMeter(r.total?r.delivered*100/r.total:0)}<b>${r.delivered}/${r.total}</b></div>`).join('')}</div>`,
     axisClick:idx=>{const r=top[idx];if(r)obsSetDeliveryFilter('user:'+r.id,true)}
   },Math.max(120,top.length*30+16));
-  const table=rows.length?`<div class="obs-tw"><table class="obs-table"><thead><tr><th>负责人</th><th>已交付</th><th>进行中</th><th>未交付</th><th>平均端到端</th><th>Tokens</th><th>成本</th></tr></thead><tbody>${rows.map(r=>`<tr class="run-row${filter==='user:'+r.id?' obs-row-hl':''}" data-obs-delivery="user:${escapeHTML(r.id)}"><td><b>${escapeHTML(r.name)}</b></td><td>${r.delivered}</td><td>${r.active}</td><td>${r.undelivered}</td><td>${r.durationLabel}</td><td>${formatTokens(r.tokens)}</td><td>${costLabel(r.costCny,r.costKnown)}</td></tr>`).join('')}</tbody></table></div>`:'';
-  return obsCard('owners','按负责人','已交付 / 进行中 / 未交付；点一人筛选明细','',`<div class="obs-legend"><span><i style="background:var(--c1)"></i>已交付</span><span><i style="background:var(--c3)"></i>进行中</span><span><i style="background:var(--c4)"></i>未交付</span></div>${chart}${table}`,{expand:true});
+  const table=rows.length?`<div class="obs-tw"><table class="obs-table"><thead><tr><th>${lfT('负责人','Owner')}</th><th>${lfT('已交付','Delivered')}</th><th>${lfT('进行中','In progress')}</th><th>${lfT('未交付','Not delivered')}</th><th>${lfT('平均端到端','Avg end to end')}</th><th>Tokens</th><th>${lfT('成本','Cost')}</th></tr></thead><tbody>${rows.map(r=>`<tr class="run-row${filter==='user:'+r.id?' obs-row-hl':''}" data-obs-delivery="user:${escapeHTML(r.id)}"><td><b>${obsUserText(r.name)}</b></td><td>${r.delivered}</td><td>${r.active}</td><td>${r.undelivered}</td><td>${r.durationLabel}</td><td>${formatTokens(r.tokens)}</td><td>${costLabel(r.costCny,r.costKnown)}</td></tr>`).join('')}</tbody></table></div>`:'';
+  const [delivered,active,undelivered]=[lfT('已交付','Delivered'),lfT('进行中','In progress'),lfT('未交付','Not delivered')];
+  return obsCard('owners',lfT('按负责人','By owner'),lfT('已交付 / 进行中 / 未交付；点一人筛选明细','Delivered / in progress / not delivered; click a person to filter the details'),'',`<div class="obs-legend"><span><i style="background:var(--c1)"></i>${delivered}</span><span><i style="background:var(--c3)"></i>${active}</span><span><i style="background:var(--c4)"></i>${undelivered}</span></div>${chart}${table}`,{expand:true});
 }
-function obsMrLabel(s){return s==='merged'?'<span class="obs-mr merged">已合入</span>':s==='integrated'?'<span class="obs-mr integrated">已合入集成分支</span>':({opened:'待合入',reopened:'重开',closed:'已关闭',none:'无 PR',unknown:'待查合入'}[s]||s||'—')}
+function obsMrLabel(s){return s==='merged'?`<span class="obs-mr merged">${lfT('已合入','Merged')}</span>`:s==='integrated'?`<span class="obs-mr integrated">${lfT('已合入集成分支','Merged into integration branch')}</span>`:({opened:lfT('待合入','Pending merge'),reopened:lfT('重开','Reopened'),closed:lfT('已关闭','Closed'),none:lfT('无 PR','No PR'),unknown:lfT('待查合入','Merge pending check')}[s]||s||'—')}
 // A conversation requirement has no LOOP status: its state is its MRs'.
 function obsDirectDeliveryText(it){
-  if(it.delivered)return '对话直接交付';
+  if(it.delivered)return lfT('对话直接交付','Delivered from chat');
   const states=obsDeliveryMRs(it).map(mr=>mr.state);
-  if(!states.length)return '对话改代码中';
-  if(states.some(s=>s==='merged'||s==='integrated'))return '对话 · PR 已合入';
-  if(states.every(s=>s==='closed'))return '对话 · PR 已关闭';
-  return '对话 · PR 待合入';
+  if(!states.length)return lfT('对话改代码中','Changing code in chat');
+  if(states.some(s=>s==='merged'||s==='integrated'))return lfT('对话 · PR 已合入','Chat · PR merged');
+  if(states.every(s=>s==='closed'))return lfT('对话 · PR 已关闭','Chat · PR closed');
+  return lfT('对话 · PR 待合入','Chat · PR pending merge');
 }
-function obsDeliveryStatusText(it){return it.directDelivery?obsDirectDeliveryText(it):it.sopSucceeded?'LOOP 成功':(runStatus(it.runStatus)||it.runStatus||'—')}
-function obsDeliveryStatusHTML(it){return `<span class="status ${escapeHTML(it.directDelivery?'':(it.runStatus||''))}">${escapeHTML(obsDeliveryStatusText(it))}</span>`}
+function obsDeliveryStatusText(it){return it.directDelivery?obsDirectDeliveryText(it):it.sopSucceeded?lfT('LOOP 成功','LOOP succeeded'):(obsRunStatusText(obsDisplayRunStatus(it,it.runStatus))||'—')}
+function obsDeliveryStatusTone(it){
+  if(it.directDelivery)return it.delivered?'accent':'info';
+  if(it.sopSucceeded)return 'success';
+  const s=String(it.runStatus||'').toLowerCase();
+  if(s==='succeeded')return 'success';
+  if(s==='failed'||s==='error')return 'error';
+  if(s==='waiting_approval'||s==='waiting'||s==='paused')return 'warn';
+  if(s==='running'||s==='queued'||s==='pending')return 'info';
+  return 'neutral';
+}
+function obsDeliveryStatusHTML(it){
+  const tone=obsDeliveryStatusTone(it),s=String(it.runStatus||'').toLowerCase();
+  const running=!it.directDelivery&&['running','queued','pending'].includes(s);
+  const lamp=running?'<span class="hui-lamp" aria-hidden="true"><i></i></span>':'';
+  return `<span class="hui-badge" data-size="sm" data-tone="${tone}">${lamp}<span class="hui-badge-label">${escapeHTML(obsDeliveryStatusText(it))}</span></span>`;
+}
+// 单号：外部单据显示 #iid / TAPD ID；平台需求与需求列表同一规则显示「项目 Key-编号」，
+// 只有缺编号的旧数据才退回内部 ID。
+function obsDeliveryIssueKey(it){
+  if(Number(it?.externalIid)>0)return `#${it.externalIid}`;
+  if(it?.externalId)return String(it.externalId);
+  if(Number(it?.issueNumber)>0&&typeof issueKeyLabel==='function')return issueKeyLabel({source:'local',projectId:it.projectId,number:it.issueNumber});
+  return String(it?.issueId||'');
+}
 function obsDeliveryTableDef(all){
   const items=state.analytics?.deliveries||[];
   const filter=state.obsDeliveryFilter||'all';
   const visible=items.filter(it=>obsDeliveryMatches(it,filter));
   const rows=visible.map(it=>{
-    const issue=it.externalIid?`#${it.externalIid}`:(it.externalId||it.issueId);
+    const issue=obsDeliveryIssueKey(it);
     const mr=obsDeliveryMRHTML(it);
     const startedLanes=(it.lanes||[]).filter(l=>l.started);
-    const sop=startedLanes.length?startedLanes.map(l=>`${l.label}${l.status==='succeeded'?'✓':''}`).join(' / '):(it.workflowName||it.workflowId);
-    return obsRow([`${obsSourceLabel(it.source)} ${escapeHTML(issue)}`,`<b>${escapeHTML(it.title||it.issueId)}</b>`,escapeHTML(sop),obsDeliveryStatusHTML(it),duration(it.durationMs),it.executionDurationMs?duration(it.executionDurationMs):'—',it.cycleDurationMs?duration(it.cycleDurationMs):'—',it.directDelivery?'对话':`${it.runCount||0} 次`,escapeHTML(obsUserName(it.userId)||'—'),formatTokens(it.tokens),costLabel(it.costCny,it.costKnown),mr,it.delivered?'已交付':'未交付'],`data-edit-issue="${escapeHTML(it.issueId)}"`,'run-row');
+    const sop=startedLanes.length?startedLanes.map(l=>`${obsUserText(l.label)}${l.status==='succeeded'?'✓':''}`).join(' / '):obsUserText(it.workflowName||it.workflowId||'');
+    const runs=Number(it.runCount)||0;
+    return obsRow([`${obsSourceLabel(it.source)} ${escapeHTML(issue)}`,`<b>${obsUserText(it.title||it.issueId)}</b>`,sop,obsDeliveryStatusHTML(it),duration(it.durationMs),it.executionDurationMs?duration(it.executionDurationMs):'—',it.cycleDurationMs?duration(it.cycleDurationMs):'—',it.directDelivery?lfT('对话','Chat'):lfT(`${runs} 次`,`${runs} ${runs===1?'run':'runs'}`),it.userId&&it.userId!=='unassigned'?obsUserText(obsUserName(it.userId)):escapeHTML(obsUserName(it.userId)),formatTokens(it.tokens),costLabel(it.costCny,it.costKnown),mr,it.delivered?lfT('已交付','Delivered'):lfT('未交付','Not delivered')],`data-edit-issue="${escapeHTML(it.issueId)}"`,'run-row');
   });
-  return {key:'deliveries',title:'需求交付明细',tables:[{headers:['单号','标题','LOOP','流程','端到端','执行耗时','周期','执行次数','负责人','Tokens','成本','PR','交付'],rows,pageKey:all?'':'obs-deliveries',empty:'还没有带需求上下文的运行'}],items,filter};
+  return {key:'deliveries',title:lfT('需求交付明细','Requirement delivery details'),tables:[{headers:[lfT('单号','ID'),lfT('标题','Title'),'LOOP',lfT('流程','Flow'),lfT('端到端','End to end'),lfT('执行耗时','Run time'),lfT('周期','Cycle'),lfT('执行次数','Runs'),lfT('负责人','Owner'),'Tokens',lfT('成本','Cost'),'PR',lfT('交付','Delivery')],rows,pageKey:all?'':'obs-deliveries',empty:lfT('还没有带需求上下文的运行','No runs with requirement context yet')}],items,filter};
 }
 function obsDeliveriesCard(){
   const def=obsDeliveryTableDef();
   const {items,filter}=def;
   const userFilter=filter.startsWith('user:')?filter:'';
-  const chips=OBS_DELIVERY_FILTERS.map(([id,label])=>`<button type="button" data-obs-delivery="${id}" class="${filter===id?'active':''}">${label}<i>${items.filter(it=>obsDeliveryMatches(it,id)).length} 单</i></button>`).join('')+(userFilter?`<button type="button" class="active" data-obs-delivery="all" title="清除负责人筛选">${escapeHTML(obsUserName(userFilter.slice(5)))} ×</button>`:'');
+  const chips=OBS_DELIVERY_FILTERS.map(([id,zh,en])=>{const n=items.filter(it=>obsDeliveryMatches(it,id)).length;return `<button type="button" data-obs-delivery="${id}" class="${filter===id?'active':''}">${lfT(zh,en)}<i>${lfT(`${n} 单`,String(n))}</i></button>`}).join('')+(userFilter?`<button type="button" class="active" data-obs-delivery="all" title="${lfT('清除负责人筛选','Clear owner filter')}">${obsUserText(obsUserName(userFilter.slice(5)))} ×</button>`:'');
   const body=`<div class="obs-chips">${chips}</div>${obsDetailTable(def.tables[0],'','')}`;
-  return obsCard('deliveries','需求交付明细','耗时为该需求最近一次执行的端到端时间；执行耗时 = 该需求全部执行按 LOOP 节点求和；周期为首次执行到最后一次执行。「已合入 / 已交付」只统计默认分支。',`<button type="button" class="obs-btn" data-obs-export-csv="deliveries">${obsIcon('download')}CSV</button>`,body,{klass:'obs-deliveries'});
+  return obsCard('deliveries',def.title,lfT('耗时为该需求最近一次执行的端到端时间；执行耗时 = 该需求全部执行按 LOOP 节点求和；周期为首次执行到最后一次执行。「已合入 / 已交付」只统计默认分支。','Duration is the end-to-end time of the latest run. Run time = sum of LOOP step time across all runs. Cycle = first run to last run. "Merged" and "Delivered" count the default branch only.'),`<button type="button" class="obs-btn" data-obs-export-csv="deliveries">${obsIcon('download')}CSV</button>`,body,{klass:'obs-deliveries'});
 }
 function obsPlain(v){return String(v==null?'':v).replace(/<[^>]+>/g,'')}
 function obsReportScope(){
   const project=currentProject();
-  const dim=obsScope()==='project'?'项目':'个人';
-  const who=obsScope()==='project'?(project?.name||project?.id||'当前项目'):(state.obsUserFilter?obsUserName(state.obsUserFilter):'全部成员');
-  const source=(state.obsSourceFilter?obsSourceLabel(state.obsSourceFilter):'全部需求来源')+' · '+({internal:'平台内执行',external:'外部工作流'}[state.obsOriginFilter]||'全部执行');
-  return {project:project?.name||project?.id||'全部项目', dim, who, source, at:new Date().toLocaleString()};
+  const dim=obsScope()==='project'?lfT('项目','Project'):lfT('个人','Personal');
+  const who=obsScope()==='project'?(project?.name||project?.id||lfT('当前项目','Current project')):(state.obsUserFilter?obsUserName(state.obsUserFilter):lfT('全部成员','All members'));
+  const source=(state.obsSourceFilter?obsSourceLabel(state.obsSourceFilter):lfT('全部需求来源','All requirement sources'))+' · '+(state.obsOriginFilter?({internal:lfT('平台内执行','In-platform runs'),external:lfT('外部工作流','External workflows')}[state.obsOriginFilter]||''):lfT('全部执行','All runs'));
+  return {project:project?.name||project?.id||lfT('全部项目','All projects'), dim, who, source, at:new Date().toLocaleString(lfT('zh-CN','en'))};
 }
 function obsReportTable(title,headers,rows){
-  if(!rows)return `<section class="block"><h2>${title}</h2><p class="empty">暂无数据</p></section>`;
+  if(!rows)return `<section class="block"><h2>${title}</h2><p class="empty">${lfT('暂无数据','No data')}</p></section>`;
   return `<section class="block"><h2>${title}</h2><table><thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></section>`;
 }
 async function exportObsReport(){
@@ -1594,7 +1746,7 @@ async function exportObsReport(){
     const scope=obsReportScope();
     const stamp=new Date().toISOString().slice(0,10);
     a.href=URL.createObjectURL(blob);
-    a.download=`Loopool用量报告-${scope.project}-${scope.who}-${stamp}.html`;
+    a.download=`${lfT('Loopool用量报告','Loopool-usage-report')}-${scope.project}-${scope.who}-${stamp}.html`;
     document.body.appendChild(a);a.click();a.remove();
     setTimeout(()=>URL.revokeObjectURL(a.href),1500);
     toast('已导出 HTML 报告','ok');
@@ -1602,40 +1754,41 @@ async function exportObsReport(){
 }
 function buildObsReportHTML(){
   const scope=obsReportScope(),summary=state.analytics?.summary||{},d=state.analytics?.delivery||{};
+  const costView={total:summary.totalRuns||0,conversationWorkspaces:summary.conversationWorkspaces||0,tokens:summary.totalTokens||0,cost:summary.totalCostCny||0,costKnown:obsCostKnown(summary)};
   const activity=state.analytics?.activity;
   const workflows=state.data.workflows||[];
   const stats=(state.analytics?.workflows||[]).map(w=>({...w,name:w.name||workflows.find(x=>x.id===w.key)?.name||w.key}));
-  const wfRows=stats.map(w=>`<tr><td>${escapeHTML(w.name)}</td><td>${w.runs}</td><td>${percent(w.successRate)}</td><td>${w.qualityUnknownRuns===w.runs?'—':percent(w.reworkRate)}</td><td>${formatTokens(w.tokens)}</td><td>${obsPlain(costLabel(w.costCny,!w.costUnknownRuns))}</td><td>${w.averageExecutionDurationMs?duration(w.averageExecutionDurationMs):'—'}</td></tr>`).join('');
+  const wfRows=stats.map(w=>`<tr><td>${escapeHTML(w.name)}</td><td>${w.runs}</td><td>${obsOutcomeText(w)}</td><td>${w.qualityUnknownRuns===w.runs?'—':percent(w.reworkRate)}</td><td>${formatTokens(w.tokens)}</td><td>${obsPlain(costLabel(w.costCny,!w.costUnknownRuns))}</td><td>${w.averageExecutionDurationMs?duration(w.averageExecutionDurationMs):'—'}</td></tr>`).join('');
   const modelRows=(state.analytics?.models||[]).map(m=>`<tr><td>${escapeHTML(m.name||m.key)}</td><td>${m.runs}</td><td>${formatTokens(m.tokens)}</td><td>${formatTokens(m.inputTokens)} / ${formatTokens(m.outputTokens)}</td><td>${m.tokenSharePct!=null?m.tokenSharePct.toFixed(1)+'%':'—'}</td><td>${obsPlain(costLabel(m.costCny,!m.costUnknownRuns))}</td></tr>`).join('');
   const userRows=(state.analytics?.userUsage||[]).slice(0,40).map(u=>`<tr><td>${escapeHTML(u.date)}</td><td>${escapeHTML(obsUserName(u.userId))}</td><td>${u.runs}</td><td>${formatTokens(u.tokens)}</td><td>${formatTokens(u.inputTokens)} / ${formatTokens(u.outputTokens)}</td><td>${obsPlain(costLabel(u.costCny,u.costKnown))}</td></tr>`).join('');
   const memberRows=obsUserTotals().map(u=>`<tr><td>${escapeHTML(obsUserName(u.userId))}</td><td>${u.runs}</td><td>${u.success||0}</td><td>${u.failed||0}</td><td>${formatTokens(u.tokens)}</td><td>${formatTokens(u.inputTokens)} / ${formatTokens(u.outputTokens)}</td><td>${obsPlain(costLabel(u.costCny,u.costKnown))}</td></tr>`).join('');
   const srcRows=(state.analytics?.issueSources||[]).map(s=>`<tr><td>${obsSourceLabel(s.key)}</td><td>${s.runs}</td><td>${s.succeeded||0}</td><td>${s.completedIssues||0}</td><td>${formatTokens(s.tokens)}</td><td>${obsPlain(costLabel(s.costCny,!s.costUnknownRuns))}</td></tr>`).join('');
-  const versionRows=(state.analytics?.workflowVersions||[]).map(v=>`<tr><td>${escapeHTML(v.name||v.workflowId)}</td><td>v${v.version}</td><td>${v.runs}</td><td>${percent(v.successRate)}</td><td>${formatTokens(v.tokens)}</td><td>${obsPlain(costLabel(v.costCny,!v.costUnknownRuns))}</td></tr>`).join('');
-  const trendRows=obsTrendWindow(state.analytics?.trend||[]).slice().reverse().map(t=>`<tr><td>${escapeHTML(obsTrendLabel(t))}</td><td>${t.runs}</td><td>${t.issues||0}</td><td>${t.succeeded}</td><td>${t.failed||0}</td><td>${formatTokens(t.tokens)}</td><td>${obsPlain(costLabel(t.costCny,obsCostKnown(t)))}</td><td>${t.executionDurationMs?duration(t.executionDurationMs):'—'}</td></tr>`).join('');
+  const versionRows=(state.analytics?.workflowVersions||[]).map(v=>`<tr><td>${escapeHTML(v.name||v.workflowId)}</td><td>v${v.version}</td><td>${v.runs}</td><td>${obsOutcomeText(v)}</td><td>${formatTokens(v.tokens)}</td><td>${obsPlain(costLabel(v.costCny,!v.costUnknownRuns))}</td></tr>`).join('');
+  const trendRows=obsTrendWindow(state.analytics?.trend||[]).slice().reverse().map(t=>`<tr><td>${escapeHTML(lfT(obsTrendLabel(t),t.date||obsTrendLabel(t)))}</td><td>${t.runs}</td><td>${t.issues||0}</td><td>${t.succeeded}</td><td>${t.failed||0}</td><td>${formatTokens(t.tokens)}</td><td>${obsPlain(costLabel(t.costCny,obsCostKnown(t)))}</td><td>${t.executionDurationMs?duration(t.executionDurationMs):'—'}</td></tr>`).join('');
   const credits=obsHasCredits();
   const projectRows=(state.obsCrossProject?.projectUsage||state.analytics?.projectUsage||[]).map(r=>`<tr><td>${escapeHTML(obsProjectName(r.projectId))}</td><td>${r.runs||0}</td><td>${r.uniqueIssues||0}</td><td>${formatTokens(r.tokens)}</td>${credits?`<td>${formatCredits(r.credits)}</td>`:''}<td>${obsPlain(costLabel(r.costCny,r.costKnown))}</td></tr>`).join('');
-  const deliveryRows=(state.analytics?.deliveries||[]).slice(0,80).map(it=>`<tr><td>${obsSourceLabel(it.source)} ${escapeHTML(String(it.externalIid?('#'+it.externalIid):(it.externalId||it.issueId)))}</td><td>${escapeHTML(it.title||it.issueId)}</td><td>${escapeHTML(it.workflowName||it.workflowId)}</td><td>${escapeHTML(obsDeliveryStatusText(it))}</td><td>${escapeHTML(obsUserName(it.userId))}</td><td>${formatTokens(it.tokens)}</td><td>${obsPlain(costLabel(it.costCny,it.costKnown))}</td><td>${obsDeliveryMRHTML(it)}</td><td>${it.delivered?'已交付':'未交付'}</td></tr>`).join('');
+  const deliveryRows=(state.analytics?.deliveries||[]).slice(0,80).map(it=>`<tr><td>${obsSourceLabel(it.source)} ${escapeHTML(obsDeliveryIssueKey(it))}</td><td>${escapeHTML(it.title||it.issueId)}</td><td>${escapeHTML(it.workflowName||it.workflowId)}</td><td>${escapeHTML(obsDeliveryStatusText(it))}</td><td>${escapeHTML(obsUserName(it.userId))}</td><td>${formatTokens(it.tokens)}</td><td>${obsPlain(costLabel(it.costCny,it.costKnown))}</td><td>${obsDeliveryMRHTML(it)}</td><td>${it.delivered?lfT('已交付','Delivered'):lfT('未交付','Not delivered')}</td></tr>`).join('');
   const kpis=[
     ...(activity?[
-      ['会话数',activity.sessions||0,'普通对话 · 按创建时间'],
-      ['创建需求',activity.requirements||0,'按需求 ID 去重 · 含同步需求'],
-      ['需求 LOOP',activity.sopRuns||0,'顶层需求 LOOP 执行次数'],
-      ['多人协作会话',activity.collaborativeSessions||0,activity.sessions?`占会话 ${(Number(activity.collaborativeSessions||0)*100/activity.sessions).toFixed(1)}% · 至少两位用户发言`:'暂无会话'],
+      [lfT('会话数','Sessions'),activity.sessions||0,lfT('普通对话 · 按创建时间','Plain chats, by creation time')],
+      [lfT('创建需求','Requirements'),activity.requirements||0,lfT('按需求 ID 去重 · 含同步需求','Deduplicated by requirement ID, including synced ones')],
+      [lfT('需求 LOOP','Requirement LOOPs'),activity.sopRuns||0,lfT('顶层需求 LOOP 执行次数','Top-level requirement LOOP runs')],
+      [lfT('多人协作会话','Collaborative sessions'),activity.collaborativeSessions||0,activity.sessions?lfT(`占会话 ${(Number(activity.collaborativeSessions||0)*100/activity.sessions).toFixed(1)}% · 至少两位用户发言`,`${(Number(activity.collaborativeSessions||0)*100/activity.sessions).toFixed(1)}% of sessions · at least two speakers`):lfT('暂无会话','No sessions')],
       ...[false,true].map(collaborative=>{const card=obsActivityUsageCard(activity,collaborative);return [card.label,card.value,card.foot]}),
     ]:[]),
-    ['运行',summary.totalRuns||0,`${summary.activeRuns||0} 进行中`],
-    ['成功率',summary.totalRuns?percent(summary.successRate):'—',`${summary.succeededRuns||0} 成功 / ${summary.failedRuns||0} 失败`],
-    ['一次通过',summary.totalRuns?percent(summary.firstPassRate):'—',`${summary.reworkedRuns||0} 次返工`],
-    ['Token',formatTokens(summary.totalTokens),`入 ${formatTokens(summary.inputTokens)} / 出 ${formatTokens(summary.outputTokens)}`],
-    ['成本',obsPlain(costLabel(summary.totalCostCny,obsCostKnown(summary))),obsCostUnknown(summary)?`${obsCostUnknown(summary)} 次未识别`:'已识别'],
-    ...(credits?[['Credits',formatCredits(summary.totalCredits),'订阅计量 · 不折算金额']]:[]),
-    ['缓存命中',(Number(summary.inputTokens||0)+Number(summary.cacheReadTokens||0))?Number(summary.cacheHitRate||0).toFixed(0)+'%':'—',`缓存读 ${formatTokens(summary.cacheReadTokens||0)}`],
-    ['P95 执行',summary.executionP95DurationMs?duration(summary.executionP95DurationMs):'—',summary.executionAverageDurationMs?`平均 ${duration(summary.executionAverageDurationMs)}`:'—'],
-    ['对话改代码',`${summary.conversationIssues||0} 个需求`,`${summary.conversationWorkspaces||0} 个工作区 · ${formatTokens(summary.conversationTokens||0)} · ${obsPlain(costLabel(summary.conversationCostCny||0,!summary.conversationCostUnknownWorkspaces))}`],
-    ['已交付',d.delivered||0,`${d.issues||0} 个有执行的单`],
-    ['PR 已合入',d.mrMerged||0,`${d.mrIntegrated||0} 已合入集成分支`],
+    [lfT('运行','Runs'),summary.totalRuns||0,lfT(`${summary.activeRuns||0} 进行中`,`${summary.activeRuns||0} active`)],
+    [lfT('成功率','Success rate'),(summary.succeededRuns||summary.failedRuns)?percent(summary.successRate):'—',(summary.succeededRuns||summary.failedRuns)?lfT(`${summary.succeededRuns||0} 成功 / ${summary.failedRuns||0} 失败`,`${summary.succeededRuns||0} succeeded / ${summary.failedRuns||0} failed`):lfT('暂无成功或失败的运行','No succeeded or failed runs')],
+    [lfT('一次通过','First pass'),summary.totalRuns?percent(summary.firstPassRate):'—',lfT(`${summary.reworkedRuns||0} 次返工`,`${summary.reworkedRuns||0} reworked`)],
+    [lfT('Token','Tokens'),formatTokens(summary.totalTokens),lfT(`入 ${formatTokens(summary.inputTokens)} / 出 ${formatTokens(summary.outputTokens)}`,`in ${formatTokens(summary.inputTokens)} / out ${formatTokens(summary.outputTokens)}`)],
+    [lfT('成本','Cost'),obsDashboardCostText(costView),obsNoCostSamples(costView)?lfT('暂无费用样本','No cost samples'):obsCostUnknown(summary)?lfT(`${obsCostUnknown(summary)} 次未识别`,`${obsCostUnknown(summary)} unknown runs`):lfT('已识别','All known')],
+    ...(credits?[['Credits',formatCredits(summary.totalCredits),lfT('订阅计量 · 不折算金额','Subscription metering · no currency value')]]:[]),
+    [lfT('缓存命中','Cache hit'),(Number(summary.inputTokens||0)+Number(summary.cacheReadTokens||0))?Number(summary.cacheHitRate||0).toFixed(0)+'%':'—',lfT(`缓存读 ${formatTokens(summary.cacheReadTokens||0)}`,`cache read ${formatTokens(summary.cacheReadTokens||0)}`)],
+    [lfT('P95 执行','P95 run time'),summary.executionP95DurationMs?duration(summary.executionP95DurationMs):'—',summary.executionAverageDurationMs?lfT(`平均 ${duration(summary.executionAverageDurationMs)}`,`avg ${duration(summary.executionAverageDurationMs)}`):'—'],
+    [lfT('对话改代码','Chat to code'),lfT(`${summary.conversationIssues||0} 个需求`,`${summary.conversationIssues||0} requirements`),lfT(`${summary.conversationWorkspaces||0} 个工作区 · ${formatTokens(summary.conversationTokens||0)} · ${obsPlain(costLabel(summary.conversationCostCny||0,!summary.conversationCostUnknownWorkspaces))}`,`${summary.conversationWorkspaces||0} workspaces · ${formatTokens(summary.conversationTokens||0)} · ${obsPlain(costLabel(summary.conversationCostCny||0,!summary.conversationCostUnknownWorkspaces))}`)],
+    [lfT('已交付','Delivered'),d.delivered||0,lfT(`${d.issues||0} 个有执行的单`,`${d.issues||0} requirements with runs`)],
+    [lfT('PR 已合入','Merged PRs'),d.mrMerged||0,lfT(`${d.mrIntegrated||0} 已合入集成分支`,`${d.mrIntegrated||0} on the integration branch`)],
   ].map(([l,v,f])=>`<article><span>${l}</span><b>${v}</b><small>${f}</small></article>`).join('');
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHTML(scope.project)} 用量报告</title>
+  return `<!doctype html><html lang="${lfT('zh-CN','en')}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHTML(scope.project)} ${lfT('用量报告','usage report')}</title>
 <style>
 :root{--text:#152033;--muted:#5b6b82;--line:#e6ebf3;--bg:#f5f7fb;--card:#fff;--blue:#3b6cff}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Noto Sans SC",sans-serif}
@@ -1654,19 +1807,19 @@ th{text-align:left;color:var(--muted);font-size:11px;padding:8px;border-bottom:1
 @media print{body{background:#fff}.wrap{padding:0}.kpis article,.block{break-inside:avoid}}
 @media(max-width:800px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style></head><body><div class="wrap">
-<header><p class="eyebrow">Loopool</p><h1>用量分析报告</h1><p>效果看成功率和一次通过，投入看 Token、成本和执行耗时。交付看 LOOP 是否跑完、PR 是否合入。</p>
-<div class="meta"><span>项目 ${escapeHTML(scope.project)}</span><span>维度 ${escapeHTML(scope.dim)}</span><span>${obsScope()==='project'?'范围':'责任人'} ${escapeHTML(scope.who)}</span><span>来源 ${escapeHTML(scope.source)}</span><span>生成于 ${escapeHTML(scope.at)}</span></div></header>
+<header><p class="eyebrow">Loopool</p><h1>${lfT('用量分析报告','Usage report')}</h1><p>${lfT('效果看成功率和一次通过，投入看 Token、成本和执行耗时。交付看 LOOP 是否跑完、PR 是否合入。','Success rate and first-pass rate show quality. Tokens, cost and run time show investment. Delivery shows whether the LOOP finished and the PR merged.')}</p>
+<div class="meta"><span>${lfT('项目','Project')} ${escapeHTML(scope.project)}</span><span>${lfT('维度','Dimension')} ${escapeHTML(scope.dim)}</span><span>${obsScope()==='project'?lfT('范围','Scope'):lfT('责任人','Owner')} ${escapeHTML(scope.who)}</span><span>${lfT('来源','Source')} ${escapeHTML(scope.source)}</span><span>${lfT('生成于','Generated')} ${escapeHTML(scope.at)}</span></div></header>
 <section class="kpis">${kpis}</section>
-${obsReportTable('LOOP 一览',['LOOP','运行','成功率','返工率','Tokens','成本','均执行'],wfRows)}
-${obsReportTable('各模型用量',['模型','调用','Tokens','输入 / 输出','Token 占比','成本'],modelRows)}
-${obsScope()==='project'?obsReportTable('成员汇总',['成员','运行','成功','失败','Tokens','输入 / 输出','成本'],memberRows):''}
-${obsReportTable('每人每日用量',['日期','成员','运行','Tokens','输入 / 输出','成本'],userRows)}
-${obsReportTable('需求类型分布',['来源','关联执行','LOOP 成功','已交付需求','Tokens','成本'],srcRows)}
-${obsReportTable('LOOP 版本对比',['LOOP','版本','运行','成功率','Tokens','成本'],versionRows)}
-${obsReportTable(obsGrainCaption()+'趋势',['周期','运行','需求','成功','失败','Tokens','成本','执行耗时'],trendRows)}
-${projectRows?obsReportTable('各项目用量',['项目','运行','需求','Tokens',...(credits?['Credits']:[]),'成本'],projectRows):''}
-${obsReportTable('交付明细',['单号','标题','LOOP','流程','责任人','Tokens','成本','PR','交付'],deliveryRows)}
-<footer>由 Loopool 用量分析导出。日志与 Trace 请在运行记录中查看。</footer>
+${obsReportTable(lfT('LOOP 一览','LOOP overview'),['LOOP','运行','成功率','返工率','Tokens','成本','均执行'].map(h=>lfT(h,{运行:'Runs',成功率:'Success rate',返工率:'Rework rate',成本:'Cost',均执行:'Avg run'}[h]||h)),wfRows)}
+${obsReportTable(lfT('各模型用量','Model usage'),['模型','调用','Tokens','输入 / 输出','Token 占比','成本'].map(h=>lfT(h,{模型:'Model',调用:'Calls','输入 / 输出':'Input / Output','Token 占比':'Token share',成本:'Cost'}[h]||h)),modelRows)}
+${obsScope()==='project'?obsReportTable(lfT('成员汇总','Members'),['成员','运行','成功','失败','Tokens','输入 / 输出','成本'].map(h=>lfT(h,{成员:'Member',运行:'Runs',成功:'Succeeded',失败:'Failed','输入 / 输出':'Input / Output',成本:'Cost'}[h]||h)),memberRows):''}
+${obsReportTable(lfT('每人每日用量','Daily usage by member'),['日期','成员','运行','Tokens','输入 / 输出','成本'].map(h=>lfT(h,{日期:'Date',成员:'Member',运行:'Runs','输入 / 输出':'Input / Output',成本:'Cost'}[h]||h)),userRows)}
+${obsReportTable(lfT('需求类型分布','Requirement sources'),['来源','关联执行','LOOP 成功','已交付需求','Tokens','成本'].map(h=>lfT(h,{来源:'Source',关联执行:'Runs','LOOP 成功':'LOOP succeeded',已交付需求:'Delivered',成本:'Cost'}[h]||h)),srcRows)}
+${obsReportTable(lfT('LOOP 版本对比','LOOP versions'),['LOOP','版本','运行','成功率','Tokens','成本'].map(h=>lfT(h,{版本:'Version',运行:'Runs',成功率:'Success rate',成本:'Cost'}[h]||h)),versionRows)}
+${obsReportTable(lfT(obsGrainCaption(),{月:'Month',周:'Week',日:'Day'}[obsGrainCaption()])+lfT('趋势',' trend'),['周期','运行','需求','成功','失败','Tokens','成本','执行耗时'].map(h=>lfT(h,{周期:'Period',运行:'Runs',需求:'Requirements',成功:'Succeeded',失败:'Failed',成本:'Cost',执行耗时:'Run time'}[h]||h)),trendRows)}
+${projectRows?obsReportTable(lfT('各项目用量','Projects'),['项目','运行','需求','Tokens',...(credits?['Credits']:[]),'成本'].map(h=>lfT(h,{项目:'Project',运行:'Runs',需求:'Requirements',成本:'Cost'}[h]||h)),projectRows):''}
+${obsReportTable(lfT('交付明细','Delivery details'),['单号','标题','LOOP','流程','责任人','Tokens','成本','PR','交付'].map(h=>lfT(h,{单号:'ID',标题:'Title',流程:'Flow',责任人:'Owner',成本:'Cost',交付:'Delivery'}[h]||h)),deliveryRows)}
+<footer>${lfT('由 Loopool 用量分析导出。日志与 Trace 请在运行记录中查看。','Exported by Loopool analytics. Logs and traces live in the run list.')}</footer>
 </div></body></html>`;
 }
 
@@ -1689,15 +1842,44 @@ async function openObsSources(){
   dialog.querySelector('[data-close]').onclick=()=>dialog.close();
   obsHydrateIcons(dialog);
   dialog.showModal();
+  // 撤销会让外部工作流立即无法上报，所以先在行内二次确认，焦点默认落在「保留」。
+  let sources=[],revoking='',createdSourceId='';
+  function renderSources(){
+    const box=dialog.querySelector('[data-sources]');
+    box.innerHTML=sources.length?sources.map(s=>{
+      const id=escapeHTML(s.id),name=escapeHTML(s.name);
+      const status=s.revokedAt?'已撤销':new Date(s.expiresAt)<=new Date()?'已过期':'有效至 '+new Date(s.expiresAt).toLocaleDateString();
+      const action=s.revokedAt?'':revoking===s.id
+        ?`<span class="obs-source-confirm" role="group" aria-label="确认撤销 ${name}"><span>撤销「${name}」后，使用该 Token 的外部工作流将立即无法上报。</span><button type="button" class="button ghost" data-revoke-keep>保留</button><button type="button" class="button danger-btn" data-revoke-confirm="${id}">确认撤销</button></span>`
+        :`<button type="button" class="obs-icon-btn" data-revoke="${id}" title="撤销" aria-label="撤销 ${name}">${obsIcon('close')}</button>`;
+      return `<div class="obs-source-row obs-source-item">${obsIcon('key')}<span><b>${name}</b><code>${escapeHTML(s.tokenPrefix)}</code><em>${status}</em></span>${action}</div>`;
+    }).join(''):'<p class="muted">尚无外部数据源</p>';
+    obsHydrateIcons(box);
+    box.querySelectorAll('[data-revoke]').forEach(b=>b.onclick=()=>{revoking=b.dataset.revoke;renderSources();box.querySelector('[data-revoke-keep]')?.focus()});
+    box.querySelector('[data-revoke-keep]')?.addEventListener('click',()=>{const id=revoking;revoking='';renderSources();box.querySelector(`[data-revoke="${CSS.escape(id)}"]`)?.focus()});
+    box.querySelector('[data-revoke-confirm]')?.addEventListener('click',async e=>{
+      const b=e.currentTarget,id=b.dataset.revokeConfirm;b.disabled=true;
+      try{
+        await api('/api/insights/v1/sources/'+encodeURIComponent(id),{method:'DELETE'});
+        revoking='';
+        // 刚创建的明文 Token 已失效，不再留着复制入口。
+        if(id===createdSourceId){createdSourceId='';dialog.querySelector('[data-token]').value='';dialog.querySelector('[data-created]').hidden=true}
+        toast('已撤销，该数据源将不再接受上报');
+        await refresh();
+      }catch(err){toast(err.message);b.disabled=false}
+    });
+  }
   async function refresh(){
     try{
       const items=await api('/api/insights/v1/sources?projectId='+encodeURIComponent(project.id),{silent:true});
       if(!dialog.isConnected)return;
-      dialog.querySelector('[data-sources]').innerHTML=items.length?items.map(s=>`<div class="obs-source-row obs-source-item">${obsIcon('key')}<span><b>${escapeHTML(s.name)}</b><code>${escapeHTML(s.tokenPrefix)}</code><em>${s.revokedAt?'已撤销':new Date(s.expiresAt)<=new Date()?'已过期':'有效至 '+new Date(s.expiresAt).toLocaleDateString()}</em></span>${s.revokedAt?'':`<button type="button" class="obs-icon-btn" data-revoke="${escapeHTML(s.id)}" title="撤销" aria-label="撤销 ${escapeHTML(s.name)}">${obsIcon('trash')}</button>`}</div>`).join(''):'<p class="muted">尚无外部数据源</p>';
-      obsHydrateIcons(dialog.querySelector('[data-sources]'));
-      dialog.querySelectorAll('[data-revoke]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{await api('/api/insights/v1/sources/'+encodeURIComponent(b.dataset.revoke),{method:'DELETE'});await refresh()}catch(e){toast(e.message);b.disabled=false}});
+      sources=items||[];
+      if(!sources.some(s=>s.id===revoking&&!s.revokedAt))revoking='';
+      renderSources();
     }catch(e){dialog.querySelector('[data-sources]').textContent=e.message}
   }
+  // Escape 先收起行内撤销确认，再按一次才关闭整个弹窗。
+  dialog.addEventListener('cancel',e=>{if(!revoking)return;e.preventDefault();const id=revoking;revoking='';renderSources();dialog.querySelector(`[data-revoke="${CSS.escape(id)}"]`)?.focus()});
   dialog.querySelector('[data-add]').onclick=()=>{
     const row=document.createElement('div');row.className='obs-source-row';row.dataset.mapping='';
     row.innerHTML=`<input required maxlength="128" placeholder="外部账号" aria-label="外部账号"><span class="obs-source-pick"><select required data-obs-select data-icon="user" aria-label="平台责任人"><option value="">选择责任人</option>${options}</select></span><button type="button" class="obs-icon-btn" title="移除" aria-label="移除责任人映射">${obsIcon('trash')}</button>`;
@@ -1720,7 +1902,7 @@ async function openObsSources(){
     button.disabled=true;
     try{
       const result=await api('/api/insights/v1/sources',{method:'POST',body:JSON.stringify({projectId:project.id,name:form.elements.name.value,expiresInDays:Number(form.elements.days.value),userMappings})});
-      dialog.querySelector('[data-created]').hidden=false;dialog.querySelector('[data-token]').value=result.token;form.reset();selects.forEach(picker=>picker.refresh());await refresh();
+      createdSourceId=result.source?.id||result.id||'';dialog.querySelector('[data-created]').hidden=false;dialog.querySelector('[data-token]').value=result.token;form.reset();selects.forEach(picker=>picker.refresh());await refresh();
     }catch(e){toast(e.message)}finally{button.disabled=false}
   };
   await refresh();

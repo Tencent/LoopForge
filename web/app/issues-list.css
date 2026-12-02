@@ -184,16 +184,16 @@
 #issuesView .issue-table-card { border: 1px solid var(--hui-border); border-radius: 13px; background: var(--hui-surface); overflow: hidden; }
 #issuesView .issue-table-scroll { overflow-x: auto; }
 #issuesView .issue-table {
-  --issue-cols: var(--issue-col-key, 76px) minmax(132px, 1.5fr) 88px minmax(100px, .7fr) minmax(84px, .6fr) 72px minmax(104px, .8fr) minmax(128px, 184px) 104px 140px;
-  min-width: max(100%, calc(var(--issue-col-key, 76px) + 952px));
+  --issue-cols: var(--issue-col-key, 76px) minmax(132px, 1.5fr) 80px minmax(88px, .7fr) minmax(76px, .6fr) 60px minmax(96px, .8fr) minmax(76px, .6fr) minmax(116px, 184px) 92px 140px;
+  min-width: max(100%, calc(var(--issue-col-key, 76px) + 956px));
   border: 0;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
 }
 #issuesView .issue-table.issue-table-selectable {
-  --issue-cols: 44px var(--issue-col-key, 76px) minmax(132px, 1.5fr) 88px minmax(100px, .7fr) minmax(84px, .6fr) 72px minmax(104px, .8fr) minmax(128px, 184px) 104px 140px;
-  min-width: max(100%, calc(var(--issue-col-key, 76px) + 996px));
+  --issue-cols: 44px var(--issue-col-key, 76px) minmax(132px, 1.5fr) 80px minmax(88px, .7fr) minmax(76px, .6fr) 60px minmax(96px, .8fr) minmax(76px, .6fr) minmax(116px, 184px) 92px 140px;
+  min-width: max(100%, calc(var(--issue-col-key, 76px) + 1000px));
 }
 #issuesView .issue-table-row > div,
 #issuesView .issue-table-head > span { padding: 0 12px; }
@@ -320,6 +320,13 @@ html[data-theme="dark"] #issuesView .issue-title-cell .issue-title-tag.tone-dang
 #issuesView .issue-priority.low { color: var(--hui-tertiary); }
 
 #issuesView .issue-stage-cell { overflow: hidden; }
+#issuesView .issue-status-cell { color:var(--hui-muted); font-size:12px; }
+#issuesView .issue-load-status:not([hidden]) { display:flex; align-items:center; gap:8px; padding:8px 12px; color:var(--hui-muted); font-size:13px; }
+#issuesView .issue-first-delivery { display:flex; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; gap:8px 16px; margin:0 0 12px; padding:8px 12px; color:var(--hui-muted); }
+#issuesView .issue-first-delivery details { flex:1 1 300px; }
+#issuesView .issue-first-delivery-links { display:flex; flex-wrap:wrap; gap:4px; }
+#issuesView .issue-first-delivery summary { width:fit-content; cursor:pointer; font-size:13px; }
+#issuesView .issue-first-delivery ol { margin:8px 0 0; padding-inline-start:22px; line-height:1.7; }
 
 /* Progress */
 #issuesView .issue-progress-cell { gap: 6px; color: var(--hui-secondary); font-size: 12.5px; }

@@ -90,7 +90,7 @@ test('executor selection has independent models, credentials and a persistent ch
       await page.keyboard.press('Escape');
     }
     await initial.fill(draft);
-    await putCredentials(page,path,{codeBuddyApiKey:testKey,claudeCodeApiKey:testKey});
+    await putCredentials(page,path,{codeBuddyApiKey:testKey,codeBuddyInternetEnvironment:'',claudeCodeApiKey:testKey});
     await page.reload();
     const input=await openHome(page);
     const choose=async label=>{

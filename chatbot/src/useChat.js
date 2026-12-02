@@ -3,6 +3,7 @@ import {
   api,
   write,
   sessionPath,
+  messageOffset,
   newId,
   mergeEvents,
   projectChange,
@@ -11,12 +12,12 @@ import {
   confirmationCaption,
 } from "./api";
 import { reviewedOperation, operationError } from "./operations.js";
-import { credentialHint } from "./credentials.js";
-import { cliFailureSettles } from "./cli-install.jsx";
+import { credentialHint, credentialFieldConfigured } from "./credentials.js";
+import { cliFailureSettles, isCLIInstallNotice } from "./cli-install.jsx";
 import { useExecutionMachines } from "./useExecutionMachines.js";
 import { executionLocked } from "./execution-target.js";
 import { knownEffort, modelEffort } from "./effort.js";
-import { EXECUTORS, concreteModel, conversationEngine, defaultEngine, defaultExecutor, engineModels, engineOfModel, personalEngineConfigured } from "./engines.js";
+import { EXECUTORS, concreteModel, conversationEngine, defaultEngine, defaultExecutor, engineModels, engineOfModel, personalEngineConfigured, validCustomModelID } from "./engines.js";
 import { readComposerPreference, useComposerOptions, writeComposerPreference } from "./composer-preferences.js";
 import {
   enqueue,
@@ -65,6 +66,7 @@ function effortPreference(executor, model) {
 }
 
 const runnerLoginExecutors = ["codex", "claude-code", "agy"];
+const historyPendingMessage = "正在补齐更早的对话，请稍候再操作。";
 
 function usesRunnerLogin(machine, executor) {
   return runnerLoginExecutors.includes(executor) &&
@@ -82,12 +84,16 @@ function runnerModelEntries(models, executor) {
 }
 
 // Use the first requested preference that is available for this executor.
-function preferredModel(list, executor, ...preferences) {
+function preferredModel(list, executor, allowCustom, ...preferences) {
   const available = list.filter((model) => !model.disabled && !model.unavailable);
   for (const id of preferences) {
     if (!concreteModel({ id }, executor)) continue;
     const listed = findExecutorModel(available, executor, id);
     if (listed) return id;
+    if (allowCustom && !EXECUTORS.some((other) => other.id !== executor && id.startsWith(other.id + ":"))) {
+      const bare = unprefixedModel(executor, id);
+      if (validCustomModelID(bare)) return executor + ":" + bare;
+    }
   }
   return available[0]?.id || "";
 }
@@ -95,7 +101,7 @@ function preferredModel(list, executor, ...preferences) {
 // Mirrors errAssistantSponsoredModel in internal/httpapi/assistant_sponsor.go;
 // credentialHint turns it into a "去配置" button.
 export function sponsoredModelMessage(models = []) {
-  return `未配置个人 CodeBuddy API Key 时只能使用平台管理员允许的模型（${models.join("、")}）。要使用其他模型，请先在个人配置中配置自己的 CodeBuddy API Key`;
+  return `平台共享 CodeBuddy 支持以下模型（${models.join("、")}）。使用其他模型时，请选择已配置个人凭据的执行器`;
 }
 
 // The models a user without their own key may chat with, the default first.
@@ -136,6 +142,7 @@ export function useChat() {
     [deploymentExecutor, setDeploymentExecutor] = useState(defaultEngine),
     [projects, setProjects] = useState([]),
     [sandboxes, setSandboxes] = useState([]),
+    [draftKnowledgeRefs,setDraftKnowledgeRefs]=useState([]),
     [sandboxProfileId, setSandboxProfileId] = useState(""),
     [sandboxBusy, setSandboxBusy] = useState(false),
     [loadedWorkspace, setLoadedWorkspace] = useState(null),
@@ -220,10 +227,31 @@ export function useChat() {
       ? withSessionTitle(stored, renamed)
       : stored;
   }, []);
-  const readSession = useCallback(async (id) => {
+  const readSession = useCallback(async (id, { recent = false, view = "" } = {}) => {
     const titlesAtRequest = renamedTitles.current;
-    return mergeRenamedTitle(await api(sessionPath(id)), titlesAtRequest);
+    const mode = recent ? "recent" : view;
+    const path = sessionPath(id) + (mode ? `?view=${mode}` : "");
+    return mergeRenamedTitle(await api(path), titlesAtRequest);
   }, [mergeRenamedTitle]);
+  const activityRequests = useRef(new Map());
+  const loadActivity = useCallback((id, index, ref) => {
+    const path = sessionPath(id) + `?view=activity&index=${index}&ref=${encodeURIComponent(ref)}`;
+    const pending = activityRequests.current.get(path);
+    if (pending) return pending;
+    const request = api(path).then((activity) => {
+      if (currentId.current !== id) return;
+      setSession((current) => {
+        if (current?.id !== id) return current;
+        const offset = index - messageOffset(current);
+        if (current.messages[offset]?.activityRef !== ref) return current;
+        const messages = current.messages.slice();
+        messages[offset] = { ...messages[offset], activity, activityRef: undefined };
+        return { ...current, messages };
+      });
+    }).finally(() => activityRequests.current.delete(path));
+    activityRequests.current.set(path, request);
+    return request;
+  }, []);
   const refreshSessions = useCallback(async () => {
     const titlesAtRequest = renamedTitles.current;
     const rows = (await api("/api/assistant/sessions") || [])
@@ -273,6 +301,7 @@ export function useChat() {
       draftExecutorPicked.current = false;
       setSelection((options) => ({ executor: id ? options.executor : accountDefaultsRef.current?.executor || storedExecutor(), model: null, effort: null }));
       setSandboxProfileId("");
+      setDraftKnowledgeRefs([]);
       currentId.current = id;
       setActiveId(id);
       if (id) setRevealId(id);
@@ -299,10 +328,20 @@ export function useChat() {
     });
     return choice;
   }
+  // History can arrive before the model catalog. Use the current catalog even
+  // for a read that started during boot, and restore older unprefixed models
+  // once the catalog becomes available.
+  const restoreReceivedModel = useRef(null);
+  restoreReceivedModel.current = ready ? restoreConversationModel : null;
+  useEffect(() => {
+    if (ready && sessionRef.current) restoreReceivedModel.current(sessionRef.current);
+  }, [ready]);
   function receiveSession(stored, running = false) {
     if (!stored || currentId.current !== stored.id) return;
+    // A tail that arrives after the full transcript must not hide earlier turns.
+    if (sessionRef.current?.id === stored.id && !sessionRef.current.messagesPartial && stored.messagesPartial) return;
     const opening = sessionRef.current?.id !== stored.id;
-    restoreConversationModel(stored, { running, preserveChoice: !opening });
+    restoreReceivedModel.current?.(stored, { running, preserveChoice: !opening });
     if (opening) {
       changeURL(stored.id);
       setProjectId(stored.projectId || "");
@@ -361,8 +400,10 @@ export function useChat() {
         // The model catalog needs a signed-in user; ask for it as soon as
         // auth/current says so, while the other requests are in flight.
         const authRequest = api("/api/auth/current");
-        const [auth, projectRows, catalog, users, sandboxRows] = await Promise.all([
-          authRequest,
+        const [, projectRows, catalog, users, sandboxRows] = await Promise.all([
+          authRequest.then((auth) => {
+            if (current) setIdentity(auth.user);
+          }),
           api("/api/projects"),
           authRequest.then((auth) => {
             if (!signedIn(auth)) return {};
@@ -373,17 +414,18 @@ export function useChat() {
           api("/api/sandboxes"),
         ]);
         if (!current) return;
-        setIdentity(auth.user);
         setUsers(users || []);
         setProjects(projectRows || []);
         setSandboxes(sandboxRows || []);
         applyModelCatalog(catalog);
         if (catalog.cursorModelsPending) requestModelCatalogRefresh((revision) => revision + 1);
-        await refreshSessions();
         if (!current) return;
         const recovered = connectionError;
         setError((old) => (old === recovered ? "" : old));
         setReady(true);
+        // The history list fills the sidebar. It must not sit in front of the
+        // open conversation or the signal that the workbench can be shown.
+        void refreshSessions().catch(() => {});
       } catch (e) {
         if (!current) return;
         const retry = !e.status || e.status >= 500;
@@ -398,8 +440,9 @@ export function useChat() {
       clearTimeout(timer);
     };
   }, [applyModelCatalog, refreshSessions]);
+  const identityKnown = !!identity;
   useEffect(() => {
-    if (!ready || !activeId) return;
+    if (!identityKnown || !activeId) return;
     // send/edit already supplied this session. Reloading it here can return an
     // older empty snapshot and erase the optimistic message during generation.
     if (sessionRef.current?.id === activeId) return;
@@ -408,14 +451,39 @@ export function useChat() {
       connectionError = "";
     async function load() {
       try {
-        const stored = await readSession(activeId);
-        if (!current || currentId.current !== activeId || sessionRef.current?.id === activeId) return;
+        if (sessionRef.current?.id !== activeId) {
+          const preview = await readSession(activeId, { recent: true });
+          if (!current || currentId.current !== activeId) return;
+          if (sessionRef.current?.id !== activeId) {
+            receiveSession(preview);
+            const recovered = connectionError;
+            setError((old) => (old === recovered ? "" : old));
+          }
+        }
+        if (!current || currentId.current !== activeId || !sessionRef.current?.messagesPartial) return;
+        const stored = await readSession(activeId, { view: "transcript" });
+        if (!current || currentId.current !== activeId) return;
+        // This read only completes the tail. A write made meanwhile (binding a
+        // project, sandbox, knowledge, linked issue) already replaced the tail
+        // with the complete conversation it saved; the server may have served
+        // this read before that write, so it must not undo it.
+        if (sessionRef.current?.id === activeId && !sessionRef.current.messagesPartial) return;
         receiveSession(stored);
         const recovered = connectionError;
         setError((old) => (old === recovered ? "" : old));
       } catch (e) {
-        if (!current || currentId.current !== activeId || sessionRef.current?.id === activeId) return;
+        if (!current || currentId.current !== activeId) return;
+        // The tail is already on screen. A failed full read still has to retry,
+        // otherwise the composer stays blocked on messagesPartial.
+        if (sessionRef.current?.id === activeId && !sessionRef.current.messagesPartial) return;
         const retry = !e.status || e.status >= 500;
+        if (!retry && sessionRef.current?.id === activeId) {
+          // The server refused the full transcript (deleted, access revoked).
+          // Drop the tail too: it cannot be completed, so it must not stay on
+          // screen as a conversation that only waits for its history.
+          sessionRef.current = null;
+          setSession(null);
+        }
         connectionError = retry ? "连接暂时中断，正在重连…" : e.message;
         setError(connectionError);
         if (retry) timer = setTimeout(load, 2000);
@@ -426,7 +494,7 @@ export function useChat() {
       current = false;
       clearTimeout(timer);
     };
-  }, [activeId, ready, readSession, syncProject]);
+  }, [activeId, identityKnown, readSession, syncProject]);
   useEffect(() => {
     if (!ready) return;
     const timer = setInterval(
@@ -442,7 +510,7 @@ export function useChat() {
     let cancelled = false;
     const timer = setInterval(async () => {
       try {
-        const stored = await readSession(session.id);
+        const stored = await readSession(session.id, { view: "title" });
         if (cancelled || currentId.current !== session.id || !stored?.title) return;
         if (stored.title === sessionRef.current?.title && !stored.titleGenerated && !stored.titleEdited) return;
         setSession((prev) =>
@@ -468,8 +536,9 @@ export function useChat() {
       clearTimeout(stop);
     };
   }, [readSession, ready, session?.id, session?.title, session?.titleEdited, session?.titleGenerated, titlePrompt]);
+  const openedId = session?.id;
   useEffect(() => {
-    if (!ready || !activeId) return;
+    if (!ready || !activeId || openedId !== activeId) return;
     let cancelled = false,
       timer,
       source,
@@ -493,7 +562,10 @@ export function useChat() {
         setError((current) => (current === recovered ? "" : current));
       }
       const running = g.status === "running";
-      const needsTranscript = running ? genId !== g.id : loaded !== g.id;
+      const staleTranscript = !!g.sessionUpdatedAt && sessionRef.current?.updatedAt !== g.sessionUpdatedAt;
+      const needsTranscript = running ? genId !== g.id : loaded !== g.id || staleTranscript;
+      const sameTranscript = !running && !!g.sessionUpdatedAt && !staleTranscript &&
+        sessionRef.current?.messages?.at(-1)?.generationId === g.id;
       if (needsTranscript) {
         // Pause sends until the transcript and CLI for this turn are loaded.
         // A new turn can come from steering or from another member.
@@ -502,9 +574,11 @@ export function useChat() {
           source?.close();
           source = null;
         }
-        const stored = await readSession(activeId);
-        if (!isCurrent(revision)) return;
-        receiveSession(stored, running);
+        if (!sameTranscript) {
+          const stored = await readSession(activeId, { view: "transcript" });
+          if (!isCurrent(revision)) return;
+          receiveSession(stored, running);
+        }
         if (!running) {
           loaded = g.id;
           setSettledId(g.id);
@@ -537,7 +611,7 @@ export function useChat() {
         });
       }
       if (!running && needsTranscript) {
-        await refreshSessions();
+        if (!sameTranscript) await refreshSessions();
         if (isCurrent(revision) && g.error && !["canceled", "cancelled"].includes(g.status))
           setError(g.error);
       }
@@ -589,8 +663,14 @@ export function useChat() {
           schedulePoll(500);
           return;
         }
+        // Older replies may have their only surviving trace in /generation.
+        // Ask for just the status when this exact reply already owns a trace.
+        const reply = sessionRef.current?.messages?.at(-1);
+        const saved = reply?.role === "assistant" && (reply.activityRef || reply.activity?.length)
+          ? reply.generationId : "";
+        const condition = saved ? "&savedReply=" + encodeURIComponent(saved) : "";
         const g = await api(
-          `${sessionPath(activeId)}/generation?after=${cursor}`,
+          `${sessionPath(activeId)}/generation?after=${cursor}${condition}`,
         );
         if (!isCurrent(revision)) return schedulePoll(200);
         generationFound = true;
@@ -615,7 +695,7 @@ export function useChat() {
       clearTimeout(timer);
       source?.close();
     };
-  }, [activeId, readSession, ready, refreshSessions, setGenerationKnown]);
+  }, [activeId, openedId, readSession, ready, refreshSessions, setGenerationKnown]);
   const selectProject = useCallback(
     async (id, { external = false } = {}) => {
       const current = sessionRef.current;
@@ -630,12 +710,17 @@ export function useChat() {
           const saved = await write(
             sessionPath(current.id),
             // Another device may have renamed the session since this one read it.
+            // Binding changes metadata only. Without messages the server keeps
+            // the stored transcript, so a recent-only view or a copy that missed
+            // newer turns cannot overwrite it.
             {
               ...current, projectId: id,
               title: undefined, titleEdited: undefined, titleGenerated: undefined,
+              messages: undefined, messagesPartial: undefined, messagesOffset: undefined,
             },
             "PUT",
           );
+          if (currentId.current === current.id) sessionRef.current = saved;
           setSession(saved);
           setProjectId(id);
           syncProject(id);
@@ -647,7 +732,7 @@ export function useChat() {
       }
       if (strategy === "new") newChat();
       if (id !== projectRef.current) {
-        setSandboxProfileId("");
+        setSandboxProfileId(""); setDraftKnowledgeRefs([]);
         setDraftIssueId("");
         const url = new URL(location.href);
         url.searchParams.delete("issueId");
@@ -665,7 +750,7 @@ export function useChat() {
     (id) => {
       newChat();
       if (id === projectRef.current) return;
-      setSandboxProfileId("");
+      setSandboxProfileId(""); setDraftKnowledgeRefs([]);
       setProjectId(id);
       syncProject(id);
     },
@@ -694,7 +779,24 @@ export function useChat() {
           }).catch(() => {});
         return;
       }
+      if (e.data?.type === "agentflow-chat-open-session") {
+        const sid = typeof e.data.sessionId === "string" ? e.data.sessionId.trim() : "";
+        if (!sid) return;
+        const pid = typeof e.data.projectId === "string" ? e.data.projectId.trim() : "";
+        if (pid) globalProject.current = pid;
+        setRevealId(sid);
+        setActiveId(sid);
+        setError("");
+        void api("/api/assistant/sessions")
+          .then((rows) => {
+            if (Array.isArray(rows)) setSessions(rows);
+          })
+          .catch(() => {});
+        return;
+      }
       if (e.data?.type !== "agentflow-project-context") return;
+      // A restored shell default is only a default for a new conversation.
+      if (e.data.initial && currentId.current) return;
       const id = e.data.projectId || "";
       if (id === globalProject.current) return;
       globalProject.current = id;
@@ -709,6 +811,12 @@ export function useChat() {
         );
     return () => window.removeEventListener("message", listener);
   }, [ready]);
+  // The composer can restore this user's draft once their identity is known.
+  // The chat already renders its own loading state for a pending transcript.
+  useEffect(() => {
+    if (identityKnown && window.parent !== window)
+      window.parent.postMessage({ type: "agentflow-chat-visible" }, location.origin);
+  }, [identityKnown]);
   const missingKey = !!user && !user.codeBuddyApiKeyConfigured;
   // Without their own key users chat on the platform's shared key, limited to
   // the models the administrator allowed (the first is the default).
@@ -761,17 +869,19 @@ export function useChat() {
     const useLogin = usesRunnerLogin(personalMachine, executor);
     const agyAccountKey = useLogin && executor === "agy"
       ? `agy-account:${user.id}:${personalMachine.id}` : "";
-    const providerCatalog = catalogs[agyAccountKey || executor];
     const codeBuddy = executor === "codebuddy";
     const runnerCatalog = useLogin && executor !== "agy";
+    const catalogKey = agyAccountKey || (runnerCatalog ? `builtin:${executor}` : executor);
+    const providerCatalog = catalogs[catalogKey];
     const listed = runnerCatalog
       ? runnerModelEntries(personalMachine.loginModels?.[executor], executor)
       : engineModels(models, executor);
     const usesProviderCatalog = !!executor && !codeBuddy && (!!agyAccountKey || !listed.length);
-    const catalogToLoad = usesProviderCatalog && !providerCatalog ? agyAccountKey || executor : "";
+    const catalogToLoad = usesProviderCatalog && !providerCatalog ? catalogKey : "";
     const executorModels = usesProviderCatalog
       ? (providerCatalog?.models || []).filter((model) => concreteModel(model, executor))
       : listed;
+    const canEnterCustomModel = usesProviderCatalog && !useLogin && !!providerCatalog?.customModel && !executorModels.length;
     const sponsored = codeBuddy && missingKey && !user.isGuest && !!sponsoredModel;
     const listedModel = findExecutorModel(executorModels, executor, model);
     const concrete = concreteModel({ id: model }, executor);
@@ -785,10 +895,10 @@ export function useChat() {
     const saved = (draft || inheritsDefault) && !sponsored && accountDefaults?.executor === executor ? accountDefaults : null;
     const savedModel = saved ? findExecutorModel(executorModels, executor, saved.model) : null;
     const selectedModel = hasSelectedModel ? model : preferredModel(
-      executorModels, executor,
-      savedModel?.id,
+      executorModels, executor, canEnterCustomModel,
+      savedModel?.id ?? saved?.model,
       inheritsDefault ? (codeBuddy ? codeBuddyDefault.id : providerCatalog?.default) : null,
-      draft && !saved ? readComposerPreference(`model.${executor}`) : null,
+      draft && (!saved || canEnterCustomModel) ? readComposerPreference(`model.${executor}`) : null,
     );
     const availableModel = sponsored && !sponsoredModels.includes(selectedModel) ? sponsoredModel : selectedModel;
     const catalogEntry = findExecutorModel(executorModels, executor, availableModel);
@@ -812,21 +922,27 @@ export function useChat() {
       : undefined);
     const activeEffort = modelEffort(activeModelEntry, preferredEffort || legacyEffort);
     return {
-      personalMachineId, agyAccountKey, catalogToLoad, codeBuddy, executorModels,
+      personalMachineId, agyAccountKey, catalogToLoad, codeBuddy, executorModels, canEnterCustomModel,
       sponsored, activeModelEntry, activeModel, activeEffort, unavailableAgyVariant,
     };
   }
   const composerModel = resolveComposerModel({ executor, model, effort }, session, !activeId);
   const {
-    personalMachineId, agyAccountKey, catalogToLoad, codeBuddy, executorModels,
+    personalMachineId, agyAccountKey, catalogToLoad, codeBuddy, executorModels, canEnterCustomModel,
     sponsored, activeModelEntry, activeModel, activeEffort,
   } = composerModel;
+  let modelCredentialSource = "";
+  if (sponsored) modelCredentialSource = "平台共享模型";
+  else if (usesRunnerLogin(runner, executor)) modelCredentialSource = "执行机器本机登录";
+  else if (executor && personalEngineConfigured(user, executor)) {
+    modelCredentialSource = codeBuddy ? "个人 API Key" : "个人凭据";
+  }
   const loadProviderCatalog = useCallback((key, executor, runnerId) => {
     const existing = catalogRequests.current.get(key);
     if (existing) return existing;
     const request = runnerId
       ? write(`/api/runners/${encodeURIComponent(runnerId)}/models/probe`, { provider: executor, useSaved: true })
-      : api(`/api/assistant/models?executor=${encodeURIComponent(executor)}`);
+      : api(`/api/assistant/models?executor=${encodeURIComponent(executor)}${key.startsWith("builtin:") ? "&builtin=1" : ""}`);
     const loading = request
       .then((catalog) => {
         if (catalogRequests.current.get(key) !== loading)
@@ -888,6 +1004,12 @@ export function useChat() {
   function sessionLoading() {
     return !!currentId.current && sessionRef.current?.id !== currentId.current;
   }
+  // A recent view holds only the tail of the transcript. Its message indices
+  // are not transcript indices, and writing it back would drop earlier turns,
+  // so every index-based or whole-transcript write waits for the full read.
+  function historyPending() {
+    return !!sessionRef.current?.messagesPartial && sessionRef.current.id === currentId.current;
+  }
   function replyStatePending() {
     const id = currentId.current;
     if (!id) return false;
@@ -931,7 +1053,8 @@ export function useChat() {
       return false;
     }
     const entry = executorModels.find((item) => item.id === id);
-    if (!entry || entry.disabled || entry.unavailable) return false;
+    const manual = canEnterCustomModel && id?.startsWith(executor + ":") && validCustomModelID(unprefixedModel(executor, id));
+    if ((!entry && !manual) || entry?.disabled || entry?.unavailable) return false;
     const savedLevel = readComposerPreference(effortPreference(executor, id));
     const level = id === activeModel ? activeEffort : modelEffort(entry, savedLevel ?? activeEffort);
     setSelection({ executor, model: id, effort: level });
@@ -957,7 +1080,7 @@ export function useChat() {
       // Drop a "please configure X" error once X is configured.
       setError(old => {
         const hint = credentialHint(old);
-        return hint && fresh?.[`${hint.field}Configured`] ? "" : old;
+        return hint && credentialFieldConfigured(fresh, hint.field) ? "" : old;
       });
     } catch {}
   }, [identity?.id]);
@@ -1177,6 +1300,10 @@ export function useChat() {
       setError("会话仍在加载，请稍候再发送。");
       return false;
     }
+    if (historyPending()) {
+      setError("正在补齐更早的对话，请稍候再发送。");
+      return false;
+    }
     if (!executor || missingServerCLI) return false;
     const currentProjectId = sessionRef.current?.projectId || "";
     const approval = fromQueue
@@ -1259,6 +1386,7 @@ export function useChat() {
             id,
             projectId: draft.projectId,
             issueId: draft.issueId,
+            knowledgeRefs: draftKnowledgeRefs,
             sandboxProfileId,
             executionTarget: {pool: executionMachines.defaultRunnerId ? "runner" : "cloud", runnerId: executionMachines.defaultRunnerId || ""},
             ...chosen,
@@ -1327,7 +1455,7 @@ export function useChat() {
         setGeneration(g);
         setGenerationKnown(s.id);
       }
-      await refreshSessions().catch(() => {});
+      void refreshSessions().catch(() => {});
       return true;
     } catch (e) {
       if (clientRequestId) {
@@ -1403,6 +1531,10 @@ export function useChat() {
     }
   }
   async function edit(index, content, fork = false) {
+    if (historyPending()) {
+      setError(historyPendingMessage);
+      return null;
+    }
     try {
       const stored = await write(
         `${sessionPath(activeId)}/${fork ? "fork" : "edit"}`,
@@ -1457,6 +1589,7 @@ export function useChat() {
     }
   }
   async function applyDraft(messageIndex, draftIndex, review = {}) {
+    if (historyPending()) throw Error(historyPendingMessage);
     const id = activeId;
     const key = `${id}:${messageIndex}:${draftIndex}`;
     if (applyingRef.current.has(key)) throw Error("这项操作正在执行，请稍候。");
@@ -1570,6 +1703,7 @@ export function useChat() {
   // Answers an assistant proposal card. Declining work the assistant had not
   // started continues with the turn the server returns.
   async function decideProposal(messageIndex, draftIndex, decision, approvalMode = "confirm") {
+    if (historyPending()) throw Error(historyPendingMessage);
     const id = activeId;
     if (generation?.status === "running")
       throw Error("请等待回复结束后再处理建议。");
@@ -1692,36 +1826,41 @@ export function useChat() {
     }
     await refreshSessions();
   }
-  const adoptCLIInstall = useCallback((message) => {
-    setError(message);
+  const adoptCLIInstall = useCallback((message, engine) => {
+    const usesEngine = (stored) => stored &&
+      knownExecutor(stored.executor || engineOfModel(stored.model)) === engine;
+    const sameEngine = usesEngine(sessionRef.current);
+    setCatalogEngines((current) => current.map((item) =>
+      item.id === engine && item.serverMissing ? { ...item, serverMissing: false } : item,
+    ));
+    refreshCredentials();
+    setError((current) =>
+      !current || isCLIInstallNotice(current) || cliFailureSettles(current, engine, sameEngine)
+        ? message : current,
+    );
     setGeneration((current) =>
-      (current?.error && cliFailureSettles(current.error)) ||
-      (current?.failure?.message && cliFailureSettles(current.failure.message))
+      current?.status !== "running" &&
+      (cliFailureSettles(current?.error, engine, sameEngine) ||
+        cliFailureSettles(current?.failure?.message, engine, sameEngine))
         ? { ...current, error: message, failure: null }
         : current,
     );
     setSession((current) => {
-      if (
-        !current?.messages?.some(
-          (item) =>
-            cliFailureSettles(item.unfinished) ||
-            cliFailureSettles(item.failure?.message),
-        )
-      )
-        return current;
-      return {
-        ...current,
-        messages: current.messages.map((item) =>
-          cliFailureSettles(item.unfinished) ||
-          cliFailureSettles(item.failure?.message)
-            ? { ...item, unfinished: message, failure: null }
-            : item,
-        ),
-      };
+      if (!current?.messages?.length) return current;
+      const matches = usesEngine(current);
+      const messages = current.messages.map((item) =>
+        cliFailureSettles(item.unfinished, engine, matches) ||
+        cliFailureSettles(item.failure?.message, engine, matches)
+          ? { ...item, unfinished: message, failure: null }
+          : item,
+      );
+      return messages.some((item, index) => item !== current.messages[index])
+        ? { ...current, messages } : current;
     });
-  }, []);
+  }, [refreshCredentials]);
   return {
     user,
+    loadActivity,
     defaultApproval: accountDefaults?.approval,
     refreshCredentials,
     users,
@@ -1737,7 +1876,17 @@ export function useChat() {
     workspaceExecutionError: workspace?.error || "",
     ...executionMachines,
     selectSandbox,
+    knowledgeRefs:activeId ? session?.knowledgeRefs || [] : draftKnowledgeRefs,
+    async saveKnowledgeRefs(refs){
+      const id=activeId;
+      if((id||"")!==(currentId.current||"") || projectId!==projectRef.current)throw new Error("会话已切换，请重新选择知识库");
+      if (!id){setDraftKnowledgeRefs(refs);return}
+      const saved=await write(sessionPath(id)+"/knowledge",{knowledgeRefs:refs},"PUT");
+      if(currentId.current===id){sessionRef.current=saved;setSession(saved)}
+    },
     models: executorModels,
+    modelCredentialSource,
+    canEnterCustomModel,
     executor,
     executors: user ? availableExecutors : [],
     missingServerCLI,

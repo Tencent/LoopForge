@@ -480,3 +480,30 @@ func TestFeishuFirstLoginAdminFollowsPlatformAdmins(t *testing.T) {
 		}
 	})
 }
+
+// A disabled account cannot sign in with Feishu either (upstream disable/enable).
+func TestFeishuLoginRefusesDisabledAccount(t *testing.T) {
+	fake := newFakeFeishu(t)
+	h, s, _ := newFeishuTestHandler(t, fake.server.URL)
+	state, cookie := feishuStartFlow(t, h)
+	if rec := feishuCallback(t, h, state, cookie, "good-1"); rec.Code != http.StatusFound {
+		t.Fatalf("first callback status = %d", rec.Code)
+	}
+	bound, ok := s.UserByIdentity(repo.IdentityProviderFeishu, "tenantA", "union-1")
+	if !ok {
+		t.Fatal("identity not bound")
+	}
+	if _, err := s.SetUserDisabled(bound.ID, true, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	state, cookie = feishuStartFlow(t, h)
+	rec := feishuCallback(t, h, state, cookie, "good-2")
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("disabled feishu sign-in: status=%d", rec.Code)
+	}
+	for _, c := range rec.Result().Cookies() {
+		if c.Value != "" {
+			t.Fatalf("disabled feishu sign-in set cookie %s", c.Name)
+		}
+	}
+}

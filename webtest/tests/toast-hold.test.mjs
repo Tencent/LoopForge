@@ -20,6 +20,9 @@ test('hovered toasts still close after the hold cap', async (t) => {
   assert.equal(result.cap, true, 'a hard stop is scheduled');
   assert.equal(result.leaving, true, 'the hard stop closes a hovered toast');
 
-  const css = await readFile(new URL('../../web/preferences.css', import.meta.url), 'utf8');
-  assert.match(css, /\.toast-container \{ top:64px;right:auto;left:50%;transform:translateX\(-50%\)/);
+  // Upstream #1501 moved the stack bottom-right, which also keeps it off the heading actions.
+  const css = await readFile(new URL('../../web/platform.css', import.meta.url), 'utf8');
+  assert.match(css, /\.toast-container\{position:fixed;right:24px;bottom:24px/);
+  const prefs = await readFile(new URL('../../web/preferences.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(prefs, /\.toast-container \{ top:/);
 });

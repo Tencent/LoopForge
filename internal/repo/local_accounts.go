@@ -61,6 +61,33 @@ type PlatformAccount struct {
 	// (user_identities), which an admin may unbind.
 	FeishuLogin bool       `json:"feishuLogin"`
 	CreatedAt   *time.Time `json:"createdAt,omitempty"`
+	// Disabled accounts cannot sign in; DisabledBy is the administrator.
+	Disabled   bool       `json:"disabled"`
+	DisabledAt *time.Time `json:"disabledAt,omitempty"`
+	DisabledBy string     `json:"disabledBy,omitempty"`
+}
+
+// SetUserDisabled 停用 (disabled=true) or 启用 an account. Only the status
+// columns change: the user's projects, credentials, password and history are
+// kept, so 启用 restores access as it was. Re-disabling keeps the first time.
+func (r *UsersRepo) SetUserDisabled(id int64, disabled bool, by string) (domain.User, error) {
+	user, ok := r.User(id)
+	if !ok {
+		return domain.User{}, errors.New("user not found")
+	}
+	if disabled == user.Disabled() {
+		return user, nil
+	}
+	now := time.Now().UTC()
+	values := map[string]any{"disabled_at": nil, "disabled_by": "", "updated_at": now}
+	if disabled {
+		values["disabled_at"], values["disabled_by"] = now, by
+	}
+	if err := r.DB.Model(&userRow{}).Where("id = ?", id).Updates(values).Error; err != nil {
+		return domain.User{}, err
+	}
+	user, _ = r.User(id)
+	return user, nil
 }
 
 // ListPlatformAccounts lists every user, oldest first.
@@ -71,11 +98,14 @@ func (r *UsersRepo) ListPlatformAccounts() ([]PlatformAccount, error) {
 		ChineseName  string
 		PlatformRole string
 		CreatedAt    *time.Time
+		DisabledAt   *time.Time
+		DisabledBy   string
 		HasPassword  bool
 		HasKey       bool
 		HasFeishu    bool
 	}
 	err := r.DB.Raw(`SELECT u.id, u.login_name, u.chinese_name, u.platform_role, u.created_at,
+		u.disabled_at, COALESCE(u.disabled_by, '') AS disabled_by,
 		(l.user_id IS NOT NULL) AS has_password,
 		(c.codebuddy_api_key IS NOT NULL AND c.codebuddy_api_key <> '') AS has_key,
 		EXISTS (SELECT 1 FROM user_identities i WHERE i.user_id = u.id AND i.provider = ?) AS has_feishu
@@ -92,6 +122,7 @@ func (r *UsersRepo) ListPlatformAccounts() ([]PlatformAccount, error) {
 			UserID: row.ID, LoginName: row.LoginName, ChineseName: row.ChineseName,
 			Admin:    IsAllowlistedPlatformAdmin(row.LoginName) || domain.IsPlatformAdmin(domain.User{PlatformRole: row.PlatformRole}),
 			Password: row.HasPassword, CodeBuddyAPIKey: row.HasKey, FeishuLogin: row.HasFeishu, CreatedAt: row.CreatedAt,
+			Disabled: row.DisabledAt != nil && !row.DisabledAt.IsZero(), DisabledAt: row.DisabledAt, DisabledBy: row.DisabledBy,
 		})
 	}
 	return out, nil

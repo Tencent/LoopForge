@@ -209,7 +209,9 @@ test('imported GitHub issues show the GitHub number beside the project key and m
     return {key:issueKeyLabel(state.data.issues[1]),source:issueSourceLabel(state.data.issues[1]),
       plain:issueSourceLabel({source:'github'}),byExternal};
   })()`));
-  assert.equal(result.key, 'SHOP-5');
+  // Upstream #1517 shows tracker issues by their tracker number on every surface
+  // (provisional; fork c8c6be54 gives them a project number SHOP-5 as well).
+  assert.equal(result.key, '#1');
   assert.equal(result.source, 'GitHub #1');
   assert.equal(result.plain, 'GitHub');
   assert.deepEqual(result.byExternal, ['gh']);

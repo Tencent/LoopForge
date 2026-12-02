@@ -219,7 +219,7 @@ func TestRunnerSupportsFeishuAboveUpstreamVersions(t *testing.T) {
 // capabilities but none of upstream's 0.12–0.13 ones. The synced runner
 // (RunnerVersionUpstreamSync) has both.
 func TestPreSyncForkRunnersLackUpstreamCapabilities(t *testing.T) {
-	type caps struct{ repoCache, projectCreds, plainHTTP, sopWorkspace, limits, artifacts, replay, privileged, codebuddyURL, feishu, compose bool }
+	type caps struct{ repoCache, projectCreds, plainHTTP, sopWorkspace, limits, artifacts, replay, privileged, codebuddyURL, feishu, compose, workspaceRoot bool }
 	check := func(version string) caps {
 		r := Runner{RunnerVersion: version}
 		return caps{
@@ -228,6 +228,7 @@ func TestPreSyncForkRunnersLackUpstreamCapabilities(t *testing.T) {
 			limits: r.SupportsDockerSandboxLimits(), artifacts: r.SupportsArtifactTransfer(),
 			replay: r.SupportsEvolutionReplayDisableBrowser(), privileged: r.SupportsPrivilegedSandboxSettings(),
 			codebuddyURL: r.SupportsCodeBuddyBaseURL(), feishu: r.SupportsFeishu(), compose: r.SupportsComposePreview(),
+			workspaceRoot: r.SupportsWorkspaceRootSettings(),
 		}
 	}
 	none := caps{codebuddyURL: true}
@@ -245,20 +246,32 @@ func TestPreSyncForkRunnersLackUpstreamCapabilities(t *testing.T) {
 			t.Errorf("%s: got %+v, want %+v", version, got, want)
 		}
 	}
-	all := caps{true, true, true, true, true, true, true, true, true, true, true}
-	if got := check(RunnerVersionUpstreamSync); got != all {
-		t.Errorf("%s: got %+v, want every capability", RunnerVersionUpstreamSync, got)
+	all := caps{true, true, true, true, true, true, true, true, true, true, true, true}
+	// 0.15.x carries upstream v0.4.3 (through 0.13.2) but not upstream main's
+	// online workspace root settings (0.13.3).
+	v043 := all
+	v043.workspaceRoot = false
+	for _, version := range []string{RunnerVersionUpstreamSync, "0.15.9"} {
+		if got := check(version); got != v043 {
+			t.Errorf("%s: got %+v, want %+v", version, got, v043)
+		}
+	}
+	if got := check(RunnerVersionUpstreamMainSync); got != all {
+		t.Errorf("%s: got %+v, want every capability", RunnerVersionUpstreamMainSync, got)
+	}
+	if got := check("0.13.3"); !got.workspaceRoot || got.feishu {
+		t.Errorf("upstream 0.13.3: got %+v", got)
 	}
 	if got := check("0.13.2"); got.feishu || got.compose || !got.privileged {
 		t.Errorf("upstream 0.13.2: got %+v", got)
 	}
-	if !versionAtLeast(RunnerVersionUpstreamSync, RunnerVersionComposePreview) || !versionAtLeast(RunnerVersionUpstreamSync, RunnerVersionPrivilegedSandbox) {
+	if !versionAtLeast(RunnerVersionUpstreamMainSync, RunnerVersionComposePreview) || !versionAtLeast(RunnerVersionUpstreamMainSync, RunnerVersionWorkspaceRootSettings) {
 		t.Fatal("the synced runner version must stay above every capability threshold")
 	}
 }
 
 func TestPublicRunnerReportsPrivilegedSandboxSupport(t *testing.T) {
-	for version, want := range map[string]bool{"0.14.2": false, "0.13.2": true, RunnerVersionUpstreamSync: true, "0.11.4": false} {
+	for version, want := range map[string]bool{"0.14.2": false, "0.13.2": true, RunnerVersionUpstreamSync: true, RunnerVersionUpstreamMainSync: true, "0.11.4": false} {
 		if got := PublicRunner(Runner{RunnerVersion: version}).PrivilegedSandboxSupported; got != want {
 			t.Errorf("%s: privilegedSandboxSupported = %v, want %v", version, got, want)
 		}

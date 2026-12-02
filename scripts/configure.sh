@@ -21,7 +21,9 @@ p=pathlib.Path('.env')
 data_dir=os.path.abspath(os.environ.get('LOOPFORGE_DATA_DIR','.data'))
 project_key_name='AGENTFLOW_PROJECT_CREDENTIAL_KEY'
 project_key_only=sys.argv[1:] == ['--project-credential-key']
-
+offline=os.environ.get('LOOPFORGE_OFFLINE')
+if offline not in (None, '', '0', '1'):
+ sys.exit('LOOPFORGE_OFFLINE must be 0 or 1')
 def random_credential_key():
  return base64.b64encode(secrets.token_bytes(32)).decode()
 def credential_keys():
@@ -81,8 +83,15 @@ if not p.exists():
  password=secrets.token_hex(24)
  http_port=os.environ.get('AGENTFLOW_HTTP_PORT','8090');mysql_port=os.environ.get('LOOPFORGE_MYSQL_PORT','33315');postgres_port=os.environ.get('LOOPFORGE_POSTGRES_PORT','35432')
  compose_dsn,host_dsn=dsns(db,password,mysql_port,postgres_port)
- data={'LOOPFORGE_DATABASE':db,'LOOPFORGE_DB_PASSWORD':password,'LOOPFORGE_DB_ROOT_PASSWORD':secrets.token_hex(24),'LOOPFORGE_POSTGRES_PORT':postgres_port,'LOOPFORGE_MYSQL_PORT':mysql_port,'LOOPFORGE_COMPOSE_DSN':compose_dsn,'COMPOSE_PROFILES':db,'COMPOSE_PROJECT_NAME':os.environ.get('COMPOSE_PROJECT_NAME','loopforge'),'AGENTFLOW_HTTP_PORT':http_port,'AGENTFLOW_DATABASE_DSN':host_dsn,'AGENTFLOW_SESSION_SECRET':secrets.token_hex(32),'AGENTFLOW_CREDENTIAL_KEYS':credential_keys(),'AGENTFLOW_AUTH_REQUIRED':'true','LOOPFORGE_DATA_DIR':data_dir,'LOOPFORGE_BIND':os.environ.get('LOOPFORGE_BIND','0.0.0.0'),'LOOPFORGE_PUBLIC_URL':os.environ.get('LOOPFORGE_PUBLIC_URL',''),'LOOPFORGE_IMAGE':os.environ.get('LOOPFORGE_IMAGE',''),'AGENTFLOW_GITHUB_CLIENT_ID':os.environ.get('AGENTFLOW_GITHUB_CLIENT_ID','')}
+ data={'LOOPFORGE_DATABASE':db,'LOOPFORGE_DB_PASSWORD':password,'LOOPFORGE_DB_ROOT_PASSWORD':secrets.token_hex(24),'LOOPFORGE_POSTGRES_PORT':postgres_port,'LOOPFORGE_MYSQL_PORT':mysql_port,'LOOPFORGE_COMPOSE_DSN':compose_dsn,'COMPOSE_PROFILES':db,'COMPOSE_PROJECT_NAME':os.environ.get('COMPOSE_PROJECT_NAME','loopforge'),'AGENTFLOW_HTTP_PORT':http_port,'AGENTFLOW_DATABASE_DSN':host_dsn,'AGENTFLOW_SESSION_SECRET':secrets.token_hex(32),'AGENTFLOW_CREDENTIAL_KEYS':credential_keys(),'AGENTFLOW_AUTH_REQUIRED':'true','LOOPFORGE_DATA_DIR':data_dir}
  data[project_key_name]=project_credential_key()
+ # Upstream: optional overrides are written only when set to a non-default
+ # value, so compose.yaml keeps supplying the defaults (and the pinned image).
+ for name,default in (('LOOPFORGE_BIND','0.0.0.0'),('LOOPFORGE_PUBLIC_URL',''),('LOOPFORGE_IMAGE',''),('LOOPFORGE_POSTGRES_IMAGE',''),('LOOPFORGE_MYSQL_IMAGE',''),('AGENTFLOW_GITHUB_CLIENT_ID',''),('AGENTFLOW_BROWSER',''),('AGENTFLOW_BROWSER_IMAGE','')):
+  value=os.environ.get(name)
+  if value and value!=default: data[name]=value
+ if offline in ('0','1'):
+  data['LOOPFORGE_OFFLINE']=offline
  fd=os.open(str(p),os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
  with os.fdopen(fd,'w') as f: f.write(''.join(f'{k}={shlex.quote(v)}\n' for k,v in data.items()))
  print(f'Created .env with unique local secrets ({db})')
@@ -143,6 +152,14 @@ text=configured
 configured=configure_project_credential(text)
 if configured!=text:
  updates[project_key_name]='(generated)'
+if offline in ('0','1'):
+ value='LOOPFORGE_OFFLINE='+offline
+ updated,n=re.subn(r'(?m)^[ \t]*(?:export[ \t]+)?LOOPFORGE_OFFLINE[ \t]*=[^\r\n]*', value, configured)
+ if not n:
+  updated=configured.rstrip('\n')+'\n'+value+'\n'
+ if updated!=configured:
+  configured=updated
+  updates['LOOPFORGE_OFFLINE']=offline
 if not updates:
  print('Keeping existing .env')
  raise SystemExit(0)

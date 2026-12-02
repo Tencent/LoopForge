@@ -46,6 +46,7 @@ type gitCredentialReply struct {
 //	cli-shim <gh|glab> [args...]       run gh/glab with the host's token
 //	git-workspace [args...]            run Git with a scoped HTTP transport
 //	git-remote-http [remote] [url]     run the workspace HTTP transport
+//	--git-ssh-agent-relay <dir>        serve a sandbox socket over stdio
 func RunGitHelperCLI(args []string) bool {
 	if len(args) == 0 {
 		return false
@@ -59,6 +60,16 @@ func RunGitHelperCLI(args []string) bool {
 		os.Exit(workspaceGitMain(args[1:]))
 	case "git-remote-http":
 		os.Exit(workspaceGitHTTPMain(args[1:]))
+	case gitSSHAgentRelayCommand:
+		if len(args) != 2 {
+			fmt.Fprintln(os.Stderr, "usage: agentflow --git-ssh-agent-relay <dir>")
+			os.Exit(2)
+		}
+		if err := gitwork.RunSSHAgentRelay(args[1], os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return true
 	default:
 		return false
 	}

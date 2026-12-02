@@ -38,8 +38,10 @@ test('approval inbox fetches full runs behind list summaries and only offers new
       summary:(()=>{state.data.workflows=[{...wf,version:2}];return refreshRunSOPButtonHTML(${JSON.stringify(summary)})})(),
       same:button({}), newerRevision:button({revision:2}), newerVersion:button({version:2,revision:1}),
       older:button({version:1,revision:0}),
-      approvalFallback:humanGateSectionsHTML({status:'waiting_approval'},null,{id:'approve',type:'approval'}),
-      gateFallback:humanGateSectionsHTML({status:'waiting_approval'},null,{id:'build',type:'agent'}),
+      // Upstream moved the per-node explanation into approvalQuestionHTML; an
+      // approval step must still not read as a failed gate.
+      approvalFallback:approvalQuestionHTML({status:'waiting_approval'},run,{id:'approve',type:'approval'}),
+      gateFallback:approvalQuestionHTML({status:'waiting_approval'},run,{id:'build',type:'agent'}),
       justNow:approvalWaitedText(new Date().toISOString()),
       hours:approvalWaitedText(new Date(Date.now()-3*3600e3).toISOString()),
     };
@@ -49,9 +51,10 @@ test('approval inbox fetches full runs behind list summaries and only offers new
   assert.equal(result.older, '');
   assert.match(result.newerRevision, /更新为最新 LOOP（v1 #2）/);
   assert.match(result.newerVersion, /更新为最新 LOOP（v2 #1）/);
-  assert.match(result.approvalFallback, /这是人工确认节点/);
+  assert.match(result.approvalFallback, /为什么需要人工确认/);
   assert.doesNotMatch(result.approvalFallback, /门禁未通过/);
-  assert.match(result.gateFallback, /门禁未通过/);
+  assert.doesNotMatch(result.gateFallback, /为什么需要人工确认/);
+  assert.match(result.gateFallback, /请核对交付物和依据/);
   assert.equal(result.justNow, '刚开始等待');
   assert.equal(result.hours, '已等待 3 小时');
 });

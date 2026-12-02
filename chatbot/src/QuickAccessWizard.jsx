@@ -612,7 +612,7 @@ async function provisionFallbackProjectSOP(projectId, workflowId, owner) {
       id: sandboxId,
       name: "本地开发沙箱",
       projectId,
-      driver: "local",
+      driver: "native",
       shared: false,
     },
     "PUT",
@@ -815,7 +815,7 @@ export default function QuickAccessWizard({
   );
 
   const defaultRepo = useMemo(() => {
-    if (!currentProject) return null;
+    if (projectMode !== "existing" || !currentProject) return null;
     return (
       projectRepos.find(
         (repo) => repo.id === currentProject.defaultRepositoryId,
@@ -823,7 +823,7 @@ export default function QuickAccessWizard({
       projectRepos[0] ||
       null
     );
-  }, [currentProject, projectRepos]);
+  }, [projectMode, currentProject, projectRepos]);
 
   const availableWorkflows = useMemo(() => {
     const projectIdTarget =

@@ -1214,6 +1214,8 @@ func (r *DeliveryRepo) buildDeliveries(filter domain.AnalyticsFilter, now time.T
 		run := acc.latestRun
 		acc.item.RunID = run.ID
 		acc.item.RunStatus = run.Status
+		acc.item.AwaitingApproval = analyticsWaitsForApproval(run)
+		acc.item.Paused = run.Status == "waiting" && run.PauseRequested
 		acc.item.SOPSucceeded = !run.IsWorkspace() && run.Status == "succeeded"
 		acc.item.DirectDelivery = run.IsWorkspace()
 		acc.item.WorkflowID = run.WorkflowID
@@ -1274,6 +1276,8 @@ func (r *DeliveryRepo) buildDeliveries(filter domain.AnalyticsFilter, now time.T
 		acc.item.Lanes = compactDeliveryLanes(BuildRequirementSnapshot(issues[issueID], project, acc.runs, nil, workflowDefs, now).Lanes)
 		if issue, ok := issues[issueID]; ok {
 			acc.item.Title = issue.Title
+			acc.item.ProjectID = issue.ProjectID
+			acc.item.IssueNumber = issue.Number
 			acc.item.Source = issue.Source
 			if acc.item.Source == "" {
 				acc.item.Source = "local"

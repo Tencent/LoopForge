@@ -2,11 +2,13 @@ package engine
 
 import (
 	"agentflow/internal/domain"
+	"agentflow/internal/gitwork"
 	"agentflow/internal/repo"
 	"context"
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -120,7 +122,7 @@ func (e *Engine) reconcileTerminalWorkspaceCleanup() {
 	for _, id := range e.repo.CheckpointWorkspaceRunIDs() {
 		visit(domain.Run{ID: id})
 	}
-	for _, run := range e.repo.IdleReclaimableSOPRuns(now.Add(-ConversationWorkspaceIdleTTL)) {
+	for _, run := range e.repo.IdleReclaimableSOPRuns(now.Add(-ConversationWorkspaceIdleTimeout())) {
 		visit(run)
 	}
 	for _, run := range e.repo.CleanedSOPRunsHoldingAdmission() {
@@ -201,12 +203,17 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 				return
 			}
 		}
+		if runnerID == "" && !e.foreignWorkspaceBind(run) && (run.Status == "succeeded" || run.Status == "cancelled") {
+			if err := e.sandboxes.DiscardRunDependencyCache(run.ID); err != nil {
+				log.Printf("remove dependency cache for %s: %v", run.ID, err)
+			}
+		}
 		e.releaseCleanedRunAdmission(run, "")
 		return
 	}
 	if borrowsConversationWorkspace(run) && sharesWorkspace(run) && idleSOPStatus(run) {
 		if run.AdmissionState == "released" || run.AdmissionState == "unstarted" ||
-			now.Before(run.UpdatedAt.Add(ConversationWorkspaceIdleTTL)) || now.Before(run.WorkspaceCleanupNotBefore) || !e.sopWorkspaceTreeIdle(run) {
+			now.Before(run.UpdatedAt.Add(ConversationWorkspaceIdleTimeout())) || now.Before(run.WorkspaceCleanupNotBefore) || !e.sopWorkspaceTreeIdle(run) {
 			return
 		}
 		released, err := e.repo.ReleaseIdleBorrowedSOPAdmission(run.ID, run.Revision, now)
@@ -263,7 +270,8 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 			return
 		}
 	} else {
-		if err := e.reclaimLocalRunWorkspace(run.ID); err != nil {
+		retainCache := checkpointClaimed && run.Status != "succeeded" && run.Status != "cancelled"
+		if err := e.reclaimLocalRunWorkspace(run.ID, retainCache); err != nil {
 			reset(err)
 			return
 		}
@@ -274,16 +282,93 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 			}
 		}
 	}
+	if run.Status == "cancelled" {
+		e.cleanupCancelledRunBranches(run)
+	}
 	message := ""
 	if idleSOPStatus(run) {
-		message = "工作区已空闲超过 1 小时，已归档回收并释放运行名额"
+		message = "工作区已达到空闲时限，已归档回收并释放运行名额"
 	}
 	e.releaseCleanedRunAdmission(run, message)
 	log.Printf("cleaned workspace %s", run.ID)
 }
 
-func (e *Engine) reclaimLocalRunWorkspace(runID string) error {
-	if err := e.releaseRunEnvironment(runID, true); err != nil {
+func (e *Engine) cleanupCancelledRunBranches(run domain.Run) {
+	if len(domain.ResolveRunDeliveryMRs(run, nil)) > 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	shared := sharesWorkspace(run)
+	ownerRoot := ""
+	if shared {
+		if e.sandboxes != nil {
+			ownerRoot = e.sandboxes.RunWorkspace(workspaceRunID(run))
+		}
+		if ownerRoot == "" {
+			_, ownerRoot = e.workspaceBind(run)
+		}
+	}
+	for _, rc := range run.RepositoryContexts() {
+		branch := strings.TrimSpace(rc.WorkBranch)
+		if branch == "" || rc.ReadOnly || rc.RequireExistingWorkBranch || branch == strings.TrimSpace(rc.BaseBranch) {
+			continue
+		}
+		if !rc.CreateNewWorkBranch && !strings.HasPrefix(branch, domain.DefaultWorkBranchPrefix) {
+			continue
+		}
+		if shared && ownerRoot != "" {
+			dir := ownerRoot
+			if sub := strings.TrimSpace(rc.WorkspaceDir); sub != "" {
+				dir = filepath.Join(ownerRoot, sub)
+			}
+			if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+				if deleted, err := gitwork.CleanupLocalSOPBranch(ctx, dir, branch, rc.BaseBranch); err != nil {
+					log.Printf("cleanup cancelled local branch %s in %s: %v", branch, dir, err)
+				} else if deleted {
+					log.Printf("cleaned cancelled local branch %s in %s", branch, dir)
+				}
+			}
+		}
+		remote := repositoryCheckoutRemote(rc)
+		if remote == "" {
+			continue
+		}
+		gitCtx := e.gitContextForRepository(ctx, run.ExecutionContext.ResponsibleUserID, rc, remote)
+		if deleted, err := gitwork.DeleteRemoteWorkBranch(gitCtx, remote, branch); err != nil {
+			log.Printf("cleanup cancelled remote branch %s on %s: %v", branch, rc.Name, err)
+		} else if deleted {
+			log.Printf("cleaned cancelled remote branch %s on %s", branch, rc.Name)
+		}
+	}
+}
+
+func (e *Engine) gitContextForRepository(ctx context.Context, userID int64, repository domain.RepositoryContext, remote string) context.Context {
+	ctx = withRepositoryGit(ctx, repository)
+	if gitwork.UsesSSH(ctx) {
+		return gitwork.WithSSHKeys(e.withSSHKnownHosts(ctx), e.repo.GitSSHKeysForRemotes(userID, []string{remote}))
+	}
+	if endpoint, ok := gitwork.GitHTTPRemoteEndpoint(remote); ok {
+		if endpoint.Scheme == "http" {
+			if allowed, err := e.repo.PlatformGitHTTPHostAuthorized(ctx, endpoint.Authority); err != nil || !allowed {
+				return ctx
+			}
+		}
+		if credential, ok := e.repo.GitHTTPCredentialForHost(ctx, userID, endpoint.Scope()); ok {
+			return gitwork.WithHTTPCredentials(ctx, map[string]gitwork.HTTPCredential{
+				endpoint.Scope(): {Username: credential.GitUsername(), Token: credential.Token},
+			})
+		}
+	}
+	return ctx
+}
+
+func (e *Engine) reclaimLocalRunWorkspace(runID string, retainCache bool) error {
+	removeWorkspace := e.sandboxes.DestroyRun
+	if retainCache {
+		removeWorkspace = e.sandboxes.RecycleRun
+	}
+	if err := e.closeRunEnvironment(runID, removeWorkspace); err != nil {
 		return err
 	}
 	if e.sandboxes == nil {
@@ -461,6 +546,9 @@ func (e *Engine) settleDeletedRunTasks(run domain.Run) error {
 
 func (e *Engine) reclaimSandboxes() {
 	live := e.liveSandboxRunIDs()
+	if err := e.sandboxes.ReclaimDependencyCaches(live, time.Now()); err != nil {
+		log.Printf("reclaim sandbox dependency caches: %v", err)
+	}
 	n, err := e.sandboxes.ReclaimExcept(live)
 	if err != nil {
 		log.Printf("reclaim sandboxes: %v", err)
@@ -562,7 +650,7 @@ func (e *Engine) discardIdleRunContainer(ctx context.Context, runID string, now 
 	run, ok := e.repo.RunState(runID)
 	// Keep preview's local-container reclamation for runs moved to a runner,
 	// while preserving active workspace operations and the new idle deadline.
-	if meta, managed := e.repo.WorkspaceCheckpoint(runID); managed && (meta.Error != "" || meta.LeaseUntil != nil && meta.LeaseUntil.After(now) || meta.FollowUp && now.Before(meta.LastUsedAt.Add(ConversationWorkspaceIdleTTL))) {
+	if meta, managed := e.repo.WorkspaceCheckpoint(runID); managed && (meta.Error != "" || meta.LeaseUntil != nil && meta.LeaseUntil.After(now) || meta.FollowUp && now.Before(meta.LastUsedAt.Add(ConversationWorkspaceIdleTimeout()))) {
 		return false
 	}
 	if e.WorkspaceActive != nil && e.WorkspaceActive(run) {

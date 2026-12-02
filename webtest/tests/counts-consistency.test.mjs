@@ -32,5 +32,6 @@ test('SOP overview says how many runs the listed SOPs account for', async (t) =>
   const headline = app.document.querySelector('#sopOverview .overview-metric.primary');
   assert.match(headline.textContent, /本项目运行4/);
   assert.match(headline.textContent, /下方 1 条项目 LOOP 共 3 次/);
-  assert.match(app.document.querySelector('[data-sop="flow-1"] .sop-kpis').textContent, /3运行/);
+  // Upstream renamed the card KPI to 累计运行.
+  assert.match(app.document.querySelector('[data-sop="flow-1"] .sop-kpis').textContent, /3累计运行/);
 });

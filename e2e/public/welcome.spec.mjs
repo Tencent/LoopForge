@@ -7,6 +7,10 @@ import {signInUnconfigured, appReady, switchProject, chat, openHome, openExecuto
 // Do not record the authentication request or settings form in trace artifacts.
 test.use({trace:'off',screenshot:'off'});
 
+function loopStarter(frame){
+  return frame.locator('[data-starter="sop"]').or(frame.locator('.home-starter').filter({hasText:'选用 LOOP 与角色'}));
+}
+
 for(const variant of [
   {name:'desktop',width:1600,height:1000,lang:'zh',theme:'light'},
   {name:'laptop',width:1280,height:720,lang:'zh',theme:'light'},
@@ -58,9 +62,22 @@ test('home starters prepare a question or open quick access without calling a mo
   await signInUnconfigured(page);
   const input=await openHome(page);
   const frame=chat(page);
-  await frame.locator('.home-starter').filter({hasText:'选用 LOOP 与角色'}).click();
-  await expect(input).toHaveValue(/LOOP/);
+  const starter=loopStarter(frame);
+  await expect(starter).toBeVisible();
+  const requiresProject=await starter.getAttribute('data-starter')==='sop';
+  if(requiresProject){
+    const project=frame.locator('.project-picker');
+    await expect(project).toHaveClass(/is-unset/);
+    await starter.click();
+    await expect(project).toHaveAttribute('aria-expanded','true');
+    await expect(input).toHaveValue('');
+    await frame.getByRole('listbox',{name:'项目'}).getByRole('option',{name:/LoopForge 体验项目/}).click();
+    await expect(project).not.toHaveClass(/is-unset/);
+  }
+  await starter.click();
+  await expect(input).toHaveValue(/LOOP|交付流程/);
   await expect(input).toBeFocused();
+  if(requiresProject)await expect(frame.locator('.home-starter-guidance')).toContainText('补充需求和验收标准');
   await input.fill('');
   await frame.locator('.home-starter').filter({hasText:'快速接入'}).click();
   const wizard=frame.getByRole('dialog',{name:'快速接入'});
@@ -110,10 +127,10 @@ test('the home composer asks a real model with one click',async({page})=>{
   const frame=chat(page);
   const sessionId=()=>new URL(page.frames().find(f=>f.url().includes('/chatbot/'))?.url()||'http://x/').searchParams.get('session')||'';
   try{
-    await frame.locator('.home-starter').filter({hasText:'选用 LOOP 与角色'}).click();
+    await loopStarter(frame).click();
     await input.press('End');await input.pressSequentially('只介绍，不要创建或修改任何数据。');
     await frame.locator('.send-button').click();
-    await expect(frame.locator('.message.user').last()).toContainText('LOOP');
+    await expect(frame.locator('.message.user').last()).toContainText(/LOOP|交付流程/);
     const reply=frame.locator('.message.assistant').last();
     await expect.poll(async()=>(await reply.innerText()).length,{timeout:240_000}).toBeGreaterThan(30);
     await expect.poll(sessionId).not.toBe('');

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/cronexpr"
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
 	"agentflow/internal/repo"
@@ -21,6 +22,27 @@ type scheduleHandlers struct {
 	*deps
 	notifications *notificationHandlers
 	assistant     *assistantHandlers
+}
+
+// previewScheduleCron uses the same parser and clock as the scheduler.
+func (h *scheduleHandlers) previewScheduleCron(c *gin.Context) {
+	expression := strings.TrimSpace(c.Query("cron"))
+	pattern, err := cronexpr.Parse(expression)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	next := make([]time.Time, 0, 3)
+	anchor := time.Now()
+	for range 3 {
+		at, err := pattern.Next(anchor)
+		if err != nil {
+			break
+		}
+		next = append(next, at)
+		anchor = at
+	}
+	c.JSON(http.StatusOK, gin.H{"timezone": cronexpr.Location.String(), "next": next})
 }
 
 // 路由: g.GET("/api/schedule-jobs", h.scheduleJobs)
@@ -193,6 +215,7 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 		job.LastAssistantMessage = prior.LastAssistantMessage
 		job.LastTraceID = prior.LastTraceID
 		job.LastSessionID = prior.LastSessionID
+		job.LastSessionGone = false
 		// The pinned conversation is chosen by the first fixed-mode run, never
 		// by a save; leaving fixed mode unpins it, so re-enabling starts fresh.
 		job.FixedSessionID = ""
@@ -415,7 +438,7 @@ func (h *scheduleHandlers) scheduleJobEnabled(c *gin.Context) {
 		respond(c, err)
 		return
 	}
-	c.JSON(200, saved)
+	c.JSON(200, withScheduleNextRun(saved))
 }
 
 // scheduleJobRun starts a scheduled job on the server and returns 202 with
@@ -733,4 +756,13 @@ func (h *scheduleHandlers) cancelStaleAlignRuns(repoID string) {
 			_ = h.engine.Cancel(run.ID)
 		}
 	}
+}
+
+// withScheduleNextRun fills the computed nextRunAt shown as 下次执行 in the UI.
+func withScheduleNextRun(job domain.ScheduleJob) domain.ScheduleJob {
+	job.NextRunAt = nil
+	if next, ok := schedule.NextRunAt(job); ok && !next.IsZero() {
+		job.NextRunAt = &next
+	}
+	return job
 }

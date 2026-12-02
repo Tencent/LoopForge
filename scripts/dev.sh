@@ -22,8 +22,9 @@ fi
 # the baseline and seed below need.
 .local/bin/loopforge-account -user admin -admin < .local/admin-password
 bash scripts/install-schema-extensions.sh
-printf 'Open http://localhost:%s — account: admin — password: .local/admin-password\n' "$AGENTFLOW_HTTP_PORT"
+port="${AGENTFLOW_HTTP_PORT:-8090}"
+printf 'Open http://localhost:%s — account: admin — password: .local/admin-password\n' "$port"
 export AGENTFLOW_RUNNER_BINARY="$PWD/.local/bin/agentflow-runner-{os}-{arch}"
 export AGENTFLOW_GATE_MCP_BINARY="$PWD/.local/bin/agentflow-gate-mcp-{os}-{arch}"
 printf '%s\n' "$$" > .local/platform.pid
-exec .local/bin/agentflow -addr "${LOOPFORGE_BIND:-0.0.0.0}:$AGENTFLOW_HTTP_PORT" -workspaces "$PWD/.local/workspaces"
+exec .local/bin/agentflow -addr "${LOOPFORGE_BIND:-0.0.0.0}:$port" -workspaces "$PWD/.local/workspaces"

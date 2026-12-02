@@ -172,6 +172,10 @@ test('HuiSelect supports trigger mode, inline mode, search filter, keyboard navi
   const search = api.panel.querySelector('.hui-select-search input');
   search.value = 'deepseek';
   search.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  search.focus();
+  search.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }));
+  search.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true, cancelable: true }));
+  assert.equal(api.isOpen(), true, 'IME Enter in the search box must not choose an option');
   api.panel.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   assert.equal(select.value, 'm1');
   assert.equal(api.isOpen(), false);
@@ -221,4 +225,28 @@ test('HuiSelect supports trigger mode, inline mode, search filter, keyboard navi
   const genMore = app.document.querySelector('[data-sop-menu="gen-wf"]');
   genMore?.click();
   await settle(4);
+});
+
+// Fork #44: a role without an executor follows the deployment default CLI
+// (AGENTFLOW_DEFAULT_EXECUTOR), so the card names that CLI's credential.
+// Upstream #1588 shows nothing for inherited roles instead.
+test('custom LOOP cards require the default CLI for inherited roles and the pinned CLI otherwise', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const chips = app.evaluate(`(() => {
+    const workflow = { id:'review', nodes:[{id:'check', type:'agent', agentId:'reviewer'}] };
+    state.data.agents = [{id:'reviewer'}];
+    state.data.defaultExecutor = 'kiro';
+    const inherited = sopRunRequirementChips(workflow);
+    state.data.defaultExecutor = 'codebuddy';
+    const inheritedCodeBuddy = sopRunRequirementChips(workflow);
+    state.data.defaultExecutor = 'kiro';
+    workflow.nodes[0].executorId = 'codebuddy';
+    const explicit = sopRunRequirementChips(workflow);
+    return { inherited, inheritedCodeBuddy, explicit };
+  })()`);
+  assert.doesNotMatch(chips.inherited, /CodeBuddy/);
+  assert.match(chips.inherited, /Kiro CLI 本机登录/);
+  assert.match(chips.inheritedCodeBuddy, /CodeBuddy API Key/);
+  assert.match(chips.explicit, /CodeBuddy API Key/);
 });

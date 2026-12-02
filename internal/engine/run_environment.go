@@ -218,7 +218,7 @@ func (e *Engine) resolveRunCredentials(run domain.Run) runtime.RunCredentials {
 		CodeBuddy: resolveCodeBuddyCredential(e.repo, userID),
 	}
 	if user, ok := e.repo.User(userID); ok {
-		credentials.Codex = runtime.ProviderCredential{APIKey: user.CodexAPIKey, BaseURL: user.CodexBaseURL}
+		credentials.Codex = runtime.ProviderCredential{APIKey: user.CodexAPIKey, BaseURL: user.CodexBaseURL, Models: user.CodexModels}
 		credentials.ClaudeCode = runtime.ProviderCredential{APIKey: user.ClaudeCodeAPIKey, BaseURL: user.ClaudeCodeBaseURL}
 		credentials.AgentCLI = runtime.AgentCLIUserCredentials(user)
 	}
@@ -230,7 +230,7 @@ func (e *Engine) resolveRunCredentials(run domain.Run) runtime.RunCredentials {
 	credentials.GitHTTPCredentials = e.repo.GitHTTPCredentialSecrets(context.Background(), userID)
 	credentials.Extra = runtime.ExtraRunCredentials(userID)
 	credentials.GitSSHKeys = e.repo.GitSSHKeysForRemotes(userID, sshRepositoryURLs(run.RepositoryContexts()))
-	identity := resolveGitIdentity(e.repo, userID)
+	identity := e.resolveGitIdentityForRun(run, credentials.GitHTTPCredentials)
 	credentials.GitUserName = identity.name
 	credentials.GitUserEmail = identity.email
 	scriptAssets, _, _ := runtime.PrepareMCPServers(e.resolveRunScriptMCPAssets(run), runtime.MCPTarget{
@@ -311,10 +311,17 @@ func (e *Engine) rebindWorkspaceHere(run domain.Run, lost bool) error {
 }
 
 func (e *Engine) releaseRunEnvironment(runID string, destroy bool) error {
+	if destroy {
+		return e.closeRunEnvironment(runID, e.sandboxes.DestroyRun)
+	}
+	return e.closeRunEnvironment(runID, nil)
+}
+
+func (e *Engine) closeRunEnvironment(runID string, removeWorkspace func(string) error) error {
 	e.runEnvMu.Lock()
 	env := e.runEnvs[runID]
 	delete(e.runEnvs, runID)
-	if destroy {
+	if removeWorkspace != nil {
 		delete(e.workspaceFacts, runID)
 	}
 	e.runEnvMu.Unlock()
@@ -323,8 +330,8 @@ func (e *Engine) releaseRunEnvironment(runID string, destroy bool) error {
 	if env != nil {
 		closeErr = env.Close(context.Background())
 	}
-	if destroy {
-		if err := e.sandboxes.DestroyRun(runID); err != nil {
+	if removeWorkspace != nil {
+		if err := removeWorkspace(runID); err != nil {
 			if closeErr != nil {
 				return fmt.Errorf("close run sandbox: %v; destroy workspace: %w", closeErr, err)
 			}
