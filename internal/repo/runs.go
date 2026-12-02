@@ -417,6 +417,7 @@ func (r *RunsRepo) RunView(id string) (domain.Run, bool) {
 	if err := r.loadArtifactMeta(&run); err != nil {
 		return domain.Run{}, false
 	}
+	run.MarkStaleArtifacts()
 	events, err := r.runTimingEvents([]string{run.ID})
 	if err != nil {
 		return domain.Run{}, false
@@ -736,6 +737,7 @@ func (r *RunsRepo) runNodeSummaries(ids []string) (map[string]map[string]*domain
 		'reworkCount', JSON_EXTRACT(payload, '$.reworkCount'),
 		'provider', JSON_EXTRACT(payload, '$.provider'),
 		'model', JSON_EXTRACT(payload, '$.model'),
+		'recoveryState', JSON_EXTRACT(payload, '$.recoveryState'),
 		'childRunId', JSON_EXTRACT(payload, '$.childRunId'),
 		'usage', JSON_EXTRACT(payload, '$.usage'),
 		'toolCalls', JSON_EXTRACT(payload, '$.toolCalls'),
@@ -772,7 +774,7 @@ func (r *RunsRepo) runNodeSummaries(ids []string) (map[string]map[string]*domain
 func summarizeNode(node domain.NodeRun, nodeID, status string, attempt int) domain.NodeRun {
 	summary := domain.NodeRun{
 		NodeID: nodeID, Status: status, Attempt: attempt,
-		ReworkCount: node.ReworkCount, Provider: node.Provider, Model: node.Model,
+		ReworkCount: node.ReworkCount, Provider: node.Provider, Model: node.Model, RecoveryState: node.RecoveryState,
 		ChildRunID: node.ChildRunID,
 		Usage:      node.Usage, ToolCalls: node.ToolCalls,
 		StartedAt: node.StartedAt, FinishedAt: node.FinishedAt,

@@ -123,6 +123,40 @@ func TestCodexConfigArgsKeepsHeadersWithTheirURL(t *testing.T) {
 	}
 }
 
+func TestCodexApprovesOnlyInjectedGateTool(t *testing.T) {
+	const gateApproval = `mcp_servers.agentflow-gate.tools.submit_gate_result.approval_mode="approve"`
+	assets := domain.AgentAssetBundle{MCPServers: []domain.MCPServerDefinition{
+		{ID: "github", Command: "github-mcp"},
+		{ID: gateMCPServerID, Command: "role-defined-gate"},
+	}}
+	for _, tc := range []struct {
+		name       string
+		gatePath   string
+		wantGateOK bool
+	}{
+		{name: "gate injected", gatePath: ".agentflow/gate-results/review/attempt-1.json", wantGateOK: true},
+		{name: "no gate", wantGateOK: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			compiled, err := materializeInvocation(t.TempDir(), "invoke-gate", domain.ExecutorDefinition{Kind: "codex"},
+				domain.AgentDefinition{ID: "reviewer", Name: "Reviewer"}, assets, InvocationOptions{GateResultPath: tc.gatePath})
+			if err != nil {
+				t.Fatal(err)
+			}
+			config := strings.Join(compiled.Args, "\n")
+			if strings.Contains(config, "default_tools_approval_mode") || strings.Contains(config, "mcp_servers.github.tools.") {
+				t.Fatalf("role MCP must keep Codex's approval policy:\n%s", config)
+			}
+			if got := strings.Count(config, "approval_mode="); got != map[bool]int{true: 1, false: 0}[tc.wantGateOK] {
+				t.Fatalf("approval overrides = %d:\n%s", got, config)
+			}
+			if strings.Contains(config, gateApproval) != tc.wantGateOK {
+				t.Fatalf("gate approval present=%t, want %t:\n%s", !tc.wantGateOK, tc.wantGateOK, config)
+			}
+		})
+	}
+}
+
 // Codex skips an env_http_headers variable whose value is blank, so an
 // explicit empty header must travel as a static http_headers entry.
 func TestCodexConfigArgsSendsBlankHeadersStatically(t *testing.T) {

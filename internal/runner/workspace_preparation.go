@@ -25,7 +25,11 @@ func (d *Daemon) workspaceSandboxTask(root string, request domain.RunnerWorkspac
 	if request.Sandbox == nil || request.Workflow == nil {
 		return domain.RunnerTask{}, fmt.Errorf("frozen run sandbox and workflow are required; upgrade the control plane before opening this workspace")
 	}
-	relative, err := filepath.Rel(d.cfg.DefaultWorkspaceRoot, root)
+	base, err := filepath.Abs(d.workspaceBase(requestGateKey(request)))
+	if err != nil {
+		return domain.RunnerTask{}, err
+	}
+	relative, err := filepath.Rel(base, root)
 	if err != nil {
 		return domain.RunnerTask{}, err
 	}

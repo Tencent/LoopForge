@@ -34,7 +34,7 @@ https://github.com/user-attachments/assets/8af401d9-1aae-427c-b4bc-455c12d17beb
 
 <p align="center"><sub>80-second product tour (1080p, with sound).</sub></p>
 
-**LoopForge** is a self-hosted workspace where your team ships software with coding agents. Describe what you need to **Main Bot** in chat: it opens a Docker sandbox, checks out your repositories, delegates to project roles, and opens the PR. When a way of working proves itself, save it as a **LOOP** (a reusable delivery workflow of agents, scripts and human gates) so the next requirement is delivered the same way, with review and approval built in.
+**LoopForge** is a self-hosted workspace where your team ships software with coding agents. Describe what you need to **Main Bot** in chat: it opens a Docker sandbox, checks out your repositories, delegates to project roles, and opens the PR. When a way of working proves itself, save it as a **LOOP** (a reusable delivery workflow of agents, scripts and human gates) so the next requirement is delivered the same way, with review and approval built in. LOOPs also support [conditional routing and branch joins](docs/sop-conditional-routing.md).
 
 Coding-agent CLIs do the work: CodeBuddy, Codex, Claude Code, OpenCode, Cursor CLI, Antigravity, Kimi Code, Pi, DeepSeek Harness and ZCode. LoopForge adds the roles, sandboxes, checkpoints and history around them, all on your own infrastructure under the MIT license.
 
@@ -87,6 +87,8 @@ If downloads from `ghcr.io` stall, `./start.sh` and `./start.sh pull` time `ghcr
 MIRROR=ghcr.io ./start.sh
 MIRROR=ghcr.nju.edu.cn ./start.sh pull
 ```
+
+Online installs and upgrades also prefetch the enabled browser sidecar before startup. Tagged `ghcr.io` sidecars follow `MIRROR` and keep their configured name locally.
 
 Open the address printed by the installer and create your account; the first one becomes the administrator. The service listens on `0.0.0.0:8090` by default. On a cloud host, the installer reads the public IP from the provider's metadata service and prints it; allow the port in your security group, or put an HTTPS reverse proxy in front. Restrict access to your own IP until the administrator account exists. The home page's quick-access guide walks you through adding a model key, connecting a repository and choosing a LOOP.
 
