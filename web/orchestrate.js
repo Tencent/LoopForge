@@ -195,11 +195,14 @@ function shellForAIWorkflow(raw) {
   return shell;
 }
 
-function setAIBuildStatus(text) {
+function setAIBuildStatus(text, failed=false) {
   const status = $('#aiBuildStatus');
   if (!status) return;
   status.hidden = !text;
   status.textContent = text || '';
+  if (failed) {
+    status.insertAdjacentHTML('beforeend', credentialActionHTML(text));
+  }
 }
 
 function aiOrchestratorFrame() {
@@ -236,9 +239,13 @@ function setAIOrchestratorOpen(open) {
   const panel = $('#aiOrchestrator');
   if (!panel) return;
   const changed = panel.hidden === open;
+  if (changed && open) flowViewport.saveBeforeAIDrawer();
   panel.hidden = !open;
   if (typeof syncFlowDrawerLayout === 'function') syncFlowDrawerLayout();
-  if (changed && state.workflow?.nodes?.length) flowViewport.fitAfterDrawerChange();
+  if (changed) {
+    if (open && state.workflow?.nodes?.length) flowViewport.fitAfterDrawerChange();
+    if (!open) flowViewport.restoreAfterAIDrawer();
+  }
   if (open) {
     syncAIOrchestratorFrame();
     aiOrchestratorFrame()?.focus();
@@ -322,7 +329,7 @@ async function handleAIOrchestratorMessage(event) {
       return;
     case AI_MESSAGES.end:
       abortAIBuild();
-      if (data.error) setAIBuildStatus(data.error);
+      if (data.error) setAIBuildStatus(data.error, true);
       return;
     case AI_MESSAGES.place:
       if (!aiBuild && data.draft) await playAIDraft(data.draft);

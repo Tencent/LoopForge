@@ -738,8 +738,21 @@ func (r *CatalogRepo) putWorkflow(v domain.WorkflowDefinition, publishing bool) 
 	}
 	now := time.Now().UTC()
 	old, ok := r.storedWorkflow(v.ID)
+	switch {
+	case !v.Shared || v.Generic:
+		v.Sharing = nil
+	case ok && old.Shared:
+		v.Sharing = old.Sharing
+	default:
+		by := ""
+		if v.Sharing != nil {
+			by = v.Sharing.By
+		}
+		v.Sharing = &domain.WorkflowSharing{By: by, At: now}
+	}
 	if ok {
 		v.ProjectID = domain.KeepCatalogProjectID(v.ProjectID, old.ProjectID)
+		v.SourceTemplateVersion = old.SourceTemplateVersion
 		if v.Revision != old.Revision {
 			return fmt.Errorf("workflow revision conflict: current revision is %d", old.Revision)
 		}
@@ -1090,6 +1103,7 @@ func (r *CatalogRepo) RestoreWorkflowRevision(id string) (domain.WorkflowDefinit
 		return domain.WorkflowDefinition{}, fmt.Errorf("workflow %s not found", wf.ID)
 	}
 	wf.Revision = current.Revision
+	wf.Sharing = nil
 	// Version numbers the published releases. The restored content is a new
 	// draft on top of the latest release, so publishing it must not reuse a
 	// version number that already names different content.
@@ -1191,6 +1205,7 @@ func normalizeSandboxProfile(profile domain.SandboxProfile) domain.SandboxProfil
 	if profile.Driver != domain.SandboxDriverDocker {
 		profile.Dockerfile = nil
 		profile.Privileged = false
+		profile.DependencyCache = false
 	}
 	switch profile.Driver {
 	case domain.SandboxDriverLocal, domain.SandboxDriverNative, domain.SandboxDriverSeatbelt, domain.SandboxDriverBwrap:

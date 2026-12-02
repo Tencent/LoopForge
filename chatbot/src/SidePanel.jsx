@@ -5,6 +5,7 @@ import HarnessSelect from "./HarnessSelect";
 import { api, write, collectArtifacts } from "./api";
 import { ArtifactPreview, download } from "./RichContent";
 import { IconButton } from "./ui";
+import { loopRunStatusLabel } from "./runs.js";
 import {
   actionName,
   definitionTarget,
@@ -576,16 +577,6 @@ export default function SidePanel({
       setBusy(false);
     }
   }
-  const status = {
-    succeeded: "已完成",
-    running: "进行中",
-    waiting: "等待审批",
-    pending: "排队中",
-    queued: "排队中",
-    failed: "失败",
-    canceled: "已取消",
-    cancelled: "已取消",
-  };
   async function selectRun(run) {
     try {
       const stored = await api(`/api/runs/${encodeURIComponent(run.id)}`);
@@ -818,7 +809,7 @@ export default function SidePanel({
                       run.workflowId}
                   </span>
                   <small className={`run-status ${run.status}`}>
-                    {status[run.status] || run.status}
+                    {loopRunStatusLabel(run)}
                   </small>
                 </button>
               ))}
@@ -835,7 +826,7 @@ export default function SidePanel({
                     <summary>
                       {openRun.workflowSnapshot?.nodes?.find((n) => n.id === id)
                         ?.name || id}
-                      <small>{status[node.status] || node.status}</small>
+                      <small>{loopRunStatusLabel(node, { step: true })}</small>
                     </summary>
                     <pre>{node.output || "暂无输出"}</pre>
                   </details>
