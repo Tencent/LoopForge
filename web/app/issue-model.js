@@ -566,12 +566,13 @@ function showIssueActionMenu(e,issueId){
   const menu=ensureIssueMenuPopover();
   const isClosed=issue.status==='done'||issueManuallyClosed(issue)||deliveryLocked(issue);
   menu.innerHTML=`
-    <button type="button" class="issue-popover-item" data-action="edit">${huiIcon('edit','popover-icon')}编辑需求</button>
+    ${issueManuallyClosed(issue)?'':`<button type="button" class="issue-popover-item" data-action="edit">${huiIcon('edit','popover-icon')}编辑需求</button>`}
     ${issueTrackerClosed(issue)||(!isClosed&&!issueCanClose(issue))?'':!isClosed?`<button type="button" class="issue-popover-item danger" data-action="close">${huiIcon('close','popover-icon')}关闭需求</button>`:`<button type="button" class="issue-popover-item" data-action="reopen">${huiIcon('undo','popover-icon')}重新打开</button>`}
     ${issueDeleteControlHTML(issue,{menu:true})}
   `;
   window.AgentFlowHarnessIcons?.hydrate?.(menu);
-  menu.querySelector('[data-action="edit"]').onclick=ev=>{
+  const edit=menu.querySelector('[data-action="edit"]');
+  if(edit)edit.onclick=ev=>{
     ev.stopPropagation();
     hideIssueActionMenu();
     openIssue(issue);
@@ -671,7 +672,7 @@ function issueNestedWaitingStage(i){
   for(const lane of snap.lanes||[]){
     if(!lane.started||lane.status!=='waiting')continue;
     const hit=findWait(lane.stages);
-    if(hit)return{key:'waiting',label:hit.name||hit.nodeId,hint:'等待人工判断'};
+    if(hit)return{key:'waiting',label:hit.name&&hit.name!==hit.nodeId?hit.name:'待确认',hint:'等待人工判断'};
   }
   return null;
 }
@@ -718,7 +719,7 @@ function issueCurrentStage(i){
   if(current){
     const [id,node]=current,name=byID.get(id)?.name||id;
     if(node.status==='failed')return{key:'attention',label:`失败 · ${name}`,hint:String(node.error||'门禁失败').slice(0,120)};
-    if(node.status==='waiting_approval')return{key:'waiting',label:name,hint:'等待人工判断'};
+    if(node.status==='waiting_approval')return{key:'waiting',label:name===id?'待确认':name,hint:'等待人工判断'};
     if(node.status==='cancelled')return{key:'attention',label:`已取消 · ${name}`,hint:'可重新触发整条 LOOP，不能接着这次运行重试'};
     if(node.status==='running'||node.status==='pending_input'){
       const hint=ghost?'运行状态已失效，但节点仍在执行，建议取消':String(node.activity||'Agent 正在执行');

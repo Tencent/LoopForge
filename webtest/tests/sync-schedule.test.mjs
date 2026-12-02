@@ -141,7 +141,7 @@ test('schedule form switches job kind and timing and sends validated assistant a
   assert.equal(form.elements.assistantPrompt.required, true);
   assert.equal(form.elements.intervalSec.hidden, true);
   assert.equal(form.elements.cron.hidden, false);
-  assert.match(form.querySelector('[data-schedule-hint]').textContent, /东八区 5 段/);
+  assert.match(form.querySelector('[data-schedule-hint]').textContent, /分、时、日、月、周/);
 
   form.elements.name.value = 'Morning summary';
   form.elements.assistantPrompt.value = 'Summarize failures';
@@ -884,4 +884,26 @@ test('scheduled jobs show when they run next, and only while they are switched o
   assert.equal(barText.match(/尚未运行/g)?.length, 1, '尚未运行 is only shown once in the badge');
   assert.match(bar.querySelector('.schedule-next-run').textContent, /下次执行：(今天|明天|\d{2}-\d{2}) \d{2}:\d{2} \(UTC/);
   assert.match(bar.querySelector('.schedule-next-run').getAttribute('title'), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \(UTC([+-]\d+(:\d{2})?)?\)$/);
+});
+
+test('schedule editor previews a new Cron using server times and puts the prompt before session options', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.get(/^\/api\/schedule-jobs\/cron-preview\?/, {
+    timezone: 'Asia/Shanghai', next: ['2026-12-02T01:00:00Z', '2026-12-03T01:00:00Z', '2026-12-04T01:00:00Z'],
+  });
+  const form = app.document.querySelector('#scheduleJobForm');
+  const prompt = form.querySelector('[data-schedule-prompt]');
+  const sessions = form.querySelector('.schedule-session-settings');
+  assert.ok(prompt.compareDocumentPosition(sessions) & app.window.Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.equal(sessions.open, false);
+  app.evaluate(`scheduleEditorKind='assistant';fillScheduleJobForm({})`);
+  assert.match(form.querySelector('#scheduleTimingPreview').textContent, /预计执行时间/);
+  form.querySelector('[data-schedule-tab="cron"]').click();
+  form.elements.cron.value = '0 9 * * 1-5';
+  form.elements.cron.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  await new Promise(resolve => setTimeout(resolve, 320));
+  assert.equal(app.router.calls.find(c => c.path.endsWith('/cron-preview'))?.url.searchParams.get('cron'), '0 9 * * 1-5');
+  assert.match(form.querySelector('#scheduleCronMeaning').textContent, /周一至周五 09:00/);
+  assert.match(form.querySelector('#scheduleTimingPreview').textContent, /Asia\/Shanghai.*09:00/);
 });

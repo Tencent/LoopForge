@@ -1,13 +1,27 @@
 html,body,#workbench{height:100%;margin:0;overflow:hidden;background:#1e1e1e}
 .monaco-workbench .scm-view svg.graph{display:none!important}
 body.embed{background:#1e1e1e}
-.vscode-boot,.vscode-error{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:32px;text-align:center;color:#9d9d9d;background:#1e1e1e;font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+.vscode-boot,.vscode-error,.vscode-files{position:absolute;inset:0;z-index:1;background:#1e1e1e;color:#ccc;font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+.vscode-boot,.vscode-error{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:24px;overflow:auto;text-align:center}
 .vscode-boot b,.vscode-error b{color:#fff;font-size:13px}
-.vscode-error a{color:#75beff}
+.vscode-error p,.vscode-boot p{margin:0;max-width:50ch;overflow-wrap:anywhere;color:#b6b6b6}
+.vscode-status-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:6px}
+.vscode-status-actions .vscode-action{border:1px solid #474747}
 .vscode-spinner{width:16px;height:16px;border:2px solid #3c3c3c;border-top-color:#007acc;border-radius:50%;animation:vscodeSpin .8s linear infinite}
 @keyframes vscodeSpin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.vscode-spinner{animation:none}}
 
-body{display:flex;flex-direction:column}#workbench{flex:1;min-height:0;height:auto}.vscode-toolbar{height:35px;flex:none;display:flex;align-items:center;gap:8px;padding:0 6px 0 12px;background:#181818;border-bottom:1px solid #2b2b2b;color:#9d9d9d;font:12px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;user-select:none}
+body{display:flex;flex-direction:column}#workbench{position:relative;flex:1;min-height:0;height:auto}.vscode-toolbar{height:35px;flex:none;display:flex;align-items:center;gap:8px;padding:0 6px 0 12px;background:#181818;border-bottom:1px solid #2b2b2b;color:#9d9d9d;font:12px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;user-select:none}
+.vscode-editor{width:100%;height:100%}
+#workbench>section[hidden],.vscode-editor[hidden]{display:none}
+.vscode-files{display:grid;grid-template-columns:minmax(124px,1fr) minmax(0,3fr)}
+.vscode-files nav,.vscode-files pre{padding:12px;min-height:0;overflow:auto;margin:0}
+.vscode-files nav{background:#181818;border-right:1px solid #2b2b2b}
+.vscode-files nav>b{display:block;margin-bottom:8px;overflow-wrap:anywhere}
+.vscode-files ul{padding:0;margin:8px 0;list-style:none}
+.vscode-files li>button{width:100%;height:auto;min-height:24px;text-align:left;overflow-wrap:anywhere}
+.vscode-files pre{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:450px){.vscode-files{grid-template-columns:1fr;grid-template-rows:minmax(110px,1fr) minmax(0,2fr)}.vscode-files nav{border-right:0;border-bottom:1px solid #2b2b2b}}
 .vscode-toolbar-status{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .vscode-toolbar-actions{display:flex;align-items:center;gap:2px;flex:none}
 .vscode-action{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 6px;border:0;border-radius:5px;background:transparent;color:#cccccc;font:inherit;cursor:pointer}

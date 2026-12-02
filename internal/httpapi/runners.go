@@ -1447,6 +1447,11 @@ func validateRunnerTaskOutputs(outputs *domain.RunnerTaskOutputs) string {
 	if outputs == nil {
 		return ""
 	}
+	switch outputs.RecoveryState {
+	case "", domain.RunRecoveryNone, domain.RunRecoveryMissingResult, domain.RunRecoveryRepositoryMismatch, domain.RunRecoveryRetryDecision:
+	default:
+		return "未知的节点恢复状态"
+	}
 	if len(outputs.Files) > 64 {
 		return "单次最多上报 64 个产物文件"
 	}

@@ -28,6 +28,7 @@ type cliModelProbeResult struct {
 	// Connected means the provider answered a live model request.
 	Connected bool   `json:"connected,omitempty"`
 	Error     string `json:"error,omitempty"`
+	Code      string `json:"code,omitempty"`
 }
 
 const assistantAnthropicAPIBase = "https://api.anthropic.com"
@@ -56,6 +57,7 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 		// Protocol is the agent CLI's form value; null keeps the stored one.
 		Protocol    *string `json:"protocol"`
 		Environment *string `json:"environment"`
+		ConnectOnly bool    `json:"connectOnly"`
 	}
 	if !decode(c, &req) {
 		return
@@ -97,6 +99,10 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 		}
 	}
 	if engine == assistantEngineCodeBuddy && baseURL == "" {
+		if req.ConnectOnly {
+			c.JSON(http.StatusOK, probeOfficialCodeBuddyConnection(c.Request.Context(), id, environment, apiKey))
+			return
+		}
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 		defer cancel()
 		var models []domain.CLIModel
@@ -164,6 +170,10 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 		return
 	}
 	if err != nil {
+		if status := assistantHTTPStatus(err.Error()); engine == assistantEngineCodeBuddy && (status == http.StatusUnauthorized || status == http.StatusForbidden) {
+			c.JSON(http.StatusOK, cliModelProbeResult{Code: "credential_rejected", Error: runtime.CodeBuddyCredentialRejectionMessage(runtime.CodeBuddyCredential{BaseURL: baseURL}, status)})
+			return
+		}
 		c.JSON(http.StatusOK, cliModelProbeResult{Error: "获取模型列表失败：" + err.Error()})
 		return
 	}
@@ -172,6 +182,29 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, cliModelProbeResult{Models: cliModelsWithEfforts(engine, cliModelsOf(models), configuredBaseURL), Source: source, Connected: true})
+}
+
+func probeOfficialCodeBuddyConnection(ctx context.Context, userID int64, environment, apiKey string) cliModelProbeResult {
+	if apiKey == "" {
+		return cliModelProbeResult{Error: "请先填写 CodeBuddy API Key"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, runnerRuntimeTestTimeout)
+	defer cancel()
+	user := domain.User{ID: userID, CodeBuddyInternetEnvironment: environment, CodeBuddyAPIKey: apiKey}
+	request := assistantConnectivityRequest(assistantEngineCodeBuddy, assistantEngineCodeBuddy+":"+assistantDefaultModel)
+	_, _, err := runAssistantCLI(ctx, request, user, nil)
+	switch {
+	case err == nil:
+		return cliModelProbeResult{Connected: true, Source: "official"}
+	case errors.Is(err, errAssistantCredentialRejected):
+		return cliModelProbeResult{Code: "credential_rejected", Error: err.Error()}
+	case errors.Is(err, errAssistantCLIMissing):
+		return cliModelProbeResult{Error: err.Error()}
+	case ctx.Err() != nil:
+		return cliModelProbeResult{Error: "CodeBuddy 连接测试超时，请检查网络后重试"}
+	default:
+		return cliModelProbeResult{Error: "无法验证 CodeBuddy 连接，请检查 CLI、网络和密钥后重试"}
+	}
 }
 
 func discoverGeminiModels(ctx context.Context, key, baseURL string) ([]assistantDiscoveredModel, error) {
