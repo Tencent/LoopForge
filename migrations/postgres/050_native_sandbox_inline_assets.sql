@@ -8,6 +8,8 @@
 --    tries a "-docker" suffix and finally an unused numbered ID.
 -- 3. Each local sandbox becomes a native sandbox without its execution machine,
 --    checkout directory and repository paths.
+--    Fork: one other than the stock default then becomes a docker sandbox
+--    with the generic-docker Dockerfile (see below step 4).
 -- 4. Native sandboxes keep ordinary variables from referenced environments,
 --    overlaid by inline variables; install scripts and PATH overrides go.
 -- 5. LOOPs using the old default move to generic-docker; a project profile
@@ -185,6 +187,30 @@ WHERE payload->>'driver' IN ('native', 'seatbelt', 'bwrap')
 UPDATE sandboxes SET payload = payload - 'install' WHERE payload ? 'install';
 UPDATE sandboxes SET payload = payload - 'dockerfileId' WHERE payload ? 'dockerfileId';
 UPDATE sandboxes SET payload = payload - 'environmentId' WHERE payload ? 'environmentId';
+
+-- Fork: 0.9.0 Compose ran every local sandbox in Docker
+-- (AGENTFLOW_LOCAL_SANDBOX=docker), and the Compose platform image has no
+-- bubblewrap for native. A local sandbox other than the stock "local"
+-- default (whose LOOPs move to generic-docker in step 5) therefore becomes a
+-- docker sandbox with the generic-docker Dockerfile, keeping its id, project,
+-- sharing and environment variables. Without that Dockerfile it stays native.
+-- The original rows decide (sandboxes_pre050), so a rerun changes nothing.
+UPDATE sandboxes s
+SET payload = s.payload || jsonb_build_object('driver', 'docker', 'dockerfile', g.payload->'dockerfile')
+FROM sandboxes_pre050 p, sandboxes g
+WHERE p.id = s.id
+  AND g.id = 'generic-docker' AND g.payload->>'driver' = 'docker' AND jsonb_typeof(g.payload->'dockerfile') = 'object'
+  AND p.payload->>'driver' = 'local'
+  AND s.payload->>'driver' = 'native'
+  AND NOT (p.id = 'local'
+    AND COALESCE(p.payload->>'projectId', '') = ''
+    AND COALESCE(p.payload->>'environmentId', '') = ''
+    AND COALESCE(p.payload->>'runnerId', '') = ''
+    AND COALESCE(p.payload->>'baseDir', '') = ''
+    AND NOT (jsonb_typeof(p.payload->'environment') = 'object' AND p.payload->'environment' <> '{}'::jsonb)
+    AND NOT (jsonb_typeof(p.payload->'environment') = 'array' AND jsonb_array_length(p.payload->'environment') > 0)
+    AND NOT (jsonb_typeof(p.payload->'repositoryPaths') = 'array' AND jsonb_array_length(p.payload->'repositoryPaths') > 0)
+    AND NOT (jsonb_typeof(p.payload->'repositoryPaths') = 'object' AND p.payload->'repositoryPaths' <> '{}'::jsonb));
 
 -- 5. Move the old default in LOOPs, generic templates and restorable revisions.
 CREATE TEMPORARY TABLE workflow_sandbox_upgrade (

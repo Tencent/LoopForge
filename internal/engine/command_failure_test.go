@@ -6,7 +6,6 @@ import (
 	"agentflow/internal/runtime"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -88,7 +87,9 @@ func TestAgentCommandGateFailureReworksUpstreamWithOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
-	marker := filepath.Join(dir, "gate-ran")
+	// Inside the run workspace (the command's working directory): the native
+	// test sandbox mounts everything else read-only on Linux.
+	marker := ".gate-ran"
 	putGateTestAgent(t, s, "exit-code-gate-agent", []domain.VerificationGate{{ID: "verify", Name: "验证命令", Mode: "command", Required: true, OnFailure: "reject", ExecutionScope: domain.ExecutionScopeRun,
 		Commands: []string{fmt.Sprintf("if [ -f %[1]q ]; then exit 0; fi; touch %[1]q; echo 'FAILED test_page_one_starts_at_zero'; exit 1", marker)}}})
 	wf := domain.WorkflowDefinition{ID: "agent-exit-gate", Name: "agent exit gate", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{
@@ -108,7 +109,5 @@ func TestAgentCommandGateFailureReworksUpstreamWithOutput(t *testing.T) {
 	if implement := current.Nodes["implement"]; implement.ReworkCount != 1 || implement.Attempt != 2 || !strings.Contains(implement.Feedback, "FAILED test_page_one_starts_at_zero") || !strings.Contains(implement.Feedback, "退出码：1") {
 		t.Fatalf("gate failure must rework implement with the command output: %+v", implement)
 	}
-	if _, err := os.Stat(marker); err != nil {
-		t.Fatal("gate never ran")
-	}
+	// The feedback above can only come from the gate's first, failing run.
 }

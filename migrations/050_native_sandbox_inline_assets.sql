@@ -14,7 +14,8 @@
 --    Built-in sandbox IDs are reserved even without a catalog row.
 -- 3. Each local sandbox becomes a native sandbox: its execution machine,
 --    checkout directory and repository paths are dropped, and it keeps its
---    environment variables.
+--    environment variables. Fork: one other than the stock default then
+--    becomes a docker sandbox (see below step 4).
 -- 4. Native sandboxes keep ordinary variables from referenced environments,
 --    overlaid by inline variables. Install scripts and PATH overrides are
 --    dropped. Native commands use the execution machine's own PATH.
@@ -232,6 +233,32 @@ WHERE JSON_CONTAINS_PATH(payload, 'one', '$.dockerfileId');
 UPDATE sandboxes
 SET payload = JSON_REMOVE(payload, '$.environmentId')
 WHERE JSON_CONTAINS_PATH(payload, 'one', '$.environmentId');
+
+-- Fork: 0.9.0 Compose ran every local sandbox in Docker
+-- (AGENTFLOW_LOCAL_SANDBOX=docker), and the Compose platform image has no
+-- bubblewrap for native. A local sandbox other than the stock "local"
+-- default (whose LOOPs move to generic-docker in step 5) therefore becomes a
+-- docker sandbox with the generic-docker Dockerfile, keeping its id, project,
+-- sharing and environment variables. Without that Dockerfile it stays native.
+-- The original rows decide (sandboxes_pre050), so a rerun changes nothing.
+SET @fork_local_dockerfile = (
+  SELECT JSON_EXTRACT(payload, '$.dockerfile') FROM sandboxes
+  WHERE id = 'generic-docker' AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.driver')) = 'docker'
+    AND JSON_TYPE(JSON_EXTRACT(payload, '$.dockerfile')) = 'OBJECT'
+  LIMIT 1);
+UPDATE sandboxes s
+JOIN sandboxes_pre050 p ON p.id = s.id
+SET s.payload = JSON_SET(s.payload, '$.driver', 'docker', '$.dockerfile', CAST(@fork_local_dockerfile AS JSON))
+WHERE @fork_local_dockerfile IS NOT NULL
+  AND JSON_UNQUOTE(JSON_EXTRACT(p.payload, '$.driver')) = 'local'
+  AND JSON_UNQUOTE(JSON_EXTRACT(s.payload, '$.driver')) = 'native'
+  AND NOT (p.id = 'local'
+    AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(p.payload, '$.projectId')), '') = ''
+    AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(p.payload, '$.environmentId')), '') = ''
+    AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(p.payload, '$.runnerId')), '') = ''
+    AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(p.payload, '$.baseDir')), '') = ''
+    AND COALESCE(JSON_LENGTH(JSON_EXTRACT(p.payload, '$.environment')), 0) = 0
+    AND COALESCE(JSON_LENGTH(JSON_EXTRACT(p.payload, '$.repositoryPaths')), 0) = 0);
 
 -- 5. Move the old default in SOPs, generic templates, and restorable revisions.
 -- Stage the workflow definitions together to apply the same checks and updates.

@@ -191,6 +191,19 @@ exec "$@"
             env.write_text(''.join(l + '\n' for l in kept + [stale]))
             self.assert_success(self.install())
             self.assertIsNotNone(re.search(r"^AGENTFLOW_CREDENTIAL_KEYS=k\d{6}:\S+$", env.read_text(), re.M), stale)
+        # export and indented lines are set keys, as compose reads them: kept as is.
+        for active in ('export AGENTFLOW_CREDENTIAL_KEYS=k1:OLDKEY', '  AGENTFLOW_CREDENTIAL_KEYS=k1:OLDKEY'):
+            env.write_text(''.join(l + '\n' for l in kept + [active]))
+            self.assert_success(self.install())
+            text = env.read_text()
+            self.assertIn(active + '\n', text)
+            self.assertEqual(text.count('AGENTFLOW_CREDENTIAL_KEYS='), 1, active)
+        # An empty last line is filled in place; the earlier value stays in the file.
+        env.write_text(''.join(l + '\n' for l in kept + ['AGENTFLOW_CREDENTIAL_KEYS=k1:OLDKEY', 'AGENTFLOW_CREDENTIAL_KEYS=']))
+        self.assert_success(self.install())
+        text = env.read_text()
+        self.assertIn('AGENTFLOW_CREDENTIAL_KEYS=k1:OLDKEY\n', text)
+        self.assertEqual(len(re.findall(r"^AGENTFLOW_CREDENTIAL_KEYS=k\d{6}:\S+$", text, re.M)), 1)
         compose = (ROOT / 'compose.yaml').read_text()
         for name in ('AGENTFLOW_CREDENTIAL_KEYS', 'AGENTFLOW_PUBLIC_URL', 'AGENTFLOW_BOT_WORKERS_ENABLED', 'AGENTFLOW_BOT_BODY_RETENTION_DAYS', 'AGENTFLOW_BOT_RECORD_RETENTION_DAYS'):
             self.assertIn(f'      {name}: ${{{name}:-', compose)
@@ -1211,6 +1224,61 @@ class ComposeDownloadTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             with self.assertRaisesRegex(ValueError, 'architecture'):
                 compose_download.download(Path(root) / 'docker-compose', 'unknown', lambda *a, **kw: self.fail('unexpected download'))
+
+
+class ComposeFileTests(unittest.TestCase):
+    """Every compose file parses strictly: a merge that leaves a key twice
+    (docker compose refuses "mapping key ... already defined") fails here
+    before ./start.sh does."""
+
+    FILES = sorted(p for p in ROOT.rglob('*.y*ml')
+                   if re.fullmatch(r'(docker-)?compose(\.[\w-]+)?\.ya?ml', p.name)
+                   and 'node_modules' not in p.parts and '.git' not in p.parts)
+
+    def test_compose_files_have_no_duplicate_keys(self):
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest('PyYAML not installed')
+
+        class StrictLoader(yaml.SafeLoader):
+            pass
+
+        def mapping(loader, node, deep=False):
+            seen = set()
+            for key_node, _ in node.value:
+                key = loader.construct_object(key_node, deep=deep)
+                if key in seen:
+                    raise yaml.constructor.ConstructorError(None, None, f'duplicate key {key!r}', key_node.start_mark)
+                seen.add(key)
+            return loader.construct_mapping(node, deep)
+
+        StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, mapping)
+        self.assertIn(ROOT / 'compose.yaml', self.FILES)
+        for path in self.FILES:
+            with self.subTest(path=str(path.relative_to(ROOT))):
+                yaml.load(path.read_text(), Loader=StrictLoader)
+
+    def test_docker_compose_accepts_the_install_files(self):
+        import shutil, subprocess
+        if not shutil.which('docker') or subprocess.run(['docker', 'compose', 'version'], capture_output=True).returncode:
+            self.skipTest('docker compose not available')
+        env = {**os.environ, 'AGENTFLOW_SESSION_SECRET': 'x', 'LOOPFORGE_DATA_DIR': '/tmp/compose-check',
+               'LOOPFORGE_DB_PASSWORD': 'x', 'LOOPFORGE_DB_ROOT_PASSWORD': 'x', 'LOOPFORGE_COMPOSE_DSN': 'x'}
+        for files in (['compose.yaml'], ['compose.yaml', 'compose.dev.yaml']):
+            for profile in ('postgres', 'mysql'):
+                with self.subTest(files=files, profile=profile):
+                    args = ['docker', 'compose', '--profile', profile]
+                    for f in files:
+                        args += ['-f', str(ROOT / f)]
+                    result = subprocess.run(args + ['config', '-q'], cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+        for path in self.FILES:
+            if path.name == 'compose.dev.yaml' or path == ROOT / 'compose.yaml':
+                continue
+            with self.subTest(path=str(path.relative_to(ROOT))):
+                result = subprocess.run(['docker', 'compose', '-f', str(path), 'config', '-q'], cwd=path.parent, env=env, capture_output=True, text=True, timeout=120)
+                self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == '__main__':

@@ -61,7 +61,9 @@ func TestSeededDefectFixSOPReworksImplementOnReviewAndVerifyExitCode(t *testing.
 			t.Fatal(err)
 		}
 	}
-	counter := filepath.Join(dir, "implement-runs")
+	// Inside the run workspace (the script's working directory): the native
+	// test sandbox mounts everything else read-only on Linux.
+	counter := ".implement-runs"
 	wf := template.Workflow
 	wf.ID, wf.Generic, wf.SandboxProfileID = "seeded-defect-fix", false, "test-native"
 	for i := range wf.Nodes {

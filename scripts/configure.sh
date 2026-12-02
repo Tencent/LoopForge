@@ -30,18 +30,24 @@ def credential_keys():
 def project_credential_key():
  return os.environ.get(project_key_name) or random_credential_key()
 
-def configure_project_credential(text):
- matches = list(re.finditer(rf'(?m)^[ \t]*(?:export[ \t]+)?{project_key_name}[ \t]*=([^\r\n]*)', text))
+def fill_credential_key(text, name, generate):
+ # The last active line wins (export and indentation included, as compose
+ # reads them); only an empty one is filled in place, none appends one, and a
+ # set value is never touched: data sealed with it needs it to decrypt.
+ matches = list(re.finditer(rf'(?m)^[ \t]*(?:export[ \t]+)?{name}[ \t]*=([^\r\n]*)', text))
  if not matches:
-  return text.rstrip('\n') + f'\n{project_key_name}={shlex.quote(project_credential_key())}\n'
+  return text.rstrip('\n') + f'\n{name}={shlex.quote(generate())}\n'
  match = matches[-1]
  empty = re.fullmatch(r"""[ \t]*(?:""|'')?(?:[ \t]+(#.*))?[ \t]*""", match[1])
  if empty is None:
   return text
- value = shlex.quote(project_credential_key())
+ value = shlex.quote(generate())
  if empty[1]:
   value += ' ' + empty[1]
  return text[:match.start(1)] + value + text[match.end(1):]
+
+def configure_project_credential(text):
+ return fill_credential_key(text, project_key_name, project_credential_key)
 
 def save_existing_env(text):
  target = p.resolve()
@@ -121,15 +127,17 @@ current=stored('AGENTFLOW_DATABASE_DSN')
 # A MySQL .env from before this key keeps its AGENTFLOW_MYSQL_DSN, which the platform still reads.
 if (current is None and not (db=='mysql' and stored('AGENTFLOW_MYSQL_DSN'))) or (current is not None and is_postgres(current)!=(db=='postgres')):
  updates['AGENTFLOW_DATABASE_DSN']=host_dsn
-# Added once and never rotated: Bot secrets sealed with it need it to decrypt.
-# Only an active, empty or missing line is filled (fork: a commented-out line no
-# longer blocks it); nothing is ever sealed without a key, so empty is safe.
-if not stored('AGENTFLOW_CREDENTIAL_KEYS'):
- updates['AGENTFLOW_CREDENTIAL_KEYS']=credential_keys()
 for k,v in updates.items():
  line=f'{k}={shlex.quote(v)}'
  text,count=re.subn(r'(?m)^%s=.*$'%re.escape(k),lambda m:line,text)
  if not count: text=text.rstrip('\n')+'\n'+line+'\n'
+# Added once and never rotated: Bot secrets sealed with it need it to decrypt.
+# A commented-out or empty line counts as missing (nothing is sealed without a
+# key); export and indented lines count as set, like compose reads them.
+configured=fill_credential_key(text,'AGENTFLOW_CREDENTIAL_KEYS',credential_keys)
+if configured!=text:
+ updates['AGENTFLOW_CREDENTIAL_KEYS']='(generated)'
+text=configured
 configured=configure_project_credential(text)
 if configured!=text:
  updates[project_key_name]='(generated)'

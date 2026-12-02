@@ -100,6 +100,10 @@ services:
       # the address users open from chat links, the maintenance switch and
       # the retention of chat text and records in days (0 keeps forever).
       AGENTFLOW_CREDENTIAL_KEYS: ${AGENTFLOW_CREDENTIAL_KEYS:-}
+      # AGENTFLOW_PUBLIC_URL: the address other machines use to reach the
+      # platform (e.g. https://loopforge.example.com), else the installer's
+      # LOOPFORGE_PUBLIC_URL; chat links, notification links and the runners
+      # page connect command use it instead of the browser's address.
       AGENTFLOW_PUBLIC_URL: ${AGENTFLOW_PUBLIC_URL:-${LOOPFORGE_PUBLIC_URL:-}}
       AGENTFLOW_BOT_WORKERS_ENABLED: ${AGENTFLOW_BOT_WORKERS_ENABLED:-true}
       AGENTFLOW_BOT_BODY_RETENTION_DAYS: ${AGENTFLOW_BOT_BODY_RETENTION_DAYS:-90}
@@ -115,10 +119,6 @@ services:
       AGENTFLOW_APPROVAL_EGRESS_ALLOW_CIDRS: ${AGENTFLOW_APPROVAL_EGRESS_ALLOW_CIDRS:-}
       AGENTFLOW_EVOLUTION_AUTO_ENABLED: ${AGENTFLOW_EVOLUTION_AUTO_ENABLED:-false}
       AGENTFLOW_PREVIEW_PUBLIC_URL: ${AGENTFLOW_PREVIEW_PUBLIC_URL:-}
-      # Address other machines use to reach the platform, e.g.
-      # https://loopforge.example.com: notification links and the runners
-      # page connect command use it instead of the browser's address.
-      AGENTFLOW_PUBLIC_URL: ${AGENTFLOW_PUBLIC_URL:-}
       # Compose preview environments: choose the preview host on the runners
       # page, or set all three (they then take precedence).
       # See docs/deployment.md#compose-preview-environments.

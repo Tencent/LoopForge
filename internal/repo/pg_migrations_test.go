@@ -479,7 +479,8 @@ INSERT INTO environments (id, name, payload) VALUES
  ('v043-env', 'Env', '{"installScript":"pip install x","variables":{"KEEP":"1","PATH":"/x:$PATH","ROOT":"$PREFIX/lib"}}');
 INSERT INTO sandboxes (id, name, payload) VALUES
  ('v043-docker', 'Docker', '{"id":"v043-docker","driver":"docker","dockerfileId":"v043-df"}'),
- ('v043-local', 'Local', '{"id":"v043-local","driver":"local","environmentId":"v043-env","runnerId":"r","baseDir":"/b","environment":{"KEEP":"inline"},"install":"make"}');
+ ('v043-local', 'Local', '{"id":"v043-local","driver":"local","projectId":"agenzo","shared":true,"environmentId":"v043-env","runnerId":"r","baseDir":"/b","environment":{"KEEP":"inline"},"install":"make"}'),
+ ('local', 'Local default', '{"id":"local","name":"Local default","driver":"local"}');
 INSERT INTO workflows (id, name, payload) VALUES ('v043-wf', 'W', '{"id":"v043-wf","sandboxProfileId":"local","nodes":[{"id":"a"}]}')
  ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload`)
 	run("050_native_sandbox_inline_assets.sql")
@@ -492,10 +493,21 @@ INSERT INTO workflows (id, name, payload) VALUES ('v043-wf', 'W', '{"id":"v043-w
 	if got := one(`SELECT payload::text FROM sandboxes WHERE id = 'v043-orphan'`); !strings.Contains(got, `"shared": true`) || !strings.Contains(got, `"driver": "docker"`) {
 		t.Fatalf("unused Dockerfile not wrapped as a sandbox: %s", got)
 	}
-	local := one(`SELECT payload::text FROM sandboxes WHERE id = 'v043-local'`)
-	if !strings.Contains(local, `"driver": "native"`) || !strings.Contains(local, `"KEEP": "inline"`) ||
+	// Fork: a configured local sandbox runs in Docker like 0.9.0 Compose did
+	// (AGENTFLOW_LOCAL_SANDBOX=docker): driver docker with the generic-docker
+	// Dockerfile, same id, project, sharing and ordinary variables.
+	local := one(`SELECT (payload - 'dockerfile')::text FROM sandboxes WHERE id = 'v043-local'`)
+	if !strings.Contains(local, `"driver": "docker"`) || !strings.Contains(local, `"KEEP": "inline"`) ||
+		!strings.Contains(local, `"projectId": "agenzo"`) || !strings.Contains(local, `"shared": true`) ||
 		strings.Contains(local, "runnerId") || strings.Contains(local, "install") || strings.Contains(local, "PATH") || strings.Contains(local, "ROOT") {
-		t.Fatalf("local sandbox not converted to native: %s", local)
+		t.Fatalf("local sandbox not converted to docker: %s", local)
+	}
+	if got, want := one(`SELECT payload->'dockerfile'->>'content' FROM sandboxes WHERE id = 'v043-local'`), one(`SELECT payload->'dockerfile'->>'content' FROM sandboxes WHERE id = 'generic-docker'`); got == "" || got != want {
+		t.Fatalf("converted local sandbox Dockerfile = %q, want generic-docker's %q", got, want)
+	}
+	// The stock default stays native; its LOOPs move to generic-docker below.
+	if got := one(`SELECT payload->>'driver' FROM sandboxes WHERE id = 'local'`); got != "native" {
+		t.Fatalf("stock local default driver = %q, want native", got)
 	}
 	if got := one(`SELECT payload->>'sandboxProfileId' FROM workflows WHERE id = 'v043-wf'`); got != "generic-docker" {
 		t.Fatalf("old default not moved to generic-docker: %q", got)

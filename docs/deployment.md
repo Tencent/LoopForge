@@ -474,7 +474,7 @@ For a Compose source upgrade, stop the old platform and any other processes usin
 
 For external MySQL deployments, stop the platform processes, back up the database and apply `migrations/050_native_sandbox_inline_assets.sql` directly before starting the upgraded platform.
 
-The migration copies Dockerfiles into sandboxes, converts local sandboxes to native, drops the legacy Dockerfile and environment tables and includes the built-in Dockerfile fix from `031_generic_backend_openssh.sql`. Fresh installations seed the new sandbox format directly.
+The migration copies Dockerfiles into sandboxes, converts the stock `local` default to native (its LOOPs move to `generic-docker`) and, in this fork, every other local sandbox to a docker sandbox with the `generic-docker` Dockerfile (the Compose platform image has no bubblewrap for native; 0.9.0 ran local sandboxes in Docker). Switch such a sandbox to native on the sandbox page if it should run on an execution machine instead. Finish or cancel runs that froze a local sandbox before upgrading; they cannot be retried afterwards. The migration also drops the legacy Dockerfile and environment tables and includes the built-in Dockerfile fix from `031_generic_backend_openssh.sql`. Fresh installations seed the new sandbox format directly.
 
 ## Updating existing public LOOPs
 
