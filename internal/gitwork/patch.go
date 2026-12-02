@@ -20,7 +20,7 @@ const MaxPatchBytes = 1 << 20
 // BaselinePath is the frozen checkout SHA kept inside .git so it can never
 // leak into a worker patch.
 func BaselinePath(workspace string) string {
-	return filepath.Join(workspace, ".git", "agentflow-baseline")
+	return filepath.Join(workspace, ".git", baselineName)
 }
 
 // RecordBaseline freezes the checkout a run's patches are measured against.
@@ -32,17 +32,16 @@ func RecordBaseline(workspace, baseBranch string) error {
 }
 
 func RecordBaselineContext(ctx context.Context, workspace, baseBranch string) error {
-	root, err := os.OpenRoot(workspace)
+	root, checkout, err := openCheckoutWorkspace(ctx, workspace)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	const path = ".git/agentflow-baseline"
-	if info, err := root.Lstat(".git"); err != nil {
+	metadata, err := workspaceCheckoutMetadata(root, checkout)
+	if err != nil {
 		return err
-	} else if !info.IsDir() {
-		return fmt.Errorf("repository .git is not a real directory")
 	}
+	path := filepath.Join(metadata.dir, baselineName)
 	if info, err := root.Lstat(path); err == nil {
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("repository baseline is not a regular file")
@@ -51,7 +50,14 @@ func RecordBaselineContext(ctx context.Context, workspace, baseBranch string) er
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	sha, err := resolveBaselineSHA(ctx, workspace, baseBranch)
+	var gitArgs []string
+	if metadata.common != "" {
+		gitArgs, err = linkedWorktreeGitArgs(checkout, metadata)
+		if err != nil {
+			return err
+		}
+	}
+	sha, err := resolveBaselineSHA(ctx, workspace, baseBranch, gitArgs...)
 	if err != nil {
 		return fmt.Errorf("resolve repository baseline: %w", err)
 	}
@@ -78,7 +84,7 @@ func RecordBaselineContext(ctx context.Context, workspace, baseBranch string) er
 // resolveBaselineSHA picks the first resolvable baseline candidate:
 // origin/<baseBranch> (when set), origin/master, origin/main, then HEAD.
 // When none resolves, the error of the last candidate is returned.
-func resolveBaselineSHA(ctx context.Context, workspace, baseBranch string) (string, error) {
+func resolveBaselineSHA(ctx context.Context, workspace, baseBranch string, gitArgs ...string) (string, error) {
 	var refs []string
 	if ref := strings.TrimSpace(baseBranch); ref != "" {
 		refs = append(refs, "origin/"+ref)
@@ -87,7 +93,7 @@ func resolveBaselineSHA(ctx context.Context, workspace, baseBranch string) (stri
 	var err error
 	for _, ref := range refs {
 		var sha string
-		if sha, err = resolveCommitSHA(ctx, workspace, ref); err == nil {
+		if sha, err = resolveCommitSHA(ctx, workspace, ref, gitArgs...); err == nil {
 			return sha, nil
 		}
 	}
@@ -96,12 +102,12 @@ func resolveBaselineSHA(ctx context.Context, workspace, baseBranch string) (stri
 
 // resolveCommitSHA resolves ref to a commit object ID. The ref travels on
 // stdin so a branch name never reaches git's argument list.
-func resolveCommitSHA(ctx context.Context, workspace, ref string) (string, error) {
+func resolveCommitSHA(ctx context.Context, workspace, ref string, gitArgs ...string) (string, error) {
 	if strings.ContainsAny(ref, "\r\n") {
 		return "", fmt.Errorf("invalid ref %q", ref)
 	}
 	out, err := RunWorkspaceCommand(ctx, workspace, WorkspaceCommand{
-		Args: []string{"cat-file", "--batch-check=%(objectname)"}, Stdin: strings.NewReader(ref + "^{commit}\n"),
+		Args: append(append([]string{}, gitArgs...), "cat-file", "--batch-check=%(objectname)"), Stdin: strings.NewReader(ref + "^{commit}\n"),
 	})
 	if err != nil {
 		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(out))

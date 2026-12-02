@@ -21,6 +21,9 @@ func (codexProvider) Materialize(ctx *providerMaterializeContext) error {
 		return err
 	}
 	ctx.Compiled.Args = append(ctx.Compiled.Args, args...)
+	if ctx.GateMCP {
+		ctx.Compiled.Args = append(ctx.Compiled.Args, codexGateApprovalArgs()...)
+	}
 	ctx.Compiled.Args = append(ctx.Compiled.Args, codexHookConfigArgs(ctx.Compiled.Hooks)...)
 	ctx.Compiled.codexMCPHeaderEnv = headerEnv
 	return nil
@@ -34,28 +37,52 @@ func (codexProvider) Prepare(in providerInvocation) (CommandSpec, error) {
 	if effort := strings.TrimSpace(in.Executor.Effort); effort != "" && !codexHasReasoningEffort(argv) {
 		argv = append(argv, "-c", "model_reasoning_effort="+strconv.Quote(effort))
 	}
+	argv = WithCodexContextWindow(argv, in.Options.CodexContextWindow)
 	if len(in.Compiled.Hooks) > 0 && !hasArg(argv, "--dangerously-bypass-hook-trust") {
 		argv = append(argv, "--dangerously-bypass-hook-trust")
 	}
 	// A private CODEX_HOME keeps the host login and config out of the run.
 	// Current Codex rejects --ignore-user-config and --ignore-rules.
-	if in.Driver == "docker" || in.Driver == "bwrap" {
-		// Docker and bwrap are the isolation boundary. Codex's own bubblewrap
-		// sandbox cannot create another user namespace inside them.
+	if in.Driver == "docker" || in.Driver == "bwrap" || in.Driver == "seatbelt" {
+		// Docker, bwrap and seatbelt are the isolation boundary. Codex's own
+		// sandbox cannot nest inside them: bubblewrap cannot create another user
+		// namespace, and macOS rejects a second seatbelt profile with
+		// "sandbox_apply: Operation not permitted".
 		argv = withCodexSandboxMode(argv, "danger-full-access")
 	}
 	if sessionID := strings.TrimSpace(in.Options.ResumeSessionID); sessionID != "" {
 		// `resume` is a subcommand of `codex exec`; all exec options must precede it.
 		argv = append(argv, "resume", sessionID)
 	}
-	return CommandSpec{
+	command := CommandSpec{
 		Argv:               append(argv, positionalPrompt(in)),
 		Provider:           "codex",
 		CredentialBindings: []CredentialBinding{BindCodex, BindGit, BindMCP},
 		PrivateHome:        true,
 		environment:        in.Compiled.codexMCPHeaderEnv,
 		credentialEnvKeys:  slices.Sorted(maps.Keys(in.Compiled.codexMCPHeaderEnv)),
-	}, nil
+	}
+	if in.Driver == "seatbelt" && in.SOP {
+		return prepareCodexSOP(command, in.Options.ResumeSessionID)
+	}
+	return command, nil
+}
+
+func CodexModelContextWindow(models []domain.CLIModel, model string) int64 {
+	for _, configured := range models {
+		if configured.ID == model {
+			return configured.ContextWindow
+		}
+	}
+	return 0
+}
+
+// WithCodexContextWindow adds a per-model override before any positional args.
+func WithCodexContextWindow(argv []string, tokens int64) []string {
+	if tokens <= 0 || tokens > domain.MaxConfiguredContextWindow {
+		return argv
+	}
+	return append(argv, "-c", "model_context_window="+strconv.FormatInt(tokens, 10))
 }
 
 func dropCodexResumeArgs(argv []string) []string {
@@ -78,7 +105,8 @@ func withCodexSandboxMode(argv []string, mode string) []string {
 		switch arg := argv[i]; {
 		case arg == "--sandbox" || arg == "-s":
 			i++
-		case strings.HasPrefix(arg, "--sandbox="):
+		case strings.HasPrefix(arg, "--sandbox="), strings.HasPrefix(arg, "-s="),
+			arg == "-sread-only", arg == "-sworkspace-write", arg == "-sdanger-full-access":
 		default:
 			out = append(out, arg)
 		}
@@ -184,6 +212,13 @@ func codexConfigArgs(instructions string, skillPaths []string, servers []domain.
 		args = append(args, serverArgs...)
 	}
 	return args, headerEnv, nil
+}
+
+// codexGateApprovalArgs authorizes the platform-injected gate tool.
+// Unattended nodes cannot answer approval prompts. Other tools keep their
+// own approval modes.
+func codexGateApprovalArgs() []string {
+	return []string{"-c", "mcp_servers." + safeID(gateMCPServerID) + `.tools.submit_gate_result.approval_mode="approve"`}
 }
 
 // codexMCPServerArgs renders one MCP server as Codex `-c mcp_servers.<id>.*`
