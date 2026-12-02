@@ -79,4 +79,26 @@ func TestHTMLArtifactInferenceAndHandoffExtension(t *testing.T) {
 	if got := extensionFor("text/html; charset=utf-8"); got != ".html" {
 		t.Fatalf("extensionFor(text/html; charset=utf-8) = %q, want .html", got)
 	}
+	if got := inferArtifactMediaType("diagram.svg"); got != "image/svg+xml" {
+		t.Fatalf("inferArtifactMediaType(.svg) = %q, want image/svg+xml", got)
+	}
+	if got := inferArtifactMediaType("notes.md"); got != "text/markdown" {
+		t.Fatalf("inferArtifactMediaType(.md) = %q, want text/markdown", got)
+	}
+
+	if got := joinArtifactContexts("", "   ", "first", " second "); got != "first\n\nsecond" {
+		t.Fatalf("joinArtifactContexts = %q", got)
+	}
+	if got := issueAssetKindLabel(repo.IssueAttachmentKindImage); got != "图片" {
+		t.Fatalf("issueAssetKindLabel(image) = %q", got)
+	}
+	if got := issueAssetKindLabel("other"); got != "附件" {
+		t.Fatalf("issueAssetKindLabel(other) = %q", got)
+	}
+	if got, err := materializeIssueAssets(t.TempDir(), nil, "x"); err != nil || got != "" {
+		t.Fatalf("materializeIssueAssets(nil) = %q %v", got, err)
+	}
+	if m, files := runnerIssueAssetInputs(nil, "x", true); m != "" || len(files) != 0 {
+		t.Fatalf("runnerIssueAssetInputs(nil) = %q %+v", m, files)
+	}
 }

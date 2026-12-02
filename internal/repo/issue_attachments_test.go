@@ -30,10 +30,18 @@ func TestIssueAttachmentsLifecycleAndLimits(t *testing.T) {
 
 	// Create issue with image + markdown + html + general file attachments.
 	issue := domain.Issue{ID: "issue-att-1", ProjectID: "platform", Title: "Rich Requirement"}
+	img := IssueImage{ID: "img-att-1", Name: "mock.png", MediaType: "image/png", Data: []byte("\x89PNG\r\n\x1a\n")}
 	md := IssueAttachment{ID: "att-md", Name: "spec.md", Kind: IssueAttachmentKindMarkdown, MediaType: "text/markdown; charset=utf-8", Data: []byte("# Spec\n\nDetails")}
 	html := IssueAttachment{ID: "att-html", Name: "proto.html", Kind: IssueAttachmentKindHTML, MediaType: "text/html; charset=utf-8", Data: []byte("<!doctype html><h1>Proto</h1>")}
-	if err := store.CreateIssueWithAssets(issue, nil, []IssueAttachment{md, html}); err != nil {
+	if err := store.CreateIssueWithAssets(issue, []IssueImage{img}, []IssueAttachment{md, html}); err != nil {
 		t.Fatalf("CreateIssueWithAssets: %v", err)
+	}
+	imgsWithData, err := store.IssueImagesWithData(issue.ID)
+	if err != nil || len(imgsWithData) != 1 || !bytes.Equal(imgsWithData[0].Data, img.Data) {
+		t.Fatalf("IssueImagesWithData: %v %+v", err, imgsWithData)
+	}
+	if emptyAdd, err := store.AddIssueAttachments(issue.ID, nil, 10, 1024); err != nil || len(emptyAdd) != 0 {
+		t.Fatalf("AddIssueAttachments(nil): %v %+v", err, emptyAdd)
 	}
 
 	meta, err := store.IssueAttachments(issue.ID)

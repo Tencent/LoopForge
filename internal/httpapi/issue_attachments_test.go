@@ -204,4 +204,149 @@ func TestIssueAttachmentsCRUDPreviewSecurityAndAIContext(t *testing.T) {
 	if !strings.Contains(clarify, "支付改版") || !strings.Contains(clarify, "<button") {
 		t.Fatalf("clarify summary missing inline excerpts: %s", clarify)
 	}
+
+	// GET /api/issues/:id/attachments lists remaining attachments.
+	listRec := cvBRequest(t, f, http.MethodGet, "/api/issues/"+saved.ID+"/attachments", nil, true)
+	var listed []repo.IssueAttachment
+	if listRec.Code != http.StatusOK || json.Unmarshal(listRec.Body.Bytes(), &listed) != nil || len(listed) != 5 {
+		t.Fatalf("list attachments failed: %d %s", listRec.Code, listRec.Body.String())
+	}
+
+	// Deleting a missing attachment returns 404.
+	if missDel := cvBRequest(t, f, http.MethodDelete, "/api/issues/"+saved.ID+"/attachments/nonexistent", nil, true); missDel.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 deleting missing attachment, got %d", missDel.Code)
+	}
+
+	// Non-multipart POST and empty multipart POST both return 400.
+	if badPost := cvBRequest(t, f, http.MethodPost, "/api/issues/"+saved.ID+"/attachments", map[string]string{"x": "1"}, true); badPost.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on non-multipart upload, got %d", badPost.Code)
+	}
+	var emptyMP bytes.Buffer
+	emptyWriter := multipart.NewWriter(&emptyMP)
+	_ = emptyWriter.WriteField("note", "no files")
+	_ = emptyWriter.Close()
+	emptyReq := httptest.NewRequest(http.MethodPost, "/api/issues/"+saved.ID+"/attachments", &emptyMP)
+	emptyReq.Header.Set("Content-Type", emptyWriter.FormDataContentType())
+	emptyRec := httptest.NewRecorder()
+	f.h.ServeHTTP(emptyRec, authedRequest(t, emptyReq, f.user))
+	if emptyRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on empty multipart upload, got %d %s", emptyRec.Code, emptyRec.Body.String())
+	}
+
+	// Exceeding per-issue attachment count limit returns 400.
+	var tooMany bytes.Buffer
+	tooManyW := multipart.NewWriter(&tooMany)
+	for i := 0; i < issueAttachmentCountLimit; i++ {
+		p, _ := tooManyW.CreateFormFile("attachments", "extra.txt")
+		_, _ = p.Write([]byte("x"))
+	}
+	_ = tooManyW.Close()
+	tooManyReq := httptest.NewRequest(http.MethodPost, "/api/issues/"+saved.ID+"/attachments", &tooMany)
+	tooManyReq.Header.Set("Content-Type", tooManyW.FormDataContentType())
+	tooManyRec := httptest.NewRecorder()
+	f.h.ServeHTTP(tooManyRec, authedRequest(t, tooManyReq, f.user))
+	if tooManyRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when exceeding attachment count limit, got %d %s", tooManyRec.Code, tooManyRec.Body.String())
+	}
+
+	// Prompt summary renders both images and attachments, and returns empty for nil/missing.
+	if s := issueAssetsPromptSummary(nil, saved.ID); s != "" {
+		t.Fatalf("expected empty summary for nil store, got %q", s)
+	}
+	if s := issueAssetsPromptSummary(f.s, ""); s != "" {
+		t.Fatalf("expected empty summary for empty issue id, got %q", s)
+	}
+	promptSummary := issueAssetsPromptSummary(f.s, saved.ID)
+	if !strings.Contains(promptSummary, "需求附件材料") || !strings.Contains(promptSummary, "checkout.html") {
+		t.Fatalf("unexpected prompt summary: %s", promptSummary)
+	}
+}
+
+func TestIssueAttachmentHelpersAndSummaryTruncation(t *testing.T) {
+	// sanitizeAttachmentFilename edge cases.
+	if got := sanitizeAttachmentFilename("  \x00../dir/sub\\demo\x7f.html "); got != "demo.html" {
+		t.Fatalf("sanitize path/control chars = %q", got)
+	}
+	if got := sanitizeAttachmentFilename("..."); got != "..." {
+		t.Fatalf("sanitize triple dot = %q", got)
+	}
+	if got := sanitizeAttachmentFilename(".."); got != "attachment" {
+		t.Fatalf("sanitize dotdot = %q", got)
+	}
+	if got := sanitizeAttachmentFilename("   "); got != "attachment" {
+		t.Fatalf("sanitize blank = %q", got)
+	}
+	longName := strings.Repeat("a", 300)
+	if got := sanitizeAttachmentFilename(longName); len([]rune(got)) != 255 {
+		t.Fatalf("expected 255 runes, got %d", len([]rune(got)))
+	}
+
+	// classifyIssueAttachment rejects invalid UTF-8 .html and .md to generic file.
+	if kind, mt := classifyIssueAttachment("broken.html", []byte{0xff, 0xfe, 0x00}); kind != repo.IssueAttachmentKindFile || mt != "application/octet-stream" {
+		t.Fatalf("invalid utf8 html = (%q, %q)", kind, mt)
+	}
+	if kind, mt := classifyIssueAttachment("broken.md", []byte{0xff, 0xfe, 0x00}); kind != repo.IssueAttachmentKindFile || mt != "application/octet-stream" {
+		t.Fatalf("invalid utf8 md = (%q, %q)", kind, mt)
+	}
+
+	// issueAttachmentFileMIME covers all mapped extensions and fallbacks.
+	cases := map[string]string{
+		".pdf":  "application/pdf",
+		".txt":  "text/plain; charset=utf-8",
+		".log":  "text/plain; charset=utf-8",
+		".json": "application/json",
+		".csv":  "text/csv; charset=utf-8",
+		".yaml": "application/yaml",
+		".yml":  "application/yaml",
+		".xml":  "application/xml",
+		".svg":  "image/svg+xml",
+		".zip":  "application/zip",
+		".doc":  "application/msword",
+		".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+		".xls":  "application/vnd.ms-excel",
+		".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+		".ppt":  "application/vnd.ms-powerpoint",
+		".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+	}
+	for ext, want := range cases {
+		if got := issueAttachmentFileMIME(ext, "application/octet-stream"); got != want {
+			t.Fatalf("issueAttachmentFileMIME(%q) = %q, want %q", ext, got, want)
+		}
+	}
+	if got := issueAttachmentFileMIME(".unknown", "text/plain; charset=utf-8"); got != "text/plain" {
+		t.Fatalf("fallback charset strip = %q", got)
+	}
+	if got := issueAttachmentFileMIME(".unknown", ""); got != "application/octet-stream" {
+		t.Fatalf("empty fallback = %q", got)
+	}
+
+	// Clarify summary truncates oversized inline text and lists legacy issue images.
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	if got := issueAssetsClarifySummary(nil, "x"); got != "" {
+		t.Fatalf("nil store clarify = %q", got)
+	}
+	issue := domain.Issue{ID: "issue-clarify-trunc", ProjectID: "platform", Title: "Large"}
+	img := repo.IssueImage{ID: "img-1", Name: "shot.png", MediaType: "image/png", Data: []byte("\x89PNG\r\n\x1a\n")}
+	big := repo.IssueAttachment{
+		ID:        "att-big",
+		Name:      "big.html",
+		Kind:      repo.IssueAttachmentKindHTML,
+		MediaType: "text/html; charset=utf-8",
+		Data:      []byte(strings.Repeat("<p>demo</p>", 1200)),
+	}
+	if err := st.CreateIssueWithAssets(issue, []repo.IssueImage{img}, []repo.IssueAttachment{big}); err != nil {
+		t.Fatal(err)
+	}
+	summary := issueAssetsClarifySummary(st, issue.ID)
+	if !strings.Contains(summary, "shot.png") || !strings.Contains(summary, "以上附件内容已截断") {
+		t.Fatalf("expected image + truncation notice in clarify summary, got len=%d", len(summary))
+	}
+	promptSummary := issueAssetsPromptSummary(st, issue.ID)
+	if !strings.Contains(promptSummary, "[图片] shot.png") || !strings.Contains(promptSummary, "big.html") {
+		t.Fatalf("expected image + attachment in prompt summary: %s", promptSummary)
+	}
 }
