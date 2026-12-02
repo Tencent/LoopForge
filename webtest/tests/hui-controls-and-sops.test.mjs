@@ -141,6 +141,27 @@ test('HuiDate opens calendar, navigates months and keyboard grid, selects today/
   app.window.HuiDate.destroy(input);
 });
 
+test('HuiSelect keeps arrow navigation when the focused option becomes disabled', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const select = app.document.createElement('select');
+  select.innerHTML = '<option>First</option><option>Second</option><option>Third</option>';
+  app.document.body.append(select);
+  const picker = app.window.HuiSelect.enhance(select);
+  picker.open();
+  const arrow = () => app.document.activeElement.dispatchEvent(
+    new app.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
+  );
+  arrow();
+  assert.match(app.document.activeElement.textContent, /Second/);
+
+  select.options[1].disabled = true;
+  picker.refresh();
+  assert.match(app.document.activeElement.textContent, /^First$/);
+  arrow();
+  assert.match(app.document.activeElement.textContent, /^Third$/);
+});
+
 test('HuiSelect supports trigger mode, inline mode, search filter, keyboard navigation, and LOOP catalog interactions', async (t) => {
   const app = await loadApp();
   t.after(app.close);
