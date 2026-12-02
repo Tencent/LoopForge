@@ -1616,6 +1616,21 @@ async function resolvePreviewSessionURL(rawUrl){
     return rawUrl;
   }
 }
+function previewBackendSite(pv){
+  if(!pv?.info?.repositorySites||!pv.activeSiteHref||!pv.session?.url)return '';
+  try{
+    const base=new URL(pv.session.url);
+    const target=new URL(pv.activeSiteHref,base);
+    const baseDir=base.pathname.slice(0,base.pathname.lastIndexOf('/')+1);
+    if(target.origin!==base.origin||!target.pathname.startsWith(baseDir))return '';
+    return /^(_loopforge-sites\/[1-9][0-9]*)(?:\/|$)/.exec(target.pathname.slice(baseDir.length))?.[1]||'';
+  }catch{return ''}
+}
+function previewBackendState(pv){
+  const site=previewBackendSite(pv);
+  const url=String(pv?.info?.siteBackends?.[site]??pv?.session?.backendUrl??pv?.backendUrl??pv?.info?.backendUrl??'').trim();
+  return {site,url,label:url?'更改后端地址':'配置后端地址',disabled:!!pv?.info?.repositorySites&&!site};
+}
 function previewPaneHTML(run){
   const pv=state.runPreview;
   const icon=(name,size=16)=>`<svg class="agent-icon harness-icon" data-icon="${name}" width="${size}" height="${size}" aria-hidden="true" focusable="false"></svg>`;
@@ -1654,8 +1669,7 @@ function previewPaneHTML(run){
   if(!session?.url){
     return stateCard('workspace-loading','info','arc-spinner','正在签发预览会话','准备沙箱预览地址与代理配置…',{spin:true});
   }
-  const backend=String(session.backendUrl||pv.backendUrl||pv.info?.backendUrl||'').trim();
-  const backendAction=backend?'更改后端地址':'配置后端地址';
+  const backend=previewBackendState(pv);
   const frameUrl=window.location.protocol==='https:'?previewCandidateHttpsURL(session.url):session.url;
   const sites=Array.isArray(pv.sites)?pv.sites:[];
   const activeHref=pv.activeSiteHref||'';
@@ -1674,7 +1688,11 @@ function previewPaneHTML(run){
     const tip=activeSite?.dir?`${activeSite.name} (${activeSite.dir})`:'切换预览站点';
     sitesMarkup=`<div class="run-preview-sites-wrap"><button type="button" class="run-preview-site-select${isEmpty?' is-loading':''}" data-preview-site-menu aria-haspopup="listbox" aria-expanded="false" aria-label="切换预览站点" title="${escapeHTML(tip)}">${icon(isEmpty?'layers':'globe',14)}${labelMarkup}<span class="run-preview-site-caret" aria-hidden="true">${icon('chevron-down',13)}</span></button></div><span class="run-preview-divider" role="separator" aria-orientation="vertical"></span>`;
   }
-  const backendMarkup=`<button type="button" class="run-preview-backend-btn${backend?' is-configured':''}" data-preview-backend-edit aria-label="${backendAction}" title="${escapeHTML(backend||backendAction)}">${backend?`<span class="run-preview-backend-dot" aria-hidden="true"></span><span class="run-preview-backend-tag">后端</span><code data-i18n-data>${escapeHTML(backend)}</code>`:`${icon('server',14)}<span>配置后端</span>`}<span class="run-preview-backend-edit-ic" aria-hidden="true">${icon('edit',12)}</span></button>`;
+  const backendMarkup=`<button type="button" class="run-preview-backend-btn${backend.url?' is-configured':''}" data-preview-backend-edit aria-label="${backend.label}" title="${escapeHTML(backend.url||backend.label)}"${backend.disabled?' disabled':''}>
+    ${icon('server',14)}<span class="run-preview-backend-empty">配置后端</span>
+    <span class="run-preview-backend-dot" aria-hidden="true"></span><span class="run-preview-backend-tag">后端</span><code data-i18n-data>${escapeHTML(backend.url)}</code>
+    <span class="run-preview-backend-edit-ic" aria-hidden="true">${icon('edit',12)}</span>
+  </button>`;
   const action=(name,label,iconName)=>`<button type="button" class="hui-icon-btn" data-preview-${name} aria-label="${label}" title="${label}">${icon(iconName,15)}</button>`;
   return `<section class="run-preview-pane"${info.repositorySites?' data-preview-multi':''}>
     <div class="run-preview-toolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="预览操作栏">
@@ -1816,6 +1834,15 @@ function bindPreviewPane(run,pane){
           labelEl.textContent='站点列表';
         }
       }
+    }
+    const backendButton=pane.querySelector('[data-preview-backend-edit]');
+    if(backendButton){
+      const backend=previewBackendState(state.runPreview);
+      backendButton.classList.toggle('is-configured',!!backend.url);
+      backendButton.disabled=backend.disabled;
+      backendButton.setAttribute('aria-label',backend.label);
+      backendButton.title=backend.url||backend.label;
+      backendButton.querySelector('code').textContent=backend.url;
     }
   };
   const openSite=(href,name='')=>{
@@ -1989,6 +2016,7 @@ function bindPreviewPane(run,pane){
     wrap.replaceChildren(dd);
     window.AgentFlowHarnessIcons?.hydrate(wrap);
     bindSiteControls();
+    syncSiteBarState();
   };
   bindSiteControls();
   if(frame){
@@ -2186,10 +2214,15 @@ async function downloadRunPreview(runId,button){
   finally{if(button){button.disabled=false;caption.textContent=label}}
 }
 async function editPreviewBackend(run){
-  const current=String(state.runPreview?.session?.backendUrl||state.runPreview?.backendUrl||state.runPreview?.info?.backendUrl||readPreviewBackend(run.id)||'').trim();
+  const pv=state.runPreview;
+  if(pv?.runId!==run.id)return;
+  const {site,url:current,disabled}=previewBackendState(pv);
+  if(disabled)return;
+  const siteName=pv.activeSiteName;
   const value=await afPrompt({
-    title:'自定义预览后端',
-    message:'预览页会拦截接口请求（fetch / XHR / axios / sendBeacon / WebSocket）：其它站点或站点根路径如 /api 会原样转到这个地址，静态资源仍走预览。留空则不允许访问任何后端。',
+    title:site?`${lfT('站点后端','Site backend')}${siteName?` · ${siteName}`:''}`:'自定义预览后端',
+    titleData:!!(site&&siteName),
+    message:site?lfT('此地址仅应用于当前站点。留空会关闭这个站点的后端访问。','This address applies to the selected site. Leave it blank to disable backend access for the site.'):'预览页会拦截接口请求（fetch / XHR / axios / sendBeacon / WebSocket）：其它站点或站点根路径如 /api 会原样转到这个地址，静态资源仍走预览。留空则不允许访问任何后端。',
     label:'后端地址',
     placeholder:'https://api.example.com',
     defaultValue:current,
@@ -2197,15 +2230,27 @@ async function editPreviewBackend(run){
   });
   if(value===null||value===undefined)return;
   const next=String(value).trim();
-  if(state.runPreview?.session?.url && current===next){
+  if(pv.session?.url && current===next && (!site||Object.hasOwn(pv.info.siteBackends||{},site))){
     toast(next?'已是当前后端':'当前未设置后端','ok');
     return;
   }
   try{
-    const res=await api(`/api/runs/${encodeURIComponent(run.id)}/preview/backend`,{
+    const route=site?`/sites/${site.split('/')[1]}/backend`:'/backend';
+    const res=await api(`/api/runs/${encodeURIComponent(run.id)}/preview${route}`,{
       method:'PUT',
       body:JSON.stringify({backendUrl:next})
     });
+    if(site){
+      const updated=res?.preview?.siteBackends?.[site];
+      if(typeof updated!=='string')throw new Error('设置后端地址失败');
+      const active=state.runPreview;
+      if(active?.runId===run.id&&active.info?.id===pv.info.id){
+        active.info={...active.info,siteBackends:{...active.info.siteBackends,[site]:updated}};
+        if(previewBackendSite(active)===site)renderPreviewPane(state.activeRun||run);
+      }
+      toast(next?'已应用到预览页':'已清除预览后端','ok');
+      return;
+    }
     persistPreviewBackend(run.id, next);
     let session=res?.session||null;
     if(session?.url){

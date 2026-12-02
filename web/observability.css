@@ -435,6 +435,14 @@ html[data-theme="dark"] #runsView .run-preview-site-select {
   background: var(--hui-surface);
   color: var(--hui-text);
 }
+#runsView .run-preview-backend-btn.is-configured :is([data-icon="server"], .run-preview-backend-empty),
+#runsView .run-preview-backend-btn:not(.is-configured) :is(.run-preview-backend-dot, .run-preview-backend-tag, code) {
+  display: none;
+}
+#runsView .run-preview-backend-btn:disabled {
+  cursor: not-allowed;
+  opacity: .55;
+}
 #runsView .run-preview-backend-btn:hover:not(:disabled) {
   border-color: var(--hui-border-strong);
   background: var(--hui-surface);

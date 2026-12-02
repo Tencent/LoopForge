@@ -219,6 +219,10 @@ type RunPreview struct {
 	ExpiresAt         time.Time `json:"expiresAt,omitempty"`
 	CreatedAt         time.Time `json:"createdAt"`
 	UpdatedAt         time.Time `json:"updatedAt"`
+
+	// SiteBackends overrides the session backend by archive site directory.
+	// An empty override disables backend access for that site.
+	SiteBackends map[string]string `json:"siteBackends,omitempty"`
 }
 
 func (p RunPreview) ActiveHold() bool {

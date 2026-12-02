@@ -167,11 +167,21 @@ func (h *previewsHandlers) updatePreviewBackend(c *gin.Context) {
 	if !decode(c, &body) {
 		return
 	}
-	updated, err := svc.SetPreviewBackend(p.ID, body.BackendURL)
+	var updated domain.RunPreview
+	var err error
+	site := c.Param("site")
+	if site != "" {
+		updated, err = svc.SetPreviewSiteBackend(c.Request.Context(), p, domain.RepositoryPreviewSitesDir+"/"+site, body.BackendURL)
+	} else {
+		updated, err = svc.SetPreviewBackend(p.ID, body.BackendURL)
+	}
 	if err != nil {
 		status := http.StatusConflict
-		if errors.Is(err, domain.ErrInvalidPreviewBackendURL) {
+		switch {
+		case errors.Is(err, domain.ErrInvalidPreviewBackendURL):
 			status = http.StatusBadRequest
+		case errors.Is(err, preview.ErrPreviewSiteNotFound), errors.Is(err, preview.ErrPreviewNotFound):
+			status = http.StatusNotFound
 		}
 		c.JSON(status, map[string]string{"error": err.Error()})
 		return
@@ -179,7 +189,7 @@ func (h *previewsHandlers) updatePreviewBackend(c *gin.Context) {
 	resp := map[string]any{
 		"preview": publicPreview(updated),
 	}
-	if updated.Serveable() {
+	if site == "" && updated.Serveable() {
 		session, url, err := svc.CreateSession(updated, c.Request, updated.BackendURL)
 		if err == nil {
 			resp["session"] = map[string]any{
@@ -244,6 +254,9 @@ func publicPreview(p domain.RunPreview) map[string]any {
 	}
 	if p.HasRepositorySites() {
 		out["repositorySites"] = true
+		if len(p.SiteBackends) > 0 {
+			out["siteBackends"] = p.SiteBackends
+		}
 	}
 	return out
 }

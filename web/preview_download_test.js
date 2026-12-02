@@ -9,7 +9,8 @@ function extract(name) {
   return (code.slice(start - 6, start) === 'async ' ? 'async ' : '') + code.slice(start, end);
 }
 
-const previewBindings = ['bindPreviewPane', 'syncPreviewPickerTheme', 'bindDesignReference'].map(extract).join('\n');
+const previewBackendLogic = ['previewBackendSite', 'previewBackendState'].map(extract).join('\n');
+const previewBindings = [previewBackendLogic, ...['bindPreviewPane', 'syncPreviewPickerTheme', 'bindDesignReference'].map(extract)].join('\n');
 
 async function testDownload({status = 200, type = 'application/zip', message = ''} = {}) {
   const calls = [], notifications = [], timers = [];
@@ -61,7 +62,7 @@ async function testDownload({status = 200, type = 'application/zip', message = '
     window: {location: {protocol: 'http:'}}
   };
   vm.createContext(context);
-  vm.runInContext(extract('previewPaneHTML'), context);
+  vm.runInContext(previewBackendLogic + '\n' + extract('previewPaneHTML'), context);
   const run = {id: 'run-1'};
   assert.match(context.previewPaneHTML(run), /data-preview-download/);
   assert.match(context.previewPaneHTML(run), /下载静态文件/);
@@ -141,6 +142,43 @@ async function testDownload({status = 200, type = 'application/zip', message = '
   const loadingSitesHtml = context.previewPaneHTML(toolbarRun);
   assert.match(loadingSitesHtml, /run-preview-site-select is-loading/);
   assert.match(loadingSitesHtml, /<span class="run-preview-site-label">站点列表<\/span>/);
+  assert.match(loadingSitesHtml, /data-preview-backend-edit[^>]* disabled/);
+
+  const backendPreview = context.state.runPreview;
+  backendPreview.info.siteBackends = {
+    '_loopforge-sites/1': 'https://shop-api.example.com',
+    '_loopforge-sites/2': ''
+  };
+  backendPreview.activeSiteHref = 'https://preview.test/p/run-1/_loopforge-sites/1/';
+  assert.equal(context.previewBackendState(backendPreview).url, 'https://shop-api.example.com');
+  backendPreview.activeSiteHref = 'https://preview.test/p/run-1/_loopforge-sites/2/settings';
+  assert.equal(context.previewBackendState(backendPreview).url, '');
+  backendPreview.activeSiteHref = 'https://preview.test/p/run-1/_loopforge-sites/3/';
+  assert.equal(context.previewBackendState(backendPreview).url, 'https://api.example.com');
+  backendPreview.activeSiteHref = 'https://preview.test/p/another/_loopforge-sites/1/';
+  assert.equal(context.previewBackendState(backendPreview).disabled, true);
+
+  backendPreview.activeSiteHref = 'https://preview.test/p/run-1/_loopforge-sites/2/';
+  backendPreview.activeSiteName = 'Admin';
+  context.lfT = zh => zh;
+  context.afPrompt = async options => {
+    assert.equal(options.title, '站点后端 · Admin');
+    assert.equal(options.defaultValue, '');
+    return 'https://admin-api.example.com';
+  };
+  let backendRequest;
+  context.api = async (route, options) => {
+    backendRequest = [route, options.method, JSON.parse(options.body)];
+    return {preview:{siteBackends:{'_loopforge-sites/2':'https://admin-api.example.com'}}};
+  };
+  context.renderPreviewPane = () => {};
+  context.toast = () => {};
+  vm.runInContext(extract('editPreviewBackend'), context);
+  await context.editPreviewBackend(toolbarRun);
+  assert.deepEqual(backendRequest, ['/api/runs/run-1/preview/sites/2/backend','PUT',{backendUrl:'https://admin-api.example.com'}]);
+  assert.equal(backendPreview.info.siteBackends['_loopforge-sites/1'], 'https://shop-api.example.com');
+  assert.equal(context.previewBackendState(backendPreview).url, 'https://admin-api.example.com');
+  assert.equal(backendPreview.activeSiteName, 'Admin');
 
   // Unified selector default-first selection, site selection sync, and cross-origin postMessage filtering.
   const listeners = new Map();

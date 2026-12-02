@@ -2,6 +2,7 @@ package preview
 
 import (
 	"bytes"
+	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -91,19 +92,27 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ext := strings.ToLower(path.Ext(name))
 	modified := preview.UpdatedAt
+	backend := session.BackendURL
+	if configured, ok := preview.SiteBackends[site]; site != "" && ok {
+		backend = configured
+	}
 	if multi && name == preview.EntryFile {
 		base := url.URL{Path: path.Join(prefix, path.Dir(entry))}
 		body = []byte(injectBaseTag(previewui.StyleIndex(string(body)), base.EscapedPath()))
 		// The picker can change when the platform updates, independent of the archive timestamp.
 		modified = time.Time{}
 	} else if ext == ".html" || ext == ".htm" {
-		body = rewritePreviewHTML(body, prefix, session.BackendURL, s.routedBundle(r, preview, site))
+		body = rewritePreviewHTML(body, prefix, backend, s.routedBundle(r, preview, site))
+		if site != "" {
+			// A site's backend can change while a session URL stays valid.
+			modified = time.Time{}
+		}
 	} else if ext == ".css" {
 		body = []byte(rewriteCSSURLs(string(body), prefix))
 	} else if ext == ".js" || ext == ".mjs" || ext == ".cjs" {
 		body = []byte(rewriteJSRootURLs(string(body), prefix))
 	}
-	s.writePreviewHeaders(w, name, session.BackendURL)
+	s.writePreviewHeaders(w, name, backend)
 	http.ServeContent(w, r, name, modified, bytes.NewReader(body))
 }
 
@@ -172,12 +181,12 @@ func (s *Service) memberBytes(r *http.Request, preview domain.RunPreview, rel, e
 	if err != nil {
 		return nil, "", err
 	}
-	body, err := s.readMember(r, preview, safe)
+	body, err := s.readMember(r.Context(), preview, safe)
 	if err == nil {
 		return body, safe, nil
 	}
 	if spaFallback && safe != entry && acceptsHTML(r) {
-		body, err = s.readMember(r, preview, entry)
+		body, err = s.readMember(r.Context(), preview, entry)
 		if err == nil {
 			return body, entry, nil
 		}
@@ -222,12 +231,12 @@ func (s *Service) routedBundle(r *http.Request, preview domain.RunPreview, site 
 	return routed
 }
 
-func (s *Service) readMember(r *http.Request, preview domain.RunPreview, name string) ([]byte, error) {
+func (s *Service) readMember(ctx context.Context, preview domain.RunPreview, name string) ([]byte, error) {
 	key := bundleKey(preview)
 	if key == "" {
 		return nil, os.ErrNotExist
 	}
-	obj, _, err := s.store.Open(r.Context(), key)
+	obj, _, err := s.store.Open(ctx, key)
 	if err != nil {
 		return nil, err
 	}

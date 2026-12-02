@@ -3,11 +3,13 @@ package httpapi
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -311,6 +313,157 @@ func TestPreviewAPIAndPathGateway(t *testing.T) {
 	pAfterClear, ok := store.PreviewByRun(run.ID)
 	if !ok || pAfterClear.BackendURL != "" {
 		t.Fatalf("expected backendUrl to be cleared, got %q", pAfterClear.BackendURL)
+	}
+}
+
+func repositoryPreviewBackendFixture(t *testing.T) (http.Handler, string) {
+	t.Helper()
+	store, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	root := t.TempDir()
+	eng := engine.New(store, runtime.NewManager(filepath.Join(root, "workspaces")))
+	svc := preview.NewService(store, nil, preview.Config{
+		PublicScheme: "http", MaxFiles: 20, MaxCompressed: 1 << 20, MaxExpanded: 1 << 20,
+		DefaultRetention: time.Hour, FinalizationTimeout: time.Minute, SessionTTL: time.Hour,
+	})
+	run := domain.Run{
+		ID: "run-preview-site-backends", Status: "waiting",
+		WorkflowSnapshot: domain.WorkflowDefinition{Preview: &domain.PreviewContract{
+			Enabled: true, Kind: "static", SourcePath: "dist", IndexFile: "pages/start.html", SPAFallback: true,
+		}},
+		Repositories: []domain.RepositoryContext{
+			{Name: "Storefront", WorkspaceDir: "shop"},
+			{Name: "Backend only", WorkspaceDir: "api"},
+			{Name: "Admin", WorkspaceDir: "admin"},
+		},
+		Nodes: map[string]*domain.NodeRun{
+			domain.PreviewBuildNodeID: {NodeID: domain.PreviewBuildNodeID, Status: "succeeded", Attempt: 1},
+		},
+	}
+	workspace := filepath.Join(root, "repo-preview")
+	plan := run.RepositoryPreviewBuild(1)
+	for i, repository := range run.Repositories {
+		checkout := filepath.Join(workspace, repository.WorkspaceDir)
+		if err := os.MkdirAll(checkout, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if i == 1 {
+			continue
+		}
+		page := []byte("<!doctype html><html><head></head><body><h1>" + repository.Name + "</h1></body></html>")
+		if err := os.WriteFile(filepath.Join(checkout, "index.html"), page, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		entry := filepath.Join(workspace, plan.SourcePath, domain.RepositoryPreviewSiteDir(i), plan.IndexFile)
+		if err := os.MkdirAll(filepath.Dir(entry), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(entry, page, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	build, err := preview.InspectRepositoryBuild(workspace, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := build.PublishIndex(); err != nil {
+		t.Fatal(err)
+	}
+	run.Artifacts = []domain.Artifact{{
+		ID: "preview-picker", RunID: run.ID, NodeID: domain.PreviewBuildNodeID, Attempt: 1,
+		Name: plan.Artifact().Name, Path: plan.Artifact().Path,
+	}}
+	if err := store.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	if !svc.ArchiveBuiltPreview(run) {
+		t.Fatal("could not queue the repository preview")
+	}
+	p, ok := store.PreviewByRun(run.ID)
+	if !ok {
+		t.Fatal("preview was not created")
+	}
+	if err := svc.ArchiveLocal(t.Context(), run, p, workspace); err != nil {
+		t.Fatal(err)
+	}
+	eng.SetPreview(svc)
+	return New(store, eng, tracker.NewService(), "", ""), "/api/runs/" + run.ID + "/preview"
+}
+
+func TestRepositoryPreviewSiteBackendAPI(t *testing.T) {
+	h, apiPath := repositoryPreviewBackendFixture(t)
+	request := func(method, target, body string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, target, strings.NewReader(body))
+		req.Host = "studio.test"
+		req.Header.Set("Accept", "text/html, application/json")
+		req.Header.Set("Content-Type", "application/json")
+		if strings.HasPrefix(target, "/preview/") {
+			req.Header.Set("If-Modified-Since", time.Now().Add(time.Hour).UTC().Format(http.TimeFormat))
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != status {
+			t.Fatalf("%s %s = %d, want %d: %s", method, target, rec.Code, status, rec.Body.String())
+		}
+		return rec
+	}
+	newSession := func() string {
+		t.Helper()
+		rec := request(http.MethodPost, apiPath+"/session", "", http.StatusOK)
+		var session struct{ URL string }
+		if err := json.Unmarshal(rec.Body.Bytes(), &session); err != nil {
+			t.Fatal(err)
+		}
+		return mustParseURL(t, session.URL).Path
+	}
+	assertBackend := func(target, backend string) {
+		t.Helper()
+		rec := request(http.MethodGet, target, "", http.StatusOK)
+		csp := rec.Header().Get("Content-Security-Policy")
+		if backend == "" {
+			if strings.Contains(rec.Body.String(), "__AGENTFLOW_PREVIEW_BACKEND__") || !strings.Contains(csp, "connect-src 'none';") {
+				t.Fatalf("cleared backend was still injected: %s", csp)
+			}
+		} else if !strings.Contains(rec.Body.String(), "window.__AGENTFLOW_PREVIEW_BACKEND__="+strconv.Quote(backend)) ||
+			!strings.Contains(csp, "connect-src 'self' "+backend+";") {
+			t.Fatalf("unexpected backend at %s: %s", target, csp)
+		}
+	}
+
+	request(http.MethodPut, apiPath+"/backend", "{\"backendUrl\":\"https://default.example.test\"}", http.StatusOK)
+	session := newSession()
+	first := session + domain.RepositoryPreviewSiteDir(0) + "/"
+	admin := session + domain.RepositoryPreviewSiteDir(2) + "/settings/"
+	assertBackend(first, "https://default.example.test")
+	assertBackend(admin, "https://default.example.test")
+	request(http.MethodPut, apiPath+"/sites/2/backend", "{\"backendUrl\":\"https://missing.example.test\"}", http.StatusNotFound)
+	request(http.MethodPut, apiPath+"/sites/03/backend", "{\"backendUrl\":\"https://invalid.example.test\"}", http.StatusNotFound)
+	request(http.MethodPut, apiPath+"/sites/3/backend", "{\"backendUrl\":\"ftp://invalid.example.test\"}", http.StatusBadRequest)
+
+	request(http.MethodPut, apiPath+"/sites/1/backend", "{\"backendUrl\":\"https://shop.example.test\"}", http.StatusOK)
+	request(http.MethodPut, apiPath+"/sites/3/backend", "{\"backendUrl\":\"https://admin.example.test#fragment\"}", http.StatusOK)
+	assertBackend(first, "https://shop.example.test")
+	assertBackend(admin, "https://admin.example.test")
+	request(http.MethodPut, apiPath+"/sites/1/backend", "{\"backendUrl\":\"\"}", http.StatusOK)
+	assertBackend(first, "")
+	assertBackend(admin, "https://admin.example.test")
+	assertBackend(newSession()+domain.RepositoryPreviewSiteDir(2)+"/", "https://admin.example.test")
+
+	rec := request(http.MethodGet, apiPath, "", http.StatusOK)
+	var info struct {
+		BackendURL   string
+		SiteBackends map[string]string
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &info); err != nil {
+		t.Fatal(err)
+	}
+	expected := map[string]string{domain.RepositoryPreviewSiteDir(0): "", domain.RepositoryPreviewSiteDir(2): "https://admin.example.test"}
+	if info.BackendURL != "https://default.example.test" || !maps.Equal(info.SiteBackends, expected) {
+		t.Fatalf("unexpected persisted backend configuration: %+v", info)
 	}
 }
 

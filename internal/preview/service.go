@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -638,6 +639,28 @@ func (s *Service) SetPreviewBackend(previewID, backendURL string) (domain.RunPre
 	}
 	preview.BackendURL = normalized
 	return preview, nil
+}
+
+var ErrPreviewSiteNotFound = errors.New("preview site not found")
+
+func (s *Service) SetPreviewSiteBackend(ctx context.Context, p domain.RunPreview, site, backendURL string) (domain.RunPreview, error) {
+	if !p.HasRepositorySites() || site == "" || repositoryPreviewSite(site) != site {
+		return domain.RunPreview{}, ErrPreviewSiteNotFound
+	}
+	if !p.Serveable() {
+		return domain.RunPreview{}, errors.New("preview is not ready")
+	}
+	normalized, err := domain.NormalizePreviewBackendURL(backendURL)
+	if err != nil {
+		return domain.RunPreview{}, err
+	}
+	if _, err := s.readMember(ctx, p, path.Join(site, p.EntryFile)); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return domain.RunPreview{}, ErrPreviewSiteNotFound
+		}
+		return domain.RunPreview{}, err
+	}
+	return s.repo.UpdatePreviewSiteBackend(p, site, normalized)
 }
 
 func (s *Service) LookupSession(token string) (domain.PreviewSession, domain.RunPreview, bool) {
