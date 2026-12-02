@@ -2394,8 +2394,9 @@ const isScriptWorkflowNode = node => node?.type==='script'||node?.type==='comman
 const lfT = zh => zh;
 const cachedRun = () => null;
 const state = {authRequired:false, currentUser:null, data:{projects:[], issues:[]}};
-eval(code.slice(code.indexOf('function turnsExhausted('), code.indexOf('function failedNodeId(')));
+eval(code.slice(code.indexOf('function waitingNodeId('), code.indexOf('function failedNodeId(')));
 eval(code.slice(code.indexOf('function runAcceptsApproval('), code.indexOf('function runRecoveryGuidance(')));
+eval(code.slice(code.indexOf('function restoredSOPResumeNode('), code.indexOf('function refreshRunSOPButtonHTML(')));
 eval(code.slice(code.indexOf('function approvalCalloutHTML('), code.indexOf('async function retryWaitingNode(')));
 const node = {id:'summary', name:'交付汇总', type:'agent'};
 const nr = {status:'waiting_approval', activity:'等待人工确认', gateResult:{
@@ -2454,6 +2455,9 @@ for (const [label, run] of [
   assert.equal(canDecideRun(run), true, label);
   assert.match(decide(run), /确认通过，继续下游/, label);
 }
+const paused = {...runIn('open'), pauseRequested:true, nodes:{summary:nr}, workflowSnapshot:{nodes:[node]}};
+assert.match(decide(paused), /确认通过，继续下游/, 'a paused ordinary gate accepts a decision');
+assert.doesNotMatch(decide({...paused, projectId:'watch', executionContext:{projectId:'watch'}}), /确认通过，继续下游/, 'a paused gate still respects viewer access');
 assert.equal(canDecideRun(runIn('watch')), false);
 assert.match(decide(runIn('watch')), /你是该项目的只读成员/);
 assert.doesNotMatch(decide(runIn('watch')), /确认通过/);
