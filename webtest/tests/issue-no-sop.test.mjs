@@ -34,6 +34,10 @@ test('no-LOOP requirements go to the chat and run a LOOP only when one is picked
   app.router.post('/api/issues/iss-nosop/dispatch', (call) => ({ status: 201, body: { id: 'task-nosop', issueId: 'iss-nosop', workflowId: call.body.workflowId } }));
   $('[data-no-sop-run]').click();
   await settle(4);
+  assert.match($('#confirmModal [data-workflow-readiness]').textContent, /Implement.*Review/s);
+  assert.ok(!app.router.calls.some((c) => c.path.endsWith('/dispatch')), 'preflight waits for confirmation');
+  $('#confirmOkBtn').click();
+  await settle(4);
   const dispatch = app.router.calls.find((c) => c.path === '/api/issues/iss-nosop/dispatch');
   assert.equal(dispatch.body.workflowId, workflowId);
   const issue = JSON.parse(app.evaluate(`JSON.stringify(noSOPIssue)`));
