@@ -1,0 +1,31 @@
+{
+  "name": "loopforge",
+  "description": "LoopForge skills for installing, operating, and contributing to the self-hosted coding-agent platform.",
+  "owner": {
+    "name": "Tencent",
+    "url": "https://github.com/Tencent/LoopForge"
+  },
+  "plugins": [
+    {
+      "name": "loopforge",
+      "source": "./",
+      "description": "Install, operate, and extend LoopForge — self-hosted coding-agent workspaces, LOOPs, and the public HTTP/MCP API.",
+      "version": "0.4.3",
+      "author": {
+        "name": "Tencent LoopForge"
+      },
+      "homepage": "https://github.com/Tencent/LoopForge",
+      "repository": "https://github.com/Tencent/LoopForge",
+      "license": "MIT",
+      "keywords": [
+        "loopforge",
+        "agentflow",
+        "coding-agents",
+        "loops",
+        "docker",
+        "mcp"
+      ],
+      "category": "developer-tools"
+    }
+  ]
+}
