@@ -563,6 +563,11 @@ var dshReasoningModule []byte
 // A self-contained ESM URL also works when a runner or sandbox has a different HOME.
 var dshReasoningModuleURL = "data:text/javascript;base64," + base64.StdEncoding.EncodeToString(dshReasoningModule)
 
+//go:embed dsh_project_credentials.mjs
+var dshProjectCredentialModule []byte
+
+var dshProjectCredentialModuleURL = "data:text/javascript;base64," + base64.StdEncoding.EncodeToString(dshProjectCredentialModule)
+
 // DSHGatewayModelEfforts returns the known levels for this gateway's model.
 func DSHGatewayModelEfforts(baseURL, model string) []string {
 	if model == "glm-5.3-flash" {
@@ -605,10 +610,11 @@ func zhipuFlashOutputLimit(baseURL, protocol, model string) (int, bool) {
 // applyDeepSeekCredential writes the DeepSeek Harness model patch and puts the
 // launcher --patch flags ahead of the profile's own arguments.
 func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol, model, effort string, imageInput bool, argv []string) ([]string, map[string]string, error) {
-	env := map[string]string{}
-	patch := []any{map[string]any{"insert": []map[string]string{{
-		"id": "loopforge-reasoning-stream", "name": dshReasoningModuleURL,
-	}}}}
+	env := map[string]string{dshProjectCredentialKeysEnv: ""}
+	patch := []any{map[string]any{"insert": []map[string]string{
+		{"id": "loopforge-reasoning-stream", "name": dshReasoningModuleURL},
+		{"id": "loopforge-project-credentials", "name": dshProjectCredentialModuleURL},
+	}}}
 	selection := map[string]any{}
 	deepSeekModel := model == "deepseek-flash" || model == "deepseek-v4-pro"
 	if baseURL == "" && (deepSeekModel || model == "") && effort == "" {
