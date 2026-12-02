@@ -90,7 +90,7 @@ export default function SandboxPicker({ chat, onCreate }) {
         onClick={() => setOpen(!open)}
       >
         <HarnessIcon name="terminal" size={13} interactive={false} />
-        <span>{label}</span>
+        <span data-i18n-data="">{label}</span>
         <HarnessIcon name="chevron-down" size={12} interactive={false} />
       </button>
       <SelectMenu

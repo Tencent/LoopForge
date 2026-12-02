@@ -57,7 +57,7 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
       <span className={`machine-context machine-fixed${sandboxLabel ? " has-sandbox" : ""}`}>
         <span className="machine-name" title={title}>
           <HarnessIcon name="server" size={13} interactive={false} />
-          <span>{label}</span>
+          <span data-i18n-data="">{label}</span>
           <HarnessIcon name="lock" size={11} interactive={false} />
         </span>
         {sandboxLabel ? (
@@ -113,7 +113,7 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
         }}
       >
         <HarnessIcon name="server" size={13} interactive={false} />
-        <span>{label}</span>
+        <span data-i18n-data="">{label}</span>
         <i
           className={`connection-dot${online ? " online" : ""}`}
           aria-hidden="true"

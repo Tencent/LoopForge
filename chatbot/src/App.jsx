@@ -173,6 +173,13 @@ function useTitleReveal(sessionId, title, revealId) {
     : null;
 }
 
+// English mode rewrites text in the DOM, but a textarea value is left as typed.
+// Starter prompts are that value, so translate them before they are filled in.
+function displayCopy(text) {
+  if (typeof window.lfTranslate !== "function" || !text) return text;
+  return String(text).split("\n").map((line) => window.lfTranslate(line)).join("\n");
+}
+
 const homeStarters = [
   {
     id: "quick-access",
@@ -749,13 +756,15 @@ export default function App() {
   }
   const currentStarter = starterDraft?.key === draftKey && text.startsWith(starterDraft.prompt)
     ? starterDraft : null;
-  const isWorkflowDraftRequest = text.trimStart().startsWith(workflowDraftRequest);
+  const isWorkflowDraftRequest = [workflowDraftRequest, displayCopy(workflowDraftRequest)]
+    .some((prompt) => text.trimStart().startsWith(prompt));
   const canPrepareWorkflowDraft = Boolean(chat.projectId && chat.user && !chat.user.isGuest &&
     !chat.local && !chat.readOnly && !chat.session?.runId && !chat.session?.shared && !sessionLoading);
   function useStarter(starter) {
+    const prompt = displayCopy(starter.prompt);
     const current = (currentStarter ? text.slice(currentStarter.prompt.length) : text).trim();
-    setText(current ? `${starter.prompt}\n${current}` : starter.prompt);
-    setStarterDraft({ ...starter, key: draftKey });
+    setText(current ? `${prompt}\n${current}` : prompt);
+    setStarterDraft({ ...starter, prompt, key: draftKey });
     setMention(null);
     requestAnimationFrame(() => {
       const editor = input.current;
@@ -1809,7 +1818,7 @@ export default function App() {
                     }
                   >
                     <HarnessIcon name="folder" size={12} interactive={false} />
-                    <span>{projectName}</span>
+                    <span data-i18n-data="">{projectName}</span>
                     <HarnessIcon name="chevron-down" size={11} interactive={false} />
                   </button>
                   <SelectMenu
@@ -2623,9 +2632,9 @@ export default function App() {
                   })
                 }
                 onAsk={(item) => {
-                  setText(
+                  setText(displayCopy(
                     `运行 ${item.runId} 的「${item.nodeName}」节点${item.kind === "failed" ? "失败了" : "在等待人工确认"}，帮我分析具体卡在哪里、原因是什么、需要谁做什么。`,
-                  );
+                  ));
                   document
                     .querySelector('textarea[aria-label="消息"]')
                     ?.focus();
@@ -2713,7 +2722,7 @@ export default function App() {
                       }
                     >
                       <HarnessIcon name="folder" size={14} />
-                      <span>
+                      <span data-i18n-data="">
                         {chat.projectId
                           ? projectName
                           : chat.activeId
