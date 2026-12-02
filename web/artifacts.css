@@ -36,6 +36,10 @@
 
 .artifact-body{flex:1 1 0%!important;min-height:0!important;overflow-y:auto!important;overflow-x:hidden!important;padding:24px 28px;background:var(--panel);color:var(--text);overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 .artifact-content{margin:0;padding:0;white-space:pre-wrap;word-break:break-word;font:12px/1.7 var(--mono);color:var(--text)}
+.artifact-html-preview{display:block;width:100%;min-height:55vh;border:1px solid var(--hui-border);border-radius:8px;background:white}
+.artifact-review-diff{margin:16px 24px}
+.artifact-review-diff+.artifact-review-diff{border-top:1px solid var(--hui-border);padding-top:12px}
+.artifact-review-diff .artifact-content{border:1px solid var(--hui-border);border-radius:8px;padding:12px}
 .artifact-loading{padding:60px 0;text-align:center;color:var(--muted-2);font-size:13px}
 @media(max-width:600px){
   .artifact-preview-head,.artifact-preview-heading{gap:8px}

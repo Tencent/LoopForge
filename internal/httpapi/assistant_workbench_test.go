@@ -8,7 +8,10 @@ import (
 	"image"
 	"image/png"
 	"mime/multipart"
+	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -188,6 +191,83 @@ func TestWorkbenchAttachmentsReachModelAndRemainPrivate(t *testing.T) {
 	}
 	if _, _, err := loadWorkbenchAttachment(u.ID, "../../etc/passwd"); err == nil {
 		t.Fatal("attachment traversal allowed")
+	}
+}
+
+func TestWorkbenchUploadRejectsUnfinishedDownloads(t *testing.T) {
+	h, u := workbenchFixture(t)
+	cases := []struct {
+		name string
+		want int
+	}{
+		{"report.pdf.crdownload", http.StatusBadRequest},
+		{"Archive.PART ", http.StatusBadRequest},
+		{"metrics.partial", http.StatusBadRequest},
+		{"export.download", http.StatusBadRequest},
+		{"report.crdownload.md", http.StatusCreated},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var body bytes.Buffer
+			writer := multipart.NewWriter(&body)
+			if err := writer.WriteField("projectId", "workbench"); err != nil {
+				t.Fatal(err)
+			}
+			file, err := writer.CreateFormFile("file", tc.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := file.Write([]byte("Milestone document")); err != nil {
+				t.Fatal(err)
+			}
+			if err := writer.Close(); err != nil {
+				t.Fatal(err)
+			}
+			c, rec := workbenchContext(u, "POST", "/api/assistant/attachments", &body)
+			c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+			h.uploadAttachment(c)
+			if rec.Code != tc.want {
+				t.Fatalf("status = %d, want %d: %s", rec.Code, tc.want, rec.Body)
+			}
+			if tc.want == http.StatusBadRequest && !strings.Contains(rec.Body.String(), "尚未下载完成") {
+				t.Fatalf("missing download hint: %s", rec.Body)
+			}
+		})
+	}
+}
+
+func TestProjectWorkflowDraftCanUsePublishedConversationAttachment(t *testing.T) {
+	h, user := workbenchFixture(t)
+	author := user.ID + 1
+	source := []byte("# 发布\n\n审核公告后再交付发布清单。")
+	files := saveAgentReplyFiles(author, []agentReplyFile{{Name: "launch.md", MimeType: "text/markdown", Data: source}}, "workbench")
+	if len(files) != 1 {
+		t.Fatal("could not publish source attachment")
+	}
+	old := assistantMessage{Role: "assistant", AuthorID: author, Content: "发布方案", Attachments: files}
+	id := "launch-draft"
+	if err := h.repo.PutAssistantSession(user.ID, domain.AssistantSession{
+		ID: id, UserID: user.ID, ProjectID: "workbench", Title: "发布方案", Messages: []domain.AssistantMessage{old},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	req := assistantRequest{ProjectID: "workbench", SessionID: id, ApprovalMode: AssistantApprovalConfirm, Messages: []assistantMessage{
+		old, {Role: "user", Content: "使用附件 " + files[0].ID + " 存为流程草稿"},
+	}}
+	ctx, _ := workbenchContext(user, "POST", "/api/assistant/chat", bytes.NewBuffer(nil))
+	if err := h.prepareWorkbenchContext(ctx, &req, user); err != nil {
+		t.Fatal(err)
+	}
+	if req.attachmentOwners[files[0].ID] != author || !strings.Contains(req.contextText, "待确认的 workflows_save 草稿") {
+		t.Fatalf("authorized source or conversion instructions missing")
+	}
+	root := t.TempDir()
+	if err := writeConversationAttachments(root, req); err != nil {
+		t.Fatal(err)
+	}
+	attached, err := os.ReadFile(filepath.Join(root, conversationAttachmentPath(files[0].ID, files[0].Name)))
+	if err != nil || !bytes.Equal(attached, source) {
+		t.Fatalf("attachment differs from original: %s (%v)", attached, err)
 	}
 }
 func TestWorkbenchRunContextIsNotChangedByMention(t *testing.T) {

@@ -10,11 +10,19 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
+	"agentflow/internal/procwatch"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 )
 
 const ConversationWorkspaceIdleTTL = time.Hour
+
+func ConversationWorkspaceIdleTimeout() time.Duration {
+	if ttl := procwatch.DurationEnv("AGENTFLOW_WORKSPACE_IDLE_TIMEOUT", ConversationWorkspaceIdleTTL); ttl > 0 {
+		return ttl
+	}
+	return ConversationWorkspaceIdleTTL
+}
 
 type conversationWorkspaceTokenKey struct{}
 
@@ -428,7 +436,7 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 	if exists && meta.LastUsedAt.After(idleSinceBeforeLease) {
 		idleSinceBeforeLease = meta.LastUsedAt
 	}
-	if sopIdleReclaim && (idleSinceBeforeLease.IsZero() || now.Before(idleSinceBeforeLease.Add(ConversationWorkspaceIdleTTL)) || now.Before(run.WorkspaceCleanupNotBefore)) {
+	if sopIdleReclaim && (idleSinceBeforeLease.IsZero() || now.Before(idleSinceBeforeLease.Add(ConversationWorkspaceIdleTimeout())) || now.Before(run.WorkspaceCleanupNotBefore)) {
 		return true, false, nil, nil
 	}
 	if meta.SaveRetryAt != nil && now.Before(*meta.SaveRetryAt) {
@@ -441,7 +449,7 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 	}
 	released := exists && meta.Released()
 	retryDue := meta.SaveRetryAt != nil
-	if exists && meta.FollowUp && !retryDue && !released && now.Before(idleSinceBeforeLease.Add(ConversationWorkspaceIdleTTL)) {
+	if exists && meta.FollowUp && !retryDue && !released && now.Before(idleSinceBeforeLease.Add(ConversationWorkspaceIdleTimeout())) {
 		return true, false, nil, nil
 	}
 	if run.IsWorkspace() {
@@ -494,11 +502,11 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 	if sopIdleReclaim {
 		current, err := e.repo.RunWithNodes(run.ID)
 		if err != nil || current.ID == "" || current.Revision != run.Revision || !current.WorkspaceCleanedAt.IsZero() ||
-			now.Before(idleSince.Add(ConversationWorkspaceIdleTTL)) || !e.conversationWorkspaceIdle(current) {
+			now.Before(idleSince.Add(ConversationWorkspaceIdleTimeout())) || !e.conversationWorkspaceIdle(current) {
 			return true, false, nil, nil
 		}
 	}
-	readyToReclaim := !cleanupHeld && (!meta.FollowUp || released || !now.Before(idleSince.Add(ConversationWorkspaceIdleTTL)))
+	readyToReclaim := !cleanupHeld && (!meta.FollowUp || released || !now.Before(idleSince.Add(ConversationWorkspaceIdleTimeout())))
 	needsSave := readyToReclaim || workspaceCheckpointNeedsSave(meta, run.UpdatedAt, now)
 	if cleanupHeld {
 		needsSave = heldWorkspaceCheckpointNeedsSave(meta, idleSince, now)
@@ -534,7 +542,7 @@ func heldWorkspaceCheckpointNeedsSave(meta repo.WorkspaceCheckpoint, idleSince, 
 		if meta.ReleasedAt.After(idleSince) {
 			idleSince = *meta.ReleasedAt
 		}
-	} else if deadline := idleSince.Add(ConversationWorkspaceIdleTTL); !now.Before(deadline) {
+	} else if deadline := idleSince.Add(ConversationWorkspaceIdleTimeout()); !now.Before(deadline) {
 		idleSince = deadline
 	}
 	return workspaceCheckpointNeedsSave(meta, idleSince, now)

@@ -2,6 +2,38 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadApp, settle } from '../lib/load-app.mjs';
 
+test('discussion posts the draft through the issue API, retains it on refresh, and respects viewers', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.post('/api/issues/issue-1/comments', call => ({
+    ok: true, comment: { id: 'c1', authorType: 'member', authorId: 'Owner', body: call.body.body, createdAt: '2026-12-02T10:00:00Z' },
+  }));
+  app.evaluate(`{
+    state.drawerOpen=true;
+    state.issueDetailData={issue:state.data.issues[0],comments:[]};
+    state.issueDetailTab='activity';
+    renderIssueDetailTab();
+  }`);
+  const form = () => app.document.querySelector('[data-issue-comment]');
+  form().elements.body.value = '<b>Acceptance reviewed.</b>';
+  form().elements.body.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  app.evaluate(`renderIssueDetailTab()`);
+  assert.equal(form().elements.body.value, '<b>Acceptance reviewed.</b>');
+  form().dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle(4);
+  const comment = app.document.querySelector('.comment-row p');
+  assert.equal(comment.textContent, '<b>Acceptance reviewed.</b>');
+  assert.equal(comment.children.length, 0);
+  assert.equal(form().elements.body.value, '');
+  app.evaluate(`{
+    state.authRequired=true;state.currentUser={id:8};
+    Object.assign(state.data.projects[0],{ownerId:2,members:[{userId:8,role:'viewer'}]});
+    renderIssueDetailTab();
+  }`);
+  assert.equal(form(), null);
+  assert.equal(app.router.calls.filter(c => c.method === 'POST' && c.path.endsWith('/comments')).length, 1);
+});
+
 test('issue drawer loads every tab and preserves clarification answers', async (t) => {
   const app = await loadApp();
   t.after(app.close);

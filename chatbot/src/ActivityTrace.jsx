@@ -380,6 +380,7 @@ export function ReplyTimeline({
   finishedAt,
   live = false,
   interrupted = false,
+  outcome = "",
   knowledgeReads = null,
   knowledgeSummary = null,
   citationsEnabled = false,
@@ -395,6 +396,7 @@ export function ReplyTimeline({
         finishedAt={finishedAt}
         live={live}
         interrupted={interrupted}
+        outcome={outcome}
         approvals={approvals}
         deferredActivity={deferredActivity}
         narration={traceBlocks(steps, { live })}
@@ -421,6 +423,7 @@ export default function ActivityTrace({
   finishedAt,
   live = false,
   interrupted = false,
+  outcome = "",
   approvals = [],
   narration = null,
   citationProps = null,
@@ -511,6 +514,29 @@ export default function ActivityTrace({
       </div>
     );
   }
+  const outcomeLabel = {
+    completed: "回复已完成",
+    failed: "回复失败",
+    cancelled: "回复已停止",
+    interrupted: "回复未完成",
+    unfinished: "回复未完成",
+  }[outcome];
+  const total = (
+    <span className="execution-total">
+      {outcomeLabel ? <strong data-outcome={outcome}>{outcomeLabel}</strong> : null}
+      {outcomeLabel && elapsed ? " · " : ""}
+      {elapsed ? `已处理${elapsed}` : ""}
+    </span>
+  );
+  if (!deferredActivity && !blocks.length) return (
+    <div className="reply-timing execution-trace">
+      <span className="execution-summary-row">
+        {total}
+        <span className="execution-empty">未保存执行过程</span>
+      </span>
+      {divider}
+    </div>
+  );
   return (
     <details
       className="reply-timing execution-trace"
@@ -521,14 +547,14 @@ export default function ActivityTrace({
     >
       <summary>
         <span className="execution-summary-row">
-          <span className="execution-total">已处理{elapsed}</span>
+          {total}
           <ChevronRight className="execution-chevron" size={14} />
         </span>
         {divider}
       </summary>
       {expanded ? (
         <div className="execution-body" aria-label="执行过程">
-          {deferredActivity ? <DeferredActivity {...deferredActivity} /> : blocks.length ? (
+          {deferredActivity ? <DeferredActivity {...deferredActivity} /> : (
             <Narration
               blocks={blocks}
               live={false}
@@ -536,8 +562,6 @@ export default function ActivityTrace({
               expandAll
               citationProps={citationProps}
             />
-          ) : (
-            <p className="execution-empty">这条历史回复未保存执行过程。</p>
           )}
         </div>
       ) : null}

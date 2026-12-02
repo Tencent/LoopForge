@@ -126,7 +126,7 @@ func (h *runsHandlers) workspaceRestoreStatus(c *gin.Context) {
 }
 
 func (h *runsHandlers) workspaceLifecycleInfo(c *gin.Context, run domain.Run, payload map[string]any, allowRestore bool) {
-	payload["idleTimeoutSeconds"] = int(engine.ConversationWorkspaceIdleTTL.Seconds())
+	payload["idleTimeoutSeconds"] = int(engine.ConversationWorkspaceIdleTimeout().Seconds())
 	meta, ok := h.engine.ConversationWorkspaceStatus(run.ID)
 	if !ok {
 		return
@@ -144,7 +144,7 @@ func (h *runsHandlers) workspaceLifecycleInfo(c *gin.Context, run domain.Run, pa
 		}
 	}
 	if meta.FollowUp {
-		payload["idleExpiresAt"] = meta.LastUsedAt.Add(engine.ConversationWorkspaceIdleTTL)
+		payload["idleExpiresAt"] = meta.LastUsedAt.Add(engine.ConversationWorkspaceIdleTimeout())
 	}
 	if meta.Error != "" {
 		warning := "工作区保存未完成，暂缓回收："

@@ -261,7 +261,7 @@ describe("workspace links in replies", () => {
   const reply = [
     "预览：`http://localhost:5173/sidebar-demo-2.html`，文件在 `/workspace/sidebar-demo-2.html`。",
     "也可以 [打开 demo](file:///workspace/demo.html) 或直接 file:///workspace/plain.html。",
-    "源码 `/workspace/agentflow/main.go`，文档 [官网](https://example.com/docs)。",
+    "源码 `/workspace/agentflow/main.go`，文档 [官网](https://github.com/docs)。",
   ].join("\n\n");
 
   test("open in the Agent browser when the conversation has a workspace", async () => {
@@ -284,7 +284,7 @@ describe("workspace links in replies", () => {
     await user.click(screen.getByText("打开 demo"));
     expect(open).toHaveBeenLastCalledWith("file:///workspace/demo.html");
     expect(screen.getByText("/workspace/agentflow/main.go").closest("button")).toBeNull();
-    expect(screen.getByRole("link", { name: "官网" })).toHaveAttribute("href", "https://example.com/docs");
+    expect(screen.getByRole("link", { name: "官网" })).toHaveAttribute("href", "https://github.com/docs");
   });
 
   // Models often put the address in a fenced block of its own; its trailing
@@ -304,11 +304,27 @@ describe("workspace links in replies", () => {
   });
 
   test("stay plain without a workspace and never render file links", () => {
-    render(<RichContent message={reply} />);
+    render(<RichContent message={`${reply}\n\n[执行机临时文件](file:///tmp/report.md)`} />);
     expect(screen.queryAllByTitle(/^在 Agent 浏览器中打开/)).toHaveLength(0);
     expect(screen.getByText("打开 demo").closest("a")).toBeNull();
+    expect(screen.getByText("执行机临时文件").closest("a")).toBeNull();
     expect(document.querySelector('a[href^="file:"]')).toBeNull();
     expect(screen.getByText("http://localhost:5173/sidebar-demo-2.html").tagName).toBe("CODE");
+  });
+
+  test("example hosts are identified without turning them into live links", () => {
+    render(<RichContent message={[
+      "[Git 示例](https://git.example.com./org/repo)",
+      "[备用示例](//host.example.org/export)",
+      "`git.example.net:8443`",
+      "[真实文档](https://docs.team.test/example.com?url=git.example.com)",
+      "[不同的域名](https://not-example.com/)",
+    ].join("\n\n")} />);
+    expect(screen.getAllByText("示例地址")).toHaveLength(3);
+    expect(screen.getByText("Git 示例").closest("a")).toBeNull();
+    expect(screen.getByText("备用示例").closest("a")).toBeNull();
+    expect(screen.getByRole("link", { name: "真实文档" })).toHaveAttribute("href", "https://docs.team.test/example.com?url=git.example.com");
+    expect(screen.getByRole("link", { name: "不同的域名" })).toHaveAttribute("href", "https://not-example.com/");
   });
 });
 
