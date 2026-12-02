@@ -80,14 +80,14 @@
     const zone = el('div', 'hui-upload');
     zone.appendChild(icon('paperclip'));
     const line = el('div', 'hui-upload-line');
-    line.appendChild(doc.createTextNode ? doc.createTextNode(folder ? '选择要上传的文件夹 ' : '拖拽文件到此处，或 ') : el('span', null, folder ? '选择要上传的文件夹 ' : '拖拽文件到此处，或 '));
+    line.appendChild(doc.createTextNode ? doc.createTextNode(folder ? lfT('选择要上传的文件夹 ','Choose a folder to upload ') : lfT('拖拽文件到此处，或 ','Drag files here, or ')) : el('span', null, folder ? lfT('选择要上传的文件夹 ','Choose a folder to upload ') : lfT('拖拽文件到此处，或 ','Drag files here, or ')));
     const pick = el('button', 'hui-upload-pick', folder ? '选择文件夹' : '选择文件');
     pick.type = 'button';
     const own = input.getAttribute('aria-label') || ownText(input.labels?.[0]);
     if (own) pick.setAttribute('aria-label', own + '：' + pick.textContent);
     line.appendChild(pick);
     zone.appendChild(line);
-    const hintText = [input.accept ? '支持 ' + input.accept.split(',').map(s => s.trim()).filter(Boolean).join(' / ') : '', input.multiple || folder ? '' : '单个文件'].filter(Boolean).join('，');
+    const hintText = [input.accept ? lfT('支持 ','Supported: ') + input.accept.split(',').map(s => s.trim()).filter(Boolean).join(' / ') : '', input.multiple || folder ? '' : lfT('单个文件','a single file')].filter(Boolean).join('，');
     const hint = el('small', 'hui-upload-hint', hintText);
     hint.hidden = !hintText;
     const error = el('small', 'hui-upload-error');
@@ -118,7 +118,7 @@
         item.appendChild(el('small', null, size(file.size)));
         return item;
       });
-      if (files.length > LIST_LIMIT) items.push(el('li', 'hui-upload-more', '等 ' + files.length + ' 个文件'));
+      if (files.length > LIST_LIMIT) items.push(el('li', 'hui-upload-more', lfT('等 ','and ') + files.length + lfT(' 个文件',' files')));
       list.replaceChildren(...items);
       list.hidden = !files.length;
       const disabled = !!input.disabled;

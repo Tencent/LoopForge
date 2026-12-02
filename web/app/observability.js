@@ -737,7 +737,7 @@ function obsInsightList(items){
 }
 function obsSignedTokens(v){return (v>0?'+':v<0?'−':'')+formatTokens(Math.abs(v))}
 function obsSignedPct(p){return (p>0?'+':p<0?'−':'')+Math.abs(p).toFixed(Math.abs(p)>=10?0:1)+'%'}
-function obsTraceSourceLabel(t){return t.origin==='external'?('外部 · '+(t.workflowName||'工作流')):(t.workflowName||obsSourceLabel(t.issueSource||'local'))}
+function obsTraceSourceLabel(t){return t.origin==='external'?(lfT('外部 · ','External · ')+(t.workflowName||lfT('工作流','workflow'))):(t.workflowName||obsSourceLabel(t.issueSource||'local'))}
 function obsFailureGroups(){
   const groups=new Map();
   for(const f of state.analytics?.failures||[]){
@@ -1181,7 +1181,7 @@ function obsConversationKpis(view,rangeName,totalTokens,totalCost){
   const pct=v=>v>0&&v<1?'不到 1%':Math.round(v)+'%';
   const tokenShare=share(tokens,totalTokens),costShare=share(cost,totalCost);
   return obsKpiGroup('对话改代码 · 不走 LOOP',[
-    {label:lfT(`${rangeName}需求`,`${rangeName} requirements`),value:String(view.conversationIssues||0),foot:`${view.period?`累计 ${summary.conversationIssues||0} 个，`:'其中 '}${summary.conversationIssuesWithMr||0} 个已提 PR · ${summary.conversationIssuesDelivered||0} 个已交付`,tip:['在对话里识别出、关联到对话工作区的需求，按需求去重。','只在对话里完成的需求，在「交付」页标为「对话直接交付」，PR 合入默认分支即算已交付。']},
+    {label:lfT(`${rangeName}需求`,`${rangeName} requirements`),value:String(view.conversationIssues||0),foot:lfT(`${view.period?`累计 ${summary.conversationIssues||0} 个，`:'其中 '}${summary.conversationIssuesWithMr||0} 个已提 PR · ${summary.conversationIssuesDelivered||0} 个已交付`, `${view.period?`Cumulative ${summary.conversationIssues||0}, `:'Of which '}${summary.conversationIssuesWithMr||0} with PRs filed · ${summary.conversationIssuesDelivered||0} delivered`),tip:['在对话里识别出、关联到对话工作区的需求，按需求去重。','只在对话里完成的需求，在「交付」页标为「对话直接交付」，PR 合入默认分支即算已交付。']},
     {label:lfT(`${rangeName} Token`,`${rangeName} tokens`),value:formatTokens(tokens),meter:tokenShare,foot:`占全部 Token ${pct(tokenShare)}`,tip:['已算进上方「投入」的 Token 合计。']},
     {label:lfT(`${rangeName}成本`,`${rangeName} cost`),value:costLabel(cost,view.conversationCostKnown!==false),meter:costShare,foot:`占全部成本 ${pct(costShare)}`,tip:['已算进上方「投入」的成本合计。']},
     {label:lfT(`${rangeName}工作区`,`${rangeName} workspaces`),value:String(spaces),foot:view.conversationLinked!=null?`${view.conversationLinked} 个已关联需求 · ${Math.max(0,spaces-view.conversationLinked)} 个未关联`:'按创建时间统计',tip:['对话里每打开一个代码工作区计 1 个。工作区不是 LOOP 运行，不计入运行数、成功率和耗时。']},
@@ -1789,7 +1789,7 @@ async function openObsSources(){
     const box=dialog.querySelector('[data-sources]');
     box.innerHTML=sources.length?sources.map(s=>{
       const id=escapeHTML(s.id),name=escapeHTML(s.name);
-      const status=s.revokedAt?'已撤销':new Date(s.expiresAt)<=new Date()?'已过期':'有效至 '+new Date(s.expiresAt).toLocaleDateString();
+      const status=s.revokedAt?'已撤销':new Date(s.expiresAt)<=new Date()?'已过期':lfT('有效至 ','Valid until ')+new Date(s.expiresAt).toLocaleDateString();
       const action=s.revokedAt?'':revoking===s.id
         ?`<span class="obs-source-confirm" role="group" aria-label="确认撤销 ${name}"><span>撤销「${name}」后，使用该 Token 的外部工作流将立即无法上报。</span><button type="button" class="button ghost" data-revoke-keep>保留</button><button type="button" class="button danger-btn" data-revoke-confirm="${id}">确认撤销</button></span>`
         :`<button type="button" class="obs-icon-btn" data-revoke="${id}" title="撤销" aria-label="撤销 ${name}">${obsIcon('close')}</button>`;

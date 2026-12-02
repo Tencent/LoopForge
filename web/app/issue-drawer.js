@@ -260,7 +260,7 @@ function clarificationOverviewCard(issue){
     const failed=c.writeBackStatus==='failed';
     const pending=c.writeBackStatus==='pending';
     const cls=failed||pending?'failed':'ready';
-    const title=failed?'澄清已完成，写回失败':pending?'澄清已完成，待确认写回':`已澄清 · ${c.writeBackStatus==='succeeded'?`已写回 ${source}`:'结论已保存'}`;
+    const title=failed?lfT('澄清已完成，写回失败','Clarification completed; write-back failed'):pending?lfT('澄清已完成，待确认写回','Clarification completed; write-back pending confirmation'):(s=>lfT(`已澄清 · ${s}`,`Clarified · ${s}`))(c.writeBackStatus==='succeeded'?lfT(`已写回 ${source}`,`written back to ${source}`):lfT('结论已保存','Conclusion saved'));
     return `<div class="clarify-overview ${cls}"><span>${failed||pending?'!':'✓'}</span><div><b>${title}</b><small>${escapeHTML((c.summary||'').slice(0,120))}${c.summary&&c.summary.length>120?'…':''}</small></div><button class="button ghost small" data-start-clarify>查看</button></div>`;
   }
   if(c.status==='in_progress'){
@@ -966,7 +966,7 @@ function activityEventLabel(type){
     'run.started':'开始执行','run.failed':'执行失败','run.succeeded':'执行完成','run.cancelled':'已取消',
     'node.started':'节点开始','node.failed':'节点失败','node.retry':'准备重试','node.succeeded':'节点完成','node.skipped':'节点已跳过','node.passed':'人工通过节点',
     'task.created':'创建任务'
-  }[type]||String(type||'').replace(/^node\./,'节点 · ').replace(/^run\./,'运行 · '));
+  }[type]||String(type||'').replace(/^node\./,lfT('节点 · ','Node · ')).replace(/^run\./,lfT('运行 · ','Run · ')));
 }
 function issueOperationLabel(action){
   return {create:'创建需求',update:'编辑需求',close:'关闭需求',reopen:'重新打开',dispatch:'触发 LOOP'}[action]||action||'操作';
@@ -1128,6 +1128,6 @@ async function renderIssueConversations(issue,host){
     const intro=document.createElement('p');intro.className='muted';intro.textContent='仅展示你有权限访问的会话。私人会话仍仅自己可见。';host.append(intro);
     const start=document.createElement('a');start.className='btn btn-primary';start.href=link('');start.target='_blank';start.rel='noopener';start.textContent='围绕此需求新建会话';host.append(start);
     if(!rows.length){const empty=document.createElement('p');empty.className='detail-empty';empty.textContent='还没有可见的关联会话';host.append(empty)}
-    rows.forEach(s=>{const a=document.createElement('a');a.href=link(s.id);a.target='_blank';a.rel='noopener';a.className='issue-conversation-link';a.style.cssText='display:block;padding:12px 0;border-bottom:1px solid var(--border,#eee)';const name=document.createElement('strong');name.textContent=s.title||'新对话';const meta=document.createElement('small');meta.style.cssText='display:block;color:var(--muted)';meta.textContent=(s.shared?'共享运行会话':'私人会话')+' · '+(s.participants||[]).length+' 人发过言';a.append(name,meta);host.append(a)});
-  }catch(e){if(state.issueDetailData?.issue?.id===key&&state.issueDetailTab==='conversations')host.textContent='加载关联会话失败：'+e.message}
+    rows.forEach(s=>{const a=document.createElement('a');a.href=link(s.id);a.target='_blank';a.rel='noopener';a.className='issue-conversation-link';a.style.cssText='display:block;padding:12px 0;border-bottom:1px solid var(--border,#eee)';const name=document.createElement('strong');name.textContent=s.title||'新对话';const meta=document.createElement('small');meta.style.cssText='display:block;color:var(--muted)';meta.textContent=(s.shared?'共享运行会话':'私人会话')+' · '+(s.participants||[]).length+lfT(' 人发过言',' people have posted');a.append(name,meta);host.append(a)});
+  }catch(e){if(state.issueDetailData?.issue?.id===key&&state.issueDetailTab==='conversations')host.textContent=lfT('加载关联会话失败：','Failed to load related sessions: ')+e.message}
 }

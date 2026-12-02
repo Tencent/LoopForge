@@ -852,10 +852,10 @@ async function evoLoadLiveVersion(m,p,request){
     let note='当前正文未匹配已登记版本，可在历史版本中核对。';
     const changed=!!(v.liveHash&&p.baseHash&&v.liveHash!==p.baseHash),draft=['pending','validating','drafting','canary','failed'].includes(p.status);
     if(v.currentVersion)note=`当前登记版本为 v${v.currentVersion}。`;
-    if(p.status==='rolled_back')note+=' 此修改已回滚。';
-    else if(p.releasedVersion&&v.currentVersion)note+=v.currentVersion===p.releasedVersion&&!v.drifted?' 此次发布的正文当前仍生效。':' 此次发布的正文已被替换或在版本外修改。';
-    else if(draft&&changed)note+=' 当前正文已变化，不能直接发布这份旧修改稿，请重新生成建议。';
-    else if(draft&&v.liveHash&&p.baseHash)note+=' 当前正文与修改前快照一致，修改稿尚未全量发布。';
+    if(p.status==='rolled_back')note+=lfT(' 此修改已回滚。',' This revision was rolled back.');
+    else if(p.releasedVersion&&v.currentVersion)note+=v.currentVersion===p.releasedVersion&&!v.drifted?lfT(' 此次发布的正文当前仍生效。',' The body published in this release is still active.'):lfT(' 此次发布的正文已被替换或在版本外修改。',' The body published in this release was replaced or changed outside versioning.');
+    else if(draft&&changed)note+=lfT(' 当前正文已变化，不能直接发布这份旧修改稿，请重新生成建议。',' The current body changed; this old revision cannot be published directly. Regenerate the suggestion.');
+    else if(draft&&v.liveHash&&p.baseHash)note+=lfT(' 当前正文与修改前快照一致，修改稿尚未全量发布。',' The current body matches the pre-revision snapshot; the revision has not fully rolled out.');
     m.liveVersion=v;
     $('#evoLiveVersion').textContent=v.drifted?'正文存在版本外修改':draft&&changed?'正文已变化 · 需重新生成':v.currentVersion?`当前生效 v${v.currentVersion}`:'当前版本未登记';
     $('#evoLiveVersion').setAttribute('data-tooltip',note);
@@ -1273,7 +1273,7 @@ async function evoOpenAsset(kind,id,selected=0){
     const canPropose=v.level>=2;
     const inSop=typeof evoSOPState!=='undefined'&&!!evoSOPState.view;
     const foot=inSop?'':`<button type="button" class="kb-btn primary" data-evo-propose-asset="${escapeHTML(kind)}" data-id="${escapeHTML(id)}"${canPropose?'':' disabled title="自治级别低于 L2"'}>生成提案</button>`;
-    evoDrawerOpen(v.assetName||id,`${evoKindLabel(kind)} · 当前 ${v.currentVersion?`v${v.currentVersion}`:'未登记'}`,body,foot,{wide:true});
+    evoDrawerOpen(v.assetName||id,`${evoKindLabel(kind)} · 当前 ${v.currentVersion?`v${v.currentVersion}`:lfT('未登记','not registered')}`,body,foot,{wide:true});
   }catch(err){if(evoDrawerLive(seq))$('#kbDrawerBody').innerHTML=`<div class="kb-empty">读取失败：${escapeHTML(err.message)}</div>`}
 }
 

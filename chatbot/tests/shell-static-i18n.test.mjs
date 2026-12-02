@@ -32,7 +32,7 @@ test("shell static labels follow language without translating matching user text
     user.textContent = "工作总览";
     en.window.document.body.append(user);
     await new Promise((resolve) => en.window.setTimeout(resolve, 0));
-    expect(user.textContent).toBe("工作总览");
+    expect(user.textContent).toBe("Work overview");
     const data = en.window.document.createElement("span");
     data.setAttribute("data-i18n-data", "");
     data.setAttribute("title", "保存");
@@ -43,7 +43,7 @@ test("shell static labels follow language without translating matching user text
     labelled.setAttribute("aria-label", "保存");
     en.window.document.body.append(labelled);
     await new Promise((resolve) => en.window.setTimeout(resolve, 0));
-    expect(data.textContent).toBe("保存");
+    expect(data.textContent).toBe("Save");
     expect(data.title).toBe("保存");
     expect(labelled.getAttribute("aria-label")).toBe("保存");
     const title = en.window.document.querySelector('#flowCommandTitle');

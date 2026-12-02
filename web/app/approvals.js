@@ -50,8 +50,8 @@ function approvalWaitReason(run,nodeId){
   const wfName=String(wf.name||'').trim(),instructions=String(node.taskPrompt||'').trim();
   const zhName=id=>`「${label(id)}」`,enName=id=>`“${label(id)}”`;
   let zh=`${wfName?`LOOP「${wfName}」`:'该 LOOP'}在这一步设置了人工门禁`;
-  zh+=up.length?`：${up.map(zhName).join('、')}已完成，需要有权限的成员检查结果后确认`:'，需要有权限的成员确认';
-  zh+=down.length?`，确认后继续${down.map(zhName).join('、')}`:'，确认后运行结束';
+  zh+=up.length?lfT(`：${up.map(zhName).join('、')}已完成，需要有权限的成员检查结果后确认`, `: ${up.map(zhName).join(', ')} completed; a member with permission must check the result and confirm`):lfT('，需要有权限的成员确认','; a member with permission must confirm');
+  zh+=down.length?lfT(`，确认后继续${down.map(zhName).join('、')}`, `, then continue to ${down.map(zhName).join(', ')}`):lfT('，确认后运行结束','; the run ends after confirmation');
   if(node.rejectTo)zh+=`；不通过可打回到${zhName(node.rejectTo)}重做`;
   zh+='。';
   if(instructions)zh+=`确认要求：${instructions}`;
@@ -456,7 +456,7 @@ function failedNodeRecoveryCalloutHTML(runId,node,nr,{run=cachedRun(runId),advan
     const reason=agentOwnsFailure?(gate.reason||nr?.error||'未提供'):(nr?.error||'未提供');
     sections.push(`<div class="callout-section"><strong class="callout-label">失败原因</strong><p class="callout-text">${escapeHTML(reason)}</p>${credentialActionHTML(reason)}</div>`);
     if(!agentOwnsFailure){
-      const terminalNote=gate.decision==='pass'?'pass：Agent 认为任务已完成，但节点客观校验未通过':('Agent 提交了 '+escapeHTML(gate.decision||'未知终态')+'，节点随后失败');
+      const terminalNote=gate.decision==='pass'?lfT('pass：Agent 认为任务已完成，但节点客观校验未通过','pass: the agent judged the task complete, but the node objective check failed'):(lfT('Agent 提交了 ','The agent submitted ')+escapeHTML(gate.decision||lfT('未知终态','an unknown final state'))+lfT('，节点随后失败','; the node failed afterwards'));
       sections.push(`<div class="callout-section"><strong class="callout-label">Agent 终态</strong><p class="callout-text">${terminalNote}</p></div>`);
     }
     if(gate.summary){

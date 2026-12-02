@@ -131,7 +131,7 @@ function skillhubIdProblem(id,{skills=state.data?.skills}={}){
   if(!v)return '请填写技能标识';
   if(!SKILLHUB_ID_PATTERN.test(v))return '标识只能包含字母、数字、点、下划线和短横线，且以字母或数字开头';
   const hit=(skills||[]).find(s=>s.id===v);
-  if(hit)return `技能标识「${v}」已被${catalogOwned(hit.projectId)?'本项目':`项目「${skillhubProjectName(hit.projectId)}」`}使用，请换一个`;
+  if(hit)return lfT(`技能标识「${v}」已被${catalogOwned(hit.projectId)?lfT('本项目','this project'):lfT(`项目「${skillhubProjectName(hit.projectId)}」`,'project “'+skillhubProjectName(hit.projectId)+'”')}使用，请换一个`, `The skill identifier “${v}” is already used by ${catalogOwned(hit.projectId)?lfT('本项目','this project'):lfT(`项目「${skillhubProjectName(hit.projectId)}」`,'project “'+skillhubProjectName(hit.projectId)+'”')}; choose another`);
   return '';
 }
 

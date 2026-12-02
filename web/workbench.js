@@ -178,7 +178,7 @@
     slots.header.innerHTML = `
       <div class="sh-left">
         ${S.sidebar ? '' : `<button class="icon-btn" data-act="sidebar" type="button" title="展开侧栏">${icon('panel')}</button>`}
-        <div class="sh-title"><h1 data-act="rename" title="重命名">${esc(s.title)}</h1><span>${esc(s.draft ? '新会话 · ' + s.project : s.project)}</span></div>
+        <div class="sh-title"><h1 data-act="rename" title="重命名">${esc(s.title)}</h1><span>${esc(s.draft ? lfT('新会话 · ','New session · ') + s.project : s.project)}</span></div>
         ${s.draft ? '' : `<button class="icon-btn sm${s.pinned ? ' on' : ''}" data-act="pin" type="button" title="${s.pinned ? '取消置顶' : '置顶'}">${icon('pin')}</button>`}
       </div>
       ${req ? `<button class="req-chip tone-${tone(req.status)}" data-issue="${esc(req.id)}" type="button"><b>#${esc(req.number)}</b><span>${esc(req.title)}</span><em>${esc(statusLabel(req.status))}</em></button>` : ''}
@@ -215,7 +215,7 @@
   function rawURL(id) { return '/api/spaces/' + encodeURIComponent(space().id) + '/artifacts/' + encodeURIComponent(id) + '/raw'; }
   function isImage(format) { return format === 'png' || format === 'jpeg' || format === 'gif' || format === 'webp'; }
   function scrubPaths(text) {
-    return String(text || '').replace(/(^|[\s`（(])((?:\/(?:tmp|data|home|var|root|Users|workspace|opt)|~)(?:\/[^\s`'"）)]+)+)/g, '$1（云端路径打不开，产物在旁边打开）');
+    return String(text || '').replace(/(^|[\s`（(])((?:\/(?:tmp|data|home|var|root|Users|workspace|opt)|~)(?:\/[^\s`'"）)]+)+)/g, lfT('$1（云端路径打不开，产物在旁边打开）','$1 (the cloud path cannot be opened; the artifact opens alongside)'));
   }
   function attachmentHTML(m) {
     const s = space();
@@ -584,7 +584,7 @@
     const m = s?.messages.find(x => x.id === messageId);
     const d = m && aiBody(m).drafts[index];
     if (!d) return;
-    if (!(await afConfirm({ title: '执行平台操作', message: '将通过平台接口执行 ' + d.tool + '。', confirmText: '执行' }))) return;
+    if (!(await afConfirm({ title: '执行平台操作', message: lfT('将通过平台接口执行 ','Will execute via the platform API: ') + d.tool + lfT('。','.'), confirmText: '执行' }))) return;
     try {
       const args = {};
       if (d.path && Object.keys(d.path).length) args.path = d.path;

@@ -62,7 +62,7 @@ function normalizeAIWorkflow(raw) {
 
 function normalizeAINode(node, index) {
   const pos = node.position && Number.isFinite(node.position.x) && Number.isFinite(node.position.y) ? {x: node.position.x, y: node.position.y} : undefined;
-  return {...node, id: node.id || uid('node'), name: node.name || node.type || ('步骤 ' + (index + 1)), type: node.type || 'agent', position: pos};
+  return {...node, id: node.id || uid('node'), name: node.name || node.type || (lfT('步骤 ','Step ') + (index + 1)), type: node.type || 'agent', position: pos};
 }
 
 function normalizeAIEdge(edge) {
@@ -490,7 +490,7 @@ async function aiPlaceNode(build, node) {
   const el = document.querySelector('.flow-node[data-id="' + (CSS.escape ? CSS.escape(node.id) : node.id) + '"]');
   el?.classList.add('ai-just-built');
   aiCanvasFollow(node.position.x, node.position.y);
-  setAIBuildStatus('已建 ' + build.placed.size + ' 个节点：' + node.name);
+  setAIBuildStatus(lfT('已建 ','Created ') + build.placed.size + lfT(' 个节点：',' nodes: ') + node.name);
   setAIGhostText('AI 正在写下一个节点…');
   await aiSleep(420);
 }
@@ -515,7 +515,7 @@ async function aiWireEdge(build, edge, key) {
   aiDrawEdge(edge.id);
   const from = build.placed.get(edge.source);
   const to = build.placed.get(edge.target);
-  setAIBuildStatus('连线 ' + (from?.name || edge.source) + ' → ' + (to?.name || edge.target));
+  setAIBuildStatus(lfT('连线 ','Linking ') + (from?.name || edge.source) + ' → ' + (to?.name || edge.target));
   await aiSleep(280);
 }
 
@@ -607,7 +607,7 @@ async function validateAIBuildRoles(build) {
   if (!missing.length) return true;
   const names = missing.map(node => node.name + '（' + (node.agentId || '未绑定') + '）');
   abortAIBuild();
-  setAIBuildStatus('草稿引用了当前流程不可用的角色：' + names.join('、') + '。请先创建角色，或选择已有角色。');
+  setAIBuildStatus(lfT('草稿引用了当前流程不可用的角色：','The draft references agents unavailable in this flow: ') + names.join(lfT('、',', ')) + lfT('。请先创建角色，或选择已有角色。',' Create the agents first, or pick existing ones.'));
   return false;
 }
 

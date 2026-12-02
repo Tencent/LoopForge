@@ -107,7 +107,7 @@ function mountGitHubRepoPicker(host,onSelect){
     const filter=()=>{
       select.replaceChildren(new Option('请选择仓库',''));
       const visible=repositories.filter(repo=>repo.full_name.toLowerCase().includes(search.value.toLowerCase()));
-      for(const repository of visible){const option=document.createElement('option');option.value=repository.full_name;option.textContent=repository.full_name+(repository.private?' · 私有':'');select.append(option)}
+      for(const repository of visible){const option=document.createElement('option');option.value=repository.full_name;option.textContent=repository.full_name+(repository.private?lfT(' · 私有',' · Private'):'');select.append(option)}
       empty.hidden=visible.length>0;
     };
     search.oninput=filter;

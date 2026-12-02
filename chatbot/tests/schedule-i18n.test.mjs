@@ -29,7 +29,7 @@ test('schedule timing and source labels follow the selected language', () => {
 
 test('latest execution actions keep IDs and follow language', () => {
   const action = code.slice(code.indexOf('function scheduleLatestExecutionAction('), code.indexOf('function openScheduleLatestExecution('));
-  for (const [language, expected] of [['en', 'View live execution ↗'], ['zh', '查看实时执行 ↗']]) {
+  for (const [language, expected] of [['en', 'View live run ↗'], ['zh', '查看实时执行 ↗']]) {
     const fn = runInNewContext(`${action}\nscheduleLatestExecutionAction`, {
       lfT: (zh, en) => language === 'en' ? en : zh,
       scheduleJobRunning: job => job.lastStatus === 'running', knownTime: value => value ? new Date(value) : null,
@@ -339,7 +339,7 @@ test('scheduled task rows localize labels and preserve task names', () => {
   render(list, [{ id: '1', name: '保存', skipDispatch: true, sessionMode: 'fixed' }], 'assistant', true);
   expect(list.querySelector('.schedule-job-main').title).toBe('Edit AI scheduled task');
   expect(list.querySelector('[data-i18n-skip]').textContent).toBe('保存');
-  expect(list.textContent).toContain('Same session');
+  expect(list.textContent).toContain('Same conversation');
   expect(list.textContent).toContain('Not yet run');
   expect(list.querySelector('[data-run-schedule]').textContent).toBe('Run now');
   dom.window.close();

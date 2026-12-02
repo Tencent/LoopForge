@@ -100,13 +100,19 @@
   // labelled with the asset name it shows).
   const dataAttr = (el, name) => !!el.closest(DATA_SEL) || (el.getAttribute('data-i18n-data-attrs') || '').split(/\s+/).includes(name);
   const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const fragments = Object.keys(dict).filter(k => k.length > 1).sort((a, b) => b.length - a.length);
+  // Keys in LF_I18N_WHOLE_EN translate only whole text nodes; they are excluded
+  // from the fragment passes so short labels never collide inside longer
+  // sentences or user-typed names.
+  const wholeOnly = new Set(Object.keys(window.LF_I18N_WHOLE_EN || {}));
+  const fragments = Object.keys(dict).filter(k => k.length > 1 && !wholeOnly.has(k)).sort((a, b) => b.length - a.length);
   const fragmentRE = fragments.length ? new RegExp('(?<![\\u3400-\\u9fff])(?:' + fragments.map(escape).join('|') + ')(?![\\u3400-\\u9fff])', 'g') : null;
   const sentences = fragments.filter(k => k.length >= 6 && HAN.test(k));
   const sentenceRE = sentences.length ? new RegExp(sentences.map(escape).join('|'), 'g') : null;
   const punct = [[/，/g, ', '], [/。/g, '. '], [/：/g, ': '], [/；/g, '; '], [/、/g, ', '], [/！/g, '! '], [/？/g, '? '], [/（/g, ' ('], [/）/g, ') '], [/「|」/g, '"'], [/『|』/g, '"']];
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const UNITS = {次: ['time', 'times'], 步: ['step', 'steps'], 轮: ['round', 'rounds'], 项: ['item', 'items'], 个: ['', ''], 台: ['', ''], 条: ['', ''], 篇: ['doc', 'docs']};
+  // 1.5万 → 15k, 2亿 → 200M (number-scale words keep the digits readable).
+  const trimmedScale = v => (Number.isInteger(v) ? String(v) : String(Math.round(v * 10) / 10));
   // Translate counted nouns before a fragment such as 个任务 can hide the number.
   // Only a count that stands apart from other Chinese text is UI copy ("3 个模型",
   // "每 10 次"). One inside a name such as "每 2 次重试的修复 LOOP（3 个模型）" is
@@ -132,7 +138,38 @@
     [/共\s*(\d+)\s*(?=[A-Za-z])/g, '$1 '],
     [/Last\s*1\s*times?\s*·\s*/g, 'Last run · '],
     [/共\s*(\d+)\s*(条|个|项)/g, (_, n) => `${n} ${Number(n) === 1 ? 'item' : 'items'}`],
-    [/(\d{4}-\d{2}-\d{2})\s*至\s*(\d{4}-\d{2}-\d{2})/g, '$1 – $2'],
+    [/每\s*(\d+)\s*(天|小时|分钟|秒钟?|d|h|min|s)(?![\u3400-\u9fff])/g, (_, n, u) => 'Every ' + n + {天: 'd', 小时: 'h', 分钟: ' min', 秒: ' s', 秒钟: ' s', d: 'd', h: 'h', min: ' min', s: ' s'}[u]],
+  [/第\s*(\d+)\s*页/g, 'Page $1'],
+  [/第\s*(\d+)\s*\/\s*(\d+)\s*页/g, 'Page $1 / $2'],
+  [/第\s*(\d+)\s*步\s*，\s*共\s*(\d+)\s*步/g, 'Step $1 of $2'],
+  [/已移动?到第\s*(\d+)\s*位/g, 'Moved to position $1'],
+  [/等\s*(\d+)\s*(个|种|项|条|份)?(?![\u3400-\u9fff])/g, (_, n) => ` and ${n} more`],
+  [/共\s*(\d+)\s*个\s*(?=[A-Za-z])/g, '$1 '],
+  [/由\s*(.+?)\s*分享/g, 'Shared by $1'],
+  [/行\s*(\d+)/g, 'Line $1'],
+  [/列\s*(\d+)/g, 'Column $1'],
+  [/占\s*(\d+(?:\.\d+)?)\s*%/g, 'of $1%'],
+  [/(\d+)\s*人(?![\u3400-\u9fff])/g, '$1 people'],
+  [/(\d+)\s*行(?![\u3400-\u9fff])/g, '$1 lines'],
+  [/(\d+)\s*字(?![\u3400-\u9fff])/g, '$1 chars'],
+  [/从(?=\s)/g, 'from '],
+  [/在(?=\s)/g, 'in '],
+  [/(\d+)\s*秒前(?![\u3400-\u9fff])/g, '$1s ago'],
+  [/(\d+)\s*分钟前(?![\u3400-\u9fff])/g, '$1 min ago'],
+  [/(\d+)\s*小时前(?![\u3400-\u9fff])/g, '$1 h ago'],
+  [/(\d+)\s*天前(?![\u3400-\u9fff])/g, '$1 d ago'],
+  [/(\d+(?:\.\d+)?)\s*亿(?![\u3400-\u9fff])/g, (_, n) => trimmedScale(parseFloat(n) * 100) + 'M'],
+  [/(\d+(?:\.\d+)?)\s*万(?![\u3400-\u9fff])/g, (_, n) => trimmedScale(parseFloat(n) * 10) + 'k'],
+  [/(\d+)\s*小时(?![\u3400-\u9fff])/g, '$1 h'],
+  [/(\d+)\s*分钟(?![\u3400-\u9fff])/g, '$1 min'],
+  [/(\d+)\s*秒钟?(?![\u3400-\u9fff])/g, '$1 s'],
+  [/(\d+)\s*天(?![\u3400-\u9fff])/g, '$1 d'],
+  [/(\d+)\s*周(?![\u3400-\u9fff])/g, '$1 wk'],
+  [/^(天|小时|分钟|秒)$/g, m => ({天: 'd', 小时: 'h', 分钟: 'min', 秒: 's'})[m]],
+  [/^(次|步|轮|项|个|台|条|篇)$/g, m => ({次: 'runs', 步: 'steps', 轮: 'rounds', 项: 'items', 个: '', 台: 'machines', 条: 'rows', 篇: 'docs'})[m]],
+  [/^(每|共|第|近|行|等|按|占|人|月|该|看)$/, m => ({每: 'Every ', 共: 'Total ', 第: '#', 近: 'Last ', 行: 'lines', 等: '…', 按: 'by ', 占: 'of ', 人: 'people', 月: 'month', 该: 'this ', 看: 'View '})[m]],
+  [/^(的|已|位|去)$/, ''],
+  [/(\d{4}-\d{2}-\d{2})\s*至\s*(\d{4}-\d{2}-\d{2})/g, '$1 – $2'],
     [/(\d+(?:\.\d+)?)\s*(次|步|轮|项|个|台|条|篇)(?![\u3400-\u9fff])/g, (_, n, u) => {
       const word = UNITS[u][Number(n) === 1 ? 0 : 1];
       return word ? `${n} ${word}` : n;
@@ -223,6 +260,11 @@
   function skipped(el) {
     return !el || SKIP.has(el.tagName) || (el.closest && el.closest(SKIP_SEL));
   }
+  function translateExact(text) {
+    const trimmed = text && text.trim();
+    return trimmed && Object.prototype.hasOwnProperty.call(dict, trimmed) ? text.replace(trimmed, dict[trimmed]) : text;
+  }
+
   // Static overrides apply only to the initial text, not later dynamic values
   // (which may contain names or other user data).
   const staticSources = new WeakMap();
@@ -234,7 +276,7 @@
     const staticEnglish = parent.getAttribute('data-i18n-static-en');
     if (staticEnglish !== null && !staticSources.has(parent)) staticSources.set(parent, text);
     const next = staticEnglish !== null ? (text === staticSources.get(parent) ? staticEnglish : text)
-      : parent.closest(DATA_SEL) ? text
+      : parent.closest(DATA_SEL) ? translateExact(text)
       : inline && Object.hasOwn(inline, text) ? inline[text] : translate(text);
     if (next !== node.nodeValue) node.nodeValue = next;
   }

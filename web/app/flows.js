@@ -907,7 +907,7 @@ function renderAgentPresets(){
   host.dataset.ready='1';
   const current=state.agentCreatePreset||'blank';
   const card=(id,icon,name,desc)=>`<button type="button" class="as-preset ${id===current?'active':''}" data-agent-preset="${id}" aria-pressed="${id===current?'true':'false'}"><span class="as-preset-icon">${icon}</span><b>${name}</b><small>${desc}</small></button>`;
-  const presetIcon=p=>({'developer':'码','reviewer':'审','tester':'测','coordinator':'交'})[p.id]||'角';
+  const presetIcon=p=>({'developer':lfT('码','D'),'reviewer':lfT('审','R'),'tester':lfT('测','T'),'coordinator':lfT('交','M')})[p.id]||lfT('角','A');
   host.innerHTML=`<div class="as-presets agent-start-grid">${card('blank','空','空白','只填名称和模型，其余创建后再补')}${agentPresets.map(p=>card(p.id,presetIcon(p),p.name,p.desc)).join('')}</div>`;
   host.querySelectorAll('[data-agent-preset]').forEach(button=>button.onclick=()=>applyAgentPreset(button.dataset.agentPreset));
 }
@@ -1267,7 +1267,7 @@ function clearedRoutingSummary(n,conditioned){
   const parts=[];
   if(conditioned.length)parts.push(`${conditioned.length} 条分支条件`);
   if(n.defaultTarget)parts.push('默认分支');
-  return parts.join('和');
+  return parts.join(lfT('和',' and '));
 }
 function confirmRepositoryScopeSwitch(n,conditioned){
   return afConfirm({title:'切换到每个代码仓库？',message:`仓库级脚本不能按路由标签或 JSON 产物选路，切换后会清除该节点的${clearedRoutingSummary(n,conditioned)}。`,danger:true,confirmText:'清除并切换',cancelText:'保持当前范围'});

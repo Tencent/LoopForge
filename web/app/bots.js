@@ -47,7 +47,7 @@ function botStatusBadge(status){return botBadge(botStatusLabel(status),botStatus
 function botHealthBadge(health){return botBadge(botHealthLabel(health),({ready:'success',error:'error',awaiting_authorization:'warn'})[health]||'neutral',false,health||'unchecked')}
 function botEnabledBadge(enabled){return botBadge(enabled?'已启用':'已停用',enabled?'success':'neutral',false)}
 function botTenantBadge(state){const [label,tone]=BOT_TENANT[state]||BOT_TENANT.awaiting_confirmation;return botBadge(label,tone,false,state)}
-function botConnectionBadge(connection){const [label,tone]=BOT_CONNECTION[connection]||[connection,'neutral'];return botBadge('对话连接 · '+label,tone,BOT_LIVE_STATES.includes(connection),connection)}
+function botConnectionBadge(connection){const [label,tone]=BOT_CONNECTION[connection]||[connection,'neutral'];return botBadge(lfT('对话连接 · ','Chat connection · ')+label,tone,BOT_LIVE_STATES.includes(connection),connection)}
 function botMessageBadge(status){const [label,tone]=BOT_MESSAGE[status]||[status,'neutral'];return botBadge(label,tone,BOT_LIVE_STATES.includes(status),status)}
 function botBusyLabel(action,icon,label,busyLabel){return botUI.busy&&botUI.busyAction===action?`<span class="bot-icon bot-spin" data-bot-icon="spinner" aria-hidden="true"></span>${busyLabel}`:`${icon?botIcon(icon):''}${label}`}
 
@@ -476,7 +476,7 @@ function bindBotEditor(host){
    catch(e){
     if(e.code!=='pending_deliveries')throw e;
     // Queued notifications of the previous recipient need an explicit choice.
-    const action=await afConfirm({title:'原接收人还有待发通知',message:e.message+'。改发后这些通知会发给新接收人。',confirmText:'改发到新接收人',cancelText:'不改发'})?'migrate':await afConfirm({danger:true,title:'取消待发通知',message:'不改发时，原接收人的待发通知会被取消，并在发送记录中注明原因。',confirmText:'取消这些通知并切换',cancelText:'返回'})?'cancel':'';
+    const action=await afConfirm({title:'原接收人还有待发通知',message:e.message+lfT('。改发后这些通知会发给新接收人。',' Forward these notifications to the new recipient.'),confirmText:'改发到新接收人',cancelText:'不改发'})?'migrate':await afConfirm({danger:true,title:'取消待发通知',message:'不改发时，原接收人的待发通知会被取消，并在发送记录中注明原因。',confirmText:'取消这些通知并切换',cancelText:'返回'})?'cancel':'';
     if(!action)return;
     saved=await put(action);
    }

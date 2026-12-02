@@ -79,14 +79,14 @@ function scheduleLatestExecutionAction(job){
   const running=scheduleJobRunning(job);
   const sessionId=String(job.lastSessionId||'').trim();
   if(running&&sessionId){
-    return {kind:'session',sessionId,projectId:job.projectId,label:lfT('查看实时执行 ↗','View live execution ↗'),tone:'info'};
+    return {kind:'session',sessionId,projectId:job.projectId,label:lfT('查看实时执行 ↗','View live run ↗'),tone:'info'};
   }
   if(sessionId&&!job.lastSessionGone){
     const failed=job.lastStatus==='failed';
-    return {kind:'session',sessionId,projectId:job.projectId,label:failed?lfT('查看失败会话 ↗','View failed session ↗'):lfT('查看最近执行 ↗','View latest execution ↗'),tone:failed?'error':'success'};
+    return {kind:'session',sessionId,projectId:job.projectId,label:failed?lfT('查看失败会话 ↗','View failed conversation ↗'):lfT('查看最近执行 ↗','View latest run ↗'),tone:failed?'error':'success'};
   }
   if(knownTime(job.lastRunAt)||running){
-    return {kind:'executions',jobId:job.id,label:!running&&job.lastSessionGone?lfT('执行记录（会话已清理）','Execution history (session removed)'):lfT('查看执行记录','View execution history'),tone:'neutral'};
+    return {kind:'executions',jobId:job.id,label:!running&&job.lastSessionGone?lfT('执行记录（会话已清理）','Run history (session cleaned up)'):lfT('查看执行记录','View run history'),tone:'neutral'};
   }
   return null;
 }
@@ -115,7 +115,7 @@ function renderScheduleLatestExecBar(job){
   host.hidden=false;
   const canRun=state.data.schedulerEnabled!==false;
   if(!job?.id){
-    host.innerHTML=`<div class="schedule-latest-exec-head"><div class="schedule-latest-exec-meta"><b>${lfT('最近一次执行','Latest execution')}</b><span class="hui-badge" data-size="sm" data-tone="neutral"><span class="hui-badge-label">${lfT('尚未执行','Not yet executed')}</span></span><span>${lfT('仅保存不会马上执行，首次按所选周期计时；要马上试跑请点底部「保存并立即执行」','Saving alone will not run the task immediately. The first run follows the selected interval; choose “Save and run now” below to try it immediately.')}</span></div></div>`;
+    host.innerHTML=`<div class="schedule-latest-exec-head"><div class="schedule-latest-exec-meta"><b>${lfT('最近一次执行','Latest run')}</b><span class="hui-badge" data-size="sm" data-tone="neutral"><span class="hui-badge-label">${lfT('尚未执行','Not yet executed')}</span></span><span>${lfT('仅保存不会马上执行，首次按所选周期计时；要马上试跑请点底部「保存并立即执行」','Saving alone will not run the task immediately. The first run follows the selected interval; choose “Save and run now” below to try it immediately.')}</span></div></div>`;
     return;
   }
   const running=scheduleJobRunning(job);
@@ -124,13 +124,13 @@ function renderScheduleLatestExecBar(job){
     :`<span class="hui-badge" data-size="sm" data-tone="neutral"><span class="hui-badge-label" data-i18n-data>${escapeHTML(job.lastStatus||lfT('尚未运行','Not yet run'))}</span></span>`;
   const lastRunAt=knownTime(job.lastRunAt);
   const when=lastRunAt?lastRunAt.toLocaleString():'';
-  const summary=running?lfT('正在服务端执行，会话就绪后可直接点击跳转实时观看。','Running on the server. Open the session to watch live when it is ready.'):(job.lastError||job.lastAssistantMessage||'');
+  const summary=running?lfT('正在服务端执行，会话就绪后可直接点击跳转实时观看。','Running on the server. Once the conversation is ready, click to watch it live.'):(job.lastError||job.lastAssistantMessage||'');
   const action=scheduleLatestExecutionAction(job);
   const jumpBtn=action
     ?`<button type="button" class="button ghost small schedule-latest-btn" data-tone="${escapeHTML(action.tone)}" data-modal-jump-latest="${escapeHTML(job.id)}">${escapeHTML(action.label)}</button>`
     :'';
   const runBtn=`<button type="button" class="button ghost small" data-modal-run-schedule="${escapeHTML(job.id)}" ${running||!canRun?'disabled':''}>${running?lfT('运行中…','Running…'):lfT('立即执行一次','Run once now')}</button>`;
-  host.innerHTML=`<div class="schedule-latest-exec-head"><div class="schedule-latest-exec-meta"><b>${lfT('最近一次执行','Latest execution')}</b>${badge}${when?`<span>${escapeHTML(when)}</span>`:''}${scheduleNextRunHTML(job)}</div><div class="schedule-latest-exec-actions">${runBtn}${jumpBtn}</div></div>${summary?`<p class="schedule-latest-exec-summary${job.lastStatus==='failed'?' is-error':''}"${running?'':(job.lastError?' data-i18n-data':' data-i18n-skip')}>${escapeHTML(String(summary).slice(0,220))}</p>`:''}`;
+  host.innerHTML=`<div class="schedule-latest-exec-head"><div class="schedule-latest-exec-meta"><b>${lfT('最近一次执行','Latest run')}</b>${badge}${when?`<span>${escapeHTML(when)}</span>`:''}${scheduleNextRunHTML(job)}</div><div class="schedule-latest-exec-actions">${runBtn}${jumpBtn}</div></div>${summary?`<p class="schedule-latest-exec-summary${job.lastStatus==='failed'?' is-error':''}"${running?'':(job.lastError?' data-i18n-data':' data-i18n-skip')}>${escapeHTML(String(summary).slice(0,220))}</p>`:''}`;
   window.AgentFlowHarnessIcons?.hydrate(host);
   const runEl=host.querySelector('[data-modal-run-schedule]');
   if(runEl)runEl.onclick=()=>{
@@ -848,7 +848,7 @@ function renderScheduleJobList(list,jobs,kind,canRun){
     const status=scheduleJobStatusText(j)?`${lfT('，',', ')}${scheduleJobStatusHTML(j)}`:'';
     const runDisabled=running||!canRun;
     const runTitle=running?lfT('任务正在服务端运行，关闭页面不会中断','Running on the server; closing this page will not interrupt it'):(canRun?'':lfT('本实例未启用 scheduler','Scheduler is not enabled on this instance'));
-    const session=assistant&&j.sessionMode==='fixed'?lfT(' · 同一会话',' · Same session'):'';
+    const session=assistant&&j.sessionMode==='fixed'?lfT(' · 同一会话',' · Same conversation'):'';
     const latestAction=assistant?scheduleLatestExecutionAction(j):null;
     const latestBtn=latestAction?`<button type="button" class="button ghost small schedule-latest-btn" data-tone="${escapeHTML(latestAction.tone)}" data-open-latest-schedule="${escapeHTML(j.id)}">${escapeHTML(latestAction.label)}</button>`:'';
     return `<div class="schedule-job-item${running?' is-running':''}${assistant&&!j.enabled?' is-paused':''}"><div class="schedule-job-row"><button type="button" class="schedule-job-main" data-edit-schedule="${escapeHTML(j.id)}" title="${assistant?lfT('编辑 AI 定时任务','Edit AI scheduled task'):lfT('编辑触发配置','Edit trigger configuration')}"><b><span class="schedule-kind-tag ${assistant?'is-assistant':'is-dispatch'}">${kind}</span>${scheduleUserTextHTML(j.name)}</b>${sharedScheduleRowInfo(j)}<span>${escapeHTML(scheduleJobTimingLabel(j))}${assistant?'':` · ${j.enabled?lfT('已启用','Enabled'):lfT('已停用','Disabled')}`}${assistant?session:lfT(` · 单次最多 ${escapeHTML(j.maxDispatch||10)} 个需求`,` · Up to ${escapeHTML(j.maxDispatch||10)} requirements per run`)}${running?lfT(' · 正在运行',' · Running'):''}</span><small class="${running?'schedule-run-live':''}">${(j.lastRunAt&&!String(j.lastRunAt).startsWith('0001-'))||running?`${lfT('最近：','Last run: ')}${new Date(j.lastRunAt||Date.now()).toLocaleString()}${extra}${status}`:lfT('尚未运行','Not yet run')}${scheduleNextRunSuffix(j)}</small></button>${sharedScheduleRowAction(j)}${latestBtn}${assistant?scheduleEnabledSwitchHTML(j):''}<button type="button" class="button ghost small" data-run-schedule="${escapeHTML(j.id)}" ${runDisabled?'disabled':''} ${runTitle?`title="${escapeHTML(runTitle)}"`:''}>${running?lfT('运行中…','Running…'):lfT('立即运行','Run now')}</button>${scheduleRowMenuHTML(j)}</div>${assistant?'':scheduleBlockerHTML(j)}</div>`;
@@ -1062,7 +1062,7 @@ async function runScheduleJob(id,{openAfterRun=false,stayInModal=false}={}){
         return;
       }
     }
-    toast(stayInModal&&saved?.lastSessionId?lfT('已启动执行，可点击上方「查看实时执行 ↗」跳转','Execution started. Select “View live execution ↗” above to open it.'):lfT('已在服务端启动，关闭页面不会中断','Execution started on the server and will continue if you close the page'));
+    toast(stayInModal&&saved?.lastSessionId?lfT('已启动执行，可点击上方「查看实时执行 ↗」跳转','Execution started. Select “View live run ↗” above to open it.'):lfT('已在服务端启动，关闭页面不会中断','Execution started on the server and will continue if you close the page'));
   }catch(err){
     pendingScheduleAutoOpen.delete(id);
     toast(err.message,'err');

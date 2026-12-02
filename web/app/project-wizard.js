@@ -88,7 +88,7 @@ async function projectWizardCreate(){
   const value=buildProjectPayload(clone(d),{id:ident.id,key:ident.key,defaultRepositoryId:''});
   const invalid=validateProjectPayload(value,{creating:true,projects,workflows:state.data.workflows||[]});
   if(invalid)return projectWizardFail(invalid.field==='id'||invalid.field==='key'?'无法根据名称生成可用的项目标识，请换个名称重试':invalid.message,['name','workflowId','ownerId'].includes(invalid.field)?invalid.field:'');
-  const stored=await projectWizardRequest(()=>persistProject(value,'POST'),'创建失败，可修改项目名称后重试：');
+  const stored=await projectWizardRequest(()=>persistProject(value,'POST'),lfT('创建失败，可修改项目名称后重试：','Creation failed; change the project name and retry: '));
   if(!stored||projectWizard!==w)return false;
   w.projectId=stored.id||value.id;
   if(!state.projectFilter){state.projectFilter=w.projectId;rememberActiveProject(w.projectId)}
@@ -111,7 +111,7 @@ async function projectWizardAddRepo(){
     const saved=await api('/api/repositories',{method:'POST',body:JSON.stringify(payload)});
     const list=state.data.repositories||(state.data.repositories=[]),ri=list.findIndex(r=>r.id===saved.id);
     if(ri>=0)list[ri]=saved;else list.push(saved);
-    if(makeDefault){try{await saveProjectDefaultRepository(project,saved.id)}catch(err){defaultError='仓库已保存，设为默认失败：'+err.message}}
+    if(makeDefault){try{await saveProjectDefaultRepository(project,saved.id)}catch(err){defaultError=lfT('仓库已保存，设为默认失败：','Repository saved; setting as default failed: ')+err.message}}
     return saved;
   });
   if(!repo||projectWizard!==w)return false;
@@ -135,7 +135,7 @@ async function projectWizardRemoveRepo(repoId){
       const next=projectWizardRepos()[0];
       if(next){
         try{await saveProjectDefaultRepository(project,next.id);notice+=`，已将「${next.name||next.gongfengProjectId||next.id}」设为默认仓库`}
-        catch(err){notice+='，设置新的默认仓库失败：'+err.message;tone='err'}
+        catch(err){notice+=lfT('，设置新的默认仓库失败：',' Setting the new default repository failed: ')+err.message;tone='err'}
       }
     }
     return true;

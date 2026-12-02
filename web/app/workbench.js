@@ -194,7 +194,7 @@ function credentialCatalogError(models){
 function credentialCatalogEffortSummary(model){
   if(model.reasoningEfforts)return model.reasoningEfforts.join(' / ')||'仅使用默认';
   if(!model.discoveredReasoningEfforts)return '自动';
-  return '自动 · '+(model.discoveredReasoningEfforts.join(' / ')||'仅使用默认');
+  return lfT('自动 · ','Auto · ')+(model.discoveredReasoningEfforts.join(' / ')||lfT('仅使用默认','use defaults only'));
 }
 function credentialCatalogEffortHTML(model,engine){
   const available=credentialEffortCatalogs?.[engine==='claude-code'?'claude':engine]?.efforts||[];
@@ -475,7 +475,7 @@ function applyCredentialCatalogProbe(catalog){
   closeCredentialCatalogProbe(catalog);
   credentialCatalogChanged(catalog);
   const skipped=added.length-Math.min(added.length,room);
-  const message=`模型目录已更新：新增 ${Math.min(added.length,room)} 个，移除 ${removed} 个${skipped?`，超出上限未加入 ${skipped} 个`:''}，保存后生效`;
+  const message=lfT(`模型目录已更新：新增 ${Math.min(added.length,room)} 个，移除 ${removed} 个${skipped?`，超出上限未加入 ${skipped} 个`:''}${lfT('，保存后生效','; takes effect after saving')}`, `Model catalog updated: ${Math.min(added.length,room)} added, ${removed} removed${skipped?`, ${skipped} over the limit not added`:''}; takes effect after saving`);
   announceCredentialCatalog(catalog,message);
   toast(message,skipped?'err':'ok');
   catalog.querySelector('[data-catalog-act="probe"]')?.focus({preventScroll:true});
@@ -682,8 +682,8 @@ const GIT_TOKEN_REPLACE_HINT='保存后替换当前的令牌，对下一次任�
 function credentialAgo(at){
   const seconds=Math.max(0,Math.round((Date.now()-at)/1000));
   if(seconds<60)return '刚刚';
-  if(seconds<3600)return `${Math.floor(seconds/60)} 分钟前`;
-  if(seconds<86400)return `${Math.floor(seconds/3600)} 小时前`;
+  if(seconds<3600)return lfT(`${Math.floor(seconds/60)} 分钟前`, `${Math.floor(seconds/60)} min ago`);
+  if(seconds<86400)return lfT(`${Math.floor(seconds/3600)} 小时前`, `${Math.floor(seconds/3600)} h ago`);
   return `${Math.floor(seconds/86400)} 天前`;
 }
 function gitTokenDetailHTML(kind,user){
@@ -2497,7 +2497,7 @@ function renderUserProfilePopover() {
           await api('/api/auth/logout', {method: 'POST'});
           location.replace('/login.html');
         } catch (err) {
-          toast('退出登录失败: ' + err.message, 'err');
+          toast(lfT('退出登录失败: ','Logout failed: ') + err.message, 'err');
         }
       };
     }

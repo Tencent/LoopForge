@@ -267,7 +267,7 @@ function renderRoomResources(room) {
   const workflows = roomWorkflowChoices();
   host.innerHTML = [
     roomResGroup('成员', members.length, members.length
-      ? members.map(m => `<div class="room-res-item static"><span class="room-res-text"><b>${escapeHTML(m.name || ('用户 ' + m.userId))}<span class="room-member-tag">${escapeHTML(roomMemberRoleLabel(m.role))}</span></b></span></div>`).join('')
+      ? members.map(m => `<div class="room-res-item static"><span class="room-res-text"><b>${escapeHTML(m.name || (lfT('用户 ','User ') + m.userId))}<span class="room-member-tag">${escapeHTML(roomMemberRoleLabel(m.role))}</span></b></span></div>`).join('')
       : '<div class="room-res-more">这个项目还没有其他成员</div>'),
     roomResGroup('LOOP', workflows.length, workflows.length
       ? `<input id="roomSOPSearch" class="room-sop-search" type="search" placeholder="搜索要派发的 LOOP" value="${escapeHTML(roomState().sopQuery || '')}"><div id="roomSOPList"></div>`
@@ -300,7 +300,7 @@ function fillRoomSOPList() {
     ? `<button type="button" class="room-res-more room-res-expand" data-room-sop-expand="${rs.sopExpanded ? 'collapse' : 'expand'}">${rs.sopExpanded ? '收起' : '展开其余 ' + hidden + ' 条'}</button>`
     : '';
   list.innerHTML = (shown.length
-    ? shown.map(w => roomResItem('≡', 'sop', roomWorkflowLabel(w), (w.nodes || []).length ? (w.nodes.length + ' 个节点') : '点选后进入建单', w.id)).join('')
+    ? shown.map(w => roomResItem('≡', 'sop', roomWorkflowLabel(w), (w.nodes || []).length ? (w.nodes.length + lfT(' 个节点',' nodes')) : '点选后进入建单', w.id)).join('')
     : '<div class="room-res-more">没有匹配的 LOOP</div>')
     + toggle;
   list.querySelectorAll('[data-room-pick]').forEach(button => {
@@ -498,12 +498,12 @@ function roomMentionItems(query, targetsOnly) {
   const wantSOP = targetsOnly || roomState().mode === 'issue';
   if (wantSOP) {
     roomWorkflowChoices().forEach(w => {
-      if (hit(w.name, w.id)) items.push({kind: 'sop', id: w.id, name: roomWorkflowLabel(w), sub: (w.nodes || []).length ? w.nodes.length + ' 个步骤，派发后立即运行' : '派发后立即运行'});
+      if (hit(w.name, w.id)) items.push({kind: 'sop', id: w.id, name: roomWorkflowLabel(w), sub: (w.nodes || []).length ? w.nodes.length + lfT(' 个步骤，派发后立即运行',' steps; runs right after dispatch') : '派发后立即运行'});
     });
   }
   if (!targetsOnly) {
     (activeRoom()?.members || []).forEach(m => {
-      if (hit(m.name)) items.push({kind: 'member', id: String(m.userId), name: m.name || '用户 ' + m.userId, sub: roomMemberRoleLabel(m.role)});
+      if (hit(m.name)) items.push({kind: 'member', id: String(m.userId), name: m.name || lfT('用户 ','User ') + m.userId, sub: roomMemberRoleLabel(m.role)});
     });
   }
   return items.slice(0, 40);

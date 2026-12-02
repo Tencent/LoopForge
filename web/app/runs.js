@@ -1063,7 +1063,7 @@ function knowledgeArtifactCitations(event){
   if(read?.warning)parts.push(`<span>提示：</span><span data-i18n-data>${escapeHTML(read.warning)}</span>`);
   const markers=[...(readId?[`[[knowledge:${readId}]]`]:[]),...evidences.map(ev=>`[[knowledge:${ev.id}]]`)];
   const artifacts=markers.length?(state.activeRun?.artifacts||[]).filter(a=>a.nodeId===event.nodeId && a.attempt===event.attributes.attempt && markers.some(m=>a.content?.includes(m))):[];
-  if(artifacts.length)parts.push('产物已引用 · '+artifacts.map(a=>escapeHTML(a.name)).join('、'));
+  if(artifacts.length)parts.push(lfT('产物已引用 · ','Artifacts referenced · ')+artifacts.map(a=>escapeHTML(a.name)).join('、'));
   return parts.length?parts.map(p=>`<p>${p}</p>`).join(''):'';
 }
 const RUN_TRACE_TITLES={
@@ -1308,7 +1308,7 @@ function gateResultCardHTML(nr,nodeType,wf,node){
     // gate.reason ("任务已完成") must not mask it.
     const agentOwnsFailure=gate.decision==='fail'||gate.decision==='rework';
     const reason=agentOwnsFailure?(gate.reason||nr.error||'未提供'):(nr.error||'未提供');
-    const terminalNote=agentOwnsFailure?'':`<strong>Agent 终态</strong><p>${gate.decision==='pass'?'pass：Agent 认为任务已完成，但节点客观校验未通过':'Agent 提交了 '+escapeHTML(gate.decision||'未知终态')+'，节点随后失败'}</p>`;
+    const terminalNote=agentOwnsFailure?'':`<strong>${lfT('Agent 终态','Agent final state')}</strong><p>${gate.decision==='pass'?lfT('pass：Agent 认为任务已完成，但节点客观校验未通过','pass: the agent judged the task complete, but the node objective check failed'):lfT('Agent 提交了 ','The agent submitted ')+escapeHTML(gate.decision||lfT('未知终态','an unknown final state'))+lfT('，节点随后失败','; the node failed afterwards')}</p>`;
     return `<div class="node-error"><b>执行失败</b><div class="node-error-detail"><strong>失败原因</strong><p>${escapeHTML(reason)}</p>${credentialActionHTML(reason)}${terminalNote}${gate.summary?`<strong>摘要</strong><p>${escapeHTML(gate.summary)}</p>`:''}${findings?`<ul>${findings}</ul>`:''}</div></div>`;
   }
   if(nr?.status!=='failed')return '';
@@ -1444,12 +1444,12 @@ function patchRunLive(r){
   }
   const headerStatus=host.querySelector('.run-header-main .status');if(headerStatus){headerStatus.className=`status ${runDisplayStatusClass(r)}`;headerStatus.textContent=runDisplayStatus(r)}
   const progress=runProgress(r),bar=host.querySelector('.run-progress.large i'),pct=host.querySelector('.run-progress-pct'),count=host.querySelector('.run-progress-cell>b');
-  if(bar)bar.style.width=progress.pct+'%';if(pct)pct.textContent=progress.pct+'% 已完成';if(count)count.textContent=`${progress.done} / ${progress.total} 节点已结束`;
+  if(bar)bar.style.width=progress.pct+'%';if(pct)pct.textContent=progress.pct+lfT('% 已完成','% completed');if(count)count.textContent=`${progress.done} / ${progress.total} 节点已结束`;
   host.querySelectorAll('[data-run-node]').forEach(btn=>{
     const n=r.nodes?.[btn.dataset.runNode]||{},small=btn.querySelector('small');
     const gv=graphNodeView(r,btn.dataset.runNode);
     btn.className=`graph-node ${gv.cls} ${state.selectedRunNode===btn.dataset.runNode?'selected':''}`;
-    if(small){const extra=(small.textContent.split(' · 上游')[1]);small.textContent=`${gv.text}${extra?` · 上游 ${extra}`:''}`}
+    if(small){const extra=(small.textContent.split(lfT(' · 上游',' · Upstream'))[1]);small.textContent=`${gv.text}${extra?lfT(' · 上游',' · Upstream')+' '+extra:''}`}
     const count=(r.artifacts||[]).filter(a=>a.nodeId===btn.dataset.runNode).length;
     let em=btn.querySelector('em');
     if(count){if(!em){em=document.createElement('em');btn.appendChild(em)}em.textContent=`${count} 产物`}else if(em)em.remove();
