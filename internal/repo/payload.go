@@ -36,22 +36,32 @@ func payloadOne[T any](db *gorm.DB, table, id string) (T, bool) {
 
 // payloadList reads every JSON payload row matching the optional condition.
 func payloadList[T any](db *gorm.DB, table, query string, args ...any) []T {
+	items, _ := readPayloadList[T](db, table, query, args...)
+	return items
+}
+
+func readPayloadList[T any](db *gorm.DB, table, query string, args ...any) ([]T, error) {
 	q := db.Table(table)
 	if query != "" {
 		q = q.Where(query, args...)
 	}
 	var rows []payloadRow
-	if q.Find(&rows).Error != nil {
-		return []T{}
+	if err := q.Find(&rows).Error; err != nil {
+		return []T{}, err
 	}
 	out := make([]T, 0, len(rows))
+	var decodeErr error
 	for _, row := range rows {
 		var item T
-		if json.Unmarshal(row.Payload, &item) == nil {
-			out = append(out, item)
+		if err := json.Unmarshal(row.Payload, &item); err != nil {
+			if decodeErr == nil {
+				decodeErr = fmt.Errorf("decode %s payload %q: %w", table, row.ID, err)
+			}
+			continue
 		}
+		out = append(out, item)
 	}
-	return out
+	return out, decodeErr
 }
 
 // upsert inserts a row, replacing every column when the primary key already

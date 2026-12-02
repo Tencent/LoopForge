@@ -139,11 +139,35 @@ func TestLiveSandboxDockerfilesReadsFrozenSnapshots(t *testing.T) {
 	put("run-live", "FROM old")
 	put("run-no-snapshot", "")
 	put("run-cleaned", "FROM cleaned")
-	if err := s.DB.Model(&runRow{}).Where("id = ?", "run-cleaned").Update("workspace_cleaned_at", time.Now().UTC()).Error; err != nil {
+	put("run-restoring", "FROM restoring")
+	now := time.Now().UTC()
+	if err := s.DB.Model(&runRow{}).Where("id IN ?", []string{"run-cleaned", "run-restoring"}).Update("workspace_cleaned_at", now).Error; err != nil {
 		t.Fatal(err)
 	}
-	got := s.LiveSandboxDockerfiles()
-	if len(got) != 1 || got[0].Content != "FROM old" {
-		t.Fatalf("live snapshot dockerfiles = %+v", got)
+	leaseUntil := now.Add(time.Minute)
+	if err := s.DB.Create(&WorkspaceCheckpoint{RunID: "run-restoring", LeaseUntil: &leaseUntil}).Error; err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.LiveSandboxDockerfiles()
+	contents := make(map[string]bool)
+	for _, dockerfile := range got {
+		contents[dockerfile.Content] = true
+	}
+	if err != nil || len(got) != 2 || !contents["FROM old"] || !contents["FROM restoring"] {
+		t.Fatalf("live snapshot dockerfiles = %+v, error: %v", got, err)
+	}
+}
+
+func TestSandboxDockerfileKeepListsReportReadFailures(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if _, err := s.LiveSandboxDockerfiles(); err == nil {
+		t.Fatal("run Dockerfile read failure must block image reclamation")
+	}
+	if _, err := s.SandboxDockerfiles(); err == nil {
+		t.Fatal("catalog Dockerfile read failure must block image reclamation")
 	}
 }

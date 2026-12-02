@@ -446,6 +446,23 @@ func (r *CatalogRepo) Sandboxes() []domain.SandboxProfile {
 	return profiles
 }
 
+// SandboxDockerfiles reads the catalog for image reclamation. A read or
+// decode error makes the set incomplete and must prevent deletion.
+func (r *CatalogRepo) SandboxDockerfiles() ([]domain.DockerfileDefinition, error) {
+	profiles, err := readPayloadList[domain.SandboxProfile](r.DB, "sandboxes", "")
+	if err != nil {
+		return nil, err
+	}
+	profiles = append(profiles, GenericDockerSandbox())
+	dockerfiles := make([]domain.DockerfileDefinition, 0, len(profiles))
+	for _, profile := range profiles {
+		if spec := domain.RunnerSandbox(profile); spec.Dockerfile != nil {
+			dockerfiles = append(dockerfiles, *spec.Dockerfile)
+		}
+	}
+	return dockerfiles, nil
+}
+
 func (r *CatalogRepo) Sandbox(id string) (domain.SandboxProfile, bool) {
 	isDefault := isDefaultSandboxID(id)
 	if isDefault {

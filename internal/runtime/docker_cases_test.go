@@ -379,24 +379,6 @@ func TestDockerDiscoveryImagesAndBuildHelpers(t *testing.T) {
 	if !dockerObjectGone("No such container", os.ErrNotExist) || dockerObjectGone("", nil) {
 		t.Fatal("docker gone classification")
 	}
-	listed, err := listCachedDockerImages(ctx)
-	if err != nil || len(listed) != 2 {
-		t.Fatalf("listed=%v err=%v", listed, err)
-	}
-	inUse, err := cachedDockerImagesInUse(ctx)
-	if err != nil || len(inUse) != 1 {
-		t.Fatalf("inUse=%v err=%v", inUse, err)
-	}
-	removed, err := reclaimCachedDockerImages(ctx, map[string]struct{}{})
-	if err != nil || removed != 1 {
-		t.Fatalf("removed=%d err=%v", removed, err)
-	}
-	if got := staleCachedDockerImages([]string{"agentflow-img-a", "other"}, map[string]struct{}{}, map[string]struct{}{}); len(got) != 1 {
-		t.Fatalf("stale=%v", got)
-	}
-	if normalizeCachedDockerImageName("agentflow-img-a:latest") != "agentflow-img-a" || normalizeCachedDockerImageName("ubuntu") != "" {
-		t.Fatal("image normalization")
-	}
 	dockerfile := domain.DockerfileDefinition{ID: "../bad", Content: "FROM scratch", Files: map[string]string{"Dockerfile": "ignored", "sub/a": "a"}}
 	dir, err := prepareDockerfileBuildContext(workspace, dockerfile)
 	if err != nil {
@@ -405,10 +387,11 @@ func TestDockerDiscoveryImagesAndBuildHelpers(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "sub", "a")); err != nil {
 		t.Fatal(err)
 	}
-	image, err := ensureDockerImage(ctx, workspace, dockerfile)
-	if err != nil || !strings.HasPrefix(image, dockerCachedImagePrefix) {
+	image, release, err := (dockerImageCache{}).acquire(ctx, workspace, dockerfile)
+	if err != nil || !strings.HasPrefix(image, runnerDockerImagePrefix) {
 		t.Fatalf("image=%q err=%v", image, err)
 	}
+	release()
 	if _, err := createDocker(ctx, "x", workspace, domain.SandboxProfile{}, SandboxRequirements{}, domain.DockerfileDefinition{}); err == nil {
 		t.Fatal("empty dockerfile accepted")
 	}
@@ -444,7 +427,7 @@ func TestDockerArgumentAndErrorBranches(t *testing.T) {
 	if annotateDockerExecError(line, os.ErrInvalid) == os.ErrInvalid {
 		t.Fatal("docker error was not annotated")
 	}
-	if !ephemeralDockerImage(tempDockerImageName("x")) || ephemeralDockerImage(dockerCachedImagePrefix+"x") {
+	if !ephemeralDockerImage(tempDockerImageName("x")) || ephemeralDockerImage(runnerDockerImagePrefix+"x") {
 		t.Fatal("ephemeral image classification")
 	}
 }
@@ -453,9 +436,41 @@ func TestDockerManagerReclaimsCachedImages(t *testing.T) {
 	workspace := t.TempDir()
 	cvRInstallFakeDocker(t, workspace)
 	m := NewManager(workspace)
-	count, err := m.ReclaimCachedDockerImages(context.Background(), nil)
+	m.ConfigureDockerImageCache("owner")
+	peer := NewManager(workspace)
+	peer.ConfigureDockerImageCache("peer")
+	ownerReplica := NewManager(workspace)
+	ownerReplica.ConfigureDockerImageCache("owner")
+	const digest = "0123456789abcdef"
+	stale := m.imageCache.prefix + digest
+	pending := m.imageCache.prefix + "1123456789abcdef"
+	referenced := m.imageCache.prefix + "2123456789abcdef"
+	recipe := domain.DockerfileDefinition{Content: "FROM scratch"}
+	keep := m.imageCache.prefix + dockerImageDigest(recipe)
+	t.Setenv("CVR_DOCKER_CACHE_TAGS", strings.Join([]string{
+		keep, pending, referenced, stale, stale,
+		peer.imageCache.prefix + digest, runnerDockerImagePrefix + digest, legacyDockerImagePrefix + digest,
+	}, "\n"))
+	t.Setenv("CVR_DOCKER_REFERENCED_IMAGE", referenced)
+	logFile := filepath.Join(t.TempDir(), "docker.log")
+	t.Setenv("CVR_DOCKER_IMAGE_LOG", logFile)
+
+	release, err := ownerReplica.imageCache.retain(t.Context(), pending)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	count, err := m.ReclaimCachedDockerImages(t.Context(), []domain.DockerfileDefinition{recipe})
 	if err != nil || count != 1 {
 		t.Fatalf("manager image reclaim=%d err=%v", count, err)
+	}
+	logged, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(logged), "--filter reference="+m.imageCache.prefix+"*:latest") ||
+		!strings.Contains(string(logged), "rmi "+stale+"\n") || strings.Count(string(logged), "\nrmi ") != 1 {
+		t.Fatalf("unexpected image reclamation commands:\n%s", logged)
 	}
 }
 
@@ -585,6 +600,7 @@ func cvRInstallFakeDocker(t *testing.T, workspace string) {
 	script := `#!/bin/sh
 set -eu
 workspace="${CVR_DOCKER_WORKSPACE}"
+if [ -n "${CVR_DOCKER_IMAGE_LOG:-}" ]; then printf '%s\n' "$*" >> "$CVR_DOCKER_IMAGE_LOG"; fi
 if [ "${1-}" = inspect ] && [ "${2-}" = -f ]; then
   printf '/agentflow-cvr\t%s\n' "$workspace"
   exit 0
@@ -596,8 +612,10 @@ case "$*" in
   "inspect --format {{.State.Running}}|{{.Id}}|{{.State.StartedAt}} "*) echo 'true|container-id|now'; exit 0 ;;
   "image inspect --format {{.Config.User}} "*) exit 0 ;;
   "image inspect "*) exit 1 ;;
-  "images --format {{.Repository}} --filter reference=agentflow-img-*"*) printf 'agentflow-img-a:latest\nagentflow-img-b\nagentflow-img-a\n'; exit 0 ;;
-  "ps -a --format {{.Image}}"*) echo agentflow-img-b; exit 0 ;;
+  "images "*) printf '%s\n' "${CVR_DOCKER_CACHE_TAGS:-}"; exit 0 ;;
+  "ps -aq --filter ancestor="*)
+    if [ "$*" = "ps -aq --filter ancestor=${CVR_DOCKER_REFERENCED_IMAGE:-}" ]; then echo id1; fi
+    exit 0 ;;
   "ps -aq --filter "*) echo id1; exit 0 ;;
   "inspect "*) exit 1 ;;
   "exec "*) echo /workspace; exit 0 ;;

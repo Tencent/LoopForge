@@ -569,34 +569,40 @@ func (r *RunsRepo) SupersededIssueRunIDs(issueID, keepRunID string) []string {
 // before the restoration can clear the cleanup marker.
 func (r *RunsRepo) LiveSandboxRunIDs() []string {
 	var ids []string
-	leased := r.DB.Model(&WorkspaceCheckpoint{}).Select("run_id").Where("lease_until > ?", time.Now().UTC())
-	if err := r.DB.Model(&runRow{}).Select("id").Where("workspace_cleaned_at IS NULL OR id IN (?)", leased).Pluck("id", &ids).Error; err != nil {
+	if err := r.liveSandboxRuns().Pluck("id", &ids).Error; err != nil {
 		return nil
 	}
 	return ids
 }
 
+func (r *RunsRepo) liveSandboxRuns() *gorm.DB {
+	leased := r.DB.Model(&WorkspaceCheckpoint{}).Select("run_id").Where("lease_until > ?", time.Now().UTC())
+	return r.DB.Model(&runRow{}).Where("(workspace_cleaned_at IS NULL OR id IN (?))", leased)
+}
+
 // LiveSandboxDockerfiles returns the Dockerfiles frozen into runs that still
 // own a workspace. Their images must outlive catalog edits: once an idle
 // container is discarded, the retry recreates it from the same image.
-func (r *RunsRepo) LiveSandboxDockerfiles() []domain.DockerfileDefinition {
+func (r *RunsRepo) LiveSandboxDockerfiles() ([]domain.DockerfileDefinition, error) {
 	expr := "json_extract(snapshot, '$.sandboxSnapshot.dockerfile')"
 	if r.isMySQL() {
 		expr = "JSON_EXTRACT(snapshot, '$.sandboxSnapshot.dockerfile')"
 	}
 	var raws []string
-	if err := r.DB.Model(&runRow{}).Where("workspace_cleaned_at IS NULL").
-		Where(expr+" IS NOT NULL").Pluck(expr, &raws).Error; err != nil {
-		return nil
+	if err := r.liveSandboxRuns().Where(expr+" IS NOT NULL").Pluck(expr, &raws).Error; err != nil {
+		return nil, err
 	}
 	out := make([]domain.DockerfileDefinition, 0, len(raws))
 	for _, raw := range raws {
 		var dockerfile domain.DockerfileDefinition
-		if json.Unmarshal([]byte(raw), &dockerfile) == nil && strings.TrimSpace(dockerfile.Content) != "" {
+		if err := json.Unmarshal([]byte(raw), &dockerfile); err != nil {
+			return nil, fmt.Errorf("decode frozen Dockerfile: %w", err)
+		}
+		if strings.TrimSpace(dockerfile.Content) != "" {
 			out = append(out, dockerfile)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // IdleSandboxRunIDs returns runs that keep their workspace for a retry or a
