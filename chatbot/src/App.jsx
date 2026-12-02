@@ -189,7 +189,6 @@ const homeStarters = [
     title: "检查运行环境",
     description: "需要运行代码时，先检查 Agent 的执行机器、镜像和沙箱。",
     action: "填入环境检查问题",
-    guidance: "补充要运行的仓库和命令，再发送给助手。",
     prompt:
       "帮我检查当前项目的执行机器、镜像、环境脚本和沙箱，列出缺少的配置，并告诉我在哪里补齐。\n我要运行的仓库和命令：",
   },
@@ -200,7 +199,6 @@ const homeStarters = [
     title: "选用交付流程（LOOP）",
     description: "为产品、宣发或研发任务安排角色分工、人工确认和交付产物。",
     action: "填入流程选择问题",
-    guidance: "补充需求和验收标准，再发送给助手。",
     prompt:
       "结合当前项目，帮我从内置的产品、前端和后端交付流程中选一套。请列出各步怎么分工，以及怎样派发和验收。\n我的需求和验收标准：",
   },
@@ -2691,8 +2689,6 @@ export default function App() {
               >
                 {isWorkflowDraftRequest ? (
                   <p className="home-starter-guidance" role="status">本条消息将生成待确认的 LOOP 草稿。核对后可保存到流程设计器。</p>
-                ) : !chat.activeId && currentStarter ? (
-                  <p className="home-starter-guidance" role="status">{currentStarter.guidance}</p>
                 ) : null}
                 {!conversationStarted ? (
                 <div className="composer-context">
@@ -3021,9 +3017,6 @@ export default function App() {
         {!chat.activeId && !chat.readOnly ? (
           <section className="home-starters" aria-label="可以这样开始">
             <div className="home-section-heading">
-              <span>{chat.projectId
-                ? "描述任务可获得文档草稿或交付流程建议。下方接入和环境检查按需选择。"
-                : "输入问题即可获得建议或草稿。要检查代码仓库与交付流程，先选择项目。"}</span>
               <button className="quiet-button" type="button" onClick={() => setDialog({ type: "delivery-example" })}>
                 查看交付示例
               </button>

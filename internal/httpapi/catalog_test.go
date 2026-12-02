@@ -1067,3 +1067,55 @@ func TestExecutorModelsConfiguredFollowsTheCloudPool(t *testing.T) {
 		}
 	}
 }
+
+func TestExecutorModelsMatchSharedKeyAllowList(t *testing.T) {
+	assistant, _ := workbenchFixture(t)
+	stubCLIModelDiscovery(t)
+	st := assistant.repo
+	t.Setenv(repo.CodeBuddySponsorLoginEnv, "")
+	if err := st.SetPlatformModelKey(repo.PlatformModelKeyUpdate{Provider: domain.SharedModelProviderClaude, APIKey: "fixture-shared", Models: []string{"allow-first", "allow-second"}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		login, key string
+		local      bool
+	}{
+		{"shared-catalog", "", false}, {"personal-catalog", "fixture-personal", false}, {"runner-catalog", "", true},
+	} {
+		t.Run(test.login, func(t *testing.T) {
+			if err := st.PutUser(domain.User{LoginName: test.login, ClaudeCodeAPIKey: test.key}); err != nil {
+				t.Fatal(err)
+			}
+			user, _ := st.UserByLoginName(test.login)
+			if test.local {
+				machine := domain.Runner{ID: "shared-model-picker-machine", OwnerUserID: user.ID, Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionCLISettings, Runtimes: []domain.RunnerRuntime{{Provider: assistantEngineClaude, Status: domain.RuntimeStatusOnline, AuthMode: domain.RuntimeAuthLocal}}}
+				if err := st.PutRunner(machine); err != nil {
+					t.Fatal(err)
+				}
+				if err := st.SetDefaultRunner(user.ID, machine.ID, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h := &catalogHandlers{deps: assistant.deps}
+			c, w := workbenchContext(user, http.MethodGet, "/api/executor-models", &bytes.Buffer{})
+			h.executorModels(c)
+			var all map[string]executorModelCatalog
+			if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &all) != nil {
+				t.Fatalf("catalog status %d", w.Code)
+			}
+			got := all["claude"]
+			if !got.Configured {
+				t.Fatal("Claude should be available")
+			}
+			if test.key != "" || test.local {
+				if got.Source == "platform_shared" || got.Default == "allow-first" {
+					t.Fatalf("personal or machine login received shared restrictions: %+v", got)
+				}
+				return
+			}
+			if got.Source != "platform_shared" || got.Default != "allow-first" || len(got.Models) != 2 || got.Models[0].ID != "allow-first" || got.Models[1].ID != "allow-second" {
+				t.Fatalf("shared catalog default=%q, models=%+v", got.Default, got.Models)
+			}
+		})
+	}
+}

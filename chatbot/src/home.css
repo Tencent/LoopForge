@@ -260,7 +260,7 @@
 .home-section-heading {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   margin: 0 1px 13px;
   color: var(--home-secondary);
   font-size: 11px;
