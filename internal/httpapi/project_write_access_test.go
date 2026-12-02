@@ -3,6 +3,7 @@ package httpapi
 import (
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/preview"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 	"bytes"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestProjectContentWritesRequireMembership(t *testing.T) {
@@ -238,7 +240,9 @@ func TestProjectContentReadsRequireMembership(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
-	h := New(s, engine.New(s, runtime.NewManager(t.TempDir())), nil, "", "")
+	eng := engine.New(s, runtime.NewManager(t.TempDir()))
+	eng.SetPreview(preview.NewService(s, nil, preview.Config{SessionTTL: time.Hour}))
+	h := New(s, eng, nil, "", "")
 	session := func(login string) *http.Cookie {
 		r := httptest.NewRequest("POST", "http://localhost/api/auth/register", bytes.NewBufferString(`{"login":"`+login+`","password":"secret1"}`))
 		r.Header.Set("Content-Type", "application/json")
@@ -301,12 +305,69 @@ func TestProjectContentReadsRequireMembership(t *testing.T) {
 	if err := s.PutWorkflow(domain.WorkflowDefinition{ID: "wf-shared", Name: "Shared SOP", ProjectID: "p1", Shared: true}); err != nil {
 		t.Fatal(err)
 	}
+	for _, skill := range []domain.SkillDefinition{
+		{ID: "skill-private", ProjectID: "p1", Name: "Private skill", Content: "# Private package"},
+		{ID: "skill-shared", ProjectID: "p1", Name: "Shared skill", Content: "# Shared package", Shared: true},
+	} {
+		if err := s.CreateSkill(skill); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	if err := s.PutRun(domain.Run{ID: "r-orphan", Status: "succeeded", ExecutionContext: domain.TelemetryContext{ResponsibleUserID: ownerUser.ID}, Nodes: map[string]*domain.NodeRun{}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.PutTask(domain.Task{ID: "t-orphan", RunID: "r-orphan", Status: "completed"}); err != nil {
 		t.Fatal(err)
 	}
+
+	t.Run("preview membership", func(t *testing.T) {
+		for _, stored := range []domain.RunPreview{
+			{ID: "preview-current", RunID: "r1", ProjectID: "p1"},
+			{ID: "preview-legacy", RunID: "r-legacy-preview", ProjectID: "p1"},
+			{ID: "preview-frozen", RunID: "r-frozen-preview"},
+		} {
+			if stored.RunID != "r1" {
+				run := domain.Run{ID: stored.RunID, Status: "succeeded"}
+				if stored.ProjectID == "" {
+					run.WorkflowSnapshot.ProjectID = "p1"
+				}
+				if err := s.PutRun(run); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stored.Status, stored.StorageKey = domain.PreviewReady, "archive"
+			if err := s.PutPreview(stored); err != nil {
+				t.Fatal(err)
+			}
+			base := "/api/runs/" + stored.RunID + "/preview"
+			for _, route := range []struct{ method, suffix string }{
+				{http.MethodGet, ""}, {http.MethodGet, "/download"},
+				{http.MethodPost, "/session"}, {http.MethodDelete, "/session/link"},
+				{http.MethodPut, "/backend"}, {http.MethodPut, "/sites/1/backend"},
+				{http.MethodDelete, ""},
+			} {
+				if w := request(other, route.method, base+route.suffix); w.Code != http.StatusForbidden {
+					t.Fatalf("non-member %s %s: got %d", route.method, base+route.suffix, w.Code)
+				}
+			}
+			if w := request(viewer, http.MethodPost, base+"/session"); w.Code != http.StatusOK {
+				t.Fatalf("viewer session %s: got %d %s", base, w.Code, w.Body.String())
+			}
+			if w := request(viewer, http.MethodPut, base+"/sites/1/backend"); w.Code != http.StatusForbidden {
+				t.Fatalf("viewer site write %s: got %d", base, w.Code)
+			}
+		}
+		if err := s.PutPreviewSession(domain.PreviewSession{ID: "preview-link", PreviewID: "preview-legacy", TokenHash: "fixture-hash"}); err != nil {
+			t.Fatal(err)
+		}
+		if w := request(owner, http.MethodDelete, "/api/runs/r1/preview/session/preview-link"); w.Code != http.StatusNotFound {
+			t.Fatalf("mismatched run session: got %d", w.Code)
+		}
+		if w := request(owner, http.MethodDelete, "/api/runs/r-legacy-preview/preview/session/preview-link"); w.Code != http.StatusOK {
+			t.Fatalf("matching run session: got %d", w.Code)
+		}
+	})
 
 	// Default /api/projects and /api/bootstrap hide unjoined projects from non-members.
 	var otherProjects []domain.Project
@@ -341,6 +402,7 @@ func TestProjectContentReadsRequireMembership(t *testing.T) {
 		Projects     []domain.Project            `json:"projects"`
 		Repositories []domain.Repository         `json:"repositories"`
 		Workflows    []domain.WorkflowDefinition `json:"workflows"`
+		Skills       []domain.SkillDefinition    `json:"skills"`
 	}
 	if w := request(other, "GET", "/api/bootstrap"); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &boot) != nil {
 		t.Fatalf("other /api/bootstrap: %d %s", w.Code, w.Body.String())
@@ -361,10 +423,31 @@ func TestProjectContentReadsRequireMembership(t *testing.T) {
 		}
 	}
 
+	var listedSkills []domain.SkillDefinition
+	if w := request(other, "GET", "/api/skills?projectId=p1"); w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &listedSkills) != nil {
+		t.Fatalf("project skills: %d %s", w.Code, w.Body.String())
+	}
+	for _, list := range [][]domain.SkillDefinition{boot.Skills, listedSkills} {
+		shared := false
+		for _, skill := range list {
+			if skill.ID == "skill-private" {
+				t.Fatal("project-private skill appeared in another user's catalog")
+			}
+			shared = shared || skill.ID == "skill-shared"
+		}
+		if !shared {
+			t.Fatal("shared skill missing from catalog")
+		}
+	}
+	if w := request(other, "GET", "/api/skills/skill-shared/files/SKILL.md"); w.Code != http.StatusOK {
+		t.Fatalf("shared skill download: %d %s", w.Code, w.Body.String())
+	}
+
 	// Direct GET on private project, repo, issue, run, task, workflow, analytics, and orphaned run/task is forbidden for non-members.
 	for _, path := range []string{
 		"/api/projects/p1",
 		"/api/repositories/repo1",
+		"/api/skills/skill-private/files/SKILL.md",
 		"/api/issues/i1",
 		"/api/runs/r1",
 		"/api/tasks/t1",

@@ -176,3 +176,88 @@ func TestOnlineWorkspaceRootPreservesTaskAndCheckpointPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkspaceAllowlistChecksSettingsTasksAndWorkspaceRequests(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	statePath := filepath.Join(base, "runner.json")
+	allowlistPath := filepath.Join(statePath+".workspaces", "allowlist.json")
+	approved := filepath.Join(base, "approved")
+	current := filepath.Join(approved, "initial")
+	outside := filepath.Join(base, "approved-other")
+	for _, directory := range []string{filepath.Dir(allowlistPath), filepath.Join(current, "runs"), outside} {
+		if err := os.MkdirAll(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := json.Marshal([]string{approved})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(allowlistPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(current, "runs", "outside")
+	if err := os.Symlink(outside, alias); err != nil {
+		t.Fatal(err)
+	}
+
+	completed := make(chan CompleteRequest, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/lease/renew"):
+		case strings.HasSuffix(r.URL.Path, "/complete"):
+			var result CompleteRequest
+			if err := json.NewDecoder(r.Body).Decode(&result); err != nil {
+				t.Error(err)
+			}
+			completed <- result
+		default:
+			t.Errorf("disallowed workspace reached %s", r.URL.Path)
+		}
+		w.Write([]byte("{}"))
+	}))
+	defer server.Close()
+	cfg := Config{ServerURL: server.URL, BootstrapToken: "local-test", StatePath: statePath, DefaultWorkspaceRoot: current}
+	d, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	settings := domain.RunnerWorkspaceRequest{Operation: domain.RunnerWorkspaceOperationRootSettings}
+	response := d.readRunnerWorkspace(ctx, settings)
+	var result domain.RunnerWorkspaceRootSettings
+	if err := json.Unmarshal(response.Payload, &result); err != nil || result.Path != current || len(result.AllowedRoots) != 1 || result.AllowedRoots[0] != approved {
+		t.Fatalf("settings = %+v, response = %+v, error = %v", result, response, err)
+	}
+	settings.WorkspaceRootSettings = &domain.RunnerWorkspaceRootSettings{Path: outside}
+	if response := d.readRunnerWorkspace(ctx, settings); response.Status != http.StatusBadRequest {
+		t.Fatalf("disallowed default root: %+v", response)
+	}
+	settings.WorkspaceRootSettings.Path = filepath.Join(approved, "new workspace")
+	if response := d.readRunnerWorkspace(ctx, settings); response.Status != http.StatusOK {
+		t.Fatalf("allowed new default root: %+v", response)
+	}
+	request := domain.RunnerWorkspaceRequest{Operation: domain.RunnerWorkspaceOperationInfo, RunID: "outside"}
+	if response := d.readRunnerWorkspace(ctx, request); !strings.Contains(response.Error, errWorkspaceOutsideAllowlist.Error()) {
+		t.Fatalf("workspace request through outside alias: %+v", response)
+	}
+	for _, path := range []string{outside, alias, "../../approved-other"} {
+		d.executeTask(ctx, domain.RunnerTask{ID: "task", Workspace: path, Command: "printf marker > marker"})
+		if result := <-completed; result.Status != domain.RunnerTaskFailed || !strings.Contains(result.Error, errWorkspaceOutsideAllowlist.Error()) {
+			t.Errorf("task workspace %q: %+v", path, result)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(outside, "marker")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("disallowed workspace received a marker: %v", err)
+	}
+
+	if err := os.WriteFile(allowlistPath, []byte("[]"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(cfg); err == nil {
+		t.Fatal("empty configured allowlist disabled the restriction")
+	}
+}

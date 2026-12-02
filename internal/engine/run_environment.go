@@ -229,7 +229,7 @@ func (e *Engine) resolveRunCredentials(run domain.Run) runtime.RunCredentials {
 	if run.ExecutionContext.IsEvolutionReplay() {
 		return credentials
 	}
-	credentials.GitHTTPCredentials = e.repo.GitHTTPCredentialSecrets(context.Background(), userID)
+	credentials.GitHTTPCredentials = RunGitHTTPCredentials(context.Background(), e.repo, run, userID)
 	credentials.Extra = runtime.ExtraRunCredentials(userID)
 	credentials.GitSSHKeys = e.repo.GitSSHKeysForRemotes(userID, sshRepositoryURLs(run.RepositoryContexts()))
 	identity := e.resolveGitIdentityForRun(run, credentials.GitHTTPCredentials)

@@ -162,6 +162,8 @@ var guardedRunWrites = map[string]bool{
 	"/api/runs/:id/workspace/terminal": true,
 	"/api/runs/:id/preview/backend":    true,
 	"/api/runs/:id/preview":            true,
+
+	"/api/runs/:id/preview/sites/:site/backend": true,
 }
 
 // runWriteGuard limits personal workspace routes to their owner and applies
@@ -195,6 +197,19 @@ func (d deps) runWriteGuard() gin.HandlerFunc {
 			issueProject = issue.ProjectID
 		}
 		projectID := domain.RunProjectID(run, issueProject)
+		if projectID == "" && authRequired() && (path == "/api/runs/:id/preview" || strings.HasPrefix(path, "/api/runs/:id/preview/")) {
+			if stored, ok := d.repo.PreviewByRun(id); ok {
+				projectID = strings.TrimSpace(stored.ProjectID)
+			}
+			if projectID == "" {
+				projectID, err = d.repo.RunWorkflowProjectID(id)
+				if err != nil {
+					respond(c, err)
+					c.Abort()
+					return
+				}
+			}
+		}
 		if c.Request.Method == http.MethodGet || !guardedRunWrites[path] {
 			if !run.IsPersonalWorkspace() {
 				if projectID != "" {

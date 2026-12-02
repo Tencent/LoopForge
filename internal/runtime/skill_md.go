@@ -20,25 +20,22 @@ type selectedSkill struct {
 	body  []byte
 }
 
-func compileSelectedSkill(agentRel string, skill domain.SkillDefinition, files map[string][]byte) (selectedSkill, error) {
+func compileSelectedSkill(agentRel string, skill domain.SkillDefinition, files map[string][]byte, name string) (selectedSkill, error) {
 	id := safeID(skill.ID)
-	if id == "" {
-		return selectedSkill{}, fmt.Errorf("skill id is required")
+	if id == "" || name == "" {
+		return selectedSkill{}, fmt.Errorf("skill id and directory name are required")
 	}
 	raw := []byte(skill.Content)
 	if data, ok := files["SKILL.md"]; ok {
 		raw = data
 	}
 	// Workspace-only: never persist these patches back to the catalog.
-	body := ensureSkillFrontmatter(raw, id, skill.Description)
-	name, desc := parseSkillFrontmatter(body)
-	if name != id {
-		name = id
-	}
+	body := ensureSkillFrontmatter(raw, name, skill.Description)
+	_, desc := parseSkillFrontmatter(body)
 	if desc == "" {
 		desc = strings.TrimSpace(skill.Description)
 	}
-	root := filepath.ToSlash(filepath.Join(agentRel, "skills", id))
+	root := filepath.ToSlash(filepath.Join(agentRel, "skills", name))
 	return selectedSkill{
 		skill: skill,
 		id:    id,

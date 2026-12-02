@@ -831,7 +831,7 @@ Object.assign(window.LF_I18N_EN,{
   "配置执行机器":"Configure runners",
   "Claude Code、Codex 和 Antigravity 可用账号登录":"Account login for Claude Code, Codex and Antigravity",
 });
-Object.assign(window.LF_I18N_EN,{"查看其他项目共享的技能；共享技能只读，会自动装入平台上所有对话和定时任务，也可绑定到本项目角色。": "Skills shared by other projects. Shared Skills are read-only, are installed automatically into every conversation and scheduled task on the platform, and can be bound to Roles in this project.", "共享后，这个技能会自动装入平台上所有用户的对话和定时任务（包括其他项目和无项目的对话），模型可以直接调用。继续？": "Once shared, this Skill is installed automatically into every user's conversations and scheduled tasks on the platform (including other projects and conversations without a project), and the model can call it directly. Continue?", "共享这个角色会同时共享它绑定的技能：": "Sharing this Role also shares the Skills bound to it: ", "已共享，所有对话和定时任务会自动装入": "Shared. Every conversation and scheduled task will install it automatically", "其他项目可在「共享角色」里选用；绑定的本项目技能会一起共享，并自动装入所有对话": "Other projects can pick it under Shared roles; the project Skills bound to it are shared too and installed into every conversation automatically", "共享技能": "Share Skill"});
+Object.assign(window.LF_I18N_EN,{"查看其他项目共享的技能；共享技能只读，会自动装入平台上所有对话和定时任务，也可绑定到本项目角色。": "Skills shared by other projects. Shared Skills are read-only, are installed automatically into every conversation and scheduled task on the platform, and can be bound to Roles in this project.", "共享后，这个技能会自动装入平台上所有用户的对话和定时任务（包括其他项目和无项目的对话），模型可以直接调用。继续？": "Once shared, this Skill is installed automatically into every user's conversations and scheduled tasks on the platform (including other projects and conversations without a project), and the model can call it directly. Continue?", "共享这个角色会同时共享它绑定的技能：": "Sharing this Role also shares the Skills bound to it: ", "已共享，所有对话和定时任务会自动装入": "Shared. Every conversation and scheduled task will install it automatically", "其他项目可在「共享角色」里选用；绑定的本项目技能会一起共享，并自动装入所有对话": "Other projects can pick it under Shared roles; the project Skills bound to it are shared too and installed into every conversation automatically", "共享技能": "Share Skill", "绑定技能与共享影响": "Bound skills and sharing impact"});
 Object.assign(window.LF_I18N_EN, {
   "执行超时（分钟）": "Execution timeout (minutes)",
   "默认 30 分钟。达到时限会停止本次 AI 执行，已启动的 LOOP 继续运行。": "Defaults to 30 minutes. The deadline stops the AI task. Any LOOPs it started continue running.",
@@ -2116,6 +2116,7 @@ Object.assign(window.LF_I18N_EN, {
   "如果服务要求令牌，请在 Authorization 请求头填写 Bearer 加一个空格和令牌。": "If the service requires a token, set the Authorization header to Bearer, a space, and the token.",
   "其他项目可复制此角色。已绑定的本项目技能也会共享，其中的 SKILL.md 会加载到同一平台的个人对话、各项目对话和定时任务。引用或绑定技能时加载其余文件。": "Other projects can copy this role. Its attached skills from this project are also shared. Their SKILL.md files load in personal chats, project chats, and scheduled tasks across this platform. Referencing or attaching a skill loads its other files."
 });
+Object.assign(window.LF_I18N_EN,{"项目成员可在此项目中使用。个人 Git 凭据优先，项目令牌用于匹配的 HTTP(S) 仓库。":"Project members can use these in this project. Personal Git credentials take precedence; a project token serves matching HTTP(S) repositories.","项目成员运行的 Agent 能读取该令牌。请使用只授予所需仓库权限的令牌。":"Agents run by project members can read this token. Use a token limited to the repositories it needs."});
 // Chat home. The conversation frame renders its own Chinese copy; English mode
 // rewrites these strings in place. Names people typed stay out of this list.
 Object.assign(window.LF_I18N_EN, {
@@ -2356,4 +2357,39 @@ Object.assign(window.LF_I18N_EN, {
   "「": "“",
   "」是已有项目，只有它的 Owner 或平台管理员可以绑定仓库。你可以：": "” is an existing project. Only its owner or a platform admin can link a repository. You can:",
   "运行时指定仓库": "Repository chosen at run time"
+});
+
+Object.assign(window.LF_I18N_EN,{
+  "在流程编辑页左侧「流程步骤」面板添加「预览构建」节点并连线，运行时将自动构建静态站点并归档。": "In the LOOP editor, add a “Preview” step from the left “Steps” panel and connect it where needed to build and archive a static site automatically.",
+  "预览构建失败": "Preview build failed",
+  "请查看构建静态站点步骤的日志。": "Check the logs of the static site build step.",
+  "各前端仓库站点正在打包归档，完成后即可预览。": "Packaging frontend repository sites; preview will be available once archived.",
+  "刷新状态": "Refresh status",
+  "该交付物已超过保留期限，静态包已被回收。": "This deliverable passed its retention period and the static bundle was reclaimed.",
+  "准备沙箱预览地址与代理配置…": "Preparing sandbox preview URL and proxy configuration…",
+  "更改后端地址": "Change backend URL",
+  "配置后端地址": "Configure backend URL",
+  "配置后端": "Set backend",
+  "查看全部前端站点": "View all frontend sites",
+  "站点列表": "Sites",
+  "选择站点": "Select site",
+  "切换预览站点": "Switch preview site",
+  "前端仓库站点": "Frontend repository sites",
+  "预览操作栏": "Preview toolbar",
+  "站点与后端配置": "Site and backend settings",
+  "预览操作": "Preview actions",
+  "入口文件": "Entry file",
+  "下载完整静态站点 ZIP 包": "Download complete static site ZIP",
+  "下载静态文件": "Download static files",
+  "视图控制": "View controls",
+  "刷新预览": "Refresh preview",
+  "选择预览站点": "Select preview site",
+  "没有匹配的站点": "No matching sites",
+  "搜索站点…": "Search sites…",
+  "搜索预览站点": "Search preview sites",
+  "打包完成后即可打开": "ready to open once packaged",
+  "正在打包…": "Packaging…",
+  "下载失败，请刷新页面后重试": "Download failed. Refresh the page and try again",
+  "已开始下载静态文件": "Static file download started",
+  "设置后端地址失败": "Failed to set backend URL"
 });
