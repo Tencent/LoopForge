@@ -820,9 +820,7 @@ func TestTimerRunsAsyncAndSkipsOverlap(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	// The job is due by schedule (its last occurrence has passed), so the
-	// first scheduler tick starts it without waiting for a fresh occurrence.
-	job := domain.ScheduleJob{ID: "job", Enabled: true, Cron: "* * * * *", SkipDispatch: true, AssistantPrompt: "inspect", LastRunAt: time.Now().UTC().Add(-2 * time.Minute)}
+	job := domain.ScheduleJob{ID: "job", Enabled: true, Cron: "* * * * *", SkipDispatch: true, AssistantPrompt: "inspect"}
 	if err := st.PutScheduleJob(job); err != nil {
 		t.Fatal(err)
 	}
