@@ -85,15 +85,16 @@ type gitHTTPCredentialRow struct {
 func (gitHTTPCredentialRow) TableName() string { return "user_git_http_credentials" }
 
 type apiTokenRow struct {
-	ID         string     `gorm:"column:id;primaryKey;size:64"`
-	UserID     int64      `gorm:"column:user_id;index:idx_api_tokens_user"`
-	Name       string     `gorm:"column:name;size:128"`
-	Prefix     string     `gorm:"column:prefix;size:24"`
-	TokenHash  string     `gorm:"column:token_hash;uniqueIndex:uq_api_tokens_hash;size:64"`
-	LastUsedAt *time.Time `gorm:"column:last_used_at"`
-	ExpiresAt  *time.Time `gorm:"column:expires_at"`
-	Created    time.Time  `gorm:"column:created_at"`
-	RevokedAt  *time.Time `gorm:"column:revoked_at"`
+	ID          string     `gorm:"column:id;primaryKey;size:64"`
+	UserID      int64      `gorm:"column:user_id;index:idx_api_tokens_user"`
+	Name        string     `gorm:"column:name;size:128"`
+	Prefix      string     `gorm:"column:prefix;size:24"`
+	TokenHash   string     `gorm:"column:token_hash;uniqueIndex:uq_api_tokens_hash;size:64"`
+	SealedToken string     `gorm:"column:sealed_token;type:text"`
+	LastUsedAt  *time.Time `gorm:"column:last_used_at"`
+	ExpiresAt   *time.Time `gorm:"column:expires_at"`
+	Created     time.Time  `gorm:"column:created_at"`
+	RevokedAt   *time.Time `gorm:"column:revoked_at"`
 }
 
 func (apiTokenRow) TableName() string { return "api_tokens" }
