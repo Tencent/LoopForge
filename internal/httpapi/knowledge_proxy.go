@@ -106,8 +106,13 @@ func (h *knowledgeHandlers) proxyMCP(c *gin.Context) {
 }
 
 // runMountedPersonalKnowledge reports whether this connector was actually
-// selected for the run, i.e. the same decision resolveNodeAssets made while
-// building the node's asset bundle.
+// selected for the run. With an explicit run-level override it re-checks the
+// exclusive decision resolveNodeAssets made while building the node's asset
+// bundle. Without one (nil KnowledgeRefs, the "follow node refs / role
+// toggle" case) the mounting decision already happened when the token was
+// minted: resolveNodeAssets mints a token only for connectors the node
+// actually mounted, and the RunID/NodeID/Attempt liveness checks above pin
+// the caller to that invocation, so every mounted connector is accepted.
 func (h *knowledgeHandlers) runMountedPersonalKnowledge(exec domain.TelemetryContext, userID int64, ref domain.KnowledgeRef) bool {
 	id := strings.TrimSpace(ref.ConnectorID)
 	if id == "" || h == nil || h.deps == nil {
