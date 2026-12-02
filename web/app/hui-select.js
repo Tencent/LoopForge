@@ -149,8 +149,8 @@
     const searchBar = el('label', 'hui-select-search');
     const search = el('input');
     search.type = 'search';
-    search.placeholder = '搜索…';
-    search.setAttribute('aria-label', '搜索选项');
+    search.placeholder = lfT('搜索…', 'Search…');
+    search.setAttribute('aria-label', lfT('搜索选项', 'Search options'));
     searchBar.appendChild(icon('search'));
     searchBar.appendChild(search);
     const list = el('div', 'hui-select-options');
@@ -333,6 +333,7 @@
 
     search.addEventListener('input', applyFilter);
     panel.addEventListener('keydown', event => {
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation?.(); close(true); return; }
       if (event.key === 'Tab') { close(false); anchor.focus(); return; }
       if (event.key === 'ArrowDown') { event.preventDefault(); move(1); return; }

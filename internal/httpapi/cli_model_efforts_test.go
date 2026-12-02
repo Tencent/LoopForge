@@ -209,6 +209,32 @@ func TestKimiThinkingSwitchSurvivesSavedCatalog(t *testing.T) {
 	}
 }
 
+func TestDSHZhipuFlashEffortsMatchThePersonalCatalog(t *testing.T) {
+	const model = "dsh:glm-5.3-flash"
+	const endpoint = "https://open.bigmodel.cn/api/paas/v4/"
+	known := []string{"low", "high", "max"}
+	custom, discovered, empty := []string{"none", "max"}, []string{"high"}, []string{}
+	for _, tc := range []struct {
+		name, base       string
+		explicit, probed *[]string
+		want             []string
+	}{
+		{"gateway", endpoint, nil, nil, known},
+		{"old probe", endpoint, nil, &empty, known},
+		{"provider subset", endpoint, nil, &discovered, discovered},
+		{"personal subset", endpoint, &custom, &discovered, []string{"max"}},
+		{"explicit default only", endpoint, &empty, nil, nil},
+		{"other gateway", "https://gateway.example/v1", nil, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			catalog := []domain.CLIModel{{ID: "glm-5.3-flash", ReasoningEfforts: tc.explicit, DiscoveredReasoningEfforts: tc.probed}}
+			if got := assistantModelEffortsForBaseURL(model, catalog, tc.base); !slices.Equal(got, tc.want) {
+				t.Fatalf("efforts %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestBuiltinModelEffortsMatchTheCatalogAndTurnValidation(t *testing.T) {
 	h, owner := workbenchFixture(t)
 	chatCatalogs := make(map[string]assistantModelCatalog)

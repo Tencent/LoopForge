@@ -43,15 +43,17 @@ assert.doesNotMatch(block, /window\.(confirm|prompt|alert)\b/, 'no native dialog
   assert.strictEqual($('#confirmIconWrap').className, 'confirm-icon-wrap danger');
   assert.strictEqual($('#confirmIcon svg').getAttribute('data-icon'), 'trash', 'Harness icon, not an emoji');
   assert.ok($('#confirmPromptWrap').hidden);
-  assert.strictEqual(document.activeElement, $('#confirmCancelBtn'), 'danger confirms focus the safe action');
+  assert.strictEqual(document.activeElement, $('#confirmCancelBtn'), 'danger confirms start focus on cancel');
+  key($('#confirmCancelBtn'), 'Enter');
+  assert.ok(open(), 'Enter on the focused cancel button does not confirm a danger dialog');
   key(card, 'Enter');
   assert.ok(open(), 'Enter outside the buttons cannot confirm a dangerous action');
   key($('#confirmCancelBtn'), 'Tab', { shiftKey: true });
 
+  key($('#confirmCancelBtn'), 'Tab', { shiftKey: true });
+  assert.strictEqual(document.activeElement, $('#confirmOkBtn'), 'Shift+Tab moves to the confirm button');
   key($('#confirmOkBtn'), 'Tab');
   assert.strictEqual(document.activeElement, $('#confirmCancelBtn'), 'Tab wraps inside the dialog');
-  key($('#confirmCancelBtn'), 'Tab', { shiftKey: true });
-  assert.strictEqual(document.activeElement, $('#confirmOkBtn'), 'Shift+Tab wraps back');
 
   $('#confirmCancelBtn').click();
   assert.strictEqual(await pending, false, 'cancel resolves false');

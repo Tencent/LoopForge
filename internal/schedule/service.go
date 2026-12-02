@@ -189,36 +189,48 @@ func (s *Service) runDueJobsAt(now time.Time) {
 }
 
 func jobDue(job domain.ScheduleJob, now time.Time) bool {
-	if !job.Enabled {
-		return false
-	}
-	if job.LastRunAt.IsZero() && job.UpdatedAt.After(job.CreatedAt) {
-		// A job that has never run starts its clock when last saved, so
-		// re-enabling or reconfiguring it does not fire a missed occurrence.
-		// The explicit Run now action bypasses jobDue.
-		job.CreatedAt = job.UpdatedAt
-	}
 	if job.LastStatus == "running" {
 		return false
 	}
-	base := job.LastRunAt
-	if base.IsZero() {
-		// The first timer run follows the configured schedule, just like later runs.
-		base = job.CreatedAt
+	next, ok := NextRunAt(job)
+	return ok && !next.After(now)
+}
+
+// NextRunAt reports when the timer next starts job. The period is counted
+// from the later of the last run and when the job was switched on (its
+// creation for jobs saved before EnabledAt existed), so saving a new job or
+// re-enabling a stopped one waits a full period instead of running on the
+// next poll; use RunNow / 保存并立即执行 to run at once. A restart does not
+// change the anchor, so it starts nothing early. ok is false for a disabled
+// job or an invalid cron.
+func NextRunAt(job domain.ScheduleJob) (next time.Time, ok bool) {
+	if !job.Enabled {
+		return time.Time{}, false
 	}
-	if base.IsZero() {
-		return false
+	anchor := job.LastRunAt
+	if job.EnabledAt.After(anchor) {
+		anchor = job.EnabledAt
+	}
+	if anchor.IsZero() {
+		anchor = job.CreatedAt
+	}
+	if anchor.IsZero() {
+		// No timestamps at all (never stored): due now, as before.
+		return time.Time{}, true
 	}
 	if cron := strings.TrimSpace(job.Cron); cron != "" {
-		next, err := cronexpr.Next(cron, base)
-		return err == nil && !next.After(now)
+		// A cron job that has never run first fires at its first scheduled
+		// occurrence after creation, not on the next 15s tick.
+		next, err := cronexpr.Next(cron, anchor)
+		return next, err == nil
 	}
 	interval := time.Duration(job.IntervalSec) * time.Second
 	if interval < 30*time.Second {
 		interval = 30 * time.Second
 	}
-	return now.Sub(base) >= interval
+	return anchor.Add(interval), true
 }
+
 func (s *Service) RunJob(id string) (domain.ScheduleJob, error) {
 	return s.runJob(id, "timer")
 }

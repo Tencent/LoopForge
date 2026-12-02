@@ -17,16 +17,17 @@ let editing=true,environmentState=null,preparingEnvironment=false,environmentPol
 const painted=[];function paintEnvironment(info){environmentState=info;painted.push(info)}
 let completeAction,completePoll;
 let action=()=>new Promise(resolve=>completeAction=resolve);
-let fetch=()=>new Promise(resolve=>completePoll=resolve);
+const workspaceRequest=()=>new Promise(resolve=>completePoll=resolve);
+const runId='test';
 let retryAction;const setTimeout=fn=>{retryAction=fn;return 2},clearTimeout=()=>{};
-const setInterval=()=>1,clearInterval=()=>{};const runId='test';
+const setInterval=()=>1,clearInterval=()=>{};
 eval(source.slice(source.indexOf('  async function refreshEnvironment('),source.indexOf('  let currentInfo=')));
 (async()=>{
  const preparation=prepareEnvironment();
  assert.equal(preparingEnvironment,true);
  const slowPoll=refreshEnvironment();
  completeAction({status:'ready',steps:[{name:'索引',status:'ready'}]});await preparation;
- completePoll({ok:true,json:async()=>({status:'preparing'})});await slowPoll;
+ completePoll({status:'preparing'});await slowPoll;
  assert.equal(environmentState.status,'ready','slow poll must not replace the completed result');
  assert.equal(preparingEnvironment,false);
  action=async()=>{throw new Error('dependency missing')};await prepareEnvironment();
@@ -53,7 +54,7 @@ func TestIDEStartupReusesPreparedEnvironment(t *testing.T) {
 const assert = require('node:assert/strict');
 const { createDOM } = require('./hui_fake_dom.js');
 
-async function openIDE({ status, readOnly = false, preparation }) {
+async function openIDE({ status, readOnly = false, preparation, language, editorReady, restore = false }) {
   const dom = createDOM();
   const { document, window } = dom;
   const host = dom.html('<div id="workbench"></div>');
@@ -61,31 +62,49 @@ async function openIDE({ status, readOnly = false, preparation }) {
   const appendChild = document.head.appendChild.bind(document.head);
   document.head.appendChild = node => {
     appendChild(node);
-    if (node.tagName === 'SCRIPT') queueMicrotask(() => node.onload());
+    if (node.tagName === 'SCRIPT' || node.tagName === 'LINK') queueMicrotask(() => node.onload());
     return node;
   };
 
   const preparationMethods = [];
+  const restoreMethods = [];
+  let restored = !restore;
   const commands = [];
   let startWorkbench;
   window.URLSearchParams = URLSearchParams;
+  window.localStorage = { getItem: () => language };
   window.location = new URL('https://ide.test/vscode.html?run=test&embed=1');
   window.require = (_modules, start) => {
     startWorkbench = () => start({
       create() {},
-      commands: { executeCommand: command => commands.push(command) }
+      commands: { executeCommand: command => {
+        if (command === 'agentflow.workspaceReady') return editorReady?.();
+        commands.push(command);
+      } }
     }, { URI: { from: value => value, parse: value => value } });
   };
   window.require.config = () => {};
   window.setInterval = () => 1;
   window.clearInterval = () => {};
-  window.fetch = async (url, { method = 'GET' } = {}) => {
+  window.fetch = async (url, { method = 'GET', headers = {} } = {}) => {
     const response = body => ({ ok: true, json: async () => body });
     switch (url) {
       case '/api/runs/test/workspace':
-        return response({ available: true, readOnly });
+        return response(restored ? { available: true, readOnly } : { available: false, restorable: true, unavailableStatus: 410 });
+      case '/api/runs/test/workspace/restore':
+        restoreMethods.push(method);
+        if (method === 'POST') {
+          assert.equal(headers.Prefer, 'respond-async');
+          return response({ workspaceRestore: { status: 'restoring' } });
+        }
+        restored = true;
+        return response({ status: 'restored' });
       case '/api/runs/test/workspace/use':
         return response({});
+      case '/api/runs/test/workspace/tree?path=':
+        return response({ entries: [{ path: 'readme.md', type: 'file' }] });
+      case '/api/runs/test/workspace/file?path=readme.md':
+        return response({ content: '# Safe text' });
       case '/api/runs/test/workspace/preparation':
         preparationMethods.push(method);
         return response(method === 'GET' ? { status } : await preparation);
@@ -95,11 +114,15 @@ async function openIDE({ status, readOnly = false, preparation }) {
   };
   dom.load('vscode.js');
   await dom.settle();
+  if (restore) {
+    dom.advance(1000);
+    await dom.settle();
+  }
   assert.equal(typeof startWorkbench, 'function', 'the workbench should load in parallel with preparation');
   return {
-    terminal: document.querySelector('button[aria-label="新建终端"]'),
+    terminal: document.querySelector(language === 'en' ? 'button[aria-label="New terminal"]' : 'button[aria-label="新建终端"]'),
     status: document.querySelector('.vscode-toolbar-status'),
-    preparationMethods, commands, startWorkbench, settle: dom.settle
+    preparationMethods, restoreMethods, commands, startWorkbench, settle: dom.settle, document
   };
 }
 
@@ -108,6 +131,7 @@ async function openIDE({ status, readOnly = false, preparation }) {
   assert.deepEqual(warm.preparationMethods, ['GET'], 'a ready environment needs no preparation POST');
   assert.equal(warm.terminal.disabled, true, 'the terminal command needs the workbench');
   warm.startWorkbench();
+  await warm.settle();
   assert.equal(warm.terminal.disabled, false);
   warm.terminal.onclick();
   assert.deepEqual(warm.commands, ['agentflow.newTerminal']);
@@ -117,6 +141,7 @@ async function openIDE({ status, readOnly = false, preparation }) {
   const cold = await openIDE({ status: 'unprepared', preparation });
   assert.deepEqual(cold.preparationMethods, ['GET', 'POST']);
   cold.startWorkbench();
+  await cold.settle();
   assert.equal(cold.terminal.disabled, true);
   assert.match(cold.status.textContent, /正在准备终端环境/);
   finishPreparation({ status: 'ready' });
@@ -126,8 +151,30 @@ async function openIDE({ status, readOnly = false, preparation }) {
 
   const viewer = await openIDE({ status: 'unprepared', readOnly: true });
   viewer.startWorkbench();
+  await viewer.settle();
   assert.deepEqual(viewer.preparationMethods, [], 'read-only workspaces do not check or prepare a terminal environment');
   assert.equal(viewer.terminal.disabled, true);
+
+  const restored = await openIDE({ readOnly: true, restore: true });
+  assert.deepEqual(restored.restoreMethods, ['POST', 'GET'], 'wait for a recoverable workspace before opening the editor');
+  restored.startWorkbench();
+  await restored.settle();
+
+  let rejectEditor;
+  const english = await openIDE({readOnly:true,language:'en',editorReady:()=>new Promise((_,reject)=>rejectEditor=reject)});
+  assert.equal(english.document.documentElement.lang,'en');
+  assert.match(english.document.querySelector('.vscode-toolbar').textContent,/Task IDE.*Terminal.*Open in new window/);
+  english.startWorkbench();
+  assert.match(english.document.querySelector('.vscode-boot').textContent,/Starting VS Code/);
+  rejectEditor(new Error('file provider unavailable'));
+  await english.settle();
+  assert.match(english.document.querySelector('.vscode-error').textContent,/Could not start VS Code.*file provider unavailable/);
+  const buttons = english.document.querySelectorAll('.vscode-error button');
+  buttons[1].onclick();
+  await english.settle();
+  english.document.querySelector('.vscode-files li button').onclick();
+  await english.settle();
+  assert.equal(english.document.querySelector('.vscode-files pre').textContent,'# Safe text');
 })().catch(error => { console.error(error); process.exitCode = 1; });
 `
 	if output, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
