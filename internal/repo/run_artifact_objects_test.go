@@ -76,6 +76,10 @@ func TestObjectStorageRetryLeavesOnlyTheCommittedArtifact(t *testing.T) {
 		t.Fatalf("object cleanup should report the failed attempt: %v", err)
 	}
 	objects.deleteError = nil
+	// A failed attempt is postponed; make it due again for the next sweep.
+	if err := store.DB.Model(&ticket).Update("delete_at", now.Add(-time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := store.SweepArtifactObjects(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -151,17 +155,13 @@ func TestLargeArtifactObjectRetainsManifestAndIsCollectedAfterRunDeletion(t *tes
 	}
 }
 
-type failingArtifactObjects struct{ memoryArtifactObjects }
-
-func (failingArtifactObjects) Delete(context.Context, string) error { return io.ErrUnexpectedEOF }
-
 func TestFailedArtifactObjectCleanupIsPostponed(t *testing.T) {
 	store, err := OpenTest()
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(store.Close)
-	store.SetArtifactObjectStore(failingArtifactObjects{memoryArtifactObjects{}})
+	store.SetArtifactObjectStore(&failingArtifactObjects{memoryArtifactObjects: memoryArtifactObjects{}, deleteError: io.ErrUnexpectedEOF})
 	if err := store.DB.Create(&runArtifactObjectCleanupRow{ObjectKey: "stuck", DeleteAt: time.Now().UTC().Add(-time.Minute)}).Error; err != nil {
 		t.Fatal(err)
 	}
