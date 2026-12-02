@@ -173,7 +173,7 @@ test('run detail: tabs render and a waiting approval is approved from the UI', a
   const approvalOptions = page.locator('[data-run-pane="overview"] .run-approval-options');
   await expect(approvalOptions).toHaveJSProperty('open', false);
   await approvalOptions.locator('summary').click();
-  await expect(approvalOptions.locator('[data-approve="gate"]')).toBeVisible();
+  await expect(approvalOptions.getByRole('button', { name: '确认通过，继续下游' })).toBeVisible();
   await expect(page.locator('.graph-legend')).toContainText('待确认');
   await expect(gate).toContainText('待确认');
   await expect(page.locator('.node-inspector-status')).toContainText('待确认');
