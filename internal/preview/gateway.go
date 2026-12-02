@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
-	"agentflow/web/previewui"
 )
 
 //go:embed backend_intercept.js
@@ -97,8 +96,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		backend = configured
 	}
 	if multi && name == preview.EntryFile {
-		base := url.URL{Path: path.Join(prefix, path.Dir(entry))}
-		body = []byte(injectBaseTag(previewui.StyleIndex(string(body)), base.EscapedPath()))
+		body = rewriteRepositoryPicker(body, prefix, entry)
 		// The picker can change when the platform updates, independent of the archive timestamp.
 		modified = time.Time{}
 	} else if ext == ".html" || ext == ".htm" {

@@ -1616,20 +1616,24 @@ async function resolvePreviewSessionURL(rawUrl){
     return rawUrl;
   }
 }
-function previewBackendSite(pv){
-  if(!pv?.info?.repositorySites||!pv.activeSiteHref||!pv.session?.url)return '';
+function previewSiteLink(href,base){
+  if(!href||typeof href!=='string')return null;
   try{
-    const base=new URL(pv.session.url);
-    const target=new URL(pv.activeSiteHref,base);
+    const target=new URL(href,base);
     const baseDir=base.pathname.slice(0,base.pathname.lastIndexOf('/')+1);
-    if(target.origin!==base.origin||!target.pathname.startsWith(baseDir))return '';
-    return /^(_loopforge-sites\/[1-9][0-9]*)(?:\/|$)/.exec(target.pathname.slice(baseDir.length))?.[1]||'';
-  }catch{return ''}
+    if(target.origin!==base.origin||!target.pathname.startsWith(baseDir))return null;
+    const id=/^_loopforge-sites\/([1-9][0-9]*)(?:\/|$)/.exec(target.pathname.slice(baseDir.length))?.[1];
+    return id?{id,href:target.href}:null;
+  }catch{return null}
+}
+function activePreviewSite(pv){
+  if(pv?.info?.repositorySites)return pv.sites?.find(site=>site.href===pv.activeSiteHref);
 }
 function previewBackendState(pv){
-  const site=previewBackendSite(pv);
-  const url=String(pv?.info?.siteBackends?.[site]??pv?.session?.backendUrl??pv?.backendUrl??pv?.info?.backendUrl??'').trim();
-  return {site,url,label:url?'更改后端地址':'配置后端地址',disabled:!!pv?.info?.repositorySites&&!site};
+  const site=activePreviewSite(pv);
+  const key=site?`_loopforge-sites/${site.id}`:'';
+  const url=String(pv?.info?.siteBackends?.[key]??pv?.session?.backendUrl??pv?.backendUrl??pv?.info?.backendUrl??'').trim();
+  return {site,key,url,label:url?'更改后端地址':'配置后端地址',disabled:!!pv?.info?.repositorySites&&!site};
 }
 function previewPaneHTML(run){
   const pv=state.runPreview;
@@ -1673,7 +1677,7 @@ function previewPaneHTML(run){
   const frameUrl=window.location.protocol==='https:'?previewCandidateHttpsURL(session.url):session.url;
   const sites=Array.isArray(pv.sites)?pv.sites:[];
   const activeHref=pv.activeSiteHref||'';
-  const activeSite=sites.find(s=>s.href===activeHref);
+  const activeSite=backend.site;
   const activeSiteName=activeSite?.name||pv.activeSiteName||'';
   const fileCount=Number(info.fileCount)||0;
   const expandedBytes=Number(info.expandedSize)||0;
@@ -1799,17 +1803,6 @@ function bindPreviewPane(run,pane){
   if(!pane)return;
   window.AgentFlowHarnessIcons?.hydrate(pane);
   const frame=pane.querySelector('[data-preview-frame]');
-  const sessionUrl=frame?.getAttribute('data-session-url')||frame?.getAttribute('src')||'';
-  const safeSiteURL=raw=>{
-    if(!raw||!sessionUrl)return '';
-    try{
-      const base=new URL(sessionUrl,typeof window!=='undefined'?window.location?.href:undefined);
-      const target=new URL(raw,base);
-      const baseDir=base.pathname.endsWith('/')?base.pathname:base.pathname.replace(/[^/]*$/,'');
-      if(target.origin!==base.origin||!target.pathname.startsWith(baseDir))return '';
-      return target.href;
-    }catch{return ''}
-  };
   const syncSiteBarState=()=>{
     const sitesList=state.runPreview?.sites||[];
     const activeHref=state.runPreview?.activeSiteHref||'';
@@ -1845,16 +1838,12 @@ function bindPreviewPane(run,pane){
       backendButton.querySelector('code').textContent=backend.url;
     }
   };
-  const openSite=(href,name='')=>{
-    if(!frame)return;
-    const valid=safeSiteURL(href);
-    if(!valid)return;
-    if(state.runPreview){
-      state.runPreview.activeSiteHref=valid;
-      state.runPreview.activeSiteName=name;
-    }
+  const openSite=site=>{
+    if(!frame||state.runPreview?.runId!==run.id)return;
+    state.runPreview.activeSiteHref=site.href;
+    state.runPreview.activeSiteName=site.name;
     syncSiteBarState();
-    frame.src=valid;
+    frame.src=site.href;
   };
   let closeSitePopover=()=>{};
   const bindSiteControls=()=>{
@@ -1876,7 +1865,7 @@ function bindPreviewPane(run,pane){
         emptyEl.className='hui-select-empty';
         emptyEl.textContent='没有匹配的站点';
         emptyEl.hidden=true;
-        if(sitesList.length>5){
+        if(sitesList.length>=state.runPreview?.info?.siteSearchMin){
           const searchWrap=document.createElement('label');
           searchWrap.className='hui-select-search';
           const sIcon=document.createElementNS('http://www.w3.org/2000/svg','svg');
@@ -1923,7 +1912,7 @@ function bindPreviewPane(run,pane){
           }
           opt.addEventListener('click',()=>{
             closeSitePopover();
-            openSite(s.href,s.name);
+            openSite(s);
           });
           optButtons.push({btn:opt,hay:`${s.name} ${s.dir||''}`.toLocaleLowerCase()});
           optionsHost.append(opt);
@@ -2031,50 +2020,32 @@ function bindPreviewPane(run,pane){
       const activeFrame=activePane?.querySelector?.('iframe[data-preview-frame]');
       const activeSessionUrl=activeFrame?.getAttribute('data-session-url')||activeFrame?.getAttribute('src')||'';
       if(!activeFrame?.contentWindow||event.source!==activeFrame.contentWindow||!activeSessionUrl)return;
-      let expectedOrigin='';
-      let baseDir='';
-      try{
-        const u=new URL(activeSessionUrl,window.location.href);
-        expectedOrigin=u.origin;
-        baseDir=u.pathname.endsWith('/')?u.pathname:u.pathname.replace(/[^/]*$/,'');
-      }catch{return}
-      if(event.origin!==expectedOrigin)return;
-      const normalizeHref=raw=>{
-        try{
-          const t=new URL(String(raw||''),activeSessionUrl);
-          return t.origin===expectedOrigin&&t.pathname.startsWith(baseDir)?t.href:'';
-        }catch{return ''}
-      };
+      const pv=state.runPreview;
+      if(!pv?.info?.repositorySites||pv.runId!==activeFrame.getAttribute('data-run-id'))return;
+      let base;
+      try{base=new URL(activeSessionUrl,window.location.href)}catch{return}
+      if(event.origin!==base.origin)return;
       if(type==='loopforge:preview-sites'&&Array.isArray(event.data.sites)){
-        const nextSites=[];
+        const nextSites=new Map();
         for(const item of event.data.sites){
-          const validHref=normalizeHref(item?.href);
-          if(!validHref)continue;
-          nextSites.push({name:String(item?.name||'站点').trim(),dir:String(item?.dir||'').trim(),href:validHref});
+          const link=previewSiteLink(item?.href,base);
+          if(!link||nextSites.has(link.id))continue;
+          nextSites.set(link.id,{...link,name:String(item?.name||'站点').trim(),dir:String(item?.dir||'').trim()});
         }
-        if(state.runPreview&&state.runPreview.runId===activeFrame.getAttribute('data-run-id')){
-          state.runPreview.sites=nextSites;
-          const kept=nextSites.find(s=>s.href===state.runPreview.activeSiteHref);
-          if(kept){
-            state.runPreview.activeSiteName=kept.name;
-            activePane.__lfRenderSitesWrap?.();
-          }else if(nextSites.length){
-            const first=nextSites[0];
-            state.runPreview.activeSiteHref=first.href;
-            state.runPreview.activeSiteName=first.name;
-            activePane.__lfRenderSitesWrap?.();
-            activeFrame.src=first.href;
-          }else{
-            state.runPreview.activeSiteHref='';
-            state.runPreview.activeSiteName='';
-            activePane.__lfRenderSitesWrap?.();
-          }
-        }
+        const activeID=activePreviewSite(pv)?.id;
+        pv.sites=[...nextSites.values()];
+        const next=nextSites.get(activeID)||pv.sites[0];
+        const navigate=next&&next.href!==pv.activeSiteHref;
+        pv.activeSiteHref=next?.href||'';
+        pv.activeSiteName=next?.name||'';
+        activePane.__lfRenderSitesWrap?.();
+        if(navigate)activeFrame.src=next.href;
       }else if(type==='loopforge:preview-site-selected'){
-        const validHref=normalizeHref(event.data.href);
-        if(validHref&&state.runPreview&&state.runPreview.runId===activeFrame.getAttribute('data-run-id')){
-          state.runPreview.activeSiteHref=validHref;
-          state.runPreview.activeSiteName=String(event.data.name||'').trim();
+        const link=previewSiteLink(event.data.href,base);
+        const known=link&&pv.sites?.find(site=>site.id===link.id);
+        if(known){
+          pv.activeSiteHref=known.href;
+          pv.activeSiteName=known.name;
           activePane.__lfSyncSiteBarState?.();
         }
       }
@@ -2216,9 +2187,9 @@ async function downloadRunPreview(runId,button){
 async function editPreviewBackend(run){
   const pv=state.runPreview;
   if(pv?.runId!==run.id)return;
-  const {site,url:current,disabled}=previewBackendState(pv);
+  const {site,key,url:current,disabled}=previewBackendState(pv);
   if(disabled)return;
-  const siteName=pv.activeSiteName;
+  const siteName=site?.name;
   const value=await afPrompt({
     title:site?`${lfT('站点后端','Site backend')}${siteName?` · ${siteName}`:''}`:'自定义预览后端',
     titleData:!!(site&&siteName),
@@ -2230,23 +2201,23 @@ async function editPreviewBackend(run){
   });
   if(value===null||value===undefined)return;
   const next=String(value).trim();
-  if(pv.session?.url && current===next && (!site||Object.hasOwn(pv.info.siteBackends||{},site))){
+  if(pv.session?.url && current===next && (!site||Object.hasOwn(pv.info.siteBackends||{},key))){
     toast(next?'已是当前后端':'当前未设置后端','ok');
     return;
   }
   try{
-    const route=site?`/sites/${site.split('/')[1]}/backend`:'/backend';
+    const route=site?`/sites/${site.id}/backend`:'/backend';
     const res=await api(`/api/runs/${encodeURIComponent(run.id)}/preview${route}`,{
       method:'PUT',
       body:JSON.stringify({backendUrl:next})
     });
     if(site){
-      const updated=res?.preview?.siteBackends?.[site];
+      const updated=res?.preview?.siteBackends?.[key];
       if(typeof updated!=='string')throw new Error('设置后端地址失败');
       const active=state.runPreview;
       if(active?.runId===run.id&&active.info?.id===pv.info.id){
-        active.info={...active.info,siteBackends:{...active.info.siteBackends,[site]:updated}};
-        if(previewBackendSite(active)===site)renderPreviewPane(state.activeRun||run);
+        active.info={...active.info,siteBackends:{...active.info.siteBackends,[key]:updated}};
+        if(activePreviewSite(active)?.id===site.id)renderPreviewPane(state.activeRun||run);
       }
       toast(next?'已应用到预览页':'已清除预览后端','ok');
       return;

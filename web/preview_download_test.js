@@ -9,7 +9,7 @@ function extract(name) {
   return (code.slice(start - 6, start) === 'async ' ? 'async ' : '') + code.slice(start, end);
 }
 
-const previewBackendLogic = ['previewBackendSite', 'previewBackendState'].map(extract).join('\n');
+const previewBackendLogic = ['previewSiteLink', 'activePreviewSite', 'previewBackendState'].map(extract).join('\n');
 const previewBindings = [previewBackendLogic, ...['bindPreviewPane', 'syncPreviewPickerTheme', 'bindDesignReference'].map(extract)].join('\n');
 
 async function testDownload({status = 200, type = 'application/zip', message = ''} = {}) {
@@ -119,8 +119,8 @@ async function testDownload({status = 200, type = 'application/zip', message = '
     info: {id: 'pv-1', status: 'ready', fileCount: 12, expandedSize: 131072, repositorySites: true},
     session: {url: 'https://preview.test/p/run-1/index.html', backendUrl: 'https://api.example.com'},
     sites: [
-      {name: 'Storefront', dir: 'apps/storefront', href: 'https://preview.test/p/run-1/_loopforge-sites/1/index.html'},
-      {name: 'Admin', dir: 'apps/admin', href: 'https://preview.test/p/run-1/_loopforge-sites/2/index.html'}
+      {id: '1', name: 'Storefront', dir: 'apps/storefront', href: 'https://preview.test/p/run-1/_loopforge-sites/1/index.html'},
+      {id: '2', name: 'Admin', dir: 'apps/admin', href: 'https://preview.test/p/run-1/_loopforge-sites/2/index.html'}
     ],
     activeSiteHref: 'https://preview.test/p/run-1/_loopforge-sites/2/index.html',
     activeSiteName: 'Admin'
@@ -138,6 +138,7 @@ async function testDownload({status = 200, type = 'application/zip', message = '
   const defaultFirstHtml = context.previewPaneHTML(toolbarRun);
   assert.match(defaultFirstHtml, /<span class="run-preview-site-label" data-i18n-data>Storefront<\/span>/);
 
+  const sites = context.state.runPreview.sites;
   context.state.runPreview.sites = [];
   const loadingSitesHtml = context.previewPaneHTML(toolbarRun);
   assert.match(loadingSitesHtml, /run-preview-site-select is-loading/);
@@ -145,20 +146,21 @@ async function testDownload({status = 200, type = 'application/zip', message = '
   assert.match(loadingSitesHtml, /data-preview-backend-edit[^>]* disabled/);
 
   const backendPreview = context.state.runPreview;
+  backendPreview.sites = [...sites, {id: '3', name: 'Other', href: 'https://preview.test/p/run-1/_loopforge-sites/3/'}];
   backendPreview.info.siteBackends = {
     '_loopforge-sites/1': 'https://shop-api.example.com',
     '_loopforge-sites/2': ''
   };
-  backendPreview.activeSiteHref = 'https://preview.test/p/run-1/_loopforge-sites/1/';
+  backendPreview.activeSiteHref = sites[0].href;
   assert.equal(context.previewBackendState(backendPreview).url, 'https://shop-api.example.com');
-  backendPreview.activeSiteHref = 'https://preview.test/p/run-1/_loopforge-sites/2/settings';
+  backendPreview.activeSiteHref = sites[1].href;
   assert.equal(context.previewBackendState(backendPreview).url, '');
   backendPreview.activeSiteHref = 'https://preview.test/p/run-1/_loopforge-sites/3/';
   assert.equal(context.previewBackendState(backendPreview).url, 'https://api.example.com');
   backendPreview.activeSiteHref = 'https://preview.test/p/another/_loopforge-sites/1/';
   assert.equal(context.previewBackendState(backendPreview).disabled, true);
 
-  backendPreview.activeSiteHref = 'https://preview.test/p/run-1/_loopforge-sites/2/';
+  backendPreview.activeSiteHref = sites[1].href;
   backendPreview.activeSiteName = 'Admin';
   context.lfT = zh => zh;
   context.afPrompt = async options => {
@@ -211,9 +213,10 @@ async function testDownload({status = 200, type = 'application/zip', message = '
   };
   const menuBtn = makeBtn({'data-test-id': 'menu'});
   const openBtn = makeBtn({'data-test-id': 'open'});
+  const previewURL = 'https://preview.test/preview/0123456789abcdef0123456789abcdef/';
   const multiFrame = {
-    src: 'https://preview.test/p/run-1/index.html',
-    getAttribute: k => ({'data-run-id': 'run-1', 'data-session-url': 'https://preview.test/p/run-1/index.html', src: 'https://preview.test/p/run-1/index.html'})[k] || '',
+    src: previewURL,
+    getAttribute: k => ({'data-run-id': 'run-1', 'data-session-url': previewURL, src: previewURL})[k] || '',
     contentWindow: {postMessage: () => {}}
   };
   const activePane = {
@@ -226,7 +229,7 @@ async function testDownload({status = 200, type = 'application/zip', message = '
     querySelectorAll: () => []
   };
   const msgCtx = {
-    state: {runPreview: {runId: 'run-1', info: {status: 'ready', repositorySites: true}, session: {url: 'https://preview.test/p/run-1/index.html'}, sites: [], activeSiteHref: '', activeSiteName: ''}},
+    state: {runPreview: {runId: 'run-1', info: {status: 'ready', repositorySites: true}, session: {url: previewURL}, sites: [], activeSiteHref: '', activeSiteName: ''}},
     document: {documentElement: docEl, querySelector: sel => (sel === '#runDetail [data-run-pane="preview"]' ? activePane : null)},
     window: {
       location: {href: 'https://app.test/runs/run-1'},
@@ -252,30 +255,32 @@ async function testDownload({status = 200, type = 'application/zip', message = '
     data: {
       type: 'loopforge:preview-sites',
       sites: [
-        {name: 'Storefront', href: './_loopforge-sites/1/index.html', dir: 'apps/storefront'},
-        {name: 'Admin', href: './_loopforge-sites/2/index.html', dir: 'apps/admin'},
+        {name: 'Storefront', href: previewURL+'_loopforge-sites/1/', dir: 'apps/storefront'},
+        {name: 'Admin', href: previewURL+'_loopforge-sites/2/', dir: 'apps/admin'},
+        {name: 'Duplicate', href: previewURL+'_loopforge-sites/2/index.html', dir: 'apps/admin'},
+        {name: 'Invalid prefix', href: 'preview/_loopforge-sites/3/', dir: 'bad'},
         {name: 'Escape', href: 'https://preview.test/other/index.html', dir: 'bad'},
         {name: 'XSS', href: 'javascript:alert(1)', dir: 'bad'}
       ]
     }
   });
   assert.deepEqual(JSON.parse(JSON.stringify(msgCtx.state.runPreview.sites)), [
-    {name: 'Storefront', dir: 'apps/storefront', href: 'https://preview.test/p/run-1/_loopforge-sites/1/index.html'},
-    {name: 'Admin', dir: 'apps/admin', href: 'https://preview.test/p/run-1/_loopforge-sites/2/index.html'}
+    {id: '1', name: 'Storefront', dir: 'apps/storefront', href: previewURL+'_loopforge-sites/1/'},
+    {id: '2', name: 'Admin', dir: 'apps/admin', href: previewURL+'_loopforge-sites/2/'}
   ]);
-  assert.equal(msgCtx.state.runPreview.activeSiteHref, 'https://preview.test/p/run-1/_loopforge-sites/1/index.html');
+  assert.equal(msgCtx.state.runPreview.activeSiteHref, previewURL+'_loopforge-sites/1/');
   assert.equal(msgCtx.state.runPreview.activeSiteName, 'Storefront');
-  assert.equal(multiFrame.src, 'https://preview.test/p/run-1/_loopforge-sites/1/index.html');
+  assert.equal(multiFrame.src, previewURL+'_loopforge-sites/1/');
   assert.equal(labelNode.textContent, 'Storefront');
   assert.equal(leadIconNode.getAttribute('data-icon'), 'globe');
 
   onMessage({
     origin: 'https://preview.test',
     source: multiFrame.contentWindow,
-    data: {type: 'loopforge:preview-site-selected', href: './_loopforge-sites/2/index.html', name: 'Admin'}
+    data: {type: 'loopforge:preview-site-selected', href: previewURL+'_loopforge-sites/2/'}
   });
-  assert.equal(msgCtx.state.runPreview.activeSiteHref, 'https://preview.test/p/run-1/_loopforge-sites/2/index.html');
+  assert.equal(msgCtx.state.runPreview.activeSiteHref, previewURL+'_loopforge-sites/2/');
   assert.equal(labelNode.textContent, 'Admin');
   subBtnHandlers['open']();
-  assert.deepEqual(opened, [['https://preview.test/p/run-1/_loopforge-sites/2/index.html', '_blank', 'noopener']]);
+  assert.deepEqual(opened, [[previewURL+'_loopforge-sites/2/', '_blank', 'noopener']]);
 })().catch(error => { console.error(error); process.exit(1); });

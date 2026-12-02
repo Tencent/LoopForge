@@ -97,7 +97,7 @@ func TestRepositoryPreviewServesAndDownloadsBothSites(t *testing.T) {
 	}
 	hub := get("")
 	if hub.Code != http.StatusOK || !strings.Contains(hub.Body.String(), `<base href="`+baseURL.Path+`public%20build/">`) ||
-		!strings.Contains(hub.Body.String(), `href="../`+shop+`/public%20build/start.html"`) ||
+		!strings.Contains(hub.Body.String(), `href="`+baseURL.Path+shop+`/"`) ||
 		!strings.Contains(hub.Body.String(), `Tools &lt;Admin&gt;`) ||
 		strings.Contains(hub.Body.String(), "Inventory API") || strings.Contains(hub.Body.String(), "legacy site") {
 		t.Fatalf("unexpected site list: %d %s", hub.Code, hub.Body.String())
@@ -149,7 +149,33 @@ func TestRepositoryPreviewServesAndDownloadsBothSites(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ZIP missing %s: %v", item, err)
 		}
+		if item == plan.IndexFile {
+			raw, err := io.ReadAll(file)
+			if err != nil || !strings.Contains(string(raw), `href="../`+shop+`/public%20build/start.html"`) {
+				t.Fatalf("ZIP picker must keep the relative file link: %s (%v)", raw, err)
+			}
+		}
 		file.Close()
+	}
+}
+
+func TestRepositoryPickerCanonicalizesArchivedLinksAndResources(t *testing.T) {
+	prefix := "/preview/0123456789abcdef0123456789abcdef"
+	source := []byte(`<!doctype html><html><head><link rel="stylesheet" href="/_sites.css"><script src="/_picker.js"></script></head>
+<body><main><a href='preview/_loopforge-sites/1/index.html'>First</a>
+<a href='../_loopforge-sites/3/pages/start.html?tab=1#main'>Third</a>
+<a href='https://other.example/_loopforge-sites/4/'>External</a></main></body></html>`)
+	out := string(rewriteRepositoryPicker(source, prefix, "pages/start.html"))
+	for _, want := range []string{
+		`href="` + prefix + `/_sites.css"`,
+		`src="` + prefix + `/_picker.js"`,
+		`href="` + prefix + `/_loopforge-sites/1/">First`,
+		`href="` + prefix + `/_loopforge-sites/3/?tab=1#main">Third`,
+		"href='https://other.example/_loopforge-sites/4/'",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("picker missing %q", want)
+		}
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/preview"
+	"agentflow/web/previewui"
 
 	"github.com/gin-gonic/gin"
 )
@@ -210,7 +211,13 @@ func (h *previewsHandlers) deletePreviewSession(c *gin.Context) {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "preview is not enabled"})
 		return
 	}
-	if err := svc.RevokeSession(c.Param("sid")); err != nil {
+	p, previewOK := h.repo.PreviewByRun(c.Param("id"))
+	session, sessionOK := h.repo.PreviewSession(c.Param("sid"))
+	if !previewOK || !sessionOK || session.PreviewID != p.ID {
+		c.JSON(http.StatusNotFound, map[string]string{"error": "preview session not found"})
+		return
+	}
+	if err := svc.RevokeSession(session.ID); err != nil {
 		respond(c, err)
 		return
 	}
@@ -254,6 +261,7 @@ func publicPreview(p domain.RunPreview) map[string]any {
 	}
 	if p.HasRepositorySites() {
 		out["repositorySites"] = true
+		out["siteSearchMin"] = previewui.SiteSearchMinimum
 		if len(p.SiteBackends) > 0 {
 			out["siteBackends"] = p.SiteBackends
 		}

@@ -47,3 +47,16 @@ func TestStyleIndexRefreshesAnArchivedPicker(t *testing.T) {
 		t.Fatal("updating the archived style again should produce the same document")
 	}
 }
+
+func TestSiteSearchStartsAtMinimum(t *testing.T) {
+	sites := make([]struct{ Name, WorkspaceDir, Href string }, SiteSearchMinimum)
+	for _, n := range []int{SiteSearchMinimum - 1, SiteSearchMinimum} {
+		var out strings.Builder
+		if err := WriteIndex(&out, sites[:n]); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(out.String(), `<input type="search" data-site-search`); got != (n == SiteSearchMinimum) {
+			t.Fatalf("search rendered for %d sites: %v", n, got)
+		}
+	}
+}

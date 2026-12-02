@@ -346,17 +346,10 @@ func repositoryPreviewBackendFixture(t *testing.T) (http.Handler, string) {
 	workspace := filepath.Join(root, "repo-preview")
 	plan := run.RepositoryPreviewBuild(1)
 	for i, repository := range run.Repositories {
-		checkout := filepath.Join(workspace, repository.WorkspaceDir)
-		if err := os.MkdirAll(checkout, 0o755); err != nil {
-			t.Fatal(err)
-		}
 		if i == 1 {
 			continue
 		}
 		page := []byte("<!doctype html><html><head></head><body><h1>" + repository.Name + "</h1></body></html>")
-		if err := os.WriteFile(filepath.Join(checkout, "index.html"), page, 0o644); err != nil {
-			t.Fatal(err)
-		}
 		entry := filepath.Join(workspace, plan.SourcePath, domain.RepositoryPreviewSiteDir(i), plan.IndexFile)
 		if err := os.MkdirAll(filepath.Dir(entry), 0o755); err != nil {
 			t.Fatal(err)
@@ -365,11 +358,18 @@ func repositoryPreviewBackendFixture(t *testing.T) (http.Handler, string) {
 			t.Fatal(err)
 		}
 	}
-	build, err := preview.InspectRepositoryBuild(workspace, plan)
-	if err != nil {
+	pickerEntry := filepath.Join(workspace, plan.Artifact().Path)
+	if err := os.MkdirAll(filepath.Dir(pickerEntry), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := build.PublishIndex(); err != nil {
+	// A legacy picker can include a directory before the site path.
+	picker := `<!doctype html><html><head><link rel="stylesheet" href="/_sites.css"></head><body><main>` +
+		`<a href="preview/_loopforge-sites/1/pages/start.html">Storefront</a>` +
+		`<a href="../_loopforge-sites/3/pages/start.html">Admin</a></main></body></html>`
+	if err := os.WriteFile(pickerEntry, []byte(picker), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace, plan.SourcePath, "_sites.css"), []byte("main{color:navy}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	run.Artifacts = []domain.Artifact{{
@@ -401,7 +401,7 @@ func TestRepositoryPreviewSiteBackendAPI(t *testing.T) {
 		req.Host = "studio.test"
 		req.Header.Set("Accept", "text/html, application/json")
 		req.Header.Set("Content-Type", "application/json")
-		if strings.HasPrefix(target, "/preview/") {
+		if strings.HasPrefix(target, "/preview/") && strings.HasSuffix(target, "/") {
 			req.Header.Set("If-Modified-Since", time.Now().Add(time.Hour).UTC().Format(http.TimeFormat))
 		}
 		rec := httptest.NewRecorder()
@@ -437,6 +437,13 @@ func TestRepositoryPreviewSiteBackendAPI(t *testing.T) {
 	request(http.MethodPut, apiPath+"/backend", "{\"backendUrl\":\"https://default.example.test\"}", http.StatusOK)
 	session := newSession()
 	first := session + domain.RepositoryPreviewSiteDir(0) + "/"
+	hub := request(http.MethodGet, session, "", http.StatusOK).Body.String()
+	if !strings.Contains(hub, `href="`+first+`">Storefront`) || !strings.Contains(hub, `href="`+session+`_sites.css"`) {
+		t.Fatalf("unexpected picker links: %s", hub)
+	}
+	if css := request(http.MethodGet, session+"_sites.css", "", http.StatusOK).Body.String(); css != "main{color:navy}" {
+		t.Fatalf("picker stylesheet: %q", css)
+	}
 	admin := session + domain.RepositoryPreviewSiteDir(2) + "/settings/"
 	assertBackend(first, "https://default.example.test")
 	assertBackend(admin, "https://default.example.test")
@@ -455,14 +462,15 @@ func TestRepositoryPreviewSiteBackendAPI(t *testing.T) {
 
 	rec := request(http.MethodGet, apiPath, "", http.StatusOK)
 	var info struct {
-		BackendURL   string
-		SiteBackends map[string]string
+		BackendURL    string
+		SiteBackends  map[string]string
+		SiteSearchMin int
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &info); err != nil {
 		t.Fatal(err)
 	}
 	expected := map[string]string{domain.RepositoryPreviewSiteDir(0): "", domain.RepositoryPreviewSiteDir(2): "https://admin.example.test"}
-	if info.BackendURL != "https://default.example.test" || !maps.Equal(info.SiteBackends, expected) {
+	if info.BackendURL != "https://default.example.test" || !maps.Equal(info.SiteBackends, expected) || info.SiteSearchMin != 5 {
 		t.Fatalf("unexpected persisted backend configuration: %+v", info)
 	}
 }

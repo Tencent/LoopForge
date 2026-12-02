@@ -19,12 +19,15 @@ var siteThemeScript string
 const presentationStart = "<!-- LoopForge site picker -->"
 const presentationEnd = "<!-- /LoopForge site picker -->"
 
+// SiteSearchMinimum is shared by the standalone picker and the Studio dropdown.
+const SiteSearchMinimum = 5
+
 var presentation = presentationStart + "\n<style>\n" + siteStyles + "</style>\n<script>\n" + siteThemeScript + "</script>\n" + presentationEnd
 
 var siteIndex = template.Must(template.New("preview sites").Funcs(template.FuncMap{
 	"equalFold":    strings.EqualFold,
 	"siteNum":      func(i int) string { return fmt.Sprintf("%02d", i+1) },
-	"gt4":          func(n int) bool { return n > 4 },
+	"searchable":   func(n int) bool { return n >= SiteSearchMinimum },
 	"presentation": func() template.HTML { return template.HTML(presentation) },
 }).Parse(`<!doctype html>
 <html lang="zh-CN">
@@ -59,7 +62,7 @@ var siteIndex = template.Must(template.New("preview sites").Funcs(template.FuncM
         </div>
         <p class="site-picker-desc" data-i18n-key="desc">本次运行已构建多个前端仓库，选择任意站点即可进入对应预览。</p>
       </header>
-      {{if gt4 (len .)}}<label class="site-picker-search">
+      {{if searchable (len .)}}<label class="site-picker-search">
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
         <input type="search" data-site-search placeholder="搜索仓库名称或目录…" aria-label="搜索预览站点">
       </label>{{end}}
