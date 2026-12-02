@@ -108,6 +108,15 @@ func (r *AnalyticsRepo) analyticsDashboard(filter domain.AnalyticsFilter, runs [
 		if signal.interventions > 0 {
 			affected[root.ID] = true
 		}
+		for duty, counts := range signal.byDuty {
+			if d.HumanDecisionsByDuty == nil {
+				d.HumanDecisionsByDuty = map[string]domain.AnalyticsHumanCounts{}
+			}
+			total := d.HumanDecisionsByDuty[duty]
+			total.Approvals += counts.Approvals
+			total.Rejections += counts.Rejections
+			d.HumanDecisionsByDuty[duty] = total
+		}
 		for nodeID, counts := range signal.byNode {
 			key := run.WorkflowID + "/" + nodeID
 			name := nodeID

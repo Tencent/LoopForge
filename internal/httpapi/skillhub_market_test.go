@@ -529,11 +529,11 @@ func TestSkillhubInstallSnapshotsLatestAndHistoricalVersions(t *testing.T) {
 func TestSkillhubInstallConflicts(t *testing.T) {
 	f, s, h := newSkillhubTestServer(t, "")
 	f.publish("team", "pdf-tools", "1.3.0", map[string]string{"SKILL.md": "# pdf"})
-	if err := s.PutSkill(domain.SkillDefinition{ID: "taken", Name: "Taken", ProjectID: "other"}); err != nil {
+	if err := s.PutSkill(domain.SkillDefinition{ID: "taken", Name: "Taken", ProjectID: "platform"}); err != nil {
 		t.Fatal(err)
 	}
-	if rec := installSkillhub(t, h, map[string]any{"slug": "pdf-tools", "namespace": "team", "projectId": "platform", "id": "taken"}); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "数据中台") {
-		t.Fatalf("id taken by another project: %d %s", rec.Code, rec.Body.String())
+	if rec := installSkillhub(t, h, map[string]any{"slug": "pdf-tools", "namespace": "team", "projectId": "platform", "id": "taken"}); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "本项目") {
+		t.Fatalf("directory taken in the project: %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := installSkillhub(t, h, map[string]any{"slug": "pdf-tools", "namespace": "team", "projectId": "platform"}); rec.Code != http.StatusCreated {
 		t.Fatalf("first install %d: %s", rec.Code, rec.Body.String())
@@ -588,6 +588,46 @@ func TestSkillhubInstallAfterProjectArchive(t *testing.T) {
 		if content, ok := store.SkillFileContent(id, "SKILL.md"); !ok || string(content) != want {
 			t.Fatalf("skill %s after restore: %q", id, content)
 		}
+	}
+}
+
+func TestSkillhubInstallKeepsProjectCopiesIndependent(t *testing.T) {
+	f, s, h := newSkillhubTestServer(t, "")
+	f.publish("team", "pdf-tools", "1.0.0", map[string]string{"SKILL.md": "# project copy"})
+	f.publish("team", "pdf-tools", "2.0.0", map[string]string{"SKILL.md": "# updated copy"})
+
+	// Preserve the ID, files and references of the pre-existing installation.
+	source := &domain.SkillSource{Provider: domain.SkillSourceSkillHub, Namespace: "team", Slug: "pdf-tools", Version: "1.0.0"}
+	if err := s.PutSkillSnapshot(domain.SkillDefinition{ID: "pdf-tools", Name: "Legacy PDF", ProjectID: "platform", Source: source},
+		[]repo.SkillFileInput{{Path: "SKILL.md", Content: []byte("# legacy")}}, true); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := installSkillhub(t, h, map[string]any{"slug": "pdf-tools", "namespace": "team", "version": "1.0.0", "projectId": "other"})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("install in a second project: %d %s", rec.Code, rec.Body.String())
+	}
+	copy := decodeSkillResponse(t, rec)
+	if copy.ID == "pdf-tools" || copy.RuntimeName != "pdf-tools" || len(copy.FileRefs) != 1 {
+		t.Fatalf("unexpected project copy: %+v", copy)
+	}
+	contents, _ := s.SkillFileContent(copy.ID, "SKILL.md")
+	if string(contents) != "# project copy" {
+		t.Fatalf("installed body = %q", contents)
+	}
+	rec = skillhubRequest(t, h, http.MethodPost, "/api/skillhub/update", map[string]any{"skillId": copy.ID})
+	if rec.Code != http.StatusOK || decodeSkillResponse(t, rec).RuntimeName != "pdf-tools" {
+		t.Fatalf("update lost the project directory: %d %s", rec.Code, rec.Body.String())
+	}
+	for id, want := range map[string]string{"pdf-tools": "# legacy", copy.ID: "# updated copy"} {
+		if body, _ := s.SkillFileContent(id, "SKILL.md"); string(body) != want {
+			t.Fatalf("%s body = %q, want %q", id, body, want)
+		}
+	}
+
+	rec = skillhubRequest(t, h, http.MethodPut, "/api/skills", map[string]any{"id": "PDF-tools", "name": "Duplicate directory", "projectId": "other"})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("manual skill must respect the project directory: %d %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -749,13 +789,13 @@ func TestSkillhubSourcedSkillIsReadOnlyAndSourceTamperProof(t *testing.T) {
 	}
 	rec = skillhubRequest(t, h, http.MethodPut, "/api/skills", map[string]any{
 		"id": "pdf-tools", "name": installed.Name, "description": installed.Description, "projectId": "platform",
-		"source": map[string]any{"provider": "skillhub", "slug": "evil", "version": "9.9.9"},
+		"source": map[string]any{"provider": "skillhub", "slug": "evil", "version": "9.9.9"}, "runtimeName": "evil",
 	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("put %d: %s", rec.Code, rec.Body.String())
 	}
 	saved, _ := s.Skill("pdf-tools")
-	if saved.Name != installed.Name || saved.Source == nil || saved.Source.Slug != "pdf-tools" || saved.Source.Version != "1.3.0" {
+	if saved.Name != installed.Name || saved.RuntimeName != installed.RuntimeName || saved.Source == nil || saved.Source.Slug != "pdf-tools" || saved.Source.Version != "1.3.0" {
 		t.Fatalf("source tampered: %+v", saved.Source)
 	}
 	rec = skillhubRequest(t, h, http.MethodPut, "/api/skills", map[string]any{"id": "pdf-tools", "name": installed.Name, "description": installed.Description, "projectId": "platform", "shared": true})

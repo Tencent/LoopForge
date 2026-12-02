@@ -33,15 +33,16 @@ type MCPTarget struct {
 func PrepareMCPServers(assets domain.AgentAssetBundle, target MCPTarget) (domain.AgentAssetBundle, []string, error) {
 	var warnings []string
 	githubToken := ""
-	if credential := target.GitHTTPCredentials["github.com"]; credential.Token != "" {
-		githubToken = credential.Token
+	githubCredential := target.GitHTTPCredentials["github.com"]
+	if !githubCredential.ProjectShared {
+		githubToken = githubCredential.Token
 	}
-	if target.SSHRepositoriesOnly && githubToken == "" {
+	if (target.SSHRepositoriesOnly || githubCredential.ProjectShared) && githubToken == "" {
 		servers := assets.MCPServers
 		assets.MCPServers = nil
 		for _, server := range servers {
 			if server.AuthType == "github-token" {
-				warnings = append(warnings, "Git SSH 仓库可直接推送分支；未配置 GitHub Token，已跳过 "+server.ID)
+				warnings = append(warnings, "未配置个人 GitHub Token，已跳过 "+server.ID)
 				continue
 			}
 			assets.MCPServers = append(assets.MCPServers, server)

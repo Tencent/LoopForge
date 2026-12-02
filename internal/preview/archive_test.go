@@ -53,6 +53,14 @@ func TestArchiveDirRejectsSymlinkAndMissingIndex(t *testing.T) {
 	if _, err := ArchiveDir(workspace, "dist", "index.html", Limits{MaxFiles: 10, MaxCompressed: 1 << 20, MaxExpanded: 1 << 20}, &buf); err == nil {
 		t.Fatal("expected symlink rejection")
 	}
+	otherWorkspace := t.TempDir()
+	writePreviewFixture(t, otherWorkspace, "build/index.html", "<html>outside</html>")
+	if err := os.Symlink(otherWorkspace, filepath.Join(workspace, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ArchiveDir(workspace, "linked/build", "index.html", Limits{}, io.Discard); err == nil {
+		t.Fatal("archive followed a symlink in the source directory")
+	}
 }
 
 func TestArchiveDirIsDeterministicAndRoundTrips(t *testing.T) {

@@ -7,19 +7,20 @@ type AnalyticsDashboard struct {
 	Coding      AnalyticsCodingOutcome  `json:"coding"`
 	Performance AnalyticsSOPPerformance `json:"performance"`
 
-	SOPRuns                int                          `json:"sopRuns"`
-	AwaitingApprovalRuns   int                          `json:"awaitingApprovalRuns"`
-	SucceededRuns          int                          `json:"succeededRuns"`
-	FailedRuns             int                          `json:"failedRuns"`
-	HumanRuns              int                          `json:"humanRuns"`
-	P95ExecutionDurationMs int64                        `json:"p95ExecutionDurationMs"`
-	ActiveMembers          int                          `json:"activeMembers"`
-	DeliveredIssues        int                          `json:"deliveredIssues"`
-	SOPDeliveredIssues     int                          `json:"sopDeliveredIssues"`
-	VibeDeliveredIssues    int                          `json:"vibeDeliveredIssues"`
-	Trend                  []AnalyticsDashboardPoint    `json:"trend"`
-	HumanTrend             []AnalyticsInterventionPoint `json:"humanTrend"`
-	HumanNodes             []AnalyticsInterventionNode  `json:"humanNodes"`
+	SOPRuns                int                             `json:"sopRuns"`
+	AwaitingApprovalRuns   int                             `json:"awaitingApprovalRuns"`
+	SucceededRuns          int                             `json:"succeededRuns"`
+	FailedRuns             int                             `json:"failedRuns"`
+	HumanRuns              int                             `json:"humanRuns"`
+	P95ExecutionDurationMs int64                           `json:"p95ExecutionDurationMs"`
+	ActiveMembers          int                             `json:"activeMembers"`
+	DeliveredIssues        int                             `json:"deliveredIssues"`
+	SOPDeliveredIssues     int                             `json:"sopDeliveredIssues"`
+	VibeDeliveredIssues    int                             `json:"vibeDeliveredIssues"`
+	Trend                  []AnalyticsDashboardPoint       `json:"trend"`
+	HumanTrend             []AnalyticsInterventionPoint    `json:"humanTrend"`
+	HumanNodes             []AnalyticsInterventionNode     `json:"humanNodes"`
+	HumanDecisionsByDuty   map[string]AnalyticsHumanCounts `json:"humanDecisionsByDuty,omitempty"`
 }
 
 type AnalyticsDashboardPoint struct {

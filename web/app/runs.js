@@ -1616,36 +1616,104 @@ async function resolvePreviewSessionURL(rawUrl){
     return rawUrl;
   }
 }
+function previewSiteLink(href,base){
+  if(!href||typeof href!=='string')return null;
+  try{
+    const target=new URL(href,base);
+    const baseDir=base.pathname.slice(0,base.pathname.lastIndexOf('/')+1);
+    if(target.origin!==base.origin||!target.pathname.startsWith(baseDir))return null;
+    const id=/^_loopforge-sites\/([1-9][0-9]*)(?:\/|$)/.exec(target.pathname.slice(baseDir.length))?.[1];
+    return id?{id,href:target.href}:null;
+  }catch{return null}
+}
+function activePreviewSite(pv){
+  if(pv?.info?.repositorySites)return pv.sites?.find(site=>site.href===pv.activeSiteHref);
+}
+function previewBackendState(pv){
+  const site=activePreviewSite(pv);
+  const key=site?`_loopforge-sites/${site.id}`:'';
+  const url=String(pv?.info?.siteBackends?.[key]??pv?.session?.backendUrl??pv?.backendUrl??pv?.info?.backendUrl??'').trim();
+  return {site,key,url,label:url?'更改后端地址':'配置后端地址',disabled:!!pv?.info?.repositorySites&&!site};
+}
 function previewPaneHTML(run){
   const pv=state.runPreview;
+  const icon=(name,size=16)=>`<svg class="agent-icon harness-icon" data-icon="${name}" width="${size}" height="${size}" aria-hidden="true" focusable="false"></svg>`;
+  const stateCard=(kind,tone,ic,title,desc,{spin=false,note='',action='',dataDesc=false}={})=>`<div class="${kind} run-preview-state"><div class="run-preview-state-icon tone-${tone}">${spin?'<span class="workspace-spinner" aria-hidden="true"></span>':icon(ic,20)}</div><b>${title}</b><p${dataDesc?' data-i18n-data':''}>${desc}</p>${note?`<small>${note}</small>`:''}${action?`<div class="run-preview-state-actions">${action}</div>`:''}</div>`;
   if(!runPreviewDeclared(run)&&!(pv&&pv.runId===run.id&&pv.info)){
-    return `<div class="workspace-unavailable"><span>◇</span><b>该 LOOP 未开启前端预览</b><p>在流程编辑页左侧「流程步骤」面板添加「预览」节点并连线到需要构建的位置，运行时自动构建静态站点并归档。</p></div>`;
+    return stateCard('workspace-unavailable','neutral','stage-browser','该 LOOP 未开启前端预览','在流程编辑页左侧「流程步骤」面板添加「预览构建」节点并连线，运行时将自动构建静态站点并归档。');
   }
-  if(!pv||pv.runId!==run.id||pv.loading)return '<div class="workspace-loading"><span class="workspace-spinner"></span><b>正在读取前端预览</b><p>确认交付物是否已经归档…</p></div>';
-  if(pv.error)return `<div class="workspace-unavailable"><span>!</span><b>预览加载失败</b><p>${escapeHTML(pv.error)}</p><button class="button ghost small" data-preview-refresh>重试</button></div>`;
+  if(!pv||pv.runId!==run.id||pv.loading){
+    return stateCard('workspace-loading','info','arc-spinner','正在读取前端预览','确认交付物是否已经归档…',{spin:true});
+  }
+  if(pv.error){
+    return stateCard('workspace-unavailable','error','alert','预览加载失败',escapeHTML(pv.error),{dataDesc:true,action:'<button type="button" class="button ghost small" data-preview-refresh>重试</button>'});
+  }
   const info=pv.info||{};
+  const build=run.nodes?.['af-preview-build'];
+  if(!info.id&&build?.status==='failed'){
+    return stateCard('workspace-unavailable','error','alert','预览构建失败',escapeHTML(build.error||'请查看构建静态站点步骤的日志。'),{dataDesc:!!build.error});
+  }
   if(info.status==='pending'||info.status==='archiving'){
-    return `<div class="workspace-loading"><span class="workspace-spinner"></span><b>正在生成前端预览</b><p>来源 ${escapeHTML(info.sourcePath||run.workflowSnapshot?.preview?.sourcePath||'')}，打包完成后即可打开。</p><button class="button ghost small" data-preview-refresh>刷新</button></div>`;
+    const detail=info.repositorySites?'各前端仓库站点正在打包归档，完成后即可预览。':`来源 ${escapeHTML(info.sourcePath||run.workflowSnapshot?.preview?.sourcePath||'')}，打包完成后即可打开。`;
+    return stateCard('workspace-loading','info','arc-spinner','正在生成前端预览',detail,{spin:true,action:'<button type="button" class="button ghost small" data-preview-refresh>刷新状态</button>'});
   }
   if(info.status==='failed'){
-    return `<div class="workspace-unavailable"><span>!</span><b>预览生成失败</b><p>${escapeHTML(info.error||'归档未能完成')}</p><small>业务交付结果不受影响，工作区仍会按成功 Run 策略清理。</small></div>`;
+    return stateCard('workspace-unavailable','error','alert','预览生成失败',escapeHTML(info.error||'归档未能完成'),{dataDesc:!!info.error,note:'业务交付结果不受影响，工作区仍会按成功 Run 策略清理。'});
   }
   if(info.status==='skipped'){
-    return `<div class="workspace-unavailable"><span>◇</span><b>已跳过前端预览</b><p>${escapeHTML(info.error||'该仓库没有可构建的前端工程。')}</p><small>业务交付结果不受影响，主流程已成功结束。</small></div>`;
+    return stateCard('workspace-unavailable','neutral','skip','已跳过前端预览',escapeHTML(info.error||'该仓库没有可构建的前端工程。'),{dataDesc:!!info.error,note:'业务交付结果不受影响，主流程已成功结束。'});
   }
   if(info.status==='expired'||info.status==='deleted'){
-    return `<div class="workspace-unavailable"><span>◇</span><b>预览已过期</b><p>该交付物已超过 TTL，静态包已被回收。</p></div>`;
+    return stateCard('workspace-unavailable','warn','clock','预览已过期','该交付物已超过保留期限，静态包已被回收。');
   }
   if(info.status!=='ready'){
-    return `<div class="workspace-unavailable"><span>◇</span><b>预览尚未就绪</b><p>当前状态：${escapeHTML(info.status||'未知')}</p></div>`;
+    return stateCard('workspace-unavailable','neutral','clock','预览尚未就绪',`当前状态：${escapeHTML(info.status||'未知')}`);
   }
   const session=pv.session;
-  if(!session?.url)return '<div class="workspace-loading"><span class="workspace-spinner"></span><b>正在签发预览会话</b></div>';
-  const backend=String(session.backendUrl||pv.backendUrl||pv.info?.backendUrl||'').trim();
-  const backendLabel=backend?`<code title="${escapeHTML(backend)}">${escapeHTML(backend)}</code>`:'<em>未设置</em>';
-  const backendAction=backend?'更改':'设置';
+  if(!session?.url){
+    return stateCard('workspace-loading','info','arc-spinner','正在签发预览会话','准备沙箱预览地址与代理配置…',{spin:true});
+  }
+  const backend=previewBackendState(pv);
   const frameUrl=window.location.protocol==='https:'?previewCandidateHttpsURL(session.url):session.url;
-  return `<section class="run-preview-pane"><div class="run-preview-toolbar"><span>预览 · ${escapeHTML(info.entryFile||'index.html')} · ${info.fileCount||0} 个文件</span><div class="run-preview-backend"><small>当前后端</small>${backendLabel}<button type="button" class="button ghost small" data-preview-backend-edit>${backendAction}</button></div><div><button type="button" class="button ghost small" data-preview-download title="下载完整静态站点 ZIP 包">下载静态文件</button><button class="button ghost small" data-preview-refresh>刷新</button><button class="button ghost small" data-preview-copy>复制地址</button><button class="button ghost small" data-preview-open>独立窗口</button></div></div><iframe data-preview-frame data-run-id="${escapeHTML(run.id)}" title="前端预览" src="${escapeHTML(frameUrl)}" sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-same-origin" referrerpolicy="no-referrer"></iframe></section>`;
+  const sites=Array.isArray(pv.sites)?pv.sites:[];
+  const activeHref=pv.activeSiteHref||'';
+  const activeSite=backend.site;
+  const activeSiteName=activeSite?.name||pv.activeSiteName||'';
+  const fileCount=Number(info.fileCount)||0;
+  const expandedBytes=Number(info.expandedSize)||0;
+  const sizeLabel=expandedBytes>0?(expandedBytes>=1048576?`${(expandedBytes/1048576).toFixed(1)} MB`:`${Math.max(1,Math.round(expandedBytes/1024))} KB`):'';
+  const filesLabel=sizeLabel?`${fileCount} 个文件 · ${sizeLabel}`:`${fileCount} 个文件`;
+  let sitesMarkup='';
+  if(info.repositorySites){
+    const fallbackName=sites.length?sites[0].name:'';
+    const currentLabel=activeSiteName||fallbackName;
+    const isEmpty=!currentLabel;
+    const labelMarkup=currentLabel?`<span class="run-preview-site-label" data-i18n-data>${escapeHTML(currentLabel)}</span>`:'<span class="run-preview-site-label">站点列表</span>';
+    const tip=activeSite?.dir?`${activeSite.name} (${activeSite.dir})`:'切换预览站点';
+    sitesMarkup=`<div class="run-preview-sites-wrap"><button type="button" class="run-preview-site-select${isEmpty?' is-loading':''}" data-preview-site-menu aria-haspopup="listbox" aria-expanded="false" aria-label="切换预览站点" title="${escapeHTML(tip)}">${icon(isEmpty?'layers':'globe',14)}${labelMarkup}<span class="run-preview-site-caret" aria-hidden="true">${icon('chevron-down',13)}</span></button></div><span class="run-preview-divider" role="separator" aria-orientation="vertical"></span>`;
+  }
+  const backendMarkup=`<button type="button" class="run-preview-backend-btn${backend.url?' is-configured':''}" data-preview-backend-edit aria-label="${backend.label}" title="${escapeHTML(backend.url||backend.label)}"${backend.disabled?' disabled':''}>
+    ${icon('server',14)}<span class="run-preview-backend-empty">配置后端</span>
+    <span class="run-preview-backend-dot" aria-hidden="true"></span><span class="run-preview-backend-tag">后端</span><code data-i18n-data>${escapeHTML(backend.url)}</code>
+    <span class="run-preview-backend-edit-ic" aria-hidden="true">${icon('edit',12)}</span>
+  </button>`;
+  const action=(name,label,iconName)=>`<button type="button" class="hui-icon-btn" data-preview-${name} aria-label="${label}" title="${label}">${icon(iconName,15)}</button>`;
+  return `<section class="run-preview-pane"${info.repositorySites?' data-preview-multi':''}>
+    <div class="run-preview-toolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="预览操作栏">
+      <div class="run-preview-context" role="group" aria-label="站点与后端配置">
+        ${sitesMarkup}${backendMarkup}
+      </div>
+      <div class="run-preview-actions" role="group" aria-label="预览操作">
+        <span class="run-preview-files" title="入口文件 ${escapeHTML(info.entryFile||'index.html')}">${filesLabel}</span>
+        <span class="run-preview-divider" role="separator" aria-orientation="vertical"></span>
+        <button type="button" class="button ghost small run-preview-dl-btn" data-preview-download title="下载完整静态站点 ZIP 包">${icon('download',14)}<span data-preview-download-label>下载静态文件</span></button>
+        <div class="run-preview-icon-group" role="group" aria-label="视图控制">
+          ${action('refresh','刷新预览','refresh')}${action('copy','复制地址','copy')}${action('open','独立窗口','expand')}
+        </div>
+      </div>
+    </div>
+    <iframe data-preview-frame data-run-id="${escapeHTML(run.id)}" data-session-url="${escapeHTML(frameUrl)}" aria-label="前端预览" src="${escapeHTML(activeHref||frameUrl)}" sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-same-origin" referrerpolicy="no-referrer"></iframe>
+  </section>`;
 }
 function stopPreviewPoll(){
   if(state.previewPoll){clearTimeout(state.previewPoll);state.previewPoll=null}
@@ -1681,7 +1749,7 @@ async function loadRunPreview(runId,opts){
   const prior=state.runPreview?.runId===runId?state.runPreview:null;
   let backend=opts?.backend!=null?String(opts.backend).trim():(prior?.backendUrl||readPreviewBackend(runId));
   if(!silent){
-    state.runPreview={runId,loading:true,error:'',info:prior?.info||null,session:prior?.session||null,backendUrl:backend};
+    state.runPreview={runId,loading:true,error:'',info:prior?.info||null,session:prior?.session||null,backendUrl:backend,sites:prior?.sites||[],activeSiteHref:prior?.activeSiteHref||'',activeSiteName:prior?.activeSiteName||''};
     renderPreviewPane(run);
   }
   try{
@@ -1699,7 +1767,8 @@ async function loadRunPreview(runId,opts){
     }
     if(state.activeRun?.id!==runId)return;
     persistPreviewBackend(runId, session?.backendUrl||backend);
-    state.runPreview={runId,loading:false,error:'',info,session,backendUrl:session?.backendUrl||backend};
+    const sameSession=!!(prior?.session?.url&&session?.url&&prior.session.url===session.url);
+    state.runPreview={runId,loading:false,error:'',info,session,backendUrl:session?.backendUrl||backend,sites:sameSession?(prior.sites||[]):[],activeSiteHref:sameSession?(prior.activeSiteHref||''):'',activeSiteName:sameSession?(prior.activeSiteName||''):''};
     schedulePreviewPoll(runId,info.status);
     renderPreviewPane(run);
   }catch(err){
@@ -1707,14 +1776,14 @@ async function loadRunPreview(runId,opts){
     const msg=String(err?.message||err||'');
     const missing=msg.includes('preview not found')||msg.includes('HTTP 404')||msg.includes('not enabled');
     if(missing&&runPreviewDeclared(run)){
-      state.runPreview={runId,loading:false,error:'',info:{status:'pending',sourcePath:run.workflowSnapshot?.preview?.sourcePath||''},session:null,backendUrl:backend};
+      state.runPreview={runId,loading:false,error:'',info:{status:'pending',sourcePath:run.workflowSnapshot?.preview?.sourcePath||''},session:null,backendUrl:backend,sites:[],activeSiteHref:'',activeSiteName:''};
       schedulePreviewPoll(runId,'pending');
     }else if(missing){
       stopPreviewPoll();
-      state.runPreview={runId,loading:false,error:'',info:null,session:null,backendUrl:backend};
+      state.runPreview={runId,loading:false,error:'',info:null,session:null,backendUrl:backend,sites:[],activeSiteHref:'',activeSiteName:''};
     }else{
       stopPreviewPoll();
-      state.runPreview={runId,loading:false,error:msg,info:null,session:null,backendUrl:backend};
+      state.runPreview={runId,loading:false,error:msg,info:null,session:null,backendUrl:backend,sites:[],activeSiteHref:'',activeSiteName:''};
     }
   }
   renderPreviewPane(state.activeRun||run);
@@ -1722,20 +1791,315 @@ async function loadRunPreview(runId,opts){
 function renderPreviewPane(run){
   const pane=$('#runDetail')?.querySelector('[data-run-pane="preview"]');
   if(!pane||!run||pane.closest('#runDetail')?.dataset.runId!==run.id)return;
+  pane.__lfCloseSitePopover?.();
   const existing=pane.querySelector('iframe[data-preview-frame]');
-  const keep=!!(existing&&existing.getAttribute('data-run-id')===run.id&&state.runPreview?.session?.url&&existing.getAttribute('src')===state.runPreview.session.url);
+  const frameUrl=state.runPreview?.session?.url?(window.location.protocol==='https:'?previewCandidateHttpsURL(state.runPreview.session.url):state.runPreview.session.url):'';
+  const keep=!!(existing&&existing.getAttribute('data-run-id')===run.id&&frameUrl&&(existing.getAttribute('data-session-url')||existing.getAttribute('src'))===frameUrl);
   pane.innerHTML=previewPaneHTML(run);
   if(keep){const fresh=pane.querySelector('iframe[data-preview-frame]');if(fresh)fresh.replaceWith(existing)}
   bindPreviewPane(run,pane);
 }
 function bindPreviewPane(run,pane){
   if(!pane)return;
-  bindDesignReference(pane.querySelector('iframe[data-preview-frame]'),pane.querySelector('.run-preview-toolbar > div:last-child'));
+  window.AgentFlowHarnessIcons?.hydrate(pane);
+  const frame=pane.querySelector('[data-preview-frame]');
+  const syncSiteBarState=()=>{
+    const sitesList=state.runPreview?.sites||[];
+    const activeHref=state.runPreview?.activeSiteHref||'';
+    const activeSite=sitesList.find(s=>s.href===activeHref);
+    const activeName=activeSite?.name||state.runPreview?.activeSiteName||(sitesList.length?sitesList[0].name:'');
+    const menuBtn=pane.querySelector('[data-preview-site-menu]');
+    if(menuBtn){
+      menuBtn.classList?.toggle('is-loading',!activeName);
+      menuBtn.setAttribute?.('title',activeSite?.dir?`${activeSite.name} (${activeSite.dir})`:'切换预览站点');
+      const leadIcon=menuBtn.querySelector?.('.agent-icon[data-icon]');
+      if(leadIcon&&leadIcon.getAttribute('data-icon')!==(activeName?'globe':'layers')){
+        leadIcon.setAttribute('data-icon',activeName?'globe':'layers');
+        window.AgentFlowHarnessIcons?.hydrate(menuBtn);
+      }
+      const labelEl=menuBtn.querySelector?.('.run-preview-site-label');
+      if(labelEl){
+        if(activeName){
+          labelEl.setAttribute?.('data-i18n-data','');
+          labelEl.textContent=activeName;
+        }else{
+          labelEl.removeAttribute?.('data-i18n-data');
+          labelEl.textContent='站点列表';
+        }
+      }
+    }
+    const backendButton=pane.querySelector('[data-preview-backend-edit]');
+    if(backendButton){
+      const backend=previewBackendState(state.runPreview);
+      backendButton.classList.toggle('is-configured',!!backend.url);
+      backendButton.disabled=backend.disabled;
+      backendButton.setAttribute('aria-label',backend.label);
+      backendButton.title=backend.url||backend.label;
+      backendButton.querySelector('code').textContent=backend.url;
+    }
+  };
+  const openSite=site=>{
+    if(!frame||state.runPreview?.runId!==run.id)return;
+    state.runPreview.activeSiteHref=site.href;
+    state.runPreview.activeSiteName=site.name;
+    syncSiteBarState();
+    frame.src=site.href;
+  };
+  let closeSitePopover=()=>{};
+  const bindSiteControls=()=>{
+    const menuBtn=pane.querySelector('[data-preview-site-menu]');
+    if(menuBtn&&typeof document!=='undefined'&&typeof document.createElement==='function'){
+      menuBtn.addEventListener('click',event=>{
+        event.stopPropagation();
+        if(menuBtn.getAttribute('aria-expanded')==='true'){closeSitePopover();return}
+        const sitesList=state.runPreview?.sites||[];
+        if(!sitesList.length)return;
+        const panel=document.createElement('div');
+        panel.className='hui-select-panel run-preview-site-popover';
+        panel.setAttribute('role','listbox');
+        panel.setAttribute('aria-label','选择预览站点');
+        let searchInput=null;
+        const optionsHost=document.createElement('div');
+        optionsHost.className='hui-select-options';
+        const emptyEl=document.createElement('div');
+        emptyEl.className='hui-select-empty';
+        emptyEl.textContent='没有匹配的站点';
+        emptyEl.hidden=true;
+        if(sitesList.length>=state.runPreview?.info?.siteSearchMin){
+          const searchWrap=document.createElement('label');
+          searchWrap.className='hui-select-search';
+          const sIcon=document.createElementNS('http://www.w3.org/2000/svg','svg');
+          sIcon.setAttribute('class','agent-icon harness-icon');
+          sIcon.setAttribute('data-icon','search');
+          sIcon.setAttribute('width','14');
+          sIcon.setAttribute('height','14');
+          sIcon.setAttribute('aria-hidden','true');
+          searchInput=document.createElement('input');
+          searchInput.type='search';
+          searchInput.placeholder='搜索站点…';
+          searchInput.setAttribute('aria-label','搜索预览站点');
+          searchWrap.append(sIcon,searchInput);
+          panel.append(searchWrap);
+        }
+        const optButtons=[];
+        const activeHref=state.runPreview?.activeSiteHref||sitesList[0]?.href||'';
+        for(const s of sitesList){
+          const opt=document.createElement('button');
+          opt.type='button';
+          opt.className='hui-select-option'+(s.href===activeHref?' is-selected':'');
+          opt.setAttribute('role','option');
+          opt.setAttribute('aria-selected',s.href===activeHref?'true':'false');
+          const lbl=document.createElement('span');
+          lbl.className='hui-select-option-label';
+          lbl.setAttribute('data-i18n-data','');
+          lbl.textContent=s.name;
+          opt.append(lbl);
+          if(s.dir){
+            const meta=document.createElement('span');
+            meta.className='hui-select-option-meta';
+            meta.setAttribute('data-i18n-data','');
+            meta.textContent=s.dir;
+            opt.append(meta);
+          }
+          if(s.href===activeHref){
+            const chk=document.createElementNS('http://www.w3.org/2000/svg','svg');
+            chk.setAttribute('class','agent-icon harness-icon hui-select-check');
+            chk.setAttribute('data-icon','check');
+            chk.setAttribute('width','14');
+            chk.setAttribute('height','14');
+            chk.setAttribute('aria-hidden','true');
+            opt.append(chk);
+          }
+          opt.addEventListener('click',()=>{
+            closeSitePopover();
+            openSite(s);
+          });
+          optButtons.push({btn:opt,hay:`${s.name} ${s.dir||''}`.toLocaleLowerCase()});
+          optionsHost.append(opt);
+        }
+        panel.append(optionsHost,emptyEl);
+        document.body.append(panel);
+        window.AgentFlowHarnessIcons?.hydrate(panel);
+        const close=(restoreFocus=false)=>{
+          if(!panel.isConnected)return;
+          window.HuiPopover?.release(close);
+          panel.classList.remove('is-open');
+          menuBtn.setAttribute('aria-expanded','false');
+          panel.remove();
+          document.removeEventListener('keydown',onKey,true);
+          closeSitePopover=()=>{};
+          if(restoreFocus)menuBtn.focus();
+        };
+        const onKey=e=>{
+          if(e.key==='Escape'){e.preventDefault();close(true);return}
+          if(e.key==='Tab'){close(false);return}
+          const visible=optButtons.map(o=>o.btn).filter(b=>!b.hidden);
+          if(!visible.length)return;
+          const idx=visible.indexOf(document.activeElement);
+          if(e.key==='ArrowDown'){e.preventDefault();visible[(idx+1)%visible.length]?.focus()}
+          else if(e.key==='ArrowUp'){e.preventDefault();visible[(idx-1+visible.length)%visible.length]?.focus()}
+          else if(e.key==='Home'&&document.activeElement!==searchInput){e.preventDefault();visible[0]?.focus()}
+          else if(e.key==='End'&&document.activeElement!==searchInput){e.preventDefault();visible[visible.length-1]?.focus()}
+        };
+        if(searchInput){
+          searchInput.addEventListener('input',()=>{
+            const q=searchInput.value.trim().toLocaleLowerCase();
+            let shown=0;
+            for(const item of optButtons){
+              const ok=!q||item.hay.includes(q);
+              item.btn.hidden=!ok;
+              if(ok)shown++;
+            }
+            emptyEl.hidden=shown>0;
+          });
+        }
+        closeSitePopover=()=>close(false);
+        window.HuiPopover?.claim(close,target=>panel.contains(target)||menuBtn.contains(target));
+        menuBtn.setAttribute('aria-expanded','true');
+        window.HuiPopover?.place(menuBtn,panel,{gap:6,minWidth:Math.max(256,Math.round(menuBtn.getBoundingClientRect().width)),maxHeight:320});
+        requestAnimationFrame(()=>panel.classList.add('is-open'));
+        document.addEventListener('keydown',onKey,true);
+        (searchInput||optButtons.find(o=>o.btn.classList.contains('is-selected'))?.btn||optButtons[0]?.btn)?.focus();
+      });
+    }
+  };
+  const renderSitesWrap=()=>{
+    const wrap=pane.querySelector('.run-preview-sites-wrap');
+    if(!wrap){syncSiteBarState();return}
+    if(typeof document==='undefined'||typeof document.createElement!=='function'){syncSiteBarState();return}
+    const sitesList=state.runPreview?.sites||[];
+    const activeHref=state.runPreview?.activeSiteHref||'';
+    const activeSite=sitesList.find(s=>s.href===activeHref);
+    const activeName=activeSite?.name||state.runPreview?.activeSiteName||(sitesList.length?sitesList[0].name:'');
+    const mkIcon=(name,size)=>{
+      const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+      svg.setAttribute('class','agent-icon harness-icon');
+      svg.setAttribute('data-icon',name);
+      svg.setAttribute('width',String(size));
+      svg.setAttribute('height',String(size));
+      svg.setAttribute('aria-hidden','true');
+      svg.setAttribute('focusable','false');
+      return svg;
+    };
+    const dd=document.createElement('button');
+    dd.type='button';
+    dd.className='run-preview-site-select'+(!activeName?' is-loading':'');
+    dd.setAttribute('data-preview-site-menu','');
+    dd.setAttribute('aria-haspopup','listbox');
+    dd.setAttribute('aria-expanded','false');
+    dd.setAttribute('aria-label','切换预览站点');
+    dd.title=activeSite?.dir?`${activeSite.name} (${activeSite.dir})`:'切换预览站点';
+    const lbl=document.createElement('span');
+    lbl.className='run-preview-site-label';
+    if(activeName){
+      lbl.setAttribute('data-i18n-data','');
+      lbl.textContent=activeName;
+    }else{
+      lbl.textContent='站点列表';
+    }
+    const caret=document.createElement('span');
+    caret.className='run-preview-site-caret';
+    caret.setAttribute('aria-hidden','true');
+    caret.append(mkIcon('chevron-down',13));
+    dd.append(mkIcon(activeName?'globe':'layers',14),lbl,caret);
+    wrap.replaceChildren(dd);
+    window.AgentFlowHarnessIcons?.hydrate(wrap);
+    bindSiteControls();
+    syncSiteBarState();
+  };
+  bindSiteControls();
+  if(frame){
+    frame.onload=()=>syncPreviewPickerTheme(frame);
+  }
+  if(typeof window!=='undefined'&&typeof window.addEventListener==='function'&&!window.__lfPreviewMsgBound){
+    window.__lfPreviewMsgBound=true;
+    window.addEventListener('message',event=>{
+      const type=event.data?.type;
+      if(type!=='loopforge:preview-sites'&&type!=='loopforge:preview-site-selected')return;
+      const activePane=document.querySelector?.('#runDetail [data-run-pane="preview"]');
+      const activeFrame=activePane?.querySelector?.('iframe[data-preview-frame]');
+      const activeSessionUrl=activeFrame?.getAttribute('data-session-url')||activeFrame?.getAttribute('src')||'';
+      if(!activeFrame?.contentWindow||event.source!==activeFrame.contentWindow||!activeSessionUrl)return;
+      const pv=state.runPreview;
+      if(!pv?.info?.repositorySites||pv.runId!==activeFrame.getAttribute('data-run-id'))return;
+      let base;
+      try{base=new URL(activeSessionUrl,window.location.href)}catch{return}
+      if(event.origin!==base.origin)return;
+      if(type==='loopforge:preview-sites'&&Array.isArray(event.data.sites)){
+        const nextSites=new Map();
+        for(const item of event.data.sites){
+          const link=previewSiteLink(item?.href,base);
+          if(!link||nextSites.has(link.id))continue;
+          nextSites.set(link.id,{...link,name:String(item?.name||'站点').trim(),dir:String(item?.dir||'').trim()});
+        }
+        const activeID=activePreviewSite(pv)?.id;
+        pv.sites=[...nextSites.values()];
+        const next=nextSites.get(activeID)||pv.sites[0];
+        const navigate=next&&next.href!==pv.activeSiteHref;
+        pv.activeSiteHref=next?.href||'';
+        pv.activeSiteName=next?.name||'';
+        activePane.__lfRenderSitesWrap?.();
+        if(navigate)activeFrame.src=next.href;
+      }else if(type==='loopforge:preview-site-selected'){
+        const link=previewSiteLink(event.data.href,base);
+        const known=link&&pv.sites?.find(site=>site.id===link.id);
+        if(known){
+          pv.activeSiteHref=known.href;
+          pv.activeSiteName=known.name;
+          activePane.__lfSyncSiteBarState?.();
+        }
+      }
+    });
+  }
+  pane.__lfRenderSitesWrap=renderSitesWrap;
+  pane.__lfSyncSiteBarState=syncSiteBarState;
+  pane.__lfCloseSitePopover=()=>closeSitePopover();
+  bindDesignReference(frame,pane.querySelector('.run-preview-actions'));
+  const toolbar=pane.querySelector('[role="toolbar"]');
+  if(toolbar&&typeof HTMLElement!=='undefined'&&!('focusGroup' in HTMLElement.prototype)&&typeof toolbar.addEventListener==='function'){
+    const items=()=>[...toolbar.querySelectorAll('button:not(:disabled):not([hidden])')];
+    const syncTabIndex=()=>{
+      const list=items();
+      if(!list.some(b=>b.tabIndex===0)&&list[0])list[0].tabIndex=0;
+      list.forEach((b,i)=>{if(b!==document.activeElement&&b.tabIndex!==0)b.tabIndex=-1;if(i===0&&!list.some(x=>x.tabIndex===0))b.tabIndex=0});
+    };
+    syncTabIndex();
+    toolbar.addEventListener('focusin',({target})=>{
+      if(target?.tagName==='BUTTON')toolbar.querySelectorAll('button').forEach(b=>{b.tabIndex=b===target?0:-1});
+    });
+    toolbar.addEventListener('keydown',event=>{
+      const list=items();
+      const idx=list.indexOf(document.activeElement);
+      if(idx<0||!['ArrowRight','ArrowLeft','Home','End'].includes(event.key))return;
+      event.preventDefault();
+      const next=event.key==='Home'?0:event.key==='End'?list.length-1:(idx+(event.key==='ArrowRight'?1:-1)+list.length)%list.length;
+      list[next]?.focus();
+    });
+  }
+  const activePreviewURL=()=>state.runPreview?.activeSiteHref||state.runPreview?.session?.url||'';
   pane.querySelector('[data-preview-download]')?.addEventListener('click',event=>downloadRunPreview(run.id,event.currentTarget));
-  pane.querySelector('[data-preview-refresh]')?.addEventListener('click',()=>{stopPreviewPoll();state.runPreview=null;loadRunPreview(run.id)});
-  pane.querySelector('[data-preview-copy]')?.addEventListener('click',()=>{const url=state.runPreview?.session?.url;if(url)copyText(url,'预览地址已复制')});
-  pane.querySelector('[data-preview-open]')?.addEventListener('click',()=>{const url=state.runPreview?.session?.url;if(url)window.open(url,'_blank','noopener')});
-  pane.querySelector('[data-preview-backend-edit]')?.addEventListener('click',()=>editPreviewBackend(run));
+  pane.querySelector('[data-preview-refresh]')?.addEventListener('click',()=>{closeSitePopover();stopPreviewPoll();state.runPreview=null;loadRunPreview(run.id)});
+  pane.querySelector('[data-preview-copy]')?.addEventListener('click',event=>{
+    const url=activePreviewURL();
+    if(!url)return;
+    const btn=event.currentTarget;
+    copyText(url,'预览地址已复制');
+    btn?.classList?.add('is-copied');
+    setTimeout(()=>btn?.classList?.remove('is-copied'),1500);
+  });
+  pane.querySelector('[data-preview-open]')?.addEventListener('click',()=>{const url=activePreviewURL();if(url)window.open(url,'_blank','noopener')});
+  pane.querySelector('[data-preview-backend-edit]')?.addEventListener('click',()=>{closeSitePopover();editPreviewBackend(run)});
+}
+function syncPreviewPickerTheme(frame=document.querySelector('[data-preview-multi] iframe[data-preview-frame]')){
+  if(!frame?.contentWindow)return;
+  const theme=document.documentElement.dataset.theme;
+  const lang=document.documentElement.dataset.lang;
+  const target=frame.src||frame.getAttribute?.('src')||frame.getAttribute?.('data-session-url');
+  if(!target)return;
+  frame.contentWindow.postMessage(lang?{type:'loopforge:preview-theme',theme,lang}:{type:'loopforge:preview-theme',theme},new URL(target).origin);
+}
+if(typeof MutationObserver==='function'){
+  new MutationObserver(()=>syncPreviewPickerTheme()).observe(document.documentElement,{attributeFilter:['data-theme']});
 }
 const designReferences=new WeakMap();
 function bindDesignReference(frame,toolbar){
@@ -1796,8 +2160,9 @@ function bindDesignReference(frame,toolbar){
 }
 async function downloadRunPreview(runId,button){
   if(button?.disabled)return;
-  const label=button?.textContent;
-  if(button){button.disabled=true;button.textContent='正在打包…'}
+  const caption=button?.querySelector('[data-preview-download-label]')??button;
+  const label=caption?.textContent;
+  if(button){button.disabled=true;caption.textContent='正在打包…'}
   try{
     const res=await fetch(`/api/runs/${encodeURIComponent(runId)}/preview/download`);
     if(!res.ok){
@@ -1817,13 +2182,18 @@ async function downloadRunPreview(runId,button){
       toast('已开始下载静态文件','ok');
     }finally{setTimeout(()=>URL.revokeObjectURL(url),60000)}
   }catch(err){toast(err.message,'err')}
-  finally{if(button){button.disabled=false;button.textContent=label}}
+  finally{if(button){button.disabled=false;caption.textContent=label}}
 }
 async function editPreviewBackend(run){
-  const current=String(state.runPreview?.session?.backendUrl||state.runPreview?.backendUrl||state.runPreview?.info?.backendUrl||readPreviewBackend(run.id)||'').trim();
+  const pv=state.runPreview;
+  if(pv?.runId!==run.id)return;
+  const {site,key,url:current,disabled}=previewBackendState(pv);
+  if(disabled)return;
+  const siteName=site?.name;
   const value=await afPrompt({
-    title:'自定义预览后端',
-    message:'预览页会拦截接口请求（fetch / XHR / axios / sendBeacon / WebSocket）：其它站点或站点根路径如 /api 会原样转到这个地址，静态资源仍走预览。留空则不允许访问任何后端。',
+    title:site?`${lfT('站点后端','Site backend')}${siteName?` · ${siteName}`:''}`:'自定义预览后端',
+    titleData:!!(site&&siteName),
+    message:site?lfT('此地址仅应用于当前站点。留空会关闭这个站点的后端访问。','This address applies to the selected site. Leave it blank to disable backend access for the site.'):'预览页会拦截接口请求（fetch / XHR / axios / sendBeacon / WebSocket）：其它站点或站点根路径如 /api 会原样转到这个地址，静态资源仍走预览。留空则不允许访问任何后端。',
     label:'后端地址',
     placeholder:'https://api.example.com',
     defaultValue:current,
@@ -1831,28 +2201,44 @@ async function editPreviewBackend(run){
   });
   if(value===null||value===undefined)return;
   const next=String(value).trim();
-  if(state.runPreview?.session?.url && current===next){
+  if(pv.session?.url && current===next && (!site||Object.hasOwn(pv.info.siteBackends||{},key))){
     toast(next?'已是当前后端':'当前未设置后端','ok');
     return;
   }
   try{
-    const res=await api(`/api/runs/${encodeURIComponent(run.id)}/preview/backend`,{
+    const route=site?`/sites/${site.id}/backend`:'/backend';
+    const res=await api(`/api/runs/${encodeURIComponent(run.id)}/preview${route}`,{
       method:'PUT',
       body:JSON.stringify({backendUrl:next})
     });
+    if(site){
+      const updated=res?.preview?.siteBackends?.[key];
+      if(typeof updated!=='string')throw new Error('设置后端地址失败');
+      const active=state.runPreview;
+      if(active?.runId===run.id&&active.info?.id===pv.info.id){
+        active.info={...active.info,siteBackends:{...active.info.siteBackends,[key]:updated}};
+        if(activePreviewSite(active)?.id===site.id)renderPreviewPane(state.activeRun||run);
+      }
+      toast(next?'已应用到预览页':'已清除预览后端','ok');
+      return;
+    }
     persistPreviewBackend(run.id, next);
     let session=res?.session||null;
     if(session?.url){
       session.url=await resolvePreviewSessionURL(session.url);
     }
     const info=res?.preview||state.runPreview?.info||null;
+    const sameSession=!!(state.runPreview?.session?.url&&session?.url&&state.runPreview.session.url===session.url);
     state.runPreview={
       runId:run.id,
       loading:false,
       error:'',
       info,
       session,
-      backendUrl:session?.backendUrl||next
+      backendUrl:session?.backendUrl||next,
+      sites:sameSession?(state.runPreview.sites||[]):[],
+      activeSiteHref:sameSession?(state.runPreview.activeSiteHref||''):'',
+      activeSiteName:sameSession?(state.runPreview.activeSiteName||''):''
     };
     renderPreviewPane(state.activeRun||run);
     toast(next?'已应用到预览页':'已清除预览后端','ok');
@@ -2122,6 +2508,7 @@ function bindRunDetailTabs(run,host){
     host.querySelectorAll('[data-run-pane]').forEach(pane=>pane.hidden=pane.dataset.runPane!==tab);
     paintRunActivationProgress(run.id);
     if(tab==='preview')return loadRunPreview(run.id);
+    host.querySelector('[data-run-pane="preview"]')?.__lfCloseSitePopover?.();
     stopPreviewPoll();
     if(tab==='workspace')return loadRunWorkspace(run.id,{refresh:true,restore:true});
     if(tab==='eval')return loadRunEval(run.id);
@@ -2201,6 +2588,15 @@ function renderNodeArtifactList(list,run,nodeId){
     button.onclick=()=>previewArtifact(state.activeRun||run,button.dataset.artifact,button);
   });
 }
+function runApprovalAuditHTML(run,nodeId){
+  const decisions=(run.events||[]).filter(event=>event.nodeId===nodeId&&event.approver);
+  if(!decisions.length)return '';
+  return `<div class="callout-section"><b data-i18n-data>${lfT('审批记录','Approval history')}</b><ul>${decisions.map(event=>{
+    const actor=event.approver,duties=(actor.duties||[]).map(projectDutyLabel).join(lfT('、',', '));
+    const action=event.type==='gate.approved'?lfT('确认通过','Approved'):lfT('拒绝','Rejected');
+    return `<li data-i18n-data>${action} · ${escapeHTML(actor.name||String(actor.userId))}${duties?' · '+escapeHTML(duties):''} · ${escapeHTML(new Date(event.timestamp).toLocaleString())}</li>`;
+  }).join('')}</ul></div>`;
+}
 function runNodeFailureHTML(node){
   const recovery=runRecoveryGuidance(node);
   if(recovery)return `<div class="run-node-failure" role="alert"><b data-i18n-data>${lfT('节点失败原因','Step failure reason')}</b><p data-i18n-data>${recovery.reason}</p><p data-i18n-data>${recovery.next}</p>${failureDiagnosticsHTML(node.error)}</div>`;
@@ -2215,7 +2611,8 @@ function renderRunDetail(r){
     state.runPreview=null;
   }
   const existingPreviewFrame=host.querySelector('iframe[data-preview-frame]');
-  const keepPreview=!!(existingPreviewFrame&&host.dataset.runId===r.id&&existingPreviewFrame.getAttribute('data-run-id')===r.id&&state.runPreview?.session?.url&&existingPreviewFrame.getAttribute('src')===state.runPreview.session.url);
+  const previewFrameUrl=state.runPreview?.session?.url?(window.location.protocol==='https:'?previewCandidateHttpsURL(state.runPreview.session.url):state.runPreview.session.url):'';
+  const keepPreview=!!(existingPreviewFrame&&host.dataset.runId===r.id&&existingPreviewFrame.getAttribute('data-run-id')===r.id&&previewFrameUrl&&(existingPreviewFrame.getAttribute('data-session-url')||existingPreviewFrame.getAttribute('src'))===previewFrameUrl);
   const wf=r.workflowSnapshot?.id?r.workflowSnapshot:((state.data.workflows||[]).find(w=>w.id===r.workflowId)||state.workflow||{id:r.workflowId||'',name:r.workflowId||'流程',nodes:[],edges:[],version:1}),nodes=wf.nodes||[],graphNodes=runIsGroupMode(r)?runFrozenSopNodes(r,wf):nodes,progress=runProgress(r),ctx=runContext(r),usage=r.usage||{};
   const issueId=ctx.issue?.id||r.executionContext?.issueId||'';
   const pickNodes=runIsGroupMode(r)?(graphNodes.length?graphNodes:nodes):nodes;if(!state.selectedRunNode||!pickNodes.some(n=>n.id===state.selectedRunNode)){state.selectedRunNode=pickNodes.find(n=>['running','waiting_approval','failed','cancelled'].includes(r.nodes?.[n.id]?.status))?.id||pickNodes.find(n=>r.nodes?.[n.id]?.status==='succeeded')?.id||pickNodes[0]?.id}const pg=runPageTarget(r,state.selectedRunNode);const selected=pickNodes.find(n=>n.id===state.selectedRunNode)||nodes.find(n=>n.id===state.selectedRunNode),nr=r.nodes?.[selected?.id]||{},nodeArtifacts=(r.artifacts||[]).filter(a=>a.nodeId===selected?.id),logPage=state.runLogs?.runId===pg.runId&&state.runLogs.nodeId===pg.nodeId&&state.runLogs.loaded?state.runLogs:null,telAdapter=state.runTelemetryAdapter||'live',telPage=state.runTelemetry?.runId===pg.runId&&state.runTelemetry.nodeId===pg.nodeId&&state.runTelemetry.adapter===telAdapter&&state.runTelemetry.loaded?state.runTelemetry:null,telemetry=compactTelemetry(telPage?.items||[]);
@@ -2246,12 +2643,13 @@ function renderRunDetail(r){
     host.innerHTML='<div class="run-detail-main"><div class="run-pane" data-run-pane="workspace" hidden></div></div>';
     workspacePane=host.querySelector('[data-run-pane="workspace"]');
   }
+  host.querySelector('[data-run-pane="preview"]')?.__lfCloseSitePopover?.();
   // Keep the pane and its parent connected to preserve the IDE's browsing context.
   for(const child of [...workspacePane.parentElement.children]){
     if(child!==workspacePane)child.remove();
   }
   workspacePane.hidden=runDetailTab!=='workspace';
-  workspacePane.insertAdjacentHTML('beforebegin',`<header class="run-detail-header"><div class="run-detail-topbar"><button class="button ghost small run-back-inline" data-run-back>← 返回运行列表</button><div class="run-breadcrumb"><span>${issueRef}</span><i>›</i><span>${escapeHTML(wf.name)}</span></div>${r.executionContext?.parentRunId?`<button class="button ghost small" data-open-parent-run="${escapeHTML(r.executionContext.parentRunId)}">↑ 返回父 LOOP 运行</button>`:''}<div class="run-header-actions">${issueId?`<button class="button primary small" data-open-issue="${escapeHTML(issueId)}">打开需求</button>`:''}${!r.pauseRequested?refreshRunSOPButtonHTML(r):''}<button class="button ghost small" data-open-flow>查看流程定义</button>${['queued','running','waiting'].includes(r.status)&&runFailurePhase(r)!=='settling'?'<button class="button danger-outline small" data-cancel-run>取消运行</button>':''}${runRecordDeletable(r)?'<details class="run-detail-more"><summary class="button ghost small">更多操作</summary><button type="button" class="button danger-outline small" data-delete-run>删除记录</button></details>':''}</div></div><div class="run-header-main"><div><h2 data-i18n-data>${escapeHTML(runTitle)}</h2>${runHeaderDescription(runDescription,ctx.issue?.title,descriptionExpanded)}</div><div class="run-status-wrap">${workspaceRestoreButtonHTML()}<span class="status ${runDisplayStatusClass(r)}">${runDisplayStatus(r)}</span>${r.status==='failed'&&!runRecoveryKind(r.nodes?.[failedNodeId(r)])&&!gongfengIssueClosed(ctx.issue)?'<button class="button primary small" data-resume-run>↻ '+(failedNodeId(r)?'重试失败步骤':'重新启动运行')+'</button>':''}</div></div><div class="run-header-meta"><span class="run-meta-chip run-id-chip" title="${escapeHTML(r.id)}">Run <code>${escapeHTML(r.id.slice(-12))}</code><button type="button" class="run-id-copy" data-copy-run title="复制完整 Run ID" aria-label="复制 Run ID"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9A1.5 1.5 0 0 0 3.5 10.5H5.5"/></svg></button></span>${runModeChipHTML(r,wf)}${runExecutionChipHTML(r)}${clarificationEvidenceHTML(r,'run')}<span class="run-meta-chip"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-1px;margin-right:4px;"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>启动于 ${new Date(r.createdAt).toLocaleString()}</span><span class="run-meta-chip" title="${escapeHTML(runTimingTitle(r))}"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-1px;margin-right:4px;"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>执行 ${runElapsed(r)}${runWallNote(r)}</span></div></header><div class="run-section-label"><b>执行详情</b><div class="run-section-label-actions"><button class="button ghost small" data-export-logs title="下载本次运行全部节点的 Worker 日志">导出全部日志</button><div class="run-tabs" role="tablist">${runTabs.map(t=>{const[k,label]=t.split(':');return `<button class="run-tab ${runDetailTab===k?'active':''}" data-run-tab="${k}">${label}</button>`}).join('')}</div></div></div><div class="run-pane" data-run-pane="overview" ${runDetailTab==='overview'?'':'hidden'}><section class="run-context-grid">${runProgressCellHTML(r,wf,progress,graphNodes)}<div data-run-usage>${liveUsageHTML(r)}</div><div><span>交付物</span><b>${(r.artifacts||[]).length} 个不可变快照</b><small>按节点和尝试次数保留版本</small></div></section></section>${alignPanelHTML}${runIsGroupMode(r)?`<details class="run-sop-snapshot"><summary><div><b>已冷冻 LOOP 快照</b><span>历史协作 · ${graphNodes.length} 个节点可展开审计</span></div></summary>`:''}<section class="run-graph-section"><div class="section-heading"><div><h3>节点执行拓扑</h3><span>点击节点查看该节点的输出、产物和执行事件</span></div><div class="graph-legend"><span><i class="succeeded"></i>完成</span><span><i class="running"></i>运行中</span><span><i class="waiting_approval"></i>待确认</span><span><i></i>未开始</span></div></div><div class="run-graph">${graphNodes.map((n,index)=>{const gv=graphNodeView(r,n.id),meta=nodeMeta(n),arts=(r.artifacts||[]).filter(a=>a.nodeId===n.id).length;return `${index?'<span class="graph-arrow">→</span>':''}<button class="graph-node ${gv.cls} ${state.selectedRunNode===n.id?'selected':''}" data-run-node="${escapeHTML(n.id)}"><span class="node-icon ${meta.kind}">${runNodeIcon(meta.kind)}</span><div><b>${escapeHTML(n.name)}</b><small>${escapeHTML(gv.text)}</small></div>${gv.cls==='succeeded'&&runStepStatusText(r.nodes?.[n.id])===lfT('执行完成','Execution finished')?`<span class="run-step-done" aria-hidden="true">${huiIcon('check')}</span>`:''}${arts?`<em>${arts} 产物</em>`:''}</button>`}).join('')}</div></section><div class="node-drilldown"><section class="node-inspector" data-kb-sig="${escapeHTML(nodeKBSig)}"><div class="section-heading"><div class="node-inspector-title"><h3>${escapeHTML(selected?.name||'节点详情')}</h3><span class="node-activity-inline${inspectorRunning?' is-running':''}" ${nr.activity?'':'hidden'}>当前活动：<b>${escapeHTML(nr.activity||'')}</b></span><span class="node-inspector-model">${escapeHTML(nr.provider||'未分配')}${nr.model?` · ${escapeHTML(nr.model)}`:''}</span></div><span class="status node-inspector-status ${nr.status||'pending'}${inspectorRunning?' is-running':''}">${runStepStatusText(nr)}</span></div><div class="node-facts"><div><span>执行次数</span><b>${nr.attempt||0}</b></div><div><span>返工</span><b>${nr.reworkCount||0}</b></div><div><span>Token</span><b>${formatTokens(nr.usage?.totalTokens)}</b></div><div><span>工具调用</span><b>${nr.toolCalls||0}</b></div></div>${childSOPPanelHTML(r,selected?.id)}${gateResultCardHTML(nr,selected?.type,wf,selected)}${runNodeFailureHTML(nr)}${nodeKBHTML}${canRerunFromHere(r,selected?.id)?`<div class="node-rerun-row"><button type="button" class="button ghost small" data-rerun-from-here="${escapeHTML(selected.id)}">从这里重跑</button><small>保留上游结果，从本节点及下游重跑</small></div>`:''}${nr.output?`<div class="node-output"><div><b>节点输出</b><button data-copy-output>复制</button></div><pre data-output-raw="${escapeHTML(nodeOutputText)}">${nodeOutputHTML}</pre></div>`:'<div class="node-output empty"><b>节点输出</b><p>节点完成后，结构化输出会显示在这里。</p></div>'}<div class="runtime-details"><span>Sandbox <code>${escapeHTML(nr.sandboxId||'—')}</code></span><span>Session <code>${escapeHTML(nr.sessionId||'—')}</code></span></div></section><section class="node-artifacts"><div class="section-heading"><div><h3>节点交付物</h3><span data-node-artifact-count>${nodeArtifacts.length} 个版本</span></div></div><div data-run-artifact-list>${nodeArtifactsHTML(nodeArtifacts,nr)}</div></section></div>${runIsGroupMode(r)?'</details>':''}</div><div class="run-pane" data-run-pane="trace" ${runDetailTab==='trace'?'':'hidden'}><section class="trace-section"><div class="section-heading"><div><h3>${telemetrySectionTitle(telAdapter)}</h3><span>${telPage?`${telemetry.length} 条已加载`:'加载最近 100 条'}</span></div><div class="trace-heading-actions">${telemetrySourceTabs(telAdapter,'data-tel-adapter')}${runDetailLevelButton(state.runTelemetryDetails,'data-tel-detail')}${telPage?.hasMore?`<button class="button ghost small" data-tel-more>加载更早的 100 条</button>`:''}</div></div><p class="trace-source-note" data-i18n-data>${lfT('这里显示执行环境与 CLI 已上报的事件。工具、消息与 Hook 的上报范围因 CLI 而异。','This trace shows events reported by the execution environment and CLI. Tool, message, and Hook coverage varies by CLI.')}</p><div class="telemetry-feed">${telPage?telemetryFeedHTML(telemetry,telAdapter):'<div class="empty-inline"><p>正在加载轨迹…</p></div>'}</div></section></div><div class="run-pane" data-run-pane="logs" ${runDetailTab==='logs'?'':'hidden'}><section class="worker-log-section"><div class="section-heading"><div><h3>执行日志</h3><span>${logPage?`${visibleWorkerLogs(logPage.items).length} 条调用`:(logBusy?'正在接收…':'实时加载最近调用')}</span></div><div class="worker-log-heading-actions">${runDetailLevelButton(state.runLogDetails,'data-log-detail')}${logPage?.hasMore?`<button class="button ghost small" data-logs-more>加载更早的 100 条</button>`:''}</div></div><div class="worker-log-feed">${logPage?runWorkerLogsHTML(logPage.items):'<div class="empty-inline"><p>正在加载执行日志…</p></div>'}</div></section></div>`);
+  workspacePane.insertAdjacentHTML('beforebegin',`<header class="run-detail-header"><div class="run-detail-topbar"><button class="button ghost small run-back-inline" data-run-back>← 返回运行列表</button><div class="run-breadcrumb"><span>${issueRef}</span><i>›</i><span>${escapeHTML(wf.name)}</span></div>${r.executionContext?.parentRunId?`<button class="button ghost small" data-open-parent-run="${escapeHTML(r.executionContext.parentRunId)}">↑ 返回父 LOOP 运行</button>`:''}<div class="run-header-actions">${issueId?`<button class="button primary small" data-open-issue="${escapeHTML(issueId)}">打开需求</button>`:''}${!r.pauseRequested?refreshRunSOPButtonHTML(r):''}<button class="button ghost small" data-open-flow>查看流程定义</button>${['queued','running','waiting'].includes(r.status)&&runFailurePhase(r)!=='settling'?'<button class="button danger-outline small" data-cancel-run>取消运行</button>':''}${runRecordDeletable(r)?'<details class="run-detail-more"><summary class="button ghost small">更多操作</summary><button type="button" class="button danger-outline small" data-delete-run>删除记录</button></details>':''}</div></div><div class="run-header-main"><div><h2 data-i18n-data>${escapeHTML(runTitle)}</h2>${runHeaderDescription(runDescription,ctx.issue?.title,descriptionExpanded)}</div><div class="run-status-wrap">${workspaceRestoreButtonHTML()}<span class="status ${runDisplayStatusClass(r)}">${runDisplayStatus(r)}</span>${r.status==='failed'&&!runRecoveryKind(r.nodes?.[failedNodeId(r)])&&!gongfengIssueClosed(ctx.issue)?'<button class="button primary small" data-resume-run>↻ '+(failedNodeId(r)?'重试失败步骤':'重新启动运行')+'</button>':''}</div></div><div class="run-header-meta"><span class="run-meta-chip run-id-chip" title="${escapeHTML(r.id)}">Run <code>${escapeHTML(r.id.slice(-12))}</code><button type="button" class="run-id-copy" data-copy-run title="复制完整 Run ID" aria-label="复制 Run ID"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9A1.5 1.5 0 0 0 3.5 10.5H5.5"/></svg></button></span>${runModeChipHTML(r,wf)}${runExecutionChipHTML(r)}${clarificationEvidenceHTML(r,'run')}<span class="run-meta-chip"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-1px;margin-right:4px;"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>启动于 ${new Date(r.createdAt).toLocaleString()}</span><span class="run-meta-chip" title="${escapeHTML(runTimingTitle(r))}"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-1px;margin-right:4px;"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>执行 ${runElapsed(r)}${runWallNote(r)}</span></div></header><div class="run-section-label"><b>执行详情</b><div class="run-section-label-actions"><button class="button ghost small" data-export-logs title="下载本次运行全部节点的 Worker 日志">导出全部日志</button><div class="run-tabs" role="tablist">${runTabs.map(t=>{const[k,label]=t.split(':');return `<button class="run-tab ${runDetailTab===k?'active':''}" data-run-tab="${k}">${label}</button>`}).join('')}</div></div></div><div class="run-pane" data-run-pane="overview" ${runDetailTab==='overview'?'':'hidden'}><section class="run-context-grid">${runProgressCellHTML(r,wf,progress,graphNodes)}<div data-run-usage>${liveUsageHTML(r)}</div><div><span>交付物</span><b>${(r.artifacts||[]).length} 个不可变快照</b><small>按节点和尝试次数保留版本</small></div></section></section>${alignPanelHTML}${runIsGroupMode(r)?`<details class="run-sop-snapshot"><summary><div><b>已冷冻 LOOP 快照</b><span>历史协作 · ${graphNodes.length} 个节点可展开审计</span></div></summary>`:''}<section class="run-graph-section"><div class="section-heading"><div><h3>节点执行拓扑</h3><span>点击节点查看该节点的输出、产物和执行事件</span></div><div class="graph-legend"><span><i class="succeeded"></i>完成</span><span><i class="running"></i>运行中</span><span><i class="waiting_approval"></i>待确认</span><span><i></i>未开始</span></div></div><div class="run-graph">${graphNodes.map((n,index)=>{const gv=graphNodeView(r,n.id),meta=nodeMeta(n),arts=(r.artifacts||[]).filter(a=>a.nodeId===n.id).length;return `${index?'<span class="graph-arrow">→</span>':''}<button class="graph-node ${gv.cls} ${state.selectedRunNode===n.id?'selected':''}" data-run-node="${escapeHTML(n.id)}"><span class="node-icon ${meta.kind}">${runNodeIcon(meta.kind)}</span><div><b>${escapeHTML(n.name)}</b><small>${escapeHTML(gv.text)}</small></div>${gv.cls==='succeeded'&&runStepStatusText(r.nodes?.[n.id])===lfT('执行完成','Execution finished')?`<span class="run-step-done" aria-hidden="true">${huiIcon('check')}</span>`:''}${arts?`<em>${arts} 产物</em>`:''}</button>`}).join('')}</div></section><div class="node-drilldown"><section class="node-inspector" data-kb-sig="${escapeHTML(nodeKBSig)}"><div class="section-heading"><div class="node-inspector-title"><h3>${escapeHTML(selected?.name||'节点详情')}</h3><span class="node-activity-inline${inspectorRunning?' is-running':''}" ${nr.activity?'':'hidden'}>当前活动：<b>${escapeHTML(nr.activity||'')}</b></span><span class="node-inspector-model">${escapeHTML(nr.provider||'未分配')}${nr.model?` · ${escapeHTML(nr.model)}`:''}</span></div><span class="status node-inspector-status ${nr.status||'pending'}${inspectorRunning?' is-running':''}">${runStepStatusText(nr)}</span></div><div class="node-facts"><div><span>执行次数</span><b>${nr.attempt||0}</b></div><div><span>返工</span><b>${nr.reworkCount||0}</b></div><div><span>Token</span><b>${formatTokens(nr.usage?.totalTokens)}</b></div><div><span>工具调用</span><b>${nr.toolCalls||0}</b></div></div>${childSOPPanelHTML(r,selected?.id)}${gateResultCardHTML(nr,selected?.type,wf,selected)}${runNodeFailureHTML(nr)}${runApprovalAuditHTML(r,selected?.id)}${nodeKBHTML}${canRerunFromHere(r,selected?.id)?`<div class="node-rerun-row"><button type="button" class="button ghost small" data-rerun-from-here="${escapeHTML(selected.id)}">从这里重跑</button><small>保留上游结果，从本节点及下游重跑</small></div>`:''}${nr.output?`<div class="node-output"><div><b>节点输出</b><button data-copy-output>复制</button></div><pre data-output-raw="${escapeHTML(nodeOutputText)}">${nodeOutputHTML}</pre></div>`:'<div class="node-output empty"><b>节点输出</b><p>节点完成后，结构化输出会显示在这里。</p></div>'}<div class="runtime-details"><span>Sandbox <code>${escapeHTML(nr.sandboxId||'—')}</code></span><span>Session <code>${escapeHTML(nr.sessionId||'—')}</code></span></div></section><section class="node-artifacts"><div class="section-heading"><div><h3>节点交付物</h3><span data-node-artifact-count>${nodeArtifacts.length} 个版本</span></div></div><div data-run-artifact-list>${nodeArtifactsHTML(nodeArtifacts,nr)}</div></section></div>${runIsGroupMode(r)?'</details>':''}</div><div class="run-pane" data-run-pane="trace" ${runDetailTab==='trace'?'':'hidden'}><section class="trace-section"><div class="section-heading"><div><h3>${telemetrySectionTitle(telAdapter)}</h3><span>${telPage?`${telemetry.length} 条已加载`:'加载最近 100 条'}</span></div><div class="trace-heading-actions">${telemetrySourceTabs(telAdapter,'data-tel-adapter')}${runDetailLevelButton(state.runTelemetryDetails,'data-tel-detail')}${telPage?.hasMore?`<button class="button ghost small" data-tel-more>加载更早的 100 条</button>`:''}</div></div><p class="trace-source-note" data-i18n-data>${lfT('这里显示执行环境与 CLI 已上报的事件。工具、消息与 Hook 的上报范围因 CLI 而异。','This trace shows events reported by the execution environment and CLI. Tool, message, and Hook coverage varies by CLI.')}</p><div class="telemetry-feed">${telPage?telemetryFeedHTML(telemetry,telAdapter):'<div class="empty-inline"><p>正在加载轨迹…</p></div>'}</div></section></div><div class="run-pane" data-run-pane="logs" ${runDetailTab==='logs'?'':'hidden'}><section class="worker-log-section"><div class="section-heading"><div><h3>执行日志</h3><span>${logPage?`${visibleWorkerLogs(logPage.items).length} 条调用`:(logBusy?'正在接收…':'实时加载最近调用')}</span></div><div class="worker-log-heading-actions">${runDetailLevelButton(state.runLogDetails,'data-log-detail')}${logPage?.hasMore?`<button class="button ghost small" data-logs-more>加载更早的 100 条</button>`:''}</div></div><div class="worker-log-feed">${logPage?runWorkerLogsHTML(logPage.items):'<div class="empty-inline"><p>正在加载执行日志…</p></div>'}</div></section></div>`);
   workspacePane.insertAdjacentHTML('afterend',`${previewEnabled?`<div class="run-pane" data-run-pane="preview" ${runDetailTab==='preview'?'':'hidden'}>${previewPaneHTML(r)}</div>`:''}<div class="run-pane" data-run-pane="eval" ${runDetailTab==='eval'?'':'hidden'}>${runEvalPaneHTML(r)}</div>`);
   if(keepPreview){const fresh=host.querySelector('iframe[data-preview-frame]');if(fresh)fresh.replaceWith(existingPreviewFrame);}
   const headerActions=host.querySelector('.run-header-actions');if(r.status==='running'&&runFailurePhase(r)!=='settling'&&headerActions)headerActions.querySelector('[data-cancel-run]')?.insertAdjacentHTML('beforebegin','<button class="button ghost small" data-pause-run>暂停运行</button>');
@@ -2291,6 +2689,7 @@ function renderRunDetail(r){
   const graph=host.querySelector('.run-graph');if(graph){graph.querySelectorAll('.graph-arrow').forEach(arrow=>arrow.remove());const displayWf=runIsGroupMode(r)?{...wf,nodes:graphNodes}:wf,stages=workflowStages(displayWf);graph.classList.add('is-staged');stages.forEach((stage,index)=>{const conditional=stageHasConditionalEdges(stage,displayWf),column=document.createElement('div');column.className='graph-stage'+(stage.length>1&&!conditional?' is-parallel':'')+(conditional?' is-conditional':'');const caption=document.createElement('span');caption.className='graph-stage-label';const captionName=document.createElement('span');captionName.className='graph-stage-name';captionName.textContent=`阶段 ${index+1}${conditional?' · 条件分支':(stage.length>1?` · 并行 ${stage.length}`:'')}`;caption.append(captionName);const stageTime=stageTimeLabel(r,stage);if(stageTime){const stageTimeEl=document.createElement('em');stageTimeEl.className='graph-stage-time';stageTimeEl.textContent=stageTime;caption.append(stageTimeEl)}column.append(caption);for(const node of stage){const button=graph.querySelector(`[data-run-node="${CSS.escape(node.id)}"]`),parents=(displayWf.edges||[]).filter(edge=>edge.target===node.id).map(edge=>nodes.find(item=>item.id===edge.source)?.name).filter(Boolean);if(!button)continue;if(parents.length)button.querySelector('small').append(` · 上游 ${parents.join('、')}`);const incoming=(displayWf.edges||[]).map((edge,edgeIndex)=>({...edge,edgeIndex})).filter(edge=>edge.target===node.id&&(edge.condition||displayWf.nodes?.find(source=>source.id===edge.source)?.defaultTarget===edge.target));if(incoming.length){const details=incoming.map(edge=>{const source=displayWf.nodes?.find(item=>item.id===edge.source);const label=edgeConditionLabel(edge)||(source?.defaultTarget===edge.target?'默认分支':'条件');return `${label} · ${edgeRunLabel(edge,edge.edgeIndex,r,displayWf)}`}).join('；');button.title=details;button.querySelector('small').append(` · ${details}`)}column.append(button)}if(column.children.length>1)graph.append(column)})}
   host.querySelector('[data-run-back]')?.addEventListener('click',()=>showRunList());
   bindRunDetailTabs(r,host);
+  bindRecoveryInspection(host);
   bindReviewArtifactActions(host,r);
   const artifactList=host.querySelector('[data-run-artifact-list]');
   if(artifactList)renderNodeArtifactList(artifactList,r,selected?.id);
@@ -2304,7 +2703,7 @@ function renderRunDetail(r){
       patchRunLive(state.activeRun||r);
     };
   }
-  host.querySelectorAll('[data-run-node]').forEach(b=>b.onclick=()=>selectRunNode(b.dataset.runNode));host.querySelectorAll('[data-tel-adapter]').forEach(b=>b.onclick=()=>{if((state.runTelemetryAdapter||'live')===b.dataset.telAdapter)return;state.runTelemetryAdapter=b.dataset.telAdapter;state.runTelemetry=null;renderRunDetail(state.activeRun||r)});host.querySelector('[data-logs-load]')?.addEventListener('click',()=>loadRunLogs(pg.runId,pg.nodeId,false));host.querySelector('[data-logs-more]')?.addEventListener('click',()=>loadRunLogs(pg.runId,pg.nodeId,true));host.querySelector('[data-tel-load]')?.addEventListener('click',()=>loadRunTelemetry(pg.runId,pg.nodeId,false));host.querySelector('[data-tel-more]')?.addEventListener('click',()=>loadRunTelemetry(pg.runId,pg.nodeId,true));host.querySelector('[data-open-issue]')?.addEventListener('click',ev=>{ev.preventDefault();ev.stopPropagation();openIssueDetail(ev.currentTarget.dataset.openIssue||issueId,'sop')});host.querySelectorAll('[data-rerun-from-here]').forEach(b=>b.onclick=()=>openRerunFromNode(state.activeRun||r,b.dataset.rerunFromHere));host.querySelector('[data-copy-run]')?.addEventListener('click',()=>copyText(r.id,'Run ID 已复制'));host.querySelector('[data-export-logs]')?.addEventListener('click',()=>downloadRunLogs(r.id));host.querySelector('[data-copy-output]')?.addEventListener('click',()=>copyText(nodeKBSummary?formatRunTextForCopy(displayNodeOutput(nr.output),nodeKBSummary,true):displayNodeOutput(nr.output),'节点输出已复制'));host.querySelector('[data-open-flow]')?.addEventListener('click',()=>{state.workflow=clone(state.data.workflows.find(w=>w.id===r.workflowId)||wf);state.selectedNode=selected?.id||null;switchView('flow');renderAll()});host.querySelector('[data-cancel-run]')?.addEventListener('click',async ()=>{if(await afConfirm({title:'取消运行确认',message:r.status==='queued'?'确定取消排队？此运行将不会启动，之后可删除记录。':'确定取消这次运行？正在执行的节点会被终止。',confirmText:r.status==='queued'?'取消排队':'确认取消',isDanger:true}))runAction(r.id,'cancel',{})});host.querySelector('[data-delete-run]')?.addEventListener('click',()=>deleteRun(r.id));host.querySelectorAll('[data-resume-run]').forEach(b=>b.addEventListener('click',ev=>resumeRun(b.dataset.resumeRun||r.id,ev.currentTarget)));host.querySelectorAll('[data-pass-node]').forEach(b=>b.onclick=()=>passFailedNode(b.dataset.passNode,b.dataset.node,b));host.querySelectorAll('[data-run-recovery-new]').forEach(b=>b.onclick=()=>restartWithCurrentConfig(b.dataset.runRecoveryNew));host.querySelectorAll('[data-approve]').forEach(b=>b.onclick=()=>runAction(r.id,'approve',withHumanContext({nodeId:b.dataset.node,context:readHumanContext(b)})));host.querySelectorAll('[data-reject]').forEach(b=>b.onclick=async ()=>{const reason=await afPrompt({title:'打回返工',message:'请输入打回原因：',defaultValue:'验证未通过，请修复后重新提交'});if(reason!==null&&reason!==undefined)runAction(r.id,'reject',withHumanContext({nodeId:b.dataset.node,targetId:b.dataset.target,reason,context:readHumanContext(b)}))});host.querySelectorAll('[data-retry-node]').forEach(b=>b.onclick=()=>retryWaitingNode(r.id,b.dataset.node,b));host.querySelectorAll('[data-decline-retry]').forEach(b=>b.onclick=()=>declineRetry(r.id,b.dataset.node));host.querySelectorAll('[data-realign-run]').forEach(b=>b.onclick=()=>realignBaseline(b.dataset.realignRun));
+  host.querySelectorAll('[data-run-node]').forEach(b=>b.onclick=()=>selectRunNode(b.dataset.runNode));host.querySelectorAll('[data-tel-adapter]').forEach(b=>b.onclick=()=>{if((state.runTelemetryAdapter||'live')===b.dataset.telAdapter)return;state.runTelemetryAdapter=b.dataset.telAdapter;state.runTelemetry=null;renderRunDetail(state.activeRun||r)});host.querySelector('[data-logs-load]')?.addEventListener('click',()=>loadRunLogs(pg.runId,pg.nodeId,false));host.querySelector('[data-logs-more]')?.addEventListener('click',()=>loadRunLogs(pg.runId,pg.nodeId,true));host.querySelector('[data-tel-load]')?.addEventListener('click',()=>loadRunTelemetry(pg.runId,pg.nodeId,false));host.querySelector('[data-tel-more]')?.addEventListener('click',()=>loadRunTelemetry(pg.runId,pg.nodeId,true));host.querySelector('[data-open-issue]')?.addEventListener('click',ev=>{ev.preventDefault();ev.stopPropagation();openIssueDetail(ev.currentTarget.dataset.openIssue||issueId,'sop')});host.querySelectorAll('[data-rerun-from-here]').forEach(b=>b.onclick=()=>openRerunFromNode(state.activeRun||r,b.dataset.rerunFromHere));host.querySelector('[data-copy-run]')?.addEventListener('click',()=>copyText(r.id,'Run ID 已复制'));host.querySelector('[data-export-logs]')?.addEventListener('click',()=>downloadRunLogs(r.id));host.querySelector('[data-copy-output]')?.addEventListener('click',()=>copyText(nodeKBSummary?formatRunTextForCopy(displayNodeOutput(nr.output),nodeKBSummary,true):displayNodeOutput(nr.output),'节点输出已复制'));host.querySelector('[data-open-flow]')?.addEventListener('click',()=>{state.workflow=clone(state.data.workflows.find(w=>w.id===r.workflowId)||wf);state.selectedNode=selected?.id||null;switchView('flow');renderAll()});host.querySelector('[data-cancel-run]')?.addEventListener('click',async ()=>{if(await afConfirm({title:'取消运行确认',message:r.status==='queued'?'确定取消排队？此运行将不会启动，之后可删除记录。':'确定取消这次运行？正在执行的节点会被终止。',confirmText:r.status==='queued'?'取消排队':'确认取消',isDanger:true}))runAction(r.id,'cancel',{})});host.querySelector('[data-delete-run]')?.addEventListener('click',()=>deleteRun(r.id));host.querySelectorAll('[data-resume-run]').forEach(b=>b.addEventListener('click',ev=>resumeRun(b.dataset.resumeRun||r.id,ev.currentTarget)));host.querySelectorAll('[data-pass-node]').forEach(b=>b.onclick=()=>passFailedNode(b.dataset.passNode,b.dataset.node,b));host.querySelectorAll('[data-run-recovery-new]').forEach(b=>b.onclick=()=>restartWithCurrentConfig(b.dataset.runRecoveryNew));host.querySelectorAll('[data-approve]').forEach(b=>b.onclick=()=>runAction(r.id,'approve',withHumanContext({nodeId:b.dataset.node,context:readHumanContext(b)})));host.querySelectorAll('[data-reject]').forEach(b=>b.onclick=()=>rejectRun(r.id,b.dataset.node,b,body=>runAction(r.id,'reject',body)));host.querySelectorAll('[data-retry-node]').forEach(b=>b.onclick=()=>retryWaitingNode(r.id,b.dataset.node,b));host.querySelectorAll('[data-decline-retry]').forEach(b=>b.onclick=()=>declineRetry(r.id,b.dataset.node));host.querySelectorAll('[data-realign-run]').forEach(b=>b.onclick=()=>realignBaseline(b.dataset.realignRun));
   host.querySelector('[data-pause-run]')?.addEventListener('click',()=>pauseRun(r.id));bindPausedResumeActions(host);host.querySelectorAll('[data-refresh-run-sop]').forEach(b=>b.onclick=()=>refreshRunSOP(b.dataset.refreshRunSop));
   if(typeof evoDecorateRunDetail==='function')evoDecorateRunDetail(host,r);
   host.dataset.runId=r.id;host.dataset.nodeId=state.selectedRunNode||'';host.dataset.controlSignature=runControlSignature(r);
@@ -3072,7 +3471,7 @@ async function runAction(id,action,body){
     else await api(`/api/runs/${encodeURIComponent(id)}/${action}`,{method:'POST',body:JSON.stringify(body)});
     const run=await syncRunControlState(id);
     await refreshRuns(true);
-    toast(action==='cancel'?runCancelToast(run):runControlToast(run,action==='approve'?'已批准，流程继续':action==='reject'?'已打回，开始返工':'已从中断处继续'));
+    toast(action==='cancel'?runCancelToast(run):runControlToast(run,action==='approve'?'已批准，流程继续':action==='reject'?(body?.endRun?lfT('已拒绝，本次运行结束','Rejected. The run ended.'):'已打回，开始返工'):'已从中断处继续'));
   }catch(e){toast(e.message)}
 }
 async function loadRunMachineMetadata(r){

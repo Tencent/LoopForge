@@ -125,14 +125,16 @@ function skillhubFileWarnings(files){
   if(total>SKILLHUB_PACKAGE_MAX)out.push(`技能包共 ${fmtBytes(total)}，超过单个技能 64MB 的限额。`);
   return out;
 }
-// Client-side hint only; the server re-checks ids across every project.
-function skillhubIdProblem(id,{skills=state.data?.skills,defaultId=''}={}){
+function skillhubDirectoryName(id){return String(id||'').toLowerCase().replace(/[^a-z0-9-]/g,'').slice(0,48)}
+// The server re-checks the directory in the intended project when saving.
+function skillhubIdProblem(id,{skills=state.data?.skills,projectId=state.projectFilter}={}){
   const v=String(id||'').trim();
-  if(!v)return '请填写技能标识';
-  if(!SKILLHUB_ID_PATTERN.test(v))return '标识只能包含字母、数字、点、下划线和短横线，且以字母或数字开头';
-  if(v===defaultId)return '';
-  const hit=(skills||[]).find(s=>s.id===v);
-  if(hit)return `技能标识「${v}」已被${catalogOwned(hit.projectId)?'本项目':`项目「${skillhubProjectName(hit.projectId)}」`}使用，请换一个`;
+  if(!v)return '请填写运行目录名';
+  if(!SKILLHUB_ID_PATTERN.test(v))return '目录名只能包含字母、数字、点、下划线和短横线，且以字母或数字开头';
+  const directory=skillhubDirectoryName(v);
+  if((skills||[]).some(s=>s.projectId===projectId&&skillhubDirectoryName(s.runtimeName||s.id)===directory)){
+    return `运行目录名「${directory}」已被本项目的技能使用，请换一个`;
+  }
   return '';
 }
 
@@ -484,7 +486,7 @@ function renderSkillhubModal(){
   const name=m.mode==='install'?(m.item.name||m.slug):(m.skill.name||m.skill.id);
   const changelog=list.find(v=>v.version===m.version)?.changelog;
   const fields=m.mode==='install'
-    ?`<div class="skillhub-field"><label for="skillhubModalId">技能标识</label><input id="skillhubModalId" class="asset-input is-mono" value="${escapeHTML(m.id)}" autocomplete="off" spellcheck="false" required><div class="skillhub-field-err" data-skillhub-id-err hidden>${huiIcon('alert')}<span></span></div><div class="skillhub-field-help" data-skillhub-id-help>运行时目录名，全平台唯一。</div></div><div class="skillhub-field"><label for="skillhubModalName">名称</label><input id="skillhubModalName" class="asset-input" value="${escapeHTML(m.name)}" maxlength="100" autocomplete="off"></div>`
+    ?`<div class="skillhub-field"><label for="skillhubModalId">运行目录名</label><input id="skillhubModalId" class="asset-input is-mono" value="${escapeHTML(m.id)}" autocomplete="off" spellcheck="false" required><div class="skillhub-field-err" data-skillhub-id-err hidden>${huiIcon('alert')}<span></span></div><div class="skillhub-field-help" data-skillhub-id-help></div></div><div class="skillhub-field"><label for="skillhubModalName">名称</label><input id="skillhubModalName" class="asset-input" value="${escapeHTML(m.name)}" maxlength="100" autocomplete="off"></div>`
     :`<div class="skillhub-field"><label>更新内容</label><div class="skillhub-changelog">${escapeHTML(changelog||(m.versions?'无更新说明':'正在加载…'))}<small>更新会整批替换文件；标识、名称、角色绑定和共享状态不变。</small></div></div>`;
   const ok=m.mode==='install'?`${huiIcon('plus')}安装`:`${huiIcon('refresh')}更新`;
   host.innerHTML=`<form class="skillhub-mcard" novalidate><h3 id="skillhubModalTitle">${m.mode==='install'?`安装「${escapeHTML(name)}」到本项目`:`更新「${escapeHTML(name)}」`}</h3><p class="skillhub-msub">${m.mode==='install'?`保存所选版本的快照到「${escapeHTML(project)}」，安装后可在「角色定义」里绑定。`:`当前已安装 v${escapeHTML(m.installed||'?')}，选择要更新到的版本。`}</p><div class="skillhub-field"><label for="skillhubModalVersion">版本</label><div class="skillhub-full-select"><select id="skillhubModalVersion" aria-label="版本"${versions.length?'':' disabled'}>${opts||'<option value="">正在加载版本…</option>'}</select></div>${m.versionsError?`<div class="skillhub-field-help">版本列表加载失败，将安装最新版本：${escapeHTML(m.versionsError)}</div>`:''}</div>${fields}${m.error?`<div class="skillhub-callout is-error" role="alert">${huiIcon('alert')}${escapeHTML(m.error)}</div>`:''}<div class="skillhub-mact"><button type="button" class="button" data-skillhub-modal-cancel>取消</button><button type="submit" class="button primary" data-skillhub-modal-ok>${m.busy?(m.mode==='install'?'安装中…':'更新中…'):ok}</button></div></form>`;
@@ -500,12 +502,16 @@ function validateSkillhubModal(){
   let problem='';
   if(m.mode==='install'){
     const input=$('#skillhubModalId');m.id=input?.value??m.id;
-    problem=skillhubIdProblem(m.id,{defaultId:m.slug});
+    problem=skillhubIdProblem(m.id);
     const touched=String(m.id||'').trim()!=='';
     input?.classList.toggle('is-bad',!!problem&&touched);
     const err=host.querySelector('[data-skillhub-id-err]'),help=host.querySelector('[data-skillhub-id-help]');
     if(err){err.hidden=!problem||!touched;const span=err.querySelector('span');if(span)span.textContent=problem}
-    if(help)help.hidden=!!problem&&touched;
+    if(help){
+      const id=String(m.id||'').trim(),directory=skillhubDirectoryName(id);
+      help.textContent=directory&&directory!==id?`本项目内唯一，运行时使用「${directory}」。`:'本项目内唯一，其他项目可以使用相同目录名。';
+      help.hidden=!!problem&&touched;
+    }
   }else if(m.version&&m.version===m.installed)problem='已是当前版本';
   if(okBtn)okBtn.disabled=m.busy||!!problem||(m.mode==='update'&&!m.version);
   return !problem;
@@ -541,10 +547,7 @@ async function submitSkillhubModal(){
     const src=skillhubSourceOf(saved);
     if(src&&m.latest)skillhubState().latest[skillhubKey(src.namespace,src.slug)]=m.latest;
     m.busy=false;closeSkillhubModal();
-    if(m.mode==='install'){
-      const assignedID=saved.id!==String(m.id).trim()?`（标识：${saved.id}）`:'';
-      toast(`已安装「${saved.name||saved.id}」${assignedID}，可在「本项目」中查看并绑定到角色`,'ok',4200);
-    }
+    if(m.mode==='install')toast(`已安装「${saved.name||saved.id}」，可在「本项目」中查看并绑定到角色`,'ok',4200);
     else toast(`已更新到 v${src?.version||m.version}，角色绑定与共享状态不变`,'ok',4200);
     renderAssets();
     renderSkillhubDrawer();
