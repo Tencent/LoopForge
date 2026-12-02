@@ -20,10 +20,21 @@ test('触发 only confirms a restart for the lane own run', async (t) => {
     window.__confirms.length
   `);
   assert.equal(confirms, 0);
-  await app.evaluate(`triggerIssue('iss-lane')`);
+  async function triggerAndAccept() {
+    const pending = app.evaluate("triggerIssue('iss-lane')");
+    await settle(4);
+    const modal = app.document.querySelector('#confirmModal');
+    assert.equal(modal.classList.contains('open'), true);
+    const message = modal.querySelector('#confirmMessage').textContent;
+    modal.querySelector('#confirmOkBtn').click();
+    await pending;
+    return message;
+  }
+  const warning = await triggerAndAccept();
   await settle(4);
   const afterStale = JSON.parse(app.evaluate(`JSON.stringify(window.__confirms)`));
-  assert.deepEqual(afterStale, [], 'another LOOP run must not trigger a restart confirmation');
+  assert.deepEqual(afterStale, []);
+  assert.doesNotMatch(warning, /从头开始|从失败节点/);
   assert.ok(app.router.calls.some((c) => c.path === '/api/issues/iss-lane/dispatch' && c.method === 'POST'), 'the lane still starts');
 
   // The same lane once it owns a finished run keeps asking before a restart.
@@ -34,8 +45,7 @@ test('触发 only confirms a restart for the lane own run', async (t) => {
     state.data.runs=[{id:'run-a',status:'failed',workflowId:'wf-a',createdAt:new Date().toISOString(),executionContext:{issueId:'iss-lane',projectId:state.data.projects[0].id}}];
     window.__confirms=[];
   `);
-  await app.evaluate(`triggerIssue('iss-lane')`);
+  const ownWarning = await triggerAndAccept();
   await settle(4);
-  const own = JSON.parse(app.evaluate(`JSON.stringify(window.__confirms)`));
-  assert.ok(own.some((title) => /触发整条 LOOP 确认/.test(title)), 'a finished run of the same lane still asks');
+  assert.match(ownWarning, /从头开始|从失败节点/);
 });

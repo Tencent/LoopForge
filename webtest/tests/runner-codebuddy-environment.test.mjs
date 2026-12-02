@@ -161,6 +161,12 @@ test('CLI model editor keeps machine account and personal API Key catalogs indep
   assert.deepEqual(app.router.calls.find(c => c.path.endsWith('/models/probe')).body, {provider:'codex'});
   picker('probe-apply').click();
   assert.deepEqual(modelIDs(), ['codex/account-model']);
+  const nameField = app.document.querySelector('.runner-model-editor [data-catalog-field="name"]');
+  nameField.dispatchEvent(new app.window.KeyboardEvent('keydown', { key:'Enter', isComposing:true, bubbles:true, cancelable:true }));
+  nameField.dispatchEvent(new app.window.KeyboardEvent('keydown', { key:'Enter', keyCode:229, bubbles:true, cancelable:true }));
+  await settle();
+  assert.equal(app.router.calls.some(c => c.method==='PUT'&&c.path.endsWith('/models')), false, 'IME Enter keeps the model list open');
+  assert.equal(app.document.querySelector('#confirmModal').classList.contains('open'), true, 'IME Enter does not confirm the dialog');
   app.document.querySelector('#confirmOkBtn').click();
   await settle();
   const saved = {id:'codex/account-model',name:'Account model'};
