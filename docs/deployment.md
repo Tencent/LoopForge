@@ -72,7 +72,7 @@ Upstream `ghcr.io/tencent/loopforge` images, 0.4.0 included, predate PostgreSQL 
 ./start.sh                        # install or start in the background (same as bash scripts/install.sh)
 ./start.sh logs                   # follow platform logs
 ./start.sh stop                   # stop; ./start.sh down removes containers but keeps data volumes
-./start.sh restart                # restart the platform container
+./start.sh restart                # restart the platform container (does not reload .env; use ./start.sh)
 ./start.sh pull                   # refresh images; times ghcr.io against ghcr.nju.edu.cn
 MIRROR=ghcr.io ./start.sh         # install from ghcr.io without the speed test
 MIRROR=ghcr.nju.edu.cn ./start.sh # force that host instead of the speed test
@@ -318,7 +318,7 @@ Behaviour:
 Credentials are needed to test end to end. Once you have them:
 
 1. In the Feishu console, add `https://<your-host>/api/auth/feishu/callback` under 安全设置 → 重定向 URL and enable the login capability; publish/enable the app for your tenant.
-2. Put `LOOPFORGE_FEISHU_APP_ID`, `LOOPFORGE_FEISHU_APP_SECRET` and your `LOOPFORGE_FEISHU_ALLOWED_TENANTS` (your real `tenant_key`) in `.env`, then `./start.sh restart`.
+2. Put `LOOPFORGE_FEISHU_APP_ID`, `LOOPFORGE_FEISHU_APP_SECRET` and your `LOOPFORGE_FEISHU_ALLOWED_TENANTS` (your real `tenant_key`) in `.env`, then `./start.sh` to recreate the container (`./start.sh restart` does not read `.env` again).
 3. Open the login page: the 飞书登录 button should appear. Click it, approve in Feishu, and confirm you land signed in. A first login auto-creates the account; signing out and back in reuses it.
 4. To find your `tenant_key`, attempt a sign-in once with an empty allowlist and read it from the error page or the platform log, then add it to `LOOPFORGE_FEISHU_ALLOWED_TENANTS` and restart.
 5. Check that password login and existing accounts are unaffected, and that a member from a tenant not on the allowlist is refused.

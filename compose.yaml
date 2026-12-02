@@ -83,6 +83,9 @@ services:
       AGENTFLOW_ALLOW_SIGNUP: ${AGENTFLOW_ALLOW_SIGNUP:-true}
       # Only tightens password sign-up; empty inherits AGENTFLOW_ALLOW_SIGNUP.
       AGENTFLOW_ALLOW_PASSWORD_SIGNUP: ${AGENTFLOW_ALLOW_PASSWORD_SIGNUP:-}
+      # Comma-separated logins that are always platform administrators; when set,
+      # the first account is no longer made administrator automatically.
+      AGENTFLOW_PLATFORM_ADMINS: ${AGENTFLOW_PLATFORM_ADMINS:-}
       AGENTFLOW_SECURE_COOKIES: ${AGENTFLOW_SECURE_COOKIES:-false}
       AGENTFLOW_GITHUB_CLIENT_ID: ${AGENTFLOW_GITHUB_CLIENT_ID:-}
       # Feishu (飞书) web login. Set all of APP_ID, APP_SECRET and the allowed
