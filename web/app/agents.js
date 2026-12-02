@@ -328,20 +328,24 @@ function selectAgent(a,rerender=true){
 }
 function roleSharingImpact(role){
   const skills=(state.data?.skills||[]).filter(skill=>skill.projectId===role.projectId&&(role.skills||[]).includes(skill.id));
-  const sharing=skills.filter(skill=>!skill.shared).map(skill=>skill.name||skill.id).join(lfT('、',', '));
+  const pending=skills.filter(skill=>!skill.shared).map(skill=>skill.name||skill.id).join(lfT('、',', '));
   const shared=skills.filter(skill=>skill.shared).map(skill=>skill.name||skill.id).join(lfT('、',', '));
-  const scope=lfT('其他项目可在共享角色中选用此角色。随角色共享的技能将装入平台上所有用户的对话和定时任务，包括其他项目和未选项目的对话。', 'Other projects can select this role. Sharing its skills loads them for conversations and scheduled tasks across the platform, including other projects and conversations without a project.');
-  const skillsToShare=sharing?lfT(`将同时共享的技能：${sharing}。`,`Skills this will share: ${sharing}.`):lfT('没有新增的随角色共享技能。','There are no additional skills to share.');
-  const existing=shared?lfT(`已共享的绑定技能：${shared}。`,`Already shared skills: ${shared}.`):'';
-  const unshare=lfT('撤回角色后，其他项目将不能再选用它。请检查已引用它的流程。已共享的技能仍由能力资产中的共享状态控制，技能更新影响后续载入。','Unsharing removes the role from other projects’ choices. Review workflows already using it. Shared skills follow the sharing setting in Capability assets, and updates apply the next time they load.');
-  return {sharing,description:[scope,skillsToShare,existing,unshare].filter(Boolean).join(' '),unshare};
+  const scope=lfT('其他项目可选用此角色。绑定的本项目技能随角色共享。','Other projects can use this role. Sharing it also shares the skills bound from this project.');
+  const loading=lfT('平台的项目对话、个人对话和定时任务会自动加载共享技能的 SKILL.md。本项目对话、@ 技能或使用绑定角色时会加载完整技能文件。','Project conversations, personal conversations, and scheduled tasks automatically load the shared skill’s SKILL.md. Conversations in the skill’s own project, mentions, and bound roles load its full package.');
+  const bindings=[
+    pending?lfT(`将一并共享「${pending}」。`,`Skills that will be shared — ${pending}.`):'',
+    shared?lfT(`已经共享「${shared}」。`,`Skills already shared — ${shared}.`):''
+  ].filter(Boolean).join(' ')||lfT('当前没有绑定本项目技能。','No skills from this project are bound.');
+  const updates=lfT('其他项目后续选用角色时会读取已保存的配置。解绑技能后，技能仍会共享。','Other projects pick up saved role changes the next time they select the role. A skill stays shared after it is unbound.');
+  const unshare=lfT('撤回后，其他项目无法再选用此角色。其他项目已引用的 LOOP 需在重新保存时调整角色，仍引用该角色的共享任务会阻止撤回。已共享的技能会继续加载，可在「能力资产」单独撤回。','Unsharing removes the role from other projects’ choices. Existing LOOPs in other projects must update the binding before saving again. Shared tasks that still reference the role prevent unsharing. Skills stay shared and can be unshared individually in Capability assets.');
+  return {pending,scope,bindings,loading,updates,unshare};
 }
 function confirmRoleSharing(next,previous){
   const impact=roleSharingImpact(next),wasShared=!!previous?.shared;
-  if(wasShared===next.shared&&(!next.shared||!impact.sharing))return true;
+  if(wasShared===next.shared&&(!next.shared||!impact.pending))return true;
   return afConfirm({
     title:next.shared?lfT('共享角色','Share role'):lfT('撤回共享角色','Unshare role'),
-    message:next.shared?impact.description:impact.unshare,
+    message:next.shared?[impact.scope,impact.bindings,impact.loading,impact.updates,impact.unshare].join('\n\n'):impact.unshare,
     confirmText:next.shared?lfT('共享','Share'):lfT('取消共享','Unshare')
   });
 }
@@ -354,9 +358,15 @@ function syncAgentOwnershipUI(a){
   const share=$('#agentForm')?.elements?.shared;
   if(share){
     share.disabled=foreign;
-    const form=share.form,label=share.closest('label')?.querySelector('small');
+    const form=share.form;
     const refresh=()=>{
-      if(label)label.textContent=roleSharingImpact({...a,skills:[...form.querySelectorAll('input[name="skills"]:checked')].map(input=>input.value)}).description;
+      const skills=[...form.querySelectorAll('input[name="skills"]:checked')].map(input=>input.value);
+      const impact=roleSharingImpact({...a,skills});
+      form.querySelector('[data-role-share-scope]').textContent=impact.scope;
+      form.querySelector('[data-role-share-skills]').textContent=impact.bindings;
+      form.querySelector('[data-role-share-loading]').textContent=impact.loading;
+      form.querySelector('[data-role-share-updates]').textContent=impact.updates;
+      form.querySelector('[data-role-share-unshare]').textContent=impact.unshare;
     };
     if(form.roleSharingListener)form.removeEventListener('change',form.roleSharingListener);
     form.roleSharingListener=event=>{if(event.target.name==='skills')refresh()};
