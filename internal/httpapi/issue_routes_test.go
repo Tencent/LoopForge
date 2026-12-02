@@ -96,7 +96,11 @@ func TestIssueRoutesCoverRegisteredPaths(t *testing.T) {
 			t.Fatalf("%s: incomplete route", path)
 		}
 	}
-	if len(issueRoutes) != 15 {
-		t.Fatalf("expected 15 issue sub-routes, got %d", len(issueRoutes))
+	if len(issueRoutes) != 16 {
+		t.Fatalf("expected 16 issue sub-routes, got %d", len(issueRoutes))
+	}
+	attachment, ok := issueRoutes["/api/issues/:id/attachments/:attachmentId"]
+	if !ok || len(attachment.methods) != 1 || attachment.methods[0] != http.MethodGet {
+		t.Fatalf("attachment download must be registered for GET: %+v", attachment.methods)
 	}
 }
