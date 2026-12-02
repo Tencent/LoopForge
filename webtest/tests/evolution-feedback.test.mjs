@@ -63,3 +63,27 @@ test('queued findings explain why dismiss is disabled until the queue entry is r
   assert.match(result[1],/取消排队/);
   assert.equal(result[2],false);
 });
+
+test('English mode renders the run detail feedback and pin controls in English', async (t) => {
+  const app = await loadApp({ lang: 'en' }); t.after(app.close);
+  const isEn = app.evaluate(`document.documentElement.dataset.lang==='en' && window.lfT('中文','English')==='English'`);
+  assert.equal(isEn, true, 'the app must boot in English mode for this test');
+  const labels = app.evaluate(`(() => {
+    const host=document.createElement('div');
+    host.innerHTML='<div class="run-header-actions"></div><div class="run-header-meta"></div>';
+    evoDecorateRunDetail(host,{id:'i18n-run',status:'succeeded',executionContext:{projectId:'project-1'}});
+    const buttons=[...host.querySelectorAll('[data-evo-feedback],[data-evo-pin]')].map(b=>({label:b.textContent.trim(),title:b.title}));
+    evoDecorateRunDetail(host,{id:'i18n-replay',status:'succeeded',executionContext:{purpose:'evolution_replay',projectId:'project-1'}});
+    const chip=host.querySelector('.evo-replay-chip');
+    return {buttons,chip:{label:chip?.textContent.trim(),title:chip?.title}};
+  })()`);
+  const HAN = /[㐀-鿿]/;
+  for (const b of labels.buttons) {
+    assert.doesNotMatch(b.label, HAN);
+    assert.doesNotMatch(b.title, HAN);
+  }
+  assert.match(labels.buttons[0].label, /Report an issue/);
+  assert.match(labels.buttons[1].label, /Pin as regression sample/);
+  assert.doesNotMatch(labels.chip.label, HAN);
+  assert.doesNotMatch(labels.chip.title, HAN);
+});
