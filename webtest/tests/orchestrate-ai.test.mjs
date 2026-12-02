@@ -167,7 +167,7 @@ test('the AI role edit review speaks the page language end to end', async (t) =>
   // A draft without the revision it was read from is refused in English.
   await review({ ...draft, updatedAt: '' });
   await settle();
-  assert.match(app.document.querySelector('#toastContainer').textContent, /missing the role revision it was read from/);
+  assert.match(app.document.querySelector('#toastContainer').textContent, /missing the role revision it was read from; ask the AI to re-read the role and draft again/);
   assert.equal(saveCalls().length, 0);
 
   // The confirm dialog stays English, quoting the role name, and so does the saved toast.

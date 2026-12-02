@@ -2089,5 +2089,11 @@ Object.assign(window.LF_I18N_EN, {
   "用于自动选择沙箱的 LOOP。一次运行的多个仓库共用一个沙箱。": "Used by LOOPs that select sandboxes automatically. All repositories in a run use the same sandbox.",
   "配置 Bearer Token": "Set Bearer token",
   "如果服务要求令牌，请在 Authorization 请求头填写 Bearer 加一个空格和令牌。": "If the service requires a token, set the Authorization header to Bearer, a space, and the token.",
-  "其他项目可复制此角色。已绑定的本项目技能也会共享，其中的 SKILL.md 会加载到同一平台的个人对话、各项目对话和定时任务。引用或绑定技能时加载其余文件。": "Other projects can copy this role. Its attached skills from this project are also shared. Their SKILL.md files load in personal chats, project chats, and scheduled tasks across this platform. Referencing or attaching a skill loads its other files."
+  "其他项目可复制此角色。已绑定的本项目技能也会共享，其中的 SKILL.md 会加载到同一平台的个人对话、各项目对话和定时任务。引用或绑定技能时加载其余文件。": "Other projects can copy this role. Its attached skills from this project are also shared. Their SKILL.md files load in personal chats, project chats, and scheduled tasks across this platform. Referencing or attaching a skill loads its other files.",
+  "这份角色修改草稿缺少读取时的角色版本，请让 AI 重新读取后再起草": "This role change draft is missing the role revision it was read from; ask the AI to re-read the role and draft again",
+  "角色修改草稿无效": "Invalid role change draft",
+  "请在角色所属的项目修改该角色": "Edit this role in the project it belongs to",
+  "角色修改已保存": "Role changes saved",
+  "保存角色修改": "Save role changes",
+  "保存修改": "Save changes"
 });

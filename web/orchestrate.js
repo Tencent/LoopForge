@@ -639,7 +639,7 @@ async function reviewAIRoleChanges({id, changes, updatedAt}) {
     return toast(lfT('角色修改草稿无效', 'Invalid role change draft'), 'err');
   }
   if (typeof updatedAt !== 'string' || !updatedAt) {
-    return toast(lfT('这份角色修改草稿缺少读取时的角色版本，请让 AI 重新起草', 'This role change draft is missing the role revision it was read from; ask the AI to draft it again'), 'err');
+    return toast(lfT('这份角色修改草稿缺少读取时的角色版本，请让 AI 重新读取后再起草', 'This role change draft is missing the role revision it was read from; ask the AI to re-read the role and draft again'), 'err');
   }
   const context = aiOrchestratorContext();
   const userID = state.currentUser?.id;
