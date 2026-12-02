@@ -168,7 +168,7 @@ func TestRequirementWithoutSOPEditAuditMatchesStoredLOOP(t *testing.T) {
 	if echoed.SOPMode != domain.IssueSOPNone || echoed.WorkflowID != "" {
 		t.Fatalf("an echoed sopMode=none keeps the requirement without a LOOP: %+v", echoed)
 	}
-	if detail := lastDetail(echoed); detail != "优先级" {
+	if detail := lastDetail(echoed); detail != "优先级 medium → high" {
 		t.Fatalf("audit must record only what was stored, got %q", detail)
 	}
 
@@ -178,7 +178,7 @@ func TestRequirementWithoutSOPEditAuditMatchesStoredLOOP(t *testing.T) {
 	if bound.SOPMode != "" || bound.WorkflowID != "sop-audit-chosen" || bound.AutomationState != "eligible" {
 		t.Fatalf("sopMode=sop with a chosen LOOP must bind that LOOP and rejoin scheduled claims: %+v", bound)
 	}
-	if detail := lastDetail(bound); detail != "关联 LOOP" {
+	if detail := lastDetail(bound); detail != "关联 LOOP 未设置 → sop-audit-chosen\n定时 LOOP 不参与 → 参与" {
 		t.Fatalf("binding a LOOP must be audited, got %q", detail)
 	}
 }

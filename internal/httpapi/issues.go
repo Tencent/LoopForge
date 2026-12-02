@@ -426,6 +426,12 @@ func mergeIssueEdit(v, existing domain.Issue) domain.Issue {
 	if strings.TrimSpace(v.SOPMode) == "" {
 		v.SOPMode = existing.SOPMode
 	}
+	// A client echoing a no-LOOP requirement does not round-trip the automation
+	// choice, and a no-LOOP requirement never joins scheduled claims: keep the
+	// stored state so the audit records only lifts the client actually made.
+	if v.WithoutSOP() && strings.TrimSpace(v.AutomationState) == "" {
+		v.AutomationState = existing.AutomationState
+	}
 	if v.AssigneeID == "" {
 		v.AssigneeID = existing.AssigneeID
 	}

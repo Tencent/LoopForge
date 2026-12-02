@@ -105,11 +105,19 @@ test('editing a no-LOOP requirement binds the LOOP the user picks', async (t) =>
 
   open();
   $('#issueForm [name="workflowId"]').value = workflowId;
-  await app.evaluate(`dispatchIssue()`);
+  // dispatchIssue now stops at the preflight confirmation dialog: fire it, let
+  // the confirm modal settle, then click through like the drawer case above.
+  const dispatched = app.evaluate(`dispatchIssue()`);
+  await settle(6);
+  assert.equal(putBodies.at(-1).sopMode, 'sop', 'starting with a picked LOOP saves the LOOP choice first');
+  assert.ok(!app.router.calls.some((c) => c.path === '/api/issues/iss-edit-nosop/dispatch'), 'preflight waits for confirmation');
+  assert.match($('#confirmModal [data-workflow-readiness]').textContent, /Implement.*Review/s, 'the run steps are confirmed before dispatch');
+  $('#confirmOkBtn').click();
   await settle(4);
-  assert.equal(putBodies.at(-1).sopMode, 'sop');
   const dispatch = app.router.calls.filter((c) => c.path === '/api/issues/iss-edit-nosop/dispatch').at(-1);
+  assert.ok(dispatch, 'the dispatch call fires after confirmation');
   assert.equal(dispatch.body.workflowId, workflowId, 'the picked LOOP is the one that runs');
+  await dispatched;
 });
 
 test('the edit modal keeps the default-flow wording for LOOP requirements', async (t) => {
