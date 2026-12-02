@@ -9,8 +9,11 @@ import {
   operationSummary,
   operationError,
   repositoryIds,
+  operationReferenceLookups,
+  operationReferenceProject,
 } from "../src/operations.js";
 import { actionName } from "../src/platform.js";
+import { collectArtifacts } from "../src/api.js";
 
 test("mentions replace only the active token and retain the surrounding user text", () => {
   const text = "请参考@排版继续分析";
@@ -196,4 +199,131 @@ test("a requirement saved without a LOOP says so instead of naming the LOOP it d
     { sopMode: "sop" }, { playbookId: "chosen" },
     { sopBindings: [{ workflowId: "wf" }] },
   ]) assert.equal(sopOf(body), undefined);
+});
+
+test("a requirement card shows the title it saves, not a name the model added", () => {
+  // Issues have no name field: PUT /api/issues stores the title and drops "name".
+  const draft = {
+    tool: "issues_save",
+    body: { id: "sw-currency-round", name: "sw-currency-round", projectId: "p", title: "货币金额按币种精度取整" },
+  };
+  const fields = Object.fromEntries(operationSummary(draft, { projects: [] }).fields);
+  assert.equal(fields["名称"], "货币金额按币种精度取整");
+  const [card] = collectArtifacts({ messages: [{ role: "assistant", content: JSON.stringify({ message: "", drafts: [draft] }) }] })
+    .filter((a) => a.kind === "operation");
+  assert.equal(card.name, "货币金额按币种精度取整");
+  // Other resources are still named by their name field.
+  const loop = { tool: "workflows_save", body: { id: "wf", name: "后端交付", title: "ignored" } };
+  assert.equal(Object.fromEntries(operationSummary(loop, { projects: [] }).fields)["名称"], "后端交付");
+});
+
+test("confirmation cards name the LOOP, repositories and target instead of internal IDs", () => {
+  const projects = [{ id: "unitkit", name: "unitkit 走查" }];
+  const references = [
+    { type: "sop", id: "sop-mx2wdu0t-00nl", name: "后端交付 LOOP" },
+    { type: "repository", id: "repo-1796", name: "loopforge-sweep" },
+    { type: "issue", id: "gh-repo-1796-3", name: "wrap_words 遇到超长单词应强制断行" },
+    { type: "run", id: "run-1", name: "缺陷修复 LOOP · run-1" },
+  ];
+  const fields = (draft) =>
+    Object.fromEntries(
+      operationSummary(draft, { projects, references, projectId: "unitkit" }).fields,
+    );
+  // Editing a synced requirement: the LOOP and repository are names, and the
+  // target that only repeats the title is dropped.
+  const edit = fields({
+    tool: "issues_save",
+    body: {
+      id: "gh-repo-1796-3",
+      projectId: "unitkit",
+      title: "wrap_words 遇到超长单词应强制断行",
+      repositoryId: "repo-1796",
+      workflowId: "sop-mx2wdu0t-00nl",
+    },
+  });
+  assert.equal(edit["LOOP"], "后端交付 LOOP");
+  assert.equal(edit["代码仓库"], "loopforge-sweep");
+  assert.equal(edit["目标"], undefined);
+  // Dispatching a requirement names it.
+  assert.equal(
+    fields({ tool: "issues_dispatch", path: { id: "gh-repo-1796-3" }, body: { projectId: "unitkit" } })["目标"],
+    "wrap_words 遇到超长单词应强制断行",
+  );
+  assert.equal(
+    fields({ tool: "runs_approve", path: { id: "run-1" }, body: { nodeId: "accept" } })["目标"],
+    "缺陷修复 LOOP · run-1",
+  );
+  // Unknown IDs still show, so nothing disappears from the card.
+  assert.equal(
+    fields({ tool: "issues_dispatch", path: { id: "issue-9" }, body: { workflowId: "sop-x" } })["目标"],
+    "issue-9",
+  );
+  assert.equal(
+    fields({ tool: "issues_dispatch", path: { id: "issue-9" }, body: { workflowId: "sop-x" } })["LOOP"],
+    "sop-x",
+  );
+  // An existing project's target is its name.
+  assert.equal(
+    fields({ tool: "projects_save", path: { id: "unitkit" }, body: { description: "x" } })["目标"],
+    "unitkit 走查",
+  );
+});
+
+test("the card looks up only the IDs it shows, in the draft's project", () => {
+  assert.deepEqual(
+    operationReferenceLookups({
+      tool: "issues_save",
+      body: {
+        id: "i1",
+        workflowId: " sop-1 ",
+        repositoryIds: ["r1", "r2"],
+        repositoryId: "r1",
+      },
+    }),
+    [
+      { type: "sop", id: "sop-1" },
+      { type: "repository", id: "r1" },
+      { type: "repository", id: "r2" },
+      { type: "issue", id: "i1" },
+    ],
+  );
+  // TAPD import loads its own repository choices.
+  assert.deepEqual(
+    operationReferenceLookups({ tool: "issues_import_tapd", body: { repositoryIds: ["r1"] } }),
+    [],
+  );
+  assert.deepEqual(operationReferenceLookups({ tool: "runs_reject", path: { id: "run-1" } }), [
+    { type: "run", id: "run-1" },
+  ]);
+  assert.deepEqual(operationReferenceLookups(null), []);
+  assert.equal(operationReferenceProject({ tool: "issues_save", body: { projectId: "p2" } }, "p1"), "p2");
+  assert.equal(operationReferenceProject({ tool: "issues_dispatch", path: { id: "i" } }, "p1"), "p1");
+  // A project save is not inside a project; its LOOP is named from the chat's.
+  assert.equal(operationReferenceProject({ tool: "projects_save", body: { projectId: "p2" } }, "p1"), "p1");
+});
+
+test("a run card names the LOOP and the node from the conversation's loaded run", () => {
+  const runs = [
+    {
+      id: "run-17960233",
+      workflowSnapshot: {
+        name: "后端交付 LOOP",
+        nodes: [
+          { id: "test", name: "测试验证" },
+          { id: "accept", name: "人工验收" },
+        ],
+      },
+    },
+  ];
+  const fields = (draft) =>
+    Object.fromEntries(operationSummary(draft, { projectId: "unitkit", runs }).fields);
+  assert.deepEqual(
+    fields({ tool: "runs_approve", path: { id: "run-17960233" }, body: { nodeId: "accept" } }),
+    { 项目: "unitkit", 目标: "后端交付 LOOP · run-17960233", 节点: "人工验收" },
+  );
+  // A run outside the conversation keeps its IDs (or a looked-up name).
+  assert.deepEqual(
+    fields({ tool: "runs_reject", path: { id: "run-other" }, body: { nodeId: "accept" } }),
+    { 项目: "unitkit", 目标: "run-other", 节点: "accept" },
+  );
 });

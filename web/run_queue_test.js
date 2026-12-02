@@ -24,7 +24,7 @@ function load(context, names) {
 }
 async function flush() { for (let i=0; i<12; i++) await Promise.resolve(); }
 async function main() {
-  const statuses = load({}, ['runStatus','runDisplayStatus','runDisplayStatusClass','runControlSignature','runControlToast']);
+  const statuses = load({}, ['runStatus','runFailurePhase','runDisplayStatus','runDisplayStatusClass','runControlSignature','runControlToast']);
   assert.equal(statuses.runStatus('queued'), '排队中');
   assert.equal(statuses.runDisplayStatusClass({status:'queued'}), 'queued');
   assert.match(statuses.runControlToast({status:'queued'},'continued'), /排队/);
@@ -52,7 +52,7 @@ async function main() {
 
   const calls=[],messages=[],run={id:'run/1',status:'waiting',pauseRequested:true,admissionState:'released',workspaceCleanedAt:'2026-11-25T00:00:00Z'};
   const control={state:{selectedRun:run.id,activeRun:run,data:{runs:[run],issues:[]},issueDetailData:{run}},api:async(path,opts)=>{calls.push([path,opts?.method||'GET']);return{id:run.id,status:'queued',pauseRequested:false,admissionState:'queued'};},toast:m=>messages.push(m),readHumanContext:()=>'',refreshIssues:async()=>{},refreshRuns:async()=>{},startLiveRun:id=>calls.push(['stream',id]),stopLiveRun:()=>{},renderRunDetail:()=>{},renderRuns:()=>{},renderIssueDetailTab:()=>{}};
-  load(control,['cachedRun','queuedRunActionBlocked','patchCachedRun','paintRunControl','runStatus','runDisplayStatus','runControlToast','sortRunsDescending','syncRunControlState','resumePausedRun']);
+  load(control,['cachedRun','queuedRunActionBlocked','patchCachedRun','paintRunControl','runStatus','runFailurePhase','runDisplayStatus','runControlToast','sortRunsDescending','syncRunControlState','resumePausedRun']);
   control.$=()=>null;
   vm.runInContext('const runActivationRequests=new Map();',control);
   load(control,['paintRunActivationProgress','requestRunActivation']);
@@ -65,7 +65,7 @@ async function main() {
   load(control,['pauseRun','retryWaitingNode','approveRun','rejectRun','passFailedNode','deleteRun']);
   for (const name of ['pauseRun','resumePausedRun','retryWaitingNode','approveRun','rejectRun','passFailedNode','deleteRun']) await control[name](run.id,'n');
   assert.equal(calls.length,count);
-  load(control,['waitingNodeId','resumeRun','runAction']);
+  load(control,['waitingNodeId','resumeRun','runCancelToast','runAction']);
   control.issueIdForRun=()=>'';control.issueExecutionBlocked=()=>false;
   control.runRetryNeedsContext=()=>false;control.withHumanContext=p=>p;
   assert.equal(control.waitingNodeId({status:'queued',nodes:{old:{status:'waiting_approval'}}}),undefined);
@@ -82,6 +82,13 @@ async function main() {
   control.patchCachedRun(run.id,{status:'queued'});
   control.api=async()=>({id:run.id,status:'cancelled',admissionState:'held'});
   await control.runAction(run.id,'cancel',{});assert.equal(messages.at(-1),'运行已取消');
+  // The server stops active steps asynchronously, so the run read back right after the
+  // request is usually still running with cancelRequested set.
+  control.patchCachedRun(run.id,{status:'running',admissionState:'held'});
+  control.api=async()=>({id:run.id,status:'running',admissionState:'held',cancelRequested:true});
+  await control.runAction(run.id,'cancel',{});assert.equal(messages.at(-1),'正在取消运行，正在终止执行中的节点');
+  control.api=async()=>({id:run.id,status:'succeeded',admissionState:'released'});
+  await control.runAction(run.id,'cancel',{});assert.equal(messages.at(-1),'当前状态：已完成');
   let resolveControl;
   const raceCalls=[],race={state:{selectedRun:'a',activeRun:{id:'a'},data:{runs:[{id:'a'},{id:'b'}]}},api:()=>new Promise(resolve=>resolveControl=resolve),startLiveRun:id=>raceCalls.push(['start',id]),stopLiveRun:()=>raceCalls.push(['stop']),renderRunDetail:()=>{},renderRuns:()=>{},renderIssueDetailTab:()=>{}};
   load(race,['syncRunControlState','patchCachedRun','paintRunControl','sortRunsDescending']);
@@ -97,13 +104,13 @@ async function main() {
     const context={
       state:{selectedRun:'previous',data:{runs:[]}},
       runEvalStream:{source:{close:()=>{evaluationClosed=true}}},
-      $:()=>({hidden:false,classList:{add:()=>{}},dataset:{}}),
+      $:()=>({hidden:false,classList:{add:()=>{}},dataset:{},querySelector:()=>null}),
       document:{querySelector:()=>({setAttribute:()=>{}})},
       stopQueuedRunRefresh:()=>{},stopLiveRun:()=>{},stopPreviewPoll:()=>{},syncRunHash:()=>{},
       api:async()=>({id:'r',status:'queued'}),shouldPatchRunLive:()=>false,
       renderRunDetail:()=>{},renderRuns:()=>{},startLiveRun:id=>streams.push(id),toast:()=>{},
     };
-    load(context,['loadRunMachineMetadata','stopRunEvalStream',name]);
+    load(context,['loadRunMachineMetadata','stopRunEvalStream','renderRunLoadState','loadSelectedRunDetail',name]);
     context[name]('r');
     await flush();
     assert.deepEqual(streams,['r'],name);
@@ -119,8 +126,8 @@ async function main() {
   const machinePaths=[];
   const machine=load({state:{selectedRun:'auto',runners:[{id:'m',name:'local',ownerUserId:9}]},escapeHTML:String,
     api:async path=>{machinePaths.push(path);return [{id:'shared',name:'Team machine',ownerUserId:3}]}},
-  ['runnerConcurrencyLabel','runExecutionChipHTML','loadRunMachineMetadata','queuedRunCalloutHTML']);
-  assert.match(machine.runExecutionChipHTML({executionContext:{executionMode:'runner',executionRunnerId:'m'}}),/执行机器 local/);
+  ['runnerConcurrencyLabel','runSandboxDetails','runExecutionChipHTML','loadRunMachineMetadata','queuedRunCalloutHTML']);
+  assert.match(machine.runExecutionChipHTML({executionContext:{executionMode:'runner',executionRunnerId:'m'},workflowSnapshot:{sandboxProfileId:'native'}}),/自托管 Runner · local · 沙箱 native/);
   assert.match(machine.runnerConcurrencyLabel({runLimit:0}),/不限同时运行数/);
   assert.match(machine.runnerConcurrencyLabel({runLimit:3}),/最多同时运行 3 条/);
   machine.state.runners[0].runLimit=4;
@@ -134,13 +141,13 @@ async function main() {
   assert.match(machine.queuedRunCalloutHTML({status:'queued'}),/平台所有项目共用名额，默认 10 条/);
   auto.status='running';
   auto.executionContext.executionMode='cloud';
-  assert.match(machine.runExecutionChipHTML(auto),/自动分配 · 平台云端/);
+  assert.match(machine.runExecutionChipHTML(auto),/自动分配 · 平台服务端执行/);
   auto.executionContext.executionMode='runner';
   auto.executionContext.executionRunnerId='pool-backend';
-  assert.match(machine.runExecutionChipHTML(auto),/自动分配 · 平台云端/);
+  assert.match(machine.runExecutionChipHTML(auto),/自动分配 · 执行机器（Runner） · pool-backend/);
   auto.executionContext.executionRunnerId='shared';
   auto.concurrencyExempt=true;
-  assert.match(machine.runExecutionChipHTML(auto),/自动分配 · Team machine/);
+  assert.match(machine.runExecutionChipHTML(auto),/自动分配 · 自托管 Runner · Team machine/);
 
   const limitUI=load({escapeHTML:s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))},['platformRunnerLabel','runnerRunLimitHTML']);
   assert.equal(limitUI.runnerRunLimitHTML({id:'cloud',ownerUserId:0}),'','platform machines have no per-machine limit');
