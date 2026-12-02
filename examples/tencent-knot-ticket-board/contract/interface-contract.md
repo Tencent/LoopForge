@@ -316,7 +316,7 @@ curl -s -i -X OPTIONS 'http://127.0.0.1:8080/api/tickets' -H 'Origin: http://evi
 | 构建产物路径 | 前端 `vite build` 使用 `base: './'`，`dist/index.html` 内资源为相对路径（`./assets/...`），可放在任意子路径托管 |
 | 开发期 | Vite dev server `:5173`，`server.proxy['/api'] → http://127.0.0.1:8080`；`VITE_API_BASE` 默认 `/api` |
 | 部署期切换 | 若前后端不同源，`VITE_API_BASE` 显式设为 API 前缀（构建期注入），并依赖 §A7 的 CORS 白名单 |
-| 环境变量（后端） | `PORT`（默认 8080）、`DB_HOST`、`DB_PORT`、`DB_USER`、`DB_PASSWORD`、`DB_NAME`、`CORS_ALLOWED_ORIGINS`、`STATIC_DIR`（默认指向 `dist`） |
+| 环境变量（后端） | `PORT`（默认 8080）、`DB_HOST`、`DB_PORT`、`DB_USER`、`DB_PASSWORD`、`DB_NAME`、`CORS_ALLOWED_ORIGINS`、`STATIC_DIR`（前端产物目录，默认 `frontend/dist`，由部署注入） |
 | 环境变量（前端） | `VITE_API_BASE`（默认 `/api`）、`VITE_USE_MOCK`（默认未设置 = 关闭；仅字面量 `"true"` 时启用） |
 | Mock 可识别 | 启用 mock 时页面顶部显示固定标识「模拟数据（未连接后端）」，且网络面板无 `/api` 请求；**mock 结果不作为任何验收证据** |
 
