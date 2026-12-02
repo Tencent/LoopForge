@@ -517,7 +517,7 @@ function issueActionButtons(i){
   if(health==='active'||health==='attention')return `<button type="button" class="issue-act" data-view-run="${escapeHTML(run?.id||'')}">查看</button>${more}`;
   if(health==='closed')return `${run?`<button type="button" class="issue-act" data-view-run="${escapeHTML(run.id)}">查看</button>`:''}${more}`;
   if(issueWithoutSOP(i))return `<button type="button" class="issue-act primary" data-chat-issue="${escapeHTML(i.id)}" title="这条需求不使用 LOOP，在对话里澄清和改代码">去对话</button>${more}`;
-  return `<button type="button" class="issue-act primary" data-trigger-issue="${escapeHTML(i.id)}" title="${i.workflowId?'整条 LOOP 从头执行':'尚未绑定 LOOP，触发时会先确认绑定'}">触发</button>${more}`;
+  return `<button type="button" class="issue-act primary" data-trigger-issue="${escapeHTML(i.id)}" data-trigger-workflow="${escapeHTML(i.workflowId||'')}" title="${i.workflowId?'整条 LOOP 从头执行':'尚未绑定 LOOP，触发时会先确认绑定'}">触发</button>${more}`;
 }
 function setIssueRunFilter(value,toggle=true){
   const next=toggle&&state.issueRunFilter===value?'':(value||'');

@@ -964,7 +964,7 @@ function defaultSOPForIssue(issue){
   if(projectSOP&&knownSOP(projectSOP))return projectSOP;
   return inRunnable('requirement-development-production')?'requirement-development-production':(runnable[0]?.id||'requirement-development-production');
 }
-function bindIssueTriggers(root=document){root.querySelectorAll('[data-trigger-issue]').forEach(button=>{button.onclick=e=>{e.stopPropagation();e.preventDefault();triggerIssue(button.dataset.triggerIssue)}})}
+function bindIssueTriggers(root=document){root.querySelectorAll('[data-trigger-issue]').forEach(button=>{button.onclick=e=>{e.stopPropagation();e.preventDefault();triggerIssue(button.dataset.triggerIssue,button.dataset.triggerWorkflow)}})}
 async function resumeRun(runId,fromEl){
   if(!runId)return toast('没有可继续的运行');
   const issue=(state.data.issues||[]).find(i=>i.id===issueIdForRun(runId));
@@ -996,8 +996,11 @@ async function triggerIssue(issueId,workflowId){
   const targetWorkflow=String(workflowId||'').trim()||issue.workflowId||defaultSOPForIssue(issue);
   const laneTask=issueTaskForWorkflow(issue,targetWorkflow);
   const active=laneTask&&['queued','dispatched','running'].includes(laneTask.status);
+  // 目标 LOOP 没跑过、但它跑过别的 LOOP 时，服务端同样会新建一条运行，确认框要说明这一点。
+  const otherLane=(state.data.tasks||[]).some(t=>t.issueId===issue.id&&t.id!==laneTask?.id);
   const message=active?lfT('这条 LOOP 已有进行中的任务。确认后会另外启动一条运行。','This LOOP already has an active task. Confirm to start another run.'):
-    laneTask?.runId?lfT('从头开始一条新运行。要从失败节点继续，请使用「重试」。','Start a new run from the first step. To continue from a failed step, use Retry.'):'';
+    laneTask?.runId?lfT('从头开始一条新运行。要从失败节点继续，请使用「重试」。','Start a new run from the first step. To continue from a failed step, use Retry.'):
+    otherLane?lfT('这条 LOOP 尚未运行过，确认后会启动一条新的运行。','This LOOP has not run yet. Confirm to start a new run.'):'';
   if(!await confirmIssueDispatch(issue,{workflowId:targetWorkflow,rerun:!!laneTask,message:dispatchConfirmationMessage(message,legacyIssueDispatchConfirmation(laneTask))}))return;
   try{
     await dispatchIssueById(issue.id,!!laneTask,targetWorkflow);

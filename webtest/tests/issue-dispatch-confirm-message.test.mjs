@@ -98,3 +98,39 @@ test('dispatch keeps its save notice and appends the legacy notice', async (t) =
   assert.match(text, /需求已保存，确认后将从头开始一条新运行。/);
   assert.match(text, /旧任务未记录 LOOP/);
 });
+
+// 列表行的「触发」按钮曾只带需求 id，triggerIssue 回落到列表快照里的 workflowId；
+// 快照比服务端会话旧一格时（别的标签页/助手刚派过），会把确认框显示的和实际派发的
+// LOOP 都换成旧的那条。按钮必须显式带上本行目标 LOOP。
+test('the issue list trigger button carries its target LOOP', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  setup(app, { issue: "status:'blocked', deliveryState:''" });
+  await settle();
+  await app.evaluate(`renderIssues()`);
+  await settle();
+  const button = app.document.querySelector('#issuesView [data-trigger-issue]');
+  assert.ok(button, 'list row trigger rendered');
+  assert.equal(button.dataset.triggerWorkflow, 'flow-1');
+  // The list snapshot moves on to flow-2 while the session still holds flow-1.
+  app.evaluate(`(() => { const i=state.data.issues.find(x=>x.id==='issue-1'); state.data.issues=[{...i,workflowId:'flow-2'}]; state.data.workflows.push({id:'flow-2',name:'Newer',projectId:i.projectId,nodes:[]}); })()`);
+  const pending = new Promise((resolve) => { button.click(); settle(8).then(resolve); });
+  await pending;
+  const modal = app.document.querySelector('#confirmModal');
+  assert.equal(modal.classList.contains('open'), true);
+  assert.match(modal.querySelector('#confirmMessage').textContent, /Selected/);
+  modal.querySelector('#confirmOkBtn').click();
+  await settle(8);
+  const post = app.router.calls.find((c) => c.method === 'POST' && c.path === '/api/issues/issue-1/dispatch' && !c.path.endsWith('preflight'));
+  assert.ok(post, 'dispatch posted');
+  assert.equal(post.body.workflowId, 'flow-1', 'the row button must dispatch its own LOOP, not the fresher list snapshot');
+});
+
+test('the drawer trigger keeps following the selected LOOP', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  setup(app, { issue: "status:'blocked', deliveryState:''" });
+  await settle();
+  const out = app.evaluate(`(() => { const b=document.createElement('div'); b.innerHTML=issueActionButtons(state.data.issues[0]); return b.innerHTML; })()`);
+  assert.match(out, /data-trigger-workflow="flow-1"/);
+});
