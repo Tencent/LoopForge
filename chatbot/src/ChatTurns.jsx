@@ -83,7 +83,7 @@ export function replyText(message, steps) {
   return reply;
 }
 
-function ReplyHeading({ message, steps, deferredActivity }) {
+function ReplyHeading({ message, steps, deferredActivity, outcome }) {
   return (
     <div className="reply-heading">
       <ActivityTrace
@@ -92,6 +92,7 @@ function ReplyHeading({ message, steps, deferredActivity }) {
         finishedAt={message.createdAt}
         interrupted={!!message.unfinished}
         deferredActivity={deferredActivity}
+          outcome={outcome}
       />
     </div>
   );
@@ -108,6 +109,11 @@ export function AssistantTurn({
   onCLIInstall,
 }) {
   const reply = parseReply(message);
+  const outcome = message.failure || message.unfinished === "AI 助手生成失败，请稍后重试" ? "failed"
+    : message.unfinished === "生成已停止" ? "cancelled"
+    : message.unfinished ? "interrupted"
+    : reply.stopped ? "cancelled"
+    : message.generationId && !local ? "completed" : "";
   const answer = hasTextSegments(steps)
     ? finalReply(reply.message, steps)
     : message;
@@ -140,7 +146,9 @@ export function AssistantTurn({
           steps={steps}
           startedAt={message.startedAt}
           finishedAt={message.createdAt}
+          interrupted={!!message.unfinished}
           deferredActivity={deferredActivity}
+          outcome={outcome}
           knowledgeReads={message.knowledgeReads}
           knowledgeSummary={knowledgeSummary}
           onCitationClick={handleCitationClick}
@@ -150,6 +158,7 @@ export function AssistantTurn({
           message={message}
           steps={steps}
           deferredActivity={deferredActivity}
+          outcome={outcome}
         />
       )}
       <div className="message-body">
@@ -195,6 +204,7 @@ export function LiveMessage({
   approvals = [],
 }) {
   const steps = live.activity || [];
+  const outcome = finished ? generation?.status : "";
   const textual = hasTextSegments(steps);
   // A streamed paragraph followed by tool calls stays in the process above;
   // only the paragraph still being written shows as the answer.
@@ -217,6 +227,7 @@ export function LiveMessage({
           finishedAt={generation?.updatedAt}
           live={!finished}
           interrupted={finished}
+          outcome={outcome}
           citationsEnabled={hasKnowledgeRefs}
           streaming={!finished}
           approvals={approvals}
@@ -229,6 +240,7 @@ export function LiveMessage({
             finishedAt={generation?.updatedAt}
             live={!finished}
             interrupted={finished}
+          outcome={outcome}
             citationProps={{
               citationsEnabled: hasKnowledgeRefs,
               streaming: !finished,

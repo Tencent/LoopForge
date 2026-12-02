@@ -26,7 +26,8 @@ import {
   groupNodeActivity,
   nodeConversationItems,
 } from "./node-conversation.js";
-import { approvalWaitReason } from "./runs.js";
+import { approvalWaitReason, loopRunStatus as runStatus, loopRunStatusLabel, openLoopRun, runFailureGuidance } from "./runs.js";
+export { runStatus };
 import {
   canDiscussNode,
   canReplayNode,
@@ -55,6 +56,61 @@ const ChevronRight = (props) => <HarnessIcon name="chevron-right" {...props} />;
 const FileText = (props) => <HarnessIcon name="doc" {...props} />;
 const MessageSquare = (props) => <HarnessIcon name="chat" {...props} />;
 
+function NodeArtifactHistory({ run, node, artifacts, onPreview }) {
+  const current = new Map();
+  const history = [];
+  const retrospectives = [];
+  for (const artifact of artifacts) {
+    if (artifact.name === "loop-retro" || /^\.agentflow\/loop-retro-[^/]+\.md$/.test(String(artifact.path || "").replaceAll("\\", "/"))) {
+      retrospectives.push(artifact);
+      continue;
+    }
+    if (artifact.stale || !node.attempt || artifact.attempt !== node.attempt) {
+      history.push(artifact);
+      continue;
+    }
+    const key = JSON.stringify([artifact.repositoryDir || "", artifact.path || artifact.name]);
+    const previous = current.get(key);
+    if (previous && Date.parse(previous.createdAt) > Date.parse(artifact.createdAt)) {
+      history.push(artifact);
+      continue;
+    }
+    if (previous) history.push(previous);
+    current.set(key, artifact);
+  }
+  function row(artifact, final = false) {
+    const file = runArtifact(run, artifact);
+    return (
+      <button
+        type="button"
+        className="artifact-row"
+        key={artifact.id}
+        title={artifact.path}
+        onClick={() => onPreview(file)}
+      >
+        <FileText size={17} />
+        <span>
+          <strong>{file.name}</strong>
+          <small>{final ? "最终版 · " : ""}{artifact.attempt ? `第 ${artifact.attempt} 次执行 · ` : ""}{artifact.size} 字节</small>
+        </span>
+        <span className="node-deliverable-preview">预览 <ChevronRight size={14} /></span>
+      </button>
+    );
+  }
+  return (
+    <div className="node-artifacts">
+      {[...current.values()].map((artifact) => row(artifact, node.status === "succeeded"))}
+      {[[history, "历史快照"], [retrospectives, "执行复盘"]].map(([items, label]) => items.length ? (
+        <details className="node-artifact-history" key={label}>
+          <summary>{label} · {items.length}</summary>
+          {items.map((artifact) => row(artifact))}
+        </details>
+      ) : null)}
+      {!artifacts.length ? <p className="muted">这个节点尚未生成产物。</p> : null}
+    </div>
+  );
+}
+
 export function SopNodeList({
   run,
   selectedNodeId,
@@ -71,7 +127,7 @@ export function SopNodeList({
         const Icon = statusIcon(node.status);
         const selected = selectedNodeId === definition.id;
         const name = definition.name || definition.id;
-        const status = runStatus[node.status] || node.status;
+        const status = loopRunStatusLabel(node, { step: true });
         const count = showArtifacts ? counts.get(definition.id) : 0;
         const brief = [
           status,
@@ -456,7 +512,7 @@ export function SopNodeDetail({
             <h2>{definition.name || nodeId}</h2>
             {latest ? (
               <span className={`sop-status status-${node.status}`}>
-                {runStatus[node.status] || node.status}
+                {loopRunStatusLabel(node, { step: true })}
               </span>
             ) : (
               <span className="sop-status">历史执行</span>
@@ -584,13 +640,7 @@ export function SopNodeDetail({
         transcript
       ) : (
         <div className="node-artifacts">
-          <NodeFiles
-            run={run}
-            files={files}
-            title="本节点产物"
-            activeFileId={preview?.id}
-            onPreview={setSelectedFile}
-          />
+          <NodeArtifactHistory run={run} node={node} artifacts={files} onPreview={setSelectedFile} />
           <NodeFiles
             run={run}
             files={reviewFiles}
@@ -687,7 +737,7 @@ export default function SopRunPanel({
               <h2>{run.workflowSnapshot?.name || "LOOP 运行"}</h2>
               <div className="sop-run-heading-actions">
                 <span className={`sop-status status-${run.status}`}>
-                  {runStatus[run.status] || run.status}
+                  {loopRunStatusLabel(run)}
                 </span>
                 <button
                   type="button"
@@ -773,20 +823,7 @@ export default function SopRunPanel({
   );
 }
 
-export const runStatus = {
-  succeeded: "已完成",
-  running: "运行中",
-  waiting: "等待审批",
-  waiting_approval: "等待审批",
-  pending: "待执行",
-  queued: "排队中",
-  failed: "失败",
-  canceled: "已取消",
-  cancelled: "已取消",
-  skipped: "已跳过",
-  paused: "已暂停",
-  pending_input: "等待输入",
-};
+
 const statusIcon = (status) =>
   status === "succeeded"
     ? Check
@@ -1003,11 +1040,21 @@ function NodeConversation({
     [nodeReads, nodeTexts, nodeLive],
   );
   const nodeKnowledgeText = nodeTexts.join("\n");
+  const recovery = !historical && !run.pauseRequested && runFailureGuidance(node);
   const opening = { content: run.input, createdAt: run.createdAt };
   const findings = historical ? [] : node.gateResult?.findings || [];
   return (
     <ArtifactLinks.Provider value={artifactLinksValue}>
       <div className="node-conversation">
+      {recovery ? (
+        <article className="node-message node-message-assistant node-approval-reason">
+          <strong>执行恢复</strong>
+          <p>{recovery.reason}</p>
+          <p>{recovery.next}</p>
+          <button type="button" className="quiet-button" onClick={() => openLoopRun(run.id)}>查看运行与恢复方式</button>
+          {node.error ? <details><summary>技术诊断</summary><pre>{node.error}</pre></details> : null}
+        </article>
+      ) : null}
         {opening.content || handoffs.length || (!historical && node.feedback) ? (
           <article className="message user" aria-label="收到的消息">
             <UserTurn
@@ -1175,7 +1222,7 @@ function NodeConversation({
             containerRef={sourcesRef}
           />
         ) : null}
-        {!historical && node.error ? (
+        {!historical && node.error && !recovery ? (
           <p className="error">
             {node.error}
             <CredentialAction text={node.error} />

@@ -20,6 +20,7 @@ import {
   AgentBrowserLinks,
   agentBrowserTarget,
   remarkWorkspaceLinks,
+  reservedExampleAddress,
 } from "./agent-browser-links.js";
 import { ArtifactLinks, matchArtifactForPath } from "./artifact-links.js";
 import {
@@ -371,6 +372,11 @@ function AgentBrowserLink({ target, open, children }) {
     </InsideLink.Provider>
   );
 }
+function ExampleAddress({ children }) {
+  return <InsideLink.Provider value><span className="example-address">
+    {children} <small>示例地址</small>
+  </span></InsideLink.Provider>;
+}
 const markdownComponents = {
   pre: ({ children }) => <>{children}</>,
   code: ({ node, className, children }) => {
@@ -388,6 +394,8 @@ const markdownComponents = {
     const rawMeta = node?.data?.meta ? String(node.data.meta).trim() : "";
     const parsed = parseCodeBlockMeta(rawLang, rawMeta);
     const hasFenceInfo = Boolean(rawLang || rawMeta);
+    if (!insideLink && !hasFenceInfo && !source.includes("\n") && reservedExampleAddress(source))
+      return <ExampleAddress><code>{source}</code></ExampleAddress>;
     const browserTarget =
       openInBrowser && !insideLink && !hasFenceInfo && !source.includes("\n")
         ? agentBrowserTarget(source)
@@ -408,7 +416,7 @@ const markdownComponents = {
           <button
             type="button"
             className="sop-inline-artifact-link"
-            title={`在产物栏预览 ${linkedArtifact.name}`}
+            title={`在产物栏预览 ${linkedArtifact.path || linkedArtifact.name}`}
             onClick={() => artifactLinks.open?.(linkedArtifact)}
           >
             <FileText size={12} aria-hidden="true" />
@@ -416,6 +424,8 @@ const markdownComponents = {
           </button>
         </InsideLink.Provider>
       );
+    if (!insideLink && !hasFenceInfo && !source.includes("\n") && /^file:\/\//i.test(source))
+      return <code title="请在对话产物里打开已发布的文件">{source}</code>;
     const target =
       !hasFenceInfo && !source.includes("\n")
         ? assets
@@ -458,6 +468,7 @@ const markdownComponents = {
     } = useContext(MarkdownAssets);
     const openInBrowser = useContext(AgentBrowserLinks);
     const artifactLinks = useContext(ArtifactLinks);
+    if (!href) return <span>{children}</span>;
     if (citationsEnabled && String(href || "").startsWith(knowledgeCitePrefix)) {
       const citeId = href.slice(knowledgeCitePrefix.length);
       const hasReads = Array.isArray(knowledgeReads) && knowledgeReads.length > 0;
@@ -512,6 +523,7 @@ const markdownComponents = {
           {children}
         </AgentBrowserLink>
       );
+    if (reservedExampleAddress(href)) return <ExampleAddress>{children}</ExampleAddress>;
     const linkedArtifact =
       artifactLinks && !/^(https?:|mailto:)/i.test(String(href || ""))
         ? matchArtifactForPath(href, artifactLinks.artifacts)
@@ -522,7 +534,7 @@ const markdownComponents = {
           <button
             type="button"
             className="sop-inline-artifact-link"
-            title={`在产物栏预览 ${linkedArtifact.name}`}
+            title={`在产物栏预览 ${linkedArtifact.path || linkedArtifact.name}`}
             onClick={() => artifactLinks.open?.(linkedArtifact)}
           >
             <FileText size={12} aria-hidden="true" />
@@ -531,6 +543,8 @@ const markdownComponents = {
         </InsideLink.Provider>
       );
     if (/^file:/i.test(href || "")) return <span>{children}</span>;
+    if (/^file:/i.test(href || ""))
+      return <span title="请在对话产物里打开已发布的文件">{children}</span>;
     return (
       <InsideLink.Provider value>
         <a href={href} target="_blank" rel="noopener noreferrer">

@@ -110,6 +110,9 @@ func (s *Service) chatMember(bot domain.NotificationBot, sender string) (domain.
 	if !ok {
 		return user, "绑定的平台账号不可用"
 	}
+	if user.Disabled() {
+		return user, "绑定的平台账号已停用"
+	}
 	project, ok := s.Store.Project(bot.ProjectID)
 	if !ok {
 		return user, "机器人所属项目不存在"

@@ -123,17 +123,20 @@ export function nodeReviewArtifacts(run, node) {
 }
 
 export function runArtifact(run, artifact) {
-  const name = artifact.path || artifact.name;
-  const kind = /\.html?$/i.test(name)
+  const path = artifact.path || artifact.name;
+  const name = String(artifact.name || "").trim();
+  const title = name && !/[\\/]/.test(path) && !/^[a-f0-9]{12,}(?:\.[a-z]+)?$/i.test(path)
+    ? name : String(path || "").split(/[\\/]/).filter(Boolean).at(-1) || "节点产物";
+  const kind = /\.html?$/i.test(path)
     ? "html"
-    : /\.svg$/i.test(name)
+    : /\.svg$/i.test(path)
       ? "svg"
-      : /\.(mmd|mermaid)$/i.test(name)
+      : /\.(mmd|mermaid)$/i.test(path)
         ? "mermaid"
         : "attachment";
   return {
     ...artifact,
-    name,
+    name: title,
     kind,
     url: `${runPath(run.id)}/artifacts/${encodeURIComponent(artifact.id)}`,
     mimeType: artifact.mediaType,

@@ -907,6 +907,12 @@ export function useChat(embedded = null) {
     personalMachineId, agyAccountKey, catalogToLoad, codeBuddy, executorModels, canEnterCustomModel,
     sponsored, activeModelEntry, activeModel, activeEffort,
   } = composerModel;
+  let modelCredentialSource = "";
+  if (sponsored) modelCredentialSource = "平台共享模型";
+  else if (usesRunnerLogin(runner, executor)) modelCredentialSource = "执行机器本机登录";
+  else if (executor && personalEngineConfigured(user, executor)) {
+    modelCredentialSource = codeBuddy ? "个人 API Key" : "个人凭据";
+  }
   const loadProviderCatalog = useCallback((key, executor, runnerId) => {
     const existing = catalogRequests.current.get(key);
     if (existing) return existing;
@@ -1819,6 +1825,7 @@ export function useChat(embedded = null) {
       if(currentId.current===id){sessionRef.current=saved;setSession(saved)}
     },
     models: executorModels,
+    modelCredentialSource,
     canEnterCustomModel,
     executor,
     executors: user ? availableExecutors : [],

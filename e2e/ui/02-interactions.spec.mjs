@@ -53,9 +53,20 @@ test('requirement composer: create, find and dispatch a requirement from its dra
 
   const dispatch = drawer.locator(`[data-dispatch-issue="${issue.id}"][data-workflow="${wf}"]`);
   await expect(dispatch).toBeVisible();
+  const [preflight] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === `/api/issues/${issue.id}/dispatch-preflight` && r.request().method() === 'POST'),
+    dispatch.click(),
+  ]);
+  expect(preflight.ok()).toBe(true);
+  const readiness = await preflight.json();
+  expect(readiness.blocker || '').toBe('');
+  expect(readiness.steps).toContainEqual(expect.objectContaining({ id: 'only', type: 'script' }));
+  expect(list(await get(`/api/issues/${issue.id}/runs`))).toHaveLength(0);
+  const confirm = page.getByRole('dialog', { name: '启动 LOOP' }).getByRole('button', { name: '确认启动' });
+  await expect(confirm).toBeEnabled();
   const [dispatched] = await Promise.all([
     page.waitForResponse(r => new URL(r.url()).pathname === `/api/issues/${issue.id}/dispatch` && r.request().method() === 'POST'),
-    dispatch.click(),
+    confirm.click(),
   ]);
   expect(dispatched.ok()).toBe(true);
   const runId = await waitFor('UI-dispatched requirement run', async () => {
@@ -309,6 +320,11 @@ test('LOOP designer: all nodes stay in view when the AI assistant closes', async
     await expect.poll(nodesFit).toBe(true);
     await page.locator('#openAIOrchestrator').click();
     await expect(assistant).toBeVisible();
+    await expect.poll(paletteWidth).toBe(48);
+    await expect.poll(nodesFit).toBe(true);
+    await page.setViewportSize({ width: 1120, height: 820 });
+    await expect.poll(nodesFit).toBe(true);
+    await page.setViewportSize({ width: 1440, height: 900 });
     await expect.poll(paletteWidth).toBe(48);
     await expect.poll(nodesFit).toBe(true);
     await page.locator('#closeAIOrchestrator').click();

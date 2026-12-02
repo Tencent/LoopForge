@@ -347,6 +347,10 @@ func assistantRunProblems(run domain.Run, owner string, limit int) []assistantRu
 		if name == "" {
 			name = id
 		}
+		if reason, next := node.RecoverySummary(); reason != "" && !run.PauseRequested {
+			out = append(out, assistantRunProblem{NodeID: id, NodeName: name, Kind: "failed", Reason: truncateRunes(reason+next, limit)})
+			continue
+		}
 		switch node.Status {
 		case "failed":
 			reason := strings.TrimSpace(node.Error)

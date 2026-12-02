@@ -14,7 +14,7 @@ import {
   credentialFieldConfigured,
   openCredentialSettings,
 } from "./credentials";
-import { runProblems } from "./runs.js";
+import { openLoopRun, runProblems } from "./runs.js";
 import { IconButton } from "./ui";
 import "./run-alerts.css";
 
@@ -211,6 +211,8 @@ function RunAlert({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const { run } = item;
+  const failed = item.kind === "failed";
+  const newRun = item.recovery?.kind === "repository_snapshot_mismatch";
   const hint = credentialHint(item.reason);
   const ownerId = run.executionContext?.responsibleUserId;
   const mine = !ownerId || ownerId === user?.id;
@@ -283,6 +285,8 @@ function RunAlert({
       </header>
       <div className="run-alert-body">
         <RunAlertReason text={item.reason} />
+        {item.recovery ? <p className="muted">{item.recovery.next}</p> : null}
+        {item.technicalDetail ? <details><summary>技术诊断</summary><pre>{item.technicalDetail}</pre></details> : null}
         {showFix ? (
           <div className={`run-alert-fix${fixedSince ? " is-ok" : ""}`}>
             <div className="run-alert-fix-title">
@@ -347,7 +351,7 @@ function RunAlert({
           </div>
         ) : null}
         <div className="run-alert-actions">
-          {!readOnly && run.reviewAccess?.canOperate !== false ? (
+          {failed && !readOnly && !newRun && run.reviewAccess?.canOperate !== false ? (
             <button
               type="button"
               className={`run-alert-btn${retryPrimary ? " primary" : ""}${busy ? " is-spinning" : ""}`}
@@ -356,6 +360,16 @@ function RunAlert({
             >
               <HarnessIcon name="refresh" size={14} aria-hidden="true" />
               {busy ? "正在重试…" : "重试节点"}
+            </button>
+          ) : null}
+          {!failed || newRun ? (
+            <button
+              type="button"
+              className={`run-alert-btn${readOnly ? "" : " primary"}`}
+              onClick={() => openLoopRun(run.id)}
+            >
+              <HarnessIcon name="arrow-right" size={14} aria-hidden="true" />
+              {newRun ? "查看恢复方式" : "去确认"}
             </button>
           ) : null}
           <button
