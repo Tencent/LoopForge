@@ -92,6 +92,12 @@ test('MCP market install and import validate their payloads', async () => {
   assert.ok(res.data.error);
 });
 
+test('asset bundle export, preview and import validate their payloads', async () => {
+  await status('POST', `/api/projects/${cfg.projectId}/asset-bundles/export`, {}, [400]);
+  await status('POST', `/api/projects/${cfg.projectId}/asset-bundles/preview`, {}, [400]);
+  await status('POST', `/api/projects/${cfg.projectId}/asset-bundles/import`, {}, [400]);
+});
+
 test('unknown bots, rooms and spaces answer 404', async () => {
   await status('GET', `/api/notification-bots/${MISSING}/sessions`, undefined, [404]);
   await status('PATCH', `/api/rooms/${MISSING}`, {}, [404]);
