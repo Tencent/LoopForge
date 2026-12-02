@@ -359,13 +359,6 @@ function gongfengIssueClosed(i){
 function deliveryLocked(i){return String(i?.deliveryState||'').toLowerCase()==='merged'}
 function issueManuallyClosed(i){return String(i?.status||'').toLowerCase()==='closed'&&String(i?.closeSource||'').toLowerCase()!=='external'}
 function issueExternalState(i){return String(i?.externalRef?.externalState||'').trim().toLowerCase()}
-function reopenedAfterTrackerSync(i){
-  // A pull keeps CloseSource=external next to the platform status, so a closed
-  // tracker item can still read todo / in_progress. Once the tracker reopened
-  // the item, the local reopen (accepted by the server) is the way back to a
-  // LOOP; while the tracker is still closed the item counts as closed.
-  return issueTrackerClosed(i) && (i?.closeSource||'')==='external' && (i?.status||'')!=='closed' && !!i?.externalRef && !['closed','已关闭'].includes(issueExternalState(i));
-}
 function issueExternalReopened(i){
   // Trackers reopen into their own states (TAPD: progressing/new/status_N),
   // so anything that is not closed counts, matching ReopenDeliveredIssue.
@@ -481,9 +474,9 @@ function issueExecutionBlocked(i){
   if(blocked)return blocked;
   return'';
 }
-function closedTrackerHint(issue){if(issueExternalReopened(issue)||reopenedAfterTrackerSync(issue))return `<span class="muted">${escapeHTML(issueExecutionBlocked(issue))}</span>`;const label=issue?.source==='gongfeng'?'工蜂':'外部工作项';return `<span class="muted" title="${label}已关闭，不能触发 LOOP">${label}已关闭，不能触发</span>`}
+function closedTrackerHint(issue){if(issueExternalReopened(issue))return `<span class="muted">${escapeHTML(issueExecutionBlocked(issue))}</span>`;const label=issue?.source==='gongfeng'?'工蜂':'外部工作项';return `<span class="muted" title="${label}已关闭，不能触发 LOOP">${label}已关闭，不能触发</span>`}
 function deliveredHint(issue){const label=deliveryLockedLabel(issue);return `<span class="muted" title="${escapeHTML(label)}，请在详情中重新打开后才可触发">${escapeHTML(label)}</span>`}
-function reopenDeliveredButton(issue,{cls='button primary small'}={}){if(!issueCanReopen(issue)&&!reopenedAfterTrackerSync(issue))return'';return `<button type="button" class="${cls}" data-reopen-issue="${escapeHTML(issue.id)}">重新打开</button>`}
+function reopenDeliveredButton(issue,{cls='button primary small'}={}){if(!issueCanReopen(issue))return'';return `<button type="button" class="${cls}" data-reopen-issue="${escapeHTML(issue.id)}">重新打开</button>`}
 function canRetriggerIssue(issue,run){
   if(!issue||issueManuallyClosed(issue)||issueTrackerClosed(issue))return false;
   if(clarificationNeedsConfirm(issue))return false;
@@ -581,7 +574,7 @@ function showIssueActionMenu(e,issueId){
   issueMenuTrigger.setAttribute('aria-expanded','true');
   issueMenuTrigger.setAttribute('aria-controls','issueActionPopover');
   const menu=ensureIssueMenuPopover();
-  const isClosed=issue.status==='done'||issueCanReopen(issue)||reopenedAfterTrackerSync(issue);
+  const isClosed=issue.status==='done'||issueCanReopen(issue);
   menu.innerHTML=`
     ${issueManuallyClosed(issue)?'':`<button type="button" class="issue-popover-item" data-action="edit">${huiIcon('edit','popover-icon')}编辑需求</button>`}
     ${(issueTrackerClosed(issue)&&!issueExternalReopened(issue)&&!isClosed)||(!isClosed&&!issueCanClose(issue))?'':!isClosed?`<button type="button" class="issue-popover-item danger" data-action="close">${huiIcon('close','popover-icon')}关闭需求</button>`:`<button type="button" class="issue-popover-item" data-action="reopen">${huiIcon('undo','popover-icon')}重新打开</button>`}
