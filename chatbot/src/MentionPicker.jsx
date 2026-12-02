@@ -325,6 +325,7 @@ export default forwardRef(function MentionPicker(
       <header>
         <HarnessIcon name="search" size={16} />
         <input
+          data-mention-search=""
           aria-label="搜索引用对象"
           placeholder={
             type
@@ -362,6 +363,7 @@ export default forwardRef(function MentionPicker(
               type="button"
               role="option"
               aria-selected={index === active}
+              data-mention-type={option.type}
               key={option.type + ":" + (option.id || option.type)}
               onPointerMove={() => setActive(index)}
               onMouseDown={(e) => e.preventDefault()}
@@ -369,18 +371,21 @@ export default forwardRef(function MentionPicker(
             >
               <HarnessIcon name={icon} size={18} />
               <span>
-                <strong>
+                <strong data-i18n-skip={categories ? undefined : ""}>
                   {categories ? option.label : option.name || option.id}
                 </strong>
                 <small>
-                  {categories
-                    ? option.hint
-                    : [
-                        referenceTypes.find((x) => x.type === option.type)
-                          ?.label,
-                        option.projectName || "共享",
-                        option.id,
-                      ].join(" · ")}
+                  {categories ? option.hint : (
+                    <>
+                      {referenceTypes.find((x) => x.type === option.type)?.label}
+                      {" · "}
+                      <span data-i18n-skip={option.projectName ? "" : undefined}>
+                        {option.projectName || "共享"}
+                      </span>
+                      {" · "}
+                      <span data-i18n-skip="">{option.id}</span>
+                    </>
+                  )}
                 </small>
               </span>
               {categories ? (

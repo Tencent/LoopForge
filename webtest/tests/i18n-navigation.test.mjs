@@ -67,7 +67,7 @@ test('the profile appearance group and each theme are translated in English', as
   t.after(() => window.close());
   const document = window.document;
   assert.equal(document.querySelector('#uppThemeLabel').textContent, 'Appearance');
-  assert.deepEqual(Array.from(document.querySelectorAll('[data-theme-pref]'), el => el.textContent.trim()), ['Light', 'Dark', 'System default']);
+  assert.deepEqual(Array.from(document.querySelectorAll('[data-theme-pref]'), el => el.textContent.trim()), ['Light', 'Dark', 'Use system setting']);
 });
 
 test('English mode translates the LOOP evaluation and writeback action', async (t) => {

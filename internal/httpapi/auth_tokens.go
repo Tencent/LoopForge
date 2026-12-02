@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"os"
 	"strconv"
@@ -290,14 +291,22 @@ func (h *tokenHandlers) authTokens(c *gin.Context) {
 		now := time.Now().UTC()
 		expires := now.Add(time.Duration(days) * 24 * time.Hour)
 		sum := sha256.Sum256([]byte(plain))
+		tokenID := "tok-" + randomID()
+		sealed, err := h.repo.SealAPIToken(user.ID, tokenID, plain)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, map[string]string{"error": "加密 Token 失败"})
+			return
+		}
 		token := domain.APIToken{
-			ID:        "tok-" + randomID(),
-			UserID:    user.ID,
-			Name:      name,
-			Prefix:    tokenPrefix(plain),
-			TokenHash: hex.EncodeToString(sum[:]),
-			ExpiresAt: &expires,
-			CreatedAt: now,
+			ID:          tokenID,
+			UserID:      user.ID,
+			Name:        name,
+			Prefix:      tokenPrefix(plain),
+			TokenHash:   hex.EncodeToString(sum[:]),
+			SealedToken: sealed,
+			Retrievable: sealed != "",
+			ExpiresAt:   &expires,
+			CreatedAt:   now,
 		}
 		if err := h.repo.PutAPIToken(token); err != nil {
 			c.JSON(http.StatusInternalServerError, map[string]string{"error": "保存 Token 失败"})
@@ -305,6 +314,35 @@ func (h *tokenHandlers) authTokens(c *gin.Context) {
 		}
 		c.JSON(http.StatusCreated, map[string]any{"token": plain, "metadata": token})
 	}
+}
+
+// 路由: g.POST("/api/auth/tokens/:id/reveal", h.authTokenReveal)
+func (h *tokenHandlers) authTokenReveal(c *gin.Context) {
+	user, ok := h.interactiveTokenOwner(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, map[string]string{"error": "请先登录后管理个人 Token"})
+		return
+	}
+	id := strings.TrimSpace(c.Param("id"))
+	if id == "" {
+		c.JSON(http.StatusBadRequest, map[string]string{"error": "Token ID 不能为空"})
+		return
+	}
+	plain, err := h.repo.RevealAPIToken(id, user.ID, time.Now().UTC())
+	if err != nil {
+		switch {
+		case errors.Is(err, repo.ErrAPITokenNotFound):
+			c.JSON(http.StatusNotFound, map[string]string{"error": "访问密钥不存在或已失效"})
+		case errors.Is(err, repo.ErrAPITokenNotRetrievable):
+			c.JSON(http.StatusConflict, map[string]string{"error": "该访问密钥未保存可取回密文，请重新创建"})
+		case errors.Is(err, repo.ErrAPITokenDecrypt):
+			c.JSON(http.StatusServiceUnavailable, map[string]string{"error": "无法解密访问密钥，请检查平台加密密钥或重新创建"})
+		default:
+			c.JSON(http.StatusInternalServerError, map[string]string{"error": "读取访问密钥失败"})
+		}
+		return
+	}
+	c.JSON(http.StatusOK, map[string]string{"token": plain})
 }
 
 // 路由: g.DELETE("/api/auth/tokens/:id", h.authToken)
