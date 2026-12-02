@@ -318,6 +318,59 @@ func TestGitHubMergeAndFindUseRunTokenWhenProjectHasNoOwner(t *testing.T) {
 	}
 }
 
+// An ownerless project with no pull open yet creates the PR with the run's
+// token too (review follow-up: the GET stub always answered with an existing
+// PR, so the POST /pulls create path was never exercised).
+func TestGitHubMergeCreatesPullWithRunTokenWhenNoneExists(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	if err := st.PutProject(domain.Project{ID: "public", Name: "Public"}); err != nil {
+		t.Fatal(err)
+	}
+	r := domain.Repository{ID: "github-repo", ProjectID: "public", Provider: "github", Name: "repo", GongfengProjectID: "github:example/repo", DefaultBranch: "main", WebURL: "https://github.com/example/repo"}
+	if err := st.PutRepository(r); err != nil {
+		t.Fatal(err)
+	}
+	var auth []string
+	created := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		auth = append(auth, req.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case req.Method == "GET" && req.URL.Path == "/repos/example/repo/pulls":
+			_, _ = w.Write([]byte(`[]`))
+		case req.Method == "POST" && req.URL.Path == "/repos/example/repo/pulls":
+			created++
+			_, _ = w.Write([]byte(`{"number":13,"state":"open","head":{"ref":"feature/work","sha":"head-sha"},"base":{"ref":"main"}}`))
+		case req.Method == "PUT" && req.URL.Path == "/repos/example/repo/pulls/13/merge":
+			_ = json.NewEncoder(w).Encode(map[string]bool{"merged": true})
+		default:
+			t.Errorf("unexpected request %s %s", req.Method, req.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	s := NewService()
+	s.ConfigureWithStore(domain.SyncConfig{}, st)
+	s.githubAPIBase = srv.URL
+
+	ref, err := s.EnsureAndMergeBranchMR(r.GongfengProjectID, "feature/work", "main", "Title", "Body", "run-token")
+	if err != nil || ref != "#13" {
+		t.Fatalf("merge: ref=%q err=%v", ref, err)
+	}
+	if created != 1 {
+		t.Fatalf("created %d pull requests, want 1", created)
+	}
+	for _, header := range auth {
+		if header != "Bearer run-token" {
+			t.Fatalf("GitHub saw Authorization %q, want the run's token", header)
+		}
+	}
+}
+
 // A failed merge names the credential that actually sent the request. The run
 // token is used when the run pushed with one, so the error must not send the
 // user to the project Owner's (unused, possibly absent) token, and a run token
