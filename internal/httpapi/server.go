@@ -196,6 +196,9 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		evolution:       newEvolutionHandlers(d),
 	}
 	e.WorkspaceActive = func(run domain.Run) bool { return api.runs.terminals.HasRunScope(run.ID) }
+	e.ResolveGitCommitIdentity = func(ctx context.Context, _ int64, cred domain.GitHTTPCredentialSecret) (string, string) {
+		return resolveGitCommitIdentity(ctx, s, cred)
+	}
 	api.catalog.notifications = api.notifications
 	api.schedule.notifications = api.notifications
 	if syncSvc != nil {
@@ -257,6 +260,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 
 	// --- auth & users ---
 	g.GET("/api/health", api.health)
+	g.GET("/api/platform/release", api.platformRelease)
 	g.GET("/api/auth/current", api.auth.authCurrent)
 	g.POST("/api/auth/password", api.auth.authPassword)
 	g.GET("/api/auth/setup", api.auth.authSetup)
@@ -278,6 +282,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/auth/photo/:spec/:username", api.auth.authPhoto)
 	g.GET("/api/auth/tokens", api.tokens.authTokens)
 	g.POST("/api/auth/tokens", api.tokens.authTokens)
+	g.POST("/api/auth/tokens/:id/reveal", api.tokens.authTokenReveal)
 	g.DELETE("/api/auth/tokens/:id", api.tokens.authToken)
 	g.GET("/api/users", api.users.users)
 	g.GET("/api/platform/admins", api.users.platformAdmins)
@@ -285,6 +290,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/platform/accounts", api.users.platformAccounts)
 	g.POST("/api/platform/accounts", api.users.platformAccounts)
 	g.PUT("/api/platform/accounts/:id/password", api.users.resetPlatformAccountPassword)
+	g.PUT("/api/platform/accounts/:id/disabled", api.users.setPlatformAccountDisabled)
 	g.GET("/api/platform/codebuddy-key", api.users.platformCodeBuddyKey)
 	g.PUT("/api/platform/codebuddy-key", api.users.platformCodeBuddyKey)
 	g.DELETE("/api/platform/codebuddy-key", api.users.platformCodeBuddyKey)
@@ -325,6 +331,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/users/:id/git-http-credentials", api.users.gitHTTPCredentials)
 	g.PUT("/api/users/:id/git-http-credentials", api.users.gitHTTPCredentials)
 	g.DELETE("/api/users/:id/git-http-credentials/:credID", api.users.gitHTTPCredentials)
+	g.POST("/api/users/:id/git-http-credentials/:credID/activate", api.users.gitHTTPCredentials)
 	g.POST("/api/users/:id/git-http-credentials/:credID/verify", api.users.verifyGitHTTPCredential)
 	g.POST("/api/users/:id/cli-models/probe", api.users.probeCLIModels)
 	g.Any("/api/users/:id", func(c *gin.Context) {
@@ -395,6 +402,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.POST("/api/assistant/sessions/:id/read", asst.markSessionRead)
 	g.POST("/api/assistant/sessions/:id/fork", asst.forkSession)
 	g.GET("/api/assistant/sessions/:id", asst.session)
+	g.GET("/api/assistant/sessions/:id/run-completions", asst.sessionRunCompletions)
 	g.PUT("/api/assistant/sessions/:id/knowledge", asst.sessionKnowledge)
 	g.PUT("/api/assistant/sessions/:id/title", asst.renameSession)
 	g.PUT("/api/assistant/sessions/:id/sandbox", asst.sessionSandbox)
@@ -431,6 +439,9 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.POST("/api/projects/:id/credentials", api.credentials.save)
 	g.PUT("/api/projects/:id/credentials/:credentialId", api.credentials.save)
 	g.DELETE("/api/projects/:id/credentials/:credentialId", api.credentials.delete)
+	g.GET("/api/projects/:id/git-http-credentials", api.credentials.gitHTTP)
+	g.PUT("/api/projects/:id/git-http-credentials", api.credentials.gitHTTP)
+	g.DELETE("/api/projects/:id/git-http-credentials/:credentialId", api.credentials.gitHTTP)
 	g.DELETE("/api/projects/:id", api.projects.deleteProject)
 	g.POST("/api/projects/:id/restore", api.projects.restoreProject)
 	g.POST("/api/projects/:id/join-requests", api.projects.createJoinRequest)
@@ -464,6 +475,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.Any("/api/issues/:id/requirement", api.issues.issue)
 	g.Any("/api/issues/:id/sops", api.issues.issue)
 	g.Any("/api/issues/:id/dispatch", api.issues.issue)
+	g.POST("/api/issues/:id/dispatch-preflight", api.issues.issue)
 	rooms := &roomsHandlers{deps: d}
 	g.GET("/api/rooms", rooms.rooms)
 	g.POST("/api/rooms", rooms.rooms)
@@ -528,6 +540,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.PUT("/api/mcp-servers", api.mcp.mcpServers)
 	g.DELETE("/api/mcp-servers", api.mcp.mcpServers)
 	g.POST("/api/mcp-servers/import", api.mcp.mcpImport)
+	g.POST("/api/mcp-servers/:id/probe", api.mcp.probeMCPServer)
 	g.POST("/api/mcp-servers/:id/files", api.mcp.mcpFiles)
 	g.GET("/api/mcp-servers/:id/files/*path", api.mcp.mcpFile)
 	g.DELETE("/api/mcp-servers/:id/files/*path", api.mcp.mcpFile)
@@ -612,6 +625,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	// --- runs ---
 	g.GET("/api/runs", api.runs.runs)
 	g.POST("/api/runs", api.runs.runs)
+	g.POST("/api/runs/preflight", api.runs.runs)
 	g.GET("/api/runs/:id", api.runs.run)
 	g.GET("/api/runs/:id/wait", api.runs.waitRun)
 	g.DELETE("/api/runs/:id", api.runs.run)
@@ -655,6 +669,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/runs/:id/preview", api.previews.runPreview)
 	g.GET("/api/runs/:id/preview/download", api.previews.downloadRunPreview)
 	g.PUT("/api/runs/:id/preview/backend", api.previews.updatePreviewBackend)
+	g.PUT("/api/runs/:id/preview/sites/:site/backend", api.previews.updatePreviewBackend)
 	g.POST("/api/runs/:id/preview/session", api.previews.runPreviewSession)
 	g.DELETE("/api/runs/:id/preview/session/:sid", api.previews.deletePreviewSession)
 	g.DELETE("/api/runs/:id/preview", api.previews.deletePreview)
@@ -672,6 +687,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/shared-schedule-tasks/:id/versions", api.schedule.sharedScheduleVersions)
 	g.POST("/api/schedule-jobs/:id/publish", api.schedule.publishSharedSchedule)
 	g.GET("/api/schedule-jobs", api.schedule.scheduleJobs)
+	g.GET("/api/schedule-jobs/cron-preview", api.schedule.previewScheduleCron)
 	g.PUT("/api/schedule-jobs", api.schedule.scheduleJobs)
 	g.POST("/api/schedule-jobs", api.schedule.scheduleJobs)
 	// master 子树语义：非 DELETE（或 DELETE 之外的方法）落到 handler 末尾
@@ -698,6 +714,8 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.PUT("/api/runners/:id/shared-projects", api.runners.runnerSharedProjectsSet)
 	g.GET("/api/runners/:id/maintenance", api.runners.runnerMaintenance)
 	g.POST("/api/runners/:id/maintenance", api.runners.runnerMaintenance)
+	g.GET("/api/runners/:id/workspace-root", api.runners.runnerWorkspaceRoot)
+	g.PUT("/api/runners/:id/workspace-root", api.runners.runnerWorkspaceRoot)
 	g.POST("/api/runners/:id/models/probe", api.runners.probeRunnerModels)
 	g.PUT("/api/runners/:id/models", api.runners.saveRunnerLoginModels)
 	g.POST("/api/runners/heartbeat", api.runners.runnerHeartbeat)
@@ -872,6 +890,25 @@ func (s *Server) bootstrap(c *gin.Context) {
 			break
 		}
 	}
+	catalogProjects := projects
+	projects = s.filterVisibleProjects(c.Request, projects)
+	if allowedProjects, restricted := s.visibleProjectIDSet(c.Request); restricted {
+		visibleRepos := make([]domain.Repository, 0, len(repositories))
+		for _, r := range repositories {
+			if r.ProjectID == "" || allowedProjects[r.ProjectID] {
+				visibleRepos = append(visibleRepos, r)
+			}
+		}
+		repositories = visibleRepos
+		visibleWorkflows := make([]domain.WorkflowDefinition, 0, len(workflows))
+		for _, wf := range workflows {
+			if s.workflowVisible(wf, allowedProjects, true) {
+				visibleWorkflows = append(visibleWorkflows, wf)
+			}
+		}
+		workflows = visibleWorkflows
+		skills = filterVisibleSkills(skills, allowedProjects)
+	}
 	mcpServers = domain.PublicMCPServers(withMarketIcons(visibleMCPServersForUser(mcpServers, currentUserID)))
 	sharedModels := s.repo.SharedCodeBuddyModels()
 	sponsoredModel := ""
@@ -882,7 +919,7 @@ func (s *Server) bootstrap(c *gin.Context) {
 		"businessDomains": businessDomains, "projects": domain.PublicProjects(projects), "repositories": domain.PublicRepositories(repositories),
 		"agents": catalogAgents(agents), "rules": rules, "skills": skills, "mcpServers": mcpServers,
 		"executors": executors, "sandboxes": sandboxes,
-		"workflows": workflows, "syncConfig": syncConfig, "scheduleJobs": scheduleJobs, "schedulerEnabled": schedulerEnabled(),
+		"workflows": workflowCatalogEntries(workflows, catalogProjects), "syncConfig": syncConfig, "scheduleJobs": scheduleJobs, "schedulerEnabled": schedulerEnabled(),
 		"users":        domain.PublicUsers(users),
 		"storage":      s.repo.StorageInfo(),
 		"capabilities": map[string]bool{"docker": runtime.DockerReady()},

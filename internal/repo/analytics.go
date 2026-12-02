@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/gitwork"
 	"gorm.io/gorm"
 )
 
@@ -54,6 +56,7 @@ type analyticsRunSignals struct {
 	toolFailed    int
 	interventions int
 	byNode        map[string]domain.AnalyticsHumanCounts
+	byDuty        map[string]domain.AnalyticsHumanCounts
 }
 
 // Analytics returns a read-only, vendor-neutral operational view across runs.
@@ -89,7 +92,7 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 		tokenUsage = map[analyticsTokenUsageKey]int64{}
 	}
 	projects := map[string]*analyticsProjectAccumulator{}
-	failures := map[string]*domain.AnalyticsFailure{}
+	currentFailures := map[analyticsRunNode]analyticsCurrentFailure{}
 	var terminalDurations, terminalExecDurations []int64
 	var terminalDuration, terminalExecDuration, terminalWaitDuration int64
 	terminal, firstPassSucceeded := 0, 0
@@ -326,9 +329,18 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 		trace := domain.AnalyticsRunTrace{
 			ProjectID: projectID, IssueID: issueID, IssueSource: analyticsIssueSource(issue), WorkflowTaskID: run.ExecutionContext.TaskID,
 			RunID: run.ID, TraceID: traceID, Status: run.Status, DurationMs: duration,
-			Tokens: run.Usage.TotalTokens, CostUSD: run.Usage.CostUSD, CostKnown: usageCostKnown(run.Usage),
+			AwaitingApproval: !isExternal && analyticsWaitsForApproval(run) && analyticsSOPCohortRun(run, filter, issue),
+			Paused:           run.Status == "waiting" && run.PauseRequested,
+			Tokens:           run.Usage.TotalTokens, CostUSD: run.Usage.CostUSD, CostKnown: usageCostKnown(run.Usage),
 			ToolCalls: run.ToolCalls, ErrorNodeID: errorNodeID, ErrorMessage: errorMessage,
 			CreatedAt: run.CreatedAt,
+		}
+		if trace.AwaitingApproval && !overview {
+			for _, step := range run.WorkflowSnapshot.Nodes {
+				if node := run.Nodes[step.ID]; node != nil && node.Status == "waiting_approval" && step.Name != "" {
+					trace.ApprovalSteps = append(trace.ApprovalSteps, step.Name)
+				}
+			}
 		}
 		if tapdID := issue.RequirementTAPDID(); tapdID != "" {
 			trace.ExternalID = tapdID
@@ -456,6 +468,14 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 				name = nodeID
 			}
 			accumulateNode(nodes, key, name, nodeRun, nodeDuration, nodeComplete)
+			breakdown := &nodes[key].item
+			if breakdown.NodeStatuses == nil {
+				breakdown.NodeStatuses = make(map[string]int)
+			}
+			breakdown.NodeStatuses[nodeRun.Status]++
+			if !nodeRun.StartedAt.IsZero() || nodeRun.Attempt > 0 || nodeRun.Status == "succeeded" || nodeRun.Status == "failed" {
+				breakdown.StartedNodes++
+			}
 			model := nodeRun.Model
 			if model == "" && node.ExecutorID != "" {
 				model = executorDefs[node.ExecutorID].Model
@@ -463,13 +483,10 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 			if model != "" {
 				accumulateNode(models, model, model, nodeRun, nodeDuration, nodeComplete)
 			}
-			if nodeRun.Error != "" {
-				code := normalizeFailure(nodeRun.Error)
-				failureKey := nodeID + "\x00" + code
-				if failures[failureKey] == nil {
-					failures[failureKey] = &domain.AnalyticsFailure{Code: code, NodeID: nodeID}
+			if nodeRun.Status == "failed" && strings.TrimSpace(nodeRun.Error) != "" {
+				currentFailures[analyticsRunNode{run.ID, nodeID}] = analyticsCurrentFailure{
+					code: normalizeFailure(nodeRun.Error), startedAt: nodeRun.StartedAt,
 				}
-				failures[failureKey].Count++
 			}
 			if !overview {
 				if node.AgentID != "" {
@@ -617,10 +634,16 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 	applyBreakdownShares(out.IssueSources, out.Summary.TotalTokens, out.Summary.TotalCostUSD)
 	applyBreakdownShares(out.Models, out.Summary.TotalTokens, out.Summary.TotalCostUSD)
 	applyBreakdownShares(out.Nodes, out.Summary.TotalTokens, out.Summary.TotalCostUSD)
-	for _, failure := range failures {
-		out.Failures = append(out.Failures, *failure)
+	var failureRunIDs []string
+	if !overview {
+		failureRunIDs = includedRunIDs
 	}
-	sort.Slice(out.Failures, func(i, j int) bool { return out.Failures[i].Count > out.Failures[j].Count })
+	var err error
+	out.Failures, err = r.analyticsNodeFailures(failureRunIDs, currentFailures)
+	if err != nil {
+		out.DataErrors = append(out.DataErrors, "节点失败历史读取失败")
+		return out
+	}
 	merged, missingMergeTime, mergeErr := r.mrMergeAnalytics(filter, issuesByID)
 	if mergeErr != nil {
 		out.DataErrors = append(out.DataErrors, "交付统计读取失败")
@@ -704,7 +727,7 @@ func (r *AnalyticsRepo) analyticsRunSignals(runIDs []string) (map[string]analyti
 		r.accumulateToolSignals(out, batch)
 
 		var eventRows []runEventRow
-		if err := r.DB.Select("run_id", "node_id", "type").Where("run_id IN ? AND type IN ?", batch, analyticsHumanEventTypes).Find(&eventRows).Error; err != nil {
+		if err := r.DB.Select("run_id", "node_id", "type", "JSON_EXTRACT(payload, '$.approver') AS payload").Where("run_id IN ? AND type IN ?", batch, analyticsHumanEventTypes).Find(&eventRows).Error; err != nil {
 			return nil, err
 		}
 		for _, row := range eventRows {
@@ -723,10 +746,77 @@ func (r *AnalyticsRepo) analyticsRunSignals(runIDs []string) (map[string]analyti
 				counts.Retries++
 			}
 			signal.byNode[row.NodeID] = counts
+			var approver domain.ApprovalIdentity
+			if len(row.Payload) > 0 && json.Unmarshal(row.Payload, &approver) == nil {
+				for _, duty := range approver.Duties {
+					if signal.byDuty == nil {
+						signal.byDuty = map[string]domain.AnalyticsHumanCounts{}
+					}
+					total := signal.byDuty[duty]
+					switch row.Type {
+					case "gate.approved":
+						total.Approvals++
+					case "gate.rejected":
+						total.Rejections++
+					}
+					signal.byDuty[duty] = total
+				}
+			}
 			out[row.RunID] = signal
 		}
 	}
 	return out, nil
+}
+
+type analyticsRunNode struct{ runID, nodeID string }
+
+type analyticsCurrentFailure struct {
+	code      string
+	startedAt time.Time
+}
+
+// Run nodes only keep the latest attempt. Count failed attempts from the
+// event stream and use the current node as a fallback for older runs.
+func (r *AnalyticsRepo) analyticsNodeFailures(runIDs []string, current map[analyticsRunNode]analyticsCurrentFailure) ([]domain.AnalyticsFailure, error) {
+	type failureKey struct{ nodeID, code string }
+	counts := map[failureKey]int{}
+	const retryPrefix = "执行失败，准备重试："
+	for start := 0; start < len(runIDs); start += 500 {
+		batch := runIDs[start:min(start+500, len(runIDs))]
+		var events []runEventRow
+		if err := r.DB.Select("run_id", "node_id", "type", "message", "ts").
+			Where("run_id IN ? AND type IN ? AND node_id <> ''", batch, []string{"node.failed", "node.retry"}).Find(&events).Error; err != nil {
+			return nil, err
+		}
+		for _, event := range events {
+			code := normalizeFailure(strings.TrimPrefix(event.Message, retryPrefix))
+			counts[failureKey{event.NodeID, code}]++
+			if event.Type == "node.failed" {
+				key := analyticsRunNode{event.RunID, event.NodeID}
+				if latest, ok := current[key]; ok && latest.code == code &&
+					(event.Ts == nil || !event.Ts.Before(latest.startedAt.Truncate(time.Millisecond))) {
+					delete(current, key)
+				}
+			}
+		}
+	}
+	for key, latest := range current {
+		counts[failureKey{key.nodeID, latest.code}]++
+	}
+	var failures []domain.AnalyticsFailure
+	for key, count := range counts {
+		failures = append(failures, domain.AnalyticsFailure{NodeID: key.nodeID, Code: key.code, Count: count})
+	}
+	sort.Slice(failures, func(i, j int) bool {
+		if failures[i].Count != failures[j].Count {
+			return failures[i].Count > failures[j].Count
+		}
+		if failures[i].NodeID != failures[j].NodeID {
+			return failures[i].NodeID < failures[j].NodeID
+		}
+		return failures[i].Code < failures[j].Code
+	})
+	return failures, nil
 }
 
 func (r *AnalyticsRepo) accumulateToolSignals(out map[string]analyticsRunSignals, batch []string) {
@@ -763,7 +853,7 @@ func (r *AnalyticsRepo) accumulateToolSignals(out map[string]analyticsRunSignals
 func analyticsRunError(run domain.Run) (string, string) {
 	ids := make([]string, 0, len(run.Nodes))
 	for id, node := range run.Nodes {
-		if node != nil && strings.TrimSpace(node.Error) != "" {
+		if node != nil && node.Status == "failed" && strings.TrimSpace(node.Error) != "" {
 			ids = append(ids, id)
 		}
 	}
@@ -1300,8 +1390,8 @@ func finalizeWorkflowVersions(values map[string]*analyticsVersionAccumulator) []
 		if len(value.execDurations) > 0 {
 			value.item.AverageExecutionDurationMs = value.execDuration / int64(len(value.execDurations))
 		}
-		// 样本量不足时标注，避免版本对比被单次执行误导。
-		value.item.InsufficientSample = value.item.Runs < 5
+		// Only completed outcomes contribute to the success-rate sample.
+		value.item.InsufficientSample = terminal < 5
 		out = append(out, value.item)
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -1455,7 +1545,8 @@ func percentile(values []int64, pct int) int64 {
 }
 
 func normalizeFailure(message string) string {
-	message = strings.TrimSpace(strings.Split(message, "\n")[0])
+	firstLine, _, _ := strings.Cut(message, "\n")
+	message = gitwork.Redact(strings.TrimSpace(firstLine))
 	if len(message) > 160 {
 		message = message[:160]
 	}

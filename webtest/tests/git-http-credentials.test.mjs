@@ -177,3 +177,40 @@ test('generic HTTP credentials select the authorized endpoint and check a reposi
   assert.deepEqual(app.router.calls.find(call => call.path === `${endpoint}/plain-token/verify`).body, {repoUrl:remote});
   assert.match(dialog.querySelector('.git-ssh-status').textContent, /仓库可读/);
 });
+
+test('switches the effective Git account and offers an existing host when adding another', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const endpoint = '/api/users/1/git-http-credentials';
+  const instance = { host: 'gitlab.example.com:8443', platform: 'gitlab' };
+  let accounts = [
+    { ...instance, id: 'personal', name: 'Personal', active: true },
+    { ...instance, id: 'work', name: 'Work' },
+  ];
+  app.router.get(endpoint, () => accounts);
+  app.router.get('/api/git-https-hosts', [instance]);
+  app.router.post(`${endpoint}/work/activate`, () => {
+    accounts = accounts.map(account => ({ ...account, active: account.id === 'work' }));
+    return accounts;
+  });
+  app.evaluate(`
+    state.currentUser={...state.data.users[0],id:1,isGuest:false};
+    openGitHTTPCredentials();
+  `);
+  await settle(6);
+
+  const dialog = app.document.querySelector('#gitHTTPCredentialDialog');
+  assert.match(dialog.querySelector('.credential-default-badge').parentElement.textContent, /Personal.*当前账号/);
+  dialog.querySelector('[data-http-cred-activate="work"]').click();
+  await settle(6);
+  assert.match(dialog.querySelector('.credential-default-badge').parentElement.textContent, /Work.*当前账号/);
+  assert.match(dialog.querySelector('[role="status"]').textContent, /已切换当前账号/);
+
+  dialog.querySelector('[data-http-cred-add]').click();
+  const form = dialog.querySelector('form');
+  form.elements.instance.value = instance.host;
+  form.elements.instance.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  assert.equal(form.elements.instance.value, instance.host);
+  assert.equal(form.elements.name.closest('.credential-field').hidden, false);
+  assert.equal(form.elements.token.value, '');
+});

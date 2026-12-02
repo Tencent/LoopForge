@@ -31,6 +31,17 @@ func assistantRecordID(id string) string {
 	return id
 }
 
+// assistantJSONArgument turns arg, a JSON text literal or placeholder, into a
+// JSON value for JSON_SET. MySQL's CAST(... AS JSON) is not understood by
+// MariaDB, whose JSON functions parse a JSON text argument themselves;
+// JSON_EXTRACT(arg, '$') is the form both servers accept.
+func assistantJSONArgument(dialector, arg string) string {
+	if dialector == "sqlite" {
+		return "json(" + arg + ")"
+	}
+	return "JSON_EXTRACT(" + arg + ", '$')"
+}
+
 func (r *AssistantRepo) AssistantSession(userID int64, id string) (domain.AssistantSession, bool) {
 	id = assistantRecordID(id)
 	if userID <= 0 || id == "" {
@@ -66,7 +77,7 @@ func (r *AssistantRepo) ListAssistantSessions(userID int64) []domain.AssistantSe
 func (r *AssistantRepo) assistantSessionSummaries() *gorm.DB {
 	summary := "json(" + r.assistantParticipantSummarySQL() + ")"
 	if r.DB.Dialector.Name() != "sqlite" {
-		summary = "CAST((" + r.assistantParticipantSummarySQL() + ") AS JSON)"
+		summary = assistantJSONArgument(r.DB.Dialector.Name(), "("+r.assistantParticipantSummarySQL()+")")
 	}
 	return r.DB.Table("assistant_sessions").Select("id, user_id, project_id, title, model, source, task_id, created_at, updated_at, JSON_SET(JSON_REMOVE(payload, '$.messages'), '$.executionMessageCount', " + r.assistantExecutionMessageCountSQL() + ", '$.participantSummaryMessages', " + summary + ") AS payload")
 }
@@ -199,10 +210,7 @@ func (r *AssistantRepo) backfillAssistantParticipants(rows []assistantSessionRow
 			ids = append(ids, row.ID)
 		}
 	}
-	jsonArg := "CAST(? AS JSON)"
-	if r.DB.Dialector.Name() == "sqlite" {
-		jsonArg = "json(?)"
-	}
+	jsonArg := assistantJSONArgument(r.DB.Dialector.Name(), "?")
 	updated := 0
 	for start := 0; start < len(ids); start += 50 {
 		end := min(start+50, len(ids))
@@ -236,10 +244,7 @@ func (r *AssistantRepo) SetAssistantSessionMedia(userID int64, id string, expect
 	if !updated.After(expected) {
 		updated = expected.Add(time.Millisecond)
 	}
-	arg := "CAST(? AS JSON)"
-	if r.DB.Dialector.Name() == "sqlite" {
-		arg = "json(?)"
-	}
+	arg := assistantJSONArgument(r.DB.Dialector.Name(), "?")
 	result := r.DB.Model(&assistantSessionRow{}).
 		Where("id = ? AND user_id = ? AND updated_at = ?", id, userID, expected).
 		Where("NOT EXISTS (SELECT 1 FROM assistant_generations WHERE session_id = ? AND status = 'running')", id).
@@ -339,10 +344,7 @@ func (r *AssistantRepo) SetAssistantSessionTitle(userID int64, id, projectID, ti
 		if session.ProjectID != projectID {
 			return ErrAssistantSessionProjectChanged
 		}
-		edited := "CAST('true' AS JSON)"
-		if tx.Dialector.Name() == "sqlite" {
-			edited = "json('true')"
-		}
+		edited := assistantJSONArgument(tx.Dialector.Name(), "'true'")
 		payload := "JSON_SET(JSON_REMOVE(payload, '$.titleGenerated'), '$.title', ?, '$.titleEdited', " + edited + ")"
 		updates := map[string]any{
 			"title":   title,
@@ -587,6 +589,9 @@ func (r *AssistantRepo) DeleteAssistantSession(userID int64, id string) error {
 			return err
 		}
 		if err := tx.Where("session_id = ? AND user_id = ?", id, userID).Delete(&assistantDiagnosticsRow{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("session_id = ? AND owner_id = ?", id, userID).Delete(&assistantRunCompletionRow{}).Error; err != nil {
 			return err
 		}
 		return tx.Where("session_id = ? AND user_id = ?", id, userID).Delete(&assistantGenerationRow{}).Error

@@ -145,8 +145,9 @@ func SeedAssistantAcceptance(st *repo.Store, ident AssistantAcceptanceIdentity) 
 			return domain.User{}, err
 		}
 		for _, credential := range listed {
-			if credential.Host == "github.com" {
+			if credential.Host == "github.com" && credential.Active {
 				existingID = credential.ID
+				break
 			}
 		}
 		if err := st.SaveGitHTTPCredential(user.ID, existingID, domain.GitHTTPCredentialSecret{GitHTTPCredential: domain.GitHTTPCredential{Name: "GitHub", Host: "github.com", Platform: domain.GitPlatformGitHub}, Token: ident.GitToken}); err != nil {

@@ -1,5 +1,6 @@
 import { mergeActivity } from "./activity.js";
-import { actionName } from "./platform.js";
+import { formatLineRange, parseCodeBlockMeta } from "./code-block.js";
+import { actionName, draftName } from "./platform.js";
 export async function api(path, options = {}) {
   const headers = { accept: "application/json", ...options.headers };
   if (options.body && !(options.body instanceof FormData))
@@ -40,6 +41,12 @@ export function formatElapsed(seconds) {
   const minutes = Math.floor((seconds % 3600) / 60);
   const rest = seconds % 60;
   return `${hours ? `${hours}小时` : ""}${minutes ? `${minutes}分钟` : ""}${rest || (!hours && !minutes) ? `${rest}秒` : ""}`;
+}
+export function formatFileSize(size) {
+  const n = Number(size) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 export const attachmentURL = (attachment, sessionId) =>
   attachment.id?.startsWith("local-attachment-") &&
@@ -139,7 +146,7 @@ export function collectArtifacts(session) {
       const resource = draft.savedResult?.data || draft.savedResult;
       artifacts.push({
         id: `draft-${messageIndex}-${index}`,
-        name: draft.body?.name || draft.body?.title || actionName(draft.tool),
+        name: draftName(draft) || actionName(draft.tool),
         kind,
         resourceKey:
           draft.saved && resource?.id && ["sop", "role"].includes(kind)
@@ -196,12 +203,15 @@ export function collectArtifacts(session) {
     );
     for (const [index, match] of [...blocks].entries()) {
       const label = match[1].trim();
-      const language = label.split(/\s/)[0].toLowerCase();
-      const type = ["mermaid", "svg", "html", "slides", "ppt"].includes(
-        language,
-      )
-        ? language
-        : "code";
+      const firstSpace = label.search(/\s/);
+      const rawLang = firstSpace === -1 ? label : label.slice(0, firstSpace);
+      const rawMeta = firstSpace === -1 ? "" : label.slice(firstSpace + 1).trim();
+      const meta = parseCodeBlockMeta(rawLang, rawMeta);
+      const language = meta.language;
+      const type = meta.visual ? language : "code";
+      const fileExt = meta.filePath.includes(".")
+        ? meta.filePath.split(".").pop().toLowerCase()
+        : "";
       const extension =
         {
           mermaid: "mmd",
@@ -214,20 +224,28 @@ export function collectArtifacts(session) {
           ppt: "pptx",
           json: "json",
         }[language] ||
+        fileExt ||
         language ||
         "txt";
       const named = label.match(/(?:filename=|title=)["']?([^\s"']+)/)?.[1];
+      const fileName = meta.filePath
+        ? meta.filePath.split(/[\\/]/).filter(Boolean).pop()
+        : "";
+      const lineRange = formatLineRange(meta.startLine, meta.endLine);
       artifacts.push({
         id: `block-${messageIndex}-${index}`,
         name:
           named ||
+          fileName ||
           `${{ svg: "图像", mermaid: "流程图", html: "网页", slides: "演示文稿", ppt: "演示文稿" }[language] || "代码"}-${messageIndex + 1}-${index + 1}.${extension}`,
         kind: type,
         content: match[2],
         language,
         mimeType: type === "svg" ? "image/svg+xml" : "text/plain",
         messageIndex,
-        source: "AI 生成",
+        source: meta.filePath
+          ? `代码引用 · ${meta.filePath}${lineRange ? `:${lineRange}` : ""}`
+          : "AI 生成",
       });
     }
   });
@@ -285,23 +303,25 @@ export function canManageProjectRepos(project, user) {
   return Boolean(project.ownerId) && Number(project.ownerId) === Number(user.id);
 }
 export const UNJOINED_PROJECTS_SECTION = "未加入的项目";
-// Projects the user can chat in keep their original order; the rest follow
-// under their own section without a per-row explanation.
-export function projectPickerOptions(projects, user, session) {
+// Pin the selected project if it is still available to the user.
+export function projectPickerOptions(projects, user, session, currentProjectId = session?.projectId) {
   const available = [];
   const unjoined = [];
+  let currentProject;
   const effect = {
     bind: "绑定当前会话到此项目",
     new: "在此项目新开对话",
   };
   for (const p of projects || []) {
     if (canChatInProject(p, user)) {
-      available.push({
+      const option = {
         id: p.id,
         label: p.name,
         icon: "folder",
         description: session ? effect[projectChange(session, p.id)] : undefined,
-      });
+      };
+      if (p.id === currentProjectId) currentProject = option;
+      else available.push(option);
     } else {
       unjoined.push({
         id: p.id,
@@ -313,7 +333,8 @@ export function projectPickerOptions(projects, user, session) {
     }
   }
   return [
-    { id: "", label: "个人对话", description: "不绑定项目", icon: "user" },
+    ...(currentProject ? [currentProject] : []),
+    { id: "", label: "个人对话", description: "不绑定项目", icon: "user", system: true },
     ...available,
     ...unjoined,
   ];

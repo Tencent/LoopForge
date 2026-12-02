@@ -42,7 +42,6 @@ func TestGitHTTPCredentialsSettings(t *testing.T) {
 		t.Fatalf("created credential = %+v", creds)
 	}
 	githubID := creds[0].ID
-	put(map[string]any{"host": "github.com", "name": "Again", "token": "other"}, http.StatusConflict)
 	put(map[string]any{"host": "http://github.com", "name": "Plain", "token": "x"}, http.StatusForbidden)
 	put(map[string]any{"host": "10.0.0.1", "name": "IP", "token": "x"}, http.StatusBadRequest)
 	put(map[string]any{"host": "gitlab.example.org", "name": "No token"}, http.StatusBadRequest)
@@ -118,6 +117,104 @@ func TestGitHTTPCredentialsSettings(t *testing.T) {
 	}
 }
 
+func TestGitHTTPAccountsSwitchPerEndpoint(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	endpoint := fmt.Sprintf("/api/users/%d/git-http-credentials", f.user.ID)
+	request := func(method, suffix string, body map[string]any) []domain.GitHTTPCredential {
+		t.Helper()
+		resp := cvBRequest(t, f, method, endpoint+suffix, body, true)
+		if resp.Code != http.StatusOK || strings.Contains(resp.Body.String(), "test-only-secret") {
+			t.Fatalf("%s %s: HTTP %d %s", method, suffix, resp.Code, resp.Body.String())
+		}
+		var accounts []domain.GitHTTPCredential
+		if err := json.Unmarshal(resp.Body.Bytes(), &accounts); err != nil {
+			t.Fatal(err)
+		}
+		return accounts
+	}
+	first := request(http.MethodPut, "", map[string]any{"host": "https://github.com:443", "name": "Personal", "token": "test-only-secret-personal"})[0]
+	request(http.MethodPut, "", map[string]any{"host": "github.com", "name": "Work", "token": "test-only-secret-work"})
+	accounts := request(http.MethodPut, "", map[string]any{"host": "github.com:8443", "name": "Separate port", "token": "test-only-secret-port"})
+	var work domain.GitHTTPCredential
+	for _, account := range accounts {
+		if account.Name == "Work" {
+			work = account
+		}
+	}
+	if !first.Active || work.ID == "" || work.ID == first.ID || work.Active {
+		t.Fatalf("unexpected initial selection: %+v", accounts)
+	}
+	assertSecrets := func(want string) {
+		t.Helper()
+		secrets := f.s.GitHTTPCredentialSecrets(t.Context(), f.user.ID)
+		if len(secrets) != 2 || secrets["github.com"].Token != "test-only-secret-"+want || secrets["github.com:8443"].Token != "test-only-secret-port" {
+			t.Fatalf("wrong effective account for an endpoint, want GitHub %s", want)
+		}
+	}
+	assertSecrets("personal")
+	accounts = request(http.MethodPost, "/"+work.ID+"/activate", nil)
+	for _, account := range accounts {
+		if account.Host == "github.com" && account.Active != (account.ID == work.ID) {
+			t.Fatalf("incorrect effective account: %+v", accounts)
+		}
+	}
+	assertSecrets("work")
+	request(http.MethodPut, "", map[string]any{"id": first.ID, "host": "github.com", "name": "Personal updated"})
+	assertSecrets("work")
+	request(http.MethodPut, "", map[string]any{"id": first.ID, "host": "github.com", "name": "Personal updated", "active": true})
+	assertSecrets("personal")
+	request(http.MethodPost, "/"+work.ID+"/activate", nil)
+	request(http.MethodDelete, "/"+work.ID, nil)
+	assertSecrets("personal")
+	if resp := cvBRequest(t, f, http.MethodPost, endpoint+"/"+work.ID+"/activate", nil, true); resp.Code != http.StatusNotFound {
+		t.Fatalf("activate deleted account: HTTP %d", resp.Code)
+	}
+	if resp := cvBRequest(t, f, http.MethodPost, "/api/users/999/git-http-credentials/"+first.ID+"/activate", nil, true); resp.Code != http.StatusForbidden {
+		t.Fatalf("activate account for a different owner: HTTP %d", resp.Code)
+	}
+}
+
+func TestGitHubOAuthKeepsEachAccountAndReconnectsByIdentity(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	st, userID := f.s, f.user.ID
+	manual := domain.GitHTTPCredentialSecret{
+		GitHTTPCredential: domain.GitHTTPCredential{Name: "Manual", Host: "github.com", Platform: domain.GitPlatformGitHub},
+		Token:             "test-only-secret-manual",
+	}
+	if err := st.SaveGitHTTPCredential(userID, "", manual); err != nil {
+		t.Fatal(err)
+	}
+	saved := func(id int64, login, suffix string) domain.GitHTTPCredentialSecret {
+		t.Helper()
+		if err := st.SaveGitHubOAuthCredential(userID, id, login, "test-only-secret-"+suffix); err != nil {
+			t.Fatal(err)
+		}
+		current, ok := st.GitHTTPCredentialForHost(t.Context(), userID, "github.com")
+		if !ok || current.Token != "test-only-secret-"+suffix {
+			t.Fatal("new OAuth authorization did not activate its account")
+		}
+		return current
+	}
+	first := saved(101, "octo", "first")
+	second := saved(202, "minnow", "second")
+	refreshed := saved(101, "octo-renamed", "refreshed")
+	accounts, err := st.GitHTTPCredentials(userID)
+	if err != nil || len(accounts) != 3 || first.ID != refreshed.ID || first.ID == second.ID {
+		t.Fatalf("OAuth accounts = %+v: %v", accounts, err)
+	}
+	for _, account := range accounts {
+		if account.Name != manual.Name {
+			continue
+		}
+		secret, ok := st.GitHTTPCredentialByID(t.Context(), userID, account.ID)
+		if !ok || secret.Token != manual.Token {
+			t.Fatal("OAuth authorization replaced a personal token")
+		}
+		return
+	}
+	t.Fatal("manual account missing after OAuth")
+}
+
 func TestVerifyGitHTTPCredential(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -177,5 +274,100 @@ func TestVerifyGitHTTPCredential(t *testing.T) {
 	}
 	if resp := cvBRequest(t, f, http.MethodPost, endpoint+"/missing/verify", nil, true); resp.Code != http.StatusNotFound {
 		t.Fatalf("unknown credential verify: HTTP %d", resp.Code)
+	}
+}
+
+func TestVerifyGitHTTPCredentialExtractsCommitIdentity(t *testing.T) {
+	var (
+		gheUserBody    = `{"id":42,"login":"octocat","name":"The Octocat","email":""}`
+		gheEmailsBody  = ""
+		gitlabUserBody = `{"username":"tanuki","name":"Tanuki Bot","commit_email":"commit@gitlab.example.com","public_email":"pub@gitlab.example.com","email":"pri@gitlab.example.com"}`
+	)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Host == "ghe.example.com" && r.URL.Path == "/api/v3/user":
+			_, _ = w.Write([]byte(gheUserBody))
+		case r.Host == "ghe.example.com" && r.URL.Path == "/api/v3/user/emails":
+			if gheEmailsBody == "" {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			_, _ = w.Write([]byte(gheEmailsBody))
+		case r.Host == "gitlab.example.com" && r.URL.Path == "/api/v4/user":
+			_, _ = w.Write([]byte(gitlabUserBody))
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	defer srv.Close()
+	previous := gitHTTPVerifyClient
+	gitHTTPVerifyClient = func(gitegress.HTTPSHostLookup) *http.Client {
+		transport := srv.Client().Transport.(*http.Transport).Clone()
+		transport.TLSClientConfig = &tls.Config{RootCAs: transport.TLSClientConfig.RootCAs, ServerName: "example.com"}
+		transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
+		}
+		return &http.Client{Transport: transport}
+	}
+	defer func() { gitHTTPVerifyClient = previous }()
+
+	f := cvBNewHTTPFixture(t)
+	endpoint := fmt.Sprintf("/api/users/%d/git-http-credentials", f.user.ID)
+	save := func(host, platform, token string) string {
+		t.Helper()
+		resp := cvBRequest(t, f, http.MethodPut, endpoint, map[string]any{"host": host, "name": host, "platform": platform, "token": token}, true)
+		var creds []domain.GitHTTPCredential
+		if resp.Code != http.StatusOK || json.Unmarshal(resp.Body.Bytes(), &creds) != nil {
+			t.Fatalf("PUT %s: HTTP %d %s", host, resp.Code, resp.Body.String())
+		}
+		for _, c := range creds {
+			if c.Host == host {
+				return c.ID
+			}
+		}
+		t.Fatalf("missing saved credential for %s", host)
+		return ""
+	}
+	verify := func(id string) gitTokenVerifyResult {
+		t.Helper()
+		resp := cvBRequest(t, f, http.MethodPost, endpoint+"/"+id+"/verify", nil, true)
+		var verifyRes gitTokenVerifyResult
+		if resp.Code != http.StatusOK || json.Unmarshal(resp.Body.Bytes(), &verifyRes) != nil {
+			t.Fatalf("verify: HTTP %d %s", resp.Code, resp.Body.String())
+		}
+		return verifyRes
+	}
+
+	gheID := save("ghe.example.com", "github", "ghe-tok")
+	got := verify(gheID)
+	if !got.Valid || got.CommitName != "The Octocat" || got.CommitEmail != "42+octocat@users.noreply.ghe.example.com" {
+		t.Fatalf("GHE noreply identity = %+v", got)
+	}
+	gheEmailsBody = `[{"email":"alt@ghe.example.com","primary":false,"verified":true},{"email":"primary@ghe.example.com","primary":true,"verified":true}]`
+	got = verify(gheID)
+	if !got.Valid || got.CommitName != "The Octocat" || got.CommitEmail != "primary@ghe.example.com" {
+		t.Fatalf("GHE /user/emails verified primary = %+v", got)
+	}
+	gheEmailsBody = ""
+	gheUserBody = `{"id":99,"login":"new-octo","name":"","email":"new-octo@ghe.example.com"}`
+	got = verify(gheID)
+	if !got.Valid || got.CommitName != "new-octo" || got.CommitEmail != "new-octo@ghe.example.com" {
+		t.Fatalf("GHE live updated identity = %+v", got)
+	}
+
+	glID := save("gitlab.example.com", "gitlab", "gl-tok")
+	got = verify(glID)
+	if !got.Valid || got.CommitName != "Tanuki Bot" || got.CommitEmail != "commit@gitlab.example.com" {
+		t.Fatalf("GitLab commit_email preference = %+v", got)
+	}
+	gitlabUserBody = `{"username":"tanuki","name":"Tanuki Bot","commit_email":"","public_email":"pub@gitlab.example.com","email":"pri@gitlab.example.com"}`
+	got = verify(glID)
+	if !got.Valid || got.CommitEmail != "pub@gitlab.example.com" {
+		t.Fatalf("GitLab public_email fallback = %+v", got)
+	}
+	gitlabUserBody = `{"username":"tanuki","name":"","commit_email":"","public_email":"","email":"pri@gitlab.example.com"}`
+	got = verify(glID)
+	if !got.Valid || got.CommitName != "tanuki" || got.CommitEmail != "pri@gitlab.example.com" {
+		t.Fatalf("GitLab email fallback = %+v", got)
 	}
 }

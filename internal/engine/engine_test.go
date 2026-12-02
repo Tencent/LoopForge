@@ -1688,6 +1688,35 @@ func TestSubmitGateResumesSessionWhenResultIsMissing(t *testing.T) {
 	}
 }
 
+func TestInvalidSubmitGatePersistsInvalidResultRecovery(t *testing.T) {
+	t.Parallel()
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	if err := s.PutAgent(domain.AgentDefinition{ID: "invalid-gate-agent", Name: "Invalid gate", ExecutorID: "mock", Prompt: "[[mock:gate=fail]][[mock:route=next]]"}); err != nil {
+		t.Fatal(err)
+	}
+	wf := domain.WorkflowDefinition{ID: "invalid-gate", Name: "Invalid gate", SandboxProfileID: "test-native",
+		Nodes: []domain.WorkflowNode{{ID: "review", Type: "agent", AgentID: "invalid-gate-agent", ExecutorID: "mock", MaxAttempts: 1}},
+	}
+	if err := s.PutWorkflow(wf); err != nil {
+		t.Fatal(err)
+	}
+	e := New(s, runtime.NewManager(t.TempDir()))
+	run, err := e.Start(wf.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, s, run.ID, "waiting")
+	current, _ := s.Run(run.ID)
+	node := current.Nodes["review"]
+	if node.RecoveryState != domain.RunRecoveryInvalidResult || node.GateResult != nil {
+		t.Fatalf("invalid gate persisted the wrong outcome: %+v", node)
+	}
+}
+
 func TestLostCLISessionRestartsInsteadOfWaiting(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -2663,6 +2692,52 @@ func TestRunUsesFrozenWorkflowSnapshotDuringConcurrentEdits(t *testing.T) {
 	}
 }
 
+func TestLoopBrowserVerificationControlsProvisioning(t *testing.T) {
+	t.Setenv("AGENTFLOW_BROWSER", "always")
+	t.Setenv("AGENTFLOW_CHROMIUM", filepath.Join(t.TempDir(), "missing-chromium"))
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	putGateTestAgent(t, s, "browser-check", nil)
+	e := New(s, runtime.NewManager(t.TempDir()))
+
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+	}{{"default", false}, {"enabled", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			wf := domain.WorkflowDefinition{
+				ID: tc.name, Name: tc.name, SandboxProfileID: repo.TestNativeSandboxID, BrowserVerification: tc.enabled,
+				Nodes: []domain.WorkflowNode{{ID: "check", Name: "Check", Type: "agent", AgentID: "browser-check", MaxAttempts: 1}},
+			}
+			if err := s.PutWorkflow(wf); err != nil {
+				t.Fatal(err)
+			}
+			run, err := e.Start(wf.ID, "verify")
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, s, run.ID, "succeeded")
+			page, err := s.QueryRunTelemetry(run.ID, "check", "", 0, 0, false, false, 200)
+			if err != nil {
+				t.Fatal(err)
+			}
+			attempted := false
+			for _, event := range page.Events {
+				if event.Name == "browser.unavailable" {
+					attempted = true
+					break
+				}
+			}
+			if attempted != tc.enabled {
+				t.Fatalf("attempted browser provisioning = %t, want %t", attempted, tc.enabled)
+			}
+		})
+	}
+}
+
 // Runs frozen before workflows owned a sandbox, and workflows that never chose
 // one, run in the generic Docker sandbox; never directly on a machine.
 func TestEmptySandboxProfileDefaultsToGenericDocker(t *testing.T) {
@@ -2872,6 +2947,74 @@ func TestOverlayLatestNodeBindingsRefreshesArtifactContracts(t *testing.T) {
 	}
 	if path != "checkers-report.md" {
 		t.Fatalf("retry overlay did not refresh artifact contract: %s", path)
+	}
+}
+
+func TestOverlayLatestNodeBindingsKeepsConditionalSnapshotFrozen(t *testing.T) {
+	t.Parallel()
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	current := domain.WorkflowDefinition{
+		ID: "conditional-overlay", Name: "Conditional overlay", SandboxProfileID: "test-native", Version: 2,
+		Nodes: []domain.WorkflowNode{{ID: "classify", Type: "script", ArtifactOutputs: []domain.ArtifactContract{{Name: "classification-v2", Path: "v2.json"}}}},
+	}
+	if err := s.PutWorkflow(current); err != nil {
+		t.Fatal(err)
+	}
+	run := domain.Run{WorkflowID: current.ID, WorkflowSnapshot: domain.WorkflowDefinition{
+		ID: current.ID, Version: 1,
+		Nodes: []domain.WorkflowNode{{ID: "classify", Type: "script", ArtifactOutputs: []domain.ArtifactContract{{Name: "classification", Path: "v1.json"}}}},
+		Edges: []domain.WorkflowEdge{{ID: "route", Source: "classify", Target: "small", Condition: &domain.WorkflowCondition{Type: "artifact", Artifact: "classification", Pointer: "/size", Equals: []byte(`"small"`)}}},
+	}}
+	overlayLatestNodeBindings(s, &run, map[string]bool{"classify": true})
+	if got := run.WorkflowSnapshot.Nodes[0].ArtifactOutputs[0].Name; got != "classification" {
+		t.Fatalf("conditional retry changed frozen artifact contract to %q", got)
+	}
+}
+
+// Only the contract an edge condition resolves by name must stay frozen; a
+// node off the routing path still picks up the role the operator just fixed.
+func TestOverlayLatestNodeBindingsRefreshesNonRoutingNodeInConditionalWorkflow(t *testing.T) {
+	t.Parallel()
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	current := domain.WorkflowDefinition{
+		ID: "conditional-overlay-partial", Name: "Conditional overlay", SandboxProfileID: "test-native", Version: 2,
+		Nodes: []domain.WorkflowNode{
+			{ID: "classify", Type: "agent", AgentID: "router-v2", NodePrompt: "新的提示词", ArtifactOutputs: []domain.ArtifactContract{{Name: "classification-v2", Path: "v2.json"}}},
+			{ID: "report", Type: "agent", AgentID: "agent-v2", NodePrompt: "新的提示词", ArtifactOutputs: []domain.ArtifactContract{{Name: "report", Path: "report.md"}}},
+		},
+	}
+	if err := s.PutWorkflow(current); err != nil {
+		t.Fatal(err)
+	}
+	run := domain.Run{WorkflowID: current.ID, WorkflowSnapshot: domain.WorkflowDefinition{
+		ID: current.ID, Version: 1,
+		Nodes: []domain.WorkflowNode{
+			{ID: "classify", Type: "agent", AgentID: "router-v1", NodePrompt: "旧的提示词", ArtifactOutputs: []domain.ArtifactContract{{Name: "classification", Path: "v1.json"}}},
+			{ID: "report", Type: "agent", AgentID: "agent-v1", NodePrompt: "旧的提示词", ArtifactOutputs: []domain.ArtifactContract{{Name: "report", Path: "old.md"}}},
+		},
+		Edges: []domain.WorkflowEdge{{ID: "route", Source: "classify", Target: "report", Condition: &domain.WorkflowCondition{Type: "artifact", Artifact: "classification", Pointer: "/size", Equals: []byte(`"small"`)}}},
+	}}
+	overlayLatestNodeBindings(s, &run, map[string]bool{"classify": true, "report": true})
+	// The node an artifact condition resolves by name keeps its whole binding:
+	// a newer role would write the renamed artifact the frozen edge never sees.
+	router := run.WorkflowSnapshot.Nodes[0]
+	if router.AgentID != "router-v1" || router.NodePrompt != "旧的提示词" || router.ArtifactOutputs[0].Name != "classification" {
+		t.Fatalf("routing source binding drifted: agent=%q prompt=%q artifacts=%+v", router.AgentID, router.NodePrompt, router.ArtifactOutputs)
+	}
+	report := run.WorkflowSnapshot.Nodes[1]
+	if report.AgentID != "agent-v2" || report.NodePrompt != "新的提示词" || report.ArtifactOutputs[0].Path != "report.md" {
+		t.Fatalf("non-routing node kept stale bindings: agent=%q prompt=%q artifacts=%+v", report.AgentID, report.NodePrompt, report.ArtifactOutputs)
+	}
+	if run.WorkflowSnapshot.Version != 1 {
+		t.Fatalf("version bumped to %d while a contract is still frozen", run.WorkflowSnapshot.Version)
 	}
 }
 

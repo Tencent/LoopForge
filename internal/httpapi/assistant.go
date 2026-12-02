@@ -87,12 +87,15 @@ type assistantRequest struct {
 	roles []roleSubagent
 	// skills are skills mentioned in the conversation, written to the CLI
 	// home with the project's skills even when they are shared.
-	skills           []domain.SkillDefinition
-	attachmentIDs    map[string]bool
-	attachmentOwners map[string]int64
-	workspaceMode    bool
-	MCPServerIDs     []string           `json:"mcpServerIds,omitempty"`
-	Messages         []assistantMessage `json:"messages"`
+	skills []domain.SkillDefinition
+
+	// Skill mentions and the CLI filesystem use the same binding order.
+	conversationSkills []conversationSkillBinding
+	attachmentIDs      map[string]bool
+	attachmentOwners   map[string]int64
+	workspaceMode      bool
+	MCPServerIDs       []string           `json:"mcpServerIds,omitempty"`
+	Messages           []assistantMessage `json:"messages"`
 }
 type assistantHandlers struct {
 	runnerControls        *runnerControlHub
@@ -612,6 +615,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 			// drains output and lets each CLI commit tool results to its native
 			// journal before the next process is allowed to resume that journal.
 			restarted := false
+			compactLevel := 0
 			reportSkillLinks := func(paths []string) {
 				reportRemovedConversationSkillLinks(ctx, u, paths, toolSession.Notify)
 			}
@@ -748,11 +752,20 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 					continue
 				}
 				if err != nil && resume && !restarted && !progressed.Load() && assistantResumeRecoverable(ctx, err) {
-					// The native journal is missing or the provider rejected it
-					// before this phase produced anything, so no tool ran. Start
-					// one fresh native session from the platform transcript
-					// instead of resuming the same rejected journal every turn.
-					assistantDiagnosticsFrom(ctx).platform("cli.resume_fallback", "续接原生会话失败（"+err.Error()+"），本阶段未执行任何操作，改用完整上下文新建原生会话重试", u)
+					// The native journal is missing, exceeded the context window,
+					// or was rejected by the provider before this phase produced
+					// anything, so no tool ran. Start one fresh native session
+					// from the platform transcript instead of resuming the same
+					// unusable journal every turn.
+					nextLevel := 0
+					if assistantContextLimitExceeded(ctx, err) {
+						nextLevel, _ = nextAssistantCompactLevel(req.Messages, compactLevel, true)
+						compactLevel = nextLevel
+						assistantDiagnosticsFrom(ctx).platform("cli.context_compact_fallback", "原生会话超出上下文上限（"+err.Error()+"），本阶段未执行任何操作，自动压缩早期历史并重建原生会话重试", u)
+						toolSession.Notify("thought", assistantStreamEvent{Kind: "status", Text: assistantContextCompactStatus})
+					} else {
+						assistantDiagnosticsFrom(ctx).platform("cli.resume_fallback", "续接原生会话失败（"+err.Error()+"），本阶段未执行任何操作，改用完整上下文新建原生会话重试", u)
+					}
 					restarted = true
 					if nativeSession != nil {
 						if err := nativeSession.restart(); err != nil {
@@ -763,10 +776,36 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 						cliSessionID = newAssistantSessionID()
 					}
 					resume = false
-					prompt = h.freshPhasePrompt(req, sourceRoot, switches)
+					prompt = h.freshPhasePromptWithCompactLevel(req, sourceRoot, switches, nextLevel)
+					switches--
 					continue
 				}
+				if err != nil && !resume && !progressed.Load() && assistantContextLimitExceeded(ctx, err) {
+					if nextLevel, ok := nextAssistantCompactLevel(req.Messages, compactLevel, false); ok {
+						// A fresh session's transcript exceeded the model's context
+						// window. Step down progressively (full -> 60k -> 16k) so
+						// large-context models keep full history while smaller ones
+						// still recover automatically.
+						compactLevel = nextLevel
+						assistantDiagnosticsFrom(ctx).platform("cli.context_compact_fallback", "重建会话上下文超出上限（"+err.Error()+"），自动压缩早期历史后重试", u)
+						toolSession.Notify("thought", assistantStreamEvent{Kind: "status", Text: assistantContextCompactStatus})
+						if nativeSession != nil {
+							if err := nativeSession.restart(); err != nil {
+								return "", err
+							}
+							cliSessionID = nativeSession.checkpoint.SessionID
+						} else {
+							cliSessionID = newAssistantSessionID()
+						}
+						prompt = h.freshPhasePromptWithCompactLevel(req, sourceRoot, switches, compactLevel)
+						switches--
+						continue
+					}
+				}
 				if err != nil {
+					if compactLevel > 0 && assistantContextLimitExceeded(ctx, err) {
+						return "", assistantContextCompactedError{err: err}
+					}
 					return "", err
 				}
 				projectCredentialNotes.changes = ""
@@ -795,6 +834,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 				// Each phase may start over once: a journal that a new
 				// process cannot resume must not fail the whole turn.
 				restarted = false
+				compactLevel = 0
 			}
 			return "", fmt.Errorf("本轮模式切换次数过多，请继续下一轮")
 		}
@@ -1032,8 +1072,12 @@ func assistantModeTurnReminder(mode string) string {
 }
 
 func (h *assistantHandlers) turnPrompt(req assistantRequest, sourceRoot string, resume bool) string {
+	return h.turnPromptWithBudget(req, sourceRoot, resume, 0, 0)
+}
+
+func (h *assistantHandlers) turnPromptWithBudget(req assistantRequest, sourceRoot string, resume bool, maxRunes, maxMessageRunes int) string {
 	if req.sopDesigner() {
-		return h.sopDesignerTurnPrompt(req, resume)
+		return h.sopDesignerTurnPromptWithBudget(req, resume, maxRunes, maxMessageRunes)
 	}
 	context := assistantTurnContext(req)
 	if resume {
@@ -1047,8 +1091,8 @@ func (h *assistantHandlers) turnPrompt(req assistantRequest, sourceRoot string, 
 		}
 		sourceInfo = "当前版本源码文件列表仅作参考：" + string(data)
 	}
-	history, _ := json.Marshal(assistantPromptMessages(req.Messages))
-	return sourceInfo + "\n" + context + "\n对话：\n" + string(history)
+	history := formatAssistantHistoryForPrompt(req.Messages, maxRunes, maxMessageRunes)
+	return sourceInfo + "\n" + context + "\n对话：\n" + history
 }
 
 func lastAssistantUserContent(messages []assistantMessage) string {
@@ -1707,7 +1751,7 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 		inv, err = prepareAssistantClaudeInvocation(engineOpts)
 	case assistantEngineCodex:
 		if !req.RunnerLogin {
-			engineOpts.User = runtime.ProviderCredential{APIKey: user.CodexAPIKey, BaseURL: user.CodexBaseURL}
+			engineOpts.User = runtime.ProviderCredential{APIKey: user.CodexAPIKey, BaseURL: user.CodexBaseURL, Models: user.CodexModels}
 		}
 		inv, err = prepareAssistantCodexInvocation(engineOpts)
 	default:
@@ -1742,7 +1786,8 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 	var streamError error
 	var streamFilter assistantStreamFilter
 	var stderrTail []string
-	var missingSession, modelStarted, credentialRejected bool
+	var missingSession, modelStarted bool
+	var credentialRejection string
 	var usageCollector assistantCLIUsage
 	if engine == assistantEngineCodeBuddy || engine == assistantEngineClaude {
 		usageCollector.session = newAssistantSessionUsage(root, sessionID, req.Resume, engine)
@@ -1832,7 +1877,9 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 				// Claude can emit several complete text blocks with the same message ID.
 				resetClaudeText := result.Message.ID == "" || result.Message.ID != claudeMessageID
 				for _, block := range result.Message.Content {
-					credentialRejected = credentialRejected || isCredentialRejection(block.Text)
+					if isCredentialRejection(block.Text) {
+						credentialRejection = block.Text
+					}
 					if !captureClaudeText || result.ParentToolUseID != "" || block.Type != "text" {
 						continue
 					}
@@ -1885,18 +1932,30 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 	if req.Resume && missingSession && !modelStarted && final == "" && ctx.Err() == nil {
 		return "", sessionID, errAssistantSessionMissing
 	}
-	if engine != assistantEngineCodeBuddy && ctx.Err() == nil && strings.TrimSpace(final) == "" &&
-		(credentialRejected || (streamError != nil && assistantAuthFailureText(streamError.Error()))) {
-		if req.RunnerLogin {
-			return "", sessionID, assistantRunnerLoginError(engine)
+	if engine != assistantEngineCodeBuddy && ctx.Err() == nil && strings.TrimSpace(final) == "" {
+		if streamError != nil && assistantAuthFailureText(streamError.Error()) {
+			return "", sessionID, assistantAuthFailure(engine, req.RunnerLogin, streamError.Error())
 		}
-		return "", sessionID, assistantCredentialError{engine: engine}
+		if credentialRejection != "" && streamError == nil {
+			return "", sessionID, assistantAuthFailure(engine, req.RunnerLogin, credentialRejection)
+		}
 	}
-	if credentialRejected && strings.TrimSpace(final) == "" && err == nil && ctx.Err() == nil {
-		if user.CodeBuddyBaseURL != "" {
-			return "", sessionID, assistantCredentialError{engine: assistantEngineCodeBuddy}
+	if engine == assistantEngineCodeBuddy && ctx.Err() == nil && (strings.TrimSpace(final) == "" || resultError) {
+		evidence := []string{credentialRejection}
+		if streamError != nil {
+			evidence = append(evidence, streamError.Error())
 		}
-		return "", sessionID, errAssistantCredentialRejected
+		if resultError {
+			evidence = append(evidence, final)
+		}
+		if err != nil {
+			evidence = append(evidence, err.Error(), strings.Join(stderrTail, " | "))
+		}
+		for _, text := range evidence {
+			if assistantAuthFailureText(text) {
+				return "", sessionID, codeBuddyAuthFailure(user, text)
+			}
+		}
 	}
 	if ctx.Err() != nil {
 		err = ctx.Err()
@@ -1913,7 +1972,7 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 	if err != nil && req.RunnerLogin && ctx.Err() == nil && !errors.Is(err, runtime.ErrConversationNotStarted) {
 		text := strings.ToLower(err.Error())
 		if assistantAuthFailureText(text) || strings.Contains(text, "not logged in") || strings.Contains(text, "login expired") || strings.Contains(text, "please run /login") {
-			return "", sessionID, assistantRunnerLoginError(engine)
+			return "", sessionID, assistantAuthFailure(engine, true, text)
 		}
 	}
 	if err != nil {
@@ -2025,7 +2084,7 @@ func decodeAssistantCLIResult(final string, resultError bool, processErr error, 
 		// CodeBuddy often sets is_error on max-turns / envelope warnings while
 		// still returning the assistant JSON the control plane needs.
 		if _, ok := recoverAssistantProtocol(final, ""); !ok {
-			return "", fmt.Errorf("CodeBuddy 本轮未完成：%s", truncateRunes(final, 500))
+			return "", fmt.Errorf("CLI 本轮未完成：%s", truncateRunes(final, 500))
 		}
 		log.Printf("assistant CLI marked is_error=true with %d-byte structured result; using body", len(final))
 	}

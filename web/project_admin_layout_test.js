@@ -50,7 +50,9 @@ function membershipForm(project) {
       rows=[...html.matchAll(/data-member-row="\d+"([^]*?)data-remove-member=/g)].map(([,row])=>{
         const user=el({value:/name="member-\d+" value="(\d*)"/.exec(row)?.[1]||""});
         const role=el({value:/<option value="([^"]+)" selected>/.exec(row)?.[1]||"member"});
-        return el({querySelector:sel=>sel==='input[type="hidden"]'?user:sel==='[data-m="role"]'?role:null});
+        const duties=el({value:/data-m="duties"[^>]* value="([^"]*)"/.exec(row)?.[1]||""});
+        const controls={'input[type="hidden"]':user,'[data-m="role"]':role,'[data-m="duties"]':duties};
+        return el({querySelector:sel=>controls[sel]||null});
       });
     },
   });
@@ -66,6 +68,7 @@ const ctx = {
   console,
   state:{projectFilter:"agentflow",currentUser:{id:1},projectAdminDetailId:null,projectAdminTab:"basic",projectDraft:null,projectDraftFor:"",projectDraftBase:null,projectIdentSeed:"ab12",
     data:{projects,repositories,issues,users,workflows:[{id:"wf",name:"Backend",generic:true}],businessDomains:[]}},
+  lfT:zh=>zh,
   escapeHTML:s=>String(s??"").replace(/[&<>'"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","'":"&#39;",'"':"&quot;"}[c])),
   safeColor:v=>/^#[0-9a-f]{3,8}$/i.test(String(v||""))?v:"#74829a",
   clone:v=>v==null?v:JSON.parse(JSON.stringify(v)),
@@ -73,6 +76,8 @@ const ctx = {
   userDisplay:u=>u.chineseName||u.loginName,
   userAvatarHTML:u=>`<i>${(u&&u.loginName||"?")[0]}</i>`,
   issueRunHealth:i=>i.h,
+  isSOPRun:r=>r.kind!=="workspace",
+  runProjectId:r=>r.executionContext?.projectId,
   knownTime:v=>{const d=v?new Date(v):null;return d&&d.getFullYear()>1970?d:null},
   relativeTime:()=>"3 天前",
   defaultRunEval:()=>({enabled:true}),
@@ -129,17 +134,20 @@ same(ids(ctx.filterAdminProjects(projects,repositories,"nothing","all",1)),[]);
 
 // Routes.
 same({...ctx.parseProjectAdminRoute("#/projects/agentflow/repos")},{id:"agentflow",tab:"repos"});
+same({...ctx.parseProjectAdminRoute("#/projects/agentflow/tapd")},{id:"agentflow",tab:"advanced"});
+same({...ctx.parseProjectAdminRoute("#/projects/agentflow/advanced")},{id:"agentflow",tab:"advanced"});
 same({...ctx.parseProjectAdminRoute("#/projects/agentflow/bogus")},{id:"agentflow",tab:"basic"});
 same({...ctx.parseProjectAdminRoute("#/projects/new/repos")},{id:"new",tab:"basic"});
 same({...ctx.parseProjectAdminRoute("#/projects")},{id:"",tab:"basic"});
 assert.equal(ctx.parseProjectAdminRoute("#/issues/x"),null);
 assert.equal(ctx.projectAdminHash("agentflow","basic"),"#/projects/agentflow");
-assert.equal(ctx.projectAdminHash("agentflow","tapd"),"#/projects/agentflow/tapd");
+assert.equal(ctx.projectAdminHash("agentflow","advanced"),"#/projects/agentflow/advanced");
 assert.equal(ctx.projectAdminHash("",""),"#/projects");
 assert.equal(ctx.projectAdminHash("a b","members"),"#/projects/a%20b/members");
 
 // Project cards.
-const card=ctx.projectCardHTML(projects[0],{repos:repositories,issues,currentId:"agentflow",workflowName:ctx.projectWorkflowName});
+const runs=[{kind:"sop",executionContext:{projectId:"agentflow"}},{kind:"workspace",executionContext:{projectId:"agentflow"}}];
+const card=ctx.projectCardHTML(projects[0],{repos:repositories,issues,runs,currentId:"agentflow",workflowName:ctx.projectWorkflowName});
 assert.match(card,/data-project-open="agentflow"/);
 assert.match(card,/tabindex="0"/);
 assert.match(card,/AgentFlow/);
@@ -151,8 +159,9 @@ assert.match(card,/TAPD/);
 assert.match(card,/class="pa-chip cur">当前/);
 assert.equal((card.match(/class="pa-av"/g)||[]).length,3,"at most three avatars");
 assert.match(card,/pa-av more">\+2/);
-assert.match(card,/<b>3<\/b> 需求/);
-assert.match(card,/<b>2<\/b> 推进中/);
+assert.match(card,/<b>3<\/b> 个需求/);
+assert.match(card,/<b>1<\/b> 次 LOOP 运行/);
+assert.match(card,/<b>2<\/b> 个需求推进中/);
 const bare=ctx.projectCardHTML(projects[2],{repos:repositories,issues,currentId:"agentflow"});
 assert.match(bare,/pa-fact warn[^]*未绑定代码仓库/);
 assert.match(bare,/暂无项目说明/);
@@ -182,7 +191,7 @@ assert.match(empty,/粘贴 Git HTTP\(S\) 链接或 Git SSH 地址[^]*确认分�
 assert.match(empty,/添加第一个仓库/);
 
 // Detail panels.
-same(vm.runInContext("PROJECT_ADMIN_TABS.map(t=>t.id)",ctx),["basic","repos","members","tapd"]);
+same(vm.runInContext("PROJECT_ADMIN_TABS.map(t=>t.id)",ctx),["basic","repos","members","advanced"]);
 const draft=ctx.projectDraftFrom(projects[0]);
 same(draft.members.map(m=>m.userId),[2,3,4,5]);
 same([...ctx.projectPeopleIds(draft)],[1,2,3,4,5]);
@@ -314,7 +323,7 @@ assert.equal(ctx.projectDraftDirty({...draft,tapdClear:true},base),true);
   dom["#repoDrawerUrlError"]=el();
   const form={elements:{
     repoUrl:el({value:"git@git.example.com:group/new-repo.git"}),webUrl:el(),name:el(),
-    defaultBranch:el(),integrateBranch:el({value:"agentflow/integration"}),localPath:el(),
+    defaultBranch:el(),integrateBranch:el({value:"agentflow/integration"}),preferredSandboxId:el(),localPath:el(),
     workBranchNamingMode:el({value:"prefix"}),workBranchPrefix:el({value:"feature/"}),
   }};
   await ctx.saveRepoDrawer({preventDefault(){},currentTarget:form});
@@ -410,8 +419,8 @@ assert.equal(ctx.projectDraftDirty({...draft,tapdClear:true},base),true);
   // send the refreshed controls and token together.
   {
     const api=ctx.api;
-    const base={...projects[0],members:[{userId:2,role:"member"}],membersVersion:"old-controls"};
-    const fresh={...base,members:[...base.members,{userId:5,role:"viewer"}],membersVersion:"current-controls"};
+    const base={...projects[0],members:[{userId:2,role:"member",duties:["development","Release"]}],membersVersion:"old-controls"};
+    const fresh={...base,members:[...base.members,{userId:5,role:"viewer",duties:[]}],membersVersion:"current-controls"};
     ctx.storeSavedProject(base);
     ctx.state.authRequired=true;ctx.state.currentUser={id:1};ctx.state.projectAdminDetailId=base.id;ctx.state.projectAdminTab="basic";
     ctx.state.projectDraft=ctx.projectDraftFrom(base);ctx.state.projectDraftBase=ctx.projectDraftFrom(base);ctx.state.projectDraftFor=base.id;
@@ -448,9 +457,9 @@ assert.equal(ctx.projectDraftDirty({...draft,tapdClear:true},base),true);
   // newest refresh for each project may update its cache, draft and controls.
   {
     const api=ctx.api,reads=[];
-    const base={...projects[0],members:[{userId:2,role:"member"}],membersVersion:"before-both"};
-    const earlier={...base,members:[...base.members,{userId:4,role:"member"}],membersVersion:"after-first"};
-    const latest={...earlier,members:[...earlier.members,{userId:5,role:"viewer"}],membersVersion:"after-both"};
+    const base={...projects[0],members:[{userId:2,role:"member",duties:["development"]}],membersVersion:"before-both"};
+    const earlier={...base,members:[...base.members,{userId:4,role:"member",duties:["testing"]}],membersVersion:"after-first"};
+    const latest={...earlier,members:[...earlier.members,{userId:5,role:"viewer",duties:[]}],membersVersion:"after-both"};
     const other={...projects[1],membersVersion:"independent-project"};
     ctx.storeSavedProject(base);
     ctx.state.projectAdminDetailId=base.id;ctx.state.projectDraftFor=base.id;
@@ -525,6 +534,29 @@ assert.equal(ctx.projectDraftDirty({...draft,tapdClear:true},base),true);
     assert.match(ctx.projectCardHTML(removed,{}),/data-project-join="join-team"/,"removed users can apply again");
     ctx.state.data.projects=ctx.state.data.projects.filter(p=>p.id!==team.id);
     ctx.api=api;ctx.state.authRequired=false;ctx.platformAdmin=undefined;
+  }
+
+  // Default filter shows joined projects for regular users and all for platform admins; restricted directory cards only allow applying.
+  {
+    ctx.state.authRequired=true;ctx.platformAdmin=false;ctx.state.currentUser={id:1};
+    assert.equal(ctx.defaultProjectAdminFilter(),"mine","logged-in users default to joined projects");
+    ctx.platformAdmin=true;
+    assert.equal(ctx.defaultProjectAdminFilter(),"all","platform admins default to all projects");
+    ctx.platformAdmin=false;
+    ctx.state.currentUser={id:0,isGuest:true};
+    assert.equal(ctx.defaultProjectAdminFilter(),"all","guests fall back to all");
+    ctx.state.currentUser={id:1};
+    const restricted={id:"secret",key:"SC",name:"Secret",description:"Secret desc",ownerId:2,restricted:true};
+    const openProj={id:"open-shared",key:"OP",name:"Open Shared",ownerId:0,members:[]};
+    const card=ctx.projectCardHTML(restricted,{repos:repositories,issues,workflowName:ctx.projectWorkflowName});
+    assert.doesNotMatch(card,/data-project-open=/,"restricted cards cannot open project detail");
+    assert.doesNotMatch(card,/Secret desc|需求|未绑定代码仓库/,"restricted cards hide description and internal project stats");
+    assert.match(card,/data-project-join="secret"[^>]*>申请加入/,"restricted cards still offer join request");
+    const sample=[projects[0],projects[1],projects[2],restricted,openProj];
+    same(ids(ctx.filterAdminProjects(sample,repositories,"","mine",1)),["agentflow","lonely"],"mine excludes restricted and ownerless open projects");
+    same(ids(ctx.filterAdminProjects(sample,repositories,"","setup",1)),["lonely","open-shared"],"setup excludes restricted projects");
+    same(ids(ctx.filterAdminProjects(sample,repositories,"","all",1)),["agentflow","web-console","lonely","secret","open-shared"],"all includes restricted and open directory projects");
+    ctx.state.authRequired=false;ctx.platformAdmin=undefined;
   }
   console.log("project admin layout passed");
 })().catch(err=>{console.error(err);process.exitCode=1;});

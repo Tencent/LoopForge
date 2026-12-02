@@ -30,15 +30,18 @@ type TelemetryContext struct {
 	IssueID         string `json:"issueId,omitempty"`
 	// TAPDID is the external requirement key; local IssueID may differ across imports.
 	TAPDID            string `json:"tapdId,omitempty"`
-	ResponsibleUserID int64 `json:"responsibleUserId,omitempty"`
+	ResponsibleUserID int64  `json:"responsibleUserId,omitempty"`
+	// ClarificationInput records which conclusion was included when dispatch froze the run input.
+	ClarificationInput *ClarificationInput `json:"clarificationInput,omitempty"`
 	// KnowledgeRefs optionally pins the running user's connector bindings for
 	// this SOP Run (nil = follow node KnowledgeRefs / role toggle).
 	KnowledgeRefs *[]KnowledgeRef `json:"knowledgeRefs,omitempty"`
 	// ExecutionMode and ExecutionRunnerID freeze the execution target when a
 	// run starts. Retries reconnect to this target instead of following a
 	// user's later default-runner changes.
-	ExecutionMode     string `json:"executionMode,omitempty"` // cloud, runner
-	ExecutionRunnerID string `json:"executionRunnerId,omitempty"`
+	ExecutionMode        string `json:"executionMode,omitempty"` // cloud, runner
+	ExecutionRunnerID    string `json:"executionRunnerId,omitempty"`
+	WorkflowRunnerPinned bool   `json:"workflowRunnerPinned,omitempty"`
 	// ExecutionPool records cloud-pool or automatic project assignment.
 	// A project-auto run without an ExecutionMode still awaits assignment.
 	ExecutionPool string `json:"executionPool,omitempty"`
@@ -54,10 +57,11 @@ type TelemetryContext struct {
 	// BotOriginID is the chat origin (bot_chat_origins) a top-level run was
 	// started from, stored with the run so that its first events already
 	// go back to that chat.
-	BotOriginID  string `json:"botOriginId,omitempty"`
-	RunID        string `json:"runId"`
-	ParentRunID  string `json:"parentRunId,omitempty"`
-	ParentNodeID string `json:"parentNodeId,omitempty"`
+	BotOriginID     string              `json:"botOriginId,omitempty"`
+	AssistantOrigin *AssistantRunOrigin `json:"assistantOrigin,omitempty"`
+	RunID           string              `json:"runId"`
+	ParentRunID     string              `json:"parentRunId,omitempty"`
+	ParentNodeID    string              `json:"parentNodeId,omitempty"`
 	// WorkspaceRunID names the run that owns the checkout, either a
 	// conversation workspace or the root LOOP in a nested run. Empty means
 	// this run owns its workspace.
@@ -87,6 +91,11 @@ type TelemetryContext struct {
 	EvolutionCanaryIDs []string `json:"evolutionCanaryIds,omitempty"`
 }
 
+type ClarificationInput struct {
+	Status   string `json:"status"` // included, not_ready, missing
+	Revision string `json:"revision,omitempty"`
+}
+
 type MetricPoint struct {
 	Name       string            `json:"name"`
 	Value      float64           `json:"value"`
@@ -97,6 +106,7 @@ type MetricPoint struct {
 
 type ToolObservation struct {
 	Name       string `json:"name"`
+	Command    string `json:"command,omitempty"` // Shell command detail, when available.
 	Operation  string `json:"operation,omitempty"`
 	CallID     string `json:"callId,omitempty"`
 	Success    *bool  `json:"success,omitempty"`

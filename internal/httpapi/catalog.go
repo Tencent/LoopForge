@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/engine"
 	"agentflow/internal/gitwork"
 	"agentflow/internal/repo"
 
@@ -44,7 +45,17 @@ func (h *catalogHandlers) canManageProjectRepositories(c *gin.Context, projectID
 
 func (h *catalogHandlers) repositories(c *gin.Context) {
 	if c.Request.Method == http.MethodGet {
-		c.JSON(200, domain.PublicRepositories(h.repo.Repositories()))
+		repos := h.repo.Repositories()
+		if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
+			visible := make([]domain.Repository, 0, len(repos))
+			for _, r := range repos {
+				if r.ProjectID == "" || allowedProjects[r.ProjectID] {
+					visible = append(visible, r)
+				}
+			}
+			repos = visible
+		}
+		c.JSON(200, domain.PublicRepositories(repos))
 		return
 	}
 	if c.Request.Method == http.MethodDelete {
@@ -75,8 +86,9 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 	}
 	var body struct {
 		domain.Repository
-		RepoURL string `json:"repoUrl"`
-		URL     string `json:"url"`
+		RepoURL            string  `json:"repoUrl"`
+		URL                string  `json:"url"`
+		PreferredSandboxID *string `json:"preferredSandboxId"`
 	}
 	if !decode(c, &body) {
 		return
@@ -99,6 +111,18 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 	}
 	if !h.canManageProjectRepositories(c, v.ProjectID) {
 		return
+	}
+	if body.PreferredSandboxID != nil {
+		v.PreferredSandboxID = strings.TrimSpace(*body.PreferredSandboxID)
+	} else if exists {
+		v.PreferredSandboxID = existing.PreferredSandboxID
+	}
+	if id := v.PreferredSandboxID; id != "" && (body.PreferredSandboxID != nil || v.ProjectID != existing.ProjectID) {
+		profile, err := h.repo.ConversationSandbox(v.ProjectID, id)
+		if err != nil || profile.Privileged {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "请选择本项目或共享的非特权沙箱"})
+			return
+		}
 	}
 	if v.WorkBranchNaming != nil {
 		naming, err := repo.NormalizeRepositoryWorkBranchNaming(*v.WorkBranchNaming)
@@ -329,6 +353,9 @@ func (h *catalogHandlers) repository(c *gin.Context) {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "repository not found"})
 		return
 	}
+	if !h.requireProjectReader(c, repository.ProjectID) {
+		return
+	}
 	c.JSON(http.StatusOK, domain.PublicRepository(repository))
 }
 
@@ -372,6 +399,10 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 				return
 			}
 			if !h.requireProjectWriter(c, v.ProjectID) {
+				return
+			}
+			v.ExecutionRunnerID = strings.TrimSpace(v.ExecutionRunnerID)
+			if !h.requireRunnerBinding(c, v.ProjectID, v.ExecutionRunnerID) {
 				return
 			}
 			if err := validateCatalogAgentExecutor(&v); err != nil {
@@ -503,6 +534,9 @@ func (h *catalogHandlers) agent(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid agent revision"})
 			return
 		}
+		if !h.requireRunnerBinding(c, current.ProjectID, restored.ExecutionRunnerID) {
+			return
+		}
 		if current.Shared && !restored.Shared && h.sharedScheduleReferences("agent", id) {
 			c.JSON(http.StatusConflict, map[string]string{"error": "该角色仍被共享任务引用，不能取消共享"})
 			return
@@ -577,6 +611,9 @@ func (h *catalogHandlers) agent(c *gin.Context) {
 			return
 		}
 		v.ID, v.Name = req.ID, req.Name
+		if v.ProjectID != targetProject {
+			v.ExecutionRunnerID = ""
+		}
 		v.ProjectID = targetProject
 		v.MCPServers = mcpServers
 		v.Shared = false
@@ -760,6 +797,9 @@ func (h *catalogHandlers) rules(c *gin.Context) {
 func (h *catalogHandlers) skills(c *gin.Context) {
 	if c.Request.Method == http.MethodGet {
 		items := h.repo.Skills()
+		if projects, restricted := h.visibleProjectIDSet(c.Request); restricted {
+			items = filterVisibleSkills(items, projects)
+		}
 		if projectID := strings.TrimSpace(c.Query("projectId")); projectID != "" {
 			items = filterOwnedByProject(items, projectID, func(item domain.SkillDefinition) string { return item.ProjectID })
 		}
@@ -795,15 +835,23 @@ func (h *catalogHandlers) skills(c *gin.Context) {
 			}
 			// Metadata updates preserve stored files and their source.
 			if ok {
+				// A SkillHub skill is read-only apart from sharing: its name and
+				// description come from the installed version.
+				if existing.Source != nil && existing.Source.Provider == "skillhub" && (v.Name != existing.Name || v.Description != existing.Description) {
+					c.JSON(http.StatusConflict, gin.H{"error": "来自 SkillHub 的技能只读，名称和描述随版本更新，不能直接修改"})
+					return
+				}
 				v.FileRefs = existing.FileRefs
 				v.Files = existing.Files
 				v.Content = existing.Content
 				v.Source = existing.Source
+				v.RuntimeName = existing.RuntimeName
 				respond(c, h.repo.PutSkill(v))
 				return
 			}
 			v.Files = nil
 			v.Source = nil
+			v.RuntimeName = ""
 			err := h.repo.CreateSkill(v)
 			if errors.Is(err, repo.ErrSkillExists) {
 				c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
@@ -812,6 +860,12 @@ func (h *catalogHandlers) skills(c *gin.Context) {
 			respond(c, err)
 		}
 	}
+}
+
+func filterVisibleSkills(skills []domain.SkillDefinition, projects map[string]bool) []domain.SkillDefinition {
+	return slices.DeleteFunc(skills, func(skill domain.SkillDefinition) bool {
+		return skill.ProjectID != "" && !skill.Shared && !projects[skill.ProjectID]
+	})
 }
 
 func (h *catalogHandlers) sharedAgentReferences(kind, id string) bool {
@@ -999,17 +1053,90 @@ func (h *catalogHandlers) sharedWorkflowUsesSandbox(id string) bool {
 	}
 	return false
 }
+
+type workflowCatalogEntry struct {
+	domain.WorkflowDefinition
+	SourceProjectName string `json:"sourceProjectName,omitempty"`
+}
+
+func workflowCatalogEntries(workflows []domain.WorkflowDefinition, projects []domain.Project) []workflowCatalogEntry {
+	projectNames := make(map[string]string, len(projects))
+	for _, project := range projects {
+		projectNames[project.ID] = project.Name
+	}
+	entries := make([]workflowCatalogEntry, 0, len(workflows))
+	for _, workflow := range workflows {
+		entry := workflowCatalogEntry{WorkflowDefinition: workflow}
+		if workflow.Shared && !workflow.Generic {
+			entry.SourceProjectName = projectNames[workflow.ProjectID]
+		}
+		entries = append(entries, entry)
+	}
+	return entries
+}
+
+func (h *catalogHandlers) workflowArchiveBlocker(id string) string {
+	for _, project := range h.repo.Projects() {
+		if project.WorkflowID == id {
+			return "该 LOOP 仍是项目默认流程，请先修改默认 LOOP"
+		}
+		for _, playbook := range project.Playbooks() {
+			for _, binding := range playbook.Bindings {
+				if binding.WorkflowID == id {
+					return "该 LOOP 仍被项目流程组合使用，请先解除绑定"
+				}
+			}
+		}
+	}
+	for _, issue := range h.repo.Issues() {
+		if issue.Status == "closed" {
+			continue
+		}
+		if issue.WorkflowID == id {
+			return "该 LOOP 仍被未关闭的需求使用，请先解除绑定"
+		}
+		for _, binding := range issue.SOPBindings {
+			if binding.WorkflowID == id {
+				return "该 LOOP 仍被未关闭的需求使用，请先解除绑定"
+			}
+		}
+	}
+	for _, workflow := range h.repo.Workflows() {
+		if workflow.ID == id || workflow.Status == "archived" {
+			continue
+		}
+		for _, node := range workflow.Nodes {
+			if node.Type == "sop" && node.SOPWorkflowID == id {
+				return "该 LOOP 仍被其他 LOOP 的节点引用，请先解除引用"
+			}
+		}
+	}
+	for _, job := range h.repo.ScheduleJobs() {
+		if job.Enabled && job.WorkflowID == id {
+			return "该 LOOP 仍有启用的自动派发，请先更新触发配置"
+		}
+	}
+	if h.sharedScheduleReferences("sop", id) {
+		return "该 LOOP 仍被共享任务引用"
+	}
+	return ""
+}
+
 func (h *catalogHandlers) workflows(c *gin.Context) {
 	if c.Request.Method == http.MethodGet {
 		projectID := strings.TrimSpace(c.Query("projectId"))
 		needle := strings.ToLower(strings.TrimSpace(c.Query("q")))
 		all := h.repo.Workflows()
-		if projectID == "" && needle == "" {
-			c.JSON(200, all)
+		allowedProjects, restricted := h.visibleProjectIDSet(c.Request)
+		if !restricted && projectID == "" && needle == "" {
+			c.JSON(200, workflowCatalogEntries(all, h.repo.Projects()))
 			return
 		}
 		out := make([]domain.WorkflowDefinition, 0, len(all))
 		for _, wf := range all {
+			if !h.workflowVisible(wf, allowedProjects, restricted) {
+				continue
+			}
 			if projectID != "" && wf.ProjectID != projectID && !wf.Generic {
 				continue
 			}
@@ -1018,12 +1145,13 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 			}
 			out = append(out, wf)
 		}
-		c.JSON(200, out)
+		c.JSON(200, workflowCatalogEntries(out, h.repo.Projects()))
 		return
 	}
 	if c.Request.Method == http.MethodPut {
 		var v domain.WorkflowDefinition
 		if decode(c, &v) && v.ID != "" {
+			v.Sharing = nil
 			needsNotificationAccess := len(v.Notifications) > 0
 			for _, node := range v.Nodes {
 				if len(node.Notifications) > 0 {
@@ -1055,6 +1183,19 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 			if !h.requireProjectWriter(c, v.ProjectID, previousProjectID) {
 				return
 			}
+			if v.Status == "archived" {
+				previous, exists := h.repo.Workflow(v.ID)
+				if exists && previous.Generic {
+					c.JSON(http.StatusConflict, gin.H{"error": "平台通用模板不能归档"})
+					return
+				}
+				if !exists || previous.Status != "archived" {
+					if reason := h.workflowArchiveBlocker(v.ID); reason != "" {
+						c.JSON(http.StatusConflict, gin.H{"error": reason})
+						return
+					}
+				}
+			}
 			if previous, exists := h.repo.Workflow(v.ID); exists && previous.Shared && !v.Shared && h.sharedScheduleReferences("sop", v.ID) {
 				c.JSON(http.StatusConflict, map[string]string{"error": "该 LOOP 仍被共享任务引用，不能取消共享"})
 				return
@@ -1078,7 +1219,19 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
 			}
-			if !h.validateWorkflowProjectCredentials(c, v) {
+			engine.NormalizeWorkflowRoutingEdgeIDs(&v)
+			if err := engine.ValidateWorkflowRoutingWithStore(h.repo, v); err != nil {
+				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+			// The built-in baseline-align LOOP reworks its resolver in place.
+			if v.ID != engine.BaselineAlignWorkflowID {
+				if err := domain.ValidateWorkflowRejectTargets(v); err != nil {
+					c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+					return
+				}
+			}
+			if !h.validateWorkflowProjectCredentials(c, v) || !h.validateWorkflowRunnerBindings(c, v) || !h.validateWorkflowApprovers(c, v) {
 				return
 			}
 			if _, generic := h.repo.GenericTemplateByWorkflow(v.ID); generic {
@@ -1129,6 +1282,17 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 					c.JSON(http.StatusConflict, map[string]string{"error": fmt.Sprintf("workflow %s not found", v.ID)})
 					return
 				}
+			} else {
+				v.SourceTemplateVersion = 0
+			}
+			if v.Shared {
+				if user, ok := h.requestUser(c.Request, true); ok {
+					name := strings.TrimSpace(user.ChineseName)
+					if name == "" {
+						name = user.LoginName
+					}
+					v.Sharing = &domain.WorkflowSharing{By: name}
+				}
 			}
 			if err := h.repo.PutWorkflow(v); err != nil {
 				respondWorkflowSaveError(c, err)
@@ -1176,6 +1340,9 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 		c.JSON(404, map[string]string{"error": "workflow not found"})
 		return
 	}
+	if (c.Request.Method == http.MethodGet || c.FullPath() == "/api/workflows/:id/clone") && !v.Generic && !v.Shared && !h.requireProjectReader(c, v.ProjectID) {
+		return
+	}
 	if c.Request.Method != http.MethodGet && workflowHasNotifications(v) && !h.notifications.access(c, v.ProjectID, true) {
 		return
 	}
@@ -1185,7 +1352,13 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 	switch c.FullPath() {
 	case "/api/workflows/:id":
 		if c.Request.Method == http.MethodGet {
-			c.JSON(200, v)
+			entry := workflowCatalogEntry{WorkflowDefinition: v}
+			if v.Shared && !v.Generic {
+				if source, ok := h.repo.Project(v.ProjectID); ok && source.ArchivedAt == nil {
+					entry.SourceProjectName = source.Name
+				}
+			}
+			c.JSON(200, entry)
 			return
 		}
 		if v.Generic {
@@ -1238,7 +1411,7 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 		if workflowHasNotifications(restored) && !h.notifications.access(c, v.ProjectID, true) {
 			return
 		}
-		if !h.validateWorkflowProjectCredentials(c, restored) {
+		if !h.validateWorkflowProjectCredentials(c, restored) || !h.validateWorkflowRunnerBindings(c, restored) || !h.validateWorkflowApprovers(c, restored) {
 			return
 		}
 		if v.Shared && !restored.Shared && h.sharedScheduleReferences("sop", id) {
@@ -1288,6 +1461,9 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 		if !decode(c, &agent) {
 			return
 		}
+		if !h.requireRunnerBinding(c, "", strings.TrimSpace(agent.ExecutionRunnerID)) {
+			return
+		}
 		if err := validateCatalogAgentExecutor(&agent); err != nil {
 			c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
@@ -1307,8 +1483,18 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 		}
 		c.JSON(200, saved)
 	case "/api/workflows/:id/publish":
-		if !h.validateWorkflowProjectCredentials(c, v) {
+		if v.Status == "archived" {
+			c.JSON(http.StatusConflict, gin.H{"error": "请先恢复已归档的 LOOP"})
 			return
+		}
+		if !h.validateWorkflowProjectCredentials(c, v) || !h.validateWorkflowApprovers(c, v) {
+			return
+		}
+		if v.ID != engine.BaselineAlignWorkflowID {
+			if err := domain.ValidateWorkflowRejectTargets(v); err != nil {
+				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
 		}
 		if v.Generic {
 			if !h.isPlatformAdmin(c.Request) {
@@ -1382,6 +1568,12 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 			return
 		}
 		v.ID, v.Name, v.Owner = req.ID, req.Name, req.Owner
+		if v.ProjectID != req.ProjectID {
+			for i := range v.Nodes {
+				v.Nodes[i].ExecutionRunnerID = ""
+				v.Nodes[i].Approval.UserIDs = nil
+			}
+		}
 		v.ProjectID = req.ProjectID
 		v.Shared = false
 		v.ProjectCredentialIDs = nil

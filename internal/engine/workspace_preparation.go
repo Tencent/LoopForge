@@ -34,6 +34,12 @@ func (e *Engine) workspaceSandboxProfile(run domain.Run) (domain.SandboxProfile,
 	return spec.Profile, sandboxResourcesFromSnapshot(spec), nil
 }
 
+// RunUsesNativeSandbox uses the same frozen sandbox as workspace execution.
+func (e *Engine) RunUsesNativeSandbox(run domain.Run) bool {
+	profile, _, err := e.workspaceSandboxProfile(run)
+	return err == nil && runtime.NativeSandboxDriver(profile.Driver)
+}
+
 // acquireConversationEnvironment does not acquire or steal the LOOP scheduler
 // lease. The workspace-use lease fences cleanup; the sandbox's workspace flock
 // fences another process. An active local scheduler shares its existing handle.
@@ -176,7 +182,7 @@ func (e *Engine) preparedWorkspaceRequest(run domain.Run, request domain.RunnerW
 	request.TerminalGitHTTPCredentials = nil
 	terminalOpen := request.Operation == domain.RunnerWorkspaceOperationTerminal && request.Terminal != nil && request.Terminal.Operation == "open"
 	if runnerID != "" && (request.Operation == domain.RunnerWorkspaceOperationPrepare || terminalOpen) {
-		invocation.GitHTTPCredentials = runner.FilterGitHTTPCredentials(credentials.GitHTTPCredentials)
+		invocation.SetGitExecutionCredentials(runner.FilterGitHTTPCredentials(credentials.GitHTTPCredentials))
 		if len(invocation.GitSSHRemotes()) > 0 {
 			invocation.GitSSHKeys = credentials.GitSSHKeys
 		}
@@ -385,7 +391,7 @@ func (e *Engine) WorkspaceTerminalGitCredentials(ctx context.Context, run domain
 		return runtime.TerminalGitCredentials{}
 	}
 	return runtime.TerminalGitCredentials{
-		HTTPS:   e.repo.GitHTTPCredentialSecrets(ctx, actorID),
+		HTTPS:   RunGitHTTPCredentials(ctx, e.repo, run, actorID),
 		SSHKeys: e.repo.GitSSHKeysForRemotes(actorID, sshRepositoryURLs(run.RepositoryContexts())),
 	}
 }

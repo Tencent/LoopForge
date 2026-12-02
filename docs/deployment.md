@@ -36,9 +36,11 @@ Use `AGENTFLOW_MYSQL_DSN` for your own MySQL deployment. A fresh account command
 ## Choosing an executor
 
 - The model pickers for requirement clarification, Bot replies, LOOP notification reports, run evaluation, and scheduled AI tasks accept models from the supported CLIs. API clients can send `codex:<model>`, `claude-code:<model>` or another CLI-prefixed model ID. Legacy bare model IDs remain CodeBuddy IDs. An omitted model or bare `default` uses the execution account's personal default when available. The existing CodeBuddy default takes precedence in the fallback order. A concrete model is passed unchanged to its CLI.
+- A new chat can also resolve a bare model ID that appears in exactly one configured personal CLI catalog when no personal or permitted shared CodeBuddy selection applies. Passing the CLI explicitly avoids ambiguity. Asset evolution proposals use the requester's personal CLI credentials. LOOP optimization can use an allowed shared CodeBuddy model when the selection permits it.
 - In **Personal configuration**, add Git credentials for each repository host and executor credentials for each CLI you use. Git selects credentials by the repository protocol, host, and port. The first configured executor becomes the personal default. You can change it and choose a default model, reasoning effort, and chat approval mode. CodeBuddy accepts an optional Base URL alongside its network environment. Leave the URL blank to use the environment's official endpoint. A custom CodeBuddy URL on a remote execution machine requires Runner 0.11.2 or later.
 - Clarification uses the assignee's credentials, falling back to the project owner when unassigned. Bot replies use the bound sender, reports use the responsible account on the run, and evaluation uses the requesting account. Assisted approval uses the turn's CLI and selected model.
-- LOOP roles and static previews can each select a CLI. CodeBuddy remains the default for newly created roles and static previews. To use a built-in template with another CLI, copy it into a project and update its roles, or edit the template as a platform administrator.
+- LOOP roles and static previews can each select a CLI. Built-in delivery templates and unpinned roles inherit the responsible user's executor. Older roles and previews with a concrete model but no executor retain their CodeBuddy interpretation.
+- In the personal Codex model catalog, set a context size in tokens for a custom model that requires it. A blank field uses Codex's default. The setting applies to personal API-key executions of that model.
 - Set `AGENTFLOW_BASELINE_ALIGN_EXECUTOR=codex` on the platform to run the scheduled baseline conflict resolver with Codex. The setting takes a built-in executor ID, including `claude` for Claude Code. The resolver defaults to CodeBuddy when this setting is empty. New runs record the configured executor in their snapshot.
 - To omit CodeBuddy from a source build, pass `--build-arg CODEBUDDY_PACKAGE=` to Docker or prefix the development Compose build with `CODEBUDDY_PACKAGE=`. Use that image as `AGENTFLOW_ISOLATED_IMAGE` for platform sandboxes. Without a shared image, set `AGENTFLOW_SKIP_CODEBUDDY_INSTALL=1` for the built-in fallback Dockerfile. Custom Dockerfiles manage their own packages. With that flag the default managed CLI list also omits CodeBuddy. Set `AGENTFLOW_MANAGED_CLIS` to manage an explicit list of providers.
 - Tracker MCP authentication uses explicit catalog headers or the deployment's `AGENTFLOW_MCP_TOKEN`. Project-scoped trackers use their own MCP authorization headers.
@@ -46,6 +48,8 @@ Use `AGENTFLOW_MYSQL_DSN` for your own MySQL deployment. A fresh account command
 - Set `AGENTFLOW_TAPD_HOST` to a deployment-specific TAPD web host when needed. Generated TAPD work item links use `www.tapd.cn` by default.
 
 ## Container installation
+
+For a single-machine evaluation, start with 2 vCPUs, 4 GiB RAM and 20 GiB of free disk for the platform, database and a small checkout. Start with 4 vCPUs and 8 GiB RAM if the same host will run Docker sandboxes and Chromium. These are planning estimates. Size production hosts based on simultaneous executions, checkout size and artifact retention, and attach more execution machines as needed. The Compose installer supports Linux x86_64 and arm64 and Docker Desktop on macOS.
 
 ```bash
 ./start.sh                        # install or start in the background (same as bash scripts/install.sh)
@@ -61,6 +65,8 @@ MIRROR=ghcr.nju.edu.cn ./start.sh # force that host instead of the speed test
 
 The installer checks Docker, Compose, Python 3 and curl. It offers to install missing Python/curl packages using apt, dnf or yum on Linux (Homebrew on macOS), Docker using its official installer, and the missing Linux x86_64/arm64 Compose plugin using the pinned official release with SHA-256 verification. A plugin is installed for the active Docker user, or system-wide when Docker requires sudo. macOS Compose comes from Docker Desktop. Set `LOOPFORGE_YES=1` to accept installation prompts; internet access and package-manager/administrator permissions are still required. The installer generates `.env` with unique secrets, pulls and starts the containers, installs the observability columns and applies `migrations/seed/*.sql`. It is safe to re-run. Set `AGENTFLOW_HTTP_PORT` or `LOOPFORGE_MYSQL_PORT` in the environment before the first run (or edit `.env` later) when the default ports are taken.
 
+New installations save generated secrets, data paths and explicit overrides in `.env`. Compose supplies default ports, the bind address and the pinned image. Manage the external address and privileged execution settings in **Platform administration**.
+
 Run it as the installation owner, including an ordinary Linux user. If that user cannot access Docker directly, the installer validates sudo and uses `sudo -n docker` consistently for Compose, schema installation and seeds. Before each operation it checks whether sudo credentials expired during a long build, prompting again in a terminal or failing with instructions in unattended mode. It does not require adding the user to the Docker group or logging out. For unattended installations run `sudo -v` first; `LOOPFORGE_YES=1` accepts installation prompts but does not bypass operating-system permissions. Without sudo or Docker access it fails immediately with instructions. Rootless Docker uses its active context's Unix socket; remote Docker contexts need a separately configured deployment because sandbox workspaces are local bind mounts.
 
 `compose.yaml` is the published-image stack and never builds: `./start.sh`, `scripts/install.sh` and a plain `docker compose --profile platform up` all pull the GHCR release pinned there (currently `ghcr.io/tencent/loopforge:0.4.3`). The pin matches the checkout's migrations and seeds, so check out a release tag when you install. Set `LOOPFORGE_IMAGE` (for example to an `@sha256:` digest) only to override it; a value saved in `.env` takes precedence over later pin changes.
@@ -74,7 +80,11 @@ git fetch --tags && git checkout vX.Y.Z
 
 The new `compose.yaml` brings the image pin and any new platform settings together, and `./start.sh pull` recreates the platform container when either changes. A source build from `./start.sh dev` is not rebuilt by `./start.sh pull`; run `./start.sh dev` again after updating the checkout. Running `./start.sh pull` alone keeps the pinned version. With `LOOPFORGE_IMAGE` saved in `.env`, change it to the checked-out release as well; a newer image with an older `compose.yaml` can miss settings that release needs.
 
+The profile menu shows the installed version and build date when available. By default, a platform administrator visiting Studio triggers a background check of public release metadata on `api.github.com` for tagged builds. The request sends no credentials. Each instance caches successful checks for six hours and retries failed checks after fifteen minutes. Offline installations skip the check. Set `LOOPFORGE_RELEASE_CHECK=0` in `.env` to disable it. The update notice links to the release and upgrade instructions.
+
 Where `ghcr.io` downloads stall, `./start.sh` and `./start.sh pull` time `ghcr.io` against [ghcr.nju.edu.cn](https://doc.nju.edu.cn/books/e1654/page/ghcr). Nanjing is used only when its manifest digest matches the digest just read from ghcr.io; that digest is what gets pulled, then tagged back to the name in `compose.yaml`, which trusts that host. A missing official digest, a mismatch, or a failed mirror pull stays on `ghcr.io`. `MIRROR=ghcr.io` forces the upstream registry; any other `MIRROR` host forces that registry, skips the speed test, and does not fall back. The choice is not written to `.env`. The pull policy stays `missing` on install, so a local image is kept and is not timed again; `./start.sh pull` times the registries and refreshes from the winner. The GitHub Release records the image digest; `docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/tencent/loopforge:<pin>` should show the same digest after `@`. Docker's `registry-mirrors` setting, including `https://docker.nju.edu.cn`, only applies to Docker Hub and cannot be used as `MIRROR`. A `LOOPFORGE_IMAGE` value that is not a `ghcr.io` name:tag is left unchanged.
+
+Online installs and upgrades also prefetch the enabled release browser sidecar before starting the platform. A tagged `ghcr.io` sidecar follows the same `MIRROR` policy and is tagged locally under its configured name. If a direct pull fails, the platform starts and retries the pull when the browser is first used. Set `AGENTFLOW_BROWSER_IMAGE` to use a different sidecar or `AGENTFLOW_BROWSER=off` to skip the browser.
 
 ```bash
 ./start.sh
@@ -84,6 +94,35 @@ MIRROR=ghcr.nju.edu.cn ./start.sh pull
 
 `./start.sh dev` (or `LOOPFORGE_BUILD_FROM_SOURCE=1 bash scripts/install.sh`) builds this checkout as `loopforge-platform:local` from `compose.dev.yaml`. It saves `COMPOSE_FILE=compose.yaml:compose.dev.yaml` in `.env`, so later runs and plain `docker compose` commands keep using the source build until `./start.sh release`. Source builds reuse npm, Go module and Go compiler caches.
 
+### Offline installation and private registries
+
+Check out the same platform release on a connected machine and the target. Use Docker daemons of the same CPU architecture. On the connected machine, create a portable archive with the platform image, MySQL image and the release browser sidecar where available.
+
+```bash
+./start.sh export-images loopforge-images.tar
+```
+
+Transfer the archive and the release source checkout, including Compose, install scripts and migrations. On the target, provision Docker, Compose and Python 3 first. Then load the archive and start the platform.
+
+```bash
+./start.sh load-images loopforge-images.tar
+LOOPFORGE_OFFLINE=1 ./start.sh
+```
+
+The target creates its own credentials and database. To upgrade, repeat the export and load for the desired release, update the target checkout and any image overrides, apply the release's required manual SQL migrations, and run `./start.sh pull`. Setting `LOOPFORGE_OFFLINE=1` is saved in `.env`. Both installation and upgrade verify the required images before starting the stack and skip registry pulls in this mode. Set it to `0` to resume online operation.
+
+For a private registry, mirror the matching platform, MySQL and browser images and set their tagged references in `.env` using `LOOPFORGE_IMAGE`, `LOOPFORGE_MYSQL_IMAGE`, and `AGENTFLOW_BROWSER_IMAGE`. Older platform releases without a published browser image need a separately built sidecar, or `AGENTFLOW_BROWSER=off`. Prepare images and packages for optional CLIs, custom Dockerfiles and stdio MCPs in advance. In private deployments, use models, repositories and MCP services that the selected execution machine can reach.
+
+### Reusing checkout and image preparation
+
+The Docker sandbox reuses images for identical Dockerfiles and build-context files. Host-side Git preparation for new runs uses a private repository cache where available. Each checkout authenticates to its remote and is independent of the cache after preparation. Repository settings can select a preferred sandbox for LOOPs configured to choose a sandbox automatically. All repositories in one run share that run’s sandbox.
+
+Set `AGENTFLOW_WORKSPACE_IDLE_TIMEOUT` to a Go duration such as `4h` when eligible workspaces should stay available longer between runs. The default is `1h`. Keep this setting consistent across API and worker instances. Checkpoint restores still recreate dependencies excluded from the checkpoint archive.
+
+Enable **Keep dependency download cache** on a platform-hosted Docker sandbox profile to let the same run reuse package downloads when its workspace is restored on the same host. The cache belongs to that workspace, sandbox profile and Docker image. npm, pnpm, Yarn Berry, pip and Go can use it through their cache settings. Yarn Berry uses the mount for its global cache or download mirror and honors the project's local cache settings, including committed zero-install cache files. Environment setup runs again when Docker recreates the sandbox and can reinstall dependencies from the cached downloads. Caches live beside the workspaces and final cleanup removes them. Abandoned caches become eligible for removal after seven days. Runner-hosted tasks, remote Docker daemons, privileged, read-only and offline sandboxes, and containers with a configured storage limit use normal package downloads.
+
+### Access and release publishing
+
 Pushing a `vX.Y.Z` tag on `main` runs the `release` workflow once the `platform` workflow has passed on that commit. The tagged `compose.yaml` must already pin `loopforge:X.Y.Z`. It publishes `ghcr.io/<owner>/loopforge` as `X.Y.Z`, `X.Y`, `latest` and `sha-<commit>`, smoke-tests the pushed digest with `./start.sh`, and creates the GitHub Release. Forks publish under their own owner; set the GHCR package visibility/access for your team before distributing the image. Images are pulled only when missing by default; use an immutable tag/digest, or set `LOOPFORGE_PULL_POLICY=always` when updating a mutable tag. Existing `.env` values take precedence; change the saved image or URL there when updating an installation. Compose waits for the API's health check with a bounded timeout before installing schema extensions and seeds.
 
 On a password-only installation, open the platform and create the first account in the browser. If no administrator is configured, the login page offers this setup step and grants the account platform administration.
@@ -91,6 +130,10 @@ On a password-only installation, open the platform and create the first account 
 During initial setup, restrict the cloud security group or firewall to the operator's IP. Do not expose the first-account setup page to arbitrary Internet clients before the administrator account has been created.
 
 The platform listens on `LOOPFORGE_BIND`, `0.0.0.0` by default, without prompting for an access URL. The installer prints the public, LAN and local addresses; on Tencent Cloud, Alibaba Cloud, AWS, GCP and Azure it reads the public IP from the provider's link-local metadata service, and elsewhere behind NAT you open the public IP yourself. `LOOPFORGE_PUBLIC_URL` is optional and only changes the printed address. Allow the HTTP port in the cloud security group/firewall, or use an HTTPS reverse proxy. Existing `.env` files are preserved; older installations without a bind setting now also listen on `0.0.0.0`. Local-only installations can set `LOOPFORGE_BIND=127.0.0.1`. Proxy WebSocket and streaming requests. Set `AGENTFLOW_SECURE_COOKIES=true` when HTTPS terminates at the proxy. Keep `AGENTFLOW_SESSION_SECRET` stable across API instances and restarts.
+
+For team access over a LAN or VPN, use the installer’s LAN URL and set **Platform administration → External address** to the same address if bots and runners need to link back. For one operator on a server reachable by SSH, bind LoopForge to loopback and forward the port with `ssh -N -L 8090:127.0.0.1:8090 user@server`, then visit `http://127.0.0.1:8090` on the operator’s own machine. For Internet access, configure an HTTPS ingress for the deployment and use its address in platform settings.
+
+The installer generates the required secrets and port defaults. Set project repositories and credentials, CLI models, the platform public address, and notification bots through their respective settings pages. Use `.env` for deployment-level infrastructure and optional compatibility overrides.
 
 Enterprise authentication gateways can sign users in by header with `AGENTFLOW_TRUST_IDENTITY_HEADERS=true`. This option is off by default. The API then accepts `Staffname` / `x-staff-name` only from a loopback peer, and only when it can tell the request came from the gateway:
 
@@ -111,7 +154,7 @@ The platform exposes a built-in default sandbox (`generic-docker`, built from it
 
 `native` sandboxes use the execution machine's toolchains and the configured environment variables. For native LOOP checkouts, the host refreshes a private per-repository cache using the checkout's Git credentials and copies objects into each working tree. Docker sandboxes clone directly from the remote. The Compose platform image has no bwrap, so run native work on Runners or a natively installed platform. See [conversation workspaces](conversation-workspaces.md#仓库缓存). Migration `041_native_sandbox_inline_assets.sql` converts local profiles to native, preserves ordinary environment variables, and moves LOOPs relying on the old default to `generic-docker`.
 
-For native services running as an ordinary host user, default/root Docker images run with that service user's UID/GID so private workspaces remain accessible without relaxing their permissions or adding capabilities. Images that explicitly select a non-root user retain that identity; operators must arrange compatible bind-mount ownership for those images.
+For native services running as an ordinary host user, default/root Docker images run with that service user's UID/GID so private workspaces remain accessible without relaxing their permissions or adding capabilities. On macOS, LoopForge adds a read-only passwd entry when the image lacks an account for the mapped UID. Images that explicitly select a non-root user retain that identity. Operators must arrange compatible bind-mount ownership for those images.
 
 The Compose deployment mounts the host Docker socket into the platform container so built-in AI LOOPs run out of the box. `AGENTFLOW_ISOLATED_IMAGE` points to the installed platform image: default sandboxes start separate sibling containers from that same image, with no second CLI download or image build. They do not mount the Docker socket. Custom Dockerfiles still build and cache their own images. The run workspace is mounted at `/workspace` on the Compose network. Because bind mounts are resolved by the host Docker daemon, `LOOPFORGE_DATA_DIR` (written to `.env` by `scripts/configure.sh`, default `./.data`) is mounted into the platform container at the same absolute path; workspaces and CLI state live under it. Native conversation workspaces bind-mount their conversation roots the same way, so `compose.yaml` sets `AGENTFLOW_CONVERSATION_DIR` to `${LOOPFORGE_DATA_DIR}/conversations`. Conversation workspaces in a Compose deployment use Docker sandboxes: the native (bwrap) sandbox needs user and PID namespaces, which the unprivileged platform container cannot create, and the image does not ship bubblewrap. Use a native installation or a connected execution machine for native sandboxes. Attachments and other per-user assistant state stay in `AGENTFLOW_ASSISTANT_SESSION_DIR` (`/data/assistant` in the `platform-data` volume), which is never mounted into a workspace. A platform container whose `AGENTFLOW_CONVERSATION_DIR` is unset keeps conversation roots there too, and opening a conversation workspace then fails with `mkdirat ... read-only file system`.
 
@@ -127,10 +170,11 @@ Enable this setting on machines whose users are trusted to run privileged worklo
 
 ### Docker sandbox resource limits
 
-Set CPU and memory limits under **Advanced settings** in a Docker sandbox's
-configuration. Each new run or conversation workspace records those settings in
-its sandbox snapshot. To use profile limits on a remote execution machine,
-upgrade it to Runner 0.12.6 or later.
+Set CPU, memory, and storage limits under **Advanced settings** in a Docker
+sandbox's configuration. Each new run or conversation workspace records those
+settings in its sandbox snapshot. CPU and memory profile limits require Runner
+0.12.6 or later. Storage quotas on a remote execution machine require a Runner
+build that supports `storageMiB`.
 
 Set machine-wide caps in the environment of each platform process or Runner
 that starts Docker sandboxes. With the published Compose stack, set these
@@ -143,14 +187,53 @@ daemon's default.
 |---|---|
 | `AGENTFLOW_DOCKER_SANDBOX_CPU_MILLICORES` | CPU bandwidth. `1000` is one CPU. The minimum enabled value is `10`. |
 | `AGENTFLOW_DOCKER_SANDBOX_MEMORY_MIB` | Memory in MiB. The minimum enabled value is `6`. Swap follows the Docker daemon's policy. |
+| `AGENTFLOW_DOCKER_SANDBOX_STORAGE_MIB` | Container writable layer in MiB. The minimum enabled value is `1`. |
 | `AGENTFLOW_DOCKER_SANDBOX_PIDS` | Total tasks, including threads. |
 
-Docker applies the budget to the whole workspace container, including terminal
-sessions and later `docker exec` commands. When a container's effective limits change,
-LoopForge replaces the container the next time it opens the sandbox. The bind
-mounted checkout survives. The daemon must support the requested controllers.
+Docker applies CPU, memory, and PID limits to the whole workspace container,
+including terminal sessions and later `docker exec` commands. The daemon must
+support the requested controllers. When a container's configured limits change,
+LoopForge replaces it the next time it opens the sandbox. The bind-mounted
+checkout survives.
+
+Storage quotas use [Docker's size option](https://docs.docker.com/reference/cli/docker/container/run/#storage-opt)
+for the writable layer. The bind-mounted `/workspace` uses the host file
+system's quota policy. With `overlay2`, the Docker data directory must be on XFS
+mounted with `pquota`. LoopForge logs and skips the quota when the storage
+driver or file system lacks quota support or when Docker uses the containerd
+image store. Other creation errors are reported normally.
 
 Image builds and browser sidecars run separately from the workspace container.
+
+`AGENTFLOW_DOCKER_SANDBOX_MAX_COUNT` caps the number of workspace and isolated
+verification containers on a Docker daemon. The count includes created, running
+and paused containers, including workspaces retained for a failed run. Stopped
+containers do not count. Existing containers can be reused at capacity. A new
+allocation fails the step with a message that the machine is full; retry it after
+other runs finish or release their workspaces. Leave the setting empty or set it to `0` to
+disable the cap. Configure the same cap and `AGENTFLOW_DOCKER_SANDBOX_LOCK_DIR`
+for each LoopForge process that uses the daemon. The lock directory must be
+shared by those processes. Native installs default to `loopforge-docker` under
+the system temporary directory. Compose defaults to `workspaces/.locks` under
+the shared data directory.
+
+### Run artifact storage
+
+Set `AGENTFLOW_ARTIFACT_S3_BUCKET` and `AWS_REGION` to store new run artifacts
+over 1 MiB in a private S3 bucket. Set `AGENTFLOW_ARTIFACT_S3_ENDPOINT` for an
+S3-compatible service that uses path-style addressing, such as MinIO.
+`AGENTFLOW_ARTIFACT_S3_PREFIX` defaults to `loopforge-artifacts`. The SDK uses
+its standard credentials chain. With Compose, `AWS_ACCESS_KEY_ID`,
+`AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` can be supplied in the deployment
+environment. Grant the platform permission to put, get and delete objects under
+the configured prefix.
+
+Configure the same bucket and prefix for all processes using the same database.
+Run permissions still govern uploads and downloads. MySQL keeps each file's
+metadata, previously saved files and new files up to 1 MiB. The run's existing
+per-file size limit remains in effect. When a run is deleted, LoopForge records
+its objects for asynchronous cleanup. Keep the bucket configuration available
+until any stored files and outstanding cleanup records have been migrated.
 
 ### Slow networks: clone and image build limits
 
@@ -196,7 +279,7 @@ Use Git SSH for GitLab.com, self-managed GitLab, Gitea, Gogs, GitHub, and other 
 
    If the database registry is unavailable, the platform logs the error and continues using the deployment file and built-in GitHub keys. Runner-local keys remain available under the same precedence rules. An unreadable configured `known_hosts` file still blocks Git SSH operations because it can carry revocations. The administration list marks invalid entries for removal, and an entry with a valid hostname can be repaired in place. Invalid entries contribute no trusted keys.
 
-   Install Git and the OpenSSH client on execution machines and in custom sandbox images. Docker sandbox commands need the sandbox and execution process to share the Linux kernel for the signing agent socket. With a Docker VM separate from a native runner, use managed checkout and delivery, or use a native sandbox for interactive Git commands.
+   Install Git and the OpenSSH client on execution machines and in custom sandbox images. A macOS Runner forwards signing requests over the Docker exec connection to a temporary socket inside the container. The private key stays in Runner memory. Use the Linux Runner helper from the same build as the macOS Runner. The normal Runner installation syncs the helper from the platform. Source builds can point `AGENTFLOW_RUNNER_BINARY` at the matching Linux helper using the `{os}` and `{arch}` placeholders. On Linux, Docker sandbox commands use a shared socket when the Runner and Docker daemon share the same kernel.
 3. Generate dedicated SSH keys with no passphrase for unattended execution. Add each public key to your hosting account and grant access to the repositories it needs. Grant write access if the run must push. Under **Personal settings → Git SSH keys**, add one private key per SSH host, such as `gitlab.com` or `git.example.org:2222`. An omitted port means 22. Edit that host's entry to replace its key.
 
 Repositories automatically use the current user's key for their SSH host and port; repositories on the same host and port share that key. The repository form only shows a red warning when that host has no personal key. This reminder does not block saving the repository or completing setup; credentials and host trust can be configured before the first Git operation. There is no repository-specific or default fallback key. Checkout and LOOP execution use the responsible user's keys. Conversation submission and the workspace terminal use the requesting user's keys. The temporary signing agent closes when the command or terminal ends. A terminal's agent never lives in the shared workspace: with the `bwrap` driver it sits in a private directory bound only into that terminal, and with the `local` driver (no isolation) it stays outside the workspace in a 0700 directory. Docker and seatbelt workspaces share one filesystem view among all their processes, so their terminals get no personal SSH key; push from there with the platform's submit action. `git@github.com:` and `ssh://git@github.com/` addresses are saved as GitHub repositories (HTTPS + token, automatic pull requests) unless `provider` is explicitly `ssh`. To rotate a key, replace it in settings and revoke the old public key at the host.
@@ -223,6 +306,8 @@ On a password-only installation, the first browser account becomes the platform 
 
 Platform administrators create accounts under **Platform administration → Member accounts** (平台管理 → 成员账号): enter a login name and an initial password, optionally grant administration, and hand the password to the teammate. The same page lists every account and resets the password of a password account; accounts that sign in through GitHub or a gateway cannot be given a password there. New accounts join the welcome project, like self sign-ups.
 
+When someone leaves, **Disable** (停用) their account on the same page. A disabled account cannot sign in by any method, and its existing browser sessions and API tokens stop working immediately. Nothing is deleted: **Enable** (启用) restores access, with the same password for a password account. Administrators cannot disable their own account or the last administrator who can still sign in. Without a browser, run `loopforge-account -user alice -disable` (or `-enable`); it reads no password. Apply `migrations/050_user_disabled.sql` on external MySQL, or let startup add the two columns.
+
 LoopForge assumes a trusted team. Every signed-in account can list all projects, requirements and runs. Project settings and repositories can be changed only by the project owner or a platform administrator, and personal credentials only by their owner. Do not use one installation to separate untrusted tenants.
 
 Without a browser, export the `.env` values for a native installation and run the explicit account command:
@@ -234,13 +319,19 @@ printf '%s\n' "$account_password" | go run ./cmd/loopforge-account -user alice
 unset account_password
 ```
 
-Use `-admin` only when granting platform administration. Running the command again rotates that account's password. Password hashes use bcrypt. Browser sessions use signed HttpOnly, SameSite cookies and expire after seven days. No named person receives an implicit administrator role; additional administrators can be managed through the existing platform administration UI.
+Use `-admin` only when granting platform administration. Running the command again rotates that account's password. `-disable` and `-enable` change only whether an existing account can sign in. Password hashes use bcrypt. Browser sessions use signed HttpOnly, SameSite cookies and expire after seven days. No named person receives an implicit administrator role; additional administrators can be managed through the existing platform administration UI.
 
 ## Workers and runners
 
 The upstream process roles remain `-role api`, `-role worker` and `-role all`. API and worker instances must share the MySQL database and configuration appropriate to their deployment. Set `AGENTFLOW_CONTROL_TOKEN`, `AGENTFLOW_CONTROL_URL` and `AGENTFLOW_WORKER_URL` when separating control and execution. Set `AGENTFLOW_PLATFORM_MCP_URL` to the actual platform URL reachable from execution containers.
 
 Personal runners are connected from the execution-machine page with a short-lived binding code. The installer is served at `/runners/install.sh`. `AGENTFLOW_RUNNER_BINARY` can point to binaries with `{os}` and `{arch}` substitutions. Container images bundle Linux/macOS amd64/arm64 runner and gate binaries. Native source installations can build on demand with Go.
+
+In **Execution machines → Connect a new machine**, enter an absolute workspace root to include `--workspace` in the connection command. The installer saves the initial root in the service arguments. A manually started Runner accepts `--workspace` or `AGENTFLOW_RUNNER_WORKSPACE`. The default is `~/.agentflow-runner/workspace` for the user running the service.
+
+With Runner 0.13.3 or later, open **Workspace root** on a connected personal machine's card to change the default for new LOOP and conversation workspaces. The Runner checks that it can write there and saves the setting locally. The saved setting takes effect when the next workspace is allocated and survives restarts. Existing workspaces keep their assigned paths for execution, editing, and snapshot restoration. Both Native and Docker workspaces use these settings. The Native workspace IDE shows the execution machine and lets its owner copy the host path while the workspace is available.
+
+To restrict the Runner's workspace paths, create `allowlist.json` in the directory named by appending `.workspaces` to its state file path. For a default installation this is `~/.agentflow-runner/state.json.workspaces/allowlist.json`. Save a JSON array of absolute directory paths, for example `["/mnt/loopforge-workspaces", "/mnt/loopforge-archive"]`, then restart the Runner. Include the current default and any older workspace roots that people still need to access. The **Workspace root** dialog displays the allowed roots to the machine owner. The allowlist controls the location of Runner-managed workspaces. The selected sandbox controls filesystem access for Agent commands.
 
 SOP deliverables support up to 20 MiB per file. Runner 0.13.0 and later transfer
 declared files separately from the task completion report, so several files
@@ -249,6 +340,8 @@ enabled receive the bundled version after the platform release. Older Runners
 keep their 1 MiB inline upload limit until they update.
 
 The machine owner can select a compatible personal machine for a personal conversation or for a project conversation where they have write access. They can grant other users access through **Settings → Execution machines → Shared projects** for projects where they have write access. Members with write access can select a compatible machine shared with the project. **Use in this project** sets a default for that user and project. Each new turn on another member's machine requires a current grant and project write access for both the machine owner and the sender. Removing a grant clears the saved project defaults that pointed to the machine.
+
+Roles and executable LOOP steps can bind a machine shared with their project. A step's binding overrides its role's, and applies when running in the project that configured it. A LOOP and its nested LOOPs share one workspace, so all effective bindings must agree with each other and with any existing conversation workspace. An explicit machine takes precedence over project defaults and automatic assignment. Preflight reports conflicts and machines that are offline or no longer shared.
 
 Docker workspaces on macOS use a Linux Runner executable for Git credentials and MCP calls. The installer chooses the architecture of the installed macOS Runner, including Intel binaries running under Rosetta. For a universal Runner on Apple Silicon it installs the arm64 helpers and adds the amd64 helpers when available. Foreground starts and the command printed by `--no-start` select the native arm64 slice, including from a Rosetta shell. On Intel Macs the installer installs the amd64 helpers. By default, it places the helpers next to the host binary. A Runner-side `AGENTFLOW_RUNNER_BINARY` template with `{os}` selects the installation and runtime path. To install both helpers, use `{arch}` and give each architecture a distinct destination. The installer saves the template for upgrades and includes it in launchd and in the startup command printed by `--no-start`. Helper paths must resolve to files separate from the macOS Runner.
 

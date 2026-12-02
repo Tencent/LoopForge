@@ -16,6 +16,7 @@ const ctx = {
   state: {},
   console,
   URL,
+  lfT: zh => zh,
   escapeHTML: v => String(v ?? '').replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c])),
   huiIcon: name => `<i data-icon="${name}"></i>`,
   catalogOwned: projectId => !!ctx.state.projectFilter && projectId === ctx.state.projectFilter,
@@ -98,7 +99,7 @@ ctx.state.data.skills = [{ id: 'pdf', projectId: 'p1', source: src('pdf-tools', 
 card = ctx.skillhubCardHTML({ slug: 'pdf-tools', namespace: 'team', name: 'PDF', version: '1.3.0' }, 1);
 assert.ok(card.includes('data-tone="warn"') && card.includes('hui-lamp') && card.includes('有新版本 v1.3.0') && card.includes('data-skillhub-update="1"'), card);
 card = ctx.skillhubCardHTML({ slug: 'pdf-tools', namespace: 'team', name: 'PDF', version: '1.0.0' }, 1);
-assert.ok(card.includes('data-tone="success"') && card.includes('已安装 v1.0.0') && !card.includes('<button'), card);
+assert.ok(card.includes('data-tone="success"') && card.includes('已安装 v1.0.0') && card.includes('data-skillhub-details="1"') && !card.includes('data-skillhub-install'), card);
 
 // ---------- Security reports degrade ----------
 assert.ok(ctx.skillhubSecurityHTML(null).includes('暂无安全认证信息'));
@@ -117,7 +118,8 @@ reset();
 ctx.state.data.skills = [{ id: 'mine', projectId: 'p1' }, { id: 'theirs', projectId: 'p2', shared: true }];
 assert.strictEqual(ctx.skillhubIdProblem('fresh-id'), '');
 assert.ok(ctx.skillhubIdProblem('mine').includes('本项目'));
-assert.ok(ctx.skillhubIdProblem('theirs').includes('项目「数据中台」'));
+assert.strictEqual(ctx.skillhubIdProblem('theirs'), '');
+assert.ok(ctx.skillhubIdProblem('m_ine').includes('本项目'));
 assert.ok(ctx.skillhubIdProblem('../x').includes('只能包含'));
 assert.ok(ctx.skillhubIdProblem('  ').includes('请填写'));
 

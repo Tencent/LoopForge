@@ -7,31 +7,34 @@ type AnalyticsDashboard struct {
 	Coding      AnalyticsCodingOutcome  `json:"coding"`
 	Performance AnalyticsSOPPerformance `json:"performance"`
 
-	SOPRuns                int                          `json:"sopRuns"`
-	SucceededRuns          int                          `json:"succeededRuns"`
-	FailedRuns             int                          `json:"failedRuns"`
-	HumanRuns              int                          `json:"humanRuns"`
-	P95ExecutionDurationMs int64                        `json:"p95ExecutionDurationMs"`
-	ActiveMembers          int                          `json:"activeMembers"`
-	DeliveredIssues        int                          `json:"deliveredIssues"`
-	SOPDeliveredIssues     int                          `json:"sopDeliveredIssues"`
-	VibeDeliveredIssues    int                          `json:"vibeDeliveredIssues"`
-	Trend                  []AnalyticsDashboardPoint    `json:"trend"`
-	HumanTrend             []AnalyticsInterventionPoint `json:"humanTrend"`
-	HumanNodes             []AnalyticsInterventionNode  `json:"humanNodes"`
+	SOPRuns                int                             `json:"sopRuns"`
+	AwaitingApprovalRuns   int                             `json:"awaitingApprovalRuns"`
+	SucceededRuns          int                             `json:"succeededRuns"`
+	FailedRuns             int                             `json:"failedRuns"`
+	HumanRuns              int                             `json:"humanRuns"`
+	P95ExecutionDurationMs int64                           `json:"p95ExecutionDurationMs"`
+	ActiveMembers          int                             `json:"activeMembers"`
+	DeliveredIssues        int                             `json:"deliveredIssues"`
+	SOPDeliveredIssues     int                             `json:"sopDeliveredIssues"`
+	VibeDeliveredIssues    int                             `json:"vibeDeliveredIssues"`
+	Trend                  []AnalyticsDashboardPoint       `json:"trend"`
+	HumanTrend             []AnalyticsInterventionPoint    `json:"humanTrend"`
+	HumanNodes             []AnalyticsInterventionNode     `json:"humanNodes"`
+	HumanDecisionsByDuty   map[string]AnalyticsHumanCounts `json:"humanDecisionsByDuty,omitempty"`
 }
 
 type AnalyticsDashboardPoint struct {
 	Coding      AnalyticsCodingOutcome  `json:"coding"`
 	Performance AnalyticsSOPPerformance `json:"performance"`
 
-	Date          string `json:"date"`
-	SOPRuns       int    `json:"sopRuns"`
-	SucceededRuns int    `json:"succeededRuns"`
-	FailedRuns    int    `json:"failedRuns"`
-	HumanRuns     int    `json:"humanRuns"`
-	SOPDelivered  int    `json:"sopDelivered"`
-	VibeDelivered int    `json:"vibeDelivered"`
+	Date                 string `json:"date"`
+	SOPRuns              int    `json:"sopRuns"`
+	AwaitingApprovalRuns int    `json:"awaitingApprovalRuns"`
+	SucceededRuns        int    `json:"succeededRuns"`
+	FailedRuns           int    `json:"failedRuns"`
+	HumanRuns            int    `json:"humanRuns"`
+	SOPDelivered         int    `json:"sopDelivered"`
+	VibeDelivered        int    `json:"vibeDelivered"`
 }
 
 // Coding outcomes describe the current PR/delivery state of distinct issues
@@ -43,6 +46,7 @@ type AnalyticsCodingOutcome struct {
 }
 
 type AnalyticsSOPPerformance struct {
+	FinishedRuns               int   `json:"finishedRuns"`
 	MeasuredRuns               int   `json:"measuredRuns"`
 	AverageExecutionDurationMs int64 `json:"averageExecutionDurationMs"`
 	P95ExecutionDurationMs     int64 `json:"p95ExecutionDurationMs"`
