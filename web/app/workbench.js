@@ -808,7 +808,7 @@ function credentialPanelHTML(user){
   return `<div class="credential-list">
     <div class="credential-task-preparation" data-i18n-skip>
       <div><b data-credential-configured-count>${credentialConfiguredCount(user)}</b>
-      <p>${lfT('按任务和执行方式选择所需凭据。访问私有仓库或推送代码时，检查对应仓库的授权。','Add credentials as needed for the task and execution method. Check repository access when using a private repository or pushing code.')}</p></div>
+      <p>${lfT('按任务和执行方式选择所需凭据，无需全部配齐。访问私有仓库或推送代码时，检查对应仓库的授权。','Add only the credentials your task and execution method need; you do not need all of them. Check repository access when using a private repository or pushing code.')}</p></div>
       <button type="button" class="button ghost small" data-credential-check-workflow>${lfT('到流程模板检查运行条件','Check run requirements in templates')}</button>
     </div>
     ${CREDENTIAL_GROUPS.map(group=>credentialGroupHTML(group,user)).join('')}

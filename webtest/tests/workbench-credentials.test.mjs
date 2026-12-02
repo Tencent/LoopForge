@@ -263,6 +263,18 @@ test('credential panel filters, expands, validates, reveals secrets, and confirm
   assert.match(panel.textContent, /工蜂|校验/);
 });
 
+test('personal settings presents credentials as an optional inventory, not a completion meter', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const panel = app.document.createElement('div');
+  panel.innerHTML = app.evaluate('credentialPanelHTML({})');
+  const text = panel.textContent;
+  assert.match(text, /已添加 \d+ 类个人凭据/, text);
+  assert.match(text, /无需全部配齐/, text);
+  assert.match(text, /访问私有仓库或推送代码时，检查对应仓库的授权/, text);
+  assert.doesNotMatch(text, /\/\s*17/, text);
+});
+
 test('Git token verification rejects invalid tokens before save and accepts valid ones', async (t) => {
   const app = await loadApp();
   t.after(app.close);
