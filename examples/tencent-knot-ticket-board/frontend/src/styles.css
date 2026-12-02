@@ -1,0 +1,449 @@
+/* 客户工单看板样式：无 UI 框架，原生 CSS。
+   断点：>=1280 三栏并排；901–1279 自适应（至多两栏或堆叠）；<=900 单列堆叠。
+   全局约束：任何断点 scrollWidth <= clientWidth（不允许页面级横向滚动）。 */
+
+:root {
+  --bg: #f5f6f8;
+  --panel: #ffffff;
+  --border: #dcdfe6;
+  --text: #1f2329;
+  --muted: #646a73;
+  --primary: #2563eb;
+  --danger: #d93025;
+  --warn: #e8710a;
+  --neutral: #5f6368;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: 14px;
+}
+
+#app,
+.app {
+  max-width: 100%;
+}
+
+.app {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.mock-banner {
+  background: #fff4e5;
+  border: 1px solid var(--warn);
+  color: #8a4b00;
+  border-radius: 6px;
+  padding: 8px 12px;
+  font-weight: 600;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.topbar h1 {
+  font-size: 20px;
+  margin: 0;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+}
+
+.btn {
+  font: inherit;
+  padding: 8px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: #fff;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.btn:hover:not(:disabled) {
+  border-color: var(--primary);
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+.btn-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.btn-small {
+  padding: 4px 10px;
+}
+
+/* 键盘可达：所有交互元素有可见 focus 轮廓（契约 U10） */
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+tr:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.columns {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.column {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+  min-width: 0;
+}
+
+.column.active {
+  border-color: var(--primary);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+
+.column-label {
+  font-weight: 600;
+}
+
+.column-count {
+  display: inline-flex;
+  min-width: 28px;
+  justify-content: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #eef1f6;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 16px;
+  min-width: 0;
+}
+
+.panel-title {
+  margin: 0 0 12px;
+  font-size: 15px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.list-wrap {
+  overflow-x: auto;
+}
+
+.ticket-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.ticket-table th,
+.ticket-table td {
+  text-align: left;
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--border);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ticket-table th:nth-child(1) {
+  width: 34%;
+}
+.ticket-table th:nth-child(2) {
+  width: 12%;
+}
+.ticket-table th:nth-child(3) {
+  width: 14%;
+}
+.ticket-table th:nth-child(4) {
+  width: 18%;
+}
+.ticket-table th:nth-child(5) {
+  width: 22%;
+}
+
+.ticket-row {
+  cursor: pointer;
+}
+
+.ticket-row:hover {
+  background: #f7f9fc;
+}
+
+.tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  color: #fff;
+}
+
+/* 优先级标签色（契约 U2 冻结） */
+.tag-high {
+  background: var(--danger);
+}
+.tag-medium {
+  background: var(--warn);
+}
+.tag-low {
+  background: var(--neutral);
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.pager-info {
+  color: var(--muted);
+}
+
+.empty,
+.loading-hint {
+  padding: 32px 8px;
+  text-align: center;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.error-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--danger);
+  background: #fdecea;
+  color: #8a1c12;
+  border-radius: 6px;
+}
+
+/* 弹窗 */
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.45);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 40px 16px;
+  overflow-y: auto;
+  z-index: 20;
+}
+
+.dialog {
+  background: #fff;
+  border-radius: 10px;
+  width: min(560px, 100%);
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+}
+
+.dialog-head,
+.drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.dialog-head h2,
+.drawer-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.dialog-body {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field > span {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.field input,
+.field textarea,
+.field select {
+  font: inherit;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  width: 100%;
+}
+
+.field input.invalid,
+.field textarea.invalid {
+  border-color: var(--danger);
+  background: #fff8f7;
+}
+
+.field-error {
+  color: var(--danger);
+  font-style: normal;
+  font-size: 12px;
+}
+
+.form-error {
+  margin: 0;
+  color: var(--danger);
+}
+
+.dialog-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* 详情抽屉 */
+.drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(440px, 92vw);
+  background: #fff;
+  border-left: 1px solid var(--border);
+  box-shadow: -8px 0 24px rgba(15, 23, 42, 0.12);
+  display: flex;
+  flex-direction: column;
+  z-index: 15;
+  overflow-y: auto;
+}
+
+.drawer-body {
+  margin: 0;
+  padding: 16px;
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 10px 12px;
+}
+
+.drawer-body dt {
+  color: var(--muted);
+}
+
+.drawer-body dd {
+  margin: 0;
+  word-break: break-word;
+}
+
+.conflict {
+  margin: 0 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--warn);
+  background: #fff4e5;
+  color: #8a4b00;
+  border-radius: 6px;
+}
+
+.drawer-foot {
+  margin-top: auto;
+  padding: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.drawer-hint {
+  margin: 0;
+  color: var(--muted);
+}
+
+/* 901–1279px：至多两栏或纵向堆叠 */
+@media (max-width: 1279px) {
+  .columns {
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  }
+
+  .ticket-table th:nth-child(4),
+  .ticket-table td:nth-child(4) {
+    display: none;
+  }
+
+  .ticket-table th:nth-child(1) {
+    width: 44%;
+  }
+}
+
+/* <=900px：单列堆叠，无横向滚动 */
+@media (max-width: 900px) {
+  .app {
+    padding: 12px;
+  }
+
+  .columns {
+    grid-template-columns: 1fr;
+  }
+
+  .ticket-table th:nth-child(5),
+  .ticket-table td:nth-child(5) {
+    display: none;
+  }
+
+  .ticket-table th:nth-child(1) {
+    width: 56%;
+  }
+
+  .drawer {
+    width: 100vw;
+  }
+}

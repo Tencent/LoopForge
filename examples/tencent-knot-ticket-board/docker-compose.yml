@@ -1,0 +1,56 @@
+# 一条命令启动：docker compose up -d --build
+# api 依赖 mysql 健康检查通过后再启动；DDL 由 api 启动时幂等执行。
+services:
+  mysql:
+    image: mysql:8.0
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-change_me_root}
+      MYSQL_DATABASE: ${DB_NAME:-knot_ticket}
+      MYSQL_USER: ${DB_USER:-ticket}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-change_me_app}
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ['CMD-SHELL', 'mysqladmin ping -h 127.0.0.1 -u root -p"$$MYSQL_ROOT_PASSWORD" --silent']
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 30s
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      PORT: 8080
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_USER: ${DB_USER:-ticket}
+      DB_PASSWORD: ${DB_PASSWORD:-change_me_app}
+      DB_NAME: ${DB_NAME:-knot_ticket}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080}
+      STATIC_DIR: /app/public
+      AUTO_MIGRATE: 'true'
+    ports:
+      - '8080:8080'
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8080/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 25s
+    restart: unless-stopped
+
+volumes:
+  mysql-data:

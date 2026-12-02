@@ -1,0 +1,21 @@
+{
+  "name": "knot-ticket-board-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "客户工单看板 REST API（虚构演示案例）",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "migrate": "node scripts/migrate.js",
+    "seed": "node scripts/seed.js",
+    "loadtest": "node scripts/loadtest.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "express": "4.21.2",
+    "mysql2": "3.26.0"
+  }
+}
