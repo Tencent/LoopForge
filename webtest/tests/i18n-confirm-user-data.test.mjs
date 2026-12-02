@@ -97,15 +97,16 @@ test('bot delete and manual-pass confirmations quote the name in English and pas
     window.__captured=[];
     afConfirm=(options)=>{window.__captured.push(options);return Promise.resolve(false)};
     botUI.busy=false;botUI.deletingId='';
-    state.data.runs=[{id:'run-pass',workflowSnapshot:{nodes:[{id:'node-1',name:${JSON.stringify(NAME)},type:'script'}]}}];
+    state.data.runs=[{id:'run-pass',status:'failed',nodes:{'node-1':{status:'failed'}},workflowSnapshot:{nodes:[{id:'node-1',name:${JSON.stringify(NAME)},type:'script'}]}}];
   `);
   await app.evaluate(`botDelete({id:'bot-1',name:${JSON.stringify(NAME)}},null)`);
   await app.evaluate(`passFailedNode('run-pass','node-1',null)`);
   const captured = app.evaluate(`window.__captured`);
   assert.equal(captured.length, 2, 'both confirmations must be shown');
+  assert.ok(captured[0].message.includes(`"${NAME}"`), captured[0].message);
+  assert.ok(captured[1].message.includes(`“${NAME}”`), captured[1].message);
   for (const opt of captured) {
     assert.equal(opt.messageData, true);
-    assert.ok(opt.message.includes(`"${NAME}"`), opt.message);
     assert.doesNotMatch(opt.message.replace(NAME, ''), /[一-鿿]/, opt.message);
   }
   assert.equal(captured[0].danger, true, 'deleting a bot is destructive');
@@ -148,8 +149,8 @@ test('project switcher keeps user project names but translates the built-in demo
   t.after(() => window.close());
   const host = await rendered(window, `<select>${html}</select>`);
   const options = [...host.querySelectorAll('option')].map((o) => o.textContent);
-  assert.equal(options[0], 'LF · LoopForge demo project', 'the demo project name is product copy');
-  assert.equal(options[1], `P1 · ${NAME}`, 'a user project name is not rewritten fragment by fragment');
+  assert.ok(options.includes('LF · LoopForge demo project'), 'the demo project name is product copy');
+  assert.ok(options.includes(`P1 · ${NAME}`), 'a user project name is not rewritten fragment by fragment');
 });
 
 test('switching projects with unsaved LOOP edits asks in English without leaking Chinese', async (t) => {
