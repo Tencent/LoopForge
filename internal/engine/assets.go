@@ -352,6 +352,19 @@ func ruleTargetsWorkflow(rule domain.RuleDefinition, workflowID string) bool {
 	return false
 }
 
+// WorkflowAgent resolves the role a node binds in this LOOP, by the same
+// lookup node execution uses (covered template roles, project shadows,
+// baseline-alignment executor override).
+func WorkflowAgent(st *repo.Store, wf domain.WorkflowDefinition, id string) (domain.AgentDefinition, bool) {
+	return workflowAgent(st, wf, id)
+}
+
+// WorkflowForRun returns the LOOP the engine executes for a run: its frozen
+// snapshot, else the latest stored definition.
+func WorkflowForRun(st *repo.Store, run domain.Run) domain.WorkflowDefinition {
+	return workflowForRun(st, run)
+}
+
 func workflowAgent(st *repo.Store, wf domain.WorkflowDefinition, id string) (domain.AgentDefinition, bool) {
 	if domain.IsPreviewBuildAgent(id) {
 		return domain.PreviewBuildAgent(wf.Preview), true

@@ -293,11 +293,16 @@ func TestKnowledgeProxyIsReadOnlyAndUserConnectorScoped(t *testing.T) {
 
 	ref := domain.KnowledgeRef{ConnectorID: conn.ID, Mode: "allowlist", Sources: []string{"a"}}
 	// Proxy tokens are only valid while the claimed run node is executing.
+	// The proxy serves only connectors the node actually mounts: its frozen
+	// LOOP snapshot references this connector on the running node.
 	_ = s.PutRun(domain.Run{
 		ID:               "run-proxy-iso",
 		Status:           "running",
 		ExecutionContext: domain.TelemetryContext{ProjectID: "p1", ResponsibleUserID: 42, KnowledgeUserID: 42},
-		Nodes:            map[string]*domain.NodeRun{"n1": {NodeID: "n1", Status: "running", Attempt: 1}},
+		WorkflowSnapshot: domain.WorkflowDefinition{ID: "wf-iso", Name: "iso", ProjectID: "p1", Nodes: []domain.WorkflowNode{
+			{ID: "n1", Type: "agent", AgentID: "dev", KnowledgeRefs: []domain.KnowledgeRef{ref}},
+		}},
+		Nodes: map[string]*domain.NodeRun{"n1": {NodeID: "n1", Status: "running", Attempt: 1}},
 	})
 	token, err := knowledge.SignProxyToken(knowledge.ProxyClaims{RunID: "run-proxy-iso", NodeID: "n1", Attempt: 1, ProjectID: "p1", UserID: 42, AgentID: "dev", Ref: &ref}, time.Now())
 	if err != nil {
