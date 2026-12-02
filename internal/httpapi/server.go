@@ -896,6 +896,7 @@ func (s *Server) bootstrap(c *gin.Context) {
 			}
 		}
 		workflows = visibleWorkflows
+		skills = filterVisibleSkills(skills, allowedProjects)
 	}
 	mcpServers = domain.PublicMCPServers(withMarketIcons(visibleMCPServersForUser(mcpServers, currentUserID)))
 	sharedModels := s.repo.SharedCodeBuddyModels()

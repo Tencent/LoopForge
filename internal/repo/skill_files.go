@@ -3,10 +3,12 @@ package repo
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
+	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
 
 	"gorm.io/gorm"
@@ -98,14 +100,116 @@ var ErrSkillExists = errors.New("skill id already exists")
 
 // CreateSkill stores an optional initial body as SKILL.md in the file table.
 func (r *CatalogRepo) CreateSkill(v domain.SkillDefinition) error {
-	v.FileRefs = nil
-	if v.Content == "" {
-		v.UpdatedAt = time.Now().UTC()
-		return insertSkill(r.DB, v)
+	var files []SkillFileInput
+	if v.Content != "" {
+		files = []SkillFileInput{{Path: "SKILL.md", Content: []byte(v.Content)}}
+		v.Content = ""
 	}
-	body := []byte(v.Content)
-	v.Content = ""
-	return r.PutSkillSnapshot(v, []SkillFileInput{{Path: "SKILL.md", Content: body}}, true)
+	v.FileRefs = nil
+	v.UpdatedAt = time.Now().UTC()
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		if v.ProjectID != "" {
+			skills, err := r.projectSkillsForInstall(tx, v.ProjectID)
+			if err != nil {
+				return err
+			}
+			for _, skill := range skills {
+				if skill.Source != nil && skill.Source.Provider == domain.SkillSourceSkillHub && skill.DirectoryName() == v.DirectoryName() {
+					return skillDirectoryConflict(v.DirectoryName())
+				}
+			}
+		}
+		if err := insertSkill(tx, v); err != nil {
+			return err
+		}
+		if len(files) > 0 {
+			return replaceSkillSnapshotFiles(tx, v.ID, files, v.UpdatedAt)
+		}
+		return nil
+	})
+}
+
+// InstallSkillHubSnapshot checks the project's source and directory namespace
+// and persists the snapshot under the same transaction. The project lock
+// coordinates installs handled by different API processes.
+func (r *CatalogRepo) InstallSkillHubSnapshot(v domain.SkillDefinition, files []SkillFileInput) (domain.SkillDefinition, error) {
+	if v.Source == nil || v.ProjectID == "" || v.ID == "" || v.Name == "" || len(files) == 0 {
+		return domain.SkillDefinition{}, errors.New("invalid SkillHub snapshot")
+	}
+	directory := v.DirectoryName()
+	v.RuntimeName = directory
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		skills, err := r.projectSkillsForInstall(tx, v.ProjectID)
+		if err != nil {
+			return err
+		}
+		for _, skill := range skills {
+			src := skill.Source
+			if src != nil && src.Provider == domain.SkillSourceSkillHub && src.Slug == v.Source.Slug &&
+				(src.Namespace == v.Source.Namespace || src.Namespace == "" || v.Source.Namespace == "") {
+				return apperr.New(apperr.Conflict, "本项目已安装该技能，如需新版本请使用更新")
+			}
+		}
+		for _, skill := range skills {
+			if skill.DirectoryName() == directory {
+				return skillDirectoryConflict(directory)
+			}
+		}
+		v.UpdatedAt = time.Now().UTC()
+		err = insertSkill(tx, v)
+		if errors.Is(err, ErrSkillExists) {
+			// Keep the legacy raw ID when it is available. Another project's
+			// skill may already use it, including a concurrent installation.
+			hash := sha256.Sum256([]byte(v.ProjectID + "\x00" + directory))
+			v.ID = "skillhub-" + hex.EncodeToString(hash[:16])
+			err = insertSkill(tx, v)
+		}
+		if errors.Is(err, ErrSkillExists) {
+			return apperr.New(apperr.Conflict, "无法分配技能标识，请更换运行目录名")
+		}
+		if err != nil {
+			return err
+		}
+		if err := replaceSkillSnapshotFiles(tx, v.ID, files, v.UpdatedAt); err != nil {
+			return err
+		}
+		var saved skillRow
+		if err := tx.Select("payload").Where("id = ?", v.ID).Take(&saved).Error; err != nil {
+			return err
+		}
+		return json.Unmarshal(saved.Payload, &v)
+	})
+	if err != nil {
+		return domain.SkillDefinition{}, err
+	}
+	return v, nil
+}
+
+func (r *CatalogRepo) projectSkillsForInstall(tx *gorm.DB, projectID string) ([]domain.SkillDefinition, error) {
+	var project projectRow
+	if err := r.locking(tx).Select("id").Where("id = ?", projectID).Take(&project).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, apperr.New(apperr.NotFound, "项目不存在")
+		}
+		return nil, err
+	}
+	var rows []skillRow
+	if err := tx.Select("payload").Where(r.sqlPayloadJSONText("projectId")+" = ?", project.ID).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	skills := make([]domain.SkillDefinition, 0, len(rows))
+	for _, row := range rows {
+		var skill domain.SkillDefinition
+		if err := json.Unmarshal(row.Payload, &skill); err != nil {
+			return nil, err
+		}
+		skills = append(skills, skill)
+	}
+	return skills, nil
+}
+
+func skillDirectoryConflict(directory string) error {
+	return apperr.New(apperr.Conflict, fmt.Sprintf("运行目录名「%s」已被本项目的技能使用，请换一个", directory))
 }
 
 func insertSkill(tx *gorm.DB, v domain.SkillDefinition) error {
@@ -139,16 +243,20 @@ func (r *CatalogRepo) PutSkillSnapshot(v domain.SkillDefinition, files []SkillFi
 		}); err != nil {
 			return err
 		}
-		if err := tx.Where("skill_id = ?", v.ID).Delete(&skillFileRow{}).Error; err != nil {
+		return replaceSkillSnapshotFiles(tx, v.ID, files, now)
+	})
+}
+
+func replaceSkillSnapshotFiles(tx *gorm.DB, id string, files []SkillFileInput, now time.Time) error {
+	if err := tx.Where("skill_id = ?", id).Delete(&skillFileRow{}).Error; err != nil {
+		return err
+	}
+	for _, file := range files {
+		if err := writeSkillFileRow(tx, id, file, now); err != nil {
 			return err
 		}
-		for _, file := range files {
-			if err := writeSkillFileRow(tx, v.ID, file, now); err != nil {
-				return err
-			}
-		}
-		return refreshSkillFileRefs(tx, v.ID, now)
-	})
+	}
+	return refreshSkillFileRefs(tx, id, now)
 }
 
 func writeSkillFileRow(tx *gorm.DB, skillID string, file SkillFileInput, now time.Time) error {

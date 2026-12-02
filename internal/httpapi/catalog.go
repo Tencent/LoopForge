@@ -787,6 +787,9 @@ func (h *catalogHandlers) rules(c *gin.Context) {
 func (h *catalogHandlers) skills(c *gin.Context) {
 	if c.Request.Method == http.MethodGet {
 		items := h.repo.Skills()
+		if projects, restricted := h.visibleProjectIDSet(c.Request); restricted {
+			items = filterVisibleSkills(items, projects)
+		}
 		if projectID := strings.TrimSpace(c.Query("projectId")); projectID != "" {
 			items = filterOwnedByProject(items, projectID, func(item domain.SkillDefinition) string { return item.ProjectID })
 		}
@@ -832,11 +835,13 @@ func (h *catalogHandlers) skills(c *gin.Context) {
 				v.Files = existing.Files
 				v.Content = existing.Content
 				v.Source = existing.Source
+				v.RuntimeName = existing.RuntimeName
 				respond(c, h.repo.PutSkill(v))
 				return
 			}
 			v.Files = nil
 			v.Source = nil
+			v.RuntimeName = ""
 			err := h.repo.CreateSkill(v)
 			if errors.Is(err, repo.ErrSkillExists) {
 				c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
@@ -845,6 +850,12 @@ func (h *catalogHandlers) skills(c *gin.Context) {
 			respond(c, err)
 		}
 	}
+}
+
+func filterVisibleSkills(skills []domain.SkillDefinition, projects map[string]bool) []domain.SkillDefinition {
+	return slices.DeleteFunc(skills, func(skill domain.SkillDefinition) bool {
+		return skill.ProjectID != "" && !skill.Shared && !projects[skill.ProjectID]
+	})
 }
 
 func (h *catalogHandlers) sharedAgentReferences(kind, id string) bool {

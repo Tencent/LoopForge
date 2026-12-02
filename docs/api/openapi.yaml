@@ -3019,11 +3019,11 @@ paths:
                 namespace: {type: string}
                 version: {type: string, description: Defaults to the latest version}
                 projectId: {type: string}
-                id: {type: string, description: Defaults to slug}
+                id: {type: string, description: "Requested project-local runtime directory (defaults to slug). Use the returned id in references and updates."}
                 name: {type: string}
       responses:
         "201":
-          description: Installed SkillDefinition
+          description: Installed SkillDefinition with a globally unique id and a project-local runtimeName
         "400":
           $ref: "#/components/responses/BadRequest"
         "404":
