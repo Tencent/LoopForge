@@ -21,6 +21,18 @@ import (
 
 type requestUserContextKey struct{}
 
+// accountDisabledMessage is shown wherever a 停用 account tries to sign in.
+const accountDisabledMessage = "账号已停用，请联系平台管理员"
+
+// loginDisabled reports whether a stored login has been 停用.
+func (d deps) loginDisabled(login string) bool {
+	if d.repo == nil || strings.TrimSpace(login) == "" {
+		return false
+	}
+	stored, ok := d.repo.UserByLoginName(login)
+	return ok && stored.Disabled()
+}
+
 func authRequired() bool {
 	value := strings.TrimSpace(os.Getenv("AGENTFLOW_AUTH_REQUIRED"))
 	if value == "" {
@@ -122,7 +134,8 @@ func (d deps) requestUser(r *http.Request, allowBearer bool) (*auth.User, bool) 
 			sum := sha256.Sum256([]byte(raw))
 			token, valid := d.repo.ActiveAPITokenByHash(hex.EncodeToString(sum[:]), time.Now().UTC())
 			if valid {
-				if stored, exists := d.repo.User(token.UserID); exists {
+				// A 停用 account's API tokens stop working with its sessions.
+				if stored, exists := d.repo.User(token.UserID); exists && !stored.Disabled() {
 					return domainUserToAuth(stored), true
 				}
 			}
@@ -141,6 +154,11 @@ func (d deps) requestUser(r *http.Request, allowBearer bool) (*auth.User, bool) 
 		return d.previewLocalAuthUser()
 	}
 	if stored, exists := d.repo.UserByLoginName(user.LoginName); exists {
+		// Sessions are signed cookies, so 停用 ends them here: the account is
+		// looked up on every request and a disabled one is no longer signed in.
+		if stored.Disabled() {
+			return nil, false
+		}
 		user.ID = stored.ID
 		user.StaffID = stored.StaffID
 		user.ChineseName = stored.ChineseName
@@ -170,7 +188,7 @@ func (d deps) previewLocalAuthUser() (*auth.User, bool) {
 		return nil, false
 	}
 	stored, ok := d.repo.UserByLoginName(login)
-	if !ok {
+	if !ok || stored.Disabled() {
 		return nil, false
 	}
 	user := domainUserToAuth(stored)

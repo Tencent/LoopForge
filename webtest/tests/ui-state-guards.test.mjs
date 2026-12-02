@@ -159,3 +159,24 @@ test('switching projects keeps an edited shared LOOP visible in the target proje
   assert.equal(app.evaluate('state.workflowDirty'), true);
   assert.equal(app.evaluate('window.__confirms.length'), 0);
 });
+
+test('cancelling a project switch keeps both the asset and LOOP drafts protected', async (t) => {
+  const app = await withLoops(t);
+  app.evaluate(`state.projectFilter='project-1';
+    state.data.projects.push({id:'project-2',name:'Second',key:'TWO'});
+    switchView('rules');
+    state.selectedAsset='draft-rule';state.assetDirty=true;
+    window.answers=[true,false];window.prompts=[];
+    afConfirm=async opts=>{window.prompts.push(opts.title);return window.answers.shift()};`);
+  assert.equal(await app.evaluate(`selectProject('project-2')`),false);
+  assert.equal(app.evaluate('window.prompts.length'),2);
+  assert.equal(app.evaluate('state.projectFilter'),'project-1');
+  assert.equal(app.evaluate('state.assetDirty'),true,'the asset is still on screen and must warn on the next navigation');
+  assert.equal(app.evaluate('state.workflowDirty'),true);
+  app.evaluate('window.answers=[false]');
+  assert.equal(await app.evaluate('confirmAssetLeave()'),false,'a second departure still asks about the asset');
+  app.evaluate('window.answers=[true,true]');
+  assert.equal(await app.evaluate(`selectProject('project-2')`),true);
+  assert.equal(app.evaluate('state.projectFilter'),'project-2');
+  assert.equal(app.evaluate('state.assetDirty'),false);
+});
