@@ -34,6 +34,7 @@ async function openIssueDetail(id,tab,{scrollTop=0,saved=false}={}){
   }
   const request=++issueDetailRequest;
   state.drawerOpen=true;state.selectedIssue=issueId;state.issueDetailData=null;
+  state.issueDetailTab=tab||'';
   const drawer=$('#issueDetailDrawer');
   if(drawer&&drawer.parentElement!==document.body)document.body.appendChild(drawer);
   drawer.classList.add('open');
@@ -70,7 +71,7 @@ async function openIssueDetail(id,tab,{scrollTop=0,saved=false}={}){
     if(request!==issueDetailRequest)return;
     state.issueDetailData={issue,comments,run,task,requirement,deletionTask,images:detail.images||[]};
     const health=issueRunHealth(issue),stage=issueCurrentStage(issue),needsConfirm=clarificationNeedsConfirm(issue);
-    state.issueDetailTab=tab||(issueClarifying(issueId)||needsConfirm?'clarify':((health==='attention'||health==='active'||stage.key==='waiting')?'sop':'overview'));
+    if(!state.issueDetailTab)state.issueDetailTab=issueClarifying(issueId)||needsConfirm?'clarify':((health==='attention'||health==='active'||stage.key==='waiting')?'sop':'overview');
     $$('#issueDetailTabs .drawer-tab').forEach(b=>b.classList.toggle('active',b.dataset.dtab===state.issueDetailTab));
     renderIssueDetailTab();
     body.scrollTop=scrollTop;
