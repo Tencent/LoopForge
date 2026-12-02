@@ -2,6 +2,8 @@ package runtime
 
 import (
 	"agentflow/internal/domain"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -123,8 +125,13 @@ func materializeInvocationForDriver(workspace, invocationID string, ex domain.Ex
 			"Collect results required by this step before submitting the gate decision.")
 	}
 	selectedSkills := make([]selectedSkill, 0, len(assets.Skills))
+	preferred := append([]domain.SkillDefinition(nil), assets.Skills...)
+	sort.SliceStable(preferred, func(i, j int) bool {
+		return preferred[i].ProjectID == a.ProjectID && preferred[j].ProjectID != a.ProjectID
+	})
+	skillNames := ResolveSkillNames(preferred)
 	for _, skill := range assets.Skills {
-		item, err := compileSelectedSkill(agentRel, skill, assets.SkillFiles[skill.ID])
+		item, err := compileSelectedSkill(agentRel, skill, assets.SkillFiles[skill.ID], skillNames[skill.ID])
 		if err != nil {
 			return compiled, err
 		}
@@ -154,13 +161,18 @@ func materializeInvocationForDriver(workspace, invocationID string, ex domain.Ex
 		// Another Agent running in parallel may be reading this skill; an
 		// unchanged skill is left in place instead of being recreated.
 		item := item
+		storageDir := item.id
+		if item.skill.RuntimeName != "" || item.name != item.id {
+			hash := sha256.Sum256([]byte(item.skill.ID))
+			storageDir = hex.EncodeToString(hash[:16]) + "." + item.name
+		}
 		if _, err := refreshSharedControlDirectory(workspace, func(dir string) error {
 			return writeSkillFiles(dir, item, assets.SkillFiles[item.skill.ID])
-		}, "skills", item.id); err != nil {
+		}, "skills", storageDir); err != nil {
 			return compiled, err
 		}
 		skillPaths = append(skillPaths, item.root)
-		if err := replaceRelativeSymlink(filepath.Join(bindingRoot, "skills", item.id), filepath.Join("..", "..", "..", "skills", item.id)); err != nil {
+		if err := replaceRelativeSymlink(filepath.Join(bindingRoot, "skills", item.name), filepath.Join("..", "..", "..", "skills", storageDir)); err != nil {
 			return compiled, err
 		}
 	}

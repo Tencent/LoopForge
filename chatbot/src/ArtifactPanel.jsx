@@ -14,6 +14,7 @@ import { DeferredActivity } from "./ActivityTrace";
 import { collectSubagents, resumeMissed } from "./activity";
 import { IconButton } from "./ui";
 import { definitionTarget, actionName, isWorkflowDocument } from "./platform.js";
+import { displayCopy } from "./display-copy.js";
 import { useArtifactPanelLayout } from "./useArtifactPanelLayout";
 import "./artifact-panel.css";
 
@@ -83,7 +84,7 @@ function DefinitionPreview({ artifact }) {
           target="_blank"
           rel="noopener noreferrer"
         >
-          {target.label}
+          {displayCopy(target.label)}
           <ExternalLink size={15} />
         </a>
       </section>

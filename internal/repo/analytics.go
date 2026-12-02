@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -55,6 +56,7 @@ type analyticsRunSignals struct {
 	toolFailed    int
 	interventions int
 	byNode        map[string]domain.AnalyticsHumanCounts
+	byDuty        map[string]domain.AnalyticsHumanCounts
 }
 
 // Analytics returns a read-only, vendor-neutral operational view across runs.
@@ -725,7 +727,7 @@ func (r *AnalyticsRepo) analyticsRunSignals(runIDs []string) (map[string]analyti
 		r.accumulateToolSignals(out, batch)
 
 		var eventRows []runEventRow
-		if err := r.DB.Select("run_id", "node_id", "type").Where("run_id IN ? AND type IN ?", batch, analyticsHumanEventTypes).Find(&eventRows).Error; err != nil {
+		if err := r.DB.Select("run_id", "node_id", "type", "JSON_EXTRACT(payload, '$.approver') AS payload").Where("run_id IN ? AND type IN ?", batch, analyticsHumanEventTypes).Find(&eventRows).Error; err != nil {
 			return nil, err
 		}
 		for _, row := range eventRows {
@@ -744,6 +746,22 @@ func (r *AnalyticsRepo) analyticsRunSignals(runIDs []string) (map[string]analyti
 				counts.Retries++
 			}
 			signal.byNode[row.NodeID] = counts
+			var approver domain.ApprovalIdentity
+			if len(row.Payload) > 0 && json.Unmarshal(row.Payload, &approver) == nil {
+				for _, duty := range approver.Duties {
+					if signal.byDuty == nil {
+						signal.byDuty = map[string]domain.AnalyticsHumanCounts{}
+					}
+					total := signal.byDuty[duty]
+					switch row.Type {
+					case "gate.approved":
+						total.Approvals++
+					case "gate.rejected":
+						total.Rejections++
+					}
+					signal.byDuty[duty] = total
+				}
+			}
 			out[row.RunID] = signal
 		}
 	}

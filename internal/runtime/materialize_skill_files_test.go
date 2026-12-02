@@ -163,3 +163,26 @@ func TestMaterializeSkillBinaryPathTraversalRejected(t *testing.T) {
 		t.Fatal("expected traversal rejection")
 	}
 }
+
+func TestMaterializeScopedSkillsKeepsParallelBindingsIndependent(t *testing.T) {
+	ws := t.TempDir()
+	first := domain.SkillDefinition{ID: "paper_tools", ProjectID: "project-one", RuntimeName: "papertools", Content: "# One"}
+	second := domain.SkillDefinition{ID: "papertools", ProjectID: "project-two", RuntimeName: "papertools", Content: "# Two"}
+	roles := []domain.AgentDefinition{
+		{ID: "paper-role-one", Name: "Paper One", ProjectID: first.ProjectID},
+		{ID: "paper-role-two", Name: "Paper Two", ProjectID: second.ProjectID},
+	}
+	ex := domain.ExecutorDefinition{ID: "mock", Kind: "mock"}
+	for i, skill := range []domain.SkillDefinition{first, second} {
+		if _, err := materialize(ws, roles[i].ID, ex, roles[i], domain.AgentAssetBundle{Skills: []domain.SkillDefinition{skill}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, want := range []string{"# One", "# Two"} {
+		path := filepath.Join(ws, ".agentflow", roles[i].ID, "skills", "papertools", "SKILL.md")
+		body, err := os.ReadFile(path)
+		if err != nil || !strings.Contains(string(body), "name: papertools\n") || !strings.Contains(string(body), want) {
+			t.Fatalf("%s: %s (%v)", path, body, err)
+		}
+	}
+}

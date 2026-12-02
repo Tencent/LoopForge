@@ -29,11 +29,26 @@ export function openLoopRun(runId) {
 export function runFailureGuidance(node) {
   if (!["failed", "waiting_approval"].includes(node?.status)) return null;
   const error = node.error || "";
-  const kind = node.recoveryState || node.failureKind || (/origin differs from the frozen clone url/i.test(error)
-    ? "repository_snapshot_mismatch"
-    : !node.gateResult && /(未收到 |未调用 |clear |^)submit_gate_result|without a terminal result/i.test(error)
-      ? "missing_node_result"
-      : "");
+  let kind = node.recoveryState || node.failureKind;
+  if (kind === "verification_failed" && node.status !== "failed") return null;
+  if (!kind) {
+    if (/origin differs from the frozen clone url/i.test(error)) kind = "repository_snapshot_mismatch";
+    else if (!node.gateResult && /clear submit_gate_result:/i.test(error)) kind = "node_result_storage";
+    else if (!node.gateResult && /(未收到 |未调用 )submit_gate_result|without a terminal result/i.test(error)) kind = "missing_node_result";
+    else if (!node.gateResult && /submit_gate_result /i.test(error)) kind = "invalid_node_result";
+    else if (/artifact contract:/i.test(error)) kind = "artifact_contract";
+    else if (node.status === "failed" && /verification /i.test(error)) kind = "verification_failed";
+  }
+  const checks = {
+    invalid_node_result: ["节点提交的结果未通过校验。", "请检查节点门禁配置和执行日志，修正后重试。"],
+    node_result_storage: ["工作区无法保存或更新节点结果。", "请检查工作区是否可写、执行机器是否有可用磁盘空间，修复后重试。"],
+    artifact_contract: ["节点产物没有满足流程要求。", "请对照流程的产物配置，补齐或修正产物后重试。"],
+    verification_failed: ["节点未通过自动校验。", "请查看门禁的执行日志，修复失败项后重试。"],
+  };
+  if (Object.hasOwn(checks, kind)) {
+    const [reason, next] = checks[kind];
+    return { kind, reason, next };
+  }
   if (kind === "repository_snapshot_mismatch") return {
     kind,
     reason: "工作区连接的仓库地址与本次运行发起时保存的地址不同。",
