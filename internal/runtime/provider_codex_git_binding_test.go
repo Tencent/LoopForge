@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -212,5 +213,57 @@ func TestCodexGitBindingRespectsEarlierInheritance(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A Git binding writes include_only before Exec; the project credential
+// binding must add its names to that filter rather than be dropped.
+func TestCodexGitBindingKeepsProjectCredentialNames(t *testing.T) {
+	workspace := t.TempDir()
+	sandbox := &localSandbox{workspace: workspace}
+	const token = "fixture-review-token"
+	credentials := RunCredentials{GitHTTPCredentials: testHTTPSCredentials(token), GitSSHKeys: terminalSSHTestKeys(t)}
+	command := CommandSpec{
+		Provider: "codex", Argv: []string{"codex", "exec", "-c", codexCoreShellEnvironment, "prompt"},
+		CredentialBindings: []CredentialBinding{BindGit},
+	}
+	prepared, closeRelay, err := prepareRunGitBinding(t.Context(), sandbox, command, credentials)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeRelay()
+	credentials.GitHTTPHosts = runGitHosts(credentials)
+	bound, err := bindCommand(t.Context(), sandbox, workspace, prepared, credentials)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop, err := bindCommandGitTransport(t.Context(), sandbox, workspace, &bound, credentials)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+
+	ctx := WithProjectCredentialEnv(t.Context(), map[string]string{"PROJECT_TEST_TOKEN": "secret-value"})
+	final, err := projectCommandEnvironment(ctx, bound, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var allowlist []string
+	for i := 1; i < len(final.Argv); i++ {
+		value, ok := strings.CutPrefix(final.Argv[i], "shell_environment_policy.include_only=")
+		if ok && (final.Argv[i-1] == "-c" || final.Argv[i-1] == "--config") {
+			if err := json.Unmarshal([]byte(value), &allowlist); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if !slices.Contains(allowlist, "PROJECT_TEST_TOKEN") {
+		t.Fatalf("project credential dropped from Codex tool shell allowlist: %v", allowlist)
+	}
+	if !slices.Contains(allowlist, SessionGatewayEnv) || !slices.Contains(allowlist, "GIT_TERMINAL_PROMPT") {
+		t.Fatalf("Git binding names lost from allowlist: %v", allowlist)
+	}
+	if strings.Contains(strings.Join(final.Argv, " "), "secret-value") {
+		t.Fatal("credential value leaked into argv")
 	}
 }
