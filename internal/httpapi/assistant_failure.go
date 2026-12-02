@@ -202,6 +202,8 @@ func classifyAssistantFailureText(f domain.AssistantFailure, err error, text str
 		return f
 	}
 	status := assistantHTTPStatus(text)
+	var credentialFailure assistantCredentialError
+	codeBuddyCredential := errors.As(err, &credentialFailure) && credentialFailure.engine == assistantEngineCodeBuddy
 	message := strings.ToLower(text)
 	has := func(parts ...string) bool {
 		for _, p := range parts {
@@ -234,9 +236,12 @@ func classifyAssistantFailureText(f domain.AssistantFailure, err error, text str
 		f.Code, f.Phase, f.Message, f.Suggestion = "RATE_LIMITED", "provider", "模型服务请求过于频繁（429）", "请稍后再试，或检查模型服务的限流配置。"
 	case status == http.StatusForbidden:
 		f.Code, f.Phase, f.Message, f.Suggestion = "PERMISSION_DENIED", "provider", "模型服务拒绝访问（HTTP 403）", "请检查 API Key 的权限及模型访问范围。"
+		if codeBuddyCredential {
+			f.Message = credentialFailure.Error()
+		}
 	case errors.Is(err, errAssistantCredentialRejected), status == http.StatusUnauthorized, has("unauthorized", "invalid api key", "invalid_api_key", "invalid token", "api key expired", "invalid credential", "authentication_error"):
 		f.Code, f.Phase, f.Message, f.Suggestion = "AUTHENTICATION_FAILED", "provider", "模型服务凭据无效或已过期，请检查个人配置后重试", "请检查所用 CLI 的 API Key 和 Base URL。"
-		if err == errAssistantCredentialRejected {
+		if err == errAssistantCredentialRejected || codeBuddyCredential {
 			f.Message = err.Error()
 		}
 	case has("payment required"):

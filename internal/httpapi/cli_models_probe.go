@@ -28,6 +28,7 @@ type cliModelProbeResult struct {
 	// Connected means the provider answered a live model request.
 	Connected bool   `json:"connected,omitempty"`
 	Error     string `json:"error,omitempty"`
+	Code      string `json:"code,omitempty"`
 }
 
 const assistantAnthropicAPIBase = "https://api.anthropic.com"
@@ -154,6 +155,10 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 		return
 	}
 	if err != nil {
+		if status := assistantHTTPStatus(err.Error()); engine == assistantEngineCodeBuddy && (status == http.StatusUnauthorized || status == http.StatusForbidden) {
+			c.JSON(http.StatusOK, cliModelProbeResult{Code: "credential_rejected", Error: runtime.CodeBuddyCredentialRejectionMessage(runtime.CodeBuddyCredential{BaseURL: baseURL}, status)})
+			return
+		}
 		c.JSON(http.StatusOK, cliModelProbeResult{Error: "获取模型列表失败：" + err.Error()})
 		return
 	}
@@ -210,9 +215,10 @@ func testOfficialCodeBuddyConnection(ctx context.Context, environment, apiKey, m
 		return cliModelProbeResult{Error: "测试 CodeBuddy 连接超时，请检查平台网络后重试"}
 	case errors.Is(err, errAssistantCLIMissing):
 		return cliModelProbeResult{Error: err.Error()}
-	case errors.Is(err, errAssistantCredentialRejected),
-		assistantAuthFailureText(reply), err != nil && assistantAuthFailureText(err.Error()):
-		return cliModelProbeResult{Error: errAssistantCredentialRejected.Error()}
+	case errors.Is(err, errAssistantCredentialRejected):
+		return cliModelProbeResult{Code: "credential_rejected", Error: err.Error()}
+	case assistantAuthFailureText(reply), err != nil && assistantAuthFailureText(err.Error()):
+		return cliModelProbeResult{Code: "credential_rejected", Error: errAssistantCredentialRejected.Error()}
 	case err == nil:
 		return cliModelProbeResult{Connected: true, Source: "official"}
 	}

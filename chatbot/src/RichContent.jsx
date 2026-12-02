@@ -20,6 +20,7 @@ import {
   AgentBrowserLinks,
   agentBrowserTarget,
   remarkWorkspaceLinks,
+  reservedExampleAddress,
 } from "./agent-browser-links.js";
 import {
   buildKnowledgeSummary,
@@ -370,6 +371,11 @@ function AgentBrowserLink({ target, open, children }) {
     </InsideLink.Provider>
   );
 }
+function ExampleAddress({ children }) {
+  return <InsideLink.Provider value><span className="example-address">
+    {children} <small>示例地址</small>
+  </span></InsideLink.Provider>;
+}
 const markdownComponents = {
   pre: ({ children }) => <>{children}</>,
   code: ({ node, className, children }) => {
@@ -386,6 +392,8 @@ const markdownComponents = {
     const rawMeta = node?.data?.meta ? String(node.data.meta).trim() : "";
     const parsed = parseCodeBlockMeta(rawLang, rawMeta);
     const hasFenceInfo = Boolean(rawLang || rawMeta);
+    if (!insideLink && !hasFenceInfo && !source.includes("\n") && reservedExampleAddress(source))
+      return <ExampleAddress><code>{source}</code></ExampleAddress>;
     const browserTarget =
       openInBrowser && !insideLink && !hasFenceInfo && !source.includes("\n")
         ? agentBrowserTarget(source)
@@ -396,6 +404,8 @@ const markdownComponents = {
           <code>{source}</code>
         </AgentBrowserLink>
       );
+    if (!insideLink && !hasFenceInfo && !source.includes("\n") && /^file:\/\//i.test(source))
+      return <code title="请在对话产物里打开已发布的文件">{source}</code>;
     const target =
       !hasFenceInfo && !source.includes("\n")
         ? assets
@@ -437,6 +447,7 @@ const markdownComponents = {
       onCitationClick,
     } = useContext(MarkdownAssets);
     const openInBrowser = useContext(AgentBrowserLinks);
+    if (!href) return <span>{children}</span>;
     if (citationsEnabled && String(href || "").startsWith(knowledgeCitePrefix)) {
       const citeId = href.slice(knowledgeCitePrefix.length);
       const hasReads = Array.isArray(knowledgeReads) && knowledgeReads.length > 0;
@@ -491,7 +502,9 @@ const markdownComponents = {
           {children}
         </AgentBrowserLink>
       );
-    if (/^file:/i.test(href || "")) return <span>{children}</span>;
+    if (reservedExampleAddress(href)) return <ExampleAddress>{children}</ExampleAddress>;
+    if (/^file:/i.test(href || ""))
+      return <span title="请在对话产物里打开已发布的文件">{children}</span>;
     return (
       <InsideLink.Provider value>
         <a href={href} target="_blank" rel="noopener noreferrer">
