@@ -168,15 +168,42 @@ function leftoverChinese(window, root) {
   return left;
 }
 
-test('personal token UI shows standing MCP prompt, creates and revokes tokens, and translates in English', async (t) => {
+test('personal token UI shows standing MCP prompt, key selector, and translates in English', async (t) => {
   const app = await loadApp({ lang: 'en', origin: 'https://studio.example' });
   t.after(app.close);
   Object.defineProperty(app.window, 'isSecureContext', { value: true });
   let copied;
   app.window.navigator.clipboard.writeText = async value => { copied = value; };
-  const token = { id: 'token-1', name: 'Cursor', prefix: 'af_', createdAt: '2026-10-20T10:00:00Z',
-    expiresAt: '2099-01-01T00:00:00Z', revokedAt: null };
-  app.router.post('/api/auth/tokens', { token: 'af_secret', metadata: { id: 'token-2' } });
+  const legacyToken = {
+    id: 'token-legacy',
+    name: 'Legacy Cursor',
+    prefix: 'af_old',
+    retrievable: false,
+    createdAt: '2026-10-19T10:00:00Z',
+    expiresAt: '2099-01-01T00:00:00Z',
+    revokedAt: null,
+  };
+  const token = {
+    id: 'token-1',
+    name: 'Cursor',
+    prefix: 'af_',
+    retrievable: true,
+    createdAt: '2026-10-20T10:00:00Z',
+    expiresAt: '2099-01-01T00:00:00Z',
+    revokedAt: null,
+  };
+  const token2 = {
+    id: 'token-2',
+    name: 'Codex',
+    prefix: 'af_2',
+    retrievable: true,
+    createdAt: '2026-10-21T10:00:00Z',
+    expiresAt: '2099-01-01T00:00:00Z',
+    revokedAt: null,
+  };
+  app.router.post('/api/auth/tokens', { token: 'af_secret', metadata: { id: 'token-3', retrievable: true } });
+  app.router.post('/api/auth/tokens/token-1/reveal', { token: 'af_revealed_1' });
+  app.router.post('/api/auth/tokens/token-2/reveal', { token: 'af_revealed_2' });
   app.router.get('/api/auth/tokens', [token]);
   app.router.delete('/api/auth/tokens/token-1', { ok: true });
   app.evaluate(`
@@ -187,29 +214,52 @@ test('personal token UI shows standing MCP prompt, creates and revokes tokens, a
   await settle(2);
   const body = app.document.querySelector('#accessBody');
   assert.ok(body.querySelector('.token-reveal'), 'MCP setup card is visible even with zero keys');
+  assert.ok(body.querySelector('img[src="/favicon.svg?v=2"]'), 'uses the updated LoopForge logo');
+  assert.equal(body.querySelector('img[src*="loopforge-logo.png"]'), null, 'legacy PNG logo is removed');
+  assert.equal(body.querySelector('[data-mcp-token-select]'), null, 'key selector is omitted when zero keys exist');
   assert.deepEqual(leftoverChinese(app.window, body), [], 'English mode leaves no untranslated Chinese copy with zero keys');
 
-  app.evaluate(`state.accessTokens=${JSON.stringify([token])};renderAccessTokens();`);
+  // Legacy keys without sealed plaintext stay visible as disabled entries in the selector.
+  app.evaluate(`state.accessTokens=${JSON.stringify([legacyToken])};renderAccessTokens();`);
   await settle(2);
-  assert.ok(body.querySelector('.token-reveal'), 'MCP setup card is visible even before creating a new token');
-  assert.ok(body.querySelector('[data-copy-mcp-prompt]'), 'standing setup card exposes copy MCP prompt button');
-  assert.deepEqual(leftoverChinese(app.window, body), [], 'English mode leaves no untranslated Chinese copy in standing state');
+  const legacySelect = body.querySelector('[data-mcp-token-select]');
+  assert.ok(legacySelect, 'selector renders when an active legacy key exists');
+  assert.equal(legacySelect.options.length, 2);
+  assert.equal(legacySelect.value, '');
+  assert.equal(legacySelect.options[0].disabled, true);
+  assert.equal(legacySelect.options[1].value, 'token-legacy');
+  assert.equal(legacySelect.options[1].disabled, true);
+  assert.equal(body.querySelector('[data-copy-token-prompt="token-legacy"]'), null, 'legacy key row hides prompt copy action');
+  assert.deepEqual(leftoverChinese(app.window, body), [], 'English mode leaves no untranslated Chinese copy for legacy keys');
   body.querySelector('[data-copy-mcp-prompt]').click();
+  await settle(2);
   assert.match(copied, /ENDPOINT: https:\/\/studio\.example\/mcp/);
   assert.match(copied, /API_TOKEN: <API_TOKEN>/);
   assert.match(copied, /placeholder/);
   assert.doesNotMatch(copied, /[㐀-鿿]/, 'English mode prompt has no Chinese text');
 
-  // Entering an existing key locally updates the copied prompt without persisting it.
-  const existingDetails = body.querySelector('.token-existing-key');
-  assert.equal(existingDetails.open, false);
-  existingDetails.querySelector('summary').click();
-  const existingInput = body.querySelector('[data-existing-token-input]');
-  existingInput.value = 'af_existing_saved';
-  existingInput.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  // Selecting an existing retrievable key reveals and copies the ready-to-paste prompt.
+  app.evaluate(`state.accessTokens=${JSON.stringify([token2, token, legacyToken])};renderAccessTokens();`);
+  await settle(2);
+  assert.ok(body.querySelector('.token-reveal'), 'MCP setup card is visible with existing keys');
+  assert.ok(body.querySelector('[data-copy-mcp-prompt]'), 'standing setup card exposes copy MCP prompt button');
+  assert.ok(body.querySelector('[data-copy-token-prompt="token-1"]'), 'selectable key row exposes copy prompt button');
+  assert.deepEqual(leftoverChinese(app.window, body), [], 'English mode leaves no untranslated Chinese copy with selectable keys');
+  const tokenSelect = body.querySelector('[data-mcp-token-select]');
+  assert.equal(tokenSelect.value, 'token-2', 'newest selectable key is chosen by default');
+  tokenSelect.value = 'token-1';
+  tokenSelect.dispatchEvent(new app.window.Event('change', { bubbles: true }));
   body.querySelector('[data-copy-mcp-prompt]').click();
-  assert.match(copied, /API_TOKEN: af_existing_saved/);
-  assert.match(copied, /Authorization: Bearer af_existing_saved/);
+  await settle(6);
+  assert.match(copied, /API_TOKEN: af_revealed_1/);
+  assert.match(copied, /Authorization: Bearer af_revealed_1/);
+  assert.doesNotMatch(copied, /[㐀-鿿]/, 'English mode selected-key prompt has no Chinese text');
+
+  // Row-level prompt copy reveals and copies that specific key.
+  body.querySelector('[data-copy-token-prompt="token-2"]').click();
+  await settle(6);
+  assert.match(copied, /API_TOKEN: af_revealed_2/);
+  assert.match(copied, /Authorization: Bearer af_revealed_2/);
 
   const form = app.document.querySelector('#accessTokenForm');
   assert.deepEqual(Array.from(form.elements.expiresInDays.options, option => option.textContent),
@@ -220,8 +270,7 @@ test('personal token UI shows standing MCP prompt, creates and revokes tokens, a
   const repaintedForm = app.document.querySelector('#accessTokenForm');
   assert.equal(repaintedForm.elements.name.value, 'Automation');
   assert.equal(repaintedForm.elements.expiresInDays.value, '180');
-  assert.equal(app.document.querySelector('.token-existing-key').open, true);
-  assert.equal(app.document.querySelector('[data-existing-token-input]').value, 'af_existing_saved');
+  assert.equal(app.document.querySelector('[data-mcp-token-select]').value, 'token-2');
   repaintedForm.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
   await settle(8);
   const create = app.router.calls.find(c => c.method === 'POST' && c.path === '/api/auth/tokens');
@@ -299,10 +348,11 @@ test('MCP setup button copies HTTPS endpoint and new key without distinguishing 
 
   // Visible even when there are zero keys yet, using <API_TOKEN> placeholder.
   assert.ok(app.document.querySelector('[data-copy-mcp-prompt]'));
-  assert.equal(app.document.querySelector('.token-existing-key'), null, 'optional existing-key entry hidden when activeCount is 0');
+  assert.equal(app.document.querySelector('[data-mcp-token-select]'), null, 'key selector hidden when activeCount is 0');
   app.document.querySelector('[data-copy-endpoint]').click();
   assert.equal(copied, 'https://studio.example/mcp');
   app.document.querySelector('[data-copy-mcp-prompt]').click();
+  await settle(2);
   assert.match(copied, /ENDPOINT: https:\/\/studio\.example\/mcp/);
   assert.match(copied, /API_TOKEN: <API_TOKEN>/);
   assert.doesNotMatch(copied, /http:\/\/studio\.example/);
@@ -313,6 +363,7 @@ test('MCP setup button copies HTTPS endpoint and new key without distinguishing 
   await settle(8);
   assert.equal(app.evaluate(`state.revealedToken`), 'af_live_secret');
   app.document.querySelector('[data-copy-mcp-prompt]').click();
+  await settle(2);
   assert.match(copied, /API_TOKEN: af_live_secret/);
   assert.match(copied, /Authorization: Bearer af_live_secret/);
   assert.match(copied, /ENDPOINT: https:\/\/studio\.example\/mcp/);
@@ -326,7 +377,7 @@ test('MCP setup button copies HTTPS endpoint and new key without distinguishing 
   assert.equal(copied, 'af_live_secret');
 
   // Revoking the newly created token clears its one-time reveal.
-  app.router.get('/api/auth/tokens', [{ id: 'tok-live', name: 'Automation', prefix: 'af_', createdAt: '2026-10-20T10:00:00Z' }]);
+  app.router.get('/api/auth/tokens', [{ id: 'tok-live', name: 'Automation', prefix: 'af_', retrievable: true, createdAt: '2026-10-20T10:00:00Z' }]);
   app.router.delete('/api/auth/tokens/tok-live', { ok: true });
   await app.evaluate(`loadAccessTokens()`);
   await settle(2);
@@ -337,25 +388,36 @@ test('MCP setup button copies HTTPS endpoint and new key without distinguishing 
   assert.equal(app.evaluate('state.revealedToken'), '');
 });
 
-test('leaving 访问密钥 clears any locally entered existing key', async (t) => {
-  const app = await loadApp();
+test('leaving 访问密钥 clears cached revealed token secrets', async (t) => {
+  const app = await loadApp({ origin: 'https://studio.example' });
   t.after(app.close);
   Object.defineProperty(app.window, 'isSecureContext', { value: true });
   let copied;
   app.window.navigator.clipboard.writeText = async value => { copied = value; };
+  app.router.post('/api/auth/tokens/t1/reveal', { token: 'af_temp_only' });
   app.evaluate(`
     state.currentUser={id:1,loginName:'alice',isGuest:false};
     state.accessTokensStatus='ready';
-    state.accessTokens=[{id:'t1',name:'Key 1',prefix:'af_',createdAt:'2026-10-20T10:00:00Z'}];
+    state.accessTokens=[{id:'t1',name:'Key 1',prefix:'af_',retrievable:true,createdAt:'2026-10-20T10:00:00Z'}];
     switchView('guide');
   `);
-  const input = app.document.querySelector('[data-existing-token-input]');
-  input.value = 'af_temp_only';
-  input.dispatchEvent(new app.window.Event('input', { bubbles: true }));
-  app.evaluate(`switchView('bots');switchView('guide');`);
+  const revealCalls = () => app.router.calls.filter(c => c.method === 'POST' && c.path === '/api/auth/tokens/t1/reveal').length;
   app.document.querySelector('[data-copy-mcp-prompt]').click();
-  assert.doesNotMatch(copied, /af_temp_only/);
-  assert.match(copied, /API_TOKEN: <API_TOKEN>/);
+  await settle(6);
+  assert.equal(revealCalls(), 1);
+  assert.match(copied, /API_TOKEN: af_temp_only/);
+
+  // Re-copying on the same page reuses the in-memory session cache.
+  app.document.querySelector('[data-copy-mcp-prompt]').click();
+  await settle(4);
+  assert.equal(revealCalls(), 1);
+
+  // Leaving 访问密钥 clears the in-memory secret cache so returning reveals fresh.
+  app.evaluate(`switchView('bots');switchView('guide');`);
+  await settle(4);
+  app.document.querySelector('[data-copy-mcp-prompt]').click();
+  await settle(6);
+  assert.equal(revealCalls(), 2);
 });
 
 test('embedded mcp-setup.txt keeps static documentation intact', async () => {

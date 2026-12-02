@@ -121,21 +121,96 @@ async function loadAccessTokens(){
   }
   if(accessViewActive())renderAccessTokens();
 }
-let accessCustomToken='';
-function resetAccessCustomToken(){accessCustomToken=''}
-function accessTokenSetupHTML({base,token,activeCount,customToken}){
+const accessRevealedSecrets=new Map();
+function resetAccessViewDraft(){accessRevealedSecrets.clear()}
+function isAccessTokenSelectable(t){
+  return !!(t && (t.retrievable || (state.revealedToken && t.id === state.revealedTokenId) || accessRevealedSecrets.has(t.id)));
+}
+async function resolveAccessTokenSecret(id){
+  if(!id)return '';
+  if(state.revealedToken && id === state.revealedTokenId){
+    accessRevealedSecrets.set(id, state.revealedToken);
+    return state.revealedToken;
+  }
+  if(accessRevealedSecrets.has(id))return accessRevealedSecrets.get(id);
+  const ownerId = state.currentUser?.id;
+  const res = await api(`/api/auth/tokens/${encodeURIComponent(id)}/reveal`, {method:'POST', silent:true});
+  const plain = String(res?.token || '').trim();
+  if(!plain)throw new Error(window.lfT('未能获取访问密钥明文','Could not retrieve the access key'));
+  if(accessViewActive() && state.currentUser?.id === ownerId){
+    accessRevealedSecrets.set(id, plain);
+  }
+  return plain;
+}
+async function copyMcpPromptForToken(base, tokenId, button){
+  const direct = (tokenId && (accessRevealedSecrets.get(tokenId) || (tokenId === state.revealedTokenId ? state.revealedToken : '')))
+    || (!tokenId && state.revealedToken) || '';
+  const okMsg = window.lfT('已复制，请粘贴到 AI CLI 对话中并发送', 'Prompt copied. Paste it into your AI CLI chat and send it.');
+  if(direct){
+    return copyText(accessMcpAgentPrompt(base, direct), okMsg);
+  }
+  if(!tokenId){
+    return copyText(
+      accessMcpAgentPrompt(base, ''),
+      window.lfT('已复制提示词模板，发送前请将 <API_TOKEN> 替换为你的访问密钥', 'Prompt template copied. Replace <API_TOKEN> with your access key before sending.')
+    );
+  }
+  if(button) button.disabled = true;
+  try{
+    if(typeof ClipboardItem === 'function' && typeof navigator.clipboard?.write === 'function' && window.isSecureContext){
+      let revealErr = null;
+      const textBlobPromise = resolveAccessTokenSecret(tokenId).then(
+        secret => new Blob([accessMcpAgentPrompt(base, secret)], {type:'text/plain'}),
+        err => { revealErr = err; throw err; }
+      );
+      try{
+        await navigator.clipboard.write([new ClipboardItem({'text/plain': textBlobPromise})]);
+        toast(okMsg);
+        return;
+      }catch(clipErr){
+        if(revealErr) throw revealErr;
+        const secret = await resolveAccessTokenSecret(tokenId);
+        return copyText(accessMcpAgentPrompt(base, secret), okMsg);
+      }
+    }
+    const secret = await resolveAccessTokenSecret(tokenId);
+    return copyText(accessMcpAgentPrompt(base, secret), okMsg);
+  }catch(err){
+    toast(err.message || window.lfT('读取访问密钥失败','Failed to load access key'), 'err');
+  }finally{
+    if(button && button.isConnected) button.disabled = false;
+  }
+}
+function accessTokenSetupHTML({base,token,activeTokens,selectableTokens,selectedId}){
   const endpoint = `${base}/mcp`;
   const revealed = !!token;
-  const effectiveToken = revealed ? token : customToken;
-  const hasEffectiveToken = !!effectiveToken;
+  const hasSelected = !!(selectedId && selectableTokens.some(t => t.id === selectedId)) || revealed;
   const badge = revealed
     ? `<div class="token-created">${huiIcon('check')}访问密钥已创建</div>`
     : `<div class="token-setup-badge">${huiIcon('connector')}通用 MCP 接入</div>`;
   const note = revealed
     ? ''
-    : activeCount > 0
-      ? `<p class="token-setup-note">已有访问密钥仅在创建时显示一次。直接复制提示词会使用 API_TOKEN 占位符，发送前替换即可；也可在下方创建新密钥以自动填入。</p>`
-      : `<p class="token-setup-note">当前还没有可用密钥。在下方创建访问密钥后将自动填入提示词，也可以先复制含 API_TOKEN 占位符的提示词模板。</p>`;
+    : selectableTokens.length > 0
+      ? `<p class="token-setup-note">在右侧直接选择已有访问密钥即可复制完整接入提示词，无需手动填写或修改占位符。</p>`
+      : activeTokens.length > 0
+        ? `<p class="token-setup-note">当前仅有旧版密钥（创建时未保存可取回密文）。请在下方创建新密钥以支持直接选用，或先复制含 API_TOKEN 占位符的模板。</p>`
+        : `<p class="token-setup-note">当前还没有可用密钥。在下方创建访问密钥后即可直接选择并复制完整提示词，也可先复制含 API_TOKEN 占位符的模板。</p>`;
+  const keySelector = activeTokens.length > 0
+    ? `<label class="token-select-field">
+        <span>选择访问密钥</span>
+        <select class="select" data-mcp-token-select>
+          ${selectableTokens.length === 0 ? `<option value="" selected disabled>${escapeHTML(window.lfT('暂无可直接选用的密钥（请新建）','No selectable keys yet (create one below)'))}</option>` : ''}
+          ${activeTokens.map(t => {
+            const canPick = isAccessTokenSelectable(t);
+            const isSelected = canPick && t.id === selectedId;
+            const meta = canPick
+              ? `${t.prefix}••••`
+              : window.lfT(`${t.prefix}•••• · 旧密钥请新建`, `${t.prefix}•••• · legacy`);
+            return `<option value="${escapeHTML(t.id)}" data-i18n-skip data-option-icon="key" data-meta="${escapeHTML(meta)}"${isSelected ? ' selected' : ''}${canPick ? '' : ' disabled'}>${escapeHTML(t.name)} (${escapeHTML(t.prefix)}••••)</option>`;
+          }).join('')}
+        </select>
+      </label>`
+    : '';
   const footer = revealed
     ? `<div class="token-reveal-footer">
       <details class="token-key-info">
@@ -151,22 +226,8 @@ function accessTokenSetupHTML({base,token,activeCount,customToken}){
       </details>
       <button type="button" class="button ghost small" data-close-revealed>隐藏密钥</button>
     </div>`
-    : activeCount > 0
-      ? `<div class="token-reveal-footer">
-      <details class="token-key-info token-existing-key">
-        <summary>
-          ${huiIcon('key')}<span>填入已有访问密钥（可选）</span>${huiIcon('chevron-down','token-key-chevron')}
-          <small>仅在本地拼接完整提示词</small>
-        </summary>
-        <div class="token-key-controls token-existing-controls">
-          <input type="password" class="input" data-existing-token-input autocomplete="off" spellcheck="false" value="${escapeHTML(customToken)}" placeholder="粘贴已保存的访问密钥（不会保存或上传）" aria-label="已有访问密钥">
-          <button type="button" class="button ghost small" data-clear-existing-token${customToken ? '' : ' hidden'}>清空</button>
-          <p>填入后，复制 MCP 接入提示词会直接带上该密钥；离开页面或刷新后自动清除。</p>
-        </div>
-      </details>
-    </div>`
-      : '';
-  return `<section class="token-reveal${revealed ? ' is-revealed' : ''}${hasEffectiveToken ? ' has-token' : ''}" data-revealed="${revealed ? '1' : '0'}" aria-labelledby="token-setup-title">
+    : '';
+  return `<section class="token-reveal${revealed ? ' is-revealed' : ''}${hasSelected ? ' has-token' : ''}" data-revealed="${revealed ? '1' : '0'}" aria-labelledby="token-setup-title">
     <div class="token-setup-layout">
       <div class="token-setup-intro">
         ${badge}
@@ -186,7 +247,7 @@ function accessTokenSetupHTML({base,token,activeCount,customToken}){
       </div>
       <div class="token-setup-action">
         <div class="token-connection" aria-hidden="true">
-          <span class="token-connection-mark"><img src="/images/loopforge-logo.png" width="28" height="28" alt=""></span>
+          <span class="token-connection-mark"><img src="/favicon.svg?v=2" width="28" height="28" alt=""></span>
           <span class="token-connection-link">${huiIcon('connector')}</span>
           <span class="token-connection-mark token-connection-cli">${huiIcon('terminal')}</span>
         </div>
@@ -194,6 +255,7 @@ function accessTokenSetupHTML({base,token,activeCount,customToken}){
           <h3 id="token-paste-title">在 AI CLI 中配置</h3>
           <p id="token-paste-hint"></p>
         </div>
+        ${keySelector}
         <button type="button" class="button ${revealed ? 'primary' : 'hui-btn-soft'}" data-copy-mcp-prompt>${huiIcon('copy')}复制 MCP 接入提示词</button>
         <p class="token-copy-note" id="token-copy-note"></p>
       </div>
@@ -201,17 +263,20 @@ function accessTokenSetupHTML({base,token,activeCount,customToken}){
     ${footer}
   </section>`;
 }
-function bindAccessTokenSetup(panel,base,token){
+function bindAccessTokenSetup(panel,base,token,selectedId){
   const endpoint = `${base}/mcp`;
   const copyPrompt = panel.querySelector('[data-copy-mcp-prompt]');
   const copyEndpoint = panel.querySelector('[data-copy-endpoint]');
+  const tokenSelect = panel.querySelector('[data-mcp-token-select]');
   const hint = panel.querySelector('#token-paste-hint');
   const copyNote = panel.querySelector('#token-copy-note');
-  const existingInput = panel.querySelector('[data-existing-token-input]');
-  const clearBtn = panel.querySelector('[data-clear-existing-token]');
+  function currentTokenId(){
+    if(tokenSelect) return tokenSelect.value || '';
+    return selectedId || '';
+  }
   function syncPromptState(){
-    const effectiveToken = token || accessCustomToken;
-    const hasToken = !!effectiveToken;
+    const activeId = currentTokenId();
+    const hasToken = !!activeId || !!token;
     panel.classList.toggle('has-token', hasToken);
     hint.textContent = hasToken
       ? window.lfT(
@@ -219,42 +284,27 @@ function bindAccessTokenSetup(panel,base,token){
         'Paste the prompt into your AI CLI chat and send it. The CLI will configure and verify the connection on its own.'
       )
       : window.lfT(
-        '将提示词粘贴到你的 AI CLI 对话中，按提示提供你的访问密钥即可自动配置并验证连接。',
-        'Paste the prompt into your AI CLI chat and provide your access key when prompted. The CLI will configure and verify the connection on its own.'
+        '在下方创建并选择一个访问密钥后即可直接复制完整提示词；也可先复制含占位符的提示词模板。',
+        'Create and select an access key below to copy a ready-to-use prompt, or copy the template with a placeholder first.'
       );
-    copyNote.innerHTML = token
-      ? `${huiIcon('lock')}${escapeHTML(window.lfT('已包含接入地址和访问密钥', 'Includes server URL and access key'))}`
-      : accessCustomToken
-        ? `${huiIcon('lock')}${escapeHTML(window.lfT('已包含接入地址和填入的访问密钥', 'Includes endpoint and the entered access key'))}`
-        : `${huiIcon('key')}${escapeHTML(window.lfT('已包含接入地址，发送前需填入访问密钥', 'Includes endpoint; provide your access key before sending'))}`;
-    if(clearBtn) clearBtn.hidden = !accessCustomToken;
+    copyNote.innerHTML = hasToken
+      ? `${huiIcon('lock')}${escapeHTML(window.lfT('已包含接入地址和所选访问密钥', 'Includes endpoint and the selected access key'))}`
+      : `${huiIcon('key')}${escapeHTML(window.lfT('已包含接入地址，发送前需填入访问密钥', 'Includes endpoint; provide your access key before sending'))}`;
     window.AgentFlowHarnessIcons?.hydrate(copyNote);
-    copyPrompt.onclick = () => copyText(
-      accessMcpAgentPrompt(base, effectiveToken),
-      hasToken
-        ? window.lfT('已复制，请粘贴到 AI CLI 对话中并发送', 'Prompt copied. Paste it into your AI CLI chat and send it.')
-        : window.lfT('已复制提示词模板，发送前请将 <API_TOKEN> 替换为你的访问密钥', 'Prompt template copied. Replace <API_TOKEN> with your access key before sending.')
-    );
+    copyPrompt.onclick = () => copyMcpPromptForToken(base, activeId, copyPrompt);
   }
   syncPromptState();
   if(copyEndpoint){
     copyEndpoint.onclick = () => copyText(endpoint, window.lfT('接入地址已复制', 'MCP endpoint copied'));
   }
-  if(existingInput){
-    existingInput.addEventListener('input', () => {
-      accessCustomToken = existingInput.value.trim();
+  if(tokenSelect){
+    tokenSelect.addEventListener('change', () => {
+      state.selectedMcpTokenId = tokenSelect.value || '';
       syncPromptState();
-    });
-  }
-  if(clearBtn){
-    clearBtn.onclick = () => {
-      accessCustomToken = '';
-      if(existingInput){
-        existingInput.value = '';
-        existingInput.focus();
+      if(state.selectedMcpTokenId){
+        resolveAccessTokenSecret(state.selectedMcpTokenId).catch(() => {});
       }
-      syncPromptState();
-    };
+    });
   }
   const copyRaw = panel.querySelector('[data-copy-revealed]');
   if(copyRaw) copyRaw.onclick = () => copyText(token,'访问密钥已复制');
@@ -265,11 +315,12 @@ function bindAccessTokenSetup(panel,base,token){
     renderAccessTokens();
     $('#accessTokenForm input')?.focus();
   };
+  return { syncPromptState, tokenSelect };
 }
 function renderAccessTokens(openCreate=false){
   const body=$('#accessBody'),user=state.currentUser,isGuest=!user||user.isGuest,tokens=Array.isArray(state.accessTokens)?state.accessTokens:[];
   if(isGuest){
-    state.revealedToken='';state.revealedTokenId='';accessCustomToken='';
+    state.revealedToken='';state.revealedTokenId='';state.selectedMcpTokenId='';resetAccessViewDraft();
     body.innerHTML=`<div class="access-card access-tokens"><div class="token-empty"><b>请先登录</b><p>访问密钥必须绑定到登录用户。</p><button type="button" class="button primary" data-access-login>登录后申请</button></div></div>`;
     body.querySelector('[data-access-login]').onclick=()=>{if(state.loginUrl)location.href=state.loginUrl};
     return;
@@ -292,24 +343,36 @@ function renderAccessTokens(openCreate=false){
   const createMoreOpen = !!body.querySelector('.token-create-more')?.open;
   const activeElement = document.activeElement;
   const restoreFocusSelector = activeElement && body.contains(activeElement)
-    ? (activeElement.matches('[data-existing-token-input]') ? '[data-existing-token-input]' : activeElement.closest('#accessTokenForm') && activeElement.name === 'name' ? '#accessTokenForm [name="name"]' : '')
+    ? (activeElement.matches('[data-mcp-token-select]') ? '[data-mcp-token-select]' : activeElement.closest('#accessTokenForm') && activeElement.name === 'name' ? '#accessTokenForm [name="name"]' : '')
     : '';
   const base = getPublicBaseURL();
   const now = Date.now();
+  const activeTokens = tokens.filter(t => !t.revokedAt && (!t.expiresAt || Date.parse(t.expiresAt) > now));
+  const selectableTokens = activeTokens.filter(isAccessTokenSelectable);
+  let selectedId = state.selectedMcpTokenId || '';
+  if(!selectableTokens.some(t => t.id === selectedId)){
+    selectedId = (state.revealedTokenId && selectableTokens.some(t => t.id === state.revealedTokenId))
+      ? state.revealedTokenId
+      : (selectableTokens[0]?.id || '');
+  }
+  state.selectedMcpTokenId = selectedId;
   const rows = tokens.map(t => {
     const revoked = !!t.revokedAt;
     const expired = t.expiresAt && Date.parse(t.expiresAt) <= now;
     const expiry = t.expiresAt ? `有效至 ${new Date(t.expiresAt).toLocaleDateString()}` : '长期有效';
+    const canCopyRow = !revoked && !expired && isAccessTokenSelectable(t);
     return `<div class="token-row${revoked || expired ? ' revoked' : ''}">
       <span class="token-row-icon">${huiIcon('key')}</span>
       <div class="token-row-main"><b>${escapeHTML(t.name)}</b><code>${escapeHTML(t.prefix)}••••••••</code></div>
       <div class="token-meta">创建 ${relativeTime(t.createdAt)} · ${t.lastUsedAt ? `最近使用 ${relativeTime(t.lastUsedAt)}` : '尚未使用'} · ${revoked ? '已撤销' : expired ? '已过期' : expiry}</div>
-      ${revoked || expired ? '' : `<button type="button" class="button danger-outline small" data-revoke-token="${escapeHTML(t.id)}">撤销</button>`}
+      ${revoked || expired ? '' : `<div class="token-row-actions">
+        ${canCopyRow ? `<button type="button" class="button ghost small" data-copy-token-prompt="${escapeHTML(t.id)}">${huiIcon('copy')}<span>复制提示词</span></button>` : ''}
+        <button type="button" class="button danger-outline small" data-revoke-token="${escapeHTML(t.id)}">撤销</button>
+      </div>`}
     </div>`;
   }).join('');
-  const activeCount = tokens.filter(t => !t.revokedAt && (!t.expiresAt || Date.parse(t.expiresAt) > now)).length;
-  if(activeCount === 0) accessCustomToken = '';
-  const setupCard = accessTokenSetupHTML({base, token: reveal, activeCount, customToken: accessCustomToken});
+  const activeCount = activeTokens.length;
+  const setupCard = accessTokenSetupHTML({base, token: reveal, activeTokens, selectableTokens, selectedId});
   const form = `<form id="accessTokenForm" class="token-create-form">
     <label>密钥名称<input class="input" name="name" required maxlength="128" placeholder="例如：我的 AI CLI"></label>
     <label>有效期<select class="select" name="expiresInDays">
@@ -341,8 +404,17 @@ function renderAccessTokens(openCreate=false){
     const more = body.querySelector('.token-create-more');
     if(more) more.open = true;
   }
-  bindAccessTokenSetup(body.querySelector('.token-reveal'), base, reveal);
+  const setupBinding = bindAccessTokenSetup(body.querySelector('.token-reveal'), base, reveal, selectedId);
   body.querySelector('#accessTokenForm')?.addEventListener('submit',createPersonalToken);
+  body.querySelectorAll('[data-copy-token-prompt]').forEach(b=>b.onclick=()=>{
+    const id=b.dataset.copyTokenPrompt;
+    state.selectedMcpTokenId=id;
+    if(setupBinding?.tokenSelect && [...setupBinding.tokenSelect.options].some(o=>o.value===id&&!o.disabled)){
+      setupBinding.tokenSelect.value=id;
+      setupBinding.syncPromptState();
+    }
+    copyMcpPromptForToken(base,id,b);
+  });
   body.querySelectorAll('[data-revoke-token]').forEach(b=>b.onclick=()=>revokePersonalToken(b.dataset.revokeToken));
   window.AgentFlowHarnessIcons?.hydrate(body);
   if(restoreFocusSelector){
@@ -356,9 +428,13 @@ async function createPersonalToken(e){
   try{
     const result = await api('/api/auth/tokens',{method:'POST',body:JSON.stringify({name:form.elements.name.value.trim(),expiresInDays:Number(form.elements.expiresInDays.value)})});
     form.elements.name.value='';
-    accessCustomToken='';
+    const createdId = result.metadata?.id || '';
+    if(createdId && result.token){
+      accessRevealedSecrets.set(createdId, result.token);
+      state.selectedMcpTokenId = createdId;
+    }
     state.revealedToken = result.token;
-    state.revealedTokenId = result.metadata?.id || '';
+    state.revealedTokenId = createdId;
     await loadAccessTokens();
     if(accessViewActive()) $('#token-setup-title')?.focus();
     toast('访问密钥已创建','ok');
@@ -369,9 +445,13 @@ async function revokePersonalToken(id){
   if(!(await afConfirm({title:'撤销访问密钥',message:'撤销后，正在使用这个访问密钥的 API 和 MCP 客户端会立即失效。确定撤销？',danger:true,confirmText:'确定撤销'})))return;
   try{
     await api(`/api/auth/tokens/${encodeURIComponent(id)}`,{method:'DELETE'});
+    accessRevealedSecrets.delete(id);
     if(id && id === state.revealedTokenId){
       state.revealedToken = '';
       state.revealedTokenId = '';
+    }
+    if(id && id === state.selectedMcpTokenId){
+      state.selectedMcpTokenId = '';
     }
     await loadAccessTokens();
     toast('访问密钥已撤销','ok');

@@ -136,7 +136,17 @@
 }
 .token-connection-link .agent-icon { margin-inline: 4px; transform: rotate(90deg); }
 .token-paste h3 { margin: 0 0 5px; color: var(--hui-text); font-size: 16px; }
+.token-select-field {
+  display: grid;
+  gap: 6px;
+  margin-top: 14px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--hui-secondary);
+}
+.token-select-field .select { width: 100%; }
 .token-setup-action .button { width: 100%; min-height: 38px; margin-top: 15px; white-space: normal; }
+.token-select-field + .button { margin-top: 10px; }
 .token-setup-action .token-copy-note {
   display: flex;
   align-items: center;
@@ -182,12 +192,6 @@
   overflow-wrap: anywhere;
   user-select: all;
 }
-.token-existing-controls input {
-  flex: 1 1 240px;
-  min-width: 0;
-  font: 12.5px/1.4 var(--mono);
-}
-.token-existing-controls .button[hidden] { display: none; }
 .token-key-controls p { flex-basis: 100%; font-size: 12px; }
 @container token-setup (max-width: 680px) {
   .token-setup-layout { grid-template-columns: minmax(0, 1fr); }
@@ -230,6 +234,7 @@
 .token-row-main { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .token-row-main b { display: block; margin-bottom: 2px; font-size: 13px; color: var(--hui-text); }
 .token-row-main code, .token-meta { font-size: 12px; color: var(--hui-secondary); }
+.token-row-actions { display: flex; flex: none; align-items: center; gap: 8px; flex-wrap: wrap; }
 .token-create-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(100px, 180px) auto;
@@ -244,7 +249,7 @@
 .token-create-more form { margin: 12px 0 0; }
 @container token-manager (max-width: 530px) {
   .token-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; row-gap: 5px; }
-  .token-row .button { grid-row: 1; grid-column: 3; }
+  .token-row-actions { grid-row: 1; grid-column: 3; justify-content: flex-end; }
   .token-meta { grid-column: 2 / -1; }
   .token-create-form { grid-template-columns: minmax(0, 1fr) minmax(90px, 32%); }
   .token-create-form .button { grid-column: 1 / -1; width: fit-content; }
