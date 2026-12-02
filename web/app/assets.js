@@ -220,13 +220,9 @@ async function confirmAssetLeave(){
 }
 async function createConversationSandbox(projectId){
   if(!(state.data.projects||[]).some(project=>project.id===projectId))return;
-  if(!await confirmAssetLeave())return;
   if(state.projectFilter!==projectId){
-    const select=$('#projectSwitcher');
-    select.value=projectId;
-    await select.onchange({target:select});
-    if(state.projectFilter!==projectId)return;
-  }
+    if(!await selectProject(projectId))return;
+  }else if(!await confirmAssetLeave())return;
   switchView('sandboxes');
   openAssetDetail('__new__',{driver:'docker'});
 }

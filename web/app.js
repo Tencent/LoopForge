@@ -2155,7 +2155,6 @@ function rememberOpenWorkflow(){
 // when the user keeps unsaved asset or LOOP edits.
 async function selectProject(projectId){
   const select=$('#projectSwitcher');
-  if(!await confirmAssetLeave()){if(select)select.value=state.projectFilter||'';return false}
   if(state.workflowDirty&&!workflowKeptForProject(projectId)){
     const discard=await afConfirm({title:lfT('放弃修改并切换项目？','Discard changes and switch project?'),message:lfT('当前流程有未保存修改，切换项目后将丢弃这些修改。','The current LOOP has unsaved changes that will be discarded when you switch projects.'),danger:true,confirmText:lfT('放弃修改并切换','Discard and switch'),cancelText:lfT('继续编辑','Keep editing')});
     if(!discard){renderProjectSwitcher();return false}
@@ -2164,6 +2163,8 @@ async function selectProject(projectId){
   // The project details page follows the top-bar project, so its title and danger zone never point at a different project than the switcher.
   const paDetail=state.projectAdminDetailId,followProjectDetail=!!paDetail&&paDetail!=='new'&&paDetail!==projectId;
   if(followProjectDetail&&!await confirmDiscardProjectDraft()){if(select)select.value=state.projectFilter||'';return false}
+  // Agreeing to leave the asset clears its dirty flag, so ask only after the other drafts allow navigation.
+  if(!await confirmAssetLeave()){if(select)select.value=state.projectFilter||'';return false}
   if(select)select.value=projectId;
   const frame=$('#chatNextFrame');
   if(frame?.contentWindow)frame.contentWindow.postMessage({type:'agentflow-project-context',projectId},location.origin);
