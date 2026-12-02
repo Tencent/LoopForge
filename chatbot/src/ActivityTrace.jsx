@@ -1,5 +1,6 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import HarnessIcon from "./HarnessIcon";
+import { t } from "./i18n.js";
 import {
   activityFace,
   activityGroupKind,
@@ -87,18 +88,18 @@ function Step({ step, live, interrupted, waitingItems = [] }) {
   const stopped = interrupted && !step.finishedAt;
   const waiting = pending && !stopped && !step.failed && waitingItems.length > 0;
   const badge =
-    waitingItems.length > 1 ? `待审批 ${waitingItems.length} 项` : "待审批";
+    waitingItems.length > 1 ? t(`待审批 ${waitingItems.length} 项`, `${waitingItems.length} awaiting approval`) : t("待审批", "Awaiting approval");
   // Like Codex, a command that took a while says so in its row.
   const label = step.failed
-    ? "执行失败"
+    ? t("执行失败", "Failed")
     : stopped
-      ? "已中断"
+      ? t("已中断", "Interrupted")
       : waiting
-        ? "待审批"
+        ? t("待审批", "Awaiting approval")
         : pending
           ? face.busy
           : face.kind === "command" && duration >= 1
-            ? `已在${formatElapsed(duration)}内运行`
+            ? t(`已在${formatElapsed(duration)}内运行`, `Ran in ${formatElapsed(duration)}`)
             : face.done;
   return (
     <div
@@ -147,14 +148,14 @@ function Step({ step, live, interrupted, waitingItems = [] }) {
                 {badge}
               </span>
             ) : null}
-            {step.failed ? <AlertCircle size={13} aria-label="失败" /> : null}
+            {step.failed ? <AlertCircle size={13} aria-label={t("失败", "Failed")} /> : null}
             <ChevronRight className="execution-item-chevron" size={13} />
           </summary>
           {expanded ? (
             <div className="execution-item-expanded">
               {duration !== null ? (
                 <small className="execution-duration">
-                  耗时 {formatElapsed(duration)}
+                  {t(`耗时 ${formatElapsed(duration)}`, `Duration ${formatElapsed(duration)}`)}
                 </small>
               ) : null}
               {step.kind === "thinking" && step.text ? (
@@ -169,7 +170,7 @@ function Step({ step, live, interrupted, waitingItems = [] }) {
                     <div className="execution-tool-name">{step.tool}</div>
                   ) : null}
                   <pre className="execution-detail">
-                    {step.detail || step.text || "未返回更多详情"}
+                    {step.detail || step.text || t("未返回更多详情", "No further details returned")}
                   </pre>
                   {step.output ? (
                     <pre className="execution-detail execution-output">
@@ -195,7 +196,7 @@ function Step({ step, live, interrupted, waitingItems = [] }) {
 export function SubagentProcess({ step, live = false, interrupted = false }) {
   const blocks = processBlocks(step.children || [], { live });
   if (!blocks.length)
-    return <p className="execution-empty">子 Agent 还没有产生过程。</p>;
+    return <p className="execution-empty">{t("子 Agent 还没有产生过程。", "The subagent has not produced any activity yet.")}</p>;
   return (
     <div className="execution-subagent">
       <Narration blocks={blocks} live={live} interrupted={interrupted} expandAll={!live} />
@@ -309,7 +310,7 @@ function ActivityGroup({ block, live, interrupted, expandAll, badges }) {
           </span>
           {failed.length ? (
             <span className="execution-group-failed-count">
-              {failed.length} 步失败
+              {t(`${failed.length} 步失败`, `${failed.length} step${failed.length === 1 ? "" : "s"} failed`)}
             </span>
           ) : null}
           <ChevronRight className="execution-group-chevron" size={13} />
@@ -362,15 +363,15 @@ export function DeferredActivity({ sessionId, index, activityRef, loadActivity }
     let current = true;
     setError("");
     loadActivity(sessionId, index, activityRef).catch((e) => {
-      if (current) setError(e.message || "执行过程加载失败");
+      if (current) setError(e.message || t("执行过程加载失败", "Failed to load execution activity"));
     });
     return () => { current = false; };
   }, [sessionId, index, activityRef, loadActivity, attempt]);
   return error ? (
     <p role="alert" className="execution-empty">
-      {error} <button type="button" onClick={() => setAttempt(n => n + 1)}>重试</button>
+      {error} <button type="button" onClick={() => setAttempt(n => n + 1)}>{t("重试", "Retry")}</button>
     </p>
-  ) : <p role="status" className="execution-empty">正在读取执行过程…</p>;
+  ) : <p role="status" className="execution-empty">{t("正在读取执行过程…", "Loading execution activity…")}</p>;
 }
 
 export function ReplyTimeline({
@@ -447,7 +448,7 @@ export default function ActivityTrace({
   const elapsed = seconds !== null ? ` ${formatElapsed(seconds)}` : "";
   const blocks = narration || traceBlocks(steps, { live });
   const divider = (
-    <span className="reply-divider" role="separator" aria-label="回复正文分隔线" />
+    <span className="reply-divider" role="separator" aria-label={t("回复正文分隔线", "Reply separator")} />
   );
   if (live) {
     const status = steps.filter((step) => step.kind === "status").at(-1)?.text;
@@ -456,10 +457,10 @@ export default function ActivityTrace({
     const waiting = approvals.length;
     const { badges, unmatched } = matchApprovalSteps(steps, approvals);
     const waitingTitle = waiting
-      ? `待审批${waiting > 1 ? ` · ${waiting} 项` : ""}${elapsed ? ` · 已用${elapsed}` : ""}`
-      : `正在处理${elapsed}`;
+      ? t(`待审批${waiting > 1 ? ` · ${waiting} 项` : ""}${elapsed ? ` · 已用${elapsed}` : ""}`, `Awaiting approval${waiting > 1 ? ` · ${waiting} items` : ""}${elapsed ? ` · elapsed${elapsed}` : ""}`)
+      : t(`正在处理${elapsed}`, `Processing${elapsed}`);
     const waitingLine = waiting
-      ? `待审批：${approvals[0].summary || "外部写入"}${waiting > 1 ? ` 等 ${waiting} 项` : ""}`
+      ? t(`待审批：${approvals[0].summary || "外部写入"}${waiting > 1 ? ` 等 ${waiting} 项` : ""}`, `Awaiting approval: ${approvals[0].summary || "external write"}${waiting > 1 ? ` and ${waiting - 1} more` : ""}`)
       : "";
     return (
       <div className="reply-timing execution-trace is-live">
@@ -467,7 +468,7 @@ export default function ActivityTrace({
           <span className="live-elapsed">{waitingTitle}</span>
         </div>
         {divider}
-        <div className="execution-body" aria-label="执行过程">
+        <div className="execution-body" aria-label={t("执行过程", "Execution activity")}>
           {blocks.length ? (
             <>
               <Narration
@@ -487,7 +488,7 @@ export default function ActivityTrace({
                     motion="idle"
                     aria-hidden="true"
                   />
-                  <span>待审批：{item.summary || "外部写入"}</span>
+                  <span>{t(`待审批：${item.summary || "外部写入"}`, `Awaiting approval: ${item.summary || "external write"}`)}</span>
                 </div>
               ))}
             </>
@@ -506,7 +507,7 @@ export default function ActivityTrace({
             <span className="execution-current" data-kind="status">
               <LoaderCircle size={15} strokeWidth={1.7} aria-hidden="true" />
               <span className="execution-current-text">
-                {status || "正在处理…"}
+                {status || t("正在处理…", "Processing…")}
               </span>
             </span>
           )}
@@ -515,24 +516,24 @@ export default function ActivityTrace({
     );
   }
   const outcomeLabel = {
-    completed: "回复已完成",
-    failed: "回复失败",
-    cancelled: "回复已停止",
-    interrupted: "回复未完成",
-    unfinished: "回复未完成",
+    completed: t("回复已完成", "Reply completed"),
+    failed: t("回复失败", "Reply failed"),
+    cancelled: t("回复已停止", "Reply stopped"),
+    interrupted: t("回复未完成", "Reply incomplete"),
+    unfinished: t("回复未完成", "Reply incomplete"),
   }[outcome];
   const total = (
     <span className="execution-total">
       {outcomeLabel ? <strong data-outcome={outcome}>{outcomeLabel}</strong> : null}
       {outcomeLabel && elapsed ? " · " : ""}
-      {elapsed ? `已处理${elapsed}` : ""}
+      {elapsed ? t(`已处理${elapsed}`, `Processed for${elapsed}`) : ""}
     </span>
   );
   if (!deferredActivity && !blocks.length) return (
     <div className="reply-timing execution-trace">
       <span className="execution-summary-row">
         {total}
-        <span className="execution-empty">未保存执行过程</span>
+        <span className="execution-empty">{t("未保存执行过程", "Execution activity was not saved")}</span>
       </span>
       {divider}
     </div>
@@ -553,7 +554,7 @@ export default function ActivityTrace({
         {divider}
       </summary>
       {expanded ? (
-        <div className="execution-body" aria-label="执行过程">
+        <div className="execution-body" aria-label={t("执行过程", "Execution activity")}>
           {deferredActivity ? <DeferredActivity {...deferredActivity} /> : (
             <Narration
               blocks={blocks}

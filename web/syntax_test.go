@@ -886,8 +886,8 @@ func TestScheduleIssueStatusPicker(t *testing.T) {
 		`name="issueStatus" value="in_progress"`,
 		`触发哪些状态`,
 		`name="source" aria-label="同步哪些来源"`,
-		`value="gongfeng" data-legacy-tracker hidden disabled>只同步工蜂`,
-		`value="tapd" data-legacy-tracker hidden disabled>只同步 TAPD`,
+		`value="gongfeng" data-legacy-tracker hidden disabled`,
+		`value="tapd" data-legacy-tracker hidden disabled`,
 		`同步所有已配置来源`,
 	} {
 		if !strings.Contains(string(html), want) {
@@ -901,6 +901,7 @@ func TestScheduleIssueStatusPicker(t *testing.T) {
 	script := `
 const assert = require('node:assert/strict');
 const code = require('node:fs').readFileSync('` + appBundlePath(t) + `', 'utf8');
+const lfT = (zh, en) => zh;
 eval(code.slice(code.indexOf('function scheduleSourceLabel(job){'), code.indexOf('function scheduleModelAPI(')));
 assert.equal(scheduleSourceLabel({}), '所有已配置来源');
 assert.equal(scheduleSourceLabel({source:'gongfeng'}), '只同步工蜂');

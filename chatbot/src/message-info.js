@@ -1,7 +1,9 @@
 import { elapsedSeconds, formatElapsed } from "./api.js";
 import { replyEngineLabel } from "./engines.js";
+import { t } from "./i18n.js";
 
 export const NOT_REPORTED = "未上报";
+const notReported = () => t(NOT_REPORTED, "Not reported");
 
 const pad = (n) => String(n).padStart(2, "0");
 
@@ -16,7 +18,7 @@ export function fullTime(value) {
   const date = validDate(value);
   return date
     ? `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
-    : NOT_REPORTED;
+    : notReported();
 }
 
 /**
@@ -53,10 +55,10 @@ export const formatTokens = (n) =>
   Math.max(0, Number(n) || 0).toLocaleString("en-US");
 
 const tokenParts = [
-  ["input", "输入", "inputTokens"],
-  ["output", "输出", "outputTokens"],
-  ["cacheRead", "缓存读", "cacheReadTokens"],
-  ["cacheWrite", "缓存写", "cacheWriteTokens"],
+  ["input", "输入", "Input", "inputTokens"],
+  ["output", "输出", "Output", "outputTokens"],
+  ["cacheRead", "缓存读", "Cache read", "cacheReadTokens"],
+  ["cacheWrite", "缓存写", "Cache write", "cacheWriteTokens"],
 ];
 
 /** Card fields for one saved assistant reply; missing data reads 「未上报」. */
@@ -67,30 +69,30 @@ export function messageInfo(message = {}, sessionExecutor = "") {
   const rows = [
     {
       key: "time",
-      label: "时间",
+      label: t("时间", "Time"),
       value: fullTime(message.startedAt || message.createdAt),
     },
     {
       key: "agent",
       label: "Agent",
-      value: String(message.speakerName || "").trim() || "主 Bot",
+      value: String(message.speakerName || "").trim() || t("主 Bot", "Main bot"),
     },
-    { key: "tool", label: "编码工具", value: tool || NOT_REPORTED },
-    { key: "model", label: "模型", value: model || NOT_REPORTED },
+    { key: "tool", label: t("编码工具", "Coding tool"), value: tool || notReported() },
+    { key: "model", label: t("模型", "Model"), value: model || notReported() },
     {
       key: "elapsed",
-      label: "用时",
-      value: seconds === null ? NOT_REPORTED : formatElapsed(seconds),
+      label: t("用时", "Elapsed"),
+      value: seconds === null ? notReported() : formatElapsed(seconds),
     },
-  ].map((row) => ({ ...row, missing: row.value === NOT_REPORTED }));
+  ].map((row) => ({ ...row, missing: row.value === notReported() }));
   const usage =
     message.usage && typeof message.usage === "object" ? message.usage : null;
   const tokens = usage
-    ? tokenParts.map(([key, label, field]) => {
+    ? tokenParts.map(([key, label, labelEn, field]) => {
         const value = Math.max(0, Number(usage[field]) || 0);
         return {
           key,
-          label,
+          label: t(label, labelEn),
           value,
           text: formatTokens(value),
           zero: value === 0,
@@ -104,6 +106,6 @@ export function messageInfo(message = {}, sessionExecutor = "") {
     rows,
     tokens,
     total,
-    totalText: total === null ? NOT_REPORTED : formatTokens(total),
+    totalText: total === null ? notReported() : formatTokens(total),
   };
 }

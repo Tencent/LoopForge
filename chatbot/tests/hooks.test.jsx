@@ -1838,6 +1838,10 @@ describe("conversation hooks", () => {
     act(() => result.current.open(local.id));
     expect(result.current.local).toBe(true);
     await act(() => result.current.send({ text: "请总结", attachments: [], references: [] }));
+    localStorage.setItem("loopforge.lang", "en");
+    await act(() => result.current.send({ text: "Next", attachments: [], references: [] }));
+    expect(result.current.error).toBe("A reply is still generating. Stop it before sending another message.");
+    localStorage.removeItem("loopforge.lang");
     await act(() => vi.advanceTimersByTimeAsync(700));
     expect(result.current.session.messages.at(-1).role).toBe("assistant");
     await act(() => result.current.rename(local.id, "重命名"));

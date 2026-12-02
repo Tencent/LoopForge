@@ -1,3 +1,5 @@
+import { t } from "./i18n.js";
+
 const levels = {
   none: { label: "关闭", icon: "sparkles", detail: "不使用额外推理。" },
   thinking: { label: "开启", icon: "brain", detail: "开启思考模式。" },
@@ -11,6 +13,19 @@ const levels = {
   ultracode: { label: "极致", icon: "effort-max", detail: "使用模型的 ultracode 思考强度，耗时可能更长。" },
 };
 
+const englishLevels = {
+  none: ["Off", "Do not use extra reasoning."],
+  thinking: ["On", "Enable thinking mode."],
+  minimal: ["Minimal", "Use minimal reasoning for a faster response."],
+  low: ["Low", "Prioritize speed for simple questions."],
+  medium: ["Medium", "Balance speed and reasoning depth."],
+  high: ["High", "Use deeper reasoning for complex questions."],
+  xhigh: ["Extra high", "Spend more time reasoning about difficult tasks."],
+  max: ["Maximum", "Use the model's highest supported reasoning effort; this may take longer."],
+  ultra: ["Ultra", "Use ultra reasoning effort; this may take longer."],
+  ultracode: ["Ultra", "Use the model's ultracode reasoning effort; this may take longer."],
+};
+
 export function modelEffort(model, value) {
   return model?.efforts?.includes(value) ? value : "";
 }
@@ -21,7 +36,9 @@ export function knownEffort(value) {
 
 export function effortOptions(model) {
   return [
-    { id: "", label: "默认", icon: "sparkles", detail: "使用当前模型的默认思考强度。" },
-    ...(model?.efforts || []).filter(knownEffort).map((id) => ({ id, ...levels[id] })),
+    { id: "", label: t("默认", "Default"), icon: "sparkles", detail: t("使用当前模型的默认思考强度。", "Use the current model's default reasoning effort.") },
+    ...(model?.efforts || []).filter(knownEffort).map((id) => ({
+      id, ...levels[id], label: t(levels[id].label, englishLevels[id][0]), detail: t(levels[id].detail, englishLevels[id][1]),
+    })),
   ];
 }

@@ -73,6 +73,109 @@ vi.mock("mermaid", () => ({
 import App from "../src/App.jsx";
 
 describe("App", () => {
+  test("localizes conversation navigation and its filter controls in English", async () => {
+    localStorage.setItem("loopforge.lang", "en");
+    try {
+      render(<App />);
+      expect(screen.getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", "Share an idea or give me a task");
+      expect(screen.getByRole("button", { name: "Send message" })).toBeInTheDocument();
+      expect(screen.getByRole("region", { name: "Ways to get started" })).toHaveTextContent("Quick project setup");
+      fireEvent.click(screen.getByRole("button", { name: "View delivery example" }));
+      expect(screen.getByRole("dialog", { name: "View delivery example" })).toHaveTextContent("Describe the release, audience and launch date.");
+      fireEvent.keyDown(document, { key: "Escape" });
+      fireEvent.click(screen.getByRole("button", { name: "Add" }));
+      expect(screen.getByRole("menuitem", { name: "Upload images or files" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("menuitem", { name: "Advanced settings" }));
+      expect(screen.getByRole("dialog", { name: "Advanced settings" })).toHaveTextContent("Show runtime environment selection");
+      fireEvent.click(screen.getByRole("button", { name: "Done" }));
+      fireEvent.click(screen.getByRole("button", { name: "Show conversation sidebar" }));
+      expect(await screen.findByRole("complementary", { name: "Conversation navigation" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "New conversation" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Filter conversations" }));
+      expect(screen.getByRole("menuitemradio", { name: "Recent conversations" })).toBeInTheDocument();
+      expect(screen.getByRole("menuitemradio", { name: "Archived" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("menuitemradio", { name: "Recent conversations" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Scheduled tasks" }));
+      expect(screen.getByRole("group", { name: "Scheduled conversation view" })).toBeInTheDocument();
+      expect(screen.getByText("No scheduled conversations yet")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Manage scheduled tasks ↗" })).toBeInTheDocument();
+    } finally {
+      localStorage.removeItem("loopforge.lang");
+    }
+  });
+
+  test("English conversation search localizes the personal group without changing titles", () => {
+    const previousSessions = chat.sessions;
+    localStorage.setItem("loopforge.lang", "en");
+    chat.sessions = [{ id: "s-personal", title: "用户会话", projectId: "", updatedAt: new Date().toISOString() }];
+    try {
+      render(<App />);
+      fireEvent.click(screen.getByRole("button", { name: "Show conversation sidebar" }));
+      fireEvent.click(screen.getByRole("button", { name: "Search conversations" }));
+      const dialog = screen.getByRole("dialog", { name: "Search conversations" });
+      expect(within(dialog).getByRole("region", { name: "Search results for Personal conversation" })).toHaveTextContent("用户会话");
+    } finally {
+      chat.sessions = previousSessions;
+      localStorage.removeItem("loopforge.lang");
+    }
+  });
+
+  test("English message controls preserve conversation content", () => {
+    const previous = { activeId: chat.activeId, session: chat.session };
+    localStorage.setItem("loopforge.lang", "en");
+    chat.activeId = "s1";
+    chat.session = { id: "s1", messages: [{ role: "user", content: "用户原文" }, { role: "assistant", content: "助手原文" }] };
+    try {
+      render(<App />);
+      expect(screen.getByText("用户原文")).toBeInTheDocument();
+      expect(screen.getByText("助手原文")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Edit message" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Create branch from here" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Copy message" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Copy reply" })).toBeInTheDocument();
+    } finally {
+      Object.assign(chat, previous);
+      localStorage.removeItem("loopforge.lang");
+    }
+  });
+
+  test("the English rename dialog preserves the conversation title", async () => {
+    const previous = { activeId: chat.activeId, session: chat.session };
+    localStorage.setItem("loopforge.lang", "en");
+    chat.activeId = "s1";
+    chat.session = { id: "s1", title: "用户标题", messages: [] };
+    try {
+      render(<App />);
+      fireEvent.click(screen.getByRole("button", { name: "Rename conversation" }));
+      const dialog = screen.getByRole("dialog", { name: "Rename conversation" });
+      expect(within(dialog).getByRole("textbox", { name: "Conversation name" })).toHaveValue("用户标题");
+      expect(within(dialog).getByRole("button", { name: "Save" })).toBeInTheDocument();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    } finally {
+      Object.assign(chat, previous);
+      localStorage.removeItem("loopforge.lang");
+    }
+  });
+
+  test("the English environment starter inserts an English editable prompt", async () => {
+    const previousProject = chat.projectId;
+    localStorage.setItem("loopforge.lang", "en");
+    chat.projectId = "p1";
+    try {
+      render(<App />);
+      expect(screen.getByRole("button", { name: "Link my knowledge bases" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Select project" }));
+      expect(screen.getByRole("option", { name: /Personal conversation/ })).toHaveTextContent("Not linked to a project");
+      fireEvent.keyDown(document, { key: "Escape" });
+      fireEvent.click(screen.getByRole("button", { name: /Check the runtime environment/ }));
+      expect(screen.getByRole("textbox", { name: "Message" }).value).toContain("Repository and command to run:");
+      expect(screen.getByText("Added · Complete and send")).toBeInTheDocument();
+    } finally {
+      chat.projectId = previousProject;
+      localStorage.removeItem("loopforge.lang");
+    }
+  });
+
   test("an empty Pi model directory explains the block and links to its own credential", async () => {
     const original = { executor: chat.executor, executors: chat.executors, models: chat.models, model: chat.model, canEnterCustomModel: chat.canEnterCustomModel };
     const parent = { postMessage: vi.fn() };
@@ -89,6 +192,21 @@ describe("App", () => {
     } finally {
       Object.assign(chat, original);
       if (descriptor) Object.defineProperty(window, "parent", descriptor);
+    }
+  });
+
+  test("an empty model directory explains the action in English", async () => {
+    const original = { executor: chat.executor, executors: chat.executors, models: chat.models, model: chat.model, canEnterCustomModel: chat.canEnterCustomModel };
+    localStorage.setItem("loopforge.lang", "en");
+    try {
+      Object.assign(chat, { executor: "pi", executors: [{ id: "pi", label: "Pi" }], models: [], model: "", canEnterCustomModel: false });
+      render(<App />);
+      fireEvent.click(screen.getByRole("button", { name: "Select model" }));
+      expect(screen.getByText(/This executor has not provided any models/)).toBeInTheDocument();
+      expect(screen.getByRole("menuitem", { name: "Add a model" })).toBeInTheDocument();
+    } finally {
+      Object.assign(chat, original);
+      localStorage.removeItem("loopforge.lang");
     }
   });
 
@@ -894,6 +1012,28 @@ describe("App", () => {
       expect(JSON.parse(localStorage.getItem(preference)).mode).toBe("auto");
     } finally {
       localStorage.removeItem(preference);
+      localStorage.removeItem(`agentflow.native-chat.draft.u1.${session.id}`);
+      Object.assign(chat, previous);
+    }
+  });
+
+  test("English workflow draft prompt preserves attachment names and requires confirmation", async () => {
+    const previous = { ...chat };
+    const file = { id: "file-english-test", name: "发布方案.md", mimeType: "text/markdown", size: 120 };
+    const session = { id: "english-sop-conversion", projectId: "p1", messages: [{ role: "assistant", content: "文件内容", attachments: [file] }] };
+    localStorage.setItem("loopforge.lang", "en");
+    Object.assign(chat, { session, activeId: session.id, projectId: "p1", local: false, readOnly: false, busy: false });
+    try {
+      render(<App />);
+      await userEvent.click(screen.getByRole("button", { name: "Save as workflow draft 发布方案.md" }));
+      const prompt = screen.getByRole("textbox", { name: "Message" }).value;
+      expect(prompt).toContain("Save the confirmed workflow as a LOOP draft");
+      expect(prompt).toContain(file.name);
+      expect(prompt).toContain(file.id);
+      await userEvent.click(screen.getByRole("button", { name: "Send message" }));
+      expect(chat.send).toHaveBeenCalledWith(expect.objectContaining({ approvalMode: "confirm", text: prompt }));
+    } finally {
+      localStorage.removeItem("loopforge.lang");
       localStorage.removeItem(`agentflow.native-chat.draft.u1.${session.id}`);
       Object.assign(chat, previous);
     }

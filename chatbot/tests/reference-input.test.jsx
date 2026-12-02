@@ -50,6 +50,22 @@ function ConversationInput() {
     </div>
   );
 }
+test("English reference removal preserves the asset name", async () => {
+  localStorage.setItem("loopforge.lang", "en");
+  try {
+    mockReferences();
+    render(<ConversationInput />);
+    fireEvent.change(screen.getByRole("textbox", { name: "消息" }), { target: { value: "@测试", selectionStart: 3 } });
+    const option = await screen.findByRole("option", { name: /测试流程/ });
+    fireEvent.click(option);
+    const remove = screen.getByRole("button", { name: "Remove reference 测试流程" });
+    fireEvent.click(remove);
+    expect(screen.queryByRole("button", { name: "Remove reference 测试流程" })).not.toBeInTheDocument();
+  } finally {
+    localStorage.removeItem("loopforge.lang");
+  }
+});
+
 test("conversation input uses @ search, keeps structured references and removes deleted mentions", async () => {
   const fetch = mockReferences();
   render(<ConversationInput />);
@@ -178,6 +194,26 @@ test("Escape stays dismissed through selection events until the caret or draft c
     target: { value: "@测", selectionStart: 2 },
   });
   expect(input).toHaveAttribute("aria-expanded", "true");
+});
+
+test("scheduled prompt editor uses English without altering prompt content", () => {
+  localStorage.setItem("loopforge.lang", "en");
+  const host = document.createElement("div");
+  document.body.append(host);
+  let editor;
+  try {
+    act(() => { editor = mountPromptEditor(host, { value: { text: "用户原文", references: [] }, onChange: vi.fn() }); });
+    const ui = within(host.shadowRoot);
+    expect(ui.getByRole("textbox", { name: "Prompt" }).value).toBe("用户原文");
+    expect(ui.getByRole("button", { name: /Reference project assets/ })).toBeInTheDocument();
+    expect(ui.getByText(/same full permissions as the main AI chat/)).toBeInTheDocument();
+    act(() => editor.setValue({ text: "用户原文", references: [], readOnly: true }));
+    expect(ui.getByText(/maintained by the shared task version/)).toBeInTheDocument();
+  } finally {
+    if (editor) act(() => editor.destroy());
+    host.remove();
+    localStorage.removeItem("loopforge.lang");
+  }
 });
 
 test("native scheduled editor mounts the shared picker, restores assets and clears stale state on reopening", async () => {

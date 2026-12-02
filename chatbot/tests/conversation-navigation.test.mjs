@@ -174,6 +174,16 @@ test("internal resume prompts render as acknowledgements only with a matching sa
     }),
     "",
   );
+  localStorage.setItem("loopforge.lang", "en");
+  try {
+    assert.equal(confirmationCaption(message, previous), "Confirmed Save role; continuing");
+    const declined = { role: "user", content: "不走 LOOP，这件事由你直接完成。" };
+    const receipt = { role: "assistant", content: JSON.stringify({ message: "", drafts: [{ tool: "issues_dispatch", path: { id: "i1" }, proposal: { reason: "整件需求走 LOOP", timing: "start" }, decision: "declined" }] }) };
+    assert.equal(confirmationCaption(declined, receipt), "Skip the LOOP and let the AI assistant handle it");
+    assert.equal(confirmationCaption({ ...declined, content: declined.content + "用户内容" }, receipt), "");
+  } finally {
+    localStorage.removeItem("loopforge.lang");
+  }
   assert.equal(confirmationCaption(message, null), "");
   assert.equal(
     confirmationCaption(

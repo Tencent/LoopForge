@@ -3,6 +3,7 @@
 // graph and its build animation; this surface owns the conversation and talks
 // to the canvas only through the window messages below.
 import { parseReply } from "./api.js";
+import { t } from "./i18n.js";
 
 export const SURFACE = "sop-designer";
 export const MODEL_KEY = "agentflow.orchestratorModel";
@@ -32,10 +33,24 @@ export const SCENARIOS = [
   ["文档与测试补齐", "搭一条流程：阅读代码、补充单元测试、补充接口文档、评审"],
 ];
 
+const EN_SCENARIOS = [
+  ["Deliver a requirement · Clarify to release", "Build a delivery workflow: clarify requirements, design a solution, implement code, review code, and approve release in sequence"],
+  ["Fix a defect · Diagnose to confirm", "Build a bug-fix workflow: diagnose the issue, modify code, run unit tests and lint, and obtain human confirmation"],
+  ["Pre-release checks · Change list", "Build a pre-release workflow: prepare release notes, run regression checks, and obtain human approval"],
+  ["PR review · Automated pre-review", "Build a PR review workflow: read the changes, have AI identify issues, and have a human review them"],
+  ["Parallel frontend and backend development", "Build a workflow: break down requirements, implement frontend and backend in parallel, then integrate, test, and obtain human acceptance"],
+  ["Technical proposal review", "Build a technical proposal workflow: research the current state, document the proposal, review the architecture, and obtain a human decision"],
+  ["Production incident retrospective", "Build a retrospective workflow: collect logs and a timeline, analyze root causes, list improvements, and obtain human confirmation"],
+  ["Complete documentation and tests", "Build a workflow: read the code, add unit tests, add API documentation, and review"],
+];
+
 export function scenarioPage(page, size = 4) {
   const pages = Math.ceil(SCENARIOS.length / size);
   const start = (((page % pages) + pages) % pages) * size;
-  return SCENARIOS.slice(start, start + size);
+  return SCENARIOS.slice(start, start + size).map(([label, prompt], index) => {
+    const [enLabel, enPrompt] = EN_SCENARIOS[start + index];
+    return [t(label, enLabel), t(prompt, enPrompt)];
+  });
 }
 
 export function designerParams(search) {
@@ -75,10 +90,10 @@ export function replyDraft(message) {
 }
 
 export function draftSummary(draft) {
-  if (draft.tool === "agents_save") return "角色草稿 · " + draft.body.name;
+  if (draft.tool === "agents_save") return t("角色草稿", "Role draft") + " · " + draft.body.name;
   const nodes = Array.isArray(draft?.body?.nodes) ? draft.body.nodes.length : 0;
   const edges = Array.isArray(draft?.body?.edges) ? draft.body.edges.length : 0;
-  return `${draft?.body?.name || "LOOP 草稿"} · ${nodes} 个节点 · ${edges} 条连线`;
+  return t(`${draft?.body?.name || "LOOP 草稿"} · ${nodes} 个节点 · ${edges} 条连线`, `${draft?.body?.name || "LOOP draft"} · ${nodes} nodes · ${edges} edges`);
 }
 
 export function requestId() {
@@ -100,7 +115,7 @@ export function beginOnCanvas(target, self = window, timeout = 3000) {
       if (event.source !== target || event.origin !== self.location.origin) return;
       if (event.data?.type === BEGUN && event.data.requestId === id) done(event.data);
     };
-    const timer = setTimeout(() => done({ ok: false, error: "画布没有响应，请刷新页面后重试" }), timeout);
+    const timer = setTimeout(() => done({ ok: false, error: t("画布没有响应，请刷新页面后重试", "The canvas is not responding. Refresh the page and try again.") }), timeout);
     self.addEventListener("message", onMessage);
     target.postMessage({ type: BEGIN, requestId: id }, self.location.origin);
   });

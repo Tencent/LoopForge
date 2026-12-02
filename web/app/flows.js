@@ -162,7 +162,7 @@ function workflowNeedsPublish(wf=state.workflow){
 function renderFlowHeader(){
   const wf=state.workflow;
   const title=$('#flowCommandTitle');
-  if(title){title.textContent=wf?(wf.name||'未命名流程'):'选择或新建 LOOP';title.title=wf?.name||''}
+  if(title){title.toggleAttribute('data-i18n-skip',!!wf?.name);title.textContent=wf?(wf.name||lfT('未命名流程','Untitled LOOP')):lfT('选择或新建 LOOP','Select or create a LOOP');title.title=wf?.name||''}
   const copyName=$('#copyWorkflowName');if(copyName)copyName.hidden=!wf
   const meta=$('#workflowMeta');
   if(meta){

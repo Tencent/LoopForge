@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { modelEffort } from "./effort.js";
+import { t } from "./i18n.js";
+
+const storageFullMessage = () => t("浏览器存储空间不足，当前内容仍保留在页面中；移除较大的附件后可以继续保存。", "Browser storage is full. Your current content remains on this page; remove larger attachments to continue saving.");
+const generationBusyMessage = () => t("当前回复仍在生成，可以先停止再发送。", "A reply is still generating. Stop it before sending another message.");
 import { createLocalConversations } from "./local-conversation-fixtures.js";
 import { localId as newLocalId } from "./local-id.js";
 
@@ -62,7 +66,7 @@ export function useLocalConversations(real) {
     try {
       if (next.key) localStorage.setItem(next.key, JSON.stringify(sessions));
     } catch {
-      setLocalError("浏览器存储空间不足，当前内容仍保留在页面中；移除较大的附件后可以继续保存。");
+      setLocalError(storageFullMessage());
     }
     return sessions;
   }, []);
@@ -90,7 +94,7 @@ export function useLocalConversations(real) {
     try {
       localStorage.setItem(key, JSON.stringify(sessions));
     } catch {
-      setLocalError("浏览器存储空间不足，当前内容仍保留在页面中；移除较大的附件后可以继续保存。");
+      setLocalError(storageFullMessage());
     }
     if (available) {
       try {
@@ -144,7 +148,7 @@ export function useLocalConversations(real) {
     const id = stored.id;
     const running = generationsRef.current[id];
     if (running?.status === "running") {
-      setLocalError("当前回复仍在生成，可以先停止再发送。");
+      setLocalError(generationBusyMessage());
       return false;
     }
     const startedAt = timestamp();
@@ -238,7 +242,7 @@ export function useLocalConversations(real) {
       if (!current) return isLocalConversation(localIdRef.current) ? false : real.send(options);
       if (!options.text.trim() && !options.attachments?.length) return false;
       if (generationsRef.current[current.id]?.status === "running") {
-        setLocalError("当前回复仍在生成，可以先停止再发送。");
+        setLocalError(generationBusyMessage());
         return false;
       }
       setLocalError("");
@@ -304,7 +308,7 @@ export function useLocalConversations(real) {
     },
     async applyDraft(...args) {
       if (!selected() && !isLocalConversation(localIdRef.current)) return real.applyDraft(...args);
-      throw Error("当前本地会话中没有待保存的配置草稿。");
+      throw Error(t("当前本地会话中没有待保存的配置草稿。", "There is no configuration draft to save in this local conversation."));
     },
     async refresh() {
       if (!selected()) return real.refresh();

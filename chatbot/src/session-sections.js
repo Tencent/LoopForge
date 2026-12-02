@@ -8,6 +8,7 @@ import {
 import { executionLocked } from "./execution-target.js";
 import { sessionReplyStatus, sidebarReplyStatus } from "./session-status.js";
 import { unreadReply } from "./session-unread.js";
+import { t } from "./i18n.js";
 
 function isSessionUnread(session, activeId, readReplies) {
   if (!session?.unread || session.id === activeId) return false;
@@ -60,7 +61,7 @@ export function scheduledTaskTitle(session, jobsById = null) {
   }
   const raw = String(session?.displayTitle || session?.title || "").trim();
   const stripped = raw.replace(/^定时\s*·\s*/, "").trim();
-  return stripped || "定时任务";
+  return stripped || t("定时任务", "Scheduled task");
 }
 
 function visibleSessions(

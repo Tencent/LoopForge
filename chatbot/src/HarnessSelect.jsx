@@ -4,6 +4,7 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import HarnessIcon from "./HarnessIcon";
+import { t } from "./i18n.js";
 import { usePanelPresence } from "./usePanelPresence";
 import {
   filterOptions,
@@ -24,7 +25,7 @@ export default function HarnessSelect({
   ariaLabel,
   className = "",
   searchable,
-  placeholder = "请选择",
+  placeholder = t("请选择", "Select an option"),
 }) {
   const trigger = useRef(null);
   const panel = useRef(null);
@@ -129,7 +130,7 @@ export default function HarnessSelect({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={presence.mounted ? identity : undefined}
-        aria-label={ariaLabel ? `${ariaLabel}：${current?.label || placeholder}` : undefined}
+        aria-label={ariaLabel ? `${ariaLabel}${t("：", ": ")}${current?.label || placeholder}` : undefined}
         disabled={disabled}
         onClick={() => setOpen(!open)}
         onKeyDown={(event) => {
@@ -163,8 +164,8 @@ export default function HarnessSelect({
                   <input
                     ref={search}
                     type="search"
-                    aria-label="搜索选项"
-                    placeholder="搜索…"
+                    aria-label={t("搜索选项", "Search options")}
+                    placeholder={t("搜索…", "Search…")}
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
                   />
@@ -192,7 +193,7 @@ export default function HarnessSelect({
                     </button>
                   );
                 })}
-                {!visible.length ? <div className="harness-select-empty">没有匹配的选项</div> : null}
+                {!visible.length ? <div className="harness-select-empty">{t("没有匹配的选项", "No matching options")}</div> : null}
               </div>
             </div>,
             document.body,

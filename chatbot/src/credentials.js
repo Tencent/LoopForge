@@ -1,4 +1,5 @@
 import { EXECUTORS, personalEngineConfigured } from "./engines.js";
+import { language, t } from "./i18n.js";
 
 // Personal credentials configured under 个人配置 → 个人凭证. Field names match
 // the inputs there so the parent page can scroll to and focus the right card.
@@ -149,22 +150,46 @@ export const CREDENTIAL_GUIDES = {
   },
 };
 
+const guideEnglish = {
+  "把专用公钥添加到代码托管账号，并按需授予仓库写权限": "Add the dedicated public key to your code hosting account and grant repository write access as needed.",
+  "到「个人配置 → Git SSH 密钥」为该主机添加无口令私钥，同一主机的仓库自动共用；请平台管理员在「平台管理 → Git 主机信任」登记主机公钥": "Under Personal settings → Git SSH key, add an unencrypted private key for this host. Repositories on the same host share it. Ask an administrator to register the host public key under Platform administration → Git host trust.",
+  "回到这里重试": "Return here and retry.",
+  "在代码托管平台创建仓库级、最小权限的个人访问令牌": "Create a repository-scoped personal access token with minimum permissions on the code hosting platform.",
+  "到「个人配置 → Git 访问令牌」为该 HTTPS 主机添加令牌，并开启「提供给工作区」": "Under Personal settings → Git access tokens, add a token for this HTTPS host and enable availability to workspaces.",
+  "到「个人配置」点击「连接 GitHub」，复制设备码后前往 GitHub 授权": "In Personal settings, select Connect GitHub, copy the device code and authorize on GitHub.",
+  "添加仓库时点击「选择我的 GitHub 仓库」，选择仓库与主分支": "When adding a repository, select Choose my GitHub repository, then choose the repository and main branch.",
+  "管理员尚未配置 GitHub 授权时，也可以手动填写有 Contents 和 Pull requests 读写权限的 PAT": "If an administrator has not configured GitHub authorization, you can enter a PAT with Contents and Pull requests read/write permissions.",
+  "回到这里点「重试节点」": "Return here and select Retry node.",
+  "在 CodeBuddy 账号所在站点（国际站、国内站或 iOA）创建 API Key 并复制": "Create and copy an API key on your CodeBuddy account's site (international, China or iOA).",
+  "到「个人配置 → CodeBuddy API Key」选择同一网络环境，粘贴 Key 并保存；DeepSeek 等第三方模型的 Key 不能用在这里": "Under Personal settings → CodeBuddy API Key, select the same network environment, paste the key and save. Third-party model keys such as DeepSeek cannot be used here.",
+  "到「个人配置 → Codex API Key」填写 Key（及 Base URL）并保存，或把执行机器的认证方式切回本机登录": "Enter the key (and Base URL) under Personal settings → Codex API Key and save, or switch the execution machine back to local login.",
+  "到「个人配置 → Claude Code API Key」填写 Key（及 Base URL）并保存，或把执行机器的认证方式切回本机登录": "Enter the key (and Base URL) under Personal settings → Claude Code API Key and save, or switch the execution machine back to local login.",
+};
+
+// Translate only the static guidance authored by the application.
+function localizeGuide(guide) {
+  if (!guide) return null;
+  if (language() !== "en") return guide;
+  return { ...guide, steps: guide.steps.map((step) => t(step, guideEnglish[step] || step)),
+    ...(guide.link ? { link: t(guide.link, guide.link === "连接 GitHub" ? "Connect GitHub" : guide.link === "打开 CodeBuddy 创建 Key" ? "Open CodeBuddy to create a key" : guide.link) } : {}) };
+}
+
 // credentialGuide points the CodeBuddy link at the key page of the edition
 // the credential owner has selected.
 export function credentialGuide(field, owner) {
-  if (field === "executors") return { steps: ["在个人配置中添加要使用的执行器，再重试"] };
+  if (field === "executors") return { steps: [t("在个人配置中添加要使用的执行器，再重试", "Add an executor in Personal settings, then retry.")] };
   if (field?.startsWith("agentCli.") && Object.hasOwn(CREDENTIALS, field)) {
-    return { steps: [`到「个人配置 → ${CREDENTIALS[field]}」检查凭据，保存后重试`] };
+    return { steps: [t(`到「个人配置 → ${CREDENTIALS[field]}」检查凭据，保存后重试`, `Check ${CREDENTIALS[field]} under Personal settings, save and retry.`)] };
   }
   const guide = CREDENTIAL_GUIDES[field];
-  if (!guide || field !== "codeBuddyApiKey") return guide || null;
+  if (!guide || field !== "codeBuddyApiKey") return localizeGuide(guide);
   if (owner?.codeBuddyBaseUrl) {
-    return { steps: ["在个人配置核对 CodeBuddy 自定义网关的 Base URL、密钥和模型权限", "使用「测试连接」验证网关，再返回重试"] };
+    return { steps: [t("在个人配置核对 CodeBuddy 自定义网关的 Base URL、密钥和模型权限", "Check the custom CodeBuddy gateway Base URL, key and model permissions in Personal settings."), t("使用「测试连接」验证网关，再返回重试", "Use Test connection to verify the gateway, then return and retry.")] };
   }
   const env =
     codeBuddyEnvironmentIntent(owner?.codeBuddyInternetEnvironment) ||
     CODEBUDDY_ENVIRONMENTS[0];
-  return { ...guide, url: env.keyUrl, link: `打开 CodeBuddy ${env.label}创建 Key` };
+  return { ...localizeGuide(guide), url: env.keyUrl, link: t(`打开 CodeBuddy ${env.label}创建 Key`, `Open CodeBuddy ${env.value === "internal" ? "China" : env.value === "ioa" ? "iOA" : "international"} to create a key`) };
 }
 
 export function credentialFieldConfigured(user, field) {
@@ -202,7 +227,7 @@ export function credentialHint(text) {
     if (rule.test(message))
       return {
         field,
-        label: CREDENTIALS[field],
+        label: t(CREDENTIALS[field], field === "executors" ? "Executors" : field === "gitSshKey" ? "Git SSH key" : field === "gitHttpCredentials" ? "Git access token" : CREDENTIALS[field]),
         owner: /责任人|Owner|该账号/i.test(message),
       };
   return null;

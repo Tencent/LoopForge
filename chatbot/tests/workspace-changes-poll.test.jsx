@@ -10,6 +10,23 @@ afterEach(() => {
   delete document.hidden;
 });
 
+test("workspace unavailable fallback follows the language without changing server reasons", async () => {
+  localStorage.setItem("loopforge.lang", "en");
+  vi.stubGlobal("fetch", vi.fn(async (path) => ({
+    ok: true, status: 200,
+    json: async () => path.endsWith("/diff") ? {} : { available: false, ...(path.includes("r2") ? { reason: "外部原因" } : {}) },
+  })));
+  try {
+    const { result, rerender } = renderHook(({ id }) => useWorkspaceChanges(id), { initialProps: { id: "r1" } });
+    await waitFor(() => expect(result.current.status).toBe("unavailable"));
+    expect(result.current.reason).toBe("Workspace unavailable");
+    rerender({ id: "r2" });
+    await waitFor(() => expect(result.current.reason).toBe("外部原因"));
+  } finally {
+    localStorage.removeItem("loopforge.lang");
+  }
+});
+
 test("a hidden tab stops polling so the workspace can still go idle", async () => {
   let hidden = false;
   Object.defineProperty(document, "hidden", {

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import HarnessIcon from "./HarnessIcon";
+import { t } from "./i18n.js";
 import { SelectMenu } from "./ui";
 import { executionLocked } from "./execution-target";
 import { sandboxDriverPresentation } from "./SandboxPicker";
@@ -32,11 +33,11 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
   const loadError = locked ? "" : chat.machineError;
   const label = !known
     ? loadError
-      ? "执行机器加载失败"
-      : "加载执行机器…"
+      ? t("执行机器加载失败", "Failed to load execution machines")
+      : t("加载执行机器…", "Loading execution machines…")
     : runnerId
       ? machine?.name || runnerId
-      : "LoopForge 云端";
+      : t("LoopForge 云端", "LoopForge cloud");
   const online =
     known &&
     (runnerId
@@ -44,10 +45,10 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
       : chat.cloudPool?.configured
         ? chat.cloudPool.online > 0
         : true);
-  const location = !known ? "" : runnerId ? "由 Runner 在所选机器上执行" : "由平台托管的执行环境运行";
+  const location = !known ? "" : runnerId ? t("由 Runner 在所选机器上执行", "Runs on the selected machine via Runner") : t("由平台托管的执行环境运行", "Runs in a platform-managed environment");
   const title = locked
-    ? loadError || `${location}。会话已绑定到 ${label}。`
-    : chat.machineError || `${location ? location + "。" : ""}发送首条消息后固定执行位置。`;
+    ? loadError || t(`${location}。会话已绑定到 ${label}。`, `${location}. Session bound to ${label}.`)
+    : chat.machineError || t(`${location ? location + "。" : ""}发送首条消息后固定执行位置。`, `${location ? location + ". " : ""}The execution location is fixed after the first message.`);
   const sandbox = chat.workspaceSandbox;
   const sandboxType = sandboxDriverPresentation(sandbox?.driver);
   const sandboxLabel = sandbox?.id ? `${sandboxType.label}-${sandbox.id}` : "";
@@ -76,20 +77,20 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
     ? [
         {
           id: "",
-          label: "LoopForge 云端",
+          label: t("LoopForge 云端", "LoopForge cloud"),
           icon: "server",
           description:
             chat.cloudPool?.configured && !chat.cloudPool.online
-              ? "暂无在线机器"
-              : "由平台分配和托管",
+              ? t("暂无在线机器", "No machines online")
+              : t("由平台分配和托管", "Allocated and managed by the platform"),
         },
         ...(chat.availableMachines || []).map((row) => ({
           id: row.id,
           label: row.name || row.id,
           icon: "monitor",
           description: [
-            row.ownerUserId && row.ownerUserId !== chat.user?.id ? "项目共享" : "",
-            row.status === "online" ? "在线" : "离线，执行前需启动",
+            row.ownerUserId && row.ownerUserId !== chat.user?.id ? t("项目共享", "Shared with project") : "",
+            row.status === "online" ? t("在线", "Online") : t("离线，执行前需启动", "Offline; start before running"),
           ].filter(Boolean).join(" · "),
         })),
       ]
@@ -102,7 +103,7 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
         type="button"
         className="context-pill machine-picker"
         title={title}
-        aria-label={`执行机器：${label}`}
+        aria-label={t(`执行机器：${label}`, `Execution machine: ${label}`)}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-busy={chat.machineSaving || undefined}
@@ -122,7 +123,7 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
       </button>
       <SelectMenu
         open={open}
-        label="会话执行机器"
+        label={t("会话执行机器", "Session execution machine")}
         value={chat.defaultRunnerId || ""}
         options={options}
         onSelect={(id) => void chat.selectMachine(id)}
@@ -131,15 +132,15 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
         searchable
         emptyText={
           chat.machinesReady
-            ? "没有匹配的执行机器"
+            ? t("没有匹配的执行机器", "No matching execution machines")
             : chat.machineError
-              ? "执行机器加载失败，请重试"
-              : "正在加载执行机器"
+              ? t("执行机器加载失败，请重试", "Failed to load execution machines; try again")
+              : t("正在加载执行机器", "Loading execution machines")
         }
         actions={[
           {
             id: "refresh-machines",
-            label: chat.machineError ? "重新加载" : "刷新机器列表",
+            label: chat.machineError ? t("重新加载", "Reload") : t("刷新机器列表", "Refresh machine list"),
             icon: "refresh",
             onSelect: chat.refreshMachines,
           },
@@ -147,7 +148,7 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
             ? [
                 {
                   id: "manage-machines",
-                  label: "管理执行机器",
+                  label: t("管理执行机器", "Manage execution machines"),
                   icon: "settings",
                   onSelect: onManage,
                 },

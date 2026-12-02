@@ -21,6 +21,7 @@ assert.match(html, /id="scheduleSaveAndRun"/);
 assert.match(html, /name="openAfterRun"/);
 
 global.knownTime = v => (v && !String(v).startsWith('0001-') ? new Date(v) : null);
+global.lfT = (zh, en) => zh;
 eval(code.slice(code.indexOf('function scheduleJobRunning('), code.indexOf('function openScheduleLatestExecution(')));
 
 assert.equal(scheduleLatestExecutionAction({ id: 'j0', skipDispatch: true }), null);

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import HarnessIcon from "./HarnessIcon";
+import { t } from "./i18n.js";
 import "./native-approval.css";
 
 // The text the speaker is asked to approve, kept byte-for-byte as the server
@@ -30,21 +31,21 @@ const releases = ["发布软件包", "推送镜像"];
 export function approvalKind(summary) {
   const text = String(summary || "").trim();
   if (text.startsWith("git push"))
-    return { kind: "git push", risk: "会把本地提交推送到远端仓库，推送后无法在平台侧撤销。" };
+    return { kind: "git push", risk: t("会把本地提交推送到远端仓库，推送后无法在平台侧撤销。", "Pushes local commits to a remote repository. The platform cannot undo this push.") };
   if (repoWrites.some((prefix) => text.startsWith(prefix)))
     return {
       kind: text,
-      risk: "会创建或修改远端仓库记录（PR、Issue、评论、Release 等），对他人可见。",
+      risk: t("会创建或修改远端仓库记录（PR、Issue、评论、Release 等），对他人可见。", "Creates or changes remote repository records (PRs, issues, comments, releases, etc.) visible to others."),
     };
   if (text.startsWith("HTTP 写请求"))
-    return { kind: "HTTP 写请求", risk: "会向外部服务发起写请求，可能修改远端数据。" };
+    return { kind: t("HTTP 写请求", "HTTP write request"), risk: t("会向外部服务发起写请求，可能修改远端数据。", "Sends a write request to an external service and may change remote data.") };
   if (releases.some((prefix) => text.startsWith(prefix)))
-    return { kind: text, risk: "会把产物发布到外部仓库或镜像库，通常不可回收。" };
+    return { kind: text, risk: t("会把产物发布到外部仓库或镜像库，通常不可回收。", "Publishes artifacts to an external repository or registry; this usually cannot be undone.") };
   if (text.startsWith("集群或基础设施变更"))
-    return { kind: text, risk: "会改动外部集群或基础设施资源。" };
+    return { kind: text, risk: t("会改动外部集群或基础设施资源。", "Changes external cluster or infrastructure resources.") };
   if (text.includes(" · "))
-    return { kind: "外部 MCP 写入", risk: "会通过平台网关写入第三方系统，影响该 MCP 服务中的数据。" };
-  return { kind: "外部写入", risk: "会写入本会话沙箱之外的系统。" };
+    return { kind: t("外部 MCP 写入", "External MCP write"), risk: t("会通过平台网关写入第三方系统，影响该 MCP 服务中的数据。", "Writes to a third-party system through the platform gateway, affecting data in that MCP service.") };
+  return { kind: t("外部写入", "External write"), risk: t("会写入本会话沙箱之外的系统。", "Writes to a system outside this session's sandbox.") };
 }
 
 function waitedSeconds(item, now) {
@@ -77,7 +78,7 @@ export default function NativeApprovalPanel({ approvals, onChange }) {
   return (
     <section
       className="native-approvals"
-      aria-label="待审批的外部写入"
+      aria-label={t("待审批的外部写入", "External writes awaiting approval")}
       aria-live="polite"
       data-count={items.length}
     >
@@ -88,8 +89,8 @@ export default function NativeApprovalPanel({ approvals, onChange }) {
         return (
           <div className="native-approval" key={item.id} data-approval-id={item.id} data-tool={item.tool}>
             <div className="native-approval-head">
-              <span className="native-approval-badge">待审批</span>
-              <strong className="native-approval-summary">{item.summary || "外部写入"}</strong>
+              <span className="native-approval-badge">{t("待审批", "Awaiting approval")}</span>
+              <strong className="native-approval-summary">{item.summary || t("外部写入", "External write")}</strong>
               <span className="native-approval-kind">{kind}</span>
             </div>
             <div className="native-approval-meta">
@@ -97,12 +98,12 @@ export default function NativeApprovalPanel({ approvals, onChange }) {
                 {item.tool}
               </span>
               {waited !== null ? (
-                <span className="native-approval-wait">已等待 {waited} 秒</span>
+                <span className="native-approval-wait">{t(`已等待 ${waited} 秒`, `Waiting ${waited} ${waited === 1 ? "second" : "seconds"}`)}</span>
               ) : null}
             </div>
             <pre className="native-approval-input">{text}</pre>
             {hasHiddenFields(text) ? (
-              <p className="native-approval-hidden">包含已隐藏的敏感字段</p>
+              <p className="native-approval-hidden">{t("包含已隐藏的敏感字段", "Contains hidden sensitive fields")}</p>
             ) : null}
             <p className="native-approval-risk">
               <HarnessIcon name="warning" size={13} aria-hidden="true" />
@@ -115,7 +116,7 @@ export default function NativeApprovalPanel({ approvals, onChange }) {
                 disabled={saving === item.id}
                 onClick={() => decide?.(item, "deny")}
               >
-                拒绝
+                {t("拒绝", "Deny")}
               </button>
               <button
                 type="button"
@@ -123,11 +124,11 @@ export default function NativeApprovalPanel({ approvals, onChange }) {
                 disabled={saving === item.id}
                 onClick={() => decide?.(item, "allow")}
               >
-                批准本次操作
+                {t("批准本次操作", "Approve this action")}
               </button>
             </div>
             <p className="native-approval-expiry">
-              停止回复、调用取消或等待超时后，本次审批会失效。
+              {t("停止回复、调用取消或等待超时后，本次审批会失效。", "This approval expires if the reply is stopped, the call is cancelled, or the request times out.")}
             </p>
           </div>
         );

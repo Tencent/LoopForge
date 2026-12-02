@@ -61,6 +61,19 @@ describe("QueuedMessages", () => {
     expect(onResume).toHaveBeenCalled();
   });
 
+  test("English translates queue controls without altering message text", () => {
+    window.localStorage.setItem("loopforge.lang", "en");
+    try {
+      render(<QueuedMessages items={items} busy onSendNow={() => {}} />);
+      expect(screen.getByRole("region", { name: "Queued messages" })).toBeTruthy();
+      expect(screen.getAllByRole("button", { name: "Steer" })).toHaveLength(2);
+      expect(screen.getAllByRole("button", { name: "Edit message" })).toHaveLength(2);
+      expect(screen.getByText("先看 CI")).toBeTruthy();
+    } finally {
+      window.localStorage.removeItem("loopforge.lang");
+    }
+  });
+
   test("read-only conversations have no actions", () => {
     render(<QueuedMessages items={items} busy readOnly onSendNow={() => {}} />);
     expect(screen.queryAllByRole("button")).toHaveLength(0);

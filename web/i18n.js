@@ -91,8 +91,8 @@
   const HAN = /[\u3400-\u9fff\u300c\u300d\uff0c\u3002\uff1a\uff08\uff09\u3001\uff1b\uff01\uff1f]/;
   const SKIP = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'CODE', 'PRE', 'NOSCRIPT']);
   const SKIP_SEL = '[data-i18n-skip],.monaco-editor,.xterm,.log-line,.run-log,.markdown-body,[contenteditable="true"]';
-  // User-authored text only gets whole-string dictionary hits, never fragment
-  // rewrites, so a sentence typed by a person is not turned into mixed prose.
+  // User-authored text and attributes must remain unchanged, including when
+  // their contents exactly match an application label in the dictionary.
   const DATA_SEL = '[data-i18n-data],.ai-user-bubble,.ai-think-body,.collab-process-body,.collab-list-item,.issue-title-cell b,#issueDetailTitle,.detail-desc,.comment-row p';
   const ATTRS = ['placeholder', 'title', 'aria-label', 'data-tip', 'data-tooltip'];
   // data-i18n-data-attrs="aria-label title" marks only those attributes as
@@ -182,11 +182,6 @@
   }
   const cache = new Map();
 
-  function translateExact(text) {
-    const trimmed = text && text.trim();
-    return trimmed && Object.prototype.hasOwnProperty.call(dict, trimmed) ? text.replace(trimmed, dict[trimmed]) : text;
-  }
-
   // Output of translateWrapped can still hold user names in Chinese. Writing it back to a text
   // node fires the observer again, and that second pass must not run the fragment rules over it.
   const wrappedDone = new Set();
@@ -228,21 +223,37 @@
   function skipped(el) {
     return !el || SKIP.has(el.tagName) || (el.closest && el.closest(SKIP_SEL));
   }
+  // Static overrides apply only to the initial text, not later dynamic values
+  // (which may contain names or other user data).
+  const staticSources = new WeakMap();
   function translateText(node) {
     const parent = node.parentElement;
     if (skipped(parent)) return;
     const text = node.nodeValue;
     const inline = window.LF_I18N_INLINE_EN;
-    const next = parent.closest(DATA_SEL) ? translateExact(text)
+    const staticEnglish = parent.getAttribute('data-i18n-static-en');
+    if (staticEnglish !== null && !staticSources.has(parent)) staticSources.set(parent, text);
+    const next = staticEnglish !== null ? (text === staticSources.get(parent) ? staticEnglish : text)
+      : parent.closest(DATA_SEL) ? text
       : inline && Object.hasOwn(inline, text) ? inline[text] : translate(text);
     if (next !== node.nodeValue) node.nodeValue = next;
   }
-  function translateAttrs(el) {
-    if (el.closest && el.closest(SKIP_SEL)) return;
+  const staticAttrSources = new WeakMap();
+  function translateAttrs(el, allowExplicitSkipped = false) {
+    const isSkipped = !!(el.closest && el.closest(SKIP_SEL));
+    if (isSkipped && !allowExplicitSkipped) return;
     for (const name of ATTRS) {
       const value = el.getAttribute && el.getAttribute(name);
-      if (value && HAN.test(value)) {
-        const next = dataAttr(el, name) ? translateExact(value) : translate(value);
+      if (value && HAN.test(value) && !dataAttr(el, name)) {
+        const english = el.getAttribute(`data-i18n-en-${name}`);
+        if (isSkipped && english === null) continue;
+        let next;
+        if (english !== null) {
+          let originals = staticAttrSources.get(el);
+          if (!originals) { originals = {}; staticAttrSources.set(el, originals); }
+          if (!Object.hasOwn(originals, name)) originals[name] = value;
+          next = value === originals[name] ? english : value;
+        } else next = translate(value);
         if (next !== value) el.setAttribute(name, next);
       }
     }
@@ -251,7 +262,7 @@
   function walk(node) {
     if (node.nodeType === 3) return translateText(node);
     if (node.nodeType !== 1) return;
-    if (skipped(node)) { if (node.tagName === 'TEXTAREA') translateAttrs(node); return; }
+    if (skipped(node)) { if (node.tagName === 'TEXTAREA' || node.hasAttribute('data-i18n-en-aria-label')) translateAttrs(node, true); return; }
     translateAttrs(node);
     for (const child of [...node.childNodes]) walk(child);
   }

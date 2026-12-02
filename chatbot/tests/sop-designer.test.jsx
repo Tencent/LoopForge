@@ -117,6 +117,15 @@ describe("SopDesigner", () => {
     vi.useRealTimers();
   });
 
+  test("renders English scenarios and preserves draft names", async () => {
+    localStorage.setItem("loopforge.lang", "en");
+    render(<SopDesigner search="?surface=sop-designer&projectId=p1&workflowId=sop-a" canvas={canvas} />);
+    fireEvent.click(await screen.findByText("Deliver a requirement · Clarify to release"));
+    expect(screen.getByLabelText("Describe the workflow to orchestrate").value).toContain("clarify requirements");
+    expect(screen.getByLabelText("Send orchestration request")).toBeTruthy();
+    expect(draftSummary({ body: { name: "自定义", nodes: [{}], edges: [] } })).toBe("自定义 · 1 nodes · 0 edges");
+  });
+
   test("offers the project Runner account model and explains disabled CLIs", async () => {
     const common = read.getMockImplementation();
     const target = { pool: "runner", runnerId: "local" };

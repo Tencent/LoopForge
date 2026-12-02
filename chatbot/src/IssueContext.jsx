@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import HarnessIcon from "./HarnessIcon";
+import { t } from "./i18n.js";
 import { api } from "./api";
 import { Dialog } from "./ui";
 export function issueHref(id, projectId) {
@@ -119,15 +120,15 @@ export default function IssueContext({
             className="context-pill issue-context"
             title={
               chat.session?.shared
-                ? "需求由当前运行关联"
-                : "关联当前会话的主需求；其他 @引用只作用于当前消息"
+                ? t("需求由当前运行关联", "The requirement is linked by the current run")
+                : t("关联当前会话的主需求；其他 @引用只作用于当前消息", "Link the main requirement for this conversation; other @references apply only to the current message")
             }
             disabled={unavailable}
             onClick={() => setInternalOpen(true)}
           >
             <HarnessIcon name="doc" size={14} />
             <span>
-              {chat.issueId ? issue?.title || chat.issueId : "关联需求"}
+              {chat.issueId ? issue?.title || chat.issueId : t("关联需求", "Link requirement")}
             </span>
           </button>
           {chat.issueId ? (
@@ -136,8 +137,8 @@ export default function IssueContext({
               href={issueHref(chat.issueId, chat.projectId)}
               target="_blank"
               rel="noreferrer"
-              title="打开关联需求"
-              aria-label="打开关联需求"
+              title={t("打开关联需求", "Open linked requirement")}
+              aria-label={t("打开关联需求", "Open linked requirement")}
             >
               <HarnessIcon name="preview-expand" size={13} />
             </a>
@@ -145,14 +146,14 @@ export default function IssueContext({
         </>
       ) : null}
       {open ? (
-        <Dialog title="会话主需求" onClose={close}>
+        <Dialog title={t("会话主需求", "Main conversation requirement")} onClose={close}>
           <div className="issue-selector">
             <p>
-              选择此会话持续讨论的主需求。关联后每轮读取最新内容，会话的可见范围不变。
+              {t("选择此会话持续讨论的主需求。关联后每轮读取最新内容，会话的可见范围不变。", "Choose the main requirement for this conversation. Once linked, its latest content is read on each turn; the conversation's visibility does not change.")}
             </p>
             {chat.issueId ? (
               <p>
-                已关联：
+                {t("已关联：", "Linked: ")}
                 <a
                   href={issueHref(chat.issueId, chat.projectId)}
                   target="_blank"
@@ -164,8 +165,8 @@ export default function IssueContext({
             ) : null}
             <input
               autoFocus
-              aria-label="搜索关联需求"
-              placeholder="搜索当前项目的需求…"
+              aria-label={t("搜索关联需求", "Search for a requirement to link")}
+              placeholder={t("搜索当前项目的需求…", "Search requirements in the current project…")}
               value={query}
               disabled={unavailable || saving}
               onChange={(e) => setQuery(e.target.value)}
@@ -177,7 +178,7 @@ export default function IssueContext({
                 disabled={unavailable || saving}
                 onClick={() => choose("")}
               >
-                解除关联
+                {t("解除关联", "Unlink")}
               </button>
             ) : null}
             <div className="issue-options">
@@ -194,13 +195,13 @@ export default function IssueContext({
                     {row.name}
                     <small>{row.id}</small>
                   </span>
-                  {chat.issueId === row.id ? "已关联" : ""}
+                  {chat.issueId === row.id ? t("已关联", "Linked") : ""}
                 </button>
               ))}
             </div>
-            {loading ? <p role="status">正在查找…</p> : null}
+            {loading ? <p role="status">{t("正在查找…", "Searching…")}</p> : null}
             {!loading && !rows.length && !error ? (
-              <p>没有匹配的需求；可先在聊天中创建或导入。</p>
+              <p>{t("没有匹配的需求；可先在聊天中创建或导入。", "No matching requirements; create or import one in chat first.")}</p>
             ) : null}
             {error ? <p role="alert">{error}</p> : null}
             {next ? (
@@ -209,7 +210,7 @@ export default function IssueContext({
                 disabled={loading || unavailable || saving}
                 onClick={more}
               >
-                加载更多
+                {t("加载更多", "Load more")}
               </button>
             ) : null}
           </div>

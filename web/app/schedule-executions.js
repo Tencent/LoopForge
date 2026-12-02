@@ -66,7 +66,7 @@ function scheduleExecUsageDetailHTML(e){
   if(!e.usage)return '';
   const u=e.usage;
   const field=(label,value)=>`<div><dt>${label}</dt><dd>${scheduleExecTokenLabel(value)}</dd></div>`;
-  return `<div><dt>模型</dt><dd>${escapeHTML(e.model||'未上报')}</dd></div>${field('Token 总量',scheduleExecUsageTotal(e))}${field('输入 Token',u.inputTokens)}${field('输出 Token',u.outputTokens)}${field('缓存读 Token',u.cacheReadTokens)}${field('缓存写 Token',u.cacheWriteTokens)}`;
+  return `<div><dt>${lfT('模型','Model')}</dt><dd data-i18n-skip>${escapeHTML(e.model||lfT('未上报','Not reported'))}</dd></div>${field(lfT('Token 总量','Total tokens'),scheduleExecUsageTotal(e))}${field(lfT('输入 Token','Input tokens'),u.inputTokens)}${field(lfT('输出 Token','Output tokens'),u.outputTokens)}${field(lfT('缓存读 Token','Cache read tokens'),u.cacheReadTokens)}${field(lfT('缓存写 Token','Cache write tokens'),u.cacheWriteTokens)}`;
 }
 function scheduleExecTimeLabel(value){
   const d=knownTime(value);if(!d)return '—';
@@ -179,7 +179,7 @@ function scheduleExecDetailHTML(e,detailId){
   const runs=(e.runs||[]).filter(r=>r.runId);
   const runLinks=runs.length?`<div class="sched-exec-runs">${runs.map(r=>`<button type="button" class="sched-exec-run" data-open-exec-run="${escapeHTML(r.runId)}" title="${escapeHTML(lfT(`打开运行 ${r.runId}`,`Open run ${r.runId}`))}">${scheduleExecIcon('workflow',12)}<span data-i18n-skip>${escapeHTML(r.issueTitle||r.issueId||r.runId)}</span></button>`).join('')}</div>`:'';
   const finished=knownTime(e.finishedAt);
-  return `<tr class="sched-exec-detail" id="${detailId}" ${scheduleExecExpanded.has(e.id)?'':'hidden'}><td colspan="8"><div class="sched-exec-detail-body"><dl class="sched-exec-fields">${field('触发方式',escapeHTML(scheduleExecTriggerLabel(e.triggerOrigin)))}${field('开始时间',escapeHTML(scheduleExecTimeLabel(e.startedAt)))}${field('结束时间',finished?escapeHTML(scheduleExecTimeLabel(e.finishedAt)):'')}${field('耗时',e.status==='running'?'进行中':escapeHTML(scheduleExecDurationLabel(e.durationMs)))}${field('Trace ID',e.traceId?`<code>${escapeHTML(e.traceId)}</code>`:'')}${assistant?'':field('候选 / 启动',`${Number(e.pulled)||0} / ${Number(e.dispatched)||0}`)}${scheduleExecUsageDetailHTML(e)}</dl>${error?`<div class="sched-exec-detail-text is-error"><b>错误</b><pre>${escapeHTML(error)}</pre></div>`:''}${!error&&assistant&&e.assistantMessage?`<div class="sched-exec-detail-text"><b>AI 回复</b><pre>${escapeHTML(e.assistantMessage)}</pre></div>`:''}${runLinks?`<div class="sched-exec-detail-text"><b>派发运行</b>${runLinks}</div>`:''}</div></td></tr>`;
+  return `<tr class="sched-exec-detail" id="${detailId}" ${scheduleExecExpanded.has(e.id)?'':'hidden'}><td colspan="8"><div class="sched-exec-detail-body"><dl class="sched-exec-fields">${field(lfT('触发方式','Trigger'),escapeHTML(scheduleExecTriggerLabel(e.triggerOrigin)))}${field(lfT('开始时间','Start time'),escapeHTML(scheduleExecTimeLabel(e.startedAt)))}${field(lfT('结束时间','End time'),finished?escapeHTML(scheduleExecTimeLabel(e.finishedAt)):'')}${field(lfT('耗时','Duration'),e.status==='running'?lfT('进行中','In progress'):escapeHTML(scheduleExecDurationLabel(e.durationMs)))}${field('Trace ID',e.traceId?`<code data-i18n-skip>${escapeHTML(e.traceId)}</code>`:'')}${assistant?'':field(lfT('候选 / 启动','Candidates / started'),`${Number(e.pulled)||0} / ${Number(e.dispatched)||0}`)}${scheduleExecUsageDetailHTML(e)}</dl>${error?`<div class="sched-exec-detail-text is-error"><b>${lfT('错误','Error')}</b><pre data-i18n-skip>${escapeHTML(error)}</pre></div>`:''}${!error&&assistant&&e.assistantMessage?`<div class="sched-exec-detail-text"><b>${lfT('AI 回复','AI reply')}</b><pre data-i18n-skip>${escapeHTML(e.assistantMessage)}</pre></div>`:''}${runLinks?`<div class="sched-exec-detail-text"><b>${lfT('派发运行','Dispatched runs')}</b>${runLinks}</div>`:''}</div></td></tr>`;
 }
 // Every row has the same two action slots, so ⋯ lines up down the column:
 // the primary slot says why there is nothing to open instead of vanishing.
@@ -198,7 +198,7 @@ function scheduleExecRowHTML(e){
   const assistant=e.jobKind==='assistant',open=scheduleExecExpanded.has(e.id);
   const detailId=`sched-exec-detail-${String(e.id).replace(/[^A-Za-z0-9_-]/g,'')}`;
   const trace=e.traceId?`<button type="button" class="sched-exec-copy sched-exec-trace" data-copy-trace="${escapeHTML(e.traceId)}" aria-label="${escapeHTML(lfT(`复制 Trace ID 与排障信息：${e.traceId}`,`Copy the trace ID and diagnostics: ${e.traceId}`))}" title="${escapeHTML(lfT(`复制 Trace ID 与排障信息（${e.traceId}），可直接发给 AI 助手排查`,`Copy the trace ID and diagnostics (${e.traceId}) to hand straight to the AI assistant`))}"><code>${escapeHTML(scheduleExecShortTrace(e.traceId))}</code>${scheduleExecIcon('copy',13)}</button>`:'<span class="muted">—</span>';
-  return `<tr class="sched-exec-row${open?' is-open':''}" data-status="${escapeHTML(e.status||'')}" data-exec-id="${escapeHTML(e.id)}"><td class="sched-exec-toggle-cell"><button type="button" class="sched-exec-toggle" data-exec-toggle="${escapeHTML(e.id)}" aria-expanded="${open}" aria-controls="${detailId}" aria-label="${scheduleExecToggleLabel(open)}">${scheduleExecIcon('chevron-right')}</button></td><td>${scheduleExecBadgeHTML(e)}</td><td class="sched-exec-main"><b><span class="schedule-kind-tag ${assistant?'is-assistant':'is-dispatch'}">${assistant?'AI':'触发'}</span><span class="sched-exec-name" title="${escapeHTML(e.jobName||e.jobId)}" data-i18n-skip>${escapeHTML(e.jobName||e.jobId)}</span></b>${scheduleExecSummaryLine(e)}</td><td class="sched-exec-time" title="${escapeHTML(scheduleExecTriggerLabel(e.triggerOrigin))}">${escapeHTML(scheduleExecTimeLabel(e.startedAt))}</td><td class="sched-exec-duration">${e.status==='running'?lfT('进行中','In progress'):escapeHTML(scheduleExecDurationLabel(e.durationMs))}</td><td class="sched-exec-tokens">${scheduleExecTokenCellHTML(e)}</td><td class="sched-exec-trace-cell">${trace}</td><td class="sched-exec-actions"><div class="sched-exec-action-slots">${scheduleExecPrimaryActionHTML(e)}${scheduleExecRowMenuHTML(e)||'<span class="sched-exec-more-slot" aria-hidden="true"></span>'}</div></td></tr>${scheduleExecDetailHTML(e,detailId)}`;
+  return `<tr class="sched-exec-row${open?' is-open':''}" data-status="${escapeHTML(e.status||'')}" data-exec-id="${escapeHTML(e.id)}"><td class="sched-exec-toggle-cell"><button type="button" class="sched-exec-toggle" data-exec-toggle="${escapeHTML(e.id)}" aria-expanded="${open}" aria-controls="${detailId}" aria-label="${scheduleExecToggleLabel(open)}">${scheduleExecIcon('chevron-right')}</button></td><td>${scheduleExecBadgeHTML(e)}</td><td class="sched-exec-main"><b><span class="schedule-kind-tag ${assistant?'is-assistant':'is-dispatch'}">${assistant?'AI':lfT('触发','Trigger')}</span><span class="sched-exec-name" title="${escapeHTML(e.jobName||e.jobId)}" data-i18n-skip>${escapeHTML(e.jobName||e.jobId)}</span></b>${scheduleExecSummaryLine(e)}</td><td class="sched-exec-time" title="${escapeHTML(scheduleExecTriggerLabel(e.triggerOrigin))}">${escapeHTML(scheduleExecTimeLabel(e.startedAt))}</td><td class="sched-exec-duration">${e.status==='running'?lfT('进行中','In progress'):escapeHTML(scheduleExecDurationLabel(e.durationMs))}</td><td class="sched-exec-tokens">${scheduleExecTokenCellHTML(e)}</td><td class="sched-exec-trace-cell">${trace}</td><td class="sched-exec-actions"><div class="sched-exec-action-slots">${scheduleExecPrimaryActionHTML(e)}${scheduleExecRowMenuHTML(e)||'<span class="sched-exec-more-slot" aria-hidden="true"></span>'}</div></td></tr>${scheduleExecDetailHTML(e,detailId)}`;
 }
 function scheduleExecToggleLabel(open){return open?lfT('收起详情','Hide details'):lfT('展开详情','Show details')}
 function scheduleExecTableHTML(rows){
@@ -243,7 +243,7 @@ function renderScheduleExecutions(){
   const jobSelect=$('#scheduleExecJob'),statusSelect=$('#scheduleExecStatus'),rangeSelect=$('#scheduleExecRange'),search=$('#scheduleExecSearch');
   const options=scheduleExecJobOptions();
   if(jobSelect){
-    jobSelect.replaceChildren(new Option('全部任务',''),...options.map(([id,name])=>{const o=new Option(name,id);o.dataset.i18nSkip='';return o}));
+    jobSelect.replaceChildren(new Option(lfT('全部任务','All tasks'),''),...options.map(([id,name])=>{const o=new Option(name,id);o.dataset.i18nSkip='';return o}));
     jobSelect.value=scheduleExecJobFilter;
   }
   if(statusSelect)statusSelect.value=scheduleExecStatusFilter;
@@ -374,7 +374,7 @@ function scheduleJobTraceCopyHTML(job){
 }
 function scheduleJobTraceActionsHTML(job){
   const copy=scheduleJobTraceCopyHTML(job);
-  return `${copy}<button type="button" class="button ghost small" data-schedule-history="${escapeHTML(job.id)}">执行记录</button>`;
+  return `${copy}<button type="button" class="button ghost small" data-schedule-history="${escapeHTML(job.id)}">${lfT('执行记录','Run history')}</button>`;
 }
 function bindScheduleJobTraceActions(list){
   bindScheduleTraceButtons(list);

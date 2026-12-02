@@ -1,5 +1,6 @@
 import React from "react";
 import HarnessIcon from "./HarnessIcon";
+import { t } from "./i18n.js";
 
 export function SidebarSection({
   title,
@@ -13,7 +14,7 @@ export function SidebarSection({
   return (
     <section
       className={`sidebar-project-section ${className}`.trim()}
-      aria-label={`${title}的会话`}
+      aria-label={t(`${title}的会话`, `Conversations in ${title}`)}
     >
       <button
         type="button"

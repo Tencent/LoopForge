@@ -29,6 +29,18 @@ test("models with a thinking switch show default, off and on", () => {
   assert.equal(modelEffort(model, "thinking"), "thinking");
 });
 
+test("effort labels follow the selected language without changing IDs", () => {
+  localStorage.setItem("loopforge.lang", "en");
+  try {
+    assert.deepEqual(effortOptions({ efforts: ["none", "thinking", "high"] }).map(({ id, label }) => [id, label]), [
+      ["", "Default"], ["none", "Off"], ["thinking", "On"], ["high", "High"],
+    ]);
+    assert.match(effortOptions({ efforts: ["high"] })[1].detail, /complex questions/);
+  } finally {
+    localStorage.removeItem("loopforge.lang");
+  }
+});
+
 test("custom model effort metadata can expose ultracode or only the native default", () => {
   assert.deepEqual(effortOptions({ efforts: ["high", "ultracode"] }).map(({ id }) => id), ["", "high", "ultracode"]);
   assert.deepEqual(effortOptions({ efforts: [] }).map(({ id }) => id), [""]);

@@ -1,7 +1,7 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
 import JSZip from "jszip";
-import { createPresentation, presentationPages } from "../src/presentation.js";
+import { createPresentation, presentationPages, presentationTitle } from "../src/presentation.js";
 import {
   partialReplyMessage,
   mergeEvents,
@@ -9,6 +9,21 @@ import {
   collectArtifacts,
 } from "../src/api.js";
 import { conversationRunIDs } from "../src/runs.js";
+
+test("English presentation defaults preserve original slide content", async () => {
+  localStorage.setItem("loopforge.lang", "en");
+  try {
+    assert.equal(presentationTitle("正文"), "Presentation");
+    assert.equal(presentationTitle("# 用户标题"), "用户标题");
+    const pptx = await createPresentation("用户正文");
+    const zip = await JSZip.loadAsync(await pptx.write({ outputType: "nodebuffer" }));
+    const slide = await zip.file("ppt/slides/slide1.xml").async("string");
+    assert.match(slide, /Slide 1/);
+    assert.match(slide, /用户正文/);
+  } finally {
+    localStorage.removeItem("loopforge.lang");
+  }
+});
 
 test("PPT export creates editable OOXML slides with all Chinese page text", async () => {
   const source =

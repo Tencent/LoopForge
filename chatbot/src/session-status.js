@@ -1,3 +1,5 @@
+import { language, t } from "./i18n.js";
+
 const states = {
   running: { state: "running", label: "正在回复", icon: "arc-spinner", busy: true },
   // An external write is paused until the speaker answers: a still clock, not
@@ -18,6 +20,16 @@ const states = {
 // Only the selected session supplies live generation/submission information.
 // Pending external writes only count while a turn is still running: once it
 // ends there is nothing left to approve.
+const stateLabelsEn = {
+  running: "Replying", waiting_approval: "Awaiting approval", completed: "Reply complete",
+  failed: "Reply failed", cancelled: "Reply stopped", interrupted: "Reply interrupted",
+  idle: "No reply in progress", unread: "Unread reply",
+};
+
+function localizedReplyState(state) {
+  return language() === "en" ? { ...state, label: stateLabelsEn[state.state] } : state;
+}
+
 export function sessionReplyStatus(session, { generation, busy = false, approvalCount = 0 } = {}) {
   const matching = generation && (!generation.sessionId || generation.sessionId === session.id);
   const value = busy
@@ -25,7 +37,7 @@ export function sessionReplyStatus(session, { generation, busy = false, approval
       ? "waiting_approval"
       : "running"
     : (matching && generation.status) || session.generationStatus;
-  return states[value === "canceled" ? "cancelled" : value] || states.idle;
+  return localizedReplyState(states[value === "canceled" ? "cancelled" : value] || states.idle);
 }
 
 // A completed reply the reader has not opened yet carries a blue dot, as in
@@ -33,7 +45,7 @@ export function sessionReplyStatus(session, { generation, busy = false, approval
 const unreadState = { state: "unread", label: "有新回复未读", dot: true };
 
 export function sidebarReplyStatus(status, unread = false) {
-  return unread && status.state === "completed" ? unreadState : status;
+  return unread && status.state === "completed" ? localizedReplyState(unreadState) : status;
 }
 
 // Run sessions only earn a chip while something needs the reader: a running
@@ -45,20 +57,29 @@ const runStates = {
   failed: { state: "failed", label: "失败" },
 };
 
+const runLabelsEn = {
+  "运行中": "Running", "待处理": "Awaiting action", "已完成": "Completed",
+  "运行失败": "Run failed", "已取消": "Cancelled", "排队中": "Queued", "失败": "Failed",
+};
+
+function runLabel(label) {
+  return language() === "en" ? runLabelsEn[label] || label : label;
+}
+
 export function runSessionState(session) {
   if (!session?.shared || !session?.runId) return null;
   const state = runStates[session.runStatus];
   if (!state) return null;
-  return { ...state, label: session.runStatusLabel || state.label };
+  return { ...state, label: runLabel(session.runStatusLabel || state.label) };
 }
 
 // The hover text of a history row. A run conversation's title says what the
 // run does, so its LOOP and run state are named here instead of in the row.
 export function sessionTooltip(session, { projectName = "", replyLabel = "" } = {}) {
   const run = Boolean(session?.shared && session?.runId);
-  const title = session?.displayTitle || session?.title || "新对话";
+  const title = session?.displayTitle || session?.title || t("新对话", "New conversation");
   const sop = run && session.sopName && !title.includes(session.sopName) ? session.sopName : "";
-  return [title, projectName, sop, run ? session.runStatusLabel || replyLabel : replyLabel]
+  return [title, projectName, sop, run ? runLabel(session.runStatusLabel || replyLabel) : replyLabel]
     .filter(Boolean)
     .join(" · ");
 }

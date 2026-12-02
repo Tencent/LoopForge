@@ -6,6 +6,7 @@ import React, {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { t } from "./i18n.js";
 import "./session-context-menu.css";
 
 export default function SessionContextMenu({
@@ -134,7 +135,7 @@ export default function SessionContextMenu({
       id="session-context-menu"
       className="session-context-menu"
       role="menu"
-      aria-label="会话操作"
+      aria-label={t("会话操作", "Conversation actions")}
       data-visible={visible}
       style={position}
       onContextMenu={(event) => {

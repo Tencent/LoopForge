@@ -15,6 +15,7 @@ import { api, canChatInProject, canManageProjectRepos, write } from "./api";
 import { usePanelPresence } from "./usePanelPresence";
 import { EXECUTORS, personalEngineConfigured } from "./engines.js";
 import { openCredentialSettings } from "./credentials";
+import { t } from "./i18n.js";
 import "./quick-access-wizard.css";
 
 const DEFAULT_SOP_ID = "generic-backend-delivery";
@@ -31,23 +32,23 @@ export function sharedModelNames(models, fallback = "") {
 const STEPS = [
   {
     id: "auth",
-    title: "凭据与授权",
-    desc: "仓库访问与执行器",
+    title: "凭据与授权", titleEn: "Credentials and authorization",
+    desc: "仓库访问与执行器", descEn: "Repository access and executors",
   },
   {
     id: "project",
-    title: "项目与仓库",
-    desc: "选择或新建项目，绑定 Git 仓库",
+    title: "项目与仓库", titleEn: "Project and repository",
+    desc: "选择或新建项目，绑定 Git 仓库", descEn: "Select or create a project and link a Git repository",
   },
   {
     id: "workflow",
-    title: "默认角色与 LOOP",
-    desc: "使用平台默认角色与通用交付流程",
+    title: "默认角色与 LOOP", titleEn: "Default roles and LOOP",
+    desc: "使用平台默认角色与通用交付流程", descEn: "Use the platform's default roles and delivery workflow",
   },
   {
     id: "done",
-    title: "完成",
-    desc: "保存配置，直接开始使用",
+    title: "完成", titleEn: "Finish",
+    desc: "保存配置，直接开始使用", descEn: "Save the configuration and get started",
   },
 ];
 
@@ -120,6 +121,15 @@ const FALLBACK_NODES = [
   { id: "summary", name: "交付汇总", type: "agent", agentId: "loopforge-summary", metricStage: "none" },
 ];
 
+// Localize only the built-in fallbacks; workflow and role names from the server
+// may have been customized and must remain unchanged.
+const FALLBACK_NAMES_EN = ["Requirements", "Design", "Implementation", "Independent review", "Testing", "Create MR", "Delivery summary"];
+const FALLBACK_DESCRIPTIONS_EN = ["Clarify scope and acceptance criteria", "Produce a technical design and implementation plan", "Implement and test on a working branch", "Review change quality and standards", "Run tests and report acceptance", "Push the branch and create a merge request", "Summarize artifacts and capture knowledge"];
+function fallbackLabel(item, list, english, field = "name") {
+  const index = list.indexOf(item);
+  return index < 0 ? item[field] : t(item[field], english[index]);
+}
+
 const BRANCH_OPTIONS = [
   { value: "main", label: "main", hint: "GitHub 默认主分支" },
   { value: "master", label: "master", hint: "传统主分支" },
@@ -138,10 +148,10 @@ export function HarnessSelect({
   value,
   options = [],
   onChange,
-  placeholder = "请选择",
+  placeholder = t("请选择", "Select an option"),
   ariaLabel,
   searchable = false,
-  searchPlaceholder = "搜索选项…",
+  searchPlaceholder = t("搜索选项…", "Search options…"),
   allowCustom = false,
   disabled = false,
 }) {
@@ -194,8 +204,8 @@ export function HarnessSelect({
       ? [
           {
             value: trimmed,
-            label: `使用 "${trimmed}"`,
-            hint: "自定义",
+            label: t(`使用 "${trimmed}"`, `Use "${trimmed}"`),
+            hint: t("自定义", "Custom"),
             custom: true,
           },
         ]
@@ -439,7 +449,7 @@ export function HarnessSelect({
                     );
                   })
                 ) : (
-                  <p className="qa-select-empty">没有匹配的选项</p>
+                  <p className="qa-select-empty">{t("没有匹配的选项", "No matching options")}</p>
                 )}
               </div>
             </div>,
@@ -470,7 +480,7 @@ export function HarnessSwitch({ checked, onChange, disabled = false, label }) {
 }
 
 /** Pill whose dot pops once each time `ok` flips; alternating keyframe names restart it. */
-function StatusPill({ ok, okLabel = "已就绪", needLabel = "待配置" }) {
+function StatusPill({ ok, okLabel = t("已就绪", "Ready"), needLabel = t("待配置", "Not configured") }) {
   const previous = useRef(ok);
   const [pops, setPops] = useState(0);
   useEffect(() => {
@@ -491,7 +501,7 @@ function StatusPill({ ok, okLabel = "已就绪", needLabel = "待配置" }) {
 function VerifyMessage({ result, okText }) {
   const text = result.valid
     ? okText
-    : result.error || `缺少权限：${(result.missing || []).join("、")}`;
+    : result.error || t(`缺少权限：${(result.missing || []).join("、")}`, `Missing permissions: ${(result.missing || []).join(", ")}`);
   return (
     <p
       key={text}
@@ -835,15 +845,15 @@ export default function QuickAccessWizard({
           (n) => n.type === "agent",
         ).length;
         const scopeLabel = workflow.generic
-          ? "平台默认模板"
+          ? t("平台默认模板", "Default platform template")
           : projectMode === "existing" &&
               workflow.projectId === currentProject?.id
-            ? "本项目已有 LOOP（直接复用）"
-            : "共享 LOOP";
+            ? t("本项目已有 LOOP（直接复用）", "Existing project LOOP (reused)")
+            : t("共享 LOOP", "Shared LOOP");
         return {
           value: workflow.id,
           label: workflow.name,
-          hint: `${stageCount} 个阶段 · ${scopeLabel}`,
+          hint: t(`${stageCount} 个阶段 · ${scopeLabel}`, `${stageCount} ${stageCount === 1 ? "stage" : "stages"} · ${scopeLabel}`),
         };
       }),
     [availableWorkflows, currentProject, projectMode],
@@ -1155,7 +1165,7 @@ export default function QuickAccessWizard({
     if (activeStep.id === "auth") {
       if (gitToken.trim()) {
         if (!(await verifyGit())) {
-          setError("GitHub 令牌未保存，请检查校验结果。");
+          setError(t("GitHub 令牌未保存，请检查校验结果。", "GitHub token was not saved; check the verification result."));
           return;
         }
       } else if (!hasGit && !cliReady) {
@@ -1169,30 +1179,30 @@ export default function QuickAccessWizard({
       if (projectMode === "create") {
         const id = slugifyProjectId(newProjectId || newProjectName);
         if (!id || !newProjectName.trim()) {
-          setError("请填写项目名称和项目标识。");
+          setError(t("请填写项目名称和项目标识。", "Enter a project name and project ID."));
           return;
         }
         // Saving a project with an existing id replaces it (members, TAPD
         // settings), so "new project" must never land on an existing one.
         if (catalogProjects.some((item) => item.id === id)) {
           setError(
-            `项目标识「${id}」已被现有项目使用。请换一个标识，或切换到「选择已有项目」。`,
+            t(`项目标识「${id}」已被现有项目使用。请换一个标识，或切换到「选择已有项目」。`, `Project ID “${id}” is already in use. Choose another ID or select an existing project.`),
           );
           return;
         }
       } else if (!currentProject) {
-        setError("请选择一个项目，或切换到新建项目。");
+        setError(t("请选择一个项目，或切换到新建项目。", "Select a project or create a new one."));
         return;
       }
       if (bindRepoNow && repoUrl.trim() && repoBindBlocked) {
         setError(
-          `你不是「${currentProject?.name || "该项目"}」的 Owner，不能为它绑定仓库。请新建自己的项目并绑定，或关闭「绑定仓库」继续体验。`,
+          t(`你不是「${currentProject?.name || "该项目"}」的 Owner，不能为它绑定仓库。请新建自己的项目并绑定，或关闭「绑定仓库」继续体验。`, `You do not own “${currentProject?.name || "this project"}” and cannot link a repository to it. Create your own project or disable repository linking to continue.`),
         );
         return;
       }
       if (bindRepoNow && repoUrl.trim() && !parsedRepo) {
         setError(
-          "请输入 Git HTTP(S) 仓库链接或 Git SSH 克隆地址。",
+          t("请输入 Git HTTP(S) 仓库链接或 Git SSH 克隆地址。", "Enter a Git HTTP(S) repository URL or Git SSH clone address."),
         );
         return;
       }
@@ -1217,7 +1227,7 @@ export default function QuickAccessWizard({
         const key = deriveProjectKey(newProjectKey || id);
         if (catalogProjects.some((item) => item.id === id))
           throw new Error(
-            `项目标识「${id}」已被现有项目使用，请换一个标识。`,
+            t(`项目标识「${id}」已被现有项目使用，请换一个标识。`, `Project ID “${id}” is already in use; choose another ID.`),
           );
         targetProject = await write(
           "/api/projects",
@@ -1366,7 +1376,7 @@ export default function QuickAccessWizard({
         }
       }
 
-      window.parent !== window &&
+      if (window.parent !== window) {
         window.parent.postMessage(
           {
             type: "agentflow-quick-access-completed",
@@ -1374,6 +1384,7 @@ export default function QuickAccessWizard({
           },
           location.origin,
         );
+      }
 
       setCompletedSummary({
         project: targetProject,
@@ -1386,7 +1397,7 @@ export default function QuickAccessWizard({
       setPhase("success");
       await onCompleted?.(targetProject?.id || "");
     } catch (err) {
-      setError(err.message || "保存快速接入配置失败");
+      setError(err.message || t("保存快速接入配置失败", "Failed to save quick setup configuration"));
     } finally {
       setSaving(false);
     }
@@ -1410,13 +1421,13 @@ export default function QuickAccessWizard({
         aria-modal="true"
         aria-labelledby="qa-wizard-title"
       >
-        <aside className="qa-rail" aria-label="快速接入步骤">
+        <aside className="qa-rail" aria-label={t("快速接入步骤", "Quick setup steps")}>
           <div className="qa-rail-head">
             <div className="qa-brand-mark">
               <HarnessIcon name="sparkles" size={20} />
             </div>
-            <h2 id="qa-wizard-title">快速接入</h2>
-            <p>提供最低限度的鉴权与仓库，直接使用默认角色和 LOOP。</p>
+            <h2 id="qa-wizard-title">{t("快速接入", "Quick setup")}</h2>
+            <p>{t("提供最低限度的鉴权与仓库，直接使用默认角色和 LOOP。", "Set up essential credentials and a repository to use the default roles and LOOP.")}</p>
           </div>
           <ol className="qa-steps">
             {STEPS.map((item, index) => {
@@ -1450,21 +1461,21 @@ export default function QuickAccessWizard({
                     </span>
                   </div>
                   <div className="qa-step-copy">
-                    <div className="qa-step-title">{item.title}</div>
-                    <div className="qa-step-desc">{item.desc}</div>
+                    <div className="qa-step-title">{t(item.title, item.titleEn)}</div>
+                    <div className="qa-step-desc">{t(item.desc, item.descEn)}</div>
                   </div>
                 </li>
               );
             })}
           </ol>
-          <p className="qa-rail-foot">所有配置之后都能在个人配置与项目配置里修改。</p>
+          <p className="qa-rail-foot">{t("所有配置之后都能在个人配置与项目配置里修改。", "You can change these settings later in personal and project settings.")}</p>
         </aside>
 
         <div className="qa-main">
           <button
             type="button"
             className="qa-close"
-            aria-label="关闭快速接入"
+            aria-label={t("关闭快速接入", "Close quick setup")}
             disabled={saving || verifyingGit}
             onClick={onClose}
           >
@@ -1498,12 +1509,12 @@ export default function QuickAccessWizard({
                       className="qa-title qa-success-item"
                       style={{ "--i": 0 }}
                     >
-                      快速接入已完成
+                      {t("快速接入已完成", "Quick setup complete")}
                     </h3>
                     <p className="qa-lede qa-success-item" style={{ "--i": 1 }}>
-                      已关联默认角色与「
-                      {completedSummary?.workflow?.name || "通用后端交付 LOOP"}
-                      」，现在可以直接在工作台对话或派发需求。
+                      {t("已关联默认角色与「", "Default roles and “")}
+                      {completedSummary?.workflow?.name || t("通用后端交付 LOOP", "Generic backend delivery LOOP")}
+                      {t("」，现在可以直接在工作台对话或派发需求。", "” are linked. You can now chat or dispatch a task from the workbench.")}
                     </p>
                   </div>
 
@@ -1512,7 +1523,7 @@ export default function QuickAccessWizard({
                       className="qa-card qa-success-item"
                       style={{ "--i": 2 }}
                     >
-                      <div className="qa-card-title">默认角色与流程</div>
+                      <div className="qa-card-title">{t("默认角色与流程", "Default roles and workflow")}</div>
                       <ul className="qa-role-list">
                         {(completedSummary?.roles || []).map((role) => (
                           <li key={role.id}>
@@ -1520,7 +1531,7 @@ export default function QuickAccessWizard({
                               {(role.name || "角").slice(0, 1)}
                             </span>
                             <span>{role.name}</span>
-                            <small>默认角色</small>
+                            <small>{t("默认角色", "Default role")}</small>
                           </li>
                         ))}
                         <li>
@@ -1529,9 +1540,9 @@ export default function QuickAccessWizard({
                           </span>
                           <span>
                             {completedSummary?.workflow?.name ||
-                              "通用后端交付 LOOP"}
+                              t("通用后端交付 LOOP", "Generic backend delivery LOOP")}
                           </span>
-                          <small>已绑定</small>
+                          <small>{t("已绑定", "Linked")}</small>
                         </li>
                       </ul>
                     </section>
@@ -1540,7 +1551,7 @@ export default function QuickAccessWizard({
                       className="qa-card qa-success-item"
                       style={{ "--i": 3 }}
                     >
-                      <div className="qa-card-title">已生效配置</div>
+                      <div className="qa-card-title">{t("已生效配置", "Active configuration")}</div>
                       <ul className="qa-status-list">
                         <li
                           className={
@@ -1552,29 +1563,29 @@ export default function QuickAccessWizard({
                             size={14}
                           />
                           <span>
-                            {completedSummary?.gitAccess.label || "Git"} 访问：
+                            {completedSummary?.gitAccess.label || "Git"}{t(" 访问：", " access: ")}
                             {completedSummary?.gitAccess.ready
-                              ? "已就绪"
-                              : "未配置，克隆/推送私有仓库前可在个人配置补齐"}
+                              ? t("已就绪", "Ready")
+                              : t("未配置，克隆/推送私有仓库前可在个人配置补齐", "Not configured; add credentials in personal settings before cloning or pushing private repositories.")}
                           </span>
                         </li>
                         <li className={completedSummary?.cliNames?.length || sponsoredModel ? "is-ok" : "is-warn"}>
                           <HarnessIcon name={completedSummary?.cliNames?.length ? "check" : "info"} size={14} />
                           <span>
-                            模型 CLI · {completedSummary?.cliNames?.join("、") ||
+                            {t("模型 CLI", "Model CLI")} · {completedSummary?.cliNames?.join(t("、", ", ")) ||
                               (sponsoredModel
-                                ? `平台共享模型（${sharedModelNames(sponsoredModels, sponsoredModel)}）`
-                                : "可在个人配置或执行机器设置中准备")}
+                                ? t(`平台共享模型（${sharedModelNames(sponsoredModels, sponsoredModel)}）`, `Shared platform model (${sharedModelNames(sponsoredModels, sponsoredModel)})`)
+                                : t("可在个人配置或执行机器设置中准备", "Configure in personal or execution machine settings"))}
                           </span>
                         </li>
                         <li className="is-ok">
                           <HarnessIcon name="check" size={14} />
                           <span>
-                            项目：
-                            {completedSummary?.project?.name || "当前项目"}
+                            {t("项目：", "Project: ")}
+                            {completedSummary?.project?.name || t("当前项目", "Current project")}
                             {completedSummary?.repository?.name
-                              ? ` · 仓库 ${completedSummary.repository.name}`
-                              : " · 仓库可在运行时指定"}
+                              ? t(` · 仓库 ${completedSummary.repository.name}`, ` · Repository ${completedSummary.repository.name}`)
+                              : t(" · 仓库可在运行时指定", " · Repository can be selected at runtime")}
                           </span>
                         </li>
                       </ul>
@@ -1590,9 +1601,9 @@ export default function QuickAccessWizard({
                         <HarnessIcon name="play" size={16} />
                       </span>
                       <span className="qa-action-copy">
-                        <strong>开始第一条需求</strong>
+                        <strong>{t("开始第一条需求", "Start your first task")}</strong>
                         <small>
-                          回到工作台输入框，直接描述要做的需求或问题
+                          {t("回到工作台输入框，直接描述要做的需求或问题", "Return to the workbench and describe your task or question.")}
                         </small>
                       </span>
                       <HarnessIcon
@@ -1615,9 +1626,9 @@ export default function QuickAccessWizard({
                         <HarnessIcon name="workflow" size={16} />
                       </span>
                       <span className="qa-action-copy">
-                        <strong>查看或修改 LOOP</strong>
+                        <strong>{t("查看或修改 LOOP", "View or edit LOOP")}</strong>
                         <small>
-                          在流程模板里查看默认 LOOP，或复制到项目自由调整
+                          {t("在流程模板里查看默认 LOOP，或复制到项目自由调整", "View the default LOOP in workflow templates, or copy it to a project to customize it.")}
                         </small>
                       </span>
                       <HarnessIcon
@@ -1637,7 +1648,7 @@ export default function QuickAccessWizard({
                   data-hover-ink-control=""
                   onClick={onClose}
                 >
-                  关闭
+                  {t("关闭", "Close")}
                 </button>
               </footer>
             </>
@@ -1651,19 +1662,19 @@ export default function QuickAccessWizard({
                 >
                   <header className="qa-stage-heading">
                     <div className="qa-kicker">
-                      <span className="qa-kicker-name" aria-hidden="true">快速接入</span>
-                      第 {activeStepIndex + 1} 步，共 {wizardStepCount} 步
+                      <span className="qa-kicker-name" aria-hidden="true">{t("快速接入", "Quick setup")}</span>
+                      {t(`第 ${activeStepIndex + 1} 步，共 ${wizardStepCount} 步`, `Step ${activeStepIndex + 1} of ${wizardStepCount}`)}
                     </div>
                     <h3 ref={headingRef} tabIndex={-1} className="qa-title">
-                      {activeStep.title}
+                      {t(activeStep.title, activeStep.titleEn)}
                     </h3>
                     {activeStep.id === "auth" ? (
                       <p className="qa-lede">
                         {hasGit || readyCLIs.length
-                          ? "可以继续选择项目和仓库，也可以先补齐下面的配置。"
+                          ? t("可以继续选择项目和仓库，也可以先补齐下面的配置。", "Continue to select a project and repository, or complete the settings below first.")
                           : sponsoredModel
-                            ? "平台共享模型可用，可直接继续。需要操作私有仓库时，可以在这里添加 Git 凭据。"
-                            : "配置任意一项即可继续。下一步选择项目和仓库。"}
+                            ? t("平台共享模型可用，可直接继续。需要操作私有仓库时，可以在这里添加 Git 凭据。", "A shared platform model is available. You can continue, or add Git credentials here for private repositories.")
+                            : t("配置任意一项即可继续。下一步选择项目和仓库。", "Configure either option to continue, then select a project and repository.")}
                       </p>
                     ) : null}
                   </header>
@@ -1671,7 +1682,7 @@ export default function QuickAccessWizard({
                   {error ? (
                     <p key={error} className="qa-note is-err" role="alert">
                       <HarnessIcon name="info" size={14} interactive={false} />
-                      <span>{error}</span>
+                      <span>{error === CREDENTIALS_REQUIRED ? t(error, "Add a Git credential or an executor first.") : error}</span>
                     </p>
                   ) : null}
 
@@ -1680,51 +1691,51 @@ export default function QuickAccessWizard({
                       <section className="qa-cred-card" aria-labelledby="qa-github-title">
                         <header className="qa-cred-head">
                           <div>
-                            <strong id="qa-github-title">GitHub 代码仓库授权</strong>
-                            <span>用于克隆私有仓库、创建分支、推送代码与发起 PR</span>
+                            <strong id="qa-github-title">{t("GitHub 代码仓库授权", "GitHub repository authorization")}</strong>
+                            <span>{t("用于克隆私有仓库、创建分支、推送代码与发起 PR", "Clone private repositories, create branches, push code and open PRs")}</span>
                           </div>
                           <StatusPill ok={gitHubReady} />
                         </header>
                         <div className="qa-cred-body">
                           <button type="button" className="qa-btn qa-btn-primary qa-btn-sm" disabled={verifyingGit} onClick={() => openCredentialSettings("gitToken")}>
-                            {gitHubReady ? "管理 GitHub 授权" : "连接 GitHub"}
+                            {gitHubReady ? t("管理 GitHub 授权", "Manage GitHub authorization") : t("连接 GitHub", "Connect GitHub")}
                           </button>
-                          <p className="qa-hint">在个人配置中完成授权，返回后继续。</p>
-                          <p className="qa-hint">GitLab 等 SSH 仓库：<button type="button" className="qa-link-btn" disabled={verifyingGit} onClick={() => openCredentialSettings("gitSshKey")}>{storedUser?.gitSshKeyConfigured ? "管理 Git SSH 密钥" : "配置 Git SSH 密钥"}</button></p>
-                          <p className="qa-hint">GitLab、GitHub Enterprise 等 HTTPS 主机：<button type="button" className="qa-link-btn" disabled={verifyingGit} onClick={() => openCredentialSettings("gitHttpCredentials")}>{storedUser?.gitHttpCredentialsConfigured ? "管理 Git 访问令牌" : "配置 Git 访问令牌"}</button></p>
+                          <p className="qa-hint">{t("在个人配置中完成授权，返回后继续。", "Complete authorization in personal settings, then return to continue.")}</p>
+                          <p className="qa-hint">{t("GitLab 等 SSH 仓库：", "SSH repositories such as GitLab: ")}<button type="button" className="qa-link-btn" disabled={verifyingGit} onClick={() => openCredentialSettings("gitSshKey")}>{storedUser?.gitSshKeyConfigured ? t("管理 Git SSH 密钥", "Manage Git SSH key") : t("配置 Git SSH 密钥", "Configure Git SSH key")}</button></p>
+                          <p className="qa-hint">{t("GitLab、GitHub Enterprise 等 HTTPS 主机：", "HTTPS hosts such as GitLab and GitHub Enterprise: ")}<button type="button" className="qa-link-btn" disabled={verifyingGit} onClick={() => openCredentialSettings("gitHttpCredentials")}>{storedUser?.gitHttpCredentialsConfigured ? t("管理 Git 访问令牌", "Manage Git access tokens") : t("配置 Git 访问令牌", "Configure Git access tokens")}</button></p>
                           <details>
-                            <summary>使用访问令牌（高级）</summary>
+                            <summary>{t("使用访问令牌（高级）", "Use an access token (advanced)")}</summary>
                             <div className="qa-input-row">
                               <input
                                 type="password"
                                 className="qa-input"
                                 value={gitToken}
                                 onChange={(event) => { setGitToken(event.target.value); setGitVerify(null); }}
-                                placeholder={gitHubReady ? "已配置，留空保持不变" : "GitHub 个人访问令牌（PAT）"}
-                                aria-label="GitHub 个人访问令牌"
+                                placeholder={gitHubReady ? t("已配置，留空保持不变", "Configured; leave blank to keep unchanged") : t("GitHub 个人访问令牌（PAT）", "GitHub personal access token (PAT)")}
+                                aria-label={t("GitHub 个人访问令牌", "GitHub personal access token")}
                                 autoComplete="new-password"
                                 disabled={verifyingGit}
                               />
                               <button type="button" className="qa-btn qa-btn-outline qa-btn-sm qa-btn-field" data-hover-ink-control="" disabled={!userId || verifyingGit || (!gitToken.trim() && !gitHubReady)} aria-busy={verifyingGit || undefined} onClick={verifyGit}>
-                                <BusyLabel busy={verifyingGit} busyLabel="校验中…">校验</BusyLabel>
+                                <BusyLabel busy={verifyingGit} busyLabel={t("校验中…", "Verifying…")}>{t("校验", "Verify")}</BusyLabel>
                               </button>
-                              <a className="qa-link" data-hover-ink-control="" href="https://github.com/settings/tokens" target="_blank" rel="noopener noreferrer">申请令牌 ↗</a>
+                              <a className="qa-link" data-hover-ink-control="" href="https://github.com/settings/tokens" target="_blank" rel="noopener noreferrer">{t("申请令牌 ↗", "Get a token ↗")}</a>
                             </div>
-                            {gitVerify ? <VerifyMessage result={gitVerify} okText={`令牌有效${gitVerify.login ? `（${gitVerify.login}）` : ""}`} /> : null}
+                            {gitVerify ? <VerifyMessage result={gitVerify} okText={t(`令牌有效${gitVerify.login ? `（${gitVerify.login}）` : ""}`, `Token valid${gitVerify.login ? ` (${gitVerify.login})` : ""}`)} /> : null}
                           </details>
                         </div>
                       </section>
                       <section className="qa-cred-card" aria-labelledby="qa-executors-title">
                         <header className="qa-cred-head">
                           <div>
-                            <strong id="qa-executors-title">执行器</strong>
-                            <span>{readyCLIs.length ? readyCLIs.map(cli => cli.label).join("、") : sponsoredModel ? "可使用平台共享模型" : "尚未配置执行器"}</span>
+                            <strong id="qa-executors-title">{t("执行器", "Executors")}</strong>
+                            <span>{readyCLIs.length ? readyCLIs.map(cli => cli.label).join(t("、", ", ")) : sponsoredModel ? t("可使用平台共享模型", "Shared platform model available") : t("尚未配置执行器", "No executor configured")}</span>
                           </div>
                           <StatusPill ok={cliReady} />
                         </header>
                         <div className="qa-cred-body">
-                          <button type="button" className="qa-btn qa-btn-secondary" disabled={verifyingGit} onClick={() => openCredentialSettings("executors", undefined, { returnToQuickAccess: true })}>执行器配置</button>
-                          <p className="qa-hint">在个人配置中保存后，点击「返回快速接入」继续。</p>
+                          <button type="button" className="qa-btn qa-btn-secondary" disabled={verifyingGit} onClick={() => openCredentialSettings("executors", undefined, { returnToQuickAccess: true })}>{t("执行器配置", "Executor settings")}</button>
+                          <p className="qa-hint">{t("在个人配置中保存后，点击「返回快速接入」继续。", "After saving in personal settings, select Return to quick setup to continue.")}</p>
                         </div>
                       </section>
                     </div>
@@ -1735,7 +1746,7 @@ export default function QuickAccessWizard({
                       {editableProjects.length ? (
                         <SlidingTabs
                           className="qa-sliding-tabs qa-sliding-tabs-inline"
-                          aria-label="项目选择方式"
+                          aria-label={t("项目选择方式", "Project selection mode")}
                         >
                           <button
                             type="button"
@@ -1744,7 +1755,7 @@ export default function QuickAccessWizard({
                             onClick={() => setProjectMode("existing")}
                           >
                             <HarnessIcon name="folder" size={14} />
-                            选择已有项目
+                            {t("选择已有项目", "Select an existing project")}
                             <span className="sliding-tab-count">
                               {editableProjects.length}
                             </span>
@@ -1756,7 +1767,7 @@ export default function QuickAccessWizard({
                             onClick={() => setProjectMode("create")}
                           >
                             <HarnessIcon name="sparkles" size={14} />
-                            新建项目
+                            {t("新建项目", "Create a project")}
                           </button>
                         </SlidingTabs>
                       ) : null}
@@ -1767,14 +1778,14 @@ export default function QuickAccessWizard({
                           className="qa-section qa-fade-in"
                         >
                           <div className="qa-field">
-                            <span className="qa-label">选择项目</span>
+                            <span className="qa-label">{t("选择项目", "Select project")}</span>
                             <HarnessSelect
                               value={currentProject?.id || ""}
                               options={projectSelectOptions}
                               onChange={setSelectedProjectId}
                               searchable={projectSelectOptions.length > 4}
-                              searchPlaceholder="搜索项目名称或 Key…"
-                              ariaLabel="选择项目"
+                              searchPlaceholder={t("搜索项目名称或 Key…", "Search project name or key…")}
+                              ariaLabel={t("选择项目", "Select project")}
                             />
                           </div>
                           {projectRepos.length ? (
@@ -1789,7 +1800,7 @@ export default function QuickAccessWizard({
                                     <span
                                       className={`qa-status-pill ${isDef ? "is-ok" : ""}`}
                                     >
-                                      {isDef ? "默认仓库" : "已关联仓库"}
+                                      {isDef ? t("默认仓库", "Default repository") : t("已关联仓库", "Linked repository")}
                                     </span>
                                     <strong>{repo.name}</strong>
                                     <code>
@@ -1816,7 +1827,7 @@ export default function QuickAccessWizard({
                         >
                           <label className="qa-field">
                             <span className="qa-label">
-                              项目名称 <em>*</em>
+                              {t("项目名称", "Project name")} <em>*</em>
                             </span>
                             <input
                               className="qa-input"
@@ -1831,12 +1842,12 @@ export default function QuickAccessWizard({
                                 if (!keyTouched)
                                   setNewProjectKey(deriveProjectKey(value));
                               }}
-                              placeholder="例如：智能网关"
+                              placeholder={t("例如：智能网关", "For example: Smart Gateway")}
                             />
                           </label>
                           <label className="qa-field">
                             <span className="qa-label">
-                              项目标识 <em>*</em>
+                              {t("项目标识", "Project ID")} <em>*</em>
                             </span>
                             <input
                               className="qa-input qa-mono"
@@ -1849,7 +1860,7 @@ export default function QuickAccessWizard({
                             />
                           </label>
                           <label className="qa-field">
-                            <span className="qa-label">项目 Key</span>
+                            <span className="qa-label">{t("项目 Key", "Project key")}</span>
                             <input
                               className="qa-input qa-mono"
                               value={newProjectKey}
@@ -1870,8 +1881,8 @@ export default function QuickAccessWizard({
                           <div>
                             <strong>
                               {projectMode === "existing" && projectRepos.length
-                                ? "为该项目添加 GitHub 仓库"
-                                : "绑定默认 GitHub 仓库"}
+                                ? t("为该项目添加 GitHub 仓库", "Add a GitHub repository to this project")
+                                : t("绑定默认 GitHub 仓库", "Link a default GitHub repository")}
                             </strong>
                             <span
                               key={String(bindRepoNow)}
@@ -1879,17 +1890,17 @@ export default function QuickAccessWizard({
                             >
                               {projectMode === "existing" && projectRepos.length
                                 ? bindRepoNow
-                                  ? "旧项目可直接追加新仓库，复用已有流程与角色；留空则沿用现有仓库"
-                                  : "沿用项目现有仓库与流程"
+                                  ? t("旧项目可直接追加新仓库，复用已有流程与角色；留空则沿用现有仓库", "Add a repository to the existing project and reuse its workflows and roles; leave blank to keep the current repository.")
+                                  : t("沿用项目现有仓库与流程", "Keep the project's current repository and workflow")
                                 : bindRepoNow
-                                  ? "粘贴 Git HTTP(S) 链接或 Git SSH 地址，自动设为项目默认仓库"
-                                  : "已跳过，可在派发需求或项目配置中再绑定"}
+                                  ? t("粘贴 Git HTTP(S) 链接或 Git SSH 地址，自动设为项目默认仓库", "Paste a Git HTTP(S) or SSH URL to set it as the project's default repository.")
+                                  : t("已跳过，可在派发需求或项目配置中再绑定", "Skipped; you can link a repository when dispatching a task or in project settings.")}
                             </span>
                           </div>
                           <HarnessSwitch
                             checked={bindRepoNow}
                             onChange={setBindRepoNow}
-                            label="添加或绑定代码仓库"
+                            label={t("添加或绑定代码仓库", "Add or link a repository")}
                           />
                         </header>
 
@@ -1906,8 +1917,7 @@ export default function QuickAccessWizard({
                                   role="note"
                                 >
                                   <p>
-                                    「{currentProject?.name}」是已有项目，只有它的
-                                    Owner 或平台管理员可以绑定仓库。你可以：
+                                    {t(`「${currentProject?.name}」是已有项目，只有它的 Owner 或平台管理员可以绑定仓库。你可以：`, `Only the owner or a platform administrator can link repositories to the existing project “${currentProject?.name}”. You can:`)}
                                   </p>
                                   <div className="qa-repo-permission-actions">
                                     <button
@@ -1918,7 +1928,7 @@ export default function QuickAccessWizard({
                                         setProjectMode("create");
                                       }}
                                     >
-                                      新建自己的项目并绑定
+                                      {t("新建自己的项目并绑定", "Create your own project and link it")}
                                     </button>
                                     <button
                                       type="button"
@@ -1928,7 +1938,7 @@ export default function QuickAccessWizard({
                                         setBindRepoNow(false);
                                       }}
                                     >
-                                      跳过绑定，继续体验
+                                      {t("跳过绑定，继续体验", "Skip linking and continue")}
                                     </button>
                                   </div>
                                 </div>
@@ -1938,8 +1948,8 @@ export default function QuickAccessWizard({
                                   <span className="qa-label">
                                     {projectMode === "existing" &&
                                     projectRepos.length
-                                      ? "新增仓库地址（可选）"
-                                      : "Git HTTP(S) 链接或 Git SSH 地址"}
+                                      ? t("新增仓库地址（可选）", "New repository URL (optional)")
+                                      : t("Git HTTP(S) 链接或 Git SSH 地址", "Git HTTP(S) or SSH URL")}
                                   </span>
                                   <input
                                     className="qa-input qa-mono"
@@ -1949,15 +1959,15 @@ export default function QuickAccessWizard({
                                   />
                                 </label>
                                 <div className="qa-field">
-                                  <span className="qa-label">默认分支</span>
+                                  <span className="qa-label">{t("默认分支", "Default branch")}</span>
                                   <HarnessSelect
                                     value={repoBranch}
-                                    options={BRANCH_OPTIONS}
+                                    options={BRANCH_OPTIONS.map((option, index) => ({ ...option, hint: t(option.hint, ["GitHub default branch", "Traditional default branch", "Pre-release validation branch", "Development integration branch"][index]) }))}
                                     onChange={setRepoBranch}
                                     searchable
                                     allowCustom
-                                    searchPlaceholder="选择或输入分支名…"
-                                    ariaLabel="默认分支"
+                                    searchPlaceholder={t("选择或输入分支名…", "Select or enter a branch name…")}
+                                    ariaLabel={t("默认分支", "Default branch")}
                                   />
                                 </div>
                               </div>
@@ -1966,13 +1976,13 @@ export default function QuickAccessWizard({
                               parsedRepo ? (
                                 <div className="qa-repo-default-row qa-msg-in">
                                   <span>
-                                    已识别 <code>{parsedRepo.project}</code>
-                                    ，同时设为项目默认仓库
+                                    {t("已识别 ", "Recognized ")}<code>{parsedRepo.project}</code>
+                                    {t("，同时设为项目默认仓库", "; also set it as the project's default repository")}
                                   </span>
                                   <HarnessSwitch
                                     checked={makeDefaultRepo}
                                     onChange={setMakeDefaultRepo}
-                                    label="设为项目默认仓库"
+                                    label={t("设为项目默认仓库", "Set as project default repository")}
                                   />
                                 </div>
                               ) : parsedRepo ? (
@@ -1980,18 +1990,18 @@ export default function QuickAccessWizard({
                                   key="recognized"
                                   className="qa-hint is-ok qa-msg-in"
                                 >
-                                  已识别仓库：
+                                  {t("已识别仓库：", "Recognized repository: ")}
                                   <code>{parsedRepo.project}</code>
-                                  （仓库名 <code>{parsedRepo.name}</code>）
+                                  {t("（仓库名 ", " (repository name ")}<code>{parsedRepo.name}</code>{t("）", ")")}
                                 </p>
                               ) : (
                                 <p key="help" className="qa-hint">
-                                  支持 Git HTTP(S) 链接或 Git SSH 地址，例如 <code>git@gitlab.com:group/repo.git</code>。
+                                  {t("支持 Git HTTP(S) 链接或 Git SSH 地址，例如 ", "Git HTTP(S) and SSH URLs are supported, for example ")}<code>git@gitlab.com:group/repo.git</code>。
                                 </p>
                               )}
                               {selectedRepo?.provider === "ssh" && sshKeysLoaded && !repoAccess.ready ? (
                                 <p className="qa-hint is-error" role="alert">
-                                  {sshCredentials.error ? "无法读取 SSH 密钥配置，请稍后重试。" : `尚未配置 ${selectedRepo.host} 的 SSH 密钥，可返回上一步添加，也可稍后在个人配置中添加。`}
+                                  {sshCredentials.error ? t("无法读取 SSH 密钥配置，请稍后重试。", "Could not read SSH key settings. Please try again later.") : t(`尚未配置 ${selectedRepo.host} 的 SSH 密钥，可返回上一步添加，也可稍后在个人配置中添加。`, `No SSH key is configured for ${selectedRepo.host}. Go back to add one, or add it later in personal settings.`)}
                                 </p>
                               ) : null}
                             </div>
@@ -2004,12 +2014,12 @@ export default function QuickAccessWizard({
                   {activeStep.id === "workflow" ? (
                     <div className="qa-pane">
                       <div className="qa-field">
-                        <span className="qa-label">默认交付 LOOP</span>
+                        <span className="qa-label">{t("默认交付 LOOP", "Default delivery LOOP")}</span>
                         <HarnessSelect
                           value={activeWorkflow?.id || DEFAULT_SOP_ID}
                           options={sopSelectOptions}
                           onChange={setSelectedWorkflowId}
-                          ariaLabel="默认交付 LOOP"
+                          ariaLabel={t("默认交付 LOOP", "Default delivery LOOP")}
                         />
                       </div>
 
@@ -2017,7 +2027,7 @@ export default function QuickAccessWizard({
                         <div className="qa-canvas-head">
                           <SlidingTabs
                             className="qa-sliding-tabs qa-sliding-tabs-inline"
-                            aria-label="流程与角色预览"
+                            aria-label={t("流程与角色预览", "Workflow and role preview")}
                           >
                             <button
                               type="button"
@@ -2026,7 +2036,7 @@ export default function QuickAccessWizard({
                               onClick={() => setPreviewTab("stages")}
                             >
                               <HarnessIcon name="workflow" size={14} />
-                              阶段链路
+                              {t("阶段链路", "Stages")}
                               <span className="sliding-tab-count">
                                 {nodes.length}
                               </span>
@@ -2038,7 +2048,7 @@ export default function QuickAccessWizard({
                               onClick={() => setPreviewTab("roles")}
                             >
                               <HarnessIcon name="user" size={14} />
-                              默认角色
+                              {t("默认角色", "Default roles")}
                               <span className="sliding-tab-count">
                                 {roles.length}
                               </span>
@@ -2050,14 +2060,14 @@ export default function QuickAccessWizard({
                           <div
                             key="stages"
                             className="qa-flow-track qa-stagger"
-                            aria-label="LOOP 阶段预览"
+                            aria-label={t("LOOP 阶段预览", "LOOP stage preview")}
                           >
                             <div
                               className="qa-flow-node is-edge"
                               style={{ "--i": 0 }}
                             >
-                              <strong>开始</strong>
-                              <span>需求输入</span>
+                              <strong>{t("开始", "Start")}</strong>
+                              <span>{t("需求输入", "Task input")}</span>
                             </div>
                             {nodes.map((node, index) => (
                               <React.Fragment key={node.id || index}>
@@ -2072,8 +2082,8 @@ export default function QuickAccessWizard({
                                   className="qa-flow-node"
                                   style={{ "--i": index * 2 + 2 }}
                                 >
-                                  <strong>{node.name}</strong>
-                                  <span>阶段 {index + 1}</span>
+                                  <strong>{fallbackLabel(node, FALLBACK_NODES, FALLBACK_NAMES_EN)}</strong>
+                                  <span>{t(`阶段 ${index + 1}`, `Stage ${index + 1}`)}</span>
                                 </div>
                               </React.Fragment>
                             ))}
@@ -2088,8 +2098,8 @@ export default function QuickAccessWizard({
                               className="qa-flow-node is-edge"
                               style={{ "--i": nodes.length * 2 + 2 }}
                             >
-                              <strong>完成</strong>
-                              <span>MR 与产物</span>
+                              <strong>{t("完成", "Finish")}</strong>
+                              <span>{t("MR 与产物", "MR and artifacts")}</span>
                             </div>
                           </div>
                         ) : (
@@ -2100,10 +2110,10 @@ export default function QuickAccessWizard({
                                 className="qa-role-chip"
                                 style={{ "--i": index }}
                               >
-                                <i>{(role.name || "角").slice(0, 1)}</i>
-                                <b>{role.name}</b>
+                                <i>{(fallbackLabel(role, FALLBACK_ROLES, FALLBACK_NAMES_EN) || t("角", "R")).slice(0, 1)}</i>
+                                <b>{fallbackLabel(role, FALLBACK_ROLES, FALLBACK_NAMES_EN)}</b>
                                 {role.description ? (
-                                  <small>{role.description}</small>
+                                  <small>{fallbackLabel(role, FALLBACK_ROLES, FALLBACK_DESCRIPTIONS_EN, "description")}</small>
                                 ) : null}
                               </span>
                             ))}
@@ -2112,43 +2122,43 @@ export default function QuickAccessWizard({
                       </section>
 
                       <section className="qa-card">
-                        <div className="qa-card-title">将要生效的配置</div>
+                        <div className="qa-card-title">{t("将要生效的配置", "Configuration to apply")}</div>
                         <dl className="qa-summary">
                           <div>
-                            <dt>凭据</dt>
+                            <dt>{t("凭据", "Credentials")}</dt>
                             <dd>
                               <span
                                 className={`qa-dot ${repoAccess.ready && cliReady ? "is-ok" : ""}`}
                               />
                               <span>
-                                {repoAccess.label} {repoAccess.ready ? "已配置" : "未配置"} ·
-                                CLI · {readyCLIs.length ? readyCLIs.map(cli => cli.label).join("、") :
-                                  sponsoredModel ? "使用平台共享模型" : "未配置"}
+                                {repoAccess.label} {repoAccess.ready ? t("已配置", "Configured") : t("未配置", "Not configured")} ·
+                                CLI · {readyCLIs.length ? readyCLIs.map(cli => cli.label).join(t("、", ", ")) :
+                                  sponsoredModel ? t("使用平台共享模型", "Using shared platform model") : t("未配置", "Not configured")}
                               </span>
                             </dd>
                           </div>
                           <div>
-                            <dt>项目与仓库</dt>
+                            <dt>{t("项目与仓库", "Project and repository")}</dt>
                             <dd>
                               <span className="qa-dot is-ok" />
                               <span>
                                 {projectMode === "create"
-                                  ? `新建项目「${newProjectName || "新项目"}」`
-                                  : `使用已有项目「${currentProject?.name || "当前项目"}」`}
+                                  ? t(`新建项目「${newProjectName || "新项目"}」`, `Create project “${newProjectName || "New project"}”`)
+                                  : t(`使用已有项目「${currentProject?.name || "当前项目"}」`, `Use existing project “${currentProject?.name || "Current project"}”`)}
                                 {" · "}
                                 {bindRepoNow && parsedRepo && !repoBindBlocked
-                                  ? `绑定 ${parsedRepo.name}`
-                                  : defaultRepo?.name || "运行时指定仓库"}
+                                  ? t(`绑定 ${parsedRepo.name}`, `Link ${parsedRepo.name}`)
+                                  : defaultRepo?.name || t("运行时指定仓库", "Select repository at runtime")}
                               </span>
                             </dd>
                           </div>
                           <div>
-                            <dt>默认 LOOP</dt>
+                            <dt>{t("默认 LOOP", "Default LOOP")}</dt>
                             <dd>
                               <span className="qa-dot is-ok" />
                               <span>
-                                {activeWorkflow?.name || "通用后端交付 LOOP"}（
-                                {roles.length} 个默认角色）
+                                {activeWorkflow?.name || t("通用后端交付 LOOP", "Generic backend delivery LOOP")}
+                                {t(`（${roles.length} 个默认角色）`, ` (${roles.length} default ${roles.length === 1 ? "role" : "roles"})`)}
                               </span>
                             </dd>
                           </div>
@@ -2167,7 +2177,7 @@ export default function QuickAccessWizard({
                   disabled={saving}
                   onClick={onClose}
                 >
-                  稍后再说
+                  {t("稍后再说", "Maybe later")}
                 </button>
                 <div className="qa-footer-spacer" />
                 {step > 0 ? (
@@ -2182,7 +2192,7 @@ export default function QuickAccessWizard({
                     }}
                   >
                     <HarnessIcon name="chevron-left" size={14} />
-                    上一步
+                    {t("上一步", "Back")}
                   </button>
                 ) : null}
                 <button
@@ -2192,8 +2202,8 @@ export default function QuickAccessWizard({
                   disabled={verifyingGit || ((loading || (activeStep.id === "auth" && credentialsPending)) && !saving)}
                   onClick={nextStep}
                 >
-                  <BusyLabel busy={saving} busyLabel="正在保存…">
-                    {activeStep.id === "workflow" ? "完成接入" : "下一步"}
+                  <BusyLabel busy={saving} busyLabel={t("正在保存…", "Saving…")}>
+                    {activeStep.id === "workflow" ? t("完成接入", "Finish setup") : t("下一步", "Next")}
                     <HarnessIcon
                       name={
                         activeStep.id === "workflow"

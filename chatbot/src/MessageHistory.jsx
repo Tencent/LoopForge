@@ -1,4 +1,5 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
+import { t } from "./i18n.js";
 
 const pageSize = 40;
 
@@ -40,11 +41,11 @@ export default function MessageHistory({ messages, renderMessage, scroll, follow
   return (
     <div className="message-scroll" ref={scroll} onScroll={onScroll}>
       <div className="message-column">
-        {loading ? <div className="loading-session">正在恢复对话…</div> : null}
-        {earlier ? <div className="loading-session">正在补齐更早的消息…</div> : null}
+        {loading ? <div className="loading-session">{t("正在恢复对话…", "Restoring conversation…")}</div> : null}
+        {earlier ? <div className="loading-session">{t("正在补齐更早的消息…", "Loading earlier messages…")}</div> : null}
         {first > 0 ? (
           <button type="button" className="message-history-more" onClick={showEarlier}>
-            显示更早的消息
+            {t("显示更早的消息", "Show earlier messages")}
           </button>
         ) : null}
         {messages.slice(first).map((message, offset) => renderMessage(message, first + offset))}

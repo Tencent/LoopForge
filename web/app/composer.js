@@ -309,7 +309,7 @@ function renderReqTarget(){
   const field=$('#reqTarget')?.closest('.req-field');
   if(field)field.hidden=!tapdReady;
   const hint=$('#reqTargetTAPDHint');
-  if(hint)hint.textContent=tapdReady?'先在平台建单，再同步到 TAPD':'未配置';
+  if(hint)hint.textContent=tapdReady?lfT('先在平台建单，再同步到 TAPD','Create an issue on this platform, then sync it to TAPD'):lfT('未配置','Not configured');
   hydrateReqIcons($('#reqTarget'));
 }
 function setReqTarget(target){
@@ -320,7 +320,7 @@ function setReqTarget(target){
 }
 function updateReqCharCount(){
   const count=$('#reqCharCount'),len=($('#chatInput')?.value||'').length;
-  if(count)count.textContent=len?`${len} 字`:'';
+  if(count)count.textContent=len?lfT(`${len} 字`,`${len} ${len===1?'character':'characters'}`):'';
 }
 function onReqDescriptionInput(){
   updateReqCharCount();

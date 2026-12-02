@@ -134,7 +134,7 @@ function openRepoDrawer(repoId=''){
   f.elements.localPath.value=repo?.localPath||'';
   $('#repoDrawerAdvanced').open=!!repo?.localPath;
   $('#repoDrawerNameField').hidden=!repoDrawerState.nameTouched;
-  $('#repoDrawerTitle').textContent=repo?'编辑代码仓库':'添加代码仓库';
+  $('#repoDrawerTitle').textContent=repo?lfT('编辑代码仓库','Edit repository'):lfT('添加代码仓库','Add a repository');
   $('#repoDrawerSave').disabled=false;
   setRepoDrawerSwitch(repo?project.defaultRepositoryId===repo.id:!hasDefault);
   gitSSHKeyCache=null;

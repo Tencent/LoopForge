@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import HarnessIcon from "./HarnessIcon";
+import { t } from "./i18n.js";
 import { buildKnowledgeSummary } from "./knowledge-citations.js";
 
 const DEFAULT_REF_LIMIT = 6;
@@ -12,15 +13,15 @@ function formatDocMeta(doc, useCitedLocators = false) {
       : doc.locators
     : doc.locators;
   const parts = [];
-  if (source && source !== doc.label) parts.push(`知识库：${source}`);
-  if (locators?.length) parts.push(`片段：${locators.join("、")}`);
+  if (source && source !== doc.label) parts.push(t(`知识库：${source}`, `Knowledge base: ${source}`));
+  if (locators?.length) parts.push(t(`片段：${locators.join("、")}`, `Passages: ${locators.join(", ")}`));
   return parts.join(" · ");
 }
 
 function docStatusLabel(doc) {
-  if (doc.used) return `[${doc.citeIndex}] 已用于回答`;
-  if (doc.readFull) return "已读正文 · 未引用";
-  return "仅检索未采用";
+  if (doc.used) return t(`[${doc.citeIndex}] 已用于回答`, `[${doc.citeIndex}] Used in answer`);
+  if (doc.readFull) return t("已读正文 · 未引用", "Full text read · Not cited");
+  return t("仅检索未采用", "Retrieved only · Not used");
 }
 
 function docStatusClass(doc) {
@@ -35,15 +36,15 @@ function emptyUsedMessage({
   referencedCount,
   hasCatalogOnly,
 }) {
-  if (allContentFailed) return "知识库检索调用失败，未能获取可用文档";
+  if (allContentFailed) return t("知识库检索调用失败，未能获取可用文档", "Knowledge base search failed; no documents were available.");
   if (referencedCount > 0) {
-    return "未显式标注具体引用文档（以下为本轮检索/读取的候选文档）";
+    return t("未显式标注具体引用文档（以下为本轮检索/读取的候选文档）", "No specific sources were cited (candidates retrieved or read are shown below).");
   }
   if (hasUnstructuredOnly) {
-    return "已检索到非结构化内容，未显式标注引用文档";
+    return t("已检索到非结构化内容，未显式标注引用文档", "Unstructured content was retrieved; no sources were explicitly cited.");
   }
-  if (hasCatalogOnly) return "仅执行了知识库目录查询，未读取具体文档";
-  return "本次检索未命中可用文档";
+  if (hasCatalogOnly) return t("仅执行了知识库目录查询，未读取具体文档", "Only the knowledge base catalog was queried; no documents were read.");
+  return t("本次检索未命中可用文档", "No available documents matched this search.");
 }
 
 export default function KnowledgeSources({
@@ -52,8 +53,8 @@ export default function KnowledgeSources({
   summary: precomputedSummary = null,
   highlightedIndex = null,
   containerRef = null,
-  title = "知识库来源",
-  usedLabel = "实际用于回答",
+  title = t("知识库来源", "Knowledge sources"),
+  usedLabel = t("实际用于回答", "Used in answer"),
   defaultOpen = false,
 }) {
   const [open, setOpen] = useState(defaultOpen);
@@ -125,7 +126,7 @@ export default function KnowledgeSources({
           <span>{title}</span>
         </span>
         <span className="knowledge-sources-counts">
-          实际使用 {usedDocs.length} 篇 · 检索读取 {referencedDocs.length} 篇
+          {t(`实际使用 ${usedDocs.length} 篇 · 检索读取 ${referencedDocs.length} 篇`, `Used ${usedDocs.length} · Retrieved or read ${referencedDocs.length}`)}
         </span>
       </button>
 
@@ -167,7 +168,7 @@ export default function KnowledgeSources({
                       </span>
                       {doc.readFull ? (
                         <span className="knowledge-doc-tag is-read">
-                          已读正文
+                          {t("已读正文", "Full text read")}
                         </span>
                       ) : null}
                     </li>
@@ -189,7 +190,7 @@ export default function KnowledgeSources({
           {referencedDocs.length > 0 ? (
             <div className="knowledge-sources-group">
               <div className="knowledge-sources-label">
-                本轮检索/读取文档（{referencedDocs.length}）
+                {t(`本轮检索/读取文档（${referencedDocs.length}）`, `Documents retrieved or read (${referencedDocs.length})`)}
               </div>
               <ul className="knowledge-doc-list">
                 {visibleRefs.map((doc) => {
@@ -226,22 +227,22 @@ export default function KnowledgeSources({
                   className="knowledge-sources-more"
                   onClick={() => setExpandedRefs((v) => !v)}
                 >
-                  {expandedRefs ? "收起" : `展开其余 ${hiddenCount} 篇`}
+                  {expandedRefs ? t("收起", "Show less") : t(`展开其余 ${hiddenCount} 篇`, `Show ${hiddenCount} more`)}
                 </button>
               ) : null}
             </div>
           ) : null}
 
           <details className="knowledge-reads knowledge-reads-trace">
-            <summary>检索调用明细 · {knowledgeReads.length}</summary>
+            <summary>{t(`检索调用明细 · ${knowledgeReads.length}`, `Search details · ${knowledgeReads.length}`)}</summary>
             {knowledgeReads.map((read) => {
               const citedEvs = (read.evidences || []).filter((ev) => ev.cited);
               const evText = citedEvs.length
-                ? `引用 ${citedEvs.length} 条`
+                ? t(`引用 ${citedEvs.length} 条`, `Cited ${citedEvs.length}`)
                 : read.evidences?.length
-                  ? `命中 ${read.evidences.length} 条`
+                  ? t(`命中 ${read.evidences.length} 条`, `Matched ${read.evidences.length}`)
                   : read.targets?.length
-                    ? `命中：${read.targets.join("、")}`
+                    ? t(`命中：${read.targets.join("、")}`, `Matched: ${read.targets.join(", ")}`)
                     : "";
               return (
                 <p key={read.id}>
@@ -250,7 +251,7 @@ export default function KnowledgeSources({
                     read.query ? `${read.tool} ("${read.query}")` : read.tool,
                     evText,
                     read.status,
-                    read.cited ? "回答已引用" : "",
+                    read.cited ? t("回答已引用", "Cited in answer") : "",
                     read.warning,
                   ]
                     .filter(Boolean)

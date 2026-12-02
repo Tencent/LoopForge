@@ -129,11 +129,11 @@ function accessTokenSetupHTML(token){
   return `<section class="token-reveal" aria-labelledby="token-setup-title">
     <div class="token-setup-layout">
       <div class="token-setup-intro">
-        <div class="token-created">${huiIcon('check')}访问密钥已创建</div>
-        <h2 id="token-setup-title" tabindex="-1">连接 LoopForge 平台 MCP</h2>
-        <p>接入后，可以在 AI 对话里查询项目、需求和运行进度。</p>
+        <div class="token-created">${huiIcon('check')}${lfT('访问密钥已创建','Access key created')}</div>
+        <h2 id="token-setup-title" tabindex="-1">${lfT('连接 LoopForge 平台 MCP','Connect to LoopForge MCP')}</h2>
+        <p>${lfT('接入后，可以在 AI 对话里查询项目、需求和运行进度。','Once connected, you can query projects, requirements, and run progress in an AI conversation.')}</p>
         <fieldset class="token-client-picker">
-          <legend>选择 AI 客户端</legend>
+          <legend>${lfT('选择 AI 客户端','Choose an AI client')}</legend>
           <div class="token-client-options">
             ${clients.map(([id,label]) => `<label class="token-client-choice">
               <input type="radio" name="token-client" data-native data-revealed-client="${id}" value="${id}">
@@ -156,23 +156,23 @@ function accessTokenSetupHTML(token){
           <h3 id="token-paste-title"></h3>
           <p id="token-paste-hint"></p>
         </div>
-        <button type="button" class="button primary" data-copy-revealed-prompt>${huiIcon('copy')}复制 MCP 接入提示词</button>
-        <p class="token-copy-note">${huiIcon('lock')}已包含接入地址和访问密钥</p>
+        <button type="button" class="button primary" data-copy-revealed-prompt>${huiIcon('copy')}${lfT('复制 MCP 接入提示词','Copy MCP setup prompt')}</button>
+        <p class="token-copy-note">${huiIcon('lock')}${lfT('已包含接入地址和访问密钥','Includes the endpoint and access key')}</p>
       </div>
     </div>
     <div class="token-reveal-footer">
       <details class="token-key-info">
         <summary>
-          ${huiIcon('key')}<span>查看或复制访问密钥</span>${huiIcon('chevron-down','token-key-chevron')}
-          <small>仅显示一次</small>
+          ${huiIcon('key')}<span>${lfT('查看或复制访问密钥','View or copy the access key')}</span>${huiIcon('chevron-down','token-key-chevron')}
+          <small>${lfT('仅显示一次','Shown only once')}</small>
         </summary>
         <div class="token-key-controls">
-          <code>${escapeHTML(token)}</code>
-          <button type="button" class="button ghost small" data-copy-revealed>仅复制密钥</button>
-          <p>手动配置 MCP 或调用 REST API 时可使用此密钥。</p>
+          <code data-i18n-skip>${escapeHTML(token)}</code>
+          <button type="button" class="button ghost small" data-copy-revealed>${lfT('仅复制密钥','Copy key only')}</button>
+          <p>${lfT('手动配置 MCP 或调用 REST API 时可使用此密钥。','Use this key to configure MCP manually or call the REST API.')}</p>
         </div>
       </details>
-      <button type="button" class="button ghost small" data-close-revealed>完成</button>
+      <button type="button" class="button ghost small" data-close-revealed>${lfT('完成','Done')}</button>
     </div>
   </section>`;
 }
@@ -202,7 +202,7 @@ function bindAccessTokenSetup(panel,token){
   }
   clients.forEach(choice => choice.onchange = () => selectClient(choice));
   selectClient(clients.find(choice => choice.value === state.accessClient) || clients[0]);
-  panel.querySelector('[data-copy-revealed]').onclick = () => copyText(token,'访问密钥已复制');
+  panel.querySelector('[data-copy-revealed]').onclick = () => copyText(token,lfT('访问密钥已复制','Access key copied'));
   panel.querySelector('[data-close-revealed]').onclick = () => {
     state.revealedToken = '';
     renderAccessTokens();
@@ -212,14 +212,14 @@ function bindAccessTokenSetup(panel,token){
 function renderAccessTokens(openCreate=false){
   const body=$('#accessBody'),user=state.currentUser,isGuest=!user||user.isGuest,tokens=Array.isArray(state.accessTokens)?state.accessTokens:[];
   if(isGuest){
-    body.innerHTML=`<div class="access-card access-tokens"><div class="token-empty"><b>请先登录</b><p>访问密钥必须绑定到登录用户。</p><button type="button" class="button primary" data-access-login>登录后申请</button></div></div>`;
+    body.innerHTML=`<div class="access-card access-tokens"><div class="token-empty"><b>${lfT('请先登录','Please sign in')}</b><p>${lfT('访问密钥必须绑定到登录用户。','Access keys must be associated with a signed-in user.')}</p><button type="button" class="button primary" data-access-login>${lfT('登录后申请','Sign in to request a key')}</button></div></div>`;
     body.querySelector('[data-access-login]').onclick=()=>{if(state.loginUrl)location.href=state.loginUrl};
     return;
   }
   if(state.accessTokensStatus==='idle'){loadAccessTokens()}
-  if(state.accessTokensStatus==='loading'){body.innerHTML='<div class="access-card access-tokens"><div class="token-empty">正在加载访问密钥…</div></div>';return}
+  if(state.accessTokensStatus==='loading'){body.innerHTML=`<div class="access-card access-tokens"><div class="token-empty">${lfT('正在加载访问密钥…','Loading access keys…')}</div></div>`;return}
   if(state.accessTokensStatus==='error'){
-    body.innerHTML=`<div class="access-card access-tokens"><div class="token-empty"><b>访问密钥列表加载失败</b><p>${escapeHTML(state.accessTokensError)}</p><div style="display:flex;gap:8px;justify-content:center"><button type="button" class="button primary small" data-retry-tokens>重试</button><button type="button" class="button ghost small" data-access-login>重新登录</button></div></div></div>`;
+    body.innerHTML=`<div class="access-card access-tokens"><div class="token-empty"><b>${lfT('访问密钥列表加载失败','Failed to load access keys')}</b><p data-i18n-skip>${escapeHTML(state.accessTokensError)}</p><div style="display:flex;gap:8px;justify-content:center"><button type="button" class="button primary small" data-retry-tokens>${lfT('重试','Retry')}</button><button type="button" class="button ghost small" data-access-login>${lfT('重新登录','Sign in again')}</button></div></div></div>`;
     body.querySelector('[data-retry-tokens]').onclick=()=>{state.accessTokensStatus='idle';renderAccessTokens()};
     body.querySelector('[data-access-login]').onclick=()=>{if(state.loginUrl)location.href=state.loginUrl};
     return;
@@ -229,32 +229,33 @@ function renderAccessTokens(openCreate=false){
   const rows = tokens.map(t => {
     const revoked = !!t.revokedAt;
     const expired = t.expiresAt && Date.parse(t.expiresAt) <= now;
-    const expiry = t.expiresAt ? `有效至 ${new Date(t.expiresAt).toLocaleDateString()}` : '长期有效';
+    const expiryDate = t.expiresAt ? new Date(t.expiresAt).toLocaleDateString() : '';
+    const expiry = expiryDate ? lfT(`有效至 ${expiryDate}`,`Expires ${expiryDate}`) : lfT('长期有效','No expiration');
     return `<div class="token-row${revoked || expired ? ' revoked' : ''}">
       <span class="token-row-icon">${huiIcon('key')}</span>
-      <div class="token-row-main"><b>${escapeHTML(t.name)}</b><code>${escapeHTML(t.prefix)}••••••••</code></div>
-      <div class="token-meta">创建 ${relativeTime(t.createdAt)} · ${t.lastUsedAt ? `最近使用 ${relativeTime(t.lastUsedAt)}` : '尚未使用'} · ${revoked ? '已撤销' : expired ? '已过期' : expiry}</div>
-      ${revoked || expired ? '' : `<button type="button" class="button danger-outline small" data-revoke-token="${escapeHTML(t.id)}">撤销</button>`}
+      <div class="token-row-main"><b data-i18n-skip>${escapeHTML(t.name)}</b><code data-i18n-skip>${escapeHTML(t.prefix)}••••••••</code></div>
+      <div class="token-meta">${lfT(`创建 ${relativeTime(t.createdAt)}`,`Created ${relativeTime(t.createdAt)}`)} · ${t.lastUsedAt ? lfT(`最近使用 ${relativeTime(t.lastUsedAt)}`,`Last used ${relativeTime(t.lastUsedAt)}`) : lfT('尚未使用','Never used')} · ${revoked ? lfT('已撤销','Revoked') : expired ? lfT('已过期','Expired') : expiry}</div>
+      ${revoked || expired ? '' : `<button type="button" class="button danger-outline small" data-revoke-token="${escapeHTML(t.id)}">${lfT('撤销','Revoke')}</button>`}
     </div>`;
   }).join('');
   const activeCount = tokens.filter(t => !t.revokedAt && (!t.expiresAt || Date.parse(t.expiresAt) > now)).length;
   const form = `<form id="accessTokenForm" class="token-create-form">
-    <label>密钥名称<input class="input" name="name" required maxlength="128" placeholder="例如：我的 Cursor"></label>
-    <label>有效期<select class="select" name="expiresInDays">
+    <label>${lfT('密钥名称','Key name')}<input class="input" name="name" required maxlength="128" placeholder="${lfT('例如：我的 Cursor','e.g. My Cursor')}"></label>
+    <label>${lfT('有效期','Validity')}<select class="select" name="expiresInDays">
       <option value="30">${lfT('30 天','30 days')}</option><option value="90" selected>${lfT('90 天','90 days')}</option>
       <option value="180">${lfT('180 天','180 days')}</option><option value="365">${lfT('365 天','365 days')}</option>
     </select></label>
-    <button type="submit" class="button ${reveal ? 'ghost' : 'primary'}">创建访问密钥</button>
+    <button type="submit" class="button ${reveal ? 'ghost' : 'primary'}">${lfT('创建访问密钥','Create access key')}</button>
   </form>`;
   body.innerHTML = `${reveal}
     <section class="token-manager" aria-labelledby="token-list-title">
       ${reveal ? '' : form}
       <div class="token-list-heading">
-        <h2 id="token-list-title">我的访问密钥</h2>
-        <span>${activeCount} 个可用</span>
+        <h2 id="token-list-title">${lfT('我的访问密钥','My access keys')}</h2>
+        <span>${lfT(`${activeCount} 个可用`,`${activeCount} available`)}</span>
       </div>
-      <div class="token-list">${rows || '<div class="token-empty">还没有访问密钥，创建后即可接入 REST API 和 MCP。</div>'}</div>
-      ${reveal ? `<details class="token-create-more"><summary class="button ghost small">${huiIcon('plus')}创建新密钥</summary>${form}</details>` : ''}
+      <div class="token-list">${rows || `<div class="token-empty">${lfT('还没有访问密钥，创建后即可接入 REST API 和 MCP。','No access keys yet. Create one to connect to the REST API and MCP.')}</div>`}</div>
+      ${reveal ? `<details class="token-create-more"><summary class="button ghost small">${huiIcon('plus')}${lfT('创建新密钥','Create new key')}</summary>${form}</details>` : ''}
     </section>`;
   if(reveal) bindAccessTokenSetup(body.querySelector('.token-reveal'),state.revealedToken);
   body.querySelector('#accessTokenForm')?.addEventListener('submit',createPersonalToken);
@@ -268,12 +269,12 @@ async function createPersonalToken(e){
     state.revealedToken = result.token;
     await loadAccessTokens();
     if(accessViewActive()) $('#token-setup-title')?.focus();
-    toast('访问密钥已创建','ok');
+    toast(lfT('访问密钥已创建','Access key created'),'ok');
   }catch(err){toast(err.message,'err')}
 }
 async function revokePersonalToken(id){
-  if(!(await afConfirm({title:'撤销访问密钥',message:'撤销后，正在使用这个访问密钥的 API 和 MCP 客户端会立即失效。确定撤销？',danger:true,confirmText:'确定撤销'})))return;
-  try{await api(`/api/auth/tokens/${encodeURIComponent(id)}`,{method:'DELETE'});await loadAccessTokens();toast('访问密钥已撤销','ok')}catch(err){toast(err.message,'err')}
+  if(!(await afConfirm({title:lfT('撤销访问密钥','Revoke access key'),message:lfT('撤销后，正在使用这个访问密钥的 API 和 MCP 客户端会立即失效。确定撤销？','API and MCP clients using this key will immediately lose access. Revoke it?'),danger:true,confirmText:lfT('确定撤销','Revoke key')})))return;
+  try{await api(`/api/auth/tokens/${encodeURIComponent(id)}`,{method:'DELETE'});await loadAccessTokens();toast(lfT('访问密钥已撤销','Access key revoked'),'ok')}catch(err){toast(err.message,'err')}
 }
 
 
@@ -288,6 +289,18 @@ async function commandInProject(projectId,action){
 }
 function commandCatalog(){
   const pages=[['collaboration','AI 工作台','和 AI 对话，派发与跟进任务'],['issues','需求列表','查看进度，触发或重试'],['approvals','待我确认','批准或退回卡住的需求'],['observability','统计','用量分析 · Token 与质量'],['settings','个人配置','账号、模型与执行凭据'],['projects','项目配置','项目、成员和仓库'],['bots','通道管理','企业微信、飞书、钉钉机器人通道'],['sops','流程模板','Issue 修复与需求开发'],['runs','运行记录','查看节点日志和产物'],['aiSchedules','定时任务','提示词任务、LOOP 触发与共享任务'],['agents','角色定义','管理角色和能力资产'],['evolution','RSI工作台','诊断问题、运行记录与修复提案'],['mcp','能力资产 · MCP','添加项目级或个人 MCP'],['rules','能力资产 · 规则','当前项目的行为与执行约束'],['skills','能力资产 · 技能','当前项目的技能和附加文件'],['runners','执行机器','用自己的电脑或 CVM 跑任务'],['sandboxes','沙箱管理','隔离方式、Dockerfile 与环境变量'],['guide','访问密钥','创建和撤销访问密钥']].map(([view,title,meta])=>({kind:'页面',title,meta,workflowShortcut:view==='sops',action:()=>switchView(view)}));
+  const pageCopy={
+    'AI 工作台':['AI workbench','Chat with AI, dispatch and track tasks'], '需求列表':['Requirements','View progress, trigger or retry'],
+    '待我确认':['My approvals','Approve or return blocked requirements'], '统计':['Analytics','Usage, tokens and quality'],
+    '个人配置':['Personal settings','Account, models and execution credentials'], '项目配置':['Project settings','Projects, members and repositories'],
+    '通道管理':['Channels','WeCom, Feishu and DingTalk bot channels'], '流程模板':['Workflow templates','Issue fixes and feature development'],
+    '运行记录':['Run history','View step logs and artifacts'], '定时任务':['Scheduled tasks','Prompt tasks, LOOP triggers and shared tasks'],
+    '角色定义':['Roles','Manage roles and capability assets'], 'RSI工作台':['RSI workbench','Diagnostics, runs and repair proposals'],
+    '能力资产 · MCP':['Capabilities · MCP','Add project or personal MCP'], '能力资产 · 规则':['Capabilities · Rules','Behavior and execution constraints for this project'],
+    '能力资产 · 技能':['Capabilities · Skills','Skills and additional files for this project'], '执行机器':['Execution machines','Run tasks on your computer or CVM'],
+    '沙箱管理':['Sandboxes','Isolation, Dockerfiles and environment variables'], '访问密钥':['Access keys','Create and revoke access keys']
+  };
+  for(const page of pages){const chinese=page.title,copy=pageCopy[chinese];if(copy){page.aliases=[chinese,page.meta];page.title=lfT(chinese,copy[0]);page.meta=lfT(page.meta,copy[1])}}
   const projects=new Map((state.data.projects||[]).map(project=>[project.id,project]));
   const projectName=id=>projects.get(id)?.name||(id?lfT('共享来源项目','Shared source project'):lfT('平台','Platform'));
   const currentOnly=$('#commandScopeFilter')?.value==='project'&&!!state.projectFilter;
@@ -299,7 +312,7 @@ function commandCatalog(){
     .map(w=>{
       const builtIn=catalogGeneric(w);
       const source=builtIn?lfT('内置模板','Built-in template'):w.sourceProjectName||projectName(w.projectId);
-      const status=w.status==='archived'?'已归档':w.status==='published'?'已发布':'草稿';
+      const status=w.status==='archived'?lfT('已归档','Archived'):w.status==='published'?lfT('已发布','Published'):lfT('草稿','Draft');
       return {kind:'LOOP',title:w.name,id:w.id,key:w.id,project:source,meta:status,aliases:['sop','sops','loop','loops','流程','流程模板',w.description,...(w.tags||[])],action:()=>{
         if(builtIn)return openGenericTemplateModal(w.id);
         const project=!currentOnly&&!w.shared?w.projectId:'';
@@ -308,8 +321,8 @@ function commandCatalog(){
     });
   const agents=(state.data.agents||[]).filter(a=>ownProject(a.projectId)||catalogShared(a.projectId,a.shared)).map(a=>({kind:'Agent',title:a.name,id:a.id,key:a.id,project:projectName(a.projectId),meta:a.description,action:()=>commandInProject(a.shared?'':a.projectId,async()=>{await switchView('agents');if(activeViewName()==='agents')openAgentWizard(a)})}));
   const actions=[
-    {kind:'操作',title:'新建 LOOP',meta:'创建流程草稿',workflowShortcut:true,action:openSOPWizard},
-    {kind:'操作',title:'搜索会话',meta:'按标题、项目或消息查找有权查看的会话',action:openNativeChatSearch}
+    {kind:'操作',title:lfT('新建 LOOP','New LOOP'),meta:lfT('创建流程草稿','Create a workflow draft'),aliases:['新建 LOOP','创建流程草稿'],workflowShortcut:true,action:openSOPWizard},
+    {kind:'操作',title:lfT('搜索会话','Search conversations'),meta:lfT('按标题、项目或消息查找有权查看的会话','Find accessible conversations by title, project or message'),aliases:['搜索会话'],action:openNativeChatSearch}
   ];
   return [...actions,...pages,...issues,...runs,...sops,...agents];
 }
@@ -370,15 +383,15 @@ function renderCommandResults(){
   let index=0;
   const buttons=[...groups.entries()].map(([kind,items])=>`<h3 class="command-group" data-i18n-skip>${labels[kind]}</h3>`+items.map(x=>{
     const i=index++;
-    return `<button data-command-index="${i}" type="button" class="${i===0?'selected':''}"><span class="command-kind">${escapeHTML(x.kind)}</span><span><b${x.id?' data-i18n-data':''}>${escapeHTML(x.title)}</b><small>${[x.key,x.project,x.meta].filter(Boolean).map((value,at)=>`<span${x.id&&at<2?' data-i18n-skip':''}>${escapeHTML(value)}</span>`).join(' · ')}</small></span><em aria-hidden="true">↵</em></button>`;
+    return `<button data-command-index="${i}" type="button" class="${i===0?'selected':''}"><span class="command-kind">${escapeHTML(({操作:lfT('操作','Action'),页面:lfT('页面','Page'),需求:lfT('需求','Requirement'),运行:lfT('运行','Run'),LOOP:'LOOP',Agent:lfT('角色','Role')})[x.kind]||x.kind)}</span><span><b${x.id?' data-i18n-data':''}>${escapeHTML(x.title)}</b><small>${[x.key,x.project,x.meta].filter(Boolean).map(value=>`<span${x.id?' data-i18n-skip':''}>${escapeHTML(value)}</span>`).join(' · ')}</small></span><em aria-hidden="true">↵</em></button>`;
   }).join('')).join('');
   const status=commandLoad
     ?`<p class="command-result-status" role="status" data-i18n-skip>${lfT('正在加载当前范围内的需求与运行…','Loading requirements and runs in this scope…')}</p>`
     :state.issueSnapshotError&&!state.issueSnapshotReady
-      ?`<div class="command-result-status"><span role="status" data-i18n-skip>${lfT('无法加载需求和运行','Could not load requirements and runs')}</span><button class="button ghost small" type="button" data-command-retry>重试</button></div>`
+      ?`<div class="command-result-status"><span role="status" data-i18n-skip>${lfT('无法加载需求和运行','Could not load requirements and runs')}</span><button class="button ghost small" type="button" data-command-retry>${lfT('重试','Retry')}</button></div>`
       :'';
   const noWorkflow=workflowQuery&&!workflows.length?`<p class="command-result-status" data-i18n-skip>${lfT('此范围内没有可查看的流程。','There are no workflows in this scope.')}</p>`:'';
-  const empty=buttons||status?'':'<div class="command-empty"><b>没有匹配结果</b><span>换一个标题、编号或页面名称试试</span></div>';
+  const empty=buttons||status?'':`<div class="command-empty"><b>${lfT('没有匹配结果','No matching results')}</b><span>${lfT('换一个标题、编号或页面名称试试','Try another title, ID or page name')}</span></div>`;
   $('#commandResults').innerHTML=noWorkflow+buttons+status+empty;
   const retry=$('[data-command-retry]');
   if(retry)retry.onclick=()=>{loadCommandScope();renderCommandResults()};

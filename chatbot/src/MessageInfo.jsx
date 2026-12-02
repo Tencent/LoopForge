@@ -7,6 +7,7 @@ import React, {
 } from "react";
 import { createPortal } from "react-dom";
 import HarnessIcon from "./HarnessIcon";
+import { t } from "./i18n.js";
 import { messageInfo } from "./message-info.js";
 import "./message-info.css";
 
@@ -43,7 +44,7 @@ function InfoCard({ id, message, sessionExecutor, cardRef, onPointerEnter, onPoi
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
     >
-      <strong className="message-info-title">统计信息</strong>
+      <strong className="message-info-title">{t("统计信息", "Statistics")}</strong>
       <dl className="message-info-rows">
         {info.rows.map((row) => (
           <div key={row.key} data-key={row.key}>
@@ -154,7 +155,7 @@ export default function MessageInfo({ message, sessionExecutor }) {
         ref={trigger}
         type="button"
         className="icon-button message-info-trigger"
-        aria-label="统计信息"
+        aria-label={t("统计信息", "Statistics")}
         aria-expanded={open}
         aria-describedby={open ? id.current : undefined}
         onPointerEnter={(e) => {

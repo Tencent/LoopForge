@@ -8,6 +8,7 @@ import React, {
 } from "react";
 import { api } from "./api";
 import HarnessIcon from "./HarnessIcon";
+import { t } from "./i18n.js";
 import {
   credentialGuide,
   credentialHint,
@@ -95,7 +96,7 @@ export default function RunAlerts({
     if (!settled.current.has(item.key) && !slots.current.has(item.key))
       slots.current.set(item.key, entering++);
   return (
-    <div className="run-alerts" aria-label="运行提醒">
+    <div className="run-alerts" aria-label={t("运行提醒", "Run alerts")}>
       {items.map((item) => {
         const isSettled = settled.current.has(item.key);
         const order = isSettled ? 0 : (slots.current.get(item.key) ?? 0);
@@ -164,7 +165,7 @@ function RunAlert({
       )
     : null;
   const ownerName =
-    owner?.chineseName || owner?.name || owner?.loginName || "运行责任人";
+    owner?.chineseName || owner?.name || owner?.loginName || t("运行责任人", "run owner");
   const configured = mine && hint && credentialFieldConfigured(users.find((u) => u.id === user?.id) || user, hint.field);
   // The engine says 未配置 when the token was absent at failure time; a token
   // present now was then added afterwards and a retry is all that is left.
@@ -173,12 +174,12 @@ function RunAlert({
   // At most one filled button per card: fixing the credential comes first.
   const retryPrimary = !showFix || fixedSince;
   const tag = busy
-    ? "重试中"
+    ? t("重试中", "Retrying")
     : failed
-      ? "执行失败"
+      ? t("执行失败", "Failed")
       : item.gate === "approval"
-        ? "人工门禁"
-        : "待确认";
+        ? t("人工门禁", "Manual approval")
+        : t("待确认", "Awaiting confirmation");
   async function retry() {
     setBusy(true);
     setError("");
@@ -218,11 +219,11 @@ function RunAlert({
             <span className="run-alert-tag">{tag}</span>
           </div>
           <span className="run-alert-meta">
-            {run.workflowSnapshot?.name || "LOOP 运行"} · <code>{run.id}</code>
+            {run.workflowSnapshot?.name || t("LOOP 运行", "LOOP run")} · <code>{run.id}</code>
           </span>
         </div>
         <IconButton
-          label="不再提醒"
+          label={t("不再提醒", "Dismiss alert")}
           className="run-alert-close"
           onClick={onDismiss}
         >
@@ -232,7 +233,7 @@ function RunAlert({
       <div className="run-alert-body">
         <RunAlertReason text={item.reason} />
         {item.recovery ? <p className="muted">{item.recovery.next}</p> : null}
-        {item.technicalDetail ? <details><summary>技术诊断</summary><pre>{item.technicalDetail}</pre></details> : null}
+        {item.technicalDetail ? <details><summary>{t("技术诊断", "Technical details")}</summary><pre>{item.technicalDetail}</pre></details> : null}
         {showFix ? (
           <div className={`run-alert-fix${fixedSince ? " is-ok" : ""}`}>
             <div className="run-alert-fix-title">
@@ -244,12 +245,12 @@ function RunAlert({
               />
               <span>
                 {fixedSince
-                  ? `已检测到你配置了${hint.label}，点「重试节点」继续`
+                  ? t(`已检测到你配置了${hint.label}，点「重试节点」继续`, `${hint.label} is configured. Select “Retry node” to continue.`)
                   : configured
-                    ? `你的${hint.label}已配置。如果是失败之后才配的，直接点「重试节点」；否则它可能无效、已过期或权限不足，请按下面步骤重新生成`
+                    ? t(`你的${hint.label}已配置。如果是失败之后才配的，直接点「重试节点」；否则它可能无效、已过期或权限不足，请按下面步骤重新生成`, `${hint.label} is configured. If you configured it after the failure, select “Retry node”; otherwise it may be invalid, expired or lack permissions. Recreate it using the steps below.`)
                     : mine
-                      ? `原因：你的${hint.label}未配置或无效`
-                      : `原因：${ownerName}的${hint.label}未配置或无效`}
+                      ? t(`原因：你的${hint.label}未配置或无效`, `Reason: your ${hint.label} is missing or invalid.`)
+                      : t(`原因：${ownerName}的${hint.label}未配置或无效`, `Reason: ${ownerName}'s ${hint.label} is missing or invalid.`)}
               </span>
             </div>
             {!fixedSince ? (
@@ -261,8 +262,7 @@ function RunAlert({
             ) : null}
             {!mine ? (
               <small>
-                这个运行使用责任人 {ownerName}{" "}
-                的个人凭证，你配置自己的不会生效；请把上面的步骤发给 TA。
+                {t(`这个运行使用责任人 ${ownerName} 的个人凭证，你配置自己的不会生效；请把上面的步骤发给 TA。`, `This run uses ${ownerName}'s personal credentials. Configuring your own will not help; send them the steps above.`)}
               </small>
             ) : null}
             {!fixedSince && (mine || guide.url) ? (
@@ -274,7 +274,7 @@ function RunAlert({
                     onClick={() => openCredentialSettings(hint.field)}
                   >
                     <HarnessIcon name="key" size={14} aria-hidden="true" />
-                    去配置 {hint.label}
+                    {t(`去配置 ${hint.label}`, `Configure ${hint.label}`)}
                   </button>
                 ) : null}
                 {guide.url ? (
@@ -305,7 +305,7 @@ function RunAlert({
               onClick={retry}
             >
               <HarnessIcon name="refresh" size={14} aria-hidden="true" />
-              {busy ? "正在重试…" : "重试节点"}
+              {busy ? t("正在重试…", "Retrying…") : t("重试节点", "Retry node")}
             </button>
           ) : null}
           {!failed || newRun ? (
@@ -315,7 +315,7 @@ function RunAlert({
               onClick={() => openLoopRun(run.id)}
             >
               <HarnessIcon name="arrow-right" size={14} aria-hidden="true" />
-              {newRun ? "查看恢复方式" : "去确认"}
+              {newRun ? t("查看恢复方式", "View recovery options") : t("去确认", "Review")}
             </button>
           ) : null}
           <button
@@ -324,7 +324,7 @@ function RunAlert({
             onClick={() => onOpenNode(run, item.nodeId)}
           >
             <HarnessIcon name="chat-artifacts" size={14} aria-hidden="true" />
-            查看节点
+            {t("查看节点", "View node")}
           </button>
           {!readOnly ? (
             <button
@@ -332,7 +332,7 @@ function RunAlert({
               className="run-alert-btn"
               onClick={() => onAsk(item)}
             >
-              <HarnessIcon name="chat" size={14} aria-hidden="true" />让 AI 分析
+              <HarnessIcon name="chat" size={14} aria-hidden="true" />{t("让 AI 分析", "Ask AI to analyze")}
             </button>
           ) : null}
         </div>
@@ -398,7 +398,7 @@ function RunAlertReason({ text }) {
             aria-controls={id}
             onClick={() => setOpen((v) => !v)}
           >
-            <span>{open ? "收起" : "展开完整原因"}</span>
+            <span>{open ? t("收起", "Show less") : t("展开完整原因", "Show full reason")}</span>
             <HarnessIcon
               name="chevron-down"
               size={12}

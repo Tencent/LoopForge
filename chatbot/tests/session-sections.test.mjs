@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   groupScheduledSessionsByTask,
+  scheduledTaskTitle,
   previewSessions,
   splitSidebarSections,
   summarizeSidebarTabBadges,
@@ -24,6 +25,17 @@ const session = (id, extra = {}) => ({
 
 const split = (sessions, options = {}) =>
   splitSidebarSections(sessions, projects, options);
+
+test("scheduled task fallback follows language without changing task names", () => {
+  expect(scheduledTaskTitle({})).toBe("定时任务");
+  localStorage.setItem("loopforge.lang", "en");
+  try {
+    expect(scheduledTaskTitle({})).toBe("Scheduled task");
+    expect(scheduledTaskTitle({ title: "定时 · 用户任务" })).toBe("用户任务");
+  } finally {
+    localStorage.removeItem("loopforge.lang");
+  }
+});
 
 describe("splitSidebarSections", () => {
   test("hides persisted blank drafts without hiding started or task conversations", () => {

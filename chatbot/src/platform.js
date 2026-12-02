@@ -1,3 +1,5 @@
+import { t } from "./i18n.js";
+
 export const isWorkflowDocument = (name) => /\.(?:md|markdown|txt|ya?ml|json)$/i.test(name || "");
 
 export const actionNames = {
@@ -51,14 +53,25 @@ const verbs = {
   import: "导入",
   restore: "恢复",
 };
+const englishActionNames = {
+  runs_start: "Start LOOP", runs_approve: "Approve node", runs_reject: "Reject node",
+  runs_retry: "Retry node", runs_cancel: "Cancel run", runs_pause: "Pause run", runs_resume: "Resume run",
+  issues_dispatch: "Dispatch LOOP", issues_save: "Save requirement", issues_import_tapd: "Import TAPD requirement",
+  issues_chat_clarify: "Start AI requirement clarification", issues_clarification_save: "Save and sync requirement clarification",
+  issues_delete: "Delete requirement", issues_comments_add: "Add requirement comment", issues_reopen: "Reopen requirement",
+  workflows_save: "Save LOOP", workflows_clone: "Clone LOOP", workflows_publish: "Publish LOOP",
+  agents_save: "Save role", assistant_tasks_save: "Save scheduled task",
+};
+const englishEntities = { agents: "role", workflows: "LOOP", projects: "project", repositories: "repository", rules: "rule", skills: "skill", mcp_servers: "MCP server", schedule_jobs: "platform scheduled task", assistant_tasks: "assistant scheduled task", runs: "run", issues: "requirement", sandboxes: "sandbox", executors: "executor" };
+const englishVerbs = { save: "Save", delete: "Delete", publish: "Publish", clone: "Clone", start: "Start", cancel: "Cancel", retry: "Retry", pause: "Pause", resume: "Resume", run: "Run", import: "Import", restore: "Restore" };
 export const actionName = (tool) => {
-  if (actionNames[tool]) return actionNames[tool];
+  if (actionNames[tool]) return t(actionNames[tool], englishActionNames[tool]);
   const match = tool?.match(/^(.*)_([^_]+)$/);
   return match && entities[match[1]] && verbs[match[2]]
-    ? verbs[match[2]] + entities[match[1]]
+    ? t(verbs[match[2]] + entities[match[1]], `${englishVerbs[match[2]]} ${englishEntities[match[1]]}`)
     : tool
-      ? `执行 ${tool}`
-      : "未指定操作";
+      ? t(`执行 ${tool}`, `Execute ${tool}`)
+      : t("未指定操作", "Unspecified operation");
 };
 // The name a draft saves. A requirement's name is its title: an issue has no
 // name field, so a "name" a model adds to an issues_* body is never stored.
@@ -86,7 +99,7 @@ export function definitionTarget(artifact, projectId = "") {
   return {
     id: asset.id,
     href: `/${project ? `?projectId=${encodeURIComponent(project)}` : ""}#/${artifact.kind === "sop" ? "flow" : "agents"}/${encodeURIComponent(asset.id)}`,
-    label: artifact.kind === "sop" ? "打开 LOOP 编排" : "打开角色定义",
+    label: artifact.kind === "sop" ? t("打开 LOOP 编排", "Open LOOP orchestration") : t("打开角色定义", "Open role definition"),
   };
 }
 
@@ -100,7 +113,7 @@ export function projectEntryTarget(draft, currentProjectId = "") {
   if (!id || id === currentProjectId) return null;
   return {
     href: `/?projectId=${encodeURIComponent(id)}#/collaboration`,
-    label: `进入项目「${saved.name || draft.body?.name || id}」继续对话`,
+    label: t(`进入项目「${saved.name || draft.body?.name || id}」继续对话`, `Continue the conversation in project “${saved.name || draft.body?.name || id}”`),
   };
 }
 

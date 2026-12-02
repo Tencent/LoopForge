@@ -54,7 +54,26 @@ beforeEach(() => {
   fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => live }));
   vi.stubGlobal("fetch", fetchMock);
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { localStorage.removeItem("loopforge.lang"); vi.unstubAllGlobals(); });
+
+test("localizes native browser controls without changing the address", () => {
+  localStorage.setItem("loopforge.lang", "en");
+  render(<AgentBrowser runId="run-1" request={{ id: "1", url: "http://localhost:5173/demo" }} onAddElement={vi.fn()} />);
+  expect(screen.getByLabelText("Back")).toBeInTheDocument();
+  expect(screen.getByLabelText("Address")).toHaveValue("http://localhost:5173/demo");
+  expect(screen.getByTitle("Development server localhost:5173")).toBeInTheDocument();
+  expect(screen.getByText("Select element")).toBeInTheDocument();
+});
+
+test("localizes screencast controls and preserves page titles", async () => {
+  localStorage.setItem("loopforge.lang", "en");
+  render(<AgentBrowser runId="run-1" />);
+  expect(screen.getByLabelText("Address")).toBeInTheDocument();
+  expect(screen.getByLabelText("New tab")).toBeInTheDocument();
+  act(() => { lastSocket().open(); lastSocket().state(live); });
+  expect(screen.getByText("Demo")).toBeInTheDocument();
+  expect(screen.getByText("Sandbox browser · Live")).toBeInTheDocument();
+});
 
 describe("devServerTarget", () => {
   test("maps plain-HTTP execution machine addresses to a port and path", () => {

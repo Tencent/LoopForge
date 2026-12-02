@@ -116,6 +116,22 @@ test("denying sends the deny decision for that item only", async () => {
   expect(screen.getByText("gh pr create")).toBeInTheDocument();
 });
 
+test("empty approval errors use English fallbacks", async () => {
+  localStorage.setItem("loopforge.lang", "en");
+  try {
+    apiMock.mockResolvedValue([item]);
+    writeMock.mockRejectedValueOnce(new Error());
+    render(<Probe chat={chat} />);
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Approve this action" }));
+    await settle();
+    expect(screen.getByRole("alert")).toHaveTextContent("Approval failed. Please try again");
+    expect(cardCount()).toBe(1);
+  } finally {
+    localStorage.removeItem("loopforge.lang");
+  }
+});
+
 test("a failed decision keeps the card and says why", async () => {
   apiMock.mockResolvedValue([item]);
   writeMock.mockRejectedValueOnce(new Error("审批失败，请重试"));

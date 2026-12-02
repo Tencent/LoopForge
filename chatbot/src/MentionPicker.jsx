@@ -7,6 +7,7 @@ import React, {
   useState,
 } from "react";
 import HarnessIcon from "./HarnessIcon";
+import { t } from "./i18n.js";
 import { api } from "./api";
 import { referenceTypes } from "./mentions.js";
 import { usePanelPresence } from "./usePanelPresence";
@@ -20,6 +21,22 @@ const icons = {
   run: "play",
   repository: "folder",
 };
+
+const referenceEnglish = {
+  agent: ["Role", "Delegate to a role"],
+  skill: ["Skill", "Use this skill"],
+  issue: ["Requirement", "Find requirements and acceptance criteria"],
+  sop: ["LOOP", "Reference a workflow"],
+  run: ["Run", "View task execution"],
+  repository: ["Repository", "Add repository context"],
+};
+
+function referenceLabel(reference) {
+  return reference ? t(reference.label, referenceEnglish[reference.type]?.[0] || reference.label) : "";
+}
+function referenceHint(reference) {
+  return t(reference.hint, referenceEnglish[reference.type]?.[1] || reference.hint);
+}
 
 const mirroredProperties = [
   "boxSizing",
@@ -312,7 +329,7 @@ export default forwardRef(function MentionPicker(
       className="mention-picker"
       ref={root}
       role="dialog"
-      aria-label="引用平台对象"
+      aria-label={t("引用平台对象", "Reference a platform object")}
       aria-hidden={!open || undefined}
       inert={!open}
       data-phase={presence.phase}
@@ -321,17 +338,17 @@ export default forwardRef(function MentionPicker(
       <header>
         <HarnessIcon name="search" size={16} />
         <input
-          aria-label="搜索引用对象"
+          aria-label={t("搜索引用对象", "Search references")}
           placeholder={
             type
-              ? `搜索${referenceTypes.find((x) => x.type === type)?.label}…`
-              : "搜索所有对象…"
+              ? t(`搜索${referenceLabel(referenceTypes.find((x) => x.type === type))}…`, `Search ${referenceLabel(referenceTypes.find((x) => x.type === type))}…`)
+              : t("搜索所有对象…", "Search all objects…")
           }
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
         <button type="button" onClick={() => { onClose(); if (onRestoreFocus) onRestoreFocus(); else editor.current?.focus({ preventScroll: true }); }} className="mention-close">
-          关闭
+          {t("关闭", "Close")}
         </button>
       </header>
       {onManageIssue && (type === "issue" || issueId) ? (
@@ -343,14 +360,14 @@ export default forwardRef(function MentionPicker(
           aria-haspopup="dialog"
         >
           <HarnessIcon name="doc" size={16} />
-          <span>会话主需求</span>
+          <span>{t("会话主需求", "Primary requirement")}</span>
           <small>
-            {issueId ? `已关联 · ${currentIssue?.name || issueId}` : "未关联"}
+            {issueId ? t(`已关联 · ${currentIssue?.name || issueId}`, `Linked · ${currentIssue?.name || issueId}`) : t("未关联", "Not linked")}
           </small>
           <HarnessIcon name="chevron-right" size={14} />
         </button>
       ) : null}
-      <div role="listbox" aria-label="平台对象" className="mention-options">
+      <div role="listbox" aria-label={t("平台对象", "Platform objects")} className="mention-options">
         {options.map((option, index) => {
           const icon = icons[option.type] || "doc";
           return (
@@ -366,15 +383,14 @@ export default forwardRef(function MentionPicker(
               <HarnessIcon name={icon} size={18} />
               <span>
                 <strong>
-                  {categories ? option.label : option.name || option.id}
+                  {categories ? referenceLabel(option) : option.name || option.id}
                 </strong>
                 <small>
                   {categories
-                    ? option.hint
+                    ? referenceHint(option)
                     : [
-                        referenceTypes.find((x) => x.type === option.type)
-                          ?.label,
-                        option.projectName || "共享",
+                        referenceLabel(referenceTypes.find((x) => x.type === option.type)),
+                        option.projectName || t("共享", "Shared"),
                         option.id,
                       ].join(" · ")}
                 </small>
@@ -387,19 +403,19 @@ export default forwardRef(function MentionPicker(
         })}
         {loading ? (
           <p className="end-label" role="status">
-            正在查找…
+            {t("正在查找…", "Searching…")}
           </p>
         ) : null}
         {error ? (
           <p className="error" role="alert">
             {error}
             <button className="quiet-button" onClick={() => void load()}>
-              重试
+              {t("重试", "Retry")}
             </button>
           </p>
         ) : null}
         {!categories && !loading && !error && !rows.length ? (
-          <p className="end-label">没有匹配的对象</p>
+          <p className="end-label">{t("没有匹配的对象", "No matching objects")}</p>
         ) : null}
         {next ? (
           <button
@@ -407,7 +423,7 @@ export default forwardRef(function MentionPicker(
             disabled={loading}
             onClick={() => void load(next)}
           >
-            加载更多
+            {t("加载更多", "Load more")}
           </button>
         ) : null}
       </div>

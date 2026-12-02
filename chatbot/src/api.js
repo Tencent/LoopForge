@@ -1,6 +1,7 @@
 import { mergeActivity } from "./activity.js";
 import { formatLineRange, parseCodeBlockMeta } from "./code-block.js";
 import { actionName, draftName } from "./platform.js";
+import { language, t } from "./i18n.js";
 export async function api(path, options = {}) {
   const headers = { accept: "application/json", ...options.headers };
   if (options.body && !(options.body instanceof FormData))
@@ -14,7 +15,7 @@ export async function api(path, options = {}) {
     response.status === 204 ? null : await response.json().catch(() => null);
   if (!response.ok)
     throw Object.assign(
-      new Error(data?.error || `请求失败（${response.status}）`),
+      new Error(data?.error || t(`请求失败（${response.status}）`, `Request failed (${response.status})`)),
       { status: response.status },
     );
   return data;
@@ -36,10 +37,16 @@ export function elapsedSeconds(startedAt, finishedAt) {
   return Math.floor((end - start) / 1000);
 }
 export function formatElapsed(seconds) {
-  if (seconds < 1) return "不到1秒";
+  if (seconds < 1) return t("不到1秒", "less than 1 second");
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
   const rest = seconds % 60;
+  if (language() === "en") {
+    return [[hours, "hour"], [minutes, "minute"], [rest, "second"]]
+      .filter(([value]) => value)
+      .map(([value, unit]) => `${value} ${unit}${value === 1 ? "" : "s"}`)
+      .join(" ");
+  }
   return `${hours ? `${hours}小时` : ""}${minutes ? `${minutes}分钟` : ""}${rest || (!hours && !minutes) ? `${rest}秒` : ""}`;
 }
 export function formatFileSize(size) {
@@ -102,6 +109,14 @@ export function visibleText(message) {
 // message once the full transcript replaces the tail.
 export function messageOffset(session) {
   return session?.messagesPartial ? Math.max(0, Number(session.messagesOffset) || 0) : 0;
+}
+// Source labels are also used as internal markers; translate only at display time.
+export function artifactSourceLabel(source) {
+  const labels = { "AI 生成": "AI generated", "上传的文件": "Uploaded file", "已发布": "Published", "已保存": "Saved", "已执行": "Executed", "AI 已拒绝": "Rejected by AI", "待确认": "Awaiting confirmation" };
+  if (Object.hasOwn(labels, source)) return t(source, labels[source]);
+  if (typeof source === "string" && source.startsWith("代码引用 · "))
+    return t(source, `Code reference · ${source.slice("代码引用 · ".length)}`);
+  return source;
 }
 export function collectArtifacts(session) {
   if (!session) return [];
@@ -466,7 +481,7 @@ export function confirmationCaption(message, previous) {
     return (parseReply(previous).drafts || []).some(
       (d) => d.proposal && ["declined", "muted"].includes(d.decision),
     )
-      ? "不走 LOOP，让 AI 助手自己做"
+      ? t("不走 LOOP，让 AI 助手自己做", "Skip the LOOP and let the AI assistant handle it")
       : "";
   const match =
     /^已确认并执行 ([a-z_]+)。请核对这条草稿的保存回执，继续完成原始请求；不要重复刚才的写入，下一项需要确认时提交草稿，全部完成时总结实际结果。$/.exec(
@@ -477,5 +492,5 @@ export function confirmationCaption(message, previous) {
     !parseReply(previous).drafts?.some((d) => d.saved && d.tool === match[1])
   )
     return "";
-  return `已确认${actionName(match[1])}，继续处理`;
+  return t(`已确认${actionName(match[1])}，继续处理`, `Confirmed ${actionName(match[1])}; continuing`);
 }

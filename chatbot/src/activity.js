@@ -1,3 +1,5 @@
+import { language } from "./i18n.js";
+
 // Both the live stream and saved message metadata use this reducer. Tool updates
 // retain their original position; completion events never create duplicate rows.
 export function mergeActivity(previous = [], events = []) {
@@ -374,10 +376,18 @@ const groupNouns = {
   查看: "查看文件",
 };
 export function activityGroupSummary(steps = [], { active = false } = {}) {
+  if (language() === "en") {
+    const parts = [...new Set(steps.filter((step) => !["thinking", "status"].includes(step.kind)).map((step) => {
+      const face = activityFace(step);
+      return active ? face.busy : face.done;
+    }))];
+    if (!parts.length) return active ? "Thinking" : "Thought";
+    return parts.length > 3 ? `${parts.slice(0, 3).join(", ")}, and more` : parts.join(", ");
+  }
   const parts = [];
   for (const step of steps) {
     if (step.kind === "thinking" || step.kind === "status") continue;
-    const label = activityFace(step).done.replace(/^已/, "");
+    const label = chineseActivityFace(step).done.replace(/^已/, "");
     const part = groupNouns[label] || label;
     if (!parts.includes(part)) parts.push(part);
   }
@@ -454,7 +464,7 @@ export function activityForReply(message, generation, liveSteps = []) {
     return liveSteps;
   return [];
 }
-export function activityFace(step) {
+function chineseActivityFace(step) {
   if (step.kind === "thinking")
     return { kind: "thinking", busy: "正在思考", done: "已思考" };
   if (step.kind === "status")
@@ -550,6 +560,43 @@ export function activityFace(step) {
     busy: "正在调用工具",
     done: "已调用工具",
   };
+}
+
+// Translate only labels produced by this module; status and user-provided names remain untouched.
+export function activityFace(step) {
+  const face = chineseActivityFace(step);
+  if (language() !== "en" || step.kind === "status") return face;
+  const labels = {
+    "正在思考": "Thinking", "已思考": "Thought",
+    "正在验证": "Verifying", "已验证": "Verified",
+    "正在提交节点结果": "Submitting node result", "已提交节点结果": "Submitted node result",
+    "正在打开工作区": "Opening workspace", "已打开工作区": "Opened workspace",
+    "正在构建 Docker 镜像": "Building Docker image", "已构建 Docker 镜像": "Built Docker image",
+    "正在登记交付": "Registering delivery", "已登记交付": "Registered delivery",
+    "正在发布产物": "Publishing artifact", "已发布产物": "Published artifact",
+    "正在更新计划": "Updating plan", "已更新计划": "Updated plan",
+    "正在委派子任务": "Delegating subtask", "已委派子任务": "Delegated subtask",
+    "正在查找工具": "Finding tools", "已查找工具": "Found tools",
+    "正在查看工具说明": "Viewing tool documentation", "已查看工具说明": "Viewed tool documentation",
+    "正在运行": "Running", "已运行": "Ran", "正在生成图片": "Generating image", "已生成图片": "Generated image",
+    "正在读取": "Reading", "已读取": "Read", "正在搜索": "Searching", "已搜索": "Searched",
+    "正在浏览": "Browsing", "已浏览": "Browsed", "正在编辑": "Editing", "已编辑": "Edited",
+    "正在处理 LOOP": "Processing LOOP", "已处理 LOOP": "Processed LOOP",
+    "正在查看": "Viewing", "已查看": "Viewed", "正在调用工具": "Calling tool", "已调用工具": "Called tool",
+  };
+  const tool = (step.tool || "").replace(/^mcp__agentflow_session__/, "").replace(/^agentflow__/, "").toLowerCase();
+  if (/^(task|agent)$/.test(tool) && (step.role || step.subagent)) {
+    const who = step.role || step.subagent;
+    return { ...face, busy: `“${who}” is working`, done: `“${who}” completed` };
+  }
+  const platform = tool.match(/^(workflows|agents|issues|runs|repositories|rules|skills)_(list|get|save|clone|publish)$/);
+  if (platform) {
+    const noun = { workflows: "LOOP", agents: "role", issues: "requirement", runs: "run", repositories: "repository", rules: "rule", skills: "skill" }[platform[1]];
+    const verbs = { list: ["Listing", "Listed"], get: ["Reading", "Read"], save: ["Saving", "Saved"], clone: ["Cloning", "Cloned"], publish: ["Publishing", "Published"] }[platform[2]];
+    const target = platform[2] === "list" ? (noun === "repository" ? "repositories" : `${noun}s`) : noun;
+    return { ...face, busy: `${verbs[0]} ${target}`, done: `${verbs[1]} ${target}` };
+  }
+  return { ...face, busy: labels[face.busy] || face.busy, done: labels[face.done] || face.done };
 }
 
 // Keep the full payload in the expanded record; the row shows only its subject.

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, parseReply } from "./api.js";
+import { language, t } from "./i18n.js";
 
 export const loopRunStatus = {
   succeeded: "已完成", running: "运行中", waiting: "待确认",
@@ -9,12 +10,13 @@ export const loopRunStatus = {
 };
 
 export function loopRunStatusLabel(item, { step = false } = {}) {
-  if (item?.pauseRequested) return loopRunStatus.paused;
+  if (item?.pauseRequested) return t(loopRunStatus.paused, "Paused");
   if (step && item?.status === "waiting_approval" && item.activity?.includes("用户暂停"))
-    return loopRunStatus.paused;
+    return t(loopRunStatus.paused, "Paused");
   if (step && item?.status === "succeeded")
-    return /^人工(?:通过|跳过)/.test(item.activity || "") ? "人工跳过" : "执行完成";
-  return loopRunStatus[item?.status] || item?.status;
+    return /^人工(?:通过|跳过)/.test(item.activity || "") ? t("人工跳过", "Manually skipped") : t("执行完成", "Completed");
+  const english = { succeeded: "Completed", running: "Running", waiting: "Awaiting confirmation", waiting_approval: "Awaiting confirmation", pending: "Pending", queued: "Queued", failed: "Failed", canceled: "Canceled", cancelled: "Canceled", skipped: "Skipped", paused: "Paused" };
+  return loopRunStatus[item?.status] ? t(loopRunStatus[item.status], english[item.status]) : item?.status;
 }
 
 export function openLoopRun(runId) {
@@ -36,13 +38,13 @@ export function runFailureGuidance(node) {
       : "");
   if (kind === "repository_snapshot_mismatch") return {
     kind,
-    reason: "工作区连接的仓库地址与本次运行发起时保存的地址不同。",
-    next: "项目已更换绑定时，请按当前配置发起新运行。原运行重试或更新 LOOP 定义仍使用发起时保存的仓库。若绑定没变，请修复工作区后重试。"
+    reason: t("工作区连接的仓库地址与本次运行发起时保存的地址不同。", "The workspace repository address differs from the address saved when this run started."),
+    next: t("项目已更换绑定时，请按当前配置发起新运行。原运行重试或更新 LOOP 定义仍使用发起时保存的仓库。若绑定没变，请修复工作区后重试。", "If the project binding changed, start a new run with the current configuration. Retrying this run or updating the LOOP definition still uses the saved repository. If the binding did not change, fix the workspace and retry.")
   };
   if (kind === "missing_node_result") return {
     kind,
-    reason: "执行器退出前没有提交可验证的节点结果，流程停在这里。",
-    next: "先查看这次执行的产物和 Worker 日志，再重试当前节点。若反复发生，请核对角色与门禁配置。"
+    reason: t("执行器退出前没有提交可验证的节点结果，流程停在这里。", "The executor exited without submitting a verifiable node result; the workflow stopped here."),
+    next: t("先查看这次执行的产物和 Worker 日志，再重试当前节点。若反复发生，请核对角色与门禁配置。", "Review the execution artifacts and Worker logs, then retry this node. If this keeps happening, check the role and gate configuration.")
   };
   return null;
 }
@@ -77,19 +79,19 @@ export function runProblems(run) {
       reason =
         (node.error || "").trim() ||
         (gate.reason || "").trim() ||
-        "节点失败但没有记录错误，可以打开节点查看执行过程";
+        t("节点失败但没有记录错误，可以打开节点查看执行过程", "The node failed without a recorded error. Open it to inspect the execution.");
     else
       reason =
         [gate.reason, gate.actionRequired]
           .map((s) => (s || "").trim())
           .filter(Boolean)
-          .join("；需要处理：") ||
+          .join(t("；需要处理：", "; Action required: ")) ||
         (node.error || "")
           .replace(/^\s*agent requested human confirmation:\s*/i, "")
           .trim() ||
         (def.type === "approval"
           ? approvalWaitReason(run, id)
-          : "等待人工确认");
+          : t("等待人工确认", "Waiting for manual confirmation"));
     const waiting = node.status === "waiting_approval" && !recovery && !run.pauseRequested;
     if (node.status === "waiting_approval" && !waiting && !recovery) continue;
     out.push({
@@ -120,7 +122,7 @@ export function approvalWaitReason(run, nodeId) {
   const nodes = wf.nodes || [];
   const edges = wf.edges || [];
   const index = nodes.findIndex((n) => n.id === nodeId);
-  if (index < 0) return "等待人工确认";
+  if (index < 0) return t("等待人工确认", "Waiting for manual confirmation");
   const node = nodes[index];
   const name = (id) => `「${nodes.find((n) => n.id === id)?.name || id}」`;
   let upstream = edges
@@ -136,6 +138,22 @@ export function approvalWaitReason(run, nodeId) {
   const completedUpstream = upstream
     .filter((id) => run?.nodes?.[id]?.status === "succeeded")
     .map(name);
+  if (language() === "en") {
+    const sop = (wf.name || "").trim() ? `LOOP “${wf.name.trim()}”` : "This LOOP";
+    const display = (id) => `“${nodes.find((n) => n.id === id)?.name || id}”`;
+    const upstreamNames = upstream.filter((id) => run?.nodes?.[id]?.status === "succeeded").map(display);
+    const downstreamNames = edges.length
+      ? edges.filter((e) => e.source === nodeId && e.target).map((e) => display(e.target))
+      : index + 1 < nodes.length ? [display(nodes[index + 1].id)] : [];
+    let result = `${sop} has a manual approval gate at this step`;
+    result += upstreamNames.length ? `: ${upstreamNames.join(", ")} completed; an authorized member must review the results and approve` : "; an authorized member must approve";
+    result += downstreamNames.length ? ` before continuing to ${downstreamNames.join(", ")}` : " to finish the run";
+    if (node.rejectTo) result += `; rejection can return to ${display(node.rejectTo)} for rework`;
+    result += ".";
+    const instructions = (node.taskPrompt || "").trim();
+    if (instructions) result += ` Approval instructions: ${instructions}`;
+    return result;
+  }
   const sop = (wf.name || "").trim() ? `LOOP「${wf.name.trim()}」` : "该 LOOP";
   let text = `${sop}在这一步设置了人工门禁`;
   text += completedUpstream.length

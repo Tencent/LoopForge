@@ -66,6 +66,34 @@ import QuickAccessWizard, {
 } from "../src/QuickAccessWizard.jsx";
 
 describe("QuickAccessWizard", () => {
+  test("shows setup steps and project controls in English when selected", async () => {
+    localStorage.setItem("loopforge.lang", "en");
+    try {
+      render(<QuickAccessWizard open user={user} projects={[project]} projectId="p1" sponsoredModel="m1" />);
+      expect(screen.getByRole("dialog", { name: "Quick setup" })).toBeInTheDocument();
+      const steps = screen.getByRole("complementary", { name: "Quick setup steps" });
+      expect(within(steps).getByText("Credentials and authorization")).toBeInTheDocument();
+      expect(within(steps).getByText("Project and repository")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Close quick setup" })).toBeInTheDocument();
+      expect(screen.getByText("Step 1 of 3")).toBeInTheDocument();
+      expect(screen.getByText("GitHub repository authorization")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Executor settings" })).toBeInTheDocument();
+      expect(screen.getByLabelText("GitHub personal access token")).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toBeEnabled());
+      await userEvent.click(screen.getByRole("button", { name: "Next" }));
+      expect(await screen.findByRole("tab", { name: /Select an existing project/ })).toBeInTheDocument();
+      expect(screen.getByRole("switch", { name: "Add or link a repository" })).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("tab", { name: "Create a project" }));
+      expect(screen.getByLabelText(/Project name/)).toBeInTheDocument();
+      expect(screen.getByLabelText(/Project ID/)).toBeInTheDocument();
+      await userEvent.clear(screen.getByLabelText(/Project name/));
+      await userEvent.click(screen.getByRole("button", { name: "Next" }));
+      expect(screen.getByText("Enter a project name and project ID.")).toBeInTheDocument();
+    } finally {
+      localStorage.removeItem("loopforge.lang");
+    }
+  });
+
   test("names the shared models an administrator allowed", () => {
     expect(sharedModelNames(["glm-5.1", "deepseek-v4.1-flash"])).toBe("glm-5.1、Deepseek-V4.1-Flash");
     expect(sharedModelNames([], "deepseek-v4.1-flash")).toBe("Deepseek-V4.1-Flash");
@@ -159,6 +187,29 @@ describe("QuickAccessWizard", () => {
     expect(within(roles).getAllByText("默认角色")).toHaveLength(7);
     expect(within(roles).getByText("交付汇总")).toBeInTheDocument();
     expect(completed).toHaveBeenCalledWith("p1");
+  });
+
+  test("shows workflow preview and completion in English without translating external names", async () => {
+    localStorage.setItem("loopforge.lang", "en");
+    const userAction = userEvent.setup();
+    try {
+      render(<QuickAccessWizard open user={user} projects={[project]} projectId="p1" sponsoredModel="m1" />);
+      await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toBeEnabled());
+      await userAction.click(screen.getByRole("button", { name: "Next" }));
+      await userAction.click(screen.getByRole("button", { name: "Next" }));
+      expect(await screen.findByLabelText("LOOP stage preview")).toHaveTextContent("实现");
+      await userAction.click(screen.getByRole("tab", { name: /Default roles/ }));
+      expect(screen.getByText("Requirements")).toBeInTheDocument();
+      expect(screen.getByText("Clarify scope and acceptance criteria")).toBeInTheDocument();
+      expect(screen.getByText("Configuration to apply")).toBeInTheDocument();
+      expect(screen.getByText(/项目一/)).toBeInTheDocument();
+      await userAction.click(screen.getByRole("button", { name: "Finish setup" }));
+      expect(await screen.findByText("Quick setup complete")).toBeInTheDocument();
+      expect(screen.getByText("Active configuration")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Start your first task/ })).toBeInTheDocument();
+    } finally {
+      localStorage.removeItem("loopforge.lang");
+    }
   });
 
   test("warns only when the selected SSH host has no personal key and refreshes after settings changes", async () => {
