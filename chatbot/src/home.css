@@ -378,6 +378,7 @@
   margin: 0 0 8px;
   color: var(--home-secondary);
   font-size: 12px;
+}
 .home-starter-flow {
   display: flex;
   flex-wrap: wrap;
