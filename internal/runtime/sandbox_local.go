@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -122,6 +123,9 @@ func ExecuteLocalCommand(ctx context.Context, workspace string, command CommandS
 		return "", err
 	}
 	defer stopSSH()
+	if strings.EqualFold(bound.Provider, "codex") {
+		bound.Argv = ApplyCodexGitShellPolicy(bound.Argv, bound.environment)
+	}
 	defer scrubRunGitCredentials(ctx, sandbox, workspace, bound, credentials)
 	out, err := sandbox.Exec(ctx, bound, runGitEventSink(sink, credentials))
 	return redactRunGitSecrets(out, credentials), err

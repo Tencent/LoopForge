@@ -459,6 +459,9 @@ func (s *managedSandbox) Exec(ctx context.Context, command CommandSpec, sink Eve
 		return "", err
 	}
 	defer cleanup()
+	if strings.EqualFold(bound.Provider, "codex") {
+		bound.Argv = ApplyCodexGitShellPolicy(bound.Argv, bound.environment)
+	}
 	defer scrubRunGitCredentials(ctx, s.Sandbox, s.workspace, bound, credentials)
 	out, err := s.Sandbox.Exec(ctx, bound, runGitEventSink(sink, credentials))
 	return redactRunGitSecrets(out, credentials), err

@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,6 +13,11 @@ import (
 // tool shells by name, and the helper still answers a credential request while
 // no token travels in the command line.
 func TestBindGitKeepsTheCodexToolShellBinding(t *testing.T) {
+	probe := exec.Command("git", "config", "--get", "fixture.probe")
+	probe.Env = append(os.Environ(), "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=fixture.probe", "GIT_CONFIG_VALUE_0=1")
+	if out, err := probe.Output(); err != nil || strings.TrimSpace(string(out)) != "1" {
+		t.Skip("Git >= 2.31 with GIT_CONFIG_COUNT is required; old runner setup cannot exercise credential fill")
+	}
 	workspace := t.TempDir()
 	fakeCodex := filepath.Join(t.TempDir(), "codex")
 	script := strings.Join([]string{

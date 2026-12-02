@@ -1062,6 +1062,9 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("prepare git credentials: %v", err)}, nil
 	}
 	defer stopSSH()
+	if strings.EqualFold(command.Provider, "codex") && slices.Contains(command.CredentialBindings, runtime.BindGit) {
+		command.Argv = runtime.ApplyCodexGitShellPolicy(command.Argv, command.environment)
+	}
 	if sandbox != nil {
 		result = d.executeSandboxProcess(ctx, task, sandbox, command)
 	} else {

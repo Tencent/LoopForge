@@ -41,6 +41,7 @@ var codexGitShellEnv = []string{
 	"GIT_ALLOW_PROTOCOL",
 	"GIT_CONFIG_COUNT",
 	"GIT_CONFIG_NOSYSTEM",
+	"GIT_CONFIG_GLOBAL",
 	"GIT_CONFIG_SYSTEM",
 	"GIT_EXEC_PATH",
 	"GIT_SSH_COMMAND",
@@ -59,11 +60,26 @@ const codexGitConfigLimit = 32
 // withCodexGitShellEnv lets a Codex tool shell inherit the live Git binding by
 // name. It leaves argv alone when no binding is installed, so ordinary Codex
 // invocations keep Codex's core default.
+// ApplyCodexGitShellPolicy rewrites a Codex invocation so its tool shells can
+// see only the environment names needed by the live Git binding. It must run
+// after both HTTP and SSH bindings have populated the environment.
+func ApplyCodexGitShellPolicy(argv []string, environment map[string]string) []string {
+	return withCodexGitShellEnv(argv, environment)
+}
+
 func withCodexGitShellEnv(argv []string, environment map[string]string) []string {
 	if len(argv) < 2 {
 		return argv
 	}
-	if strings.TrimSpace(environment[SessionGatewayEnv]) == "" || strings.TrimSpace(environment[GitHostsEnv]) == "" {
+	// HTTP bindings carry the session relay and host map. SSH-only bindings
+	// have no HTTP host or relay, but do carry the protocol/SSH binding.
+	// GIT_CONFIG_COUNT >= 2 identifies the helper-backed HTTP binding when
+	// the relay is unavailable during setup.
+	count, _ := strconv.Atoi(strings.TrimSpace(environment["GIT_CONFIG_COUNT"]))
+	hasHTTPBinding := strings.TrimSpace(environment[SessionGatewayEnv]) != "" && strings.TrimSpace(environment[GitHostsEnv]) != ""
+	hasSSHBinding := strings.TrimSpace(environment["GIT_ALLOW_PROTOCOL"]) != "" ||
+		strings.TrimSpace(environment["GIT_SSH_COMMAND"]) != "" || strings.TrimSpace(environment["GIT_SSH_VARIANT"]) != ""
+	if !hasHTTPBinding && !hasSSHBinding && count < 2 {
 		return argv
 	}
 	names := make([]string, 0, len(codexCoreShellEnv)+len(codexGitShellEnv)+8)
@@ -78,7 +94,8 @@ func withCodexGitShellEnv(argv []string, environment map[string]string) []string
 	}
 	// An empty helper entry is meaningful: it clears every helper registered
 	// before it. Bind each entry the binding defines by name, empty or not.
-	count, err := strconv.Atoi(strings.TrimSpace(environment["GIT_CONFIG_COUNT"]))
+	var err error
+	count, err = strconv.Atoi(strings.TrimSpace(environment["GIT_CONFIG_COUNT"]))
 	if err != nil || count < 0 || count > codexGitConfigLimit {
 		count = 0
 	}
