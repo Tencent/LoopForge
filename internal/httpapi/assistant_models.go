@@ -218,6 +218,19 @@ func cachedCLIModels(environment, apiKey string) []string {
 // models returns the available CLIs and the caller's models. Public catalog
 // reads require no credential. Running a model requires a configured identity.
 func (h *assistantHandlers) models(c *gin.Context) {
+	designer := c.Query("surface") == assistantSurfaceSOPDesigner
+	projectID := strings.TrimSpace(c.Query("projectId"))
+	if designer {
+		current, ok := h.requestUser(c.Request, true)
+		if !ok {
+			c.JSON(401, gin.H{"error": "请先登录后使用编排助手"})
+			return
+		}
+		if projectID == "" || !h.workbenchProjectAllowed(c, projectID, current.ID) {
+			c.JSON(403, gin.H{"error": "请选择可访问的项目后使用编排助手"})
+			return
+		}
+	}
 	if raw := strings.TrimSpace(c.Query("executor")); raw != "" && assistantExecutor(raw) != "codebuddy" {
 		engine := assistantExecutor(raw)
 		if engine == "claude" {
@@ -257,6 +270,9 @@ func (h *assistantHandlers) models(c *gin.Context) {
 	}
 	usingSharedKey := signedIn && shared && strings.TrimSpace(user.CodeBuddyAPIKey) == ""
 	sharedModels := assistantSharedEngineModels(h.repo, user)
+	if designer && key.SponsorID == user.ID {
+		usingSharedKey = false
+	}
 	switch {
 	case usingSharedKey:
 		// Chat runs on the shared key, so list what that key's environment offers.
@@ -309,7 +325,7 @@ func (h *assistantHandlers) models(c *gin.Context) {
 			}
 		}
 		var runnerLogin map[string]bool
-		if c.Query("schedule") == "1" {
+		if !designer && c.Query("schedule") == "1" {
 			projectID := strings.TrimSpace(c.Query("projectId"))
 			runnerLogin = make(map[string]bool)
 			for i := range catalog.Engines {
@@ -323,6 +339,9 @@ func (h *assistantHandlers) models(c *gin.Context) {
 		models, pending := assistantEngineModels(c.Request.Context(), user, runnerLogin, sharedModels)
 		catalog.Models = append(catalog.Models, models...)
 		catalog.CursorModelsPending = pending
+		if designer {
+			h.addSOPDesignerRunnerModels(c.Request.Context(), user, projectID, &catalog)
+		}
 		h.saveCursorCatalog(user)
 	}
 	c.JSON(200, catalog)

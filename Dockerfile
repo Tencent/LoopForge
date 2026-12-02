@@ -65,10 +65,15 @@ ENV PATH="/app/bin:${PATH}"
 # so `docker build` stamps the same corner label as the release workflow.
 ARG LOOPFORGE_COMMIT=
 ARG LOOPFORGE_RELEASE_VERSION=
-ENV LOOPFORGE_RELEASE_VERSION=${LOOPFORGE_RELEASE_VERSION}
+ARG LOOPFORGE_BUILD_DATE=
+ARG LOOPFORGE_BROWSER_RELEASE_IMAGE=
+ENV LOOPFORGE_RELEASE_VERSION=${LOOPFORGE_RELEASE_VERSION} \
+    LOOPFORGE_BUILD_DATE=${LOOPFORGE_BUILD_DATE} \
+    LOOPFORGE_BROWSER_RELEASE_IMAGE=${LOOPFORGE_BROWSER_RELEASE_IMAGE}
 RUN --mount=type=bind,source=.,target=/ctx,ro \
     sh /ctx/scripts/image-commit.sh /ctx /app/loopforge-commit
 # The Compose upgrade checks the target image for support for migration 041.
 LABEL io.loopforge.sandbox-catalog="inline"
+LABEL io.loopforge.browser-image=${LOOPFORGE_BROWSER_RELEASE_IMAGE}
 EXPOSE 8080
 ENTRYPOINT ["/app/bin/agentflow"]

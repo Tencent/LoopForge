@@ -265,6 +265,8 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 		context.WriteString("当前会话关联的主需求（每轮从平台读取的最新数据）：" + data + "\n这是持续的需求上下文；其他 @需求只供本条消息参考。关联不会自动创建或派发运行，也不会改变会话可见范围。\n")
 	}
 	context.WriteString("当前任务以 runId 为准；普通会话引用只提供上下文。@角色表示让该角色作为子 Agent 来做这件事。\n")
+	context.WriteString("交付链接只用真实可访问且已核对的地址。保留示例域名（如 git.example.com）只作示例说明，不作为结果或交付入口。执行机文件用 workbench_publish_artifact 发布后再指向对话产物；已授权工作区中可预览的页面可用浏览器里核实过的工作区地址。\n")
+	context.WriteString("会话范围：未绑定项目的个人会话只对本人可见。普通项目会话及已发送附件对有项目访问权的用户可见；不含个人知识库引用的普通项目会话，其他登录用户持链接也可只读查看。LOOP 运行会话另需运行项目的访问权。区分界面的可见范围和本轮获得的上下文，不要声称已读取未提供的其他会话。\n")
 	if branch, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); ok && branch.ParentSessionID != "" {
 		context.WriteString("这是编辑消息后的讨论分支。原会话后续执行过的文件修改和平台变更不会回退，可能已经存在；写入前先读取真实状态，避免重复导入、创建或派发。历史 inherited 草稿仅供参考，不可认为它们在当前分支重新执行。\n")
 	}
@@ -462,6 +464,7 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 		}
 	}
 	if req.RunID == "" {
+		context.WriteString("用户要求交付 SOP 时，先说明将交付可预览的文件还是平台 LOOP 草稿。明确要求存为 LOOP 草稿时，只使用用户指定的附件、已确认的对话内容或在已授权工作区中核实过的文件。保留步骤、人工门禁和交付产物，并核对项目、角色和依赖。文件不可读或有多份来源时先请用户提供或选择，不猜路径；按当前项目提交待确认的 workflows_save 草稿，不直接发布或运行。\n")
 		if note := h.linkMentionedIssue(req, user); note != "" {
 			context.WriteString(note + "\n")
 		}
@@ -482,13 +485,13 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 // (node.KnowledgeRefs + node role agent.KnowledgeBase) or @需求 (issue.WorkflowID
 // expanded to its bound SOP) in the current turn's user message, following the
 // A-Union precedence rule:
-//   1) Session saved.KnowledgeRefs take highest priority per ConnectorID.
-//   2) @SOP node.KnowledgeRefs owned by userID come next (across multiple nodes in
-//      the same SOP, mode="all" wins over "allowlist", and multiple "allowlist"
-//      entries for the same ConnectorID union their Sources).
-//   3) Any remaining enabled connectors owned by userID are appended with mode="all"
-//      if an explicitly @-mentioned role (or an @-mentioned SOP's node role) has
-//      KnowledgeBase == true.
+//  1. Session saved.KnowledgeRefs take highest priority per ConnectorID.
+//  2. @SOP node.KnowledgeRefs owned by userID come next (across multiple nodes in
+//     the same SOP, mode="all" wins over "allowlist", and multiple "allowlist"
+//     entries for the same ConnectorID union their Sources).
+//  3. Any remaining enabled connectors owned by userID are appended with mode="all"
+//     if an explicitly @-mentioned role (or an @-mentioned SOP's node role) has
+//     KnowledgeBase == true.
 func (h *assistantHandlers) resolveMentionedKnowledgeRefs(userID int64, projectID string, saved assistantConversation, messages []assistantMessage) ([]domain.KnowledgeRef, bool) {
 	if saved.RunID != "" || saved.Shared || userID <= 0 || (saved.UserID > 0 && saved.UserID != userID) || h.deps == nil || h.deps.knowledgeSvc == nil || len(messages) == 0 {
 		return saved.KnowledgeRefs, false
@@ -1380,6 +1383,12 @@ func (h *assistantHandlers) uploadAttachment(c *gin.Context) {
 		return
 	}
 	defer f.Close()
+	name := filepath.Base(strings.ReplaceAll(header.Filename, "\\", "/"))
+	switch strings.ToLower(filepath.Ext(strings.TrimSpace(name))) {
+	case ".crdownload", ".part", ".partial", ".download":
+		c.JSON(http.StatusBadRequest, gin.H{"error": "文件尚未下载完成，请等待下载结束后再上传。"})
+		return
+	}
 	data, err := io.ReadAll(io.LimitReader(f, workbenchAttachmentLimit+1))
 	if err != nil || len(data) > workbenchAttachmentLimit {
 		c.JSON(413, gin.H{"error": "附件不能超过 10 MB"})
@@ -1395,7 +1404,6 @@ func (h *assistantHandlers) uploadAttachment(c *gin.Context) {
 		return
 	}
 	id := hex.EncodeToString(token)
-	name := filepath.Base(strings.ReplaceAll(header.Filename, "\\", "/"))
 	if len(name) > 240 {
 		name = name[:240]
 	}

@@ -265,7 +265,7 @@ func (h *catalogHandlers) executorModels(c *gin.Context) {
 			id = "claude"
 		}
 		catalog := catalogs[id]
-		key, _ := assistantEngineCredential(user, engine)
+		key, baseURL := assistantEngineCredential(user, engine)
 		catalog.Configured = hasCredential(engine)
 		catalog.Personal = key != ""
 		catalogs[id] = catalog
@@ -296,7 +296,7 @@ func (h *catalogHandlers) executorModels(c *gin.Context) {
 				ID:      model.ID,
 				Name:    name,
 				Family:  assistantModelFamily(model.ID, engine),
-				Efforts: effortOptions(assistantModelEffortsForBaseURL(modelID, personal, kimiBaseURL)),
+				Efforts: effortOptions(assistantModelEffortsForBaseURL(modelID, personal, baseURL)),
 			})
 		}
 		if len(catalog.Models) > 0 {

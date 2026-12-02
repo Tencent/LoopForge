@@ -280,6 +280,61 @@ test('platform admins create accounts and reset passwords from the page', async 
   assert.equal(card.querySelectorAll('[data-account-row]').length, 1);
 });
 
+// Issue #11: 停用 a departed member after a danger confirm, show the status,
+// and 启用 again; an administrator has no 停用 on their own row.
+test('platform admins disable and enable accounts from the member list', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`state.currentUser={...state.data.users[0],id:1,loginName:'owner',isGuest:false,isPlatformAdmin:true}`);
+  let accounts = [
+    { userId: 1, loginName: 'owner', admin: true, password: true },
+    { userId: 2, loginName: 'leaver', admin: false, password: true },
+  ];
+  app.router.get('/api/platform/admins', []);
+  app.router.get('/api/platform/accounts', () => ({ accounts, signupEnabled: false }));
+  app.router.put('/api/platform/accounts/2/disabled', (call) => {
+    accounts = accounts.map((a) => (a.userId === 2 ? { ...a, disabled: call.body.disabled, disabledBy: call.body.disabled ? 'owner' : '', disabledAt: call.body.disabled ? '2026-11-30T08:00:00Z' : undefined } : a));
+    return accounts[1];
+  });
+  app.evaluate(`renderPlatformAdminPanel()`);
+  await settle(8);
+  const card = app.document.querySelector('#platformAccountsCard');
+  const row = (id) => card.querySelector(`[data-account-row="${id}"]`);
+  assert.match(card.textContent, /离职后可以停用账号/);
+  assert.ok(!row(1).querySelector('[data-disable-account]'), 'no 停用 on your own account');
+  const disable = row(2).querySelector('[data-disable-account="2"]');
+  assert.equal(disable.textContent, '停用');
+
+  // Cancelling the confirm changes nothing.
+  disable.click();
+  await settle(2);
+  const modal = app.document.querySelector('#confirmModal');
+  assert.match(modal.textContent, /停用账号 leaver/);
+  assert.match(modal.textContent, /API Token 同时失效/);
+  assert.match(modal.textContent, /都会保留/);
+  app.document.querySelector('#confirmCancelBtn').click();
+  await settle(2);
+  assert.equal(app.router.calls.filter((c) => c.path === '/api/platform/accounts/2/disabled').length, 0);
+
+  row(2).querySelector('[data-disable-account="2"]').click();
+  await settle(2);
+  app.document.querySelector('#confirmOkBtn').click();
+  await settle(6);
+  const call = app.router.calls.find((c) => c.path === '/api/platform/accounts/2/disabled');
+  assert.deepEqual(call.body, { disabled: true });
+  assert.ok(row(2).classList.contains('is-disabled'));
+  assert.match(row(2).textContent, /已停用/);
+  assert.match(row(2).querySelector('.source-disabled').title, /owner/);
+  assert.ok(!row(2).querySelector('[data-reset-account]'), 'a disabled account has no 重置密码');
+
+  row(2).querySelector('[data-enable-account="2"]').click();
+  await settle(6);
+  assert.deepEqual(app.router.calls.filter((c) => c.path === '/api/platform/accounts/2/disabled').at(-1).body, { disabled: false });
+  assert.ok(!row(2).classList.contains('is-disabled'));
+  assert.ok(row(2).querySelector('[data-disable-account="2"]'));
+  assert.ok(row(2).querySelector('[data-reset-account="2"]'));
+});
+
 test('platform admins share model keys per CLI, limited to the models they pick', async (t) => {
   const app = await loadApp();
   t.after(app.close);
