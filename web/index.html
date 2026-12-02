@@ -461,6 +461,7 @@
           <button id="discardWorkflow" class="fd-btn ghost" type="button" hidden data-tip="放弃修改，恢复到上次保存"><span data-fd-ic="rotate" data-s="15"></span><span class="lbl">取消修改</span></button>
           <button id="flowHistory" class="fd-btn ghost" type="button" data-tip="版本历史"><span data-fd-ic="history" data-s="15"></span><span class="lbl">版本历史</span></button>
           <button id="flowSettingsToggle" class="fd-btn ghost" type="button" data-tip="流程设置"><span data-fd-ic="sliders" data-s="15"></span><span class="lbl">流程设置</span></button>
+          <button id="flowMoreActions" class="fd-btn ghost" type="button" hidden aria-haspopup="menu" aria-expanded="false" aria-label="LOOP 更多操作" data-tip="归档、恢复或删除"><span data-fd-ic="more" data-s="15"></span><span class="lbl">更多</span></button>
         </div>
         <span class="fd-vsep"></span>
         <button id="saveWorkflow" class="fd-btn save" type="button" disabled data-tip="所有修改已保存"><span class="ud"></span><span class="ok-ic" data-fd-ic="check" data-s="14"></span><span class="lbl" id="saveStateLabel">已保存</span><kbd>⌘S</kbd></button>
@@ -1491,6 +1492,7 @@
   <script src="/app/dashboards.js"></script>
   <script src="/app/sops.js?v=20261126publish"></script>
   <script src="/app/issue-model.js"></script>
+  <script src="/app/project-identity.js"></script>
   <script src="/app/projects.js"></script>
   <script src="/app/project-credentials.js"></script>
   <script src="/app/github-connect.js"></script>

@@ -942,12 +942,6 @@
   gap: 10px;
 }
 
-.qa-grid-3 {
-  display: grid;
-  grid-template-columns: 1.4fr 1.2fr 0.8fr;
-  gap: 12px;
-}
-
 .qa-repo-grid {
   display: grid;
   grid-template-columns: 1.75fr 1fr;
@@ -1708,7 +1702,6 @@
     padding: 24px 20px;
   }
 
-  .qa-grid-3,
   .qa-repo-grid,
   .qa-summary {
     grid-template-columns: 1fr;

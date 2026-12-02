@@ -68,27 +68,7 @@ const PA_ICON_PATHS={
 };
 function paIcon(name,size=14){return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PA_ICON_PATHS[name]||''}</svg>`}
 
-function projectIdentityWords(name){return String(name||'').replace(/([a-z0-9])([A-Z])/g,'$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g,'$1 $2').match(/[A-Za-z0-9]+/g)||[]}
-// Without a pinyin library a name with no latin letters falls back to proj-<seed> / PRJ.
-function generateProjectIdentity(name,projects=[],seed=''){
-  const words=projectIdentityWords(name),alpha=words.map(w=>w.replace(/[^A-Za-z]/g,'')).filter(Boolean);
-  const taken=new Set(['new',...(projects||[]).map(p=>String(p?.id||'').toLowerCase())]);
-  const keys=new Set((projects||[]).map(p=>String(p?.key||'').toUpperCase()));
-  let id,key;
-  if(alpha.length){
-    // Leave room under the 64-character id column for a -N suffix.
-    id=words.join('-').toLowerCase().slice(0,56).replace(/-+$/,'');
-    key=(alpha.length>1?alpha.map(w=>w[0]).join(''):alpha[0].length<=6?alpha[0]:alpha[0].slice(0,3)).toUpperCase().slice(0,6);
-  }else{
-    const s=String(seed||'').toLowerCase().replace(/[^a-z0-9]/g,'').slice(0,4)||Math.random().toString(36).slice(2,6);
-    id='proj-'+s;key='PRJ';
-  }
-  const baseId=id;for(let n=2;taken.has(id);n++)id=`${baseId}-${n}`;
-  const letter=i=>String.fromCharCode(65+i),baseKey=key.slice(0,5),longKey=key.slice(0,4);
-  for(let i=0;keys.has(key)&&i<26;i++)key=baseKey+letter(i);
-  for(let i=0;keys.has(key)&&i<676;i++)key=longKey+letter(Math.floor(i/26))+letter(i%26);
-  return {id,key};
-}
+function generateProjectIdentity(name,projects=[],seed=''){return LoopForgeProjectIdentity.generate(name,projects,seed)}
 function filterAdminProjects(projects,repos,query,filter,userId){
   const q=String(query||'').trim().toLowerCase(),uid=Number(userId)||0;
   return (projects||[]).filter(p=>{
@@ -784,11 +764,10 @@ function buildProjectPayload(base,fields={}){
 }
 // Returns {field,message} for the first problem, or null. field is '' when no input is to blame.
 function validateProjectPayload(value,{creating,projects=[],workflows=[],saved}={}){
+  if(creating){const problem=LoopForgeProjectIdentity.problem(value,projects);if(problem)return problem}
   if(!value.name)return {field:'name',message:'项目名称不能为空'};
   if(!value.id)return {field:'id',message:'项目标识不能为空'};
   if(!value.key)return {field:'key',message:'项目 Key 不能为空'};
-  if(creating){const problem=resourceIdProblem(value.id);if(problem)return {field:'id',message:'项目'+problem};}
-  if(creating&&(value.id.toLowerCase()==='new'||projects.some(p=>String(p.id).toLowerCase()===value.id.toLowerCase())))return {field:'id',message:`项目标识「${value.id}」已被占用，请换一个`};
   if(!creating&&!saved)return {field:'',message:'项目不存在或无权访问'};
   if(!value.workflowId||!workflows.some(w=>w.id===value.workflowId))return {field:'workflowId',message:'请选择有效的默认 LOOP'};
   if(!value.ownerId)return {field:'ownerId',message:'请选择项目 Owner'};

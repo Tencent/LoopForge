@@ -1353,13 +1353,19 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 			}
 		}
 		var boundIssues []string
+		var bound []gin.H
 		for _, issue := range h.repo.Issues() {
 			if issue.WorkflowID == id && issue.Status != "closed" {
 				boundIssues = append(boundIssues, issue.ID)
+				bound = append(bound, gin.H{"id": issue.ID, "projectId": issue.ProjectID, "number": issue.Number, "title": issue.Title, "status": issue.Status})
 			}
 		}
 		if len(boundIssues) > 0 {
-			c.JSON(409, map[string]string{"error": fmt.Sprintf("该 LOOP 仍被 %d 个未关闭的 Issue 绑定（%s），请先改绑", len(boundIssues), strings.Join(boundIssues, ", "))})
+			c.JSON(409, gin.H{
+				"error":  fmt.Sprintf("该 LOOP 仍被 %d 个未关闭的 Issue 绑定（%s），请先改绑", len(boundIssues), strings.Join(boundIssues, ", ")),
+				"code":   "workflow_bound_issues",
+				"issues": bound,
+			})
 			return
 		}
 		if err := h.repo.DeleteWorkflow(id); err != nil {

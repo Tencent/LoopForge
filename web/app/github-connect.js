@@ -20,27 +20,6 @@ async function hydrateGitHubConnections(root=document){
   }
 }
 
-// The async Clipboard API only exists in secure contexts, so installs opened as
-// http://SERVER_IP fall back to copying from a hidden field inside the dialog.
-async function copyGitHubDeviceCode(value,trigger){
-  if(navigator.clipboard&&window.isSecureContext){try{await navigator.clipboard.writeText(value);return true}catch{}}
-  const field=document.createElement('textarea');
-  field.value=value;field.readOnly=true;field.tabIndex=-1;field.setAttribute('aria-hidden','true');
-  field.style.cssText='position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;opacity:0';
-  (trigger?.parentNode||document.body).append(field);
-  field.focus({preventScroll:true});field.select();
-  let copied=false;
-  try{copied=document.execCommand('copy')}catch{copied=false}
-  field.remove();
-  trigger?.focus?.({preventScroll:true});
-  return copied;
-}
-
-function selectGitHubDeviceCode(code){
-  const range=document.createRange();range.selectNodeContents(code);
-  const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);
-}
-
 async function startGitHubConnect(host){
   if(host.dataset.busy==='true')return;
   if(host.dataset.enabled!=='true'){await hydrateGitHubConnections(host);return}
@@ -83,8 +62,8 @@ async function startGitHubConnect(host){
     const code=document.createElement('strong');code.className='github-device-code';code.textContent=flow.userCode;instruction.append(code);
     const copy=document.createElement('button');copy.type='button';copy.className='button ghost small';copy.textContent='复制授权码';
     const copyCode=async trigger=>{
-      if(await copyGitHubDeviceCode(flow.userCode,trigger)){copy.textContent='已复制';return}
-      selectGitHubDeviceCode(code);copy.textContent='已选中，按 Ctrl/⌘+C 复制';
+      if(await writeClipboard(flow.userCode,trigger)){copy.textContent='已复制';return}
+      selectTextOf(code);copy.textContent='已选中，按 Ctrl/⌘+C 复制';
     };
     copy.onclick=()=>copyCode(copy);
     const link=document.createElement('a');link.href='https://github.com/login/device';link.target='_blank';link.rel='noopener noreferrer';link.className='button primary small';link.textContent='复制并前往 GitHub 授权';link.onclick=()=>{void copyCode(link)};

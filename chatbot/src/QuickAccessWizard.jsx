@@ -9,6 +9,7 @@ import React, {
 } from "react";
 import { createPortal } from "react-dom";
 import "../../web/app/git-ssh.js";
+import "../../web/app/project-identity.js";
 import HarnessIcon from "./HarnessIcon";
 import SlidingTabs from "./SlidingTabs";
 import { api, canChatInProject, canManageProjectRepos, write } from "./api";
@@ -578,23 +579,6 @@ function parseSavedRepo(repo, host) {
   return parseGongfengRepo(repo?.provider === "http" ? globalThis.LoopForgeGitRepositoryReference(repo) : repo?.cloneUrl, host);
 }
 
-function slugifyProjectId(value) {
-  return String(value || "")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9-_]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
-}
-
-function deriveProjectKey(value) {
-  const clean = String(value || "")
-    .toUpperCase()
-    .replace(/[^A-Z0-9]+/g, "")
-    .slice(0, 8);
-  return clean || "PROJ";
-}
-
 async function provisionFallbackProjectSOP(projectId, workflowId, owner) {
   const sandboxId = `local-${projectId}`.slice(0, 60);
   await write(
@@ -722,10 +706,7 @@ export default function QuickAccessWizard({
   const [projectMode, setProjectMode] = useState("existing");
   const [selectedProjectId, setSelectedProjectId] = useState(projectId);
   const [newProjectName, setNewProjectName] = useState("");
-  const [newProjectId, setNewProjectId] = useState("");
-  const [newProjectKey, setNewProjectKey] = useState("");
-  const [idTouched, setIdTouched] = useState(false);
-  const [keyTouched, setKeyTouched] = useState(false);
+  const [identitySeed] = useState(() => Math.random().toString(36).slice(2, 6));
   const [repoUrl, setRepoUrl] = useState("");
   const [repoBranch, setRepoBranch] = useState("main");
   const [bindRepoNow, setBindRepoNow] = useState(true);
@@ -740,6 +721,16 @@ export default function QuickAccessWizard({
   const bodyRef = useRef(null);
   const presence = usePanelPresence(open, 300);
   const reopenedWhileClosing = presence.phase === "closing";
+
+  const newProjectIdentity = useMemo(
+    () =>
+      globalThis.LoopForgeProjectIdentity.generate(
+        newProjectName,
+        catalogProjects,
+        identitySeed,
+      ),
+    [newProjectName, catalogProjects, identitySeed],
+  );
 
   const editableProjects = useMemo(
     () =>
@@ -883,8 +874,6 @@ export default function QuickAccessWizard({
     setCompletedSummary(null);
     setBindRepoNow(true);
     setPreviewTab("stages");
-    setIdTouched(false);
-    setKeyTouched(false);
   }, [open]);
 
   useEffect(() => {
@@ -930,8 +919,6 @@ export default function QuickAccessWizard({
           const login = loginName || "team";
           const suggestedName = `${chineseName || login} 的项目`;
           setNewProjectName(suggestedName);
-          setNewProjectId(slugifyProjectId(`${login}-project`) || "my-project");
-          setNewProjectKey(deriveProjectKey(login));
         }
       } finally {
         if (active) setLoading(false);
@@ -1039,10 +1026,7 @@ export default function QuickAccessWizard({
   useEffect(() => {
     if (projectMode !== "create" || !parsedRepo) return;
     if (!newProjectName.trim()) setNewProjectName(parsedRepo.name);
-    if (!idTouched)
-      setNewProjectId(slugifyProjectId(parsedRepo.name) || "my-project");
-    if (!keyTouched) setNewProjectKey(deriveProjectKey(parsedRepo.name));
-  }, [parsedRepo, projectMode, newProjectName, idTouched, keyTouched]);
+  }, [parsedRepo, projectMode, newProjectName]);
 
   useEffect(() => {
     if (!open || projectMode !== "existing" || !currentProject) return;
@@ -1167,17 +1151,14 @@ export default function QuickAccessWizard({
     }
     if (activeStep.id === "project") {
       if (projectMode === "create") {
-        const id = slugifyProjectId(newProjectId || newProjectName);
-        if (!id || !newProjectName.trim()) {
-          setError("请填写项目名称和项目标识。");
-          return;
-        }
         // Saving a project with an existing id replaces it (members, TAPD
         // settings), so "new project" must never land on an existing one.
-        if (catalogProjects.some((item) => item.id === id)) {
-          setError(
-            `项目标识「${id}」已被现有项目使用。请换一个标识，或切换到「选择已有项目」。`,
-          );
+        const problem = globalThis.LoopForgeProjectIdentity.problem(
+          { name: newProjectName, ...newProjectIdentity },
+          catalogProjects,
+        );
+        if (problem) {
+          setError(problem.message);
           return;
         }
       } else if (!currentProject) {
@@ -1213,12 +1194,12 @@ export default function QuickAccessWizard({
       // filter must never be bound to the project.
       const sopId = activeWorkflow?.id || DEFAULT_SOP_ID;
       if (projectMode === "create") {
-        const id = slugifyProjectId(newProjectId || newProjectName);
-        const key = deriveProjectKey(newProjectKey || id);
-        if (catalogProjects.some((item) => item.id === id))
-          throw new Error(
-            `项目标识「${id}」已被现有项目使用，请换一个标识。`,
-          );
+        const { id, key } = newProjectIdentity;
+        const problem = globalThis.LoopForgeProjectIdentity.problem(
+          { name: newProjectName, id, key },
+          catalogProjects,
+        );
+        if (problem) throw new Error(problem.message);
         targetProject = await write(
           "/api/projects",
           {
@@ -1812,7 +1793,7 @@ export default function QuickAccessWizard({
                       ) : (
                         <section
                           key="create"
-                          className="qa-section qa-grid-3 qa-fade-in"
+                          className="qa-section qa-fade-in"
                         >
                           <label className="qa-field">
                             <span className="qa-label">
@@ -1821,45 +1802,15 @@ export default function QuickAccessWizard({
                             <input
                               className="qa-input"
                               value={newProjectName}
-                              onChange={(e) => {
-                                const value = e.target.value;
-                                setNewProjectName(value);
-                                if (!idTouched)
-                                  setNewProjectId(
-                                    slugifyProjectId(value) || "my-project",
-                                  );
-                                if (!keyTouched)
-                                  setNewProjectKey(deriveProjectKey(value));
-                              }}
+                              onChange={(e) => setNewProjectName(e.target.value)}
                               placeholder="例如：智能网关"
                             />
                           </label>
-                          <label className="qa-field">
-                            <span className="qa-label">
-                              项目标识 <em>*</em>
-                            </span>
-                            <input
-                              className="qa-input qa-mono"
-                              value={newProjectId}
-                              onChange={(e) => {
-                                setIdTouched(true);
-                                setNewProjectId(e.target.value);
-                              }}
-                              placeholder="gateway-service"
-                            />
-                          </label>
-                          <label className="qa-field">
-                            <span className="qa-label">项目 Key</span>
-                            <input
-                              className="qa-input qa-mono"
-                              value={newProjectKey}
-                              onChange={(e) => {
-                                setKeyTouched(true);
-                                setNewProjectKey(e.target.value.toUpperCase());
-                              }}
-                              placeholder="GW"
-                            />
-                          </label>
+                          <p className="qa-hint" data-project-identity>
+                            项目标识 <code>{newProjectIdentity.id}</code> · Key{" "}
+                            <code>{newProjectIdentity.key}</code>
+                            ，根据名称自动生成，与项目配置页的新建项目规则一致。
+                          </p>
                         </section>
                       )}
 

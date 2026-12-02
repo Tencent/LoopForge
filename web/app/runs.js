@@ -2323,26 +2323,7 @@ function renderRunDetail(r){
   bindKnowledgeCiteInteractions(host);
   if(runDetailTab==='eval')loadRunEval(r.id);
 }
-function fallbackCopyText(value){
-  const input=document.createElement('textarea');
-  input.value=value;
-  input.readOnly=true;
-  input.style.cssText='position:fixed;top:-9999px;left:-9999px';
-  const modal=$('#artifactModal[open]');
-  const previousFocus=document.activeElement;
-  const container=modal||document.body;
-  container.appendChild(input);
-  try{
-    input.select();
-    return document.execCommand('copy');
-  }catch{
-    return false;
-  }finally{
-    input.remove();
-    if(modal?.contains(previousFocus))previousFocus.focus({preventScroll:true});
-  }
-}
-async function copyText(value,message){if(navigator.clipboard&&window.isSecureContext){try{await navigator.clipboard.writeText(value);toast(message);return}catch(e){}}toast(fallbackCopyText(value)?message:'复制失败，请手动复制')}
+async function copyText(value,message){toast(await writeClipboard(value)?message:'复制失败，请手动复制')}
 async function downloadRunLogs(runId){
   try{
     const res=await fetch(`/api/runs/${encodeURIComponent(runId)}/logs.txt`);

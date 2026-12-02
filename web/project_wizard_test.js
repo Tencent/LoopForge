@@ -92,6 +92,7 @@ vm.runInContext(gitParsers, ctx);
 
 for (const name of ["parseGongfengRepoURL","repoDisplayPath","repoProviderLabel"]) vm.runInContext(extract(fs.readFileSync(issuesPath,"utf8"),name),ctx);
 vm.runInContext(extract(fs.readFileSync(require("node:path").join(__dirname, "app.js"),"utf8"),"resourceIdProblem"),ctx);
+vm.runInContext(fs.readFileSync(require("node:path").join(__dirname, "app", "project-identity.js"),"utf8"),ctx);
 vm.runInContext(fs.readFileSync(projectsPath,"utf8"),ctx);
 vm.runInContext(fs.readFileSync(drawerPath,"utf8"),ctx);
 vm.runInContext(fs.readFileSync(wizardPath,"utf8"),ctx);

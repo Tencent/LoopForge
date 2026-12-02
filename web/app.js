@@ -95,7 +95,7 @@ async function api(path, options={}) {
     const res = await fetch(path, request);
     const body = await res.json().catch(()=>({}));
     if (!res.ok) {
-      const err=new Error(body.error || `HTTP ${res.status}`);err.code=body.code||'';
+      const err=new Error(body.error || `HTTP ${res.status}`);err.code=body.code||'';err.body=body;
       if(body.code==='repository_required'&&body.error)toastActions.set(body.error,{label:lfT('绑定仓库','Add repository'),run:()=>typeof openRepositoryModal==='function'&&openRepositoryModal()});
       throw err;
     }
@@ -150,6 +150,31 @@ function toast(message, type='info', duration=2600, opts={}){
   }
   item.querySelector('.toast-item-close').onclick=remove;
   return remove;
+}
+
+// The async Clipboard API only exists in secure contexts, so installs opened as
+// http://SERVER_IP fall back to execCommand on a hidden field. The field must sit
+// next to the trigger or inside the open modal dialog, otherwise the dialog's
+// inert backdrop blocks the selection.
+async function writeClipboard(value,anchor){
+  if(navigator.clipboard&&window.isSecureContext){try{await navigator.clipboard.writeText(value);return true}catch{}}
+  const previousFocus=document.activeElement;
+  const field=document.createElement('textarea');
+  field.value=value;field.readOnly=true;field.tabIndex=-1;field.setAttribute('aria-hidden','true');
+  field.style.cssText='position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;opacity:0';
+  const host=anchor?.parentNode||previousFocus?.closest?.('dialog[open]')||document.querySelector('dialog[open]')||document.body;
+  host.append(field);
+  field.focus({preventScroll:true});field.select();
+  let copied=false;
+  try{copied=document.execCommand('copy')}catch{copied=false}
+  field.remove();
+  previousFocus?.focus?.({preventScroll:true});
+  return copied;
+}
+function selectTextOf(el){
+  if(!el)return;
+  const range=document.createRange();range.selectNodeContents(el);
+  const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);
 }
 
 // Platform dialogs (#confirmModal) replace window.confirm/prompt/alert. Calls
@@ -2453,11 +2478,12 @@ function switchView(name){
       state.assetType=name;resetAssetDetailState();
       if(routePart(0)===name&&assetRouteId())applyAssetRoute();else renderAssets();
     }
+    refreshAssetList(name);
   }
   if(name==='mcp')loadMCPMarket();
   if(name==='knowledge'&&typeof loadKnowledgeView==='function')loadKnowledgeView();
   if(name==='runners')refreshRunners();
   if(name==='guide')renderGuide();
-  if(name==='flow'){if(!state.workflow?.nodes?.some(n=>n.id===state.selectedNode))state.selectedNode=null;renderWorkflowMeta();renderCanvas();renderProperties();setFlowView('canvas');refreshGenericWorkflowRoles()}
+  if(name==='flow'){if(!state.workflow?.nodes?.some(n=>n.id===state.selectedNode))state.selectedNode=null;renderWorkflowMeta();renderCanvas();renderProperties();setFlowView('canvas');refreshGenericWorkflowRoles();if(!staying)syncWorkflowFromServer(state.workflow?.id,{warnIfDirty:true})}
 }
 function renderAll(){renderUserBadge();renderPlatformNav();renderObsTabs();renderProjectSwitcher();renderIssues();renderSOPCatalog();renderWorkflowMeta();renderCanvas();renderProperties();renderAgents();renderAssets();renderMCPManagement();renderRuns();renderSync();renderProjectAdmin();renderDashboard();renderGuide();updateApprovalBadge();if($('#knowledgeView')?.classList.contains('active')&&typeof loadKnowledgeView==='function')loadKnowledgeView();showDirectRunButton($('#flowView').classList.contains('active'))}

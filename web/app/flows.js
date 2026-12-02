@@ -214,6 +214,13 @@ function renderFlowHeader(){
   if(publish){publish.hidden=canCopy;publish.disabled=ro||workflowPublishing||!workflowNeedsPublish(wf);publish.dataset.tip=workflowPublishing?'正在发布':!workflowNeedsPublish(wf)?'当前内容已发布，修改后可发布新版本':'发布为新版本';publish.setAttribute('aria-busy',String(workflowPublishing))}
   const quickSave=$('#flowSettingsQuickSave');if(quickSave)quickSave.disabled=ro;
   const discard=$('#discardWorkflow');if(discard)discard.hidden=!(wf&&state.workflowDirty);
+  const more=$('#flowMoreActions');
+  if(more){
+    const saved=wf&&(state.data?.workflows||[]).some(w=>w.id===wf.id);
+    more.hidden=!(saved&&!catalogGeneric(wf)&&catalogOwned(wf.projectId));
+    more.dataset.sopMenu=wf?.id||'';
+    more.onclick=()=>showSOPCardMenu(more);
+  }
   $('#flowView')?.classList.toggle('fd-readonly',!!wf&&ro);
   if(typeof flowPalette!=='undefined'&&flowPalette.isSwitcherOpen())flowPalette.renderSwitcher();
 }
@@ -249,7 +256,7 @@ function renderWorkflowMeta(){
   renderFlowHeader();
   if(typeof flowPalette!=='undefined')flowPalette.render();
 }
-async function syncWorkflowFromServer(id,{applyIfClean=true}={}){
+async function syncWorkflowFromServer(id,{applyIfClean=true,warnIfDirty=false}={}){
   if(!id)return null;
   try{
     const fresh=await api(`/api/workflows/${encodeURIComponent(id)}`,{silent:true});
@@ -259,8 +266,12 @@ async function syncWorkflowFromServer(id,{applyIfClean=true}={}){
       if(i>=0)state.data.workflows[i]=clone(fresh);
       else state.data.workflows.unshift(clone(fresh));
     }
-    if(applyIfClean&&state.workflow?.id===id&&!state.workflowDirty&&((fresh.revision||0)!==(state.workflow.revision||0)||fresh.updatedAt!==state.workflow.updatedAt)){
+    const changed=state.workflow?.id===id&&((fresh.revision||0)!==(state.workflow.revision||0)||fresh.updatedAt!==state.workflow.updatedAt);
+    if(applyIfClean&&changed&&state.workflowDirty){
+      if(warnIfDirty)toast(lfT('这个 LOOP 已在别处更新。当前有未保存修改，保存前请确认，或放弃修改以加载最新版本。','This LOOP was updated elsewhere. You have unsaved changes; review them before saving, or discard them to load the latest version.'),'warn',6000);
+    }else if(applyIfClean&&changed){
       state.workflow=clone(fresh);
+      if(!state.workflow.nodes?.some(n=>n.id===state.selectedNode))state.selectedNode=null;
       markWorkflowClean();
       renderWorkflowMeta();renderCanvas();renderProperties();
     }
@@ -1435,6 +1446,7 @@ async function discardWorkflow(){
   if(!state.workflowDirty||!state.workflowSaved)return;
   if(!(await afConfirm({title:'放弃修改',message:'放弃未保存的修改，恢复到上次保存？',danger:true,confirmText:'放弃修改'})))return;
   state.workflow=clone(state.workflowSaved);state.selectedNode=null;state.connectFrom=null;state.connectCursor=null;state.renamingNode=null;markWorkflowClean();flowHistory.clear();renderAll();toast('已取消修改');
+  void syncWorkflowFromServer(state.workflow?.id);
 }
 async function saveWorkflow(){
   if(catalogGeneric(state.workflow)&&!isPlatformAdmin()){toast('通用模板为只读，请先「复制到本项目」再修改');throw new Error('generic LOOP is read-only')}
@@ -1616,10 +1628,49 @@ async function deleteWorkflow(id){
   try{
     await api(`/api/workflows/${encodeURIComponent(id)}`,{method:'DELETE'});
     state.data.workflows=state.data.workflows.filter(x=>x.id!==id);
-    if(state.workflow?.id===id){state.workflow=null;state.selectedNode=null;markWorkflowClean()}
+    const wasOpen=state.workflow?.id===id;
+    if(wasOpen){state.workflow=null;state.selectedNode=null;markWorkflowClean()}
     renderSOPCatalog();renderWorkflowMeta();
+    if(wasOpen&&activeViewName()==='flow')switchView('sops');
     toast('LOOP 已删除')
-  }catch(e){toast(e.message||'删除失败')}}
+  }catch(e){
+    if(e.code==='workflow_bound_issues'&&Array.isArray(e.body?.issues)){
+      if(await workflowBoundIssuesDialog(w,e.body.issues))changeWorkflowArchive(id,true);
+      return;
+    }
+    toast(e.message||'删除失败')
+  }}
+// Resolves true when the user picks archiving instead; picking a requirement
+// closes the dialog and opens it so it can be rebound or closed.
+function workflowBoundIssuesDialog(w,issues){
+  return afOpenDialog(()=>{
+    const canArchive=w.status!=='archived';
+    $('#confirmTitle').textContent=lfT('暂时无法删除 LOOP','This LOOP cannot be deleted yet');
+    const message=$('#confirmMessage');
+    message.setAttribute('data-i18n-data','');
+    const intro=document.createElement('span');
+    intro.textContent=lfT(
+      `「${w.name}」仍被 ${issues.length} 个未关闭的需求绑定。请先把这些需求改绑到其他 LOOP 或关闭后再删除${canArchive?'；也可以先归档，归档后不再接受新运行，历史运行会保留':''}。`,
+      `“${w.name}” is still bound to ${issues.length} open requirement(s). Rebind them to another LOOP or close them before deleting${canArchive?', or archive this LOOP to stop new runs while keeping run history':''}.`);
+    const list=document.createElement('ul');list.className='confirm-issue-list';
+    for(const issue of issues.slice(0,8)){
+      const item=document.createElement('li'),link=document.createElement('button');
+      link.type='button';
+      link.textContent=`${issue.number?`#${issue.number} `:''}${issue.title||issue.id}`;
+      link.onclick=()=>{confirmPromiseResolve?.(false);openIssueDetail(issue.id)};
+      item.append(link);list.append(item);
+    }
+    if(issues.length>8){const rest=document.createElement('li');rest.textContent=lfT(`还有 ${issues.length-8} 个`,`and ${issues.length-8} more`);list.append(rest)}
+    message.replaceChildren(intro,list);
+    const okBtn=$('#confirmOkBtn');
+    okBtn.textContent=canArchive?lfT('改为归档','Archive instead'):lfT('知道了','OK');
+    okBtn.className='button primary';
+    $('#confirmCancelBtn').textContent=lfT('关闭','Close');
+    $('#confirmCancelBtn').hidden=!canArchive;
+    setConfirmIcon('warn','warning');
+    return {focus:okBtn,value:isOk=>canArchive&&isOk};
+  });
+}
 async function publishWorkflow(){
   if(workflowPublishing||!workflowNeedsPublish())return;
   if(catalogGeneric(state.workflow)&&!isPlatformAdmin())return toast('通用模板为只读，请先「复制到本项目」再发布');

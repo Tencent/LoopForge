@@ -254,7 +254,8 @@ function runnerLastSeen(value){
   if(seconds<3600)return lfT(`${Math.floor(seconds/60)} 分钟前`,`${Math.floor(seconds/60)} min ago`);
   return new Date(value).toLocaleString();
 }
-function runnerCopyCommand(btn,text,message){
+async function runnerCopyCommand(btn,source,message){
+  const text=source?.textContent||'';
   const done=()=>{
     toast(message,'ok');
     if(!btn.dataset.label)btn.dataset.label=btn.textContent;
@@ -262,9 +263,9 @@ function runnerCopyCommand(btn,text,message){
     clearTimeout(btn._copiedTimer);
     btn._copiedTimer=setTimeout(()=>{btn.textContent=btn.dataset.label;btn.classList.remove('copied')},1400);
   };
-  const failed=()=>toast(lfT('复制失败，请手动选择复制','Copy failed; select the text and copy it manually'));
-  if(!navigator.clipboard){failed();return}
-  navigator.clipboard.writeText(text).then(done).catch(failed);
+  if(await writeClipboard(text,btn)){done();return}
+  selectTextOf(source);
+  toast(lfT('复制失败，已选中命令，请按 Ctrl/⌘+C 手动复制','Copy failed; the command is selected, press Ctrl/⌘+C to copy it'));
 }
 function runnerWorkspacePathValid(path){
   return path.startsWith('/')&&!/[\x00-\x1f\x7f-\x9f]/.test(path);
@@ -324,15 +325,13 @@ function renderRunnersView(){
     syncWorkspaceArg();
   }
   if(copyBtn)copyBtn.onclick=()=>{
-    const text=$('#bindCliCommand')?.textContent||'';
-    runnerCopyCommand(copyBtn,text,lfT('已复制，10 分钟内有效','Copied; valid for 10 minutes'));
+    runnerCopyCommand(copyBtn,$('#bindCliCommand'),lfT('已复制，10 分钟内有效','Copied; valid for 10 minutes'));
   };
   const uninstallInstallURL=$('#uninstallInstallURL');
   if(uninstallInstallURL)uninstallInstallURL.textContent=installerURL;
   const copyUnBtn=$('#copyUninstallCommand');
   if(copyUnBtn)copyUnBtn.onclick=()=>{
-    const text=$('#uninstallCliCommand')?.textContent||'';
-    runnerCopyCommand(copyUnBtn,text,lfT('已复制卸载命令','Uninstall command copied'));
+    runnerCopyCommand(copyUnBtn,$('#uninstallCliCommand'),lfT('已复制卸载命令','Uninstall command copied'));
   };
   const project=currentProject();
   const projectId=project?.id||'';

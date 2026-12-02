@@ -175,8 +175,21 @@ func TestCatalogWorkflowBranches(t *testing.T) {
 	if err := f.s.PutIssue(domain.Issue{ID: "cvb-bound", ProjectID: "cvb-wfp", Title: "Bound", WorkflowID: "cvb-flow", Status: "todo"}); err != nil {
 		t.Fatal(err)
 	}
-	if rec := cvBRequest(t, f, http.MethodDelete, "/api/workflows/cvb-flow", nil, true); rec.Code != 409 || !strings.Contains(rec.Body.String(), "Issue") {
+	rec := cvBRequest(t, f, http.MethodDelete, "/api/workflows/cvb-flow", nil, true)
+	if rec.Code != 409 || !strings.Contains(rec.Body.String(), "Issue") {
 		t.Errorf("bound workflow delete = %d: %s", rec.Code, rec.Body.String())
+	}
+	var conflict struct {
+		Code   string `json:"code"`
+		Issues []struct {
+			ID, ProjectID, Title, Status string
+		} `json:"issues"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &conflict); err != nil {
+		t.Fatal(err)
+	}
+	if conflict.Code != "workflow_bound_issues" || len(conflict.Issues) != 1 || conflict.Issues[0].ID != "cvb-bound" || conflict.Issues[0].Title != "Bound" || conflict.Issues[0].ProjectID != "cvb-wfp" {
+		t.Errorf("bound workflow conflict body = %s", rec.Body.String())
 	}
 }
 

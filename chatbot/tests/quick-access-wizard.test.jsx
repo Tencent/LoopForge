@@ -465,6 +465,33 @@ describe("QuickAccessWizard repository permission (#122)", () => {
     apiMock.mockReset();
   });
 
+  test("derives the project id and key from the name with the project-settings rules", async () => {
+    apiMock.mockImplementation(async (path) => {
+      if (path === "/api/projects") return [welcome, { id: "web-console", key: "WC", name: "Web Console", ownerId: 1 }];
+      if (path === "/api/users") return [member];
+      if (path === "/api/workflows") return [{id:"generic-backend-delivery", name:"通用后端交付 LOOP", generic:true, nodes:[]}];
+      return [];
+    });
+    writeMock.mockClear();
+    const action = userEvent.setup();
+    renderWizard();
+    await openProjectStep(action);
+    await action.click(screen.getByRole("tab", {name:/新建项目/}));
+    const name = screen.getByPlaceholderText("例如：智能网关");
+    await action.clear(name);
+    await action.type(name, "Web Console");
+    const expected = globalThis.LoopForgeProjectIdentity.generate("Web Console", [welcome, { id: "web-console", key: "WC" }]);
+    expect(expected).toEqual({ id: "web-console-2", key: "WCA" });
+    expect(document.querySelector("[data-project-identity]")).toHaveTextContent("web-console-2");
+    expect(document.querySelector("[data-project-identity]")).toHaveTextContent("WCA");
+    await action.click(screen.getByRole("switch", {name:"添加或绑定代码仓库"}));
+    await action.click(screen.getByRole("button", {name:"下一步"}));
+    await action.click(screen.getByRole("button", {name:"完成接入"}));
+    expect(await screen.findByText("快速接入已完成")).toBeInTheDocument();
+    expect(writeMock).toHaveBeenCalledWith("/api/projects", expect.objectContaining({id:"web-console-2", key:"WCA", workflowId:"generic-backend-delivery"}), "POST");
+    apiMock.mockReset();
+  });
+
   test("skipping the binding continues with the shared project and writes no repository", async () => {
     apiMock.mockImplementation(async (path) => {
       if (path === "/api/projects") return [welcome];

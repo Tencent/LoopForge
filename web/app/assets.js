@@ -84,6 +84,18 @@ function renderAssetListChrome(){
   $$('[data-asset-scope-count]').forEach(el=>el.textContent=String(assetScopeItems(el.dataset.assetScopeCount).length));
   const search=$('#assetSearch');if(search&&search.value!==(state.assetQuery||''))search.value=state.assetQuery||'';
 }
+// Rules, skills and sandboxes also change from other tabs and the chat, so the
+// list is reloaded on every visit. renderAssetDetail keeps unsaved edits.
+let assetListRequest=0;
+async function refreshAssetList(type){
+  const request=++assetListRequest;
+  try{
+    const items=await api(`/api/${type}`,{silent:true});
+    if(request!==assetListRequest||!Array.isArray(items))return;
+    state.data[type]=items;
+    if(activeViewName()===type&&state.assetType===type)renderAssets();
+  }catch{}
+}
 function resetAssetDetailState(){state.assetCreateDefaults={};state.selectedAsset=null;state.assetDirty=false;state.assetDetailKey='';state.assetTab=null;closeAssetMenu()}
 function renderAssets(){
   if(!$('#assetsView')||!state.data)return;
