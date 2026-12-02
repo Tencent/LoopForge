@@ -267,6 +267,19 @@ test('run helpers merge streams and format timing, output, logs, telemetry, prev
   await app.evaluate(`editPreviewBackend(state.activeRun)`);
   assert.equal(app.evaluate(`state.runPreview.backendUrl`), 'https://new-api.example');
   assert.equal(await app.evaluate(`resolvePreviewSessionURL('https://preview.example/probe')`), 'https://preview.example/probe');
+  // A same-port protocol flip can never succeed: one TCP port serves one
+  // protocol, so probing https on the preview session's own port only logs a
+  // failed request on http deployments (including the e2e default :8090).
+  // The session URL must resolve directly, with no speculative fetch at all.
+  const callsBeforeProbe = app.router.calls.length;
+  assert.equal(await app.evaluate(`resolvePreviewSessionURL('http://127.0.0.1:8090/preview/token/')`),
+    'http://127.0.0.1:8090/preview/token/');
+  assert.equal(app.router.calls.length, callsBeforeProbe);
+  // Port 80 flips to 443, the one probe that can succeed; it stays speculative.
+  const httpsProbe = await app.evaluate(`resolvePreviewSessionURL('http://127.0.0.1:80/preview/token/')`);
+  assert.equal(httpsProbe, 'https://127.0.0.1/preview/token/');
+  assert.ok(app.router.calls.length > callsBeforeProbe);
+  assert.equal(app.router.calls.at(-1).url.protocol, 'https:');
 
   app.router.get('/api/runs/run-x', { ...app.evaluate('structuredClone(state.activeRun)'), status: 'cancelled' });
   app.router.post('/api/runs/run-x/cancel', { ok: true });
