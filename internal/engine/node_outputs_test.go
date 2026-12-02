@@ -2,10 +2,14 @@ package engine
 
 import (
 	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runtime"
 )
 
 func TestReportedOutputsValidateRepositoryScopedContracts(t *testing.T) {
@@ -74,7 +78,7 @@ func TestRunnerArtifactInputsMatchWorkspaceMount(t *testing.T) {
 		{NodeID: "impl", Attempt: 1, Name: "notes", MediaType: "text/markdown", RepositoryDir: "svc-a", Content: "A"},
 		{NodeID: "impl", Attempt: 1, Name: "repository-patch", RepositoryDir: "svc-a", Content: "repository-patch summary\nM\tmain.go"},
 	}}
-	manifest, files := runnerArtifactInputs(wf, domain.WorkflowNode{ID: "review"}, run)
+	manifest, files, _ := runnerArtifactInputs(wf, domain.WorkflowNode{ID: "review"}, run)
 	if len(files) != 1 || files[0].Path != ".agentflow/inputs/impl/svc-a/notes.md" || files[0].Content != "A" {
 		t.Fatalf("files = %+v", files)
 	}
@@ -88,5 +92,63 @@ func TestRunnerArtifactInputsMatchWorkspaceMount(t *testing.T) {
 	}
 	if !strings.Contains(local, files[0].Path) {
 		t.Fatalf("local manifest points elsewhere than the mounted file: %s", local)
+	}
+}
+
+func TestArtifactHandoffRemovesAnOutputOmittedFromTheNewAttempt(t *testing.T) {
+	t.Parallel()
+	wf := domain.WorkflowDefinition{Edges: []domain.WorkflowEdge{edge("review", "next")}}
+	next := domain.WorkflowNode{ID: "next"}
+	run := domain.Run{WorkflowSnapshot: wf, Nodes: map[string]*domain.NodeRun{
+		"review": {Status: "succeeded", Attempt: 1},
+	}}
+	oldOptional := domain.Artifact{NodeID: "review", Attempt: 1, Name: "optional", Content: "old"}
+	run.Artifacts = []domain.Artifact{oldOptional}
+	workspace := t.TempDir()
+	if _, err := materializeInputs(workspace, wf, next, run); err != nil {
+		t.Fatal(err)
+	}
+
+	run.Nodes["review"].Attempt = 2
+	run.Artifacts = append(run.Artifacts, domain.Artifact{NodeID: "review", Attempt: 2, Name: "report", Content: "new"})
+	manifest, files, stale := runnerArtifactInputs(wf, next, run)
+	oldPath := artifactInputRelPath(run, oldOptional)
+	if len(files) != 1 || files[0].Content != "new" || strings.Contains(manifest, "optional") ||
+		len(stale) != 1 || stale[0] != oldPath {
+		t.Fatalf("runner handoff: files=%v stale=%v manifest=%q", files, stale, manifest)
+	}
+	if _, err := materializeInputs(workspace, wf, next, run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, oldPath)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("stale file still available: %v", err)
+	}
+	run.MarkStaleArtifacts()
+	if !run.Artifacts[0].Stale || run.Artifacts[1].Stale {
+		t.Fatalf("historical artifact flags: %+v", run.Artifacts)
+	}
+}
+
+func TestReportedReplayArtifactsRequireFreshnessEvidence(t *testing.T) {
+	t.Parallel()
+	const path = "review.md"
+	outputs := newReportedOutputs(nil)
+	outputs.previousOutputs = map[string]map[string]bool{path: {
+		runtime.WorkspaceContentSHA("same report"):  true,
+		runtime.WorkspaceContentSHA("later report"): true,
+	}}
+	report := &domain.RunnerTaskOutputs{Files: map[string]string{path: "same report"}}
+	outputs.absorb(report)
+	if _, err := outputs.readFile(path); err == nil {
+		t.Fatal("legacy runner accepted the previous attempt's unchanged report")
+	}
+
+	report.FreshOutputFiles = []string{path}
+	outputs.absorb(report)
+	outputs.reset()
+	report.FreshOutputFiles = nil
+	outputs.absorb(report)
+	if got, err := outputs.readFile(path); err != nil || string(got) != "same report" {
+		t.Fatalf("rewritten identical report = %q, %v", got, err)
 	}
 }

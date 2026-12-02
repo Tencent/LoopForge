@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runtime"
 )
 
 func TestPrepareInvocationWorkspaceWritesInputsAndClearsGateResult(t *testing.T) {
@@ -88,5 +89,36 @@ func TestCollectTaskOutputsReportsOnlyRegularFilesInsideWorkspace(t *testing.T) 
 	}
 	if collectTaskOutputs(workspace, &domain.RunnerInvocation{}) != nil {
 		t.Fatal("outputs reported without ReportOutputs")
+	}
+}
+
+func TestRunnerReplayOutputsReportOnlyFreshFiles(t *testing.T) {
+	t.Parallel()
+	workspace := t.TempDir()
+	for _, path := range []string{"old.md", "rewritten.md"} {
+		if err := os.WriteFile(filepath.Join(workspace, path), []byte("report"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inv := &domain.RunnerInvocation{
+		ReportOutputs: true, OutputFiles: []string{"old.md", "rewritten.md"},
+		FreshOutputFiles: []string{"old.md", "rewritten.md"},
+	}
+	baseline, err := runtime.SnapshotArtifactOutputs(workspace, inv.FreshOutputFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := filepath.Join(workspace, "new-report.md")
+	if err := os.WriteFile(replacement, []byte("report"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, filepath.Join(workspace, "rewritten.md")); err != nil {
+		t.Fatal(err)
+	}
+	out := collectTaskOutputs(workspace, inv, baseline)
+	if out.FileErrors["old.md"] == "" || out.Files["old.md"] != "" ||
+		out.Files["rewritten.md"] != "report" || len(out.FreshOutputFiles) != 1 ||
+		out.FreshOutputFiles[0] != "rewritten.md" {
+		t.Fatalf("incorrect replay report: %+v", out)
 	}
 }

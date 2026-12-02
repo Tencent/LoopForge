@@ -418,42 +418,51 @@ test('a failed script override requires opening advanced recovery and confirming
   assert.deepEqual(call.body.expected,{status:'failed',attempt:3,reworkCount:1});
 });
 
-test('run detail topology shows each stage time window beside its stage label', async (t) => {
+test('run topology keeps independent branches on their own dependency paths', async (t) => {
   const app = await loadApp();
   t.after(app.close);
   const workflow = app.evaluate('structuredClone(state.data.workflows[0])');
-  const nodes = Object.fromEntries((workflow.nodes || []).map((node, i) => [node.id, {
+  workflow.nodes = ['design', 'api-dev', 'api-review', 'api-test', 'web-dev', 'web-review', 'web-test', 'integrate']
+    .map(id => ({ id, name: id, type: 'agent' }));
+  const edges = [
+    ['design', 'api-dev'], ['api-dev', 'api-review'], ['api-review', 'api-test'],
+    ['design', 'web-dev'], ['web-dev', 'web-review'], ['web-review', 'web-test'],
+    ['api-test', 'integrate'], ['web-test', 'integrate'],
+  ];
+  workflow.edges = edges.map(([source, target]) => ({ source, target, when: 'success' }));
+  const nodes = Object.fromEntries(workflow.nodes.map((node, i) => [node.id, {
     status: 'succeeded', attempt: 1,
-    startedAt: `2026-10-21T10:0${i}:00Z`, finishedAt: `2026-10-21T10:0${i + 3}:00Z`,
+    startedAt: new Date(Date.UTC(2026, 9, 21, 10, i)).toISOString(),
+    finishedAt: new Date(Date.UTC(2026, 9, 21, 10, i + 5)).toISOString(),
   }]));
   const run = {
     ...app.evaluate('structuredClone(state.data.runs[0])'), status: 'succeeded',
-    finishedAt: '2026-10-21T10:09:00Z', workflowSnapshot: workflow, nodes,
+    workflowSnapshot: workflow, nodes,
   };
   app.router.get('/api/runs/run-1', run);
-  app.evaluate(`state.data.runs=[${JSON.stringify(run)}];state.selectedRun='run-1';state.activeRun=state.data.runs[0]`);
   app.evaluate(`switchView('runs');showRunDetail('run-1')`);
   await settle(6);
 
-  const labels = [...app.document.querySelectorAll('#runsView .graph-stage-label')];
-  const stageIds = app.evaluate(`workflowStages(${JSON.stringify(workflow)}).map(stage=>stage.map(node=>node.id))`);
-  assert.equal(labels.length, stageIds.length, 'every stage should keep its label');
-  stageIds.forEach((ids, index) => {
-    const label = labels[index];
-    assert.match(label.querySelector('.graph-stage-name').textContent, /^\u9636\u6bb5 \d/);
-    const starts = ids.map((id) => new Date(nodes[id].startedAt).getTime());
-    const ends = ids.map((id) => new Date(nodes[id].finishedAt).getTime());
-    const expected = `${new Date(Math.min(...starts)).toLocaleTimeString()} \u2192 ${new Date(Math.max(...ends)).toLocaleTimeString()}`;
-    assert.equal(label.querySelector('.graph-stage-time').textContent, expected,
-      'stage label should show the stage start and finish time');
-  });
-
-  const runtime = app.document.querySelector('#runsView .node-inspector .runtime-details');
-  assert.ok(runtime, 'node inspector should keep the runtime details row');
-  assert.doesNotMatch(runtime.textContent, /\u2192/, 'time window is no longer repeated under the node output');
+  const graph = app.document.querySelector('#runDetail .run-graph');
+  assert.deepEqual([...graph.querySelectorAll('[data-run-edge-source]')].map(path =>
+    [path.dataset.runEdgeSource, path.dataset.runEdgeTarget]), edges);
+  const card = id => graph.querySelector('[data-run-node="' + id + '"]');
+  const lane = id => Number.parseFloat(card(id).style.top);
+  assert.equal(lane('api-dev'), lane('api-review'));
+  assert.equal(lane('api-review'), lane('api-test'));
+  assert.equal(lane('web-dev'), lane('web-review'));
+  assert.equal(lane('web-review'), lane('web-test'));
+  assert.ok(lane('api-dev') < lane('design') && lane('design') < lane('web-dev'));
+  assert.equal(lane('design'), lane('integrate'));
+  assert.doesNotMatch(graph.textContent, /阶段|并行 2/);
+  const start = new Date(nodes['api-review'].startedAt).toLocaleTimeString();
+  const end = new Date(nodes['api-review'].finishedAt).toLocaleTimeString();
+  assert.equal(card('api-review').querySelector('.graph-node-time').textContent, start + ' → ' + end);
+  card('web-review').click();
+  assert.equal(app.document.querySelector('#runDetail .node-inspector h3').textContent, 'web-review');
 });
 
-test('a stage that has not started or finished hides the zero default time', async (t) => {
+test('a graph node that has not started or finished hides the zero default time', async (t) => {
   const app = await loadApp();
   t.after(app.close);
   const workflow = app.evaluate('structuredClone(state.data.workflows[0])');
@@ -470,11 +479,11 @@ test('a stage that has not started or finished hides the zero default time', asy
   app.evaluate(`state.data.runs=[${JSON.stringify(run)}];state.selectedRun='run-1';state.activeRun=state.data.runs[0]`);
   app.evaluate(`switchView('runs');showRunDetail('run-1')`);
   await settle(6);
-  const labels = [...app.document.querySelectorAll('#runsView .graph-stage-label')];
-  const times = labels.map((label) => label.querySelector('.graph-stage-time')?.textContent || '');
-  assert.ok(times.some((text) => text === ''), 'an unstarted stage has no duration');
-  assert.ok(times.some((text) => text.includes('现在') && !text.includes('0001')), `an open stage shows now, not year 1: ${times.join(' | ')}`);
-  assert.ok(times.every((text) => !text.includes('0001')), times.join(' | '));
+  const cards = [...app.document.querySelectorAll('#runDetail .graph-node')];
+  const times = cards.map(card => card.querySelector('.graph-node-time').textContent);
+  assert.ok(times.some(text => text === ''), 'an unstarted node has no time window');
+  assert.ok(times.some(text => text.includes('现在') && !text.includes('0001')));
+  assert.ok(times.every(text => !text.includes('0001')), times.join(' | '));
 });
 
 /** 渲染正在执行的节点，保留真实详情页与实时更新入口。 */

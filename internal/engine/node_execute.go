@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -251,8 +252,18 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 					})
 					continue
 				}
-				e.updateRun(runID, func(current *domain.Run) { current.Status = "waiting" })
-				return
+				e.stateMu.Lock()
+				parked, err := e.repo.ParkRunForApproval(r)
+				e.stateMu.Unlock()
+				if err != nil {
+					log.Printf("park run %s for approval: %v", runID, err)
+					time.Sleep(80 * time.Millisecond)
+				}
+				if parked {
+					e.publish(runID)
+					return
+				}
+				continue
 			}
 			if hasFailed(wf, r) {
 				e.finishAtReason(runID, generation, "failed", pipelineFailedMessage, finishFailedNode)
@@ -779,9 +790,11 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	artifactContext := ""
 	if runnerFound && runner.SupportsReportedOutputs() {
 		var inputs []domain.RunnerInputFile
-		artifactContext, inputs = runnerArtifactInputs(wf, node, current, runner.SupportsArtifactTransfer())
+		var staleInputs []string
+		artifactContext, inputs, staleInputs = runnerArtifactInputs(wf, node, current, runner.SupportsArtifactTransfer())
 		reported = sb.beginReportedOutputs(node.ID, inputs)
 		reported.transfer = runner.SupportsArtifactTransfer()
+		reported.staleInputs = staleInputs
 		reported.openBlob = func(id string) (io.ReadCloser, error) {
 			_, body, err := e.repo.OpenArtifactBlob(ctx, runID, id)
 			return body, err
@@ -1186,6 +1199,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			return result, runErr
 		}
 	}
+	if err == nil {
+		outputs, err = trackReplayedOutputs(outputs, current, effectiveNode)
+	}
 	if err != nil {
 		failNode(err, nodeRejects(node))
 		return
@@ -1419,7 +1435,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	}
 	e.attachLoopRetro(runID, node.ID, retroWorkspace, lastIteration, err, failedAction)
 	if err != nil {
-		frozen := e.freezeAvailableArtifacts(runID, effectiveNode, sb.Workspace(), reported, output)
+		frozen := e.freezeAvailableArtifacts(runID, effectiveNode, executionAttempt, executionGeneration, sb.Workspace(), outputs, output)
 		if ctx.Err() != nil || runtime.IsSandboxInterrupt(err) {
 			if ctx.Err() == nil {
 				e.requeueInterruptedNode(runID, node.ID, executionAttempt, executionGeneration)

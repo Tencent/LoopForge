@@ -28,6 +28,9 @@ func prepareInvocationWorkspace(workspace string, inv *domain.RunnerInvocation, 
 	// input file; chmod/write/chmod must not interleave.
 	unlock := lockInvocationWorkspace(workspace)
 	defer unlock()
+	if err := runtime.RemoveArtifactInputs(workspace, inv.StaleInputs); err != nil {
+		return err
+	}
 	if _, err := runtime.RestoreMissingWorkspaceArtifacts(workspace, inv.ArchivedFiles); err != nil {
 		return fmt.Errorf("restore archived outputs: %w", err)
 	}
@@ -95,7 +98,7 @@ func lockInvocationWorkspace(workspace string) func() {
 // collectTaskOutputs reports the requested output files, the
 // repository-patch inventory of every checkout, and workspace facts. It runs
 // after success and failure alike so a failed node keeps its diagnostics.
-func collectTaskOutputs(workspace string, inv *domain.RunnerInvocation) *domain.RunnerTaskOutputs {
+func collectTaskOutputs(workspace string, inv *domain.RunnerInvocation, baselines ...runtime.ArtifactOutputBaseline) *domain.RunnerTaskOutputs {
 	if inv == nil || !inv.ReportOutputs {
 		return nil
 	}
@@ -116,10 +119,43 @@ func collectTaskOutputs(workspace string, inv *domain.RunnerInvocation) *domain.
 		}
 	}
 	out.Files, out.TooLarge = readOutputFiles(workspace, paths)
+	if len(baselines) != 0 && len(baselines[0]) != 0 {
+		markFreshTaskOutputs(workspace, out, baselines[0])
+	}
 	out.Patches = collectPatchInventories(workspace, patchInventoryDirs(inv))
 	frontend, evidence := domain.DetectFrontendProject(workspace)
 	out.Facts = &domain.RunnerWorkspaceFacts{Frontend: frontend, FrontendEvidence: evidence}
 	return out
+}
+
+func markFreshTaskOutputs(workspace string, out *domain.RunnerTaskOutputs, baseline runtime.ArtifactOutputBaseline) {
+	out.FileErrors = map[string]string{}
+	root, err := os.OpenRoot(workspace)
+	if err == nil {
+		defer root.Close()
+	}
+	for rel := range baseline {
+		var info os.FileInfo
+		statErr := err
+		if statErr == nil {
+			info, statErr = root.Lstat(rel)
+		}
+		switch {
+		case errors.Is(statErr, fs.ErrNotExist):
+			delete(out.Files, rel)
+			continue
+		case statErr != nil:
+			out.FileErrors[rel] = statErr.Error()
+		case !info.Mode().IsRegular():
+			out.FileErrors[rel] = "output is not a regular file"
+		case baseline.Unchanged(rel, info):
+			out.FileErrors[rel] = runtime.ErrStaleArtifactOutput.Error()
+		default:
+			out.FreshOutputFiles = append(out.FreshOutputFiles, rel)
+			continue
+		}
+		delete(out.Files, rel)
+	}
 }
 
 func (d *Daemon) uploadTaskOutputs(ctx context.Context, task domain.RunnerTask, out *domain.RunnerTaskOutputs) {
@@ -128,13 +164,15 @@ func (d *Daemon) uploadTaskOutputs(ctx context.Context, task domain.RunnerTask, 
 		return
 	}
 	out.FileBlobs = make(map[string]domain.ArtifactBlob)
-	out.FileErrors = make(map[string]string)
+	if out.FileErrors == nil {
+		out.FileErrors = make(map[string]string)
+	}
 	root, rootErr := os.OpenRoot(d.taskWorkspace(task))
 	if rootErr == nil {
 		defer root.Close()
 	}
 	for _, rel := range inv.OutputFiles {
-		if rel == inv.GateResultPath || !domain.SafeWorkspaceRelPath(rel) {
+		if rel == inv.GateResultPath || !domain.SafeWorkspaceRelPath(rel) || out.FileErrors[rel] != "" {
 			continue
 		}
 		err := rootErr
