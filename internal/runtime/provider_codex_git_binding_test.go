@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -174,7 +175,7 @@ func TestWorkspaceGitEnvironmentRebindKeepsSystemConfig(t *testing.T) {
 // include_only (a project credential binding adds the selected variable
 // names). The Git binding replaces the filter, so those literal names must
 // survive it or the selected credentials stop reaching tool shells.
-func TestCodexGitBindingKeepsEarlierIncludeOnlyNames(t *testing.T) {
+func TestCodexGitBindingRespectsEarlierInheritance(t *testing.T) {
 	workspace := t.TempDir()
 	installCodexGitFakeDocker(t, workspace, true)
 	sandbox, err := createDocker(t.Context(), "codex-git-policy", workspace, domain.SandboxProfile{Driver: "docker"}, SandboxRequirements{},
@@ -182,36 +183,34 @@ func TestCodexGitBindingKeepsEarlierIncludeOnlyNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := CommandSpec{Provider: "codex", Argv: []string{
-		"codex", "exec",
-		"-c", `shell_environment_policy.inherit="core"`,
-		"-c", `shell_environment_policy.include_only=["HOME","LANG","LC_ALL","LC_CTYPE","LOGNAME","PATH","PORTAL_PASSWORD","PORTAL_USER","SHELL","TEMP","TMP","TMPDIR","USER","ZDOTDIR"]`,
-		"-c", `shell_environment_policy.set.ZDOTDIR="/private/zdot"`,
-		"prompt",
-	}, environment: map[string]string{
-		SessionGatewayEnv: "fixture-relay", GitHostsEnv: "git.example.com=other", "GIT_CONFIG_COUNT": "2",
-	}}
-	if err := bindCodexRunGit(t.Context(), sandbox, workspace, &cmd); err != nil {
-		t.Fatalf("bind Codex Git: %v", err)
-	}
-	// Codex applies later -c values over earlier ones, so the binding's
-	// include_only (appended last) is the effective filter.
-	lastInclude := ""
-	for i := len(cmd.Argv) - 2; i >= 0; i-- {
-		if cmd.Argv[i] == "-c" && strings.HasPrefix(cmd.Argv[i+1], "shell_environment_policy.include_only=") {
-			lastInclude = cmd.Argv[i+1]
-			break
-		}
-	}
-	if lastInclude == "" {
-		t.Fatalf("missing include_only policy: %v", cmd.Argv)
-	}
-	for _, name := range []string{"PORTAL_PASSWORD", "PORTAL_USER", "ZDOTDIR", SessionGatewayEnv, "GIT_CONFIG_COUNT", "PATH"} {
-		if !strings.Contains(lastInclude, `"`+name+`"`) {
-			t.Fatalf("effective include_only dropped %s: %s\nargv: %v", name, lastInclude, cmd.Argv)
-		}
-	}
-	if !containsArgPair(cmd.Argv, "-c", `shell_environment_policy.inherit="all"`) {
-		t.Fatalf("missing inherit=all policy: %v", cmd.Argv)
+	for _, tc := range []struct {
+		name, inherit                             string
+		ignoreDefaults, home, variant, projectKey bool
+	}{
+		{name: "core", inherit: "core", home: true},
+		{name: "none", inherit: "none"},
+		{name: "all with default filtering", inherit: "all", home: true, variant: true},
+		{name: "explicit project credential policy", inherit: "all", ignoreDefaults: true, home: true, variant: true, projectKey: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := CommandSpec{Provider: "codex", Argv: []string{"codex", "exec", "--ignore-user-config",
+				"-c", "shell_environment_policy.inherit=" + strconv.Quote(tc.inherit),
+				"-c", "shell_environment_policy.ignore_default_excludes=" + strconv.FormatBool(tc.ignoreDefaults),
+				"-c", `shell_environment_policy.include_only=["HOME","BUILD_VARIANT","PROJECT_KEY","BLOCKED","ZDOTDIR"]`,
+				"-c", `shell_environment_policy.exclude=["BLOCKED"]`,
+				"-c", `shell_environment_policy.set.ZDOTDIR="/private/zdot"`, "prompt"},
+				environment: map[string]string{SessionGatewayEnv: "fixture-relay", GitHostsEnv: "git.example.com=other", "GIT_CONFIG_COUNT": "2"},
+			}
+			if err := bindCodexRunGit(t.Context(), sandbox, workspace, &cmd); err != nil {
+				t.Fatal(err)
+			}
+			policy := codexRunShellPolicy(sandbox, workspace, cmd)
+			allowed, _ := codexShellPatterns(policy)
+			for name, want := range map[string]bool{"HOME": tc.home, "BUILD_VARIANT": tc.variant, "PROJECT_KEY": tc.projectKey, "BLOCKED": false, "ZDOTDIR": true, "PATH": true, SessionGatewayEnv: true, "GIT_CONFIG_COUNT": true} {
+				if got := slices.Contains(allowed, name); got != want {
+					t.Errorf("effective permission for %s = %t, want %t", name, got, want)
+				}
+			}
+		})
 	}
 }

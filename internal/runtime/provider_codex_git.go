@@ -34,6 +34,10 @@ func bindCodexRunGit(ctx context.Context, sandbox Sandbox, workspace string, cmd
 	policy := codexRunShellPolicy(sandbox, workspace, *cmd)
 	set, _ := policy["set"].(map[string]any)
 	includes, excludes := codexShellPatterns(policy)
+	inherit, _ := policy["inherit"].(string)
+	if inherit == "none" {
+		allowed = nil
+	}
 	allowed = slices.DeleteFunc(allowed, func(name string) bool {
 		return (len(includes) > 0 && !codexShellMatch(includes, name)) || codexShellMatch(excludes, name)
 	})
@@ -42,13 +46,17 @@ func bindCodexRunGit(ctx context.Context, sandbox Sandbox, workspace string, cmd
 			allowed = append(allowed, name)
 		}
 	}
-	// Codex keeps one shell_environment_policy table and this binding replaces
-	// its filter, so keep the literal variable names an earlier invocation
-	// layer (for example a project credential binding) already allowed through
-	// include_only. A wildcard pattern is not a variable name and stays out.
-	for _, pattern := range includes {
-		if codexShellVariable.MatchString(pattern) && !codexShellMatch(excludes, pattern) {
-			allowed = append(allowed, pattern)
+	// An include filter only narrows the earlier inheritance mode. Preserve a
+	// non-core ambient name only if the previous layer explicitly inherited it.
+	if inherit == "all" {
+		ignoreDefaults, _ := policy["ignore_default_excludes"].(bool)
+		for _, name := range includes {
+			if !codexShellVariable.MatchString(name) || codexShellMatch(excludes, name) {
+				continue
+			}
+			if ignoreDefaults || codexIsolationEnvKey(name) {
+				allowed = append(allowed, name)
+			}
 		}
 	}
 	// The binding installs git and its helpers on PATH, including when a
