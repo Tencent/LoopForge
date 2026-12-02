@@ -38,30 +38,31 @@ type Daemon struct {
 	client                *Client
 	executor              *runtime.ExecutorRunner
 
-	mu                   sync.Mutex
-	state                daemonState
-	runtimes             []domain.RunnerRuntime
-	running              int32
-	registerMu           sync.Mutex
-	controlMu            sync.RWMutex
-	controls             map[string]chan string
-	pendingControls      map[string]string
-	wsOnline             atomic.Bool
-	updateMu             sync.RWMutex
-	updateReady          atomic.Bool
-	updateDownloadMu     sync.Mutex
-	dockerHelperSyncDone chan struct{} // closed after the initial macOS helper sync
-	cancelClaimLoop      context.CancelFunc
-	heartbeatWake        chan struct{}
-	maintenance          runnerMaintenanceState
-	runSandboxMu         sync.Mutex
-	runSandboxes         map[string]*runSandbox
-	managedTasks         map[string]*managedTask
-	workspacePreparing   sync.Map // run ID -> active environment preflight, not historical file stamp
-	workspacePreparation sync.Map
-	workspaceTerminals   runtime.TerminalPool
-	checkpointTransfers  runtime.CheckpointTransfers
-	workspaceGates       sync.Map // run ID -> *sync.RWMutex; fences manual writes locally
+	mu                      sync.Mutex
+	state                   daemonState
+	runtimes                []domain.RunnerRuntime
+	running                 int32
+	registerMu              sync.Mutex
+	controlMu               sync.RWMutex
+	controls                map[string]chan string
+	pendingControls         map[string]string
+	wsOnline                atomic.Bool
+	updateMu                sync.RWMutex
+	updateReady             atomic.Bool
+	updateDownloadMu        sync.Mutex
+	dockerHelperSyncDone    chan struct{} // closed after the initial macOS helper sync
+	cancelClaimLoop         context.CancelFunc
+	heartbeatWake           chan struct{}
+	maintenance             runnerMaintenanceState
+	runSandboxMu            sync.Mutex
+	runSandboxes            map[string]*runSandbox
+	managedTasks            map[string]*managedTask
+	workspacePreparing      sync.Map // run ID -> active environment preflight, not historical file stamp
+	workspacePreparation    sync.Map
+	workspaceTerminals      runtime.TerminalPool
+	checkpointTransfers     runtime.CheckpointTransfers
+	grokWorkspaceAdmissions sync.Map // workspace owner -> *sync.RWMutex; outer ACP admission fence
+	workspaceGates          sync.Map // run ID -> *sync.RWMutex; fences manual writes locally
 }
 
 type Config struct {
@@ -85,6 +86,9 @@ type Config struct {
 	// ManagedCLIRoot explicitly opts platform runners into managed CLI coordination.
 	// Empty leaves ordinary user runners unchanged; it is never inferred from PATH.
 	ManagedCLIRoot string
+	// Local opt-in only. Never take these paths from a workspace request.
+	GrokACPBinary  string
+	GrokACPProfile string
 }
 
 type daemonState struct {
@@ -363,6 +367,18 @@ func (d *Daemon) refreshRuntimes(ctx context.Context) {
 			return
 		}
 	}
+	if d.cfg.ManagedCLIRoot == "" && d.cfg.DisableRunSandboxReuse && !runtime.BrowserEnabled() && d.cfg.GrokACPBinary != "" && d.cfg.GrokACPProfile != "" {
+		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		ready := runtime.GrokACPWorkspaceAvailable(probeCtx, d.cfg.GrokACPBinary, d.cfg.GrokACPProfile)
+		cancel()
+		if ready {
+			for i := range runtimes {
+				if runtimes[i].Provider == "grok" && slices.Contains(runtimes[i].Capabilities, domain.RuntimeCapabilityGrokText) {
+					runtimes[i].Capabilities = append(runtimes[i].Capabilities, domain.RuntimeCapabilityGrokWorkspace)
+				}
+			}
+		}
+	}
 	d.mu.Lock()
 	d.runtimes = runtimes
 	d.mu.Unlock()
@@ -560,10 +576,13 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 	// sees this task terminal (and lets a paused run continue), a follow-up
 	// preparation or snapshot must not still find the gate held.
 	releaseGate := func() {}
-	if task.RunID != "" {
-		gate := d.workspaceGate(d.taskGateKey(task))
+	owner := d.taskGateKey(task)
+	if owner != "" {
+		admission := d.grokWorkspaceAdmission(owner)
+		admission.RLock()
+		gate := d.workspaceGate(owner)
 		gate.RLock()
-		releaseGate = onceRelease(gate.RUnlock)
+		releaseGate = onceRelease(gate.RUnlock, admission.RUnlock)
 	}
 	defer releaseGate()
 	d.registerTaskControl(task.ID)
@@ -574,6 +593,8 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 	var artifacts map[string]string
 	managed := d.managedTaskState(task.ID)
 	switch {
+	case owner != "" && d.grokWorkspaceQuarantined(owner):
+		result = execResult{status: domain.RunnerTaskFailed, errMsg: "ACP workspace is quarantined; verify scope cleanup before using it"}
 	case len(task.ProjectCredentialIDs) > 0 && len(task.ProjectCredentialEnv) == 0:
 		result = execResult{status: domain.RunnerTaskFailed, errMsg: "未收到任务绑定的项目凭据"}
 	case managed != nil && managed.err != nil:

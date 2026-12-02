@@ -144,8 +144,10 @@ type CommandSpec struct {
 	Stdin io.Reader
 	// GrokText is an internal, typed execution descriptor consumed only by
 	// the Runner-backed text adapter; it is never serialized as a generic CLI.
-	GrokText    *GrokTextExecution `json:"-"`
-	environment map[string]string
+	GrokText *GrokTextExecution `json:"-"`
+	// GrokWorkspace uses a distinct typed ACP dispatch with a workspace lease.
+	GrokWorkspace *GrokTextExecution `json:"-"`
+	environment   map[string]string
 	// codeBuddySOPInput is the first frame of a CodeBuddy SOP's stdin stream.
 	// The protocol observer opens and owns the pipe on the executing machine.
 	codeBuddySOPInput []byte

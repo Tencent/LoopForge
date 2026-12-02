@@ -52,6 +52,8 @@ func main() {
 		LongPollTimeout:        *longPoll,
 		DisableAutoUpdate:      !*autoUpdate,
 		ManagedCLIRoot:         strings.TrimSpace(os.Getenv("AGENTFLOW_MANAGED_CLI_ROOT")),
+		GrokACPBinary:          strings.TrimSpace(os.Getenv("LOOPFORGE_GROK_ACP_BIN")),
+		GrokACPProfile:         strings.TrimSpace(os.Getenv("LOOPFORGE_GROK_ACP_PROFILE")),
 		DisableRunSandboxReuse: !*reuseSandbox,
 	}
 	cfg.MaxConcurrency = concurrencyFromEnv(cfg.MaxConcurrency)

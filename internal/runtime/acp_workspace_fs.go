@@ -185,6 +185,11 @@ func (b *ACPWorkspaceFileBroker) Handle(method string, raw json.RawMessage) (map
 	}
 }
 
+func acpWorkspaceSensitiveName(name string) bool {
+	name = strings.ToLower(name)
+	return strings.HasPrefix(name, ".") || name == "id_rsa" || name == "id_ed25519"
+}
+
 func acpWorkspaceText(s string) bool {
 	return len(s) <= acpWorkspaceMaxText && utf8.ValidString(s) && !strings.ContainsRune(s, 0)
 }
@@ -214,7 +219,7 @@ func (b *ACPWorkspaceFileBroker) relativePath(path string) (string, error) {
 		}
 	}
 	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
-		if part == "" || strings.HasPrefix(part, ".") {
+		if part == "" || acpWorkspaceSensitiveName(part) {
 			return "", ErrACPWorkspaceDenied
 		}
 	}
@@ -232,14 +237,21 @@ func (b *ACPWorkspaceFileBroker) openParent(path string) (*os.File, string, erro
 	parts := strings.Split(filepath.ToSlash(path), "/")
 	for _, part := range parts[:len(parts)-1] {
 		fd, err := unix.Openat(int(parent.Fd()), part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-		parent.Close()
-		if errors.Is(err, unix.ENOENT) {
-			return nil, "", ErrACPWorkspaceFileNotFound
-		}
 		if err != nil {
+			parent.Close()
+			if errors.Is(err, unix.ENOENT) {
+				return nil, "", ErrACPWorkspaceFileNotFound
+			}
 			return nil, "", ErrACPWorkspaceDenied
 		}
-		parent = os.NewFile(uintptr(fd), part)
+		child := os.NewFile(uintptr(fd), part)
+		same := acpWorkspaceSameMount(parent, child)
+		parent.Close()
+		if !same {
+			child.Close()
+			return nil, "", ErrACPWorkspaceDenied
+		}
+		parent = child
 	}
 	return parent, parts[len(parts)-1], nil
 }
@@ -262,31 +274,11 @@ func (b *ACPWorkspaceFileBroker) readFile(path string) (string, os.FileInfo, err
 }
 
 func readACPFileAt(parent *os.File, name string) (string, os.FileInfo, error) {
-	fd := int(parent.Fd())
-	var before unix.Stat_t
-	err := unix.Fstatat(fd, name, &before, unix.AT_SYMLINK_NOFOLLOW)
-	if errors.Is(err, unix.ENOENT) {
-		return "", nil, ErrACPWorkspaceFileNotFound
-	}
-	if err != nil || before.Mode&unix.S_IFMT != unix.S_IFREG || before.Size > acpWorkspaceMaxText || before.Nlink != 1 {
-		return "", nil, ErrACPWorkspaceDenied
-	}
-	// No-follow final component, nonblocking open to avoid a raced FIFO,
-	// and compare the opened inode before reading a single byte.
-	readFD, err := unix.Openat(fd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	f, opened, err := openACPRegularFileAt(parent, name)
 	if err != nil {
-		return "", nil, ErrACPWorkspaceDenied
+		return "", nil, err
 	}
-	f := os.NewFile(uintptr(readFD), name)
 	defer f.Close()
-	opened, err := f.Stat()
-	if err != nil || !acpPlainFile(opened) {
-		return "", nil, ErrACPWorkspaceDenied
-	}
-	stat := opened.Sys().(*syscall.Stat_t)
-	if uint64(stat.Dev) != uint64(before.Dev) || uint64(stat.Ino) != uint64(before.Ino) {
-		return "", nil, ErrACPWorkspaceDenied
-	}
 	data, err := io.ReadAll(io.LimitReader(f, acpWorkspaceMaxText+1))
 	if err != nil || !acpWorkspaceText(string(data)) {
 		return "", nil, ErrACPWorkspaceDenied

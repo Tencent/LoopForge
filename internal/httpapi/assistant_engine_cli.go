@@ -25,9 +25,11 @@ import (
 // CLI's own stdout line into CodeBuddy-style stream-json lines; nil means the
 // CLI already speaks stream-json. sessionRef is the ID the CLI names in
 // "No conversation found with session ID: …".
+const assistantGrokACPWorkspaceSystemPrompt = "You are LoopForge's assistant in the already materialized, stopped LOOP workspace. Inspect relevant existing files and repository instructions before editing; preserve unrelated changes and stay within the user's authorized task. Use the delegated read_file tool for known paths. Persistent source edits must use the write tool in its exact Write variant with file_path and full content. For commands use only the delegated run_terminal_command tool; do not call grep, list_dir, search_replace, Delete, native execute, or any other tool. If a permitted operation is unavailable, report the limitation instead of attempting a different tool. The terminal runs a fresh, disposable, network-isolated snapshot of permitted workspace files; terminal writes, installations and build outputs do not persist. Hidden files, Git metadata, symbolic and hard links, OAuth and project credentials, external MCP tools, browser and preview services, Git push/commit and external API calls are unavailable. Do not use native host fallback or bypass security or approvals. Report test results and limitations truthfully. Do not claim delivery or external changes that you have not performed."
+
 func prepareAssistantGrokInvocation(o assistantEngineInvocationOpts) (assistantCLIInvocation, error) {
-	if !o.RunnerLogin || o.Workspace || len(o.ImagePaths) != 0 || o.ImageInput || o.ReviewOnly || o.ReportOnly {
-		return assistantCLIInvocation{}, fmt.Errorf("Grok Build is currently available only for text chat on your personal OAuth Runner")
+	if !o.RunnerLogin || len(o.ImagePaths) != 0 || o.ImageInput || o.ReviewOnly || o.ReportOnly {
+		return assistantCLIInvocation{}, fmt.Errorf("Grok Build requires a personal OAuth Runner and text chat prompts (no images or report/review mode)")
 	}
 	model := strings.TrimSpace(o.Model)
 	if !assistantValidEngineModel(model) || model == "" || model == "default" {
@@ -39,7 +41,15 @@ func prepareAssistantGrokInvocation(o assistantEngineInvocationOpts) (assistantC
 	}
 	command := runtime.CommandSpec{
 		Argv: []string{"grok"}, Provider: "grok", Stdin: strings.NewReader(prompt),
-		GrokText: &runtime.GrokTextExecution{Model: model, SessionID: assistantClaudeSessionID(o.SessionID), SystemPrompt: strings.TrimSpace(o.SystemPrompt), Resume: o.Resume},
+	}
+	turn := &runtime.GrokTextExecution{Model: model, SessionID: assistantClaudeSessionID(o.SessionID), SystemPrompt: strings.TrimSpace(o.SystemPrompt), Resume: o.Resume}
+	if o.Workspace {
+		if !strings.Contains(turn.SystemPrompt, assistantGrokACPWorkspaceSystemPrompt) {
+			turn.SystemPrompt += "\n" + assistantGrokACPWorkspaceSystemPrompt
+		}
+		command.GrokWorkspace = turn
+	} else {
+		command.GrokText = turn
 	}
 	return assistantCLIInvocation{command: command, sessionRef: assistantClaudeSessionID(o.SessionID)}, nil
 }

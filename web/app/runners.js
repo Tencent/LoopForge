@@ -203,7 +203,10 @@ function runnerRuntimeHTML(runner,runtime,shared){
       const busy=runnerRuntimeTests.has(runner.id+'|grok');
       const disabled=busy||runner.status!=='online'?'disabled':'';
       const chatSupported=runtime.capabilities.includes('grok_text');
-      const capabilityText=chatSupported
+      const workspaceSupported=runtime.capabilities.includes('grok_acp_workspace');
+      const capabilityText=workspaceSupported
+        ?lfT('个人 Runner 文本对话和已停止的 LOOP ACP 工作区','Personal Runner text chat and stopped LOOP ACP workspace','Chat văn bản và ACP workspace của LOOP đã dừng trên Runner cá nhân')
+        :chatSupported
         ?lfT('仅支持个人 Runner 文本对话','Personal Runner text chat only','Chỉ chat văn bản trên Runner cá nhân')
         :lfT('仅账号及模型测试','Account and model test only','Chỉ kiểm tra tài khoản và LLM');
       return `<div class="runner-runtime-row runner-grok-probe">
@@ -587,7 +590,10 @@ async function probeGrokAccount(runnerId,action){
       const runner=(state.runners||[]).find(item=>item.id===runnerId);
       const grokRuntime=(runner?.runtimes||[]).find(item=>item.provider==='grok');
       const chatSupported=!!grokRuntime?.capabilities?.includes('grok_text');
-      const chatNote=chatSupported
+      const workspaceSupported=!!grokRuntime?.capabilities?.includes('grok_acp_workspace');
+      const chatNote=workspaceSupported
+        ?lfT('支持已停止的 LOOP ACP 工作区；终端在隔离的临时快照中运行','Stopped LOOP ACP workspace is available; terminal runs on an isolated temporary snapshot','Hỗ trợ ACP workspace của LOOP đã dừng; terminal chạy trên snapshot cách ly tạm thời')
+        :chatSupported
         ?lfT('模型可在 Chat 中使用；仅支持个人 Runner 文本对话','Models are available in Chat; text chat runs on your personal Runner','Model dùng được trong Chat; chỉ chat văn bản trên Runner cá nhân')
         :lfT('当前 Runner 版本暂不支持 Chat 执行，请升级 Runner','Chat execution requires a newer Runner version','Runner hiện tại chưa hỗ trợ Chat; hãy nâng cấp Runner');
       afAlert({title:'Grok Build — '+lfT('可用模型','Available models','Model khả dụng'),message:models.map(id=>String(id)+(id===out.defaultModel?' ('+lfT('默认','Default','Mặc định')+')':'')).join('\n')+'\n\n'+chatNote});

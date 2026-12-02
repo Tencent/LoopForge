@@ -43,6 +43,16 @@ func (d *Daemon) conversationProcess(ctx context.Context, request domain.RunnerW
 			return domain.RunnerWorkspaceResponse{Status: 400, Code: domain.WorkspaceErrorConversationSetup, Error: "对话工作区只支持 Docker 或 native 沙箱"}
 		}
 	}
+	if req.GrokWorkspace != nil {
+		return d.startGrokWorkspace(ctx, root, workspace, request, req)
+	}
+	if request.RunID != "" && req.Operation != "poll" && req.Operation != "stop" {
+		release, ok := d.admitGrokWorkspaceAccess(requestGateKey(request))
+		if !ok {
+			return workspaceBusyResponse("ACP workspace is active or quarantined")
+		}
+		defer release()
+	}
 	if req.GrokText != nil {
 		if req.Operation != "start" || req.Command != nil || request.RunID != "" || req.Transient ||
 			req.Gateway != "" || req.Token != "" || len(req.Files) != 0 || req.Data != "" || req.EOF {

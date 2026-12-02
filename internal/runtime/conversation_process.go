@@ -39,24 +39,26 @@ func (e *ConversationWorkspaceSetupError) Unwrap() error { return e.Cause }
 // ConversationProcessRequest travels only over the authenticated runner
 // control connection. Keys and process input never enter durable task rows.
 type ConversationProcessRequest struct {
-	Transient  bool                 `json:"transient,omitempty"`
-	Operation  string               `json:"operation"`
-	ID         string               `json:"id,omitempty"`
-	SessionKey string               `json:"sessionKey"`
-	SourceRoot string               `json:"sourceRoot,omitempty"`
-	Files      []ConversationFile   `json:"files,omitempty"`
-	Command    *ConversationCommand `json:"command,omitempty"`
-	GrokText   *GrokTextTurn        `json:"grokText,omitempty"`
-	Data       string               `json:"data,omitempty"`
-	EOF        bool                 `json:"eof,omitempty"`
-	After      int64                `json:"after,omitempty"`
-	Gateway    string               `json:"gateway,omitempty"`
-	Token      string               `json:"token,omitempty"`
+	Transient     bool                 `json:"transient,omitempty"`
+	Operation     string               `json:"operation"`
+	ID            string               `json:"id,omitempty"`
+	SessionKey    string               `json:"sessionKey"`
+	SourceRoot    string               `json:"sourceRoot,omitempty"`
+	Files         []ConversationFile   `json:"files,omitempty"`
+	Command       *ConversationCommand `json:"command,omitempty"`
+	GrokText      *GrokTextTurn        `json:"grokText,omitempty"`
+	GrokWorkspace *GrokWorkspaceTurn   `json:"grokWorkspace,omitempty"`
+	Data          string               `json:"data,omitempty"`
+	EOF           bool                 `json:"eof,omitempty"`
+	After         int64                `json:"after,omitempty"`
+	Gateway       string               `json:"gateway,omitempty"`
+	Token         string               `json:"token,omitempty"`
 
 	ReportVersion bool `json:"reportVersion,omitempty"`
 
 	// The binary path is resolved locally by the Runner and never serialized.
-	grokTextBinary string
+	grokTextBinary   string
+	grokWorkspaceRun func(context.Context, EventSink) error
 }
 
 type ConversationFile struct {
@@ -465,7 +467,12 @@ func (p *ConversationProcessPool) reapProcessAfter(id string, proc *conversation
 }
 
 func (p *ConversationProcessPool) start(ctx context.Context, root, workspace string, spec *domain.RunnerSandboxSpec, req ConversationProcessRequest, forward ConversationToolForward, factories ...ConversationSandboxFactory) (result ConversationProcessResult, err error) {
-	if req.GrokText != nil {
+	if req.GrokWorkspace != nil {
+		if req.GrokText != nil || req.Command != nil || req.grokWorkspaceRun == nil {
+			return ConversationProcessResult{}, fmt.Errorf("Grok workspace requires a locally bound ACP launcher")
+		}
+		req.Command = &ConversationCommand{Provider: "grok", Argv: []string{"grok"}}
+	} else if req.GrokText != nil {
 		if req.Command != nil && req.Command.Provider != "grok" {
 			return ConversationProcessResult{}, fmt.Errorf("Grok text cannot be combined with another provider")
 		}
@@ -473,7 +480,7 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 	} else if req.Command == nil || len(req.Command.Argv) == 0 {
 		return ConversationProcessResult{}, fmt.Errorf("missing conversation command")
 	}
-	if req.Command.Provider == "grok" && req.GrokText == nil {
+	if req.Command.Provider == "grok" && req.GrokText == nil && req.GrokWorkspace == nil {
 		return ConversationProcessResult{}, fmt.Errorf("Grok requires the typed text transport")
 	}
 	id := req.ID
@@ -571,7 +578,9 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 			proc.err = runErr.Error()
 			proc.notStarted = notStarted
 		}
-		if proc.notStarted {
+		if errors.Is(runErr, ErrGrokACPSessionMissing) {
+			proc.errorCode = domain.WorkspaceErrorGrokACPSessionMissing
+		} else if proc.notStarted {
 			proc.errorCode = domain.WorkspaceErrorConversationProcess
 			var workspaceErr *ConversationWorkspaceSetupError
 			if errors.As(runErr, &workspaceErr) {
@@ -608,6 +617,11 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 	}
 	if err = ValidateConversationRoot(root); err != nil {
 		return ConversationProcessResult{}, err
+	}
+	if req.GrokWorkspace != nil {
+		started = true
+		go runConversationGrokTurn(procCtx, cancel, proc, req.grokWorkspaceRun, finish)
+		return ConversationProcessResult{Root: root, ID: id}, nil
 	}
 	if req.GrokText != nil {
 		started = true

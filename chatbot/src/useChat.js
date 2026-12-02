@@ -1724,6 +1724,42 @@ export function useChat() {
     finally { sandboxBusyRef.current = false; setSandboxBusy(false); }
   }
   const workspaceRunId = session?.workspaceRunId || session?.runId;
+  const grokWorkspaceSupported = Boolean(executor === "grok" && session?.id && session?.projectId && !session?.runId &&
+    runner?.ownerUserId === user?.id && !session?.shared && !session?.readOnly && usesRunnerLogin(runner, "grok") &&
+    runner?.runtimes?.some(item => item.provider === "grok" && item.capabilities?.includes("grok_acp_workspace")));
+  const [grokWorkspaceRuns, setGrokWorkspaceRuns] = useState([]);
+  useEffect(() => {
+    setGrokWorkspaceRuns([]);
+    if (!grokWorkspaceSupported || workspaceRunId || !session?.projectId) return;
+    let active = true;
+    api(`/api/runs?projectId=${encodeURIComponent(session.projectId)}`).then(runs => {
+      if (!active) return;
+      setGrokWorkspaceRuns((Array.isArray(runs) ? runs : []).filter(run => {
+        const exec = run.executionContext || {};
+        const stopped = ["succeeded", "failed", "cancelled"].includes(run.status) ||
+          (run.status === "waiting" && run.pauseRequested && !run.cancelRequested && !Object.values(run.nodes || {}).some(node => node?.status === "running"));
+        return stopped && !run.kind && run.workflowSnapshot?.collaborationMode !== "group" && !exec.parentRunId && exec.projectId === session.projectId &&
+          exec.executionRunnerId === runner.id && exec.runnerWorkspaceLayout === "shared" && (!exec.workspaceRunId || exec.workspaceRunId === run.id);
+      }));
+    }).catch(e => { if (active) setError(e.message); });
+    return () => { active = false; };
+  }, [grokWorkspaceSupported, workspaceRunId, session?.projectId, runner?.id]);
+  async function selectGrokWorkspaceMode(mode, runId) {
+    const current = sessionRef.current;
+    if (!current || current.id !== currentId.current || current.shared || current.readOnly ||
+        executor !== "grok" || submittingRef.current || sandboxBusyRef.current || generation?.status === "running" ||
+        !["platform", "workspace"].includes(mode) || (mode === "workspace" && (!grokWorkspaceSupported || (!runId && !current.workspaceRunId)))) return false;
+    sandboxBusyRef.current = true;
+    setSandboxBusy(true);
+    setError("");
+    try {
+      const saved = await write(`${sessionPath(current.id)}/mode`, { mode, ...(runId ? { workspaceRunId: runId } : {}) }, "PUT");
+      if (currentId.current === current.id) { sessionRef.current = saved; setSession(saved); }
+      await refreshSessions();
+      return true;
+    } catch (e) { setError(e.message); return false; }
+    finally { sandboxBusyRef.current = false; setSandboxBusy(false); }
+  }
   useEffect(() => {
     if (!workspaceRunId) return;
     let current = true;
@@ -1804,6 +1840,9 @@ export function useChat() {
     sandboxProfileId: activeId ? session?.sandboxProfileId || "" : sandboxProfileId,
     sandboxLocked: !!session?.runId,
     sandboxBusy,
+    grokWorkspaceSupported,
+    grokWorkspaceRuns,
+    selectGrokWorkspaceMode,
     workspaceSandbox: workspaceSandbox || null,
     workspaceExecution: workspace?.execution || null,
     workspaceExecutionError: workspace?.error || "",

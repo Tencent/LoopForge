@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"agentflow/internal/domain"
 	"context"
 	"os"
 	"path/filepath"
@@ -71,6 +72,87 @@ printf '{"type":"result","subtype":"success","session_id":"%s","is_error":false,
 				t.Fatal("another conversation resumed a foreign native session")
 			}
 			break
+		}
+	}
+}
+
+// Serialized ACP requests cannot launch the generic process path. Only the
+// Runner entry point may install a locally bound workspace launcher.
+func TestConversationGrokWorkspaceRequiresLocalLauncher(t *testing.T) {
+	ctx := t.Context()
+	pool := &ConversationProcessPool{}
+	root := t.TempDir()
+	workspace := t.TempDir()
+	turn := GrokWorkspaceTurn{Model: "grok-4.7", SessionID: grokTestSession, Prompt: "hello"}
+	if _, err := pool.Handle(ctx, root, workspace, nil, ConversationProcessRequest{Operation: "start", GrokWorkspace: &turn}, nil); err == nil {
+		t.Fatal("untrusted typed ACP request bypassed Runner")
+	}
+	start, err := pool.StartGrokWorkspace(ctx, root, workspace, "", turn, func(_ context.Context, scoped GrokWorkspaceTurn, sink EventSink) error {
+		if scoped.SessionID == turn.SessionID {
+			t.Error("ACP native ID not scoped to authorized chat")
+		}
+		sink(domain.TelemetryEvent{Name: "process.stdout", Provider: "grok", Message: "fixture ACP output"})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(conversationPoll(t, pool, ctx, root, start.ID), "fixture ACP output") {
+		t.Fatal("ACP output did not reach pool")
+	}
+}
+
+func TestConversationGrokWorkspaceDoesNotPublishUncertainResult(t *testing.T) {
+	pool := &ConversationProcessPool{}
+	root, workspace := t.TempDir(), t.TempDir()
+	turn := GrokWorkspaceTurn{Model: "grok-4.7", SessionID: grokTestSession, Prompt: "hello"}
+	start, err := pool.StartGrokWorkspace(t.Context(), root, workspace, "", turn, func(ctx context.Context, turn GrokWorkspaceTurn, sink EventSink) error {
+		stream := &ClaudeStream{}
+		for _, line := range stream.Result("unverified success", false) {
+			sink(domain.TelemetryEvent{Name: "process.stdout", Provider: "grok", Message: line})
+		}
+		return ErrACPTerminalCleanup
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		result, err := pool.Handle(t.Context(), root, workspace, nil, ConversationProcessRequest{Operation: "poll", ID: start.ID}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ev := range result.Events {
+			if conversationStdoutTerminal(ev.Message) {
+				t.Fatal("uncertain result escaped before lease cleanup")
+			}
+		}
+		if result.Done {
+			if result.Error == "" {
+				t.Fatal("missing fatal cleanup error")
+			}
+			return
+		}
+	}
+}
+
+func TestConversationGrokWorkspaceMissingSessionIsTyped(t *testing.T) {
+	pool := &ConversationProcessPool{}
+	root, workspace := t.TempDir(), t.TempDir()
+	turn := GrokWorkspaceTurn{Model: "grok-4.7", SessionID: grokTestSession, Prompt: "hello", Resume: true}
+	start, err := pool.StartGrokWorkspace(t.Context(), root, workspace, "", turn, func(context.Context, GrokWorkspaceTurn, EventSink) error { return ErrGrokACPSessionMissing })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		result, err := pool.Handle(t.Context(), root, workspace, nil, ConversationProcessRequest{Operation: "poll", ID: start.ID}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Done {
+			if result.ErrorCode != domain.WorkspaceErrorGrokACPSessionMissing {
+				t.Fatalf("error code=%q", result.ErrorCode)
+			}
+			return
 		}
 	}
 }

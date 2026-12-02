@@ -409,6 +409,9 @@ func (r *RunnersRepo) RunnerHeartbeat(id string, runtimes []domain.RunnerRuntime
 		if slices.Contains(runtimes[i].Capabilities, domain.RuntimeCapabilityDetectedOnly) {
 			runtimes[i].Status = domain.RuntimeStatusDisabled
 			runtimes[i].AuthMode = domain.RuntimeAuthPersonal
+			if runtimes[i].SupportsGrokChat() {
+				runtimes[i].AuthMode = domain.RuntimeAuthLocal
+			}
 			continue
 		}
 		if disabled[runtimes[i].Provider] {

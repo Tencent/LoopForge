@@ -490,7 +490,14 @@ const (
 	RuntimeCapabilityGrokAccountProbe = "grok_account_probe"
 	RuntimeCapabilityGrokModelCatalog = "grok_model_catalog"
 	RuntimeCapabilityGrokText         = "grok_text"
+	RuntimeCapabilityGrokWorkspace    = "grok_acp_workspace"
 )
+
+// SupportsGrokChat distinguishes the dedicated account-backed chat adapter
+// from workflow dispatch. Grok remains detected-only for ordinary tasks.
+func (rt RunnerRuntime) SupportsGrokChat() bool {
+	return rt.Provider == "grok" && slices.Contains(rt.Capabilities, RuntimeCapabilityGrokText)
+}
 
 // Dispatchable excludes recognized but not integrated runtimes, even if a
 // stale or modified status claims they are online.

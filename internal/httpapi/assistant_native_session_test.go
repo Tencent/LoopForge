@@ -571,3 +571,42 @@ func TestSharedNativeSessionLive(t *testing.T) {
 	}
 	t.Log("Two live keys continued the same native session through the application handlers and isolated MySQL.")
 }
+
+func TestGrokSharedCheckpointSeparatesWorkspaceModelAndText(t *testing.T) {
+	t.Setenv("AGENTFLOW_ASSISTANT_SESSION_DIR", t.TempDir())
+	saved := domain.AssistantSession{ID: "grok-bound-session", WorkspaceRunID: "loop-one", ProjectID: "project-one"}
+	req := assistantRequest{Model: "grok:grok-4.7", workspaceMode: true, Messages: []assistantMessage{{Role: "user", Content: "read input.txt"}}}
+	previous := ""
+	for _, tc := range []struct {
+		workspace, model string
+		mode, resume     bool
+	}{
+		{"loop-one", "grok:grok-4.7", true, false},
+		{"loop-one", "grok:grok-4.7", true, true},
+		{"loop-two", "grok:grok-4.7", true, false},
+		{"loop-two", "grok:grok-4.1", true, false},
+		{"loop-two", "grok:grok-4.1", false, false},
+		{"loop-two", "grok:grok-4.1", true, false},
+	} {
+		saved.WorkspaceRunID, req.Model, req.workspaceMode = tc.workspace, tc.model, tc.mode
+		n, err := openAssistantNativeSession(req, saved, domain.User{}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n.resume != tc.resume || (n.checkpoint.SessionID == previous) != tc.resume {
+			n.Close()
+			t.Fatalf("unexpected resume for %+v", tc)
+		}
+		n.checkpoint.Unstarted = false
+		if err := n.commit(req.Messages); err != nil {
+			n.Close()
+			t.Fatal(err)
+		}
+		previous = n.checkpoint.SessionID
+		n.Close()
+	}
+	prompt := (&assistantHandlers{}).turnPrompt(req, t.TempDir(), false)
+	if !strings.Contains(prompt, assistantGrokACPWorkspaceSystemPrompt) || strings.Contains(prompt, assistantWorkspaceSystemPrompt) || strings.Contains(prompt, "源码快照未配置") {
+		t.Fatal("ACP prompt contains generic workspace or control-plane sources")
+	}
+}

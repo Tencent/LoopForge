@@ -8,7 +8,7 @@ export const EXECUTORS = [
   { id: "codebuddy", icon: "sparkles", label: "CodeBuddy", detail: chatT("使用 CodeBuddy 模型与个人 API Key。", "Dùng mô hình CodeBuddy và API Key cá nhân.") },
   { id: "codex", icon: "terminal", label: "Codex", detail: chatT("使用 Codex CLI 与个人 Codex API Key。", "Dùng Codex CLI và Codex API Key cá nhân.") },
   { id: "claude-code", icon: "brain", label: "Claude Code", detail: chatT("使用 Claude Code CLI 与个人 Claude Code API Key。", "Dùng Claude Code CLI và Claude Code API Key cá nhân.") },
-  { id: "grok", icon: "sparkles", label: "Grok Build", detail: chatT("使用 Grok Build OAuth 登录态，仅在个人 Runner 上进行文本对话。", "Dùng OAuth Grok Build trên Runner cá nhân; hiện chỉ hỗ trợ chat văn bản.", "Use Grok Build OAuth on a personal Runner; text chat only.") },
+  { id: "grok", icon: "sparkles", label: "Grok Build", detail: chatT("使用个人 Runner 上的 Grok Build OAuth；ACP 工作区需单独启用。", "Dùng OAuth Grok Build trên Runner cá nhân; ACP workspace cần bật riêng.", "Use Grok Build OAuth on a personal Runner; ACP workspace requires opt-in.") },
   { id: "opencode", icon: "terminal", label: "OpenCode", detail: chatT("使用 OpenCode 与个人 API Key。", "Dùng OpenCode và API Key cá nhân.") },
   { id: "cursor", icon: "terminal", label: "Cursor", detail: chatT("使用 Cursor CLI 与个人 API Key。", "Dùng Cursor CLI và API Key cá nhân.") },
   { id: "agy", icon: "sparkles", label: "Antigravity", detail: chatT("使用 Antigravity 与个人 API Key。", "Dùng Antigravity và API Key cá nhân.") },
@@ -104,7 +104,7 @@ export function conversationEngine(messages, models = [], legacyExecutor = "") {
 export function engineDetail(engine, models) {
   if (engine.id === "grok") {
     const count = engineModels(models, engine.id).length;
-    return count ? chatT("OAuth Runner · " + count + " 个可用模型", "Runner OAuth · " + count + " mô hình khả dụng", "OAuth Runner · " + count + " available models") : chatT("需要已登录 OAuth 的个人 Runner；仅文本对话", "Cần Runner cá nhân đã đăng nhập OAuth; chỉ chat văn bản", "Requires a personal Runner signed in with OAuth; text chat only");
+    return count ? chatT("OAuth Runner · " + count + " 个可用模型", "Runner OAuth · " + count + " mô hình khả dụng", "OAuth Runner · " + count + " available models") : chatT("需要已登录 OAuth 的个人 Runner；ACP 工作区需单独启用", "Cần Runner cá nhân đã đăng nhập OAuth; ACP workspace cần bật riêng", "Requires a personal Runner signed in with OAuth; ACP workspace requires opt-in");
   }
   if (!engine.configured) return chatT(`未配置 ${engine.name} API Key，选择后去个人配置填写`, `Chưa cấu hình API Key ${engine.name}; sau khi chọn, điền trong Cài đặt cá nhân`);
   const count = engineModels(models, engine.id).length;

@@ -40,6 +40,12 @@ func (d *Daemon) requestGate(request domain.RunnerWorkspaceRequest) *sync.RWMute
 func (d *Daemon) taskGateKey(task domain.RunnerTask) string {
 	if root, err := filepath.Abs(d.cfg.DefaultWorkspaceRoot); err == nil {
 		if workspace, err := filepath.Abs(d.taskWorkspace(task)); err == nil {
+			if resolved, e := filepath.EvalSymlinks(root); e == nil {
+				root = resolved
+			}
+			if resolved, e := filepath.EvalSymlinks(workspace); e == nil {
+				workspace = resolved
+			}
 			if rel, err := filepath.Rel(root, workspace); err == nil {
 				parts := strings.Split(filepath.ToSlash(rel), "/")
 				if len(parts) >= 2 && parts[0] == "runs" && parts[1] != "" && parts[1] != "." && parts[1] != ".." {

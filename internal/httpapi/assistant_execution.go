@@ -5,6 +5,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
 )
@@ -144,13 +145,27 @@ func (h *assistantHandlers) sessionMode(c *gin.Context) {
 		return
 	}
 	var body struct {
-		Mode string `json:"mode"`
+		Mode           string `json:"mode"`
+		WorkspaceRunID string `json:"workspaceRunId"`
 	}
 	if !decode(c, &body) {
 		return
 	}
+	modelEngine, _ := assistantModelEngine(saved.Model)
+	grok := modelEngine == "grok" || saved.Executor == "grok"
+	if grok && owner != user.ID {
+		c.JSON(403, gin.H{"error": "Only the conversation owner can change Grok mode"})
+		return
+	}
+	if body.WorkspaceRunID != "" && (!grok || body.Mode != domain.AssistantModeWorkspace || saved.Shared || saved.RunID != "") {
+		c.JSON(409, gin.H{"error": "Explicit LOOP binding is only available for Grok workspace mode"})
+		return
+	}
 	if body.Mode == domain.AssistantModeWorkspace {
 		runID := saved.WorkspaceRunID
+		if body.WorkspaceRunID != "" {
+			runID = body.WorkspaceRunID
+		}
 		if saved.RunID != "" {
 			runID = saved.RunID
 		}
@@ -174,6 +189,20 @@ func (h *assistantHandlers) sessionMode(c *gin.Context) {
 		request, err := h.engine.TrustedWorkspaceRequest(runID, domain.RunnerWorkspaceRequest{})
 		if err != nil || request.Sandbox == nil || !domain.ConversationSandboxDriver(request.Sandbox.Profile.Driver) {
 			c.JSON(409, gin.H{"error": "对话工作区只支持 Docker 或 native 沙箱"})
+			return
+		}
+		if grok {
+			runner, ok := h.repo.Runner(saved.Execution().RunnerID)
+			if !ok || runner.Status != domain.RunnerStatusOnline || saved.Execution().Pool != domain.ExecutionModeRunner || run.Kind != "" || saved.RunID != "" || saved.Shared || owner != user.ID || runner.OwnerUserID != user.ID || runner.RuntimeAuthModeForUser("grok", user.ID) != domain.RuntimeAuthLocal || !runnerHasGrokWorkspaceCapability(runner) || !borrowableSOPRun(run, saved.ProjectID) || !h.projectWriterAllowed(c, saved.ProjectID, user.ID) || len(saved.ProjectCredentialIDs) != 0 || request.WorkspaceLayout != domain.RunnerWorkspaceLayoutShared || !runtime.GrokACPWorkspaceSandboxSupported(request.Sandbox) || request.WorkspaceRunID != "" && request.WorkspaceRunID != runID {
+				c.JSON(409, gin.H{"error": "Grok ACP requires an opted-in personal Runner and a stopped standalone native LOOP"})
+				return
+			}
+			if err := h.repo.BindGrokWorkspaceMode(saved, runID); err != nil {
+				c.JSON(409, gin.H{"error": err.Error()})
+				return
+			}
+			saved, _ = h.repo.AssistantSession(owner, saved.ID)
+			c.JSON(200, sanitizeAssistantSessionForViewer(saved, user.ID))
 			return
 		}
 	}

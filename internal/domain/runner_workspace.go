@@ -195,8 +195,9 @@ const (
 	WorkspaceErrorConversationState = "conversation_state"
 	// Conversation errors distinguish workspace setup from process setup shared
 	// by both runtime modes. Older runners may omit the code.
-	WorkspaceErrorConversationSetup   = "conversation_workspace_setup"
-	WorkspaceErrorConversationProcess = "conversation_process"
+	WorkspaceErrorConversationSetup     = "conversation_workspace_setup"
+	WorkspaceErrorConversationProcess   = "conversation_process"
+	WorkspaceErrorGrokACPSessionMissing = "grok_acp_session_missing"
 )
 
 // WorkspaceRestoreStatus describes restoration separately from LOOP execution.

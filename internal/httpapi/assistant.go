@@ -286,6 +286,8 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 		}
 	}
 	req.workspaceMode = savedConversation.Mode() == domain.AssistantModeWorkspace
+	requestedEngine, _ := assistantModelEngine(req.Model)
+	grokWorkspaceRequested := requestedEngine == "grok" && req.workspaceMode
 	var projectCredentialNotes assistantProjectCredentialNotes
 	var projectCredentialIDs []string
 	var projectCredentialObservations map[string]domain.AssistantProjectCredentialObservation
@@ -302,6 +304,10 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 		projectCredentialIDs = savedConversation.ProjectCredentialIDs
 	}
 	if req.workspaceMode && req.RunID == "" && h.sopWorkspaceReadOnly(c, savedConversation, req.ProjectID, user.ID) {
+		if grokWorkspaceRequested {
+			c.JSON(403, gin.H{"error": "Grok ACP requires a writable LOOP workspace"})
+			return
+		}
 		// Another member left this shared conversation working in a LOOP
 		// workspace; a read-only speaker continues in platform mode.
 		req.workspaceMode = false
@@ -310,6 +316,10 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 		// A dispatched LOOP can be working in this checkout while the chat
 		// discusses its progress. Keep the conversation in platform mode then.
 		if running, err := h.repo.HasWorkspaceSOPRuns(savedConversation.WorkspaceRunID, "running"); err == nil && running {
+			if grokWorkspaceRequested {
+				c.JSON(409, gin.H{"error": "Stop the LOOP before using Grok ACP"})
+				return
+			}
 			req.workspaceMode = false
 		}
 	}
@@ -579,8 +589,12 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 		// A conversation stays on one CLI. A mismatch is a transcript from
 		// before that rule, and it starts a fresh CLI session.
 		turnEngine, _ := assistantModelEngine(req.Model)
+		grokWorkspaceID := ""
+		if turnEngine == "grok" && req.workspaceMode {
+			grokWorkspaceID = toolSession.workspaceRun()
+		}
 		if nativeSession == nil {
-			if state := readAssistantEngineState(cliRoot); state.Engine != turnEngine || state.HistoryRevision != savedConversation.HistoryRevision {
+			if state := readAssistantEngineState(cliRoot); state.Engine != turnEngine || state.HistoryRevision != savedConversation.HistoryRevision || (turnEngine == "grok" && (state.GrokWorkspaceRunID != grokWorkspaceID || grokWorkspaceID != "" && state.GrokWorkspaceModel != cliModel)) {
 				resume = false
 				cliSessionID = newAssistantSessionID()
 			} else if state.SessionID != "" {
@@ -622,6 +636,19 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 					workspaceRepositoryHash = ""
 				}
 				req.workspaceMode = toolSession.RuntimeMode == domain.AssistantModeWorkspace
+				if turnEngine == "grok" {
+					nextWorkspace := ""
+					if req.workspaceMode {
+						nextWorkspace = toolSession.workspaceRun()
+					}
+					if nextWorkspace != grokWorkspaceID {
+						grokWorkspaceID = nextWorkspace
+						resume = false
+						cliSessionID = newAssistantSessionID()
+						workspaceRepositoryHash = ""
+						prompt = h.freshPhasePrompt(req, sourceRoot, switches)
+					}
+				}
 				if err := h.writeConversationAssets(cliRoot, req, reportSkillLinks); err != nil {
 					return "", err
 				}
@@ -636,7 +663,17 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 					projectCredentialNote = projectCredentialNotes.initial
 				}
 				var sentRepositoryHash string
-				if req.workspaceMode {
+				if req.workspaceMode && turnEngine == "grok" {
+					for _, a := range assistantLatestUserAttachments(req.Messages) {
+						if req.attachmentIDs[a.ID] {
+							return "", errors.New("Grok ACP workspace does not support attachments")
+						}
+					}
+					// ACP cannot access conversation attachment paths, MCP
+					// assets or the generic repository catalogue file.
+					system = assistantGrokACPWorkspaceSystemPrompt + assistantResponseLanguageInstruction(req.ResponseLanguage)
+					phasePrompt = prompt
+				} else if req.workspaceMode {
 					system = assistantWorkspaceSystemPromptForRequest(req)
 					prefix := assistantWorkspaceSystemPrompt + "\n审批模式：" + approvalMode + "。\n"
 					var repositoryPrompt string
@@ -679,7 +716,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 					}
 					return writeAssistantEngineState(cliRoot, assistantEngineState{
 						Engine: turnEngine, SessionID: cliSessionID, Unstarted: unstarted,
-						HistoryRevision: savedConversation.HistoryRevision, WorkspaceRepositoryHash: workspaceRepositoryHash,
+						HistoryRevision: savedConversation.HistoryRevision, WorkspaceRepositoryHash: workspaceRepositoryHash, GrokWorkspaceRunID: grokWorkspaceID, GrokWorkspaceModel: cliModel,
 					})
 				}
 				if err = persistAttempt(!resume); err != nil {
@@ -728,7 +765,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 					assistantDiagnosticsFrom(ctx).platform("cli.handoff_phase_error", "交接已开始，旧阶段异常结束："+err.Error()+"；继续交接", u)
 					err = nil
 				}
-				if req.workspaceMode && !progressed.Load() && assistantWorkspaceStartupFailed(ctx, err) {
+				if req.workspaceMode && turnEngine != "grok" && !progressed.Load() && assistantWorkspaceStartupFailed(ctx, err) {
 					toolSession.workspaceStartFailed.Store(true)
 					if err := switchMode(domain.AssistantModePlatform); err != nil {
 						return "", fmt.Errorf("回退平台模式失败：%w", err)
@@ -749,7 +786,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 					switches--
 					continue
 				}
-				if err != nil && resume && !restarted && !progressed.Load() && assistantResumeRecoverable(ctx, err) {
+				if err != nil && resume && !restarted && !progressed.Load() && (turnEngine != "grok" || !req.workspaceMode || errors.Is(err, errAssistantSessionMissing)) && assistantResumeRecoverable(ctx, err) {
 					// The native journal is missing, exceeded the context window,
 					// or was rejected by the provider before this phase produced
 					// anything, so no tool ran. Start one fresh native session
@@ -778,7 +815,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 					switches--
 					continue
 				}
-				if err != nil && !resume && !progressed.Load() && assistantContextLimitExceeded(ctx, err) {
+				if err != nil && !resume && !progressed.Load() && (turnEngine != "grok" || !req.workspaceMode) && assistantContextLimitExceeded(ctx, err) {
 					if nextLevel, ok := nextAssistantCompactLevel(req.Messages, compactLevel, false); ok {
 						// A fresh session's transcript exceeded the model's context
 						// window. Step down progressively (full -> 60k -> 16k) so
@@ -1080,6 +1117,9 @@ func (h *assistantHandlers) turnPromptWithBudget(req assistantRequest, sourceRoo
 	context := assistantTurnContext(req)
 	if resume {
 		return context + assistantUnfinishedTurnNote(req.Messages) + "\n用户：\n" + assistantSteerPrefix(req.Messages) + lastAssistantUserContent(req.Messages)
+	}
+	if engine, _ := assistantModelEngine(req.Model); req.workspaceMode && engine == "grok" {
+		return context + "\n对话：\n" + formatAssistantHistoryForPrompt(req.Messages, maxRunes, maxMessageRunes)
 	}
 	sourceInfo := "源码快照未配置，不得声称已阅读代码。"
 	if files, err := assistantSourceFiles(sourceRoot); err == nil {
@@ -1898,6 +1938,9 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 	execute := req.Execute
 	acp, _ := command.Stdin.(*assistantACP)
 	if execute == nil {
+		if engine == "grok" {
+			return "", sessionID, errors.New("Grok requires a typed personal Runner executor")
+		}
 		execute = runtime.ExecuteLocalCommand
 		if acp != nil {
 			// Pass the fd directly so os/exec has no stdin copier waiting

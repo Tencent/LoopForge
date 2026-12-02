@@ -140,6 +140,13 @@ func (d *Daemon) readRunnerWorkspace(ctx context.Context, request domain.RunnerW
 		}
 		return runnerWorkspacePayload(key)
 	}
+	if request.RunID != "" {
+		release, ok := d.admitGrokWorkspaceAccess(requestGateKey(request))
+		if !ok {
+			return workspaceBusyResponse("ACP workspace is active or quarantined")
+		}
+		defer release()
+	}
 	if request.Operation == domain.RunnerWorkspaceOperationBrowser {
 		return d.handleRunnerWorkspaceBrowser(ctx, request)
 	}

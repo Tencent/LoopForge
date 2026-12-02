@@ -107,7 +107,7 @@ func TestACPWorkspaceFileBrokerRejectsEscapesAndNonText(t *testing.T) {
 	if err := os.Link(secret, filepath.Join(root, "hardlink")); err != nil {
 		t.Fatal(err)
 	}
-	for name, body := range map[string]string{".env": "secret", "binary": "\x00", "large": strings.Repeat("x", 1<<20+1), "safe": "public"} {
+	for name, body := range map[string]string{".env": "secret", "id_rsa": "private", "ID_ED25519": "private", "binary": "\x00", "large": strings.Repeat("x", 1<<20+1), "safe": "public"} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -117,7 +117,7 @@ func TestACPWorkspaceFileBrokerRejectsEscapesAndNonText(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.Close()
-	for _, path := range []string{"../secret", secret, filepath.Join(root, "safe"), "folder/secret", "escape", "hidden", "hidden-dir/secret", ".env", "safe/../safe", "hardlink", "binary", "large"} {
+	for _, path := range []string{"../secret", secret, filepath.Join(root, "safe"), "folder/secret", "escape", "hidden", "hidden-dir/secret", ".env", "safe/../safe", "hardlink", "id_rsa", "ID_ED25519", "binary", "large"} {
 		t.Run(path, func(t *testing.T) {
 			params, _ := json.Marshal(map[string]any{"sessionId": "session", "path": path})
 			if _, err := b.Handle("fs/read_text_file", params); !errors.Is(err, ErrACPWorkspaceDenied) {

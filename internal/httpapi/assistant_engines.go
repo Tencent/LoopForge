@@ -736,6 +736,9 @@ type assistantEngineState struct {
 	SessionID               string `json:"sessionId"`
 	Unstarted               bool   `json:"unstarted,omitempty"`
 	WorkspaceRepositoryHash string `json:"workspaceRepositoryHash,omitempty"`
+	// Grok text and ACP use separate OAuth native journals.
+	GrokWorkspaceRunID string `json:"grokWorkspaceRunId,omitempty"`
+	GrokWorkspaceModel string `json:"grokWorkspaceModel,omitempty"`
 }
 
 func readAssistantEngineState(root string) assistantEngineState {

@@ -1,14 +1,18 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/gin-gonic/gin"
 	"io"
 	"strings"
 	"testing"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/engine"
+	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 )
 
@@ -58,7 +62,6 @@ func TestPrepareAssistantGrokInvocationRejectsUnsupportedModes(t *testing.T) {
 		mutate func(*assistantEngineInvocationOpts)
 	}{
 		{"personal key", func(o *assistantEngineInvocationOpts) { o.RunnerLogin = false }},
-		{"workspace", func(o *assistantEngineInvocationOpts) { o.Workspace = true }},
 		{"images", func(o *assistantEngineInvocationOpts) { o.ImagePaths = []string{"/tmp/image.png"} }},
 		{"review only", func(o *assistantEngineInvocationOpts) { o.ReviewOnly = true }},
 		{"report only", func(o *assistantEngineInvocationOpts) { o.ReportOnly = true }},
@@ -231,5 +234,176 @@ func TestRunAssistantCLIGrokUsesNativeTypedInvocationAndStreamsAnswer(t *testing
 	}
 	if prompt != "Say hello." {
 		t.Fatalf("Grok prompt=%q", prompt)
+	}
+}
+
+func TestPrepareAssistantGrokWorkspaceUsesDistinctTypedDescriptor(t *testing.T) {
+	inv, err := prepareAssistantGrokInvocation(assistantEngineInvocationOpts{Prompt: "read workspace", Model: "grok-4.7", SessionID: "chat", RunnerLogin: true, Workspace: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inv.command.GrokWorkspace == nil || inv.command.GrokText != nil || inv.command.Provider != "grok" {
+		t.Fatal("workspace dispatch was not distinct from text-only Grok")
+	}
+}
+
+func TestExecuteGrokWorkspaceUsesFrozenLOOPAndLease(t *testing.T) {
+	h, owner := workbenchFixture(t)
+	h.deps.engine = engine.New(h.repo, runtime.NewManager(t.TempDir()))
+	runner := domain.Runner{ID: "grok-workspace-runner", OwnerUserID: owner.ID, Status: domain.RunnerStatusOnline, RunnerVersion: "99.0.0", Runtimes: []domain.RunnerRuntime{{Provider: "grok", Status: domain.RuntimeStatusDisabled, AuthMode: domain.RuntimeAuthLocal, Capabilities: []string{domain.RuntimeCapabilityGrokText, domain.RuntimeCapabilityGrokWorkspace}}}}
+	if err := h.repo.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	run := domain.Run{ID: "grok-frozen-loop", Status: "succeeded", WorkflowSnapshot: domain.WorkflowDefinition{SandboxProfileID: repo.TestNativeSandboxID}, ExecutionContext: domain.TelemetryContext{ProjectID: "workbench", ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: runner.ID, RunnerWorkspaceLayout: domain.RunnerWorkspaceLayoutShared}, Nodes: map[string]*domain.NodeRun{}}
+	if err := h.repo.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	hub := quietRunnerHub()
+	conn := testRunnerConn(runner.ID)
+	registerTestConn(hub, conn)
+	t.Cleanup(conn.close)
+	h.runnerControls = hub
+	lease := &workspaceTurnEngine{}
+	workspaceTurn := newAssistantWorkspaceTurn(lease, nil)
+	t.Cleanup(func() { _ = workspaceTurn.close(context.Background()) })
+	s := &AgentToolSession{UserID: owner.ID, User: owner, ProjectID: "workbench", ChatOwnerID: owner.ID, ChatSessionID: "grok-workspace-chat", ExecutionRunnerID: runner.ID, RuntimeMode: domain.AssistantModeWorkspace, runnerLogin: true, workspaceRunID: run.ID, workspaceTurn: workspaceTurn}
+	command := runtime.CommandSpec{Provider: "grok", Argv: []string{"grok"}, Stdin: strings.NewReader("edit workspace"), GrokWorkspace: &runtime.GrokTextExecution{Model: "grok-4.7", SessionID: assistantClaudeSessionID("grok-workspace-chat"), SystemPrompt: "system policy"}}
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.executeGrokTextConversation(t.Context(), s, t.TempDir(), command, nil)
+		done <- err
+	}()
+	var start runtime.ConversationProcessRequest
+	select {
+	case m := <-conn.send:
+		r := m.WorkspaceRequest
+		if r == nil || r.RunID != run.ID || r.WorkspaceRunID != "" && r.WorkspaceRunID != run.ID || r.WorkspaceLayout != domain.RunnerWorkspaceLayoutShared || r.Sandbox == nil || r.Sandbox.Profile.Driver != domain.SandboxDriverNative {
+			t.Fatalf("frozen envelope missing: %+v", r)
+		}
+		if err := json.Unmarshal(r.Conversation, &start); err != nil {
+			t.Fatal(err)
+		}
+		if r.Workflow != nil || r.PreparationInvocation != nil || len(r.Repositories) != 0 || r.Sandbox.Requirements != nil {
+			t.Fatal("ACP received unnecessary workflow assets")
+		}
+		if start.GrokWorkspace == nil || start.GrokText != nil || start.Command != nil || start.Token != "" || start.Gateway != "" || start.GrokWorkspace.Prompt != "edit workspace" {
+			t.Fatalf("unsafe ACP start: %+v", start)
+		}
+		raw, _ := json.Marshal(runtime.ConversationProcessResult{ID: start.ID})
+		hub.resolveWorkspace(conn, m.RequestID, domain.RunnerWorkspaceResponse{Status: 200, Payload: raw})
+	case err := <-done:
+		t.Fatalf("dispatch failed: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("no typed Runner start")
+	}
+	select {
+	case m := <-conn.send:
+		r := m.WorkspaceRequest
+		var poll runtime.ConversationProcessRequest
+		if r == nil || r.RunID != run.ID || json.Unmarshal(r.Conversation, &poll) != nil || poll.Operation != "poll" || poll.ID != start.ID || poll.SessionKey != start.SessionKey {
+			t.Fatal("wrong scoped poll")
+		}
+		raw, _ := json.Marshal(runtime.ConversationProcessResult{ID: start.ID, Done: true})
+		hub.resolveWorkspace(conn, m.RequestID, domain.RunnerWorkspaceResponse{Status: 200, Payload: raw})
+	case err := <-done:
+		t.Fatalf("poll failed: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("no Runner poll")
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if lease.begin != 1 || lease.prepare != 1 {
+		t.Fatalf("lease calls=%d preparation=%d", lease.begin, lease.prepare)
+	}
+}
+
+func TestGrokWorkspaceRejectsTextOnlyCapability(t *testing.T) {
+	h, owner := workbenchFixture(t)
+	r := domain.Runner{ID: "text-only-runner", OwnerUserID: owner.ID, Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionCLISettings, Runtimes: []domain.RunnerRuntime{{Provider: "grok", AuthMode: domain.RuntimeAuthLocal, Capabilities: []string{domain.RuntimeCapabilityGrokText}}}}
+	if err := h.repo.PutRunner(r); err != nil {
+		t.Fatal(err)
+	}
+	h.runnerControls = quietRunnerHub()
+	s := &AgentToolSession{UserID: owner.ID, ChatOwnerID: owner.ID, ExecutionRunnerID: r.ID, RuntimeMode: domain.AssistantModeWorkspace, runnerLogin: true}
+	command := runtime.CommandSpec{Provider: "grok", Argv: []string{"grok"}, Stdin: strings.NewReader("edit workspace"), GrokWorkspace: &runtime.GrokTextExecution{Model: "grok-4.7", SessionID: assistantClaudeSessionID("chat")}}
+	if _, err := h.executeGrokTextConversation(t.Context(), s, t.TempDir(), command, nil); err == nil {
+		t.Fatal("text-only Runner got ACP dispatch")
+	}
+}
+
+func TestGrokWorkspaceModeGate(t *testing.T) {
+	h, owner := workbenchFixture(t)
+	h.deps.engine = engine.New(h.repo, runtime.NewManager(t.TempDir()))
+	runner := domain.Runner{ID: "acp-mode-runner", OwnerUserID: owner.ID, Status: domain.RunnerStatusOnline, RunnerVersion: "99.0.0", Runtimes: []domain.RunnerRuntime{{Provider: "grok", AuthMode: domain.RuntimeAuthLocal, Capabilities: []string{domain.RuntimeCapabilityGrokText}}}}
+	run := domain.Run{ID: "acp-mode-loop", Status: "succeeded", WorkflowSnapshot: domain.WorkflowDefinition{SandboxProfileID: repo.TestNativeSandboxID}, ExecutionContext: domain.TelemetryContext{ProjectID: "workbench", ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: runner.ID, RunnerWorkspaceLayout: domain.RunnerWorkspaceLayoutShared}, Nodes: map[string]*domain.NodeRun{}}
+	if err := h.repo.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.repo.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	session := domain.AssistantSession{ID: "acp-mode-chat", UserID: owner.ID, ProjectID: "workbench", Model: "grok:grok-4.7", RuntimeMode: domain.AssistantModePlatform, ExecutionTarget: &domain.AssistantExecutionTarget{Pool: domain.ExecutionModeRunner, RunnerID: runner.ID}}
+	if err := h.repo.PutAssistantSession(owner.ID, session); err != nil {
+		t.Fatal(err)
+	}
+	call := func(mode, runID string) int {
+		c, rec := workbenchContext(owner, "PUT", "/api/assistant/sessions/"+session.ID+"/mode", bytes.NewBufferString(`{"mode":"`+mode+`","workspaceRunId":"`+runID+`"}`))
+		c.Params = gin.Params{{Key: "id", Value: session.ID}}
+		h.sessionMode(c)
+		return rec.Code
+	}
+	if got := call(domain.AssistantModeWorkspace, run.ID); got != 409 {
+		t.Fatalf("text-only mode gate status=%d", got)
+	}
+	runner.Runtimes[0].Capabilities = append(runner.Runtimes[0].Capabilities, domain.RuntimeCapabilityGrokWorkspace)
+	if err := h.repo.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*domain.Run)
+	}{
+		{"wrong project", func(r *domain.Run) { r.ExecutionContext.ProjectID = "other-project" }},
+		{"wrong runner", func(r *domain.Run) { r.ExecutionContext.ExecutionRunnerID = "another-runner" }},
+		{"running", func(r *domain.Run) { r.Status = "running" }},
+		{"child", func(r *domain.Run) { r.ExecutionContext.ParentRunID = "parent" }},
+	} {
+		bad := run
+		bad.ID = "acp-denied-" + strings.ReplaceAll(tc.name, " ", "-")
+		tc.change(&bad)
+		if err := h.repo.PutRun(bad); err != nil {
+			t.Fatal(err)
+		}
+		if got := call(domain.AssistantModeWorkspace, bad.ID); got != 409 {
+			t.Fatalf("%s: status %d", tc.name, got)
+		}
+		unbound, _ := h.repo.AssistantSession(owner.ID, session.ID)
+		if unbound.WorkspaceRunID != "" || unbound.Mode() != domain.AssistantModePlatform {
+			t.Fatalf("%s changed binding", tc.name)
+		}
+	}
+	if got := call(domain.AssistantModeWorkspace, run.ID); got != 200 {
+		t.Fatalf("ACP mode gate status=%d", got)
+	}
+	bound, _ := h.repo.AssistantSession(owner.ID, session.ID)
+	if bound.WorkspaceRunID != run.ID || bound.Mode() != domain.AssistantModeWorkspace {
+		t.Fatal("workspace and mode were not bound atomically")
+	}
+	if got := call(domain.AssistantModePlatform, ""); got != 200 {
+		t.Fatalf("exit workspace status=%d", got)
+	}
+}
+
+func TestGrokChatRegistrationKeepsLocalAuthWithoutWorkflowDispatch(t *testing.T) {
+	rt := domain.RunnerRuntime{Provider: "grok", Status: domain.RuntimeStatusOnline, Capabilities: []string{domain.RuntimeCapabilityDetectedOnly, domain.RuntimeCapabilityGrokText, domain.RuntimeCapabilityGrokWorkspace}}
+	got := normalizeRunnerRuntimes([]domain.RunnerRuntime{rt}, nil)[0]
+	if got.AuthMode != domain.RuntimeAuthLocal || got.Dispatchable() || got.Status != domain.RuntimeStatusDisabled {
+		t.Fatal("Grok local chat capability lost or workflow dispatch enabled")
+	}
+	rt.Capabilities = []string{domain.RuntimeCapabilityDetectedOnly}
+	got = normalizeRunnerRuntimes([]domain.RunnerRuntime{rt}, nil)[0]
+	if got.AuthMode != domain.RuntimeAuthPersonal || got.Dispatchable() {
+		t.Fatal("unsupported Grok enabled")
 	}
 }

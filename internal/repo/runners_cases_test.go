@@ -272,3 +272,28 @@ func TestDetectedOnlyRuntimeCannotBeEnabled(t *testing.T) {
 		t.Fatal("detected-only runtime dispatchable")
 	}
 }
+
+func TestGrokChatHeartbeatKeepsLocalAuthWithoutWorkflowDispatch(t *testing.T) {
+	s := cvEStore(t)
+	now := time.Now().UTC()
+	rt := domain.RunnerRuntime{Provider: "grok", Status: domain.RuntimeStatusDisabled, AuthMode: domain.RuntimeAuthPersonal, Capabilities: []string{domain.RuntimeCapabilityDetectedOnly, domain.RuntimeCapabilityGrokText, domain.RuntimeCapabilityGrokWorkspace}}
+	r := domain.Runner{ID: "grok-chat-heartbeat", Status: domain.RunnerStatusOnline, Runtimes: []domain.RunnerRuntime{rt}}
+	if err := s.PutRunner(r); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RunnerHeartbeat(r.ID, []domain.RunnerRuntime{rt}, "99.0.0", true, now, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := s.Runner(r.ID)
+	if !ok || got.RuntimeAuthMode("grok") != domain.RuntimeAuthLocal || got.SupportsProvider("grok") {
+		t.Fatal("Grok chat must use local account without enabling workflow dispatch")
+	}
+	rt.Capabilities = []string{domain.RuntimeCapabilityDetectedOnly}
+	if err := s.RunnerHeartbeat(r.ID, []domain.RunnerRuntime{rt}, "99.0.0", true, now, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.Runner(r.ID)
+	if got.RuntimeAuthMode("grok") != domain.RuntimeAuthPersonal || got.SupportsProvider("grok") {
+		t.Fatal("detected only Grok must remain unavailable")
+	}
+}
