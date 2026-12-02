@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -41,6 +42,89 @@ func TestProjectCredentialEnvironmentRejectsOccupiedNames(t *testing.T) {
 	profile := map[string]string{"fixture_setting": ""}
 	if _, err := projectCommandEnvironment(ctx, CommandSpec{}, profile); err == nil || !strings.Contains(err.Error(), "冲突") {
 		t.Fatalf("case variant of a sandbox setting did not reserve its name: %v", err)
+	}
+}
+
+func TestCodexProjectCredentialShellEnvironment(t *testing.T) {
+	const secret = "fixture-project-credential"
+	argv := []string{"codex", "exec", "-c", codexCoreShellEnvironment,
+		"-c", `shell_environment_policy.set.ZDOTDIR="/isolation"`, "resume", "session", "prompt"}
+	command := CommandSpec{Provider: "codex", Argv: argv, environment: map[string]string{"CODEX_API_KEY": "fixture-model-credential"}}
+	ctx := WithProjectCredentialEnv(t.Context(), map[string]string{"PROJECT_TEST_TOKEN": secret, "PROJECT_TEST_SETTING": "fixture-setting"})
+	bound, err := projectCommandEnvironment(ctx, command, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !containsArgPair(bound.Argv, "-c", `shell_environment_policy.inherit="all"`) || slices.Contains(bound.Argv, codexCoreShellEnvironment) {
+		t.Fatalf("Codex shell inheritance = %q", bound.Argv)
+	}
+	expected := `shell_environment_policy.include_only=["HOME","LANG","LC_ALL","LC_CTYPE","LOGNAME","PATH","PROJECT_TEST_SETTING","PROJECT_TEST_TOKEN","SHELL","TEMP","TMP","TMPDIR","USER","ZDOTDIR"]`
+	if !containsArgPair(bound.Argv, "-c", expected) || !slices.Equal(bound.Argv[len(bound.Argv)-3:], argv[len(argv)-3:]) {
+		t.Fatalf("Codex allowlist or resume arguments changed: %q", bound.Argv)
+	}
+	if strings.Contains(strings.Join(bound.Argv, " "), secret) || !slices.Contains(argv, codexCoreShellEnvironment) {
+		t.Fatal("credential value was copied into argv or original argv was modified")
+	}
+
+	unbound, err := projectCommandEnvironment(t.Context(), command, nil)
+	if err != nil || !slices.Equal(unbound.Argv, argv) {
+		t.Fatalf("command without project bindings changed: %q, %v", unbound.Argv, err)
+	}
+	for _, policyArgs := range [][]string{
+		{"-c", `shell_environment_policy.filters={PATH = "include"}`},
+		{`--config=shell_environment_policy.include_only=["PATH"]`},
+	} {
+		withPolicy := append([]string{"codex", "exec"}, policyArgs...)
+		withPolicy = append(withPolicy, "-c", codexCoreShellEnvironment, "prompt")
+		if got := withCodexProjectCredentialEnv(withPolicy, bound.projectCredentialEnv); !slices.Equal(got, withPolicy) {
+			t.Fatalf("executor's explicit shell policy was replaced: %q", got)
+		}
+	}
+
+	chat := CommandSpec{Provider: "codex", Argv: []string{"codex", "app-server", "--stdio"}}
+	bound, err = projectCommandEnvironment(ctx, chat, nil)
+	if err != nil || !slices.Equal(bound.Argv, chat.Argv) || bound.projectCredentialEnv["PROJECT_TEST_TOKEN"] != secret {
+		t.Fatalf("workspace conversation did not keep its shell policy: %q, %v", bound.Argv, err)
+	}
+}
+
+func TestDeepSeekProjectCredentialShellKeys(t *testing.T) {
+	command := CommandSpec{Provider: AgentCLIDeepSeek, environment: map[string]string{dshProjectCredentialKeysEnv: "INHERITED_TOKEN"}}
+	ctx := WithProjectCredentialEnv(t.Context(), map[string]string{"PROJECT_TEST_TOKEN": "fixture-token", "PROJECT_TEST_SETTING": "fixture-setting"})
+	bound, err := projectCommandEnvironment(ctx, command, nil)
+	if err != nil || bound.environment[dshProjectCredentialKeysEnv] != "PROJECT_TEST_SETTING,PROJECT_TEST_TOKEN" {
+		t.Fatalf("DeepSeek shell did not receive scoped variable names: %v", err)
+	}
+	unbound, err := projectCommandEnvironment(t.Context(), command, nil)
+	if err != nil || unbound.environment[dshProjectCredentialKeysEnv] != "" {
+		t.Fatalf("DeepSeek shell kept its inherited forwarding list: %v", err)
+	}
+}
+
+func TestDeepSeekProjectCredentialShellModule(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js is required to load the headless plugin")
+	}
+	script := `
+		import assert from 'node:assert/strict';
+		const { apply } = await import(process.argv[1]);
+		const shell = { execute(spec) { assert.equal(this, shell); return spec; } };
+		const execute = shell.execute;
+		let dispose;
+		apply({ shell, on(name, fn) { assert.equal(name, 'dispose'); dispose = fn; } });
+		const spec = { command: 'true', env: { TERM: 'dumb' } };
+		assert.deepEqual(shell.execute(spec), {
+			command: 'true', env: { PROJECT_TEST_TOKEN: 'fixture-value', TERM: 'dumb' },
+		});
+		assert.deepEqual(spec.env, { TERM: 'dumb' });
+		dispose();
+		assert.equal(shell.execute, execute);
+	`
+	cmd := exec.CommandContext(t.Context(), node, "--input-type=module", "-e", script, dshProjectCredentialModuleURL)
+	cmd.Env = []string{dshProjectCredentialKeysEnv + "=PROJECT_TEST_TOKEN", "PROJECT_TEST_TOKEN=fixture-value", "UNBOUND_TEST_TOKEN=unbound"}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("DeepSeek shell plugin: %s (%v)", out, err)
 	}
 }
 
