@@ -946,6 +946,39 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/assistant/sessions/{id}/run-completions:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Assistant]
+      operationId: getAssistantRunCompletions
+      summary: List completion reports for LOOPs launched from this conversation
+      description: Returns the last 30 terminal run reports in chronological order. Project conversations require project access and personal conversations require ownership.
+      responses:
+        "200":
+          description: Reports for the originating conversation
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    runId: {type: string}
+                    runAvailable: {type: boolean}
+                    sequence: {type: integer}
+                    workflowName: {type: string}
+                    status: {type: string, enum: [succeeded, failed, cancelled]}
+                    completed: {type: integer}
+                    total: {type: integer}
+                    skipped: {type: integer}
+                    failedNodes: {type: array, items: {type: string}}
+                    result: {type: string}
+                    finishedAt: {type: string, format: date-time}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/assistant/sessions/{id}/title:
     parameters:
       - {name: id, in: path, required: true, schema: {type: string}}
@@ -1352,6 +1385,62 @@ paths:
                 $ref: "#/components/schemas/User"
         "403":
           $ref: "#/components/responses/Unauthorized"
+  /api/users/{id}/git-http-credentials:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: integer, format: int64}
+    get:
+      tags: [Users]
+      operationId: listOwnGitHTTPCredentials
+      summary: List the current user's Git HTTP accounts
+      responses:
+        "200":
+          $ref: "#/components/responses/GitHTTPCredentialList"
+        "403": {description: The requested user is not the current user}
+    put:
+      tags: [Users]
+      operationId: saveOwnGitHTTPCredential
+      summary: Add an account or update an existing account for its endpoint
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [host, name]
+              properties:
+                id: {type: string, description: Existing account ID. Omit to add another account.}
+                host: {type: string, description: An HTTPS authority or an authorized HTTP endpoint including its port.}
+                name: {type: string}
+                platform: {type: string, enum: [github, gitlab, other]}
+                username: {type: string}
+                token: {type: string, writeOnly: true, description: Required for new accounts. Blank retains the stored token when editing.}
+                active: {type: boolean, description: Select this account for its endpoint after saving.}
+      responses:
+        "200":
+          $ref: "#/components/responses/GitHTTPCredentialList"
+        "403": {description: Account ownership or HTTP host authorization is required}
+  /api/users/{id}/git-http-credentials/{credID}/activate:
+    post:
+      tags: [Users]
+      operationId: activateOwnGitHTTPCredential
+      summary: Select this account for its protocol, host and port
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+        - name: credID
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        "200":
+          $ref: "#/components/responses/GitHTTPCredentialList"
+        "403": {description: The requested user is not the current user}
+        "404": {description: Account does not exist}
   /api/platform/accounts:
     get:
       tags: [Users]
@@ -2018,6 +2107,65 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/projects/{projectId}/git-http-credentials:
+    parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema: {type: string}
+    get:
+      tags: [Projects]
+      operationId: listProjectGitCredentials
+      summary: List shared Git credentials and available repository hosts
+      responses:
+        "200":
+          description: Returns credentials with ID, host, username and update time, plus available hosts and management permission. Tokens are omitted.
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    put:
+      tags: [Projects]
+      operationId: saveProjectGitCredential
+      summary: Add or rotate the shared credential for a project Git host
+      description: Requires a project owner, maintainer or platform administrator. The host must belong to a bound repository. Plain HTTP requires a platform-authorized host. The project token is used for Git when an authorized member has no personal credential for that endpoint.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [host, token]
+              properties:
+                host: {type: string}
+                username: {type: string}
+                token: {type: string, writeOnly: true}
+      responses:
+        "200":
+          description: Updated metadata without the token.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/projects/{projectId}/git-http-credentials/{credentialId}:
+    parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema: {type: string}
+      - in: path
+        name: credentialId
+        required: true
+        schema: {type: string}
+    delete:
+      tags: [Projects]
+      operationId: deleteProjectGitCredential
+      summary: Remove a shared Git credential
+      responses:
+        "204":
+          description: Credential removed.
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/projects/{projectId}/restore:
     parameters:
       - name: projectId
@@ -2989,11 +3137,11 @@ paths:
                 namespace: {type: string}
                 version: {type: string, description: Defaults to the latest version}
                 projectId: {type: string}
-                id: {type: string, description: Defaults to slug}
+                id: {type: string, description: "Requested project-local runtime directory (defaults to slug). Use the returned id in references and updates."}
                 name: {type: string}
       responses:
         "201":
-          description: Installed SkillDefinition
+          description: Installed SkillDefinition with a globally unique id and a project-local runtimeName
         "400":
           $ref: "#/components/responses/BadRequest"
         "404":
@@ -3493,6 +3641,11 @@ paths:
     get:
       tags: [Runs]
       operationId: listRuns
+      parameters:
+        - in: query
+          name: approval
+          schema: {type: string, enum: [me]}
+          description: List runs with a pending node that the authenticated caller is assigned to approve.
       responses:
         "200":
           $ref: "#/components/responses/RunList"
@@ -4000,13 +4153,18 @@ paths:
           application/json:
             schema:
               type: object
-              required: [nodeId, reason]
+              required: [nodeId]
               properties:
                 nodeId:
                   type: string
                 targetId:
                   type: string
+                endRun:
+                  type: boolean
+                  description: Reject a waiting node and end this run. Omit targetId when using this action.
                 reason:
+                  type: string
+                context:
                   type: string
       responses:
         "200":
@@ -4015,6 +4173,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
   /api/runs/{runId}/retry:
@@ -5235,6 +5395,23 @@ components:
           schema:
             $ref: "#/components/schemas/ScheduleJob"
   responses:
+    GitHTTPCredentialList:
+      description: Account metadata with one effective account per endpoint. Tokens are withheld.
+      content:
+        application/json:
+          schema:
+            type: array
+            items:
+              type: object
+              required: [id, name, host, platform]
+              properties:
+                id: {type: string}
+                name: {type: string}
+                host: {type: string}
+                platform: {type: string, enum: [github, gitlab, other]}
+                username: {type: string}
+                active: {type: boolean}
+                managed: {type: boolean}
     BadRequest:
       description: Invalid request
       content:
@@ -5737,6 +5914,12 @@ components:
         role:
           type: string
           enum: [maintainer, member, viewer]
+        duties:
+          type: array
+          maxItems: 20
+          uniqueItems: true
+          items: {type: string, minLength: 1, maxLength: 40}
+          description: Duties used to assign human approvals. Omit to preserve existing values; send an empty array to clear them.
     ProjectJoinRequest:
       type: object
       required: [id, projectId, userId, role, status]
@@ -6262,6 +6445,9 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AgentHook"
+        executionRunnerId:
+          type: string
+          description: Optional project-shared execution machine used by LOOP steps that inherit this role's configuration.
         executorId:
           type: string
         model:
@@ -6411,10 +6597,26 @@ components:
         type:
           type: string
           enum: [agent, script, command, approval, sop]
+        approval:
+          type: object
+          description: Approval nodes only. A writable project member must match any listed account or duty, or be a platform administrator. An empty policy keeps the default permissions.
+          properties:
+            userIds:
+              type: array
+              uniqueItems: true
+              items: {type: integer, format: int64, minimum: 1}
+            duties:
+              type: array
+              maxItems: 20
+              uniqueItems: true
+              items: {type: string, minLength: 1, maxLength: 40}
         agentId:
           type: string
         executorId:
           type: string
+        executionRunnerId:
+          type: string
+          description: Optional project-shared execution machine that overrides the role binding.
         scriptLanguage:
           type: string
           enum: [shell, python]
@@ -6537,6 +6739,11 @@ components:
       required: [path]
       properties:
         path: {type: string, description: Absolute path on the execution machine}
+        allowedRoots:
+          type: array
+          readOnly: true
+          description: Workspace paths approved by the machine operator, if configured.
+          items: {type: string}
     RunWorkspace:
       type: object
       required: [available, readOnly, runStatus]

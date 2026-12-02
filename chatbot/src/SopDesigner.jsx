@@ -55,7 +55,7 @@ function DraftNote({ draft, onPlace, onConfigureRole }) {
     <div className="sop-designer-draft">
       <div className="sop-designer-draft-title">
         <HarnessIcon name="workflow" size={14} aria-hidden="true" />
-        <span>{draftSummary(draft)}</span>
+        <span data-i18n-skip="">{draftSummary(draft)}</span>
       </div>
       {draft.warnings.length ? (
         <ul className="sop-designer-warnings">
@@ -427,7 +427,7 @@ export default function SopDesigner({ search = location.search, canvas = window.
         ) : null}
         {messages.map((message, index) => {
           if (message.role === "user") {
-            return <div key={index} className="sop-designer-message user"><div className="user-bubble">{message.content}</div></div>;
+            return <div key={index} className="sop-designer-message user"><div className="user-bubble" data-i18n-skip="">{message.content}</div></div>;
           }
           const draft = replyDraft(message);
           return (

@@ -100,7 +100,7 @@ export default function NativeApprovalPanel({ approvals, onChange }) {
                 <span className="native-approval-wait">已等待 {waited} 秒</span>
               ) : null}
             </div>
-            <pre className="native-approval-input">{text}</pre>
+            <pre className="native-approval-input" data-i18n-skip="">{text}</pre>
             {hasHiddenFields(text) ? (
               <p className="native-approval-hidden">包含已隐藏的敏感字段</p>
             ) : null}

@@ -21,7 +21,8 @@ type dispatchRequest struct {
 	TriggerUserID                                     int64
 	// ChatOrigin is the IM conversation the start was requested in; the
 	// run's progress goes back there.
-	ChatOrigin *domain.BotChatOrigin
+	ChatOrigin      *domain.BotChatOrigin
+	AssistantOrigin *domain.AssistantRunOrigin
 }
 
 type botStartOriginKey struct{}
@@ -292,6 +293,7 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	if req.TriggerUserID > 0 && req.TriggerUserID == exec.ResponsibleUserID {
 		exec.KnowledgeUserID = req.TriggerUserID
 	}
+	exec.AssistantOrigin = req.AssistantOrigin
 	origin := req.ChatOrigin
 	if origin != nil && origin.ProjectID == issue.ProjectID {
 		origin.IssueID, origin.RunID = issue.ID, ""

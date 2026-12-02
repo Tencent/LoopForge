@@ -292,6 +292,9 @@ func notificationCardDetails(run domain.Run, item domain.NotificationDelivery, c
 	if node == nil {
 		return ""
 	}
+	if node.RecoveryKind() != "" {
+		return ""
+	}
 	reason, required := node.Error, ""
 	findings := []domain.GateFinding{}
 	if node.GateResult != nil {
