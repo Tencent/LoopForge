@@ -768,6 +768,19 @@ type RunnerInvocation struct {
 	Repositories []RunnerRepository `json:"repositories,omitempty"`
 }
 
+// SetGitExecutionCredentials stamps an ephemeral Git credential snapshot on a
+// dispatched invocation. Older runners must also keep shared GitHub tokens
+// out of MCP bindings intended for a personal token.
+func (inv *RunnerInvocation) SetGitExecutionCredentials(credentials map[string]GitHTTPExecutionCredential) {
+	inv.GitHTTPCredentials = credentials
+	if !credentials["github.com"].ProjectShared {
+		return
+	}
+	usesPersonalGitHub := func(server MCPServerDefinition) bool { return server.AuthType == "github-token" }
+	inv.Assets.MCPServers = slices.DeleteFunc(slices.Clone(inv.Assets.MCPServers), usesPersonalGitHub)
+	inv.MCPCallServers = slices.DeleteFunc(slices.Clone(inv.MCPCallServers), usesPersonalGitHub)
+}
+
 // RunnerRepository describes the checkout a runner machine should create.
 // GitToken is only set for private remotes and is cleared from the stored
 // payload once the task completes.

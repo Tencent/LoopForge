@@ -801,6 +801,10 @@ func (r *CatalogRepo) Repositories() []domain.Repository {
 	return out
 }
 
+func (r *CatalogRepo) RepositoriesForProject(projectID string) []domain.Repository {
+	return payloadList[domain.Repository](r.DB, "repositories", "project_id = ?", projectID)
+}
+
 func (r *CatalogRepo) Repository(id string) (domain.Repository, bool) {
 	return payloadOne[domain.Repository](r.DB, "repositories", id)
 }

@@ -2104,6 +2104,65 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/projects/{projectId}/git-http-credentials:
+    parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema: {type: string}
+    get:
+      tags: [Projects]
+      operationId: listProjectGitCredentials
+      summary: List shared Git credentials and available repository hosts
+      responses:
+        "200":
+          description: Returns credentials with ID, host, username and update time, plus available hosts and management permission. Tokens are omitted.
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    put:
+      tags: [Projects]
+      operationId: saveProjectGitCredential
+      summary: Add or rotate the shared credential for a project Git host
+      description: Requires a project owner, maintainer or platform administrator. The host must belong to a bound repository. Plain HTTP requires a platform-authorized host. The project token is used for Git when an authorized member has no personal credential for that endpoint.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [host, token]
+              properties:
+                host: {type: string}
+                username: {type: string}
+                token: {type: string, writeOnly: true}
+      responses:
+        "200":
+          description: Updated metadata without the token.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/projects/{projectId}/git-http-credentials/{credentialId}:
+    parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema: {type: string}
+      - in: path
+        name: credentialId
+        required: true
+        schema: {type: string}
+    delete:
+      tags: [Projects]
+      operationId: deleteProjectGitCredential
+      summary: Remove a shared Git credential
+      responses:
+        "204":
+          description: Credential removed.
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/projects/{projectId}/restore:
     parameters:
       - name: projectId

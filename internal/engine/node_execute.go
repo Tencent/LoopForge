@@ -726,7 +726,11 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		e.loadHandoffText(&current, wf, node.ID)
 	}
 	gitCredentials := sb.credentialSnapshot()
-	gitTok := gitCredentials.GitHTTPCredentials["github.com"].Token
+	githubCredential := gitCredentials.GitHTTPCredentials["github.com"]
+	gitTok := ""
+	if !githubCredential.ProjectShared {
+		gitTok = githubCredential.Token
+	}
 	ctx = withRunGitCredentials(ctx, sb.credentialSnapshot())
 	ctx = gitwork.WithSSHKeys(e.withSSHKnownHosts(ctx), gitCredentials.GitSSHKeys)
 	ctx = withGitIdentity(ctx, sb.credentialSnapshot().GitUserName, sb.credentialSnapshot().GitUserEmail)
@@ -925,7 +929,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				scriptAssets := e.resolveRunScriptMCPAssets(current)
 				if execMachine := e.defaultExecutionRunner(current); execMachine != "" {
 					workspace := runnerWorkspaceRel(current, node.ID)
-					return e.dispatchRunnerScript(ctx, execMachine, current, node.ID, workspace, "shell", bound, target.directory(), outputContracts, sb, sb.credentialSnapshot().GitHTTPCredentials["github.com"].Token, sb.credentialSnapshot().GitUserName, sb.credentialSnapshot().GitUserEmail, scriptAssets, targetSink)
+					return e.dispatchRunnerScript(ctx, execMachine, current, node.ID, workspace, "shell", bound, target.directory(), outputContracts, sb, gitTok, sb.credentialSnapshot().GitUserName, sb.credentialSnapshot().GitUserEmail, scriptAssets, targetSink)
 				}
 				if err := runtime.ProvisionMCPAssets(ctx, sb, sb.Workspace(), scriptAssets, targetSink); err != nil {
 					return "", err

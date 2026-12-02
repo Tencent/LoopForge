@@ -162,8 +162,9 @@ type GitHTTPCredentialSecret struct {
 // Queued tasks and public management responses always remove these values.
 type GitHTTPExecutionCredential struct {
 	GitHTTPCredential
-	Token     string    `json:"token"`
-	ExpiresAt time.Time `json:"expiresAt,omitempty"`
+	Token         string    `json:"token"`
+	ExpiresAt     time.Time `json:"expiresAt,omitempty"`
+	ProjectShared bool      `json:"projectShared,omitempty"`
 }
 
 // NormalizeGitPlatform reports ok=false for a platform outside the three kinds.
