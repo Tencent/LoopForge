@@ -96,6 +96,7 @@ npx serve ../dist-demo           # 或任意静态服务器；页面顶部有「
 | --- | --- | --- |
 | `PORT` | `8080` | API 与静态托管端口 |
 | `DB_HOST` / `DB_PORT` | `127.0.0.1` / `3306` | 数据库地址 |
+| `DB_SOCKET_PATH` | 未设置（走 TCP） | 可选，Unix socket 路径。设置后 API 与迁移脚本都经该 socket 连接（host/port 不再生效）；compose 默认设为 `/var/run/mysqld/mysqld.sock`，用于绕开「无 TLS 的 TCP 首次 `caching_sha2_password` 认证需 RSA 公钥」的限制，**不修改** MySQL 的密码认证方式 |
 | `DB_USER` / `DB_PASSWORD` / `DB_NAME` | `ticket` / 空 / `knot_ticket` | 由部署注入，不写死在代码里 |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | 逗号分隔白名单，精确匹配回显 |
 | `STATIC_DIR` | 内置解析为 `frontend/dist` | 前端产物目录；相对 `server/src/server.js` 解析，`npm start` 即可同源打开看板 |

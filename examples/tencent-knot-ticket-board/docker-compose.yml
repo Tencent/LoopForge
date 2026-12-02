@@ -13,6 +13,7 @@ services:
       MYSQL_PASSWORD: ${DB_PASSWORD:-change_me_app}
     volumes:
       - mysql-data:/var/lib/mysql
+      - mysql-socket:/var/run/mysqld
     healthcheck:
       test: ['CMD-SHELL', 'mysqladmin ping -h 127.0.0.1 -u root -p"$$MYSQL_ROOT_PASSWORD" --silent']
       interval: 5s
@@ -31,6 +32,7 @@ services:
     environment:
       PORT: 8080
       DB_HOST: mysql
+      DB_SOCKET_PATH: /var/run/mysqld/mysqld.sock
       DB_PORT: 3306
       DB_USER: ${DB_USER:-ticket}
       DB_PASSWORD: ${DB_PASSWORD:-change_me_app}
@@ -38,6 +40,8 @@ services:
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080}
       STATIC_DIR: /app/public
       AUTO_MIGRATE: 'true'
+    volumes:
+      - mysql-socket:/var/run/mysqld:ro
     ports:
       - '8080:8080'
     healthcheck:
@@ -54,3 +58,4 @@ services:
 
 volumes:
   mysql-data:
+  mysql-socket:

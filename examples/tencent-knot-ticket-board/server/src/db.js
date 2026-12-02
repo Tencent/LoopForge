@@ -20,6 +20,7 @@ export const DB_POOL_DEFAULTS = Object.freeze({
 export function readDbConfig(env = process.env) {
   return {
     host: env.DB_HOST || '127.0.0.1',
+    socketPath: env.DB_SOCKET_PATH || undefined,
     port: Number(env.DB_PORT || 3306),
     user: env.DB_USER || 'ticket',
     password: env.DB_PASSWORD || '',
@@ -62,6 +63,7 @@ export function createPool(overrides = {}) {
 
   const pool = mysql.createPool({
     host: cfg.host,
+    socketPath: cfg.socketPath,
     port: cfg.port,
     user: cfg.user,
     password: cfg.password,

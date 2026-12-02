@@ -49,6 +49,7 @@ export async function runMigrations(pool) {
 
   const conn = await mysql.createConnection({
     host: cfg.host,
+    socketPath: cfg.socketPath,
     port: cfg.port,
     user: cfg.user,
     password: cfg.password,
