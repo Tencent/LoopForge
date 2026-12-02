@@ -429,8 +429,12 @@ main:not(.site-picker) > ul {
   list-style: none;
 }
 
-main:not(.site-picker) > ul > li {
+main:not(.site-picker) > ul > li,
+main:not(.site-picker) > ul > li + li {
   min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
 main:not(.site-picker) > ul > li > a {
@@ -439,6 +443,7 @@ main:not(.site-picker) > ul > li > a {
   flex-direction: column;
   justify-content: center;
   box-sizing: border-box;
+  height: 100%;
   min-height: 92px;
   padding: 18px 46px 18px 18px;
   border: 1px solid var(--site-border);

@@ -39,7 +39,8 @@ func TestStyleIndexRefreshesAnArchivedPicker(t *testing.T) {
 	updated := StyleIndex(legacy)
 	if !strings.Contains(updated, presentation+"</head>") ||
 		!strings.Contains(updated, `href="_loopforge-sites/1/index.html">Storefront</a>`) ||
-		!strings.Contains(updated, `href="_loopforge-sites/2/index.html">Admin<small>apps/admin</small></a>`) {
+		!strings.Contains(updated, `href="_loopforge-sites/2/index.html">Admin<small>apps/admin</small></a>`) ||
+		!strings.Contains(updated, `main:not(.site-picker) > ul > li + li`) {
 		t.Fatalf("archived picker was not updated: %s", updated)
 	}
 	if got := StyleIndex(updated); got != updated {

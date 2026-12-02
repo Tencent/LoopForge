@@ -1478,19 +1478,12 @@ function previewPaneHTML(run){
   const filesLabel=sizeLabel?`${fileCount} 个文件 · ${sizeLabel}`:`${fileCount} 个文件`;
   let sitesMarkup='';
   if(info.repositorySites){
-    const hubBtn=`<button type="button" class="run-preview-site-btn${!activeHref?' is-active':''}" data-preview-sites aria-pressed="${!activeHref?'true':'false'}" title="查看全部前端站点">${icon('layers',14)}<span>站点列表</span></button>`;
-    let restMarkup='';
-    if(sites.length>0&&sites.length<=3){
-      restMarkup=sites.map(s=>{
-        const on=activeHref===s.href;
-        const tip=s.dir?`${s.name} (${s.dir})`:s.name;
-        return `<button type="button" class="run-preview-site-btn${on?' is-active':''}" data-preview-site-href="${escapeHTML(s.href)}" data-preview-site-name="${escapeHTML(s.name)}" aria-pressed="${on?'true':'false'}" title="${escapeHTML(tip)}">${icon('globe',14)}<span data-i18n-data>${escapeHTML(s.name)}</span></button>`;
-      }).join('');
-    }else if(sites.length>3){
-      const labelMarkup=activeSiteName?`<span data-i18n-data>${escapeHTML(activeSiteName)}</span>`:`<span>选择站点 (${sites.length})</span>`;
-      restMarkup=`<button type="button" class="run-preview-site-btn run-preview-site-dropdown${activeHref?' is-active':''}" data-preview-site-menu aria-haspopup="listbox" aria-expanded="false" title="切换预览站点">${icon('globe',14)}${labelMarkup}${icon('chevron-down',13)}</button>`;
-    }
-    sitesMarkup=`<div class="run-preview-sites-wrap"><div class="run-preview-site-bar" role="group" aria-label="前端仓库站点">${hubBtn}${restMarkup}</div></div><span class="run-preview-divider" role="separator" aria-orientation="vertical"></span>`;
+    const fallbackName=sites.length?sites[0].name:'';
+    const currentLabel=activeSiteName||fallbackName;
+    const isEmpty=!currentLabel;
+    const labelMarkup=currentLabel?`<span class="run-preview-site-label" data-i18n-data>${escapeHTML(currentLabel)}</span>`:'<span class="run-preview-site-label">站点列表</span>';
+    const tip=activeSite?.dir?`${activeSite.name} (${activeSite.dir})`:'切换预览站点';
+    sitesMarkup=`<div class="run-preview-sites-wrap"><button type="button" class="run-preview-site-select${isEmpty?' is-loading':''}" data-preview-site-menu aria-haspopup="listbox" aria-expanded="false" aria-label="切换预览站点" title="${escapeHTML(tip)}">${icon(isEmpty?'layers':'globe',14)}${labelMarkup}<span class="run-preview-site-caret" aria-hidden="true">${icon('chevron-down',13)}</span></button></div><span class="run-preview-divider" role="separator" aria-orientation="vertical"></span>`;
   }
   const backendMarkup=`<button type="button" class="run-preview-backend-btn${backend?' is-configured':''}" data-preview-backend-edit aria-label="${backendAction}" title="${escapeHTML(backend||backendAction)}">${backend?`<span class="run-preview-backend-dot" aria-hidden="true"></span><span class="run-preview-backend-tag">后端</span><code data-i18n-data>${escapeHTML(backend)}</code>`:`${icon('server',14)}<span>配置后端</span>`}<span class="run-preview-backend-edit-ic" aria-hidden="true">${icon('edit',12)}</span></button>`;
   const action=(name,label,iconName)=>`<button type="button" class="hui-icon-btn" data-preview-${name} aria-label="${label}" title="${label}">${icon(iconName,15)}</button>`;
@@ -1508,7 +1501,7 @@ function previewPaneHTML(run){
         </div>
       </div>
     </div>
-    <iframe data-preview-frame data-run-id="${escapeHTML(run.id)}" data-session-url="${escapeHTML(frameUrl)}" title="前端预览" src="${escapeHTML(activeHref||frameUrl)}" sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-same-origin" referrerpolicy="no-referrer"></iframe>
+    <iframe data-preview-frame data-run-id="${escapeHTML(run.id)}" data-session-url="${escapeHTML(frameUrl)}" aria-label="前端预览" src="${escapeHTML(activeHref||frameUrl)}" sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-same-origin" referrerpolicy="no-referrer"></iframe>
   </section>`;
 }
 function stopPreviewPoll(){
@@ -1611,31 +1604,27 @@ function bindPreviewPane(run,pane){
     }catch{return ''}
   };
   const syncSiteBarState=()=>{
+    const sitesList=state.runPreview?.sites||[];
     const activeHref=state.runPreview?.activeSiteHref||'';
-    const activeName=state.runPreview?.activeSiteName||'';
-    const hubBtn=pane.querySelector('[data-preview-sites]');
-    if(hubBtn){
-      const on=!activeHref;
-      hubBtn.classList?.toggle('is-active',on);
-      hubBtn.setAttribute?.('aria-pressed',on?'true':'false');
-    }
-    pane.querySelectorAll?.('[data-preview-site-href]').forEach(btn=>{
-      const on=btn.getAttribute('data-preview-site-href')===activeHref;
-      btn.classList?.toggle('is-active',on);
-      btn.setAttribute?.('aria-pressed',on?'true':'false');
-    });
+    const activeSite=sitesList.find(s=>s.href===activeHref);
+    const activeName=activeSite?.name||state.runPreview?.activeSiteName||(sitesList.length?sitesList[0].name:'');
     const menuBtn=pane.querySelector('[data-preview-site-menu]');
     if(menuBtn){
-      menuBtn.classList?.toggle('is-active',!!activeHref);
-      const labelEl=menuBtn.querySelector?.('span');
-      const count=(state.runPreview?.sites||[]).length;
+      menuBtn.classList?.toggle('is-loading',!activeName);
+      menuBtn.setAttribute?.('title',activeSite?.dir?`${activeSite.name} (${activeSite.dir})`:'切换预览站点');
+      const leadIcon=menuBtn.querySelector?.('.agent-icon[data-icon]');
+      if(leadIcon&&leadIcon.getAttribute('data-icon')!==(activeName?'globe':'layers')){
+        leadIcon.setAttribute('data-icon',activeName?'globe':'layers');
+        window.AgentFlowHarnessIcons?.hydrate(menuBtn);
+      }
+      const labelEl=menuBtn.querySelector?.('.run-preview-site-label');
       if(labelEl){
         if(activeName){
-          labelEl.setAttribute('data-i18n-data','');
+          labelEl.setAttribute?.('data-i18n-data','');
           labelEl.textContent=activeName;
         }else{
-          labelEl.removeAttribute('data-i18n-data');
-          labelEl.textContent=`选择站点 (${count})`;
+          labelEl.removeAttribute?.('data-i18n-data');
+          labelEl.textContent='站点列表';
         }
       }
     }
@@ -1653,24 +1642,6 @@ function bindPreviewPane(run,pane){
   };
   let closeSitePopover=()=>{};
   const bindSiteControls=()=>{
-    const hubBtn=pane.querySelector('[data-preview-sites]');
-    if(hubBtn&&frame){
-      hubBtn.addEventListener('click',()=>{
-        closeSitePopover();
-        if(state.runPreview){
-          state.runPreview.activeSiteHref='';
-          state.runPreview.activeSiteName='';
-        }
-        syncSiteBarState();
-        frame.src=sessionUrl||frame.getAttribute('src');
-      });
-    }
-    pane.querySelectorAll?.('[data-preview-site-href]').forEach(btn=>{
-      btn.addEventListener('click',()=>{
-        closeSitePopover();
-        openSite(btn.getAttribute('data-preview-site-href'),btn.getAttribute('data-preview-site-name')||'');
-      });
-    });
     const menuBtn=pane.querySelector('[data-preview-site-menu]');
     if(menuBtn&&typeof document!=='undefined'&&typeof document.createElement==='function'){
       menuBtn.addEventListener('click',event=>{
@@ -1706,7 +1677,7 @@ function bindPreviewPane(run,pane){
           panel.append(searchWrap);
         }
         const optButtons=[];
-        const activeHref=state.runPreview?.activeSiteHref||'';
+        const activeHref=state.runPreview?.activeSiteHref||sitesList[0]?.href||'';
         for(const s of sitesList){
           const opt=document.createElement('button');
           opt.type='button';
@@ -1780,7 +1751,7 @@ function bindPreviewPane(run,pane){
         closeSitePopover=()=>close(false);
         window.HuiPopover?.claim(close,target=>panel.contains(target)||menuBtn.contains(target));
         menuBtn.setAttribute('aria-expanded','true');
-        window.HuiPopover?.place(menuBtn,panel,{gap:6,minWidth:240,maxHeight:320});
+        window.HuiPopover?.place(menuBtn,panel,{gap:6,minWidth:Math.max(256,Math.round(menuBtn.getBoundingClientRect().width)),maxHeight:320});
         requestAnimationFrame(()=>panel.classList.add('is-open'));
         document.addEventListener('keydown',onKey,true);
         (searchInput||optButtons.find(o=>o.btn.classList.contains('is-selected'))?.btn||optButtons[0]?.btn)?.focus();
@@ -1789,14 +1760,12 @@ function bindPreviewPane(run,pane){
   };
   const renderSitesWrap=()=>{
     const wrap=pane.querySelector('.run-preview-sites-wrap');
-    if(!wrap||typeof document==='undefined'||typeof document.createElement!=='function')return;
+    if(!wrap){syncSiteBarState();return}
+    if(typeof document==='undefined'||typeof document.createElement!=='function'){syncSiteBarState();return}
     const sitesList=state.runPreview?.sites||[];
     const activeHref=state.runPreview?.activeSiteHref||'';
-    const activeName=state.runPreview?.activeSiteName||'';
-    const bar=document.createElement('div');
-    bar.className='run-preview-site-bar';
-    bar.setAttribute('role','group');
-    bar.setAttribute('aria-label','前端仓库站点');
+    const activeSite=sitesList.find(s=>s.href===activeHref);
+    const activeName=activeSite?.name||state.runPreview?.activeSiteName||(sitesList.length?sitesList[0].name:'');
     const mkIcon=(name,size)=>{
       const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
       svg.setAttribute('class','agent-icon harness-icon');
@@ -1807,47 +1776,28 @@ function bindPreviewPane(run,pane){
       svg.setAttribute('focusable','false');
       return svg;
     };
-    const hub=document.createElement('button');
-    hub.type='button';
-    hub.className='run-preview-site-btn'+(!activeHref?' is-active':'');
-    hub.setAttribute('data-preview-sites','');
-    hub.setAttribute('aria-pressed',!activeHref?'true':'false');
-    hub.title='查看全部前端站点';
-    const hubLbl=document.createElement('span');
-    hubLbl.textContent='站点列表';
-    hub.append(mkIcon('layers',14),hubLbl);
-    bar.append(hub);
-    if(sitesList.length>0&&sitesList.length<=3){
-      for(const s of sitesList){
-        const btn=document.createElement('button');
-        const on=activeHref===s.href;
-        btn.type='button';
-        btn.className='run-preview-site-btn'+(on?' is-active':'');
-        btn.setAttribute('data-preview-site-href',s.href);
-        btn.setAttribute('data-preview-site-name',s.name);
-        btn.setAttribute('aria-pressed',on?'true':'false');
-        btn.title=s.dir?`${s.name} (${s.dir})`:s.name;
-        const lbl=document.createElement('span');
-        lbl.setAttribute('data-i18n-data','');
-        lbl.textContent=s.name;
-        btn.append(mkIcon('globe',14),lbl);
-        bar.append(btn);
-      }
-    }else if(sitesList.length>3){
-      const dd=document.createElement('button');
-      dd.type='button';
-      dd.className='run-preview-site-btn run-preview-site-dropdown'+(activeHref?' is-active':'');
-      dd.setAttribute('data-preview-site-menu','');
-      dd.setAttribute('aria-haspopup','listbox');
-      dd.setAttribute('aria-expanded','false');
-      dd.title='切换预览站点';
-      const lbl=document.createElement('span');
-      if(activeName)lbl.setAttribute('data-i18n-data','');
-      lbl.textContent=activeName||`选择站点 (${sitesList.length})`;
-      dd.append(mkIcon('globe',14),lbl,mkIcon('chevron-down',13));
-      bar.append(dd);
+    const dd=document.createElement('button');
+    dd.type='button';
+    dd.className='run-preview-site-select'+(!activeName?' is-loading':'');
+    dd.setAttribute('data-preview-site-menu','');
+    dd.setAttribute('aria-haspopup','listbox');
+    dd.setAttribute('aria-expanded','false');
+    dd.setAttribute('aria-label','切换预览站点');
+    dd.title=activeSite?.dir?`${activeSite.name} (${activeSite.dir})`:'切换预览站点';
+    const lbl=document.createElement('span');
+    lbl.className='run-preview-site-label';
+    if(activeName){
+      lbl.setAttribute('data-i18n-data','');
+      lbl.textContent=activeName;
+    }else{
+      lbl.textContent='站点列表';
     }
-    wrap.replaceChildren(bar);
+    const caret=document.createElement('span');
+    caret.className='run-preview-site-caret';
+    caret.setAttribute('aria-hidden','true');
+    caret.append(mkIcon('chevron-down',13));
+    dd.append(mkIcon(activeName?'globe':'layers',14),lbl,caret);
+    wrap.replaceChildren(dd);
     window.AgentFlowHarnessIcons?.hydrate(wrap);
     bindSiteControls();
   };
@@ -1887,9 +1837,21 @@ function bindPreviewPane(run,pane){
         }
         if(state.runPreview&&state.runPreview.runId===activeFrame.getAttribute('data-run-id')){
           state.runPreview.sites=nextSites;
-          state.runPreview.activeSiteHref='';
-          state.runPreview.activeSiteName='';
-          activePane.__lfRenderSitesWrap?.();
+          const kept=nextSites.find(s=>s.href===state.runPreview.activeSiteHref);
+          if(kept){
+            state.runPreview.activeSiteName=kept.name;
+            activePane.__lfRenderSitesWrap?.();
+          }else if(nextSites.length){
+            const first=nextSites[0];
+            state.runPreview.activeSiteHref=first.href;
+            state.runPreview.activeSiteName=first.name;
+            activePane.__lfRenderSitesWrap?.();
+            activeFrame.src=first.href;
+          }else{
+            state.runPreview.activeSiteHref='';
+            state.runPreview.activeSiteName='';
+            activePane.__lfRenderSitesWrap?.();
+          }
         }
       }else if(type==='loopforge:preview-site-selected'){
         const validHref=normalizeHref(event.data.href);

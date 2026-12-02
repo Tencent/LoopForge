@@ -63,22 +63,24 @@ async function testDownload({status = 200, type = 'application/zip', message = '
   const run = {id: 'run-1'};
   assert.match(context.previewPaneHTML(run), /data-preview-download/);
   assert.match(context.previewPaneHTML(run), /下载静态文件/);
-  assert.doesNotMatch(context.previewPaneHTML(run), /data-preview-sites/);
+  assert.doesNotMatch(context.previewPaneHTML(run), /data-preview-site-menu/);
+  assert.match(context.previewPaneHTML(run), /aria-label="前端预览"/);
+  assert.doesNotMatch(context.previewPaneHTML(run), /<iframe[^>]*title=/);
   context.state.runPreview.info.repositorySites = true;
-  assert.match(context.previewPaneHTML(run), /data-preview-sites/);
+  assert.match(context.previewPaneHTML(run), /data-preview-site-menu/);
   assert.match(context.previewPaneHTML(run), /data-preview-open aria-label="独立窗口"/);
   assert.match(context.previewPaneHTML(run), /data-icon="download"/);
   const sent = [];
   const siteFrame = {
+    src: 'https://preview.test/',
     getAttribute: () => 'https://preview.test/',
     contentWindow: {postMessage: ({type, theme}, origin) => sent.push([type, theme, origin])}
   };
-  const siteButton = {addEventListener: (_, callback) => callback()};
   context.document = {documentElement: {dataset: {theme: 'dark'}}};
   context.URL = URL;
   vm.runInContext(extract('bindPreviewPane') + '\n' + extract('syncPreviewPickerTheme'), context);
   context.bindPreviewPane(run, {querySelector: selector => ({
-    '[data-preview-sites]': siteButton, '[data-preview-frame]': siteFrame
+    '[data-preview-frame]': siteFrame
   })[selector]});
   assert.equal(siteFrame.src, 'https://preview.test/');
   siteFrame.onload();
@@ -107,42 +109,53 @@ async function testDownload({status = 200, type = 'application/zip', message = '
   assert.equal(result.calls.length, 1, 'a redirected login page is not a ZIP');
   assert.equal(result.notifications[0][1], 'err');
 
-  // Toolbar upgrades: file size display, configured backend chip, and inline vs dropdown site switching.
+  // Toolbar upgrades: file size display, configured backend chip, and unified dropdown site selector.
   const toolbarRun = {id: 'run-1'};
   context.state.runPreview = {
     runId: 'run-1',
     info: {id: 'pv-1', status: 'ready', fileCount: 12, expandedSize: 131072, repositorySites: true},
     session: {url: 'https://preview.test/p/run-1/index.html', backendUrl: 'https://api.example.com'},
     sites: [
-      {name: 'Admin', dir: 'admin-web', href: 'https://preview.test/p/run-1/_loopforge-sites/1/index.html'},
-      {name: 'Docs', dir: 'docs-site', href: 'https://preview.test/p/run-1/_loopforge-sites/2/index.html'}
+      {name: 'Storefront', dir: 'apps/storefront', href: 'https://preview.test/p/run-1/_loopforge-sites/1/index.html'},
+      {name: 'Admin', dir: 'apps/admin', href: 'https://preview.test/p/run-1/_loopforge-sites/2/index.html'}
     ],
     activeSiteHref: 'https://preview.test/p/run-1/_loopforge-sites/2/index.html',
-    activeSiteName: 'Docs'
+    activeSiteName: 'Admin'
   };
-  const inlineHtml = context.previewPaneHTML(toolbarRun);
-  assert.match(inlineHtml, /role="toolbar"/);
-  assert.match(inlineHtml, /12 个文件 · 128 KB/);
-  assert.match(inlineHtml, /run-preview-backend-btn is-configured/);
-  assert.match(inlineHtml, /class="run-preview-site-btn is-active" data-preview-site-href="https:\/\/preview\.test\/p\/run-1\/_loopforge-sites\/2\/index\.html"/);
-  assert.doesNotMatch(inlineHtml, /data-preview-site-menu/);
+  const twoSiteHtml = context.previewPaneHTML(toolbarRun);
+  assert.match(twoSiteHtml, /role="toolbar"/);
+  assert.match(twoSiteHtml, /12 个文件 · 128 KB/);
+  assert.match(twoSiteHtml, /run-preview-backend-btn is-configured/);
+  assert.match(twoSiteHtml, /run-preview-site-select[^>]*data-preview-site-menu/);
+  assert.match(twoSiteHtml, /<span class="run-preview-site-label" data-i18n-data>Admin<\/span>/);
+  assert.doesNotMatch(twoSiteHtml, /data-preview-site-href/);
 
-  context.state.runPreview.sites.push(
-    {name: 'Web', dir: 'web', href: 'https://preview.test/p/run-1/_loopforge-sites/3/index.html'},
-    {name: 'Mobile', dir: 'h5', href: 'https://preview.test/p/run-1/_loopforge-sites/4/index.html'}
-  );
   context.state.runPreview.activeSiteHref = '';
   context.state.runPreview.activeSiteName = '';
-  const menuHtml = context.previewPaneHTML(toolbarRun);
-  assert.match(menuHtml, /data-preview-site-menu/);
-  assert.match(menuHtml, /选择站点 \(4\)/);
-  assert.doesNotMatch(menuHtml, /data-preview-site-href/);
+  const defaultFirstHtml = context.previewPaneHTML(toolbarRun);
+  assert.match(defaultFirstHtml, /<span class="run-preview-site-label" data-i18n-data>Storefront<\/span>/);
 
-  // Direct site switcher clicks and cross-origin postMessage filtering.
+  context.state.runPreview.sites = [];
+  const loadingSitesHtml = context.previewPaneHTML(toolbarRun);
+  assert.match(loadingSitesHtml, /run-preview-site-select is-loading/);
+  assert.match(loadingSitesHtml, /<span class="run-preview-site-label">站点列表<\/span>/);
+
+  // Unified selector default-first selection, site selection sync, and cross-origin postMessage filtering.
   const listeners = new Map();
   const opened = [];
   const docEl = {dataset: {theme: 'light', lang: 'en'}};
   const subBtnHandlers = {};
+  const labelNode = {
+    textContent: '站点列表',
+    attrs: {},
+    setAttribute(k, v) { this.attrs[k] = v; },
+    removeAttribute(k) { delete this.attrs[k]; }
+  };
+  const leadIconNode = {
+    attrs: {'data-icon': 'layers'},
+    getAttribute(k) { return this.attrs[k] || ''; },
+    setAttribute(k, v) { this.attrs[k] = v; }
+  };
   const makeBtn = (attrs = {}) => {
     const classes = new Set();
     const store = {...attrs};
@@ -152,12 +165,11 @@ async function testDownload({status = 200, type = 'application/zip', message = '
       getAttribute: k => store[k] || '',
       setAttribute: (k, v) => { store[k] = v; },
       removeAttribute: k => { delete store[k]; },
-      querySelector: () => null,
-      addEventListener: (ev, fn) => { subBtnHandlers[store['data-preview-site-href'] || store['data-test-id'] || ev] = fn; }
+      querySelector: sel => (sel === '.run-preview-site-label' ? labelNode : sel === '.agent-icon[data-icon]' ? leadIconNode : null),
+      addEventListener: (ev, fn) => { subBtnHandlers[store['data-test-id'] || ev] = fn; }
     };
   };
-  const hubBtn = makeBtn({'data-test-id': 'hub'});
-  const docsBtn = makeBtn({'data-preview-site-href': 'https://preview.test/p/run-1/_loopforge-sites/2/index.html', 'data-preview-site-name': 'Docs'});
+  const menuBtn = makeBtn({'data-test-id': 'menu'});
   const openBtn = makeBtn({'data-test-id': 'open'});
   const multiFrame = {
     src: 'https://preview.test/p/run-1/index.html',
@@ -168,10 +180,10 @@ async function testDownload({status = 200, type = 'application/zip', message = '
     querySelector: sel => ({
       '[data-preview-frame]': multiFrame,
       'iframe[data-preview-frame]': multiFrame,
-      '[data-preview-sites]': hubBtn,
+      '[data-preview-site-menu]': menuBtn,
       '[data-preview-open]': openBtn
     })[sel] || null,
-    querySelectorAll: sel => (sel === '[data-preview-site-href]' ? [docsBtn] : [])
+    querySelectorAll: () => []
   };
   const msgCtx = {
     state: {runPreview: {runId: 'run-1', info: {status: 'ready', repositorySites: true}, session: {url: 'https://preview.test/p/run-1/index.html'}, sites: [], activeSiteHref: '', activeSiteName: ''}},
@@ -200,29 +212,30 @@ async function testDownload({status = 200, type = 'application/zip', message = '
     data: {
       type: 'loopforge:preview-sites',
       sites: [
-        {name: 'OK', href: './_loopforge-sites/1/index.html', dir: 'app'},
+        {name: 'Storefront', href: './_loopforge-sites/1/index.html', dir: 'apps/storefront'},
+        {name: 'Admin', href: './_loopforge-sites/2/index.html', dir: 'apps/admin'},
         {name: 'Escape', href: 'https://preview.test/other/index.html', dir: 'bad'},
         {name: 'XSS', href: 'javascript:alert(1)', dir: 'bad'}
       ]
     }
   });
-  assert.deepEqual(JSON.parse(JSON.stringify(msgCtx.state.runPreview.sites)), [{name: 'OK', dir: 'app', href: 'https://preview.test/p/run-1/_loopforge-sites/1/index.html'}]);
+  assert.deepEqual(JSON.parse(JSON.stringify(msgCtx.state.runPreview.sites)), [
+    {name: 'Storefront', dir: 'apps/storefront', href: 'https://preview.test/p/run-1/_loopforge-sites/1/index.html'},
+    {name: 'Admin', dir: 'apps/admin', href: 'https://preview.test/p/run-1/_loopforge-sites/2/index.html'}
+  ]);
+  assert.equal(msgCtx.state.runPreview.activeSiteHref, 'https://preview.test/p/run-1/_loopforge-sites/1/index.html');
+  assert.equal(msgCtx.state.runPreview.activeSiteName, 'Storefront');
+  assert.equal(multiFrame.src, 'https://preview.test/p/run-1/_loopforge-sites/1/index.html');
+  assert.equal(labelNode.textContent, 'Storefront');
+  assert.equal(leadIconNode.getAttribute('data-icon'), 'globe');
+
   onMessage({
     origin: 'https://preview.test',
     source: multiFrame.contentWindow,
-    data: {type: 'loopforge:preview-site-selected', href: './_loopforge-sites/1/index.html', name: 'OK'}
+    data: {type: 'loopforge:preview-site-selected', href: './_loopforge-sites/2/index.html', name: 'Admin'}
   });
-  assert.equal(msgCtx.state.runPreview.activeSiteHref, 'https://preview.test/p/run-1/_loopforge-sites/1/index.html');
-  assert.equal(hubBtn.attributes['aria-pressed'], 'false');
-  assert.equal(hubBtn.classList.has('is-active'), false);
-  subBtnHandlers['https://preview.test/p/run-1/_loopforge-sites/2/index.html']();
-  assert.equal(multiFrame.src, 'https://preview.test/p/run-1/_loopforge-sites/2/index.html');
-  assert.equal(docsBtn.classList.has('is-active'), true);
-  assert.equal(docsBtn.attributes['aria-pressed'], 'true');
+  assert.equal(msgCtx.state.runPreview.activeSiteHref, 'https://preview.test/p/run-1/_loopforge-sites/2/index.html');
+  assert.equal(labelNode.textContent, 'Admin');
   subBtnHandlers['open']();
   assert.deepEqual(opened, [['https://preview.test/p/run-1/_loopforge-sites/2/index.html', '_blank', 'noopener']]);
-  subBtnHandlers['hub']();
-  assert.equal(multiFrame.src, 'https://preview.test/p/run-1/index.html');
-  assert.equal(hubBtn.classList.has('is-active'), true);
-  assert.equal(docsBtn.classList.has('is-active'), false);
 })().catch(error => { console.error(error); process.exit(1); });
