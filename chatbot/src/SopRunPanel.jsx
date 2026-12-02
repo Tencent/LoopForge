@@ -16,6 +16,7 @@ import {
   nodeConversationItems,
 } from "./node-conversation.js";
 import { approvalWaitReason, loopRunStatusLabel, openLoopRun, runFailureGuidance } from "./runs.js";
+import { displayCopy } from "./display-copy.js";
 export { loopRunStatus as runStatus } from "./runs.js";
 
 const GitBranch = (props) => <HarnessIcon name="workflow" {...props} />;
@@ -90,12 +91,13 @@ function NodeDeliverables({ run, node, artifacts, onPreview }) {
         type="button"
         className="artifact-row"
         key={artifact.id}
+        data-i18n-skip-attrs="title"
         title={artifact.path}
         onClick={() => onPreview(file)}
       >
         {isHtml ? <Globe size={17} /> : <FileText size={17} />}
         <span>
-          <strong>{file.name}</strong>
+          <strong data-i18n-skip="">{file.name}</strong>
           <small>{isHtml ? "HTML 原型 · " : ""}{final ? "最终版 · " : ""}{artifact.attempt ? `第 ${artifact.attempt} 次执行 · ` : ""}{artifact.size} 字节</small>
         </span>
         <span className="node-deliverable-preview">{isHtml ? "交互预览" : "预览"} <ChevronRight size={14} /></span>
@@ -135,7 +137,8 @@ function NodeArtifact({ run, artifact, onPreview }) {
         onClick={() => onPreview(file)}
         onDoubleClick={image ? () => setZoom(true) : undefined}
         title={image ? "单击预览，双击查看大图" : undefined}
-        aria-label={`预览 ${file.name}`}
+        data-i18n-skip-attrs="aria-label"
+        aria-label={`${displayCopy("预览")} ${file.name}`}
       >
         {image ? <img src={file.url} alt={file.name} loading="lazy" /> : null}
         <span className="node-artifact-file">
@@ -147,7 +150,7 @@ function NodeArtifact({ run, artifact, onPreview }) {
             <FileText size={18} />
           )}
           <span>
-            <strong>{file.name}</strong>
+            <strong data-i18n-skip="">{file.name}</strong>
             <small>
               {image ? "图片" : isHtml ? "HTML 原型" : "文件"}
               {file.size
@@ -162,7 +165,8 @@ function NodeArtifact({ run, artifact, onPreview }) {
         className="icon-button node-artifact-download"
         href={file.url}
         download={file.name}
-        aria-label={`下载 ${file.name}`}
+        data-i18n-skip-attrs="aria-label"
+        aria-label={`${displayCopy("下载")} ${file.name}`}
       >
         <Download size={15} />
       </a>
@@ -318,7 +322,7 @@ function NodeConversation({ run, node, definition, onPreview }) {
           <p>{recovery.reason}</p>
           <p>{recovery.next}</p>
           <button type="button" className="quiet-button" onClick={() => openLoopRun(run.id)}>查看运行与恢复方式</button>
-          {node.error ? <details><summary>技术诊断</summary><pre>{node.error}</pre></details> : null}
+          {node.error ? <details><summary>技术诊断</summary><pre data-i18n-skip="">{node.error}</pre></details> : null}
         </article>
       ) : null}
       {opening || handoffs.length ? (
@@ -329,7 +333,7 @@ function NodeConversation({ run, node, definition, onPreview }) {
           {opening ? <RichContent message={opening} /> : null}
           {handoffs.map((source) => (
             <div className="node-handoff-message" key={source.id}>
-              <span className="node-message-sender">
+              <span className="node-message-sender" data-i18n-skip="">
                 {source.name || source.id}
               </span>
               <RichContent
@@ -495,7 +499,7 @@ export default function SopRunPanel({
         ) : null}
         {!nodeId ? (
           <div className="sop-run-heading">
-            <h2>{title}</h2>
+            <h2 data-i18n-skip={run.workflowSnapshot?.name ? "" : undefined}>{title}</h2>
             <span className={`sop-status status-${run.status}`}>
               {loopRunStatusLabel(run)}
             </span>
@@ -579,7 +583,7 @@ export default function SopRunPanel({
                       <Icon size={15} />
                     </span>
                     <span>
-                      <strong>{definition.name || definition.id}</strong>
+                      <strong data-i18n-skip="">{definition.name || definition.id}</strong>
                       <small>
                         {loopRunStatusLabel(node, { step: true })}
                         {node.activity && node.status === "running"

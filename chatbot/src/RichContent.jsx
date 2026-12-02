@@ -149,11 +149,11 @@ export function Diagram({ source }) {
     };
   }, [source, id]);
   return result.svg ? (
-    <div className="diagram" dangerouslySetInnerHTML={{ __html: result.svg }} />
+    <div className="diagram" data-i18n-skip="" dangerouslySetInnerHTML={{ __html: result.svg }} />
   ) : (
     <div className="diagram-loading">
       {result.error || "正在绘制图表…"}
-      {result.error ? <pre>{source}</pre> : null}
+      {result.error ? <pre data-i18n-skip="">{source}</pre> : null}
     </div>
   );
 }
@@ -169,8 +169,10 @@ export function Slides({ source }) {
         className={`slide ${currentPage === 0 ? "slide-cover" : ""}`}
         aria-label={`幻灯片 ${currentPage + 1}`}
       >
-        <div className="slide-eyebrow">{presentationTitle(source)}</div>
-        <Markdown remarkPlugins={[remarkGfm]}>{slides[currentPage]}</Markdown>
+        <div data-i18n-skip="">
+          <div className="slide-eyebrow">{presentationTitle(source)}</div>
+          <Markdown remarkPlugins={[remarkGfm]}>{slides[currentPage]}</Markdown>
+        </div>
         <small className="slide-page">
           {currentPage + 1} / {slides.length}
         </small>
@@ -625,7 +627,7 @@ export function RichContent({
   );
   return (
     <MarkdownAssets.Provider value={contextValue}>
-      <div className="markdown">{markdown}</div>
+      <div className="markdown" data-i18n-skip="">{markdown}</div>
     </MarkdownAssets.Provider>
   );
 }
@@ -794,7 +796,7 @@ export function Attachment({ attachment, sessionId, onOpen, localPreviewURL }) {
         ) : (
           <>
             <FileText size={18} />
-            <span>{attachment.name}</span>
+            <span data-i18n-skip="">{attachment.name}</span>
           </>
         )}
       </button>
@@ -932,7 +934,7 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
         <div className="artifact-preview-file-row">
           <FileText size={17} />
           <div className="artifact-preview-file-identity">
-            <p className="artifact-preview-file-name" title={artifact.name}>
+            <p className="artifact-preview-file-name" data-i18n-skip="" title={artifact.name}>
               {artifact.name}
             </p>
             {artifact.source ? (
@@ -1025,12 +1027,13 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
         ) : binary ? (
           <p className="muted">此类型文件可通过右上角下载查看。</p>
         ) : mode === "source" && canPreview ? (
-          <pre className="artifact-source">
+          <pre className="artifact-source" data-i18n-skip="">
             <code>{source}</code>
           </pre>
         ) : artifact.kind === "svg" ? (
           <div
             className="svg-preview"
+            data-i18n-skip=""
             dangerouslySetInnerHTML={{ __html: safeSVG(source) }}
           />
         ) : artifact.kind === "mermaid" ? (
@@ -1073,7 +1076,7 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
             ) : null}
           </>
         ) : (
-          <pre className="artifact-source">{source || "正在加载…"}</pre>
+          <pre className="artifact-source" data-i18n-skip={source ? "" : undefined}>{source || "正在加载…"}</pre>
         )}
       </div>
     </article>
