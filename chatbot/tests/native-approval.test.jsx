@@ -199,3 +199,15 @@ test("a viewer sees the pending write but cannot answer it", () => {
   expect(screen.queryByRole("button", { name: "批准本次操作" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "拒绝" })).not.toBeInTheDocument();
 });
+
+// D6: the server names the speaker on every round, so "你" is decided by id.
+test("the speaker's own card says 你 even though the server names them", () => {
+  render(
+    <NativeApprovalPanel
+      userId={1}
+      approvals={approvals([{ ...gitPush, actorName: "alice", canDecide: true }])}
+    />,
+  );
+  expect(screen.getByText(/这一轮由你发起，这项操作会用你的凭据/)).toBeInTheDocument();
+  expect(screen.queryByText(/由 alice 发起/)).toBeNull();
+});

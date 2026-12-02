@@ -61,3 +61,15 @@ test('English mode labels the Feishu button while password sign-up is closed', a
   assert.equal(page.$('feishuLogin').textContent, 'Sign in with Feishu');
   assert.equal(page.$('loginSwitch').hidden, true);
 });
+
+test('login returns only to same-origin pages (Bot binding links)', async (t) => {
+  const page = await loadLogin({ setup: { needsSetup: false, signupEnabled: true, passwordSignupEnabled: true } });
+  t.after(page.close);
+  const target = (raw) => page.window.loginReturnTarget(raw, 'http://127.0.0.1');
+  const encoded = new URLSearchParams('return_url=%2F%09%2Fevil.com').get('return_url');
+  for (const raw of ['/\t/evil.com', '/\n/evil.com', encoded, '//evil.com', 'https://evil.com', '/\\evil.com', 'javascript:alert(1)', '', null]) {
+    assert.equal(target(raw), '/', `rejected: ${JSON.stringify(raw)}`);
+  }
+  assert.equal(target('/bot-bind.html?token=abc'), 'http://127.0.0.1/bot-bind.html?token=abc');
+  assert.equal(target('http://127.0.0.1/bot-bind.html?token=abc'), 'http://127.0.0.1/bot-bind.html?token=abc');
+});

@@ -359,3 +359,23 @@ test('platform runner card and auto assignment respect project and admin permiss
   assert.match(card().textContent, /不限同时运行数/);
   assert.equal(card().querySelector('.runner-status').textContent, '离线');
 });
+
+// Fork: a preview host bound by another user (shown to platform admins) is
+// labelled 「他人绑定」, not 「项目共享」.
+test('another user\'s preview host is labelled 他人绑定', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const base = { status: 'online', os: 'linux', arch: 'amd64', runLimit: 10, lastSeenAt: new Date().toISOString(), runtimes: [] };
+  app.evaluate(`
+    state.currentUser={id:1,loginName:'owner'};
+    state.data.users=[{id:1,loginName:'owner'}];
+    state.runners=[${JSON.stringify({ ...base, id: 'mine', name: 'Mine', ownerUserId: 1 })},${JSON.stringify({ ...base, id: 'theirs', name: 'Theirs', ownerUserId: 2, previewHost: true, foreign: true })}];
+    state.defaultRunnerId='';state.cloudPool={configured:true,online:0};
+    renderRunnersView();
+  `);
+  const names = [...app.document.querySelectorAll('#runnersList .runner-card-name')].map(n => n.textContent);
+  assert.equal(names.length, 2);
+  assert.doesNotMatch(names[0], /他人绑定/);
+  assert.match(names[1], /他人绑定/);
+  assert.doesNotMatch(names[1], /项目共享/);
+});

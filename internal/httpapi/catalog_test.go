@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -883,6 +884,9 @@ func TestExecutorModelsCatalogUsesOnlyTheEditorsSavedModels(t *testing.T) {
 // Role and SOP pickers offer the executors a SOP run can use: a personal key,
 // the platform's shared CodeBuddy Key, or account login on the default runner.
 func TestExecutorModelsConfiguredMatchesRunTimeCredentials(t *testing.T) {
+	// No kiro-cli login on the platform (not this machine's own): Kiro CLI
+	// counts as configured only with one (TestExecutorModelsKiroFollowsPlatformLogin).
+	t.Setenv("AGENTFLOW_KIRO_DATA_DIR", t.TempDir())
 	assistant, _ := workbenchFixture(t)
 	stubCLIModelDiscovery(t)
 	st := assistant.repo
@@ -1032,5 +1036,38 @@ func TestExecutorModelsConfiguredFollowsTheCloudPool(t *testing.T) {
 			t.Errorf("cloud pool%s: codex=%v/%v claude=%v, want codex configured=%t", query,
 				catalogs["codex"]["configured"], catalogs["codex"]["personal"], catalogs["claude"]["configured"], want)
 		}
+	}
+}
+
+// Fork: Kiro CLI has no key. With the platform's own kiro-cli login (Compose
+// mounts the host's through AGENTFLOW_KIRO_DATA_DIR) the role editor must
+// list it as configured; without a login it is not.
+func TestExecutorModelsKiroFollowsPlatformLogin(t *testing.T) {
+	assistant, user := workbenchFixture(t)
+	handler := &catalogHandlers{deps: assistant.deps}
+	kiroConfigured := func() bool {
+		t.Helper()
+		c, rec := workbenchContext(user, http.MethodGet, "/api/executor-models", &bytes.Buffer{})
+		handler.executorModels(c)
+		var catalogs map[string]executorModelCatalog
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &catalogs) != nil {
+			t.Fatalf("catalog request: %d %s", rec.Code, rec.Body)
+		}
+		kiro, ok := catalogs["kiro"]
+		if !ok {
+			t.Fatalf("no kiro catalog: %s", rec.Body)
+		}
+		return kiro.Configured
+	}
+	dir := t.TempDir()
+	t.Setenv("AGENTFLOW_KIRO_DATA_DIR", dir)
+	if kiroConfigured() {
+		t.Fatal("kiro configured without a kiro-cli login")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "data.sqlite3"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !kiroConfigured() {
+		t.Fatal("kiro not configured with the platform's kiro-cli login")
 	}
 }

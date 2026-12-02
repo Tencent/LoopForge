@@ -1897,7 +1897,7 @@ export default function App() {
                   readOnly={chat.readOnly}
                 />
               ) : null}
-              <NativeApprovalPanel approvals={approvals} onChange={() => {
+              <NativeApprovalPanel approvals={approvals} userId={chat.user?.id} onChange={() => {
                 if (follow.current && scroll.current)
                   scroll.current.scrollTop = scroll.current.scrollHeight;
               }} />

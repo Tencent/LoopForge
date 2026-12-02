@@ -281,7 +281,8 @@ function renderRunnersView(){
   const projectMode=projectLoaded?state.projectRunnerMode||'':'';
   const platform=projectLoaded?state.platformRunner:null;
   const own=r=>r.ownerUserId===state.currentUser?.id;
-  const runners=(state.runners||[]).filter(r=>own(r)||projectLoaded);
+  // Fork: preview hosts bound by others (platform admins) show without a loaded project.
+  const runners=(state.runners||[]).filter(r=>own(r)||r.foreign||projectLoaded);
   const personalDefaultId=state.personalDefaultRunnerId??state.defaultRunnerId??'';
   const projectDefaultId=projectLoaded?state.projectDefaultRunnerId||'':'';
   const defaultId=projectLoaded?state.defaultRunnerId||'':'';
@@ -363,7 +364,7 @@ function renderRunnersView(){
       <div class="runner-card-head">
         <span class="runner-machine-icon" aria-hidden="true">${huiIcon('monitor')}</span>
         <div class="runner-card-title">
-          <div class="runner-card-name"><b title="${escapeHTML(r.name||r.id)}">${escapeHTML(r.name||r.id)}</b>${isProjectDefault?'<span class="runner-tag default">此项目默认</span>':isPersonalDefault?'<span class="runner-tag default">个人默认</span>':''}${previewHost?'<span class="runner-tag preview">预览主机</span>':''}${shared?'<span class="runner-tag">项目共享</span>':''}</div>
+          <div class="runner-card-name"><b title="${escapeHTML(r.name||r.id)}">${escapeHTML(r.name||r.id)}</b>${isProjectDefault?'<span class="runner-tag default">此项目默认</span>':isPersonalDefault?'<span class="runner-tag default">个人默认</span>':''}${previewHost?'<span class="runner-tag preview">预览主机</span>':''}${r.foreign?'<span class="runner-tag">他人绑定</span>':shared?'<span class="runner-tag">项目共享</span>':''}</div>
           <small>${escapeHTML(osLabel)} · ${escapeHTML(r.arch||'?')} · Runner ${escapeHTML(r.runnerVersion||'未知')}</small>
           ${runnerLoadHTML(r)}
         </div>

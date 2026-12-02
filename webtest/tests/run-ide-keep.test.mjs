@@ -42,3 +42,38 @@ test('re-rendering a run keeps the task IDE iframe attached', async (t) => {
   assert.equal(host.querySelector('[data-run-pane="workspace"]').hidden, true);
   assert.equal(host.querySelector('iframe[data-vscode-frame]'), frame);
 });
+
+// D19: the static frontend preview iframe stays attached across run re-renders too.
+test('re-rendering a run keeps the static preview iframe attached', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const run = {
+    id: 'run-pv', status: 'running', workflowId: 'flow-1', createdAt: '2026-11-18T08:00:00Z',
+    executionContext: { projectId: 'project-1' },
+    workflowSnapshot: { id: 'flow-1', name: 'Fix', preview: { enabled: true }, nodes: [{ id: 'a', name: 'Implement', type: 'agent' }, { id: 'b', name: 'Review', type: 'agent' }], edges: [] },
+    nodes: { a: { status: 'running' }, b: { status: 'pending' } },
+  };
+  app.evaluate(`
+    // Overview tab: opening the preview tab would start a fetch; the pane is
+    // rendered (hidden) either way.
+    state.runDetailTab='overview';state.selectedRun='run-pv';
+    state.runPreview={runId:'run-pv',loading:false,error:'',info:{status:'ready',fileCount:1},session:{url:'about:blank'}};
+    state.activeRun=${JSON.stringify(run)};
+    renderRunDetail(state.activeRun);
+  `);
+  const host = app.document.querySelector('#runDetail');
+  const frame = host.querySelector('iframe[data-preview-frame]');
+  assert.ok(frame, 'preview rendered');
+  const kept = app.evaluate(`(() => {
+    const frame=$('#runDetail iframe[data-preview-frame]'),context=frame.contentWindow;
+    state.activeRun={...state.activeRun,status:'waiting',nodes:{a:{status:'succeeded'},b:{status:'running'}}};
+    renderRunDetail(state.activeRun);
+    return $('#runDetail iframe[data-preview-frame]')===frame&&frame.contentWindow===context&&frame.isConnected;
+  })()`);
+  assert.equal(kept, true, 'run re-render did not reload the preview');
+  assert.equal(host.querySelectorAll('[data-run-pane="preview"]').length, 1);
+  assert.equal(host.querySelectorAll('[data-run-pane="eval"]').length, 1);
+  assert.match(host.querySelector('[data-run-node="b"]').textContent, /Review/);
+  assert.equal(host.querySelector('[data-run-pane="preview"]').hidden, true);
+  assert.equal(host.querySelector('[data-run-pane="overview"]').hidden, false);
+});

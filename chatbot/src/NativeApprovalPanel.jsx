@@ -57,10 +57,11 @@ function waitedSeconds(item, now) {
 // D6: every member of a shared conversation sees the card with the speaker's
 // name, and the call still runs in the speaker's CLI phase with the speaker's
 // credentials. Members other than viewers may answer; viewers only see it.
-// Self rounds carry no actorName, so the absence of a name means "你".
-export function approvalNote(item) {
-  const who = item.actorName || "你";
-  const own = !item.actorName;
+// The server names the speaker on every round (ActorName), so "你" is decided
+// by id like before the upstream card redesign (fork D6).
+export function approvalNote(item, userId) {
+  const own = userId != null ? item.actorId === userId : !item.actorName;
+  const who = item.actorName || "对方";
   let text = own
     ? "这一轮由你发起，这项操作会用你的凭据写入外部系统。"
     : `这一轮由 ${who} 发起，这项操作会用 ${who} 的凭据写入外部系统。`;
@@ -70,7 +71,7 @@ export function approvalNote(item) {
 
 // A paused external write, shown where the reply is. The data belongs to
 // useNativeApprovals so the status line and the tool rows agree with it.
-export default function NativeApprovalPanel({ approvals, onChange }) {
+export default function NativeApprovalPanel({ approvals, userId, onChange }) {
   const items = approvals?.items || [];
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -123,7 +124,7 @@ export default function NativeApprovalPanel({ approvals, onChange }) {
               <HarnessIcon name="warning" size={13} aria-hidden="true" />
               {risk}
             </p>
-            <p className="native-approval-note">{approvalNote(item)}</p>
+            <p className="native-approval-note">{approvalNote(item, userId)}</p>
             {readOnly ? null : (
               <div className="native-approval-actions">
                 <button

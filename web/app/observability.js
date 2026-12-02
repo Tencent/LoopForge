@@ -1274,7 +1274,7 @@ function obsBreakdownJump(i){
 }
 
 // ---------- Credits 去向 ----------
-const OBS_CREDIT_DIMS=[['sop','SOP'],['node','节点'],['project','项目']];
+const OBS_CREDIT_DIMS=[['sop','LOOP'],['node','节点'],['project','项目']];
 function obsCreditRowsFor(dim){
   const a=state.analytics||{};
   if(dim==='project')return (state.obsCrossProject?.projectUsage||a.projectUsage||[]).map(r=>({key:r.projectId,name:obsProjectName(r.projectId),credits:Number(r.credits||0)}));
@@ -1301,7 +1301,7 @@ function obsCreditsBreakdownCard(){
   },200);
   const cumulative=obsTrendGrain()!=='all';
   const center=rows.length?`<div class="obs-bd-center"><b>${formatCredits(total)}</b><span>${cumulative?'累计':''}Credits</span></div>`:'';
-  return obsCard('credits',lfT('Credits 去向','Where credits go'),lfT('订阅计量 · 不折算金额；按 LOOP、节点、项目拆分','Subscription meter · not priced; split by SOP, node and project'),'',`<div class="obs-bd-dims">${dims}</div><div class="obs-bd"><div class="obs-bd-ring">${chart}${center}</div><div class="obs-bd-legend">${legend}</div></div>`,{expand:true});
+  return obsCard('credits',lfT('Credits 去向','Where credits go'),lfT('订阅计量 · 不折算金额；按 LOOP、节点、项目拆分','Subscription meter · not priced; split by LOOP, node and project'),'',`<div class="obs-bd-dims">${dims}</div><div class="obs-bd"><div class="obs-bd-ring">${chart}${center}</div><div class="obs-bd-legend">${legend}</div></div>`,{expand:true});
 }
 
 // ---------- 质量 ----------

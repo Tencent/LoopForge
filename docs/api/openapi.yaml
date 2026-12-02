@@ -971,7 +971,7 @@ paths:
     get:
       tags: [Assistant]
       operationId: listConversationPreviewEnvironments
-      description: Compose preview environments of a conversation, those it deployed plus, when it is bound to a requirement, the requirement's (shared with its SOP runs). Anyone who may read the conversation may list them; adminPassword follows the run and requirement lists (project readers only) and is never returned to platform tools.
+      description: Compose preview environments of a conversation, those it deployed plus, when it is bound to a requirement, the requirement's (shared with its LOOP runs). Anyone who may read the conversation may list them; adminPassword follows the run and requirement lists (project readers only) and is never returned to platform tools.
       responses:
         "200":
           $ref: "#/components/responses/PreviewEnvironmentList"
@@ -984,7 +984,7 @@ paths:
     post:
       tags: [Assistant]
       operationId: deployConversationPreviewEnvironments
-      description: "Publish compose previews from the conversation's workspace. A borrowed SOP workspace with bound repositories is committed and pushed first (default commit message); otherwise each project repository cloned in the workspace is deployed from the branch the clone has checked out, when the remote tip of that branch equals the checked-out commit; a clone on the default branch (the remote HEAD, else the registered one) or a detached HEAD falls back to the pushed remote branch whose tip is a local branch head. Several candidates answer 422 with code branch_choice and choices [{repositoryId, name, branches}], one entry per ambiguous repository; resend with body.branches ({repositoryId: branch}), or body.branch when one branch fits all. The scan, commit and push run under the conversation workspace lease; 409 workspace_busy while another turn or a save holds it. Repositories whose pushed commit has no compose file are skipped. The environments are claimed and returned as deploying at once; the deploy (2-7 minutes) finishes in the background. Environment id: the requirement's when the conversation is bound to one (same URL as its SOP), else the conversation's. Requires project write access or being the conversation's creator (a borrowed SOP workspace always needs project write access); runs with the requester's Git credentials. Unbound environments are torn down when the conversation is deleted or archived and 72 hours after their last deploy."
+      description: "Publish compose previews from the conversation's workspace. A borrowed LOOP workspace with bound repositories is committed and pushed first (default commit message); otherwise each project repository cloned in the workspace is deployed from the branch the clone has checked out, when the remote tip of that branch equals the checked-out commit; a clone on the default branch (the remote HEAD, else the registered one) or a detached HEAD falls back to the pushed remote branch whose tip is a local branch head. Several candidates answer 422 with code branch_choice and choices [{repositoryId, name, branches}], one entry per ambiguous repository; resend with body.branches ({repositoryId: branch}), or body.branch when one branch fits all. The scan, commit and push run under the conversation workspace lease; 409 workspace_busy while another turn or a save holds it. Repositories whose pushed commit has no compose file are skipped. The environments are claimed and returned as deploying at once; the deploy (2-7 minutes) finishes in the background. Environment id: the requirement's when the conversation is bound to one (same URL as its LOOP), else the conversation's. Requires project write access or being the conversation's creator (a borrowed LOOP workspace always needs project write access); runs with the requester's Git credentials. Unbound environments are torn down when the conversation is deleted or archived and 72 hours after their last deploy."
       requestBody:
         required: false
         content:
@@ -1021,7 +1021,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: No workspace yet, an SOP task conversation, the workspace lease is held elsewhere (code workspace_busy), or the environment is being deployed or torn down by another operation
+          description: No workspace yet, a LOOP task conversation, the workspace lease is held elsewhere (code workspace_busy), or the environment is being deployed or torn down by another operation
         "422":
           description: Nothing could be deployed (no pushed branch, no compose file, push failed); error, skipped and errors explain why
         "503":
@@ -3335,8 +3335,8 @@ paths:
     get:
       tags: [Workflows]
       operationId: getWorkflowVerifyGate
-      summary: Whether the SOP's test gate finds .loopforge/verify on the target branches
-      description: Read-only. `gate` is true when a role of the SOP has the `loopforge-verify` command gate. Each repository of the requirement (`issueId`) or of the project (`projectId`, else the SOP's project) reports `configured`, `missing` or `unknown`; GitHub repositories are checked on their main branch, others and failed checks are `unknown`.
+      summary: Whether the LOOP's test gate finds .loopforge/verify on the target branches
+      description: Read-only. `gate` is true when a role of the LOOP has the `loopforge-verify` command gate. Each repository of the requirement (`issueId`) or of the project (`projectId`, else the LOOP's project) reports `configured`, `missing` or `unknown`; GitHub repositories are checked on their main branch, others and failed checks are `unknown`.
       parameters:
         - {name: issueId, in: query, schema: {type: string}}
         - {name: projectId, in: query, schema: {type: string}}
@@ -7071,7 +7071,7 @@ components:
         costReportedCny: {type: number, description: 'Recognized amount, including recognized parts of incompletely priced runs'}
         costCoveragePct: {type: number}
         costUnknownRuns: {type: integer}
-        totalCredits: {type: number, description: 'Subscription credits (Kiro CLI) in the filtered window, SOP runs plus conversation workspaces. Never priced, not part of any cost or coverage field. Omitted when zero.'}
+        totalCredits: {type: number, description: 'Subscription credits (Kiro CLI) in the filtered window, LOOP runs plus conversation workspaces. Never priced, not part of any cost or coverage field. Omitted when zero.'}
         conversationCredits: {type: number, description: 'Share of totalCredits used by conversation workspaces. Omitted when zero. Trend points (credits, conversationCredits), breakdowns (workflows, nodes, agents, executors, models, categories, issueSources: credits), projectUsage, runTraces, activity sessionUsage/collaborativeUsage and requirement snapshot lanes/overall carry a credits field the same way.'}
     AnalyticsDeliveryMR:
       type: object

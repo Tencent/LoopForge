@@ -129,6 +129,11 @@ func (a sopExecutorAccess) configured(kind string) bool {
 // hasCredential accepts a personal key, the platform's shared CodeBuddy Key,
 // or account login on the run's machine.
 func (a sopExecutorAccess) hasCredential(kind string) bool {
+	if !a.usesRunner && domain.MachineLoginCLI(kind) {
+		// Fork: Kiro CLI has no key; on the platform it is configured by the
+		// server's kiro-cli login (configured() follows the same rule).
+		return runtime.KiroLoginAvailable()
+	}
 	if a.runner.SupportsProvider(kind) && a.runnerLogin(kind) {
 		return true
 	}

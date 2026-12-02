@@ -50,6 +50,17 @@ fetch('/api/auth/setup')
     render();
   });
 
+// Fork: after login go back to the same-origin page that sent the user here
+// (a Bot binding link). The URL parser decides the origin, so tabs, newlines,
+// backslashes and protocol-relative forms cannot point elsewhere.
+function loginReturnTarget(back, origin) {
+  if (!back) return '/';
+  try {
+    const target = new URL(back, origin);
+    return target.origin === origin ? target.href : '/';
+  } catch { return '/'; }
+}
+
 $('loginForm').onsubmit = async event => {
   event.preventDefault();
   const form = event.currentTarget, button = $('loginSubmit'), error = $('loginError');
@@ -67,9 +78,6 @@ $('loginForm').onsubmit = async event => {
     });
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || t('操作失败', 'Request failed'));
-    // Fork: go back to a same-origin page that sent the user here (Bot binding).
-    const back = new URLSearchParams(location.search).get('return_url') || '';
-    const local = back.startsWith(location.origin + '/') || /^\/(?![\/\\])/.test(back);
-    location.replace(local ? back : '/');
+    location.replace(loginReturnTarget(new URLSearchParams(location.search).get('return_url'), location.origin));
   } catch (err) { error.textContent = err.message; button.disabled = false; }
 };
