@@ -26,6 +26,8 @@ type userRow struct {
 	DeptID       int        `gorm:"column:dept_id"`
 	DeptName     string     `gorm:"column:dept_name;size:128"`
 	PlatformRole string     `gorm:"column:platform_role;size:32"`
+	DisabledAt   *time.Time `gorm:"column:disabled_at"`
+	DisabledBy   string     `gorm:"column:disabled_by;size:64;not null;default:''"`
 	Created      *time.Time `gorm:"column:created_at"`
 	Updated      *time.Time `gorm:"column:updated_at"`
 }
