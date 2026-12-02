@@ -125,6 +125,18 @@ var assistantCredentialRules = append([]assistantCredentialRule{
 		"到 LoopForge「个人配置 → Git SSH 密钥」为该主机添加无口令私钥，同一主机的仓库自动共用",
 		"请管理员信任仓库的 SSH 主机，然后重试",
 	}},
+	// These two rules must come before gitToken: a GitHubAccountError appends
+	// the raw git failure, which gitToken would otherwise claim first.
+	{"gitHttpCredentials", "GitHub 账号", regexp.MustCompile(`GitHub 账号 .{1,80} 授权已过期|未连接可用的 GitHub 账号`), "", []string{
+		"到 LoopForge「个人配置 → Git 访问令牌」连接或重新连接该仓库要用的 GitHub 账号",
+		"如需为某个仓库单独指定账号，打开项目仓库卡片的「我的账号」并保存",
+		"回到运行重试失败节点",
+	}},
+	{"gitHttpCredentials", "GitHub 账号", regexp.MustCompile(`GitHub 账号 .{1,80} 无权访问 [\w.-]+/[\w.-]+`), "", []string{
+		"确认该账号已加入仓库所在组织或被添加为协作者，令牌包含 Contents 与 Pull requests 权限",
+		"打开项目仓库卡片的「我的账号」，为这个仓库换一个有权限的账号",
+		"回到运行重试失败节点",
+	}},
 	{"gitToken", "GitHub Git Token", regexp.MustCompile(`(?i)Git Token|工蜂[^。\n]{0,12}令牌|could not read Username|Authentication failed|HTTP Basic: Access denied|terminal prompts disabled|requested URL returned error: 40[13]`), "https://github.com/settings/tokens", []string{
 		"打开 GitHub「Settings → Developer settings → Personal access tokens」新建令牌",
 		"为目标仓库授予 Contents 和 Pull requests 的读写权限，创建后立即复制 token",
@@ -145,6 +157,40 @@ func agentCLICredentialRules() []assistantCredentialRule {
 		})
 	}
 	return rules
+}
+
+// assistantCredentialFixFor prefers the node's recorded credentialIssue: it
+// names the page to open without guessing from the failure text.
+func assistantCredentialFixFor(text string, issue *domain.CredentialIssue, owner string) *assistantCredentialFix {
+	if fix := assistantCredentialProblem(text, owner); fix != nil && issue == nil {
+		return fix
+	}
+	if issue == nil {
+		return nil
+	}
+	switch issue.Code {
+	case domain.GitAccountNoAccess:
+		if issue.RepositoryID != "" && issue.ProjectID != "" {
+			return &assistantCredentialFix{
+				Field: "githubRepoAccount", Label: "我的 GitHub 账号", Owner: owner,
+				Settings: "项目设置 → 仓库 → 我的账号",
+				Steps: []string{
+					"打开该仓库卡片的「我的账号」",
+					"换成对该仓库有权限的账号并保存；保存时会检查仓库访问",
+					"回到运行重试失败节点",
+				},
+			}
+		}
+	}
+	return &assistantCredentialFix{
+		Field: "gitHttpCredentials", Label: "GitHub 账号", Owner: owner,
+		Settings: "个人配置 → Git 访问令牌",
+		Steps: []string{
+			"到 LoopForge「个人配置 → Git 访问令牌」连接或重新连接这个仓库要用的 GitHub 账号",
+			"如需为某个仓库单独指定账号，打开项目仓库卡片的「我的账号」并保存",
+			"回到运行重试失败节点",
+		},
+	}
 }
 
 // assistantCredentialProblem mirrors credentialHint in chatbot/src/credentials.js.
@@ -335,7 +381,7 @@ func assistantRunProblems(run domain.Run, owner string, limit int) []assistantRu
 			if reason == "" {
 				reason = "节点失败但没有记录错误，请用 runs_logs_list 查看执行日志"
 			}
-			out = append(out, assistantRunProblem{NodeID: id, NodeName: name, Kind: "failed", Reason: truncateRunes(reason, limit), Credential: assistantCredentialProblem(reason, owner)})
+			out = append(out, assistantRunProblem{NodeID: id, NodeName: name, Kind: "failed", Reason: truncateRunes(reason, limit), Credential: assistantCredentialFixFor(reason, node.CredentialIssue, owner)})
 		case "waiting_approval":
 			reason := ""
 			if gate := node.GateResult; gate != nil {

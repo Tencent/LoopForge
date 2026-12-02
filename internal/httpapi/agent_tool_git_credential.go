@@ -38,6 +38,7 @@ func (h *agentToolGateway) gitCredential(ctx context.Context, s *AgentToolSessio
 	var req struct {
 		Protocol string `json:"protocol"`
 		Host     string `json:"host"`
+		Path     string `json:"path"`
 		Caller   string `json:"caller"`
 	}
 	if len(raw) > 4<<10 || json.Unmarshal(raw, &req) != nil {
@@ -51,8 +52,9 @@ func (h *agentToolGateway) gitCredential(ctx context.Context, s *AgentToolSessio
 	}
 	outcome := "granted"
 	host, valid := gitwork.GitCredentialScope(req.Protocol, req.Host)
+	repoPath := cleanGitHubRepositoryPath(req.Path)
 	defer func() {
-		log.Printf("git credential %s: session=%s speaker=%d host=%q caller=%s", outcome, s.ChatSessionID, s.UserID, req.Host, caller)
+		log.Printf("git credential %s: session=%s speaker=%d host=%q repo=%q caller=%s", outcome, s.ChatSessionID, s.UserID, req.Host, repoPath, caller)
 	}()
 	switch {
 	case s.RuntimeMode != domain.AssistantModeWorkspace || h.repo == nil:
@@ -68,8 +70,17 @@ func (h *agentToolGateway) gitCredential(ctx context.Context, s *AgentToolSessio
 		outcome = "refused (HTTP credentials are for Git)"
 		return gitCredentialResult{}
 	}
-	cred, ok := h.repo.GitHTTPCredentialForHost(ctx, s.UserID, host)
-	if (!ok || cred.Token == "") && caller == "git" {
+	var cred domain.GitHTTPCredentialSecret
+	var ok bool
+	if host == domain.GitRepositoryHostGitHub && repoPath != "" {
+		// The speaker's account choice for exactly this repository.
+		cred, _, ok = h.repo.GitHTTPCredentialForRepository(ctx, s.UserID, "https://"+host+"/"+repoPath)
+	} else {
+		cred, ok = h.repo.GitHTTPCredentialForHost(ctx, s.UserID, host)
+	}
+	// A GitHub repository never falls back to the project-shared token: the
+	// operation uses the member's own account or stops.
+	if (!ok || cred.Token == "") && caller == "git" && host != domain.GitRepositoryHostGitHub {
 		if shared, found := h.repo.ProjectGitCredentialForEndpoint(ctx, s.ProjectID, s.UserID, host); found {
 			cred = domain.GitHTTPCredentialSecret{GitHTTPCredential: shared.GitHTTPCredential, Token: shared.Token}
 			ok = true
@@ -77,6 +88,9 @@ func (h *agentToolGateway) gitCredential(ctx context.Context, s *AgentToolSessio
 	}
 	if !ok || cred.Token == "" {
 		outcome = "not configured"
+		if host == domain.GitRepositoryHostGitHub && repoPath != "" {
+			s.noteGitAccountIssue(domain.GitAccountNoAccount, host, repoPath)
+		}
 		return gitCredentialResult{}
 	}
 	result := gitCredentialResult{Username: cred.GitUsername(), Password: cred.Token, Platform: cred.Platform}
@@ -85,6 +99,60 @@ func (h *agentToolGateway) gitCredential(ctx context.Context, s *AgentToolSessio
 		result.PasswordExpiryUTC = cred.ExpiresAt.Unix()
 	}
 	return result
+}
+
+// cleanGitHubRepositoryPath lowercases the owner/repo Git reports and drops a
+// trailing .git and slashes.
+func cleanGitHubRepositoryPath(path string) string {
+	return domain.NormalizeGitHubRepoPath(path)
+}
+
+// gitAccountIssue is one GitHub repository the turn could not reach.
+type gitAccountIssue struct {
+	code     string
+	host     string
+	repoPath string
+}
+
+func (s *AgentToolSession) noteGitAccountIssue(code, host, repoPath string) {
+	if s == nil || repoPath == "" {
+		return
+	}
+	log.Printf("git account issue: session=%s speaker=%d code=%s repo=%s/%s", s.ChatSessionID, s.UserID, code, host, repoPath)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, existing := range s.gitAccountIssues {
+		if existing.repoPath == repoPath && existing.code == code {
+			return
+		}
+	}
+	if len(s.gitAccountIssues) >= 10 {
+		return
+	}
+	s.gitAccountIssues = append(s.gitAccountIssues, gitAccountIssue{code: code, host: host, repoPath: repoPath})
+}
+
+// gitAccountIssueNote is the reply line that tells the speaker why a Git
+// operation in this turn had no account, and where to fix it.
+func (s *AgentToolSession) gitAccountIssueNote() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.gitAccountIssues) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(s.gitAccountIssues))
+	for _, issue := range s.gitAccountIssues {
+		switch issue.code {
+		case domain.GitAccountExpired:
+			parts = append(parts, fmt.Sprintf("GitHub 账号授权已过期，无法访问 %s，请到「个人配置 → Git 访问令牌」重新连接", issue.repoPath))
+		default:
+			parts = append(parts, fmt.Sprintf("你未连接可用的 GitHub 账号，无法访问 %s，请到「个人配置 → Git 访问令牌」连接或在仓库的「我的账号」中选择", issue.repoPath))
+		}
+	}
+	return "本次对话的 Git 操作未完成：" + strings.Join(parts, "；") + "。"
 }
 
 func (s *AgentToolSession) rememberGitCredential(host, platform, username, token string) {

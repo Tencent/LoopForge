@@ -197,11 +197,16 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	e.ResolveGitCommitIdentity = func(ctx context.Context, _ int64, cred domain.GitHTTPCredentialSecret) (string, string) {
 		return resolveGitCommitIdentity(ctx, s, cred)
 	}
+	e.ClassifyGitHubAccountFailure = func(ctx context.Context, cred domain.GitHTTPCredentialSecret, repoPath string, write bool) string {
+		return classifyGitHubAccountFailure(ctx, cred, repoPath, write, gitHTTPVerifyClient(s.PlatformGitHTTPSAddresses))
+	}
 	api.catalog.notifications = api.notifications
 	api.schedule.notifications = api.notifications
 	if syncSvc != nil {
 		e.MergeIntoBranch = syncSvc.EnsureAndMergeBranchMR
+		e.MergeIntoBranchAs = syncSvc.EnsureAndMergeBranchMRAs
 		e.FindBranchMR = syncSvc.FindBranchMR
+		e.FindBranchMRAs = syncSvc.FindBranchMRAs
 		e.FindBranchMRsInto = syncSvc.FindBranchMRsInto
 	}
 	// Wake long-polling CLI runners the moment the engine queues a task.
@@ -331,6 +336,8 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.DELETE("/api/users/:id/git-http-credentials/:credID", api.users.gitHTTPCredentials)
 	g.POST("/api/users/:id/git-http-credentials/:credID/activate", api.users.gitHTTPCredentials)
 	g.POST("/api/users/:id/git-http-credentials/:credID/verify", api.users.verifyGitHTTPCredential)
+	g.GET("/api/users/:id/git-repository-accounts", api.users.gitRepositoryAccounts)
+	g.PUT("/api/users/:id/git-repository-accounts", api.users.gitRepositoryAccounts)
 	g.POST("/api/users/:id/cli-models/probe", api.users.probeCLIModels)
 	g.Any("/api/users/:id", func(c *gin.Context) {
 		c.JSON(http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})

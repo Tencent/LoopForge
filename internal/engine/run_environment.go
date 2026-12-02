@@ -233,8 +233,12 @@ func (e *Engine) resolveRunCredentials(run domain.Run) runtime.RunCredentials {
 	identity := e.resolveGitIdentityForRun(run, credentials.GitHTTPCredentials)
 	credentials.GitUserName = identity.name
 	credentials.GitUserEmail = identity.email
+	credentials.GitRepositoryIdentities = e.repositoryGitIdentities(run, credentials.GitHTTPCredentials)
+	githubToken, githubAmbiguous := runGitHubMCPCredential(run, credentials.GitHTTPCredentials)
 	scriptAssets, _, _ := runtime.PrepareMCPServers(e.resolveRunScriptMCPAssets(run), runtime.MCPTarget{
 		GitHTTPCredentials: credentials.GitHTTPCredentials,
+		GitHubToken:        githubToken,
+		GitHubAmbiguous:    githubAmbiguous,
 		ExtraCredentials:   credentials.Extra,
 	})
 	credentials.MCPServers = scriptAssets.MCPServers

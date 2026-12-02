@@ -76,7 +76,12 @@ type RunCredentials struct {
 	GitHTTPCredentials map[string]domain.GitHTTPExecutionCredential `json:",omitempty"`
 	GitUserName        string
 	GitUserEmail       string
-	MCPServers         []domain.MCPServerDefinition
+	// GitRepositoryIdentities maps a repository credential key
+	// ("github.com/owner/repo") to {name, email}: the commit author the
+	// account chosen for that repository reports. A workspace writes them as
+	// conditional git config so each repository commits as its own account.
+	GitRepositoryIdentities map[string][2]string `json:",omitempty"`
+	MCPServers              []domain.MCPServerDefinition
 	// Extra carries deployment-registered credentials (see
 	// RegisterExtraCredentialSource). Like GitSSHKeys it lives only on the
 	// in-memory sandbox handle and is never serialized into domain objects,

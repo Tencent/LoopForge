@@ -435,6 +435,17 @@ The flow requests the OAuth `repo` scope so private cloning, pushes, Issues and 
 
 GitHub Issue import and PR status synchronization use the project owner's Git token. Git operations and the optional GitHub MCP integration use the responsible user's token. Public reads may work without a token; private repositories and writes require repository access. GitHub MCP must be installed explicitly and sends credentials only to its official HTTPS endpoint.
 
+### Per-repository GitHub accounts
+
+A member can connect several GitHub accounts and choose, per GitHub repository, which one the platform uses on their behalf (`我的账号` on the repository card, `GET/PUT /api/users/{id}/git-repository-accounts`). The choice is keyed by `github.com/owner/repo` in `user_git_repository_accounts`, so one repository bound to several projects is chosen once. A repository without a record follows the member's current `github.com` account.
+
+After upgrading:
+
+- Apply `migrations/053_git_repository_accounts.sql` (Compose: `docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge loopforge' < migrations/053_git_repository_accounts.sql`). Startup AutoMigrate also creates the table.
+- Project-shared Git credentials are no longer used for `github.com`: clone, push, PR and Issue operations use the member's own account or stop with a reminder. Existing `github.com` shared credentials are kept on disk but ignored, so a rollback restores the old behaviour.
+- A run whose GitHub repositories use an account other than the member's current one requires Runner 0.13.5 or newer, because the sandbox helper must forward the repository path to the credential relay. Runs that only use the current account keep working on older runners.
+- Commit authors are now taken from each repository's chosen account; when GitHub does not report an email, the platform login with `@users.noreply.loopforge.invalid` is used. Conversation workspaces write per-repository `includeIf` identities, which needs Git 2.36 or newer on the execution side.
+
 Git commits created by the platform use the responsible local account name and a non-deliverable `@users.noreply.loopforge.invalid` email. A local account does not establish a corporate email or a verified GitHub identity.
 
 ### Migrating existing GitHub credentials

@@ -986,6 +986,9 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 		if note := toolSession.gitScrubNote(); note != "" {
 			reply.Message = trimAssistantReplyText(reply.Message + "\n\n" + note)
 		}
+		if note := toolSession.gitAccountIssueNote(); note != "" {
+			reply.Message = trimAssistantReplyText(reply.Message + "\n\n" + note)
+		}
 		{
 			stored := append([]assistantMessage{}, req.Messages...)
 			var runIDs []string

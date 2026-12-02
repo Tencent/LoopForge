@@ -131,8 +131,12 @@ type AgentToolSession struct {
 	// gitHosts maps each endpoint a Git token was handed out for this turn
 	// onto its platform, for the end-of-turn PR scan. gitScrubbed names the
 	// credentials the agent wrote by hand that were removed after its CLI.
-	gitHosts          map[string]string
-	gitScrubbed       []string
+	gitHosts    map[string]string
+	gitScrubbed []string
+	// gitAccountIssues names GitHub repositories this turn could not reach
+	// because the speaker has no usable account for them. The reply mentions
+	// each once.
+	gitAccountIssues  []gitAccountIssue
 	nativePhaseClosed atomic.Bool
 	closed            atomic.Bool
 	committed         atomic.Bool

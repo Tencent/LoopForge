@@ -21,6 +21,13 @@ type GitHTTPCredentialStore interface {
 	GitHTTPCredentialForHost(ctx context.Context, userID int64, host string) (domain.GitHTTPCredentialSecret, bool)
 }
 
+// GitHubRepositoryCredentialStore resolves the account a member chose for one
+// repository. A store that implements it is preferred for GitHub operations so
+// they use the actor's choice instead of the host's current account.
+type GitHubRepositoryCredentialStore interface {
+	GitHTTPCredentialForRepository(ctx context.Context, userID int64, remote string) (domain.GitHTTPCredentialSecret, domain.GitAccountSource, bool)
+}
+
 // refreshExternalDelivery refreshes a GitHub Enterprise PR or GitLab MR with
 // the Git HTTP credential of the user who registered it. Without one the row
 // is left as is: ok is false and there is no error.
@@ -41,7 +48,17 @@ func (s *Service) refreshExternalDelivery(store MRDeliveryStore, row domain.MRDe
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cred, found := creds.GitHTTPCredentialForHost(ctx, row.RegisteredBy, host)
+	var cred domain.GitHTTPCredentialSecret
+	var found bool
+	if platform == domain.GitPlatformGitHub && host == domain.GitRepositoryHostGitHub {
+		if repos, ok := s.projectAuth.(GitHubRepositoryCredentialStore); ok {
+			cred, _, found = repos.GitHTTPCredentialForRepository(ctx, row.RegisteredBy, "https://github.com/"+path)
+		} else {
+			cred, found = creds.GitHTTPCredentialForHost(ctx, row.RegisteredBy, host)
+		}
+	} else {
+		cred, found = creds.GitHTTPCredentialForHost(ctx, row.RegisteredBy, host)
+	}
 	if !found || cred.Token == "" || cred.Platform != platform {
 		return false, nil
 	}

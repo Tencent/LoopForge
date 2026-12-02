@@ -26,8 +26,15 @@ func (s *Service) MergeSourceBranchMR(project, sourceBranch string) (string, err
 // only merges an already-open MR for the source (no create). Same source and
 // target is a no-op.
 func (s *Service) EnsureAndMergeBranchMR(project, sourceBranch, targetBranch, title, description string) (string, error) {
+	return s.EnsureAndMergeBranchMRAs(0, project, sourceBranch, targetBranch, title, description)
+}
+
+// EnsureAndMergeBranchMRAs merges with the actor's chosen account for the
+// repository. actorUserID 0 keeps the legacy behaviour of using the first
+// project that binds the repository.
+func (s *Service) EnsureAndMergeBranchMRAs(actorUserID int64, project, sourceBranch, targetBranch, title, description string) (string, error) {
 	if strings.HasPrefix(project, "github:") {
-		return s.githubMergeBranch(project, sourceBranch, targetBranch, title, description)
+		return s.githubMergeBranchAs(project, sourceBranch, targetBranch, title, description, actorUserID)
 	}
 	project = strings.TrimSpace(project)
 	src := strings.TrimSpace(sourceBranch)
@@ -138,8 +145,13 @@ type gongfengListedMR struct {
 // newest non-closed one, else the newest closed one. It is the authoritative
 // MR of a run repository; agents' MR links in artifacts are only a fallback.
 func (s *Service) FindBranchMR(project, sourceBranch string) (domain.DeliveryMR, bool, error) {
+	return s.FindBranchMRAs(0, project, sourceBranch)
+}
+
+// FindBranchMRAs resolves the delivery MR as the given actor's chosen account.
+func (s *Service) FindBranchMRAs(actorUserID int64, project, sourceBranch string) (domain.DeliveryMR, bool, error) {
 	if strings.HasPrefix(project, "github:") {
-		return s.githubFindBranch(project, sourceBranch)
+		return s.githubFindBranchAs(project, sourceBranch, actorUserID)
 	}
 	project = strings.TrimSpace(project)
 	src := strings.TrimSpace(sourceBranch)
@@ -191,7 +203,15 @@ func (s *Service) FindBranchMRsInto(q domain.BranchMRQuery) ([]domain.DeliveryMR
 		return nil, nil
 	}
 	if strings.HasPrefix(project, "github:") {
-		g, identity, err := s.githubClientForRun(project, q.ProjectID, q.GitToken)
+		// GitHub reads as the run's responsible member, else as the Owner of
+		// the run's project. q.GitToken is no longer used.
+		actor := q.ResponsibleUserID
+		if actor <= 0 && s.projectAuth != nil && strings.TrimSpace(q.ProjectID) != "" {
+			if p, found := s.projectAuth.Project(q.ProjectID); found {
+				actor = p.OwnerID
+			}
+		}
+		g, identity, err := s.githubClientAs(project, actor)
 		if err != nil {
 			return nil, err
 		}

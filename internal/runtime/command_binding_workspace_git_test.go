@@ -327,3 +327,50 @@ func TestBindGitWorkspaceIgnoresInheritedCommitIdentity(t *testing.T) {
 		t.Fatalf("the control plane's commit identity reached the workspace:\n%s", out)
 	}
 }
+
+// github.com asks Git to send the repository path, and each repository's
+// account supplies a conditional commit identity.
+func TestBindWorkspaceGitEnablesGitHubUseHTTPPath(t *testing.T) {
+	provideDockerHelperFixture(t)
+	workspace := filepath.Join(t.TempDir(), "workspace")
+	if err := os.Mkdir(workspace, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sb := &dockerSandbox{workspace: workspace}
+	env := map[string]string{SessionGatewayEnv: "http://relay.invalid/mcp"}
+	credentials := RunCredentials{
+		GitHTTPHosts:            map[string]string{"github.com": "github"},
+		GitUserName:             "Current User",
+		GitUserEmail:            "current@example.test",
+		GitRepositoryIdentities: map[string][2]string{"github.com/acme/api": {"Alice", "alice@example.test"}},
+	}
+	if err := bindWorkspaceGitEnvironment(t.Context(), sb, workspace, env, credentials); err != nil {
+		t.Fatal(err)
+	}
+	if env["GIT_CONFIG_COUNT"] != "3" || env["GIT_CONFIG_KEY_2"] != "credential.https://github.com.useHttpPath" || env["GIT_CONFIG_VALUE_2"] != "true" {
+		t.Fatalf("useHttpPath config = %q %q %q", env["GIT_CONFIG_COUNT"], env["GIT_CONFIG_KEY_2"], env["GIT_CONFIG_VALUE_2"])
+	}
+	raw, err := os.ReadFile(filepath.Join(workspace, ".agentflow", "runtime", "gitconfig-system"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := string(raw)
+	if !strings.Contains(config, `[includeIf "hasconfig:remote.*.url:https://github.com/acme/api.git"]`) {
+		t.Fatalf("repository identity include = %q", config)
+	}
+	identityFile, err := os.ReadFile(filepath.Join(workspace, ".agentflow", "runtime", "gitconfig-user-0"))
+	if err != nil || !strings.Contains(string(identityFile), "alice@example.test") {
+		t.Fatalf("repository identity file = %q (%v)", identityFile, err)
+	}
+	if !strings.Contains(config, `email = "current@example.test"`) {
+		t.Fatalf("default identity missing = %q", config)
+	}
+
+	env = map[string]string{SessionGatewayEnv: "http://relay.invalid/mcp"}
+	if err := bindWorkspaceGitEnvironment(t.Context(), sb, workspace, env, RunCredentials{GitHTTPHosts: map[string]string{"gitlab.example.org": "gitlab"}}); err != nil {
+		t.Fatal(err)
+	}
+	if env["GIT_CONFIG_COUNT"] != "2" || env["GIT_CONFIG_KEY_2"] != "" {
+		t.Fatalf("useHttpPath must stay github-only: %q %q", env["GIT_CONFIG_COUNT"], env["GIT_CONFIG_KEY_2"])
+	}
+}

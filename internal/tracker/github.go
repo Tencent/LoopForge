@@ -21,68 +21,98 @@ type githubClient struct {
 	http              *http.Client
 }
 
-func (s *Service) githubClient(project string) (*githubClient, error) {
+// githubClientAs authenticates as the given actor's account for exactly this
+// repository. It never uses the project Owner's token or a project-shared one:
+// a GitHub operation runs as the member whose choice says so, or stops.
+// userID 0 resolves the first project that binds the repository (legacy
+// callers without a run).
+func (s *Service) githubClientAs(project string, userID int64) (*githubClient, string, error) {
 	path := strings.TrimPrefix(project, "github:")
 	info, ok := domain.ParseRepositoryURL("https://github.com/" + path)
 	if !ok || info.Project != project {
-		return nil, fmt.Errorf("invalid GitHub repository")
+		return nil, "", fmt.Errorf("invalid GitHub repository")
 	}
-	var token string
-	if s.projectAuth != nil {
-		for _, repo := range s.projectAuth.Repositories() {
-			if repo.Provider != "github" || repo.GongfengProjectID != project {
-				continue
-			}
-			if p, found := s.projectAuth.Project(repo.ProjectID); found {
-				token = s.githubTokenForUser(p.OwnerID)
-			}
-			break
+	if userID <= 0 {
+		userID = s.githubActorForProject(project)
+	}
+	credential, found := s.githubRepositoryCredential(project, userID)
+	if !found || strings.TrimSpace(credential.Token) == "" {
+		return nil, "", &domain.GitHubAccountError{
+			Code: domain.GitAccountNoAccount, Host: domain.GitRepositoryHostGitHub, RepoPath: path,
 		}
+	}
+	identity := "运行责任人该仓库的 GitHub 账号"
+	if name := strings.TrimSpace(credential.Name); name != "" {
+		identity = "GitHub 账号 " + name
 	}
 	base := s.githubAPIBase
 	if base == "" {
 		base = "https://api.github.com"
 	}
-	return &githubClient{base: base, path: path, token: token, http: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	return &githubClient{base: base, path: path, token: credential.Token, http: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}}, identity, nil
 }
 
-// githubClientForRun authenticates as the run did: its push token when set,
-// else the Owner of the run's project when that project binds the repository.
-// It also names the identity it chose. Issue imports pass the importing
-// project and no token.
-func (s *Service) githubClientForRun(project, localProjectID, gitToken string) (*githubClient, string, error) {
-	g, err := s.githubClient(project)
-	if err != nil {
-		return nil, "", err
+// githubRepositoryCredential resolves the member's account for the repository,
+// preferring the per-repository choice and otherwise the current github.com
+// account.
+func (s *Service) githubRepositoryCredential(project string, userID int64) (domain.GitHTTPCredentialSecret, bool) {
+	if s == nil || userID <= 0 || s.projectAuth == nil {
+		return domain.GitHTTPCredentialSecret{}, false
 	}
-	if token := strings.TrimSpace(gitToken); token != "" {
-		g.token = token
-		return g, "本轮责任人的 Git Token", nil
+	remote := "https://github.com/" + strings.TrimPrefix(project, "github:")
+	if stores, ok := s.projectAuth.(GitHubRepositoryCredentialStore); ok {
+		credential, _, found := stores.GitHTTPCredentialForRepository(context.Background(), userID, remote)
+		if found && strings.TrimSpace(credential.Token) != "" {
+			return credential, true
+		}
+		return domain.GitHTTPCredentialSecret{}, false
 	}
-	local := strings.TrimSpace(localProjectID)
-	if s.projectAuth == nil || local == "" {
-		return g, "首个绑定该仓库的项目 Owner 的 Git Token", nil
+	if stores, ok := s.projectAuth.(GitHTTPCredentialStore); ok {
+		credential, found := stores.GitHTTPCredentialForHost(context.Background(), userID, domain.GitRepositoryHostGitHub)
+		if found && strings.TrimSpace(credential.Token) != "" {
+			return credential, true
+		}
+	}
+	return domain.GitHTTPCredentialSecret{}, false
+}
+
+// githubActorForProject is the Owner of the first project that binds the
+// repository: the actor for background work without a run.
+func (s *Service) githubActorForProject(project string) int64 {
+	if s == nil || s.projectAuth == nil {
+		return 0
 	}
 	for _, repo := range s.projectAuth.Repositories() {
-		if repo.Provider != "github" || repo.GongfengProjectID != project || repo.ProjectID != local {
+		if repo.Provider != "github" || repo.GongfengProjectID != project {
 			continue
 		}
-		g.token = ""
-		if p, found := s.projectAuth.Project(local); found {
-			g.token = s.githubTokenForUser(p.OwnerID)
+		if p, found := s.projectAuth.Project(repo.ProjectID); found {
+			return p.OwnerID
 		}
-		return g, "项目 " + local + " Owner 的 Git Token", nil
 	}
-	return g, "首个绑定该仓库的项目 Owner 的 Git Token", nil
+	return 0
 }
 
-func (s *Service) githubTokenForUser(userID int64) string {
-	if credentials, ok := s.projectAuth.(GitHTTPCredentialStore); ok {
-		if credential, ok := credentials.GitHTTPCredentialForHost(context.Background(), userID, "github.com"); ok {
-			return credential.Token
+// githubClient keeps the older call sites working: the first project binding
+// the repository supplies the actor.
+func (s *Service) githubClient(project string) (*githubClient, error) {
+	g, _, err := s.githubClientAs(project, 0)
+	return g, err
+}
+
+// githubClientForProject imports as the local project's Owner, using that
+// member's account choice for the repository.
+func (s *Service) githubClientForProject(project, localProjectID string) (*githubClient, string, error) {
+	actor := int64(0)
+	if s.projectAuth != nil && strings.TrimSpace(localProjectID) != "" {
+		if p, found := s.projectAuth.Project(localProjectID); found {
+			actor = p.OwnerID
 		}
 	}
-	return ""
+	if actor <= 0 {
+		actor = s.githubActorForProject(project)
+	}
+	return s.githubClientAs(project, actor)
 }
 
 func (g *githubClient) request(method, suffix string, input, output any) error {
@@ -200,7 +230,13 @@ func githubPullsInto(pulls []githubPull, project, branch, target string) []domai
 }
 
 func (s *Service) githubFindBranch(project, branch string) (domain.DeliveryMR, bool, error) {
-	g, err := s.githubClient(project)
+	return s.githubFindBranchAs(project, branch, 0)
+}
+
+// githubFindBranchAs reads the repository's pull requests as the actor's
+// chosen account.
+func (s *Service) githubFindBranchAs(project, branch string, actorUserID int64) (domain.DeliveryMR, bool, error) {
+	g, _, err := s.githubClientAs(project, actorUserID)
 	if err != nil {
 		return domain.DeliveryMR{}, false, err
 	}
@@ -212,13 +248,19 @@ func (s *Service) githubFindBranch(project, branch string) (domain.DeliveryMR, b
 }
 
 func (s *Service) githubMergeBranch(project, branch, target, title, description string) (string, error) {
+	return s.githubMergeBranchAs(project, branch, target, title, description, 0)
+}
+
+// githubMergeBranchAs merges with the actor's chosen account for the
+// repository.
+func (s *Service) githubMergeBranchAs(project, branch, target, title, description string, actorUserID int64) (string, error) {
 	if branch == "" {
 		return "", fmt.Errorf("source branch is required")
 	}
 	if branch == target {
 		return "", nil
 	}
-	g, err := s.githubClient(project)
+	g, _, err := s.githubClientAs(project, actorUserID)
 	if err != nil {
 		return "", err
 	}
@@ -258,7 +300,7 @@ func (s *Service) githubMergeBranch(project, branch, target, title, description 
 // issues for projects whose Owner has no access, and break the import of
 // projects whose Owner does.
 func (s *Service) pullGitHubIssues(store IssueStoreAdapter, repo domain.Repository) (int, error) {
-	g, _, err := s.githubClientForRun(repo.GongfengProjectID, repo.ProjectID, "")
+	g, _, err := s.githubClientForProject(repo.GongfengProjectID, repo.ProjectID)
 	if err != nil {
 		return 0, err
 	}
@@ -310,8 +352,11 @@ func (s *Service) pullGitHubIssues(store IssueStoreAdapter, repo domain.Reposito
 
 func githubBodyHash(body string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(body))) }
 
-func (s *Service) refreshGitHubDelivery(store MRDeliveryStore, project string, number int) error {
-	g, err := s.githubClient(project)
+// refreshGitHubDelivery refreshes a PR with the account its registrant chose
+// for the repository. A row without a registrant keeps refreshing read-only
+// with the project Owner's current account.
+func (s *Service) refreshGitHubDelivery(store MRDeliveryStore, project string, number int, actorUserID int64) error {
+	g, _, err := s.githubClientAs(project, actorUserID)
 	if err != nil {
 		return err
 	}

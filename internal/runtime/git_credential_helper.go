@@ -97,7 +97,7 @@ func gitCredentialMain(args []string, in io.Reader, out, errOut io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	reply, err := requestGitCredential(ctx, protocol, attrs["host"], "git")
+	reply, err := requestGitCredential(ctx, protocol, attrs["host"], attrs["path"], "git")
 	if err != nil {
 		fmt.Fprintln(errOut, "agentflow: "+err.Error())
 		return 0
@@ -127,17 +127,29 @@ func readGitCredentialAttrs(in io.Reader) map[string]string {
 	return attrs
 }
 
+// cleanGitCredentialPath normalizes the repository path Git reports in a
+// credential request: no leading slash, no trailing .git, lowercase (GitHub
+// owner/repo is case-insensitive).
+func cleanGitCredentialPath(path string) string {
+	p := strings.ToLower(strings.TrimSpace(path))
+	p = strings.Trim(p, "/")
+	p = strings.TrimSuffix(p, ".git")
+	return strings.Trim(p, "/")
+}
+
 // requestGitCredential asks the turn's gateway for one host's credential
 // through the session relay. The relay is local or adjacent to the sandbox,
-// so the request never goes through a proxy.
-func requestGitCredential(ctx context.Context, protocol, host, caller string) (gitCredentialReply, error) {
+// so the request never goes through a proxy. path is the repository path Git
+// reports for github.com (useHttpPath), letting the relay answer with the
+// account chosen for that repository.
+func requestGitCredential(ctx context.Context, protocol, host, path, caller string) (gitCredentialReply, error) {
 	gateway := strings.TrimSpace(os.Getenv(SessionGatewayEnv))
 	if gateway == "" {
 		return gitCredentialReply{}, errors.New("not running in a LoopForge workspace turn")
 	}
 	body, _ := json.Marshal(map[string]any{
 		"jsonrpc": "2.0", "id": 1, "method": gitCredentialMethod,
-		"params": map[string]string{"protocol": protocol, "host": host, "caller": caller},
+		"params": map[string]string{"protocol": protocol, "host": host, "path": cleanGitCredentialPath(path), "caller": caller},
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, gateway, bytes.NewReader(body))
 	if err != nil {
@@ -187,7 +199,7 @@ func cliShimMain(args []string) int {
 	env := os.Environ()
 	if host := cliShimHost(name, rest, os.Getenv, originRemote); host != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		reply, err := requestGitCredential(ctx, "https", host, name)
+		reply, err := requestGitCredential(ctx, "https", host, cliShimRepo(name, rest, os.Getenv, originRemote), name)
 		cancel()
 		switch {
 		case err != nil:
@@ -245,6 +257,59 @@ func cliShimHost(name string, args []string, getenv func(string) string, origin 
 		return host
 	}
 	return fallback
+}
+
+// cliShimRepo names the repository gh or glab is about to act on: the CLI's
+// repository variable, then a --repo flag, then the current repository's
+// origin. An empty result (for example "gh api /user") asks the relay for the
+// host's current account.
+func cliShimRepo(name string, args []string, getenv func(string) string, origin func() string) string {
+	vars := []string{"GH_REPO"}
+	if name == "glab" {
+		vars = []string{"GITLAB_REPO", "GL_REPO"}
+	}
+	for _, key := range vars {
+		if repo := cliRepoPath(getenv(key)); repo != "" {
+			return repo
+		}
+	}
+	if value := cliFlagValue(args, "--repo", "-R"); value != "" {
+		if repo := cliRepoPath(value); repo != "" {
+			return repo
+		}
+	}
+	return cliRepoPath(origin())
+}
+
+// cliRepoPath reads owner/repo from "OWNER/REPO", "HOST/OWNER/REPO", a
+// repository URL or an scp-style remote.
+func cliRepoPath(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if strings.Contains(raw, "://") {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return ""
+		}
+		return cliRepoPathSegments(u.Path)
+	}
+	if _, path, ok := strings.Cut(raw, ":"); ok && !strings.Contains(path, "://") && strings.Contains(raw, "@") {
+		return cliRepoPathSegments(path)
+	}
+	return cliRepoPathSegments(raw)
+}
+
+func cliRepoPathSegments(raw string) string {
+	parts := strings.Split(strings.Trim(raw, "/"), "/")
+	if len(parts) >= 3 && (strings.Contains(parts[0], ".") || strings.HasPrefix(parts[0], "[")) {
+		parts = parts[1:]
+	}
+	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
+		return ""
+	}
+	return cleanGitCredentialPath(parts[0] + "/" + parts[1])
 }
 
 func cliHostScope(raw string) string {

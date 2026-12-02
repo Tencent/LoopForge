@@ -14,6 +14,14 @@ type MCPTarget struct {
 	// absolute URL the engine resolved.
 	ServerURL          string
 	GitHTTPCredentials map[string]domain.GitHTTPExecutionCredential
+	// GitHubToken is the single account every GitHub repository of this run
+	// resolves to. When empty the github.com host entry is used, matching the
+	// behaviour of servers that predate per-repository accounts.
+	GitHubToken string
+	// GitHubAmbiguous reports that the run's GitHub repositories resolve to
+	// different accounts. A single-token GitHub MCP cannot serve them all, so
+	// GitHub MCP servers are skipped with a warning.
+	GitHubAmbiguous bool
 	// ExtraCredentials carries the responsible user's platform-managed
 	// credentials (RunCredentials.Extra) for MCP servers authenticated with
 	// AuthType "credential".
@@ -32,17 +40,22 @@ type MCPTarget struct {
 // returned warnings name servers that had to be dropped.
 func PrepareMCPServers(assets domain.AgentAssetBundle, target MCPTarget) (domain.AgentAssetBundle, []string, error) {
 	var warnings []string
-	githubToken := ""
+	githubToken := strings.TrimSpace(target.GitHubToken)
 	githubCredential := target.GitHTTPCredentials["github.com"]
-	if !githubCredential.ProjectShared {
+	if githubToken == "" && !githubCredential.ProjectShared {
 		githubToken = githubCredential.Token
 	}
-	if (target.SSHRepositoriesOnly || githubCredential.ProjectShared) && githubToken == "" {
+	skipGitHub := target.GitHubAmbiguous || ((target.SSHRepositoriesOnly || githubCredential.ProjectShared) && githubToken == "")
+	if skipGitHub {
 		servers := assets.MCPServers
 		assets.MCPServers = nil
 		for _, server := range servers {
 			if server.AuthType == "github-token" {
-				warnings = append(warnings, "未配置个人 GitHub Token，已跳过 "+server.ID)
+				if target.GitHubAmbiguous {
+					warnings = append(warnings, "本次运行的 GitHub 仓库指定了不同账号，已跳过 "+server.ID+"，请用 gh 操作 PR 和 Issue")
+				} else {
+					warnings = append(warnings, "未配置个人 GitHub Token，已跳过 "+server.ID)
+				}
 				continue
 			}
 			assets.MCPServers = append(assets.MCPServers, server)

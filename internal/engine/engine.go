@@ -54,10 +54,16 @@ type Engine struct {
 	// the engine falls back to a direct push (local/dev without Gongfeng).
 	// The default branch is never an automatic merge target.
 	MergeIntoBranch func(projectID, sourceBranch, targetBranch, title, description string) (string, error)
+	// MergeIntoBranchAs is MergeIntoBranch executed as the responsible member,
+	// so GitHub uses that member's account for the repository. When nil the
+	// caller falls back to MergeIntoBranch.
+	MergeIntoBranchAs func(actorUserID int64, projectID, sourceBranch, targetBranch, title, description string) (string, error)
 
 	// FindBranchMR resolves the Gongfeng MR whose source is a run repository's
 	// work branch. Nil (local/dev) falls back to MR links in run artifacts.
 	FindBranchMR func(projectID, sourceBranch string) (domain.DeliveryMR, bool, error)
+	// FindBranchMRAs is FindBranchMR executed as the responsible member.
+	FindBranchMRAs func(actorUserID int64, projectID, sourceBranch string) (domain.DeliveryMR, bool, error)
 
 	// FindBranchMRsInto lists the MRs from a work branch into one target
 	// branch with their head commits, for mode=mr gates. Nil cannot verify.
@@ -101,6 +107,9 @@ type Engine struct {
 	SelectSOPSandbox             func(context.Context, SOPSandboxSelection) string
 	GenerateSOPWorkBranch        func(context.Context, SOPWorkBranchRequest) (string, error)
 	ResolveGitCommitIdentity     func(ctx context.Context, userID int64, cred domain.GitHTTPCredentialSecret) (name, email string)
+	// ClassifyGitHubAccountFailure names why a GitHub account could not be
+	// used (domain.GitAccount*). It runs only after an operation failed.
+	ClassifyGitHubAccountFailure func(ctx context.Context, cred domain.GitHTTPCredentialSecret, repoPath string, write bool) string
 	maintenanceOnce              sync.Once
 }
 

@@ -128,7 +128,7 @@ func (s *Service) syncMRDeliveryStates(store MRDeliveryStore) {
 				}
 				continue
 			}
-			if err := s.refreshGitHubDelivery(store, row.MRProject, row.MRIID); err != nil {
+			if err := s.refreshGitHubDelivery(store, row.MRProject, row.MRIID, row.RegisteredBy); err != nil {
 				log.Printf("GitHub delivery refresh: %v", err)
 			} else {
 				updated++

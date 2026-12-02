@@ -63,6 +63,14 @@ func httpCredentialForCommand(ctx context.Context, args []string) (credential HT
 		return HTTPCredential{}, domain.GitHTTPEndpoint{}, nil
 	}
 	credential = credentials[endpoint.Scope()]
+	// A GitHub remote may name the account chosen for exactly that
+	// repository. The host entry stays the fallback for repositories without
+	// a choice, so the same map serves both.
+	if host, repoPath, ok := domain.GitHubRepositoryKey(u.String()); ok {
+		if repositoryCredential, found := credentials[domain.GitRepositoryCredentialKey(host, repoPath)]; found {
+			credential = repositoryCredential
+		}
+	}
 	if credential.Username == "" {
 		credential.Username = "x-access-token"
 	}

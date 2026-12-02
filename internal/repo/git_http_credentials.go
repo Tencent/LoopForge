@@ -34,10 +34,17 @@ func (row gitHTTPCredentialRow) secret() domain.GitHTTPCredentialSecret {
 	if row.HTTPHost != "" {
 		host = row.HTTPHost
 	}
+	authKind := domain.GitAuthKindToken
+	switch {
+	case row.ID == domain.ManagedGitHTTPCredentialID:
+		authKind = domain.GitAuthKindManaged
+	case strings.TrimSpace(row.OAuthAccount) != "":
+		authKind = domain.GitAuthKindOAuth
+	}
 	return domain.GitHTTPCredentialSecret{
 		GitHTTPCredential: domain.GitHTTPCredential{
 			ID: row.ID, Name: row.Name, Platform: row.Platform, Host: host,
-			Username: row.Username, Active: row.Active},
+			Username: row.Username, Active: row.Active, AuthKind: authKind},
 		Token: row.Token,
 	}
 }
@@ -84,7 +91,7 @@ func managedGitHTTPCredential(user domain.User) (domain.GitHTTPCredentialSecret,
 // Tokens are never read into the description.
 func (r *UsersRepo) GitHTTPCredentials(userID int64) ([]domain.GitHTTPCredential, error) {
 	var rows []gitHTTPCredentialRow
-	err := r.DB.Select("id", "name", "platform", "host", "http_host", "username", "active_for_host").
+	err := r.DB.Select("id", "name", "platform", "host", "http_host", "username", "active_for_host", "github_oauth_account").
 		Where("user_id = ?", userID).Order(gitHTTPAccountOrder).Find(&rows).Error
 	if err != nil {
 		return nil, err
@@ -290,6 +297,13 @@ func (r *UsersRepo) DeleteGitHTTPCredential(userID int64, id string) error {
 		return ErrGitHTTPCredentialManaged
 	}
 	return r.withGitHTTPAccountLock(userID, func(tx *gorm.DB) error {
+		// Repositories that chose this account follow the current account
+		// again. The choice rows and the account leave in one transaction, so
+		// no row can point at a deleted account.
+		if err := tx.Where("user_id = ? AND credential_id = ?", userID, id).
+			Delete(&gitRepositoryAccountRow{}).Error; err != nil {
+			return err
+		}
 		return tx.Where("user_id = ? AND id = ?", userID, id).Delete(&gitHTTPCredentialRow{}).Error
 	})
 }

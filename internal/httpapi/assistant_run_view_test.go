@@ -132,3 +132,39 @@ func TestAssistantCredentialProblemPointsCodeBuddyAtEveryKeyPage(t *testing.T) {
 		}
 	}
 }
+
+// The GitHub account rules must win over the generic Git Token rule, and a
+// recorded credentialIssue picks the page without guessing.
+func TestAssistantCredentialProblemGitHubAccountRules(t *testing.T) {
+	raw := "repository checkout: fatal: Authentication failed"
+	for _, text := range []string{
+		"GitHub 账号 GitHub · alice 授权已过期，请重新连接。原始错误：" + raw,
+		"运行责任人未连接可用的 GitHub 账号，无法访问 acme/api。原始错误：" + raw,
+	} {
+		fix := assistantCredentialProblem(text, "alice")
+		if fix == nil || fix.Field != "gitHttpCredentials" {
+			t.Fatalf("%q -> %+v", text, fix)
+		}
+	}
+	noAccess := assistantCredentialProblem("GitHub 账号 GitHub · alice 无权访问 acme/api。原始错误："+raw, "alice")
+	if noAccess == nil || noAccess.Field != "gitHttpCredentials" {
+		t.Fatalf("no_access text -> %+v", noAccess)
+	}
+	repoFix := assistantCredentialFixFor("boom", &domain.CredentialIssue{
+		Code: domain.GitAccountNoAccess, Host: "github.com", RepoPath: "acme/api",
+		RepositoryID: "repo-8d1c", ProjectID: "proj-42",
+	}, "alice")
+	if repoFix == nil || repoFix.Field != "githubRepoAccount" || repoFix.Settings != "项目设置 → 仓库 → 我的账号" {
+		t.Fatalf("repository issue -> %+v", repoFix)
+	}
+	personalFix := assistantCredentialFixFor("boom", &domain.CredentialIssue{
+		Code: domain.GitAccountExpired, Host: "github.com", RepoPath: "acme/api",
+	}, "alice")
+	if personalFix == nil || personalFix.Field != "gitHttpCredentials" {
+		t.Fatalf("expired issue -> %+v", personalFix)
+	}
+	// No issue: the existing regex path still answers.
+	if fix := assistantCredentialFixFor("fatal: could not read Username for 'https://github.com'", nil, ""); fix == nil || fix.Field != "gitToken" {
+		t.Fatalf("regex fallback -> %+v", fix)
+	}
+}

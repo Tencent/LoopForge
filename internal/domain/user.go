@@ -109,7 +109,17 @@ type GitHTTPCredential struct {
 	Username string `json:"username,omitempty"`
 	Managed  bool   `json:"managed,omitempty"`
 	Active   bool   `json:"active,omitempty"` // The effective account for this endpoint.
+	// AuthKind says how the account was connected: "oauth", "token" or
+	// "managed". Older servers omit it and clients treat it as "token".
+	AuthKind string `json:"authKind,omitempty"`
 }
+
+// Values of GitHTTPCredential.AuthKind.
+const (
+	GitAuthKindOAuth   = "oauth"
+	GitAuthKindToken   = "token"
+	GitAuthKindManaged = "managed"
+)
 
 // GitUsername is the Basic-auth user Git sends with the token.
 func (c GitHTTPCredential) GitUsername() string {

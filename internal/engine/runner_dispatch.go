@@ -150,6 +150,33 @@ func runnerRepositoryCapabilityError(runner domain.Runner, repositories []domain
 	return nil
 }
 
+// requireRunnerGitHubRepositoryAccounts refuses an execution machine that
+// cannot honour a per-repository GitHub account. A run whose GitHub
+// repositories all use the current account keeps working on older runners.
+func (e *Engine) requireRunnerGitHubRepositoryAccounts(runnerID string, userID int64, repositories []domain.RepositoryContext) error {
+	if runnerID == "" || e == nil || e.repo == nil || userID <= 0 {
+		return nil
+	}
+	runner, _ := e.repo.Runner(runnerID)
+	if runner.SupportsGitHubRepositoryAccounts() {
+		return nil
+	}
+	current, _ := e.repo.GitHTTPCredentialForHost(context.Background(), userID, domain.GitRepositoryHostGitHub)
+	for _, repository := range repositories {
+		if _, _, github := domain.GitHubRepositoryKey(repository.CloneURL); !github {
+			continue
+		}
+		selected, source, found := e.repo.GitHTTPCredentialForRepository(context.Background(), userID, repository.CloneURL)
+		if !found || source != domain.GitAccountSourceSelected {
+			continue
+		}
+		if current.ID != selected.ID || current.Token != selected.Token {
+			return errors.New(domain.RunnerGitHubRepositoryAccountsUpgradeMessage)
+		}
+	}
+	return nil
+}
+
 func (e *Engine) requireRunnerSandboxVersion(runnerID string, profile domain.SandboxProfile) error {
 	if runnerID == "" || !profile.Privileged && !profile.HasCPUMemoryLimits() {
 		return nil
@@ -287,6 +314,7 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 		}
 	}
 	bindRunnerRepositories(invocation, run, sb.credentialSnapshot().GitUserName, sb.credentialSnapshot().GitUserEmail)
+	e.applyRepositoryGitIdentities(invocation, run, sb.credentialSnapshot().GitHTTPCredentials)
 	if nr := run.Nodes[node.ID]; domain.IsPreviewBuildNode(node.ID) && nr != nil {
 		invocation.RepositoryPreview = run.RepositoryPreviewBuild(nr.Attempt)
 	}
@@ -474,6 +502,9 @@ func shellSingleQuote(value string) string {
 // its workspace-local Git index flags.
 func (e *Engine) dispatchRunnerScript(ctx context.Context, runnerID string, run domain.Run, nodeID, workspace, language, script, artifactDirectory string, artifacts []domain.ArtifactContract, sb *runEnvironment, gitToken, gitUserName, gitUserEmail string, assets domain.AgentAssetBundle, sink runtime.EventSink) (string, error) {
 	if err := e.requireRunnerRepositoryCapabilities(runnerID, run.RepositoryContexts()); err != nil {
+		return "", err
+	}
+	if err := e.requireRunnerGitHubRepositoryAccounts(runnerID, run.ExecutionContext.ResponsibleUserID, run.RepositoryContexts()); err != nil {
 		return "", err
 	}
 	if err := e.requireRunnerProvider(runnerID, "terminal"); err != nil {

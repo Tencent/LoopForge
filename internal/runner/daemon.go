@@ -844,7 +844,7 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) ex
 		if len(servers) == 0 {
 			servers = task.Invocation.Assets.MCPServers
 		}
-		bound, _, _ := runtime.PrepareMCPServers(domain.AgentAssetBundle{MCPServers: servers, MCPFiles: task.Invocation.Assets.MCPFiles}, d.mcpTarget(false, task.Invocation.GitHTTPCredentials))
+		bound, _, _ := runtime.PrepareMCPServers(domain.AgentAssetBundle{MCPServers: servers, MCPFiles: task.Invocation.Assets.MCPFiles}, d.mcpTargetForInvocation(false, task.Invocation))
 		if err := runtime.ProvisionMCPAssets(ctx, sandbox, workspace, bound, nil); err != nil {
 			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("provision MCP: %v", err)}
 		}
@@ -884,6 +884,19 @@ func (d *Daemon) mcpTarget(requireCredentials bool, hostCredentials ...map[strin
 		credentials = hostCredentials[0]
 	}
 	return runtime.MCPTarget{ServerURL: d.cfg.ServerURL, GitHTTPCredentials: credentials, RequireCredentials: requireCredentials}
+}
+
+// mcpTargetForInvocation also decides which single GitHub account the run's
+// MCP servers may bind: the account every GitHub repository resolves to, or
+// none (with a warning) when they resolve to different accounts.
+func (d *Daemon) mcpTargetForInvocation(requireCredentials bool, inv *domain.RunnerInvocation) runtime.MCPTarget {
+	target := d.mcpTarget(requireCredentials, inv.GitHTTPCredentials)
+	var remotes []string
+	for _, repository := range inv.Repositories {
+		remotes = append(remotes, repository.CloneURL)
+	}
+	target.GitHubToken, target.GitHubAmbiguous = domain.GitHubMCPCredential(inv.GitHTTPCredentials, remotes)
+	return target
 }
 
 // executeInvocation runs a workflow Agent node locally: it materializes the
@@ -967,7 +980,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 	if task.Sandbox != nil {
 		driver = task.Sandbox.Profile.Driver
 	}
-	target := d.mcpTarget(true, inv.GitHTTPCredentials)
+	target := d.mcpTargetForInvocation(true, inv)
 	sshRepoCount := len(inv.GitSSHRemotes())
 	target.SSHRepositoriesOnly = sshRepoCount > 0 && sshRepoCount == max(len(inv.Repositories), 1)
 	boundAssets, _, err := runtime.PrepareMCPServers(inv.Assets, target)
@@ -1089,7 +1102,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 		if len(servers) == 0 {
 			servers = boundAssets.MCPServers
 		} else {
-			gateAssets, _, _ := runtime.PrepareMCPServers(domain.AgentAssetBundle{MCPServers: servers}, d.mcpTarget(false, inv.GitHTTPCredentials))
+			gateAssets, _, _ := runtime.PrepareMCPServers(domain.AgentAssetBundle{MCPServers: servers}, d.mcpTargetForInvocation(false, inv))
 			servers = gateAssets.MCPServers
 		}
 		mcpEnv, mcpErr := runtime.ScriptMCPEnvironment(ctx, sandbox, workspace, servers)
@@ -1309,11 +1322,25 @@ func checkoutInvocationRepositories(ctx context.Context, workspace string, inv *
 		if err := gitwork.RecordBaselineContext(ctx, target, repo.Ref); err != nil {
 			return err
 		}
-		if err := configureRepositoryGitIdentity(ctx, target, inv.GitUserName, inv.GitUserEmail); err != nil {
+		if err := configureRepositoryGitIdentity(ctx, target, repositoryGitUserName(repo, inv), repositoryGitUserEmail(repo, inv)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func repositoryGitUserName(repository domain.RunnerRepository, inv *domain.RunnerInvocation) string {
+	if name := strings.TrimSpace(repository.GitUserName); name != "" {
+		return name
+	}
+	return inv.GitUserName
+}
+
+func repositoryGitUserEmail(repository domain.RunnerRepository, inv *domain.RunnerInvocation) string {
+	if email := strings.TrimSpace(repository.GitUserEmail); email != "" {
+		return email
+	}
+	return inv.GitUserEmail
 }
 
 func configureRepositoryGitIdentity(ctx context.Context, workspace, name, email string) error {

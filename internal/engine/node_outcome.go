@@ -63,6 +63,13 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 		}
 		previousStatus := nr.Status
 		nr.Error = err.Error()
+		// A retry or a later attempt starts without a stale reminder; a node
+		// that failed on a GitHub account problem records the reason again.
+		nr.CredentialIssue = nil
+		var accountErr *domain.GitHubAccountError
+		if errors.As(err, &accountErr) {
+			nr.CredentialIssue = accountErr.Issue()
+		}
 		nr.RecoveryState = domain.RunRecoveryForError(err)
 		nr.FinishedAt = time.Now().UTC()
 		reworkBudget := node.RejectTo != "" && r.Nodes[node.RejectTo] != nil && r.Nodes[node.RejectTo].ReworkCount >= max(1, node.MaxReworks)

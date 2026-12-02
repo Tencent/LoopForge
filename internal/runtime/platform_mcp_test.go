@@ -56,3 +56,26 @@ func TestPrepareMCPServersGitHubCredentialPolicy(t *testing.T) {
 		t.Fatalf("strict bind = %#v, %v", got.MCPServers, err)
 	}
 }
+
+// A run whose GitHub repositories resolve to different accounts skips the
+// single-token GitHub MCP servers and says why.
+func TestPrepareMCPServersSkipsAmbiguousGitHub(t *testing.T) {
+	assets := domain.AgentAssetBundle{MCPServers: []domain.MCPServerDefinition{
+		{ID: "github", Name: "GitHub", AuthType: "github-token", URL: "https://api.githubcopilot.com/mcp/"},
+		{ID: "other", Name: "Other", URL: "https://other.example/mcp"},
+	}}
+	got, warnings, err := PrepareMCPServers(assets, MCPTarget{GitHubAmbiguous: true, RequireCredentials: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.MCPServers) != 1 || got.MCPServers[0].ID != "other" {
+		t.Fatalf("servers = %#v", got.MCPServers)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "不同账号") || !strings.Contains(warnings[0], "github") {
+		t.Fatalf("warnings = %v", warnings)
+	}
+	got, _, err = PrepareMCPServers(assets, MCPTarget{GitHubToken: "ghp_single", RequireCredentials: true})
+	if err != nil || got.MCPServers[0].Headers["Authorization"] != "Bearer ghp_single" {
+		t.Fatalf("single account bind = %#v, %v", got.MCPServers, err)
+	}
+}

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -45,7 +46,9 @@ func withRunGitCredentials(ctx context.Context, credentials runtime.RunCredentia
 }
 
 // RunGitHTTPCredentials resolves the caller's and project's available HTTPS
-// credentials for the frozen repositories of this execution.
+// credentials for the frozen repositories of this execution. Each GitHub
+// repository also gets a repository key, holding the account the responsible
+// member chose for it, so the relay can answer per repository.
 func RunGitHTTPCredentials(ctx context.Context, store *repo.Store, run domain.Run, userID int64) map[string]domain.GitHTTPExecutionCredential {
 	if run.ExecutionContext.IsEvolutionReplay() {
 		return nil
@@ -60,7 +63,35 @@ func RunGitHTTPCredentials(ctx context.Context, store *repo.Store, run domain.Ru
 	for _, repository := range run.RepositoryContexts() {
 		remotes = append(remotes, repository.CloneURL)
 	}
-	return store.ExecutionGitHTTPCredentials(ctx, projectID, userID, remotes)
+	return withRepositoryGitCredentials(ctx, store, userID, remotes, store.ExecutionGitHTTPCredentials(ctx, projectID, userID, remotes))
+}
+
+// withRepositoryGitCredentials adds one map entry per GitHub repository,
+// holding the account its actor chose. The entry is written even when it
+// equals the current account, so the snapshot is deterministic.
+func withRepositoryGitCredentials(ctx context.Context, store *repo.Store, userID int64, remotes []string, credentials map[string]domain.GitHTTPExecutionCredential) map[string]domain.GitHTTPExecutionCredential {
+	if store == nil || userID <= 0 {
+		return credentials
+	}
+	if credentials == nil {
+		credentials = map[string]domain.GitHTTPExecutionCredential{}
+	}
+	for _, remote := range remotes {
+		host, repoPath, ok := domain.GitHubRepositoryKey(remote)
+		if !ok {
+			continue
+		}
+		secret, _, found := store.GitHTTPCredentialForRepository(ctx, userID, remote)
+		if !found || secret.Token == "" {
+			continue
+		}
+		credentials[domain.GitRepositoryCredentialKey(host, repoPath)] = domain.GitHTTPExecutionCredential{
+			GitHTTPCredential: secret.GitHTTPCredential,
+			Token:             secret.Token,
+			ExpiresAt:         secret.ExpiresAt,
+		}
+	}
+	return credentials
 }
 
 func sshRepositoryURLs(repositories []domain.RepositoryContext) []string {
@@ -119,6 +150,18 @@ func (e *Engine) resolveGitIdentityForRun(run domain.Run, creds map[string]domai
 		store = e.repo
 	}
 	fallback := resolveGitIdentity(store, run.ExecutionContext.ResponsibleUserID)
+	// A GitHub repository commits as the account chosen for it, never as
+	// another host's account. The first such repository also supplies the
+	// run-level default; per-repository identities override it.
+	for _, rc := range run.RepositoryContexts() {
+		if _, _, github := domain.GitHubRepositoryKey(rc.CloneURL); !github {
+			continue
+		}
+		if identity := e.resolveRepositoryGitIdentity(run.ExecutionContext.ResponsibleUserID, rc.CloneURL, creds); identity.email != "" {
+			return identity
+		}
+		break
+	}
 	if fallback == (gitIdentity{}) || len(creds) == 0 || e == nil || e.ResolveGitCommitIdentity == nil {
 		return fallback
 	}
@@ -227,6 +270,149 @@ func explainGitAuthFailure(err error, tokenConfigured bool) error {
 		return fmt.Errorf("运行责任人未配置 Git Token，无法拉取仓库。%s。原始错误：%w", gitTokenFixHint, err)
 	}
 	return fmt.Errorf("运行责任人的 Git Token 无效、已过期或权限不足，无法拉取仓库。%s；并确认责任人对该仓库有权限。原始错误：%w", gitTokenFixHint, err)
+}
+
+// resolveRepositoryGitIdentity is the commit author for one repository. For a
+// GitHub repository it uses only the account that repository resolves to; a
+// missing identity falls back to the platform login, never to another account
+// or another host's identity.
+func (e *Engine) resolveRepositoryGitIdentity(userID int64, remote string, creds map[string]domain.GitHTTPExecutionCredential) gitIdentity {
+	var store *repo.Store
+	if e != nil {
+		store = e.repo
+	}
+	fallback := resolveGitIdentity(store, userID)
+	host, repoPath, github := domain.GitHubRepositoryKey(remote)
+	if !github || e == nil || e.ResolveGitCommitIdentity == nil {
+		return fallback
+	}
+	credential, found := domain.LookupGitHTTPCredential(creds, host, repoPath)
+	if !found || credential.ProjectShared {
+		return fallback
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	name, email := e.ResolveGitCommitIdentity(ctx, userID, domain.GitHTTPCredentialSecret{
+		GitHTTPCredential: credential.GitHTTPCredential, Token: credential.Token, ExpiresAt: credential.ExpiresAt,
+	})
+	if email = strings.TrimSpace(email); email == "" {
+		return fallback
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = fallback.name
+	}
+	return gitIdentity{name: name, email: email}
+}
+
+// explainRepositoryAuthFailure stops a failed checkout or push with the reason
+// the actor's GitHub account could not be used. GitHub operations never fall
+// back to another account: the error is classified once, after the failure.
+func (e *Engine) explainRepositoryAuthFailure(ctx context.Context, err error, run domain.Run, rc domain.RepositoryContext, creds map[string]domain.GitHTTPExecutionCredential, write bool) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "GitHub 账号") || strings.Contains(msg, "未连接可用的 GitHub 账号") {
+		return err
+	}
+	if !gitCommandFailure.MatchString(msg) || !gitAuthFailure.MatchString(msg) {
+		return err
+	}
+	host, repoPath, github := domain.GitHubRepositoryKey(rc.CloneURL)
+	if !github {
+		return explainGitAuthFailure(err, len(creds) > 0)
+	}
+	credential, found := domain.LookupGitHTTPCredential(creds, host, repoPath)
+	issue := &domain.GitHubAccountError{
+		Host:         host,
+		RepoPath:     repoPath,
+		RepositoryID: rc.RepositoryID,
+		ProjectID:    run.ExecutionContext.ProjectID,
+		Err:          err,
+	}
+	if !found {
+		issue.Code = domain.GitAccountNoAccount
+		return issue
+	}
+	issue.Account = credential.Name
+	if e != nil && e.ClassifyGitHubAccountFailure != nil {
+		code := e.ClassifyGitHubAccountFailure(ctx, domain.GitHTTPCredentialSecret{
+			GitHTTPCredential: credential.GitHTTPCredential, Token: credential.Token, ExpiresAt: credential.ExpiresAt,
+		}, repoPath, write)
+		switch code {
+		case domain.GitAccountExpired, domain.GitAccountNoAccess, domain.GitAccountNoAccount:
+			issue.Code = code
+			return issue
+		}
+	}
+	return explainGitAuthFailure(err, true)
+}
+
+// repositoryGitIdentities resolves the commit author of every GitHub
+// repository of a run, keyed by its repository credential key.
+func (e *Engine) repositoryGitIdentities(run domain.Run, creds map[string]domain.GitHTTPExecutionCredential) map[string][2]string {
+	var out map[string][2]string
+	for _, rc := range run.RepositoryContexts() {
+		host, repoPath, github := domain.GitHubRepositoryKey(rc.CloneURL)
+		if !github {
+			continue
+		}
+		identity := e.resolveRepositoryGitIdentity(run.ExecutionContext.ResponsibleUserID, rc.CloneURL, creds)
+		if identity.name == "" || identity.email == "" {
+			continue
+		}
+		if out == nil {
+			out = map[string][2]string{}
+		}
+		out[domain.GitRepositoryCredentialKey(host, repoPath)] = [2]string{identity.name, identity.email}
+	}
+	return out
+}
+
+// applyRepositoryGitIdentities stamps each dispatched repository with the
+// commit author of the account that repository resolves to. Older runners
+// ignore the fields and keep the invocation-level identity.
+func (e *Engine) applyRepositoryGitIdentities(invocation *domain.RunnerInvocation, run domain.Run, creds map[string]domain.GitHTTPExecutionCredential) {
+	if invocation == nil || run.ExecutionContext.IsEvolutionReplay() {
+		return
+	}
+	for i := range invocation.Repositories {
+		repository := &invocation.Repositories[i]
+		identity := e.resolveRepositoryGitIdentity(run.ExecutionContext.ResponsibleUserID, repository.CloneURL, creds)
+		if identity.email == "" {
+			continue
+		}
+		repository.GitUserName = identity.name
+		repository.GitUserEmail = identity.email
+	}
+}
+
+// runGitHubMCPCredential is the single account a run's GitHub MCP servers may
+// bind, or ambiguous when its repositories resolve to different accounts.
+func runGitHubMCPCredential(run domain.Run, creds map[string]domain.GitHTTPExecutionCredential) (string, bool) {
+	var remotes []string
+	for _, rc := range run.RepositoryContexts() {
+		remotes = append(remotes, rc.CloneURL)
+	}
+	return domain.GitHubMCPCredential(creds, remotes)
+}
+
+// explainCheckoutAuthFailure picks the repository whose GitHub account
+// explains a failed multi-repository checkout, then falls back to the generic
+// Git Token hint.
+func (e *Engine) explainCheckoutAuthFailure(ctx context.Context, err error, run domain.Run, creds map[string]domain.GitHTTPExecutionCredential) error {
+	for _, rc := range run.RepositoryContexts() {
+		if _, _, github := domain.GitHubRepositoryKey(rc.CloneURL); !github {
+			continue
+		}
+		explained := e.explainRepositoryAuthFailure(ctx, err, run, rc, creds, false)
+		var accountErr *domain.GitHubAccountError
+		if errors.As(explained, &accountErr) {
+			return explained
+		}
+	}
+	return explainGitAuthFailure(err, len(creds) > 0)
 }
 
 const gitAuthIncludeFile = "agentflow.auth"

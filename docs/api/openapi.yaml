@@ -1441,6 +1441,121 @@ paths:
           $ref: "#/components/responses/GitHTTPCredentialList"
         "403": {description: The requested user is not the current user}
         "404": {description: Account does not exist}
+  /api/users/{id}/git-http-credentials/{credID}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: integer, format: int64}
+      - name: credID
+        in: path
+        required: true
+        schema: {type: string}
+    delete:
+      tags: [Users]
+      operationId: deleteOwnGitHTTPCredential
+      summary: Delete one of the current user's Git HTTP accounts
+      description: Repositories that chose this account return to following the current account for its host.
+      responses:
+        "200":
+          $ref: "#/components/responses/GitHTTPCredentialList"
+        "400": {description: Platform-managed accounts cannot be deleted}
+        "403": {description: The requested user is not the current user}
+        "404": {description: Account does not exist}
+  /api/users/{id}/git-http-credentials/{credID}/verify:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: integer, format: int64}
+      - name: credID
+        in: path
+        required: true
+        schema: {type: string}
+    post:
+      tags: [Users]
+      operationId: verifyOwnGitHTTPCredential
+      summary: Verify an account's token, or read access to a plain HTTP repository
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                repoUrl: {type: string, description: Required only for plain HTTP endpoints.}
+      responses:
+        "200":
+          description: Verification result. Failures are reported in the body.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/GitTokenVerifyResult"}
+        "403": {description: The requested user is not the current user}
+        "404":
+          description: Account does not exist
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/GitTokenVerifyResult"}
+  /api/users/{id}/git-repository-accounts:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: integer, format: int64}
+    get:
+      tags: [Users]
+      operationId: listOwnGitRepositoryAccounts
+      summary: List the current user's GitHub account choices per repository
+      description: Repositories without a record follow the current github.com account. Only the current user can read these choices.
+      responses:
+        "200":
+          description: Choices sorted by host and repository path
+          headers:
+            Cache-Control:
+              schema: {type: string, enum: ["no-store"]}
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/GitRepositoryAccount"}
+        "403": {description: The requested user is not the current user}
+    put:
+      tags: [Users]
+      operationId: saveOwnGitRepositoryAccount
+      summary: Choose which of your GitHub accounts a repository uses
+      description: An empty credentialId follows the current account. Any other choice is saved only after GitHub confirms the account can read the repository.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/GitRepositoryAccountInput"}
+      responses:
+        "200":
+          description: Saved choice. warningCode and warning appear only when the account cannot push.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/GitRepositoryAccountSaveResult"}
+        "400":
+          description: Malformed body, or the repository is not a GitHub repository (code not_github)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/GitAccountError"}
+        "403": {description: The requested user is not the current user}
+        "404":
+          description: Repository not usable by the caller (code repository_not_found) or account not owned (code account_not_found)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/GitAccountError"}
+        "422":
+          description: The chosen account cannot read the repository (code expired or no_access). Nothing is saved.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/GitAccountError"}
+        "502":
+          description: GitHub could not be reached (code unreachable). Nothing is saved.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/GitAccountError"}
   /api/platform/accounts:
     get:
       tags: [Users]
@@ -5412,6 +5527,7 @@ components:
                 username: {type: string}
                 active: {type: boolean}
                 managed: {type: boolean}
+                authKind: {type: string, enum: [oauth, token, managed], description: How the account was connected. Older servers omit it; clients treat a missing value as token.}
     BadRequest:
       description: Invalid request
       content:
@@ -6825,6 +6941,67 @@ components:
           $ref: "#/components/schemas/TokenUsage"
         toolCalls:
           type: integer
+        credentialIssue:
+          $ref: "#/components/schemas/CredentialIssue"
+    GitRepositoryAccount:
+      type: object
+      required: [host, repoPath, credentialId]
+      properties:
+        host: {type: string, enum: [github.com]}
+        repoPath: {type: string, description: Lowercase owner/repo without .git}
+        credentialId: {type: string, description: "Opaque id from /api/users/{id}/git-http-credentials"}
+        updatedAt: {type: string, format: date-time}
+    GitRepositoryAccountInput:
+      type: object
+      required: [repositoryId, credentialId]
+      properties:
+        repositoryId: {type: string, minLength: 1, maxLength: 64}
+        credentialId: {type: string, description: Empty follows the current account.}
+    GitRepositoryAccountSaveResult:
+      type: object
+      required: [host, repoPath, selection]
+      properties:
+        host: {type: string}
+        repoPath: {type: string}
+        selection:
+          oneOf:
+            - $ref: "#/components/schemas/GitRepositoryAccount"
+            - type: "null"
+        warningCode: {type: string, enum: [read_only]}
+        warning: {type: string}
+    GitAccountError:
+      allOf:
+        - $ref: "#/components/schemas/Error"
+        - type: object
+          properties:
+            code:
+              type: string
+              enum: [not_github, repository_not_found, account_not_found, expired, no_access, unreachable]
+            repoPath: {type: string}
+            account: {type: string}
+    GitTokenVerifyResult:
+      type: object
+      required: [valid]
+      properties:
+        valid: {type: boolean}
+        code: {type: string, enum: [expired], description: Set when GitHub rejected the token; reconnect the account.}
+        repositoryReadable: {type: boolean}
+        login: {type: string}
+        commitName: {type: string}
+        commitEmail: {type: string}
+        scopes: {type: array, items: {type: string}}
+        missing: {type: array, items: {type: string}}
+        error: {type: string}
+    CredentialIssue:
+      type: object
+      required: [code, host, repoPath]
+      properties:
+        code: {type: string, enum: [no_account, expired, no_access]}
+        host: {type: string}
+        repoPath: {type: string}
+        repositoryId: {type: string}
+        projectId: {type: string}
+        account: {type: string}
     TokenUsage:
       type: object
       properties:

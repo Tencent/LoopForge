@@ -231,7 +231,14 @@ func verifyGitHTTPToken(ctx context.Context, cred domain.GitHTTPCredentialSecret
 		case errors.Is(err, gitegress.ErrHTTPSHostLookup):
 			return gitTokenVerifyResult{Error: "暂时无法读取 Git 主机授权，请稍后重试。"}
 		case errors.As(err, &statusErr):
-			return gitTokenVerifyResult{Error: fmt.Sprintf("%s 返回 HTTP %d，请检查令牌", cred.Host, statusErr.status)}
+			result := gitTokenVerifyResult{Error: fmt.Sprintf("%s 返回 HTTP %d，请检查令牌", cred.Host, statusErr.status)}
+			// GitHub rejects a revoked or expired token with 401. The list
+			// endpoint never calls GitHub, so this is how a client learns an
+			// account needs reconnecting.
+			if statusErr.status == http.StatusUnauthorized && cred.Host == domain.GitRepositoryHostGitHub {
+				result.Code = domain.GitAccountExpired
+			}
+			return result
 		case errors.Is(err, errInvalidGitHostResponse):
 			return gitTokenVerifyResult{Error: fmt.Sprintf("%s 返回了无法识别的响应", cred.Host)}
 		case errors.Is(err, errInvalidGitHostRequest):

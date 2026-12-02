@@ -144,6 +144,23 @@ func (h *assistantHandlers) registerTurnDeliveries(ctx context.Context, s *Agent
 	client := gitHostClient(h.repo.PlatformGitHTTPSAddresses)
 	pulls := []workspacePull{}
 	for _, host := range sortedKeys(repos) {
+		if host == domain.GitRepositoryHostGitHub {
+			// Each repository of the workspace is read with the speaker's
+			// account for that repository.
+			for _, repoPath := range repos[host] {
+				cred, _, ok := h.repo.GitHTTPCredentialForRepository(ctx, s.UserID, "https://"+host+"/"+repoPath)
+				if !ok || cred.Token == "" {
+					continue
+				}
+				found, err := workspacePulls(ctx, client, cred, []string{repoPath}, heads, run.CreatedAt)
+				if err != nil {
+					log.Printf("find conversation workspace %s pull requests on %s/%s: %v", run.ID, host, repoPath, err)
+					continue
+				}
+				pulls = append(pulls, found...)
+			}
+			continue
+		}
 		cred, ok := h.repo.GitHTTPCredentialForHost(ctx, s.UserID, host)
 		if !ok || cred.Token == "" {
 			continue

@@ -15,6 +15,15 @@ import (
 
 var ErrProjectGitHostNotBound = errors.New("请选择该项目已绑定并获准访问的 Git 主机")
 
+// projectGitSharedAllowed reports whether a project-shared token may stand in
+// for a member's personal one on this endpoint. GitHub operations always use
+// the member's own account (requirement #12, P1), so a project-shared GitHub
+// token is never used. Existing rows are kept for rollback; switching the
+// policy back only changes this function.
+func projectGitSharedAllowed(scope string) bool {
+	return scope != domain.GitRepositoryHostGitHub
+}
+
 type projectGitCredentialRow struct {
 	ProjectID  string    `gorm:"column:project_id;primaryKey;size:64"`
 	ID         string    `gorm:"column:id;primaryKey;size:64"`
@@ -68,6 +77,9 @@ func (r *ProjectCredentialsRepo) ProjectGitCredentialHosts(ctx context.Context, 
 	}
 	scopes := make([]string, 0, len(hosts))
 	for scope := range hosts {
+		if !projectGitSharedAllowed(scope) {
+			continue
+		}
 		scopes = append(scopes, scope)
 	}
 	sort.Strings(scopes)
@@ -142,7 +154,7 @@ func (r *ProjectCredentialsRepo) ProjectGitCredentialWorkspaceHosts(ctx context.
 	var out []string
 	for _, item := range items {
 		index := sort.SearchStrings(bound, item.Host)
-		if index < len(bound) && bound[index] == item.Host {
+		if index < len(bound) && bound[index] == item.Host && projectGitSharedAllowed(item.Host) {
 			out = append(out, item.Host)
 		}
 	}
@@ -186,6 +198,9 @@ func (r *ProjectCredentialsRepo) withProjectGitCredentials(ctx context.Context, 
 			continue
 		}
 		scope := endpoint.Scope()
+		if !projectGitSharedAllowed(scope) {
+			continue
+		}
 		index := sort.SearchStrings(bound, scope)
 		if credentials[scope].Token == "" && index < len(bound) && bound[index] == scope {
 			hosts[scope] = true

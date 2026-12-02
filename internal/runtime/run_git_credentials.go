@@ -51,13 +51,21 @@ func prepareRunGitBinding(ctx context.Context, sandbox Sandbox, command CommandS
 	token := hex.EncodeToString(random[:])
 	base, closeRelay, err := startConversationRelay(ctx, token, func(ctx context.Context, _ string, raw json.RawMessage) (json.RawMessage, error) {
 		var request struct {
-			Method string                                  `json:"method"`
-			Params struct{ Protocol, Host, Caller string } `json:"params"`
+			Method string `json:"method"`
+			Params struct {
+				Protocol string `json:"protocol"`
+				Host     string `json:"host"`
+				Path     string `json:"path"`
+				Caller   string `json:"caller"`
+			} `json:"params"`
 		}
 		result := gitCredentialReply{}
 		if len(raw) <= 4096 && json.Unmarshal(raw, &request) == nil && request.Method == gitCredentialMethod {
 			if host, ok := gitwork.GitCredentialScope(request.Params.Protocol, request.Params.Host); ok && ctx.Err() == nil {
-				if credential, ok := secrets[host]; ok && (!credential.ProjectShared || request.Params.Caller == "git") {
+				// Git reports the repository path only for github.com
+				// (useHttpPath). A repository key wins over the host key, so
+				// each repository gets the account chosen for it.
+				if credential, found := lookupRunGitCredential(secrets, host, request.Params.Path, request.Params.Caller); found {
 					result = gitCredentialReply{Username: credential.GitUsername(), Password: credential.Token, Platform: credential.Platform}
 					if !credential.ExpiresAt.IsZero() {
 						result.PasswordExpiryUTC = credential.ExpiresAt.Unix()
@@ -106,6 +114,22 @@ func scrubRunGitCredentials(ctx context.Context, sandbox Sandbox, workspace stri
 		homes = append(homes, home)
 	}
 	ScrubWorkspaceGitSecrets(context.WithoutCancel(ctx), homes, workspace)
+}
+
+// lookupRunGitCredential is the relay's answer for one request: the
+// repository key when Git named a repository, then the host key. A
+// project-shared token still answers Git only.
+func lookupRunGitCredential(secrets map[string]domain.GitHTTPExecutionCredential, host, path, caller string) (domain.GitHTTPExecutionCredential, bool) {
+	if path := cleanGitCredentialPath(path); path != "" {
+		if credential, ok := secrets[domain.GitRepositoryCredentialKey(host, path)]; ok && (!credential.ProjectShared || caller == "git") {
+			return credential, true
+		}
+	}
+	credential, ok := secrets[host]
+	if !ok || strings.TrimSpace(credential.Token) == "" || (credential.ProjectShared && caller != "git") {
+		return domain.GitHTTPExecutionCredential{}, false
+	}
+	return credential, true
 }
 
 func runGitHosts(credentials RunCredentials) map[string]string {

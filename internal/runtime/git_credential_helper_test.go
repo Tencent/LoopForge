@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"agentflow/internal/domain"
 )
 
 func TestGitCredentialHelperAsksTheSessionGateway(t *testing.T) {
@@ -143,5 +145,81 @@ func TestLookPathSkippingIgnoresTheShimDirectory(t *testing.T) {
 	}
 	if _, err := lookPathSkipping("gh", shims, shims); err == nil {
 		t.Fatal("the shim directory alone must not satisfy the lookup")
+	}
+}
+
+// Git reports the repository path for github.com, and the helper forwards it
+// so the relay can answer with that repository's account.
+func TestGitCredentialHelperSendsRepositoryPath(t *testing.T) {
+	var asked []map[string]string
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var rpc struct {
+			Params map[string]string `json:"params"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&rpc)
+		asked = append(asked, rpc.Params)
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{"username": "x-access-token", "password": "ghp_repo"}})
+	}))
+	defer gateway.Close()
+	t.Setenv(SessionGatewayEnv, gateway.URL+"/internal/agent-tools/token/mcp")
+	var out, errOut bytes.Buffer
+	code := gitCredentialMain([]string{"get"}, strings.NewReader("protocol=https\nhost=github.com\npath=Acme/API.git\n\n"), &out, &errOut)
+	if code != 0 || !strings.Contains(out.String(), "password=ghp_repo") {
+		t.Fatalf("get = %d %q %q", code, out.String(), errOut.String())
+	}
+	if len(asked) != 1 || asked[0]["path"] != "acme/api" || asked[0]["host"] != "github.com" {
+		t.Fatalf("gateway params = %v", asked)
+	}
+}
+
+func TestCLIShimRepo(t *testing.T) {
+	env := map[string]string{}
+	getenv := func(key string) string { return env[key] }
+	origin := ""
+	remote := func() string { return origin }
+	cases := []struct {
+		name, origin string
+		env          map[string]string
+		args         []string
+		want         string
+	}{
+		{name: "gh", origin: "https://github.com/acme/api.git", want: "acme/api"},
+		{name: "gh", origin: "git@github.com:acme/api.git", want: "acme/api"},
+		{name: "gh", env: map[string]string{"GH_REPO": "other/repo"}, origin: "https://github.com/acme/api.git", want: "other/repo"},
+		{name: "gh", args: []string{"pr", "list", "--repo", "flag/repo"}, origin: "https://github.com/acme/api.git", want: "flag/repo"},
+		{name: "gh", args: []string{"pr", "view", "-R", "github.com/host/repo"}, want: "host/repo"},
+		{name: "gh", args: []string{"pr", "view", "-R", "https://github.com/url/repo"}, want: "url/repo"},
+		{name: "gh", args: []string{"api", "/user"}, origin: "https://github.com/acme/api.git", want: "acme/api"},
+		{name: "glab", origin: "https://gitlab.example.org/group/app.git", want: "group/app"},
+		{name: "gh", want: ""},
+	}
+	for _, c := range cases {
+		env, origin = c.env, c.origin
+		if env == nil {
+			env = map[string]string{}
+		}
+		if got := cliShimRepo(c.name, c.args, getenv, remote); got != c.want {
+			t.Errorf("%s %v (origin %q, env %v) = %q, want %q", c.name, c.args, c.origin, c.env, got, c.want)
+		}
+	}
+}
+
+func TestLookupRunGitCredentialPrefersRepositoryKey(t *testing.T) {
+	secrets := map[string]domain.GitHTTPExecutionCredential{
+		"github.com":          {GitHTTPCredential: domain.GitHTTPCredential{ID: "current"}, Token: "current-token"},
+		"github.com/acme/api": {GitHTTPCredential: domain.GitHTTPCredential{ID: "chosen"}, Token: "chosen-token"},
+		"gitlab.com":          {GitHTTPCredential: domain.GitHTTPCredential{ID: "shared"}, Token: "shared-token", ProjectShared: true},
+	}
+	if credential, ok := lookupRunGitCredential(secrets, "github.com", "Acme/API.git", "git"); !ok || credential.Token != "chosen-token" {
+		t.Fatalf("repository key = %+v %v", credential, ok)
+	}
+	if credential, ok := lookupRunGitCredential(secrets, "github.com", "acme/other", "git"); !ok || credential.Token != "current-token" {
+		t.Fatalf("host fallback = %+v %v", credential, ok)
+	}
+	if _, ok := lookupRunGitCredential(secrets, "gitlab.com", "group/app", "gh"); ok {
+		t.Fatal("a project-shared token must not answer gh")
+	}
+	if credential, ok := lookupRunGitCredential(secrets, "gitlab.com", "group/app", "git"); !ok || credential.Token != "shared-token" {
+		t.Fatalf("project shared for git = %+v %v", credential, ok)
 	}
 }
