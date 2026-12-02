@@ -25,10 +25,12 @@ for(const variant of [
     await expect(picker).toBeVisible();
     await expect.poll(()=>fitsFrame(picker)).toBe(true);
     await expect(options).toHaveCount(6);
-    await expect(options.filter({hasText:'技能'})).toHaveCount(1);
+    const skill=options.and(frame.locator('[data-mention-type="skill"]'));
+    await expect(skill).toHaveCount(1);
+    await expect(skill.locator('strong')).toHaveText(variant.lang==='en'?'Skills':'技能');
     await page.screenshot({path:info.outputPath(`references-${variant.name}.png`)});
     const loading=page.waitForResponse(r=>{const u=new URL(r.url());return u.pathname==='/api/assistant/references'&&u.searchParams.get('type')==='sop'&&!u.searchParams.get('q')});
-    await options.filter({hasText:'LOOP'}).first().click();
+    await options.and(frame.locator('[data-mention-type="sop"]')).click();
     const loaded=await loading;expect(loaded.ok()).toBe(true);
     const data=await loaded.json(),items=Array.isArray(data)?data:data.items;
     expect(items.length).toBeGreaterThan(0);
@@ -37,7 +39,7 @@ for(const variant of [
     // Search a real LOOP and select it; the test does not run the referenced LOOP.
     const name=items[0].name||items[0].id;
     const searched=page.waitForResponse(r=>{const u=new URL(r.url());return u.pathname==='/api/assistant/references'&&u.searchParams.get('q')===name});
-    await picker.locator('input[aria-label="搜索引用对象"]').fill(name);
+    await picker.locator('input[data-mention-search]').fill(name);
     expect((await searched).ok()).toBe(true);
     await expect(options.first()).toContainText(name);
     await expect.poll(()=>fitsFrame(picker)).toBe(true);
@@ -54,7 +56,7 @@ for(const variant of [
     await expect(picker).toBeHidden();
     await expect(input).toBeFocused();
     // Removing the reference chip also removes its text.
-    await frame.getByRole('button',{name:`移除引用 ${name}`}).click();
+    await frame.locator(`[data-reference-remove="sop:${items[0].id}"]`).click();
     await expect(frame.locator('.composer-attachments')).toHaveCount(0);
     expect(errors).toEqual([]);
   });

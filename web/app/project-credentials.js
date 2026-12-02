@@ -80,6 +80,88 @@ function pcNoticeHTML({ icon = 'key', title, body, steps = [], actionHTML = '', 
   </div>`;
 }
 
+function projectGitCredentialsPath(projectID) {
+  return '/api/projects/' + encodeURIComponent(projectID) + '/git-http-credentials';
+}
+
+async function renderProjectGitCredentials(host, projectID, stamp) {
+  host.querySelector('[data-project-git-credentials]')?.remove();
+  const panel = document.createElement('section');
+  panel.className = 'project-credential-panel';
+  panel.dataset.projectGitCredentials = '';
+  panel.innerHTML = `<div class="project-credential-loading" role="status">${pcIcon('arc-spinner', 16)}<span>正在加载共享 Git 凭据…</span></div>`;
+  host.append(panel);
+  pcHydrate(panel);
+  const path = projectGitCredentialsPath(projectID);
+  const redraw = () => renderProjectGitCredentials(host, projectID, stamp);
+  let view;
+  try {
+    view = await api(path, { silent: true });
+  } catch (error) {
+    if (stamp !== projectCredentialsRequest || !panel.isConnected) return;
+    panel.innerHTML = '<div class="project-credential-panel-head"><h2>共享 Git 凭据</h2><button type="button" class="button small" data-retry-git>加载失败，重试</button></div>';
+    panel.querySelector('[data-retry-git]').onclick = redraw;
+    return;
+  }
+  if (stamp !== projectCredentialsRequest || !panel.isConnected) return;
+  const { credentials = [], canManage, hosts = [] } = view || {};
+  const list = credentials.map(item => `<div class="project-credential-item">
+    <div class="project-credential-main"><span class="project-credential-tile">${pcIcon('git-branch')}</span>
+      <div class="project-credential-copy"><strong data-i18n-skip>${escapeHTML(item.host)}</strong><span data-i18n-skip>${escapeHTML(item.username || '')}</span></div>
+    </div>
+    <small>${escapeHTML(pcFormatDate(item.updatedAt))}</small>
+    <div class="project-credential-status">${pcBadge(!hosts.includes(item.host))}</div>
+    <div class="project-credential-actions">${canManage ? `<button type="button" class="button small hui-btn-soft" data-remove-project-git="${escapeHTML(item.id)}">移除</button>` : ''}</div>
+  </div>`).join('');
+  const form = canManage && hosts.length ? `<details class="project-git-editor"><summary>添加或替换共享令牌</summary>
+    <form data-project-git-form>
+      <label>Git 主机<select class="select" name="host" required>${hosts.map(value => `<option data-i18n-skip value="${escapeHTML(value)}">${escapeHTML(value)}</option>`).join('')}</select></label>
+      <label>Git 用户名<input class="input" name="username" autocomplete="off" maxlength="255"></label>
+      <label>访问令牌<input class="input" type="password" name="token" autocomplete="new-password" required></label>
+      <button class="button primary small" type="submit">保存令牌</button>
+    </form>
+  </details>` : '';
+  panel.innerHTML = `<div class="project-credential-panel-head">
+    <h2>共享 Git 凭据</h2>
+    <p>项目成员可在此项目中使用。个人 Git 凭据优先，项目令牌用于匹配的 HTTP(S) 仓库。</p>
+    <p class="project-credential-ro-note">项目成员运行的 Agent 能读取该令牌。请使用只授予所需仓库权限的令牌。</p>
+  </div>
+  <div class="project-credential-list">${list || '<p class="project-credential-ro-note">当前项目没有共享 Git 凭据。</p>'}</div>
+  ${form}${canManage && !hosts.length ? '<p class="project-credential-ro-note">请先绑定已获准访问的 HTTP(S) 仓库。</p>' : ''}`;
+  pcHydrate(panel);
+  panel.querySelectorAll('[data-remove-project-git]').forEach(button => button.onclick = async () => {
+    if (!(await afConfirm({ title: '移除共享 Git 凭据', message: '移除后，该主机将不再提供项目共享令牌。', confirmText: '移除', isDanger: true }))) return;
+    try {
+      await api(path + '/' + encodeURIComponent(button.dataset.removeProjectGit), { method: 'DELETE' });
+      if (stamp === projectCredentialsRequest) await redraw();
+    } catch (error) { toast(error.message, 'err'); }
+  });
+  const editor = panel.querySelector('[data-project-git-form]');
+  if (!editor) return;
+  const syncUser = () => {
+    editor.elements.username.value = credentials.find(item => item.host === editor.elements.host.value)?.username || '';
+  };
+  editor.elements.host.onchange = () => {
+    editor.elements.token.value = '';
+    syncUser();
+  };
+  syncUser();
+  editor.onsubmit = async event => {
+    event.preventDefault();
+    const submit = editor.querySelector('[type=submit]');
+    if (submit.disabled) return;
+    submit.disabled = true;
+    try {
+      const { host, username, token } = Object.fromEntries(new FormData(editor));
+      await api(path, { method: 'PUT', body: JSON.stringify({ host, username, token }) });
+      editor.elements.token.value = '';
+      toast('共享 Git 凭据已保存', 'ok');
+      if (stamp === projectCredentialsRequest) await redraw();
+    } catch (error) { toast(error.message, 'err'); }
+    finally { submit.disabled = false; }
+  };
+}
+
 function closeProjectCredentialsPage() {
   projectCredentialsRequest++;
   $('#projectCredentialsContent')?.replaceChildren();
@@ -131,6 +213,7 @@ async function loadProjectCredentialsPage() {
       });
       pcHydrate(host);
       host.querySelector('[data-empty-new]')?.addEventListener('click', () => editProjectCredential(host, projectID, null, redraw));
+      void renderProjectGitCredentials(host, projectID, stamp);
       return;
     }
     host.innerHTML = `<div class="project-credential-panel">
@@ -185,6 +268,7 @@ async function loadProjectCredentialsPage() {
         button.onclick = () => editProjectCredential(host, projectID, credentials[i], redraw);
       });
     }
+    void renderProjectGitCredentials(host, projectID, stamp);
   } catch (error) {
     if (stamp !== projectCredentialsRequest) return;
     host.innerHTML = pcNoticeHTML({

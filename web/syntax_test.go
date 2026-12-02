@@ -958,7 +958,7 @@ global.state = {
 };
 eval(code.slice(code.indexOf('function runContext(r){'), code.indexOf('function taskTriggerInfo(')));
 eval(code.slice(code.indexOf('function runProjectId(r){'), code.indexOf('function preferredWorkflow(')));
-eval(code.slice(code.indexOf('function approvalItems(){'), code.indexOf('async function cancelRunFlow(')));
+eval(require('node:fs').readFileSync('app/approvals.js', 'utf8'));
 assert.deepEqual(approvalItems().map(r => r.id), ['run-gslb']);
 state.projectFilter = 'platform';
 assert.deepEqual(approvalItems().map(r => r.id), ['run-afp']);
@@ -2423,7 +2423,10 @@ assert.ok(html.indexOf('MR 559 未合并') < html.indexOf('class="approval-evide
 assert.ok(html.indexOf('合流检查失败') < html.indexOf('class="approval-evidence"'));
 assert.match(html, /合流检查失败/);
 assert.match(html, /build 241981168/);
-assert.match(html, /确认通过，继续下游/);
+assert.match(html, /确认通过，完成流程/);
+assert.match(html, /data-end-run[^>]*>拒绝并结束运行/);
+const next = {id:'next', name:'下一步骤', type:'script'};
+assert.match(humanDecisionPanelHTML('run-1','summary',nr,node,[node,next]), /确认通过，继续下游/);
 const callout = approvalCalloutHTML(node, nr, [node]);
 assert.match(callout, /需要你确认/);
 assert.match(callout, /请打开流水线 &lt;build&gt; 判断失败原因/);
@@ -2443,7 +2446,7 @@ state.data.projects = [
 ];
 state.data.issues = [{id:'iss-watch', projectId:'watch'}, {id:'iss-team', projectId:'team'}];
 const runIn = (projectId, issueId) => ({id:'run-x', status:'waiting', executionContext:{projectId, issueId}});
-const decide = run => humanDecisionPanelHTML('run-x','summary',nr,node,[node],run);
+const decide = run => humanDecisionPanelHTML('run-x','summary',nr,node,[node,next],run);
 for (const [label, run] of [
   ['owner', runIn('mine')],
   ['member', runIn('team')],
@@ -2633,19 +2636,19 @@ func TestCodexStyleLeftMiniRailLayout(t *testing.T) {
 		t.Fatal("#platformRail must sit before .platform-sidebar in DOM")
 	}
 
-	// 2. 流程模板、运行记录和其他日常页面可以从左侧小栏直达。
-	for _, view := range []string{"collaboration", "observability", "issues", "approvals", "sops", "runs", "settings"} {
+	// 2. 日常页面从左侧小栏直达；流程模板、运行记录和定时任务只在设置导航里。
+	for _, view := range []string{"collaboration", "observability", "issues", "approvals", "settings"} {
 		needle := `data-view="` + view + `"`
 		sub := page[railIdx:sidebarIdx]
 		if !strings.Contains(sub, needle) {
 			t.Fatalf("#platformRail must contain %s nav button", needle)
 		}
 	}
-	if strings.Contains(page[railIdx:sidebarIdx], `data-view="aiSchedules"`) || !strings.Contains(page[sidebarIdx:], `data-view="aiSchedules"`) {
-		t.Fatal("scheduled tasks must remain reachable from the settings navigation")
-	}
-	if !strings.Contains(page[railIdx:sidebarIdx], `data-view="sops" data-nav-match="flow"`) {
-		t.Fatal("workflow designer must keep the workflow rail entry selected")
+	for _, view := range []string{"sops", "runs", "aiSchedules"} {
+		needle := `data-view="` + view + `"`
+		if strings.Contains(page[railIdx:sidebarIdx], needle) || !strings.Contains(page[sidebarIdx:], needle) {
+			t.Fatalf("%s must be reachable from the settings navigation only", needle)
+		}
 	}
 	// 图标栏第 2 位仍是统计；需求列表紧跟其后，两者都是日常工作入口。
 	railNav := page[railIdx:sidebarIdx]
