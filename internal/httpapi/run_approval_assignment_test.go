@@ -11,6 +11,7 @@ import (
 
 func TestDesignatedRunApprovers(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
+	f.e.ConfigureExecution("approval-api", "test", time.Minute, false)
 	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
 	owner := domain.User{ID: 210, LoginName: "approval-owner"}
 	tester := domain.User{ID: 211, LoginName: "approval-tester", ChineseName: "测试同事"}
@@ -91,5 +92,38 @@ func TestDesignatedRunApprovers(t *testing.T) {
 		return event.Type == "gate.rejected" && event.Approver != nil && event.Approver.UserID == named.ID
 	}) {
 		t.Fatalf("rejection did not record the actor: %+v", rejected.Events)
+	}
+
+	// Reassigning a duty changes the current inbox for an already-waiting run.
+	reassigned := newRun("approval-after-duty-change", domain.ApprovalPolicy{Duties: []string{"testing"}})
+	current, _ := f.s.Project(project.ID)
+	updated := current
+	for i := range updated.Members {
+		switch updated.Members[i].UserID {
+		case tester.ID:
+			updated.Members[i].Duties = []string{}
+		case named.ID:
+			updated.Members[i].Duties = []string{"testing"}
+		}
+	}
+	if err := f.s.PutProject(updated); err != nil {
+		t.Fatal(err)
+	}
+	pending := requestJSONAuthed[[]domain.Run](t, f.h, tester, http.MethodGet, "/api/runs?approval=me", nil, http.StatusOK)
+	if len(pending) != 0 {
+		t.Fatal("former approver still has a pending decision")
+	}
+	pending = requestJSONAuthed[[]domain.Run](t, f.h, named, http.MethodGet, "/api/runs?approval=me", nil, http.StatusOK)
+	if len(pending) != 1 || pending[0].ID != reassigned.ID {
+		t.Fatal("current approver did not receive the waiting decision")
+	}
+	decision := domain.HumanDecision{NodeID: "gate"}
+	requestJSONAuthed[map[string]any](t, f.h, tester, http.MethodPost, "/api/runs/"+reassigned.ID+"/approve", decision, http.StatusForbidden)
+	requestJSONAuthed[map[string]any](t, f.h, named, http.MethodPost, "/api/runs/"+reassigned.ID+"/approve", decision, http.StatusOK)
+
+	analytics := f.s.Analytics(domain.AnalyticsFilter{Scope: "dashboard", ProjectID: project.ID})
+	if analytics.Dashboard == nil || analytics.Dashboard.HumanDecisionsByDuty["testing"].Approvals != 2 ||
+		analytics.Dashboard.HumanDecisionsByDuty["custom review"].Approvals != 1 {
+		t.Fatalf("dashboard lost the duties recorded at approval time: %+v", analytics.Dashboard)
 	}
 }
