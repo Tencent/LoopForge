@@ -87,6 +87,9 @@ func TestApplyDeepSeekCredentialCustomBaseURL(t *testing.T) {
 	if !slices.Equal(argv, wantArgv) {
 		t.Fatalf("argv = %q, want %q", argv, wantArgv)
 	}
+	if marker, ok := env[dshProjectCredentialKeysEnv]; !ok || marker != "" {
+		t.Fatal("DeepSeek model binding must clear inherited project credential keys")
+	}
 	if env[agentCLIKeyEnv] != "k" || env["DSH_HOME"] != "/h/.dsh" || env["DEEPSEEK_API_KEY"] != "" {
 		t.Fatalf("env = %v", env)
 	}
@@ -102,8 +105,10 @@ func TestApplyDeepSeekCredentialCustomBaseURL(t *testing.T) {
 	if err := json.Unmarshal(data, &patch); err != nil || len(patch) != 3 {
 		t.Fatalf("patch: %s (%v)", data, err)
 	}
-	if inserts := patch[0].Insert; len(inserts) != 1 || inserts[0].ID != "loopforge-reasoning-stream" || inserts[0].Name != dshReasoningModuleURL {
-		t.Fatal("missing live reasoning plugin in the headless profile")
+	inserts := patch[0].Insert
+	if len(inserts) != 2 || inserts[0].ID != "loopforge-reasoning-stream" || inserts[0].Name != dshReasoningModuleURL ||
+		inserts[1].ID != "loopforge-project-credentials" || inserts[1].Name != dshProjectCredentialModuleURL {
+		t.Fatal("missing LoopForge plugins in the headless profile")
 	}
 	provider := patch[1].Config["providers"].(map[string]any)["agentflow"].(map[string]any)
 	if patch[1].ID != "llm-pi-ai" || provider["api"] != "anthropic-messages" || provider["baseURL"] != "https://gw.example" {
@@ -160,12 +165,17 @@ func TestApplyDeepSeekCredentialSetsTurnEffort(t *testing.T) {
 func TestDeepSeekHarnessZhipuFlashOutputLimit(t *testing.T) {
 	for _, tc := range []struct {
 		name, baseURL, model, protocol string
-		limit                          bool
+		limit                          string
 	}{
-		{"Zhipu Flash", "https://open.bigmodel.cn/api/paas/v4/", "glm-4-flash-250414", AgentCLIProtocolChat, true},
-		{"another model", "https://open.bigmodel.cn/api/paas/v4", "glm-4.7-flash", AgentCLIProtocolChat, false},
-		{"custom gateway", "https://open.bigmodel.cn.example.com/v1", "glm-4-flash-250414", AgentCLIProtocolChat, false},
-		{"different protocol", "https://open.bigmodel.cn/api/anthropic", "glm-4-flash-250414", AgentCLIProtocolMessages, false},
+		{"Zhipu Flash", "https://open.bigmodel.cn/api/paas/v4/", "glm-4-flash-250414", AgentCLIProtocolChat, "16384"},
+		{"Zhipu 4.5 Flash", "https://open.bigmodel.cn/api/paas/v4", "glm-4.5-flash", AgentCLIProtocolChat, "98304"},
+		{"Zhipu 4.5 Flash typed in mixed case", "https://open.bigmodel.cn/api/paas/v4", "GLM-4.5-Flash", AgentCLIProtocolChat, "98304"},
+		{"Zhipu Z1 Flash", "https://open.bigmodel.cn/api/paas/v4", "glm-z1-flash", AgentCLIProtocolChat, "32768"},
+		{"4.5 via custom gateway", "https://example.com/v1", "glm-4.5-flash", AgentCLIProtocolChat, ""},
+		{"4.5 via messages protocol", "https://open.bigmodel.cn/api/anthropic", "glm-4.5-flash", AgentCLIProtocolMessages, ""},
+		{"another model", "https://open.bigmodel.cn/api/paas/v4", "glm-4.7-flash", AgentCLIProtocolChat, ""},
+		{"custom gateway", "https://open.bigmodel.cn.example.com/v1", "glm-4-flash-250414", AgentCLIProtocolChat, ""},
+		{"different protocol", "https://open.bigmodel.cn/api/anthropic", "glm-4-flash-250414", AgentCLIProtocolMessages, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
@@ -176,12 +186,30 @@ func TestDeepSeekHarnessZhipuFlashOutputLimit(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			patch, err := os.ReadFile(filepath.Join(home, ".dsh", "agentflow-model.json"))
+			data, err := os.ReadFile(filepath.Join(home, ".dsh", "agentflow-model.json"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := strings.Contains(string(patch), `"maxTokens": 16384`); got != tc.limit {
-				t.Fatalf("model patch has output limit=%v, want %v", got, tc.limit)
+			var patch []struct {
+				Config struct {
+					Providers map[string]struct{ Models []map[string]json.RawMessage }
+				}
+			}
+			if err := json.Unmarshal(data, &patch); err != nil {
+				t.Fatal(err)
+			}
+			var models []map[string]json.RawMessage
+			for _, module := range patch {
+				if provider, ok := module.Config.Providers["agentflow"]; ok {
+					models = provider.Models
+					break
+				}
+			}
+			if len(models) != 1 {
+				t.Fatalf("got %d configured gateway models, want 1", len(models))
+			}
+			if got := string(models[0]["maxTokens"]); got != tc.limit {
+				t.Errorf("maxTokens = %q, want %q", got, tc.limit)
 			}
 		})
 	}

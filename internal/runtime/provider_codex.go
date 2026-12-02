@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"regexp"
@@ -10,7 +11,11 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
+
+	"github.com/pelletier/go-toml/v2"
 )
+
+const codexCoreShellEnvironment = `shell_environment_policy.inherit="core"`
 
 type codexProvider struct{ baseProvider }
 
@@ -38,6 +43,7 @@ func (codexProvider) Prepare(in providerInvocation) (CommandSpec, error) {
 	if effort := strings.TrimSpace(in.Executor.Effort); effort != "" && !codexHasReasoningEffort(argv) {
 		argv = append(argv, "-c", "model_reasoning_effort="+strconv.Quote(effort))
 	}
+	argv = WithCodexContextWindow(argv, in.Options.CodexContextWindow)
 	if len(in.Compiled.Hooks) > 0 && !hasArg(argv, "--dangerously-bypass-hook-trust") {
 		argv = append(argv, "--dangerously-bypass-hook-trust")
 	}
@@ -66,6 +72,23 @@ func (codexProvider) Prepare(in providerInvocation) (CommandSpec, error) {
 		return prepareCodexSOP(command, in.Options.ResumeSessionID)
 	}
 	return command, nil
+}
+
+func CodexModelContextWindow(models []domain.CLIModel, model string) int64 {
+	for _, configured := range models {
+		if configured.ID == model {
+			return configured.ContextWindow
+		}
+	}
+	return 0
+}
+
+// WithCodexContextWindow adds a per-model override before any positional args.
+func WithCodexContextWindow(argv []string, tokens int64) []string {
+	if tokens <= 0 || tokens > domain.MaxConfiguredContextWindow {
+		return argv
+	}
+	return append(argv, "-c", "model_context_window="+strconv.FormatInt(tokens, 10))
 }
 
 func dropCodexResumeArgs(argv []string) []string {
@@ -106,9 +129,8 @@ func codexHasReasoningEffort(argv []string) bool {
 	return false
 }
 
-// withCodexIsolationEnv copies process-sandbox isolation variables into Codex
-// tool subprocesses. inherit=core only keeps PATH/HOME/USER/SHELL/TERM/LANG,
-// so ZDOTDIR never reaches `zsh -lc` unless it is explicitly set here.
+// withCodexIsolationEnv copies sandbox settings such as ZDOTDIR into Codex
+// tool subprocesses through explicit set overrides.
 func withCodexIsolationEnv(argv []string, overlay map[string]string) []string {
 	if len(argv) == 0 || len(overlay) == 0 {
 		return argv
@@ -132,6 +154,76 @@ func withCodexIsolationEnv(argv []string, overlay map[string]string) []string {
 	out = append(out, argv[:len(argv)-1]...)
 	out = append(out, extra...)
 	return append(out, argv[len(argv)-1])
+}
+
+// Codex applies include_only after inheritance and set. Match the Unix core
+// environment and retain the settings already forwarded explicitly. The extra
+// config contains variable names only; values stay in the process environment.
+func withCodexProjectCredentialEnv(argv []string, env map[string]string) []string {
+	// Match UNIX_CORE_ENV_VARS in the Codex protocol crate.
+	keys := []string{"HOME", "LANG", "LC_ALL", "LC_CTYPE", "LOGNAME", "PATH", "SHELL", "TEMP", "TMP", "TMPDIR", "USER"}
+	const setOverride = "shell_environment_policy.set"
+	var setKeys []string
+	core := -1
+	for i := 2; i < len(argv)-1; i++ {
+		override := argv[i]
+		switch argv[i-1] {
+		case "-c", "--config":
+		default:
+			if value, ok := strings.CutPrefix(override, "--config="); ok {
+				override = value
+			} else if value, ok := strings.CutPrefix(override, "-c"); ok {
+				override = strings.TrimPrefix(value, "=")
+			} else {
+				continue
+			}
+		}
+		key, value, ok := strings.Cut(override, "=")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		// An executor can supply its own allow rules. Keep that policy,
+		// including the representation Codex uses for its filters.
+		if key == "shell_environment_policy" || key == "shell_environment_policy.include_only" ||
+			key == "shell_environment_policy.filters" || strings.HasPrefix(key, "shell_environment_policy.filters.") {
+			return argv
+		}
+		if argv[i-1] == "-c" && override == codexCoreShellEnvironment {
+			core = i
+		} else if key == setOverride {
+			// Codex replaces the value at this path, then validates the final
+			// config after later overrides have had a chance to repair it.
+			setKeys = nil
+			var config struct {
+				Set map[string]any `toml:"set"`
+			}
+			if err := toml.Unmarshal([]byte("set = "+value), &config); err != nil {
+				continue // Codex treats an unparsable CLI value as a string.
+			}
+			for name, value := range config.Set {
+				if _, ok := value.(string); ok {
+					setKeys = append(setKeys, name)
+				}
+			}
+		} else if name, ok := strings.CutPrefix(key, setOverride+"."); ok {
+			setKeys = append(setKeys, name)
+		}
+	}
+	if core < 0 {
+		return argv
+	}
+	for _, name := range setKeys {
+		if name != "" && !strings.ContainsAny(name, "*?") {
+			keys = append(keys, name)
+		}
+	}
+	keys = append(keys, slices.Collect(maps.Keys(env))...)
+	slices.Sort(keys)
+	allowlist, _ := json.Marshal(slices.Compact(keys))
+	out := append([]string(nil), argv[:core]...)
+	out = append(out, `shell_environment_policy.inherit="all"`, "-c", "shell_environment_policy.include_only="+string(allowlist))
+	return append(out, argv[core+1:]...)
 }
 
 var codexShellVariable = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -171,9 +263,8 @@ func (codexProvider) SandboxRequirements() SandboxRequirements {
 func codexConfigArgs(instructions string, skillPaths []string, servers []domain.MCPServerDefinition) ([]string, map[string]string, error) {
 	args := []string{
 		"-c", "developer_instructions=" + strconv.Quote(instructions),
-		// core keeps PATH/HOME/USER/SHELL/TERM/LANG and drops everything else,
-		// including ZDOTDIR. Isolation vars are re-injected at Exec via set.*.
-		"-c", `shell_environment_policy.inherit="core"`,
+		// Isolation vars and scoped project credentials are handled at Exec.
+		"-c", codexCoreShellEnvironment,
 	}
 	if len(skillPaths) > 0 {
 		entries := make([]string, 0, len(skillPaths))
