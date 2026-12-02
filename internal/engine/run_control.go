@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"agentflow/internal/domain"
 	"agentflow/internal/repo"
 )
 
@@ -206,11 +207,17 @@ func (e *Engine) heartbeatInstance() {
 	}
 }
 
-// Interrupt cancels the local scheduler for runID when a durable pause/cancel
-// flag is already set. It is a no-op when this process does not own the run.
+// Interrupt stops the local scheduler after a durable pause, cancellation or
+// terminal decision. It is a no-op when this process does not own the run.
 func (e *Engine) Interrupt(runID string) bool {
-	if strings.TrimSpace(runID) == "" || !e.runControlRequested(runID) {
+	if strings.TrimSpace(runID) == "" {
 		return false
+	}
+	if !e.runControlRequested(runID) {
+		status, found, err := e.repo.ReadRunStatus(context.Background(), runID)
+		if err != nil || !found || !domain.TerminalRunStatus(status) {
+			return false
+		}
 	}
 	e.mu.Lock()
 	cancel := e.running[runID]

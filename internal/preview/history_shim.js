@@ -7,7 +7,7 @@
   var push = h.pushState;
   var replace = h.replaceState;
   var listen = window.addEventListener;
-  var family = root.slice(0, root.lastIndexOf("/") + 1);
+  var family = "/preview/";
   var pending = false;
   var booting = false;
   function inside(path) {
