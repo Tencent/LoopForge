@@ -93,14 +93,15 @@
   const SKIP_SEL = '[data-i18n-skip],.monaco-editor,.xterm,.log-line,.run-log,.markdown-body,[contenteditable="true"]';
   // User-authored text only gets whole-string dictionary hits, never fragment
   // rewrites, so a sentence typed by a person is not turned into mixed prose.
-  // Chat home rows mix UI labels with names people typed (conversations,
-  // projects, machines). Those names only match a whole dictionary entry.
-  const DATA_SEL = '[data-i18n-data],.ai-user-bubble,.ai-think-body,.collab-process-body,.collab-list-item,.issue-title-cell b,#issueDetailTitle,.detail-desc,.comment-row p,.user-bubble,.markdown,.session-link>span:first-child,.session-project-tag:not(.session-source-tag),.sidebar-section-heading>span,.sidebar-task-toggle>span,.conversation-title>button,.menu-option-label,.qa-select-value,.qa-select-option-label';
+  const DATA_SEL = '[data-i18n-data],.ai-user-bubble,.ai-think-body,.collab-process-body,.collab-list-item,.issue-title-cell b,#issueDetailTitle,.detail-desc,.comment-row p';
   const ATTRS = ['placeholder', 'title', 'aria-label', 'data-tip', 'data-tooltip'];
   // data-i18n-data-attrs="aria-label title" marks only those attributes as
   // user data, for an element whose own copy must still be translated (a card
   // labelled with the asset name it shows).
   const dataAttr = (el, name) => !!el.closest(DATA_SEL) || (el.getAttribute('data-i18n-data-attrs') || '').split(/\s+/).includes(name);
+  // data-i18n-skip-attrs="title" leaves those attributes untouched: the page
+  // already wrote them in the active language around a name people typed.
+  const skipAttr = (el, name) => (el.getAttribute('data-i18n-skip-attrs') || '').split(/\s+/).includes(name);
   const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const fragments = Object.keys(dict).filter(k => k.length > 1).sort((a, b) => b.length - a.length);
   const fragmentRE = fragments.length ? new RegExp('(?<![\\u3400-\\u9fff])(?:' + fragments.map(escape).join('|') + ')(?![\\u3400-\\u9fff])', 'g') : null;
@@ -161,8 +162,13 @@
     for (const [re, rep] of shareCauses) if (re.test(cause)) return cause.replace(re, rep);
     return HAN.test(cause) ? translate(cause) : cause;
   };
-  const known = name => Object.prototype.hasOwnProperty.call(dict, name) ? dict[name] : name;
+  // A slot in the chat sentences below holds either a placeholder the chat
+  // writes itself or a name someone typed. Only the placeholders are product
+  // copy; a name stays as typed even when it equals a dictionary key.
+  const PLACEHOLDERS = new Set(['LoopForge 云端', '加载执行机器…', '执行机器加载失败', '由 Agent 选择', '任务运行环境']);
+  const placeholder = name => PLACEHOLDERS.has(name) && Object.prototype.hasOwnProperty.call(dict, name) ? dict[name] : name;
   const nword = (n, one, many) => `${n} ${n === '1' ? one : many}`;
+  const spoke = (n, partial) => `${nword(n, 'person', 'people')} spoke${partial ? ', some earlier speakers were not recorded' : ''}`;
   const wrapped = [
     // First, so a cause ending in 不存在 etc. is not taken for a reference by the rules below.
     [new RegExp(`共享任务引用资产不可用：共享 ${REF} 失败：(.+?)(?=\\s*$)`), (_, ref, cause) => `${SHARED_REF}failed to share ${ref}: ${shareCause(cause)}`],
@@ -175,8 +181,8 @@
     [/共享任务引用资产不可用：最多引用 (\d+) 个资产(?=\s*$)/, (_, n) => `${SHARED_REF}a task can reference up to ${n} assets`],
     [/共享任务引用资产不可用：直接引用列表与共享版本不一致(?=\s*$)/, () => `${SHARED_REF}the referenced assets don't match the shared version`],
     // Chat home: the count or the name is filled in, so no dictionary key can match.
-    [/^执行机器：(.+)$/, (_, name) => `Runner: ${known(name)}`],
-    [/^运行环境：(.+)$/, (_, name) => `Environment: ${known(name)}`],
+    [/^执行机器：(.+)$/, (_, name) => `Runner: ${placeholder(name)}`],
+    [/^运行环境：(.+)$/, (_, name) => `Environment: ${placeholder(name)}`],
     [/^当前项目：(.+)，切换项目$/, (_, name) => `Current project: ${name}. Switch project`],
     [/^当前项目：(.+)，点击切换项目$/, (_, name) => `Current project: ${name}. Click to switch`],
     [/^查看改动，共 (\d+) 个文件$/, (_, n) => `View changes, ${nword(n, 'file', 'files')}`],
@@ -190,14 +196,20 @@
     [/^定时任务 (.+) 的会话$/, (_, name) => `Conversations for scheduled task ${name}`],
     [/^立即执行 (?!一次$)(.+)$/, (_, name) => `Run ${name} now`],
     [/^打开 (.+) 设置$/, (_, name) => `Open settings for ${name}`],
-    [/^(.+)的会话$/, (_, name) => `${known(name)} conversations`],
+    [/^(.+)的会话$/, (_, name) => `${name} conversations`],
+    [/^(.+)的搜索结果$/, (_, name) => `Search results in ${name}`],
+    [/^移除引用 (.+)$/, (_, name) => `Remove reference ${name}`],
+    [/^已关联 · (.+)$/, (_, name) => `Linked · ${name}`],
+    [/^(\d+) 人发过言(，部分历史发言人未记录)?：(.+)$/, (_, n, partial, names) => `${spoke(n, partial)}: ${names}`],
+    [/^查看会话参与人，(\d+) 人发过言(，部分历史发言人未记录)?$/, (_, n, partial) => `View participants, ${spoke(n, partial)}`],
+    [/^(\d+) 人发过言(，部分历史发言人未记录)?$/, (_, n, partial) => spoke(n, partial)],
     [/^你不是「(.+)」的成员，不能在这个项目里对话。请项目 Owner 把你加入项目，或先用「个人对话」。$/, (_, name) => `You aren't a member of “${name}”, so you can't chat in this project. Ask the owner to add you, or start from a personal chat.`],
-    [/^你不是「(.+)」的成员，只能查看这个会话。加入项目后可以继续聊。$/, (_, name) => `You aren't a member of “${name}”, so this conversation is read-only. Join the project to continue.`],
-    [/^删除“(.+)”的聊天记录？本对话里还没提交 MR 的需求单会一并删除，已提交 MR 的需求和已保存的 LOOP 会保留。$/, (_, name) => `Delete the chat “${name}”? Requirements in this conversation that don't have an MR yet are deleted too. Requirements that already have an MR, and saved LOOPs, are kept.`],
-    [/^(.+) 未安装在平台服务器上。请联系管理员安装。$/, (_, name) => `${name} is not installed on the platform server. Ask an administrator to install it.`],
-    [/^(.+) 未安装在平台服务器上。$/, (_, name) => `${name} is not installed on the platform server.`],
-    [/^由 Runner 在所选机器上执行。会话已绑定到 (.+)。$/, (_, name) => `Runs on the selected machine via Runner. This conversation is bound to ${known(name)}.`],
-    [/^由平台托管的执行环境运行。会话已绑定到 (.+)。$/, (_, name) => `Runs in the platform-hosted environment. This conversation is bound to ${known(name)}.`],
+    [/^你不是「(.+)」的 Owner，不能为它绑定仓库。请新建自己的项目并绑定，或关闭「绑定仓库」继续体验。$/, (_, name) => `You aren't the owner of “${name}”, so you can't link a repository to it. Create your own project and link it, or turn off “Link repository” to continue.`],
+    [/^由 Runner 在所选机器上执行。会话已绑定到 (.+)。$/, (_, name) => `Runs on the selected machine via Runner. This conversation is bound to ${placeholder(name)}.`],
+    [/^由平台托管的执行环境运行。会话已绑定到 (.+)。$/, (_, name) => `Runs in the platform-hosted environment. This conversation is bound to ${placeholder(name)}.`],
+    [/^新建项目「(.+)」$/, (_, name) => `Create the project “${name}”`],
+    [/^绑定 (.+)$/, (_, name) => `Link ${name}`],
+    [/^使用 "(.+)"$/, (_, value) => `Use "${value}"`],
     [/^以本会话已发布的文件 (.+)（附件 ID (.+)）为准。$/, (_, file, id) => `Use the file published in this conversation, ${file} (attachment ID ${id}).`],
     [/^请读取本会话当前工作区中我选定的文件，工作区相对路径为 (.+)。$/, (_, path) => `Read the file I selected in this conversation's workspace. Workspace path: ${path}.`],
     [/^使用已有项目「(.+)」$/, (_, name) => `Use the existing project “${name}”`],
@@ -278,6 +290,7 @@
   function translateAttrs(el) {
     if (el.closest && el.closest(SKIP_SEL)) return;
     for (const name of ATTRS) {
+      if (el.getAttribute && skipAttr(el, name)) continue;
       const value = el.getAttribute && el.getAttribute(name);
       if (value && HAN.test(value)) {
         const next = dataAttr(el, name) ? translateExact(value) : translate(value);

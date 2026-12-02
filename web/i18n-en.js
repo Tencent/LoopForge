@@ -2307,5 +2307,16 @@ Object.assign(window.LF_I18N_EN, {
   "排队中的消息": "Queued messages",
   "结束后继续发送": "Send when the reply finishes",
   "继续发送": "Continue sending",
-  "图片与文件": "Images and files"
+  "图片与文件": "Images and files",
+  "未安装在平台服务器上。": "is not installed on the platform server.",
+  "你不是「": "You aren't a member of “",
+  "」的成员，只能查看这个会话。加入项目后可以继续聊。": "”, so this conversation is read-only. Join the project to continue.",
+  "删除“": "Delete the chat “",
+  "”的聊天记录？本对话里还没提交 MR 的需求单会一并删除，已提交 MR 的需求和已保存的 LOOP 会保留。": "”? Requirements in this conversation that don't have an MR yet are deleted too. Requirements that already have an MR, and saved LOOPs, are kept.",
+  "项目：": "Project: ",
+  "· 仓库": "· Repository",
+  "· 仓库可在运行时指定": "· Repository can be chosen at run time",
+  "「": "“",
+  "」是已有项目，只有它的 Owner 或平台管理员可以绑定仓库。你可以：": "” is an existing project. Only its owner or a platform admin can link a repository. You can:",
+  "运行时指定仓库": "Repository chosen at run time"
 });

@@ -70,14 +70,48 @@ test('English mode translates the chat home, including counts and named controls
   assert.doesNotMatch(member, /成员|只能查看/);
 });
 
-test('English mode leaves a conversation title as typed', async (t) => {
+// Each value below is a dictionary key, so only the chat's own markup keeps it as typed.
+test('English mode leaves names and messages people typed as written, even when they match the dictionary', async (t) => {
   const window = await englishPage();
   t.after(() => window.close());
-  const title = '修复 Inventory.remove 的两个缺陷';
-  assert.notEqual(window.lfTranslate(title), title);
-  window.document.body.innerHTML = `<button class="session-link"><span>${title}</span><span class="session-project-tag session-source-tag">定时</span></button>`;
+  for (const text of ['保存', '取消', '个人']) assert.notEqual(window.lfTranslate(text), text);
+  window.document.body.innerHTML = `
+    <button class="session-link" data-i18n-skip-attrs="title" title="保存 · 个人 · Reply finished">
+      <span data-i18n-skip="">保存</span>
+      <span class="session-project-tag" data-i18n-skip="">取消</span>
+      <span class="session-project-tag session-source-tag">定时</span>
+    </button>
+    <button class="session-link"><span>新对话</span></button>
+    <div class="conversation-title"><button data-i18n-skip="" title="保存" aria-label="保存">保存</button></div>
+    <div class="message-column" data-i18n-skip=""><div class="user-bubble">取消</div><div class="markdown"><p>保存</p></div></div>
+    <section aria-label="个人的会话"><button class="sidebar-section-heading"><span data-i18n-skip="" title="个人">个人</span></button></section>
+    <section aria-label="个人对话的会话"><button class="sidebar-section-heading"><span title="个人对话">个人对话</span></button></section>`;
   await new Promise((resolve) => window.setTimeout(resolve, 0));
-  const spans = window.document.querySelectorAll('.session-link > span');
-  assert.equal(spans[0].textContent, title);
-  assert.equal(spans[1].textContent, 'Scheduled');
+  const $ = (selector) => window.document.querySelector(selector);
+  const rows = window.document.querySelectorAll('.session-link');
+  assert.equal(rows[0].querySelector('span').textContent, '保存');
+  assert.equal(rows[0].getAttribute('title'), '保存 · 个人 · Reply finished');
+  assert.equal(rows[0].querySelectorAll('.session-project-tag')[0].textContent, '取消');
+  assert.equal(rows[0].querySelectorAll('.session-project-tag')[1].textContent, 'Scheduled');
+  assert.equal(rows[1].textContent, 'New chat');
+  assert.equal($('.conversation-title button').textContent, '保存');
+  assert.equal($('.conversation-title button').getAttribute('aria-label'), '保存');
+  assert.equal($('.user-bubble').textContent, '取消');
+  assert.equal($('.markdown').textContent, '保存');
+  const sections = window.document.querySelectorAll('section');
+  assert.equal(sections[0].querySelector('span').textContent, '个人');
+  assert.equal(sections[0].getAttribute('aria-label'), '个人 conversations');
+  assert.doesNotMatch(sections[1].textContent, HAN);
+  assert.doesNotMatch(sections[1].getAttribute('aria-label'), HAN);
+});
+
+test('English mode translates the placeholder in a chat sentence but not a name in the same slot', async (t) => {
+  const window = await englishPage();
+  t.after(() => window.close());
+  assert.equal(window.lfTranslate('执行机器：LoopForge 云端'), 'Runner: LoopForge cloud');
+  assert.equal(window.lfTranslate('执行机器：在线'), 'Runner: 在线');
+  assert.equal(window.lfTranslate('运行环境：由 Agent 选择'), 'Environment: Let the agent choose');
+  assert.equal(window.lfTranslate('运行环境：取消'), 'Environment: 取消');
+  assert.equal(window.lfTranslate('移除引用 保存'), 'Remove reference 保存');
+  assert.equal(window.lfTranslate('2 人发过言：张三、保存'), '2 people spoke: 张三、保存');
 });

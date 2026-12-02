@@ -437,6 +437,7 @@ export default function ArtifactPanel({
         ref={root}
         className="side-panel artifact-panel"
         id="conversation-artifacts"
+        data-i18n-skip=""
         role={layout.compact ? "dialog" : "complementary"}
         aria-modal={layout.compact && open ? "true" : undefined}
         aria-label={view === "changes" ? "会话改动" : browsing ? "Agent 浏览器" : coding ? "工作区 IDE" : "会话产物"}

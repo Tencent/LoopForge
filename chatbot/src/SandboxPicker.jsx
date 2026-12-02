@@ -56,7 +56,9 @@ export default function SandboxPicker({ chat, onCreate }) {
         title="任务会话使用任务的运行环境。"
       >
         <HarnessIcon name="lock" size={12} interactive={false} />
-        <span>{chat.workspaceSandbox?.name || "任务运行环境"}</span>
+        <span data-i18n-skip={chat.workspaceSandbox?.name ? "" : undefined}>
+          {chat.workspaceSandbox?.name || "任务运行环境"}
+        </span>
       </span>
     );
   }
@@ -66,19 +68,20 @@ export default function SandboxPicker({ chat, onCreate }) {
     project,
     chat.sandboxProfileId,
   );
-  const label =
-    options.find((o) => o.value === chat.sandboxProfileId)?.label ||
-    options[0].label;
+  const selected = options.find((o) => o.value === chat.sandboxProfileId);
+  const label = selected?.label || options[0].label;
+  const named = !!(selected?.value && !selected.disabled);
   const menuOptions = options
     .filter((o) => !o.disabled)
     .map((o) => ({
       id: o.value,
       label: o.label,
+      system: !o.value,
       description: o.value ? SANDBOX_KIND_LABELS[o.kind] : "按 AI 助手设置里倾向的沙箱和任务需要自动选择",
       icon: o.value ? "terminal" : "folder",
     }));
   return (
-    <span className="menu-anchor sandbox-context" title={label}>
+    <span className="menu-anchor sandbox-context" title={label} data-i18n-skip-attrs={named ? "title" : undefined}>
       <button
         ref={trigger}
         type="button"
@@ -90,7 +93,7 @@ export default function SandboxPicker({ chat, onCreate }) {
         onClick={() => setOpen(!open)}
       >
         <HarnessIcon name="terminal" size={13} interactive={false} />
-        <span data-i18n-data="">{label}</span>
+        <span data-i18n-skip={named ? "" : undefined}>{label}</span>
         <HarnessIcon name="chevron-down" size={12} interactive={false} />
       </button>
       <SelectMenu
