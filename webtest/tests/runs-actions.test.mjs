@@ -301,7 +301,7 @@ test('run helpers merge streams and format timing, output, logs, telemetry, prev
   assert.equal(child.focus.node.id, 'approve');
   assert.match(child.graph.text, /子 LOOP/);
   assert.match(child.panel, /Child Flow/);
-  assert.match(child.callout, /人工审批/);
+  assert.match(child.callout, /待人工确认/);
   assert.deepEqual(child.ids, ['child-1']);
   app.evaluate(`
     state.activeRun={id:'run-live',status:'running',nodes:{},telemetry:[]};state.selectedRun='run-live';state.selectedRunNode='';

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"runtime/debug"
 	"strings"
 	"time"
 )
@@ -60,12 +61,40 @@ func stampStudioIndex(static fs.FS, raw []byte) []byte {
 		tag := fmt.Sprintf(`<meta name="agentflow-app-domain" content="%s"></head>`, htmlpkg.EscapeString(domain))
 		html = strings.Replace(html, "</head>", tag, 1)
 	}
-	if version := strings.TrimSpace(os.Getenv("LOOPFORGE_RELEASE_VERSION")); studioReleaseVersion.MatchString(version) {
+	if version := studioVersion(); version != "" {
 		meta := fmt.Sprintf(`<meta name="loopforge-release-version" content="%s"></head>`, version)
+		html = strings.Replace(html, "</head>", meta, 1)
+	}
+	if date := studioBuildDate(); date != "" {
+		meta := fmt.Sprintf(`<meta name="loopforge-build-date" content="%s"></head>`, date)
 		html = strings.Replace(html, "</head>", meta, 1)
 	}
 	html = injectBuildCommit(html)
 	return []byte(html)
+}
+
+func studioVersion() string {
+	if version := strings.TrimSpace(os.Getenv("LOOPFORGE_RELEASE_VERSION")); studioReleaseVersion.MatchString(version) {
+		return version
+	}
+	return ""
+}
+
+func studioBuildDate() string {
+	if date, err := time.Parse(time.DateOnly, strings.TrimSpace(os.Getenv("LOOPFORGE_BUILD_DATE"))); err == nil {
+		return date.Format(time.DateOnly)
+	}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, setting := range info.Settings {
+			if setting.Key == "vcs.time" {
+				if date, err := time.Parse(time.RFC3339, setting.Value); err == nil {
+					return date.UTC().Format(time.DateOnly)
+				}
+				break
+			}
+		}
+	}
+	return ""
 }
 
 // defaultBuildCommitFile is written by docker build from the LOOPFORGE_COMMIT

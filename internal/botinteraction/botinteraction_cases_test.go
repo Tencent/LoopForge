@@ -531,7 +531,7 @@ func TestActionsForDeliveryBranches(t *testing.T) {
 		{"pause", "用户暂停", "waiting_approval", "waiting", 1},
 		{"turns", "轮次用尽", "waiting_approval", "waiting", 2},
 		{"approval", "review", "waiting_approval", "waiting", 2},
-		{"failed", "", "failed", "failed", 2},
+		{"failed", "", "failed", "failed", 1},
 	}
 	for _, tc := range cases {
 		run := base
@@ -542,8 +542,16 @@ func TestActionsForDeliveryBranches(t *testing.T) {
 			t.Fatal(err)
 		}
 		item.EventType = tc.event
-		if actions := ActionsForDelivery(st, item); len(actions) < tc.min {
+		actions := ActionsForDelivery(st, item)
+		if len(actions) < tc.min {
 			t.Fatalf("%s actions = %#v", tc.name, actions)
+		}
+		if tc.status == "failed" {
+			for _, action := range actions {
+				if action["key"] != "retry" {
+					t.Fatalf("failed script cards must leave skipping to advanced run recovery: %#v", actions)
+				}
+			}
 		}
 	}
 	terminal := base

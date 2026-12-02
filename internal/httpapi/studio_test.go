@@ -436,3 +436,11 @@ func TestStudioReleaseVersionIsStampedOnlyForReleaseTags(t *testing.T) {
 		})
 	}
 }
+
+func TestStudioStampsBuildDate(t *testing.T) {
+	t.Setenv("LOOPFORGE_BUILD_DATE", "2026-12-02")
+	got := string(stampStudioIndex(fstest.MapFS{}, []byte(`<html><head></head><body></body></html>`)))
+	if !strings.Contains(got, `<meta name="loopforge-build-date" content="2026-12-02">`) {
+		t.Fatalf("missing build date: %s", got)
+	}
+}
