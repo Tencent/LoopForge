@@ -2348,3 +2348,38 @@ Object.assign(window.LF_I18N_EN, {
   "」是已有项目，只有它的 Owner 或平台管理员可以绑定仓库。你可以：": "” is an existing project. Only its owner or a platform admin can link a repository. You can:",
   "运行时指定仓库": "Repository chosen at run time"
 });
+
+Object.assign(window.LF_I18N_EN,{
+  "在流程编辑页左侧「流程步骤」面板添加「预览构建」节点并连线，运行时将自动构建静态站点并归档。": "In the LOOP editor, add a “Preview” step from the left “Steps” panel and connect it where needed to build and archive a static site automatically.",
+  "预览构建失败": "Preview build failed",
+  "请查看构建静态站点步骤的日志。": "Check the logs of the static site build step.",
+  "各前端仓库站点正在打包归档，完成后即可预览。": "Packaging frontend repository sites; preview will be available once archived.",
+  "刷新状态": "Refresh status",
+  "该交付物已超过保留期限，静态包已被回收。": "This deliverable passed its retention period and the static bundle was reclaimed.",
+  "准备沙箱预览地址与代理配置…": "Preparing sandbox preview URL and proxy configuration…",
+  "更改后端地址": "Change backend URL",
+  "配置后端地址": "Configure backend URL",
+  "配置后端": "Set backend",
+  "查看全部前端站点": "View all frontend sites",
+  "站点列表": "Sites",
+  "选择站点": "Select site",
+  "切换预览站点": "Switch preview site",
+  "前端仓库站点": "Frontend repository sites",
+  "预览操作栏": "Preview toolbar",
+  "站点与后端配置": "Site and backend settings",
+  "预览操作": "Preview actions",
+  "入口文件": "Entry file",
+  "下载完整静态站点 ZIP 包": "Download complete static site ZIP",
+  "下载静态文件": "Download static files",
+  "视图控制": "View controls",
+  "刷新预览": "Refresh preview",
+  "选择预览站点": "Select preview site",
+  "没有匹配的站点": "No matching sites",
+  "搜索站点…": "Search sites…",
+  "搜索预览站点": "Search preview sites",
+  "打包完成后即可打开": "ready to open once packaged",
+  "正在打包…": "Packaging…",
+  "下载失败，请刷新页面后重试": "Download failed. Refresh the page and try again",
+  "已开始下载静态文件": "Static file download started",
+  "设置后端地址失败": "Failed to set backend URL"
+});
