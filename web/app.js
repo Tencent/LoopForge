@@ -2232,7 +2232,11 @@ async function selectProject(projectId){
     const tab=state.projectAdminTab;
     resetProjectAdminDetail();
     if(projectId&&(state.data?.projects||[]).some(p=>p.id===projectId)){state.projectAdminDetailId=projectId;state.projectAdminTab=tab}
-    if(activeViewName()==='projects'){const next=projectAdminHash(state.projectAdminDetailId||'',state.projectAdminTab);if(location.hash!==next)history.replaceState(history.state,'',next)}
+    // Only realign the settings page's own projects route. A hash that is
+    // already navigating elsewhere (e.g. a #/flow/<id> LOOP link to another
+    // project) must survive the switch, or applyHashRoute never switches to
+    // that view afterwards.
+    if(activeViewName()==='projects'&&parseProjectAdminRoute(location.hash)?.id){const next=projectAdminHash(state.projectAdminDetailId||'',state.projectAdminTab);if(location.hash!==next)history.replaceState(history.state,'',next)}
   }
   if(state.currentView==='aiSchedules')refreshAISchedules();
   if(state.currentView==='runners')refreshRunners(true);
