@@ -19,7 +19,7 @@
   <link rel="stylesheet" href="/sync.css?v=20261021schedule1">
   <link rel="stylesheet" href="/access.css?v=20261031v1">
   <link rel="stylesheet" href="/product-v3.css?v=20261030runs1">
-  <link rel="stylesheet" href="/product-v4.css?v=20261201-workspace-location">
+  <link rel="stylesheet" href="/product-v4.css?v=20261202-runners-ui">
   <link rel="stylesheet" href="/app/harness-ui.css?v=20261031req1">
   <link rel="stylesheet" href="/app/project-credentials.css">
   <link rel="stylesheet" href="/assistant-models.css">
@@ -831,7 +831,7 @@
     <section id="runnersView" class="view page-view">
       <div class="page-heading">
         <div><h1>执行机器</h1><p>连接电脑或 CVM，可将机器共享给多个项目。</p></div>
-        <div class="heading-actions"><button id="refreshRunners" class="button ghost" type="button">刷新</button></div>
+        <div class="heading-actions"><button id="refreshRunners" class="button ghost" type="button"><svg class="agent-icon harness-icon" data-icon="refresh" width="14" height="14" aria-hidden="true" focusable="false"></svg><span>刷新</span></button></div>
       </div>
 
       <div class="runner-onboarding panel">
@@ -841,12 +841,16 @@
           <li><span class="runner-step-no">2</span><div><b>执行接入命令</b><small>绑定码 10 分钟有效</small></div></li>
           <li><span class="runner-step-no">3</span><div><b>选择认证来源</b><small>Claude Code、Codex 和 Antigravity 可用账号登录</small></div></li>
         </ol>
-        <label class="runner-workspace-field" for="bindWorkspaceRoot">
-          <span>工作区根目录（可选）</span>
-          <input id="bindWorkspaceRoot" type="text" placeholder="/mnt/loopforge-workspaces" autocomplete="off" spellcheck="false" aria-describedby="bindWorkspaceHint" aria-errormessage="bindWorkspaceError">
-        </label>
-        <p class="runner-workspace-hint" id="bindWorkspaceHint">安装时设为初始目录。接入后可在执行机器卡片上更改新工作区的默认目录。</p>
-        <p class="runner-workspace-error" id="bindWorkspaceError" role="status" hidden>请输入执行机器上的绝对路径。</p>
+        <div class="runner-workspace-config">
+          <div class="runner-workspace-copy">
+            <label class="runner-workspace-label" for="bindWorkspaceRoot">工作区根目录（可选）</label>
+            <p class="runner-workspace-hint" id="bindWorkspaceHint">安装时设为初始目录。接入后可在执行机器卡片上更改新工作区的默认目录。</p>
+          </div>
+          <div class="runner-workspace-control">
+            <input id="bindWorkspaceRoot" class="input" type="text" placeholder="/mnt/loopforge-workspaces" autocomplete="off" spellcheck="false" aria-describedby="bindWorkspaceHint" aria-errormessage="bindWorkspaceError">
+            <p class="runner-workspace-error" id="bindWorkspaceError" role="status" hidden>请输入执行机器上的绝对路径。</p>
+          </div>
+        </div>
         <div class="runner-command-box">
           <pre id="bindCliCommand" class="mono">curl -fsSL '<span id="bindInstallURL"></span>' | bash -s -- --server '<span id="bindServerURL"></span>' --token <span id="bindToken">生成中…</span> --service<span id="bindWorkspaceArg" data-i18n-data></span></pre>
           <button id="copyBindCommand" class="button dark small" type="button">复制命令</button>
