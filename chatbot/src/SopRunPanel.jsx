@@ -19,6 +19,7 @@ import { IconButton, CredentialAction } from "./ui";
 import ActivityTrace from "./ActivityTrace";
 import ArtifactFileRow from "./ArtifactFileRow";
 import { ArtifactLinks } from "./artifact-links.js";
+import { displayCopy } from "./display-copy.js";
 import { UserTurn } from "./ChatTurns";
 import RunNodeActions from "./RunNodeActions";
 import SopNodeChat from "./SopNodeChat";
@@ -85,12 +86,13 @@ function NodeArtifactHistory({ run, node, artifacts, onPreview }) {
         type="button"
         className="artifact-row"
         key={artifact.id}
+        data-i18n-skip-attrs="title"
         title={artifact.path}
         onClick={() => onPreview(file)}
       >
         <FileText size={17} />
         <span>
-          <strong>{file.name}</strong>
+          <strong data-i18n-skip="">{file.name}</strong>
           <small>{final ? "最终版 · " : ""}{artifact.attempt ? `第 ${artifact.attempt} 次执行 · ` : ""}{artifact.size} 字节</small>
         </span>
         <span className="node-deliverable-preview">预览 <ChevronRight size={14} /></span>
@@ -142,9 +144,10 @@ export function SopNodeList({
               type="button"
               className={selected ? "is-selected" : undefined}
               aria-current={selected ? "true" : undefined}
+              data-i18n-skip-attrs={showArtifacts ? "aria-label" : undefined}
               aria-label={
                 showArtifacts
-                  ? [name, status, count ? `${count} 项产物` : ""]
+                  ? [name, displayCopy(status), count ? displayCopy(`${count} 项产物`) : ""]
                       .filter(Boolean)
                       .join("，")
                   : undefined
@@ -155,7 +158,7 @@ export function SopNodeList({
                 <Icon size={15} />
               </span>
               <span>
-                <strong>{name}</strong>
+                <strong data-i18n-skip="">{name}</strong>
                 {brief ? <small>{brief}</small> : null}
               </span>
               {node.status === "waiting_approval" && !run.pauseRequested ? (
@@ -509,7 +512,7 @@ export function SopNodeDetail({
       <div className={className} ref={shell}>
         <header className="conversation-header sop-review-node-header">
           <div className="sop-review-node-name">
-            <h2>{definition.name || nodeId}</h2>
+            <h2 data-i18n-skip="">{definition.name || nodeId}</h2>
             {latest ? (
               <span className={`sop-status status-${node.status}`}>
                 {loopRunStatusLabel(node, { step: true })}
@@ -734,7 +737,7 @@ export default function SopRunPanel({
         ) : (
           <>
             <div className="sop-run-heading">
-              <h2>{run.workflowSnapshot?.name || "LOOP 运行"}</h2>
+              <h2 data-i18n-skip={run.workflowSnapshot?.name ? "" : undefined}>{run.workflowSnapshot?.name || "LOOP 运行"}</h2>
               <div className="sop-run-heading-actions">
                 <span className={`sop-status status-${run.status}`}>
                   {loopRunStatusLabel(run)}
@@ -766,7 +769,7 @@ export default function SopRunPanel({
               >
                 <div>
                   <strong>
-                    「{attention.definition.name || attention.definition.id}」
+                    <span data-i18n-skip="">「{attention.definition.name || attention.definition.id}」</span>
                     {attention.status === "waiting_approval"
                       ? "等待审核"
                       : "执行失败"}
@@ -1052,7 +1055,7 @@ function NodeConversation({
           <p>{recovery.reason}</p>
           <p>{recovery.next}</p>
           <button type="button" className="quiet-button" onClick={() => openLoopRun(run.id)}>查看运行与恢复方式</button>
-          {node.error ? <details><summary>技术诊断</summary><pre>{node.error}</pre></details> : null}
+          {node.error ? <details><summary>技术诊断</summary><pre data-i18n-skip="">{node.error}</pre></details> : null}
         </article>
       ) : null}
         {opening.content || handoffs.length || (!historical && node.feedback) ? (
@@ -1061,7 +1064,7 @@ function NodeConversation({
               message={opening}
               messages={[opening]}
               index={0}
-              author={{ name: "LOOP 运行" }}
+              author={{ name: displayCopy("LOOP 运行") }}
               body={
                 <>
                   {opening.content ? (
@@ -1079,7 +1082,7 @@ function NodeConversation({
                   ) : null}
                   {handoffs.map((source) => (
                     <div className="node-handoff-message" key={source.id}>
-                      <span className="node-message-sender">
+                      <span className="node-message-sender" data-i18n-skip="">
                         {source.name || source.id}
                       </span>
                       {source.output ? (

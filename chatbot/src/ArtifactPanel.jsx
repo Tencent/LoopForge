@@ -75,8 +75,8 @@ function DefinitionPreview({ artifact }) {
   if (target)
     return (
       <section className="definition-preview">
-        <h2>{data.name || artifact.name}</h2>
-        <p className="muted">{data.description}</p>
+        <h2 data-i18n-skip="">{data.name || artifact.name}</h2>
+        <p className="muted" data-i18n-skip="">{data.description}</p>
         <a
           className="definition-open-link"
           href={target.href}
@@ -94,8 +94,8 @@ function DefinitionPreview({ artifact }) {
         <span className="artifact-type-label">
           {artifact.kind === "sop" ? "LOOP" : "角色"}
         </span>
-        <h2>{data.name || artifact.name}</h2>
-        <p>{data.description}</p>
+        <h2 data-i18n-skip="">{data.name || artifact.name}</h2>
+        <p data-i18n-skip="">{data.description}</p>
         <small>
           {artifact.draft && !artifact.draft.saved
             ? "待确认"
@@ -110,7 +110,7 @@ function DefinitionPreview({ artifact }) {
             <li key={node.id}>
               <span className="definition-step-number">{index + 1}</span>
               <div>
-                <strong>{node.name || node.id}</strong>
+                <strong data-i18n-skip="">{node.name || node.id}</strong>
                 <small>
                   {node.type === "approval"
                     ? "人工确认"
@@ -152,8 +152,8 @@ function OperationPreview({ artifact, runs }) {
     <section className="operation-preview">
       {run ? (
         <p>
-          {run.workflowSnapshot?.name || "LOOP 运行"}
-          {node ? ` · ${node.name || node.id}` : ""}
+          <span data-i18n-skip={run.workflowSnapshot?.name ? "" : undefined}>{run.workflowSnapshot?.name || "LOOP 运行"}</span>
+          {node ? <> · <span data-i18n-skip="">{node.name || node.id}</span></> : null}
         </p>
       ) : null}
     </section>
@@ -569,13 +569,12 @@ export default function ArtifactPanel({
                 <span>存为流程草稿</span>
               </button>
             ) : null}
-            {nodeId ? <span className="artifact-node-title">{nodeDefinition?.name || nodeId}</span> : null}
             {nodeId && !runFileId ? (
-              <span className="artifact-node-title">{nodeDefinition?.name || nodeId}</span>
+              <span className="artifact-node-title" data-i18n-skip="">{nodeDefinition?.name || nodeId}</span>
             ) : null}
             {selectedAgent ? (
               <>
-                <span className="artifact-node-title">{subagentName(selectedAgent)}</span>
+                <span className="artifact-node-title" data-i18n-skip={selectedAgent.role || selectedAgent.subagent ? "" : undefined}>{subagentName(selectedAgent)}</span>
                 <small className="node-header-meta" title={[selectedAgent.subagent, selectedAgent.agentId, selectedAgent.model].filter(Boolean).join(" · ")}>
                   {[subagentStatus(selectedAgent, live).label, selectedAgent.model].filter(Boolean).join(" · ")}
                 </small>
@@ -858,7 +857,7 @@ export default function ArtifactPanel({
                         <GitBranch size={16} />
                       </span>
                       <span className="artifact-file-copy">
-                        <strong>
+                        <strong data-i18n-skip={run.workflowSnapshot?.name ? "" : undefined}>
                           {run.workflowSnapshot?.name || "LOOP 运行"}
                         </strong>
                         <small>
@@ -910,7 +909,7 @@ export default function ArtifactPanel({
                           />
                         </span>
                         <span className="artifact-file-copy">
-                          <strong>{subagentName(agent)}</strong>
+                          <strong data-i18n-skip={agent.role || agent.subagent ? "" : undefined}>{subagentName(agent)}</strong>
                           <small>
                             <i className={`artifact-run-dot status-${{ done: "succeeded", running: "running", failed: "failed" }[status.tone] || "canceled"}`} />
                             {status.label}

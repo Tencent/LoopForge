@@ -41,15 +41,16 @@ export function UserTurn({
     <div className="message-body">
       <div className="message-author">
         <Avatar person={author} />
-        <span>{author.name}</span>
+        <span data-i18n-skip="">{author.name}</span>
         <MessageTime messages={messages} index={index} />
       </div>
-      <div className="user-bubble">{body ?? message.content}</div>
+      <div className="user-bubble" data-i18n-skip={body == null ? "" : undefined}>{body ?? message.content}</div>
       {message.references?.length ? (
         <div className="message-references">
           {message.references.map((ref) => (
             <span
               key={ref.type + ref.id}
+              data-i18n-skip=""
               title={ref.type === "element" ? elementTitle(ref) : undefined}
             >
               {ref.type === "element" ? (

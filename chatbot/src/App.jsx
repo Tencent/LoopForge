@@ -53,7 +53,8 @@ import { IconButton, Dialog, Menu, SelectMenu, CredentialAction } from "./ui";
 import { CLIInstallAction, isCLIInstallNotice } from "./cli-install.jsx";
 import { credentialFieldForEngine, openCredentialSettings } from "./credentials";
 import { groupSessionHistory, scheduledSession, sessionProjectName } from "./session-history.js";
-import { runSessionState, sessionReplyStatus, sessionTooltip, sidebarReplyStatus } from "./session-status.js";
+import { runSessionState, sessionName, sessionReplyStatus, sessionTooltip, sidebarReplyStatus } from "./session-status.js";
+import { displayCopy } from "./display-copy.js";
 import { unreadReply, useReadReplies } from "./session-unread.js";
 import ReferenceInput from "./ReferenceInput";
 import Participants, { Avatar } from "./Participants";
@@ -555,13 +556,15 @@ export default function App() {
   }
   const currentStarter = starterDraft?.key === draftKey && text.startsWith(starterDraft.prompt)
     ? starterDraft : null;
-  const isWorkflowDraftRequest = text.trimStart().startsWith(workflowDraftRequest);
+  const isWorkflowDraftRequest = [workflowDraftRequest, displayCopy(workflowDraftRequest)]
+    .some((prompt) => text.trimStart().startsWith(prompt));
   const canPrepareWorkflowDraft = Boolean(chat.projectId && chat.user && !chat.user.isGuest &&
     !chat.local && !chat.readOnly && !chat.session?.runId && !chat.session?.shared && !sessionLoading);
   function useStarter(starter) {
+    const prompt = displayCopy(starter.prompt);
     const current = (currentStarter ? text.slice(currentStarter.prompt.length) : text).trim();
-    setText(current ? `${starter.prompt}\n${current}` : starter.prompt);
-    setStarterDraft({ ...starter, key: draftKey });
+    setText(current ? `${prompt}\n${current}` : prompt);
+    setStarterDraft({ ...starter, prompt, key: draftKey });
     setMention(null);
     requestAnimationFrame(() => {
       const editor = input.current;
@@ -1360,7 +1363,18 @@ export default function App() {
       <button
         type="button"
         className="session-link"
-        title={sessionTooltip(s, { projectName: options.projectName, replyLabel: status.label })}
+        data-i18n-skip-attrs="title"
+        title={sessionTooltip(
+          {
+            ...s,
+            displayTitle: sessionName(s) || displayCopy("新对话"),
+            runStatusLabel: displayCopy(s.runStatusLabel),
+          },
+          {
+            projectName: s.projectId ? options.projectName : displayCopy(options.projectName),
+            replyLabel: displayCopy(status.label),
+          },
+        )}
         aria-haspopup="menu"
         aria-expanded={sessionContext?.id === s.id}
         aria-controls={sessionContext?.id === s.id ? "session-context-menu" : undefined}
@@ -1388,14 +1402,21 @@ export default function App() {
           if (innerWidth < 850) setSidebar(false);
         }}
       >
-        <span>{options.label || s.displayTitle || s.title || "新对话"}</span>
+        <span
+          key={options.label || sessionName(s) ? "named" : "default"}
+          data-i18n-skip={options.label || sessionName(s) ? "" : undefined}
+        >
+          {options.label || sessionName(s) || "新对话"}
+        </span>
         {!options.hideScheduledTag && scheduledSession(s) ? (
           <span className="session-project-tag session-source-tag" title="定时任务产生的会话">
             定时
           </span>
         ) : null}
         {options.projectName ? (
-          <span className="session-project-tag">{options.projectName}</span>
+          <span className="session-project-tag" data-i18n-skip={s.projectId ? "" : undefined}>
+            {options.projectName}
+          </span>
         ) : null}
         {runState ? (
           <span
@@ -1536,7 +1557,9 @@ export default function App() {
                 </span>
               ) : null}
               <button
+                key={sessionName(chat.session) ? "named" : "default"}
                 disabled={!canRenameSession}
+                data-i18n-skip={sessionName(chat.session) ? "" : undefined}
                 title={sessionTitle}
                 aria-label={sessionTitle}
                 className={titleReveal ? "title-typing" : undefined}
@@ -1635,7 +1658,7 @@ export default function App() {
                     }
                   >
                     <HarnessIcon name="folder" size={12} interactive={false} />
-                    <span>{projectName}</span>
+                    <span data-i18n-skip={chat.projectId ? "" : undefined}>{projectName}</span>
                     <HarnessIcon name="chevron-down" size={11} interactive={false} />
                   </button>
                   <SelectMenu
@@ -1917,7 +1940,7 @@ export default function App() {
                                 name={expanded ? "chevron-down" : "chevron-right"}
                                 size={12}
                               />
-                              <span title={`${group.title} · ${group.projectName}`}>
+                              <span data-i18n-skip="" title={`${group.title} · ${group.projectName}`}>
                                 {group.title}
                               </span>
                               {group.fixedSession ? (
@@ -2027,6 +2050,7 @@ export default function App() {
                           <SidebarSection
                             key={`sched-${group.projectId}`}
                             title={group.name}
+                            named={!!group.projectId}
                             icon={group.projectId ? "folder" : "clock"}
                             count={group.sessions.length}
                             expanded={expanded}
@@ -2096,6 +2120,7 @@ export default function App() {
                         <SidebarSection
                           key={group.projectId}
                           title={group.name}
+                          named={!!group.projectId}
                           icon={group.projectId ? "folder" : "user"}
                           count={group.sessions.length}
                           expanded={expanded}
@@ -2177,7 +2202,9 @@ export default function App() {
           <div className="scheduled-context-banner" role="region" aria-label="定时任务信息">
             <div className="scheduled-context-meta">
               <HarnessIcon name="clock" size={14} />
-              <b>{activeScheduleJob?.name || activeSessionSummary.title || "AI 定时任务"}</b>
+              <b data-i18n-skip={activeScheduleJob?.name || activeSessionSummary.title ? "" : undefined}>
+                {activeScheduleJob?.name || activeSessionSummary.title || "AI 定时任务"}
+              </b>
               {activeScheduleJob?.cron || activeScheduleJob?.intervalSec ? (
                 <span>
                   · {activeScheduleJob.cron || `每 ${Math.max(1, Math.round((activeScheduleJob.intervalSec || 3600) / 60))} 分钟`}
@@ -2411,9 +2438,9 @@ export default function App() {
                 onChanged={() => setRunsRefresh((n) => n + 1)}
                 onOpenNode={openRunNode}
                 onAsk={(item) => {
-                  setText(
+                  setText(displayCopy(
                     `运行 ${item.runId} 的「${item.nodeName}」节点${item.kind === "failed" ? "失败了" : "在等待人工确认"}，帮我分析具体卡在哪里、原因是什么、需要谁做什么。`,
-                  );
+                  ));
                   document
                     .querySelector('textarea[aria-label="消息"]')
                     ?.focus();
@@ -2438,7 +2465,9 @@ export default function App() {
             {chat.missingServerCLI && !chat.busy && (!chat.error || cliInstalled) && !chat.readOnly ? (
               <div className="runtime-cli-notice">
                 <HarnessIcon name="terminal" size={16} aria-hidden="true" />
-                <span role="status">{chat.missingServerCLI.name} 未安装在平台服务器上。{chat.missingServerCLI.serverInstallable ? "" : "请联系管理员安装。"}</span>
+                <span role="status" data-i18n-skip="">
+                  {displayCopy(`${chat.missingServerCLI.name} 未安装在平台服务器上。${chat.missingServerCLI.serverInstallable ? "" : "请联系管理员安装。"}`)}
+                </span>
                 {chat.missingServerCLI.serverInstallable ? (
                   <CLIInstallAction
                     key={chat.missingServerCLI.id}
@@ -2464,7 +2493,7 @@ export default function App() {
               <div className="readonly-notice" role="status">
                 <HarnessIcon name="eye" size={16} aria-hidden="true" />
                 <span>
-                  你不是「{projectName}
+                  你不是「<span data-i18n-skip="">{projectName}</span>
                   」的成员，只能查看这个会话。加入项目后可以继续聊。
                 </span>
               </div>
@@ -2499,7 +2528,7 @@ export default function App() {
                       }
                     >
                       <HarnessIcon name="folder" size={14} />
-                      <span>
+                      <span data-i18n-skip={chat.projectId ? "" : undefined}>
                         {chat.projectId
                           ? projectName
                           : chat.activeId
@@ -2971,7 +3000,7 @@ export default function App() {
                     key={group.projectId}
                     aria-label={`${group.name}的搜索结果`}
                   >
-                    <div className="date-label">{group.name}</div>
+                    <div className="date-label" data-i18n-skip={group.projectId ? "" : undefined}>{group.name}</div>
                     {group.sessions.map((s) => (
                       <button
                         key={s.id}
@@ -2982,9 +3011,16 @@ export default function App() {
                       >
                         <HarnessIcon name="new-request" size={16} />
                         <span>
-                          {s.displayTitle || s.title}
+                          <span
+                            key={sessionName(s) ? "named" : "default"}
+                            data-i18n-skip={sessionName(s) ? "" : undefined}
+                          >
+                            {sessionName(s) || "新对话"}
+                          </span>
                           <small>
-                            {sessionProjectName(s.projectId, chat.projects)}
+                            <span data-i18n-skip={s.projectId ? "" : undefined}>
+                              {sessionProjectName(s.projectId, chat.projects)}
+                            </span>
                             {s.archived ? " · 已归档" : ""}
                             {messageMatches.has(s.id) ? " · 消息正文匹配" : ""}
                           </small>
@@ -3010,7 +3046,7 @@ export default function App() {
             </>
           ) : dialog.type === "delete" ? (
             <p>
-              删除“{dialog.session.title}”的聊天记录？本对话里还没提交 MR
+              删除“<span data-i18n-skip="">{dialog.session.title}</span>”的聊天记录？本对话里还没提交 MR
               的需求单会一并删除，已提交 MR 的需求和已保存的 LOOP 会保留。
             </p>
           ) : dialog.type === "edit" ? (
