@@ -11,7 +11,11 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
+
+	"github.com/pelletier/go-toml/v2"
 )
+
+const codexCoreShellEnvironment = `shell_environment_policy.inherit="core"`
 
 type codexProvider struct{ baseProvider }
 
@@ -71,7 +75,13 @@ func (codexProvider) Prepare(in providerInvocation) (CommandSpec, error) {
 		codexShellNames:    shellNames,
 	}
 	if in.Driver == "seatbelt" && in.SOP {
-		return prepareCodexSOP(command, in.Options.ResumeSessionID)
+		command, err = prepareCodexSOP(command, in.Options.ResumeSessionID)
+		if err != nil {
+			return CommandSpec{}, err
+		}
+	}
+	if !command.NetworkIsolated {
+		command.Argv = withCodexProjectCredentialNames(command.Argv, in.Options.ProjectCredentialNames)
 	}
 	return command, nil
 }
@@ -131,9 +141,8 @@ func codexHasReasoningEffort(argv []string) bool {
 	return false
 }
 
-// Codex applies include_only after its initial inheritance policy and set
-// overrides. With a binding, allow its variable names alongside Codex's Unix
-// core environment and the isolation overrides. Never put secret values in CLI args.
+// Keep the exact bound names for removing case aliases from the parent environment.
+// Isolation settings become explicit overrides. Credential values stay out of CLI args.
 func codexShellEnvironmentArgs(overlay map[string]string, credentialNames []string) (args, extraNames []string, err error) {
 	for _, key := range slices.Sorted(maps.Keys(overlay)) {
 		if codexIsolationEnvKey(key) && strings.TrimSpace(overlay[key]) != "" {
@@ -150,16 +159,81 @@ func codexShellEnvironmentArgs(overlay map[string]string, credentialNames []stri
 		}
 		extraNames = append(extraNames, name)
 	}
-	// Keep the default Unix core used by codex-rs/protocol/src/shell_environment.rs.
-	allowed := append(slices.Clone(extraNames), "HOME", "LANG", "LC_ALL", "LC_CTYPE", "LOGNAME", "PATH", "SHELL", "TEMP", "TMP", "TMPDIR", "USER")
-	slices.Sort(allowed)
-	allowed = slices.Compact(allowed)
-	names, _ := json.Marshal(allowed)
-	return append(args,
-		"-c", `shell_environment_policy.inherit="all"`,
-		"-c", "shell_environment_policy.ignore_default_excludes=true",
-		"-c", "shell_environment_policy.include_only="+string(names),
-	), extraNames, nil
+	return args, extraNames, nil
+}
+
+// Codex applies include_only after inheritance and set. Match the Unix core
+// environment and retain the settings already forwarded explicitly. The extra
+// config contains variable names only; values stay in the process environment.
+func withCodexProjectCredentialNames(argv, names []string) []string {
+	if len(names) == 0 {
+		return argv
+	}
+	// Match UNIX_CORE_ENV_VARS in the Codex protocol crate.
+	keys := []string{"HOME", "LANG", "LC_ALL", "LC_CTYPE", "LOGNAME", "PATH", "SHELL", "TEMP", "TMP", "TMPDIR", "USER"}
+	const setOverride = "shell_environment_policy.set"
+	var setKeys []string
+	core := -1
+	for i := 2; i < len(argv)-1; i++ {
+		override := argv[i]
+		switch argv[i-1] {
+		case "-c", "--config":
+		default:
+			if value, ok := strings.CutPrefix(override, "--config="); ok {
+				override = value
+			} else if value, ok := strings.CutPrefix(override, "-c"); ok {
+				override = strings.TrimPrefix(value, "=")
+			} else {
+				continue
+			}
+		}
+		key, value, ok := strings.Cut(override, "=")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		// An executor can supply its own allow rules. Keep that policy,
+		// including the representation Codex uses for its filters.
+		if key == "shell_environment_policy.ignore_default_excludes" || (key == "shell_environment_policy.inherit" && override != codexCoreShellEnvironment) ||
+			key == "shell_environment_policy" || key == "shell_environment_policy.include_only" ||
+			key == "shell_environment_policy.filters" || strings.HasPrefix(key, "shell_environment_policy.filters.") {
+			return argv
+		}
+		if argv[i-1] == "-c" && override == codexCoreShellEnvironment {
+			core = i
+		} else if key == setOverride {
+			// Codex replaces the value at this path, then validates the final
+			// config after later overrides have had a chance to repair it.
+			setKeys = nil
+			var config struct {
+				Set map[string]any `toml:"set"`
+			}
+			if err := toml.Unmarshal([]byte("set = "+value), &config); err != nil {
+				continue // Codex treats an unparsable CLI value as a string.
+			}
+			for name, value := range config.Set {
+				if _, ok := value.(string); ok {
+					setKeys = append(setKeys, name)
+				}
+			}
+		} else if name, ok := strings.CutPrefix(key, setOverride+"."); ok {
+			setKeys = append(setKeys, name)
+		}
+	}
+	if core < 0 {
+		return argv
+	}
+	for _, name := range setKeys {
+		if name != "" && !strings.ContainsAny(name, "*?") {
+			keys = append(keys, name)
+		}
+	}
+	keys = append(keys, names...)
+	slices.Sort(keys)
+	allowlist, _ := json.Marshal(slices.Compact(keys))
+	out := append([]string(nil), argv[:core]...)
+	out = append(out, `shell_environment_policy.inherit="all"`, "-c", "shell_environment_policy.ignore_default_excludes=true", "-c", "shell_environment_policy.include_only="+string(allowlist))
+	return append(out, argv[core+1:]...)
 }
 
 // Codex's allowlist is case-insensitive. Remove ambient case variants on
@@ -215,8 +289,8 @@ func (codexProvider) SandboxRequirements() SandboxRequirements {
 func codexConfigArgs(instructions string, skillPaths []string, servers []domain.MCPServerDefinition) ([]string, map[string]string, error) {
 	args := []string{
 		"-c", "developer_instructions=" + strconv.Quote(instructions),
-		// Workflow invocations extend core only for explicitly bound credentials.
-		"-c", `shell_environment_policy.inherit="core"`,
+		// Isolation vars and scoped project credentials are handled at Exec.
+		"-c", codexCoreShellEnvironment,
 	}
 	if len(skillPaths) > 0 {
 		entries := make([]string, 0, len(skillPaths))
