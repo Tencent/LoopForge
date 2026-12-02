@@ -182,6 +182,59 @@ func TestCodexSOPGitBindingKeepsHelperInToolShell(t *testing.T) {
 	}
 }
 
+// The Git binding writes include_only before Exec, and Exec keeps an existing
+// include_only as the executor's own. The binding must therefore name the
+// project credentials itself, in the real call order: binding first, Exec after.
+func TestCodexGitBindingKeepsProjectCredentials(t *testing.T) {
+	bin := t.TempDir()
+	script := "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done\n"
+	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	const secret = "fixture-git-project-secret"
+	ctx := WithProjectCredentialEnv(t.Context(), map[string]string{"PROJECT_TEST_TOKEN": secret})
+	command := CommandSpec{
+		Provider: "codex", Argv: []string{"codex", "exec", "-c", codexCoreShellEnvironment, "prompt"},
+		CredentialBindings: []CredentialBinding{BindGit},
+	}
+	out, err := ExecuteLocalCommand(ctx, t.TempDir(), command, RunCredentials{GitHTTPCredentials: testHTTPSCredentials("fixture-sop-token")}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, arg := range strings.Split(out, "\n") {
+		if raw, ok := strings.CutPrefix(arg, "shell_environment_policy.include_only="); ok {
+			if err := json.Unmarshal([]byte(raw), &names); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// The binding's list is the union: its Git names plus the credentials.
+	for _, name := range []string{"PROJECT_TEST_TOKEN", SessionGatewayEnv, "GIT_CONFIG_COUNT", "PATH"} {
+		if !slices.Contains(names, name) {
+			t.Fatalf("Git-bound Codex allowlist lost %s: %v", name, names)
+		}
+	}
+	if strings.Contains(out, secret) || strings.Contains(out, "fixture-sop-token") {
+		t.Fatal("credential value leaked into Codex arguments or output")
+	}
+
+	// Without project credentials the allowlist keeps only the binding's names.
+	plain, err := ExecuteLocalCommand(t.Context(), t.TempDir(), command, RunCredentials{GitHTTPCredentials: testHTTPSCredentials("fixture-sop-token")}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(plain, "PROJECT_TEST_TOKEN") {
+		t.Fatalf("credential named without a binding: %s", plain)
+	}
+	// An invalid variable name is refused by the same validation Exec applies.
+	invalid, err := ExecuteLocalCommand(WithProjectCredentialEnv(t.Context(), map[string]string{"PROJECT TEST": "x"}), t.TempDir(), command, RunCredentials{GitHTTPCredentials: testHTTPSCredentials("fixture-sop-token")}, nil)
+	if err == nil || !strings.Contains(err.Error(), "环境变量名无效") {
+		t.Fatalf("invalid credential variable accepted: %q, %v", invalid, err)
+	}
+}
+
 func TestAuthenticatedGitIdentityPreservesSystemConfig(t *testing.T) {
 	system := filepath.Join(t.TempDir(), "company defaults")
 	if err := os.WriteFile(system, []byte("[http]\n\tsslCAInfo = /fixture/company.pem\n[user]\n\tname = Image User\n"), 0600); err != nil {

@@ -217,7 +217,9 @@ func TestCodexGitBindingRespectsEarlierInheritance(t *testing.T) {
 }
 
 // A Git binding writes include_only before Exec; the project credential
-// binding must add its names to that filter rather than be dropped.
+// binding must add its names to that filter rather than be dropped. Both
+// stages share one context in every real path (ExecuteLocalCommand, the
+// runner daemon and the engine all bind with the same ctx Exec applies).
 func TestCodexGitBindingKeepsProjectCredentialNames(t *testing.T) {
 	workspace := t.TempDir()
 	sandbox := &localSandbox{workspace: workspace}
@@ -227,23 +229,23 @@ func TestCodexGitBindingKeepsProjectCredentialNames(t *testing.T) {
 		Provider: "codex", Argv: []string{"codex", "exec", "-c", codexCoreShellEnvironment, "prompt"},
 		CredentialBindings: []CredentialBinding{BindGit},
 	}
-	prepared, closeRelay, err := prepareRunGitBinding(t.Context(), sandbox, command, credentials)
+	ctx := WithProjectCredentialEnv(t.Context(), map[string]string{"PROJECT_TEST_TOKEN": "secret-value"})
+	prepared, closeRelay, err := prepareRunGitBinding(ctx, sandbox, command, credentials)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer closeRelay()
 	credentials.GitHTTPHosts = runGitHosts(credentials)
-	bound, err := bindCommand(t.Context(), sandbox, workspace, prepared, credentials)
+	bound, err := bindCommand(ctx, sandbox, workspace, prepared, credentials)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stop, err := bindCommandGitTransport(t.Context(), sandbox, workspace, &bound, credentials)
+	stop, err := bindCommandGitTransport(ctx, sandbox, workspace, &bound, credentials)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer stop()
 
-	ctx := WithProjectCredentialEnv(t.Context(), map[string]string{"PROJECT_TEST_TOKEN": "secret-value"})
 	final, err := projectCommandEnvironment(ctx, bound, nil)
 	if err != nil {
 		t.Fatal(err)

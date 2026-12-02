@@ -226,58 +226,6 @@ func withCodexProjectCredentialEnv(argv []string, env map[string]string) []strin
 	return append(out, argv[core+1:]...)
 }
 
-// mergeCodexIncludeOnly adds credential names to an include_only filter that a
-// live Git binding wrote earlier in argv. It replaces that filter in place and
-// leaves an executor's own filters untouched; the credential values stay in the
-// process environment.
-func mergeCodexIncludeOnly(argv []string, env map[string]string) []string {
-	const prefix = "shell_environment_policy.include_only="
-	filter := -1
-	out := slices.Clone(argv)
-	for i := 2; i < len(out)-1; i++ {
-		override := out[i]
-		value, ok := strings.CutPrefix(override, "--config=")
-		if !ok {
-			if out[i-1] != "-c" && out[i-1] != "--config" {
-				if value, ok = strings.CutPrefix(override, "-c"); !ok {
-					continue
-				}
-				value = strings.TrimPrefix(value, "=")
-			} else {
-				value = override
-			}
-		}
-		list, ok := strings.CutPrefix(strings.TrimSpace(value), prefix)
-		if !ok {
-			if strings.HasPrefix(strings.TrimSpace(value), "shell_environment_policy") &&
-				(strings.Contains(strings.TrimSpace(value), "include_only") || strings.Contains(strings.TrimSpace(value), "filters")) {
-				return argv // an executor's own rule; keep it whole
-			}
-			continue
-		}
-		filter = i
-		var names []string
-		if err := json.Unmarshal([]byte(list), &names); err != nil {
-			continue // not the list a Git binding writes
-		}
-		for _, name := range slices.Sorted(maps.Keys(env)) {
-			names = append(names, name)
-		}
-		slices.Sort(names)
-		names = slices.Compact(names)
-		encoded, _ := json.Marshal(names)
-		if strings.HasPrefix(override, "--config=") || (strings.HasPrefix(override, "-c") && out[i-1] != "-c") {
-			out[i] = strings.TrimSuffix(override, value) + prefix + string(encoded)
-		} else {
-			out[i] = prefix + string(encoded)
-		}
-	}
-	if filter < 0 {
-		return withCodexProjectCredentialEnv(argv, env)
-	}
-	return out
-}
-
 var codexShellVariable = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 func codexIsolationEnvKey(key string) bool {

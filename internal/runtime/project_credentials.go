@@ -58,9 +58,7 @@ func projectCommandEnvironment(ctx context.Context, command CommandSpec, profile
 	}
 	command.projectCredentialEnv = env
 	if command.Provider == "codex" && !command.NetworkIsolated {
-		// bindCodexRunGit rewrites a Git-bound argv with its own include_only.
-		// Codex applies the last filter only, so merge the names into it.
-		command.Argv = mergeCodexIncludeOnly(command.Argv, env)
+		command.Argv = withCodexProjectCredentialEnv(command.Argv, env)
 	}
 	if command.environment["OTEL_LOG_TOOL_DETAILS"] != "" {
 		command.environment = mergeEnvironmentMaps(command.environment, map[string]string{"OTEL_LOG_TOOL_DETAILS": "0"})

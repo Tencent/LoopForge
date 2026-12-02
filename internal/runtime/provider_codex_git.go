@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 
+	"agentflow/internal/domain"
+
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -73,6 +75,17 @@ func bindCodexRunGit(ctx context.Context, sandbox Sandbox, workspace string, cmd
 		"GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM", "GH_CONFIG_DIR", "GLAB_CONFIG_DIR"} {
 		if _, bound := gitEnv[key]; bound {
 			allowed = append(allowed, key)
+		}
+	}
+	// This include_only is the platform's own list, not an executor policy, and
+	// the later project credential step keeps an existing include_only as-is.
+	// Name the credentials bound to this execution here, the same names Exec
+	// would add without a binding, so the union survives in tool shells.
+	if env, ok := ctx.Value(projectCredentialEnvKey{}).(map[string]string); ok && !cmd.NetworkIsolated {
+		for name := range env {
+			if domain.ValidateProjectCredentialVariable(name) == nil {
+				allowed = append(allowed, name)
+			}
 		}
 	}
 	slices.Sort(allowed)
