@@ -29,7 +29,7 @@ export function openLoopRun(runId) {
 export function runFailureGuidance(node) {
   if (!["failed", "waiting_approval"].includes(node?.status)) return null;
   const error = node.error || "";
-  const kind = node.failureKind || (/origin differs from the frozen clone url/i.test(error)
+  const kind = node.recoveryState || node.failureKind || (/origin differs from the frozen clone url/i.test(error)
     ? "repository_snapshot_mismatch"
     : !node.gateResult && /(未收到 |未调用 |clear |^)submit_gate_result|without a terminal result/i.test(error)
       ? "missing_node_result"

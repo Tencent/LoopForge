@@ -65,15 +65,11 @@ func readReviewDiff(ctx context.Context, workspace *os.Root, path string, limit 
 	if err != nil {
 		return "", false, "baseline_unavailable"
 	}
-	workDir, gitDir, head := filepath.Join(workspace.Name(), path), filepath.Join(workspace.Name(), metadata.dir), "HEAD"
-	if metadata.common != "" {
-		snapshot, linkedHead, err := linkedReviewSnapshot(ctx, workspace, metadata, sha)
-		if err != nil {
-			return "", false, "diff_unavailable"
-		}
-		defer os.RemoveAll(snapshot)
-		workDir, gitDir, head = snapshot, snapshot, linkedHead
+	snapshot, head, err := reviewSnapshot(ctx, workspace, metadata, sha)
+	if err != nil {
+		return "", false, "diff_unavailable"
 	}
+	defer os.RemoveAll(snapshot)
 	args := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=all", "--no-renames", sha, head, "--", "."}
 	args = append(args, ExcludePathspecs...)
 	for _, pattern := range []string{
@@ -83,17 +79,15 @@ func readReviewDiff(ctx context.Context, workspace *os.Root, path string, limit 
 	} {
 		args = append(args, ":(exclude,glob,icase)"+pattern)
 	}
-	cmd := checkoutCommand(ctx, workDir, gitDir, args...)
-	if metadata.common != "" {
-		environment := cmd.Env[:0]
-		for _, entry := range cmd.Env {
-			if !strings.HasPrefix(entry, "GIT_") {
-				environment = append(environment, entry)
-			}
+	cmd := checkoutCommand(ctx, snapshot, snapshot, args...)
+	environment := cmd.Env[:0]
+	for _, entry := range cmd.Env {
+		if !strings.HasPrefix(entry, "GIT_") {
+			environment = append(environment, entry)
 		}
-		cmd.Env = append(environment, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_ATTR_NOSYSTEM=1", "GIT_OPTIONAL_LOCKS=0")
 	}
-	cmd.Env = append(cmd.Env, "GIT_ALLOW_PROTOCOL=", "GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1")
+	cmd.Env = append(environment, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_ATTR_NOSYSTEM=1", "GIT_OPTIONAL_LOCKS=0",
+		"GIT_ALLOW_PROTOCOL=", "GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1")
 	out, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
 		return "", false, "diff_unavailable"

@@ -68,7 +68,8 @@ function mergeLiveRun(id,incoming,payload){
       (n.reworkCount!=null&&prev.reworkCount!=null&&n.reworkCount!==prev.reworkCount);
     const priorResult=newAttempt?{}:prev;
     nodes[k]={...prev,...n,output:n.output||priorResult.output,outputTail:n.outputTail||(n.output?undefined:priorResult.outputTail),error:n.error||priorResult.error,
-      failureKind:n.failureKind||(!n.error||n.error===prev.error?priorResult.failureKind:undefined),feedback:n.feedback||prev.feedback};
+      recoveryState:n.recoveryState||(n.status===prev.status?priorResult.recoveryState:undefined),
+      failureKind:n.recoveryState?n.failureKind:n.failureKind||(!n.error||n.error===prev.error?priorResult.failureKind:undefined),feedback:n.feedback||prev.feedback};
   }
   return {...(old||{}),...incoming,pauseRequested:Boolean(incoming.pauseRequested),cancelRequested:Boolean(incoming.cancelRequested),workflowSnapshot:(old?.workflowSnapshot?.id?old.workflowSnapshot:incoming.workflowSnapshot),telemetry,nodes};
 }

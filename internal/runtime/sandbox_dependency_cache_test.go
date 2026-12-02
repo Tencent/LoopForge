@@ -145,8 +145,17 @@ esac
 	}
 	t.Setenv("LOOPFORGE_TEST_CACHE_WRITABLE", "true")
 	sandbox.dependencyCacheReady = sandbox.probeDependencyCache(t.Context())
-	if got := sandbox.dependencyCacheEnvironment()["PIP_CACHE_DIR"]; got != dependencyCacheMount+"/pip" {
+	cacheEnv := sandbox.dependencyCacheEnvironment()
+	if got := cacheEnv["PIP_CACHE_DIR"]; got != dependencyCacheMount+"/pip" {
 		t.Fatalf("writable cache did not configure package downloads: %q", got)
+	}
+	if cacheEnv["YARN_GLOBAL_FOLDER"] != dependencyCacheMount+"/yarn" {
+		t.Fatalf("Yarn global downloads do not use the writable cache: %v", cacheEnv)
+	}
+	for _, setting := range []string{"YARN_CACHE_FOLDER", "YARN_ENABLE_GLOBAL_CACHE"} {
+		if _, present := cacheEnv[setting]; present {
+			t.Fatalf("%s overrides the project's Yarn cache", setting)
+		}
 	}
 	sandbox.profile.Privileged = true
 	if got := sandbox.dependencyCacheDirectory(t.Context(), "image"); got != "" {

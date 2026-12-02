@@ -169,6 +169,7 @@ type NodeRun struct {
 	Output          string          `json:"output,omitempty"`
 	OutputTail      string          `json:"outputTail,omitempty"`
 	Error           string          `json:"error,omitempty"`
+	RecoveryState   string          `json:"recoveryState,omitempty"`
 	FailureKind     string          `json:"failureKind,omitempty"` // derived for public run views
 	Provider        string          `json:"provider,omitempty"`
 	Model           string          `json:"model,omitempty"`

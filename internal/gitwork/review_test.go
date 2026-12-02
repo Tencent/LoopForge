@@ -3,6 +3,7 @@ package gitwork
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -33,6 +34,56 @@ func TestWorkspaceReviewDiffShowsCommittedChangesAgainstFrozenBaseline(t *testin
 	if !strings.Contains(got[0].Diff, "+committed change") ||
 		strings.Contains(got[0].Diff, "credential fixture") || strings.Contains(got[0].Diff, "working tree draft") {
 		t.Fatalf("review diff compared the wrong content: %q", got[0].Diff)
+	}
+	workBranchGit(t, checkout, "gc")
+	for _, detached := range []bool{false, true} {
+		if detached {
+			workBranchGit(t, checkout, "checkout", "--detach")
+		}
+		packed := WorkspaceReviewDiff(t.Context(), checkout, []domain.RepositoryContext{{Name: "Application"}})
+		if len(packed) != 1 || packed[0].Problem != "" || packed[0].Diff != got[0].Diff {
+			t.Fatalf("review of packed checkout (detached=%t) = %+v", detached, packed)
+		}
+	}
+}
+
+func TestReviewSnapshotUsesOnlyGitObjectFilesAndFreshMetadata(t *testing.T) {
+	_, checkout := workBranchFixture(t)
+	workspace, err := os.OpenRoot(checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer workspace.Close()
+	metadata, err := workspaceCheckoutMetadata(workspace, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = RecordBaseline(checkout, "main"); err != nil {
+		t.Fatal(err)
+	}
+	baseline, err := reviewBaseline(workspace, metadata.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, head, err := reviewSnapshot(t.Context(), workspace, metadata, baseline)
+	if err != nil || head != baseline {
+		t.Fatalf("snapshot HEAD = %q, err = %v", head, err)
+	}
+	defer os.RemoveAll(snapshot)
+	entries, err := os.ReadDir(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	if !slices.Equal(names, []string{"HEAD", "config", "objects", "refs"}) {
+		t.Fatalf("snapshot metadata = %v", names)
+	}
+	config, err := os.ReadFile(filepath.Join(snapshot, "config"))
+	if err != nil || string(config) != "[core]\nattributesFile = "+os.DevNull+"\n" {
+		t.Fatalf("snapshot config = %q, err = %v", config, err)
 	}
 }
 

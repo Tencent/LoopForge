@@ -23,12 +23,12 @@ const (
 )
 
 var packageCacheEnvironment = map[string]string{
-	"NPM_CONFIG_CACHE":         dependencyCacheMount + "/npm",
-	"npm_config_store_dir":     dependencyCacheMount + "/pnpm",
-	"YARN_CACHE_FOLDER":        dependencyCacheMount + "/yarn",
-	"YARN_ENABLE_GLOBAL_CACHE": "false",
-	"PIP_CACHE_DIR":            dependencyCacheMount + "/pip",
-	"GOMODCACHE":               dependencyCacheMount + "/go-modules",
+	"NPM_CONFIG_CACHE":     dependencyCacheMount + "/npm",
+	"npm_config_store_dir": dependencyCacheMount + "/pnpm",
+	// Preserve the project's cacheFolder and enableGlobalCache settings.
+	"YARN_GLOBAL_FOLDER": dependencyCacheMount + "/yarn",
+	"PIP_CACHE_DIR":      dependencyCacheMount + "/pip",
+	"GOMODCACHE":         dependencyCacheMount + "/go-modules",
 }
 
 func (s *dockerSandbox) dependencyCacheDirectory(ctx context.Context, image string) string {

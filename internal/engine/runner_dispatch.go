@@ -364,12 +364,23 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 		if final.ExitCode != nil {
 			msg = fmt.Sprintf("%s (exit %d)", msg, *final.ExitCode)
 		}
-		return "", explainGitAuthFailure(errors.New(msg), strings.TrimSpace(sb.credentialSnapshot().GitHTTPCredentials["github.com"].Token) != "")
+		return "", explainGitAuthFailure(runnerNodeError(final.Outputs, msg), strings.TrimSpace(sb.credentialSnapshot().GitHTTPCredentials["github.com"].Token) != "")
 	case domain.RunnerTaskCanceled:
 		return "", errors.New("runner task canceled")
 	default:
 		return "", fmt.Errorf("runner task ended in unexpected state %q", final.Status)
 	}
+}
+
+func runnerNodeError(outputs *domain.RunnerTaskOutputs, message string) error {
+	err := errors.New(message)
+	if outputs != nil && outputs.RecoveryState != "" {
+		return domain.WithRunRecovery(err, outputs.RecoveryState)
+	}
+	// Old runners only reported an error string. Classify it before the
+	// workflow persists the node outcome.
+	legacy := domain.NodeRun{Status: "waiting_approval", Error: message}
+	return domain.WithRunRecovery(err, legacy.EffectiveRecoveryState())
 }
 
 // resolveRunnerResumeSessionID picks the CLI session a runner-side invocation
@@ -537,7 +548,7 @@ func (e *Engine) dispatchRunnerScript(ctx context.Context, runnerID string, run 
 		if message == "" {
 			message = "script failed on runner"
 		}
-		return final.Result, errors.New(message)
+		return final.Result, runnerNodeError(final.Outputs, message)
 	}
 }
 
@@ -744,7 +755,7 @@ func (e *Engine) dispatchRunnerCommand(ctx context.Context, runnerID, runID, nod
 		if msg == "" {
 			msg = "command failed on runner"
 		}
-		return final.Result, errors.New(msg)
+		return final.Result, runnerNodeError(final.Outputs, msg)
 	}
 }
 

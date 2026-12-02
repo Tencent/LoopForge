@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -8,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"agentflow/internal/auth"
 
 	"github.com/gin-gonic/gin"
 )
@@ -53,66 +56,119 @@ func TestFetchPlatformRelease(t *testing.T) {
 }
 
 func TestPlatformReleaseNoticeAndCache(t *testing.T) {
-	previousClient := platformReleaseHTTP
-	platformReleaseCache.Lock()
-	previousRelease, previousExpiry := platformReleaseCache.release, platformReleaseCache.until
-	platformReleaseCache.release, platformReleaseCache.until = platformRelease{}, time.Time{}
-	platformReleaseCache.Unlock()
-	t.Cleanup(func() {
-		platformReleaseHTTP = previousClient
-		platformReleaseCache.Lock()
-		platformReleaseCache.release, platformReleaseCache.until = previousRelease, previousExpiry
-		platformReleaseCache.Unlock()
-	})
-	calls := 0
-	status := http.StatusOK
-	platformReleaseHTTP = &http.Client{Transport: githubTestTransport(func(req *http.Request) (*http.Response, error) {
-		calls++
+	t.Setenv("AGENTFLOW_PLATFORM_ADMINS", "release-admin")
+	t.Setenv("AGENTFLOW_PREVIEW_LOCAL_LOGIN", "0")
+	t.Setenv("LOOPFORGE_RELEASE_CHECK", "1")
+	t.Setenv("LOOPFORGE_OFFLINE", "0")
+	t.Setenv("LOOPFORGE_RELEASE_VERSION", "v0.4.3")
+
+	started := make(chan chan int, 2)
+	cache := &platformReleaseCache{client: &http.Client{Timeout: 3 * time.Second, Transport: githubTestTransport(func(req *http.Request) (*http.Response, error) {
 		if req.URL.String() != platformGitHubReleaseAPI {
 			t.Errorf("release lookup requested %s", req.URL)
 		}
-		return &http.Response{
-			StatusCode: status,
-			Body:       io.NopCloser(strings.NewReader(`{"tag_name":"v0.4.5","published_at":"2026-12-02T15:00:00Z"}`)),
-		}, nil
-	})}
-	server := &Server{}
+		status := make(chan int, 1)
+		started <- status
+		select {
+		case code := <-status:
+			return &http.Response{
+				StatusCode: code,
+				Body:       io.NopCloser(strings.NewReader(`{"tag_name":"v0.4.5","published_at":"2026-12-02T15:00:00Z"}`)),
+			}, nil
+		case <-req.Context().Done():
+			return nil, req.Context().Err()
+		}
+	})}}
+	previous := platformReleases
+	platformReleases = cache
+	t.Cleanup(func() { platformReleases = previous })
+	server := &Server{deps: &deps{}}
 	route := gin.New()
 	route.GET("/api/platform/release", server.platformRelease)
-	check := func(want platformRelease, wantCalls int) {
+	type reply struct {
+		platformRelease
+		Checking bool `json:"checking"`
+	}
+	check := func(login string, want reply) {
 		t.Helper()
-		out := httptest.NewRecorder()
-		route.ServeHTTP(out, httptest.NewRequest(http.MethodGet, "/api/platform/release", nil))
-		var got platformRelease
-		if err := json.Unmarshal(out.Body.Bytes(), &got); err != nil || out.Code != http.StatusOK {
-			t.Fatalf("release notice response = %d %s, decode error %v", out.Code, out.Body.String(), err)
+		req := httptest.NewRequest(http.MethodGet, "/api/platform/release", nil)
+		if login != "" {
+			ctx := context.WithValue(req.Context(), requestUserContextKey{}, &auth.User{LoginName: login})
+			req = req.WithContext(ctx)
 		}
-		if got != want || calls != wantCalls {
-			t.Fatalf("release notice = %+v with %d upstream calls, want %+v with %d calls", got, calls, want, wantCalls)
+		out := httptest.NewRecorder()
+		route.ServeHTTP(out, req)
+		var got reply
+		if err := json.Unmarshal(out.Body.Bytes(), &got); err != nil || out.Code != http.StatusOK || got != want {
+			t.Fatalf("release notice for %q = %d %s, decode error %v, want %+v", login, out.Code, out.Body.String(), err, want)
 		}
 	}
-	t.Setenv("LOOPFORGE_RELEASE_CHECK", "1")
-	t.Setenv("LOOPFORGE_OFFLINE", "0")
+	beginResponse := func() chan int {
+		t.Helper()
+		select {
+		case result := <-started:
+			return result
+		case <-time.After(time.Second):
+			t.Fatal("background release check did not start")
+			return nil
+		}
+	}
+	waitForCache := func() {
+		t.Helper()
+		for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+			cache.Lock()
+			refreshing := cache.refreshing
+			cache.Unlock()
+			if !refreshing {
+				return
+			}
+		}
+		t.Fatal("background release check did not finish")
+	}
+
+	check("", reply{})
+	check("member", reply{})
 	t.Setenv("LOOPFORGE_RELEASE_VERSION", "")
-	check(platformRelease{}, 0)
+	check("release-admin", reply{})
 	t.Setenv("LOOPFORGE_RELEASE_VERSION", "v0.4.3")
 	t.Setenv("LOOPFORGE_RELEASE_CHECK", "0")
-	check(platformRelease{}, 0)
+	check("release-admin", reply{})
 	t.Setenv("LOOPFORGE_RELEASE_CHECK", "1")
 	t.Setenv("LOOPFORGE_OFFLINE", "1")
-	check(platformRelease{}, 0)
+	check("release-admin", reply{})
 	t.Setenv("LOOPFORGE_OFFLINE", "0")
-	want := platformRelease{Version: "v0.4.5", Date: "2026-12-02", URL: platformGitHubReleasePage + "v0.4.5"}
-	check(want, 1)
-	check(want, 1)
+
+	check("release-admin", reply{Checking: true})
+	status := beginResponse()
+	// The upstream response is held back while more requests use the API.
+	check("release-admin", reply{Checking: true})
+	check("member", reply{})
+	status <- http.StatusOK
+	waitForCache()
+	want := reply{platformRelease: platformRelease{Version: "v0.4.5", Date: "2026-12-02", URL: platformGitHubReleasePage + "v0.4.5"}}
+	check("release-admin", want)
+	check("member", reply{})
 	t.Setenv("LOOPFORGE_RELEASE_VERSION", "v0.4.6")
-	check(platformRelease{}, 1)
-	// A failed refresh keeps the last known release and backs off retries.
+	check("release-admin", reply{})
+
+	// The previous release stays available during and after a failed refresh.
 	t.Setenv("LOOPFORGE_RELEASE_VERSION", "v0.4.3")
-	platformReleaseCache.Lock()
-	platformReleaseCache.until = time.Time{}
-	platformReleaseCache.Unlock()
-	status = http.StatusServiceUnavailable
-	check(want, 2)
-	check(want, 2)
+	cache.Lock()
+	cache.until = time.Time{}
+	cache.Unlock()
+	check("release-admin", want)
+	beginResponse() <- http.StatusServiceUnavailable
+	waitForCache()
+	check("release-admin", want)
+	cache.Lock()
+	until := cache.until
+	cache.Unlock()
+	if delay := time.Until(until); delay < 14*time.Minute || delay > 15*time.Minute {
+		t.Fatalf("failed refresh retry interval = %v", delay)
+	}
+	select {
+	case <-started:
+		t.Fatal("release cache started a duplicate lookup")
+	default:
+	}
 }

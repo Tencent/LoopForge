@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"agentflow/internal/domain"
 )
 
 // Checkout is a git checkout found in a workspace: its remote URLs and the
@@ -124,7 +126,7 @@ func ExistingSOPCheckout(ctx context.Context, dir, remote string) (bool, error) 
 	if gitDir, err := os.Lstat(filepath.Join(dir, ".git")); err == nil && (gitDir.IsDir() || gitDir.Mode().IsRegular()) {
 		origin, err := checkoutGit(ctx, dir, "config", "--local", "--no-includes", "--get", "remote.origin.url")
 		if err != nil || !SameCheckoutOrigin(origin, remote) {
-			return false, fmt.Errorf("检出目录 %q 已有其他来源的仓库", filepath.Base(dir))
+			return false, domain.WithRunRecovery(fmt.Errorf("检出目录 %q 已有其他来源的仓库", filepath.Base(dir)), domain.RunRecoveryRepositoryMismatch)
 		}
 		return true, nil
 	}

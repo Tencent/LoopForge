@@ -125,10 +125,13 @@ PY
     [[ -n "${AGENTFLOW_PROJECT_CREDENTIAL_KEY:-}" ]] || unset AGENTFLOW_PROJECT_CREDENTIAL_KEY
     if offline_install_enabled; then
       require_offline_images
-    elif mirror_published_ghcr always; then
-      compose pull --policy always mysql
     else
-      compose pull --ignore-buildable --policy always
+      if mirror_published_ghcr always; then
+        compose pull --policy always mysql
+      else
+        compose pull --ignore-buildable --policy always
+      fi
+      pull_release_browser_image always
     fi
     upgrade_sandbox_catalog
     # Use the images just pulled and inspected, including for mutable tags.

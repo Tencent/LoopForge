@@ -22,47 +22,66 @@ type platformRelease struct {
 	URL     string `json:"url"`
 }
 
-var platformReleaseCache = struct {
+type platformReleaseCache struct {
 	sync.Mutex
-	release platformRelease
-	until   time.Time
-}{}
+	client     *http.Client
+	release    platformRelease
+	until      time.Time
+	refreshing bool
+}
 
-var platformReleaseHTTP = &http.Client{
+var platformReleases = &platformReleaseCache{client: &http.Client{
 	Timeout: 4 * time.Second,
 	CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	},
-}
+}}
 
 func (s *Server) platformRelease(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	current := studioVersion()
-	if current == "" || os.Getenv("LOOPFORGE_RELEASE_CHECK") == "0" || os.Getenv("LOOPFORGE_OFFLINE") == "1" {
+	if current == "" || os.Getenv("LOOPFORGE_RELEASE_CHECK") == "0" || os.Getenv("LOOPFORGE_OFFLINE") == "1" || !s.isPlatformAdmin(c.Request) {
 		c.JSON(http.StatusOK, gin.H{})
 		return
 	}
-	latest := cachedPlatformRelease()
-	if latest.Version == "" || !platformReleaseIsNewer(current, latest.Version) {
-		c.JSON(http.StatusOK, gin.H{})
+	latest, checking := platformReleases.latest()
+	if platformReleaseIsNewer(current, latest.Version) {
+		c.JSON(http.StatusOK, latest)
 		return
 	}
-	c.JSON(http.StatusOK, latest)
+	if checking {
+		c.JSON(http.StatusOK, gin.H{"checking": true})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{})
 }
 
-func cachedPlatformRelease() platformRelease {
-	platformReleaseCache.Lock()
-	defer platformReleaseCache.Unlock()
-	if time.Now().Before(platformReleaseCache.until) {
-		return platformReleaseCache.release
+func (cache *platformReleaseCache) latest() (platformRelease, bool) {
+	cache.Lock()
+	latest := cache.release
+	startRefresh := !cache.refreshing && !time.Now().Before(cache.until)
+	if startRefresh {
+		cache.refreshing = true
 	}
-	latest := fetchPlatformRelease(platformReleaseHTTP, platformGitHubReleaseAPI)
+	checking := cache.refreshing
+	cache.Unlock()
+	if startRefresh {
+		go cache.refresh()
+	}
+	return latest, checking
+}
+
+func (cache *platformReleaseCache) refresh() {
+	latest := fetchPlatformRelease(cache.client, platformGitHubReleaseAPI)
+	cache.Lock()
+	defer cache.Unlock()
+	cache.refreshing = false
 	if latest.Version == "" {
-		platformReleaseCache.until = time.Now().Add(15 * time.Minute)
-		return platformReleaseCache.release
+		cache.until = time.Now().Add(15 * time.Minute)
+		return
 	}
-	platformReleaseCache.release = latest
-	platformReleaseCache.until = time.Now().Add(6 * time.Hour)
-	return latest
+	cache.release = latest
+	cache.until = time.Now().Add(6 * time.Hour)
 }
 
 func fetchPlatformRelease(client *http.Client, endpoint string) platformRelease {

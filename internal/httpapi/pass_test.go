@@ -116,26 +116,39 @@ func TestApproveDoesNotTurnTechnicalRecoveryIntoSuccess(t *testing.T) {
 	e.ConfigureExecution("", "", 0, false)
 	h := New(s, e, tracker.NewService(), "", "")
 	for _, test := range []struct {
-		name, runStatus, failure, kind string
+		name, runStatus, failure, stored, state, kind string
+		canApprove                                    bool
 	}{
-		{"missing-result", "waiting", "未收到 submit_gate_result，恢复 CLI session 后仍未提交", domain.RunRecoveryMissingResult},
-		{"repository", "waiting", "repository example: origin differs from the frozen clone URL", domain.RunRecoveryRepositoryMismatch},
-		{"turn-exhaustion", "waiting", "executor reached max turns", ""},
-		{"terminal-run", "failed", "", ""},
+		{"legacy-result", "waiting", "未收到 submit_gate_result，恢复 CLI session 后仍未提交", "", domain.RunRecoveryMissingResult, domain.RunRecoveryMissingResult, false},
+		{"legacy-repository", "waiting", "repository example: origin differs from the frozen clone URL", "", domain.RunRecoveryRepositoryMismatch, domain.RunRecoveryRepositoryMismatch, false},
+		{"legacy-turns", "waiting", "executor reached max turns", "", domain.RunRecoveryRetryDecision, "", false},
+		{"structured-result", "waiting", "Worker stopped", domain.RunRecoveryMissingResult, domain.RunRecoveryMissingResult, domain.RunRecoveryMissingResult, false},
+		{"structured-repository", "waiting", "Checkout needs attention", domain.RunRecoveryRepositoryMismatch, domain.RunRecoveryRepositoryMismatch, domain.RunRecoveryRepositoryMismatch, false},
+		{"structured-turns", "waiting", "Budget reached", domain.RunRecoveryRetryDecision, domain.RunRecoveryRetryDecision, "", false},
+		{"ordinary-approval", "waiting", "Please confirm; the notes mention max turns and submit_gate_result", domain.RunRecoveryNone, domain.RunRecoveryNone, "", true},
+		{"terminal-run", "failed", "", "", domain.RunRecoveryNone, "", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			id := fmt.Sprintf("approve-guard-%s-%d", test.name, time.Now().UnixNano())
 			run := domain.Run{ID: id, Status: test.runStatus, CreatedAt: time.Now(), UpdatedAt: time.Now(),
 				WorkflowSnapshot: domain.WorkflowDefinition{ID: "approval", Nodes: []domain.WorkflowNode{{ID: "gate", Type: "approval"}}},
-				Nodes:            map[string]*domain.NodeRun{"gate": {NodeID: "gate", Status: "waiting_approval", Error: test.failure}},
+				Nodes:            map[string]*domain.NodeRun{"gate": {NodeID: "gate", Status: "waiting_approval", Error: test.failure, RecoveryState: test.stored}},
 			}
 			if err := s.PutRun(run); err != nil {
 				t.Fatal(err)
 			}
 			path := "/api/runs/" + id
 			before := requestJSON[domain.Run](t, h, http.MethodGet, path, nil, http.StatusOK)
-			if node := before.Nodes["gate"]; node.FailureKind != test.kind || node.Error != test.failure {
+			if node := before.Nodes["gate"]; node.RecoveryState != test.state || node.FailureKind != test.kind || node.Error != test.failure {
 				t.Fatalf("recovery details = %+v", node)
+			}
+			if test.canApprove {
+				requestJSON[map[string]any](t, h, http.MethodPost, path+"/approve", domain.HumanDecision{NodeID: "gate"}, http.StatusOK)
+				after, _ := s.Run(id)
+				if after.Nodes["gate"].Status != "succeeded" {
+					t.Fatalf("ordinary approval not recorded: %+v", after.Nodes["gate"])
+				}
+				return
 			}
 			requestJSON[map[string]any](t, h, http.MethodPost, path+"/approve", domain.HumanDecision{NodeID: "gate"}, http.StatusBadRequest)
 			after, _ := s.Run(id)

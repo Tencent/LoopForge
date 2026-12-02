@@ -95,6 +95,17 @@ test('technical waits are not approvable and show diagnostics with the correct r
   await app.evaluate(`approveRun('run-technical','review')`);
   assert.equal(app.router.calls.some(c=>c.path==='/api/runs/run-technical/approve'), false);
 
+  app.evaluate(`Object.assign(state.activeRun.nodes.review,{recoveryState:'retry_decision_required',error:'Worker stopped'});`);
+  output.innerHTML = app.evaluate(`humanDecisionPanelHTML('run-technical','review',state.activeRun.nodes.review,
+    state.activeRun.workflowSnapshot.nodes[0],state.activeRun.workflowSnapshot.nodes,state.activeRun)`);
+  assert.ok(output.querySelector('[data-decline-retry]'));
+  assert.equal(output.querySelector('[data-approve]'), null);
+  await app.evaluate(`approveRun('run-technical','review')`);
+  assert.equal(app.router.calls.some(c=>c.path==='/api/runs/run-technical/approve'), false);
+
+  app.evaluate(`Object.assign(state.activeRun.nodes.review,{recoveryState:'none',error:'Please confirm even if the notes mention max turns'});`);
+  assert.equal(app.evaluate('approvalSelectable(state.activeRun)'), true);
+
   app.evaluate(`state.activeRun.status='failed';state.activeRun.nodes.review={
     nodeId:'review',status:'failed',error:'repository example: origin differs from the frozen clone URL'}`);
   output.innerHTML = app.evaluate('failedResumePanelHTML(state.activeRun)');
