@@ -50,7 +50,9 @@ function membershipForm(project) {
       rows=[...html.matchAll(/data-member-row="\d+"([^]*?)data-remove-member=/g)].map(([,row])=>{
         const user=el({value:/name="member-\d+" value="(\d*)"/.exec(row)?.[1]||""});
         const role=el({value:/<option value="([^"]+)" selected>/.exec(row)?.[1]||"member"});
-        return el({querySelector:sel=>sel==='input[type="hidden"]'?user:sel==='[data-m="role"]'?role:null});
+        const duties=el({value:/data-m="duties"[^>]* value="([^"]*)"/.exec(row)?.[1]||""});
+        const controls={'input[type="hidden"]':user,'[data-m="role"]':role,'[data-m="duties"]':duties};
+        return el({querySelector:sel=>controls[sel]||null});
       });
     },
   });
@@ -132,14 +134,14 @@ same(ids(ctx.filterAdminProjects(projects,repositories,"nothing","all",1)),[]);
 
 // Routes.
 same({...ctx.parseProjectAdminRoute("#/projects/agentflow/repos")},{id:"agentflow",tab:"repos"});
-same({...ctx.parseProjectAdminRoute("#/projects/agentflow/tapd")},{id:"agentflow",tab:"tapd"});
-same({...ctx.parseProjectAdminRoute("#/projects/agentflow/advanced")},{id:"agentflow",tab:"tapd"});
+same({...ctx.parseProjectAdminRoute("#/projects/agentflow/tapd")},{id:"agentflow",tab:"advanced"});
+same({...ctx.parseProjectAdminRoute("#/projects/agentflow/advanced")},{id:"agentflow",tab:"advanced"});
 same({...ctx.parseProjectAdminRoute("#/projects/agentflow/bogus")},{id:"agentflow",tab:"basic"});
 same({...ctx.parseProjectAdminRoute("#/projects/new/repos")},{id:"new",tab:"basic"});
 same({...ctx.parseProjectAdminRoute("#/projects")},{id:"",tab:"basic"});
 assert.equal(ctx.parseProjectAdminRoute("#/issues/x"),null);
 assert.equal(ctx.projectAdminHash("agentflow","basic"),"#/projects/agentflow");
-assert.equal(ctx.projectAdminHash("agentflow","tapd"),"#/projects/agentflow/advanced");
+assert.equal(ctx.projectAdminHash("agentflow","advanced"),"#/projects/agentflow/advanced");
 assert.equal(ctx.projectAdminHash("",""),"#/projects");
 assert.equal(ctx.projectAdminHash("a b","members"),"#/projects/a%20b/members");
 
@@ -189,7 +191,7 @@ assert.match(empty,/粘贴 Git HTTP\(S\) 链接或 Git SSH 地址[^]*确认分�
 assert.match(empty,/添加第一个仓库/);
 
 // Detail panels.
-same(vm.runInContext("PROJECT_ADMIN_TABS.map(t=>t.id)",ctx),["basic","repos","members","tapd"]);
+same(vm.runInContext("PROJECT_ADMIN_TABS.map(t=>t.id)",ctx),["basic","repos","members","advanced"]);
 const draft=ctx.projectDraftFrom(projects[0]);
 same(draft.members.map(m=>m.userId),[2,3,4,5]);
 same([...ctx.projectPeopleIds(draft)],[1,2,3,4,5]);
@@ -417,8 +419,8 @@ assert.equal(ctx.projectDraftDirty({...draft,tapdClear:true},base),true);
   // send the refreshed controls and token together.
   {
     const api=ctx.api;
-    const base={...projects[0],members:[{userId:2,role:"member"}],membersVersion:"old-controls"};
-    const fresh={...base,members:[...base.members,{userId:5,role:"viewer"}],membersVersion:"current-controls"};
+    const base={...projects[0],members:[{userId:2,role:"member",duties:["development","Release"]}],membersVersion:"old-controls"};
+    const fresh={...base,members:[...base.members,{userId:5,role:"viewer",duties:[]}],membersVersion:"current-controls"};
     ctx.storeSavedProject(base);
     ctx.state.authRequired=true;ctx.state.currentUser={id:1};ctx.state.projectAdminDetailId=base.id;ctx.state.projectAdminTab="basic";
     ctx.state.projectDraft=ctx.projectDraftFrom(base);ctx.state.projectDraftBase=ctx.projectDraftFrom(base);ctx.state.projectDraftFor=base.id;
@@ -455,9 +457,9 @@ assert.equal(ctx.projectDraftDirty({...draft,tapdClear:true},base),true);
   // newest refresh for each project may update its cache, draft and controls.
   {
     const api=ctx.api,reads=[];
-    const base={...projects[0],members:[{userId:2,role:"member"}],membersVersion:"before-both"};
-    const earlier={...base,members:[...base.members,{userId:4,role:"member"}],membersVersion:"after-first"};
-    const latest={...earlier,members:[...earlier.members,{userId:5,role:"viewer"}],membersVersion:"after-both"};
+    const base={...projects[0],members:[{userId:2,role:"member",duties:["development"]}],membersVersion:"before-both"};
+    const earlier={...base,members:[...base.members,{userId:4,role:"member",duties:["testing"]}],membersVersion:"after-first"};
+    const latest={...earlier,members:[...earlier.members,{userId:5,role:"viewer",duties:[]}],membersVersion:"after-both"};
     const other={...projects[1],membersVersion:"independent-project"};
     ctx.storeSavedProject(base);
     ctx.state.projectAdminDetailId=base.id;ctx.state.projectDraftFor=base.id;

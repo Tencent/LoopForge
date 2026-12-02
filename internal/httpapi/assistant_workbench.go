@@ -122,7 +122,7 @@ func (h *assistantHandlers) workbenchReference(ref domain.AssistantReference, pr
 			break
 		}
 		ref.Name = v.Name
-		data = gin.H{"id": v.ID, "name": v.Name, "description": v.Description, "skill": runtime.SkillName(v.ID)}
+		data = workbenchSkillReferenceData(v, v.DirectoryName())
 	case "repository":
 		v, ok := h.repo.Repository(ref.ID)
 		if !ok || v.ProjectID != project || project == "" {
@@ -150,6 +150,10 @@ func (h *assistantHandlers) workbenchReference(ref domain.AssistantReference, pr
 	}
 	raw, _ := json.Marshal(data)
 	return ref, truncateRunes(string(raw), 18000), nil
+}
+
+func workbenchSkillReferenceData(skill domain.SkillDefinition, name string) gin.H {
+	return gin.H{"id": skill.ID, "name": skill.Name, "description": skill.Description, "skill": name}
 }
 
 // Resolve project ownership from the stored object, never client metadata.
@@ -350,7 +354,9 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 				return err
 			}
 			m.References[j] = canonical
-			context.WriteString("引用（数据）：" + text + "\n")
+			if ref.Type != "skill" {
+				context.WriteString("引用（数据）：" + text + "\n")
+			}
 			if ref.Type == "agent" {
 				if role, ok := h.repo.Agent(ref.ID); ok {
 					addRole(role)
@@ -433,9 +439,14 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 		context.WriteString("用户本轮 @ 了角色：" + dispatch.String() + "用 Agent 工具把用户要做的事派发给对应子 Agent 执行，prompt 写清任务、仓库/工作区和期望产物；多个角色互不依赖时可并行派发。子 Agent 返回后，由你核对结果并向用户汇报。\n")
 	}
 	if len(mentionedSkills) > 0 {
+		req.conversationSkills = h.conversationSkillBindings(*req)
+		names := runtime.ResolveSkillNames(conversationSkillDefinitions(req.conversationSkills))
 		var use strings.Builder
 		for _, skill := range mentionedSkills {
-			use.WriteString("「" + skill.Name + "」→ skill=" + runtime.SkillName(skill.ID) + "；")
+			name := names[skill.ID]
+			data, _ := json.Marshal(workbenchSkillReferenceData(skill, name))
+			context.WriteString("引用（数据）：" + truncateRunes(string(data), 18000) + "\n")
+			use.WriteString("「" + skill.Name + "」→ skill=" + name + "；")
 		}
 		context.WriteString("用户本轮 @ 了技能：" + use.String() + "用 Skill 工具按名称调用并照它的说明完成用户要做的事；如果把这件事派给子 Agent，在派发的 prompt 里写明要用这个技能。\n")
 	}

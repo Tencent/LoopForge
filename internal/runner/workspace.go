@@ -432,6 +432,9 @@ func (d *Daemon) runnerWorkspaceRoot(request domain.RunnerWorkspaceRequest) (str
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("workspace escapes runner root")
 	}
+	if err := d.workspaceRoots.checkAccess(target); err != nil {
+		return "", err
+	}
 	return target, nil
 }
 
