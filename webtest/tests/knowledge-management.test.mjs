@@ -335,6 +335,37 @@ test('editKnowledgeRefs 兼容旧 mcpServerId 并保存 connectorId 与 allowlis
   assert.deepEqual(normalizeRealm(checkCall.body.knowledgeRefs), normalizeRealm(savedRefs));
 });
 
+test('editKnowledgeRefs 缺少翻译函数时仍能移除失效引用并保存选定的子知识库', async (t) => {
+  const app = await loadApp({ routes: [
+    { path: '/api/knowledge/reference-options', body: [{ id: 'wiki', name: '项目文档' }] },
+    { path: '/api/knowledge/connectors/wiki/sources', body: [{ id: 'guide', name: '[研发] 指南' }] },
+  ] });
+  t.after(app.close);
+  delete app.window.lfT;
+
+  const selected = { connectorId: 'wiki', mode: 'allowlist', sources: ['guide'] };
+  let saved;
+  await app.window.editKnowledgeRefs('project-1', [selected, { connectorId: 'gone' }], refs => { saved = refs; });
+  await settle();
+
+  const dialog = app.document.querySelector('dialog.knowledge-ref-dialog');
+  assert.equal(dialog.querySelector('.kr-status').textContent, '');
+  const [wiki, gone] = dialog.querySelectorAll('.kr-service');
+  assert.equal(wiki.querySelector('input[aria-label]').getAttribute('aria-label'), '项目文档允许的来源 ID');
+  assert.equal(wiki.querySelector('.kr-count').textContent, '已选 1 个子知识库');
+  assert.equal(wiki.querySelector('.kr-source-meta').textContent, '空间：研发');
+  assert.equal(gone.querySelector('.kr-service-title').textContent, 'gone（已失效或无权限）');
+
+  const apply = dialog.querySelector('.knowledge-ref-footer .primary');
+  assert.equal(apply.disabled, true);
+  gone.querySelector('.kr-service-head input').click();
+  assert.equal(apply.disabled, false);
+  apply.click();
+  await settle();
+  assert.deepEqual(normalizeRealm(saved), [selected]);
+  assert.deepEqual(lastCall(app, 'POST', '/api/knowledge/reference-check').body.knowledgeRefs, [selected]);
+});
+
 test('手动发起 SOP 运行弹窗支持覆盖个人知识库并在重开后重置', async (t) => {
   const app = await loadApp({
     routes: [

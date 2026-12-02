@@ -1,5 +1,7 @@
 // Both the SOP editor / run modal and the conversation composer use the same selection UI.
 window.editKnowledgeRefs = async function editKnowledgeRefs(project, refs, save) {
+  // The picker also runs in the chat iframe, which has its own language runtime.
+  const lfT = (zh, en) => typeof window.lfT === 'function' ? window.lfT(zh, en) : zh;
   const getRefId = r => String(r?.connectorId || r?.mcpServerId || '').trim();
   const parseSourceDisplay = (rawName, rawId) => {
     const text = String(rawName || rawId || '').trim();
