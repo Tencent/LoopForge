@@ -3,6 +3,7 @@ package repo
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -296,6 +297,9 @@ func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly 
 		}
 	}
 	if !preserveStatus {
+		if v.Status != "" && !validIssueStatus(v.Status) {
+			return v, fmt.Errorf("invalid issue status %q", v.Status)
+		}
 		if v.TrackerClosed() && v.Status != "closed" {
 			v.Status = "closed"
 			v.CloseSource = "external"
@@ -345,6 +349,17 @@ func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly 
 	}
 	v.UpdatedAt = now
 	return v, nil
+}
+
+// validIssueStatus lists the lifecycle states the platform UI, dispatch and
+// analytics understand. Unknown values would be stored and never matched by
+// status filters or LOOP claiming.
+func validIssueStatus(status string) bool {
+	switch strings.TrimSpace(strings.ToLower(status)) {
+	case "backlog", "todo", "in_progress", "in_review", "blocked", "done", "closed", "cancelled":
+		return true
+	}
+	return false
 }
 
 func (r *IssuesRepo) writeIssue(v domain.Issue) error {

@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -225,5 +226,26 @@ func TestRestoreTrackerBindingFromStableID(t *testing.T) {
 	RestoreTrackerBinding(&wiped, bound)
 	if wiped.ExternalRef == nil || wiped.ExternalRef.ExternalID != "keep-me" {
 		t.Fatalf("existing snapshot should win: %+v", wiped)
+	}
+}
+
+func TestPutIssueRejectsUnknownStatus(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	if err := s.PutIssue(domain.Issue{ID: "bad-1", ProjectID: "platform", Title: "x", Status: "nope"}); err == nil || !strings.Contains(err.Error(), "invalid issue status") {
+		t.Fatalf("unknown status accepted: %v", err)
+	}
+	if _, ok := s.Issue("bad-1"); ok {
+		t.Fatal("rejected issue must not be stored")
+	}
+	if err := s.PutIssue(domain.Issue{ID: "ok-1", ProjectID: "platform", Title: "x", Status: "in_review"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Issue("ok-1")
+	if got.Status != "in_review" {
+		t.Fatalf("status = %q", got.Status)
 	}
 }

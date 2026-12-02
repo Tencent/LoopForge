@@ -181,6 +181,13 @@ func validate(wf domain.WorkflowDefinition) error {
 	return validateWithStore(nil, wf)
 }
 
+// ValidateWorkflowForSave is the save-time validator HTTP handlers call: it
+// checks roles against the store and the whole graph, exactly as a run does.
+// ValidateWorkflowRoutingWithStore alone checks only routing rules.
+func ValidateWorkflowForSave(st *repo.Store, wf domain.WorkflowDefinition) error {
+	return validateGraphAndRouting(st, wf)
+}
+
 func validateWithStore(st *repo.Store, wf domain.WorkflowDefinition) error {
 	if err := domain.ValidateWorkflowKnowledge(wf); err != nil {
 		return err
@@ -222,6 +229,28 @@ func validateWithStore(st *repo.Store, wf domain.WorkflowDefinition) error {
 		return routingErr
 	}
 	return validateDAG(ids, wf.Edges)
+}
+
+// validateGraphAndRouting checks the graph shape before routing. Routing only
+// inspects edges that carry a condition, so a dangling or duplicated edge
+// would otherwise be saved as long as no conditional edge pointed at the
+// missing node.
+func validateGraphAndRouting(st *repo.Store, wf domain.WorkflowDefinition) error {
+	if err := validateDAG(wfNodeIDs(wf), wf.Edges); err != nil {
+		return err
+	}
+	if st != nil {
+		return ValidateWorkflowRoutingWithStore(st, wf)
+	}
+	return validateRouting(wf)
+}
+
+func wfNodeIDs(wf domain.WorkflowDefinition) map[string]bool {
+	ids := make(map[string]bool, len(wf.Nodes))
+	for _, n := range wf.Nodes {
+		ids[n.ID] = true
+	}
+	return ids
 }
 
 // validateNode checks one node's own fields: its type-specific settings, the
