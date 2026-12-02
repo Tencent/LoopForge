@@ -71,7 +71,7 @@ test('home starters prepare a question or open quick access without calling a mo
     await starter.click();
     await expect(project).toHaveAttribute('aria-expanded','true');
     await expect(input).toHaveValue('');
-    await frame.getByRole('listbox',{name:'项目'}).getByRole('option',{name:/LoopForge 体验项目/}).click();
+    await frame.getByRole('listbox',{name:'项目'}).getByRole('option',{name:/Loopool 体验项目/}).click();
     await expect(project).not.toHaveClass(/is-unset/);
   }
   await starter.click();
