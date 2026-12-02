@@ -4,11 +4,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"agentflow/internal/auth"
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
 )
@@ -54,6 +56,9 @@ func TestPlatformAdminsDisableAndEnableAccounts(t *testing.T) {
 	}
 	if w := client.call(owner, "PUT", "/api/platform/accounts/999999/disabled", origin, `{"disabled":true}`); w.Code != 404 {
 		t.Fatalf("missing account: %d", w.Code)
+	}
+	if w := client.call(owner, "PUT", "/api/platform/accounts/nope/disabled", origin, `{"disabled":true}`); w.Code != 400 {
+		t.Fatalf("invalid id: %d %s", w.Code, w.Body.String())
 	}
 	if w := client.call(owner, "PUT", "/api/platform/accounts/"+itoa(ownerUser.ID)+"/disabled", origin, `{"disabled":true}`); w.Code != 400 || !strings.Contains(w.Body.String(), "自己") {
 		t.Fatalf("self disable: %d %s", w.Code, w.Body.String())
@@ -134,5 +139,28 @@ func TestDisabledAdminCannotAdminister(t *testing.T) {
 	}
 	if u, _ := s.UserByLoginName("owner"); u.Disabled() {
 		t.Fatal("owner must stay enabled")
+	}
+}
+
+// The last administrator who can still sign in cannot be 停用, including by
+// an allowlisted administrator who has no account row of their own. That is
+// the only way the actor is not themselves the last active admin.
+func TestCannotDisableTheLastActiveAdmin(t *testing.T) {
+	t.Setenv("AGENTFLOW_SESSION_SECRET", "disable-last-admin")
+	t.Setenv("AGENTFLOW_PLATFORM_ADMINS", "ghost-admin")
+	s, client, _, _ := platformSettingsFixture(t)
+	ownerUser, _ := s.UserByLoginName("owner")
+	token, err := auth.NewClientFromEnv().SignUser(&auth.User{LoginName: "ghost-admin", AuthTime: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ghost := &http.Cookie{Name: authCookieName, Value: token}
+	const origin = "http://localhost"
+	w := client.call(ghost, "PUT", "/api/platform/accounts/"+itoa(ownerUser.ID)+"/disabled", origin, `{"disabled":true}`)
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "最后一个") {
+		t.Fatalf("last admin: %d %s", w.Code, w.Body.String())
+	}
+	if u, _ := s.UserByLoginName("owner"); u.Disabled() {
+		t.Fatal("the last active admin was disabled")
 	}
 }
