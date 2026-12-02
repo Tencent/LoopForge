@@ -3174,6 +3174,9 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 #agentModal .as-toggle-grid{gap:4px 24px}
 #agentModal .as-switch-row b{display:block;color:var(--hu-text);font-size:13px;font-weight:500}
 #agentModal .as-switch-row small{display:block;margin-top:2px;color:var(--hu-faint);font-size:12px}
+#agentModal .as-role-sharing{color:var(--hu-faint);font-size:12px;line-height:1.5}
+#agentModal .as-role-sharing summary{color:var(--hu-text-2);cursor:pointer}
+#agentModal .as-role-sharing p{margin:8px 0 0}
 #agentModal .agent-tab-count[hidden]{display:none}
 
 /* --- 任务：prompt 编辑框与变量工具条 --- */

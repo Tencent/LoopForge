@@ -293,6 +293,15 @@ func TestProjectContentReadsRequireMembership(t *testing.T) {
 	if err := s.PutWorkflow(domain.WorkflowDefinition{ID: "wf-shared", Name: "Shared SOP", ProjectID: "p1", Shared: true}); err != nil {
 		t.Fatal(err)
 	}
+	for _, skill := range []domain.SkillDefinition{
+		{ID: "skill-private", ProjectID: "p1", Name: "Private skill", Content: "# Private package"},
+		{ID: "skill-shared", ProjectID: "p1", Name: "Shared skill", Content: "# Shared package", Shared: true},
+	} {
+		if err := s.CreateSkill(skill); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	if err := s.PutRun(domain.Run{ID: "r-orphan", Status: "succeeded", ExecutionContext: domain.TelemetryContext{ResponsibleUserID: ownerUser.ID}, Nodes: map[string]*domain.NodeRun{}}); err != nil {
 		t.Fatal(err)
 	}
@@ -381,6 +390,7 @@ func TestProjectContentReadsRequireMembership(t *testing.T) {
 		Projects     []domain.Project            `json:"projects"`
 		Repositories []domain.Repository         `json:"repositories"`
 		Workflows    []domain.WorkflowDefinition `json:"workflows"`
+		Skills       []domain.SkillDefinition    `json:"skills"`
 	}
 	if w := request(other, "GET", "/api/bootstrap"); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &boot) != nil {
 		t.Fatalf("other /api/bootstrap: %d %s", w.Code, w.Body.String())
@@ -401,10 +411,31 @@ func TestProjectContentReadsRequireMembership(t *testing.T) {
 		}
 	}
 
+	var listedSkills []domain.SkillDefinition
+	if w := request(other, "GET", "/api/skills?projectId=p1"); w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &listedSkills) != nil {
+		t.Fatalf("project skills: %d %s", w.Code, w.Body.String())
+	}
+	for _, list := range [][]domain.SkillDefinition{boot.Skills, listedSkills} {
+		shared := false
+		for _, skill := range list {
+			if skill.ID == "skill-private" {
+				t.Fatal("project-private skill appeared in another user's catalog")
+			}
+			shared = shared || skill.ID == "skill-shared"
+		}
+		if !shared {
+			t.Fatal("shared skill missing from catalog")
+		}
+	}
+	if w := request(other, "GET", "/api/skills/skill-shared/files/SKILL.md"); w.Code != http.StatusOK {
+		t.Fatalf("shared skill download: %d %s", w.Code, w.Body.String())
+	}
+
 	// Direct GET on private project, repo, issue, run, task, workflow, analytics, and orphaned run/task is forbidden for non-members.
 	for _, path := range []string{
 		"/api/projects/p1",
 		"/api/repositories/repo1",
+		"/api/skills/skill-private/files/SKILL.md",
 		"/api/issues/i1",
 		"/api/runs/r1",
 		"/api/tasks/t1",

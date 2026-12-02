@@ -728,7 +728,11 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		e.loadHandoffText(&current, wf, node.ID)
 	}
 	gitCredentials := sb.credentialSnapshot()
-	gitTok := gitCredentials.GitHTTPCredentials["github.com"].Token
+	githubCredential := gitCredentials.GitHTTPCredentials["github.com"]
+	gitTok := ""
+	if !githubCredential.ProjectShared {
+		gitTok = githubCredential.Token
+	}
 	ctx = withRunGitCredentials(ctx, sb.credentialSnapshot())
 	ctx = gitwork.WithSSHKeys(e.withSSHKnownHosts(ctx), gitCredentials.GitSSHKeys)
 	ctx = withGitIdentity(ctx, sb.credentialSnapshot().GitUserName, sb.credentialSnapshot().GitUserEmail)
@@ -943,7 +947,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				scriptAssets := e.resolveRunScriptMCPAssets(current)
 				if execMachine := e.defaultExecutionRunner(current); execMachine != "" {
 					workspace := runnerWorkspaceRel(current, node.ID)
-					return e.dispatchRunnerScript(ctx, execMachine, current, node.ID, workspace, "shell", bound, target.directory(), outputContracts, sb, sb.credentialSnapshot().GitHTTPCredentials["github.com"].Token, sb.credentialSnapshot().GitUserName, sb.credentialSnapshot().GitUserEmail, scriptAssets, targetSink)
+					return e.dispatchRunnerScript(ctx, execMachine, current, node.ID, workspace, "shell", bound, target.directory(), outputContracts, sb, gitTok, sb.credentialSnapshot().GitUserName, sb.credentialSnapshot().GitUserEmail, scriptAssets, targetSink)
 				}
 				if err := runtime.ProvisionMCPAssets(ctx, sb, sb.Workspace(), scriptAssets, targetSink); err != nil {
 					return "", err
@@ -1203,7 +1207,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			})
 			if reported == nil {
 				if clearErr := clearGateResult(sb.Workspace(), submitPath); clearErr != nil {
-					err = domain.WithRunRecovery(fmt.Errorf("clear submit_gate_result: %w", clearErr), domain.RunRecoveryMissingResult)
+					err = domain.WithRunRecovery(fmt.Errorf("clear submit_gate_result: %w", clearErr), domain.RunRecoveryResultStorage)
 					failedAction = "human"
 					break
 				}
@@ -1226,8 +1230,10 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			submitted, err = readGateResultFrom(outputs, submitPath)
 			if err != nil || submitted == nil {
 				firstProblem := "未调用 submit_gate_result"
+				recovery := domain.RunRecoveryMissingResult
 				if err != nil {
 					firstProblem = err.Error()
+					recovery = domain.RunRecoveryForError(err)
 					if reported == nil {
 						_ = clearGateResult(sb.Workspace(), submitPath)
 					}
@@ -1239,7 +1245,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					sessionID = strings.TrimSpace(nr.SessionID)
 				}
 				if sessionID == "" {
-					err = domain.WithRunRecovery(fmt.Errorf("%s，且执行器没有返回可恢复的 CLI session ID", firstProblem), domain.RunRecoveryMissingResult)
+					err = domain.WithRunRecovery(fmt.Errorf("%s，且执行器没有返回可恢复的 CLI session ID", firstProblem), recovery)
 				} else {
 					e.observe(runID, node.ID, domain.TelemetryEvent{Category: "verification", Name: "gate.submit.missing", Phase: "progress", Level: "warn", Message: firstProblem + "，恢复同一 CLI session 要求重新提交", Attributes: map[string]any{"iteration": iteration, "sessionId": sessionID}})
 					prevOutput := output
@@ -1251,9 +1257,6 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					}
 					if err == nil {
 						submitted, err = readGateResultFrom(outputs, submitPath)
-						if err != nil {
-							err = domain.WithRunRecovery(err, domain.RunRecoveryMissingResult)
-						}
 					}
 				}
 			}
@@ -1319,7 +1322,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				e.observe(runID, node.ID, domain.TelemetryEvent{Category: "artifact", Name: "artifact.recovered", Phase: "progress", Message: "从错误写入位置收回交付物：" + strings.Join(recovered, "；")})
 			}
 			if validateErr := validateArtifactOutputs(outputs, live, effectiveNode); validateErr != nil {
-				err = fmt.Errorf("artifact contract: %w", validateErr)
+				err = domain.WithRunRecovery(fmt.Errorf("artifact contract: %w", validateErr), domain.RunRecoveryArtifactContract)
 			} else if len(effectiveNode.ArtifactOutputs) > 0 {
 				e.observe(runID, node.ID, domain.TelemetryEvent{Category: "artifact", Name: "artifact.contract.validated", Phase: "finish", Message: "产物契约校验通过", Attributes: map[string]any{"contracts": len(effectiveNode.ArtifactOutputs), "iteration": iteration}})
 			}
@@ -1345,7 +1348,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					})
 					if mrErr != nil {
 						e.observe(runID, node.ID, domain.TelemetryEvent{Category: "verification", Name: "gate.mr.failed", Phase: "finish", Level: "error", Message: "门禁未通过：" + gate.Name, Attributes: map[string]any{"gateId": gate.ID, "gateName": gate.Name, "iteration": iteration, "detail": mrErr.Error()}})
-						err = fmt.Errorf("verification %s: %w", gate.Name, mrErr)
+						err = domain.WithRunRecovery(fmt.Errorf("verification %s: %w", gate.Name, mrErr), domain.RunRecoveryVerification)
 						failedAction = candidate.onFailure
 						if errors.Is(mrErr, errMRUnverifiable) {
 							failedAction = "human"
@@ -1392,7 +1395,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					if detail == "" {
 						detail = "no command output"
 					}
-					err = fmt.Errorf("verification %s command %q: %w (%s)", gate.Name, gateCmd, verifyErr, detail)
+					err = domain.WithRunRecovery(fmt.Errorf("verification %s command %q: %w (%s)", gate.Name, gateCmd, verifyErr, detail), domain.RunRecoveryVerification)
 					failedAction = candidate.onFailure
 					gateRejected = failedAction == "reject"
 				}
@@ -1511,7 +1514,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	})
 	if err != nil {
 		e.markNodeKnowledgeReads(runID, node.ID, executionGeneration, executionAttempt, output, nil)
-		failNode(fmt.Errorf("artifact contract: %w", err), nodeRejects(node) && !isArtifactHandoffFailure(err))
+		failNode(domain.WithRunRecovery(fmt.Errorf("artifact contract: %w", err), domain.RunRecoveryArtifactContract), nodeRejects(node) && !isArtifactHandoffFailure(err))
 		return
 	}
 	var route domain.RouteValues
