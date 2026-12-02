@@ -28,6 +28,10 @@ type runsHandlers struct {
 	assistant      *assistantHandlers
 }
 
+func (h *runsHandlers) validateUserKnowledgeRefs(uid int64, refs []domain.KnowledgeRef) error {
+	return validateUserKnowledgeRefsWithDeps(h.deps, uid, refs)
+}
+
 func (h *runsHandlers) analytics(c *gin.Context) {
 	filter := domain.AnalyticsFilter{
 		Origin:           c.Query("origin"),

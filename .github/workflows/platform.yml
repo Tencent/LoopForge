@@ -6,6 +6,52 @@ on:
 permissions:
   contents: read
 jobs:
+  repository-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Check Go repository and handler ownership
+        run: go run scripts/check-go-boundaries.go
+      - name: Validate GitHub Actions workflow syntax and expressions
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= -pyflakes=
+      - name: Check new SQL migration numbers
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/check-migration-sequence.py "$BASE_SHA"
+
+  mysql:
+    name: MySQL 8.4
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: agentflow_it
+        ports: [3306/tcp]
+        options: >-
+          --health-cmd="mysql --protocol=TCP -h127.0.0.1 -uroot -proot -Dagentflow_it -e 'SELECT 1'"
+          --health-interval=5s
+          --health-timeout=4s
+          --health-retries=24
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Run repository integration tests
+        env:
+          AGENTFLOW_TEST_MYSQL_DSN: root:root@tcp(127.0.0.1:${{ job.services.mysql.ports['3306'] }})/agentflow_it
+        run: go test -p=1 ./internal/repo/ -count=1 -timeout=4m
+
   core:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -261,7 +307,7 @@ jobs:
     # in GitHub; the workflow does not change repository settings.
     name: platform-required
     if: always()
-    needs: [core, webtest, browser, first-run]
+    needs: [core, webtest, browser, first-run, repository-checks, mysql]
     runs-on: ubuntu-latest
     steps:
       - name: Require every platform job to pass
@@ -270,8 +316,11 @@ jobs:
           if [[ "${{ needs.core.result }}" != "success" ||
                 "${{ needs.webtest.result }}" != "success" ||
                 "${{ needs.browser.result }}" != "success" ||
-                "${{ needs.first-run.result }}" != "success" ]]; then
+                "${{ needs.first-run.result }}" != "success" ||
+                "${{ needs.repository-checks.result }}" != "success" ||
+                "${{ needs.mysql.result }}" != "success" ]]; then
             echo "core=${{ needs.core.result }} webtest=${{ needs.webtest.result }}" \
-                 "browser=${{ needs.browser.result }} first-run=${{ needs.first-run.result }}" >&2
+                 "browser=${{ needs.browser.result }} first-run=${{ needs.first-run.result }}" \
+                 "repository-checks=${{ needs.repository-checks.result }} mysql=${{ needs.mysql.result }}" >&2
             exit 1
           fi

@@ -865,10 +865,6 @@ func (h *assistantHandlers) validateUserKnowledgeRefs(uid int64, refs []domain.K
 	return validateUserKnowledgeRefsWithDeps(h.deps, uid, refs)
 }
 
-func (h *runsHandlers) validateUserKnowledgeRefs(uid int64, refs []domain.KnowledgeRef) error {
-	return validateUserKnowledgeRefsWithDeps(h.deps, uid, refs)
-}
-
 func validateUserKnowledgeRefsWithDeps(d *deps, uid int64, refs []domain.KnowledgeRef) error {
 	if len(refs) == 0 {
 		return nil
