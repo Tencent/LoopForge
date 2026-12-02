@@ -2,7 +2,16 @@
 function waitingNodeId(run){
   if(run.status==='queued')return undefined;
   const waiting=Object.keys(run.nodes||{}).filter(id=>run.nodes[id]?.status==='waiting_approval');
-  return waiting.find(id=>approvalAssignedToMe(run,id))||waiting[0];
+  return waiting.find(id=>approvalAssignedToMe(run,id))||waiting.find(id=>approvalNodeForMe(run,id))||waiting[0];
+}
+function approvalResponsibleIsMe(run){
+  const uid=state.currentUser&&!state.currentUser.isGuest?Number(state.currentUser.id):0;
+  const responsible=Number(run?.executionContext?.responsibleUserId||0);
+  return !uid||!responsible||uid===responsible;
+}
+// Designated steps belong to their approvers; other steps keep the run owner rule.
+function approvalNodeForMe(run,nodeId){
+  return approvalPolicyRestricted(nodeApprovalPolicy(run,nodeId))?approvalAssignedToMe(run,nodeId):approvalResponsibleIsMe(run);
 }
 function turnsExhausted(nr){
   if(nr?.recoveryState)return nr.recoveryState==='retry_decision_required';
@@ -277,6 +286,10 @@ function approvalRemindersEnabled(key=approvalReminderPreferenceKey()){
   try{return Boolean(key&&localStorage.getItem(key)==='on'&&window.Notification?.permission==='granted')}
   catch{return false}
 }
+function approvalReminderForMe(run,nodeId){
+  if(approvalPolicyRestricted(nodeApprovalPolicy(run,nodeId)))return approvalAssignedToMe(run,nodeId);
+  return Number(run.executionContext?.responsibleUserId)===Number(state.currentUser?.id);
+}
 let approvalReminderInFlight=false;
 async function checkApprovalReminders(){
   const key=approvalReminderPreferenceKey();
@@ -291,8 +304,8 @@ async function checkApprovalReminders(){
     for(const run of runs||[]){
       const nodeId=waitingNodeId(run);
       if(!runAcceptsApproval(run)||run.kind==='workspace'||run.workflowSnapshot?.collaborationMode==='group'||
-        run.workflowId==='scheduled-baseline-align'||Number(run.executionContext?.responsibleUserId)!==Number(state.currentUser.id)||
-        !nodeId||run.pauseRequested||!canDecideRun(run,nodeId))continue;
+        run.workflowId==='scheduled-baseline-align'||!nodeId||!approvalReminderForMe(run,nodeId)||
+        run.pauseRequested||!canDecideRun(run,nodeId))continue;
       const node=run.nodes[nodeId];
       const marker=JSON.stringify([run.id,nodeId,node.attempt,node.reworkCount]);
       const late=approvalOverdue(run,nodeId);
