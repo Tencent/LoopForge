@@ -20,7 +20,7 @@ type mcpHandlers struct {
 func (h *mcpHandlers) mcpServers(c *gin.Context) {
 	switch c.Request.Method {
 	case http.MethodGet:
-		items := h.repo.MCPServers()
+		items := h.visibleProjectMCPServers(c.Request, h.repo.MCPServers())
 		if current, ok := h.requestUser(c.Request, true); ok {
 			items = visibleMCPServersForUser(items, current.ID)
 		} else {

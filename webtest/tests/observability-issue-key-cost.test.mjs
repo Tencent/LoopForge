@@ -39,8 +39,9 @@ test('delivery detail, CSV and HTML report show platform requirements by project
   const cells = firstCells(app);
   assert.equal(cells.length, 4);
   assert.match(cells[0], /ATL-3$/);
-  assert.match(cells[1], /#1$/, 'GitHub / 工蜂 keep #iid');
-  assert.match(cells[2], /1020001$/, 'TAPD keeps the TAPD ID');
+  // Fork (U1): tracker issues show their project key too.
+  assert.match(cells[1], /ATL-1$/, 'GitHub / 工蜂 show the project key');
+  assert.match(cells[2], /ATL-9$/, 'TAPD shows the project key');
   assert.match(cells[3], /legacy-issue$/, 'rows without a number fall back to the internal ID');
   assert.doesNotMatch(cells[0], /issue-1795853187153192960/);
   const csv = app.evaluate(`obsCsvContent(obsDeliveryTableDef(true).tables)`);

@@ -44,7 +44,7 @@ test('issue list helpers filter, format, parse repositories, and persist edits',
     const fill={name:''};const filled=fillRepositoryFromLink('ssh://git@gitlab.example.org:2222/team/api.git',fill);
     const title=issueTitleMarkup('[Bug] 【前端】 broken <button>');
     const keys=[issueKeyColumnWidth([{id:'x',projectId:'project-1',number:1}]),
-      issueKeyColumnWidth([{source:'tapd',externalRef:{externalId:'1234567890'}}])];
+      issueKeyColumnWidth([{projectId:'project-1',number:1234567890,source:'tapd',externalRef:{externalId:'1234567890'}}])];
     const stored={...state.data.issues[1],repositoryIds:['repo-1'],baseBranch:'main'};
     const workBranch=storedIssueWorkBranch(stored);
     const edited=await persistIssue({id:'issue-1',title:'Saved title',status:'todo',
@@ -209,9 +209,8 @@ test('imported GitHub issues show the GitHub number beside the project key and m
     return {key:issueKeyLabel(state.data.issues[1]),source:issueSourceLabel(state.data.issues[1]),
       plain:issueSourceLabel({source:'github'}),byExternal};
   })()`));
-  // Upstream #1517 shows tracker issues by their tracker number on every surface
-  // (provisional; fork c8c6be54 gives them a project number SHOP-5 as well).
-  assert.equal(result.key, '#1');
+  // Fork (U1): the project number is the key; the tracker number is the source label.
+  assert.equal(result.key, 'SHOP-5');
   assert.equal(result.source, 'GitHub #1');
   assert.equal(result.plain, 'GitHub');
   assert.deepEqual(result.byExternal, ['gh']);

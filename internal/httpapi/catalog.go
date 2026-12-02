@@ -1005,7 +1005,7 @@ func (h *catalogHandlers) executors(c *gin.Context) {
 }
 func (h *catalogHandlers) sandboxes(c *gin.Context) {
 	if c.Request.Method == http.MethodGet {
-		items := h.repo.Sandboxes()
+		items := h.visibleSandboxes(c.Request, h.repo.Sandboxes())
 		if projectID := strings.TrimSpace(c.Query("projectId")); projectID != "" {
 			items = filterEnvironmentAssets(items, projectID, func(item domain.SandboxProfile) (string, bool) { return item.ProjectID, item.Shared })
 		}

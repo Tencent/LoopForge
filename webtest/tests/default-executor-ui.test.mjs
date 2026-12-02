@@ -36,10 +36,11 @@ test('kiro default: no shared CodeBuddy key tab, SOP needs Kiro login not a Code
   const w = sop('');
   app.evaluate(`state.data.agents=[${JSON.stringify(w.agent)}]`);
   const chips = app.evaluate(`sopRunRequirementChips(${JSON.stringify(w)})`);
-  assert.doesNotMatch(chips, /CodeBuddy/);
-  assert.match(chips, /Kiro CLI/);
+  // U2 (upstream): inherited roles show no credential chip; the start
+  // preflight resolves the responsible user's executor.
+  assert.doesNotMatch(chips, /CodeBuddy|Kiro CLI/);
   const rows = app.evaluate(`sopRunRequirements(${JSON.stringify(w)})`);
-  assert.ok(rows.every((row) => row.ok), 'Kiro CLI needs no personal key');
+  assert.ok(rows.every((row) => row.ok), 'no unmet requirement for inherited roles');
 
   // Upstream v0.4.1 redesigned 个人配置 as editable lists (no 下一步 block);
   // the credential wizard still starts on the default CLI's credential.
@@ -53,6 +54,6 @@ test('codebuddy default keeps the shared key tab and the CodeBuddy key dependenc
   assert.ok(app.document.querySelector('#platformAdminPanel [data-platform-tab="sharedKey"]'));
   const w = sop('');
   app.evaluate(`state.data.agents=[${JSON.stringify(w.agent)}];state.data.users=[{...state.currentUser,codeBuddyApiKeyConfigured:false}]`);
-  assert.match(app.evaluate(`sopRunRequirementChips(${JSON.stringify(w)})`), /需要 CodeBuddy API Key/);
+  assert.doesNotMatch(app.evaluate(`sopRunRequirementChips(${JSON.stringify(w)})`), /CodeBuddy API Key/, 'inherited roles show no chip (U2)');
   assert.deepEqual(structuredClone(app.evaluate('credentialRecommended()')), ['gitToken', 'codeBuddyApiKey']);
 });

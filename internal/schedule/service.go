@@ -215,9 +215,14 @@ func NextRunAt(job domain.ScheduleJob) (next time.Time, ok bool) {
 // either existed; it counts from the scheduler start instead of its creation,
 // so an upgrade does not fire every such job at once. The list (下次执行) and
 // the timer both read it through NextRunAt, so they agree.
-// ponytail: process-wide; an API-only instance without a started scheduler
-// shows those legacy jobs from CreatedAt. They gain LastRunAt on first run.
+// ponytail: process-wide; an API-only instance uses its own start, which
+// matches the scheduler of a single-process (Compose) install. Legacy jobs
+// gain LastRunAt on their first run.
 var legacyAnchor atomic.Value
+
+// Until a scheduler starts here, the process start stands in for it, so an
+// API-only instance never lists a legacy job's next run in the past.
+func init() { legacyAnchor.Store(time.Now().UTC()) }
 
 func nextRunAt(job domain.ScheduleJob, schedulerStart time.Time) (next time.Time, ok bool) {
 	if !job.Enabled {

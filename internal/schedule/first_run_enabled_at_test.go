@@ -99,11 +99,10 @@ func TestReenabledJobRestartsItsPeriod(t *testing.T) {
 func TestNextRunAtFallsBackToCreatedAtForLegacyJobs(t *testing.T) {
 	created := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 	job := domain.ScheduleJob{Enabled: true, IntervalSec: 3600, CreatedAt: created}
-	if next, ok := NextRunAt(job); !ok || !next.Equal(created.Add(time.Hour)) {
+	// Fork D30: legacy jobs also count from the scheduler start (see
+	// TestLegacyNeverRunJobCountsFromStartup); without one they use CreatedAt.
+	if next, ok := nextRunAt(job, time.Time{}); !ok || !next.Equal(created.Add(time.Hour)) {
 		t.Fatalf("next=%s ok=%v", next, ok)
-	}
-	if jobDue(job, created.Add(30*time.Minute)) || !jobDue(job, created.Add(time.Hour)) {
-		t.Fatal("legacy never-run job is due one period after creation")
 	}
 	if _, ok := NextRunAt(domain.ScheduleJob{Enabled: true, Cron: "bad", CreatedAt: created}); ok {
 		t.Fatal("an invalid cron has no next run")

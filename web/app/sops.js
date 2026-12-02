@@ -125,7 +125,9 @@ function sopRunRequirements(w){
   const rows=[];
   const executorIds=nodes.filter(n=>n.type==='agent'&&!isPreviewBuildNode(n.id)).map(node=>{
     const role=(state.data?.agents||[]).find(a=>a.id===node.agentId);
-    return role?.executorId||node.executorId||defaultExecutorId();
+    // Upstream: a role without its own CLI inherits the responsible user's
+    // executor; the server preflight at start resolves and checks it.
+    return role?.executorId||node.executorId;
   });
   if(w?.preview?.enabled)executorIds.push(workflowPreviewExecutor(w));
   const providers=new Set();

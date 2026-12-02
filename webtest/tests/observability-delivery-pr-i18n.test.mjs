@@ -126,7 +126,7 @@ test('Chinese 统计 → 交付 keeps its Chinese copy', async t => {
   assert.match(view.querySelector('.obs-insights').textContent, /1 \/ 3 单已交付 · 1 单进行中/);
   assert.deepEqual(plain(app.evaluate('obsDeliveryStages()')).map(s => s.name), ['有执行的单', 'LOOP 成功 / 对话已提 PR', '有 PR 的单', '有 PR 合入的单', '已交付']);
   const row = app.document.querySelector('#obsBody tr[data-edit-issue="issue-3"]');
-  assert.equal(row.cells[0].textContent, '工蜂 #3');
+  assert.equal(row.cells[0].textContent, '工蜂 ATL-3'); // fork U1: project key
   assert.equal(row.cells[7].textContent, '2 次');
   assert.equal(row.cells[12].textContent, '已交付');
 });

@@ -941,7 +941,8 @@ func (s *Server) bootstrap(c *gin.Context) {
 		}
 		workflows = visibleWorkflows
 	}
-	mcpServers = domain.PublicMCPServers(withMarketIcons(visibleMCPServersForUser(mcpServers, currentUserID)))
+	mcpServers = domain.PublicMCPServers(withMarketIcons(visibleMCPServersForUser(s.visibleProjectMCPServers(c.Request, mcpServers), currentUserID)))
+	sandboxes = s.visibleSandboxes(c.Request, sandboxes)
 	sharedModels := s.repo.SharedCodeBuddyModels()
 	sponsoredModel := ""
 	if len(sharedModels) > 0 {

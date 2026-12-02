@@ -127,11 +127,7 @@ func setSchedulerStart(t *testing.T, svc *Service, at time.Time) {
 	svc.startedAt = at
 	legacyAnchor.Store(at)
 	t.Cleanup(func() {
-		if prev == nil {
-			legacyAnchor.Store(time.Time{})
-		} else {
-			legacyAnchor.Store(prev)
-		}
+		legacyAnchor.Store(prev)
 	})
 }
 
@@ -200,5 +196,19 @@ func TestManualRunIgnoresSchedule(t *testing.T) {
 	got, err := svc.RunNow("m")
 	if err != nil || got.LastStatus != "success" {
 		t.Fatalf("manual run: %+v %v", got, err)
+	}
+}
+
+// Right after an upgrade, a legacy never-run job created long ago is never
+// listed with a next run in the past, scheduler started here or not.
+func TestLegacyJobNextRunIsNeverInThePastAfterStart(t *testing.T) {
+	for _, job := range []domain.ScheduleJob{
+		{Enabled: true, IntervalSec: 3600, CreatedAt: time.Now().UTC().Add(-30 * 24 * time.Hour)},
+		{Enabled: true, Cron: hourly, CreatedAt: time.Now().UTC().Add(-30 * 24 * time.Hour)},
+	} {
+		next, ok := NextRunAt(job)
+		if !ok || next.Before(time.Now().UTC().Add(-time.Minute)) {
+			t.Fatalf("%+v: listed next run %s is in the past", job, next)
+		}
 	}
 }

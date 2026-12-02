@@ -134,14 +134,11 @@ function normalizeIssueTitleSearch(value){
 }
 
 // issueKeyFor is the requirement key shown everywhere (list, drawer, runs,
-// approvals, search): 工蜂 and GitHub issues keep their tracker #iid, TAPD
-// stories their TAPD ID, platform requirements <project key>-<number>.
-// Tracker-synced issues store the tracker number in issue.number, so the
-// project-key form would collide with platform requirements of the same number.
+// approvals, search): <project key>-<number> for every source. Fork: imports
+// take the next project number (c8c6be54), so tracker issues never collide
+// with platform requirements; the tracker's #iid / TAPD ID is the source
+// sub-label (issueSourceLabel) and stays searchable.
 function issueKeyFor(issue,project){
-  const ref=issue?.externalRef;
-  if((issue?.source==='gongfeng'||issue?.source==='github')&&ref?.externalIid)return `#${ref.externalIid}`;
-  if(issue?.source==='tapd'&&ref?.externalId)return String(ref.externalId);
   return `${project?.key||'ISS'}-${issue?.number||''}`;
 }
 
@@ -354,8 +351,8 @@ function issueSourceLabel(i){
   const s=metricsIssueSource(i);
   if(s==='github')return i.externalRef?.externalIid?`GitHub #${i.externalRef.externalIid}`:'GitHub';
   if(s==='gitlab')return i.externalRef?.externalIid?`GitLab #${i.externalRef.externalIid}`:'GitLab';
-  if(s==='gongfeng')return '工蜂';
-  if(s==='tapd')return 'TAPD';
+  if(s==='gongfeng')return i.externalRef?.externalIid?`工蜂 #${i.externalRef.externalIid}`:'工蜂';
+  if(s==='tapd')return i.externalRef?.externalId?`TAPD ${i.externalRef.externalId}`:'TAPD';
   return '平台新建';
 }
 function issueSourceMarkup(i){

@@ -378,3 +378,53 @@ func peekJSON(c *gin.Context, v any) {
 		_ = json.Unmarshal(raw, v)
 	}
 }
+
+// visibleSandboxes applies project read access to sandbox profiles (fork; upstream
+// lists every profile): platform profiles and the caller's projects are
+// returned as stored; another project's shared profile is listed with its
+// environment values masked; its private profiles are left out.
+func (d deps) visibleSandboxes(r *http.Request, items []domain.SandboxProfile) []domain.SandboxProfile {
+	allowed, restricted := d.visibleProjectIDSet(r)
+	if !restricted {
+		return items
+	}
+	out := make([]domain.SandboxProfile, 0, len(items))
+	for _, item := range items {
+		switch {
+		case strings.TrimSpace(item.ProjectID) == "" || allowed[item.ProjectID]:
+			out = append(out, item)
+		case item.Shared:
+			out = append(out, outsiderSandbox(item))
+		}
+	}
+	return out
+}
+
+func outsiderSandbox(item domain.SandboxProfile) domain.SandboxProfile {
+	if len(item.Environment) > 0 {
+		masked := make(map[string]string, len(item.Environment))
+		for key := range item.Environment {
+			masked[key] = domain.MaskedSecretValue
+		}
+		item.Environment = masked
+	}
+	return item
+}
+
+// visibleProjectMCPServers drops project-scoped MCP servers of projects the
+// caller cannot read (fork). Legacy shared servers (no scope) stay listed;
+// PublicMCPServer masks their headers and secret environment values.
+func (d deps) visibleProjectMCPServers(r *http.Request, items []domain.MCPServerDefinition) []domain.MCPServerDefinition {
+	allowed, restricted := d.visibleProjectIDSet(r)
+	if !restricted {
+		return items
+	}
+	out := make([]domain.MCPServerDefinition, 0, len(items))
+	for _, item := range items {
+		if item.Scope == "project" && strings.TrimSpace(item.ProjectID) != "" && !allowed[item.ProjectID] {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out
+}

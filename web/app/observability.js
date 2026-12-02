@@ -1687,12 +1687,12 @@ function obsDeliveryStatusHTML(it){
   const lamp=running?'<span class="hui-lamp" aria-hidden="true"><i></i></span>':'';
   return `<span class="hui-badge" data-size="sm" data-tone="${tone}">${lamp}<span class="hui-badge-label">${escapeHTML(obsDeliveryStatusText(it))}</span></span>`;
 }
-// 单号：外部单据显示 #iid / TAPD ID；平台需求与需求列表同一规则显示「项目 Key-编号」，
-// 只有缺编号的旧数据才退回内部 ID。
+// 单号：与需求列表同一规则显示「项目 Key-编号」（外部单据也一样，fork）；缺编号的
+// 外部单据退回 #iid / TAPD ID，旧数据最后才退回内部 ID。
 function obsDeliveryIssueKey(it){
+  if(Number(it?.issueNumber)>0&&typeof issueKeyLabel==='function')return issueKeyLabel({source:'local',projectId:it.projectId,number:it.issueNumber});
   if(Number(it?.externalIid)>0)return `#${it.externalIid}`;
   if(it?.externalId)return String(it.externalId);
-  if(Number(it?.issueNumber)>0&&typeof issueKeyLabel==='function')return issueKeyLabel({source:'local',projectId:it.projectId,number:it.issueNumber});
   return String(it?.issueId||'');
 }
 function obsDeliveryTableDef(all){

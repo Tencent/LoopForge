@@ -230,7 +230,10 @@ test('HuiSelect supports trigger mode, inline mode, search filter, keyboard navi
 // Fork #44: a role without an executor follows the deployment default CLI
 // (AGENTFLOW_DEFAULT_EXECUTOR), so the card names that CLI's credential.
 // Upstream #1588 shows nothing for inherited roles instead.
-test('custom LOOP cards require the default CLI for inherited roles and the pinned CLI otherwise', async (t) => {
+// Upstream (U2): an inherited role shows no credential chip, whatever the
+// deployment default; the server preflight checks it at start. A pinned CLI
+// still shows its requirement.
+test('custom LOOP cards show credential chips only for roles with a pinned CLI', async (t) => {
   const app = await loadApp();
   t.after(app.close);
   const chips = app.evaluate(`(() => {
@@ -240,13 +243,14 @@ test('custom LOOP cards require the default CLI for inherited roles and the pinn
     const inherited = sopRunRequirementChips(workflow);
     state.data.defaultExecutor = 'codebuddy';
     const inheritedCodeBuddy = sopRunRequirementChips(workflow);
-    state.data.defaultExecutor = 'kiro';
     workflow.nodes[0].executorId = 'codebuddy';
     const explicit = sopRunRequirementChips(workflow);
-    return { inherited, inheritedCodeBuddy, explicit };
+    workflow.nodes[0].executorId = 'kiro';
+    const explicitKiro = sopRunRequirementChips(workflow);
+    return { inherited, inheritedCodeBuddy, explicit, explicitKiro };
   })()`);
-  assert.doesNotMatch(chips.inherited, /CodeBuddy/);
-  assert.match(chips.inherited, /Kiro CLI 本机登录/);
-  assert.match(chips.inheritedCodeBuddy, /CodeBuddy API Key/);
+  assert.doesNotMatch(chips.inherited, /CodeBuddy|Kiro/);
+  assert.doesNotMatch(chips.inheritedCodeBuddy, /CodeBuddy|Kiro/);
   assert.match(chips.explicit, /CodeBuddy API Key/);
+  assert.match(chips.explicitKiro, /Kiro CLI 本机登录/);
 });
