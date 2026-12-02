@@ -106,4 +106,123 @@ async function testDownload({status = 200, type = 'application/zip', message = '
   result = await testDownload({type: 'text/html'});
   assert.equal(result.calls.length, 1, 'a redirected login page is not a ZIP');
   assert.equal(result.notifications[0][1], 'err');
+
+  // Toolbar upgrades: file size display, configured backend chip, and inline vs dropdown site switching.
+  const toolbarRun = {id: 'run-1'};
+  context.state.runPreview = {
+    runId: 'run-1',
+    info: {id: 'pv-1', status: 'ready', fileCount: 12, expandedSize: 131072, repositorySites: true},
+    session: {url: 'https://preview.test/p/run-1/index.html', backendUrl: 'https://api.example.com'},
+    sites: [
+      {name: 'Admin', dir: 'admin-web', href: 'https://preview.test/p/run-1/_loopforge-sites/1/index.html'},
+      {name: 'Docs', dir: 'docs-site', href: 'https://preview.test/p/run-1/_loopforge-sites/2/index.html'}
+    ],
+    activeSiteHref: 'https://preview.test/p/run-1/_loopforge-sites/2/index.html',
+    activeSiteName: 'Docs'
+  };
+  const inlineHtml = context.previewPaneHTML(toolbarRun);
+  assert.match(inlineHtml, /role="toolbar"/);
+  assert.match(inlineHtml, /12 个文件 · 128 KB/);
+  assert.match(inlineHtml, /run-preview-backend-btn is-configured/);
+  assert.match(inlineHtml, /class="run-preview-site-btn is-active" data-preview-site-href="https:\/\/preview\.test\/p\/run-1\/_loopforge-sites\/2\/index\.html"/);
+  assert.doesNotMatch(inlineHtml, /data-preview-site-menu/);
+
+  context.state.runPreview.sites.push(
+    {name: 'Web', dir: 'web', href: 'https://preview.test/p/run-1/_loopforge-sites/3/index.html'},
+    {name: 'Mobile', dir: 'h5', href: 'https://preview.test/p/run-1/_loopforge-sites/4/index.html'}
+  );
+  context.state.runPreview.activeSiteHref = '';
+  context.state.runPreview.activeSiteName = '';
+  const menuHtml = context.previewPaneHTML(toolbarRun);
+  assert.match(menuHtml, /data-preview-site-menu/);
+  assert.match(menuHtml, /选择站点 \(4\)/);
+  assert.doesNotMatch(menuHtml, /data-preview-site-href/);
+
+  // Direct site switcher clicks and cross-origin postMessage filtering.
+  const listeners = new Map();
+  const opened = [];
+  const docEl = {dataset: {theme: 'light', lang: 'en'}};
+  const subBtnHandlers = {};
+  const makeBtn = (attrs = {}) => {
+    const classes = new Set();
+    const store = {...attrs};
+    return {
+      attributes: store,
+      classList: {toggle: (cls, force) => (force ? classes.add(cls) : classes.delete(cls)), add: cls => classes.add(cls), remove: cls => classes.delete(cls), has: cls => classes.has(cls)},
+      getAttribute: k => store[k] || '',
+      setAttribute: (k, v) => { store[k] = v; },
+      removeAttribute: k => { delete store[k]; },
+      querySelector: () => null,
+      addEventListener: (ev, fn) => { subBtnHandlers[store['data-preview-site-href'] || store['data-test-id'] || ev] = fn; }
+    };
+  };
+  const hubBtn = makeBtn({'data-test-id': 'hub'});
+  const docsBtn = makeBtn({'data-preview-site-href': 'https://preview.test/p/run-1/_loopforge-sites/2/index.html', 'data-preview-site-name': 'Docs'});
+  const openBtn = makeBtn({'data-test-id': 'open'});
+  const multiFrame = {
+    src: 'https://preview.test/p/run-1/index.html',
+    getAttribute: k => ({'data-run-id': 'run-1', 'data-session-url': 'https://preview.test/p/run-1/index.html', src: 'https://preview.test/p/run-1/index.html'})[k] || '',
+    contentWindow: {postMessage: () => {}}
+  };
+  const activePane = {
+    querySelector: sel => ({
+      '[data-preview-frame]': multiFrame,
+      'iframe[data-preview-frame]': multiFrame,
+      '[data-preview-sites]': hubBtn,
+      '[data-preview-open]': openBtn
+    })[sel] || null,
+    querySelectorAll: sel => (sel === '[data-preview-site-href]' ? [docsBtn] : [])
+  };
+  const msgCtx = {
+    state: {runPreview: {runId: 'run-1', info: {status: 'ready', repositorySites: true}, session: {url: 'https://preview.test/p/run-1/index.html'}, sites: [], activeSiteHref: '', activeSiteName: ''}},
+    document: {documentElement: docEl, querySelector: sel => (sel === '#runDetail [data-run-pane="preview"]' ? activePane : null)},
+    window: {
+      location: {href: 'https://app.test/runs/run-1'},
+      addEventListener: (ev, fn) => listeners.set(ev, fn),
+      open: (u, t, f) => opened.push([u, t, f])
+    },
+    URL
+  };
+  vm.createContext(msgCtx);
+  vm.runInContext(extract('bindPreviewPane') + '\n' + extract('syncPreviewPickerTheme'), msgCtx);
+  msgCtx.bindPreviewPane({id: 'run-1'}, activePane);
+  const onMessage = listeners.get('message');
+  assert.ok(onMessage);
+  onMessage({
+    origin: 'https://evil.test',
+    source: multiFrame.contentWindow,
+    data: {type: 'loopforge:preview-sites', sites: [{name: 'Evil', href: 'https://preview.test/p/run-1/a'}]}
+  });
+  assert.equal(msgCtx.state.runPreview.sites.length, 0);
+  onMessage({
+    origin: 'https://preview.test',
+    source: multiFrame.contentWindow,
+    data: {
+      type: 'loopforge:preview-sites',
+      sites: [
+        {name: 'OK', href: './_loopforge-sites/1/index.html', dir: 'app'},
+        {name: 'Escape', href: 'https://preview.test/other/index.html', dir: 'bad'},
+        {name: 'XSS', href: 'javascript:alert(1)', dir: 'bad'}
+      ]
+    }
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(msgCtx.state.runPreview.sites)), [{name: 'OK', dir: 'app', href: 'https://preview.test/p/run-1/_loopforge-sites/1/index.html'}]);
+  onMessage({
+    origin: 'https://preview.test',
+    source: multiFrame.contentWindow,
+    data: {type: 'loopforge:preview-site-selected', href: './_loopforge-sites/1/index.html', name: 'OK'}
+  });
+  assert.equal(msgCtx.state.runPreview.activeSiteHref, 'https://preview.test/p/run-1/_loopforge-sites/1/index.html');
+  assert.equal(hubBtn.attributes['aria-pressed'], 'false');
+  assert.equal(hubBtn.classList.has('is-active'), false);
+  subBtnHandlers['https://preview.test/p/run-1/_loopforge-sites/2/index.html']();
+  assert.equal(multiFrame.src, 'https://preview.test/p/run-1/_loopforge-sites/2/index.html');
+  assert.equal(docsBtn.classList.has('is-active'), true);
+  assert.equal(docsBtn.attributes['aria-pressed'], 'true');
+  subBtnHandlers['open']();
+  assert.deepEqual(opened, [['https://preview.test/p/run-1/_loopforge-sites/2/index.html', '_blank', 'noopener']]);
+  subBtnHandlers['hub']();
+  assert.equal(multiFrame.src, 'https://preview.test/p/run-1/index.html');
+  assert.equal(hubBtn.classList.has('is-active'), true);
+  assert.equal(docsBtn.classList.has('is-active'), false);
 })().catch(error => { console.error(error); process.exit(1); });

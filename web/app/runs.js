@@ -1429,54 +1429,86 @@ async function resolvePreviewSessionURL(rawUrl){
 }
 function previewPaneHTML(run){
   const pv=state.runPreview;
+  const icon=(name,size=16)=>`<svg class="agent-icon harness-icon" data-icon="${name}" width="${size}" height="${size}" aria-hidden="true" focusable="false"></svg>`;
+  const stateCard=(kind,tone,ic,title,desc,{spin=false,note='',action='',dataDesc=false}={})=>`<div class="${kind} run-preview-state"><div class="run-preview-state-icon tone-${tone}">${spin?'<span class="workspace-spinner" aria-hidden="true"></span>':icon(ic,20)}</div><b>${title}</b><p${dataDesc?' data-i18n-data':''}>${desc}</p>${note?`<small>${note}</small>`:''}${action?`<div class="run-preview-state-actions">${action}</div>`:''}</div>`;
   if(!runPreviewDeclared(run)&&!(pv&&pv.runId===run.id&&pv.info)){
-    return `<div class="workspace-unavailable"><span>◇</span><b>该 LOOP 未开启前端预览</b><p>在流程编辑页左侧「流程步骤」面板添加「预览」节点并连线到需要构建的位置，运行时自动构建静态站点并归档。</p></div>`;
+    return stateCard('workspace-unavailable','neutral','stage-browser','该 LOOP 未开启前端预览','在流程编辑页左侧「流程步骤」面板添加「预览构建」节点并连线，运行时将自动构建静态站点并归档。');
   }
-  if(!pv||pv.runId!==run.id||pv.loading)return '<div class="workspace-loading"><span class="workspace-spinner"></span><b>正在读取前端预览</b><p>确认交付物是否已经归档…</p></div>';
-  if(pv.error)return `<div class="workspace-unavailable"><span>!</span><b>预览加载失败</b><p>${escapeHTML(pv.error)}</p><button class="button ghost small" data-preview-refresh>重试</button></div>`;
+  if(!pv||pv.runId!==run.id||pv.loading){
+    return stateCard('workspace-loading','info','arc-spinner','正在读取前端预览','确认交付物是否已经归档…',{spin:true});
+  }
+  if(pv.error){
+    return stateCard('workspace-unavailable','error','alert','预览加载失败',escapeHTML(pv.error),{dataDesc:true,action:'<button type="button" class="button ghost small" data-preview-refresh>重试</button>'});
+  }
   const info=pv.info||{};
   const build=run.nodes?.['af-preview-build'];
   if(!info.id&&build?.status==='failed'){
-    return `<div class="workspace-unavailable"><span>!</span><b>预览构建失败</b><p>${escapeHTML(build.error||'请查看构建静态站点步骤的日志。')}</p></div>`;
+    return stateCard('workspace-unavailable','error','alert','预览构建失败',escapeHTML(build.error||'请查看构建静态站点步骤的日志。'),{dataDesc:!!build.error});
   }
   if(info.status==='pending'||info.status==='archiving'){
-    const detail=info.repositorySites?'各站点正在打包。':`来源 ${escapeHTML(info.sourcePath||run.workflowSnapshot?.preview?.sourcePath||'')}，打包完成后即可打开。`;
-    return `<div class="workspace-loading"><span class="workspace-spinner"></span><b>正在生成前端预览</b><p>${detail}</p><button class="button ghost small" data-preview-refresh>刷新</button></div>`;
+    const detail=info.repositorySites?'各前端仓库站点正在打包归档，完成后即可预览。':`来源 ${escapeHTML(info.sourcePath||run.workflowSnapshot?.preview?.sourcePath||'')}，打包完成后即可打开。`;
+    return stateCard('workspace-loading','info','arc-spinner','正在生成前端预览',detail,{spin:true,action:'<button type="button" class="button ghost small" data-preview-refresh>刷新状态</button>'});
   }
   if(info.status==='failed'){
-    return `<div class="workspace-unavailable"><span>!</span><b>预览生成失败</b><p>${escapeHTML(info.error||'归档未能完成')}</p><small>业务交付结果不受影响，工作区仍会按成功 Run 策略清理。</small></div>`;
+    return stateCard('workspace-unavailable','error','alert','预览生成失败',escapeHTML(info.error||'归档未能完成'),{dataDesc:!!info.error,note:'业务交付结果不受影响，工作区仍会按成功 Run 策略清理。'});
   }
   if(info.status==='skipped'){
-    return `<div class="workspace-unavailable"><span>◇</span><b>已跳过前端预览</b><p>${escapeHTML(info.error||'该仓库没有可构建的前端工程。')}</p><small>业务交付结果不受影响，主流程已成功结束。</small></div>`;
+    return stateCard('workspace-unavailable','neutral','skip','已跳过前端预览',escapeHTML(info.error||'该仓库没有可构建的前端工程。'),{dataDesc:!!info.error,note:'业务交付结果不受影响，主流程已成功结束。'});
   }
   if(info.status==='expired'||info.status==='deleted'){
-    return `<div class="workspace-unavailable"><span>◇</span><b>预览已过期</b><p>该交付物已超过 TTL，静态包已被回收。</p></div>`;
+    return stateCard('workspace-unavailable','warn','clock','预览已过期','该交付物已超过保留期限，静态包已被回收。');
   }
   if(info.status!=='ready'){
-    return `<div class="workspace-unavailable"><span>◇</span><b>预览尚未就绪</b><p>当前状态：${escapeHTML(info.status||'未知')}</p></div>`;
+    return stateCard('workspace-unavailable','neutral','clock','预览尚未就绪',`当前状态：${escapeHTML(info.status||'未知')}`);
   }
   const session=pv.session;
-  if(!session?.url)return '<div class="workspace-loading"><span class="workspace-spinner"></span><b>正在签发预览会话</b></div>';
+  if(!session?.url){
+    return stateCard('workspace-loading','info','arc-spinner','正在签发预览会话','准备沙箱预览地址与代理配置…',{spin:true});
+  }
   const backend=String(session.backendUrl||pv.backendUrl||pv.info?.backendUrl||'').trim();
   const backendAction=backend?'更改后端地址':'配置后端地址';
   const frameUrl=window.location.protocol==='https:'?previewCandidateHttpsURL(session.url):session.url;
-  const icon=name=>`<svg class="agent-icon harness-icon" data-icon="${name}" width="16" height="16" aria-hidden="true"></svg>`;
-  const action=(name,label,iconName)=>`<button type="button" class="hui-icon-btn" data-preview-${name} aria-label="${label}" title="${label}">${icon(iconName)}</button>`;
+  const sites=Array.isArray(pv.sites)?pv.sites:[];
+  const activeHref=pv.activeSiteHref||'';
+  const activeSite=sites.find(s=>s.href===activeHref);
+  const activeSiteName=activeSite?.name||pv.activeSiteName||'';
+  const fileCount=Number(info.fileCount)||0;
+  const expandedBytes=Number(info.expandedSize)||0;
+  const sizeLabel=expandedBytes>0?(expandedBytes>=1048576?`${(expandedBytes/1048576).toFixed(1)} MB`:`${Math.max(1,Math.round(expandedBytes/1024))} KB`):'';
+  const filesLabel=sizeLabel?`${fileCount} 个文件 · ${sizeLabel}`:`${fileCount} 个文件`;
+  let sitesMarkup='';
+  if(info.repositorySites){
+    const hubBtn=`<button type="button" class="run-preview-site-btn${!activeHref?' is-active':''}" data-preview-sites aria-pressed="${!activeHref?'true':'false'}" title="查看全部前端站点">${icon('layers',14)}<span>站点列表</span></button>`;
+    let restMarkup='';
+    if(sites.length>0&&sites.length<=3){
+      restMarkup=sites.map(s=>{
+        const on=activeHref===s.href;
+        const tip=s.dir?`${s.name} (${s.dir})`:s.name;
+        return `<button type="button" class="run-preview-site-btn${on?' is-active':''}" data-preview-site-href="${escapeHTML(s.href)}" data-preview-site-name="${escapeHTML(s.name)}" aria-pressed="${on?'true':'false'}" title="${escapeHTML(tip)}">${icon('globe',14)}<span data-i18n-data>${escapeHTML(s.name)}</span></button>`;
+      }).join('');
+    }else if(sites.length>3){
+      const labelMarkup=activeSiteName?`<span data-i18n-data>${escapeHTML(activeSiteName)}</span>`:`<span>选择站点 (${sites.length})</span>`;
+      restMarkup=`<button type="button" class="run-preview-site-btn run-preview-site-dropdown${activeHref?' is-active':''}" data-preview-site-menu aria-haspopup="listbox" aria-expanded="false" title="切换预览站点">${icon('globe',14)}${labelMarkup}${icon('chevron-down',13)}</button>`;
+    }
+    sitesMarkup=`<div class="run-preview-sites-wrap"><div class="run-preview-site-bar" role="group" aria-label="前端仓库站点">${hubBtn}${restMarkup}</div></div><span class="run-preview-divider" role="separator" aria-orientation="vertical"></span>`;
+  }
+  const backendMarkup=`<button type="button" class="run-preview-backend-btn${backend?' is-configured':''}" data-preview-backend-edit aria-label="${backendAction}" title="${escapeHTML(backend||backendAction)}">${backend?`<span class="run-preview-backend-dot" aria-hidden="true"></span><span class="run-preview-backend-tag">后端</span><code data-i18n-data>${escapeHTML(backend)}</code>`:`${icon('server',14)}<span>配置后端</span>`}<span class="run-preview-backend-edit-ic" aria-hidden="true">${icon('edit',12)}</span></button>`;
+  const action=(name,label,iconName)=>`<button type="button" class="hui-icon-btn" data-preview-${name} aria-label="${label}" title="${label}">${icon(iconName,15)}</button>`;
   return `<section class="run-preview-pane"${info.repositorySites?' data-preview-multi':''}>
-    <div class="run-preview-toolbar">
-      <div class="run-preview-context">
-        ${info.repositorySites?`<button type="button" class="button ghost small" data-preview-sites>${icon('layers')}<span>站点列表</span></button>`:''}
-        <button type="button" class="button ghost small run-preview-backend" data-preview-backend-edit aria-label="${backendAction}" title="${escapeHTML(backend||backendAction)}">
-          ${icon('server')}<span>${escapeHTML(backend||'配置后端')}</span>
-        </button>
+    <div class="run-preview-toolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="预览操作栏">
+      <div class="run-preview-context" role="group" aria-label="站点与后端配置">
+        ${sitesMarkup}${backendMarkup}
       </div>
       <div class="run-preview-actions" role="group" aria-label="预览操作">
-        <span class="run-preview-files" title="入口文件 ${escapeHTML(info.entryFile||'index.html')}">${Number(info.fileCount)||0} 个文件</span>
-        <button type="button" class="button ghost small" data-preview-download title="下载完整静态站点 ZIP 包">${icon('download')}<span data-preview-download-label>下载静态文件</span></button>
-        ${action('refresh','刷新预览','refresh')}${action('copy','复制地址','copy')}${action('open','独立窗口','expand')}
+        <span class="run-preview-files" title="入口文件 ${escapeHTML(info.entryFile||'index.html')}">${filesLabel}</span>
+        <span class="run-preview-divider" role="separator" aria-orientation="vertical"></span>
+        <button type="button" class="button ghost small run-preview-dl-btn" data-preview-download title="下载完整静态站点 ZIP 包">${icon('download',14)}<span data-preview-download-label>下载静态文件</span></button>
+        <div class="run-preview-icon-group" role="group" aria-label="视图控制">
+          ${action('refresh','刷新预览','refresh')}${action('copy','复制地址','copy')}${action('open','独立窗口','expand')}
+        </div>
       </div>
     </div>
-    <iframe data-preview-frame data-run-id="${escapeHTML(run.id)}" title="前端预览" src="${escapeHTML(frameUrl)}" sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-same-origin" referrerpolicy="no-referrer"></iframe>
+    <iframe data-preview-frame data-run-id="${escapeHTML(run.id)}" data-session-url="${escapeHTML(frameUrl)}" title="前端预览" src="${escapeHTML(activeHref||frameUrl)}" sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-same-origin" referrerpolicy="no-referrer"></iframe>
   </section>`;
 }
 function stopPreviewPoll(){
@@ -1513,7 +1545,7 @@ async function loadRunPreview(runId,opts){
   const prior=state.runPreview?.runId===runId?state.runPreview:null;
   let backend=opts?.backend!=null?String(opts.backend).trim():(prior?.backendUrl||readPreviewBackend(runId));
   if(!silent){
-    state.runPreview={runId,loading:true,error:'',info:prior?.info||null,session:prior?.session||null,backendUrl:backend};
+    state.runPreview={runId,loading:true,error:'',info:prior?.info||null,session:prior?.session||null,backendUrl:backend,sites:prior?.sites||[],activeSiteHref:prior?.activeSiteHref||'',activeSiteName:prior?.activeSiteName||''};
     renderPreviewPane(run);
   }
   try{
@@ -1531,7 +1563,8 @@ async function loadRunPreview(runId,opts){
     }
     if(state.activeRun?.id!==runId)return;
     persistPreviewBackend(runId, session?.backendUrl||backend);
-    state.runPreview={runId,loading:false,error:'',info,session,backendUrl:session?.backendUrl||backend};
+    const sameSession=!!(prior?.session?.url&&session?.url&&prior.session.url===session.url);
+    state.runPreview={runId,loading:false,error:'',info,session,backendUrl:session?.backendUrl||backend,sites:sameSession?(prior.sites||[]):[],activeSiteHref:sameSession?(prior.activeSiteHref||''):'',activeSiteName:sameSession?(prior.activeSiteName||''):''};
     schedulePreviewPoll(runId,info.status);
     renderPreviewPane(run);
   }catch(err){
@@ -1539,14 +1572,14 @@ async function loadRunPreview(runId,opts){
     const msg=String(err?.message||err||'');
     const missing=msg.includes('preview not found')||msg.includes('HTTP 404')||msg.includes('not enabled');
     if(missing&&runPreviewDeclared(run)){
-      state.runPreview={runId,loading:false,error:'',info:{status:'pending',sourcePath:run.workflowSnapshot?.preview?.sourcePath||''},session:null,backendUrl:backend};
+      state.runPreview={runId,loading:false,error:'',info:{status:'pending',sourcePath:run.workflowSnapshot?.preview?.sourcePath||''},session:null,backendUrl:backend,sites:[],activeSiteHref:'',activeSiteName:''};
       schedulePreviewPoll(runId,'pending');
     }else if(missing){
       stopPreviewPoll();
-      state.runPreview={runId,loading:false,error:'',info:null,session:null,backendUrl:backend};
+      state.runPreview={runId,loading:false,error:'',info:null,session:null,backendUrl:backend,sites:[],activeSiteHref:'',activeSiteName:''};
     }else{
       stopPreviewPoll();
-      state.runPreview={runId,loading:false,error:msg,info:null,session:null,backendUrl:backend};
+      state.runPreview={runId,loading:false,error:msg,info:null,session:null,backendUrl:backend,sites:[],activeSiteHref:'',activeSiteName:''};
     }
   }
   renderPreviewPane(state.activeRun||run);
@@ -1554,8 +1587,10 @@ async function loadRunPreview(runId,opts){
 function renderPreviewPane(run){
   const pane=$('#runDetail')?.querySelector('[data-run-pane="preview"]');
   if(!pane||!run||pane.closest('#runDetail')?.dataset.runId!==run.id)return;
+  pane.__lfCloseSitePopover?.();
   const existing=pane.querySelector('iframe[data-preview-frame]');
-  const keep=!!(existing&&existing.getAttribute('data-run-id')===run.id&&state.runPreview?.session?.url&&existing.getAttribute('src')===state.runPreview.session.url);
+  const frameUrl=state.runPreview?.session?.url?(window.location.protocol==='https:'?previewCandidateHttpsURL(state.runPreview.session.url):state.runPreview.session.url):'';
+  const keep=!!(existing&&existing.getAttribute('data-run-id')===run.id&&frameUrl&&(existing.getAttribute('data-session-url')||existing.getAttribute('src'))===frameUrl);
   pane.innerHTML=previewPaneHTML(run);
   if(keep){const fresh=pane.querySelector('iframe[data-preview-frame]');if(fresh)fresh.replaceWith(existing)}
   bindPreviewPane(run,pane);
@@ -1563,22 +1598,354 @@ function renderPreviewPane(run){
 function bindPreviewPane(run,pane){
   if(!pane)return;
   window.AgentFlowHarnessIcons?.hydrate(pane);
-  const sites=pane.querySelector('[data-preview-sites]');
   const frame=pane.querySelector('[data-preview-frame]');
-  if(sites&&frame){
-    sites.addEventListener('click',()=>{frame.src=frame.getAttribute('src')});
+  const sessionUrl=frame?.getAttribute('data-session-url')||frame?.getAttribute('src')||'';
+  const safeSiteURL=raw=>{
+    if(!raw||!sessionUrl)return '';
+    try{
+      const base=new URL(sessionUrl,typeof window!=='undefined'?window.location?.href:undefined);
+      const target=new URL(raw,base);
+      const baseDir=base.pathname.endsWith('/')?base.pathname:base.pathname.replace(/[^/]*$/,'');
+      if(target.origin!==base.origin||!target.pathname.startsWith(baseDir))return '';
+      return target.href;
+    }catch{return ''}
+  };
+  const syncSiteBarState=()=>{
+    const activeHref=state.runPreview?.activeSiteHref||'';
+    const activeName=state.runPreview?.activeSiteName||'';
+    const hubBtn=pane.querySelector('[data-preview-sites]');
+    if(hubBtn){
+      const on=!activeHref;
+      hubBtn.classList?.toggle('is-active',on);
+      hubBtn.setAttribute?.('aria-pressed',on?'true':'false');
+    }
+    pane.querySelectorAll?.('[data-preview-site-href]').forEach(btn=>{
+      const on=btn.getAttribute('data-preview-site-href')===activeHref;
+      btn.classList?.toggle('is-active',on);
+      btn.setAttribute?.('aria-pressed',on?'true':'false');
+    });
+    const menuBtn=pane.querySelector('[data-preview-site-menu]');
+    if(menuBtn){
+      menuBtn.classList?.toggle('is-active',!!activeHref);
+      const labelEl=menuBtn.querySelector?.('span');
+      const count=(state.runPreview?.sites||[]).length;
+      if(labelEl){
+        if(activeName){
+          labelEl.setAttribute('data-i18n-data','');
+          labelEl.textContent=activeName;
+        }else{
+          labelEl.removeAttribute('data-i18n-data');
+          labelEl.textContent=`选择站点 (${count})`;
+        }
+      }
+    }
+  };
+  const openSite=(href,name='')=>{
+    if(!frame)return;
+    const valid=safeSiteURL(href);
+    if(!valid)return;
+    if(state.runPreview){
+      state.runPreview.activeSiteHref=valid;
+      state.runPreview.activeSiteName=name;
+    }
+    syncSiteBarState();
+    frame.src=valid;
+  };
+  let closeSitePopover=()=>{};
+  const bindSiteControls=()=>{
+    const hubBtn=pane.querySelector('[data-preview-sites]');
+    if(hubBtn&&frame){
+      hubBtn.addEventListener('click',()=>{
+        closeSitePopover();
+        if(state.runPreview){
+          state.runPreview.activeSiteHref='';
+          state.runPreview.activeSiteName='';
+        }
+        syncSiteBarState();
+        frame.src=sessionUrl||frame.getAttribute('src');
+      });
+    }
+    pane.querySelectorAll?.('[data-preview-site-href]').forEach(btn=>{
+      btn.addEventListener('click',()=>{
+        closeSitePopover();
+        openSite(btn.getAttribute('data-preview-site-href'),btn.getAttribute('data-preview-site-name')||'');
+      });
+    });
+    const menuBtn=pane.querySelector('[data-preview-site-menu]');
+    if(menuBtn&&typeof document!=='undefined'&&typeof document.createElement==='function'){
+      menuBtn.addEventListener('click',event=>{
+        event.stopPropagation();
+        if(menuBtn.getAttribute('aria-expanded')==='true'){closeSitePopover();return}
+        const sitesList=state.runPreview?.sites||[];
+        if(!sitesList.length)return;
+        const panel=document.createElement('div');
+        panel.className='hui-select-panel run-preview-site-popover';
+        panel.setAttribute('role','listbox');
+        panel.setAttribute('aria-label','选择预览站点');
+        let searchInput=null;
+        const optionsHost=document.createElement('div');
+        optionsHost.className='hui-select-options';
+        const emptyEl=document.createElement('div');
+        emptyEl.className='hui-select-empty';
+        emptyEl.textContent='没有匹配的站点';
+        emptyEl.hidden=true;
+        if(sitesList.length>5){
+          const searchWrap=document.createElement('label');
+          searchWrap.className='hui-select-search';
+          const sIcon=document.createElementNS('http://www.w3.org/2000/svg','svg');
+          sIcon.setAttribute('class','agent-icon harness-icon');
+          sIcon.setAttribute('data-icon','search');
+          sIcon.setAttribute('width','14');
+          sIcon.setAttribute('height','14');
+          sIcon.setAttribute('aria-hidden','true');
+          searchInput=document.createElement('input');
+          searchInput.type='search';
+          searchInput.placeholder='搜索站点…';
+          searchInput.setAttribute('aria-label','搜索预览站点');
+          searchWrap.append(sIcon,searchInput);
+          panel.append(searchWrap);
+        }
+        const optButtons=[];
+        const activeHref=state.runPreview?.activeSiteHref||'';
+        for(const s of sitesList){
+          const opt=document.createElement('button');
+          opt.type='button';
+          opt.className='hui-select-option'+(s.href===activeHref?' is-selected':'');
+          opt.setAttribute('role','option');
+          opt.setAttribute('aria-selected',s.href===activeHref?'true':'false');
+          const lbl=document.createElement('span');
+          lbl.className='hui-select-option-label';
+          lbl.setAttribute('data-i18n-data','');
+          lbl.textContent=s.name;
+          opt.append(lbl);
+          if(s.dir){
+            const meta=document.createElement('span');
+            meta.className='hui-select-option-meta';
+            meta.setAttribute('data-i18n-data','');
+            meta.textContent=s.dir;
+            opt.append(meta);
+          }
+          if(s.href===activeHref){
+            const chk=document.createElementNS('http://www.w3.org/2000/svg','svg');
+            chk.setAttribute('class','agent-icon harness-icon hui-select-check');
+            chk.setAttribute('data-icon','check');
+            chk.setAttribute('width','14');
+            chk.setAttribute('height','14');
+            chk.setAttribute('aria-hidden','true');
+            opt.append(chk);
+          }
+          opt.addEventListener('click',()=>{
+            closeSitePopover();
+            openSite(s.href,s.name);
+          });
+          optButtons.push({btn:opt,hay:`${s.name} ${s.dir||''}`.toLocaleLowerCase()});
+          optionsHost.append(opt);
+        }
+        panel.append(optionsHost,emptyEl);
+        document.body.append(panel);
+        window.AgentFlowHarnessIcons?.hydrate(panel);
+        const close=(restoreFocus=false)=>{
+          if(!panel.isConnected)return;
+          window.HuiPopover?.release(close);
+          panel.classList.remove('is-open');
+          menuBtn.setAttribute('aria-expanded','false');
+          panel.remove();
+          document.removeEventListener('keydown',onKey,true);
+          closeSitePopover=()=>{};
+          if(restoreFocus)menuBtn.focus();
+        };
+        const onKey=e=>{
+          if(e.key==='Escape'){e.preventDefault();close(true);return}
+          if(e.key==='Tab'){close(false);return}
+          const visible=optButtons.map(o=>o.btn).filter(b=>!b.hidden);
+          if(!visible.length)return;
+          const idx=visible.indexOf(document.activeElement);
+          if(e.key==='ArrowDown'){e.preventDefault();visible[(idx+1)%visible.length]?.focus()}
+          else if(e.key==='ArrowUp'){e.preventDefault();visible[(idx-1+visible.length)%visible.length]?.focus()}
+          else if(e.key==='Home'&&document.activeElement!==searchInput){e.preventDefault();visible[0]?.focus()}
+          else if(e.key==='End'&&document.activeElement!==searchInput){e.preventDefault();visible[visible.length-1]?.focus()}
+        };
+        if(searchInput){
+          searchInput.addEventListener('input',()=>{
+            const q=searchInput.value.trim().toLocaleLowerCase();
+            let shown=0;
+            for(const item of optButtons){
+              const ok=!q||item.hay.includes(q);
+              item.btn.hidden=!ok;
+              if(ok)shown++;
+            }
+            emptyEl.hidden=shown>0;
+          });
+        }
+        closeSitePopover=()=>close(false);
+        window.HuiPopover?.claim(close,target=>panel.contains(target)||menuBtn.contains(target));
+        menuBtn.setAttribute('aria-expanded','true');
+        window.HuiPopover?.place(menuBtn,panel,{gap:6,minWidth:240,maxHeight:320});
+        requestAnimationFrame(()=>panel.classList.add('is-open'));
+        document.addEventListener('keydown',onKey,true);
+        (searchInput||optButtons.find(o=>o.btn.classList.contains('is-selected'))?.btn||optButtons[0]?.btn)?.focus();
+      });
+    }
+  };
+  const renderSitesWrap=()=>{
+    const wrap=pane.querySelector('.run-preview-sites-wrap');
+    if(!wrap||typeof document==='undefined'||typeof document.createElement!=='function')return;
+    const sitesList=state.runPreview?.sites||[];
+    const activeHref=state.runPreview?.activeSiteHref||'';
+    const activeName=state.runPreview?.activeSiteName||'';
+    const bar=document.createElement('div');
+    bar.className='run-preview-site-bar';
+    bar.setAttribute('role','group');
+    bar.setAttribute('aria-label','前端仓库站点');
+    const mkIcon=(name,size)=>{
+      const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+      svg.setAttribute('class','agent-icon harness-icon');
+      svg.setAttribute('data-icon',name);
+      svg.setAttribute('width',String(size));
+      svg.setAttribute('height',String(size));
+      svg.setAttribute('aria-hidden','true');
+      svg.setAttribute('focusable','false');
+      return svg;
+    };
+    const hub=document.createElement('button');
+    hub.type='button';
+    hub.className='run-preview-site-btn'+(!activeHref?' is-active':'');
+    hub.setAttribute('data-preview-sites','');
+    hub.setAttribute('aria-pressed',!activeHref?'true':'false');
+    hub.title='查看全部前端站点';
+    const hubLbl=document.createElement('span');
+    hubLbl.textContent='站点列表';
+    hub.append(mkIcon('layers',14),hubLbl);
+    bar.append(hub);
+    if(sitesList.length>0&&sitesList.length<=3){
+      for(const s of sitesList){
+        const btn=document.createElement('button');
+        const on=activeHref===s.href;
+        btn.type='button';
+        btn.className='run-preview-site-btn'+(on?' is-active':'');
+        btn.setAttribute('data-preview-site-href',s.href);
+        btn.setAttribute('data-preview-site-name',s.name);
+        btn.setAttribute('aria-pressed',on?'true':'false');
+        btn.title=s.dir?`${s.name} (${s.dir})`:s.name;
+        const lbl=document.createElement('span');
+        lbl.setAttribute('data-i18n-data','');
+        lbl.textContent=s.name;
+        btn.append(mkIcon('globe',14),lbl);
+        bar.append(btn);
+      }
+    }else if(sitesList.length>3){
+      const dd=document.createElement('button');
+      dd.type='button';
+      dd.className='run-preview-site-btn run-preview-site-dropdown'+(activeHref?' is-active':'');
+      dd.setAttribute('data-preview-site-menu','');
+      dd.setAttribute('aria-haspopup','listbox');
+      dd.setAttribute('aria-expanded','false');
+      dd.title='切换预览站点';
+      const lbl=document.createElement('span');
+      if(activeName)lbl.setAttribute('data-i18n-data','');
+      lbl.textContent=activeName||`选择站点 (${sitesList.length})`;
+      dd.append(mkIcon('globe',14),lbl,mkIcon('chevron-down',13));
+      bar.append(dd);
+    }
+    wrap.replaceChildren(bar);
+    window.AgentFlowHarnessIcons?.hydrate(wrap);
+    bindSiteControls();
+  };
+  bindSiteControls();
+  if(frame){
     frame.onload=()=>syncPreviewPickerTheme(frame);
   }
+  if(typeof window!=='undefined'&&typeof window.addEventListener==='function'&&!window.__lfPreviewMsgBound){
+    window.__lfPreviewMsgBound=true;
+    window.addEventListener('message',event=>{
+      const type=event.data?.type;
+      if(type!=='loopforge:preview-sites'&&type!=='loopforge:preview-site-selected')return;
+      const activePane=document.querySelector?.('#runDetail [data-run-pane="preview"]');
+      const activeFrame=activePane?.querySelector?.('iframe[data-preview-frame]');
+      const activeSessionUrl=activeFrame?.getAttribute('data-session-url')||activeFrame?.getAttribute('src')||'';
+      if(!activeFrame?.contentWindow||event.source!==activeFrame.contentWindow||!activeSessionUrl)return;
+      let expectedOrigin='';
+      let baseDir='';
+      try{
+        const u=new URL(activeSessionUrl,window.location.href);
+        expectedOrigin=u.origin;
+        baseDir=u.pathname.endsWith('/')?u.pathname:u.pathname.replace(/[^/]*$/,'');
+      }catch{return}
+      if(event.origin!==expectedOrigin)return;
+      const normalizeHref=raw=>{
+        try{
+          const t=new URL(String(raw||''),activeSessionUrl);
+          return t.origin===expectedOrigin&&t.pathname.startsWith(baseDir)?t.href:'';
+        }catch{return ''}
+      };
+      if(type==='loopforge:preview-sites'&&Array.isArray(event.data.sites)){
+        const nextSites=[];
+        for(const item of event.data.sites){
+          const validHref=normalizeHref(item?.href);
+          if(!validHref)continue;
+          nextSites.push({name:String(item?.name||'站点').trim(),dir:String(item?.dir||'').trim(),href:validHref});
+        }
+        if(state.runPreview&&state.runPreview.runId===activeFrame.getAttribute('data-run-id')){
+          state.runPreview.sites=nextSites;
+          state.runPreview.activeSiteHref='';
+          state.runPreview.activeSiteName='';
+          activePane.__lfRenderSitesWrap?.();
+        }
+      }else if(type==='loopforge:preview-site-selected'){
+        const validHref=normalizeHref(event.data.href);
+        if(validHref&&state.runPreview&&state.runPreview.runId===activeFrame.getAttribute('data-run-id')){
+          state.runPreview.activeSiteHref=validHref;
+          state.runPreview.activeSiteName=String(event.data.name||'').trim();
+          activePane.__lfSyncSiteBarState?.();
+        }
+      }
+    });
+  }
+  pane.__lfRenderSitesWrap=renderSitesWrap;
+  pane.__lfSyncSiteBarState=syncSiteBarState;
+  pane.__lfCloseSitePopover=()=>closeSitePopover();
+  const toolbar=pane.querySelector('[role="toolbar"]');
+  if(toolbar&&typeof HTMLElement!=='undefined'&&!('focusGroup' in HTMLElement.prototype)&&typeof toolbar.addEventListener==='function'){
+    const items=()=>[...toolbar.querySelectorAll('button:not(:disabled)')];
+    const syncTabIndex=()=>{
+      const list=items();
+      if(!list.some(b=>b.tabIndex===0)&&list[0])list[0].tabIndex=0;
+      list.forEach((b,i)=>{if(b!==document.activeElement&&b.tabIndex!==0)b.tabIndex=-1;if(i===0&&!list.some(x=>x.tabIndex===0))b.tabIndex=0});
+    };
+    syncTabIndex();
+    toolbar.addEventListener('focusin',({target})=>{
+      if(target?.tagName==='BUTTON')items().forEach(b=>{b.tabIndex=b===target?0:-1});
+    });
+    toolbar.addEventListener('keydown',event=>{
+      const list=items();
+      const idx=list.indexOf(document.activeElement);
+      if(idx<0||!['ArrowRight','ArrowLeft','Home','End'].includes(event.key))return;
+      event.preventDefault();
+      const next=event.key==='Home'?0:event.key==='End'?list.length-1:(idx+(event.key==='ArrowRight'?1:-1)+list.length)%list.length;
+      list[next]?.focus();
+    });
+  }
+  const activePreviewURL=()=>state.runPreview?.activeSiteHref||state.runPreview?.session?.url||'';
   pane.querySelector('[data-preview-download]')?.addEventListener('click',event=>downloadRunPreview(run.id,event.currentTarget));
-  pane.querySelector('[data-preview-refresh]')?.addEventListener('click',()=>{stopPreviewPoll();state.runPreview=null;loadRunPreview(run.id)});
-  pane.querySelector('[data-preview-copy]')?.addEventListener('click',()=>{const url=state.runPreview?.session?.url;if(url)copyText(url,'预览地址已复制')});
-  pane.querySelector('[data-preview-open]')?.addEventListener('click',()=>{const url=state.runPreview?.session?.url;if(url)window.open(url,'_blank','noopener')});
-  pane.querySelector('[data-preview-backend-edit]')?.addEventListener('click',()=>editPreviewBackend(run));
+  pane.querySelector('[data-preview-refresh]')?.addEventListener('click',()=>{closeSitePopover();stopPreviewPoll();state.runPreview=null;loadRunPreview(run.id)});
+  pane.querySelector('[data-preview-copy]')?.addEventListener('click',event=>{
+    const url=activePreviewURL();
+    if(!url)return;
+    const btn=event.currentTarget;
+    copyText(url,'预览地址已复制');
+    btn?.classList?.add('is-copied');
+    setTimeout(()=>btn?.classList?.remove('is-copied'),1500);
+  });
+  pane.querySelector('[data-preview-open]')?.addEventListener('click',()=>{const url=activePreviewURL();if(url)window.open(url,'_blank','noopener')});
+  pane.querySelector('[data-preview-backend-edit]')?.addEventListener('click',()=>{closeSitePopover();editPreviewBackend(run)});
 }
 function syncPreviewPickerTheme(frame=document.querySelector('[data-preview-multi] iframe[data-preview-frame]')){
   if(!frame?.contentWindow)return;
   const theme=document.documentElement.dataset.theme;
-  frame.contentWindow.postMessage({type:'loopforge:preview-theme',theme},new URL(frame.src).origin);
+  const lang=document.documentElement.dataset.lang;
+  const target=frame.src||frame.getAttribute?.('src')||frame.getAttribute?.('data-session-url');
+  if(!target)return;
+  frame.contentWindow.postMessage(lang?{type:'loopforge:preview-theme',theme,lang}:{type:'loopforge:preview-theme',theme},new URL(target).origin);
 }
 if(typeof MutationObserver==='function'){
   new MutationObserver(()=>syncPreviewPickerTheme()).observe(document.documentElement,{attributeFilter:['data-theme']});
@@ -1636,13 +2003,17 @@ async function editPreviewBackend(run){
       session.url=await resolvePreviewSessionURL(session.url);
     }
     const info=res?.preview||state.runPreview?.info||null;
+    const sameSession=!!(state.runPreview?.session?.url&&session?.url&&state.runPreview.session.url===session.url);
     state.runPreview={
       runId:run.id,
       loading:false,
       error:'',
       info,
       session,
-      backendUrl:session?.backendUrl||next
+      backendUrl:session?.backendUrl||next,
+      sites:sameSession?(state.runPreview.sites||[]):[],
+      activeSiteHref:sameSession?(state.runPreview.activeSiteHref||''):'',
+      activeSiteName:sameSession?(state.runPreview.activeSiteName||''):''
     };
     renderPreviewPane(state.activeRun||run);
     toast(next?'已应用到预览页':'已清除预览后端','ok');
@@ -1900,6 +2271,7 @@ function bindRunDetailTabs(run,host){
     host.querySelectorAll('[data-run-pane]').forEach(pane=>pane.hidden=pane.dataset.runPane!==tab);
     paintRunActivationProgress(run.id);
     if(tab==='preview')return loadRunPreview(run.id);
+    host.querySelector('[data-run-pane="preview"]')?.__lfCloseSitePopover?.();
     stopPreviewPoll();
     if(tab==='workspace')return loadRunWorkspace(run.id,{refresh:true,restore:true});
     if(tab==='eval')return loadRunEval(run.id);
@@ -1921,7 +2293,8 @@ function renderRunDetail(r){
     state.runPreview=null;
   }
   const existingPreviewFrame=host.querySelector('iframe[data-preview-frame]');
-  const keepPreview=!!(existingPreviewFrame&&host.dataset.runId===r.id&&existingPreviewFrame.getAttribute('data-run-id')===r.id&&state.runPreview?.session?.url&&existingPreviewFrame.getAttribute('src')===state.runPreview.session.url);
+  const previewFrameUrl=state.runPreview?.session?.url?(window.location.protocol==='https:'?previewCandidateHttpsURL(state.runPreview.session.url):state.runPreview.session.url):'';
+  const keepPreview=!!(existingPreviewFrame&&host.dataset.runId===r.id&&existingPreviewFrame.getAttribute('data-run-id')===r.id&&previewFrameUrl&&(existingPreviewFrame.getAttribute('data-session-url')||existingPreviewFrame.getAttribute('src'))===previewFrameUrl);
   const wf=r.workflowSnapshot?.id?r.workflowSnapshot:((state.data.workflows||[]).find(w=>w.id===r.workflowId)||state.workflow||{id:r.workflowId||'',name:r.workflowId||'流程',nodes:[],edges:[],version:1}),nodes=wf.nodes||[],graphNodes=runIsGroupMode(r)?runFrozenSopNodes(r,wf):nodes,progress=runProgress(r),ctx=runContext(r),usage=r.usage||{};
   const issueId=ctx.issue?.id||r.executionContext?.issueId||'';
   const pickNodes=runIsGroupMode(r)?(graphNodes.length?graphNodes:nodes):nodes;if(!state.selectedRunNode||!pickNodes.some(n=>n.id===state.selectedRunNode)){state.selectedRunNode=pickNodes.find(n=>['running','waiting_approval','failed','cancelled'].includes(r.nodes?.[n.id]?.status))?.id||pickNodes.find(n=>r.nodes?.[n.id]?.status==='succeeded')?.id||pickNodes[0]?.id}const pg=runPageTarget(r,state.selectedRunNode);const selected=pickNodes.find(n=>n.id===state.selectedRunNode)||nodes.find(n=>n.id===state.selectedRunNode),nr=r.nodes?.[selected?.id]||{},nodeArtifacts=(r.artifacts||[]).filter(a=>a.nodeId===selected?.id),logPage=state.runLogs?.runId===pg.runId&&state.runLogs.nodeId===pg.nodeId&&state.runLogs.loaded?state.runLogs:null,telAdapter=state.runTelemetryAdapter||'live',telPage=state.runTelemetry?.runId===pg.runId&&state.runTelemetry.nodeId===pg.nodeId&&state.runTelemetry.adapter===telAdapter&&state.runTelemetry.loaded?state.runTelemetry:null,telemetry=compactTelemetry(telPage?.items||[]);
@@ -1952,6 +2325,7 @@ function renderRunDetail(r){
     host.innerHTML='<div class="run-detail-main"><div class="run-pane" data-run-pane="workspace" hidden></div></div>';
     workspacePane=host.querySelector('[data-run-pane="workspace"]');
   }
+  host.querySelector('[data-run-pane="preview"]')?.__lfCloseSitePopover?.();
   // Keep the pane and its parent connected to preserve the IDE's browsing context.
   for(const child of [...workspacePane.parentElement.children]){
     if(child!==workspacePane)child.remove();

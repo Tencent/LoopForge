@@ -15,9 +15,17 @@ func TestSiteIndexKeepsDistinctCheckoutDirectories(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := out.String()
-	if !strings.Contains(doc, `href="_loopforge-sites/1/index.html">Storefront</a>`) ||
-		!strings.Contains(doc, `href="_loopforge-sites/2/index.html">Admin<small>apps/admin</small></a>`) {
-		t.Fatalf("unexpected site labels or destinations: %s", doc)
+	if !strings.Contains(doc, `href="_loopforge-sites/1/index.html" data-site-href="_loopforge-sites/1/index.html" data-site-name="Storefront">`) ||
+		strings.Contains(doc, `data-site-dir="storefront"`) ||
+		strings.Contains(doc, `<code>storefront</code>`) {
+		t.Fatalf("matching checkout directory should not be repeated: %s", doc)
+	}
+	if !strings.Contains(doc, `href="_loopforge-sites/2/index.html" data-site-href="_loopforge-sites/2/index.html" data-site-name="Admin" data-site-dir="apps/admin">`) ||
+		!strings.Contains(doc, `<code>apps/admin</code>`) {
+		t.Fatalf("distinct checkout directory missing: %s", doc)
+	}
+	if !strings.Contains(doc, `2 个站点`) {
+		t.Fatalf("site count badge missing: %s", doc)
 	}
 	if got := StyleIndex(doc); got != doc {
 		t.Fatal("the current style should be applied only once")
