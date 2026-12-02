@@ -129,6 +129,31 @@ func (r *CatalogRepo) CreateSkill(v domain.SkillDefinition) error {
 	})
 }
 
+// CheckSkillHubInstall rejects existing project installs before a download.
+func (r *CatalogRepo) CheckSkillHubInstall(projectID, namespace, slug, id string) error {
+	skills, err := r.projectSkills(r.DB, projectID)
+	if err != nil {
+		return err
+	}
+	return skillHubInstallConflict(skills, namespace, slug, domain.RuntimeAssetName(id))
+}
+
+func skillHubInstallConflict(skills []domain.SkillDefinition, namespace, slug, directory string) error {
+	for _, skill := range skills {
+		src := skill.Source
+		if src != nil && src.Provider == domain.SkillSourceSkillHub && src.Slug == slug &&
+			(src.Namespace == namespace || src.Namespace == "" || namespace == "") {
+			return apperr.New(apperr.Conflict, "本项目已安装该技能，如需新版本请使用更新")
+		}
+	}
+	for _, skill := range skills {
+		if skill.DirectoryName() == directory {
+			return skillDirectoryConflict(directory)
+		}
+	}
+	return nil
+}
+
 // InstallSkillHubSnapshot checks the project's source and directory namespace
 // and persists the snapshot under the same transaction. The project lock
 // coordinates installs handled by different API processes.
@@ -143,17 +168,8 @@ func (r *CatalogRepo) InstallSkillHubSnapshot(v domain.SkillDefinition, files []
 		if err != nil {
 			return err
 		}
-		for _, skill := range skills {
-			src := skill.Source
-			if src != nil && src.Provider == domain.SkillSourceSkillHub && src.Slug == v.Source.Slug &&
-				(src.Namespace == v.Source.Namespace || src.Namespace == "" || v.Source.Namespace == "") {
-				return apperr.New(apperr.Conflict, "本项目已安装该技能，如需新版本请使用更新")
-			}
-		}
-		for _, skill := range skills {
-			if skill.DirectoryName() == directory {
-				return skillDirectoryConflict(directory)
-			}
+		if err := skillHubInstallConflict(skills, v.Source.Namespace, v.Source.Slug, directory); err != nil {
+			return err
 		}
 		v.UpdatedAt = time.Now().UTC()
 		err = insertSkill(tx, v)
@@ -193,8 +209,12 @@ func (r *CatalogRepo) projectSkillsForInstall(tx *gorm.DB, projectID string) ([]
 		}
 		return nil, err
 	}
+	return r.projectSkills(tx, project.ID)
+}
+
+func (r *CatalogRepo) projectSkills(db *gorm.DB, projectID string) ([]domain.SkillDefinition, error) {
 	var rows []skillRow
-	if err := tx.Select("payload").Where(r.sqlPayloadJSONText("projectId")+" = ?", project.ID).Find(&rows).Error; err != nil {
+	if err := db.Select("payload").Where(r.sqlPayloadJSONText("projectId")+" = ?", projectID).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	skills := make([]domain.SkillDefinition, 0, len(rows))

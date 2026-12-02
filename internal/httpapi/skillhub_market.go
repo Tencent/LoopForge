@@ -423,6 +423,10 @@ func (h *skillhubHandlers) install(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "运行目录名只能包含字母、数字、点、下划线和连字符，且以字母或数字开头（最长 64 位）"})
 		return
 	}
+	if err := h.repo.CheckSkillHubInstall(projectID, namespace, slug, id); err != nil {
+		respond(c, err)
+		return
+	}
 
 	detail, err := h.client.detail(c.Request.Context(), slug, namespace, h.userKey(c))
 	if err != nil {
