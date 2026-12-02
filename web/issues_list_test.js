@@ -21,6 +21,26 @@ vm.createContext(ctx);
 vm.runInContext(slice('function issueStatusIcon(', 'function issueStatusText('), ctx);
 vm.runInContext(slice('function issueKeyColumnWidth(', 'function issueTagTone('), ctx);
 
+// The empty state follows the filters the list is actually showing (this
+// coverage was dropped when the branch's version lost the main rewrite).
+ctx.state = { issueQuery: '', issueRunFilter: '' };
+ctx.lfT = (zh) => zh;
+vm.runInContext(slice('function issueListEmptyState(', 'function renderIssues('), ctx);
+assert.deepEqual(ctx.issueListEmptyState({ noProjects: true })[0], '暂无已加入的项目');
+ctx.state.issueQuery = 'missing';
+assert.match(ctx.issueListEmptyState({})[0], /没有找到匹配的需求/);
+assert.match(ctx.issueListEmptyState({})[1], /清除筛选/);
+ctx.state = { issueQuery: '', issueRunFilter: 'attention' };
+assert.match(ctx.issueListEmptyState({})[0], /需要介入/);
+ctx.state = { issueQuery: '', issueRunFilter: 'mr' };
+assert.match(ctx.issueListEmptyState({})[0], /待处理 MR/);
+ctx.state = { issueQuery: '', issueRunFilter: '' };
+assert.match(ctx.issueListEmptyState({ filtered: true })[0], /没有符合筛选条件的需求/);
+assert.match(ctx.issueListEmptyState({})[1], /GitHub/);
+const dispatchIssueSrc = slice('async function dispatchIssue(', 'async function dispatchIssueById(');
+assert.match(dispatchIssueSrc, /button\.textContent=lfT\('启动 LOOP'/, 'dispatch button label resets to the LOOP wording used in index.html');
+assert.doesNotMatch(dispatchIssueSrc, /启动 SOP/);
+
 const tones = [
   [{ key: 'active', label: '编码实现' }, 'info', 'lamp'],
   [{ key: 'active', label: '排队中' }, 'info', 'clock'],
