@@ -56,6 +56,7 @@ import ArtifactPanel from "./ArtifactPanel";
 import { useWorkspaceChanges } from "./useWorkspaceChanges";
 import { localId } from "./local-id.js";
 import RunAlerts from "./RunAlerts";
+import RunCompletionNotices from "./RunCompletionNotices.jsx";
 import { runProblems, useConversationRuns } from "./runs.js";
 import { isWorkflowDocument, reconcileOperation, visibleSidebarArtifact } from "./platform.js";
 import { isGeneratedArtifact, shouldRevealArtifactPanel } from "./artifact-autoreveal.js";
@@ -2607,6 +2608,9 @@ export default function App() {
               }} />
               {!chat.local && !chat.busy && chat.generation?.failure && !messages.some((m) => m.generationId === chat.generation.id && m.failure) ? <GenerationDiagnostics sessionId={chat.session?.id} generationId={chat.generation.id} failure={chat.generation.failure} onCLIInstall={chat.adoptCLIInstall} readOnly={chat.readOnly} /> : null}
               {!chat.local && !chat.readOnly && !chat.busy && chat.generation?.id && chat.generation.status === "cancelled" && !chat.generation.failure && !messages.some((m) => m.generationId === chat.generation.id) ? <GenerationDiagnostics sessionId={chat.session?.id} generationId={chat.generation.id} compact /> : null}
+              {!chat.local && !chat.readOnly && chat.session?.id === chat.activeId && chat.session?.projectId && !chat.session?.runId ? (
+                <RunCompletionNotices key={chat.session.id} sessionId={chat.session.id} />
+              ) : null}
               <RunAlerts
                 runs={conversationRuns}
                 user={chat.user}

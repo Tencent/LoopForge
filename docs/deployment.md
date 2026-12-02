@@ -203,6 +203,34 @@ image store. Other creation errors are reported normally.
 
 Image builds and browser sidecars run separately from the workspace container.
 
+`AGENTFLOW_DOCKER_SANDBOX_MAX_COUNT` caps the number of workspace and isolated
+verification containers on a Docker daemon. The count includes retained stopped
+containers. Existing containers can be reused at capacity, and new allocations
+report that the machine is full. Leave the setting empty or set it to `0` to
+disable the cap. Configure the same cap and `AGENTFLOW_DOCKER_SANDBOX_LOCK_DIR`
+for each LoopForge process that uses the daemon. The lock directory must be
+shared by those processes. Native installs default to `loopforge-docker` under
+the system temporary directory. Compose defaults to `workspaces/.locks` under
+the shared data directory.
+
+### Run artifact storage
+
+Set `AGENTFLOW_ARTIFACT_S3_BUCKET` and `AWS_REGION` to store new run artifacts
+over 1 MiB in a private S3 bucket. Set `AGENTFLOW_ARTIFACT_S3_ENDPOINT` for an
+S3-compatible service that uses path-style addressing, such as MinIO.
+`AGENTFLOW_ARTIFACT_S3_PREFIX` defaults to `loopforge-artifacts`. The SDK uses
+its standard credentials chain. With Compose, `AWS_ACCESS_KEY_ID`,
+`AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` can be supplied in the deployment
+environment. Grant the platform permission to put, get and delete objects under
+the configured prefix.
+
+Configure the same bucket and prefix for all processes using the same database.
+Run permissions still govern uploads and downloads. MySQL keeps each file's
+metadata, previously saved files and new files up to 1 MiB. The run's existing
+per-file size limit remains in effect. When a run is deleted, LoopForge records
+its objects for asynchronous cleanup. Keep the bucket configuration available
+until any stored files and outstanding cleanup records have been migrated.
+
 ### Slow networks: clone and image build limits
 
 Cloning a repository and building a custom sandbox image report progress while they work, and their errors keep the last lines of Git or Docker output. Conversations show the current Docker build step on the platform and on connected runners. A long, quiet Dockerfile step can continue until its caller or a configured limit stops the build. All settings take Go durations such as `90s` or `20m`. `0` turns a limit off. Set the variables on the platform process or execution machine that runs the command.

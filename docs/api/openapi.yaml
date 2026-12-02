@@ -944,6 +944,38 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/assistant/sessions/{id}/run-completions:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Assistant]
+      operationId: getAssistantRunCompletions
+      summary: List completion reports for LOOPs launched from this conversation
+      description: Returns the last 30 terminal run reports in chronological order. Requires access to the conversation's project.
+      responses:
+        "200":
+          description: Reports for the originating conversation
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    runId: {type: string}
+                    sequence: {type: integer}
+                    workflowName: {type: string}
+                    status: {type: string, enum: [succeeded, failed, cancelled]}
+                    completed: {type: integer}
+                    total: {type: integer}
+                    skipped: {type: integer}
+                    failedNodes: {type: array, items: {type: string}}
+                    result: {type: string}
+                    finishedAt: {type: string, format: date-time}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/assistant/sessions/{id}/title:
     parameters:
       - {name: id, in: path, required: true, schema: {type: string}}

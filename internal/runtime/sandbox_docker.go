@@ -314,11 +314,17 @@ func (s *dockerSandbox) execNetworkIsolated(ctx context.Context, command Command
 	}
 	gateName := dockerGateContainerName(s.id)
 	args := dockerNetworkIsolatedRunArgs(gateName, workspace, image, s.profile, s.limits, skipStorage, userSpec, command)
+	args, err = prepareLimitedDockerGate(ctx, gateName, args, command.Stdin != nil)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
+	}
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.Stdin = command.Stdin
 	out, runErr := runCommand(cmd, sink, command)
-	if ctx.Err() != nil && gateName != "" {
-		_ = exec.Command("docker", "rm", "-f", gateName).Run()
+	if ctx.Err() != nil || args[0] == "start" && runErr != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dockerTeardownTimeout)
+		_ = removeDockerContainer(cleanupCtx, gateName)
+		cancel()
 	}
 	return out, runErr
 }
@@ -1201,31 +1207,13 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	} else {
 		args = append(args, image, "sh", "-lc", "trap : TERM INT; sleep infinity & wait")
 	}
-	// Resolve the replacement image and mounts before retiring the old
-	// container. Its new ID invalidates old preparation receipts.
-	if container != nil || recreate {
-		if err := removeDockerWorkspaceContainers(ctx, name); err != nil {
-			return err
-		}
-	}
 	s.builtImage = built
 	cachePath := s.dependencyCacheDirectory(ctx, image)
-	createArgs := args
-	if cachePath != "" {
-		createArgs = append([]string{"--mount", "type=bind,src=" + cachePath + ",dst=" + dependencyCacheMount}, args...)
-	}
-	if err := s.limits.createContainer(ctx, name, createArgs, skipStorage); err != nil {
-		// A Docker daemon may not share the local cache path. Preserve normal
-		// sandbox behavior when only this optional bind cannot be created.
-		if cachePath != "" && ctx.Err() == nil {
-			cachePath = ""
-			err = s.limits.createContainer(ctx, name, args, skipStorage)
-		}
-		if err != nil {
-			dropEphemeralDockerImage(s.builtImage)
-			s.builtImage = ""
-			return err
-		}
+	cachePath, err = s.createWorkspaceContainer(ctx, args, cachePath, skipStorage, container != nil || recreate)
+	if err != nil {
+		dropEphemeralDockerImage(s.builtImage)
+		s.builtImage = ""
+		return err
 	}
 	if s.limits != (dockerSandboxLimits{}) {
 		created, err := inspectDockerWorkspace(ctx, name)

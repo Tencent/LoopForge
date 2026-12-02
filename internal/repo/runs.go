@@ -1232,6 +1232,9 @@ func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error
 			if err := r.notifications.enqueueRunNotifications(tx, run, ev, i); err != nil {
 				return err
 			}
+			if err := r.assistant.recordRunCompletion(tx, run, ev, i); err != nil {
+				return err
+			}
 			if err := upsert(tx, "run_events", map[string]any{
 				"run_id": run.ID, "seq": i, "event_id": ev.ID, "node_id": ev.NodeID,
 				"type": ev.Type, "message": ev.Message, "payload": mustJSON(ev), "ts": timePtr(ev.Timestamp),
@@ -1353,6 +1356,9 @@ func (r *RunsRepo) DeleteRun(id string) error {
 			if inUse {
 				return fmt.Errorf("工作区仍有关联的 LOOP 运行：%w", ErrWorkspaceInUse)
 			}
+		}
+		if err := retireArtifactObjects(tx, id); err != nil {
+			return err
 		}
 		for _, table := range []string{"run_nodes", "run_events", "run_telemetry", "run_logs", "run_artifacts", "run_artifact_blob_chunks", "run_artifact_blobs", "run_evals", "run_workspace_checkpoint_chunks", "run_workspace_checkpoints"} {
 			if err := tx.Table(table).Where("run_id = ?", id).Delete(nil).Error; err != nil {

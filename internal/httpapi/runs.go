@@ -199,7 +199,7 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		executionContext := domain.TelemetryContext{ProjectID: req.ProjectID, ResponsibleUserID: project.OwnerID}
 		if current, ok := h.requestUser(r, true); ok {
 			executionContext.ResponsibleUserID = current.ID
-			executionContext.WorkspaceRunID = dispatchConversationWorkspace(h.deps, r, current.ID, req.ProjectID)
+			executionContext.AssistantOrigin, executionContext.WorkspaceRunID = dispatchConversation(h.deps, r, current.ID, req.ProjectID)
 		}
 		if executionContext.ResponsibleUserID == 0 {
 			c.JSON(http.StatusConflict, map[string]string{"error": "手动运行需要登录用户或已配置 Owner 的项目"})
@@ -503,6 +503,7 @@ func runSummaries(runs []domain.Run) []domain.Run {
 }
 
 func publicRun(run domain.Run, summary bool) domain.Run {
+	run.ExecutionContext.AssistantOrigin = nil
 	run.MarkStaleArtifacts()
 	if run.ArtifactCount == 0 {
 		run.ArtifactCount = len(run.Artifacts)
