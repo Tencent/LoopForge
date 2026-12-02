@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
+
+	"github.com/pelletier/go-toml/v2"
 )
 
 const codexCoreShellEnvironment = `shell_environment_policy.inherit="core"`
@@ -126,9 +128,8 @@ func codexHasReasoningEffort(argv []string) bool {
 	return false
 }
 
-// withCodexIsolationEnv copies process-sandbox isolation variables into Codex
-// tool subprocesses. inherit=core only keeps PATH/HOME/USER/SHELL/TERM/LANG,
-// so ZDOTDIR never reaches `zsh -lc` unless it is explicitly set here.
+// withCodexIsolationEnv copies sandbox settings such as ZDOTDIR into Codex
+// tool subprocesses through explicit set overrides.
 func withCodexIsolationEnv(argv []string, overlay map[string]string) []string {
 	if len(argv) == 0 || len(overlay) == 0 {
 		return argv
@@ -158,20 +159,25 @@ func withCodexIsolationEnv(argv []string, overlay map[string]string) []string {
 // environment and retain the settings already forwarded explicitly. The extra
 // config contains variable names only; values stay in the process environment.
 func withCodexProjectCredentialEnv(argv []string, env map[string]string) []string {
+	// Match UNIX_CORE_ENV_VARS in the Codex protocol crate.
 	keys := []string{"HOME", "LANG", "LC_ALL", "LC_CTYPE", "LOGNAME", "PATH", "SHELL", "TEMP", "TMP", "TMPDIR", "USER"}
+	const setOverride = "shell_environment_policy.set"
+	var setKeys []string
 	core := -1
 	for i := 2; i < len(argv)-1; i++ {
 		override := argv[i]
 		switch argv[i-1] {
 		case "-c", "--config":
 		default:
-			override = strings.TrimPrefix(override, "--config=")
-			override = strings.TrimPrefix(override, "-c")
-			if override == argv[i] {
+			if value, ok := strings.CutPrefix(override, "--config="); ok {
+				override = value
+			} else if value, ok := strings.CutPrefix(override, "-c"); ok {
+				override = strings.TrimPrefix(value, "=")
+			} else {
 				continue
 			}
 		}
-		key, _, ok := strings.Cut(override, "=")
+		key, value, ok := strings.Cut(override, "=")
 		if !ok {
 			continue
 		}
@@ -184,12 +190,26 @@ func withCodexProjectCredentialEnv(argv []string, env map[string]string) []strin
 		}
 		if argv[i-1] == "-c" && override == codexCoreShellEnvironment {
 			core = i
-		} else if name, ok := strings.CutPrefix(key, "shell_environment_policy.set."); ok && name != "" && !strings.ContainsAny(name, "*?") {
-			keys = append(keys, name)
+		} else if key == setOverride {
+			var config struct {
+				Set map[string]string `toml:"set"`
+			}
+			if err := toml.Unmarshal([]byte("set = "+value), &config); err != nil {
+				return argv
+			}
+			// A whole-table override replaces earlier set entries in the CLI layer.
+			setKeys = slices.Collect(maps.Keys(config.Set))
+		} else if name, ok := strings.CutPrefix(key, setOverride+"."); ok {
+			setKeys = append(setKeys, name)
 		}
 	}
 	if core < 0 {
 		return argv
+	}
+	for _, name := range setKeys {
+		if name != "" && !strings.ContainsAny(name, "*?") {
+			keys = append(keys, name)
+		}
 	}
 	keys = append(keys, slices.Collect(maps.Keys(env))...)
 	slices.Sort(keys)
