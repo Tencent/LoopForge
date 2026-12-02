@@ -583,6 +583,24 @@ paths:
                 $ref: "#/components/schemas/Health"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /api/platform/release:
+    get:
+      tags: [System]
+      operationId: getPlatformReleaseUpdate
+      summary: Check whether a newer stable LoopForge platform release is available
+      description: Only platform administrators can start a background lookup or receive update information.
+      responses:
+        "200":
+          description: Release information, a checking flag while an update lookup is running, or an empty object.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  version: {type: string}
+                  date: {type: string, format: date}
+                  url: {type: string, format: uri}
+                  checking: {type: boolean}
   /api/assistant/chat:
     post:
       tags: [Assistant]
@@ -776,6 +794,10 @@ paths:
           required: false
           schema: {type: string}
           description: With `surface=sop-designer`, only the conversations of this LOOP
+        - name: messageQuery
+          in: query
+          schema: {type: string, minLength: 2, maxLength: 120}
+          description: Case-insensitive substring filter for visible user and assistant messages. Responses only include conversation metadata.
       responses:
         "200":
           description: Recent conversations without message bodies
@@ -2364,11 +2386,23 @@ paths:
               $ref: "#/components/schemas/IssueComment"
       responses:
         "200":
-          $ref: "#/components/responses/Ok"
+          description: Comment saved to the issue
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, comment]
+                properties:
+                  ok:
+                    type: boolean
+                  comment:
+                    $ref: "#/components/schemas/IssueComment"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
   /api/issues/{issueId}/runs:
@@ -2536,6 +2570,36 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/issues/{issueId}/dispatch-preflight:
+    parameters:
+      - $ref: "#/components/parameters/IssueId"
+    post:
+      tags: [Issues, Runs]
+      operationId: preflightIssueDispatch
+      description: Check the selected LOOP, effective repositories, and execution requirements for an issue without creating a task or run.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                workflowId:
+                  type: string
+                  description: Leave empty to resolve the same workflow as issue dispatch.
+                rerun:
+                  type: boolean
+                reopen:
+                  type: boolean
+                  description: Preview a delivered issue after a separate reopen operation.
+      responses:
+        "200":
+          $ref: "#/components/responses/SOPRunPreflight"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
   /api/chat-clarify:
@@ -3030,6 +3094,36 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /api/mcp-servers/{id}/probe:
+    post:
+      tags: [Assets]
+      operationId: probeMcpServer
+      summary: Test a saved HTTP MCP from the platform server
+      description: Initializes MCP and lists tools with the caller's applicable credentials. Returns a count or a diagnostic code. Private hosts require authorization under the control-plane egress settings.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        "200":
+          description: Connection status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code]
+                properties:
+                  code: {type: string, enum: [ok, transport, url, credential, egress, http, protocol, timeout, connection]}
+                  toolCount: {type: integer}
+                  httpStatus: {type: integer}
+                  rpcCode: {type: integer}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/mcp-servers/{id}/files:
     post:
       tags: [Assets]
@@ -3421,6 +3515,9 @@ paths:
                   type: string
                 projectId:
                   type: string
+                repositoryId:
+                  type: string
+                  description: Repository in the chosen project. An explicit empty string selects the task workspace. A built-in workflow uses the configured project default when this field is omitted.
       responses:
         "201":
           $ref: "#/components/responses/Run"
@@ -3430,6 +3527,34 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+  /api/runs/preflight:
+    post:
+      tags: [Runs]
+      operationId: preflightRun
+      description: Inspect a saved workflow in the chosen project using the same repository selection as startRun. This check creates no run and reports locally verifiable conditions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workflowId]
+              properties:
+                workflowId:
+                  type: string
+                projectId:
+                  type: string
+                repositoryId:
+                  type: string
+      responses:
+        "200":
+          $ref: "#/components/responses/SOPRunPreflight"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /api/runs/{runId}:
     parameters:
       - $ref: "#/components/parameters/RunId"
@@ -3710,24 +3835,39 @@ paths:
     get:
       tags: [Runs]
       operationId: getRunWorkspaceDiff
-      summary: Read the working-tree diff against HEAD
+      summary: Read workspace or committed delivery changes
       parameters:
         - name: path
           in: query
           schema: {type: string}
+          description: Optional file path for the working-tree diff
+        - name: base
+          in: query
+          schema: {type: string, enum: [recorded]}
+          description: Compare committed changes with the recorded baseline of each repository. When omitted, compare the working tree with HEAD.
       responses:
         "200":
-          description: Git diff plus base and working-tree content for a file, capped at 1 MiB
+          description: Git diff capped at 1 MiB, with repository sections for `base=recorded`
           content:
             application/json:
               schema:
-                type: object
-                required: [diff, truncated]
-                properties:
-                  diff: {type: string}
-                  original: {type: string, description: File content at HEAD when path is provided}
-                  modified: {type: string, description: Current workspace content when path is provided}
-                  truncated: {type: boolean}
+                oneOf:
+                  - type: object
+                    required: [diff, truncated]
+                    properties:
+                      diff: {type: string}
+                      original: {type: string, description: File content at HEAD when path is provided}
+                      modified: {type: string, description: Current workspace content when path is provided}
+                      truncated: {type: boolean}
+                  - type: array
+                    items:
+                      type: object
+                      required: [repository]
+                      properties:
+                        repository: {type: string}
+                        diff: {type: string}
+                        truncated: {type: boolean}
+                        problem: {type: string, enum: [checkout_unavailable, baseline_unavailable, diff_unavailable]}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/NotFound"}
@@ -4671,6 +4811,38 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/schedule-jobs/cron-preview:
+    get:
+      tags: [Scheduling]
+      operationId: previewScheduleCron
+      summary: Preview the next scheduled times for a Cron expression
+      parameters:
+        - name: cron
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Scheduler time zone and up to three upcoming executions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [timezone, next]
+                properties:
+                  timezone:
+                    type: string
+                  next:
+                    type: array
+                    maxItems: 3
+                    items:
+                      type: string
+                      format: date-time
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
   /api/schedule-jobs/{jobId}/run:
     parameters:
       - $ref: "#/components/parameters/JobId"
@@ -5179,6 +5351,62 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Run"
+    SOPRunPreflight:
+      description: A blocking condition or the locally checked run requirements
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [workflowId]
+            properties:
+              workflowId:
+                type: string
+              steps:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: {type: string}
+                    name: {type: string}
+                    type: {type: string}
+              edges:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    source: {type: string}
+                    target: {type: string}
+              target:
+                type: string
+                enum: [automatic, runner, cloud, cloud_pool]
+              machine:
+                type: string
+              sandbox:
+                type: string
+              autoSandbox:
+                type: boolean
+              executors:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    kind:
+                      type: string
+                    name:
+                      type: string
+                    configured:
+                      type: boolean
+              repositories:
+                type: array
+                nullable: true
+                items:
+                  type: string
+              warnings:
+                type: array
+                items:
+                  type: string
+              blocker:
+                type: string
     RunList:
       description: Run summaries
       content:
@@ -5338,6 +5566,7 @@ components:
             content: {type: string, description: Dockerfile text}
             files: {type: object, additionalProperties: {type: string}, description: Build-context files keyed by relative path}
         readOnlyRootFS: {type: boolean, description: "driver=docker only"}
+        dependencyCache: {type: boolean, default: false, description: Optional workspace-local package download cache for platform-hosted nonprivileged Docker. Reused when the same workspace is restored on the same host.}
         privileged: {type: boolean, default: false, description: "Docker only. Requests privileged workspace containers on an execution host that allows them."}
         cpuMillicores: {type: integer, format: int64, minimum: 0, maximum: 9223372036854, description: "Docker CPU limit in millicores. 1000 is one CPU, 0 or omitted inherits machine settings, and the minimum configured limit is 10."}
         memoryMiB: {type: integer, format: int64, minimum: 0, maximum: 8796093022207, description: "Docker memory limit in MiB. 0 or omitted inherits machine settings, and the minimum configured limit is 6."}
@@ -5641,6 +5870,7 @@ components:
         gongfengProjectId: {type: string, description: Legacy wire field for repository identity; GitHub uses github:owner/repo. Prefer repoUrl.}
         defaultBranch: {type: string}
         integrateBranch: {type: string}
+        preferredSandboxId: {type: string, description: Preferred sandbox for LOOPs with automatic sandbox selection. An empty string clears it.}
         provider: {type: string, description: GitHub is inferred from repoUrl; legacy provider values remain compatible, example: github}
         pipelineProjectId: {type: integer}
         pipelineDefId: {type: integer}
@@ -5676,6 +5906,8 @@ components:
         pipelineUrlPattern:
           type: string
         integrateBranch:
+          type: string
+        preferredSandboxId:
           type: string
         workBranchNaming:
           $ref: "#/components/schemas/WorkBranchNaming"
@@ -5927,6 +6159,7 @@ components:
           format: date-time
     IssueComment:
       type: object
+      required: [body]
       properties:
         id:
           type: string
@@ -5940,6 +6173,7 @@ components:
           type: string
         body:
           type: string
+          minLength: 1
         createdAt:
           type: string
           format: date-time
@@ -6084,6 +6318,14 @@ components:
           enum: [draft, published, archived]
         owner:
           type: string
+        sourceProjectName:
+          type: string
+          readOnly: true
+          description: Display name of the project that shares this workflow.
+        sourceTemplateVersion:
+          type: integer
+          readOnly: true
+          description: Platform template version at the time the project copy was created.
         tags:
           type: array
           items:
@@ -6361,6 +6603,14 @@ components:
           description: Last 600 Unicode characters of long output on failed nodes. Omitted from run summaries.
         error:
           type: string
+        recoveryState:
+          type: string
+          enum: [none, missing_node_result, repository_snapshot_mismatch, retry_decision_required]
+          description: Recovery required by a failed or waiting node. The none value includes ordinary human approvals.
+        failureKind:
+          type: string
+          enum: [missing_node_result, repository_snapshot_mismatch]
+          description: Technical recovery category retained for earlier clients.
         activity:
           type: string
         feedback:

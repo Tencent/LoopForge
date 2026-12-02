@@ -11,6 +11,7 @@ fail() { printf '\n✗ %s\n' "$1" >&2; exit 1; }
 step() { printf '\n▸ %s\n' "$1"; }
 source scripts/docker-access.sh
 source scripts/ghcr-mirror.sh
+source scripts/offline-images.sh
 
 confirm() {
   [[ "${LOOPFORGE_YES:-}" == 1 ]] && return 0
@@ -103,8 +104,14 @@ wait_for_docker() {
 }
 
 step 'Checking prerequisites'
-install_prerequisites
-command -v docker >/dev/null || install_docker
+if offline_install_enabled; then
+  usable_python && command -v docker >/dev/null || fail 'An offline install requires Python 3, Docker and the Compose plugin to be installed first.'
+  select_docker_access || fail 'Start Docker before starting the offline install.'
+  docker_access compose version >/dev/null 2>&1 || fail 'Install the Docker Compose plugin before starting the offline install.'
+else
+  install_prerequisites
+  command -v docker >/dev/null || install_docker
+fi
 if ! select_docker_access; then
   case "$(uname -s)" in
     Linux) as_root systemctl start docker 2>/dev/null || as_root service docker start 2>/dev/null || true ;;
@@ -151,6 +158,9 @@ if ! docker_access compose ps --status running --services 2>/dev/null | grep -qx
 fi
 
 dev_compose=compose.yaml:compose.dev.yaml
+if [[ "${LOOPFORGE_OFFLINE:-}" == 1 && ( "${LOOPFORGE_BUILD_FROM_SOURCE:-0}" == 1 || "${COMPOSE_FILE:-}" == "$dev_compose" ) ]]; then
+  fail 'Offline installation uses the packaged release images. Use ./start.sh release to switch from a source build.'
+fi
 if [[ "${LOOPFORGE_BUILD_FROM_SOURCE:-0}" == 1 && "${COMPOSE_FILE:-}" != "$dev_compose" ]]; then
   # Persisted because sudo-run Compose only reads .env; later plain compose commands keep the source stack.
   python3 - "$dev_compose" <<'PY'
@@ -162,7 +172,11 @@ PY
   export COMPOSE_FILE="$dev_compose"
 fi
 
-if [[ "${COMPOSE_FILE:-}" != "$dev_compose" ]]; then
+if [[ "${LOOPFORGE_OFFLINE:-}" == 1 ]]; then
+  require_offline_images
+  step 'Starting LoopForge with the loaded images'
+  docker_access compose --profile platform up -d --no-build --wait --wait-timeout 180 --pull never
+elif [[ "${COMPOSE_FILE:-}" != "$dev_compose" ]]; then
   pull_policy="${LOOPFORGE_PULL_POLICY:-missing}"
   if mirror_published_ghcr "$pull_policy"; then
     # The platform name is already local. Pull it with missing so Compose does
@@ -177,6 +191,7 @@ if [[ "${COMPOSE_FILE:-}" != "$dev_compose" ]]; then
     step "Pulling the published LoopForge image ${LOOPFORGE_IMAGE:-pinned in compose.yaml}"
     docker_access compose --profile platform pull --policy "$pull_policy" platform mysql
   fi
+  pull_release_browser_image "$pull_policy"
   docker_access compose --profile platform up -d --no-build --wait --wait-timeout 180
 else
   step 'Building LoopForge from source (first install takes several minutes; frontend, Go and runtime stages build in parallel)'

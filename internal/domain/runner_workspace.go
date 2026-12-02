@@ -26,6 +26,7 @@ const (
 	RunnerWorkspaceOperationTree              = "tree"
 	RunnerWorkspaceOperationFile              = "file"
 	RunnerWorkspaceOperationDiff              = "diff"
+	RunnerWorkspaceOperationReviewDiff        = "review_diff"
 	RunnerWorkspaceOperationSearch            = "search"
 	RunnerWorkspaceOperationLog               = "log"
 	RunnerWorkspaceOperationCommit            = "commit"
@@ -119,7 +120,7 @@ type RunnerWorkspaceRequest struct {
 // ReadsGit distinguishes revision reads from ordinary file browsing.
 func (r RunnerWorkspaceRequest) ReadsGit() bool {
 	switch r.Operation {
-	case RunnerWorkspaceOperationInfo, RunnerWorkspaceOperationDiff, RunnerWorkspaceOperationLog, RunnerWorkspaceOperationCommit:
+	case RunnerWorkspaceOperationInfo, RunnerWorkspaceOperationReviewDiff, RunnerWorkspaceOperationDiff, RunnerWorkspaceOperationLog, RunnerWorkspaceOperationCommit:
 		return true
 	case RunnerWorkspaceOperationFile:
 		return r.Ref != ""

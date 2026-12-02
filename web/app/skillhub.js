@@ -81,10 +81,11 @@ function skillhubCardHTML(item,index){
     :st.state==='update'?skillhubBadge('warn',`有新版本 v${item.version}`,skillhubLamp())
     :`<span class="asset-status">${escapeHTML(item.ownerName||item.namespace||'')}</span>`;
   const noProject=!state.projectFilter;
-  const action=st.state==='update'?`<button type="button" class="button small hui-btn-soft" data-skillhub-update="${index}">${huiIcon('refresh')}更新</button>`
-    :st.state==='installed'?`<span class="asset-card-go">详情${huiIcon('chevron-right')}</span>`
-    :`<button type="button" class="button small hui-btn-soft" data-skillhub-install="${index}"${noProject?' disabled title="请先选择项目"':''}>${huiIcon('plus')}安装</button>`;
-  return `<article class="asset-card skillhub-card" role="link" tabindex="0" data-skillhub-open="${index}" aria-label="查看「${escapeHTML(item.name||item.slug)}」"><div class="asset-card-top"><span class="asset-tile skillhub-tile">${skillhubTile(item.name||item.slug)}</span><div class="asset-card-name"><h3>${escapeHTML(item.name||item.slug)}</h3><code class="asset-mono">${escapeHTML(item.slug)}${item.version?` · v${escapeHTML(item.version)}`:''}</code></div></div><p class="asset-card-desc">${escapeHTML(item.description||'暂无说明')}</p><div class="asset-meta"><span>${huiIcon('download')}${escapeHTML(skillhubCount(item.downloads))}</span><span>${huiIcon('star')}${escapeHTML(skillhubCount(item.stars))}</span>${item.category?`<span>${huiIcon('layers')}${escapeHTML(skillhubCategoryName(item.category))}</span>`:''}${labels}</div><div class="asset-card-foot">${status}${action}</div></article>`;
+  const action=st.state==='update'?`<button type="button" class="button ghost small" data-skillhub-update="${index}">${huiIcon('refresh')}更新</button>`
+    :st.state==='installed'?''
+    :`<button type="button" class="button ghost small" data-skillhub-install="${index}"${noProject?' disabled title="请先选择项目"':''}>${huiIcon('plus')}安装</button>`;
+  const details=`<button type="button" class="button small hui-btn-soft" data-skillhub-details="${index}">${lfT('查看详情','View details')}${huiIcon('chevron-right')}</button>`;
+  return `<article class="asset-card skillhub-card" data-skillhub-open="${index}"><div class="asset-card-top"><span class="asset-tile skillhub-tile">${skillhubTile(item.name||item.slug)}</span><div class="asset-card-name"><h3 data-i18n-skip>${escapeHTML(item.name||item.slug)}</h3><code class="asset-mono">${escapeHTML(item.slug)}${item.version?` · v${escapeHTML(item.version)}`:''}</code></div></div><p class="asset-card-desc"${item.description?' data-i18n-skip':''}>${escapeHTML(item.description||'暂无说明')}</p><div class="asset-meta"><span>${huiIcon('download')}${escapeHTML(skillhubCount(item.downloads))}</span><span>${huiIcon('star')}${escapeHTML(skillhubCount(item.stars))}</span>${item.category?`<span>${huiIcon('layers')}${escapeHTML(skillhubCategoryName(item.category))}</span>`:''}${labels}</div><div class="asset-card-foot">${status}<div class="skillhub-card-actions">${action}${details}</div></div></article>`;
 }
 function skillhubSecurityRows(reports){
   return Object.entries(reports||{}).map(([vendor,r])=>({vendor,status:r?.status||'',text:r?.statusText||r?.status||'未知',url:skillhubSafeURL(r?.reportUrl),safe:!!r?.safe})).sort((a,b)=>a.vendor.localeCompare(b.vendor));
@@ -234,9 +235,8 @@ function bindSkillhubOnce(){
       const items=skillhubState().items;
       const ins=t.closest('[data-skillhub-install]');if(ins){e.stopPropagation();if(!ins.disabled)openSkillhubInstall(items[Number(ins.dataset.skillhubInstall)],ins);return}
       const up=t.closest('[data-skillhub-update]');if(up){e.stopPropagation();const item=items[Number(up.dataset.skillhubUpdate)];const skill=skillhubInstalledSkill(item);if(skill)openSkillhubUpdate(skill,{latest:item.version,opener:up});return}
-      const card=t.closest('[data-skillhub-open]');if(card)openSkillhubDrawer(items[Number(card.dataset.skillhubOpen)],card);
+      const card=t.closest('[data-skillhub-open]');if(card)openSkillhubDrawer(items[Number(card.dataset.skillhubOpen)],card.querySelector('[data-skillhub-details]'));
     });
-    market.addEventListener('keydown',e=>{const card=e.target instanceof Element?e.target.closest('[data-skillhub-open]'):null;if(card&&e.key==='Enter'&&e.target===card){e.preventDefault();openSkillhubDrawer(skillhubState().items[Number(card.dataset.skillhubOpen)],card)}});
   }
   $('#skillhubScrim')?.addEventListener('click',()=>closeSkillhubDrawer());
   $('#skillhubDrawer')?.addEventListener('click',onSkillhubDrawerClick);

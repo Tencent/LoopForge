@@ -73,6 +73,7 @@ type workspaceRepositoryDetail struct {
 
 type workspaceLocation struct {
 	MachineName string `json:"machineName"`
+	Kind        string `json:"kind"`
 	HostPath    string `json:"hostPath,omitempty"`
 
 	showHostPath bool
@@ -83,11 +84,11 @@ func (h *runsHandlers) nativeWorkspaceLocation(r *http.Request, run domain.Run, 
 		return nil
 	}
 	if runnerID == "" {
-		return &workspaceLocation{MachineName: domain.PlatformRunnerName, showHostPath: h.isPlatformAdmin(r)}
+		return &workspaceLocation{MachineName: domain.PlatformRunnerName, Kind: "platform", showHostPath: h.isPlatformAdmin(r)}
 	}
 	runner, ok := h.repo.Runner(runnerID)
 	if !ok {
-		return &workspaceLocation{MachineName: runnerID}
+		return &workspaceLocation{MachineName: runnerID, Kind: "runner"}
 	}
 	name := runner.Name
 	if strings.TrimSpace(name) == "" {
@@ -98,7 +99,7 @@ func (h *runsHandlers) nativeWorkspaceLocation(r *http.Request, run domain.Run, 
 	if runner.OwnerUserID == 0 {
 		showHostPath = h.isPlatformAdmin(r)
 	}
-	return &workspaceLocation{MachineName: name, showHostPath: showHostPath}
+	return &workspaceLocation{MachineName: name, Kind: "runner", showHostPath: showHostPath}
 }
 
 func workspaceRepositoryDetails(run domain.Run) []workspaceRepositoryDetail {
@@ -196,7 +197,7 @@ func (h *runsHandlers) runWorkspace(c *gin.Context) {
 				return
 			}
 		}
-		h.respondWorkspaceUnavailable(c, run, owner, http.StatusGone, "工作区已回收；有保存的快照时可按需恢复，空闲 1 小时后再次回收", true)
+		h.respondWorkspaceUnavailable(c, run, owner, http.StatusGone, "工作区已回收。有保存的快照时可按需恢复，达到空闲时限后会再次回收", true)
 		return
 	}
 	if runnerID != "" {
@@ -221,7 +222,7 @@ func (h *runsHandlers) runWorkspace(c *gin.Context) {
 	}
 
 	browseCtx := c.Request.Context()
-	read := domain.RunnerWorkspaceRequest{Operation: workspaceBrowseOperation(c.FullPath()), Ref: c.Query("ref")}
+	read := domain.RunnerWorkspaceRequest{Operation: workspaceBrowseOperation(c.FullPath(), c.Query("base")), Ref: c.Query("ref")}
 	if run.IsWorkspace() && len(run.RepositoryContexts()) == 0 && read.ReadsGit() {
 		if discovered := gitwork.UnboundWorkspaceRepositories(root); len(discovered) > 0 {
 			var err error
@@ -296,6 +297,10 @@ func (h *runsHandlers) runWorkspace(c *gin.Context) {
 		}
 		c.JSON(http.StatusOK, gin.H{"id": strings.TrimSpace(c.Query("id")), "files": files})
 	case "/api/runs/:id/workspace/diff":
+		if c.Query("base") == "recorded" {
+			c.JSON(http.StatusOK, gitwork.WorkspaceReviewDiff(browseCtx, root, run.RepositoryContexts()))
+			return
+		}
 		path := strings.TrimSpace(c.Query("path"))
 		diff, truncated, err := readWorkspaceDiff(browseCtx, root, run, path)
 		if err != nil {
@@ -340,6 +345,7 @@ func (h *runsHandlers) respondWorkspaceUnavailable(c *gin.Context, run, owner do
 		return
 	}
 	payload := workspaceUnavailablePayload(run, reason)
+	payload["unavailableStatus"] = status
 	if owner.ID != "" {
 		if runnerID := h.engine.RunExecutionRunner(owner); runnerID != "" || owner.WorkspaceHost != "" {
 			if location := h.nativeWorkspaceLocation(c.Request, run, runnerID); location != nil {
@@ -400,7 +406,7 @@ func (h *runsHandlers) probeRunnerWorkspace(ctx context.Context, owner domain.Ru
 	return 0, ""
 }
 
-func workspaceBrowseOperation(route string) string {
+func workspaceBrowseOperation(route, base string) string {
 	switch route {
 	case "/api/runs/:id/workspace":
 		return domain.RunnerWorkspaceOperationInfo
@@ -413,6 +419,9 @@ func workspaceBrowseOperation(route string) string {
 	case "/api/runs/:id/workspace/commit":
 		return domain.RunnerWorkspaceOperationCommit
 	case "/api/runs/:id/workspace/diff":
+		if base == "recorded" {
+			return domain.RunnerWorkspaceOperationReviewDiff
+		}
 		return domain.RunnerWorkspaceOperationDiff
 	case "/api/runs/:id/workspace/search":
 		return domain.RunnerWorkspaceOperationSearch
@@ -421,7 +430,7 @@ func workspaceBrowseOperation(route string) string {
 }
 
 func (h *runsHandlers) proxyRunnerWorkspace(c *gin.Context, run, owner domain.Run, runnerID string) {
-	operation := workspaceBrowseOperation(c.FullPath())
+	operation := workspaceBrowseOperation(c.FullPath(), c.Query("base"))
 	if operation == "" {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
 		return

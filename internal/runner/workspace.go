@@ -398,6 +398,8 @@ func (d *Daemon) readRunnerWorkspace(ctx context.Context, request domain.RunnerW
 			return runnerWorkspaceError(readErr)
 		}
 		return runnerWorkspacePayload(map[string]any{"diff": diff, "original": original, "modified": modified, "truncated": truncated || originalTruncated})
+	case domain.RunnerWorkspaceOperationReviewDiff:
+		return runnerWorkspacePayload(gitwork.WorkspaceReviewDiff(ctx, root, request.Repositories))
 	case domain.RunnerWorkspaceOperationSearch:
 		if len([]rune(strings.TrimSpace(request.Query))) < 2 {
 			return domain.RunnerWorkspaceResponse{Error: "q must contain at least 2 characters", Status: http.StatusBadRequest}

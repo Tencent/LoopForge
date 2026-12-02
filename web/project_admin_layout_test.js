@@ -74,6 +74,8 @@ const ctx = {
   userDisplay:u=>u.chineseName||u.loginName,
   userAvatarHTML:u=>`<i>${(u&&u.loginName||"?")[0]}</i>`,
   issueRunHealth:i=>i.h,
+  isSOPRun:r=>r.kind!=="workspace",
+  runProjectId:r=>r.executionContext?.projectId,
   knownTime:v=>{const d=v?new Date(v):null;return d&&d.getFullYear()>1970?d:null},
   relativeTime:()=>"3 天前",
   defaultRunEval:()=>({enabled:true}),
@@ -130,17 +132,20 @@ same(ids(ctx.filterAdminProjects(projects,repositories,"nothing","all",1)),[]);
 
 // Routes.
 same({...ctx.parseProjectAdminRoute("#/projects/agentflow/repos")},{id:"agentflow",tab:"repos"});
+same({...ctx.parseProjectAdminRoute("#/projects/agentflow/tapd")},{id:"agentflow",tab:"tapd"});
+same({...ctx.parseProjectAdminRoute("#/projects/agentflow/advanced")},{id:"agentflow",tab:"tapd"});
 same({...ctx.parseProjectAdminRoute("#/projects/agentflow/bogus")},{id:"agentflow",tab:"basic"});
 same({...ctx.parseProjectAdminRoute("#/projects/new/repos")},{id:"new",tab:"basic"});
 same({...ctx.parseProjectAdminRoute("#/projects")},{id:"",tab:"basic"});
 assert.equal(ctx.parseProjectAdminRoute("#/issues/x"),null);
 assert.equal(ctx.projectAdminHash("agentflow","basic"),"#/projects/agentflow");
-assert.equal(ctx.projectAdminHash("agentflow","tapd"),"#/projects/agentflow/tapd");
+assert.equal(ctx.projectAdminHash("agentflow","tapd"),"#/projects/agentflow/advanced");
 assert.equal(ctx.projectAdminHash("",""),"#/projects");
 assert.equal(ctx.projectAdminHash("a b","members"),"#/projects/a%20b/members");
 
 // Project cards.
-const card=ctx.projectCardHTML(projects[0],{repos:repositories,issues,currentId:"agentflow",workflowName:ctx.projectWorkflowName});
+const runs=[{kind:"sop",executionContext:{projectId:"agentflow"}},{kind:"workspace",executionContext:{projectId:"agentflow"}}];
+const card=ctx.projectCardHTML(projects[0],{repos:repositories,issues,runs,currentId:"agentflow",workflowName:ctx.projectWorkflowName});
 assert.match(card,/data-project-open="agentflow"/);
 assert.match(card,/tabindex="0"/);
 assert.match(card,/AgentFlow/);
@@ -152,8 +157,9 @@ assert.match(card,/TAPD/);
 assert.match(card,/class="pa-chip cur">当前/);
 assert.equal((card.match(/class="pa-av"/g)||[]).length,3,"at most three avatars");
 assert.match(card,/pa-av more">\+2/);
-assert.match(card,/<b>3<\/b> 需求/);
-assert.match(card,/<b>2<\/b> 推进中/);
+assert.match(card,/<b>3<\/b> 个需求/);
+assert.match(card,/<b>1<\/b> 次 LOOP 运行/);
+assert.match(card,/<b>2<\/b> 个需求推进中/);
 const bare=ctx.projectCardHTML(projects[2],{repos:repositories,issues,currentId:"agentflow"});
 assert.match(bare,/pa-fact warn[^]*未绑定代码仓库/);
 assert.match(bare,/暂无项目说明/);
@@ -315,7 +321,7 @@ assert.equal(ctx.projectDraftDirty({...draft,tapdClear:true},base),true);
   dom["#repoDrawerUrlError"]=el();
   const form={elements:{
     repoUrl:el({value:"git@git.example.com:group/new-repo.git"}),webUrl:el(),name:el(),
-    defaultBranch:el(),integrateBranch:el({value:"agentflow/integration"}),localPath:el(),
+    defaultBranch:el(),integrateBranch:el({value:"agentflow/integration"}),preferredSandboxId:el(),localPath:el(),
     workBranchNamingMode:el({value:"prefix"}),workBranchPrefix:el({value:"feature/"}),
   }};
   await ctx.saveRepoDrawer({preventDefault(){},currentTarget:form});
