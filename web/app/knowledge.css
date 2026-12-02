@@ -281,6 +281,24 @@
   font-size: 12px;
 }
 
+:is(#knowledgeView, #kbConnDrawer) .kb-btn.soft {
+  border-color: color-mix(in srgb, var(--hui-accent) 24%, transparent);
+  background: var(--hui-accent-soft);
+  color: var(--hui-accent);
+}
+
+:is(#knowledgeView, #kbConnDrawer) .kb-btn.soft:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--hui-accent) 44%, transparent);
+  background: color-mix(in srgb, var(--hui-accent) 16%, transparent);
+  color: var(--hui-accent);
+}
+
+/* Light accent text on the soft tint is 3.7:1; the hover shade keeps it above 4.5:1. */
+html:not([data-theme="dark"]) :is(#knowledgeView, #kbConnDrawer) .kb-btn.soft,
+html:not([data-theme="dark"]) :is(#knowledgeView, #kbConnDrawer) .kb-btn.soft:hover:not(:disabled) {
+  color: var(--hui-accent-hover);
+}
+
 :is(#knowledgeView, #kbConnDrawer) .kb-btn.danger-outline {
   border-color: color-mix(in srgb, var(--hui-error) 35%, var(--hui-border));
   background: var(--hui-surface);
@@ -528,6 +546,16 @@
 #knowledgeView .kb-vendor-icon[data-brand="weknora"] {
   background: color-mix(in srgb, var(--hui-accent) 14%, var(--hui-surface));
   color: var(--hui-accent);
+}
+
+html[data-theme="dark"] #knowledgeView .kb-vendor-icon[data-brand="weknora"] svg path[fill="#112233"] {
+  fill: #e4e4e7;
+}
+
+#knowledgeView .kb-vendor-card:hover,
+#knowledgeView .kb-type-card:hover {
+  border-color: var(--hui-border-strong);
+  box-shadow: var(--hui-card-shadow);
 }
 
 #kbConnDrawer .kb-vendor-guide {

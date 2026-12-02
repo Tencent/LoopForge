@@ -129,6 +129,24 @@ func TestIssueTableFitsLaptopWidth(t *testing.T) {
 	}
 }
 
+// The 来源 chip「平台新建 / Platform」needs about 62px plus cell padding; an 88px
+// track shows it whole instead of truncating it to an ellipsis.
+func TestIssueTableSourceColumnFitsChip(t *testing.T) {
+	css, err := os.ReadFile("app/issues-list.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := regexp.MustCompile(`--issue-cols: (?:44px )?var\(--issue-col-key, 76px\) minmax\([^)]*\) (\d+)px `).FindAllStringSubmatch(string(css), -1)
+	if len(rules) != 2 {
+		t.Fatalf("expected .issue-table and .issue-table-selectable column rules, got %d", len(rules))
+	}
+	for _, rule := range rules {
+		if n, _ := strconv.Atoi(rule[1]); n < 88 {
+			t.Fatalf("source column is %dpx; the 平台新建 / Platform chip is cut off below 88px", n)
+		}
+	}
+}
+
 func TestIssueSourceFilterOffersPlatformOption(t *testing.T) {
 	html, err := os.ReadFile("index.html")
 	if err != nil {

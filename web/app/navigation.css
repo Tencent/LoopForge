@@ -3,6 +3,8 @@
   --text: #18181b;
   --muted: #3f3f46;
   --muted-2: #52525b;
+  /* 侧栏局部改写了 --muted-2，占位符跟着它走，不被 html 上的全局 --placeholder 盖掉（暗色时 #c4c4cc） */
+  --placeholder: var(--muted-2);
   --hover: #f4f4f5;
   --blue: #18181b;
   --blue-soft: #e8e8ea;
@@ -55,7 +57,7 @@ body.management-mode .app-shell::before {
   display: none;
   align-items: center;
   flex-shrink: 0;
-  height: 64px;
+  height: 54px;
   margin: -1px -15px 0;
   padding: 0 16px 0 18px;
 }
@@ -191,15 +193,21 @@ body.settings-mode-switch .app-shell::before {
 }
 
 .management-navigation > p {
-  margin: 18px 8px 8px;
+  margin: 12px 8px 4px;
   color: var(--muted-2);
   font-size: 11px;
   font-weight: 500;
 }
 
+.management-navigation > p:first-child {
+  margin-top: 4px;
+}
+
 .platform-sidebar .nav {
-  min-height: 38px;
-  border-radius: 10px;
+  min-height: 34px;
+  padding: 6px 10px;
+  margin: 1px 0;
+  border-radius: 9px;
   color: var(--muted);
   font-weight: 400;
 }
@@ -303,6 +311,7 @@ body.management-mode:is(.settings-sidebar-hidden, .settings-sidebar-entering) .p
 
   body.management-mode .platform-sidebar {
     position: fixed !important;
+    z-index: 45;
     inset: 14px auto 14px calc(var(--rail-w) + var(--shell-inset-x)) !important;
     width: min(
       var(--sidebar-w),
@@ -317,6 +326,23 @@ body.management-mode:is(.settings-sidebar-hidden, .settings-sidebar-entering) .p
     margin: 0;
     padding: 0 14px !important;
     align-items: stretch;
+  }
+
+  body.management-mode.sidebar-open .platform-sidebar {
+    box-shadow: 0 20px 56px rgba(0, 0, 0, .18);
+  }
+
+  html[data-theme="dark"] body.management-mode.sidebar-open .platform-sidebar {
+    box-shadow: 0 24px 64px rgba(0, 0, 0, .55);
+  }
+
+  body.management-mode.sidebar-open .shell-main::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    background: var(--hui-scrim);
+    cursor: pointer;
   }
 
   body.management-mode .platform-sidebar .nav-label {

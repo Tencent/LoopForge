@@ -1151,11 +1151,22 @@ function bind(){
     if(document.activeElement!==$('#settingsSidebarToggle'))focusToggle();
   });
   document.addEventListener('click',event=>{
-    if(document.body.classList.contains('management-mode')&&event.target instanceof Element&&event.target.closest('.collab-rail-toggle')){
+    if(!(event.target instanceof Element))return;
+    if(document.body.classList.contains('management-mode')&&event.target.closest('.collab-rail-toggle')){
       event.preventDefault();event.stopImmediatePropagation();
       setSettingsSidebarExpanded(!settingsSidebarExpanded());
+      return;
+    }
+    if(document.body.classList.contains('management-mode')&&document.body.classList.contains('sidebar-open')&&!event.target.closest('#settingsSidebar,.platform-rail,#settingsSidebarExpand,.collab-rail-toggle')){
+      setSettingsSidebarExpanded(false);
     }
   },true);
+  document.addEventListener('keydown',event=>{
+    if(event.key!=='Escape'||event.defaultPrevented||event.isComposing)return;
+    if(document.body.classList.contains('management-mode')&&document.body.classList.contains('sidebar-open')&&!settingsSidebarCoveredByOverlay()){
+      setSettingsSidebarExpanded(false);
+    }
+  });
   matchMedia('(max-width:1000px)').addEventListener('change',()=>setSettingsSidebarExpanded(settingsSidebarExpanded()));
   bindFlowDesigner();
   $('#workflowSelect').onchange=e=>switchFlowWorkflow(e.target.value);
@@ -1881,6 +1892,12 @@ function mountNativeChat(){
       :'/chatbot/?projectId='+encodeURIComponent(projectId)+(sessionId?'&session='+encodeURIComponent(sessionId):issueId?'&issueId='+encodeURIComponent(issueId):'')+(quickAccess?'&quickAccess=1':'');
   }
   postNativeChatProject(frame);
+}
+// Escape belongs to the topmost layer: a dialog, drawer, menu or the command
+// palette open above the narrow settings nav closes first, the nav on the next press.
+function settingsSidebarCoveredByOverlay(){
+  return [...document.querySelectorAll('.modal.open,.command-palette:not([hidden]),.drawer.open,dialog[open],[aria-modal="true"],.hui-select-panel.is-open')]
+    .some(el=>!el.closest('#settingsSidebar,[hidden],[inert],[aria-hidden="true"]')&&el.getClientRects().length>0);
 }
 function settingsSidebarExpanded(){
   return document.body.classList.contains('management-mode')&&!document.body.classList.contains('settings-sidebar-hidden');

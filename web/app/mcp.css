@@ -132,9 +132,9 @@
 :is(#mcpView, #aiSchedulesView) .mcp-action-buttons { gap: 6px; margin-left: auto; }
 
 /* ---------- Empty state & pager ---------- */
-:is(#mcpView, #aiSchedulesView) .mcp-market-empty { grid-column: 1 / -1; padding: 56px 20px; border: 0; background: transparent; box-shadow: none; text-align: center; }
-:is(#mcpView, #aiSchedulesView) .mcp-market-empty b { display: block; color: var(--hui-text); font-size: 14px; font-weight: 500; }
-:is(#mcpView, #aiSchedulesView) .mcp-market-empty p { margin: 6px 0 0; color: var(--hui-muted); font-size: 13px; }
+:is(#mcpView, #aiSchedulesView) .mcp-market-empty { grid-column: 1 / -1; padding: 56px 20px; border: 1px dashed var(--hui-border-strong); border-radius: 10px; background: var(--hui-surface); box-shadow: none; text-align: center; }
+:is(#mcpView, #aiSchedulesView) .mcp-market-empty b { display: block; color: var(--hui-text); font-size: 14px; font-weight: 600; }
+:is(#mcpView, #aiSchedulesView) .mcp-market-empty p { margin: 6px 0 0; color: var(--hui-muted); font-size: 13px; line-height: 1.6; }
 
 :is(#mcpView, #aiSchedulesView) .mcp-market-grid > .pager { grid-column: 1 / -1; margin: 6px 0 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 :is(#mcpView, #aiSchedulesView) .pager-meta { color: var(--hui-tertiary); font: 400 12.5px/1 var(--hui-sans); }

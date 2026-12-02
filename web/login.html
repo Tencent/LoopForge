@@ -16,14 +16,18 @@
 </head>
 <body class="login-page">
   <main class="login-card">
-    <img src="/images/loopforge-logo.png" alt="" width="56" height="56">
-    <h1>LoopForge</h1>
-    <p id="loginSubtitle">登录你的交付工作台</p>
+    <div class="login-brand">
+      <img src="/images/loopforge-logo.png" alt="" width="48" height="48">
+      <div>
+        <h1>LoopForge</h1>
+        <p id="loginSubtitle">登录你的交付工作台</p>
+      </div>
+    </div>
     <p id="setupNotice" class="login-setup" hidden>这是首次启动。创建的第一个账号将成为平台管理员。</p>
     <form id="loginForm">
       <label>用户名<input name="login" autocomplete="username" required maxlength="64" autofocus></label>
-      <label>密码<input name="password" type="password" autocomplete="current-password" required minlength="6" maxlength="72"></label>
-      <label id="confirmField" hidden>确认密码<input name="confirm" type="password" autocomplete="new-password" maxlength="72"></label>
+      <label><span id="loginPasswordLabel">密码</span><span class="login-password-wrap"><input name="password" type="password" aria-labelledby="loginPasswordLabel" autocomplete="current-password" required minlength="6" maxlength="72"><button type="button" class="login-eye-btn" data-toggle-password="password" aria-label="显示密码" aria-pressed="false"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
+      <label id="confirmField" hidden><span id="loginConfirmLabel">确认密码</span><span class="login-password-wrap"><input name="confirm" type="password" aria-labelledby="loginConfirmLabel" autocomplete="new-password" maxlength="72"><button type="button" class="login-eye-btn" data-toggle-password="confirm" aria-label="显示密码" aria-pressed="false"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
       <p id="passwordRule" class="login-rule" hidden>密码至少 6 个字符</p>
       <p id="loginError" role="alert"></p>
       <button id="loginSubmit" class="button primary" type="submit">登录</button>
@@ -35,8 +39,8 @@
         <button type="button" role="radio" data-lang-value="zh" aria-checked="true">中</button>
         <button type="button" role="radio" data-lang-value="en" aria-checked="false">EN</button>
       </div>
-      <button id="loginTheme" type="button">切换主题</button>
-      <a href="https://github.com/Tencent/LoopForge">GitHub ↗</a>
+      <button id="loginTheme" type="button" class="login-theme-btn" aria-label="切换主题"><span class="login-theme-icon" aria-hidden="true"></span><span class="login-theme-label">切换主题</span></button>
+      <a href="https://github.com/Tencent/LoopForge" target="_blank" rel="noopener">GitHub ↗</a>
     </div>
   </main>
   <script src="/app/sliding-tabs.js?v=20261121lang1"></script>

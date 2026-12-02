@@ -184,7 +184,7 @@
 #issuesView .issue-table-card { border: 1px solid var(--hui-border); border-radius: 13px; background: var(--hui-surface); overflow: hidden; }
 #issuesView .issue-table-scroll { overflow-x: auto; }
 #issuesView .issue-table {
-  --issue-cols: var(--issue-col-key, 76px) minmax(132px, 1.5fr) 80px minmax(88px, .7fr) minmax(76px, .6fr) 60px minmax(96px, .8fr) minmax(76px, .6fr) minmax(116px, 184px) 92px 140px;
+  --issue-cols: var(--issue-col-key, 76px) minmax(132px, 1.85fr) 88px minmax(88px, .7fr) minmax(76px, .6fr) 60px minmax(96px, .8fr) minmax(76px, .6fr) minmax(116px, 184px) 90px 134px;
   min-width: max(100%, calc(var(--issue-col-key, 76px) + 956px));
   border: 0;
   border-radius: 0;
@@ -192,7 +192,7 @@
   box-shadow: none;
 }
 #issuesView .issue-table.issue-table-selectable {
-  --issue-cols: 44px var(--issue-col-key, 76px) minmax(132px, 1.5fr) 80px minmax(88px, .7fr) minmax(76px, .6fr) 60px minmax(96px, .8fr) minmax(76px, .6fr) minmax(116px, 184px) 92px 140px;
+  --issue-cols: 44px var(--issue-col-key, 76px) minmax(132px, 1.85fr) 88px minmax(88px, .7fr) minmax(76px, .6fr) 60px minmax(96px, .8fr) minmax(76px, .6fr) minmax(116px, 184px) 90px 134px;
   min-width: max(100%, calc(var(--issue-col-key, 76px) + 1000px));
 }
 #issuesView .issue-table-row > div,
@@ -428,7 +428,7 @@ html[data-theme="dark"] #issuesView .issue-progress-cell:is(.warn, .confirm) b {
 }
 @media (max-width: 1200px) {
   #issuesView .issue-search { flex: 1 1 140px !important; min-width: 110px !important; }
-  #issuesView .hui-select-trigger { flex: 0 1 auto; min-width: 0; max-width: 150px; }
+  #issuesView .hui-select-trigger { flex: 0 1 auto; min-width: 112px; max-width: 168px; }
   #issuesView #startIssueSelection { padding: 0 10px; }
   #issuesView .issue-view-toggle > button,
   #issuesView .issue-view-toggle.sliding-tabs[data-sliding-tabs] > [data-sliding-tab] { padding: 0 10px !important; }
