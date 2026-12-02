@@ -78,6 +78,13 @@ func (h *knowledgeHandlers) proxyMCP(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "节点执行身份已失效"})
 		return
 	}
+	// The token is minted for whichever refs the node mounts; a run started
+	// without the executor's consent mounts none, so refuse here even if an
+	// asset bundle still carries an earlier connector (replay, retry, stale).
+	if claims.Ref != nil && !h.runMountedPersonalKnowledge(exec, claims.UserID, *claims.Ref) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "本次运行未获执行人的个人知识库授权"})
+		return
+	}
 	if c.Request.Method != http.MethodPost {
 		c.Header("Allow", "POST")
 		c.JSON(http.StatusMethodNotAllowed, gin.H{"error": "stateless Streamable HTTP accepts JSON-RPC POST requests"})
@@ -96,6 +103,27 @@ func (h *knowledgeHandlers) proxyMCP(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, response)
+}
+
+// runMountedPersonalKnowledge reports whether this connector was actually
+// selected for the run, i.e. the same decision resolveNodeAssets made while
+// building the node's asset bundle.
+func (h *knowledgeHandlers) runMountedPersonalKnowledge(exec domain.TelemetryContext, userID int64, ref domain.KnowledgeRef) bool {
+	id := strings.TrimSpace(ref.ConnectorID)
+	if id == "" || h == nil || h.deps == nil {
+		return false
+	}
+	if exec.KnowledgeRefs != nil {
+		// An explicit run-level override wins exclusively in resolveNodeAssets,
+		// so a node-level reference is not mounted for this run.
+		for _, mounted := range *exec.KnowledgeRefs {
+			if strings.TrimSpace(mounted.ConnectorID) == id {
+				return true
+			}
+		}
+		return false
+	}
+	return true
 }
 
 func (h *knowledgeHandlers) handleProxyRPC(ctx context.Context, claims knowledge.ProxyClaims, request agentToolRPCRequest) *agentToolRPCResponse {
