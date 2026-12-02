@@ -141,6 +141,10 @@ func TestVisibleOutputDoesNotLeakIntermediateChatterOrMaskFailure(t *testing.T) 
 	if failedAdapter.VisibleOutput() != "Max turns (120) exceeded" {
 		t.Fatalf("failed result was masked: %q", failedAdapter.VisibleOutput())
 	}
+	observer := &ProtocolObserver{adapter: failedAdapter}
+	if err := observer.SOPResultError(); !errors.Is(err, ErrMaxTurns) {
+		t.Fatalf("SOP observer did not classify turn exhaustion: %v", err)
+	}
 
 	// 3. Inline code marker does not count as a real citation.
 	codeAdapter := newProtocolAdapter(domain.ExecutorDefinition{Kind: "codebuddy", Protocol: "stream-json"}, nil)

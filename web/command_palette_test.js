@@ -28,18 +28,20 @@ const context = vm.createContext({
     ],
     agents: [],
   } },
+  window: {}, lfT: s => s, issueStatusBucket: issue => issue.status,
   $: sel => elements[sel], escapeHTML: s => String(s), sopRuns: () => [], catalogWorkflows: () => [],
+  openNativeChatSearch: () => {},
   openIssueDetail: () => {}, openRunFromId: () => {}, switchView: () => {}, openSOPWizard: () => {},
 });
-vm.runInContext('let commandMatches=[],commandSelectedIndex=0;', context);
-const helpers = ['commandCatalog', 'renderCommandResults', 'issueKeyLabel', 'issuePriorityLabel', 'issueStatusLabel'];
+vm.runInContext('let commandMatches=[],commandSelectedIndex=0,commandLoad;', context);
+const helpers = ['commandCatalog', 'renderCommandResults', 'issueKeyLabel', 'issuePriorityLabel', 'issueStatusLabel', 'issueStatusText', 'issueMatchesQuery', 'normalizeIssueTitleSearch'];
 // issueKeyLabel may delegate to the shared key rule issueKeyFor (#1517); load it when the bundle has it.
 if (/^function issueKeyFor\(/m.test(bundle)) helpers.push('issueKeyFor');
 for (const name of helpers) vm.runInContext(source(name), context);
 function search(query) {
   elements['#commandSearch'].value = query;
   context.renderCommandResults();
-  return [...vm.runInContext('commandMatches', context)].filter(item => item.kind === '需求').map(item => `${item.title} | ${item.meta}`);
+  return [...vm.runInContext('commandMatches', context)].filter(item => item.kind === '需求').map(item => `${item.title} | ${item.key} · ${item.meta}`);
 }
 assert.deepEqual(search('LED-2'), ['按分类汇总支出 | LED-2 · 高 · 进行中']);
 assert.deepEqual(search('led-1'), ['split_evenly 平分金额时丢分 | LED-1 · 中 · 已完成']);

@@ -35,7 +35,7 @@ async function main() {
   const bodies = [];
   const control = load({
     state: { data: { runs: [], issues: [] }, drawerOpen: false },
-    cachedRun: () => ({ status: 'waiting' }),
+    cachedRun: () => ({ status: 'waiting' }), canDecideRun: () => true,
     readHumanContext: () => ctx,
     afPrompt: async () => '验证未通过，请上游修复后重新提交',
     api: async (url, opts) => { bodies.push([url, JSON.parse(opts.body)]); return {}; },
@@ -44,14 +44,18 @@ async function main() {
     renderApprovals: async () => {}, refreshIssues: async () => {}, refreshRuns: async () => {},
     issueIdForRun: () => '', issueExecutionBlocked: () => '', runRetryNeedsContext: () => false,
     openIssueDetail: () => {}, lfT: s => s, isScriptWorkflowNode: () => true, afConfirm: async () => true, startLiveRun: () => {},
-  }, ['withHumanContext', 'queuedRunActionBlocked', 'turnsExhausted', 'nodeHasRoutingEdges', 'nodeNeedsRoutingDecision', 'rejectRun', 'retryWaitingNode', 'resumeRun', 'approveRun', 'passFailedNode']);
+  }, ['withHumanContext', 'runRecoveryKind', 'runAcceptsApproval', 'canRecoverScript', 'queuedRunActionBlocked', 'turnsExhausted', 'nodeHasRoutingEdges', 'nodeNeedsRoutingDecision', 'rejectRun', 'retryWaitingNode', 'resumeRun', 'approveRun', 'passFailedNode']);
   const el = { dataset: { target: 'implement', targetName: '开发实现' } };
   await control.rejectRun('r', 'accept', el);
   await control.retryWaitingNode('r', 'accept', el);
   control.state.data.runs = [{ id: 'r', status: 'failed' }];
   control.cachedRun = () => ({ id: 'r', status: 'failed' });
   await control.resumeRun('r', el);
+  control.cachedRun = () => ({ id: 'r', status: 'waiting', nodes: { accept: { status: 'waiting_approval' } } });
   await control.approveRun('r', 'accept', el);
+  const failed = { id: 'r', status: 'failed', workflowSnapshot: { nodes: [{ id: 'test', type: 'script' }] }, nodes: { test: { status: 'failed' } } };
+  control.state.data.runs = [failed];
+  control.cachedRun = () => failed;
   await control.passFailedNode('r', 'test', el);
   assert.equal(bodies.length, 5, JSON.stringify(bodies));
   for (const [url, body] of bodies) {

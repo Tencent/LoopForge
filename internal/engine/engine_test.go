@@ -1688,6 +1688,35 @@ func TestSubmitGateResumesSessionWhenResultIsMissing(t *testing.T) {
 	}
 }
 
+func TestInvalidSubmitGatePersistsMissingResultRecovery(t *testing.T) {
+	t.Parallel()
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	if err := s.PutAgent(domain.AgentDefinition{ID: "invalid-gate-agent", Name: "Invalid gate", ExecutorID: "mock", Prompt: "[[mock:gate=fail]][[mock:route=next]]"}); err != nil {
+		t.Fatal(err)
+	}
+	wf := domain.WorkflowDefinition{ID: "invalid-gate", Name: "Invalid gate", SandboxProfileID: "test-native",
+		Nodes: []domain.WorkflowNode{{ID: "review", Type: "agent", AgentID: "invalid-gate-agent", ExecutorID: "mock", MaxAttempts: 1}},
+	}
+	if err := s.PutWorkflow(wf); err != nil {
+		t.Fatal(err)
+	}
+	e := New(s, runtime.NewManager(t.TempDir()))
+	run, err := e.Start(wf.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, s, run.ID, "waiting")
+	current, _ := s.Run(run.ID)
+	node := current.Nodes["review"]
+	if node.RecoveryState != domain.RunRecoveryMissingResult || node.GateResult != nil {
+		t.Fatalf("invalid gate persisted the wrong outcome: %+v", node)
+	}
+}
+
 func TestLostCLISessionRestartsInsteadOfWaiting(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
