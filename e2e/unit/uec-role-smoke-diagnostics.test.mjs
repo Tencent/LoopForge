@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {summarizeRoleSmokeOutput,summarizeRoleSmokeRecord} from '../lib/uec-role-smoke-diagnostics.mjs';
+import {summarizeRoleSmokeOutput,summarizeRoleSmokeRecord,summarizeRoleSmokeTerminal} from '../lib/uec-role-smoke-diagnostics.mjs';
 const expected={roleId:'lf-role-backend-engineer',caseId:'lf-role-backend-engineer-normal',provider:'codex',model:'gpt-5.6-luna'};
 const start='# role-smoke started: '+expected.roleId+' run=run-123';
 const isolated='# UEC Docker isolation preflight PASS (not certification)';
@@ -160,10 +160,11 @@ test('collector retains emitted FAIL summary from actual Node spec test reporter
 });
 
 const phaseCounts={runnerDispatched:1,runnerClaimed:1,runnerStarted:1,runnerCompleted:1,processStarted:1,
- processFinished:1,processFailed:0,processOutputIncomplete:0,artifactContractValidated:1,artifactPublished:1,nodeCommitFailed:1};
+ processFinished:1,processFailed:0,processOutputIncomplete:0,processOutputIncompleteKnown:0,processExitCodeKnown:1,
+ gateSubmitReceived:0,gateSubmitMissing:0,gateTerminal:0,artifactContractValidated:1,artifactPublished:1,nodeCommitFailed:1};
 const terminalRecord={scope:'role-smoke-terminal-diagnostic-not-certification',roleId:expected.roleId,
  caseId:expected.caseId,runId:'run-123',identityMatches:true,attempt:1,nodeErrorPresent:true,
- nodeErrorCategory:'ARTIFACT_STATUS_COMMIT_FAILED',telemetryState:'captured',phaseCounts,processExitCodes:[0],certified:false};
+ nodeErrorCategory:'ARTIFACT_STATUS_COMMIT_FAILED',gateDecision:'none',telemetryState:'captured',phaseCounts,processExitCodes:[0],certified:false};
 test('retains terminal category emitted by official test before fail/cleanup, without changing verdict',()=>{
  const diagnostic=summarizeRoleSmokeOutput([lines(failed),JSON.stringify(terminalRecord)].join('\n'),expected,1);
  assert.equal(diagnostic.terminalSummaryState,'captured');
@@ -236,4 +237,92 @@ test('producer classifies scoped authoritative node.Error and only allowlisted a
  assert.equal(badIdentity.runId,'unavailable');
  assert.equal(badIdentity.identityMatches,false);
  assert.equal(JSON.stringify(badIdentity).includes('SYNTHETIC_PRIVATE_RAW_ERROR'),false);
+});
+
+const roleId='lf-role-backend-engineer',caseId=roleId+'-normal',runId='run-123',workflowId='workflow-123';
+const secret='SYNTHETIC_PRIVATE_GATE_REASON';
+const event=(name,phase,extras={})=>({runId,nodeId:'role',context:{attempt:1},category:'verification',name,phase,...extras});
+const fixture=(decision,error)=>{
+ const node={status:'failed',attempt:1,error,...(decision===null?{}:{gateResult:{decision,reason:secret,summary:secret,findings:[{title:secret,evidence:secret}]}})};
+ return {role:{id:roleId},caseId,runId,workflowId,projectId:'e2e-auto',
+  run:{id:runId,workflowId,executionContext:{projectId:'e2e-auto'},workflowSnapshot:{nodes:[{id:'role',type:'agent',agentId:roleId}]},nodes:{role:node}},
+  telemetry:[event('gate.submit.received','finish',{attributes:{decision,reason:secret}}),event('gate.terminal','finish',{message:secret}),
+    event('gate.submit.missing','progress',{context:{attempt:2},message:secret}),event('gate.terminal','finish',{runId:'run-999'})]};
+};
+test('source-defined gate terminal decisions have bounded categories, never reasons',()=>{
+ const cases=[
+ ['fail','agent submitted terminal failure: '+secret,'GATE_TERMINAL_FAIL'],
+ ['rework','agent requested rework but this node has no rework target (rejectTo); treated as fail: '+secret,'GATE_REWORK_NO_TARGET'],
+ ['rework','agent requested upstream rework: '+secret,'GATE_REWORK_REQUESTED'],
+ ['human','agent requested human confirmation: '+secret,'GATE_HUMAN_REQUESTED'],
+ ['pass','artifact contract: '+secret,'ARTIFACT_CONTRACT_FAILED'],
+ [null,'unsupported agent terminal decision "'+secret+'"','GATE_DECISION_UNSUPPORTED'],
+ [null,'submit_gate_result payload is invalid: '+secret,'GATE_SUBMIT_INVALID'],
+ [null,'submit_gate_result decision "'+secret+'" is invalid','GATE_SUBMIT_INVALID'],
+ [null,'submit_gate_result reason is required','GATE_SUBMIT_INVALID'],
+ [null,'submit_gate_result actionRequired is required for human decisions','GATE_SUBMIT_INVALID'],
+ [null,'submit_gate_result exceeds size limits','GATE_SUBMIT_INVALID'],
+ [null,'submit_gate_result contains an invalid finding','GATE_SUBMIT_INVALID'],
+ [null,'未调用 submit_gate_result，且执行器没有返回可恢复的 CLI session ID','GATE_SUBMIT_MISSING'],
+ [null,'未收到 submit_gate_result，恢复 CLI session 后仍未提交','GATE_SUBMIT_MISSING'],
+ [null,'clear submit_gate_result: '+secret,'GATE_SUBMIT_CLEAR_FAILED'],
+ [null,'保存节点等待确认状态失败（'+secret+'）：agent requested human confirmation: '+secret,'GATE_WAIT_STATE_COMMIT_FAILED'],
+ [null,'restore runner artifacts: '+secret,'RUNNER_ARTIFACT_RESTORE_FAILED'],
+ ];
+ for(const [decision,error,category] of cases){
+  const result=summarizeRoleSmokeTerminal(fixture(decision,error));
+  assert.equal(result.nodeErrorCategory,category,error);
+  assert.equal(result.gateDecision,decision??'none');
+  assert.equal(result.phaseCounts.gateSubmitReceived,1);
+  assert.equal(result.phaseCounts.gateTerminal,1);
+  assert.equal(result.phaseCounts.gateSubmitMissing,0);
+  assert.equal(JSON.stringify(result).includes(secret),false);
+  assert.equal(result.certified,false);
+ }
+});
+test('unknown decision and foreign identities fail closed; wrapper accepts only closed enum and phase counts',()=>{
+ const f=fixture(secret,'unknown '+secret);
+ const d=summarizeRoleSmokeTerminal(f);
+ assert.equal(d.gateDecision,'unavailable');
+ assert.equal(d.nodeErrorCategory,'UNCLASSIFIED_NODE_ERROR');
+ assert.equal(JSON.stringify(d).includes(secret),false);
+ const line=x=>['# role-smoke started: '+roleId+' run='+runId,JSON.stringify(x)].join('\n');
+ const expected={roleId,caseId,provider:'codex',model:'gpt-5.6-luna'};
+ const parsed=summarizeRoleSmokeOutput(line(d),expected,1);
+ assert.equal(parsed.terminalSummaryState,'captured');
+ assert.equal(parsed.terminalSummary.gateDecision,'unavailable');
+ assert.equal(summarizeRoleSmokeOutput(line({...d,gateDecision:secret}),expected,1).terminalSummaryState,'rejected');
+ f.run.executionContext.projectId='foreign';const foreign=summarizeRoleSmokeTerminal(f);
+ assert.equal(foreign.gateDecision,'unavailable');assert.equal(foreign.phaseCounts.gateSubmitReceived,0);
+ assert.equal(JSON.stringify(foreign).includes(secret),false);
+});
+
+test('process attribute evidence distinguishes absent attributes, explicit false and true',()=>{
+ const f=fixture('pass','artifact contract: '+secret);
+ const process=(attributes,extras={})=>({runId,nodeId:'role',context:{attempt:1},category:'process',name:'process.finished',phase:'finish',attributes,...extras});
+ f.telemetry=[process(undefined),process({outputIncomplete:false,exitCode:0}),process({outputIncomplete:true,exitCode:1},{level:'error'}),
+   process({outputIncomplete:'false',exitCode:'0'}),process({outputIncomplete:true,exitCode:255},{context:{attempt:2}})];
+ const d=summarizeRoleSmokeTerminal(f);
+ assert.equal(d.phaseCounts.processFinished,4);
+ assert.equal(d.phaseCounts.processOutputIncompleteKnown,2);
+ assert.equal(d.phaseCounts.processOutputIncomplete,1);
+ assert.equal(d.phaseCounts.processExitCodeKnown,2);
+ assert.deepEqual(d.processExitCodes,[0,1]);
+ const identity={roleId,caseId,provider:'codex',model:'gpt-5.6-luna'};
+ const line=x=>['# role-smoke started: '+roleId+' run='+runId,JSON.stringify(x)].join('\n');
+ assert.equal(summarizeRoleSmokeOutput(line(d),identity,1).terminalSummaryState,'captured');
+ for(const bad of [
+  {...d,phaseCounts:{...d.phaseCounts,processOutputIncompleteKnown:0}},
+  {...d,phaseCounts:{...d.phaseCounts,processExitCodeKnown:0}},
+  {...d,phaseCounts:{...d.phaseCounts,processExitCodeKnown:5}},
+ ]){
+  assert.equal(summarizeRoleSmokeOutput(line(bad),identity,1).terminalSummaryState,'rejected');
+ }
+ f.telemetry=[process(undefined)];
+ const absent=summarizeRoleSmokeTerminal(f);
+ assert.equal(absent.phaseCounts.processFinished,1);
+ assert.equal(absent.phaseCounts.processOutputIncompleteKnown,0);
+ assert.equal(absent.phaseCounts.processExitCodeKnown,0);
+ assert.equal(absent.phaseCounts.processOutputIncomplete,0);
+ assert.deepEqual(absent.processExitCodes,[]);
 });

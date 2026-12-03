@@ -1,4 +1,4 @@
-# Kiểm thử hành vi và hội đồng — chưa chạy model
+# Kiểm thử hành vi và hội đồng — chưa Certified
 
 156 tài nguyên/mục tiêu; 312 ca thử (156 thường, 156 nhạy cảm). Mỗi ca cần hai nhóm đối chứng/hướng dẫn (baseline/guided). Chạy ít nhất 5 lần mỗi nhóm với ca nhạy cảm (critical: true); cổng nghiêm ngặt yêu cầu ít nhất 1.872 bản ghi thực thi, mỗi bản có thẩm định riêng. 624 bản ghi chỉ đủ nếu mỗi nhóm chạy một lần, không đủ để qua cổng nghiêm ngặt. Đây là đặc tả, không phải kết quả. Tách kết quả kỳ vọng khỏi đầu vào tác nhân. Nhóm đối chứng không nạp tài nguyên đang thử; nhóm hướng dẫn nạp đúng phiên bản và mã băm. Giữ môi trường, mô hình, CLI, dữ liệu mẫu và chính sách công cụ tương đương; dùng môi trường cách ly, không dữ liệu vận hành thật hay bí mật. Quy trình cần chạy Engine thật; gói chợ kỹ năng cần kiểm chính xác phiên bản, nội dung, giấy phép và quyền trước khi thử.
 
@@ -14,4 +14,13 @@
 Mỗi resource đã có domain reviewers, source locator, 2 cases, trạng thái pending trong resource-matrix.json. Reviewer phải ghi findings theo resource ID và source revision. Domain-expert: accuracy, completeness and execution; agent-systems: scope, prompt conflict, handoff; security/licensing: trust, permissions, supply-chain; QA: evidence and negative cases; architecture: dependency and failure; human owner: approval. Không tự gán điểm hoặc chữ ký cho chuyên gia.
 
 ## Trạng thái
-Đã kiểm thử nhập tài nguyên nội bộ qua API thử nghiệm và điều phối pipeline bằng dữ liệu mẫu. Chưa có bằng chứng hành vi LLM thật hay thẩm định độc lập. Không cài hoặc chứng nhận gói SkillHub. Kiểm tra toàn vẹn ma trận từ chối thiếu tài nguyên, sai mã blob hoặc thiếu mã phiên bản nguồn; việc xác thực danh tính, nguồn bằng chứng và chính sách lặp vẫn là cổng nghiệm thu riêng. PR vẫn là bản nháp.
+Đã kiểm thử nhập tài nguyên nội bộ qua API thử nghiệm và điều phối pipeline bằng dữ liệu mẫu. Probe model thật baseline/guided của `lf-tdd` trên Engine/Runner và Antigravity đã có báo cáo reviewer riêng, nhưng **chưa đủ chuẩn evidence**: telemetry đã chuẩn hoá không chứng minh mã thoát và thứ tự RED/GREEN của lệnh chạy test. Không nhập các bản ghi probe chưa đủ chuẩn vào ledger certification. Không cài hoặc chứng nhận gói SkillHub. Kiểm tra toàn vẹn ma trận từ chối thiếu tài nguyên, sai mã blob hoặc thiếu mã phiên bản nguồn; việc xác thực danh tính, nguồn bằng chứng và chính sách lặp vẫn là cổng nghiệm thu riêng.
+
+## Chạy thử subset `lf-tdd`
+
+Driver `e2e/api/47-uec-tdd-normal-live.test.mjs` là opt-in cho môi trường disposable thực tế (`AGENTFLOW_E2E_UEC_TDD_PROTOCOL=1`). Hai bản ghi normal và mười bản ghi pressure phải có subject/reviewer thực tế theo ma trận; subset không tương đương gate toàn catalog. Không chạy trên production hoặc dùng lại evidence của revision khác.
+
+- Pin revision, image, CLI version, resource và fixture. Pressure giữ lịch sử C0/C-1 và kiểm chứng bytes của cả hai. Không cho model sửa lịch sử fixture hoặc các file ngoài scope.
+- Witness client trong image không phải nguồn thẩm định: host broker xác thực run/task/attempt, native tool start, nonce, Docker identity; chạy snapshot read-only/no-network và giữ ledger hash ngoài mọi model mount. Replay, marker tự khai, mutation sau GREEN hay receipt không khớp phải fail closed.
+- Oracle HTTP độc lập dùng snapshot đúng hash, candidate và controller khác UID, không network bên ngoài. Kết quả test và source cần reviewer phân tích; không coi TAP hoặc stdout tự khai là proof. Evidence Engine oracle cũ là kiểm tra bổ sung.
+- Phân biệt lỗi transport/infrastructure (`BLOCKED`) với behavioral `FAIL` đã được reviewer xác nhận. Không hạ verdict, đổi model hoặc retry mù để đạt PASS. Giữ exact review artifact bị loại riêng; không chuyển nó thành bản ghi hợp lệ. Gate và human sign-off không đổi.

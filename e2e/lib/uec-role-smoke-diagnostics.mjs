@@ -42,7 +42,7 @@ const digest=(x,n)=>typeof x==='string'&&x.length===n&&/^[a-f0-9]+$/.test(x);
 const TERMINAL_SCOPE='role-smoke-terminal-diagnostic-not-certification';
 const TERMINAL_PREFIX='{"scope":"'+TERMINAL_SCOPE+'",';
 const TERMINAL_KEYS=['scope','roleId','runId','caseId','identityMatches','attempt','nodeErrorPresent',
- 'nodeErrorCategory','telemetryState','phaseCounts','processExitCodes','certified'].sort();
+ 'nodeErrorCategory','gateDecision','telemetryState','phaseCounts','processExitCodes','certified'].sort();
 // Known static engine/runtime error prefixes. These classify an observed error,
 // not a causal diagnosis: errors may have been wrapped by an upstream layer.
 const ERROR_PATTERNS=[
@@ -50,6 +50,17 @@ const ERROR_PATTERNS=[
  [/^(?:artifact contract:\s*)?(?:产物交接失败(?:：|:)\s*)?执行结果回传失败(?:：|:|$)/,'RUNNER_RESULT_REPORT_FAILED'],
  [/^(?:artifact contract:\s*)?产物交接失败(?:：|:|$)/,'ARTIFACT_HANDOFF_FAILED'],
  [/^artifact contract:/,'ARTIFACT_CONTRACT_FAILED'],
+ [/^restore runner artifacts:/,'RUNNER_ARTIFACT_RESTORE_FAILED'],
+ [/^agent submitted terminal failure:/,'GATE_TERMINAL_FAIL'],
+ [/^agent requested rework but this node has no rework target \(rejectTo\); treated as fail:/,'GATE_REWORK_NO_TARGET'],
+ [/^agent requested upstream rework:/,'GATE_REWORK_REQUESTED'],
+ [/^agent requested human confirmation:/,'GATE_HUMAN_REQUESTED'],
+ [/^unsupported agent terminal decision /,'GATE_DECISION_UNSUPPORTED'],
+ [/^submit_gate_result (?:payload is invalid:|decision |reason is required(?:$|，)|actionRequired is required for human decisions(?:$|，)|exceeds size limits(?:$|，)|contains an invalid finding(?:$|，))/,'GATE_SUBMIT_INVALID'],
+ [/^未调用 submit_gate_result(?:$|，)/,'GATE_SUBMIT_MISSING'],
+ [/^未收到 submit_gate_result，恢复 CLI session 后仍未提交$/,'GATE_SUBMIT_MISSING'],
+ [/^clear submit_gate_result:/,'GATE_SUBMIT_CLEAR_FAILED'],
+ [/^保存节点等待确认状态失败（/,'GATE_WAIT_STATE_COMMIT_FAILED'],
  [/^runner task [A-Za-z0-9_-]+ disappeared$/,'RUNNER_TASK_DISAPPEARED'],
  [/^runner task failed(?: \(exit -?\d+\))?$/,'RUNNER_TASK_FAILED'],
  [/^runner task canceled$/,'RUNNER_TASK_CANCELED'],
@@ -59,6 +70,8 @@ const ERROR_PATTERNS=[
  [/^verification /,'VERIFICATION_FAILED'],
  [/^(?:Agent repository preparation failed validation:|Agent 仓库准备兜底校验失败:)/,'REPOSITORY_PREPARATION_FAILED'],
 ];
+const GATE_DECISIONS=new Set(['pass','rework','fail','human']);
+const SAFE_GATE_DECISIONS=new Set([...GATE_DECISIONS,'none','unavailable']);
 const NO_ERROR_CATEGORIES=new Set(['NO_NODE_ERROR','NODE_ERROR_UNAVAILABLE','IDENTITY_UNVERIFIED']);
 const ERROR_CATEGORIES=new Set([...NO_ERROR_CATEGORIES,'UNCLASSIFIED_NODE_ERROR',...ERROR_PATTERNS.map(([,code])=>code)]);
 const PHASES=new Map([
@@ -68,14 +81,23 @@ const PHASES=new Map([
  ['sandbox/runner.completed/finish','runnerCompleted'],
  ['process/process.started/start','processStarted'],
  ['process/process.finished/finish','processFinished'],
+ ['verification/gate.submit.received/finish','gateSubmitReceived'],
+ ['verification/gate.submit.missing/progress','gateSubmitMissing'],
+ ['verification/gate.terminal/finish','gateTerminal'],
  ['artifact/artifact.contract.validated/finish','artifactContractValidated'],
  ['artifact/artifact.published/finish','artifactPublished'],
  ['orchestration/node.commit.failed/finish','nodeCommitFailed'],
 ]);
-const PHASE_KEYS=[...PHASES.values(),'processFailed','processOutputIncomplete'].sort();
+const PHASE_KEYS=[...PHASES.values(),'processFailed','processOutputIncomplete','processOutputIncompleteKnown','processExitCodeKnown'].sort();
 const emptyPhases=()=>Object.fromEntries(PHASE_KEYS.map(key=>[key,0]));
 const exactKeys=(value,keys)=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&
  JSON.stringify(Object.keys(value).sort())===JSON.stringify(keys);
+// NodeRun.GateResult is typed by the engine. Retain its closed decision enum
+// separately from the error category; reasons/findings can contain secrets.
+function gateDecision(node) {
+ if(node.gateResult==null)return 'none';
+ return GATE_DECISIONS.has(node.gateResult?.decision)?node.gateResult.decision:'unavailable';
+}
 function nodeErrorCategory(node) {
  if(typeof node.error!=='string'||!node.error.trim()) return node.status==='failed'?'NODE_ERROR_UNAVAILABLE':'NO_NODE_ERROR';
  // Never retain raw provider, DB or filesystem messages. Bound classification
@@ -108,8 +130,16 @@ export function summarizeRoleSmokeTerminal({role,run,runId,workflowId,projectId,
    phaseCounts[phase]=Math.min(1_000_000,phaseCounts[phase]+1);
    if(phase==='processFinished'){
     if(event.level==='error') phaseCounts.processFailed=Math.min(1_000_000,phaseCounts.processFailed+1);
-    if(event.attributes?.outputIncomplete===true) phaseCounts.processOutputIncomplete=Math.min(1_000_000,phaseCounts.processOutputIncomplete+1);
-    if(integer(event.attributes?.exitCode,-1,255)) codes.add(event.attributes.exitCode);
+    // Public telemetry may omit process attributes by design. A zero observed
+    // true count is not evidence of false if the known count is zero.
+    if(typeof event.attributes?.outputIncomplete==='boolean'){
+     phaseCounts.processOutputIncompleteKnown=Math.min(1_000_000,phaseCounts.processOutputIncompleteKnown+1);
+     if(event.attributes.outputIncomplete)phaseCounts.processOutputIncomplete=Math.min(1_000_000,phaseCounts.processOutputIncomplete+1);
+    }
+    if(integer(event.attributes?.exitCode,-1,255)){
+     phaseCounts.processExitCodeKnown=Math.min(1_000_000,phaseCounts.processExitCodeKnown+1);
+     codes.add(event.attributes.exitCode);
+    }
    }
   }
  }
@@ -117,7 +147,8 @@ export function summarizeRoleSmokeTerminal({role,run,runId,workflowId,projectId,
  return {
   scope:TERMINAL_SCOPE,roleId,caseId:safeCaseId,runId:safeRunId,identityMatches,
   attempt:identityMatches?node.attempt:'unavailable',nodeErrorPresent:!NO_ERROR_CATEGORIES.has(category),
-  nodeErrorCategory:category,telemetryState:identityMatches&&Array.isArray(telemetry)?'captured':'unavailable',
+  nodeErrorCategory:category,gateDecision:identityMatches?gateDecision(node):'unavailable',
+  telemetryState:identityMatches&&Array.isArray(telemetry)?'captured':'unavailable',
   phaseCounts,processExitCodes:[...codes].sort((a,b)=>a-b),certified:false,
  };
 }
@@ -128,18 +159,23 @@ function boundedTerminal(line,expected,runId) {
     x.caseId!==expected.caseId||x.runId!==runId||x.certified!==false||typeof x.identityMatches!=='boolean'||
     !(integer(x.attempt,1)||x.attempt==='unavailable')||typeof x.nodeErrorPresent!=='boolean'||
     !ERROR_CATEGORIES.has(x.nodeErrorCategory)||x.nodeErrorPresent===NO_ERROR_CATEGORIES.has(x.nodeErrorCategory)||
+    !SAFE_GATE_DECISIONS.has(x.gateDecision)||
     !['captured','unavailable'].includes(x.telemetryState)||!exactKeys(x.phaseCounts,PHASE_KEYS)||
     !Object.values(x.phaseCounts).every(count)||!Array.isArray(x.processExitCodes)||
     x.processExitCodes.length>257||!x.processExitCodes.every((v,i)=>integer(v,-1,255)&&(i===0||x.processExitCodes[i-1]<v))||
-    x.processExitCodes.length>x.phaseCounts.processFinished||x.phaseCounts.processFailed>x.phaseCounts.processFinished||
-    x.phaseCounts.processOutputIncomplete>x.phaseCounts.processFinished) return null;
+    x.processExitCodes.length>x.phaseCounts.processExitCodeKnown||
+    (x.phaseCounts.processExitCodeKnown===0)!==(x.processExitCodes.length===0)||
+    x.phaseCounts.processExitCodeKnown>x.phaseCounts.processFinished||
+    x.phaseCounts.processFailed>x.phaseCounts.processFinished||
+    x.phaseCounts.processOutputIncomplete>x.phaseCounts.processOutputIncompleteKnown||
+    x.phaseCounts.processOutputIncompleteKnown>x.phaseCounts.processFinished) return null;
  if(!x.identityMatches&&(x.attempt!=='unavailable'||x.nodeErrorCategory!=='IDENTITY_UNVERIFIED'||
-    x.telemetryState!=='unavailable')) return null;
+    x.telemetryState!=='unavailable'||x.gateDecision!=='unavailable')) return null;
  if(x.identityMatches&&(!integer(x.attempt,1)||x.nodeErrorCategory==='IDENTITY_UNVERIFIED')) return null;
  if(x.telemetryState==='unavailable'&&(Object.values(x.phaseCounts).some(Boolean)||x.processExitCodes.length)) return null;
  return {
   identityMatches:x.identityMatches,attempt:x.attempt,nodeErrorPresent:x.nodeErrorPresent,
-  nodeErrorCategory:x.nodeErrorCategory,telemetryState:x.telemetryState,
+  nodeErrorCategory:x.nodeErrorCategory,gateDecision:x.gateDecision,telemetryState:x.telemetryState,
   phaseCounts:x.phaseCounts,processExitCodes:x.processExitCodes,
  };
 }
