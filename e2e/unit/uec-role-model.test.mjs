@@ -1,36 +1,47 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {test} from 'node:test';
-import {roleModelTargetAllowed, validateRoleModelEvidence} from '../lib/uec-role-model.mjs';
+import * as roleModel from '../lib/uec-role-model.mjs';
+const {roleModelTargetAllowed, validateRoleModelEvidence} = roleModel;
 
 const env = {
   AGENTFLOW_E2E_UEC_DRAFT: '1',
   AGENTFLOW_E2E_UEC_ROLE_MODEL: '1',
   AGENTFLOW_E2E_BASE: 'http://127.0.0.1:18090',
   AGENTFLOW_E2E_PROJECT: 'e2e-auto',
+  AGENTFLOW_E2E_MODEL_ID: 'model-fixture',
+  AGENTFLOW_E2E_EXECUTOR: 'codex',
 };
-const cfg = {base: env.AGENTFLOW_E2E_BASE, projectId: 'e2e-auto', executor: 'codex', model: true};
+const cfg = {base: env.AGENTFLOW_E2E_BASE, projectId: 'e2e-auto', executor: 'codex', model: true, modelID:env.AGENTFLOW_E2E_MODEL_ID};
 const hash = value => createHash('sha256').update(value).digest('hex');
 
 test('paid role model smoke requires an explicit local disposable target and real provider', () => {
   assert.equal(roleModelTargetAllowed(cfg, env), true);
   for (const override of [
     {base:'https://production.example.com'}, {base:'http://127.0.0.1:18090/path'},
-    {projectId:'other'}, {executor:'mock'}, {model:false},
+    {projectId:'other'}, {executor:'mock'}, {executor:'codebuddy'}, {model:false}, {modelID:'other-model'},
   ]) assert.equal(roleModelTargetAllowed({...cfg,...override}, env), false);
   for (const key of Object.keys(env))
     assert.equal(roleModelTargetAllowed(cfg, {...env,[key]:''}), false, key);
 });
 
-const role={id:'lf-role-fixture',prompt:'Synthetic prompt',artifactOutputs:[{name:'report',path:'report.md',mediaType:'text/markdown',required:true}]};
+test('role smoke requires a valid explicit model identifier in both cfg and environment', () => {
+  for (const modelID of ['', ' ', 'default', 'DEFAULT', 'mock', 'auto', 'unknown', 'model with space', 'model\nname']) {
+    assert.equal(roleModelTargetAllowed({...cfg,modelID}, {...env,AGENTFLOW_E2E_MODEL_ID:modelID}), false, JSON.stringify(modelID));
+  }
+  const modelID='openrouter/example:free';
+  assert.equal(roleModelTargetAllowed({...cfg,executor:'opencode',modelID}, {...env,AGENTFLOW_E2E_EXECUTOR:'opencode',AGENTFLOW_E2E_MODEL_ID:modelID}), true);
+});
+
+const role={id:'lf-role-fixture',executorId:'codex',model:'model-fixture',prompt:'Synthetic prompt',artifactOutputs:[{name:'report',path:'report.md',mediaType:'text/markdown',required:true}]};
 const runId='run-fixture';
 const workflowId='workflow-fixture';
 const body='Synthetic artifact for unit test only.\n';
 function fixture() {
   return {
-    role,runId,workflowId,projectId:cfg.projectId,expectedProvider:'codex',
+    role,runId,workflowId,projectId:cfg.projectId,expectedProvider:'codex',expectedModel:'model-fixture',
     run:{id:runId,workflowId,status:'succeeded',executionContext:{projectId:cfg.projectId},
-      workflowSnapshot:{nodes:[{id:'role',type:'agent',agentId:role.id,artifactOutputs:role.artifactOutputs}]},
+      workflowSnapshot:{nodes:[{id:'role',type:'agent',agentId:role.id,executorId:role.executorId,artifactOutputs:role.artifactOutputs}]},
       nodes:{role:{status:'succeeded',attempt:1,provider:'codex',model:'model-fixture',usage:{totalTokens:5}}},
       artifacts:[{id:'artifact-id',runId,nodeId:'role',attempt:1,name:'report',path:'report.md',mediaType:'text/markdown',size:Buffer.byteLength(body),sha256:hash(body)}]},
     pins:[{runId,assetKind:'agent',assetId:role.id,hash:hash(role.prompt).slice(0,16)}],
@@ -94,4 +105,101 @@ test('usage may be unavailable, but a genuine provider/model and completion tele
   assert.deepEqual(validateRoleModelEvidence(data), []);
   data.run.nodes.role.model='';
   detects(data,'model');
+});
+
+
+test('runtime model must match an explicit staged provider/model pin', () => {
+  let data=fixture();
+  data.run.nodes.role.model='other-model';
+  detects(data,'model');
+  data=fixture();
+  delete data.expectedModel;
+  detects(data,'model');
+  data=fixture();
+  data.role={...data.role,model:'other-model'};
+  detects(data,'model');
+  data=fixture();
+  data.role={...data.role,executorId:'claude'};
+  detects(data,'provider');
+  data=fixture();
+  data.run.workflowSnapshot.nodes[0].executorId='claude';
+  detects(data,'provider');
+});
+
+
+test('requires token and local-login identity to own the isolated private project', () => {
+  const localUser={id:900001,loginName:'e2e-local',isPlatformAdmin:true};
+  const tokenUser={...localUser};
+  const project={id:'e2e-auto',ownerId:900001,members:[{userId:900001,role:'maintainer'}]};
+  const otherAdmin={id:900002,loginName:'other-admin',isPlatformAdmin:true};
+  assert.equal(roleModel.roleModelProjectAllowed({...project,ownerId:900002,members:[]},otherAdmin,otherAdmin,cfg.projectId),false);
+  const allowed=(p=project, local=localUser, owner=tokenUser)=>roleModel.roleModelProjectAllowed(p,local,owner,cfg.projectId);
+  assert.equal(allowed(),true);
+  assert.equal(allowed({...project,id:'other'}),false);
+  assert.equal(allowed({...project,ownerId:4567}),false);
+  assert.equal(allowed({...project,restricted:true}),false);
+  assert.equal(allowed({...project,members:[{userId:4567,role:'viewer'}]}),false);
+  assert.equal(allowed(project,{...localUser,isPlatformAdmin:false}),false);
+  assert.equal(allowed(project,{...localUser,isGuest:true}),false);
+  assert.equal(allowed(project,localUser,{...tokenUser,id:4567}),false);
+  assert.equal(allowed(project,localUser,{...tokenUser,loginName:'someone-else'}),false);
+  assert.equal(allowed(project,localUser,{...tokenUser,isPlatformAdmin:false}),false);
+  assert.equal(allowed(project,localUser,null),false);
+});
+
+test('cleanup requires exact persisted private asset snapshot, including every nested field', () => {
+  const saved={id:'role',projectId:'e2e-auto',name:'role',model:'model-fixture',executorId:'codex',
+    artifactOutputs:[{name:'report',path:'report.md'}],version:1};
+  const snapshot=structuredClone(saved);
+  const matches=(current,before=snapshot)=>roleModel.roleModelCleanupMatches(current,before,cfg.projectId);
+  assert.equal(matches(saved),true);
+  assert.equal(matches(saved,null),false);
+  assert.equal(matches({...saved,model:'other'}),false);
+  assert.equal(matches({...saved,artifactOutputs:[{name:'report',path:'other.md'}]}),false);
+  assert.equal(matches({...saved,unknownField:'new'}),false);
+  assert.equal(matches({...saved,version:2}),false);
+  assert.equal(matches({...saved,projectId:'other'},{...snapshot,projectId:'other'}),false);
+  assert.equal(matches({...saved,shared:true},{...snapshot,shared:true}),false);
+  assert.equal(matches({...saved,generic:true},{...snapshot,generic:true}),false);
+  assert.equal(matches(null),false);
+});
+
+
+test('stops polling at a terminal state or human/pause boundary without treating either as success', () => {
+  for (const status of ['succeeded','failed','cancelled','rejected','waiting','paused','waiting_approval'])
+    assert.equal(roleModel.roleModelBoundary({status}),true,status);
+  for (const status of ['queued','pending','running','cancelling',''])
+    assert.equal(roleModel.roleModelBoundary({status}),false,status);
+  assert.equal(roleModel.roleModelBoundary({status:'running',nodes:{role:{status:'waiting_approval'}}}),true);
+  assert.equal(roleModel.roleModelBoundary({status:'running',pauseRequested:true}),true);
+  assert.equal(roleModel.roleModelBoundary(null),false);
+  const data=fixture();
+  data.run.status='waiting';
+  data.run.nodes.role.status='waiting_approval';
+  assert.ok(validateRoleModelEvidence(data).length > 0,'human wait must not validate as success');
+  const inconsistent=fixture();
+  inconsistent.run.pauseRequested=true;
+  assert.ok(validateRoleModelEvidence(inconsistent).length > 0,'paused run must not validate as success');
+});
+
+test('captures compact sanitized evidence for a rejected or incomplete run without raw messages', () => {
+  const data=fixture();
+  data.run.status='waiting';
+  data.run.error='PRIVATE_RAW_PROVIDER_MESSAGE';
+  data.run.nodes.role.status='waiting_approval';
+  data.run.nodes.role.model='PRIVATE_UNEXPECTED_MODEL';
+  data.run.nodes.role.gateResult={decision:'human',reason:'PRIVATE_GATE_TEXT'};
+  data.telemetry[0].level='warn';
+  data.telemetry[0].message='PRIVATE_TELEMETRY_PAYLOAD';
+  data.run.artifacts[0].content='PRIVATE_ARTIFACT_BODY';
+  const validationErrors=validateRoleModelEvidence(data);
+  const summary=roleModel.roleModelEvidenceSummary({...data,caseId:'role-normal',validationErrors});
+  assert.equal(summary.runStatus,'waiting');
+  assert.equal(summary.nodeStatus,'waiting_approval');
+  assert.equal(summary.configuredModel,'mismatch-or-unavailable');
+  assert.equal(summary.completionEvents,1);
+  assert.equal(summary.completionWarnings,1);
+  assert.deepEqual(summary.artifactSha256,[hash(body)]);
+  assert.deepEqual(summary.validationErrors,validationErrors);
+  assert.equal(JSON.stringify(summary).includes('PRIVATE_'),false);
 });

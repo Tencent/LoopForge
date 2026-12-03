@@ -10,6 +10,9 @@ const providers = new Map([
   ['pi','pi'], ['dsh','dsh'], ['zcode','zcode'],
 ]);
 export const roleModelProvider = executor => providers.get(executor);
+const validModelID = value => typeof value === 'string' &&
+  /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,255}$/.test(value) &&
+  !/^(default|mock|auto|unknown|none|null)$/i.test(value);
 
 export function roleModelTargetAllowed(cfg, env = process.env) {
   if (env.AGENTFLOW_E2E_UEC_ROLE_MODEL !== '1' ||
@@ -17,7 +20,9 @@ export function roleModelTargetAllowed(cfg, env = process.env) {
       env.AGENTFLOW_E2E_PROJECT !== 'e2e-auto' ||
       !env.AGENTFLOW_E2E_BASE ||
       cfg.model !== true || cfg.keep || env.AGENTFLOW_E2E_ALLOW_PROD === '1' ||
-      !roleModelProvider(cfg.executor)) return false;
+      !roleModelProvider(cfg.executor) || cfg.executor !== env.AGENTFLOW_E2E_EXECUTOR ||
+      !validModelID(cfg.modelID) ||
+      cfg.modelID !== env.AGENTFLOW_E2E_MODEL_ID) return false;
   try {
     const url = new URL(cfg.base);
     return draftTargetAllowed(cfg, env) &&
@@ -26,11 +31,80 @@ export function roleModelTargetAllowed(cfg, env = process.env) {
   } catch { return false; }
 }
 
+// Match the e2e/local.sh acceptance fixture and the authenticated token
+// owner, not merely any administrator who has enabled local login.
+export function roleModelProjectAllowed(project, localUser, tokenUser, projectId) {
+  return projectId === 'e2e-auto' && project?.id === projectId &&
+    localUser?.id === 900001 && localUser.loginName === 'e2e-local' &&
+    localUser.isPlatformAdmin === true && !localUser.isGuest &&
+    tokenUser?.id === localUser.id && tokenUser.loginName === localUser.loginName &&
+    tokenUser.isPlatformAdmin === true && !tokenUser.isGuest &&
+    project.ownerId === tokenUser.id && !project.restricted && !project.archivedAt &&
+    Array.isArray(project.members ?? []) &&
+    (project.members ?? []).every(member=>member?.userId === tokenUser.id);
+}
+
+// Any unknown or changed persisted row must be retained. This includes
+// metadata/revisions and nested execution or permission contract fields.
+export function roleModelCleanupMatches(current, snapshot, projectId) {
+  return !!current && !!snapshot && projectId === 'e2e-auto' &&
+    typeof current.id === 'string' && !!current.id &&
+    current.projectId === projectId && !current.shared && !current.generic &&
+    !current.global && !current.source && isDeepStrictEqual(current,snapshot);
+}
+
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const text = value => typeof value === 'string' && value.trim().length > 0;
 
+const terminalStatuses = new Set(['succeeded','failed','cancelled','rejected']);
+const humanStatuses = new Set(['waiting','waiting_approval','paused']);
+function humanBoundary(run) {
+  return run?.pauseRequested === true || humanStatuses.has(run?.status) ||
+    Object.values(run?.nodes ?? {}).some(node=>humanStatuses.has(node?.status) || node?.gateResult?.decision==='human');
+}
+
+// A boundary stops polling, not validation. Human decisions are never
+// automatically approved and failed/paused runs remain failed smoke tests.
+export function roleModelBoundary(run) {
+  return terminalStatuses.has(run?.status) || humanBoundary(run);
+}
+
+const safeStatus = value => terminalStatuses.has(value) || humanStatuses.has(value) ||
+  ['queued','pending','running','cancelling','skipped'].includes(value) ? value : 'unavailable';
+const hexDigest = (value,length) => typeof value==='string' && value.length===length && /^[0-9a-f]+$/.test(value);
+
+// Only bounded status, identifiers, digests and validator-generated errors.
+// Never persist raw provider messages, gate reasons, artifacts or tool payloads.
+export function roleModelEvidenceSummary({
+  role, run, runId, workflowId, caseId, expectedModel, pins, telemetry, validationErrors,
+}) {
+  const node=run?.nodes?.role;
+  const completion=(Array.isArray(telemetry)?telemetry:[]).filter(event=>
+    event?.runId===runId && event.nodeId==='role' && event.category==='lifecycle' &&
+    event.name==='agent.completed' && event.phase==='finish' && event.context?.attempt===node?.attempt);
+  const pin=(Array.isArray(pins)?pins:[]).find(p=>
+    p?.runId===runId && p.assetKind==='agent' && p.assetId===role.id && hexDigest(p.hash,16));
+  return {
+    scope:'role-model-smoke-not-certification',roleId:role.id,runId,workflowId,caseId,
+    runStatus:safeStatus(run?.status),nodeStatus:safeStatus(node?.status),humanBoundary:humanBoundary(run),
+    attempt:Number.isSafeInteger(node?.attempt) && node.attempt>0?node.attempt:'unavailable',
+    provider:[...providers.values()].includes(node?.provider)?node.provider:'mismatch-or-unavailable',
+    // Configured runtime metadata, not a provider-attested model identity.
+    configuredModel:validModelID(expectedModel) && node?.model===expectedModel?node.model:'mismatch-or-unavailable',
+    promptPin:pin?.hash ?? 'unavailable',
+    usage:Number.isSafeInteger(node?.usage?.totalTokens) && node.usage.totalTokens>0?node.usage.totalTokens:'unavailable',
+    artifactSha256:(Array.isArray(run?.artifacts)?run.artifacts:[]).filter(a=>
+      a?.runId===runId && a.nodeId==='role' && a.attempt===node?.attempt &&
+      role.artifactOutputs?.some(out=>out.name===a.name) && hexDigest(a.sha256,64)).map(a=>a.sha256),
+    completionEvents:completion.length,
+    completionWarnings:completion.filter(e=>e.level==='warn').length,
+    completionErrors:completion.filter(e=>e.level==='error').length,
+    validationErrors,
+  };
+}
+
 export function validateRoleModelEvidence({
-  role, run, runId, workflowId, projectId, expectedProvider,
+  role, run, runId, workflowId, projectId, expectedProvider, expectedModel,
   pins, artifactBodies, telemetry,
 }) {
   const errors = [];
@@ -38,6 +112,7 @@ export function validateRoleModelEvidence({
   check(run?.id === runId && run?.workflowId === workflowId, 'run/workflow identity mismatch');
   check(run?.executionContext?.projectId === projectId, 'run project mismatch');
   check(run?.status === 'succeeded', 'run status not succeeded');
+  check(!humanBoundary(run), 'human approval or pause boundary requires manual resolution; smoke stopped');
   const nodes = run?.workflowSnapshot?.nodes;
   const definition = Array.isArray(nodes) && nodes.length === 1 ? nodes[0] : null;
   check(definition?.id === 'role' && definition?.type === 'agent' && definition?.agentId === role.id, 'role identity mismatch');
@@ -46,7 +121,10 @@ export function validateRoleModelEvidence({
   check(node?.status === 'succeeded', 'node status not succeeded');
   check(Number.isInteger(node?.attempt) && node.attempt > 0, 'invalid node attempt');
   check([...providers.values()].includes(expectedProvider) && node?.provider === expectedProvider, 'provider mismatch or not a real provider');
-  check(text(node?.model) && node.model !== 'default' && node.model !== 'mock', 'real model identity missing');
+  check(roleModelProvider(role.executorId) === expectedProvider && definition?.executorId === role.executorId,
+    'staged role/workflow provider mismatch');
+  check(validModelID(expectedModel) && role.model === expectedModel && node?.model === expectedModel,
+    'explicit staged model and runtime model identity mismatch');
 
   // The platform's existing EvoAsset pin is the first 16 hex characters of
   // the prompt SHA-256 (domain.ContentHash), not a full role snapshot digest.

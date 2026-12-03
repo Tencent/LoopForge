@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -66,7 +67,11 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 		err    error
 	}
 	done := make(chan outcome, 1)
+	var outputIncomplete atomic.Bool
 	sink := func(event domain.TelemetryEvent) {
+		if event.Name == "process.finished" && event.Attributes["outputIncomplete"] == true {
+			outputIncomplete.Store(true)
+		}
 		if event.Name == "process.stdout" {
 			batcher.addLine("stdout", event.Message)
 		} else if event.Name == "process.stderr" {
@@ -105,7 +110,7 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 			cancel()
 		case completed := <-done:
 			err := batcher.protocolProcessError(completed.err, stoppedAfterDrain)
-			batcher.finalizeProtocol(err == nil)
+			batcher.finalizeProtocol(completed.err == nil && err == nil && !outputIncomplete.Load() && !canceled && !stalledOut && !stoppedAfterDrain && ctx.Err() == nil)
 			batcher.flush(context.Background())
 			result := execResult{result: batcher.taskResult(completed.output)}
 			if stalledOut {
@@ -372,8 +377,10 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 	// Closing processDone publishes processErr after output writers are flushed.
 	processDone := make(chan struct{})
 	var processErr error
+	var cleanExit bool
 	go func() {
 		processErr = cmd.Wait()
+		cleanExit = processErr == nil
 		if errors.Is(processErr, exec.ErrWaitDelay) {
 			processErr = nil
 		}
@@ -433,7 +440,7 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 				level = "error"
 			}
 			batcher.addObservation(domain.TelemetryEvent{Category: "process", Name: "process.finished", Phase: "finish", Level: level, Message: fmt.Sprintf("executor exited %d", code), Attributes: map[string]any{"exitCode": code}})
-			batcher.finalizeProtocol(err == nil && !stalledOut)
+			batcher.finalizeProtocol(cleanExit && err == nil && !canceled && !stalledOut && !stoppedAfterDrain && ctx.Err() == nil)
 			batcher.flush(context.Background())
 			result := execResult{result: batcher.taskResult(batcher.result())}
 			if stalledOut {
