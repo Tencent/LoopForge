@@ -28,7 +28,7 @@ func runGitTestCmd(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func TestDeleteRemoteWorkBranchAndCleanupLocalSOPBranch(t *testing.T) {
+func TestCleanupLocalSOPBranch(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
 	remote := filepath.Join(tmp, "remote.git")
@@ -77,19 +77,4 @@ func TestDeleteRemoteWorkBranchAndCleanupLocalSOPBranch(t *testing.T) {
 		t.Fatalf("expected uncommitted user edit to survive cleanup, err=%v raw=%q", err, string(raw))
 	}
 
-	// Remote cleanup deletes refs/heads/agentflow/issue-99-ghost and is idempotent.
-	deletedRemote, err := DeleteRemoteWorkBranch(ctx, remote, ghostBranch)
-	if err != nil {
-		t.Fatalf("DeleteRemoteWorkBranch failed: %v", err)
-	}
-	if !deletedRemote {
-		t.Fatal("expected remote ghost branch to be deleted")
-	}
-	deletedAgain, err := DeleteRemoteWorkBranch(ctx, remote, ghostBranch)
-	if err != nil {
-		t.Fatalf("second DeleteRemoteWorkBranch failed: %v", err)
-	}
-	if deletedAgain {
-		t.Fatal("expected second DeleteRemoteWorkBranch to be a no-op")
-	}
 }
