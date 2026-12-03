@@ -1,0 +1,375 @@
+{
+  "format": "loopforge-user-skill-binding-review",
+  "schemaVersion": 1,
+  "sourceSha256": "b088a1632d0fef6d4c780a0cc920c56162edf614898cce6ad166da286ee73db8",
+  "status": "draft-proposal",
+  "certified": false,
+  "activeBindings": false,
+  "runtimePolicy": "Không thay đổi role-pack, SOP, pipeline, MCP, hook, seed hoặc quyền. SOP dùng Role hiện có; Pipeline dùng SOP hiện có. Chỉ áp dụng binding đã được đánh giá độc lập sau kiểm chứng hành vi và phê duyệt con người, theo ngăn xếp thực tế.",
+  "roles": [
+    {
+      "roleId": "lf-role-chief-orchestrator",
+      "candidateSkillIds": [
+        "lf-user-superpowers-dispatching-parallel-agents",
+        "lf-user-superpowers-brainstorming",
+        "lf-user-superpowers-writing-plans",
+        "lf-user-superpowers-verification-before-completion"
+      ],
+      "whenAndLimits": "Phân tuyến độc lập theo phụ thuộc, rủi ro và cổng nghiệm thu; không tự điều phối nhánh có xung đột.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-product-owner",
+      "candidateSkillIds": [
+        "lf-user-superpowers-brainstorming",
+        "lf-user-anthropic-doc-coauthoring",
+        "lf-user-superpowers-writing-plans"
+      ],
+      "whenAndLimits": "Khám phá sản phẩm và PRD; không biến giả định thị trường thành dữ kiện. Không dùng AI PM Workbench khi chưa có quyền.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-business-analyst",
+      "candidateSkillIds": [
+        "lf-user-anthropic-doc-coauthoring",
+        "lf-user-superpowers-brainstorming",
+        "lf-user-superpowers-writing-plans",
+        "lf-user-vercel-writing-guidelines"
+      ],
+      "whenAndLimits": "Thu thập yêu cầu, phân tích tác động và viết tiêu chí; đo lường phải có nguồn.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-engineering-lead",
+      "candidateSkillIds": [
+        "lf-user-superpowers-brainstorming",
+        "lf-user-superpowers-dispatching-parallel-agents",
+        "lf-user-superpowers-subagent-driven-development",
+        "lf-user-superpowers-writing-plans",
+        "lf-user-superpowers-requesting-code-review"
+      ],
+      "whenAndLimits": "Phân rã kỹ thuật, kiểm soát độc lập và review; không dùng chỉ dẫn merge khi thiếu phê duyệt.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-delivery-manager",
+      "candidateSkillIds": [
+        "lf-user-superpowers-executing-plans",
+        "lf-user-superpowers-writing-plans",
+        "lf-user-superpowers-verification-before-completion",
+        "lf-user-anthropic-internal-comms"
+      ],
+      "whenAndLimits": "Theo dõi kế hoạch và bàn giao; mọi thông báo bên ngoài cần quyền.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-solution-architect",
+      "candidateSkillIds": [
+        "lf-user-skillhub-vibe-coding-architect",
+        "lf-user-superpowers-brainstorming",
+        "lf-user-superpowers-writing-plans",
+        "lf-user-skillhub-visual-ai-workflow-builder-guide"
+      ],
+      "whenAndLimits": "So sánh phương án theo ràng buộc; hướng dẫn AI workflow chỉ khi bài toán cần.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-system-architect",
+      "candidateSkillIds": [
+        "lf-user-skillhub-vibe-coding-architect",
+        "lf-user-superpowers-writing-plans",
+        "lf-user-superpowers-systematic-debugging",
+        "lf-user-skillhub-dev-expert"
+      ],
+      "whenAndLimits": "Thiết kế ranh giới và dữ liệu; Dev Expert chỉ sau review hook và phạm vi.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-database-architect",
+      "candidateSkillIds": [
+        "lf-user-skillhub-supabase-postgres-best-practices",
+        "lf-user-superpowers-test-driven-development",
+        "lf-user-superpowers-systematic-debugging"
+      ],
+      "whenAndLimits": "Chỉ dùng Supabase/Postgres khi stack phù hợp; thử migration/rollback trên dữ liệu cách ly.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-api-architect",
+      "candidateSkillIds": [
+        "lf-user-superpowers-writing-plans",
+        "lf-user-superpowers-test-driven-development",
+        "lf-user-skillhub-dev-expert",
+        "lf-user-anthropic-mcp-builder"
+      ],
+      "whenAndLimits": "Thiết kế hợp đồng API; MCP Builder chỉ khi có giao thức MCP và quyền tối thiểu.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-ux-researcher",
+      "candidateSkillIds": [
+        "lf-user-skillhub-ui-ux-pro-max",
+        "lf-user-superpowers-brainstorming",
+        "lf-user-anthropic-doc-coauthoring"
+      ],
+      "whenAndLimits": "Tổng hợp bằng chứng UX, không tạo khảo sát giả; kiểm tra dữ liệu tham chiếu của UI/UX Pro Max.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-ui-ux-designer",
+      "candidateSkillIds": [
+        "lf-user-anthropic-frontend-design",
+        "lf-user-skillhub-frontend-design",
+        "lf-user-skillhub-ui-ux-pro-max",
+        "lf-user-skillhub-design-system-polisher",
+        "lf-user-vercel-web-design-guidelines",
+        "lf-user-anthropic-canvas-design"
+      ],
+      "whenAndLimits": "Hai frontend-design là LỰA CHỌN THAY THẾ; chọn một phiên bản đã duyệt theo stack. Canvas chỉ cho thiết kế tĩnh.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-frontend-engineer",
+      "candidateSkillIds": [
+        "lf-user-vercel-vercel-react-best-practices",
+        "lf-user-vercel-vercel-composition-patterns",
+        "lf-user-vercel-vercel-react-view-transitions",
+        "lf-user-anthropic-frontend-design",
+        "lf-user-vercel-web-design-guidelines",
+        "lf-user-anthropic-webapp-testing"
+      ],
+      "whenAndLimits": "React/Vercel và View Transitions chỉ khi stack, phiên bản và browser hỗ trợ. UI thật cần kiểm thử.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-backend-engineer",
+      "candidateSkillIds": [
+        "lf-user-skillhub-dev-expert",
+        "lf-user-superpowers-test-driven-development",
+        "lf-user-superpowers-systematic-debugging",
+        "lf-user-skillhub-supabase-postgres-best-practices"
+      ],
+      "whenAndLimits": "Dev Expert và Supabase chỉ trong ngăn xếp phù hợp; không tự đăng ký hook, deploy hoặc thao tác dữ liệu.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-fullstack-engineer",
+      "candidateSkillIds": [
+        "lf-user-skillhub-dev-expert",
+        "lf-user-superpowers-test-driven-development",
+        "lf-user-superpowers-systematic-debugging",
+        "lf-user-vercel-vercel-react-best-practices",
+        "lf-user-anthropic-webapp-testing"
+      ],
+      "whenAndLimits": "Chọn theo stack; test hợp đồng giữa frontend/backend, không bật hook.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-mobile-engineer",
+      "candidateSkillIds": [
+        "lf-user-vercel-vercel-react-native-skills",
+        "lf-user-superpowers-test-driven-development",
+        "lf-user-superpowers-systematic-debugging"
+      ],
+      "whenAndLimits": "React Native/Expo có điều kiện, không tự áp cho Swift/Kotlin native.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-data-engineer",
+      "candidateSkillIds": [
+        "lf-user-skillhub-supabase-postgres-best-practices",
+        "lf-user-superpowers-test-driven-development",
+        "lf-user-skillhub-rag-engineer",
+        "lf-user-anthropic-xlsx"
+      ],
+      "whenAndLimits": "RAG chỉ pipeline truy xuất; XLSX chỉ artifact bảng, không xem là năng lực data platform đầy đủ.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-ai-llm-engineer",
+      "candidateSkillIds": [
+        "lf-user-skillhub-rag-engineer",
+        "lf-user-anthropic-claude-api",
+        "lf-user-anthropic-mcp-builder",
+        "lf-user-skillhub-visual-ai-workflow-builder-guide",
+        "lf-user-superpowers-test-driven-development"
+      ],
+      "whenAndLimits": "Claude API chỉ khi provider được duyệt; model/embedding phải pin, không gửi dữ liệu ngoài.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-integration-engineer",
+      "candidateSkillIds": [
+        "lf-user-anthropic-mcp-builder",
+        "lf-user-skillhub-visual-ai-workflow-builder-guide",
+        "lf-user-skillhub-dev-expert",
+        "lf-user-superpowers-test-driven-development"
+      ],
+      "whenAndLimits": "MCP/API integration theo giao thức và quyền đã phê duyệt; không tự kết nối dịch vụ.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-refactoring-specialist",
+      "candidateSkillIds": [
+        "lf-user-superpowers-test-driven-development",
+        "lf-user-superpowers-systematic-debugging",
+        "lf-user-superpowers-requesting-code-review",
+        "lf-user-vercel-vercel-composition-patterns"
+      ],
+      "whenAndLimits": "Giữ hành vi và kiểm thử trước/sau; composition chỉ React.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-senior-code-reviewer",
+      "candidateSkillIds": [
+        "lf-user-skillhub-code-reviewer",
+        "lf-user-superpowers-requesting-code-review",
+        "lf-user-superpowers-receiving-code-review",
+        "lf-user-superpowers-verification-before-completion"
+      ],
+      "whenAndLimits": "Code Reviewer có tài liệu Huawei PDF thiếu trong ZIP, cần bổ sung hoặc giới hạn scope; review độc lập.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-qa-lead",
+      "candidateSkillIds": [
+        "lf-user-superpowers-test-driven-development",
+        "lf-user-anthropic-webapp-testing",
+        "lf-user-skillhub-playwright-web-test",
+        "lf-user-superpowers-verification-before-completion"
+      ],
+      "whenAndLimits": "Kế hoạch QA theo risk và evidence; Playwright chỉ khi web.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-test-automation-engineer",
+      "candidateSkillIds": [
+        "lf-user-skillhub-playwright-web-test",
+        "lf-user-anthropic-webapp-testing",
+        "lf-user-skillhub-agent-browser",
+        "lf-user-superpowers-test-driven-development"
+      ],
+      "whenAndLimits": "Browser qua sandbox, không login/ngoại mạng/credential tự động; không thay đổi test để né lỗi.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-security-engineer",
+      "candidateSkillIds": [
+        "lf-user-superpowers-systematic-debugging",
+        "lf-user-superpowers-test-driven-development",
+        "lf-user-skillhub-code-reviewer",
+        "lf-user-superpowers-verification-before-completion"
+      ],
+      "whenAndLimits": "Chỉ bổ trợ engineering. THIẾU skill AppSec/threat modeling chuyên sâu; không chứng nhận security bằng các skill này.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-security-auditor",
+      "candidateSkillIds": [
+        "lf-user-skillhub-code-reviewer",
+        "lf-user-superpowers-requesting-code-review",
+        "lf-user-superpowers-verification-before-completion"
+      ],
+      "whenAndLimits": "Review độc lập, evidence; THIẾU bộ audit AppSec/dependency chuyên sâu trong ZIP.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-performance-engineer",
+      "candidateSkillIds": [
+        "lf-user-vercel-vercel-optimize",
+        "lf-user-vercel-vercel-react-best-practices",
+        "lf-user-skillhub-supabase-postgres-best-practices",
+        "lf-user-superpowers-systematic-debugging"
+      ],
+      "whenAndLimits": "Theo stack và workload; không đổi ngân sách, deploy hoặc ngưỡng trước khi được duyệt.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-accessibility-specialist",
+      "candidateSkillIds": [
+        "lf-user-vercel-web-design-guidelines",
+        "lf-user-skillhub-playwright-web-test",
+        "lf-user-skillhub-ui-ux-pro-max",
+        "lf-user-anthropic-webapp-testing"
+      ],
+      "whenAndLimits": "Các skill hỗ trợ nhưng không thay thế audit WCAG đầy đủ; kiểm chứng keyboard, focus, contrast, screen-reader.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-adversarial-reviewer",
+      "candidateSkillIds": [
+        "lf-user-superpowers-receiving-code-review",
+        "lf-user-superpowers-verification-before-completion",
+        "lf-user-superpowers-systematic-debugging",
+        "lf-user-skillhub-code-reviewer"
+      ],
+      "whenAndLimits": "Thử phản ví dụ và bằng chứng đối kháng độc lập; không tự mở quyền khai thác.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-devops-engineer",
+      "candidateSkillIds": [
+        "lf-user-superpowers-using-git-worktrees",
+        "lf-user-superpowers-executing-plans",
+        "lf-user-superpowers-verification-before-completion",
+        "lf-user-vercel-deploy-to-vercel",
+        "lf-user-vercel-vercel-cli-with-tokens"
+      ],
+      "whenAndLimits": "Vercel chỉ khi đúng đích và đã cấp quyền deploy; token phải qua cơ chế credential riêng. Không auto deploy.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-sre-engineer",
+      "candidateSkillIds": [
+        "lf-user-superpowers-systematic-debugging",
+        "lf-user-superpowers-verification-before-completion",
+        "lf-user-vercel-vercel-optimize"
+      ],
+      "whenAndLimits": "THIẾU SLO/incident skill chuyên sâu trong ZIP; Vercel chỉ cho stack phù hợp.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-release-manager",
+      "candidateSkillIds": [
+        "lf-user-superpowers-finishing-a-development-branch",
+        "lf-user-superpowers-verification-before-completion",
+        "lf-user-superpowers-writing-plans",
+        "lf-user-vercel-deploy-to-vercel"
+      ],
+      "whenAndLimits": "Quyền merge/release thuộc human gate; skill không thay thế CI hoặc phê duyệt.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-technical-writer",
+      "candidateSkillIds": [
+        "lf-user-anthropic-doc-coauthoring",
+        "lf-user-vercel-writing-guidelines",
+        "lf-user-anthropic-internal-comms",
+        "lf-user-anthropic-docx",
+        "lf-user-anthropic-pdf",
+        "lf-user-anthropic-pptx",
+        "lf-user-anthropic-xlsx"
+      ],
+      "whenAndLimits": "Chỉ chọn skill định dạng theo artifact yêu cầu, không thực thi helper khi chưa được duyệt.",
+      "status": "proposed"
+    },
+    {
+      "roleId": "lf-role-knowledge-curator",
+      "candidateSkillIds": [
+        "lf-user-anthropic-skill-creator",
+        "lf-user-superpowers-writing-skills",
+        "lf-user-superpowers-diagnosing-superpowers",
+        "lf-user-anthropic-doc-coauthoring"
+      ],
+      "whenAndLimits": "Review nguồn, phiên bản và chất lượng; không tự cài, không tự promote skill.",
+      "status": "proposed"
+    }
+  ],
+  "exclusiveAlternatives": [
+    [
+      "lf-user-anthropic-frontend-design",
+      "lf-user-skillhub-frontend-design"
+    ]
+  ],
+  "unassignedPolicy": "Các skill còn lại giữ dạng ứng viên riêng; không gắn toàn bộ gói lên mọi Role. Template không nhập, AI PM Workbench chỉ giữ offline; các skill về thiết kế brand, tạo ảnh, tài liệu, user coaching hoặc đặc thù nền tảng chỉ chọn theo yêu cầu cụ thể."
+}
