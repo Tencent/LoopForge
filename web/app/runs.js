@@ -2530,7 +2530,129 @@ function runGraphLongEdges(edges,positions,width,height){
     taken.push({from:s.column,to:t.column,y:lane});
     routes.set(edge.index,{lane,direct:false});
   }
+  routes.taken=taken;
   return routes;
+}
+
+/**
+ * Allocate shared vertical rails per column gap so branch stems, merge rails,
+ * and cross-column risers keep >= 12px horizontal clearance whenever Y spans overlap.
+ */
+function runGraphColumnGaps(columns,positions,edges,edgeRoutes,outgoingByNode,incomingByNode,width,height,baseGap){
+  const minRailGap=12,padY=8,leftMargin=14,rightMargin=18;
+  const mergeSlotByEdge=new Map();
+  for(const [targetId,list] of incomingByNode){
+    const t=positions.get(targetId),endY=t.top+height/2;
+    const above=[],below=[];
+    for(const edge of list){
+      const s=positions.get(edge.source),route=edgeRoutes.get(edge.index);
+      const approachY=t.column-s.column===1?s.top+height/2:route.lane;
+      if(approachY<endY-0.5)above.push({edge,dist:endY-approachY});
+      else if(approachY>endY+0.5)below.push({edge,dist:approachY-endY});
+    }
+    for(const [sideName,side] of [['above',above],['below',below]]){
+      side.sort((a,b)=>a.dist-b.dist);
+      side.forEach(({edge},slot)=>mergeSlotByEdge.set(edge.index,{targetId,side:sideName,slot}));
+    }
+  }
+
+  const gaps=Array.from({length:Math.max(0,columns-1)},()=>new Map());
+  const addDemand=(gapIdx,key,kind,y1,y2,orderKey,meta)=>{
+    if(gapIdx<0||gapIdx>=gaps.length)return;
+    const map=gaps[gapIdx];
+    let item=map.get(key);
+    if(!item){item={key,kind,intervals:[],orderKey,refs:[],...meta};map.set(key,item)}
+    item.intervals.push([Math.min(y1,y2),Math.max(y1,y2)]);
+    item.refs.push(meta.ref);
+  };
+
+  for(const edge of edges){
+    const s=positions.get(edge.source),t=positions.get(edge.target);
+    if(t.column<=s.column)continue;
+    const y=s.top+height/2,endY=t.top+height/2;
+    const trackY=t.column-s.column===1?endY:edgeRoutes.get(edge.index).lane;
+    if(Math.abs(trackY-y)<0.5&&Math.abs(trackY-endY)<0.5)continue;
+    const outCount=outgoingByNode.get(edge.source).length;
+    const inCount=incomingByNode.get(edge.target).length;
+    if(t.column-s.column===1){
+      if(outCount>1||inCount<=1){
+        addDemand(s.column,'b:'+edge.source,'branch',y,endY,s.top,{nodeId:edge.source,ref:{edgeIndex:edge.index,role:'both'}});
+      }else{
+        const m=mergeSlotByEdge.get(edge.index);
+        const key=m.slot===0?'m:'+edge.target:'m:'+edge.target+':'+m.side+':'+m.slot;
+        addDemand(s.column,key,'merge',y,endY,t.top,{targetId:edge.target,slot:m.slot,ref:{edgeIndex:edge.index,role:'both'}});
+      }
+    }else{
+      if(Math.abs(trackY-y)>=0.5){
+        addDemand(s.column,'b:'+edge.source,'branch',y,trackY,s.top,{nodeId:edge.source,ref:{edgeIndex:edge.index,role:'depart'}});
+      }
+      if(Math.abs(trackY-endY)>=0.5){
+        const m=mergeSlotByEdge.get(edge.index);
+        const key=m.slot===0?'m:'+edge.target:'m:'+edge.target+':'+m.side+':'+m.slot;
+        addDemand(t.column-1,key,'merge',trackY,endY,t.top,{targetId:edge.target,slot:m.slot,ref:{edgeIndex:edge.index,role:'arrive'}});
+      }
+    }
+  }
+
+  const overlaps=(aList,bList)=>aList.some(([a0,a1])=>bList.some(([b0,b1])=>Math.min(a1,b1)+padY>Math.max(a0,b0)));
+  const packTrack=(tracks,item,minTrack=0)=>{
+    let idx=minTrack;
+    while(idx<tracks.length&&tracks[idx].some(other=>overlaps(other.intervals,item.intervals)))idx++;
+    if(!tracks[idx])tracks[idx]=[];
+    tracks[idx].push(item);
+    return idx;
+  };
+
+  const gapPlan=gaps.map(map=>{
+    const items=[...map.values()];
+    const branchItems=items.filter(i=>i.kind==='branch').sort((a,b)=>a.orderKey-b.orderKey||a.key.localeCompare(b.key));
+    const mergeMainItems=items.filter(i=>i.kind==='merge'&&i.slot===0).sort((a,b)=>a.orderKey-b.orderKey||a.key.localeCompare(b.key));
+    const mergeExtraItems=items.filter(i=>i.kind==='merge'&&i.slot>0).sort((a,b)=>a.slot-b.slot||a.orderKey-b.orderKey);
+    const branchTracks=[],mergeTracks=[],mainTrackByTarget=new Map();
+    for(const item of branchItems)item.track=packTrack(branchTracks,item,0);
+    for(const item of mergeMainItems){
+      const track=packTrack(mergeTracks,item,0);
+      item.track=track;
+      mainTrackByTarget.set(item.targetId,track);
+    }
+    for(const item of mergeExtraItems){
+      const minTrack=(mainTrackByTarget.get(item.targetId)??0)+1;
+      item.track=packTrack(mergeTracks,item,minTrack);
+    }
+    const B=branchTracks.length,M=mergeTracks.length,total=B+M;
+    const gapWidth=Math.max(baseGap,total?leftMargin+rightMargin+(total-1)*minRailGap:baseGap);
+    return {items,B,M,total,gapWidth};
+  });
+
+  const colLeft=[0];
+  for(let c=1;c<columns;c++)colLeft[c]=colLeft[c-1]+width+gapPlan[c-1].gapWidth;
+
+  const branchRailX=new Map(),edgeTurnX=new Map(),targetMergeX=new Map();
+  gapPlan.forEach((plan,c)=>{
+    const colRight=colLeft[c]+width,nextLeft=colLeft[c+1];
+    const startX=colRight+leftMargin,endX=nextLeft-rightMargin;
+    const step=plan.total>1?Math.min(18,Math.max(minRailGap,(endX-startX)/(plan.total-1))):0;
+    const span=(plan.total-1)*step;
+    const baseX=plan.total>1?startX+((endX-startX)-span)/2:0;
+    for(const item of plan.items){
+      let xVal;
+      if(plan.B===1&&plan.M===0)xVal=colRight+20;
+      else if(plan.B===0&&plan.M===1)xVal=nextLeft-24;
+      else{
+        const slot=item.kind==='branch'?item.track:(plan.total-1-item.track);
+        xVal=baseX+slot*step;
+      }
+      if(item.kind==='branch')branchRailX.set(item.nodeId,xVal);
+      else if(item.slot===0)targetMergeX.set(item.targetId,xVal);
+      for(const ref of item.refs){
+        let entry=edgeTurnX.get(ref.edgeIndex);
+        if(!entry){entry={};edgeTurnX.set(ref.edgeIndex,entry)}
+        if(ref.role==='both'){entry.depart=xVal;entry.arrive=xVal;}
+        else entry[ref.role]=xVal;
+      }
+    }
+  });
+  return {colLeft,branchRailX,edgeTurnX,targetMergeX};
 }
 
 function updateRunGraphEdge(path, r, workflow){
@@ -2586,21 +2708,61 @@ function renderRunTopology(graph,r,workflow,nodes){
   const lanes=[...positions.values()].map(pos=>pos.lane);
   const top=Math.min(...lanes),bottom=Math.max(...lanes);
   for(const pos of positions.values()){
-    pos.left=pad+pos.column*(width+columnGap);
     pos.top=(pos.lane-top)*(height+rowGap);
   }
   const edgeRoutes=runGraphLongEdges(edges,positions,width,height);
-  const detourLanes=[...edgeRoutes.values()].map(route=>route.lane).filter(lane=>lane!==undefined);
-  const backLanes=edges.filter(edge=>positions.get(edge.target).column<=positions.get(edge.source).column).map(edge=>{
+  const outgoingByNode=new Map(),incomingByNode=new Map();
+  for(const edge of edges){
     const s=positions.get(edge.source),t=positions.get(edge.target);
-    return Math.max(s.top,t.top)+height+18;
-  });
+    if(t.column<=s.column)continue;
+    if(!outgoingByNode.has(edge.source))outgoingByNode.set(edge.source,[]);
+    if(!incomingByNode.has(edge.target))incomingByNode.set(edge.target,[]);
+    outgoingByNode.get(edge.source).push(edge);
+    incomingByNode.get(edge.target).push(edge);
+  }
+  const {colLeft,branchRailX,edgeTurnX,targetMergeX}=runGraphColumnGaps(columns,positions,edges,edgeRoutes,outgoingByNode,incomingByNode,width,height,columnGap);
+  for(const pos of positions.values()){
+    pos.left=colLeft[pos.column]??0;
+  }
+
+  // Assign staggered lanes and outer X margins for backward/same-column edges.
+  const takenBack=[...(edgeRoutes.taken||[])];
+  const backRoutes=new Map();
+  const backEdges=edges.filter(edge=>positions.get(edge.target).column<=positions.get(edge.source).column)
+    .sort((a,b)=>positions.get(b.source).top-positions.get(a.source).top||positions.get(a.target).top-positions.get(b.target).top);
+  const backDeparts=new Map(),backArrives=new Map();
+  for(const edge of backEdges){
+    const s=positions.get(edge.source),t=positions.get(edge.target);
+    const minC=Math.min(s.column,t.column),maxC=Math.max(s.column,t.column);
+    const spanCards=[...positions.values()].filter(pos=>pos.column>=minC&&pos.column<=maxC);
+    const minCardBottom=spanCards.reduce((m,c)=>Math.max(m,c.top+height),Math.max(s.top,t.top)+height);
+    let lane=minCardBottom+18;
+    while(takenBack.some(other=>!(other.to<minC||maxC<other.from)&&Math.abs(lane-other.y)<12))lane+=12;
+    takenBack.push({from:minC,to:maxC,y:lane});
+    const dSlot=backDeparts.get(s.column)||0;backDeparts.set(s.column,dSlot+1);
+    const aSlot=backArrives.get(t.column)||0;backArrives.set(t.column,aSlot+1);
+    backRoutes.set(edge.index,{lane,departX:s.left+width+18+dSlot*12,arriveX:t.left-18-aSlot*12});
+  }
+
+  const detourLanes=[...edgeRoutes.values()].map(route=>route.lane).filter(lane=>lane!==undefined);
+  const backLanes=[...backRoutes.values()].map(r=>r.lane);
   const allExtraLanes=[...detourLanes,...backLanes];
   const graphTop=Math.min(0,...allExtraLanes.map(y=>y-6));
   const graphBottom=Math.max(height+(bottom-top)*(height+rowGap),...allExtraLanes.map(y=>y+6));
-  const offset=pad-graphTop;
-  const graphWidth=2*pad+columns*width+(columns-1)*columnGap;
+  const graphLeft=Math.min(0,...[...backRoutes.values()].map(r=>r.arriveX-6));
+  const graphRight=Math.max(colLeft[columns-1]+width,...[...backRoutes.values()].map(r=>r.departX+6));
+  const offset=pad-graphTop,xOffset=pad-graphLeft;
+  const graphWidth=2*pad+graphRight-graphLeft;
   const graphHeight=2*pad+graphBottom-graphTop;
+  for(const pos of positions.values())pos.left+=xOffset;
+  for(const [k,v] of branchRailX)branchRailX.set(k,v+xOffset);
+  for(const [k,v] of targetMergeX)targetMergeX.set(k,v+xOffset);
+  for(const entry of edgeTurnX.values()){
+    if(entry.depart!==undefined)entry.depart+=xOffset;
+    if(entry.arrive!==undefined)entry.arrive+=xOffset;
+  }
+  for(const b of backRoutes.values()){b.departX+=xOffset;b.arriveX+=xOffset;}
+
   const surface=document.createElement('div');
   surface.className='run-graph-layout';
   surface.style.width=graphWidth+'px';
@@ -2658,79 +2820,23 @@ function renderRunTopology(graph,r,workflow,nodes){
     surface.append(btn);
   }
 
-  // Group forward outgoing/incoming edges to stagger parallel risers cleanly.
-  const outgoingByNode=new Map(),incomingByNode=new Map();
-  for(const edge of edges){
-    const s=positions.get(edge.source),t=positions.get(edge.target);
-    if(t.column<=s.column)continue;
-    if(!outgoingByNode.has(edge.source))outgoingByNode.set(edge.source,[]);
-    if(!incomingByNode.has(edge.target))incomingByNode.set(edge.target,[]);
-    outgoingByNode.get(edge.source).push(edge);
-    incomingByNode.get(edge.target).push(edge);
-  }
-
-  const branchRailX=new Map();
-  const branchersByCol=new Map();
-  for(const [nodeId,list] of outgoingByNode){
-    const s=positions.get(nodeId),y=s.top+height/2;
-    const hasTurn=list.some(edge=>{
-      const t=positions.get(edge.target),route=edgeRoutes.get(edge.index);
-      const trackY=t.column-s.column===1?t.top+height/2:route.lane+offset;
-      return Math.abs(trackY-y)>=0.5;
-    });
-    if(!hasTurn)continue;
-    if(!branchersByCol.has(s.column))branchersByCol.set(s.column,[]);
-    branchersByCol.get(s.column).push(nodeId);
-  }
-  for(const [col,nodeIds] of branchersByCol){
-    nodeIds.sort((a,b)=>positions.get(a).top-positions.get(b).top);
-    const baseRight=pad+col*(width+columnGap)+width;
-    nodeIds.forEach((nodeId,idx)=>{
-      const spread=nodeIds.length===1?20:14+(idx/(nodeIds.length-1))*12;
-      branchRailX.set(nodeId,baseRight+spread);
-    });
-  }
-
-  const mergeRailX=new Map();
-  const targetMergeX=new Map();
-  for(const [targetId,list] of incomingByNode){
-    const t=positions.get(targetId),endY=t.top+height/2;
-    const baseMergeX=t.left-24;
-    targetMergeX.set(targetId,baseMergeX);
-    const above=[],below=[];
-    for(const edge of list){
-      const s=positions.get(edge.source),route=edgeRoutes.get(edge.index);
-      const approachY=t.column-s.column===1?s.top+height/2:route.lane+offset;
-      if(approachY<endY-0.5)above.push({edge,dist:endY-approachY});
-      else if(approachY>endY+0.5)below.push({edge,dist:approachY-endY});
-    }
-    for(const side of [above,below]){
-      side.sort((a,b)=>a.dist-b.dist);
-      side.forEach(({edge},slot)=>{
-        const xVal=Math.max(t.left-columnGap+28,baseMergeX-slot*8);
-        mergeRailX.set(edge.index,xVal);
-      });
-    }
-  }
-
   for(const edge of edges){
     const s=positions.get(edge.source),t=positions.get(edge.target);
     const x=s.left+width,y=s.top+height/2,endX=t.left-arrowGap,endY=t.top+height/2;
     let pts;
     if(t.column<=s.column){
-      const lane=Math.max(s.top,t.top)+height+18;
-      pts=[[x,y],[x+18,y],[x+18,lane],[t.left-18,lane],[t.left-18,endY],[endX,endY]];
+      const b=backRoutes.get(edge.index),lane=b.lane+offset;
+      pts=[[x,y],[b.departX,y],[b.departX,lane],[b.arriveX,lane],[b.arriveX,endY],[endX,endY]];
     }else{
       const route=edgeRoutes.get(edge.index);
       const trackY=t.column-s.column===1?endY:route.lane+offset;
-      const bX=branchRailX.get(edge.source)??(x+20);
-      const mX=mergeRailX.get(edge.index)??(t.left-24);
-      const outCount=(outgoingByNode.get(edge.source)||[]).length;
-      const inCount=(incomingByNode.get(edge.target)||[]).length;
+      const turns=edgeTurnX.get(edge.index)||{};
+      const bX=turns.depart??branchRailX.get(edge.source)??(x+20);
+      const mX=turns.arrive??targetMergeX.get(edge.target)??(t.left-24);
       if(Math.abs(trackY-y)<0.5&&Math.abs(trackY-endY)<0.5){
         pts=[[x,y],[endX,endY]];
       }else if(t.column-s.column===1){
-        const turnX=(outCount>1||inCount<=1)?bX:mX;
+        const turnX=turns.depart??turns.arrive??bX;
         pts=[[x,y],[turnX,y],[turnX,endY],[endX,endY]];
       }else{
         pts=[[x,y]];
@@ -2773,9 +2879,13 @@ function renderRunTopology(graph,r,workflow,nodes){
   }
   for(const [targetId,list] of incomingByNode){
     if(list.length<2)continue;
-    const t=positions.get(targetId),endY=t.top+height/2,mX=targetMergeX.get(targetId);
-    if(mX===undefined)continue;
-    addJunction(mX,endY,list);
+    const t=positions.get(targetId),endY=t.top+height/2;
+    let mX=targetMergeX.get(targetId);
+    if(mX===undefined){
+      const turnXs=list.map(e=>edgeTurnX.get(e.index)?.depart).filter(v=>v!==undefined);
+      if(turnXs.length)mX=Math.max(...turnXs);
+    }
+    if(mX!==undefined)addJunction(mX,endY,list);
   }
 
   syncRunGraphEdges(wires);

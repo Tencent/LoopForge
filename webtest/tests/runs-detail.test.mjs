@@ -510,6 +510,89 @@ test('cross-column connectors use clear horizontal tracks and detour without cro
   assert.ok(result[2].lane<0,'the obstructed upper link detours above intermediate cards without crossing the center spine');
 });
 
+test('column-gap vertical rails keep >=10px clearance across diamonds, dense fan-outs, and cycles', async (t) => {
+  const app=await loadApp();
+  t.after(app.close);
+  const report=JSON.parse(app.evaluate(`JSON.stringify((() => {
+    function renderProbe(nodeIds, edgePairs) {
+      const wf={id:'w',name:'w',nodes:nodeIds.map(id=>({id,name:id,type:'agent'})),
+        edges:edgePairs.map(([source,target])=>({source,target,when:'success'}))};
+      const run={id:'r',status:'succeeded',workflowSnapshot:wf,
+        nodes:Object.fromEntries(nodeIds.map(id=>[id,{status:'succeeded',attempt:1}]))};
+      const host=document.createElement('div');
+      host.innerHTML=nodeIds.map(id=>'<button class="graph-node" data-run-node="'+id+'"><span class="node-icon"></span><div><b>'+id+'</b><small></small></div></button>').join('');
+      renderRunTopology(host,run,wf,wf.nodes);
+      const segs=[];
+      for(const p of host.querySelectorAll('.run-graph-edge')){
+        const tokens=p.getAttribute('d').split(' ');
+        let cx=0,cy=0;
+        for(let i=0;i<tokens.length;){
+          const cmd=tokens[i];
+          if(cmd==='M'||cmd==='L'){
+            const nx=Number(tokens[i+1]),ny=Number(tokens[i+2]);
+            if(cmd==='L'&&Math.abs(nx-cx)<0.2&&Math.abs(ny-cy)>0.5){
+              segs.push({src:p.dataset.runEdgeSource,tgt:p.dataset.runEdgeTarget,x:nx,y1:Math.min(cy,ny),y2:Math.max(cy,ny)});
+            }
+            cx=nx;cy=ny;i+=3;
+          }else if(cmd==='Q'){
+            cx=Number(tokens[i+3]);cy=Number(tokens[i+4]);i+=5;
+          }else{i++;}
+        }
+      }
+      const hits=[];
+      for(let i=0;i<segs.length;i++)for(let j=i+1;j<segs.length;j++){
+        const a=segs[i],b=segs[j];
+        if(a.src===b.src&&Math.abs(a.x-b.x)<0.5)continue;
+        if(a.tgt===b.tgt&&Math.abs(a.x-b.x)<0.5)continue;
+        if(Math.abs(a.x-b.x)<10&&Math.min(a.y2,b.y2)-Math.max(a.y1,b.y1)>0.5){
+          hits.push([a.src+'->'+a.tgt+'@'+a.x,b.src+'->'+b.tgt+'@'+b.x]);
+        }
+      }
+      return {host,segs,hits};
+    }
+    const diamond=renderProbe(['A','B','C','D'],[['A','C'],['A','D'],['B','C'],['B','D']]);
+    const fanout3=renderProbe(['A','B','C','D','E','F'],[['A','D'],['A','E'],['B','D'],['B','F'],['C','E'],['C','F']]);
+    let seed=42,randomHits=0;
+    const rnd=()=>(seed=(seed*1664525+1013904223)>>>0)/4294967296;
+    for(let g=0;g<45;g++){
+      const cols=3+Math.floor(rnd()*3),layers=[],nodes=[];
+      for(let c=0;c<cols;c++){
+        const k=1+Math.floor(rnd()*3),arr=[];
+        for(let i=0;i<k;i++){const id='n'+c+'_'+i;arr.push(id);nodes.push(id);}
+        layers.push(arr);
+      }
+      const edges=[];
+      for(let c=0;c<cols-1;c++)for(const s of layers[c])for(let tc=c+1;tc<cols;tc++)for(const t of layers[tc]){
+        if(rnd()<(tc===c+1?0.5:0.25))edges.push([s,t]);
+      }
+      if(edges.length)randomHits+=renderProbe(nodes,edges).hits.length;
+    }
+    const cyclic=renderProbe(['A','B','C'],[['A','B'],['B','C'],['B','A'],['C','A']]);
+    const vb=cyclic.host.querySelector('svg').getAttribute('viewBox').split(' ').map(Number);
+    let outOfBounds=0;
+    for(const p of cyclic.host.querySelectorAll('.run-graph-edge')){
+      const nums=p.getAttribute('d').split(' ').filter(t=>!['M','L','Q'].includes(t)).map(Number);
+      for(let i=0;i<nums.length;i+=2){
+        if(nums[i]<vb[0]||nums[i]>vb[0]+vb[2]||nums[i+1]<vb[1]||nums[i+1]>vb[1]+vb[3])outOfBounds++;
+      }
+    }
+    return {
+      diamondHits:diamond.hits.length,
+      diamondGap:Math.abs(diamond.segs[0].x-diamond.segs[1].x),
+      fanout3Hits:fanout3.hits.length,
+      randomHits,
+      cyclicHits:cyclic.hits.length,
+      outOfBounds,
+    };
+  })())`));
+  assert.equal(report.diamondHits,0);
+  assert.ok(report.diamondGap>=12,'2x2 diamond crossing vertical rails keep generous clearance');
+  assert.equal(report.fanout3Hits,0,'3 branching sources in one column separate cleanly');
+  assert.equal(report.randomHits,0,'random multi-column DAGs have zero vertical rail collisions');
+  assert.equal(report.cyclicHits,0,'multiple back-edges stagger without colliding');
+  assert.equal(report.outOfBounds,0,'column-0 back-edges expand the SVG viewBox left bound cleanly');
+});
+
 test('a graph node that has not started or finished hides the zero default time', async (t) => {
   const app = await loadApp();
   t.after(app.close);
