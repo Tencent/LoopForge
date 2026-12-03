@@ -831,7 +831,7 @@ Object.assign(window.LF_I18N_EN,{
   "配置执行机器":"Configure runners",
   "Claude Code、Codex 和 Antigravity 可用账号登录":"Account login for Claude Code, Codex and Antigravity",
 });
-Object.assign(window.LF_I18N_EN,{"查看其他项目共享的技能；共享技能只读，会自动装入平台上所有对话和定时任务，也可绑定到本项目角色。": "Skills shared by other projects. Shared Skills are read-only, are installed automatically into every conversation and scheduled task on the platform, and can be bound to Roles in this project.", "共享后，这个技能会自动装入平台上所有用户的对话和定时任务（包括其他项目和无项目的对话），模型可以直接调用。继续？": "Once shared, this Skill is installed automatically into every user's conversations and scheduled tasks on the platform (including other projects and conversations without a project), and the model can call it directly. Continue?", "共享这个角色会同时共享它绑定的技能：": "Sharing this Role also shares the Skills bound to it: ", "已共享，所有对话和定时任务会自动装入": "Shared. Every conversation and scheduled task will install it automatically", "其他项目可在「共享角色」里选用；绑定的本项目技能会一起共享，并自动装入所有对话": "Other projects can pick it under Shared roles; the project Skills bound to it are shared too and installed into every conversation automatically", "共享技能": "Share Skill", "绑定技能与共享影响": "Bound skills and sharing impact"});
+Object.assign(window.LF_I18N_EN,{"查看其他项目共享的技能；共享技能只读，会自动装入平台上所有对话和定时任务，也可绑定到本项目角色。": "Skills shared by other projects. Shared Skills are read-only, are installed automatically into every conversation and scheduled task on the platform, and can be bound to Roles in this project.", "共享后，这个技能会自动装入平台上所有用户的对话和定时任务（包括其他项目和无项目的对话），模型可以直接调用。继续？": "Once shared, this Skill is installed automatically into every user's conversations and scheduled tasks on the platform (including other projects and conversations without a project), and the model can call it directly. Continue?", "共享这个角色会同时共享它绑定的技能：": "Sharing this Role also shares the Skills bound to it: ", "已共享，所有对话和定时任务会自动装入": "Shared. Every conversation and scheduled task will install it automatically", "其他项目可在「共享角色」里选用；绑定的本项目技能会一起共享，并自动装入所有对话": "Other projects can pick it under Shared roles; the project Skills bound to it are shared too and installed into every conversation automatically", "共享技能": "Share Skill"});
 Object.assign(window.LF_I18N_EN, {
   "发起协作小队": "Start agent squad",
   "小队成员": "Squad members",
@@ -1432,6 +1432,10 @@ Object.assign(window.LF_I18N_EN, {
 // gallery, usage statistics and node/chat knowledge references.
 Object.assign(window.LF_I18N_EN, {
   "接入并管理仅你本人可见的外部只读知识库连接器，供 AI 对话与 SOP 运行按需引用。": "Connect and manage read-only external knowledge connectors that only you can see, for AI chat and SOP runs to cite on demand.",
+  "统一原生只读连接器，免 OAuth 回调并自动管理鉴权、子库范围隔离与出处引用；思源笔记、通用知识 MCP 等可从「添加连接器」继续接入。": "Unified native read-only connectors with zero OAuth callback, managed auth, sub-source isolation and citations; SiYuan and generic knowledge MCP remain available via Add Connector.",
+  "已接入连接器": "Connected knowledge bases",
+  "可用连接器类型": "Available connector types",
+  "原生直连": "Native",
   "常用知识库模板": "Popular knowledge base templates",
   "常用知识库 · 快速接入": "Popular knowledge bases · Quick setup",
   "快速配置": "Set up",
@@ -2122,7 +2126,6 @@ Object.assign(window.LF_I18N_EN, {
   "如果服务要求令牌，请在 Authorization 请求头填写 Bearer 加一个空格和令牌。": "If the service requires a token, set the Authorization header to Bearer, a space, and the token.",
   "其他项目可复制此角色。已绑定的本项目技能也会共享，其中的 SKILL.md 会加载到同一平台的个人对话、各项目对话和定时任务。引用或绑定技能时加载其余文件。": "Other projects can copy this role. Its attached skills from this project are also shared. Their SKILL.md files load in personal chats, project chats, and scheduled tasks across this platform. Referencing or attaching a skill loads its other files."
 });
-Object.assign(window.LF_I18N_EN,{"项目成员可在此项目中使用。个人 Git 凭据优先，项目令牌用于匹配的 HTTP(S) 仓库。":"Project members can use these in this project. Personal Git credentials take precedence; a project token serves matching HTTP(S) repositories.","项目成员运行的 Agent 能读取该令牌。请使用只授予所需仓库权限的令牌。":"Agents run by project members can read this token. Use a token limited to the repositories it needs."});
 // Chat home. The conversation frame renders its own Chinese copy; English mode
 // rewrites these strings in place. Names people typed stay out of this list.
 Object.assign(window.LF_I18N_EN, {
