@@ -561,7 +561,7 @@ function overviewPane(issue,data){
     const name=escapeHTML(image.name||'需求图片');
     return `<li><a href="${url}" target="_blank" rel="noopener noreferrer"><img src="${url}" alt="${name}" loading="lazy"></a></li>`;
   }).join('');
-  const gallery=images?`<ul class="issue-description-images" aria-label="需求图片">${images}</ul>`:'';
+  const gallery=images?`<ul class="issue-description-images" aria-label="${escapeHTML(lfT("需求图片", "Request image", "Ảnh yêu cầu"))}">${images}</ul>`:'';
   const content=description||gallery?`<div class="detail-desc issue-description">${description}${gallery}</div>`:'';
   return `<div class="detail-section">${banner}${facts}${content}${clarificationOverviewCard(issue)}</div>`;
 }
@@ -778,18 +778,18 @@ function conversationDeliveryHTML(issue,data){
   const head0=conversationHeadState(issue);
   const actions=[conversationSessionButton(issue,data),reopenDeliveredButton(issue,{cls:'button ghost small'})].join('');
   const head=`<div class="issue-outcome conv-outcome ${escapeHTML(head0.tone)}"><span class="conv-outcome-kicker">对话交付</span><b>${escapeHTML(head0.label)}</b><p>${escapeHTML(head0.hint||'')}</p>${actions?`<div class="issue-outcome-actions">${actions}</div>`:''}</div>`;
-  return `<div class="detail-section">${head}</div><div class="detail-section"><h3>代码交付<span class="sub">对话工作区直接改代码，没有 LOOP 运行</span></h3>${conversationRepoCards(issue,data)}</div>`;
+  return `<div class="detail-section">${head}</div><div class="detail-section"><h3>代码交付<span class="sub">${escapeHTML(lfT("对话工作区直接改代码，没有 LOOP 运行", "Code changed directly in the conversational workspace, with no LOOP run", "Sửa mã trực tiếp trong workspace hội thoại, không có lượt chạy LOOP"))}</span></h3>${conversationRepoCards(issue,data)}</div>`;
 }
 // 对话需求的代码交付：与执行进展同一套仓库卡片，交付方式指向会话，不链到没有节点的工作区运行。
 function deliveryPane(issue,data){
   if(!conversationWorkspaceIssue(issue,data.run))return sopDeliveryPane(issue,data);
-  return `<div class="detail-section"><h3>代码仓库与分支<span class="sub">对话工作区检出的仓库</span></h3>${conversationRepoCards(issue,data)}</div><div class="detail-section"><h3>交付方式<span class="sub">在对话工作区里直接改代码，没有 LOOP 运行</span></h3><div class="issue-outcome-actions">${conversationSessionButton(issue,data)||'<span class="muted">没有关联的会话</span>'}</div></div>`;
+  return `<div class="detail-section"><h3>代码仓库与分支<span class="sub">对话工作区检出的仓库</span></h3>${conversationRepoCards(issue,data)}</div><div class="detail-section"><h3>交付方式<span class="sub">${escapeHTML(lfT("在对话工作区里直接改代码，没有 LOOP 运行", "Change code directly in the conversational workspace, with no LOOP run", "Sửa mã trực tiếp trong workspace hội thoại, không có lượt chạy LOOP"))}</span></h3><div class="issue-outcome-actions">${conversationSessionButton(issue,data)||'<span class="muted">没有关联的会话</span>'}</div></div>`;
 }
 function noSOPPaneHTML(issue){
   const opts=runnableWorkflowOptions();
   const blocked=issueExecutionBlocked(issue);
   const picker=opts.length
-    ?`<div class="no-sop-switch"><select class="select" data-no-sop-workflow aria-label="选择 LOOP">${opts.map(w=>`<option value="${escapeHTML(w.id)}">${escapeHTML(w.name)}</option>`).join('')}</select><button class="button ghost small" data-no-sop-bind="${escapeHTML(issue.id)}">只绑定</button>${blocked?'':`<button class="button ghost small" data-no-sop-run="${escapeHTML(issue.id)}">绑定并触发</button>`}</div>`
+    ?`<div class="no-sop-switch"><select class="select" data-no-sop-workflow aria-label="${escapeHTML(lfT("选择 LOOP", "Select LOOP", "Chọn LOOP"))}">${opts.map(w=>`<option value="${escapeHTML(w.id)}">${escapeHTML(w.name)}</option>`).join('')}</select><button class="button ghost small" data-no-sop-bind="${escapeHTML(issue.id)}">只绑定</button>${blocked?'':`<button class="button ghost small" data-no-sop-run="${escapeHTML(issue.id)}">绑定并触发</button>`}</div>`
     :'<p class="muted">当前项目还没有可运行的 LOOP。</p>';
   return `<div class="detail-section"><div class="issue-outcome conv-outcome"><span class="conv-outcome-kicker">不使用 LOOP</span><b>这条需求不走 LOOP</b><p>在对话里澄清需求、直接改代码；定时任务不会自动认领它。</p><div class="issue-outcome-actions"><button class="button primary small" data-chat-issue="${escapeHTML(issue.id)}">去对话处理</button></div></div></div><div class="detail-section"><h3>改为按 LOOP 交付<span class="sub">绑定后这条需求按 LOOP 跟进，也会参与定时触发</span></h3>${picker}</div>`;
 }
@@ -846,7 +846,7 @@ function sopPane(issue,data){
 }
 function artifactsPane(data){
   const run=data.run;
-  if((!run||!run.artifacts?.length)&&data.issue&&conversationWorkspaceIssue(data.issue,run))return '<div class="detail-empty">对话需求在会话里直接改代码，不产出 LOOP 节点产物。<br>改动见「代码交付」，过程见会话记录。</div>';
+  if((!run||!run.artifacts?.length)&&data.issue&&conversationWorkspaceIssue(data.issue,run))return ('<div class="detail-empty">' + escapeHTML(lfT("对话需求在会话里直接改代码，不产出 LOOP 节点产物。", "Conversation requests change code directly in the session and do not produce LOOP node artifacts.", "Yêu cầu hội thoại sửa mã trực tiếp trong phiên, không tạo sản phẩm node LOOP.")) + '<br>改动见「代码交付」，过程见会话记录。</div>');
   if(!run||!run.artifacts?.length)return '<div class="detail-empty">该需求尚未产生交付物。执行 LOOP 后，节点按产物契约冻结不可变快照。</div>';
   const grouped={};run.artifacts.forEach(a=>{(grouped[a.nodeId]=grouped[a.nodeId]||[]).push(a)});
   const wf=run.workflowSnapshot;
@@ -908,7 +908,7 @@ function acceptancePane(issue,data){
   const run=data.run;
   if(conversationWorkspaceIssue(issue,run)){
     const mrs=deliveryMRButtons(issue);
-    return `<div class="detail-section"><h3>验收方式<span class="sub">对话需求没有 LOOP 验收门禁</span></h3><div class="detail-desc">${mrs?'在 MR 里评审，合入默认分支后需求自动完成。':String(issue.status||'').toLowerCase()==='in_review'?'改动已直推到共享分支，确认没问题后关闭需求即完成验收。':'在对话里提交 MR 后，评审合入即完成验收。'}</div>${mrs?`<div class="issue-outcome-actions">${mrs}</div>`:''}</div>`;
+    return `<div class="detail-section"><h3>验收方式<span class="sub">${escapeHTML(lfT("对话需求没有 LOOP 验收门禁", "Conversation requests have no LOOP acceptance gate", "Yêu cầu hội thoại không có điểm kiểm soát nghiệm thu LOOP"))}</span></h3><div class="detail-desc">${mrs?'在 MR 里评审，合入默认分支后需求自动完成。':String(issue.status||'').toLowerCase()==='in_review'?'改动已直推到共享分支，确认没问题后关闭需求即完成验收。':'在对话里提交 MR 后，评审合入即完成验收。'}</div>${mrs?`<div class="issue-outcome-actions">${mrs}</div>`:''}</div>`;
   }
   if(!run)return '<div class="detail-empty">尚未执行，暂无验收信息。</div>';
   const wf=run.workflowSnapshot||(state.data.workflows||[]).find(w=>w.id===run.workflowId);
@@ -972,7 +972,7 @@ function operationsPane(issue){
     const detail=[who,e.detail].filter(Boolean).join(' · ');
     return `<div class="activity-row"><time>${formatActivityTime(e.t)}</time><b>${escapeHTML(e.label)}</b><p>${escapeHTML(detail||'—')}</p></div>`;
   }).join('');
-  return `<div class="detail-section"><h3>操作日志<span class="sub">关闭、重新打开、编辑和触发都会记在这里；聊天发起的操作会标明 IM 用户</span></h3>${rows?`<div class="activity-list">${rows}</div>`:'<div class="detail-empty compact">还没有操作记录</div>'}</div>`;
+  return `<div class="detail-section"><h3>操作日志<span class="sub">${escapeHTML(lfT("关闭、重新打开、编辑和触发都会记在这里；聊天发起的操作会标明 IM 用户", "Closing, reopening, editing and triggering are recorded here; operations initiated in chat identify the IM user", "Các thao tác đóng, mở lại, chỉnh sửa và kích hoạt đều được ghi tại đây; thao tác từ hội thoại ghi rõ người dùng IM"))}</span></h3>${rows?`<div class="activity-list">${rows}</div>`:'<div class="detail-empty compact">还没有操作记录</div>'}</div>`;
 }
 function activityPane(issue,data){
   const comments=data.comments||[],task=data.task,run=data.run;

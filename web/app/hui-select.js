@@ -22,9 +22,9 @@
   // pointerdown, resize and outer scroll through the single set of listeners
   // below.
   let active = null;
-  function claim(close, contains) {
+  function claim(close, contains, shouldCloseOnScroll) {
     if (active && active.close !== close) active.close(false);
-    active = { close, contains: typeof contains === 'function' ? contains : null };
+    active = { close, contains: typeof contains === 'function' ? contains : null, shouldCloseOnScroll };
   }
   function release(close) {
     if (active && active.close === close) active = null;
@@ -165,6 +165,28 @@
     let open = false;
     let watcher = null;
     let detachTimer = 0;
+    let openingScroll = null;
+
+    function scrollPosition(node) {
+      const scroller = node === doc ? (doc.scrollingElement || doc.documentElement) : node;
+      return [scroller?.scrollLeft || 0, scroller?.scrollTop || 0];
+    }
+    function rememberScroll() {
+      openingScroll = new Map();
+      for (let node = anchor.parentNode; node && node !== doc; node = node.parentNode) {
+        openingScroll.set(node, scrollPosition(node));
+      }
+      openingScroll.set(doc, scrollPosition(doc));
+    }
+    // scrollIntoView can change an ancestor offset before opening but emit its
+    // scroll event afterwards. Close on actual movement or unrelated outer
+    // scrolling, not on that queued event at the already positioned offset.
+    function shouldCloseOnScroll(event) {
+      const start = openingScroll?.get(event.target);
+      if (!start) return true;
+      const now = scrollPosition(event.target);
+      return now[0] !== start[0] || now[1] !== start[1];
+    }
 
     function selectedIndex() {
       return Math.max(0, select.selectedIndex);
@@ -261,7 +283,7 @@
     // then, so the on-screen keyboard stays down.
     function show(via) {
       if (open || select.disabled) return;
-      claim(close, target => anchor.contains(target) || panel.contains(target));
+      claim(close, target => anchor.contains(target) || panel.contains(target), shouldCloseOnScroll);
       attach();
       open = true;
       search.value = '';
@@ -273,6 +295,7 @@
       anchor.setAttribute('aria-expanded', 'true');
       anchor.setAttribute('aria-controls', panel.id);
       place(anchor, panel, {align: select.getAttribute('data-align'), minWidth: Number(select.getAttribute('data-min-width')) || undefined});
+      rememberScroll();
       if (mode === 'inline') {
         watcher = new MutationObserver(() => {
           if (select.disabled || !connected(select)) close(false);
@@ -297,6 +320,7 @@
     function close(focusAnchor) {
       if (!open) return;
       open = false;
+      openingScroll = null;
       release(close);
       watcher?.disconnect();
       watcher = null;
@@ -601,7 +625,7 @@
     });
     window.addEventListener?.('resize', () => { if (active?.contains) active.close(false); }, { passive: true });
     window.addEventListener?.('scroll', event => {
-      if (active?.contains && !active.contains(event.target)) active.close(false);
+      if (active?.contains && !active.contains(event.target) && active.shouldCloseOnScroll?.(event) !== false) active.close(false);
     }, { passive: true, capture: true });
   }
 

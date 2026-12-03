@@ -113,35 +113,35 @@ function evoHomeListHTML(all){
   const filtered=q||evo.list.sop||(!evo.list.section||evo.list.section==='tasks')&&evo.list.status!=='all';
   const empty=`<div class="evo-home-filter-empty">${filtered?'暂无匹配任务':evo.list.section==='released'?'暂无发布记录':evo.list.section==='rolled_back'?'暂无回滚记录':'暂无改进任务'}
     ${filtered?evoHomeButton('清除筛选','data-evo-list-reset'):''}</div>`;
-  const pager=pages>1?`<footer class="evo-list-footer"><nav aria-label="改进分页"><button type="button" data-evo-unified-page="${evo.list.page-1}"${evo.list.page?'':' disabled'}>上一页</button><span>${evo.list.page+1}/${pages}</span><button type="button" data-evo-unified-page="${evo.list.page+1}"${evo.list.page+1<pages?'':' disabled'}>下一页</button></nav></footer>`:'';
-  const columns=rows?'<div class="evo-home-columns" aria-hidden="true"><span>问题 / 关联 LOOP</span><span>改动摘要</span><span>当前阶段</span><span>更新</span></div>':'';
-  return `<section id="evoUnifiedList" class="evo-home-list" aria-label="任务记录">${columns}${rows||empty}</section>${pager}`;
+  const pager=pages>1?`<footer class="evo-list-footer"><nav aria-label="${escapeHTML(lfT("改进分页", "Improvement pagination", "Phân trang cải tiến"))}"><button type="button" data-evo-unified-page="${evo.list.page-1}"${evo.list.page?'':' disabled'}>上一页</button><span>${evo.list.page+1}/${pages}</span><button type="button" data-evo-unified-page="${evo.list.page+1}"${evo.list.page+1<pages?'':' disabled'}>下一页</button></nav></footer>`:'';
+  const columns=rows?('<div class="evo-home-columns" aria-hidden="true"><span>' + escapeHTML(lfT("问题 / 关联 LOOP", "Issue / related LOOP", "Vấn đề / LOOP liên quan")) + '</span><span>' + escapeHTML(lfT("改动摘要", "Change summary", "Tóm tắt thay đổi")) + '</span><span>' + escapeHTML(lfT("当前阶段", "Current phase", "Giai đoạn hiện tại")) + '</span><span>更新</span></div>'):'';
+  return `<section id="evoUnifiedList" class="evo-home-list" aria-label="${escapeHTML(lfT("任务记录", "Task history", "Lịch sử tác vụ"))}">${columns}${rows||empty}</section>${pager}`;
 }
 function evoHomeTasksHTML(all){
   if(!all.length)return evoHomeEmptyHTML();
   const section=evo.list.section||'tasks';
   const workflows=[...new Map(all.flatMap(group=>group.issues.flatMap(r=>evoFindingWorkflows(r.f))).map(w=>[w.id,w])).values()];
-  return `<div class="evo-home-tabs" role="group" aria-label="改进记录">${EVO_TASK_SECTIONS.map(([key,label])=>
+  return `<div class="evo-home-tabs" role="group" aria-label="${escapeHTML(lfT("改进记录", "Improvement history", "Lịch sử cải tiến"))}">${EVO_TASK_SECTIONS.map(([key,label])=>
       `<button type="button" data-evo-list-section="${key}" data-evo-key="section:${key}" aria-pressed="${section===key}">${label}</button>`).join('')}</div>
     <div class="evo-home-toolbar">
-      ${section==='tasks'?`<select class="kb-input" data-evo-task-filter="status" data-evo-key="task-status" aria-label="任务状态">${EVO_TASK_STATUSES.map(([key,label])=>
+      ${section==='tasks'?`<select class="kb-input" data-evo-task-filter="status" data-evo-key="task-status" aria-label="${escapeHTML(lfT("任务状态", "Task status", "Trạng thái tác vụ"))}">${EVO_TASK_STATUSES.map(([key,label])=>
         `<option value="${key}"${evo.list.status===key?' selected':''}>${label}</option>`).join('')}</select>`:''}
       ${workflows.length?`<select class="kb-input" data-evo-task-filter="sop" data-evo-key="task-sop" aria-label="关联 LOOP"><option value="">全部 LOOP</option>${workflows.map(w=>
         `<option value="${escapeHTML(w.id)}"${evo.list.sop===w.id?' selected':''}>${escapeHTML(w.name)}</option>`).join('')}</select>`:''}
-      <label class="evo-home-search">${evoReviewIcon('search')}<input class="kb-input" type="search" data-evo-task-search data-evo-key="task-search" aria-label="搜索问题、LOOP 或任务" placeholder="搜索问题、LOOP 或任务" value="${escapeHTML(evo.list.q||'')}"></label>
-      ${section==='tasks'?`<select class="kb-input" data-evo-task-filter="sort" data-evo-key="task-sort" aria-label="改进任务排序">
-        <option value="impact">按影响度</option><option value="recent"${evo.list.sort==='recent'?' selected':''}>最近更新</option></select>`:''}
+      <label class="evo-home-search">${evoReviewIcon('search')}<input class="kb-input" type="search" data-evo-task-search data-evo-key="task-search" aria-label="${escapeHTML(lfT("搜索问题、LOOP 或任务", "Search issues, LOOPs or tasks", "Tìm vấn đề, LOOP hoặc tác vụ"))}" placeholder="${escapeHTML(lfT("搜索问题、LOOP 或任务", "Search issues, LOOPs or tasks", "Tìm vấn đề, LOOP hoặc tác vụ"))}" value="${escapeHTML(evo.list.q||'')}"></label>
+      ${section==='tasks'?`<select class="kb-input" data-evo-task-filter="sort" data-evo-key="task-sort" aria-label="${escapeHTML(lfT("改进任务排序", "Sort improvement tasks", "Sắp xếp tác vụ cải tiến"))}">
+        <option value="impact">${escapeHTML(lfT("按影响度", "By impact", "Theo mức độ ảnh hưởng"))}</option><option value="recent"${evo.list.sort==='recent'?' selected':''}>最近更新</option></select>`:''}
     </div>
     <div id="evoHomeResults">${evoHomeListHTML(all)}</div>`;
 }
 function evoHomeHTML(){
   if(typeof evoSOPIsEnabledView==='function'&&evoSOPIsEnabledView())return evoSOPHomeHTML();
   const all=evoUnifiedRows();
-  const backToSOP=Array.isArray(evo.overview?.sops)?'<div class="evo-sop-mode-banner"><button type="button" class="kb-btn quiet small" data-evo-sop-mode="sop">‹ 返回 LOOP 进化列表</button></div>':'';
+  const backToSOP=Array.isArray(evo.overview?.sops)?('<div class="evo-sop-mode-banner"><button type="button" class="kb-btn quiet small" data-evo-sop-mode="sop">' + escapeHTML(lfT("‹ 返回 LOOP 进化列表", "‹ Back to LOOP evolution list", "‹ Quay lại danh sách tiến hóa LOOP")) + '</button></div>'):'';
   return `<div class="evo-home">
     ${backToSOP}
     ${evoHomeStatusHTML()}
-    <section id="evoWorkspaceTasks" class="evo-workspace-tasks" aria-label="改进任务">${evoHomeTasksHTML(all)}</section>
+    <section id="evoWorkspaceTasks" class="evo-workspace-tasks" aria-label="${escapeHTML(lfT("改进任务", "Improvement tasks", "Tác vụ cải tiến"))}">${evoHomeTasksHTML(all)}</section>
   </div>`;
 }
 function evoUpdateHomeResults(){
@@ -167,13 +167,13 @@ document.addEventListener('click',event=>{
 
 function evoSOPDetectionHTML(){
   const setting=evo.overview?.sopDetection;
-  return `<form id="evoSOPDetection" class="evo-sop-detection kb-panel" aria-label="LOOP 自动检测设置">
+  return `<form id="evoSOPDetection" class="evo-sop-detection kb-panel" aria-label="${escapeHTML(lfT("LOOP 自动检测设置", "Automatic LOOP detection settings", "Cài đặt tự động phát hiện vấn đề LOOP"))}">
     <label class="evo-sop-setting">
-      <span><b>LOOP 自动检测</b><small>新运行结束后检查重复步骤、工具反复使用和调用失败。</small></span>
-      <input type="checkbox" name="enabled" role="switch" aria-label="LOOP 自动检测"${setting?.enabled?' checked':''}>
+      <span><b>${escapeHTML(lfT("LOOP 自动检测", "Automatic LOOP detection", "Tự động phát hiện vấn đề LOOP"))}</b><small>${escapeHTML(lfT("新运行结束后检查重复步骤、工具反复使用和调用失败。", "After a new run, check repeated steps, repeated tool use and failed calls.", "Sau khi kết thúc lượt chạy mới, kiểm tra bước lặp, việc gọi công cụ nhiều lần và các lượt gọi thất bại."))}</small></span>
+      <input type="checkbox" name="enabled" role="switch" aria-label="${escapeHTML(lfT("LOOP 自动检测", "Automatic LOOP detection", "Tự động phát hiện vấn đề LOOP"))}"${setting?.enabled?' checked':''}>
     </label>
     <div class="evo-sop-setting">
-      <span><b>检测模型</b><small>使用保存设置的账号配置。</small></span>
+      <span><b>${escapeHTML(lfT("检测模型", "Detection model", "Mô hình phát hiện"))}</b><small>${escapeHTML(lfT("使用保存设置的账号配置。", "Use the account configuration in saved settings.", "Dùng cấu hình tài khoản đã lưu trong cài đặt."))}</small></span>
       <fieldset class="evo-sop-model"${setting?.enabled?'':' disabled'}>${window.AgentFlowAssistantModels?.featurePickerHTML('model')||''}</fieldset>
     </div>
     <footer><span data-evo-detection-status role="status"></span><button type="submit" class="kb-btn small" disabled>保存</button></footer>

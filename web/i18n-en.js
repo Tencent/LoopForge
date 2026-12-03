@@ -3830,3 +3830,21 @@ Object.assign(window.LF_I18N_EN, {
   "请至少选择一项作为 P1 主目标": "Select at least one primary P1 objective",
   "灰度尚未达到通过条件（每组需满足最低运行数且判定通过）": "Canary acceptance conditions not met (each group needs enough runs and a passing verdict)"
 });
+
+// Standalone account and authorization pages.
+Object.assign(window.LF_I18N_EN, {
+  "LoopForge · 聊天操作确认": "LoopForge · Chat action confirmation",
+  "确认 Bot 将要执行的操作": "Confirm the action the Bot will execute",
+  "关联聊天账号 · LoopForge": "Link chat account · LoopForge",
+  "LoopForge · 聊天身份关联": "LoopForge · Chat identity linking",
+  "知识库授权已完成 · LoopForge": "Knowledge base authorization complete · LoopForge",
+  "LoopForge · 知识库授权": "LoopForge · Knowledge base authorization",
+  "知识库授权流程已返回": "Knowledge base authorization has returned",
+  "知识库授权流程已返回，可以关闭此页面回到原页面继续。": "Knowledge base authorization has returned; close this page and return to the original page to continue."
+});
+
+Object.assign(window.LF_I18N_EN, {
+  "确认 Bot 操作 · LoopForge": "Confirm Bot action · LoopForge"
+});
+
+Object.assign(window.LF_I18N_EN, {"检查最近运行":"Check recent runs"});

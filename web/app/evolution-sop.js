@@ -84,7 +84,7 @@ function evoSOPMetricValue(metrics, key) {
 function evoSOPDeltaHTML(cur, prev, higherBetter, formatFn) {
   if (cur == null || prev == null || prev === 0) return '';
   const diff = cur - prev;
-  if (Math.abs(diff) < 1e-6) return '<span class="evo-sop-delta flat">持平</span>';
+  if (Math.abs(diff) < 1e-6) return ('<span class="evo-sop-delta flat">' + escapeHTML(lfT("持平", "Unchanged", "Không đổi")) + '</span>');
   const improved = higherBetter ? diff > 0 : diff < 0;
   const pct = Math.round(Math.abs(diff / prev) * 100);
   const arrow = diff > 0 ? '↑' : '↓';
@@ -105,6 +105,47 @@ function evoSOPNormalizePrefs(prefs) {
 }
 
 function evoSOPCopy(label) {return window.lfTranslate?.(label)||label;}
+
+// Localize only recognized API-produced messages. Raw provider/AI diagnostics and
+// user-owned names remain unchanged, including text captured by these patterns.
+function evoSOPReasonCopy(value) {
+  if (!value || window.lfLang?.() === 'zh') return value;
+  const exact = {
+    '该 SOP 未配置结果验收规则，按安全策略仅限人工发布': ['This SOP has no result acceptance rules; safety policy requires manual release.', 'SOP này chưa cấu hình quy tắc nghiệm thu kết quả; chính sách an toàn chỉ cho phép phát hành thủ công.'],
+    '自动进化策略未绑定执行账号，请重新保存一次策略或关闭再开启开关': ['The automatic evolution policy has no execution account; save the policy again or toggle it off and on.', 'Chính sách tiến hóa tự động chưa liên kết tài khoản thực thi; hãy lưu lại chính sách hoặc tắt rồi bật lại.'],
+    '开启自动进化的账号不可用，请重新保存一次策略': ['The account enabling automatic evolution is unavailable; save the policy again.', 'Tài khoản bật tiến hóa tự động không khả dụng; hãy lưu lại chính sách.'],
+    '开启自动进化的账号已失去项目写权限，请由具备写权限的成员重新保存策略': ['The account enabling automatic evolution has lost project write permission; a member with write access must save the policy again.', 'Tài khoản bật tiến hóa tự động đã mất quyền ghi dự án; hãy yêu cầu thành viên có quyền ghi lưu lại chính sách.'],
+    '策略配置人未配置个人模型 Key（后台自动任务默认不使用平台共享 Key）；请配置个人 Key 后自动生效，或点击右侧按钮手动发起': ['The policy owner has no personal model Key (background automatic tasks do not use the shared platform Key by default). Configure a personal Key or start manually.', 'Người cấu hình chính sách chưa đặt Key mô hình cá nhân (tác vụ tự động trong nền mặc định không dùng Key chia sẻ nền tảng). Hãy cấu hình Key cá nhân hoặc khởi động thủ công.'],
+    '策略配置人尚未配置可用的 AI 模型凭据（CodeBuddy / Codex / Claude 等），请先在个人配置中填写后再开启自动优化': ['The policy owner has no usable AI model credentials (CodeBuddy / Codex / Claude, etc.); configure them in personal settings before enabling automatic optimization.', 'Người cấu hình chính sách chưa có thông tin xác thực mô hình AI khả dụng (CodeBuddy / Codex / Claude, v.v.); hãy cấu hình cá nhân trước khi bật tối ưu tự động.'],
+    '当前 LOOP 暂无可自动优化的项目私有角色（共享/平台角色请先复制为项目私有角色，且角色自治级别需 ≥ L2）': ['This LOOP has no optimizable project-private role; copy shared/platform roles into the project and set autonomy to ≥ L2.', 'LOOP này chưa có vai trò riêng của dự án đủ điều kiện tự tối ưu; hãy sao chép vai trò chia sẻ/nền tảng vào dự án và đặt mức tự chủ ≥ L2.'],
+  };
+  if (Object.hasOwn(exact, value)) return lfT(value, ...exact[value]);
+  let m;
+  if ((m = value.match(/^连续 (\d+) 次优化未产生有效收益，已自动休眠 (\d+) 天（可随时手动重新开启）(?:：([\s\S]*))?$/))) {
+    const tail = m[3] ? ': ' + m[3] : '';
+    return lfT(value, 'No gain after '+m[1]+' consecutive optimizations; paused for '+m[2]+' days (resume manually anytime)'+tail, 'Không cải thiện sau '+m[1]+' lần tối ưu liên tiếp; tạm nghỉ '+m[2]+' ngày (có thể bật lại bất cứ lúc nào)'+tail);
+  }
+  if ((m = value.match(/^项目(今日|本月) RSI Token 预算已用尽（(\d+) \/ (\d+)）$/))) {
+    return lfT(value, 'Project RSI token budget for '+(m[1]==='今日'?'today':'this month')+' exhausted ('+m[2]+' / '+m[3]+')', 'Đã dùng hết ngân sách token RSI của dự án '+(m[1]==='今日'?'hôm nay':'tháng này')+' ('+m[2]+' / '+m[3]+')');
+  }
+  if ((m = value.match(/^上次优化刚失败，冷却中（约 (\d+) 分钟后自动重试），也可点击右侧按钮立即重试$/))) {
+    return lfT(value, 'Previous optimization failed; cooling down (automatic retry in about '+m[1]+' minutes). Retry immediately using the button on the right.', 'Lần tối ưu trước thất bại; đang chờ (tự thử lại sau khoảng '+m[1]+' phút). Có thể bấm nút bên phải để thử ngay.');
+  }
+  if ((m = value.match(/^结果验收规则「([\s\S]+)」在最近 (\d+) 次历史成功运行上均未通过（0\/(\d+)），已暂停后台自动优化，请先调整结果验收规则$/))) {
+    return lfT(value, 'Acceptance rule “'+m[1]+'” failed all '+m[2]+' recent successful runs (0/'+m[3]+'); background automatic optimization is paused. Adjust the rule first.', 'Quy tắc nghiệm thu “'+m[1]+'” không đạt ở cả '+m[2]+' lượt chạy thành công gần đây (0/'+m[3]+'); đã tạm dừng tối ưu tự động trong nền. Hãy điều chỉnh quy tắc trước.');
+  }
+  if ((m = value.match(/^策略配置人的模型不可用：([\s\S]+)。可在进化策略里改选已配置凭据的模型$/))) {
+    return lfT(value, 'The policy owner’s model is unavailable: '+m[1]+'. Choose a model with configured credentials in the evolution policy.', 'Mô hình của người cấu hình chính sách không khả dụng: '+m[1]+'. Chọn mô hình đã cấu hình thông tin xác thực trong chính sách tiến hóa.');
+  }
+  if ((m = value.match(/^关联角色「([\s\S]+)」正处于 v(\d+) 发布后观察期（([\s\S]+)），观察结束后可开启下一轮$/))) {
+    return lfT(value, 'Associated role “'+m[1]+'” is under post-release observation for v'+m[2]+' ('+m[3]+'); the next round can start after observation.', 'Vai trò liên quan “'+m[1]+'” đang được theo dõi sau phát hành v'+m[2]+' ('+m[3]+'); có thể bắt đầu vòng tiếp theo khi kết thúc theo dõi.');
+  }
+  if ((m = value.match(/^关联角色「([\s\S]+)」正被进行中的提案「([\s\S]+)」占用，该提案结束后再检查触发条件$/))) {
+    return lfT(value, 'Associated role “'+m[1]+'” is occupied by proposal “'+m[2]+'”; recheck trigger conditions when it finishes.', 'Vai trò liên quan “'+m[1]+'” đang được đề xuất “'+m[2]+'” sử dụng; kiểm tra lại điều kiện kích hoạt khi đề xuất kết thúc.');
+  }
+  return value;
+}
+
 
 function evoSOPPrefsText(prefs) {
   const list = evoSOPNormalizePrefs(prefs).map(k => evoSOPCopy(EVO_SOP_PREF_MAP[k]?.short || k));
@@ -150,8 +191,8 @@ function evoSOPBudgetBannerHTML() {
   const b = evo.overview?.budget;
   if (!b?.exceeded) return '';
   return `<div class="evo-sop-callout is-warn" role="status">
-    <div><strong>已暂停后台自动进化</strong><p>${escapeHTML(b.reason || '项目 RSI Token 预算已用尽')}，可调高预算或等待下个周期自动恢复。</p></div>
-    <div class="evo-sop-callout-actions"><button type="button" class="kb-btn small" data-evo-budget-open>调整预算</button></div>
+    <div><strong>${escapeHTML(lfT("已暂停后台自动进化", "Background automatic evolution paused", "Đã tạm dừng tiến hóa tự động trong nền"))}</strong><p data-i18n-skip>${escapeHTML(evoSOPReasonCopy(b.reason) || lfT('项目 RSI Token 预算已用尽','Project RSI token budget exhausted','Đã dùng hết ngân sách token RSI của dự án'))}${escapeHTML(lfT('，可调高预算或等待下个周期自动恢复。','. Increase the budget or wait for the next cycle to resume automatically.','. Hãy tăng ngân sách hoặc chờ hệ thống tự tiếp tục vào chu kỳ tiếp theo.'))}</p></div>
+    <div class="evo-sop-callout-actions"><button type="button" class="kb-btn small" data-evo-budget-open>${escapeHTML(lfT("调整预算", "Adjust budget", "Điều chỉnh ngân sách"))}</button></div>
   </div>`;
 }
 
@@ -160,7 +201,7 @@ function evoSOPAutoGuardNoticeHTML() {
   const missing = (evo.overview?.sops || []).filter(s => s.enabled && !s.autoReleaseAllowed && !(Number(s.assertionCount) > 0));
   if (!missing.length) return '';
   return `<div class="evo-sop-callout is-muted" role="status">
-    <div><strong>${missing.length} 条已开启进化的 LOOP 未配置结果验收</strong><p>按安全策略已降为仅人工确认发布；进入对应 LOOP 详情点「结果验收」用一句话配置即可解锁自动发布。</p></div>
+    <div><strong>${escapeHTML(lfT(`${missing.length} 条已开启进化的 LOOP 未配置结果验收`, `${missing.length} LOOP with evolution enabled lack result acceptance`, `${missing.length} LOOP đã bật tiến hóa nhưng chưa cấu hình nghiệm thu kết quả`))}</strong><p>${escapeHTML(lfT("按安全策略已降为仅人工确认发布；进入对应 LOOP 详情点「结果验收」用一句话配置即可解锁自动发布。", "Safety policy restricts publishing to manual confirmation; open the corresponding LOOP details and configure result acceptance in one sentence to enable automatic publishing.", "Theo chính sách an toàn, hiện chỉ cho phép phát hành khi xác nhận thủ công. Mở chi tiết LOOP tương ứng, chọn Nghiệm thu kết quả và cấu hình bằng một câu để bật phát hành tự động."))}</p></div>
   </div>`;
 }
 
@@ -551,7 +592,7 @@ function evoSOPSyncPrefModelUI(mode, savedModel = '') {
         },
       });
     } else {
-      host.innerHTML = `<input type="text" class="kb-input" data-feature-model name="sopModel" placeholder="输入模型 ID，如 claude-sonnet-4" value="${escapeHTML(savedModel || '')}">`;
+      host.innerHTML = `<input type="text" class="kb-input" data-feature-model name="sopModel" placeholder="${escapeHTML(lfT("输入模型 ID，如 claude-sonnet-4", "Enter model ID, e.g. claude-sonnet-4", "Nhập ID mô hình, ví dụ claude-sonnet-4"))}" value="${escapeHTML(savedModel || '')}">`;
     }
   }
 }
@@ -949,7 +990,7 @@ function evoSOPDetailHTML(view) {
     return `<section id="evoSopDetailPage" class="evo-sop-detail">${back}<div class="evo-home-check-error" role="alert">读取 LOOP 详情失败：${escapeHTML(view.error)} <button type="button" class="kb-btn small" data-evo-sop-reload>重试</button></div></section>`;
   }
   if (!d) {
-    return `<section id="evoSopDetailPage" class="evo-sop-detail">${back}<div class="kb-empty">正在读取 LOOP 详情…</div></section>`;
+    return `<section id="evoSopDetailPage" class="evo-sop-detail">${back}<div class="kb-empty">${escapeHTML(lfT("正在读取 LOOP 详情…", "Loading LOOP details…", "Đang tải chi tiết LOOP…"))}</div></section>`;
   }
 
   const busy = evoSOPState.busyIds.has(d.workflowId) ? ' disabled' : '';
@@ -974,17 +1015,17 @@ function evoSOPDetailHTML(view) {
   ];
   if (primaryAsset) {
     const verSuffix = primaryAsset.currentVersion ? ` · v${primaryAsset.currentVersion}` : '';
-    headActions.push(`<button type="button" class="kb-btn quiet small" data-evo-asset="${escapeHTML(primaryAsset.kind)}" data-id="${escapeHTML(primaryAsset.id)}" title="查看历史版本对比并一键回滚到指定版本">版本与回滚${escapeHTML(verSuffix)}</button>`);
+    headActions.push(`<button type="button" class="kb-btn quiet small" data-evo-asset="${escapeHTML(primaryAsset.kind)}" data-id="${escapeHTML(primaryAsset.id)}" title="${escapeHTML(lfT("查看历史版本对比并一键回滚到指定版本", "View historical version comparisons and roll back to a selected version", "Xem so sánh phiên bản lịch sử và rollback về phiên bản đã chọn"))}">版本与回滚${escapeHTML(verSuffix)}</button>`);
   }
   if (d.stage === 'sleeping' && d.enabled) {
-    headActions.push(`<button type="button" class="kb-btn primary small" data-evo-sop-wake="${escapeHTML(d.workflowId)}"${busy}>重新开启自动进化</button>`);
+    headActions.push(`<button type="button" class="kb-btn primary small" data-evo-sop-wake="${escapeHTML(d.workflowId)}"${busy}>${escapeHTML(lfT("重新开启自动进化", "Re-enable automatic evolution", "Bật lại tiến hóa tự động"))}</button>`);
   }
   if ((d.stage === 'monitor' || d.stage === 'sleeping') && d.enabled) {
     const optLabel = evoSOPState.busyIds.has(d.workflowId) ? '正在发起…' : '立即发起优化';
     headActions.push(`<button type="button" class="kb-btn small" data-evo-sop-optimize="${escapeHTML(d.workflowId)}"${busy}>${optLabel}</button>`);
   }
   if (active?.id) {
-    headActions.push(`<button type="button" class="kb-btn quiet small" data-evo-proposal="${escapeHTML(active.id)}">查看完整提案</button>`);
+    headActions.push(`<button type="button" class="kb-btn quiet small" data-evo-proposal="${escapeHTML(active.id)}">${escapeHTML(lfT("查看完整提案", "View full proposal", "Xem đề xuất đầy đủ"))}</button>`);
   }
 
   return `<section id="evoSopDetailPage" class="evo-sop-detail" aria-labelledby="evoSopDetailTitle">
@@ -992,11 +1033,11 @@ function evoSOPDetailHTML(view) {
     <header class="evo-sop-detail-head">
       <div class="evo-sop-detail-id">
         <div class="evo-sop-detail-title-row">
-          <h1 id="evoSopDetailTitle">${escapeHTML(d.workflowName || d.workflowId)}</h1>
+          <h1 id="evoSopDetailTitle" data-i18n-skip>${escapeHTML(d.workflowName || d.workflowId)}</h1>
           <span class="evo-sop-ver mono">${escapeHTML(d.currentVersion || 'v1')} 生效中</span>
           ${evoSOPStageBadge(d.stage)}
         </div>
-        ${d.description ? `<p class="evo-sop-detail-desc">${escapeHTML(d.description)}</p>` : ''}
+        ${d.description ? `<p class="evo-sop-detail-desc" data-i18n-skip>${escapeHTML(d.description)}</p>` : ''}
       </div>
       <div class="evo-sop-detail-actions">${headActions.join('')}</div>
     </header>
@@ -1005,8 +1046,8 @@ function evoSOPDetailHTML(view) {
     ${evoSOPMetricsGridHTML(curM, prevM, primaryPref, d.latestScoreTrace || curM.deductions || [], !!view.traceOpen)}
     ${view.traceOpen ? evoSOPScoreTraceHTML(d.latestScoreTrace || curM.deductions || [], curM) : ''}
 
-    <div class="evo-sop-tabs" role="tablist" aria-label="LOOP 详情视图">
-      <button type="button" role="tab" data-evo-sop-tab="trend" aria-selected="${view.tab === 'trend'}">历史版本趋势</button>
+    <div class="evo-sop-tabs" role="tablist" aria-label="${escapeHTML(lfT("LOOP 详情视图", "LOOP detail view", "Chế độ xem chi tiết LOOP"))}">
+      <button type="button" role="tab" data-evo-sop-tab="trend" aria-selected="${view.tab === 'trend'}">${escapeHTML(lfT("历史版本趋势", "Historical version trends", "Xu hướng phiên bản lịch sử"))}</button>
       <button type="button" role="tab" data-evo-sop-tab="change" aria-selected="${view.tab === 'change'}">本次修改与问题${d.problems?.length ? `<span class="kb-count">${d.problems.length}</span>` : ''}</button>
     </div>
 
@@ -1019,7 +1060,7 @@ function evoSOPDetailHTML(view) {
 function evoSOPCalloutHTML(d) {
   if (!d.enabled) {
     return `<div class="evo-sop-callout is-muted" role="status">
-      <div><strong>已关闭此 LOOP 的自动进化</strong><p>仍会记录每次运行的消耗与评分，但不会自动生成新的优化提案。</p></div>
+      <div><strong>${escapeHTML(lfT("已关闭此 LOOP 的自动进化", "Automatic evolution disabled for this LOOP", "Đã tắt tiến hóa tự động của LOOP này"))}</strong><p>${escapeHTML(lfT("仍会记录每次运行的消耗与评分，但不会自动生成新的优化提案。", "Run consumption and scores will still be recorded, but new optimization proposals will not be generated automatically.", "Mức tiêu thụ và điểm của mỗi lượt chạy vẫn được ghi nhận, nhưng hệ thống không tự tạo đề xuất tối ưu mới."))}</p></div>
     </div>`;
   }
   const p = d.activeProposal;
@@ -1028,40 +1069,40 @@ function evoSOPCalloutHTML(d) {
     const lastAttempt = Array.isArray(p.refineHistory) && p.refineHistory.length ? p.refineHistory[p.refineHistory.length - 1] : null;
     if (p.status === 'drafting' || p.status === 'validating') {
       const s = p.summary || {};
-      const roundLabel = refineRound > 0 ? `第 ${refineRound + 1} 轮反思修正` : '正在优化中';
+      const roundLabel = refineRound > 0 ? lfT(`第 ${refineRound + 1} 轮反思修正`, `Reflection revision round ${refineRound + 1}`, `Vòng tự đánh giá và sửa đổi ${refineRound + 1}`) : lfT('正在优化中','Optimizing','Đang tối ưu');
       let detail = '';
       if (p.status === 'drafting') {
         detail = refineRound > 0
-          ? `上轮回放未通过（${lastAttempt?.verdict || '未达标'}），正在结合工具轨迹与失败原因自动生成修正稿并重新回放。`
-          : '正在结合本轮问题、工具热点轨迹与优化偏好生成修改稿，完成后将自动回放历史样本验证。';
+          ? lfT(`上轮回放未通过（${lastAttempt?.verdict || '未达标'}），正在结合工具轨迹与失败原因自动生成修正稿并重新回放。`, `Previous replay failed (${lastAttempt?.verdict || 'not passed'}); generating a revision from tool traces and failures, then replaying.`, `Lượt phát lại trước chưa đạt (${lastAttempt?.verdict || 'chưa đạt'}); đang tạo bản sửa dựa trên dấu vết công cụ và nguyên nhân thất bại, sau đó phát lại.`)
+          : lfT('正在结合本轮问题、工具热点轨迹与优化偏好生成修改稿，完成后将自动回放历史样本验证。','Generating a draft from current issues, tool traces and optimization preferences; historical samples will be replayed automatically for validation.','Đang tạo bản sửa dựa trên vấn đề vòng này, dấu vết công cụ và ưu tiên tối ưu; sau đó tự động phát lại mẫu lịch sử để xác minh.');
       } else {
         detail = refineRound > 0
-          ? `正在对第 ${refineRound + 1} 轮反思修正稿回放验证（已完成 ${s.finished || 0}/${s.total || 0} 条）。`
-          : `正在回放历史运行验证修改稿（已完成 ${s.finished || 0}/${s.total || 0} 条）。`;
+          ? lfT(`正在对第 ${refineRound + 1} 轮反思修正稿回放验证（已完成 ${s.finished || 0}/${s.total || 0} 条）。`, `Validating revision round ${refineRound + 1} by replay (${s.finished || 0}/${s.total || 0} complete).`, `Đang xác minh bản sửa vòng ${refineRound + 1} bằng phát lại (đã xong ${s.finished || 0}/${s.total || 0} mẫu).`)
+          : lfT(`正在回放历史运行验证修改稿（已完成 ${s.finished || 0}/${s.total || 0} 条）。`, `Replaying historical runs to validate the draft (${s.finished || 0}/${s.total || 0} complete).`, `Đang phát lại lượt chạy lịch sử để xác minh bản sửa (đã xong ${s.finished || 0}/${s.total || 0} mẫu).`);
       }
       return `<div class="evo-sop-callout is-info" role="status">
-        <div><strong>${roundLabel} · ${escapeHTML(p.title || '生成修改稿')}</strong><p>${escapeHTML(detail)}</p></div>
+        <div><strong data-i18n-skip>${escapeHTML(roundLabel)} · ${escapeHTML(p.title || lfT('生成修改稿','Generate draft','Tạo bản sửa đổi'))}</strong><p data-i18n-skip>${escapeHTML(detail)}</p></div>
         <div class="evo-sop-callout-actions">
-          <button type="button" class="kb-btn small" data-evo-proposal="${escapeHTML(p.id)}">查看验证进展</button>
+          <button type="button" class="kb-btn small" data-evo-proposal="${escapeHTML(p.id)}">${escapeHTML(lfT("查看验证进展", "View validation progress", "Xem tiến độ xác minh"))}</button>
         </div>
       </div>`;
     }
     if (p.status === 'pending') {
       const passed = !!p.summary?.passed && !!p.candidateContent;
-      const iterNote = refineRound > 0 ? `（经 ${refineRound + 1} 轮反思迭代达标）` : '';
-      const autoBlock = p.autoReleaseBlocked ? ` · ${p.autoReleaseBlocked}` : '';
+      const iterNote = refineRound > 0 ? lfT(`（经 ${refineRound + 1} 轮反思迭代达标）`, ` (passed after ${refineRound + 1} reflection rounds)`, ` (đạt sau ${refineRound + 1} vòng tự đánh giá)`) : '';
+      const autoBlock = p.autoReleaseBlocked ? ` · ${evoSOPReasonCopy(p.autoReleaseBlocked)}` : '';
       const msg = passed
-        ? `已完成回放验证${iterNote}（${p.summary.verdict || `修复 ${p.summary.fixed || 0} 条，无退化`}）${autoBlock}。开启灰度后将以 50% 流量对比新旧版本，发布后再进入下一轮统计。`
-        : `回放结果尚需人工核对（${p.summary?.verdict || '未达自动通过条件'}），建议先查看修改与样本细节。`;
+        ? lfT(`已完成回放验证${iterNote}（${p.summary.verdict || `修复 ${p.summary.fixed || 0} 条，无退化`}）${autoBlock}。开启灰度后将以 50% 流量对比新旧版本，发布后再进入下一轮统计。`, `Replay validation complete${iterNote} (${p.summary.verdict || `fixed ${p.summary.fixed || 0}, no regression`})${autoBlock}. Canary compares versions at 50% traffic; the next statistics round starts after release.`, `Đã xác minh qua phát lại${iterNote} (${p.summary.verdict || `đã sửa ${p.summary.fixed || 0} mục, không suy giảm`})${autoBlock}. Canary so sánh hai phiên bản với 50% lưu lượng; vòng thống kê tiếp theo bắt đầu sau khi phát hành.`)
+        : lfT(`回放结果尚需人工核对（${p.summary?.verdict || '未达自动通过条件'}），建议先查看修改与样本细节。`, `Replay results need manual review (${p.summary?.verdict || 'automatic acceptance not met'}); inspect changes and sample details first.`, `Kết quả phát lại cần rà soát thủ công (${p.summary?.verdict || 'chưa đạt điều kiện tự động thông qua'}); hãy xem thay đổi và chi tiết mẫu trước.`);
       const semHTML = p.semanticJudge?.summary
-        ? `<div class="evo-sop-semantic-ref"><span>AI 语义参考</span>${escapeHTML(p.semanticJudge.summary)}</div>`
+        ? `<div class="evo-sop-semantic-ref" data-i18n-skip><span>${escapeHTML(lfT("AI 语义参考", "AI semantic reference", "Tham chiếu ngữ nghĩa AI"))}</span>${escapeHTML(p.semanticJudge.summary)}</div>`
         : '';
       return `<div class="evo-sop-callout ${passed ? 'is-ready' : 'is-warn'}" role="status">
-        <div><strong>${passed ? '优化完成，是否开始灰度？' : '优化稿待核对'}</strong><p>${escapeHTML(msg)}</p>${semHTML}</div>
+        <div><strong>${escapeHTML(passed ? lfT('优化完成，是否开始灰度？','Optimization complete. Start canary?','Đã tối ưu xong. Bắt đầu canary?') : lfT('优化稿待核对','Optimization draft awaiting review','Bản tối ưu chờ rà soát'))}</strong><p data-i18n-skip>${escapeHTML(msg)}</p>${semHTML}</div>
         <div class="evo-sop-callout-actions">
-          ${p.autoReleaseBlocked ? `<button type="button" class="kb-btn quiet small" data-evo-sop-assert-open="${escapeHTML(d.workflowId)}">去配 1 句验收</button>` : ''}
-          <button type="button" class="kb-btn quiet small" data-evo-sop-tab="change">看本次修改</button>
-          ${passed ? `<button type="button" class="kb-btn primary small" data-evo-sop-start-gray="${escapeHTML(p.id)}">开始灰度</button>` : `<button type="button" class="kb-btn small" data-evo-proposal="${escapeHTML(p.id)}">核对样本</button>`}
+          ${p.autoReleaseBlocked ? `<button type="button" class="kb-btn quiet small" data-evo-sop-assert-open="${escapeHTML(d.workflowId)}">${escapeHTML(lfT("去配 1 句验收", "Configure one-sentence acceptance", "Cấu hình nghiệm thu bằng một câu"))}</button>` : ''}
+          <button type="button" class="kb-btn quiet small" data-evo-sop-tab="change">${escapeHTML(lfT("看本次修改", "View this change", "Xem thay đổi lần này"))}</button>
+          ${passed ? `<button type="button" class="kb-btn primary small" data-evo-sop-start-gray="${escapeHTML(p.id)}">开始灰度</button>` : `<button type="button" class="kb-btn small" data-evo-proposal="${escapeHTML(p.id)}">${escapeHTML(lfT("核对样本", "Review samples", "Rà soát mẫu"))}</button>`}
         </div>
       </div>`;
     }
@@ -1075,35 +1116,35 @@ function evoSOPCalloutHTML(d) {
     const ready = c.status === 'passed';
     return `<div class="evo-sop-callout is-gray" role="status">
       <div>
-        <strong>正在灰度验证（${c.percent || 50}% 流量 · 候选 ${escapeHTML(nextVer)}）</strong>
-        <p>对照组 ${ctrlRuns} 次 · 候选组 ${candRuns} 次（目标每组 ≥${c.minRuns || 5} 次）${c.verdict ? ` · ${escapeHTML(c.verdict)}` : ''}。${ready ? '点击发布后生效并开启下一轮统计。' : '达到通过条件后可全量发布并开启下一轮统计。'}</p>
+        <strong data-i18n-skip>${escapeHTML(lfT(`正在灰度验证（${c.percent || 50}% 流量 · 候选 ${nextVer}）`, `Canary validation (${c.percent || 50}% traffic · candidate ${nextVer})`, `Đang xác minh canary (${c.percent || 50}% lưu lượng · ứng viên ${nextVer})`))}</strong>
+        <p data-i18n-skip>${escapeHTML(lfT(`对照组 ${ctrlRuns} 次 · 候选组 ${candRuns} 次（目标每组 ≥${c.minRuns || 5} 次）`, `Control ${ctrlRuns} runs · candidate ${candRuns} runs (target ≥${c.minRuns || 5} per group)`, `Nhóm đối chứng ${ctrlRuns} lượt · nhóm ứng viên ${candRuns} lượt (mục tiêu ≥${c.minRuns || 5} lượt mỗi nhóm)`))}${c.verdict ? ` · ${escapeHTML(c.verdict)}` : ''}${escapeHTML(ready ? lfT('。点击发布后生效并开启下一轮统计。','. Publish to activate and start the next statistics round.','. Phát hành để có hiệu lực và bắt đầu vòng thống kê tiếp theo.') : lfT('。达到通过条件后可全量发布并开启下一轮统计。','. Once acceptance conditions are met, release to all traffic and start the next statistics round.','. Khi đạt điều kiện nghiệm thu, phát hành cho toàn bộ lưu lượng và bắt đầu vòng thống kê tiếp theo.'))}</p>
       </div>
       <div class="evo-sop-callout-actions">
         <button type="button" class="kb-btn quiet small" data-evo-sop-stop-gray="${escapeHTML(p.id)}">停止灰度</button>
-        <button type="button" class="kb-btn primary small" data-evo-sop-publish="${escapeHTML(p.id)}" data-next-ver="${escapeHTML(nextVer)}" data-ready="${ready ? '1' : '0'}"${ready ? '' : ' disabled title="灰度尚未达到通过条件（每组需满足最低运行数且判定通过）"'}>发布 ${escapeHTML(nextVer)}</button>
+        <button type="button" class="kb-btn primary small" data-evo-sop-publish="${escapeHTML(p.id)}" data-next-ver="${escapeHTML(nextVer)}" data-ready="${ready ? '1' : '0'}"${ready ? '' : ' disabled title="灰度尚未达到通过条件（每组需满足最低运行数且判定通过）"'}>${escapeHTML(lfT(`发布 ${nextVer}`, `Publish ${nextVer}`, `Phát hành ${nextVer}`))}</button>
       </div>
     </div>`;
   }
   if (d.stage === 'sleeping') {
     const until = d.sleepingUntil ? new Date(d.sleepingUntil).toLocaleString() : '';
-    const detail = d.sleepReason || `连续 ${Number(d.consecutiveNoGain) || 3} 次优化未产生有效收益，已自动休眠。`;
+    const detail = evoSOPReasonCopy(d.sleepReason) || lfT(`连续 ${Number(d.consecutiveNoGain) || 3} 次优化未产生有效收益，已自动休眠。`, `No effective improvement after ${Number(d.consecutiveNoGain) || 3} consecutive optimizations; automatically paused.`, `Không cải thiện hiệu quả sau ${Number(d.consecutiveNoGain) || 3} lần tối ưu liên tiếp; đã tự động tạm nghỉ.`);
     return `<div class="evo-sop-callout is-warn" role="status">
-      <div><strong>自动进化休眠中${until ? `（预计 ${escapeHTML(until)} 自动恢复）` : ''}</strong><p>${escapeHTML(detail)}</p></div>
+      <div><strong>${escapeHTML(lfT('自动进化休眠中','Automatic evolution paused','Tiến hóa tự động đang tạm nghỉ'))}${until ? escapeHTML(lfT(`（预计 ${until} 自动恢复）`, ` (expected to resume at ${until})`, ` (dự kiến tự động tiếp tục lúc ${until})`)) : ''}</strong><p data-i18n-skip>${escapeHTML(detail)}</p></div>
       <div class="evo-sop-callout-actions">
-        <button type="button" class="kb-btn primary small" data-evo-sop-wake="${escapeHTML(d.workflowId)}">重新开启自动进化</button>
+        <button type="button" class="kb-btn primary small" data-evo-sop-wake="${escapeHTML(d.workflowId)}">${escapeHTML(lfT("重新开启自动进化", "Re-enable automatic evolution", "Bật lại tiến hóa tự động"))}</button>
       </div>
     </div>`;
   }
   if (d.stage === 'monitor') {
     const last = d.lastProposal;
     if (last?.status === 'failed') {
-      const refineSuffix = (Number(last.refineRound) || 0) > 0 ? `（已自动反思修正 ${Number(last.refineRound)} 轮仍未达标）` : '';
-      const reason = (last.error || last.summary?.verdict || '优化生成或回放未通过') + refineSuffix;
+      const refineSuffix = (Number(last.refineRound) || 0) > 0 ? lfT(`（已自动反思修正 ${Number(last.refineRound)} 轮仍未达标）`, ` (still not passed after ${Number(last.refineRound)} automatic reflection rounds)`, ` (vẫn chưa đạt sau ${Number(last.refineRound)} vòng tự đánh giá và sửa đổi)`) : '';
+      const reason = (last.error || last.summary?.verdict || lfT('优化生成或回放未通过','Optimization drafting or replay did not pass','Tạo bản tối ưu hoặc phát lại chưa đạt')) + refineSuffix;
       return `<div class="evo-sop-callout is-warn" role="status">
-        <div><strong>上次优化未通过</strong><p>${escapeHTML(reason)}</p></div>
+        <div><strong>${escapeHTML(lfT("上次优化未通过", "Previous optimization did not pass", "Lần tối ưu trước chưa đạt"))}</strong><p data-i18n-skip>${escapeHTML(reason)}</p></div>
         <div class="evo-sop-callout-actions">
-          ${last.id ? `<button type="button" class="kb-btn quiet small" data-evo-proposal="${escapeHTML(last.id)}">查看失败详情</button>` : ''}
-          <button type="button" class="kb-btn primary small" data-evo-sop-optimize="${escapeHTML(d.workflowId)}">重试优化</button>
+          ${last.id ? `<button type="button" class="kb-btn quiet small" data-evo-proposal="${escapeHTML(last.id)}">${escapeHTML(lfT("查看失败详情", "View failure details", "Xem chi tiết thất bại"))}</button>` : ''}
+          <button type="button" class="kb-btn primary small" data-evo-sop-optimize="${escapeHTML(d.workflowId)}">${escapeHTML(lfT("重试优化", "Retry optimization", "Thử tối ưu lại"))}</button>
         </div>
       </div>`;
     }
@@ -1122,66 +1163,112 @@ function evoSOPCalloutHTML(d) {
     if (pending >= batchSize) {
       if (d.autoBlockReason) {
         return `<div class="evo-sop-callout is-warn" role="status">
-          <div><strong>本轮已达触发阈值（${pending}/${batchSize} 次），但后台未自动启动</strong><p>${escapeHTML(d.autoBlockReason)}</p></div>
+          <div><strong>${escapeHTML(lfT(`本轮已达触发阈值（${pending}/${batchSize} 次），但后台未自动启动`, `Trigger threshold reached (${pending}/${batchSize} runs), but background optimization has not started`, `Đã đạt ngưỡng kích hoạt (${pending}/${batchSize} lượt), nhưng tối ưu trong nền chưa bắt đầu`))}</strong><p data-i18n-skip>${escapeHTML(evoSOPReasonCopy(d.autoBlockReason))}</p></div>
           <div class="evo-sop-callout-actions">${optBtn}</div>
         </div>`;
       }
       return `<div class="evo-sop-callout is-ready" role="status">
-        <div><strong>本轮已达触发阈值（${pending}/${batchSize} 次）</strong><p>系统将在后台自动发起优化（约 30 秒内扫描触发）；也可点击右侧按钮立即启动。</p></div>
+        <div><strong>${escapeHTML(lfT(`本轮已达触发阈值（${pending}/${batchSize} 次）`, `Trigger threshold reached (${pending}/${batchSize} runs)`, `Đã đạt ngưỡng kích hoạt (${pending}/${batchSize} lượt)`))}</strong><p>${escapeHTML(lfT("系统将在后台自动发起优化（约 30 秒内扫描触发）；也可点击右侧按钮立即启动。", "The system will launch optimization in the background (scan triggers within about 30 seconds); you can also start immediately using the button on the right.", "Hệ thống sẽ tự bắt đầu tối ưu trong nền (quét và kích hoạt trong khoảng 30 giây); bạn cũng có thể bấm nút bên phải để bắt đầu ngay."))}</p></div>
         <div class="evo-sop-callout-actions">${optBtn}</div>
       </div>`;
     }
     if (totalRuns >= batchSize && pending < batchSize) {
       return `<div class="evo-sop-callout is-muted" role="status">
-        <div><strong>本轮待积累新运行（${pending}/${batchSize} 次）</strong><p>此前已有结束的提案，新运行累计达到 ${batchSize} 次后将自动进入优化，也可直接手动发起。</p></div>
+        <div><strong>${escapeHTML(lfT(`本轮待积累新运行（${pending}/${batchSize} 次）`, `Waiting for new runs this round (${pending}/${batchSize})`, `Đang chờ thêm lượt chạy vòng này (${pending}/${batchSize})`))}</strong><p>${escapeHTML(lfT(`此前已有结束的提案，新运行累计达到 ${batchSize} 次后将自动进入优化，也可直接手动发起。`, `A previous proposal has completed. Optimization starts automatically after ${batchSize} new runs; you can also start it manually.`, `Đề xuất trước đã kết thúc. Tối ưu tự bắt đầu sau ${batchSize} lượt chạy mới; bạn cũng có thể bắt đầu thủ công.`))}</p></div>
       </div>`;
     }
   }
   return '';
 }
 
+// Translate deterministic scorer.go reasons at display time; captures may
+// contain user-owned names, artifact paths or raw tool diagnostics.
+function evoSOPDeductionCopy(d) {
+  const value = d.reason || d.label || '';
+  if (window.lfLang?.() === 'zh') return value;
+  let m;
+  const t = (en,vi) => lfT(value,en,vi);
+  if ((m = value.match(/^运行终态为 (.+)，扣 (\d+) 分$/s))) {
+    return t(`Run final status: ${m[1]}; deduct ${m[2]} pts`,`Trạng thái kết thúc: ${m[1]}; trừ ${m[2]} điểm`);
+  }
+  if ((m = value.match(/^节点「(.+)」(返工|重试) (\d+) 次，扣 (\d+) 分$/s))) {
+    return t(`Node “${m[1]}”: ${m[2]==='返工'?'rework':'retry'} ${m[3]} times; deduct ${m[4]} pts`,`Node “${m[1]}”: ${m[2]==='返工'?'làm lại':'thử lại'} ${m[3]} lần; trừ ${m[4]} điểm`);
+  }
+  if ((m = value.match(/^(耗时|工具调用|Token) (\d+(?:\.\d+)?[skM]?)(?: 次)?（较基线 (\d+(?:\.\d+)?[skM]?)(?: 次)? ?(降|增) (\d+)%），(加|扣) (\d+) 分$/))) {
+    const en=m[1]==='耗时'?'Duration':m[1]==='工具调用'?'Tool calls':'Token';
+    const vi=m[1]==='耗时'?'Thời gian':m[1]==='工具调用'?'Số lần gọi công cụ':'Token';
+    return t(`${en}: ${m[2]} (baseline ${m[3]}, ${m[4]==='降'?'down':'up'} ${m[5]}%); ${m[6]==='加'?'add':'deduct'} ${m[7]} pts`,`${vi}: ${m[2]} (baseline ${m[3]}, ${m[4]==='降'?'giảm':'tăng'} ${m[5]}%); ${m[6]==='加'?'cộng':'trừ'} ${m[7]} điểm`);
+  }
+  if ((m = value.match(/^(重复工具调用|工具调用失败) (\d+) 次，扣 (\d+) 分$/))) {
+    return t(`${m[1]==='重复工具调用'?'Duplicate tool calls':'Failed tool calls'}: ${m[2]}; deduct ${m[3]} pts`,`${m[1]==='重复工具调用'?'Gọi công cụ lặp lại':'Gọi công cụ thất bại'} ${m[2]} lần; trừ ${m[3]} điểm`);
+  }
+  if ((m = value.match(/^(重复工具调用|工具失败)（(.+)），扣 (\d+) 分$/s))) {
+    return t(`${m[1]==='重复工具调用'?'Duplicate tool call':'Tool failure'} (${m[2]}); deduct ${m[3]} pts`,`${m[1]==='重复工具调用'?'Gọi công cụ lặp lại':'Công cụ thất bại'} (${m[2]}); trừ ${m[3]} điểm`);
+  }
+  if ((m = value.match(/^节点「(.+)」门禁结论为 (fail|rework)，扣 (\d+) 分$/s))) {
+    return t(`Node “${m[1]}”: gate result ${m[2]}; deduct ${m[3]} pts`,`Node “${m[1]}”: kết quả kiểm soát ${m[2]}; trừ ${m[3]} điểm`);
+  }
+  if ((m = value.match(/^相同错误重复 (\d+) 次（(.+)），扣 (\d+) 分$/s))) {
+    return t(`Same error repeated ${m[1]} times (${m[2]}); deduct ${m[3]} pts`,`Lỗi giống nhau lặp lại ${m[1]} lần (${m[2]}); trừ ${m[3]} điểm`);
+  }
+  if ((m = value.match(/^缺少声明产物 (.+)，扣 (\d+) 分$/s))) {
+    return t(`Missing declared artifacts: ${m[1]}; deduct ${m[2]} pts`,`Thiếu artifact đã khai báo: ${m[1]}; trừ ${m[2]} điểm`);
+  }
+  if (!d.reason) {
+    const labels = {
+      '运行失败':['Run failed','Lượt chạy thất bại'], '返工':['Rework','Làm lại'], '重试':['Retry','Thử lại'],
+      '提速':['Speedup','Tăng tốc'], '变慢':['Slowdown','Chậm hơn'], '少工具':['Fewer tool calls','Ít lượt gọi công cụ hơn'],
+      '多工具':['More tool calls','Nhiều lượt gọi công cụ hơn'], '重复调用':['Duplicate calls','Gọi lặp lại'], '工具报错':['Tool error','Lỗi công cụ'],
+      '省 Token':['Fewer tokens','Tiết kiệm token'], '耗 Token':['More tokens','Tốn token'], '门禁未过':['Gate not passed','Không đạt kiểm soát'],
+      '重复错误':['Repeated errors','Lỗi lặp lại'], '缺产物':['Missing artifacts','Thiếu artifact'],
+    };
+    if (Object.hasOwn(labels,value)) return lfT(value,...labels[value]);
+  }
+  return value;
+}
+
 function evoSOPScoreTraceHTML(deductions, cur) {
   const list = Array.isArray(deductions) ? deductions : [];
   const headMeta = cur?.baselineReady && cur?.baselineScore
-    ? `规则 ${cur.scorerVersion || 'v1.0'} · 相对冻结基线 ${cur.baselineScore} 分`
-    : `规则 ${cur?.scorerVersion || 'v1.0'} · 基线积累中`;
-  return `<section class="evo-sop-trace-strip" aria-label="过程分事件溯源">
+    ? lfT(`规则 ${cur.scorerVersion || 'v1.0'} · 相对冻结基线 ${cur.baselineScore} 分`, `Rules ${cur.scorerVersion || 'v1.0'} · Frozen baseline ${cur.baselineScore} pts`, `Quy tắc ${cur.scorerVersion || 'v1.0'} · Baseline cố định ${cur.baselineScore} điểm`)
+    : lfT(`规则 ${cur?.scorerVersion || 'v1.0'} · 基线积累中`, `Rules ${cur?.scorerVersion || 'v1.0'} · Building baseline`, `Quy tắc ${cur?.scorerVersion || 'v1.0'} · Đang tích lũy baseline`);
+  return `<section class="evo-sop-trace-strip" aria-label="${escapeHTML(lfT("过程分事件溯源", "Process score event trace", "Truy vết sự kiện tính điểm quy trình"))}">
     <div class="evo-sop-trace-head">
-      <b>过程分事件溯源</b>
+      <b>${escapeHTML(lfT("过程分事件溯源", "Process score event trace", "Truy vết sự kiện tính điểm quy trình"))}</b>
       <span class="mono">${escapeHTML(headMeta)}</span>
     </div>
     ${list.length
       ? `<div class="evo-sop-trace-chips">${list.map(d => {
           const sign = d.delta > 0 ? '+' : '';
           const tone = d.delta > 0 ? 'is-pos' : d.delta < 0 ? 'is-neg' : '';
-          return `<span class="evo-sop-trace-chip ${tone}" title="${escapeHTML(d.eventRef || '')}"><b>${sign}${d.delta} 分</b><span>${escapeHTML(d.reason || d.label)}</span></span>`;
+          return `<span class="evo-sop-trace-chip ${tone}" data-i18n-skip title="${escapeHTML(d.eventRef || '')}"><b>${escapeHTML(lfT(`${sign}${d.delta} 分`, `${sign}${d.delta} pts`, `${sign}${d.delta} điểm`))}</b><span data-i18n-skip>${escapeHTML(evoSOPDeductionCopy(d))}</span></span>`;
         }).join('')}</div>`
-      : '<p class="evo-sop-trace-empty">最近一次运行与冻结基线持平，无明显加减分事件。</p>'}
+      : ('<p class="evo-sop-trace-empty">' + escapeHTML(lfT("最近一次运行与冻结基线持平，无明显加减分事件。", "The most recent run matches the frozen baseline, with no significant score adjustments.", "Lượt chạy gần nhất bằng baseline đã đóng băng, không có sự kiện tăng hoặc giảm điểm đáng kể.")) + '</p>')}
   </section>`;
 }
 
 function evoSOPMetricsGridHTML(cur, prev, primaryPref = '', deductions = [], traceOpen = false) {
   const runs = cur.runs || 0;
   const hasTrace = Array.isArray(deductions) && deductions.length > 0;
-  let scoreNote = '完成至少 1 次运行后自动计算';
+  let scoreNote = lfT('完成至少 1 次运行后自动计算','Calculated after at least 1 completed run','Tự tính sau khi hoàn thành ít nhất 1 lượt chạy');
   if (runs > 0) {
     if (cur.scoreSource === 'process_v1') {
-      const baseTxt = cur.baselineReady && cur.baselineScore ? `基线 ${cur.baselineScore}` : '基线积累中';
-      scoreNote = `纯规则 ${cur.scorerVersion || 'v1.0'} · ${baseTxt}`;
+      const baseTxt = cur.baselineReady && cur.baselineScore ? lfT(`基线 ${cur.baselineScore}`,`Baseline ${cur.baselineScore}`,`Baseline ${cur.baselineScore}`) : lfT('基线积累中','Building baseline','Đang tích lũy baseline');
+      scoreNote = lfT(`纯规则 ${cur.scorerVersion || 'v1.0'} · ${baseTxt}`,`Rules only ${cur.scorerVersion || 'v1.0'} · ${baseTxt}`,`Chỉ dùng quy tắc ${cur.scorerVersion || 'v1.0'} · ${baseTxt}`);
     } else if (cur.scoreSource === 'eval') {
-      scoreNote = `近 ${cur.scoredRuns || runs} 次运行评测均分`;
+      scoreNote = lfT(`近 ${cur.scoredRuns || runs} 次运行评测均分`,`Average evaluation score over last ${cur.scoredRuns || runs} runs`,`Điểm đánh giá trung bình của ${cur.scoredRuns || runs} lượt chạy gần nhất`);
     } else {
-      scoreNote = '结果稳定性 65 分 + Token/工具/耗时连续效率 35 分';
+      scoreNote = lfT('结果稳定性 65 分 + Token/工具/耗时连续效率 35 分','Result stability 65 pts + token/tool/time efficiency 35 pts','Độ ổn định kết quả 65 điểm + hiệu quả token/công cụ/thời gian 35 điểm');
     }
   }
   const traceBtn = runs > 0 && cur.scoreSource === 'process_v1' && hasTrace
-    ? ` <button type="button" class="evo-sop-link-btn" data-evo-sop-trace-toggle aria-expanded="${traceOpen}">${traceOpen ? '收起溯源' : '看扣分'}</button>`
+    ? ` <button type="button" class="evo-sop-link-btn" data-evo-sop-trace-toggle aria-expanded="${traceOpen}">${traceOpen ? lfT('收起溯源','Collapse trace','Thu gọn truy vết') : lfT('看扣分','View deductions','Xem điểm trừ')}</button>`
     : '';
   const cards = [
     {
       key: 'score',
       primary: true,
-      label: 'LOOP 评分',
+      label: lfT('LOOP 评分','LOOP score','Điểm LOOP'),
       value: cur.score != null ? `${cur.score}` : '—',
       unit: cur.score != null ? '/ 100' : '',
       delta: evoSOPDeltaHTML(evoSOPMetricValue(cur, 'score'), evoSOPMetricValue(prev, 'score'), true, d => lfT(`${d > 0 ? '+' : ''}${Math.round(d)} 分`, `${d > 0 ? '+' : ''}${Math.round(d)} pts`, `${d > 0 ? '+' : ''}${Math.round(d)} điểm`)),
@@ -1190,39 +1277,39 @@ function evoSOPMetricsGridHTML(cur, prev, primaryPref = '', deductions = [], tra
     },
     {
       key: 'tokens',
-      label: '平均 Token',
+      label: lfT('平均 Token','Average tokens','Token trung bình'),
       value: evoSOPFormatTokens(cur.avgTokens),
       delta: evoSOPDeltaHTML(evoSOPMetricValue(cur, 'tokens'), evoSOPMetricValue(prev, 'tokens'), false),
-      note: runs > 0 ? `近 ${runs} 次总计 ${evoSOPFormatTokens(cur.totalTokens)} ÷ ${runs}` : '暂无 Token 记录',
+      note: runs > 0 ? lfT(`近 ${runs} 次总计 ${evoSOPFormatTokens(cur.totalTokens)} ÷ ${runs}`,`Last ${runs} runs: ${evoSOPFormatTokens(cur.totalTokens)} ÷ ${runs}`,`${runs} lượt gần nhất: ${evoSOPFormatTokens(cur.totalTokens)} ÷ ${runs}`) : lfT('暂无 Token 记录','No token records','Chưa có dữ liệu token'),
     },
     {
       key: 'tools',
-      label: '平均工具调用',
+      label: lfT('平均工具调用','Average tool calls','Số lần gọi công cụ trung bình'),
       value: runs > 0 ? `${evoSOPNum(cur.avgTools, 1)}` : '—',
-      unit: runs > 0 ? '次' : '',
+      unit: runs > 0 ? lfT('次','calls','lần') : '',
       delta: evoSOPDeltaHTML(evoSOPMetricValue(cur, 'tools'), evoSOPMetricValue(prev, 'tools'), false),
-      note: runs > 0 ? `近 ${runs} 次累计 ${cur.totalTools || 0} 次 ÷ ${runs}` : '暂无工具调用记录',
+      note: runs > 0 ? lfT(`近 ${runs} 次累计 ${cur.totalTools || 0} 次 ÷ ${runs}`,`Last ${runs} runs: ${cur.totalTools || 0} calls ÷ ${runs}`,`${runs} lượt gần nhất: ${cur.totalTools || 0} lần ÷ ${runs}`) : lfT('暂无工具调用记录','No tool call records','Chưa có dữ liệu gọi công cụ'),
     },
     {
       key: 'duration',
-      label: '平均执行耗时',
+      label: lfT('平均执行耗时','Average execution duration','Thời gian thực thi trung bình'),
       value: evoSOPFormatSec(cur.avgDuration),
       delta: evoSOPDeltaHTML(evoSOPMetricValue(cur, 'duration'), evoSOPMetricValue(prev, 'duration'), false),
-      note: runs > 0 ? `近 ${runs} 次有效执行耗时均值` : '暂无耗时记录',
+      note: runs > 0 ? lfT(`近 ${runs} 次有效执行耗时均值`,`Average valid execution duration for last ${runs} runs`,`Thời gian thực thi hợp lệ trung bình của ${runs} lượt gần nhất`) : lfT('暂无耗时记录','No duration records','Chưa có dữ liệu thời gian'),
     },
     {
       key: 'clean',
-      label: '一次成功率',
+      label: lfT('一次成功率','First-pass success rate','Tỷ lệ thành công ngay lần đầu'),
       value: runs > 0 ? `${Math.round((cur.cleanRate || 0) * 100)}%` : '—',
       delta: evoSOPDeltaHTML(evoSOPMetricValue(cur, 'clean'), evoSOPMetricValue(prev, 'clean'), true, d => `${d > 0 ? '+' : ''}${Math.round(d * 100)}pp`),
-      note: runs > 0 ? `无返工一次成功 ${cur.cleanCount || 0}/${runs} 次` : '暂无终态运行记录',
+      note: runs > 0 ? lfT(`无返工一次成功 ${cur.cleanCount || 0}/${runs} 次`,`First-pass success without rework: ${cur.cleanCount || 0}/${runs} runs`,`Thành công ngay lần đầu, không làm lại: ${cur.cleanCount || 0}/${runs} lượt`) : lfT('暂无终态运行记录','No completed run records','Chưa có lượt chạy kết thúc'),
     },
   ];
-  return `<div class="evo-sop-kpi-grid" aria-label="核心指标">${cards.map(c => {
+  return `<div class="evo-sop-kpi-grid" aria-label="${escapeHTML(lfT("核心指标", "Key metrics", "Chỉ số chính"))}">${cards.map(c => {
     const isP1Target = !!primaryPref && c.key === primaryPref;
     return `
     <article class="evo-sop-kpi${c.primary ? ' is-primary' : ''}${isP1Target ? ' is-p1-target' : ''}">
-      <div class="evo-sop-kpi-top"><span class="evo-sop-kpi-label">${c.label}${isP1Target ? '<em class="evo-sop-kpi-p1">P1 主目标</em>' : ''}</span>${c.delta || ''}</div>
+      <div class="evo-sop-kpi-top"><span class="evo-sop-kpi-label">${c.label}${isP1Target ? `<em class="evo-sop-kpi-p1">${escapeHTML(lfT('P1 主目标','P1 primary goal','P1 mục tiêu chính'))}</em>` : ''}</span>${c.delta || ''}</div>
       <div class="evo-sop-kpi-val"><b>${escapeHTML(c.value)}</b>${c.unit ? `<small>${escapeHTML(c.unit)}</small>` : ''}</div>
       <p class="evo-sop-kpi-note">${escapeHTML(c.note)}${c.extraHTML || ''}</p>
     </article>`;
@@ -1236,28 +1323,28 @@ function evoSOPTrendTabHTML(view, d) {
   const scope = view.scope === 'gray' ? 'gray' : 'versions';
   return `<div class="evo-sop-trend-wrap">
     <div class="evo-sop-trend-controls">
-      <div class="evo-sop-seg" role="group" aria-label="趋势数据范围">
-        <button type="button" data-evo-sop-scope="versions" aria-pressed="${scope === 'versions'}">历史正式版本</button>
+      <div class="evo-sop-seg" role="group" aria-label="${escapeHTML(lfT("趋势数据范围", "Trend data range", "Phạm vi dữ liệu xu hướng"))}">
+        <button type="button" data-evo-sop-scope="versions" aria-pressed="${scope === 'versions'}">${escapeHTML(lfT("历史正式版本", "Historical production versions", "Các phiên bản chính thức trước đây"))}</button>
         <button type="button" data-evo-sop-scope="gray" aria-pressed="${scope === 'gray'}">近几次灰度数据${grayCount ? `<span>${grayCount}</span>` : ''}</button>
       </div>
-      <div class="evo-sop-seg" role="group" aria-label="选择趋势指标">
+      <div class="evo-sop-seg" role="group" aria-label="${escapeHTML(lfT("选择趋势指标", "Select trend metric", "Chọn chỉ số xu hướng"))}">
         ${EVO_SOP_METRICS.map(m => `<button type="button" data-evo-sop-metric="${m.key}" aria-pressed="${view.metric === m.key}">${m.label}</button>`).join('')}
       </div>
     </div>
 
     <div class="evo-sop-chart-box">
-      <canvas id="evoSopTrendCanvas" height="220" aria-label="LOOP 核心指标趋势图"></canvas>
+      <canvas id="evoSopTrendCanvas" height="220" aria-label="${escapeHTML(lfT("LOOP 核心指标趋势图", "LOOP key metrics trend chart", "Biểu đồ xu hướng chỉ số chính LOOP"))}"></canvas>
       <div id="evoSopChartEmpty" class="evo-sop-chart-empty" hidden></div>
     </div>
 
     ${scope === 'versions' ? evoSOPVersionsTableHTML(d.versions || [], d.assets || []) : evoSOPGrayTableHTML(d.grayRounds || [], view.expandedGray)}
 
     <details class="evo-sop-method">
-      <summary>指标与三层衡量器是怎么算出来的？</summary>
+      <summary>${escapeHTML(lfT("指标与三层衡量器是怎么算出来的？", "How are the metrics and three evaluation layers calculated?", "Các chỉ số và ba lớp đánh giá được tính như thế nào?"))}</summary>
       <ul>
-        <li><b>L1 过程分（纯规则 0–100 · v1.0）</b>：直接由运行数据计算 6 维（返工重试、耗时、重复/失败工具调用、Token、重复错误、产物完整），相对本 LOOP 自己的冻结基线加减分，同一次运行永远得同一分，且每笔加减分均可溯源到具体事件；AI 评测结果永不覆盖主评分曲线。</li>
-        <li><b>L2 结果验收（硬门槛 · 可选）</b>：点击右上角「结果验收」可用一句话生成确定性规则并用历史样本回测。断言未通过的候选版本直接淘汰；未配置任何验收规则的 LOOP 仅支持人工确认发布，不允许自动发布。</li>
-        <li><b>L3 语义质量（AI 换序双评 · 仅参考）</b>：仅在过程分接近时以固定低温 + 是/否清单进行 A/B 换序双评，两次一致才展示为旁栏参考，不单独决定发布。</li>
+        <li><b>${escapeHTML(lfT("L1 过程分（纯规则 0–100 · v1.0）", "L1 process score (rule-based 0–100 · v1.0)", "L1 điểm quy trình (theo quy tắc 0–100 · v1.0)"))}</b>${escapeHTML(lfT("：直接由运行数据计算 6 维（返工重试、耗时、重复/失败工具调用、Token、重复错误、产物完整），相对本 LOOP 自己的冻结基线加减分，同一次运行永远得同一分，且每笔加减分均可溯源到具体事件；AI 评测结果永不覆盖主评分曲线。", ": Calculated directly from run data in six dimensions (rework/retries, duration, repeated/failed tool calls, tokens, repeated errors, artifact completeness), adjusting against the LOOP's frozen baseline. The same run always gets the same score, and each adjustment is traceable to an event; AI evaluations never override the main score curve.", ": Tính trực tiếp từ dữ liệu lượt chạy theo sáu khía cạnh (làm lại/thử lại, thời lượng, lượt gọi công cụ lặp/thất bại, token, lỗi lặp, độ đầy đủ của sản phẩm), cộng hoặc trừ điểm so với baseline đã đóng băng của LOOP. Cùng một lượt chạy luôn có cùng điểm và mỗi lần điều chỉnh đều truy vết được đến sự kiện cụ thể; đánh giá AI không ghi đè đường điểm chính."))}</li>
+        <li><b>${escapeHTML(lfT("L2 结果验收（硬门槛 · 可选）", "L2 result acceptance (hard gate · optional)", "L2 nghiệm thu kết quả (điều kiện bắt buộc · tùy chọn)"))}</b>${escapeHTML(lfT("：点击右上角「结果验收」可用一句话生成确定性规则并用历史样本回测。断言未通过的候选版本直接淘汰；未配置任何验收规则的 LOOP 仅支持人工确认发布，不允许自动发布。", ": Select Result acceptance at the top right to create deterministic rules in one sentence and backtest using historical samples. Candidates failing assertions are rejected; LOOPs with no acceptance rules require manual confirmation for publishing.", ": Chọn Nghiệm thu kết quả ở góc trên bên phải để tạo quy tắc xác định bằng một câu và kiểm thử lại bằng mẫu lịch sử. Phiên bản ứng viên không đạt assertion bị loại; LOOP không cấu hình quy tắc nghiệm thu chỉ được phát hành khi xác nhận thủ công."))}</li>
+        <li><b>${escapeHTML(lfT("L3 语义质量（AI 换序双评 · 仅参考）", "L3 semantic quality (AI double evaluation in reversed order · reference only)", "L3 chất lượng ngữ nghĩa (AI đánh giá hai lần với thứ tự đảo ngược · chỉ tham khảo)"))}</b>${escapeHTML(lfT("：仅在过程分接近时以固定低温 + 是/否清单进行 A/B 换序双评，两次一致才展示为旁栏参考，不单独决定发布。", ": Only when process scores are close, run A/B evaluations in reversed order using a fixed low temperature and a yes/no checklist. Show a reference in the sidebar only when both agree; this does not independently decide release.", ": Chỉ khi điểm quy trình gần nhau, đánh giá A/B hai lần với thứ tự đảo ngược, temperature thấp cố định và checklist có/không. Chỉ hiển thị tham chiếu bên cạnh khi hai kết quả nhất trí; không dùng riêng kết quả này để quyết định phát hành."))}</li>
       </ul>
     </details>
   </div>`;
@@ -1272,7 +1359,7 @@ function evoSOPSourceBadge(source) {
 }
 
 function evoSOPVersionsTableHTML(versions, assets = []) {
-  if (!versions.length) return '<div class="kb-empty">暂无历史版本数据</div>';
+  if (!versions.length) return ('<div class="kb-empty">' + escapeHTML(lfT("暂无历史版本数据", "No historical version data", "Chưa có dữ liệu phiên bản lịch sử")) + '</div>');
   const primaryAsset = assets[0] || null;
   const assetByKey = Object.fromEntries((assets || []).map(a => [`${a.kind}:${a.id}`, a]));
   const hasActions = !!primaryAsset || versions.some(v => v.rollbackVersion > 0 && v.assetKind && v.assetId);
@@ -1304,14 +1391,14 @@ function evoSOPVersionsTableHTML(versions, assets = []) {
     </tr>`;
   }).join('');
   return `<div class="evo-sop-table-wrap"><table class="evo-sop-data-table">
-    <thead><tr><th>版本</th><th class="num">统计运行数</th><th class="num">LOOP 评分</th><th class="num">平均 Token</th><th class="num">平均工具调用</th><th class="num">平均耗时</th><th class="num">一次成功率</th>${hasActions ? '<th class="num">版本回滚</th>' : ''}</tr></thead>
+    <thead><tr><th>版本</th><th class="num">${escapeHTML(lfT("统计运行数", "Run count", "Số lượt chạy thống kê"))}</th><th class="num">LOOP 评分</th><th class="num">平均 Token</th><th class="num">平均工具调用</th><th class="num">平均耗时</th><th class="num">一次成功率</th>${hasActions ? ('<th class="num">' + escapeHTML(lfT("版本回滚", "Version rollback", "Rollback phiên bản")) + '</th>') : ''}</tr></thead>
     <tbody>${rows}</tbody>
   </table></div>`;
 }
 
 function evoSOPGrayTableHTML(rounds, expandedId) {
   if (!rounds.length) {
-    return '<div class="kb-empty">暂无灰度轮次数据。优化完成后点击「开始灰度」，系统将在此持续记录旧版与候选版的对比数据。</div>';
+    return ('<div class="kb-empty">' + escapeHTML(lfT("暂无灰度轮次数据。优化完成后点击「开始灰度」，系统将在此持续记录旧版与候选版的对比数据。", "No canary round data. After optimization, select Start canary; the system will continuously record comparison data for the old and candidate versions here.", "Chưa có dữ liệu các vòng canary. Khi tối ưu hoàn tất, chọn Bắt đầu canary; hệ thống sẽ liên tục ghi dữ liệu so sánh phiên bản cũ và bản ứng viên tại đây.")) + '</div>');
   }
   const statusLabel = { running: ['灰度中', 'warn'], passed: ['通过待发布', 'ok'], published: ['已发布', 'ok'], failed: ['未通过', 'err'], aborted: ['已终止', ''], rolled_back: ['已回滚', ''] };
   const pair = (a, b, fmt) => `${escapeHTML(fmt(a))} → <b>${escapeHTML(fmt(b))}</b>`;
@@ -1330,13 +1417,13 @@ function evoSOPGrayTableHTML(rounds, expandedId) {
     </tr>${detailRow}`;
   }).join('');
   return `<div class="evo-sop-table-wrap"><table class="evo-sop-data-table">
-    <thead><tr><th>灰度轮次（旧版 → 候选）</th><th>状态</th><th class="num">评分</th><th class="num">平均 Token</th><th class="num">工具调用</th><th class="num">一次成功率</th><th class="num">运行明细</th></tr></thead>
+    <thead><tr><th>${escapeHTML(lfT("灰度轮次（旧版 → 候选）", "Canary rounds (old → candidate)", "Các vòng canary (bản cũ → ứng viên)"))}</th><th>状态</th><th class="num">评分</th><th class="num">平均 Token</th><th class="num">工具调用</th><th class="num">一次成功率</th><th class="num">${escapeHTML(lfT("运行明细", "Run details", "Chi tiết lượt chạy"))}</th></tr></thead>
     <tbody>${rows}</tbody>
   </table></div>`;
 }
 
 function evoSOPGrayRunsHTML(runs) {
-  if (!runs.length) return '<p class="evo-muted">暂无逐条灰度运行记录。</p>';
+  if (!runs.length) return ('<p class="evo-muted">' + escapeHTML(lfT("暂无逐条灰度运行记录。", "No individual canary run records.", "Chưa có bản ghi từng lượt chạy canary.")) + '</p>');
   return `<table class="evo-sop-sub-table">
     <thead><tr><th>运行 ID</th><th>分组</th><th class="num">Token</th><th class="num">工具调用</th><th class="num">耗时</th><th>一次成功</th><th class="num">评分</th></tr></thead>
     <tbody>${runs.map(r => `<tr>
@@ -1553,14 +1640,14 @@ function evoSOPSplitDiffHTML(lines) {
     const sign = c.kind === 'del' ? '−' : c.kind === 'add' ? '+' : ' ';
     return `<div class="evo-sop-split-cell is-${c.kind} is-${side}"><span class="evo-sop-split-no">${c.no}</span><span class="evo-sop-split-sign" aria-hidden="true">${sign}</span><code>${escapeHTML(c.text || ' ')}</code></div>`;
   };
-  return `<div class="evo-sop-split-diff" role="group" aria-label="左右对比差异">
-    <div class="evo-sop-split-head"><span>修改前（原版）</span><span>修改后（候选版）</span></div>
+  return `<div class="evo-sop-split-diff" role="group" aria-label="${escapeHTML(lfT("左右对比差异", "Side-by-side diff", "So sánh khác biệt hai bên"))}">
+    <div class="evo-sop-split-head"><span>${escapeHTML(lfT("修改前（原版）", "Before changes (original)", "Trước thay đổi (bản gốc)"))}</span><span>${escapeHTML(lfT("修改后（候选版）", "After changes (candidate)", "Sau thay đổi (bản ứng viên)"))}</span></div>
     <div class="evo-sop-split-body">${rows.map(r => `<div class="evo-sop-split-row">${cell(r.left, 'left')}${cell(r.right, 'right')}</div>`).join('')}</div>
   </div>`;
 }
 
 function evoSOPInlineDiffHTML(lines) {
-  return `<div class="evo-diff evo-sop-compact-diff" role="group" aria-label="文件改动差异">
+  return `<div class="evo-diff evo-sop-compact-diff" role="group" aria-label="${escapeHTML(lfT("文件改动差异", "File change diff", "Khác biệt thay đổi tệp"))}">
     ${(lines || []).map(([kind, line]) => {
       const sign = kind === 'add' ? '+' : kind === 'del' ? '−' : ' ';
       return `<div class="evo-diff-line ${escapeHTML(kind)}"><span class="evo-diff-sign" aria-hidden="true">${sign}</span><code>${escapeHTML(line || ' ')}</code></div>`;
@@ -1574,15 +1661,15 @@ function evoSOPExternalEditsCardHTML(edits, editIndex, diffMode) {
   if (!active) return '';
   const when = evoTime(active.createdAt) ? relativeTime(active.createdAt) : '';
   return `<div class="evo-sop-diff-card">
-    <div class="evo-sop-file-bar" role="tablist" aria-label="外部修改记录">
+    <div class="evo-sop-file-bar" role="tablist" aria-label="${escapeHTML(lfT("外部修改记录", "External change history", "Lịch sử sửa đổi bên ngoài"))}">
       <div class="evo-sop-file-tabs">
         ${edits.map((ed, i) => `<button type="button" role="tab" class="evo-sop-file-tab" data-evo-sop-edit="${i}" aria-selected="${i === idx}">${evoSOPSourceBadge(ed.source)}<span class="mono">${escapeHTML(ed.diff?.path || ed.assetId)}</span><small>v${ed.version}</small></button>`).join('')}
       </div>
       <div class="evo-sop-file-actions">
         ${when ? `<span class="evo-sop-edit-time">${escapeHTML(when)}</span>` : ''}
-        <div class="evo-sop-seg" role="group" aria-label="差异展示方式">
-          <button type="button" data-evo-sop-diff-mode="split" aria-pressed="${diffMode === 'split'}">左右对比</button>
-          <button type="button" data-evo-sop-diff-mode="inline" aria-pressed="${diffMode === 'inline'}">行内视图</button>
+        <div class="evo-sop-seg" role="group" aria-label="${escapeHTML(lfT("差异展示方式", "Diff display mode", "Chế độ hiển thị khác biệt"))}">
+          <button type="button" data-evo-sop-diff-mode="split" aria-pressed="${diffMode === 'split'}">${escapeHTML(lfT("左右对比", "Side-by-side comparison", "So sánh hai bên"))}</button>
+          <button type="button" data-evo-sop-diff-mode="inline" aria-pressed="${diffMode === 'inline'}">${escapeHTML(lfT("行内视图", "Inline view", "Chế độ xem nội tuyến"))}</button>
         </div>
       </div>
     </div>
@@ -1599,10 +1686,10 @@ function evoSOPChangeTabHTML(view, d) {
   const prop = d.activeProposal || d.lastProposal;
   const diffMode = view.diffMode === 'inline' ? 'inline' : 'split';
 
-  const batchStrip = `<section class="evo-sop-batch-summary" aria-label="本批统计证据">
-    <div><small>本批样本</small><b>${bm.runs || 0} 次</b></div>
-    <div><small>总 Token 消耗</small><b>${escapeHTML(evoSOPFormatTokens(bm.totalTokens))}</b></div>
-    <div><small>总工具调用</small><b>${bm.totalTools || 0} 次</b></div>
+  const batchStrip = `<section class="evo-sop-batch-summary" aria-label="${escapeHTML(lfT("本批统计证据", "Batch statistical evidence", "Bằng chứng thống kê đợt này"))}">
+    <div><small>${escapeHTML(lfT("本批样本", "Samples in this batch", "Mẫu trong đợt này"))}</small><b>${bm.runs || 0} 次</b></div>
+    <div><small>${escapeHTML(lfT("总 Token 消耗", "Total token consumption", "Tổng token đã dùng"))}</small><b>${escapeHTML(evoSOPFormatTokens(bm.totalTokens))}</b></div>
+    <div><small>${escapeHTML(lfT("总工具调用", "Total tool calls", "Tổng lượt gọi công cụ"))}</small><b>${bm.totalTools || 0} 次</b></div>
     <div><small>平均耗时</small><b>${escapeHTML(evoSOPFormatSec(bm.avgDuration))}</b></div>
     <div><small>一次成功率</small><b>${bm.runs > 0 ? `${Math.round((bm.cleanRate || 0) * 100)}%` : '—'}</b></div>
   </section>`;
@@ -1624,19 +1711,19 @@ function evoSOPChangeTabHTML(view, d) {
           ${item.fix ? `<p class="evo-sop-problem-fix">对应优化：${escapeHTML(item.fix)}</p>` : ''}
         </article>`;
       }).join('')}</div>`
-    : '<div class="evo-sop-empty-card">本轮暂未扫描出重复步骤、工具反复调用或失败问题。</div>';
+    : ('<div class="evo-sop-empty-card">' + escapeHTML(lfT("本轮暂未扫描出重复步骤、工具反复调用或失败问题。", "No repeated steps, repeated tool calls or failures detected in this round.", "Vòng này chưa phát hiện bước lặp, lượt gọi công cụ lặp hoặc vấn đề thất bại.")) + '</div>');
 
   const diffHTML = activeFile
-    ? `<div class="evo-sop-diff-card"><div class="evo-sop-file-bar" role="tablist" aria-label="修改的文件">
+    ? `<div class="evo-sop-diff-card"><div class="evo-sop-file-bar" role="tablist" aria-label="${escapeHTML(lfT("修改的文件", "Modified files", "Tệp đã sửa"))}">
         <div class="evo-sop-file-tabs">
           ${files.map((f, idx) => `<button type="button" role="tab" class="evo-sop-file-tab" data-evo-sop-file="${idx}" aria-selected="${idx === (view.fileIndex || 0)}"><span class="mono">${escapeHTML(f.path)}</span>${f.assetName ? `<small>${escapeHTML(f.assetName)}</small>` : ''}</button>`).join('')}
         </div>
         <div class="evo-sop-file-actions">
-          <div class="evo-sop-seg" role="group" aria-label="差异展示方式">
-            <button type="button" data-evo-sop-diff-mode="split" aria-pressed="${diffMode === 'split'}">左右对比</button>
-            <button type="button" data-evo-sop-diff-mode="inline" aria-pressed="${diffMode === 'inline'}">行内视图</button>
+          <div class="evo-sop-seg" role="group" aria-label="${escapeHTML(lfT("差异展示方式", "Diff display mode", "Chế độ hiển thị khác biệt"))}">
+            <button type="button" data-evo-sop-diff-mode="split" aria-pressed="${diffMode === 'split'}">${escapeHTML(lfT("左右对比", "Side-by-side comparison", "So sánh hai bên"))}</button>
+            <button type="button" data-evo-sop-diff-mode="inline" aria-pressed="${diffMode === 'inline'}">${escapeHTML(lfT("行内视图", "Inline view", "Chế độ xem nội tuyến"))}</button>
           </div>
-          ${prop?.id ? `<button type="button" class="kb-btn quiet small" data-evo-proposal="${escapeHTML(prop.id)}">查看完整提案 ↗</button>` : ''}
+          ${prop?.id ? `<button type="button" class="kb-btn quiet small" data-evo-proposal="${escapeHTML(prop.id)}">${escapeHTML(lfT("查看完整提案 ↗", "View full proposal ↗", "Xem đề xuất đầy đủ ↗"))}</button>` : ''}
         </div>
       </div>
       ${diffMode === 'split' ? evoSOPSplitDiffHTML(activeFile.lines) : evoSOPInlineDiffHTML(activeFile.lines)}</div>`
@@ -1646,7 +1733,7 @@ function evoSOPChangeTabHTML(view, d) {
 
   const extraExternalSection = activeFile && edits.length
     ? `<section class="evo-sop-section">
-        <h3>外部修改记录（Chatbot / 手动）</h3>
+        <h3>${escapeHTML(lfT("外部修改记录（Chatbot / 手动）", "External change history (Chatbot / manual)", "Lịch sử sửa đổi bên ngoài (Chatbot / thủ công)"))}</h3>
         ${evoSOPExternalEditsCardHTML(edits, view.editIndex, diffMode)}
       </section>`
     : '';
@@ -1654,7 +1741,7 @@ function evoSOPChangeTabHTML(view, d) {
   return `<div class="evo-sop-change-wrap">
     ${batchStrip}
     <section class="evo-sop-section">
-      <h3>本轮发现的问题</h3>
+      <h3>${escapeHTML(lfT("本轮发现的问题", "Issues found in this round", "Vấn đề phát hiện trong vòng này"))}</h3>
       ${problemHTML}
     </section>
     <section class="evo-sop-section">

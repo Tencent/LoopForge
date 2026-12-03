@@ -2570,6 +2570,7 @@ func TestNotificationEditorsSeparateNodeRemindersAndSOPReports(t *testing.T) {
 	script := `
  const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
  vm.runInThisContext(fs.readFileSync('app/notification-editor.js','utf8'));
+ global.lfT=zh=>zh; // boot.js default in this standalone fixture
  global.escapeHTML=x=>String(x);
  nodeBotCache.set('p',{bots:[{id:'b',name:'研发群',enabled:true,target:{name:'研发群',type:'group'}}]});
  const binding={botId:'b',scope:'node',events:['waiting','failed']};

@@ -28,7 +28,7 @@ function openGitHTTPCredentials(options = {}) {
       <h2 id="gitHTTPCredentialTitle">Git 访问令牌（按主机）</h2>
       <button type="button" class="credential-btn ghost icon" data-http-cred-close aria-label="关闭">${credentialGlyph('close', 16)}</button>
     </header>
-    <p class="git-ssh-description">令牌按协议、主机和端口匹配。平台与工作区使用本轮责任人或发言人的凭据。</p>
+    <p class="git-ssh-description">${escapeHTML(lfT("令牌按协议、主机和端口匹配。平台与工作区使用本轮责任人或发言人的凭据。", "Tokens match by protocol, host and port. The platform and workspace use credentials of the current owner or speaker.", "Token được đối chiếu theo giao thức, máy chủ và cổng. Nền tảng và workspace dùng thông tin xác thực của người phụ trách hoặc người đang trao đổi."))}</p>
     <p class="git-ssh-status" role="status">正在读取凭据…</p>
     <div class="git-ssh-key-list"></div>
     <button type="button" class="credential-btn primary" data-http-cred-add disabled>添加令牌</button>

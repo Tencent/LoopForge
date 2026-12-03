@@ -4,6 +4,8 @@ const {createDOM}=require('./hui_fake_dom');
 
 (async()=>{
   const dom=createDOM(),w=dom.window;
+  // Standalone fake DOM does not load boot.js; use its default Chinese fallback.
+  w.lfT = zh => zh;
   w.$=s=>dom.document.querySelector(s);w.$$=s=>[...dom.document.querySelectorAll(s)];
   w.escapeHTML=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   w.state={projectFilter:'p'};w.relativeTime=()=> '刚刚';w.toast=()=>{};

@@ -14,6 +14,7 @@ const scopeButtons = { project: fakeEl('project'), shared: fakeEl('shared'), ski
 for (const b of Object.values(scopeButtons)) b.dataset = { assetScope: b.id };
 const ctx = {
   state: {},
+  lfT: zh => zh,
   console,
   URL,
   escapeHTML: v => String(v ?? '').replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c])),

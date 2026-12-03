@@ -8037,3 +8037,21 @@ Object.assign(window.LF_I18N_VI, {
   "请至少选择一项作为 P1 主目标": "Chọn ít nhất một mục làm mục tiêu chính P1",
   "灰度尚未达到通过条件（每组需满足最低运行数且判定通过）": "Canary chưa đạt điều kiện thông qua (mỗi nhóm phải đủ số lượt chạy tối thiểu và có kết quả đạt)"
 });
+
+// Standalone account and authorization pages.
+Object.assign(window.LF_I18N_VI, {
+  "LoopForge · 聊天操作确认": "LoopForge · Xác nhận thao tác hội thoại",
+  "确认 Bot 将要执行的操作": "Xác nhận thao tác Bot sắp thực thi",
+  "关联聊天账号 · LoopForge": "Liên kết tài khoản hội thoại · LoopForge",
+  "LoopForge · 聊天身份关联": "LoopForge · Liên kết danh tính hội thoại",
+  "知识库授权已完成 · LoopForge": "Đã hoàn tất cấp quyền kho tri thức · LoopForge",
+  "LoopForge · 知识库授权": "LoopForge · Cấp quyền kho tri thức",
+  "知识库授权流程已返回": "Quy trình cấp quyền kho tri thức đã quay lại",
+  "知识库授权流程已返回，可以关闭此页面回到原页面继续。": "Quy trình cấp quyền kho tri thức đã quay lại; bạn có thể đóng trang này và trở về trang ban đầu để tiếp tục."
+});
+
+Object.assign(window.LF_I18N_VI, {
+  "确认 Bot 操作 · LoopForge": "Xác nhận thao tác Bot · LoopForge"
+});
+
+Object.assign(window.LF_I18N_VI, {"检查最近运行":"Kiểm tra lượt chạy gần đây"});

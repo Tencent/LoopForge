@@ -28,7 +28,7 @@ function evoStoryNodePickerHTML(ids,chosen,run){
   const nodes=run.workflowSnapshot?.nodes||[];
   const label=id=>{const node=nodes.find(n=>n.id===id);return node?.name&&node.name!==id?node.name:`执行节点 ${ids.indexOf(id)+1}`};
   if(ids.length<=1)return ids.length?`<p class="evo-story-note" data-tooltip="${escapeHTML(chosen)}">${escapeHTML(label(chosen))}</p>`:'';
-  return `<label class="evo-evidence-node-label">执行节点<select class="kb-input" data-evo-evidence-node>${ids.map(id=>`<option value="${escapeHTML(id)}"${id===chosen?' selected':''}>${escapeHTML(label(id))}</option>`).join('')}</select></label>`;
+  return `<label class="evo-evidence-node-label">${escapeHTML(lfT("执行节点", "Execution node", "Node thực thi"))}<select class="kb-input" data-evo-evidence-node>${ids.map(id=>`<option value="${escapeHTML(id)}"${id===chosen?' selected':''}>${escapeHTML(label(id))}</option>`).join('')}</select></label>`;
 }
 function evoStorySampleName(m,replay,index){
   const point=evoStoryPoints(m.proposal).find(x=>x.sourceRunIds?.includes(replay.sourceRunId));
@@ -40,7 +40,7 @@ function evoStoryProblemsHTML(m,p){
   const replays=evoStoryProblemReplays(p);
   if(replays.length)return replays.map((r,i)=>`<button type="button" class="evo-story-problem" data-evo-story-replay="${escapeHTML(r.id)}" aria-pressed="${m.evidence?.type==='replay'&&m.evidence.id===r.id}">${evoReviewIcon('alert')}<span><b>${escapeHTML(evoStorySampleName(m,r,i))}</b><small>${escapeHTML(evoHistoricalScore(r.sourceScore))} · ${escapeHTML(EVO_GROUPS[r.group]?.[0]||'问题样例')}</small></span></button>`).join('')+`<small class="evo-story-problem-scope">${replays.length} 条问题样例 · 不含后续建议</small>`;
   const issues=evoStoryCurrentIssues(m,p);
-  return issues.map(issue=>`<button type="button" class="evo-story-problem" data-evo-related-finding="${escapeHTML(issue.f.id)}" data-cluster="${escapeHTML(issue.key)}" aria-pressed="${issue.f.id===m.row?.f.id&&issue.key===m.row?.key}">${evoReviewIcon('alert')}<span><b data-tooltip="${escapeHTML(issue.title)}">${escapeHTML(evoStoryBrief(issue.title,44))}</b><small>${issue.c.runs||0} 次运行</small></span></button>`).join('')||'<p class="evo-story-empty">暂无可用的问题样例</p>';
+  return issues.map(issue=>`<button type="button" class="evo-story-problem" data-evo-related-finding="${escapeHTML(issue.f.id)}" data-cluster="${escapeHTML(issue.key)}" aria-pressed="${issue.f.id===m.row?.f.id&&issue.key===m.row?.key}">${evoReviewIcon('alert')}<span><b data-tooltip="${escapeHTML(issue.title)}">${escapeHTML(evoStoryBrief(issue.title,44))}</b><small>${issue.c.runs||0} 次运行</small></span></button>`).join('')||('<p class="evo-story-empty">' + escapeHTML(lfT("暂无可用的问题样例", "No issue samples available", "Chưa có mẫu vấn đề khả dụng")) + '</p>');
 }
 const EVO_STORY_OUTCOMES=[
   ['fixed','改善','ok','arrow-up'],['unchanged','保持','','arrow-right'],
@@ -83,7 +83,7 @@ function evoStoryEffectHTML(p){
     </article>`;
   }).join('');
   return `<section id="evoStoryEffects" class="evo-story-section" aria-labelledby="evoEffectTitle">
-    <header class="evo-story-section-head"><h2 id="evoEffectTitle">${evoReviewIcon('chart')}修改效果</h2><span class="evo-muted" data-tooltip="消耗和耗时按回放执行范围对比，复用节点在两侧均排除。">${pairs.length}/${rows.length} 条可对比 · 回放</span></header>
+    <header class="evo-story-section-head"><h2 id="evoEffectTitle">${evoReviewIcon('chart')}修改效果</h2><span class="evo-muted" data-tooltip="${escapeHTML(lfT("消耗和耗时按回放执行范围对比，复用节点在两侧均排除。", "Compare consumption and duration within replay execution scope, excluding reused nodes on both sides.", "So sánh mức tiêu thụ và thời lượng trong phạm vi thực thi phát lại, loại trừ node tái sử dụng ở cả hai bên."))}">${pairs.length}/${rows.length} 条可对比 · 回放</span></header>
     <div class="evo-effect-grid">${cards}</div>
   </section>`;
 }
@@ -91,8 +91,8 @@ function evoStoryReplayTable(m){
   const all=m.proposal?.replays||[],list=all.filter(r=>m.compareFilter==='all'||r.outcome===m.compareFilter);
   if(!list.length)return '<p class="evo-story-empty">暂无</p>';
   return `<table class="evo-story-results">
-    <caption class="evo-review-sr">验证时保存的原运行与回放结果</caption>
-    <thead><tr><th scope="col">案例</th><th scope="col">结果</th></tr></thead>
+    <caption class="evo-review-sr">${escapeHTML(lfT("验证时保存的原运行与回放结果", "Original run and replay results saved at validation", "Kết quả lượt chạy gốc và phát lại được lưu khi xác minh"))}</caption>
+    <thead><tr><th scope="col">${escapeHTML(lfT("案例", "Case", "Trường hợp"))}</th><th scope="col">结果</th></tr></thead>
     <tbody>${list.map(r=>{
       const [key,label,tone,icon]=EVO_STORY_OUTCOMES.find(([key])=>key===r.outcome)||['pending','待判定','','clock'];
       const selected=m.evidence?.type==='replay'&&m.evidence.id===r.id;
@@ -107,7 +107,7 @@ function evoStoryReplayTable(m){
   </table>`;
 }
 function evoStoryValidationHTML(p,filter='all'){
-  const title=`<h2 id="evoReplayTitle" tabindex="-1"><span class="evo-story-case-mark">${evoReviewIcon('flask')}</span>回放案例</h2>`;
+  const title=`<h2 id="evoReplayTitle" tabindex="-1"><span class="evo-story-case-mark">${evoReviewIcon('flask')}</span>${escapeHTML(lfT("回放案例", "Replay case", "Trường hợp phát lại"))}</h2>`;
   const s=p?.summary,rows=p?.replays||[];
   if(!rows.length)return `${title}<p class="evo-story-empty">暂无</p>`;
   const status=s?.passed?kbBadge('验证通过','ok'):p.status==='validating'?kbBadge('回放中','info'):
@@ -119,7 +119,7 @@ function evoStoryValidationHTML(p,filter='all'){
         ${!status||p.status==='validating'?`<span>已完成 <b>${s?.finished??rows.filter(r=>evoTime(r.finishedAt)).length}/${s?.total||rows.length}</b></span>`:''}
         ${status}
       </div>
-      <div class="evo-story-counts" role="group" aria-label="按回放结果筛选">
+      <div class="evo-story-counts" role="group" aria-label="${escapeHTML(lfT("按回放结果筛选", "Filter by replay result", "Lọc theo kết quả phát lại"))}">
         ${[['all','全部','','',rows.length],...counts.filter(([key,,,,count])=>['fixed','unchanged','regressed'].includes(key)||count||filter===key)].map(([key,label,,icon,count])=>
           `<button type="button" data-evo-sample-filter="${key}" data-outcome="${key}"${count?'':' data-empty'} aria-pressed="${filter===key}">
             ${icon?evoReviewIcon(icon):''}${label} ${count}
@@ -129,8 +129,8 @@ function evoStoryValidationHTML(p,filter='all'){
     </div>
     <div id="evoComparisonList"></div>
     <footer class="evo-story-validation-foot">
-      <details><summary>案例从哪来</summary><ul><li>诊断：从问题运行中选，供改进器参考。</li><li>留出：也来自问题运行，仅用于回放验证。</li><li>回归：从近期成功的运行中选。</li><li>钉选：在运行详情手动固定的成功运行。</li></ul></details>
-      <details><summary>判定口径</summary><p>比较创建验证时的运行评分：失败、返工后成功、一次成功。保持不表示产物相同；历史结果不代表线上效果。</p>${s?.verdict?`<p>${escapeHTML(evoResultText(s.verdict))}</p>`:''}</details>
+      <details><summary>${escapeHTML(lfT("案例从哪来", "Case sources", "Nguồn các trường hợp"))}</summary><ul><li>${escapeHTML(lfT("诊断：从问题运行中选，供改进器参考。", "Diagnosis: selected from problematic runs for the improver to reference.", "Chẩn đoán: chọn từ lượt chạy có vấn đề để bộ cải tiến tham khảo."))}</li><li>${escapeHTML(lfT("留出：也来自问题运行，仅用于回放验证。", "Holdout: also from problematic runs, used only for replay validation.", "Mẫu giữ lại: cũng lấy từ lượt chạy có vấn đề, chỉ dùng xác minh qua phát lại."))}</li><li>${escapeHTML(lfT("回归：从近期成功的运行中选。", "Regression: selected from recent successful runs.", "Hồi quy: chọn từ các lượt chạy thành công gần đây."))}</li><li>${escapeHTML(lfT("钉选：在运行详情手动固定的成功运行。", "Pinned: successful runs manually pinned in run details.", "Đã ghim: lượt chạy thành công được ghim thủ công trong chi tiết lượt chạy."))}</li></ul></details>
+      <details><summary>${escapeHTML(lfT("判定口径", "Verdict criteria", "Tiêu chí đánh giá"))}</summary><p>${escapeHTML(lfT("比较创建验证时的运行评分：失败、返工后成功、一次成功。保持不表示产物相同；历史结果不代表线上效果。", "Compare run scores at validation creation: failed, succeeded after rework, or succeeded on first try. Unchanged does not imply identical artifacts; historical results are not live outcomes.", "So sánh điểm lượt chạy khi tạo xác minh: thất bại, thành công sau khi làm lại hoặc thành công lần đầu. Giữ nguyên không có nghĩa sản phẩm giống nhau; kết quả lịch sử không đại diện cho hiệu quả thực tế."))}</p>${s?.verdict?`<p>${escapeHTML(evoResultText(s.verdict))}</p>`:''}</details>
     </footer>`;
 }
 const EVO_STORY_SOURCES=[
@@ -209,13 +209,13 @@ function evoStoryReleaseHTML(m,p){
     <div class="evo-release-eval">
       <div class="evo-release-eval-head"><b>智能评测</b>${scores?`<span>${lfT(`通过线 ${scores.threshold} 分`, `pass mark ${scores.threshold} pts`, `Ngưỡng đạt ${scores.threshold} điểm`)}</span>`:''}</div>
       ${scores?`<div class="evo-release-score">
-        <span>原版 <b>${scores.before}</b></span><span aria-hidden="true">→</span><span>修改稿 <strong>${scores.after}</strong> ${lfT('分', 'pts')}</span>
+        <span>${escapeHTML(lfT("原版", "Original version", "Bản gốc"))} <b>${scores.before}</b></span><span aria-hidden="true">→</span><span>${escapeHTML(lfT("修改稿", "Draft change", "Bản sửa đổi"))} <strong>${scores.after}</strong> ${lfT('分', 'pts')}</span>
         ${kbBadge(lfT(`${delta>0?'+':''}${delta} 分`, `${delta>0?'+':''}${delta} pts`, `${delta>0?'+':''}${delta} điểm`),delta>0?'ok':delta<0?'err':'')}
       </div>
       <details id="evoReleaseEvalDetails">
-        <summary>查看评分明细</summary>
+        <summary>${escapeHTML(lfT("查看评分明细", "View score details", "Xem chi tiết điểm"))}</summary>
         <p>${[sample,scores.model].filter(Boolean).map(escapeHTML).join(' · ')}</p>
-        <table><thead><tr><th scope="col">维度</th><th scope="col">权重</th><th scope="col">原版</th><th scope="col">修改稿</th></tr></thead>
+        <table><thead><tr><th scope="col">维度</th><th scope="col">权重</th><th scope="col">${escapeHTML(lfT("原版", "Original version", "Bản gốc"))}</th><th scope="col">${escapeHTML(lfT("修改稿", "Draft change", "Bản sửa đổi"))}</th></tr></thead>
           <tbody>${scores.dimensions.map(d=>`<tr><th scope="row">${escapeHTML(d.name)}</th><td>${d.weight}%</td><td>${d.before}</td><td>${d.after}</td></tr>`).join('')}</tbody>
         </table>
         ${links}
@@ -240,15 +240,15 @@ function evoStoryDetailHTML(m,p){
             ${evoStoryValidationHTML(p,m.compareFilter)}
           </section>
           ${problems||m.row?`<details id="evoProblemEvidenceDetails" class="evo-story-expand">
-            <summary>查看问题证据</summary>
+            <summary>${escapeHTML(lfT("查看问题证据", "View issue evidence", "Xem bằng chứng vấn đề"))}</summary>
             ${problems}
             ${m.row?`<details id="evoSourceDetails" class="evo-detail-more">
-              <summary>查看关联运行</summary>
+              <summary>${escapeHTML(lfT("查看关联运行", "View related run", "Xem lượt chạy liên quan"))}</summary>
               <div id="evoProblemRecords">${evoReviewProblemsHTML(m,p)}</div>
             </details>`:''}
           </details>`:''}
         </div>
-        ${p?`<aside class="evo-story-rail" aria-label="修改效果与发布建议">${evoStoryEffectHTML(p)}${evoStoryReleaseHTML(m,p)}</aside>`:''}
+        ${p?`<aside class="evo-story-rail" aria-label="${escapeHTML(lfT("修改效果与发布建议", "Change effectiveness and release recommendation", "Hiệu quả sửa đổi và đề xuất phát hành"))}">${evoStoryEffectHTML(p)}${evoStoryReleaseHTML(m,p)}</aside>`:''}
       </div>
       <footer class="evo-review-footer">
         <span>${evoReviewIcon('history')}<span id="evoLiveVersion">${p?'正在核对线上版本':'尚无正文修改'}</span></span>
@@ -256,10 +256,10 @@ function evoStoryDetailHTML(m,p){
           <button type="button" class="kb-btn quiet small" data-evo-queue="${escapeHTML(asset.assetKind)}" data-id="${escapeHTML(asset.assetId)}">${evoReviewIcon('queue')}后续建议 ${evoFollowupCount(group)}</button>
           <button type="button" class="kb-btn quiet small" data-evo-asset="${escapeHTML(asset.assetKind)}" data-id="${escapeHTML(asset.assetId)}">${evoReviewIcon('history')}版本</button>`:''}${p?`
           <button type="button" class="kb-btn quiet small" data-evo-process="${escapeHTML(p.id)}">${evoReviewIcon('queue')}处理过程</button>
-          <button type="button" class="kb-btn quiet small" data-evo-detail-refresh aria-label="刷新状态">${evoReviewIcon('refresh')}</button>`:''}
+          <button type="button" class="kb-btn quiet small" data-evo-detail-refresh aria-label="${escapeHTML(lfT("刷新状态", "Refresh status", "Làm mới trạng thái"))}">${evoReviewIcon('refresh')}</button>`:''}
         </div>
       </footer>
-      ${group?.conflict?'<p class="evo-bad evo-conflict-note">同一对象存在并行修改，试用和发布已禁用。</p>':''}
+      ${group?.conflict?('<p class="evo-bad evo-conflict-note">' + escapeHTML(lfT("同一对象存在并行修改，试用和发布已禁用。", "Parallel changes exist for the same object; trial and publishing are disabled.", "Đối tượng này có sửa đổi song song; đã tắt thử nghiệm và phát hành.")) + '</p>'):''}
       <div id="evoTrialHost"></div>
     </div>`;
 }
@@ -268,11 +268,11 @@ function evoStoryEvidenceDialogHTML(){
     <div class="evo-story-dialog-inner">
       <header class="evo-story-dialog-head">
         <div><span id="evoEvidenceCount"></span><h2 id="evoEvidenceTitle"></h2></div>
-        <button type="button" class="kb-btn quiet small" data-evo-evidence-close aria-label="关闭样例">${evoReviewIcon('close')}</button>
+        <button type="button" class="kb-btn quiet small" data-evo-evidence-close aria-label="${escapeHTML(lfT("关闭样例", "Close sample", "Đóng mẫu"))}">${evoReviewIcon('close')}</button>
       </header>
       <div id="evoStoryBehavior" aria-live="polite"></div>
       <details id="evoEvidenceDetails" class="evo-story-evidence-details">
-        <summary>运行输入与原始记录</summary>
+        <summary>${escapeHTML(lfT("运行输入与原始记录", "Run input and original records", "Đầu vào lượt chạy và bản ghi gốc"))}</summary>
         <div id="evoEvidenceBody" aria-live="polite"></div>
       </details>
     </div>
@@ -360,7 +360,7 @@ function evoStorySampleResultHTML(replay){
   const before=evoHistoricalScore(replay.sourceScore);
   const after=replay?.outcome&&evoTime(replay.finishedAt)&&replay.outcome!=='blocked'?evoHistoricalScore(replay.score):'未完成';
   return `<div class="evo-story-dialog-result">
-    <span>原运行 <b>${escapeHTML(before)}</b></span>${evoReviewIcon('arrow-right')}<span>回放 <b>${escapeHTML(after)}</b></span>
+    <span>${escapeHTML(lfT("原运行", "Original run", "Lượt chạy gốc"))} <b>${escapeHTML(before)}</b></span>${evoReviewIcon('arrow-right')}<span>${escapeHTML(lfT("回放", "Replay", "Phát lại"))} <b>${escapeHTML(after)}</b></span>
   </div>`;
 }
 function evoStoryRenderBehavior(m,data){
@@ -374,8 +374,8 @@ function evoStoryRenderBehavior(m,data){
 function evoStoryArtifactEvidenceHTML(m,data){
   const slot=data.artifactEvidence?.[evoStoryChosenNode(m,data)?.id];
   if(!slot)return '';
-  if(slot.loading)return '<p class="evo-muted" role="status">正在读取结构化产物…</p>';
-  return slot.pairs.map(pair=>`<details class="evo-review-input"><summary>结构化产物 · ${escapeHTML(pair.name)}</summary><div class="evo-output-pair"><section><h3>原运行产物</h3>${pair.before===undefined?'<p class="evo-muted">产物不可用，请打开完整运行查看。</p>':`<pre class="evo-output-excerpt" tabindex="0">${escapeHTML(pair.before)}</pre>`}</section><section><h3>回放产物</h3>${pair.after===undefined?'<p class="evo-muted">产物不可用，请打开完整运行查看。</p>':`<pre class="evo-output-excerpt" tabindex="0">${escapeHTML(pair.after)}</pre>`}</section></div></details>`).join('');
+  if(slot.loading)return ('<p class="evo-muted" role="status">' + escapeHTML(lfT("正在读取结构化产物…", "Loading structured artifacts…", "Đang tải sản phẩm có cấu trúc…")) + '</p>');
+  return slot.pairs.map(pair=>`<details class="evo-review-input"><summary>结构化产物 · ${escapeHTML(pair.name)}</summary><div class="evo-output-pair"><section><h3>${escapeHTML(lfT("原运行产物", "Original run artifacts", "Sản phẩm lượt chạy gốc"))}</h3>${pair.before===undefined?('<p class="evo-muted">' + escapeHTML(lfT("产物不可用，请打开完整运行查看。", "Artifacts unavailable; open the full run to view.", "Không có sản phẩm khả dụng; mở lượt chạy đầy đủ để xem.")) + '</p>'):`<pre class="evo-output-excerpt" tabindex="0">${escapeHTML(pair.before)}</pre>`}</section><section><h3>${escapeHTML(lfT("回放产物", "Replay artifacts", "Sản phẩm phát lại"))}</h3>${pair.after===undefined?('<p class="evo-muted">' + escapeHTML(lfT("产物不可用，请打开完整运行查看。", "Artifacts unavailable; open the full run to view.", "Không có sản phẩm khả dụng; mở lượt chạy đầy đủ để xem.")) + '</p>'):`<pre class="evo-output-excerpt" tabindex="0">${escapeHTML(pair.after)}</pre>`}</section></div></details>`).join('');
 }
 function evoStoryArtifactPairs(source,candidate,nodeID){
   const artifacts=run=>(run?.artifacts||[]).filter(a=>a.id&&a.nodeId===nodeID&&((a.mediaType||'').split(';')[0]==='application/json'||/\.json$/i.test(a.path||''))&&Number.isFinite(a.size)&&a.size>=0&&a.size<=32768&&(!run.nodes?.[nodeID]?.attempt||a.attempt===run.nodes[nodeID].attempt));

@@ -8,7 +8,7 @@ const html = readFileSync(new URL('bot-approve.html', root), 'utf8').replace(/<s
 const script = readFileSync(new URL('bot-approve.js', root), 'utf8');
 const id = 'ab'.repeat(16);
 
-function page(routes, hash = `#draft=${id})`) {
+function page(routes, hash = `#draft=${id})`, lang = 'zh') {
   const dom = new JSDOM(html, { url: `http://127.0.0.1/bot-approve.html${hash}`, runScripts: 'outside-only' });
   const calls = [];
   dom.window.fetch = async (path, options = {}) => {
@@ -18,6 +18,10 @@ function page(routes, hash = `#draft=${id})`) {
     const [status, body] = routes[key] || [404, { error: 'not found' }];
     return { ok: status < 300, status, json: async () => structuredClone(typeof body === 'function' ? body() : body) };
   };
+  if (lang !== 'zh') {
+    dom.window.localStorage.setItem('loopforge.lang', lang);
+    for (const file of ['boot.js','i18n-en.js','i18n-vi.js','i18n.js']) dom.window.eval(readFileSync(new URL(file, root), 'utf8'));
+  }
   dom.window.eval(script);
   return { dom, calls, text: () => dom.window.document.getElementById('content').textContent, $: (s) => dom.window.document.querySelector(s) };
 }
@@ -113,4 +117,21 @@ test('approval page offers no default repository when the project has none', asy
   const repo = p.$('.sop select.repo');
   assert.equal(repo.options[0].textContent, '不绑定仓库（项目未设默认仓库）');
   assert.equal(repo.value, 'repo-web', 'repository named in chat preselected');
+});
+
+
+test('Vietnamese approval page localizes product controls while preserving user-owned names and operation text', async () => {
+  const draft = {...pending, botName:'渠道',projectName:'查看完整提案',newIssues:[{index:0,title:'原运行',workflowId:'',defaultWorkflowName:'渠道'}],workflows:[{id:'wf',name:'回放'}]};
+  const p = page({'GET /api/auth/current':[200,{user:{id:43}}],['GET /api/bot-drafts/'+id]:[200,draft]}, '#draft='+id, 'vi');
+  await settle();
+  assert.equal(p.dom.window.document.documentElement.lang,'vi-VN');
+  assert.equal(p.$('#confirm').textContent,'Xác nhận thực thi');
+  assert.match(p.text(),/Chờ xác nhận/);
+  assert.equal(p.$('dd').textContent,'渠道');
+  assert.equal(p.$('.sop strong').textContent,'原运行');
+  assert.equal(p.$('.sop select option:nth-child(2)').textContent,'回放');
+  assert.match(p.$('.sop select option').textContent,/LOOP mặc định của dự án \(渠道\)/);
+  assert.match(p.text(),/保存需求：登录优化/);
+  assert.equal(p.calls.some(c=>c.method==='POST'),false);
+  p.dom.window.close();
 });

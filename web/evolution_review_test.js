@@ -4,6 +4,8 @@ const { createDOM } = require('./hui_fake_dom');
 
 (async () => {
   const dom = createDOM(), w = dom.window;
+  // Standalone fake DOM does not load boot.js; use its default Chinese fallback.
+  w.lfT = zh => zh;
   w.$ = selector => dom.document.querySelector(selector);
   w.$$ = selector => [...dom.document.querySelectorAll(selector)];
   w.escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

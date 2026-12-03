@@ -1419,7 +1419,7 @@ function credentialWizardStepTwoHTML(kind){
   const baseField=kind.baseURL?credentialBaseURLFieldHTML(wizard.baseUrl):'';
   const fields=(kind.extra?.options?extraField+secretField:secretField+extraField+protocolField)+baseField;
   const runtimeNotice=kind.agentCli==='zcode'?`<div class="credential-note credential-runtime-note" data-credential-runtime role="status">
-    ${credentialGlyph('info',14)}<span><b>需要预装 ZCode CLI</b><span>请确认所选执行机器或 Docker 工作区镜像已安装官方 CLI。</span></span>
+    ${credentialGlyph('info',14)}<span><b>${escapeHTML(lfT("需要预装 ZCode CLI", "ZCode CLI must be installed in advance", "Cần cài đặt trước ZCode CLI"))}</b><span>${escapeHTML(lfT("请确认所选执行机器或 Docker 工作区镜像已安装官方 CLI。", "Ensure the official CLI is installed on the selected execution machine or Docker workspace image.", "Đảm bảo CLI chính thức đã được cài trên máy thực thi hoặc image workspace Docker đã chọn."))}</span></span>
   </div>`:'';
   if(isDirectExecutorForm(wizard)){
     const error=wizard.error?`<p class="credential-vline is-err" role="alert">${escapeHTML(wizard.error)}</p>`:'';

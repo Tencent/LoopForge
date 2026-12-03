@@ -17,7 +17,7 @@ function setReqPreview(show){
   preview.hidden=!show;
   $('#chatInput').hidden=show;
   $('#reqPreviewToggle').setAttribute('aria-pressed',String(show));
-  if(show)preview.innerHTML=renderRequirementMarkdown(reqDescription())||'<p class="req-preview-empty">暂无文字描述</p>';
+  if(show)preview.innerHTML=renderRequirementMarkdown(reqDescription())||('<p class="req-preview-empty">' + escapeHTML(lfT("暂无文字描述", "No text description", "Chưa có mô tả bằng văn bản")) + '</p>');
   else preview.replaceChildren();
 }
 function renderReqImages(){
