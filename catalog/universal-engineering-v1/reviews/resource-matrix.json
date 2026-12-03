@@ -1,7 +1,7 @@
 {
   "format": "lf-review-matrix",
   "schemaVersion": 1,
-  "sourceRevision": "7c7fcbc2c2c7a0972f428fa01df88e6e0a4bbbf5",
+  "sourceRevision": "a120683b9606738f4226179bd79018df51d7fde7",
   "notes": "Ma trận 156 tài nguyên / 312 ca. Đợt 2026-12-03: viết lại 128 ca cho 64 Role/SOP/Pipeline theo hợp đồng chuyên môn hiện tại; mọi ca vẫn pending. Không tái sử dụng evidence từ source blob cũ. Source blob được đối chiếu trực tiếp với tệp hiện tại.",
   "resources": [
     {
