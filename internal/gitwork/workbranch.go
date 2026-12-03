@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -197,6 +198,60 @@ func HasWork(ctx context.Context, workspace, base string) bool {
 		}
 	}
 	return true
+}
+
+// UnpushedWork lists what a checkout holds that no remote has: paths with
+// uncommitted changes that are not Excluded, and the number of commits on
+// HEAD missing from both the remote-tracking branches and origin's branch,
+// which is asked directly because a push to a branch outside the fetch
+// refspec leaves no tracking ref. A checkout with neither reports no commits,
+// since nothing tells which of them were cloned.
+func UnpushedWork(ctx context.Context, workspace, branch string) (files []string, commits int, err error) {
+	_, born := RevParse(ctx, workspace, "HEAD")
+	listings := [][]string{{"ls-files", "-z", "--others", "--exclude-standard"}}
+	if born {
+		listings = append(listings, []string{"diff", "-z", "--name-only", "HEAD"})
+	} else {
+		listings = append(listings, []string{"ls-files", "-z", "--cached"})
+	}
+	seen := map[string]bool{}
+	for _, listing := range listings {
+		out, err := C(ctx, workspace, append(append(listing, "--", "."), ExcludePathspecs...)...)
+		if err != nil {
+			return nil, 0, err
+		}
+		for _, file := range strings.Split(out, "\x00") {
+			if file = filepath.ToSlash(strings.TrimSpace(file)); file != "" && !seen[file] && !Excluded(file) {
+				seen[file] = true
+				files = append(files, file)
+			}
+		}
+	}
+	if !born {
+		return files, 0, nil
+	}
+	pushed := []string{"--remotes"}
+	if branch = strings.TrimSpace(branch); branch == "" {
+		branch, _ = C(ctx, workspace, "branch", "--show-current")
+	}
+	if branch != "" {
+		if out, err := C(ctx, workspace, "ls-remote", "--heads", "origin", "refs/heads/"+branch); err == nil {
+			if sha, _, ok := strings.Cut(strings.TrimSpace(out), "\t"); ok {
+				if _, err := C(ctx, workspace, "cat-file", "-e", sha+"^{commit}"); err == nil {
+					pushed = append(pushed, sha)
+				}
+			}
+		}
+	}
+	if remotes, _ := C(ctx, workspace, "for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes"); strings.TrimSpace(remotes) == "" && len(pushed) == 1 {
+		return files, 0, nil
+	}
+	count, err := C(ctx, workspace, append([]string{"rev-list", "--count", "HEAD", "--not"}, pushed...)...)
+	if err != nil {
+		return files, 0, err
+	}
+	commits, _ = strconv.Atoi(strings.TrimSpace(count))
+	return files, commits, nil
 }
 
 // PullWorkBranch brings a reused checkout up to the remote work branch.

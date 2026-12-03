@@ -233,7 +233,7 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 					e.finishAt(runID, generation, "failed", "合入 integration 失败："+err.Error())
 					return
 				}
-				if rework {
+				if rework || e.guardUndeliveredWork(runID, generation) {
 					continue
 				}
 				e.finishAt(runID, generation, "succeeded", "流水线执行完成")
