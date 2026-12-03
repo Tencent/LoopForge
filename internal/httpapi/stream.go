@@ -492,6 +492,9 @@ func (h *streamHandlers) executeClarify(ctx context.Context, issue domain.Issue,
 	prompt.WriteString(issue.Title)
 	prompt.WriteString("\n描述：")
 	prompt.WriteString(issue.Description)
+	if assets := issueAssetsClarifySummary(h.repo, issue.ID); assets != "" {
+		prompt.WriteString(assets)
+	}
 	if len(request.History) > 0 {
 		prompt.WriteString("\n\n## 对话（按时间）\n")
 		for _, h := range request.History {

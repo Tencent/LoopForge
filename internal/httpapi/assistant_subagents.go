@@ -248,6 +248,9 @@ func (h *assistantHandlers) writeConversationAssets(root string, req assistantRe
 	if err := writeConversationAttachments(root, req); err != nil {
 		return err
 	}
+	if err := writeConversationIssueAttachments(root, h.repo, req); err != nil {
+		return err
+	}
 	bindings := req.conversationSkills
 	if bindings == nil {
 		bindings = h.conversationSkillBindings(req)

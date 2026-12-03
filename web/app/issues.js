@@ -663,7 +663,164 @@ function openIssue(issue=null){
   if(note){note.hidden=isNew||!v.externalRef;const text=$('#issueBoundNoteText');if(text&&v.externalRef){const src=v.externalRef.source==='github'?'GitHub Issue':v.externalRef.source==='tapd'?'TAPD':v.externalRef.source==='gongfeng'?'工蜂 Issue':'外部';const id=v.externalRef.externalIid||v.externalRef.externalId||'';text.innerHTML=`已关联 ${src} <b>${escapeHTML(String(id))}</b>。保存只改本平台记录，不会回写外部单据。`}}
   const submit=document.querySelector('#issueForm button[type="submit"]');
   if(submit)submit.textContent=isNew?'创建需求':'保存';
+  setupIssueEditRichInput(issue);
   $('#issueModal').classList.add('open');
+}
+const issueEditAttachmentsState={issueId:'',items:[]};
+function clearIssueEditPendingUrls(){
+  issueEditAttachmentsState.items.forEach(item=>{if(item.isPending&&item.url)URL.revokeObjectURL(item.url)});
+}
+function renderIssueEditAttachments(){
+  const list=$('#issueEditAttachments');
+  if(!list||typeof renderReqAttachmentTray!=='function')return;
+  renderReqAttachmentTray(list,issueEditAttachmentsState.items,{
+    onRemove:async index=>{
+      const item=issueEditAttachmentsState.items[index];
+      if(!item)return;
+      if(item.isPending){
+        if(item.url)URL.revokeObjectURL(item.url);
+        issueEditAttachmentsState.items.splice(index,1);
+        renderIssueEditAttachments();
+        return;
+      }
+      try{
+        await api(`/api/issues/${encodeURIComponent(issueEditAttachmentsState.issueId)}/attachments/${encodeURIComponent(item.id)}`,{method:'DELETE'});
+        issueEditAttachmentsState.items.splice(index,1);
+        renderIssueEditAttachments();
+        if(state.issueDetailData?.issue?.id===issueEditAttachmentsState.issueId){
+          state.issueDetailData.attachments=(state.issueDetailData.attachments||[]).filter(a=>a.id!==item.id);
+        }
+        toast('已移除附件','ok');
+      }catch(err){toast(err.message,'err')}
+    },
+    onInsertMarkdown:async item=>{
+      try{
+        const text=(await resolveReqAssetText(item)).trim();
+        if(!text)return toast('该 Markdown 文件没有文字内容');
+        const ta=$('#issueForm')?.elements?.description;
+        if(!ta)return;
+        const cur=ta.value.trim();
+        ta.value=cur?`${cur}\n\n${text}`:text;
+        const prev=$('#issueEditMarkdownPreview');
+        if(prev&&!prev.hidden){
+          prev.innerHTML=renderRequirementMarkdown(ta.value)||'<p class="req-preview-empty">暂无文字描述</p>';
+          enhanceMarkdownHtmlBlocks(prev);
+        }
+        toast(`已将 ${item.name} 填入说明`,'ok');
+      }catch(err){toast('读取 Markdown 失败：'+(err?.message||''),'err')}
+    },
+  });
+}
+function mapServerIssueAttachment(issueId,att){
+  return {
+    id:att.id,
+    name:att.name,
+    kind:att.kind||'file',
+    mediaType:att.mediaType||'',
+    size:Number(att.size)||0,
+    url:att.kind==='image'?issueAttachmentURL(issueId,att.id):'',
+    previewUrl:att.kind==='html'?issueAttachmentURL(issueId,att.id,{preview:'1'}):'',
+    textUrl:(att.kind==='markdown'||att.kind==='html'||isTextPreviewableAttachment(att.name,att.kind))?issueAttachmentURL(issueId,att.id,{preview:'1'}):'',
+    downloadUrl:issueAttachmentURL(issueId,att.id,{download:'1'}),
+    isPending:false,
+  };
+}
+async function addIssueEditFiles(files){
+  const {accepted,error}=validateReqAttachmentAddition(issueEditAttachmentsState.items,files);
+  if(error)toast(error,'err');
+  if(!accepted.length)return;
+  const issueId=issueEditAttachmentsState.issueId;
+  if(issueId){
+    const form=new FormData();
+    accepted.forEach(item=>form.append('attachments',item.file,item.name||item.file.name||'attachment'));
+    try{
+      const added=await api(`/api/issues/${encodeURIComponent(issueId)}/attachments`,{method:'POST',body:form});
+      accepted.forEach(item=>{if(item.url)URL.revokeObjectURL(item.url)});
+      const mapped=(added||[]).map(a=>mapServerIssueAttachment(issueId,a));
+      issueEditAttachmentsState.items.push(...mapped);
+      if(state.issueDetailData?.issue?.id===issueId){
+        state.issueDetailData.attachments=[...(state.issueDetailData.attachments||[]),...(added||[])];
+      }
+      renderIssueEditAttachments();
+      toast(`已上传 ${mapped.length} 个附件`,'ok');
+    }catch(err){
+      accepted.forEach(item=>{if(item.url)URL.revokeObjectURL(item.url)});
+      toast(err.message,'err');
+    }
+    return;
+  }
+  accepted.forEach(item=>{item.isPending=true});
+  issueEditAttachmentsState.items.push(...accepted);
+  renderIssueEditAttachments();
+}
+function setupIssueEditRichInput(issue){
+  clearIssueEditPendingUrls();
+  const issueId=issue?.id||'';
+  issueEditAttachmentsState.issueId=issueId;
+  issueEditAttachmentsState.items=[];
+  const f=$('#issueForm');
+  const ta=f?.elements?.description;
+  const prev=$('#issueEditMarkdownPreview');
+  const toggle=$('#issueEditPreviewToggle');
+  if(prev&&ta&&toggle){
+    prev.hidden=true;
+    ta.hidden=false;
+    toggle.setAttribute('aria-pressed','false');
+    toggle.textContent='预览 Markdown';
+    toggle.onclick=()=>{
+      const show=prev.hidden;
+      prev.hidden=!show;
+      ta.hidden=show;
+      toggle.setAttribute('aria-pressed',String(show));
+      toggle.textContent=show?'继续编辑':'预览 Markdown';
+      if(show){
+        prev.innerHTML=renderRequirementMarkdown(ta.value.trim())||'<p class="req-preview-empty">暂无文字说明</p>';
+        enhanceMarkdownHtmlBlocks(prev);
+      }else prev.replaceChildren();
+    };
+    if(!ta.dataset.richBound){
+      ta.dataset.richBound='1';
+      ta.addEventListener('paste',e=>{
+        const cb=e.clipboardData;if(!cb)return;
+        const files=Array.from(cb.files||[]);
+        const picked=(files.length?files:Array.from(cb.items||[]).filter(i=>i.kind==='file').map(i=>i.getAsFile())).filter(Boolean);
+        if(!picked.length)return;
+        e.preventDefault();
+        const text=cb.getData('text/plain');
+        if(text)ta.setRangeText(text,ta.selectionStart,ta.selectionEnd,'end');
+        void addIssueEditFiles(picked);
+      });
+      ta.addEventListener('dragover',e=>{if(Array.from(e.dataTransfer?.types||[]).includes('Files'))e.preventDefault()});
+      ta.addEventListener('drop',e=>{
+        const files=Array.from(e.dataTransfer?.files||[]);
+        if(!files.length)return;
+        e.preventDefault();
+        void addIssueEditFiles(files);
+      });
+    }
+  }
+  const attachBtn=$('#issueEditAttachBtn');
+  const fileInput=$('#issueEditFileInput');
+  const htmlBtn=$('#issueEditHtmlBtn');
+  if(attachBtn&&fileInput){
+    attachBtn.onclick=()=>fileInput.click();
+    fileInput.onchange=e=>{
+      const files=Array.from(e.target.files||[]);
+      e.target.value='';
+      if(files.length)void addIssueEditFiles(files);
+    };
+  }
+  if(htmlBtn){
+    htmlBtn.onclick=()=>openHtmlPrototypeComposer(file=>void addIssueEditFiles([file]));
+  }
+  renderIssueEditAttachments();
+  if(issueId){
+    api(`/api/issues/${encodeURIComponent(issueId)}/attachments`,{silent:true}).then(items=>{
+      if(issueEditAttachmentsState.issueId!==issueId)return;
+      issueEditAttachmentsState.items=(items||[]).map(a=>mapServerIssueAttachment(issueId,a));
+      renderIssueEditAttachments();
+    }).catch(()=>{});
+  }
 }
 function issueFromForm(){
   const f=$('#issueForm'),id=f.elements.id.value,old=canonicalIssue(id);
@@ -830,7 +987,16 @@ async function persistIssue(issue){
     if(!target)throw new Error('新建必须选择创建方式');
     payload.syncTarget=target;
   }
-  const saved=await api('/api/issues',{method:isNew?'POST':'PUT',body:JSON.stringify(payload)});
+  const pending=isNew?issueEditAttachmentsState.items.filter(i=>i.isPending&&i.file):[];
+  let reqBody=JSON.stringify(payload);
+  if(pending.length){
+    const form=new FormData();
+    form.append('issue',reqBody);
+    pending.forEach(item=>form.append('attachments',item.file,item.name||item.file.name||'attachment'));
+    reqBody=form;
+  }
+  const saved=await api('/api/issues',{method:isNew?'POST':'PUT',body:reqBody});
+  if(pending.length){clearIssueEditPendingUrls();issueEditAttachmentsState.items=[]}
   rememberIssue(saved, id);
   return saved;
 }

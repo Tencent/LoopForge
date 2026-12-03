@@ -93,6 +93,7 @@ type assistantRequest struct {
 	conversationSkills []conversationSkillBinding
 	attachmentIDs      map[string]bool
 	attachmentOwners   map[string]int64
+	referencedIssueIDs []string
 	workspaceMode      bool
 	MCPServerIDs       []string           `json:"mcpServerIds,omitempty"`
 	Messages           []assistantMessage `json:"messages"`
@@ -632,7 +633,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 					return "", err
 				}
 				system := assistantSystemPromptForRequest(req, approvalMode)
-				phasePrompt := prompt + conversationAttachmentNote(cliRoot, req, turnEngine)
+				phasePrompt := prompt + conversationAttachmentNote(cliRoot, req, turnEngine) + conversationIssueAttachmentNote(cliRoot, h.repo, req, turnEngine)
 				projectCredentialNote := projectCredentialNotes.changes
 				if !resume && projectCredentialNote == "" {
 					projectCredentialNote = projectCredentialNotes.initial

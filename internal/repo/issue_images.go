@@ -78,6 +78,6 @@ func (r *IssuesRepo) PutIssueWithCopiedImages(issue domain.Issue, previousID str
 				return err
 			}
 		}
-		return nil
+		return copyIssueAttachmentsTx(tx, previousID, issue.ID)
 	})
 }
