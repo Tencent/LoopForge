@@ -175,7 +175,9 @@ def skill_name(body):
     fields = {}
     key = None
     for line in frontmatter[1].splitlines():
-        if not line.strip() or line.lstrip(' \t').startswith('#'):
+        # YAML separates the value with ASCII whitespace; other spaces
+        # may be part of a scalar, including an indented continuation.
+        if not line.strip(' \t') or line.lstrip(' \t').startswith('#'):
             continue
         if line.startswith((' ', '\t')):
             # A continuation before or within name can hide or change it.
@@ -191,7 +193,7 @@ def skill_name(body):
         if key != 'name' and 'name' not in fields and not simple_prefix_scalar(value):
             raise ValueError('unsupported SKILL.md frontmatter value before identity')
         fields[key] = value
-    name = (fields.get('name') or '').strip()
+    name = (fields.get('name') or '').strip(' \t')
     if name[:1] in ("'", '"') and len(name) >= 2 and name[-1] == name[0]:
         name = name[1:-1]
     if not ID.fullmatch(name):

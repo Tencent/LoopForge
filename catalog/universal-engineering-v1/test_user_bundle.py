@@ -205,6 +205,17 @@ class UserBundleTests(unittest.TestCase):
         self.overlay(TRANS.replace(b'name: sample', prefix+b'name: sample'))
         self.assertEqual(self.build()['candidates'][0]['edition'], 'localized')
 
+    def test_unicode_whitespace_cannot_change_identity(self):
+        self.setup_package()
+        for i, name in enumerate(("\u00a0sample", "sample\u00a0", "\u00a0'sample'",
+                                  "sample\n \u00a0", "sample\n  \u2003")):
+            with self.subTest(name=name):
+                self.output = self.base / f'unicode-name-{i}'
+                self.overlay(TRANS.replace(b'name: sample', f'name: {name}'.encode()))
+                with self.assertRaisesRegex(ValueError, 'frontmatter identity'):
+                    self.build()
+                self.assertFalse(self.output.exists())
+
     def test_legacy_malformed_description_keeps_canonical_identity(self):
         # Some supplied SKILL.md files contain invalid YAML scalar quoting;
         # the identity gate checks canonical root keys, not arbitrary values.
