@@ -219,15 +219,37 @@ function runnerRuntimeSupportsLogin(runtime){
 function runnerRuntimeAuthMode(runtime){
   return runnerRuntimeSupportsLogin(runtime)&&runtime.authMode!=='personal'?'local':'personal';
 }
+function runnerProviderConnections(provider){
+  const user=userById(state.currentUser?.id)||{};
+  const list=user.agentCliConnections?.[provider];
+  return Array.isArray(list)?list:[];
+}
+function runnerSelectedConnection(runtime){
+  const list=runnerProviderConnections(runtime.provider),chosen=runtime.connectionId||'';
+  return list.find(item=>item.id===chosen)||list.find(item=>item.default)||list[0]||null;
+}
 function runnerAuthHTML(runtime,key,busy,shared){
   const supportsLogin=runnerRuntimeSupportsLogin(runtime);
   const mode=shared?'personal':runnerAuthChanges.get(key)||runnerRuntimeAuthMode(runtime);
   const missing=mode==='personal'&&!runnerPersonalCredentialConfigured(runtime.provider);
   const title=missing?` title="${lfT('请在个人配置中填写 API Key','Enter an API Key in Personal settings')}"`:'';
-  if(!shared&&supportsLogin)return `<select class="runner-auth-select${mode==='personal'?' is-personal':''}" data-runner-auth="${escapeHTML(key)}" aria-label="${runnerCLILabels[runtime.provider]} ${lfT('认证方式','authentication')}"${title} ${busy?'disabled':''}>
-    <option value="local" ${mode==='local'?'selected':''}>${runnerAuthLabel.local}</option>
-    <option value="personal" ${mode==='personal'?'selected':''}>${runnerAuthLabel.personal}</option>
-  </select>`;
+  const connections=runnerProviderConnections(runtime.provider),selected=runnerSelectedConnection(runtime);
+  const label=lfT('认证方式','authentication');
+  if(!shared&&(supportsLogin||connections.length>1)){
+    // One connection per option: the machine remembers which one it runs, so
+    // the same address with another key is a separate choice.
+    const personal=connections.length>1
+      ?connections.map(conn=>`<option value="personal:${escapeHTML(conn.id)}" ${mode==='personal'&&selected?.id===conn.id?'selected':''}>${escapeHTML(conn.name||conn.id)}${conn.default?` · ${lfT('默认','default')}`:''}</option>`).join('')
+      :`<option value="personal" ${mode==='personal'?'selected':''}>${runnerAuthLabel.personal}</option>`;
+    // Several connections get the two groups the design calls for; a single
+    // connection keeps the flat "Account login / API Key" list it has today.
+    const grouped=connections.length>1;
+    const login=supportsLogin?`<option value="local" ${mode==='local'?'selected':''}>${runnerAuthLabel.local}</option>`:'';
+    return `<select class="runner-auth-select${mode==='personal'?' is-personal':''}" data-runner-auth="${escapeHTML(key)}" aria-label="${runnerCLILabels[runtime.provider]} ${label}"${title} ${busy?'disabled':''}>
+      ${grouped&&login?`<optgroup label="${lfT('账号登录','Account login')}">${login}</optgroup>`:login}
+      ${grouped?`<optgroup label="${lfT('个人配置','Personal settings')}">${personal}</optgroup>`:personal}
+    </select>`;
+  }
   const keyHelp=supportsLogin?'':`<button class="runner-auth-tip" type="button" data-runner-key-help="${runtime.provider}" aria-label="${runnerCLILabels[runtime.provider]} ${lfT('API Key 说明','API Key help')}" aria-haspopup="dialog" title="${escapeHTML(runnerKeyDescription(runtime.provider))}"><span aria-hidden="true">?</span></button>`;
   return `<span class="runner-auth-fixed"${title}><span>${runnerAuthLabel[mode]}</span>${keyHelp}</span>`;
 }
@@ -552,8 +574,9 @@ function renderRunnersView(){
     });
   }
   list.querySelectorAll('[data-runner-auth]').forEach(select=>select.onchange=()=>{
-    const [runnerId,provider]=select.dataset.runnerAuth.split('|');
-    setRunnerRuntimeAuth(runnerId,provider,select.value);
+    const [runnerId,provider]=select.dataset.runnerAuth.split('|'),value=select.value;
+    if(value.startsWith('personal:'))setRunnerRuntimeAuth(runnerId,provider,'personal',value.slice('personal:'.length));
+    else setRunnerRuntimeAuth(runnerId,provider,value,'');
   });
   list.querySelectorAll('[data-runner-auth-help]').forEach(btn=>btn.onclick=()=>afAlert({
     title:lfT('模型认证方式','Model authentication'),
@@ -711,12 +734,14 @@ async function runnerRuntimeRequest(runnerId,provider,status){
     toast(status==='online'?lfT(`${runnerCLILabels[provider]||provider} 已启用`,`${runnerCLILabels[provider]||provider} enabled`):lfT(`${runnerCLILabels[provider]||provider} 已停用`,`${runnerCLILabels[provider]||provider} disabled`),'ok');refreshRunners(true);
   }catch(err){toast(err.message);refreshRunners(true)}
 }
-async function setRunnerRuntimeAuth(runnerId,provider,authMode){
+async function setRunnerRuntimeAuth(runnerId,provider,authMode,connectionId){
   const key=`${runnerId}|${provider}`;
   runnerAuthChanges.set(key,authMode);
   renderRunnersView();
   try{
-    await api('/api/runners/runtimes',{method:'PUT',body:JSON.stringify({runnerId,provider,authMode})});
+    const body={runnerId,provider,authMode};
+    if(connectionId!==undefined)body.connectionId=authMode==='personal'?connectionId:'';
+    await api('/api/runners/runtimes',{method:'PUT',body:JSON.stringify(body)});
     const ready=runnerPersonalCredentialConfigured(provider);
     toast(authMode==='personal'
       ?(ready?lfT('将使用「个人配置」中的 API Key','Will use the API Key from Personal settings'):lfT('已切换，请先到「个人配置」补充该 CLI 的 API Key','Switched; add an API Key for this CLI in Personal settings'))
