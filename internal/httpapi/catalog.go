@@ -401,10 +401,6 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 			if !h.requireProjectWriter(c, v.ProjectID) {
 				return
 			}
-			v.ExecutionRunnerID = strings.TrimSpace(v.ExecutionRunnerID)
-			if !h.requireRunnerBinding(c, v.ProjectID, v.ExecutionRunnerID) {
-				return
-			}
 			if err := validateCatalogAgentExecutor(&v); err != nil {
 				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
@@ -414,9 +410,15 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 				return
 			}
 			existing, hadExisting := h.repo.Agent(v.ID)
-			if hadExisting && existing.Shared && !v.Shared && h.sharedScheduleReferences("agent", v.ID) {
-				c.JSON(http.StatusConflict, map[string]string{"error": "该角色仍被共享任务引用，不能取消共享"})
-				return
+			if hadExisting && existing.Shared && !v.Shared {
+				if h.sharedWorkflowUsesAgent(existing) {
+					c.JSON(http.StatusConflict, map[string]string{"error": "该角色仍被共享 LOOP 引用，不能取消共享"})
+					return
+				}
+				if h.sharedScheduleReferences("agent", v.ID) {
+					c.JSON(http.StatusConflict, map[string]string{"error": "该角色仍被共享任务引用，不能取消共享"})
+					return
+				}
 			}
 			if v.Version == 0 {
 				v.Version = 1
@@ -534,12 +536,15 @@ func (h *catalogHandlers) agent(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid agent revision"})
 			return
 		}
-		if !h.requireRunnerBinding(c, current.ProjectID, restored.ExecutionRunnerID) {
-			return
-		}
-		if current.Shared && !restored.Shared && h.sharedScheduleReferences("agent", id) {
-			c.JSON(http.StatusConflict, map[string]string{"error": "该角色仍被共享任务引用，不能取消共享"})
-			return
+		if current.Shared && !restored.Shared {
+			if h.sharedWorkflowUsesAgent(current) {
+				c.JSON(http.StatusConflict, map[string]string{"error": "该角色仍被共享 LOOP 引用，不能取消共享"})
+				return
+			}
+			if h.sharedScheduleReferences("agent", id) {
+				c.JSON(http.StatusConflict, map[string]string{"error": "该角色仍被共享任务引用，不能取消共享"})
+				return
+			}
 		}
 		stored, err := h.repo.RestoreAgentRevision(c.Param("rev"))
 		if err != nil {
@@ -611,9 +616,6 @@ func (h *catalogHandlers) agent(c *gin.Context) {
 			return
 		}
 		v.ID, v.Name = req.ID, req.Name
-		if v.ProjectID != targetProject {
-			v.ExecutionRunnerID = ""
-		}
 		v.ProjectID = targetProject
 		v.MCPServers = mcpServers
 		v.Shared = false
@@ -797,11 +799,12 @@ func (h *catalogHandlers) rules(c *gin.Context) {
 func (h *catalogHandlers) skills(c *gin.Context) {
 	if c.Request.Method == http.MethodGet {
 		items := h.repo.Skills()
-		if projects, restricted := h.visibleProjectIDSet(c.Request); restricted {
-			items = filterVisibleSkills(items, projects)
-		}
 		if projectID := strings.TrimSpace(c.Query("projectId")); projectID != "" {
-			items = filterOwnedByProject(items, projectID, func(item domain.SkillDefinition) string { return item.ProjectID })
+			if c.Query("includeShared") == "true" {
+				items = filterProjectCatalog(items, projectID, func(item domain.SkillDefinition) (string, bool) { return item.ProjectID, item.Shared })
+			} else {
+				items = filterOwnedByProject(items, projectID, func(item domain.SkillDefinition) string { return item.ProjectID })
+			}
 		}
 		c.JSON(200, items)
 		return
@@ -845,13 +848,11 @@ func (h *catalogHandlers) skills(c *gin.Context) {
 				v.Files = existing.Files
 				v.Content = existing.Content
 				v.Source = existing.Source
-				v.RuntimeName = existing.RuntimeName
 				respond(c, h.repo.PutSkill(v))
 				return
 			}
 			v.Files = nil
 			v.Source = nil
-			v.RuntimeName = ""
 			err := h.repo.CreateSkill(v)
 			if errors.Is(err, repo.ErrSkillExists) {
 				c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
@@ -860,12 +861,6 @@ func (h *catalogHandlers) skills(c *gin.Context) {
 			respond(c, err)
 		}
 	}
-}
-
-func filterVisibleSkills(skills []domain.SkillDefinition, projects map[string]bool) []domain.SkillDefinition {
-	return slices.DeleteFunc(skills, func(skill domain.SkillDefinition) bool {
-		return skill.ProjectID != "" && !skill.Shared && !projects[skill.ProjectID]
-	})
 }
 
 func (h *catalogHandlers) sharedAgentReferences(kind, id string) bool {
@@ -967,7 +962,7 @@ func (h *catalogHandlers) sandboxes(c *gin.Context) {
 	if c.Request.Method == http.MethodGet {
 		items := h.repo.Sandboxes()
 		if projectID := strings.TrimSpace(c.Query("projectId")); projectID != "" {
-			items = filterEnvironmentAssets(items, projectID, func(item domain.SandboxProfile) (string, bool) { return item.ProjectID, item.Shared })
+			items = filterProjectCatalog(items, projectID, func(item domain.SandboxProfile) (string, bool) { return item.ProjectID, item.Shared })
 		}
 		c.JSON(200, items)
 		return
@@ -1011,7 +1006,7 @@ func (h *catalogHandlers) sandboxes(c *gin.Context) {
 	}
 }
 
-func filterEnvironmentAssets[T any](items []T, projectID string, scope func(T) (string, bool)) []T {
+func filterProjectCatalog[T any](items []T, projectID string, scope func(T) (string, bool)) []T {
 	out := make([]T, 0, len(items))
 	for _, item := range items {
 		owner, shared := scope(item)
@@ -1022,9 +1017,8 @@ func filterEnvironmentAssets[T any](items []T, projectID string, scope func(T) (
 	return out
 }
 
-// filterOwnedByProject keeps only items owned by projectID. Unlike
-// filterEnvironmentAssets it does not admit shared items from other projects.
-// The result is never nil so list endpoints keep returning [] instead of null.
+// filterOwnedByProject keeps items owned by projectID and returns an empty
+// slice when there are no matches, so list endpoints return [] instead of null.
 func filterOwnedByProject[T any](items []T, projectID string, owner func(T) string) []T {
 	out := make([]T, 0, len(items))
 	for _, item := range items {
@@ -1049,6 +1043,23 @@ func (h *catalogHandlers) sharedWorkflowUsesSandbox(id string) bool {
 	for _, workflow := range h.repo.Workflows() {
 		if workflow.Shared && workflow.SandboxProfileID == id {
 			return true
+		}
+	}
+	return false
+}
+
+func (h *catalogHandlers) sharedWorkflowUsesAgent(agent domain.AgentDefinition) bool {
+	for _, workflow := range h.repo.Workflows() {
+		if !workflow.Shared || workflow.Generic {
+			continue
+		}
+		if h.repo.AgentShadowsTemplateOutside(agent, workflow.ProjectID) {
+			continue
+		}
+		for _, node := range workflow.Nodes {
+			if node.Type == "agent" && strings.TrimSpace(node.AgentID) == agent.ID {
+				return true
+			}
 		}
 	}
 	return false
@@ -1126,6 +1137,7 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 	if c.Request.Method == http.MethodGet {
 		projectID := strings.TrimSpace(c.Query("projectId"))
 		needle := strings.ToLower(strings.TrimSpace(c.Query("q")))
+		includeShared := c.Query("includeShared") == "true"
 		all := h.repo.Workflows()
 		allowedProjects, restricted := h.visibleProjectIDSet(c.Request)
 		if !restricted && projectID == "" && needle == "" {
@@ -1137,7 +1149,7 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 			if !h.workflowVisible(wf, allowedProjects, restricted) {
 				continue
 			}
-			if projectID != "" && wf.ProjectID != projectID && !wf.Generic {
+			if projectID != "" && wf.ProjectID != projectID && !wf.Generic && !(includeShared && wf.Shared) {
 				continue
 			}
 			if needle != "" && !strings.Contains(strings.ToLower(wf.ID+" "+wf.Name+" "+wf.Description), needle) {
@@ -1231,7 +1243,7 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 					return
 				}
 			}
-			if !h.validateWorkflowProjectCredentials(c, v) || !h.validateWorkflowRunnerBindings(c, v) || !h.validateWorkflowApprovers(c, v) {
+			if !h.validateWorkflowProjectCredentials(c, v) {
 				return
 			}
 			if _, generic := h.repo.GenericTemplateByWorkflow(v.ID); generic {
@@ -1411,7 +1423,7 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 		if workflowHasNotifications(restored) && !h.notifications.access(c, v.ProjectID, true) {
 			return
 		}
-		if !h.validateWorkflowProjectCredentials(c, restored) || !h.validateWorkflowRunnerBindings(c, restored) || !h.validateWorkflowApprovers(c, restored) {
+		if !h.validateWorkflowProjectCredentials(c, restored) {
 			return
 		}
 		if v.Shared && !restored.Shared && h.sharedScheduleReferences("sop", id) {
@@ -1461,9 +1473,6 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 		if !decode(c, &agent) {
 			return
 		}
-		if !h.requireRunnerBinding(c, "", strings.TrimSpace(agent.ExecutionRunnerID)) {
-			return
-		}
 		if err := validateCatalogAgentExecutor(&agent); err != nil {
 			c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
@@ -1487,7 +1496,7 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": "请先恢复已归档的 LOOP"})
 			return
 		}
-		if !h.validateWorkflowProjectCredentials(c, v) || !h.validateWorkflowApprovers(c, v) {
+		if !h.validateWorkflowProjectCredentials(c, v) {
 			return
 		}
 		if v.ID != engine.BaselineAlignWorkflowID {
@@ -1568,12 +1577,6 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 			return
 		}
 		v.ID, v.Name, v.Owner = req.ID, req.Name, req.Owner
-		if v.ProjectID != req.ProjectID {
-			for i := range v.Nodes {
-				v.Nodes[i].ExecutionRunnerID = ""
-				v.Nodes[i].Approval.UserIDs = nil
-			}
-		}
 		v.ProjectID = req.ProjectID
 		v.Shared = false
 		v.ProjectCredentialIDs = nil
