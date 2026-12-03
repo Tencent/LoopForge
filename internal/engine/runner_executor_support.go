@@ -34,7 +34,7 @@ func RunnerExecutorMismatch(runner domain.Runner, ex domain.ExecutorDefinition, 
 func runnerCLIHint(runner domain.Runner) string {
 	enabled := RunnerEnabledCLIs(runner)
 	if len(enabled) == 0 {
-		return "这台机器没有启用任何 CLI，请先在执行机器上安装并启用，或绑定其他机器"
+		return "这台机器没有启用任何 CLI，请先在执行机器上安装并启用，或改用其他执行机器"
 	}
 	names := make([]string, 0, len(enabled))
 	for _, ex := range enabled {
@@ -44,7 +44,7 @@ func runnerCLIHint(runner domain.Runner) string {
 }
 
 func runnerWithoutCLIError(step string, runner domain.Runner) error {
-	return apperr.New(apperr.Conflict, fmt.Sprintf("「%s」跟随责任人的默认执行器，但执行机器「%s」没有启用任何 CLI。请先在执行机器上安装并启用 CLI，或绑定其他机器",
+	return apperr.New(apperr.Conflict, fmt.Sprintf("「%s」跟随责任人的默认执行器，但执行机器「%s」没有启用任何 CLI。请先在执行机器上安装并启用 CLI，或改用其他执行机器",
 		step, cmp.Or(runner.Name, runner.ID)))
 }
 

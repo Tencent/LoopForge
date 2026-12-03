@@ -13,6 +13,7 @@ import (
 )
 
 func TestCatalogRunnerBindingsRequireProjectSharing(t *testing.T) {
+	enableRunnerBindings(t)
 	f := cvBNewHTTPFixture(t)
 	project := domain.Project{ID: "runner-bindings", Name: "Runner bindings", OwnerID: f.user.ID}
 	if err := f.s.PutProject(project); err != nil {

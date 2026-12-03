@@ -446,7 +446,7 @@ test('platform runner card and auto assignment respect project and admin permiss
   assert.equal(card().querySelector('.runner-status').textContent, '离线');
 });
 
-test('role machine picker loads shared machines; a LOOP step only shows an earlier binding to clear it', async (t) => {
+test('role and LOOP step machine pickers load the machines shared with their project', async (t) => {
   const app = await loadApp();
   t.after(app.close);
   app.router.get('/api/runners?projectId=one', [
@@ -454,6 +454,7 @@ test('role machine picker loads shared machines; a LOOP step only shows an earli
     { id: 'shared', name: 'Team machine', status: 'online', canUseInProject: true },
   ]);
   app.evaluate(`
+    runnerBindingsEnabled=true;
     state.currentUser={id:1};
     state.projectFilter='one';
     state.data.projects=[{id:'one', name:'One', ownerId:1}];
@@ -466,14 +467,34 @@ test('role machine picker loads shared machines; a LOOP step only shows an earli
   const role = app.document.querySelector('#agentForm [name="executionRunnerId"]');
   assert.equal(role.value, 'shared');
   assert.deepEqual([...role.options].map(option => option.value), ['', 'shared']);
-  assert.equal(app.document.querySelector('#flowExecutionRunner'), null);
-
-  app.evaluate(`state.workflow.nodes[0].executionRunnerId='shared'; renderProperties()`);
-  await settle(5);
   const node = app.document.querySelector('#flowExecutionRunner');
-  assert.equal(node.value, 'shared');
-  assert.match(app.document.querySelector('#flowExecutionRunnerHint').textContent, /不再单独选择执行机器/);
-  node.value = '';
+  node.value = 'shared';
   node.dispatchEvent(new app.window.Event('input', {bubbles: true}));
-  assert.equal(app.evaluate('state.workflow.nodes[0].executionRunnerId'), '');
+  assert.equal(app.evaluate('state.workflow.nodes[0].executionRunnerId'), 'shared');
+});
+
+test('roles and LOOP steps do not offer an execution machine while bindings are off', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.get('/api/runners?projectId=one', [
+    { id: 'shared', name: 'Team machine', status: 'online', canUseInProject: true },
+  ]);
+  app.router.put('/api/agents', (call) => ({ status: 200, body: call.body }));
+  app.evaluate(`
+    state.currentUser={id:1};
+    state.projectFilter='one';
+    state.data.projects=[{id:'one', name:'One', ownerId:1}];
+    state.data.agents=[{id:'role',name:'Role',projectId:'one',prompt:'Write',executionRunnerId:'shared'}];
+    state.workflow={id:'bound',projectId:'one',nodes:[{id:'script',name:'Script',type:'script',executionRunnerId:'shared'}],edges:[]};
+    state.selectedNode='script';
+    renderProperties();
+    openAgentWizard(state.data.agents[0],1,{loaded:true});
+  `);
+  await settle(5);
+  assert.equal(app.document.querySelector('#flowExecutionRunner'), null);
+  assert.equal(app.document.querySelector('#agentForm [name="executionRunnerId"]').closest('label').hidden, true);
+  // Saving the role keeps the stored binding for a later release.
+  await app.evaluate(`persistAgent($('#agentForm'))`);
+  const put = app.router.calls.find((call) => call.path === '/api/agents' && call.method === 'PUT');
+  assert.equal(put.body.executionRunnerId, 'shared');
 });

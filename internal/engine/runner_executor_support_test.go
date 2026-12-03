@@ -9,6 +9,7 @@ import (
 )
 
 func TestBoundRunnerMustEnableStepCLI(t *testing.T) {
+	enableRunnerBindings(t)
 	store, err := repo.OpenTest()
 	if err != nil {
 		t.Fatal(err)
@@ -126,5 +127,77 @@ func TestBoundRunnerMustEnableStepCLI(t *testing.T) {
 	}
 	if _, err := e.PreflightSOPDefinition(t.Context(), workflow(role.ID, ""), nil, execution); err != nil && strings.Contains(err.Error(), "未启用该 CLI") {
 		t.Fatalf("auto assignment rejected by the bound-machine check: %v", err)
+	}
+}
+
+// enableRunnerBindings turns on role and step machine bindings for one test.
+func enableRunnerBindings(t *testing.T) {
+	t.Helper()
+	previous := domain.RunnerBindingsEnabled
+	domain.RunnerBindingsEnabled = true
+	t.Cleanup(func() { domain.RunnerBindingsEnabled = previous })
+}
+
+func TestRunnerBindingsOffUseTheDefaultMachine(t *testing.T) {
+	store, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	project := domain.Project{ID: "bindings-off", OwnerID: 701, Members: []domain.ProjectMember{{UserID: 702, Role: domain.ProjectRoleMember}}}
+	if err := store.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"default-machine", "role-machine", "step-machine"} {
+		machine := domain.Runner{
+			ID: id, Name: id, OwnerUserID: project.OwnerID, OS: "linux",
+			Status: domain.RunnerStatusOnline, NativeSandboxAvailable: true, RunnerVersion: domain.RunnerVersionWorkspaceRootSettings,
+			Runtimes: []domain.RunnerRuntime{{Provider: "terminal", Status: domain.RuntimeStatusOnline}},
+		}
+		if id == "default-machine" {
+			machine.Runtimes = append(machine.Runtimes, domain.RunnerRuntime{Provider: "claude-code", Status: domain.RuntimeStatusOnline})
+		}
+		if err := store.PutRunner(machine); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SetRunnerSharedProjects(id, project.OwnerID, []string{project.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Stored bindings that conflict and name a CLI no machine has are ignored.
+	role := domain.AgentDefinition{ID: "bound-role", Name: "Bound role", ProjectID: project.ID, ExecutorID: "claude", ExecutionRunnerID: "role-machine"}
+	if err := store.PutAgent(role); err != nil {
+		t.Fatal(err)
+	}
+	wf := domain.WorkflowDefinition{
+		ID: "bindings-off-loop", Name: "Bindings off", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{
+			{ID: "build", Name: "Build", Type: "script", Script: "true", ExecutionRunnerID: "step-machine"},
+			{ID: "dev", Name: "Develop", Type: "agent", AgentID: role.ID},
+		},
+		Edges: []domain.WorkflowEdge{{Source: "build", Target: "dev"}},
+	}
+	if err := store.PutWorkflow(wf); err != nil {
+		t.Fatal(err)
+	}
+	e := New(store, nil)
+	e.ConfigureExecution("", "", 0, false)
+	if err := e.ValidateWorkflowRunnerBinding(wf); err != nil {
+		t.Fatalf("save check with bindings off: %v", err)
+	}
+	if err := e.ValidateRoleRunnerBinding(role); err != nil {
+		t.Fatalf("role check with bindings off: %v", err)
+	}
+	execution := domain.TelemetryContext{ProjectID: project.ID, ResponsibleUserID: 702}
+	if err := store.SetProjectRunnerPreference(execution.ResponsibleUserID, project.ID, "default-machine", ""); err != nil {
+		t.Fatal(err)
+	}
+	check, err := e.PreflightSOPDefinition(t.Context(), wf, nil, execution)
+	if err != nil || check.Machine != "default-machine" {
+		t.Fatalf("preflight with bindings off: %+v, %v", check, err)
+	}
+	run, err := e.StartWithRepositories(t.Context(), wf.ID, "", nil, execution)
+	if err != nil || run.ExecutionContext.WorkflowRunnerPinned || run.ExecutionContext.ExecutionRunnerID != "default-machine" {
+		t.Fatalf("run with bindings off: %+v, %v", run.ExecutionContext, err)
 	}
 }

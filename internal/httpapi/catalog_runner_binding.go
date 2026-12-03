@@ -10,8 +10,10 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// requireRunnerBinding accepts any stored binding while bindings are off, so
+// a binding nobody can see or change never blocks a save.
 func (h *catalogHandlers) requireRunnerBinding(c *gin.Context, projectID, runnerID string) bool {
-	if runnerID == "" {
+	if runnerID == "" || !domain.RunnerBindingsEnabled {
 		return true
 	}
 	if projectID == "" {
@@ -28,6 +30,9 @@ func (h *catalogHandlers) requireRunnerBinding(c *gin.Context, projectID, runner
 }
 
 func (h *catalogHandlers) validateWorkflowRunnerBindings(c *gin.Context, wf domain.WorkflowDefinition) bool {
+	if !domain.RunnerBindingsEnabled {
+		return true
+	}
 	if _, generic := h.repo.GenericTemplateByWorkflow(wf.ID); generic {
 		wf.Generic = true
 	}

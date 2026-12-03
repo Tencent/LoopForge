@@ -312,9 +312,9 @@ function selectAgent(a,rerender=true){
   state.agentExecutionRunnerId='';
   if(runnerSelect){
     const projectId=catalogGeneric(state.workflow)?'':a.projectId||'';
-    runnerSelect.closest('label').hidden=!projectId;
+    runnerSelect.closest('label').hidden=!projectId||!runnerBindingsEnabled;
     runnerSelect.disabled=agentWizardForeign(a);
-    if(projectId)state.agentExecutionRunnerId=a.executionRunnerId||'';
+    if(projectId&&runnerBindingsEnabled)state.agentExecutionRunnerId=a.executionRunnerId||'';
     void loadProjectRunnerOptions(runnerSelect,projectId,a.executionRunnerId||'',lfT('不指定（使用项目或个人默认机器）','Not set (project or personal default machine)'));
     $('#agentExecutionRunnerHint').textContent=lfT('可选用本项目共享的机器，CLI 只能选这台机器已启用的。使用此角色的整条 LOOP 都会在这台机器上运行。','Choose a machine shared with this project; only CLIs enabled on it are available. The whole LOOP that uses this role runs on it.');
     runnerSelect.onchange=()=>{
@@ -569,7 +569,7 @@ async function persistAgent(f){
   const creating=state.agentModalMode==='create';
   const executorId=currentAgentExecutorId();
   const changedExecutor=executorId!==storedAgentExecutorId(agentWizardSubject());
-  const changedRunner=(f.elements.executionRunnerId?.value||'')!==(agentWizardSubject()?.executionRunnerId||'');
+  const changedRunner=runnerBindingsEnabled&&(f.elements.executionRunnerId?.value||'')!==(agentWizardSubject()?.executionRunnerId||'');
   // Runs use the responsible user's credentials, so moving an existing CLI to
   // another machine only needs that machine to enable it.
   const runnerDisabled=executorModelCatalogs()[executorId]?.runnerDisabled===true;

@@ -558,6 +558,7 @@ test('changing only the role machine checks whether that machine enables the CLI
   });
   app.router.put('/api/agents', (call) => ({ status: 200, body: call.body }));
   app.evaluate(`
+    runnerBindingsEnabled=true;
     state.projectFilter='p1';
     state.data.executors=[{id:"codex",name:"Codex",kind:"codex"}];
     state.data.agents=[{id:"dev",name:"Dev",projectId:"p1",prompt:"x",executorId:"codex",model:"gpt-5"}];
@@ -595,6 +596,7 @@ test('the role CLI picker waits for the new machine and keeps the current choice
     ? new Promise((resolve) => { complete = () => resolve(catalog); })
     : catalog);
   app.evaluate(`
+    runnerBindingsEnabled=true;
     state.projectFilter='p1';
     state.data.executors=[{id:"codex",name:"Codex",kind:"codex"}];
     state.data.agents=[{id:"dev",name:"Dev",projectId:"p1",prompt:"x",executorId:"codex",model:"gpt-5"}];

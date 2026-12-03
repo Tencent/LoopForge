@@ -11,6 +11,7 @@ import (
 )
 
 func TestCatalogRunnerBindingsRequireEnabledCLI(t *testing.T) {
+	enableRunnerBindings(t)
 	f := cvBNewHTTPFixture(t)
 	project := domain.Project{ID: "runner-cli", Name: "Runner CLI", OwnerID: f.user.ID}
 	if err := f.s.PutProject(project); err != nil {
@@ -208,5 +209,46 @@ func TestExecutorModelsFollowRequestedRunner(t *testing.T) {
 	}
 	if catalogs["claude"].Configured || !catalogs["claude"].RunnerDisabled {
 		t.Fatalf("claude with a personal key but no CLI on the machine = %+v", catalogs["claude"])
+	}
+}
+
+// enableRunnerBindings turns on role and step machine bindings for one test.
+func enableRunnerBindings(t *testing.T) {
+	t.Helper()
+	previous := domain.RunnerBindingsEnabled
+	domain.RunnerBindingsEnabled = true
+	t.Cleanup(func() { domain.RunnerBindingsEnabled = previous })
+}
+
+func TestCatalogSavesIgnoreRunnerBindingsWhileOff(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	project := domain.Project{ID: "bindings-off", Name: "Bindings off", OwnerID: f.user.ID}
+	if err := f.s.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	// An unshared machine without the role's CLI would be rejected with bindings on.
+	machine := domain.Runner{ID: "bindings-off-machine", Name: "Codex box", OwnerUserID: f.user.ID, Status: domain.RunnerStatusOnline,
+		Runtimes: []domain.RunnerRuntime{{Provider: "codex", Status: domain.RuntimeStatusOnline}}}
+	if err := f.s.PutRunner(machine); err != nil {
+		t.Fatal(err)
+	}
+	role := domain.AgentDefinition{ID: "bindings-off-role", Name: "Role", ProjectID: project.ID, Prompt: "x", ExecutorID: "claude", ExecutionRunnerID: machine.ID}
+	if rec := cvBRequest(t, f, http.MethodPut, "/api/agents", role, true); rec.Code != http.StatusOK {
+		t.Fatalf("role with a stored binding = %d %s", rec.Code, rec.Body)
+	}
+	wf := domain.WorkflowDefinition{
+		ID: "bindings-off-loop", Name: "LOOP", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{
+			{ID: "build", Name: "Build", Type: "script", Script: "true", ExecutionRunnerID: "another-machine"},
+			{ID: "dev", Name: "Develop", Type: "agent", AgentID: role.ID},
+		},
+		Edges: []domain.WorkflowEdge{{Source: "build", Target: "dev"}},
+	}
+	if rec := cvBRequest(t, f, http.MethodPut, "/api/workflows", wf, true); rec.Code != http.StatusOK {
+		t.Fatalf("LOOP with stored bindings = %d %s", rec.Code, rec.Body)
+	}
+	stored, _ := f.s.Agent(role.ID)
+	if stored.ExecutionRunnerID != machine.ID {
+		t.Fatalf("stored binding was dropped: %+v", stored)
 	}
 }

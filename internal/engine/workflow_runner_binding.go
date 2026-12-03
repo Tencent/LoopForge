@@ -74,6 +74,9 @@ func (e *Engine) walkWorkflowGraph(wf domain.WorkflowDefinition, projectID strin
 // nodeRunnerBinding returns the machine a step binds. A node override takes
 // precedence over its role; bindings only count inside their own project.
 func nodeRunnerBinding(wf domain.WorkflowDefinition, node domain.WorkflowNode, projectID string, view graphView) string {
+	if !domain.RunnerBindingsEnabled {
+		return ""
+	}
 	var runnerID string
 	if wf.ProjectID == projectID {
 		runnerID = strings.TrimSpace(node.ExecutionRunnerID)
@@ -168,7 +171,7 @@ func (e *Engine) ValidateWorkflowRunnerBinding(wf domain.WorkflowDefinition) err
 // ValidateRoleRunnerBinding checks a role's own machine against the CLI it
 // names. LOOPs that use the role are checked when they are saved or started.
 func (e *Engine) ValidateRoleRunnerBinding(role domain.AgentDefinition) error {
-	if strings.TrimSpace(role.ProjectID) == "" {
+	if !domain.RunnerBindingsEnabled || strings.TrimSpace(role.ProjectID) == "" {
 		return nil
 	}
 	runner, ok := e.repo.Runner(strings.TrimSpace(role.ExecutionRunnerID))

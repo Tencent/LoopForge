@@ -274,6 +274,9 @@ function runnerProjectWritable(project){
   return !!(userId>0&&project&&!project.archivedAt&&(Number(project.ownerId)===userId||
     project.members?.some(m=>Number(m.userId)===userId&&String(m.role||'').trim().toLowerCase()!=='viewer')));
 }
+// Roles and LOOP steps cannot pick an execution machine in this release; runs
+// use the project or personal default. Matches domain.RunnerBindingsEnabled.
+let runnerBindingsEnabled=false;
 async function loadProjectRunnerOptions(select,projectId,selected,inheritedLabel){
   if(!select)return;
   const request=Symbol();
