@@ -124,9 +124,21 @@ func (r *IssuesRepo) Issue(id string) (domain.Issue, bool) {
 	if err := r.DB.Where("id = ?", id).Take(&row).Error; err != nil {
 		return domain.Issue{}, false
 	}
+	issue, ok := issueFromRow(row)
+	return issue, ok
+}
+
+// issueFromRow reads an issue snapshot. The status column is what the list,
+// status filters and tracker sync read (an old row edited before statuses were
+// validated can hold a value the payload never saw), so it wins over the copy
+// inside the payload.
+func issueFromRow(row issueRow) (domain.Issue, bool) {
 	var issue domain.Issue
 	if jsonUnmarshal(row.Payload, &issue) != nil {
 		return domain.Issue{}, false
+	}
+	if row.Status != "" {
+		issue.Status = row.Status
 	}
 	if row.AssigneeUserID != nil {
 		issue.AssigneeUserID = *row.AssigneeUserID
@@ -297,12 +309,18 @@ func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly 
 		}
 	}
 	if !preserveStatus {
-		if v.Status != "" && !validIssueStatus(v.Status) {
-			return v, fmt.Errorf("invalid issue status %q", v.Status)
-		}
-		if v.TrackerClosed() && v.Status != "closed" {
+		// An external tracker closing the issue wins over any client status.
+		if status, known := domain.NormalizeIssueStatus(v.Status); known && !v.TrackerClosed() {
+			// Canonical spelling, and the legacy "open" tracker adapters send.
+			v.Status = status
+		} else if v.TrackerClosed() {
 			v.Status = "closed"
 			v.CloseSource = "external"
+		} else {
+			return v, fmt.Errorf("invalid issue status %q", v.Status)
+		}
+		if ok && v.Status == old.Status && old.Status != "" {
+			v.CloseSource = old.CloseSource
 		}
 		if v.Status == "closed" {
 			if v.CloseSource == "" {
@@ -349,17 +367,6 @@ func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly 
 	}
 	v.UpdatedAt = now
 	return v, nil
-}
-
-// validIssueStatus lists the lifecycle states the platform UI, dispatch and
-// analytics understand. Unknown values would be stored and never matched by
-// status filters or LOOP claiming.
-func validIssueStatus(status string) bool {
-	switch strings.TrimSpace(strings.ToLower(status)) {
-	case "backlog", "todo", "in_progress", "in_review", "blocked", "done", "closed", "cancelled":
-		return true
-	}
-	return false
 }
 
 func (r *IssuesRepo) writeIssue(v domain.Issue) error {
