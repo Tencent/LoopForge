@@ -233,7 +233,9 @@ func (h *authHandlers) githubLoginUser(account githubLoginAccount) (domain.User,
 	}
 	// The first account becomes the administrator and must be created with a
 	// password on the setup page.
-	if h.repo.LocalAccountCount() == 0 {
+	if count, err := h.repo.LocalAccountCount(); err != nil {
+		return domain.User{}, err
+	} else if count == 0 {
 		return domain.User{}, githubLoginRefusal("setup")
 	}
 	if !signupEnabled() {
