@@ -498,6 +498,8 @@ func (e *Engine) resolveDeferredSOPExecutor(run domain.Run, node domain.Workflow
 		}
 		run = *current
 	})
+	// An unchanged plan has nothing to fill: there is no new state to read
+	// back, and the returned run is the stored one.
 	if !changed {
 		return run, nil
 	}
