@@ -136,9 +136,12 @@ test('English mode writes topology dependency captions and route labels in Engli
   assert.ok(en.nodes.some((text) => text.includes('fast · Selected')), JSON.stringify(en.nodes));
   assert.ok(en.nodes.some((text) => text.includes('slow · Skipped')), JSON.stringify(en.nodes));
   assert.ok(en.nodes.some((text) => text.includes('meta/size/kind = big · Skipped')), JSON.stringify(en.nodes));
-  assert.ok(en.nodes.some((text) => text.includes('Default route · Selected (default)')), JSON.stringify(en.nodes));
+  assert.ok(en.nodes.some((text) => text.includes('Default route · Selected')), JSON.stringify(en.nodes));
   // The two upstream names join with an English comma in English mode.
   assert.ok(en.nodes.some((text) => text.includes('Upstream 快速分支, 慢速分支')), JSON.stringify(en.nodes));
+  // Skipped steps (the untaken branches) carry an English status caption too.
+  assert.ok(en.nodes.some((text) => text.startsWith('Skipped · attempt 0')), JSON.stringify(en.nodes));
+  assert.ok(en.nodes.every((text) => !text.startsWith('已跳过')), JSON.stringify(en.nodes));
   // Dashed edges mark the route branches that were not taken (plus edges out
   // of a skipped step).
   assert.deepEqual([...en.skippedEdges].sort(), ['meta>big', 'router>slow', 'slow>meta'], JSON.stringify(en.skippedEdges));
@@ -150,7 +153,8 @@ test('Chinese mode keeps the topology dependency captions and route labels', asy
   assert.ok(zh.nodes.some((text) => text.includes('上游')), JSON.stringify(zh.nodes));
   assert.ok(zh.nodes.some((text) => text.includes('fast · 已选中')), JSON.stringify(zh.nodes));
   assert.ok(zh.nodes.some((text) => text.includes('meta/size/kind = big · 已跳过')), JSON.stringify(zh.nodes));
-  assert.ok(zh.nodes.some((text) => text.includes('默认分支 · 已选中（默认）')), JSON.stringify(zh.nodes));
+  assert.ok(zh.nodes.some((text) => text.includes('默认分支 · 已选中')), JSON.stringify(zh.nodes));
   assert.ok(zh.nodes.some((text) => text.includes('上游 快速分支、慢速分支')), JSON.stringify(zh.nodes));
+  assert.ok(zh.nodes.some((text) => text.startsWith('已跳过 · attempt 0')), JSON.stringify(zh.nodes));
   assert.deepEqual([...zh.skippedEdges].sort(), ['meta>big', 'router>slow', 'slow>meta'], JSON.stringify(zh.skippedEdges));
 });

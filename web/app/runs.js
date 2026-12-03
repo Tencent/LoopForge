@@ -2378,10 +2378,11 @@ function childRunFocus(child){
   for(const status of ['waiting_approval','failed','running']){const node=pick(status);if(node)return{status,node}}
   return{status:child.status,node:null};
 }
+const RUN_STEP_STATUS_EN={pending:'Pending',running:'Running',skipped:'Skipped',failed:'Failed',waiting_approval:'Needs review',cancelled:'Cancelled'};
 function runStepStatusText(result){
   if(result?.status==='succeeded')return /^人工(?:通过|跳过)/.test(result.activity||'')?lfT('人工跳过','Skipped by operator'):lfT('执行完成','Execution finished');
   if(result?.status==='waiting_approval'&&String(result.activity||'').includes('用户暂停'))return lfT('已暂停','Paused');
-  return statusText(result?.status)||'待执行';
+  return lfT(statusText(result?.status)||'待执行',RUN_STEP_STATUS_EN[result?.status]||'Pending');
 }
 function graphNodeView(r,nodeId){
   const x=r.nodes?.[nodeId]||{};
