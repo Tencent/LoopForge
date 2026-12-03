@@ -32,7 +32,7 @@ func TestApproveRestoresIssueInProgress(t *testing.T) {
 				"after": {NodeID: "after", Status: "pending"},
 			},
 		})
-		if err := e.ApproveAs(runID, "gate", "looks good", 0); err != nil {
+		if err := e.Approve(runID, "gate", "looks good"); err != nil {
 			t.Fatalf("%s: approve: %v", issueStatus, err)
 		}
 		issue, _ := e.repo.Issue(issueID)
