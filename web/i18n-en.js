@@ -2386,5 +2386,11 @@ Object.assign(window.LF_I18N_EN,{
   "正在打包…": "Packaging…",
   "下载失败，请刷新页面后重试": "Download failed. Refresh the page and try again",
   "已开始下载静态文件": "Static file download started",
-  "设置后端地址失败": "Failed to set backend URL"
+  "设置后端地址失败": "Failed to set backend URL",
+  "对话目录": "Conversation outline",
+  "对话目录列表": "Conversation outline list",
+  "正在生成回复…": "Generating reply…",
+  "上传的文件": "Uploaded file",
+  "（空消息）": "(Empty message)",
+  "已停止，以上是停止前的内容。": "Stopped. Everything above was written before stopping."
 });
