@@ -118,8 +118,7 @@ type RunnerWorkspaceRequest struct {
 }
 
 type RunnerWorkspaceRootSettings struct {
-	Path         string   `json:"path"`
-	AllowedRoots []string `json:"allowedRoots,omitempty"` // local machine configuration, response only
+	Path string `json:"path"`
 }
 
 type RunnerMaintenanceRequest struct {

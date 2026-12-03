@@ -237,30 +237,19 @@ func (r Runner) SupportsDockerSandboxLimits() bool {
 	return versionAtLeast(r.RunnerVersion, RunnerVersionDockerSandboxLimits)
 }
 
-// RunnerVersionProjectSharedGitCredentials is the first runner whose Git
-// credential relay serves project-shared tokens to git only. Older runners
-// hand every relayed token to any sandbox process.
-const RunnerVersionProjectSharedGitCredentials = "0.13.4"
-
 // RunnerVersionReworkArtifacts adds cleanup of retired inputs and verification
 // that a replay produced its own outputs.
 const RunnerVersionReworkArtifacts = "0.13.5"
 
-func (r Runner) SupportsProjectSharedGitCredentials() bool {
-	return versionAtLeast(r.RunnerVersion, RunnerVersionProjectSharedGitCredentials)
-}
-
-// FilterGitHTTPCredentials limits a credential snapshot to the transports and
-// credential kinds the runner supports. The caller's map may also be used by
-// local execution.
+// FilterGitHTTPCredentials limits a credential snapshot to the transports the
+// runner supports. The caller's map may also be used by local execution.
 func (r Runner) FilterGitHTTPCredentials(credentials map[string]GitHTTPExecutionCredential) map[string]GitHTTPExecutionCredential {
-	plainHTTP, projectShared := r.SupportsGitPlainHTTP(), r.SupportsProjectSharedGitCredentials()
-	if plainHTTP && projectShared {
+	if r.SupportsGitPlainHTTP() {
 		return credentials
 	}
 	filtered := maps.Clone(credentials)
-	maps.DeleteFunc(filtered, func(scope string, credential GitHTTPExecutionCredential) bool {
-		return (!plainHTTP && strings.HasPrefix(scope, "http://")) || (!projectShared && credential.ProjectShared)
+	maps.DeleteFunc(filtered, func(scope string, _ GitHTTPExecutionCredential) bool {
+		return strings.HasPrefix(scope, "http://")
 	})
 	return filtered
 }
@@ -789,19 +778,6 @@ type RunnerInvocation struct {
 	// Repositories lists every repository the run touches (multi-repository
 	// support). Each entry checks out into its Dir under the task workspace.
 	Repositories []RunnerRepository `json:"repositories,omitempty"`
-}
-
-// SetGitExecutionCredentials stamps an ephemeral Git credential snapshot on a
-// dispatched invocation. Older runners must also keep shared GitHub tokens
-// out of MCP bindings intended for a personal token.
-func (inv *RunnerInvocation) SetGitExecutionCredentials(credentials map[string]GitHTTPExecutionCredential) {
-	inv.GitHTTPCredentials = credentials
-	if !credentials["github.com"].ProjectShared {
-		return
-	}
-	usesPersonalGitHub := func(server MCPServerDefinition) bool { return server.AuthType == "github-token" }
-	inv.Assets.MCPServers = slices.DeleteFunc(slices.Clone(inv.Assets.MCPServers), usesPersonalGitHub)
-	inv.MCPCallServers = slices.DeleteFunc(slices.Clone(inv.MCPCallServers), usesPersonalGitHub)
 }
 
 // RunnerRepository describes the checkout a runner machine should create.
