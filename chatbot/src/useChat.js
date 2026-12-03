@@ -805,7 +805,13 @@ export function useChat() {
   const checkServerCLI = executionMachines.machinesReady && !runnerId &&
     !(session?.executionTarget?.pool === "cloud" && session.executionTarget.runnerId) &&
     !session?.runId && session?.runtimeMode !== "workspace";
+  // A turn on a machine can only use the CLIs that machine enables, whatever
+  // keys the user has saved.
+  const targetMachine = runnerId ? executionMachines.machines.find(machine => machine.id === runnerId) : undefined;
+  const machineEnables = id => !targetMachine?.runtimes?.length ||
+    targetMachine.runtimes.some(runtime => runtime.provider === id && runtime.status !== "disabled");
   const availableExecutors = EXECUTORS.flatMap(item => {
+    if (!machineEnables(item.id)) return [];
     if (usesRunnerLogin(runner, item.id)) return [{ ...item, detail: "使用执行机器上的本机登录态。" }];
     const option = catalogEngines.find(engine => engine.id === item.id);
     const configured = option?.configured ?? personalEngineConfigured(user, item.id);

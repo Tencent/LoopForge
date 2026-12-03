@@ -98,6 +98,7 @@ func TestSOPPreflightUnconditionalRepositorySteps(t *testing.T) {
 }
 
 func TestWorkflowMachineBindingsAgreeAcrossNestedSteps(t *testing.T) {
+	enableRunnerBindings(t)
 	store, err := repo.OpenTest()
 	if err != nil {
 		t.Fatal(err)

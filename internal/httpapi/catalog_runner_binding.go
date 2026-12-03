@@ -10,8 +10,10 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// requireRunnerBinding accepts any stored binding while bindings are off, so
+// a binding nobody can see or change never blocks a save.
 func (h *catalogHandlers) requireRunnerBinding(c *gin.Context, projectID, runnerID string) bool {
-	if runnerID == "" {
+	if runnerID == "" || !domain.RunnerBindingsEnabled {
 		return true
 	}
 	if projectID == "" {
@@ -28,8 +30,17 @@ func (h *catalogHandlers) requireRunnerBinding(c *gin.Context, projectID, runner
 }
 
 func (h *catalogHandlers) validateWorkflowRunnerBindings(c *gin.Context, wf domain.WorkflowDefinition) bool {
+	if !domain.RunnerBindingsEnabled {
+		return true
+	}
 	if _, generic := h.repo.GenericTemplateByWorkflow(wf.ID); generic {
 		wf.Generic = true
+	}
+	// Older clients omit projectId on update; the save keeps the stored project.
+	if strings.TrimSpace(wf.ProjectID) == "" {
+		if previous, exists := h.repo.Workflow(wf.ID); exists {
+			wf.ProjectID = previous.ProjectID
+		}
 	}
 	if err := domain.ValidateWorkflowRunnerBindings(wf); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -45,6 +56,25 @@ func (h *catalogHandlers) validateWorkflowRunnerBindings(c *gin.Context, wf doma
 			return false
 		}
 		checked[runnerID] = true
+	}
+	// An archived LOOP does not run; restoring it saves again and re-checks.
+	if h.engine != nil && !wf.Generic && wf.Status != "archived" {
+		if err := h.engine.ValidateWorkflowRunnerBinding(wf); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return false
+		}
+	}
+	return true
+}
+
+// validateRoleRunnerBinding rejects a role whose own machine lacks its CLI.
+func (h *catalogHandlers) validateRoleRunnerBinding(c *gin.Context, role domain.AgentDefinition) bool {
+	if h.engine == nil {
+		return true
+	}
+	if err := h.engine.ValidateRoleRunnerBinding(role); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return false
 	}
 	return true
 }

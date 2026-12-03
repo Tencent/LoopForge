@@ -1057,6 +1057,28 @@ describe("conversation hooks", () => {
     }
   });
 
+  test("lists only the CLIs the selected machine enables, even with saved keys", async () => {
+    const originalAPI = apiMock.getMockImplementation();
+    apiMock.mockImplementation((path, options) => {
+      if (path === "/api/runners?mine=1") return Promise.resolve([
+        { id: "codex-box", name: "Codex box", status: "online", ownerUserId: 1,
+          runtimes: [{ provider: "codex", authMode: "personal" }, { provider: "codebuddy", status: "disabled" }] },
+      ]);
+      if (path === "/api/runners/default?conversation=1") return Promise.resolve({ runnerId: "codex-box" });
+      return originalAPI(path, options);
+    });
+    const view = renderHook(() => useChat());
+    try {
+      await waitFor(() => expect(view.result.current.defaultRunnerId).toBe("codex-box"));
+      await waitFor(() => expect(view.result.current.executors.map((item) => item.id)).toEqual(["codex"]));
+      expect(view.result.current.executor).toBe("codex");
+    } finally {
+      view.unmount();
+      apiMock.mockImplementation(originalAPI);
+      localStorage.removeItem("loopforge.assistant.executor");
+    }
+  });
+
   test("keeps the draft unsent when the new runner does not list the visible Antigravity model", async () => {
     const originalAPI = apiMock.getMockImplementation();
     const originalWrite = writeMock.getMockImplementation();

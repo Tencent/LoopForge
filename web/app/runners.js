@@ -274,6 +274,9 @@ function runnerProjectWritable(project){
   return !!(userId>0&&project&&!project.archivedAt&&(Number(project.ownerId)===userId||
     project.members?.some(m=>Number(m.userId)===userId&&String(m.role||'').trim().toLowerCase()!=='viewer')));
 }
+// Roles and LOOP steps cannot pick an execution machine in this release; runs
+// use the project or personal default. Matches domain.RunnerBindingsEnabled.
+let runnerBindingsEnabled=false;
 async function loadProjectRunnerOptions(select,projectId,selected,inheritedLabel){
   if(!select)return;
   const request=Symbol();
@@ -293,8 +296,10 @@ async function loadProjectRunnerOptions(select,projectId,selected,inheritedLabel
   if(!projectId)return;
   try{
     const runners=await api(`/api/runners?projectId=${encodeURIComponent(projectId)}`,{silent:true})||[];
-    if(select.isConnected&&select.runnerOptionsRequest===request)
+    if(select.isConnected&&select.runnerOptionsRequest===request){
+      select.runnerOptions=runners;
       render(runners,select.value,lfT('已绑定的机器不可用','Bound machine unavailable'));
+    }
   }catch(_err){
     if(select.isConnected&&select.runnerOptionsRequest===request)
       render([],select.value,lfT('无法加载已绑定的机器','Could not load the bound machine'));

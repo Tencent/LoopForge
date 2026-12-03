@@ -83,8 +83,16 @@ type WorkflowNode struct {
 	Position        Position           `json:"position"`
 }
 
+// RunnerBindingsEnabled turns on execution machine bindings on roles and LOOP
+// steps. They are off in this release: stored bindings are kept but ignored,
+// and runs use the project or personal default machine.
+var RunnerBindingsEnabled = false
+
 // ValidateWorkflowRunnerBindings limits machine bindings to executable project nodes.
 func ValidateWorkflowRunnerBindings(wf WorkflowDefinition) error {
+	if !RunnerBindingsEnabled {
+		return nil
+	}
 	for _, node := range wf.Nodes {
 		if strings.TrimSpace(node.ExecutionRunnerID) == "" {
 			continue

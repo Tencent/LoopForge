@@ -14,10 +14,30 @@ type workflowRunnerBinding struct {
 	step     string
 }
 
-// A node override takes precedence over its role. The parent and any nested
-// LOOPs share one checkout, so all bindings in the graph must agree.
-func (e *Engine) workflowRunnerBinding(wf domain.WorkflowDefinition, projectID string) (workflowRunnerBinding, error) {
-	var binding workflowRunnerBinding
+// graphView resolves the roles and nested LOOPs of a run graph.
+type graphView struct {
+	roles     func(wf domain.WorkflowDefinition, id string) (domain.AgentDefinition, bool)
+	workflows func(id string) (domain.WorkflowDefinition, bool)
+}
+
+func (e *Engine) storedGraph() graphView {
+	return graphView{
+		roles: func(wf domain.WorkflowDefinition, id string) (domain.AgentDefinition, bool) {
+			return workflowAgent(e.repo, wf, id)
+		},
+		workflows: e.repo.Workflow,
+	}
+}
+
+// nestedLOOPVisible follows the project catalog: a LOOP node may run its own
+// project's LOOPs, shared LOOPs and generic templates.
+func nestedLOOPVisible(wf domain.WorkflowDefinition, projectID string) bool {
+	return wf.Generic || wf.Shared || wf.ProjectID == projectID
+}
+
+// walkWorkflowGraph visits wf and each nested LOOP visible to projectID once,
+// in node order. A nested LOOP includes the preview step its own run adds.
+func (e *Engine) walkWorkflowGraph(wf domain.WorkflowDefinition, projectID string, view graphView, visitNode func(domain.WorkflowDefinition, domain.WorkflowNode) error) error {
 	seen := make(map[string]bool)
 	var visit func(domain.WorkflowDefinition, int) error
 	visit = func(wf domain.WorkflowDefinition, depth int) error {
@@ -29,37 +49,144 @@ func (e *Engine) workflowRunnerBinding(wf domain.WorkflowDefinition, projectID s
 			return err
 		}
 		for _, node := range wf.Nodes {
-			var runnerID string
-			if wf.ProjectID == projectID {
-				runnerID = strings.TrimSpace(node.ExecutionRunnerID)
+			if err := visitNode(wf, node); err != nil {
+				return err
 			}
-			if runnerID == "" && node.Type == "agent" {
-				if role, ok := workflowAgent(e.repo, wf, node.AgentID); ok && role.ProjectID == projectID {
-					runnerID = strings.TrimSpace(role.ExecutionRunnerID)
-				}
+			if node.Type != "sop" {
+				continue
 			}
-			if runnerID != "" {
-				step := cmp.Or(wf.Name, wf.ID) + " / " + cmp.Or(node.Name, node.ID)
-				if binding.runnerID != "" && binding.runnerID != runnerID {
-					return apperr.New(apperr.Conflict, fmt.Sprintf("「%s」与「%s」绑定了不同的执行机器。共享工作区的步骤必须使用同一台机器", binding.step, step))
-				}
-				binding = workflowRunnerBinding{runnerID: runnerID, step: step}
+			child, ok := view.workflows(strings.TrimSpace(node.SOPWorkflowID))
+			if !ok || seen[child.ID] || !nestedLOOPVisible(child, projectID) {
+				continue
 			}
-			if node.Type == "sop" {
-				childID := strings.TrimSpace(node.SOPWorkflowID)
-				if !seen[childID] {
-					if child, ok := e.repo.Workflow(childID); ok {
-						if err := visit(child, depth+1); err != nil {
-							return err
-						}
-					}
-				}
+			if attached, err := domain.AttachPreviewBuild(child); err == nil {
+				child = attached
+			}
+			if err := visit(child, depth+1); err != nil {
+				return err
 			}
 		}
 		return nil
 	}
-	err := visit(wf, 0)
+	return visit(wf, 0)
+}
+
+// nodeRunnerBinding returns the machine a step binds. A node override takes
+// precedence over its role; bindings only count inside their own project.
+func nodeRunnerBinding(wf domain.WorkflowDefinition, node domain.WorkflowNode, projectID string, view graphView) string {
+	if !domain.RunnerBindingsEnabled {
+		return ""
+	}
+	var runnerID string
+	if wf.ProjectID == projectID {
+		runnerID = strings.TrimSpace(node.ExecutionRunnerID)
+	}
+	if runnerID == "" && node.Type == "agent" {
+		if role, ok := view.roles(wf, node.AgentID); ok && role.ProjectID == projectID {
+			runnerID = strings.TrimSpace(role.ExecutionRunnerID)
+		}
+	}
+	return runnerID
+}
+
+// The parent and any nested LOOPs share one checkout, so all bindings in the
+// graph must agree.
+func (e *Engine) workflowRunnerBinding(wf domain.WorkflowDefinition, projectID string) (workflowRunnerBinding, error) {
+	view := e.storedGraph()
+	var binding workflowRunnerBinding
+	err := e.walkWorkflowGraph(wf, projectID, view, func(wf domain.WorkflowDefinition, node domain.WorkflowNode) error {
+		runnerID := nodeRunnerBinding(wf, node, projectID, view)
+		if runnerID == "" {
+			return nil
+		}
+		step := workflowStepLabel(wf, node)
+		if binding.runnerID != "" && binding.runnerID != runnerID {
+			return runnerConflictError(binding.step, step)
+		}
+		binding = workflowRunnerBinding{runnerID: runnerID, step: step}
+		return nil
+	})
 	return binding, err
+}
+
+func runnerConflictError(first, second string) error {
+	return apperr.New(apperr.Conflict, fmt.Sprintf("「%s」与「%s」绑定了不同的执行机器。共享工作区的步骤必须使用同一台机器", first, second))
+}
+
+func workflowStepLabel(wf domain.WorkflowDefinition, node domain.WorkflowNode) string {
+	return cmp.Or(wf.Name, wf.ID) + " / " + cmp.Or(node.Name, node.ID)
+}
+
+// ValidateWorkflowRunnerBinding is the save-time check for a project LOOP's
+// own run graph: its bindings must agree, and every step, including those of
+// visible nested LOOPs, must find its CLI on the bound machine. LOOPs that run
+// this one as a nested LOOP are checked when they start. Machines that never
+// reported their CLIs are checked again at start.
+func (e *Engine) ValidateWorkflowRunnerBinding(wf domain.WorkflowDefinition) error {
+	projectID := strings.TrimSpace(wf.ProjectID)
+	if projectID == "" {
+		return nil
+	}
+	view := e.storedGraph()
+	// Saved LOOPs omit the preview step that runs add, so check it as a run would.
+	if attached, err := domain.AttachPreviewBuild(wf); err == nil {
+		wf = attached
+	}
+	binding, err := e.workflowRunnerBinding(wf, projectID)
+	if err != nil || binding.runnerID == "" {
+		return err
+	}
+	runner, ok := e.repo.Runner(binding.runnerID)
+	if !ok || len(runner.Runtimes) == 0 {
+		return nil
+	}
+	noCLI := len(RunnerEnabledCLIs(runner)) == 0
+	roleIDs := make(map[string]map[string]bool)
+	return e.walkWorkflowGraph(wf, projectID, view, func(current domain.WorkflowDefinition, node domain.WorkflowNode) error {
+		if node.Type != "agent" {
+			return nil
+		}
+		role, found := view.roles(current, node.AgentID)
+		if !found {
+			return nil
+		}
+		if roleIDs[current.ID] == nil {
+			roleIDs[current.ID] = templateSOPRoleIDs(e.repo, current)
+		}
+		step := workflowStepLabel(current, node)
+		if usesSOPExecutorDefault(roleIDs[current.ID], current, node, role) {
+			if noCLI {
+				return runnerWithoutCLIError(step, runner)
+			}
+			return nil
+		}
+		ex, err := resolveNodeExecutor(e.repo, node, role)
+		if err != nil {
+			return nil
+		}
+		return RunnerExecutorMismatch(runner, ex, step)
+	})
+}
+
+// ValidateRoleRunnerBinding checks a role's own machine against the CLI it
+// names. LOOPs that use the role are checked when they are saved or started.
+func (e *Engine) ValidateRoleRunnerBinding(role domain.AgentDefinition) error {
+	if !domain.RunnerBindingsEnabled || strings.TrimSpace(role.ProjectID) == "" {
+		return nil
+	}
+	runner, ok := e.repo.Runner(strings.TrimSpace(role.ExecutionRunnerID))
+	if !ok || len(runner.Runtimes) == 0 {
+		return nil
+	}
+	node := domain.WorkflowNode{Type: "agent", AgentID: role.ID}
+	if usesSOPExecutorDefault(nil, domain.WorkflowDefinition{}, node, role) {
+		return nil
+	}
+	ex, err := resolveNodeExecutor(e.repo, node, role)
+	if err != nil {
+		return nil
+	}
+	return RunnerExecutorMismatch(runner, ex, "角色「"+cmp.Or(role.Name, role.ID)+"」")
 }
 
 // applyWorkflowRunnerBinding runs before selecting the normal project default
