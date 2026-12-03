@@ -99,6 +99,9 @@ jobs:
         working-directory: e2e
       - run: npm audit --audit-level=high
         working-directory: e2e
+      - name: Verify E2E safety guards and catalog staging helpers
+        run: npm run test:unit
+        working-directory: e2e
       - run: bash ../scripts/install-playwright-deps.sh npx playwright
         working-directory: e2e
       # The e2e LOOPs and the runner the suite starts use the native e2e sandbox,

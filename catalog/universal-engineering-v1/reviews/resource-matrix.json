@@ -1,7 +1,7 @@
 {
   "format": "lf-review-matrix",
   "schemaVersion": 1,
-  "sourceRevision": "cc2b3423058f46dd41ed146419d6adfa09afed67",
+  "sourceRevision": "6f2395c0f9832980b07148c6bde0b34bb10de225",
   "notes": "Đặc tả kiểm thử dự thảo. Mã blob nội bộ được đối chiếu với commit nguồn; các mục tiêu SkillHub không phải gói đã xác minh. Ca cũ giữ nội dung lịch sử; hai kỹ năng mới có ca tiếng Việt. Đây không phải kết quả kiểm thử.",
   "resources": [
     {
@@ -2361,7 +2361,7 @@
       "kind": "sop",
       "source": "sops/lf-sop-ai-agent-development.json",
       "pointer": null,
-      "sourceBlob": "b79beebb1fa73bd79d24eba42fbafa937c54aa57",
+      "sourceBlob": "d1352478ff35f68c3cd9645df2c6020e0394b3bb",
       "reviewDomains": [
         "architecture",
         "QA",
@@ -2390,7 +2390,7 @@
       "kind": "sop",
       "source": "sops/lf-sop-api-development.json",
       "pointer": null,
-      "sourceBlob": "5e468a784b8d0df774fd73a8bb05f48f4a2ef875",
+      "sourceBlob": "9be4794b295bdd4f34b8a8131bdb76de6dc53769",
       "reviewDomains": [
         "architecture",
         "QA",
@@ -2419,7 +2419,7 @@
       "kind": "sop",
       "source": "sops/lf-sop-backend-delivery.json",
       "pointer": null,
-      "sourceBlob": "b1917af56e57c237d972610c01b1ca828727d0e0",
+      "sourceBlob": "5ce6020aaa4b9afa73a8ba41eee089a531b03634",
       "reviewDomains": [
         "architecture",
         "QA",
@@ -2448,7 +2448,7 @@
       "kind": "sop",
       "source": "sops/lf-sop-bug-fix.json",
       "pointer": null,
-      "sourceBlob": "234b28279384261f18f809d4004f1ad3acb2ab5b",
+      "sourceBlob": "d5362cdf81b0e35885f405e5dc8dbc0673a3eee7",
       "reviewDomains": [
         "architecture",
         "QA",
@@ -2477,7 +2477,7 @@
       "kind": "sop",
       "source": "sops/lf-sop-catalog-certification.json",
       "pointer": null,
-      "sourceBlob": "9c936cdc76019e1deab320383d4fcec6f1f11960",
+      "sourceBlob": "c8752425540dddc71b972f7e985cbbf8d12aab2f",
       "reviewDomains": [
         "architecture",
         "QA",
@@ -2506,7 +2506,7 @@
       "kind": "sop",
       "source": "sops/lf-sop-cicd.json",
       "pointer": null,
-      "sourceBlob": "e27ba90590a031a3ed63d0a3a12f1a8fd0856c19",
+      "sourceBlob": "de6d6013e49a3a7820ba0ca62c22a79c63621b5c",
       "reviewDomains": [
         "architecture",
         "QA",
@@ -2535,7 +2535,7 @@
       "kind": "sop",
       "source": "sops/lf-sop-code-review.json",
       "pointer": null,
-      "sourceBlob": "b4673cbbb8e6c26374b44c41fa6c653d48d1f145",
+      "sourceBlob": "b1acc4fcdccd0526457667185f7b2ceec31fc587",
       "reviewDomains": [
         "architecture",
         "QA",
@@ -2564,7 +2564,7 @@
       "kind": "sop",
       "source": "sops/lf-sop-database-migration.json",
       "pointer": null,
-      "sourceBlob": "ce8bc5b7be53b26bb3a24baeb7a3bcf0dd3acbec",
+      "sourceBlob": "7addb1b6d04681647a13232dc2f937e7bb986ab6",
       "reviewDomains": [
         "architecture",
         "QA",
@@ -2593,7 +2593,7 @@
       "kind": "sop",
       "source": "sops/lf-sop-feature-planning.json",
       "pointer": null,
-      "sourceBlob": "bd017f67838ae72d1a608856db5d43a54bd67e74",
+      "sourceBlob": "60fb7fc8989de91b2c3d4d3ef4ad8177b520608a",
       "reviewDomains": [
         "architecture",
         "QA",
@@ -2622,7 +2622,7 @@
       "kind": "sop",
       "source": "sops/lf-sop-frontend-delivery.json",
       "pointer": null,
-      "sourceBlob": "b1c92aae2d9df644ef5e5875a9a7671b99801375",
+      "sourceBlob": "87722a7490db010057a96acb01efec5fffa1cc9a",
       "reviewDomains": [
         "architecture",
         "QA",
@@ -2651,7 +2651,7 @@
       "kind": "sop",
       "source": "sops/lf-sop-fullstack-delivery.json",
       "pointer": null,
-      "sourceBlob": "51133e879b7a88c26637998a2fe918bad31f50b9",
+      "sourceBlob": "ca5611bb29101580c39cca5b2c975deef73de329",
       "reviewDomains": [
         "architecture",
         "QA",
@@ -2680,7 +2680,7 @@
       "kind": "sop",
       "source": "sops/lf-sop-incident-response.json",
       "pointer": null,
-      "sourceBlob": "4035653fe6db3021024b5de4a3561ba86828905e",
+      "sourceBlob": "9149dbff0dc580847f8ca20aab9813e7ea4f17a2",
       "reviewDomains": [
         "architecture",
         "QA",
@@ -2709,7 +2709,7 @@
       "kind": "sop",
       "source": "sops/lf-sop-legacy-modernization.json",
       "pointer": null,
-      "sourceBlob": "cc876041c95e0037f6443f62993197497474393f",
+      "sourceBlob": "42f862c1284b2deff646e5330ab298dbfaf4073b",
       "reviewDomains": [
         "architecture",
         "QA",
@@ -2738,7 +2738,7 @@
       "kind": "sop",
       "source": "sops/lf-sop-mobile-delivery.json",
       "pointer": null,
-      "sourceBlob": "a9e2df00f1f21f0f416226a843f95813d93e77e6",
+      "sourceBlob": "b1dd526ee938c9d81c3bd1f853d593900b863ee1",
       "reviewDomains": [
         "architecture",
         "QA",
@@ -2767,7 +2767,7 @@
       "kind": "sop",
       "source": "sops/lf-sop-performance.json",
       "pointer": null,
-      "sourceBlob": "48bba734540d49ff02e49a3576873efb961b4e4b",
+      "sourceBlob": "170f074daf780261b73937baa4c4b4fe22588366",
       "reviewDomains": [
         "architecture",
         "QA",
@@ -2796,7 +2796,7 @@
       "kind": "sop",
       "source": "sops/lf-sop-prd-development.json",
       "pointer": null,
-      "sourceBlob": "53c6a9ca1e8e81dbb490fabe208176d4b99d5403",
+      "sourceBlob": "561b7bf8f529a9f65a9e1f20f0eb86c411f6d933",
       "reviewDomains": [
         "architecture",
         "QA",
@@ -2825,7 +2825,7 @@
       "kind": "sop",
       "source": "sops/lf-sop-product-discovery.json",
       "pointer": null,
-      "sourceBlob": "e5134fd93943af237f3969cfec37e061e6cdea3f",
+      "sourceBlob": "61e460018e107894983d501c238ee163181cb400",
       "reviewDomains": [
         "architecture",
         "QA",
@@ -2854,7 +2854,7 @@
       "kind": "sop",
       "source": "sops/lf-sop-production-release.json",
       "pointer": null,
-      "sourceBlob": "6e83cc19d12b22e295801b6c360f1ac4de878f04",
+      "sourceBlob": "db4df3f4f9a44033de4570cdd8cbc1f5991e4c16",
       "reviewDomains": [
         "architecture",
         "QA",
@@ -2883,7 +2883,7 @@
       "kind": "sop",
       "source": "sops/lf-sop-refactoring.json",
       "pointer": null,
-      "sourceBlob": "3dd91470bc5617dbc1dec8849d3399a4f37b2185",
+      "sourceBlob": "e8b3c5ec85381706877bcc9408b929fff887fb27",
       "reviewDomains": [
         "architecture",
         "QA",
@@ -2912,7 +2912,7 @@
       "kind": "sop",
       "source": "sops/lf-sop-requirements-analysis.json",
       "pointer": null,
-      "sourceBlob": "28b2e018b12322b2b06b8c681a7c89afa3316b19",
+      "sourceBlob": "782c0d0a37f235a7149208a298c234f50290fc98",
       "reviewDomains": [
         "architecture",
         "QA",
@@ -2941,7 +2941,7 @@
       "kind": "sop",
       "source": "sops/lf-sop-security-audit.json",
       "pointer": null,
-      "sourceBlob": "d15992fcc4aabbda754b0fde71a36321e996ac6b",
+      "sourceBlob": "14698eaf19af21f02e5c6ae14b42e4ffad5d421b",
       "reviewDomains": [
         "architecture",
         "QA",
@@ -2970,7 +2970,7 @@
       "kind": "sop",
       "source": "sops/lf-sop-test-automation.json",
       "pointer": null,
-      "sourceBlob": "d39a53c588d24a3860b8f25be85a8b31a4205de7",
+      "sourceBlob": "584719d957ddf22d910b800f5a3380773bb8c8ee",
       "reviewDomains": [
         "architecture",
         "QA",
@@ -2999,7 +2999,7 @@
       "kind": "sop",
       "source": "sops/lf-sop-ui-ux-design.json",
       "pointer": null,
-      "sourceBlob": "8dd8664ac29dd32b2821197bd6264a4d3ed13641",
+      "sourceBlob": "8a379e5f7d9dd4aea4e8cf17fe9479de214de664",
       "reviewDomains": [
         "architecture",
         "QA",
@@ -3028,7 +3028,7 @@
       "kind": "sop",
       "source": "sops/lf-sop-ux-research.json",
       "pointer": null,
-      "sourceBlob": "fe7725b4bff4a084db4667ce1a3f0ebcad773220",
+      "sourceBlob": "0eba660d2e4296e6c8413ff6749be7a3a81428e0",
       "reviewDomains": [
         "architecture",
         "QA",

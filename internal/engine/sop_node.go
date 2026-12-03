@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -272,10 +273,10 @@ func (e *Engine) waitChildRun(ctx context.Context, parentID, childID string) (do
 }
 
 func importChildArtifacts(parentID string, node domain.WorkflowNode, attempt int, child domain.Run) ([]domain.Artifact, error) {
-	want := map[string]bool{}
+	want := map[string]domain.ArtifactContract{}
 	for _, contract := range node.ArtifactOutputs {
 		if name := strings.TrimSpace(contract.Name); name != "" {
-			want[name] = true
+			want[name] = contract
 		}
 	}
 	now := time.Now().UTC()
@@ -293,8 +294,16 @@ func importChildArtifacts(parentID string, node domain.WorkflowNode, attempt int
 		if name == "" || name == "repository-patch" {
 			continue
 		}
-		if len(want) > 0 && !want[name] {
-			continue
+		if len(want) > 0 {
+			if _, declared := want[name]; !declared {
+				continue
+			}
+			// Explicit outputs must come from the child's current successful
+			// attempt, not a rejected/reworked artifact or another run.
+			source := child.Nodes[art.NodeID]
+			if art.RunID != child.ID || source == nil || source.Status != "succeeded" || art.Attempt < 1 || source.Attempt != art.Attempt {
+				continue
+			}
 		}
 		prev, seen := latest[name]
 		if !seen {
@@ -308,6 +317,17 @@ func importChildArtifacts(parentID string, node domain.WorkflowNode, attempt int
 	have := map[string]bool{}
 	for _, name := range order {
 		art := latest[name]
+		if contract, declared := want[name]; declared {
+			// Empty media type in legacy SOP contracts is unspecified;
+			// explicit media types are enforced exactly. RunState hydrates
+			// blob-backed artifacts before importing them.
+			if art.Path != filepath.Clean(contract.Path) || (contract.MediaType != "" && art.MediaType != contract.MediaType) {
+				return nil, fmt.Errorf("SOP child output contract mismatch: %q", name)
+			}
+			if art.BlobID != "" || art.Size != int64(len(art.Content)) || art.SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(art.Content))) {
+				return nil, fmt.Errorf("SOP child output integrity mismatch: %q", name)
+			}
+		}
 		have[name] = true
 		// Keep the key stable for this handoff and within run_artifacts.id's 64 characters.
 		key := fmt.Sprintf("%q/%q/%d/%q/%q", parentID, node.ID, attempt, child.ID, name)
@@ -319,8 +339,8 @@ func importChildArtifacts(parentID string, node domain.WorkflowNode, attempt int
 		art.CreatedAt = now
 		imported = append(imported, art)
 	}
-	for name := range want {
-		if !have[name] {
+	for name, contract := range want {
+		if contract.Required && !have[name] {
 			return nil, fmt.Errorf("子 LOOP 没有交出产物 %q", name)
 		}
 	}
