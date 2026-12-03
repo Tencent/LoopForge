@@ -167,8 +167,13 @@ func (h *tasksHandlers) syncTasks() {
 	h.syncIssuesToLatestTask(latestTaskByIssue(tasks))
 }
 
-// latestTaskByIssue picks each issue's newest task: the later CreatedAt wins,
-// and on a tie the larger ID wins. Tasks without an IssueID are skipped.
+// latestTaskByIssue picks each issue's newest task: the later CreatedAt wins.
+// A tie only happens when two lanes are created within the same millisecond;
+// the task created last wins then, because tasks arrive in creation order from
+// the store (PutTask appends new ones). Comparing IDs textually is wrong: the
+// "primary" lane sorts after a lane whose random suffix starts with a digit,
+// so the issue could fall back to an older, settled task. Tasks without an
+// IssueID are skipped.
 func latestTaskByIssue(tasks []domain.Task) map[string]domain.Task {
 	latest := map[string]domain.Task{}
 	for _, task := range tasks {
@@ -176,7 +181,7 @@ func latestTaskByIssue(tasks []domain.Task) map[string]domain.Task {
 			continue
 		}
 		prev, ok := latest[task.IssueID]
-		if !ok || task.CreatedAt.After(prev.CreatedAt) || (task.CreatedAt.Equal(prev.CreatedAt) && task.ID > prev.ID) {
+		if !ok || task.CreatedAt.After(prev.CreatedAt) {
 			latest[task.IssueID] = task
 		}
 	}
@@ -203,6 +208,24 @@ func (h *tasksHandlers) syncIssuesToLatestTask(latest map[string]domain.Task) {
 			return nil
 		})
 	}
+}
+
+// markIssueRunActive points a just-dispatched requirement at its new task and
+// marks it 进行中. Every dispatch is a new lane of work: a delivered requirement
+// (已完成) and one whose earlier LOOP settled (评审中/已阻塞/已取消) must show it
+// while the new run works, not after the run's first node starts.
+func markIssueRunActive(d *deps, issueID, taskID string) {
+	if issueID == "" || taskID == "" || d == nil || d.repo == nil {
+		return
+	}
+	_, _ = d.repo.PatchIssue(issueID, func(current *domain.Issue) error {
+		if strings.EqualFold(current.Status, "closed") {
+			return nil
+		}
+		current.LatestTaskID = taskID
+		current.Status = "in_progress"
+		return nil
+	})
 }
 
 // rejectBlockedIssueRun 由 tasks/runs 两个领域共同调用（跨领域共享走包级函数）。

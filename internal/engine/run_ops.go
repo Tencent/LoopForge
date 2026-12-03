@@ -35,6 +35,11 @@ func (e *Engine) persistControlDecision(runID string, r domain.Run, guardRevisio
 	if err != nil {
 		return err
 	}
+	// A run that is running again (approval, retry, pass, resume) pulls its
+	// requirement and task back to running through markRunRelationsRunning.
+	if r.Status == "running" {
+		markRunRelationsRunning(e.repo, r)
+	}
 	e.publish(runID)
 	if current, ok := e.repo.RunState(runID); ok && current.Status == "queued" {
 		e.PromoteQueuedRunsAsync()
@@ -1127,7 +1132,7 @@ func isScriptNode(node domain.WorkflowNode) bool {
 
 func markRunRelationsRunning(st *repo.Store, r domain.Run) {
 	if issueID := r.ExecutionContext.IssueID; issueID != "" {
-		if issue, found := st.Issue(issueID); found && issue.Status != "done" && issue.Status != "closed" {
+		if issue, found := st.Issue(issueID); found && issue.Status != "done" && issue.Status != "closed" && issue.Status != "in_progress" {
 			issue.Status = "in_progress"
 			issue.UpdatedAt = time.Now().UTC()
 			_ = st.PutIssue(issue)

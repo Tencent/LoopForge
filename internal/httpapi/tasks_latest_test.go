@@ -28,8 +28,8 @@ func TestLatestTaskByIssue(t *testing.T) {
 	if got := latest["issue-a"].ID; got != "a-new" {
 		t.Fatalf("issue-a latest = %q, want a-new (latest CreatedAt)", got)
 	}
-	if got := latest["issue-b"].ID; got != "b-9" {
-		t.Fatalf("issue-b latest = %q, want b-9 (largest ID on CreatedAt tie)", got)
+	if got := latest["issue-b"].ID; got != "b-2" {
+		t.Fatalf("issue-b latest = %q, want b-2 (first on a CreatedAt tie; IDs are not creation order)", got)
 	}
 }
 
