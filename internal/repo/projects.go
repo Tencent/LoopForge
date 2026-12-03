@@ -23,11 +23,6 @@ func projectMembersVersion(ownerID int64, members []domain.ProjectMember) string
 	for _, member := range ordered {
 		role, _ := domain.NormalizeProjectMemberRole(member.Role)
 		fmt.Fprintf(h, "%d:%s\n", member.UserID, role)
-		if len(member.Duties) > 0 {
-			duties := append([]string(nil), member.Duties...)
-			sort.Strings(duties)
-			fmt.Fprintf(h, "%q\n", duties)
-		}
 	}
 	return fmt.Sprintf("%x", h.Sum(nil))
 }
@@ -49,7 +44,7 @@ func (r *ProjectsRepo) Projects() []domain.Project {
 	if len(rows) > 0 {
 		_ = r.DB.Order("user_id").Find(&memberRows).Error
 		for _, member := range memberRows {
-			members[member.ProjectID] = append(members[member.ProjectID], domain.ProjectMember{UserID: member.UserID, Role: member.Role, Duties: member.Duties})
+			members[member.ProjectID] = append(members[member.ProjectID], domain.ProjectMember{UserID: member.UserID, Role: member.Role})
 		}
 	}
 	out := make([]domain.Project, 0, len(rows))
@@ -148,7 +143,7 @@ func (r *ProjectsRepo) projectMembersInTx(tx *gorm.DB, projectID string) ([]doma
 	}
 	members := make([]domain.ProjectMember, 0, len(rows))
 	for _, row := range rows {
-		members = append(members, domain.ProjectMember{UserID: row.UserID, Role: row.Role, Duties: row.Duties})
+		members = append(members, domain.ProjectMember{UserID: row.UserID, Role: row.Role})
 	}
 	return members, nil
 }
@@ -210,16 +205,6 @@ func (r *ProjectsRepo) writeProject(v domain.Project) error {
 			}
 			if v.Members == nil {
 				v.Members = members
-			} else {
-				previousDuties := make(map[int64][]string, len(members))
-				for _, member := range members {
-					previousDuties[member.UserID] = member.Duties
-				}
-				for i := range v.Members {
-					if v.Members[i].Duties == nil {
-						v.Members[i].Duties = previousDuties[v.Members[i].UserID]
-					}
-				}
 			}
 			if current.Created != nil {
 				v.CreatedAt = *current.Created
@@ -260,15 +245,12 @@ func (r *ProjectsRepo) writeProject(v domain.Project) error {
 			if member.UserID <= 0 {
 				continue
 			}
-			if err := domain.ValidateApprovalDuties(member.Duties); err != nil {
-				return apperr.New(apperr.Invalid, err.Error())
-			}
 			role := strings.TrimSpace(member.Role)
 			if role == "" {
 				role = "member"
 			}
 			if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&projectMemberRow{
-				ProjectID: v.ID, UserID: member.UserID, Role: role, Duties: member.Duties, Created: timePtr(time.Now().UTC()),
+				ProjectID: v.ID, UserID: member.UserID, Role: role, Created: timePtr(time.Now().UTC()),
 			}).Error; err != nil {
 				return err
 			}
