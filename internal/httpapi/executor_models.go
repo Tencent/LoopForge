@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
@@ -38,7 +39,26 @@ type executorModelCatalog struct {
 	CustomModel bool                   `json:"customModel,omitempty"`
 	Models      []executorModelInfo    `json:"models"`
 	Efforts     []executorEffortOption `json:"efforts"`
+	// Connections lists the models of each saved connection when a CLI has more
+	// than one. Models stays authoritative for the default connection, so a
+	// reader that ignores this field still offers a working list.
+	Connections []executorModelConnection `json:"connections,omitempty"`
 }
+
+// executorModelConnection is one saved connection of a CLI with the models it
+// offers. Each connection is an address plus a key, so two of them can expose
+// different catalogs under the same CLI.
+type executorModelConnection struct {
+	ID          string              `json:"id"`
+	Name        string              `json:"name,omitempty"`
+	Default     bool                `json:"default,omitempty"`
+	BaseURL     string              `json:"baseUrl,omitempty"`
+	Personal    bool                `json:"personal"`
+	Source      string              `json:"source,omitempty"`
+	CustomModel bool                `json:"customModel,omitempty"`
+	Models      []executorModelInfo `json:"models"`
+}
+
 
 type builtinExecutorModel struct {
 	id      string
@@ -212,6 +232,81 @@ func cursorCatalogModels() []executorModelInfo {
 	return out
 }
 
+// userOnConnection mirrors one saved connection into the single-credential map
+// every credential reader resolves against, so discovery, protocol and saved
+// models all answer for that connection instead of the default one.
+func userOnConnection(user domain.User, engine string, conn domain.AgentCLIConnection) domain.User {
+	creds := make(map[string]domain.AgentCLICredential, len(user.AgentCLICredentials)+1)
+	for kind, cred := range user.AgentCLICredentials {
+		creds[kind] = cred
+	}
+	creds[engine] = conn.Credential()
+	user.AgentCLICredentials = creds
+	return user
+}
+
+// connectionModelList resolves the models one connection offers: its saved list
+// first, discovery behind its Base URL next.
+func connectionModelList(ctx context.Context, user domain.User, engine string) ([]executorModelInfo, string) {
+	models, _ := assistantDiscoveredModelsFor(ctx, user, engine)
+	out := make([]executorModelInfo, 0, len(models))
+	personal := cliModelsOf(models)
+	_, baseURL := assistantEngineCredential(user, engine)
+	for _, model := range models {
+		if model.ID == assistantDefaultModel || (engine == assistantEngineCodeBuddy && codeBuddyIsDefaultModel(model.ID)) {
+			continue
+		}
+		name := strings.TrimSpace(model.Name)
+		if name == "" {
+			name = model.ID
+		}
+		modelID := model.ID
+		if engine != assistantEngineCodeBuddy {
+			modelID = engine + ":" + modelID
+		}
+		out = append(out, executorModelInfo{
+			ID:      model.ID,
+			Name:    name,
+			Family:  assistantModelFamily(model.ID, engine),
+			Efforts: effortOptions(assistantModelEffortsForBaseURL(modelID, personal, baseURL)),
+		})
+	}
+	source := ""
+	if len(out) > 0 {
+		source = "personal"
+	}
+	return out, source
+}
+
+// executorConnectionCatalogs lists what each saved connection of a CLI offers.
+// One connection adds nothing the flat catalog lacks, so it returns nil and
+// every reader keeps using Models.
+func executorConnectionCatalogs(ctx context.Context, user domain.User, engine string, flat executorModelCatalog) []executorModelConnection {
+	list := user.AgentCLIConnections[engine]
+	if len(list) < 2 {
+		return nil
+	}
+	out := make([]executorModelConnection, 0, len(list))
+	for _, conn := range list {
+		entry := executorModelConnection{
+			ID:          conn.ID,
+			Name:        conn.Name,
+			Default:     conn.Default,
+			BaseURL:     strings.TrimSpace(conn.BaseURL),
+			Personal:    strings.TrimSpace(conn.APIKey) != "",
+			CustomModel: flat.CustomModel,
+		}
+		if conn.Default {
+			// The flat catalog already resolved the connection a run uses.
+			entry.Models, entry.Source = flat.Models, flat.Source
+		} else {
+			entry.Models, entry.Source = connectionModelList(ctx, userOnConnection(user, engine, conn), engine)
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
 // executorModels returns built-in defaults and effort levels, with the
 // signed-in editor's model lists substituted where available.
 func (h *catalogHandlers) executorModels(c *gin.Context) {
@@ -280,6 +375,17 @@ func (h *catalogHandlers) executorModels(c *gin.Context) {
 		if len(catalog.Models) > 0 {
 			catalogs[id] = catalog
 		}
+	}
+	// A CLI with several saved connections carries each one's catalog, so the
+	// picker can group models the way the personal settings group connections.
+	for _, engine := range append([]string{assistantEngineCodeBuddy}, assistantCLIEngines()...) {
+		id := engine
+		if engine == assistantEngineClaude {
+			id = "claude"
+		}
+		catalog := catalogs[id]
+		catalog.Connections = executorConnectionCatalogs(c.Request.Context(), user, engine, catalog)
+		catalogs[id] = catalog
 	}
 	c.JSON(http.StatusOK, catalogs)
 }
