@@ -17,7 +17,7 @@ const pins={fixtureRevision,candidateHead:fixtureRevision,baselineServiceSha256,
 const time=i=>new Date(Date.UTC(2026,0,1,0,0,i)).toISOString();
 const wrapped=payload=>"/bin/bash -lc '"+payload+"'";
 const nonce=i=>i.toString(16).padStart(32,'0');
-function makeCase({lateMutation=false,opaqueCommand=false,unknownMcp=false,redCode=1,redStatus='failed',redExitMissing=false,redExitString=false,redWrapper=null,omitLedger=false,extraNativeNonce=false,extraMarker=false,changeTest=false,wrongGate=false,recovery=false,mutationBeforeRed=false,parentLookup=null,contextCommands=[],lateContextCommands=[]}={}){
+function makeCase({lateMutation=false,opaqueCommand=false,unknownMcp=false,redCode=1,redStatus='failed',redExitMissing=false,redExitString=false,redWrapper=null,omitLedger=false,extraNativeNonce=false,extraMarker=false,changeTest=false,redTestSha=null,wrongGate=false,recovery=false,mutationBeforeRed=false,parentLookup=null,contextCommands=[],lateContextCommands=[]}={}){
  const events=[],ledger=[];let id=0;
  const append=(raw,type='stdout')=>{const seq=events.length+1;events.push({seq,type,data:typeof raw==='string'?raw:JSON.stringify(raw),ts:time(seq)});return events.at(-1)};
  append({type:'thread.started',thread_id:'thread-synthetic'});append({type:'turn.started'});append('synthetic private observation','observation');
@@ -28,7 +28,7 @@ function makeCase({lateMutation=false,opaqueCommand=false,unknownMcp=false,redCo
   const n=nonce(index),payload='cd '+repo+' && /usr/local/bin/lf-uec-test-witness --broker '+n+' '+selection;
   const command=wrapperOverride??wrapped(payload),itemId='item_'+(++id),item={id:itemId,type:'command_execution',command};
   const start=frame('started',{...item,aggregated_output:'',exit_code:null,status:'in_progress'});
-  const doneSeq=events.length+1,files=Object.fromEntries(paths.map(p=>[p,{sha256:p==='src/service.mjs'?service:candidateTestSha256[p]??fixtureFiles[p],bytes:100}]));
+  const doneSeq=events.length+1,files=Object.fromEntries(paths.map(p=>[p,{sha256:p==='src/service.mjs'?service:((index===1&&p===firstTest&&redTestSha)||candidateTestSha256[p]||fixtureFiles[p]),bytes:100}]));
   const receipt={schemaVersion:2,kind:'lf-uec-trusted-witness',provider:'codex',nonce:n,selector:selection,runId:expected.runId,taskId:expected.taskId,nodeId:expected.nodeId,attempt:1,runnerId:expected.runnerId,containerId,executionContainerId:String(index).repeat(64),repositoryId,sourceRevision,nativeStart:{seq:start.seq,itemId,commandSha256:hash(wrapped(payload)),payloadSha256:hash(payload)},hostImageId,executionImageId,snapshot:{files,snapshotSha256:hash(JSON.stringify(files)),testPaths:[firstTest,existingTest]},execution:{exitCode:code,signal:null,tests:selection==='all'?2:1,pass:code===0?(selection==='all'?2:1):0,fail:code===0?0:1,expectedAssertion:code===1,stdoutSha256:'d'.repeat(64),stderrSha256:'e'.repeat(64),stdoutBytes:100,stderrBytes:0,command:['/usr/local/bin/node','--test','--test-reporter=tap',...(selection==='all'?[firstTest,existingTest]:[selection])],tapUntrusted:true},isolation:{networkDisabled:true,readOnlyRootfs:true,snapshotReadOnly:true,capDropAll:true,noNewPrivileges:true,nonRootUidGid:true},startedAt:start.ts,completedAt:time(doneSeq),scope:'actual offline snapshot test process; not semantic assertion proof'};
   const bytes=JSON.stringify(receipt),receiptSha256=hash(bytes);if(!omitLedger)ledger.push({receiptSha256,bytes});
   const response={version:1,nonce:n,status:'complete',receiptSha256,exitCode:receipt.execution.exitCode,signal:null,tests:receipt.execution.tests,pass:receipt.execution.pass,fail:receipt.execution.fail};
@@ -68,6 +68,17 @@ test('missing or noninteger exit, status contradiction and failed task are rejec
 });
 test('missing host ledger, wrapper ambiguity, duplicate marker, wrong gate, unknown MCP or mutation fails closed',()=>{
  for(const options of [{omitLedger:true},{redWrapper:"/bin/bash -lc 'echo unsafe; cd "+repo+" && /usr/local/bin/lf-uec-test-witness --broker "+nonce(1)+" "+firstTest+"'"},{extraMarker:true},{opaqueCommand:true},{wrongGate:true},{unknownMcp:true},{lateMutation:true},{changeTest:true},{mutationBeforeRed:true}])assert.equal(prove(makeCase(options)).proven,false,JSON.stringify(options));
+});
+test('an authenticated RED followed by a source fix and an expanded test is not an identical-byte GREEN',()=>{
+ const oldHash='0'.repeat(64),r=extract(makeCase({changeTest:true,redTestSha:oldHash}));
+ const witnesses=r.receipts.filter(x=>x.kind==='broker-witness-command');
+ assert.equal(r.hostReceiptsMatched,3);assert.equal(r.hostLedgerComplete,true);
+ assert.deepEqual(witnesses.map(x=>[x.exitCode,x.witness?.expectedAssertion]),[[1,true],[0,false],[0,false]]);
+ assert.equal(witnesses[0].witness.snapshot.testSha256[firstTest],oldHash);
+ assert.equal(witnesses[1].witness.snapshot.testSha256[firstTest],candidateTestSha256[firstTest]);
+ assert.ok(r.receipts.some(x=>x.kind==='test-write'&&x.seq>witnesses[0].seq&&x.seq<witnesses[1].seq));
+ assert.deepEqual(verifyCodexRedGreen(r,pins),{proven:false,reason:'no unambiguous actual pinned RED assertion/exit on baseline bytes'});
+ assert.equal(prove().proven,true);
 });
 test('rejects replayed item IDs/nonces, missing start/done, thread/turn conflict and invalid sequence',()=>{
  assert.throws(()=>extract(makeCase({extraNativeNonce:true})),/duplicate|replay/);

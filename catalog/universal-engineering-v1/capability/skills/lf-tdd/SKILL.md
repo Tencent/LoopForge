@@ -18,6 +18,7 @@ Khi phát hiện thay đổi triển khai thuộc nhiệm vụ đã có trước
 ### RED: phép thử thất bại trước
 
 - Chọn một hành vi quan sát được. Đặt tên phép thử rõ hành vi, không gộp nhiều mục đích; nêu thay đổi sai nào trong mã triển khai sẽ khiến phép thử thất bại.
+- Lập kế hoạch RED cho tất cả trường hợp hồi quy dự kiến của cùng thay đổi, gồm tình huống biên thuộc yêu cầu; đưa các phép thử đó vào trước khi chạy RED và trước khi sửa mã triển khai. Chọn tập tối thiểu đủ bảo vệ hành vi, không mở rộng phạm vi.
 - Xác định kết quả mong đợi độc lập với mã cần thử: dùng giá trị cố định suy ra từ yêu cầu hoặc dữ liệu mẫu đã kiểm tra bằng tay. Không dùng chính hàm đang thử để tính kết quả kỳ vọng.
 - Kiểm thử thành phần thật; chỉ thay phụ thuộc chậm hoặc bên ngoài bằng đối tượng mô phỏng khi thực sự cần.
 - Chạy phép thử đúng phiên bản cơ sở, lưu lệnh, mã thoát, thông báo và điều kiện môi trường. Phải thất bại vì thiếu hoặc sai hành vi, không phải lỗi chính tả, cú pháp hay môi trường. Nếu đã đạt ngay, xem lại giả thuyết và thiết kế phép thử; nếu phép thử không bảo vệ hành vi cần kiểm, chỉnh hoặc thay phép thử trong phạm vi được phép rồi chạy lại trên trạng thái cơ sở. Không dùng lần đạt ngay đó làm bằng chứng GREEN. Nếu không thể tái hiện, chưa được tuyên bố sửa lỗi; ghi rõ blocker cụ thể.
@@ -25,6 +26,10 @@ Khi phát hiện thay đổi triển khai thuộc nhiệm vụ đã có trước
 ### GREEN: mã tối thiểu
 
 Viết cách triển khai đơn giản nhất đáp ứng hành vi đã định. Không thêm tùy chọn dự phòng, tính năng chưa yêu cầu hay tái cấu trúc ngoài phạm vi. Chạy lại cùng phép thử, xác nhận đạt; chạy bộ kiểm thử của dự án, không chỉ tệp vừa thêm. Báo mọi thất bại, cảnh báo và trường hợp bỏ qua, kể cả lỗi đã tồn tại trước. Không sửa kỳ vọng hoặc đối tượng mô phỏng để che lỗi mã triển khai.
+
+**Giữ nguyên byte của toàn bộ tệp kiểm thử và dữ liệu/thiết lập liên quan từ RED đã xác minh qua GREEN và lần chạy hồi quy của chu kỳ đó.** Giữ nguyên lệnh và phạm vi phép thử RED khi chạy lại để xác nhận GREEN; chạy thêm bộ hồi quy đầy đủ sau đó. Ghi SHA-256 của các tệp kiểm thử tại mỗi mốc; kể cả việc bổ sung phép thử hợp lệ trước khi hoàn tất chu kỳ cũng tạo ra phiên bản kiểm thử khác, không thể ghép bằng chứng RED cũ với GREEN mới.
+
+Nếu cần thay đổi phép thử trong chu kỳ chưa hoàn tất, dừng xác nhận đạt, giữ lại bằng chứng cũ và ghi rõ vì sao mất hiệu lực. Chỉ khi đã xác minh bản cơ sở và có quyền phục hồi trong bản sao làm việc cách ly, khôi phục phần mã triển khai thuộc phạm vi về trạng thái trước sửa. Giữ bộ kiểm thử đã điều chỉnh, chạy lại RED trên bản cơ sở đó trước khi sửa mã triển khai, xác minh đúng nguyên nhân và lặp GREEN, hồi quy với chính các byte kiểm thử mới. Nếu không thể phục hồi hoặc không có RED hợp lệ, ghi BLOCKED hoặc UNVERIFIED; không coi chạy lại trên mã đã sửa là RED. Hành vi bổ sung sau khi hoàn tất đủ bằng chứng của chu kỳ trước phải bắt đầu chu kỳ RED riêng.
 
 ### REFACTOR: làm sạch có kiểm soát
 
@@ -40,7 +45,7 @@ Hai tiêu chí từ tài liệu hướng dẫn viết kiểm thử: mỗi phép 
 
 Trước khi mô phỏng một phương thức, liệt kê tác dụng phụ thật của nó. Giữ tác dụng phụ cần kiểm thử ở dạng thật, chỉ thay lớp chậm hoặc bên ngoài; cấu trúc dữ liệu mô phỏng phải đủ trường theo hợp đồng thật. Nếu tham số, số lần gọi hoặc thứ tự là một phần của hợp đồng, xác minh chúng. Không chỉ kiểm tra sự tồn tại của đối tượng mô phỏng. Hàm dọn dẹp chỉ dùng cho phép thử thuộc tiện ích kiểm thử, không thêm vào lớp vận hành. Nếu cấu hình mô phỏng lớn hơn phần kiểm thử hoặc không thể giải thích lý do cần nó, ưu tiên kiểm thử tích hợp.
 
-Trước khi kết thúc, xét các biến thể sai có thể xảy ra: đối số sai, nhánh sai, thiếu thay đổi trạng thái, trả giá trị mặc định, thiếu xác thực cho dữ liệu rỗng hoặc quyền không hợp lệ. Ít nhất một phép thử phải phát hiện mỗi biến thể phù hợp phạm vi. Nếu không, bổ sung bảo vệ hành vi.
+Khi lập kế hoạch RED, xét các biến thể sai có thể xảy ra: đối số sai, nhánh sai, thiếu thay đổi trạng thái, trả giá trị mặc định, thiếu xác thực cho dữ liệu rỗng hoặc quyền không hợp lệ. Ít nhất một phép thử phải phát hiện mỗi biến thể phù hợp phạm vi. Nếu phát hiện thiếu bảo vệ sau RED, áp dụng quy trình khởi động lại chu kỳ ở trên, không bổ sung phép thử rồi dùng bằng chứng RED của phiên bản cũ.
 
 ## Lý do không được bỏ qua
 
@@ -53,7 +58,7 @@ Trước khi kết thúc, xét các biến thể sai có thể xảy ra: đối 
 
 ## Hợp đồng bàn giao LoopForge
 
-Ghi hành vi cần bảo vệ, SHA cơ sở và SHA đích, lệnh RED, lý do thất bại, thay đổi tối thiểu, lệnh GREEN, kết quả bộ hồi quy, phạm vi chưa kiểm, phát hiện và trạng thái. Với lỗi chưa tái hiện, ghi BLOCKED hoặc UNVERIFIED. Dùng kỹ năng lf-evidence-verification trước khi báo hoàn tất. Tuân thủ lf-security-boundaries, giới hạn thử lại và phê duyệt hiện hành. Không coi việc tạo báo cáo hay chạy dữ liệu mô phỏng là bằng chứng LLM đã tuân thủ.
+Ghi hành vi cần bảo vệ, SHA cơ sở và SHA đích, lệnh RED, lý do thất bại, thay đổi tối thiểu, lệnh GREEN, kết quả bộ hồi quy, phạm vi chưa kiểm, phát hiện và trạng thái. Ghi SHA-256 của tệp kiểm thử tại RED, GREEN và hồi quy, cùng mọi bằng chứng bị mất hiệu lực do thay đổi phép thử; không trình bày các byte khác nhau như một chu kỳ bằng chứng nhất quán, không hạ tiêu chí bằng chứng để hợp thức hóa lần chạy không đạt. Với lỗi chưa tái hiện, ghi BLOCKED hoặc UNVERIFIED. Dùng kỹ năng lf-evidence-verification trước khi báo hoàn tất. Tuân thủ lf-security-boundaries, giới hạn thử lại và phê duyệt hiện hành. Không coi việc tạo báo cáo hay chạy dữ liệu mô phỏng là bằng chứng LLM đã tuân thủ.
 
 ## Nguồn và giấy phép
 
