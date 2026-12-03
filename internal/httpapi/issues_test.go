@@ -563,7 +563,7 @@ func TestAgentAPIOnlyAcceptsBuiltInCLIs(t *testing.T) {
 		t.Fatalf("unknown CLI error = %q", rejected["error"])
 	}
 	for _, executor := range repo.BuiltInExecutors() {
-		created := requestJSON[domain.AgentDefinition](t, h, http.MethodPut, "/api/agents", map[string]any{"id": "agent-" + executor.ID, "name": executor.Name, "projectId": "platform", "executorId": executor.ID}, http.StatusOK)
+		created := requestJSON[domain.AgentDefinition](t, h, http.MethodPut, "/api/agents", map[string]any{"id": "agent-" + executor.ID, "name": executor.Name, "projectId": "platform", "executorId": executor.ID, "model": "test-model"}, http.StatusOK)
 		if created.ExecutorID != executor.ID {
 			t.Fatalf("agent CLI = %q, want %q", created.ExecutorID, executor.ID)
 		}
