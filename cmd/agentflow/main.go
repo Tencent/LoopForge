@@ -16,7 +16,6 @@ import (
 	"syscall"
 	"time"
 
-	"agentflow/internal/artifactstore"
 	"agentflow/internal/config"
 	"agentflow/internal/credcrypt"
 	"agentflow/internal/engine"
@@ -153,15 +152,6 @@ func main() {
 			log.Fatal(err)
 		}
 		return
-	}
-	storageCtx, cancelStorage := context.WithTimeout(context.Background(), 10*time.Second)
-	artifactObjects, err := artifactstore.S3FromEnv(storageCtx)
-	cancelStorage()
-	if err != nil {
-		log.Fatal(err)
-	}
-	if artifactObjects != nil {
-		s.SetArtifactObjectStore(artifactObjects)
 	}
 	if keyring == nil {
 		log.Printf("%s is not set: stored plaintext Bot secrets stay readable, saving a new secret returns credential_key_missing", credcrypt.EnvKeys)

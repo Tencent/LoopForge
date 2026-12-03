@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -111,11 +112,23 @@ func submitAssistantReplySchema(exec assistantExecMode) map[string]any {
 	names := assistantWriteToolNameList()
 	toolSchema := map[string]any{"type": "string", "description": "必填：本草稿要执行的写入工具名称，如 issues_save、issues_dispatch；不要省略，不带 mcp__ 前缀"}
 	if len(names) > 0 {
-		enum := make([]any, 0, len(names)+1)
+		seen := make(map[string]struct{}, len(names)+1)
+		ordered := make([]string, 0, len(names)+1)
 		for _, name := range names {
-			enum = append(enum, name)
+			if _, ok := seen[name]; ok {
+				continue
+			}
+			seen[name] = struct{}{}
+			ordered = append(ordered, name)
 		}
-		enum = append(enum, "assistant_tasks_save")
+		if _, ok := seen["assistant_tasks_save"]; !ok {
+			ordered = append(ordered, "assistant_tasks_save")
+		}
+		sort.Strings(ordered)
+		enum := make([]any, len(ordered))
+		for i, name := range ordered {
+			enum[i] = name
+		}
 		toolSchema["enum"] = enum
 	}
 	draft := map[string]any{
@@ -153,6 +166,7 @@ func assistantWriteToolNameList() []string {
 	for name := range assistantWriteOperations {
 		names = append(names, name)
 	}
+	sort.Strings(names)
 	return names
 }
 
