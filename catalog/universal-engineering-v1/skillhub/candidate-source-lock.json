@@ -1,0 +1,107 @@
+{
+  "format": "loopforge-skillhub-candidate-source-lock",
+  "schemaVersion": 1,
+  "status": "quarantine",
+  "certified": false,
+  "observedDate": "2026-12-03",
+  "policy": "Review targets only; not a default import/install manifest. Exact archive pins are observations, not package approval.",
+  "candidates": [
+    {
+      "targetId": "lf-market-19",
+      "namespace": "org-eyw2ohcx",
+      "slug": "anthropics-skills-webapp-testing",
+      "version": "1.0.0",
+      "archiveSha256": "95a92470a203250be1c586b7130be9c43ee4de97272c9d8e54e00a72ecee36c1",
+      "upstreamRepository": "https://github.com/anthropics/skills",
+      "upstreamCommit": "b9e19e6f44773509fbdd7001d77ff41a49a486c1",
+      "license": "Apache-2.0",
+      "upstreamFileMatches": 6,
+      "suggestedRoles": [
+        "lf-role-test-automation-engineer",
+        "lf-role-qa-lead",
+        "lf-role-accessibility-specialist"
+      ],
+      "localization": "review-only",
+      "keyChronology": "unresolved",
+      "blocker": "Key chronology; Python subprocess/network/kill/goto; restrict sandbox and full semantic review.",
+      "approved": false,
+      "installed": false,
+      "certified": false,
+      "localizationEvidence": {
+        "evidenceSha256": "81531e6bb3725d3ab782021d4332729dc03c6a538c4e83b0bf450344a7476df6",
+        "translatedMarkdownFiles": 1,
+        "preservedExecutableOrTechnicalFences": 4,
+        "preservedScriptFiles": 4,
+        "notes": "Apache-2.0; license exact; modified Markdown only",
+        "runtimeVerified": false,
+        "independentBehavioralReview": false,
+        "independentStaticTranslationReview": "pass: hashes, code/script/notice preservation and translation fidelity only; source risks unresolved"
+      }
+    },
+    {
+      "targetId": "lf-market-28",
+      "namespace": "org-eyw2ohcx",
+      "slug": "rmyndharis-antigravity-skills-dependency-management-deps-audit",
+      "version": "1.0.0",
+      "archiveSha256": "2d88115e2a6f54a7b04f3abe85398092904575781f64d726f39651f2295d254a",
+      "upstreamRepository": "https://github.com/rmyndharis/antigravity-skills",
+      "upstreamCommit": "a5dc5cf1a5f148e40374cef5d47e7c3b5575fdcf",
+      "license": "MIT",
+      "upstreamFileMatches": 2,
+      "suggestedRoles": [
+        "lf-role-security-auditor",
+        "lf-role-security-engineer",
+        "lf-role-release-manager",
+        "lf-role-devops-engineer"
+      ],
+      "localization": "review-only",
+      "keyChronology": "unresolved",
+      "blocker": "24KB playbook; key chronology, MIT notice, require approval for automated remediation.",
+      "approved": false,
+      "installed": false,
+      "certified": false,
+      "localizationEvidence": {
+        "evidenceSha256": "ef41461a3913fdd80253ccdf88e8d1dd1a38924dc9147967cff435d4bb0511f3",
+        "translatedMarkdownFiles": 2,
+        "preservedExecutableOrTechnicalFences": 12,
+        "preservedScriptFiles": 0,
+        "notes": "MIT notice exact; registry metadata excluded from derivative",
+        "runtimeVerified": false,
+        "independentBehavioralReview": false,
+        "independentStaticTranslationReview": "pass: hashes, code/script/notice preservation and translation fidelity only; source risks unresolved"
+      }
+    },
+    {
+      "targetId": "lf-market-39",
+      "namespace": "org-eyw2ohcx",
+      "slug": "rmyndharis-antigravity-skills-observability-monitoring-slo-implement",
+      "version": "1.0.0",
+      "archiveSha256": "dd1075eecd023399a57c943a47c562aa20b9658279e5f87c86ee278b9fafe9bd",
+      "upstreamRepository": "https://github.com/rmyndharis/antigravity-skills",
+      "upstreamCommit": "a5dc5cf1a5f148e40374cef5d47e7c3b5575fdcf",
+      "license": "MIT",
+      "upstreamFileMatches": 2,
+      "suggestedRoles": [
+        "lf-role-sre-engineer",
+        "lf-role-devops-engineer",
+        "lf-role-performance-engineer"
+      ],
+      "localization": "review-only",
+      "keyChronology": "unresolved",
+      "blocker": "36KB SLO playbook; key chronology, MIT notice, semantic/behavior review.",
+      "approved": false,
+      "installed": false,
+      "certified": false,
+      "localizationEvidence": {
+        "evidenceSha256": "939ee08d772316bb34930f9b652eafe47bf5967c6f5c5ff962777100dbb2e69f",
+        "translatedMarkdownFiles": 2,
+        "preservedExecutableOrTechnicalFences": 11,
+        "preservedScriptFiles": 0,
+        "notes": "MIT notice exact; SLO math/PromQL example risks documented",
+        "runtimeVerified": false,
+        "independentBehavioralReview": false,
+        "independentStaticTranslationReview": "pass: hashes, code/script/notice preservation and translation fidelity only; source risks unresolved"
+      }
+    }
+  ]
+}

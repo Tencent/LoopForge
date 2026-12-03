@@ -780,10 +780,18 @@ func (h *catalogHandlers) skills(c *gin.Context) {
 		return
 	}
 	if c.Request.Method == http.MethodDelete {
+		var expected domain.SkillDefinition
 		h.deleteCatalogAsset(c, "技能", "skill not found", func(id string) (bool, bool) {
 			item, ok := h.repo.Skill(id)
+			expected = item
 			return item.Shared, ok
-		}, func(id string) []string { return h.agentNamesReferencing("skill", id) }, "角色", h.repo.DeleteSkill)
+		}, func(id string) []string { return h.agentNamesReferencing("skill", id) }, "角色", func(_ string) error {
+			err := h.repo.DeleteSkillWhenCurrent(expected)
+			if errors.Is(err, repo.ErrSkillChanged) {
+				return HTTPError{Status: http.StatusConflict, Message: err.Error()}
+			}
+			return err
+		})
 		return
 	}
 	if c.Request.Method == http.MethodPut {
@@ -806,14 +814,15 @@ func (h *catalogHandlers) skills(c *gin.Context) {
 				c.JSON(409, map[string]string{"error": "该技能仍被共享角色或共享任务引用，不能取消共享"})
 				return
 			}
-			// Metadata updates preserve stored files and their source.
+			// Ownership and sharing were checked against existing; the repo
+			// compares that revision under a row lock and preserves protected fields.
 			if ok {
-				v.FileRefs = existing.FileRefs
-				v.Files = existing.Files
-				v.Content = existing.Content
-				v.Source = existing.Source
-				v.Attribution = existing.Attribution
-				respond(c, h.repo.PutSkill(v))
+				err := h.repo.UpdateSkillMetadata(existing, v)
+				if errors.Is(err, repo.ErrSkillChanged) {
+					c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+					return
+				}
+				respond(c, err)
 				return
 			}
 			v.FileRefs = nil

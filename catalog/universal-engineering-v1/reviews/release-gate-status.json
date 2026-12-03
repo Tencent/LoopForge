@@ -37,7 +37,7 @@
       "order": 6,
       "id": "runtime-test",
       "state": "blocked",
-      "reason": "Platform staging MCP, CRUD, native Runner and Docker sandbox checks passed in merged PR #19 (eb9bd335b000587a2191ad82abefbfe19adedc53). This is platform evidence only; the catalog-specific 308 behavioral cases and model-backed scenarios remain unverified."
+      "reason": "Platform staging MCP, CRUD, native Runner and Docker sandbox checks passed in merged PR #19 (eb9bd335b000587a2191ad82abefbfe19adedc53). This is platform evidence only; the catalog-specific 312 behavioral cases and model-backed scenarios remain unverified."
     },
     {
       "order": 7,
@@ -87,5 +87,25 @@
     "devExpertHookScriptsTriaged": 31,
     "devExpertRegisteredHookScripts": 28
   },
-  "notes": "Status ledger is informational; officialIntegrityRejected counts legacy strict ZIP-only rejections (unlisted registry envelope), not failed cryptographic signatures. Human verification and actual evidence required. No self-certification."
+  "notes": "Status ledger is informational; officialIntegrityRejected counts legacy strict ZIP-only rejections (unlisted registry envelope), not failed cryptographic signatures. Human verification and actual evidence required. No self-certification.",
+  "professionalDraftWave20261203": {
+    "status": "draft",
+    "roleContracts": 32,
+    "sopContracts": 24,
+    "pipelineContracts": 8,
+    "revisedBehavioralCases": 128,
+    "skillhubShortlistRecords": 22,
+    "exactUpstreamMatches": 9,
+    "localizedPackagesQuarantined": 3,
+    "sourceLock": "skillhub/candidate-source-lock.json",
+    "approved": 0,
+    "installed": 0,
+    "certified": 0,
+    "notes": "Static and structural acceptance only; no runtime model evidence, key chronology resolved or production seed.",
+    "additionalRoleCandidatesReviewed": 6,
+    "additionalExactUpstreamPackages": 4,
+    "rolesWithCandidateSuggestions": 32,
+    "additionalRoleCandidateEvidenceSha256": "02da805f983969c8d37a5fb6a9c527c053a8b5ce5596ea3b4c5b68c2f7113d26"
+  },
+  "historicalReviewedHeadNote": "reviewedHead records the historical first-wave review only, not acceptance of current draft revision."
 }

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"archive/zip"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -149,7 +150,11 @@ func (h *catalogHandlers) skillFiles(c *gin.Context) {
 		return
 	}
 
-	if err := h.repo.PutSkillFiles(skillID, inputs); err != nil {
+	if err := h.repo.PutSkillFilesWhenCurrent(skill, inputs); err != nil {
+		if errors.Is(err, repo.ErrSkillChanged) {
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			return
+		}
 		respond(c, err)
 		return
 	}
@@ -184,7 +189,11 @@ func (h *catalogHandlers) skillFile(c *gin.Context) {
 		if rejectSourcedSkillWrite(c, skill) {
 			return
 		}
-		if err := h.repo.DeleteSkillFile(skillID, filePath); err != nil {
+		if err := h.repo.DeleteSkillFileWhenCurrent(skill, filePath); err != nil {
+			if errors.Is(err, repo.ErrSkillChanged) {
+				c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+				return
+			}
 			respond(c, err)
 			return
 		}

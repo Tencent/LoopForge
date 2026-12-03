@@ -4,7 +4,7 @@
   "version": 1,
   "revision": 0,
   "status": "draft",
-  "description": "Quy trình SDLC dự thảo: chạy quy trình con theo phụ thuộc; bàn giao sản phẩm có SHA từ các chặng thành công. Phê duyệt độc lập trước bàn giao; không tự hợp nhất mã hoặc triển khai.",
+  "description": "Mục tiêu: Cải tiến hệ thống legacy theo bước nhỏ, giữ hợp đồng hành vi và bảo toàn dữ liệu hiện hữu trong quá trình chuyển đổi schema/dependency.\nĐiều kiện bắt đầu: Có inventory legacy/dependency, baseline chức năng/schema và version, public contract/invariants, fixture dữ liệu đã khử nhạy cảm, downtime cho phép, backup/recovery và phạm vi migration được ủy quyền.\nChiến lược điều phối: stage-1 lập lộ trình hiện đại hóa, đo baseline/compatibility và diff có thể quay lui trong lf-refactor-report → stage-2 version hóa migration, kiểm tra fresh/upgrade, bảo toàn dữ liệu và phục hồi trong lf-database-design → stage-3 kiểm thử cả code cũ/mới theo contract và regression sau migration. Kiểm đúng manifest theo node, attempt, tên, SHA-256; test report phải chỉ đúng code/schema và thứ tự migration, không dùng file workspace sót lại. Chặng lỗi dừng; accept từ chối quay stage-1 tối đa 2 rework.\nCổng kết thúc: Phê duyệt độc lập nếu hành vi ngoài phạm vi không đổi, fresh/upgrade/idempotency, invariants, compatibility, rollback/restore an toàn và test/required checks đạt trên đúng candidate; không còn High/Critical. Không chạm dữ liệu thật hay merge/deploy tự động.",
   "sandboxProfileId": "generic-docker",
   "tags": [
     "lf-universal-v1",
@@ -196,7 +196,7 @@
       "id": "accept",
       "name": "Phê duyệt tổng thể",
       "type": "approval",
-      "taskPrompt": "Kiểm tra sản phẩm bàn giao đúng phiên bản mã, phát hiện và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có trở ngại và quyền đúng phạm vi; nếu không, từ chối kèm phát hiện. Không chấp thuận tự động.",
+      "taskPrompt": "Đối chiếu baseline và compatibility contract qua lf-refactor-report/lf-architecture, migration có version/thứ tự qua lf-database-design. Xác nhận stage-2 có test an toàn fresh/upgrade/idempotency, dữ liệu không sai/mất/ghi đè customization, rollback hoặc restore đã kiểm chứng theo kế hoạch và ràng buộc downtime; stage-3 regression và tương thích code/schema chạy trên phiên bản chính xác. Kiểm manifest stage/attempt/SHA-256 và evidence security/required checks; reviewer độc lập có quyền không duyệt nếu mất dữ liệu, break compatibility, còn High/Critical hay thiếu bằng chứng. Ghi owner và follow-up rủi ro dư; từ chối kèm mismatch, quay stage-1 tối đa 2 rework. Không tự chấp thuận, thao tác database thật, merge hoặc deploy.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "stage-1",

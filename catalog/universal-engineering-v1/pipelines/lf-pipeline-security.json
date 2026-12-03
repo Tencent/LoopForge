@@ -4,7 +4,7 @@
   "version": 1,
   "revision": 0,
   "status": "draft",
-  "description": "Quy trình SDLC dự thảo: chạy quy trình con theo phụ thuộc; bàn giao sản phẩm có SHA từ các chặng thành công. Phê duyệt độc lập trước bàn giao; không tự hợp nhất mã hoặc triển khai.",
+  "description": "Mục tiêu: Giảm rủi ro bảo mật đã xác định bằng quy trình audit trước, sửa backend có phạm vi, rồi retest độc lập cùng phiên bản thay vì đóng finding trên giấy.\nĐiều kiện bắt đầu: Có ủy quyền phạm vi audit/khắc phục, asset và threat model, baseline phiên bản, dữ liệu thử tổng hợp, severity rubric, môi trường cách ly, quy tắc xử lý secret và disclosure.\nChiến lược điều phối: stage-1 audit và phân loại finding theo exploitability/impact trong lf-security-review, lập hướng remediation → stage-2 sửa backend theo contract, unit/integration và negative permission tests → stage-3 audit lại diff, retest finding gốc và kiểm regression security. Phân biệt report cùng tên theo node, attempt, SHA-256 từ manifest ancestor thành công, đối chiếu finding ID trước/sau và candidate SHA; chặng lỗi dừng, accept từ chối quay stage-1 tối đa 2 rework.\nCổng kết thúc: Duyệt độc lập khi finding High/Critical và blocker đã được khắc phục, retest có bằng chứng fail-before/pass-after trên đúng phạm vi/phiên bản, test/required checks và contract tương thích; rủi ro dư không blocking có severity, owner, mitigation. Không mở rộng audit, tiết lộ secret, tự merge hay deploy.",
   "sandboxProfileId": "generic-docker",
   "tags": [
     "lf-universal-v1",
@@ -198,7 +198,7 @@
       "id": "accept",
       "name": "Phê duyệt tổng thể",
       "type": "approval",
-      "taskPrompt": "Kiểm tra sản phẩm bàn giao đúng phiên bản mã, phát hiện và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có trở ngại và quyền đúng phạm vi; nếu không, từ chối kèm phát hiện. Không chấp thuận tự động.",
+      "taskPrompt": "Đối chiếu finding ID, severity, bằng chứng khai thác an toàn và phạm vi stage-1 với diff/remediation, lf-backend-report và lf-test-report stage-2; kiểm quyền truy cập, contract và negative/regression tests. Kiểm stage-3 retest độc lập trên candidate, xác minh lf-security-review từng stage bằng manifest node/attempt/tên/SHA-256, không thay finding status bằng mô tả không có test. Chỉ người thẩm định có quyền, độc lập với người sửa, duyệt khi High/Critical và blocker đã đóng bằng retest và required checks đạt. Các rủi ro không blocking ghi severity, tác động, mitigation, owner; thiếu hoặc không đạt thì từ chối kèm finding/tiêu chí, quay stage-1 tối đa 2 rework. Không tự chấp thuận, mở scope, lộ secret, merge hoặc deploy.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "stage-1",

@@ -114,3 +114,21 @@ không gắn cho toàn bộ vai trò. Đây là bản dự thảo chuyển soạ
 nguyên văn đầy đủ của gói nguồn; không kèm tập lệnh nguồn. Xem hồ sơ nguồn tại
 reviews/user-bundle-reuse-20261201.json. Ma trận có 156 tài nguyên/mục tiêu,
 312 ca thử đặc tả; chưa có nghiệm thu hành vi độc lập.
+
+## Đợt nâng chất lượng hợp đồng — 2026-12-03
+
+32 Role có quy trình chuyên môn và tiêu chí quyết định riêng; 24 SOP có kiểm
+soát chuyên môn và bằng chứng nghiệm thu; 8 pipeline có mục tiêu, đầu vào,
+chiến lược điều phối và cổng kết thúc riêng. Xem ba hồ sơ nghiên cứu
+`reviews/professional-{role,sop,pipeline}-research.vi-VN.md` để truy vết các
+nguồn chính thức và điều kiện áp dụng. 128 ca hành vi của 64 asset được viết
+lại theo contract mới, vẫn pending, chưa là kết quả thử model. Không thay
+topology, quyền hoặc ID. Không dùng kết quả smoke của một bản prompt cũ
+để nghiệm thu bản mới.
+
+Giữ 18 core skills làm lớp bảo vệ; dùng specialist skills từ SkillHub.
+Xem `skillhub/catalog-sourcing.vi-VN.md` và
+`skillhub/candidate-source-lock.json`: ba ứng viên nguyên bản đã tải lại
+và Việt hóa cách ly theo license, giữ mã mẫu và script nguyên bản, chưa
+cài đặt/bind/seed. Metadata signing key và các lỗi trong ví dụ cần xử lý.
+Không coi bản dịch là package do publisher ký, không tự động cài latest.

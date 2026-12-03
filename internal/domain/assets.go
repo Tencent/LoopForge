@@ -61,13 +61,14 @@ const SkillSourceSkillHub = "skillhub"
 // SkillSource identifies the market version a skill snapshot was taken from.
 // SkillHub slugs are only unique per publisher namespace, so both are kept.
 type SkillSource struct {
-	Provider    string    `json:"provider"`
-	Namespace   string    `json:"namespace,omitempty"`
-	Slug        string    `json:"slug"`
-	Version     string    `json:"version"`
-	Homepage    string    `json:"homepage,omitempty"`
-	InstalledAt time.Time `json:"installedAt"`
-	UpdatedAt   time.Time `json:"updatedAt"`
+	Provider      string    `json:"provider"`
+	Namespace     string    `json:"namespace,omitempty"`
+	Slug          string    `json:"slug"`
+	Version       string    `json:"version"`
+	ArchiveSHA256 string    `json:"archiveSha256,omitempty"` // SHA-256 of the downloaded ZIP, not a trust approval
+	Homepage      string    `json:"homepage,omitempty"`
+	InstalledAt   time.Time `json:"installedAt"`
+	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
 // SkillFileRef describes one binary file of a skill. Path is relative to the

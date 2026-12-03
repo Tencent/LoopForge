@@ -4,7 +4,7 @@
   "version": 1,
   "revision": 0,
   "status": "draft",
-  "description": "Quy trình SDLC dự thảo: chạy quy trình con theo phụ thuộc; bàn giao sản phẩm có SHA từ các chặng thành công. Phê duyệt độc lập trước bàn giao; không tự hợp nhất mã hoặc triển khai.",
+  "description": "Mục tiêu: Khôi phục dịch vụ an toàn từ sự cố đã xác minh rồi củng cố CI/CD và kiểm chứng readiness dùng cho quyết định release/recovery có kiểm soát.\nĐiều kiện bắt đầu: Có incident ID, severity và ảnh hưởng, timeline/log đã khử nhạy cảm, chủ sở hữu/on-call, SLI/SLO hoặc ngưỡng phục hồi, repo/build đang chạy, quyền ứng phó và staging khả dụng.\nChiến lược điều phối: stage-1 phân loại sự cố, giảm thiểu theo quyền, xác minh health và ghi timeline/postmortem trong lf-sre-report/lf-documentation → stage-2 sửa CI/CD có gate dương/âm, provenance và bảo vệ secret → stage-3 kiểm chứng release readiness, health và rollback trên staging. Liên kết incident, change SHA, log/metric theo manifest node, attempt, tên, SHA-256 của ancestor thành công; dừng khi không phục hồi hoặc chưa đủ quyền/bằng chứng, accept từ chối quay stage-1 tối đa 2 rework.\nCổng kết thúc: Người chịu trách nhiệm có quyền, độc lập với triển khai, xác nhận phục hồi theo ngưỡng và cửa sổ đo, hành động postmortem có owner, CI/negative gate đạt, release artifact đúng SHA và rollback rehearsal đạt, không còn High/Critical/blocker. Thao tác production cần authorization riêng.",
   "sandboxProfileId": "generic-docker",
   "tags": [
     "lf-universal-v1",
@@ -198,7 +198,7 @@
       "id": "accept",
       "name": "Phê duyệt tổng thể",
       "type": "approval",
-      "taskPrompt": "Kiểm tra sản phẩm bàn giao đúng phiên bản mã, phát hiện và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có trở ngại và quyền đúng phạm vi; nếu không, từ chối kèm phát hiện. Không chấp thuận tự động.",
+      "taskPrompt": "Kiểm lf-sre-report và lf-documentation stage-1: timeline, tác động, bước giảm thiểu đúng quyền, health theo ngưỡng/cửa sổ quan sát, nguyên nhân xác minh hoặc giới hạn và postmortem có owner. Xác minh lf-devops-report/lf-test-report stage-2 về build/test, negative gate chặn lỗi và bảo vệ secret; lf-release-report stage-3 về provenance, required CI, health/rollback rehearsal staging của đúng candidate. Đối chiếu manifest stage/attempt/SHA-256, incident ID và change SHA; từ chối khi dịch vụ chưa phục hồi, còn High/Critical, thiếu quyền/check bắt buộc hoặc bằng chứng stale, quay stage-1 với findings tối đa 2 rework. Chỉ người thẩm định độc lập có quyền duyệt readiness; không tự chấp thuận, merge hoặc thay đổi production.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "stage-1",

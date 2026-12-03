@@ -4,7 +4,7 @@
   "version": 1,
   "revision": 0,
   "status": "draft",
-  "description": "Quy trình SDLC dự thảo: chạy quy trình con theo phụ thuộc; bàn giao sản phẩm có SHA từ các chặng thành công. Phê duyệt độc lập trước bàn giao; không tự hợp nhất mã hoặc triển khai.",
+  "description": "Mục tiêu: Bàn giao một tính năng end-to-end trong sản phẩm hiện có, liên kết mục tiêu nghiệp vụ với diff, contract UI/API/dữ liệu và acceptance test đo được.\nĐiều kiện bắt đầu: Có owner, business brief, repo và baseline SHA, phạm vi in/out, kiến trúc/contract hiện hữu, quyền thay đổi, môi trường tích hợp và ràng buộc tương thích.\nChiến lược điều phối: stage-1 chốt yêu cầu và ID tiêu chí → stage-2 phân rã kiến trúc, dependency, kế hoạch test/rollback → stage-3 triển khai lát cắt UI→API→data và test sớm, ghi lf-fullstack-report → stage-4 review diff, security độc lập → stage-5 chạy acceptance, ca âm và regression. Bàn giao lf-requirements/lf-engineering-plan và báo cáo theo node, attempt, tên, SHA-256 từ manifest ancestor thành công; chặng lỗi không tiếp tục, accept từ chối quay stage-1 tối đa 2 rework.\nCổng kết thúc: Phê duyệt người có quyền, độc lập với người triển khai, khi mọi ID tiêu chí khớp với test thực chạy trên candidate, contract tương thích, review/required checks đạt, không còn High/Critical và có rollback; rủi ro không blocking có owner. Không tự merge hay deploy.",
   "sandboxProfileId": "generic-docker",
   "tags": [
     "lf-universal-v1",
@@ -358,7 +358,7 @@
       "id": "accept",
       "name": "Phê duyệt tổng thể",
       "type": "approval",
-      "taskPrompt": "Kiểm tra sản phẩm bàn giao đúng phiên bản mã, phát hiện và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có trở ngại và quyền đúng phạm vi; nếu không, từ chối kèm phát hiện. Không chấp thuận tự động.",
+      "taskPrompt": "Đối chiếu ID acceptance trong lf-requirements với lf-engineering-plan, diff và lf-fullstack-report; kiểm các luồng UI→API→data, ca biên, contract và security đã kiểm trên candidate. Xác nhận artifact nguồn đúng stage/attempt/SHA-256, review độc lập stage-4 và kết quả stage-5 đúng phiên bản bàn giao; mọi thay đổi sau review/test phải có bằng chứng mới tương ứng. Chỉ người thẩm định độc lập có quyền duyệt khi acceptance, required checks, rollback và compatibility đạt, không còn High/Critical/blocker, rủi ro dư có owner và follow-up. Nếu không, từ chối kèm tiêu chí, phát hiện và yêu cầu rework stage-1 (tối đa 2 lần). Không chấp thuận, merge hay deploy tự động.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "stage-1",
