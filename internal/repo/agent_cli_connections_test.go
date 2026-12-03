@@ -2,6 +2,7 @@ package repo
 
 import (
 	"encoding/json"
+	"strconv"
 	"testing"
 
 	"agentflow/internal/domain"
@@ -68,6 +69,71 @@ func TestEncodeAgentCLIConnectionsRoundTrip(t *testing.T) {
 	back := decodeAgentCLIConnections(encoded)["kimi"]
 	if len(back) != 2 || !back[1].Default || back[0].Name != "官方" {
 		t.Fatalf("round trip changed the list: %+v", back)
+	}
+}
+
+func TestApplyAgentCLIConnectionSetsAddsAndKeepsKeys(t *testing.T) {
+	user := domain.User{AgentCLIConnections: map[string][]domain.AgentCLIConnection{
+		"dsh": {{ID: "dsh-1", Name: "官方", APIKey: "sk-old", BaseURL: "https://a.example", Default: true}},
+	}}
+	models := []domain.CLIModel{{ID: "deepseek-v4-pro"}}
+	baseURL := "https://a.example"
+	err := applyAgentCLIConnectionSets(&user, map[string][]AgentCLIConnectionUpdate{
+		"dsh": {
+			{ID: "dsh-1", Name: "官方直连", Default: false},
+			{Name: "备用", APIKey: "sk-new", BaseURL: &baseURL, Default: true, Models: &models},
+		},
+	})
+	if err != nil {
+		t.Fatalf("set failed: %v", err)
+	}
+	list := user.AgentCLIConnections["dsh"]
+	if len(list) != 2 {
+		t.Fatalf("got %d connections, want 2: %+v", len(list), list)
+	}
+	if list[0].APIKey != "sk-old" || list[0].Name != "官方直连" {
+		t.Fatalf("rename must keep the stored key: %+v", list[0])
+	}
+	if list[1].ID == "" || list[1].Name != "备用" || list[1].APIKey != "sk-new" || !list[1].Default {
+		t.Fatalf("new connection not stored as submitted: %+v", list[1])
+	}
+	if user.AgentCLICredentials["dsh"].APIKey != "sk-new" {
+		t.Fatalf("default connection not reflected in the single-credential view")
+	}
+}
+
+func TestApplyAgentCLIConnectionSetsDeletesAndRejects(t *testing.T) {
+	user := domain.User{AgentCLIConnections: map[string][]domain.AgentCLIConnection{
+		"kimi": {
+			{ID: "kimi-1", Name: "A", APIKey: "sk-a", Default: true},
+			{ID: "kimi-2", Name: "B", APIKey: "sk-b"},
+		},
+	}}
+	if err := applyAgentCLIConnectionSets(&user, map[string][]AgentCLIConnectionUpdate{
+		"kimi": {{ID: "kimi-1", Name: "A", Default: true}},
+	}); err != nil {
+		t.Fatalf("set failed: %v", err)
+	}
+	if list := user.AgentCLIConnections["kimi"]; len(list) != 1 || list[0].ID != "kimi-1" {
+		t.Fatalf("left-out connection not deleted: %+v", list)
+	}
+
+	tooMany := make([]AgentCLIConnectionUpdate, 0, MaxAgentCLIConnections+1)
+	for i := 0; i <= MaxAgentCLIConnections; i++ {
+		tooMany = append(tooMany, AgentCLIConnectionUpdate{Name: "x" + strconv.Itoa(i), APIKey: "sk"})
+	}
+	if err := applyAgentCLIConnectionSets(&user, map[string][]AgentCLIConnectionUpdate{"kimi": tooMany}); err == nil {
+		t.Fatal("connection limit not enforced")
+	}
+	if err := applyAgentCLIConnectionSets(&user, map[string][]AgentCLIConnectionUpdate{
+		"kimi": {{ID: "same", APIKey: "a"}, {ID: "same", APIKey: "b"}},
+	}); err == nil {
+		t.Fatal("duplicate connection id accepted")
+	}
+	if err := applyAgentCLIConnectionSets(&user, map[string][]AgentCLIConnectionUpdate{
+		"nope": {{APIKey: "a"}},
+	}); err == nil {
+		t.Fatal("unknown CLI accepted")
 	}
 }
 
