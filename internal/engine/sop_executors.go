@@ -34,6 +34,9 @@ func (e *Engine) sopExecutorAccess(ec domain.TelemetryContext) sopExecutorAccess
 func newSOPExecutorAccess(s *repo.Store, ec domain.TelemetryContext) sopExecutorAccess {
 	user, _ := s.User(ec.ResponsibleUserID)
 	runner, _ := s.Runner(ec.ExecutionRunnerID)
+	// A machine in personal mode runs the connection it was set to; a machine
+	// on local login ignores the choice, so this is a no-op there.
+	user = user.WithRunnerConnections(runner)
 	return sopExecutorAccess{
 		user: user, runner: runner, usesRunner: ec.ExecutionRunnerID != "", execution: ec,
 		sharedCodeBuddy: resolveCodeBuddyCredential(s, user.ID).Sponsored,

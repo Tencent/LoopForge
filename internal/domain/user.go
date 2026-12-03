@@ -256,6 +256,39 @@ func NormalizeCodeBuddyInternetEnvironment(raw string) (value string, ok bool) {
 	return "", false
 }
 
+// WithRunnerConnections replaces each CLI's credential with the connection the
+// machine selected, so callers that read one credential per kind follow the
+// choice without knowing about connection lists. A selection that the user no
+// longer owns falls back to the default connection.
+func (u User) WithRunnerConnections(r Runner) User {
+	if len(u.AgentCLIConnections) == 0 || len(r.Runtimes) == 0 {
+		return u
+	}
+	picked := make(map[string]AgentCLICredential, len(u.AgentCLICredentials))
+	for kind, cred := range u.AgentCLICredentials {
+		picked[kind] = cred
+	}
+	changed := false
+	for _, rt := range r.Runtimes {
+		kind := strings.ToLower(strings.TrimSpace(rt.Provider))
+		id := r.RuntimeConnectionID(kind)
+		if id == "" {
+			continue
+		}
+		for _, conn := range u.AgentCLIConnections[kind] {
+			if conn.ID == id {
+				picked[kind] = conn.Credential()
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return u
+	}
+	u.AgentCLICredentials = picked
+	return u
+}
+
 // IsPlatformAdmin reports whether the user holds the platform-admin role.
 func IsPlatformAdmin(u User) bool {
 	return strings.EqualFold(strings.TrimSpace(u.PlatformRole), PlatformRoleAdmin)
