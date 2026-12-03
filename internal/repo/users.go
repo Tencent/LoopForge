@@ -101,7 +101,8 @@ func (r userWithConfig) toDomain() domain.User {
 	}
 	u.ClaudeCodeModels = decodeCLIModels(r.ClaudeCodeModels)
 	if r.AgentCLICredentials != nil {
-		_ = json.Unmarshal([]byte(*r.AgentCLICredentials), &u.AgentCLICredentials)
+		u.AgentCLIConnections = decodeAgentCLIConnections(*r.AgentCLICredentials)
+		u.AgentCLICredentials = DefaultAgentCLICredentials(u.AgentCLIConnections)
 	}
 	if r.AssistantDefaults != nil {
 		_ = json.Unmarshal([]byte(*r.AssistantDefaults), &u.AssistantDefaults)
@@ -188,6 +189,7 @@ func (r *UsersRepo) PutUser(v domain.User) error {
 		v.CodeBuddyInternetEnvironment = old.CodeBuddyInternetEnvironment
 		v.CodeBuddyModels = old.CodeBuddyModels
 		v.AgentCLICredentials = old.AgentCLICredentials
+		v.AgentCLIConnections = old.AgentCLIConnections
 		if strings.TrimSpace(v.PlatformRole) == "" {
 			v.PlatformRole = old.PlatformRole
 		}
@@ -443,7 +445,7 @@ func (r *UsersRepo) writeUserConfig(v domain.User) error {
 		"codebuddy_models":               encodeCLIModels(v.CodeBuddyModels),
 		"codex_api_key":                  nullableString(v.CodexAPIKey), "codex_base_url": nullableString(v.CodexBaseURL), "codex_models": encodeCLIModels(v.CodexModels),
 		"claude_code_api_key": nullableString(v.ClaudeCodeAPIKey), "claude_code_base_url": nullableString(v.ClaudeCodeBaseURL), "claude_code_models": encodeCLIModels(v.ClaudeCodeModels),
-		"agent_cli_credentials": encodeAgentCLICredentials(v.AgentCLICredentials),
+		"agent_cli_credentials": encodeAgentCLIConnections(v.AgentCLIConnections, v.AgentCLICredentials),
 		"created_at":            timePtr(v.CreatedAt), "updated_at": timePtr(v.UpdatedAt),
 	}
 	return upsert(r.DB, "user_configs", values)
@@ -460,16 +462,31 @@ func applyAgentCLICredentialUpdates(user *domain.User, updates map[string]AgentC
 	if len(updates) == 0 {
 		return nil
 	}
-	merged := make(map[string]domain.AgentCLICredential, len(user.AgentCLICredentials)+len(updates))
-	for kind, cred := range user.AgentCLICredentials {
-		merged[kind] = cred
+	conns := connectionsFromCredentials(user.AgentCLICredentials)
+	if len(user.AgentCLIConnections) > 0 {
+		conns = make(map[string][]domain.AgentCLIConnection, len(user.AgentCLIConnections))
+		for kind, list := range user.AgentCLIConnections {
+			conns[kind] = append([]domain.AgentCLIConnection(nil), list...)
+		}
+	}
+	if conns == nil {
+		conns = map[string][]domain.AgentCLIConnection{}
 	}
 	for kind, update := range updates {
 		kind = strings.TrimSpace(kind)
 		if !domain.IsAgentCLIKind(kind) {
 			return fmt.Errorf("不支持的 CLI：%s", kind)
 		}
-		cred := merged[kind]
+		// This update shape predates multiple connections and edits the
+		// default one; picking a specific connection comes with the
+		// connection API.
+		list := conns[kind]
+		index := defaultConnectionIndex(list)
+		if index < 0 {
+			list = append(list, domain.AgentCLIConnection{Default: true})
+			index = len(list) - 1
+		}
+		cred := list[index].Credential()
 		previousKey := cred.APIKey
 		if update.APIKeyClear {
 			cred.APIKey = ""
@@ -505,27 +522,22 @@ func applyAgentCLICredentialUpdates(user *domain.User, updates map[string]AgentC
 			}
 		}
 		if cred.APIKey == "" && cred.BaseURL == "" && cred.Protocol == "" && len(cred.Models) == 0 {
-			delete(merged, kind)
+			list = append(list[:index], list[index+1:]...)
+		} else {
+			list[index].SetCredential(cred)
+		}
+		if len(list) == 0 {
+			delete(conns, kind)
 			continue
 		}
-		merged[kind] = cred
+		conns[kind] = list
 	}
-	if len(merged) == 0 {
-		merged = nil
+	if len(conns) == 0 {
+		conns = nil
 	}
-	user.AgentCLICredentials = merged
+	user.AgentCLIConnections = conns
+	user.AgentCLICredentials = DefaultAgentCLICredentials(conns)
 	return nil
-}
-
-func encodeAgentCLICredentials(creds map[string]domain.AgentCLICredential) any {
-	if len(creds) == 0 {
-		return nil
-	}
-	raw, err := json.Marshal(creds)
-	if err != nil || string(raw) == "{}" || string(raw) == "null" {
-		return nil
-	}
-	return string(raw)
 }
 
 const (

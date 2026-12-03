@@ -22,14 +22,21 @@ type User struct {
 	CodexModels      []CLIModel `json:"codexModels,omitempty"`
 	ClaudeCodeModels []CLIModel `json:"claudeCodeModels,omitempty"`
 	// AgentCLICredentials holds the credentials of the agent CLIs
-	// (AgentCLIExecutorKinds) by kind.
+	// (AgentCLIExecutorKinds) by kind. It mirrors the default connection of
+	// AgentCLIConnections so callers that only need one credential keep
+	// reading this map.
 	AgentCLICredentials map[string]AgentCLICredential `json:"agentCliCredentials,omitempty"`
-	ID                  int64                         `json:"id"`
-	StaffID             int                           `json:"staffId"`
-	LoginName           string                        `json:"loginName"`
-	ChineseName         string                        `json:"chineseName"`
-	DeptID              int                           `json:"deptId"`
-	DeptName            string                        `json:"deptName"`
+	// AgentCLIConnections holds every connection of each agent CLI by kind.
+	// A connection is what the UI calls a provider: one service address with
+	// its own key, protocol and model catalog. It stays off the wire until the
+	// API returns connections instead of single credentials.
+	AgentCLIConnections map[string][]AgentCLIConnection `json:"-"`
+	ID                  int64                           `json:"id"`
+	StaffID             int                             `json:"staffId"`
+	LoginName           string                          `json:"loginName"`
+	ChineseName         string                          `json:"chineseName"`
+	DeptID              int                             `json:"deptId"`
+	DeptName            string                          `json:"deptName"`
 	// PlatformRole is a platform-wide role, independent of project membership.
 	// "admin" may edit generic LOOP templates; empty is a regular user.
 	PlatformRole                 string     `json:"platformRole,omitempty"`
@@ -314,6 +321,53 @@ type AgentCLICredential struct {
 	Protocol         string     `json:"protocol,omitempty"`
 	Models           []CLIModel `json:"models,omitempty"`
 	ModelsCustomized bool       `json:"modelsCustomized,omitempty"` // Cursor: preserve explicit edits across discovery.
+}
+
+// AgentCLIConnection is one entry of a CLI's connection list. The UI calls it
+// a provider: a name plus one service address, its protocol, key and model
+// catalog. Two connections may share an address when they carry different
+// keys, which is what Name and ID are for.
+type AgentCLIConnection struct {
+	ID               string     `json:"id,omitempty"`
+	Name             string     `json:"name,omitempty"`
+	Default          bool       `json:"default,omitempty"`
+	APIKey           string     `json:"apiKey,omitempty"`
+	APIKeyConfigured bool       `json:"apiKeyConfigured,omitempty"`
+	BaseURL          string     `json:"baseUrl,omitempty"`
+	Protocol         string     `json:"protocol,omitempty"`
+	Models           []CLIModel `json:"models,omitempty"`
+	ModelsCustomized bool       `json:"modelsCustomized,omitempty"`
+}
+
+// Credential returns the connection as the single-credential view.
+func (c AgentCLIConnection) Credential() AgentCLICredential {
+	return AgentCLICredential{
+		APIKey:           c.APIKey,
+		APIKeyConfigured: c.APIKeyConfigured,
+		BaseURL:          c.BaseURL,
+		Protocol:         c.Protocol,
+		Models:           c.Models,
+		ModelsCustomized: c.ModelsCustomized,
+	}
+}
+
+// SetCredential replaces the credential fields and keeps the connection's
+// identity.
+func (c *AgentCLIConnection) SetCredential(cred AgentCLICredential) {
+	c.APIKey = cred.APIKey
+	c.APIKeyConfigured = cred.APIKeyConfigured
+	c.BaseURL = cred.BaseURL
+	c.Protocol = cred.Protocol
+	c.Models = cred.Models
+	c.ModelsCustomized = cred.ModelsCustomized
+}
+
+// IsEmpty reports whether the connection carries nothing a CLI could run.
+func (c AgentCLIConnection) IsEmpty() bool {
+	return strings.TrimSpace(c.APIKey) == "" &&
+		strings.TrimSpace(c.BaseURL) == "" &&
+		strings.TrimSpace(c.Protocol) == "" &&
+		len(c.Models) == 0
 }
 
 // Wire protocols an agent CLI can speak to a user Base URL.
