@@ -84,16 +84,17 @@ type AgentDefinition struct {
 	// KnowledgeBase binds the reserved read-only agentflow-knowledge MCP and
 	// the built-in knowledge usage rule. Upstream credentials stay on the
 	// platform; the role only receives a short-lived project-scoped token.
-	KnowledgeBase   bool                     `json:"knowledgeBase,omitempty"`
-	Hooks           []AgentHook              `json:"hooks,omitempty"`
-	ExecutorID      string                   `json:"executorId,omitempty"`
-	Model           string                   `json:"model,omitempty"`
-	Effort          string                   `json:"effort,omitempty"`
-	Loop            AgentLoopPolicy          `json:"loop"`
-	Interventions   []HumanInterventionPoint `json:"interventions,omitempty"`
-	ArtifactOutputs []ArtifactContract       `json:"artifactOutputs,omitempty"`
-	Verification    []VerificationGate       `json:"verification"`
-	UpdatedAt       time.Time                `json:"updatedAt"`
+	KnowledgeBase     bool                     `json:"knowledgeBase,omitempty"`
+	Hooks             []AgentHook              `json:"hooks,omitempty"`
+	ExecutionRunnerID string                   `json:"executionRunnerId,omitempty"` // project-scoped default for LOOP nodes
+	ExecutorID        string                   `json:"executorId,omitempty"`
+	Model             string                   `json:"model,omitempty"`
+	Effort            string                   `json:"effort,omitempty"`
+	Loop              AgentLoopPolicy          `json:"loop"`
+	Interventions     []HumanInterventionPoint `json:"interventions,omitempty"`
+	ArtifactOutputs   []ArtifactContract       `json:"artifactOutputs,omitempty"`
+	Verification      []VerificationGate       `json:"verification"`
+	UpdatedAt         time.Time                `json:"updatedAt"`
 }
 
 // AgentHook is a role-scoped lifecycle script. The runtime compiles the common
@@ -112,7 +113,7 @@ type AgentHook struct {
 	ExecutionScope string `json:"executionScope,omitempty"`
 }
 
-// AgentLoopPolicy belongs to the reusable Agent role rather than an SOP node.
+// AgentLoopPolicy belongs to the reusable Agent role rather than a LOOP node.
 // A node may still cap attempts, while this policy controls self-correction
 // inside one Agent invocation and one sandbox workspace.
 type AgentLoopPolicy struct {

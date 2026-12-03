@@ -8,6 +8,7 @@ import ModelProviderIcon, { hasProviderLogo } from "./ModelProviderIcon";
 import HarnessIcon from "./HarnessIcon";
 import { readThemePreference, resolveTheme } from "./theme.js";
 import { conversationEngine, defaultEngine, engineBrand, engineModels, engineOfModel } from "./engines.js";
+import { credentialHint } from "./credentials.js";
 import {
   CONFIGURE_ROLE, CONTEXT, DRAFT, END, MODEL_KEY, NEW_CONVERSATION, PLACE, READY, REPLY, RESET, SURFACE,
   beginOnCanvas, designerParams, draftSummary, latestSession, postToCanvas, replyDraft, scenarioPage,
@@ -44,10 +45,9 @@ function modelsFor(catalog, engine) {
   return engine === defaultEngine ? models.filter((m) => !m.engine || m.engine === defaultEngine) : engineModels(models, engine);
 }
 
-function enginesOf(catalog) {
-  if (catalog.engines?.length) return catalog.engines;
-  const ids = [...new Set((catalog.models || []).map((m) => m.engine || defaultEngine))];
-  return ids.map((id) => ({ id, name: id === defaultEngine ? "CodeBuddy" : id, configured: true }));
+function sameDesignerTarget(previous, selected) {
+  const pool = selected?.pool || "cloud";
+  return (previous?.pool || "cloud") === pool && (pool !== "runner" || previous?.runnerId === selected?.runnerId);
 }
 
 function DraftNote({ draft, onPlace, onConfigureRole }) {
@@ -55,7 +55,7 @@ function DraftNote({ draft, onPlace, onConfigureRole }) {
     <div className="sop-designer-draft">
       <div className="sop-designer-draft-title">
         <HarnessIcon name="workflow" size={14} aria-hidden="true" />
-        <span>{draftSummary(draft)}</span>
+        <span data-i18n-skip="">{draftSummary(draft)}</span>
       </div>
       {draft.warnings.length ? (
         <ul className="sop-designer-warnings">
@@ -81,6 +81,8 @@ export default function SopDesigner({ search = location.search, canvas = window.
   const [context, setContext] = useState({ projectId: initial.projectId, workflowId: initial.workflowId });
   const currentContext = useRef(context);
   const [catalog, setCatalog] = useState({ models: [], engines: [] });
+  const [catalogState, setCatalogState] = useState({ loading: false, error: "" });
+  const [catalogRefresh, setCatalogRefresh] = useState(0);
   const [model, setModel] = useState(readModel);
   const [menu, setMenu] = useState(null);
   const [sessionId, setSessionId] = useState("");
@@ -92,6 +94,7 @@ export default function SopDesigner({ search = location.search, canvas = window.
   const [starting, setStarting] = useState(false);
   const [page, setPage] = useState(0);
   const owned = useRef(new Set());
+  const pendingText = useRef("");
   const scroll = useRef(null);
   const input = useRef(null);
   const busy = starting || generation?.status === "running";
@@ -106,7 +109,7 @@ export default function SopDesigner({ search = location.search, canvas = window.
     return () => window.removeEventListener("storage", apply);
   }, []);
 
-  // The canvas tells us which SOP it shows; a different SOP has its own
+  // The canvas tells us which LOOP it shows; a different LOOP has its own
   // conversation.
   useEffect(() => {
     const onMessage = (event) => {
@@ -127,28 +130,59 @@ export default function SopDesigner({ search = location.search, canvas = window.
   }, [canvas]);
 
   useEffect(() => {
+    setCatalog({});
+    setMenu(null);
+    setCatalogState({ loading: !!context.projectId, error: "" });
+    if (!context.projectId) return;
     let current = true;
-    api("/api/assistant/models")
-      .then((data) => current && setCatalog(data || {}))
-      .catch((e) => current && setError(e.message));
+    let revision = 0;
+    const load = () => {
+      const requested = ++revision;
+      const query = new URLSearchParams({ surface: SURFACE, projectId: context.projectId });
+      setCatalogState({ loading: true, error: "" });
+      api(`/api/assistant/models?${query}`)
+        .then((data) => {
+          if (!current || requested !== revision) return;
+          setCatalog(data || {});
+          setCatalogState({ loading: false, error: "" });
+        })
+        .catch((e) => {
+          if (current && requested === revision) setCatalogState({ loading: false, error: e.message });
+        });
+    };
+    const onCredentialsChanged = (event) => {
+      if (event.source !== canvas || event.origin !== location.origin ||
+          event.data?.type !== "agentflow-credentials-changed") return;
+      setCatalog({});
+      setMenu(null);
+      load();
+    };
+    const onVisible = () => { if (document.visibilityState === "visible") load(); };
+    load();
+    window.addEventListener("message", onCredentialsChanged);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       current = false;
+      window.removeEventListener("message", onCredentialsChanged);
+      document.removeEventListener("visibilitychange", onVisible);
     };
-  }, []);
+  }, [canvas, context.projectId, catalogRefresh]);
 
   const engine = engineOfModel(model, catalog.models);
-  const engineList = enginesOf(catalog);
-  const models = modelsFor(catalog, engine);
-  // Fall back to the catalog default once it loads.
+  const engineList = useMemo(() => (catalog.engines || []).filter((item) =>
+    item.configured && modelsFor(catalog, item.id).length), [catalog]);
+  const engineChoice = engineList.find((item) => item.id === engine);
+  const models = engineChoice ? modelsFor(catalog, engine) : [];
+  const modelAvailable = models.some((item) => item.id === model);
+  // Fall back to an available model when the saved model is no longer selectable.
   useEffect(() => {
-    if (!catalog.models?.length || catalog.models.some((m) => m.id === model)) return;
+    if (busy || modelAvailable || !engineList.length) return;
     const preferredEngine = catalog.preferences?.executor;
     const preferredModel = catalog.preferences?.model;
-    const preferred = modelsFor(catalog, preferredEngine).find((m) =>
-      m.id === preferredModel || m.id === preferredEngine + ":" + preferredModel);
-    const configured = new Set(enginesOf(catalog).filter((item) => item.configured !== false).map((item) => item.id));
-    setModel(preferred?.id || catalog.models.find((m) => configured.has(m.engine || defaultEngine))?.id || catalog.models[0].id);
-  }, [catalog, model]);
+    const preferred = engineList.some((item) => item.id === preferredEngine) &&
+      modelsFor(catalog, preferredEngine).find((m) => m.id === preferredModel || m.id === preferredEngine + ":" + preferredModel);
+    setModel(preferred?.id || modelsFor(catalog, engineList[0].id)[0].id);
+  }, [busy, catalog, engineList, modelAvailable]);
 
   useEffect(() => {
     let current = true;
@@ -159,6 +193,7 @@ export default function SopDesigner({ search = location.search, canvas = window.
     setStarting(false);
     setError("");
     owned.current.clear();
+    pendingText.current = "";
     if (!context.projectId || !context.workflowId) return;
     const query = `?surface=${SURFACE}&workflowId=${encodeURIComponent(context.workflowId)}&projectId=${encodeURIComponent(context.projectId)}`;
     api(`/api/assistant/sessions${query}`)
@@ -233,7 +268,10 @@ export default function SopDesigner({ search = location.search, canvas = window.
         postToCanvas(REPLY, { generationId: g.id, message: parseReply(last).message, draft: replyDraft(last) }, canvas);
       } else {
         const failed = !["canceled", "cancelled"].includes(g.status);
-        if (failed && g.error) setError(g.error);
+        if (failed && g.error) {
+          setError(g.error);
+          setText((value) => value || pendingText.current);
+        }
         postToCanvas(END, { error: failed ? g.error || "生成失败" : "" }, canvas);
       }
     };
@@ -299,6 +337,10 @@ export default function SopDesigner({ search = location.search, canvas = window.
       setError("先在顶栏选择项目");
       return;
     }
+    if (!modelAvailable || !engineChoice) {
+      setError("请选择可用的执行器与模型，或在个人配置中添加模型。");
+      return;
+    }
     setError("");
     setStarting(true);
     let canvasRequested = false;
@@ -319,7 +361,8 @@ export default function SopDesigner({ search = location.search, canvas = window.
       // A conversation stays on one CLI; another CLI starts a new one and
       // keeps the canvas.
       const locked = stored ? conversationEngine(stored.messages, catalog.models, stored.executor) : "";
-      const base = stored && (!locked || locked === engine) ? stored : null;
+      const target = engineChoice.executionTarget;
+      const base = stored && (!locked || locked === engine) && sameDesignerTarget(stored.executionTarget, target) ? stored : null;
       const id = base?.id || newId();
       const message = { role: "user", content, createdAt: new Date().toISOString() };
       const g = await write("/api/assistant/generations", {
@@ -327,6 +370,7 @@ export default function SopDesigner({ search = location.search, canvas = window.
         projectId: begun.projectId || context.projectId,
         sessionId: id,
         model,
+        ...(target ? { executionTarget: target } : {}),
         approvalMode: "confirm",
         requireExactModel: !!model,
         workflowId: begun.workflowId ?? context.workflowId,
@@ -335,6 +379,7 @@ export default function SopDesigner({ search = location.search, canvas = window.
       });
       if (currentContext.current !== context) return;
       owned.current.add(g.id);
+      pendingText.current = content;
       setText("");
       setSession({ ...(base || { id, messages: [] }), messages: [...(base?.messages || []), message] });
       setLive(empty);
@@ -360,6 +405,8 @@ export default function SopDesigner({ search = location.search, canvas = window.
 
   const messages = session?.messages || [];
   const running = generation?.status === "running";
+  const config = credentialHint(error);
+  const configPath = config && config.field !== "executors" ? `/#/settings/credential/${encodeURIComponent(config.field)}` : "/#/settings/executors";
   return (
     <div className="sop-designer">
       <div className="sop-designer-scroll" ref={scroll}>
@@ -380,7 +427,7 @@ export default function SopDesigner({ search = location.search, canvas = window.
         ) : null}
         {messages.map((message, index) => {
           if (message.role === "user") {
-            return <div key={index} className="sop-designer-message user"><div className="user-bubble">{message.content}</div></div>;
+            return <div key={index} className="sop-designer-message user"><div className="user-bubble" data-i18n-skip="">{message.content}</div></div>;
           }
           const draft = replyDraft(message);
           return (
@@ -401,7 +448,7 @@ export default function SopDesigner({ search = location.search, canvas = window.
             {live.answer ? <RichContent message={live.answer} projectId={context.projectId} /> : null}
           </div>
         ) : null}
-        {error ? <p role="alert" className="sop-designer-error">{error}</p> : null}
+        {error ? <p role="alert" className="sop-designer-error">{error}{config ? <> <a href={configPath} target="_blank" rel="noopener noreferrer">检查凭据</a></> : null}</p> : null}
       </div>
       <form className="sop-designer-composer" onSubmit={(e) => { e.preventDefault(); void send(); }}>
         <div className="composer">
@@ -421,32 +468,33 @@ export default function SopDesigner({ search = location.search, canvas = window.
             }}
           />
           <footer className="composer-toolbar">
-            {engineList.length ? <PermissionPicker
+            {catalog.engines?.length ? <PermissionPicker
               label="CLI"
-              options={engineList.map((item) => {
+              placeholder="选择 CLI"
+              disabled={busy}
+              options={catalog.engines.map((item) => {
                 const brand = engineBrand(item.id);
-                const disabled = item.configured === false || !modelsFor(catalog, item.id).length;
+                const available = engineList.some(({ id }) => id === item.id);
                 return {
                   ...item,
+                  disabled: !available,
                   icon: "terminal",
                   label: item.name,
-                  detail: item.configured === false ? "未配置 API Key，先到个人配置里添加" : disabled ? "暂无可用模型" : `使用 ${item.name} 与个人 API Key`,
-                  disabled,
+                  detail: available ? (item.executionMachine ? `${item.executionMachine} · 本机账号模型` : `使用 ${item.name} 模型`)
+                    : item.unavailableReason || "没有可用的模型，去个人配置添加。",
                   glyph: hasProviderLogo(brand) ? <ModelProviderIcon brand={brand} size={16} /> : null,
                 };
               })}
-              value={engine}
-              onSelect={(id) => {
-                const item = engineList.find((e) => e.id === id);
-                if (!busy && item?.configured !== false) selectEngine(id);
-              }}
+              value={engineChoice ? engine : ""}
+              onSelect={(id) => { if (!busy) selectEngine(id); }}
               open={menu === "engine"}
               onOpenChange={(open) => setMenu(open && !busy ? "engine" : null)}
             /> : null}
-            <ModelPicker
+            {models.length ? <ModelPicker
               models={models}
               value={model}
-              label={models.find((m) => m.id === model)?.name || model || "模型"}
+              label={models.find((m) => m.id === model)?.name || "模型"}
+              disabled={busy}
               open={menu === "model"}
               onOpenChange={(open) => setMenu(open && !busy ? "model" : null)}
               onSelect={(id) => {
@@ -454,20 +502,27 @@ export default function SopDesigner({ search = location.search, canvas = window.
                 setModel(id);
                 input.current?.focus();
               }}
-            />
+            /> : null}
             <span className="toolbar-spacer" />
             {running ? (
               <button type="button" className="send-button stop" aria-label="停止生成" disabled={generation.cancelRequested} onClick={stop}>
                 <HarnessIcon name="chat-stop" size={14} />
               </button>
             ) : (
-              <button type="submit" className="send-button" aria-label="发送编排要求" disabled={busy || !text.trim()}>
+              <button type="submit" className="send-button" aria-label="发送编排要求" disabled={busy || !text.trim() || !modelAvailable}>
                 <HarnessIcon name="chat-send" size={20} />
               </button>
             )}
           </footer>
         </div>
-        <small>仅生成草稿，确认后在画布上保存 · 切换 CLI 会开启新对话，画布保留</small>
+        <small>
+          {catalogState.loading ? "正在读取可用模型…" : catalogState.error ? <span role="alert">{catalogState.error} <button type="button" className="sop-designer-place" onClick={() => setCatalogRefresh((n) => n + 1)}>重试</button></span>
+            : !context.projectId ? "先在顶栏选择项目" : !engineList.length ? <span>当前没有可用模型。<a href={configPath} target="_blank" rel="noopener noreferrer">去添加模型</a> · <button type="button" className="sop-designer-place" onClick={() => setCatalogRefresh((n) => n + 1)}>刷新模型</button></span>
+              : <span>{engineChoice?.executionMachine ? `${engineChoice.executionMachine} · 本机账号 · ` : ""}
+                  仅生成草稿，确认后在画布上保存
+                  {catalog.engines.length > engineList.length ? <> · <a href={configPath} target="_blank" rel="noopener noreferrer">配置执行器</a></> : null}
+                </span>}
+        </small>
       </form>
     </div>
   );

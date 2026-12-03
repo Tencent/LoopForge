@@ -2,13 +2,95 @@ package gitwork
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"agentflow/internal/procwatch"
 )
+
+var ErrWorkBranchExists = errors.New("远端已存在分支")
+
+// RequireNewRemoteWorkBranch prevents checkout from attaching a new run to
+// work already published under the requested name.
+func RequireNewRemoteWorkBranch(ctx context.Context, workspace, branch string) error {
+	out, err := C(ctx, workspace, "ls-remote", "--heads", "origin", "refs/heads/"+branch)
+	return verifyNewRemoteWorkBranch(branch, out, err)
+}
+
+// RequireNewWorkBranchOnRemote checks an explicit remote without a checkout.
+func RequireNewWorkBranchOnRemote(ctx context.Context, remote, branch string) error {
+	if err := ValidateRemoteURL(remote, true); err != nil {
+		return err
+	}
+	workspace, err := os.MkdirTemp("", "loopforge-branch-check-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(workspace)
+	out, err := Watch(ctx, workspace, procwatch.Options{Label: "检查远端工作分支"}, "ls-remote", "--heads", "--", remote, "refs/heads/"+branch)
+	return verifyNewRemoteWorkBranch(branch, out, err)
+}
+
+// DeleteRemoteWorkBranch removes a platform-created remote work branch if it
+// exists on remote. Returns (true, nil) when the branch was deleted and
+// (false, nil) when the branch did not exist on the remote.
+func DeleteRemoteWorkBranch(ctx context.Context, remote, branch string) (bool, error) {
+	branch = strings.TrimSpace(branch)
+	if branch == "" {
+		return false, nil
+	}
+	if err := ValidateRemoteURL(remote, true); err != nil {
+		return false, err
+	}
+	workspace, err := os.MkdirTemp("", "loopforge-branch-delete-")
+	if err != nil {
+		return false, err
+	}
+	defer os.RemoveAll(workspace)
+	out, err := Watch(ctx, workspace, procwatch.Options{Label: "检查远端幽灵分支"}, "ls-remote", "--heads", "--", remote, "refs/heads/"+branch)
+	if err != nil {
+		return false, err
+	}
+	ref := "refs/heads/" + branch
+	exists := false
+	for _, line := range strings.Split(out, "\n") {
+		_, name, ok := strings.Cut(strings.TrimSpace(line), "\t")
+		if ok && name == ref {
+			exists = true
+			break
+		}
+	}
+	if !exists {
+		return false, nil
+	}
+	// git push requires a git repository context even for ref deletion (:ref).
+	if _, err := C(ctx, workspace, "init", "--bare"); err != nil {
+		return false, err
+	}
+	if _, err := Watch(ctx, workspace, procwatch.Options{Label: "清理远端幽灵分支"}, "push", "--", remote, ":"+ref); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func verifyNewRemoteWorkBranch(branch, out string, err error) error {
+	if err != nil {
+		return fmt.Errorf("无法确认远端分支 %s 是否存在：%w", branch, err)
+	}
+	ref := "refs/heads/" + branch
+	for _, line := range strings.Split(out, "\n") {
+		_, name, ok := strings.Cut(strings.TrimSpace(line), "\t")
+		if ok && name == ref {
+			return fmt.Errorf("%w %s，请选择继续已有分支或调整命名设置", ErrWorkBranchExists, branch)
+		}
+	}
+	return nil
+}
 
 // PushWorkBranch makes the remote work branch the durable state of a
 // checkout: whatever changed is committed and pushed, so any machine can
@@ -119,7 +201,7 @@ func HasWork(ctx context.Context, workspace, base string) bool {
 
 // PullWorkBranch brings a reused checkout up to the remote work branch.
 // Another run may have pushed to the same branch since this checkout was
-// made, e.g. a child SOP. Local-only commits (a rejected push) are rebased
+// made, e.g. a child LOOP. Local-only commits (a rejected push) are rebased
 // onto the remote. It returns the new HEAD, or "" when nothing moved.
 func PullWorkBranch(ctx context.Context, workspace, branch string) (string, error) {
 	return pullWorkBranch(ctx, workspace, branch, false)
@@ -270,7 +352,7 @@ func RequireOnWorkBranch(ctx context.Context, workspace, branch string) error {
 }
 
 // StageChanges stages tracked changes and untracked sources, minus Excluded
-// paths: secrets, AgentFlow control files, SOP deliverables and
+// paths: secrets, AgentFlow control files, LOOP deliverables and
 // dependency/cache trees.
 func StageChanges(workspace string) error {
 	if err := StageUntracked(workspace); err != nil {

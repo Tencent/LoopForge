@@ -41,7 +41,7 @@ const STEPS = [
   },
   {
     id: "workflow",
-    title: "默认角色与 SOP",
+    title: "默认角色与 LOOP",
     desc: "使用平台默认角色与通用交付流程",
   },
   {
@@ -348,6 +348,7 @@ export function HarnessSelect({
       >
         <span
           className={`qa-select-value ${isPlaceholder ? "is-placeholder" : ""}`}
+          data-i18n-skip={isPlaceholder ? undefined : ""}
         >
           {selectedLabel}
         </span>
@@ -419,7 +420,10 @@ export function HarnessSelect({
                         onMouseEnter={() => setActiveIndex(index)}
                         onClick={() => choose(row.value)}
                       >
-                        <span className="qa-select-option-label">
+                        <span
+                          className="qa-select-option-label"
+                          data-i18n-skip={row.custom ? undefined : ""}
+                        >
                           {row.label}
                         </span>
                         {row.hint ? (
@@ -562,12 +566,20 @@ function parseGitHubRepo(raw) {
   };
 }
 
-// Explicit SSH keeps its transport. Managed HTTPS links use the configured host.
+// An ordinary managed link keeps its provider identity. Clone commands can
+// explicitly choose plaintext transport.
 export function parseGongfengRepo(raw, host = "") {
+  if (globalThis.LoopForgeExplicitHTTPClone(raw)) {
+    return globalThis.LoopForgeGitHTTPRepository(raw);
+  }
   return globalThis.LoopForgeGitSSH(raw) ||
     globalThis.LoopForgeGongfengRepository(raw, host) ||
-    globalThis.LoopForgeGitHTTPS(raw) ||
-    parseGitHubRepo(raw);
+    parseGitHubRepo(raw) ||
+    globalThis.LoopForgeGitHTTPRepository(raw);
+}
+
+function parseSavedRepo(repo, host) {
+  return parseGongfengRepo(repo?.provider === "http" ? globalThis.LoopForgeGitRepositoryReference(repo) : repo?.cloneUrl, host);
 }
 
 function slugifyProjectId(value) {
@@ -595,7 +607,7 @@ async function provisionFallbackProjectSOP(projectId, workflowId, owner) {
       id: sandboxId,
       name: "本地开发沙箱",
       projectId,
-      driver: "local",
+      driver: "native",
       shared: false,
     },
     "PUT",
@@ -612,7 +624,6 @@ async function provisionFallbackProjectSOP(projectId, workflowId, owner) {
         name: role.name,
         projectId,
         version: 1,
-        executorId: "codebuddy",
         description: role.description,
         prompt: role.prompt,
         artifactOutputs: [
@@ -658,7 +669,7 @@ async function provisionFallbackProjectSOP(projectId, workflowId, owner) {
     "/api/workflows",
     {
       id: workflowId,
-      name: "后端交付 SOP",
+      name: "后端交付 LOOP",
       projectId,
       owner,
       status: "draft",
@@ -759,7 +770,7 @@ export default function QuickAccessWizard({
       : [
           {
             id: DEFAULT_SOP_ID,
-            name: "通用后端交付 SOP",
+            name: "通用后端交付 LOOP",
             description:
               "从需求定型、方案设计、代码实现、独立评审、测试验证到发起 MR 的标准交付链路。",
             generic: true,
@@ -794,7 +805,7 @@ export default function QuickAccessWizard({
   );
 
   const defaultRepo = useMemo(() => {
-    if (!currentProject) return null;
+    if (projectMode !== "existing" || !currentProject) return null;
     return (
       projectRepos.find(
         (repo) => repo.id === currentProject.defaultRepositoryId,
@@ -802,7 +813,7 @@ export default function QuickAccessWizard({
       projectRepos[0] ||
       null
     );
-  }, [currentProject, projectRepos]);
+  }, [projectMode, currentProject, projectRepos]);
 
   const availableWorkflows = useMemo(() => {
     const projectIdTarget =
@@ -831,8 +842,8 @@ export default function QuickAccessWizard({
           ? "平台默认模板"
           : projectMode === "existing" &&
               workflow.projectId === currentProject?.id
-            ? "本项目已有 SOP（直接复用）"
-            : "共享 SOP";
+            ? "本项目已有 LOOP（直接复用）"
+            : "共享 LOOP";
         return {
           value: workflow.id,
           label: workflow.name,
@@ -951,7 +962,14 @@ export default function QuickAccessWizard({
           const http = fresh.gitHttpCredentialsConfigured
             ? await api(`/api/users/${encodeURIComponent(userId)}/git-http-credentials`).catch(() => [])
             : [];
-          if (current()) setGitHttpHosts(http.map(item => item.host));
+          const savedHosts = Array.isArray(http) ? http.map(item => item.host) : [];
+          const authorized = savedHosts.some(host => host.startsWith("http://"))
+            ? await api("/api/git-http-hosts").catch(() => [])
+            : [];
+          if (current()) {
+            const authorizedHosts = new Set(Array.isArray(authorized) ? authorized.map(item => item.host) : []);
+            setGitHttpHosts(savedHosts.filter(host => !host.startsWith("http://") || authorizedHosts.has(host)));
+          }
         })
         .catch(() => {})
         .finally(() => { if (current()) setCredentialsPending(false); });
@@ -987,7 +1005,7 @@ export default function QuickAccessWizard({
 
   useEffect(() => {
     if (!open || !selectedWorkflowId) return undefined;
-    // Only platform templates have template roles; a project SOP would 404.
+    // Only platform templates have template roles; a project LOOP would 404.
     const known = (workflows || []).find((w) => w.id === selectedWorkflowId);
     if (known && !known.generic) {
       setTemplateAgents([]);
@@ -1044,7 +1062,7 @@ export default function QuickAccessWizard({
     else setSelectedWorkflowId(DEFAULT_SOP_ID);
   }, [open, projectMode, currentProject?.id]);
 
-  // A new project starts from the platform template; the SOP picked for the
+  // A new project starts from the platform template; the LOOP picked for the
   // previously selected project belongs to that project and is not offered.
   useEffect(() => {
     if (open && projectMode === "create") setSelectedWorkflowId(DEFAULT_SOP_ID);
@@ -1073,19 +1091,19 @@ export default function QuickAccessWizard({
   const wizardStepCount = STEPS.length - 1;
   const gitHubReady = Boolean(storedUser?.gitHubCredentialConfigured);
   const gongfengReady = Boolean(storedUser?.gitTokenOAuth);
-  const hasGit = gitHubReady || gongfengReady || Boolean(storedUser?.gitSshKeyConfigured || storedUser?.gitHttpCredentialsConfigured);
+  const hasGit = gitHubReady || gongfengReady || Boolean(storedUser?.gitSshKeyConfigured) || gitHttpHosts.length > 0;
   const sshKeysLoaded = sshCredentials.userId === user?.id && sshCredentials.keys !== null;
   const hasSSHKey = (remote) => sshKeysLoaded && !sshCredentials.error && sshCredentials.keys.some(
     (key) => globalThis.LoopForgeGitSSHHost(key.host) === remote?.host,
   );
   const gitAccess = (repo) => {
     if (repo?.provider === "ssh") return { label: "Git SSH", ready: hasSSHKey(repo) };
-    if (repo?.provider === "https") return { label: "Git HTTPS", ready: gitHttpHosts.includes(repo.host) };
+    if (["http", "https"].includes(repo?.provider)) return { label: `Git ${repo.provider.toUpperCase()}`, ready: gitHttpHosts.includes(repo.host) };
     if (repo?.provider === "github") return { label: "GitHub", ready: gitHubReady };
     if (repo?.provider === "gongfeng") return { label: "工蜂", ready: gongfengReady };
     return { label: "Git", ready: hasGit };
   };
-  const selectedRepo = (bindRepoNow && parsedRepo) || parseGongfengRepo(defaultRepo?.cloneUrl, gongfengHost);
+  const selectedRepo = (bindRepoNow && parsedRepo) || parseSavedRepo(defaultRepo, gongfengHost);
   const repoAccess = gitAccess(selectedRepo);
   const readyCLIs = EXECUTORS.filter(cli => personalEngineConfigured(storedUser, cli.id));
   const cliReady = readyCLIs.length > 0 || Boolean(sponsoredModel);
@@ -1112,11 +1130,9 @@ export default function QuickAccessWizard({
         : await api(`${userPath}/git-token/verify`);
       if (result.valid && secret) {
         const endpoint = `${userPath}/git-http-credentials`;
-        const credentials = await api(endpoint);
-        const existing = credentials.find(credential => credential.host === "github.com");
         await write(endpoint, {
-          ...(existing ? { id: existing.id } : {}),
-          host: "github.com", platform: "github", name: "GitHub", username: "x-access-token", token: secret,
+          host: "github.com", platform: "github", name: result.login ? `GitHub · ${result.login}` : "GitHub",
+          username: "x-access-token", token: secret, active: true,
         }, "PUT");
         setCredentialUser({ ...storedUser, id: userId, gitHubCredentialConfigured: true, gitHttpCredentialsConfigured: true });
         setGitToken("");
@@ -1178,7 +1194,7 @@ export default function QuickAccessWizard({
       }
       if (bindRepoNow && repoUrl.trim() && !parsedRepo) {
         setError(
-          "请输入 Git HTTPS 仓库链接或 Git SSH 克隆地址。",
+          "请输入 Git HTTP(S) 仓库链接或 Git SSH 克隆地址。",
         );
         return;
       }
@@ -1195,7 +1211,7 @@ export default function QuickAccessWizard({
     setError("");
     try {
       let targetProject = currentProject;
-      // Save the SOP the page shows; a stale id hidden by the current
+      // Save the LOOP the page shows; a stale id hidden by the current
       // filter must never be bound to the project.
       const sopId = activeWorkflow?.id || DEFAULT_SOP_ID;
       if (projectMode === "create") {
@@ -1236,7 +1252,7 @@ export default function QuickAccessWizard({
         const existingRepo = (repositories || []).find(
           (repo) =>
             repo.projectId === targetProject.id &&
-            (["ssh", "https"].includes(parsedRepo.provider)
+            (["ssh", "http", "https"].includes(parsedRepo.provider)
               ? repo.cloneUrl === parsedRepo.cloneUrl
               : repo.gongfengProjectId === parsedRepo.project ||
                 repo.webUrl === parsedRepo.webUrl),
@@ -1283,7 +1299,7 @@ export default function QuickAccessWizard({
               item.projectId === targetProject.id &&
               ((item.tags || []).includes(`generic-source:${sopId}`) ||
                 item.id === `${sopId}-${targetProject.id}` ||
-                item.name === (activeWorkflow?.name || "通用后端交付 SOP")),
+                item.name === (activeWorkflow?.name || "通用后端交付 LOOP")),
           );
         if (existingProjectSop) {
           provisionedWorkflow = existingProjectSop;
@@ -1300,7 +1316,7 @@ export default function QuickAccessWizard({
                 `/api/workflows/${encodeURIComponent(sopId)}/clone`,
                 {
                   id: cloneId,
-                  name: (activeWorkflow?.name || "通用后端交付 SOP").replace(
+                  name: (activeWorkflow?.name || "通用后端交付 LOOP").replace(
                     /^通用/,
                     "",
                   ),
@@ -1366,7 +1382,7 @@ export default function QuickAccessWizard({
         repository: boundRepo,
         workflow: provisionedWorkflow || activeWorkflow,
         roles: roles.map(({ id, name }) => ({ id, name })),
-        gitAccess: gitAccess(parseGongfengRepo(boundRepo?.cloneUrl, gongfengHost)),
+        gitAccess: gitAccess(parseSavedRepo(boundRepo, gongfengHost)),
         cliNames: EXECUTORS.filter(cli => personalEngineConfigured(storedUser, cli.id)).map(cli => cli.label),
       });
       setPhase("success");
@@ -1402,7 +1418,7 @@ export default function QuickAccessWizard({
               <HarnessIcon name="sparkles" size={20} />
             </div>
             <h2 id="qa-wizard-title">快速接入</h2>
-            <p>提供最低限度的鉴权与仓库，直接使用默认角色和 SOP。</p>
+            <p>提供最低限度的鉴权与仓库，直接使用默认角色和 LOOP。</p>
           </div>
           <ol className="qa-steps">
             {STEPS.map((item, index) => {
@@ -1488,7 +1504,7 @@ export default function QuickAccessWizard({
                     </h3>
                     <p className="qa-lede qa-success-item" style={{ "--i": 1 }}>
                       已关联默认角色与「
-                      {completedSummary?.workflow?.name || "通用后端交付 SOP"}
+                      {completedSummary?.workflow?.name || "通用后端交付 LOOP"}
                       」，现在可以直接在工作台对话或派发需求。
                     </p>
                   </div>
@@ -1502,10 +1518,10 @@ export default function QuickAccessWizard({
                       <ul className="qa-role-list">
                         {(completedSummary?.roles || []).map((role) => (
                           <li key={role.id}>
-                            <span className="qa-avatar">
+                            <span className="qa-avatar" data-i18n-skip="">
                               {(role.name || "角").slice(0, 1)}
                             </span>
-                            <span>{role.name}</span>
+                            <span data-i18n-skip="">{role.name}</span>
                             <small>默认角色</small>
                           </li>
                         ))}
@@ -1515,7 +1531,7 @@ export default function QuickAccessWizard({
                           </span>
                           <span>
                             {completedSummary?.workflow?.name ||
-                              "通用后端交付 SOP"}
+                              "通用后端交付 LOOP"}
                           </span>
                           <small>已绑定</small>
                         </li>
@@ -1557,10 +1573,15 @@ export default function QuickAccessWizard({
                           <HarnessIcon name="check" size={14} />
                           <span>
                             项目：
-                            {completedSummary?.project?.name || "当前项目"}
-                            {completedSummary?.repository?.name
-                              ? ` · 仓库 ${completedSummary.repository.name}`
-                              : " · 仓库可在运行时指定"}
+                            {completedSummary?.project?.name ? (
+                              <span data-i18n-skip="">{completedSummary.project.name}</span>
+                            ) : "当前项目"}
+                            {completedSummary?.repository?.name ? (
+                              <>
+                                {" · 仓库 "}
+                                <span data-i18n-skip="">{completedSummary.repository.name}</span>
+                              </>
+                            ) : " · 仓库可在运行时指定"}
                           </span>
                         </li>
                       </ul>
@@ -1601,9 +1622,9 @@ export default function QuickAccessWizard({
                         <HarnessIcon name="workflow" size={16} />
                       </span>
                       <span className="qa-action-copy">
-                        <strong>查看或修改 SOP</strong>
+                        <strong>查看或修改 LOOP</strong>
                         <small>
-                          在流程模板里查看默认 SOP，或复制到项目自由调整
+                          在流程模板里查看默认 LOOP，或复制到项目自由调整
                         </small>
                       </span>
                       <HarnessIcon
@@ -1777,7 +1798,7 @@ export default function QuickAccessWizard({
                                     >
                                       {isDef ? "默认仓库" : "已关联仓库"}
                                     </span>
-                                    <strong>{repo.name}</strong>
+                                    <strong data-i18n-skip="">{repo.name}</strong>
                                     <code>
                                       {repo.provider === "github" && repo.webUrl
                                         ? repo.webUrl.replace(
@@ -1868,7 +1889,7 @@ export default function QuickAccessWizard({
                                   ? "旧项目可直接追加新仓库，复用已有流程与角色；留空则沿用现有仓库"
                                   : "沿用项目现有仓库与流程"
                                 : bindRepoNow
-                                  ? "粘贴 Git HTTPS 链接或 Git SSH 地址，自动设为项目默认仓库"
+                                  ? "粘贴 Git HTTP(S) 链接或 Git SSH 地址，自动设为项目默认仓库"
                                   : "已跳过，可在派发需求或项目配置中再绑定"}
                             </span>
                           </div>
@@ -1892,7 +1913,7 @@ export default function QuickAccessWizard({
                                   role="note"
                                 >
                                   <p>
-                                    「{currentProject?.name}」是已有项目，只有它的
+                                    「<span data-i18n-skip="">{currentProject?.name}</span>」是已有项目，只有它的
                                     Owner 或平台管理员可以绑定仓库。你可以：
                                   </p>
                                   <div className="qa-repo-permission-actions">
@@ -1925,7 +1946,7 @@ export default function QuickAccessWizard({
                                     {projectMode === "existing" &&
                                     projectRepos.length
                                       ? "新增仓库地址（可选）"
-                                      : "Git HTTPS 链接或 Git SSH 地址"}
+                                      : "Git HTTP(S) 链接或 Git SSH 地址"}
                                   </span>
                                   <input
                                     className="qa-input qa-mono"
@@ -1972,7 +1993,7 @@ export default function QuickAccessWizard({
                                 </p>
                               ) : (
                                 <p key="help" className="qa-hint">
-                                  支持 Git HTTPS 链接或 Git SSH 地址，例如 <code>git@gitlab.com:group/repo.git</code>。
+                                  支持 Git HTTP(S) 链接或 Git SSH 地址，例如 <code>git@gitlab.com:group/repo.git</code>。
                                 </p>
                               )}
                               {selectedRepo?.provider === "ssh" && sshKeysLoaded && !repoAccess.ready ? (
@@ -1990,12 +2011,12 @@ export default function QuickAccessWizard({
                   {activeStep.id === "workflow" ? (
                     <div className="qa-pane">
                       <div className="qa-field">
-                        <span className="qa-label">默认交付 SOP</span>
+                        <span className="qa-label">默认交付 LOOP</span>
                         <HarnessSelect
                           value={activeWorkflow?.id || DEFAULT_SOP_ID}
                           options={sopSelectOptions}
                           onChange={setSelectedWorkflowId}
-                          ariaLabel="默认交付 SOP"
+                          ariaLabel="默认交付 LOOP"
                         />
                       </div>
 
@@ -2036,7 +2057,7 @@ export default function QuickAccessWizard({
                           <div
                             key="stages"
                             className="qa-flow-track qa-stagger"
-                            aria-label="SOP 阶段预览"
+                            aria-label="LOOP 阶段预览"
                           >
                             <div
                               className="qa-flow-node is-edge"
@@ -2058,7 +2079,7 @@ export default function QuickAccessWizard({
                                   className="qa-flow-node"
                                   style={{ "--i": index * 2 + 2 }}
                                 >
-                                  <strong>{node.name}</strong>
+                                  <strong data-i18n-skip="">{node.name}</strong>
                                   <span>阶段 {index + 1}</span>
                                 </div>
                               </React.Fragment>
@@ -2086,8 +2107,8 @@ export default function QuickAccessWizard({
                                 className="qa-role-chip"
                                 style={{ "--i": index }}
                               >
-                                <i>{(role.name || "角").slice(0, 1)}</i>
-                                <b>{role.name}</b>
+                                <i data-i18n-skip="">{(role.name || "角").slice(0, 1)}</i>
+                                <b data-i18n-skip="">{role.name}</b>
                                 {role.description ? (
                                   <small>{role.description}</small>
                                 ) : null}
@@ -2124,16 +2145,18 @@ export default function QuickAccessWizard({
                                 {" · "}
                                 {bindRepoNow && parsedRepo && !repoBindBlocked
                                   ? `绑定 ${parsedRepo.name}`
-                                  : defaultRepo?.name || "运行时指定仓库"}
+                                  : defaultRepo?.name
+                                    ? <span data-i18n-skip="">{defaultRepo.name}</span>
+                                    : "运行时指定仓库"}
                               </span>
                             </dd>
                           </div>
                           <div>
-                            <dt>默认 SOP</dt>
+                            <dt>默认 LOOP</dt>
                             <dd>
                               <span className="qa-dot is-ok" />
                               <span>
-                                {activeWorkflow?.name || "通用后端交付 SOP"}（
+                                {activeWorkflow?.name || "通用后端交付 LOOP"}（
                                 {roles.length} 个默认角色）
                               </span>
                             </dd>

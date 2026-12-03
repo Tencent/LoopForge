@@ -17,7 +17,7 @@ import (
 const (
 	assistantAcceptanceLogin     = "example-maintainer"
 	assistantAcceptanceProjectID = "assistant-test"
-	assistantAcceptanceSandboxID = "assistant-local"
+	assistantAcceptanceSandboxID = "assistant-native"
 )
 
 // AssistantAcceptanceIdentity is the local copy of a production user's
@@ -145,8 +145,9 @@ func SeedAssistantAcceptance(st *repo.Store, ident AssistantAcceptanceIdentity) 
 			return domain.User{}, err
 		}
 		for _, credential := range listed {
-			if credential.Host == "github.com" {
+			if credential.Host == "github.com" && credential.Active {
 				existingID = credential.ID
+				break
 			}
 		}
 		if err := st.SaveGitHTTPCredential(user.ID, existingID, domain.GitHTTPCredentialSecret{GitHTTPCredential: domain.GitHTTPCredential{Name: "GitHub", Host: "github.com", Platform: domain.GitPlatformGitHub}, Token: ident.GitToken}); err != nil {
@@ -172,7 +173,7 @@ func SeedAssistantAcceptance(st *repo.Store, ident AssistantAcceptanceIdentity) 
 		ID:        assistantAcceptanceSandboxID,
 		Name:      "助手验收沙箱",
 		ProjectID: assistantAcceptanceProjectID,
-		Driver:    "local",
+		Driver:    domain.SandboxDriverNative,
 	}); err != nil {
 		return domain.User{}, err
 	}

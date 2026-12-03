@@ -29,7 +29,7 @@ type User struct {
 	DeptID              int                           `json:"deptId"`
 	DeptName            string                        `json:"deptName"`
 	// PlatformRole is a platform-wide role, independent of project membership.
-	// "admin" may edit generic SOP templates; empty is a regular user.
+	// "admin" may edit generic LOOP templates; empty is a regular user.
 	PlatformRole                 string     `json:"platformRole,omitempty"`
 	GitToken                     string     `json:"gitToken,omitempty"`
 	GitHubCredentialConfigured   bool       `json:"gitHubCredentialConfigured,omitempty"`
@@ -43,9 +43,17 @@ type User struct {
 	CodeBuddyBaseURL             string     `json:"codeBuddyBaseUrl,omitempty"`
 	CodeBuddyInternetEnvironment string     `json:"codeBuddyInternetEnvironment,omitempty"`
 	CodeBuddyModels              []CLIModel `json:"codeBuddyModels,omitempty"`
-	CreatedAt                    time.Time  `json:"createdAt"`
-	UpdatedAt                    time.Time  `json:"updatedAt"`
+	// DisabledAt is set while a platform administrator has 停用 the account:
+	// it cannot sign in and its sessions and API tokens stop working. Its
+	// data is kept, and 启用 restores access.
+	DisabledAt *time.Time `json:"disabledAt,omitempty"`
+	DisabledBy string     `json:"disabledBy,omitempty"`
+	CreatedAt  time.Time  `json:"createdAt"`
+	UpdatedAt  time.Time  `json:"updatedAt"`
 }
+
+// Disabled reports whether the account has been 停用.
+func (u User) Disabled() bool { return u.DisabledAt != nil && !u.DisabledAt.IsZero() }
 
 // HasExecutorCredential reports whether the user has their own key for a CLI.
 func (u User) HasExecutorCredential(kind string) bool {
@@ -91,8 +99,8 @@ const GitTokenHTTPUser = "x-access-token"
 // adapter keeps (and refreshes) in user_configs.
 const ManagedGitHTTPCredentialID = "managed-internal"
 
-// GitHTTPCredential is the public description of a personal HTTPS Git
-// credential bound to one host[:port]. It never carries the token.
+// GitHTTPCredential is the public description of a personal Git credential.
+// Host is a legacy HTTPS authority or an explicit HTTP endpoint.
 type GitHTTPCredential struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
@@ -100,6 +108,7 @@ type GitHTTPCredential struct {
 	Host     string `json:"host"`
 	Username string `json:"username,omitempty"`
 	Managed  bool   `json:"managed,omitempty"`
+	Active   bool   `json:"active,omitempty"` // The effective account for this endpoint.
 }
 
 // GitUsername is the Basic-auth user Git sends with the token.
@@ -113,6 +122,9 @@ func (c GitHTTPCredential) GitUsername() string {
 // APIBase is the REST API root the control plane uses for the credential's
 // host, or "" for platforms it does not call.
 func (c GitHTTPCredential) APIBase() string {
+	if strings.HasPrefix(c.Host, "http://") {
+		return ""
+	}
 	switch c.Platform {
 	case GitPlatformGitHub:
 		if c.Host == "github.com" {
@@ -150,8 +162,9 @@ type GitHTTPCredentialSecret struct {
 // Queued tasks and public management responses always remove these values.
 type GitHTTPExecutionCredential struct {
 	GitHTTPCredential
-	Token     string    `json:"token"`
-	ExpiresAt time.Time `json:"expiresAt,omitempty"`
+	Token         string    `json:"token"`
+	ExpiresAt     time.Time `json:"expiresAt,omitempty"`
+	ProjectShared bool      `json:"projectShared,omitempty"`
 }
 
 // NormalizeGitPlatform reports ok=false for a platform outside the three kinds.
@@ -221,6 +234,7 @@ func PublicUser(u User) User {
 type CLIModel struct {
 	ID            string            `json:"id"`
 	Name          string            `json:"name,omitempty"`
+	ContextWindow int64             `json:"contextWindow,omitempty"`
 	Efforts       map[string]string `json:"efforts,omitempty"`
 	DefaultEffort string            `json:"defaultEffort,omitempty"`
 	// ReasoningEfforts is the user's override. An empty list permits only the native default.
@@ -228,6 +242,8 @@ type CLIModel struct {
 	// DiscoveredReasoningEfforts is supplied by model discovery and used in automatic mode.
 	DiscoveredReasoningEfforts *[]string `json:"discoveredReasoningEfforts,omitempty"`
 }
+
+const MaxConfiguredContextWindow = 100_000_000
 
 // AgentCLICredential is the personal configuration of one agent CLI. An
 // empty BaseURL means the CLI's official endpoint; Protocol is the wire
@@ -284,16 +300,18 @@ func PublicUsers(items []User) []User {
 }
 
 // APIToken is a user-owned credential for REST API and MCP access.
-// TokenHash is persisted but never serialized; the plaintext token is shown
-// only once when it is created.
+// TokenHash and SealedToken are persisted for verification and owner-only
+// retrieval, and are never serialized in JSON responses.
 type APIToken struct {
-	ID         string     `json:"id"`
-	UserID     int64      `json:"userId"`
-	Name       string     `json:"name"`
-	Prefix     string     `json:"prefix"`
-	TokenHash  string     `json:"-"`
-	LastUsedAt *time.Time `json:"lastUsedAt,omitempty"`
-	ExpiresAt  *time.Time `json:"expiresAt,omitempty"`
-	CreatedAt  time.Time  `json:"createdAt"`
-	RevokedAt  *time.Time `json:"revokedAt,omitempty"`
+	ID          string     `json:"id"`
+	UserID      int64      `json:"userId"`
+	Name        string     `json:"name"`
+	Prefix      string     `json:"prefix"`
+	TokenHash   string     `json:"-"`
+	SealedToken string     `json:"-"`
+	Retrievable bool       `json:"retrievable,omitempty"`
+	LastUsedAt  *time.Time `json:"lastUsedAt,omitempty"`
+	ExpiresAt   *time.Time `json:"expiresAt,omitempty"`
+	CreatedAt   time.Time  `json:"createdAt"`
+	RevokedAt   *time.Time `json:"revokedAt,omitempty"`
 }

@@ -17,7 +17,7 @@ import (
 )
 
 // roleSubagent is a mentioned role with the rules and skills it is bound to,
-// resolved for the conversation's project the way an SOP node resolves them.
+// resolved for the conversation's project the way a LOOP node resolves them.
 type roleSubagent struct {
 	Role       domain.AgentDefinition
 	Rules      []domain.RuleDefinition
@@ -85,7 +85,7 @@ func renderRoleAgentFile(item roleSubagent, workspace bool) string {
 	if len(item.Skills) > 0 {
 		b.WriteString("skills:\n")
 		for _, skill := range item.Skills {
-			b.WriteString("  - " + runtime.SkillName(skill.ID) + "\n")
+			b.WriteString("  - " + skill.DirectoryName() + "\n")
 		}
 	}
 	b.WriteString("---\n")
@@ -101,7 +101,7 @@ func renderRoleAgentFile(item roleSubagent, workspace bool) string {
 
 // subagentChatNotes tells a role subagent what Main Bot's system prompt tells
 // Main Bot, which a subagent does not receive: where the code is, and that a
-// chat dispatch is not an SOP node.
+// chat dispatch is not a LOOP node.
 // subagentBlockedTools are Main Bot's alone: submitting the reply ends the
 // whole turn, and opening a workspace switches the one Main Bot is bound to.
 var subagentBlockedTools = []string{
@@ -111,8 +111,8 @@ var subagentBlockedTools = []string{
 
 const subagentChatNotes = `## 在对话里工作
 
-- 这是对话里的派发，不是 SOP 节点：以 Main Bot 交给你的任务为准。角色定义里要求的交付物文件照常写到工作区根目录下对应的路径（如 archive.md），你结束后平台会自动收集并展示给用户，不用再附加；只有 Main Bot 的任务明确说不要写文件时才不写。产物校验脚本、门禁命令和 {{…}} 输入输出是 SOP 节点才有的，对话里不适用。
-- 当前是平台模式，CLI 在会话绑定机器的缓存目录内运行，不能在这里搜索或修改项目代码。需要读写代码或跑命令时请向 Main Bot 汇报，让它先打开工作区并交接模式，再派发编程任务。你不能打开或切换工作区（workbench_workspace_open 对你不可用），也不能切换运行模式。SOP 执行中的文件只能由 Main Bot 查看。
+- 这是对话里的派发，不是 LOOP 节点：以 Main Bot 交给你的任务为准。角色定义里要求的交付物文件照常写到工作区根目录下对应的路径（如 archive.md），你结束后平台会自动收集并展示给用户，不用再附加；只有 Main Bot 的任务明确说不要写文件时才不写。产物校验脚本、门禁命令和 {{…}} 输入输出是 LOOP 节点才有的，对话里不适用。
+- 当前是平台模式，CLI 在会话绑定机器的缓存目录内运行，不能在这里搜索或修改项目代码。需要读写代码或跑命令时请向 Main Bot 汇报，让它先打开工作区并交接模式，再派发编程任务。你不能打开或切换工作区（workbench_workspace_open 对你不可用），也不能切换运行模式。LOOP 执行中的文件只能由 Main Bot 查看。
 - 写操作被拒绝、提示需要用户确认或放入 drafts 时，不要自己提交回复或草稿：在汇报里写明要做的操作和完整参数，由 Main Bot 交给用户确认。
 
 `
@@ -152,7 +152,7 @@ func roleAgentIDs(messages []domain.AssistantMessage) map[string]string {
 	return out
 }
 
-// subagentRules renders rules like an SOP node's agent-system.md, highest
+// subagentRules renders rules like a LOOP node's agent-system.md, highest
 // priority first.
 func subagentRules(rules []domain.RuleDefinition) string {
 	if len(rules) == 0 {
@@ -176,6 +176,58 @@ func subagentRolePrompt(prompt string) string {
 
 var rolePromptPlaceholder = regexp.MustCompile(`\{\{[^{}]+\}\}`)
 
+type conversationSkillBinding struct {
+	skill      domain.SkillDefinition
+	files      map[string][]byte
+	headerOnly bool
+}
+
+func (h *assistantHandlers) conversationSkillBindings(req assistantRequest) []conversationSkillBinding {
+	var bindings []conversationSkillBinding
+	seen := map[string]bool{}
+	add := func(binding conversationSkillBinding) {
+		if seen[binding.skill.ID] {
+			return
+		}
+		seen[binding.skill.ID] = true
+		bindings = append(bindings, binding)
+	}
+	project := strings.TrimSpace(req.ProjectID)
+	var shared []domain.SkillDefinition
+	for _, skill := range h.repo.Skills() {
+		switch {
+		case project != "" && skill.ProjectID == project:
+			add(conversationSkillBinding{skill: skill})
+		case skill.Shared:
+			shared = append(shared, skill)
+		}
+	}
+	for _, role := range req.roles {
+		for _, skill := range role.Skills {
+			add(conversationSkillBinding{skill: skill, files: role.SkillFiles[skill.ID]})
+		}
+	}
+	for _, skill := range req.skills {
+		add(conversationSkillBinding{skill: skill})
+	}
+	// Automatic shared skills only install SKILL.md. Bindings and mentions
+	// above install their whole packages and take precedence over this path.
+	sort.Slice(shared, func(i, j int) bool { return shared[i].ID < shared[j].ID })
+	for _, skill := range shared {
+		skill.Files, skill.FileRefs = nil, nil
+		add(conversationSkillBinding{skill: skill, headerOnly: true})
+	}
+	return bindings
+}
+
+func conversationSkillDefinitions(bindings []conversationSkillBinding) []domain.SkillDefinition {
+	skills := make([]domain.SkillDefinition, 0, len(bindings))
+	for _, binding := range bindings {
+		skills = append(skills, binding.skill)
+	}
+	return skills
+}
+
 // writeConversationAssets rewrites the conversation's CLI home each turn:
 // skills holds the project's own skills and the shared skills, plus those of
 // its roles and the mentioned ones, and agents holds one subagent per role,
@@ -185,67 +237,38 @@ var rolePromptPlaceholder = regexp.MustCompile(`\{\{[^{}]+\}\}`)
 // SKILL.md unless it is also the project's own, bound or mentioned. A turn
 // with no project, no shared skills and no mentioned roles gets empty
 // directories.
-func (h *assistantHandlers) writeConversationAssets(root string, req assistantRequest) error {
-	if err := runtime.ValidateConversationRoot(root); err != nil {
+func (h *assistantHandlers) writeConversationAssets(root string, req assistantRequest, reportSkillLinks func([]string)) error {
+	removed, err := runtime.RemoveConversationSkillLinks(root)
+	if err != nil {
 		return err
+	}
+	if len(removed) > 0 && reportSkillLinks != nil {
+		reportSkillLinks(removed)
 	}
 	if err := writeConversationAttachments(root, req); err != nil {
 		return err
 	}
-	var skills []domain.SkillDefinition
+	bindings := req.conversationSkills
+	if bindings == nil {
+		bindings = h.conversationSkillBindings(req)
+	}
+	skills := conversationSkillDefinitions(bindings)
 	files := map[string]map[string][]byte{}
-	seen := map[string]bool{}
-	add := func(skill domain.SkillDefinition, contents map[string][]byte) {
-		if seen[skill.ID] {
-			return
+	for _, binding := range bindings {
+		skill := binding.skill
+		contents := binding.files
+		if binding.headerOnly {
+			if data, ok := h.repo.SkillFileContent(skill.ID, "SKILL.md"); ok {
+				contents = map[string][]byte{"SKILL.md": data}
+			}
+		} else if len(contents) == 0 && len(skill.FileRefs) > 0 {
+			contents = h.repo.SkillFileContents(skill.ID)
 		}
-		seen[skill.ID] = true
-		skills = append(skills, skill)
 		if len(contents) > 0 {
 			files[skill.ID] = contents
 		}
 	}
-	project := strings.TrimSpace(req.ProjectID)
-	load := func(skill domain.SkillDefinition) {
-		var contents map[string][]byte
-		if len(skill.FileRefs) > 0 {
-			contents = h.repo.SkillFileContents(skill.ID)
-		}
-		add(skill, contents)
-	}
-	var shared []domain.SkillDefinition
-	for _, skill := range h.repo.Skills() {
-		switch {
-		case project != "" && skill.ProjectID == project:
-			load(skill)
-		case skill.Shared:
-			shared = append(shared, skill)
-		}
-	}
-	for _, role := range req.roles {
-		for _, skill := range role.Skills {
-			add(skill, role.SkillFiles[skill.ID])
-		}
-	}
-	for _, skill := range req.skills {
-		load(skill)
-	}
-	// A shared skill nobody bound or mentioned gets only its SKILL.md: its
-	// other files would be copied into every conversation on the platform
-	// each turn. Mentioning it or binding it to a role installs them.
-	sort.Slice(shared, func(i, j int) bool { return shared[i].ID < shared[j].ID })
-	for _, skill := range shared {
-		if seen[skill.ID] {
-			continue
-		}
-		var contents map[string][]byte
-		if data, ok := h.repo.SkillFileContent(skill.ID, "SKILL.md"); ok {
-			contents = map[string][]byte{"SKILL.md": data}
-		}
-		skill.Files = nil
-		skill.FileRefs = nil
-		add(skill, contents)
-	}
+
 	engine, _ := assistantModelEngine(req.Model)
 	home := filepath.Join(root, "home", assistantEngineConfigDir(engine))
 	if runtime.IsAgentCLI(engine) {
@@ -274,7 +297,12 @@ func (h *assistantHandlers) writeConversationAssets(root string, req assistantRe
 	if err := os.MkdirAll(agents, 0o755); err != nil {
 		return err
 	}
+	names := runtime.ResolveSkillNames(skills)
 	for _, role := range req.roles {
+		role.Skills = append([]domain.SkillDefinition(nil), role.Skills...)
+		for i, skill := range role.Skills {
+			role.Skills[i].RuntimeName = names[skill.ID]
+		}
 		name := roleSubagentName(role.Role.ID)
 		if err := os.WriteFile(filepath.Join(agents, name+".md"), []byte(conversationRoleAgentFile(role, req.workspaceMode)), 0o644); err != nil {
 			return err
@@ -285,7 +313,7 @@ func (h *assistantHandlers) writeConversationAssets(root string, req assistantRe
 
 type roleDeliverableKey struct{}
 
-// collectRoleDeliverables does for a finished role dispatch what an SOP node
+// collectRoleDeliverables does for a finished role dispatch what a LOOP node
 // does after it runs: the files the role's artifactOutputs name are read
 // from the conversation workspace and attached to this turn's reply. Each
 // one becomes a step under the dispatch, so the subagent's 产物 tab lists it;

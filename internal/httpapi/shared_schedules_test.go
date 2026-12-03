@@ -40,7 +40,7 @@ func TestSharedScheduleSubscriptionUsesPinnedVersionAndTargetOwner(t *testing.T)
 	if err := st.PutProject(domain.Project{ID: "subscriber", Name: "Target", OwnerID: owner.ID, Members: []domain.ProjectMember{{UserID: viewer.ID, Role: "viewer"}}}); err != nil {
 		t.Fatal(err)
 	}
-	source := domain.ScheduleJob{ID: "publish-source", ProjectID: "workbench", Name: "巡检", SkipDispatch: true, AssistantPrompt: "Source prompt", IntervalSec: 3600, AssistantModel: "glm-5.3-flash-ioa", OwnerUserID: sourceOwner.ID}
+	source := domain.ScheduleJob{ID: "publish-source", ProjectID: "workbench", Name: "巡检", SkipDispatch: true, AssistantPrompt: "Source prompt", IntervalSec: 3600, TimeoutMinutes: 90, AssistantModel: "glm-5.3-flash-ioa", OwnerUserID: sourceOwner.ID}
 	privateSkill := domain.SkillDefinition{ID: "private-source-skill", Name: "Private source skill", ProjectID: source.ProjectID}
 	if err := st.PutSkill(privateSkill); err != nil {
 		t.Fatal(err)
@@ -67,7 +67,7 @@ func TestSharedScheduleSubscriptionUsesPinnedVersionAndTargetOwner(t *testing.T)
 		t.Fatal(err)
 	}
 	v1 := requestJSONAuthed[domain.SharedScheduleVersion](t, server, sourceOwner, http.MethodPost, "/api/schedule-jobs/publish-source/publish", publish, 201)
-	if v1.Version != 1 || v1.SourceProjectID != "workbench" || !sameScheduleReferenceIDs(v1.References, source.References) || !v1.HasAsset("skill", privateSkill.ID) {
+	if v1.Version != 1 || v1.SourceProjectID != "workbench" || v1.TimeoutMinutes != 90 || !sameScheduleReferenceIDs(v1.References, source.References) || !v1.HasAsset("skill", privateSkill.ID) {
 		t.Fatalf("invalid first publication %+v", v1)
 	}
 	raw, _ := json.Marshal(v1)
@@ -82,9 +82,21 @@ func TestSharedScheduleSubscriptionUsesPinnedVersionAndTargetOwner(t *testing.T)
 	requestJSONAuthed[map[string]any](t, server, sourceOwner, http.MethodPost, "/api/schedule-jobs", binding, 403)
 	requestJSONAuthed[map[string]any](t, server, viewer, http.MethodPost, "/api/schedule-jobs", binding, 403)
 	subscribed := requestJSONAuthed[domain.ScheduleJob](t, server, owner, http.MethodPost, "/api/schedule-jobs", binding, 200)
-	if subscribed.AssistantPrompt != "" || subscribed.OwnerUserID != owner.ID || subscribed.IntervalSec != 3600 || subscribed.SharedTaskVersion != 1 || subscribed.ParameterValues["days"] != "5" || !sameScheduleReferenceIDs(subscribed.References, v1.References) {
+	if subscribed.AssistantPrompt != "" || subscribed.OwnerUserID != owner.ID || subscribed.IntervalSec != 3600 || subscribed.TimeoutMinutes != 90 || subscribed.SharedTaskVersion != 1 || subscribed.ParameterValues["days"] != "5" || !sameScheduleReferenceIDs(subscribed.References, v1.References) {
 		t.Fatalf("invalid binding %+v", subscribed)
 	}
+	clientIDBinding := map[string]any{"id": "client-sub-id", "projectId": "subscriber", "skipDispatch": true, "sharedTaskId": v1.ID, "sharedTaskVersion": 1, "parameterValues": map[string]string{"days": "5"}, "enabled": true}
+	clientSubscribed := requestJSONAuthed[domain.ScheduleJob](t, server, owner, http.MethodPost, "/api/schedule-jobs", clientIDBinding, 200)
+	if clientSubscribed.ID != "client-sub-id" || clientSubscribed.IntervalSec != 3600 || clientSubscribed.TimeoutMinutes != 90 {
+		t.Fatalf("client-id new subscription did not inherit schedule defaults: %+v", clientSubscribed)
+	}
+	overrideBinding := map[string]any{"id": "client-sub-override", "projectId": "subscriber", "skipDispatch": true, "sharedTaskId": v1.ID, "sharedTaskVersion": 1, "parameterValues": map[string]string{"days": "5"}, "timeoutMinutes": 45, "enabled": true}
+	overrideSubscribed := requestJSONAuthed[domain.ScheduleJob](t, server, owner, http.MethodPost, "/api/schedule-jobs", overrideBinding, 200)
+	if overrideSubscribed.TimeoutMinutes != 45 {
+		t.Fatalf("explicit timeoutMinutes override was lost: %+v", overrideSubscribed)
+	}
+	requestJSONAuthed[map[string]any](t, server, owner, http.MethodDelete, "/api/schedule-jobs/client-sub-id", nil, 200)
+	requestJSONAuthed[map[string]any](t, server, owner, http.MethodDelete, "/api/schedule-jobs/client-sub-override", nil, 200)
 	requestJSONAuthed[map[string]any](t, server, owner, http.MethodPost, "/api/schedule-jobs/"+subscribed.ID+"/publish", publish, 400)
 	for _, actor := range []domain.User{sourceOwner, outsider, viewer} {
 		for _, route := range []struct{ method, path string }{{http.MethodDelete, "/api/schedule-jobs/" + subscribed.ID}, {http.MethodPost, "/api/schedule-jobs/" + subscribed.ID + "/run"}} {
@@ -136,7 +148,7 @@ func TestSharedScheduleSubscriptionUsesPinnedVersionAndTargetOwner(t *testing.T)
 		return "OK", nil
 	}
 	svc := schedule.New(st, tracker.NewService(), func(domain.ScheduleJob, domain.Issue, string) error {
-		t.Fatal("shared AI task unexpectedly dispatched SOP scan")
+		t.Fatal("shared AI task unexpectedly dispatched LOOP scan")
 		return nil
 	})
 	svc.SetAssistantPrep(h.prepareScheduleJob)

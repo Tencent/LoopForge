@@ -82,7 +82,7 @@ func TestMaterializeUploadedSkillMdGetsFrontmatterWhenMissing(t *testing.T) {
 	workspace := t.TempDir()
 	assets := domain.AgentAssetBundle{
 		Skills: []domain.SkillDefinition{{
-			ID: "sop", Name: "SOP", Description: "Issue 修复 SOP", Content: "payload should not win",
+			ID: "sop", Name: "LOOP", Description: "Issue 修复 LOOP", Content: "payload should not win",
 			FileRefs: []domain.SkillFileRef{{Path: "SKILL.md", Size: 12, Mode: 0o644}},
 		}},
 		SkillFiles: map[string]map[string][]byte{"sop": {"SKILL.md": []byte("# DemoDNS Issue 修复\n")}},
@@ -106,7 +106,7 @@ func TestMaterializeSelectedSkillsListsInvocationNameAndRoot(t *testing.T) {
 	assets := domain.AgentAssetBundle{
 		Skills: []domain.SkillDefinition{
 			{ID: "unit-test-gen", Name: "单元测试生成", Description: "单元测试生成", Content: "unused"},
-			{ID: "demodns-issue-fix", Name: "Issue 修复", Description: "SOP overview", Content: "# SOP\n"},
+			{ID: "demodns-issue-fix", Name: "Issue 修复", Description: "LOOP overview", Content: "# LOOP\n"},
 		},
 		SkillFiles: map[string]map[string][]byte{
 			"unit-test-gen": {"SKILL.md": []byte("---\nname: unit-test\ndescription: 单测治理总线（迁移增强版）\n---\n\n# Unit Test\n")},
@@ -161,5 +161,28 @@ func TestMaterializeSkillBinaryPathTraversalRejected(t *testing.T) {
 	agent := domain.AgentDefinition{ID: "probe", Name: "Probe"}
 	if _, err := materialize(workspace, "invoke-evil", domain.ExecutorDefinition{Kind: "codex"}, agent, assets); err == nil {
 		t.Fatal("expected traversal rejection")
+	}
+}
+
+func TestMaterializeScopedSkillsKeepsParallelBindingsIndependent(t *testing.T) {
+	ws := t.TempDir()
+	first := domain.SkillDefinition{ID: "paper_tools", ProjectID: "project-one", RuntimeName: "papertools", Content: "# One"}
+	second := domain.SkillDefinition{ID: "papertools", ProjectID: "project-two", RuntimeName: "papertools", Content: "# Two"}
+	roles := []domain.AgentDefinition{
+		{ID: "paper-role-one", Name: "Paper One", ProjectID: first.ProjectID},
+		{ID: "paper-role-two", Name: "Paper Two", ProjectID: second.ProjectID},
+	}
+	ex := domain.ExecutorDefinition{ID: "mock", Kind: "mock"}
+	for i, skill := range []domain.SkillDefinition{first, second} {
+		if _, err := materialize(ws, roles[i].ID, ex, roles[i], domain.AgentAssetBundle{Skills: []domain.SkillDefinition{skill}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, want := range []string{"# One", "# Two"} {
+		path := filepath.Join(ws, ".agentflow", roles[i].ID, "skills", "papertools", "SKILL.md")
+		body, err := os.ReadFile(path)
+		if err != nil || !strings.Contains(string(body), "name: papertools\n") || !strings.Contains(string(body), want) {
+			t.Fatalf("%s: %s (%v)", path, body, err)
+		}
 	}
 }

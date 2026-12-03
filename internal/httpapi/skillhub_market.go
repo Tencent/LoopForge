@@ -20,9 +20,10 @@ import (
 )
 
 const (
-	skillhubDefaultPageSize = 24
-	skillhubMaxPageSize     = 50
-	skillhubMaxDescription  = 500
+	skillhubDefaultPageSize  = 24
+	skillhubMaxPageSize      = 50
+	skillhubMaxDescription   = 500
+	skillhubFilePreviewLimit = 1 << 20
 	// skillhubZipLimit bounds the downloaded archive; unpacked content is
 	// still checked against the per-file and total caps.
 	skillhubZipLimit = domain.SkillTotalMaxBytes + 1<<20
@@ -40,8 +41,7 @@ var (
 type skillhubHandlers struct {
 	*deps
 	client *skillhubClient
-	// writeMu serialises the check-then-write phase of install/update so two
-	// concurrent installs of one slug cannot both succeed.
+	// writeMu serialises updates handled by this process.
 	writeMu sync.Mutex
 }
 
@@ -316,7 +316,7 @@ func (h *skillhubHandlers) file(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "无效的文件路径"})
 		return
 	}
-	content, err := h.client.file(c.Request.Context(), slug, namespace, version, filePath, h.userKey(c), domain.SkillFileMaxBytes)
+	content, err := h.client.file(c.Request.Context(), slug, namespace, version, filePath, h.userKey(c), skillhubFilePreviewLimit)
 	var se *skillhubError
 	if errors.As(err, &se) && se.Upstream == http.StatusRequestEntityTooLarge {
 		c.JSON(http.StatusOK, map[string]any{"path": filePath, "previewable": false, "reason": "文件超过 1MB，不支持预览"})
@@ -359,28 +359,13 @@ func (h *skillhubHandlers) evaluation(c *gin.Context) {
 
 // --- install / update ---
 
-// skillhubInstalled finds the project's skill installed from slug in the
-// given namespace (an empty namespace on either side matches any).
-func skillhubInstalled(skills []domain.SkillDefinition, projectID, namespace, slug string) (domain.SkillDefinition, bool) {
-	for _, s := range skills {
-		src := s.Source
-		if s.ProjectID != projectID || src == nil || src.Provider != domain.SkillSourceSkillHub || src.Slug != slug {
-			continue
-		}
-		if namespace == "" || src.Namespace == "" || src.Namespace == namespace {
-			return s, true
-		}
-	}
-	return domain.SkillDefinition{}, false
-}
-
 // skillhubPackage downloads and unpacks one version under the platform caps.
 func (h *skillhubHandlers) skillhubPackage(c *gin.Context, slug, namespace, version string) ([]repo.SkillFileInput, error) {
 	raw, err := h.client.download(c.Request.Context(), slug, namespace, version, h.userKey(c), skillhubZipLimit)
 	if err != nil {
 		return nil, err
 	}
-	files, err := readSkillZipBytes(raw, slug+"-"+version+".zip", nil)
+	files, err := readSkillZipBytes(raw, slug+"-"+version+".zip", nil, domain.SkillFileMaxBytes)
 	if err != nil {
 		return nil, HTTPError{Status: http.StatusUnprocessableEntity, Message: "技能包无法安装：" + err.Error()}
 	}
@@ -424,16 +409,21 @@ func (h *skillhubHandlers) install(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "请先选择项目"})
 		return
 	}
-	if _, exists := h.repo.Project(projectID); !exists {
+	project, exists := h.repo.Project(projectID)
+	if !exists {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "项目不存在"})
+		return
+	}
+	projectID = project.ID
+	if !h.requireProjectWriter(c, projectID) {
 		return
 	}
 	id := strings.TrimSpace(firstNonEmpty(input.ID, slug))
 	if !skillhubSkillIDPattern.MatchString(id) {
-		c.JSON(http.StatusBadRequest, map[string]string{"error": "技能标识只能包含字母、数字、点、下划线和连字符，且以字母或数字开头（最长 64 位）"})
+		c.JSON(http.StatusBadRequest, map[string]string{"error": "运行目录名只能包含字母、数字、点、下划线和连字符，且以字母或数字开头（最长 64 位）"})
 		return
 	}
-	if err := h.installConflict(projectID, namespace, slug, id); err != nil {
+	if err := h.repo.CheckSkillHubInstall(projectID, namespace, slug, id); err != nil {
 		respond(c, err)
 		return
 	}
@@ -474,38 +464,12 @@ func (h *skillhubHandlers) install(c *gin.Context) {
 		},
 	}
 
-	h.writeMu.Lock()
-	defer h.writeMu.Unlock()
-	if err := h.installConflict(projectID, namespace, slug, id); err != nil {
+	saved, err := h.repo.InstallSkillHubSnapshot(skill, files)
+	if err != nil {
 		respond(c, err)
 		return
 	}
-	if err := h.repo.PutSkillSnapshot(skill, files, true); err != nil {
-		if errors.Is(err, repo.ErrSkillExists) {
-			c.JSON(http.StatusConflict, map[string]string{"error": fmt.Sprintf("技能标识「%s」已被占用，请换一个", id)})
-			return
-		}
-		respond(c, err)
-		return
-	}
-	saved, _ := h.repo.Skill(id)
 	c.JSON(http.StatusCreated, saved)
-}
-
-func (h *skillhubHandlers) installConflict(projectID, namespace, slug, id string) error {
-	if existing, found := skillhubInstalled(h.repo.Skills(), projectID, namespace, slug); found {
-		return HTTPError{Status: http.StatusConflict, Message: fmt.Sprintf("本项目已安装该技能（标识 %s），如需新版本请使用更新", existing.ID)}
-	}
-	if existing, found := h.repo.Skill(id); found {
-		owner := "其他项目"
-		if existing.ProjectID == projectID {
-			owner = "本项目"
-		} else if p, ok := h.repo.Project(existing.ProjectID); ok && strings.TrimSpace(p.Name) != "" {
-			owner = "项目「" + p.Name + "」"
-		}
-		return HTTPError{Status: http.StatusConflict, Message: fmt.Sprintf("技能标识「%s」已被%s使用，请换一个", id, owner)}
-	}
-	return nil
 }
 
 func (h *skillhubHandlers) update(c *gin.Context) {
@@ -524,6 +488,9 @@ func (h *skillhubHandlers) update(c *gin.Context) {
 	skill, found := h.repo.Skill(skillID)
 	if !found {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "skill not found"})
+		return
+	}
+	if !h.allowStoredAsset(c, "skills", skill.ID) {
 		return
 	}
 	if skill.Source == nil || skill.Source.Provider != domain.SkillSourceSkillHub {
@@ -555,7 +522,7 @@ func (h *skillhubHandlers) update(c *gin.Context) {
 	defer h.writeMu.Unlock()
 	// Re-read so concurrent metadata edits (name, sharing) are kept.
 	current, found := h.repo.Skill(skillID)
-	if !found || current.Source == nil {
+	if !found || current.ProjectID != skill.ProjectID || current.Source == nil || !current.Source.InstalledAt.Equal(src.InstalledAt) {
 		c.JSON(http.StatusConflict, map[string]string{"error": "技能已被删除或修改，请刷新后重试"})
 		return
 	}
