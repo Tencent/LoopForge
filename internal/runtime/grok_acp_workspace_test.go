@@ -307,3 +307,41 @@ func TestGrokACPProtocolRejectsIncompleteAndUnsafePromptResults(t *testing.T) {
 		})
 	}
 }
+
+func TestGrokACPProtocolClassifiesRateLimitWithoutPublishingResult(t *testing.T) {
+	prefix := []string{
+		`{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}`,
+		`{"jsonrpc":"2.0","id":2,"result":{"sessionId":"native-session","models":{"currentModelId":"grok-4.7"}}}`,
+		`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"native-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"partial answer"}}}}`,
+	}
+	turn := GrokWorkspaceTurn{Model: "grok-4.7", SessionID: "12345678-1234-4234-8234-123456789abc", Prompt: "hello"}
+	for _, tc := range []struct {
+		name, response string
+		rateLimited    bool
+	}{
+		{"observed-rate-limit", `{"jsonrpc":"2.0","id":3,"error":{"code":-32003,"message":"Rate limited","data":{"detail":"private-provider-payload"}}}`, true},
+		{"unexpected-response-id", `{"jsonrpc":"2.0","id":4,"error":{"code":-32003,"message":"Rate limited"}}`, false},
+		{"other-error-code", `{"jsonrpc":"2.0","id":3,"error":{"code":-32603,"message":"Rate limited"}}`, false},
+		{"other-error-message", `{"jsonrpc":"2.0","id":3,"error":{"code":-32003,"message":"private-provider-payload"}}`, false},
+		{"result-and-error", `{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"},"error":{"code":-32003,"message":"Rate limited"}}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			published := false
+			err := runGrokACPProtocol(t.Context(), strings.NewReader(strings.Join(append(append([]string{}, prefix...), tc.response), "\n")+"\n"), &out, t.TempDir(), t.TempDir(), turn, "", nil, func(context.Context, *os.Root, string, string, io.Writer) (int, error) {
+				t.Fatal("unexpected terminal execution")
+				return 1, nil
+			}, func(ev domain.TelemetryEvent) {
+				if conversationStdoutTerminal(ev.Message) {
+					published = true
+				}
+			})
+			if err == nil || published || strings.Contains(err.Error(), "private-provider-payload") || strings.Count(out.String(), `"method":"session/prompt"`) != 1 {
+				t.Fatalf("unsafe error handling: published=%t err=%v", published, err)
+			}
+			if got := strings.Contains(err.Error(), "Grok ACP provider rate limit"); got != tc.rateLimited {
+				t.Fatalf("rate limit classification = %t, want %t: %v", got, tc.rateLimited, err)
+			}
+		})
+	}
+}

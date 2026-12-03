@@ -93,3 +93,15 @@ func TestAssistantDiagnosticCheckpointSkipsUnchangedEvidence(t *testing.T) {
 		t.Fatal("final checkpoint skipped")
 	}
 }
+
+func TestAssistantGrokACPRateLimitReportsSafeRetryAdviceWithoutRecovery(t *testing.T) {
+	// The Runner transports only the sanitized protocol error string.
+	err := errors.New("Grok returned an invalid or unexpected ACP message: Grok ACP provider rate limit (JSON-RPC -32003) (ACP stage 3)")
+	f := classifyAssistantFailure(context.Background(), err)
+	if f.Code != "RATE_LIMITED" || f.Phase != "provider" || f.Message != "Grok Build 模型服务请求过于频繁" || f.Suggestion != "请等待限流解除；重试前请检查工作区已执行的操作。" {
+		t.Fatalf("unexpected safe rate-limit failure: %+v", f)
+	}
+	if assistantResumeRecoverable(context.Background(), err) {
+		t.Fatal("rate-limited ACP turn must not be automatically recovered or replayed")
+	}
+}

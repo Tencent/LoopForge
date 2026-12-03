@@ -263,3 +263,23 @@ test("localizes structured Vietnamese failure and suggestion while copying the o
     else localStorage.setItem("loopforge.lang", previous);
   }
 });
+
+test("Grok ACP rate limit is Vietnamese and asks users to review workspace actions before retry", () => {
+  const previous = localStorage.getItem("loopforge.lang");
+  localStorage.setItem("loopforge.lang", "vi");
+  try {
+    const raw = {
+      code: "RATE_LIMITED",
+      phase: "provider",
+      message: "Grok Build 模型服务请求过于频繁",
+      suggestion: "请等待限流解除；重试前请检查工作区已执行的操作。",
+    };
+    render(<GenerationDiagnostics sessionId="session-one" generationId="turn-one" failure={raw} />);
+    expect(screen.getByText("Dịch vụ mô hình Grok Build đang giới hạn tần suất yêu cầu.")).toBeInTheDocument();
+    expect(screen.getByText("Chờ giới hạn được gỡ bỏ; kiểm tra các thao tác đã thực hiện trong workspace trước khi thử lại.")).toBeInTheDocument();
+    expect(read).not.toHaveBeenCalled();
+  } finally {
+    if (previous === null) localStorage.removeItem("loopforge.lang");
+    else localStorage.setItem("loopforge.lang", previous);
+  }
+});

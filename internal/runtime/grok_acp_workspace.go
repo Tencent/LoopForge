@@ -323,6 +323,19 @@ func runGrokACPProtocol(ctx context.Context, in io.Reader, out io.Writer, worksp
 			continue
 		}
 		if string(frame.ID) != expected || len(frame.Error) != 0 && string(frame.Error) != "null" || len(frame.Result) == 0 {
+			// The pinned Grok CLI reports provider throttling as -32003
+			// during session/prompt. Recognize the observed code/message
+			// pair only on the matching error response; never expose
+			// provider text or turn a failed/partially executed turn into success.
+			if expected == "3" && string(frame.ID) == expected && len(frame.Result) == 0 {
+				var rpcErr struct {
+					Code    int    `json:"code"`
+					Message string `json:"message"`
+				}
+				if json.Unmarshal(frame.Error, &rpcErr) == nil && rpcErr.Code == -32003 && strings.Contains(strings.ToLower(rpcErr.Message), "rate limit") {
+					return fmt.Errorf("%w: Grok ACP provider rate limit (JSON-RPC -32003)", errGrokACPProtocol)
+				}
+			}
 			return fmt.Errorf("%w: response mismatch or RPC error", errGrokACPProtocol)
 		}
 		switch expected {

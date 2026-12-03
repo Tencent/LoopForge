@@ -86,6 +86,8 @@ const generationDiagnosticLabels = {
   "请升级执行机器上的 Runner 后重试。": ["Hãy nâng cấp Runner trên máy thực thi rồi thử lại.", "Update Runner on the execution machine and retry."],
   "模型服务额度不足，无法继续生成": ["Dịch vụ mô hình không đủ hạn mức để tiếp tục tạo phản hồi.", "The model service has insufficient quota to continue generation."],
   "请检查模型服务的余额或额度。": ["Kiểm tra số dư hoặc hạn mức dịch vụ mô hình.", "Check the model service balance or quota."],
+  "Grok Build 模型服务请求过于频繁": ["Dịch vụ mô hình Grok Build đang giới hạn tần suất yêu cầu.", "The Grok Build model service is rate limited."],
+  "请等待限流解除；重试前请检查工作区已执行的操作。": ["Chờ giới hạn được gỡ bỏ; kiểm tra các thao tác đã thực hiện trong workspace trước khi thử lại.", "Wait for the rate limit to clear; review completed workspace actions before retrying."],
   "模型服务请求过于频繁（429）": ["Quá nhiều yêu cầu tới dịch vụ mô hình (429).", "Too many requests to the model service (429)."],
   "请稍后再试，或检查模型服务的限流配置。": ["Thử lại sau hoặc kiểm tra cấu hình giới hạn lưu lượng của dịch vụ mô hình.", "Try again later or check the model service rate limits."],
   "模型服务凭据无效或已过期，请检查个人配置后重试": ["Thông tin xác thực dịch vụ mô hình không hợp lệ hoặc đã hết hạn. Kiểm tra cấu hình cá nhân rồi thử lại.", "Model service credentials are invalid or expired. Check personal settings and retry."],
