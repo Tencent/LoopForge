@@ -23,6 +23,7 @@ type workspaceRoots struct {
 	legacy   string
 	current  string
 	bindings map[string]string
+	allowed  []string // canonical host paths, immutable after startup
 }
 
 type savedWorkspaceRoots struct {
@@ -52,6 +53,14 @@ func loadWorkspaceRoots(startupRoot, statePath string) (*workspaceRoots, error) 
 		roots.legacy, roots.current = saved.Legacy, saved.Current
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
+	}
+
+	roots.allowed, err = loadWorkspaceAllowlist(filepath.Join(dir, "allowlist.json"))
+	if err != nil {
+		return nil, err
+	}
+	if err := roots.checkAccess(roots.current); err != nil {
+		return nil, fmt.Errorf("default workspace root: %w", err)
 	}
 
 	bindingsDir := filepath.Join(dir, "bindings")
@@ -139,13 +148,13 @@ func (d *Daemon) workspaceRootSettings(ctx context.Context, settings *domain.Run
 	if settings == nil {
 		roots.mu.RLock()
 		defer roots.mu.RUnlock()
-		return runnerWorkspacePayload(domain.RunnerWorkspaceRootSettings{Path: roots.current})
+		return runnerWorkspacePayload(domain.RunnerWorkspaceRootSettings{Path: roots.current, AllowedRoots: roots.allowed})
 	}
 	path, err := roots.setDefault(ctx, settings.Path)
 	if err != nil {
 		return domain.RunnerWorkspaceResponse{Status: http.StatusBadRequest, Error: err.Error()}
 	}
-	return runnerWorkspacePayload(domain.RunnerWorkspaceRootSettings{Path: path})
+	return runnerWorkspacePayload(domain.RunnerWorkspaceRootSettings{Path: path, AllowedRoots: roots.allowed})
 }
 
 func (r *workspaceRoots) setDefault(ctx context.Context, path string) (string, error) {
@@ -155,6 +164,9 @@ func (r *workspaceRoots) setDefault(ctx context.Context, path string) (string, e
 	path, err := canonicalWorkspaceRoot(filepath.Clean(path))
 	if err != nil {
 		return "", fmt.Errorf("无法解析工作区根目录：%w", err)
+	}
+	if !r.allows(path) {
+		return "", errWorkspaceOutsideAllowlist
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -231,6 +243,11 @@ func canonicalWorkspaceRoot(path string) (string, error) {
 	resolved, err := filepath.EvalSymlinks(path)
 	if err == nil || !errors.Is(err, os.ErrNotExist) {
 		return resolved, err
+	}
+	// EvalSymlinks also reports ENOENT for a dangling link. Unlike a
+	// missing directory, its future target cannot be treated as local.
+	if _, statErr := os.Lstat(path); !errors.Is(statErr, os.ErrNotExist) {
+		return "", err
 	}
 	parent := filepath.Dir(path)
 	if parent == path {

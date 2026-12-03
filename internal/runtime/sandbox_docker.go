@@ -314,11 +314,17 @@ func (s *dockerSandbox) execNetworkIsolated(ctx context.Context, command Command
 	}
 	gateName := dockerGateContainerName(s.id)
 	args := dockerNetworkIsolatedRunArgs(gateName, workspace, image, s.profile, s.limits, skipStorage, userSpec, command)
+	args, err = prepareLimitedDockerGate(ctx, gateName, args, command.Stdin != nil)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
+	}
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.Stdin = command.Stdin
 	out, runErr := runCommand(cmd, sink, command)
-	if ctx.Err() != nil && gateName != "" {
-		_ = exec.Command("docker", "rm", "-f", gateName).Run()
+	if ctx.Err() != nil || args[0] == "start" && runErr != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dockerTeardownTimeout)
+		_ = removeDockerContainer(cleanupCtx, gateName)
+		cancel()
 	}
 	return out, runErr
 }
@@ -1084,7 +1090,14 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	s.gitDistributionReady = false
 	s.mappedUserReady = false
 	s.dependencyCacheReady = false
-	if container != nil && !recreate && !container.legacyMasks && startExistingDockerWorkspace(ctx, name, p.Privileged) {
+	reuseErr := errors.New("no reusable Docker workspace")
+	if container != nil && !recreate && !container.legacyMasks {
+		reuseErr = startExistingDockerWorkspace(ctx, name, p.Privileged)
+		if errors.Is(reuseErr, ErrDockerSandboxCapacity) {
+			return reuseErr
+		}
+	}
+	if reuseErr == nil {
 		if mode == dockerStartRefreshGitTools && !userReady {
 			userReady, err = dockerMappedUserExists(ctx, name)
 			if err != nil {
@@ -1201,31 +1214,13 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	} else {
 		args = append(args, image, "sh", "-lc", "trap : TERM INT; sleep infinity & wait")
 	}
-	// Resolve the replacement image and mounts before retiring the old
-	// container. Its new ID invalidates old preparation receipts.
-	if container != nil || recreate {
-		if err := removeDockerWorkspaceContainers(ctx, name); err != nil {
-			return err
-		}
-	}
 	s.builtImage = built
 	cachePath := s.dependencyCacheDirectory(ctx, image)
-	createArgs := args
-	if cachePath != "" {
-		createArgs = append([]string{"--mount", "type=bind,src=" + cachePath + ",dst=" + dependencyCacheMount}, args...)
-	}
-	if err := s.limits.createContainer(ctx, name, createArgs, skipStorage); err != nil {
-		// A Docker daemon may not share the local cache path. Preserve normal
-		// sandbox behavior when only this optional bind cannot be created.
-		if cachePath != "" && ctx.Err() == nil {
-			cachePath = ""
-			err = s.limits.createContainer(ctx, name, args, skipStorage)
-		}
-		if err != nil {
-			dropEphemeralDockerImage(s.builtImage)
-			s.builtImage = ""
-			return err
-		}
+	cachePath, err = s.createWorkspaceContainer(ctx, args, cachePath, skipStorage, container != nil || recreate)
+	if err != nil {
+		dropEphemeralDockerImage(s.builtImage)
+		s.builtImage = ""
+		return err
 	}
 	if s.limits != (dockerSandboxLimits{}) {
 		created, err := inspectDockerWorkspace(ctx, name)
@@ -1268,14 +1263,52 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	return nil
 }
 
-func startExistingDockerWorkspace(ctx context.Context, name string, privileged bool) bool {
-	if err := exec.CommandContext(ctx, "docker", "start", name).Run(); err != nil {
-		return false
+func startExistingDockerWorkspace(ctx context.Context, name string, privileged bool) error {
+	if err := startDockerWorkspaceWithinCapacity(ctx, name); err != nil {
+		return err
 	}
 	if err := waitDockerWorkspaceReady(ctx, name); err != nil {
-		return false
+		return err
 	}
-	return !privileged || preparePrivilegedDockerCgroup(ctx, name) == nil
+	if privileged {
+		return preparePrivilegedDockerCgroup(ctx, name)
+	}
+	return nil
+}
+
+// A stopped workspace holds no slot, so restarting it reserves one under the
+// same allocation lock as a new container. A running workspace keeps its slot
+// and can still be reused when the machine is full.
+func startDockerWorkspaceWithinCapacity(ctx context.Context, name string) error {
+	limit, lock, err := lockDockerSandboxCapacity(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlockFile(lock)
+	if limit > 0 {
+		active, err := dockerContainerHoldsCapacity(ctx, name)
+		if err != nil {
+			return err
+		}
+		if !active {
+			if err := checkDockerSandboxCapacity(ctx, limit); err != nil {
+				return err
+			}
+		}
+	}
+	return exec.CommandContext(ctx, "docker", "start", name).Run()
+}
+
+func dockerContainerHoldsCapacity(ctx context.Context, name string) (bool, error) {
+	out, err := exec.CommandContext(ctx, "docker", "inspect", "--type", "container", "--format", "{{.State.Status}}", name).Output()
+	if err != nil {
+		return false, fmt.Errorf("inspect Docker workspace state: %w", err)
+	}
+	switch strings.TrimSpace(string(out)) {
+	case "created", "running", "restarting", "paused":
+		return true, nil
+	}
+	return false, nil
 }
 
 // A previous worker can detach its workspace before all Docker execs have

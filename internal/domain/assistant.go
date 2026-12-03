@@ -50,6 +50,26 @@ type AssistantActivityEvent struct {
 	Output string `json:"output,omitempty"`
 }
 
+// AssistantRunOrigin identifies the browser conversation that launched a LOOP.
+type AssistantRunOrigin struct {
+	SessionID string `json:"sessionId"`
+	OwnerID   int64  `json:"ownerId"`
+}
+
+type AssistantRunCompletion struct {
+	RunID        string    `json:"runId"`
+	RunAvailable bool      `json:"runAvailable"`
+	Sequence     int64     `json:"sequence"`
+	WorkflowName string    `json:"workflowName"`
+	Status       string    `json:"status"`
+	Completed    int       `json:"completed"`
+	Total        int       `json:"total"`
+	Skipped      int       `json:"skipped"`
+	FailedNodes  []string  `json:"failedNodes,omitempty"`
+	Result       string    `json:"result,omitempty"`
+	FinishedAt   time.Time `json:"finishedAt"`
+}
+
 type AssistantMessage struct {
 	KnowledgeReads []KnowledgeRead          `json:"knowledgeReads,omitempty"`
 	Assets         []AssistantAssetRef      `json:"assets,omitempty"`

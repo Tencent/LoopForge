@@ -28,7 +28,7 @@ function openGitHTTPCredentials(options = {}) {
       <h2 id="gitHTTPCredentialTitle">Git 访问令牌（按主机）</h2>
       <button type="button" class="credential-btn ghost icon" data-http-cred-close aria-label="关闭">${credentialGlyph('close', 16)}</button>
     </header>
-    <p class="git-ssh-description">令牌按协议、主机和端口匹配。平台与工作区使用本轮责任人或发言人的凭据。</p>
+    <p class="git-ssh-description">${lfT('同一主机可以保存多个账号。平台与工作区按协议、主机和端口匹配，使用责任人或发言人设为当前的账号。','Save multiple accounts for each host. The platform and workspaces match the protocol, host and port, then use the active account of the person running the task.')}</p>
     <p class="git-ssh-status" role="status">正在读取凭据…</p>
     <div class="git-ssh-key-list"></div>
     <button type="button" class="credential-btn primary" data-http-cred-add disabled>添加令牌</button>
@@ -93,8 +93,9 @@ function openGitHTTPCredentials(options = {}) {
 
   function credentialSummary(cred) {
     const platformLabel = (GIT_HTTP_PLATFORMS.find(([value]) => value === cred.platform) || [, cred.platform])[1];
-    const tags = [platformLabel, cred.managed ? '平台托管' : ''].filter(Boolean);
-    return `<div class="git-ssh-key-summary"><b>${escapeHTML(cred.name)}</b><small><code>${escapeHTML(cred.host)}</code> · ${tags.map(escapeHTML).join(' · ')}</small></div>`;
+    const tags = [platformLabel, cred.managed ? '平台托管' : '', cred.username].filter(Boolean);
+    const active = cred.active ? `<span class="credential-default-badge">${lfT('当前账号', 'Active account')}</span>` : '';
+    return `<div class="git-ssh-key-summary"><b>${escapeHTML(cred.name)}${active}</b><small><code>${escapeHTML(cred.host)}</code> · ${tags.map(escapeHTML).join(' · ')}</small></div>`;
   }
 
   function renderList() {
@@ -103,11 +104,16 @@ function openGitHTTPCredentials(options = {}) {
       const verify = cred.host.startsWith('http://')
         ? `<button type="button" class="credential-btn ghost" data-http-cred-verify="${id}">${lfT('检查仓库访问', 'Check repository access')}</button>`
         : cred.platform !== 'other' || cred.managed ? `<button type="button" class="credential-btn ghost" data-http-cred-verify="${id}">校验令牌</button>` : '';
+      const activate = cred.active || cred.managed ? '' :
+        `<button type="button" class="credential-btn ghost" data-http-cred-activate="${id}">${lfT('设为当前', 'Set as active')}</button>`;
+      const remove = cred.active && creds.some(other => other.id !== cred.id && other.host === cred.host)
+        ? lfT('删除后将切换到该主机的另一条令牌。', 'Deleting this token switches to another token for this host.')
+        : lfT('删除这条令牌？', 'Delete this token?');
       const actions = cred.managed
         ? verify
         : deleting === cred.id
-          ? `<span>删除这条令牌？</span><button type="button" class="credential-btn ghost" data-http-cred-keep>取消</button><button type="button" class="credential-btn danger-solid" data-http-cred-remove="${id}">确认删除</button>`
-          : `${verify}<button type="button" class="credential-btn ghost" data-http-cred-edit="${id}">编辑</button><button type="button" class="credential-btn ghost" data-http-cred-delete="${id}">删除</button>`;
+          ? `<span>${remove}</span><button type="button" class="credential-btn ghost" data-http-cred-keep>取消</button><button type="button" class="credential-btn danger-solid" data-http-cred-remove="${id}">确认删除</button>`
+          : `${activate}${verify}<button type="button" class="credential-btn ghost" data-http-cred-edit="${id}">编辑</button><button type="button" class="credential-btn ghost" data-http-cred-delete="${id}">删除</button>`;
       return `<div class="git-ssh-key-row">${credentialSummary(cred)}${actions}</div>`;
     }).join('');
   }
@@ -122,7 +128,7 @@ function openGitHTTPCredentials(options = {}) {
     add.hidden = true;
     form.querySelector('h3').textContent = cred ? '编辑令牌' : '添加令牌';
     const choices = cred ? [] : instances.filter(item =>
-      (!options.platform || item.platform === options.platform) && !creds.some(saved => saved.host === item.host));
+      !options.platform || item.platform === options.platform);
     instanceField.hidden = !choices.length;
     instance.innerHTML = choices.length ? `
       <option value="" disabled selected>${lfT('选择实例', 'Select an instance')}</option>
@@ -145,6 +151,7 @@ function openGitHTTPCredentials(options = {}) {
     const manual = instanceField.hidden || instance.value === '@manual';
     manualFields.forEach(label => { label.hidden = !manual; });
     if (!manual && instance.value.startsWith('http://')) username.closest('.credential-field').hidden = false;
+    if (!manual && creds.some(saved => saved.host === instance.value)) name.closest('.credential-field').hidden = false;
     host.required = manual;
     instance.required = !instanceField.hidden;
     submit.disabled = busy || (!manual && !instance.value);
@@ -168,18 +175,26 @@ function openGitHTTPCredentials(options = {}) {
     if (busy) return;
     closeRepoCheck(false);
     setBusy(true);
-    setStatus(method === 'PUT' ? '正在保存…' : '正在删除…');
+    const[stateText,doneText] = {
+      PUT:['正在保存…','令牌已保存'],
+      DELETE:['正在删除…','令牌已删除'],
+      POST:[lfT('正在切换账号…','Switching account…'),lfT('已切换当前账号','Active account switched')],
+    }[method];
+    const target = id ? `${endpoint}/${encodeURIComponent(id)}` : endpoint;
+    setStatus(stateText);
     try {
-      creds = await api(id ? `${endpoint}/${encodeURIComponent(id)}` : endpoint, {
+      creds = await api(method === 'POST' ? `${target}/activate` : target, {
         method, silent:true, ...(body ? {body:JSON.stringify(body)} : {}),
       });
       storeCredentialUser({...credentialUser(), id:user.id, gitHttpCredentialsConfigured:creds.length > 0, gitHubCredentialConfigured:creds.some(credential=>credential.host==='github.com')});
+      state.gitTokenVerify = null;
       renderCredentialGitGroup();
       notifyCredentialsChanged();
       deleting = '';
       renderList();
       if (method === 'PUT') closeForm();
-      setStatus(method === 'PUT' ? '令牌已保存' : '令牌已删除');
+      if (method === 'POST') list.querySelector('[data-http-cred-edit="'+CSS.escape(id)+'"]')?.focus();
+      setStatus(doneText);
     } catch (error) {
       setStatus(error.message, true);
     } finally {
@@ -241,6 +256,7 @@ function openGitHTTPCredentials(options = {}) {
       closeRepoCheck(false);
       if (cred) return verify(cred);
     }
+    if (action.httpCredActivate) return request('POST', null, action.httpCredActivate);
     if (action.httpCredEdit) return openForm(creds.find(cred => cred.id === action.httpCredEdit));
     if (action.httpCredRemove) return request('DELETE', null, action.httpCredRemove);
     if (action.httpCredDelete || 'httpCredKeep' in action) {
@@ -265,7 +281,7 @@ function openGitHTTPCredentials(options = {}) {
     if (submit.disabled) return;
     const selected = instanceField.hidden ? null : instances.find(item => item.host === instance.value);
     const body = selected ? {
-      host:selected.host, platform:selected.platform, name:selected.host.slice(0, 80), token:token.value,
+      host:selected.host, platform:selected.platform, name:name.value.trim() || selected.host.slice(0, 80), token:token.value,
       ...(selected.host.startsWith('http://') && username.value.trim() ? {username:username.value.trim()} : {}),
     } : {
       host:host.value, platform:platform.value, name:name.value.trim() || globalThis.LoopForgeGitHTTPSHost(host.value),

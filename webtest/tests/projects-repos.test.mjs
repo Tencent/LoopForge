@@ -453,10 +453,13 @@ test('switching the top-bar project moves an open project detail page to that pr
     state.currentUser={id:1,loginName:'owner',isPlatformAdmin:true};
     state.data.projects.push({id:'project-2',name:'TestForge',key:'TF',ownerId:1,members:[]});
     state.currentView='projects';
-    openProjectAdminDetail('project-1','tapd');
+    openProjectAdminDetail('project-1','advanced');
+    history.replaceState(history.state,'','#/projects/project-1/tapd?legacy=1');
+    syncProjectAdminRouteState();
   `);
   await settle(2);
   assert.equal(app.evaluate(`state.projectAdminDetailId`), 'project-1');
+  assert.equal(app.window.location.hash, '#/projects/project-1/advanced?legacy=1');
   const before = app.evaluate(`state.projectFilter`);
   app.evaluate(`state.projectDraft.name='改了一半'; afConfirm=async()=>false`);
   assert.equal(await app.evaluate(`selectProject('project-2')`), false, 'declining the unsaved-edit prompt stays put');
@@ -467,9 +470,9 @@ test('switching the top-bar project moves an open project detail page to that pr
   assert.equal(await app.evaluate(`selectProject('project-2')`), true);
   await settle(2);
   assert.equal(app.evaluate(`state.projectAdminDetailId`), 'project-2', 'the detail page follows the switcher');
-  assert.equal(app.evaluate(`state.projectAdminTab`), 'tapd', 'the open tab is kept');
+  assert.equal(app.evaluate(`state.projectAdminTab`), 'advanced', 'the open tab is kept');
   assert.equal(app.window.location.hash, '#/projects/project-2/advanced');
-  assert.equal(app.evaluate(`parseProjectAdminRoute('#/projects/project-2/tapd').tab`), 'tapd', 'existing bookmarks still select Advanced settings');
+  assert.equal(app.evaluate(`parseProjectAdminRoute('#/projects/project-2/tapd').tab`), 'advanced', 'existing bookmarks still select Advanced settings');
   const deleteButton = app.document.querySelector('#projectAdminForm [data-project-delete]');
   assert.equal(deleteButton?.dataset.projectDelete, 'project-2', 'the danger zone targets the new project');
   assert.equal(app.window.history.state?.paDetail, true, '返回 still pops the detail entry instead of pushing another');

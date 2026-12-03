@@ -96,3 +96,90 @@ func TestSOPPreflightUnconditionalRepositorySteps(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkflowMachineBindingsAgreeAcrossNestedSteps(t *testing.T) {
+	store, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	project := domain.Project{ID: "bound-machine-project", OwnerID: 501, Members: []domain.ProjectMember{{UserID: 502, Role: domain.ProjectRoleMember}}}
+	if err := store.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"role-machine", "step-machine"} {
+		machine := domain.Runner{
+			ID: id, Name: id, OwnerUserID: project.OwnerID, OS: "linux",
+			Status: domain.RunnerStatusOnline, NativeSandboxAvailable: true, RunnerVersion: domain.RunnerVersionWorkspaceRootSettings,
+		}
+		if err := store.PutRunner(machine); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SetRunnerSharedProjects(id, project.OwnerID, []string{project.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	role := domain.AgentDefinition{ID: "role-bound", Name: "Bound role", ProjectID: project.ID, ExecutionRunnerID: "role-machine"}
+	if err := store.PutAgent(role); err != nil {
+		t.Fatal(err)
+	}
+	child := domain.WorkflowDefinition{
+		ID: "bound-child", Name: "Bound child", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{{ID: "child-script", Type: "script", Script: "true", ExecutionRunnerID: "step-machine"}},
+	}
+	if err := store.PutWorkflow(child); err != nil {
+		t.Fatal(err)
+	}
+	wf := domain.WorkflowDefinition{
+		ID: "bound-workflow", Name: "Bound workflow", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{
+			{ID: "agent", Type: "agent", AgentID: role.ID, ExecutionRunnerID: "step-machine"},
+			{ID: "child", Type: "sop", SOPWorkflowID: child.ID},
+		},
+	}
+	if err := store.PutWorkflow(wf); err != nil {
+		t.Fatal(err)
+	}
+	e := New(store, nil)
+	e.ConfigureExecution("", "", 0, false)
+	execution := domain.TelemetryContext{ProjectID: project.ID, ResponsibleUserID: 502}
+	if err := store.SetProjectRunnerPreference(execution.ResponsibleUserID, project.ID, "", domain.RunnerSelectionModeAuto); err != nil {
+		t.Fatal(err)
+	}
+	check, err := e.PreflightSOPRun(t.Context(), wf.ID, nil, execution)
+	if err != nil || check.Target != "runner" || check.Machine != "step-machine" {
+		t.Fatalf("node override with nested binding: %+v, %v", check, err)
+	}
+	run, err := e.StartWithRepositories(t.Context(), wf.ID, "", nil, execution)
+	if err != nil || run.ExecutionContext.ExecutionRunnerID != "step-machine" || !run.ExecutionContext.WorkflowRunnerPinned || run.ExecutionContext.ExecutionPinned || run.ExecutionContext.ExecutionPool != "" {
+		t.Fatalf("frozen task runner: %+v, %v", run.ExecutionContext, err)
+	}
+
+	// The role now conflicts with the child when the node override is removed.
+	wf.Nodes[0].ExecutionRunnerID = ""
+	if check, err := e.PreflightSOPDefinition(t.Context(), wf, nil, execution); err == nil || !strings.Contains(err.Error(), "不同的执行机器") {
+		t.Fatalf("conflicting bindings passed preflight: %+v, %v", check, err)
+	}
+	wf.Nodes = wf.Nodes[:1]
+	if check, err := e.PreflightSOPDefinition(t.Context(), wf, nil, execution); err != nil || check.Machine != "role-machine" {
+		t.Fatalf("role default: %+v, %v", check, err)
+	}
+
+	existing := execution
+	existing.ExecutionPinned, existing.ExecutionRunnerID = true, "step-machine"
+	if _, err := e.PreflightSOPDefinition(t.Context(), wf, nil, existing); err == nil || !strings.Contains(err.Error(), "现有工作区") {
+		t.Fatalf("incompatible existing workspace: %v", err)
+	}
+	if err := store.SetRunnerSharedProjects("role-machine", project.OwnerID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.PreflightSOPDefinition(t.Context(), wf, nil, execution); err == nil || !strings.Contains(err.Error(), "当前项目不可用") {
+		t.Fatalf("revoked runner grant: %v", err)
+	}
+	if err := store.SetRunnerSharedProjects("step-machine", project.OwnerID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.bindPoolRunner(t.Context(), run, "agent"); err == nil || !strings.Contains(err.Error(), "当前项目不可用") {
+		t.Fatalf("revoked runner grant at node start: %v", err)
+	}
+}

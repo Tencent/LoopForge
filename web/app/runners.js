@@ -274,6 +274,32 @@ function runnerProjectWritable(project){
   return !!(userId>0&&project&&!project.archivedAt&&(Number(project.ownerId)===userId||
     project.members?.some(m=>Number(m.userId)===userId&&String(m.role||'').trim().toLowerCase()!=='viewer')));
 }
+async function loadProjectRunnerOptions(select,projectId,selected,inheritedLabel){
+  if(!select)return;
+  const request=Symbol();
+  select.runnerOptionsRequest=request;
+  const render=(runners,value,unavailable)=>{
+    const options=[new Option(inheritedLabel,'')];
+    for(const runner of runners){
+      if(!runner.canUseInProject)continue;
+      const suffix=runner.status==='online'?'':lfT(' · 离线',' · Offline');
+      options.push(new Option((runner.name||runner.id)+suffix,runner.id));
+    }
+    if(value&&!options.some(option=>option.value===value))options.push(new Option(unavailable,value));
+    select.replaceChildren(...options);
+    select.value=value;
+  };
+  render([],selected,lfT('正在加载已绑定的机器…','Loading the bound machine…'));
+  if(!projectId)return;
+  try{
+    const runners=await api(`/api/runners?projectId=${encodeURIComponent(projectId)}`,{silent:true})||[];
+    if(select.isConnected&&select.runnerOptionsRequest===request)
+      render(runners,select.value,lfT('已绑定的机器不可用','Bound machine unavailable'));
+  }catch(_err){
+    if(select.isConnected&&select.runnerOptionsRequest===request)
+      render([],select.value,lfT('无法加载已绑定的机器','Could not load the bound machine'));
+  }
+}
 // The server always names the platform runner domain.PlatformRunnerName; show it in the page language.
 function platformRunnerLabel(){
   return lfT('平台执行机器（云端）','Platform runner (cloud)');
@@ -413,6 +439,9 @@ function renderRunnersView(){
     const shared=!own(r);
     const isPersonalDefault=r.id===personalDefaultId;
     const isProjectDefault=r.id===projectDefaultId;
+    const sharingLabel=shared||r.canUseInProject
+      ?lfT('项目共享','Shared with project')
+      :canSetMode?lfT('未共享到本项目','Private in this project'):'';
     const canSetProjectDefault=projectLoaded&&projectId&&r.canUseInProject&&!isProjectDefault;
     const cliRows=discoveredCLIs.map(rt=>runnerRuntimeHTML(r,rt,shared)).join('');
     const cliSection=cliRows||`<div class="runner-runtime-empty">${lfT('未发现支持的 Agent CLI','No supported Agent CLI found')}</div>`;
@@ -438,7 +467,7 @@ function renderRunnersView(){
       <div class="runner-card-head">
         <span class="runner-machine-icon" aria-hidden="true">${huiIcon('monitor')}</span>
         <div class="runner-card-title">
-          <div class="runner-card-name"><b title="${escapeHTML(r.name||r.id)}" data-i18n-data>${escapeHTML(r.name||r.id)}</b>${isProjectDefault?`<span class="runner-tag default">${lfT('此项目默认','Project default')}</span>`:isPersonalDefault?`<span class="runner-tag default">${lfT('个人默认','Personal default')}</span>`:''}${shared?`<span class="runner-tag">${lfT('项目共享','Shared with project')}</span>`:''}</div>
+          <div class="runner-card-name"><b title="${escapeHTML(r.name||r.id)}" data-i18n-data>${escapeHTML(r.name||r.id)}</b>${isProjectDefault?`<span class="runner-tag default">${lfT('此项目默认','Project default')}</span>`:isPersonalDefault?`<span class="runner-tag default">${lfT('个人默认','Personal default')}</span>`:''}${sharingLabel?`<span class="runner-tag">${sharingLabel}</span>`:''}</div>
           <small>${escapeHTML(osLabel)} · ${escapeHTML(r.arch||'?')} · Runner ${escapeHTML(r.runnerVersion||lfT('未知','unknown'))}</small>
           ${runnerLoadHTML(r)}
         </div>
@@ -454,7 +483,10 @@ function renderRunnersView(){
       </div>
     </article>`;
   }).join('');
-  list.innerHTML=runnerCards||`<div class="runner-empty"><b>${lfT('还没有机器','No runners yet')}</b><span>${lfT('执行上方命令后自动出现','Runners appear here after you run the command above')}</span></div>`;
+  const emptyHelp=canSetMode
+    ?lfT('连接自己的机器，或请机器绑定人在「共享项目」中选择本项目。','Connect your own machine, or ask the machine owner to select this project under Shared projects.')
+    :lfT('执行上方命令后自动出现','Runners appear here after you run the command above');
+  list.innerHTML=runnerCards||`<div class="runner-empty"><b>${lfT('还没有机器','No runners yet')}</b><span>${emptyHelp}</span></div>`;
   const platformDefault=platformHost?.querySelector('[data-runner-platform-default]');
   if(platformDefault){
     platformDefault.onclick=()=>setDefaultRunner('',projectId,projectMode==='platform'?'':'platform');
@@ -525,14 +557,17 @@ async function editRunnerWorkspaceRoot(runnerId){
   runnerWorkspaceRootPending.add(runnerId);
   const endpoint=`/api/runners/${encodeURIComponent(runnerId)}/workspace-root`;
   try{
-    const {path:current}=await api(endpoint,{silent:true});
+    const {path:current,allowedRoots=[]}=await api(endpoint,{silent:true});
     let value=current;
     let message=lfT('保存后，新建工作区使用此目录。已有工作区沿用各自的路径。','New workspaces use this folder after saving. Existing workspaces keep their paths.');
+    const allowedHint=allowedRoots.length
+      ?`\n${lfT('请从执行机器配置的允许目录中选择路径。','Choose a path under one of the roots configured on the runner.')}\n${allowedRoots.join('\n')}`
+      :'';
     for(;;){
       value=await afPrompt({
         title:lfT('更改工作区根目录','Change workspace root'),
         label:lfT('执行机器上的绝对路径','Absolute path on the execution machine'),
-        message,defaultValue:value,confirmText:lfT('保存','Save')
+        message:message+allowedHint,defaultValue:value,confirmText:lfT('保存','Save')
       });
       if(value===null||value===current)return;
       if(!runnerWorkspacePathValid(value)){

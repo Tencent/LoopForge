@@ -175,6 +175,35 @@ func TestRunnerSupportsExistingWorkBranch(t *testing.T) {
 	}
 }
 
+func TestFilterGitHTTPCredentialsWithholdsProjectSharedTokensFromOlderRunners(t *testing.T) {
+	credentials := map[string]GitHTTPExecutionCredential{
+		"scm.example.test":          {Token: "shared-secret", ProjectShared: true},
+		"personal.example.test":     {Token: "personal-secret"},
+		"http://plain.example.test": {Token: "plain-secret"},
+	}
+	for version, want := range map[string][]string{
+		"0.12.0":                                 {"personal.example.test"},
+		"0.12.1":                                 {"personal.example.test"},
+		"0.12.4":                                 {"personal.example.test", "http://plain.example.test"},
+		"0.13.3":                                 {"personal.example.test", "http://plain.example.test"},
+		RunnerVersionProjectSharedGitCredentials: {"scm.example.test", "personal.example.test", "http://plain.example.test"},
+	} {
+		got := (Runner{RunnerVersion: version}).FilterGitHTTPCredentials(credentials)
+		if len(got) != len(want) {
+			t.Errorf("FilterGitHTTPCredentials(%q) = %v, want scopes %v", version, got, want)
+			continue
+		}
+		for _, scope := range want {
+			if _, ok := got[scope]; !ok {
+				t.Errorf("FilterGitHTTPCredentials(%q) dropped %q", version, scope)
+			}
+		}
+	}
+	if len(credentials) != 3 {
+		t.Fatal("FilterGitHTTPCredentials mutated the caller's map")
+	}
+}
+
 func TestPublicRunnerRepositoryScrubsCredentialsOnly(t *testing.T) {
 	source := RunnerRepository{
 		RepositoryID: "repo-1",

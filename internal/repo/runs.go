@@ -174,10 +174,12 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 	// Keep the frozen LOOP identity, collaboration mode, and publication metadata
 	// used in analytics. The graph, scripts, and commands stay in the database.
 	snapshotExpr := `json_object('id', json_extract(snapshot, '$.id'), 'name', json_extract(snapshot, '$.name'),
+		'projectId', json_extract(snapshot, '$.projectId'),
 		'collaborationMode', json_extract(snapshot, '$.collaborationMode'), 'status', json_extract(snapshot, '$.status'),
 		'version', json_extract(snapshot, '$.version'), 'publishedRevision', json_extract(snapshot, '$.publishedRevision')) AS snapshot`
 	if r.isMySQL() {
 		snapshotExpr = `JSON_OBJECT('id', JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.id')), 'name', JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.name')),
+			'projectId', JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.projectId')),
 			'collaborationMode', JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.collaborationMode')), 'status', JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.status')),
 			'version', JSON_EXTRACT(snapshot, '$.version'), 'publishedRevision', JSON_EXTRACT(snapshot, '$.publishedRevision')) AS snapshot`
 	}
@@ -446,8 +448,28 @@ func (r *RunsRepo) RunView(id string) (domain.Run, bool) {
 				return domain.Run{}, false
 			}
 		}
+		if err := r.loadRunViewApprovalEvents(&run); err != nil {
+			return domain.Run{}, false
+		}
 	}
 	return run, true
+}
+
+// loadRunViewApprovalEvents adds the gate decisions that name their approver,
+// which the detail view shows as each node's approval history.
+func (r *RunsRepo) loadRunViewApprovalEvents(run *domain.Run) error {
+	var rows []runEventRow
+	if err := r.DB.Select("payload").Where("run_id = ? AND type IN ?", run.ID, []string{domain.RunEventGateApproved, domain.RunEventGateRejected}).
+		Order("seq").Find(&rows).Error; err != nil {
+		return err
+	}
+	for _, row := range rows {
+		var event domain.RunEvent
+		if json.Unmarshal(row.Payload, &event) == nil && event.Approver != nil {
+			run.Events = append(run.Events, event)
+		}
+	}
+	return nil
 }
 
 func (r *RunsRepo) loadRunViewEvent(run *domain.Run, kind, order string) error {
@@ -735,6 +757,7 @@ func (r *RunsRepo) runNodeSummaries(ids []string) (map[string]map[string]*domain
 	byRun := map[string]map[string]*domain.NodeRun{}
 	projection := `JSON_OBJECT(
 		'reworkCount', JSON_EXTRACT(payload, '$.reworkCount'),
+		'approval', JSON_EXTRACT(payload, '$.approval'),
 		'provider', JSON_EXTRACT(payload, '$.provider'),
 		'model', JSON_EXTRACT(payload, '$.model'),
 		'recoveryState', JSON_EXTRACT(payload, '$.recoveryState'),
@@ -775,8 +798,8 @@ func summarizeNode(node domain.NodeRun, nodeID, status string, attempt int) doma
 	summary := domain.NodeRun{
 		NodeID: nodeID, Status: status, Attempt: attempt,
 		ReworkCount: node.ReworkCount, Provider: node.Provider, Model: node.Model, RecoveryState: node.RecoveryState,
-		ChildRunID: node.ChildRunID,
-		Usage:      node.Usage, ToolCalls: node.ToolCalls,
+		ChildRunID: node.ChildRunID, Approval: node.Approval,
+		Usage: node.Usage, ToolCalls: node.ToolCalls,
 		StartedAt: node.StartedAt, FinishedAt: node.FinishedAt,
 	}
 	if len(node.Error) > 160 {
@@ -1233,6 +1256,9 @@ func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error
 			if err := r.notifications.enqueueRunNotifications(tx, run, ev, i); err != nil {
 				return err
 			}
+			if err := r.assistant.recordRunCompletion(tx, run, ev, i); err != nil {
+				return err
+			}
 			if err := upsert(tx, "run_events", map[string]any{
 				"run_id": run.ID, "seq": i, "event_id": ev.ID, "node_id": ev.NodeID,
 				"type": ev.Type, "message": ev.Message, "payload": mustJSON(ev), "ts": timePtr(ev.Timestamp),
@@ -1354,6 +1380,9 @@ func (r *RunsRepo) DeleteRun(id string) error {
 			if inUse {
 				return fmt.Errorf("工作区仍有关联的 LOOP 运行：%w", ErrWorkspaceInUse)
 			}
+		}
+		if err := retireArtifactObjects(tx, id); err != nil {
+			return err
 		}
 		for _, table := range []string{"run_nodes", "run_events", "run_telemetry", "run_logs", "run_artifacts", "run_artifact_blob_chunks", "run_artifact_blobs", "run_evals", "run_workspace_checkpoint_chunks", "run_workspace_checkpoints"} {
 			if err := tx.Table(table).Where("run_id = ?", id).Delete(nil).Error; err != nil {

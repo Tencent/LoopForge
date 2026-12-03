@@ -391,6 +391,7 @@ type RejectRequest struct {
 	Expected *NodeDecisionExpectation `json:"expected,omitempty"`
 	NodeID   string                   `json:"nodeId"`
 	TargetID string                   `json:"targetId"`
+	EndRun   bool                     `json:"endRun,omitempty"`
 	Reason   string                   `json:"reason"`
 	Context  string                   `json:"context,omitempty"`
 }
