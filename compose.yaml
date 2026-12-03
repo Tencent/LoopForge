@@ -67,7 +67,7 @@ services:
     profiles: [platform]
     # Published release stack: never builds. Bump the pinned tag (here and in
     # AGENTFLOW_ISOLATED_IMAGE) with each release; source builds use compose.dev.yaml.
-    image: ${LOOPFORGE_IMAGE:-ghcr.io/goodloris/loopforge:0.10.0}
+    image: ${LOOPFORGE_IMAGE:-ghcr.io/goodloris/loopforge:0.11.0}
     ports:
       - "${LOOPFORGE_BIND:-0.0.0.0}:${AGENTFLOW_HTTP_PORT:-8090}:8080"
     extra_hosts:
@@ -110,6 +110,11 @@ services:
       # LOOPFORGE_PUBLIC_URL; chat links, notification links and the runners
       # page connect command use it instead of the browser's address.
       AGENTFLOW_PUBLIC_URL: ${AGENTFLOW_PUBLIC_URL:-${LOOPFORGE_PUBLIC_URL:-}}
+      # Personal knowledge connectors: the HTTPS origin for OAuth redirect URIs
+      # behind a proxy (empty uses the request's scheme and Host), and the key
+      # that encrypts connector credentials (empty uses AGENTFLOW_SESSION_SECRET).
+      LOOPFORGE_PUBLIC_BASE_URL: ${LOOPFORGE_PUBLIC_BASE_URL:-}
+      LOOPFORGE_KNOWLEDGE_SECRET_KEY: ${LOOPFORGE_KNOWLEDGE_SECRET_KEY:-}
       AGENTFLOW_BOT_WORKERS_ENABLED: ${AGENTFLOW_BOT_WORKERS_ENABLED:-true}
       AGENTFLOW_BOT_BODY_RETENTION_DAYS: ${AGENTFLOW_BOT_BODY_RETENTION_DAYS:-90}
       AGENTFLOW_BOT_RECORD_RETENTION_DAYS: ${AGENTFLOW_BOT_RECORD_RETENTION_DAYS:-180}
@@ -136,12 +141,16 @@ services:
       AGENTFLOW_DOCKER_SANDBOX_MEMORY_MIB: ${AGENTFLOW_DOCKER_SANDBOX_MEMORY_MIB:-}
       AGENTFLOW_DOCKER_SANDBOX_STORAGE_MIB: ${AGENTFLOW_DOCKER_SANDBOX_STORAGE_MIB:-}
       AGENTFLOW_DOCKER_SANDBOX_PIDS: ${AGENTFLOW_DOCKER_SANDBOX_PIDS:-}
-      AGENTFLOW_ISOLATED_IMAGE: ${LOOPFORGE_IMAGE:-ghcr.io/goodloris/loopforge:0.10.0}
+      AGENTFLOW_ISOLATED_IMAGE: ${LOOPFORGE_IMAGE:-ghcr.io/goodloris/loopforge:0.11.0}
       LOOPFORGE_OFFLINE: ${LOOPFORGE_OFFLINE:-0}
       LOOPFORGE_RELEASE_CHECK: ${LOOPFORGE_RELEASE_CHECK:-1}
       AGENTFLOW_BROWSER: ${AGENTFLOW_BROWSER:-}
       AGENTFLOW_BROWSER_IMAGE: ${AGENTFLOW_BROWSER_IMAGE:-}
       AGENTFLOW_WORKSPACE_IDLE_TIMEOUT: ${AGENTFLOW_WORKSPACE_IDLE_TIMEOUT:-1h}
+      # Stop a LOOP node executor after this long without any output (Go
+      # duration such as 1h; empty is 30m, 0 disables). Execution machines read
+      # their own environment.
+      AGENTFLOW_SOP_NODE_STALL_TIMEOUT: ${AGENTFLOW_SOP_NODE_STALL_TIMEOUT:-}
       HOME: ${LOOPFORGE_DATA_DIR:?Run scripts/configure.sh first}/home
       AGENTFLOW_RUNNER_BINARY: /app/bin/agentflow-runner-{os}-{arch}
       AGENTFLOW_GATE_MCP_BINARY: /app/bin/agentflow-gate-mcp-{os}-{arch}
