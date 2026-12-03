@@ -265,7 +265,7 @@ func issueStatusFromLatestTask(issue domain.Issue, taskStatus string) string {
 		return "done"
 	}
 	switch taskStatus {
-	case "running":
+	case "running", "queued", "dispatched":
 		return "in_progress"
 	case "completed":
 		if issue.Status == "done" {

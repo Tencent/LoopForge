@@ -51,8 +51,9 @@ test('a re-dispatched requirement shows 进行中 while the new lane runs', asyn
   assert.equal(dispatched.status, 'in_progress', 'dispatch must mark the requirement 进行中 immediately');
   assert.equal(dispatched.latestTaskId, second.id, 'the requirement must point at the new lane');
 
-  // The two-second task sync must keep the newest lane, not fall back to the
-  // first lane's task because of an ID tie-break.
+  // The periodic sync must keep the active lane through the whole run. Both
+  // lanes of a re-dispatch settle in the same millisecond, and the old
+  // ID-text tie-break handed the requirement back to the first lane.
   const stable = await waitFor('issue stays in_progress through sync', async () => {
     await new Promise(r => setTimeout(r, 2500));
     const now = await detailOf(issue.id);

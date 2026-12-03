@@ -1130,16 +1130,21 @@ func isScriptNode(node domain.WorkflowNode) bool {
 	return node.Type == "script" || node.Type == "command"
 }
 
+// markRunRelationsRunning brings a run's requirement and task back to running.
+// The requirement keeps pointing at its newest lane: a lane that merely
+// resumes must not take the link back from a newer one dispatched since.
 func markRunRelationsRunning(st *repo.Store, r domain.Run) {
 	if issueID := r.ExecutionContext.IssueID; issueID != "" {
-		if issue, found := st.Issue(issueID); found && issue.Status != "done" && issue.Status != "closed" && issue.Status != "in_progress" {
-			issue.Status = "in_progress"
-			issue.UpdatedAt = time.Now().UTC()
-			_ = st.PutIssue(issue)
+		if issue, found := st.Issue(issueID); found && issue.Status != "done" && issue.Status != "closed" {
+			if issue.Status != "in_progress" || issue.LatestTaskID == "" {
+				issue.Status = "in_progress"
+				issue.UpdatedAt = time.Now().UTC()
+				_ = st.PutIssue(issue)
+			}
 		}
 	}
 	if taskID := r.ExecutionContext.TaskID; taskID != "" {
-		if task, found := st.Task(taskID); found {
+		if task, found := st.Task(taskID); found && task.Status != "running" {
 			task.Status = "running"
 			task.UpdatedAt = time.Now().UTC()
 			_ = st.PutTask(task)

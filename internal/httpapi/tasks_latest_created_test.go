@@ -71,3 +71,15 @@ func TestSyncTasksRestoresInProgressForNewerLane(t *testing.T) {
 		t.Fatalf("issue = %q/%q, want task-primary-new/in_progress", issue.LatestTaskID, issue.Status)
 	}
 }
+
+// A lane queued behind the executor limit has its task but its run has not
+// started; the requirement must already show 进行中 instead of the status of
+// the settled lane it ran before.
+func TestQueuedLaneKeepsRequirementInProgress(t *testing.T) {
+	if got := issueStatusFromLatestTask(domain.Issue{Status: "done"}, "queued"); got != "in_progress" {
+		t.Fatalf("queued lane status = %q, want in_progress", got)
+	}
+	if got := issueStatusFromLatestTask(domain.Issue{Status: "todo"}, "dispatched"); got != "in_progress" {
+		t.Fatalf("dispatched lane status = %q, want in_progress", got)
+	}
+}
