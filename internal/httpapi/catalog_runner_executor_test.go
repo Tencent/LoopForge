@@ -93,24 +93,31 @@ func TestCatalogRunnerBindingsRequireEnabledCLI(t *testing.T) {
 	preview.Preview.ExecutorID = "codex"
 	saveWorkflow(&preview)
 
-	// Saving the role re-checks the LOOPs that use it.
-	other := domain.WorkflowDefinition{
+	// A role edit checks only the role; the LOOPs using it are checked when
+	// they are saved or started.
+	pinned := domain.WorkflowDefinition{
 		ID: "cli-workflow-2", Name: "Pinned LOOP", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
 		Nodes: []domain.WorkflowNode{
 			{ID: "dev", Name: "Develop", Type: "agent", AgentID: role.ID},
 			{ID: "check", Name: "Check", Type: "script", Script: "true", ExecutionRunnerID: codexOnly.ID},
 		},
 	}
-	saveWorkflow(&other)
-	role.ExecutionRunnerID = otherCodex.ID
-	if body := put("/api/agents", role, http.StatusBadRequest); !strings.Contains(body, "Pinned LOOP") || !strings.Contains(body, "绑定了不同的执行机器") {
-		t.Fatalf("role edit conflicting with a LOOP = %s", body)
+	saveWorkflow(&pinned)
+	role.ExecutionRunnerID, role.ExecutorID = "", "claude"
+	put("/api/agents", role, http.StatusOK)
+	if body := put("/api/workflows", pinned, http.StatusBadRequest); !strings.Contains(body, "Pinned LOOP / Develop") || !strings.Contains(body, "未启用该 CLI") {
+		t.Fatalf("saving a LOOP whose role CLI the machine lacks = %s", body)
 	}
-	role.ExecutionRunnerID = ""
-	role.ExecutorID = "claude"
-	if body := put("/api/agents", role, http.StatusBadRequest); !strings.Contains(body, "Pinned LOOP") || !strings.Contains(body, "未启用该 CLI") {
-		t.Fatalf("role CLI change on a pinned LOOP = %s", body)
+
+	// Archiving does not run the LOOP, so it is allowed; restoring re-checks.
+	pinned.Status = "archived"
+	saveWorkflow(&pinned)
+	pinned.Status = "draft"
+	if body := put("/api/workflows", pinned, http.StatusBadRequest); !strings.Contains(body, "未启用该 CLI") {
+		t.Fatalf("restoring an incompatible LOOP = %s", body)
 	}
+	role.ExecutorID = "codex"
+	put("/api/agents", role, http.StatusOK)
 
 	// A step's own CLI applies when its role names none, as at run time.
 	plain := domain.AgentDefinition{ID: "cli-plain-role", Name: "Plain role", ProjectID: project.ID, Prompt: "x"}
@@ -126,10 +133,20 @@ func TestCatalogRunnerBindingsRequireEnabledCLI(t *testing.T) {
 	nodeCLI.Nodes[0].AgentID = role.ID
 	saveWorkflow(&nodeCLI)
 
-	// Saving a nested LOOP re-checks the project's LOOPs that run it.
+	// Older clients omit projectId on update; the stored project still applies.
+	nodeCLI.ProjectID = ""
+	nodeCLI.Nodes[0].AgentID = plain.ID
+	if body := put("/api/workflows", nodeCLI, http.StatusBadRequest); !strings.Contains(body, "未启用该 CLI") {
+		t.Fatalf("update without projectId skipped the check = %s", body)
+	}
+	nodeCLI.ProjectID = project.ID
+
+	// Saving a LOOP checks the visible nested LOOPs that share its machine.
+	claudeRole := domain.AgentDefinition{ID: "cli-claude-step", Name: "Claude step", ProjectID: project.ID, ExecutorID: "claude", Prompt: "x"}
+	put("/api/agents", claudeRole, http.StatusOK)
 	child := domain.WorkflowDefinition{
 		ID: "cli-child", Name: "Child LOOP", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
-		Nodes: []domain.WorkflowNode{{ID: "lint", Name: "Lint", Type: "script", Script: "true"}},
+		Nodes: []domain.WorkflowNode{{ID: "review", Name: "Review", Type: "agent", AgentID: claudeRole.ID}},
 	}
 	saveWorkflow(&child)
 	parent := domain.WorkflowDefinition{
@@ -140,36 +157,8 @@ func TestCatalogRunnerBindingsRequireEnabledCLI(t *testing.T) {
 		},
 		Edges: []domain.WorkflowEdge{{Source: "build", Target: "child"}},
 	}
-	saveWorkflow(&parent)
-	child.Nodes[0].ExecutionRunnerID = otherCodex.ID
-	if body := put("/api/workflows", child, http.StatusBadRequest); !strings.Contains(body, "Parent LOOP") || !strings.Contains(body, "绑定了不同的执行机器") {
-		t.Fatalf("nested LOOP rebinding that breaks its parent = %s", body)
-	}
-	child.Nodes[0].ExecutionRunnerID = codexOnly.ID
-	saveWorkflow(&child)
-
-	// An existing problem in a LOOP does not hide a new one.
-	mixed := machine("cli-mixed", "Mixed box", "codex", "claude-code")
-	claudeRole := domain.AgentDefinition{ID: "cli-claude-step", Name: "Claude step", ProjectID: project.ID, ExecutorID: "claude", Prompt: "x"}
-	codexRole := domain.AgentDefinition{ID: "cli-codex-step", Name: "Codex step", ProjectID: project.ID, ExecutorID: "codex", Prompt: "x"}
-	put("/api/agents", claudeRole, http.StatusOK)
-	put("/api/agents", codexRole, http.StatusOK)
-	mixedLoop := domain.WorkflowDefinition{
-		ID: "cli-mixed-loop", Name: "Mixed LOOP", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
-		Nodes: []domain.WorkflowNode{
-			{ID: "setup", Name: "Setup", Type: "script", Script: "true", ExecutionRunnerID: mixed.ID},
-			{ID: "claude", Name: "Claude", Type: "agent", AgentID: claudeRole.ID},
-			{ID: "codex", Name: "Codex", Type: "agent", AgentID: codexRole.ID},
-		},
-	}
-	saveWorkflow(&mixedLoop)
-	mixed.Runtimes = mixed.Runtimes[:1]
-	if err := f.s.PutRunner(mixed); err != nil {
-		t.Fatal(err)
-	}
-	codexRole.ExecutorID = "cursor"
-	if body := put("/api/agents", codexRole, http.StatusBadRequest); !strings.Contains(body, "Mixed LOOP") || !strings.Contains(body, "Cursor") {
-		t.Fatalf("role edit adding a missing CLI next to an existing one = %s", body)
+	if body := put("/api/workflows", parent, http.StatusBadRequest); !strings.Contains(body, "Child LOOP / Review") {
+		t.Fatalf("parent whose nested LOOP lacks a CLI on its machine = %s", body)
 	}
 
 	// A nested LOOP the project cannot see is neither checked nor described.

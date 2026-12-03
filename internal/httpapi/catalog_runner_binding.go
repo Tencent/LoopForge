@@ -31,6 +31,12 @@ func (h *catalogHandlers) validateWorkflowRunnerBindings(c *gin.Context, wf doma
 	if _, generic := h.repo.GenericTemplateByWorkflow(wf.ID); generic {
 		wf.Generic = true
 	}
+	// Older clients omit projectId on update; the save keeps the stored project.
+	if strings.TrimSpace(wf.ProjectID) == "" {
+		if previous, exists := h.repo.Workflow(wf.ID); exists {
+			wf.ProjectID = previous.ProjectID
+		}
+	}
 	if err := domain.ValidateWorkflowRunnerBindings(wf); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return false
@@ -46,7 +52,8 @@ func (h *catalogHandlers) validateWorkflowRunnerBindings(c *gin.Context, wf doma
 		}
 		checked[runnerID] = true
 	}
-	if h.engine != nil && !wf.Generic {
+	// An archived LOOP does not run; restoring it saves again and re-checks.
+	if h.engine != nil && !wf.Generic && wf.Status != "archived" {
 		if err := h.engine.ValidateWorkflowRunnerBinding(wf); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return false
@@ -55,8 +62,7 @@ func (h *catalogHandlers) validateWorkflowRunnerBindings(c *gin.Context, wf doma
 	return true
 }
 
-// validateRoleRunnerBinding rejects a role edit whose machine lacks the role's
-// CLI, or that makes a project LOOP bind two machines.
+// validateRoleRunnerBinding rejects a role whose own machine lacks its CLI.
 func (h *catalogHandlers) validateRoleRunnerBinding(c *gin.Context, role domain.AgentDefinition) bool {
 	if h.engine == nil {
 		return true
