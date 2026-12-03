@@ -59,6 +59,11 @@ type Engine struct {
 	// work branch. Nil (local/dev) falls back to MR links in run artifacts.
 	FindBranchMR func(projectID, sourceBranch string) (domain.DeliveryMR, bool, error)
 
+	// FindBranchMRAsRun is FindBranchMR for a succeeded run's delivery: it may
+	// authenticate with the run requester's Git credential when the project
+	// binding has none (GitHub). Nil falls back to FindBranchMR.
+	FindBranchMRAsRun func(repository domain.Repository, sourceBranch string, runUserID int64) (domain.DeliveryMR, bool, error)
+
 	// FindBranchMRsInto lists the MRs from a work branch into one target
 	// branch with their head commits, for mode=mr gates. Nil cannot verify.
 	FindBranchMRsInto func(domain.BranchMRQuery) ([]domain.DeliveryMR, error)
