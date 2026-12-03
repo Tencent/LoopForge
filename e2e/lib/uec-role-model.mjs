@@ -14,6 +14,8 @@ export const roleModelProvider = executor => providers.get(executor);
 const validModelID = value => typeof value === 'string' &&
   /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,255}$/.test(value) &&
   !/^(default|mock|auto|unknown|none|null)$/i.test(value);
+// runners.go prefixes randomID(), whose RawURLEncoding permits '-' and '_'.
+const validRunnerID = value => typeof value==='string' && /^runner-[A-Za-z0-9_-]+$/.test(value);
 
 export function roleModelTargetAllowed(cfg, env = process.env) {
   if (env.AGENTFLOW_E2E_UEC_ROLE_MODEL !== '1' ||
@@ -22,7 +24,7 @@ export function roleModelTargetAllowed(cfg, env = process.env) {
       !env.AGENTFLOW_E2E_BASE ||
       cfg.model !== true || cfg.keep || env.AGENTFLOW_E2E_ALLOW_PROD === '1' ||
       !roleModelProvider(cfg.executor) || cfg.executor !== env.AGENTFLOW_E2E_EXECUTOR ||
-      !/^runner-[A-Za-z0-9-]+$/.test(cfg.runnerID ?? '') || cfg.runnerID!==env.AGENTFLOW_E2E_UEC_RUNNER_ID ||
+      !validRunnerID(cfg.runnerID) || cfg.runnerID!==env.AGENTFLOW_E2E_UEC_RUNNER_ID ||
       !validModelID(cfg.modelID) ||
       cfg.modelID !== env.AGENTFLOW_E2E_MODEL_ID) return false;
   try {
@@ -45,7 +47,7 @@ export function roleModelSandboxAllowed(sandbox, cfg) {
 // Only an explicitly pinned project Runner on the disposable test host is
 // eligible. Auto/platform/cloud-pool routing can move a run to another host.
 export function roleModelRunnerAllowed(defaults,cfg) {
-  return typeof cfg.runnerID==='string' && /^runner-[A-Za-z0-9-]+$/.test(cfg.runnerID) &&
+  return validRunnerID(cfg.runnerID) &&
     defaults?.runnerId===cfg.runnerID && defaults.projectRunnerId===cfg.runnerID &&
     (defaults.projectRunnerMode ?? '')==='' && defaults.online===true &&
     defaults.cloudPool?.configured===false && defaults.runner?.id===cfg.runnerID &&
@@ -84,8 +86,7 @@ const sandboxSnapshot = run => run?.workflowSnapshot?.sandboxSnapshot;
 function executionIdentity(run, cfg) {
   const ctx=run?.executionContext;
   if (ctx?.projectId!==cfg.projectId || ctx.executionPool) return null;
-  if (ctx.executionMode==='runner' && typeof cfg.runnerID==='string' &&
-      /^runner-[A-Za-z0-9-]+$/.test(cfg.runnerID) && ctx.executionRunnerId===cfg.runnerID)
+  if (ctx.executionMode==='runner' && validRunnerID(cfg.runnerID) && ctx.executionRunnerId===cfg.runnerID)
     return ['runner',ctx.executionRunnerId];
   return null;
 }

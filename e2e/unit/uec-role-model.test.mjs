@@ -332,3 +332,60 @@ test('isolation stops immediately for an existing host canary or dangling link',
     assert.ok(!probe().stdout.includes(marker));
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
+
+// randomID() generates 12 random bytes encoded with RawURLEncoding, whose
+// alphabet includes both '-' and '_'. Exercise all three independent guards.
+const base64urlRunnerID = 'runner-Ab_cd-Ef01234567';
+const runnerSelection = runnerID => ({
+  ...cfg, modelSandbox:isolationSandbox.id, runnerID,
+});
+const runnerDefaults = runnerID => ({
+  runnerId:runnerID, projectRunnerId:runnerID, projectRunnerMode:'',
+  online:true, cloudPool:{configured:false}, runner:{id:runnerID,ownerUserId:900001,status:'online'},
+});
+const runnerProbe = runnerID => {
+  const probe = fixtureProbe(runnerSelection(runnerID));
+  probe.run.executionContext.executionRunnerId=runnerID;
+  return probe;
+};
+
+test('target guard accepts a pinned Base64URL Runner ID containing an underscore',()=>{
+  const selected=runnerSelection(base64urlRunnerID);
+  const selectedEnv={...env,AGENTFLOW_E2E_UEC_RUNNER_ID:base64urlRunnerID};
+  assert.equal(roleModel.roleModelTargetAllowed(selected,selectedEnv),true);
+  assert.equal(roleModel.roleModelTargetAllowed(selected,env),false,'environment must pin the same Runner');
+  assert.equal(roleModel.roleModelTargetAllowed({...selected,base:'https://production.example.test'},selectedEnv),false);
+});
+
+test('routing guard accepts an underscore only on the exact owned online project Runner',()=>{
+  const selected=runnerSelection(base64urlRunnerID);
+  const defaults=runnerDefaults(base64urlRunnerID);
+  assert.equal(roleModel.roleModelRunnerAllowed(defaults,selected),true);
+  for(const change of [
+    {runnerId:'runner-other'}, {projectRunnerId:'runner-other'}, {projectRunnerMode:'auto'},
+    {projectRunnerMode:'platform'}, {online:false}, {cloudPool:{configured:true}},
+    {runner:{...defaults.runner,id:'runner-other'}}, {runner:{...defaults.runner,ownerUserId:1}},
+    {runner:{...defaults.runner,status:'offline'}},
+  ]) assert.equal(roleModel.roleModelRunnerAllowed({...defaults,...change},selected),false,JSON.stringify(change));
+});
+
+test('isolation proof recognizes the same Base64URL Runner without accepting alternate execution identities',()=>{
+  const selected=runnerSelection(base64urlRunnerID);
+  const proof=runnerProbe(base64urlRunnerID);
+  assert.deepEqual(roleModel.validateRoleModelIsolationProbe(proof),[]);
+  assert.equal(roleModel.roleModelIsolationMatches(proof.run,proof.run,selected),true);
+  for(const change of [
+    {executionRunnerId:'runner-other'}, {executionMode:'cloud'}, {executionPool:'cloud'}, {projectId:'foreign'},
+  ]) assert.equal(roleModel.roleModelIsolationMatches(proof.run,
+    {...proof.run,executionContext:{...proof.run.executionContext,...change}},selected),false,JSON.stringify(change));
+});
+
+test('all Runner guards continue rejecting non-Base64URL identifiers',()=>{
+  for(const runnerID of ['runner-', 'other-A_b','runner-a/b','runner-a+b','runner-a=b','runner-a.b','runner-a b','runner-a\n','runner-a%5Fb']){
+    const selected=runnerSelection(runnerID);
+    assert.equal(roleModel.roleModelTargetAllowed(selected,{...env,AGENTFLOW_E2E_UEC_RUNNER_ID:runnerID}),false,runnerID);
+    assert.equal(roleModel.roleModelRunnerAllowed(runnerDefaults(runnerID),selected),false,runnerID);
+    const proof=runnerProbe(runnerID);
+    assert.notEqual(roleModel.validateRoleModelIsolationProbe(proof).length,0,runnerID);
+  }
+});

@@ -15,6 +15,7 @@ import {cfg} from '../lib/env.mjs';
 import {createWorkflow, script, agentNode, startRun} from '../lib/fixtures.mjs';
 import {exportDraftCatalog} from '../lib/uec-draft.mjs';
 import {roleModelTargetAllowed, roleModelProvider, roleModelProjectAllowed, roleModelCleanupMatches, roleModelBoundary, roleModelEvidenceSummary, validateRoleModelEvidence, roleModelSandboxAllowed, roleModelRunnerAllowed, roleModelIsolationScript, validateRoleModelIsolationProbe} from '../lib/uec-role-model.mjs';
+import {summarizeRoleSmokeRecord} from '../lib/uec-role-smoke-diagnostics.mjs';
 import {validateImportedRoleContracts} from '../../catalog/universal-engineering-v1/reviews/role-contract.mjs';
 import {validateMatrix} from '../../catalog/universal-engineering-v1/reviews/matrix-integrity.mjs';
 const catalogRoot = fileURLToPath(new URL('../../catalog/universal-engineering-v1/', import.meta.url));
@@ -232,7 +233,18 @@ test('Universal Engineering actual role model smoke (not certification)', {
       const validationErrors=[...captureErrors,...validateRoleModelEvidence(evidence)];
       // Log sanitized evidence before the strict assertion and cleanup even
       // for a rejected, paused, failed or unverified execution.
-      console.log(JSON.stringify(roleModelEvidenceSummary({...evidence,caseId:normal.id,validationErrors})));
+      const summary=roleModelEvidenceSummary({...evidence,caseId:normal.id,validationErrors});
+      console.log(JSON.stringify(summary));
+      // Keep a second bounded record for diagnostic collectors on PASS and FAIL.
+      // It contains neither arbitrary provider messages nor artifact names/bodies.
+      // Its existence is not a certification verdict or a substitute for the assertion.
+      const diagnostic=summarizeRoleSmokeRecord(summary,{
+        roleId:role.id,caseId:normal.id,provider:evidence.expectedProvider,model:cfg.modelID,
+      },started.id);
+      console.log(JSON.stringify({
+        scope:'role-smoke-record-diagnostic-not-certification',
+        summaryState:diagnostic?'captured':'rejected',summary:diagnostic,certified:false,
+      }));
       assert.deepEqual(validationErrors,[],role.id);
       passed++;
     }
