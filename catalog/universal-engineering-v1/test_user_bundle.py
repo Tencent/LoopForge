@@ -160,6 +160,34 @@ class UserBundleTests(unittest.TestCase):
                     self.build()
                 self.assertFalse(self.output.exists())
 
+    def test_ambiguous_root_frontmatter_keys_rejected(self):
+        self.setup_package()
+        for i, injected in enumerate((
+            b'"name": changed',
+            b"'name': changed",
+            b'? name\n: changed',
+            b'"n\\u0061me": changed',
+            b'<<: {name: changed}',
+            b'description: Duplicate description',
+            b'  continued',
+        )):
+            with self.subTest(injected=injected):
+                self.output = self.base / f'output-{i}'
+                self.overlay(TRANS.replace(b'name: sample', b'name: sample\n'+injected))
+                with self.assertRaisesRegex(ValueError, 'frontmatter'):
+                    self.build()
+                self.assertFalse(self.output.exists())
+
+    def test_legacy_malformed_description_keeps_canonical_identity(self):
+        # Some supplied SKILL.md files contain invalid YAML scalar quoting;
+        # the identity gate checks canonical root keys, not arbitrary values.
+        source = BODY.replace(b'description: Sample', b'description: "Trigger on "open a web page"."')
+        self.setup_package(source_body=source)
+        translated = source.replace(b'# English', '# Tiếng Việt'.encode())
+        self.overlay(translated, originalSha256=sha(source))
+        result = self.build()
+        self.assertEqual(result['candidates'][0]['edition'], 'localized')
+
     def test_missing_overlay_and_existing_output_rejected(self):
         self.setup_package()
         self.overlay()

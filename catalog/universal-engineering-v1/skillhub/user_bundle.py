@@ -25,7 +25,7 @@ MAX_SKILLS = 100
 ID = re.compile(r'^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$')
 HASH = re.compile(r'^[0-9a-f]{64}$')
 FENCE = re.compile(rb'^[ \t]*(`{3,}|~{3,})([^\r\n]*)')
-NAME = re.compile(r'^name:\s*([^\r\n]+)$', re.MULTILINE)
+ROOT_KEY = re.compile(r'([A-Za-z][A-Za-z0-9_-]*):(?:[ \t]+(.*))?')
 POLICY = 'Private review only. The exporter performs no import; manual import is permitted only in a disposable private staging project with no Runner or credentials. Do not run, bind, share, publish, seed, activate or certify. Source-only entries are not localized.'
 
 
@@ -154,10 +154,34 @@ def skill_name(body):
     frontmatter = re.match(r'\A---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\Z)', doc, re.DOTALL)
     if not frontmatter:
         raise ValueError('missing SKILL.md frontmatter identity')
-    names = NAME.findall(frontmatter[1])
-    if len(names) != 1:
-        raise ValueError('ambiguous SKILL.md identity')
-    return names[0].strip().strip("'\"")
+    # Recognize only the canonical column-zero plain-key mapping used by
+    # this pinned bundle. Reject alternate root key syntax (quoted, explicit,
+    # merge, aliases, tags, etc.) and duplicate keys. This is deliberately
+    # not a general YAML validator: legacy non-identity scalar values can be
+    # malformed and are preserved for offline review, not runtime approval.
+    fields = {}
+    key = None
+    for line in frontmatter[1].splitlines():
+        if not line.strip() or line.lstrip(' \t').startswith('#'):
+            continue
+        if line.startswith((' ', '\t')):
+            # A scalar continuation could change the effective YAML name.
+            if key is None or key == 'name':
+                raise ValueError('ambiguous SKILL.md frontmatter identity')
+            continue
+        match = ROOT_KEY.fullmatch(line)
+        if not match:
+            raise ValueError('unsupported SKILL.md frontmatter root key')
+        key, value = match.groups()
+        if key in fields:
+            raise ValueError('duplicate SKILL.md frontmatter root key')
+        fields[key] = value
+    name = (fields.get('name') or '').strip()
+    if name[:1] in ("'", '"') and len(name) >= 2 and name[-1] == name[0]:
+        name = name[1:-1]
+    if not ID.fullmatch(name):
+        raise ValueError('invalid SKILL.md frontmatter identity')
+    return name
 
 
 def fenced_blocks(body):
