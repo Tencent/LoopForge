@@ -1,23 +1,28 @@
 package runtime
 
 import (
+	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/managedcli"
 )
 
 // Agent CLIs beyond CodeBuddy / Codex / Claude Code. Each one runs with the
-// responsible user's own key from 个人配置 inside a private HOME that also
-// holds the CLI's MCP and model configuration, so neither the host login nor
-// the host configuration leaks into a run.
+// responsible user's credential inside a private HOME that also holds MCP
+// and model configuration. Antigravity may explicitly reuse the machine
+// owner's account login; other agent CLIs use a key from 个人配置.
 const (
 	AgentCLIOpenCode    = "opencode"
 	AgentCLICursor      = "cursor"
@@ -80,27 +85,32 @@ func agentCLIModelOptional(kind, baseURL string) bool {
 type AgentCLIOptions struct {
 	ApprovalCommand string
 	Model           string
-	// Effort is the reasoning effort chosen for Model; Cursor resolves the
-	// pair to one model ID with the owner's catalog.
+	// Effort is the reasoning effort chosen for Model.
 	Effort string
 	// SystemPromptFile is the system prompt path as the process sees it
 	// (relative paths resolve against the working directory).
 	SystemPromptFile string
+	// PromptFile supplies Kimi's user turn through its UserPromptSubmit hook.
+	PromptFile string `json:",omitempty"`
 	// ReadOnly is AgentCLICommandOptions.Chat.
 	ReadOnly bool
+	// ImageInput enables multimodal serialization for custom providers.
+	ImageInput bool `json:",omitempty"`
 }
 
 // agentCLIKeyEnv holds the user's key for CLIs whose configuration names
 // the variable instead of the secret.
 const agentCLIKeyEnv = "AGENTFLOW_CLI_API_KEY"
+const kimiThinkingEffortEnv = "KIMI_MODEL_THINKING_EFFORT"
 
 // agentCLIHostEnv is cleared for every child: these variables would select
 // the host's own login, key, gateway or configuration directory.
 var agentCLIHostEnv = append([]string{
 	agentCLIKeyEnv, "CURSOR_API_KEY", "CURSOR_AUTH_TOKEN", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GEMINI_BASE_URL", "GEMINI_BASE_URL",
+	"AGY_ADC_AUTH", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_GENAI_USE_VERTEXAI", "GEMINI_HOME", "AGY_ACP_FORCE_FILE_STORAGE",
 	"AGY_LLM_GATEWAY_URL", "AGY_LLM_GATEWAY_API_KEY", "AGY_LLM_GATEWAY_WIRE_PROTOCOL", "AGY_LLM_GATEWAY_MODELS",
 	"DEEPSEEK_API_KEY", "DSH_HOME", "MOONSHOT_API_KEY", "KIMI_API_KEY", "KIMI_BASE_URL", "KIMI_CODE_HOME",
-	"KIMI_MODEL_NAME", "KIMI_MODEL_API_KEY", "KIMI_MODEL_BASE_URL", "KIMI_MODEL_PROVIDER_TYPE",
+	"KIMI_MODEL_NAME", "KIMI_MODEL_API_KEY", "KIMI_MODEL_BASE_URL", "KIMI_MODEL_PROVIDER_TYPE", kimiThinkingEffortEnv,
 	"OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_DIR", "PI_CODING_AGENT_DIR",
 	"ZCODE_DATA_BASE_DIR", zcodePersonalFileEnv,
 }, zcodeHostEnv...)
@@ -174,6 +184,14 @@ func WriteAgentCLIMCPConfig(kind string, home AgentCLIHome, entries map[string]a
 				}
 			}
 			servers[id] = server
+		}
+		if kind == AgentCLIKimi {
+			// Kimi gives up on an MCP call after 60s by default; the gateway
+			// may wait up to 9 minutes for a write approval. A per-server
+			// toolTimeoutMs wins over KIMI_MCP_TOOL_TIMEOUT_MS and config.toml.
+			if server, ok := servers[id].(map[string]any); ok {
+				server["toolTimeoutMs"] = 600000
+			}
 		}
 	}
 	var document any
@@ -367,6 +385,14 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 	if key == "" {
 		return nil, nil, fmt.Errorf("需求责任人未配置 %s API Key，请在个人配置中配置", AgentCLILabel(kind))
 	}
+	if kind == AgentCLIAntigravity {
+		// A crashed account-login invocation may leave a credential copy.
+		// API-key execution must not retain or inherit that account.
+		login, _ := runnerLoginSpec(kind)
+		if _, _, err := prepareRunnerLogin(home, login, false); err != nil {
+			return nil, nil, err
+		}
+	}
 	baseURL := strings.TrimRight(strings.TrimSpace(cred.BaseURL), "/")
 	protocol := AgentCLIProtocol(kind, cred.Protocol)
 	if baseURL == "" && AgentCLINeedsBaseURL(kind, protocol) {
@@ -377,7 +403,10 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 		return nil, nil, fmt.Errorf("%s 需要指定模型", AgentCLILabel(kind))
 	}
 	homeEnv = filepath.ToSlash(homeEnv)
-	env := map[string]string{}
+	env := managedcli.AutoUpdateEnvironment(kind)
+	if env == nil {
+		env = map[string]string{}
+	}
 	switch kind {
 	case AgentCLIOpenCode:
 		npm := map[string]string{AgentCLIProtocolChat: "@ai-sdk/openai-compatible", AgentCLIProtocolResponses: "@ai-sdk/openai", AgentCLIProtocolMessages: "@ai-sdk/anthropic"}[protocol]
@@ -386,12 +415,23 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 			// Base URLs follow the Claude Code convention; the AI SDK wants /v1.
 			endpoint += "/v1"
 		}
+		modelConfig := map[string]any{"name": model}
+		if options.ImageInput {
+			modelConfig["attachment"] = true
+			modelConfig["modalities"] = map[string][]string{"input": {"text", "image"}, "output": {"text"}}
+		}
+		if outputLimit, ok := zhipuFlashOutputLimit(baseURL, protocol, model); ok {
+			// OpenCode defaults to 32000 max output tokens. The official Zhipu
+			// endpoint rejects a request above the model's own limit with a
+			// gateway 400, so tell OpenCode both the context and the limit.
+			modelConfig["limit"] = map[string]any{"context": zhipuFlashContext, "output": outputLimit}
+		}
 		config := map[string]any{
 			"provider": map[string]any{"agentflow": map[string]any{
 				"npm":     npm,
 				"name":    "AgentFlow",
 				"options": map[string]any{"baseURL": endpoint, "apiKey": "{env:" + agentCLIKeyEnv + "}"},
-				"models":  map[string]any{model: map[string]any{"name": model}},
+				"models":  map[string]any{model: modelConfig},
 			}},
 			"model":      "agentflow/" + model,
 			"autoupdate": false,
@@ -403,7 +443,6 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 		content, _ := json.Marshal(config)
 		env[agentCLIKeyEnv] = key
 		env["OPENCODE_CONFIG_CONTENT"] = string(content)
-		env["OPENCODE_DISABLE_AUTOUPDATE"] = "1"
 	case AgentCLICursor:
 		env["CURSOR_API_KEY"] = key
 		if model != "" {
@@ -445,11 +484,41 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 		}
 		lines = append(lines, "api_key_env = "+strconv.Quote(agentCLIKeyEnv), "",
 			"[models.agentflow]", `provider = "agentflow"`, "model = "+strconv.Quote(model),
-			"max_context_size = 262144", `capabilities = ["thinking", "tool_use"]`, "")
+			"max_context_size = 262144")
+		effort := strings.TrimSpace(options.Effort)
+		if err := domain.ValidateAgentEffort(effort, kind); err != nil {
+			return nil, nil, err
+		}
+		if effort != "" {
+			if baseURL != "" {
+				return nil, nil, fmt.Errorf("%s 的第三方网关使用默认思考强度", AgentCLILabel(kind))
+			}
+			// Kimi's native provider applies this override on every turn,
+			// including resumes, without changing the session's saved default.
+			nativeEffort := effort
+			switch effort {
+			case "none":
+				nativeEffort = "off"
+			case "thinking":
+				nativeEffort = "on"
+			}
+			env[kimiThinkingEffortEnv] = nativeEffort
+		}
+		capabilities := `["thinking", "tool_use"]`
+		if options.ImageInput {
+			capabilities = `["thinking", "tool_use", "image_in"]`
+		}
+		lines = append(lines, "capabilities = "+capabilities, "")
 		if hook := options.ApprovalCommand; hook != "" {
 			// Kimi validates 1–600 seconds and allows the tool on timeout; the
 			// hook's own retry budget ends well before that.
 			lines = append(lines, "[[hooks]]", `event = "PreToolUse"`, "command = "+strconv.Quote(hook), "timeout = 600", "")
+		}
+		if path := options.PromptFile; path != "" {
+			// ACP's Kimi server creates sessions with a default profile. The
+			// print-mode hook adds user input while retaining --agent-file.
+			load := `{ printf '%s\n' '<user_request>'; cat -- ` + shellSingleQuote(path) + ` && printf '\n%s\n' '</user_request>'; } || exit 2`
+			lines = append(lines, "[[hooks]]", `event = "UserPromptSubmit"`, "command = "+strconv.Quote(load), "timeout = 10", "")
 		}
 		if err := writeAgentCLIFile(home, ".kimi-code/config.toml", []byte(strings.Join(lines, "\n"))); err != nil {
 			return nil, nil, err
@@ -459,9 +528,13 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 		env["KIMI_DISABLE_TELEMETRY"] = "1"
 	case AgentCLIPi:
 		api := agentCLIPiAPI(protocol)
+		modelConfig := map[string]any{"id": model, "reasoning": true}
+		if options.ImageInput {
+			modelConfig["input"] = []string{"text", "image"}
+		}
 		models, _ := json.MarshalIndent(map[string]any{"providers": map[string]any{"agentflow": map[string]any{
 			"baseUrl": baseURL, "api": api, "apiKey": "$" + agentCLIKeyEnv,
-			"models": []map[string]any{{"id": model, "reasoning": true}},
+			"models": []map[string]any{modelConfig},
 		}}}, "", "  ")
 		if err := writeAgentCLIFile(home, ".pi/agent/models.json", models); err != nil {
 			return nil, nil, err
@@ -469,9 +542,9 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 		env[agentCLIKeyEnv] = key
 		env["PI_CODING_AGENT_DIR"] = homeEnv + "/.pi/agent"
 	case AgentCLIDeepSeek:
-		return applyDeepSeekCredential(home, homeEnv, key, baseURL, protocol, model, argv)
+		return applyDeepSeekCredential(home, homeEnv, key, baseURL, protocol, model, strings.TrimSpace(options.Effort), options.ImageInput, argv)
 	case AgentCLIZCode:
-		return applyZCodeCredential(home, homeEnv, key, baseURL, protocol, model, argv)
+		return applyZCodeCredential(home, homeEnv, key, baseURL, protocol, model, strings.TrimSpace(options.Effort), argv)
 	default:
 		return nil, nil, fmt.Errorf("unknown agent CLI %q", kind)
 	}
@@ -484,26 +557,136 @@ func agentCLIPiAPI(protocol string) string {
 	return map[string]string{AgentCLIProtocolChat: "openai-completions", AgentCLIProtocolResponses: "openai-responses", AgentCLIProtocolMessages: "anthropic-messages"}[protocol]
 }
 
+//go:embed dsh_reasoning.mjs
+var dshReasoningModule []byte
+
+// A self-contained ESM URL also works when a runner or sandbox has a different HOME.
+var dshReasoningModuleURL = "data:text/javascript;base64," + base64.StdEncoding.EncodeToString(dshReasoningModule)
+
+//go:embed dsh_project_credentials.mjs
+var dshProjectCredentialModule []byte
+
+var dshProjectCredentialModuleURL = "data:text/javascript;base64," + base64.StdEncoding.EncodeToString(dshProjectCredentialModule)
+
+// DSHGatewayModelEfforts returns the known levels for this gateway's model.
+func DSHGatewayModelEfforts(baseURL, model string) []string {
+	if model == "glm-5.3-flash" {
+		u, err := url.Parse(baseURL)
+		if err == nil && u.Scheme == "https" && strings.EqualFold(u.Hostname(), "open.bigmodel.cn") &&
+			strings.TrimRight(u.Path, "/") == "/api/paas/v4" {
+			return []string{"low", "high", "max"}
+		}
+	}
+	return nil
+}
+
+// zhipuFlashContext is the shared context window of the Zhipu Flash models
+// with a known output limit. OpenCode's model limit object requires a context
+// alongside the output limit; the value matches the endpoint's documentation.
+const zhipuFlashContext = 131072
+
+// zhipuFlashOutputLimit reports the output-token limit the official Zhipu
+// endpoint enforces for the Flash models whose limit differs from the CLI
+// defaults. Only the official https endpoint over the chat protocol carries
+// these per-model limits.
+func zhipuFlashOutputLimit(baseURL, protocol, model string) (int, bool) {
+	endpoint, err := url.Parse(baseURL)
+	if err != nil || endpoint.Scheme != "https" || !strings.EqualFold(endpoint.Hostname(), "open.bigmodel.cn") ||
+		protocol != AgentCLIProtocolChat {
+		return 0, false
+	}
+	// Zhipu model ids are case-insensitive, so a hand-typed GLM-4.5-Flash hits the same limit.
+	switch strings.ToLower(model) {
+	case "glm-4-flash-250414":
+		return 16384, true
+	case "glm-z1-flash":
+		return 32768, true
+	case "glm-4.5-flash":
+		return 98304, true
+	}
+	return 0, false
+}
+
 // applyDeepSeekCredential writes the DeepSeek Harness model patch and puts the
 // launcher --patch flags ahead of the profile's own arguments.
-func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol, model string, argv []string) ([]string, map[string]string, error) {
-	env := map[string]string{}
-	patch := []any{}
-	if baseURL == "" {
+func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol, model, effort string, imageInput bool, argv []string) ([]string, map[string]string, error) {
+	env := map[string]string{dshProjectCredentialKeysEnv: ""}
+	patch := []any{map[string]any{"insert": []map[string]string{
+		{"id": "loopforge-reasoning-stream", "name": dshReasoningModuleURL},
+		{"id": "loopforge-project-credentials", "name": dshProjectCredentialModuleURL},
+	}}}
+	selection := map[string]any{}
+	deepSeekModel := model == "deepseek-flash" || model == "deepseek-v4-pro"
+	if baseURL == "" && (deepSeekModel || model == "") && effort == "" {
+		// Headless resumes reuse the saved selection unless the patch names
+		// an effort. Restore the built-in route's default for a blank choice.
+		effort = "high"
+	}
+	// Existing roles can store "none". The official Zhipu Flash endpoint
+	// accepts its default route with no effort override.
+	if effort == "none" && protocol == AgentCLIProtocolChat && DSHGatewayModelEfforts(baseURL, model) != nil {
+		effort = ""
+	}
+	if effort != "" {
+		if err := domain.ValidateAgentEffort(effort, AgentCLIDeepSeek); err != nil {
+			return nil, nil, err
+		}
+		if effort == "none" {
+			effort = "off"
+		}
+		selection["reasoningEffort"] = effort
+	}
+	if baseURL == "" || (deepSeekModel && protocol == AgentCLIProtocolMessages && effort != "") {
 		env["DEEPSEEK_API_KEY"] = key
+		if baseURL != "" {
+			patch = append(patch, map[string]any{"id": "llm-deepseek", "config": map[string]any{"baseURL": baseURL}})
+		}
 		if model != "" {
-			patch = append(patch, map[string]any{"id": "agent-default-model", "config": map[string]any{"provider": "deepseek-official", "model": model}})
+			selection["provider"] = "deepseek-official"
+			selection["model"] = model
 		}
 	} else {
 		api := agentCLIPiAPI(protocol)
 		env[agentCLIKeyEnv] = key
-		patch = []any{
-			map[string]any{"id": "llm-pi-ai", "config": map[string]any{"providers": map[string]any{"agentflow": map[string]any{
-				"displayName": "AgentFlow", "apiKeyEnv": agentCLIKeyEnv, "api": api, "baseURL": baseURL,
-				"models": []map[string]any{{"id": model}},
-			}}}},
-			map[string]any{"id": "agent-default-model", "config": map[string]any{"provider": "agentflow", "model": model}},
+		provider := "agentflow"
+		modelConfig := map[string]any{"id": model}
+		// The official Zhipu endpoint enforces a different output limit for each Flash model.
+		if outputLimit, ok := zhipuFlashOutputLimit(baseURL, protocol, model); ok {
+			modelConfig["maxTokens"] = outputLimit
 		}
+		if imageInput {
+			modelConfig["input"] = []string{"text", "image"}
+		}
+		if effort != "" {
+			// Keep the gateway's unconfigured route distinct so reverting to
+			// it on resume does not inherit the explicitly selected effort.
+			provider = "agentflow-reasoning"
+			modelConfig["reasoningEfforts"] = map[string]any{"off": nil, "low": "low", "high": "high", "max": "max"}
+			if api == "openai-completions" && deepSeekModel {
+				modelConfig["compat"] = map[string]any{"thinkingFormat": "deepseek"}
+			}
+			if levels := DSHGatewayModelEfforts(baseURL, model); api == "openai-completions" && levels != nil {
+				if !slices.Contains(levels, effort) {
+					return nil, nil, fmt.Errorf("%s 不支持所选思考强度 %q", model, effort)
+				}
+				// pi-ai's Z.AI defaults toggle thinking but omit the effort field.
+				wireLevels := make(map[string]string, len(levels))
+				for _, level := range levels {
+					wireLevels[level] = level
+				}
+				modelConfig["reasoningEfforts"] = wireLevels
+				modelConfig["compat"] = map[string]any{"thinkingFormat": "zai", "supportsReasoningEffort": true}
+			}
+		}
+		patch = append(patch, map[string]any{"id": "llm-pi-ai", "config": map[string]any{"providers": map[string]any{provider: map[string]any{
+			"displayName": "AgentFlow", "apiKeyEnv": agentCLIKeyEnv, "api": api, "baseURL": baseURL,
+			"models": []map[string]any{modelConfig},
+		}}}})
+		selection["provider"] = provider
+		selection["model"] = model
+	}
+	if len(selection) > 0 {
+		patch = append(patch, map[string]any{"id": "agent-default-model", "config": selection})
 	}
 	data, _ := json.MarshalIndent(patch, "", "  ")
 	if err := writeAgentCLIFile(home, ".dsh/agentflow-model.json", data); err != nil {

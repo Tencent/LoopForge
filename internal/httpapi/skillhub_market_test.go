@@ -487,7 +487,8 @@ func installSkillhub(t *testing.T, h http.Handler, body map[string]any) *httptes
 func TestSkillhubInstallSnapshotsLatestAndHistoricalVersions(t *testing.T) {
 	f, s, h := newSkillhubTestServer(t, "")
 	f.publish("team", "pdf-tools", "1.0.0", map[string]string{"pdf-tools/SKILL.md": "# old", "pdf-tools/scripts/a.py": "print(1)"})
-	f.publish("team", "pdf-tools", "1.3.0", map[string]string{"SKILL.md": "# new", "scripts/a.py": "print(2)", "references/api.md": "api"})
+	largeFile := strings.Repeat("x", 2<<20)
+	f.publish("team", "pdf-tools", "1.3.0", map[string]string{"SKILL.md": "# new", "scripts/a.py": "print(2)", "references/api.md": largeFile})
 
 	rec := installSkillhub(t, h, map[string]any{"slug": "pdf-tools", "namespace": "team", "projectId": "platform"})
 	if rec.Code != http.StatusCreated {
@@ -507,6 +508,9 @@ func TestSkillhubInstallSnapshotsLatestAndHistoricalVersions(t *testing.T) {
 	if content, ok := s.SkillFileContent("pdf-tools", "SKILL.md"); !ok || string(content) != "# new" {
 		t.Fatalf("SKILL.md = %q", content)
 	}
+	if content, ok := s.SkillFileContent("pdf-tools", "references/api.md"); !ok || string(content) != largeFile {
+		t.Fatalf("large file not installed: found %t, %d bytes", ok, len(content))
+	}
 
 	// A historical version, custom id and name, top-level dir stripped.
 	rec = installSkillhub(t, h, map[string]any{"slug": "pdf-tools", "namespace": "team", "version": "1.0.0", "projectId": "other", "id": "pdf-legacy", "name": "旧版 PDF"})
@@ -525,11 +529,11 @@ func TestSkillhubInstallSnapshotsLatestAndHistoricalVersions(t *testing.T) {
 func TestSkillhubInstallConflicts(t *testing.T) {
 	f, s, h := newSkillhubTestServer(t, "")
 	f.publish("team", "pdf-tools", "1.3.0", map[string]string{"SKILL.md": "# pdf"})
-	if err := s.PutSkill(domain.SkillDefinition{ID: "taken", Name: "Taken", ProjectID: "other"}); err != nil {
+	if err := s.PutSkill(domain.SkillDefinition{ID: "taken", Name: "Taken", ProjectID: "platform"}); err != nil {
 		t.Fatal(err)
 	}
-	if rec := installSkillhub(t, h, map[string]any{"slug": "pdf-tools", "namespace": "team", "projectId": "platform", "id": "taken"}); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "数据中台") {
-		t.Fatalf("id taken by another project: %d %s", rec.Code, rec.Body.String())
+	if rec := installSkillhub(t, h, map[string]any{"slug": "pdf-tools", "namespace": "team", "projectId": "platform", "id": "taken"}); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "本项目") {
+		t.Fatalf("directory taken in the project: %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := installSkillhub(t, h, map[string]any{"slug": "pdf-tools", "namespace": "team", "projectId": "platform"}); rec.Code != http.StatusCreated {
 		t.Fatalf("first install %d: %s", rec.Code, rec.Body.String())
@@ -552,12 +556,52 @@ func TestSkillhubInstallConflicts(t *testing.T) {
 	}
 }
 
+func TestSkillhubInstallKeepsProjectCopiesIndependent(t *testing.T) {
+	f, s, h := newSkillhubTestServer(t, "")
+	f.publish("team", "pdf-tools", "1.0.0", map[string]string{"SKILL.md": "# project copy"})
+	f.publish("team", "pdf-tools", "2.0.0", map[string]string{"SKILL.md": "# updated copy"})
+
+	// Preserve the ID, files and references of the pre-existing installation.
+	source := &domain.SkillSource{Provider: domain.SkillSourceSkillHub, Namespace: "team", Slug: "pdf-tools", Version: "1.0.0"}
+	if err := s.PutSkillSnapshot(domain.SkillDefinition{ID: "pdf-tools", Name: "Legacy PDF", ProjectID: "platform", Source: source},
+		[]repo.SkillFileInput{{Path: "SKILL.md", Content: []byte("# legacy")}}, true); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := installSkillhub(t, h, map[string]any{"slug": "pdf-tools", "namespace": "team", "version": "1.0.0", "projectId": "other"})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("install in a second project: %d %s", rec.Code, rec.Body.String())
+	}
+	copy := decodeSkillResponse(t, rec)
+	if copy.ID == "pdf-tools" || copy.RuntimeName != "pdf-tools" || len(copy.FileRefs) != 1 {
+		t.Fatalf("unexpected project copy: %+v", copy)
+	}
+	contents, _ := s.SkillFileContent(copy.ID, "SKILL.md")
+	if string(contents) != "# project copy" {
+		t.Fatalf("installed body = %q", contents)
+	}
+	rec = skillhubRequest(t, h, http.MethodPost, "/api/skillhub/update", map[string]any{"skillId": copy.ID})
+	if rec.Code != http.StatusOK || decodeSkillResponse(t, rec).RuntimeName != "pdf-tools" {
+		t.Fatalf("update lost the project directory: %d %s", rec.Code, rec.Body.String())
+	}
+	for id, want := range map[string]string{"pdf-tools": "# legacy", copy.ID: "# updated copy"} {
+		if body, _ := s.SkillFileContent(id, "SKILL.md"); string(body) != want {
+			t.Fatalf("%s body = %q, want %q", id, body, want)
+		}
+	}
+
+	rec = skillhubRequest(t, h, http.MethodPut, "/api/skills", map[string]any{"id": "PDF-tools", "name": "Duplicate directory", "projectId": "other"})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("manual skill must respect the project directory: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestSkillhubInstallFailuresLeaveNoSkill(t *testing.T) {
 	f, s, h := newSkillhubTestServer(t, "")
 	big := strings.Repeat("x", int(domain.SkillFileMaxBytes)+1)
 	f.publish("team", "huge", "1.0.0", map[string]string{"SKILL.md": "# huge", "assets/big.txt": big})
 	rec := installSkillhub(t, h, map[string]any{"slug": "huge", "namespace": "team", "projectId": "platform"})
-	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "1MB") {
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "10MB") {
 		t.Fatalf("oversized install %d: %s", rec.Code, rec.Body.String())
 	}
 	if _, ok := s.Skill("huge"); ok || len(s.SkillFileRefs("huge")) != 0 {
@@ -699,19 +743,27 @@ func TestSkillhubSourcedSkillIsReadOnlyAndSourceTamperProof(t *testing.T) {
 		t.Fatalf("download must stay available: %d", rec.Code)
 	}
 
-	// Name/description edits keep the source; a forged or dropped source is ignored.
+	// Name and description come from the installed version (issue #10): edits
+	// are refused. A forged or dropped source on an allowed save is ignored.
+	installed, _ := s.Skill("pdf-tools")
 	rec = skillhubRequest(t, h, http.MethodPut, "/api/skills", map[string]any{
 		"id": "pdf-tools", "name": "改名", "description": "新描述", "projectId": "platform",
-		"source": map[string]any{"provider": "skillhub", "slug": "evil", "version": "9.9.9"},
+	})
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "只读") {
+		t.Fatalf("renaming a sourced skill %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = skillhubRequest(t, h, http.MethodPut, "/api/skills", map[string]any{
+		"id": "pdf-tools", "name": installed.Name, "description": installed.Description, "projectId": "platform",
+		"source": map[string]any{"provider": "skillhub", "slug": "evil", "version": "9.9.9"}, "runtimeName": "evil",
 	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("put %d: %s", rec.Code, rec.Body.String())
 	}
 	saved, _ := s.Skill("pdf-tools")
-	if saved.Name != "改名" || saved.Source == nil || saved.Source.Slug != "pdf-tools" || saved.Source.Version != "1.3.0" {
+	if saved.Name != installed.Name || saved.RuntimeName != installed.RuntimeName || saved.Source == nil || saved.Source.Slug != "pdf-tools" || saved.Source.Version != "1.3.0" {
 		t.Fatalf("source tampered: %+v", saved.Source)
 	}
-	rec = skillhubRequest(t, h, http.MethodPut, "/api/skills", map[string]any{"id": "pdf-tools", "name": "改名", "projectId": "platform", "shared": true})
+	rec = skillhubRequest(t, h, http.MethodPut, "/api/skills", map[string]any{"id": "pdf-tools", "name": installed.Name, "description": installed.Description, "projectId": "platform", "shared": true})
 	if saved, _ := s.Skill("pdf-tools"); rec.Code != http.StatusOK || saved.Source == nil || !saved.Shared {
 		t.Fatalf("source dropped by a metadata save: %d %+v", rec.Code, saved)
 	}
@@ -731,7 +783,7 @@ func TestSkillhubSourcedSkillIsReadOnlyAndSourceTamperProof(t *testing.T) {
 }
 
 func TestReadSkillZipBytesMatchesUploadRules(t *testing.T) {
-	files, err := readSkillZipBytes(zipBytes(t, map[string]string{"pkg/SKILL.md": "# a", "__MACOSX/pkg/._SKILL.md": "", "pkg/b/c.txt": "c"}, nil), "pkg.zip", nil)
+	files, err := readSkillZipBytes(zipBytes(t, map[string]string{"pkg/SKILL.md": "# a", "__MACOSX/pkg/._SKILL.md": "", "pkg/b/c.txt": "c"}, nil), "pkg.zip", nil, domain.SkillFileMaxBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -742,7 +794,7 @@ func TestReadSkillZipBytesMatchesUploadRules(t *testing.T) {
 	if !paths["SKILL.md"] || !paths["b/c.txt"] || len(paths) != 2 {
 		t.Fatalf("unexpected paths %v", paths)
 	}
-	if _, err := readSkillZipBytes([]byte("not a zip"), "bad.zip", nil); err == nil || !strings.Contains(err.Error(), "bad.zip") {
+	if _, err := readSkillZipBytes([]byte("not a zip"), "bad.zip", nil, domain.SkillFileMaxBytes); err == nil || !strings.Contains(err.Error(), "bad.zip") {
 		t.Fatalf("invalid zip error = %v", err)
 	}
 }

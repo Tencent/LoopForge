@@ -6,7 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/gin-gonic/gin"
+	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -125,7 +127,7 @@ func TestGenerationCompletedReplyAndSnapshot(t *testing.T) {
 	h.generate = func(context.Context, string, domain.User) (string, error) {
 		return `{"message":"已分析登录需求","drafts":[]}`, nil
 	}
-	c, rec := workbenchContext(u, "POST", "/api/assistant/generations", bytes.NewBufferString(`{"projectId":"workbench","sessionId":"completed-chat","messages":[{"role":"user","content":"分析登录需求"}]}`))
+	c, rec := workbenchContext(u, "POST", "/api/assistant/generations", bytes.NewBufferString(`{"projectId":"workbench","sessionId":"completed-chat","clientRequestId":"completion-request","messages":[{"role":"user","content":"分析登录需求"}]}`))
 	h.startGeneration(c)
 	if rec.Code != 202 {
 		t.Fatalf("start: %s", rec.Body.String())
@@ -146,7 +148,8 @@ func TestGenerationCompletedReplyAndSnapshot(t *testing.T) {
 			h.generation(c)
 			var snapshot domain.AssistantGeneration
 			json.Unmarshal(rec.Body.Bytes(), &snapshot)
-			if rec.Code != 200 || snapshot.Status != "completed" || len(snapshot.Events) != 0 || len(snapshot.Reply) == 0 {
+			if rec.Code != 200 || snapshot.Status != "completed" || len(snapshot.Events) != 0 ||
+				len(snapshot.Reply) == 0 || snapshot.ClientRequestID != "completion-request" {
 				t.Fatalf("snapshot: %s", rec.Body.String())
 			}
 			break
@@ -158,6 +161,188 @@ func TestGenerationCompletedReplyAndSnapshot(t *testing.T) {
 			t.Fatal("completion timed out")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestAssistantGenerationKeepsAcceptanceAfterNextTurn(t *testing.T) {
+	h, user := workbenchFixture(t)
+	h.generate = func(context.Context, string, domain.User) (string, error) {
+		return `{"message":"回复","drafts":[]}`, nil
+	}
+	const sessionID = "receipt-chat"
+	var messages []assistantMessage
+	for _, requestID := range []string{"first-request", "second-request"} {
+		messages = append(messages, assistantMessage{Role: "user", Content: "继续"})
+		body, err := json.Marshal(gin.H{
+			"projectId": "workbench", "sessionId": sessionID,
+			"clientRequestId": requestID, "messages": messages,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, rec := workbenchContext(user, http.MethodPost, "/api/assistant/generations", bytes.NewBuffer(body))
+		h.startGeneration(c)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("start %s: %d %s", requestID, rec.Code, rec.Body)
+		}
+		messages = waitForCompletedGeneration(t, h, user.ID, sessionID).Messages
+	}
+	generation, _ := h.repo.AssistantGeneration(user.ID, sessionID)
+	if generation.ClientRequestID != "second-request" {
+		t.Fatal("latest generation did not replace the first", generation.ClientRequestID)
+	}
+	c, rec := workbenchContext(user, http.MethodGet, "/", bytes.NewBuffer(nil))
+	c.Params = gin.Params{{Key: "id", Value: sessionID}}
+	h.session(c)
+	var session domain.AssistantSession
+	if err := json.Unmarshal(rec.Body.Bytes(), &session); err != nil || rec.Code != http.StatusOK {
+		t.Fatal("could not load acceptance receipts", rec.Code, rec.Body.String(), err)
+	}
+	receipts := session.RecentClientRequestIDs
+	if len(receipts) != 2 || receipts[0] != "first-request" || receipts[1] != "second-request" {
+		t.Fatal("the first send lost its receipt", receipts)
+	}
+}
+
+func TestAssistantComposerModelRefusesCatalogSubstitution(t *testing.T) {
+	t.Setenv("AGENTFLOW_ASSISTANT_MODEL", "available-model")
+	t.Setenv("AGENTFLOW_ASSISTANT_MODELS", "available-model")
+	h, user := workbenchFixture(t)
+	stubCLIModelDiscovery(t)
+	h.generate = func(context.Context, string, domain.User) (string, error) {
+		return `{"message":"回复","drafts":[]}`, nil
+	}
+	send := func(id, model string, exact bool, handler func(*gin.Context), refs ...domain.AssistantReference) *httptest.ResponseRecorder {
+		t.Helper()
+		body, err := json.Marshal(assistantRequest{
+			SessionID: id, ProjectID: "workbench", Model: model, RequireExactModel: exact,
+			Messages: []assistantMessage{{Role: "user", Content: "继续", References: refs}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, rec := workbenchContext(user, http.MethodPost, "/", bytes.NewBuffer(body))
+		handler(c)
+		return rec
+	}
+	const explicitID = "explicit-model"
+	issue := domain.Issue{ID: "model-issue", ProjectID: "workbench", Title: "待讨论需求"}
+	if err := h.repo.PutIssue(issue); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.repo.PutAssistantSession(user.ID, domain.AssistantSession{ID: explicitID, ProjectID: issue.ProjectID}); err != nil {
+		t.Fatal(err)
+	}
+	ref := domain.AssistantReference{Type: "issue", ID: issue.ID, Name: issue.Title, ProjectID: issue.ProjectID}
+	for _, handler := range []func(*gin.Context){h.startGeneration, h.chat} {
+		rec := send(explicitID, "retired-model", true, handler, ref)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "请重新选择模型") {
+			t.Fatal("the explicit model was silently replaced", rec.Code, rec.Body.String())
+		}
+		if saved, _ := h.repo.AssistantSession(user.ID, explicitID); saved.IssueID != "" {
+			t.Fatal("the rejected send changed the conversation's linked issue", saved.IssueID)
+		}
+	}
+	if _, ok := h.repo.AssistantGeneration(user.ID, explicitID); ok {
+		t.Fatal("the unavailable model admitted a generation")
+	}
+	for _, tc := range []struct {
+		id, model string
+		exact     bool
+	}{
+		{id: "legacy-model", model: "retired-model"},
+		{id: "default-alias", model: assistantDefaultModel, exact: true},
+		{id: "listed-model", model: "available-model", exact: true},
+	} {
+		rec := send(tc.id, tc.model, tc.exact, h.startGeneration)
+		if rec.Code != http.StatusAccepted {
+			t.Fatal("could not use the current model", tc.id, rec.Code, rec.Body.String())
+		}
+		if saved := waitForCompletedGeneration(t, h, user.ID, tc.id); saved.Model != "available-model" {
+			t.Fatal("unexpected selected model", tc.id, saved.Model)
+		}
+	}
+
+	const runningID = "running-model"
+	running := domain.AssistantGeneration{ID: "running-turn", SessionID: runningID, UserID: user.ID, Status: "running"}
+	pending := domain.AssistantSession{ID: runningID, ProjectID: "workbench", Model: "available-model",
+		Messages: []assistantMessage{{Role: "user", Content: "第一条"}}}
+	if err := h.repo.BeginAssistantGeneration(running, pending); err != nil {
+		t.Fatal(err)
+	}
+	c, rec := workbenchContext(user, http.MethodPost, "/?generationId="+running.ID, bytes.NewBufferString(
+		`{"content":"请修改方向","model":"retired-model","requireExactModel":true}`))
+	c.Params = gin.Params{{Key: "id", Value: runningID}}
+	h.steerGeneration(c)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "请重新选择模型") {
+		t.Fatal("steering silently changed the requested model", rec.Code, rec.Body.String())
+	}
+	if g, _ := h.repo.PeekAssistantGeneration(user.ID, runningID); g.CancelRequested || g.Steer != nil {
+		t.Fatal("rejected model interrupted the original reply", g)
+	}
+}
+
+func TestAssistantGenerationContinuesLongSessions(t *testing.T) {
+	t.Setenv("AGENTFLOW_ASSISTANT_MODELS", assistantChatDefaultModel)
+	for _, tc := range []struct {
+		name    string
+		surface string
+	}{
+		{name: "workbench"},
+		{name: "sop-designer", surface: assistantSurfaceSOPDesigner},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, user := workbenchFixture(t)
+			const question = "根据前面的讨论继续"
+			const answer = "已完成分析。"
+			h.generate = func(_ context.Context, prompt string, _ domain.User) (string, error) {
+				if !strings.Contains(prompt, question) {
+					t.Error("model prompt is missing the new question")
+				}
+				return answer, nil
+			}
+			history := make([]assistantMessage, 200)
+			for i := 0; i < len(history); i += 2 {
+				history[i] = assistantMessage{Role: "user", Content: "历史问题"}
+				history[i+1] = assistantMessage{Role: "assistant", Content: "历史回复"}
+			}
+			history[0].Content = "原始问题"
+			const id = "long-session"
+			session := domain.AssistantSession{ID: id, ProjectID: "workbench", Messages: history}
+			next := assistantMessage{Role: "user", Content: question}
+			req := assistantRequest{
+				SessionID: id, ProjectID: session.ProjectID, Surface: tc.surface, Model: assistantChatDefaultModel,
+				Messages: append(history, next),
+			}
+			if req.sopDesigner() {
+				session.Source, session.WorkflowID = domain.AssistantSourceSOPDesigner, "test-loop"
+				req.WorkflowID = session.WorkflowID
+				req.Messages = []assistantMessage{next}
+			}
+			if err := h.repo.PutAssistantSession(user.ID, session); err != nil {
+				t.Fatal(err)
+			}
+			body, err := json.Marshal(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, rec := workbenchContext(user, http.MethodPost, "/api/assistant/generations", bytes.NewBuffer(body))
+			h.startGeneration(c)
+			if rec.Code != http.StatusAccepted {
+				t.Fatalf("start: %d %s", rec.Code, rec.Body.String())
+			}
+			saved := waitForCompletedGeneration(t, h, user.ID, id)
+			if got, want := len(saved.Messages), len(history)+2; got != want {
+				t.Fatalf("saved %d messages, want %d", got, want)
+			}
+			if !reflect.DeepEqual(saved.Messages[:len(history)], history) {
+				t.Fatal("continuing the session changed its previous messages")
+			}
+			lastQuestion, lastReply := saved.Messages[len(history)], saved.Messages[len(history)+1]
+			if lastQuestion.Role != "user" || lastQuestion.Content != question || lastReply.Role != "assistant" || !strings.Contains(lastReply.Content, answer) {
+				t.Fatalf("new messages were not saved: %+v, %+v", lastQuestion, lastReply)
+			}
+		})
 	}
 }
 

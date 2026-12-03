@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"agentflow/internal/application"
@@ -19,7 +20,7 @@ const mainBotBrowserPrefix = "workbench_browser_"
 // errMainBotBrowserNoWorkspace keeps the ordinary conversation case
 // actionable: the browser runs on an execution machine, which only exists once
 // the conversation has a workspace.
-var errMainBotBrowserNoWorkspace = errors.New("本对话还没有工作区，浏览器没有可运行的执行机：先调用 workbench_workspace_open 为要改的仓库开一个临时工作区，再用 workbench_browser_navigate 打开页面")
+var errMainBotBrowserNoWorkspace = errors.New("本对话还没有工作区，浏览器没有可运行的执行机：先调用 workbench_workspace_open 打开一个工作区，再用 workbench_browser_navigate 打开页面")
 
 // mainBotBrowserRun is the run whose workspace hosts the browser: the task run
 // of a task conversation, or the temporary workspace Main Bot opened in an
@@ -68,6 +69,9 @@ func mainBotBrowserRequest(name string, args map[string]any) (domain.BrowserRequ
 			if req.URL = text("url"); req.URL == "" {
 				return req, errors.New("url 或 action 必须提供一个")
 			}
+			if reservedExampleAddress(req.URL) {
+				return req, errors.New("这个链接使用保留的示例域名，请提供实际地址")
+			}
 			req.Operation = "navigate"
 		default:
 			return req, fmt.Errorf("不支持的 action %q", action)
@@ -107,6 +111,31 @@ func mainBotBrowserRequest(name string, args map[string]any) (domain.BrowserRequ
 	return req, nil
 }
 
+func reservedExampleAddress(raw string) bool {
+	address := strings.TrimSpace(raw)
+	if strings.HasPrefix(address, "//") {
+		address = "https:" + address
+	} else if !strings.Contains(address, "://") {
+		// The browser also accepts bare domains, while mail addresses and
+		// search text must retain their existing behavior.
+		if strings.ContainsAny(strings.SplitN(address, "/", 2)[0], "@ \t\r\n") {
+			return false
+		}
+		address = "https://" + address
+	}
+	parsed, err := url.Parse(address)
+	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") {
+		return false
+	}
+	host := strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".")
+	for _, suffix := range []string{"example.com", "example.net", "example.org", "example", "invalid"} {
+		if host == suffix || strings.HasSuffix(host, "."+suffix) {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *agentToolGateway) callMainBotBrowser(ctx context.Context, s *AgentToolSession, name string, args map[string]any) (map[string]any, error) {
 	releaseTurn := s.workspaceTurn.lockOperation()
 	defer releaseTurn()
@@ -117,7 +146,7 @@ func (h *agentToolGateway) callMainBotBrowser(ctx context.Context, s *AgentToolS
 		}
 		return nil, runErr
 	}
-	if run, ok := h.repo.RunState(runID); !ok || run.ExecutionContext.ProjectID != s.ProjectID || s.User.ID != s.UserID {
+	if run, ok := h.repo.RunState(runID); !ok || !h.mayUseWorkspace(s, run) {
 		return nil, errAgentToolForbidden
 	}
 	req, err := mainBotBrowserRequest(name, args)

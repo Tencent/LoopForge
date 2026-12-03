@@ -2,6 +2,47 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadApp, settle } from '../lib/load-app.mjs';
 
+test('the version notice waits for the background check only for administrators', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const meta = app.document.createElement('meta');
+  meta.name = 'loopforge-release-version';
+  meta.content = 'v0.4.3';
+  app.document.head.append(meta);
+  let checks = 0;
+  app.router.get('/api/platform/release', () => ++checks === 1
+    ? { checking: true }
+    : { version: 'v0.4.5', url: 'https://github.com/Tencent/LoopForge/releases/tag/v0.4.5' });
+  app.evaluate(`state.currentUser={id:1,loginName:'member'};renderUserProfilePopover()`);
+  assert.equal(checks, 0);
+  const notice = () => app.document.querySelector('[data-platform-release]');
+  assert.equal(notice().hidden, true);
+  app.evaluate(`state.currentUser.isPlatformAdmin=true;renderUserProfilePopover();renderUserProfilePopover()`);
+  assert.equal(notice().hidden, true);
+  await app.evaluate('platformReleaseRequest');
+  assert.equal(checks, 2);
+  assert.equal(notice().hidden, false);
+  assert.match(notice().textContent, /v0\.4\.5/);
+});
+
+test('personal settings lists a managed Git credential even without personal Git records', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.get('/api/users/1/git-http-credentials', [
+    {id:'managed',name:'内部托管凭据',host:'git.example.test',platform:'gitlab',managed:true},
+  ]);
+  app.evaluate(`
+    state.currentUser={...state.data.users[0],id:1,isGuest:false,gitHttpCredentialsConfigured:false,gitHubCredentialConfigured:false};
+    state.data.users[0]=state.currentUser;
+    renderPersonalSettings();
+  `);
+  await settle(4);
+  const group = app.document.querySelector('[data-credential-group="platform"]');
+  assert.match(group.querySelector('[data-credential-git-rows]').textContent, /内部托管凭据/);
+  assert.equal(group.querySelector('[data-credential-git-id="managed"]').textContent.trim(), '查看');
+  assert.equal(group.querySelector('.credential-group-note').hidden, false);
+});
+
 test('credential wizard selects a provider, validates input, saves, and finishes', async (t) => {
   const app = await loadApp();
   t.after(app.close);
@@ -19,6 +60,10 @@ test('credential wizard selects a provider, validates input, saves, and finishes
   const secret = wizard().querySelector('input[name="secret"]');
   secret.value = 'placeholder-codebuddy-key';
   secret.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(wizard().querySelector('[data-wizard-next]').disabled, true);
+  const site = wizard().querySelector('select[name="extra"]');
+  site.value = ''; // An explicit selection of International still saves the legacy empty value.
+  site.dispatchEvent(new app.window.Event('input', { bubbles: true }));
   wizard().querySelector('[data-wizard-next]').click();
   await settle(3);
   wizard().querySelector('[data-wizard-next]').click();
@@ -54,21 +99,24 @@ test('credential wizard focuses the first field on its own but never pulls focus
   assert.equal(pane().querySelector('input[name="secret"]').value, '');
 });
 
-test('CodeBuddy wizard picks the network environment from a list and its key link follows the choice', async (t) => {
+test('CodeBuddy wizard supports a custom Base URL alongside its network environment', async (t) => {
   const app = await loadApp();
   t.after(app.close);
   app.evaluate(`state.data.users[0].id=1;state.currentUser={...state.data.users[0],id:1,isGuest:false};state.data.users[0]=state.currentUser`);
-  app.router.put('/api/users/1/credentials', { id: 1, username: 'tester', codeBuddyApiKeyConfigured: true, codeBuddyInternetEnvironment: 'internal' });
+  const baseUrl = 'https://gateway.example/v1';
+  app.router.put('/api/users/1/credentials', { id: 1, username: 'tester', codeBuddyApiKeyConfigured: true, codeBuddyInternetEnvironment: 'internal', codeBuddyBaseUrl: baseUrl });
   await app.evaluate(`renderPersonalSettings()`);
   app.evaluate(`openCredentialWizard('codeBuddyApiKey')`);
   const pane = () => app.document.querySelector('#credentialWizard .credential-pane:not(.is-leaving)');
   const select = pane().querySelector('select[name="extra"]');
   assert.ok(select, 'network environment is a list, not free text');
   assert.equal(pane().querySelector('input[name="extra"]'), null);
-  assert.deepEqual([...select.options].map((option) => option.value), ['', 'internal', 'ioa']);
+  assert.deepEqual([...select.options].slice(1).map((option) => option.value), ['', 'internal', 'ioa']);
+  assert.equal(select.selectedIndex, 0);
   const guideLink = () => pane().querySelector('[data-environment-link]');
   const hintLink = () => pane().querySelector('[data-credential-key-link]');
-  assert.equal(guideLink().getAttribute('href'), 'https://www.codebuddy.ai/profile/keys');
+  assert.equal(guideLink().getAttribute('href'), null);
+  assert.equal(guideLink().hidden, true);
   select.value = 'internal';
   select.dispatchEvent(new app.window.Event('input', { bubbles: true }));
   assert.equal(guideLink().getAttribute('href'), 'https://copilot.tencent.com/profile/');
@@ -83,16 +131,54 @@ test('CodeBuddy wizard picks the network environment from a list and its key lin
   assert.match(hint.textContent, /第三方/);
   const next = app.document.querySelector('#credentialWizard [data-wizard-next]');
   assert.equal(next.disabled, false, 'the warning never blocks saving');
-  secret.value = 'ck_placeholder';
-  secret.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  const endpoint = pane().querySelector('input[name="baseUrl"]');
+  assert.equal(endpoint.value, '');
+  endpoint.value = 'ftp://gateway.example';
+  endpoint.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(next.disabled, true);
+  endpoint.value = baseUrl;
+  endpoint.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(next.disabled, false);
   assert.equal(pane().querySelector('[data-credential-hint="secret"]').className, 'is-ok');
   next.click();
-  await settle(3);
-  assert.match(pane().textContent, /国内站 · copilot\.tencent\.com/);
+  await settle(6);
+  assert.equal(app.document.querySelector('#credentialWizard'), null);
+  const saved = app.router.calls.find((call) => call.path === '/api/users/1/credentials');
+  assert.deepEqual(saved.body, { codeBuddyApiKey: 'sk-third-party', codeBuddyInternetEnvironment: 'internal', codeBuddyBaseUrl: baseUrl });
+});
+
+test('new CodeBuddy credential can test the selected site and retry in place', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`state.data.users[0].id=1;state.currentUser={...state.data.users[0],id:1,isGuest:false};state.data.users[0]=state.currentUser`);
+  const endpoint = '/api/users/1/cli-models/probe';
+  app.router.post(endpoint, ({ body }) => body.environment === 'internal'
+    ? { code: 'credential_rejected', error: '国内站拒绝 Key（HTTP 401）' } : { connected: true });
+  app.router.put('/api/users/1/credentials', { id: 1, codeBuddyApiKeyConfigured: true, codeBuddyInternetEnvironment: 'ioa' });
+  await app.evaluate('renderPersonalSettings();openCredentialWizard("codeBuddyApiKey")');
+  const pane = () => app.document.querySelector('#credentialWizard .credential-pane:not(.is-leaving)');
+  const edit = (selector, value) => {
+    const field = pane().querySelector(selector);
+    field.value = value;
+    field.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  };
+  const testConnection = () => pane().querySelector('[data-wizard-test]');
+  edit('input[name="secret"]', 'ck_fixture');
+  assert.equal(testConnection().disabled, true);
+  edit('select[name="extra"]', 'internal');
+  testConnection().click();
+  await settle(6);
+  assert.match(pane().querySelector('[data-wizard-test-result]').textContent, /国内站.*401/);
+  assert.match(testConnection().textContent, /重试/);
+  pane().querySelector('[data-wizard-source]').click();
+  assert.equal(app.document.activeElement.name, 'extra');
+  edit('select[name="extra"]', 'ioa');
+  testConnection().click();
+  await settle(6);
+  assert.match(pane().querySelector('[data-wizard-test-result]').textContent, /连接成功/);
   app.document.querySelector('#credentialWizard [data-wizard-next]').click();
   await settle(6);
-  const saved = app.router.calls.find((call) => call.path === '/api/users/1/credentials');
-  assert.deepEqual(saved.body, { codeBuddyApiKey: 'ck_placeholder', codeBuddyInternetEnvironment: 'internal' });
+  assert.deepEqual(app.router.calls.filter((entry) => entry.path === endpoint).map((entry) => [entry.body.environment, entry.body.connectOnly]), [['internal', true], ['ioa', true]]);
 });
 
 test('CodeBuddy inline editor changes only the network environment and keeps the key link in step', async (t) => {
@@ -152,13 +238,13 @@ test('credential panel filters, expands, validates, reveals secrets, and confirm
   t.after(app.close);
   app.evaluate(`
     state.data.users[0].id=1;
-    state.currentUser={...state.data.users[0],id:1,isGuest:false,gitTokenConfigured:true,codeBuddyApiKeyConfigured:true};
+    state.currentUser={...state.data.users[0],id:1,isGuest:false,gitHubCredentialConfigured:true,codeBuddyApiKeyConfigured:true};
     state.data.users[0]=state.currentUser;
   `);
   app.router.get('/api/auth/gongfeng', { enabled: true });
   app.router.get('/api/users/1/git-token/verify', { valid: true, username: 'tester', scopes: ['repo'] });
   app.router.put('/api/users/1/credentials', {
-    id: 1, name: 'Test User', username: 'tester', gitTokenConfigured: false, codeBuddyApiKeyConfigured: true,
+    id: 1, name: 'Test User', username: 'tester', gitHubCredentialConfigured: false, codeBuddyApiKeyConfigured: true,
   });
   await app.evaluate(`renderPersonalSettings()`);
   const panel = app.document.querySelector('#credentialPanel');
@@ -185,9 +271,8 @@ test('Git token verification rejects invalid tokens before save and accepts vali
     call.body.token === 'valid-token'
       ? { valid: true, username: 'tester', scopes: ['repo'] }
       : { valid: false, error: 'invalid token' });
-  app.router.put('/api/users/1/credentials', {
-    id: 1, username: 'tester', gitTokenConfigured: true,
-  });
+  app.router.get('/api/users/1/git-http-credentials', []);
+  app.router.put('/api/users/1/git-http-credentials', [{id:'github',host:'github.com'}]);
   const invalid = await app.evaluate(`verifyAndSaveGitToken('bad')`);
   const valid = await app.evaluate(`verifyAndSaveGitToken('valid-token')`);
   assert.equal(invalid.saved, false);

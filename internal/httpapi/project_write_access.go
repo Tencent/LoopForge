@@ -8,14 +8,15 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
 )
 
 // requireProjectWriter limits changes to a project's requirements, roles and
-// SOPs to platform administrators, the project owner and non-viewer members.
-// Projects without an owner are shared. Requests that passed authentication
-// without a user identity (service tokens) are allowed.
+// LOOPs to platform administrators, the project owner and non-viewer members.
+// Projects with neither an owner nor members are shared. Authenticated
+// requests without a user identity (service tokens) are allowed.
 func (d deps) requireProjectWriter(c *gin.Context, projectIDs ...string) bool {
 	if !authRequired() {
 		return true
@@ -39,16 +40,106 @@ func (d deps) projectWriterAllowed(c *gin.Context, projectID string, userID int6
 	if !authRequired() || projectID == "" || d.isPlatformAdmin(c.Request) {
 		return true
 	}
-	p, found := d.repo.Project(projectID)
-	if !found || p.OwnerID == 0 || p.OwnerID == userID {
+	return d.projectMemberWrites(projectID, userID)
+}
+
+// speakerProjectWriter applies projectWriterAllowed to the speaker of an agent
+// tool session, which carries the user instead of an HTTP request.
+func (d deps) speakerProjectWriter(projectID string, user domain.User, userID int64) bool {
+	if !authRequired() || projectID == "" {
 		return true
 	}
-	for _, member := range p.Members {
-		if member.UserID == userID && !strings.EqualFold(strings.TrimSpace(member.Role), "viewer") {
-			return true
+	if login := strings.TrimSpace(user.LoginName); login != "" && d.repo.IsPlatformAdmin(login) {
+		return true
+	}
+	return d.projectMemberWrites(projectID, userID)
+}
+
+func (d deps) projectMemberWrites(projectID string, userID int64) bool {
+	p, found := d.repo.Project(projectID)
+	return !found || (p.OwnerID == 0 && len(p.Members) == 0) || p.HasWritableMember(userID)
+}
+
+// projectReadAllowed reports whether r may read project p and its data.
+// Platform admins, auth-disabled setups, service tokens without a user
+// identity, open projects (neither owner nor members), and project
+// owners/members (including viewers) are allowed.
+func (d deps) projectReadAllowed(r *http.Request, p domain.Project) bool {
+	if !authRequired() || d.isPlatformAdmin(r) {
+		return true
+	}
+	user, ok := d.requestUser(r, true)
+	if !ok {
+		return true
+	}
+	return (p.OwnerID == 0 && len(p.Members) == 0) || p.HasMember(user.ID)
+}
+
+// visibleProjectIDSet returns the set of project IDs readable by r and whether
+// filtering is active (false for platform admins, service tokens, or when auth
+// is disabled).
+func (d deps) visibleProjectIDSet(r *http.Request) (map[string]bool, bool) {
+	if !authRequired() || d.isPlatformAdmin(r) {
+		return nil, false
+	}
+	user, ok := d.requestUser(r, true)
+	if !ok {
+		return nil, false
+	}
+	allowed := map[string]bool{}
+	for _, p := range d.repo.Projects() {
+		if (p.OwnerID == 0 && len(p.Members) == 0) || p.HasMember(user.ID) {
+			allowed[p.ID] = true
 		}
 	}
-	return false
+	return allowed, true
+}
+
+func (d deps) filterVisibleProjects(r *http.Request, projects []domain.Project) []domain.Project {
+	if !authRequired() || d.isPlatformAdmin(r) {
+		return projects
+	}
+	user, ok := d.requestUser(r, true)
+	if !ok {
+		return projects
+	}
+	out := make([]domain.Project, 0, len(projects))
+	for _, p := range projects {
+		if (p.OwnerID == 0 && len(p.Members) == 0) || p.HasMember(user.ID) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (d deps) requireProjectReader(c *gin.Context, projectIDs ...string) bool {
+	if !authRequired() || d.isPlatformAdmin(c.Request) {
+		return true
+	}
+	user, ok := d.requestUser(c.Request, true)
+	if !ok {
+		return true
+	}
+	for _, id := range projectIDs {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		p, found := d.repo.Project(id)
+		if !found || (p.OwnerID == 0 && len(p.Members) == 0) || p.HasMember(user.ID) {
+			continue
+		}
+		c.JSON(http.StatusForbidden, gin.H{"error": "只有项目成员、项目 Owner 或平台管理员可以查看该项目的内容"})
+		return false
+	}
+	return true
+}
+
+func (d deps) workflowVisible(wf domain.WorkflowDefinition, allowedProjects map[string]bool, restricted bool) bool {
+	if !restricted || wf.Generic || wf.Shared || strings.TrimSpace(wf.ProjectID) == "" {
+		return true
+	}
+	return allowedProjects[wf.ProjectID]
 }
 
 var guardedRunWrites = map[string]bool{
@@ -71,19 +162,33 @@ var guardedRunWrites = map[string]bool{
 	"/api/runs/:id/workspace/terminal": true,
 	"/api/runs/:id/preview/backend":    true,
 	"/api/runs/:id/preview":            true,
+
+	"/api/runs/:id/preview/sites/:site/backend": true,
 }
 
-// runWriteGuard applies requireProjectWriter to run controls, workspace edits
-// and terminals. Worker signals, group chat and preview viewing keep their own
-// access rules.
+// runWriteGuard limits personal workspace routes to their owner and applies
+// project write access to run controls, workspace edits and terminals.
 func (d deps) runWriteGuard() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if c.Request.Method == http.MethodGet || !guardedRunWrites[c.FullPath()] {
+		id, path := c.Param("id"), c.FullPath()
+		if id == "" || !strings.HasPrefix(path, "/api/runs/:id") {
 			c.Next()
 			return
 		}
-		run, ok := d.repo.Run(c.Param("id"))
-		if !ok {
+		run, err := d.repo.RunHeader(id)
+		if err != nil {
+			respond(c, err)
+			c.Abort()
+			return
+		}
+		if run.IsPersonalWorkspace() {
+			user, ok := d.requestUser(c.Request, true)
+			if !ok || user.ID <= 0 || user.ID != run.ExecutionContext.ResponsibleUserID {
+				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "无权访问个人工作区"})
+				return
+			}
+		}
+		if run.ID == "" {
 			c.Next()
 			return
 		}
@@ -91,7 +196,38 @@ func (d deps) runWriteGuard() gin.HandlerFunc {
 		if issue, found := d.repo.Issue(run.ExecutionContext.IssueID); found {
 			issueProject = issue.ProjectID
 		}
-		if !d.requireProjectWriter(c, domain.RunProjectID(run, issueProject)) {
+		projectID := domain.RunProjectID(run, issueProject)
+		if projectID == "" && authRequired() && (path == "/api/runs/:id/preview" || strings.HasPrefix(path, "/api/runs/:id/preview/")) {
+			if stored, ok := d.repo.PreviewByRun(id); ok {
+				projectID = strings.TrimSpace(stored.ProjectID)
+			}
+			if projectID == "" {
+				projectID, err = d.repo.RunWorkflowProjectID(id)
+				if err != nil {
+					respond(c, err)
+					c.Abort()
+					return
+				}
+			}
+		}
+		if c.Request.Method == http.MethodGet || !guardedRunWrites[path] {
+			if !run.IsPersonalWorkspace() {
+				if projectID != "" {
+					if !d.requireProjectReader(c, projectID) {
+						c.Abort()
+						return
+					}
+				} else if path != "/api/runs/:id/preview" && path != "/api/runs/:id/preview/download" && authRequired() && !d.isPlatformAdmin(c.Request) {
+					if user, ok := d.requestUser(c.Request, true); ok && run.ExecutionContext.ResponsibleUserID != user.ID {
+						c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "只有项目成员、项目 Owner 或平台管理员可以查看该项目的内容"})
+						return
+					}
+				}
+			}
+			c.Next()
+			return
+		}
+		if !d.requireProjectWriter(c, projectID) {
 			c.Abort()
 			return
 		}
@@ -123,21 +259,16 @@ func (d deps) assetOwner(kind, id string) (project string, global bool, found bo
 	case "skills":
 		v, ok := d.repo.Skill(id)
 		return v.ProjectID, v.ProjectID == "", ok
-	case "dockerfiles":
-		v, ok := d.repo.Dockerfile(id)
-		return v.ProjectID, v.ProjectID == "", ok
-	case "environments":
-		v, ok := d.repo.Environment(id)
-		return v.ProjectID, v.ProjectID == "", ok
 	case "sandboxes":
+		if strings.EqualFold(id, repo.DefaultSandboxProfileID) {
+			return "", true, true
+		}
 		v, ok := d.repo.Sandbox(id)
-		return v.ProjectID, v.ProjectID == "", ok
-	case "mcp-servers":
-		v, ok := d.repo.MCPServer(id)
-		return v.ProjectID, v.ProjectID == "" && v.Scope != "personal", ok
+		return v.ProjectID, v.ProjectID == "" || v.ID == repo.DefaultSandboxProfileID, ok
 	case "schedule-jobs":
 		v, ok := d.repo.ScheduleJob(id)
 		return v.ProjectID, false, ok
+	// TODO(knowledge-legacy-compat): remove with legacy /api/knowledge/submissions routes.
 	case "knowledge":
 		v, ok := d.repo.KnowledgeSubmission(id)
 		return v.ProjectID, false, ok
@@ -146,8 +277,8 @@ func (d deps) assetOwner(kind, id string) (project string, global bool, found bo
 }
 
 // assetWriteGuard applies project membership to catalog assets, project MCP
-// servers, schedule jobs and knowledge submissions, and limits platform-wide
-// assets and sync settings to administrators.
+// servers and schedule jobs, and limits platform-wide assets and sync settings
+// to administrators.
 func (d deps) assetWriteGuard() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if c.Request.Method == http.MethodGet || !authRequired() {
@@ -187,6 +318,10 @@ func (d deps) allowAssetWrite(c *gin.Context, path string) bool {
 			return d.requirePlatformAdmin(c)
 		}
 		return d.requireProjectWriter(c, strings.TrimSpace(body.ProjectID))
+	case "/api/schedule-jobs/:id", "/api/schedule-jobs/:id/run":
+		project, _, _ := d.assetOwner("schedule-jobs", c.Param("id"))
+		return d.requireProjectWriter(c, project)
+	// TODO(knowledge-legacy-compat): remove with legacy /api/knowledge/submissions routes.
 	case "/api/knowledge/submissions":
 		var body struct {
 			ProjectID string `json:"projectId"`
@@ -196,17 +331,12 @@ func (d deps) allowAssetWrite(c *gin.Context, path string) bool {
 	case "/api/knowledge/submissions/:id", "/api/knowledge/submissions/:id/publish", "/api/knowledge/submissions/:id/reject":
 		project, _, _ := d.assetOwner("knowledge", c.Param("id"))
 		return d.requireProjectWriter(c, project)
-	case "/api/schedule-jobs/:id", "/api/schedule-jobs/:id/run":
-		project, _, _ := d.assetOwner("schedule-jobs", c.Param("id"))
-		return d.requireProjectWriter(c, project)
 	case "/api/skills/:id/files", "/api/skills/:id/files/*path":
 		return d.allowStoredAsset(c, "skills", c.Param("id"))
-	case "/api/mcp-servers/:id/files", "/api/mcp-servers/:id/files/*path":
-		return d.allowStoredAsset(c, "mcp-servers", c.Param("id"))
 	}
 	kind := strings.TrimPrefix(path, "/api/")
 	switch kind {
-	case "rules", "skills", "dockerfiles", "environments", "sandboxes", "mcp-servers", "schedule-jobs":
+	case "rules", "skills", "sandboxes", "schedule-jobs":
 	default:
 		return true
 	}
@@ -216,14 +346,23 @@ func (d deps) allowAssetWrite(c *gin.Context, path string) bool {
 	var body struct {
 		ID        string `json:"id"`
 		ProjectID string `json:"projectId"`
-		Scope     string `json:"scope"`
 	}
 	peekJSON(c, &body)
 	id, project := strings.TrimSpace(body.ID), strings.TrimSpace(body.ProjectID)
+	if kind == "sandboxes" {
+		reserved, err := d.repo.IsReservedSandboxID(id)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return false
+		}
+		if reserved {
+			return d.requirePlatformAdmin(c)
+		}
+	}
 	if !d.allowStoredAsset(c, kind, id) {
 		return false
 	}
-	if project == "" && kind != "schedule-jobs" && !(kind == "mcp-servers" && strings.TrimSpace(body.Scope) == "personal") {
+	if project == "" && kind != "schedule-jobs" {
 		if storedProject, _, found := d.assetOwner(kind, id); found && storedProject != "" {
 			return true
 		}

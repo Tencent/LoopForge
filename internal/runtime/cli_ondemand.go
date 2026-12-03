@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 )
 
 // CLIs the published platform image does not guarantee. Codex, CodeBuddy and
@@ -16,8 +15,8 @@ import (
 // a person asks from a failed conversation. Package names and installer URLs are fixed:
 // the request may choose an engine, never a URL or a package.
 const (
-	cursorInstallScript = "curl -fsSL --proto '=https' --tlsv1.2 https://cursor.com/install | bash"
-	agyInstallScript    = "curl -fsSL --proto '=https' --tlsv1.2 https://antigravity.google/cli/install.sh | bash"
+	cursorInstallerURL = "https://cursor.com/install"
+	agyInstallerURL    = "https://antigravity.google/cli/install.sh"
 )
 
 // DeepSeekHarnessVersion is the dsh release the Dockerfile bundles and an
@@ -30,23 +29,23 @@ type onDemandCLI struct {
 	Engine       string
 	Binary       string
 	Package      string
-	Script       string
+	InstallerURL string
 	RelaxEngines bool
 	// Bundled CLIs ship in the published image, so its sandboxes never
 	// install them.
 	Bundled bool
 }
 
-var onDemandInstallMu sync.Mutex
+var onDemandInstallSlot = make(chan struct{}, 1)
 
 func onDemandCLICatalog() map[string]onDemandCLI {
 	return map[string]onDemandCLI{
 		"codex":       {Engine: "codex", Binary: "codex", Package: "@openai/codex", Bundled: true},
 		"codebuddy":   {Engine: "codebuddy", Binary: "codebuddy", Package: "@tencent-ai/codebuddy-code", Bundled: true},
-		"claude-code": {Engine: "claude-code", Binary: "claude"},
+		"claude-code": {Engine: "claude-code", Binary: "claude", Package: "@anthropic-ai/claude-code"},
 		"opencode":    {Engine: "opencode", Binary: "opencode", Package: "opencode-ai"},
-		"cursor":      {Engine: "cursor", Binary: "cursor-agent", Script: cursorInstallScript},
-		"agy":         {Engine: "agy", Binary: "agy", Script: agyInstallScript},
+		"cursor":      {Engine: "cursor", Binary: cursorCLIBinary, InstallerURL: cursorInstallerURL},
+		"agy":         {Engine: "agy", Binary: "agy", InstallerURL: agyInstallerURL},
 		"kimi":        {Engine: "kimi", Binary: "kimi", Package: "@moonshot-ai/kimi-code"},
 		"pi":          {Engine: "pi", Binary: "pi", Package: "@earendil-works/pi-coding-agent"},
 		"dsh":         {Engine: "dsh", Binary: "dsh", Package: "@deepseek-ai/dsh@" + DeepSeekHarnessVersion, RelaxEngines: true, Bundled: true},
@@ -67,6 +66,11 @@ func OnDemandCLIPath(engine string) (string, bool) {
 	if !ok {
 		return "", false
 	}
+	if engine == AgentCLICursor {
+		if path := sharedCursorCLIPath(); fileIsExecutable(path) {
+			return path, true
+		}
+	}
 	path := onDemandBinary(spec)
 	if path == "" || !fileIsExecutable(path) {
 		return "", false
@@ -75,7 +79,7 @@ func OnDemandCLIPath(engine string) (string, bool) {
 }
 
 func onDemandBinary(spec onDemandCLI) string {
-	if spec.Script != "" {
+	if spec.InstallerURL != "" {
 		home, err := os.UserHomeDir()
 		if err != nil || strings.TrimSpace(home) == "" {
 			return ""
@@ -95,12 +99,22 @@ func onDemandBinary(spec onDemandCLI) string {
 // InstallOnDemandCLI installs one allowlisted CLI and returns its executable
 // path. A second call reuses the first installation.
 func InstallOnDemandCLI(ctx context.Context, engine string) (string, error) {
+	return InstallOnDemandCLIWithProgress(ctx, engine, nil)
+}
+
+// InstallOnDemandCLIWithProgress reports stages as the installer reaches them.
+func InstallOnDemandCLIWithProgress(ctx context.Context, engine string, report CLIInstallReporter) (string, error) {
 	spec, ok := onDemandCLICatalog()[engine]
 	if !ok {
 		return "", fmt.Errorf("不能从对话安装 %s", engine)
 	}
-	onDemandInstallMu.Lock()
-	defer onDemandInstallMu.Unlock()
+	select {
+	case onDemandInstallSlot <- struct{}{}:
+		defer func() { <-onDemandInstallSlot }()
+	case <-ctx.Done():
+		return "", fmt.Errorf("等待安装超时或已取消：%w", ctx.Err())
+	}
+	report.phase(CLIInstallPreparing)
 	if path, ok := OnDemandCLIPath(engine); ok {
 		return path, nil
 	}
@@ -108,11 +122,17 @@ func InstallOnDemandCLI(ctx context.Context, engine string) (string, error) {
 	var err error
 	switch {
 	case spec.Engine == "claude-code":
-		path, err = EnsureClaudeCode(ctx)
-	case spec.Script != "":
-		path, err = installScriptCLI(ctx, spec)
+		path, err = ensureClaudeCode(ctx, report)
+	case spec.Engine == AgentCLICursor && sharedCursorCLIPath() != "":
+		path, err = prepareSharedCursorCLI(ctx, true, report)
+	case spec.InstallerURL != "":
+		home, homeErr := os.UserHomeDir()
+		if homeErr != nil || strings.TrimSpace(home) == "" {
+			return "", errors.New("无法确定安装用户的主目录")
+		}
+		path, err = installScriptCLI(ctx, spec, home, report)
 	default:
-		path, err = installNPMCLI(ctx, spec)
+		path, err = installNPMCLI(ctx, spec, report)
 	}
 	if err != nil {
 		return "", fmt.Errorf("安装 %s 失败：%w", onDemandCLILabel(spec.Engine), err)
@@ -133,7 +153,7 @@ func onDemandCLILabel(engine string) string {
 	}
 }
 
-func installNPMCLI(ctx context.Context, spec onDemandCLI) (string, error) {
+func installNPMCLI(ctx context.Context, spec onDemandCLI, report CLIInstallReporter) (string, error) {
 	root := RuntimeCLIDir()
 	if root == "" {
 		return "", errors.New("没有配置 CLI 安装目录")
@@ -155,9 +175,11 @@ func installNPMCLI(ctx context.Context, spec onDemandCLI) (string, error) {
 	}
 	cmd := exec.CommandContext(ctx, "npm", npmCLIInstallArgs(stage, spec)...)
 	cmd.Dir = stage
+	report.phase(CLIInstallInstalling)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", errors.New(installCommandError(ctx, err, out))
 	}
+	report.phase(CLIInstallVerifying)
 	return activateNPMStage(parent, stage, spec.Binary)
 }
 
@@ -189,24 +211,19 @@ func activateNPMStage(parent, stage, binary string) (string, error) {
 	return filepath.Join(target, "node_modules", ".bin", binary), nil
 }
 
-func installScriptCLI(ctx context.Context, spec onDemandCLI) (string, error) {
-	if _, err := exec.LookPath("bash"); err != nil {
-		return "", errors.New("服务器上没有 bash，无法安装")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil || strings.TrimSpace(home) == "" {
-		return "", errors.New("无法确定安装用户的主目录")
-	}
-	cmd := exec.CommandContext(ctx, "bash", "-c", spec.Script)
-	cmd.Env = append(os.Environ(), "HOME="+home)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return "", errors.New(installCommandError(ctx, err, out))
-	}
-	path := filepath.Join(home, ".local", "bin", spec.Binary)
-	if !fileIsExecutable(path) {
-		return "", fmt.Errorf("安装后没有找到可执行文件 %s", spec.Binary)
-	}
-	return path, nil
+// The sandbox downloads the complete HTTPS installer inside the container
+// before executing it, with one retry on transfer failure.
+func scriptCLIInstaller(url string) string {
+	return "installer_url=" + shellSingleQuote(url) + "\n" + `installer_file=$(mktemp)
+trap 'rm -f "$installer_file"' EXIT
+download_installer() {
+  curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 10 --max-time 45 -o "$installer_file" "$installer_url"
+}
+if ! download_installer; then
+  sleep 1
+  download_installer
+fi
+bash -o pipefail "$installer_file" >&2`
 }
 
 func installCommandError(ctx context.Context, err error, out []byte) string {

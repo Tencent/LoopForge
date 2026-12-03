@@ -12,10 +12,12 @@ import (
 	"sync"
 	"time"
 
+	"agentflow/internal/domain"
 	"agentflow/internal/repo"
 )
 
 const controlTokenHeader = "X-Agentflow-Control-Token"
+const queuedRunPromotionPath = "/internal/runs/promote"
 
 // ControlConfig is how an api/worker process advertises and authenticates
 // run-control interrupts.
@@ -86,9 +88,11 @@ func (e *Engine) notifyRunControl(runID string) {
 }
 
 func (e *Engine) runControlURLs(runID, fallback string) []string {
-	if r, ok := e.repo.RunState(runID); ok {
-		if u := e.repo.EngineInstanceControlURL(r.OwnerInstanceID); u != "" {
-			return []string{u}
+	if runID != "" {
+		if r, ok := e.repo.RunState(runID); ok {
+			if u := e.repo.EngineInstanceControlURL(r.OwnerInstanceID); u != "" {
+				return []string{u}
+			}
 		}
 	}
 	seen := map[string]struct{}{}
@@ -109,6 +113,51 @@ func (e *Engine) runControlURLs(runID, fallback string) []string {
 	}
 	add(fallback)
 	return urls
+}
+
+// PromoteQueuedRunsAsync wakes admission after a capacity change, including
+// when the API and worker run in separate processes.
+func (e *Engine) PromoteQueuedRunsAsync() {
+	if e.executes() {
+		e.wakeRunClaimLoop()
+		return
+	}
+	e.mu.Lock()
+	fallback, token, client := e.fallbackWorkerURL, e.controlToken, e.controlClient
+	e.mu.Unlock()
+	if token == "" || client == nil {
+		return
+	}
+	go func() {
+		for _, base := range e.runControlURLs("", fallback) {
+			req, err := http.NewRequest(http.MethodPost, base+queuedRunPromotionPath, nil)
+			if err != nil {
+				continue
+			}
+			req.Header.Set(controlTokenHeader, token)
+			resp, err := client.Do(req)
+			if err == nil {
+				resp.Body.Close()
+				if resp.StatusCode == http.StatusNoContent {
+					return
+				}
+			}
+		}
+		// The claim ticker also observes committed capacity changes.
+	}()
+}
+
+func (e *Engine) HandleQueuedRunPromotion(w http.ResponseWriter, r *http.Request) {
+	if !e.ServiceTokenOK(r.Header.Get(controlTokenHeader)) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if !e.executes() {
+		http.Error(w, "execution disabled", http.StatusServiceUnavailable)
+		return
+	}
+	e.wakeRunClaimLoop()
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // StartInstanceHeartbeat publishes this process's interrupt URL so the API can
@@ -158,11 +207,17 @@ func (e *Engine) heartbeatInstance() {
 	}
 }
 
-// Interrupt cancels the local scheduler for runID when a durable pause/cancel
-// flag is already set. It is a no-op when this process does not own the run.
+// Interrupt stops the local scheduler after a durable pause, cancellation or
+// terminal decision. It is a no-op when this process does not own the run.
 func (e *Engine) Interrupt(runID string) bool {
-	if strings.TrimSpace(runID) == "" || !e.runControlRequested(runID) {
+	if strings.TrimSpace(runID) == "" {
 		return false
+	}
+	if !e.runControlRequested(runID) {
+		status, found, err := e.repo.ReadRunStatus(context.Background(), runID)
+		if err != nil || !found || !domain.TerminalRunStatus(status) {
+			return false
+		}
 	}
 	e.mu.Lock()
 	cancel := e.running[runID]

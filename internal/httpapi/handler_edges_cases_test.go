@@ -37,6 +37,7 @@ func cvAPNG(t *testing.T) []byte {
 }
 
 func TestWorkbenchImagesDecksAttachments(t *testing.T) {
+	idle := func() bool { return true }
 	root := t.TempDir()
 	t.Setenv("AGENTFLOW_ASSISTANT_SESSION_DIR", root)
 	const owner = int64(81001)
@@ -98,14 +99,14 @@ func TestWorkbenchImagesDecksAttachments(t *testing.T) {
 		t.Fatal(err)
 	}
 	message := assistantMessage{Role: "assistant", Content: `{"message":"PPT 已完成","drafts":[]}`, CreatedAt: time.Now()}
-	if !attachWorkspaceDeck(owner, &message, map[string]bool{}) || len(message.Attachments) != 1 || !strings.Contains(message.Content, "```slides") {
+	if !attachWorkspaceDeck(owner, &message, map[string]bool{}, idle) || len(message.Attachments) != 1 || !strings.Contains(message.Content, "```slides") {
 		t.Fatalf("attached deck=%+v", message)
 	}
-	if attachWorkspaceDeck(owner, nil, map[string]bool{}) {
+	if attachWorkspaceDeck(owner, nil, map[string]bool{}, idle) {
 		t.Fatal("nil message changed")
 	}
 	already := assistantMessage{Content: "```slides\nx\n```"}
-	if attachWorkspaceDeck(owner, &already, map[string]bool{}) {
+	if attachWorkspaceDeck(owner, &already, map[string]bool{}, idle) {
 		t.Fatal("existing slides changed")
 	}
 	autoImageDir := filepath.Join(assistantCLIWorkspaceForUser(owner), "generated-images")
@@ -118,39 +119,11 @@ func TestWorkbenchImagesDecksAttachments(t *testing.T) {
 	conv := assistantConversation{ProjectID: "wb-p", Messages: []assistantMessage{{
 		Role: "assistant", Content: `{"message":"saved /tmp/generated-images/auto.png","drafts":[]}`, CreatedAt: time.Now(),
 	}}}
-	if !materializeWorkspaceImages(owner, &conv) || len(conv.Messages[0].Attachments) == 0 || strings.Contains(conv.Messages[0].Content, "/tmp/generated-images") {
+	if !materializeWorkspaceImages(owner, &conv, idle) || len(conv.Messages[0].Attachments) == 0 || strings.Contains(conv.Messages[0].Content, "/tmp/generated-images") {
 		t.Fatalf("materialized conversation=%+v", conv)
 	}
-	if materializeWorkspaceImages(owner, nil) {
+	if materializeWorkspaceImages(owner, nil, idle) {
 		t.Fatal("nil conversation changed")
-	}
-
-	session := &AgentToolSession{
-		UserID: owner, ProjectID: "wb-p",
-		AttachmentIDs: map[string]bool{images[0].ID: true},
-	}
-	result, err := readWorkbenchAttachmentTool(session, json.RawMessage(`{"id":"`+images[0].ID+`"}`))
-	if err != nil || result["isError"] != false {
-		t.Fatalf("read image=%v %v", result, err)
-	}
-	text, err := saveWorkbenchImage(owner, "notes.txt", "text/plain", []byte("hello"), "wb-p")
-	if err != nil {
-		t.Fatal(err)
-	}
-	session.AttachmentIDs[text.ID] = true
-	result, err = readWorkbenchAttachmentTool(session, json.RawMessage(`{"id":"`+text.ID+`"}`))
-	if err != nil || !strings.Contains(string(cvAJSON(result)), "hello") {
-		t.Fatalf("read text=%v %v", result, err)
-	}
-	binary, _ := saveWorkbenchImage(owner, "blob.bin", "application/octet-stream", []byte{0, 1, 2}, "wb-p")
-	session.AttachmentIDs[binary.ID] = true
-	result, err = readWorkbenchAttachmentTool(session, json.RawMessage(`{"id":"`+binary.ID+`"}`))
-	if err != nil || !strings.Contains(string(cvAJSON(result)), "二进制") {
-		t.Fatalf("read binary=%v %v", result, err)
-	}
-	session.SetTerminalOnly()
-	if _, err := readWorkbenchAttachmentTool(session, json.RawMessage(`{"id":"`+images[0].ID+`"}`)); err == nil {
-		t.Fatal("terminal-only attachment read accepted")
 	}
 
 	copied, err := copyForkAttachment(owner, owner+1, images[0].ID, "wb-p")
@@ -281,12 +254,8 @@ func TestWorkbenchReferencesAndUploads(t *testing.T) {
 			{Type: "run", ID: run.ID}, {Type: "issue", ID: "cva-wb-i"},
 		}}},
 	}
-	if err := h.prepareWorkbenchContext(c, &runReq, owner); err != nil || !strings.Contains(runReq.contextText, "当前 SOP 运行") {
+	if err := h.prepareWorkbenchContext(c, &runReq, owner); err != nil || !strings.Contains(runReq.contextText, "当前 LOOP 运行") {
 		t.Fatalf("run context err=%v text=%s", err, runReq.contextText)
-	}
-	longReq := assistantRequest{ProjectID: projectID, Messages: make([]assistantMessage, 201)}
-	if err := h.prepareWorkbenchContext(c, &longReq, owner); err == nil {
-		t.Fatal("overlong conversation accepted")
 	}
 	tooManyRefs := assistantRequest{ProjectID: projectID, Messages: []assistantMessage{{Role: "user", References: make([]domain.AssistantReference, 13)}}}
 	if err := h.prepareWorkbenchContext(c, &tooManyRefs, owner); err == nil {
@@ -483,115 +452,47 @@ func TestMarketAndWorkspaceMRHelpers(t *testing.T) {
 	if rec.Code != 404 {
 		t.Fatalf("missing market install=%d", rec.Code)
 	}
-
-	for _, tc := range []struct {
-		rc   domain.RepositoryContext
-		want string
-	}{
-		{domain.RepositoryContext{CloneURL: "git@git.example.com:group/repo.git"}, "group/repo"},
-		{domain.RepositoryContext{WebURL: "https://git.example.com/team/project/"}, "team/project"},
-		{domain.RepositoryContext{CloneURL: "https://github.com/a/b.git"}, ""},
-	} {
-		if got := gongfengProjectPath(tc.rc); got != tc.want {
-			t.Fatalf("project path=%q want=%q", got, tc.want)
-		}
-	}
-	for status, part := range map[int]string{401: "Token", 403: "权限", 404: "找不到", 500: "HTTP 500"} {
-		if got := gongfengMRError(status, []byte(`{"message":"detail"}`)).Error(); !strings.Contains(got, part) {
-			t.Fatalf("MR error %d=%q", status, got)
-		}
-	}
-	if firstNonNil(nil, "x", "y") != "x" || firstNonNil(nil) != nil {
-		t.Fatal("first nonnil")
-	}
-	desc := workspaceSubmitMRDescriptor()
-	if desc.Name != "workbench_workspace_submit_mr" {
-		t.Fatalf("descriptor=%+v", desc)
-	}
-
-	var auth []string
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		auth = append(auth, r.Header.Get("Authorization")+"|"+r.Header.Get("PRIVATE-TOKEN"))
-		switch {
-		case strings.Contains(r.URL.Path, "merge_request/9"):
-			w.WriteHeader(http.StatusOK)
-		case strings.Contains(r.URL.Path, "merge_requests"):
-			_ = json.NewEncoder(w).Encode([]gongfengOpenMR{{ID: 9, IID: 3, SourceBranch: "work", TargetBranch: "main"}})
-		default:
-			w.WriteHeader(http.StatusUnauthorized)
-		}
-	}))
-	defer upstream.Close()
-	client := upstream.Client()
-	if open, ok := findOpenGongfengMR(context.Background(), client, "token", upstream.URL, "work", "main"); !ok || open.IID != 3 {
-		t.Fatalf("open MR=%+v %v", open, ok)
-	}
-	if err := updateGongfengMR(context.Background(), client, "token", upstream.URL, 9, "title", "body"); err != nil {
-		t.Fatal(err)
-	}
-	if err := updateGongfengMR(context.Background(), client, "token", upstream.URL, 0, "title", "body"); err == nil {
-		t.Fatal("zero MR id updated")
-	}
-	retry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("PRIVATE-TOKEN") != "" {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		if r.Header.Get("Authorization") == "Bearer token" {
-			_, _ = w.Write([]byte(`{"ok":true}`))
-			return
-		}
-		w.WriteHeader(http.StatusForbidden)
-	}))
-	defer retry.Close()
-	resp, _, err := gongfengPostOrGet(context.Background(), retry.Client(), http.MethodGet, retry.URL, "token", nil)
-	if err != nil || resp.StatusCode != 200 {
-		t.Fatalf("auth retry=%v %v", resp, err)
-	}
 }
 
-func TestWorkspaceSubmitMRValidationBranches(t *testing.T) {
+func TestMCPImportRejectsRepeatedIDs(t *testing.T) {
 	st := cvAStore(t)
-	_ = st.PutUser(domain.User{LoginName: "cva-mr-no-token"})
-	noToken, _ := st.UserByLoginName("cva-mr-no-token")
-	_ = st.PutUser(domain.User{LoginName: "cva-mr-token", GitToken: "test-token"})
-	withToken, _ := st.UserByLoginName("cva-mr-token")
-	runID := "cva-mr-run"
-	run := domain.Run{ID: runID, WorkflowSnapshot: domain.WorkflowDefinition{CollaborationMode: "sop"}}
-	_ = st.PutRun(run)
-	gateway := &agentToolGateway{deps: &deps{repo: st}}
-	session := &AgentToolSession{User: noToken, UserID: noToken.ID}
-	if _, err := gateway.workspaceSubmitMR(context.Background(), session, map[string]any{"title": "x"}); err == nil {
-		t.Fatal("submit without workspace accepted")
+	projectID := "cva-mcp-dup-p"
+	_ = st.PutProject(domain.Project{ID: projectID, Name: "P"})
+	h := &mcpHandlers{deps: &deps{repo: st}}
+	existing := domain.MCPServerDefinition{ID: "cva-dup-existing", Name: "Original", Scope: "project", ProjectID: projectID, Transport: "http", URL: "https://example.test/original"}
+	if err := st.PutMCPServer(existing); err != nil {
+		t.Fatal(err)
 	}
-	session.workspaceRunID = runID
-	if _, err := gateway.workspaceSubmitMR(context.Background(), session, map[string]any{"title": "x"}); err == nil || !strings.Contains(err.Error(), "对话工作区") {
-		t.Fatalf("SOP submit err=%v", err)
+	entry := func(id, name, url string) string {
+		return `{"id":"` + id + `","name":"` + name + `","transport":"http","url":"` + url + `","scope":"project","projectId":"` + projectID + `"}`
 	}
-	run.Kind = domain.RunKindWorkspace
-	run.WorkflowSnapshot.CollaborationMode = ""
-	_ = st.PutRun(run)
-	for _, args := range []map[string]any{
-		{},
-		{"title": strings.Repeat("x", 201)},
-		{"title": "x", "description": strings.Repeat("d", 20001)},
-		{"title": "x", "targetBranch": "../bad"},
-	} {
-		if _, err := gateway.workspaceSubmitMR(context.Background(), session, args); err == nil {
-			t.Fatalf("invalid args accepted: %v", args)
+	cases := map[string]string{
+		"existing id":   `{"servers":[` + entry("cva-dup-existing", "First", "https://example.test/first") + `,` + entry("cva-dup-existing", "Second", "https://example.test/second") + `]}`,
+		"new id":        `[` + entry("cva-dup-new", "First", "https://example.test/first") + `,` + entry("cva-dup-new", "Second", "https://example.test/second") + `]`,
+		"case variants": `[` + entry("cva-Dup-Case", "First", "https://example.test/first") + `,` + entry("cva-dup-case", "Second", "https://example.test/second") + `]`,
+		"padded id":     `[` + entry("cva-dup-pad", "First", "https://example.test/first") + `,` + entry(" cva-dup-pad ", "Second", "https://example.test/second") + `]`,
+	}
+	for name, body := range cases {
+		c, rec := cvAContext(t, http.MethodPost, "/api/mcp-servers/import", body, nil)
+		h.mcpImport(c)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "第 2 项与第 1 项") {
+			t.Fatalf("%s: import=%d %s", name, rec.Code, rec.Body.String())
 		}
 	}
-	if _, err := gateway.workspaceSubmitMR(context.Background(), session, map[string]any{"title": "x"}); err == nil || !strings.Contains(err.Error(), "Git Token") {
-		t.Fatalf("missing token err=%v", err)
+	stored, ok := st.MCPServer("cva-dup-existing")
+	if !ok || stored.Name != "Original" || stored.URL != "https://example.test/original" {
+		t.Fatalf("rejected import changed the stored MCP: %+v", stored)
 	}
-	session.User, session.UserID = withToken, withToken.ID
-	if _, err := gateway.workspaceSubmitMR(context.Background(), session, map[string]any{"title": "x"}); err == nil || !strings.Contains(err.Error(), "执行引擎") {
-		t.Fatalf("missing engine err=%v", err)
+	for _, id := range []string{"cva-dup-new", "cva-dup-case", "cva-dup-pad"} {
+		if _, ok := st.MCPServer(id); ok {
+			t.Fatalf("rejected import stored %s", id)
+		}
 	}
-	session.User = domain.User{ID: 999999}
-	session.UserID = 999999
-	if _, err := gateway.workspaceSubmitMR(context.Background(), session, map[string]any{"title": "x"}); err == nil {
-		t.Fatal("missing requester accepted")
+	body := `[` + entry("cva-dup-a", "A", "https://example.test/a") + `,` + entry("cva-dup-b", "B", "https://example.test/b") + `]`
+	c, rec := cvAContext(t, http.MethodPost, "/api/mcp-servers/import", body, nil)
+	h.mcpImport(c)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"imported":2`) {
+		t.Fatalf("distinct ids import=%d %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -1001,22 +902,22 @@ func TestRemoteWorkspaceEditing(t *testing.T) {
 		for message := range conn.send {
 			req := message.WorkspaceRequest
 			if req.Path == "remote-error.txt" {
-				hub.resolveWorkspace(message.RequestID, domain.RunnerWorkspaceResponse{Error: "remote rejected"})
+				hub.resolveWorkspace(conn, message.RequestID, domain.RunnerWorkspaceResponse{Error: "remote rejected"})
 				continue
 			}
 			if req.Path == "invalid-response.txt" {
-				hub.resolveWorkspace(message.RequestID, domain.RunnerWorkspaceResponse{Payload: []byte(`{`)})
+				hub.resolveWorkspace(conn, message.RequestID, domain.RunnerWorkspaceResponse{Payload: []byte(`{`)})
 				continue
 			}
 			if req.Terminal != nil && req.Terminal.Data == "fail" {
-				hub.resolveWorkspace(message.RequestID, domain.RunnerWorkspaceResponse{Error: "terminal rejected"})
+				hub.resolveWorkspace(conn, message.RequestID, domain.RunnerWorkspaceResponse{Error: "terminal rejected"})
 				continue
 			}
 			payload := []byte(`{"sha256":"remote-sha"}`)
 			if req.Operation == domain.RunnerWorkspaceOperationTerminal {
 				payload = []byte(`{"id":"terminal-one","ok":true}`)
 			}
-			hub.resolveWorkspace(message.RequestID, domain.RunnerWorkspaceResponse{Payload: payload})
+			hub.resolveWorkspace(conn, message.RequestID, domain.RunnerWorkspaceResponse{Payload: payload})
 		}
 	}()
 	t.Cleanup(func() {
@@ -1159,17 +1060,23 @@ func TestRunnerAdditionalSuccessAndDecodePaths(t *testing.T) {
 	if rec := cvBRequest(t, f, http.MethodGet, "/api/runners?mine=1", nil, true); rec.Code != http.StatusOK {
 		t.Fatalf("mine = %d: %s", rec.Code, rec.Body.String())
 	}
+	bind := cvBRequest(t, f, http.MethodPost, "/api/runners/bind-codes", nil, true)
+	var issued struct{ Code string }
+	if bind.Code != http.StatusOK || json.Unmarshal(bind.Body.Bytes(), &issued) != nil || issued.Code == "" {
+		t.Fatalf("issue bind code: %d %s", bind.Code, bind.Body.String())
+	}
 	reregister := requestWithHeaders(t, f.h, http.MethodPost, "/runners/register", map[string]any{
 		"runnerId": runnerID, "name": "updated", "maxConcurrency": 0,
 		"runtimes": []domain.RunnerRuntime{{Provider: "codebuddy", Status: domain.RuntimeStatusOnline}},
-	}, map[string]string{"X-Bootstrap-Token": "boot-secret"})
+	}, map[string]string{"X-Bootstrap-Token": issued.Code})
 	if reregister.Code != http.StatusOK {
 		t.Fatalf("reregister = %d: %s", reregister.Code, reregister.Body.String())
 	}
 	var rotated struct {
+		RunnerID     string `json:"runnerId"`
 		SessionToken string `json:"sessionToken"`
 	}
-	if json.Unmarshal(reregister.Body.Bytes(), &rotated) != nil || rotated.SessionToken == "" {
+	if json.Unmarshal(reregister.Body.Bytes(), &rotated) != nil || rotated.RunnerID != runnerID || rotated.SessionToken == "" || rotated.SessionToken == session {
 		t.Fatalf("rotated session: %s", reregister.Body.String())
 	}
 	auth = map[string]string{"Authorization": "Bearer " + rotated.SessionToken}
@@ -1253,7 +1160,7 @@ func TestRunnerAdditionalSuccessAndDecodePaths(t *testing.T) {
 func TestCatalogWorkflowOperations(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
 	const sandboxID = "cvb-r2-ops-sandbox"
-	if err := f.s.PutSandbox(domain.SandboxProfile{ID: sandboxID, Name: "Ops sandbox", ProjectID: "platform", Driver: "local"}); err != nil {
+	if err := f.s.PutSandbox(domain.SandboxProfile{ID: sandboxID, Name: "Ops sandbox", ProjectID: "platform", Driver: "native"}); err != nil {
 		t.Fatal(err)
 	}
 	makeWorkflow := func(id string) domain.WorkflowDefinition {
@@ -1308,7 +1215,7 @@ func TestCloseRemoteWorkspaceResponseErrors(t *testing.T) {
 	h := &runsHandlers{deps: &deps{repo: f.s, engine: f.e}, runnerControls: hub}
 	go func() {
 		message := <-conn.send
-		hub.resolveWorkspace(message.RequestID, domain.RunnerWorkspaceResponse{Error: "cannot close"})
+		hub.resolveWorkspace(conn, message.RequestID, domain.RunnerWorkspaceResponse{Error: "cannot close"})
 	}()
 	if err := h.closeWorkspaceTerminals(context.Background(), run, f.user.ID); err == nil {
 		t.Fatal("runner close response error accepted")

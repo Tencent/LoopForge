@@ -2,8 +2,10 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -21,14 +23,18 @@ import (
 
 type cliModelProbeResult struct {
 	Models []domain.CLIModel `json:"models"`
-	// Source is "remote" for the Base URL's model list and "builtin" for the
-	// executor catalog used when no Base URL is set.
+	// Source identifies the configured gateway, official provider, Runner or built-in catalog.
 	Source string `json:"source,omitempty"`
-	Error  string `json:"error,omitempty"`
+	// Connected means the provider answered a live model request.
+	Connected bool   `json:"connected,omitempty"`
+	Error     string `json:"error,omitempty"`
+	Code      string `json:"code,omitempty"`
 }
 
-// probeCLIModels backs 「获取可用模型」 for the model catalog of a CLI other
-// than CodeBuddy. The form's unsaved API Key, Base URL and protocol win over the stored ones
+const assistantAnthropicAPIBase = "https://api.anthropic.com"
+
+// probeCLIModels backs 「获取可用模型」 for a personal model catalog.
+// The form's unsaved API Key, Base URL and protocol win over the stored ones
 // so a user can probe before saving; nothing is stored. Like
 // verifyGitToken it answers 200 with a structured result.
 func (h *usersHandlers) probeCLIModels(c *gin.Context) {
@@ -49,13 +55,15 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 		// while "" means the official endpoint.
 		BaseURL *string `json:"baseUrl"`
 		// Protocol is the agent CLI's form value; null keeps the stored one.
-		Protocol *string `json:"protocol"`
+		Protocol    *string `json:"protocol"`
+		Environment *string `json:"environment"`
+		ConnectOnly bool    `json:"connectOnly"`
 	}
 	if !decode(c, &req) {
 		return
 	}
 	engine := strings.TrimSpace(req.Engine)
-	if engine == assistantEngineCodeBuddy || !slices.Contains(assistantCLIEngines(), engine) {
+	if engine != assistantEngineCodeBuddy && !slices.Contains(assistantCLIEngines(), engine) {
 		c.JSON(http.StatusBadRequest, cliModelProbeResult{Error: "不支持的 CLI：" + engine})
 		return
 	}
@@ -63,7 +71,7 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 		c.JSON(http.StatusOK, cliModelProbeResult{Error: errInvalidCLIBaseURL})
 		return
 	}
-	apiKey, baseURL, protocol := strings.TrimSpace(req.APIKey), "", ""
+	apiKey, baseURL, protocol, environment := strings.TrimSpace(req.APIKey), "", "", ""
 	if h.repo != nil {
 		if stored, found := h.repo.User(id); found {
 			storedKey, storedURL := assistantEngineCredential(stored, engine)
@@ -71,23 +79,59 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 				apiKey = storedKey
 			}
 			baseURL, protocol = storedURL, assistantEngineProtocol(stored, engine)
+			environment = stored.CodeBuddyInternetEnvironment
 		}
 	}
 	if req.BaseURL != nil {
 		baseURL = strings.TrimSpace(*req.BaseURL)
 	}
+	configuredBaseURL := baseURL
 	if req.Protocol != nil && runtime.IsAgentCLI(engine) {
 		protocol = runtime.AgentCLIProtocol(engine, *req.Protocol)
+	}
+	c.Header("Cache-Control", "private, no-store")
+	if engine == assistantEngineCodeBuddy && req.Environment != nil {
+		var ok bool
+		environment, ok = domain.NormalizeCodeBuddyInternetEnvironment(*req.Environment)
+		if !ok {
+			c.JSON(http.StatusBadRequest, cliModelProbeResult{Error: "请选择有效的 CodeBuddy 网络环境"})
+			return
+		}
+	}
+	if engine == assistantEngineCodeBuddy && baseURL == "" {
+		if req.ConnectOnly {
+			c.JSON(http.StatusOK, probeOfficialCodeBuddyConnection(c.Request.Context(), id, environment, apiKey))
+			return
+		}
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
+		defer cancel()
+		var models []domain.CLIModel
+		for _, id := range discoverCLIModels(ctx, environment, apiKey) {
+			if !codeBuddyIsDefaultModel(id) && assistantValidEngineModel(id) {
+				models = append(models, domain.CLIModel{ID: id})
+			}
+		}
+		if len(models) == 0 {
+			if _, err := resolveAssistantEngineBin(engine); errors.Is(err, errAssistantCLIMissing) {
+				c.JSON(http.StatusOK, cliModelProbeResult{Error: err.Error()})
+				return
+			}
+			c.JSON(http.StatusOK, cliModelProbeResult{Error: "CodeBuddy CLI 没有返回模型，请检查 CLI 和个人凭据"})
+			return
+		}
+		source := "official"
+		if apiKey == "" {
+			source = "builtin"
+		}
+		c.JSON(http.StatusOK, cliModelProbeResult{Models: cliModelsWithEfforts(engine, models, ""), Source: source})
+		return
 	}
 	if engine == runtime.AgentCLICursor {
 		h.probeCursorModels(c, apiKey)
 		return
 	}
-	if protocol == runtime.AgentCLIProtocolGemini {
-		baseURL = ""
-	}
-	if baseURL == "" {
-		c.JSON(http.StatusOK, cliModelProbeResult{Models: cliModelsOf(assistantEngineBuiltinModels(engine)), Source: "builtin"})
+	if baseURL == "" && apiKey == "" {
+		c.JSON(http.StatusOK, cliModelProbeResult{Models: cliModelsWithEfforts(engine, cliModelsOf(assistantEngineBuiltinModels(engine)), ""), Source: "builtin"})
 		return
 	}
 	if apiKey == "" {
@@ -96,16 +140,123 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 	defer cancel()
-	models, err := assistantEngineDiscover(ctx, assistantEngineAnthropicModels(engine, protocol), apiKey, baseURL)
+	source := "remote"
+	anthropic := assistantEngineAnthropicModels(engine, protocol)
+	if baseURL == "" {
+		source = "official"
+		switch engine {
+		case assistantEngineCodex:
+			baseURL = "https://api.openai.com/v1"
+		case assistantEngineClaude:
+			baseURL = assistantAnthropicAPIBase
+		case runtime.AgentCLIKimi:
+			baseURL, anthropic = "https://api.kimi.com/coding/v1", false
+		case runtime.AgentCLIDeepSeek:
+			baseURL, anthropic = "https://api.deepseek.com", false
+		case runtime.AgentCLIZCode:
+			baseURL, anthropic = "https://open.bigmodel.cn/api/coding/paas/v4", false
+		}
+	}
+	var models []assistantDiscoveredModel
+	if engine == runtime.AgentCLIAntigravity && protocol == runtime.AgentCLIProtocolGemini {
+		if baseURL == "" {
+			baseURL = "https://generativelanguage.googleapis.com"
+		}
+		models, err = discoverGeminiModels(ctx, apiKey, baseURL)
+	} else if baseURL != "" {
+		models, err = assistantEngineDiscover(ctx, anthropic, apiKey, baseURL)
+	} else {
+		c.JSON(http.StatusOK, cliModelProbeResult{Error: "请先在个人配置中填写模型服务的 Base URL"})
+		return
+	}
 	if err != nil {
+		if status := assistantHTTPStatus(err.Error()); engine == assistantEngineCodeBuddy && (status == http.StatusUnauthorized || status == http.StatusForbidden) {
+			c.JSON(http.StatusOK, cliModelProbeResult{Code: "credential_rejected", Error: runtime.CodeBuddyCredentialRejectionMessage(runtime.CodeBuddyCredential{BaseURL: baseURL}, status)})
+			return
+		}
 		c.JSON(http.StatusOK, cliModelProbeResult{Error: "获取模型列表失败：" + err.Error()})
 		return
 	}
 	if len(models) == 0 {
-		c.JSON(http.StatusOK, cliModelProbeResult{Error: "服务没有返回可用模型，可以手动添加模型"})
+		c.JSON(http.StatusOK, cliModelProbeResult{Connected: true, Error: "服务没有返回可用模型，可以手动添加模型"})
 		return
 	}
-	c.JSON(http.StatusOK, cliModelProbeResult{Models: cliModelsOf(models), Source: "remote"})
+	c.JSON(http.StatusOK, cliModelProbeResult{Models: cliModelsWithEfforts(engine, cliModelsOf(models), configuredBaseURL), Source: source, Connected: true})
+}
+
+func probeOfficialCodeBuddyConnection(ctx context.Context, userID int64, environment, apiKey string) cliModelProbeResult {
+	if apiKey == "" {
+		return cliModelProbeResult{Error: "请先填写 CodeBuddy API Key"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, runnerRuntimeTestTimeout)
+	defer cancel()
+	user := domain.User{ID: userID, CodeBuddyInternetEnvironment: environment, CodeBuddyAPIKey: apiKey}
+	request := assistantConnectivityRequest(assistantEngineCodeBuddy, assistantEngineCodeBuddy+":"+assistantDefaultModel)
+	_, _, err := runAssistantCLI(ctx, request, user, nil)
+	switch {
+	case err == nil:
+		return cliModelProbeResult{Connected: true, Source: "official"}
+	case errors.Is(err, errAssistantCredentialRejected):
+		return cliModelProbeResult{Code: "credential_rejected", Error: err.Error()}
+	case errors.Is(err, errAssistantCLIMissing):
+		return cliModelProbeResult{Error: err.Error()}
+	case ctx.Err() != nil:
+		return cliModelProbeResult{Error: "CodeBuddy 连接测试超时，请检查网络后重试"}
+	default:
+		return cliModelProbeResult{Error: "无法验证 CodeBuddy 连接，请检查 CLI、网络和密钥后重试"}
+	}
+}
+
+func discoverGeminiModels(ctx context.Context, key, baseURL string) ([]assistantDiscoveredModel, error) {
+	client := *http.DefaultClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return discoverGeminiModelsWithClient(ctx, &client, key, baseURL)
+}
+
+func discoverGeminiModelsWithClient(ctx context.Context, client *http.Client, key, baseURL string) ([]assistantDiscoveredModel, error) {
+	if client == nil {
+		c := *http.DefaultClient
+		c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &c
+	}
+	baseURL = strings.TrimSuffix(strings.TrimRight(baseURL, "/"), "/v1beta")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/v1beta/models?pageSize=1000", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("x-goog-api-key", key)
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return nil, fmt.Errorf("Gemini 模型接口返回重定向 HTTP %d，已拒绝跟随跳转", resp.StatusCode)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("Gemini 模型接口返回 HTTP %d", resp.StatusCode)
+	}
+	var payload struct {
+		Models []struct {
+			Name        string   `json:"name"`
+			DisplayName string   `json:"displayName"`
+			Methods     []string `json:"supportedGenerationMethods"`
+		} `json:"models"`
+	}
+	if err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil {
+		return nil, err
+	}
+	var models []assistantDiscoveredModel
+	for _, item := range payload.Models {
+		id := strings.TrimPrefix(item.Name, "models/")
+		if assistantValidEngineModel(id) && slices.Contains(item.Methods, "generateContent") {
+			models = append(models, assistantDiscoveredModel{ID: id, Name: item.DisplayName})
+			if len(models) == assistantDiscoveryMaxModels {
+				break
+			}
+		}
+	}
+	return models, nil
 }
 
 // probeCursorModels asks cursor-agent itself: Cursor has no Base URL, and
@@ -119,7 +270,7 @@ func (h *usersHandlers) probeCursorModels(c *gin.Context, apiKey string) {
 	defer cancel()
 	models, err := cursorAgentModels(ctx, apiKey)
 	if errors.Is(err, errAssistantCLIMissing) {
-		c.JSON(http.StatusOK, cliModelProbeResult{Models: cliModelsOf(assistantEngineBuiltinModels(runtime.AgentCLICursor)), Source: "builtin"})
+		c.JSON(http.StatusOK, cliModelProbeResult{Models: cliModelsWithEfforts(runtime.AgentCLICursor, cliModelsOf(assistantEngineBuiltinModels(runtime.AgentCLICursor)), ""), Source: "builtin"})
 		return
 	}
 	if err != nil {
@@ -130,7 +281,7 @@ func (h *usersHandlers) probeCursorModels(c *gin.Context, apiKey string) {
 		c.JSON(http.StatusOK, cliModelProbeResult{Error: "Cursor CLI 没有返回可用模型，可以手动添加模型"})
 		return
 	}
-	c.JSON(http.StatusOK, cliModelProbeResult{Models: models, Source: "remote"})
+	c.JSON(http.StatusOK, cliModelProbeResult{Models: cliModelsWithEfforts(runtime.AgentCLICursor, models, ""), Source: "official"})
 }
 
 var cursorModelLine = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._-]*) - (.+)$`)
@@ -189,7 +340,25 @@ func parseCursorModels(output string) []domain.CLIModel {
 func cliModelsOf(models []assistantDiscoveredModel) []domain.CLIModel {
 	out := make([]domain.CLIModel, 0, len(models))
 	for _, model := range models {
-		out = append(out, domain.CLIModel{ID: model.ID, Name: model.Name, Efforts: model.Efforts, DefaultEffort: model.DefaultEffort})
+		out = append(out, domain.CLIModel{
+			ID: model.ID, Name: model.Name, Efforts: model.Efforts, DefaultEffort: model.DefaultEffort,
+			ReasoningEfforts: model.ReasoningEfforts, DiscoveredReasoningEfforts: model.DiscoveredReasoningEfforts,
+		})
 	}
 	return out
+}
+
+// Standard model listings often contain only IDs. Supply the CLI's catalog
+// levels when the endpoint omits them, and constrain advertised metadata to
+// levels this CLI can actually pass to its provider.
+func cliModelsWithEfforts(engine string, models []domain.CLIModel, baseURL string) []domain.CLIModel {
+	for i := range models {
+		id := models[i].ID
+		if engine != assistantEngineCodeBuddy {
+			id = engine + ":" + id
+		}
+		levels := append([]string{}, assistantModelEffortsForBaseURL(id, models, baseURL)...)
+		models[i].DiscoveredReasoningEfforts = &levels
+	}
+	return models
 }
