@@ -1435,7 +1435,18 @@ async function evoSetLevel(kind,id,level){
 async function evoUnpin(runId,btn){
   if(btn)btn.disabled=true;
   try{await api(`/api/runs/${encodeURIComponent(runId)}/pin-sample`,{method:'DELETE'});toast(lfT('已移除样本','Sample removed'),'ok');await evoAfterChange()}
-  catch(err){toast(err.message,'err');if(btn)btn.disabled=false}
+  catch(err){toast(evoPinError(err),'err');if(btn)btn.disabled=false}
+}
+
+// The pin-sample API answers in Chinese; show the two known reasons in English.
+const EVO_PIN_ERRORS={
+  '该运行没有所属项目':'This run does not belong to a project',
+  '只能把成功的业务运行设为回归样本':'Only successful business runs (not evolution replays) can be pinned as regression samples',
+};
+function evoPinError(err){
+  const message=String(err?.message||'');
+  const en=EVO_PIN_ERRORS[message];
+  return en?lfT(message,en):message;
 }
 
 // ---------- 运行详情：反馈、钉为样本、回放标记 ----------
@@ -1473,7 +1484,7 @@ function evoDecorateRunDetail(host,r){
     if(note===null||note===undefined)return;
     btn.disabled=true;
     try{await api(`/api/runs/${encodeURIComponent(r.id)}/pin-sample`,{method:'POST',body:JSON.stringify({note})});toast(lfT('已钉为回归样本','Pinned as a regression sample'),'ok')}
-    catch(err){toast(err.message,'err')}
+    catch(err){toast(evoPinError(err),'err')}
     finally{btn.disabled=false}
   });
 }

@@ -108,3 +108,28 @@ test('English mode unpins a regression sample with an English toast', async (t) 
   assert.equal(toasts.length, 1);
   assert.equal(toasts[0], 'Sample removed');
 });
+
+test('English mode localizes the server reasons when pinning a regression sample fails', async (t) => {
+  const app = await loadApp({ lang: 'en', routes: [
+    { method: 'POST', path: '/api/runs/pin-fail-run/pin-sample', status: 409, body: { error: '只能把成功的业务运行设为回归样本' } },
+  ] }); t.after(app.close);
+  app.evaluate(`
+    window.__pinToasts=[];
+    window.__origToast=window.toast;
+    window.toast=(msg,kind)=>{window.__pinToasts.push(String(msg));return window.__origToast(msg,kind);};
+    window.afPrompt=async()=>'';
+    const view=document.createElement('div');
+    view.id='evolutionView';
+    document.body.appendChild(view);
+    const host=document.createElement('div');
+    host.innerHTML='<div class="run-header-actions"></div><div class="run-header-meta"></div>';
+    document.body.appendChild(host);
+    evoDecorateRunDetail(host,{id:'pin-fail-run',status:'succeeded',executionContext:{projectId:'project-1'}});
+    host.querySelector('[data-evo-pin]').click();
+  `);
+  await settle(8);
+  const toasts = app.evaluate('window.__pinToasts');
+  assert.equal(toasts.length, 1);
+  assert.match(toasts[0], /Only successful business runs .* can be pinned as regression samples/);
+  assert.doesNotMatch(toasts[0], /[\u3400-\u9fff]/);
+});
