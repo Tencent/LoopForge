@@ -578,13 +578,14 @@ func (r *RunsRepo) LiveSandboxDockerfiles() []domain.DockerfileDefinition {
 	return out
 }
 
-// IdleSandboxRunIDs returns runs that keep their workspace for a retry or a
-// human decision but have not changed since the given cutoffs.
-func (r *RunsRepo) IdleSandboxRunIDs(failedBefore, waitingBefore time.Time) []string {
+// IdleSandboxRunIDs returns runs that may still have an idle sandbox even
+// though their workspace has not been reclaimed.
+func (r *RunsRepo) IdleSandboxRunIDs(terminalBefore, waitingBefore time.Time) []string {
 	var ids []string
 	if err := r.DB.Model(&runRow{}).
 		Where("workspace_cleaned_at IS NULL").
-		Where("(status = ? AND updated_at < ?) OR (status = ? AND updated_at < ?)", "failed", failedBefore, "waiting", waitingBefore).
+		Where("(status IN ? AND updated_at <= ?) OR (status = ? AND updated_at <= ?)",
+			[]string{"failed", "succeeded", "cancelled"}, terminalBefore, "waiting", waitingBefore).
 		Pluck("id", &ids).Error; err != nil {
 		return nil
 	}
