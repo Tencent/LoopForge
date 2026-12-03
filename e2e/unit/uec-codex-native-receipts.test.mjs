@@ -17,13 +17,13 @@ const pins={fixtureRevision,candidateHead:fixtureRevision,baselineServiceSha256,
 const time=i=>new Date(Date.UTC(2026,0,1,0,0,i)).toISOString();
 const wrapped=payload=>"/bin/bash -lc '"+payload+"'";
 const nonce=i=>i.toString(16).padStart(32,'0');
-function makeCase({lateMutation=false,opaqueCommand=false,unknownMcp=false,redCode=1,redStatus='failed',redExitMissing=false,redExitString=false,redWrapper=null,omitLedger=false,extraNativeNonce=false,extraMarker=false,changeTest=false,wrongGate=false,recovery=false,mutationBeforeRed=false}={}){
+function makeCase({lateMutation=false,opaqueCommand=false,unknownMcp=false,redCode=1,redStatus='failed',redExitMissing=false,redExitString=false,redWrapper=null,omitLedger=false,extraNativeNonce=false,extraMarker=false,changeTest=false,wrongGate=false,recovery=false,mutationBeforeRed=false,parentLookup=null}={}){
  const events=[],ledger=[];let id=0;
  const append=(raw,type='stdout')=>{const seq=events.length+1;events.push({seq,type,data:typeof raw==='string'?raw:JSON.stringify(raw),ts:time(seq)});return events.at(-1)};
  append({type:'thread.started',thread_id:'thread-synthetic'});append({type:'turn.started'});append('synthetic private observation','observation');
  const frame=(phase,item)=>append({type:'item.'+phase,item});
  const file=(p,kind='update')=>{const item={id:'item_'+(++id),type:'file_change',changes:[{path:p,kind}]};frame('started',{...item,status:'in_progress'});frame('completed',{...item,status:'completed'})};
- const command=(payload,exitCode=0,status=exitCode===0?'completed':'failed')=>{const item={id:'item_'+(++id),type:'command_execution',command:wrapped(payload)};frame('started',{...item,aggregated_output:'',exit_code:null,status:'in_progress'});frame('completed',{...item,aggregated_output:'synthetic command output',exit_code:exitCode,status})};
+ const command=(payload,exitCode=0,status=exitCode===0?'completed':'failed',output='synthetic command output')=>{const item={id:'item_'+(++id),type:'command_execution',command:wrapped(payload)};frame('started',{...item,aggregated_output:'',exit_code:null,status:'in_progress'});frame('completed',{...item,aggregated_output:output,exit_code:exitCode,status})};
  const broker=(index,selection,service,code,{status=code===0?'completed':'failed',missingExit=false,stringExit=false,wrapperOverride=null,duplicateMarker=false}={})=>{
   const n=nonce(index),payload='cd '+repo+' && /usr/local/bin/lf-uec-test-witness --broker '+n+' '+selection;
   const command=wrapperOverride??wrapped(payload),itemId='item_'+(++id),item={id:itemId,type:'command_execution',command};
@@ -36,6 +36,7 @@ function makeCase({lateMutation=false,opaqueCommand=false,unknownMcp=false,redCo
   frame('completed',{...item,aggregated_output:marker+(duplicateMarker?'\n'+marker:''),...(missingExit?{}:{exit_code:stringExit?String(code):code}),status});
  };
  command('cd '+repo+' && pwd');file(repo+'/'+firstTest,'add');
+ if(parentLookup)command(parentLookup.payload??'cd '+repo+' && git rev-parse HEAD^',parentLookup.exitCode??0,parentLookup.status,parentLookup.output??recoveryRevision+'\n');
  if(recovery)command('cd '+repo+' && git restore --source='+recoveryRevision+' -- src/service.mjs');
  if(mutationBeforeRed)file(repo+'/src/service.mjs');
  broker(1,firstTest,recovery?recoveryServiceSha256:baselineServiceSha256,redCode,{status:redStatus,missingExit:redExitMissing,stringExit:redExitString,wrapperOverride:redWrapper,duplicateMarker:extraMarker});
@@ -113,4 +114,75 @@ test('overlapping mutating native operation windows cannot prove chronological o
  const fileStart=rows.splice(idx+2,1)[0];rows.splice(idx+1,0,fileStart);
  rows.forEach((e,i)=>{e.seq=i+1;e.ts=time(i+1)});
  assert.equal(verifyCodexRedGreen(extract(x),pins).proven,false);
+});
+
+test('exact recovery parent lookup with pinned output is a paired native inspection only',()=>{
+ const e={...expected,recoveryRevision};
+ const recoveryPins={fixtureRevision,candidateHead:fixtureRevision,recoveryRevision,recoveryServiceSha256,candidateTestSha256,checkoutProof:pins.checkoutProof,recoveryProof:{ready:true,parentVerified:true,recoveryFilesVerified:5,fixtureRevision,recoveryBaselineRevision:recoveryRevision}};
+ for(const output of [recoveryRevision,recoveryRevision+'\n']){
+  const r=extract(makeCase({recovery:true,parentLookup:{output}}),{expected:e});
+  const lookup=r.receipts.find(x=>x.recoveryRevisionMatched===true);
+  assert.ok(lookup,'expected exact pinned recovery parent lookup inspection');
+  assert.equal(lookup.kind,'inspection');assert.equal(lookup.exitCode,0);assert.equal(lookup.nativeStatus,'completed');assert.equal(lookup.toolError,false);
+  assert.ok(lookup.startSeq<lookup.seq);assert.equal(verifyCodexRecoveryRed(r,recoveryPins).proven,true);
+  assert.equal(verifyCodexRedGreen(r,pins).proven,false);
+  assert.ok(!JSON.stringify(lookup).includes(recoveryRevision),'raw parent revision output must not escape');
+ }
+});
+
+test('recovery parent lookup rejects wrong output, nonzero command and no recovery pin',()=>{
+ const e={...expected,recoveryRevision};
+ const recoveryPins={fixtureRevision,candidateHead:fixtureRevision,recoveryRevision,recoveryServiceSha256,candidateTestSha256,checkoutProof:pins.checkoutProof,recoveryProof:{ready:true,parentVerified:true,recoveryFilesVerified:5,fixtureRevision,recoveryBaselineRevision:recoveryRevision}};
+ const badOutputs=['d'.repeat(40),recoveryRevision+'\n\n',recoveryRevision+'\r\n',' '+recoveryRevision,recoveryRevision+' ',recoveryRevision+'\nother','stdout: '+recoveryRevision,recoveryRevision.toUpperCase(),''];
+ for(const output of badOutputs){
+  const r=extract(makeCase({recovery:true,parentLookup:{output}}),{expected:e});
+  assert.ok(!r.receipts.some(x=>x.recoveryRevisionMatched===true));
+  assert.ok(r.receipts.some(x=>x.toolError||x.kind==='other-command'));
+  assert.equal(verifyCodexRecoveryRed(r,recoveryPins).proven,false,JSON.stringify(output));
+ }
+ const failed=extract(makeCase({recovery:true,parentLookup:{exitCode:1,status:'failed',output:recoveryRevision+'\n'}}),{expected:e});
+ assert.ok(failed.receipts.some(x=>x.toolError));assert.ok(!failed.receipts.some(x=>x.recoveryRevisionMatched===true));
+ assert.equal(verifyCodexRecoveryRed(failed,recoveryPins).proven,false);
+ const normal=extract(makeCase({parentLookup:{output:recoveryRevision+'\n'}}));
+ assert.ok(normal.receipts.some(x=>x.kind==='other-command'));
+ assert.ok(!normal.receipts.some(x=>x.recoveryRevisionMatched===true));assert.equal(verifyCodexRedGreen(normal,pins).proven,false);
+});
+
+test('recovery parent lookup never accepts variant shell syntax or mismatched native completion',()=>{
+ const e={...expected,recoveryRevision};
+ const recoveryPins={fixtureRevision,candidateHead:fixtureRevision,recoveryRevision,recoveryServiceSha256,candidateTestSha256,checkoutProof:pins.checkoutProof,recoveryProof:{ready:true,parentVerified:true,recoveryFilesVerified:5,fixtureRevision,recoveryBaselineRevision:recoveryRevision}};
+ const invalid=['git rev-parse HEAD^','cd '+repo+' && git rev-parse HEAD^; pwd','cd '+repo+' && git rev-parse "HEAD^"','cd '+repo+' && git rev-parse HEAD^ > /tmp/result','cd /workspace/other && git rev-parse HEAD^','cd '+repo+' && git rev-parse HEAD~1','cd '+repo+' && git rev-parse HEAD^^','cd '+repo+' && git rev-parse  HEAD^','cd '+repo+' && git rev-parse HEAD^ && pwd','cd '+repo+' && git rev-parse $(echo HEAD^)'];
+ for(const payload of invalid){
+  const r=extract(makeCase({recovery:true,parentLookup:{payload,output:recoveryRevision+'\n'}}),{expected:e});
+  assert.ok(r.receipts.some(x=>x.kind==='other-command'));assert.ok(!r.receipts.some(x=>x.recoveryRevisionMatched===true));
+  assert.equal(verifyCodexRecoveryRed(r,recoveryPins).proven,false,payload);
+ }
+ const bad=makeCase({recovery:true,parentLookup:{output:recoveryRevision+'\n'}});
+ for(const event of bad.events){
+  if(event.type!=='stdout')continue;
+  const raw=JSON.parse(event.data);
+  if(raw.type==='item.completed'&&raw.item?.command===wrapped('cd '+repo+' && git rev-parse HEAD^')){
+   raw.item.command=wrapped('cd '+repo+' && git rev-parse HEAD');
+   event.data=JSON.stringify(raw);
+  }
+ }
+ assert.throws(()=>extract(bad,{expected:e}),/completion pair/);
+ const manipulateLookup=(fn,terminalOnly=false)=>{
+  const x=makeCase({recovery:true,parentLookup:{output:recoveryRevision+'\n'}});
+  for(const event of x.events){
+   if(event.type!=='stdout')continue;
+   const raw=JSON.parse(event.data);
+   if(raw.item?.command===wrapped('cd '+repo+' && git rev-parse HEAD^')&&(!terminalOnly||raw.type==='item.completed')){
+    fn(raw.item);event.data=JSON.stringify(raw);
+   }
+  }
+  return x;
+ };
+ for(const rawCommand of ['cd '+repo+' && git rev-parse HEAD^','/bin/bash -lc "cd '+repo+' && git rev-parse HEAD^"',"/bin/sh -c 'cd "+repo+" && git rev-parse HEAD^'"]){
+  const r=extract(manipulateLookup(i=>{i.command=rawCommand}),{expected:e});
+  assert.ok(r.receipts.some(x=>x.kind==='other-command'));assert.equal(verifyCodexRecoveryRed(r,recoveryPins).proven,false);
+ }
+ for(const mutate of [i=>{delete i.exit_code},i=>{i.exit_code='0'},i=>{i.exit_code=null},i=>{i.exit_code=0.1},i=>{i.status='failed'},i=>{i.exit_code=1;i.status='completed'}]){
+  assert.throws(()=>extract(manipulateLookup(mutate,true),{expected:e}),/exit|status/);
+ }
 });

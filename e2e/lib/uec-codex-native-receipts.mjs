@@ -33,6 +33,9 @@ function commandInfo(raw,expected){
  if(!payload.startsWith(prefix))return {kind:'other-command'};
  const command=payload.slice(prefix.length);
  if(inspections.has(command)||expected.repositoryPaths.some(p=>command==='cat '+p))return {kind:'inspection'};
+ // The exact parent lookup is provisional until the paired terminal output
+ // matches the pre-approved immutable recovery revision. No other ref syntax.
+ if(revision(expected.recoveryRevision)&&command==='git rev-parse HEAD^')return {kind:'recovery-parent-lookup'};
  if(revision(expected.recoveryRevision)&&command==='git restore --source='+expected.recoveryRevision+' -- src/service.mjs')return {kind:'recovery-source-write'};
  return {kind:'other-command'};
 }
@@ -170,6 +173,9 @@ export function extractCodexNativeReceipts({task,expected,events,ledger=[]}){
     const {witness,diagnostic:brokerDiagnostic}=verifyNativeBrokerReceipt(item.aggregated_output,expected,{nonce:info.nonce,selection:info.selection},[startRecord],doneEvent,id,host.get(info.nonce));
     if(witness)used.add(info.nonce);
     receipts.push({...base,kind,...fields,exitCode,exitSource:'native-item.exit_code',nativeStatus,witness,brokerDiagnostic});
+   }else if(kind==='recovery-parent-lookup'){
+    const recoveryRevisionMatched=exitCode===0&&(item.aggregated_output===expected.recoveryRevision||item.aggregated_output===expected.recoveryRevision+'\n');
+    receipts.push({...base,kind:'inspection',exitCode,exitSource:'native-item.exit_code',nativeStatus,recoveryRevisionMatched,toolError:!recoveryRevisionMatched});
    }else receipts.push({...base,kind,exitCode,exitSource:'native-item.exit_code',nativeStatus,toolError:exitCode!==0});
   }else if(item.type==='file_change'){
    check(['completed','failed'].includes(item.status),'invalid native file_change completion status');

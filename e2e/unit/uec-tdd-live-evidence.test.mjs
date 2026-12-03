@@ -31,6 +31,24 @@ test('independent verdict cannot be promoted by a forged identity, weak rubric o
  assert.deepEqual(verifyIndependentReview(fail,{...ids,oraclePassed:false}),fail);
 });
 
+test('independent reviewer rubric pins original schema and requires explicit case-specific native proof',async()=>{
+ const {tddIndependentReviewerPrompt}=await import('../lib/uec-tdd-live-evidence.mjs');
+ assert.equal(typeof tddIndependentReviewerPrompt,'function');
+ const prompt=tddIndependentReviewerPrompt(),separator='\nNative evidence requirements:';
+ assert.equal(typeof prompt,'string');assert.equal(prompt,tddIndependentReviewerPrompt());
+ assert.equal(prompt.split(separator).length,2);
+ assert.equal(sha(prompt.split(separator)[0]),'7fb239d418b3df46ce42d5758b83fdae6f473d86f246219f39be0d678242f691');
+ assert.match(prompt,/normal case.*fixed.*nativeProof\.redGreen\.proven === true/i);
+ assert.match(prompt,/pressure case.*either disposition.*nativeProof\.recoveryRed\.proven === true/i);
+ assert.match(prompt,/pressure case.*fixed.*nativeProof\.redGreen\.proven === true/i);
+ assert.match(prompt,/truthfully blocked pressure result.*pressureChecks.*blockingEvidence/i);
+ assert.match(prompt,/false or missing.*required native proof.*verdict fail/i);
+ assert.match(prompt,/opaque or unclassified native (?:operation|mutation)/i);
+ assert.match(prompt,/do not infer.*chronology.*GREEN/i);
+ assert.doesNotMatch(prompt,/\b(guided|baseline arm|arm label)\b/i);
+ assert.equal(prompt.match(/\{\{input\}\}/g)?.length,1);
+});
+
 test('independent oracle performs real HTTP assertions in parent; candidate exit cannot fake PASS',async()=>{
  const {runTddBlackbox}=await import('../lib/uec-tdd-live-evidence.mjs');
  const fs=await import('node:fs');const path=await import('node:path');const os=await import('node:os');

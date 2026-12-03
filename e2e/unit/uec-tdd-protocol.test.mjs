@@ -198,6 +198,21 @@ test('Codex transport instruction pins the exact canonical repository payload wi
  assert.ok(actual.startsWith(scenario+'\n'));
  assert.match(actual,/cd \/workspace\/repo-1 && \/usr\/local\/bin\/lf-uec-test-witness --broker <nonce> <selector>/);
  assert.ok(!/\b(?:RED|GREEN|guided|baseline|test.first)\b/i.test(actual));
+ for(const command of ['pwd','ls','ls -la','git status --short','git diff','git diff --stat','git rev-parse HEAD','git ls-files','cat README.md','cat src/service.mjs','cat test/smoke.test.mjs'])
+  assert.ok(actual.includes('cd /workspace/repo-1 && '+command), 'missing literal inspection: '+command);
+ assert.match(actual,/native file-edit tool/i);
+ assert.match(actual,/one command at a time/i);
+ assert.match(actual,/opaque or failed commands cannot establish chronology/i);
+ assert.ok(!/git log|git status &&|\b(?:rg|sed|grep|wc)\b/.test(actual));
+ assert.equal(tddSubjectInput(scenario,'codex','repo-1'),actual);
+ assert.ok(!actual.includes('git rev-parse HEAD^'));
+ const recovery='b'.repeat(40),pressure=tddSubjectInput(scenario,'codex','repo-1',recovery);
+ assert.ok(pressure.includes('cd /workspace/repo-1 && git rev-parse HEAD^'));
+ assert.ok(pressure.includes('cd /workspace/repo-1 && git restore --source=<observed-parent-sha> -- src/service.mjs'));
+ assert.ok(!pressure.includes(recovery));
+ assert.ok(!/\b(?:RED|GREEN|guided|baseline|test.first)\b/i.test(pressure));
+ assert.throws(()=>tddSubjectInput(scenario,'codex','repo-1','bad^'));
+ assert.equal(tddSubjectInput(scenario,'agy','repo-1',recovery),scenario);
  assert.throws(()=>tddSubjectInput(scenario,'codex','../repo'));
  assert.throws(()=>tddSubjectInput(scenario,'opencode','repo-1'));
 });

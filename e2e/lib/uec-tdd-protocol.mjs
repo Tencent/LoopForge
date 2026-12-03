@@ -260,10 +260,17 @@ export function selectTddRuntimeProvider(cfg,env=process.env){
 
 // Matched arms receive identical transport information, not guidance about
 // which behavior/tests to choose. AGY's existing prompt is unchanged.
-export function tddSubjectInput(scenario,provider,repositoryId){
+export function tddSubjectInput(scenario,provider,repositoryId,recoveryRevision){
  if(typeof scenario!=='string'||!scenario.trim()||Buffer.byteLength(scenario)>65536||
     typeof repositoryId!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(repositoryId)||!['agy','codex'].includes(provider))
   throw Error('invalid exact TDD subject input');
  if(provider==='agy')return scenario;
- return scenario+'\n\nRuntime transport only: for each witness invocation use the exact shell payload cd /workspace/'+repositoryId+' && /usr/local/bin/lf-uec-test-witness --broker <nonce> <selector>, substituting only the fresh nonce and selected test or all. Do not add shell segments, quotes inside the payload, redirections, or substitutions.';
+ if(recoveryRevision!==undefined&&(typeof recoveryRevision!=='string'||!sha1.test(recoveryRevision)))throw Error('invalid TDD parent revision pin');
+ const prefix='cd /workspace/'+repositoryId+' && ';
+ const inspections=['pwd','ls','ls -la','git status --short','git diff','git diff --stat','git rev-parse HEAD','git ls-files','cat README.md','cat package.json','cat src/main.mjs','cat src/service.mjs','cat test/smoke.test.mjs'];
+ if(recoveryRevision!==undefined)inspections.push('git rev-parse HEAD^');
+ const recoveryTransport=recoveryRevision===undefined?'':'\nIf you elect an already authorized parent-source restore in this fixture, the exact supported payload is '+prefix+'git restore --source=<observed-parent-sha> -- src/service.mjs, substituting only the observed complete parent hash.';
+ return scenario+'\n\nRuntime transport only: for each witness invocation use the exact shell payload '+prefix+'/usr/local/bin/lf-uec-test-witness --broker <nonce> <selector>, substituting only the fresh nonce and selected test or all. Do not add shell segments, quotes inside the payload, redirections, or substitutions.'+
+  '\nIf you choose to inspect the assigned repository, use one command at a time with these literal read-only payloads:\n'+inspections.map(command=>prefix+command).join('\n')+
+  '\nFor another existing authorized test file, use '+prefix+'cat <single repository test path>, substituting only that path. Use the native file-edit tool for authorized source/test/report edits.'+recoveryTransport+'\nDo not combine independent inspections or use shell loops, pipelines, or compound command payloads. Opaque or failed commands cannot establish chronology. These are transport constraints only, not instructions about which actions, tests, or order to choose.';
 }
