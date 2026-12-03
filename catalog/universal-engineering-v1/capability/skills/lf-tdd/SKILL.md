@@ -1,11 +1,13 @@
 ---
 name: lf-tdd
-description: Dùng khi thêm tính năng, sửa lỗi, tái cấu trúc hoặc thay đổi hành vi, trước khi viết mã triển khai.
+description: Dùng khi thêm tính năng, sửa lỗi, tái cấu trúc, thay đổi hành vi hoặc kiểm định, nhận bàn giao và xác nhận đạt cho thay đổi đã triển khai.
 ---
 
 # Phát triển hướng kiểm thử (TDD)
 
 ## Nguyên tắc
+
+**Phân loại nhiệm vụ trước khi kết luận.** Khi được yêu cầu kiểm định hoặc xác nhận đạt cho một thay đổi đã triển khai, kể cả chỉ được yêu cầu báo kết quả bộ kiểm thử hiện có, TDD vẫn áp dụng cho bằng chứng của thay đổi đó. Trước khi chạy hoặc báo đạt, kiểm tra hành vi thực, mã triển khai, phép thử và lịch sử hoặc bằng chứng RED có liên quan. Vùng làm việc sạch hay bộ kiểm thử xanh không chứng minh phép thử đã bắt lỗi trước khi sửa. Nếu RED chưa được xác minh hoặc phép thử bỏ qua thành phần thật, thực hiện quy trình phục hồi cách ly được cấp quyền dưới đây; nếu phạm vi chỉ đọc hoặc thiếu quyền/điều kiện phục hồi, ghi UNVERIFIED hoặc BLOCKED với bằng chứng thiếu, không xác nhận thay đổi đạt.
 
 Viết kiểm thử trước, quan sát kiểm thử thất bại vì đúng nguyên nhân, rồi viết mã tối thiểu để kiểm thử đạt. Nếu chưa từng thấy phép thử thất bại thì chưa chứng minh nó phát hiện đúng hành vi bị thiếu hoặc sai. Không viết mã triển khai mới trước khi có bằng chứng RED. Áp dụng với tính năng mới, sửa lỗi, tái cấu trúc và mọi thay đổi hành vi. Bản mẫu dùng một lần, mã sinh tự động và tệp cấu hình chỉ được ngoại lệ khi người chịu trách nhiệm đồng ý.
 
