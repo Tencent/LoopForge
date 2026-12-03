@@ -94,3 +94,56 @@ func TestDefaultExecutorModelKeepsExplicitChoices(t *testing.T) {
 		t.Fatalf("empty kind: got %q", got)
 	}
 }
+
+// A template role planned on another executor than the current default keeps
+// that executor. A retry after the user saved a model for it fills the model,
+// so the node no longer fails with "需要指定模型".
+func TestPlannedTemplateRoleKeepsExecutorAndFillsItsModel(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	defaults := domain.AssistantDefaults{Executor: "codebuddy"}
+	if _, err := st.UpdateUserCredentials(1, repo.UserCredentialUpdate{
+		CodeBuddyAPIKey: "fixture-key",
+		AgentCLICredentials: map[string]repo.AgentCLICredentialUpdate{
+			"opencode": {APIKey: "fixture-key", Models: &[]domain.CLIModel{{ID: "glm-5.3-flash"}}},
+		},
+		AssistantDefaults: &defaults,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutGenericTemplate(repo.GenericTemplate{
+		Workflow: domain.WorkflowDefinition{ID: "sop-template", Name: "Template"},
+		Agents:   []domain.AgentDefinition{{ID: "tester"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutAgent(domain.AgentDefinition{ID: "tester", Name: "Tester", ProjectID: "beta", ExecutorID: "opencode"}); err != nil {
+		t.Fatal(err)
+	}
+	workflow := domain.WorkflowDefinition{
+		ID: "sop-planned", ProjectID: "beta", Tags: []string{"generic-source:sop-template"},
+		Nodes:          []domain.WorkflowNode{{ID: "test", Type: "agent", AgentID: "tester"}},
+		ExecutorDefaults: map[string]domain.AssistantDefaults{"test": {Executor: "opencode"}},
+	}
+	e := &Engine{repo: st}
+	execution := domain.TelemetryContext{ResponsibleUserID: 1}
+	run := domain.Run{ID: "run-planned", WorkflowID: workflow.ID, WorkflowSnapshot: workflow, ExecutionContext: execution, Status: "running"}
+	if err := st.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := e.resolveDeferredSOPExecutor(run, workflow.Nodes[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := resolved.WorkflowSnapshot.ExecutorDefaults["test"]; got.Executor != "opencode" || got.Model != "glm-5.3-flash" {
+		t.Fatalf("planned role = %+v, want opencode with the saved model", got)
+	}
+	role, _ := workflowAgent(st, resolved.WorkflowSnapshot, "tester")
+	executor, err := workflowNodeExecutor(st, resolved.WorkflowSnapshot, workflow.Nodes[0], role)
+	if err != nil || executor.Kind != "opencode" || executor.Model != "glm-5.3-flash" {
+		t.Fatalf("node executor = %+v, err = %v; want opencode with the saved model", executor, err)
+	}
+}

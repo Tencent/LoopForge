@@ -339,11 +339,12 @@ func (e *Engine) SOPExecutorRequirements(wf domain.WorkflowDefinition, userID in
 }
 
 func workflowNodeExecutor(st *repo.Store, wf domain.WorkflowDefinition, node domain.WorkflowNode, role domain.AgentDefinition) (domain.ExecutorDefinition, error) {
-	if defaults, ok := wf.ExecutorDefaults[node.ID]; ok && followsSOPExecutorDefault(node, role) {
+	if defaults, ok := wf.ExecutorDefaults[node.ID]; ok && (followsSOPExecutorDefault(node, role) || isTemplateSOPRole(st, wf, role)) {
 		if defaults.Executor == "" {
 			return domain.ExecutorDefinition{}, errSOPExecutorUnconfigured
 		}
 		role.ExecutorID, role.Model, role.Effort = defaults.Executor, defaults.Model, defaults.Effort
+		node.ExecutorID = ""
 	}
 	return resolveNodeExecutor(st, node, role)
 }
@@ -368,6 +369,34 @@ func (e *Engine) defaultExecutorModel(ec domain.TelemetryContext, kind string) s
 	return model
 }
 
+// isTemplateSOPRole reports a generic-template role or its copy in the
+// workflow's project: the only roles a plan may pin to another executor.
+func isTemplateSOPRole(st *repo.Store, wf domain.WorkflowDefinition, role domain.AgentDefinition) bool {
+	return templateSOPRoleIDs(st, wf)[role.ID] && role.ProjectID == wf.ProjectID
+}
+
+// resolvePlannedRoleModel fills the model of a template role that the plan
+// pinned to an executor other than the current default. The role keeps its
+// executor, so a retry after the user saves a model for it runs instead of
+// reporting the old "needs a model" error.
+func (e *Engine) resolvePlannedRoleModel(run domain.Run, node domain.WorkflowNode, role domain.AgentDefinition, choice domain.AssistantDefaults) (domain.Run, error) {
+	if strings.TrimSpace(choice.Model) != "" || !isTemplateSOPRole(e.repo, run.WorkflowSnapshot, role) {
+		return run, nil
+	}
+	kind := ""
+	if ex, ok := repo.BuiltInExecutor(choice.Executor); ok {
+		kind = ex.Kind
+	}
+	if model := e.defaultExecutorModel(run.ExecutionContext, kind); model != "" {
+		choice.Model = model
+	}
+	err := e.updateRunErr(run.ID, func(current *domain.Run) {
+		current.WorkflowSnapshot.ExecutorDefaults[node.ID] = choice
+		run = *current
+	})
+	return run, err
+}
+
 // Runs can be queued before their responsible user has configured an executor.
 // Resolve the deferred default on the bound machine before the first role runs.
 func (e *Engine) resolveDeferredSOPExecutor(run domain.Run, node domain.WorkflowNode) (domain.Run, error) {
@@ -380,8 +409,12 @@ func (e *Engine) resolveDeferredSOPExecutor(run domain.Run, node domain.Workflow
 		return run, nil
 	}
 	role, found := workflowAgent(e.repo, run.WorkflowSnapshot, node.AgentID)
-	if !found || !followsSOPExecutorDefault(node, role) {
+	if !found {
 		return run, nil
+	}
+	if !followsSOPExecutorDefault(node, role) {
+		// The plan pinned this template role to its own executor.
+		return e.resolvePlannedRoleModel(run, node, role, defaults)
 	}
 	selected := e.sopExecutorAccess(run.ExecutionContext).defaults()
 	if selected.Executor == "" {
