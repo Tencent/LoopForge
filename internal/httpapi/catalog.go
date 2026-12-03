@@ -801,7 +801,11 @@ func (h *catalogHandlers) skills(c *gin.Context) {
 			items = filterVisibleSkills(items, projects)
 		}
 		if projectID := strings.TrimSpace(c.Query("projectId")); projectID != "" {
-			items = filterOwnedByProject(items, projectID, func(item domain.SkillDefinition) string { return item.ProjectID })
+			if c.Query("includeShared") == "true" {
+				items = filterProjectCatalog(items, projectID, func(item domain.SkillDefinition) (string, bool) { return item.ProjectID, item.Shared })
+			} else {
+				items = filterOwnedByProject(items, projectID, func(item domain.SkillDefinition) string { return item.ProjectID })
+			}
 		}
 		c.JSON(200, items)
 		return
@@ -967,7 +971,7 @@ func (h *catalogHandlers) sandboxes(c *gin.Context) {
 	if c.Request.Method == http.MethodGet {
 		items := h.repo.Sandboxes()
 		if projectID := strings.TrimSpace(c.Query("projectId")); projectID != "" {
-			items = filterEnvironmentAssets(items, projectID, func(item domain.SandboxProfile) (string, bool) { return item.ProjectID, item.Shared })
+			items = filterProjectCatalog(items, projectID, func(item domain.SandboxProfile) (string, bool) { return item.ProjectID, item.Shared })
 		}
 		c.JSON(200, items)
 		return
@@ -1011,7 +1015,7 @@ func (h *catalogHandlers) sandboxes(c *gin.Context) {
 	}
 }
 
-func filterEnvironmentAssets[T any](items []T, projectID string, scope func(T) (string, bool)) []T {
+func filterProjectCatalog[T any](items []T, projectID string, scope func(T) (string, bool)) []T {
 	out := make([]T, 0, len(items))
 	for _, item := range items {
 		owner, shared := scope(item)
@@ -1022,9 +1026,8 @@ func filterEnvironmentAssets[T any](items []T, projectID string, scope func(T) (
 	return out
 }
 
-// filterOwnedByProject keeps only items owned by projectID. Unlike
-// filterEnvironmentAssets it does not admit shared items from other projects.
-// The result is never nil so list endpoints keep returning [] instead of null.
+// filterOwnedByProject keeps items owned by projectID and returns an empty
+// slice when there are no matches, so list endpoints return [] instead of null.
 func filterOwnedByProject[T any](items []T, projectID string, owner func(T) string) []T {
 	out := make([]T, 0, len(items))
 	for _, item := range items {
@@ -1126,6 +1129,7 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 	if c.Request.Method == http.MethodGet {
 		projectID := strings.TrimSpace(c.Query("projectId"))
 		needle := strings.ToLower(strings.TrimSpace(c.Query("q")))
+		includeShared := c.Query("includeShared") == "true"
 		all := h.repo.Workflows()
 		allowedProjects, restricted := h.visibleProjectIDSet(c.Request)
 		if !restricted && projectID == "" && needle == "" {
@@ -1137,7 +1141,7 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 			if !h.workflowVisible(wf, allowedProjects, restricted) {
 				continue
 			}
-			if projectID != "" && wf.ProjectID != projectID && !wf.Generic {
+			if projectID != "" && wf.ProjectID != projectID && !wf.Generic && !(includeShared && wf.Shared) {
 				continue
 			}
 			if needle != "" && !strings.Contains(strings.ToLower(wf.ID+" "+wf.Name+" "+wf.Description), needle) {
