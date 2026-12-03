@@ -147,6 +147,10 @@ services:
       AGENTFLOW_BROWSER: ${AGENTFLOW_BROWSER:-}
       AGENTFLOW_BROWSER_IMAGE: ${AGENTFLOW_BROWSER_IMAGE:-}
       AGENTFLOW_WORKSPACE_IDLE_TIMEOUT: ${AGENTFLOW_WORKSPACE_IDLE_TIMEOUT:-1h}
+      # Stop a LOOP node executor after this long without any output (Go
+      # duration such as 1h; empty is 30m, 0 disables). Execution machines read
+      # their own environment.
+      AGENTFLOW_SOP_NODE_STALL_TIMEOUT: ${AGENTFLOW_SOP_NODE_STALL_TIMEOUT:-}
       HOME: ${LOOPFORGE_DATA_DIR:?Run scripts/configure.sh first}/home
       AGENTFLOW_RUNNER_BINARY: /app/bin/agentflow-runner-{os}-{arch}
       AGENTFLOW_GATE_MCP_BINARY: /app/bin/agentflow-gate-mcp-{os}-{arch}
