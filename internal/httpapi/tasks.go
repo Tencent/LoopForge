@@ -164,7 +164,44 @@ func (h *tasksHandlers) syncTasks() {
 		_ = h.repo.UpdateTaskStatus(task, status)
 		tasks[i].Status = status
 	}
-	h.syncIssuesToLatestTask(latestTaskByIssue(tasks))
+	latest := latestTaskByIssue(tasks)
+	for issueID, task := range keepLiveLanes(tasks, latest) {
+		latest[issueID] = task
+	}
+	h.syncIssuesToLatestTask(latest)
+}
+
+// keepLiveLanes keeps a requirement on a lane that is still working when the
+// newest-CreatedAt choice settled it on a lane that already finished.
+//
+// CreatedAt is not always a lane's creation order: PutTask stamps it when the
+// row is first written and dispatch writes the task before it starts the run,
+// so a lane that waits behind the executor limit can carry a later instant
+// than a re-dispatched lane that already reached a gate and settled. On an
+// exact tie taskNewer already prefers the live lane; this covers the strictly
+// later settled lane. Among several live lanes a freshly queued one (the
+// engine has not started it yet) outranks a running one, then the ID keeps the
+// choice stable.
+func keepLiveLanes(tasks []domain.Task, latest map[string]domain.Task) map[string]domain.Task {
+	live := map[string]domain.Task{}
+	for _, task := range tasks {
+		if !laneLive(task.Status) {
+			continue
+		}
+		prev, ok := live[task.IssueID]
+		if !ok || (task.Status == "queued" && prev.Status != "queued") ||
+			(task.Status == prev.Status && task.ID > prev.ID) {
+			live[task.IssueID] = task
+		}
+	}
+	out := make(map[string]domain.Task, len(live))
+	for issueID, task := range live {
+		if chosen, ok := latest[issueID]; ok && laneLive(chosen.Status) {
+			continue
+		}
+		out[issueID] = task
+	}
+	return out
 }
 
 // latestTaskByIssue picks each issue's newest task: the later CreatedAt wins.
