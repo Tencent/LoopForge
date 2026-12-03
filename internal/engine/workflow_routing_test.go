@@ -482,7 +482,7 @@ func TestConditionalRoutingAgentAndReplay(t *testing.T) {
 	if second.Nodes["small"].Status != "skipped" || second.Nodes["large"].Status != "succeeded" || second.Nodes["delivery"].Status != "succeeded" {
 		t.Fatalf("replay route: small=%+v large=%+v delivery=%+v", second.Nodes["small"], second.Nodes["large"], second.Nodes["delivery"])
 	}
-	for _, artifact := range activeRoutingArtifacts(second) {
+	for _, artifact := range currentNodeArtifacts(second) {
 		if artifact.NodeID == "small" {
 			t.Fatalf("stale artifact exposed: %+v", artifact)
 		}

@@ -18,6 +18,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/observability"
 
+	"github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 )
 
@@ -1312,27 +1313,43 @@ func writeRunArtifacts(tx *gorm.DB, run domain.Run) error {
 		if stored[id] {
 			continue
 		}
-		if art.BlobID == "" && (len(art.Content) > domain.MaxInlineRunnerArtifactBytes || !utf8.ValidString(art.Content)) {
-			blob, err := saveArtifactBlob(tx, run.ID, id, strings.NewReader(art.Content))
-			if err != nil {
-				return fmt.Errorf("save artifact %s: %w", art.Name, err)
-			}
-			art.BlobID, art.Size, art.SHA256 = blob.ID, blob.Size, blob.SHA256
-		}
-		if art.BlobID != "" {
-			art.Content = ""
-		}
-		if err := upsert(tx, "run_artifacts", map[string]any{
-			"id": id, "run_id": run.ID, "node_id": clipUTF8Column(art.NodeID, 64), "attempt": art.Attempt,
-			"name": clipUTF8Column(art.Name, 128), "path": clipUTF8Column(art.Path, 512), "media_type": clipUTF8Column(art.MediaType, 128),
-			"size_bytes": art.Size, "sha256": clipUTF8Column(art.SHA256, 64), "repository_dir": clipUTF8Column(art.RepositoryDir, 128),
-			"content": art.Content, "blob_id": clipUTF8Column(art.BlobID, 64), "created_at": timePtr(art.CreatedAt),
-		}); err != nil {
+		if err := writeRunArtifact(tx, run.ID, id, art); err != nil {
 			return err
 		}
 		stored[id] = true
 	}
 	return nil
+}
+
+func writeRunArtifact(tx *gorm.DB, runID, id string, art domain.Artifact) error {
+	values := map[string]any{
+		"id": id, "run_id": runID, "node_id": clipUTF8Column(art.NodeID, 64), "attempt": art.Attempt,
+		"name": clipUTF8Column(art.Name, 128), "path": clipUTF8Column(art.Path, 512), "media_type": clipUTF8Column(art.MediaType, 128),
+		"size_bytes": art.Size, "sha256": clipUTF8Column(art.SHA256, 64), "repository_dir": clipUTF8Column(art.RepositoryDir, 128),
+		"content": "", "blob_id": clipUTF8Column(art.BlobID, 64), "created_at": timePtr(art.CreatedAt),
+	}
+	if art.BlobID != "" {
+		return upsert(tx, "run_artifacts", values)
+	}
+	if len(art.Content) <= domain.MaxInlineRunnerArtifactBytes && utf8.ValidString(art.Content) {
+		values["content"] = art.Content
+		err := upsert(tx, "run_artifacts", values)
+		const mysqlDataTooLong = 1406
+		var sqlErr *mysql.MySQLError
+		if art.Content == "" || !errors.As(err, &sqlErr) || sqlErr.Number != mysqlDataTooLong ||
+			!strings.Contains(sqlErr.Message, "'content'") {
+			return err
+		}
+		// Old MySQL TEXT columns reject inline bodies over 65,535 bytes.
+		// The failed statement leaves the transaction usable for chunk storage.
+		values["content"] = ""
+	}
+	blob, err := saveArtifactBlob(tx, runID, id, strings.NewReader(art.Content))
+	if err != nil {
+		return fmt.Errorf("save artifact %s: %w", art.Name, err)
+	}
+	values["blob_id"], values["size_bytes"], values["sha256"] = blob.ID, blob.Size, blob.SHA256
+	return upsert(tx, "run_artifacts", values)
 }
 
 func normalizeArtifactID(id, runID, nodeID string, attempt int, name string) string {
@@ -1466,6 +1483,21 @@ func (r *RunsRepo) ReleaseRunLease(runID, instanceID string, generation int) err
 		return ErrRunLeaseLost
 	}
 	return nil
+}
+
+// ParkRunForApproval applies a scheduler's waiting decision only to the
+// snapshot that still owns the lease and has not changed since the check.
+func (r *RunsRepo) ParkRunForApproval(run domain.Run) (bool, error) {
+	now := time.Now().UTC()
+	res := r.DB.Model(&runRow{}).
+		Where("id = ? AND status = ? AND revision = ? AND execution_generation = ? AND owner_instance_id = ? AND lease_until > ?",
+			run.ID, "running", run.Revision, run.Generation, run.OwnerInstanceID, now).
+		Updates(map[string]any{
+			"status":     "waiting",
+			"revision":   gorm.Expr("revision + 1"),
+			"updated_at": now,
+		})
+	return res.RowsAffected == 1, res.Error
 }
 
 func (r *RunsRepo) BindRunWorkspace(runID, instanceID string, generation int, host, root string) (bool, error) {

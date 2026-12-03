@@ -2981,6 +2981,15 @@ paths:
     get:
       tags: [Assets]
       operationId: listSkills
+      parameters:
+        - name: projectId
+          in: query
+          description: Filter to skills owned by this project.
+          schema: {type: string}
+        - name: includeShared
+          in: query
+          description: With projectId, include skills shared by other projects.
+          schema: {type: boolean, default: false}
       responses:
         "200":
           $ref: "#/components/responses/AssetList"
@@ -3394,6 +3403,15 @@ paths:
     get:
       tags: [Workflows]
       operationId: listWorkflows
+      parameters:
+        - name: projectId
+          in: query
+          description: Filter to LOOPs owned by this project and generic templates.
+          schema: {type: string}
+        - name: includeShared
+          in: query
+          description: With projectId, include LOOPs shared by other projects.
+          schema: {type: boolean, default: false}
       responses:
         "200":
           $ref: "#/components/responses/WorkflowList"

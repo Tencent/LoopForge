@@ -96,9 +96,9 @@ test('Chinese mode keeps the existing routing wording', async () => {
   assert.equal(zh.fallback, '上游分支未被选中');
 });
 
-// The run topology builds its stage captions and parent prefixes at render
-// time, so the i18n dictionary never sees them; English mode has to generate
-// both through lfT as well.
+// The run topology (main #1749's renderRunTopology) builds its dependency
+// captions and skipped-edge markers at render time, so the i18n dictionary
+// never sees them; English mode has to generate them through lfT as well.
 async function graphText(lang) {
   const app = await loadApp({ lang });
   try {
@@ -110,34 +110,47 @@ async function graphText(lang) {
         switchView('runs');showRunDetail('run.id'.replace('run.id',run.id));
         const host=document.querySelector('#runsView');
         return {
-          stages:[...host.querySelectorAll('.graph-stage-name')].map(el=>el.textContent),
           nodes:[...host.querySelectorAll('[data-run-node] small')].map(el=>el.textContent),
+          titles:[...host.querySelectorAll('[data-run-node]')].map(el=>el.title),
+          skippedEdges:[...host.querySelectorAll('.run-graph-edge.is-skipped')].map(el=>el.dataset.runEdgeSource+'>'+el.dataset.runEdgeTarget),
         };
       })()
     `);
     await settle(4);
-    out.stages = [...app.document.querySelectorAll('#runsView .graph-stage-name')].map((el) => el.textContent);
     out.nodes = [...app.document.querySelectorAll('#runsView [data-run-node] small')].map((el) => el.textContent);
+    out.titles = [...app.document.querySelectorAll('#runsView [data-run-node]')].map((el) => el.title);
+    out.skippedEdges = [...app.document.querySelectorAll('#runsView .run-graph-edge.is-skipped')].map((el) => el.dataset.runEdgeSource+'>'+el.dataset.runEdgeTarget);
     return out;
   } finally {
     app.close();
   }
 }
 
-test('English mode writes topology stage titles and parent prefixes in English', async () => {
+test('English mode writes topology dependency captions and route labels in English', async () => {
   const en = await graphText('en');
-  assert.ok(en.stages.length >= 2, JSON.stringify(en.stages));
-  en.stages.forEach((text) => assert.match(text, /^Stage \d/, text));
-  const conditional = en.stages.find((text) => text.includes('Conditional branches'));
-  assert.ok(conditional, JSON.stringify(en.stages));
+  assert.ok(en.nodes.length >= 6, JSON.stringify(en.nodes));
   const upstream = en.nodes.filter((text) => text.includes('Upstream'));
   assert.ok(upstream.length, JSON.stringify(en.nodes));
-  for (const text of [...en.stages, ...en.nodes]) assert.doesNotMatch(text, /阶段|并行|上游/, text);
+  // Conditional captions on the new positioned layout: the taken fast branch,
+  // the untaken slow/big branches and the default fallback route.
+  assert.ok(en.nodes.some((text) => text.includes('fast · Selected')), JSON.stringify(en.nodes));
+  assert.ok(en.nodes.some((text) => text.includes('slow · Skipped')), JSON.stringify(en.nodes));
+  assert.ok(en.nodes.some((text) => text.includes('meta/size/kind = big · Skipped')), JSON.stringify(en.nodes));
+  assert.ok(en.nodes.some((text) => text.includes('Default route · Selected (default)')), JSON.stringify(en.nodes));
+  // The two upstream names join with an English comma in English mode.
+  assert.ok(en.nodes.some((text) => text.includes('Upstream 快速分支, 慢速分支')), JSON.stringify(en.nodes));
+  // Dashed edges mark the route branches that were not taken (plus edges out
+  // of a skipped step).
+  assert.deepEqual([...en.skippedEdges].sort(), ['meta>big', 'router>slow', 'slow>meta'], JSON.stringify(en.skippedEdges));
+  for (const text of [...en.nodes, ...en.titles]) assert.doesNotMatch(text, /阶段|并行|上游/, text);
 });
 
-test('Chinese mode keeps the topology stage titles and parent prefixes', async () => {
+test('Chinese mode keeps the topology dependency captions and route labels', async () => {
   const zh = await graphText('zh');
-  zh.stages.forEach((text) => assert.match(text, /^阶段 \d/, text));
-  assert.ok(zh.stages.some((text) => text.includes('条件分支')), JSON.stringify(zh.stages));
   assert.ok(zh.nodes.some((text) => text.includes('上游')), JSON.stringify(zh.nodes));
+  assert.ok(zh.nodes.some((text) => text.includes('fast · 已选中')), JSON.stringify(zh.nodes));
+  assert.ok(zh.nodes.some((text) => text.includes('meta/size/kind = big · 已跳过')), JSON.stringify(zh.nodes));
+  assert.ok(zh.nodes.some((text) => text.includes('默认分支 · 已选中（默认）')), JSON.stringify(zh.nodes));
+  assert.ok(zh.nodes.some((text) => text.includes('上游 快速分支、慢速分支')), JSON.stringify(zh.nodes));
+  assert.deepEqual([...zh.skippedEdges].sort(), ['meta>big', 'router>slow', 'slow>meta'], JSON.stringify(zh.skippedEdges));
 });
