@@ -348,11 +348,35 @@ func workflowNodeExecutor(st *repo.Store, wf domain.WorkflowDefinition, node dom
 	return resolveNodeExecutor(st, node, role)
 }
 
+// defaultExecutorModel is the model a role runs on when the responsible user's
+// default executor is pinned without a model: the same first saved model a
+// manual start uses (sopExecutorAccess.defaults). Some agent CLIs (OpenCode,
+// ZCode) refuse to start without a model, so a node left on the bare executor
+// would fail where the same user's conversation would not.
+func (e *Engine) defaultExecutorModel(ec domain.TelemetryContext, kind string) string {
+	if strings.TrimSpace(kind) == "" {
+		return ""
+	}
+	access := newSOPExecutorAccess(e.repo, ec)
+	if !access.user.HasExecutorCredential(kind) && !access.runnerLogin(kind) {
+		return ""
+	}
+	model := access.firstSavedModel(kind)
+	if strings.TrimSpace(model) == "default" {
+		return ""
+	}
+	return model
+}
+
 // Runs can be queued before their responsible user has configured an executor.
 // Resolve the deferred default on the bound machine before the first role runs.
 func (e *Engine) resolveDeferredSOPExecutor(run domain.Run, node domain.WorkflowNode) (domain.Run, error) {
+	// A role that only named the executor (or that the plan left open) still
+	// needs the model that executor would start with now: OpenCode and ZCode
+	// refuse to start without one. Any other role is left untouched, and a role
+	// with an explicit model is never overridden.
 	defaults, pending := run.WorkflowSnapshot.ExecutorDefaults[node.ID]
-	if !pending || defaults.Executor != "" {
+	if !pending || (defaults.Executor != "" && strings.TrimSpace(defaults.Model) != "") {
 		return run, nil
 	}
 	role, found := workflowAgent(e.repo, run.WorkflowSnapshot, node.AgentID)
@@ -363,11 +387,23 @@ func (e *Engine) resolveDeferredSOPExecutor(run domain.Run, node domain.Workflow
 	if selected.Executor == "" {
 		return run, errSOPExecutorUnconfigured
 	}
+	// A role that only named the default executor (or that the plan left open)
+	// also gets the model that executor would start with now: OpenCode and
+	// ZCode refuse to start without one.
+	fillModel := func(choice domain.AssistantDefaults) domain.AssistantDefaults {
+		if choice.Executor == "" {
+			choice = selected
+		} else if choice.Executor != selected.Executor {
+			return choice
+		}
+		if ex, ok := repo.BuiltInExecutor(choice.Executor); ok && strings.TrimSpace(choice.Model) == "" {
+			choice.Model = e.defaultExecutorModel(run.ExecutionContext, ex.Kind)
+		}
+		return choice
+	}
 	err := e.updateRunErr(run.ID, func(current *domain.Run) {
 		for id, choice := range current.WorkflowSnapshot.ExecutorDefaults {
-			if choice.Executor == "" {
-				current.WorkflowSnapshot.ExecutorDefaults[id] = selected
-			}
+			current.WorkflowSnapshot.ExecutorDefaults[id] = fillModel(choice)
 		}
 		run = *current
 	})

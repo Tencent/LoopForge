@@ -289,9 +289,26 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 	// Clone and the authorized object cache already fetched this branch. The
 	// seed/fallback path may have cloned a different branch, so fetch the exact
 	// baseline refspec when its tracking ref is missing.
-	if _, ok := gitRevParse(ctx, workspace, "refs/remotes/origin/"+baseBranch); !ok {
+	//
+	// A clone source may also leave a stale tracking ref behind: every
+	// successful run pushes its work branch, so the shared repository cache
+	// learns branches from earlier runs. A later fresh clone of the base
+	// branch from that cache (or a seed/fallback clone of a repository whose
+	// work branch is gone) carries origin/<baseBranch> at the previous run's
+	// tip. Using it as the baseline makes every new requirement start from
+	// already-delivered code and drops the previous work branch instead of
+	// branching from the current base.
+	baseRef := "refs/remotes/origin/" + baseBranch
+	if sha, ok := gitRevParse(ctx, workspace, baseRef); !ok {
 		if err := fetchRemoteWorkBranch(ctx, workspace, baseBranch); err != nil {
 			return fmt.Errorf("refresh base branch %s: %w", baseBranch, err)
+		}
+	} else if expected, ok := lsRemoteBranch(ctx, workspace, cloneRemoteForGit(ctx, remote), baseBranch); ok && expected != sha {
+		if err := fetchRemoteWorkBranch(ctx, workspace, baseBranch); err != nil {
+			return fmt.Errorf("refresh base branch %s: %w", baseBranch, err)
+		}
+		if now, ok := gitRevParse(ctx, workspace, baseRef); ok && now != expected {
+			return fmt.Errorf("refresh base branch %s: local tracking ref is %s but origin has %s", baseBranch, now, expected)
 		}
 	}
 	if _, err := gitC(ctx, workspace, "checkout", "--force", "-B", "agentflow-base", "origin/"+baseBranch); err != nil {
@@ -563,6 +580,24 @@ func fetchRemoteWorkBranch(ctx context.Context, workspace, workBranch string) er
 	refspec := "+refs/heads/" + workBranch + ":refs/remotes/origin/" + workBranch
 	_, err := gitC(ctx, workspace, "fetch", "origin", refspec)
 	return err
+}
+
+// lsRemoteBranch reads one branch tip straight from the remote, bypassing
+// any locally cached tracking ref.
+func lsRemoteBranch(ctx context.Context, workspace, remote, branch string) (string, bool) {
+	branch = strings.TrimSpace(branch)
+	if remote == "" || branch == "" {
+		return "", false
+	}
+	out, err := gitC(ctx, workspace, "ls-remote", "--", remote, "refs/heads/"+branch)
+	if err != nil {
+		return "", false
+	}
+	fields := strings.Fields(out)
+	if len(fields) < 2 || fields[1] != "refs/heads/"+branch {
+		return "", false
+	}
+	return fields[0], true
 }
 
 func gitRevParse(ctx context.Context, workspace, ref string) (string, bool) {
