@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -11,6 +13,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/runtime"
@@ -49,9 +52,30 @@ func (h *assistantHandlers) resolveRoleSubagent(role domain.AgentDefinition, pro
 }
 
 // roleSubagentName is the native subagent type a mentioned role runs as.
+// Pure ASCII IDs keep their readable "role-<slug>" form; IDs containing
+// non-ASCII characters (such as Chinese role IDs) or sanitizing to empty
+// include a deterministic hash of the original ID so distinct roles never
+// collide on "role-" or share the same ASCII fragment.
 func roleSubagentName(id string) string {
 	name := strings.Trim(roleSubagentUnsafe.ReplaceAllString(strings.ToLower(id), "-"), "-")
+	if name == "" || hasNonASCII(id) {
+		sum := sha256.Sum256([]byte(id))
+		digest := hex.EncodeToString(sum[:6])
+		if name == "" {
+			return "role-" + digest
+		}
+		return "role-" + name + "-" + digest
+	}
 	return "role-" + name
+}
+
+func hasNonASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return true
+		}
+	}
+	return false
 }
 
 var roleSubagentUnsafe = regexp.MustCompile(`[^a-z0-9]+`)
@@ -85,7 +109,7 @@ func renderRoleAgentFile(item roleSubagent, workspace bool) string {
 	if len(item.Skills) > 0 {
 		b.WriteString("skills:\n")
 		for _, skill := range item.Skills {
-			b.WriteString("  - " + skill.DirectoryName() + "\n")
+			b.WriteString("  - " + runtime.SkillName(skill.ID) + "\n")
 		}
 	}
 	b.WriteString("---\n")
@@ -176,58 +200,6 @@ func subagentRolePrompt(prompt string) string {
 
 var rolePromptPlaceholder = regexp.MustCompile(`\{\{[^{}]+\}\}`)
 
-type conversationSkillBinding struct {
-	skill      domain.SkillDefinition
-	files      map[string][]byte
-	headerOnly bool
-}
-
-func (h *assistantHandlers) conversationSkillBindings(req assistantRequest) []conversationSkillBinding {
-	var bindings []conversationSkillBinding
-	seen := map[string]bool{}
-	add := func(binding conversationSkillBinding) {
-		if seen[binding.skill.ID] {
-			return
-		}
-		seen[binding.skill.ID] = true
-		bindings = append(bindings, binding)
-	}
-	project := strings.TrimSpace(req.ProjectID)
-	var shared []domain.SkillDefinition
-	for _, skill := range h.repo.Skills() {
-		switch {
-		case project != "" && skill.ProjectID == project:
-			add(conversationSkillBinding{skill: skill})
-		case skill.Shared:
-			shared = append(shared, skill)
-		}
-	}
-	for _, role := range req.roles {
-		for _, skill := range role.Skills {
-			add(conversationSkillBinding{skill: skill, files: role.SkillFiles[skill.ID]})
-		}
-	}
-	for _, skill := range req.skills {
-		add(conversationSkillBinding{skill: skill})
-	}
-	// Automatic shared skills only install SKILL.md. Bindings and mentions
-	// above install their whole packages and take precedence over this path.
-	sort.Slice(shared, func(i, j int) bool { return shared[i].ID < shared[j].ID })
-	for _, skill := range shared {
-		skill.Files, skill.FileRefs = nil, nil
-		add(conversationSkillBinding{skill: skill, headerOnly: true})
-	}
-	return bindings
-}
-
-func conversationSkillDefinitions(bindings []conversationSkillBinding) []domain.SkillDefinition {
-	skills := make([]domain.SkillDefinition, 0, len(bindings))
-	for _, binding := range bindings {
-		skills = append(skills, binding.skill)
-	}
-	return skills
-}
-
 // writeConversationAssets rewrites the conversation's CLI home each turn:
 // skills holds the project's own skills and the shared skills, plus those of
 // its roles and the mentioned ones, and agents holds one subagent per role,
@@ -251,27 +223,60 @@ func (h *assistantHandlers) writeConversationAssets(root string, req assistantRe
 	if err := writeConversationIssueAttachments(root, h.repo.IssuesRepo, req.issueAttachments); err != nil {
 		return err
 	}
-	bindings := req.conversationSkills
-	if bindings == nil {
-		bindings = h.conversationSkillBindings(req)
-	}
-	skills := conversationSkillDefinitions(bindings)
+	var skills []domain.SkillDefinition
 	files := map[string]map[string][]byte{}
-	for _, binding := range bindings {
-		skill := binding.skill
-		contents := binding.files
-		if binding.headerOnly {
-			if data, ok := h.repo.SkillFileContent(skill.ID, "SKILL.md"); ok {
-				contents = map[string][]byte{"SKILL.md": data}
-			}
-		} else if len(contents) == 0 && len(skill.FileRefs) > 0 {
-			contents = h.repo.SkillFileContents(skill.ID)
+	seen := map[string]bool{}
+	add := func(skill domain.SkillDefinition, contents map[string][]byte) {
+		if seen[skill.ID] {
+			return
 		}
+		seen[skill.ID] = true
+		skills = append(skills, skill)
 		if len(contents) > 0 {
 			files[skill.ID] = contents
 		}
 	}
-
+	project := strings.TrimSpace(req.ProjectID)
+	load := func(skill domain.SkillDefinition) {
+		var contents map[string][]byte
+		if len(skill.FileRefs) > 0 {
+			contents = h.repo.SkillFileContents(skill.ID)
+		}
+		add(skill, contents)
+	}
+	var shared []domain.SkillDefinition
+	for _, skill := range h.repo.Skills() {
+		switch {
+		case project != "" && skill.ProjectID == project:
+			load(skill)
+		case skill.Shared:
+			shared = append(shared, skill)
+		}
+	}
+	for _, role := range req.roles {
+		for _, skill := range role.Skills {
+			add(skill, role.SkillFiles[skill.ID])
+		}
+	}
+	for _, skill := range req.skills {
+		load(skill)
+	}
+	// A shared skill nobody bound or mentioned gets only its SKILL.md: its
+	// other files would be copied into every conversation on the platform
+	// each turn. Mentioning it or binding it to a role installs them.
+	sort.Slice(shared, func(i, j int) bool { return shared[i].ID < shared[j].ID })
+	for _, skill := range shared {
+		if seen[skill.ID] {
+			continue
+		}
+		var contents map[string][]byte
+		if data, ok := h.repo.SkillFileContent(skill.ID, "SKILL.md"); ok {
+			contents = map[string][]byte{"SKILL.md": data}
+		}
+		skill.Files = nil
+		skill.FileRefs = nil
+		add(skill, contents)
+	}
 	engine, _ := assistantModelEngine(req.Model)
 	home := filepath.Join(root, "home", assistantEngineConfigDir(engine))
 	if runtime.IsAgentCLI(engine) {
@@ -300,12 +305,7 @@ func (h *assistantHandlers) writeConversationAssets(root string, req assistantRe
 	if err := os.MkdirAll(agents, 0o755); err != nil {
 		return err
 	}
-	names := runtime.ResolveSkillNames(skills)
 	for _, role := range req.roles {
-		role.Skills = append([]domain.SkillDefinition(nil), role.Skills...)
-		for i, skill := range role.Skills {
-			role.Skills[i].RuntimeName = names[skill.ID]
-		}
 		name := roleSubagentName(role.Role.ID)
 		if err := os.WriteFile(filepath.Join(agents, name+".md"), []byte(conversationRoleAgentFile(role, req.workspaceMode)), 0o644); err != nil {
 			return err

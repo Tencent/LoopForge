@@ -68,18 +68,16 @@ type gitSSHKeyRow struct {
 func (gitSSHKeyRow) TableName() string { return "user_git_ssh_keys" }
 
 type gitHTTPCredentialRow struct {
-	UserID       int64      `gorm:"primaryKey;autoIncrement:false"`
-	ID           string     `gorm:"primaryKey;size:64"`
-	Name         string     `gorm:"size:80;not null"`
-	Platform     string     `gorm:"size:16;not null"`
-	Host         string     `gorm:"size:255;not null"`
-	HTTPHost     string     `gorm:"size:267;not null;default:''"`
-	Username     string     `gorm:"size:128;not null"`
-	Active       bool       `gorm:"column:active_for_host;not null;default:false"`
-	OAuthAccount string     `gorm:"column:github_oauth_account;size:128;not null;default:''"`
-	Token        string     `gorm:"type:text;not null"`
-	Created      *time.Time `gorm:"column:created_at"`
-	Updated      *time.Time `gorm:"column:updated_at"`
+	UserID   int64      `gorm:"primaryKey;autoIncrement:false"`
+	ID       string     `gorm:"primaryKey;size:64"`
+	Name     string     `gorm:"size:80;not null"`
+	Platform string     `gorm:"size:16;not null"`
+	Host     string     `gorm:"size:255;not null"`
+	HTTPHost string     `gorm:"size:267;not null;default:''"`
+	Username string     `gorm:"size:128;not null"`
+	Token    string     `gorm:"type:text;not null"`
+	Created  *time.Time `gorm:"column:created_at"`
+	Updated  *time.Time `gorm:"column:updated_at"`
 }
 
 func (gitHTTPCredentialRow) TableName() string { return "user_git_http_credentials" }
@@ -116,7 +114,6 @@ type projectMemberRow struct {
 	ProjectID string     `gorm:"column:project_id;primaryKey:idx_project_members_project;size:64"`
 	UserID    int64      `gorm:"column:user_id;primaryKey:idx_project_members_user"`
 	Role      string     `gorm:"column:role;size:32"`
-	Duties    []string   `gorm:"column:duties;serializer:json;type:json"`
 	Created   *time.Time `gorm:"column:created_at"`
 }
 
@@ -895,16 +892,16 @@ func allModels() []any {
 	return []any{domain.BotUserBinding{}, domain.BotBindingChallenge{}, domain.BotConnection{}, domain.BotConversation{}, domain.BotInteraction{}, notificationBotRow{}, botCredentialRow{}, botNativeSessionRow{}, botPendingDraftRow{}, botChatOriginRow{}, botClarifySessionRow{}, domain.NotificationDelivery{},
 		userRow{}, localAccountRow{}, userConfigRow{}, gitSSHKeyRow{}, gitHTTPCredentialRow{}, authIntegrationRow{}, platformCodeBuddyKeyRow{}, apiTokenRow{}, genericTemplateRow{},
 		insightSourceRow{}, insightExecutionRow{},
-		projectRow{}, projectMemberRow{}, projectJoinRequestRow{}, projectCredentialRow{}, projectGitCredentialRow{}, repositoryRow{}, businessDomainRow{}, businessDomainAssignmentRow{},
+		projectRow{}, projectMemberRow{}, projectJoinRequestRow{}, projectCredentialRow{}, repositoryRow{}, businessDomainRow{}, businessDomainAssignmentRow{},
 		agentRow{}, ruleRow{}, skillRow{}, skillFileRow{}, mcpServerRow{}, mcpFileRow{}, executorRow{},
 		sandboxRow{},
 		workflowRow{}, syncConfigRow{}, scheduleJobRow{}, scheduleJobExecutionRow{}, scheduleJobExecutionStatRow{}, sharedScheduleVersionRow{},
 		issueRow{}, issueCommentRow{}, issueAttachmentRow{}, taskRow{},
-		runAdmissionLockRow{}, runRow{}, runNodeRow{}, runEventRow{}, runTelemetryRow{}, runLogRow{}, runArtifactRow{}, runArtifactBlobRow{}, runArtifactBlobChunk{}, runArtifactObjectCleanupRow{}, runEvalRow{},
+		runAdmissionLockRow{}, runRow{}, runNodeRow{}, runEventRow{}, runTelemetryRow{}, runLogRow{}, runArtifactRow{}, runArtifactBlobRow{}, runArtifactBlobChunk{}, runEvalRow{},
 		runPreviewRow{}, previewSessionRow{}, previewBlobRow{}, WorkspaceCheckpoint{}, workspaceCheckpointChunk{},
 		mrDeliveryStateRow{}, definitionRevisionRow{},
 		runnerRow{}, runnerTaskRow{}, runnerTaskEventRow{}, userRunnerPrefRow{}, userProjectRunnerPrefRow{}, platformRunnerSettingsRow{},
-		assistantSessionRow{}, assistantTaskRow{}, assistantGenerationRow{}, assistantSessionReadRow{}, assistantPreferenceRow{}, assistantDiagnosticsRow{}, assistantRunCompletionRow{},
+		assistantSessionRow{}, assistantTaskRow{}, assistantGenerationRow{}, assistantSessionReadRow{}, assistantPreferenceRow{}, assistantDiagnosticsRow{},
 		chatRoomRow{}, chatMessageRow{},
 		requirementSpaceRow{}, spaceMemberRow{}, spaceArtifactRow{}, spaceArtifactRevisionRow{}, spaceThreadRow{},
 		engineInstanceRow{},

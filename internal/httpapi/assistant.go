@@ -89,8 +89,6 @@ type assistantRequest struct {
 	// home with the project's skills even when they are shared.
 	skills []domain.SkillDefinition
 
-	// Skill mentions and the CLI filesystem use the same binding order.
-	conversationSkills []conversationSkillBinding
 	attachmentIDs      map[string]bool
 	attachmentOwners   map[string]int64
 	issueAttachments   []conversationIssueAttachment

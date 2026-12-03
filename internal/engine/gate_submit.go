@@ -47,16 +47,8 @@ func readGateResultFrom(outputs nodeOutputs, path string) (*domain.GateResult, e
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}
-		return nil, domain.WithRunRecovery(err, domain.RunRecoveryResultStorage)
+		return nil, err
 	}
-	result, err := parseGateResult(raw)
-	if err != nil {
-		return nil, domain.WithRunRecovery(err, domain.RunRecoveryInvalidResult)
-	}
-	return result, nil
-}
-
-func parseGateResult(raw []byte) (*domain.GateResult, error) {
 	var result domain.GateResult
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return nil, fmt.Errorf("submit_gate_result payload is invalid: %w", err)
