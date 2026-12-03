@@ -245,10 +245,30 @@ export default function MessageHistory({
     setReadingFrom(atBottom ? null : first);
     scheduleMeasure();
   }
+  // A smooth mouse-wheel step keeps the scroller inside the follow threshold
+  // until it ends, so the outline stays on the newest turn while the reader is
+  // already scrolling back. Move the active turn once per cumulative step.
+  const wheelRef = useRef({ last: 0, delta: 0, dir: 0 });
+  function onWheel(event) {
+    const now = performance.now();
+    const pump = wheelRef.current;
+    if (now - pump.last > 180 || Math.sign(event.deltaY) !== pump.dir) {
+      pump.dir = Math.sign(event.deltaY);
+      pump.delta = 0;
+    }
+    pump.last = now;
+    pump.delta += event.deltaY;
+    if (Math.abs(pump.delta) < 160 || !turns.length) return;
+    const step = pump.delta > 0 ? 1 : -1;
+    pump.delta = 0;
+    setActiveTurnIndex((prev) =>
+      Math.max(0, Math.min(turns.length - 1, (prev < 0 ? turns.length - 1 : prev) + step)),
+    );
+  }
 
   return (
     <div className="message-stage">
-      <div className="message-scroll" ref={scroll} onScroll={onScroll}>
+      <div className="message-scroll" ref={scroll} onScroll={onScroll} onWheel={onWheel}>
         <div className="message-column" ref={columnRef}>
           {loading ? <div className="loading-session">正在恢复对话…</div> : null}
           {earlier ? <div className="loading-session">正在补齐更早的消息…</div> : null}

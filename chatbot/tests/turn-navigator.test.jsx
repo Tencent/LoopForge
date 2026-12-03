@@ -235,6 +235,41 @@ describe("TurnNavigator component", () => {
   });
 });
 
+describe("turn navigator wheel progression", () => {
+  test("advances the active turn by a large mouse-wheel step before the scroller settles", async () => {
+    const messages = [];
+    for (let i = 0; i < 5; i += 1) {
+      messages.push({ role: "user", content: `问题 ${i + 1}` });
+      messages.push({ role: "assistant", content: `回答 ${i + 1}` });
+    }
+    const scrollRef = createRef();
+    const { container } = render(
+      <MessageHistory
+        messages={messages}
+        scroll={scrollRef}
+        follow={{ current: true }}
+        renderMessage={(message, index) => (
+          <article key={index} className={`message ${message.role}`} data-message-index={index}>
+            {message.content}
+          </article>
+        )}
+      />,
+    );
+    const scroller = scrollRef.current;
+    const active = () =>
+      [...container.querySelectorAll(".turn-nav-tick")].findIndex((tick) => tick.classList.contains("is-active"));
+    await waitFor(() => expect(active()).toBe(4));
+    // The scroll container still reports it is following the newest message,
+    // as happens while a large mouse-wheel step is in flight.
+    fireEvent.wheel(scroller, { deltaY: -400 });
+    await waitFor(() => expect(active()).toBe(3));
+    fireEvent.wheel(scroller, { deltaY: -400 });
+    await waitFor(() => expect(active()).toBe(2));
+    fireEvent.wheel(scroller, { deltaY: 400 });
+    await waitFor(() => expect(active()).toBe(3));
+  });
+});
+
 describe("MessageHistory integration", () => {
   test("reveals and scrolls to an earlier turn beyond the initial 40-message tail", async () => {
     const messages = [];
