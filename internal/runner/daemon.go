@@ -863,6 +863,11 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) ex
 		}
 		defer cleanup()
 	}
+	// This terminal task runs a user-authored slice of shell: a workflow
+	// script node or a verification gate. Relay it through bash when the image
+	// provides one, exactly as bindCommand does on the control plane, so a
+	// Debian dash /bin/sh no longer rejects bash syntax before the body runs.
+	command.Argv = runtime.PreferBashShellArgv(command.Argv)
 	var baseline runtime.ArtifactOutputBaseline
 	if task.Invocation != nil {
 		baseline, err = runtime.SnapshotArtifactOutputs(workspace, task.Invocation.FreshOutputFiles)
