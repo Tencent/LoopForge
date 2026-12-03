@@ -1430,6 +1430,10 @@ function nodeInspectorIsRunning(run,nodeId){
   const child=childRunState(run.nodes[nodeId].childRunId);
   return (!child||(child.status==='running'&&!child.pauseRequested&&!child.cancelRequested))&&graphNodeView(run,nodeId).cls==='running';
 }
+function graphNodeClass(run,nodeId,gv=graphNodeView(run,nodeId)){
+  const running=gv.cls==='running'&&nodeInspectorIsRunning(run,nodeId);
+  return `graph-node ${gv.cls}${running?' is-running':''}${state.selectedRunNode===nodeId?' selected':''}`;
+}
 function patchRunLive(r){
   const host=$('#runDetail');if(!host||host.dataset.runId!==r.id||host.dataset.controlSignature!==runControlSignature(r)){renderRunDetail(r);return}
   const usageHost=host.querySelector('[data-run-usage]');
@@ -1449,7 +1453,7 @@ function patchRunLive(r){
   host.querySelectorAll('[data-run-node]').forEach(btn=>{
     const n=r.nodes?.[btn.dataset.runNode]||{},small=btn.querySelector('small');
     const gv=graphNodeView(r,btn.dataset.runNode);
-    btn.className=`graph-node ${gv.cls} ${state.selectedRunNode===btn.dataset.runNode?'selected':''}`;
+    btn.className=graphNodeClass(r,btn.dataset.runNode,gv);
     if(small){
       const suffix=small.dataset.dependencyText||'';
       small.textContent=gv.text+suffix;
