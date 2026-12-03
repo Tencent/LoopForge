@@ -182,7 +182,7 @@ func (e *Engine) preparedWorkspaceRequest(run domain.Run, request domain.RunnerW
 	request.TerminalGitHTTPCredentials = nil
 	terminalOpen := request.Operation == domain.RunnerWorkspaceOperationTerminal && request.Terminal != nil && request.Terminal.Operation == "open"
 	if runnerID != "" && (request.Operation == domain.RunnerWorkspaceOperationPrepare || terminalOpen) {
-		invocation.GitHTTPCredentials = runner.FilterGitHTTPCredentials(credentials.GitHTTPCredentials)
+		invocation.SetGitExecutionCredentials(runner.FilterGitHTTPCredentials(credentials.GitHTTPCredentials))
 		if len(invocation.GitSSHRemotes()) > 0 {
 			invocation.GitSSHKeys = credentials.GitSSHKeys
 		}
@@ -391,7 +391,7 @@ func (e *Engine) WorkspaceTerminalGitCredentials(ctx context.Context, run domain
 		return runtime.TerminalGitCredentials{}
 	}
 	return runtime.TerminalGitCredentials{
-		HTTPS:   e.repo.GitHTTPCredentialSecrets(ctx, actorID),
+		HTTPS:   RunGitHTTPCredentials(ctx, e.repo, run, actorID),
 		SSHKeys: e.repo.GitSSHKeysForRemotes(actorID, sshRepositoryURLs(run.RepositoryContexts())),
 	}
 }

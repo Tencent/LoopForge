@@ -69,7 +69,7 @@ func TestParseSkillFrontmatterPrefersUploadedName(t *testing.T) {
 func TestCompileSelectedSkillAlignsNameToCatalogID(t *testing.T) {
 	item, err := compileSelectedSkill(".agentflow/tester", domain.SkillDefinition{
 		ID: "unit-test-gen", Description: "单元测试生成", Content: "ignored",
-	}, map[string][]byte{"SKILL.md": []byte("---\nname: unit-test\ndescription: 单测治理总线\n---\n\n# Unit Test\n")})
+	}, map[string][]byte{"SKILL.md": []byte("---\nname: unit-test\ndescription: 单测治理总线\n---\n\n# Unit Test\n")}, "unit-test-gen")
 	if err != nil {
 		t.Fatal(err)
 	}

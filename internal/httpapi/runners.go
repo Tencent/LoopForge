@@ -1105,8 +1105,8 @@ func (h *runnersHandlers) runnerTaskClaim(c *gin.Context) {
 			c.Header("Cache-Control", "no-store")
 		}
 		if task.Invocation != nil && task.Invocation.GitHTTPUserID > 0 && runner.SupportsGitHTTP() {
-			credentials := h.repo.GitHTTPCredentialSecrets(c.Request.Context(), task.Invocation.GitHTTPUserID)
-			task.Invocation.GitHTTPCredentials = runner.FilterGitHTTPCredentials(credentials)
+			credentials := h.runnerTaskGitHTTPCredentials(c.Request.Context(), task)
+			task.Invocation.SetGitExecutionCredentials(runner.FilterGitHTTPCredentials(credentials))
 			task.Invocation.GitHTTPUserID = 0
 			c.Header("Cache-Control", "no-store")
 		}
@@ -1471,9 +1471,11 @@ func validateRunnerTaskOutputs(outputs *domain.RunnerTaskOutputs) string {
 			return "无效的产物错误报告"
 		}
 	}
-	for _, path := range outputs.TooLarge {
-		if !domain.SafeWorkspaceRelPath(path) {
-			return fmt.Sprintf("产物路径 %q 不合法", path)
+	for _, paths := range [][]string{outputs.TooLarge, outputs.FreshOutputFiles} {
+		for _, path := range paths {
+			if !domain.SafeWorkspaceRelPath(path) {
+				return fmt.Sprintf("产物路径 %q 不合法", path)
+			}
 		}
 	}
 	for dir, patch := range outputs.Patches {

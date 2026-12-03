@@ -237,15 +237,30 @@ func (r Runner) SupportsDockerSandboxLimits() bool {
 	return versionAtLeast(r.RunnerVersion, RunnerVersionDockerSandboxLimits)
 }
 
-// FilterGitHTTPCredentials limits a credential snapshot to the transports the
-// runner supports. The caller's map may also be used by local execution.
+// RunnerVersionProjectSharedGitCredentials is the first runner whose Git
+// credential relay serves project-shared tokens to git only. Older runners
+// hand every relayed token to any sandbox process.
+const RunnerVersionProjectSharedGitCredentials = "0.13.4"
+
+// RunnerVersionReworkArtifacts adds cleanup of retired inputs and verification
+// that a replay produced its own outputs.
+const RunnerVersionReworkArtifacts = "0.13.5"
+
+func (r Runner) SupportsProjectSharedGitCredentials() bool {
+	return versionAtLeast(r.RunnerVersion, RunnerVersionProjectSharedGitCredentials)
+}
+
+// FilterGitHTTPCredentials limits a credential snapshot to the transports and
+// credential kinds the runner supports. The caller's map may also be used by
+// local execution.
 func (r Runner) FilterGitHTTPCredentials(credentials map[string]GitHTTPExecutionCredential) map[string]GitHTTPExecutionCredential {
-	if r.SupportsGitPlainHTTP() {
+	plainHTTP, projectShared := r.SupportsGitPlainHTTP(), r.SupportsProjectSharedGitCredentials()
+	if plainHTTP && projectShared {
 		return credentials
 	}
 	filtered := maps.Clone(credentials)
-	maps.DeleteFunc(filtered, func(scope string, _ GitHTTPExecutionCredential) bool {
-		return strings.HasPrefix(scope, "http://")
+	maps.DeleteFunc(filtered, func(scope string, credential GitHTTPExecutionCredential) bool {
+		return (!plainHTTP && strings.HasPrefix(scope, "http://")) || (!projectShared && credential.ProjectShared)
 	})
 	return filtered
 }
@@ -708,20 +723,25 @@ type RunnerInvocation struct {
 	// Artifacts are the node's artifact contracts: the runner uploads the
 	// content of each declared path when it completes, and the engine writes
 	// them into the run workspace so verification and handoff keep working.
-	Artifacts         []ArtifactContract `json:"artifacts,omitempty"`
-	ArtifactDirectory string             `json:"artifactDirectory,omitempty"`
+	Artifacts         []ArtifactContract      `json:"artifacts,omitempty"`
+	ArtifactDirectory string                  `json:"artifactDirectory,omitempty"`
+	RepositoryPreview *RepositoryPreviewBuild `json:"repositoryPreview,omitempty"`
 	// Inputs are upstream artifacts the runner writes read-only into the
 	// task workspace before the invocation (paths under .agentflow/inputs).
 	Inputs []RunnerInputFile `json:"inputs,omitempty"`
+	// StaleInputs are previously mounted handoffs with no current output.
+	StaleInputs []string `json:"staleInputs,omitempty"`
 	// ReportOutputs asks the runner to return RunnerTask.Outputs: the
 	// OutputFiles that exist, the repository-patch inventory of every
 	// checkout, and workspace facts. OutputFiles are workspace-relative
 	// paths resolved by the control plane. RecoverOutputs lets the runner
 	// move a missing output file found elsewhere in the workspace into
 	// place, as the control plane does for its own sandboxes.
-	ReportOutputs                bool     `json:"reportOutputs,omitempty"`
-	ArtifactTransfer             bool     `json:"artifactTransfer,omitempty"`
-	OutputFiles                  []string `json:"outputFiles,omitempty"`
+	ReportOutputs    bool     `json:"reportOutputs,omitempty"`
+	ArtifactTransfer bool     `json:"artifactTransfer,omitempty"`
+	OutputFiles      []string `json:"outputFiles,omitempty"`
+	// FreshOutputFiles are contract outputs that a replay must produce afresh.
+	FreshOutputFiles             []string `json:"freshOutputFiles,omitempty"`
 	RecoverOutputs               bool     `json:"recoverOutputs,omitempty"`
 	HumanContext                 string   `json:"humanContext,omitempty"`
 	CredentialSource             string   `json:"credentialSource,omitempty"`
@@ -739,6 +759,9 @@ type RunnerInvocation struct {
 	// AgentCLIModels is the responsible user's saved catalog for the agent
 	// CLI; Cursor resolves the model's effort to an ID from it.
 	AgentCLIModels []CLIModel `json:"agentCliModels,omitempty"`
+	// RetainedOutputSHA256 identifies exact bodies verified in an earlier
+	// invocation of the same node attempt.
+	RetainedOutputSHA256 map[string]string `json:"retainedOutputSha256,omitempty"`
 	// MCPCallServers is the project/personal HTTP MCP set for `agentflow mcp call`
 	// in scripts, verification gates, and Agent hooks. It is unbound; personal
 	// credentials are applied in memory on the runner. Agent Assets stay
@@ -766,6 +789,19 @@ type RunnerInvocation struct {
 	// Repositories lists every repository the run touches (multi-repository
 	// support). Each entry checks out into its Dir under the task workspace.
 	Repositories []RunnerRepository `json:"repositories,omitempty"`
+}
+
+// SetGitExecutionCredentials stamps an ephemeral Git credential snapshot on a
+// dispatched invocation. Older runners must also keep shared GitHub tokens
+// out of MCP bindings intended for a personal token.
+func (inv *RunnerInvocation) SetGitExecutionCredentials(credentials map[string]GitHTTPExecutionCredential) {
+	inv.GitHTTPCredentials = credentials
+	if !credentials["github.com"].ProjectShared {
+		return
+	}
+	usesPersonalGitHub := func(server MCPServerDefinition) bool { return server.AuthType == "github-token" }
+	inv.Assets.MCPServers = slices.DeleteFunc(slices.Clone(inv.Assets.MCPServers), usesPersonalGitHub)
+	inv.MCPCallServers = slices.DeleteFunc(slices.Clone(inv.MCPCallServers), usesPersonalGitHub)
 }
 
 // RunnerRepository describes the checkout a runner machine should create.
@@ -843,12 +879,17 @@ type RunnerTaskOutputs struct {
 	TooLarge   []string                `json:"tooLarge,omitempty"`
 	FileBlobs  map[string]ArtifactBlob `json:"fileBlobs,omitempty"`
 	FileErrors map[string]string       `json:"fileErrors,omitempty"`
+	// FreshOutputFiles lists files verified as rewritten during this attempt.
+	FreshOutputFiles []string `json:"freshOutputFiles,omitempty"`
 	// Patches maps a repository checkout dir ("" is the workspace root) to
 	// its repository-patch inventory. Unchanged checkouts are absent.
 	Patches map[string]string `json:"patches,omitempty"`
 	// Recovered lists "path ← source" moves made for RecoverOutputs.
 	Recovered []string              `json:"recovered,omitempty"`
 	Facts     *RunnerWorkspaceFacts `json:"facts,omitempty"`
+	// RepositoryPreview is ready after the runner has verified the sites and
+	// written their index, or skipped when its checkouts contain no frontend.
+	RepositoryPreview string `json:"repositoryPreview,omitempty"`
 }
 
 // RunnerWorkspaceFacts are workspace properties the control plane used to

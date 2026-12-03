@@ -325,14 +325,14 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 		content = strings.ReplaceAll(content, "{{url}}", link)
 	}
 	beforeSend := func() error {
-		if !actionableWaiting {
+		if !actionableWaiting && item.Origin != domain.NotificationOriginApproval {
 			return nil
 		}
 		run, ok := s.Store.RunState(item.RunID)
 		if !ok {
 			return errNotificationExpired
 		}
-		if waitingNodeStale(run, *item) {
+		if waitingNodeStale(run, *item) || !botinteraction.ApprovalRecipientCurrent(s.Store, run, *item) {
 			return errNotificationExpired
 		}
 		return nil
@@ -340,7 +340,7 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 	if pushChannel(bot) {
 		return s.processPush(ctx, item, bot, content, beforeSend)
 	}
-	if item.Origin == domain.NotificationOriginChat {
+	if item.Origin == domain.NotificationOriginChat || item.Origin == domain.NotificationOriginApproval {
 		err = s.sendWeComOrigin(ctx, bot, *item, content, beforeSend)
 	} else {
 		err = s.send(ctx, bot, item.TargetID, content, beforeSend, *item)

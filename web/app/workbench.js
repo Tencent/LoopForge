@@ -704,7 +704,7 @@ function gitTokenEditorHTML(kind,user){
     ${credentialPatWarningHTML(!!failure)}
     ${gitTokenDetailHTML(kind,user)}
     <div class="credential-swap">
-      <div class="credential-bar" data-credential-pane="bar">${credentialOAuthHTML('重新授权','')}<button type="button" class="credential-btn ${failure?'primary':'secondary'} credential-ink" data-credential-act="replace">${credentialGlyph('key',14)}<span>手动更换令牌</span></button><button type="button" class="credential-btn ghost danger credential-ink" data-credential-act="delete">${credentialGlyph('trash',14)}<span>删除凭证</span></button></div>
+      <div class="credential-bar" data-credential-pane="bar">${credentialOAuthHTML('重新授权','')}<button type="button" class="credential-btn secondary credential-ink" data-credential-act="git-accounts" aria-haspopup="dialog">${lfT('管理 Git 账号','Manage Git accounts')}</button><button type="button" class="credential-btn ${failure?'primary':'secondary'} credential-ink" data-credential-act="replace">${credentialGlyph('key',14)}<span>手动更换令牌</span></button><button type="button" class="credential-btn ghost danger credential-ink" data-credential-act="delete">${credentialGlyph('trash',14)}<span>删除凭证</span></button></div>
       <div class="credential-replace is-off" data-credential-pane="form" inert>
         ${credentialFieldHTML({label:'新的个人访问令牌',note:'保存前会校验有效性与权限',name:'secret',placeholder:'粘贴 GitHub 个人访问令牌（PAT）',hint:GIT_TOKEN_REPLACE_HINT})}
         <div class="credential-replace-acts"><button type="button" class="credential-btn ghost credential-ink" data-credential-act="cancel">取消</button><button type="button" class="credential-btn primary credential-ink" data-credential-act="save" disabled>校验并保存</button></div>
@@ -818,6 +818,10 @@ function credentialPanelHTML(user){
 function credentialConfiguredCount(user){
   const count=CREDENTIAL_KINDS.filter(kind=>credentialConfigured(kind,user)).length;
   return lfT(`已添加 ${count} 类个人凭据`,`${count} personal credential ${count===1?'type':'types'} configured`);
+}
+function activeGitHubCredential(credentials){
+  const github=credentials.filter(credential=>credential.host==='github.com');
+  return github.find(credential=>credential.active)||github[0];
 }
 function credentialGitRowsHTML(http,ssh,showGitHub){
   return [...http.filter(item=>item.host!=='github.com'||!showGitHub).map(item=>({...item,kind:'http'})),...ssh.map(item=>({...item,kind:'ssh'}))].map(item=>{
@@ -1131,7 +1135,7 @@ async function saveCredential(key,values={},options={}){
   const user=state.currentUser,kind=credentialKind(key);
   let saved;
   if(key==='gitToken'){
-    const endpoint=`/api/users/${user.id}/git-http-credentials`,credentials=await api(endpoint),existing=credentials.find(credential=>credential.host==='github.com');
+    const endpoint=`/api/users/${user.id}/git-http-credentials`,credentials=await api(endpoint),existing=activeGitHubCredential(credentials);
     const listed=await api(endpoint,{method:'PUT',body:JSON.stringify({...(existing?{id:existing.id}:{}),name:'GitHub',platform:'github',host:'github.com',username:'x-access-token',token:values.secret})});
     saved={...credentialUser(),id:user.id,gitHubCredentialConfigured:listed.some(item=>item.host==='github.com'),gitHttpCredentialsConfigured:listed.length>0};
   }else saved=await api(`/api/users/${user.id}/credentials`,{method:'PUT',body:JSON.stringify(credentialSavePayload(kind,values))});
@@ -1144,7 +1148,7 @@ async function deleteCredential(key){
   const user=state.currentUser,kind=credentialKind(key);
   let saved;
   if(key==='gitToken'){
-    const endpoint=`/api/users/${user.id}/git-http-credentials`,credentials=await api(endpoint),existing=credentials.find(credential=>credential.host==='github.com');
+    const endpoint=`/api/users/${user.id}/git-http-credentials`,credentials=await api(endpoint),existing=activeGitHubCredential(credentials);
     const listed=existing?await api(`${endpoint}/${encodeURIComponent(existing.id)}`,{method:'DELETE'}):credentials;
     saved={...credentialUser(),id:user.id,gitHubCredentialConfigured:listed.some(item=>item.host==='github.com'),gitHttpCredentialsConfigured:listed.length>0};
   }else saved=await api(`/api/users/${user.id}/credentials`,{method:'PUT',body:JSON.stringify(credentialClearPayload(kind))});
@@ -1233,6 +1237,7 @@ function credentialRowAction(action,row,button){
   const key=row.dataset.credentialRow;
   if(action==='setup')return openCredentialWizard(key);
   if(action==='verify')return refreshGitTokenStatus({announce:true});
+  if(action==='git-accounts')return openGitHTTPCredentials();
   const gongfeng=key==='gitToken';
   if(action==='replace')return showCredentialPane(row,'form');
   if(action==='cancel'){

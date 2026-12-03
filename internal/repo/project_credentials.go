@@ -26,7 +26,10 @@ var (
 
 type ProjectCredentialsRepo struct {
 	*deps
-	projects *ProjectsRepo
+	projects     *ProjectsRepo
+	users        *UsersRepo
+	catalog      *CatalogRepo
+	gitHTTPHosts *GitHTTPHostTrustRepo
 }
 
 type projectCredentialRow struct {

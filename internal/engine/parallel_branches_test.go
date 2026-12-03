@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -355,5 +357,102 @@ func TestSchedulerSettlesRunWithCancelledNode(t *testing.T) {
 	got, _ := s.Run(run.ID)
 	if got.Nodes["left"].Status != "succeeded" || got.Nodes["right"].Status != "cancelled" {
 		t.Fatalf("left=%s right=%s", got.Nodes["left"].Status, got.Nodes["right"].Status)
+	}
+}
+
+func TestSharedDesignReworkRequiresNewReviewEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		interrupted bool
+		rewrite     bool
+	}{
+		{name: "old-file"},
+		{name: "unarchived-file", interrupted: true},
+		{name: "rewritten-file", rewrite: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			backend := scriptNode("backend", `set -eu
+if [ -f impl.txt ]; then
+  test "$(cat impl.txt)" = v1
+  printf v2 > impl.txt
+else
+  printf v1 > impl.txt
+fi`)
+			review := scriptNode("review", `if [ "$(cat impl.txt)" = v1 ]; then printf report > review.md; fi`)
+			if tc.interrupted {
+				review.Script = `if [ "$(cat impl.txt)" = v1 ]; then printf report > review.md; exec sleep 30; fi`
+			}
+			if tc.rewrite {
+				review.Script = `set -eu
+if [ -f review.md ]; then
+  touch -r review.md .review-mtime
+  printf report > review.md
+  touch -r .review-mtime review.md
+else
+  printf report > review.md
+fi`
+			}
+			review.ArtifactOutputs = []domain.ArtifactContract{{Name: "review", Path: "review.md", Required: true}}
+			wf := domain.WorkflowDefinition{
+				ID: "shared-design-evidence-" + tc.name, Name: tc.name, SandboxProfileID: "test-native",
+				Nodes: []domain.WorkflowNode{
+					scriptNode("design", "true"), backend, review,
+					{ID: "frontend", Name: "frontend", Type: "approval", RejectTo: "design", MaxReworks: 1},
+					scriptNode("summary", "test -f .agentflow/inputs/review/review.md"),
+				},
+				Edges: []domain.WorkflowEdge{
+					edge("design", "backend"), edge("backend", "review"), edge("design", "frontend"),
+					edge("review", "summary"), edge("frontend", "summary"),
+				},
+			}
+			engine, store := parallelTestEngine(t, wf)
+			run, err := engine.Start(wf.ID, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitRun(t, store, run.ID, 15*time.Second, func(live domain.Run) bool {
+				if live.Nodes["frontend"].Status != "waiting_approval" {
+					return false
+				}
+				if tc.interrupted {
+					report, _ := os.ReadFile(filepath.Join(engine.RunWorkspace(run.ID), "review.md"))
+					return live.Nodes["review"].Status == "running" && string(report) == "report"
+				}
+				return live.Nodes["review"].Status == "succeeded"
+			})
+			if err := engine.Reject(run.ID, domain.RejectRequest{NodeID: "frontend", TargetID: "design", Reason: "update common design"}); err != nil {
+				t.Fatal(err)
+			}
+			waitRun(t, store, run.ID, 30*time.Second, func(run domain.Run) bool {
+				return run.Nodes["design"].Attempt == 2 && run.Nodes["frontend"].Status == "waiting_approval"
+			})
+			if err := engine.Approve(run.ID, "frontend", ""); err != nil {
+				t.Fatal(err)
+			}
+			status := "failed"
+			if tc.rewrite {
+				status = "succeeded"
+			}
+			waitFor(t, store, run.ID, status)
+			got, _ := store.Run(run.ID)
+			if got.Nodes["design"].ReworkCount != 1 || got.Nodes["backend"].Attempt != 2 || got.Nodes["review"].Attempt != 2 {
+				t.Fatalf("missing shared ancestor replay: %+v", got.Nodes)
+			}
+			if tc.rewrite {
+				if got.Nodes["summary"].Status != "succeeded" {
+					t.Fatal("fresh review output did not reach the join")
+				}
+			} else {
+				if !strings.Contains(got.Nodes["review"].Error, "重新生成") || got.Nodes["summary"].Attempt != 0 {
+					t.Fatalf("stale file passed review or let the join start: %+v", got.Nodes)
+				}
+				for _, artifact := range got.Artifacts {
+					if artifact.NodeID == "review" && artifact.Name == "review" && (tc.interrupted || artifact.Attempt != 1) {
+						t.Fatalf("the old file was archived again: %+v", artifact)
+					}
+				}
+			}
+		})
 	}
 }

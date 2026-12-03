@@ -29,6 +29,11 @@ func (d *Daemon) conversationProcess(ctx context.Context, request domain.RunnerW
 		}
 		root = filepath.Join(d.cfg.DefaultWorkspaceRoot, ".conversations", ".transient", req.SessionKey)
 	}
+	if err := d.workspaceRoots.checkAccess(root); err != nil {
+		response := runnerWorkspaceError(err)
+		response.Code = domain.WorkspaceErrorConversationSetup
+		return response
+	}
 	workspace := ""
 	if request.RunID != "" {
 		var err error
