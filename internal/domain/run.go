@@ -183,7 +183,6 @@ type NodeRun struct {
 	Error           string          `json:"error,omitempty"`
 	RecoveryState   string          `json:"recoveryState,omitempty"`
 	FailureKind     string          `json:"failureKind,omitempty"` // derived for public run views
-	Approval        ApprovalPolicy  `json:"approval,omitzero"`
 	Provider        string          `json:"provider,omitempty"`
 	Model           string          `json:"model,omitempty"`
 	SessionID       string          `json:"sessionId,omitempty"`
@@ -312,18 +311,15 @@ const (
 	RunEventSandboxSelected   = "sandbox.selected"
 	RunEventFailed            = "run.failed"
 	RunEventAdmissionReleased = "run.admission_released"
-	RunEventGateApproved      = "gate.approved"
-	RunEventGateRejected      = "gate.rejected"
 )
 
 type RunEvent struct {
-	ID        string            `json:"id"`
-	RunID     string            `json:"runId"`
-	NodeID    string            `json:"nodeId,omitempty"`
-	Type      string            `json:"type"`
-	Message   string            `json:"message"`
-	Timestamp time.Time         `json:"timestamp"`
-	Approver  *ApprovalIdentity `json:"approver,omitempty"`
+	ID        string    `json:"id"`
+	RunID     string    `json:"runId"`
+	NodeID    string    `json:"nodeId,omitempty"`
+	Type      string    `json:"type"`
+	Message   string    `json:"message"`
+	Timestamp time.Time `json:"timestamp"`
 }
 
 // Artifact is an immutable, attempt-scoped snapshot. Keeping old attempts makes
@@ -340,28 +336,29 @@ type Artifact struct {
 	SHA256    string `json:"sha256"`
 	Content   string `json:"content"`
 	BlobID    string `json:"-"`
-	Stale     bool   `json:"stale,omitempty"` // derived from the current routing attempt
+	Stale     bool   `json:"stale,omitempty"` // derived from the current node attempt
 	// RepositoryDir records which run repository workspace the artifact was
 	// collected from (empty = run workspace root, where LOOP deliverables live).
 	RepositoryDir string    `json:"repositoryDir,omitempty"`
 	CreatedAt     time.Time `json:"createdAt"`
 }
 
+// ArtifactIsStale identifies outputs from an inactive execution attempt.
+func (r Run) ArtifactIsStale(a Artifact) bool {
+	n := r.Nodes[a.NodeID]
+	// Run-level handoffs and legacy records without node state are unversioned.
+	if n == nil {
+		return false
+	}
+	if n.Status != "succeeded" && n.Status != "waiting_approval" {
+		return true
+	}
+	return n.Attempt != a.Attempt && !(a.Attempt == 0 && n.Attempt == 1)
+}
+
 // MarkStaleArtifacts retains history while identifying outputs from inactive attempts.
 func (r *Run) MarkStaleArtifacts() {
-	conditional := false
-	for _, edge := range r.WorkflowSnapshot.Edges {
-		if edge.Condition != nil {
-			conditional = true
-			break
-		}
-	}
-	if !conditional {
-		return
-	}
 	for i := range r.Artifacts {
-		a := &r.Artifacts[i]
-		n := r.Nodes[a.NodeID]
-		a.Stale = n == nil || n.Status != "succeeded" || n.Attempt != a.Attempt
+		r.Artifacts[i].Stale = r.ArtifactIsStale(r.Artifacts[i])
 	}
 }
