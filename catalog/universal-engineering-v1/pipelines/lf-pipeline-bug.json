@@ -4,7 +4,7 @@
   "version": 1,
   "revision": 0,
   "status": "draft",
-  "description": "Quy trình SDLC dự thảo: chạy quy trình con theo phụ thuộc; bàn giao sản phẩm có SHA từ các chặng thành công. Phê duyệt độc lập trước bàn giao; không tự hợp nhất mã hoặc triển khai.",
+  "description": "Mục tiêu: Khôi phục hành vi mong đợi bằng bản sửa tối thiểu dựa trên tái hiện và nguyên nhân gốc, không che triệu chứng hoặc mở rộng phạm vi refactor.\nĐiều kiện bắt đầu: Có mô tả kỳ vọng/thực tế, bước tái hiện hoặc fixture, phiên bản/môi trường chịu ảnh hưởng, log đã khử nhạy cảm, severity, phạm vi và quyền sửa lỗi.\nChiến lược điều phối: stage-1 kiểm chứng tái hiện, RED đúng lỗi, giả thuyết nguyên nhân gốc, sửa tối thiểu rồi GREEN và ghi lf-fullstack-report/lf-test-report → stage-2 review diff độc lập, tìm regression và rủi ro bảo mật → stage-3 chạy lại ca tái hiện, ca biên và suite liên quan. Đối chiếu từng báo cáo theo node, attempt, tên, SHA-256 và phiên bản kiểm thử từ manifest ancestor thành công; chặng lỗi không chuyển tiếp, accept từ chối quay stage-1 tối đa 2 rework.\nCổng kết thúc: Duyệt độc lập khi lỗi tái hiện trước sửa, nguyên nhân có bằng chứng, bản sửa đúng phạm vi làm test chuyển RED→GREEN, regression/required checks đúng candidate đều đạt và không có High/Critical. Không bỏ qua test hoặc hợp nhất/triển khai tự động.",
   "sandboxProfileId": "generic-docker",
   "tags": [
     "lf-universal-v1",
@@ -176,7 +176,7 @@
       "id": "accept",
       "name": "Phê duyệt tổng thể",
       "type": "approval",
-      "taskPrompt": "Kiểm tra sản phẩm bàn giao đúng phiên bản mã, phát hiện và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có trở ngại và quyền đúng phạm vi; nếu không, từ chối kèm phát hiện. Không chấp thuận tự động.",
+      "taskPrompt": "Xác minh báo cáo gốc tái hiện đúng triệu chứng trên baseline và test RED thất bại vì hành vi lỗi, không do fixture/môi trường; đối chiếu giả thuyết đã kiểm chứng, diff tối thiểu và GREEN sau sửa với lf-fullstack-report. Kiểm tra lf-code-review, lf-security-review và lf-test-report mới nhất của đúng stage/attempt/SHA-256, xác nhận hồi quy liên quan và required checks đạt trên candidate, re-test khi diff thay đổi. Từ chối nếu còn lỗi tái hiện, scope creep, High/Critical, regression hoặc thiếu bằng chứng/check bắt buộc; trả phát hiện và hướng sửa stage-1 (tối đa 2 rework). Người thẩm định độc lập có quyền mới được duyệt; rủi ro không blocking có owner và follow-up. Không tự chấp thuận, merge hoặc deploy.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "stage-1",

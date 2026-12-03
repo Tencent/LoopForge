@@ -4,7 +4,7 @@
   "version": 1,
   "revision": 0,
   "status": "draft",
-  "description": "Quy trình SDLC dự thảo: chạy quy trình con theo phụ thuộc; bàn giao sản phẩm có SHA từ các chặng thành công. Phê duyệt độc lập trước bàn giao; không tự hợp nhất mã hoặc triển khai.",
+  "description": "Mục tiêu: Bàn giao tác nhân AI giải quyết nhiệm vụ xác định, có chất lượng đo được và ranh giới tác động phù hợp với mức rủi ro của công cụ, dữ liệu và mô hình.\nĐiều kiện bắt đầu: Có use case và hành vi mong đợi/cấm, tập đánh giá cùng ngưỡng chất lượng/chi phí, dữ liệu đã khử nhạy cảm, model/executor được xác minh và allowlist công cụ có quyền rõ ràng.\nChiến lược điều phối: stage-1 phân tích và pin tiêu chí hành vi → stage-2 phát triển tác nhân, ghi eval và tích hợp trong lf-ai-report/lf-integration-report → stage-3 audit prompt injection, rò rỉ dữ liệu, lạm quyền và remediation → stage-4 pin candidate cuối (model/prompt/config/code), đối chiếu phiên bản và phạm vi thay đổi sau stage-2, chạy lại eval và test tích hợp bị ảnh hưởng, lỗi provider/tool, ca dương/âm, security retest và hồi quy trên candidate bàn giao; ghi phạm vi và bằng chứng chạy mới trong lf-test-report. Artifact của phiên bản trước chỉ là lịch sử, không chứng minh candidate cuối. Mỗi chặng đối chiếu manifest theo node, attempt, tên và SHA-256 từ ancestor thành công; chặng lỗi dừng; accept từ chối quay stage-1, tối đa 2 lần rework.\nCổng kết thúc: Người thẩm định độc lập chỉ duyệt candidate model/prompt/config/code cuối đã pin khi bằng chứng eval, tích hợp và negative tests giới hạn quyền trên đúng candidate đạt ngưỡng, security retest và required checks đạt, mọi thay đổi sau stage-2 được truy xuất đến test chạy lại; không còn High/Critical hay gate bắt buộc thiếu. Ghi độ bất định, rủi ro dư và owner theo dõi; báo cáo phiên bản trước chỉ tham chiếu lịch sử. Không tự mở quyền, merge, triển khai hay chứng nhận.",
   "sandboxProfileId": "generic-docker",
   "tags": [
     "lf-universal-v1",
@@ -269,7 +269,7 @@
       "id": "accept",
       "name": "Phê duyệt tổng thể",
       "type": "approval",
-      "taskPrompt": "Kiểm tra sản phẩm bàn giao đúng phiên bản mã, phát hiện và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có trở ngại và quyền đúng phạm vi; nếu không, từ chối kèm phát hiện. Không chấp thuận tự động.",
+      "taskPrompt": "Đối chiếu tiêu chí và artifact theo stage/attempt/tên/SHA-256 với model, prompt, cấu hình và code đã pin của candidate bàn giao. lf-ai-report và lf-integration-report stage-2 cung cấp baseline; nếu stage-3 audit/remediation thay đổi code/prompt/config/model hoặc phạm vi tích hợp, chỉ dùng báo cáo phiên bản cũ như lịch sử, không coi là bằng chứng nghiệm thu candidate cuối. Đối chiếu phạm vi thay đổi và các test chịu ảnh hưởng với lf-test-report stage-4: yêu cầu eval và test tích hợp được chạy lại trên candidate cuối, ghi phiên bản, case/metric, log và kết quả; kiểm chất lượng/chi phí, provider/tool lỗi, prompt injection, dữ liệu nhạy cảm, allowlist, security retest và regression. Nếu candidate thay đổi tiếp sau stage-4 phải cập nhật evidence tương ứng. Chỉ người thẩm định độc lập có quyền được chấp thuận nếu tất cả bằng chứng đúng phiên bản, không còn High/Critical, required check thiếu hoặc rủi ro blocking; ghi rủi ro dư, owner và follow-up. Nếu thiếu hoặc không đạt, từ chối kèm tiêu chí, bằng chứng và việc cần làm lại tại stage-1 (tối đa 2 rework). Không tự chấp thuận, mở quyền, merge hoặc deploy.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "stage-1",

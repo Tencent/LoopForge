@@ -4,7 +4,7 @@
   "version": 1,
   "revision": 0,
   "status": "draft",
-  "description": "Quy trình SDLC dự thảo: chạy quy trình con theo phụ thuộc; bàn giao sản phẩm có SHA từ các chặng thành công. Phê duyệt độc lập trước bàn giao; không tự hợp nhất mã hoặc triển khai.",
+  "description": "Mục tiêu: Chuẩn bị hồ sơ đánh giá catalog cho hội đồng độc lập, quyết định từng candidate theo chất lượng hành vi, toàn vẹn dependency và giới hạn quyền, không tự cấp Certified.\nĐiều kiện bắt đầu: Có candidate ID/version/hash, dependency và binding đề xuất đã xác minh/pin theo policy, schema, ma trận rubric và trace hành vi thật từ môi trường cách ly, người thẩm định có quyền và không phải tác giả.\nChiến lược điều phối: stage-1 hội đồng thẩm định catalog đối chiếu provenance, license, pin, role/rule/skill/permission và rubric, kết luận theo từng gate trong lf-catalog-review/lf-critique → stage-2 kiểm thử tự động fixture/behavior, ca âm và lỗi quyền theo lf-qa-plan; kiểm lại manifest node/attempt/tên/SHA-256, đối chiếu hash candidate và trace tương ứng, không dùng bằng chứng cũ cho bản thay đổi. Chặng lỗi dừng; accept từ chối quay stage-1 tối đa 2 rework.\nCổng kết thúc: Chỉ ghi đề xuất nghiệm thu khi toàn bộ gate bắt buộc và ca hành vi đạt, nguồn/hash hiện tại và bằng chứng thật đã được reviewer độc lập xác nhận; FAIL/BLOCKED/UNVERIFIED, SkillHub/MCP chưa duyệt, thiếu trace/model/human signoff đều không thể chứng nhận. Không tự publish, seed, cài package hoặc cấp binding.",
   "sandboxProfileId": "generic-docker",
   "tags": [
     "lf-universal-v1",
@@ -131,7 +131,7 @@
       "id": "accept",
       "name": "Phê duyệt tổng thể",
       "type": "approval",
-      "taskPrompt": "Kiểm tra sản phẩm bàn giao đúng phiên bản mã, phát hiện và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có trở ngại và quyền đúng phạm vi; nếu không, từ chối kèm phát hiện. Không chấp thuận tự động.",
+      "taskPrompt": "Hội đồng độc lập có quyền: đối chiếu identity/version/hash, dependency, license, policy và trace nguồn với lf-catalog-review, lf-critique, lf-security-review, lf-qa-plan, lf-test-report của đúng stage/attempt/SHA-256. Kiểm đủ rubric, baseline/guided và lặp theo protocol hiện hành, negative tests, bằng chứng model thật và xác nhận reviewer; structural/shell fixture không thay thế behavior, chữ ký hoặc digest không tự chứng minh nguồn đáng tin. Thiếu bằng chứng, High/Critical, gate FAIL/BLOCKED/UNVERIFIED hay approval dependency/binding chưa có thì từ chối có lý do, quay stage-1 tối đa 2 rework. Ghi phê duyệt hồ sơ riêng, không tự chuyển trạng thái Certified, seed, publish, cài SkillHub hoặc cấp MCP/merge/deploy; các quyết định đó cần thẩm quyền riêng.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "stage-1",

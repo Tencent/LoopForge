@@ -4,7 +4,7 @@
   "version": 1,
   "revision": 0,
   "status": "draft",
-  "description": "Mục tiêu: Xác minh vấn đề người dùng và cơ hội sản phẩm qua nghiên cứu, tránh nhảy thẳng đến giải pháp.\nKích hoạt: Khi cần đánh giá nhu cầu, giả thuyết, ưu tiên sản phẩm trước PRD hoặc thử nghiệm.\nĐiều kiện đầu vào: Giả thuyết, mục tiêu kinh doanh, nhóm đối tượng, nguồn dữ liệu có quyền sử dụng và phương pháp đánh giá.\nHoàn thành: Có kết luận dựa trên bằng chứng, giới hạn mẫu, hypothesis và thử nghiệm tiếp theo; không bịa dữ liệu người dùng.",
+  "description": "Mục tiêu: Xác minh vấn đề người dùng và cơ hội sản phẩm qua nghiên cứu, tránh nhảy thẳng đến giải pháp.\nKích hoạt: Khi cần đánh giá nhu cầu, giả thuyết, ưu tiên sản phẩm trước PRD hoặc thử nghiệm.\nĐiều kiện đầu vào: Giả thuyết, mục tiêu kinh doanh, nhóm đối tượng, nguồn dữ liệu có quyền sử dụng và phương pháp đánh giá.\nHoàn thành: Có kết luận dựa trên bằng chứng, giới hạn mẫu, hypothesis và thử nghiệm tiếp theo; không bịa dữ liệu người dùng.\nKiểm soát chuyên môn: Đặt giả thuyết có khả năng bị bác bỏ và tiêu chí quyết định trước thu thập; nghiên cứu đa nguồn, kiểm tra mẫu và nhóm bị bỏ sót, hạn chế thiên lệch xác nhận, chỉ dùng dữ liệu có consent/quyền.\nBằng chứng nghiệm thu: Bảng hypothesis→nguồn đã khử định danh→quan sát ủng hộ/phản bác→mức chắc chắn; ghi mẫu và cách tuyển, insight trái chiều, giới hạn và quyết định tiếp tục/pivot/dừng kèm phép thử tiếp theo.",
   "sandboxProfileId": "generic-docker",
   "tags": [
     "lf-universal-v1",
@@ -95,7 +95,7 @@
       "id": "accept",
       "name": "Nghiệm thu độc lập",
       "type": "approval",
-      "taskPrompt": "Kiểm tra liên kết insight→bằng chứng, phân biệt giả thuyết với quan sát, sample bias, cách bảo vệ riêng tư và quyết định tiếp tục/điều chỉnh/dừng có lý do. Đọc hiện vật của các bước đã thành công trong lần chạy hiện tại: lf-product-brief, lf-ux-research, lf-requirements, lf-critique. Đối chiếu nội dung, SHA và attempt hiện tại với tiêu chí; không dùng tệp cũ, bằng chứng giả hoặc chỉ sự tồn tại của tệp để thay thế. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu hiện vật, tiêu chí chưa đạt, quyền chưa rõ hoặc còn blocker, từ chối kèm phát hiện và yêu cầu sửa ở bước đã định, không bỏ qua gate.",
+      "taskPrompt": "Kiểm tra liên kết insight→bằng chứng, phân biệt giả thuyết với quan sát, sample bias, cách bảo vệ riêng tư và quyết định tiếp tục/điều chỉnh/dừng có lý do. GO cho kết luận discovery khi mỗi insight có nguồn thật được phép, tiêu chí đánh giá giả thuyết đã nêu và có xem bằng chứng trái chiều/nhóm chưa đại diện; quyết định tiếp tục, điều chỉnh hoặc dừng dựa vào mức tin cậy chứ không suy diễn nhân quả. NO-GO nếu bịa người dùng, mẫu không phù hợp bị che giấu, dữ liệu chưa có quyền hoặc hypothesis chưa được gắn nhãn. Đọc hiện vật của các bước đã thành công trong lần chạy hiện tại: lf-product-brief, lf-ux-research, lf-requirements, lf-critique. Đối chiếu nội dung, SHA và attempt hiện tại với tiêu chí; không dùng tệp cũ, bằng chứng giả hoặc chỉ sự tồn tại của tệp để thay thế. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu hiện vật, tiêu chí chưa đạt, quyền chưa rõ hoặc còn blocker, từ chối kèm phát hiện và yêu cầu sửa ở bước đã định, không bỏ qua gate.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "product-owner",

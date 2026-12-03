@@ -4,7 +4,7 @@
   "version": 1,
   "revision": 0,
   "status": "draft",
-  "description": "Quy trình SDLC dự thảo: chạy quy trình con theo phụ thuộc; bàn giao sản phẩm có SHA từ các chặng thành công. Phê duyệt độc lập trước bàn giao; không tự hợp nhất mã hoặc triển khai.",
+  "description": "Mục tiêu: Đưa giả thuyết sản phẩm mới tới release candidate có giá trị người dùng, kiến trúc khả thi, luồng end-to-end chạy được và hồ sơ readiness trước phát hành.\nĐiều kiện bắt đầu: Có mục tiêu kinh doanh, nhóm người dùng/giả thuyết, nguồn nghiên cứu có consent, success metrics, ngân sách/ràng buộc, phạm vi MVP và môi trường repo/sandbox/staging được phép.\nChiến lược điều phối: stage-1 khám phá, xác minh pain point và giới hạn mẫu → stage-2 chuẩn hóa yêu cầu → stage-3 chốt kiến trúc MVP, kế hoạch delivery/test → stage-4 xây lát cắt end-to-end → stage-5 kiểm thử tự động → stage-6 nghiệm thu readiness xây dựng/phát hành trên candidate. Truy xuất lf-product-brief, lf-requirements, lf-architecture, lf-test-report và lf-release-report theo node, attempt, tên, SHA-256 từ ancestor thành công. Dừng chặng lỗi; accept từ chối quay stage-1 tối đa 2 rework.\nCổng kết thúc: Chỉ duyệt readiness cho MVP đã đối chiếu tiêu chí, có hành vi thực chạy, code/security review và required CI đạt, provenance build/test đúng release SHA, health/rollback rehearsal trên staging đạt; không còn High/Critical, rủi ro dư có owner. Không tự merge hay phát hành production.",
   "sandboxProfileId": "generic-docker",
   "tags": [
     "lf-universal-v1",
@@ -489,7 +489,7 @@
       "id": "accept",
       "name": "Phê duyệt tổng thể",
       "type": "approval",
-      "taskPrompt": "Kiểm tra sản phẩm bàn giao đúng phiên bản mã, phát hiện và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có trở ngại và quyền đúng phạm vi; nếu không, từ chối kèm phát hiện. Không chấp thuận tự động.",
+      "taskPrompt": "Thẩm định độc lập evidence discovery, phạm vi MVP và acceptance ID qua lf-product-brief/lf-requirements, kiến trúc và luồng end-to-end qua lf-architecture/lf-fullstack-report, regression qua lf-test-report. Kiểm manifest stage/attempt/SHA-256, review/security findings trên candidate và lf-release-report stage-6: build provenance, required CI, health check/rollback rehearsal staging áp dụng đúng release SHA. Không suy ra giá trị sản phẩm từ giả thuyết chưa kiểm chứng; ghi giới hạn và owner rủi ro không blocking. Chỉ người có quyền mới duyệt readiness khi các gate đạt và không còn High/Critical/blocker; thiếu bằng chứng hay thất bại thì từ chối kèm tiêu chí, quay stage-1 tối đa 2 rework. Không tự chấp thuận, merge hay phát hành production.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "stage-1",

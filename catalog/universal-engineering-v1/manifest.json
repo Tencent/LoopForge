@@ -14,5 +14,5 @@
     "skillhubPinned": 0,
     "skillhubInstalled": 0
   },
-  "notes": "Bản dự thảo tích hợp môi trường thử nghiệm; 18 kỹ năng lõi, gồm năm bản chuyển soạn từ Superpowers. Không tự cài đặt, công bố, chứng nhận hoặc nạp dữ liệu mặc định."
+  "notes": "Bản dự thảo tích hợp: 32 Role, 24 SOP, 8 pipeline có hợp đồng chuyên môn dựa trên nguồn chuẩn; 18 kỹ năng lõi là lớp quản trị. Ba gói SkillHub đã tải/Việt hóa riêng cho review, chưa được phê duyệt, cài, bind hoặc seed."
 }
