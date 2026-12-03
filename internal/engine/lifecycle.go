@@ -189,9 +189,16 @@ func (e *Engine) deliveryMRsFromRun(run domain.Run) []domain.DeliveryMR {
 		}
 	}
 	var byBranch func(domain.RepositoryContext) (domain.DeliveryMR, bool)
-	if e.FindBranchMR != nil {
+	if e.FindBranchMR != nil || e.FindBranchMRAs != nil {
 		byBranch = func(rc domain.RepositoryContext) (domain.DeliveryMR, bool) {
-			mr, ok, err := e.FindBranchMR(rc.GongfengProjectID, rc.WorkBranch)
+			var mr domain.DeliveryMR
+			var ok bool
+			var err error
+			if e.FindBranchMRAs != nil {
+				mr, ok, err = e.FindBranchMRAs(run.ExecutionContext.ResponsibleUserID, rc.GongfengProjectID, rc.WorkBranch)
+			} else {
+				mr, ok, err = e.FindBranchMR(rc.GongfengProjectID, rc.WorkBranch)
+			}
 			if err != nil {
 				log.Printf("resolve delivery MR run=%s project=%s branch=%s: %v", run.ID, rc.GongfengProjectID, rc.WorkBranch, err)
 				return domain.DeliveryMR{}, false

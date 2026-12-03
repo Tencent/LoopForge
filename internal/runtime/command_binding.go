@@ -332,8 +332,12 @@ func bindWorkspaceGitEnvironment(ctx context.Context, sandbox Sandbox, workspace
 	}
 	// The requester's identity is the lowest-precedence (system) default, so
 	// the agent can still set its own with git config --global or --local.
-	if identity := workspaceGitIdentity(credentials.GitUserName, credentials.GitUserEmail); identity != "" {
-		if err := writeManagedFile(workspace, filepath.Join(runtimeHost, "gitconfig-system"), []byte(identity), 0o600); err != nil {
+	// Repositories whose GitHub account differs get a conditional identity
+	// that Git applies by remote URL.
+	gitConfig := workspaceGitIdentity(credentials.GitUserName, credentials.GitUserEmail)
+	gitConfig += repositoryGitIdentityConfig(workspace, runtimeHost, credentials.GitRepositoryIdentities, runtimePath)
+	if gitConfig != "" {
+		if err := writeManagedFile(workspace, filepath.Join(runtimeHost, "gitconfig-system"), []byte(gitConfig), 0o600); err != nil {
 			return fmt.Errorf("write git identity: %w", err)
 		}
 		environment["GIT_CONFIG_SYSTEM"] = runtimePath("gitconfig-system")
@@ -373,6 +377,14 @@ func bindWorkspaceGitEnvironment(ctx context.Context, sandbox Sandbox, workspace
 	environment["GIT_CONFIG_KEY_1"] = "credential.helper"
 	environment["GIT_CONFIG_VALUE_1"] = "!" + shellSingleQuote(helper) + " git-credential"
 	environment["GIT_CONFIG_COUNT"] = "2"
+	// Only github.com sends the repository path, so the relay can answer with
+	// the account chosen for that repository. Other hosts keep their cached
+	// per-host credential behaviour.
+	if strings.Contains(","+hosts+",", ",github.com=") {
+		environment["GIT_CONFIG_KEY_2"] = "credential.https://github.com.useHttpPath"
+		environment["GIT_CONFIG_VALUE_2"] = "true"
+		environment["GIT_CONFIG_COUNT"] = "3"
+	}
 	bins := bin
 	if hasPlainHTTP {
 		environment[workspaceGitHTTPOriginEnv] = ""
@@ -431,6 +443,7 @@ func sandboxBasePath(sandbox Sandbox) string {
 	return os.Getenv("PATH")
 }
 
+// workspaceGitIdentity renders a [user] block, or "" when it names nothing.
 func workspaceGitIdentity(name, email string) string {
 	clean := strings.NewReplacer("\n", " ", "\r", " ", "\"", "", "\\", "")
 	name, email = strings.TrimSpace(clean.Replace(name)), strings.TrimSpace(clean.Replace(email))
@@ -444,6 +457,52 @@ func workspaceGitIdentity(name, email string) string {
 	}
 	if email != "" {
 		fmt.Fprintf(&b, "\temail = \"%s\"\n", email)
+	}
+	return b.String()
+}
+
+// repositoryGitIdentityConfig writes one identity file per repository whose
+// GitHub account differs, and returns the includeIf blocks that apply it by
+// remote URL. Git ≥ 2.36 is required for hasconfig:; older hosts simply ignore
+// the blocks and keep the default identity.
+func repositoryGitIdentityConfig(workspace, runtimeHost string, identities map[string][2]string, runtimePath func(string) string) string {
+	if len(identities) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(identities))
+	for key := range identities {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	written := 0
+	for _, key := range keys {
+		if written >= 50 {
+			break
+		}
+		host, repoPath, ok := domain.SplitGitRepositoryCredentialKey(key)
+		if !ok || host != domain.GitRepositoryHostGitHub {
+			continue
+		}
+		pair := identities[key]
+		body := workspaceGitIdentity(pair[0], pair[1])
+		if body == "" {
+			continue
+		}
+		name := fmt.Sprintf("gitconfig-user-%d", written)
+		if err := writeManagedFile(workspace, filepath.Join(runtimeHost, name), []byte(body), 0o600); err != nil {
+			continue
+		}
+		file := runtimePath(name)
+		for _, remote := range []string{
+			"https://" + host + "/" + repoPath,
+			"https://" + host + "/" + repoPath + ".git",
+			"git@" + host + ":" + repoPath,
+			"git@" + host + ":" + repoPath + ".git",
+		} {
+			fmt.Fprintf(&b, "[includeIf \"hasconfig:remote.*.url:%s\"]\n\tpath = %s\n", remote, file)
+		}
+		written++
 	}
 	return b.String()
 }

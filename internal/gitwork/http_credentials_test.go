@@ -156,3 +156,27 @@ func TestPlainHTTPCredentialMatchesOnlyItsEndpoint(t *testing.T) {
 		})
 	}
 }
+
+// A GitHub remote uses the account chosen for that repository; other
+// repositories of the same host keep the current account.
+func TestHTTPCredentialForCommandUsesRepositoryKey(t *testing.T) {
+	ctx := WithHTTPCredentials(t.Context(), map[string]HTTPCredential{
+		"github.com":          {Username: "x-access-token", Token: "current-token"},
+		"github.com/acme/api": {Username: "x-access-token", Token: "chosen-token"},
+	})
+	for _, tc := range []struct{ remote, want string }{
+		{"https://github.com/Acme/API.git", "chosen-token"},
+		{"https://github.com/acme/other.git", "current-token"},
+	} {
+		credential, endpoint, _ := httpCredentialForCommand(ctx, []string{"ls-remote", tc.remote})
+		if endpoint.Scope() != "github.com" {
+			t.Errorf("%s: endpoint = %q", tc.remote, endpoint.Scope())
+		}
+		if credential.Token != tc.want {
+			t.Errorf("%s: token = %q, want %q", tc.remote, credential.Token, tc.want)
+		}
+	}
+	if credential, _, _ := httpCredentialForCommand(ctx, []string{"ls-remote", "https://gitlab.com/acme/api.git"}); credential.Token != "" {
+		t.Fatalf("a repository key must not leak to another host: %q", credential.Token)
+	}
+}

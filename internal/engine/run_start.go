@@ -243,6 +243,9 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		if err := e.requireRunnerRepositoryCapabilities(executionContext.ExecutionRunnerID, repositories); err != nil {
 			return domain.Run{}, err
 		}
+		if err := e.requireRunnerGitHubRepositoryAccounts(executionContext.ExecutionRunnerID, executionContext.ResponsibleUserID, repositories); err != nil {
+			return domain.Run{}, err
+		}
 	}
 	now := time.Now().UTC()
 	id := fmt.Sprintf("run-%d", now.UnixNano())

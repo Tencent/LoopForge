@@ -116,6 +116,11 @@ func (e *Engine) integrateScheduledRun(id string) (bool, error) {
 		}
 		unlock()
 		if err != nil {
+			// Delivery pushes with the account of the repository being merged;
+			// a rejected push names that account instead of a generic hint.
+			if explained := e.repositoryAuthFailure(ctx, err, r, repositories, credentials.GitHTTPCredentials, repositoryAuthCheck{write: true}); explained != nil {
+				return false, explained
+			}
 			return false, err
 		}
 	}
@@ -159,9 +164,16 @@ func integrateLocally(ctx context.Context, r domain.Run, workspace string, rc do
 // integration branch through a Gongfeng MR, or with pushDirect when Gongfeng
 // is not configured.
 func (e *Engine) mergeWorkBranchIntoIntegrate(id string, r domain.Run, rc domain.RepositoryContext, work, integrate string, pushDirect func() error) error {
-	if rc.Provider != domain.RepositoryProviderSSH && e.MergeIntoBranch != nil && strings.TrimSpace(rc.GongfengProjectID) != "" {
+	if rc.Provider != domain.RepositoryProviderSSH && strings.TrimSpace(rc.GongfengProjectID) != "" && (e.MergeIntoBranch != nil || e.MergeIntoBranchAs != nil) {
 		title := integrateMRTitle(r, rc, work, integrate)
-		ref, err := e.MergeIntoBranch(rc.GongfengProjectID, work, integrate, title, integrateMRDescription(r, work, integrate))
+		description := integrateMRDescription(r, work, integrate)
+		var ref string
+		var err error
+		if e.MergeIntoBranchAs != nil {
+			ref, err = e.MergeIntoBranchAs(r.ExecutionContext.ResponsibleUserID, rc.GongfengProjectID, work, integrate, title, description)
+		} else {
+			ref, err = e.MergeIntoBranch(rc.GongfengProjectID, work, integrate, title, description)
+		}
 		if err != nil {
 			e.updateRun(id, func(c *domain.Run) {
 				e.event(c, "", "mr.auto_merge_failed", fmt.Sprintf("已推送仓库 %s 的工作分支 %s，基线 MR（%s → %s）自动合并失败（不会直推基线）: %v", rc.Name, work, work, integrate, err))

@@ -170,6 +170,7 @@ func (e *Engine) preparedWorkspaceRequest(run domain.Run, request domain.RunnerW
 	credentials := e.resolveRunCredentials(run)
 	invocation := &domain.RunnerInvocation{}
 	bindRunnerRepositories(invocation, run, credentials.GitUserName, credentials.GitUserEmail)
+	e.applyRepositoryGitIdentities(invocation, run, credentials.GitHTTPCredentials)
 	invocation.GitSSHUserID = 0
 	invocation.GitHTTPUserID = 0
 	assets := e.resolveRunScriptMCPAssets(run)

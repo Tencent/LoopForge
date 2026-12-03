@@ -183,11 +183,14 @@ type NodeRun struct {
 	UsageCursor     TokenUsage      `json:"usageCursor,omitempty"`
 	ToolCalls       int             `json:"toolCalls"`
 	GateResult      *GateResult     `json:"gateResult,omitempty"`
-	RouteDecision   *RouteDecision  `json:"routeDecision,omitempty"`
-	SkipReason      string          `json:"skipReason,omitempty"`
-	ChildRunID      string          `json:"childRunId,omitempty"`
-	StartedAt       time.Time       `json:"startedAt,omitzero"`
-	FinishedAt      time.Time       `json:"finishedAt,omitzero"`
+	// CredentialIssue is set only when a GitHub account problem stopped the
+	// node. A retry clears it. The failure text stays in Error.
+	CredentialIssue *CredentialIssue `json:"credentialIssue,omitempty"`
+	RouteDecision   *RouteDecision   `json:"routeDecision,omitempty"`
+	SkipReason      string           `json:"skipReason,omitempty"`
+	ChildRunID      string           `json:"childRunId,omitempty"`
+	StartedAt       time.Time        `json:"startedAt,omitzero"`
+	FinishedAt      time.Time        `json:"finishedAt,omitzero"`
 
 	// LegacyRoutingReplay marks an explicit replay of an already attempted
 	// artifact router whose original role configuration was not recorded.

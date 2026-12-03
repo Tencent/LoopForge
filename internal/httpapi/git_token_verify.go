@@ -29,6 +29,7 @@ var requiredGitTokenScopes = []string{"read_repository", "write_repository"}
 
 type gitTokenVerifyResult struct {
 	Valid              bool     `json:"valid"`
+	Code               string   `json:"code,omitempty"`
 	RepositoryReadable bool     `json:"repositoryReadable,omitempty"`
 	Login              string   `json:"login,omitempty"`
 	CommitName         string   `json:"commitName,omitempty"`

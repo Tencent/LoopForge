@@ -84,6 +84,18 @@ type gitHTTPCredentialRow struct {
 
 func (gitHTTPCredentialRow) TableName() string { return "user_git_http_credentials" }
 
+// gitRepositoryAccountRow is one member's account choice for one GitHub
+// repository. No row means the repository follows the current account.
+type gitRepositoryAccountRow struct {
+	UserID       int64     `gorm:"column:user_id;primaryKey;autoIncrement:false;index:idx_user_git_repository_account_credential,priority:1"`
+	Host         string    `gorm:"column:host;primaryKey;size:255"`
+	RepoPath     string    `gorm:"column:repo_path;primaryKey;size:255"`
+	CredentialID string    `gorm:"column:credential_id;size:64;not null;index:idx_user_git_repository_account_credential,priority:2"`
+	UpdatedAt    time.Time `gorm:"column:updated_at;not null"`
+}
+
+func (gitRepositoryAccountRow) TableName() string { return "user_git_repository_accounts" }
+
 type apiTokenRow struct {
 	ID          string     `gorm:"column:id;primaryKey;size:64"`
 	UserID      int64      `gorm:"column:user_id;index:idx_api_tokens_user"`
@@ -893,7 +905,7 @@ func (knowledgeSubmissionRow) TableName() string { return "knowledge_submissions
 // allModels lists every table for the sqlite test schema (AutoMigrate).
 func allModels() []any {
 	return []any{domain.BotUserBinding{}, domain.BotBindingChallenge{}, domain.BotConnection{}, domain.BotConversation{}, domain.BotInteraction{}, notificationBotRow{}, botCredentialRow{}, botNativeSessionRow{}, botPendingDraftRow{}, botChatOriginRow{}, botClarifySessionRow{}, domain.NotificationDelivery{},
-		userRow{}, localAccountRow{}, userConfigRow{}, gitSSHKeyRow{}, gitHTTPCredentialRow{}, authIntegrationRow{}, platformCodeBuddyKeyRow{}, apiTokenRow{}, genericTemplateRow{},
+		userRow{}, localAccountRow{}, userConfigRow{}, gitSSHKeyRow{}, gitHTTPCredentialRow{}, gitRepositoryAccountRow{}, authIntegrationRow{}, platformCodeBuddyKeyRow{}, apiTokenRow{}, genericTemplateRow{},
 		insightSourceRow{}, insightExecutionRow{},
 		projectRow{}, projectMemberRow{}, projectJoinRequestRow{}, projectCredentialRow{}, projectGitCredentialRow{}, repositoryRow{}, businessDomainRow{}, businessDomainAssignmentRow{},
 		agentRow{}, ruleRow{}, skillRow{}, skillFileRow{}, mcpServerRow{}, mcpFileRow{}, executorRow{},

@@ -754,7 +754,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			return nil
 		}
 		if err := prepareRepositories(checkoutCtx, sb.Workspace(), current.RepositoryContexts(), current.UsesConversationWorkspace()); err != nil {
-			return explainGitAuthFailure(fmt.Errorf("repository checkout: %w", err), strings.TrimSpace(gitTok) != "" || len(gitCredentials.GitHTTPCredentials) > 0)
+			return e.explainCheckoutAuthFailure(ctx, fmt.Errorf("repository checkout: %w", err), current, gitCredentials.GitHTTPCredentials)
 		}
 		for _, rc := range current.RepositoryContexts() {
 			e.observe(runID, node.ID, domain.TelemetryEvent{Category: "sandbox", Name: "repository.checked_out", Phase: "finish", Message: rc.Name + " @ " + rc.WorkBranch, Attributes: map[string]any{"repositoryId": rc.RepositoryID, "repositoryDir": rc.WorkspaceDir, "baseBranch": rc.BaseBranch, "workBranch": rc.WorkBranch}})
@@ -1167,8 +1167,11 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				return result, dispatchErr
 			}
 			repositories := current.RepositoryContexts()
+			githubToken, githubAmbiguous := runGitHubMCPCredential(current, gitCredentials.GitHTTPCredentials)
 			boundAssets, skipped, bindErr := runtime.PrepareMCPServers(assets, runtime.MCPTarget{
 				GitHTTPCredentials:  gitCredentials.GitHTTPCredentials,
+				GitHubToken:         githubToken,
+				GitHubAmbiguous:     githubAmbiguous,
 				ExtraCredentials:    gitCredentials.Extra,
 				RequireCredentials:  true,
 				SSHRepositoriesOnly: len(repositories) > 0 && len(sshRepositoryURLs(repositories)) == len(repositories),

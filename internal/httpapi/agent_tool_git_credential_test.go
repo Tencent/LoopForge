@@ -311,3 +311,84 @@ func TestBindWorkspaceGitResolvesCommitIdentityAndFallsBack(t *testing.T) {
 		t.Fatalf("workspace prompt missing Tier 2 Git identity instructions")
 	}
 }
+
+// Each speaker gets their own account for the same repository, and a
+// repository without a choice falls back to the speaker's current account.
+func TestAgentGitCredentialPerSpeakerRepository(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	if err := f.s.PutUser(domain.User{ID: 2, LoginName: "second-speaker"}); err != nil {
+		t.Fatal(err)
+	}
+	seed := func(userID int64, current, chosen string) {
+		t.Helper()
+		for _, name := range []string{"current-" + current, "chosen-" + chosen} {
+			token := current
+			if strings.HasPrefix(name, "chosen") {
+				token = chosen
+			}
+			if err := f.s.SaveGitHTTPCredential(userID, "", domain.GitHTTPCredentialSecret{
+				GitHTTPCredential: domain.GitHTTPCredential{Name: name, Platform: domain.GitPlatformGitHub, Host: "github.com"},
+				Token:             token,
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		credentials, err := f.s.GitHTTPCredentials(userID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, credential := range credentials {
+			if strings.HasPrefix(credential.Name, "chosen") {
+				if err := f.s.SaveGitRepositoryAccount(userID, "github.com", "acme/api", credential.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	seed(f.user.ID, "alice-current", "alice-chosen")
+	seed(2, "bob-current", "bob-chosen")
+
+	gateway := &agentToolGateway{deps: &deps{repo: f.s}}
+	ask := func(userID int64, params map[string]string) (gitCredentialResult, *AgentToolSession) {
+		t.Helper()
+		session := &AgentToolSession{Token: fmt.Sprintf("session-%d", userID), UserID: userID, RuntimeMode: domain.AssistantModeWorkspace, ChatSessionID: "chat"}
+		raw, _ := json.Marshal(params)
+		response := gateway.handleRPC(withAgentToolToken(context.Background(), session.Token), session, agentToolRPCRequest{
+			JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: agentGitCredentialMethod, Params: raw,
+		})
+		if response == nil || response.Error != nil {
+			t.Fatalf("gitCredential RPC for user %d failed", userID)
+		}
+		result, ok := response.Result.(gitCredentialResult)
+		if !ok {
+			t.Fatalf("unexpected result %T", response.Result)
+		}
+		return result, session
+	}
+
+	alice, _ := ask(f.user.ID, map[string]string{"protocol": "https", "host": "github.com", "path": "acme/api.git", "caller": "git"})
+	if alice.Password != "alice-chosen" {
+		t.Fatalf("alice repository credential = %+v", alice)
+	}
+	bob, _ := ask(2, map[string]string{"protocol": "https", "host": "github.com", "path": "acme/api.git", "caller": "git"})
+	if bob.Password != "bob-chosen" {
+		t.Fatalf("bob repository credential = %+v", bob)
+	}
+	other, _ := ask(f.user.ID, map[string]string{"protocol": "https", "host": "github.com", "path": "acme/other", "caller": "git"})
+	if other.Password != "alice-current" {
+		t.Fatalf("repository without a choice = %+v", other)
+	}
+	hostOnly, _ := ask(f.user.ID, map[string]string{"protocol": "https", "host": "github.com", "caller": "gh"})
+	if hostOnly.Password != "alice-current" {
+		t.Fatalf("host request = %+v", hostOnly)
+	}
+	// A speaker without any github.com account gets nothing, and the turn
+	// tells them where to fix it.
+	missing, session := ask(3, map[string]string{"protocol": "https", "host": "github.com", "path": "acme/api", "caller": "git"})
+	if missing != (gitCredentialResult{}) {
+		t.Fatalf("missing account = %+v", missing)
+	}
+	if note := session.gitAccountIssueNote(); !strings.Contains(note, "acme/api") || !strings.Contains(note, "Git 访问令牌") {
+		t.Fatalf("note = %q", note)
+	}
+}

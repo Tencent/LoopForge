@@ -246,19 +246,94 @@ func (r Runner) SupportsProjectSharedGitCredentials() bool {
 	return versionAtLeast(r.RunnerVersion, RunnerVersionProjectSharedGitCredentials)
 }
 
+// RunnerVersionGitHubRepositoryAccounts is the first runner whose git
+// credential helper forwards the repository path (Git's useHttpPath), applies
+// a per-repository commit identity and asks the relay for a repository key
+// instead of a host key.
+const RunnerVersionGitHubRepositoryAccounts = "0.13.5"
+
+func (r Runner) SupportsGitHubRepositoryAccounts() bool {
+	return versionAtLeast(r.RunnerVersion, RunnerVersionGitHubRepositoryAccounts)
+}
+
+const RunnerGitHubRepositoryAccountsUpgradeMessage = "为仓库指定 GitHub 账号需要 Runner " + RunnerVersionGitHubRepositoryAccounts + " 或更新版本，请先升级执行机器"
+
+// RunnerCapabilityVersions lists the version gate of every capability a
+// runner reports. A new capability adds its constant here, and the newest
+// entry becomes LatestRunnerVersion, which is what this module's runner
+// reports at registration: a capability can never ship behind a runner whose
+// self-reported version fails its own gate.
+var RunnerCapabilityVersions = []string{
+	RunnerVersionWorkBranchSync,
+	RunnerVersionCreateNewWorkBranch,
+	RunnerVersionReportedOutputs,
+	RunnerVersionIntegrate,
+	RunnerVersionAlignBaseline,
+	RunnerVersionWorkspacePreparation,
+	RunnerVersionExistingWorkBranch,
+	RunnerVersionWorkspaceOwnerPreparation,
+	RunnerVersionConversationWorkspace,
+	RunnerVersionProjectCredentials,
+	RunnerVersionConversationCLI,
+	RunnerVersionCLISettings,
+	RunnerVersionConversationSOPWorkspace,
+	RunnerVersionSharedPush,
+	RunnerVersionGitSSH,
+	RunnerVersionGitSSHKnownHosts,
+	RunnerVersionGitHTTP,
+	RunnerVersionCodeBuddyBaseURL,
+	RunnerVersionRepositoryCache,
+	RunnerVersionGitPlainHTTP,
+	RunnerVersionDockerSandboxLimits,
+	RunnerVersionArtifactTransfer,
+	RunnerVersionEvolutionReplay,
+	RunnerVersionPrivilegedSandbox,
+	RunnerVersionWorkspaceRootSettings,
+	RunnerVersionProjectSharedGitCredentials,
+	RunnerVersionGitHubRepositoryAccounts,
+}
+
+// LatestRunnerVersion is the newest capability version, reported by the runner
+// built from this module.
+var LatestRunnerVersion = latestRunnerVersion(RunnerCapabilityVersions)
+
+func latestRunnerVersion(versions []string) string {
+	latest := ""
+	for _, version := range versions {
+		if !versionAtLeast(latest, version) {
+			latest = version
+		}
+	}
+	return latest
+}
+
 // FilterGitHTTPCredentials limits a credential snapshot to the transports and
 // credential kinds the runner supports. The caller's map may also be used by
 // local execution.
 func (r Runner) FilterGitHTTPCredentials(credentials map[string]GitHTTPExecutionCredential) map[string]GitHTTPExecutionCredential {
 	plainHTTP, projectShared := r.SupportsGitPlainHTTP(), r.SupportsProjectSharedGitCredentials()
-	if plainHTTP && projectShared {
+	repositoryAccounts := r.SupportsGitHubRepositoryAccounts()
+	if plainHTTP && projectShared && repositoryAccounts {
 		return credentials
 	}
 	filtered := maps.Clone(credentials)
 	maps.DeleteFunc(filtered, func(scope string, credential GitHTTPExecutionCredential) bool {
+		if !repositoryAccounts && isGitRepositoryCredentialKey(scope) {
+			return true
+		}
 		return (!plainHTTP && strings.HasPrefix(scope, "http://")) || (!projectShared && credential.ProjectShared)
 	})
 	return filtered
+}
+
+// isGitRepositoryCredentialKey reports whether the map key is "host/owner/repo"
+// rather than a host or an explicit http://endpoint.
+func isGitRepositoryCredentialKey(key string) bool {
+	if strings.Contains(key, "://") {
+		return false
+	}
+	_, _, ok := SplitGitRepositoryCredentialKey(key)
+	return ok
 }
 
 // RunnerVersionProjectCredentials adds in-memory project environment values
@@ -820,6 +895,11 @@ type RunnerRepository struct {
 	// receive intermediate node commits (it is not a shared base/integration
 	// branch). Only such repositories are touched by the work-branch actions.
 	SyncWorkBranch bool `json:"syncWorkBranch,omitempty"`
+	// GitUserName and GitUserEmail are the commit author this repository's
+	// GitHub account reports. Older runners ignore them and use the
+	// invocation-level identity.
+	GitUserName  string `json:"gitUserName,omitempty"`
+	GitUserEmail string `json:"gitUserEmail,omitempty"`
 	// IntegrateBranch is set only on integrate actions: the branch whose
 	// latest state is merged into WorkBranch. PushIntegrate additionally
 	// pushes the merged result to it (no Gongfeng MR is used).

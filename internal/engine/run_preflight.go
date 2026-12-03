@@ -234,6 +234,9 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 	if err := e.requireRunnerRepositoryCapabilities(ec.ExecutionRunnerID, repositories); err != nil {
 		return out, err
 	}
+	if err := e.requireRunnerGitHubRepositoryAccounts(ec.ExecutionRunnerID, ec.ResponsibleUserID, repositories); err != nil {
+		return out, err
+	}
 	_, out.Executors, err = e.planSOPExecutorSteps(wf, ec, true, out.Steps)
 	if err != nil {
 		return out, err

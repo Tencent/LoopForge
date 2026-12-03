@@ -56,10 +56,15 @@ func (e *Engine) PushConversationWorkspace(ctx context.Context, runID string, re
 	sharedTarget = strings.TrimSpace(sharedTarget)
 	ctx, cancel := context.WithTimeout(ctx, conversationPushTimeout)
 	defer cancel()
-	ctx = withGitIdentity(withRunGitCredentials(ctx, runtime.RunCredentials{GitHTTPCredentials: RunGitHTTPCredentials(ctx, e.repo, run, requesterID)}), gitUserName, gitUserEmail)
+	// One snapshot serves the push and the failure classification: a push that
+	// the speaker's account cannot make must name that account, not another.
+	credentials := RunGitHTTPCredentials(ctx, e.repo, run, requesterID)
+	ctx = withGitIdentity(withRunGitCredentials(ctx, runtime.RunCredentials{GitHTTPCredentials: credentials}), gitUserName, gitUserEmail)
 	ctx = gitwork.WithSSHKeys(e.withSSHKnownHosts(ctx), sshKeys)
+	// A workspace turn speaks to the member who asked for the push.
+	pushCheck := repositoryAuthCheck{write: true, dialogue: true}
 	if runnerID := e.defaultExecutionRunner(run); runnerID != "" {
-		return e.pushConversationOnRunner(ctx, runnerID, run, repositories, requesterID, gitUserName, gitUserEmail, message, sharedTarget)
+		return e.pushConversationOnRunner(ctx, runnerID, run, repositories, requesterID, gitUserName, gitUserEmail, message, sharedTarget, credentials)
 	}
 	root, reason := e.LocalRunWorkspace(run)
 	if reason != "" {
@@ -90,7 +95,11 @@ func (e *Engine) PushConversationWorkspace(ctx context.Context, runID string, re
 			head, err = gitwork.PushWorkBranch(ctx, dir, rc.WorkBranch, message)
 		}
 		if err != nil {
-			return heads, explainGitAuthFailure(fmt.Errorf("%s: git push %s: %w", rc.Name, rc.WorkBranch, err), true)
+			pushErr := fmt.Errorf("%s: git push %s: %w", rc.Name, rc.WorkBranch, err)
+			if explained := e.repositoryAuthFailure(ctx, pushErr, run, []domain.RepositoryContext{rc}, credentials, pushCheck); explained != nil {
+				return heads, explained
+			}
+			return heads, explainGitAuthFailure(pushErr, true)
 		}
 		if head == "" {
 			head, _ = gitwork.RevParse(ctx, dir, "HEAD")
@@ -99,7 +108,11 @@ func (e *Engine) PushConversationWorkspace(ctx context.Context, runID string, re
 		if sharedTarget != "" {
 			merged, conflicts, mergeErr := gitwork.MergeWorkIntoSharedBranch(ctx, dir, rc.WorkBranch, sharedTarget)
 			if mergeErr != nil {
-				return heads, explainGitAuthFailure(fmt.Errorf("%s: 直推 %s: %w", rc.Name, sharedTarget, mergeErr), true)
+				sharedErr := fmt.Errorf("%s: 直推 %s: %w", rc.Name, sharedTarget, mergeErr)
+				if explained := e.repositoryAuthFailure(ctx, sharedErr, run, []domain.RepositoryContext{rc}, credentials, pushCheck); explained != nil {
+					return heads, explained
+				}
+				return heads, explainGitAuthFailure(sharedErr, true)
 			}
 			if len(conflicts) > 0 {
 				return heads, fmt.Errorf("%s: 合并 %s 进 %s 有冲突，没有推送：%s", rc.Name, rc.WorkBranch, sharedTarget, strings.Join(conflicts, ", "))
@@ -112,7 +125,7 @@ func (e *Engine) PushConversationWorkspace(ctx context.Context, runID string, re
 	return heads, nil
 }
 
-func (e *Engine) pushConversationOnRunner(ctx context.Context, runnerID string, run domain.Run, repositories []domain.RepositoryContext, requesterID int64, gitUserName, gitUserEmail, message, sharedTarget string) ([]domain.RunnerWorkBranchHead, error) {
+func (e *Engine) pushConversationOnRunner(ctx context.Context, runnerID string, run domain.Run, repositories []domain.RepositoryContext, requesterID int64, gitUserName, gitUserEmail, message, sharedTarget string, credentials map[string]domain.GitHTTPExecutionCredential) ([]domain.RunnerWorkBranchHead, error) {
 	if run.ExecutionContext.RunnerWorkspaceLayout != domain.RunnerWorkspaceLayoutShared {
 		return nil, fmt.Errorf("该任务的执行机器工作区不是共享布局，暂不支持直接提交 MR")
 	}
@@ -174,7 +187,13 @@ func (e *Engine) pushConversationOnRunner(ctx context.Context, runnerID string, 
 		if msg == "" {
 			msg = "执行机器推送工作分支失败（" + final.Status + "）"
 		}
-		return nil, explainGitAuthFailure(fmt.Errorf("git push: %s", msg), true)
+		pushErr := fmt.Errorf("git push: %s", msg)
+		// The runner pushed every repository of the turn; name the account that
+		// could not write instead of leaving a generic token hint.
+		if explained := e.repositoryAuthFailure(ctx, pushErr, run, repositories, credentials, repositoryAuthCheck{write: true, dialogue: true}); explained != nil {
+			return nil, explained
+		}
+		return nil, explainGitAuthFailure(pushErr, true)
 	}
 	heads := []domain.RunnerWorkBranchHead{}
 	if strings.TrimSpace(final.Result) != "" {

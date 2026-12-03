@@ -249,7 +249,13 @@ func TestGitHubImportUsesTheImportingProjectOwnersToken(t *testing.T) {
 	} {
 		seen = nil
 		n, err := s.pullGitHubIssues(st, repos[c.project])
-		if len(seen) != 1 || seen[0] != c.auth {
+		if c.auth == "" {
+			// An Owner without a github.com account stops before calling
+			// GitHub instead of borrowing another project's token.
+			if len(seen) != 0 {
+				t.Fatalf("%s: GitHub was called without an account: %q", c.project, seen)
+			}
+		} else if len(seen) != 1 || seen[0] != c.auth {
 			t.Fatalf("%s: GitHub saw Authorization %q, want %q", c.project, seen, c.auth)
 		}
 		_, stored := st.Issue("gh-repo-" + c.project + "-2")

@@ -2,6 +2,17 @@
 
 Platform releases use `vX.Y.Z` tags and publish `ghcr.io/tencent/loopforge`. LoopForge Local packages use `local-vX.Y.Z` tags and are published by manually running the `release-local` workflow.
 
+## Unreleased — GitHub accounts per repository
+
+### Platform
+
+- A member can connect several GitHub accounts and choose, for each GitHub repository, which one the platform uses on their behalf. The choice is personal (`我的账号` on the repository card, `GET/PUT /api/users/{id}/git-repository-accounts`) and keyed by `github.com/owner/repo`, so one repository bound to several projects is chosen once. A repository without a record follows the member's current `github.com` account. New table `user_git_repository_accounts` (migration `053`; startup AutoMigrate also creates it).
+- Every GitHub operation the platform performs for a member uses that member's account for the repository: clone/fetch/pull/push, PR creation and comments (including `gh`), platform-side PR merge, delivery-PR lookup and verification, issue import and background PR status refresh. Project owners' tokens and project-shared credentials are no longer used for GitHub operations. Background refreshes use the account of the member who registered the PR; issue import uses the project owner's choice.
+- Commit authors follow each repository's account instead of one identity per run. When GitHub reports no email, the platform login with `@users.noreply.loopforge.invalid` is used. Conversation workspaces write per-repository `includeIf` identities (Git 2.36 or newer).
+- A GitHub account that is expired, revoked, missing or not allowed on the repository stops the operation: the platform does not try another account or a shared credential. The failed node records `credentialIssue` (`no_account`, `expired`, `no_access`) and the reminder card opens personal credentials or the repository's account picker, as appropriate.
+- The sandbox and execution-machine Git helper now forwards the repository path for `github.com` (`credential.https://github.com.useHttpPath`), and the `gh`/`glab` wrappers pass `--repo`/origin. A run whose GitHub repositories use an account other than the member's current one needs Runner 0.13.5 or newer; runs that only use the current account keep working on older runners. A single-token GitHub MCP is bound only when every GitHub repository of the run resolves to the same account; otherwise it is skipped with a warning.
+- `GET /api/users/{id}/git-http-credentials` reports `authKind` (`oauth`, `token`, `managed`) and the token verification result reports `code: expired` when GitHub rejects the token. OpenAPI documents the new endpoints, the save warnings and `NodeRun.credentialIssue`.
+
 ## 0.4.3 — LOOP orchestration, execution machines and asset evolution
 
 ### Platform
