@@ -833,7 +833,8 @@ func TestDaemonStreamsAndNormalizesSparseProviderOutput(t *testing.T) {
 	if result.status != domain.RunnerTaskSuccess {
 		t.Fatalf("status=%s err=%s", result.status, result.errMsg)
 	}
-	foundUsage, foundStderr, foundCompleted := false, false, false
+	foundUsage, foundStderr := false, false
+	var completions []domain.TelemetryEvent
 	for _, event := range s.RunnerTaskEvents(task.ID) {
 		if event.Type != "observation" {
 			continue
@@ -846,14 +847,143 @@ func TestDaemonStreamsAndNormalizesSparseProviderOutput(t *testing.T) {
 			foundStderr = true
 		}
 		if observation.Name == "agent.completed" {
-			foundCompleted = true
+			completions = append(completions, observation)
 		}
 	}
 	if !foundUsage {
 		t.Fatal("normalized usage observation missing from runner event stream")
 	}
-	if !foundStderr || !foundCompleted {
-		t.Fatalf("terminal observations missing: stderr=%v completed=%v", foundStderr, foundCompleted)
+	if !foundStderr || len(completions) != 1 || completions[0].Level != "info" {
+		t.Fatalf("terminal observations missing or unsuccessful: stderr=%v completions=%+v", foundStderr, completions)
+	}
+}
+
+func TestDaemonCodexCompletionDoesNotPromoteCanceledProcess(t *testing.T) {
+	server, s, _ := newDaemonTestServer(t)
+	daemon, err := New(Config{
+		ServerURL: server.URL, BootstrapToken: "boot-secret",
+		StatePath:            filepath.Join(t.TempDir(), "state.json"),
+		DefaultWorkspaceRoot: filepath.Join(t.TempDir(), "workspace"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.ensureRegistered(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	task := domain.RunnerTask{
+		ID: "rt-codex-canceled", Provider: "codex", Status: domain.RunnerTaskQueued, MaxAttempts: 1,
+		Invocation: &domain.RunnerInvocation{Executor: domain.ExecutorDefinition{Kind: "codex", Protocol: "jsonl", Model: "gpt-test"}},
+	}
+	if err := s.PutRunnerTask(task); err != nil {
+		t.Fatal(err)
+	}
+	claimed, ok, err := s.ClaimRunnerTask(daemon.runnerID(), []string{"codex"}, time.Now().UTC(), time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("claim: ok=%v err=%v", ok, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan execResult, 1)
+	go func() {
+		done <- daemon.executeProcess(ctx, claimed, []string{"/bin/sh", "-c", `printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":12,"output_tokens":5}}'; sleep 20`})
+	}()
+	waitFor(t, 3*time.Second, "completed Codex turn before process cancellation", func() bool {
+		for _, event := range s.RunnerTaskEvents(task.ID) {
+			if event.Type == "stdout" && strings.Contains(event.Data, "turn.completed") {
+				return true
+			}
+		}
+		return false
+	})
+	cancel()
+	select {
+	case result := <-done:
+		if result.status != domain.RunnerTaskCanceled {
+			t.Fatalf("status=%s err=%s", result.status, result.errMsg)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("canceled process did not terminate")
+	}
+	var completions []domain.TelemetryEvent
+	for _, event := range s.RunnerTaskEvents(task.ID) {
+		if event.Type != "observation" {
+			continue
+		}
+		var observation domain.TelemetryEvent
+		if json.Unmarshal([]byte(event.Data), &observation) == nil && observation.Name == "agent.completed" {
+			completions = append(completions, observation)
+		}
+	}
+	if len(completions) != 1 || completions[0].Level != "error" {
+		t.Fatalf("canceled process must emit exactly one unsuccessful completion: %+v", completions)
+	}
+}
+
+type codexIncompleteOutputSandbox struct{ cvRRunnerSandbox }
+
+func (s *codexIncompleteOutputSandbox) Exec(_ context.Context, _ runtime.CommandSpec, sink runtime.EventSink) (string, error) {
+	sink(domain.TelemetryEvent{Name: "process.stdout", Message: `{"type":"turn.completed","usage":{"input_tokens":12,"output_tokens":5}}`})
+	sink(domain.TelemetryEvent{Name: "process.finished", Level: "info", Attributes: map[string]any{"outputIncomplete": true, "exitCode": 0}})
+	return "", nil
+}
+
+func TestDaemonCodexCompletionRequiresDrainedProcessOutput(t *testing.T) {
+	for _, path := range []string{"host", "sandbox"} {
+		t.Run(path, func(t *testing.T) {
+			testDaemonCodexCompletionRequiresDrainedProcessOutput(t, path)
+		})
+	}
+}
+
+func testDaemonCodexCompletionRequiresDrainedProcessOutput(t *testing.T, path string) {
+	server, s, _ := newDaemonTestServer(t)
+	daemon, err := New(Config{
+		ServerURL: server.URL, BootstrapToken: "boot-secret",
+		StatePath:            filepath.Join(t.TempDir(), "state.json"),
+		DefaultWorkspaceRoot: filepath.Join(t.TempDir(), "workspace"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.ensureRegistered(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	task := domain.RunnerTask{
+		ID: "rt-codex-wait-delay", Provider: "codex", Status: domain.RunnerTaskQueued, MaxAttempts: 1,
+		Invocation: &domain.RunnerInvocation{Executor: domain.ExecutorDefinition{Kind: "codex", Protocol: "jsonl", Model: "gpt-test"}},
+	}
+	if err := s.PutRunnerTask(task); err != nil {
+		t.Fatal(err)
+	}
+	claimed, ok, err := s.ClaimRunnerTask(daemon.runnerID(), []string{"codex"}, time.Now().UTC(), time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("claim: ok=%v err=%v", ok, err)
+	}
+	// A bounded background child inherits the output pipe after the executor
+	// exits. os/exec reports ErrWaitDelay, even though the parent exited 0.
+	var result execResult
+	if path == "host" {
+		result = daemon.executeProcess(context.Background(), claimed, []string{"/bin/sh", "-c", `printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":12,"output_tokens":5}}'; sleep 3 & exit 0`})
+	} else {
+		sb := &codexIncompleteOutputSandbox{cvRRunnerSandbox{workspace: t.TempDir()}}
+		result = daemon.executeSandboxProcess(context.Background(), claimed, sb, runtime.CommandSpec{Argv: []string{"fixture"}})
+	}
+	if result.status != domain.RunnerTaskSuccess {
+		t.Fatalf("legacy task status must remain success: status=%s err=%s", result.status, result.errMsg)
+	}
+	var completions []domain.TelemetryEvent
+	for _, event := range s.RunnerTaskEvents(task.ID) {
+		if event.Type != "observation" {
+			continue
+		}
+		var observation domain.TelemetryEvent
+		if json.Unmarshal([]byte(event.Data), &observation) == nil && observation.Name == "agent.completed" {
+			completions = append(completions, observation)
+		}
+	}
+	if len(completions) != 1 || completions[0].Level != "error" {
+		t.Fatalf("incomplete output drain must not certify successful completion: %+v", completions)
 	}
 }
 

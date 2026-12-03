@@ -28,6 +28,44 @@ server được cấp quyền. Trạng thái toàn bộ catalog: draft, chưa ce
 6. Chạy reviews/acceptance.md và behavioral-protocol.vi-VN.md; không coi
    structural validation, API import hoặc fixture shell là chứng nhận LLM.
 
+## Chạy smoke bằng model thật trong môi trường riêng
+
+Không import ID canonical vào database production dù thuộc project riêng: ID của
+tài nguyên là duy nhất toàn hệ thống, và archive project không giải phóng ID.
+Dùng Platform/MySQL staging riêng, chỉ lắng nghe loopback, project test không có
+repository, sandbox native riêng và Runner đã xác minh quyền/model. Native Linux
+(bwrap) bind filesystem host ở chế độ chỉ đọc, nên **không phải** ranh giới bảo mật
+cho đọc dữ liệu. Chỉ dùng native trên host/VM test không có dữ liệu production
+ngoài tài khoản provider được phép; đặt workspace ngoài mọi checkout Git và kiểm
+tra quyền đọc trước khi gọi model. Ưu tiên sandbox Docker đã kiểm chứng trên host
+riêng nếu cần cách ly filesystem. Dừng khi agent truy cập ngoài fixture; không
+coi prompt cấm thao tác Git là sandbox. Không dùng credential thực trong dữ liệu
+mẫu hoặc lưu token vào trace.
+
+Bài smoke Role opt-in dùng `e2e/api/46-uec-role-model.test.mjs`. Đặt rõ
+`AGENTFLOW_E2E_BASE`, project `e2e-auto`, token qua biến môi trường hoặc file
+riêng, `AGENTFLOW_E2E_UEC_DRAFT=1`, `AGENTFLOW_E2E_UEC_ROLE_MODEL=1`,
+`AGENTFLOW_E2E_MODEL=1`, `AGENTFLOW_E2E_EXECUTOR`,
+`AGENTFLOW_E2E_MODEL_ID` (model cụ thể đã xác minh) và
+`AGENTFLOW_E2E_MODEL_SANDBOX`. Chọn một Role bằng
+`AGENTFLOW_E2E_UEC_ROLE_ONLY` trước khi chạy cả pack, tránh lãng phí quota.
+OpenCode workflow hiện dùng adapter BYOK `agentflow/<model>`; không giả định
+ID free-tier native `opencode/<model>-free` tương thích hoặc miễn phí qua adapter.
+Chỉ thử model được gateway/credential và Runner xác minh.
+Chạy:
+
+```bash
+node --test --test-concurrency=1 e2e/api/46-uec-role-model.test.mjs
+```
+
+Bài smoke không được chạy đồng thời với importer canonical-ID khác. Không lấy
+model mặc định hoặc executor mặc định; model pin trong metadata runtime chứng
+minh cấu hình yêu cầu, không phải chứng thực model thực bởi nhà cung cấp. Không
+tự phê duyệt human gate hoặc retry khi auth/rate limit lỗi.
+Grok ACP Chat/Workspace không phải executor cho workflow thông thường. Một
+provider gọi thành công, một artifact hợp lệ hoặc một smoke PASS không thay thế
+ma trận baseline/guided, review độc lập, SkillHub/MCP approvals và certification.
+
 ## Evidence và giới hạn
 
 API import test dùng HTTP handlers và test store thật, không cần credential

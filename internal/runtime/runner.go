@@ -160,12 +160,19 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 			}
 		}()
 	}
+	var outputIncomplete atomic.Bool
 	handleEvent := func(event domain.TelemetryEvent) {
 		lastActivity.Store(time.Now().UnixNano())
+		if event.Name == "process.finished" && event.Attributes["outputIncomplete"] == true {
+			outputIncomplete.Store(true)
+		}
 		adapter.Handle(event)
 	}
 	raw, err := sb.Exec(execCtx, command, handleEvent)
 	adapter.finishCodeBuddyStream()
+	if adapter.parser == protocolCodex {
+		adapter.finalizeWithoutResult(err == nil && !outputIncomplete.Load() && !stalledOut.Load() && !stoppedAfterDrain.Load() && ctx.Err() == nil)
+	}
 	if stalledOut.Load() && ctx.Err() == nil {
 		return clipExecutorOutput(strings.TrimSpace(adapter.VisibleOutput())), fmt.Errorf("executor produced no output for %s (stall timeout)", stallTimeout)
 	}
@@ -203,13 +210,7 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 			// CodeBuddy often exits 0 after max-turns or hook drain without emitting
 			// a terminal `result` frame even though deliverables are on disk. Gate
 			// verification is the source of truth — do not fail the node here.
-			adapter.emit(domain.TelemetryEvent{
-				Category: "lifecycle",
-				Name:     "agent.completed",
-				Phase:    "finish",
-				Level:    "warn",
-				Message:  "executor exited without terminal result; deferring to gate verification",
-			})
+			adapter.finalizeWithoutResult(true)
 			return clipExecutorOutput(strings.TrimSpace(raw)), nil
 		}
 		return clipExecutorOutput(raw), err

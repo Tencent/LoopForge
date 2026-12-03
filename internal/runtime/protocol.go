@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 	"sync"
 
@@ -25,6 +26,16 @@ const (
 	protocolTranslated
 )
 
+// Codex JSONL describes completed turns, not process completion. Keep this
+// independent of done, which is used to initiate process-drain cancellation.
+type codexTurnState uint8
+
+const (
+	codexTurnPending codexTurnState = iota
+	codexTurnSucceeded
+	codexTurnFailed
+)
+
 type protocolAdapter struct {
 	ex                 domain.ExecutorDefinition
 	sink               EventSink
@@ -38,6 +49,8 @@ type protocolAdapter struct {
 	reasoningBuf       strings.Builder
 	done               chan struct{}
 	once               sync.Once
+	finalizeOnce       sync.Once
+	codexTurn          codexTurnState
 	tools              map[string]*toolUseBuf
 	currentToolID      string
 	translate          func(string) []string
@@ -80,16 +93,38 @@ func (o *ProtocolObserver) Finalize(success bool) {
 		return
 	}
 	o.adapter.finishCodeBuddyStream()
-	if o.adapter.Finished() {
-		return
+	o.adapter.finalizeWithoutResult(success)
+}
+
+func (a *protocolAdapter) finalizeWithoutResult(success bool) {
+	a.finalizeOnce.Do(func() {
+		if a.Finished() {
+			return
+		}
+		level := "error"
+		message := "executor exited without terminal result"
+		if success {
+			level = "warn"
+			message = "executor exited without terminal result; deferring to gate verification"
+			a.mu.Lock()
+			completedTurn := a.parser == protocolCodex && a.codexTurn == codexTurnSucceeded
+			a.mu.Unlock()
+			if completedTurn {
+				level = "info"
+				message = "codex turn completed and executor exited successfully"
+			}
+		}
+		a.emit(domain.TelemetryEvent{Category: "lifecycle", Name: "agent.completed", Phase: "finish", Level: level, Message: message})
+	})
+}
+
+func (a *protocolAdapter) noteCodexTurn(state codexTurnState) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	// A failed turn cannot become successful without a new turn.started.
+	if a.codexTurn != codexTurnFailed || state != codexTurnSucceeded {
+		a.codexTurn = state
 	}
-	level := "error"
-	message := "executor exited without terminal result"
-	if success {
-		level = "warn"
-		message = "executor exited without terminal result; deferring to gate verification"
-	}
-	o.adapter.emit(domain.TelemetryEvent{Category: "lifecycle", Name: "agent.completed", Phase: "finish", Level: level, Message: message})
 }
 
 // CodeBuddySOPResultError preserves a protocol failure when the command exits
@@ -454,6 +489,23 @@ func (a *protocolAdapter) emitAnthropicUsage(value any, sessionID, parentID stri
 	}
 }
 
+// A native Codex successful turn has integral, non-negative input and
+// output usage counts. A contradictory error or level is not success evidence.
+func validCodexTurnCompletion(raw map[string]any) bool {
+	usage, ok := raw["usage"].(map[string]any)
+	level := strings.ToLower(strings.TrimSpace(stringValue(raw["level"])))
+	if !ok || raw["error"] != nil || raw["is_error"] == true || (level != "" && level != "info") {
+		return false
+	}
+	for _, key := range []string{"input_tokens", "output_tokens"} {
+		count, ok := usage[key].(float64) // json.Unmarshal decodes numbers as float64.
+		if !ok || count < 0 || count >= 1<<63 || math.Trunc(count) != count {
+			return false
+		}
+	}
+	return true
+}
+
 func (a *protocolAdapter) handleCodexJSON(raw map[string]any) {
 	typ := stringValue(raw["type"])
 	session := stringValue(raw["thread_id"])
@@ -462,19 +514,39 @@ func (a *protocolAdapter) handleCodexJSON(raw map[string]any) {
 	}
 	switch typ {
 	case "thread.started":
+		a.noteCodexTurn(codexTurnPending)
 		a.emit(domain.TelemetryEvent{Category: "lifecycle", Name: "agent.initialized", Phase: "start", Message: "codex thread initialized", SessionID: session})
 	case "turn.started":
+		a.noteCodexTurn(codexTurnPending)
 		a.emit(domain.TelemetryEvent{Category: "model", Name: "model.request", Phase: "start", Message: "model generation started", SessionID: session})
 	case "turn.completed":
+		if validCodexTurnCompletion(raw) {
+			a.noteCodexTurn(codexTurnSucceeded)
+		} else {
+			a.noteCodexTurn(codexTurnFailed)
+		}
 		usage := tokenUsage(raw["usage"])
 		a.emit(domain.TelemetryEvent{Category: "usage", Name: "usage.final", Phase: "finish", Message: "final model usage", SessionID: session, Usage: &usage})
 		a.emit(domain.TelemetryEvent{Category: "model", Name: "model.request", Phase: "finish", Message: "model generation finished", SessionID: session})
 	case "turn.failed":
+		a.noteCodexTurn(codexTurnFailed)
 		message := stringValue(raw["message"])
 		if message == "" {
 			message = "codex turn failed"
 		}
 		a.emit(domain.TelemetryEvent{Category: "error", Name: "model.error", Phase: "finish", Level: "error", Message: message, SessionID: session, Error: &domain.ErrorObservation{Type: "provider", Message: message}})
+	case "agent.completed":
+		// Not a native Codex event; never forward an unverified terminal alias.
+		return
+	case "error":
+		// A provider error after a completed turn invalidates that evidence.
+		// Earlier transient errors may still be followed by a completed turn.
+		a.mu.Lock()
+		if a.codexTurn == codexTurnSucceeded {
+			a.codexTurn = codexTurnFailed
+		}
+		a.mu.Unlock()
+		a.handleGenericJSON(raw)
 	case "item.started", "item.completed", "item.updated":
 		item, _ := raw["item"].(map[string]any)
 		itemType := stringValue(item["type"])
