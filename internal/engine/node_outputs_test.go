@@ -129,6 +129,60 @@ func TestArtifactHandoffRemovesAnOutputOmittedFromTheNewAttempt(t *testing.T) {
 	}
 }
 
+func TestArtifactProducerRetiresMountedFilesBeforeReplay(t *testing.T) {
+	t.Parallel()
+	workflow := domain.WorkflowDefinition{Edges: []domain.WorkflowEdge{
+		edge("worker", "check"), edge("independent", "other-check"),
+	}}
+	worker := domain.WorkflowNode{ID: "worker"}
+	check := domain.WorkflowNode{ID: "check"}
+	old := domain.Artifact{NodeID: worker.ID, Attempt: 1, Name: "data", MediaType: "text/plain", Content: "v1"}
+	retro := domain.Artifact{NodeID: worker.ID, Attempt: 1, Name: "loop-retro", MediaType: "text/markdown", Content: "old notes"}
+	sibling := domain.Artifact{NodeID: "independent", Attempt: 1, Name: "data", MediaType: "text/plain", Content: "current"}
+	run := domain.Run{
+		WorkflowSnapshot: workflow,
+		Nodes: map[string]*domain.NodeRun{
+			worker.ID:     {Status: "succeeded", Attempt: 1},
+			"independent": {Status: "succeeded", Attempt: 1},
+		},
+		Artifacts: []domain.Artifact{old, retro, sibling},
+	}
+	workspace := t.TempDir()
+	for _, consumer := range []domain.WorkflowNode{check, {ID: "other-check"}} {
+		if _, err := materializeInputs(workspace, workflow, consumer, run); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	run.Nodes[worker.ID] = &domain.NodeRun{Status: "running", Attempt: 2}
+	_, _, retired := runnerArtifactInputs(workflow, worker, run)
+	if len(retired) != 2 {
+		t.Fatalf("runner did not retire the producer's two old inputs: %v", retired)
+	}
+	if _, err := materializeInputs(workspace, workflow, worker, run); err != nil {
+		t.Fatal(err)
+	}
+	for _, artifact := range []domain.Artifact{old, retro} {
+		if _, err := os.Stat(filepath.Join(workspace, artifactInputRelPath(run, artifact))); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("old %s still readable when producer restarted: %v", artifact.Name, err)
+		}
+	}
+	if body, err := os.ReadFile(filepath.Join(workspace, artifactInputRelPath(run, sibling))); err != nil || string(body) != "current" {
+		t.Fatalf("independent branch input = %q, %v", body, err)
+	}
+
+	run.Nodes[worker.ID].Status = "succeeded"
+	refreshed := old
+	refreshed.Attempt, refreshed.Content = 2, "v2"
+	run.Artifacts = append(run.Artifacts, refreshed)
+	if _, err := materializeInputs(workspace, workflow, check, run); err != nil {
+		t.Fatal(err)
+	}
+	if body, err := os.ReadFile(filepath.Join(workspace, artifactInputRelPath(run, old))); err != nil || string(body) != "v2" {
+		t.Fatalf("second round input = %q, %v", body, err)
+	}
+}
+
 func TestReportedReplayArtifactsRequireFreshnessEvidence(t *testing.T) {
 	t.Parallel()
 	const path = "review.md"

@@ -79,7 +79,7 @@ func RestoreMissingWorkspaceArtifact(root, path, digest string, source func() (i
 var ErrStaleArtifactOutput = errors.New("产物仍是上一次执行留下的文件，请为本次执行重新生成")
 
 // ArtifactOutputBaseline records the files that a rerun might inherit from
-// an earlier attempt. Rewriting a file with the same bytes is valid.
+// an earlier attempt. Change time also detects writes that preserve mtime.
 type ArtifactOutputBaseline map[string]os.FileInfo
 
 func SnapshotArtifactOutputs(workspace string, paths []string) (ArtifactOutputBaseline, error) {
@@ -107,7 +107,8 @@ func SnapshotArtifactOutputs(workspace string, paths []string) (ArtifactOutputBa
 
 func (b ArtifactOutputBaseline) Unchanged(rel string, info os.FileInfo) bool {
 	before := b[rel]
-	return before != nil && os.SameFile(before, info) && before.Size() == info.Size() && before.ModTime().Equal(info.ModTime())
+	return before != nil && os.SameFile(before, info) && before.Size() == info.Size() &&
+		before.ModTime().Equal(info.ModTime()) && artifactChangeTime(before) == artifactChangeTime(info)
 }
 
 // RemoveArtifactInputs retires handoff files in the runtime-owned input directory.

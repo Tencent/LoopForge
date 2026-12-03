@@ -470,7 +470,13 @@ func selectArtifactInputs(wf domain.WorkflowDefinition, node domain.WorkflowNode
 	}
 	var stale []string
 	for _, artifact := range run.Artifacts {
-		if artifact.Name == "repository-patch" || !includeArtifact(direct, prior, artifact) || !run.ArtifactIsStale(artifact) {
+		if artifact.Name == "repository-patch" || !run.ArtifactIsStale(artifact) {
+			continue
+		}
+		// Retire a producer's previous inputs when that producer restarts.
+		// Its old aliases can still be in the shared checkout even though
+		// the producer is not an ancestor of itself.
+		if artifact.NodeID != node.ID && !includeArtifact(direct, prior, artifact) {
 			continue
 		}
 		rel := artifactInputRelPath(run, artifact)

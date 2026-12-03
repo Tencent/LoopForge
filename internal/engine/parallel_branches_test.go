@@ -384,7 +384,14 @@ fi`)
 				review.Script = `if [ "$(cat impl.txt)" = v1 ]; then printf report > review.md; exec sleep 30; fi`
 			}
 			if tc.rewrite {
-				review.Script = "printf report > review.md"
+				review.Script = `set -eu
+if [ -f review.md ]; then
+  touch -r review.md .review-mtime
+  printf report > review.md
+  touch -r .review-mtime review.md
+else
+  printf report > review.md
+fi`
 			}
 			review.ArtifactOutputs = []domain.ArtifactContract{{Name: "review", Path: "review.md", Required: true}}
 			wf := domain.WorkflowDefinition{

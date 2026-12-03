@@ -145,11 +145,23 @@ func TestRunnerReworkRetiresOptionalArtifactHandoff(t *testing.T) {
 		ID: "runner-rework-artifact", Name: "Runner rework artifact", SandboxProfileID: "test-native",
 		Nodes: []domain.WorkflowNode{
 			{ID: "review", Name: "评审", Type: "script", ScriptLanguage: "shell", MaxAttempts: 1,
-				Script:          "if [ ! -f review.md ]; then printf report > review.md; fi",
-				ArtifactOutputs: []domain.ArtifactContract{{Name: "review", Path: "review.md"}}},
+				Script: `set -eu
+if [ -f decision.md ]; then
+  touch -r decision.md .decision-mtime
+  printf report > decision.md
+  touch -r .decision-mtime decision.md
+else
+  printf report > decision.md
+  printf report > review.md
+fi`,
+				ArtifactOutputs: []domain.ArtifactContract{
+					{Name: "review", Path: "review.md"},
+					{Name: "decision", Path: "decision.md", Required: true},
+				}},
 			{ID: "check", Name: "测试", Type: "script", ScriptLanguage: "shell", MaxAttempts: 1,
 				Script: `set -eu
 input=.agentflow/inputs/review/review.md
+test "$(cat .agentflow/inputs/review/decision.md)" = report
 if [ -f checked ]; then
   test ! -e "$input"
 else
@@ -188,6 +200,10 @@ fi`},
 	review, ok := latestArtifact(final, "review", "review")
 	if !ok || review.Attempt != 1 || final.Nodes["review"].Attempt != 2 || !review.Stale {
 		t.Fatalf("optional artifact history = %+v (found %v)", review, ok)
+	}
+	decision, ok := latestArtifact(final, "review", "decision")
+	if !ok || decision.Attempt != 2 || decision.Stale {
+		t.Fatalf("in-place rewritten artifact = %+v (found %v)", decision, ok)
 	}
 	if err := e.Approve(run.ID, "approve", ""); err != nil {
 		t.Fatal(err)
