@@ -7,25 +7,37 @@ import (
 	"testing"
 
 	"agentflow/internal/domain"
-	"agentflow/internal/gitwork"
 )
 
-// A previous run pushed its work branch, so the shared checkout cache learned
-// it from the remote. The cache never prunes, so it still holds the branch
-// after it is merged and deleted. A later checkout of the base branch from
-// that cache therefore gets origin/<base> at the previous run's tip. A new
-// requirement must still start from the current base branch, not from the
+// A run resumed on its own work branch fetches that branch from the remote
+// when it starts; its base branch was fetched during an earlier run. The
+// remote moves master on, and the resumed workspace still tracks origin/master
+// at the previous run's tip, which already contains its own delivered work. A
+// new requirement must start from the current base branch, not from the
 // already-delivered code.
 func TestPrepareRepositoryStartsFromCurrentBaseDespiteStaleCachedTrackingRef(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	source, remote := selectedBranchTestRemote(t)
-	mustGit(t, source, "push", remote, "master")
+	for _, branch := range []string{"master", "feature/continue"} {
+		mustGit(t, source, "push", remote, branch+":"+branch)
+	}
 	ctx := context.Background()
+	masterTip := func() string {
+		t.Helper()
+		out, err := gitC(ctx, source, "rev-parse", "master")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
 
 	// A previous run branched off master and pushed its work branch.
 	previous := filepath.Join(root, "previous-run")
-	previousRepo := domain.RepositoryContext{RepositoryID: "repo", CloneURL: remote, DefaultBranch: "master", WorkBranch: "feature/previous"}
+	// Once the previous requirement's own work branch exists, a run of it
+	// fetches that branch next to the base branch it fetched earlier, instead
+	// of cloning afresh.
+	previousRepo := domain.RepositoryContext{RepositoryID: "repo", CloneURL: remote, DefaultBranch: "master", WorkBranch: "feature/previous", CreateNewWorkBranch: true}
 	if err := prepareRepository(ctx, previous, previousRepo); err != nil {
 		t.Fatal(err)
 	}
@@ -35,50 +47,53 @@ func TestPrepareRepositoryStartsFromCurrentBaseDespiteStaleCachedTrackingRef(t *
 	mustGit(t, previous, "config", "user.email", "test@example.com")
 	gitCommitFile(t, previous, "delivered.txt", "already delivered\n")
 	mustGit(t, previous, "push", remote, "feature/previous")
+	// The same requirement is retried while its work branch still exists: the
+	// cached workspace is resumed and fetches the work branch next to the base
+	// branch, so origin/master keeps the tip fetched during the first run.
+	if err := prepareRepository(ctx, previous, previousRepo); err != nil {
+		t.Fatal(err)
+	}
+	staleBase := masterTip()
 
-	// The cache already fetched the work branch while it existed.
-	cacheRoot := t.TempDir()
-	cache := gitwork.RepositoryCachePath(cacheRoot, "repo")
-	tempRemote := filepath.Join(root, "remote-snapshot.git")
-	mustGit(t, "", "clone", "--bare", remote, tempRemote)
-	mustGit(t, "", "clone", "--bare", tempRemote, cache)
-
-	// The work branch is merged and deleted, and the base branch moves on.
-	mustGit(t, source, "fetch", remote, "+refs/heads/*:refs/remotes/previous/*")
-	mustGit(t, source, "checkout", "-b", "feature/previous", "previous/feature/previous")
+	// The work branch is merged and deleted on the remote.
+	mustGit(t, source, "fetch", remote, "+refs/heads/feature/previous:refs/remotes/previous/feature/previous")
 	mustGit(t, source, "checkout", "master")
-	mustGit(t, source, "merge", "--no-ff", "-m", "merge previous", "feature/previous")
+	mustGit(t, source, "merge", "--no-ff", "-m", "merge previous", "previous/feature/previous")
 	mustGit(t, source, "push", remote, "master")
 	mustGit(t, source, "push", remote, "--delete", "feature/previous")
+
+	// The base branch moves on after the run workspace last fetched it.
 	gitCommitFile(t, source, "base-moved.txt", "base moved on\n")
 	mustGit(t, source, "push", remote, "master")
-	want, err := gitC(ctx, source, "rev-parse", "master")
-	if err != nil {
-		t.Fatal(err)
+	want := masterTip()
+	if want == staleBase {
+		t.Fatal("base branch did not move")
 	}
-	if gone, _ := gitC(ctx, source, "ls-remote", "--heads", remote, "feature/previous"); gone != "" {
-		t.Fatalf("work branch still on the remote: %q", gone)
+	// The workspace still tracks origin/master at the stale tip and does not
+	// have the new base commit.
+	if got, _ := gitRevParse(ctx, previous, "refs/remotes/origin/master"); got != staleBase {
+		t.Fatalf("workspace origin/master = %q, want the stale tip %q", got, staleBase)
+	}
+	if _, err := os.Stat(filepath.Join(previous, "base-moved.txt")); err == nil {
+		t.Fatal("fixture: the reused workspace already has the new base commit")
 	}
 
-	// The next requirement clones the base branch from the cache.
-	ctx = gitwork.WithRepositoryCache(ctx, cacheRoot)
-	workspace := filepath.Join(root, "next-run")
-	repository := domain.RepositoryContext{RepositoryID: "repo", CloneURL: remote, DefaultBranch: "master", WorkBranch: "feature/next"}
-	if err := prepareRepository(ctx, workspace, repository); err != nil {
+	// A new requirement reuses the workspace.
+	repository := domain.RepositoryContext{RepositoryID: "repo", CloneURL: remote, DefaultBranch: "master"}
+	if err := prepareRepository(ctx, previous, repository); err != nil {
 		t.Fatal(err)
 	}
-	baseline, ok := gitRevParse(ctx, workspace, "agentflow-base")
+	baseline, ok := gitRevParse(ctx, previous, "agentflow-base")
 	if !ok || baseline != want {
 		t.Fatalf("baseline = %q (ok=%v), want current master %q", baseline, ok, want)
 	}
-	if _, err := os.Stat(filepath.Join(workspace, "base-moved.txt")); err != nil {
+	if _, err := os.Stat(filepath.Join(previous, "base-moved.txt")); err != nil {
 		t.Fatalf("new run does not start from the current base branch: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(workspace, "delivered.txt")); err != nil {
+	if _, err := os.Stat(filepath.Join(previous, "delivered.txt")); err != nil {
 		t.Fatalf("previous work branch content missing from the new baseline: %v", err)
 	}
-	branch, err := gitC(ctx, workspace, "branch", "--show-current")
-	if err != nil || branch != "feature/next" {
-		t.Fatalf("work branch = %q, err=%v", branch, err)
+	if branch, _ := gitC(ctx, previous, "branch", "--show-current"); branch != "agentflow-base" {
+		t.Fatalf("work branch = %q, want agentflow-base", branch)
 	}
 }
