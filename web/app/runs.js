@@ -2503,17 +2503,26 @@ function runGraphLongEdges(edges,positions,width,height){
     const cardBlocks=runGraphMergeIntervals(cards.map(card=>[card.top-cardClearance,card.top+height+cardClearance]));
     const overlappingTaken=taken.filter(other=>other.from<t.column&&s.column<other.to);
     const blocked=[...cardBlocks,...overlappingTaken.map(other=>[other.y-wireClearance,other.y+wireClearance])];
+    const isUnblocked=val=>blocked.every(([above,below])=>val<=above||val>=below);
     const candidates=[y,endY];
     for(let i=0;i<cardBlocks.length-1;i++)candidates.push((cardBlocks[i][1]+cardBlocks[i+1][0])/2);
-    const minTop=cards.length?Math.min(...cards.map(c=>c.top)):Math.min(y,endY);
-    const maxBottom=cards.length?Math.max(...cards.map(c=>c.top+height)):Math.max(y,endY);
-    for(let k=0;k<=items.length;k++){
-      candidates.push(minTop-outerClearance-k*wireClearance,maxBottom+outerClearance+k*wireClearance);
-    }
     for(const other of overlappingTaken){
       candidates.push(other.y-wireClearance,other.y+wireClearance);
     }
-    const valid=candidates.filter(val=>blocked.every(([above,below])=>val<=above||val>=below));
+    const valid=candidates.filter(isUnblocked);
+    const minTop=cards.length?Math.min(...cards.map(c=>c.top)):Math.min(y,endY);
+    const maxBottom=cards.length?Math.max(...cards.map(c=>c.top+height)):Math.max(y,endY);
+    const nextOuter=(start,step)=>{
+      let val=start;
+      for(let k=0;k<=overlappingTaken.length*2;k++,val+=step){
+        if(isUnblocked(val))return val;
+      }
+      return null;
+    };
+    const aboveOuter=nextOuter(minTop-outerClearance,-wireClearance);
+    const belowOuter=nextOuter(maxBottom+outerClearance,wireClearance);
+    if(aboveOuter!==null)valid.push(aboveOuter);
+    if(belowOuter!==null)valid.push(belowOuter);
     const crossings=val=>overlappingTaken.reduce((count,other)=>count+((y-other.y)*(val-other.y)<0||(endY-other.y)*(val-other.y)<0?1:0),0);
     const score=val=>crossings(val)*10000+Math.abs(val-y)+Math.abs(val-endY);
     valid.sort((a,b)=>score(a)-score(b)||Math.abs(a-y)-Math.abs(b-y));

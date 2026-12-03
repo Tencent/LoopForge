@@ -577,6 +577,7 @@ test('running node activity keeps its DOM and motion across streamed text update
     'node-1': { status: 'succeeded' }, 'node-2': { status: 'running' },
   } } }, 'run');
   assertInspectorMotion(app, false, 'selected completed node while another node runs');
+  assert.equal(app.document.querySelector('#runDetail [data-run-node="node-2"]').classList.contains('is-running'), true, 'non-selected running node keeps breathing across patchRunLive');
   assert.equal(activity.querySelector('b').textContent, next, 'completed activity remains readable');
 });
 
