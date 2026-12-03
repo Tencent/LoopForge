@@ -93,7 +93,9 @@ test('sandbox form saves Docker limits and privilege and clears them when omitte
   form.elements.name.value = 'Docker sandbox';
   form.elements.environment.value = '{"CI":"1"}';
   form.elements.dockerfileContent.value = 'FROM node:22\nCOPY packages.txt /tmp/\n';
-  form.elements.dockerfileFiles.value = '{"packages.txt":"git"}';
+  form.querySelector('[data-context-add]').click();
+  form.querySelector('[data-context-path]').value = 'packages.txt';
+  form.querySelector('[data-context-content]').value = 'git';
   form.elements.cpuCores.value = '1.25';
   form.elements.memoryMiB.value = '1536';
   form.elements.storageMiB.value = '8192';
@@ -149,6 +151,18 @@ test('sandbox form saves Docker limits and privilege and clears them when omitte
   assert.equal(cleared.memoryMiB, undefined);
   assert.equal(cleared.storageMiB, undefined);
 
+  assert.equal(form.elements.dependencyCache.disabled, true, 'a read-only root cannot use the cache');
+  form.elements.readOnlyRootFS.click();
+  assert.equal(form.elements.dependencyCache.disabled, false);
+  form.elements.dependencyCache.click();
+  form.requestSubmit();
+  await settle(2);
+  const cached = app.router.calls.filter((c) => c.path === '/api/sandboxes' && c.method === 'PUT').at(-1).body;
+  assert.equal(cached.dependencyCache, true);
+  form.elements.privileged.click();
+  assert.equal(form.elements.dependencyCache.checked, false, 'enabling privilege clears the cache');
+  assert.equal(form.elements.dependencyCache.disabled, true);
+
   app.evaluate(`state.selectedAsset='__new__';state.assetDetailKey='';renderAssets()`);
   form = app.document.querySelector('#assetForm');
   form.elements.cpuCores.value = '0.001';
@@ -171,6 +185,7 @@ test('sandbox form saves Docker limits and privilege and clears them when omitte
   assert.equal(native.memoryMiB, undefined);
   assert.equal(native.storageMiB, undefined);
   assert.equal(native.privileged, undefined);
+  assert.equal(native.dependencyCache, undefined);
 
   app.evaluate(`
     state.data.sandboxes.push({id:'shared-docker',name:'Shared Docker',projectId:'other-project',shared:true,driver:'docker',privileged:true});
@@ -494,4 +509,37 @@ test('platform roles are read-only for project members and can be copied', async
   app.evaluate(`state.currentUser.isPlatformAdmin=true;openAgentWizard(state.data.agents[0])`);
   await settle();
   assert.equal(app.document.querySelector('#agentSave').hidden, false);
+});
+
+test('role sharing shows the bound project skills and explains withdrawal from both entry points', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.get('/api/agents/rollout', (call) => ({
+    id: 'rollout', projectId: 'project-1', name: 'Rollout', prompt: 'Review',
+    skills: ['pending-skill'], shared: false,
+  }));
+  app.router.get('/api/skills', [{ id: 'pending-skill', projectId: 'project-1', name: '发布检查' }]);
+  app.router.put('/api/agents', (call) => call.body);
+  app.evaluate(`
+    state.data.skills.push({id:'pending-skill',projectId:'project-1',name:'发布检查'});
+    const rollout={id:'rollout',projectId:'project-1',name:'Rollout',prompt:'Review',skills:['pending-skill']};
+    state.data.agents.push(rollout);
+    openAgentWizard(rollout);
+    afConfirm=async options=>{window.__sharingConfirmation=options;return false};
+  `);
+  const sharing = app.document.querySelector('#agentForm .as-role-sharing');
+  assert.match(sharing.querySelector('[data-role-share-skills]').textContent, /将一并共享「发布检查」/);
+  assert.match(sharing.querySelector('[data-role-share-loading]').textContent, /项目对话、个人对话和定时任务.*SKILL\.md/);
+  assert.match(sharing.querySelector('[data-role-share-unshare]').textContent, /技能会继续加载/);
+
+  const skill = app.document.querySelector('#agentForm [name="skills"][value="pending-skill"]');
+  skill.checked = false;
+  skill.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  assert.match(sharing.querySelector('[data-role-share-skills]').textContent, /当前没有绑定本项目技能/);
+
+  await app.evaluate(`toggleShare('agent','rollout')`);
+  const confirm = app.evaluate(`window.__sharingConfirmation.message`);
+  assert.match(confirm, /将一并共享「发布检查」/);
+  assert.match(confirm, /技能会继续加载/);
+  assert.equal(app.router.calls.some((call) => call.method === 'PUT' && call.path === '/api/agents'), false);
 });

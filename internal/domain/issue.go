@@ -103,11 +103,19 @@ type IssueOperation struct {
 	// the channel reports one. Actor stays the platform account the sender is
 	// bound to and the one whose permissions were used. All three are empty
 	// for actions taken on the platform itself.
-	ActorChannel    string `json:"actorChannel,omitempty"`
-	ActorSender     string `json:"actorSender,omitempty"`
-	ActorSenderName string `json:"actorSenderName,omitempty"`
-	Action          string `json:"action"`
-	Detail          string `json:"detail,omitempty"`
+	ActorChannel    string             `json:"actorChannel,omitempty"`
+	ActorSender     string             `json:"actorSender,omitempty"`
+	ActorSenderName string             `json:"actorSenderName,omitempty"`
+	Action          string             `json:"action"`
+	Detail          string             `json:"detail,omitempty"`
+	Changes         []IssueFieldChange `json:"changes,omitempty"`
+}
+
+type IssueFieldChange struct {
+	Field     string `json:"field"`
+	Before    string `json:"before"`
+	After     string `json:"after"`
+	Truncated bool   `json:"truncated,omitempty"`
 }
 
 // AppendOperation records an action and keeps the newest 200 entries.
@@ -383,6 +391,7 @@ type RejectRequest struct {
 	Expected *NodeDecisionExpectation `json:"expected,omitempty"`
 	NodeID   string                   `json:"nodeId"`
 	TargetID string                   `json:"targetId"`
+	EndRun   bool                     `json:"endRun,omitempty"`
 	Reason   string                   `json:"reason"`
 	Context  string                   `json:"context,omitempty"`
 }

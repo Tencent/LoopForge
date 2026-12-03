@@ -78,6 +78,7 @@ func (h *scheduleHandlers) visibleScheduleJobs(r *http.Request, jobs []domain.Sc
 				}
 			}
 			job.LastSessionGone = false
+			job = withScheduleNextRun(job)
 			if job.LastSessionID != "" && job.LastStatus != "running" {
 				sessionIDs = append(sessionIDs, job.LastSessionID)
 			}

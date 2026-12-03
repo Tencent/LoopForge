@@ -238,6 +238,9 @@ func (s *Service) Start(ctx context.Context) {
 // status changed, or a newer attempt/rework has started).
 func waitingNodeStale(run domain.Run, item domain.NotificationDelivery) bool {
 	node := run.Nodes[item.NodeID]
+	if item.EventType == domain.NotificationEventWaitingReminder && !run.AcceptsApproval() {
+		return true
+	}
 	return domain.TerminalRunStatus(run.Status) || node == nil || node.Status != "waiting_approval" || node.Attempt != item.Attempt || node.ReworkCount != item.ReworkCount
 }
 
@@ -267,6 +270,12 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 	if bot.ProjectID != item.ProjectID {
 		return finish("cancelled", "通知项目不匹配")
 	}
+	reminder := item.EventType == domain.NotificationEventWaitingReminder
+	if reminder && item.Origin != domain.NotificationOriginChat &&
+		(bot.Target == nil || bot.Target.ID != item.TargetID || bot.Target.Type != item.TargetType) {
+		return finish("target_unavailable", "当前通知接收会话已变更")
+	}
+	actionableWaiting := reminder || (item.EventType == "waiting" && item.WaitingPolicy != "event")
 	if item.SourceType == "schedule_job" {
 		job, ok := s.Store.ScheduleJob(item.SourceID)
 		if !ok || job.ProjectID != item.ProjectID {
@@ -281,7 +290,7 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 		if !ok {
 			return finish("expired", "运行已删除")
 		}
-		if item.EventType == "waiting" && item.WaitingPolicy != "event" && waitingNodeStale(run, *item) {
+		if actionableWaiting && waitingNodeStale(run, *item) {
 			return finish("expired", "节点已无需人工处理")
 		}
 	}
@@ -316,14 +325,14 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 		content = strings.ReplaceAll(content, "{{url}}", link)
 	}
 	beforeSend := func() error {
-		if item.EventType != "waiting" || item.WaitingPolicy == "event" {
+		if !actionableWaiting && item.Origin != domain.NotificationOriginApproval {
 			return nil
 		}
 		run, ok := s.Store.RunState(item.RunID)
 		if !ok {
 			return errNotificationExpired
 		}
-		if waitingNodeStale(run, *item) {
+		if waitingNodeStale(run, *item) || !botinteraction.ApprovalRecipientCurrent(s.Store, run, *item) {
 			return errNotificationExpired
 		}
 		return nil
@@ -331,7 +340,7 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 	if pushChannel(bot) {
 		return s.processPush(ctx, item, bot, content, beforeSend)
 	}
-	if item.Origin == domain.NotificationOriginChat {
+	if item.Origin == domain.NotificationOriginChat || item.Origin == domain.NotificationOriginApproval {
 		err = s.sendWeComOrigin(ctx, bot, *item, content, beforeSend)
 	} else {
 		err = s.send(ctx, bot, item.TargetID, content, beforeSend, *item)

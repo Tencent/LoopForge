@@ -611,6 +611,14 @@ func (h *assistantHandlers) bindWorkspaceGit(ctx context.Context, s *AgentToolSe
 	}
 	credentials.GitSSHHostKeys = h.repo.GitSSHKeysByHost(s.User.ID)
 	hosts := h.repo.GitHTTPWorkspaceHosts(s.User.ID)
+	for _, host := range h.repo.ProjectGitCredentialWorkspaceHosts(ctx, s.ProjectID, s.User.ID) {
+		if _, configured := hosts[host]; !configured {
+			if hosts == nil {
+				hosts = map[string]string{}
+			}
+			hosts[host] = domain.GitPlatformOther
+		}
+	}
 	if len(hosts) > 0 && s.ExecutionRunnerID != "" {
 		runner, _ := h.repo.Runner(s.ExecutionRunnerID)
 		if !runner.SupportsGitPlainHTTP() {
@@ -750,11 +758,17 @@ func (h *assistantHandlers) testRunnerCLI(ctx context.Context, runnerID, provide
 		UserID: user.ID, ChatOwnerID: user.ID, ChatSessionID: newAssistantSessionID(), ExecutionRunnerID: runnerID,
 		RuntimeMode: domain.AssistantModePlatform, runnerLogin: runnerLogin, transient: true,
 	}
-	_, _, err = runAssistantCLI(ctx, assistantCLIRequest{
+	request := assistantConnectivityRequest(provider, model)
+	request.SessionRoot, request.RemoteBinary, request.RunnerLogin = root, true, runnerLogin
+	request.Execute = h.conversationExecutor(session, root)
+	_, _, err = runAssistantCLI(ctx, request, user, nil)
+	return err
+}
+
+func assistantConnectivityRequest(provider, model string) assistantCLIRequest {
+	return assistantCLIRequest{
 		Executor: provider, Model: model, Prompt: "Respond with OK.",
 		SystemPrompt: "You are a connectivity check. Reply in plain text. Do not use tools.",
-		SessionRoot:  root, ReviewOnly: true, RemoteBinary: true, RunnerLogin: runnerLogin,
-		Execute: h.conversationExecutor(session, root),
-	}, user, nil)
-	return err
+		ReviewOnly:   true,
+	}
 }

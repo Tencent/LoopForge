@@ -166,9 +166,32 @@ func classifyAssistantFailureParts(f domain.AssistantFailure, err error) (domain
 	return c, false
 }
 
+// assistantQuotaWording names an exhausted balance or quota in the
+// provider's own words.
+var assistantQuotaWording = []string{"insufficient_quota", "quota exceeded", "credit balance", "insufficient balance", "insufficient credits", "insufficient account balance", "insufficient_balance", "billing", "额度不足", "余额不足"}
+
+func assistantQuotaExceeded(f domain.AssistantFailure) domain.AssistantFailure {
+	f.Code, f.Phase, f.Message, f.Suggestion = "QUOTA_EXCEEDED", "provider", "模型服务额度不足，无法继续生成", "请检查模型服务的余额或额度。"
+	return f
+}
+
 var assistantModelMissingRe = regexp.MustCompile("(?i)\\bmodel\\s+[`'\"]?[^\\s`'\"]*[`'\"]?\\s*(?:does not exist|not found|is not available)")
 
 func classifyAssistantFailureText(f domain.AssistantFailure, err error, text string) domain.AssistantFailure {
+	var credential assistantCredentialError
+	if errors.As(err, &credential) {
+		f.Code, f.Phase, f.Message = "AUTHENTICATION_FAILED", "provider", credential.Error()
+		f.StatusCode = credential.status
+		f.Suggestion = "请检查所用 CLI 的 API Key 和 Base URL。"
+		if credential.status == http.StatusForbidden {
+			f.Code = "PERMISSION_DENIED"
+			f.Suggestion = "请向模型服务管理员确认该账号的项目和模型授权。"
+		}
+		return f
+	}
+	status := assistantHTTPStatus(text)
+	var credentialFailure assistantCredentialError
+	codeBuddyCredential := errors.As(err, &credentialFailure) && credentialFailure.engine == assistantEngineCodeBuddy
 	message := strings.ToLower(text)
 	has := func(parts ...string) bool {
 		for _, p := range parts {
@@ -179,25 +202,40 @@ func classifyAssistantFailureText(f domain.AssistantFailure, err error, text str
 		return false
 	}
 	switch {
+	case status == http.StatusPaymentRequired:
+		f.Code, f.Phase, f.Message, f.Suggestion = "QUOTA_EXCEEDED", "provider", "模型服务要求付款（HTTP 402）", "请检查模型服务账户的余额和计费状态。"
+		if has("insufficient balance", "insufficient_balance", "余额不足") {
+			f.Message = "模型服务账户余额不足（HTTP 402）"
+		}
 	case has("本机登录态"):
 		f.Code, f.Phase, f.Message, f.Suggestion = "RUNNER_LOGIN_REQUIRED", "setup", "执行机器上的 CLI 本机登录态不可用，请检查执行机器上的 CLI 登录", "请在运行 Runner 的系统账户下检查 CLI 登录，或切换到个人凭证。"
 	case has("执行机器需升级至"):
 		f.Code, f.Phase, f.Message, f.Suggestion = "EXECUTION_MACHINE_UPDATE_REQUIRED", "setup", "执行机器版本过低，请升级 Runner 后重试", "请升级执行机器上的 Runner 后重试。"
-	case has("insufficient_quota", "quota exceeded", "credit balance", "billing", "额度不足", "余额不足"):
-		f.Code, f.Phase, f.Message, f.Suggestion = "QUOTA_EXCEEDED", "provider", "模型服务额度不足，无法继续生成", "请检查模型服务的余额或额度。"
+	case has("执行机器未安装 cli"):
+		// Reported by the runner (internal/runner, internal/runtime) when the
+		// session's CLI is not on that machine; installing it on the platform
+		// server would not help, so this is not CLI_NOT_INSTALLED.
+		f.Code, f.Phase, f.Message, f.Suggestion = "EXECUTION_MACHINE_CLI_MISSING", "setup", "执行机器未安装当前对话所选的 CLI", "请在执行机器上安装该 CLI 并重启 Runner，或切换到这台机器已安装的执行器，或改用其他执行机器。"
+	case has(assistantQuotaWording...):
+		// Quota wording outranks the status it arrives with: OpenAI reports
+		// an exhausted quota as HTTP 429 insufficient_quota.
+		f = assistantQuotaExceeded(f)
 	case has("rate limit", "rate_limit", "too many requests", "http 429", "status 429", "status code 429", "status=429"):
 		f.Code, f.Phase, f.Message, f.Suggestion = "RATE_LIMITED", "provider", "模型服务请求过于频繁（429）", "请稍后再试，或检查模型服务的限流配置。"
-	case errors.Is(err, errAssistantCredentialRejected), has("unauthorized", "invalid api key", "invalid_api_key", "invalid token", "api key expired", "invalid credential", "http 401", "status 401", "status code 401", "status=401", "authentication_error"):
-		f.Code, f.Phase, f.Message, f.Suggestion = "AUTHENTICATION_FAILED", "provider", "模型服务凭据无效或已过期，请检查个人配置后重试", "请检查所用 CLI 的 API Key 和 Base URL。"
-		var credential assistantCredentialError
-		if errors.As(err, &credential) {
-			f.Message = credential.Error()
+	case status == http.StatusForbidden:
+		f.Code, f.Phase, f.Message, f.Suggestion = "PERMISSION_DENIED", "provider", "模型服务拒绝访问（HTTP 403）", "请检查 API Key 的权限及模型访问范围。"
+		if codeBuddyCredential {
+			f.Message = credentialFailure.Error()
 		}
-		if err == errAssistantCredentialRejected {
+	case errors.Is(err, errAssistantCredentialRejected), status == http.StatusUnauthorized, has("unauthorized", "invalid api key", "invalid_api_key", "invalid token", "api key expired", "invalid credential", "authentication_error"):
+		f.Code, f.Phase, f.Message, f.Suggestion = "AUTHENTICATION_FAILED", "provider", "模型服务凭据无效或已过期，请检查个人配置后重试", "请检查所用 CLI 的 API Key 和 Base URL。"
+		if err == errAssistantCredentialRejected || codeBuddyCredential {
 			f.Message = err.Error()
 		}
-	case has("forbidden", "http 403", "status 403", "status code 403", "status=403"):
-		f.Code, f.Phase, f.Message, f.Suggestion = "PERMISSION_DENIED", "provider", "模型服务拒绝访问（403）", "请检查 API Key 的权限及模型访问范围。"
+	case has("payment required"):
+		f = assistantQuotaExceeded(f)
+	case has("forbidden"):
+		f.Code, f.Phase, f.Message, f.Suggestion = "PERMISSION_DENIED", "provider", "模型服务拒绝访问", "请检查 API Key 的权限及模型访问范围。"
 	case has("context_length", "context window", "maximum context", "prompt is too long", "too many tokens"):
 		f.Code, f.Phase, f.Message, f.Suggestion = "CONTEXT_LIMIT_EXCEEDED", "provider", "对话内容超过模型的上下文上限", "请缩短输入、开启新对话，或使用上下文更大的模型。"
 	case has("model_not_found", "model not found", "unknown model", "model does not exist") || assistantModelMissingRe.MatchString(text):
@@ -217,6 +255,9 @@ func classifyAssistantFailureText(f domain.AssistantFailure, err error, text str
 		case errors.As(err, &exit), has("exit status"):
 			f.Code, f.Message = "CLI_EXIT_NONZERO", "CLI 异常退出，未完成本轮回复"
 		}
+	}
+	if f.Phase == "provider" && status >= 400 && status <= 599 {
+		f.StatusCode = status
 	}
 	return f
 }

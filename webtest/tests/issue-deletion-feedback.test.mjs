@@ -32,7 +32,8 @@ test('closed issue with active work shows the reason and links to the active run
   assert.equal(app.document.getElementById(deletion.getAttribute('aria-describedby')).textContent, reason);
   assert.match(menu.textContent, /重新打开/);
   assert.match(menu.textContent, /查看相关运行/);
-  assert.equal(app.document.activeElement, menu.querySelector('[data-action="edit"]'));
+  assert.equal(menu.querySelector('[data-action="edit"]'), null);
+  assert.equal(app.document.activeElement, menu.querySelector('[data-action="reopen"]'));
   app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'End', bubbles: true }));
   assert.equal(app.document.activeElement, menu.querySelector('[data-issue-deletion-context]'));
   menu.querySelector('[data-issue-deletion-context]').click();

@@ -43,7 +43,9 @@ test('grouped design keeps personal/project and owner filters, with all metrics 
   assert.ok(app.document.querySelector('[data-obs-card="human"]'));
   assert.deepEqual([...app.document.querySelectorAll('#obsBody [data-obs-card]')].map(el=>el.dataset.obsCard),['summary','vibe','human','cost']);
   assert.equal(app.document.querySelectorAll('#obsBody .obs-kpi').length,9);
-  assert.equal(app.document.querySelectorAll('#obsBody .obs-kpi-foot, #obsBody .obs-info, #obsBody .obs-card-heading p').length,0);
+  assert.equal(app.document.querySelectorAll('#obsBody .obs-kpi-foot, #obsBody .obs-info').length,0);
+  assert.match(app.document.querySelector('[data-obs-card="summary"] .obs-card-heading p').textContent,/累计/);
+  assert.ok(app.document.querySelector('[data-obs-jump="traces"]'));
   assert.equal(stat(app,'delivered'),'1');assert.equal(stat(app,'sop-success'),'100%');
   assert.equal(app.evaluate(`obsTokenRows('members').length`),1);
   const project=app.document.querySelector('[data-obs-scope="project"]');project.click();await settle(8);
@@ -234,6 +236,47 @@ test('opening delivery while a scope change loads requests the full data for the
   assert.equal(app.evaluate('state.obsAnalyticsFull'),true);
   assert.equal(app.evaluate('state.analytics.delivery.issues'),3);
   assert.ok(app.document.querySelector('[data-obs-card="deliveries"]'),'delivery details render for the new project scope');
+});
+
+test('weekly Run tracing loads full data and separates in-period traces from cumulative node status', async t => {
+  const app=await loadApp({lang:'en'});t.after(app.close);prepare(app);
+  const data=snapshot('7');
+  data.dashboard.deliveredIssues=7;
+  data.dashboard.trend=[{date:'2026-W49',sopRuns:2,succeededRuns:0,awaitingApprovalRuns:1,sopDelivered:2}];
+  data.runTraces=[{runId:'run-current',traceId:'trace-current',createdAt:'2026-12-01T00:00:00Z',status:'waiting',awaitingApproval:true,approvalSteps:['Review changes']},
+    {runId:'run-paused',traceId:'trace-paused',createdAt:'2026-12-01T00:00:00Z',status:'waiting',paused:true},
+    {runId:'run-prior',traceId:'trace-prior',createdAt:'2026-11-24T00:00:00Z',status:'waiting',awaitingApproval:true}];
+  data.nodes=[{key:'review',name:'Review',runs:1,nodeStatuses:{pending:1},startedNodes:0}];
+  data.runTraces[0].tokens=160;
+  data.executors=[{key:'codex',name:'Codex',runs:1,tokens:160,tokenSharePct:62,costUnknownRuns:0}];
+  app.router.get(/^\/api\/analytics\?/,call=>call.url.searchParams.get('scope')==='overview'?{...data,runTraces:[],nodes:[]}:data);
+  await app.evaluate(`state.obsTrendGrain='week';state.obsPeriodKey='2026-W49';refreshObs()`);
+  assert.equal(stat(app,'delivered'),'2');
+  assert.equal(stat(app,'sop-success'),'—');
+  app.document.querySelector('[data-obs-jump="traces"]').click();
+  await settle(8);
+  const detail=app.document.querySelector('#obsDetail');
+  assert.ok(detail);
+  assert.ok(detail.querySelector('tbody [title="trace-current"]'));
+  assert.equal(detail.querySelector('[data-open-run="run-current"] .status').textContent,'Awaiting approval');
+  assert.equal(detail.querySelector('[data-open-run="run-paused"] .status').textContent,'Paused');
+  assert.equal(detail.querySelector('tbody [title="trace-prior"]'),null);
+  assert.ok(app.router.calls.some(call=>call.path==='/api/analytics'&&call.url.searchParams.get('projectId')==='project-1'&&call.url.searchParams.get('grain')==='week'&&!call.url.searchParams.has('scope')));
+  const waiting=app.document.querySelector('[data-obs-jump="waiting"]');
+  assert.equal(waiting.textContent,'1 awaiting approval');
+  waiting.click();
+  await settle(4);
+  assert.deepEqual([...app.document.querySelectorAll('#obsDetail tbody [data-open-run]')].map(row=>row.dataset.openRun),['run-current']);
+  assert.match(app.document.querySelector('#obsDetail tbody').textContent,/Awaiting a decision · Review changes/);
+  assert.equal(app.document.querySelector('#obsDetail tbody button').textContent,'Review pending items');
+  app.document.querySelector('#obsDetail [data-obs-detail="nodes"]').click();
+  assert.match(app.document.querySelector('#obsDetail tbody').textContent,/Not started 1/);
+  assert.match(app.document.querySelector('#obsDetail .obs-dtable-title').textContent,/All time for the current filters/);
+  app.document.querySelector('#obsDetail [data-obs-detail="execution"]').click();
+  const usage=app.document.querySelector('#obsDetail');
+  assert.match(usage.querySelector('tbody').textContent,/In-platform LOOPs\s*160\s*62%/);
+  assert.match(usage.querySelector('tbody').textContent,/Coding in chat\s*100\s*38%/);
+  assert.match(usage.querySelectorAll('tbody')[1].textContent,/Codex\s*1\s*160\s*62%/);
 });
 
 test('dashboard switches retain chart instances, update tooltips and replace click handlers with reduced motion', async t => {

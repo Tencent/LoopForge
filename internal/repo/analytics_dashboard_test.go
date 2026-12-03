@@ -7,6 +7,64 @@ import (
 	"agentflow/internal/domain"
 )
 
+func TestAnalyticsSeparatesAwaitingApprovalFromFailures(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)
+	const projectID = "analytics-approval"
+	for _, sample := range []struct {
+		id        string
+		status    string
+		stepState string
+		message   string
+		paused    bool
+	}{
+		{"waiting", "waiting", "waiting_approval", "awaiting review details", false},
+		{"paused", "waiting", "waiting_approval", "paused before review", true},
+		{"failed", "failed", "failed", "test failed", false},
+	} {
+		if err := s.PutIssue(domain.Issue{ID: sample.id, ProjectID: projectID, Kind: "requirement", Source: "local"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.PutRun(domain.Run{
+			ID: sample.id, Status: sample.status, PauseRequested: sample.paused,
+			WorkflowID: "flow-approval", CreatedAt: at, UpdatedAt: at.Add(time.Minute),
+			ExecutionContext: domain.TelemetryContext{ProjectID: projectID, IssueID: sample.id},
+			WorkflowSnapshot: domain.WorkflowDefinition{Nodes: []domain.WorkflowNode{{ID: "review", Name: "Review changes"}}},
+			Nodes: map[string]*domain.NodeRun{"review": {
+				NodeID: "review", Status: sample.stepState, Error: sample.message, Attempt: 1,
+			}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := s.Analytics(domain.AnalyticsFilter{ProjectID: projectID, Grain: "day", IncludeDashboard: true})
+	if got.Summary.FailedRuns != 1 || got.Dashboard.AwaitingApprovalRuns != 1 ||
+		len(got.Dashboard.Trend) != 1 || got.Dashboard.Trend[0].AwaitingApprovalRuns != 1 {
+		t.Fatalf("unexpected run and approval totals: %+v", got.Dashboard)
+	}
+	if len(got.Failures) != 1 || got.Failures[0].Code != "test failed" {
+		t.Fatalf("unexpected failures: %+v", got.Failures)
+	}
+	for _, trace := range got.RunTraces {
+		if trace.AwaitingApproval != (trace.RunID == "waiting") || trace.Paused != (trace.RunID == "paused") ||
+			(trace.ErrorMessage != "") != (trace.RunID == "failed") {
+			t.Fatalf("unexpected waiting/failure details: %+v", trace)
+		}
+		if trace.AwaitingApproval && (len(trace.ApprovalSteps) != 1 || trace.ApprovalSteps[0] != "Review changes") {
+			t.Fatalf("waiting step missing from trace: %+v", trace)
+		}
+	}
+	for _, delivery := range got.Deliveries {
+		if delivery.AwaitingApproval != (delivery.RunID == "waiting") || delivery.Paused != (delivery.RunID == "paused") {
+			t.Fatalf("unexpected delivery approval status: %+v", delivery)
+		}
+	}
+}
+
 func TestAnalyticsDashboardCohorts(t *testing.T) {
 	s, err := OpenTest()
 	if err != nil {

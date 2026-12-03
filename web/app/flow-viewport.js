@@ -1,11 +1,12 @@
 // Pan/zoom viewport for the flow designer canvas. Node positions stay in
 // logical canvas coordinates; only #canvasStage is transformed.
 const flowViewport=(()=>{
-  const MIN=.25,MAX=2,GRID=18,NODE_W=244,NODE_H=132,PAL_W=256,PAL_MINI=48,MINIMAP_KEY='agentflow.flowMinimap';
+  const MIN=.05,MAX=2,MIN_READABLE=.7,GRID=18,NODE_W=244,NODE_H=132,PAL_W=256,PAL_MINI=48,MINIMAP_KEY='agentflow.flowMinimap';
   const vp={x:40,y:40,zoom:1};
-  let fittedId=null,autoCollapsed=false,animTimer=0,bound=false,onBlankClick=null,minimapRaf=0,drawerFitRaf=0;
+  let fittedId=null,autoCollapsed=false,animTimer=0,bound=false,onBlankClick=null,minimapRaf=0,drawerFitRaf=0,beforeAIDrawer=null;
   const byId=id=>document.getElementById(id);
   const canvas=()=>byId('canvas');
+  const aiDrawerOpen=()=>byId('flowStageWrap')?.classList.contains('ai-open');
   const clamp=z=>Math.min(MAX,Math.max(MIN,z));
 
   function apply(anim){
@@ -22,7 +23,7 @@ const flowViewport=(()=>{
   function toWorld(clientX,clientY){const r=rect();return {x:(clientX-r.left-vp.x)/vp.zoom,y:(clientY-r.top-vp.y)/vp.zoom}}
   function drawerWidth(){
     const wrap=byId('flowStageWrap');if(!wrap||!wrap.classList.contains('has-drawer'))return 0;
-    const open=wrap.querySelector('.fd-drawer.open,.fd-ai-panel:not([hidden])');
+    const open=aiDrawerOpen()?byId('aiOrchestrator'):wrap.querySelector('.fd-drawer.open');
     return open?open.offsetWidth:368;
   }
   // Visible canvas size, minus the drawer that overlays its right edge.
@@ -42,19 +43,36 @@ const flowViewport=(()=>{
     const el=document.querySelector(`#nodes .flow-node[data-id="${CSS.escape(id)}"]`);
     return {w:el?.offsetWidth||NODE_W,h:el?.offsetHeight||NODE_H};
   }
-  function bounds(){
-    const nodes=state.workflow?.nodes||[];
+  function bounds(nodes=state.workflow?.nodes||[]){
     if(!nodes.length)return null;
     let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
     nodes.forEach(n=>{const p=n.position||{x:0,y:0},s=nodeSize(n.id);x0=Math.min(x0,p.x);y0=Math.min(y0,p.y);x1=Math.max(x1,p.x+s.w);y1=Math.max(y1,p.y+s.h+(n.rejectTo?60:0))});
     return {x:x0,y:y0,w:x1-x0,h:y1-y0};
   }
   function fit(opts={}){
-    const smooth=opts.smooth!==false,pad=opts.padding??72,v=visible();
+    const smooth=opts.smooth!==false,v=visible();
     if(!v.w||!v.h)return;
-    const b=bounds();
+    const pad=Math.min(opts.padding??40,v.w*.12,v.h*.12);
+    let b=bounds();
     if(!b){vp.zoom=1;vp.x=40;vp.y=40;apply(smooth);return}
-    vp.zoom=clamp(Math.min(opts.maxZoom??1,(v.w-pad*2)/b.w,(v.h-pad*2)/b.h));
+    const zoomFor=frame=>clamp(Math.min(opts.maxZoom??1,(v.w-pad*2)/frame.w,(v.h-pad*2)/frame.h));
+    vp.zoom=zoomFor(b);
+    if(opts.readable&&vp.zoom<MIN_READABLE){
+      const {nodes,edges=[]}=state.workflow;
+      const targets=new Set(edges.map(edge=>edge.target));
+      const node=nodes.find(n=>n.id===state.selectedNode)||nodes.find(n=>!targets.has(n.id))||nodes[0];
+      const nearby=new Set([node.id]);
+      for(const edge of edges){
+        if(edge.source===node.id)nearby.add(edge.target);
+        if(edge.target===node.id)nearby.add(edge.source);
+      }
+      b=bounds(nodes.filter(n=>nearby.has(n.id)));
+      vp.zoom=zoomFor(b);
+      if(vp.zoom<MIN_READABLE){
+        focusNode(node.id,{smooth});
+        return;
+      }
+    }
     vp.x=(v.w-b.w*vp.zoom)/2-b.x*vp.zoom;
     vp.y=(v.h-b.h*vp.zoom)/2-b.y*vp.zoom;
     apply(smooth);
@@ -66,16 +84,35 @@ const flowViewport=(()=>{
       drawerFitRaf=0;
       fit({smooth:false});
       // The palette can change width when the drawer opens or closes.
-      if(palette?.getAnimations().some(a=>a.transitionProperty==='width'&&a.playState==='running')){
+      if(palette?.getAnimations?.().some(a=>a.transitionProperty==='width'&&a.playState==='running')){
         drawerFitRaf=requestAnimationFrame(update);
       }
     };
     drawerFitRaf=requestAnimationFrame(update);
   }
+  function saveBeforeAIDrawer(){
+    beforeAIDrawer={id:state.workflow?.id,viewport:{...vp}};
+  }
+  function restoreAfterAIDrawer(){
+    cancelAnimationFrame(drawerFitRaf);
+    drawerFitRaf=0;
+    if(beforeAIDrawer&&beforeAIDrawer.id===state.workflow?.id){
+      Object.assign(vp,beforeAIDrawer.viewport);
+      apply(false);
+    }else fit({smooth:false});
+    beforeAIDrawer=null;
+  }
   function centerOn(x,y,opts={}){
     const v=visible();if(!v.w)return;
     vp.x=v.w/2-x*vp.zoom;vp.y=v.h/2-y*vp.zoom;
     apply(!!opts.smooth);
+  }
+  function focusNode(nodeId,opts={}){
+    const n=state.workflow?.nodes?.find(node=>node.id===nodeId);
+    if(!n)return;
+    const size=nodeSize(nodeId);
+    vp.zoom=Math.max(MIN_READABLE,vp.zoom);
+    centerOn(n.position.x+size.w/2,n.position.y+size.h/2,opts);
   }
   function reset(opts={}){vp.zoom=1;vp.x=40;vp.y=40;apply(!!opts.smooth)}
   // Pans the least distance that brings a node fully into the visible area.
@@ -136,7 +173,10 @@ const flowViewport=(()=>{
   // Called after every canvas render; fits once per opened workflow.
   function afterRender(){
     const id=state.workflow?.id||null,c=canvas();
-    if(id&&id!==fittedId&&c&&c.clientWidth){fittedId=id;requestAnimationFrame(()=>fit({smooth:false}))}
+    if(id&&id!==fittedId&&c?.clientWidth&&c?.clientHeight){
+      fittedId=id;
+      requestAnimationFrame(()=>{if(state.workflow?.id===id)fit({smooth:false,readable:!aiDrawerOpen()})});
+    }
     else renderMinimap();
   }
   function bind(opts={}){
@@ -171,11 +211,16 @@ const flowViewport=(()=>{
       mm.onpointermove=e=>{if(down)go(e)};
       mm.onpointerup=mm.onpointercancel=()=>{down=false};
     }
-    const body=byId('flowBody');
-    if(body&&typeof ResizeObserver==='function')new ResizeObserver(()=>{layoutTight();renderMinimap()}).observe(body);
+    if(typeof ResizeObserver==='function'){
+      new ResizeObserver(()=>{
+        layoutTight();
+        if(aiDrawerOpen())fitAfterDrawerChange();
+        else renderMinimap();
+      }).observe(c);
+    }
     apply();
   }
-  return {toWorld,zoomBy,setZoom,fit,fitAfterDrawerChange,centerOn,reveal,reset,apply,layoutTight,freeSpot,afterRender,bind,paletteToggled,renderMinimap,
+  return {toWorld,zoomBy,setZoom,fit,fitAfterDrawerChange,saveBeforeAIDrawer,restoreAfterAIDrawer,centerOn,focusNode,reveal,reset,apply,layoutTight,freeSpot,afterRender,bind,paletteToggled,renderMinimap,
     get zoom(){return vp.zoom},get x(){return vp.x},get y(){return vp.y},
     _set(next){Object.assign(vp,next)}};
 })();

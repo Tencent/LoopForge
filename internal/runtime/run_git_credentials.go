@@ -51,13 +51,13 @@ func prepareRunGitBinding(ctx context.Context, sandbox Sandbox, command CommandS
 	token := hex.EncodeToString(random[:])
 	base, closeRelay, err := startConversationRelay(ctx, token, func(ctx context.Context, _ string, raw json.RawMessage) (json.RawMessage, error) {
 		var request struct {
-			Method string                          `json:"method"`
-			Params struct{ Protocol, Host string } `json:"params"`
+			Method string                                  `json:"method"`
+			Params struct{ Protocol, Host, Caller string } `json:"params"`
 		}
 		result := gitCredentialReply{}
 		if len(raw) <= 4096 && json.Unmarshal(raw, &request) == nil && request.Method == gitCredentialMethod {
 			if host, ok := gitwork.GitCredentialScope(request.Params.Protocol, request.Params.Host); ok && ctx.Err() == nil {
-				if credential, ok := secrets[host]; ok {
+				if credential, ok := secrets[host]; ok && (!credential.ProjectShared || request.Params.Caller == "git") {
 					result = gitCredentialReply{Username: credential.GitUsername(), Password: credential.Token, Platform: credential.Platform}
 					if !credential.ExpiresAt.IsZero() {
 						result.PasswordExpiryUTC = credential.ExpiresAt.Unix()

@@ -150,3 +150,43 @@ func TestBrowserStreamPushesFramesAndRunsCommands(t *testing.T) {
 		t.Fatalf("outsider control: %+v", msg)
 	}
 }
+
+// 停用 ends a browser stream that was opened before the account was disabled.
+func TestBrowserStreamClosesWhenAccountDisabled(t *testing.T) {
+	old := browserStreamAccountCheck
+	browserStreamAccountCheck = 20 * time.Millisecond
+	defer func() { browserStreamAccountCheck = old }()
+	a, owner, _, _, _ := sharedWorkbenchFixture(t)
+	a.deps.engine = engine.New(a.repo, runtime.NewManager(t.TempDir()))
+	h := &browserHandlers{deps: a.deps}
+	router := gin.New()
+	router.GET("/runs/:id/browser/stream", func(c *gin.Context) {
+		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), requestUserContextKey{}, domainUserToAuth(owner)))
+		h.stream(c)
+	})
+	server := httptest.NewServer(router)
+	defer server.Close()
+	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/runs/shared-run/browser/stream", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	if _, err := a.repo.SetUserDisabled(owner.ID, true, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	_ = ws.SetReadDeadline(time.Now().Add(10 * time.Second))
+	sawReason := false
+	for {
+		kind, raw, err := ws.ReadMessage()
+		if err != nil {
+			break
+		}
+		var msg browserStreamMessage
+		if kind == websocket.TextMessage && json.Unmarshal(raw, &msg) == nil && msg.Type == "error" && msg.Error == accountDisabledMessage {
+			sawReason = true
+		}
+	}
+	if !sawReason {
+		t.Fatal("a disabled account's stream must say why it closed")
+	}
+}

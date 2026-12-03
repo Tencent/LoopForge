@@ -2,10 +2,117 @@ package runtime
 
 import (
 	"encoding/json"
+	"os/exec"
 	"slices"
 	"strconv"
 	"testing"
+
+	"agentflow/internal/domain"
 )
+
+func TestDSHLiveReasoningFrames(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js is required to load the headless plugin")
+	}
+	// Exercise the exact module URL the launcher receives. Leave the final
+	// message pending while checking the first delta and the coalesced tail.
+	script := `
+		import assert from 'node:assert/strict';
+		const { apply } = await import(process.argv[1]);
+		let receive, now = 1000;
+		const events = [];
+		Date.now = () => now;
+		process.stdout.write = line => events.push(JSON.parse(line));
+		apply({ on(name, fn) { assert.equal(name, 'agent/assistant-stream'); receive = fn; } });
+		function chunk(text, origin) {
+			receive({ agent: { id: 'root', session: { header: { origin } } }, frame: {
+				type: 'chunk', attemptId: 'attempt-1', chunk: { type: 'reasoning-delta', index: 0, text }
+			} });
+		}
+		chunk('child', 'subagent');
+		chunk('first');
+		assert.deepEqual(events.map(e => e.text), ['first']);
+		chunk(' + ');
+		now += 100;
+		chunk('next');
+		assert.deepEqual(events.map(e => e.text), ['first', ' + next']);
+		chunk(' tail');
+  await new Promise(r => setTimeout(r, 150));
+  assert.deepEqual(events.map(e => e.text), ['first', ' + next', ' tail']);
+		receive({agent: { id: 'root', session: { header: {} } }, frame: {
+			type: 'chunk', chunk: { type: 'block-end' }
+		}});
+		assert.deepEqual(events.map(e => e.text), ['first', ' + next', ' tail']);
+		assert.ok(events.every(e => e.type === 'thinking_delta' && e.sessionId === 'root' && e.block === 'attempt-1/0'));
+	`
+	if output, err := exec.Command(node, "--input-type=module", "-e", script, dshReasoningModuleURL).CombinedOutput(); err != nil {
+		t.Fatalf("reasoning plugin: %s (%v)", output, err)
+	}
+}
+
+// An incomplete request can stream reasoning before dsh automatically retries.
+func TestDSHReasoningMarksOnlyUncommittedAttempts(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js is required to load the headless plugin")
+	}
+	script := `
+  import assert from 'node:assert/strict';
+  const { apply } = await import(process.argv[1]);
+  const root = { id: 'root', session: { header: {} } };
+  const child = { id: 'child', session: { header: { origin: 'subagent' } } };
+  const events = [];
+  let receive;
+  process.stdout.write = line => events.push(JSON.parse(line));
+  apply({ on(_name, fn) { receive = fn; } });
+  const chunk = (attemptId, text) => receive({ agent: root, frame: {type: 'chunk', attemptId, chunk: {type: 'reasoning-delta', index: 0, text}} });
+  const end = (agent, attemptId, outcome) => receive({ agent, frame: {type: 'end', attemptId, outcome} });
+  const incomplete = {kind: 'committed', eventType: 'assistant/attempt'};
+  const complete = {kind: 'committed', eventType: 'assistant/message'};
+  end(root, 'empty', incomplete);
+  chunk('first', 'first part');
+  chunk('first', ' pending');
+  end(child, 'first', incomplete);
+  end(root, 'first', incomplete);
+  end(root, 'first', incomplete);
+  chunk('second', 'successful');
+  end(root, 'second', complete);
+  chunk('third', 'abandoned');
+  end(root, 'third', {kind: 'abandoned'});
+  const text = key => events.filter(e => e.block === key + '/0').map(e => e.text).join('');
+  assert.match(text('first'), /^first part pending[\s\S]*此尝试未完成/);
+  assert.equal(text('second'), 'successful');
+  assert.match(text('third'), /^abandoned[\s\S]*此尝试未完成/);
+  assert.equal(events.filter(e => e.text.includes('此尝试未完成')).length, 2);
+  assert.ok(events.every(e => e.type === 'thinking_delta' && e.sessionId === 'root'));
+ `
+	if output, err := exec.Command(node, "--input-type=module", "-e", script, dshReasoningModuleURL).CombinedOutput(); err != nil {
+		t.Fatalf("reasoning after an interrupted request: %s (%v)", output, err)
+	}
+}
+
+func TestDSHLoopEmitsLiveReasoning(t *testing.T) {
+	var reasoning []string
+	observer := NewProtocolObserver(domain.ExecutorDefinition{Kind: AgentCLIDeepSeek, Protocol: "stream-json"}, func(event domain.TelemetryEvent) {
+		if event.Name == "agent.reasoning" {
+			reasoning = append(reasoning, event.Message)
+		}
+	})
+	send := func(raw string) { observer.Handle(domain.TelemetryEvent{Name: "process.stdout", Message: raw}) }
+	send(`{"type":"session","sessionId":"root"}`)
+	send(`{"type":"thinking_delta","sessionId":"child","block":"c/0","text":"unrelated"}`)
+	send(`{"type":"thinking_delta","sessionId":"root","block":"a/0","text":"first"}`)
+	if !slices.Equal(reasoning, []string{"first"}) {
+		t.Fatalf("reasoning before the step completed: %q", reasoning)
+	}
+	send(`{"type":"thinking_delta","sessionId":"root","block":"a/0","text":" tail"}`)
+	send(`{"type":"thinking","text":"first tail"}`)
+	send(`{"type":"final","text":"done","reason":{"kind":"completed"}}`)
+	if !slices.Equal(reasoning, []string{"first", " tail"}) || observer.VisibleOutput() != "done" {
+		t.Fatalf("reasoning %q, output %q", reasoning, observer.VisibleOutput())
+	}
+}
 
 func TestAgentCLITranslatorDeepSeekFlushesHeldTruncatedText(t *testing.T) {
 	// kinds 把翻译出的事件压成 "块类型:文本" 序列，便于断言顺序。

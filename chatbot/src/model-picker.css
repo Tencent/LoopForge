@@ -130,6 +130,33 @@
   opacity: 1;
 }
 
+.model-credential-footer {
+  flex: none;
+  padding: 8px 7px 3px;
+  border-top: 1px solid var(--model-menu-line);
+  font-size: 12px;
+}
+
+.model-credential-footer p {
+  color: var(--model-menu-secondary);
+  margin: 0 0 4px;
+}
+
+.model-credential-footer button {
+  color: var(--model-menu-ink);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  padding: 4px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.model-credential-footer button:is(:hover,:focus-visible) {
+  background: var(--model-menu-hover);
+}
+
 .grasp-model-search input {
   flex: 1;
   width: 100%;
