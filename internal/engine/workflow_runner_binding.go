@@ -144,6 +144,10 @@ func (e *Engine) validateRunnerBindingWith(wf domain.WorkflowDefinition, roles r
 	if !ok || len(runner.Runtimes) == 0 {
 		return nil
 	}
+	// Saved LOOPs omit the preview step that runs add, so check it as a run would.
+	if attached, err := domain.AttachPreviewBuild(wf); err == nil {
+		wf = attached
+	}
 	roleIDs := make(map[string]map[string]bool)
 	return e.walkWorkflowGraph(wf, func(current domain.WorkflowDefinition, node domain.WorkflowNode) error {
 		if node.Type != "agent" {

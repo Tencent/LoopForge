@@ -81,6 +81,18 @@ func TestCatalogRunnerBindingsRequireEnabledCLI(t *testing.T) {
 	workflow.Nodes[1].ExecutionRunnerID = ""
 	saveWorkflow(&workflow)
 
+	// The preview step is added at run time, so the save checks it too.
+	preview := domain.WorkflowDefinition{
+		ID: "cli-preview", Name: "Preview LOOP", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes:   []domain.WorkflowNode{{ID: "build", Name: "Build", Type: "script", Script: "true", ExecutionRunnerID: codexOnly.ID}},
+		Preview: &domain.PreviewContract{Enabled: true, ExecutorID: "claude"},
+	}
+	if body := put("/api/workflows", preview, http.StatusBadRequest); !strings.Contains(body, "Claude Code") || !strings.Contains(body, "未启用该 CLI") {
+		t.Fatalf("preview CLI missing on the bound machine = %s", body)
+	}
+	preview.Preview.ExecutorID = "codex"
+	saveWorkflow(&preview)
+
 	// Saving the role re-checks the LOOPs that use it.
 	other := domain.WorkflowDefinition{
 		ID: "cli-workflow-2", Name: "Pinned LOOP", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
