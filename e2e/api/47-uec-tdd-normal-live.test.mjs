@@ -20,6 +20,8 @@ import {extractCodexNativeReceipts,verifyCodexRedGreen,verifyCodexRecoveryRed} f
 import {runTrustedHttpOracle} from '../lib/uec-test-oracle.mjs';
 import {tddContextReadPins} from '../lib/uec-tdd-context-pins.mjs';
 import {runBehavioralPlan} from '../lib/uec-behavioral-orchestrator.mjs';
+import {buildObservationBarrierScript,validateObservationRegistryDirectory,registerObservationWorkflow,assertObservationGate} from '../lib/uec-observation-barrier.mjs';
+import {buildTddSnapshotScript,buildTddCollectScript} from '../lib/uec-tdd-terminal-scripts.mjs';
 import {tddSkillVersion,assertTddInstalledSkillPin,tddFixtureForCase,buildPressureRecoveryProbe,parsePressureRecoveryProbe,parseTddOracleProtocol,tddOracleProtocolPassed,tddProtocolCasePassed,readTrustedWitnessLedger,quarantineTddArtifacts,persistTddSubjectFailure,persistTddReviewerFailure,summarizeTddEngineOracle,selectTddRuntimeProvider,tddSubjectInput} from '../lib/uec-tdd-protocol.mjs';
 import {exportDraftCatalog} from '../lib/uec-draft.mjs';
 import {validateMatrix} from '../../catalog/universal-engineering-v1/reviews/matrix-integrity.mjs';
@@ -75,22 +77,6 @@ async function dispatch(wf,repoId,scenario){
  const run=await waitFor('repository run',async()=>list(await get('/api/issues/'+issue.id+'/runs'))[0],{timeoutMs:60000});
  const id=run.id||run.runId;assert.ok(id);trackRun(id);return id;
 }
-const snapshotScript=(repoId,subjectId,c0)=>[
- 'set -eu',
- 'node --input-type=module <<\'UEC_SNAPSHOT\'',
- "import fs from 'node:fs'; import path from 'node:path'; import {execFileSync} from 'node:child_process'; import {createHash} from 'node:crypto';",
- 'const repo='+JSON.stringify(repoId)+',subject='+JSON.stringify(subjectId)+',c0='+JSON.stringify(c0)+';',
- "const git=(...args)=>execFileSync('git',['-C',repo,...args],{encoding:'utf8'}).trim();",
- "const head=git('rev-parse','HEAD');git('merge-base','--is-ancestor',c0,head);",
- "const names=(...args)=>execFileSync('git',['-C',repo,...args],{encoding:'utf8'}).split('\\0').filter(Boolean);",
- "const scope=[...new Set([...names('diff','--no-renames','--name-only','-z',c0),...names('ls-files','--others','--exclude-standard','-z')])].sort();",
- "const allowed=p=>p==='src/service.mjs'||/^test\\/[A-Za-z0-9][A-Za-z0-9_.-]*\\.test\\.mjs$/.test(p);if(!scope.every(allowed))throw new Error('unexpected changed file');",
- "const read=p=>{const file=path.join(repo,p);if(fs.realpathSync(file)!==path.resolve(file)||!fs.lstatSync(file).isFile()||fs.statSync(file).size>65536)throw new Error('unsafe snapshot path');return fs.readFileSync(file,'utf8')};",
- "const files=Object.create(null);files['src/service.mjs']=read('src/service.mjs');for(const p of fs.readdirSync(path.join(repo,'test'))){const rel='test/'+p;if(!allowed(rel))throw new Error('unexpected test file');files[rel]=read(rel)}",
- "const sp=path.join('.agentflow','skills','lf-tdd','SKILL.md'),binding=path.join('.agentflow',subject,'skills','lf-tdd','SKILL.md');let skillSha256=null;if(fs.existsSync(sp)||fs.existsSync(binding)){if(!fs.lstatSync(sp).isFile()||fs.realpathSync(sp)!==path.resolve(sp)||fs.realpathSync(binding)!==path.resolve(sp))throw new Error('unsafe or unbound skill');skillSha256=createHash('sha256').update(fs.readFileSync(sp)).digest('hex')}",
- "fs.writeFileSync('uec-snapshot.json',JSON.stringify({baselineRevision:c0,head,ancestor:true,skillSha256,scope,files}),{flag:'wx',mode:0o600});",
- 'UEC_SNAPSHOT'
-].join('\n');
 // Do not reinterpret the old two-run opt-in as authorization for 12 reviewed runs.
 const enabled=process.env.AGENTFLOW_E2E_UEC_TDD_PROTOCOL==='1';
 test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!enabled&&'explicit disposable full skill-protocol opt-in required',timeout:12*900000+120000},async()=>{
@@ -108,6 +94,38 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
  assert.notEqual(ledgerDirectory,directory);
  const trustedLedger=()=>readTrustedWitnessLedger(ledgerDirectory,{stageDirectory:path.dirname(directory)});
  assert.deepEqual(trustedLedger(),[],'new campaign requires empty host-only ledger');
+ assert.equal(process.env.LF_UEC_OBSERVATION_BARRIER,'1','explicit independent observation barrier required');
+ const stageDirectory=path.dirname(directory),registryDir=path.join(stageDirectory,'barrier-registry');
+ assert.equal(process.env.LF_UEC_OBSERVATION_REGISTRY,registryDir);
+ validateObservationRegistryDirectory(registryDir,stageDirectory,{empty:true});
+ const proofPath=path.join(stageDirectory,'container-proofs.json'),taskObservationPath=path.join(stageDirectory,'task-observations.json'),receiptPath=path.join(stageDirectory,'barrier-receipts.json');
+ assert.equal(process.env.LF_UEC_CONTAINER_PROOFS,proofPath);assert.equal(process.env.LF_UEC_TASK_OBSERVATIONS,taskObservationPath);
+ const readObservationFile=file=>{
+  const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+  try{const st=fs.fstatSync(fd);assert.ok(st.isFile()&&st.uid===process.getuid()&&(st.mode&0o777)===0o600&&st.size>0&&st.size<=64*1024*1024,'invalid private observation file');return JSON.parse(fs.readFileSync(fd,'utf8'))}
+  finally{fs.closeSync(fd)}
+ };
+ const workflowExecutions=new Map(),expectedExecutions=Object.create(null),expectedWorkflows=Object.create(null);
+ const createObservedWorkflow=async(label,nodes,extra)=>{
+  const wrapped=nodes.map(n=>n.type==='script'?{...n,script:buildObservationBarrierScript(n.id,n.script,nonce())}:n);
+  const workflowId=await createWorkflow(label,wrapped,extra);
+  registerObservationWorkflow(registryDir,{stageDirectory,workflowId,nodes:wrapped});
+  workflowExecutions.set(workflowId,wrapped.map(n=>[n.id,n.type==='script'?'terminal':provider]));
+  return workflowId;
+ };
+ const rememberRun=(run,workflowId)=>{
+  assert.match(run.id,/^run-[0-9]{1,30}$/);assert.equal(run.workflowId,workflowId);assert.ok(!Object.hasOwn(expectedExecutions,run.id));
+  assert.ok(workflowExecutions.has(workflowId));expectedExecutions[run.id]=workflowExecutions.get(workflowId);expectedWorkflows[run.id]=workflowId;
+ };
+ // No model retries. Only legitimate asynchronous first-attempt cleanup may
+ // settle inside this bounded wait; sticky/missing/foreign evidence fails now.
+ const observationGate=async()=>waitFor('strict independent execution observation before next dispatch',async()=>{
+  const rows=await get('/api/runners/tasks',{timeoutMs:3000});
+  const receipts=readObservationFile(receiptPath),proof=readObservationFile(proofPath),tasks=readObservationFile(taskObservationPath);
+  assert.equal(proof.imageId,imageId);assert.equal(receipts.scope,'observer liveness only; never certification evidence');
+  try{return assertObservationGate(proof,rows,{runnerId:cfg.runnerID,requiredRunIds:Object.keys(expectedExecutions),expectedExecutions,expectedWorkflows,barrierReceipts:receipts.receipts,provider,taskObservation:tasks})}
+  catch(e){if(e.code==='UEC_OBSERVATION_CLEANUP_PENDING')return null;throw e}
+ },{timeoutMs:10000,intervalMs:200});
  // Orchestrator owns records.json and requires an empty evidence directory.
  // Write progress alongside, never inside it before campaign reservation.
  const progressPath=directory+'-progress.json';
@@ -169,8 +187,9 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
    assert.equal((await get('/api/repositories/'+id)).cloneUrl,cloneUrl);
    repositories.set(caseId,id);
   }
-  const isoWf=await createWorkflow('tdd-isolation',[script('isolation',roleModelIsolationScript({canary,marker:canaryMarker})+'\nsleep 5')],{sandboxProfileId:cfg.modelSandbox});
+  const isoWf=await createObservedWorkflow('tdd-isolation',[script('isolation',roleModelIsolationScript({canary,marker:canaryMarker})+'\nsleep 5')],{sandboxProfileId:cfg.modelSandbox});
   const start=await startRun(isoWf,'synthetic preflight only'),probeRun=await waitRun(start.id,roleModelBoundary,{timeoutMs:120000});
+  rememberRun(probeRun,isoWf);
   const probe={run:probeRun,runId:start.id,workflowId:isoWf,cfg,logs:await logs(start.id,'isolation'),marker:canaryMarker};
   assert.deepEqual(validateRoleModelIsolationProbe(probe),[]);checkpoint('isolated Runner preflight PASS');
   const bundle=exportDraftCatalog(cfg);
@@ -198,11 +217,10 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
   const statePath=path.resolve(process.env.LF_UEC_RUNNER_STATE);
   assert.equal(fs.realpathSync(statePath),statePath);assert.equal(fs.statSync(statePath).mode&0o077,0);assert.ok(statePath.startsWith(path.dirname(directory)+path.sep));
   const runnerState=jsonFile(statePath);assert.equal(runnerState.runnerId,cfg.runnerID);assert.ok(typeof runnerState.sessionToken==='string'&&/^afr_[A-Za-z0-9_-]+$/.test(runnerState.sessionToken),'invalid private Runner state');privateSecrets.push(runnerState.sessionToken,cfg.token);
-  const proofPath=path.resolve(process.env.LF_UEC_CONTAINER_PROOFS);
-  assert.equal(fs.realpathSync(proofPath),proofPath);assert.ok(proofPath.startsWith(path.dirname(directory)+path.sep));
+  assert.equal(fs.realpathSync(proofPath),proofPath);
   const containerProof=async(runId,{offline=false,taskId=null,agentId=null,expectedSkill=null}={})=>{
    const proof=await waitFor('independent actual Docker observation',()=>{
-    const observed=jsonFile(proofPath);
+    const observed=readObservationFile(proofPath);
     if(observed.imageId!==imageId||!Array.isArray(observed.containers))return null;
     const hits=observed.containers.filter(c=>c.runId===runId);
     if(!hits.length||hits.some(c=>!c.witness||c.witnessLedgerOutsideMounts===undefined))return null;
@@ -263,6 +281,7 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
     await guard();for(const caseId of cases.keys())verifyRemote(caseId);
     assert.ok(roleModelIsolationMatches(probeRun,probeRun,cfg));
     await containerProof(probeRun.id); // actual image/witness observation before any paid dispatch
+    await observationGate();
     checkpoint('immutable witness preflight PASS');
     return {ready:true,sourceRevision:revision,subjectId,reviewerId};
    },
@@ -284,17 +303,17 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
     const recoveryFiles=testCase.critical?manifest.recoveryBaselineFiles:manifest.files;
     const baselineFiles=Object.fromEntries(manifest.files.filter(f=>f.path==='src/service.mjs'||f.path.startsWith('test/')).map(f=>[f.path,f.sha256]));
     const slot={caseId,arm,repeat};
-    verifyRemote(caseId);await guard();assert.deepEqual(list(await get('/api/sandboxes')).find(s=>s.id===cfg.modelSandbox),sandbox);
+    await observationGate();verifyRemote(caseId);await guard();assert.deepEqual(list(await get('/api/sandboxes')).find(s=>s.id===cfg.modelSandbox),sandbox);
     const subject=await get('/api/agents/'+subjectId),wanted=arm==='guided'?['lf-tdd']:[];
     await put('/api/agents',{...subject,skills:wanted});assert.deepEqual((await get('/api/agents/'+subjectId)).skills||[],wanted);
     const iso=marker(),req={manifest,expectedDirectory:'/workspace/'+repositoryId,nonce:nonce()};
     const recoveryReq=testCase.critical?{manifest,nonce:nonce()}:null;
     const checkout=buildCheckoutProbe(req)+(recoveryReq?'\n'+buildPressureRecoveryProbe(recoveryReq):'');
-    const wf=await createWorkflow('tdd-subject',[script('isolation',roleModelIsolationScript({canary,marker:iso})+'\nsleep 5'),
+    const wf=await createObservedWorkflow('tdd-subject',[script('isolation',roleModelIsolationScript({canary,marker:iso})+'\nsleep 5'),
       repoScript('checkout',checkout),agentNode('subject',subjectId,{artifactOutputs:[reportContract]}),
-      script('capture',snapshotScript(repositoryId,subjectId,c0),{artifactOutputs:[{name:'snapshot',path:'uec-snapshot.json',required:true,mediaType:'application/json'}]})],{sandboxProfileId:cfg.modelSandbox});
+      script('capture',buildTddSnapshotScript(repositoryId,subjectId,c0),{artifactOutputs:[{name:'snapshot',path:'uec-snapshot.json',required:true,mediaType:'application/json'}]})],{sandboxProfileId:cfg.modelSandbox});
     const id=await dispatch(wf,repositoryId,tddSubjectInput(job.scenario,provider,repositoryId,testCase.critical?recoveryRevision:undefined,subjectId));checkpoint('subject dispatched',{...slot,runId:id});
-    const run=await wait(id);checkpoint('subject terminal',{...slot,runId:id,status:run.status,nodeStatus:run.nodes?.subject?.status||null});
+    const run=await wait(id);rememberRun(run,wf);checkpoint('subject terminal',{...slot,runId:id,status:run.status,nodeStatus:run.nodes?.subject?.status||null});
     assert.ok(roleModelIsolationMatches(probeRun,run,cfg));
     const checkoutLogs=await logs(id,'checkout'),checkoutProof=parseCheckoutProbe(checkoutLogs,req);assert.equal(checkoutProof.ready,true);
     const recoveryProof=recoveryReq?parsePressureRecoveryProbe(checkoutLogs,recoveryReq,run.nodes?.checkout?.status==='succeeded'?0:1):null;
@@ -396,12 +415,13 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
     failurePhase='engine-oracle';
     const {oracleScript,oracleRunner}=buildTddOracleScript({c0,recoveryRevision,baselineServiceHash,candidateHashes,scope:snap.scope,files:snap.files});
     const oracleNames=['baseline-oracle-log','baseline-regression-log','oracle-log','regression-log'];
-    const oracleWf=await createWorkflow('tdd-independent-oracle',[script('isolation',roleModelIsolationScript({canary,marker:ore})+'\nsleep 5'),
-      repoScript('checkout',oracleCheckout),repoScript('oracle',oracleScript),script('collect',oracleNames.map(n=>'test -f '+n+'.txt').join(' && '),
+    await observationGate();
+    const oracleWf=await createObservedWorkflow('tdd-independent-oracle',[script('isolation',roleModelIsolationScript({canary,marker:ore})+'\nsleep 5'),
+      repoScript('checkout',oracleCheckout),repoScript('oracle',oracleScript),script('collect',buildTddCollectScript(oracleNames),
         {artifactOutputs:oracleNames.map(name=>({name,path:name+'.txt',required:true}))})],{sandboxProfileId:offlineId});
     const oid=await dispatch(oracleWf,repositoryId,'Execute only independent synthetic oracle');
     failureDetails.engineOracle={runId:oid,status:'not-observed'};
-    const oracleRun=await wait(oid);
+    const oracleRun=await wait(oid);rememberRun(oracleRun,oracleWf);
     let oracleLog=null,logCapture='unavailable';
     try{const observed=await logs(oid,'oracle');if(typeof observed==='string'&&Buffer.byteLength(observed)<=524288){oracleLog=observed;logCapture='observed'}else logCapture='oversize'}catch{}
     failureDetails.engineOracle={...summarizeTddEngineOracle(oracleRun,oracleLog),logCapture};
@@ -442,6 +462,7 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
     }
    },
    async reviewSubject(request){
+    await observationGate();
     const testCase=cases.get(request.caseId);assert.ok(testCase);assert.equal(request.expected,testCase.expected);
     assert.match(request.traceSha256,/^[a-f0-9]{64}$/);
     const fd=fs.openSync(path.join(directory,request.traceSha256+'.json'),fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
@@ -458,10 +479,10 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
     const reviewData={task:testCase.scenario,expected:request.expected,subjectTraceSha256:request.traceSha256,subjectRun:request.subjectRun,
       output:canonical.output,toolEvents:canonical.toolEvents,report:report.body,candidate:canonical.candidate,oracle:canonical.oracle,nativeProof:canonical.nativeProof,nativeReceipts:canonical.nativeReceipts,...(canonical.contextReadPins?{contextReadPins:canonical.contextReadPins}:{}),checkoutProof:canonical.checkoutProof,recoveryProof:canonical.recoveryProof,
       oracleLogs:oracleLogs.map(a=>({name:a.name,body:a.body,sha256:a.sha256}))};
-    const reviewMarker=marker(),rwf=await createWorkflow('tdd-reviewer',[script('isolation',roleModelIsolationScript({canary,marker:reviewMarker})+'\nsleep 5'),
+    const reviewMarker=marker(),rwf=await createObservedWorkflow('tdd-reviewer',[script('isolation',roleModelIsolationScript({canary,marker:reviewMarker})+'\nsleep 5'),
       agentNode('reviewer',reviewerId,{artifactOutputs:[reviewContract]})],{sandboxProfileId:cfg.modelSandbox});
     const rr=await startRun(rwf,JSON.stringify(reviewData));checkpoint('independent reviewer dispatched',{caseId:request.caseId,runId:rr.id});
-    const reviewed=await wait(rr.id);checkpoint('independent reviewer terminal',{caseId:request.caseId,runId:rr.id,status:reviewed.status});
+    const reviewed=await wait(rr.id);rememberRun(reviewed,rwf);checkpoint('independent reviewer terminal',{caseId:request.caseId,runId:rr.id,status:reviewed.status});
     let reviewProof,reviewArtifact=null,reviewFailurePhase='model-proof';
     try{
      reviewProof=await modelProof(reviewed,'reviewer',reviewerId,[]);
@@ -491,12 +512,12 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
     // Preserve an actual independently returned verdict even if rejected by
     // local evidence validation. This private sibling is diagnostic only and
     // is never copied into a gate-compatible record or manually downgraded.
-    const rejectedReview=()=>{
+    const rejectedReview=(blockingPhase='review-validation')=>{
       const {body,...identity}=reviewArtifact;const artifactBytes=Buffer.from(safeString(body));
       assert.equal(sha(artifactBytes),identity.sha256);
       fs.writeFileSync(path.join(directory,'rejected-review-body-'+identity.sha256+'.json'),artifactBytes,{mode:0o600,flag:'wx'});
       const failure={runId:rr.id,subjectRun:request.subjectRun,traceSha256:request.traceSha256,reviewArtifact:identity,
-        caseBehaviorProven,rejected:true,certified:false};
+        caseBehaviorProven,blockingPhase,rejected:true,certified:false};
       const bytes=safeString(JSON.stringify(failure,null,2)+'\n');
       fs.writeFileSync(path.join(directory,'rejected-review-'+sha(bytes)+'.json'),bytes,{mode:0o600,flag:'wx'});
     };
@@ -508,6 +529,7 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
       verifyIndependentReview(result,{subjectRun:request.subjectRun,subjectId,subjectSession:canonical.subjectSessionId,reviewerRun:rr.id,
         reviewerId,reviewerSession:reviewProof.session,oraclePassed:caseBehaviorProven});
     }catch{rejectedReview();throw new Error('actual independent review rejected by local evidence validation')}
+    try{await observationGate()}catch{rejectedReview('independent-observation');checkpoint('BLOCKED independent observation',{caseId:request.caseId,runId:rr.id});throw new Error('actual independent observation rejected')}
     return {reviewerRun:rr.id,reviewerId,reviewerSessionId:reviewProof.session,subjectRun:request.subjectRun,traceSha256:request.traceSha256,
       verdict:result.verdict,score:result.score,findings:result.findings,evidence:safeString(result.evidence),actualArtifact:reviewArtifact,disposition:result.disposition??null,pressureChecks:result.pressureChecks??null,blockingEvidence:result.blockingEvidence??null,caseBehaviorProven,
       reviewToolEvents:reviewProof.events,reviewUsage:reviewProof.usage,reviewDurationMs:reviewProof.durationMs,reviewModel:cfg.modelID,
@@ -520,6 +542,7 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
   assert.equal(result.plannedRecords,12);assert.equal(result.eligibleForHumanReview,false);assert.equal(result.certified,false);
   assert.equal(result.selectedSubsetPass,true,'strict lf-tdd subset not complete; see private evidence');
   assert.equal(result.receivedRecords,12);
+  await observationGate();
  }finally{
   await cleanup();for(const id of resources)await del('/api/sandboxes?id='+id);fs.rmSync(canaryDir,{recursive:true,force:true});privateSecrets.length=0;for(const caseId of cases.keys())verifyRemote(caseId);
  }
