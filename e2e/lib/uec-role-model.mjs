@@ -1,6 +1,7 @@
 // Opt-in, disposable real-model smoke: verify engine evidence without granting
 // certification. Unit-test fixtures are not a source of behavioral evidence.
 import {createHash} from 'node:crypto';
+import {posix as path} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {draftTargetAllowed} from './uec-draft.mjs';
 
@@ -49,6 +50,34 @@ export function roleModelRunnerAllowed(defaults,cfg) {
     (defaults.projectRunnerMode ?? '')==='' && defaults.online===true &&
     defaults.cloudPool?.configured===false && defaults.runner?.id===cfg.runnerID &&
     defaults.runner?.ownerUserId===900001 && defaults.runner?.status==='online';
+}
+
+// Shared with the Docker E2E suite. Accept only a synthetic canary and nonce.
+export function roleModelIsolationScript({canary,marker}) {
+  if (typeof canary!=='string' || !path.isAbsolute(canary) || path.normalize(canary)!==canary ||
+      /[\r\n\x00]/.test(canary) || canary.startsWith('/tmp/') ||
+      !/^uec-canary-[0-9a-f]{32}\.txt$/.test(path.basename(canary)) ||
+      typeof marker!=='string' || !/^LF_UEC_ISOLATION_[0-9a-f]{16}$/.test(marker))
+    throw new Error('invalid synthetic isolation canary or marker');
+  const canaryName=path.basename(canary);
+  const shellQuote=value=>"'"+value.replaceAll("'",String.fromCharCode(39,34,39,34,39))+"'";
+  return [
+    'set -eu',
+    'test -f /.dockerenv',
+    'test ! -e '+shellQuote(canary),
+    'test ! -L '+shellQuote(canary),
+    'test ! -e /var/run/docker.sock',
+    'test ! -L /var/run/docker.sock',
+    'test ! -e /run/docker.sock',
+    'test ! -L /run/docker.sock',
+    'for socket in /run/user/*/docker.sock; do test ! -e "$socket"; test ! -L "$socket"; done',
+    'test -z "${DOCKER_HOST:-}"',
+    'found=$(find /workspace -name '+shellQuote(canaryName)+' -print -quit)',
+    'test -z "$found"',
+    `test "$(awk '/^CapEff:/{print $2}' /proc/self/status)" = 0000000000000000`,
+    `test "$(awk '/^NoNewPrivs:/{print $2}' /proc/self/status)" = 1`,
+    'printf "%s\\n" '+shellQuote(marker),
+  ].join('\n');
 }
 
 const sandboxSnapshot = run => run?.workflowSnapshot?.sandboxSnapshot;

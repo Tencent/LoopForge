@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+import {mkdtempSync,writeFileSync,symlinkSync,unlinkSync,rmSync} from 'node:fs';
+import {join} from 'node:path';
 import {test} from 'node:test';
 import * as roleModel from '../lib/uec-role-model.mjs';
 const {roleModelTargetAllowed, validateRoleModelEvidence} = roleModel;
@@ -288,4 +291,44 @@ test('role smoke rejects a probe with no terminal proof even if sandbox and runn
   const data=fixture();
   data.isolation.probe.run.status='failed';
   detects(data,'isolation gate');
+});
+
+test('isolation script uses only a generated canary and nonce, with valid shell syntax',()=>{
+  const canary='/checkout with spaces/uec-canary-0123456789abcdef0123456789abcdef.txt';
+  const marker='LF_UEC_ISOLATION_0123456789abcdef';
+  const body=roleModel.roleModelIsolationScript({canary,marker});
+  assert.match(body,/\.dockerenv/);
+  assert.match(body,/CapEff/);
+  assert.match(body,/NoNewPrivs/);
+  assert.ok(body.includes(canary));
+  if (process.platform!=='win32') assert.equal(spawnSync('sh',['-n'],{input:body}).status,0);
+  for(const invalid of [
+    {canary:'relative/uec-canary-0123456789abcdef0123456789abcdef.txt',marker},
+    {canary:'/some/secret.txt',marker},
+    {canary:'/tmp/uec-canary-0123456789abcdef0123456789abcdef.txt',marker},
+    {canary:'/checkout/../uec-canary-0123456789abcdef0123456789abcdef.txt',marker},
+    {canary,marker:'echo something'},
+  ]) assert.throws(()=>roleModel.roleModelIsolationScript(invalid));
+});
+
+// Execute the actual host-canary guard in a real shell with synthetic data.
+// A failed non-final command in an AND-list does not trigger set -e.
+test('isolation stops immediately for an existing host canary or dangling link',{skip:process.platform==='win32'},()=>{
+  const dir=mkdtempSync(join(process.cwd(),'.uec-test-'));
+  const canary=join(dir,'uec-canary-0123456789abcdef0123456789abcdef.txt');
+  const marker='LF_UEC_ISOLATION_0123456789abcdef';
+  try {
+    const body=roleModel.roleModelIsolationScript({canary,marker});
+    const guard=body.split('\n').filter(line=>line.includes(canary));
+    assert.ok(guard.length>0);
+    const probe=()=>spawnSync('sh',['-c',['set -eu',...guard,'echo '+marker].join('\n')],{encoding:'utf8'});
+    assert.equal(probe().status,0);
+    writeFileSync(canary,'synthetic only');
+    assert.notEqual(probe().status,0);
+    assert.ok(!probe().stdout.includes(marker));
+    unlinkSync(canary);
+    symlinkSync(join(dir,'missing'),canary);
+    assert.notEqual(probe().status,0);
+    assert.ok(!probe().stdout.includes(marker));
+  } finally { rmSync(dir,{recursive:true,force:true}); }
 });

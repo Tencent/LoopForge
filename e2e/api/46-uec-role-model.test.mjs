@@ -14,7 +14,7 @@ import {api, get, put, del, list, cleanup, waitRun, browserSession, tokenOwner} 
 import {cfg} from '../lib/env.mjs';
 import {createWorkflow, script, agentNode, startRun} from '../lib/fixtures.mjs';
 import {exportDraftCatalog} from '../lib/uec-draft.mjs';
-import {roleModelTargetAllowed, roleModelProvider, roleModelProjectAllowed, roleModelCleanupMatches, roleModelBoundary, roleModelEvidenceSummary, validateRoleModelEvidence, roleModelSandboxAllowed, roleModelRunnerAllowed, validateRoleModelIsolationProbe} from '../lib/uec-role-model.mjs';
+import {roleModelTargetAllowed, roleModelProvider, roleModelProjectAllowed, roleModelCleanupMatches, roleModelBoundary, roleModelEvidenceSummary, validateRoleModelEvidence, roleModelSandboxAllowed, roleModelRunnerAllowed, roleModelIsolationScript, validateRoleModelIsolationProbe} from '../lib/uec-role-model.mjs';
 import {validateImportedRoleContracts} from '../../catalog/universal-engineering-v1/reviews/role-contract.mjs';
 import {validateMatrix} from '../../catalog/universal-engineering-v1/reviews/matrix-integrity.mjs';
 const catalogRoot = fileURLToPath(new URL('../../catalog/universal-engineering-v1/', import.meta.url));
@@ -101,20 +101,7 @@ test('Universal Engineering actual role model smoke (not certification)', {
   const canaryName='uec-canary-'+randomBytes(16).toString('hex')+'.txt';
   const canary=path.join(canaryDir,canaryName);
   const nonce=()=> 'LF_UEC_ISOLATION_'+randomBytes(8).toString('hex');
-  const shellQuote=value=>"'"+value.replaceAll("'",String.fromCharCode(39,34,39,34,39))+"'";
-  const isolationScript=marker=>[
-    'set -eu',
-    'test -f /.dockerenv',
-    'test ! -e '+shellQuote(canary)+' && test ! -L '+shellQuote(canary),
-    'test ! -e /var/run/docker.sock && test ! -e /run/docker.sock',
-    'for socket in /run/user/*/docker.sock; do test ! -e "$socket"; done',
-    'test -z "${DOCKER_HOST:-}"',
-    'found=$(find /workspace -name '+shellQuote(canaryName)+' -print -quit)',
-    'test -z "$found"',
-    `test "$(awk '/^CapEff:/{print $2}' /proc/self/status)" = 0000000000000000`,
-    `test "$(awk '/^NoNewPrivs:/{print $2}' /proc/self/status)" = 1`,
-    'printf "%s\\n" '+shellQuote(marker),
-  ].join('\n');
+  const isolationScript=marker=>roleModelIsolationScript({canary,marker});
   const isolationLogs=async id=>(await api('GET',
     '/api/runs/'+encodeURIComponent(id)+'/logs.txt?nodeId=isolation',undefined,{raw:true})).text;
   try {
