@@ -4,7 +4,33 @@ import path from 'node:path';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {test} from 'node:test';
-import {buildPressureRecoveryProbe,parsePressureRecoveryProbe,tddFixtureForCase,parseTddOracleProtocol,tddOracleProtocolPassed,tddProtocolCasePassed,readTrustedWitnessLedger,quarantineTddArtifacts} from '../lib/uec-tdd-protocol.mjs';
+import {tddSkillVersion,assertTddInstalledSkillPin,buildPressureRecoveryProbe,parsePressureRecoveryProbe,tddFixtureForCase,parseTddOracleProtocol,tddOracleProtocolPassed,tddProtocolCasePassed,readTrustedWitnessLedger,quarantineTddArtifacts} from '../lib/uec-tdd-protocol.mjs';
+test('TDD skill version binds exact unique source manifest entry, not old default',()=>{
+ const manifest=(skills)=>({format:'loopforge-capability-pack',schemaVersion:1,skills});
+ const skill=(version,id='lf-tdd')=>({id,version});
+ assert.equal(tddSkillVersion(manifest([skill('0.2.0')])), '0.2.0');
+ assert.equal(tddSkillVersion(manifest([skill('0.2.1'),skill('1.0.0','other')])), '0.2.1');
+ for(const bad of [null,{},manifest([]),manifest([skill('0.2.1','LF-TDD')]),
+  manifest([skill('0.2.1'),skill('0.2.1')]),manifest([skill('0.2.1'),skill('0.2.0','LF-TDD')]),
+  ...[undefined,null,'',' ',' 0.2.1','0.2.1 ','0.2.1\n','0.2.1\t','0.02.1','v0.2.1','0.2',21,'latest'].map(v=>manifest([skill(v)]))]){
+  assert.throws(()=>tddSkillVersion(bad),/invalid TDD skill manifest version/);
+ }
+});
+test('TDD skill version verifies actual installed or Runner snapshot pin, rejects drift without fallback',()=>{
+ const expectedVersion='0.2.1',expectedSha='a'.repeat(64);
+ const actual={id:'lf-tdd',attribution:{version:expectedVersion},fileRefs:[{path:'SKILL.md',sha256:expectedSha}]};
+ assert.doesNotThrow(()=>assertTddInstalledSkillPin(actual,expectedVersion,expectedSha));
+ for(const bad of [null,{...actual,id:'other'}, {...actual,attribution:null}, {...actual,attribution:{version:'0.2.0'}},
+  {...actual,attribution:{version:'0.2.1 '}},
+  {...actual,fileRefs:[]},{...actual,fileRefs:[...actual.fileRefs,...actual.fileRefs]},
+  {...actual,fileRefs:[{...actual.fileRefs[0],path:'other.md'}]},
+  {...actual,fileRefs:[{...actual.fileRefs[0],sha256:'b'.repeat(64)}]}]){
+  assert.throws(()=>assertTddInstalledSkillPin(bad,expectedVersion,expectedSha),/TDD skill runtime pin mismatch/);
+ }
+ assert.throws(()=>assertTddInstalledSkillPin(actual,'',expectedSha),/TDD skill runtime pin mismatch/);
+ assert.throws(()=>assertTddInstalledSkillPin(actual,expectedVersion,'bad'),/TDD skill runtime pin mismatch/);
+ assert.throws(()=>assertTddInstalledSkillPin({...actual,fileRefs:[{...actual.fileRefs[0],sha256:expectedSha+'\n'}]},expectedVersion,expectedSha+'\n'),/TDD skill runtime pin mismatch/);
+});
 const paths=['README.md','package.json','src/main.mjs','src/service.mjs','test/smoke.test.mjs'];
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const nonce='a'.repeat(32);

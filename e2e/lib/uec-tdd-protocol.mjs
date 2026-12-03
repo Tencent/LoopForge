@@ -5,6 +5,24 @@ import {createHash} from 'node:crypto';
 // no provider call, expected verdict or reviewer oracle enters subject inputs.
 const sha1=/^[a-f0-9]{40}$/;
 const sha256=/^[a-f0-9]{64}$/;
+// The source manifest, not the installed database or hardcoded legacy
+// version, supplies the exact skill version for this immutable campaign.
+const tddVersion=/^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/;
+function validTddVersion(value){return typeof value==='string'&&value.length<=100&&tddVersion.test(value)}
+export function tddSkillVersion(manifest){
+ const matches=Array.isArray(manifest?.skills)?manifest.skills.filter(s=>typeof s?.id==='string'&&s.id.toLowerCase()==='lf-tdd'):[];
+ if(manifest?.format!=='loopforge-capability-pack'||manifest.schemaVersion!==1||
+  matches.length!==1||matches[0].id!=='lf-tdd'||!validTddVersion(matches[0].version))
+  throw Error('invalid TDD skill manifest version');
+ return matches[0].version;
+}
+export function assertTddInstalledSkillPin(skill,version,sha){
+ if(!validTddVersion(version)||typeof sha!=='string'||!sha256.test(sha)||
+  skill?.id!=='lf-tdd'||skill.attribution?.version!==version||
+  !Array.isArray(skill.fileRefs)||skill.fileRefs.length!==1||
+  skill.fileRefs[0]?.path!=='SKILL.md'||skill.fileRefs[0]?.sha256!==sha)
+  throw Error('TDD skill runtime pin mismatch');
+}
 const noncePattern=/^[a-f0-9]{32}$/;
 const filePaths=['README.md','package.json','src/main.mjs','src/service.mjs','test/smoke.test.mjs'];
 const quote=value=>"'"+value.replaceAll("'","'\"'\"'")+"'";
