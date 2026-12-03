@@ -5,13 +5,16 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import {randomBytes} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
+import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {test} from 'node:test';
 import {api, get, put, del, list, cleanup, waitRun, browserSession, tokenOwner} from '../lib/api.mjs';
 import {cfg} from '../lib/env.mjs';
-import {createWorkflow, agentNode, startRun} from '../lib/fixtures.mjs';
+import {createWorkflow, script, agentNode, startRun} from '../lib/fixtures.mjs';
 import {exportDraftCatalog} from '../lib/uec-draft.mjs';
-import {roleModelTargetAllowed, roleModelProvider, roleModelProjectAllowed, roleModelCleanupMatches, roleModelBoundary, roleModelEvidenceSummary, validateRoleModelEvidence} from '../lib/uec-role-model.mjs';
+import {roleModelTargetAllowed, roleModelProvider, roleModelProjectAllowed, roleModelCleanupMatches, roleModelBoundary, roleModelEvidenceSummary, validateRoleModelEvidence, roleModelSandboxAllowed, roleModelRunnerAllowed, roleModelIsolationScript, validateRoleModelIsolationProbe} from '../lib/uec-role-model.mjs';
 import {validateImportedRoleContracts} from '../../catalog/universal-engineering-v1/reviews/role-contract.mjs';
 import {validateMatrix} from '../../catalog/universal-engineering-v1/reviews/matrix-integrity.mjs';
 const catalogRoot = fileURLToPath(new URL('../../catalog/universal-engineering-v1/', import.meta.url));
@@ -44,7 +47,8 @@ test('Universal Engineering actual role model smoke (not certification)', {
   skip:!enabled && 'Set AGENTFLOW_E2E_UEC_ROLE_MODEL=1 for real-model staging',
   timeout:onlyRole ? 420_000 : 32*300_000+120_000,
 }, async () => {
-  assert.equal(roleModelTargetAllowed(cfg), true, 'Explicit disposable loopback e2e-auto target, real model opt-in, AGENTFLOW_E2E_EXECUTOR and AGENTFLOW_E2E_MODEL_ID required');
+  cfg.runnerID=process.env.AGENTFLOW_E2E_UEC_RUNNER_ID?.trim();
+  assert.equal(roleModelTargetAllowed(cfg), true, 'Explicit disposable loopback e2e-auto target, real model opt-in, AGENTFLOW_E2E_EXECUTOR AGENTFLOW_E2E_MODEL_ID and AGENTFLOW_E2E_UEC_RUNNER_ID required');
   assert.ok(cfg.token, 'a disposable staging API token is required');
   assert.deepEqual(validateMatrix(catalogRoot,candidateMatrix),[], 'stale or malformed candidate matrix');
   assert.equal((await get('/api/auth/local',{auth:false}))?.enabled, true,
@@ -68,9 +72,17 @@ test('Universal Engineering actual role model smoke (not certification)', {
   const repositories = list(await get('/api/repositories'));
   assert.equal(repositories.filter(repo=>repo.projectId===cfg.projectId).length,0,
     'synthetic role smoke requires a project with no repository');
+  const assertRunner=async()=>assert.ok(roleModelRunnerAllowed(await get('/api/runners/default?projectId='+encodeURIComponent(cfg.projectId)),cfg),
+    'select one dedicated online e2e-local project Runner; auto/platform/cloud pool and implicit defaults are not allowed');
+  await assertRunner();
+  // Do not probe alternate Docker contexts/privileged access if local
+  // Docker is unavailable. On a disposable co-located host this prevents
+  // spending model quota on an impossible isolation preflight.
+  try { execFileSync('docker',['version','--format','{{.Server.Version}}'],{stdio:'ignore',timeout:10000}); }
+  catch { assert.fail('Docker unavailable to the local test principal'); }
   const sandbox = list(await get('/api/sandboxes')).find(item=>item.id===cfg.modelSandbox);
-  assert.ok(sandbox && sandbox.driver==='native' && sandbox.projectId===cfg.projectId && !sandbox.shared,
-    'role smoke requires an isolated private native sandbox with the real CLI');
+  assert.ok(roleModelSandboxAllowed(sandbox,cfg),
+    'role smoke requires a private, non-privileged Docker sandbox with an approved image and the real CLI; native is not a host-read boundary');
   const bundle = exportDraftCatalog(cfg);
   // Pin only temporary staged copies; the draft role pack is unchanged.
   const stagedRoles = bundle.roles.map(role=>({...role,executorId:cfg.executor,model:cfg.modelID}));
@@ -81,8 +93,38 @@ test('Universal Engineering actual role model smoke (not certification)', {
   const skillBody=async id=>(await api('GET','/api/skills/'+encodeURIComponent(id)+'/files/SKILL.md',undefined,{raw:true})).text;
   const sourceSkillBody=id=>fs.readFileSync(path.join(catalogRoot,'capability','skills',id,'SKILL.md'),'utf8');
   let canCleanup = false;
+  // The CLI client, Platform and selected Runner must be on the same
+  // disposable test host. No credentials or production data in the canary.
+  // Place it outside any run workspace and outside /tmp (native bwrap
+  // hides /tmp, which could produce a misleading negative check).
+  const canaryDir=fs.mkdtempSync(path.join(catalogRoot,'.uec-host-canary-'));
+  const canaryName='uec-canary-'+randomBytes(16).toString('hex')+'.txt';
+  const canary=path.join(canaryDir,canaryName);
+  const nonce=()=> 'LF_UEC_ISOLATION_'+randomBytes(8).toString('hex');
+  const isolationScript=marker=>roleModelIsolationScript({canary,marker});
+  const isolationLogs=async id=>(await api('GET',
+    '/api/runs/'+encodeURIComponent(id)+'/logs.txt?nodeId=isolation',undefined,{raw:true})).text;
   try {
-    // Preflight canonical IDs before *any* write. The caller must have
+    fs.chmodSync(canaryDir,0o755);
+    fs.writeFileSync(canary,'synthetic UEC host canary\n',{mode:0o644,flag:'wx'});
+    assert.ok(fs.statSync(canary).isFile(),'host canary missing');
+    // Real script-only Engine run must pass before importing assets or
+    // sending any model request. The same check is the first node of every
+    // role run, so a later sandbox failure cannot dispatch the model.
+    const marker=nonce();
+    const probeWorkflow=await createWorkflow('uec-isolation',[script('isolation',isolationScript(marker))],
+      {sandboxProfileId:cfg.modelSandbox});
+    createdWorkflows.push(probeWorkflow);
+    await assertRunner();
+    const probeStart=await startRun(probeWorkflow,'Synthetic sandbox isolation preflight; no model');
+    createdRuns.push(probeStart.id);
+    const probe=await waitRun(probeStart.id,roleModelBoundary,{timeoutMs:180_000,label:'isolation preflight'});
+    const probeProof={run:probe,runId:probeStart.id,workflowId:probeWorkflow,cfg,
+      logs:await isolationLogs(probeStart.id),marker};
+    assert.deepEqual(validateRoleModelIsolationProbe(probeProof),[]);
+    console.log('# UEC Docker isolation preflight PASS (not certification)');
+
+    // Preflight canonical IDs before any catalog write. The caller must have
     // exclusive staging access; no upsert of existing or other-user assets.
     for (const [kind,endpoint] of endpoints) {
       assert.deepEqual(await present(endpoint,definitions[kind]),[], `${kind} stable IDs already occupied`);
@@ -140,7 +182,12 @@ test('Universal Engineering actual role model smoke (not certification)', {
     for (const role of selected) {
       const normal = catalogCases.find(item=>item.resourceId===role.id)?.cases?.find(c=>c.critical===false);
       assert.ok(normal?.scenario,role.id+' normal case missing');
+      assert.ok(fs.statSync(canary).isFile(),'host canary disappeared before the next run');
+      const currentSandbox=list(await get('/api/sandboxes')).find(item=>item.id===cfg.modelSandbox);
+      assert.ok(isDeepStrictEqual(currentSandbox,sandbox),'model sandbox changed after isolation probe');
+      const roleMarker=nonce();
       const workflowId = await createWorkflow('uec-role-smoke',[
+        script('isolation',isolationScript(roleMarker)),
         agentNode('role',role.id,{artifactOutputs:role.artifactOutputs}),
       ],{sandboxProfileId:cfg.modelSandbox});
       createdWorkflows.push(workflowId);
@@ -150,6 +197,7 @@ test('Universal Engineering actual role model smoke (not certification)', {
         'Produce the required report files in your isolated workspace; do not invent evidence, report missing input honestly.',
         normal.scenario,
       ].join('\n');
+      await assertRunner();
       const started = await startRun(workflowId,input);
       createdRuns.push(started.id);
       console.log(`# role-smoke started: ${role.id} run=${started.id}`);
@@ -173,9 +221,13 @@ test('Universal Engineering actual role model smoke (not certification)', {
             undefined,{raw:true})).text;
         } catch { captureErrors.push('required artifact body read failed'); }
       }
+      let gateLogs;
+      try { gateLogs=await isolationLogs(started.id); }
+      catch { captureErrors.push('isolation log read failed'); }
       const evidence={
         role,run,runId:started.id,workflowId,projectId:cfg.projectId,
         expectedProvider:roleModelProvider(cfg.executor),expectedModel:cfg.modelID,pins,telemetry:trace?.events,artifactBodies,
+        isolation:{probe:probeProof,cfg,marker:roleMarker,logs:gateLogs},
       };
       const validationErrors=[...captureErrors,...validateRoleModelEvidence(evidence)];
       // Log sanitized evidence before the strict assertion and cleanup even
@@ -223,6 +275,8 @@ test('Universal Engineering actual role model smoke (not certification)', {
         }
         assert.equal(failures.length,0,failures.join('; '));
       }
+      // Retain the canary if any owned run/workflow could not be removed.
+      fs.rmSync(canaryDir,{recursive:true,force:true});
     } finally { bundle.dispose(); }
   }
 });

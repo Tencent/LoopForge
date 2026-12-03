@@ -1,5 +1,10 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {randomBytes} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
+import {roleModelIsolationScript,roleModelBoundary} from '../lib/uec-role-model.mjs';
 import {api,get,post,put,del,track,cleanup,ensureProject,waitRun,waitFor} from '../lib/api.mjs';
 import {cfg,uid} from '../lib/env.mjs';
 import {createWorkflow,script,startRun} from '../lib/fixtures.mjs';
@@ -21,6 +26,36 @@ printf 'shared-container' > /tmp/loopforge-e2e-marker`,{artifactOutputs:[{name:'
   const run=await waitRun(id,r=>r.status==='succeeded',{timeoutMs:540_000});
   assert.equal(run.workflowSnapshot.sandboxSnapshot.profile.driver,'docker');
   assert.match((await api('GET',`/api/runs/${id}/logs.txt`,undefined,{raw:true})).text,/DOCKER_VERIFIED/);
+});
+
+test('Docker sandbox: UEC isolation proof accepts clean workspace and rejects remapped canary', {skip:process.env.AGENTFLOW_E2E_DOCKER!=='1',timeout:600_000},async()=>{
+  const sandbox=uid('uec-isolation-sandbox');
+  track('UEC isolation sandbox',()=>del(`/api/sandboxes?id=${sandbox}`));
+  await put('/api/sandboxes',{id:sandbox,projectId:cfg.projectId,name:'UEC synthetic isolation',driver:'docker',dockerfile:{content:'FROM node:22-bookworm-slim\nWORKDIR /workspace\n'}});
+  const canaryDir=fs.mkdtempSync(fileURLToPath(new URL('../.uec-ci-canary-',import.meta.url)));
+  const canaryName='uec-canary-'+randomBytes(16).toString('hex')+'.txt';
+  const canary=path.join(canaryDir,canaryName);
+  try {
+    fs.chmodSync(canaryDir,0o755);
+    fs.writeFileSync(canary,'synthetic UEC host canary\n',{mode:0o644,flag:'wx'});
+    for (const remapped of [false,true]) {
+      const marker='LF_UEC_ISOLATION_'+randomBytes(8).toString('hex');
+      const nodes=remapped?[script('seed','mkdir -p synthetic && touch synthetic/'+canaryName)]:[];
+      nodes.push(script('isolation',roleModelIsolationScript({canary,marker})));
+      const workflow=await createWorkflow('uec-isolation-ci',nodes,{sandboxProfileId:sandbox});
+      const {id}=await startRun(workflow,'Synthetic isolation test; no model');
+      const run=await waitRun(id,roleModelBoundary,{timeoutMs:270_000});
+      assert.equal(run.workflowSnapshot.sandboxSnapshot.profile.driver,'docker');
+      assert.equal(run.status,remapped?'failed':'succeeded');
+      assert.equal(run.nodes.isolation.status,remapped?'failed':'succeeded');
+      if (remapped) assert.equal(run.nodes.seed.status,'succeeded');
+      const logs=(await api('GET',`/api/runs/${id}/logs.txt?nodeId=isolation`,undefined,{raw:true})).text;
+      assert.equal(logs.split(/\r?\n/).includes(marker),!remapped);
+    }
+  } finally {
+    fs.rmSync(canary,{force:true});
+    fs.rmdirSync(canaryDir);
+  }
 });
 
 test('static preview: real builder, archived HTML/assets, session gateway and revocation',{skip:!cfg.model,timeout:600_000},async()=>{
