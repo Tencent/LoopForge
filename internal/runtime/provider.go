@@ -17,6 +17,9 @@ type SandboxRequirements struct {
 	BunFS            bool
 	// RunnerLoginRelay allows Docker Codex account login to reach the host refresh listener.
 	RunnerLoginRelay bool `json:",omitempty"`
+	// SinglePrincipalGitSSH is local-only: only a dedicated per-node sandbox
+	// may expose a signing agent. Never deserialize it from the run snapshot.
+	SinglePrincipalGitSSH bool `json:"-"`
 }
 
 type CLIStateRequirement struct {

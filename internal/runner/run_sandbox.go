@@ -68,6 +68,9 @@ func (d *Daemon) acquireTaskSandbox(ctx context.Context, task domain.RunnerTask)
 	requirements, resources := taskSandboxSpec(task)
 	key, id, shared := runSandboxKey(task, requirements, resources)
 	if !shared || d.cfg.DisableRunSandboxReuse {
+		// Workspace requests have no node ID. Even when reuse is disabled,
+		// a shared run is not a single-principal execution environment.
+		requirements.SinglePrincipalGitSSH = !shared && !sharedRunWorkspace(task.Workspace) && task.RunID != "" && task.NodeID != ""
 		sandbox, err := runtime.OpenRemoteSandbox(ctx, task.ID, d.taskWorkspace(task), task.Sandbox.Profile, requirements, resources)
 		if err != nil {
 			return nil, nil, err

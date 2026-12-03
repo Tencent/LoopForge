@@ -58,6 +58,7 @@ func WithSandboxGit(ctx context.Context, sandbox Sandbox, credentials RunCredent
 		for _, key := range workspaceGitSecretEnvironment {
 			environment[key] = ""
 		}
+		var sshKeys map[string]string
 		if len(git.Args) > 0 {
 			switch git.Args[0] {
 			case "clone", "fetch", "pull", "push", "ls-remote":
@@ -76,16 +77,19 @@ func WithSandboxGit(ctx context.Context, sandbox Sandbox, credentials RunCredent
 					if key == "" {
 						return "", fmt.Errorf("%s: %w", remote, gitwork.ErrSSHKeyRequired)
 					}
-					stop, err := BindGitSSH(ctx, execution, workspace, environment, map[string]string{remote: key})
-					if err != nil {
-						return "", err
-					}
-					defer stop()
-					environment["GIT_ALLOW_PROTOCOL"] = "ssh"
+					sshKeys = map[string]string{remote: key}
 				}
 			}
 		}
 		command = WithCommandEnvironment(command, environment)
+		if len(sshKeys) > 0 {
+			stop, err := BindGitSSH(ctx, execution, workspace, &command, sshKeys)
+			if err != nil {
+				return "", err
+			}
+			defer stop()
+			command.environment["GIT_ALLOW_PROTOCOL"] = "ssh"
+		}
 		if git.Watch != nil {
 			watch := *git.Watch
 			redact := watch.Redact
