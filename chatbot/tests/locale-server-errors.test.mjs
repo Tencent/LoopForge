@@ -95,3 +95,11 @@ test("Grok Runner model-discovery errors localize in Chinese, Vietnamese, and En
     withLocale("en", () => assert.equal(chatServerErrorText(raw), en));
   }
 });
+
+test("Grok ACP workspace gate error is localized only for known platform copy", () => {
+  withLocale("vi", () => {
+    assert.equal(chatServerErrorText("Grok ACP requires a stopped standalone LOOP on the personal Runner"),
+      "Grok ACP yêu cầu LOOP độc lập đã dừng trên Runner cá nhân.");
+    assert.equal(chatServerErrorText("Grok custom diagnostic"), "Grok custom diagnostic");
+  });
+});

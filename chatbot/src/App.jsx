@@ -416,20 +416,20 @@ function RenameSessionDialog({ session, rename, onClose }) {
 
   return (
     <Dialog
-      title="重命名会话"
+      title={chatT("重命名会话","Đổi tên cuộc trò chuyện","Rename conversation")}
       onClose={onClose}
       footer={
         <>
-          <button className="quiet-button" onClick={onClose}>取消</button>
+          <button className="quiet-button" onClick={onClose}>{chatT("取消","Hủy","Cancel")}</button>
           <button className="primary-button" type="submit" form="rename-session" disabled={!title || saving}>
-            {saving ? "保存中…" : "保存"}
+            {saving ? chatT("保存中…","Đang lưu…","Saving…") : chatT("保存","Lưu","Save")}
           </button>
         </>
       }
     >
       <form id="rename-session" onSubmit={save} aria-busy={saving}>
         <label className="field">
-          会话名称
+          {chatT("会话名称","Tên cuộc trò chuyện","Conversation name")}
           <input
             value={value}
             readOnly={saving}
@@ -1598,8 +1598,8 @@ export default function App() {
                 })}
               />
               {waitingApproval ? (
-                <span className="conversation-status-chip" title="等待你批准外部写入">
-                  待审批
+                <span className="conversation-status-chip" title={chatT("等待你批准外部写入","Đang chờ bạn phê duyệt thao tác ghi bên ngoài","Waiting for your approval of an external write")}>
+                  {chatT("待审批","Chờ phê duyệt","Awaiting approval")}
                 </span>
               ) : null}
               <button
@@ -1922,20 +1922,20 @@ export default function App() {
             {sidebarTab === "scheduled" ? (
               <>
                 <div className="sidebar-subbar">
-                  <div className="sidebar-mode-pills" role="group" aria-label="定时会话视图">
+                  <div className="sidebar-mode-pills" role="group" aria-label={chatT("定时会话视图","Chế độ xem cuộc trò chuyện theo lịch","Scheduled conversation view")}>
                     <button
                       type="button"
                       className={scheduledGroupMode === "task" ? "active" : ""}
                       onClick={() => setScheduledGroupMode("task")}
                     >
-                      按任务
+                      {chatT("按任务","Theo tác vụ","By task")}
                     </button>
                     <button
                       type="button"
                       className={scheduledGroupMode === "timeline" ? "active" : ""}
                       onClick={() => setScheduledGroupMode("timeline")}
                     >
-                      按项目
+                      {chatT("按项目","Theo dự án","By project")}
                     </button>
                   </div>
                   <button
@@ -1948,7 +1948,7 @@ export default function App() {
                       })
                     }
                   >
-                    + 新建
+                    {chatT("+ 新建","+ Tạo mới","+ New")}
                   </button>
                 </div>
                 {scheduledGroupMode === "task" ? (
@@ -2236,12 +2236,12 @@ export default function App() {
           </div>
           {sidebarTab === "scheduled" ? (
             <div className="sidebar-bucket-footer">
-              <span>{scheduleJobs.filter((j) => j.skipDispatch && j.enabled).length} 个任务启用中</span>
+              <span>{chatT(`${scheduleJobs.filter((j)=>j.skipDispatch&&j.enabled).length} 个任务启用中`,`${scheduleJobs.filter((j)=>j.skipDispatch&&j.enabled).length} tác vụ đang bật`,`${scheduleJobs.filter((j)=>j.skipDispatch&&j.enabled).length} tasks enabled`)}</span>
               <button
                 type="button"
                 onClick={() => navigate("aiSchedules", { projectId: chat.projectId })}
               >
-                管理定时任务 ↗
+                {chatT("管理定时任务 ↗","Quản lý tác vụ theo lịch ↗","Manage scheduled tasks ↗")}
               </button>
             </div>
           ) : null}
@@ -2251,16 +2251,16 @@ export default function App() {
         className={`conversation-main ${!chat.activeId ? "empty-conversation" : ""}`}
       >
         {isViewingScheduled && activeSessionSummary?.taskId ? (
-          <div className="scheduled-context-banner" role="region" aria-label="定时任务信息">
+          <div className="scheduled-context-banner" role="region" aria-label={chatT("定时任务信息","Thông tin tác vụ theo lịch","Scheduled task information")}>
             <div className="scheduled-context-meta">
               <HarnessIcon name="clock" size={14} />
-              <b>{activeScheduleJob?.name || activeSessionSummary.title || "AI 定时任务"}</b>
+              <b>{activeScheduleJob?.name || activeSessionSummary.title || chatT("AI 定时任务","Tác vụ AI theo lịch","Scheduled AI task")}</b>
               {activeScheduleJob?.cron || activeScheduleJob?.intervalSec ? (
                 <span>
-                  · {activeScheduleJob.cron || `每 ${Math.max(1, Math.round((activeScheduleJob.intervalSec || 3600) / 60))} 分钟`}
+                  · {activeScheduleJob.cron || chatT(`每 ${Math.max(1, Math.round((activeScheduleJob.intervalSec || 3600) / 60))} 分钟`,`Mỗi ${Math.max(1, Math.round((activeScheduleJob.intervalSec || 3600) / 60))} phút`,`Every ${Math.max(1, Math.round((activeScheduleJob.intervalSec || 3600) / 60))} min`)}
                 </span>
               ) : null}
-              {activeScheduleJob?.sessionMode === "fixed" ? <span>· 固定同一会话</span> : null}
+              {activeScheduleJob?.sessionMode === "fixed" ? <span>{chatT("· 固定同一会话","· Dùng cùng cuộc trò chuyện","· Same conversation")}</span> : null}
             </div>
             <div className="scheduled-context-actions">
               <button
@@ -2275,8 +2275,8 @@ export default function App() {
                   motion={runningScheduleId === activeSessionSummary.taskId ? "busy" : "idle"}
                 />
                 {runningScheduleId === activeSessionSummary.taskId || activeScheduleJob?.lastStatus === "running"
-                  ? "执行中…"
-                  : "立即再跑一次"}
+                  ? chatT("执行中…","Đang chạy…","Running…")
+                  : chatT("立即再跑一次","Chạy lại ngay","Run again now")}
               </button>
               <button
                 type="button"
@@ -2289,7 +2289,7 @@ export default function App() {
                   })
                 }
               >
-                任务设置
+                {chatT("任务设置","Cài đặt tác vụ","Task settings")}
               </button>
               <button
                 type="button"
@@ -2302,7 +2302,7 @@ export default function App() {
                   })
                 }
               >
-                执行记录 ↗
+                {chatT("执行记录 ↗","Lịch sử thực thi ↗","Execution history ↗")}
               </button>
             </div>
           </div>

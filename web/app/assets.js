@@ -81,7 +81,7 @@ function renderAssetGrid(){
   const list=$('#assetList');if(!list)return;
   const scope=state[assetScopeKey(state.assetType)];
   const items=assetFilteredItems();
-  const count=$('#assetCount');if(count){if(assetVI())count.setAttribute?.('data-i18n-skip','');else count.removeAttribute?.('data-i18n-skip');count.innerHTML=assetUICopy(`${escapeHTML(lfT(`${scope==='shared'?'共享':'本项目'}${assetKindLabel()}`,scope==='shared'?`Shared ${assetKindLabelEn(true)}`:`${assetKindLabelEn(true).replace(/^./,c=>c.toUpperCase())} in this project`))}<b>${items.length}</b>`,`${scope==='shared'?'Được chia sẻ':'Dự án này'} · ${escapeHTML(assetUILabel(assetKindLabel()))} <b>${items.length}</b>`)};
+  const count=$('#assetCount');if(count){if(assetVI())count.setAttribute?.('data-i18n-skip','');else count.removeAttribute?.('data-i18n-skip');count.innerHTML=assetUICopy(`${escapeHTML(lfT(`${scope==='shared'?'共享':'本项目'}${assetKindLabel()}`,scope==='shared'?`Shared ${assetKindLabelEn(true)}`:`${assetKindLabelEn(true).replace(/^./,c=>c.toUpperCase())} in this project`, `${assetKindLabelVi()} ${scope==='shared'?'được chia sẻ':'trong dự án này'}`))}<b>${items.length}</b>`,`${scope==='shared'?'Được chia sẻ':'Dự án này'} · ${escapeHTML(assetUILabel(assetKindLabel()))} <b>${items.length}</b>`)};
   list.innerHTML=items.map(assetCardHTML).join('')||assetGridEmptyHTML();
   const emptyAction=list.querySelector('[data-empty-new]');
   if($('#newAsset'))$('#newAsset').hidden=scope!=='project'||!!emptyAction;
@@ -231,7 +231,7 @@ function scrollAssetTop(){
 }
 async function confirmAssetLeave(){
   if(!state.selectedAsset||!state.assetDirty||!isProjectSharedAsset(activeViewName()))return true;
-  const ok=await afConfirm({title:lfT('未保存的修改','Unsaved changes'),message:lfT(`当前${assetKindLabel()}有未保存修改，离开将放弃这些修改。继续？`,`This ${assetKindLabelEn()} has unsaved changes. Leaving discards them. Continue?`),confirmText:'放弃并离开',danger:true});
+  const ok=await afConfirm({title:lfT('未保存的修改','Unsaved changes'),message:lfT(`当前${assetKindLabel()}有未保存修改，离开将放弃这些修改。继续？`,`This ${assetKindLabelEn()} has unsaved changes. Leaving discards them. Continue?`, `${assetKindLabelVi()} này có thay đổi chưa lưu. Rời đi sẽ bỏ các thay đổi. Tiếp tục?`),confirmText:'放弃并离开',danger:true});
   if(ok)state.assetDirty=false;
   return ok;
 }
@@ -288,6 +288,8 @@ async function toggleAssetShare(id){
 }
 function assetEmptyHint(){return ({rules:'规则是写给 Agent 的行为约束，例如编码规范、禁止事项。建好后在「角色定义」里绑定到角色。',skills:'技能是 Agent 可按需加载的说明和附加文件，例如某个框架的操作手册。建好后在「角色定义」里绑定到角色。',sandboxes:'沙箱决定 LOOP 节点和对话工作区在什么隔离环境里执行：docker 沙箱自带 Dockerfile，native 沙箱使用执行机器上已安装的工具。建好后在流程设置里选用；也可以直接用「共享」里的现成配置。'})[state.assetType]||''}
 function assetKindLabel(){return ({rules:'规则',skills:'技能',sandboxes:'沙箱'})[state.assetType]||'资产'}
+function assetKindLabelVi(){return ({rules:'Quy tắc',skills:'Kỹ năng',sandboxes:'Sandbox'})[state.assetType]||'Tài sản'}
+function assetRefKindLabelVi(){return state.assetType==='sandboxes'?'LOOP':'vai trò'}
 function assetKindLabelEn(plural=false){return (plural?{rules:'rules',skills:'skills',sandboxes:'sandboxes'}:{rules:'rule',skills:'skill',sandboxes:'sandbox'})[state.assetType]||(plural?'assets':'asset')}
 function assetRefKindLabel(){return ({rules:'角色',skills:'角色',sandboxes:'流程'})[state.assetType]||'引用'}
 function assetRefKindLabelEn(n){return n===1?(state.assetType==='sandboxes'?'LOOP':'role'):(state.assetType==='sandboxes'?'LOOPs':'roles')}
@@ -301,9 +303,9 @@ function assetReferenceNames(a){
 function assetDeleteBlocked(a){
   if(!a?.id)return '无法删除';
   if(state.assetType==='sandboxes'&&a.id==='generic-docker')return `内置沙箱 ${a.id} 不能删除`;
-  if(a.shared)return lfT(`共享状态的${assetKindLabel()}不能删除，请先取消共享`,`A shared ${assetKindLabelEn()} can't be deleted. Stop sharing it first`);
+  if(a.shared)return lfT(`共享状态的${assetKindLabel()}不能删除，请先取消共享`,`A shared ${assetKindLabelEn()} can't be deleted. Stop sharing it first`, `Không thể xóa ${assetKindLabelVi().toLowerCase()} đang chia sẻ. Hãy ngừng chia sẻ trước.`);
   const refs=assetReferenceNames(a);
-  if(refs.length)return lfT(`${assetKindLabel()}仍被 ${refs.length} 个${assetRefKindLabel()}引用（${refs.join('、')}），请先解除引用`,`This ${assetKindLabelEn()} is still used by ${refs.length} ${assetRefKindLabelEn(refs.length)} (${refs.join(', ')}). Remove those references first`);
+  if(refs.length)return lfT(`${assetKindLabel()}仍被 ${refs.length} 个${assetRefKindLabel()}引用（${refs.join('、')}），请先解除引用`,`This ${assetKindLabelEn()} is still used by ${refs.length} ${assetRefKindLabelEn(refs.length)} (${refs.join(', ')}). Remove those references first`, `${assetKindLabelVi()} này vẫn được ${refs.length} ${assetRefKindLabelVi()} tham chiếu (${refs.join(', ')}). Hãy gỡ các tham chiếu trước.`);
   return '';
 }
 async function deleteAsset(id){
@@ -313,13 +315,13 @@ async function deleteAsset(id){
   const blocked=assetDeleteBlocked(item);
   if(blocked)return toast(blocked);
   const label=assetKindLabel();
-  if(!await afConfirm({title:lfT(`删除${label}确认`,`Delete ${assetKindLabelEn()}`),message:lfT(`确认删除${label}「${item.name}」？此操作不可恢复。`,`Delete ${assetKindLabelEn()} "${item.name}"? This can't be undone.`),messageData:true,confirmText:'确认删除',danger:true}))return;
+  if(!await afConfirm({title:lfT(`删除${label}确认`,`Delete ${assetKindLabelEn()}`, `Xóa ${assetKindLabelVi().toLowerCase()}`),message:lfT(`确认删除${label}「${item.name}」？此操作不可恢复。`,`Delete ${assetKindLabelEn()} "${item.name}"? This can't be undone.`, `Xóa ${assetKindLabelVi().toLowerCase()} “${item.name}”? Không thể hoàn tác.`),messageData:true,confirmText:'确认删除',danger:true}))return;
   try{
     await api(`/api/${state.assetType}?id=${encodeURIComponent(id)}`,{method:'DELETE'});
     state.data[state.assetType]=(state.data[state.assetType]||[]).filter(x=>x.id!==id);
     if(state.selectedAsset===id)await closeAssetDetail({force:true});
     else renderAssets();
-    toast(lfT(`${label}已删除`,`${assetKindLabelEn().replace(/^./,c=>c.toUpperCase())} deleted`));
+    toast(lfT(`${label}已删除`,`${assetKindLabelEn().replace(/^./,c=>c.toUpperCase())} deleted`, `Đã xóa ${assetKindLabelVi().toLowerCase()}`));
   }catch(e){toast(e.message||'删除失败')}
 }
 function assetKind(){return assetKindLabel()}
@@ -395,15 +397,15 @@ function sandboxSetupHTML(a){
             <input id="assetSandboxMemory" name="memoryMiB" class="asset-input" type="number" inputmode="numeric" min="6" max="8796093022207" step="1" aria-describedby="assetSandboxResourceHint" value="${escapeHTML(a.memoryMiB||'')}" placeholder="默认不限">
           </div>
           <div>
-            <label for="assetSandboxStorage" class="asset-field-label">${lfT('存储上限（MiB）','Storage limit (MiB)')}</label>
+            <label for="assetSandboxStorage" class="asset-field-label">${lfT('存储上限（MiB）','Storage limit (MiB)', "Giới hạn lưu trữ (MiB)")}</label>
             <input id="assetSandboxStorage" name="storageMiB" class="asset-input" type="number" inputmode="numeric" min="1" max="8796093022207" step="1" aria-describedby="assetSandboxResourceHint" value="${escapeHTML(a.storageMiB||'')}" placeholder="${lfT('默认不限','Unlimited by default')}">
           </div>
         </div>
-        <div id="assetSandboxResourceHint" class="asset-field-hint">${lfT('留空使用执行机器配置。两处都配置上限时，较低值生效。存储上限作用于容器可写层，执行机器不支持时自动跳过。','Leave blank to inherit the execution machine settings. The lower configured limit applies. The storage limit covers the container writable layer and is skipped on unsupported machines.')}</div>
+        <div id="assetSandboxResourceHint" class="asset-field-hint">${lfT('留空使用执行机器配置。两处都配置上限时，较低值生效。存储上限作用于容器可写层，执行机器不支持时自动跳过。','Leave blank to inherit the execution machine settings. The lower configured limit applies. The storage limit covers the container writable layer and is skipped on unsupported machines.', "Để trống để dùng cấu hình máy thực thi. Khi cả hai nơi đều đặt giới hạn, áp dụng giá trị thấp hơn. Giới hạn áp dụng cho lớp ghi của container; tự bỏ qua nếu máy không hỗ trợ.")}</div>
         <div class="asset-switch-row">
-          <label for="assetPrivileged"><b>${lfT('特权模式','Privileged mode')}</b><small>容器可访问宿主机设备，需执行机器开启特权许可。</small></label>
+          <label for="assetPrivileged"><b>${lfT('特权模式','Privileged mode', "Chế độ đặc quyền")}</b><small>容器可访问宿主机设备，需执行机器开启特权许可。</small></label>
           <span class="asset-switch-controls">
-            <button type="button" class="field-help" aria-label="${lfT('特权模式说明','About privileged mode')}" title="${escapeHTML(privilegeHelp)}">?</button>
+            <button type="button" class="field-help" aria-label="${lfT('特权模式说明','About privileged mode', "Giới thiệu chế độ đặc quyền")}" title="${escapeHTML(privilegeHelp)}">?</button>
             <input id="assetPrivileged" name="privileged" type="checkbox" class="asset-switch" role="switch" ${a.privileged?'checked':''}>
           </span>
         </div>

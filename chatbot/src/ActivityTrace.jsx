@@ -363,15 +363,15 @@ export function DeferredActivity({ sessionId, index, activityRef, loadActivity }
     let current = true;
     setError("");
     loadActivity(sessionId, index, activityRef).catch((e) => {
-      if (current) setError(e.message || "执行过程加载失败");
+      if (current) setError(e.message || chatT("执行过程加载失败","Không thể tải quá trình thực thi","Failed to load execution trace"));
     });
     return () => { current = false; };
   }, [sessionId, index, activityRef, loadActivity, attempt]);
   return error ? (
     <p role="alert" className="execution-empty">
-      {error} <button type="button" onClick={() => setAttempt(n => n + 1)}>重试</button>
+      {error} <button type="button" onClick={() => setAttempt(n => n + 1)}>{chatT("重试","Thử lại","Retry")}</button>
     </p>
-  ) : <p role="status" className="execution-empty">正在读取执行过程…</p>;
+  ) : <p role="status" className="execution-empty">{chatT("正在读取执行过程…","Đang tải quá trình thực thi…","Loading execution trace…")}</p>;
 }
 
 export function ReplyTimeline({
@@ -485,7 +485,7 @@ export default function ActivityTrace({
                     motion="idle"
                     aria-hidden="true"
                   />
-                  <span>待审批：{item.summary || "外部写入"}</span>
+                  <span>{chatT("待审批：","Chờ phê duyệt: ","Awaiting approval: ")}{item.summary || chatT("外部写入","Thao tác ghi bên ngoài","External write")}</span>
                 </div>
               ))}
             </>

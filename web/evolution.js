@@ -738,8 +738,8 @@ function evoEffectSummaryHTML(p){
 function evoDetailSection(n,title,body){return `<section class="evo-detail-section"><h3><span>${n}</span>${title}</h3>${body}</section>`}
 function evoDismissButtonHTML(f){
   const queued=(evo.overview?.queue||[]).some(item=>item.findingId===f.id&&item.status==='queued');
-  const reason=queued?lfT('该问题已排入后续改进，请先在改进任务里取消排队','Cancel the queued improvement before dismissing this finding.')
-    :f.status!=='open'?lfT('已进入改进流程或已关闭的问题不能忽略','Findings under improvement or already closed cannot be dismissed.'):'';
+  const reason=queued?lfT('该问题已排入后续改进，请先在改进任务里取消排队','Cancel the queued improvement before dismissing this finding.', "Hãy hủy cải tiến đang xếp hàng trước khi bỏ qua phát hiện này.")
+    :f.status!=='open'?lfT('已进入改进流程或已关闭的问题不能忽略','Findings under improvement or already closed cannot be dismissed.', "Không thể bỏ qua phát hiện đang được cải tiến hoặc đã đóng."):'';
   return `<button type="button" class="kb-btn quiet small" data-evo-dismiss="${escapeHTML(f.id)}"${reason?` disabled title="${escapeHTML(reason)}"`:''}>忽略</button>`;
 }
 function evoProblemHTML(r,p=null){

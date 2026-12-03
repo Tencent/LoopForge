@@ -171,9 +171,9 @@ function runDecisionBlock(run){
 function canDecideRun(run){return !runDecisionBlock(run)}
 function runReadOnlyHTML(run){
   const text={
-    guest:lfT('登录后才能审批或取消这次运行。','Sign in to approve or cancel this run.'),
-    outsider:lfT('你不是该项目的成员，不能审批或取消这次运行。','You are not a member of this project, so you cannot approve or cancel this run.'),
-    viewer:lfT('你是该项目的只读成员，不能审批或取消这次运行。','You are a read-only member of this project, so you cannot approve or cancel this run.'),
+    guest:lfT('登录后才能审批或取消这次运行。','Sign in to approve or cancel this run.', "Đăng nhập để phê duyệt hoặc hủy lượt chạy này."),
+    outsider:lfT('你不是该项目的成员，不能审批或取消这次运行。','You are not a member of this project, so you cannot approve or cancel this run.', "Bạn không phải thành viên dự án nên không thể phê duyệt hoặc hủy lượt chạy này."),
+    viewer:lfT('你是该项目的只读成员，不能审批或取消这次运行。','You are a read-only member of this project, so you cannot approve or cancel this run.', "Bạn là thành viên chỉ đọc nên không thể phê duyệt hoặc hủy lượt chạy này."),
   }[runDecisionBlock(run)]||'';
   return `<div class="human-decision"><div class="human-gate-brief"><div class="callout-section"><strong class="callout-label">只读</strong><p class="callout-text" data-i18n-data>${text}</p></div></div></div>`;
 }
@@ -185,17 +185,17 @@ function waitingSince(run,nodeId){
 }
 function waitingForText(run,nodeId){
   const since=waitingSince(run,nodeId),seconds=since?Math.max(0,Math.floor((Date.now()-new Date(since))/1000)):0;
-  if(seconds<60)return lfT('刚刚进入等待','Just started waiting');
+  if(seconds<60)return lfT('刚刚进入等待','Just started waiting', "Vừa bắt đầu chờ");
   const plural=(n,one,many)=>`${n} ${n===1?one:many}`;
-  if(seconds<3600){const n=Math.floor(seconds/60);return lfT(`已等待 ${n} 分钟`,`Waiting ${n} min`)}
-  if(seconds<86400){const n=Math.floor(seconds/3600);return lfT(`已等待 ${n} 小时`,`Waiting ${plural(n,'hour','hours')}`)}
+  if(seconds<3600){const n=Math.floor(seconds/60);return lfT(`已等待 ${n} 分钟`,`Waiting ${n} min`, `Đã chờ ${n} phút`)}
+  if(seconds<86400){const n=Math.floor(seconds/3600);return lfT(`已等待 ${n} 小时`,`Waiting ${plural(n,'hour','hours')}`, `Đã chờ ${n} giờ`)}
   const n=Math.floor(seconds/86400);
-  return lfT(`已等待 ${n} 天`,`Waiting ${plural(n,'day','days')}`);
+  return lfT(`已等待 ${n} 天`,`Waiting ${plural(n,'day','days')}`, `Đã chờ ${n} ngày`);
 }
 // 卡在 / 暂停于 后面是 LOOP 里用户起的步骤名：整句按语言生成，标 data-i18n-data 防止步骤名被片段翻译。
 function approvalStepMetaHTML(paused,stepName){
   const name=escapeHTML(stepName||lfT('确认','Approval'));
-  return `<span data-i18n-data>${paused?lfT(`暂停于「${name}」`,`Paused at “${name}”`):lfT(`卡在「${name}」`,`Stuck at “${name}”`)}</span>`;
+  return `<span data-i18n-data>${paused?lfT(`暂停于「${name}」`,`Paused at “${name}”`, `Tạm dừng tại “${name}”`):lfT(`卡在「${name}」`,`Stuck at “${name}”`, `Bị kẹt tại “${name}”`)}</span>`;
 }
 function humanDecisionPanelHTML(runId,nodeId,nr,node,nodes,run=cachedRun(runId)){
   if(run?.status==='queued')return '';
@@ -349,13 +349,13 @@ function pausedRunPanelHTML(run){
     :agentPaused?`Agent ưu tiên tiếp tục hội thoại CLI cũ; nếu chưa tạo hội thoại trước khi tạm dừng, Agent sẽ khởi động lại trong không gian làm việc cũ${scriptPaused?'; script giữ nguyên không gian làm việc và chạy lại từ đầu':''}. Thông tin bổ sung chỉ được cung cấp cho Agent.`
     :'Script giữ nguyên không gian làm việc và chạy lại từ đầu; không khôi phục tiến trình đã dừng và không cần thông tin bổ sung. Nếu chạy lại không giải quyết được vấn đề, có thể xác nhận đạt thủ công để tiếp tục các bước sau.') : restored
     ? lfT(`将从「${escapeHTML(restored.name||restored.id)}」重新启动 LOOP，保留已完成的上游结果。已有文件和平台变更不会回退，后续节点将重新检查当前工作区。`,
-        `The LOOP restarts from “${escapeHTML(restored.name||restored.id)}” and keeps the finished upstream results. Existing files and platform changes are not rolled back; later steps re-check the current workspace.`)
+        `The LOOP restarts from “${escapeHTML(restored.name||restored.id)}” and keeps the finished upstream results. Existing files and platform changes are not rolled back; later steps re-check the current workspace.`, `LOOP sẽ khởi động lại từ “${escapeHTML(restored.name||restored.id)}”, giữ kết quả của các bước trước đã hoàn tất. Tệp và thay đổi nền tảng hiện có không được hoàn tác; các bước sau sẽ kiểm tra lại không gian làm việc hiện tại.`)
     : idlePause
     ? lfT('当前没有被打断的步骤。继续后会接着执行尚未完成的节点；如果流程已经走完，运行会正常结束。',
         'No step was interrupted. Resuming continues with the steps that have not finished; if the LOOP already ran to the end, the run just completes.')
     : agentPaused
     ? lfT(`Agent 将优先接续原有 CLI 对话；若暂停前尚未建立会话，则在原工作区重新启动${scriptPaused?'；脚本会保留工作区并从头重新执行':''}。补充信息只会提供给 Agent。`,
-        `The agent resumes its existing CLI conversation when possible; if there was none before the pause, it starts again in the same workspace${scriptPaused?', while scripts keep the workspace and rerun from the start':''}. Extra context is only given to the agent.`)
+        `The agent resumes its existing CLI conversation when possible; if there was none before the pause, it starts again in the same workspace${scriptPaused?', while scripts keep the workspace and rerun from the start':''}. Extra context is only given to the agent.`, `Agent ưu tiên tiếp tục cuộc trò chuyện CLI hiện có; nếu chưa có phiên trước khi tạm dừng, Agent sẽ khởi động lại trong cùng không gian làm việc${scriptPaused?'; tập lệnh giữ nguyên không gian làm việc và chạy lại từ đầu':''}. Thông tin bổ sung chỉ được gửi cho Agent.`)
     : lfT('脚本会保留当前工作区并从头重新执行；不会恢复已终止的进程，也不需要补充信息。如果脚本卡在重跑也解决不了的问题上，也可以手动通过并继续下游。',
         'The script keeps the current workspace and reruns from the start. Killed processes are not restored and no extra context is needed. If it is stuck on something a rerun will not fix, you can also pass it manually and continue downstream.');
   const passButton=pausedScriptNode&&!restored?`<button class="button ghost" data-pass-node="${escapeHTML(run.id)}" data-node="${escapeHTML(pausedScriptNode.id)}" title="将该脚本节点视为通过并继续下游，不重新执行">手动通过，跳过该脚本</button>`:'';

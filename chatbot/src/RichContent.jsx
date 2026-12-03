@@ -447,7 +447,7 @@ const markdownComponents = {
           return (
             <sup
               className="knowledge-cite-sup is-unresolved"
-              title="未匹配到有效知识库证据"
+              title={chatT("未匹配到有效知识库证据","Không tìm thấy bằng chứng tri thức phù hợp","No matching knowledge evidence")}
             >
               ?
             </sup>
@@ -467,7 +467,7 @@ const markdownComponents = {
               className="knowledge-cite-sup"
               data-cite-index={entry.citeIndex}
               title={tooltip || entry.doc.label}
-              aria-label={`引用 [${entry.citeIndex}] ${entry.doc.label}`}
+              aria-label={chatT(`引用 [${entry.citeIndex}] ${entry.doc.label}`,`Trích dẫn [${entry.citeIndex}] ${entry.doc.label}`,`Citation [${entry.citeIndex}] ${entry.doc.label}`)}
               onClick={() => onCitationClick?.(entry.citeIndex)}
             >
               {entry.citeIndex}
@@ -479,7 +479,7 @@ const markdownComponents = {
       return (
         <sup
           className="knowledge-cite-sup is-streaming"
-          title="知识库引用（生成完成后显示文档详情）"
+          title={chatT("知识库引用（生成完成后显示文档详情）","Trích dẫn tri thức (chi tiết hiển thị sau khi tạo xong)","Knowledge citation (details after generation)")}
         >
           {streamNum}
         </sup>
@@ -990,9 +990,9 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
             alt={artifact.name}
           />
         ) : oversized ? (
-          <p className="muted">文件较大，不在页面内预览，可通过右上角下载查看。</p>
+          <p className="muted">{chatT("文件较大，不在页面内预览，可通过右上角下载查看。","Tệp quá lớn để xem trước trên trang. Hãy tải xuống bằng nút ở góc trên bên phải.","File too large to preview. Download it from the top right.")}</p>
         ) : binary ? (
-          <p className="muted">此类型文件可通过右上角下载查看。</p>
+          <p className="muted">{chatT("此类型文件可通过右上角下载查看。","Hãy tải loại tệp này xuống bằng nút ở góc trên bên phải để xem.","Download this file type from the top right to view it.")}</p>
         ) : mode === "source" && canPreview ? (
           <pre className="artifact-source">
             <code>{source}</code>
@@ -1036,8 +1036,8 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
                 summary={artSummary}
                 highlightedIndex={highlightedCite}
                 containerRef={sourcesRef}
-                title="产物引用来源"
-                usedLabel="实际用于产出"
+                title={chatT("产物引用来源","Nguồn trích dẫn của đầu ra","Artifact citations")}
+                usedLabel={chatT("实际用于产出","Đã dùng để tạo đầu ra","Used in artifact")}
               />
             ) : null}
           </>

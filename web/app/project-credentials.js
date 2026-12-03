@@ -461,7 +461,7 @@ function editProjectCredential(host, projectID, item, onClose) {
   if (item) form.querySelector('[data-delete-credential]').onclick = async () => {
     const message = window.lfT(
       `已绑定「${item.name}」的执行在重新选择凭据后才能启动。`,
-      `Runs that use “${item.name}” need a replacement credential before they can start.`,
+      `Runs that use “${item.name}” need a replacement credential before they can start.`, `Các lượt chạy dùng “${item.name}” cần chọn thông tin xác thực thay thế trước khi khởi động.`,
     );
     const confirmed = await afConfirm({ title: '删除凭据？', message, danger: true, confirmText: '删除' });
     if (!confirmed || !form.isConnected) return;

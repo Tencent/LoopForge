@@ -48,10 +48,10 @@ function fillRepoBranchExecutors(form,selected=''){
   const executors=(state.data.executors||[]).filter(executor=>executor.kind);
   const usable=executors.filter(executor=>executorConfigured(executor.id));
   const icon=executor=>window.AgentFlowAssistantModels.cliIcon(executor.kind);
-  const options=[new Option(usable.length||selected?lfT('选择 CLI','Choose a CLI'):executorModelCatalogRequest?lfT('检查配置中…','Checking configuration…'):lfT('无可用 CLI，请先在个人配置中配置','No configured CLI. Configure one in Settings.'),'')];
+  const options=[new Option(usable.length||selected?lfT('选择 CLI','Choose a CLI'):executorModelCatalogRequest?lfT('检查配置中…','Checking configuration…', "Đang kiểm tra cấu hình…"):lfT('无可用 CLI，请先在个人配置中配置','No configured CLI. Configure one in Settings.', "Chưa có CLI khả dụng. Hãy cấu hình trong cài đặt cá nhân."),'')];
   if(selected&&!usable.some(executor=>executor.id===selected)){
     const saved=executors.find(executor=>executor.id===selected);
-    const status=executorModelCatalogRequest?lfT('检查配置中','checking'):lfT('未配置','not configured');
+    const status=executorModelCatalogRequest?lfT('检查配置中','checking', "Đang kiểm tra"):lfT('未配置','not configured');
     const option=repoBranchOption(selected,`${saved?.name||selected}（${status}）`,saved?icon(saved):'');
     option.disabled=true;
     options.push(option);
@@ -182,12 +182,12 @@ async function saveRepoDrawer(e){
     return toast('请输入自定义前缀，或选择无前缀','warn');
   }
   if(payload.workBranchNaming.mode==='ai'&&(!payload.workBranchNaming.executorId||!payload.workBranchNaming.model)){
-    return toast(lfT('请选择 AI 分支命名的 CLI 和模型','Choose the CLI and model for AI branch naming'),'warn');
+    return toast(lfT('请选择 AI 分支命名的 CLI 和模型','Choose the CLI and model for AI branch naming', "Chọn CLI và mô hình để AI đặt tên nhánh"),'warn');
   }
   const branchExecutor=payload.workBranchNaming.executorId;
   if(payload.workBranchNaming.mode==='ai'&&branchExecutor!==repoDrawerState.branchExecutorId&&!executorConfigured(branchExecutor)){
     f.elements.workBranchExecutorId.focus();
-    return toast(executorModelCatalogRequest?lfT('正在检查执行器配置，请稍后再试','Checking executor configuration, try again shortly'):lfT('请选用已配置的 CLI','Choose a configured CLI'),'warn');
+    return toast(executorModelCatalogRequest?lfT('正在检查执行器配置，请稍后再试','Checking executor configuration, try again shortly', "Đang kiểm tra cấu hình bộ thực thi, vui lòng thử lại sau"):lfT('请选用已配置的 CLI','Choose a configured CLI', "Chọn CLI đã được cấu hình"),'warn');
   }
   repoDrawerState.saving=true;$('#repoDrawerSave').disabled=true;
   try{

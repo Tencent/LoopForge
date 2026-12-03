@@ -14,7 +14,7 @@ function accessMcpAgentPrompt(spec,base,token){
   const guide = `${base}/mcp-setup.txt`;
   const instructions = window.lfT(
     `请为 ${spec.label} 接入 LoopForge 平台 MCP。使用 curl 下载 ${guide}（禁止使用 fetch），按指南中 ${spec.label} 的步骤配置，最后用 tools/list 验证连接。`,
-    `Connect ${spec.label} to the LoopForge platform MCP server. Download ${guide} with curl, follow the steps for ${spec.label}, then verify the connection with tools/list.`
+    `Connect ${spec.label} to the LoopForge platform MCP server. Download ${guide} with curl, follow the steps for ${spec.label}, then verify the connection with tools/list.`, `Kết nối ${spec.label} với máy chủ MCP của LoopForge. Dùng curl để tải ${guide} (không dùng fetch), làm theo hướng dẫn cho ${spec.label}, rồi xác minh kết nối bằng tools/list.`
   );
   return `${instructions}\n\nAPI_TOKEN = ${token}\nENDPOINT = ${base}/mcp`;
 }
@@ -193,11 +193,11 @@ function bindAccessTokenSetup(panel,token){
     title.textContent = window.lfT(`在 ${spec.label} 中配置`, `Set up in ${spec.label}`, `Cấu hình trong ${spec.label}`);
     hint.textContent = window.lfT(
       `将提示词粘贴到你自己的 ${spec.label} 对话中并发送，助手会配置并验证连接。`,
-      `Paste the prompt into your own ${spec.label} chat and send it. Your assistant will set up and verify the connection.`
+      `Paste the prompt into your own ${spec.label} chat and send it. Your assistant will set up and verify the connection.`, `Dán prompt vào cuộc trò chuyện ${spec.label} của bạn và gửi đi. Trợ lý sẽ cấu hình và xác minh kết nối.`
     );
     copyPrompt.onclick = () => copyText(accessMcpAgentPrompt(spec,base,token),window.lfT(
       `已复制，请粘贴到 ${spec.label} 对话中并发送`,
-      `Prompt copied. Paste it into your ${spec.label} chat and send it.`
+      `Prompt copied. Paste it into your ${spec.label} chat and send it.`, `Đã sao chép prompt. Dán vào cuộc trò chuyện ${spec.label} và gửi đi.`
     ));
   }
   clients.forEach(choice => choice.onchange = () => selectClient(choice));

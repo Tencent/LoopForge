@@ -5,8 +5,8 @@ function syncRunModalKnowledgeSummary(){
   const override=state.runModalKnowledgeRefs;
   if(summary){
     if(override===null||override===undefined)summary.textContent=lfT('默认按节点或角色配置','Defaults to each step or role');
-    else if(override.length)summary.textContent=lfT(`本次覆盖：已选 ${override.length} 个连接器`,`Override for this run: ${override.length} ${override.length===1?'connector':'connectors'} selected`);
-    else summary.textContent=lfT('本次覆盖：不挂载知识库','Override for this run: no knowledge base');
+    else if(override.length)summary.textContent=lfT(`本次覆盖：已选 ${override.length} 个连接器`,`Override for this run: ${override.length} ${override.length===1?'connector':'connectors'} selected`, `Ghi đè cho lượt chạy này: đã chọn ${override.length} đầu nối`);
+    else summary.textContent=lfT('本次覆盖：不挂载知识库','Override for this run: no knowledge base', "Ghi đè cho lượt chạy này: không gắn kho tri thức");
   }
   if(reset)reset.hidden=override===null||override===undefined;
 }
@@ -17,7 +17,7 @@ function openRunModal(workflowId){
   syncRunModalKnowledgeSummary();
   const refBtn=$('#runKnowledgeRefsBtn');
   if(refBtn)refBtn.onclick=()=>{
-    if(typeof window.editKnowledgeRefs!=='function')return toast(lfT('知识库选择器尚未加载','The knowledge base picker has not loaded yet'));
+    if(typeof window.editKnowledgeRefs!=='function')return toast(lfT('知识库选择器尚未加载','The knowledge base picker has not loaded yet', "Bộ chọn kho tri thức chưa tải xong"));
     window.editKnowledgeRefs(currentProject()?.id||state.projectFilter||'',state.runModalKnowledgeRefs||[],refs=>{
       state.runModalKnowledgeRefs=refs;
       syncRunModalKnowledgeSummary();
@@ -92,7 +92,7 @@ function runnerRunLimitHTML(runner,platform=false){
 async function saveRunnerRunLimit(runnerId,raw,platform=false){
   const text=String(raw??'').trim();
   const value=text===''?0:Number(text);
-  if(!Number.isSafeInteger(value)||value<0){toast(lfT('请输入非负整数，0 或留空表示不限','Enter a non-negative integer; 0 or blank means no limit'));refreshRunners(true);return}
+  if(!Number.isSafeInteger(value)||value<0){toast(lfT('请输入非负整数，0 或留空表示不限','Enter a non-negative integer; 0 or blank means no limit', "Nhập số nguyên không âm; 0 hoặc để trống là không giới hạn"));refreshRunners(true);return}
   try{
     const target=platform?'platform':encodeURIComponent(runnerId);
     const projectId=platform?currentProject()?.id||'':'';
@@ -116,10 +116,10 @@ function runnerPrivilegedSandboxHTML(runner,canEdit,platform=false){
   const supported=platform||minVersion&&runnerVersionAtLeast(runner.runnerVersion,minVersion);
   const pending=runnerPrivilegedSandboxPending.get(target);
   const editable=canEdit&&supported;
-  const status=supported?(allowed?lfT('已允许','Allowed'):lfT('已关闭','Off')):lfT('需升级 Runner','Runner upgrade required');
-  const help=lfT('只影响后续启动的特权容器。特权容器可以访问宿主机设备。','Applies to future starts. Privileged containers can access host devices.');
+  const status=supported?(allowed?lfT('已允许','Allowed', "Đã cho phép"):lfT('已关闭','Off')):lfT('需升级 Runner','Runner upgrade required', "Cần nâng cấp Runner");
+  const help=lfT('只影响后续启动的特权容器。特权容器可以访问宿主机设备。','Applies to future starts. Privileged containers can access host devices.', "Chỉ áp dụng cho container đặc quyền khởi động sau này. Container đặc quyền có thể truy cập thiết bị của máy chủ.");
   const toggle=editable?`<input type="checkbox" role="switch" data-runner-privileged-sandbox="${escapeHTML(target)}" ${(pending??allowed)?'checked':''} ${pending!==undefined?'disabled':''}>`:'';
-  const label=toggle?`<label>${toggle}<span>${lfT('允许特权 Docker 沙箱','Allow privileged Docker sandboxes')}</span></label>`:`<span>${lfT('特权 Docker 沙箱','Privileged Docker sandboxes')}</span>`;
+  const label=toggle?`<label>${toggle}<span>${lfT('允许特权 Docker 沙箱','Allow privileged Docker sandboxes', "Cho phép sandbox Docker đặc quyền")}</span></label>`:`<span>${lfT('特权 Docker 沙箱','Privileged Docker sandboxes', "Sandbox Docker đặc quyền")}</span>`;
   return `<div class="runner-privileged-sandbox">
     ${label}
     ${editable?'':`<span class="runner-privileged-state">${status}</span>`}
@@ -134,7 +134,7 @@ async function saveRunnerPrivilegedSandbox(target,allowed){
     await api(`/api/runners/${encodeURIComponent(target)}/privileged-sandbox`,{method:'PUT',body:JSON.stringify({allowed}),silent:true});
     const runner=target==='platform'?state.platformRunner:(state.runners||[]).find(r=>r.id===target);
     if(runner)runner.allowPrivilegedSandbox=allowed;
-    toast(lfT('特权 Docker 沙箱设置已保存','Privileged Docker sandbox setting saved'),'ok');
+    toast(lfT('特权 Docker 沙箱设置已保存','Privileged Docker sandbox setting saved', "Đã lưu cài đặt sandbox Docker đặc quyền"),'ok');
     await refreshRunners(true);
   }catch(err){
     toast(err.message,'err');
@@ -148,10 +148,10 @@ function runnerLoadHTML(runner){
   const limit=Number(runner.runLimit)||0;
   if(runner.load){
     parts.push(`${lfT('运行中','Running')} ${Number(runner.load.runningRuns)||0}`);
-    parts.push(limit>0?`${lfT('已占','Occupied')} ${Number(runner.load.occupiedRuns)||0} / ${limit}`:lfT('不限','Unlimited'));
+    parts.push(limit>0?`${lfT('已占','Occupied', "Đang chiếm")} ${Number(runner.load.occupiedRuns)||0} / ${limit}`:lfT('不限','Unlimited'));
     if(runner.load.queuedRuns>0)parts.push(`${lfT('排队','Queued')} ${Number(runner.load.queuedRuns)}`);
   }
-  if(runner.cloudPool)parts.push(lfT(`云端池 ${Number(runner.cloudPoolOnline)||0} 台在线`,`Cloud pool: ${Number(runner.cloudPoolOnline)||0} online`));
+  if(runner.cloudPool)parts.push(lfT(`云端池 ${Number(runner.cloudPoolOnline)||0} 台在线`,`Cloud pool: ${Number(runner.cloudPoolOnline)||0} online`, `Nhóm máy đám mây: ${Number(runner.cloudPoolOnline)||0} máy trực tuyến`));
   return parts.length?`<small class="runner-load">${parts.join(' · ')}</small>`:'';
 }
 function runnerStatusLabel(status,lastSeen){
@@ -164,8 +164,8 @@ const runnerCLILabels={'claude-code':'Claude Code','codex':'Codex','codebuddy':'
 // Getters: the page language is read when the copy is shown, not when this file loads.
 const runnerAuthLabel={get local(){return lfT('账号登录','Account login')},personal:'API Key'};
 const runnerAuthDescription={
-  get local(){return lfT('Claude Code、Codex 和 Antigravity 可以使用运行 Runner 的系统账号在这台机器上的已有登录，对话与 LOOP 的 native、Docker 沙箱均可复用。共享对话中，只有机器所有者发言时会使用此登录。','Claude Code, Codex and Antigravity can reuse the login of the system user running the Runner, in both native and Docker sandboxes for chats and LOOPs. In a shared chat, that login applies to messages from the machine owner.')},
-  get personal(){return lfT('读取「个人配置」中保存的 API Key。对话使用当前发言人的 Key，LOOP 使用运行责任人的 Key。Antigravity 的 Gemini API Key 按 API 单独计费。','Uses the API Key saved in Personal settings. Chats use the current speaker\'s key; LOOPs use the run owner\'s key. Antigravity\'s Gemini API Key is billed separately per API call.')},
+  get local(){return lfT('Claude Code、Codex 和 Antigravity 可以使用运行 Runner 的系统账号在这台机器上的已有登录，对话与 LOOP 的 native、Docker 沙箱均可复用。共享对话中，只有机器所有者发言时会使用此登录。','Claude Code, Codex and Antigravity can reuse the login of the system user running the Runner, in both native and Docker sandboxes for chats and LOOPs. In a shared chat, that login applies to messages from the machine owner.', "Claude Code, Codex và Antigravity có thể dùng lại phiên đăng nhập của tài khoản hệ điều hành chạy Runner trên máy này, trong cả sandbox native và Docker của trò chuyện và LOOP. Trong cuộc trò chuyện chia sẻ, chỉ dùng phiên đăng nhập đó khi chủ máy gửi tin.")},
+  get personal(){return lfT('读取「个人配置」中保存的 API Key。对话使用当前发言人的 Key，LOOP 使用运行责任人的 Key。Antigravity 的 Gemini API Key 按 API 单独计费。','Uses the API Key saved in Personal settings. Chats use the current speaker\'s key; LOOPs use the run owner\'s key. Antigravity\'s Gemini API Key is billed separately per API call.', "Dùng API Key lưu trong cài đặt cá nhân. Trò chuyện dùng Key của người đang gửi tin; LOOP dùng Key của người chịu trách nhiệm lượt chạy. Gemini API Key của Antigravity được tính phí API riêng.")},
 };
 const runnerOSLabels={darwin:'macOS',linux:'Linux',windows:'Windows'};
 function runnerKeyDescription(provider){
@@ -269,7 +269,7 @@ function runnerProjectWritable(project){
 }
 // The server always names the platform runner domain.PlatformRunnerName; show it in the page language.
 function platformRunnerLabel(){
-  return lfT('平台执行机器（云端）','Platform runner (cloud)');
+  return lfT('平台执行机器（云端）','Platform runner (cloud)', "Máy thực thi nền tảng (đám mây)");
 }
 function platformRunnerCardHTML(runner,isDefault,canSetDefault){
   const name=escapeHTML(platformRunnerLabel());
@@ -278,7 +278,7 @@ function platformRunnerCardHTML(runner,isDefault,canSetDefault){
     <div class="runner-platform-main">
       <span class="runner-machine-icon" aria-hidden="true">${huiIcon('server')}</span>
       <div class="runner-card-title">
-        <div class="runner-card-name"><b title="${name}">${name}</b><span class="runner-tag">${lfT('平台自带','Built-in','Tích hợp sẵn')}</span>${isDefault?`<span class="runner-tag default">${lfT('此项目默认','Project default')}</span>`:''}</div>
+        <div class="runner-card-name"><b title="${name}">${name}</b><span class="runner-tag">${lfT('平台自带','Built-in','Tích hợp sẵn')}</span>${isDefault?`<span class="runner-tag default">${lfT('此项目默认','Project default', "Mặc định dự án")}</span>`:''}</div>
         ${runnerLoadHTML(runner)}
       </div>
     </div>
@@ -342,7 +342,7 @@ function renderRunnersView(){
     autoAssign.classList.toggle('hui-btn-soft',active);
     autoAssign.classList.toggle('ghost',!active);
     autoAssign.setAttribute('aria-pressed',String(active));
-    autoAssign.textContent=active?lfT('已开启自动分配','Auto-assign on'):lfT('自动分配','Auto-assign');
+    autoAssign.textContent=active?lfT('已开启自动分配','Auto-assign on', "Đã bật tự phân bổ"):lfT('自动分配','Auto-assign');
     autoAssign.title=lfT('自动分配涵盖平台机器与兼容的可用机器','Auto-assign covers the platform machine and compatible available runners');
     autoAssign.onclick=()=>setDefaultRunner('',projectId,active?'':'auto');
   }
@@ -401,7 +401,7 @@ function renderRunnersView(){
       <div class="runner-card-head">
         <span class="runner-machine-icon" aria-hidden="true">${huiIcon('monitor')}</span>
         <div class="runner-card-title">
-          <div class="runner-card-name"><b title="${escapeHTML(r.name||r.id)}" data-i18n-data>${escapeHTML(r.name||r.id)}</b>${isProjectDefault?`<span class="runner-tag default">${lfT('此项目默认','Project default')}</span>`:isPersonalDefault?`<span class="runner-tag default">${lfT('个人默认','Personal default')}</span>`:''}${shared?`<span class="runner-tag">${lfT('项目共享','Shared with project')}</span>`:''}</div>
+          <div class="runner-card-name"><b title="${escapeHTML(r.name||r.id)}" data-i18n-data>${escapeHTML(r.name||r.id)}</b>${isProjectDefault?`<span class="runner-tag default">${lfT('此项目默认','Project default', "Mặc định dự án")}</span>`:isPersonalDefault?`<span class="runner-tag default">${lfT('个人默认','Personal default', "Mặc định cá nhân")}</span>`:''}${shared?`<span class="runner-tag">${lfT('项目共享','Shared with project', "Chia sẻ với dự án")}</span>`:''}</div>
           <small>${escapeHTML(osLabel)} · ${escapeHTML(r.arch||'?')} · Runner ${escapeHTML(r.runnerVersion||lfT('未知','unknown'))}</small>
           ${runnerLoadHTML(r)}
         </div>
@@ -415,7 +415,7 @@ function renderRunnersView(){
         ${shared?`<span class="runner-limit-label">${runnerConcurrencyLabel(r)}</span>`:runnerRunLimitHTML(r)}
         ${runnerPrivilegedSandboxHTML(r,!shared)}
         <span class="runner-card-spacer"></span>
-        ${shared?'':`<button class="button ghost small runner-text-button" type="button" data-runner-share="${escapeHTML(r.id)}" aria-haspopup="dialog">${lfT('共享项目','Shared projects')}${r.sharedProjectIds?.length?lfT(`（${r.sharedProjectIds.length}）`,` (${r.sharedProjectIds.length})`):''}</button>`}
+        ${shared?'':`<button class="button ghost small runner-text-button" type="button" data-runner-share="${escapeHTML(r.id)}" aria-haspopup="dialog">${lfT('共享项目','Shared projects', "Dự án chia sẻ")}${r.sharedProjectIds?.length?lfT(`（${r.sharedProjectIds.length}）`,` (${r.sharedProjectIds.length})`, ` (${r.sharedProjectIds.length})`):''}</button>`}
         ${isPersonalDefault?'<button class="button ghost small runner-text-button" type="button" data-set-default="">清除个人默认</button>':''}
         ${shared||r.status==='online'?'':`<button class="button ghost small runner-text-button" type="button" data-remove-runner="${escapeHTML(r.id)}" title="机器已不再使用时移除绑定">移除</button>`}
         ${!shared&&!isPersonalDefault?`<button class="button hui-btn-soft small" type="button" ${defaultBlocker?`disabled title="${escapeHTML(defaultBlocker)}"`:''} data-set-default="${escapeHTML(r.id)}">设为个人默认</button>`:''}
@@ -492,8 +492,8 @@ async function editRunnerSharing(runner){
   const projectIds=await afOpenDialog(modal=>{
     $('#confirmTitle').innerHTML=`${lfT('共享','Share')} <span data-i18n-data>${escapeHTML(runner.name||runner.id)}</span>`;
     $('#confirmMessage').textContent=projects.length
-      ?lfT('所选项目的可写成员可以在这台机器上运行代码，执行时使用各自的凭据。','Members with write access to the selected projects can run code on this machine, each with their own credentials.')
-      :lfT('加入项目并获得写权限后，即可共享这台机器。','Join a project with write access to share this machine with it.');
+      ?lfT('所选项目的可写成员可以在这台机器上运行代码，执行时使用各自的凭据。','Members with write access to the selected projects can run code on this machine, each with their own credentials.', "Thành viên có quyền ghi của dự án đã chọn có thể chạy mã trên máy này bằng thông tin xác thực riêng.")
+      :lfT('加入项目并获得写权限后，即可共享这台机器。','Join a project with write access to share this machine with it.', "Tham gia dự án và có quyền ghi để chia sẻ máy này.");
     const ok=$('#confirmOkBtn');
     ok.textContent='保存';
     ok.className='button primary';
@@ -501,7 +501,7 @@ async function editRunnerSharing(runner){
     setConfirmIcon('info','monitor');
     const fields=document.createElement('fieldset');
     fields.className='runner-share-projects';
-    fields.setAttribute('aria-label',lfT('共享项目','Shared projects'));
+    fields.setAttribute('aria-label',lfT('共享项目','Shared projects', "Dự án chia sẻ"));
     fields.innerHTML=projects.map(p=>`<label><input type="checkbox" value="${escapeHTML(p.id)}" ${shared.has(p.id)?'checked':''}> <span data-i18n-data>${escapeHTML(p.name||p.id)}</span></label>`).join('');
     if(projects.length)modal.querySelector('.confirm-modal-footer').before(fields);
     return {focus:fields.querySelector('input')||ok,value:accepted=>{
@@ -512,7 +512,7 @@ async function editRunnerSharing(runner){
   if(!projectIds)return;
   try{
     await api(`/api/runners/${encodeURIComponent(runner.id)}/shared-projects`,{method:'PUT',body:JSON.stringify({projectIds})});
-    toast(lfT('已更新共享项目','Shared projects updated'),'ok');
+    toast(lfT('已更新共享项目','Shared projects updated', "Đã cập nhật dự án chia sẻ"),'ok');
     await refreshRunners(true);
   }catch(err){toast(err.message,'err')}
 }
@@ -586,6 +586,16 @@ function showGrokLogin(){
     message:lfT('在 Runner 的系统账户下运行以下命令。使用独立登录目录，不读取已有 CLI 密钥。','Run these commands as the Runner OS user. A dedicated profile keeps your existing CLI login separate.','Chạy các lệnh sau bằng tài khoản hệ điều hành của Runner. Hồ sơ đăng nhập riêng không dùng phiên CLI hiện có.')+'\n\n'+grokAccountLoginCommand()
   });
 }
+// Translate platform-owned probe errors, never provider diagnostics.
+function runnerGrokErrorText(text){
+  switch(text){
+    case 'Unsupported Grok probe action':return lfT('不支持的 Grok 检查操作',text,'Thao tác kiểm tra Grok không được hỗ trợ');
+    case 'Update Runner to check Grok account':return lfT('请升级 Runner 以检查 Grok 账号',text,'Hãy cập nhật Runner để kiểm tra tài khoản Grok');
+    case 'Grok account/model check failed on the execution machine':return lfT('执行机器上的 Grok 账号或模型检查失败',text,'Không thể kiểm tra tài khoản/mô hình Grok trên máy thực thi');
+    case 'Invalid Grok probe response':return lfT('Grok 检查响应无效',text,'Phản hồi kiểm tra Grok không hợp lệ');
+    default:return text;
+  }
+}
 async function probeGrokAccount(runnerId,action){
   const key=runnerId+'|grok';
   if(runnerRuntimeTests.has(key))return;
@@ -612,7 +622,7 @@ async function probeGrokAccount(runnerId,action){
     }
     if(action==='test'&&!out.modelVerified){toast(lfT('模型未验证','Model not verified','Chưa xác minh LLM'),'err');return}
     toast(action==='test'?lfT('Grok OAuth 模型测试通过','Grok OAuth model test passed','Kiểm thử Grok OAuth thành công'):lfT('Grok 账号已登录','Grok account signed in','Đã đăng nhập tài khoản Grok'),'ok');
-  }catch(err){runnerGrokAuth.delete(key);toast(lfT('Grok 检查失败','Grok check failed','Kiểm tra Grok thất bại')+' — '+err.message,'err',5000)}
+  }catch(err){runnerGrokAuth.delete(key);toast(lfT('Grok 检查失败','Grok check failed','Kiểm tra Grok thất bại')+' — '+runnerGrokErrorText(err.message),'err',5000,{data:true})}
   finally{runnerRuntimeTests.delete(key);renderRunnersView()}
 }
 async function testRunnerRuntime(runnerId,provider){
@@ -622,7 +632,7 @@ async function testRunnerRuntime(runnerId,provider){
   renderRunnersView();
   try{
     await api('/api/runners/runtimes/test',{method:'POST',silent:true,body:JSON.stringify({runnerId,provider})});
-    toast(lfT(`${runnerCLILabels[provider]} 测试通过`,`${runnerCLILabels[provider]} test passed`),'ok');
+    toast(lfT(`${runnerCLILabels[provider]} 测试通过`,`${runnerCLILabels[provider]} test passed`, `${runnerCLILabels[provider]} kiểm thử thành công`),'ok');
   }catch(err){toast(`${runnerCLILabels[provider]}：${err.message}`,'err',5000)}
   finally{
     runnerRuntimeTests.delete(key);
@@ -702,10 +712,10 @@ function showRunnerModels(runner,runtime){
     $('#confirmTitle').textContent=`${runnerCLILabels[provider]} ${lfT('模型列表','models')}`;
     const keySource=kind.extra?.url?lfT('API Key 和服务地址','API Key and service URL'):kind.extra?lfT('API Key 和网络环境','API Key and network environment'):'API Key';
     $('#confirmMessage').textContent=separateCatalog
-      ?lfT('用于这台机器的账号登录。清空目录后使用 CLI 自带的模型。','Used with this machine\'s account login. Clear the list to use the CLI\'s built-in models.')
+      ?lfT('用于这台机器的账号登录。清空目录后使用 CLI 自带的模型。','Used with this machine\'s account login. Clear the list to use the CLI\'s built-in models.', "Dùng cho đăng nhập tài khoản trên máy này. Xóa danh sách để dùng mô hình mặc định của CLI.")
       :local
       ?lfT('与个人配置共用模型目录。获取时使用这台机器的账号登录。','Shares the model list with Personal settings. Fetching uses this machine\'s account login.')
-      :lfT(`与个人配置共用模型目录。获取时使用个人配置里的 ${keySource}。`,`Shares the model list with Personal settings. Fetching uses the ${keySource} from Personal settings.`);
+      :lfT(`与个人配置共用模型目录。获取时使用个人配置里的 ${keySource}。`,`Shares the model list with Personal settings. Fetching uses the ${keySource} from Personal settings.`, `Dùng chung danh mục mô hình với cài đặt cá nhân. Khi tải, sử dụng ${keySource} trong cài đặt cá nhân.`);
     const ok=$('#confirmOkBtn'),cancel=$('#confirmCancelBtn'),card=modal.querySelector('.confirm-modal-card');
     const panel=document.createElement('div');
     panel.className='credential-panel runner-model-editor';
@@ -806,7 +816,7 @@ async function checkRunnerUpdate(id){
     if(result.status==='updating'||result.status==='restarting'){
       await followRunnerUpdate(id);
     }else if(result.status==='available'&&result.canUpdate){
-      const confirmed=await afConfirm({title:lfT('Runner 有可用更新','Runner update available','Runner có bản cập nhật'),message:lfT(`当前版本 ${result.current||'未知'}。更新会重启空闲的 Runner。`,`Current version ${result.current||'unknown'}. Updating restarts the Runner when it is idle.`),confirmText:lfT('立即更新','Update now','Cập nhật ngay'),info:true});
+      const confirmed=await afConfirm({title:lfT('Runner 有可用更新','Runner update available','Runner có bản cập nhật'),message:lfT(`当前版本 ${result.current||'未知'}。更新会重启空闲的 Runner。`,`Current version ${result.current||'unknown'}. Updating restarts the Runner when it is idle.`, `Phiên bản hiện tại ${result.current||'không rõ'}. Cập nhật sẽ khởi động lại Runner khi rảnh.`),confirmText:lfT('立即更新','Update now','Cập nhật ngay'),info:true});
       if(confirmed){
         await api(runnerMaintenancePath(id),{method:'POST',silent:true});
         await followRunnerUpdate(id);
@@ -825,7 +835,7 @@ async function checkRunnerUpdate(id){
 async function updateRunnerCLI(runner,runtime){
   const id=runner.id,provider=runtime.provider,label=runnerCLILabels[provider],key=`${id}|${provider}`;
   if(!runtime.capabilities?.some(capability=>capability==='native_update'||capability==='managed_update')){
-    await afAlert({title:lfT(`更新 ${label}`,`Update ${label}`),message:lfT('请在这台执行机器上使用原来的安装方式更新。更新后刷新机器列表即可看到版本。','Update it on this runner the way it was installed, then refresh the runner list to see the new version.')});
+    await afAlert({title:lfT(`更新 ${label}`,`Update ${label}`, `Cập nhật ${label}`),message:lfT('请在这台执行机器上使用原来的安装方式更新。更新后刷新机器列表即可看到版本。','Update it on this runner the way it was installed, then refresh the runner list to see the new version.')});
     return;
   }
   if(runnerMaintenancePending.has(key))return;
@@ -849,16 +859,16 @@ async function followRunnerUpdate(id,provider){
     if(!result||result.status==='updating'||result.status==='restarting')continue;
     if(result.status==='current'||result.status==='updated'){
       const version=result.version||result.current;
-      toast(lfT(`${label}${version?' '+version:''} 已就绪`,`${label}${version?' '+version:''} is ready`),'ok');
+      toast(lfT(`${label}${version?' '+version:''} 已就绪`,`${label}${version?' '+version:''} is ready`, `${label}${version?' '+version:''} đã sẵn sàng`),'ok');
       await refreshRunners(true);
     }else if(provider&&result.status==='manual'){
-      await afAlert({title:lfT(`更新 ${label}`,`Update ${label}`),message:result.message||lfT('请在执行机器上使用该 CLI 原来的安装方式更新','Update this CLI on the runner the way it was installed')});
+      await afAlert({title:lfT(`更新 ${label}`,`Update ${label}`, `Cập nhật ${label}`),message:result.message||lfT('请在执行机器上使用该 CLI 原来的安装方式更新','Update this CLI on the runner the way it was installed')});
     }else if(result.status==='ready'){
-      toast(lfT(`${label} 更新状态已中断，请刷新确认版本`,`${label} update status was interrupted; refresh to confirm the version`),'err',5000);
+      toast(lfT(`${label} 更新状态已中断，请刷新确认版本`,`${label} update status was interrupted; refresh to confirm the version`, `Trạng thái cập nhật ${label} bị gián đoạn; hãy làm mới để kiểm tra phiên bản`),'err',5000);
     }else{
-      toast(result.message||lfT(`${label} 还有可用更新，请再次检查`,`${label} still has an update available; check again`),result.status==='failed'?'err':'info',5000);
+      toast(result.message||lfT(`${label} 还有可用更新，请再次检查`,`${label} still has an update available; check again`, `${label} vẫn có bản cập nhật; hãy kiểm tra lại`),result.status==='failed'?'err':'info',5000);
     }
     return;
   }
-  toast(lfT(`等待 ${label} 更新超时，请稍后检查版本`,`Timed out waiting for the ${label} update; check the version later`),'err',5000);
+  toast(lfT(`等待 ${label} 更新超时，请稍后检查版本`,`Timed out waiting for the ${label} update; check the version later`, `Hết thời gian chờ cập nhật ${label}; hãy kiểm tra phiên bản sau`),'err',5000);
 }

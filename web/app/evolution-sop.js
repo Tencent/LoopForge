@@ -104,19 +104,21 @@ function evoSOPNormalizePrefs(prefs) {
   return out.length ? out : ['tokens'];
 }
 
+function evoSOPCopy(label) {return window.lfTranslate?.(label)||label;}
+
 function evoSOPPrefsText(prefs) {
-  const list = evoSOPNormalizePrefs(prefs).map(k => EVO_SOP_PREF_MAP[k]?.short || k);
+  const list = evoSOPNormalizePrefs(prefs).map(k => evoSOPCopy(EVO_SOP_PREF_MAP[k]?.short || k));
   if (list.length <= 2) return list.join(' › ');
   return `${list[0]} › ${list[1]} +${list.length - 2}`;
 }
 
 function evoSOPPrefsTitle(prefs) {
-  return evoSOPNormalizePrefs(prefs).map((k, idx) => `P${idx + 1} ${EVO_SOP_PREF_MAP[k]?.label || k}`).join(' > ');
+  return evoSOPNormalizePrefs(prefs).map((k, idx) => `P${idx + 1} ${evoSOPCopy(EVO_SOP_PREF_MAP[k]?.label || k)}`).join(' > ');
 }
 
 function evoSOPStageBadge(stage) {
   const [label, tone] = EVO_SOP_STAGES[stage] || ['监测中', ''];
-  return kbBadge(escapeHTML(label), tone);
+  return kbBadge(escapeHTML(evoSOPCopy(label)), tone);
 }
 
 function evoSOPIsEnabledView() {
@@ -128,17 +130,19 @@ function evoSOPIsEnabledView() {
 function evoSOPBudgetButtonHTML() {
   const b = evo.overview?.budget || {};
   const hasLimit = (Number(b.dailyTokenLimit) || 0) > 0 || (Number(b.monthlyTokenLimit) || 0) > 0;
-  let label = 'Token 预算';
+  let label = lfT('Token 预算','Token budget','Ngân sách token');
   if (b.exceeded) {
-    label = '预算已达上限';
+    label = lfT('预算已达上限','Budget limit reached','Đã đạt giới hạn ngân sách');
   } else if (b.dailyTokenLimit > 0) {
-    label = `日预算 ${evoSOPFormatUsedTokens(b.dailyUsedTokens)}/${evoSOPFormatTokens(b.dailyTokenLimit)}`;
+    label = lfT(`日预算 ${evoSOPFormatUsedTokens(b.dailyUsedTokens)}/${evoSOPFormatTokens(b.dailyTokenLimit)}`,`Daily budget ${evoSOPFormatUsedTokens(b.dailyUsedTokens)}/${evoSOPFormatTokens(b.dailyTokenLimit)}`,`Ngân sách ngày ${evoSOPFormatUsedTokens(b.dailyUsedTokens)}/${evoSOPFormatTokens(b.dailyTokenLimit)}`);
   } else if (b.monthlyTokenLimit > 0) {
-    label = `月预算 ${evoSOPFormatUsedTokens(b.monthlyUsedTokens)}/${evoSOPFormatTokens(b.monthlyTokenLimit)}`;
+    label = lfT(`月预算 ${evoSOPFormatUsedTokens(b.monthlyUsedTokens)}/${evoSOPFormatTokens(b.monthlyTokenLimit)}`,`Monthly budget ${evoSOPFormatUsedTokens(b.monthlyUsedTokens)}/${evoSOPFormatTokens(b.monthlyTokenLimit)}`,`Ngân sách tháng ${evoSOPFormatUsedTokens(b.monthlyUsedTokens)}/${evoSOPFormatTokens(b.monthlyTokenLimit)}`);
   }
   const title = hasLimit
-    ? `今日 ${evoSOPFormatUsedTokens(b.dailyUsedTokens)} / ${b.dailyTokenLimit > 0 ? evoSOPFormatTokens(b.dailyTokenLimit) : '不限'}；本月 ${evoSOPFormatUsedTokens(b.monthlyUsedTokens)} / ${b.monthlyTokenLimit > 0 ? evoSOPFormatTokens(b.monthlyTokenLimit) : '不限'}`
-    : '设置项目每日和每月 RSI Token 预算（自动触发前预检）';
+    ? lfT(`今日 ${evoSOPFormatUsedTokens(b.dailyUsedTokens)} / ${b.dailyTokenLimit > 0 ? evoSOPFormatTokens(b.dailyTokenLimit) : '不限'}；本月 ${evoSOPFormatUsedTokens(b.monthlyUsedTokens)} / ${b.monthlyTokenLimit > 0 ? evoSOPFormatTokens(b.monthlyTokenLimit) : '不限'}`,
+      `Today ${evoSOPFormatUsedTokens(b.dailyUsedTokens)} / ${b.dailyTokenLimit > 0 ? evoSOPFormatTokens(b.dailyTokenLimit) : 'Unlimited'}; this month ${evoSOPFormatUsedTokens(b.monthlyUsedTokens)} / ${b.monthlyTokenLimit > 0 ? evoSOPFormatTokens(b.monthlyTokenLimit) : 'Unlimited'}`,
+      `Hôm nay ${evoSOPFormatUsedTokens(b.dailyUsedTokens)} / ${b.dailyTokenLimit > 0 ? evoSOPFormatTokens(b.dailyTokenLimit) : 'Không giới hạn'}; tháng này ${evoSOPFormatUsedTokens(b.monthlyUsedTokens)} / ${b.monthlyTokenLimit > 0 ? evoSOPFormatTokens(b.monthlyTokenLimit) : 'Không giới hạn'}`)
+    : evoSOPCopy('设置项目每日和每月 RSI Token 预算（自动触发前预检）');
   return `<button type="button" class="kb-btn ${b.exceeded ? 'warn' : 'quiet'} small" data-evo-budget-open title="${escapeHTML(title)}">${escapeHTML(label)}</button>`;
 }
 
@@ -333,21 +337,21 @@ function evoSOPListHTML(sops) {
 function evoSOPRowHTML(s) {
   const m = s.latestMetrics || {};
   const busy = evoSOPState.busyIds.has(s.workflowId) ? ' disabled' : '';
-  const score = m.score != null ? lfT(`${m.score} 分`, `${m.score} pts`) : '—';
+  const score = m.score != null ? lfT(`${m.score} 分`, `${m.score} pts`, `${m.score} điểm`) : '—';
   const metricsHTML = m.runs > 0
     ? `<span class="evo-sop-cell-metrics"><b>${escapeHTML(evoSOPFormatTokens(m.avgTokens))}</b><small>Token</small><i>·</i><b>${escapeHTML(evoSOPNum(m.avgTools, 1))}</b><small>工具</small><i>·</i><b class="is-score">${escapeHTML(score)}</b></span>`
     : '<span class="evo-muted">暂无运行数据</span>';
   return `<div class="evo-sop-row${s.enabled ? '' : ' is-paused'}" data-evo-sop-row="${escapeHTML(s.workflowId)}">
     <button type="button" class="evo-sop-row-main" data-evo-sop-open="${escapeHTML(s.workflowId)}" data-evo-key="sop:${escapeHTML(s.workflowId)}">
       <span class="evo-sop-row-title">
-        <b>${escapeHTML(s.workflowName || s.workflowId)}</b>
+        <b data-i18n-skip>${escapeHTML(s.workflowName || s.workflowId)}</b>
         <span class="evo-sop-ver mono">${escapeHTML(s.currentVersion || 'v1')}</span>
         ${!s.enabled ? '<span class="evo-sop-paused-tag">已暂停</span>' : ''}
       </span>
       <span class="evo-sop-row-note">${escapeHTML(s.lastRunNote || '暂无运行记录')}</span>
     </button>
     <div class="evo-sop-row-pref">
-      <button type="button" class="evo-sop-pref-trigger" data-evo-sop-pref-open="${escapeHTML(s.workflowId)}" title="点击调整优化优先级、汇总周期与分析模型（当前：${escapeHTML(evoSOPPrefsTitle(s.preferences))}）"${busy}>
+      <button type="button" class="evo-sop-pref-trigger" data-evo-sop-pref-open="${escapeHTML(s.workflowId)}" title="${escapeHTML(lfT(`点击调整优化优先级、汇总周期与分析模型（当前：${evoSOPPrefsTitle(s.preferences)}）`,`Adjust optimization priorities, batch interval and analysis model (current: ${evoSOPPrefsTitle(s.preferences)})`,`Điều chỉnh ưu tiên tối ưu, chu kỳ tổng hợp và mô hình phân tích (hiện tại: ${evoSOPPrefsTitle(s.preferences)})`))}"${busy}>
         <span class="evo-sop-pref-pills">${escapeHTML(evoSOPPrefsText(s.preferences))}</span>
         <small>每 ${Number(s.batchSize) || 10} 次</small>
       </button>
@@ -355,9 +359,9 @@ function evoSOPRowHTML(s) {
     <div class="evo-sop-row-metrics">${metricsHTML}</div>
     <div class="evo-sop-row-stage">${evoSOPStageBadge(s.stage)}</div>
     <div class="evo-sop-row-switch">
-      <input type="checkbox" role="switch" class="hui-switch" data-evo-sop-toggle="${escapeHTML(s.workflowId)}" aria-label="开启或关闭 ${escapeHTML(s.workflowName || s.workflowId)} 自动进化"${s.enabled ? ' checked' : ''}${busy}>
+      <input type="checkbox" role="switch" class="hui-switch" data-evo-sop-toggle="${escapeHTML(s.workflowId)}" data-i18n-data-attrs="aria-label" data-i18n-aria-skip aria-label="${escapeHTML(lfT(`开启或关闭 ${s.workflowName || s.workflowId} 自动进化`,`Toggle automatic evolution for ${s.workflowName || s.workflowId}`,`Bật hoặc tắt cải tiến tự động cho ${s.workflowName || s.workflowId}`))}"${s.enabled ? ' checked' : ''}${busy}>
     </div>
-    <button type="button" class="evo-sop-row-go" data-evo-sop-open="${escapeHTML(s.workflowId)}" aria-label="查看 ${escapeHTML(s.workflowName || s.workflowId)} 详情">${evoIcon('chevron')}</button>
+    <button type="button" class="evo-sop-row-go" data-evo-sop-open="${escapeHTML(s.workflowId)}" data-i18n-data-attrs="aria-label" data-i18n-aria-skip aria-label="${escapeHTML(lfT(`查看 ${s.workflowName || s.workflowId} 详情`,`View ${s.workflowName || s.workflowId} details`,`Xem chi tiết ${s.workflowName || s.workflowId}`))}">${evoIcon('chevron')}</button>
   </div>`;
 }
 
@@ -445,7 +449,7 @@ function evoSOPRenderPrefOptions() {
   if (presetsHost) {
     presetsHost.innerHTML = EVO_SOP_PREF_PRESETS.map(pr => {
       const active = evoSOPPrefPresetMatches(pr.prefs, selected);
-      const chain = pr.prefs.map(k => EVO_SOP_PREF_MAP[k]?.short || k).join(' › ');
+      const chain = pr.prefs.map(k => evoSOPCopy(EVO_SOP_PREF_MAP[k]?.short || k)).join(' › ');
       return `<button type="button" class="evo-sop-pref-preset" data-evo-sop-pref-preset="${pr.id}" aria-pressed="${active}" title="${escapeHTML(chain)}">${escapeHTML(pr.label)} <small>${escapeHTML(chain)}</small></button>`;
     }).join('');
   }
@@ -1180,7 +1184,7 @@ function evoSOPMetricsGridHTML(cur, prev, primaryPref = '', deductions = [], tra
       label: 'LOOP 评分',
       value: cur.score != null ? `${cur.score}` : '—',
       unit: cur.score != null ? '/ 100' : '',
-      delta: evoSOPDeltaHTML(evoSOPMetricValue(cur, 'score'), evoSOPMetricValue(prev, 'score'), true, d => lfT(`${d > 0 ? '+' : ''}${Math.round(d)} 分`, `${d > 0 ? '+' : ''}${Math.round(d)} pts`)),
+      delta: evoSOPDeltaHTML(evoSOPMetricValue(cur, 'score'), evoSOPMetricValue(prev, 'score'), true, d => lfT(`${d > 0 ? '+' : ''}${Math.round(d)} 分`, `${d > 0 ? '+' : ''}${Math.round(d)} pts`, `${d > 0 ? '+' : ''}${Math.round(d)} điểm`)),
       note: scoreNote,
       extraHTML: traceBtn,
     },
@@ -1291,7 +1295,7 @@ function evoSOPVersionsTableHTML(versions, assets = []) {
     return `<tr>
       <td><span class="mono">${escapeHTML(v.version)}</span>${v.current ? ` ${kbBadge('生效中', 'ok')}` : ''}${srcBadge ? ` ${srcBadge}` : ''}${v.changeNote ? `<small class="evo-sop-cell-sub">${escapeHTML(v.changeNote)}</small>` : ''}</td>
       <td class="num">${m.runs || 0}</td>
-      <td class="num"><b>${m.score != null ? lfT(`${m.score} 分`, `${m.score} pts`) : '—'}</b></td>
+      <td class="num"><b>${m.score != null ? lfT(`${m.score} 分`, `${m.score} pts`, `${m.score} điểm`) : '—'}</b></td>
       <td class="num">${escapeHTML(evoSOPFormatTokens(m.avgTokens))}</td>
       <td class="num">${m.runs > 0 ? `${escapeHTML(evoSOPNum(m.avgTools, 1))} 次` : '—'}</td>
       <td class="num">${escapeHTML(evoSOPFormatSec(m.avgDuration))}</td>

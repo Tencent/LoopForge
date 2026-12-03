@@ -608,3 +608,19 @@ describe("knowledge citations & two-layer summary", () => {
     expect(summary.usedDocs[0].readFull).toBe(true);
   });
 });
+
+test("Vietnamese knowledge metadata localizes chrome, not document names or queries", () => {
+  const previous=localStorage.getItem("loopforge.lang");
+  localStorage.setItem("loopforge.lang","vi");
+  try {
+    const {container}=render(<KnowledgeSources knowledgeReads={sampleReads} text="[[knowledge:ev_aaa_1]]" defaultOpen />);
+    expect(container.querySelector(".knowledge-sources-counts")).toHaveTextContent("Đã dùng 1 tài liệu · Đã tìm/đọc 3 tài liệu");
+    expect(container.querySelector(".knowledge-sources-title")).toHaveTextContent("Nguồn tri thức");
+    expect(container).toHaveTextContent("部署规范.md");
+    expect(container).toHaveTextContent("研发规范库");
+    expect(container).toHaveTextContent("Chi tiết lượt truy xuất");
+    expect(container).toHaveTextContent("Đã đọc toàn văn");
+  } finally {
+    if(previous===null)localStorage.removeItem("loopforge.lang");else localStorage.setItem("loopforge.lang",previous);
+  }
+});

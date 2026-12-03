@@ -76,8 +76,19 @@ export function chatDateTime(value) {
      "Runner returned an invalid Grok model catalog": ["执行机器返回了无效的 Grok 模型列表", "The Runner returned an invalid Grok model catalog", "Runner trả về danh sách mô hình Grok không hợp lệ"],
      "Sign in to Grok Build on your personal Runner": ["请先在个人执行机器上登录 Grok Build", "Sign in to Grok Build on your personal Runner", "Hãy đăng nhập Grok Build trên Runner cá nhân"],
      "Runner returned an invalid Grok model ID": ["执行机器返回了无效的 Grok 模型 ID", "The Runner returned an invalid Grok model ID", "Runner trả về ID mô hình Grok không hợp lệ"],
+     "Grok Build requires a typed personal Runner conversation": ["Grok Build 需要个人 Runner 上的受支持对话", "Grok Build requires a typed personal Runner conversation", "Grok Build yêu cầu cuộc trò chuyện được hỗ trợ trên Runner cá nhân."],
+     "Grok Build does not support ACP input": ["Grok Build 不支持 ACP 输入", "Grok Build does not support ACP input", "Grok Build không hỗ trợ đầu vào ACP này."],
+     "invalid Grok model or native session": ["Grok 模型或原生会话无效", "invalid Grok model or native session", "Mô hình Grok hoặc phiên native không hợp lệ."],
+     "Grok Build requires the owner's authenticated personal Runner": ["Grok Build 需要所有者已登录的个人 Runner", "Grok Build requires the owner's authenticated personal Runner", "Grok Build yêu cầu Runner cá nhân đã xác thực của chủ sở hữu."],
+     "Grok prompt is empty or exceeds the size limit": ["Grok 提示词为空或超过大小限制", "Grok prompt is empty or exceeds the size limit", "Prompt Grok trống hoặc vượt quá giới hạn dung lượng."],
+     "Grok ACP requires a private owner conversation": ["Grok ACP 需要所有者的私有对话", "Grok ACP requires a private owner conversation", "Grok ACP yêu cầu cuộc trò chuyện riêng của chủ sở hữu."],
+     "Grok ACP requires the owner, a workspace lease and no project credentials": ["Grok ACP 需要所有者、工作区租约且不能使用项目凭据", "Grok ACP requires the owner, a workspace lease and no project credentials", "Grok ACP yêu cầu chủ sở hữu, quyền sử dụng workspace và không dùng thông tin xác thực dự án."],
+     "Grok ACP requires a stopped standalone LOOP on the personal Runner": ["Grok ACP 需要个人 Runner 上已停止的独立 LOOP", "Grok ACP requires a stopped standalone LOOP on the personal Runner", "Grok ACP yêu cầu LOOP độc lập đã dừng trên Runner cá nhân."],
+     "Grok ACP requires the original shared native checkout": ["Grok ACP 需要原始共享 native 工作区", "Grok ACP requires the original shared native checkout", "Grok ACP yêu cầu checkout native dùng chung ban đầu."],
+     "Grok Runner authorization or capability changed": ["Grok Runner 授权或能力已变更", "Grok Runner authorization or capability changed", "Quyền hoặc khả năng của Runner Grok đã thay đổi."],
+     "Runner returned an invalid Grok process response": ["Runner 返回了无效的 Grok 进程响应", "Runner returned an invalid Grok process response", "Runner trả về phản hồi tiến trình Grok không hợp lệ."],
    };
-   const grokTranslation = grokErrors[text];
+   const grokTranslation = Object.hasOwn(grokErrors, text) ? grokErrors[text] : undefined;
    if (grokTranslation) return grokTranslation[lang === "en" ? 1 : lang === "vi" ? 2 : 0];
    if (lang === "zh") return text;
    if (text === "Grok Build 需要个人 Runner 上已登录 OAuth。请在「机器可用」中选择已登录的 Runner。") {

@@ -728,11 +728,11 @@ function summarizeRunKnowledgeReads(reads=[],texts=[],artifacts=[],opts={}){
 }
 function runKBCiteButtonHTML(citeId,summary,hasReads){
   if(!hasReads)return escapeHTML(`[[knowledge:${citeId}]]`);
-  const tr=(zh,en)=>(window.lfT?window.lfT(zh,en):zh);
+  const tr=(zh,en,vi)=>(window.lfT?window.lfT(zh,en,vi):zh);
   const entry=summary?.byCiteId?.get(citeId);
-  if(!entry)return `<span class="run-kb-cite is-unresolved" title="${escapeHTML(tr('未匹配到有效知识库证据','No matching knowledge evidence'))}">?</span>`;
+  if(!entry)return `<span class="run-kb-cite is-unresolved" title="${escapeHTML(tr('未匹配到有效知识库证据','No matching knowledge evidence','Không tìm thấy bằng chứng tri thức phù hợp'))}">?</span>`;
   const tip=[entry.doc.sourceName||entry.doc.sourceId,entry.doc.label,entry.locator].filter(Boolean).join(' · ');
-  return `<button type="button" class="run-kb-cite" data-kb-cite="${entry.citeIndex}" title="${escapeHTML(tip||entry.doc.label)}" aria-label="${escapeHTML(tr(`引用 [${entry.citeIndex}] ${entry.doc.label}`,`Citation [${entry.citeIndex}] ${entry.doc.label}`))}">${entry.citeIndex}</button>`;
+  return `<button type="button" class="run-kb-cite" data-kb-cite="${entry.citeIndex}" title="${escapeHTML(tip||entry.doc.label)}" aria-label="${escapeHTML(tr(`引用 [${entry.citeIndex}] ${entry.doc.label}`,`Citation [${entry.citeIndex}] ${entry.doc.label}`,`Trích dẫn [${entry.citeIndex}] ${entry.doc.label}`))}">${entry.citeIndex}</button>`;
 }
 function collapseRunAdjacentDuplicateCitations(text,summary){
   const raw=String(text||'');
@@ -818,12 +818,12 @@ function formatRunTextForCopy(text,summary,hasReads){
   }));
   const used=(summary?.usedDocs||[]).filter(d=>refsSeen.has(d.citeIndex));
   if(!used.length)return formatted;
-  const tr=(zh,en)=>(window.lfT?window.lfT(zh,en):zh);
+  const tr=(zh,en,vi)=>(window.lfT?window.lfT(zh,en,vi):zh);
   const lines=used.map(d=>{
     const meta=runKBDocMetaText(d,true);
     return meta?`[${d.citeIndex}] ${d.label} (${meta})`:`[${d.citeIndex}] ${d.label}`;
   });
-  return `${formatted}\n\n${tr('参考来源','References')}:\n${lines.join('\n')}`;
+  return `${formatted}\n\n${tr('参考来源','References','Nguồn tham khảo')}:\n${lines.join('\n')}`;
 }
 function renderMarkdownWithKnowledgeCitations(content,summary,hasReads){
   const raw=hasReads?collapseRunAdjacentDuplicateCitations(content,summary):String(content||'');
@@ -910,7 +910,7 @@ function artifactKnowledgeFooterHTML(reads,summary){
 }
 function bindKnowledgeCiteInteractions(host){
   if(!host)return;
-  const tr=(zh,en)=>(window.lfT?window.lfT(zh,en):zh);
+  const tr=(zh,en,vi)=>(window.lfT?window.lfT(zh,en,vi):zh);
   host.querySelectorAll('[data-kb-cite]').forEach(btn=>{
     btn.onclick=()=>{
       const idx=btn.dataset.kbCite;
@@ -931,7 +931,7 @@ function bindKnowledgeCiteInteractions(host){
       const sec=btn.closest('.run-kb-section');
       sec?.querySelectorAll('.run-kb-item.is-extra').forEach(el=>{el.hidden=!next});
       const cnt=btn.dataset.kbHiddenCount||'0';
-      btn.textContent=next?tr('收起','Collapse'):tr(`展开其余 ${cnt} 篇`,`Show ${cnt} more docs`);
+      btn.textContent=next?tr('收起','Collapse','Thu gọn'):tr(`展开其余 ${cnt} 篇`,`Show ${cnt} more docs`,`Hiện ${cnt} tài liệu còn lại`);
     };
   });
 }

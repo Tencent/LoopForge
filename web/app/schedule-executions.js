@@ -167,7 +167,7 @@ function scheduleExecRowMenuHTML(e){
     job?item('data-exec-edit-job',e.jobId,'编辑任务','edit'):''
   ].join('');
   if(!items)return '';
-  return `<span class="schedule-row-more"><button type="button" class="button ghost small schedule-row-more-btn" data-schedule-menu="${id}" aria-label="${escapeHTML(lfT(`更多操作：${e.jobName||e.jobId} ${scheduleExecTimeLabel(e.startedAt)}`,`More actions: ${e.jobName||e.jobId} ${scheduleExecTimeLabel(e.startedAt)}`))}" data-i18n-data aria-haspopup="menu" aria-expanded="false">${scheduleExecIcon('more-horizontal',16)}</button><span class="schedule-row-menu" role="menu" hidden>${items}</span></span>`;
+  return `<span class="schedule-row-more"><button type="button" class="button ghost small schedule-row-more-btn" data-schedule-menu="${id}" aria-label="${escapeHTML(lfT(`更多操作：${e.jobName||e.jobId} ${scheduleExecTimeLabel(e.startedAt)}`,`More actions: ${e.jobName||e.jobId} ${scheduleExecTimeLabel(e.startedAt)}`, `Thao tác khác: ${e.jobName||e.jobId} ${scheduleExecTimeLabel(e.startedAt)}`))}" data-i18n-data aria-haspopup="menu" aria-expanded="false">${scheduleExecIcon('more-horizontal',16)}</button><span class="schedule-row-menu" role="menu" hidden>${items}</span></span>`;
 }
 function scheduleExecDetailHTML(e,detailId){
   const assistant=e.jobKind==='assistant';
@@ -228,7 +228,7 @@ function renderScheduleExecutionCount(){
   count.textContent=records?String(records):'';
   count.hidden=!records;
   count.classList.toggle('is-danger',failed>0);
-  count.title=!records?'':lfT(`共 ${records} 条执行记录${failed?`，最近 7 天失败 ${failed} 次`:''}`,`${records} ${records===1?'run':'runs'} in total${failed?`, ${failed} failed in the last 7 days`:''}`);
+  count.title=!records?'':lfT(`共 ${records} 条执行记录${failed?`，最近 7 天失败 ${failed} 次`:''}`,`${records} ${records===1?'run':'runs'} in total${failed?`, ${failed} failed in the last 7 days`:''}`, `Tổng ${records} lượt chạy${failed?`, ${failed} lượt thất bại trong 7 ngày gần đây`:''}`);
 }
 function scheduleExecFiltersActive(){return !!(scheduleExecStatusFilter||scheduleExecJobFilter||scheduleExecRangeFilter||scheduleExecQuery.trim())}
 function renderScheduleExecutions(){
@@ -248,7 +248,7 @@ function renderScheduleExecutions(){
   const reset=$('#scheduleExecReset');if(reset)reset.disabled=!scheduleExecFiltersActive();
   // The overview follows the job filter only: it always covers the last 7 days.
   const jobName=scheduleExecJobFilter?options.find(([id])=>id===scheduleExecJobFilter)?.[1]:'';
-  const scope=$('#scheduleExecOverviewScope');if(scope)scope.innerHTML=jobName?`${lfT('（最近 7 天 · ','(Last 7 days · ')}<span data-i18n-skip>${escapeHTML(jobName)}</span>${lfT('）',')')}`:'（最近 7 天）';
+  const scope=$('#scheduleExecOverviewScope');if(scope)scope.innerHTML=jobName?`${lfT('（最近 7 天 · ','(Last 7 days · ', "(7 ngày gần đây · ")}<span data-i18n-skip>${escapeHTML(jobName)}</span>${lfT('）',')', ")")}`:'（最近 7 天）';
   $('#scheduleExecMetrics').innerHTML=scheduleExecMetricsHTML(scheduleExecOverview);
   const list=$('#scheduleExecList');
   const focused=document.activeElement;

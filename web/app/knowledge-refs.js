@@ -137,7 +137,7 @@ window.editKnowledgeRefs = async function editKnowledgeRefs(project, refs, save)
       sourcesInput.className = 'kr-control';
       sourcesInput.placeholder = '来源 ID，以逗号分隔';
       sourcesInput.dataset.i18nData = '';
-      sourcesInput.setAttribute('aria-label', lfT(`${s.name || s.id}允许的来源 ID`, `Allowed source IDs for ${s.name || s.id}`));
+      sourcesInput.setAttribute('aria-label', lfT(`${s.name || s.id}允许的来源 ID`, `Allowed source IDs for ${s.name || s.id}`, `ID nguồn được phép cho ${s.name || s.id}`));
       sourcesInput.value = (previous?.sources || []).join(', ');
       adv.append(advSum, sourcesInput);
 
@@ -165,7 +165,7 @@ window.editKnowledgeRefs = async function editKnowledgeRefs(project, refs, save)
             allowCount.textContent = '请选择至少一个子知识库';
             allowCount.className = 'kr-count warn';
           } else {
-            allowCount.textContent = lfT(`已选 ${ids.size} 个子知识库`, `${ids.size} ${ids.size === 1 ? 'sub-source' : 'sub-sources'} selected`);
+            allowCount.textContent = lfT(`已选 ${ids.size} 个子知识库`, `${ids.size} ${ids.size === 1 ? 'sub-source' : 'sub-sources'} selected`, `Đã chọn ${ids.size} kho tri thức con`);
             allowCount.className = 'kr-count ok';
           }
         } else {
@@ -210,7 +210,7 @@ window.editKnowledgeRefs = async function editKnowledgeRefs(project, refs, save)
               const meta = document.createElement('span');
               meta.className = 'kr-source-meta';
               meta.dataset.i18nData = '';
-              meta.textContent = info.space ? lfT(`空间：${info.space}`, `Space: ${info.space}`) : source.id;
+              meta.textContent = info.space ? lfT(`空间：${info.space}`, `Space: ${info.space}`, `Không gian: ${info.space}`) : source.id;
               box.append(nm, meta);
               row.append(cb, box);
 
@@ -252,7 +252,7 @@ window.editKnowledgeRefs = async function editKnowledgeRefs(project, refs, save)
         const selected = mode.value === 'allowlist' ? [...selectedSet()] : [];
         if (mode.value === 'allowlist' && !selected.length) {
           if (silent) return { error: '请选择至少一个子知识库' };
-          throw new Error(lfT(`请为「${s.name || s.id}」选择至少一个子知识库`, `Select at least one sub-source for “${s.name || s.id}”`));
+          throw new Error(lfT(`请为「${s.name || s.id}」选择至少一个子知识库`, `Select at least one sub-source for “${s.name || s.id}”`, `Chọn ít nhất một kho tri thức con cho “${s.name || s.id}”`));
         }
         return { connectorId: s.id, mode: mode.value, sources: selected };
       });

@@ -28,20 +28,20 @@ function obsSummaryCard(){
     ?points.reduce((n,p)=>n+Number(p.vibeDelivered||0),0)
     :Number(stats?.vibeDelivered||0);
   const deliveredSub=stats&&(sopDel||vibeDel)?`LOOP ${sopDel} · Vibe ${vibeDel}`:'';
-  const successSub=attempts?lfT(`成功 ${stats.succeededRuns||0} · 失败 ${stats.failedRuns||0}`,`${stats.succeededRuns||0} succeeded · ${stats.failedRuns||0} failed`):'';
-  const humanSub=stats?.sopRuns?lfT(`${stats.humanRuns||0} / ${stats.sopRuns} 次运行`,`${stats.humanRuns||0} / ${stats.sopRuns} runs`):'';
+  const successSub=attempts?lfT(`成功 ${stats.succeededRuns||0} · 失败 ${stats.failedRuns||0}`,`${stats.succeededRuns||0} succeeded · ${stats.failedRuns||0} failed`, `Thành công ${stats.succeededRuns||0} · Thất bại ${stats.failedRuns||0}`):'';
+  const humanSub=stats?.sopRuns?lfT(`${stats.humanRuns||0} / ${stats.sopRuns} 次运行`,`${stats.humanRuns||0} / ${stats.sopRuns} runs`, `${stats.humanRuns||0} / ${stats.sopRuns} lượt chạy`):'';
   const metrics=obsSummaryValues([
     ['delivered',lfT('已交付需求','Delivered issues'),stats?String(stats.delivered):'—','',{icon:'flag',tone:'accent',sub:deliveredSub}],
-    ['sop-success',lfT('LOOP 成功率','LOOP success rate'),attempts?Math.round(Number(stats.succeededRuns||0)*100/attempts)+'%':'—','',{icon:'check',tone:'success',sub:successSub}],
-    ['human-rate',lfT('LOOP 人工介入率','LOOP intervention rate'),stats?.sopRuns?Math.round(Number(stats.humanRuns||0)*100/stats.sopRuns)+'%':'—','',{icon:'user',tone:'warn',sub:humanSub}],
+    ['sop-success',lfT('LOOP 成功率','LOOP success rate', "Tỷ lệ LOOP thành công"),attempts?Math.round(Number(stats.succeededRuns||0)*100/attempts)+'%':'—','',{icon:'check',tone:'success',sub:successSub}],
+    ['human-rate',lfT('LOOP 人工介入率','LOOP intervention rate', "Tỷ lệ LOOP cần can thiệp"),stats?.sopRuns?Math.round(Number(stats.humanRuns||0)*100/stats.sopRuns)+'%':'—','',{icon:'user',tone:'warn',sub:humanSub}],
   ],'is-hero');
   const spec=obsDashboardSpec('delivery',points);
-  spec.empty=!points.some(p=>p.sopDelivered||p.vibeDelivered);spec.emptyText=lfT('暂无交付','No deliveries');
-  const deliveryBlock=`<div class="obs-delivery-section"><div class="obs-delivery-head"><span class="obs-delivery-title">${lfT('交付趋势','Delivery trend')}</span>${obsSummaryLegend('delivery')}</div>${obsChartSlot('dashboard-delivery',spec,210)}</div>`;
+  spec.empty=!points.some(p=>p.sopDelivered||p.vibeDelivered);spec.emptyText=lfT('暂无交付','No deliveries', "Chưa có bàn giao");
+  const deliveryBlock=`<div class="obs-delivery-section"><div class="obs-delivery-head"><span class="obs-delivery-title">${lfT('交付趋势','Delivery trend', "Xu hướng bàn giao")}</span>${obsSummaryLegend('delivery')}</div>${obsChartSlot('dashboard-delivery',spec,210)}</div>`;
   return obsCard('summary',lfT('总览','Overview'),'','',`<div class="obs-summary-overview">${metrics}${deliveryBlock}</div>`);
 }
 function obsVibeCard(){
-  const spec=obsVibeSpec(),tabs=obsSeg('data-obs-vibe-view',[['activity',lfT('会话','Conversations')],['outcomes',lfT('产出','Outcomes')]],obsVibeView(),true);
+  const spec=obsVibeSpec(),tabs=obsSeg('data-obs-vibe-view',[['activity',lfT('会话','Conversations')],['outcomes',lfT('产出','Outcomes', "Kết quả")]],obsVibeView(),true);
   return obsCard('vibe','Vibe Coding','',tabs,`<div class="obs-vibe-values">${obsVibeValues()}</div>${obsChartSlot('dashboard-vibe',spec,210)}<div class="obs-vibe-legend"${obsVibeView()==='outcomes'?' hidden':''}>${obsSummaryLegend('vibe')}</div>`);
 }
 function obsVibeView(){return state.obsVibeView==='outcomes'?'outcomes':'activity'}
@@ -56,8 +56,8 @@ function obsVibeValues(){
   if(obsVibeView()==='outcomes'){
     const coding=obsCodingStats(),n=key=>coding[key]==null?'—':String(coding[key]);
     return obsSummaryValues([
-      ['coding-issues',lfT('编码需求','Coding issues'),n('issues')],
-      ['coding-pr',lfT('已提 PR 需求','Issues with PRs'),n('withMr')],
+      ['coding-issues',lfT('编码需求','Coding issues', "Yêu cầu lập trình"),n('issues')],
+      ['coding-pr',lfT('已提 PR 需求','Issues with PRs', "Yêu cầu có PR"),n('withMr')],
       ['coding-delivered',lfT('已交付需求','Delivered issues'),n('delivered')],
     ]);
   }
@@ -65,14 +65,14 @@ function obsVibeValues(){
   const n=key=>activity?String(activity[key]||0):'—';
   return obsSummaryValues([
     ['sessions',lfT('会话数','Sessions'),n('sessions')],
-    ['collaborative',lfT('协作会话','Collaborative sessions'),n('collaborativeSessions')],
+    ['collaborative',lfT('协作会话','Collaborative sessions', "Phiên cộng tác"),n('collaborativeSessions')],
     ['session-tokens',lfT('会话 Token','Conversation tokens'),obsActivityUsageCard(activity,false).value],
-    ['workspaces',lfT('编码工作区','Coding workspaces'),String(view.conversationWorkspaces||0)],
+    ['workspaces',lfT('编码工作区','Coding workspaces', "Không gian lập trình"),String(view.conversationWorkspaces||0)],
   ],'is-vibe');
 }
 function obsCodingRows(){const coding=obsCodingStats();return [
-  {name:lfT('编码需求','Coding issues'),value:coding.issues||0},
-  {name:lfT('已提 PR','With PRs'),value:coding.withMr||0},
+  {name:lfT('编码需求','Coding issues', "Yêu cầu lập trình"),value:coding.issues||0},
+  {name:lfT('已提 PR','With PRs', "Có PR"),value:coding.withMr||0},
   {name:lfT('已交付','Delivered'),value:coding.delivered||0},
 ]}
 function obsCodingOption(rows,opts){
@@ -80,14 +80,14 @@ function obsCodingOption(rows,opts){
   return obsChartBase(o,{
     grid:{left:6,right:48,top:10,bottom:10,containLabel:true},xAxis:obsValueAxis(t,String,{min:0,show:false}),
     yAxis:{type:'category',inverse:true,data:rows.map(r=>r.name),axisLine:{show:false},axisTick:{show:false},axisLabel:{color:t.muted,fontSize:12}},
-    tooltip:{...obsTooltipBase(t),trigger:'item',formatter:p=>obsTooltipRows(rows[p.dataIndex]?.name||'',[[lfT('需求数','Issues'),String(rows[p.dataIndex]?.value||0)],[lfT('占编码需求','Share of coding issues'),(rows[0]?.value?(rows[p.dataIndex]?.value||0)*100/rows[0].value:0).toFixed(1)+'%']])},
+    tooltip:{...obsTooltipBase(t),trigger:'item',formatter:p=>obsTooltipRows(rows[p.dataIndex]?.name||'',[[lfT('需求数','Issues', "Yêu cầu"),String(rows[p.dataIndex]?.value||0)],[lfT('占编码需求','Share of coding issues', "Tỷ trọng yêu cầu lập trình"),(rows[0]?.value?(rows[p.dataIndex]?.value||0)*100/rows[0].value:0).toFixed(1)+'%']])},
     series:[{type:'bar',barMaxWidth:20,showBackground:true,backgroundStyle:{color:t.panel2,borderRadius:4},data:rows.map((r,i)=>({value:r.value,itemStyle:{color:i===2?t.c1:t.c2,borderRadius:[0,4,4,0]}})),label:{show:true,position:'right',color:t.text,fontSize:12.5,fontWeight:600},animationDurationUpdate:o.reduced?0:350}],
   });
 }
 function obsVibeSpec(){
   if(obsVibeView()==='outcomes'){
     const rows=obsCodingRows(),coding=obsCodingStats(),available=coding.withMr!=null&&coding.delivered!=null;
-    return {empty:!rows[0].value||!available,emptyText:lfT('暂无编码产出统计','No coding outcomes'),option:(theme,reduced)=>obsCodingOption(rows,{theme:obsDashboardPalette(theme),reduced}),fallback:()=>`<div class="obs-token-table"><table class="obs-table"><thead><tr><th>${lfT('阶段','Stage')}</th><th>${lfT('需求数','Issues')}</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${escapeHTML(r.name)}</td><td>${r.value}</td></tr>`).join('')}</tbody></table></div>`};
+    return {empty:!rows[0].value||!available,emptyText:lfT('暂无编码产出统计','No coding outcomes', "Chưa có thống kê kết quả lập trình"),option:(theme,reduced)=>obsCodingOption(rows,{theme:obsDashboardPalette(theme),reduced}),fallback:()=>`<div class="obs-token-table"><table class="obs-table"><thead><tr><th>${lfT('阶段','Stage')}</th><th>${lfT('需求数','Issues', "Yêu cầu")}</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${escapeHTML(r.name)}</td><td>${r.value}</td></tr>`).join('')}</tbody></table></div>`};
   }
   const points=obsTrendWindow(state.analytics?.activityTrend||[]),spec=obsDashboardSpec('vibe',points);
   spec.empty=!points.some(p=>p.sessions||p.collaborativeSessions);spec.emptyText=lfT('暂无会话','No sessions');
@@ -99,25 +99,25 @@ function obsDashboardCostText(view){
   const known=!!view?.costKnown,text=obsPlain(costLabel(view?.cost,known));
   if(known)return text;
   if(Number(view?.cost||0)<=0)return lfT('未识别','Unknown');
-  return lfT(text,text.replace('（部分未识别）',' (partially unrecognized)'));
+  return lfT(text,text.replace('（部分未识别）',' (partially unrecognized)'), text.replace('（部分未识别）',' (chưa xác định một phần)'));
 }
 function obsSummaryCostCard(){
   const view=obsScopedView(),membersView=obsTokenView()==='members';
   const values=obsSummaryValues([
     ['tokens',lfT('Token 用量','Tokens'),formatTokens(view.tokens)],
-    ['cost',lfT('费用（人民币）','Cost (CNY)'),obsDashboardCostText(view)],
+    ['cost',lfT('费用（人民币）','Cost (CNY)', "Chi phí (CNY)"),obsDashboardCostText(view)],
   ],'obs-cost-head-kpis');
   const tabs=obsSeg('data-obs-token-view',[
-    ['members',lfT('按成员','By member')],['models',lfT('各模型','By model')],
+    ['members',lfT('按成员','By member', "Theo thành viên")],['models',lfT('各模型','By model', "Theo mô hình")],
   ],obsTokenView(),true);
   const memberRows=obsTokenRows('members');
   const summaries=obsTokenMemberSummaries(memberRows);
   if(state.obsTokenSelectedUser&&!summaries.some(m=>m.userId===state.obsTokenSelectedUser))state.obsTokenSelectedUser='';
   const body=`<div class="obs-token-split${membersView?'':' is-models'}"><div class="obs-token-main"><div class="obs-token-caption"${membersView?'':' hidden'}>${obsTokenCaptionHTML(summaries)}</div>${obsChartSlot('dashboard-tokens',obsTokenSpec(),236)}</div><aside class="obs-member-panel"${membersView?'':' hidden'}>${obsTokenMemberPanelHTML(summaries)}</aside></div>`;
-  return obsCard('cost',lfT('用量与费用','Usage & cost'),'',tabs,body,{klass:'obs-summary-cost',expand:true,headExtra:values});
+  return obsCard('cost',lfT('用量与费用','Usage & cost', "Mức sử dụng và chi phí"),'',tabs,body,{klass:'obs-summary-cost',expand:true,headExtra:values});
 }
 function obsDashboardSeries(kind,points,metric){
-  const defs=kind==='delivery'?[[lfT('LOOP 交付','LOOP deliveries'),'sopDelivered'],[lfT('Vibe Coding 交付','Vibe Coding deliveries'),'vibeDelivered']]:kind==='vibe'?[[lfT('会话','Sessions'),'sessions'],[lfT('协作会话','Collaborative sessions'),'collaborativeSessions']]:[[lfT('审批 / 放行','Approved / passed'),'approvals'],[lfT('驳回','Rejected'),'rejections'],[lfT('重试 / 拒绝续跑','Retry / declined'),'retries']];
+  const defs=kind==='delivery'?[[lfT('LOOP 交付','LOOP deliveries', "Bàn giao LOOP"),'sopDelivered'],[lfT('Vibe Coding 交付','Vibe Coding deliveries', "Bàn giao Vibe Coding"),'vibeDelivered']]:kind==='vibe'?[[lfT('会话','Sessions'),'sessions'],[lfT('协作会话','Collaborative sessions', "Phiên cộng tác"),'collaborativeSessions']]:[[lfT('审批 / 放行','Approved / passed', "Phê duyệt / cho qua"),'approvals'],[lfT('驳回','Rejected'),'rejections'],[lfT('重试 / 拒绝续跑','Retry / declined', "Thử lại / từ chối tiếp tục"),'retries']];
   return defs.map(([name,key])=>({name,key,values:points.map(p=>kind==='human'&&metric!=='count'?(p.sopRuns?Number(p[key]||0)*100/p.sopRuns:0):Number(p[key]||0))}));
 }
 function obsDashboardPalette(theme){
@@ -128,7 +128,7 @@ function obsDashboardPalette(theme){
 function obsDashboardOption(kind,points,opts={}){
   const o=obsChartOpts(opts),t=o.theme,metric=opts.metric||'normalized',series=obsDashboardSeries(kind,points,metric),line=kind==='vibe';
   const colors=[t.c1,t.c2,t.amber];
-  const unit=kind==='delivery'?lfT('个','issues'):kind==='vibe'?lfT('个','sessions'):metric!=='count'?lfT('次 / 百次运行','per 100 runs'):lfT('次','events');
+  const unit=kind==='delivery'?lfT('个','issues', "yêu cầu"):kind==='vibe'?lfT('个','sessions', "phiên"):metric!=='count'?lfT('次 / 百次运行','per 100 runs', "trên 100 lượt chạy"):lfT('次','events');
   return obsChartBase(o,{
     animationDuration:o.reduced?0:500,animationDurationUpdate:o.reduced?0:350,
     grid:{left:8,right:12,top:24,bottom:8,containLabel:true},
@@ -151,7 +151,7 @@ function obsDashboardFallback(kind,points){
   const slot=document.querySelector('[data-obs-chart="dashboard-'+kind+'"]'),w=slot?.clientWidth||480,h=220,l=34,r=12,t=20,b=28,pw=w-l-r,ph=h-t-b;
   const series=obsDashboardSeries(kind,points,state.obsDashboardMetric),line=kind==='vibe',colors=['var(--hui-accent)','var(--hui-info)','var(--hui-warn)'];
   const peak=Math.max(1,...points.map((_,i)=>line?Math.max(...series.map(s=>s.values[i])):series.reduce((n,s)=>n+s.values[i],0))),max=Math.ceil(peak/4)*4,x=i=>l+(i+.5)*pw/Math.max(1,points.length),y=v=>t+ph*(1-v/max);
-  let html=`<svg width="${w}" height="${h}" role="img" aria-label="${obsEsc(kind==='delivery'?lfT('交付趋势','Delivery trend'):kind==='vibe'?'Vibe Coding':lfT('LOOP 人工介入趋势','LOOP intervention trend'))}">`;
+  let html=`<svg width="${w}" height="${h}" role="img" aria-label="${obsEsc(kind==='delivery'?lfT('交付趋势','Delivery trend', "Xu hướng bàn giao"):kind==='vibe'?'Vibe Coding':lfT('LOOP 人工介入趋势','LOOP intervention trend', "Xu hướng can thiệp LOOP"))}">`;
   for(let i=0;i<=4;i++){const value=max*i/4;html+=`<line x1="${l}" y1="${y(value)}" x2="${w-r}" y2="${y(value)}" stroke="var(--hui-border)"/><text x="${l-7}" y="${y(value)+4}" text-anchor="end">${value}</text>`}
   points.forEach((p,i)=>{if(i===0||i===points.length-1||i===Math.floor(points.length/2))html+=`<text x="${x(i)}" y="${h-5}" text-anchor="middle">${obsEsc(obsTrendLabel(p))}</text>`});
   if(line)series.forEach((s,g)=>{html+=`<polyline points="${s.values.map((v,i)=>x(i)+','+y(v)).join(' ')}" fill="none" stroke="${colors[g]}" stroke-width="2" ${g?'stroke-dasharray="5 3"':''}/>`});
@@ -178,24 +178,24 @@ function obsHumanTrendCard(){
   const d=state.analytics?.dashboard;
   const nodes=d?.humanNodes||[];
   if(!nodes.some(n=>n.key===state.obsDashboardNode))state.obsDashboardNode='';
-  const node=`<select id="obsHumanNode" data-obs-select aria-label="${lfT('人工介入节点','Intervention node')}"><option value="">${lfT('全部节点','All nodes')}</option>${nodes.map(n=>`<option value="${escapeHTML(n.key)}"${n.key===state.obsDashboardNode?' selected':''}>${escapeHTML(n.name)}</option>`).join('')}</select>`;
+  const node=`<select id="obsHumanNode" data-obs-select aria-label="${lfT('人工介入节点','Intervention node', "Bước cần can thiệp")}"><option value="">${lfT('全部节点','All nodes', "Tất cả các bước")}</option>${nodes.map(n=>`<option value="${escapeHTML(n.key)}"${n.key===state.obsDashboardNode?' selected':''}>${escapeHTML(n.name)}</option>`).join('')}</select>`;
   const metric=obsSeg('data-obs-human-metric',[
-    ['normalized',lfT('每百次运行','Per 100 runs')],['count',lfT('介入次数','Decisions')],
+    ['normalized',lfT('每百次运行','Per 100 runs', "Trên 100 lượt chạy")],['count',lfT('介入次数','Decisions', "Lượt can thiệp")],
   ],state.obsDashboardMetric||'normalized',true);
-  const performance=obsSOPView()==='performance',tabs=obsSeg('data-obs-sop-view',[['human',lfT('人工介入','Interventions')],['performance',lfT('执行效率','Performance')]],obsSOPView(),true);
-  return obsCard('human',performance?lfT('LOOP 执行效率','LOOP performance'):lfT('LOOP 人工介入点趋势','LOOP intervention trend'),'',tabs,`<div class="obs-human-controls"${performance?' hidden':''}>${node}${metric}</div><div class="obs-sop-values"${performance?'':' hidden'}>${performance?obsSOPValues():''}</div>${obsChartSlot('dashboard-human',obsSOPSpec(),210)}<div class="obs-sop-legend">${obsSOPLegend()}</div>`,{expand:true});
+  const performance=obsSOPView()==='performance',tabs=obsSeg('data-obs-sop-view',[['human',lfT('人工介入','Interventions')],['performance',lfT('执行效率','Performance', "Hiệu suất thực thi")]],obsSOPView(),true);
+  return obsCard('human',performance?lfT('LOOP 执行效率','LOOP performance', "Hiệu suất LOOP"):lfT('LOOP 人工介入点趋势','LOOP intervention trend', "Xu hướng can thiệp LOOP"),'',tabs,`<div class="obs-human-controls"${performance?' hidden':''}>${node}${metric}</div><div class="obs-sop-values"${performance?'':' hidden'}>${performance?obsSOPValues():''}</div>${obsChartSlot('dashboard-human',obsSOPSpec(),210)}<div class="obs-sop-legend">${obsSOPLegend()}</div>`,{expand:true});
 }
 function obsSOPView(){return state.obsSOPView==='performance'?'performance':'human'}
 function obsSOPValues(){
   const stats=obsSummaryStats(),p=stats?.performance||{},ok=Number(p.toolCallsSucceeded||0),bad=Number(p.toolCallsFailed||0);
   return obsSummaryValues([
-    ['sop-runs',lfT('LOOP 运行','LOOP runs'),stats?String(stats.sopRuns||0):'—',stats?lfT(`成功 ${stats.succeededRuns||0} / 失败 ${stats.failedRuns||0}`,`${stats.succeededRuns||0} succeeded / ${stats.failedRuns||0} failed`):''],
+    ['sop-runs',lfT('LOOP 运行','LOOP runs', "Lượt chạy LOOP"),stats?String(stats.sopRuns||0):'—',stats?lfT(`成功 ${stats.succeededRuns||0} / 失败 ${stats.failedRuns||0}`,`${stats.succeededRuns||0} succeeded / ${stats.failedRuns||0} failed`, `Thành công ${stats.succeededRuns||0} / Thất bại ${stats.failedRuns||0}`):''],
     ['sop-duration',lfT('平均执行耗时','Mean execution time'),p.measuredRuns?duration(p.averageExecutionDurationMs):'—',p.measuredRuns?`P95 ${duration(p.p95ExecutionDurationMs)}`:''],
-    ['tool-success',lfT('工具成功率','Tool success rate'),ok+bad?Math.round(ok*100/(ok+bad))+'%':'—',ok+bad?lfT(`成功 ${ok} / 失败 ${bad}`,`${ok} succeeded / ${bad} failed`):''],
+    ['tool-success',lfT('工具成功率','Tool success rate', "Tỷ lệ công cụ thành công"),ok+bad?Math.round(ok*100/(ok+bad))+'%':'—',ok+bad?lfT(`成功 ${ok} / 失败 ${bad}`,`${ok} succeeded / ${bad} failed`, `Thành công ${ok} / Thất bại ${bad}`):''],
   ]);
 }
 function obsSOPLegend(){
-  return obsSOPView()==='human'?obsSummaryLegend('human'):`<div class="obs-human-legend"><span><i></i>${lfT('平均执行耗时','Mean execution time')}</span><span><i class="blue"></i>${lfT('P95 执行耗时','P95 execution time')}</span></div>`;
+  return obsSOPView()==='human'?obsSummaryLegend('human'):`<div class="obs-human-legend"><span><i></i>${lfT('平均执行耗时','Mean execution time')}</span><span><i class="blue"></i>${lfT('P95 执行耗时','P95 execution time', "Thời gian thực thi P95")}</span></div>`;
 }
 function obsPerformanceOption(points,opts){
   const o=obsChartOpts(opts),t=o.theme;
@@ -205,7 +205,7 @@ function obsPerformanceOption(points,opts){
     tooltip:{...obsTooltipBase(t),trigger:'axis',formatter:params=>{
       const point=points[params?.[0]?.dataIndex];if(!point)return '';
       const p=point.performance||{},ok=Number(p.toolCallsSucceeded||0),bad=Number(p.toolCallsFailed||0);
-      return obsTooltipRows(point.date,[[lfT('平均执行耗时','Mean execution time'),p.measuredRuns?duration(p.averageExecutionDurationMs):'—'],['P95',p.measuredRuns?duration(p.p95ExecutionDurationMs):'—'],[lfT('有耗时记录的运行','Measured runs'),String(p.measuredRuns||0)],[lfT('工具成功率','Tool success rate'),ok+bad?(ok*100/(ok+bad)).toFixed(1)+'%':'—']]);
+      return obsTooltipRows(point.date,[[lfT('平均执行耗时','Mean execution time'),p.measuredRuns?duration(p.averageExecutionDurationMs):'—'],['P95',p.measuredRuns?duration(p.p95ExecutionDurationMs):'—'],[lfT('有耗时记录的运行','Measured runs', "Lượt chạy có số liệu thời gian"),String(p.measuredRuns||0)],[lfT('工具成功率','Tool success rate', "Tỷ lệ công cụ thành công"),ok+bad?(ok*100/(ok+bad)).toFixed(1)+'%':'—']]);
     }},
     series:[['averageExecutionDurationMs',lfT('平均执行耗时','Mean execution time'),t.c1],['p95ExecutionDurationMs','P95',t.c2]].map(([metric,name,color],idx)=>({id:metric,name,type:'line',smooth:0.25,data:points.map(p=>p.performance?.measuredRuns?Number(p.performance[metric]||0):null),connectNulls:false,itemStyle:{color},lineStyle:{color,width:idx?1.8:2.2,type:idx?'dashed':'solid'},areaStyle:!idx?{color,opacity:0.09}:undefined,symbol:'circle',symbolSize:4,animationDurationUpdate:o.reduced?0:350})),
   });
@@ -213,9 +213,9 @@ function obsPerformanceOption(points,opts){
 function obsSOPSpec(){
   if(obsSOPView()==='performance'){
     const points=obsTrendWindow(state.analytics?.dashboard?.trend||[]);
-    return {empty:!points.some(p=>p.performance?.measuredRuns),emptyText:lfT('暂无执行耗时记录','No execution timings'),option:(theme,reduced)=>obsPerformanceOption(points,{theme:obsDashboardPalette(theme),reduced}),fallback:()=>obsPerformanceFallback(points)};
+    return {empty:!points.some(p=>p.performance?.measuredRuns),emptyText:lfT('暂无执行耗时记录','No execution timings', "Chưa có số liệu thời gian thực thi"),option:(theme,reduced)=>obsPerformanceOption(points,{theme:obsDashboardPalette(theme),reduced}),fallback:()=>obsPerformanceFallback(points)};
   }
-  const points=obsHumanPoints(),spec=obsDashboardSpec('human',points);spec.empty=!points.some(p=>p.sopRuns);spec.emptyText=lfT('暂无 LOOP 运行','No LOOP runs');return spec;
+  const points=obsHumanPoints(),spec=obsDashboardSpec('human',points);spec.empty=!points.some(p=>p.sopRuns);spec.emptyText=lfT('暂无 LOOP 运行','No LOOP runs', "Chưa có lượt chạy LOOP");return spec;
 }
 function obsPerformanceFallback(points){
   return `<div class="obs-token-table"><table class="obs-table"><thead><tr><th>${lfT('日期','Date')}</th><th>${lfT('平均执行','Mean')}</th><th>P95</th></tr></thead><tbody>${points.map(p=>`<tr><td>${escapeHTML(p.date)}</td><td>${p.performance?.measuredRuns?duration(p.performance.averageExecutionDurationMs):'—'}</td><td>${p.performance?.measuredRuns?duration(p.performance.p95ExecutionDurationMs):'—'}</td></tr>`).join('')}</tbody></table></div>`;
@@ -247,7 +247,7 @@ function obsBindHumanTrendActions(root){
     card.querySelectorAll('[data-obs-sop-view]').forEach(button=>{button.setAttribute('aria-pressed',String(button.dataset.obsSopView===obsSOPView()));button.onclick=()=>{
       state.obsSOPView=button.dataset.obsSopView;const performance=obsSOPView()==='performance';
       card.querySelectorAll('[data-obs-sop-view]').forEach(b=>{const active=b.dataset.obsSopView===obsSOPView();b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active))});
-      card.querySelector('h3').textContent=performance?lfT('LOOP 执行效率','LOOP performance'):lfT('LOOP 人工介入点趋势','LOOP intervention trend');
+      card.querySelector('h3').textContent=performance?lfT('LOOP 执行效率','LOOP performance', "Hiệu suất LOOP"):lfT('LOOP 人工介入点趋势','LOOP intervention trend', "Xu hướng can thiệp LOOP");
       card.querySelector('.obs-human-controls').hidden=performance;
       const values=card.querySelector('.obs-sop-values');values.hidden=!performance;values.innerHTML=performance?obsSOPValues():'';
       card.querySelector('.obs-sop-legend').innerHTML=obsSOPLegend();obsUpdateHumanTrend(card);
@@ -294,7 +294,7 @@ function obsTokenRows(view=obsTokenView()){
     const tokens=Number(r.tokens||0);if(tokens<=0)continue;
     const userId=String(r.userId||'unassigned'),model=String(r.model||'');
     const key=view==='members'?JSON.stringify([r.date,userId]):model;
-    if(!rows.has(key))rows.set(key,view==='members'?{date:r.date,userId,tokens:0}:{model,name:model||lfT('未识别模型','Unattributed model'),tokens:0});
+    if(!rows.has(key))rows.set(key,view==='members'?{date:r.date,userId,tokens:0}:{model,name:model||lfT('未识别模型','Unattributed model', "Mô hình chưa xác định"),tokens:0});
     rows.get(key).tokens+=tokens;
   }
   return [...rows.values()].sort((a,b)=>view==='members'?a.date.localeCompare(b.date)||a.userId.localeCompare(b.userId):b.tokens-a.tokens||a.name.localeCompare(b.name));
@@ -318,14 +318,14 @@ function obsTokenCaptionHTML(summaries){
   const selId=state.obsTokenSelectedUser||'';
   const sel=selId?(summaries||[]).find(m=>m.userId===selId):null;
   if(sel){
-    return `<span class="obs-token-caption-text"><i class="obs-token-swatch"></i><b>${escapeHTML(sel.name)}</b> ${lfT('每日用量','daily tokens')}<i class="obs-token-swatch is-backdrop"></i>${lfT('团队总量参考','Team total')}</span><button type="button" class="obs-token-reset" data-obs-token-clear>${lfT('查看全员','All members')}</button>`;
+    return `<span class="obs-token-caption-text"><i class="obs-token-swatch"></i><b>${escapeHTML(sel.name)}</b> ${lfT('每日用量','daily tokens', "token mỗi ngày")}<i class="obs-token-swatch is-backdrop"></i>${lfT('团队总量参考','Team total', "Tổng của nhóm")}</span><button type="button" class="obs-token-reset" data-obs-token-clear>${lfT('查看全员','All members', "Tất cả thành viên")}</button>`;
   }
-  return `<span class="obs-token-caption-text"><i class="obs-token-swatch"></i>${lfT('每日合计 Token','Daily total tokens')}${summaries&&summaries.length>1?` · ${lfT('点击右侧成员查看个人趋势','Select a member to compare')}`:''}</span>`;
+  return `<span class="obs-token-caption-text"><i class="obs-token-swatch"></i>${lfT('每日合计 Token','Daily total tokens', "Tổng token mỗi ngày")}${summaries&&summaries.length>1?` · ${lfT('点击右侧成员查看个人趋势','Select a member to compare', "Chọn thành viên để so sánh")}`:''}</span>`;
 }
 function obsTokenMemberListHTML(summaries){
   const q=String(state.obsTokenMemberQuery||'').trim().toLowerCase();
   const visible=q?summaries.filter(m=>m.name.toLowerCase().includes(q)||m.userId.toLowerCase().includes(q)):summaries;
-  if(!visible.length)return `<div class="obs-member-empty">${escapeHTML(q?lfT('没有匹配的成员','No matching members'):lfT('暂无成员用量','No member usage'))}</div>`;
+  if(!visible.length)return `<div class="obs-member-empty">${escapeHTML(q?lfT('没有匹配的成员','No matching members', "Không tìm thấy thành viên phù hợp"):lfT('暂无成员用量','No member usage', "Chưa có số liệu sử dụng của thành viên"))}</div>`;
   const peak=summaries[0]?.tokens||1,sel=state.obsTokenSelectedUser||'';
   return visible.map(m=>{
     const active=m.userId===sel,pct=Math.max(4,Math.round(m.tokens*100/peak));
@@ -335,8 +335,8 @@ function obsTokenMemberListHTML(summaries){
 }
 function obsTokenMemberPanelHTML(summaries){
   const count=summaries.length;
-  const search=count>5?`<label class="obs-member-search-wrap">${obsIcon('search',12)}<input type="search" class="obs-member-search" data-obs-token-search value="${escapeHTML(state.obsTokenMemberQuery||'')}" placeholder="${lfT('搜索成员','Filter members')}" aria-label="${lfT('搜索成员','Filter members')}"></label>`:'';
-  return `<div class="obs-member-head"><span class="obs-member-title">${lfT('成员排行','Members')}<span>(${count})</span></span>${search}</div><div class="obs-member-list">${obsTokenMemberListHTML(summaries)}</div>`;
+  const search=count>5?`<label class="obs-member-search-wrap">${obsIcon('search',12)}<input type="search" class="obs-member-search" data-obs-token-search value="${escapeHTML(state.obsTokenMemberQuery||'')}" placeholder="${lfT('搜索成员','Filter members', "Tìm thành viên")}" aria-label="${lfT('搜索成员','Filter members', "Tìm thành viên")}"></label>`:'';
+  return `<div class="obs-member-head"><span class="obs-member-title">${lfT('成员排行','Members', "Xếp hạng thành viên")}<span>(${count})</span></span>${search}</div><div class="obs-member-list">${obsTokenMemberListHTML(summaries)}</div>`;
 }
 function obsTokenOption(view,rows,opts={}){
   const o=obsChartOpts(opts),t=o.theme,members=view==='members';
@@ -367,10 +367,10 @@ function obsTokenOption(view,rows,opts={}){
   const selectedDaily=selected?dates.map(d=>(byDate.get(d)||[]).filter(x=>x.userId===selected).reduce((s,x)=>s+x.tokens,0)):null;
   const zoom=dates.length>14;
   const series=selected?[
-    {id:'token-daily-backdrop',name:lfT('团队合计','Team total'),type:'bar',barMaxWidth:28,z:1,data:dailyTotals,itemStyle:{color:t.panel2,borderRadius:[4,4,0,0]},animationDurationUpdate:o.reduced?0:350},
+    {id:'token-daily-backdrop',name:lfT('团队合计','Team total', "Tổng của nhóm"),type:'bar',barMaxWidth:28,z:1,data:dailyTotals,itemStyle:{color:t.panel2,borderRadius:[4,4,0,0]},animationDurationUpdate:o.reduced?0:350},
     {id:'token-member-'+selected,name:selectedName,type:'bar',barMaxWidth:28,barGap:'-100%',z:2,data:selectedDaily,itemStyle:{color:t.c1,borderRadius:[4,4,0,0]},animationDurationUpdate:o.reduced?0:350},
   ]:[
-    {id:'token-daily-total',name:lfT('当日合计','Daily total'),type:'bar',barMaxWidth:28,data:dailyTotals,itemStyle:{color:t.c1,borderRadius:[4,4,0,0]},animationDurationUpdate:o.reduced?0:350},
+    {id:'token-daily-total',name:lfT('当日合计','Daily total', "Tổng trong ngày"),type:'bar',barMaxWidth:28,data:dailyTotals,itemStyle:{color:t.c1,borderRadius:[4,4,0,0]},animationDurationUpdate:o.reduced?0:350},
   ];
   return obsChartBase(o,{
     grid:{left:8,right:12,top:20,bottom:zoom?48:10,containLabel:true},
@@ -384,13 +384,13 @@ function obsTokenOption(view,rows,opts={}){
       if(selected){
         const mv=selectedDaily[idx]||0;
         const share=total?(mv*100/total).toFixed(1)+'%':'0%';
-        return obsTooltipRows(date,[[selectedName,formatTokens(mv)],[lfT('占当日团队','Share of day'),share],[lfT('团队合计','Team total'),formatTokens(total)]]);
+        return obsTooltipRows(date,[[selectedName,formatTokens(mv)],[lfT('占当日团队','Share of day', "Tỷ trọng trong ngày"),share],[lfT('团队合计','Team total', "Tổng của nhóm"),formatTokens(total)]]);
       }
       const list=(byDate.get(date)||[]).slice().sort((a,b)=>b.tokens-a.tokens||a.name.localeCompare(b.name));
-      const tipRows=[[lfT('当日合计','Daily total'),formatTokens(total)],...list.slice(0,3).map(x=>[x.name,formatTokens(x.tokens)])];
+      const tipRows=[[lfT('当日合计','Daily total', "Tổng trong ngày"),formatTokens(total)],...list.slice(0,3).map(x=>[x.name,formatTokens(x.tokens)])];
       if(list.length>3){
         const rest=list.slice(3).reduce((s,x)=>s+x.tokens,0);
-        tipRows.push([lfT(`其余 ${list.length-3} 人`,`Other ${list.length-3}`),formatTokens(rest)]);
+        tipRows.push([lfT(`其余 ${list.length-3} 人`,`Other ${list.length-3}`, `${list.length-3} thành viên khác`),formatTokens(rest)]);
       }
       return obsTooltipRows(date,tipRows);
     }},
@@ -403,7 +403,7 @@ function obsTokenFallback(view,rows){
 }
 function obsTokenSpec(){
   const view=obsTokenView(),rows=obsTokenRows(view);
-  return {empty:!rows.length,emptyText:lfT('暂无 Token 用量','No token usage'),option:(theme,reduced)=>obsTokenOption(view,rows,{theme:obsDashboardPalette(theme),reduced,selectedUser:state.obsTokenSelectedUser||''}),fallback:()=>obsTokenFallback(view,rows)};
+  return {empty:!rows.length,emptyText:lfT('暂无 Token 用量','No token usage', "Chưa có dữ liệu sử dụng token"),option:(theme,reduced)=>obsTokenOption(view,rows,{theme:obsDashboardPalette(theme),reduced,selectedUser:state.obsTokenSelectedUser||''}),fallback:()=>obsTokenFallback(view,rows)};
 }
 function obsSyncTokenCard(card){
   const membersView=obsTokenView()==='members',spec=obsTokenSpec();

@@ -2203,10 +2203,10 @@ function missingWorkflowLinkToast(){
   const pinned=pinnedProjectId();
   if(wf&&pinned&&wf.projectId&&wf.projectId!==pinned&&!catalogGeneric(wf)){
     const name=(state.data?.projects||[]).find(p=>p.id===wf.projectId)?.name||wf.projectId;
-    toast(lfT(`链接中的 LOOP 属于另一个项目（${name}），地址里指定了项目，已保留当前项目的 LOOP；去掉地址里的 projectId 可打开它`,`The linked LOOP belongs to another project (${name}); the URL pins a project, so the current LOOP is kept`),'warn');
+    toast(lfT(`链接中的 LOOP 属于另一个项目（${name}），地址里指定了项目，已保留当前项目的 LOOP；去掉地址里的 projectId 可打开它`,`The linked LOOP belongs to another project (${name}); the URL pins a project, so the current LOOP is kept`, `LOOP được liên kết thuộc dự án khác (${name}); URL đã chỉ định dự án nên giữ nguyên LOOP hiện tại. Bỏ projectId khỏi URL để mở LOOP đó.`),'warn');
     return;
   }
-  toast(lfT('链接中的 LOOP 不存在，或不在你可访问的项目中','The linked LOOP does not exist or is not in a project you can access'),'warn');
+  toast(lfT('链接中的 LOOP 不存在，或不在你可访问的项目中','The linked LOOP does not exist or is not in a project you can access', "LOOP được liên kết không tồn tại hoặc không thuộc dự án bạn có quyền truy cập"),'warn');
 }
 function savedWorkflowId(){
   const id=state.workflow?.id||'';
