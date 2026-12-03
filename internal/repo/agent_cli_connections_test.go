@@ -3,7 +3,9 @@ package repo
 import (
 	"encoding/json"
 	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"agentflow/internal/domain"
 )
@@ -163,5 +165,96 @@ func TestApplyAgentCLICredentialUpdatesEditsOnlyDefault(t *testing.T) {
 	}
 	if user.AgentCLICredentials["pi"].BaseURL != "https://c.example" {
 		t.Fatalf("legacy view not refreshed")
+	}
+}
+
+func TestDroppedConnectionsListsOnlyWhatTheSaveDeletes(t *testing.T) {
+	before := map[string][]domain.AgentCLIConnection{
+		"dsh":   {{ID: "dsh-1", Name: "官方"}, {ID: "dsh-2", Name: "备份 Key"}, {Name: ""}},
+		"kimi":  {{ID: "kimi-1", Name: "唯一"}},
+		"empty": {{ID: "gone-1"}},
+	}
+	after := map[string][]domain.AgentCLIConnection{
+		"dsh":  {{ID: "dsh-1", Name: "官方"}},
+		"kimi": {{ID: "kimi-1", Name: "唯一"}},
+	}
+	dropped := droppedConnections(before, after)
+	if len(dropped) != 2 {
+		t.Fatalf("got %d dropped connections, want 2: %+v", len(dropped), dropped)
+	}
+	byKind := make(map[string]droppedConnection, len(dropped))
+	for _, item := range dropped {
+		byKind[item.kind] = item
+	}
+	if item := byKind["dsh"]; item.id != "dsh-2" || item.name != "备份 Key" {
+		t.Fatalf("wrong dsh delete: %+v", item)
+	}
+	if item := byKind["empty"]; item.id != "gone-1" || item.name != "gone-1" {
+		t.Fatalf("an unnamed connection should fall back to its id: %+v", item)
+	}
+}
+
+func TestDeleteConnectionRefusedWhileAMachineRunsIt(t *testing.T) {
+	store, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.PutUser(domain.User{LoginName: "conn-in-use-owner"}); err != nil {
+		t.Fatal(err)
+	}
+	user, _ := store.UserByLoginName("conn-in-use-owner")
+	url := "https://api.example.com"
+	if _, err := store.UpdateUserCredentials(user.ID, UserCredentialUpdate{AgentCLIConnections: map[string][]AgentCLIConnectionUpdate{
+		"agy": {
+			{ID: "agy-1", Name: "官方", APIKey: "sk-a", BaseURL: &url, Default: true},
+			{ID: "agy-2", Name: "备份 Key", APIKey: "sk-b", BaseURL: &url},
+		},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutRunner(domain.Runner{
+		ID: "runner-mac", Name: "mac-mini", Status: "online", OwnerUserID: user.ID,
+		Runtimes: []domain.RunnerRuntime{{Provider: "agy", AuthMode: "personal", ConnectionID: "agy-2"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The editor submits the whole list, so a delete is "everything but that id".
+	current := []string{"agy-1", "agy-2"}
+	drop := func(id string) error {
+		t.Helper()
+		entries := make([]AgentCLIConnectionUpdate, 0, len(current))
+		kept := current[:0:0]
+		for _, connID := range current {
+			if connID == id {
+				continue
+			}
+			kept = append(kept, connID)
+			entries = append(entries, AgentCLIConnectionUpdate{ID: connID, Name: connID})
+		}
+		if len(entries) > 0 {
+			entries[0].Default = true
+		}
+		_, err := store.UpdateUserCredentials(user.ID, UserCredentialUpdate{AgentCLIConnections: map[string][]AgentCLIConnectionUpdate{"agy": entries}})
+		if err == nil {
+			current = kept
+		}
+		return err
+	}
+
+	// The machine points at agy-2, so dropping it must be refused by name.
+	if err := drop("agy-2"); err == nil || !strings.Contains(err.Error(), "mac-mini") {
+		t.Fatalf("delete of a connection in use was allowed: %v", err)
+	}
+	// An unused connection is still deletable while the other one is in use.
+	if err := drop("agy-1"); err != nil {
+		t.Fatalf("unused connection delete refused: %v", err)
+	}
+	// Back on account login the machine no longer reads the key.
+	if err := store.SetRunnerRuntimeAuthMode("runner-mac", "agy", "local", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := drop("agy-2"); err != nil {
+		t.Fatalf("delete refused although the machine logs in locally: %v", err)
 	}
 }

@@ -1388,7 +1388,17 @@ function credentialRowAction(action,row,button){
     resetCredentialEditor(row);
     return showCredentialPane(row,'bar','[data-credential-act="replace"]');
   }
-  if(action==='delete')return showCredentialPane(row,'confirm');
+  if(action==='delete'){
+    // Deleting one connection is not deleting the whole credential, so the
+    // confirmation names the connection instead of the CLI's key.
+    const kind=credentialKind(key);
+    if(kind?.agentCli){
+      const choice=credentialConnectionChoice(kind,credentialUser()),name=choice.conn?.name||choice.conn?.id;
+      const pane=row.querySelector('[data-credential-pane="confirm"] div');
+      if(pane&&name&&choice.list.length)pane.textContent=lfT(`删除连接「${name}」？正在用它跑的机器会先被拦下，角色和会话里引用它的模型需要另行修改。`,`Delete connection "${name}"? Machines running it are refused first; roles and sessions that reference it need editing separately.`);
+    }
+    return showCredentialPane(row,'confirm');
+  }
   if(action==='undelete')return showCredentialPane(row,'bar',gongfeng?'[data-credential-act="delete"]':'');
   if(action==='confirm-delete')return confirmDeleteCredential(row,button);
   if(action==='save')return submitCredentialEditor(row,button);

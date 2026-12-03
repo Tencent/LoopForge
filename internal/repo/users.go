@@ -341,6 +341,43 @@ func (r *UsersRepo) UpdateUserCredentials(id int64, update UserCredentialUpdate)
 	return user, nil
 }
 
+// assertConnectionsNotInUse refuses to drop a connection one of the same user's
+// machines still points at. The machine stores a connection id, so a silent
+// delete would move that machine onto another key the user did not pick.
+func (r *UsersRepo) assertConnectionsNotInUse(userID int64, before, after map[string][]domain.AgentCLIConnection) error {
+	dropped := droppedConnections(before, after)
+	if len(dropped) == 0 {
+		return nil
+	}
+	var rows []runnerRow
+	if err := r.DB.Where("owner_user_id = ?", userID).Find(&rows).Error; err != nil {
+		return err
+	}
+	running := make(map[string][]string, len(dropped))
+	for _, row := range rows {
+		var runtimes []domain.RunnerRuntime
+		if json.Unmarshal(row.Runtimes, &runtimes) != nil {
+			continue
+		}
+		for _, runtime := range runtimes {
+			// A machine on account login does not read the user's key at all.
+			if runtime.ConnectionID == "" || runtime.AuthMode == "local" {
+				continue
+			}
+			key := runtime.Provider + "/" + runtime.ConnectionID
+			if !slices.Contains(running[key], row.Name) {
+				running[key] = append(running[key], row.Name)
+			}
+		}
+	}
+	for _, conn := range dropped {
+		if names := running[conn.kind+"/"+conn.id]; len(names) > 0 {
+			return fmt.Errorf("连接「%s」正在被执行机器 %s 使用，先在那台机器上换一条连接再删", conn.name, strings.Join(names, "、"))
+		}
+	}
+	return nil
+}
+
 func (r *UsersRepo) updateUserCredentials(id int64, update UserCredentialUpdate) (domain.User, error) {
 	user, ok := r.User(id)
 	if !ok {
@@ -406,7 +443,11 @@ func (r *UsersRepo) updateUserCredentials(id int64, update UserCredentialUpdate)
 		}
 		user.ClaudeCodeModels = models
 	}
+	beforeConns := user.AgentCLIConnections
 	if err := applyAgentCLIConnectionSets(&user, update.AgentCLIConnections); err != nil {
+		return domain.User{}, err
+	}
+	if err := r.assertConnectionsNotInUse(id, beforeConns, user.AgentCLIConnections); err != nil {
 		return domain.User{}, err
 	}
 	if err := applyAgentCLICredentialUpdates(&user, update.AgentCLICredentials); err != nil {
