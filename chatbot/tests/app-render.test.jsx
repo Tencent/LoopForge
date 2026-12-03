@@ -74,7 +74,7 @@ import App from "../src/App.jsx";
 
 describe("App", () => {
   test("continues the conversation with its linked requirement unavailable", async () => {
-    const original = { activeId: chat.activeId, session: chat.session, projectId: chat.projectId, issueId: chat.issueId };
+    const original = { activeId: chat.activeId, session: chat.session, projectId: chat.projectId, issueId: chat.issueId, busy: chat.busy };
     const user = userEvent.setup();
     try {
       Object.assign(chat, {
@@ -87,17 +87,28 @@ describe("App", () => {
         },
       });
       chat.send.mockClear();
-      render(<App />);
-      expect(screen.getByText("原关联需求不可用，可以直接继续对话。")).toBeInTheDocument();
+      chat.linkIssue.mockClear();
+      chat.linkIssue.mockResolvedValue(true);
+      const { rerender } = render(<App />);
+      const notice = screen.getByText("原关联需求不可用，可以直接继续对话。").closest(".linked-issue-notice");
+      expect(notice).toBeInTheDocument();
+      expect(notice.closest(".composer-stack")).toBeNull();
       await user.type(screen.getByRole("textbox", { name: "消息" }), "继续");
-      await user.click(screen.getByRole("button", { name: "重新关联" }));
+      await user.click(within(notice).getByRole("button", { name: "重新关联" }));
       const picker = screen.getByRole("dialog", { name: "会话主需求" });
       expect(within(picker).getByRole("button", { name: "解除关联" })).toBeInTheDocument();
       expect(within(picker).queryByRole("link")).not.toBeInTheDocument();
       await user.click(within(picker).getByRole("button", { name: "关闭" }));
       expect(screen.getByRole("textbox", { name: "消息" })).toHaveValue("继续");
+      await user.click(within(notice).getByRole("button", { name: "解除关联" }));
+      expect(chat.linkIssue).toHaveBeenCalledWith("");
       await user.click(screen.getByRole("button", { name: "发送消息" }));
       expect(chat.send).toHaveBeenCalledWith(expect.objectContaining({ text: "继续" }));
+
+      chat.busy = true;
+      rerender(<App />);
+      expect(within(notice).getByRole("button", { name: "解除关联" })).toBeDisabled();
+      expect(within(notice).getByRole("button", { name: "重新关联" })).toBeDisabled();
     } finally {
       Object.assign(chat, original);
     }

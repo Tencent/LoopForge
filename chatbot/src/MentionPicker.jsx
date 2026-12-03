@@ -339,17 +339,21 @@ export default forwardRef(function MentionPicker(
       {onManageIssue && (type === "issue" || issueId) ? (
         <button
           type="button"
-          className="mention-issue-context"
+          className={`mention-issue-context${issueUnavailable ? " is-unavailable" : ""}`}
           disabled={!canManageIssue}
           onClick={onManageIssue}
           aria-haspopup="dialog"
         >
-          <HarnessIcon name="doc" size={16} />
+          <HarnessIcon
+            name={issueUnavailable ? "warning" : "doc"}
+            size={15}
+            interactive={false}
+          />
           <span>会话主需求</span>
           <small>
             {issueUnavailable ? "关联需求不可用" : issueId ? `已关联 · ${currentIssue?.name || issueId}` : "未关联"}
           </small>
-          <HarnessIcon name="chevron-right" size={14} />
+          <HarnessIcon name="chevron-right" size={14} interactive={false} />
         </button>
       ) : null}
       <div role="listbox" aria-label="平台对象" className="mention-options">
