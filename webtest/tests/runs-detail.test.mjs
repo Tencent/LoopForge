@@ -98,6 +98,7 @@ test('run detail loads logs, telemetry, preview, workspace, evaluation, and chil
   }
   assert.match(app.document.querySelector('#runsView').textContent, /Implemented|Strong result|Report|2400|2\.4k/i);
   assert.match(app.document.querySelector('.run-clarification-evidence').textContent,/本次运行已携带澄清结论.*clarification-0123/s);
+  assert.match(app.evaluate(`clarificationEvidenceHTML({executionContext:{clarificationInput:{status:'included',source:'conversation',revision:'r1'}}},'run')`),/本次运行已携带对话中确认的澄清结论与答复.*r1/s);
 });
 
 for (const entry of ['showRunDetail', 'applyRunPayload']) {
