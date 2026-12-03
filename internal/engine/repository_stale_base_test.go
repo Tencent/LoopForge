@@ -20,10 +20,6 @@ func TestPrepareRepositoryStartsFromCurrentBaseDespiteStaleCachedTrackingRef(t *
 	t.Parallel()
 	root := t.TempDir()
 	source, remote := selectedBranchTestRemote(t)
-	// Offers a commit identity to every clone of this remote, so the test does
-	// not depend on the runner's global git config.
-	mustGit(t, source, "config", "user.name", "Test")
-	mustGit(t, source, "config", "user.email", "test@example.com")
 	mustGit(t, source, "push", remote, "master")
 	ctx := context.Background()
 
@@ -33,6 +29,10 @@ func TestPrepareRepositoryStartsFromCurrentBaseDespiteStaleCachedTrackingRef(t *
 	if err := prepareRepository(ctx, previous, previousRepo); err != nil {
 		t.Fatal(err)
 	}
+	// Clones do not inherit the source's local config; give the run workspace a
+	// commit identity so the test does not depend on the runner's global config.
+	mustGit(t, previous, "config", "user.name", "Test")
+	mustGit(t, previous, "config", "user.email", "test@example.com")
 	gitCommitFile(t, previous, "delivered.txt", "already delivered\n")
 	mustGit(t, previous, "push", remote, "feature/previous")
 
