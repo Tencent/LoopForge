@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createHash} from 'node:crypto';
+import * as nativeReceipts from '../lib/uec-agy-native-receipts.mjs';
 import {extractAgyNativeReceipts,verifyAgyRedGreen,verifyAgyRecoveryRed,diagnoseAgyBrokerOutput} from '../lib/uec-agy-native-receipts.mjs';
 
 const expected={taskId:'rt-synthetic',runId:'run-synthetic',nodeId:'subject',runnerId:'runner_test',attempt:1,repositoryId:'repo-synthetic',testPaths:['test/email.test.mjs']};
@@ -297,4 +298,82 @@ test('standalone CRLF marker and contradictory untrusted surrounding exit text d
  assert.equal(r.witness.exitCode,1);assert.equal(r.brokerDiagnostic.reason,'matched');
  assert.equal(verifyAgyRedGreen(captured,brokerPins).proven,true);
  assert.ok(!JSON.stringify(captured).includes('opaque Exit code'));
+});
+
+
+// Synthetic contract fixtures only. Actual Codex native events and trusted
+// host ledger bytes must be authenticated by the caller before verification.
+function codexBrokerFixture(){
+ const p=brokerCase(),v1=JSON.parse(p.ledger[0].bytes),itemId='item_42';
+ const payload='cd /workspace/'+expected.repositoryId+' && /usr/local/bin/lf-uec-test-witness --broker '+v1.nonce+' '+v1.selector;
+ const raw="/bin/bash -lc '"+payload+"'";
+ const nativeStart={seq:v1.nativeStart.seq,itemId,commandSha256:hash(raw),payloadSha256:hash(payload)};
+ const record={...v1,schemaVersion:2,provider:'codex',nativeStart};
+ const start={...nativeStart,ts:v1.startedAt};
+ const done={...nativeStart,seq:nativeStart.seq+1,ts:v1.completedAt,exitCode:v1.execution.exitCode};
+ const scope={...p.expected,provider:'codex'};
+ const command={nonce:record.nonce,selection:record.selector};
+ return {record,start,done,scope,command,itemId};
+}
+function codexReceipt(f,record=f.record,options={}){
+ const bytes=JSON.stringify(record),receiptSha256=hash(bytes);
+ const ledgerEntry=nativeReceipts.readNativeHostLedger([{receiptSha256,bytes}],{provider:'codex'}).get(record.nonce);
+ const reply={version:1,nonce:record.nonce,status:'complete',receiptSha256,exitCode:record.execution.exitCode,signal:record.execution.signal,tests:record.execution.tests,pass:record.execution.pass,fail:record.execution.fail};
+ const output='LF_UEC_WITNESS_BROKER_V1 '+JSON.stringify(reply);
+ return nativeReceipts.verifyNativeBrokerReceipt(options.output??output,options.scope??f.scope,options.command??f.command,
+   options.starts??[f.start],options.done??f.done,options.itemId??f.itemId,ledgerEntry);
+}
+test('shared strict broker verifier accepts Codex v2 exact native item, raw/payload hash, typed completion rc and host snapshot',()=>{
+ const f=codexBrokerFixture(),r=codexReceipt(f);
+ assert.equal(r.diagnostic.reason,'matched');assert.equal(r.witness.provider,'codex');
+ assert.equal(r.witness.exitCode,1);assert.equal(r.witness.nativeStart.itemId,f.itemId);
+ assert.equal(r.witness.nativeStart.payloadSha256,f.start.payloadSha256);
+ assert.equal(r.witness.snapshot.sourceSha256,f.record.snapshot.files['src/service.mjs'].sha256);
+ assert.equal(r.diagnostic.timing.nativeItemMatches,true);
+ assert.equal(r.diagnostic.timing.doneCommandHashMatches,true);
+ assert.equal(r.diagnostic.timing.donePayloadHashMatches,true);
+ assert.equal(r.diagnostic.timing.typedExitMatches,true);
+});
+test('Codex requires exact native start/done item and raw/payload hashes, valid ordered window and typed exit equality',()=>{
+ const f=codexBrokerFixture(),wrong='0'.repeat(64);
+ for(const [options,reason] of [
+  [{starts:[{...f.start,itemId:'else'}]},'native-start'],
+  [{starts:[{...f.start,seq:f.start.seq+1}]},'native-start'],
+  [{starts:[{...f.start,payloadSha256:wrong}]},'native-start'],
+  [{starts:[{...f.start,commandSha256:wrong}]},'native-start'],
+  [{done:{...f.done,itemId:'other'}},'native-done'],
+  [{done:{...f.done,commandSha256:wrong}},'native-done'],
+  [{done:{...f.done,payloadSha256:wrong}},'native-done'],
+  [{done:{...f.done,seq:f.start.seq}},'native-done'],
+  [{done:{...f.done,exitCode:0}},'native-exit'],
+  [{done:{...f.done,exitCode:'1'}},'native-exit'],
+  [{done:{...f.done,exitCode:null}},'native-exit'],
+  [{done:{...f.done,ts:'not-a-timestamp'}},'native-time'],
+  [{starts:[{...f.start,ts:'not-a-timestamp'}]},'native-time'],
+  [{done:{...f.done,ts:'2025-01-01T00:00:00Z'}},'native-time'],
+  [{itemId:'other'},'native-start'],
+ ]){const got=codexReceipt(f,f.record,options);assert.equal(got.witness,null,reason);assert.equal(got.diagnostic.reason,reason);}
+});
+test('separate provider ledgers reject mixed schema, missing provider and duplicate nonce/container or tampered bytes',()=>{
+ const f=codexBrokerFixture(),bytes=JSON.stringify(f.record),entry={receiptSha256:hash(bytes),bytes};
+ const agy=brokerCase().ledger[0];
+ assert.throws(()=>nativeReceipts.readNativeHostLedger([entry]),/ledger/);
+ assert.throws(()=>nativeReceipts.readNativeHostLedger([agy],{provider:'codex'}),/ledger/);
+ assert.throws(()=>nativeReceipts.readNativeHostLedger([entry,agy],{provider:'codex'}),/ledger/);
+ assert.throws(()=>nativeReceipts.readNativeHostLedger([entry,entry],{provider:'codex'}),/ledger/);
+ assert.throws(()=>nativeReceipts.readNativeHostLedger([{...entry,bytes:entry.bytes+' '}],{provider:'codex'}),/ledger/);
+ const noProvider={...f.record};delete noProvider.provider;
+ const badBytes=JSON.stringify(noProvider);assert.throws(()=>nativeReceipts.readNativeHostLedger([{receiptSha256:hash(badBytes),bytes:badBytes}],{provider:'codex'}),/ledger/);
+});
+test('Codex shares strict marker, ledger identity, snapshot and isolation checks; typed rc cannot override them',()=>{
+ const f=codexBrokerFixture(),wrong='0'.repeat(64);
+ for(const [record,options,reason] of [
+  [f.record,{output:'opaque LF_UEC_WITNESS_BROKER_V1 {}'},'marker-envelope'],
+  [f.record,{output:'LF_UEC_WITNESS_BROKER_V1 {}\nLF_UEC_WITNESS_BROKER_V1 {}'},'marker-envelope'],
+  [f.record,{scope:{...f.scope,containerId:wrong}},'ledger-scope'],
+  [{...f.record,isolation:{...f.record.isolation,networkDisabled:false}}, {},'isolation'],
+  [{...f.record,snapshot:{...f.record.snapshot,snapshotSha256:wrong}}, {},'snapshot-shape'],
+  [{...f.record,sourceRevision:'0'.repeat(40)}, {},'ledger-scope'],
+  [{...f.record,nativeStart:{...f.record.nativeStart,payloadSha256:wrong}}, {},'native-start'],
+ ]){const got=codexReceipt(f,record,options);assert.equal(got.witness,null,reason);assert.equal(got.diagnostic.reason,reason);}
 });

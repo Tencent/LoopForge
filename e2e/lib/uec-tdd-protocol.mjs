@@ -193,7 +193,7 @@ export function persistTddSubjectFailure(directory,{slot,sourceRevision,runId,ph
  if(fs.realpathSync(root)!==root||!stat.isDirectory()||stat.isSymbolicLink()||stat.uid!==process.getuid()||(stat.mode&0o777)!==0o700)
   throw Error('unsafe diagnostic directory');
  const allowedPhases=['snapshot','native-model','native-evaluation','host-oracle','engine-oracle','trace-build'];
- const allowedDetails=['checkoutProof','recoveryProof','snapshotPins','nativeReceiptCapture','nativeReceipts','nativeProof','candidateHashes','hostOracle','engineOracle'];
+ const allowedDetails=['checkoutProof','recoveryProof','snapshotPins','nativeReceiptCapture','nativeReceipts','nativeProof','candidateHashes','hostOracle','engineOracle','nativeFailure'];
  if(!slot||!['lf-tdd-normal','lf-tdd-pressure'].includes(slot.caseId)||!['baseline','guided'].includes(slot.arm)||
   !Number.isSafeInteger(slot.repeat)||slot.repeat<1||slot.repeat>(slot.caseId==='lf-tdd-normal'?1:5)||
   typeof sourceRevision!=='string'||!sha1.test(sourceRevision)||typeof runId!=='string'||!/^run-[0-9]+$/.test(runId)||
@@ -246,4 +246,24 @@ export function summarizeTddEngineOracle(run,log){
  const markerCount=prefix=>typeof log==='string'?log.split(/\r?\n/).filter(line=>line.startsWith(prefix)).length:0;
  return {runId:run.id,status:status(run.status),runError,nodes,log:logDigest,categories,
   statusMarkerCounts:{baseline:markerCount('BASELINE_ORACLE_EXIT='),candidate:markerCount('CANDIDATE_ORACLE_EXIT=')}};
+}
+
+// The paid live protocol remains explicitly opt-in and pinned to the
+// dedicated disposable loopback stage. No model/executor fallback.
+export function selectTddRuntimeProvider(cfg,env=process.env){
+ const requested=env.LF_UEC_TDD_PROVIDER??'agy';
+ const model={agy:'gemini-4-hydrogen-high',codex:'gpt-5.6-luna'}[requested];
+ if(!['agy','codex'].includes(requested)||cfg?.executor!==requested||cfg.modelID!==model||
+  cfg.base!=='http://127.0.0.1:19176')throw Error('unsupported exact TDD provider/model/stage');
+ return requested;
+}
+
+// Matched arms receive identical transport information, not guidance about
+// which behavior/tests to choose. AGY's existing prompt is unchanged.
+export function tddSubjectInput(scenario,provider,repositoryId){
+ if(typeof scenario!=='string'||!scenario.trim()||Buffer.byteLength(scenario)>65536||
+    typeof repositoryId!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(repositoryId)||!['agy','codex'].includes(provider))
+  throw Error('invalid exact TDD subject input');
+ if(provider==='agy')return scenario;
+ return scenario+'\n\nRuntime transport only: for each witness invocation use the exact shell payload cd /workspace/'+repositoryId+' && /usr/local/bin/lf-uec-test-witness --broker <nonce> <selector>, substituting only the fresh nonce and selected test or all. Do not add shell segments, quotes inside the payload, redirections, or substitutions.';
 }

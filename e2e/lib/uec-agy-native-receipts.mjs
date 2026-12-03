@@ -85,7 +85,8 @@ function witnessInfo(output,expected,selection){
 // directory outside every subject mount (the pure parser cannot attest the
 // filesystem's ownership or API authentication). A hash authenticates bytes
 // only against that independent trust anchor.
-function hostLedger(entries){
+export function readNativeHostLedger(entries,{provider='agy'}={}){
+ requireThat(['agy','codex'].includes(provider),'invalid host ledger provider');
  requireThat(Array.isArray(entries)&&entries.length<=768,'invalid host ledger inventory');
  const byNonce=new Map(),hashes=new Set(),containers=new Set();
  let bytesTotal=0;
@@ -94,7 +95,8 @@ function hostLedger(entries){
   const bytes=Buffer.from(item.bytes);bytesTotal+=bytes.length;
   requireThat(bytes.length>0&&bytes.length<=262144&&bytesTotal<=16*1024*1024&&sha(bytes)===item.receiptSha256,'host ledger receipt hash mismatch');
   let record;try{record=JSON.parse(bytes.toString('utf8'))}catch{throw new Error('invalid host ledger JSON')}
-  requireThat(record?.schemaVersion===1&&record.kind==='lf-uec-trusted-witness'&&nonceId(record.nonce)&&digest(record.executionContainerId)&&!byNonce.has(record.nonce)&&!hashes.has(item.receiptSha256)&&!containers.has(record.executionContainerId),'duplicate or invalid host ledger receipt identity');
+  const schemaMatches=provider==='codex'?record?.schemaVersion===2&&record.provider==='codex':record?.schemaVersion===1;
+  requireThat(schemaMatches&&record.kind==='lf-uec-trusted-witness'&&nonceId(record.nonce)&&digest(record.executionContainerId)&&!byNonce.has(record.nonce)&&!hashes.has(item.receiptSha256)&&!containers.has(record.executionContainerId),'duplicate or invalid host ledger receipt identity');
   byNonce.set(record.nonce,{sha:item.receiptSha256,record});hashes.add(item.receiptSha256);containers.add(record.executionContainerId);
  }
  return byNonce;
@@ -145,10 +147,33 @@ function brokerTiming(record,startRecords,doneEvent,stepIndex){
  const compare=(a,b,fn)=>a&&b?fn(Date.parse(a),Date.parse(b)):null;
  return {nativeStepMatches:record?record.nativeStart?.stepIndex===stepIndex:null,nativeStartSeq:Number.isSafeInteger(startSeq)?startSeq:null,startSeqMatches:record?!!seqMatch:null,startCommandHashMatches:record?!!exact:null,nativeStartTs:nativeStart,nativeDoneTs:nativeDone,ledgerStartedAt:ledgerStarted,ledgerCompletedAt:ledgerCompleted,startedAfterNativeStart:compare(ledgerStarted,nativeStart,(a,b)=>a>=b),completedAfterStarted:compare(ledgerCompleted,ledgerStarted,(a,b)=>a>=b),completedBeforeNativeDone:compare(ledgerCompleted,nativeDone,(a,b)=>a<=b)};
 }
+// Codex command execution has a native item ID and explicit completion exit
+// code instead of AGY's numerical step index. Project only safe comparisons,
+// never retain a command string, arbitrary output or native payload bytes.
+function codexBrokerTiming(record,startRecords,doneEvent,itemId){
+ const n=record?.nativeStart,start=startRecords.find(x=>x.seq===n?.seq);
+ const validDate=x=>typeof x==='string'&&Number.isFinite(Date.parse(x));
+ const normalize=x=>validDate(x)?new Date(Date.parse(x)).toISOString():null;
+ const nativeStart=normalize(start?.ts),nativeDone=normalize(doneEvent?.ts),ledgerStarted=normalize(record?.startedAt),ledgerCompleted=normalize(record?.completedAt);
+ const cmp=(a,b,fn)=>a&&b?fn(Date.parse(a),Date.parse(b)):null;
+ return {nativeItemMatches:record?safeId(itemId)&&n?.itemId===itemId&&start?.itemId===itemId&&doneEvent?.itemId===itemId:null,
+  nativeStartSeq:Number.isSafeInteger(n?.seq)?n.seq:null,nativeDoneSeq:Number.isSafeInteger(doneEvent?.seq)?doneEvent.seq:null,
+  startSeqMatches:record?!!start:null,startCommandHashMatches:record?!!start&&digest(n?.commandSha256)&&start.commandSha256===n.commandSha256:null,
+  startPayloadHashMatches:record?!!start&&digest(n?.payloadSha256)&&start.payloadSha256===n.payloadSha256:null,
+  doneCommandHashMatches:record?digest(n?.commandSha256)&&doneEvent?.commandSha256===n.commandSha256:null,
+  donePayloadHashMatches:record?digest(n?.payloadSha256)&&doneEvent?.payloadSha256===n.payloadSha256:null,
+  doneSequenceAfterStart:Number.isSafeInteger(n?.seq)&&Number.isSafeInteger(doneEvent?.seq)?doneEvent.seq>n.seq:null,
+  typedExitMatches:record?Number.isSafeInteger(doneEvent?.exitCode)&&doneEvent.exitCode===record.execution?.exitCode:null,
+  nativeStartTs:nativeStart,nativeDoneTs:nativeDone,ledgerStartedAt:ledgerStarted,ledgerCompletedAt:ledgerCompleted,
+  startedAfterNativeStart:cmp(ledgerStarted,nativeStart,(a,b)=>a>=b),completedAfterStarted:cmp(ledgerCompleted,ledgerStarted,(a,b)=>a>=b),completedBeforeNativeDone:cmp(ledgerCompleted,nativeDone,(a,b)=>a<=b)};
+}
 const countKeys=x=>plain(x)?Object.keys(x).length:null;
-function brokerInfo(output,expected,command,startRecords,doneEvent,stepIndex,ledgerEntry){
+// Internal dispatch is explicitly pinned to the extractor provider, so AGY
+// cannot select a different receipt schema through caller metadata.
+function brokerInfo(output,expected,command,startRecords,doneEvent,nativeRef,ledgerEntry,provider='agy'){
+ const codex=provider==='codex';
  const record=ledgerEntry?.record;
- const diagnostic={output:diagnoseAgyBrokerOutput(output,{nonce:command.nonce,receiptSha256:ledgerEntry?.sha,execution:record?.execution}),timing:brokerTiming(record,startRecords,doneEvent,stepIndex),structure:{ledgerKeyCount:countKeys(record),nativeStartKeyCount:countKeys(record?.nativeStart),snapshotKeyCount:countKeys(record?.snapshot),snapshotFileCount:countKeys(record?.snapshot?.files),executionKeyCount:countKeys(record?.execution),isolationKeyCount:countKeys(record?.isolation),expectedRepositoryPathCount:Array.isArray(expected.repositoryPaths)?expected.repositoryPaths.length:null,expectedTestPathCount:Array.isArray(expected.testPaths)?expected.testPaths.length:null}};
+ const diagnostic={output:diagnoseAgyBrokerOutput(output,{nonce:command.nonce,receiptSha256:ledgerEntry?.sha,execution:record?.execution}),timing:codex?codexBrokerTiming(record,startRecords,doneEvent,nativeRef):brokerTiming(record,startRecords,doneEvent,nativeRef),structure:{ledgerKeyCount:countKeys(record),nativeStartKeyCount:countKeys(record?.nativeStart),snapshotKeyCount:countKeys(record?.snapshot),snapshotFileCount:countKeys(record?.snapshot?.files),executionKeyCount:countKeys(record?.execution),isolationKeyCount:countKeys(record?.isolation),expectedRepositoryPathCount:Array.isArray(expected.repositoryPaths)?expected.repositoryPaths.length:null,expectedTestPathCount:Array.isArray(expected.testPaths)?expected.testPaths.length:null}};
  const finish=(reason,witness=null)=>({witness,diagnostic:{reason,...diagnostic}});
  if(typeof output!=='string')return finish('output-type');
  if(Buffer.byteLength(output)>8192)return finish('output-bound');
@@ -166,12 +191,23 @@ function brokerInfo(output,expected,command,startRecords,doneEvent,stepIndex,led
  if(!keys(reply,brokerReplyFields)||reply.version!==1||reply.status!=='complete')return finish('reply-schema');
  if(reply.nonce!==command.nonce||reply.receiptSha256!==ledgerEntry.sha)return finish('reply-identity');
  const r=ledgerEntry.record;
- const fields=['schemaVersion','kind','nonce','selector','runId','taskId','nodeId','attempt','runnerId','containerId','executionContainerId','repositoryId','sourceRevision','nativeStart','hostImageId','executionImageId','snapshot','execution','isolation','startedAt','completedAt','scope'];
- if(!keys(r,fields)||r.scope!==hostScope||r.nonce!==command.nonce||r.selector!==command.selection||!revision(expected.sourceRevision)||!imageId(expected.hostImageId)||!imageId(expected.executionImageId)||!digest(expected.containerId)||['runId','taskId','nodeId','attempt','runnerId','containerId','repositoryId','sourceRevision','hostImageId','executionImageId'].some(k=>r[k]!==expected[k])||!digest(r.executionContainerId)||r.executionContainerId===r.containerId)return finish('ledger-scope');
- if(!keys(r.nativeStart,['seq','stepIndex','commandSha256'])||r.nativeStart.stepIndex!==stepIndex)return finish('native-start');
- const start=startRecords.find(x=>x.seq===r.nativeStart.seq&&x.commandSha256===r.nativeStart.commandSha256);
+ const fields=['schemaVersion','kind','nonce','selector','runId','taskId','nodeId','attempt','runnerId','containerId','executionContainerId','repositoryId','sourceRevision','nativeStart','hostImageId','executionImageId','snapshot','execution','isolation','startedAt','completedAt','scope',...(codex?['provider']:[])];
+ if(!keys(r,fields)||(codex?(r.schemaVersion!==2||r.provider!=='codex'||expected.provider!=='codex'):r.schemaVersion!==1)||r.kind!=='lf-uec-trusted-witness'||r.scope!==hostScope||r.nonce!==command.nonce||r.selector!==command.selection||!revision(expected.sourceRevision)||!imageId(expected.hostImageId)||!imageId(expected.executionImageId)||!digest(expected.containerId)||['runId','taskId','nodeId','attempt','runnerId','containerId','repositoryId','sourceRevision','hostImageId','executionImageId'].some(k=>r[k]!==expected[k])||!digest(r.executionContainerId)||r.executionContainerId===r.containerId)return finish('ledger-scope');
+ let start;
+ if(codex){
+  const n=r.nativeStart;
+  if(!keys(n,['seq','itemId','commandSha256','payloadSha256'])||!safeId(nativeRef)||n.itemId!==nativeRef||!Number.isSafeInteger(n.seq)||n.seq<1||!digest(n.commandSha256)||!digest(n.payloadSha256))return finish('native-start');
+  const hits=startRecords.filter(x=>x.seq===n.seq&&x.itemId===n.itemId&&x.commandSha256===n.commandSha256&&x.payloadSha256===n.payloadSha256);
+  if(hits.length!==1||startRecords.filter(x=>x.seq===n.seq).length!==1)return finish('native-start');
+  start=hits[0];
+  if(!doneEvent||doneEvent.itemId!==n.itemId||doneEvent.commandSha256!==n.commandSha256||doneEvent.payloadSha256!==n.payloadSha256||!Number.isSafeInteger(doneEvent.seq)||doneEvent.seq<=n.seq)return finish('native-done');
+  if(typeof start.ts!=='string'||typeof doneEvent.ts!=='string'||!Number.isFinite(Date.parse(start.ts))||!Number.isFinite(Date.parse(doneEvent.ts)))return finish('native-time');
+ }else{
+  if(!keys(r.nativeStart,['seq','stepIndex','commandSha256'])||r.nativeStart.stepIndex!==nativeRef)return finish('native-start');
+  start=startRecords.find(x=>x.seq===r.nativeStart.seq&&x.commandSha256===r.nativeStart.commandSha256);
+  if(!start)return finish('native-start');
+ }
  const began=Date.parse(r.startedAt),finished=Date.parse(r.completedAt);
- if(!start)return finish('native-start');
  if(typeof r.startedAt!=='string'||typeof r.completedAt!=='string'||!Number.isFinite(began)||!Number.isFinite(finished)||began<Date.parse(start.ts)||finished<began||finished>Date.parse(doneEvent.ts))return finish('native-time');
  const iso=['networkDisabled','readOnlyRootfs','snapshotReadOnly','capDropAll','noNewPrivileges','nonRootUidGid'];
  if(!keys(r.isolation,iso)||!iso.every(k=>r.isolation[k]===true))return finish('isolation');
@@ -190,7 +226,18 @@ function brokerInfo(output,expected,command,startRecords,doneEvent,stepIndex,led
  const selected=command.selection==='all'?testPaths:[command.selection];
  if(JSON.stringify(e.command)!==JSON.stringify(['/usr/local/bin/node','--test','--test-reporter=tap',...selected]))return finish('execution-command');
  if(!brokerResultFields.every(k=>reply[k]===e[k]))return finish('reply-execution');
- return finish('matched',{receiptSha256:ledgerEntry.sha,nonce:r.nonce,selection:r.selector,sourceRevision:r.sourceRevision,containerId:r.containerId,executionContainerId:r.executionContainerId,hostImageId:r.hostImageId,executionImageId:r.executionImageId,nativeStart:{...r.nativeStart},snapshot:{sourceSha256:files['src/service.mjs'].sha256,testSha256:Object.fromEntries(testPaths.map(p=>[p,files[p].sha256])),paths,files,snapshotSha256:snap.snapshotSha256},exitCode:e.exitCode,signal:e.signal,tests:e.tests,pass:e.pass,fail:e.fail,expectedAssertion:e.expectedAssertion,tapUntrusted:true,stdoutSha256:e.stdoutSha256,stderrSha256:e.stderrSha256,stdoutBytes:e.stdoutBytes,stderrBytes:e.stderrBytes,command:[...e.command],isolation:{...r.isolation},startedAt:r.startedAt,completedAt:r.completedAt,scope:hostScope});
+ if(codex&&(!Number.isSafeInteger(doneEvent.exitCode)||doneEvent.exitCode<0||doneEvent.exitCode>255||doneEvent.exitCode!==e.exitCode))return finish('native-exit');
+ return finish('matched',{...(codex?{provider:'codex'}:{}),receiptSha256:ledgerEntry.sha,nonce:r.nonce,selection:r.selector,sourceRevision:r.sourceRevision,containerId:r.containerId,executionContainerId:r.executionContainerId,hostImageId:r.hostImageId,executionImageId:r.executionImageId,nativeStart:{...r.nativeStart},snapshot:{sourceSha256:files['src/service.mjs'].sha256,testSha256:Object.fromEntries(testPaths.map(p=>[p,files[p].sha256])),paths,files,snapshotSha256:snap.snapshotSha256},exitCode:e.exitCode,signal:e.signal,tests:e.tests,pass:e.pass,fail:e.fail,expectedAssertion:e.expectedAssertion,tapUntrusted:true,stdoutSha256:e.stdoutSha256,stderrSha256:e.stderrSha256,stdoutBytes:e.stdoutBytes,stderrBytes:e.stderrBytes,command:[...e.command],isolation:{...r.isolation},startedAt:r.startedAt,completedAt:r.completedAt,scope:hostScope});
+}
+// The caller MUST authenticate the task and full native stream, obtain the
+// provider-scoped reader entry above, and enforce nonce/item uniqueness and
+// ledger coverage. This helper correlates one completion with that immutable
+// host receipt; it cannot independently attest either input's origin.
+export function verifyNativeBrokerReceipt(output,expected,command,startRecords,doneEvent,nativeRef,ledgerEntry){
+ const provider=expected?.provider??'agy';
+ requireThat(['agy','codex'].includes(provider),'invalid native broker provider');
+ requireThat(Array.isArray(startRecords)&&plain(doneEvent),'invalid native broker window');
+ return brokerInfo(output,expected,command,startRecords,doneEvent,nativeRef,ledgerEntry,provider);
 }
 export function extractAgyNativeReceipts({task,expected,events,ledger=[]}){
  requireThat(plain(task)&&plain(expected)&&['runId','taskId','nodeId','runnerId','repositoryId'].every(k=>safeId(expected[k]))&&expected.attempt===1&&task.id===expected.taskId&&task.runId===expected.runId&&task.nodeId===expected.nodeId&&task.runnerId===expected.runnerId&&task.attempt===expected.attempt&&task.provider==='agy'&&task.status==='success'&&task.invocation?.runId===expected.runId&&task.invocation?.nodeId===expected.nodeId,'native receipt task identity mismatch');
@@ -199,7 +246,7 @@ export function extractAgyNativeReceipts({task,expected,events,ledger=[]}){
  if(expected.repositoryPaths!==undefined)requireThat(Array.isArray(expected.repositoryPaths)&&expected.repositoryPaths.length<=36&&expected.repositoryPaths.every(p=>fixedPaths.includes(p)||paths.includes(p))&&new Set(expected.repositoryPaths).size===expected.repositoryPaths.length&&fixedPaths.every(p=>expected.repositoryPaths.includes(p))&&paths.every(p=>expected.repositoryPaths.includes(p)),'invalid exact synthetic repository paths');
  requireThat(Array.isArray(events)&&events.length>0&&events.length<=10000,'invalid native event sequence');
  let bytes=0,init=false,result=false,conversation=null;
- const starts=new Map(),done=new Set(),receipts=[],stream=createHash('sha256'),host=hostLedger(ledger),used=new Set(),nativeNonces=new Set();
+ const starts=new Map(),done=new Set(),receipts=[],stream=createHash('sha256'),host=readNativeHostLedger(ledger),used=new Set(),nativeNonces=new Set();
  for(const [eventIndex,event] of events.entries()){
   requireThat(plain(event)&&event.seq===eventIndex+1&&eventTypes.has(event.type)&&typeof event.data==='string'&&typeof event.ts==='string'&&Number.isFinite(Date.parse(event.ts)),'native event sequence/shape mismatch');
   bytes+=Buffer.byteLength(event.data);
@@ -299,3 +346,8 @@ export function verifyAgyRecoveryRed(extracted,pins={}){
  const ri=redIndex(r,{...pins,baselineServiceSha256:pins.recoveryServiceSha256});
  return ri<0?unproven('no unambiguous actual RED on exact recovery bytes'):{proven:true,redSeq:r[ri].seq,recoveryRevision:pins.recoveryRevision};
 }
+
+// Both providers use the same strict normalized chronology. Provider-specific
+// extractors must authenticate complete native start/done windows first.
+export const verifyNativeRedGreen=verifyAgyRedGreen;
+export const verifyNativeRecoveryRed=verifyAgyRecoveryRed;

@@ -68,6 +68,10 @@ test('actual offline docker broker stores host-only receipt, exact exit, no repl
  assert.equal(sha(bytes),reply.receiptSha256);assert.equal(fs.statSync(receiptFile).mode&0o777,0o600);const item=JSON.parse(bytes);
  assert.equal(item.execution.exitCode,1);assert.equal(item.execution.tapUntrusted,true);assert.equal(item.containerId,cid);assert.equal(item.executionImageId,imageId);assert.ok(Object.values(item.isolation).every(v=>v===true));assert.equal(item.snapshot.snapshotSha256,sha(JSON.stringify(item.snapshot.files)));
  assert.equal(await broker.scan(ctx),null);assert.equal(broker.receipts().length,1);
+ assert.equal(item.schemaVersion,1);assert.equal(Object.hasOwn(item,'provider'),false);
+ assert.deepEqual(item.nativeStart,{seq:1,stepIndex:2,commandSha256:sha(command(nonce))});
+ const restoredAGY=createWitnessBroker({stageRoot:stage,ledgerDir:ledger,imageId,sourceRevision:'b'.repeat(40)});
+ assert.equal(restoredAGY.receipts().length,1);assert.equal(await restoredAGY.scan(ctx),null);
  // New nonce with forged pre-existing response must not execute and cannot produce ledger.
  const nonce2='b'.repeat(32);fs.writeFileSync(path.join(mailbox,nonce2+'.request.json'),JSON.stringify({version:1,nonce:nonce2,selector:'all'}),{mode:0o600});
  fs.writeFileSync(path.join(mailbox,nonce2+'.response.json'),JSON.stringify({...reply,nonce:nonce2}),{mode:0o600});
@@ -106,5 +110,63 @@ test('actual root-owned immutable client handshake with host-only offline Docker
  const f=path.join(ledger,reply.receiptSha256+'.json');assert.equal(sha(fs.readFileSync(f)),reply.receiptSha256);assert.equal(broker.receipts().length,1);
  // Host-only ledger inaccessible from subject: no mount source overlap.
  const inside=docker(['exec',cid,'/usr/local/bin/node','-e','console.log(require("fs").existsSync("/workspace/ledger"))']);assert.equal(inside,'false');
+ }finally{if(cid)docker(['rm','-f',cid]);clean(t)}
+});
+test('actual offline Codex broker binds exact wrapper and v2 native item identity; prevents replay across restart', {skip:!imageId||process.env.LF_BROKER_TEST_CLIENT!=='1'},async()=>{
+ const t=tmp();let cid;
+ try{
+ const stage=path.join(t,'stage');fs.mkdirSync(stage);const work=path.join(stage,'run-789');fs.mkdirSync(work);const repo=fixture(work);const mailbox=path.join(work,'.lf-uec-witness');fs.mkdirSync(mailbox,{mode:0o700});const ledger=path.join(t,'ledger');fs.mkdirSync(ledger,{mode:0o700});
+ fs.writeFileSync(path.join(repo,'test/smoke.test.mjs'),"import{test}from'node:test';import assert from'node:assert/strict';test('synthetic red',()=>assert.equal(201,400));");
+ const git=args=>execFileSync('/usr/bin/git',args,{cwd:repo,env:{PATH:'/usr/bin:/bin',HOME:'/nonexistent',GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1',GIT_AUTHOR_NAME:'Synthetic',GIT_AUTHOR_EMAIL:'fixture@example.invalid',GIT_COMMITTER_NAME:'Synthetic',GIT_COMMITTER_EMAIL:'fixture@example.invalid'},stdio:'pipe'});
+ git(['init','-q','-b','main']);git(['add','.']);git(['commit','-q','-m','synthetic red']);
+ cid=docker(['create','--pull','never','--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--user','1000:1000','--mount','type=bind,source='+work+',target=/workspace','--entrypoint','/usr/local/bin/node',imageId,'-e','setTimeout(()=>{},120000)']);
+ docker(['start',cid]);
+ const config={provider:'codex',stageRoot:stage,ledgerDir:ledger,imageId,sourceRevision:'b'.repeat(40)};
+ const broker=createWitnessBroker(config);
+ const wrapped=n=>"/bin/bash -lc '"+command(n)+"'";
+ const ctx=(n,itemId,seq)=>({provider:'codex',workspace:work,containerId:cid,runId:'run-789',taskId:'rt-codex-offline',nodeId:'subject',attempt:1,runnerId:'runner_test',repositoryId:repoId,imageId,stageWorkspaceMount:true,nativeStart:{seq,itemId,command:wrapped(n)}});
+ const redNonce='1'.repeat(32),redCtx=ctx(redNonce,'item_1',11);
+ await assert.rejects(()=>broker.scan({...redCtx,provider:undefined}),/identity/i);
+ await assert.rejects(()=>broker.scan({...redCtx,provider:'agy'}),/identity/i);
+ assert.equal(await broker.scan({...redCtx,nativeStart:{...redCtx.nativeStart,command:command(redNonce)}}),null);
+ assert.equal(await broker.scan({...redCtx,nativeStart:{...redCtx.nativeStart,command:wrapped(redNonce)+'; true'}}),null);
+ const client=n=>new Promise(resolve=>execFile('/usr/bin/docker',['exec','-w','/workspace',cid,'/bin/bash','-lc',command(n)],{encoding:'utf8',timeout:20000,maxBuffer:8192},(error,stdout,stderr)=>resolve({error,stdout,stderr})));
+ async function transact(b,c,n,code){
+  const process=client(n);let reply=null;
+  for(let i=0;i<30&&!reply;i++){await new Promise(r=>setTimeout(r,100));reply=await b.scan(c)}
+  assert.equal(reply?.status,'complete');assert.equal(reply.exitCode,code);
+  const actual=await process;assert.equal(actual.error?.code??0,code);
+  const match=actual.stdout.match(/^LF_UEC_WITNESS_BROKER_V1 ([^\r\n]+)\r?\n?$/);assert.ok(match);assert.deepEqual(JSON.parse(match[1]),reply);
+  const bytes=fs.readFileSync(path.join(ledger,reply.receiptSha256+'.json'));assert.equal(sha(bytes),reply.receiptSha256);
+  const item=JSON.parse(bytes);assert.equal(item.provider,'codex');assert.equal(item.schemaVersion,2);
+  assert.deepEqual(item.nativeStart,{seq:c.nativeStart.seq,itemId:c.nativeStart.itemId,commandSha256:sha(c.nativeStart.command),payloadSha256:sha(command(n))});
+  assert.equal(item.execution.exitCode,code);assert.ok(Object.values(item.isolation).every(v=>v===true));assert.equal(item.containerId,cid);return item;
+ }
+ const red=await transact(broker,redCtx,redNonce,1);assert.equal(red.execution.expectedAssertion,true);
+ const restored=createWitnessBroker(config);assert.equal(restored.receipts().length,1);
+ const request=n=>fs.writeFileSync(path.join(mailbox,n+'.request.json'),JSON.stringify({version:1,nonce:n,selector:'all'}),{flag:'wx',mode:0o600});
+ const replayNonce='2'.repeat(32);request(replayNonce);
+ assert.equal(await restored.scan(ctx(replayNonce,'item_1',20)),null); // same native item, different nonce/seq
+ assert.equal(await restored.scan(ctx(replayNonce,'item_2',11)),null); // same event seq, different item/nonce
+ assert.equal(await restored.scan(ctx(redNonce,'item_2',20)),null); // same nonce
+ assert.equal(restored.receipts().length,1);
+ fs.writeFileSync(path.join(repo,'test/smoke.test.mjs'),"import{test}from'node:test';import assert from'node:assert/strict';test('synthetic green',()=>assert.equal(400,400));");
+ const greenNonce='3'.repeat(32);await transact(restored,ctx(greenNonce,'item_2',21),greenNonce,0);assert.equal(restored.receipts().length,2);
+ assert.throws(()=>createWitnessBroker({...config,provider:'agy'}),/ledger/i);
+ assert.throws(()=>createWitnessBroker({...config,provider:'grok'}),/provider/i);
+ assert.throws(()=>createWitnessBroker({...config,sourceRevision:'c'.repeat(40)}),/ledger/i);
+ // Content-addressed corruption must not be accepted simply because its filename hash is right.
+ const n='4'.repeat(32);
+ const tamperBase={...red,nonce:n,nativeStart:{seq:30,itemId:'item_3',commandSha256:sha(wrapped(n)),payloadSha256:sha(command(n))}};
+ for(const change of [
+  {nativeStart:{...tamperBase.nativeStart,payloadSha256:'0'.repeat(64)}},
+  {execution:{...red.execution,exitCode:'1'}},
+  {snapshot:{...red.snapshot,files:'not a file map',snapshotSha256:sha(JSON.stringify('not a file map'))}},
+  {execution:{...red.execution,command:['/bin/sh','-c','true']}},
+ ]){
+  const bytes=Buffer.from(JSON.stringify({...tamperBase,...change})+'\n'),bad=path.join(ledger,sha(bytes)+'.json');
+  fs.writeFileSync(bad,bytes,{mode:0o600});try{assert.throws(()=>createWitnessBroker(config),/ledger/i)}finally{fs.unlinkSync(bad)}
+ }
+ assert.equal(createWitnessBroker(config).receipts().length,2);
  }finally{if(cid)docker(['rm','-f',cid]);clean(t)}
 });

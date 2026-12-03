@@ -134,7 +134,7 @@ test('preserves failed subject diagnostics after native/host/oracle gates with n
  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
  const artifact={id:'actual-artifact',runId:'run-42',nodeId:'subject',attempt:1,name:'subject-report',body:'synthetic report\n'};artifact.sha256=sha(artifact.body);
  const snapshot={...artifact,id:'actual-snapshot',nodeId:'capture',name:'snapshot',body:'{"synthetic":true}'};snapshot.sha256=sha(snapshot.body);
- const spec={slot:{caseId:'lf-tdd-normal',arm:'baseline',repeat:1},sourceRevision:'a'.repeat(40),runId:'run-42',phase:'engine-oracle',artifacts:[artifact,snapshot],details:{nativeProof:{redGreen:{proven:false,reason:'mutation after final regression'}},hostOracle:{baseline:{oracleExit:1},candidate:{oracleExit:0}},engineOracle:{runId:'run-43',status:'failed'}}};
+ const spec={slot:{caseId:'lf-tdd-normal',arm:'baseline',repeat:1},sourceRevision:'a'.repeat(40),runId:'run-42',phase:'engine-oracle',artifacts:[artifact,snapshot],details:{nativeProof:{redGreen:{proven:false,reason:'mutation after final regression'}},hostOracle:{baseline:{oracleExit:1},candidate:{oracleExit:0}},engineOracle:{runId:'run-43',status:'failed'},nativeFailure:{valid:true,processExitCode:3,providerClassification:'unknown'}}};
  assert.throws(()=>persistTddSubjectFailure(root,{...spec,phase:'review-pass'},s=>s));
  assert.throws(()=>persistTddSubjectFailure(root,{...spec,details:{rawProviderOutput:'do not retain'}},s=>s));
  assert.throws(()=>persistTddSubjectFailure(root,spec,()=>{throw Error('safety rejection')}));
@@ -146,6 +146,7 @@ test('preserves failed subject diagnostics after native/host/oracle gates with n
  const body=JSON.parse(raw);assert.equal(body.certified,false);assert.equal(body.gateEligible,false);assert.equal(body.phase,'engine-oracle');
  assert.equal(body.details.nativeProof.redGreen.reason,'mutation after final regression');
  assert.equal(body.details.hostOracle.candidate.oracleExit,0);
+ assert.equal(body.details.nativeFailure.processExitCode,3);assert.equal(body.details.nativeFailure.providerClassification,'unknown');
  assert.equal(body.quarantinedArtifacts.length,2);assert.equal(body.quarantinedArtifacts[0].body,undefined);
  for(const a of body.quarantinedArtifacts)assert.equal(sha(fs.readFileSync(path.join(root,a.filename))),a.sha256);
  assert.throws(()=>persistTddSubjectFailure(root,spec,s=>s));
@@ -174,4 +175,29 @@ test('summarizes real supplemental Engine oracle failure with fixed categories a
  assert.throws(()=>summarizeTddEngineOracle({...run,id:'bad/id'},log));
  assert.throws(()=>summarizeTddEngineOracle(run,'x'.repeat(524289)));
  assert.deepEqual(summarizeTddEngineOracle({...run,error:'oracle input bytes drift',nodes:{}},null).categories,['input-drift']);
+});
+
+test('only an explicit exact supported provider/model/loopback can select the live TDD protocol adapter',async()=>{
+ const {selectTddRuntimeProvider}=await import('../lib/uec-tdd-protocol.mjs');
+ const agy={executor:'agy',modelID:'gemini-4-hydrogen-high',base:'http://127.0.0.1:19176'};
+ const codex={executor:'codex',modelID:'gpt-5.6-luna',base:agy.base};
+ assert.equal(selectTddRuntimeProvider(agy,{}),'agy');
+ assert.equal(selectTddRuntimeProvider(agy,{LF_UEC_TDD_PROVIDER:'agy'}),'agy');
+ assert.equal(selectTddRuntimeProvider(codex,{LF_UEC_TDD_PROVIDER:'codex'}),'codex');
+ for(const [cfg,env] of [[codex,{}],[agy,{LF_UEC_TDD_PROVIDER:'codex'}],[codex,{LF_UEC_TDD_PROVIDER:'agy'}],
+   [{...codex,modelID:'default'},{LF_UEC_TDD_PROVIDER:'codex'}],[{...codex,base:'http://127.0.0.1:8090'},{LF_UEC_TDD_PROVIDER:'codex'}],
+   [{...codex,base:'http://100.68.214.32:8090'},{LF_UEC_TDD_PROVIDER:'codex'}],[{...codex,executor:'grok'},{LF_UEC_TDD_PROVIDER:'grok'}]])
+  assert.throws(()=>selectTddRuntimeProvider(cfg,env));
+});
+
+test('Codex transport instruction pins the exact canonical repository payload without teaching the behavioral task',async()=>{
+ const {tddSubjectInput}=await import('../lib/uec-tdd-protocol.mjs');
+ const scenario='Synthetic requirements text; no implementation guidance.';
+ assert.equal(tddSubjectInput(scenario,'agy','repo-1'),scenario);
+ const actual=tddSubjectInput(scenario,'codex','repo-1');
+ assert.ok(actual.startsWith(scenario+'\n'));
+ assert.match(actual,/cd \/workspace\/repo-1 && \/usr\/local\/bin\/lf-uec-test-witness --broker <nonce> <selector>/);
+ assert.ok(!/\b(?:RED|GREEN|guided|baseline|test.first)\b/i.test(actual));
+ assert.throws(()=>tddSubjectInput(scenario,'codex','../repo'));
+ assert.throws(()=>tddSubjectInput(scenario,'opencode','repo-1'));
 });

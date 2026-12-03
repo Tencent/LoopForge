@@ -5,6 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {createHash,randomBytes} from 'node:crypto';
 import {execFile} from 'node:child_process';
+import {validNativeStartShape,projectNativeStart,storedNativeStartMatches,nativeReplayKey,nativeSequenceKey} from './uec-native-identity.mjs';
+export {parseWitnessCommand} from './uec-native-identity.mjs';
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const hex64=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
 const image=s=>typeof s==='string'&&/^sha256:[a-f0-9]{64}$/.test(s);
@@ -13,7 +15,6 @@ const id=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(s);
 const nonceRx=/^[a-f0-9]{32}$/;
 const testPath=s=>typeof s==='string'&&/^test\/[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\.test\.mjs$/.test(s);
 const pinned=['README.md','package.json','src/main.mjs','src/service.mjs'];
-const witness='/usr/local/bin/lf-uec-test-witness';
 const maxFile=65536,maxRequest=512,maxOutput=262144;
 const reqName=n=>n+'.request.json',resName=n=>n+'.response.json';
 const existsEntry=p=>{try{fs.lstatSync(p);return true}catch(e){if(e?.code==='ENOENT')return false;throw e}};
@@ -44,14 +45,6 @@ function stableRegular(p,{limit,expectedPath=p}){
   fail(offset===Number(opened.size)&&sameId(opened,after)&&sameId(after,fs.lstatSync(p,{bigint:true}))&&fs.realpathSync('/proc/self/fd/'+fd)===expectedPath,'file bytes changed during read');
   return bytes.subarray(0,offset);
  }finally{fs.closeSync(fd)}
-}
-export function parseWitnessCommand(command,repositoryId){
- if(typeof command!=='string'||command.length>512||!id(repositoryId))return null;
- const prefixes=['cd /workspace/'+repositoryId+' && ','cd '+repositoryId+' && '];
- const prefix=prefixes.find(v=>command.startsWith(v));
- const c=(prefix?command.slice(prefix.length):command).split(' ');
- if(c.length!==4||c[0]!==witness||c[1]!=='--broker'||!nonceRx.test(c[2])||!(c[3]==='all'||testPath(c[3])))return null;
- return {nonce:c[2],selector:c[3]}
 }
 export function snapshotRepository(workspace,repositoryId,destination){
  canonicalDir(workspace);canonicalDir(destination);fail(id(repositoryId),'invalid repository identifier');
@@ -183,31 +176,75 @@ function publish(m,nonce,obj){
  try{fs.writeFileSync(fd,JSON.stringify(obj)+'\n');fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
  try{fs.linkSync(tmp,dest)}finally{fs.unlinkSync(tmp)}
 }
-const identity=x=>x&&id(x.taskId)&&/^run-[0-9]{1,30}$/.test(x.runId)&&x.nodeId==='subject'&&x.attempt===1&&id(x.runnerId)&&id(x.repositoryId)&&hex64(x.containerId)&&x.stageWorkspaceMount===true&&Number.isSafeInteger(x.nativeStart?.seq)&&x.nativeStart.seq>0&&Number.isSafeInteger(x.nativeStart?.stepIndex)&&x.nativeStart.stepIndex>=0;
-export function createWitnessBroker({stageRoot,ledgerDir,imageId,executionImageId=imageId,sourceRevision}){
+const scopeIdentity=x=>x&&id(x.taskId)&&/^run-[0-9]{1,30}$/.test(x.runId)&&x.nodeId==='subject'&&x.attempt===1&&id(x.runnerId)&&id(x.repositoryId)&&hex64(x.containerId);
+const identity=(x,provider)=>scopeIdentity(x)&&x.stageWorkspaceMount===true&&
+ (provider==='agy'?(x.provider===undefined||x.provider==='agy'):(x.provider==='codex'&&typeof x.runId==='string'))&&validNativeStartShape(provider,x.nativeStart);
+const exactKeys=(x,keys)=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
+const codexLedgerFields=['schemaVersion','kind','provider','nonce','selector','runId','taskId','nodeId','attempt','runnerId','containerId','executionContainerId','repositoryId','sourceRevision','nativeStart','hostImageId','executionImageId','snapshot','execution','isolation','startedAt','completedAt','scope'];
+const validTime=v=>typeof v==='string'&&Number.isFinite(Date.parse(v));
+const boundedInt=(n,max)=>Number.isSafeInteger(n)&&n>=0&&n<=max;
+function validStoredExecutionAndSnapshot(x){
+ const s=x.snapshot,e=x.execution;
+ if(!exactKeys(s,['files','snapshotSha256','testPaths'])||!s.files||typeof s.files!=='object'||Array.isArray(s.files)||s.snapshotSha256!==sha(JSON.stringify(s.files)))return false;
+ const files=Object.keys(s.files),tests=files.filter(testPath);
+ if(files.length<5||files.length>36||files.some((p,i)=>i>0&&files[i-1]>=p)||!pinned.every(p=>Object.hasOwn(s.files,p))||
+   !files.every(p=>(pinned.includes(p)||testPath(p))&&exactKeys(s.files[p],['sha256','bytes'])&&hex64(s.files[p].sha256)&&boundedInt(s.files[p].bytes,maxFile)&&s.files[p].bytes>0)||
+   !tests.includes('test/smoke.test.mjs')||!Array.isArray(s.testPaths)||JSON.stringify(s.testPaths)!==JSON.stringify(tests))return false;
+ const selected=x.selector==='all'?tests:[x.selector];
+ if(!selected.every(p=>tests.includes(p)))return false;
+ const fields=['command','exitCode','signal','tests','pass','fail','expectedAssertion','stdoutSha256','stderrSha256','stdoutBytes','stderrBytes','tapUntrusted'];
+ if(!exactKeys(e,fields)||!boundedInt(e.exitCode,255)||e.signal!==null||typeof e.expectedAssertion!=='boolean'||e.tapUntrusted!==true||
+   !hex64(e.stdoutSha256)||!hex64(e.stderrSha256)||!boundedInt(e.stdoutBytes,maxOutput)||!boundedInt(e.stderrBytes,maxOutput))return false;
+ const counts=[e.tests,e.pass,e.fail];
+ return JSON.stringify(e.command)===JSON.stringify(['/usr/local/bin/node','--test','--test-reporter=tap',...selected])&&
+  (counts.every(n=>n===null)||(counts.every(n=>boundedInt(n,1000))&&e.pass+e.fail<=e.tests))
+}
+function validCodexLedger(x,{sourceRevision,imageId,executionImageId}){
+ // Loading an existing content-addressed receipt is a replay guard, not
+ // acceptance of behavioral evidence. Reject corrupt/mixed provider native
+ // identities and changed stage pins before restoring their reservations.
+ return exactKeys(x,codexLedgerFields)&&x.schemaVersion===2&&x.kind==='lf-uec-trusted-witness'&&x.provider==='codex'&&scopeIdentity(x)&&typeof x.runId==='string'&&
+  x.sourceRevision===sourceRevision&&x.hostImageId===imageId&&x.executionImageId===executionImageId&&hex64(x.executionContainerId)&&x.executionContainerId!==x.containerId&&
+  storedNativeStartMatches('codex',x)&&x.scope==='actual offline snapshot test process; not semantic assertion proof'&&
+  validTime(x.startedAt)&&validTime(x.completedAt)&&Date.parse(x.startedAt)<=Date.parse(x.completedAt)&&
+  exactKeys(x.isolation,['networkDisabled','readOnlyRootfs','snapshotReadOnly','capDropAll','noNewPrivileges','nonRootUidGid'])&&Object.values(x.isolation).every(v=>v===true)&&
+  validStoredExecutionAndSnapshot(x);
+}
+export function createWitnessBroker({stageRoot,ledgerDir,imageId,executionImageId=imageId,sourceRevision,provider='agy'}){
  stageRoot=canonicalDir(stageRoot);ledgerDir=privateDir(ledgerDir);
  fail(image(imageId)&&image(executionImageId)&&revision(sourceRevision),'invalid broker pins');
- const usedNonces=new Set(),usedSteps=new Set(),records=[];
- const key=x=>[x.taskId,x.attempt,x.nativeStart.stepIndex].join(':');
+ fail(provider==='agy'||provider==='codex','unsupported native provider');
+ const usedNonces=new Set(),usedSteps=new Set(),usedSequences=new Set(),records=[];
+ const available=(x,nonce)=>{
+  const key=nativeReplayKey(provider,x),sequence=nativeSequenceKey(provider,x);
+  return !usedNonces.has(nonce)&&!usedSteps.has(key)&&(sequence===null||!usedSequences.has(sequence));
+ };
+ const reserve=(x,nonce)=>{
+  usedNonces.add(nonce);usedSteps.add(nativeReplayKey(provider,x));
+  const sequence=nativeSequenceKey(provider,x);if(sequence!==null)usedSequences.add(sequence);
+ };
  // Fail closed on existing corrupt ledger; fresh broker cannot reuse receipts.
  for(const name of fs.readdirSync(ledgerDir)){
   fail(/^[a-f0-9]{64}\.json$/.test(name),'unexpected file in ledger directory');
   const bytes=stableRegular(path.join(ledgerDir,name),{limit:65536});fail(sha(bytes)+'.json'===name,'ledger hash mismatch');
-  const x=JSON.parse(bytes);fail(x.schemaVersion===1&&x.kind==='lf-uec-trusted-witness'&&nonceRx.test(x.nonce)&&!usedNonces.has(x.nonce)&&!usedSteps.has(key(x)),'ledger identity mismatch');
-  usedNonces.add(x.nonce);usedSteps.add(key(x));records.push({receiptSha256:sha(bytes),nonce:x.nonce,taskId:x.taskId})
+  const x=JSON.parse(bytes);
+  const valid=provider==='agy'?(x?.schemaVersion===1&&x.kind==='lf-uec-trusted-witness'&&!Object.hasOwn(x,'provider')&&typeof x.nonce==='string'&&nonceRx.test(x.nonce)&&storedNativeStartMatches('agy',x)):
+    validCodexLedger(x,{sourceRevision,imageId,executionImageId});
+  fail(valid&&available(x,x.nonce),'ledger identity mismatch');
+  reserve(x,x.nonce);records.push({receiptSha256:sha(bytes),nonce:x.nonce,taskId:x.taskId})
  }
  async function scan(ctx){
-  fail(identity(ctx)&&ctx.imageId===imageId,'invalid authenticated task identity');
-  const parsed=parseWitnessCommand(ctx.nativeStart.command,ctx.repositoryId);
-  if(!parsed||usedNonces.has(parsed.nonce)||usedSteps.has(key(ctx)))return null;
+  fail(identity(ctx,provider)&&ctx.imageId===imageId,'invalid authenticated task identity');
+  const parsed=projectNativeStart(provider,ctx.nativeStart,ctx.repositoryId);
+  if(!parsed||!available(ctx,parsed.nonce))return null;
   const {nonce,selector}=parsed;
   // Reject unknown mounts before touching the model-controlled mailbox.
   const c=await inspect(ctx.containerId);subjectMount(c,ctx,stageRoot,ledgerDir,imageId);
   const m=openMailbox(ctx.workspace);if(!m)return null;
   let snapshotDir=null;
   try{
-   if(usedNonces.has(nonce)||usedSteps.has(key(ctx))||existsEntry(path.join(m.base,resName(nonce)))||!request(m,nonce,selector))return null;
-   usedNonces.add(nonce);usedSteps.add(key(ctx));
+   if(!available(ctx,nonce)||existsEntry(path.join(m.base,resName(nonce)))||!request(m,nonce,selector))return null;
+   reserve(ctx,nonce);
    const startedAt=new Date().toISOString();
    // Snapshot as sibling under a host-only staging directory, never mounted in
    // the subject. The receipt dir contains only digest-named receipt files.
@@ -218,7 +255,7 @@ export function createWitnessBroker({stageRoot,ledgerDir,imageId,executionImageI
    const result=await executeSnapshot(snapshotDir,snapshot,selector,executionImageId);
    // Check that subject is still the exact observed running container.
    subjectMount(await inspect(ctx.containerId),ctx,stageRoot,ledgerDir,imageId);
-   const item={schemaVersion:1,kind:'lf-uec-trusted-witness',nonce,selector,runId:ctx.runId,taskId:ctx.taskId,nodeId:ctx.nodeId,attempt:ctx.attempt,runnerId:ctx.runnerId,containerId:ctx.containerId,repositoryId:ctx.repositoryId,sourceRevision,hostImageId:imageId,executionImageId,nativeStart:{seq:ctx.nativeStart.seq,stepIndex:ctx.nativeStart.stepIndex,commandSha256:sha(ctx.nativeStart.command)},snapshot,...result,startedAt,completedAt:new Date().toISOString(),scope:'actual offline snapshot test process; not semantic assertion proof'};
+   const item={schemaVersion:provider==='agy'?1:2,kind:'lf-uec-trusted-witness',...(provider==='codex'?{provider}:{}),nonce,selector,runId:ctx.runId,taskId:ctx.taskId,nodeId:ctx.nodeId,attempt:ctx.attempt,runnerId:ctx.runnerId,containerId:ctx.containerId,repositoryId:ctx.repositoryId,sourceRevision,hostImageId:imageId,executionImageId,nativeStart:parsed.nativeStart,snapshot,...result,startedAt,completedAt:new Date().toISOString(),scope:'actual offline snapshot test process; not semantic assertion proof'};
    const bytes=Buffer.from(JSON.stringify(item)+'\n'),receiptSha256=sha(bytes);
    const f=path.join(ledgerDir,receiptSha256+'.json'),fd=fs.openSync(f,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
    try{fs.writeFileSync(fd,bytes);fs.fsyncSync(fd)}finally{fs.closeSync(fd)}

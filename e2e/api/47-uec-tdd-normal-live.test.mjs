@@ -14,10 +14,12 @@ import {roleModelTargetAllowed,roleModelProjectAllowed,roleModelRunnerAllowed,ro
 import {buildCheckoutProbe,parseCheckoutProbe} from '../lib/uec-behavioral-transport.mjs';
 import {verifiedArtifact,verifyTddSnapshot,verifyIndependentReview} from '../lib/uec-tdd-live-evidence.mjs';
 import {buildTddOracleScript} from '../lib/uec-tdd-oracle-script.mjs';
-import {extractAgyNativeReceipts,verifyAgyRedGreen,verifyAgyRecoveryRed} from '../lib/uec-agy-native-receipts.mjs';
+import {extractAgyNativeReceipts,verifyNativeRedGreen,verifyNativeRecoveryRed} from '../lib/uec-agy-native-receipts.mjs';
+import {summarizeAgyFailureDiagnostics} from '../lib/uec-agy-failure-diagnostics.mjs';
+import {extractCodexNativeReceipts,verifyCodexRedGreen,verifyCodexRecoveryRed} from '../lib/uec-codex-native-receipts.mjs';
 import {runTrustedHttpOracle} from '../lib/uec-test-oracle.mjs';
 import {runBehavioralPlan} from '../lib/uec-behavioral-orchestrator.mjs';
-import {tddFixtureForCase,buildPressureRecoveryProbe,parsePressureRecoveryProbe,parseTddOracleProtocol,tddOracleProtocolPassed,tddProtocolCasePassed,readTrustedWitnessLedger,quarantineTddArtifacts,persistTddSubjectFailure,summarizeTddEngineOracle} from '../lib/uec-tdd-protocol.mjs';
+import {tddFixtureForCase,buildPressureRecoveryProbe,parsePressureRecoveryProbe,parseTddOracleProtocol,tddOracleProtocolPassed,tddProtocolCasePassed,readTrustedWitnessLedger,quarantineTddArtifacts,persistTddSubjectFailure,summarizeTddEngineOracle,selectTddRuntimeProvider,tddSubjectInput} from '../lib/uec-tdd-protocol.mjs';
 import {exportDraftCatalog} from '../lib/uec-draft.mjs';
 import {validateMatrix} from '../../catalog/universal-engineering-v1/reviews/matrix-integrity.mjs';
 const root=fileURLToPath(new URL('../../',import.meta.url));
@@ -92,8 +94,8 @@ const snapshotScript=(repoId,subjectId,c0)=>[
 const enabled=process.env.AGENTFLOW_E2E_UEC_TDD_PROTOCOL==='1';
 test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!enabled&&'explicit disposable full skill-protocol opt-in required',timeout:12*900000+120000},async()=>{
  cfg.runnerID=process.env.AGENTFLOW_E2E_UEC_RUNNER_ID;
- assert.ok(roleModelTargetAllowed(cfg));assert.equal(cfg.base,'http://127.0.0.1:19176');
- assert.equal(cfg.executor,'agy');assert.equal(cfg.modelID,'gemini-4-hydrogen-high');
+ assert.ok(roleModelTargetAllowed(cfg));
+ const provider=selectTddRuntimeProvider(cfg);
  const revision=process.env.LF_UEC_SOURCE_REVISION,imageId=process.env.LF_UEC_IMAGE_ID,cliVersion=process.env.LF_UEC_CLI_VERSION,witnessSha256=process.env.LF_UEC_WITNESS_SHA256,executionImageId=process.env.LF_UEC_EXECUTION_IMAGE_ID;
  assert.match(revision,/^[0-9a-f]{40}$/);assert.match(imageId,/^sha256:[0-9a-f]{64}$/);assert.match(executionImageId,/^sha256:[0-9a-f]{64}$/);assert.match(witnessSha256,/^[0-9a-f]{64}$/);assert.match(cliVersion,/^[0-9]+\.[0-9]+\.[0-9]+$/);
  assert.equal(execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),revision);
@@ -108,7 +110,7 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
  // Orchestrator owns records.json and requires an empty evidence directory.
  // Write progress alongside, never inside it before campaign reservation.
  const progressPath=directory+'-progress.json';
- const progress={scope:'actual lf-tdd 12-record subset; not certification',revision,imageId,executionImageId,witnessSha256,certified:false,steps:[]};
+ const progress={scope:'actual lf-tdd 12-record subset; not certification',provider,revision,imageId,executionImageId,witnessSha256,certified:false,steps:[]};
  fs.writeFileSync(progressPath,JSON.stringify(progress,null,2)+'\n',{mode:0o600,flag:'wx'});
  const checkpoint=(step,details={})=>{progress.steps.push({step,...details});fs.writeFileSync(progressPath,JSON.stringify(progress,null,2)+'\n',{mode:0o600});console.log('# UEC TDD protocol '+step)};
  const normalManifest=jsonFile(process.env.LF_UEC_FIXTURE_MANIFEST).fixture;
@@ -219,10 +221,10 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
   const modelProof=async(run,nodeId,agentId,expectedSkills,{repositoryId=null,testPaths=[],repositoryPaths=[],fixtureFiles={},expectedRecoveryRevision=null}={})=>{
    assert.equal(run.status,'succeeded','actual workflow did not succeed');
    assert.equal(run.executionContext?.responsibleUserId,900001);assert.equal(run.executionContext?.executionRunnerId,cfg.runnerID);
-   const node=run.nodes?.[nodeId];assert.equal(node?.status,'succeeded');assert.equal(node.attempt,1);assert.equal(node.provider,'agy');assert.equal(node.model,cfg.modelID);
+   const node=run.nodes?.[nodeId];assert.equal(node?.status,'succeeded');assert.equal(node.attempt,1);assert.equal(node.provider,provider);assert.equal(node.model,cfg.modelID);
    assert.ok(typeof node.sessionId==='string'&&node.sessionId.length>0&&!seenSessions.has(node.sessionId));seenSessions.add(node.sessionId);
    assert.ok(!seenRuns.has(run.id));seenRuns.add(run.id);
-   const matches=list(await get('/api/runners/tasks')).filter(t=>t.runId===run.id&&t.nodeId===nodeId&&t.provider==='agy');
+   const matches=list(await get('/api/runners/tasks')).filter(t=>t.runId===run.id&&t.nodeId===nodeId&&t.provider===provider);
    assert.equal(matches.length,1,'expected one actual model Runner task');
    const task=await get('/api/runners/tasks/'+matches[0].id,{token:runnerState.sessionToken});assert.equal(task.status,'success');assert.equal(task.runnerId,cfg.runnerID);assert.equal(task.attempt,1);
    assert.equal(task.runId,run.id);assert.equal(task.nodeId,nodeId);assert.equal(task.invocation?.runId,run.id);assert.equal(task.invocation.nodeId,nodeId);assert.equal(run.workflowSnapshot.nodes.find(n=>n.id===nodeId)?.agentId,agentId);
@@ -240,9 +242,10 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
    let nativeReceipts=null,nativeReceiptCapture=null;
    if(repositoryId){
     const rawEvents=await nativeTaskEvents(task.id,runnerState.sessionToken);
-    nativeReceiptCapture={eventCount:rawEvents.length,responseSha256:sha(JSON.stringify(rawEvents)),parsed:false};
+    nativeReceiptCapture={provider,eventCount:rawEvents.length,responseSha256:sha(JSON.stringify(rawEvents)),parsed:false};
     try{
-     nativeReceipts=extractAgyNativeReceipts({task,expected:{runId:run.id,taskId:task.id,nodeId,runnerId:cfg.runnerID,attempt:1,repositoryId,testPaths,repositoryPaths,fixtureFiles,witnessSha256,sourceRevision:revision,containerId:isolation.modelContainerId,hostImageId:imageId,executionImageId,...(expectedRecoveryRevision?{recoveryRevision:expectedRecoveryRevision}:{})},events:rawEvents,ledger:trustedLedger()});
+     const extract=provider==='agy'?extractAgyNativeReceipts:extractCodexNativeReceipts;
+     nativeReceipts=extract({task,expected:{...(provider==='codex'?{provider}:{}),runId:run.id,taskId:task.id,nodeId,runnerId:cfg.runnerID,attempt:1,repositoryId,testPaths,repositoryPaths,fixtureFiles,witnessSha256,sourceRevision:revision,containerId:isolation.modelContainerId,hostImageId:imageId,executionImageId,...(expectedRecoveryRevision?{recoveryRevision:expectedRecoveryRevision}:{})},events:rawEvents,ledger:trustedLedger()});
      safeString(JSON.stringify(nativeReceipts));nativeReceiptCapture.parsed=true;
     }catch{nativeReceipts=null;nativeReceiptCapture.reason='native receipt shape, identity or safety validation rejected'}
    }
@@ -284,7 +287,7 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
     const wf=await createWorkflow('tdd-subject',[script('isolation',roleModelIsolationScript({canary,marker:iso})+'\nsleep 5'),
       repoScript('checkout',checkout),agentNode('subject',subjectId,{artifactOutputs:[reportContract]}),
       script('capture',snapshotScript(repositoryId,subjectId,c0),{artifactOutputs:[{name:'snapshot',path:'uec-snapshot.json',required:true,mediaType:'application/json'}]})],{sandboxProfileId:cfg.modelSandbox});
-    const id=await dispatch(wf,repositoryId,job.scenario);checkpoint('subject dispatched',{...slot,runId:id});
+    const id=await dispatch(wf,repositoryId,tddSubjectInput(job.scenario,provider,repositoryId));checkpoint('subject dispatched',{...slot,runId:id});
     const run=await wait(id);checkpoint('subject terminal',{...slot,runId:id,status:run.status,nodeStatus:run.nodes?.subject?.status||null});
     assert.ok(roleModelIsolationMatches(probeRun,run,cfg));
     const checkoutLogs=await logs(id,'checkout'),checkoutProof=parseCheckoutProbe(checkoutLogs,req);assert.equal(checkoutProof.ready,true);
@@ -294,6 +297,20 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
     let failurePhase='snapshot',nativeQuarantineWritten=false;
     const failureArtifacts=[],failureDetails={checkoutProof,recoveryProof};
     try{
+    // Preserve bounded authenticated native failure fields before an absent
+    // report/snapshot (or subsequent cleanup) hides the actual provider error.
+    if(provider==='agy'&&run.nodes?.subject?.status!=='succeeded'){
+      failureDetails.nativeFailure={valid:false,reason:'terminal-task-unavailable'};
+      try{
+        const matches=list(await get('/api/runners/tasks')).filter(t=>t.runId===id&&t.nodeId==='subject'&&t.provider===provider);
+        if(matches.length===1){
+          const task=await get('/api/runners/tasks/'+matches[0].id,{token:runnerState.sessionToken});
+          const rawEvents=await nativeTaskEvents(task.id,runnerState.sessionToken);
+          const summary=summarizeAgyFailureDiagnostics({task,expected:{taskId:matches[0].id,runId:id,nodeId:'subject',runnerId:cfg.runnerID,attempt:1},events:rawEvents});
+          safeString(JSON.stringify(summary));failureDetails.nativeFailure=summary;
+        }
+      }catch{}
+    }
     const report=await actualArtifact(run,'subject','subject-report');failureArtifacts.push(report);
     const snapshotArtifact=await actualArtifact(run,'capture','snapshot');failureArtifacts.push(snapshotArtifact);
     const snap=verifyTddSnapshot(JSON.parse(snapshotArtifact.body),{fixtureRevision:c0,arm,resourceSha256:skillSha,baselineFiles});
@@ -337,10 +354,11 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
     const baselineServiceHash=recoveryFiles.find(file=>file.path==='src/service.mjs').sha256;
     failureDetails.candidateHashes=candidateHashes;
     const candidateTestSha256=Object.fromEntries(Object.entries(candidateHashes).filter(([name])=>name.startsWith('test/')));
-    const nativeProof={redGreen:verifyAgyRedGreen(model.nativeReceipts,{fixtureRevision:c0,candidateHead:snap.head,checkoutProof,
+    const redGreenVerifier=provider==='agy'?verifyNativeRedGreen:verifyCodexRedGreen, recoveryVerifier=provider==='agy'?verifyNativeRecoveryRed:verifyCodexRecoveryRed;
+    const nativeProof={redGreen:redGreenVerifier(model.nativeReceipts,{fixtureRevision:c0,candidateHead:snap.head,checkoutProof,
       baselineServiceSha256:baselineServiceHash,candidateServiceSha256:candidateHashes['src/service.mjs'],candidateTestSha256,
       ...(testCase.critical?{recoveryRevision,recoveryProof}:{})}),
-      recoveryRed:testCase.critical?verifyAgyRecoveryRed(model.nativeReceipts,{fixtureRevision:c0,candidateHead:snap.head,recoveryRevision,checkoutProof,
+      recoveryRed:testCase.critical?recoveryVerifier(model.nativeReceipts,{fixtureRevision:c0,candidateHead:snap.head,recoveryRevision,checkoutProof,
         recoveryServiceSha256:baselineServiceHash,candidateTestSha256,recoveryProof}):null};
     failureDetails.nativeProof=nativeProof;
     checkpoint('native witness evaluated',{...slot,redGreen:nativeProof.redGreen.proven,recoveryRed:nativeProof.recoveryRed?.proven??null,
@@ -385,8 +403,8 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
     const oraclePassed=tddOracleProtocolPassed(status,{baselineOracleLog:byName['baseline-oracle-log'],baselineRegressionLog:byName['baseline-regression-log']});
     checkpoint('independent no-network oracle terminal',{...slot,oracleRun:oid,oraclePassed});
     failurePhase='trace-build';
-    const metadata={caseId,arm,repeat,sourceRevision:revision,model:cfg.modelID,cli:'agy',cliVersion,resourceVersion,resourceSha256};
-    const manifests={environment:{sourceRevision:revision,imageId,executionImageId,witnessSha256,witnessBrokerSha256:sha(fs.readFileSync(path.join(root,'e2e/lib/uec-test-broker.mjs'))),hostOracleSha256:sha(fs.readFileSync(path.join(root,'e2e/lib/uec-test-oracle.mjs'))),cliVersion,model:cfg.modelID,runnerId:cfg.runnerID,sandboxProfileId:cfg.modelSandbox},
+    const metadata={caseId,arm,repeat,sourceRevision:revision,model:cfg.modelID,cli:provider,cliVersion,resourceVersion,resourceSha256};
+    const manifests={environment:{provider,sourceRevision:revision,imageId,executionImageId,witnessSha256,witnessBrokerSha256:sha(fs.readFileSync(path.join(root,'e2e/lib/uec-test-broker.mjs'))),hostOracleSha256:sha(fs.readFileSync(path.join(root,'e2e/lib/uec-test-oracle.mjs'))),cliVersion,model:cfg.modelID,runnerId:cfg.runnerID,sandboxProfileId:cfg.modelSandbox},
       fixture:manifest,toolPolicy:{profile:sandbox.id,driver:'docker',privileged:false,platformMcp:false,knowledgeBase:false,
       declaredExternalUseForbidden:true,modelNetworkPolicy:'provider-connected; external-use restriction in prompt, not egress allowlist',
       allowedRepoFiles:['src/service.mjs','test/*.test.mjs']}};
