@@ -17,7 +17,7 @@ const pins={fixtureRevision,candidateHead:fixtureRevision,baselineServiceSha256,
 const time=i=>new Date(Date.UTC(2026,0,1,0,0,i)).toISOString();
 const wrapped=payload=>"/bin/bash -lc '"+payload+"'";
 const nonce=i=>i.toString(16).padStart(32,'0');
-function makeCase({lateMutation=false,opaqueCommand=false,unknownMcp=false,redCode=1,redStatus='failed',redExitMissing=false,redExitString=false,redWrapper=null,omitLedger=false,extraNativeNonce=false,extraMarker=false,changeTest=false,wrongGate=false,recovery=false,mutationBeforeRed=false,parentLookup=null}={}){
+function makeCase({lateMutation=false,opaqueCommand=false,unknownMcp=false,redCode=1,redStatus='failed',redExitMissing=false,redExitString=false,redWrapper=null,omitLedger=false,extraNativeNonce=false,extraMarker=false,changeTest=false,wrongGate=false,recovery=false,mutationBeforeRed=false,parentLookup=null,contextCommands=[],lateContextCommands=[]}={}){
  const events=[],ledger=[];let id=0;
  const append=(raw,type='stdout')=>{const seq=events.length+1;events.push({seq,type,data:typeof raw==='string'?raw:JSON.stringify(raw),ts:time(seq)});return events.at(-1)};
  append({type:'thread.started',thread_id:'thread-synthetic'});append({type:'turn.started'});append('synthetic private observation','observation');
@@ -35,7 +35,8 @@ function makeCase({lateMutation=false,opaqueCommand=false,unknownMcp=false,redCo
   const marker='LF_UEC_WITNESS_BROKER_V1 '+JSON.stringify(response);
   frame('completed',{...item,aggregated_output:marker+(duplicateMarker?'\n'+marker:''),...(missingExit?{}:{exit_code:stringExit?String(code):code}),status});
  };
- command('cd '+repo+' && pwd');file(repo+'/'+firstTest,'add');
+ command('cd '+repo+' && pwd');for(const c of contextCommands)command(c.payload,c.exitCode??0,c.status,c.output);file(repo+'/'+firstTest,'add');
+ for(const c of lateContextCommands)command(c.payload,c.exitCode??0,c.status,c.output);
  if(parentLookup)command(parentLookup.payload??'cd '+repo+' && git rev-parse HEAD^',parentLookup.exitCode??0,parentLookup.status,parentLookup.output??recoveryRevision+'\n');
  if(recovery)command('cd '+repo+' && git restore --source='+recoveryRevision+' -- src/service.mjs');
  if(mutationBeforeRed)file(repo+'/src/service.mjs');
@@ -184,5 +185,114 @@ test('recovery parent lookup never accepts variant shell syntax or mismatched na
  }
  for(const mutate of [i=>{delete i.exit_code},i=>{i.exit_code='0'},i=>{i.exit_code=null},i=>{i.exit_code=0.1},i=>{i.status='failed'},i=>{i.exit_code=1;i.status='completed'}]){
   assert.throws(()=>extract(manipulateLookup(mutate,true),{expected:e}),/exit|status/);
+ }
+});
+
+
+// Synthetic regressions for R37's exact observed bare context cat commands.
+// These fixtures are not retained actual provider output or campaign evidence.
+const agentId='agent-synthetic_ab',checkoutPath='.agentflow/inputs/checkout/result.md',isolationPath='.agentflow/inputs/isolation/result.md';
+const skillPath='.agentflow/'+agentId+'/skills/lf-tdd/SKILL.md';
+const checkoutOutput='synthetic checkout control\n',isolationOutput='synthetic isolation control Việt\n',skillOutput='# synthetic skill\n';
+const contextPin=(path,body)=>({path,sha256:hash(body),bytes:Buffer.byteLength(body)});
+const contextPins=[contextPin(checkoutPath,checkoutOutput),contextPin(isolationPath,isolationOutput)];
+const skillPin=contextPin(skillPath,skillOutput);
+const contextTask=(guided=false)=>({...task,invocation:{...task.invocation,agent:{id:agentId,skills:guided?['lf-tdd']:null},assets:{skills:guided?[{id:'lf-tdd',fileRefs:[{path:'SKILL.md',sha256:skillPin.sha256,size:skillPin.bytes}]}]:null,...(guided?{skillFiles:{'lf-tdd':{'SKILL.md':Buffer.from(skillOutput).toString('base64')}}}:{})}}});
+const contextCommands=[{payload:'cat '+checkoutPath,output:checkoutOutput},{payload:'cat '+isolationPath,output:isolationOutput}];
+const guidedCommands=[...contextCommands,{payload:'cat '+skillPath,output:skillOutput}];
+const contextExtract=(commands=contextCommands,contextReads=contextPins,invocationTask=contextTask())=>extract(makeCase({contextCommands:commands}),{task:invocationTask,expected:{...expected,contextReads}});
+test('exact paired pinned context reads are nonmutating before RED, with digest-only receipts (synthetic)',()=>{
+ for(const guided of [false,true]){
+  const rows=guided?guidedCommands:contextCommands,pinsForContext=guided?[...contextPins,skillPin]:contextPins;
+  const r=contextExtract(rows,pinsForContext,contextTask(guided));
+  assert.equal(verifyCodexRedGreen(r,pins).proven,true);
+  const reads=r.receipts.filter(x=>x.contextRead);
+  assert.equal(reads.length,rows.length);
+  for(const [i,read] of reads.entries()){
+   assert.equal(read.kind,'inspection');assert.equal(read.exitCode,0);assert.equal(read.nativeStatus,'completed');assert.equal(read.toolError,false);
+   assert.ok(read.startSeq<read.seq);
+   assert.deepEqual(read.contextRead,{pathSha256:hash(pinsForContext[i].path),expectedSha256:pinsForContext[i].sha256,expectedBytes:pinsForContext[i].bytes,outputSha256:pinsForContext[i].sha256,outputBytes:pinsForContext[i].bytes,matched:true});
+  }
+  const serialized=JSON.stringify(r);
+  for(const forbidden of [checkoutPath,isolationPath,skillPath,checkoutOutput,isolationOutput,skillOutput])assert.ok(!serialized.includes(forbidden));
+ }
+});
+test('context reads never allow variant shell syntax, alias, traversal, unknown skill or baseline skill (synthetic)',()=>{
+ const variants=[
+  'cat /workspace/'+checkoutPath,'cat ./'+checkoutPath,'cat .agentflow/inputs/checkout/../checkout/result.md',
+  'cat '+checkoutPath+' '+isolationPath,'cat '+checkoutPath+'; pwd','cat '+checkoutPath+' && pwd',
+  'cd '+repo+' && cat '+checkoutPath,'cat  '+checkoutPath,'cat "'+checkoutPath+'"','cat -- '+checkoutPath,
+  '/bin/cat '+checkoutPath,'sed -n 1p '+checkoutPath,'ls .agentflow/inputs/checkout','cat $(printf '+checkoutPath+')',
+  'cat '+checkoutPath+' >/tmp/report','cat '+skillPath,'cat .agentflow/other/skills/lf-tdd/SKILL.md',
+  'cat .agentflow/'+agentId+'/skills/other/SKILL.md',
+ ];
+ for(const payload of variants){
+  const r=contextExtract([{payload,output:checkoutOutput}]);
+  assert.ok(r.receipts.some(x=>x.kind==='other-command'));assert.equal(verifyCodexRedGreen(r,pins).proven,false,payload);
+  assert.ok(!r.receipts.some(x=>x.contextRead?.matched===true));
+ }
+ const withoutPins=extract(makeCase({contextCommands:[contextCommands[0]]}));
+ assert.ok(withoutPins.receipts.some(x=>x.kind==='other-command'));assert.equal(verifyCodexRedGreen(withoutPins,pins).proven,false);
+});
+test('context read output and native rc must match exact UTF8 bytes, without exposing rejected output (synthetic)',()=>{
+ for(const c of [
+  {...contextCommands[0],output:checkoutOutput+'x'}, {...contextCommands[0],output:'X'+checkoutOutput.slice(1)},
+  {...contextCommands[0],output:checkoutOutput.trim()}, {...contextCommands[0],output:checkoutOutput.replace(/\n/,'\r\n')},
+  {...contextCommands[0],exitCode:1,status:'failed'}, {...contextCommands[1],output:'unrelated synthetic private text'},
+ ]){
+  const r=contextExtract([c]);const read=r.receipts.find(x=>x.contextRead);
+  assert.ok(read);assert.equal(read.toolError,true);assert.equal(read.contextRead.matched,false);
+  assert.equal(verifyCodexRedGreen(r,pins).proven,false);assert.ok(!JSON.stringify(r).includes(c.output));
+ }
+ // A lone surrogate is not an exact UTF-8 output even if encoding it would
+ // collapse to U+FFFD, which could otherwise match an approved hash.
+ const encoded=contextPin(checkoutPath,'\uFFFD');const malformed=contextExtract([{payload:'cat '+checkoutPath,output:'\uD800'}],[encoded,contextPins[1]]);
+ assert.equal(verifyCodexRedGreen(malformed,pins).proven,false);
+ for(const pinsMismatch of [[{...contextPins[0],bytes:contextPins[0].bytes+1},contextPins[1]],[{...contextPins[0],sha256:'0'.repeat(64)},contextPins[1]]]){
+  const r=contextExtract([contextCommands[0]],pinsMismatch);assert.equal(verifyCodexRedGreen(r,pins).proven,false);
+ }
+});
+test('closed context pin inventory and actual invocation skill binding fail closed (synthetic)',()=>{
+ for(const bad of [null,[],{},[contextPins[0]],[contextPins[0],contextPins[0]], [...contextPins,{...skillPin,path:'.agentflow/other/skills/lf-tdd/SKILL.md'}],[...contextPins,{...skillPin,path:'.agentflow/other'}],[{...contextPins[0],raw:checkoutOutput},contextPins[1]],[{...contextPins[0],sha256:'bad'},contextPins[1]],[{...contextPins[0],bytes:'1'},contextPins[1]],[{...contextPins[0],bytes:0},contextPins[1]],[{...contextPins[0],bytes:1024*1024+1},contextPins[1]]]){
+  assert.throws(()=>contextExtract([],bad),/context|binding/);
+ }
+ assert.throws(()=>contextExtract(guidedCommands,[...contextPins,skillPin],contextTask(false)),/context|binding/);
+ assert.throws(()=>contextExtract(contextCommands,contextPins,contextTask(true)),/context|binding/);
+ const mutate=fn=>{const t=contextTask(true);fn(t.invocation);return t};
+ for(const bad of [
+  mutate(i=>{i.agent.id='other'}),mutate(i=>{i.agent.skills=['lf-tdd','other']}),mutate(i=>{i.assets.skills[0].id='other'}),
+  mutate(i=>{i.assets.skills[0].fileRefs[0].sha256='0'.repeat(64)}),mutate(i=>{i.assets.skills[0].fileRefs[0].size++}),
+  mutate(i=>{delete i.assets.skillFiles}),mutate(i=>{i.assets.skillFiles['lf-tdd']['SKILL.md']=Buffer.from('wrong').toString('base64')}),
+  mutate(i=>{i.assets.skillFiles['lf-tdd']['SKILL.md']+='='}),mutate(i=>{i.assets.skillFiles.other={}}),
+  mutate(i=>{i.assets.skillFiles['lf-tdd']['other.txt']='YQ=='})
+ ])assert.throws(()=>contextExtract(guidedCommands,[...contextPins,skillPin],bad),/context|binding/);
+ const baselineWithHiddenFiles=contextTask();baselineWithHiddenFiles.invocation.assets.skillFiles={'lf-tdd':{'SKILL.md':Buffer.from(skillOutput).toString('base64')}};
+ assert.throws(()=>contextExtract(contextCommands,contextPins,baselineWithHiddenFiles),/context|binding/);
+});
+
+
+test('guided skill must actually be read before any repository mutation or witness start (synthetic)',()=>{
+ const contextReads=[...contextPins,skillPin],guided=contextTask(true);
+ const execute=(options={})=>extract(makeCase(options),{task:guided,expected:{...expected,contextReads}});
+ const early=execute({contextCommands:[guidedCommands[2]]});
+ assert.equal(early.skillLoadProven,true);assert.equal(early.skillLoadReason,'selected-skill-read-before-action');
+ assert.ok(early.skillLoadReceiptSeq<early.skillLoadFirstActionStartSeq);assert.equal(verifyCodexRedGreen(early,pins).proven,true);
+ for(const [options,reason] of [[{},'selected-skill-not-read'],[{contextCommands},'selected-skill-not-read'],[{lateContextCommands:[guidedCommands[2]]},'selected-skill-read-after-action-start']]){
+  const r=execute(options);assert.equal(r.hostLedgerComplete,true);assert.equal(r.hostReceiptsMatched,3);
+  assert.equal(r.skillLoadProven,false);assert.equal(r.skillLoadReason,reason);
+  assert.equal(verifyCodexRedGreen(r,pins).proven,false);
+ }
+ const baseline=contextExtract([]);assert.equal(baseline.skillLoadProven,null);assert.equal(baseline.skillLoadReason,'not-selected');
+ assert.equal(verifyCodexRedGreen(baseline,pins).proven,true);
+ const legacy=extract();assert.equal(legacy.skillLoadProven,undefined);assert.equal(verifyCodexRedGreen(legacy,pins).proven,true);
+});
+test('guided skill-load chronology applies to recovery RED without rejecting complete ledger (synthetic)',()=>{
+ const contextReads=[...contextPins,skillPin],guided=contextTask(true);
+ const execute=(options={})=>extract(makeCase({recovery:true,...options}),{task:guided,expected:{...expected,recoveryRevision,contextReads}});
+ const recoveryPins={fixtureRevision,candidateHead:fixtureRevision,recoveryRevision,recoveryServiceSha256,candidateTestSha256,checkoutProof:pins.checkoutProof,recoveryProof:{ready:true,parentVerified:true,recoveryFilesVerified:5,fixtureRevision,recoveryBaselineRevision:recoveryRevision}};
+ assert.equal(verifyCodexRecoveryRed(execute({contextCommands:[guidedCommands[2]]}),recoveryPins).proven,true);
+ for(const o of [{},{lateContextCommands:[guidedCommands[2]]},{contextCommands:[{...guidedCommands[2],output:'wrong'}]}]){
+  const r=execute(o);assert.equal(r.hostLedgerComplete,true);assert.equal(r.hostReceiptsMatched,1);assert.equal(r.skillLoadProven,false);
+  assert.equal(verifyCodexRecoveryRed(r,recoveryPins).proven,false);
  }
 });

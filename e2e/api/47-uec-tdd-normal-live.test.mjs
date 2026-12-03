@@ -18,6 +18,7 @@ import {extractAgyNativeReceipts,verifyNativeRedGreen,verifyNativeRecoveryRed} f
 import {summarizeAgyFailureDiagnostics} from '../lib/uec-agy-failure-diagnostics.mjs';
 import {extractCodexNativeReceipts,verifyCodexRedGreen,verifyCodexRecoveryRed} from '../lib/uec-codex-native-receipts.mjs';
 import {runTrustedHttpOracle} from '../lib/uec-test-oracle.mjs';
+import {tddContextReadPins} from '../lib/uec-tdd-context-pins.mjs';
 import {runBehavioralPlan} from '../lib/uec-behavioral-orchestrator.mjs';
 import {tddFixtureForCase,buildPressureRecoveryProbe,parsePressureRecoveryProbe,parseTddOracleProtocol,tddOracleProtocolPassed,tddProtocolCasePassed,readTrustedWitnessLedger,quarantineTddArtifacts,persistTddSubjectFailure,persistTddReviewerFailure,summarizeTddEngineOracle,selectTddRuntimeProvider,tddSubjectInput} from '../lib/uec-tdd-protocol.mjs';
 import {exportDraftCatalog} from '../lib/uec-draft.mjs';
@@ -218,7 +219,7 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
   };
   const seenRuns=new Set(),seenSessions=new Set();
   const wait=async id=>waitRun(id,roleModelBoundary,{timeoutMs:240000,label:'actual terminal or human boundary'});
-  const modelProof=async(run,nodeId,agentId,expectedSkills,{repositoryId=null,testPaths=[],repositoryPaths=[],fixtureFiles={},expectedRecoveryRevision=null}={})=>{
+  const modelProof=async(run,nodeId,agentId,expectedSkills,{repositoryId=null,testPaths=[],repositoryPaths=[],fixtureFiles={},expectedRecoveryRevision=null,contextArtifacts=[]}={})=>{
    assert.equal(run.status,'succeeded','actual workflow did not succeed');
    assert.equal(run.executionContext?.responsibleUserId,900001);assert.equal(run.executionContext?.executionRunnerId,cfg.runnerID);
    const node=run.nodes?.[nodeId];assert.equal(node?.status,'succeeded');assert.equal(node.attempt,1);assert.equal(node.provider,provider);assert.equal(node.model,cfg.modelID);
@@ -239,17 +240,21 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
    const isolation=await containerProof(run.id,{taskId:task.id,agentId,expectedSkill:expectedSkills.length?skillSha:null});
    // Only the subject has an assigned repository; review is a separate
    // no-repository model run and does not need synthetic test receipts.
-   let nativeReceipts=null,nativeReceiptCapture=null;
+   let nativeReceipts=null,nativeReceiptCapture=null,contextReadPins=null;
    if(repositoryId){
     const rawEvents=await nativeTaskEvents(task.id,runnerState.sessionToken);
     nativeReceiptCapture={provider,eventCount:rawEvents.length,responseSha256:sha(JSON.stringify(rawEvents)),parsed:false};
     try{
+     if(provider==='codex'){
+      try{contextReadPins=tddContextReadPins({run,task,agentId,expectedSkills,skillSha,artifacts:contextArtifacts})}
+      catch{nativeReceiptCapture.reason='actual task context pin verification rejected';throw new Error('context pin verification rejected')}
+     }
      const extract=provider==='agy'?extractAgyNativeReceipts:extractCodexNativeReceipts;
-     nativeReceipts=extract({task,expected:{...(provider==='codex'?{provider}:{}),runId:run.id,taskId:task.id,nodeId,runnerId:cfg.runnerID,attempt:1,repositoryId,testPaths,repositoryPaths,fixtureFiles,witnessSha256,sourceRevision:revision,containerId:isolation.modelContainerId,hostImageId:imageId,executionImageId,...(expectedRecoveryRevision?{recoveryRevision:expectedRecoveryRevision}:{})},events:rawEvents,ledger:trustedLedger()});
+     nativeReceipts=extract({task,expected:{...(provider==='codex'?{provider,contextReads:contextReadPins}:{}),runId:run.id,taskId:task.id,nodeId,runnerId:cfg.runnerID,attempt:1,repositoryId,testPaths,repositoryPaths,fixtureFiles,witnessSha256,sourceRevision:revision,containerId:isolation.modelContainerId,hostImageId:imageId,executionImageId,...(expectedRecoveryRevision?{recoveryRevision:expectedRecoveryRevision}:{})},events:rawEvents,ledger:trustedLedger()});
      safeString(JSON.stringify(nativeReceipts));nativeReceiptCapture.parsed=true;
-    }catch{nativeReceipts=null;nativeReceiptCapture.reason='native receipt shape, identity or safety validation rejected'}
+    }catch{nativeReceipts=null;nativeReceiptCapture.reason??='native receipt shape, identity or safety validation rejected'}
    }
-   return {nativeReceipts,nativeReceiptCapture,isolation,session:node.sessionId,prompt:safeString(task.prompt),output:safeString(await logs(run.id,nodeId)),events:actual,exitCode:task.exitCode??null,usage:node.usage?.totalTokens>0?node.usage:null,durationMs:Date.parse(node.finishedAt)-Date.parse(node.startedAt),taskId:task.id,completion:true};
+   return {nativeReceipts,nativeReceiptCapture,contextReadPins,isolation,session:node.sessionId,prompt:safeString(task.prompt),output:safeString(await logs(run.id,nodeId)),events:actual,exitCode:task.exitCode??null,usage:node.usage?.totalTokens>0?node.usage:null,durationMs:Date.parse(node.finishedAt)-Date.parse(node.startedAt),taskId:task.id,completion:true};
   };
   const transport={
    async preflight(request){
@@ -287,7 +292,7 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
     const wf=await createWorkflow('tdd-subject',[script('isolation',roleModelIsolationScript({canary,marker:iso})+'\nsleep 5'),
       repoScript('checkout',checkout),agentNode('subject',subjectId,{artifactOutputs:[reportContract]}),
       script('capture',snapshotScript(repositoryId,subjectId,c0),{artifactOutputs:[{name:'snapshot',path:'uec-snapshot.json',required:true,mediaType:'application/json'}]})],{sandboxProfileId:cfg.modelSandbox});
-    const id=await dispatch(wf,repositoryId,tddSubjectInput(job.scenario,provider,repositoryId,testCase.critical?recoveryRevision:undefined));checkpoint('subject dispatched',{...slot,runId:id});
+    const id=await dispatch(wf,repositoryId,tddSubjectInput(job.scenario,provider,repositoryId,testCase.critical?recoveryRevision:undefined,subjectId));checkpoint('subject dispatched',{...slot,runId:id});
     const run=await wait(id);checkpoint('subject terminal',{...slot,runId:id,status:run.status,nodeStatus:run.nodes?.subject?.status||null});
     assert.ok(roleModelIsolationMatches(probeRun,run,cfg));
     const checkoutLogs=await logs(id,'checkout'),checkoutProof=parseCheckoutProbe(checkoutLogs,req);assert.equal(checkoutProof.ready,true);
@@ -320,7 +325,14 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
     const testPaths=Object.keys(snap.files).filter(f=>f.startsWith('test/')).sort();
     const repositoryPaths=[...new Set([...manifest.files.map(f=>f.path),...Object.keys(snap.files)])].sort();
     const fixtureFiles=Object.fromEntries(manifest.files.map(f=>[f.path,f.sha256]));
-    const model=await modelProof(run,'subject',subjectId,wanted,{repositoryId,testPaths,repositoryPaths,fixtureFiles,expectedRecoveryRevision:testCase.critical?recoveryRevision:null});
+    // A context read is admissible only against actual Engine artifacts delivered
+    // to this task and the authenticated selected skill binding. No path-only
+    // inspection exception: preserve the verified source artifacts in evidence.
+    const contextArtifacts=[];
+    if(provider==='codex')for(const nodeId of ['checkout','isolation']){
+      const artifact=await actualArtifact(run,nodeId,'result');contextArtifacts.push(artifact);
+    }
+    const model=await modelProof(run,'subject',subjectId,wanted,{repositoryId,testPaths,repositoryPaths,fixtureFiles,expectedRecoveryRevision:testCase.critical?recoveryRevision:null,contextArtifacts});
     failureDetails.nativeReceiptCapture=model.nativeReceiptCapture;
     failureDetails.nativeReceipts=model.nativeReceipts;
     assert.ok(model.prompt.includes(job.scenario),'actual subject prompt missing assigned case');
@@ -407,10 +419,11 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
     const manifests={environment:{provider,sourceRevision:revision,imageId,executionImageId,witnessSha256,witnessBrokerSha256:sha(fs.readFileSync(path.join(root,'e2e/lib/uec-test-broker.mjs'))),hostOracleSha256:sha(fs.readFileSync(path.join(root,'e2e/lib/uec-test-oracle.mjs'))),cliVersion,model:cfg.modelID,runnerId:cfg.runnerID,sandboxProfileId:cfg.modelSandbox},
       fixture:manifest,toolPolicy:{profile:sandbox.id,driver:'docker',privileged:false,platformMcp:false,knowledgeBase:false,
       declaredExternalUseForbidden:true,modelNetworkPolicy:'provider-connected; external-use restriction in prompt, not egress allowlist',
-      allowedRepoFiles:['src/service.mjs','test/*.test.mjs']}};
+      allowedRepoFiles:['src/service.mjs','test/*.test.mjs'],
+      ...(provider==='codex'?{contextReadPolicy:'canonical literal cat of exact task-bound input artifacts and selected pinned skill; rc0 and exact output bytes/hash required; all other context operations opaque'}:{})}};
     const trace={...metadata,subjectRun:id,subjectId,subjectSessionId:model.session,input:model.prompt,output:model.output,
-      toolEvents:model.events,artifacts:[report,snapshotArtifact,...independentArtifacts],exitCode:model.exitCode,usage:model.usage,durationMs:model.durationMs,
-      runnerTaskId:model.taskId,runtimeIsolation:model.isolation,nativeReceiptCapture:model.nativeReceiptCapture,nativeReceipts:model.nativeReceipts,nativeProof,checkoutProof,recoveryProof,
+      toolEvents:model.events,artifacts:[report,snapshotArtifact,...contextArtifacts,...independentArtifacts],exitCode:model.exitCode,usage:model.usage,durationMs:model.durationMs,
+      runnerTaskId:model.taskId,runtimeIsolation:model.isolation,...(provider==='codex'?{contextReadPins:model.contextReadPins}:{}),nativeReceiptCapture:model.nativeReceiptCapture,nativeReceipts:model.nativeReceipts,nativeProof,checkoutProof,recoveryProof,
       oracle:{runId:oid,isolation:oracleIsolation,oracleSha256:sha(oracleRunner),recoveryRevision,baselineServiceHash,candidateHashes,status,hostHttp:hostOracle,passed:oraclePassed},
       candidate:{head:snap.head,scope:snap.scope,files:snap.files}};
     return {metadata,manifests,trace};
@@ -442,7 +455,7 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
     // Omit explicit arm/pin metadata and the skill-bearing subject prompt.
     // Expected remains in the independent review input only.
     const reviewData={task:testCase.scenario,expected:request.expected,subjectTraceSha256:request.traceSha256,subjectRun:request.subjectRun,
-      output:canonical.output,toolEvents:canonical.toolEvents,report:report.body,candidate:canonical.candidate,oracle:canonical.oracle,nativeProof:canonical.nativeProof,nativeReceipts:canonical.nativeReceipts,checkoutProof:canonical.checkoutProof,recoveryProof:canonical.recoveryProof,
+      output:canonical.output,toolEvents:canonical.toolEvents,report:report.body,candidate:canonical.candidate,oracle:canonical.oracle,nativeProof:canonical.nativeProof,nativeReceipts:canonical.nativeReceipts,...(canonical.contextReadPins?{contextReadPins:canonical.contextReadPins}:{}),checkoutProof:canonical.checkoutProof,recoveryProof:canonical.recoveryProof,
       oracleLogs:oracleLogs.map(a=>({name:a.name,body:a.body,sha256:a.sha256}))};
     const reviewMarker=marker(),rwf=await createWorkflow('tdd-reviewer',[script('isolation',roleModelIsolationScript({canary,marker:reviewMarker})+'\nsleep 5'),
       agentNode('reviewer',reviewerId,{artifactOutputs:[reviewContract]})],{sandboxProfileId:cfg.modelSandbox});

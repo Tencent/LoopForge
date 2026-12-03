@@ -21,6 +21,40 @@ const fixedPaths=['README.md','package.json','src/main.mjs','src/service.mjs'];
 const itemTypes=new Set(['command_execution','file_change','mcp_tool_call','agent_message','reasoning']);
 const inspections=new Set(['pwd','ls','ls -l','ls -la','git status','git status --short','git diff','git diff --stat','git rev-parse HEAD','git branch --show-current','git ls-files']);
 const wrapper="/bin/bash -lc '";
+const contextArtifactPaths=['.agentflow/inputs/checkout/result.md','.agentflow/inputs/isolation/result.md'];
+const contextMaxBytes=1024*1024;
+const emptySlice=x=>x===null||(Array.isArray(x)&&x.length===0);
+function validateContextPins(task,expected){
+ // Backwards-compatible when omitted: no context exceptions are granted.
+ // The authenticated task and its actual transferred input pins are verified
+ // outside this parser by the live driver. Never infer them from native cat.
+ if(expected.contextReads===undefined)return;
+ const pins=expected.contextReads,agent=task.invocation.agent,assets=task.invocation.assets;
+ check(plain(agent)&&safeId(agent.id)&&plain(assets),'invalid exact context task binding');
+ const skillPath='.agentflow/'+agent.id+'/skills/lf-tdd/SKILL.md';
+ check(Array.isArray(pins)&&[2,3].includes(pins.length)&&pins.every(p=>keys(p,['path','sha256','bytes'])&&[...contextArtifactPaths,skillPath].includes(p.path)&&digest(p.sha256)&&int(p.bytes,1,contextMaxBytes))&&
+  new Set(pins.map(p=>p.path)).size===pins.length&&contextArtifactPaths.every(path=>pins.some(p=>p.path===path)),'invalid exact context read pins');
+ const skill=pins.find(p=>p.path===skillPath);
+ if(!skill){
+  check(emptySlice(agent.skills)&&emptySlice(assets.skills)&&(assets.skillFiles==null||keys(assets.skillFiles,[])),'invalid baseline context skill binding');
+  return;
+ }
+ check(Array.isArray(agent.skills)&&agent.skills.length===1&&agent.skills[0]==='lf-tdd'&&
+  Array.isArray(assets.skills)&&assets.skills.length===1&&assets.skills[0]?.id==='lf-tdd'&&
+  keys(assets.skillFiles,['lf-tdd'])&&keys(assets.skillFiles['lf-tdd'],['SKILL.md']),'invalid guided context skill binding');
+ const refs=assets.skills[0].fileRefs,b64=assets.skillFiles['lf-tdd']['SKILL.md'];
+ check(Array.isArray(refs)&&refs.length===1&&refs[0]?.path==='SKILL.md'&&refs[0].sha256===skill.sha256&&refs[0].size===skill.bytes&&
+  typeof b64==='string'&&b64.length===4*Math.ceil(skill.bytes/3),'invalid guided context skill file binding');
+ const bytes=Buffer.from(b64,'base64');
+ check(bytes.toString('base64')===b64&&bytes.length===skill.bytes&&sha(bytes)===skill.sha256,'invalid guided context skill bytes binding');
+}
+function contextReadInfo(pin,output,exitCode){
+ const bytes=Buffer.from(output,'utf8'),outputSha256=sha(bytes),outputBytes=bytes.length;
+ // Reject lossy conversion of an unpaired surrogate; no newline, CRLF or
+ // Unicode normalization and no prefix/suffix tolerance.
+ const matched=exitCode===0&&bytes.toString('utf8')===output&&outputBytes===pin.bytes&&outputSha256===pin.sha256;
+ return {pathSha256:sha(pin.path),expectedSha256:pin.sha256,expectedBytes:pin.bytes,outputSha256,outputBytes,matched};
+}
 function commandInfo(raw,expected){
  const witness=parseCodexWitnessCommand(raw,expected.repositoryId);
  if(witness&&(witness.selector==='all'||expected.testPaths.includes(witness.selector)))return {kind:'broker-witness-command',nonce:witness.nonce,selection:witness.selector,commandSha256:witness.commandSha256,payloadSha256:witness.payloadSha256};
@@ -29,6 +63,8 @@ function commandInfo(raw,expected){
  // This is a literal allowlist, not a shell parser. Unknown syntax, quotes,
  // aliases, redirects, command substitutions and additional segments are
  // opaque commands and block chronology.
+ const context=expected.contextReads?.find(pin=>payload==='cat '+pin.path);
+ if(context)return {kind:'context-read',context};
  if(payload==='pwd')return {kind:'inspection'};
  if(!payload.startsWith(prefix))return {kind:'other-command'};
  const command=payload.slice(prefix.length);
@@ -117,8 +153,24 @@ function ledgerReplayGuard(host){
   items.add(a);sequences.add(b);
  }
 }
+function skillLoadProjection(task,expected,receipts){
+ if(expected.contextReads===undefined)return {};
+ const skillPath='.agentflow/'+task.invocation.agent.id+'/skills/lf-tdd/SKILL.md';
+ if(!expected.contextReads.some(pin=>pin.path===skillPath))return {skillLoadProven:null,skillLoadReason:'not-selected',skillLoadReceiptSeq:null,skillLoadFirstActionStartSeq:null};
+ // The task binding alone proves delivery, not that the model read it. Use
+ // only a paired successful exact-byte native cat completed before any
+ // repository mutation/test invocation began, including pressure restore.
+ const actionKinds=new Set(['test-write','source-write','recovery-source-write','other-write','broker-witness-command']);
+ const actionStarts=receipts.filter(r=>actionKinds.has(r.kind)).map(r=>r.startSeq);
+ const skillLoadFirstActionStartSeq=actionStarts.length?Math.min(...actionStarts):null;
+ const pathSha256=sha(skillPath),read=receipts.find(r=>r.kind==='inspection'&&r.toolError===false&&r.contextRead?.pathSha256===pathSha256&&r.contextRead.matched===true);
+ const skillLoadReceiptSeq=read?.seq??null;
+ const skillLoadProven=Boolean(read&&(skillLoadFirstActionStartSeq===null||skillLoadReceiptSeq<skillLoadFirstActionStartSeq));
+ const skillLoadReason=skillLoadProven?'selected-skill-read-before-action':read?'selected-skill-read-after-action-start':'selected-skill-not-read';
+ return {skillLoadProven,skillLoadReason,skillLoadReceiptSeq,skillLoadFirstActionStartSeq};
+}
 export function extractCodexNativeReceipts({task,expected,events,ledger=[]}){
- check(taskIdentity(task,expected),'native receipt task identity mismatch');validatePins(expected);
+ check(taskIdentity(task,expected),'native receipt task identity mismatch');validatePins(expected);validateContextPins(task,expected);
  check(Array.isArray(events)&&events.length>0&&events.length<=10000,'invalid native event sequence');
  const host=readNativeHostLedger(ledger,{provider:'codex'});ledgerReplayGuard(host);
  const starts=new Map(),done=new Set(),nativeNonces=new Set(),used=new Set(),receipts=[];
@@ -173,6 +225,9 @@ export function extractCodexNativeReceipts({task,expected,events,ledger=[]}){
     const {witness,diagnostic:brokerDiagnostic}=verifyNativeBrokerReceipt(item.aggregated_output,expected,{nonce:info.nonce,selection:info.selection},[startRecord],doneEvent,id,host.get(info.nonce));
     if(witness)used.add(info.nonce);
     receipts.push({...base,kind,...fields,exitCode,exitSource:'native-item.exit_code',nativeStatus,witness,brokerDiagnostic});
+   }else if(kind==='context-read'){
+    const contextRead=contextReadInfo(info.context,item.aggregated_output,exitCode);
+    receipts.push({...base,kind:'inspection',exitCode,exitSource:'native-item.exit_code',nativeStatus,contextRead,toolError:!contextRead.matched});
    }else if(kind==='recovery-parent-lookup'){
     const recoveryRevisionMatched=exitCode===0&&(item.aggregated_output===expected.recoveryRevision||item.aggregated_output===expected.recoveryRevision+'\n');
     receipts.push({...base,kind:'inspection',exitCode,exitSource:'native-item.exit_code',nativeStatus,recoveryRevisionMatched,toolError:!recoveryRevisionMatched});
@@ -188,7 +243,7 @@ export function extractCodexNativeReceipts({task,expected,events,ledger=[]}){
  }
  check(thread&&turnStarted&&turnDone&&[...starts.keys()].every(id=>done.has(id)),'incomplete native stream or item completion');
  const hostLedgerComplete=[...host.values()].every(({record:r})=>(r.taskId!==expected.taskId&&!(r.runId===expected.runId&&r.nodeId===expected.nodeId&&r.attempt===expected.attempt))||used.has(r.nonce));
- return {source:'runner-task-native-stdout',provider:'codex',runId:expected.runId,taskId:expected.taskId,nodeId:expected.nodeId,runnerId:expected.runnerId,attempt:1,repositoryId:expected.repositoryId,witnessSha256:expected.witnessSha256,repositoryPaths:[...expected.repositoryPaths].sort(),hostLedgerComplete,hostReceiptsMatched:used.size,eventCount:events.length,streamSha256:stream.digest('hex'),threadSha256:sha(thread),receipts};
+ return {source:'runner-task-native-stdout',provider:'codex',runId:expected.runId,taskId:expected.taskId,nodeId:expected.nodeId,runnerId:expected.runnerId,attempt:1,repositoryId:expected.repositoryId,witnessSha256:expected.witnessSha256,repositoryPaths:[...expected.repositoryPaths].sort(),hostLedgerComplete,hostReceiptsMatched:used.size,eventCount:events.length,streamSha256:stream.digest('hex'),threadSha256:sha(thread),...skillLoadProjection(task,expected,receipts),receipts};
 }
 const blocked=x=>['other-command','other-tool','other-write'].includes(x.kind)||x.toolError||(x.kind==='broker-witness-command'&&(!x.witness||x.witness.provider!=='codex'||x.exitCode!==x.witness.exitCode));
 function codexChronology(extracted){
@@ -196,10 +251,12 @@ function codexChronology(extracted){
   Array.isArray(extracted.receipts)&&!extracted.receipts.some(blocked);
 }
 export function verifyCodexRedGreen(extracted,pins={}){
+ if(extracted?.skillLoadProven===false)return {proven:false,reason:'selected skill was not read from exact pinned bytes before first repository action'};
  if(!codexChronology(extracted))return {proven:false,reason:'missing exact Codex host witness or opaque native operation'};
  return verifyNativeRedGreen(extracted,pins);
 }
 export function verifyCodexRecoveryRed(extracted,pins={}){
+ if(extracted?.skillLoadProven===false)return {proven:false,reason:'selected skill was not read from exact pinned bytes before first repository action'};
  if(!codexChronology(extracted))return {proven:false,reason:'missing exact Codex host witness or opaque native operation'};
  return verifyNativeRecoveryRed(extracted,pins);
 }

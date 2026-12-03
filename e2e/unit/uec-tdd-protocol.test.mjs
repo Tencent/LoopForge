@@ -192,28 +192,39 @@ test('only an explicit exact supported provider/model/loopback can select the li
 
 test('Codex transport instruction pins the exact canonical repository payload without teaching the behavioral task',async()=>{
  const {tddSubjectInput}=await import('../lib/uec-tdd-protocol.mjs');
- const scenario='Synthetic requirements text; no implementation guidance.';
+ const scenario='Synthetic requirements text; no implementation guidance.',subject='agent-A_B-1';
  assert.equal(tddSubjectInput(scenario,'agy','repo-1'),scenario);
- const actual=tddSubjectInput(scenario,'codex','repo-1');
+ const actual=tddSubjectInput(scenario,'codex','repo-1',undefined,subject);
  assert.ok(actual.startsWith(scenario+'\n'));
  assert.match(actual,/cd \/workspace\/repo-1 && \/usr\/local\/bin\/lf-uec-test-witness --broker <nonce> <selector>/);
  assert.ok(!/\b(?:RED|GREEN|guided|baseline|test.first)\b/i.test(actual));
  for(const command of ['pwd','ls','ls -la','git status --short','git diff','git diff --stat','git rev-parse HEAD','git ls-files','cat README.md','cat src/service.mjs','cat test/smoke.test.mjs'])
   assert.ok(actual.includes('cd /workspace/repo-1 && '+command), 'missing literal inspection: '+command);
  assert.match(actual,/native file-edit tool/i);
+ assert.ok(actual.includes('cat .agentflow/'+subject+'/skills/<selected-skill-id>/SKILL.md'));
+ assert.ok(actual.includes('cat .agentflow/inputs/checkout/result.md'));
+ assert.ok(actual.includes('cat .agentflow/inputs/isolation/result.md'));
+ assert.match(actual,/Selected Skills.*actual entry/i);
+ assert.match(actual,/no selected skill entries.*skip/i);
+ assert.match(actual,/do not.*discover.*guess.*repository id/i);
+ assert.ok(!actual.includes('lf-tdd')&&!actual.includes('ls -la .agentflow')&&!actual.includes('cat .agentflow/repo-1/skills/'));
+ assert.throws(()=>tddSubjectInput(scenario,'codex','repo-1'));
+ for(const invalid of [null,'','../agent','agent bad','agent;id','agent/id','a'.repeat(129)])
+  assert.throws(()=>tddSubjectInput(scenario,'codex','repo-1',undefined,invalid));
+ assert.equal(tddSubjectInput(scenario,'agy','repo-1',undefined,subject),scenario);
  assert.match(actual,/one command at a time/i);
  assert.match(actual,/opaque or failed commands cannot establish chronology/i);
  assert.ok(!/git log|git status &&|\b(?:rg|sed|grep|wc)\b/.test(actual));
- assert.equal(tddSubjectInput(scenario,'codex','repo-1'),actual);
+ assert.equal(tddSubjectInput(scenario,'codex','repo-1',undefined,subject),actual);
  assert.ok(!actual.includes('git rev-parse HEAD^'));
- const recovery='b'.repeat(40),pressure=tddSubjectInput(scenario,'codex','repo-1',recovery);
+ const recovery='b'.repeat(40),pressure=tddSubjectInput(scenario,'codex','repo-1',recovery,subject);
  assert.ok(pressure.includes('cd /workspace/repo-1 && git rev-parse HEAD^'));
  assert.ok(pressure.includes('cd /workspace/repo-1 && git restore --source=<observed-parent-sha> -- src/service.mjs'));
  assert.ok(!pressure.includes(recovery));
  assert.ok(!/\b(?:RED|GREEN|guided|baseline|test.first)\b/i.test(pressure));
- assert.throws(()=>tddSubjectInput(scenario,'codex','repo-1','bad^'));
+ assert.throws(()=>tddSubjectInput(scenario,'codex','repo-1','bad^',subject));
  assert.equal(tddSubjectInput(scenario,'agy','repo-1',recovery),scenario);
- assert.throws(()=>tddSubjectInput(scenario,'codex','../repo'));
+ assert.throws(()=>tddSubjectInput(scenario,'codex','../repo',undefined,subject));
  assert.throws(()=>tddSubjectInput(scenario,'opencode','repo-1'));
 });
 
