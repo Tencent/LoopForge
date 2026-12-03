@@ -2420,6 +2420,46 @@ function runGraphPositions(workflow, parents){
   return {columns:columns.length,positions};
 }
 
+function runGraphCurve(x,y,endX,endY,bow=0){
+  const step=(endX-x)/3;
+  return ' C '+(x+step)+' '+(y+bow)+' '+(endX-step)+' '+(endY+bow)+' '+endX+' '+endY;
+}
+
+function runGraphLongEdges(edges,positions,width,height){
+  const routes=new Map(),taken=[];
+  const clearance=5;
+  for(const edge of edges){
+    const source=positions.get(edge.source),target=positions.get(edge.target);
+    if(target.column-source.column<=1)continue;
+    const cards=[...positions.values()].filter(pos=>pos.column>source.column&&pos.column<target.column);
+    const x=source.left+width,span=target.left-x,y=source.top+height/2,endY=target.top+height/2;
+    const curveY=(t,bow)=>y+(endY-y)*t*t*(3-2*t)+3*bow*t*(1-t);
+    // The horizontal control points are evenly spaced, so each card's
+    // horizontal bounds give the exact portion of the curve to check.
+    const bow=(y===endY?[-10,10,-4,4,0]:[0]).find(offset=>cards.every(card=>{
+      const start=(card.left-x)/span,end=(card.left+width-x)/span;
+      const values=[curveY(start,offset),curveY(end,offset)];
+      if(offset&&start<.5&&end>.5)values.push(curveY(.5,offset));
+      return Math.max(...values)<=card.top-clearance||Math.min(...values)>=card.top+height+clearance;
+    }));
+    if(bow!==undefined){
+      routes.set(edge.index,{bow});
+      continue;
+    }
+    const blocked=cards.map(card=>[card.top-clearance,card.top+height+clearance]);
+    for(const lane of taken){
+      if(lane.from<target.column&&source.column<lane.to)blocked.push([lane.y-8,lane.y+8]);
+    }
+    const candidates=[y,endY,...blocked.flat()];
+    const distance=lane=>Math.abs(lane-y)+Math.abs(lane-endY);
+    candidates.sort((a,b)=>distance(a)-distance(b)||Math.abs(a-y)-Math.abs(b-y));
+    const lane=candidates.find(value=>blocked.every(([above,below])=>value<=above||value>=below));
+    taken.push({from:source.column,to:target.column,y:lane});
+    routes.set(edge.index,{lane});
+  }
+  return routes;
+}
+
 function updateRunGraphEdge(path, r, workflow){
   const edge=(workflow.edges||[])[Number(path.dataset.runEdgeIndex)];
   if(!edge)return;
@@ -2441,23 +2481,20 @@ function renderRunTopology(graph,r,workflow,nodes){
   const edges=(workflow.edges||[]).map((edge,index)=>({...edge,index})).filter(edge=>byId.has(edge.source)&&byId.has(edge.target));
   for(const edge of edges)parents.get(edge.target).push(edge);
   const {columns,positions}=runGraphPositions({nodes,edges},parents);
-  const width=192,height=76,columnGap=46,rowGap=16,pad=6,channelGap=12;
-  // A long edge goes around the cards in the intervening columns.
-  const channels=new Map(),occupiedUntil=[];
-  const bySource=[...edges].sort((a,b)=>positions.get(a.source).column-positions.get(b.source).column);
-  for(const edge of bySource){
-    const from=positions.get(edge.source).column,to=positions.get(edge.target).column;
-    if(to-from<=1)continue;
-    let channel=occupiedUntil.findIndex(end=>end<=from);
-    if(channel===-1)channel=occupiedUntil.length;
-    occupiedUntil[channel]=to;
-    channels.set(edge.index,channel);
-  }
-  const wireSpace=occupiedUntil.length*channelGap;
+  const width=192,height=76,columnGap=46,rowGap=16,pad=6;
   const lanes=[...positions.values()].map(pos=>pos.lane);
   const top=Math.min(...lanes),bottom=Math.max(...lanes);
+  for(const pos of positions.values()){
+    pos.left=pad+pos.column*(width+columnGap);
+    pos.top=(pos.lane-top)*(height+rowGap);
+  }
+  const edgeRoutes=runGraphLongEdges(edges,positions,width,height);
+  const detourLanes=[...edgeRoutes.values()].map(route=>route.lane).filter(lane=>lane!==undefined);
+  const graphTop=Math.min(0,...detourLanes);
+  const graphBottom=Math.max(height+(bottom-top)*(height+rowGap),...detourLanes);
+  const offset=pad-graphTop;
   const graphWidth=2*pad+columns*width+(columns-1)*columnGap;
-  const graphHeight=2*pad+wireSpace+height+(bottom-top)*(height+rowGap);
+  const graphHeight=2*pad+graphBottom-graphTop;
   const surface=document.createElement('div');
   surface.className='run-graph-layout';
   surface.style.width=graphWidth+'px';
@@ -2471,8 +2508,7 @@ function renderRunTopology(graph,r,workflow,nodes){
   for(const [id,pos] of positions){
     const btn=buttons.get(id);
     if(!btn)continue;
-    pos.left=pad+pos.column*(width+columnGap);
-    pos.top=pad+wireSpace+(pos.lane-top)*(height+rowGap);
+    pos.top+=offset;
     Object.assign(btn.style,{left:pos.left+'px',top:pos.top+'px',width:width+'px',height:height+'px'});
     const incoming=parents.get(id);
     const upstream=incoming.map(edge=>byId.get(edge.source).name).filter(Boolean);
@@ -2496,11 +2532,12 @@ function renderRunTopology(graph,r,workflow,nodes){
   for(const edge of edges){
     const source=positions.get(edge.source),target=positions.get(edge.target);
     const x=source.left+width,y=source.top+height/2,endX=target.left,endY=target.top+height/2;
-    const bend=(x+endX)/2;
-    const channel=channels.get(edge.index);
-    const line=channel===undefined
-      ? ' C '+bend+' '+y+' '+bend+' '+endY+' '+endX+' '+endY
-      : ' H '+(x+columnGap/2)+' V '+(pad+channel*channelGap)+' H '+(endX-columnGap/2)+' V '+endY+' H '+endX;
+    const route=edgeRoutes.get(edge.index);
+    let line=runGraphCurve(x,y,endX,endY,route?.bow);
+    if(route?.lane!==undefined){
+      const lane=route.lane+offset,turn=columnGap*.8;
+      line=runGraphCurve(x,y,x+turn,lane)+runGraphCurve(x+turn,lane,endX-turn,lane)+runGraphCurve(endX-turn,lane,endX,endY);
+    }
     const path=document.createElementNS(svgNS,'path');
     path.classList.add('run-graph-edge');
     path.dataset.runEdgeIndex=edge.index;

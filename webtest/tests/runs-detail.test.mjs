@@ -454,9 +454,13 @@ test('run topology keeps independent branches on their own dependency paths', as
   assert.equal(lane('web-review'), lane('web-test'));
   assert.ok(lane('api-dev') < lane('design') && lane('design') < lane('web-dev'));
   assert.equal(lane('design'), lane('integrate'));
-  const bridge=graph.querySelector('[data-run-edge-source="design"][data-run-edge-target="integrate"]');
-  const bridgeY=Number(bridge.getAttribute('d').match(/ V ([0-9.]+) H /)?.[1]);
-  assert.ok(bridgeY < lane('api-review') && bridgeY < lane('web-review'), 'the edge clears both intermediate lanes');
+  const shortcut=graph.querySelector('[data-run-edge-source="design"][data-run-edge-target="integrate"]').getAttribute('d');
+  const points=shortcut.split(' ').slice(0,10).filter(token=>token!=='M'&&token!=='C').map(Number);
+  const [,startY,,controlY1,,controlY2,,endY]=points;
+  const curveY=(startY+3*controlY1+3*controlY2+endY)/8;
+  assert.equal((shortcut.match(/ C /g)||[]).length,1,'the clear connection is a single curve');
+  assert.ok(curveY>lane('api-review')+Number.parseFloat(card('api-review').style.height)&&curveY<lane('web-review'),
+    'the shortcut uses the gap between the branches');
   assert.doesNotMatch(graph.textContent, /阶段|并行 2/);
   const clock=new Intl.DateTimeFormat(undefined,{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
   const start=clock.format(new Date(nodes['api-review'].startedAt));
@@ -464,6 +468,30 @@ test('run topology keeps independent branches on their own dependency paths', as
   assert.equal(card('api-review').querySelector('.graph-node-time').textContent, start + ' → ' + end);
   card('web-review').click();
   assert.equal(app.document.querySelector('#runDetail .node-inspector h3').textContent, 'web-review');
+});
+
+test('cross-column connectors use a clear branch lane and curve around occupied cards', async (t) => {
+  const app=await loadApp();
+  t.after(app.close);
+  const result=app.evaluate(`(() => {
+    const positions=new Map([
+      ['design',{column:0,left:0,top:46}],
+      ['backend',{column:1,left:238,top:0}],
+      ['frontend',{column:1,left:238,top:92}],
+      ['review',{column:2,left:476,top:0}],
+      ['test',{column:3,left:714,top:0}],
+      ['integrate',{column:4,left:952,top:46}],
+    ]);
+    const edges=[
+      {index:0,source:'frontend',target:'integrate'},
+      {index:1,source:'design',target:'integrate'},
+      {index:2,source:'backend',target:'integrate'},
+    ];
+    return [...runGraphLongEdges(edges,positions,192,76).values()];
+  })()`);
+  assert.equal(result[0].bow,0,'the short branch can curve directly to the merge');
+  assert.notEqual(result[1].bow,0,'the shortcut has a shallow curve in the middle gap');
+  assert.ok(result[2].lane>=81&&result[2].lane<=84,'the obstructed upper link turns into the nearest clear lane');
 });
 
 test('a graph node that has not started or finished hides the zero default time', async (t) => {
