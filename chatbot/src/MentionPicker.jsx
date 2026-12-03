@@ -98,6 +98,7 @@ export default forwardRef(function MentionPicker(
     onRestoreFocus,
     editor,
     issueId,
+    issueUnavailable,
     onManageIssue,
     canManageIssue = false,
   },
@@ -346,7 +347,7 @@ export default forwardRef(function MentionPicker(
           <HarnessIcon name="doc" size={16} />
           <span>会话主需求</span>
           <small>
-            {issueId ? `已关联 · ${currentIssue?.name || issueId}` : "未关联"}
+            {issueUnavailable ? "关联需求不可用" : issueId ? `已关联 · ${currentIssue?.name || issueId}` : "未关联"}
           </small>
           <HarnessIcon name="chevron-right" size={14} />
         </button>

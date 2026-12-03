@@ -650,6 +650,12 @@ export default function App() {
     [],
   );
   useEffect(() => setIssueContextOpen(false), [chat.activeId, chat.projectId]);
+  const issueUnavailable = chat.session?.id === chat.activeId && chat.session?.issueUnavailable;
+  const canManageIssue = !!chat.projectId && !chat.busy && (!chat.activeId || chat.session?.id === chat.activeId) && !chat.session?.shared && !chat.readOnly;
+  function manageIssue() {
+    setMention(null);
+    setIssueContextOpen(true);
+  }
   const historyReferences = useMemo(
     () => chat.session?.messages?.flatMap((message) => message.references || []) || [],
     [chat.session?.messages],
@@ -2770,6 +2776,15 @@ export default function App() {
               {showEnvironmentPicker ? <SandboxPicker chat={chat} onCreate={() => navigate("sandboxes", { action: "create", projectId: chat.projectId })} /> : null}
                 </div>
                 ) : null}
+                {issueUnavailable ? (
+                  <div className="linked-issue-notice">
+                    <HarnessIcon name="info" size={14} interactive={false} aria-hidden="true" />
+                    <span role="status">原关联需求不可用，可以直接继续对话。</span>
+                    <button type="button" disabled={!canManageIssue} onClick={manageIssue} aria-haspopup="dialog">
+                      重新关联
+                    </button>
+                  </div>
+                ) : null}
                 <QueuedMessages
                   items={chat.queue}
                   steering={chat.steering}
@@ -2859,11 +2874,9 @@ export default function App() {
                     }}
                     onError={(message) => chat.setError(message)}
                     issueId={chat.issueId}
-                    canManageIssue={!!chat.projectId && !chat.busy && (!chat.activeId || !!chat.session) && !chat.session?.shared && !chat.readOnly}
-                    onManageIssue={() => {
-                      setMention(null);
-                      setIssueContextOpen(true);
-                    }}
+                    issueUnavailable={issueUnavailable}
+                    canManageIssue={canManageIssue}
+                    onManageIssue={manageIssue}
                     textareaProps={{
                       "aria-label": "消息",
                       rows: 2,

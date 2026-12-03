@@ -73,6 +73,36 @@ vi.mock("mermaid", () => ({
 import App from "../src/App.jsx";
 
 describe("App", () => {
+  test("continues the conversation with its linked requirement unavailable", async () => {
+    const original = { activeId: chat.activeId, session: chat.session, projectId: chat.projectId, issueId: chat.issueId };
+    const user = userEvent.setup();
+    try {
+      Object.assign(chat, {
+        activeId: "linked-chat",
+        projectId: "p1",
+        issueId: "deleted-issue",
+        session: {
+          id: "linked-chat", projectId: "p1", issueId: "deleted-issue", issueUnavailable: true,
+          messages: [{ role: "user", content: "看看这个需求" }],
+        },
+      });
+      chat.send.mockClear();
+      render(<App />);
+      expect(screen.getByText("原关联需求不可用，可以直接继续对话。")).toBeInTheDocument();
+      await user.type(screen.getByRole("textbox", { name: "消息" }), "继续");
+      await user.click(screen.getByRole("button", { name: "重新关联" }));
+      const picker = screen.getByRole("dialog", { name: "会话主需求" });
+      expect(within(picker).getByRole("button", { name: "解除关联" })).toBeInTheDocument();
+      expect(within(picker).queryByRole("link")).not.toBeInTheDocument();
+      await user.click(within(picker).getByRole("button", { name: "关闭" }));
+      expect(screen.getByRole("textbox", { name: "消息" })).toHaveValue("继续");
+      await user.click(screen.getByRole("button", { name: "发送消息" }));
+      expect(chat.send).toHaveBeenCalledWith(expect.objectContaining({ text: "继续" }));
+    } finally {
+      Object.assign(chat, original);
+    }
+  });
+
   test("an empty Pi model directory explains the block and links to its own credential", async () => {
     const original = { executor: chat.executor, executors: chat.executors, models: chat.models, model: chat.model, canEnterCustomModel: chat.canEnterCustomModel };
     const parent = { postMessage: vi.fn() };

@@ -20,6 +20,7 @@ export default function IssueContext({
     [saving, setSaving] = useState(false),
     [error, setError] = useState("");
   const open = controlledOpen ?? internalOpen;
+  const issueUnavailable = !!chat.session?.issueUnavailable;
   const unavailable =
     !chat.projectId ||
     chat.busy ||
@@ -33,7 +34,7 @@ export default function IssueContext({
   useEffect(() => {
     let current = true;
     setIssue(null);
-    if (chat.issueId)
+    if (chat.issueId && !issueUnavailable && (open || !hideTrigger))
       api(`/api/issues/${encodeURIComponent(chat.issueId)}`)
         .then((data) => {
           if (current) setIssue(data.issue || data);
@@ -42,7 +43,7 @@ export default function IssueContext({
     return () => {
       current = false;
     };
-  }, [chat.issueId, chat.activeId]);
+  }, [chat.issueId, chat.activeId, issueUnavailable, open, hideTrigger]);
   useEffect(() => {
     if (!open || unavailable) return;
     let current = true;
@@ -126,11 +127,11 @@ export default function IssueContext({
             onClick={() => setInternalOpen(true)}
           >
             <HarnessIcon name="doc" size={14} />
-            <span data-i18n-skip={chat.issueId ? "" : undefined}>
-              {chat.issueId ? issue?.title || chat.issueId : "关联需求"}
+            <span data-i18n-skip={chat.issueId && !issueUnavailable ? "" : undefined}>
+              {issueUnavailable ? "关联需求不可用" : chat.issueId ? issue?.title || chat.issueId : "关联需求"}
             </span>
           </button>
-          {chat.issueId ? (
+          {chat.issueId && !issueUnavailable ? (
             <a
               className="issue-open"
               href={issueHref(chat.issueId, chat.projectId)}
@@ -148,9 +149,11 @@ export default function IssueContext({
         <Dialog title="会话主需求" onClose={close}>
           <div className="issue-selector">
             <p>
-              选择此会话持续讨论的主需求。关联后每轮读取最新内容，会话的可见范围不变。
+              主需求可选。关联后，对话会读取该需求的最新内容。
             </p>
-            {chat.issueId ? (
+            {issueUnavailable ? (
+              <p>原关联需求已不可用。可解除关联，也可选择其他需求。</p>
+            ) : chat.issueId ? (
               <p>
                 已关联：
                 <a

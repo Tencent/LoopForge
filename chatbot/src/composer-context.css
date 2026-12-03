@@ -35,6 +35,26 @@
   color: inherit;
 }
 
+.linked-issue-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 7px;
+  padding: 0 12px 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.linked-issue-notice button {
+  padding: 4px;
+  border-radius: 5px;
+  color: var(--text);
+}
+
+.linked-issue-notice button:hover:not(:disabled) {
+  background: var(--hover);
+}
+
 @media (max-width: 850px) {
   .composer-column .composer-stack > .composer-context {
     gap: 5px;
