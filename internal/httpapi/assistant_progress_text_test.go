@@ -257,6 +257,9 @@ func TestAssistantMultiLinePlanBeforeToolsStillContinues(t *testing.T) {
 		{"rerun then params dunhao colon pair", "rerun-params-dunhao-colon-pair-step", `我先看一下。\n重跑失败的测试，然后核对参数：并发、超时。`},
 		{"rerun then log dunhao colon pair", "rerun-log-dunhao-colon-pair-step", `我先看一下。\n重跑失败的测试，然后查看日志：端口、超时。`},
 		{"rerun comma into a table", "rerun-comma-into-table-step", `我先看一下。\n重跑失败的测试，整理为表格。`},
+		{"rerun then log dunhao fix errors", "rerun-log-dunhao-fix-errors-step", `我先看一下。\n重跑失败的测试，然后查看日志、修复报错。`},
+		{"rerun then log dunhao probe timeout", "rerun-log-dunhao-probe-timeout-step", `我先看一下。\n重跑失败的测试，然后查看日志、排查超时。`},
+		{"rerun then log dunhao parallel steps", "rerun-log-dunhao-parallel-steps-step", `我先看一下。\n重跑失败的测试，然后查看日志、修复报错、排查超时。`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runMultiLinePlanCase(t, tc.session, tc.plan, "2", "均在正常运行")
@@ -291,6 +294,8 @@ func TestAssistantPlanOpeningWithVerdictIsTheAnswer(t *testing.T) {
 	runMultiLinePlanCase(t, "failed-rerun-log-colon-single", `我先看一下。\n重跑失败的测试，然后查看日志：端口冲突。`, "1", "端口冲突")
 	runMultiLinePlanCase(t, "failed-rerun-log-dunhao-finding", `我先看一下。\n重跑失败的测试，然后查看日志：端口冲突、超时。`, "1", "端口冲突、超时")
 	runMultiLinePlanCase(t, "failed-rerun-config-dunhao-finding", `我先看一下。\n重跑失败的测试，然后查看现在的配置：端口冲突、超时。`, "1", "端口冲突、超时")
+	runMultiLinePlanCase(t, "failed-rerun-log-dunhao-port-conflict", `我先看一下。\n重跑失败的测试，然后查看日志、端口冲突。`, "1", "端口冲突")
+	runMultiLinePlanCase(t, "failed-rerun-log-dunhao-all-green", `我先看一下。\n重跑失败的测试，然后查看日志、结果全绿。`, "1", "结果全绿")
 	runMultiLinePlanCase(t, "failed-rerun-comma-outcome", `我先看一下。\n重跑失败的测试，全部通过。`, "1", "全部通过")
 	runMultiLinePlanCase(t, "failed-rerun-next-line", `我先看一下。\n重跑失败的测试。\n还是红。`, "1", "还是红")
 	runMultiLinePlanCase(t, "inline-summary", `我先总结一下，项目里有 4 个 LOOP。`, "1", "4 个 LOOP")

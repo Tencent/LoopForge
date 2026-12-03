@@ -1310,10 +1310,11 @@ var assistantRerunQuestion = regexp.MustCompile(`是否|是不是|有没有|能�
 var assistantRerunStepConnector = regexp.MustCompile(`^(?:然后|接着|随后|之后|再|并且|并|同时)\s*`)
 
 // assistantRerunClauseSep splits a continuation into its comma clauses. The
-// enumeration comma 、 does not split: it either lists the parts a colon
-// already announced ("检查现在的配置：端口、超时、并发") or joins parallel
-// steps within one clause ("然后查看日志、对比配置"), and splitting it would
-// hand the list's bare names to the clause verb check below.
+// enumeration comma 、 does not open a clause of its own: it joins parallel
+// steps of the same plan ("然后查看日志、对比配置") or lists the parts a
+// colon already announced ("检查现在的配置：端口、超时、并发"). What 、
+// joins is judged part by part within its clause instead, so the list's bare
+// names never reach the clause verb check as clause fragments.
 var assistantRerunClauseSep = regexp.MustCompile(`[，,]`)
 
 // assistantRerunPlanClauses reports whether every comma clause of rest names
@@ -1330,39 +1331,73 @@ func assistantRerunPlanClauses(rest string) bool {
 		if clause == "" {
 			continue
 		}
-		loc := assistantRerunPlanVerb.FindStringIndex(clause)
-		if loc == nil {
+		if !assistantRerunPlanClause(clause) {
 			return false
 		}
-		if assistantRerunOutcome.MatchString(clause) {
+	}
+	return true
+}
+
+// assistantRerunPlanClause reports whether one comma clause of a rerun plan
+// names a next step: it opens with a step verb, has no result complement,
+// and states no verdict except one it asks about. The enumeration comma 、
+// joins parallel steps of the same clause ("查看日志、修复报错"), so every
+// 、-separated part of the object is judged as a clause of its own: a part
+// that opens with a step verb and states no verdict is another step, while
+// a part without one states a finding ("查看日志、端口冲突", "查看日志、
+// 结果全绿") and ends the plan. The parts a colon already announced stay
+// within the clause: assistantStepColonLists vetted them as bare names, so
+// they are exempt from the part checks ("检查现在的配置：端口、超时、并
+// 发").
+func assistantRerunPlanClause(clause string) bool {
+	loc := assistantRerunPlanVerb.FindStringIndex(clause)
+	if loc == nil {
+		return false
+	}
+	if assistantRerunOutcome.MatchString(clause) {
+		return false
+	}
+	for _, word := range assistantRerunOutcomeWord {
+		if strings.Contains(clause, word) {
 			return false
 		}
-		for _, word := range assistantRerunOutcomeWord {
-			if strings.Contains(clause, word) {
-				return false
-			}
+	}
+	if assistantRerunQuestion.MatchString(clause) {
+		return true
+	}
+	// The step's own object may name what failed ("修复报错", "定位超时原
+	// 因"); only a finding or a verdict after the object is a result.
+	if assistantStepReportsOutcome(clause) {
+		return false
+	}
+	object := clause[loc[1]:]
+	// The parts a colon lists were already vetted as bare names ("查看现在
+	// 的配置：端口和超时").
+	if i := strings.IndexAny(object, "：:"); i >= 0 {
+		_, size := utf8.DecodeRuneInString(object[i:])
+		if assistantStepColonLists(object[:i], object[i+size:]) {
+			object = object[:i]
 		}
-		if !assistantRerunQuestion.MatchString(clause) {
-			// The step's own object may name what failed ("修复报错",
-			// "定位超时原因"); only a finding or a verdict after the object
-			// is a result.
-			object := clause[loc[1]:]
-			if assistantStepReportsOutcome(clause) {
-				return false
-			}
-			// The parts a colon lists were already vetted as bare names
-			// ("查看现在的配置：端口和超时").
-			if i := strings.IndexAny(object, "：:"); i >= 0 {
-				_, size := utf8.DecodeRuneInString(object[i:])
-				if assistantStepColonLists(object[:i], object[i+size:]) {
-					object = object[:i]
-				}
-			}
+	}
+	// What 、 joins is judged part by part: the verb's own object first,
+	// then every further part as a clause of its own, so a finding joined
+	// by 、 ends the plan while a parallel step does not.
+	for i, part := range strings.Split(object, "、") {
+		part = strings.TrimSpace(part)
+		part = assistantRerunStepConnector.ReplaceAllString(part, "")
+		if part == "" {
+			continue
+		}
+		if i == 0 {
 			for _, word := range assistantRerunVerdictWord {
-				if strings.Contains(object, word) && !assistantRerunObjectNoun(object, word) {
+				if strings.Contains(part, word) && !assistantRerunObjectNoun(part, word) {
 					return false
 				}
 			}
+			continue
+		}
+		if !assistantRerunPlanClause(part) {
+			return false
 		}
 	}
 	return true
