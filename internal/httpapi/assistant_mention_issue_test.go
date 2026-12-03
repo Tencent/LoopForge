@@ -120,6 +120,51 @@ func TestConversationContinuesAfterLinkedIssueIsDeleted(t *testing.T) {
 	}
 }
 
+// A transcript update (for example renaming the conversation) must keep a
+// binding whose requirement has since disappeared, so the user can still open
+// the conversation, see the unavailable notice and unbind it.
+func TestTranscriptUpdateKeepsUnavailableIssueBinding(t *testing.T) {
+	h, u := workbenchFixture(t)
+	issue := domain.Issue{ID: "gone-issue", ProjectID: "workbench", Title: "已删除需求"}
+	if err := h.repo.PutIssue(issue); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.repo.PutAssistantSession(u.ID, domain.AssistantSession{ID: "gone-chat", ProjectID: "workbench", IssueID: issue.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.repo.DeleteIssueAfterRunCleanup(issue.ID, repo.IssueDeleteNormal); err != nil {
+		t.Fatal(err)
+	}
+	stored, _ := h.repo.AssistantSession(u.ID, "gone-chat")
+	body, _ := json.Marshal(map[string]any{
+		"messages":  stored.Messages,
+		"projectId": "workbench",
+		"title":     "改个名字",
+		"updatedAt": stored.UpdatedAt,
+	})
+	c, rec := workbenchContext(u, http.MethodPut, "/api/assistant/sessions/gone-chat", bytes.NewBuffer(body))
+	c.Params = gin.Params{{Key: "id", Value: "gone-chat"}}
+	h.session(c)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("transcript update after deletion: %d %s", rec.Code, rec.Body.String())
+	}
+	after, _ := h.repo.AssistantSession(u.ID, "gone-chat")
+	if after.IssueID != issue.ID {
+		t.Fatalf("transcript update dropped the unavailable binding: %q", after.IssueID)
+	}
+	// Moving the conversation to a new requirement still validates the target.
+	if err := h.repo.PutIssue(domain.Issue{ID: "live-issue", ProjectID: "workbench", Title: "有效需求"}); err != nil {
+		t.Fatal(err)
+	}
+	body, _ = json.Marshal(map[string]any{"issueId": "missing-issue", "updatedAt": after.UpdatedAt})
+	c, rec = workbenchContext(u, http.MethodPut, "/api/assistant/sessions/gone-chat/issue", bytes.NewBuffer(body))
+	c.Params = gin.Params{{Key: "id", Value: "gone-chat"}}
+	h.sessionIssue(c)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("rebinding to a missing issue: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 // Rebinding the conversation to another issue while a turn starts is still
 // refused, so the turn never runs against a context it did not read.
 func TestTurnRefusesAConcurrentIssueRebinding(t *testing.T) {
