@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"mime/multipart"
@@ -17,6 +18,8 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
+
+	"gorm.io/gorm"
 )
 
 // fakeSkillhub mimics the SkillHub Open API. Downloads and single files
@@ -25,16 +28,18 @@ type fakeSkillhub struct {
 	t        *testing.T
 	api, cos *httptest.Server
 
-	mu         sync.Mutex
-	latest     map[string]string            // ns/slug -> latest version
-	packages   map[string][]byte            // ns/slug@version -> zip
-	files      map[string]map[string][]byte // ns/slug@version -> path -> content
-	failStatus map[string]int               // request path -> forced status
-	hits       map[string]int
-	queries    map[string]url.Values
-	headers    map[string]http.Header
-	cosHeaders []http.Header
-	noEval     bool
+	mu              sync.Mutex
+	latest          map[string]string            // ns/slug -> latest version
+	packages        map[string][]byte            // ns/slug@version -> zip
+	files           map[string]map[string][]byte // ns/slug@version -> path -> content
+	failStatus      map[string]int               // request path -> forced status
+	hits            map[string]int
+	queries         map[string]url.Values
+	headers         map[string]http.Header
+	cosHeaders      []http.Header
+	noEval          bool
+	beforeZip       func(string)
+	detailNamespace string
 }
 
 func newFakeSkillhub(t *testing.T) *fakeSkillhub {
@@ -130,8 +135,11 @@ func (f *fakeSkillhub) serveAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		switch suffix {
 		case "":
+			f.mu.Lock()
+			detailNS := firstNonEmpty(f.detailNamespace, ns)
+			f.mu.Unlock()
 			writeJSON(map[string]any{
-				"namespace": map[string]any{"handle": ns, "displayName": ns}, "owner": map[string]any{"displayName": "Owner " + ns, "handle": ns},
+				"namespace": map[string]any{"handle": detailNS, "displayName": detailNS}, "owner": map[string]any{"displayName": "Owner " + ns, "handle": ns},
 				"latestVersion": map[string]any{"version": latest, "changelog": "latest changes", "createdAt": 1700000000000},
 				"skill": map[string]any{"slug": slug, "displayName": "Display " + slug, "summary": "summary en", "summary_zh": "中文简介",
 					"category": "office-efficiency", "stats": map[string]any{"downloads": 10, "stars": 2, "versions": 2}},
@@ -188,6 +196,12 @@ func (f *fakeSkillhub) serveCOS(w http.ResponseWriter, r *http.Request) {
 	}
 	for i := range parts {
 		parts[i], _ = url.PathUnescape(parts[i])
+	}
+	f.mu.Lock()
+	beforeZip := f.beforeZip
+	f.mu.Unlock()
+	if parts[0] == "zip" && beforeZip != nil {
+		beforeZip(parts[1])
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -532,6 +546,95 @@ func TestSkillhubInstallSnapshotsLatestAndHistoricalVersions(t *testing.T) {
 	}
 }
 
+func TestSkillhubInstallArchivePin(t *testing.T) {
+	f, s, h := newSkillhubTestServer(t, "")
+	f.publish("team", "pinned", "1.0.0", map[string]string{"SKILL.md": "# reviewed"})
+	expected := fmt.Sprintf("%x", sha256.Sum256(f.packages["team/pinned@1.0.0"]))
+	for _, body := range []map[string]any{
+		{"slug": "pinned", "namespace": "team", "version": "1.0.0", "projectId": "platform", "expectedArchiveSha256": "bad"},
+		{"slug": "pinned", "namespace": "team", "projectId": "platform", "expectedArchiveSha256": expected},
+		{"slug": "pinned", "version": "1.0.0", "projectId": "platform", "expectedArchiveSha256": expected},
+	} {
+		if rec := installSkillhub(t, h, body); rec.Code != http.StatusBadRequest {
+			t.Fatalf("invalid pin answered %d: %s", rec.Code, rec.Body.String())
+		}
+	}
+	if got := f.hitCount("/api/v1/download"); got != 0 {
+		t.Fatalf("invalid pin downloaded %d times", got)
+	}
+	body := map[string]any{"slug": "pinned", "namespace": "team", "version": "1.0.0", "projectId": "platform", "expectedArchiveSha256": strings.Repeat("0", 64)}
+	if rec := installSkillhub(t, h, body); rec.Code != http.StatusConflict {
+		t.Fatalf("digest mismatch answered %d: %s", rec.Code, rec.Body.String())
+	}
+	if _, ok := s.Skill("pinned"); ok || len(s.SkillFileRefs("pinned")) != 0 {
+		t.Fatal("mismatched archive wrote data")
+	}
+	body["expectedArchiveSha256"] = expected
+	rec := installSkillhub(t, h, body)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("pin install %d: %s", rec.Code, rec.Body.String())
+	}
+	source, _ := decodeJSONMap(t, rec)["source"].(map[string]any)
+	if source["archiveSha256"] != expected {
+		t.Fatalf("stored digest = %v", source["archiveSha256"])
+	}
+	// Pin may not be forged by a normal catalog metadata update.
+	rec = skillhubRequest(t, h, http.MethodPut, "/api/skills", map[string]any{"id": "pinned", "name": "Pinned", "projectId": "platform", "source": map[string]any{"provider": "skillhub", "archiveSha256": strings.Repeat("f", 64)}})
+	after, _ := s.Skill("pinned")
+	if rec.Code != http.StatusOK || after.Source == nil || after.Source.Version != "1.0.0" {
+		t.Fatalf("metadata update failed: %d", rec.Code)
+	}
+	raw, _ := json.Marshal(after.Source)
+	var saved map[string]any
+	if json.Unmarshal(raw, &saved) != nil || saved["archiveSha256"] != expected {
+		t.Fatalf("digest lost: %v", saved)
+	}
+}
+
+func TestSkillhubUpdateArchivePinPreservesSnapshot(t *testing.T) {
+	f, s, h := newSkillhubTestServer(t, "")
+	f.publish("team", "pinned", "1.0.0", map[string]string{"SKILL.md": "# old"})
+	if rec := installSkillhub(t, h, map[string]any{"slug": "pinned", "namespace": "team", "projectId": "platform"}); rec.Code != http.StatusCreated {
+		t.Fatal(rec.Body.String())
+	}
+	initial, _ := s.Skill("pinned")
+	f.publish("team", "pinned", "1.1.0", map[string]string{"SKILL.md": "# new"})
+	expected := fmt.Sprintf("%x", sha256.Sum256(f.packages["team/pinned@1.1.0"]))
+	if rec := skillhubRequest(t, h, http.MethodPost, "/api/skillhub/update", map[string]any{"skillId": "pinned", "expectedArchiveSha256": expected}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("missing version answered %d", rec.Code)
+	}
+	body := map[string]any{"skillId": "pinned", "version": "1.1.0", "expectedArchiveSha256": strings.Repeat("0", 64)}
+	if rec := skillhubRequest(t, h, http.MethodPost, "/api/skillhub/update", body); rec.Code != http.StatusConflict {
+		t.Fatalf("wrong digest answered %d", rec.Code)
+	}
+	after, _ := s.Skill("pinned")
+	content, _ := s.SkillFileContent("pinned", "SKILL.md")
+	if *after.Source != *initial.Source || string(content) != "# old" {
+		t.Fatal("failed pin modified snapshot")
+	}
+	body["expectedArchiveSha256"] = expected
+	rec := skillhubRequest(t, h, http.MethodPost, "/api/skillhub/update", body)
+	if rec.Code != http.StatusOK {
+		t.Fatal(rec.Body.String())
+	}
+	source, _ := decodeJSONMap(t, rec)["source"].(map[string]any)
+	if source["archiveSha256"] != expected || source["version"] != "1.1.0" {
+		t.Fatalf("updated source %v", source)
+	}
+	// A publisher can replace bytes without changing the version string.
+	// The exact reviewed ZIP digest still rejects this substitution.
+	pinned, _ := s.Skill("pinned")
+	f.publish("team", "pinned", "1.1.0", map[string]string{"SKILL.md": "# same-version changed"})
+	if rec := skillhubRequest(t, h, http.MethodPost, "/api/skillhub/update", body); rec.Code != http.StatusConflict {
+		t.Fatalf("same-version changed archive: %d %s", rec.Code, rec.Body.String())
+	}
+	current, _ := s.Skill("pinned")
+	content, _ = s.SkillFileContent("pinned", "SKILL.md")
+	if *current.Source != *pinned.Source || string(content) != "# new" {
+		t.Fatal("same-version pin rejection modified installed snapshot")
+	}
+}
+
 func TestSkillhubInstallConflicts(t *testing.T) {
 	f, s, h := newSkillhubTestServer(t, "")
 	f.publish("team", "pdf-tools", "1.3.0", map[string]string{"SKILL.md": "# pdf"})
@@ -754,5 +857,201 @@ func TestReadSkillZipBytesMatchesUploadRules(t *testing.T) {
 	}
 	if _, err := readSkillZipBytes([]byte("not a zip"), "bad.zip", nil, domain.SkillFileMaxBytes); err == nil || !strings.Contains(err.Error(), "bad.zip") {
 		t.Fatalf("invalid zip error = %v", err)
+	}
+}
+
+func TestSkillhubPinnedUpdateRejectsLegacyEmptyNamespace(t *testing.T) {
+	f, s, h := newSkillhubTestServer(t, "")
+	f.publish("team", "legacy-pin", "1.0.0", map[string]string{"SKILL.md": "# old"})
+	if rec := installSkillhub(t, h, map[string]any{"slug": "legacy-pin", "namespace": "team", "projectId": "platform"}); rec.Code != http.StatusCreated {
+		t.Fatal(rec.Body.String())
+	}
+	skill, _ := s.Skill("legacy-pin")
+	skill.Source.Namespace = ""
+	if err := s.PutSkill(skill); err != nil {
+		t.Fatal(err)
+	}
+	pin := fmt.Sprintf("%x", sha256.Sum256(f.packages["team/legacy-pin@1.0.0"]))
+	before := f.hitCount("/api/v1/download")
+	rec := skillhubRequest(t, h, http.MethodPost, "/api/skillhub/update", map[string]any{"skillId": "legacy-pin", "version": "1.0.0", "expectedArchiveSha256": pin})
+	if rec.Code != http.StatusBadRequest || f.hitCount("/api/v1/download") != before {
+		t.Fatalf("ambiguous legacy pin status=%d, download hits %d -> %d", rec.Code, before, f.hitCount("/api/v1/download"))
+	}
+}
+
+func TestSkillhubPinnedInstallRejectsMismatchedDetail(t *testing.T) {
+	f, s, h := newSkillhubTestServer(t, "")
+	f.publish("team", "identity-pin", "1.0.0", map[string]string{"SKILL.md": "# original"})
+	f.mu.Lock()
+	f.detailNamespace = "different"
+	f.mu.Unlock()
+	pin := fmt.Sprintf("%x", sha256.Sum256(f.packages["team/identity-pin@1.0.0"]))
+	rec := installSkillhub(t, h, map[string]any{"slug": "identity-pin", "namespace": "team", "version": "1.0.0", "projectId": "platform", "expectedArchiveSha256": pin})
+	_, exists := s.Skill("identity-pin")
+	if rec.Code != http.StatusConflict || exists || f.hitCount("/api/v1/download") != 0 {
+		t.Fatalf("mismatched detail status %d, exists %v, downloaded %d", rec.Code, exists, f.hitCount("/api/v1/download"))
+	}
+}
+
+func TestSkillhubUpdateRejectsChangedSnapshotDuringDownload(t *testing.T) {
+	for _, change := range []string{"different-source", "newer-update", "delete", "same-source-reinstall"} {
+		t.Run(change, func(t *testing.T) {
+			f, s, h := newSkillhubTestServer(t, "")
+			f.publish("team", "race-pin", "1.0.0", map[string]string{"SKILL.md": "# old"})
+			if rec := installSkillhub(t, h, map[string]any{"slug": "race-pin", "namespace": "team", "projectId": "platform"}); rec.Code != http.StatusCreated {
+				t.Fatal(rec.Body.String())
+			}
+			f.publish("team", "race-pin", "1.1.0", map[string]string{"SKILL.md": "# stale"})
+			f.publish("team", "race-pin", "1.2.0", map[string]string{"SKILL.md": "# newer"})
+			f.publish("other", "other-skill", "1.0.0", map[string]string{"SKILL.md": "# replacement"})
+			pin := fmt.Sprintf("%x", sha256.Sum256(f.packages["team/race-pin@1.1.0"]))
+			var interleavedErr error
+			var expected domain.SkillDefinition
+			var expectedBody string
+			done := make(chan struct{})
+			f.mu.Lock()
+			f.beforeZip = func(key string) {
+				if key != "team/race-pin@1.1.0" {
+					return
+				}
+				defer close(done)
+				if change == "newer-update" {
+					rec := skillhubRequest(t, h, http.MethodPost, "/api/skillhub/update", map[string]any{"skillId": "race-pin", "version": "1.2.0"})
+					if rec.Code != http.StatusOK {
+						interleavedErr = fmt.Errorf("newer update: %d %s", rec.Code, rec.Body.String())
+						return
+					}
+					expectedBody = "# newer"
+				} else {
+					if err := s.DeleteSkill("race-pin"); err != nil {
+						interleavedErr = err
+						return
+					}
+					if change == "delete" {
+						return
+					}
+					ns, slug, proj := "other", "other-skill", "other"
+					expectedBody = "# replacement"
+					if change == "same-source-reinstall" {
+						ns, slug, proj = "team", "race-pin", "platform"
+						expectedBody = "# old"
+					}
+					rec := installSkillhub(t, h, map[string]any{"id": "race-pin", "slug": slug, "namespace": ns, "version": "1.0.0", "projectId": proj})
+					if rec.Code != http.StatusCreated {
+						interleavedErr = fmt.Errorf("replacement install: %d %s", rec.Code, rec.Body.String())
+						return
+					}
+				}
+				expected, _ = s.Skill("race-pin")
+			}
+			f.mu.Unlock()
+			rec := skillhubRequest(t, h, http.MethodPost, "/api/skillhub/update", map[string]any{"skillId": "race-pin", "version": "1.1.0", "expectedArchiveSha256": pin})
+			select {
+			case <-done:
+			default:
+				t.Fatal("expected download callback did not run")
+			}
+			if interleavedErr != nil {
+				t.Fatal(interleavedErr)
+			}
+			got, exists := s.Skill("race-pin")
+			body, _ := s.SkillFileContent("race-pin", "SKILL.md")
+			if rec.Code != http.StatusConflict {
+				t.Errorf("stale update status=%d: %s", rec.Code, rec.Body.String())
+			}
+			if change == "delete" {
+				if exists || len(s.SkillFileRefs("race-pin")) != 0 {
+					t.Fatal("deleted skill resurrected")
+				}
+			} else if !exists || got.Source == nil || *got.Source != *expected.Source || got.ProjectID != expected.ProjectID || string(body) != expectedBody {
+				t.Fatalf("stale update changed snapshot: got %+#v, files %q, expected %+#v", got, body, expected)
+			}
+		})
+	}
+}
+
+func TestSkillhubSuppliedInvalidArchivePinRejectsBeforeDownload(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value any
+	}{{"empty", ""}, {"null", nil}, {"uppercase", strings.Repeat("A", 64)}, {"number", 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, s, h := newSkillhubTestServer(t, "")
+			f.publish("team", "explicit-pin", "1.0.0", map[string]string{"SKILL.md": "# approved"})
+			rec := installSkillhub(t, h, map[string]any{"slug": "explicit-pin", "namespace": "team", "version": "1.0.0", "projectId": "platform", "expectedArchiveSha256": tc.value})
+			if rec.Code != http.StatusBadRequest || f.hitCount("/api/v1/download") != 0 {
+				t.Fatalf("invalid install pin: status=%d, hitCount=%d", rec.Code, f.hitCount("/api/v1/download"))
+			}
+			if _, ok := s.Skill("explicit-pin"); ok {
+				t.Fatal("invalid install persisted")
+			}
+			if rec := installSkillhub(t, h, map[string]any{"slug": "explicit-pin", "namespace": "team", "projectId": "platform"}); rec.Code != http.StatusCreated {
+				t.Fatal(rec.Body.String())
+			}
+			before, _ := s.Skill("explicit-pin")
+			hits := f.hitCount("/api/v1/download")
+			rec = skillhubRequest(t, h, http.MethodPost, "/api/skillhub/update", map[string]any{"skillId": "explicit-pin", "version": "1.0.0", "expectedArchiveSha256": tc.value})
+			after, _ := s.Skill("explicit-pin")
+			if rec.Code != http.StatusBadRequest || f.hitCount("/api/v1/download") != hits || *before.Source != *after.Source {
+				t.Fatalf("invalid update pin: status=%d, hits %d -> %d", rec.Code, hits, f.hitCount("/api/v1/download"))
+			}
+		})
+	}
+}
+
+func TestSkillhubPinnedUpdateRejectsMalformedStoredIdentity(t *testing.T) {
+	for _, tc := range []struct{ name, namespace, slug string }{{"namespace", "bad/ns", "legacy-pin"}, {"slug", "team", "bad/slug"}, {"empty-slug", "team", ""}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, s, h := newSkillhubTestServer(t, "")
+			f.publish("team", "legacy-pin", "1.0.0", map[string]string{"SKILL.md": "# old"})
+			if rec := installSkillhub(t, h, map[string]any{"slug": "legacy-pin", "namespace": "team", "projectId": "platform"}); rec.Code != http.StatusCreated {
+				t.Fatal(rec.Body.String())
+			}
+			skill, _ := s.Skill("legacy-pin")
+			skill.Source.Namespace, skill.Source.Slug = tc.namespace, tc.slug
+			if err := s.PutSkill(skill); err != nil {
+				t.Fatal(err)
+			}
+			pin := fmt.Sprintf("%x", sha256.Sum256(f.packages["team/legacy-pin@1.0.0"]))
+			before := f.hitCount("/api/v1/download")
+			rec := skillhubRequest(t, h, http.MethodPost, "/api/skillhub/update", map[string]any{"skillId": "legacy-pin", "version": "1.0.0", "expectedArchiveSha256": pin})
+			if rec.Code != http.StatusBadRequest || f.hitCount("/api/v1/download") != before {
+				t.Fatalf("invalid source identity status=%d, download hits %d -> %d", rec.Code, before, f.hitCount("/api/v1/download"))
+			}
+		})
+	}
+}
+
+func TestSkillhubCatalogDeleteRejectsReplacementAfterLookup(t *testing.T) {
+	f, s, h := newSkillhubTestServer(t, "")
+	f.publish("team", "delete-race", "1.0.0", map[string]string{"SKILL.md": "# old"})
+	if rec := installSkillhub(t, h, map[string]any{"slug": "delete-race", "namespace": "team", "projectId": "platform"}); rec.Code != http.StatusCreated {
+		t.Fatal(rec.Body.String())
+	}
+	called := false
+	var interleavedErr error
+	callback := "test:skill-delete-reinstall"
+	if err := s.DB.Callback().Query().After("gorm:query").Register(callback, func(tx *gorm.DB) {
+		if tx.Statement.Table != "agents" || called {
+			return
+		}
+		called = true
+		if err := s.DeleteSkill("delete-race"); err != nil {
+			interleavedErr = err
+			return
+		}
+		interleavedErr = s.PutSkillSnapshot(domain.SkillDefinition{ID: "delete-race", Name: "Replacement", ProjectID: "other", Source: &domain.SkillSource{Provider: "skillhub", Namespace: "other", Slug: "new", Version: "1.0.0", InstalledAt: time.Now().UTC()}}, []repo.SkillFileInput{{Path: "SKILL.md", Content: []byte("# replacement")}}, true)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec := skillhubRequest(t, h, http.MethodDelete, "/api/skills?id=delete-race", nil)
+	_ = s.DB.Callback().Query().Remove(callback)
+	if !called || interleavedErr != nil {
+		t.Fatalf("interleaving called=%v err=%v", called, interleavedErr)
+	}
+	current, exists := s.Skill("delete-race")
+	content, _ := s.SkillFileContent("delete-race", "SKILL.md")
+	if rec.Code != http.StatusConflict || !exists || current.ProjectID != "other" || string(content) != "# replacement" {
+		t.Fatalf("stale delete status=%d exists=%v project=%s body=%q", rec.Code, exists, current.ProjectID, content)
 	}
 }

@@ -2866,7 +2866,7 @@ paths:
       tags: [Assets]
       operationId: installSkillhubSkill
       summary: Download a SkillHub package and store it as a project skill
-      description: Files and the skill row are written in one transaction; any failure leaves no partial skill. The new skill records source {provider, namespace, slug, version, homepage, installedAt, updatedAt} and its files are read-only.
+      description: Files and the skill row are written in one transaction; any failure leaves no partial skill. The new skill records source {provider, namespace, slug, version, archiveSha256, homepage, installedAt, updatedAt} and its files are read-only. The server records the actual ZIP digest even for legacy unpinned requests. A supplied digest pin also requires explicit namespace and version; mismatch returns 409 before any local write. It is not a trust or certification decision.
       requestBody:
         required: true
         content:
@@ -2877,7 +2877,8 @@ paths:
               properties:
                 slug: {type: string}
                 namespace: {type: string}
-                version: {type: string, description: Defaults to the latest version}
+                version: {type: string, description: Defaults to the latest version only without a pin}
+                expectedArchiveSha256: {type: string, pattern: "^[0-9a-f]{64}$", description: Optional SHA-256 of the reviewed raw ZIP; requires explicit version}
                 projectId: {type: string}
                 id: {type: string, description: Defaults to slug}
                 name: {type: string}
@@ -2901,7 +2902,7 @@ paths:
       tags: [Assets]
       operationId: updateSkillhubSkill
       summary: Replace a SkillHub-sourced skill's files with another version
-      description: Keeps id, name, description, sharing and agent bindings; a failure leaves the existing files untouched.
+      description: Keeps id, name, description, sharing and agent bindings; a failure leaves the existing files untouched. A supplied archive SHA-256 pin requires an explicit version and a stored namespace; mismatch or a stale concurrent snapshot returns 409.
       requestBody:
         required: true
         content:
@@ -2911,7 +2912,8 @@ paths:
               required: [skillId]
               properties:
                 skillId: {type: string}
-                version: {type: string, description: Defaults to the latest version}
+                version: {type: string, description: Defaults to the latest version only without a pin}
+                expectedArchiveSha256: {type: string, pattern: "^[0-9a-f]{64}$", description: Optional SHA-256 of the reviewed raw ZIP; requires explicit version}
       responses:
         "200":
           description: Updated SkillDefinition
@@ -2919,6 +2921,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "422":
           $ref: "#/components/responses/SkillhubUnavailable"
         "502":

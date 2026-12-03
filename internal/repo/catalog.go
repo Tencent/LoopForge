@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -211,10 +212,23 @@ func (r *CatalogRepo) PutSkill(v domain.SkillDefinition) error {
 }
 
 func (r *CatalogRepo) DeleteSkill(id string) error {
-	if _, ok := r.Skill(id); !ok {
-		return fmt.Errorf("skill not found")
-	}
+	return r.deleteSkill(id, nil)
+}
+
+// DeleteSkillWhenCurrent removes only the exact revision approved for deletion.
+func (r *CatalogRepo) DeleteSkillWhenCurrent(expected domain.SkillDefinition) error {
+	return r.deleteSkill(expected.ID, &expected)
+}
+
+func (r *CatalogRepo) deleteSkill(id string, expected *domain.SkillDefinition) error {
 	return r.DB.Transaction(func(tx *gorm.DB) error {
+		current, err := r.lockedSkill(tx, id)
+		if err != nil {
+			return err
+		}
+		if expected != nil && !bytes.Equal(mustJSON(current), mustJSON(*expected)) {
+			return ErrSkillChanged
+		}
 		if err := tx.Where("skill_id = ?", id).Delete(&skillFileRow{}).Error; err != nil {
 			return err
 		}

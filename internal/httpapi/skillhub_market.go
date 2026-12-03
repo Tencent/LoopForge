@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,12 +31,26 @@ const (
 )
 
 var (
-	skillhubSlugPattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
-	skillhubVersionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$`)
-	skillhubSkillIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
-	skillhubSortFields     = map[string]bool{"downloads": true, "score": true, "updated_at": true}
-	skillhubReportTones    = map[string]bool{"benign": true}
+	skillhubArchiveSHA256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	skillhubSlugPattern          = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+	skillhubVersionPattern       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$`)
+	skillhubSkillIDPattern       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	skillhubSortFields           = map[string]bool{"downloads": true, "score": true, "updated_at": true}
+	skillhubReportTones          = map[string]bool{"benign": true}
 )
+
+// skillhubArchivePin distinguishes a missing optional field (zero value) from
+// a supplied null/empty/malformed value, which must fail closed.
+type skillhubArchivePin string
+
+func (p *skillhubArchivePin) UnmarshalJSON(raw []byte) error {
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil || !skillhubArchiveSHA256Pattern.MatchString(value) {
+		return errors.New("expectedArchiveSha256 must be a lowercase 64-character SHA-256 hash")
+	}
+	*p = skillhubArchivePin(value)
+	return nil
+}
 
 // 路由: /api/skillhub/*（skillhub_market.go）
 type skillhubHandlers struct {
@@ -171,7 +186,7 @@ func (h *skillhubHandlers) list(c *gin.Context) {
 	for _, s := range remote.Data.Skills {
 		items = append(items, skillhubListItem{
 			Slug: s.Slug, Namespace: s.Namespace.Handle, Name: strings.TrimSpace(firstNonEmpty(s.Name, s.Slug)),
-			Description: strings.TrimSpace(firstNonEmpty(s.DescriptionZh, s.Description)),
+			Description:         strings.TrimSpace(firstNonEmpty(s.DescriptionZh, s.Description)),
 			DescriptionOriginal: strings.TrimSpace(s.Description), IconURL: s.IconURL,
 			Category: s.Category, Version: s.Version,
 			OwnerName: strings.TrimSpace(firstNonEmpty(s.Namespace.DisplayName, s.OwnerName, s.Namespace.Handle)),
@@ -255,7 +270,7 @@ func (h *skillhubHandlers) detail(c *gin.Context) {
 	c.JSON(http.StatusOK, map[string]any{
 		"skill": map[string]any{
 			"slug": firstNonEmpty(s.Slug, slug), "namespace": ns, "name": strings.TrimSpace(firstNonEmpty(s.DisplayName, s.Slug, slug)),
-			"summary": strings.TrimSpace(firstNonEmpty(s.SummaryZh, s.Summary)),
+			"summary":         strings.TrimSpace(firstNonEmpty(s.SummaryZh, s.Summary)),
 			"summaryOriginal": strings.TrimSpace(s.Summary), "iconUrl": s.IconURL, "category": s.Category,
 			"subCategories": s.SubCategories, "labels": skillhubLabels(s.Labels), "createdAt": s.CreatedAt,
 			"downloads": s.Stats.Downloads, "stars": s.Stats.Stars, "installs": s.Stats.Installs, "versionCount": s.Stats.Versions,
@@ -379,19 +394,23 @@ func skillhubInstalled(skills []domain.SkillDefinition, projectID, namespace, sl
 }
 
 // skillhubPackage downloads and unpacks one version under the platform caps.
-func (h *skillhubHandlers) skillhubPackage(c *gin.Context, slug, namespace, version string) ([]repo.SkillFileInput, error) {
+func (h *skillhubHandlers) skillhubPackage(c *gin.Context, slug, namespace, version, expectedArchiveSHA256 string) ([]repo.SkillFileInput, string, error) {
 	raw, err := h.client.download(c.Request.Context(), slug, namespace, version, h.userKey(c), skillhubZipLimit)
 	if err != nil {
-		return nil, err
+		return nil, "", err
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(raw))
+	if expectedArchiveSHA256 != "" && digest != expectedArchiveSHA256 {
+		return nil, "", HTTPError{Status: http.StatusConflict, Message: "SkillHub archive SHA-256 does not match the reviewed package"}
 	}
 	files, err := readSkillZipBytes(raw, slug+"-"+version+".zip", nil, domain.SkillFileMaxBytes)
 	if err != nil {
-		return nil, HTTPError{Status: http.StatusUnprocessableEntity, Message: "技能包无法安装：" + err.Error()}
+		return nil, "", HTTPError{Status: http.StatusUnprocessableEntity, Message: "技能包无法安装：" + err.Error()}
 	}
 	if len(files) > domain.SkillMaxFileCount {
-		return nil, HTTPError{Status: http.StatusUnprocessableEntity, Message: fmt.Sprintf("技能包无法安装：包含 %d 个文件，超过单个技能最多 %d 个文件的限额", len(files), domain.SkillMaxFileCount)}
+		return nil, "", HTTPError{Status: http.StatusUnprocessableEntity, Message: fmt.Sprintf("技能包无法安装：包含 %d 个文件，超过单个技能最多 %d 个文件的限额", len(files), domain.SkillMaxFileCount)}
 	}
-	return files, nil
+	return files, digest, nil
 }
 
 func truncateSkillhubText(text string) string {
@@ -404,12 +423,13 @@ func truncateSkillhubText(text string) string {
 
 func (h *skillhubHandlers) install(c *gin.Context) {
 	var input struct {
-		Slug      string `json:"slug"`
-		Namespace string `json:"namespace"`
-		Version   string `json:"version"`
-		ProjectID string `json:"projectId"`
-		ID        string `json:"id"`
-		Name      string `json:"name"`
+		Slug                  string             `json:"slug"`
+		Namespace             string             `json:"namespace"`
+		Version               string             `json:"version"`
+		ProjectID             string             `json:"projectId"`
+		ID                    string             `json:"id"`
+		Name                  string             `json:"name"`
+		ExpectedArchiveSHA256 skillhubArchivePin `json:"expectedArchiveSha256"`
 	}
 	if !decode(c, &input) {
 		return
@@ -421,6 +441,10 @@ func (h *skillhubHandlers) install(c *gin.Context) {
 	}
 	version, ok := skillhubVersionParam(c, input.Version)
 	if !ok {
+		return
+	}
+	if input.ExpectedArchiveSHA256 != "" && (namespace == "" || version == "") {
+		c.JSON(http.StatusBadRequest, map[string]string{"error": "An archive SHA-256 pin requires a lowercase 64-character hash, namespace and explicit version"})
 		return
 	}
 	projectID := strings.TrimSpace(input.ProjectID)
@@ -447,6 +471,10 @@ func (h *skillhubHandlers) install(c *gin.Context) {
 		skillhubFail(c, err)
 		return
 	}
+	if input.ExpectedArchiveSHA256 != "" && (detail.Namespace.Handle != namespace || detail.Skill.Slug != slug) {
+		c.JSON(http.StatusConflict, map[string]string{"error": "SkillHub detail does not match the reviewed namespace and slug"})
+		return
+	}
 	namespace = strings.TrimSpace(firstNonEmpty(namespace, detail.Namespace.Handle, detail.Owner.Handle))
 	if version == "" && detail.LatestVersion != nil {
 		version = strings.TrimSpace(detail.LatestVersion.Version)
@@ -455,7 +483,7 @@ func (h *skillhubHandlers) install(c *gin.Context) {
 		c.JSON(http.StatusBadGateway, map[string]string{"error": "SkillHub 未返回可安装的版本"})
 		return
 	}
-	files, err := h.skillhubPackage(c, slug, namespace, version)
+	files, digest, err := h.skillhubPackage(c, slug, namespace, version, string(input.ExpectedArchiveSHA256))
 	if err != nil {
 		skillhubFail(c, err)
 		return
@@ -473,7 +501,7 @@ func (h *skillhubHandlers) install(c *gin.Context) {
 		ID: id, Name: name, ProjectID: projectID,
 		Description: truncateSkillhubText(firstNonEmpty(detail.Skill.SummaryZh, detail.Skill.Summary)),
 		Source: &domain.SkillSource{
-			Provider: domain.SkillSourceSkillHub, Namespace: namespace, Slug: slug, Version: version,
+			Provider: domain.SkillSourceSkillHub, Namespace: namespace, Slug: slug, Version: version, ArchiveSHA256: digest,
 			Homepage: skillhubHomepage(namespace, slug), InstalledAt: now, UpdatedAt: now,
 		},
 	}
@@ -485,6 +513,10 @@ func (h *skillhubHandlers) install(c *gin.Context) {
 		return
 	}
 	if err := h.repo.PutSkillSnapshot(skill, files, true); err != nil {
+		if errors.Is(err, repo.ErrSkillFileConflict) {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+			return
+		}
 		if errors.Is(err, repo.ErrSkillExists) {
 			c.JSON(http.StatusConflict, map[string]string{"error": fmt.Sprintf("技能标识「%s」已被占用，请换一个", id)})
 			return
@@ -514,14 +546,19 @@ func (h *skillhubHandlers) installConflict(projectID, namespace, slug, id string
 
 func (h *skillhubHandlers) update(c *gin.Context) {
 	var input struct {
-		SkillID string `json:"skillId"`
-		Version string `json:"version"`
+		SkillID               string             `json:"skillId"`
+		Version               string             `json:"version"`
+		ExpectedArchiveSHA256 skillhubArchivePin `json:"expectedArchiveSha256"`
 	}
 	if !decode(c, &input) {
 		return
 	}
 	version, ok := skillhubVersionParam(c, input.Version)
 	if !ok {
+		return
+	}
+	if input.ExpectedArchiveSHA256 != "" && version == "" {
+		c.JSON(http.StatusBadRequest, map[string]string{"error": "An archive SHA-256 pin requires a lowercase 64-character hash and explicit version"})
 		return
 	}
 	skillID := strings.TrimSpace(input.SkillID)
@@ -535,6 +572,10 @@ func (h *skillhubHandlers) update(c *gin.Context) {
 		return
 	}
 	src := *skill.Source
+	if input.ExpectedArchiveSHA256 != "" && (!skillhubSlugPattern.MatchString(src.Namespace) || !skillhubSlugPattern.MatchString(src.Slug)) {
+		c.JSON(http.StatusBadRequest, map[string]string{"error": "An archive SHA-256 pin requires a valid stored SkillHub namespace and slug"})
+		return
+	}
 	if version == "" {
 		detail, err := h.client.detail(c.Request.Context(), src.Slug, src.Namespace, h.userKey(c))
 		if err != nil {
@@ -549,31 +590,24 @@ func (h *skillhubHandlers) update(c *gin.Context) {
 			return
 		}
 	}
-	files, err := h.skillhubPackage(c, src.Slug, src.Namespace, version)
+	files, digest, err := h.skillhubPackage(c, src.Slug, src.Namespace, version, string(input.ExpectedArchiveSHA256))
 	if err != nil {
 		skillhubFail(c, err)
 		return
 	}
 
-	h.writeMu.Lock()
-	defer h.writeMu.Unlock()
-	// Re-read so concurrent metadata edits (name, sharing) are kept.
-	current, found := h.repo.Skill(skillID)
-	if !found || current.Source == nil {
+	saved, err := h.repo.UpdateSkillSnapshot(skill, version, digest, skillhubHomepage(src.Namespace, src.Slug), files)
+	if errors.Is(err, repo.ErrSkillFileConflict) {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+		return
+	}
+	if errors.Is(err, repo.ErrSkillChanged) {
 		c.JSON(http.StatusConflict, map[string]string{"error": "技能已被删除或修改，请刷新后重试"})
 		return
 	}
-	next := *current.Source
-	next.Version = version
-	next.UpdatedAt = time.Now().UTC()
-	if next.Homepage == "" {
-		next.Homepage = skillhubHomepage(next.Namespace, next.Slug)
-	}
-	current.Source = &next
-	if err := h.repo.PutSkillSnapshot(current, files, false); err != nil {
+	if err != nil {
 		respond(c, err)
 		return
 	}
-	saved, _ := h.repo.Skill(skillID)
 	c.JSON(http.StatusOK, saved)
 }

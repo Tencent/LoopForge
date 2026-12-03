@@ -49,8 +49,9 @@ func (r *CatalogRepo) ShareAgentAssets(agent domain.AgentDefinition) error {
 		if !ok || item.Shared || (item.ProjectID != "" && item.ProjectID != agent.ProjectID) {
 			continue
 		}
-		item.Shared = true
-		if err := r.PutSkill(item); err != nil {
+		next := item
+		next.Shared = true
+		if err := r.UpdateSkillMetadata(item, next); err != nil {
 			return fmt.Errorf("share skill %q: %w", id, err)
 		}
 	}
@@ -67,8 +68,9 @@ func (r *CatalogRepo) ShareSkill(id string) error {
 	if v.Shared {
 		return nil
 	}
-	v.Shared = true
-	return r.PutSkill(v)
+	next := v
+	next.Shared = true
+	return r.UpdateSkillMetadata(v, next)
 }
 
 // ValidateWorkflowAgentScopes is shared by LOOP saves and sharing transitions.
