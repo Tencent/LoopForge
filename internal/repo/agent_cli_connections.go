@@ -226,6 +226,33 @@ func applyAgentCLIConnectionSets(user *domain.User, sets map[string][]AgentCLICo
 	return nil
 }
 
+// droppedConnection is a connection an editor submission leaves out, i.e. one
+// the save turns into a delete.
+type droppedConnection struct{ kind, id, name string }
+
+// droppedConnections lists what a submission deletes, so the caller can refuse
+// a delete a machine still depends on.
+func droppedConnections(before, after map[string][]domain.AgentCLIConnection) []droppedConnection {
+	var out []droppedConnection
+	for kind, list := range before {
+		kept := make(map[string]bool, len(after[kind]))
+		for _, conn := range after[kind] {
+			kept[conn.ID] = true
+		}
+		for _, conn := range list {
+			if conn.ID == "" || kept[conn.ID] {
+				continue
+			}
+			name := conn.Name
+			if name == "" {
+				name = conn.ID
+			}
+			out = append(out, droppedConnection{kind: kind, id: conn.ID, name: name})
+		}
+	}
+	return out
+}
+
 // defaultConnectionName names a connection the editor left unnamed: the address
 // host when there is one, otherwise the CLI plus its position.
 func defaultConnectionName(conn domain.AgentCLIConnection, position int) string {
