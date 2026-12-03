@@ -111,6 +111,68 @@ func TestCatalogRunnerBindingsRequireEnabledCLI(t *testing.T) {
 	if body := put("/api/agents", role, http.StatusBadRequest); !strings.Contains(body, "Pinned LOOP") || !strings.Contains(body, "未启用该 CLI") {
 		t.Fatalf("role CLI change on a pinned LOOP = %s", body)
 	}
+
+	// Saving a nested LOOP re-checks the project's LOOPs that run it.
+	child := domain.WorkflowDefinition{
+		ID: "cli-child", Name: "Child LOOP", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{{ID: "lint", Name: "Lint", Type: "script", Script: "true"}},
+	}
+	saveWorkflow(&child)
+	parent := domain.WorkflowDefinition{
+		ID: "cli-parent", Name: "Parent LOOP", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{
+			{ID: "build", Name: "Build", Type: "script", Script: "true", ExecutionRunnerID: codexOnly.ID},
+			{ID: "child", Name: "Run child", Type: "sop", SOPWorkflowID: child.ID},
+		},
+		Edges: []domain.WorkflowEdge{{Source: "build", Target: "child"}},
+	}
+	saveWorkflow(&parent)
+	child.Nodes[0].ExecutionRunnerID = otherCodex.ID
+	if body := put("/api/workflows", child, http.StatusBadRequest); !strings.Contains(body, "Parent LOOP") || !strings.Contains(body, "绑定了不同的执行机器") {
+		t.Fatalf("nested LOOP rebinding that breaks its parent = %s", body)
+	}
+	child.Nodes[0].ExecutionRunnerID = codexOnly.ID
+	saveWorkflow(&child)
+
+	// An existing problem in a LOOP does not hide a new one.
+	mixed := machine("cli-mixed", "Mixed box", "codex", "claude-code")
+	claudeRole := domain.AgentDefinition{ID: "cli-claude-step", Name: "Claude step", ProjectID: project.ID, ExecutorID: "claude", Prompt: "x"}
+	codexRole := domain.AgentDefinition{ID: "cli-codex-step", Name: "Codex step", ProjectID: project.ID, ExecutorID: "codex", Prompt: "x"}
+	put("/api/agents", claudeRole, http.StatusOK)
+	put("/api/agents", codexRole, http.StatusOK)
+	mixedLoop := domain.WorkflowDefinition{
+		ID: "cli-mixed-loop", Name: "Mixed LOOP", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{
+			{ID: "setup", Name: "Setup", Type: "script", Script: "true", ExecutionRunnerID: mixed.ID},
+			{ID: "claude", Name: "Claude", Type: "agent", AgentID: claudeRole.ID},
+			{ID: "codex", Name: "Codex", Type: "agent", AgentID: codexRole.ID},
+		},
+	}
+	saveWorkflow(&mixedLoop)
+	mixed.Runtimes = mixed.Runtimes[:1]
+	if err := f.s.PutRunner(mixed); err != nil {
+		t.Fatal(err)
+	}
+	codexRole.ExecutorID = "cursor"
+	if body := put("/api/agents", codexRole, http.StatusBadRequest); !strings.Contains(body, "Mixed LOOP") || !strings.Contains(body, "Cursor") {
+		t.Fatalf("role edit adding a missing CLI next to an existing one = %s", body)
+	}
+
+	// A nested LOOP the project cannot see is neither checked nor described.
+	if err := f.s.PutProject(domain.Project{ID: "runner-cli-other", Name: "Other", OwnerID: f.user.ID}); err != nil {
+		t.Fatal(err)
+	}
+	private := domain.WorkflowDefinition{
+		ID: "cli-private-child", Name: "Private child", ProjectID: "runner-cli-other", SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{{ID: "secret", Name: "Secret step", Type: "agent", AgentID: claudeRole.ID}},
+	}
+	if err := f.s.PutWorkflow(private); err != nil {
+		t.Fatal(err)
+	}
+	parent.Nodes[1].SOPWorkflowID = private.ID
+	if rec := cvBRequest(t, f, http.MethodPut, "/api/workflows", parent, true); strings.Contains(rec.Body.String(), "Secret step") || strings.Contains(rec.Body.String(), "Private child") {
+		t.Fatalf("saving a parent described an invisible nested LOOP: %d %s", rec.Code, rec.Body)
+	}
 }
 
 func TestExecutorModelsFollowRequestedRunner(t *testing.T) {

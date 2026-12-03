@@ -543,3 +543,72 @@ test('role sharing shows the bound project skills and explains withdrawal from b
   assert.match(confirm, /技能会继续加载/);
   assert.equal(app.router.calls.some((call) => call.method === 'PUT' && call.path === '/api/agents'), false);
 });
+
+test('changing only the role machine checks whether that machine enables the CLI', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.get('/api/runners?projectId=p1', [
+    { id: 'm-codex', name: 'Codex box', status: 'online', canUseInProject: true, runtimes: [{ provider: 'codex', status: 'online' }] },
+    { id: 'm-claude', name: 'Claude box', status: 'online', canUseInProject: true, runtimes: [{ provider: 'claude-code', status: 'online' }] },
+  ]);
+  // The editor has no Codex key; the responsible user's credentials apply at run time.
+  app.router.get(/^\/api\/executor-models/, (call) => {
+    const runner = new URLSearchParams(call.url.search).get('runnerId');
+    return { codebuddy: { models: [] }, claude: { models: [] }, codex: { configured: false, runnerDisabled: runner === 'm-claude', models: [] } };
+  });
+  app.router.put('/api/agents', (call) => ({ status: 200, body: call.body }));
+  app.evaluate(`
+    state.projectFilter='p1';
+    state.data.executors=[{id:"codex",name:"Codex",kind:"codex"}];
+    state.data.agents=[{id:"dev",name:"Dev",projectId:"p1",prompt:"x",executorId:"codex",model:"gpt-5"}];
+  `);
+  const open = async () => { app.evaluate(`openAgentWizard(state.data.agents[0],1,{loaded:true})`); await settle(); };
+  const pick = async (id) => {
+    app.evaluate(`(()=>{const s=$('#agentForm').elements.executionRunnerId;s.value=${JSON.stringify(id)};s.dispatchEvent(new Event('change'))})()`);
+    await settle();
+  };
+  const puts = () => app.router.calls.filter((call) => call.path === '/api/agents' && call.method === 'PUT');
+
+  await open();
+  await pick('m-codex');
+  await app.evaluate(`persistAgent($('#agentForm'))`);
+  assert.equal(puts().length, 1);
+  assert.equal(puts()[0].body.executionRunnerId, 'm-codex');
+  assert.equal(puts()[0].body.executorId, 'codex');
+
+  await open();
+  await pick('m-claude');
+  await app.evaluate(`persistAgent($('#agentForm'))`);
+  assert.equal(puts().length, 1);
+  assert.match(app.document.body.textContent, /所选执行机器未启用这个 CLI/);
+});
+
+test('the role CLI picker waits for the new machine and keeps the current choice', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.get('/api/runners?projectId=p1', [
+    { id: 'm-codex', name: 'Codex box', status: 'online', canUseInProject: true, runtimes: [{ provider: 'codex', status: 'online' }] },
+  ]);
+  const catalog = { codebuddy: { models: [] }, claude: { models: [] }, codex: { configured: true, models: [{ id: 'gpt-5' }] } };
+  let complete;
+  app.router.get(/^\/api\/executor-models/, (call) => new URLSearchParams(call.url.search).get('runnerId')
+    ? new Promise((resolve) => { complete = () => resolve(catalog); })
+    : catalog);
+  app.evaluate(`
+    state.projectFilter='p1';
+    state.data.executors=[{id:"codex",name:"Codex",kind:"codex"}];
+    state.data.agents=[{id:"dev",name:"Dev",projectId:"p1",prompt:"x",executorId:"codex",model:"gpt-5"}];
+    openAgentWizard(state.data.agents[0],1,{loaded:true});
+  `);
+  await settle();
+  const executor = () => app.document.querySelector('#agentForm [name="executorId"]');
+  assert.equal(executor().value, 'codex');
+  app.evaluate(`(()=>{const s=$('#agentForm').elements.executionRunnerId;s.value='m-codex';s.dispatchEvent(new Event('change'))})()`);
+  await settle();
+  assert.equal(executor().disabled, true);
+  executor().value = '';
+  complete();
+  await settle();
+  assert.equal(executor().value, '');
+  assert.equal(executor().disabled, false);
+});

@@ -76,6 +76,50 @@ func TestBoundRunnerMustEnableStepCLI(t *testing.T) {
 		t.Fatalf("default executor on a machine without CLIs passed preflight: %v", err)
 	}
 
+	// A nested LOOP runs in the parent's checkout on the same machine.
+	child := domain.WorkflowDefinition{
+		ID: "cli-child", Name: "Child LOOP", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{{ID: "review", Name: "Review", Type: "agent", AgentID: role.ID}},
+	}
+	if err := store.PutWorkflow(child); err != nil {
+		t.Fatal(err)
+	}
+	parent := domain.WorkflowDefinition{
+		ID: "cli-parent", Name: "Parent LOOP", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{
+			{ID: "build", Name: "Build", Type: "script", Script: "true", ExecutionRunnerID: "codex-machine"},
+			{ID: "child", Name: "Run child", Type: "sop", SOPWorkflowID: child.ID},
+		},
+		Edges: []domain.WorkflowEdge{{Source: "build", Target: "child"}},
+	}
+	if err := store.PutWorkflow(parent); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.PreflightSOPDefinition(t.Context(), parent, nil, execution); err == nil || !strings.Contains(err.Error(), "Child LOOP / Review") || !strings.Contains(err.Error(), "未启用该 CLI") {
+		t.Fatalf("nested LOOP CLI missing on the parent's machine passed preflight: %v", err)
+	}
+	before := len(store.Runs())
+	if _, err := e.StartWithRepositories(t.Context(), parent.ID, "", nil, execution); err == nil || !strings.Contains(err.Error(), "Child LOOP / Review") {
+		t.Fatalf("nested LOOP CLI missing on the parent's machine started: %v", err)
+	}
+	if after := len(store.Runs()); after != before {
+		t.Fatalf("a rejected parent created %d runs", after-before)
+	}
+
+	// Nested LOOPs the project cannot see do not take part in the check.
+	if err := store.PutProject(domain.Project{ID: "cli-other-project", OwnerID: 601}); err != nil {
+		t.Fatal(err)
+	}
+	private := child
+	private.ID, private.Name, private.ProjectID = "cli-private-child", "Private child", "cli-other-project"
+	if err := store.PutWorkflow(private); err != nil {
+		t.Fatal(err)
+	}
+	parent.Nodes[1].SOPWorkflowID = private.ID
+	if _, err := e.PreflightSOPDefinition(t.Context(), parent, nil, execution); err != nil && strings.Contains(err.Error(), "Private child") {
+		t.Fatalf("an invisible nested LOOP was checked: %v", err)
+	}
+
 	// Auto assignment still chooses among machines instead of failing early.
 	if err := store.SetProjectRunnerPreference(execution.ResponsibleUserID, project.ID, "", domain.RunnerSelectionModeAuto); err != nil {
 		t.Fatal(err)

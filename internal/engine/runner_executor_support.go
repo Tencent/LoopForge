@@ -43,10 +43,16 @@ func runnerCLIHint(runner domain.Runner) string {
 	return "这台机器已启用：" + strings.Join(names, "、") + "。请在机器上启用所需 CLI，或为角色改选已启用的 CLI"
 }
 
+func runnerWithoutCLIError(step string, runner domain.Runner) error {
+	return apperr.New(apperr.Conflict, fmt.Sprintf("「%s」跟随责任人的默认执行器，但执行机器「%s」没有启用任何 CLI。请先在执行机器上安装并启用 CLI，或绑定其他机器",
+		step, cmp.Or(runner.Name, runner.ID)))
+}
+
 // requireRunnerExecutors rejects a run whose fixed machine cannot run one of
-// its agent steps. Pool and auto-assigned runs may still move to another
-// machine, and a missing credential can be added before the step starts, so
-// both stay preflight warnings.
+// its agent steps, including steps of nested LOOPs that share its checkout.
+// Pool and auto-assigned runs may still move to another machine, and a
+// missing credential can be added before the step starts, so both stay
+// preflight warnings.
 func (e *Engine) requireRunnerExecutors(wf domain.WorkflowDefinition, ec domain.TelemetryContext) error {
 	if ec.ExecutionRunnerID == "" || ec.ExecutionPool == domain.ExecutionModeCloud || ec.ExecutionPool == domain.ExecutionPoolProjectAuto {
 		return nil
@@ -56,35 +62,38 @@ func (e *Engine) requireRunnerExecutors(wf domain.WorkflowDefinition, ec domain.
 	if !ok || len(runner.Runtimes) == 0 {
 		return nil
 	}
-	roleIDs := templateSOPRoleIDs(e.repo, wf)
+	view := e.storedGraph()
+	roleIDs := make(map[string]map[string]bool)
 	var defaults *domain.AssistantDefaults
-	for _, node := range wf.Nodes {
+	return e.walkWorkflowGraph(wf, cmp.Or(ec.ProjectID, wf.ProjectID), view, func(current domain.WorkflowDefinition, node domain.WorkflowNode) error {
 		if node.Type != "agent" {
-			continue
+			return nil
 		}
-		role, found := workflowAgent(e.repo, wf, node.AgentID)
+		role, found := view.roles(current, node.AgentID)
 		if !found {
-			continue
+			return nil
+		}
+		if roleIDs[current.ID] == nil {
+			roleIDs[current.ID] = templateSOPRoleIDs(e.repo, current)
 		}
 		step := cmp.Or(node.Name, node.ID)
-		if usesSOPExecutorDefault(roleIDs, wf, node, role) {
+		if current.ID != wf.ID {
+			step = workflowStepLabel(current, node)
+		}
+		if usesSOPExecutorDefault(roleIDs[current.ID], current, node, role) {
 			if defaults == nil {
 				d := e.sopExecutorAccess(ec).defaults()
 				defaults = &d
 			}
 			if defaults.Executor == "" && len(RunnerEnabledCLIs(runner)) == 0 {
-				return apperr.New(apperr.Conflict, fmt.Sprintf("「%s」跟随责任人的默认执行器，但执行机器「%s」没有启用任何 CLI。请先在执行机器上安装并启用 CLI，或绑定其他机器",
-					step, cmp.Or(runner.Name, runner.ID)))
+				return runnerWithoutCLIError(step, runner)
 			}
-			continue
+			return nil
 		}
 		ex, err := resolveNodeExecutor(e.repo, node, role)
 		if err != nil {
-			continue
+			return nil
 		}
-		if err := RunnerExecutorMismatch(runner, ex, step); err != nil {
-			return err
-		}
-	}
-	return nil
+		return RunnerExecutorMismatch(runner, ex, step)
+	})
 }

@@ -319,11 +319,14 @@ function selectAgent(a,rerender=true){
     $('#agentExecutionRunnerHint').textContent=lfT('可选用本项目共享的机器，CLI 只能选这台机器已启用的。使用此角色的整条 LOOP 都会在这台机器上运行，LOOP 节点可以覆盖此设置。','Choose a machine shared with this project; only CLIs enabled on it are available. The whole LOOP that uses this role runs on it. A LOOP step can override this setting.');
     runnerSelect.onchange=()=>{
       state.agentExecutionRunnerId=runnerSelect.value;
-      const executor=f.elements.executorId,current=executor?.value||'';
+      const executor=f.elements.executorId;
       const revision=++agentModelRevision;
-      if(executor)paintExecutorSelect(executor,current);
-      loadExecutorModelCatalogs().then(()=>{
+      // Start the request first so the CLI picker stays disabled while it loads.
+      const pending=loadExecutorModelCatalogs();
+      if(executor)paintExecutorSelect(executor,executor.value||'');
+      pending.then(()=>{
         if(revision!==agentModelRevision)return;
+        const current=executor?.value||'';
         if(executor)paintExecutorSelect(executor,current);
         applyAgentModelUI(current,agentEffectiveModel(f),f.elements.effort?.value||'');
       });
@@ -567,9 +570,13 @@ async function persistAgent(f){
   const executorId=currentAgentExecutorId();
   const changedExecutor=executorId!==storedAgentExecutorId(agentWizardSubject());
   const changedRunner=(f.elements.executionRunnerId?.value||'')!==(agentWizardSubject()?.executionRunnerId||'');
-  if(executorId&&(creating||changedExecutor||changedRunner)&&!executorConfigured(executorId)){
+  // Runs use the responsible user's credentials, so moving an existing CLI to
+  // another machine only needs that machine to enable it.
+  const runnerDisabled=executorModelCatalogs()[executorId]?.runnerDisabled===true;
+  const blocked=creating||changedExecutor?!executorConfigured(executorId):changedRunner&&(!!executorModelCatalogRequest||runnerDisabled);
+  if(executorId&&blocked){
     toast(executorModelCatalogRequest?'正在检查执行器配置，请稍后再试':
-      executorModelCatalogs()[executorId]?.runnerDisabled?'所选执行机器未启用这个 CLI，请改选 CLI 或执行机器':'请选用已配置的执行器','err');
+      runnerDisabled?'所选执行机器未启用这个 CLI，请改选 CLI 或执行机器':'请选用已配置的执行器','err');
     if(creating)setAgentCreateStep(2);
     else setAgentTab('identity');
     return null;
