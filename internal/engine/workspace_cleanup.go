@@ -317,12 +317,22 @@ func (e *Engine) cleanupCancelledRunBranches(run domain.Run) {
 		if !rc.CreateNewWorkBranch && !strings.HasPrefix(branch, domain.DefaultWorkBranchPrefix) {
 			continue
 		}
+		remote := repositoryCheckoutRemote(rc)
+		// Only a checkout that still exists can show what the platform
+		// pushed; without that the remote branch is kept (see below).
+		expected, why := "", "运行检出不在平台本机（已回收或在执行机器上），没有平台推送提交的记录"
 		if shared && ownerRoot != "" {
 			dir := ownerRoot
 			if sub := strings.TrimSpace(rc.WorkspaceDir); sub != "" {
 				dir = filepath.Join(ownerRoot, sub)
 			}
 			if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+				// Read before the local cleanup removes the branch.
+				if sha, err := gitwork.PlatformPushedWorkBranchHead(ctx, dir, remote, branch); err == nil {
+					expected = sha
+				} else {
+					why = err.Error()
+				}
 				if deleted, err := gitwork.CleanupLocalSOPBranch(ctx, dir, branch, rc.BaseBranch); err != nil {
 					log.Printf("cleanup cancelled local branch %s in %s: %v", branch, dir, err)
 				} else if deleted {
@@ -330,15 +340,17 @@ func (e *Engine) cleanupCancelledRunBranches(run domain.Run) {
 				}
 			}
 		}
-		remote := repositoryCheckoutRemote(rc)
 		if remote == "" {
 			continue
 		}
 		gitCtx := e.gitContextForRepository(ctx, run.ExecutionContext.ResponsibleUserID, rc, remote)
-		if deleted, err := gitwork.DeleteRemoteWorkBranch(gitCtx, remote, branch); err != nil {
+		if deleted, err := gitwork.DeleteRemoteWorkBranch(gitCtx, remote, branch, expected); err != nil {
+			if expected == "" {
+				err = fmt.Errorf("%w（%s）", err, why)
+			}
 			log.Printf("cleanup cancelled remote branch %s on %s: %v", branch, rc.Name, err)
 		} else if deleted {
-			log.Printf("cleaned cancelled remote branch %s on %s", branch, rc.Name)
+			log.Printf("cleaned cancelled remote branch %s on %s at %s", branch, rc.Name, expected)
 		}
 	}
 }

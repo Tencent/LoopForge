@@ -36,11 +36,47 @@ func RequireNewWorkBranchOnRemote(ctx context.Context, remote, branch string) er
 	return verifyNewRemoteWorkBranch(branch, out, err)
 }
 
-// DeleteRemoteWorkBranch removes a platform-created remote work branch if it
-// exists on remote. Returns (true, nil) when the branch was deleted and
-// (false, nil) when the branch did not exist on the remote.
-func DeleteRemoteWorkBranch(ctx context.Context, remote, branch string) (bool, error) {
+// ErrRemoteWorkBranchKept reports a remote work branch left in place because
+// LoopForge cannot prove its head is still the commit the platform pushed.
+var ErrRemoteWorkBranchKept = errors.New("保留远端工作分支")
+
+// afterRemoteHeadCheck runs between the head comparison and the leased
+// delete; tests use it to move the remote in that window.
+var afterRemoteHeadCheck = func() {}
+
+// PlatformPushedWorkBranchHead returns the commit a checkout itself last
+// pushed to origin's branch: refs/remotes/origin/<branch> whose newest reflog
+// entry is git's "update by push" for that same commit. A tracking ref last
+// moved by fetch/pull may hold somebody else's commit, and one without a
+// reflog proves nothing, so both yield an error naming the reason.
+func PlatformPushedWorkBranchHead(ctx context.Context, dir, remote, branch string) (string, error) {
 	branch = strings.TrimSpace(branch)
+	origin, err := checkoutGit(ctx, dir, "config", "--local", "--no-includes", "--get", "remote.origin.url")
+	if err != nil || !SameCheckoutOrigin(origin, remote) {
+		return "", errors.New("检出的 origin 与仓库地址不一致")
+	}
+	ref := "refs/remotes/origin/" + branch
+	current, err := checkoutGit(ctx, dir, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	if err != nil || current == "" {
+		return "", fmt.Errorf("检出中没有 %s", ref)
+	}
+	entry, _ := checkoutGit(ctx, dir, "reflog", "show", "-n1", "--format=%H%x09%gs", ref, "--")
+	sha, subject, _ := strings.Cut(entry, "\t")
+	if sha != current || subject != "update by push" {
+		return "", fmt.Errorf("%s 最近一次不是由本检出推送（reflog: %q）", ref, entry)
+	}
+	return current, nil
+}
+
+// DeleteRemoteWorkBranch removes a platform-created remote work branch only
+// while its head is still expected, the commit the platform pushed. The head
+// is compared first and the delete carries the same value as an explicit
+// lease, so a push landing in between is rejected by the remote too.
+// Returns (true, nil) when deleted and (false, nil) when the branch did not
+// exist. An empty expected or a moved head keeps the branch and returns an
+// error wrapping ErrRemoteWorkBranchKept.
+func DeleteRemoteWorkBranch(ctx context.Context, remote, branch, expected string) (bool, error) {
+	branch, expected = strings.TrimSpace(branch), strings.TrimSpace(expected)
 	if branch == "" {
 		return false, nil
 	}
@@ -57,23 +93,30 @@ func DeleteRemoteWorkBranch(ctx context.Context, remote, branch string) (bool, e
 		return false, err
 	}
 	ref := "refs/heads/" + branch
-	exists := false
+	head := ""
 	for _, line := range strings.Split(out, "\n") {
-		_, name, ok := strings.Cut(strings.TrimSpace(line), "\t")
+		sha, name, ok := strings.Cut(strings.TrimSpace(line), "\t")
 		if ok && name == ref {
-			exists = true
+			head = sha
 			break
 		}
 	}
-	if !exists {
+	if head == "" {
 		return false, nil
 	}
+	if expected == "" {
+		return false, fmt.Errorf("%w %s：没有平台推送提交的记录，远端 %s", ErrRemoteWorkBranchKept, branch, head)
+	}
+	if head != expected {
+		return false, fmt.Errorf("%w %s：远端 %s 不是平台推送的 %s", ErrRemoteWorkBranchKept, branch, head, expected)
+	}
+	afterRemoteHeadCheck()
 	// git push requires a git repository context even for ref deletion (:ref).
 	if _, err := C(ctx, workspace, "init", "--bare"); err != nil {
 		return false, err
 	}
-	if _, err := Watch(ctx, workspace, procwatch.Options{Label: "清理远端幽灵分支"}, "push", "--", remote, ":"+ref); err != nil {
-		return false, err
+	if _, err := Watch(ctx, workspace, procwatch.Options{Label: "清理远端幽灵分支"}, "push", "--force-with-lease="+ref+":"+expected, "--", remote, ":"+ref); err != nil {
+		return false, fmt.Errorf("%w %s：远端在核对后变化或删除被拒绝（期望 %s）: %v", ErrRemoteWorkBranchKept, branch, expected, err)
 	}
 	return true, nil
 }
