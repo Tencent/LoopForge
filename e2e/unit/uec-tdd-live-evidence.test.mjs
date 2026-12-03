@@ -49,6 +49,24 @@ test('independent reviewer rubric pins original schema and requires explicit cas
  assert.equal(prompt.match(/\{\{input\}\}/g)?.length,1);
 });
 
+test('reviewer submits delivery completion independently of the truthful review verdict',async()=>{
+ const {tddIndependentReviewerPrompt}=await import('../lib/uec-tdd-live-evidence.mjs');
+ const prompt=tddIndependentReviewerPrompt(),separator='\nReviewer delivery gate:';
+ assert.equal(prompt.split(separator).length,2,'explicit delivery gate must follow unchanged review rubric');
+ const [rubric,delivery]=prompt.split(separator);
+ const oldRubricSha='9cffce9ef0319e8a54a2dc3d2e2799879e09385bb4fc833c4e9549de110d64c0';
+ assert.equal(sha(rubric),oldRubricSha);
+ assert.match(delivery,/complete.*review\.json.*verdict.*pass OR fail/i);
+ assert.match(delivery,/agentflow-gate.*submit_gate_result/i);
+ assert.match(delivery,/decision pass.*review-task delivery/i);
+ assert.match(delivery,/reason.*delivery.*not.*certification/i);
+ assert.match(delivery,/never change.*truthful.*verdict/i);
+ assert.match(delivery,/unable.*complete.*decision fail/i);
+ assert.match(delivery,/decision human.*actionRequired/i);
+ assert.doesNotMatch(delivery,/\b(guided|baseline arm|arm label)\b/i);
+ assert.equal(prompt.match(/\{\{input\}\}/g)?.length,1);
+});
+
 test('independent oracle performs real HTTP assertions in parent; candidate exit cannot fake PASS',async()=>{
  const {runTddBlackbox}=await import('../lib/uec-tdd-live-evidence.mjs');
  const fs=await import('node:fs');const path=await import('node:path');const os=await import('node:os');
@@ -63,4 +81,12 @@ test('independent oracle performs real HTTP assertions in parent; candidate exit
   fs.writeFileSync(service,'export function createService(){process.exit(0)}; export const invoiceTotalCents=()=>0');
   const hostile=await runTddBlackbox(repo);assert.equal(hostile.oracleExit,1);
  }finally{fs.rmSync(tmp,{recursive:true,force:true})}
+});
+
+test('reviewer portable report validation uses pinned Node runtime, not missing Python or candidate execution',async()=>{
+ const {tddIndependentReviewerPrompt}=await import('../lib/uec-tdd-live-evidence.mjs');
+ const prompt=tddIndependentReviewerPrompt();
+ assert.match(prompt,/Node\.js.*review\.json/i);
+ assert.match(prompt,/Do not invoke Python or install dependencies/i);
+ assert.match(prompt,/never execute candidate code/i);
 });

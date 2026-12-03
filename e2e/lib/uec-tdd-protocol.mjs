@@ -219,6 +219,51 @@ export function persistTddSubjectFailure(directory,{slot,sourceRevision,runId,ph
  return {filename,sha256:hash};
 }
 
+// A failed reviewer workflow is not an independently reviewed record. Capture
+// its observed terminal state before the success-only proof can discard it.
+export function persistTddReviewerFailure(directory,{expected,run,task=null,phase,artifact=null},sanitize){
+ const root=path.resolve(directory),stat=fs.lstatSync(root),id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,160}$/.test(x);
+ const runId=x=>typeof x==='string'&&/^run-[0-9]{1,30}$/.test(x);
+ if(fs.realpathSync(root)!==root||!stat.isDirectory()||stat.isSymbolicLink()||stat.uid!==process.getuid()||(stat.mode&0o777)!==0o700)
+  throw Error('unsafe reviewer diagnostic directory');
+ if(!expected||!runId(expected.reviewRun)||!runId(expected.subjectRun)||expected.reviewRun===expected.subjectRun||run?.id!==expected.reviewRun||
+    typeof expected.traceSha256!=='string'||!sha256.test(expected.traceSha256)||typeof expected.sourceRevision!=='string'||!sha1.test(expected.sourceRevision)||
+    !id(expected.runnerId)||!id(expected.reviewerId)||!['agy','codex'].includes(expected.provider)||typeof expected.modelId!=='string'||!expected.modelId||expected.modelId.length>128||
+    !['model-proof','artifact','isolation'].includes(phase)||typeof sanitize!=='function')throw Error('invalid reviewer diagnostic context');
+ const hash=value=>createHash('sha256').update(value).digest('hex');
+ const textDigest=value=>{if(value===null||value===undefined)return null;if(typeof value!=='string')return {invalid:true};
+  const bytes=Buffer.byteLength(value);return bytes>524288?{bytes,overBound:true}:{bytes,sha256:hash(value)}};
+ const status=x=>['pending','queued','ready','running','waiting','succeeded','success','failed','cancelled','skipped','rejected','blocked'].includes(x)?x:'unknown';
+ const context=run.executionContext,node=run.nodes?.reviewer,workflowNodes=run.workflowSnapshot?.nodes;
+ const nodePins=Array.isArray(workflowNodes)&&workflowNodes.filter(n=>n?.id==='reviewer').length===1&&workflowNodes.some(n=>n?.id==='reviewer'&&n.agentId===expected.reviewerId);
+ const identityMatched=context?.responsibleUserId===900001&&context.executionRunnerId===expected.runnerId&&nodePins===true;
+ const nodeMatched=identityMatched&&node?.attempt===1&&node.provider===expected.provider&&node.model===expected.modelId;
+ const gate=node?.gateResult;
+ const gateSummary=gate&&typeof gate==='object'?{decision:['pass','fail','rework','human'].includes(gate.decision)?gate.decision:'unknown',reason:textDigest(gate.reason),actionRequired:textDigest(gate.actionRequired)}:null;
+ let taskSummary=null;
+ if(task){const bound=id(task.id)&&task.runId===run.id&&task.nodeId==='reviewer'&&task.runnerId===expected.runnerId&&task.attempt===1&&task.provider===expected.provider&&
+   task.invocation?.runId===run.id&&task.invocation.nodeId==='reviewer'&&task.invocation.executor?.kind===expected.provider&&task.invocation.agent?.id===expected.reviewerId;
+  taskSummary=bound?{identityMatched:true,id:task.id,status:status(task.status),exitCode:Number.isInteger(task.exitCode)&&task.exitCode>=0&&task.exitCode<=255?task.exitCode:null,error:textDigest(task.error)}:{identityMatched:false};}
+ const inventory=Array.isArray(run.artifacts)&&run.artifacts.length<=256?run.artifacts.filter(a=>a?.nodeId==='reviewer'):null;
+ const exact=inventory?.filter(a=>a.name==='review'&&a.attempt===1)??null;
+ let attachment=null;
+ const verify=body=>{if(typeof body!=='string'||Buffer.byteLength(body)>524288||sanitize(body)!==body)throw Error('unsafe reviewer diagnostic bytes');return body};
+ if(artifact){const observed=exact?.length===1?exact[0]:null;
+  if(!nodeMatched||!observed||observed.runId!==run.id||!id(artifact.id)||artifact.id!==observed.id||artifact.runId!==run.id||artifact.nodeId!=='reviewer'||artifact.attempt!==1||artifact.name!=='review'||
+    typeof artifact.sha256!=='string'||!sha256.test(artifact.sha256)||artifact.sha256!==observed.sha256||typeof artifact.body!=='string'||
+    Buffer.byteLength(artifact.body)!==observed.size||hash(artifact.body)!==artifact.sha256)throw Error('review diagnostic artifact identity or bytes rejected');
+  verify(artifact.body);attachment={id:artifact.id,runId:run.id,nodeId:'reviewer',attempt:1,name:'review',sha256:artifact.sha256,filename:'quarantined-review-'+artifact.sha256+'.artifact',gateEligible:false};
+ }
+ const diagnostic={schemaVersion:1,reviewRun:run.id,subjectRun:expected.subjectRun,traceSha256:expected.traceSha256,sourceRevision:expected.sourceRevision,phase,
+  workflow:{identityMatched,status:status(run.status),error:textDigest(run.error)},
+  node:node?{identityMatched:nodeMatched,status:status(node.status),attempt:Number.isSafeInteger(node.attempt)?node.attempt:null,error:textDigest(node.error),gate:gateSummary}:null,
+  task:taskSummary,artifactInventory:{reviewerCount:inventory?.length??null,exactReviewCount:exact?.length??null},quarantinedArtifact:attachment,gateEligible:false,certified:false};
+ const bytes=verify(JSON.stringify(diagnostic)+'\n'),sha=hash(bytes),filename='blocked-review-'+sha+'.json';
+ if(attachment)fs.writeFileSync(path.join(root,attachment.filename),artifact.body,{mode:0o600,flag:'wx'});
+ fs.writeFileSync(path.join(root,filename),bytes,{mode:0o600,flag:'wx'});
+ return {filename,sha256:sha};
+}
+
 // Never retain arbitrary Engine error or candidate script output here.
 // Actual bounded byte digests and closed, recognizable source categories
 // distinguish a failed supplemental oracle from a failed model behavior.

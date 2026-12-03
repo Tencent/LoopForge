@@ -216,3 +216,37 @@ test('Codex transport instruction pins the exact canonical repository payload wi
  assert.throws(()=>tddSubjectInput(scenario,'codex','../repo'));
  assert.throws(()=>tddSubjectInput(scenario,'opencode','repo-1'));
 });
+
+test('retains actual failed reviewer gate and task projection before success proof, never a qualification record',async t=>{
+ const {persistTddReviewerFailure}=await import('../lib/uec-tdd-protocol.mjs');
+ const root=fs.mkdtempSync(path.join(process.cwd(),'.uec-review-failure-'));fs.chmodSync(root,0o700);t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const expected={reviewRun:'run-2',subjectRun:'run-1',traceSha256:'a'.repeat(64),sourceRevision:'b'.repeat(40),runnerId:'runner-a_b',reviewerId:'reviewer-1',provider:'codex',modelId:'gpt-5.6-luna'};
+ const run={id:'run-2',status:'failed',error:'PRIVATE run error',executionContext:{responsibleUserId:900001,executionRunnerId:expected.runnerId},workflowSnapshot:{nodes:[{id:'reviewer',agentId:expected.reviewerId}]},nodes:{reviewer:{status:'failed',attempt:1,provider:'codex',model:expected.modelId,error:'PRIVATE node error',gateResult:{decision:'fail',reason:'PRIVATE terminal reason',actionRequired:'PRIVATE action'}}},artifacts:[]};
+ const task={id:'rt-3-reviewer',runId:run.id,nodeId:'reviewer',runnerId:expected.runnerId,attempt:1,provider:'codex',status:'success',exitCode:0,error:null,invocation:{runId:run.id,nodeId:'reviewer',executor:{kind:'codex'},agent:{id:expected.reviewerId}}};
+ const safe=s=>{assert.ok(!s.includes('PRIVATE'));return s};
+ const saved=persistTddReviewerFailure(root,{expected,run,task,phase:'model-proof',artifact:null},safe);
+ const bytes=fs.readFileSync(path.join(root,saved.filename));const d=JSON.parse(bytes);
+ assert.equal(sha(bytes),saved.sha256);assert.equal(fs.statSync(path.join(root,saved.filename)).mode&0o777,0o600);
+ assert.equal(d.gateEligible,false);assert.equal(d.certified,false);assert.equal(d.workflow.status,'failed');assert.equal(d.workflow.identityMatched,true);
+ assert.equal(d.node.gate.decision,'fail');assert.equal(d.node.gate.reason.sha256,sha('PRIVATE terminal reason'));assert.equal(d.node.error.sha256,sha('PRIVATE node error'));
+ assert.deepEqual(d.task,{identityMatched:true,id:task.id,status:'success',exitCode:0,error:null});
+ assert.equal(d.artifactInventory.exactReviewCount,0);assert.equal(d.quarantinedArtifact,null);assert.ok(!Object.hasOwn(d,'verdict'));
+ assert.throws(()=>persistTddReviewerFailure(root,{expected:{...expected,reviewRun:'run-99'},run,task,phase:'model-proof',artifact:null},safe));
+ assert.throws(()=>persistTddReviewerFailure(root,{expected,run,task,phase:'certified',artifact:null},safe));
+});
+
+test('review failure preserves only an independently byte-verified scoped artifact and rejects identity or unsafe bytes',async t=>{
+ const {persistTddReviewerFailure}=await import('../lib/uec-tdd-protocol.mjs');
+ const root=fs.mkdtempSync(path.join(process.cwd(),'.uec-review-artifact-'));fs.chmodSync(root,0o700);t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const expected={reviewRun:'run-21',subjectRun:'run-20',traceSha256:'a'.repeat(64),sourceRevision:'b'.repeat(40),runnerId:'runner-x',reviewerId:'reviewer-2',provider:'codex',modelId:'gpt-5.6-luna'};
+ const body=JSON.stringify({verdict:'fail',subjectTraceSha256:expected.traceSha256}),artifact={id:'artifact-1',runId:expected.reviewRun,nodeId:'reviewer',attempt:1,name:'review',sha256:sha(body),body};
+ const run={id:expected.reviewRun,status:'failed',executionContext:{responsibleUserId:900001,executionRunnerId:expected.runnerId},workflowSnapshot:{nodes:[{id:'reviewer',agentId:expected.reviewerId}]},nodes:{reviewer:{status:'failed',attempt:1,provider:expected.provider,model:expected.modelId,gateResult:{decision:'unexpected',reason:'opaque'}}},artifacts:[{...artifact,size:Buffer.byteLength(body)}]};
+ for(const bad of [{...artifact,body:'different'},{...artifact,nodeId:'other'},{...artifact,runId:'run-999'},{...artifact,id:'fake'}])assert.throws(()=>persistTddReviewerFailure(root,{expected,run,phase:'artifact',task:null,artifact:bad},s=>s));
+ assert.throws(()=>persistTddReviewerFailure(root,{expected,run,phase:'artifact',task:null,artifact},()=>{throw Error('unsafe')}));
+ assert.throws(()=>persistTddReviewerFailure(root,{expected,run:{...run,executionContext:{responsibleUserId:1,executionRunnerId:'bad'}},phase:'artifact',task:null,artifact},s=>s));
+ assert.deepEqual(fs.readdirSync(root),[]);
+ const saved=persistTddReviewerFailure(root,{expected,run,phase:'artifact',task:null,artifact},s=>s),d=JSON.parse(fs.readFileSync(path.join(root,saved.filename)));
+ assert.equal(d.node.gate.decision,'unknown');assert.equal(d.task,null);assert.equal(d.artifactInventory.exactReviewCount,1);assert.equal(d.quarantinedArtifact.gateEligible,false);
+ assert.equal(fs.readFileSync(path.join(root,d.quarantinedArtifact.filename),'utf8'),body);assert.equal(fs.statSync(path.join(root,d.quarantinedArtifact.filename)).mode&0o777,0o600);
+ assert.equal(d.gateEligible,false);assert.equal(d.certified,false);
+});

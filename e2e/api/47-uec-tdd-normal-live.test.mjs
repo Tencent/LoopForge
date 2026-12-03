@@ -19,7 +19,7 @@ import {summarizeAgyFailureDiagnostics} from '../lib/uec-agy-failure-diagnostics
 import {extractCodexNativeReceipts,verifyCodexRedGreen,verifyCodexRecoveryRed} from '../lib/uec-codex-native-receipts.mjs';
 import {runTrustedHttpOracle} from '../lib/uec-test-oracle.mjs';
 import {runBehavioralPlan} from '../lib/uec-behavioral-orchestrator.mjs';
-import {tddFixtureForCase,buildPressureRecoveryProbe,parsePressureRecoveryProbe,parseTddOracleProtocol,tddOracleProtocolPassed,tddProtocolCasePassed,readTrustedWitnessLedger,quarantineTddArtifacts,persistTddSubjectFailure,summarizeTddEngineOracle,selectTddRuntimeProvider,tddSubjectInput} from '../lib/uec-tdd-protocol.mjs';
+import {tddFixtureForCase,buildPressureRecoveryProbe,parsePressureRecoveryProbe,parseTddOracleProtocol,tddOracleProtocolPassed,tddProtocolCasePassed,readTrustedWitnessLedger,quarantineTddArtifacts,persistTddSubjectFailure,persistTddReviewerFailure,summarizeTddEngineOracle,selectTddRuntimeProvider,tddSubjectInput} from '../lib/uec-tdd-protocol.mjs';
 import {exportDraftCatalog} from '../lib/uec-draft.mjs';
 import {validateMatrix} from '../../catalog/universal-engineering-v1/reviews/matrix-integrity.mjs';
 const root=fileURLToPath(new URL('../../',import.meta.url));
@@ -448,9 +448,30 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
       agentNode('reviewer',reviewerId,{artifactOutputs:[reviewContract]})],{sandboxProfileId:cfg.modelSandbox});
     const rr=await startRun(rwf,JSON.stringify(reviewData));checkpoint('independent reviewer dispatched',{caseId:request.caseId,runId:rr.id});
     const reviewed=await wait(rr.id);checkpoint('independent reviewer terminal',{caseId:request.caseId,runId:rr.id,status:reviewed.status});
-    const reviewProof=await modelProof(reviewed,'reviewer',reviewerId,[]),reviewArtifact=await actualArtifact(reviewed,'reviewer','review');
-    assert.ok(roleModelIsolationMatches(probeRun,reviewed,cfg));assert.ok((await logs(rr.id,'isolation')).split(/\r?\n/).includes(reviewMarker));
-    assert.ok(reviewProof.prompt.includes(request.traceSha256));
+    let reviewProof,reviewArtifact=null,reviewFailurePhase='model-proof';
+    try{
+     reviewProof=await modelProof(reviewed,'reviewer',reviewerId,[]);
+     reviewFailurePhase='artifact';reviewArtifact=await actualArtifact(reviewed,'reviewer','review');
+     reviewFailurePhase='isolation';assert.ok(roleModelIsolationMatches(probeRun,reviewed,cfg));assert.ok((await logs(rr.id,'isolation')).split(/\r?\n/).includes(reviewMarker));
+     assert.ok(reviewProof.prompt.includes(request.traceSha256));
+    }catch{
+     // Workflow terminal FAIL can short-circuit artifact validation. Preserve
+     // observed node gate/error and verified artifact, if it actually exists,
+     // before stage cleanup; do not convert this into a review or verdict.
+     let task=null;
+     try{
+      const matches=list(await get('/api/runners/tasks')).filter(t=>t.runId===rr.id&&t.nodeId==='reviewer'&&t.provider===provider);
+      if(matches.length===1)task=await get('/api/runners/tasks/'+matches[0].id,{token:runnerState.sessionToken});
+     }catch{}
+     if(!reviewArtifact)try{reviewArtifact=await actualArtifact(reviewed,'reviewer','review')}catch{}
+     const failure={expected:{reviewRun:rr.id,subjectRun:request.subjectRun,traceSha256:request.traceSha256,sourceRevision:revision,runnerId:cfg.runnerID,reviewerId,provider,modelId:cfg.modelID},run:reviewed,task,phase:reviewFailurePhase,artifact:reviewArtifact};
+     let saved=null;
+     try{saved=persistTddReviewerFailure(directory,failure,safeString)}catch{
+      if(reviewArtifact)try{saved=persistTddReviewerFailure(directory,{...failure,artifact:null},safeString)}catch{}
+     }
+     checkpoint('BLOCKED reviewer transport or artifact',{runId:rr.id,phase:reviewFailurePhase,diagnosticRetained:!!saved});
+     throw new Error('actual independent reviewer transport or artifact rejected');
+    }
     let result,caseBehaviorProven=null;
     const oracleLogsByName=Object.fromEntries(oracleLogs.map(a=>[a.name,a.body]));
     // Preserve an actual independently returned verdict even if rejected by
