@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -23,6 +24,8 @@ const (
 
 // A platform owns a namespace on its Docker daemon. Runner sandboxes use the
 // zero value, whose tags are outside every platform's reclamation scope.
+// Platform processes sharing a daemon and namespace must share the workspace
+// filesystem and its locks.
 type dockerImageCache struct {
 	prefix  string
 	lockDir string
@@ -152,6 +155,7 @@ func (c dockerImageCache) reclaim(ctx context.Context, keep map[string]struct{})
 	}
 	seen := make(map[string]struct{})
 	removed := 0
+	var failures []error
 	for _, image := range strings.Fields(string(out)) {
 		if !c.owns(image) {
 			continue
@@ -165,13 +169,16 @@ func (c dockerImageCache) reclaim(ctx context.Context, keep map[string]struct{})
 		seen[image] = struct{}{}
 		deleted, err := c.removeUnused(ctx, image)
 		if err != nil {
-			return removed, err
+			failures = append(failures, err)
+			if ctx.Err() != nil {
+				break
+			}
 		}
 		if deleted {
 			removed++
 		}
 	}
-	return removed, nil
+	return removed, errors.Join(failures...)
 }
 
 func (c dockerImageCache) removeUnused(ctx context.Context, image string) (bool, error) {

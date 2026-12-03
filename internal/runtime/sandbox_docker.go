@@ -1316,6 +1316,7 @@ func ensureDockerImage(ctx context.Context, workspace string, dockerfile domain.
 	}
 	// Retag an existing cache before using it so older engines sweeping legacy
 	// names cannot remove the reference this sandbox is about to create from.
+	// Keep the old tag available to engines and runners that still use it.
 	if dockerImageExists(ctx, legacyImage) && exec.CommandContext(ctx, "docker", "tag", legacyImage, image).Run() == nil {
 		return nil
 	}

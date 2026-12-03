@@ -474,6 +474,21 @@ func TestDockerManagerReclaimsCachedImages(t *testing.T) {
 	}
 }
 
+func TestDockerImageCacheReclaimContinuesAfterRemovalFailure(t *testing.T) {
+	workspace := t.TempDir()
+	cvRInstallFakeDocker(t, workspace)
+	cache := newDockerImageCache(workspace, "owner")
+	blocked := cache.prefix + "0123456789abcdef"
+	stale := cache.prefix + "1123456789abcdef"
+	t.Setenv("CVR_DOCKER_CACHE_TAGS", blocked+"\n"+stale)
+	t.Setenv("CVR_DOCKER_UNREMOVABLE_IMAGE", blocked)
+
+	count, err := cache.reclaim(t.Context(), nil)
+	if count != 1 || err == nil || !strings.Contains(err.Error(), blocked) {
+		t.Fatalf("image reclaim removed %d tags, error: %v", count, err)
+	}
+}
+
 func TestDockerExecRecoversFromUnsafeCWD(t *testing.T) {
 	workspace := t.TempDir()
 	bin := t.TempDir()
@@ -615,6 +630,9 @@ case "$*" in
   "images "*) printf '%s\n' "${CVR_DOCKER_CACHE_TAGS:-}"; exit 0 ;;
   "ps -aq --filter ancestor="*)
     if [ "$*" = "ps -aq --filter ancestor=${CVR_DOCKER_REFERENCED_IMAGE:-}" ]; then echo id1; fi
+    exit 0 ;;
+  "rmi "*)
+    if [ "$*" = "rmi ${CVR_DOCKER_UNREMOVABLE_IMAGE:-}" ]; then echo 'Error response from daemon: conflict' >&2; exit 1; fi
     exit 0 ;;
   "ps -aq --filter "*) echo id1; exit 0 ;;
   "inspect "*) exit 1 ;;

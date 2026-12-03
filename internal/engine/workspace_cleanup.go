@@ -585,7 +585,6 @@ func (e *Engine) reclaimSandboxes() {
 	images, err := e.sandboxes.ReclaimCachedDockerImages(context.Background(), append(liveDockerfiles, catalogDockerfiles...))
 	if err != nil {
 		log.Printf("reclaim cached docker images: %v", err)
-		return
 	}
 	if images > 0 {
 		log.Printf("reclaimed %d unused docker image cache tag(s)", images)
