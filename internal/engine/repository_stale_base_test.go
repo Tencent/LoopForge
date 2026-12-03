@@ -87,13 +87,25 @@ func TestPrepareRepositoryStartsFromCurrentBaseDespiteStaleCachedTrackingRef(t *
 	if !ok || baseline != want {
 		t.Fatalf("baseline = %q (ok=%v), want current master %q", baseline, ok, want)
 	}
+	// The cache stays on the previous run's work branch; its content is not the
+	// new run's starting point. The base each run branches from is the moved
+	// ref recorded as the baseline.
+	if _, err := gitC(ctx, previous, "merge-base", "--is-ancestor", want, "agentflow-base"); err != nil {
+		t.Fatalf("agentflow-base does not contain the current base commit: %v", err)
+	}
+	if _, err := gitC(ctx, previous, "show", "agentflow-base:base-moved.txt"); err != nil {
+		t.Fatalf("agentflow-base does not start from the current base branch: %v", err)
+	}
+	if _, err := gitC(ctx, previous, "checkout", "--quiet", "-B", "feature/probe", "agentflow-base"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := os.Stat(filepath.Join(previous, "base-moved.txt")); err != nil {
-		t.Fatalf("new run does not start from the current base branch: %v", err)
+		t.Fatalf("a new work branch does not start from the current base branch: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(previous, "delivered.txt")); err != nil {
-		t.Fatalf("previous work branch content missing from the new baseline: %v", err)
+		t.Fatalf("a new work branch is missing the base content: %v", err)
 	}
-	if branch, _ := gitC(ctx, previous, "branch", "--show-current"); branch != "agentflow-base" {
-		t.Fatalf("work branch = %q, want agentflow-base", branch)
+	if branch, _ := gitC(ctx, previous, "branch", "--show-current"); branch != "feature/probe" {
+		t.Fatalf("work branch = %q, want feature/probe", branch)
 	}
 }

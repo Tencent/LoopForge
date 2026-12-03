@@ -504,7 +504,10 @@ func resumeRepository(ctx context.Context, workspace string, repository domain.R
 		}
 	}
 	if baseReset {
-		if _, err := gitC(ctx, workspace, "checkout", "--force", "-B", "agentflow-base", "origin/"+baseBranch); err != nil {
+		// Move only the agentflow-base ref. A checkout of it would switch the
+		// work branch the run just resumed and --force would drop the
+		// uncommitted files its previous node left behind.
+		if _, err := gitC(ctx, workspace, "branch", "-f", "agentflow-base", "origin/"+baseBranch); err != nil {
 			return fmt.Errorf("reset base branch %s: %w", baseBranch, err)
 		}
 	}
