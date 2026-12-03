@@ -74,11 +74,15 @@
 .graph-legend i.succeeded{background:var(--green)}
 .graph-legend i.running{background:var(--blue)}
 .graph-legend i.waiting_approval{background:var(--amber)}
-.run-graph{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));align-items:stretch;padding:6px 4px 8px;gap:24px 34px;overflow:visible}
-.graph-arrow{display:none}
+.run-graph{overflow-x:auto;overflow-y:hidden;padding:0 0 5px}
+.run-graph-layout{position:relative}
+.run-graph-dependencies{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.run-graph-edge{fill:none;stroke:var(--muted-2);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.run-graph-edge.is-skipped{stroke-dasharray:4 3;opacity:.45}
+.run-graph-layout>.graph-node{position:absolute}
+.graph-node-time{display:block;overflow:hidden;text-overflow:ellipsis;margin-top:4px;color:var(--muted-2);font-size:9.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.graph-node-time[hidden]{display:none}
 .graph-node{position:relative;min-width:0;width:100%;box-sizing:border-box;display:grid;grid-template-columns:32px minmax(0,1fr);align-items:center;gap:9px;padding:12px;border:1px solid var(--line-strong);border-radius:10px;background:var(--panel);color:var(--text);text-align:left;cursor:pointer;transition:all .14s ease}
-.graph-node::after{content:"→";position:absolute;right:-27px;top:50%;transform:translateY(-50%);width:24px;text-align:center;color:var(--muted-2);font-size:15px;font-weight:700;pointer-events:none}
-.graph-node:last-child::after{display:none}
 .graph-node:hover,.graph-node.selected{border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-soft)}
 .graph-node.running{border-color:var(--blue)}
 .graph-node.succeeded{border-color:rgba(52,211,153,.5)}
@@ -97,6 +101,7 @@
 .graph-node b{font-size:11px}
 .graph-node small{margin-top:3px;color:var(--muted-2);font-size:9px}
 .graph-node em{position:absolute;right:7px;top:5px;padding:1px 5px;border-radius:5px;background:var(--panel-2);color:var(--muted-2);font-size:8px;font-style:normal}
+.graph-node>.run-step-done{position:absolute;right:7px;bottom:5px}
 
 .node-workspace,.node-drilldown{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(260px,.75fr);gap:16px;border-bottom:1px solid var(--line)}
 .node-drilldown{border-top:16px solid var(--bg-soft);margin-top:0;background:var(--bg-soft)}
@@ -715,18 +720,6 @@ html[data-theme="dark"] #runsView .run-preview-site-select {
 .run-sop-snapshot>summary b{font-size:13px;font-weight:600}
 .run-sop-snapshot>summary span{font-size:12px;color:var(--muted)}
 .run-sop-snapshot .run-graph-section{border-bottom:0}
-
-/* Staged topology: one column per stage; parallel siblings share a column. */
-.run-graph.is-staged{display:flex;align-items:stretch;gap:0 40px;overflow-x:auto;padding:6px 4px 10px}
-.graph-stage{position:relative;flex:0 0 220px;display:flex;flex-direction:column;gap:10px;padding:8px;border:1px dashed transparent;border-radius:12px;box-sizing:border-box}
-.graph-stage.is-parallel{border-color:var(--line-strong);background:color-mix(in srgb,var(--blue) 3%,transparent)}
-.graph-stage-label{display:flex;align-items:baseline;justify-content:space-between;gap:6px;font-size:10px;color:var(--muted-2);letter-spacing:.02em}
-.graph-stage-name{white-space:nowrap}
-.graph-stage-time{font-style:normal;font-size:9.5px;color:var(--muted-2);font-variant-numeric:tabular-nums;white-space:nowrap}
-.graph-stage.is-parallel .graph-stage-label{color:var(--blue)}
-.graph-stage>.graph-node:nth-child(2){margin-top:auto}.graph-stage>.graph-node:last-child{margin-bottom:auto}
-.run-graph.is-staged .graph-node::after{display:none}
-.graph-stage+.graph-stage::before{content:"→";position:absolute;left:-33px;top:calc(50% + 9px);transform:translateY(-50%);width:26px;text-align:center;color:var(--muted-2);font-size:15px;font-weight:700}
 
 /* ================= 统计页（ECharts 改版）：单一强调色、无渐变阴影、说明收进悬停 ================= */
 :root{--c1:#5b8cff;--c2:#3d5fae;--c3:#2a3d66;--c4:#4b5568}
