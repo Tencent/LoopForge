@@ -316,7 +316,7 @@ function selectAgent(a,rerender=true){
     runnerSelect.disabled=agentWizardForeign(a);
     if(projectId)state.agentExecutionRunnerId=a.executionRunnerId||'';
     void loadProjectRunnerOptions(runnerSelect,projectId,a.executionRunnerId||'',lfT('不指定（使用项目或个人默认机器）','Not set (project or personal default machine)'));
-    $('#agentExecutionRunnerHint').textContent=lfT('可选用本项目共享的机器，CLI 只能选这台机器已启用的。使用此角色的整条 LOOP 都会在这台机器上运行，LOOP 节点可以覆盖此设置。','Choose a machine shared with this project; only CLIs enabled on it are available. The whole LOOP that uses this role runs on it. A LOOP step can override this setting.');
+    $('#agentExecutionRunnerHint').textContent=lfT('可选用本项目共享的机器，CLI 只能选这台机器已启用的。使用此角色的整条 LOOP 都会在这台机器上运行。','Choose a machine shared with this project; only CLIs enabled on it are available. The whole LOOP that uses this role runs on it.');
     runnerSelect.onchange=()=>{
       state.agentExecutionRunnerId=runnerSelect.value;
       const executor=f.elements.executorId;

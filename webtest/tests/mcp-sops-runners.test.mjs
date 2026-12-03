@@ -446,7 +446,7 @@ test('platform runner card and auto assignment respect project and admin permiss
   assert.equal(card().querySelector('.runner-status').textContent, '离线');
 });
 
-test('role and LOOP step machine pickers load the machines shared with their project', async (t) => {
+test('role machine picker loads shared machines; a LOOP step only shows an earlier binding to clear it', async (t) => {
   const app = await loadApp();
   t.after(app.close);
   app.router.get('/api/runners?projectId=one', [
@@ -466,8 +466,14 @@ test('role and LOOP step machine pickers load the machines shared with their pro
   const role = app.document.querySelector('#agentForm [name="executionRunnerId"]');
   assert.equal(role.value, 'shared');
   assert.deepEqual([...role.options].map(option => option.value), ['', 'shared']);
+  assert.equal(app.document.querySelector('#flowExecutionRunner'), null);
+
+  app.evaluate(`state.workflow.nodes[0].executionRunnerId='shared'; renderProperties()`);
+  await settle(5);
   const node = app.document.querySelector('#flowExecutionRunner');
-  node.value = 'shared';
+  assert.equal(node.value, 'shared');
+  assert.match(app.document.querySelector('#flowExecutionRunnerHint').textContent, /不再单独选择执行机器/);
+  node.value = '';
   node.dispatchEvent(new app.window.Event('input', {bubbles: true}));
-  assert.equal(app.evaluate('state.workflow.nodes[0].executionRunnerId'), 'shared');
+  assert.equal(app.evaluate('state.workflow.nodes[0].executionRunnerId'), '');
 });
