@@ -96,6 +96,8 @@ MIRROR=ghcr.nju.edu.cn ./start.sh pull
 
 GitLab、Gitea、Gogs 等托管可[配置 Git SSH](docs/deployment.md#git-repositories-over-ssh)，用个人密钥检出和推送分支。Issue 与 PR/MR 自动化需要托管平台的 API Token 或另行配置的 MCP。[CNB 官方仅支持 HTTPS + 访问令牌](https://docs.cnb.cool/zh/guide/git-access.html)。
 
+打开 **设置 → 版本与更新** 可查看当前版本、发布日期和历次改动，也可检查新版本。官方 Compose 部署支持直接升级时，平台管理员可以在此一键升级。[部署与升级说明](docs/deployment.md#container-installation)
+
 ### 免 API Key 体验
 
 新注册的账号会自动加入 **LoopForge 体验项目**，其中有一条只包含脚本和人工审批的 LOOP：
