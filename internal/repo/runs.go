@@ -584,22 +584,27 @@ func (r *RunsRepo) liveSandboxRuns() *gorm.DB {
 // own a workspace. Their images must outlive catalog edits: once an idle
 // container is discarded, the retry recreates it from the same image.
 func (r *RunsRepo) LiveSandboxDockerfiles() ([]domain.DockerfileDefinition, error) {
-	expr := "json_extract(snapshot, '$.sandboxSnapshot.dockerfile')"
+	// SQLite's json_extract unquotes strings. Preserve the JSON type so an
+	// invalid string recipe cannot be mistaken for an object or null.
+	expr := "snapshot -> '$.sandboxSnapshot.dockerfile'"
 	if r.isMySQL() {
 		expr = "JSON_EXTRACT(snapshot, '$.sandboxSnapshot.dockerfile')"
 	}
-	var raws []string
-	if err := r.liveSandboxRuns().Where(expr+" IS NOT NULL").Pluck(expr, &raws).Error; err != nil {
+	var rows []struct {
+		ID         string
+		Dockerfile []byte
+	}
+	if err := r.liveSandboxRuns().Select("id, " + expr + " AS dockerfile").Where(expr + " IS NOT NULL").Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	out := make([]domain.DockerfileDefinition, 0, len(raws))
-	for _, raw := range raws {
-		var dockerfile domain.DockerfileDefinition
-		if err := json.Unmarshal([]byte(raw), &dockerfile); err != nil {
-			return nil, fmt.Errorf("decode frozen Dockerfile: %w", err)
+	out := make([]domain.DockerfileDefinition, 0, len(rows))
+	for _, row := range rows {
+		var d domain.SandboxDockerfile
+		if err := json.Unmarshal(row.Dockerfile, &d); err != nil {
+			return nil, fmt.Errorf("decode frozen Dockerfile for run %q: %w", row.ID, err)
 		}
-		if strings.TrimSpace(dockerfile.Content) != "" {
-			out = append(out, dockerfile)
+		if strings.TrimSpace(d.Content) != "" {
+			out = append(out, domain.DockerfileDefinition{Content: d.Content, Files: d.Files})
 		}
 	}
 	return out, nil

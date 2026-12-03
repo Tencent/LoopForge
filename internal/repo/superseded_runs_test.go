@@ -1,6 +1,9 @@
 package repo
 
 import (
+	"os"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -169,5 +172,70 @@ func TestSandboxDockerfileKeepListsReportReadFailures(t *testing.T) {
 	}
 	if _, err := s.SandboxDockerfiles(); err == nil {
 		t.Fatal("catalog Dockerfile read failure must block image reclamation")
+	}
+}
+
+func TestSandboxDockerfileKeepListsReadOnlyBuildRecipes(t *testing.T) {
+	for _, backend := range []string{"sqlite", "mysql"} {
+		t.Run(backend, func(t *testing.T) {
+			var s *Store
+			var err error
+			if backend == "mysql" {
+				dsn := os.Getenv("AGENTFLOW_TEST_MYSQL_DSN")
+				if dsn == "" {
+					t.Skip("AGENTFLOW_TEST_MYSQL_DSN is not set")
+				}
+				s, err = Open(dsn)
+			} else {
+				s, err = OpenTest()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(s.Close)
+			const content = "FROM scratch\nCOPY entry.txt /entry.txt"
+			const recipe = `{"content":"FROM scratch\nCOPY entry.txt /entry.txt","files":{"entry.txt":"recipe file"},"updatedAt":false}`
+			matchesRecipe := func(d domain.DockerfileDefinition) bool {
+				return d.Content == content && d.Files["entry.txt"] == "recipe file"
+			}
+
+			t.Run("catalog", func(t *testing.T) {
+				row := sandboxRow{ID: "cache-keep-test-profile", Payload: []byte(`{"id":42,"dockerfile":` + recipe + `}`)}
+				if err := s.DB.Create(&row).Error; err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { s.DB.Delete(&row) })
+				got, err := s.SandboxDockerfiles()
+				if err != nil || !slices.ContainsFunc(got, matchesRecipe) {
+					t.Fatalf("catalog missed a readable build recipe: %v", err)
+				}
+
+				if err := s.DB.Model(&row).Update("payload", `{"dockerfile":{"content":42}}`).Error; err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.SandboxDockerfiles(); err == nil || !strings.Contains(err.Error(), row.ID) {
+					t.Fatalf("invalid catalog recipe must block the sweep and identify the row: %v", err)
+				}
+			})
+
+			t.Run("snapshot", func(t *testing.T) {
+				row := runRow{ID: "cache-keep-test-run", Status: "failed", Snapshot: []byte(`{"sandboxSnapshot":{"dockerfile":` + recipe + `}}`)}
+				if err := s.DB.Create(&row).Error; err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { s.DB.Delete(&row) })
+				got, err := s.LiveSandboxDockerfiles()
+				if err != nil || !slices.ContainsFunc(got, matchesRecipe) {
+					t.Fatalf("run snapshot missed a readable build recipe: %v", err)
+				}
+
+				if err := s.DB.Model(&row).Update("snapshot", `{"sandboxSnapshot":{"dockerfile":"null"}}`).Error; err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.LiveSandboxDockerfiles(); err == nil || !strings.Contains(err.Error(), row.ID) {
+					t.Fatalf("invalid frozen recipe must block the sweep and identify the run: %v", err)
+				}
+			})
+		})
 	}
 }

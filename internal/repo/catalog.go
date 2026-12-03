@@ -446,19 +446,27 @@ func (r *CatalogRepo) Sandboxes() []domain.SandboxProfile {
 	return profiles
 }
 
-// SandboxDockerfiles reads the catalog for image reclamation. A read or
-// decode error makes the set incomplete and must prevent deletion.
+// SandboxDockerfiles reads the catalog's build inputs for image reclamation.
+// An unreadable recipe makes the keep set incomplete and must prevent deletion.
 func (r *CatalogRepo) SandboxDockerfiles() ([]domain.DockerfileDefinition, error) {
-	profiles, err := readPayloadList[domain.SandboxProfile](r.DB, "sandboxes", "")
-	if err != nil {
+	var rows []sandboxRow
+	if err := r.DB.Select("id", "payload").Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	profiles = append(profiles, GenericDockerSandbox())
-	dockerfiles := make([]domain.DockerfileDefinition, 0, len(profiles))
-	for _, profile := range profiles {
-		if spec := domain.RunnerSandbox(profile); spec.Dockerfile != nil {
-			dockerfiles = append(dockerfiles, *spec.Dockerfile)
+	dockerfiles := make([]domain.DockerfileDefinition, 0, len(rows)+1)
+	for _, row := range rows {
+		var payload struct {
+			Dockerfile *domain.SandboxDockerfile `json:"dockerfile"`
 		}
+		if err := json.Unmarshal(row.Payload, &payload); err != nil {
+			return nil, fmt.Errorf("decode sandbox %q Dockerfile: %w", row.ID, err)
+		}
+		if d := payload.Dockerfile; d != nil && strings.TrimSpace(d.Content) != "" {
+			dockerfiles = append(dockerfiles, domain.DockerfileDefinition{Content: d.Content, Files: d.Files})
+		}
+	}
+	if fallback := domain.RunnerSandbox(GenericDockerSandbox()).Dockerfile; fallback != nil {
+		dockerfiles = append(dockerfiles, *fallback)
 	}
 	return dockerfiles, nil
 }
