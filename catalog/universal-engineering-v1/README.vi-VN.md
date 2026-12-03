@@ -33,12 +33,16 @@ server được cấp quyền. Trạng thái toàn bộ catalog: draft, chưa ce
 Không import ID canonical vào database production dù thuộc project riêng: ID của
 tài nguyên là duy nhất toàn hệ thống, và archive project không giải phóng ID.
 Dùng Platform/MySQL staging riêng, chỉ lắng nghe loopback, project test không có
-repository, sandbox native riêng và Runner đã xác minh quyền/model. Native Linux
+repository, sandbox riêng và Runner đã xác minh quyền/model. Native Linux
 (bwrap) bind filesystem host ở chế độ chỉ đọc, nên **không phải** ranh giới bảo mật
-cho đọc dữ liệu. Chỉ dùng native trên host/VM test không có dữ liệu production
-ngoài tài khoản provider được phép; đặt workspace ngoài mọi checkout Git và kiểm
-tra quyền đọc trước khi gọi model. Ưu tiên sandbox Docker đã kiểm chứng trên host
-riêng nếu cần cách ly filesystem. Dừng khi agent truy cập ngoài fixture; không
+cho đọc dữ liệu. Không dùng native cho smoke Role có model thật. Dùng Docker không privileged,
+image/CLI đã được duyệt và host staging dùng một lần; CLI test, Platform và
+Runner phải ở cùng host để canary bên ngoài workspace có ý nghĩa (điều kiện
+setup do người vận hành xác minh, không phải host attestation tự động). Preflight
+Engine chạy script trước import catalog và trước từng model node: yêu cầu
+container, host canary không nhìn thấy, không có Docker socket, CapEff bằng 0
+và NoNewPrivs bằng 1. Kiểm tra snapshot Docker, máy chạy và marker của từng
+run; đây là smoke gate, không phải chứng nhận OS sandbox hoặc egress. Dừng khi agent truy cập ngoài fixture; không
 coi prompt cấm thao tác Git là sandbox. Không dùng credential thực trong dữ liệu
 mẫu hoặc lưu token vào trace.
 
@@ -47,7 +51,9 @@ Bài smoke Role opt-in dùng `e2e/api/46-uec-role-model.test.mjs`. Đặt rõ
 riêng, `AGENTFLOW_E2E_UEC_DRAFT=1`, `AGENTFLOW_E2E_UEC_ROLE_MODEL=1`,
 `AGENTFLOW_E2E_MODEL=1`, `AGENTFLOW_E2E_EXECUTOR`,
 `AGENTFLOW_E2E_MODEL_ID` (model cụ thể đã xác minh) và
-`AGENTFLOW_E2E_MODEL_SANDBOX`. Chọn một Role bằng
+`AGENTFLOW_E2E_MODEL_SANDBOX` (ID sandbox Docker riêng project, không privileged),
+và `AGENTFLOW_E2E_UEC_RUNNER_ID` (Runner e2e-local online được chỉ định
+trong project preferences; không dùng auto/platform/cloud pool). Chọn một Role bằng
 `AGENTFLOW_E2E_UEC_ROLE_ONLY` trước khi chạy cả pack, tránh lãng phí quota.
 OpenCode workflow hiện dùng adapter BYOK `agentflow/<model>`; không giả định
 ID free-tier native `opencode/<model>-free` tương thích hoặc miễn phí qua adapter.
