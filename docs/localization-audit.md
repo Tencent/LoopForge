@@ -43,3 +43,27 @@ Use `--fail-on-missing` for curated inputs where all candidates are expected
 to have translations. Parse failures always produce a nonzero exit status.
 Reports default to the ignored `.local/` directory and need not be committed.
 No external translation model or service is required.
+
+## Go backend and model-facing instructions
+
+The standard-library Go scanner complements the frontend inventory. It records
+decoded string literals, physical source locations, AST scope and context,
+original UTF-8 byte offsets, and source-file SHA-256. It includes errors,
+tool descriptions and embedded schemas, prompt fragments, protocol values and
+other string literals; inclusion is not a recommendation to translate a value.
+Comments, tests, symlink files and generated/vendor directories are excluded.
+Source roots are internal, cmd, deploy, web and docs/api.
+
+```sh
+python3 scripts/audit-backend-localization.py --output .local/backend-zh-en.json
+python3 scripts/audit-backend-localization.py --source-locale ru --source-pattern '\p{Cyrillic}' --target-locale fr --output .local/backend-ru-fr.json
+go test ./scripts/i18n-backend-audit
+```
+
+Use Go regular-expression syntax for the backend selector (for example
+`\p{Han}`). Locale labels describe the intended translation, not automatic
+language detection. Parse errors stop the inventory with a nonzero exit code.
+Use the report for agent-assisted review, preserving protocol identifiers,
+format directives, schema structure, security constraints and prompt behavior.
+The scanner makes no runtime changes and neither reads database records nor
+sends text to a translation service.
