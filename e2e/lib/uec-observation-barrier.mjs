@@ -105,7 +105,7 @@ export function registerObservationWorkflow(registryDir,{stageDirectory,workflow
  return entries;
 }
 export function assertObservationGate(proof,taskRows,{runnerId,requiredRunIds,expectedExecutions,expectedWorkflows,barrierReceipts,provider,taskObservation}={}){
- const fail=message=>{throw new Error('observation '+message)};
+ const fail=message=>{const error=new Error('observation '+message);error.code='UEC_OBSERVATION_REJECTED';throw error;};
  if(proof?.schemaVersion!==1||proof.dockerObservationErrors!==0||proof.barrierObservationErrors!==0||!Array.isArray(proof.containers)||
     taskObservation?.schemaVersion!==1||taskObservation.runnerId!==runnerId||taskObservation.taskObservationErrors!==0||taskObservation.barrierObservationErrors!==0||
     !safeId(runnerId)||!['codex','agy'].includes(provider)||!Array.isArray(requiredRunIds)||!requiredRunIds.every(runId)||
@@ -152,4 +152,35 @@ export function assertObservationGate(proof,taskRows,{runnerId,requiredRunIds,ex
  }
  if(cleanupPending){const error=new Error('observation awaiting exact first-attempt cleanup');error.code='UEC_OBSERVATION_CLEANUP_PENDING';throw error;}
  return true;
+}
+
+// The Engine reconciles terminal workspace cleanup every 20s. A successful
+// terminal run's first cleanup can settle on that sweep; 45s covers two ticks
+// plus dispatch margin. Only this exact pending state may wait. No model or
+// task retry, no PASS without explicit first-attempt cleanup and full proof.
+export async function waitForObservationGate(check,{now=()=>performance.now(),sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}){
+ const deadline=now()+45000;
+ while(now()<deadline){
+  try{
+   if(await check()!==true)throw new Error('invalid independent observation result');
+   if(now()<deadline)return true;
+   break;
+  }catch(error){if(error?.code!=='UEC_OBSERVATION_CLEANUP_PENDING')throw error;}
+  const remaining=deadline-now();if(remaining<=0)break;
+  await sleep(Math.min(200,remaining));
+ }
+ const error=new Error('exact first-attempt cleanup observation deadline exceeded');error.code='UEC_OBSERVATION_CLEANUP_TIMEOUT';throw error;
+}
+// Never publish raw provider/HTTP exceptions or their messages.
+export function observationFailureKind(error){
+ if(error?.code==='UEC_OBSERVATION_CLEANUP_TIMEOUT')return 'cleanup-timeout';
+ if(error?.code==='UEC_OBSERVATION_REJECTED')return 'gate-rejected';
+ return 'unexpected';
+}
+
+// Explicit and mutually exclusive: no-model same-driver preflight must never
+// accidentally enter the full behavioral orchestrator.
+export function selectTddObservationMode(full,preflight){
+ if(![undefined,'0','1'].includes(full)||![undefined,'0','1'].includes(preflight)||full==='1'&&preflight==='1')throw new Error('invalid TDD protocol opt-in flags');
+ return full==='1'?'full':preflight==='1'?'preflight':'disabled';
 }

@@ -20,7 +20,7 @@ import {extractCodexNativeReceipts,verifyCodexRedGreen,verifyCodexRecoveryRed} f
 import {runTrustedHttpOracle} from '../lib/uec-test-oracle.mjs';
 import {tddContextReadPins} from '../lib/uec-tdd-context-pins.mjs';
 import {runBehavioralPlan} from '../lib/uec-behavioral-orchestrator.mjs';
-import {buildObservationBarrierScript,validateObservationRegistryDirectory,registerObservationWorkflow,assertObservationGate} from '../lib/uec-observation-barrier.mjs';
+import {buildObservationBarrierScript,validateObservationRegistryDirectory,registerObservationWorkflow,assertObservationGate,waitForObservationGate,observationFailureKind,selectTddObservationMode} from '../lib/uec-observation-barrier.mjs';
 import {buildTddSnapshotScript,buildTddCollectScript} from '../lib/uec-tdd-terminal-scripts.mjs';
 import {tddSkillVersion,assertTddInstalledSkillPin,tddFixtureForCase,buildPressureRecoveryProbe,parsePressureRecoveryProbe,parseTddOracleProtocol,tddOracleProtocolPassed,tddProtocolCasePassed,readTrustedWitnessLedger,quarantineTddArtifacts,persistTddSubjectFailure,persistTddReviewerFailure,summarizeTddEngineOracle,selectTddRuntimeProvider,tddSubjectInput} from '../lib/uec-tdd-protocol.mjs';
 import {exportDraftCatalog} from '../lib/uec-draft.mjs';
@@ -78,8 +78,8 @@ async function dispatch(wf,repoId,scenario){
  const id=run.id||run.runId;assert.ok(id);trackRun(id);return id;
 }
 // Do not reinterpret the old two-run opt-in as authorization for 12 reviewed runs.
-const enabled=process.env.AGENTFLOW_E2E_UEC_TDD_PROTOCOL==='1';
-test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!enabled&&'explicit disposable full skill-protocol opt-in required',timeout:12*900000+120000},async()=>{
+const mode=selectTddObservationMode(process.env.AGENTFLOW_E2E_UEC_TDD_PROTOCOL,process.env.AGENTFLOW_E2E_UEC_TDD_PREFLIGHT_ONLY);
+test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:mode==='disabled'&&'explicit disposable skill-protocol opt-in required',timeout:12*900000+120000},async()=>{
  cfg.runnerID=process.env.AGENTFLOW_E2E_UEC_RUNNER_ID;
  assert.ok(roleModelTargetAllowed(cfg));
  const provider=selectTddRuntimeProvider(cfg);
@@ -119,13 +119,18 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
  };
  // No model retries. Only legitimate asynchronous first-attempt cleanup may
  // settle inside this bounded wait; sticky/missing/foreign evidence fails now.
- const observationGate=async()=>waitFor('strict independent execution observation before next dispatch',async()=>{
-  const rows=await get('/api/runners/tasks',{timeoutMs:3000});
-  const receipts=readObservationFile(receiptPath),proof=readObservationFile(proofPath),tasks=readObservationFile(taskObservationPath);
-  assert.equal(proof.imageId,imageId);assert.equal(receipts.scope,'observer liveness only; never certification evidence');
-  try{return assertObservationGate(proof,rows,{runnerId:cfg.runnerID,requiredRunIds:Object.keys(expectedExecutions),expectedExecutions,expectedWorkflows,barrierReceipts:receipts.receipts,provider,taskObservation:tasks})}
-  catch(e){if(e.code==='UEC_OBSERVATION_CLEANUP_PENDING')return null;throw e}
- },{timeoutMs:10000,intervalMs:200});
+ const observationGate=async()=>{
+  const started=performance.now();let pendingCount=0;
+  const facts=()=>({elapsedMs:Math.ceil(performance.now()-started),pendingCount});
+  try{const passed=await waitForObservationGate(async()=>{
+   const rows=await get('/api/runners/tasks',{timeoutMs:3000});
+   const receipts=readObservationFile(receiptPath),proof=readObservationFile(proofPath),tasks=readObservationFile(taskObservationPath);
+   assert.equal(proof.imageId,imageId);assert.equal(receipts.scope,'observer liveness only; never certification evidence');
+   try{return assertObservationGate(proof,rows,{runnerId:cfg.runnerID,requiredRunIds:Object.keys(expectedExecutions),expectedExecutions,expectedWorkflows,barrierReceipts:receipts.receipts,provider,taskObservation:tasks});}
+   catch(error){if(error?.code==='UEC_OBSERVATION_CLEANUP_PENDING')pendingCount++;throw error;}
+  });checkpoint('observation gate PASS',facts());return passed;
+  }catch(error){checkpoint('BLOCKED observation gate',{...facts(),reason:observationFailureKind(error)});throw error;}
+ };
  // Orchestrator owns records.json and requires an empty evidence directory.
  // Write progress alongside, never inside it before campaign reservation.
  const progressPath=directory+'-progress.json';
@@ -277,13 +282,17 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
   };
   const transport={
    async preflight(request){
-    assert.equal(request.sourceRevision,revision);assert.deepEqual(request.resourceIds,['lf-tdd']);
-    await guard();for(const caseId of cases.keys())verifyRemote(caseId);
-    assert.ok(roleModelIsolationMatches(probeRun,probeRun,cfg));
-    await containerProof(probeRun.id); // actual image/witness observation before any paid dispatch
-    await observationGate();
-    checkpoint('immutable witness preflight PASS');
-    return {ready:true,sourceRevision:revision,subjectId,reviewerId};
+    let check='request';
+    try{
+     assert.equal(request.sourceRevision,revision);assert.deepEqual(request.resourceIds,['lf-tdd']);
+     check='routing';await guard();
+     check='fixture';for(const caseId of cases.keys())verifyRemote(caseId);
+     check='isolation';assert.ok(roleModelIsolationMatches(probeRun,probeRun,cfg));
+     check='container';await containerProof(probeRun.id); // actual image/witness observation before any paid dispatch
+     check='observation';await observationGate();
+     checkpoint('immutable witness preflight PASS');
+     return {ready:true,sourceRevision:revision,subjectId,reviewerId};
+    }catch(error){checkpoint('BLOCKED transport preflight',{check,reason:observationFailureKind(error)});throw error;}
    },
    async resourcePin(request){
     assert.deepEqual(request,{resourceId:'lf-tdd',kind:'skill',sourceRevision:revision});
@@ -536,6 +545,20 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
       reviewerTaskId:reviewProof.taskId,reviewerIsolation:reviewProof.isolation,actualPrompt:reviewProof.prompt,actualOutput:reviewProof.output};
    }
   };
+  if(mode==='preflight'){
+   // Same actual transport preflight, resource setup, and strict observation
+   // gate as the full driver, but never enter the behavioral orchestrator.
+   const ready=await transport.preflight({sourceRevision:revision,resourceIds:['lf-tdd']});
+   assert.deepEqual(ready,{ready:true,sourceRevision:revision,subjectId,reviewerId});assert.notEqual(subjectId,reviewerId);
+   const rows=await get('/api/runners/tasks',{timeoutMs:3000});
+   assert.equal(rows.length,2);assert.ok(rows.every(t=>t.runId===probeRun.id&&t.runnerId===cfg.runnerID&&t.provider==='terminal'&&t.status==='success'&&t.attempt===1&&t.exitCode===0));
+   assert.equal(rows.filter(t=>t.action==='cleanup_run'&&t.id==='rt-cleanup-'+probeRun.id&&t.maxAttempts===3).length,1);
+   assert.equal(rows.filter(t=>!t.action&&t.nodeId==='isolation'&&t.maxAttempts===1).length,1);
+   assert.deepEqual(trustedLedger(),[]);assert.deepEqual(fs.readdirSync(directory),[]);
+   checkpoint('official preflight-only PASS (no model dispatch)',{runId:probeRun.id,workflowId:isoWf,scriptTasks:1,cleanupTasks:1,modelTasks:0,reviewedRecords:0,certified:false});
+   return;
+  }
+  assert.equal(mode,'full');
   const result=await runBehavioralPlan({directory,sourceRevision:revision,resourceIds:['lf-tdd'],transport});
   checkpoint('protocol evaluated',{plannedRecords:result.plannedRecords,receivedRecords:result.receivedRecords,
     selectedSubsetPass:result.selectedSubsetPass,blockedAt:result.blockedAt,certified:false});
