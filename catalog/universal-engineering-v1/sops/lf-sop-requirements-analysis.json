@@ -4,7 +4,7 @@
   "version": 1,
   "revision": 0,
   "status": "draft",
-  "description": "Quy trình dự thảo: dùng đúng vai trò, kiểm chứng sản phẩm bàn giao và phê duyệt của con người; không tự hợp nhất mã hoặc triển khai.",
+  "description": "Mục tiêu: Làm rõ yêu cầu thành acceptance criteria có thể kiểm thử, ưu tiên và truy xuất nguồn quyết định.\nKích hoạt: Khi nhận yêu cầu mơ hồ, thay đổi phạm vi hoặc cần chốt business/technical constraints.\nĐiều kiện đầu vào: Business brief, stakeholder, các giả định, luồng liên quan, constraints, tiêu chí kỳ vọng và điểm chưa thống nhất.\nHoàn thành: Yêu cầu và tiêu chí có ID/trace, luồng thường/ngoại lệ và phạm vi rõ; vấn đề chưa thống nhất được giải quyết hoặc đánh dấu blocked.",
   "sandboxProfileId": "generic-docker",
   "tags": [
     "lf-universal-v1",
@@ -75,7 +75,7 @@
       "id": "accept",
       "name": "Nghiệm thu độc lập",
       "type": "approval",
-      "taskPrompt": "Kiểm tra sản phẩm bàn giao đúng phiên bản mã, phát hiện và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có trở ngại và quyền đúng phạm vi; nếu không, từ chối kèm phát hiện. Không chấp thuận tự động. Kiểm tra sản phẩm bàn giao của lần chạy hiện tại, đối chiếu SHA, không duyệt chỉ vì tệp tồn tại.",
+      "taskPrompt": "Đối chiếu requirement với nguồn và acceptance criteria, testable outcomes, luồng lỗi/negative, priority, out-of-scope và quyết định mở; không phê duyệt yêu cầu mâu thuẫn hoặc cần dữ liệu chưa có. Đọc hiện vật của các bước đã thành công trong lần chạy hiện tại: lf-requirements, lf-product-brief, lf-qa-plan. Đối chiếu nội dung, SHA và attempt hiện tại với tiêu chí; không dùng tệp cũ, bằng chứng giả hoặc chỉ sự tồn tại của tệp để thay thế. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu hiện vật, tiêu chí chưa đạt, quyền chưa rõ hoặc còn blocker, từ chối kèm phát hiện và yêu cầu sửa ở bước đã định, không bỏ qua gate.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "business-analyst",

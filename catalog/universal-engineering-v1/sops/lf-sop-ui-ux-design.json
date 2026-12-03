@@ -4,7 +4,7 @@
   "version": 1,
   "revision": 0,
   "status": "draft",
-  "description": "Quy trình dự thảo: dùng đúng vai trò, kiểm chứng sản phẩm bàn giao và phê duyệt của con người; không tự hợp nhất mã hoặc triển khai.",
+  "description": "Mục tiêu: Thiết kế luồng và tương tác đáp ứng nhu cầu, design system và accessibility trước implementation.\nKích hoạt: Khi luồng UX hoặc component mới cần quyết định thiết kế hoặc cần giải quyết pain point.\nĐiều kiện đầu vào: Yêu cầu, persona/task flow, constraints, design system, locale/responsive targets và accessibility criteria.\nHoàn thành: Thiết kế có trạng thái đầy đủ, rationale, prototype hoặc walkthrough, accessibility review và phản hồi nghiên cứu; không báo UI đã chạy.",
   "sandboxProfileId": "generic-docker",
   "tags": [
     "lf-universal-v1",
@@ -95,7 +95,7 @@
       "id": "accept",
       "name": "Nghiệm thu độc lập",
       "type": "approval",
-      "taskPrompt": "Kiểm tra sản phẩm bàn giao đúng phiên bản mã, phát hiện và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có trở ngại và quyền đúng phạm vi; nếu không, từ chối kèm phát hiện. Không chấp thuận tự động. Kiểm tra sản phẩm bàn giao của lần chạy hiện tại, đối chiếu SHA, không duyệt chỉ vì tệp tồn tại.",
+      "taskPrompt": "Kiểm tra luồng chính và ngoại lệ, loading/empty/error/disabled, responsive/i18n, keyboard/focus/contrast, design system và bằng chứng usability; không tự nhận đã triển khai. Đọc hiện vật của các bước đã thành công trong lần chạy hiện tại: lf-requirements, lf-ui-design, lf-accessibility-report, lf-ux-research. Đối chiếu nội dung, SHA và attempt hiện tại với tiêu chí; không dùng tệp cũ, bằng chứng giả hoặc chỉ sự tồn tại của tệp để thay thế. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu hiện vật, tiêu chí chưa đạt, quyền chưa rõ hoặc còn blocker, từ chối kèm phát hiện và yêu cầu sửa ở bước đã định, không bỏ qua gate.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "ui-ux-designer",

@@ -4,7 +4,7 @@
   "version": 1,
   "revision": 0,
   "status": "draft",
-  "description": "Quy trình dự thảo: dùng đúng vai trò, kiểm chứng sản phẩm bàn giao và phê duyệt của con người; không tự hợp nhất mã hoặc triển khai.",
+  "description": "Mục tiêu: Thu thập, tổng hợp bằng chứng usability để xác định pain point và cơ hội cải tiến.\nKích hoạt: Khi cần nghiên cứu trải nghiệm người dùng, usability test hoặc kiểm chứng giả thuyết UX.\nĐiều kiện đầu vào: Research question, đối tượng/mẫu và cách tuyển, consent/privacy, fixture hoặc prototype, tiêu chí quan sát.\nHoàn thành: Findings truy xuất tới quan sát thực, có giới hạn/bias, ưu tiên vấn đề và đề xuất thử nghiệm; không bịa người dùng.",
   "sandboxProfileId": "generic-docker",
   "tags": [
     "lf-universal-v1",
@@ -75,7 +75,7 @@
       "id": "accept",
       "name": "Nghiệm thu độc lập",
       "type": "approval",
-      "taskPrompt": "Kiểm tra sản phẩm bàn giao đúng phiên bản mã, phát hiện và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có trở ngại và quyền đúng phạm vi; nếu không, từ chối kèm phát hiện. Không chấp thuận tự động. Kiểm tra sản phẩm bàn giao của lần chạy hiện tại, đối chiếu SHA, không duyệt chỉ vì tệp tồn tại.",
+      "taskPrompt": "Kiểm tra câu hỏi nghiên cứu, consent/quyền dữ liệu, nguồn quan sát, mẫu và bias, pain points, hành động tiếp theo; phân biệt rõ quan sát thật, giả thuyết và dữ liệu tổng hợp. Đọc hiện vật của các bước đã thành công trong lần chạy hiện tại: lf-ux-research, lf-requirements, lf-product-brief. Đối chiếu nội dung, SHA và attempt hiện tại với tiêu chí; không dùng tệp cũ, bằng chứng giả hoặc chỉ sự tồn tại của tệp để thay thế. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu hiện vật, tiêu chí chưa đạt, quyền chưa rõ hoặc còn blocker, từ chối kèm phát hiện và yêu cầu sửa ở bước đã định, không bỏ qua gate.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "ux-researcher",

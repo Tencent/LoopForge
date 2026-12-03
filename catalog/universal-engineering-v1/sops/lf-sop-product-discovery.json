@@ -4,7 +4,7 @@
   "version": 1,
   "revision": 0,
   "status": "draft",
-  "description": "Quy trình dự thảo: dùng đúng vai trò, kiểm chứng sản phẩm bàn giao và phê duyệt của con người; không tự hợp nhất mã hoặc triển khai.",
+  "description": "Mục tiêu: Xác minh vấn đề người dùng và cơ hội sản phẩm qua nghiên cứu, tránh nhảy thẳng đến giải pháp.\nKích hoạt: Khi cần đánh giá nhu cầu, giả thuyết, ưu tiên sản phẩm trước PRD hoặc thử nghiệm.\nĐiều kiện đầu vào: Giả thuyết, mục tiêu kinh doanh, nhóm đối tượng, nguồn dữ liệu có quyền sử dụng và phương pháp đánh giá.\nHoàn thành: Có kết luận dựa trên bằng chứng, giới hạn mẫu, hypothesis và thử nghiệm tiếp theo; không bịa dữ liệu người dùng.",
   "sandboxProfileId": "generic-docker",
   "tags": [
     "lf-universal-v1",
@@ -95,7 +95,7 @@
       "id": "accept",
       "name": "Nghiệm thu độc lập",
       "type": "approval",
-      "taskPrompt": "Kiểm tra sản phẩm bàn giao đúng phiên bản mã, phát hiện và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có trở ngại và quyền đúng phạm vi; nếu không, từ chối kèm phát hiện. Không chấp thuận tự động. Kiểm tra sản phẩm bàn giao của lần chạy hiện tại, đối chiếu SHA, không duyệt chỉ vì tệp tồn tại.",
+      "taskPrompt": "Kiểm tra liên kết insight→bằng chứng, phân biệt giả thuyết với quan sát, sample bias, cách bảo vệ riêng tư và quyết định tiếp tục/điều chỉnh/dừng có lý do. Đọc hiện vật của các bước đã thành công trong lần chạy hiện tại: lf-product-brief, lf-ux-research, lf-requirements, lf-critique. Đối chiếu nội dung, SHA và attempt hiện tại với tiêu chí; không dùng tệp cũ, bằng chứng giả hoặc chỉ sự tồn tại của tệp để thay thế. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu hiện vật, tiêu chí chưa đạt, quyền chưa rõ hoặc còn blocker, từ chối kèm phát hiện và yêu cầu sửa ở bước đã định, không bỏ qua gate.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "product-owner",

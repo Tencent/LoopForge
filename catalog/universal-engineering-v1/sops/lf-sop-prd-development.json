@@ -4,7 +4,7 @@
   "version": 1,
   "revision": 0,
   "status": "draft",
-  "description": "Quy trình dự thảo: dùng đúng vai trò, kiểm chứng sản phẩm bàn giao và phê duyệt của con người; không tự hợp nhất mã hoặc triển khai.",
+  "description": "Mục tiêu: Soạn tài liệu yêu cầu sản phẩm có mục tiêu, phạm vi và tiêu chí có thể đo lường.\nKích hoạt: Khi một ý tưởng đã có owner và cần thống nhất yêu cầu trước lập kế hoạch kỹ thuật.\nĐiều kiện đầu vào: Business objective, đối tượng sử dụng, bằng chứng nhu cầu, constraints, KPI dự kiến và các quyết định đang mở.\nHoàn thành: PRD gồm problem/outcome, use case, scope/out-of-scope, KPI/acceptance và rủi ro; giả định chưa xác minh được gắn nhãn.",
   "sandboxProfileId": "generic-docker",
   "tags": [
     "lf-universal-v1",
@@ -95,7 +95,7 @@
       "id": "accept",
       "name": "Nghiệm thu độc lập",
       "type": "approval",
-      "taskPrompt": "Kiểm tra sản phẩm bàn giao đúng phiên bản mã, phát hiện và bằng chứng thực tế. Chỉ chấp thuận khi tiêu chí đạt, không có trở ngại và quyền đúng phạm vi; nếu không, từ chối kèm phát hiện. Không chấp thuận tự động. Kiểm tra sản phẩm bàn giao của lần chạy hiện tại, đối chiếu SHA, không duyệt chỉ vì tệp tồn tại.",
+      "taskPrompt": "Đối chiếu problem, đối tượng, outcome/KPI, scope, use case, tiêu chí đo và giả định với bằng chứng đầu vào; phản biện các yêu cầu mâu thuẫn/mơ hồ và nêu quyết định còn mở. Đọc hiện vật của các bước đã thành công trong lần chạy hiện tại: lf-product-brief, lf-requirements, lf-documentation, lf-critique. Đối chiếu nội dung, SHA và attempt hiện tại với tiêu chí; không dùng tệp cũ, bằng chứng giả hoặc chỉ sự tồn tại của tệp để thay thế. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu hiện vật, tiêu chí chưa đạt, quyền chưa rõ hoặc còn blocker, từ chối kèm phát hiện và yêu cầu sửa ở bước đã định, không bỏ qua gate.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "product-owner",
