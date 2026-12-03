@@ -283,9 +283,10 @@ func validateNode(workflowID string, n domain.WorkflowNode) error {
 
 // ValidateWorkflowEdgeGraph reports the structural problems run preparation
 // rejects: edges that reference unknown node ids and, via Kahn's topological
-// sort, any cycle among the nodes. Saving and publishing call it so a LOOP
-// that can never start is refused where the author can still see the canvas,
-// instead of failing every run and every requirement dispatch later.
+// sort, any cycle among the nodes. Saving, restoring a revision, publishing
+// and cloning call it so a LOOP that can never start is refused where the
+// author can still see the canvas, instead of failing every run and every
+// requirement dispatch later.
 func ValidateWorkflowEdgeGraph(wf domain.WorkflowDefinition) error {
 	ids := map[string]bool{}
 	for _, n := range wf.Nodes {

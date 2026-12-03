@@ -1064,7 +1064,15 @@ func (r *CatalogRepo) Revisions(kind, entityID string) []domain.DefinitionRevisi
 		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
 			return out[i].CreatedAt.After(out[j].CreatedAt)
 		}
-		// Saves within the same instant keep the newer snapshot first.
+		// Saves within the same instant keep the newer snapshot first. Compare
+		// the parsed counters, not the ID string: IDs are not zero-padded, so
+		// "...-1-9-<nanos>" sorts above "...-1-10-<nanos>" and would invert them.
+		if out[i].Version != out[j].Version {
+			return out[i].Version > out[j].Version
+		}
+		if out[i].Revision != out[j].Revision {
+			return out[i].Revision > out[j].Revision
+		}
 		return out[i].ID > out[j].ID
 	})
 	return out

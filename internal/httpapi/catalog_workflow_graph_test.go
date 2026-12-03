@@ -127,3 +127,77 @@ func TestRevisionsOrderNewestFirstWithinTheSameInstant(t *testing.T) {
 		}
 	}
 }
+
+// A cyclic LOOP stored before the save-time check (old data, or a copy made by
+// an older build) must not be published or copied: both would keep handing out
+// a graph whose every run fails at preparation.
+func TestWorkflowPublishAndCloneRejectStoredGraphThatCannotRun(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	if err := f.s.PutProject(domain.Project{ID: "cvb-pub", Key: "CPU", Name: "Pub", OwnerID: f.user.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.PutSandbox(domain.SandboxProfile{ID: "cvb-pub-box", Name: "Box", ProjectID: "cvb-pub", Driver: "bwrap"}); err != nil {
+		t.Fatal(err)
+	}
+	node := func(id string) map[string]any {
+		return map[string]any{"id": id, "name": id, "type": "script", "scriptLanguage": "shell", "script": "echo " + id, "maxAttempts": 1, "position": map[string]int{"x": 100, "y": 100}}
+	}
+	flow := func(id string, edges []any) map[string]any {
+		return map[string]any{"id": id, "name": id, "projectId": "cvb-pub", "sandboxProfileId": "cvb-pub-box", "revision": 0,
+			"nodes": []any{node("a"), node("b")}, "edges": edges}
+	}
+	cycle := []any{
+		map[string]any{"id": "e0", "source": "a", "target": "b", "when": "success"},
+		map[string]any{"id": "e1", "source": "b", "target": "a", "when": "success"},
+	}
+	if rec := cvBRequest(t, f, http.MethodPut, "/api/workflows", flow("cvb-pub-cycle", cycle), true); rec.Code != http.StatusBadRequest {
+		t.Fatalf("cyclic save = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	// Seed the cyclic states straight into the store, as an older build allowed.
+	seed := func(id string, edges []domain.WorkflowEdge) {
+		t.Helper()
+		v, _ := f.s.Workflow(id)
+		v.ID, v.Name, v.ProjectID, v.SandboxProfileID, v.Status = id, id, "cvb-pub", "cvb-pub-box", "draft"
+		v.Nodes = []domain.WorkflowNode{
+			{ID: "a", Name: "a", Type: "script", ScriptLanguage: "shell", Script: "echo a", MaxAttempts: 1},
+			{ID: "b", Name: "b", Type: "script", ScriptLanguage: "shell", Script: "echo b", MaxAttempts: 1},
+		}
+		v.Edges = edges
+		if err := f.s.PutWorkflow(v); err != nil {
+			t.Fatalf("seed %s: %v", id, err)
+		}
+	}
+	seed("cvb-pub-cycle", []domain.WorkflowEdge{
+		{ID: "e0", Source: "a", Target: "b", When: "success"},
+		{ID: "e1", Source: "b", Target: "a", When: "success"},
+	})
+	seed("cvb-pub-ok", []domain.WorkflowEdge{{ID: "e0", Source: "a", Target: "b", When: "success"}})
+
+	before, _ := f.s.Workflow("cvb-pub-cycle")
+	rec := cvBRequest(t, f, http.MethodPost, "/api/workflows/cvb-pub-cycle/publish", nil, true)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "workflow must be a DAG") {
+		t.Errorf("publish cyclic = %d: %s, want 400 containing \"workflow must be a DAG\"", rec.Code, rec.Body.String())
+	}
+	if after, _ := f.s.Workflow("cvb-pub-cycle"); after.Status != before.Status || after.PublishedRevision != before.PublishedRevision || after.Revision != before.Revision {
+		t.Errorf("rejected publish changed the workflow: %+v -> %+v", before.Status, after.Status)
+	}
+
+	rec = cvBRequest(t, f, http.MethodPost, "/api/workflows/cvb-pub-cycle/clone", map[string]any{"id": "cvb-pub-cycle-copy", "name": "Copy", "projectId": "cvb-pub"}, true)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "workflow must be a DAG") {
+		t.Errorf("clone cyclic = %d: %s, want 400 containing \"workflow must be a DAG\"", rec.Code, rec.Body.String())
+	}
+	if _, stored := f.s.Workflow("cvb-pub-cycle-copy"); stored {
+		t.Error("clone stored a copy of the cyclic workflow")
+	}
+
+	// An acyclic LOOP still saves, publishes and clones.
+	if rec := cvBRequest(t, f, http.MethodPut, "/api/workflows", flow("cvb-pub-plain", []any{map[string]any{"id": "e0", "source": "a", "target": "b", "when": "success"}}), true); rec.Code != http.StatusOK {
+		t.Fatalf("acyclic save = %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := cvBRequest(t, f, http.MethodPost, "/api/workflows/cvb-pub-ok/publish", nil, true); rec.Code != http.StatusOK {
+		t.Errorf("publish acyclic = %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := cvBRequest(t, f, http.MethodPost, "/api/workflows/cvb-pub-ok/clone", map[string]any{"id": "cvb-pub-ok-copy", "name": "Copy", "projectId": "cvb-pub"}, true); rec.Code != http.StatusCreated {
+		t.Errorf("clone acyclic = %d: %s", rec.Code, rec.Body.String())
+	}
+}
