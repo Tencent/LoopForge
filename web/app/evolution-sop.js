@@ -169,30 +169,30 @@ function evoSOPBudgetDialogHTML() {
     <form method="dialog" id="evoBudgetForm" class="evo-sop-dialog-card">
       <header class="evo-sop-dialog-head">
         <div class="evo-sop-dialog-title-wrap">
-          <h2 id="evoBudgetTitle">项目 RSI Token 预算</h2>
-          <p>自动批次优化、自动轨迹检测与自动反思修正触发前均会预检预算；填 0 表示不限制。</p>
+          <h2 id="evoBudgetTitle">${lfT("项目 RSI Token 预算","Project RSI token budget","Ngân sách token RSI của dự án")}</h2>
+          <p>${lfT("自动批次优化、自动轨迹检测与自动反思修正触发前均会预检预算；填 0 表示不限制。","Budget is checked before automatic batch optimization, trajectory detection, and reflection corrections; enter 0 for unlimited.","Ngân sách được kiểm tra trước khi tự động tối ưu theo lô, phát hiện quỹ đạo và sửa đổi qua phản tư; nhập 0 để không giới hạn.")}</p>
         </div>
-        <button type="button" class="evo-sop-dialog-close" data-evo-budget-close aria-label="关闭弹窗">
+        <button type="button" class="evo-sop-dialog-close" data-evo-budget-close aria-label="${lfT("关闭弹窗","Close dialog","Đóng hộp thoại")}">
           <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
         </button>
       </header>
       <div class="evo-sop-batch-editor">
-        <label for="evoBudgetDaily">每日 Token 上限</label>
+        <label for="evoBudgetDaily">${lfT("每日 Token 上限","Daily token limit","Giới hạn token mỗi ngày")}</label>
         <div class="evo-sop-batch-custom-row">
-          <input id="evoBudgetDaily" type="number" class="kb-input" min="0" step="1" value="0" aria-label="每日 Token 上限">
-          <span id="evoBudgetDailyUsed">今日已用 0</span>
+          <input id="evoBudgetDaily" type="number" class="kb-input" min="0" step="1" value="0" aria-label="${lfT("每日 Token 上限","Daily token limit","Giới hạn token mỗi ngày")}">
+          <span id="evoBudgetDailyUsed">${lfT("今日已用 0","Used today: 0","Hôm nay đã dùng 0")}</span>
         </div>
       </div>
       <div class="evo-sop-batch-editor">
-        <label for="evoBudgetMonthly">每月 Token 上限</label>
+        <label for="evoBudgetMonthly">${lfT("每月 Token 上限","Monthly token limit","Giới hạn token mỗi tháng")}</label>
         <div class="evo-sop-batch-custom-row">
-          <input id="evoBudgetMonthly" type="number" class="kb-input" min="0" step="1" value="0" aria-label="每月 Token 上限">
-          <span id="evoBudgetMonthlyUsed">本月已用 0</span>
+          <input id="evoBudgetMonthly" type="number" class="kb-input" min="0" step="1" value="0" aria-label="${lfT("每月 Token 上限","Monthly token limit","Giới hạn token mỗi tháng")}">
+          <span id="evoBudgetMonthlyUsed">${lfT("本月已用 0","Used this month: 0","Tháng này đã dùng 0")}</span>
         </div>
       </div>
       <footer class="evo-sop-dialog-foot">
-        <button type="button" class="kb-btn quiet" data-evo-budget-close>取消</button>
-        <button type="submit" class="kb-btn primary" id="evoBudgetSave">保存预算</button>
+        <button type="button" class="kb-btn quiet" data-evo-budget-close>${lfT("取消","Cancel","Hủy")}</button>
+        <button type="submit" class="kb-btn primary" id="evoBudgetSave">${lfT("保存预算","Save budget","Lưu ngân sách")}</button>
       </footer>
     </form>
   </dialog>`;
@@ -204,8 +204,8 @@ function evoSOPOpenBudgetDialog() {
   const b = evo.overview?.budget || {};
   $('#evoBudgetDaily').value = String(Number(b.dailyTokenLimit) || 0);
   $('#evoBudgetMonthly').value = String(Number(b.monthlyTokenLimit) || 0);
-  $('#evoBudgetDailyUsed').textContent = `今日已用 ${evoSOPFormatUsedTokens(b.dailyUsedTokens)}`;
-  $('#evoBudgetMonthlyUsed').textContent = `本月已用 ${evoSOPFormatUsedTokens(b.monthlyUsedTokens)}`;
+  $('#evoBudgetDailyUsed').textContent = lfT(`今日已用 ${evoSOPFormatUsedTokens(b.dailyUsedTokens)}`,`Used today: ${evoSOPFormatUsedTokens(b.dailyUsedTokens)}`,`Hôm nay đã dùng ${evoSOPFormatUsedTokens(b.dailyUsedTokens)}`);
+  $('#evoBudgetMonthlyUsed').textContent = lfT(`本月已用 ${evoSOPFormatUsedTokens(b.monthlyUsedTokens)}`,`Used this month: ${evoSOPFormatUsedTokens(b.monthlyUsedTokens)}`,`Tháng này đã dùng ${evoSOPFormatUsedTokens(b.monthlyUsedTokens)}`);
   if (typeof dlg.showModal === 'function') dlg.showModal();
   else dlg.setAttribute('open', '');
 }
@@ -393,40 +393,40 @@ function evoSOPPrefDialogHTML() {
     <form method="dialog" id="evoSopPrefForm" class="evo-sop-dialog-card">
       <header class="evo-sop-dialog-head">
         <div class="evo-sop-dialog-title-wrap">
-          <h2 id="evoSopPrefTitle">进化偏好与优先级</h2>
-          <p id="evoSopPrefSub">按优先级从高到低生效：冲突时优先保障 P1 主目标，支持拖拽或点 ↑↓ 调序。</p>
+          <h2 id="evoSopPrefTitle" data-i18n-data>${lfT("进化偏好与优先级","Evolution preferences and priorities","Tùy chọn và ưu tiên cải tiến")}</h2>
+          <p id="evoSopPrefSub">${lfT("按优先级从高到低生效：冲突时优先保障 P1 主目标，支持拖拽或点 ↑↓ 调序。","Higher priorities take precedence; P1 wins conflicts. Drag or use ↑↓ to reorder.","Áp dụng từ mức ưu tiên cao xuống thấp; khi xung đột, ưu tiên mục tiêu chính P1. Kéo thả hoặc dùng ↑↓ để đổi thứ tự.")}</p>
         </div>
-        <button type="button" class="evo-sop-dialog-close" data-evo-sop-pref-close aria-label="关闭弹窗">
+        <button type="button" class="evo-sop-dialog-close" data-evo-sop-pref-close aria-label="${lfT("关闭弹窗","Close dialog","Đóng hộp thoại")}">
           <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
         </button>
       </header>
       <div class="evo-sop-pref-presets-row">
-        <span class="evo-sop-pref-presets-label">快捷预设</span>
-        <div class="evo-sop-pref-presets" id="evoSopPrefPresets" role="group" aria-label="优化优先级预设"></div>
+        <span class="evo-sop-pref-presets-label">${lfT("快捷预设","Quick presets","Preset nhanh")}</span>
+        <div class="evo-sop-pref-presets" id="evoSopPrefPresets" role="group" aria-label="${lfT("优化优先级预设","Optimization priority presets","Preset ưu tiên tối ưu")}"></div>
       </div>
       <div class="evo-sop-pref-list" id="evoSopPrefOptions"></div>
       <div class="evo-sop-batch-editor">
-        <label for="evoSopBatchCustom">每轮汇总运行次数</label>
+        <label for="evoSopBatchCustom">${lfT("每轮汇总运行次数","Runs per summary batch","Số lượt chạy mỗi đợt tổng hợp")}</label>
         <div class="evo-sop-batch-presets" id="evoSopBatchPresets"></div>
         <div class="evo-sop-batch-custom-row">
-          <input id="evoSopBatchCustom" type="number" class="kb-input" min="1" max="100" step="1" value="10" aria-label="自定义每轮运行次数">
-          <span>次运行后汇总数据并触发优化判断（1–100）</span>
+          <input id="evoSopBatchCustom" type="number" class="kb-input" min="1" max="100" step="1" value="10" aria-label="${lfT("自定义每轮运行次数","Custom runs per batch","Số lượt chạy mỗi đợt tùy chỉnh")}">
+          <span>${lfT("次运行后汇总数据并触发优化判断（1–100）","runs before aggregating data and evaluating optimization (1–100)","lượt chạy trước khi tổng hợp dữ liệu và đánh giá tối ưu (1–100)")}</span>
         </div>
       </div>
       <div class="evo-sop-batch-editor">
         <div class="evo-sop-model-head">
-          <label>分析与优化模型</label>
-          <div class="evo-sop-seg" role="group" aria-label="模型选择方式">
-            <button type="button" data-evo-sop-model-mode="default" aria-pressed="true">跟随默认</button>
-            <button type="button" data-evo-sop-model-mode="custom" aria-pressed="false">单独指定</button>
+          <label>${lfT("分析与优化模型","Analysis and optimization model","Mô hình phân tích và tối ưu")}</label>
+          <div class="evo-sop-seg" role="group" aria-label="${lfT("模型选择方式","Model selection mode","Cách chọn mô hình")}">
+            <button type="button" data-evo-sop-model-mode="default" aria-pressed="true">${lfT("跟随默认","Use default","Dùng mặc định")}</button>
+            <button type="button" data-evo-sop-model-mode="custom" aria-pressed="false">${lfT("单独指定","Choose separately","Chọn riêng")}</button>
           </div>
         </div>
-        <p class="evo-sop-model-hint" id="evoSopModelDefaultHint">使用项目/个人默认模型进行分析与优化。</p>
+        <p class="evo-sop-model-hint" id="evoSopModelDefaultHint">${lfT("使用项目/个人默认模型进行分析与优化。","Use the project/personal default model for analysis and optimization.","Dùng mô hình mặc định của dự án/cá nhân để phân tích và tối ưu.")}</p>
         <div id="evoSopModelPickerHost" class="evo-sop-model-picker" hidden></div>
       </div>
       <footer class="evo-sop-dialog-foot">
-        <button type="button" class="kb-btn quiet" data-evo-sop-pref-close>取消</button>
-        <button type="submit" class="kb-btn primary" id="evoSopPrefSave">保存设置</button>
+        <button type="button" class="kb-btn quiet" data-evo-sop-pref-close>${lfT("取消","Cancel","Hủy")}</button>
+        <button type="submit" class="kb-btn primary" id="evoSopPrefSave">${lfT("保存设置","Save settings","Lưu cài đặt")}</button>
       </footer>
     </form>
   </dialog>`;
@@ -450,7 +450,7 @@ function evoSOPRenderPrefOptions() {
     presetsHost.innerHTML = EVO_SOP_PREF_PRESETS.map(pr => {
       const active = evoSOPPrefPresetMatches(pr.prefs, selected);
       const chain = pr.prefs.map(k => evoSOPCopy(EVO_SOP_PREF_MAP[k]?.short || k)).join(' › ');
-      return `<button type="button" class="evo-sop-pref-preset" data-evo-sop-pref-preset="${pr.id}" aria-pressed="${active}" title="${escapeHTML(chain)}">${escapeHTML(pr.label)} <small>${escapeHTML(chain)}</small></button>`;
+      return `<button type="button" class="evo-sop-pref-preset" data-evo-sop-pref-preset="${pr.id}" aria-pressed="${active}" title="${escapeHTML(chain)}">${escapeHTML(evoSOPCopy(pr.label))} <small>${escapeHTML(chain)}</small></button>`;
     }).join('');
   }
 
@@ -459,25 +459,25 @@ function evoSOPRenderPrefOptions() {
         const p = EVO_SOP_PREF_MAP[key];
         const isP1 = idx === 0;
         return `<div class="evo-sop-pref-option is-checked${isP1 ? ' is-p1' : ''}" data-pref-key="${p.key}" draggable="true">
-          <span class="evo-sop-pref-grip" title="拖拽调整优先级" aria-hidden="true">⋮⋮</span>
+          <span class="evo-sop-pref-grip" title="${lfT("拖拽调整优先级","Drag to reorder priorities","Kéo để đổi thứ tự ưu tiên")}" aria-hidden="true">⋮⋮</span>
           <label class="evo-sop-pref-check">
             <input type="checkbox" value="${p.key}" checked>
-            <span class="evo-sop-rank${isP1 ? ' is-p1' : ''}">${isP1 ? 'P1 主目标' : `P${idx + 1}`}</span>
-            <span class="evo-sop-pref-copy"><b>${escapeHTML(p.label)}</b><small>${escapeHTML(p.desc)}</small></span>
+            <span class="evo-sop-rank${isP1 ? ' is-p1' : ''}">${isP1 ? lfT("P1 主目标","P1 primary goal","Mục tiêu chính P1") : `P${idx + 1}`}</span>
+            <span class="evo-sop-pref-copy"><b>${escapeHTML(evoSOPCopy(p.label))}</b><small>${escapeHTML(evoSOPCopy(p.desc))}</small></span>
           </label>
           <span class="evo-sop-pref-order">
-            <button type="button" class="evo-sop-order-btn" data-evo-sop-pref-move="up" data-pref-key="${p.key}" title="上移优先级" aria-label="提高 ${escapeHTML(p.label)} 优先级"${idx === 0 ? ' disabled' : ''}>↑</button>
-            <button type="button" class="evo-sop-order-btn" data-evo-sop-pref-move="down" data-pref-key="${p.key}" title="下移优先级" aria-label="降低 ${escapeHTML(p.label)} 优先级"${idx === selected.length - 1 ? ' disabled' : ''}>↓</button>
+            <button type="button" class="evo-sop-order-btn" data-evo-sop-pref-move="up" data-pref-key="${p.key}" title="${lfT("上移优先级","Move priority up","Tăng mức ưu tiên")}" aria-label="${escapeHTML(lfT(`提高 ${p.label} 优先级`,`Increase priority of ${evoSOPCopy(p.label)}`,`Tăng mức ưu tiên của ${evoSOPCopy(p.label)}`))}"${idx === 0 ? ' disabled' : ''}>↑</button>
+            <button type="button" class="evo-sop-order-btn" data-evo-sop-pref-move="down" data-pref-key="${p.key}" title="${lfT("下移优先级","Move priority down","Giảm mức ưu tiên")}" aria-label="${escapeHTML(lfT(`降低 ${p.label} 优先级`,`Decrease priority of ${evoSOPCopy(p.label)}`,`Giảm mức ưu tiên của ${evoSOPCopy(p.label)}`))}"${idx === selected.length - 1 ? ' disabled' : ''}>↓</button>
           </span>
         </div>`;
       }).join('')
-    : '<div class="evo-sop-pref-empty">请至少勾选一项作为 P1 主目标</div>';
+    : `<div class="evo-sop-pref-empty">${lfT("请至少勾选一项作为 P1 主目标","Select at least one primary P1 goal","Chọn ít nhất một mục làm mục tiêu chính P1")}</div>`;
 
   const unselectedHTML = unselected.length
-    ? `<div class="evo-sop-pref-divider">未启用（勾选后追加为下一优先级）</div>${unselected.map(p => `<div class="evo-sop-pref-option is-unselected" data-pref-key="${p.key}">
+    ? `<div class="evo-sop-pref-divider">${lfT("未启用（勾选后追加为下一优先级）","Disabled (select to append as the next priority)","Đã tắt (chọn để thêm vào mức ưu tiên tiếp theo)")}</div>${unselected.map(p => `<div class="evo-sop-pref-option is-unselected" data-pref-key="${p.key}">
         <label class="evo-sop-pref-check">
           <input type="checkbox" value="${p.key}">
-          <span class="evo-sop-pref-copy"><b>${escapeHTML(p.label)}</b><small>${escapeHTML(p.desc)}</small></span>
+          <span class="evo-sop-pref-copy"><b>${escapeHTML(evoSOPCopy(p.label))}</b><small>${escapeHTML(evoSOPCopy(p.desc))}</small></span>
         </label>
       </div>`).join('')}`
     : '';
@@ -570,15 +570,15 @@ function evoSOPOpenPrefDialog(workflowId) {
     model: hasCustomModel ? s.model : '',
     modelMode: hasCustomModel ? 'custom' : 'default',
   };
-  $('#evoSopPrefTitle').textContent = `${s.workflowName || s.workflowId} · 优化优先级`;
+  $('#evoSopPrefTitle').textContent = lfT(`${s.workflowName || s.workflowId} · 优化优先级`,`${s.workflowName || s.workflowId} · Optimization priorities`,`${s.workflowName || s.workflowId} · Ưu tiên tối ưu`);
   evoSOPRenderPrefOptions();
   const presets = $('#evoSopBatchPresets');
-  presets.innerHTML = EVO_SOP_BATCH_PRESETS.map(n => `<button type="button" class="evo-sop-preset-btn" data-evo-sop-preset="${n}" aria-pressed="${evoSOPState.prefTarget.batchSize === n}">每 ${n} 次</button>`).join('');
+  presets.innerHTML = EVO_SOP_BATCH_PRESETS.map(n => `<button type="button" class="evo-sop-preset-btn" data-evo-sop-preset="${n}" aria-pressed="${evoSOPState.prefTarget.batchSize === n}">${lfT(`每 ${n} 次`,`Every ${n} runs`,`Mỗi ${n} lượt`)}</button>`).join('');
   $('#evoSopBatchCustom').value = String(evoSOPState.prefTarget.batchSize);
   const host = $('#evoSopModelPickerHost');
   if (host) { delete host.dataset.bound; host.modelPickerReady = null; host.innerHTML = ''; }
   const hint = $('#evoSopModelDefaultHint');
-  if (hint) hint.textContent = projectModel ? `跟随默认模型（当前：${projectModel}）。` : '跟随项目/个人默认模型进行分析与优化。';
+  if (hint) hint.textContent = projectModel ? lfT(`跟随默认模型（当前：${projectModel}）。`,`Use the default model (current: ${projectModel}).`,`Dùng mô hình mặc định (hiện tại: ${projectModel}).`) : lfT("跟随项目/个人默认模型进行分析与优化。","Use the project/personal default model for analysis and optimization.","Dùng mô hình mặc định của dự án/cá nhân để phân tích và tối ưu.");
   evoSOPSyncPrefModelUI(evoSOPState.prefTarget.modelMode, evoSOPState.prefTarget.model);
   if (typeof dlg.showModal === 'function') dlg.showModal();
   else dlg.setAttribute('open', '');
@@ -736,36 +736,36 @@ function evoSOPAssertDialogHTML() {
     <form method="dialog" id="evoSopAssertForm" class="evo-sop-dialog-card">
       <header class="evo-sop-dialog-head">
         <div class="evo-sop-dialog-title-wrap">
-          <h2 id="evoSopAssertTitle">结果验收（一句话配置）</h2>
-          <p>默认可不配；配置后用于硬门槛拦截错误产物，并解锁自动发布。</p>
+          <h2 id="evoSopAssertTitle">${lfT("结果验收（一句话配置）","Result acceptance (one-sentence setup)","Nghiệm thu kết quả (cấu hình bằng một câu)")}</h2>
+          <p>${lfT("默认可不配；配置后用于硬门槛拦截错误产物，并解锁自动发布。","Optional by default. Rules block incorrect artifacts at hard gates and unlock automatic publishing.","Không bắt buộc. Quy tắc dùng gate bắt buộc để chặn sản phẩm đầu ra sai và mở khóa phát hành tự động.")}</p>
         </div>
-        <button type="button" class="evo-sop-dialog-close" data-evo-sop-assert-close aria-label="关闭弹窗">
+        <button type="button" class="evo-sop-dialog-close" data-evo-sop-assert-close aria-label="${lfT("关闭弹窗","Close dialog","Đóng hộp thoại")}">
           <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
         </button>
       </header>
       <div class="evo-sop-assert-gen">
         <div class="evo-sop-assert-gen-row">
-          <input id="evoSopAssertPrompt" type="text" class="kb-input" placeholder="一句话说明什么算做对，例如：必须生成 triage.json，route 只能是 logistics 或 refund" aria-label="一句话结果验收描述">
-          <button type="button" class="kb-btn primary small" id="evoSopAssertGenBtn" data-evo-sop-assert-gen>生成</button>
+          <input id="evoSopAssertPrompt" type="text" class="kb-input" placeholder="${lfT("一句话说明什么算做对，例如：必须生成 triage.json，route 只能是 logistics 或 refund","Describe correctness in one sentence, e.g. generate triage.json; route must be logistics or refund","Mô tả kết quả đúng bằng một câu, ví dụ: phải tạo triage.json; route chỉ có thể là logistics hoặc refund")}" aria-label="${lfT("一句话结果验收描述","One-sentence acceptance criteria","Mô tả tiêu chí nghiệm thu bằng một câu")}">
+          <button type="button" class="kb-btn primary small" id="evoSopAssertGenBtn" data-evo-sop-assert-gen>${lfT("生成","Generate","Tạo")}</button>
         </div>
         <div class="evo-sop-assert-chips">
-          ${EVO_SOP_ASSERT_EXAMPLES.map(ex => `<button type="button" class="evo-sop-assert-chip" data-evo-sop-assert-example="${escapeHTML(ex.text)}">+ ${escapeHTML(ex.label)}</button>`).join('')}
+          ${EVO_SOP_ASSERT_EXAMPLES.map(ex => `<button type="button" class="evo-sop-assert-chip" data-evo-sop-assert-example="${escapeHTML(ex.text)}">+ ${escapeHTML(evoSOPCopy(ex.label))}</button>`).join('')}
         </div>
         <div id="evoSopAssertError" class="evo-sop-assert-error" hidden role="alert"></div>
       </div>
       <div id="evoSopAssertCandidates" class="evo-sop-assert-candidates" hidden></div>
       <div class="evo-sop-assert-list-wrap">
         <div class="evo-sop-assert-list-head">
-          <span>已添加规则 <b id="evoSopAssertCount">0</b></span>
-          <button type="button" class="evo-sop-link-btn" id="evoSopAssertSuggestBtn" data-evo-sop-assert-suggest>从历史产物猜几条</button>
+          <span>${lfT("已添加规则","Added rules","Quy tắc đã thêm")} <b id="evoSopAssertCount">0</b></span>
+          <button type="button" class="evo-sop-link-btn" id="evoSopAssertSuggestBtn" data-evo-sop-assert-suggest>${lfT("从历史产物猜几条","Suggest from historical artifacts","Gợi ý từ sản phẩm đầu ra trước đây")}</button>
         </div>
         <div id="evoSopAssertList" class="evo-sop-assert-list"></div>
       </div>
       <footer class="evo-sop-dialog-foot evo-sop-assert-foot">
         <span id="evoSopAssertFootStatus" class="evo-sop-assert-status"></span>
         <div class="evo-sop-assert-foot-actions">
-          <button type="button" class="kb-btn quiet" data-evo-sop-assert-close>取消</button>
-          <button type="submit" class="kb-btn primary" id="evoSopAssertSave">保存生效</button>
+          <button type="button" class="kb-btn quiet" data-evo-sop-assert-close>${lfT("取消","Cancel","Hủy")}</button>
+          <button type="submit" class="kb-btn primary" id="evoSopAssertSave">${lfT("保存生效","Save and apply","Lưu và áp dụng")}</button>
         </div>
       </footer>
     </form>
@@ -783,7 +783,7 @@ function evoSOPRenderAssertDialogBody() {
   const genBtn = $('#evoSopAssertGenBtn');
   if (genBtn) {
     genBtn.disabled = !!t.busy;
-    genBtn.textContent = t.busy ? '生成中…' : '生成';
+    genBtn.textContent = t.busy ? lfT("生成中…","Generating…","Đang tạo…") : lfT("生成","Generate","Tạo");
   }
   const candEl = $('#evoSopAssertCandidates');
   if (candEl) {
@@ -791,21 +791,21 @@ function evoSOPRenderAssertDialogBody() {
     candEl.hidden = !cands.length;
     candEl.innerHTML = cands.map((c, idx) => {
       const a = c.assertion || {};
-      const kindLbl = EVO_SOP_ASSERT_KIND_LABELS[a.kind] || a.kind || '规则';
+      const kindLbl = EVO_SOP_ASSERT_KIND_LABELS[a.kind] || a.kind || lfT("规则","Rule","Quy tắc");
       const tested = Number(c.testedRuns) || 0;
       const passed = Number(c.passedRuns) || 0;
       const btTone = tested === 0 ? '' : (c.allPassed ? 'ok' : 'warn');
-      const btText = tested === 0 ? '暂无历史样本' : `历史回测 ${passed}/${tested} ${c.allPassed ? '✓' : '⚠'}`;
+      const btText = tested === 0 ? lfT("暂无历史样本","No historical samples","Chưa có mẫu lịch sử") : lfT(`历史回测 ${passed}/${tested} ${c.allPassed ? '✓' : '⚠'}`,`Backtest ${passed}/${tested} ${c.allPassed ? '✓' : '⚠'}`,`Kiểm thử lịch sử ${passed}/${tested} ${c.allPassed ? '✓' : '⚠'}`);
       return `<div class="evo-sop-assert-cand${tested > 0 && !c.allPassed ? ' is-warn' : ''}">
         <div class="evo-sop-assert-cand-top">
-          <div class="evo-sop-assert-cand-title">${kbBadge(escapeHTML(kindLbl), 'info')}<b>${escapeHTML(a.name || '')}</b></div>
+          <div class="evo-sop-assert-cand-title">${kbBadge(escapeHTML(evoSOPCopy(kindLbl)), 'info')}<b data-i18n-data>${escapeHTML(a.name || '')}</b></div>
           ${kbBadge(escapeHTML(btText), btTone)}
         </div>
         <code class="evo-sop-assert-expr">${escapeHTML(c.expression || a.expression || '')}</code>
-        ${tested > 0 && !c.allPassed ? `<p class="evo-sop-assert-warn-note">历史成功运行未全部通过此规则，请核对后再添加</p>` : ''}
+        ${tested > 0 && !c.allPassed ? `<p class="evo-sop-assert-warn-note">${lfT("历史成功运行未全部通过此规则，请核对后再添加","Not all historically successful runs passed this rule. Review before adding.","Không phải mọi lượt chạy thành công trước đây đều đạt quy tắc này. Hãy kiểm tra trước khi thêm.")}</p>` : ''}
         <div class="evo-sop-assert-cand-actions">
-          <button type="button" class="kb-btn quiet small" data-evo-sop-assert-drop-cand="${idx}">忽略</button>
-          <button type="button" class="kb-btn primary small" data-evo-sop-assert-add-cand="${idx}">+ 添加到验收</button>
+          <button type="button" class="kb-btn quiet small" data-evo-sop-assert-drop-cand="${idx}">${lfT("忽略","Ignore","Bỏ qua")}</button>
+          <button type="button" class="kb-btn primary small" data-evo-sop-assert-add-cand="${idx}">${lfT("+ 添加到验收","+ Add to acceptance","+ Thêm vào nghiệm thu")}</button>
         </div>
       </div>`;
     }).join('');
@@ -817,22 +817,22 @@ function evoSOPRenderAssertDialogBody() {
   if (listEl) {
     listEl.innerHTML = list.length
       ? list.map((a, idx) => {
-          const kindLbl = EVO_SOP_ASSERT_KIND_LABELS[a.kind] || a.kind || '规则';
+          const kindLbl = EVO_SOP_ASSERT_KIND_LABELS[a.kind] || a.kind || lfT("规则","Rule","Quy tắc");
           return `<div class="evo-sop-assert-item">
             <div class="evo-sop-assert-item-main">
-              <div class="evo-sop-assert-item-title">${kbBadge(escapeHTML(kindLbl), '')}<b>${escapeHTML(a.name || '')}</b></div>
+              <div class="evo-sop-assert-item-title">${kbBadge(escapeHTML(evoSOPCopy(kindLbl)), '')}<b data-i18n-data>${escapeHTML(a.name || '')}</b></div>
               ${a.expression ? `<code class="evo-sop-assert-expr">${escapeHTML(a.expression)}</code>` : ''}
             </div>
-            <button type="button" class="evo-sop-assert-del" data-evo-sop-assert-remove="${idx}" aria-label="删除规则">✕</button>
+            <button type="button" class="evo-sop-assert-del" data-evo-sop-assert-remove="${idx}" aria-label="${lfT("删除规则","Delete rule","Xóa quy tắc")}">✕</button>
           </div>`;
         }).join('')
-      : '<div class="evo-sop-pref-empty">暂无验收规则；在上方输入一句话生成后添加</div>';
+      : `<div class="evo-sop-pref-empty">${lfT("暂无验收规则；在上方输入一句话生成后添加","No acceptance rules yet; enter one sentence above to generate and add rules.","Chưa có quy tắc nghiệm thu; nhập một câu phía trên để tạo rồi thêm quy tắc.")}</div>`;
   }
   const foot = $('#evoSopAssertFootStatus');
   if (foot) {
     foot.textContent = list.length > 0
-      ? `已配 ${list.length} 条 · 保存后支持自动发布`
-      : '未配置规则 · 仅限人工发布';
+      ? lfT(`已配 ${list.length} 条 · 保存后支持自动发布`,`${list.length} rules configured · automatic publishing after saving`,`Đã cấu hình ${list.length} quy tắc · hỗ trợ phát hành tự động sau khi lưu`)
+      : lfT("未配置规则 · 仅限人工发布","No rules · manual publishing only","Chưa cấu hình quy tắc · chỉ phát hành thủ công");
     foot.classList.toggle('is-ready', list.length > 0);
   }
 }
@@ -865,7 +865,7 @@ async function evoSOPGenerateAssertions(promptText) {
   if (!t || !pid || t.busy) return;
   const text = String(promptText ?? $('#evoSopAssertPrompt')?.value ?? '').trim();
   if (!text) {
-    t.error = '请先输入一句话结果验收描述';
+    t.error = lfT("请先输入一句话结果验收描述","Enter one sentence describing acceptance criteria","Hãy nhập một câu mô tả tiêu chí nghiệm thu");
     evoSOPRenderAssertDialogBody();
     return;
   }
@@ -878,9 +878,9 @@ async function evoSOPGenerateAssertions(promptText) {
       body: JSON.stringify({ projectId: pid, prompt: text }),
     });
     t.candidates = Array.isArray(res?.candidates) ? res.candidates : [];
-    if (!t.candidates.length) t.error = '未生成可用规则，请补充文件名或字段要求';
+    if (!t.candidates.length) t.error = lfT("未生成可用规则，请补充文件名或字段要求","No usable rules were generated. Add filenames or field requirements.","Chưa tạo được quy tắc khả dụng. Hãy bổ sung tên tệp hoặc yêu cầu trường dữ liệu.");
   } catch (err) {
-    t.error = err?.message || '生成规则失败';
+    t.error = err?.message || lfT("生成规则失败","Could not generate rules","Không thể tạo quy tắc");
   } finally {
     t.busy = false;
     evoSOPRenderAssertDialogBody();
@@ -900,9 +900,9 @@ async function evoSOPSuggestAssertions() {
       body: JSON.stringify({ projectId: pid }),
     });
     t.candidates = Array.isArray(res?.candidates) ? res.candidates : [];
-    if (!t.candidates.length) t.error = '最近成功运行暂无共同产物可提取，建议直接输入一句话生成';
+    if (!t.candidates.length) t.error = lfT("最近成功运行暂无共同产物可提取，建议直接输入一句话生成","No common artifacts in recent successful runs. Enter one sentence to generate rules.","Các lượt chạy thành công gần đây chưa có sản phẩm đầu ra chung. Hãy nhập một câu để tạo quy tắc.");
   } catch (err) {
-    t.error = err?.message || '提取历史规则失败';
+    t.error = err?.message || lfT("提取历史规则失败","Could not extract historical rules","Không thể trích xuất quy tắc từ lịch sử");
   } finally {
     t.busy = false;
     evoSOPRenderAssertDialogBody();

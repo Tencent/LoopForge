@@ -231,3 +231,35 @@ describe("generation diagnostics", () => {
     expect(read).not.toHaveBeenCalled();
   });
 });
+
+test("localizes structured Vietnamese failure and suggestion while copying the original report", async () => {
+  const previous = localStorage.getItem("loopforge.lang");
+  localStorage.setItem("loopforge.lang", "vi");
+  try {
+    const raw = {
+      code: "GENERATION_FAILED",
+      phase: "execution",
+      message: "AI 助手生成失败，具体原因见诊断信息",
+      suggestion: "下载诊断信息交给管理员排查；重试前请检查已执行的操作。",
+    };
+    const data = { ...report, failure: raw, assessment: {
+      summary: raw.message,
+      evidence: ["失败阶段：execution；分类：GENERATION_FAILED"],
+      unknowns: ["当前错误能确认执行失败，但不足以单独判定 CLI 内部根因。"],
+    }};
+    read.mockResolvedValue(data);
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    render(<GenerationDiagnostics sessionId="session-one" generationId="turn-one" failure={raw} />);
+    expect(screen.getByText("Trợ lý AI không thể tạo phản hồi. Xem thông tin chẩn đoán để biết nguyên nhân.")).toBeInTheDocument();
+    expect(screen.getByText("Tải thông tin chẩn đoán để quản trị viên kiểm tra; xem lại các thao tác đã thực hiện trước khi thử lại.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Xem chi tiết" }));
+    expect(await screen.findByText("Giai đoạn thất bại: execution; phân loại: GENERATION_FAILED")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Sao chép chẩn đoán" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    expect(JSON.parse(writeText.mock.calls[0][0])).toEqual(data);
+  } finally {
+    if (previous === null) localStorage.removeItem("loopforge.lang");
+    else localStorage.setItem("loopforge.lang", previous);
+  }
+});

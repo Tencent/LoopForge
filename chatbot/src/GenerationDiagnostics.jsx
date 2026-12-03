@@ -1,4 +1,4 @@
-import { chatT, chatDateTime } from "./locale";
+import { chatT, chatDateTime, chatServerErrorText } from "./locale";
 import React, { useEffect, useRef, useState } from "react";
 import { api, sessionPath } from "./api.js";
 import HarnessIcon from "./HarnessIcon";
@@ -6,34 +6,6 @@ import { CredentialAction } from "./ui";
 import { CLIInstallAction } from "./cli-install.jsx";
 import "./generation-diagnostics.css";
 
-const phases = {
-  setup: chatT("启动与配置", "Khởi động và cấu hình"),
-  execution: chatT("CLI 执行", "Thực thi CLI"),
-  protocol: chatT("结果解析", "Phân tích kết quả"),
-  provider: chatT("模型服务", "Dịch vụ mô hình"),
-  connection: chatT("连接模型服务", "Kết nối dịch vụ mô hình"),
-  server: chatT("平台服务", "Dịch vụ nền tảng"),
-  orchestration: chatT("对话处理", "Xử lý cuộc trò chuyện"),
-};
-const statuses = {
-  running: chatT("执行中", "Đang thực thi"),
-  completed: chatT("已完成", "Đã hoàn tất"),
-  failed: chatT("失败", "Thất bại"),
-  cancelled: chatT("已停止", "Đã dừng"),
-  interrupted: chatT("已中断", "Đã gián đoạn"),
-  unfinished: chatT("未完成", "Chưa hoàn tất"),
-};
-const processStates = {
-  not_started: chatT("未启动", "Chưa khởi chạy"),
-  running: chatT("运行中", "Đang chạy"),
-  start_failed: chatT("启动失败", "Khởi chạy thất bại"),
-  exited: chatT("已退出", "Đã thoát"),
-  unknown_after_interruption: chatT("中断后未知", "Không rõ sau gián đoạn"),
-};
-const toolSources = {
-  gateway: chatT("平台网关", "Gateway nền tảng"),
-  cli: chatT("CLI 协议", "Giao thức CLI"),
-};
 const time = chatDateTime;
 
 async function copyText(text) {
@@ -61,6 +33,34 @@ export default function GenerationDiagnostics({
   compact = false,
   readOnly = false,
 }) {
+  const phases = {
+    setup: chatT("启动与配置", "Khởi động và cấu hình"),
+    execution: chatT("CLI 执行", "Thực thi CLI"),
+    protocol: chatT("结果解析", "Phân tích kết quả"),
+    provider: chatT("模型服务", "Dịch vụ mô hình"),
+    connection: chatT("连接模型服务", "Kết nối dịch vụ mô hình"),
+    server: chatT("平台服务", "Dịch vụ nền tảng"),
+    orchestration: chatT("对话处理", "Xử lý cuộc trò chuyện"),
+  };
+  const statuses = {
+    running: chatT("执行中", "Đang thực thi"),
+    completed: chatT("已完成", "Đã hoàn tất"),
+    failed: chatT("失败", "Thất bại"),
+    cancelled: chatT("已停止", "Đã dừng"),
+    interrupted: chatT("已中断", "Đã gián đoạn"),
+    unfinished: chatT("未完成", "Chưa hoàn tất"),
+  };
+  const processStates = {
+    not_started: chatT("未启动", "Chưa khởi chạy"),
+    running: chatT("运行中", "Đang chạy"),
+    start_failed: chatT("启动失败", "Khởi chạy thất bại"),
+    exited: chatT("已退出", "Đã thoát"),
+    unknown_after_interruption: chatT("中断后未知", "Không rõ sau gián đoạn"),
+  };
+  const toolSources = {
+    gateway: chatT("平台网关", "Gateway nền tảng"),
+    cli: chatT("CLI 协议", "Giao thức CLI"),
+  };
   const [open, setOpen] = useState(false);
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -123,11 +123,11 @@ export default function GenerationDiagnostics({
         <>
           <div className="diagnostic-heading">
             <HarnessIcon name="warning" size={17} aria-hidden="true" />
-            <strong>{shown.message}</strong>
+            <strong>{chatServerErrorText(shown.message)}</strong>
             <code>{shown.code}</code>
           </div>
           {shown.suggestion ? (
-            <p className="diagnostic-suggestion">{shown.suggestion}</p>
+            <p className="diagnostic-suggestion">{chatServerErrorText(shown.suggestion)}</p>
           ) : null}
           <CredentialAction text={shown.message} />
           <CLIInstallAction text={shown.message} onResult={onCLIInstall} />
@@ -169,29 +169,29 @@ export default function GenerationDiagnostics({
       )}
       {error ? (
         <p className="diagnostic-fetch-error" role="alert">
-          {error}
+          {chatServerErrorText(error)}
         </p>
       ) : null}
       {open && report ? (
         <div className="diagnostic-details">
           {report.assessment ? (
             <div className="diagnostic-assessment">
-              <strong>{report.assessment.summary}</strong>
+              <strong>{chatServerErrorText(report.assessment.summary)}</strong>
               {report.assessment.evidence?.length ? (
                 <ul className="diagnostic-list">
                   {report.assessment.evidence.map((item, i) => (
-                    <li key={i}>{item}</li>
+                    <li key={i}>{chatServerErrorText(item)}</li>
                   ))}
                 </ul>
               ) : null}
               {report.assessment.unknowns?.length ? (
                 <p className="diagnostic-subnote">
-                  {chatT("边界说明：", "Giới hạn: ")}{report.assessment.unknowns.join(" ")}
+                  {chatT("边界说明：", "Giới hạn: ")}{report.assessment.unknowns.map(chatServerErrorText).join(" ")}
                 </p>
               ) : null}
               {report.assessment.nextSteps?.length ? (
                 <p className="diagnostic-subnote">
-                  {chatT("排查建议：", "Gợi ý xử lý: ")}{report.assessment.nextSteps.join(" ")}
+                  {chatT("排查建议：", "Gợi ý xử lý: ")}{report.assessment.nextSteps.map(chatServerErrorText).join(" ")}
                 </p>
               ) : null}
             </div>
@@ -210,7 +210,7 @@ export default function GenerationDiagnostics({
                 <dt>{chatT("结束原因", "Lý do kết thúc")}</dt>
                 <dd>
                   <code>{report.termination.code}</code> ·{" "}
-                  {report.termination.message}
+                  {chatServerErrorText(report.termination.message)}
                 </dd>
               </>
             ) : null}

@@ -30,3 +30,21 @@ test('known Grok probe failure is localized; unknown provider diagnostics stay e
  await app.evaluate("probeGrokAccount('r','status')");
  assert.match(messages(),/provider diagnostic X-42/);
 });
+
+test('Vietnamese RSI dialogs localize static and dynamic controls without translating workflow names',async t=>{
+ const app=await loadApp({lang:'vi'});t.after(app.close);
+ const budget=app.evaluate('evoSOPBudgetDialogHTML()');
+ assert.match(budget,/Giới hạn token mỗi ngày/);
+ assert.doesNotMatch(budget,/自动批次优化|关闭弹窗|每日 Token 上限|保存预算/);
+ const pref=app.evaluate('evoSOPPrefDialogHTML()');
+ assert.match(pref,/Preset nhanh/);
+ assert.doesNotMatch(pref,/快捷预设|每轮汇总运行次数|模型选择方式|单独指定/);
+ const accept=app.evaluate('evoSOPAssertDialogHTML()');
+ assert.match(accept,/Nghiệm thu kết quả/);
+ assert.doesNotMatch(accept,/默认可不配|一句话结果验收描述|从历史产物猜几条|保存生效/);
+ app.evaluate("document.body.insertAdjacentHTML('beforeend',evoSOPBudgetDialogHTML()+evoSOPPrefDialogHTML()); evo.overview={budget:{dailyUsedTokens:15,monthlyUsedTokens:40},sops:[{workflowId:'id',workflowName:'测试 LOOP',preferences:['tokens','tools'],enabled:true,batchSize:10}]}; evoSOPOpenBudgetDialog(); evoSOPOpenPrefDialog('id');");
+ assert.equal(app.document.querySelector('#evoBudgetDailyUsed').textContent,'Hôm nay đã dùng 15');
+ assert.equal(app.document.querySelector('#evoSopPrefTitle').textContent,'测试 LOOP · Ưu tiên tối ưu');
+ assert.match(app.document.querySelector('#evoSopPrefOptions').innerHTML,/Tăng mức ưu tiên của Giảm token/);
+ assert.doesNotMatch(app.document.querySelector('#evoSopPrefOptions').innerHTML,/提高|降低|拖拽调整|勾选后追加/);
+});

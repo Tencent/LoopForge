@@ -103,3 +103,18 @@ test("Grok ACP workspace gate error is localized only for known platform copy", 
     assert.equal(chatServerErrorText("Grok custom diagnostic"), "Grok custom diagnostic");
   });
 });
+
+test("generation failure messages and suggestions retain canonical diagnostics and localize their display", () => {
+  const raw = "AI 助手生成失败，具体原因见诊断信息";
+  const suggestion = "下载诊断信息交给管理员排查；重试前请检查已执行的操作。";
+  withLocale("vi", () => {
+    assert.equal(chatServerErrorText(raw), "Trợ lý AI không thể tạo phản hồi. Xem thông tin chẩn đoán để biết nguyên nhân.");
+    assert.equal(chatServerErrorText(suggestion), "Tải thông tin chẩn đoán để quản trị viên kiểm tra; xem lại các thao tác đã thực hiện trước khi thử lại.");
+    assert.equal(chatServerErrorText("模型服务请求过于频繁（429）"), "Quá nhiều yêu cầu tới dịch vụ mô hình (429).");
+    assert.equal(chatServerErrorText("provider detail: 中文"), "provider detail: 中文");
+    assert.equal(chatServerErrorText("调用 turn-one/1 的进程退出码为 7，协议结果为 failed"), "Lần gọi turn-one/1 có mã thoát 7, kết quả giao thức failed");
+    assert.equal(chatServerErrorText("工具 tapd__stories_list（gateway/1，来源：gateway）有开始记录，未收到结束记录"), "Công cụ tapd__stories_list (gateway/1, nguồn: gateway) đã có bản ghi bắt đầu nhưng chưa có bản ghi kết thúc");
+  });
+  withLocale("en", () => assert.equal(chatServerErrorText(raw), "AI assistant generation failed. See diagnostics for the cause."));
+  withLocale("zh", () => assert.equal(chatServerErrorText(raw), raw));
+});
