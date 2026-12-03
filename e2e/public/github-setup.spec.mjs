@@ -51,3 +51,24 @@ test('GitHub authorization has a separate manual token path',async({page},info)=
   expect(errors).toEqual([]);
   expect(failed).toEqual([]);
 });
+
+test('the GitHub OAuth entry points fail soft when the deployment has no OAuth app',async({page})=>{
+  const errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  // Both entry points redirect back to the login page instead of a 500, so a
+  // user cannot get stuck on a broken redirect and the banner explains why.
+  const start=await page.request.get('/api/auth/github/login/start',{maxRedirects:0});
+  expect(start.status()).toBe(302);
+  expect(new URL(start.headers()['location'],page.url()).searchParams.get('github_error')).toBe('unavailable');
+  await page.goto('/api/auth/github/login/start');
+  await expect(page).toHaveURL(/login\.html/);
+  await expect(page.locator('#loginError')).toContainText(/GitHub 登录未启用|GitHub sign-in is not enabled/);
+
+  const callback=await page.request.get('/api/auth/github/login/callback?error=access_denied',{maxRedirects:0});
+  expect(callback.status()).toBe(302);
+  expect(new URL(callback.headers()['location'],page.url()).searchParams.get('github_error')).toBe('unavailable');
+  await page.goto('/api/auth/github/login/callback?error=access_denied');
+  await expect(page).toHaveURL(/login\.html/);
+  await expect(page.locator('#loginError')).toContainText(/GitHub 登录未启用|GitHub sign-in is not enabled/);
+  expect(errors).toEqual([]);
+});
