@@ -1,6 +1,8 @@
 package runtime
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,18 +11,48 @@ import (
 	"agentflow/internal/domain"
 )
 
-// SkillName is the name a skill is invoked by once written to disk: its
-// frontmatter name is always forced to this sanitized ID.
-func SkillName(id string) string {
-	return safeID(id)
+// ResolveSkillNames chooses the name written to SKILL.md for each asset. The
+// caller puts project-owned and explicitly bound skills ahead of implicit
+// shared skills so the closest match keeps the directory name.
+func ResolveSkillNames(skills []domain.SkillDefinition) map[string]string {
+	names := make(map[string]string, len(skills))
+	occupied := make(map[string]bool, len(skills))
+	var colliding []domain.SkillDefinition
+	for _, skill := range skills {
+		if _, seen := names[skill.ID]; seen {
+			continue
+		}
+		name := skill.DirectoryName()
+		scoped, exists := occupied[name]
+		if exists && (skill.RuntimeName != "" || scoped) {
+			colliding = append(colliding, skill)
+			names[skill.ID] = ""
+			continue
+		}
+		names[skill.ID] = name
+		occupied[name] = skill.RuntimeName != ""
+	}
+	for _, skill := range colliding {
+		name := safeID(skill.ID)
+		for i := 0; ; i++ {
+			if _, exists := occupied[name]; !exists && name != "" {
+				break
+			}
+			hash := sha256.Sum256([]byte(fmt.Sprintf("%s/%d", skill.ID, i)))
+			name = "skill-" + hex.EncodeToString(hash[:16])
+		}
+		names[skill.ID] = name
+		occupied[name] = skill.RuntimeName != ""
+	}
+	return names
 }
 
 // WriteSkillTree replaces dir with one directory per skill holding SKILL.md
 // and its text and binary files, the same layout a LOOP node receives. A CLI
 // that scans dir as its skills directory can then invoke them natively.
 // binary maps a skill ID to its skill_files contents. It returns the names of
-// the written skills; a later skill whose name repeats an earlier one is
-// skipped.
+// the written skills. Colliding project-local names get unique aliases,
+// while duplicate legacy names still use the first matching skill.
 func WriteSkillTree(dir string, skills []domain.SkillDefinition, binary map[string]map[string][]byte) ([]string, error) {
 	return writeSkillTree(dir, skills, binary, false)
 }
@@ -45,8 +77,9 @@ func writeSkillTree(dir string, skills []domain.SkillDefinition, binary map[stri
 	}
 	var names []string
 	seen := map[string]bool{}
+	directories := ResolveSkillNames(skills)
 	for _, skill := range skills {
-		item, err := compileSelectedSkill("", skill, binary[skill.ID])
+		item, err := compileSelectedSkill("", skill, binary[skill.ID], directories[skill.ID])
 		if err != nil {
 			return names, err
 		}

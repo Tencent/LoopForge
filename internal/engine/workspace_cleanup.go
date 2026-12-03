@@ -88,6 +88,9 @@ func (e *Engine) sandboxSweep(ctx context.Context) {
 			return
 		case <-ticker.C:
 			e.checkpointTransfers.Sweep(time.Now())
+			if err := e.repo.SweepArtifactObjects(ctx); err != nil {
+				log.Printf("artifact object cleanup: %v", err)
+			}
 			if e.preview != nil {
 				e.recoverBuiltPreviewArchives()
 				e.recoverMissingPreviewFinalizers()

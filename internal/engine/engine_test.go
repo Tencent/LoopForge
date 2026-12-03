@@ -1688,7 +1688,7 @@ func TestSubmitGateResumesSessionWhenResultIsMissing(t *testing.T) {
 	}
 }
 
-func TestInvalidSubmitGatePersistsMissingResultRecovery(t *testing.T) {
+func TestInvalidSubmitGatePersistsInvalidResultRecovery(t *testing.T) {
 	t.Parallel()
 	s, err := repo.OpenTest()
 	if err != nil {
@@ -1712,7 +1712,7 @@ func TestInvalidSubmitGatePersistsMissingResultRecovery(t *testing.T) {
 	waitFor(t, s, run.ID, "waiting")
 	current, _ := s.Run(run.ID)
 	node := current.Nodes["review"]
-	if node.RecoveryState != domain.RunRecoveryMissingResult || node.GateResult != nil {
+	if node.RecoveryState != domain.RunRecoveryInvalidResult || node.GateResult != nil {
 		t.Fatalf("invalid gate persisted the wrong outcome: %+v", node)
 	}
 }

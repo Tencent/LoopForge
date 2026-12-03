@@ -258,6 +258,7 @@ func (h *githubHandlers) poll(c *gin.Context) {
 	}
 	err := h.request(c, http.MethodPost, "https://github.com/login/oauth/access_token", "", url.Values{"client_id": {grant.clientID}, "device_code": {grant.code}, "grant_type": {"urn:ietf:params:oauth:grant-type:device_code"}}, &result)
 	var identity struct {
+		ID    int64  `json:"id"`
 		Login string `json:"login"`
 	}
 	if err == nil && result.AccessToken != "" {
@@ -300,20 +301,7 @@ func (h *githubHandlers) poll(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "当前仅支持非过期 OAuth 令牌，请管理员关闭 OAuth App 的令牌过期选项后重试"})
 		return
 	}
-	existingID := ""
-	credentials, err := h.repo.GitHTTPCredentials(userID)
-	if err != nil {
-		respond(c, err)
-		return
-	}
-	for _, credential := range credentials {
-		if credential.Host == "github.com" {
-			existingID = credential.ID
-			break
-		}
-	}
-	err = h.repo.SaveGitHTTPCredential(userID, existingID, domain.GitHTTPCredentialSecret{GitHTTPCredential: domain.GitHTTPCredential{Name: "GitHub", Host: "github.com", Platform: domain.GitPlatformGitHub, Username: domain.GitTokenHTTPUser}, Token: result.AccessToken})
-	if err != nil {
+	if err := h.repo.SaveGitHubOAuthCredential(userID, identity.ID, identity.Login, result.AccessToken); err != nil {
 		respond(c, err)
 		return
 	}

@@ -198,7 +198,7 @@ test('a runner owner can edit the root for new workspaces', async (t) => {
   const app = await loadApp();
   t.after(app.close);
   const endpoint = '/api/runners/laptop/workspace-root';
-  app.router.get(endpoint, { path: '/Volumes/Old Workspace' });
+  app.router.get(endpoint, { path: '/Volumes/Old Workspace', allowedRoots: ['/Volumes'] });
   app.router.put(endpoint, { path: '/Volumes/New Workspace' });
   app.evaluate(`
     state.currentUser={id:1};
@@ -215,6 +215,7 @@ test('a runner owner can edit the root for new workspaces', async (t) => {
   await settle(5);
   const input = app.document.querySelector('#confirmPromptInput');
   assert.equal(input.value, '/Volumes/Old Workspace');
+  assert.match(app.document.querySelector('#confirmMessage').textContent, /\/Volumes/);
   input.value = '/Volumes/New Workspace';
   app.document.querySelector('#confirmOkBtn').click();
   await settle(5);
@@ -539,4 +540,30 @@ test('runner connect and uninstall copy buttons work over plain HTTP, HTTPS, and
   assert.equal(execCalls.length, beforeFallback + 1);
   assert.equal(execCalls.at(-1).value, expectedUninstall);
   assert.equal(uninstallBtn.textContent, '已复制');
+});
+
+test('role and LOOP step machine pickers load the machines shared with their project', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.get('/api/runners?projectId=one', [
+    { id: 'personal', name: 'Personal machine', status: 'online' },
+    { id: 'shared', name: 'Team machine', status: 'online', canUseInProject: true },
+  ]);
+  app.evaluate(`
+    state.currentUser={id:1};
+    state.projectFilter='one';
+    state.data.projects=[{id:'one', name:'One', ownerId:1}];
+    state.workflow={id:'bound',projectId:'one',nodes:[{id:'script',name:'Script',type:'script'}],edges:[]};
+    state.selectedNode='script';
+    renderProperties();
+    openAgentWizard({id:'role',name:'Role',projectId:'one',prompt:'Write',executionRunnerId:'shared'});
+  `);
+  await settle(5);
+  const role = app.document.querySelector('#agentForm [name="executionRunnerId"]');
+  assert.equal(role.value, 'shared');
+  assert.deepEqual([...role.options].map(option => option.value), ['', 'shared']);
+  const node = app.document.querySelector('#flowExecutionRunner');
+  node.value = 'shared';
+  node.dispatchEvent(new app.window.Event('input', {bubbles: true}));
+  assert.equal(app.evaluate('state.workflow.nodes[0].executionRunnerId'), 'shared');
 });
