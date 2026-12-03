@@ -87,3 +87,24 @@ test('English mode renders the run detail feedback and pin controls in English',
   assert.doesNotMatch(labels.chip.label, HAN);
   assert.doesNotMatch(labels.chip.title, HAN);
 });
+
+test('English mode unpins a regression sample with an English toast', async (t) => {
+  const app = await loadApp({ lang: 'en' }); t.after(app.close);
+  app.evaluate(`
+    window.__unpinToasts=[];
+    window.__origToast=window.toast;
+    window.toast=(msg,kind)=>{window.__unpinToasts.push(String(msg));return window.__origToast(msg,kind);};
+    window.evoAfterChange=async()=>{};
+    const view=document.createElement('div');
+    view.id='evolutionView';
+    const btn=document.createElement('button');
+    btn.dataset.evoUnpin='en-unpin-run';
+    view.appendChild(btn);
+    document.body.appendChild(view);
+    btn.click();
+  `);
+  await settle(6);
+  const toasts = app.evaluate(`(()=>{window.toast=window.__origToast;return window.__unpinToasts})()`);
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0], 'Sample removed');
+});

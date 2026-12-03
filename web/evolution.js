@@ -1434,7 +1434,7 @@ async function evoSetLevel(kind,id,level){
 
 async function evoUnpin(runId,btn){
   if(btn)btn.disabled=true;
-  try{await api(`/api/runs/${encodeURIComponent(runId)}/pin-sample`,{method:'DELETE'});toast('已移除样本','ok');await evoAfterChange()}
+  try{await api(`/api/runs/${encodeURIComponent(runId)}/pin-sample`,{method:'DELETE'});toast(lfT('已移除样本','Sample removed'),'ok');await evoAfterChange()}
   catch(err){toast(err.message,'err');if(btn)btn.disabled=false}
 }
 
