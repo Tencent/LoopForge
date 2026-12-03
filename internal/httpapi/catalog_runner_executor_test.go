@@ -112,6 +112,20 @@ func TestCatalogRunnerBindingsRequireEnabledCLI(t *testing.T) {
 		t.Fatalf("role CLI change on a pinned LOOP = %s", body)
 	}
 
+	// A step's own CLI applies when its role names none, as at run time.
+	plain := domain.AgentDefinition{ID: "cli-plain-role", Name: "Plain role", ProjectID: project.ID, Prompt: "x"}
+	put("/api/agents", plain, http.StatusOK)
+	nodeCLI := domain.WorkflowDefinition{
+		ID: "cli-node-executor", Name: "Node CLI LOOP", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{{ID: "dev", Name: "Develop", Type: "agent", AgentID: plain.ID, ExecutorID: "claude", ExecutionRunnerID: codexOnly.ID}},
+	}
+	if body := put("/api/workflows", nodeCLI, http.StatusBadRequest); !strings.Contains(body, "Claude Code") || !strings.Contains(body, "未启用该 CLI") {
+		t.Fatalf("step CLI missing on the bound machine = %s", body)
+	}
+	// The role's CLI takes precedence over the step's, so it is the one checked.
+	nodeCLI.Nodes[0].AgentID = role.ID
+	saveWorkflow(&nodeCLI)
+
 	// Saving a nested LOOP re-checks the project's LOOPs that run it.
 	child := domain.WorkflowDefinition{
 		ID: "cli-child", Name: "Child LOOP", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
