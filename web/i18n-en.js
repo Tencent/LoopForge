@@ -2394,5 +2394,12 @@ Object.assign(window.LF_I18N_EN,{
   "本条消息中的需求引用已不可用。移除引用后可继续发送，也可以选择其他需求。": "A requirement referenced in this message is unavailable. Remove the reference to send, or choose another requirement.",
   "解除中…": "Unlinking…",
   "回复生成中，完成后可调整": "Available once the reply finishes",
-  "原关联需求不可用，点击重新关联或解除关联": "Linked requirement unavailable. Click to link another or unlink"
+  "原关联需求不可用，点击重新关联或解除关联": "Linked requirement unavailable. Click to link another or unlink",
+  "对话目录": "Conversation outline",
+  "对话目录列表": "Conversation outline list",
+  "正在生成回复…": "Generating reply…",
+  "暂无回复": "No reply yet",
+  "上传的文件": "Uploaded file",
+  "（空消息）": "(Empty message)",
+  "已停止，以上是停止前的内容。": "Stopped. Everything above was written before stopping."
 });
