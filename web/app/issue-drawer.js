@@ -3,6 +3,8 @@ const issueClarifyJobs=new Map();
 const issueCommentDrafts=new Map(),issueCommentSubmissions=new Set();
 let issueDetailRequest=0;
 let renderedIssueClarifyKey='';
+let renderedIssueTabKey='';
+let renderedIssueArtifactsHTML='';
 let submittedClarifyDraft=null;
 function issueClarifying(id){
   if(!!id&&issueClarifyJobs.has(id))return true;
@@ -14,6 +16,8 @@ function closeIssueDrawer(){
   const id=state.issueDetailData?.issue?.id;
   const running=issueClarifying(id);
   state.drawerOpen=false;
+  renderedIssueTabKey='';
+  renderedIssueArtifactsHTML='';
   const d=$('#issueDetailDrawer');if(d){d.classList.remove('open');d.setAttribute('aria-hidden','true')}
   if(running)toast('澄清继续在后台进行');
 }
@@ -28,6 +32,8 @@ async function openIssueDetail(id,tab,{scrollTop=0,saved=false}={}){
   drawer.setAttribute('aria-hidden','false');
   const body=$('#issueDetailBody'),feedback=$('#issueDetailStatus');
   if(feedback)feedback.textContent=saved?lfT('需求已保存','Requirement saved'):'';
+  renderedIssueTabKey='';
+  renderedIssueArtifactsHTML='';
   body.innerHTML='<div class="detail-empty">正在加载需求详情…</div>';
   try{
     const detail=await api(`/api/issues/${encodeURIComponent(issueId)}`);const issue=detail.issue;const comments=detail.comments||[];
@@ -170,7 +176,7 @@ function restoreIssueClarifyDraft(host,draft){
 }
 function renderIssueDetailTab(){
   const data=state.issueDetailData;const host=$('#issueDetailBody');if(!data||!host)return;
-  const issue=data.issue;if(!issue){host.innerHTML='<div class="detail-empty">未找到该需求</div>';renderedIssueClarifyKey='';return}
+  const issue=data.issue;if(!issue){host.innerHTML='<div class="detail-empty">未找到该需求</div>';renderedIssueClarifyKey='';renderedIssueTabKey='';renderedIssueArtifactsHTML='';return}
   const project=(state.data.projects||[]).find(p=>p.id===issue.projectId);
   $('#issueDetailKey').textContent=issueKeyLabel(issue);
   $('#issueDetailTitle').textContent=issue.title||'';
@@ -178,12 +184,20 @@ function renderIssueDetailTab(){
   // 答案只存在输入框里。问题没变时跳过重绘，避免轮询和运行推送把正在填的内容清掉。
   const clarifyKey=state.issueDetailTab==='clarify'?issueClarifyViewKey(issue,project):'';
   if(clarifyKey&&clarifyKey===renderedIssueClarifyKey&&host.querySelector?.('.clarify-workspace'))return;
+  const tabKey=`${issue.id}:${state.issueDetailTab}`;
+  const sameTab=renderedIssueTabKey===tabKey;
   const clarifyDraft=clarifyKey?captureIssueClarifyDraft(host):null;
   const expandedOperations=new Set(Array.from(host.querySelectorAll('details[data-issue-operation][open]'),el=>el.dataset.issueOperation));
+  const expandedArtifactGroups=sameTab?new Set(Array.from(host.querySelectorAll('details[data-artifact-group][open]'),el=>el.dataset.artifactGroup)):null;
   const operations=state.issueDetailTab==='operations'?operationsPane(issue):'';
   const panes={conversations:'<div class="detail-empty">正在加载关联会话…</div>',overview:overviewPane(issue,data),operations,clarify:clarifyPane(issue,project),sop:sopPane(issue,data),artifacts:artifactsPane(data),delivery:deliveryPane(issue,data),acceptance:acceptancePane(issue,data),activity:activityPane(issue,data)};
+  if(state.issueDetailTab==='artifacts'&&sameTab&&renderedIssueArtifactsHTML===(panes.artifacts||''))return;
+  const savedScrollTop=sameTab?host.scrollTop:null;
   host.innerHTML=panes[state.issueDetailTab]||'<div class="detail-empty">暂无内容</div>';
+  renderedIssueTabKey=tabKey;
+  renderedIssueArtifactsHTML=state.issueDetailTab==='artifacts'?(panes.artifacts||''):'';
   host.querySelectorAll('details[data-issue-operation]').forEach(el=>{el.open=expandedOperations.has(el.dataset.issueOperation)});
+  if(expandedArtifactGroups)host.querySelectorAll('details[data-artifact-group]').forEach(el=>{el.open=expandedArtifactGroups.has(el.dataset.artifactGroup)});
   const commentForm=host.querySelector('[data-issue-comment]');
   if(commentForm){
     const input=commentForm.elements.body;
@@ -225,7 +239,7 @@ function renderIssueDetailTab(){
   host.querySelectorAll('[data-open-logs]').forEach(b=>b.onclick=()=>openRunFromId(b.dataset.openLogs,{forceRuns:true}));
   host.querySelectorAll('[data-rerun-from-here]').forEach(b=>b.onclick=()=>openRerunFromNode(cachedRun(b.dataset.run),b.dataset.rerunFromHere));
   host.querySelectorAll('[data-export-logs]').forEach(b=>b.onclick=()=>downloadRunLogs(b.dataset.exportLogs));
-  host.querySelectorAll('[data-artifact]').forEach(b=>b.onclick=()=>previewArtifact(data.run,b.dataset.artifact,b));
+  host.querySelectorAll('[data-artifact]').forEach(b=>b.onclick=()=>previewArtifact(state.issueDetailData?.run||data.run,b.dataset.artifact,b));
   host.querySelectorAll('[data-start-clarify]').forEach(b=>b.onclick=()=>openIssueClarification(true));
   host.querySelectorAll('[data-continue-clarify]').forEach(b=>b.onclick=()=>{
     const current=state.issueDetailData?.issue;
@@ -249,6 +263,7 @@ function renderIssueDetailTab(){
   bindWaitingActions(host);
   if(state.issueDetailTab==='clarify'&&issueClarifying(issue.id))restoreIssueClarifyThinking(issue.id);
   if(clarifyDraft)restoreIssueClarifyDraft(host,clarifyDraft);
+  else if(savedScrollTop!=null)host.scrollTop=savedScrollTop;
 }
 function drawerFact(label,value,title){return `<div class="detail-fact"><span>${label}</span><b title="${escapeHTML(title||value||'')}">${value===''||value==null?'—':value}</b></div>`}
 function clarificationOverviewCard(issue){

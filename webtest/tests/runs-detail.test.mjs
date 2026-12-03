@@ -853,3 +853,115 @@ test('run detail knowledge citations handle stripped artifacts, attempt isolatio
   assert.match(enCard.textContent, /部署规范\.md/, 'document title in data-i18n-data must stay intact');
   assert.match(enCard.textContent, /Used in answer/);
 });
+
+test('subsequent node status updates preserve completed node output and artifact scroll positions', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+
+  const run = {
+    ...app.evaluate('structuredClone(state.data.runs[0])'),
+    id: 'run-scroll-preserve',
+    status: 'running',
+    workflowSnapshot: {
+      id: 'flow-scroll',
+      name: '两步交付流程',
+      nodes: [
+        { id: 'step-1', name: '方案设计', type: 'agent' },
+        { id: 'step-2', name: '实现交付', type: 'agent' },
+      ],
+      edges: [{ source: 'step-1', target: 'step-2' }],
+    },
+    nodes: {
+      'step-1': { status: 'succeeded', attempt: 1, output: '第一行\r\n第二行\r\n第三行' },
+      'step-2': { status: 'pending', attempt: 0 },
+    },
+    artifacts: [
+      { id: 'art-1', nodeId: 'step-1', name: 'design.md', path: 'design.md', attempt: 1, size: 4096, createdAt: '2026-12-01T00:00:00Z' },
+    ],
+  };
+
+  app.router.get('/api/runs/run-scroll-preserve', run);
+  app.evaluate(`
+    state.data.runs=[${JSON.stringify(run)}];
+    state.selectedRun='run-scroll-preserve';
+    state.selectedRunNode='step-1';
+    state.activeRun=state.data.runs[0];
+    renderRunDetail(state.activeRun);
+  `);
+
+  // CRLF output must not falsely trigger full inspector refreshes on subsequent node updates.
+  assert.equal(app.evaluate(`inspectorNeedsRefresh(document.querySelector('#runDetail'), state.activeRun)`), false);
+
+  // Scroll the completed node's main pane, output box, artifact section, and detail wrapper.
+  app.evaluate(`
+    const host=document.querySelector('#runDetail');
+    const main=host.querySelector('.run-detail-main');
+    const pre=host.querySelector('.node-output pre');
+    const artifacts=host.querySelector('.node-artifacts');
+    const list=host.querySelector('[data-run-artifact-list]');
+    const section=document.querySelector('#runsDetailSection');
+    main.scrollTop=480;
+    pre.scrollTop=190;
+    pre.scrollLeft=24;
+    artifacts.scrollTop=140;
+    list.scrollTop=95;
+    if(section)section.scrollTop=110;
+  `);
+
+  // Step 2 transitions pending -> running (incremental live patch while run stays running).
+  app.evaluate(`
+    const next=structuredClone(state.activeRun);
+    next.nodes['step-2']={status:'running',attempt:1,activity:'编写代码'};
+    applyRunPayload(next,{list:false});
+  `);
+  assert.deepEqual(
+    structuredClone(app.evaluate(`(() => {
+      const host=document.querySelector('#runDetail');
+      return {
+        main: host.querySelector('.run-detail-main').scrollTop,
+        preTop: host.querySelector('.node-output pre').scrollTop,
+        preLeft: host.querySelector('.node-output pre').scrollLeft,
+        artifacts: host.querySelector('.node-artifacts').scrollTop,
+        list: host.querySelector('[data-run-artifact-list]').scrollTop,
+        section: document.querySelector('#runsDetailSection')?.scrollTop || 0,
+      };
+    })()`)),
+    { main: 480, preTop: 190, preLeft: 24, artifacts: 140, list: 95, section: 110 },
+  );
+
+  // Step 2 transitions running -> succeeded and finishes the run (controlSignature changes, forcing full renderRunDetail).
+  app.evaluate(`
+    const done=structuredClone(state.activeRun);
+    done.status='succeeded';
+    done.nodes['step-2']={status:'succeeded',attempt:1,output:'完成'};
+    applyRunPayload(done,{list:false});
+  `);
+  assert.deepEqual(
+    structuredClone(app.evaluate(`(() => {
+      const host=document.querySelector('#runDetail');
+      return {
+        main: host.querySelector('.run-detail-main').scrollTop,
+        preTop: host.querySelector('.node-output pre').scrollTop,
+        preLeft: host.querySelector('.node-output pre').scrollLeft,
+        artifacts: host.querySelector('.node-artifacts').scrollTop,
+        list: host.querySelector('[data-run-artifact-list]').scrollTop,
+        section: document.querySelector('#runsDetailSection')?.scrollTop || 0,
+      };
+    })()`)),
+    { main: 480, preTop: 190, preLeft: 24, artifacts: 140, list: 95, section: 110 },
+  );
+
+  // Switching to a different node resets per-node scroll boxes.
+  app.evaluate(`selectRunNode('step-2')`);
+  assert.deepEqual(
+    structuredClone(app.evaluate(`(() => {
+      const host=document.querySelector('#runDetail');
+      return {
+        preTop: host.querySelector('.node-output pre')?.scrollTop || 0,
+        artifacts: host.querySelector('.node-artifacts')?.scrollTop || 0,
+        list: host.querySelector('[data-run-artifact-list]')?.scrollTop || 0,
+      };
+    })()`)),
+    { preTop: 0, artifacts: 0, list: 0 },
+  );
+});

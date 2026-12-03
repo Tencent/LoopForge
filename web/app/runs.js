@@ -1216,13 +1216,36 @@ function telemetrySourceTabs(adapter,attr){
 }
 function captureScrollBox(el){if(!el)return null;return {top:el.scrollTop,left:el.scrollLeft,stick:(el.scrollHeight-el.clientHeight-el.scrollTop)<72}}
 function restoreScrollBox(el,saved,fallbackBottom){if(!el)return;if(saved){el.scrollTop=saved.stick?el.scrollHeight:saved.top;if(saved.left!=null)el.scrollLeft=saved.left;return}if(fallbackBottom)el.scrollTop=el.scrollHeight}
-function resetRunScroll(runId){state.uiScroll={runId,nodeId:'',graphLeft:0,feedTop:0,telTop:0,mainTop:0,feedStick:true,telStick:true}}
+function resetRunScroll(runId){state.uiScroll={runId,nodeId:'',graphLeft:0,feedTop:0,telTop:0,mainTop:0,detailSectionTop:0,viewTop:0,outputTop:0,outputLeft:0,artifactsTop:0,artifactListTop:0,feedStick:true,telStick:true}}
+function captureRunScrollState(host,runId,nodeId){
+  if(!host||host.dataset.runId!==runId)return;
+  if(!state.uiScroll||state.uiScroll.runId!==runId)resetRunScroll(runId);
+  const main=host.querySelector('.run-detail-main'),graph=host.querySelector('.run-graph'),detailSection=$('#runsDetailSection'),runsView=$('#runsView');
+  if(main){state.uiScroll.mainTop=main.scrollTop;main.onscroll=null}
+  if(detailSection){state.uiScroll.detailSectionTop=detailSection.scrollTop;detailSection.onscroll=null}
+  if(runsView){state.uiScroll.viewTop=runsView.scrollTop;runsView.onscroll=null}
+  if(graph){state.uiScroll.graphLeft=graph.scrollLeft;graph.onscroll=null}
+  if((host.dataset.nodeId||'')===(nodeId||'')){
+    state.uiScroll.nodeId=nodeId;
+    const outputPre=host.querySelector('.node-output pre'),artifacts=host.querySelector('.node-artifacts'),artifactList=host.querySelector('[data-run-artifact-list]'),feed=host.querySelector('.worker-log-feed'),tel=host.querySelector('.telemetry-feed');
+    if(outputPre){state.uiScroll.outputTop=outputPre.scrollTop;state.uiScroll.outputLeft=outputPre.scrollLeft;outputPre.onscroll=null}
+    if(artifacts){state.uiScroll.artifactsTop=artifacts.scrollTop;artifacts.onscroll=null}
+    if(artifactList){state.uiScroll.artifactListTop=artifactList.scrollTop;artifactList.onscroll=null}
+    if(feed){state.uiScroll.feedTop=feed.scrollTop;state.uiScroll.feedStick=(feed.scrollHeight-feed.clientHeight-feed.scrollTop)<72;feed.onscroll=null}
+    if(tel){state.uiScroll.telTop=tel.scrollTop;state.uiScroll.telStick=tel.scrollTop<72;tel.onscroll=null}
+  }
+}
 function bindRunScrollLocks(host,runId,nodeId){
   if(!state.uiScroll||state.uiScroll.runId!==runId)resetRunScroll(runId);
-  if(state.uiScroll.nodeId!==nodeId){state.uiScroll.nodeId=nodeId;state.uiScroll.feedTop=0;state.uiScroll.telTop=0;state.uiScroll.feedStick=true;state.uiScroll.telStick=true}
-  const graph=host.querySelector('.run-graph'),feed=host.querySelector('.worker-log-feed'),tel=host.querySelector('.telemetry-feed'),main=host.querySelector('.run-detail-main');
+  if(state.uiScroll.nodeId!==nodeId){state.uiScroll.nodeId=nodeId;state.uiScroll.feedTop=0;state.uiScroll.telTop=0;state.uiScroll.outputTop=0;state.uiScroll.outputLeft=0;state.uiScroll.artifactsTop=0;state.uiScroll.artifactListTop=0;state.uiScroll.feedStick=true;state.uiScroll.telStick=true}
+  const graph=host.querySelector('.run-graph'),feed=host.querySelector('.worker-log-feed'),tel=host.querySelector('.telemetry-feed'),main=host.querySelector('.run-detail-main'),detailSection=$('#runsDetailSection'),runsView=$('#runsView'),outputPre=host.querySelector('.node-output pre'),artifacts=host.querySelector('.node-artifacts'),artifactList=host.querySelector('[data-run-artifact-list]');
   if(graph){graph.scrollLeft=state.uiScroll.graphLeft||0;graph.onscroll=()=>{state.uiScroll.graphLeft=graph.scrollLeft}}
   if(main){main.scrollTop=state.uiScroll.mainTop||0;main.onscroll=()=>{state.uiScroll.mainTop=main.scrollTop}}
+  if(detailSection){detailSection.scrollTop=state.uiScroll.detailSectionTop||0;detailSection.onscroll=()=>{state.uiScroll.detailSectionTop=detailSection.scrollTop}}
+  if(runsView){runsView.scrollTop=state.uiScroll.viewTop||0;runsView.onscroll=()=>{state.uiScroll.viewTop=runsView.scrollTop}}
+  if(outputPre){outputPre.scrollTop=state.uiScroll.outputTop||0;outputPre.scrollLeft=state.uiScroll.outputLeft||0;outputPre.onscroll=()=>{state.uiScroll.outputTop=outputPre.scrollTop;state.uiScroll.outputLeft=outputPre.scrollLeft}}
+  if(artifacts){artifacts.scrollTop=state.uiScroll.artifactsTop||0;artifacts.onscroll=()=>{state.uiScroll.artifactsTop=artifacts.scrollTop}}
+  if(artifactList){artifactList.scrollTop=state.uiScroll.artifactListTop||0;artifactList.onscroll=()=>{state.uiScroll.artifactListTop=artifactList.scrollTop}}
   const bindBottom=(el,key,stickKey)=>{if(!el)return;el.scrollTop=state.uiScroll[stickKey]?el.scrollHeight:state.uiScroll[key];el.onscroll=()=>{state.uiScroll[key]=el.scrollTop;state.uiScroll[stickKey]=(el.scrollHeight-el.clientHeight-el.scrollTop)<72}};
   bindBottom(feed,'feedTop','feedStick');
   // Telemetry is rendered newest-first, so its live edge is the top rather
@@ -1404,7 +1427,7 @@ function inspectorNeedsRefresh(host,r){
   }
   const output=host.querySelector('.node-output');
   if(nr.output&&(!output||output.classList.contains('empty')))return true;
-  if(nr.output){const pre=output.querySelector('pre');if(pre&&(pre.dataset.outputRaw??pre.textContent)!==displayNodeOutput(nr.output))return true}
+  if(nr.output){const pre=output.querySelector('pre');if(pre&&String(pre.dataset.outputRaw??pre.textContent).replace(/\r\n?/g,'\n')!==displayNodeOutput(nr.output).replace(/\r\n?/g,'\n'))return true}
   if(!nr.output&&output&&!output.classList.contains('empty'))return true;
   const inspector=host.querySelector('.node-inspector');
   if(inspector&&(inspector.dataset.kbSig||'')!==nodeKnowledgeSignature(nr))return true;
@@ -2578,6 +2601,7 @@ function renderNodeArtifactList(list,run,nodeId){
   const artifacts=(run.artifacts||[]).filter(artifact=>artifact.nodeId===nodeId);
   const signature=JSON.stringify([node.status,node.attempt,artifacts.map(artifact=>[artifact.id,artifact.stale])]);
   if(list.dataset.signature===signature)return;
+  const savedScrollTop=list.scrollTop;
   const openGroups=new Set([...list.querySelectorAll('details[data-artifact-group][open]')].map(group=>group.dataset.artifactGroup));
   list.innerHTML=nodeArtifactsHTML(artifacts,node);
   list.querySelectorAll('details[data-artifact-group]').forEach(group=>group.open=openGroups.has(group.dataset.artifactGroup));
@@ -2587,6 +2611,7 @@ function renderNodeArtifactList(list,run,nodeId){
   list.querySelectorAll('[data-artifact]').forEach(button=>{
     button.onclick=()=>previewArtifact(state.activeRun||run,button.dataset.artifact,button);
   });
+  if(savedScrollTop)list.scrollTop=savedScrollTop;
 }
 function runApprovalAuditHTML(run,nodeId){
   const decisions=(run.events||[]).filter(event=>event.nodeId===nodeId&&event.approver);
@@ -2644,6 +2669,7 @@ function renderRunDetail(r){
     workspacePane=host.querySelector('[data-run-pane="workspace"]');
   }
   host.querySelector('[data-run-pane="preview"]')?.__lfCloseSitePopover?.();
+  captureRunScrollState(host,r.id,state.selectedRunNode||'');
   // Keep the pane and its parent connected to preserve the IDE's browsing context.
   for(const child of [...workspacePane.parentElement.children]){
     if(child!==workspacePane)child.remove();

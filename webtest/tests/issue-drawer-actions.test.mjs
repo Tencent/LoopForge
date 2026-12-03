@@ -204,3 +204,73 @@ test('another clarification round waits for the responsible account catalog and 
   await settle(6);
   assert.equal(posted()?.body.model, 'codex:fixture-model');
 });
+
+test('issue drawer artifacts and sop tabs preserve reading scroll across live run updates', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+
+  const run = {
+    id: 'run-drawer-scroll',
+    workflowId: 'flow-1',
+    status: 'running',
+    durationMs: 12000,
+    workflowSnapshot: {
+      id: 'flow-1',
+      name: '两步交付流程',
+      nodes: [
+        { id: 'step-1', name: '方案设计', type: 'agent' },
+        { id: 'step-2', name: '实现交付', type: 'agent' },
+      ],
+      edges: [{ source: 'step-1', target: 'step-2' }],
+    },
+    nodes: {
+      'step-1': { status: 'succeeded', attempt: 1 },
+      'step-2': { status: 'pending', attempt: 0 },
+    },
+    artifacts: [
+      { id: 'art-1', nodeId: 'step-1', name: 'design.md', path: 'design.md', attempt: 1, size: 4096, createdAt: '2026-12-01T00:00:00Z' },
+      { id: 'art-old', nodeId: 'step-1', name: 'design.md', path: 'design.md', attempt: 1, stale: true, size: 2048, createdAt: '2026-11-30T00:00:00Z' },
+    ],
+  };
+
+  app.evaluate(`
+    state.drawerOpen=true;
+    state.issueDetailTab='artifacts';
+    state.issueDetailData={issue:state.data.issues[0],comments:[],run:${JSON.stringify(run)},task:null,requirement:null};
+    renderIssueDetailTab();
+  `);
+
+  const body = app.document.querySelector('#issueDetailBody');
+  const historyDetails = body.querySelector('details[data-artifact-group="history"]');
+  assert.ok(historyDetails, 'history disclosure should render');
+  historyDetails.open = true;
+  body.scrollTop = 360;
+  const firstCard = body.querySelector('[data-artifact="art-1"]');
+
+  // Subsequent node transitions pending -> running (run status still running, artifacts unchanged).
+  app.evaluate(`
+    state.issueDetailData.run={
+      ...state.issueDetailData.run,
+      nodes:{...state.issueDetailData.run.nodes,'step-2':{status:'running',attempt:1}},
+    };
+    renderIssueDetailTab();
+  `);
+  assert.equal(body.scrollTop, 360, 'artifacts scrollTop must stay at 360 when subsequent node starts running');
+  assert.equal(body.querySelector('[data-artifact="art-1"]'), firstCard, 'unchanged artifacts tab should keep existing DOM');
+
+  // Subsequent node finishes and run completes (new artifact arrives + status updates).
+  app.evaluate(`
+    state.issueDetailData.run={
+      ...state.issueDetailData.run,
+      status:'succeeded',
+      nodes:{...state.issueDetailData.run.nodes,'step-2':{status:'succeeded',attempt:1}},
+      artifacts:[
+        ...state.issueDetailData.run.artifacts,
+        { id: 'art-2', nodeId: 'step-2', name: 'summary.md', path: 'summary.md', attempt: 1, size: 1024, createdAt: '2026-12-01T00:05:00Z' },
+      ],
+    };
+    renderIssueDetailTab();
+  `);
+  assert.equal(body.scrollTop, 360, 'artifacts scrollTop must stay preserved when a new artifact triggers re-render');
+  assert.equal(body.querySelector('details[data-artifact-group="history"]').open, true, 'expanded artifact history group must stay open');
+});
