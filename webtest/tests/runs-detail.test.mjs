@@ -455,12 +455,25 @@ test('run topology keeps independent branches on their own dependency paths', as
   assert.ok(lane('api-dev') < lane('design') && lane('design') < lane('web-dev'));
   assert.equal(lane('design'), lane('integrate'));
   const shortcut=graph.querySelector('[data-run-edge-source="design"][data-run-edge-target="integrate"]').getAttribute('d');
-  const points=shortcut.split(' ').slice(0,10).filter(token=>token!=='M'&&token!=='C').map(Number);
-  const [,startY,,controlY1,,controlY2,,endY]=points;
-  const curveY=(startY+3*controlY1+3*controlY2+endY)/8;
-  assert.equal((shortcut.match(/ C /g)||[]).length,1,'the clear connection is a single curve');
-  assert.ok(curveY>lane('api-review')+Number.parseFloat(card('api-review').style.height)&&curveY<lane('web-review'),
+  assert.doesNotMatch(shortcut,/ C | Q /,'the unobstructed straight shortcut uses a straight horizontal rail');
+  const [,startX,startY,,endX,endY]=shortcut.split(' ').map(Number);
+  assert.equal(startY,endY,'the shortcut stays horizontal through the corridor');
+  assert.ok(startX<endX,'the shortcut progresses left to right');
+  assert.ok(startY>lane('api-review')+Number.parseFloat(card('api-review').style.height)&&startY<lane('web-review'),
     'the shortcut uses the gap between the branches');
+  assert.ok(endX<Number.parseFloat(card('integrate').style.left),'the arrow stops just shy of the target border');
+  const webLong=graph.querySelector('[data-run-edge-source="web-test"][data-run-edge-target="integrate"]').getAttribute('d');
+  assert.match(webLong,/ Q /,'branch merges use rounded orthogonal turns');
+  const mergeArrows=[...graph.querySelectorAll('[data-run-edge-target="integrate"]')].filter(p=>p.getAttribute('marker-end'));
+  assert.equal(mergeArrows.length,1,'merged target edges share one idle terminal arrow');
+  assert.equal(graph.querySelectorAll('.run-graph-junction').length,2,'fan-out and fan-in rails render branch and merge junctions');
+  const webNode=card('web-test');
+  webNode.dispatchEvent(new app.window.MouseEvent('mouseover',{bubbles:true}));
+  assert.ok(graph.querySelector('[data-run-edge-source="web-test"]').classList.contains('is-highlighted'));
+  assert.ok(graph.querySelector('[data-run-edge-source="design"][data-run-edge-target="integrate"]').classList.contains('is-dimmed'));
+  webNode.dispatchEvent(new app.window.MouseEvent('mouseout',{bubbles:true}));
+  assert.deepEqual([...graph.querySelectorAll('[data-run-edge-source]')].map(path =>
+    [path.dataset.runEdgeSource, path.dataset.runEdgeTarget]), edges,'hover cleanup preserves edge order');
   assert.doesNotMatch(graph.textContent, /阶段|并行 2/);
   const clock=new Intl.DateTimeFormat(undefined,{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
   const start=clock.format(new Date(nodes['api-review'].startedAt));
@@ -468,12 +481,14 @@ test('run topology keeps independent branches on their own dependency paths', as
   assert.equal(card('api-review').querySelector('.graph-node-time').textContent, start + ' → ' + end);
   card('web-review').click();
   assert.equal(app.document.querySelector('#runDetail .node-inspector h3').textContent, 'web-review');
+  const patchHTML=app.evaluate(`nodeArtifactCardHTML({id:'art-patch',name:'repository-patch.patch',path:'repository-patch.patch',attempt:1,size:512},true)`);
+  assert.match(patchHTML,/<span class="artifact-file-icon"[^>]*>PATCH<\/span>/);
 });
 
-test('cross-column connectors use a clear branch lane and curve around occupied cards', async (t) => {
+test('cross-column connectors use clear horizontal tracks and detour without crossing', async (t) => {
   const app=await loadApp();
   t.after(app.close);
-  const result=app.evaluate(`(() => {
+  const result=JSON.parse(app.evaluate(`JSON.stringify((() => {
     const positions=new Map([
       ['design',{column:0,left:0,top:46}],
       ['backend',{column:1,left:238,top:0}],
@@ -487,11 +502,12 @@ test('cross-column connectors use a clear branch lane and curve around occupied 
       {index:1,source:'design',target:'integrate'},
       {index:2,source:'backend',target:'integrate'},
     ];
-    return [...runGraphLongEdges(edges,positions,192,76).values()];
-  })()`);
-  assert.equal(result[0].bow,0,'the short branch can curve directly to the merge');
-  assert.notEqual(result[1].bow,0,'the shortcut has a shallow curve in the middle gap');
-  assert.ok(result[2].lane>=81&&result[2].lane<=84,'the obstructed upper link turns into the nearest clear lane');
+    return Object.fromEntries(runGraphLongEdges(edges,positions,192,76));
+  })())`));
+  assert.deepEqual(result[0],{lane:130,direct:true},'the unobstructed lower branch stays level until the merge');
+  assert.deepEqual(result[1],{lane:84,direct:true},'the shortcut keeps the clear center corridor');
+  assert.equal(result[2].direct,false);
+  assert.ok(result[2].lane<0,'the obstructed upper link detours above intermediate cards without crossing the center spine');
 });
 
 test('a graph node that has not started or finished hides the zero default time', async (t) => {
@@ -529,9 +545,9 @@ function renderActivityFixture(app) {
   `);
 }
 
-/** 同时检查活动文字与节点状态的动态反馈。 */
+/** 同时检查活动文字、节点状态与拓扑卡片的动态呼吸反馈。 */
 function assertInspectorMotion(app, active, message) {
-  for (const selector of ['.node-activity-inline', '.node-inspector-status']) {
+  for (const selector of ['.node-activity-inline', '.node-inspector-status', '[data-run-node="node-1"]']) {
     const element = app.document.querySelector(`#runDetail ${selector}`);
     assert.ok(element, selector);
     assert.equal(element.classList.contains('is-running'), active, `${message}: ${selector}`);
