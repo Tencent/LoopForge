@@ -52,6 +52,36 @@ func TestRunLeaseMutualExclusionAndExpiryTakeover(t *testing.T) {
 	}
 }
 
+func TestParkRunForApprovalRejectsSnapshotBeforeRework(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	run := putLeaseTestRun(t, s, "run-park-rework")
+	if err := s.TryAcquireRunLease(run.ID, "instance-a", run.Generation, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	waiting, _ := s.RunState(run.ID)
+	waiting.Nodes["node"].Status = "waiting_approval"
+	if err := s.PutRun(waiting); err != nil {
+		t.Fatal(err)
+	}
+	beforeRework, _ := s.RunState(run.ID)
+	reset, _ := s.RunState(run.ID)
+	reset.Nodes["node"].Status = "pending"
+	if err := s.PutRun(reset); err != nil {
+		t.Fatal(err)
+	}
+	if parked, err := s.ParkRunForApproval(beforeRework); err != nil || parked {
+		t.Fatalf("parking the pre-rework snapshot = %v, %v", parked, err)
+	}
+	current, _ := s.RunState(run.ID)
+	if current.Status != "running" || current.Nodes["node"].Status != "pending" {
+		t.Fatalf("rework was overwritten: run=%s node=%s", current.Status, current.Nodes["node"].Status)
+	}
+}
+
 func TestPutRunAllowsTerminalStatusAfterLeaseExpiry(t *testing.T) {
 	s, err := OpenTest()
 	if err != nil {

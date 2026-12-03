@@ -3,7 +3,6 @@ package engine
 import (
 	"agentflow/internal/domain"
 	"agentflow/internal/runtime"
-	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -25,14 +24,10 @@ const maxArtifactBytes = 1 << 20
 var artifactSeq atomic.Uint64
 
 func materializeInputs(workspace string, wf domain.WorkflowDefinition, node domain.WorkflowNode, run domain.Run, open ...func(string) (io.ReadCloser, error)) (string, error) {
-	sources := map[string]bool{}
-	for _, edge := range wf.Edges {
-		if edge.Target == node.ID {
-			sources[edge.Source] = true
-		}
+	sources, selected, stale := selectArtifactInputs(wf, node, run)
+	if err := runtime.RemoveArtifactInputs(workspace, stale); err != nil {
+		return "", err
 	}
-	prior := ancestors(wf, node.ID)
-	selected := latestInputArtifacts(activeRoutingArtifacts(run), sources, prior)
 	var manifest strings.Builder
 	for _, artifact := range selected {
 		if artifact.Name == "repository-patch" {
@@ -212,24 +207,12 @@ func removeUntrackedHostLeak(host, path string) {
 	}
 }
 
-func (e *Engine) freezeAvailableArtifacts(runID string, node domain.WorkflowNode, workspace string, reported *reportedOutputs, output string) []domain.Artifact {
+func (e *Engine) freezeAvailableArtifacts(runID string, node domain.WorkflowNode, attempt, generation int, workspace string, outputs nodeOutputs, output string) []domain.Artifact {
 	current, ok := e.repo.RunProgress(runID)
-	if !ok {
+	if !ok || !shouldCommitNodeOutcome(current, current.Nodes[node.ID], generation, attempt, false) {
 		return nil
 	}
-	var outputs nodeOutputs = archivedWorkspaceOutputs{
-		workspaceOutputs: workspaceOutputs(workspace),
-		save: func(id string, body io.Reader) (domain.ArtifactBlob, error) {
-			return e.repo.SaveArtifactBlob(context.Background(), runID, id, body)
-		},
-	}
-	recovered := []string(nil)
-	if reported != nil {
-		outputs = reported
-		recovered = reported.takeRecovered()
-	} else {
-		recovered = recoverMisplacedArtifacts(workspace, current.Repository.LocalPath, node)
-	}
+	recovered := recoverNodeOutputs(outputs, workspace, current.Repository.LocalPath, node)
 	if len(recovered) > 0 {
 		e.observe(runID, node.ID, domain.TelemetryEvent{Category: "artifact", Name: "artifact.recovered", Phase: "progress", Message: "失败路径收回交付物：" + strings.Join(recovered, "；")})
 	}
@@ -237,9 +220,15 @@ func (e *Engine) freezeAvailableArtifacts(runID string, node domain.WorkflowNode
 	if err != nil || len(artifacts) == 0 {
 		return nil
 	}
-	if !e.updateRunAt(runID, false, func(r *domain.Run) {
+	saved := false
+	updated := e.updateRunAt(runID, false, func(r *domain.Run) {
+		if !shouldCommitNodeOutcome(*r, r.Nodes[node.ID], generation, attempt, false) {
+			return
+		}
 		r.Artifacts = append(r.Artifacts, artifacts...)
-	}) {
+		saved = true
+	})
+	if !updated || !saved {
 		return nil
 	}
 	for _, artifact := range artifacts {
@@ -449,27 +438,53 @@ func latestInputArtifacts(artifacts []domain.Artifact, direct, prior map[string]
 	return out
 }
 
-// Old attempts remain auditable, but an inactive or rerun node's artifacts
-// must not be handed to the newly selected branch.
-func activeRoutingArtifacts(run domain.Run) []domain.Artifact {
-	conditional := false
-	for _, edge := range run.WorkflowSnapshot.Edges {
-		if edge.Condition != nil {
-			conditional = true
-			break
-		}
-	}
-	if !conditional {
-		return run.Artifacts
-	}
+// Historical outputs remain auditable. Only the current successful attempt can
+// supply artifacts to downstream nodes.
+func currentNodeArtifacts(run domain.Run) []domain.Artifact {
 	var active []domain.Artifact
 	for _, artifact := range run.Artifacts {
-		n := run.Nodes[artifact.NodeID]
-		if n != nil && n.Status == "succeeded" && n.Attempt == artifact.Attempt {
+		if node := run.Nodes[artifact.NodeID]; node != nil && node.Status != "succeeded" {
+			continue
+		}
+		if !run.ArtifactIsStale(artifact) {
 			active = append(active, artifact)
 		}
 	}
 	return active
+}
+
+func selectArtifactInputs(wf domain.WorkflowDefinition, node domain.WorkflowNode, run domain.Run) (map[string]bool, []domain.Artifact, []string) {
+	direct := map[string]bool{}
+	for _, edge := range wf.Edges {
+		if edge.Target == node.ID {
+			direct[edge.Source] = true
+		}
+	}
+	prior := ancestors(wf, node.ID)
+	selected := latestInputArtifacts(currentNodeArtifacts(run), direct, prior)
+	paths := map[string]bool{}
+	for _, artifact := range selected {
+		paths[artifactInputRelPath(run, artifact)] = true
+	}
+	var stale []string
+	for _, artifact := range run.Artifacts {
+		if artifact.Name == "repository-patch" || !run.ArtifactIsStale(artifact) {
+			continue
+		}
+		// Retire a producer's previous inputs when that producer restarts.
+		// Its old aliases can still be in the shared checkout even though
+		// the producer is not an ancestor of itself.
+		if artifact.NodeID != node.ID && !includeArtifact(direct, prior, artifact) {
+			continue
+		}
+		rel := artifactInputRelPath(run, artifact)
+		if !paths[rel] {
+			stale = append(stale, rel)
+			paths[rel] = true
+		}
+	}
+	sort.Strings(stale)
+	return direct, selected, stale
 }
 
 func includeArtifact(direct, prior map[string]bool, artifact domain.Artifact) bool {
