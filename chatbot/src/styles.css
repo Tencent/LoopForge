@@ -4395,6 +4395,10 @@ a.draft-title {
   flex-shrink: 1;
   min-width: 0;
 }
+.composer-context > .menu-anchor.sandbox-context {
+  flex-shrink: 1;
+  min-width: 50px;
+}
 .project-picker {
   max-width: 100%;
 }

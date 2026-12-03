@@ -1541,14 +1541,31 @@ describe("conversation hooks", () => {
     }
   });
 
-  test("persists the draft sandbox selection when creating a conversation", async () => {
-    history.replaceState({}, "", "/?projectId=p1");
-    const { result } = renderHook(() => useChat());
-    await waitFor(() => expect(result.current.ready).toBe(true));
-    await act(() => result.current.selectSandbox("business-docker"));
-    expect(result.current.sandboxProfileId).toBe("business-docker");
-    await act(() => result.current.send({ text: "改代码" }));
-    expect(writeMock).toHaveBeenCalledWith("/api/assistant/sessions/new-session", expect.objectContaining({ sandboxProfileId: "business-docker" }), "PUT");
+  test("binds the selected machine and sandbox on the first send from a clarification draft", async () => {
+    const original = apiMock.getMockImplementation();
+    apiMock.mockImplementation((path, options) => path === "/api/runners?projectId=p1" || path === "/api/runners?mine=1"
+      ? Promise.resolve([{ id: "mac", ownerUserId: 1, status: "online", canUseInConversation: true }])
+      : original(path, options));
+    try {
+      const { result } = renderHook(() => useChat());
+      await waitFor(() => expect(result.current.ready).toBe(true));
+      act(() => result.current.startProjectDraft("p1"));
+      await waitFor(() => expect(result.current).toMatchObject({ projectId: "p1", machinesReady: true }));
+      await act(async () => expect(await result.current.selectMachine("mac")).toBe(true));
+      await act(async () => expect(await result.current.selectSandbox("business-docker")).toBe(true));
+      expect(writeMock).not.toHaveBeenCalled();
+      const executionTarget = { pool: "runner", runnerId: "mac" };
+      const references = [{ type: "issue", id: "i1", projectId: "p1", name: "导出 CSV" }];
+      await act(async () => expect(await result.current.send({ text: "帮我澄清这个需求", references })).toBe(true));
+      expect(writeMock).toHaveBeenCalledWith("/api/assistant/sessions/new-session", expect.objectContaining({
+        projectId: "p1", sandboxProfileId: "business-docker", executionTarget,
+      }), "PUT");
+      expect(writeMock).toHaveBeenCalledWith("/api/assistant/generations", expect.objectContaining({
+        projectId: "p1", executionTarget, messages: [expect.objectContaining({ references })],
+      }));
+    } finally {
+      apiMock.mockImplementation(original);
+    }
   });
 
   test("keeps machine choices local and binds the final choice on the first send", async () => {
