@@ -1,4 +1,4 @@
-import { chatT, chatLocale } from "./locale";
+import { chatT, chatLocale, chatServerErrorText } from "./locale";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, write, sessionPath, newId, mergeEvents, restoreStream, parseReply } from "./api.js";
 import { RichContent } from "./RichContent";
@@ -416,7 +416,7 @@ export default function SopDesigner({ search = location.search, canvas = window.
             {live.answer ? <RichContent message={live.answer} projectId={context.projectId} /> : null}
           </div>
         ) : null}
-        {error ? <p role="alert" className="sop-designer-error">{error}</p> : null}
+        {error ? <p role="alert" className="sop-designer-error">{chatServerErrorText(error)}</p> : null}
       </div>
       <form className="sop-designer-composer" onSubmit={(e) => { e.preventDefault(); void send(); }}>
         <div className="composer">

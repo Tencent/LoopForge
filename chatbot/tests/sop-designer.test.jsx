@@ -259,6 +259,17 @@ describe("SopDesigner", () => {
     expect(posted.at(-1)).toEqual({ type: END, error: "画布还在生成上一轮的流程，请稍候" });
   });
 
+  test("a Runner login error is localized in the designer while canvas receives the canonical failure", async () => {
+    localStorage.setItem("loopforge.lang", "vi");
+    const raw = "执行机器上的 Antigravity 本机登录态不可用，请检查 Runner 账户的 CLI 登录";
+    send.mockRejectedValue(new Error(raw));
+    render(<SopDesigner search="?surface=sop-designer&projectId=p1&workflowId=sop-a" canvas={canvas} />);
+    fireEvent.change(await screen.findByLabelText("Mô tả quy trình cần điều phối"), { target: { value: "Thêm bước kiểm tra" } });
+    fireEvent.click(screen.getByLabelText("Gửi yêu cầu điều phối"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Phiên đăng nhập Antigravity cục bộ trên máy thực thi không khả dụng. Hãy kiểm tra đăng nhập CLI của tài khoản hệ điều hành chạy Runner.");
+    expect(posted.at(-1)).toEqual({ type: END, error: raw });
+  });
+
   test("without a project the turn does not start", async () => {
     render(<SopDesigner search="?surface=sop-designer&workflowId=sop-a" canvas={canvas} />);
     fireEvent.change(await screen.findByLabelText("描述要编排的流程"), { target: { value: "搭一条" } });

@@ -118,3 +118,30 @@ test("generation failure messages and suggestions retain canonical diagnostics a
   withLocale("en", () => assert.equal(chatServerErrorText(raw), "AI assistant generation failed. See diagnostics for the cause."));
   withLocale("zh", () => assert.equal(chatServerErrorText(raw), raw));
 });
+
+test("Runner-local CLI login failures localize known providers without rewriting arbitrary diagnostics", () => {
+  const cases = [
+    ["执行机器上的 Antigravity 本机登录态不可用，请检查 Runner 账户的 CLI 登录", "Phiên đăng nhập Antigravity cục bộ trên máy thực thi không khả dụng. Hãy kiểm tra đăng nhập CLI của tài khoản hệ điều hành chạy Runner.", "The local Antigravity login on the execution machine is unavailable. Check the CLI login as the OS user running Runner."],
+    ["执行机器上的 Claude Code 本机登录态不可用，请检查 Runner 账户的 CLI 登录", "Phiên đăng nhập Claude Code cục bộ trên máy thực thi không khả dụng. Hãy kiểm tra đăng nhập CLI của tài khoản hệ điều hành chạy Runner.", "The local Claude Code login on the execution machine is unavailable. Check the CLI login as the OS user running Runner."],
+    ["执行机器上的 Codex 本机登录态不可用，请检查 Runner 账户的 CLI 登录", "Phiên đăng nhập Codex cục bộ trên máy thực thi không khả dụng. Hãy kiểm tra đăng nhập CLI của tài khoản hệ điều hành chạy Runner.", "The local Codex login on the execution machine is unavailable. Check the CLI login as the OS user running Runner."],
+    ["无法准备 Antigravity 的本机登录态", "Không thể chuẩn bị phiên đăng nhập Antigravity cục bộ.", "Could not prepare the local Antigravity login."],
+    ["无法准备 Claude Code 的本机登录态", "Không thể chuẩn bị phiên đăng nhập Claude Code cục bộ.", "Could not prepare the local Claude Code login."],
+    ["无法准备 Codex 的本机登录态", "Không thể chuẩn bị phiên đăng nhập Codex cục bộ.", "Could not prepare the local Codex login."],
+    ["无法准备 Antigravity 的账号登录配置", "Không thể chuẩn bị cấu hình đăng nhập tài khoản Antigravity.", "Could not prepare the Antigravity account login configuration."],
+    ["该 CLI 不支持使用执行机器的本机登录", "CLI này không hỗ trợ dùng phiên đăng nhập cục bộ trên máy thực thi.", "This CLI does not support local login on the execution machine."],
+  ];
+  for (const [raw, vi, en] of cases) {
+    withLocale("vi", () => assert.equal(chatServerErrorText(raw), vi));
+    withLocale("en", () => assert.equal(chatServerErrorText(raw), en));
+    withLocale("zh", () => assert.equal(chatServerErrorText(raw), raw));
+  }
+  const custom = [
+    "执行机器上的 Custom CLI 本机登录态不可用，请检查 Runner 账户的 CLI 登录",
+    cases[0][0] + "：provider detail 中文",
+    "raw stderr: " + cases[0][0],
+    "无法准备 Custom CLI 的本机登录态",
+  ];
+  for (const lang of ["vi", "en", "zh"]) for (const raw of custom) {
+    withLocale(lang, () => assert.equal(chatServerErrorText(raw), raw));
+  }
+});

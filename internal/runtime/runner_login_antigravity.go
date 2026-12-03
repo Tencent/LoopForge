@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -99,7 +100,31 @@ func antigravityUsesFileStorage() bool {
 	return false
 }
 
+// A Linux Runner started from a remote shell may inherit SSH variables even
+// though its local desktop account has an available Secret Service. Never
+// search for another user's bus or cross the CLI's file-only WSL/container
+// boundary. The configured bus must be a single local Unix socket.
+func antigravitySSHKeyringFallback() bool {
+	if goRuntime.GOOS != "linux" || os.Getenv("WSL_DISTRO_NAME") != "" || os.Getenv("WSL_INTEROP") != "" {
+		return false
+	}
+	if os.Getenv("SSH_CONNECTION") == "" && os.Getenv("SSH_CLIENT") == "" && os.Getenv("SSH_TTY") == "" {
+		return false
+	}
+	for _, path := range []string{"/.dockerenv", "/run/.containerenv"} {
+		if _, err := os.Stat(path); err == nil || !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+	}
+	address := os.Getenv("DBUS_SESSION_BUS_ADDRESS")
+	return strings.HasPrefix(address, "unix:path=/") && !strings.Contains(address, ";")
+}
+
 func readAntigravityRunnerLogin() ([]byte, func([]byte) error, error) {
+	return readAntigravityRunnerLoginWithKeyring(readAntigravityKeyring, writeAntigravityKeyring, antigravityUnlockedKeyringReady)
+}
+
+func readAntigravityRunnerLoginWithKeyring(read func() (string, error), write func(string) error, ready func() bool) ([]byte, func([]byte) error, error) {
 	if antigravityUsesFileStorage() {
 		home, err := os.UserHomeDir()
 		if err != nil {
@@ -108,6 +133,23 @@ func readAntigravityRunnerLogin() ([]byte, func([]byte) error, error) {
 		dir := filepath.Join(home, ".gemini", "antigravity-cli")
 		original, err := readRunnerLoginFile(dir, antigravityTokenFile)
 		if err != nil {
+			if errors.Is(err, os.ErrNotExist) && antigravitySSHKeyringFallback() {
+				// Even a dangling symlink is an existing, authoritative login
+				// entry; never silently switch its account to the keyring.
+				if _, statErr := os.Lstat(filepath.Join(dir, antigravityTokenFile)); errors.Is(statErr, os.ErrNotExist) {
+					return antigravityKeyringLogin(func() (string, error) {
+						if !ready() {
+							return "", errors.New("Antigravity system credentials unavailable")
+						}
+						return read()
+					}, func(value string) error {
+						if !ready() {
+							return errors.New("Antigravity system credentials unavailable")
+						}
+						return write(value)
+					})
+				}
+			}
 			return nil, nil, err
 		}
 		if _, err := parseAntigravityLogin(original); err != nil {
@@ -130,7 +172,7 @@ func readAntigravityRunnerLogin() ([]byte, func([]byte) error, error) {
 			return replaceRunnerLoginFile(dir, antigravityTokenFile, original, canonical)
 		}, nil
 	}
-	return antigravityKeyringLogin(readAntigravityKeyring, writeAntigravityKeyring)
+	return antigravityKeyringLogin(read, write)
 }
 
 // The injectable store keeps tests away from the user's real OS credentials.
