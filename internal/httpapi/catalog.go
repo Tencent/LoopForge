@@ -409,6 +409,9 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
 			}
+			if !h.validateRoleRunnerBinding(c, v) {
+				return
+			}
 			if err := domain.ValidateVerificationGates(v.Verification); err != nil {
 				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
@@ -541,6 +544,10 @@ func (h *catalogHandlers) agent(c *gin.Context) {
 			return
 		}
 		if !h.requireRunnerBinding(c, current.ProjectID, restored.ExecutionRunnerID) {
+			return
+		}
+		restored.ID, restored.ProjectID = current.ID, current.ProjectID
+		if !h.validateRoleRunnerBinding(c, restored) {
 			return
 		}
 		if current.Shared && !restored.Shared {

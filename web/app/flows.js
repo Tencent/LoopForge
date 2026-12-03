@@ -1364,7 +1364,7 @@ function renderProperties(){
     const knowledgeBtn=n.type==='agent'?`<div class="fd-field"><button type="button" id="nodeKnowledgeRefs" class="fd-btn ghost sm">${flowPalette.icon('layers',13)}<span>关联知识库 · ${(n.knowledgeRefs||[]).length}</span></button><p class="prop-hint">为当前节点指定要检索的个人知识库连接器（若角色开启了「接入我的知识库」则自动取并集，同一连接器以节点指定的子知识库范围为准），引用会标记在产物里。</p></div>`:'';
     const runnerProjectId=!catalogGeneric(state.workflow)?state.workflow.projectId:'';
     const runnerPane=runnerProjectId&&['agent','script','command','sop'].includes(n.type)
-      ?`<div class="fd-field"><label for="flowExecutionRunner">${lfT('执行机器','Execution machine')}</label><select class="select" id="flowExecutionRunner" data-p="executionRunnerId" aria-describedby="flowExecutionRunnerHint"></select><p class="prop-hint" id="flowExecutionRunnerHint">${lfT('共享同一工作区的步骤和子 LOOP 使用同一台执行机器。','Steps and nested LOOPs that share a workspace use the same execution machine.')}</p></div>`:'';
+      ?`<div class="fd-field"><label for="flowExecutionRunner">${lfT('执行机器','Execution machine')}</label><select class="select" id="flowExecutionRunner" data-p="executionRunnerId" aria-describedby="flowExecutionRunnerHint"></select><p class="prop-hint" id="flowExecutionRunnerHint">${lfT('绑定后整条 LOOP（含子 LOOP）都在这台机器上运行，各步骤不能分别选不同的机器。','Once bound, the whole LOOP, including nested LOOPs, runs on this machine. Steps cannot pick different machines.')}</p><p class="prop-hint" id="flowExecutionRunnerWarning" role="alert" style="color:var(--red)" hidden></p></div>`:'';
     const main=`<section class="fd-sec"><div class="fd-sec-h"><span class="fd-sec-t">主配置</span></div><div class="fd-sec-b">${n.type==='agent'?agentBindCard(n)+knowledgeBtn:''}${sopSelect}${scriptPane}${approvalPane}${runnerPane}${nodePromptPane}${scriptArtifacts}</div></section>`;
     const gates=n.type==='agent'?flowFold('gates','校验顺序',`${effectiveNodeArtifacts(n,workflowAgent(n.agentId)).length} 产物 · ${roleGates(workflowAgent(n.agentId)).length} 门禁`,nodeGatePane(n),false):'';
     const wantReject=state.flowWantReject??(n.onFailure==='reject');
@@ -1375,8 +1375,15 @@ function renderProperties(){
     const adv=flowFold('adv','高级','重试 · 返工 · 统计',`<div class="fd-row2"><div class="fd-field"><label>单轮最多试几次</label><input class="input" type="number" min="1" max="9" data-p="maxAttempts" value="${n.maxAttempts||1}"></div><div class="fd-field"><label>最多返工几轮</label><input class="input" type="number" min="1" max="20" data-p="maxReworks" value="${n.maxReworks||3}"></div></div><div class="fd-field"><label>返工策略</label><select class="select" data-p="retryStrategy"><option value="targeted_fix" ${n.retryStrategy!=='full_redo'?'selected':''}>只修失败项</option><option value="full_redo" ${n.retryStrategy==='full_redo'?'selected':''}>整步重做</option></select></div>${n.type==='script'?`<label class="fd-check"><input type="checkbox" data-p="runOnWorkspaceRebuild" ${n.runOnWorkspaceRebuild?'checked':''}><span>工作区重建时先执行（脚本需可重复执行）</span></label>`:''}${metric}`,false);
     host.innerHTML=`${flowDrawerHead(n,kind,FLOW_NODE_TYPES[kind].label)}<div class="fd-db">${main}${gates}${fail}${flowRoutingPane(n)}${adv}</div><div class="fd-df"><span class="fd-df-hint"><kbd>F2</kbd> 重命名 · <kbd>⌘D</kbd> 复制 · <kbd>Del</kbd> 删除 · <kbd>⌘Z</kbd> 撤销</span></div>`;
     bindNodeProperties(host,n);
-    const inherited=n.type==='agent'?lfT('跟随角色或项目执行设置','Follow role or project execution settings'):lfT('跟随 LOOP 的执行机器','Follow the LOOP execution machine');
-    void loadProjectRunnerOptions(host.querySelector('#flowExecutionRunner'),runnerProjectId,n.executionRunnerId||'',inherited);
+    const inherited=n.type==='agent'?lfT('跟随角色或项目执行设置','Follow role or project execution settings'):lfT('不指定（使用其他步骤或项目的执行机器）','Not set (another step or the project machine)');
+    const runnerSelect=host.querySelector('#flowExecutionRunner');
+    const syncRunnerWarning=()=>{
+      const warning=host.querySelector('#flowExecutionRunnerWarning');if(!warning||!runnerSelect)return;
+      warning.textContent=flowRunnerExecutorWarning(n,runnerSelect.runnerOptions,runnerSelect.value);
+      warning.hidden=!warning.textContent;
+    };
+    void loadProjectRunnerOptions(runnerSelect,runnerProjectId,n.executionRunnerId||'',inherited).then(syncRunnerWarning);
+    runnerSelect?.addEventListener('change',syncRunnerWarning);
     host.querySelector('#nodeKnowledgeRefs')?.addEventListener('click',()=>window.editKnowledgeRefs(state.workflow.projectId||state.projectFilter,n.knowledgeRefs||[],refs=>{
       if(flowReadOnly() || !state.workflow?.nodes.includes(n))throw new Error('流程版本已切换，请重新选择知识库');
       flowHistory.record();n.knowledgeRefs=refs;dirty();renderProperties();
@@ -1391,6 +1398,28 @@ function renderProperties(){
   const refocus=focusKey&&host.querySelector(`[data-p="${focusKey}"]`);
   if(refocus){refocus.focus({preventScroll:true});if(caret)try{refocus.setSelectionRange(caret[0],caret[1])}catch{}}
   setFlowDrawer(true,n.id);
+}
+// Mirrors the save-time check: the step's role must name a CLI the machine
+// enables, and a role that follows the default needs at least one CLI there.
+function flowRunnerExecutorWarning(n,runners,selected){
+  if(n.type!=='agent')return '';
+  const role=workflowAgent(n.agentId);if(!role)return '';
+  const runnerId=selected||(role.projectId===state.workflow?.projectId?role.executionRunnerId||'':'');
+  const runner=(runners||[]).find(r=>r.id===runnerId);
+  if(!runner||!(runner.runtimes||[]).length)return '';
+  const executors=state.data.executors||[];
+  const enabled=executors.filter(x=>(runner.runtimes||[]).some(rt=>rt.provider===x.kind&&rt.status!=='disabled'));
+  const machine=runner.name||runner.id;
+  const followsDefault=!n.executorId&&!role.executorId&&!role.model&&!role.effort;
+  const executorId=role.executorId||n.executorId||'codebuddy';
+  if(followsDefault){
+    return enabled.length?'':lfT(`「${machine}」没有启用任何 CLI，这一步运行时会失败。`,`${machine} has no CLI enabled, so this step will fail.`);
+  }
+  const executor=executors.find(x=>x.id===executorId);
+  if(!executor||enabled.some(x=>x.id===executor.id))return '';
+  const names=enabled.map(x=>x.name||x.id).join(lfT('、',', '))||lfT('无','none');
+  return lfT(`角色「${role.name||role.id}」使用 ${executor.name||executor.id}，但「${machine}」未启用该 CLI（已启用：${names}）。请改选机器或调整角色的 CLI。`,
+    `Role ${role.name||role.id} uses ${executor.name||executor.id}, which is not enabled on ${machine} (enabled: ${names}). Pick another machine or change the role's CLI.`);
 }
 function bindNodeProperties(host,n){
   host.querySelectorAll('[data-approval-user],[data-approval-duty]').forEach(el=>el.onchange=()=>{

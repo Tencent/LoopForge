@@ -46,6 +46,25 @@ func (h *catalogHandlers) validateWorkflowRunnerBindings(c *gin.Context, wf doma
 		}
 		checked[runnerID] = true
 	}
+	if h.engine != nil && !wf.Generic {
+		if err := h.engine.ValidateWorkflowRunnerBinding(wf); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return false
+		}
+	}
+	return true
+}
+
+// validateRoleRunnerBinding rejects a role edit whose machine lacks the role's
+// CLI, or that makes a project LOOP bind two machines.
+func (h *catalogHandlers) validateRoleRunnerBinding(c *gin.Context, role domain.AgentDefinition) bool {
+	if h.engine == nil {
+		return true
+	}
+	if err := h.engine.ValidateRoleRunnerBinding(role); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return false
+	}
 	return true
 }
 

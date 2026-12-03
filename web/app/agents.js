@@ -139,8 +139,9 @@ function executorOptions(selected){
   const inherited=`<option value="" ${selected?'':'selected'}>${inheritedLabel}</option>`;
   const saved=executors.find(executor=>executor.id===selected);
   const savedName=saved?saved.name||selected:`历史执行器 ${selected}`;
+  const reason=executorModelCatalogRequest?'检查配置中':executorModelCatalogs()[selected]?.runnerDisabled?'执行机器未启用':'未配置';
   const unavailable=selected&&!items.some(executor=>executor.id===selected)
-    ?`<option value="${escapeHTML(selected)}" selected disabled>${escapeHTML(savedName)}（${executorModelCatalogRequest?'检查配置中':'未配置'}）</option>`:'';
+    ?`<option value="${escapeHTML(selected)}" selected disabled>${escapeHTML(savedName)}（${reason}）</option>`:'';
   return inherited+unavailable+items.map(executor=>`<option value="${escapeHTML(executor.id)}" ${executor.id===selected?'selected':''}>${escapeHTML(executor.name||executor.id)}</option>`).join('');
 }
 function paintExecutorSelect(select,selected,readOnly=false){
@@ -160,10 +161,15 @@ function storedAgentExecutorId(agent){
 const AGENT_CUSTOM_MODEL='__custom__';
 let executorModelCatalogUser, executorModelCatalogRequest, agentModelRevision=0;
 // A project SOP runs on the user's project default machine, so the catalog is
-// scoped to the signed-in user and the current project.
+// scoped to the signed-in user and the current project. A role bound to a
+// machine is checked against that machine instead.
+function executorModelCatalogRunner(){
+  const open=state.agentModalOpening||(typeof document!=='undefined'&&document.getElementById('agentModal')?.classList.contains('open'));
+  return open&&state.projectFilter?state.agentExecutionRunnerId||'':'';
+}
 function executorModelCatalogKey(){
   const user=state.currentUser?.id;
-  return user==null?user:`${user}\n${state.projectFilter||''}`;
+  return user==null?user:`${user}\n${state.projectFilter||''}\n${executorModelCatalogRunner()}`;
 }
 function executorModelCatalogs(){
   return executorModelCatalogUser===executorModelCatalogKey()?(window.AgentFlowExecutorModels||{}):{};
@@ -172,12 +178,15 @@ function executorConfigured(id){
   return !executorModelCatalogRequest&&executorModelCatalogs()[id]?.configured===true;
 }
 function loadExecutorModelCatalogs(){
-  const user=executorModelCatalogKey(),project=state.projectFilter||'';
+  const user=executorModelCatalogKey(),project=state.projectFilter||'',runner=executorModelCatalogRunner();
   if(executorModelCatalogRequest&&executorModelCatalogRequest.user===user)return executorModelCatalogRequest.pending;
   if(executorModelCatalogUser!==user)window.AgentFlowExecutorModels=null;
   executorModelCatalogUser=user;
   const request={user};
-  request.pending=api(`/api/executor-models${project?`?projectId=${encodeURIComponent(project)}`:''}`,{silent:true}).catch(()=>null).then(data=>{
+  const query=new URLSearchParams();
+  if(project)query.set('projectId',project);
+  if(runner)query.set('runnerId',runner);
+  request.pending=api(`/api/executor-models${query.size?`?${query}`:''}`,{silent:true}).catch(()=>null).then(data=>{
     if(executorModelCatalogRequest===request&&executorModelCatalogKey()===user){
       window.AgentFlowExecutorModels=data;
     }
@@ -300,12 +309,25 @@ function selectAgent(a,rerender=true){
   ['id','name','description'].forEach(k=>{if(f.elements[k])f.elements[k].value=a[k]||''});
   if(f.elements.shared)f.elements.shared.checked=!!a.shared;
   const runnerSelect=f.elements.executionRunnerId;
+  state.agentExecutionRunnerId='';
   if(runnerSelect){
     const projectId=catalogGeneric(state.workflow)?'':a.projectId||'';
     runnerSelect.closest('label').hidden=!projectId;
     runnerSelect.disabled=agentWizardForeign(a);
-    void loadProjectRunnerOptions(runnerSelect,projectId,a.executionRunnerId||'',lfT('跟随 LOOP 的执行机器','Follow the LOOP execution machine'));
-    $('#agentExecutionRunnerHint').textContent=lfT('可选用本项目共享的机器。LOOP 节点可以覆盖此设置。','Choose a machine shared with this project. A LOOP step can override this setting.');
+    if(projectId)state.agentExecutionRunnerId=a.executionRunnerId||'';
+    void loadProjectRunnerOptions(runnerSelect,projectId,a.executionRunnerId||'',lfT('不指定（使用项目或个人默认机器）','Not set (project or personal default machine)'));
+    $('#agentExecutionRunnerHint').textContent=lfT('可选用本项目共享的机器，CLI 只能选这台机器已启用的。使用此角色的整条 LOOP 都会在这台机器上运行，LOOP 节点可以覆盖此设置。','Choose a machine shared with this project; only CLIs enabled on it are available. The whole LOOP that uses this role runs on it. A LOOP step can override this setting.');
+    runnerSelect.onchange=()=>{
+      state.agentExecutionRunnerId=runnerSelect.value;
+      const executor=f.elements.executorId,current=executor?.value||'';
+      const revision=++agentModelRevision;
+      if(executor)paintExecutorSelect(executor,current);
+      loadExecutorModelCatalogs().then(()=>{
+        if(revision!==agentModelRevision)return;
+        if(executor)paintExecutorSelect(executor,current);
+        applyAgentModelUI(current,agentEffectiveModel(f),f.elements.effort?.value||'');
+      });
+    };
   }
   const prefs=state.data.assistantDefaults;
   const preferredId=prefs?.executor==='claude-code'?'claude':prefs?.executor;
@@ -400,7 +422,9 @@ function openAgentWizard(agent=null,initialStep=1,{loaded=false}={}){
     if(state.agentModalMode==='create'){state.agentCreatePreset='blank';state.agentIdAuto=true;state.agentIdSuffix=agentSlugSuffix()}
     const preference=state.data.assistantDefaults||{};
     const executorId=preference.executor==='claude-code'?'claude':preference.executor;
-    selectAgent(a||{id:'',name:'',version:1,projectId:state.projectFilter||'',shared:false,description:'',prompt:'',executorId,model:preference.model,effort:preference.effort,rules:[],skills:[],mcpServers:[],hooks:[],loop:{enabled:false,maxIterations:3,onExhausted:'fail'},interventions:[],artifactOutputs:[],verification:[]},false);
+    state.agentModalOpening=true;
+    try{selectAgent(a||{id:'',name:'',version:1,projectId:state.projectFilter||'',shared:false,description:'',prompt:'',executorId,model:preference.model,effort:preference.effort,rules:[],skills:[],mcpServers:[],hooks:[],loop:{enabled:false,maxIterations:3,onExhausted:'fail'},interventions:[],artifactOutputs:[],verification:[]},false)}
+    finally{state.agentModalOpening=false}
     resetAgentIdentityErrors();
     if(state.agentModalMode==='create'){syncAgentSlug();setAgentCreateStep(1)}
     else setAgentTab(AGENT_TABS[Math.max(1,Math.min(4,Number(initialStep)||1))-1]);
@@ -542,8 +566,10 @@ async function persistAgent(f){
   const creating=state.agentModalMode==='create';
   const executorId=currentAgentExecutorId();
   const changedExecutor=executorId!==storedAgentExecutorId(agentWizardSubject());
-  if(executorId&&(creating||changedExecutor)&&!executorConfigured(executorId)){
-    toast(executorModelCatalogRequest?'正在检查执行器配置，请稍后再试':'请选用已配置的执行器','err');
+  const changedRunner=(f.elements.executionRunnerId?.value||'')!==(agentWizardSubject()?.executionRunnerId||'');
+  if(executorId&&(creating||changedExecutor||changedRunner)&&!executorConfigured(executorId)){
+    toast(executorModelCatalogRequest?'正在检查执行器配置，请稍后再试':
+      executorModelCatalogs()[executorId]?.runnerDisabled?'所选执行机器未启用这个 CLI，请改选 CLI 或执行机器':'请选用已配置的执行器','err');
     if(creating)setAgentCreateStep(2);
     else setAgentTab('identity');
     return null;

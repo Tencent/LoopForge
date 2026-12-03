@@ -228,6 +228,9 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		if err := e.requireProjectCredentialRunner(wf, executionContext.ExecutionRunnerID); err != nil {
 			return domain.Run{}, err
 		}
+		if err := e.requireRunnerExecutors(wf, executionContext); err != nil {
+			return domain.Run{}, err
+		}
 		if executionContext.ResponsibleUserID > 0 {
 			wf.ExecutorDefaults, _, err = e.planSOPExecutors(wf, executionContext, false)
 			if err != nil {
