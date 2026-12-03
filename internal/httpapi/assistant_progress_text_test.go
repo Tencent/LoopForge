@@ -252,6 +252,10 @@ func TestAssistantMultiLinePlanBeforeToolsStillContinues(t *testing.T) {
 		{"rerun then compared into a table", "rerun-compared-into-table-step", `我先看一下。\n重跑失败的测试，然后对比为表格。`},
 		{"rerun then fix on Windows", "rerun-fix-on-windows-step", `我先看一下。\n重跑失败的测试，然后修复在 Windows 上的路径问题。`},
 		{"rerun then config colon list", "rerun-config-colon-list-step", `我先看一下。\n重跑失败的测试，然后查看现在的配置：端口和超时。`},
+		{"rerun then config dunhao colon list", "rerun-config-dunhao-colon-list-step", `我先看一下。\n重跑失败的用例，然后检查现在的配置：端口、超时、并发。`},
+		{"rerun then config dunhao colon pair", "rerun-config-dunhao-colon-pair-step", `我先看一下。\n重跑失败的测试，然后查看配置：端口、重试次数。`},
+		{"rerun then params dunhao colon pair", "rerun-params-dunhao-colon-pair-step", `我先看一下。\n重跑失败的测试，然后核对参数：并发、超时。`},
+		{"rerun then log dunhao colon pair", "rerun-log-dunhao-colon-pair-step", `我先看一下。\n重跑失败的测试，然后查看日志：端口、超时。`},
 		{"rerun comma into a table", "rerun-comma-into-table-step", `我先看一下。\n重跑失败的测试，整理为表格。`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -284,6 +288,9 @@ func TestAssistantPlanOpeningWithVerdictIsTheAnswer(t *testing.T) {
 	runMultiLinePlanCase(t, "failed-rerun-none-in-log", `我先看一下。\n重跑失败的测试，然后检查日志里没有新的异常。`, "1", "没有新的异常")
 	runMultiLinePlanCase(t, "failed-rerun-caused-by", `我先看一下。\n重跑失败的测试，然后分析为端口冲突引起。`, "1", "端口冲突引起")
 	runMultiLinePlanCase(t, "failed-rerun-log-colon-list", `我先看一下。\n重跑失败的测试，然后查看日志：端口冲突和超时。`, "1", "端口冲突和超时")
+	runMultiLinePlanCase(t, "failed-rerun-log-colon-single", `我先看一下。\n重跑失败的测试，然后查看日志：端口冲突。`, "1", "端口冲突")
+	runMultiLinePlanCase(t, "failed-rerun-log-dunhao-finding", `我先看一下。\n重跑失败的测试，然后查看日志：端口冲突、超时。`, "1", "端口冲突、超时")
+	runMultiLinePlanCase(t, "failed-rerun-config-dunhao-finding", `我先看一下。\n重跑失败的测试，然后查看现在的配置：端口冲突、超时。`, "1", "端口冲突、超时")
 	runMultiLinePlanCase(t, "failed-rerun-comma-outcome", `我先看一下。\n重跑失败的测试，全部通过。`, "1", "全部通过")
 	runMultiLinePlanCase(t, "failed-rerun-next-line", `我先看一下。\n重跑失败的测试。\n还是红。`, "1", "还是红")
 	runMultiLinePlanCase(t, "inline-summary", `我先总结一下，项目里有 4 个 LOOP。`, "1", "4 个 LOOP")
@@ -648,6 +655,15 @@ func TestAssistantProgressOnlyRequiresPlanLines(t *testing.T) {
 		{"我先看一下。\n重跑失败的测试，然后查看当前的设置：端口和超时。", true},
 		{"我先看一下。\n重跑失败的测试，然后核对这些参数：并发和重试次数。", true},
 		{"我先看一下。\n重跑失败的测试，然后查看日志：端口冲突和超时。", false},
+		// The enumeration comma 、 joins the listed parts as well; a part
+		// that names a state ("端口冲突") still states the finding.
+		{"我先看一下。\n重跑失败的用例，然后检查现在的配置：端口、超时、并发。", true},
+		{"我先看一下。\n重跑失败的测试，然后查看配置：端口、重试次数。", true},
+		{"我先看一下。\n重跑失败的测试，然后核对参数：并发、超时。", true},
+		{"我先看一下。\n重跑失败的测试，然后查看日志：端口、超时。", true},
+		{"我先看一下。\n重跑失败的测试，然后查看配置：端口、重试次数、并发上限。", true},
+		{"我先看一下。\n重跑失败的测试，然后查看日志：端口冲突、超时。", false},
+		{"我先看一下。\n重跑失败的测试，然后查看现在的配置：端口冲突、超时。", false},
 		{"我先看一下。\n重跑失败的测试，然后查看现在的配置：端口已占用。", false},
 		{"我先看一下。\n重跑失败的测试，然后查看现在的配置：超时太短。", false},
 		{"我先看一下。\n重跑失败的测试，查看现在的配置：端口和超时都正常。", false},
@@ -1054,6 +1070,13 @@ func TestAssistantStepFindingInColonWidth(t *testing.T) {
 		{"查看", "日志：端口冲突和超时", true},
 		{"查看", "现在的配置：超时太短", true},
 		{"查看", "现在的配置：端口已占用", true},
+		// The enumeration comma 、 joins the listed parts as well; a part
+		// that names a state ("端口冲突") still states the finding.
+		{"查看", "现在的配置：端口、超时、并发", false},
+		{"查看", "日志:端口、超时", false},
+		{"查看", "参数：并发、重试次数", false},
+		{"查看", "日志：端口冲突、超时", true},
+		{"查看", "现在的配置：端口冲突、超时", true},
 		// 为 after an analysing verb is a verdict only when it names a cause.
 		{"分析", "为三大类", false},
 		{"对比", "为表格", false},

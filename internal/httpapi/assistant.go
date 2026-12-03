@@ -1306,8 +1306,12 @@ var assistantRerunQuestion = regexp.MustCompile(`是否|是不是|有没有|能�
 // assistantRerunStepConnector opens a later clause of the same plan step.
 var assistantRerunStepConnector = regexp.MustCompile(`^(?:然后|接着|随后|之后|再|并且|并|同时)\s*`)
 
-// assistantRerunClauseSep splits a continuation into its comma clauses.
-var assistantRerunClauseSep = regexp.MustCompile(`[，,、]`)
+// assistantRerunClauseSep splits a continuation into its comma clauses. The
+// enumeration comma 、 does not split: it either lists the parts a colon
+// already announced ("检查现在的配置：端口、超时、并发") or joins parallel
+// steps within one clause ("然后查看日志、对比配置"), and splitting it would
+// hand the list's bare names to the clause verb check below.
+var assistantRerunClauseSep = regexp.MustCompile(`[，,]`)
 
 // assistantRerunPlanClauses reports whether every comma clause of rest names
 // a next step: it opens with a step verb, has no result complement, and
@@ -1692,16 +1696,24 @@ func assistantStepReportsOutcome(rest string) bool {
 var assistantStepGoalStart = []string{"确保", "保证", "验证", "确认", "检查", "再", "继续", "然后", "接着", "随后"}
 
 // assistantStepScopeNoun closes an object whose parts a colon goes on to
-// list: "查看现在的配置：端口和超时", "核对这些参数：并发和重试次数".
-var assistantStepScopeNoun = regexp.MustCompile(`(?:配置|设置|参数|选项|字段|范围|内容|重点|几项|几点|方面|指标)$`)
+// list: "查看现在的配置：端口和超时", "核对这些参数：并发和重试次数",
+// "查看日志：端口、超时".
+var assistantStepScopeNoun = regexp.MustCompile(`(?:配置|设置|参数|选项|字段|范围|内容|重点|几项|几点|方面|指标|日志)$`)
 
 // assistantStepListSep joins the parts of such a list.
 var assistantStepListSep = regexp.MustCompile(`\s*(?:以及|和|及|与|跟|、)\s*`)
 
+// assistantStepListPartState names the state a thing is in ("端口冲突",
+// "端口占用") rather than an aspect of the object, so a part carrying it
+// states a finding even behind a scope noun that also opens bare names
+// ("查看日志：端口冲突" vs "查看日志：端口、超时").
+var assistantStepListPartState = regexp.MustCompile(`冲突|异常|占用|死锁|崩溃|挂掉|泄露|泄漏`)
+
 // assistantStepColonLists reports whether a colon after a step's object
 // lists the parts the step covers rather than stating what it found: the
 // object ends in a scope noun and the colon is followed by two or more bare
-// names ("查看现在的配置：端口和超时"). "再查看日志：端口冲突" and "查看现在
+// names ("查看现在的配置：端口和超时", "检查现在的配置：端口、超时、并发",
+// "查看日志：端口、超时"). "再查看日志：端口冲突" and "查看现在
 // 的配置：超时太短" state a finding.
 func assistantStepColonLists(object, list string) bool {
 	if !assistantStepScopeNoun.MatchString(strings.TrimSpace(object)) {
@@ -1713,7 +1725,8 @@ func assistantStepColonLists(object, list string) bool {
 	}
 	for _, part := range parts {
 		if part == "" || utf8.RuneCountInString(part) > assistantStepListPartMax || assistantStepStateWord.MatchString(part) ||
-			strings.ContainsAny(part, "，,。；;：:") || assistantPlanStatement.MatchString(part) {
+			strings.ContainsAny(part, "，,。；;：:") || assistantPlanStatement.MatchString(part) ||
+			assistantStepListPartState.MatchString(part) {
 			return false
 		}
 		for _, word := range assistantRerunVerdictWord {
