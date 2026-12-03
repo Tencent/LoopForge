@@ -1,0 +1,141 @@
+// Diagnostic-only sanitizer for the official, single-role smoke summary.
+// Not a validator, certification record, or replacement for official assertions.
+const PREFIX='{"scope":"role-model-smoke-not-certification",';
+const KEYS=['scope','roleId','runId','workflowId','caseId','runStatus','nodeStatus',
+ 'humanBoundary','attempt','provider','configuredModel','promptPin','usage',
+ 'artifactSha256','completionEvents','completionWarnings','completionErrors','validationErrors'].sort();
+const statuses=new Set(['succeeded','failed','cancelled','rejected','waiting','waiting_approval','paused',
+ 'queued','pending','running','cancelling','skipped','unavailable']);
+const providers=new Set(['codebuddy','codex','claude-code','opencode','cursor','agy','kimi','pi','dsh','zcode','mismatch-or-unavailable']);
+const REASONS=new Map(Object.entries({
+ 'run boundary not observed or polling failed':'RUN_BOUNDARY_NOT_OBSERVED',
+ 'asset pin read failed':'ASSET_PIN_READ_FAILED',
+ 'telemetry read failed':'TELEMETRY_READ_FAILED',
+ 'required artifact body read failed':'REQUIRED_ARTIFACT_BODY_READ_FAILED',
+ 'isolation log read failed':'ISOLATION_LOG_READ_FAILED',
+ 'run/workflow identity mismatch':'RUN_WORKFLOW_IDENTITY_MISMATCH',
+ 'run project mismatch':'RUN_PROJECT_MISMATCH',
+ 'run status not succeeded':'RUN_STATUS_NOT_SUCCEEDED',
+ 'human approval or pause boundary requires manual resolution; smoke stopped':'HUMAN_BOUNDARY',
+ 'missing required isolation gate evidence':'ISOLATION_GATE_EVIDENCE_MISSING',
+ 'missing or failed isolation gate on the verified execution machine':'ISOLATION_GATE_FAILED',
+ 'role identity mismatch':'ROLE_IDENTITY_MISMATCH',
+ 'role artifact contract mismatch':'ROLE_ARTIFACT_CONTRACT_MISMATCH',
+ 'node status not succeeded':'NODE_STATUS_NOT_SUCCEEDED',
+ 'invalid node attempt':'INVALID_NODE_ATTEMPT',
+ 'provider mismatch or not a real provider':'PROVIDER_MISMATCH',
+ 'staged role/workflow provider mismatch':'STAGED_PROVIDER_MISMATCH',
+ 'explicit staged model and runtime model identity mismatch':'MODEL_IDENTITY_MISMATCH',
+ 'missing or mismatched role pin':'ROLE_PIN_MISSING_OR_MISMATCH',
+ 'missing successful completion telemetry':'SUCCESSFUL_COMPLETION_TELEMETRY_MISSING'
+}));
+function reasonCode(reason) {
+ if(REASONS.has(reason)) return REASONS.get(reason);
+ if(reason.startsWith('missing or duplicated required artifact ')) return 'REQUIRED_ARTIFACT_MISSING_OR_DUPLICATE';
+ if(reason.startsWith('empty required artifact ')) return 'REQUIRED_ARTIFACT_EMPTY';
+ if(reason.startsWith('artifact size or digest mismatch ')) return 'ARTIFACT_SIZE_OR_DIGEST_MISMATCH';
+ return 'UNRECOGNIZED_VALIDATION_ERROR';
+}
+const integer=(x,min=0,max=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(x)&&x>=min&&x<=max;
+const count=x=>integer(x,0,1000000);
+const digest=(x,n)=>typeof x==='string'&&x.length===n&&/^[a-f0-9]+$/.test(x);
+function boundedSummary(line,expected,runId) {
+ if(line.length>65536 || Buffer.byteLength(line,'utf8')>65536)return null;
+ let x;try{x=JSON.parse(line);}catch{return null;}
+ if(!x||typeof x!=='object'||Array.isArray(x)||JSON.stringify(Object.keys(x).sort())!==JSON.stringify(KEYS))return null;
+ if(x.scope!=='role-model-smoke-not-certification'||x.roleId!==expected.roleId||x.caseId!==expected.caseId||
+  typeof x.runId!=='string'||!/^run-[0-9]{1,30}$/.test(x.runId)||x.runId!==runId||
+  typeof x.workflowId!=='string'||!/^[A-Za-z0-9_-]{1,160}$/.test(x.workflowId)||
+  !statuses.has(x.runStatus)||!statuses.has(x.nodeStatus)||typeof x.humanBoundary!=='boolean'||
+  !(integer(x.attempt,1)||x.attempt==='unavailable')||!providers.has(x.provider)||
+  !(x.configuredModel===expected.model||x.configuredModel==='mismatch-or-unavailable')||
+  !(digest(x.promptPin,16)||x.promptPin==='unavailable')||!(integer(x.usage,1)||x.usage==='unavailable')||
+  !Array.isArray(x.artifactSha256)||x.artifactSha256.length>256||!x.artifactSha256.every(h=>digest(h,64))||
+  !count(x.completionEvents)||!count(x.completionWarnings)||!count(x.completionErrors)||x.completionWarnings+x.completionErrors>x.completionEvents||
+  !Array.isArray(x.validationErrors)||x.validationErrors.length>256||
+  !x.validationErrors.every(e=>typeof e==='string'&&e.length<=1024))return null;
+ // Preserve bounded booleans, status, counts and reason codes only. Never emit
+ // arbitrary strings, raw provider messages, artifact bodies or raw output.
+ return {
+  runStatus:x.runStatus,nodeStatus:x.nodeStatus,humanBoundary:x.humanBoundary,
+  attempt:x.attempt,providerMatches:x.provider===expected.provider,
+  configuredModelMatches:x.configuredModel===expected.model,promptPinPresent:x.promptPin!=='unavailable',
+  usage:x.usage,artifactCount:x.artifactSha256.length,completionEvents:x.completionEvents,
+  completionWarnings:x.completionWarnings,completionErrors:x.completionErrors,
+  errorCount:x.validationErrors.length,reasonCodes:[...new Set(x.validationErrors.map(reasonCode))].sort(),
+  validationPassed:x.validationErrors.length===0
+ };
+}
+function validExpected(expected) {
+ return !!expected && typeof expected.roleId==='string' && /^lf-role-[a-z0-9-]{1,100}$/.test(expected.roleId) &&
+  typeof expected.caseId==='string' && expected.caseId.startsWith(expected.roleId+'-') &&
+  /^[A-Za-z0-9_-]{1,160}$/.test(expected.caseId) && providers.has(expected.provider) &&
+  expected.provider!=='mismatch-or-unavailable' && typeof expected.model==='string' &&
+  /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,255}$/.test(expected.model);
+}
+// Use in the official producer too: reduce its scoped summary to counts and
+// reason codes before the validator asserts. This is not a process verdict.
+export function summarizeRoleSmokeRecord(record,expected,runId) {
+ if(!validExpected(expected)) throw new TypeError('invalid trusted smoke fixture');
+ return boundedSummary(JSON.stringify(record)??'',expected,runId);
+}
+export function summarizeRoleSmokeOutput(output,expected,exitCode) {
+ if(typeof output!=='string'||!validExpected(expected))
+  throw new TypeError('invalid trusted smoke fixture');
+ const lines=output.split(/\r?\n/);
+ const start='# role-smoke started: '+expected.roleId+' run=';
+ const starts=lines.filter(l=>l.startsWith(start));
+ const runId=starts.length===1&&/^run-[0-9]{1,30}$/.test(starts[0].slice(start.length))?starts[0].slice(start.length):null;
+ const flags={
+  isolationPassed:lines.includes('# UEC Docker isolation preflight PASS (not certification)'),
+  roleRunStarted:runId!==null,
+  modelSmokePassed:lines.includes('# Real-model smoke passed 1/1 selected roles; not Certified.'),
+  assertionReported:output.includes('AssertionError')
+ };
+ const candidates=lines.filter(l=>l.startsWith(PREFIX));
+ const summary=candidates.length===1&&runId?boundedSummary(candidates[0],expected,runId):null;
+ const summaryState=candidates.length===0?'missing':candidates.length>1||starts.length>1?'ambiguous':summary?'captured':'rejected';
+ const officialExitCode=integer(exitCode,0,255)?exitCode:null;
+ return {
+  scope:'role-smoke-diagnostic-not-certification',officialExitCode,flags,summaryState,summary,
+  officialSmokePassed:officialExitCode===0&&flags.isolationPassed&&flags.roleRunStarted&&flags.modelSmokePassed&&
+   summary?.validationPassed===true&&summary?.runStatus==='succeeded'&&summary?.nodeStatus==='succeeded'&&
+   summary?.humanBoundary===false&&summary?.providerMatches===true&&summary?.configuredModelMatches===true&&
+   integer(summary.attempt,1)&&summary.promptPinPresent&&summary.artifactCount>0&&
+   summary.completionEvents>summary.completionWarnings+summary.completionErrors,
+  certified:false
+ };
+}
+
+// Attach immediately after spawning the official single-role test with piped
+// stdout/stderr. Wait for close, not exit, so trailing diagnostics are drained.
+// Raw process output remains bounded and in memory; only sanitized facts leave.
+export async function captureRoleSmokeProcess(child,expected) {
+ const limit=2*1024*1024;
+ let stdout='',stderr='',bytes=0,streamLimitExceeded=false,spawnError=false;
+ const append=(chunk,isStdout)=>{
+  bytes+=Buffer.byteLength(chunk,'utf8');
+  if(bytes>limit){
+   streamLimitExceeded=true;
+   return;
+  }
+  if(isStdout) stdout+=chunk;
+  else stderr+=chunk;
+ };
+ child.stdout.setEncoding('utf8').on('data',chunk=>append(chunk,true));
+ child.stderr.setEncoding('utf8').on('data',chunk=>append(chunk,false));
+ const code=await new Promise(resolve=>{
+  child.once('error',()=>{spawnError=true;});
+  child.once('close',resolve);
+ });
+ const diagnostic=summarizeRoleSmokeOutput(
+  streamLimitExceeded?'':stdout,expected,spawnError?null:code,
+ );
+ // An assertion on stderr is useful as a boolean, but all trusted phase
+ // markers and JSON summaries must come from the official stdout stream.
+ diagnostic.flags.assertionReported ||= stderr.includes('AssertionError');
+ return {
+  ...diagnostic,streamLimitExceeded,spawnError,
+  officialSmokePassed: diagnostic.officialSmokePassed&&!streamLimitExceeded&&!spawnError,
+ };
+}
