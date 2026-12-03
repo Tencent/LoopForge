@@ -52,7 +52,7 @@ Hiện chưa có SkillHub pin/install/certification hay MCP binding được duy
 reviews/2026-11-24-wave2-6-evidence.json là hồ sơ lịch sử
 (154 tài nguyên/mục tiêu, 308 ca đặc tả). reviews/resource-matrix.json hiện
 được cập nhật lên 156 tài nguyên/mục tiêu và 312 ca, gắn commit nguồn
-cc2b3423058f46dd41ed146419d6adfa09afed67. Kiểm tra toàn vẹn đối chiếu
+6f2395c0f9832980b07148c6bde0b34bb10de225. Kiểm tra toàn vẹn đối chiếu
 mã blob nội bộ với nội dung hiện tại. Các ca cũ còn văn bản tiếng Anh và
 chưa được nghiệm thu lại. Không tái sử dụng kết quả cũ để chứng nhận.
 Cổng lặp nghiêm ngặt từ PR #27 đã được tích hợp; CLI yêu cầu tối thiểu

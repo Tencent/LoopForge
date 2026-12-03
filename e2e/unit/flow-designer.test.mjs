@@ -9,11 +9,23 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const web = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'web', 'app');
-const files = ['flow-history.js', 'flow-viewport.js', 'flow-palette.js', 'flows.js'];
+const files = ['sops.js', 'flow-history.js', 'flow-viewport.js', 'flow-palette.js', 'flows.js'];
+// The browser loads app.js before the designer. Its seed-display helpers are
+// pure functions, so load their production source without booting unrelated
+// views, polling or network requests in this graph-only harness.
+const appSource = fs.readFileSync(path.join(web, '..', 'app.js'), 'utf8');
+const seedStart = appSource.indexOf('const SOP_SEED_TEMPLATE_IDS=');
+const seedEnd = appSource.indexOf('function agentWizardSubject()', seedStart);
+assert.ok(seedStart >= 0 && seedEnd > seedStart, 'seed display helper source is missing');
+const seedHelpers = appSource.slice(seedStart, seedEnd);
+const localeSource = fs.readFileSync(path.join(web, '..', 'i18n.js'), 'utf8');
 
 const fakeEl = (extra = {}) => ({
   value: '', innerHTML: '', textContent: '', hidden: false, dataset: {},
   classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
+  attributes: {},
+  setAttribute(name, value) { this.attributes[name] = String(value); },
+  removeAttribute(name) { delete this.attributes[name]; },
   querySelectorAll: () => [],
   ...extra,
 });
@@ -23,6 +35,9 @@ function load({ workflows = [], projectId = 'p1', elements = {}, groups = [], ag
   const store = new Map();
   const canvas = { getBoundingClientRect: () => ({ left: 100, top: 50, width: 800, height: 600 }), clientWidth: 800, clientHeight: 600 };
   const document = {
+    // Chinese is the existing assertion locale; i18n.js intentionally exits
+    // after initializing lfT/lfLang in this mode, just as in the browser.
+    documentElement: fakeEl({ dataset: { lang: 'zh' } }), readyState: 'complete',
     getElementById: id => (id === 'canvas' ? canvas : elements[id] ?? null),
     querySelector: () => null,
     querySelectorAll: sel => (sel === '#flowPaletteBody .fd-pal-group' ? groups : []),
@@ -47,12 +62,13 @@ function load({ workflows = [], projectId = 'p1', elements = {}, groups = [], ag
     workflowAgents: () => agents,
     workflowAgent: id => agents.find(a => a.id === id) || null,
     workflowStages: wf => [wf.nodes],
-    // Mirrors sops.js, which the LOOP switcher calls since #1320.
-    workflowVersionLabel: w => (w.publishedRevision || w.status === 'published' ? `v${w.version || 1}` : ''),
     rememberOpenWorkflow: () => {},
     renderAll: () => {},
   };
+  ctx.window = ctx;
   vm.createContext(ctx);
+  vm.runInContext(localeSource, ctx, { filename: 'i18n.js' });
+  vm.runInContext(seedHelpers, ctx, { filename: 'app.js (seed display helpers)' });
   for (const f of files) vm.runInContext(fs.readFileSync(path.join(web, f), 'utf8'), ctx, { filename: f });
   const run = code => vm.runInContext(code, ctx);
   // vm objects live in another realm; compare plain JSON copies.

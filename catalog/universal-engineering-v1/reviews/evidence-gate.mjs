@@ -23,11 +23,12 @@ function strictEvidenceGate(cases,records,revision){
  const nonblank=v=>typeof v==='string'&&v.trim().length>0;
  const hash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
  const result=(minimumRecords=0,expectedRecords=minimumRecords)=>({eligibleForHumanReview:false,errors,minimumRecords,expectedRecords,receivedRecords:Array.isArray(records)?records.length:0,certified:false});
- if(!Array.isArray(cases)||cases.length===0||cases.some(c=>!c||!nonblank(c.id)||typeof c.critical!=='boolean')||new Set(cases.map(c=>c.id)).size!==cases.length){errors.push('invalid case matrix');return result()}
+ if(!Array.isArray(cases)||cases.length===0||cases.some(c=>!c||!nonblank(c.id)||!nonblank(c.resourceId)||typeof c.critical!=='boolean')||new Set(cases.map(c=>c.id)).size!==cases.length){errors.push('invalid case matrix');return result()}
  if(typeof revision!=='string'||!/^[a-f0-9]{40}$/.test(revision))errors.push('invalid revision');
  const minimumRecords=cases.reduce((n,c)=>n+2*(c.critical?5:1),0);
  if(!Array.isArray(records)){errors.push('records must be an array');return result(minimumRecords)}
- const groups=new Map(cases.map(c=>[c.id,{repeats:new Set(Array.from({length:c.critical?5:1},(_,i)=>i+1)),profile:null,pin:null}]));
+ const groups=new Map(cases.map(c=>[c.id,{repeats:new Set(Array.from({length:c.critical?5:1},(_,i)=>i+1)),profile:null,resourceId:c.resourceId}]));
+ const pins=new Map(); // One guided version/hash per matrix resource, across cases and repetitions.
  const normalized=[];
  const matchFields=['model','cli','cliVersion','environmentSha256','fixtureSha256','toolPolicySha256'];
  const repeatId=(id,repeat)=>JSON.stringify([id,repeat]);
@@ -45,8 +46,8 @@ function strictEvidenceGate(cases,records,revision){
   }else{
    if(!nonblank(r.resourceVersion)||!hash(r.resourceSha256))errors.push('missing guided resource pin '+id);
    const pin=[r.resourceVersion,r.resourceSha256];
-   if(group.pin===null)group.pin=pin;
-   else if(pin.some((v,i)=>v!==group.pin[i]))errors.push('guided resource drift '+id);
+   if(!pins.has(group.resourceId))pins.set(group.resourceId,pin);
+   else if(pin.some((v,i)=>v!==pins.get(group.resourceId)[i]))errors.push('guided resource drift '+group.resourceId+' '+id);
   }
   normalized.push({...r,caseId:id});
  }

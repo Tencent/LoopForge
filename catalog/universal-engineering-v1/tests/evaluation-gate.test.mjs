@@ -1,13 +1,18 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {test} from 'node:test';
+import {spawnSync} from 'node:child_process';
+import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {evidenceGate} from '../reviews/evidence-gate.mjs';
 
 // Synthetic unit-test fixtures only; never accepted as real agent evidence.
 const revision='b'.repeat(40);
 const sha=s=>createHash('sha256').update(s).digest('hex');
-const normal=[{id:'normal',critical:false}];
-const critical=[{id:'critical',critical:true}];
+const normal=[{id:'normal',critical:false,resourceId:'normal-resource'}];
+const critical=[{id:'critical',critical:true,resourceId:'critical-resource'}];
 function pair(caseId,repeat){
  return ['baseline','guided'].map(arm=>{
   const id=`${caseId}-${repeat}-${arm}`;
@@ -33,3 +38,49 @@ test('strict gate rejects noncontiguous or invalid repetitions',()=>{const r=rep
 test('strict gate rejects an empty or duplicate case matrix',()=>{assert.equal(strict([],[]).eligibleForHumanReview,false);assert.equal(strict([...normal,...normal],pair('normal',1)).eligibleForHumanReview,false)});
 test('strict gate rejects malformed record rows without throwing',()=>assert.equal(strict(normal,[null,...pair('normal',1)]).eligibleForHumanReview,false));
 test('strict gate rejects execution profile drift across matched repetitions',()=>{const r=repeated();r[2].model=r[3].model='other-model';assert.equal(strict(critical,r).eligibleForHumanReview,false)});
+test('strict gate rejects cases without a validated resource identity',()=>{
+ assert.equal(strict([{id:'normal',critical:false}],pair('normal',1)).eligibleForHumanReview,false);
+});
+test('strict gate rejects guided pin drift between cases of the same resource',()=>{
+ const cases=[{id:'normal',critical:false,resourceId:'asset-a'},{id:'other',critical:false,resourceId:'asset-a'}];
+ for(const [field,value] of [['resourceVersion','2.0.0'],['resourceSha256',sha('changed')]]){
+  const records=[...pair('normal',1),...pair('other',1)];
+  records[3][field]=value;
+  assert.equal(strict(cases,records).eligibleForHumanReview,false,field);
+ }
+});
+test('strict gate accepts consistent pins across cases of the same resource',()=>{
+ const cases=[{id:'normal',critical:false,resourceId:'asset-a'},{id:'other',critical:false,resourceId:'asset-a'}];
+ const result=strict(cases,[...pair('normal',1),...pair('other',1)]);
+ assert.equal(result.eligibleForHumanReview,true);
+ assert.equal(result.certified,false);
+});
+test('strict gate permits distinct resources to have independent pins',()=>{
+ const cases=[{id:'normal',critical:false,resourceId:'asset-a'},{id:'other',critical:false,resourceId:'asset-b'}];
+ const records=[...pair('normal',1),...pair('other',1)];
+ records[3].resourceVersion='2.0.0';
+ records[3].resourceSha256=sha('other');
+ assert.equal(strict(cases,records).eligibleForHumanReview,true);
+});
+test('evidence CLI derives grouped resource identities from the validated matrix',()=>{
+ const root=new URL('../reviews/',import.meta.url);
+ const {resources}=JSON.parse(readFileSync(new URL('resource-matrix.json',root),'utf8'));
+ const resource=resources[0];
+ const records=resource.cases.flatMap(c=>Array.from({length:c.critical?5:1},(_,i)=>pair(c.id,i+1)).flat());
+ // Intentional incomplete fixture: the CLI must detect drift in addition to missing evidence.
+ for(const r of records){
+  r.resourceId=r.caseId; // A record's self-declared identity must not split the trusted group.
+  if(r.arm==='guided'&&r.caseId===resource.cases[1].id)r.resourceSha256=sha('conflicting snapshot');
+ }
+ const dir=mkdtempSync(join(tmpdir(),'lf-evidence-gate-'));
+ try{
+  const recordsFile=join(dir,'records.json');
+  writeFileSync(recordsFile,JSON.stringify(records));
+  const run=spawnSync(process.execPath,[fileURLToPath(new URL('check-evidence.mjs',root)),recordsFile,dir,revision],{encoding:'utf8'});
+  assert.equal(run.status,1,run.stderr);
+  const result=JSON.parse(run.stdout);
+  assert.equal(result.certified,false);
+  assert.equal(result.eligibleForHumanReview,false);
+  assert.ok(result.errors.some(error=>error.includes('guided resource drift')&&error.includes(resource.resourceId)));
+ }finally{rmSync(dir,{recursive:true,force:true})}
+});

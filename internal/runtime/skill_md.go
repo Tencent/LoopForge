@@ -1,6 +1,8 @@
 package runtime
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -24,6 +26,23 @@ func compileSelectedSkill(agentRel string, skill domain.SkillDefinition, files m
 	id := safeID(skill.ID)
 	if id == "" {
 		return selectedSkill{}, fmt.Errorf("skill id is required")
+	}
+	// Persisted snapshots carry SHA-256 file references. Verify the exact
+	// bytes before applying workspace-only frontmatter normalization. A
+	// missing or corrupt snapshot must not fall back to legacy Content.
+	// Older inline definitions may have unpinned file references.
+	for _, ref := range skill.FileRefs {
+		if ref.SHA256 == "" {
+			continue
+		}
+		data, ok := files[ref.Path]
+		if !ok {
+			return selectedSkill{}, fmt.Errorf("skill %q snapshot file %q is missing", skill.ID, ref.Path)
+		}
+		sum := sha256.Sum256(data)
+		if int64(len(data)) != ref.Size || !strings.EqualFold(hex.EncodeToString(sum[:]), ref.SHA256) {
+			return selectedSkill{}, fmt.Errorf("skill %q snapshot file %q failed integrity validation", skill.ID, ref.Path)
+		}
 	}
 	raw := []byte(skill.Content)
 	if data, ok := files["SKILL.md"]; ok {

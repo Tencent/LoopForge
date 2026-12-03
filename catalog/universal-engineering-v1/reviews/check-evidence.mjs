@@ -10,7 +10,8 @@ const matrix=JSON.parse(fs.readFileSync(new URL('./resource-matrix.json',import.
 const matrixErrors=validateMatrix(fileURLToPath(new URL('../',import.meta.url)),matrix);
 if(matrixErrors.length){console.log(JSON.stringify({eligibleForHumanReview:false,certified:false,errors:matrixErrors},null,2));process.exit(1)}
 const records=JSON.parse(fs.readFileSync(recordFile,'utf8'));
-const cases=matrix.resources.flatMap(r=>r.cases);
+// Group evidence using the trusted, validated source matrix, not a record's claim.
+const cases=matrix.resources.flatMap(r=>r.cases.map(c=>({...c,resourceId:r.resourceId})));
 const result=evidenceGate(cases,records,revision,{strict:true});
 for(const r of Array.isArray(records)?records:[]){if(!r||typeof r!=='object')continue;for(const field of ['traceSha256','reviewSha256']){const h=r[field];if(typeof h!=='string'||!/^[a-f0-9]{64}$/.test(h))continue;const f=path.join(traceDir,h+'.json');try{if(fs.lstatSync(f).isSymbolicLink()||!fs.statSync(f).isFile()||crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex')!==h)result.errors.push('invalid evidence file '+h)}catch{result.errors.push('missing evidence file '+h)}}}
 result.eligibleForHumanReview=result.errors.length===0;
