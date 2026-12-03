@@ -152,3 +152,30 @@ test('issue activity falls back to the frozen skip when run events are omitted',
   assert.equal(labels[1].match(/节点已跳过/g)?.length, 1);
   assert.match(labels[1], /已有跳过事件/);
 });
+
+test('issue attachment modals open above the detail drawer', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const issue = app.evaluate('structuredClone(state.data.issues[0])');
+  app.router.get('/api/issues/issue-1', {
+    issue, comments: [],
+    attachments: [{ id: 'att-html', name: 'prototype.html', kind: 'html', size: 120 }],
+  });
+  await app.evaluate(`openIssueDetail('issue-1','overview')`);
+  await settle(5);
+  const expand = app.document.querySelector('[data-expand-issue-att]');
+  assert.ok(expand, 'the drawer renders the prototype expand action');
+  expand.click();
+  await settle(2);
+  const preview = app.document.querySelector('#reqAssetPreviewModal');
+  assert.ok(preview.classList.contains('open'));
+  // The preview must sit above the drawer (z-index 2000) and its backdrop.
+  assert.equal(app.window.getComputedStyle(preview).zIndex, '2100');
+  app.document.querySelector('[data-close-asset-preview]').click();
+  assert.equal(preview.classList.contains('open'), false);
+  app.evaluate(`openHtmlPrototypeComposer(()=>{})`);
+  await settle(2);
+  const composer = app.document.querySelector('#reqHtmlProtoModal');
+  assert.ok(composer.classList.contains('open'));
+  assert.equal(app.window.getComputedStyle(composer).zIndex, '2100');
+});
