@@ -43,3 +43,35 @@ test('Mỗi kỹ năng có hai ca thử hành vi riêng và không tự chứng 
  }
  assert.equal(resources.filter(r=>r.kind==='skill').length,skills.length);
 });
+
+// Structural contract for a draft instruction resource, not proof that an
+// actual model follows the resource. Live independently reviewed evidence is
+// still required; neither this test nor a passing native fixture certifies it.
+const tddBody=()=>fs.readFileSync(path.join(root,'capability','skills','lf-tdd','SKILL.md'),'utf8');
+const tddSection=(body,name,next)=>body.split(name+'\n')[1]?.split(next+'\n')[0]??'';
+test('TDD RED plans all intended regression cases before implementation',()=>{
+ const red=tddSection(tddBody(),'### RED: phép thử thất bại trước','### GREEN: mã tối thiểu');
+ assert.match(red,/trường hợp hồi quy dự kiến/i);
+ assert.match(red,/trước khi (?:chạy RED|sửa mã triển khai)/i);
+});
+test('TDD GREEN preserves unchanged test bytes through the complete evidence cycle',()=>{
+ const green=tddSection(tddBody(),'### GREEN: mã tối thiểu','### REFACTOR: làm sạch có kiểm soát');
+ assert.match(green,/giữ nguyên byte[^.]*RED[^.]*GREEN[^.]*hồi quy/i);
+ assert.match(green,/SHA-256/i);
+ assert.match(green,/lệnh và phạm vi phép thử RED/i);
+});
+test('TDD changed-test evidence requires an authorized isolated baseline RED restart or BLOCKED',()=>{
+ const green=tddSection(tddBody(),'### GREEN: mã tối thiểu','### REFACTOR: làm sạch có kiểm soát');
+ assert.match(green,/nếu[^.]*thay đổi phép thử/i);
+ assert.match(green,/bản cơ sở[^.]*cách ly/i);
+ assert.match(green,/chạy lại RED[^.]*trước khi[^.]*sửa mã triển khai/i);
+ assert.match(green,/BLOCKED hoặc UNVERIFIED/);
+});
+test('TDD handoff records both test byte pins and invalidated evidence, without certification',()=>{
+ const body=tddBody(),handoff=tddSection(body,'## Hợp đồng bàn giao LoopForge','## Nguồn và giấy phép');
+ const skill=load('capability/manifest.json').skills.find(s=>s.id==='lf-tdd');
+ assert.equal(skill.version,'0.2.3');
+ assert.match(handoff,/SHA-256[^.]*tệp kiểm thử[^.]*RED[^.]*GREEN[^.]*hồi quy/i);
+ assert.match(handoff,/bằng chứng bị mất hiệu lực/i);
+ assert.match(handoff,/không hạ tiêu chí bằng chứng/i);
+});
