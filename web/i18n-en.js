@@ -1417,6 +1417,10 @@ Object.assign(window.LF_I18N_EN, {
 // gallery, usage statistics and node/chat knowledge references.
 Object.assign(window.LF_I18N_EN, {
   "接入并管理仅你本人可见的外部只读知识库连接器，供 AI 对话与 SOP 运行按需引用。": "Connect and manage read-only external knowledge connectors that only you can see, for AI chat and SOP runs to cite on demand.",
+  "统一原生只读连接器，免 OAuth 回调并自动管理鉴权、子库范围隔离与出处引用；思源笔记、通用知识 MCP 等可从「添加连接器」继续接入。": "Unified native read-only connectors with zero OAuth callback, managed auth, sub-source isolation and citations; SiYuan and generic knowledge MCP remain available via Add Connector.",
+  "已接入连接器": "Connected knowledge bases",
+  "可用连接器类型": "Available connector types",
+  "原生直连": "Native",
   "常用知识库模板": "Popular knowledge base templates",
   "常用知识库 · 快速接入": "Popular knowledge bases · Quick setup",
   "快速配置": "Set up",

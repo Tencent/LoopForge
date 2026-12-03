@@ -866,13 +866,20 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) ex
 		}
 		defer cleanup()
 	}
+	var baseline runtime.ArtifactOutputBaseline
+	if task.Invocation != nil {
+		baseline, err = runtime.SnapshotArtifactOutputs(workspace, task.Invocation.FreshOutputFiles)
+		if err != nil {
+			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("check prior outputs: %v", err)}
+		}
+	}
 	var result execResult
 	if sandbox != nil {
 		result = d.executeSandboxProcess(ctx, task, sandbox, command)
 	} else {
 		result = d.executeProcess(ctx, task, command.Argv, runtime.CommandEnvironment(command))
 	}
-	result.outputs = collectTaskOutputs(workspace, task.Invocation)
+	result.outputs = collectTaskOutputs(workspace, task.Invocation, baseline)
 	return result
 }
 
@@ -932,6 +939,10 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 			return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}, nil
 		}
 	}
+	baseline, err := runtime.SnapshotArtifactOutputs(workspace, inv.FreshOutputFiles)
+	if err != nil {
+		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("check prior outputs: %v", err)}, nil
+	}
 	finish := func(result execResult) (execResult, map[string]string) {
 		// The engine can accept a gate and its artifacts after a provider stream
 		// drops its final event. Publish the index in that case too.
@@ -951,7 +962,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 				return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error(), exitCode: 1}, nil
 			}
 		}
-		result.outputs = collectTaskOutputs(workspace, inv)
+		result.outputs = collectTaskOutputs(workspace, inv, baseline)
 		if result.status != domain.RunnerTaskSuccess {
 			return result, nil
 		}
@@ -1570,7 +1581,7 @@ func (d *Daemon) defaultWorkspace(taskID string) string {
 }
 
 // runnerVersion is reported at registration; it matches the module build.
-var runnerVersion = domain.RunnerVersionProjectSharedGitCredentials
+var runnerVersion = domain.RunnerVersionReworkArtifacts
 
 // Version returns the runner build version reported at registration.
 func Version() string { return runnerVersion }

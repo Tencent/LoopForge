@@ -305,3 +305,33 @@ test('crowded legacy rows are widened so nodes stop overlapping; normal layouts 
   assert.equal(run('spreadCrowdedNodes(state.workflow)'), true);
   assert.equal(ctx.state.workflow.nodes[1].position.y - ctx.state.workflow.nodes[0].position.y, 160);
 });
+
+test('arrangeWorkflowNodes is idempotent and arrangeBeforeCommit organizes messy layouts without recording no-ops', () => {
+  const { ctx, run, json } = withWorkflow({
+    ...graph(),
+    nodes: [
+      node('a', { position: { x: 500, y: 300 } }),
+      node('b', { position: { x: 40, y: 20 } }),
+      node('c', { position: { x: 120, y: 400 } }),
+    ],
+  });
+  ctx.workflowStages = wf => [[wf.nodes[0]], [wf.nodes[1], wf.nodes[2]]];
+  run('flowHistory.clear()');
+
+  assert.equal(run('arrangeBeforeCommit()'), true);
+  assert.deepEqual(json('state.workflow.nodes.map(n => n.position)'), [
+    { x: 80, y: 80 },
+    { x: 400, y: 80 },
+    { x: 400, y: 270 },
+  ]);
+  assert.equal(run('flowHistory.canUndo()'), true, 'moving nodes records an undo entry');
+
+  assert.equal(run('arrangeBeforeCommit()'), false, 'already-arranged layout is a no-op');
+  assert.equal(run('flowHistory.undo()'), true);
+  assert.deepEqual(json('state.workflow.nodes.map(n => n.position)'), [
+    { x: 500, y: 300 },
+    { x: 40, y: 20 },
+    { x: 120, y: 400 },
+  ]);
+  assert.equal(run('flowHistory.canUndo()'), false, 'the second no-op call did not push an extra undo entry');
+});
