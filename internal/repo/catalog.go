@@ -1060,7 +1060,13 @@ func (r *CatalogRepo) snapshotRevision(kind, entityID, name string, version, rev
 
 func (r *CatalogRepo) Revisions(kind, entityID string) []domain.DefinitionRevision {
 	out := payloadList[domain.DefinitionRevision](r.DB, "definition_revisions", "kind = ? AND entity_id = ?", kind, entityID)
-	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		// Saves within the same instant keep the newer snapshot first.
+		return out[i].ID > out[j].ID
+	})
 	return out
 }
 

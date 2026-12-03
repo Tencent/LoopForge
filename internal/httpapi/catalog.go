@@ -1236,6 +1236,12 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
 			}
+			// A cycle or an edge to a missing node makes every run fail at
+			// preparation; refuse the save while the author is still editing.
+			if err := engine.ValidateWorkflowEdgeGraph(v); err != nil {
+				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
 			// The built-in baseline-align LOOP reworks its resolver in place.
 			if v.ID != engine.BaselineAlignWorkflowID {
 				if err := domain.ValidateWorkflowRejectTargets(v); err != nil {
@@ -1424,6 +1430,12 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 			return
 		}
 		if !h.validateWorkflowProjectCredentials(c, restored) {
+			return
+		}
+		// Older revisions predate the save-time check; restoring one must not
+		// bring back a graph whose every run fails at preparation.
+		if err := engine.ValidateWorkflowEdgeGraph(restored); err != nil {
+			c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 		if v.Shared && !restored.Shared && h.sharedScheduleReferences("sop", id) {

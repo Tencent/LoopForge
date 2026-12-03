@@ -46,6 +46,20 @@ func (s *Service) githubClient(project string) (*githubClient, error) {
 	return &githubClient{base: base, path: path, token: token, http: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 
+// githubClientForDelivery resolves the delivery MR of a run. It keeps the
+// repository's credential, and falls back to the Git credential of the run's
+// responsible user (its requester when the item names none) when the local
+// project binding carries none, so a LOOP still delivers when its project has
+// no Owner or no tracker MCP.
+func (s *Service) githubClientForDelivery(project string, runUserID int64) (*githubClient, error) {
+	g, err := s.githubClient(project)
+	if err != nil || g.token != "" || runUserID <= 0 {
+		return g, err
+	}
+	g.token = s.githubTokenForUser(runUserID)
+	return g, nil
+}
+
 // githubClientForRun authenticates as the run did: its push token when set,
 // else the Owner of the run's project when that project binds the repository.
 // It also names the identity it chose. Issue imports pass the importing
@@ -200,7 +214,22 @@ func githubPullsInto(pulls []githubPull, project, branch, target string) []domai
 }
 
 func (s *Service) githubFindBranch(project, branch string) (domain.DeliveryMR, bool, error) {
+	// Keep the repository's configured credential. The project owner's tracker
+	// lookup resolves the same authorization, and it refuses a project without
+	// an owner or tracker MCP although the LOOP still delivered a PR.
 	g, err := s.githubClient(project)
+	if err != nil {
+		return domain.DeliveryMR{}, false, err
+	}
+	p, ok, err := g.findPull(branch, "")
+	if err != nil || !ok {
+		return domain.DeliveryMR{}, ok, err
+	}
+	return p.delivery(project), true, nil
+}
+
+func (s *Service) githubFindBranchAsRun(project, branch string, runUserID int64) (domain.DeliveryMR, bool, error) {
+	g, err := s.githubClientForDelivery(project, runUserID)
 	if err != nil {
 		return domain.DeliveryMR{}, false, err
 	}
