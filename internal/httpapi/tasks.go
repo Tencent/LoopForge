@@ -168,12 +168,16 @@ func (h *tasksHandlers) syncTasks() {
 }
 
 // latestTaskByIssue picks each issue's newest task: the later CreatedAt wins.
-// A tie only happens when two lanes are created within the same millisecond;
-// the task created last wins then, because tasks arrive in creation order from
-// the store (PutTask appends new ones). Comparing IDs textually is wrong: the
-// "primary" lane sorts after a lane whose random suffix starts with a digit,
-// so the issue could fall back to an older, settled task. Tasks without an
-// IssueID are skipped.
+// An exact tie needs the same instant down to the nanosecond stored in the
+// payload: dispatch stamps each task with time.Now(), so freshly created
+// lanes never tie, and the store returns rows in no defined order (payloadList
+// has no ORDER BY and the sort in TasksRepo.Tasks is not stable), so the input
+// order must not decide one. On a tie the live lane wins (queued/dispatched/
+// running over settled lanes): linking an issue to its latest task exists to
+// keep the requirement 进行中 while a lane still works, and ID text is not a
+// creation signal ("task-<unixnano>" rerun lanes sort before "task-primary-
+// <hash>" ones). Two live or two settled lanes fall back to the ID for a
+// stable, repeatable choice. Tasks without an IssueID are skipped.
 func latestTaskByIssue(tasks []domain.Task) map[string]domain.Task {
 	latest := map[string]domain.Task{}
 	for _, task := range tasks {
@@ -181,11 +185,35 @@ func latestTaskByIssue(tasks []domain.Task) map[string]domain.Task {
 			continue
 		}
 		prev, ok := latest[task.IssueID]
-		if !ok || task.CreatedAt.After(prev.CreatedAt) {
+		if !ok || taskNewer(task, prev) {
 			latest[task.IssueID] = task
 		}
 	}
 	return latest
+}
+
+// taskNewer reports whether a is the lane to link the issue to: a strictly
+// later CreatedAt always wins; on an exact tie a live lane outranks a settled
+// one, then the ID keeps the choice stable whatever order the store returned.
+func taskNewer(a, b domain.Task) bool {
+	if !a.CreatedAt.Equal(b.CreatedAt) {
+		return a.CreatedAt.After(b.CreatedAt)
+	}
+	liveA, liveB := laneLive(a.Status), laneLive(b.Status)
+	if liveA != liveB {
+		return liveA
+	}
+	return a.ID > b.ID
+}
+
+// laneLive reports whether a task status means the lane is still working.
+// It mirrors the statuses issueStatusFromLatestTask maps to 进行中.
+func laneLive(status string) bool {
+	switch status {
+	case "queued", "dispatched", "running":
+		return true
+	}
+	return false
 }
 
 // syncIssuesToLatestTask points every issue at its latest task and derives the
