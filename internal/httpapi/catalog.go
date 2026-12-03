@@ -1517,6 +1517,12 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 				return
 			}
 		}
+		// The stored graph may predate the save-time check (or come from a
+		// clone); publishing it would make every run fail at preparation.
+		if err := engine.ValidateWorkflowEdgeGraph(v); err != nil {
+			c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
 		if v.Generic {
 			if !h.isPlatformAdmin(c.Request) {
 				c.JSON(http.StatusConflict, map[string]string{"error": "通用模板为只读，请先复制到本项目再修改"})
@@ -1578,6 +1584,12 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 			v.AutoSelectSandbox, v.SandboxProfileID = false, profile.ID
 		} else if v.Generic && !v.AutoSelectSandbox {
 			v.SandboxProfileID = h.genericTemplateSandbox(v.SandboxProfileID, req.ProjectID)
+		}
+		// A clone is a new LOOP: refuse to copy a graph that can never run,
+		// so an unvalidated source cannot seed further broken copies.
+		if err := engine.ValidateWorkflowEdgeGraph(v); err != nil {
+			c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
 		}
 		if v.Generic {
 			stored, err := h.adoptGenericWorkflow(v, req.ID, req.Name, req.Owner, req.ProjectID)

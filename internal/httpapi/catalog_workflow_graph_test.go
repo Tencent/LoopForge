@@ -2,9 +2,11 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
@@ -100,6 +102,59 @@ func TestWorkflowSaveRejectsGraphThatCannotRun(t *testing.T) {
 	}
 }
 
+// Saving refuses a cyclic graph, but the store can still hold one written by
+// an older build (or by a clone). Publishing it used to succeed and every run
+// then failed at preparation; cloning it copied the cycle to a new LOOP.
+func TestWorkflowPublishAndCloneRejectStoredGraphThatCannotRun(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	if err := f.s.PutProject(domain.Project{ID: "cvb-legacy", Key: "CLG", Name: "Legacy", OwnerID: f.user.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.PutSandbox(domain.SandboxProfile{ID: "cvb-legacy-box", Name: "Box", ProjectID: "cvb-legacy", Driver: "bwrap"}); err != nil {
+		t.Fatal(err)
+	}
+	node := func(id string) domain.WorkflowNode {
+		return domain.WorkflowNode{ID: id, Name: id, Type: "script", ScriptLanguage: "shell", Script: "echo " + id, MaxAttempts: 1, Position: domain.Position{X: 100, Y: 100}}
+	}
+	legacy := domain.WorkflowDefinition{
+		ID: "cvb-legacy-cycle", Name: "Legacy", ProjectID: "cvb-legacy", SandboxProfileID: "cvb-legacy-box",
+		Nodes: []domain.WorkflowNode{node("a"), node("b")},
+		Edges: []domain.WorkflowEdge{
+			{ID: "e0", Source: "a", Target: "b", When: "success"},
+			{ID: "e1", Source: "b", Target: "a", When: "success"},
+		},
+	}
+	if err := f.s.PutWorkflow(legacy); err != nil {
+		t.Fatalf("seed legacy cyclic workflow: %v", err)
+	}
+	rec := cvBRequest(t, f, http.MethodPost, "/api/workflows/cvb-legacy-cycle/publish", nil, true)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "workflow must be a DAG") {
+		t.Errorf("publish of a stored cyclic workflow = %d: %s", rec.Code, rec.Body.String())
+	}
+	if after, _ := f.s.Workflow("cvb-legacy-cycle"); after.Status == "published" {
+		t.Errorf("rejected publish still published the workflow (status %q)", after.Status)
+	}
+	rec = cvBRequest(t, f, http.MethodPost, "/api/workflows/cvb-legacy-cycle/clone", map[string]any{"id": "cvb-legacy-copy", "name": "Copy", "projectId": "cvb-legacy"}, true)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "workflow must be a DAG") {
+		t.Errorf("clone of a stored cyclic workflow = %d: %s", rec.Code, rec.Body.String())
+	}
+	if _, stored := f.s.Workflow("cvb-legacy-copy"); stored {
+		t.Error("rejected clone still stored the copy")
+	}
+	// A runnable stored graph still publishes and clones.
+	current, _ := f.s.Workflow("cvb-legacy-cycle")
+	current.Edges = []domain.WorkflowEdge{{ID: "e0", Source: "a", Target: "b", When: "success"}}
+	if err := f.s.PutWorkflow(current); err != nil {
+		t.Fatal(err)
+	}
+	if rec := cvBRequest(t, f, http.MethodPost, "/api/workflows/cvb-legacy-cycle/publish", nil, true); rec.Code != http.StatusOK {
+		t.Errorf("publish of a runnable workflow = %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := cvBRequest(t, f, http.MethodPost, "/api/workflows/cvb-legacy-cycle/clone", map[string]any{"id": "cvb-legacy-copy", "name": "Copy", "projectId": "cvb-legacy"}, true); rec.Code != http.StatusCreated {
+		t.Errorf("clone of a runnable workflow = %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
 // Revisions saved within the same instant still list the newest first: list
 // order decides which snapshot the editor and restore offer by default.
 func TestRevisionsOrderNewestFirstWithinTheSameInstant(t *testing.T) {
@@ -125,5 +180,50 @@ func TestRevisionsOrderNewestFirstWithinTheSameInstant(t *testing.T) {
 		if revisions[i].CreatedAt.After(revisions[i-1].CreatedAt) {
 			t.Fatalf("revision %d is newer than the one listed before it", i)
 		}
+	}
+}
+
+// Revision ids concatenate an unpadded version and revision
+// ("workflow-<id>-<version>-<revision>-<nanos>"), so a string comparison puts
+// revision 9 after 10. When two saves share an instant, order by the numbers.
+func TestRevisionsTieBreakComparesNumericVersionAndRevision(t *testing.T) {
+	store, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	// Two snapshots written in the same millisecond (MySQL datetime(3), batch
+	// imports), with revisions 9 and 10. Their ids differ only by the nanos,
+	// so the id comparison decides, and as strings "…-9-…" > "…-10-…".
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	rows := []struct {
+		revision int
+		nanos    int64
+	}{{9, 100}, {10, 50}}
+	for _, row := range rows {
+		stored := domain.DefinitionRevision{
+			ID:        fmt.Sprintf("workflow-cvb-tie-1-%d-%d", row.revision, 1796000000000000000+row.nanos),
+			Kind:      "workflow",
+			EntityID:  "cvb-tie",
+			Version:   1,
+			Revision:  row.revision,
+			Name:      "Tie",
+			Payload:   json.RawMessage(`{}`),
+			CreatedAt: now,
+		}
+		raw, _ := json.Marshal(stored)
+		if err := store.DB.Table("definition_revisions").Create(map[string]any{
+			"id": stored.ID, "kind": stored.Kind, "entity_id": stored.EntityID, "version": stored.Version,
+			"revision": stored.Revision, "name": stored.Name, "payload": string(raw), "created_at": now,
+		}).Error; err != nil {
+			t.Fatalf("insert revision %d: %v", row.revision, err)
+		}
+	}
+	var got []int
+	for _, revision := range store.Revisions("workflow", "cvb-tie") {
+		got = append(got, revision.Revision)
+	}
+	if len(got) != 2 || got[0] != 10 || got[1] != 9 {
+		t.Fatalf("revision order = %v, want newest first [10 9]", got)
 	}
 }
