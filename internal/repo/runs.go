@@ -141,13 +141,17 @@ func (r *RunsRepo) RunSummariesWithEventsFor(filter domain.AnalyticsFilter, issu
 }
 
 func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string) ([]domain.Run, map[string][]domain.RunEvent, error) {
-	if filter.ProjectIDs != nil && len(filter.ProjectIDs) == 0 {
+	if filter.ProjectIDs != nil && len(filter.ProjectIDs) == 0 && filter.PersonalOwnerID <= 0 {
 		return []domain.Run{}, nil, nil
 	}
 	q := r.DB
 	if filter.ProjectIDs != nil {
 		expr := r.sqlExecutionContextJSONText("projectId")
-		q = q.Where(expr+" IN ? OR "+expr+" IS NULL OR "+expr+" = ''", filter.ProjectIDs)
+		if len(filter.ProjectIDs) == 0 {
+			q = q.Where(expr + " IS NULL OR " + expr + " = ''")
+		} else {
+			q = q.Where(expr+" IN ? OR "+expr+" IS NULL OR "+expr+" = ''", filter.ProjectIDs)
+		}
 	}
 	if filter.WorkflowID != "" {
 		q = q.Where("workflow_id = ?", filter.WorkflowID)
@@ -207,8 +211,8 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 		candidates = append(candidates, run)
 	}
 	candidates = r.FilterRunsByProject(candidates, filter.ProjectID)
-	if filter.ProjectIDs != nil {
-		candidates = r.filterRunsByProjects(candidates, filter.ProjectIDs)
+	if filter.ProjectIDs != nil || filter.PersonalOwnerID != 0 {
+		candidates = r.filterRunsByScope(candidates, filter)
 	}
 	if strings.TrimSpace(filter.UserID) != "" {
 		candidates = r.filterRunsByResponsibleUser(candidates, filter.UserID)
@@ -1029,11 +1033,10 @@ func (r *RunsRepo) FilterRunsByProject(runs []domain.Run, projectID string) []do
 }
 
 func (r *RunsRepo) filterRunsByProjects(runs []domain.Run, projectIDs []string) []domain.Run {
-	allowed := make(map[string]bool, len(projectIDs))
-	for _, id := range projectIDs {
-		allowed[id] = true
-	}
+	return r.filterRunsByScope(runs, domain.AnalyticsFilter{ProjectIDs: projectIDs})
+}
 
+func (r *RunsRepo) filterRunsByScope(runs []domain.Run, filter domain.AnalyticsFilter) []domain.Run {
 	issueIDs := map[string]struct{}{}
 	for _, run := range runs {
 		if strings.TrimSpace(run.ExecutionContext.ProjectID) == "" && run.ExecutionContext.IssueID != "" {
@@ -1054,7 +1057,8 @@ func (r *RunsRepo) filterRunsByProjects(runs []domain.Run, projectIDs []string) 
 	}
 	out := make([]domain.Run, 0, len(runs))
 	for _, run := range runs {
-		if allowed[domain.RunProjectID(run, issueProject[run.ExecutionContext.IssueID])] {
+		projectID := domain.RunProjectID(run, issueProject[run.ExecutionContext.IssueID])
+		if filter.MatchesPersonalRun(projectID, run.IsWorkspace(), run.ExecutionContext.ResponsibleUserID) {
 			out = append(out, run)
 		}
 	}
