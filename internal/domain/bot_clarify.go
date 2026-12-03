@@ -27,10 +27,7 @@ type BotChatOrigin struct {
 
 // NotificationOriginChat marks deliveries sent to the chat a run was
 // started from (NotificationDelivery.Origin).
-const (
-	NotificationOriginChat     = "chat"
-	NotificationOriginApproval = "approval"
-)
+const NotificationOriginChat = "chat"
 
 // Chat clarification session states.
 const (
