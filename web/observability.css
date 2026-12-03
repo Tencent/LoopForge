@@ -80,7 +80,7 @@
 .run-graph-edge{fill:none;stroke:var(--muted-2);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .run-graph-edge.is-skipped{stroke-dasharray:4 3;opacity:.45}
 .run-graph-layout>.graph-node{position:absolute}
-.graph-node-time{display:block;margin-top:4px;color:var(--muted-2);font-size:9.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.graph-node-time{display:block;overflow:hidden;text-overflow:ellipsis;margin-top:4px;color:var(--muted-2);font-size:9.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .graph-node-time[hidden]{display:none}
 .graph-node{position:relative;min-width:0;width:100%;box-sizing:border-box;display:grid;grid-template-columns:32px minmax(0,1fr);align-items:center;gap:9px;padding:12px;border:1px solid var(--line-strong);border-radius:10px;background:var(--panel);color:var(--text);text-align:left;cursor:pointer;transition:all .14s ease}
 .graph-node:hover,.graph-node.selected{border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-soft)}
@@ -101,6 +101,7 @@
 .graph-node b{font-size:11px}
 .graph-node small{margin-top:3px;color:var(--muted-2);font-size:9px}
 .graph-node em{position:absolute;right:7px;top:5px;padding:1px 5px;border-radius:5px;background:var(--panel-2);color:var(--muted-2);font-size:8px;font-style:normal}
+.graph-node>.run-step-done{position:absolute;right:7px;bottom:5px}
 
 .node-workspace,.node-drilldown{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(260px,.75fr);gap:16px;border-bottom:1px solid var(--line)}
 .node-drilldown{border-top:16px solid var(--bg-soft);margin-top:0;background:var(--bg-soft)}

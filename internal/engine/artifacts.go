@@ -212,12 +212,7 @@ func (e *Engine) freezeAvailableArtifacts(runID string, node domain.WorkflowNode
 	if !ok || !shouldCommitNodeOutcome(current, current.Nodes[node.ID], generation, attempt, false) {
 		return nil
 	}
-	recovered := []string(nil)
-	if reported, ok := outputs.(*reportedOutputs); ok {
-		recovered = reported.takeRecovered()
-	} else {
-		recovered = recoverMisplacedArtifacts(workspace, current.Repository.LocalPath, node)
-	}
+	recovered := recoverNodeOutputs(outputs, workspace, current.Repository.LocalPath, node)
 	if len(recovered) > 0 {
 		e.observe(runID, node.ID, domain.TelemetryEvent{Category: "artifact", Name: "artifact.recovered", Phase: "progress", Message: "失败路径收回交付物：" + strings.Join(recovered, "；")})
 	}
@@ -448,6 +443,9 @@ func latestInputArtifacts(artifacts []domain.Artifact, direct, prior map[string]
 func currentNodeArtifacts(run domain.Run) []domain.Artifact {
 	var active []domain.Artifact
 	for _, artifact := range run.Artifacts {
+		if node := run.Nodes[artifact.NodeID]; node != nil && node.Status != "succeeded" {
+			continue
+		}
 		if !run.ArtifactIsStale(artifact) {
 			active = append(active, artifact)
 		}

@@ -205,4 +205,61 @@ func TestReportedReplayArtifactsRequireFreshnessEvidence(t *testing.T) {
 	if got, err := outputs.readFile(path); err != nil || string(got) != "same report" {
 		t.Fatalf("rewritten identical report = %q, %v", got, err)
 	}
+	invocation := domain.RunnerInvocation{OutputFiles: []string{path}}
+	outputs.requireFreshOutputs(&invocation)
+	if len(invocation.FreshOutputFiles) != 1 || invocation.RetainedOutputSHA256[path] != runtime.WorkspaceContentSHA("same report") {
+		t.Fatalf("retained evidence was not scoped to exact report: %+v", invocation)
+	}
+	outputs.reset()
+	report.Files[path] = "later report"
+	outputs.absorb(report)
+	if _, err := outputs.readFile(path); err == nil {
+		t.Fatal("proof for one body authorized a different historical report")
+	}
+}
+
+func TestWaitingApprovalArtifactIsCurrentButNotHandedOff(t *testing.T) {
+	t.Parallel()
+	run := domain.Run{
+		Nodes: map[string]*domain.NodeRun{"review": {Status: "waiting_approval", Attempt: 2}},
+		Artifacts: []domain.Artifact{
+			{NodeID: "review", Attempt: 1, Name: "report"},
+			{NodeID: "review", Attempt: 2, Name: "report"},
+		},
+	}
+	run.MarkStaleArtifacts()
+	if !run.Artifacts[0].Stale || run.Artifacts[1].Stale {
+		t.Fatalf("approval artifact history = %+v", run.Artifacts)
+	}
+	if got := currentNodeArtifacts(run); len(got) != 0 {
+		t.Fatalf("unapproved artifacts were handed off: %+v", got)
+	}
+	run.Nodes["review"].Status = "succeeded"
+	if got := currentNodeArtifacts(run); len(got) != 1 || got[0].Attempt != 2 {
+		t.Fatalf("approved artifacts = %+v", got)
+	}
+}
+
+func TestReplayDoesNotRecoverAnUnverifiedWorkspaceCopy(t *testing.T) {
+	t.Parallel()
+	workspace := t.TempDir()
+	copyDir := filepath.Join(workspace, "old")
+	if err := os.Mkdir(copyDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(copyDir, "report.md"), []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	baseline, err := runtime.SnapshotArtifactOutputs(workspace, []string{"report.md"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outputs := archivedWorkspaceOutputs{workspaceOutputs: workspaceOutputs(workspace), baseline: baseline}
+	node := domain.WorkflowNode{ArtifactOutputs: []domain.ArtifactContract{{Name: "report", Path: "report.md", Required: true}}}
+	if got := recoverNodeOutputs(outputs, workspace, "", node); len(got) != 0 {
+		t.Fatalf("old copy recovered during replay: %v", got)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "report.md")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("failed replay materialized old report: %v", err)
+	}
 }

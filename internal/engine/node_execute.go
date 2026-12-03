@@ -1329,10 +1329,8 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		if err == nil {
 			live, _ := e.repo.RunProgress(runID)
 			var recovered []string
-			if reported != nil {
-				recovered = reported.takeRecovered()
-			} else if repositoryPreview == nil {
-				recovered = recoverMisplacedArtifacts(sb.Workspace(), live.Repository.LocalPath, effectiveNode)
+			if reported != nil || repositoryPreview == nil {
+				recovered = recoverNodeOutputs(outputs, sb.Workspace(), live.Repository.LocalPath, effectiveNode)
 			}
 			if len(recovered) > 0 {
 				e.observe(runID, node.ID, domain.TelemetryEvent{Category: "artifact", Name: "artifact.recovered", Phase: "progress", Message: "从错误写入位置收回交付物：" + strings.Join(recovered, "；")})

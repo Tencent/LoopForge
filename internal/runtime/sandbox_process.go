@@ -569,25 +569,37 @@ func bwrapPrivateBinds(args, binds []string, managedInstall string) []string {
 }
 
 func bwrapGitTools(args []string, environment map[string]string) ([]string, error) {
+	bins := filepath.SplitList(environment[workspaceGitBinsEnv])
+	bound := len(bins) > 0 && environment[SessionGatewayEnv] != ""
 	cache, err := nativeGitToolsRoot()
 	if err != nil {
+		if bound {
+			return nil, err
+		}
 		return args, nil
 	}
-	if _, err := os.Stat(cache); os.IsNotExist(err) {
+	info, err := os.Stat(cache)
+	if os.IsNotExist(err) {
 		// Reserve the empty mount point before Sandbox startup so a later
 		// Git-bound command cannot make a new cache visible via the host root.
-		if err := ensureNativeGitToolsRoot(cache); err != nil {
-			// The native Git binding cannot install helpers here either.
+		_ = ensureNativeGitToolsRoot(cache)
+		info, err = os.Stat(cache)
+	}
+	if err != nil || !info.IsDir() {
+		// An inaccessible path or a file contains no helper directory to
+		// mount. Only a command that needs the Git binding depends on it.
+		if !bound {
 			return args, nil
 		}
-	} else if err != nil {
-		return nil, err
+		if err != nil {
+			return nil, fmt.Errorf("locate Git helper directory: %w", err)
+		}
+		return nil, fmt.Errorf("Git helper path is not a directory: %s", cache)
 	}
 	// The host root is already visible read-only. Mask the Git cache even
 	// for commands without Git bindings, then expose only the selected tools.
 	out := append(args[:len(args)-1], "--tmpfs", cache)
-	bins := filepath.SplitList(environment[workspaceGitBinsEnv])
-	if len(bins) > 0 && environment[SessionGatewayEnv] != "" {
+	if bound {
 		tools := filepath.Dir(bins[len(bins)-1])
 		rel, err := filepath.Rel(cache, tools)
 		runner, installation, inside := strings.Cut(rel, string(filepath.Separator))

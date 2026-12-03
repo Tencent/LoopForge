@@ -341,7 +341,10 @@ func (r Run) ArtifactIsStale(a Artifact) bool {
 	if n == nil {
 		return false
 	}
-	return n.Status != "succeeded" || (n.Attempt != a.Attempt && !(a.Attempt == 0 && n.Attempt == 1))
+	if n.Status != "succeeded" && n.Status != "waiting_approval" {
+		return true
+	}
+	return n.Attempt != a.Attempt && !(a.Attempt == 0 && n.Attempt == 1)
 }
 
 // MarkStaleArtifacts retains history while identifying outputs from inactive attempts.

@@ -1456,7 +1456,7 @@ function patchRunLive(r){
       btn.title=btn.querySelector('b').textContent+' · '+small.textContent;
     }
     const time=btn.querySelector('.graph-node-time');
-    if(time){time.textContent=graphNodeTimeLabel(n);time.hidden=!time.textContent}
+    if(time){time.textContent=graphNodeTimeLabel(n);time.title=time.textContent;time.hidden=!time.textContent}
     const count=(r.artifacts||[]).filter(a=>a.nodeId===btn.dataset.runNode).length;
     let em=btn.querySelector('em');
     if(count){if(!em){em=document.createElement('em');btn.appendChild(em)}em.textContent=`${count} 产物`}else if(em)em.remove();
@@ -2388,11 +2388,13 @@ function runTimeMs(value){
   return Number.isFinite(ms)&&new Date(ms).getUTCFullYear()>1?ms:null;
 }
 
+const runGraphClock=new Intl.DateTimeFormat(undefined,{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+
 function graphNodeTimeLabel(node){
   const start=runTimeMs(node?.startedAt);
   if(start===null)return '';
   const end=runTimeMs(node.finishedAt);
-  return new Date(start).toLocaleTimeString()+' → '+(end===null?lfT('现在','Now'):new Date(end).toLocaleTimeString());
+  return runGraphClock.format(start)+' → '+(end===null?lfT('现在','Now'):runGraphClock.format(end));
 }
 
 function runGraphPositions(workflow, parents){
@@ -2439,11 +2441,23 @@ function renderRunTopology(graph,r,workflow,nodes){
   const edges=(workflow.edges||[]).map((edge,index)=>({...edge,index})).filter(edge=>byId.has(edge.source)&&byId.has(edge.target));
   for(const edge of edges)parents.get(edge.target).push(edge);
   const {columns,positions}=runGraphPositions({nodes,edges},parents);
-  const width=192,height=76,columnGap=46,rowGap=16,pad=6;
+  const width=192,height=76,columnGap=46,rowGap=16,pad=6,channelGap=12;
+  // A long edge goes around the cards in the intervening columns.
+  const channels=new Map(),occupiedUntil=[];
+  const bySource=[...edges].sort((a,b)=>positions.get(a.source).column-positions.get(b.source).column);
+  for(const edge of bySource){
+    const from=positions.get(edge.source).column,to=positions.get(edge.target).column;
+    if(to-from<=1)continue;
+    let channel=occupiedUntil.findIndex(end=>end<=from);
+    if(channel===-1)channel=occupiedUntil.length;
+    occupiedUntil[channel]=to;
+    channels.set(edge.index,channel);
+  }
+  const wireSpace=occupiedUntil.length*channelGap;
   const lanes=[...positions.values()].map(pos=>pos.lane);
   const top=Math.min(...lanes),bottom=Math.max(...lanes);
   const graphWidth=2*pad+columns*width+(columns-1)*columnGap;
-  const graphHeight=2*pad+height+(bottom-top)*(height+rowGap);
+  const graphHeight=2*pad+wireSpace+height+(bottom-top)*(height+rowGap);
   const surface=document.createElement('div');
   surface.className='run-graph-layout';
   surface.style.width=graphWidth+'px';
@@ -2458,7 +2472,7 @@ function renderRunTopology(graph,r,workflow,nodes){
     const btn=buttons.get(id);
     if(!btn)continue;
     pos.left=pad+pos.column*(width+columnGap);
-    pos.top=pad+(pos.lane-top)*(height+rowGap);
+    pos.top=pad+wireSpace+(pos.lane-top)*(height+rowGap);
     Object.assign(btn.style,{left:pos.left+'px',top:pos.top+'px',width:width+'px',height:height+'px'});
     const incoming=parents.get(id);
     const upstream=incoming.map(edge=>byId.get(edge.source).name).filter(Boolean);
@@ -2474,6 +2488,7 @@ function renderRunTopology(graph,r,workflow,nodes){
     const time=document.createElement('span');
     time.className='graph-node-time';
     time.textContent=graphNodeTimeLabel(r.nodes?.[id]);
+    time.title=time.textContent;
     time.hidden=!time.textContent;
     small.after(time);
     surface.append(btn);
@@ -2482,12 +2497,16 @@ function renderRunTopology(graph,r,workflow,nodes){
     const source=positions.get(edge.source),target=positions.get(edge.target);
     const x=source.left+width,y=source.top+height/2,endX=target.left,endY=target.top+height/2;
     const bend=(x+endX)/2;
+    const channel=channels.get(edge.index);
+    const line=channel===undefined
+      ? ' C '+bend+' '+y+' '+bend+' '+endY+' '+endX+' '+endY
+      : ' H '+(x+columnGap/2)+' V '+(pad+channel*channelGap)+' H '+(endX-columnGap/2)+' V '+endY+' H '+endX;
     const path=document.createElementNS(svgNS,'path');
     path.classList.add('run-graph-edge');
     path.dataset.runEdgeIndex=edge.index;
     path.dataset.runEdgeSource=edge.source;
     path.dataset.runEdgeTarget=edge.target;
-    path.setAttribute('d','M '+x+' '+y+' C '+bend+' '+y+' '+bend+' '+endY+' '+endX+' '+endY+
+    path.setAttribute('d','M '+x+' '+y+line+
       ' M '+(endX-5)+' '+(endY-4)+' L '+endX+' '+endY+' L '+(endX-5)+' '+(endY+4));
     updateRunGraphEdge(path,r,workflow);
     wires.append(path);

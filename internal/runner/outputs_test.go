@@ -100,9 +100,15 @@ func TestRunnerReplayOutputsReportOnlyFreshFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := os.Mkdir(filepath.Join(workspace, "old"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace, "old", "missing.md"), []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	inv := &domain.RunnerInvocation{
-		ReportOutputs: true, OutputFiles: []string{"old.md", "rewritten.md"},
-		FreshOutputFiles: []string{"old.md", "rewritten.md"},
+		ReportOutputs: true, RecoverOutputs: true, OutputFiles: []string{"old.md", "rewritten.md", "missing.md"},
+		FreshOutputFiles: []string{"old.md", "rewritten.md", "missing.md"},
 	}
 	baseline, err := runtime.SnapshotArtifactOutputs(workspace, inv.FreshOutputFiles)
 	if err != nil {
@@ -118,7 +124,16 @@ func TestRunnerReplayOutputsReportOnlyFreshFiles(t *testing.T) {
 	out := collectTaskOutputs(workspace, inv, baseline)
 	if out.FileErrors["old.md"] == "" || out.Files["old.md"] != "" ||
 		out.Files["rewritten.md"] != "report" || len(out.FreshOutputFiles) != 1 ||
-		out.FreshOutputFiles[0] != "rewritten.md" {
+		out.FreshOutputFiles[0] != "rewritten.md" || len(out.Recovered) != 0 || out.Files["missing.md"] != "" {
 		t.Fatalf("incorrect replay report: %+v", out)
+	}
+	nextBaseline, err := runtime.SnapshotArtifactOutputs(workspace, inv.FreshOutputFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv.RetainedOutputSHA256 = map[string]string{"rewritten.md": runtime.WorkspaceContentSHA("report")}
+	out = collectTaskOutputs(workspace, inv, nextBaseline)
+	if out.Files["rewritten.md"] != "report" || out.FileErrors["rewritten.md"] != "" || len(out.FreshOutputFiles) != 0 {
+		t.Fatalf("same verified body was lost between invocations: %+v", out)
 	}
 }

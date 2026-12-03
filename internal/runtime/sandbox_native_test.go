@@ -122,6 +122,39 @@ func TestBwrapGitToolsExposeOnlyTheBoundInstallation(t *testing.T) {
 	}
 }
 
+func TestBwrapOrdinaryCommandsSurviveAnUnusableGitCache(t *testing.T) {
+	for _, parentBlocked := range []bool{false, true} {
+		root := t.TempDir()
+		t.Setenv("HOME", root)
+		t.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache"))
+		cache, err := nativeGitToolsRoot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		blocked := cache
+		if parentBlocked {
+			blocked = filepath.Dir(cache)
+		}
+		if err := os.MkdirAll(filepath.Dir(blocked), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(blocked, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		sb := &processSandbox{workspace: t.TempDir(), driver: "bwrap", binary: "bwrap"}
+		command := CommandSpec{Argv: []string{"true"}}
+		cmd, err := sb.command(t.Context(), command, nil)
+		if err != nil || strings.Contains(strings.Join(cmd.Args, "\x00"), cache) {
+			t.Fatalf("ordinary command required the unusable cache %q: %v", blocked, err)
+		}
+		if NativeSandboxAvailable("bwrap") {
+			if out, err := sb.Exec(t.Context(), command, nil); err != nil {
+				t.Fatalf("ordinary command did not start: %v (%s)", err, out)
+			}
+		}
+	}
+}
+
 func TestNativeSandboxResolvesPerOS(t *testing.T) {
 	for _, tc := range []struct{ driver, goos, want string }{
 		{"native", "darwin", "seatbelt"},

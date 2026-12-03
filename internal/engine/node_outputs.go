@@ -138,6 +138,20 @@ func collectOutputFile(outputs nodeOutputs, rel, id string) ([]byte, domain.Arti
 	return content, domain.ArtifactBlob{}, err
 }
 
+func recoverNodeOutputs(outputs nodeOutputs, workspace, hostLocalPath string, node domain.WorkflowNode) []string {
+	switch out := outputs.(type) {
+	case *reportedOutputs:
+		return out.takeRecovered()
+	case archivedWorkspaceOutputs:
+		if len(out.baseline) != 0 {
+			// A same-named file elsewhere in the shared workspace has no
+			// evidence that it was written for this replay.
+			return nil
+		}
+	}
+	return recoverMisplacedArtifacts(workspace, hostLocalPath, node)
+}
+
 func (w workspaceOutputs) repositoryPatch(dir string) ([]byte, error) {
 	return collectRepositoryPatch(repositoryWorkspacePath(string(w), domain.RepositoryContext{WorkspaceDir: dir}))
 }
@@ -149,7 +163,7 @@ type reportedOutputs struct {
 	inputs          []domain.RunnerInputFile
 	staleInputs     []string
 	previousOutputs map[string]map[string]bool
-	freshOutputs    map[string]bool
+	freshOutputs    map[string]string
 	transfer        bool
 	openBlob        func(string) (io.ReadCloser, error)
 
@@ -163,7 +177,7 @@ type reportedOutputs struct {
 }
 
 func newReportedOutputs(inputs []domain.RunnerInputFile) *reportedOutputs {
-	r := &reportedOutputs{inputs: inputs, freshOutputs: map[string]bool{}}
+	r := &reportedOutputs{inputs: inputs, freshOutputs: map[string]string{}}
 	r.reset()
 	return r
 }
@@ -189,12 +203,13 @@ func (r *reportedOutputs) absorb(outputs *domain.RunnerTaskOutputs) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	fresh := make(map[string]bool, len(outputs.FreshOutputFiles))
 	for _, rel := range outputs.FreshOutputFiles {
-		r.freshOutputs[rel] = true
+		fresh[rel] = true
 	}
 	for rel, content := range outputs.Files {
 		r.clearFile(rel)
-		if r.outputIsStale(rel, runtime.WorkspaceContentSHA(content)) {
+		if r.outputIsStale(rel, runtime.WorkspaceContentSHA(content), fresh[rel]) {
 			r.errors[rel] = runtime.ErrStaleArtifactOutput.Error()
 		} else {
 			r.files[rel] = content
@@ -202,7 +217,7 @@ func (r *reportedOutputs) absorb(outputs *domain.RunnerTaskOutputs) {
 	}
 	for rel, blob := range outputs.FileBlobs {
 		r.clearFile(rel)
-		if r.outputIsStale(rel, blob.SHA256) {
+		if r.outputIsStale(rel, blob.SHA256, fresh[rel]) {
 			r.errors[rel] = runtime.ErrStaleArtifactOutput.Error()
 		} else {
 			r.blobs[rel] = blob
@@ -224,16 +239,27 @@ func (r *reportedOutputs) absorb(outputs *domain.RunnerTaskOutputs) {
 
 // Older runners do not report file identity. An unchanged digest from a
 // previous attempt is insufficient evidence that they produced a new output.
-func (r *reportedOutputs) outputIsStale(rel, digest string) bool {
-	return r.previousOutputs[rel][digest] && !r.freshOutputs[rel]
+func (r *reportedOutputs) outputIsStale(rel, digest string, fresh bool) bool {
+	if fresh {
+		r.freshOutputs[rel] = digest
+		return false
+	}
+	return r.previousOutputs[rel][digest] && r.freshOutputs[rel] != digest
 }
 
 func (r *reportedOutputs) requireFreshOutputs(inv *domain.RunnerInvocation) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, rel := range inv.OutputFiles {
-		if _, tracked := r.previousOutputs[rel]; tracked && !r.freshOutputs[rel] {
-			inv.FreshOutputFiles = append(inv.FreshOutputFiles, rel)
+		if _, tracked := r.previousOutputs[rel]; !tracked {
+			continue
+		}
+		inv.FreshOutputFiles = append(inv.FreshOutputFiles, rel)
+		if digest := r.freshOutputs[rel]; digest != "" {
+			if inv.RetainedOutputSHA256 == nil {
+				inv.RetainedOutputSHA256 = map[string]string{}
+			}
+			inv.RetainedOutputSHA256[rel] = digest
 		}
 	}
 }

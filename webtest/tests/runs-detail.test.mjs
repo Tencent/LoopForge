@@ -427,7 +427,7 @@ test('run topology keeps independent branches on their own dependency paths', as
   const edges = [
     ['design', 'api-dev'], ['api-dev', 'api-review'], ['api-review', 'api-test'],
     ['design', 'web-dev'], ['web-dev', 'web-review'], ['web-review', 'web-test'],
-    ['api-test', 'integrate'], ['web-test', 'integrate'],
+    ['api-test', 'integrate'], ['web-test', 'integrate'], ['design', 'integrate'],
   ];
   workflow.edges = edges.map(([source, target]) => ({ source, target, when: 'success' }));
   const nodes = Object.fromEntries(workflow.nodes.map((node, i) => [node.id, {
@@ -454,9 +454,13 @@ test('run topology keeps independent branches on their own dependency paths', as
   assert.equal(lane('web-review'), lane('web-test'));
   assert.ok(lane('api-dev') < lane('design') && lane('design') < lane('web-dev'));
   assert.equal(lane('design'), lane('integrate'));
+  const bridge=graph.querySelector('[data-run-edge-source="design"][data-run-edge-target="integrate"]');
+  const bridgeY=Number(bridge.getAttribute('d').match(/ V ([0-9.]+) H /)?.[1]);
+  assert.ok(bridgeY < lane('api-review') && bridgeY < lane('web-review'), 'the edge clears both intermediate lanes');
   assert.doesNotMatch(graph.textContent, /阶段|并行 2/);
-  const start = new Date(nodes['api-review'].startedAt).toLocaleTimeString();
-  const end = new Date(nodes['api-review'].finishedAt).toLocaleTimeString();
+  const clock=new Intl.DateTimeFormat(undefined,{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+  const start=clock.format(new Date(nodes['api-review'].startedAt));
+  const end=clock.format(new Date(nodes['api-review'].finishedAt));
   assert.equal(card('api-review').querySelector('.graph-node-time').textContent, start + ' → ' + end);
   card('web-review').click();
   assert.equal(app.document.querySelector('#runDetail .node-inspector h3').textContent, 'web-review');
