@@ -38,4 +38,4 @@ jobs:
           node catalog/universal-engineering-v1/tests/validate.mjs
       - name: Offline SDLC bundle export tests
         working-directory: catalog/universal-engineering-v1
-        run: python3 -m unittest -v test_export.py
+        run: python3 -m unittest -v test_export.py test_user_bundle.py

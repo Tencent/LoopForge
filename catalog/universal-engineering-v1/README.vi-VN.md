@@ -132,3 +132,7 @@ Xem `skillhub/catalog-sourcing.vi-VN.md` và
 và Việt hóa cách ly theo license, giữ mã mẫu và script nguyên bản, chưa
 cài đặt/bind/seed. Metadata signing key và các lỗi trong ví dụ cần xử lý.
 Không coi bản dịch là package do publisher ký, không tự động cài latest.
+
+### Nguồn skill người dùng (draft)
+
+Xem [quy trình intake và Việt hóa](skillhub/user-bundle-intake.vi-VN.md), source lock và proposal binding trong `skillhub/`. Không chứa ZIP nguồn/private overlay trong Git hoặc thay đổi default seed.

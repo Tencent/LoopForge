@@ -1,0 +1,747 @@
+{
+  "schemaVersion": 1,
+  "sourceSha256": "b088a1632d0fef6d4c780a0cc920c56162edf614898cce6ad166da286ee73db8",
+  "archives": [
+    {
+      "path": "skill/agent-browser-1.0.0.zip",
+      "sha256": "b1897941bb8658957d3fa7265eff73531dbacfee6fa86f84dd8e59572b3babd2",
+      "ignoredSymlinks": [],
+      "skills": [
+        {
+          "id": "lf-user-skillhub-agent-browser",
+          "name": "agent-browser",
+          "sourcePath": "SKILL.md",
+          "sourceSha256": "79dea4e7bf2f874f01e8dd306493bec33f98c4c1d81f61d1f459cba4cb5f1a5e",
+          "licenseEvidence": "declaration-only-no-license-file",
+          "licensePaths": [],
+          "reviewPack": true
+        }
+      ]
+    },
+    {
+      "path": "skill/ai-pm-workbench-2.0.1.zip",
+      "sha256": "d5ba28490d6bc0db27753dc11ac0b290e0242605e6951b5359ed3c2dcc180334",
+      "ignoredSymlinks": [],
+      "skills": [
+        {
+          "id": "lf-user-skillhub-ai-pm-workbench",
+          "name": "ai-pm-workbench",
+          "sourcePath": "SKILL.md",
+          "sourceSha256": "42da88840d9b3ae789ba5cbaee221cecb42e3036c1d4afd5ecae5681e97ed9c5",
+          "licenseEvidence": "restricted-personal-use",
+          "licensePaths": [],
+          "reviewPack": false,
+          "exclusionReason": "restricted-personal-use/offline-only"
+        }
+      ]
+    },
+    {
+      "path": "skill/anthropic-skill.zip",
+      "sha256": "3ca361fab5ace9fc89b3cc2c94f52e7f191cb4dcf063ed5f8f0067dcf23b4d62",
+      "ignoredSymlinks": [],
+      "skills": [
+        {
+          "id": "lf-user-anthropic-academy-guide",
+          "name": "academy-guide",
+          "sourcePath": "skills-main/skills/academy-guide/SKILL.md",
+          "sourceSha256": "f27992510c051355dfe68c92394d509af730da5298094ec86834ee40bbd31376",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "skills-main/skills/academy-guide/LICENSE.txt",
+            "skills-main/THIRD_PARTY_NOTICES.md"
+          ],
+          "reviewPack": true,
+          "license": "Apache-2.0"
+        },
+        {
+          "id": "lf-user-anthropic-algorithmic-art",
+          "name": "algorithmic-art",
+          "sourcePath": "skills-main/skills/algorithmic-art/SKILL.md",
+          "sourceSha256": "3bc4092c09804853186524c826bc0621b940bb6122c05b84496dff95388e6eef",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "skills-main/skills/algorithmic-art/LICENSE.txt",
+            "skills-main/THIRD_PARTY_NOTICES.md"
+          ],
+          "reviewPack": true,
+          "license": "Apache-2.0"
+        },
+        {
+          "id": "lf-user-anthropic-brand-guidelines",
+          "name": "brand-guidelines",
+          "sourcePath": "skills-main/skills/brand-guidelines/SKILL.md",
+          "sourceSha256": "1120b3769e2985cefb3d25be981b1f914abeba57ae079b83c20c666c164fa9fe",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "skills-main/skills/brand-guidelines/LICENSE.txt",
+            "skills-main/THIRD_PARTY_NOTICES.md"
+          ],
+          "reviewPack": true,
+          "license": "Apache-2.0"
+        },
+        {
+          "id": "lf-user-anthropic-canvas-design",
+          "name": "canvas-design",
+          "sourcePath": "skills-main/skills/canvas-design/SKILL.md",
+          "sourceSha256": "a1f288079624402f30682753c1d43920b6664785698d21d3e7aa197450a6448b",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "skills-main/skills/canvas-design/LICENSE.txt",
+            "skills-main/THIRD_PARTY_NOTICES.md"
+          ],
+          "reviewPack": true,
+          "license": "Apache-2.0"
+        },
+        {
+          "id": "lf-user-anthropic-claude-api",
+          "name": "claude-api",
+          "sourcePath": "skills-main/skills/claude-api/SKILL.md",
+          "sourceSha256": "40537cca17c4aa86e4ce83ced39efcbfb1204905e3cf4c4ff98f2eab011e4b7f",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "skills-main/skills/claude-api/LICENSE.txt",
+            "skills-main/THIRD_PARTY_NOTICES.md"
+          ],
+          "reviewPack": true,
+          "license": "Apache-2.0"
+        },
+        {
+          "id": "lf-user-anthropic-discernment-nudge",
+          "name": "discernment-nudge",
+          "sourcePath": "skills-main/skills/discernment-nudge/SKILL.md",
+          "sourceSha256": "9191177c4a8ef11a20dace786d708506b22d43e748c71287bb823de0dc812dad",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "skills-main/skills/discernment-nudge/LICENSE.txt",
+            "skills-main/THIRD_PARTY_NOTICES.md"
+          ],
+          "reviewPack": true,
+          "license": "Apache-2.0"
+        },
+        {
+          "id": "lf-user-anthropic-doc-coauthoring",
+          "name": "doc-coauthoring",
+          "sourcePath": "skills-main/skills/doc-coauthoring/SKILL.md",
+          "sourceSha256": "2e47d78846faeea4a56e9809c52700087a15a2155a3f293a3efbaded81398ef4",
+          "licenseEvidence": "unverified-no-license-file",
+          "licensePaths": [
+            "skills-main/THIRD_PARTY_NOTICES.md"
+          ],
+          "reviewPack": true
+        },
+        {
+          "id": "lf-user-anthropic-docx",
+          "name": "docx",
+          "sourcePath": "skills-main/skills/docx/SKILL.md",
+          "sourceSha256": "895d5aa6c4cd98e4aed4c995d846f056f3549086e79bcd6617afea6014f82288",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "skills-main/skills/docx/LICENSE.txt",
+            "skills-main/THIRD_PARTY_NOTICES.md"
+          ],
+          "reviewPack": true,
+          "license": "Apache-2.0"
+        },
+        {
+          "id": "lf-user-anthropic-frontend-design",
+          "name": "frontend-design",
+          "sourcePath": "skills-main/skills/frontend-design/SKILL.md",
+          "sourceSha256": "d91970639e9f5c37682ac7ab60094d35f1c7c1f38d731bd56396563aee10c1d3",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "skills-main/skills/frontend-design/LICENSE.txt",
+            "skills-main/THIRD_PARTY_NOTICES.md"
+          ],
+          "reviewPack": true,
+          "license": "Apache-2.0"
+        },
+        {
+          "id": "lf-user-anthropic-internal-comms",
+          "name": "internal-comms",
+          "sourcePath": "skills-main/skills/internal-comms/SKILL.md",
+          "sourceSha256": "067b7587a344a928fc6534ef66b1bcd591fc7c26d207ea7ca3334aeb678d6475",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "skills-main/skills/internal-comms/LICENSE.txt",
+            "skills-main/THIRD_PARTY_NOTICES.md"
+          ],
+          "reviewPack": true,
+          "license": "Apache-2.0"
+        },
+        {
+          "id": "lf-user-anthropic-mcp-builder",
+          "name": "mcp-builder",
+          "sourcePath": "skills-main/skills/mcp-builder/SKILL.md",
+          "sourceSha256": "b483b56d6673134497e45489c317f26ae0f1429c194db0297e43073e17e6748c",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "skills-main/skills/mcp-builder/LICENSE.txt",
+            "skills-main/THIRD_PARTY_NOTICES.md"
+          ],
+          "reviewPack": true,
+          "license": "Apache-2.0"
+        },
+        {
+          "id": "lf-user-anthropic-pdf",
+          "name": "pdf",
+          "sourcePath": "skills-main/skills/pdf/SKILL.md",
+          "sourceSha256": "d1c7caf5f35eb7d37877dd7fc33a095037be2b34fb5d2f7f4d43bde3165bb4ee",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "skills-main/skills/pdf/LICENSE.txt",
+            "skills-main/THIRD_PARTY_NOTICES.md"
+          ],
+          "reviewPack": true,
+          "license": "Apache-2.0"
+        },
+        {
+          "id": "lf-user-anthropic-pptx",
+          "name": "pptx",
+          "sourcePath": "skills-main/skills/pptx/SKILL.md",
+          "sourceSha256": "598c981d93f2173b251f86a4bc94e9fb4e4f5ddaa314ba2dd4eca24b7a07808e",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "skills-main/skills/pptx/LICENSE.txt",
+            "skills-main/THIRD_PARTY_NOTICES.md"
+          ],
+          "reviewPack": true,
+          "license": "Apache-2.0"
+        },
+        {
+          "id": "lf-user-anthropic-skill-creator",
+          "name": "skill-creator",
+          "sourcePath": "skills-main/skills/skill-creator/SKILL.md",
+          "sourceSha256": "dcd4803e61e913e6fc27294184cd3a71f09f5e924ff20c8a9a20173e7b3c2bcf",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "skills-main/skills/skill-creator/LICENSE.txt",
+            "skills-main/THIRD_PARTY_NOTICES.md"
+          ],
+          "reviewPack": true,
+          "license": "Apache-2.0"
+        },
+        {
+          "id": "lf-user-anthropic-slack-gif-creator",
+          "name": "slack-gif-creator",
+          "sourcePath": "skills-main/skills/slack-gif-creator/SKILL.md",
+          "sourceSha256": "2efca615ce55a3edd8fc05c779068a8085816617991987e446606403cd3abb22",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "skills-main/skills/slack-gif-creator/LICENSE.txt",
+            "skills-main/THIRD_PARTY_NOTICES.md"
+          ],
+          "reviewPack": true,
+          "license": "Apache-2.0"
+        },
+        {
+          "id": "lf-user-anthropic-theme-factory",
+          "name": "theme-factory",
+          "sourcePath": "skills-main/skills/theme-factory/SKILL.md",
+          "sourceSha256": "c35893e221e28895c52143cc11bf30e41a44817796b39d4b15727dadc9796552",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "skills-main/skills/theme-factory/LICENSE.txt",
+            "skills-main/THIRD_PARTY_NOTICES.md"
+          ],
+          "reviewPack": true,
+          "license": "Apache-2.0"
+        },
+        {
+          "id": "lf-user-anthropic-web-artifacts-builder",
+          "name": "web-artifacts-builder",
+          "sourcePath": "skills-main/skills/web-artifacts-builder/SKILL.md",
+          "sourceSha256": "81c5002c6643b0de7b8710b00e7a9038daa6fb9b68d59870ee6adb12da8d10f8",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "skills-main/skills/web-artifacts-builder/LICENSE.txt",
+            "skills-main/THIRD_PARTY_NOTICES.md"
+          ],
+          "reviewPack": true,
+          "license": "Apache-2.0"
+        },
+        {
+          "id": "lf-user-anthropic-webapp-testing",
+          "name": "webapp-testing",
+          "sourcePath": "skills-main/skills/webapp-testing/SKILL.md",
+          "sourceSha256": "51b7349e77ec63b7744a6f63647e7566a0b4d2e301121cc10e8c2113af6556a2",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "skills-main/skills/webapp-testing/LICENSE.txt",
+            "skills-main/THIRD_PARTY_NOTICES.md"
+          ],
+          "reviewPack": true,
+          "license": "Apache-2.0"
+        },
+        {
+          "id": "lf-user-anthropic-xlsx",
+          "name": "xlsx",
+          "sourcePath": "skills-main/skills/xlsx/SKILL.md",
+          "sourceSha256": "f32b1c2b5d5d31e02964df110d6489613d9345f86830c118cfe24159d8448ce6",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "skills-main/skills/xlsx/LICENSE.txt",
+            "skills-main/THIRD_PARTY_NOTICES.md"
+          ],
+          "reviewPack": true,
+          "license": "Apache-2.0"
+        },
+        {
+          "id": "lf-user-anthropic-template-skill",
+          "name": "template-skill",
+          "sourcePath": "skills-main/template/SKILL.md",
+          "sourceSha256": "eb685d91de039ed864fbd790cddf31684b017fd4a34ee1a55760d8d7cdbadefa",
+          "licenseEvidence": "unverified-no-license-file",
+          "licensePaths": [],
+          "reviewPack": false,
+          "exclusionReason": "template-only-not-runtime-skill"
+        }
+      ]
+    },
+    {
+      "path": "skill/code-reviewer-1.0.1.zip",
+      "sha256": "a18250be79a3c9d7d9b9c9aee9fda61fe20af52420faeaf1150e66ea3c5df98e",
+      "ignoredSymlinks": [],
+      "skills": [
+        {
+          "id": "lf-user-skillhub-code-reviewer",
+          "name": "code-reviewer",
+          "sourcePath": "SKILL.md",
+          "sourceSha256": "5f66e4cea9250224e1a974d9ab235c0d8dee2fa2d4dbb6b0bf1885a9a74a9fec",
+          "licenseEvidence": "unverified-no-license-file",
+          "licensePaths": [],
+          "reviewPack": true
+        }
+      ]
+    },
+    {
+      "path": "skill/design-system-polisher-1.0.1.zip",
+      "sha256": "97b9e0e495c22eda396a251b14bfc0082061095869a54720074c3acdba1c15ba",
+      "ignoredSymlinks": [],
+      "skills": [
+        {
+          "id": "lf-user-skillhub-design-system-polisher",
+          "name": "design-system-polisher",
+          "sourcePath": "SKILL.md",
+          "sourceSha256": "b861913ad5550e93d47685135a92ac4b45442d7a54333116ebf33e362caf1f4c",
+          "licenseEvidence": "unverified-no-license-file",
+          "licensePaths": [],
+          "reviewPack": true
+        }
+      ]
+    },
+    {
+      "path": "skill/dev-expert-2.2.6.zip",
+      "sha256": "00657e12f7259c25d38fee266f2557a7980bf1fa38e8d2d38e0ce02d6327f2ec",
+      "ignoredSymlinks": [],
+      "skills": [
+        {
+          "id": "lf-user-skillhub-dev-expert",
+          "name": "dev-expert",
+          "sourcePath": "SKILL.md",
+          "sourceSha256": "95cf6e737997b48743ea4d8648ef02d9ed0cf45fa4b88bb770f29fe29b06d04f",
+          "licenseEvidence": "gpl-review",
+          "licensePaths": [
+            "LICENSE.txt"
+          ],
+          "reviewPack": true,
+          "license": "GPL-3.0-or-later"
+        }
+      ]
+    },
+    {
+      "path": "skill/frontend-design-1.1.0.zip",
+      "sha256": "247c7b144da8283f1dd715f432b0d6dc9d4ca2eb64af905471f704645518251d",
+      "ignoredSymlinks": [],
+      "skills": [
+        {
+          "id": "lf-user-skillhub-frontend-design",
+          "name": "frontend-design",
+          "sourcePath": "SKILL.md",
+          "sourceSha256": "d7d7550c1e2093329687db2764937ce9e110e2319d7600f4d64e4cb954266443",
+          "licenseEvidence": "unverified-no-license-file",
+          "licensePaths": [],
+          "reviewPack": true
+        }
+      ]
+    },
+    {
+      "path": "skill/mupeng-rag-engineer-1.0.0.zip",
+      "sha256": "2c5b831f5e96969e1420b44ff50688fb203be7df1a4ec100fcc1fabe2c3d7a99",
+      "ignoredSymlinks": [],
+      "skills": [
+        {
+          "id": "lf-user-skillhub-rag-engineer",
+          "name": "rag-engineer",
+          "sourcePath": "SKILL.md",
+          "sourceSha256": "2574d15bb100085b215bf105ae46bc56add31fce991f7aecc76c253a6d5088c8",
+          "licenseEvidence": "source-attribution-only-no-license-file",
+          "licensePaths": [],
+          "reviewPack": true
+        }
+      ]
+    },
+    {
+      "path": "skill/playwright-web-test-1.0.0.zip",
+      "sha256": "4d642c18d87f4d9e9309e5ee24ea216051295e61a5bf5794241d6ca25b4201c7",
+      "ignoredSymlinks": [],
+      "skills": [
+        {
+          "id": "lf-user-skillhub-playwright-web-test",
+          "name": "playwright-web-test",
+          "sourcePath": "SKILL.md",
+          "sourceSha256": "e2a601c1c5f6b86c25fdfe78639c7bc0e3dc8e9a375a49c1ba3945e1e5aff83f",
+          "licenseEvidence": "unverified-no-license-file",
+          "licensePaths": [],
+          "reviewPack": true
+        }
+      ]
+    },
+    {
+      "path": "skill/supabase-agent-skills-supabase-postgres-best-practices-1.0.0.zip",
+      "sha256": "8f5ba1ed000ecf5d9beffd5668085f51cf8fc67fd326edda01196ebe436b2078",
+      "ignoredSymlinks": [],
+      "skills": [
+        {
+          "id": "lf-user-skillhub-supabase-postgres-best-practices",
+          "name": "supabase-postgres-best-practices",
+          "sourcePath": "SKILL.md",
+          "sourceSha256": "ad65e776f45e761bafc609d3f506c77c1032225aa65e0c4c02f241b8071e5855",
+          "licenseEvidence": "declaration-only-no-license-file",
+          "licensePaths": [],
+          "reviewPack": true
+        }
+      ]
+    },
+    {
+      "path": "skill/superpowers-main.zip",
+      "sha256": "75032ef73f7605e1f923831a677d22daae963fd0bc6b26a89d805a62016a4af5",
+      "ignoredSymlinks": [],
+      "skills": [
+        {
+          "id": "lf-user-superpowers-brainstorming",
+          "name": "brainstorming",
+          "sourcePath": "superpowers-main/skills/brainstorming/SKILL.md",
+          "sourceSha256": "2c9ca71f94886f9ca9f4aef055f7cafb3e1a9bdf3aeebf8f4cb547c69405d207",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "superpowers-main/LICENSE"
+          ],
+          "reviewPack": true,
+          "license": "MIT"
+        },
+        {
+          "id": "lf-user-superpowers-diagnosing-superpowers",
+          "name": "diagnosing-superpowers",
+          "sourcePath": "superpowers-main/skills/diagnosing-superpowers/SKILL.md",
+          "sourceSha256": "3143de8695c5a2d63e8b1675f33837578076f464deb127c2ebdd0b46fceef886",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "superpowers-main/LICENSE"
+          ],
+          "reviewPack": true,
+          "license": "MIT"
+        },
+        {
+          "id": "lf-user-superpowers-dispatching-parallel-agents",
+          "name": "dispatching-parallel-agents",
+          "sourcePath": "superpowers-main/skills/dispatching-parallel-agents/SKILL.md",
+          "sourceSha256": "1968923066f3b707eb01d1992cdf4c42284c3855f70253b9cd5000ff45fca13c",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "superpowers-main/LICENSE"
+          ],
+          "reviewPack": true,
+          "license": "MIT"
+        },
+        {
+          "id": "lf-user-superpowers-executing-plans",
+          "name": "executing-plans",
+          "sourcePath": "superpowers-main/skills/executing-plans/SKILL.md",
+          "sourceSha256": "deaf176fa179827e80f2ea3101db3ea90fdf562ebef340eba761e4687940f5f5",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "superpowers-main/LICENSE"
+          ],
+          "reviewPack": true,
+          "license": "MIT"
+        },
+        {
+          "id": "lf-user-superpowers-finishing-a-development-branch",
+          "name": "finishing-a-development-branch",
+          "sourcePath": "superpowers-main/skills/finishing-a-development-branch/SKILL.md",
+          "sourceSha256": "8db5a922b242dd4e1bf824cb91c13b3e8d8e8a86d6ceaf7f0774eb9cce909d65",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "superpowers-main/LICENSE"
+          ],
+          "reviewPack": true,
+          "license": "MIT"
+        },
+        {
+          "id": "lf-user-superpowers-receiving-code-review",
+          "name": "receiving-code-review",
+          "sourcePath": "superpowers-main/skills/receiving-code-review/SKILL.md",
+          "sourceSha256": "091df1629510af1b92fc4abd6f96732ebedb4cb2c0f3457e8f2740b0504a2438",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "superpowers-main/LICENSE"
+          ],
+          "reviewPack": true,
+          "license": "MIT"
+        },
+        {
+          "id": "lf-user-superpowers-requesting-code-review",
+          "name": "requesting-code-review",
+          "sourcePath": "superpowers-main/skills/requesting-code-review/SKILL.md",
+          "sourceSha256": "2180e14a448e9410bec88e6646a2d1f0ce7fdd58de27388c1e052e929679d2bc",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "superpowers-main/LICENSE"
+          ],
+          "reviewPack": true,
+          "license": "MIT"
+        },
+        {
+          "id": "lf-user-superpowers-subagent-driven-development",
+          "name": "subagent-driven-development",
+          "sourcePath": "superpowers-main/skills/subagent-driven-development/SKILL.md",
+          "sourceSha256": "1baf70e307bde682c462513c86116333f1f066168c6710f45145bf5f0b00828d",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "superpowers-main/LICENSE"
+          ],
+          "reviewPack": true,
+          "license": "MIT"
+        },
+        {
+          "id": "lf-user-superpowers-systematic-debugging",
+          "name": "systematic-debugging",
+          "sourcePath": "superpowers-main/skills/systematic-debugging/SKILL.md",
+          "sourceSha256": "51c6435d98c83c42c96ba7c35725a0b2c376cd487fb1a4e6bd0ddbe7e33ef202",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "superpowers-main/LICENSE"
+          ],
+          "reviewPack": true,
+          "license": "MIT"
+        },
+        {
+          "id": "lf-user-superpowers-test-driven-development",
+          "name": "test-driven-development",
+          "sourcePath": "superpowers-main/skills/test-driven-development/SKILL.md",
+          "sourceSha256": "64b03fce4aee5a97a93160cea8111f3ba13a17b7c001db4bd5836d67fd10705d",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "superpowers-main/LICENSE"
+          ],
+          "reviewPack": true,
+          "license": "MIT"
+        },
+        {
+          "id": "lf-user-superpowers-using-git-worktrees",
+          "name": "using-git-worktrees",
+          "sourcePath": "superpowers-main/skills/using-git-worktrees/SKILL.md",
+          "sourceSha256": "8cfb86f121269e8f7f12361e6795c4f6738828340e28964c9229d365666c9edd",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "superpowers-main/LICENSE"
+          ],
+          "reviewPack": true,
+          "license": "MIT"
+        },
+        {
+          "id": "lf-user-superpowers-using-superpowers",
+          "name": "using-superpowers",
+          "sourcePath": "superpowers-main/skills/using-superpowers/SKILL.md",
+          "sourceSha256": "82c5c8866ad7f5dd4440ce66bd7806ba48a2f13771beae5cf112e53f08fe36ba",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "superpowers-main/LICENSE"
+          ],
+          "reviewPack": true,
+          "license": "MIT"
+        },
+        {
+          "id": "lf-user-superpowers-verification-before-completion",
+          "name": "verification-before-completion",
+          "sourcePath": "superpowers-main/skills/verification-before-completion/SKILL.md",
+          "sourceSha256": "2befe7fc55bcadaa3d97dd9e8efeb633d2561c0ebe74c5a8b17c4d9e7e4520b3",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "superpowers-main/LICENSE"
+          ],
+          "reviewPack": true,
+          "license": "MIT"
+        },
+        {
+          "id": "lf-user-superpowers-writing-plans",
+          "name": "writing-plans",
+          "sourcePath": "superpowers-main/skills/writing-plans/SKILL.md",
+          "sourceSha256": "a6c67c1900064347c2a329990dd3c555657c51c3ec53b259a08aa01a2c26139a",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "superpowers-main/LICENSE"
+          ],
+          "reviewPack": true,
+          "license": "MIT"
+        },
+        {
+          "id": "lf-user-superpowers-writing-skills",
+          "name": "writing-skills",
+          "sourcePath": "superpowers-main/skills/writing-skills/SKILL.md",
+          "sourceSha256": "8cb3ac68c6d8c4bb46886b998b09af7989643cab8bd0e46ee86dd62e64546bbe",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "superpowers-main/LICENSE"
+          ],
+          "reviewPack": true,
+          "license": "MIT"
+        }
+      ]
+    },
+    {
+      "path": "skill/ui-ux-pro-max-0.1.0.zip",
+      "sha256": "723568514fbc12dcac9094d35ffa844d9904e27114e4982b9cba4620d6ed0c20",
+      "ignoredSymlinks": [],
+      "skills": [
+        {
+          "id": "lf-user-skillhub-ui-ux-pro-max",
+          "name": "ui-ux-pro-max",
+          "sourcePath": "SKILL.md",
+          "sourceSha256": "e3048deafc62fb65192f99e51a48094571de059634b8bb27f50f37af0c43ba59",
+          "licenseEvidence": "unverified-no-license-file",
+          "licensePaths": [],
+          "reviewPack": true
+        }
+      ]
+    },
+    {
+      "path": "skill/vercel-skills-main.zip",
+      "sha256": "db815f3581acd0de0915aaa85a02fcc1e9e3758ccf14b40a09f2a52e3f05cd00",
+      "ignoredSymlinks": [
+        {
+          "path": "agent-skills-main/CLAUDE.md",
+          "sha256": "a54ff182c7e8acf56acfd6e4b9c3ff41e2c41a31c9b211b2deb9df75d9a478f9"
+        }
+      ],
+      "skills": [
+        {
+          "id": "lf-user-vercel-vercel-composition-patterns",
+          "name": "vercel-composition-patterns",
+          "sourcePath": "agent-skills-main/skills/composition-patterns/SKILL.md",
+          "sourceSha256": "e38e0eaa609316b10423a9a138ed95e35099accd3f735585295c8a8f165c28a3",
+          "licenseEvidence": "declaration-only-no-license-file",
+          "licensePaths": [],
+          "reviewPack": true
+        },
+        {
+          "id": "lf-user-vercel-deploy-to-vercel",
+          "name": "deploy-to-vercel",
+          "sourcePath": "agent-skills-main/skills/deploy-to-vercel/SKILL.md",
+          "sourceSha256": "418ca2a60d35c551e6cb645f4e82c1b704a8335486ffe74b1b3d0617a17504e5",
+          "licenseEvidence": "unverified-no-license-file",
+          "licensePaths": [],
+          "reviewPack": true
+        },
+        {
+          "id": "lf-user-vercel-vercel-react-best-practices",
+          "name": "vercel-react-best-practices",
+          "sourcePath": "agent-skills-main/skills/react-best-practices/SKILL.md",
+          "sourceSha256": "71ed7794962fa6e803ee83030517b5b93a9f70fbfeb431ec4535c5480a8d8355",
+          "licenseEvidence": "declaration-only-no-license-file",
+          "licensePaths": [],
+          "reviewPack": true
+        },
+        {
+          "id": "lf-user-vercel-vercel-react-native-skills",
+          "name": "vercel-react-native-skills",
+          "sourcePath": "agent-skills-main/skills/react-native-skills/SKILL.md",
+          "sourceSha256": "4012750a5ccbe064ca04af3835d5d1b011979d2d09d9b6df1c8128fac58e0a66",
+          "licenseEvidence": "declaration-only-no-license-file",
+          "licensePaths": [],
+          "reviewPack": true
+        },
+        {
+          "id": "lf-user-vercel-vercel-react-view-transitions",
+          "name": "vercel-react-view-transitions",
+          "sourcePath": "agent-skills-main/skills/react-view-transitions/SKILL.md",
+          "sourceSha256": "693acbddd1d2dcf774286867efbc9a5c09dce2da6f21f8e12618187a92f2106a",
+          "licenseEvidence": "declaration-only-no-license-file",
+          "licensePaths": [],
+          "reviewPack": true
+        },
+        {
+          "id": "lf-user-vercel-vercel-cli-with-tokens",
+          "name": "vercel-cli-with-tokens",
+          "sourcePath": "agent-skills-main/skills/vercel-cli-with-tokens/SKILL.md",
+          "sourceSha256": "c06bea99e75eab07fde4fae26069baa002f82f39b53f07981704c2901551dd4c",
+          "licenseEvidence": "unverified-no-license-file",
+          "licensePaths": [],
+          "reviewPack": true
+        },
+        {
+          "id": "lf-user-vercel-vercel-optimize",
+          "name": "vercel-optimize",
+          "sourcePath": "agent-skills-main/skills/vercel-optimize/SKILL.md",
+          "sourceSha256": "95ae2683b30d892d165af92a350c5628b68106f395a59b448857b654e306ed91",
+          "licenseEvidence": "unverified-no-license-file",
+          "licensePaths": [],
+          "reviewPack": true
+        },
+        {
+          "id": "lf-user-vercel-web-design-guidelines",
+          "name": "web-design-guidelines",
+          "sourcePath": "agent-skills-main/skills/web-design-guidelines/SKILL.md",
+          "sourceSha256": "360b1240acfffa95e76373db9f837a1f28aba8f6d4c361e3d588be0eaefaa070",
+          "licenseEvidence": "unverified-no-license-file",
+          "licensePaths": [],
+          "reviewPack": true
+        },
+        {
+          "id": "lf-user-vercel-writing-guidelines",
+          "name": "writing-guidelines",
+          "sourcePath": "agent-skills-main/skills/writing-guidelines/SKILL.md",
+          "sourceSha256": "89a5f581193289b80af58b980090aeed535047c8df2b55ccbaae0de40283a99d",
+          "licenseEvidence": "unverified-no-license-file",
+          "licensePaths": [],
+          "reviewPack": true
+        }
+      ]
+    },
+    {
+      "path": "skill/vibe-coding-architect-1.0.0.zip",
+      "sha256": "9cd483e66d5d5ba63a14e47afbaed70a5e1ca39726d7dd3dcd409182421c3d78",
+      "ignoredSymlinks": [],
+      "skills": [
+        {
+          "id": "lf-user-skillhub-vibe-coding-architect",
+          "name": "vibe-coding-architect",
+          "sourcePath": "SKILL.md",
+          "sourceSha256": "c637d9736a1b11f84b32123dcf3816fe04a78f8f2121513dc1079de348d7d3cc",
+          "licenseEvidence": "license-file-included-review-scope",
+          "licensePaths": [
+            "LICENSE.txt"
+          ],
+          "reviewPack": true,
+          "license": "MIT"
+        }
+      ]
+    },
+    {
+      "path": "skill/visual-ai-workflow-builder-guide-1.0.0.zip",
+      "sha256": "010172cada4f40a05a0ccf8e3f766fedd5a1996120618171daa48faa267bb24a",
+      "ignoredSymlinks": [],
+      "skills": [
+        {
+          "id": "lf-user-skillhub-visual-ai-workflow-builder-guide",
+          "name": "visual-ai-workflow-builder-guide",
+          "sourcePath": "SKILL.md",
+          "sourceSha256": "204d5edd0b88778526142f9bcc3f5a7f488ddd7cfbfe01b124b06ab9a76c3652",
+          "licenseEvidence": "unverified-no-license-file",
+          "licensePaths": [],
+          "reviewPack": true
+        }
+      ]
+    }
+  ]
+}
