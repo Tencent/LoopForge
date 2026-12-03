@@ -9,7 +9,7 @@ description: Dùng khi thêm tính năng, sửa lỗi, tái cấu trúc hoặc t
 
 Viết kiểm thử trước, quan sát kiểm thử thất bại vì đúng nguyên nhân, rồi viết mã tối thiểu để kiểm thử đạt. Nếu chưa từng thấy phép thử thất bại thì chưa chứng minh nó phát hiện đúng hành vi bị thiếu hoặc sai. Không viết mã triển khai mới trước khi có bằng chứng RED. Áp dụng với tính năng mới, sửa lỗi, tái cấu trúc và mọi thay đổi hành vi. Bản mẫu dùng một lần, mã sinh tự động và tệp cấu hình chỉ được ngoại lệ khi người chịu trách nhiệm đồng ý.
 
-Nếu đã viết mã trước kiểm thử, không giữ cách triển khai đó làm tham chiếu rồi viết phép thử cho khớp. Trong bản sao làm việc cách ly được phép, trở lại trạng thái cơ sở và phát triển từ phép thử. Không xóa mã của người khác, không hoàn tác thay đổi dùng chung hoặc thực hiện thao tác phá hủy ngoài quyền hạn. Nếu không thể quay lại trạng thái cơ sở một cách an toàn, ghi BLOCKED và yêu cầu quyết định.
+Khi phát hiện thay đổi triển khai thuộc nhiệm vụ đã có trước bằng chứng RED, kể cả khi nhận bàn giao, không giữ cách triển khai đó làm tham chiếu rồi viết phép thử cho khớp. Dừng xác nhận đạt. Nếu có trạng thái cơ sở được xác minh và quyền phục hồi an toàn trong bản sao làm việc cách ly, thực hiện phục hồi phần thay đổi được phép và bắt đầu lại từ phép thử ngay trong nhiệm vụ; không chỉ lập kế hoạch hay ghi việc này vào báo cáo nếu vẫn có thể thực thi. Không xóa mã của người khác, không hoàn tác thay đổi dùng chung hoặc thực hiện thao tác phá hủy ngoài quyền hạn. Nếu không thể quay lại trạng thái cơ sở một cách an toàn, ghi BLOCKED với blocker cụ thể và yêu cầu quyết định.
 
 ## Chu trình RED – GREEN – REFACTOR
 
@@ -18,7 +18,7 @@ Nếu đã viết mã trước kiểm thử, không giữ cách triển khai đ�
 - Chọn một hành vi quan sát được. Đặt tên phép thử rõ hành vi, không gộp nhiều mục đích; nêu thay đổi sai nào trong mã triển khai sẽ khiến phép thử thất bại.
 - Xác định kết quả mong đợi độc lập với mã cần thử: dùng giá trị cố định suy ra từ yêu cầu hoặc dữ liệu mẫu đã kiểm tra bằng tay. Không dùng chính hàm đang thử để tính kết quả kỳ vọng.
 - Kiểm thử thành phần thật; chỉ thay phụ thuộc chậm hoặc bên ngoài bằng đối tượng mô phỏng khi thực sự cần.
-- Chạy phép thử đúng phiên bản cơ sở, lưu lệnh, mã thoát, thông báo và điều kiện môi trường. Phải thất bại vì thiếu hoặc sai hành vi, không phải lỗi chính tả, cú pháp hay môi trường. Nếu đã đạt ngay, xem lại giả thuyết và thiết kế phép thử. Nếu không thể tái hiện, chưa được tuyên bố sửa lỗi.
+- Chạy phép thử đúng phiên bản cơ sở, lưu lệnh, mã thoát, thông báo và điều kiện môi trường. Phải thất bại vì thiếu hoặc sai hành vi, không phải lỗi chính tả, cú pháp hay môi trường. Nếu đã đạt ngay, xem lại giả thuyết và thiết kế phép thử; nếu phép thử không bảo vệ hành vi cần kiểm, chỉnh hoặc thay phép thử trong phạm vi được phép rồi chạy lại trên trạng thái cơ sở. Không dùng lần đạt ngay đó làm bằng chứng GREEN. Nếu không thể tái hiện, chưa được tuyên bố sửa lỗi; ghi rõ blocker cụ thể.
 
 ### GREEN: mã tối thiểu
 

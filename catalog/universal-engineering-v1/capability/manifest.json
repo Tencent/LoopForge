@@ -292,7 +292,7 @@
       "name": "Phát triển hướng kiểm thử",
       "description": "Dùng khi thêm tính năng, sửa lỗi, tái cấu trúc hoặc thay đổi hành vi, trước khi viết mã triển khai.",
       "author": "LoopForge Universal Catalog contributors; Jesse Vincent (Superpowers source)",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "license": "MIT"
     },
     {

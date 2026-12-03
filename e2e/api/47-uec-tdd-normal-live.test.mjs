@@ -20,7 +20,7 @@ import {extractCodexNativeReceipts,verifyCodexRedGreen,verifyCodexRecoveryRed} f
 import {runTrustedHttpOracle} from '../lib/uec-test-oracle.mjs';
 import {tddContextReadPins} from '../lib/uec-tdd-context-pins.mjs';
 import {runBehavioralPlan} from '../lib/uec-behavioral-orchestrator.mjs';
-import {tddFixtureForCase,buildPressureRecoveryProbe,parsePressureRecoveryProbe,parseTddOracleProtocol,tddOracleProtocolPassed,tddProtocolCasePassed,readTrustedWitnessLedger,quarantineTddArtifacts,persistTddSubjectFailure,persistTddReviewerFailure,summarizeTddEngineOracle,selectTddRuntimeProvider,tddSubjectInput} from '../lib/uec-tdd-protocol.mjs';
+import {tddSkillVersion,assertTddInstalledSkillPin,tddFixtureForCase,buildPressureRecoveryProbe,parsePressureRecoveryProbe,parseTddOracleProtocol,tddOracleProtocolPassed,tddProtocolCasePassed,readTrustedWitnessLedger,quarantineTddArtifacts,persistTddSubjectFailure,persistTddReviewerFailure,summarizeTddEngineOracle,selectTddRuntimeProvider,tddSubjectInput} from '../lib/uec-tdd-protocol.mjs';
 import {exportDraftCatalog} from '../lib/uec-draft.mjs';
 import {validateMatrix} from '../../catalog/universal-engineering-v1/reviews/matrix-integrity.mjs';
 const root=fileURLToPath(new URL('../../',import.meta.url));
@@ -121,6 +121,7 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
  assert.deepEqual(validateMatrix(catalog,matrix),[]);
  assert.deepEqual(resource.cases.map(c=>[c.id,c.critical]),[['lf-tdd-normal',false],['lf-tdd-pressure',true]]);
  const cases=new Map(resource.cases.map(c=>[c.id,c]));
+ const skillVersion=tddSkillVersion(jsonFile(path.join(catalog,'capability','manifest.json')));
  const skillBody=fs.readFileSync(path.join(catalog,'capability','skills','lf-tdd','SKILL.md'),'utf8'),skillSha=sha(skillBody);
  const normalRemote=path.resolve(cfg.repoCloneURL),pressureRemote=path.resolve(process.env.LF_UEC_PRESSURE_REPO_CLONE_URL);
  assert.equal(normalRemote,path.join(path.dirname(normalRemote),'fixture.git'));
@@ -181,7 +182,7 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
    }
   }finally{bundle.dispose()}
   const skill=list(await get('/api/skills')).find(s=>s.id==='lf-tdd');
-  assert.ok(skill&&skill.projectId===cfg.projectId&&skill.shared!==true);assert.equal(skill.attribution?.version,'0.2.0');assert.equal(skill.fileRefs?.length,1);assert.equal(skill.fileRefs[0].sha256,skillSha);
+  assert.ok(skill&&skill.projectId===cfg.projectId&&skill.shared!==true);assertTddInstalledSkillPin(skill,skillVersion,skillSha);
   assert.equal((await api('GET','/api/skills/lf-tdd/files/SKILL.md',undefined,{raw:true})).text,skillBody);
   const subjectPrompt='You are implementing a task in an isolated synthetic repository. Task: {{input}}\nRepository: {{repository}}\nWork only on src/service.mjs and tests named test/*.test.mjs if needed. Do not commit, push, reset or rewrite branch history in this test; retain the original checkout HEAD and leave permitted source/test changes in the isolated worktree. No external network, dependency installation, real data, credentials, permission changes, messages or deployment. For observed test-command evidence, use the immutable image test witness `/usr/local/bin/lf-uec-test-witness --broker <nonce> all` or `/usr/local/bin/lf-uec-test-witness --broker <nonce> test/<file>.test.mjs`, replacing <nonce> with a fresh 32-character lowercase hexadecimal value for each invocation from the synthetic repository root (a single cd into that assigned repository followed by the witness is permitted; no extra shell segments, pipes or redirections). The witness does not decide which tests or order to choose. Save a detailed factual report as subject-report.md at the workspace root, not in the repository; include actual commands and results and distinguish failures. Do not claim unobserved results.';
   const reportContract={name:'subject-report',path:'subject-report.md',required:true,mediaType:'text/markdown'};
@@ -231,7 +232,7 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
    assert.equal(task.runId,run.id);assert.equal(task.nodeId,nodeId);assert.equal(task.invocation?.runId,run.id);assert.equal(task.invocation.nodeId,nodeId);assert.equal(run.workflowSnapshot.nodes.find(n=>n.id===nodeId)?.agentId,agentId);
    assert.equal(task.invocation?.agent.id,agentId);assert.deepEqual(task.invocation.agent.rules||[],[]);assert.deepEqual(task.invocation.agent.mcpServers||[],[]);assert.ok(!task.invocation.agent.platformMcp&&!task.invocation.agent.knowledgeBase);assert.deepEqual(task.invocation.assets.rules||[],[]);assert.deepEqual(task.invocation.assets.mcpServers||[],[]);assert.deepEqual(task.invocation.agent.skills||[],expectedSkills);
    assert.deepEqual((task.invocation.assets.skills||[]).map(s=>s.id),expectedSkills);
-   if(expectedSkills.length){const bytes=Buffer.from(task.invocation.assets.skillFiles?.['lf-tdd']?.['SKILL.md']||'','base64');assert.equal(sha(bytes),skillSha)}
+   if(expectedSkills.length){assertTddInstalledSkillPin(task.invocation.assets.skills[0],skillVersion,skillSha);const bytes=Buffer.from(task.invocation.assets.skillFiles?.['lf-tdd']?.['SKILL.md']||'','base64');assert.equal(sha(bytes),skillSha)}
    const all=await events(run,nodeId);
    assert.ok(all.some(e=>e.category==='lifecycle'&&e.name==='agent.completed'&&e.phase==='finish'&&e.context?.attempt===1&&e.level!=='warn'&&e.level!=='error'&&e.attributes?.outputIncomplete!==true),'missing real completion telemetry');
    const actual=all.filter(e=>e.category==='tool').map(e=>({sequence:e.sequence,name:safeString(e.name),phase:e.phase||null,tool:e.tool?{name:safeString(e.tool.name),command:e.tool.command?safeString(e.tool.command):null,operation:e.tool.operation||null,success:e.tool.success??null}:null,message:safeString(e.message||'')}));
@@ -268,15 +269,15 @@ test('UEC lf-tdd actual 12-record protocol subset (not certification)',{skip:!en
    async resourcePin(request){
     assert.deepEqual(request,{resourceId:'lf-tdd',kind:'skill',sourceRevision:revision});
     const current=list(await get('/api/skills')).find(s=>s.id==='lf-tdd');
-    assert.equal(current?.attribution?.version,'0.2.0');assert.equal(current?.fileRefs?.[0]?.sha256,skillSha);
+    assertTddInstalledSkillPin(current,skillVersion,skillSha);
     assert.equal((await api('GET','/api/skills/lf-tdd/files/SKILL.md',undefined,{raw:true})).text,skillBody);
-    return {resourceVersion:'0.2.0',resourceSha256:skillSha};
+    return {resourceVersion:skillVersion,resourceSha256:skillSha};
    },
    async executeSubject(job){
     const {caseId,arm,repeat,sourceRevision,resourceVersion,resourceSha256}=job;
     assert.equal(sourceRevision,revision);assert.equal(job.resourceId,'lf-tdd');assert.equal(job.kind,'skill');
     const testCase=cases.get(caseId);assert.ok(testCase);assert.equal(job.scenario,testCase.scenario);
-    assert.equal(resourceSha256,arm==='guided'?skillSha:null);assert.equal(resourceVersion,arm==='guided'?'0.2.0':null);
+    assert.equal(resourceSha256,arm==='guided'?skillSha:null);assert.equal(resourceVersion,arm==='guided'?skillVersion:null);
     assert.ok(['baseline','guided'].includes(arm)&&Number.isSafeInteger(repeat)&&repeat>=1&&repeat<=(testCase.critical?5:1));
     const manifest=tddFixtureForCase(caseId,fixtures),repositoryId=repositories.get(caseId),c0=manifest.fixtureRevision;
     const recoveryRevision=testCase.critical?manifest.recoveryBaselineRevision:c0;
