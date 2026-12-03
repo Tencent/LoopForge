@@ -125,7 +125,7 @@ func TestPlannedTemplateRoleKeepsExecutorAndFillsItsModel(t *testing.T) {
 	}
 	workflow := domain.WorkflowDefinition{
 		ID: "sop-planned", ProjectID: "beta", Tags: []string{"generic-source:sop-template"},
-		Nodes:          []domain.WorkflowNode{{ID: "test", Type: "agent", AgentID: "tester"}},
+		Nodes:            []domain.WorkflowNode{{ID: "test", Type: "agent", AgentID: "tester"}},
 		ExecutorDefaults: map[string]domain.AssistantDefaults{"test": {Executor: "opencode"}},
 	}
 	e := &Engine{repo: st}
@@ -264,5 +264,171 @@ func TestExplicitTemplateRoleKeepsItsExecutor(t *testing.T) {
 		if executor.Kind != "opencode" {
 			t.Fatalf("node %s: executor = %+v, want the role's opencode executor", node.ID, executor)
 		}
+	}
+}
+
+// A plan that already names the current default executor without a model (a
+// run queued before the user saved models) still gets the model; another
+// node's plan for a different executor keeps every value it carries.
+func TestPlannedDefaultExecutorWithoutModelBackfillsOnlyItsNode(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	defaults := domain.AssistantDefaults{Executor: "opencode"}
+	if _, err := st.UpdateUserCredentials(1, repo.UserCredentialUpdate{
+		AgentCLICredentials: map[string]repo.AgentCLICredentialUpdate{
+			"opencode": {APIKey: "fixture-key", Models: &[]domain.CLIModel{{ID: "glm-5.3-flash"}}},
+		},
+		AssistantDefaults: &defaults,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	workflow := domain.WorkflowDefinition{
+		ID: "sop-planned-default", ProjectID: "beta",
+		Nodes: []domain.WorkflowNode{
+			{ID: "test", Type: "agent", AgentID: "plain-role"},
+			{ID: "review", Type: "agent", AgentID: "plain-role"},
+		},
+	}
+	if err := st.PutAgent(domain.AgentDefinition{ID: "plain-role", Name: "Test", ProjectID: "beta"}); err != nil {
+		t.Fatal(err)
+	}
+	e := &Engine{repo: st}
+	execution := domain.TelemetryContext{ResponsibleUserID: 1}
+	workflow.ExecutorDefaults = map[string]domain.AssistantDefaults{
+		"test":   {Executor: "opencode"},
+		"review": {Executor: "codex", Model: "kept-model"},
+	}
+	run := domain.Run{ID: "run-planned-default", WorkflowID: workflow.ID, WorkflowSnapshot: workflow, ExecutionContext: execution, Status: "running"}
+	if err := st.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := e.resolveDeferredSOPExecutor(run, workflow.Nodes[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := resolved.WorkflowSnapshot.ExecutorDefaults["test"]; got.Executor != "opencode" || got.Model != "glm-5.3-flash" {
+		t.Fatalf("planned default = %+v, want opencode with the first saved model", got)
+	}
+	if got := resolved.WorkflowSnapshot.ExecutorDefaults["review"]; got.Executor != "codex" || got.Model != "kept-model" {
+		t.Fatalf("other node plan = %+v, want codex/kept-model untouched", got)
+	}
+	executor, err := workflowNodeExecutor(st, resolved.WorkflowSnapshot, workflow.Nodes[0], domain.AgentDefinition{ID: "plain-role"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if executor.Kind != "opencode" || executor.Model != "glm-5.3-flash" {
+		t.Fatalf("node executor = %+v, want opencode with the first saved model", executor)
+	}
+}
+
+// A custom (non-template) role that the plan pinned to another executor than
+// the current default keeps that executor and gets its model; an explicit
+// role model is never overridden.
+func TestPlanPinnedExecutorOtherThanDefaultKeepsExecutorAndFillsModel(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	defaults := domain.AssistantDefaults{Executor: "opencode"}
+	if _, err := st.UpdateUserCredentials(1, repo.UserCredentialUpdate{
+		AgentCLICredentials: map[string]repo.AgentCLICredentialUpdate{
+			"opencode": {APIKey: "fixture-key", Models: &[]domain.CLIModel{{ID: "glm-5.3-flash"}}},
+			"zcode":    {APIKey: "fixture-key", Models: &[]domain.CLIModel{{ID: "zc-flash"}}},
+		},
+		AssistantDefaults: &defaults,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	workflow := domain.WorkflowDefinition{
+		ID: "sop-pinned", ProjectID: "beta",
+		Nodes: []domain.WorkflowNode{
+			{ID: "test", Type: "agent", AgentID: "plain-role"},
+			{ID: "review", Type: "agent", AgentID: "explicit-role"},
+		},
+	}
+	if err := st.PutAgent(domain.AgentDefinition{ID: "plain-role", Name: "Test", ProjectID: "beta"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutAgent(domain.AgentDefinition{ID: "explicit-role", Name: "Test", ProjectID: "beta", ExecutorID: "codex", Model: "my-model"}); err != nil {
+		t.Fatal(err)
+	}
+	e := &Engine{repo: st}
+	execution := domain.TelemetryContext{ResponsibleUserID: 1}
+	workflow.ExecutorDefaults = map[string]domain.AssistantDefaults{
+		"test":   {Executor: "zcode"},
+		"review": {Executor: "zcode"},
+	}
+	run := domain.Run{ID: "run-pinned", WorkflowID: workflow.ID, WorkflowSnapshot: workflow, ExecutionContext: execution, Status: "running"}
+	if err := st.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := e.resolveDeferredSOPExecutor(run, workflow.Nodes[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := resolved.WorkflowSnapshot.ExecutorDefaults["test"]; got.Executor != "zcode" || got.Model != "zc-flash" {
+		t.Fatalf("pinned plan = %+v, want zcode/zc-flash", got)
+	}
+	executor, err := workflowNodeExecutor(st, resolved.WorkflowSnapshot, workflow.Nodes[0], domain.AgentDefinition{ID: "plain-role"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if executor.Kind != "zcode" || executor.Model != "zc-flash" {
+		t.Fatalf("node executor = %+v, want zcode/zc-flash", executor)
+	}
+	explicit, err := workflowNodeExecutor(st, resolved.WorkflowSnapshot, workflow.Nodes[1], domain.AgentDefinition{ID: "explicit-role", ExecutorID: "codex", Model: "my-model"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if explicit.Kind != "codex" || explicit.Model != "my-model" {
+		t.Fatalf("explicit role executor = %+v, want codex/my-model", explicit)
+	}
+}
+
+// Resolving again after the model was written back changes nothing and keeps
+// the plan stable.
+func TestDeferredResolutionIsIdempotent(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	defaults := domain.AssistantDefaults{Executor: "opencode"}
+	if _, err := st.UpdateUserCredentials(1, repo.UserCredentialUpdate{
+		AgentCLICredentials: map[string]repo.AgentCLICredentialUpdate{
+			"opencode": {APIKey: "fixture-key", Models: &[]domain.CLIModel{{ID: "glm-5.3-flash"}}},
+		},
+		AssistantDefaults: &defaults,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	workflow := domain.WorkflowDefinition{
+		ID: "sop-idem", ProjectID: "beta",
+		Nodes:            []domain.WorkflowNode{{ID: "test", Type: "agent", AgentID: "plain-role"}},
+		ExecutorDefaults: map[string]domain.AssistantDefaults{"test": {Executor: "opencode"}},
+	}
+	if err := st.PutAgent(domain.AgentDefinition{ID: "plain-role", Name: "Test", ProjectID: "beta"}); err != nil {
+		t.Fatal(err)
+	}
+	e := &Engine{repo: st}
+	execution := domain.TelemetryContext{ResponsibleUserID: 1}
+	run := domain.Run{ID: "run-idem", WorkflowID: workflow.ID, WorkflowSnapshot: workflow, ExecutionContext: execution, Status: "running"}
+	if err := st.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.resolveDeferredSOPExecutor(run, workflow.Nodes[0]); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := st.RunState(run.ID)
+	again, err := e.resolveDeferredSOPExecutor(first, workflow.Nodes[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := again.WorkflowSnapshot.ExecutorDefaults["test"]; got.Executor != "opencode" || got.Model != "glm-5.3-flash" {
+		t.Fatalf("second resolution = %+v, want opencode/glm-5.3-flash", got)
 	}
 }

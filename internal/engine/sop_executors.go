@@ -241,7 +241,6 @@ func followsSOPExecutorDefault(node domain.WorkflowNode, role domain.AgentDefini
 		strings.TrimSpace(role.Model) == "" && strings.TrimSpace(role.Effort) == ""
 }
 
-
 func (e *Engine) planSOPExecutors(wf domain.WorkflowDefinition, ec domain.TelemetryContext, preflight bool) (map[string]domain.AssistantDefaults, []SOPExecutorRequirement, error) {
 	return e.planSOPExecutorSteps(wf, ec, preflight, nil)
 }
@@ -399,12 +398,12 @@ func isTemplateSOPRole(st *repo.Store, wf domain.WorkflowDefinition, role domain
 	return templateSOPRoleIDs(st, wf)[role.ID] && role.ProjectID == wf.ProjectID
 }
 
-// resolvePlannedRoleModel fills the model of a template role that the plan
-// pinned to an executor other than the current default. The role keeps its
-// executor, so a retry after the user saves a model for it runs instead of
-// reporting the old "needs a model" error.
+// resolvePlannedRoleModel fills the model of a role that the plan pinned to an
+// executor other than the current default and that has no explicit model of
+// its own. The role keeps that executor, so a retry after the user saves a
+// model for it runs instead of reporting the old "needs a model" error.
 func (e *Engine) resolvePlannedRoleModel(run domain.Run, node domain.WorkflowNode, role domain.AgentDefinition, choice domain.AssistantDefaults) (domain.Run, error) {
-	if strings.TrimSpace(choice.Model) != "" || !isTemplateSOPRole(e.repo, run.WorkflowSnapshot, role) {
+	if strings.TrimSpace(choice.Model) != "" || strings.TrimSpace(role.Model) != "" {
 		return run, nil
 	}
 	model := e.executorModel(run.ExecutionContext, choice.Executor)
