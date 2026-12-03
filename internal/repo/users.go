@@ -287,6 +287,24 @@ type UserCredentialUpdate struct {
 	// AgentCLICredentials updates the agent CLIs by kind; absent fields keep
 	// the stored value. CodeBuddy, Codex and Claude Code stay on their own columns.
 	AgentCLICredentials map[string]AgentCLICredentialUpdate `json:"agentCliCredentials"`
+	// AgentCLIConnections replaces one CLI's connection list; absent kinds keep
+	// the stored list. An entry without an id adds a connection, an entry left
+	// out of a kind's list deletes that connection.
+	AgentCLIConnections map[string][]AgentCLIConnectionUpdate `json:"agentCliConnections"`
+}
+
+// AgentCLIConnectionUpdate is one connection as the editor submits it. An empty
+// apiKey keeps the stored key of the same id, so the browser never has to hold
+// a key it only wants to rename.
+type AgentCLIConnectionUpdate struct {
+	ID          string             `json:"id"`
+	Name        string             `json:"name"`
+	Default     bool               `json:"default"`
+	APIKey      string             `json:"apiKey"`
+	APIKeyClear bool               `json:"apiKeyClear"`
+	BaseURL     *string            `json:"baseUrl"`
+	Protocol    *string            `json:"protocol"`
+	Models      *[]domain.CLIModel `json:"models"`
 }
 
 type AgentCLICredentialUpdate struct {
@@ -387,6 +405,9 @@ func (r *UsersRepo) updateUserCredentials(id int64, update UserCredentialUpdate)
 			return domain.User{}, err
 		}
 		user.ClaudeCodeModels = models
+	}
+	if err := applyAgentCLIConnectionSets(&user, update.AgentCLIConnections); err != nil {
+		return domain.User{}, err
 	}
 	if err := applyAgentCLICredentialUpdates(&user, update.AgentCLICredentials); err != nil {
 		return domain.User{}, err

@@ -28,9 +28,9 @@ type User struct {
 	AgentCLICredentials map[string]AgentCLICredential `json:"agentCliCredentials,omitempty"`
 	// AgentCLIConnections holds every connection of each agent CLI by kind.
 	// A connection is what the UI calls a provider: one service address with
-	// its own key, protocol and model catalog. It stays off the wire until the
-	// API returns connections instead of single credentials.
-	AgentCLIConnections map[string][]AgentCLIConnection `json:"-"`
+	// its own key, protocol and model catalog. Responses carry it through
+	// PublicUser, which strips the keys.
+	AgentCLIConnections map[string][]AgentCLIConnection `json:"agentCliConnections,omitempty"`
 	ID                  int64                           `json:"id"`
 	StaffID             int                             `json:"staffId"`
 	LoginName           string                          `json:"loginName"`
@@ -318,6 +318,19 @@ func PublicUser(u User) User {
 			public[kind] = cred
 		}
 		u.AgentCLICredentials = public
+	}
+	if len(u.AgentCLIConnections) > 0 {
+		public := make(map[string][]AgentCLIConnection, len(u.AgentCLIConnections))
+		for kind, list := range u.AgentCLIConnections {
+			masked := make([]AgentCLIConnection, 0, len(list))
+			for _, conn := range list {
+				conn.APIKeyConfigured = strings.TrimSpace(conn.APIKey) != ""
+				conn.APIKey = ""
+				masked = append(masked, conn)
+			}
+			public[kind] = masked
+		}
+		u.AgentCLIConnections = public
 	}
 	return u
 }

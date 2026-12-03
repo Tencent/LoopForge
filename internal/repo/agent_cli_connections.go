@@ -2,11 +2,16 @@ package repo
 
 import (
 	"encoding/json"
+	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 
 	"agentflow/internal/domain"
 )
+
+// MaxAgentCLIConnections bounds one CLI's connection list.
+const MaxAgentCLIConnections = 10
 
 // user_configs.agent_cli_credentials keeps one entry per agent CLI. An entry
 // now also carries a connections list: one connection is a service address with
@@ -77,6 +82,9 @@ func normalizeAgentCLIConnections(kind string, list []domain.AgentCLIConnection)
 			conn.ID = nextConnectionID(kind, seen)
 		}
 		seen[conn.ID] = true
+		if strings.TrimSpace(conn.Name) == "" {
+			conn.Name = defaultConnectionName(conn, len(kept)+1)
+		}
 		if conn.Default && defaultIndex < 0 {
 			defaultIndex = len(kept)
 		}
@@ -110,6 +118,121 @@ func defaultAgentCLIConnection(list []domain.AgentCLIConnection) (domain.AgentCL
 		return list[0], true
 	}
 	return domain.AgentCLIConnection{}, false
+}
+
+// applyAgentCLIConnectionSets replaces the connection list of every kind the
+// editor submitted. Entries are matched by id: an existing id keeps its stored
+// key unless the editor sends a new one, a new entry without an id is appended,
+// and a stored connection left out of the list is deleted.
+func applyAgentCLIConnectionSets(user *domain.User, sets map[string][]AgentCLIConnectionUpdate) error {
+	if len(sets) == 0 {
+		return nil
+	}
+	conns := user.AgentCLIConnections
+	if conns == nil {
+		conns = connectionsFromCredentials(user.AgentCLICredentials)
+		if conns == nil {
+			conns = map[string][]domain.AgentCLIConnection{}
+		}
+	} else {
+		copied := make(map[string][]domain.AgentCLIConnection, len(conns))
+		for kind, list := range conns {
+			copied[kind] = append([]domain.AgentCLIConnection(nil), list...)
+		}
+		conns = copied
+	}
+	for kind, entries := range sets {
+		kind = strings.TrimSpace(kind)
+		if !domain.IsAgentCLIKind(kind) {
+			return fmt.Errorf("不支持的 CLI：%s", kind)
+		}
+		if len(entries) > MaxAgentCLIConnections {
+			return fmt.Errorf("%s 最多 %d 条连接", kind, MaxAgentCLIConnections)
+		}
+		stored := make(map[string]domain.AgentCLIConnection, len(conns[kind]))
+		for _, conn := range conns[kind] {
+			stored[conn.ID] = conn
+		}
+		listed := make([]domain.AgentCLIConnection, 0, len(entries))
+		taken := make(map[string]bool, len(entries))
+		for _, entry := range entries {
+			id := strings.TrimSpace(entry.ID)
+			old, known := stored[id]
+			conn := domain.AgentCLIConnection{
+				ID:      id,
+				Name:    strings.TrimSpace(entry.Name),
+				Default: entry.Default,
+			}
+			if known {
+				conn.APIKey = old.APIKey
+				conn.BaseURL = old.BaseURL
+				conn.Protocol = old.Protocol
+				conn.Models = old.Models
+				conn.ModelsCustomized = old.ModelsCustomized
+			}
+			if entry.BaseURL != nil {
+				conn.BaseURL = strings.TrimSpace(*entry.BaseURL)
+			}
+			if entry.Protocol != nil {
+				conn.Protocol = strings.TrimSpace(*entry.Protocol)
+			}
+			if entry.APIKeyClear {
+				conn.APIKey = ""
+			} else if value := strings.TrimSpace(entry.APIKey); value != "" {
+				conn.APIKey = value
+			}
+			if conn.Protocol != "" && domain.NormalizeAgentCLIProtocol(kind, conn.Protocol) != conn.Protocol {
+				return fmt.Errorf("%s 不支持协议 %s", kind, conn.Protocol)
+			}
+			// Cursor's catalog belongs to the key's plan: a new key starts with
+			// its own list unless the editor also sends a catalog.
+			if kind == "cursor" && known && conn.APIKey != old.APIKey && entry.Models == nil {
+				conn.Models = nil
+				conn.ModelsCustomized = false
+			}
+			if entry.Models != nil {
+				models, err := normalizeCLIModels(*entry.Models)
+				if err != nil {
+					return err
+				}
+				conn.Models = models
+				conn.ModelsCustomized = kind == "cursor" && len(models) != 0
+			}
+			if conn.IsEmpty() {
+				continue
+			}
+			if conn.ID == "" {
+				conn.ID = nextConnectionID(kind, taken)
+			} else if taken[conn.ID] {
+				return fmt.Errorf("%s 的连接编号 %s 重复", kind, conn.ID)
+			}
+			taken[conn.ID] = true
+			if conn.Name == "" {
+				conn.Name = defaultConnectionName(conn, len(listed)+1)
+			}
+			listed = append(listed, conn)
+		}
+		if listed = normalizeAgentCLIConnections(kind, listed); len(listed) == 0 {
+			delete(conns, kind)
+			continue
+		}
+		conns[kind] = listed
+	}
+	if len(conns) == 0 {
+		conns = nil
+	}
+	user.AgentCLIConnections = conns
+	user.AgentCLICredentials = DefaultAgentCLICredentials(conns)
+	return nil
+}
+
+// defaultConnectionName names a connection the editor left unnamed: the address
+// host when there is one, otherwise the CLI plus its position.
+func defaultConnectionName(conn domain.AgentCLIConnection, position int) string {
+	if parsed, err := url.Parse(strings.TrimSpace(conn.BaseURL)); err == nil && parsed.Host != "" {
+		return parsed.Host
+	}
+	return "连接 " + strconv.Itoa(position)
 }
 
 // defaultConnectionIndex returns the position of the connection a CLI runs
