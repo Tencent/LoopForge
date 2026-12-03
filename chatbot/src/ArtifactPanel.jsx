@@ -662,6 +662,7 @@ export default function ArtifactPanel({
               selectedNodeId={nodeId}
               onSelectNode={setNodeId}
               onClose={() => setSelected(null)}
+              user={chat.user}
             />
           ) : selectedAgent?.deferredActivity ? (
             <DeferredActivity {...selectedAgent.deferredActivity} sessionId={chat.session.id} loadActivity={chat.loadActivity} />

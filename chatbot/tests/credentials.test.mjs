@@ -173,9 +173,15 @@ test("a run credentialIssue picks the page that fixes it", async () => {
   assert.equal(target.label, "我的账号");
   assert.equal(target.projectId, "project-1");
   assert.equal(target.repositoryId, "repo-gh");
-  // Without a project the repository page cannot be opened, and a bare code is
-  // not guessed into a page.
-  assert.equal(credentialIssueTarget({ ...issue, projectId: "" }, ""), null);
+  // Without the project and repository ids the repository page cannot be
+  // opened, so the account list in 个人配置 has to take over — the button must
+  // not disappear even when the issue carries no fallback text.
+  assert.equal(credentialIssueTarget({ ...issue, projectId: "" }, "").field, "gitHttpCredentials");
+  assert.equal(credentialIssueTarget({ ...issue, repositoryId: "" }, "").field, "gitHttpCredentials");
+  assert.equal(
+    credentialIssueTarget({ code: "no_access" }, "").field,
+    "gitHttpCredentials",
+  );
   assert.equal(credentialIssueTarget({ code: "expired" }, "").field, "gitHttpCredentials");
   assert.equal(credentialIssueTarget({ code: "no_account" }, "").field, "gitHttpCredentials");
   assert.equal(

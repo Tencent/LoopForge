@@ -173,7 +173,7 @@ const statusIcon = (status) =>
           ? Clock3
           : Circle;
 
-function NodeConversation({ run, node, definition, onPreview }) {
+function NodeConversation({ run, node, definition, onPreview, user }) {
   const recovery = run.pauseRequested ? null : runFailureGuidance(node);
   const [events, setEvents] = useState([]),
     [more, setMore] = useState(false),
@@ -419,7 +419,12 @@ function NodeConversation({ run, node, definition, onPreview }) {
       {node.error && !recovery ? (
         <p className="error">
           {node.error}
-          <CredentialAction text={node.error} issue={node.credentialIssue} />
+          <CredentialAction
+            text={node.error}
+            issue={node.credentialIssue}
+            run={run}
+            user={user}
+          />
         </p>
       ) : null}
     </div>
@@ -431,6 +436,7 @@ export default function SopRunPanel({
   embedded = false,
   selectedNodeId,
   onSelectNode,
+  user,
 }) {
   const [runId, setRunId] = useState(runs[0]?.id),
     [localNodeId, setLocalNodeId] = useState(null),
@@ -548,6 +554,7 @@ export default function SopRunPanel({
                 node={node}
                 definition={definition}
                 onPreview={setArtifact}
+                user={user}
               />
             ) : (
               <NodeDeliverables run={run} node={node} artifacts={artifacts} onPreview={setArtifact} />

@@ -126,6 +126,10 @@ function credentialIssueTarget(issue,fallbackText){
   if(code==='no_access'&&issue.repositoryId&&issue.projectId)
     return {field:REPO_ACCOUNT_FIELD,label:REPO_ACCOUNT_LABEL,owner:false,kind:'repoAccount',
       projectId:String(issue.projectId),repositoryId:String(issue.repositoryId),repoPath:String(issue.repoPath||'')};
+  // Without the project and repository ids the repository page cannot be
+  // opened, so the account list in 个人配置 is the page that can still fix it.
+  if(code==='no_access')
+    return {field:'gitHttpCredentials',label:CREDENTIAL_FIELDS.gitHttpCredentials,owner:true};
   if(code==='no_account'||code==='expired')
     return {field:'gitHttpCredentials',label:CREDENTIAL_FIELDS.gitHttpCredentials,owner:true};
   return credentialHint(fallbackText);

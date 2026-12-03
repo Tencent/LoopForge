@@ -1029,6 +1029,88 @@ describe("content and panels", () => {
     }
   });
 
+  test("another member's node conversation offers no 去配置 button", async () => {
+    const user = userEvent.setup();
+    const issue = {
+      code: "no_access",
+      host: "github.com",
+      repoPath: "acme/api",
+      repositoryId: "repo-gh",
+      projectId: "project-1",
+      account: "GitHub · alice",
+    };
+    // The run belongs to user 42; the viewer is user 7.
+    const failed = {
+      ...run,
+      executionContext: { responsibleUserId: 42 },
+      nodes: {
+        n1: {
+          nodeId: "n1",
+          status: "failed",
+          error: "GitHub 账号 GitHub · alice 无权访问 acme/api",
+          credentialIssue: issue,
+        },
+      },
+    };
+    render(
+      <SopRunPanel runs={[failed]} onClose={vi.fn()} user={{ id: 7 }} />,
+    );
+    await user.click(screen.getByText("实现"));
+    expect(await screen.findByText("需由责任人本人在个人配置中配置")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /去配置/ })).toBeNull();
+  });
+
+  test("the responsible user's node conversation opens the repository account page", async () => {
+    const user = userEvent.setup();
+    const issue = {
+      code: "no_access",
+      host: "github.com",
+      repoPath: "acme/api",
+      repositoryId: "repo-gh",
+      projectId: "project-1",
+      account: "GitHub · alice",
+    };
+    // The run belongs to the viewer, so the button must reach the account page.
+    const failed = {
+      ...run,
+      executionContext: { responsibleUserId: 7 },
+      nodes: {
+        n1: {
+          nodeId: "n1",
+          status: "failed",
+          error: "GitHub 账号 GitHub · alice 无权访问 acme/api",
+          credentialIssue: issue,
+        },
+      },
+    };
+    const parent = { postMessage: vi.fn() };
+    const descriptor = Object.getOwnPropertyDescriptor(window, "parent");
+    Object.defineProperty(window, "parent", { configurable: true, get: () => parent });
+    try {
+      render(
+        <SopRunPanel runs={[failed]} onClose={vi.fn()} user={{ id: 7 }} />,
+      );
+      await user.click(screen.getByText("实现"));
+      await user.click(await screen.findByRole("button", { name: /去配置 我的账号/ }));
+      expect(parent.postMessage).toHaveBeenCalledWith(
+        {
+          type: "agentflow-chat-open-view",
+          view: "settings",
+          credential: "githubRepoAccount",
+          projectId: "project-1",
+          repositoryId: "repo-gh",
+        },
+        location.origin,
+      );
+      expect(
+        screen.queryByText("需由责任人本人在个人配置中配置"),
+      ).toBeNull();
+    } finally {
+      if (descriptor) Object.defineProperty(window, "parent", descriptor);
+      else delete window.parent;
+    }
+  });
+
   test("switches among runs and renders mixed node statuses", async () => {
     const user = userEvent.setup();
     const mixed = {

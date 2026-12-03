@@ -247,6 +247,10 @@ export function credentialIssueTarget(issue, fallbackText) {
       repositoryId: String(issue.repositoryId),
       repoPath: String(issue.repoPath || ""),
     };
+  // A no_access issue without the ids cannot address a repository, so the
+  // account list in 个人配置 is the page that can still fix it.
+  if (code === "no_access")
+    return { field: "gitHttpCredentials", label: CREDENTIALS.gitHttpCredentials, owner: true };
   if (code === "no_account" || code === "expired")
     return { field: "gitHttpCredentials", label: CREDENTIALS.gitHttpCredentials, owner: true };
   return credentialHint(fallbackText);

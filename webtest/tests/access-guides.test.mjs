@@ -464,8 +464,11 @@ test('a run credentialIssue picks the page that fixes it', async (t) => {
   assert.equal(target(noAccess).field, 'githubRepoAccount');
   assert.equal(target(noAccess).projectId, 'project-1');
   assert.equal(target(noAccess).repositoryId, 'repo-gh');
-  // Without a project the repository page cannot be opened; the text rules decide.
-  assert.equal(target({ ...noAccess, projectId: '' }), null);
+  // Without the ids the repository page cannot be opened, so 个人配置 takes
+  // over instead of letting the button disappear.
+  assert.equal(target({ ...noAccess, projectId: '' }).field, 'gitHttpCredentials');
+  assert.equal(target({ ...noAccess, repositoryId: '' }).field, 'gitHttpCredentials');
+  assert.equal(target({ code: 'no_access' }).field, 'gitHttpCredentials');
   assert.equal(target({ code: 'expired', account: 'GitHub · alice' }, '').field, 'gitHttpCredentials');
   assert.equal(target({ code: 'no_account', repoPath: 'acme/api' }, '').field, 'gitHttpCredentials');
   // An unknown code never guesses: the message rules still apply.
@@ -478,6 +481,11 @@ test('a run credentialIssue picks the page that fixes it', async (t) => {
   assert.match(action, /data-goto-project="project-1"/);
   assert.match(action, /data-goto-repository="repo-gh"/);
   assert.match(action, /去配置 我的账号/);
+
+  // A no_access issue without the ids still gets a button: 个人配置.
+  const degraded = app.evaluate(`credentialActionHTML('', ${JSON.stringify({ code: 'no_access' })})`);
+  assert.match(degraded, /data-goto-credential="gitHttpCredentials"/);
+  assert.match(degraded, /去配置 Git 访问令牌/);
 
   // Only the responsible user can fix the account; others see the note alone.
   const others = app.evaluate(`credentialActionHTML('运行责任人未连接可用的 GitHub 账号', null, {executionContext:{responsibleUserId:2}})`);
