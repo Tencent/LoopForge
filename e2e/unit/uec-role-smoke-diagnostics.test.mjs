@@ -141,7 +141,7 @@ test('collector retains emitted FAIL summary from actual Node spec test reporter
   const file=path.join(dir,'fixture.test.mjs');
   await fs.writeFile(file,
    "import {test} from 'node:test'; import assert from 'node:assert/strict';\n"+
-   "test('synthetic collector regression',()=>{console.log("+JSON.stringify(lines(failed,''))+"); assert.fail('SYNTHETIC_PRIVATE_TEST_DETAIL');});\n");
+   "test('synthetic collector regression',()=>{console.log("+JSON.stringify([lines(failed,''),JSON.stringify(terminalRecord)].join('\n'))+"); assert.fail('SYNTHETIC_PRIVATE_TEST_DETAIL');});\n");
   const env={...process.env};
   delete env.NODE_TEST_CONTEXT;
   const child=spawn(process.execPath,['--test','--test-reporter=spec',file],{env,stdio:['ignore','pipe','pipe']});
@@ -150,9 +150,90 @@ test('collector retains emitted FAIL summary from actual Node spec test reporter
   assert.equal(d.officialExitCode,1);
   assert.equal(d.summary.validationPassed,false);
   assert.equal(d.flags.assertionReported,true);
+  assert.equal(d.terminalSummaryState,'captured');
+  assert.equal(d.terminalSummary.nodeErrorCategory,'ARTIFACT_STATUS_COMMIT_FAILED');
   assert.equal(d.officialSmokePassed,false);
   assert.equal(JSON.stringify(d).includes('SYNTHETIC_PRIVATE_TEST_DETAIL'),false);
  }finally{
   await fs.rm(dir,{recursive:true,force:true});
  }
+});
+
+const phaseCounts={runnerDispatched:1,runnerClaimed:1,runnerStarted:1,runnerCompleted:1,processStarted:1,
+ processFinished:1,processFailed:0,processOutputIncomplete:0,artifactContractValidated:1,artifactPublished:1,nodeCommitFailed:1};
+const terminalRecord={scope:'role-smoke-terminal-diagnostic-not-certification',roleId:expected.roleId,
+ caseId:expected.caseId,runId:'run-123',identityMatches:true,attempt:1,nodeErrorPresent:true,
+ nodeErrorCategory:'ARTIFACT_STATUS_COMMIT_FAILED',telemetryState:'captured',phaseCounts,processExitCodes:[0],certified:false};
+test('retains terminal category emitted by official test before fail/cleanup, without changing verdict',()=>{
+ const diagnostic=summarizeRoleSmokeOutput([lines(failed),JSON.stringify(terminalRecord)].join('\n'),expected,1);
+ assert.equal(diagnostic.terminalSummaryState,'captured');
+ assert.equal(diagnostic.terminalSummary.nodeErrorCategory,'ARTIFACT_STATUS_COMMIT_FAILED');
+ assert.equal(diagnostic.terminalSummary.phaseCounts.nodeCommitFailed,1);
+ assert.equal(diagnostic.officialSmokePassed,false);
+ const legacy=summarizeRoleSmokeOutput(lines(base,passed),expected,0);
+ assert.equal(legacy.terminalSummaryState,'missing');
+ assert.equal(legacy.officialSmokePassed,true);
+});
+test('reject wrong terminal identity, duplicate records and unbounded/unrecognized data',()=>{
+ const bad=[
+  {...terminalRecord,runId:'run-999'},
+  {...terminalRecord,nodeErrorCategory:'SYNTHETIC_PRIVATE_RAW_ERROR'},
+  {...terminalRecord,nodeError:'SYNTHETIC_PRIVATE_RAW_ERROR'},
+  {...terminalRecord,phaseCounts:{...phaseCounts,extra:'SYNTHETIC_PRIVATE_RAW_ERROR'}},
+  {...terminalRecord,processExitCodes:[0,999999]},
+  {...terminalRecord,phaseCounts:{...phaseCounts,processFailed:2}},
+ ];
+ for(const x of bad){
+  const d=summarizeRoleSmokeOutput([lines(failed),JSON.stringify(x)].join('\n'),expected,1);
+  assert.equal(d.terminalSummaryState,'rejected');
+  assert.equal(d.terminalSummary,null);
+  assert.equal(JSON.stringify(d).includes('SYNTHETIC_PRIVATE_RAW_ERROR'),false);
+ }
+ const repeated=summarizeRoleSmokeOutput([lines(failed),JSON.stringify(terminalRecord),JSON.stringify(terminalRecord)].join('\n'),expected,1);
+ assert.equal(repeated.terminalSummaryState,'ambiguous');
+ assert.equal(repeated.terminalSummary,null);
+});
+test('producer classifies scoped authoritative node.Error and only allowlisted attempt telemetry',async()=>{
+ const {summarizeRoleSmokeTerminal}=await import('../lib/uec-role-smoke-diagnostics.mjs');
+ const event=(category,name,phase,extras={})=>({runId:'run-123',nodeId:'role',context:{attempt:1},category,name,phase,...extras});
+ const evidence={role:{id:expected.roleId},runId:'run-123',workflowId:'workflow-123',projectId:'e2e-auto',caseId:expected.caseId,
+  run:{id:'run-123',workflowId:'workflow-123',executionContext:{projectId:'e2e-auto'},
+   workflowSnapshot:{nodes:[{id:'role',type:'agent',agentId:expected.roleId}]},nodes:{role:{status:'failed',attempt:1,error:'保存节点终态和产物失败：SYNTHETIC_PRIVATE_RAW_ERROR'}}},
+  telemetry:[
+   event('sandbox','runner.dispatch','start'),event('sandbox','runner.claimed','progress'),
+   event('process','runner.started','start'),event('sandbox','runner.completed','finish'),
+   event('process','process.started','start'),event('process','process.finished','finish',{level:'info',attributes:{exitCode:0,secret:'SYNTHETIC_PRIVATE_RAW_ERROR'}}),
+   event('artifact','artifact.contract.validated','finish'),event('artifact','artifact.published','finish'),
+   event('orchestration','node.commit.failed','finish',{message:'SYNTHETIC_PRIVATE_RAW_ERROR'}),
+   event('process','process.finished','finish',{context:{attempt:9},level:'error',attributes:{exitCode:1}}),
+   event('process','process.finished','finish',{runId:'run-999',level:'error',attributes:{exitCode:1}}),
+   event('process','process.finished','finish',{nodeId:'isolation',level:'error',attributes:{exitCode:1}}),
+   event('verification','process.finished','finish',{level:'error',attributes:{exitCode:1}}),
+   event('process','process.finished','progress',{level:'error',attributes:{exitCode:1}}),
+  ]};
+ const result=summarizeRoleSmokeTerminal(evidence);
+ assert.deepEqual(result,terminalRecord);
+ assert.equal(JSON.stringify(result).includes('SYNTHETIC_PRIVATE_RAW_ERROR'),false);
+ evidence.run.nodes.role.error='unrecognized SCT SYNTHETIC_PRIVATE_RAW_ERROR';
+ assert.equal(summarizeRoleSmokeTerminal(evidence).nodeErrorCategory,'UNCLASSIFIED_NODE_ERROR');
+ evidence.run.nodes.role.error='artifact contract: 产物交接失败：SYNTHETIC_PRIVATE_RAW_ERROR';
+ assert.equal(summarizeRoleSmokeTerminal(evidence).nodeErrorCategory,'ARTIFACT_HANDOFF_FAILED');
+ evidence.run.nodes.role.error='执行结果回传失败：SYNTHETIC_PRIVATE_RAW_ERROR';
+ assert.equal(summarizeRoleSmokeTerminal(evidence).nodeErrorCategory,'RUNNER_RESULT_REPORT_FAILED');
+ evidence.run.nodes.role.error='产物交接失败：执行结果回传失败：SYNTHETIC_PRIVATE_RAW_ERROR';
+ assert.equal(summarizeRoleSmokeTerminal(evidence).nodeErrorCategory,'RUNNER_RESULT_REPORT_FAILED');
+ evidence.run.nodes.role.error=undefined;
+ assert.equal(summarizeRoleSmokeTerminal(evidence).nodeErrorCategory,'NODE_ERROR_UNAVAILABLE');
+ evidence.run.executionContext.projectId='foreign';
+ const unverified=summarizeRoleSmokeTerminal(evidence);
+ assert.equal(unverified.identityMatches,false);
+ assert.equal(unverified.nodeErrorCategory,'IDENTITY_UNVERIFIED');
+ assert.equal(unverified.telemetryState,'unavailable');
+ assert.equal(unverified.phaseCounts.nodeCommitFailed,0);
+ assert.deepEqual(unverified.processExitCodes,[]);
+ evidence.runId='SYNTHETIC_PRIVATE_RAW_ERROR';
+ const badIdentity=summarizeRoleSmokeTerminal(evidence);
+ assert.equal(badIdentity.runId,'unavailable');
+ assert.equal(badIdentity.identityMatches,false);
+ assert.equal(JSON.stringify(badIdentity).includes('SYNTHETIC_PRIVATE_RAW_ERROR'),false);
 });

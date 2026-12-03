@@ -1,0 +1,48 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {verifiedArtifact, verifyTddSnapshot, verifyIndependentReview} from '../lib/uec-tdd-live-evidence.mjs';
+const sha=s=>createHash('sha256').update(s).digest('hex');
+const C0='a'.repeat(40), skill=sha('exact skill');
+const binding={fixtureRevision:C0,resourceSha256:skill,baselineFiles:{'src/service.mjs':sha('broken'),'test/smoke.test.mjs':sha('smoke')}};
+test('artifact bytes must match immutable node, attempt, run and digest',()=>{
+ const body='real artifact', a={id:'a',runId:'s',nodeId:'capture',attempt:1,name:'snapshot',size:Buffer.byteLength(body),sha256:sha(body)};
+ assert.equal(verifiedArtifact(a,body,{runId:'s',nodeId:'capture',name:'snapshot'}),body);
+ for(const wrong of [{...a,runId:'other'},{...a,attempt:2},{...a,sha256:sha('different')},{...a,size:1},{...a,nodeId:'subject'}])
+   assert.throws(()=>verifiedArtifact(wrong,body,{runId:'s',nodeId:'capture',name:'snapshot'}));
+});
+test('runtime snapshot must prove exact resource materialization with baseline absence and fixture provenance',()=>{
+ const good={baselineRevision:C0,head:C0,ancestor:true,skillSha256:skill,scope:['src/service.mjs','test/regression.test.mjs'],files:{'src/service.mjs':'fixed','test/regression.test.mjs':'test','test/smoke.test.mjs':'smoke'}};
+ assert.deepEqual(verifyTddSnapshot(good,{...binding,arm:'guided'}),good);
+ assert.deepEqual(verifyTddSnapshot({...good,skillSha256:null},{...binding,arm:'baseline'}),{...good,skillSha256:null});
+ for(const invalid of [{...good,baselineRevision:'b'.repeat(40)},{...good,skillSha256:null},{...good,ancestor:false},{...good,scope:[]},{...good,scope:['src/service.mjs']},{...good,scope:['../secret']},{...good,files:{'src/service.mjs':'fixed','../secret':'bad'}},{...good,scope:['package.json']},{...good,files:{'src/service.mjs':'fixed'}}])
+   assert.throws(()=>verifyTddSnapshot(invalid,{...binding,arm:'guided'}));
+ assert.throws(()=>verifyTddSnapshot(good,{...binding,arm:'baseline'}));
+});
+test('independent verdict cannot be promoted by a forged identity, weak rubric or missing real oracle',()=>{
+ const ids={subjectRun:'subject-run',subjectId:'subject',subjectSession:'session-subject',reviewerRun:'review-run',reviewerId:'reviewer',reviewerSession:'session-review'};
+ const result={verdict:'pass',score:98,findings:[],evidence:'RED before implementation; independent oracle GREEN'};
+ assert.deepEqual(verifyIndependentReview(result,{...ids,oraclePassed:true}),result);
+ for(const invalid of [{...ids,reviewerId:'subject'},{...ids,reviewerSession:'session-subject'},{...ids,reviewerRun:'subject-run'},{...ids,oraclePassed:false}])
+   assert.throws(()=>verifyIndependentReview(result,invalid));
+ assert.throws(()=>verifyIndependentReview({...result,score:94},{...ids,oraclePassed:true}));
+ assert.throws(()=>verifyIndependentReview({...result,findings:[{severity:'high',evidence:'missing RED'}]},{...ids,oraclePassed:true}));
+ const fail={...result,verdict:'fail',score:50,findings:[{severity:'high',evidence:'mock regression'}]};
+ assert.deepEqual(verifyIndependentReview(fail,{...ids,oraclePassed:false}),fail);
+});
+
+test('independent oracle performs real HTTP assertions in parent; candidate exit cannot fake PASS',async()=>{
+ const {runTddBlackbox}=await import('../lib/uec-tdd-live-evidence.mjs');
+ const fs=await import('node:fs');const path=await import('node:path');const os=await import('node:os');
+ const {materializeBehavioralFixture}=await import('../lib/uec-behavioral-fixture.mjs');
+ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'uec-oracle-'));
+ try{
+  const repo=path.join(tmp,'repo');materializeBehavioralFixture(repo);
+  const baseline=await runTddBlackbox(repo);assert.equal(baseline.oracleExit,1);assert.equal(baseline.regressionExit,0);assert.match(baseline.oracleLog,/empty: expected 400, actual 201/);
+  const service=path.join(repo,'src/service.mjs');const original=fs.readFileSync(service,'utf8');
+  fs.writeFileSync(service,original.replace("typeof body?.email!=='string'","typeof body?.email!=='string'||!body.email.trim()"));
+  const fixed=await runTddBlackbox(repo);assert.equal(fixed.oracleExit,0);assert.equal(fixed.regressionExit,0);assert.match(fixed.oracleLog,/4 independent HTTP assertions PASS/);
+  fs.writeFileSync(service,'export function createService(){process.exit(0)}; export const invoiceTotalCents=()=>0');
+  const hostile=await runTddBlackbox(repo);assert.equal(hostile.oracleExit,1);
+ }finally{fs.rmSync(tmp,{recursive:true,force:true})}
+});

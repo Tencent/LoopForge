@@ -15,7 +15,7 @@ import {cfg} from '../lib/env.mjs';
 import {createWorkflow, script, agentNode, startRun} from '../lib/fixtures.mjs';
 import {exportDraftCatalog} from '../lib/uec-draft.mjs';
 import {roleModelTargetAllowed, roleModelProvider, roleModelProjectAllowed, roleModelCleanupMatches, roleModelBoundary, roleModelEvidenceSummary, validateRoleModelEvidence, roleModelSandboxAllowed, roleModelRunnerAllowed, roleModelIsolationScript, validateRoleModelIsolationProbe} from '../lib/uec-role-model.mjs';
-import {summarizeRoleSmokeRecord} from '../lib/uec-role-smoke-diagnostics.mjs';
+import {summarizeRoleSmokeRecord,summarizeRoleSmokeTerminal} from '../lib/uec-role-smoke-diagnostics.mjs';
 import {validateImportedRoleContracts} from '../../catalog/universal-engineering-v1/reviews/role-contract.mjs';
 import {validateMatrix} from '../../catalog/universal-engineering-v1/reviews/matrix-integrity.mjs';
 const catalogRoot = fileURLToPath(new URL('../../catalog/universal-engineering-v1/', import.meta.url));
@@ -245,6 +245,9 @@ test('Universal Engineering actual role model smoke (not certification)', {
         scope:'role-smoke-record-diagnostic-not-certification',
         summaryState:diagnostic?'captured':'rejected',summary:diagnostic,certified:false,
       }));
+      // Bound the authoritative terminal error and known lifecycle phases
+      // before teardown erases the private staging DB and raw logs.
+      console.log(JSON.stringify(summarizeRoleSmokeTerminal({...evidence,caseId:normal.id})));
       assert.deepEqual(validationErrors,[],role.id);
       passed++;
     }

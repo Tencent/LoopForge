@@ -39,6 +39,111 @@ function reasonCode(reason) {
 const integer=(x,min=0,max=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(x)&&x>=min&&x<=max;
 const count=x=>integer(x,0,1000000);
 const digest=(x,n)=>typeof x==='string'&&x.length===n&&/^[a-f0-9]+$/.test(x);
+const TERMINAL_SCOPE='role-smoke-terminal-diagnostic-not-certification';
+const TERMINAL_PREFIX='{"scope":"'+TERMINAL_SCOPE+'",';
+const TERMINAL_KEYS=['scope','roleId','runId','caseId','identityMatches','attempt','nodeErrorPresent',
+ 'nodeErrorCategory','telemetryState','phaseCounts','processExitCodes','certified'].sort();
+// Known static engine/runtime error prefixes. These classify an observed error,
+// not a causal diagnosis: errors may have been wrapped by an upstream layer.
+const ERROR_PATTERNS=[
+ [/^保存节点终态和产物失败(?:：|:|$)/,'ARTIFACT_STATUS_COMMIT_FAILED'],
+ [/^(?:artifact contract:\s*)?(?:产物交接失败(?:：|:)\s*)?执行结果回传失败(?:：|:|$)/,'RUNNER_RESULT_REPORT_FAILED'],
+ [/^(?:artifact contract:\s*)?产物交接失败(?:：|:|$)/,'ARTIFACT_HANDOFF_FAILED'],
+ [/^artifact contract:/,'ARTIFACT_CONTRACT_FAILED'],
+ [/^runner task [A-Za-z0-9_-]+ disappeared$/,'RUNNER_TASK_DISAPPEARED'],
+ [/^runner task failed(?: \(exit -?\d+\))?$/,'RUNNER_TASK_FAILED'],
+ [/^runner task canceled$/,'RUNNER_TASK_CANCELED'],
+ [/^executor produced no output for .+ \(stall timeout\)$/,'EXECUTOR_STALL_TIMEOUT'],
+ [/^(?:exit status [1-9]\d*|executor exited (?:-1|[1-9]\d*))(?: \(exit -?\d+\))?$/,'EXECUTOR_NONZERO_EXIT'],
+ [/^执行器已退出但节点终态未能保存，已自动收敛为失败；请重试本节点$/,'NODE_TERMINAL_STATE_UNSAVED'],
+ [/^verification /,'VERIFICATION_FAILED'],
+ [/^(?:Agent repository preparation failed validation:|Agent 仓库准备兜底校验失败:)/,'REPOSITORY_PREPARATION_FAILED'],
+];
+const NO_ERROR_CATEGORIES=new Set(['NO_NODE_ERROR','NODE_ERROR_UNAVAILABLE','IDENTITY_UNVERIFIED']);
+const ERROR_CATEGORIES=new Set([...NO_ERROR_CATEGORIES,'UNCLASSIFIED_NODE_ERROR',...ERROR_PATTERNS.map(([,code])=>code)]);
+const PHASES=new Map([
+ ['sandbox/runner.dispatch/start','runnerDispatched'],
+ ['sandbox/runner.claimed/progress','runnerClaimed'],
+ ['process/runner.started/start','runnerStarted'],
+ ['sandbox/runner.completed/finish','runnerCompleted'],
+ ['process/process.started/start','processStarted'],
+ ['process/process.finished/finish','processFinished'],
+ ['artifact/artifact.contract.validated/finish','artifactContractValidated'],
+ ['artifact/artifact.published/finish','artifactPublished'],
+ ['orchestration/node.commit.failed/finish','nodeCommitFailed'],
+]);
+const PHASE_KEYS=[...PHASES.values(),'processFailed','processOutputIncomplete'].sort();
+const emptyPhases=()=>Object.fromEntries(PHASE_KEYS.map(key=>[key,0]));
+const exactKeys=(value,keys)=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&
+ JSON.stringify(Object.keys(value).sort())===JSON.stringify(keys);
+function nodeErrorCategory(node) {
+ if(typeof node.error!=='string'||!node.error.trim()) return node.status==='failed'?'NODE_ERROR_UNAVAILABLE':'NO_NODE_ERROR';
+ // Never retain raw provider, DB or filesystem messages. Bound classification
+ // input before matching an exact known prefix; unknowns remain unknown.
+ const error=node.error.trim().slice(0,2048);
+ return ERROR_PATTERNS.find(([pattern])=>pattern.test(error))?.[1]??'UNCLASSIFIED_NODE_ERROR';
+}
+// Directly observe NodeRun.Error and scoped lifecycle telemetry before official
+// strict validation and teardown. No artifact bodies, raw error strings, event
+// payloads, URLs or paths are returned; never use this as a certification verdict.
+export function summarizeRoleSmokeTerminal({role,run,runId,workflowId,projectId,caseId,telemetry}) {
+ const roleId=typeof role?.id==='string'&&/^lf-role-[a-z0-9-]{1,100}$/.test(role.id)?role.id:'unavailable';
+ const safeCaseId=roleId!=='unavailable'&&typeof caseId==='string'&&caseId.startsWith(roleId+'-')&&
+  /^[A-Za-z0-9_-]{1,160}$/.test(caseId)?caseId:'unavailable';
+ const safeRunId=typeof runId==='string'&&/^run-[0-9]{1,30}$/.test(runId)?runId:'unavailable';
+ const node=run?.nodes?.role;
+ const definition=Array.isArray(run?.workflowSnapshot?.nodes)?run.workflowSnapshot.nodes.find(n=>n?.id==='role'):null;
+ const identityMatches=roleId!=='unavailable'&&safeCaseId!=='unavailable'&&safeRunId!=='unavailable'&&
+  typeof workflowId==='string'&&/^[A-Za-z0-9_-]{1,160}$/.test(workflowId)&&projectId==='e2e-auto'&&
+  !!node&&run?.id===runId&&run?.workflowId===workflowId&&
+  run?.executionContext?.projectId===projectId&&definition?.type==='agent'&&
+  definition.agentId===roleId&&integer(node.attempt,1);
+ const phaseCounts=emptyPhases();
+ const codes=new Set();
+ if(identityMatches&&Array.isArray(telemetry)){
+  for(const event of telemetry){
+   if(event?.runId!==runId||event.nodeId!=='role'||event.context?.attempt!==node.attempt) continue;
+   const phase=PHASES.get(event.category+'/'+event.name+'/'+event.phase);
+   if(!phase) continue;
+   phaseCounts[phase]=Math.min(1_000_000,phaseCounts[phase]+1);
+   if(phase==='processFinished'){
+    if(event.level==='error') phaseCounts.processFailed=Math.min(1_000_000,phaseCounts.processFailed+1);
+    if(event.attributes?.outputIncomplete===true) phaseCounts.processOutputIncomplete=Math.min(1_000_000,phaseCounts.processOutputIncomplete+1);
+    if(integer(event.attributes?.exitCode,-1,255)) codes.add(event.attributes.exitCode);
+   }
+  }
+ }
+ const category=identityMatches?nodeErrorCategory(node):'IDENTITY_UNVERIFIED';
+ return {
+  scope:TERMINAL_SCOPE,roleId,caseId:safeCaseId,runId:safeRunId,identityMatches,
+  attempt:identityMatches?node.attempt:'unavailable',nodeErrorPresent:!NO_ERROR_CATEGORIES.has(category),
+  nodeErrorCategory:category,telemetryState:identityMatches&&Array.isArray(telemetry)?'captured':'unavailable',
+  phaseCounts,processExitCodes:[...codes].sort((a,b)=>a-b),certified:false,
+ };
+}
+function boundedTerminal(line,expected,runId) {
+ if(line.length>65536||Buffer.byteLength(line,'utf8')>65536) return null;
+ let x;try{x=JSON.parse(line);}catch{return null;}
+ if(!exactKeys(x,TERMINAL_KEYS)||x.scope!==TERMINAL_SCOPE||x.roleId!==expected.roleId||
+    x.caseId!==expected.caseId||x.runId!==runId||x.certified!==false||typeof x.identityMatches!=='boolean'||
+    !(integer(x.attempt,1)||x.attempt==='unavailable')||typeof x.nodeErrorPresent!=='boolean'||
+    !ERROR_CATEGORIES.has(x.nodeErrorCategory)||x.nodeErrorPresent===NO_ERROR_CATEGORIES.has(x.nodeErrorCategory)||
+    !['captured','unavailable'].includes(x.telemetryState)||!exactKeys(x.phaseCounts,PHASE_KEYS)||
+    !Object.values(x.phaseCounts).every(count)||!Array.isArray(x.processExitCodes)||
+    x.processExitCodes.length>257||!x.processExitCodes.every((v,i)=>integer(v,-1,255)&&(i===0||x.processExitCodes[i-1]<v))||
+    x.processExitCodes.length>x.phaseCounts.processFinished||x.phaseCounts.processFailed>x.phaseCounts.processFinished||
+    x.phaseCounts.processOutputIncomplete>x.phaseCounts.processFinished) return null;
+ if(!x.identityMatches&&(x.attempt!=='unavailable'||x.nodeErrorCategory!=='IDENTITY_UNVERIFIED'||
+    x.telemetryState!=='unavailable')) return null;
+ if(x.identityMatches&&(!integer(x.attempt,1)||x.nodeErrorCategory==='IDENTITY_UNVERIFIED')) return null;
+ if(x.telemetryState==='unavailable'&&(Object.values(x.phaseCounts).some(Boolean)||x.processExitCodes.length)) return null;
+ return {
+  identityMatches:x.identityMatches,attempt:x.attempt,nodeErrorPresent:x.nodeErrorPresent,
+  nodeErrorCategory:x.nodeErrorCategory,telemetryState:x.telemetryState,
+  phaseCounts:x.phaseCounts,processExitCodes:x.processExitCodes,
+ };
+}
+
 function boundedSummary(line,expected,runId) {
  if(line.length>65536 || Buffer.byteLength(line,'utf8')>65536)return null;
  let x;try{x=JSON.parse(line);}catch{return null;}
@@ -95,9 +200,13 @@ export function summarizeRoleSmokeOutput(output,expected,exitCode) {
  const candidates=lines.filter(l=>l.startsWith(PREFIX));
  const summary=candidates.length===1&&runId?boundedSummary(candidates[0],expected,runId):null;
  const summaryState=candidates.length===0?'missing':candidates.length>1||starts.length>1?'ambiguous':summary?'captured':'rejected';
+ const terminalCandidates=lines.filter(l=>l.startsWith(TERMINAL_PREFIX));
+ const terminalSummary=terminalCandidates.length===1&&runId?boundedTerminal(terminalCandidates[0],expected,runId):null;
+ const terminalSummaryState=terminalCandidates.length===0?'missing':
+  terminalCandidates.length>1||starts.length>1?'ambiguous':terminalSummary?'captured':'rejected';
  const officialExitCode=integer(exitCode,0,255)?exitCode:null;
  return {
-  scope:'role-smoke-diagnostic-not-certification',officialExitCode,flags,summaryState,summary,
+  scope:'role-smoke-diagnostic-not-certification',officialExitCode,flags,summaryState,summary,terminalSummaryState,terminalSummary,
   officialSmokePassed:officialExitCode===0&&flags.isolationPassed&&flags.roleRunStarted&&flags.modelSmokePassed&&
    summary?.validationPassed===true&&summary?.runStatus==='succeeded'&&summary?.nodeStatus==='succeeded'&&
    summary?.humanBoundary===false&&summary?.providerMatches===true&&summary?.configuredModelMatches===true&&
