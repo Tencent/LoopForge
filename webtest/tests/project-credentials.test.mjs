@@ -117,3 +117,37 @@ test('LOOP credential selection shows project credentials and allows clearing a 
   assert.equal(app.evaluate('state.workflow.projectCredentialIds.join()'), 'active');
   assert.equal(app.evaluate('state.workflowDirty'), true);
 });
+
+test('a project administrator can add a Git token for a bound host', async (t) => {
+  const path = '/api/projects/project-1/git-http-credentials';
+  const host = 'scm.example.test';
+  const app = await loadApp({ hash: 'projectCredentials', routes: [
+    { path: endpoint, body: { credentials: [], canManage: true } },
+    { path, body: { credentials: [], hosts: [host], canManage: true } },
+  ] });
+  t.after(app.close);
+  const { document, router, window } = app;
+  await settle();
+  const panel = document.querySelector('[data-project-git-credentials]');
+  const form = panel.querySelector('[data-project-git-form]');
+  assert.deepEqual([...form.elements.host.options].map(option => option.value), [host]);
+  assert.equal(form.elements.token.type, 'password');
+  form.elements.username.value = 'project-agent';
+  form.elements.token.value = 'example-write-only-token';
+
+  let credentials = [];
+  router.get(path, () => ({ credentials, hosts: [host], canManage: true }));
+  router.put(path, ({ body }) => {
+    credentials = [{ id: 'git-host', host: body.host, username: body.username }];
+    return credentials[0];
+  });
+  form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle();
+  assert.deepEqual(router.calls.find(call => call.method === 'PUT' && call.path === path)?.body, {
+    host, username: 'project-agent', token: 'example-write-only-token',
+  });
+  const current = document.querySelector('[data-project-git-credentials]');
+  assert.match(current.textContent, /project-agent/);
+  assert.doesNotMatch(current.textContent, /example-write-only-token/);
+  assert.equal(current.querySelector('[name=token]').value, '');
+});

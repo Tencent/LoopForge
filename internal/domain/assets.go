@@ -33,6 +33,8 @@ type SkillDefinition struct {
 	Description string            `json:"description"`
 	Content     string            `json:"content,omitempty"` // Legacy catalog input and embedded template content.
 	Files       map[string]string `json:"files,omitempty"`
+	// RuntimeName is the project-local directory name of a SkillHub install.
+	RuntimeName string `json:"runtimeName,omitempty"`
 	// FileRefs is the manifest of binary assets stored in the skill_files
 	// table (one row per file). Only metadata travels in the payload; the
 	// content is loaded on demand when a run is dispatched.
@@ -42,6 +44,27 @@ type SkillDefinition struct {
 	// flow may replace.
 	Source    *SkillSource `json:"source,omitempty"`
 	UpdatedAt time.Time    `json:"updatedAt"`
+}
+
+// RuntimeAssetName derives the name used in runtime filesystem paths.
+func RuntimeAssetName(name string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(name) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' {
+			b.WriteRune(r)
+			if b.Len() == 48 {
+				break
+			}
+		}
+	}
+	return b.String()
+}
+
+func (s SkillDefinition) DirectoryName() string {
+	if s.RuntimeName != "" {
+		return RuntimeAssetName(s.RuntimeName)
+	}
+	return RuntimeAssetName(s.ID)
 }
 
 // SkillSourceSkillHub is the provider of skills installed from skillhub.cn.

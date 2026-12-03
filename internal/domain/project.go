@@ -84,8 +84,9 @@ func PublicProjects(items []Project) []Project {
 }
 
 type ProjectMember struct {
-	UserID int64  `json:"userId"`
-	Role   string `json:"role"` // maintainer, member, viewer
+	UserID int64    `json:"userId"`
+	Role   string   `json:"role"` // maintainer, member, viewer
+	Duties []string `json:"duties,omitzero"`
 }
 
 const (
