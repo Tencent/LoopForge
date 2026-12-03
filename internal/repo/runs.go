@@ -1485,6 +1485,21 @@ func (r *RunsRepo) ReleaseRunLease(runID, instanceID string, generation int) err
 	return nil
 }
 
+// ParkRunForApproval applies a scheduler's waiting decision only to the
+// snapshot that still owns the lease and has not changed since the check.
+func (r *RunsRepo) ParkRunForApproval(run domain.Run) (bool, error) {
+	now := time.Now().UTC()
+	res := r.DB.Model(&runRow{}).
+		Where("id = ? AND status = ? AND revision = ? AND execution_generation = ? AND owner_instance_id = ? AND lease_until > ?",
+			run.ID, "running", run.Revision, run.Generation, run.OwnerInstanceID, now).
+		Updates(map[string]any{
+			"status":     "waiting",
+			"revision":   gorm.Expr("revision + 1"),
+			"updated_at": now,
+		})
+	return res.RowsAffected == 1, res.Error
+}
+
 func (r *RunsRepo) BindRunWorkspace(runID, instanceID string, generation int, host, root string) (bool, error) {
 	var bound bool
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
