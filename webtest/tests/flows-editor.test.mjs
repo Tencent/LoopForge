@@ -423,3 +423,166 @@ test('switching a routed script to repository scope clears its conditions after 
   assert.equal(app.evaluate(`flowHistory.undo()`), true);
   assert.equal(app.evaluate(`!!state.workflow.edges[0].condition`), true);
 });
+
+test('saving after dragging flowchart nodes forces auto-arrange and fits the canvas before PUT', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    switchView('flow');
+    Object.defineProperties($('#canvas'), {clientWidth:{value:960}, clientHeight:{value:540}});
+    state.workflow={id:'drag-save',projectId:'project-1',name:'Drag save',status:'draft',version:1,revision:1,
+      sandboxProfileId:'sandbox-1',nodes:[
+        {id:'a',name:'Plan',type:'script',script:'echo a',position:{x:80,y:80}},
+        {id:'b',name:'Build',type:'script',script:'echo b',position:{x:400,y:80}},
+        {id:'c',name:'Test',type:'script',script:'echo c',position:{x:400,y:270}}
+      ],edges:[
+        {id:'e1',source:'a',target:'b',when:'success'},
+        {id:'e2',source:'a',target:'c',when:'success'}
+      ]};
+    markWorkflowClean();renderAll();
+  `);
+
+  const nodeA = app.document.querySelector('#nodes .flow-node[data-id="a"]');
+  nodeA.setPointerCapture = () => {};
+  nodeA.dispatchEvent(new app.window.MouseEvent('pointerdown', { button: 0, clientX: 100, clientY: 100, bubbles: true }));
+  nodeA.dispatchEvent(new app.window.MouseEvent('pointermove', { button: 0, clientX: 700, clientY: 460, bubbles: true }));
+  nodeA.dispatchEvent(new app.window.MouseEvent('pointerup', { button: 0, clientX: 700, clientY: 460, bubbles: true }));
+  assert.notEqual(app.evaluate('state.workflow.nodes[0].position.x'), 80);
+  assert.equal(app.evaluate('state.workflowDirty'), true);
+
+  // Move b out of alignment as well, then save via the header Save button.
+  app.evaluate(`state.workflow.nodes[1].position={x:1200,y:900};renderCanvas()`);
+  app.router.put('/api/workflows', (call) => ({ status: 200, body: { ...call.body, revision: 2 } }));
+  app.document.querySelector('#saveWorkflow').click();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+
+  const putCall = app.router.calls.find((c) => c.path === '/api/workflows' && c.method === 'PUT');
+  assert.ok(putCall);
+  assert.deepEqual(putCall.body.nodes.map((n) => n.position), [
+    { x: 80, y: 80 },
+    { x: 400, y: 80 },
+    { x: 400, y: 270 },
+  ]);
+  assert.equal(app.evaluate('state.workflowDirty'), false);
+  assert.equal(app.document.querySelector('#nodes .flow-node[data-id="a"]').style.left, '80px');
+  assert.equal(app.document.querySelector('#nodes .flow-node[data-id="b"]').style.left, '400px');
+  assert.ok(app.evaluate(`
+    state.workflow.nodes.every(node=>{
+      const {x,y,zoom}=flowViewport;
+      const left=node.position.x*zoom+x,top=node.position.y*zoom+y;
+      return left>=0&&left+244*zoom<=$('#canvas').clientWidth&&top>=0&&top+132*zoom<=$('#canvas').clientHeight;
+    })
+  `), 'auto-arranged nodes stay inside the visible canvas');
+});
+
+test('publishing forces auto-arrange and saves layout even on an unarranged clean draft', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    switchView('flow');
+    state.workflow={id:'publish-arrange',projectId:'project-1',name:'Publish arrange',status:'draft',version:1,revision:2,
+      sandboxProfileId:'sandbox-1',nodes:[
+        {id:'b',name:'Second',type:'approval',position:{x:60,y:260}},
+        {id:'a',name:'First',type:'script',script:'echo ok',position:{x:580,y:40}}
+      ],edges:[{id:'e1',source:'a',target:'b',when:'success'}]};
+    markWorkflowClean();renderAll();
+  `);
+  assert.equal(app.evaluate('state.workflowDirty'), false);
+  assert.equal(app.document.querySelector('#publishWorkflow').disabled, false);
+
+  app.router.put('/api/workflows', (call) => ({ status: 200, body: { ...call.body, revision: 3 } }));
+  app.router.post('/api/workflows/publish-arrange/publish', () => {
+    const lastPut = app.router.calls.filter((c) => c.path === '/api/workflows' && c.method === 'PUT').at(-1);
+    return { status: 200, body: { ...lastPut.body, status: 'published', version: 1, revision: 4, publishedRevision: 4 } };
+  });
+
+  app.document.querySelector('#publishWorkflow').click();
+  await new Promise((resolve) => setTimeout(resolve, 40));
+
+  const putCalls = app.router.calls.filter((c) => c.path === '/api/workflows' && c.method === 'PUT');
+  const publishCalls = app.router.calls.filter((c) => c.path === '/api/workflows/publish-arrange/publish');
+  assert.equal(putCalls.length, 1);
+  assert.equal(publishCalls.length, 1);
+  assert.deepEqual(putCalls[0].body.nodes.map((n) => [n.id, n.position]), [
+    ['b', { x: 400, y: 80 }],
+    ['a', { x: 80, y: 80 }],
+  ]);
+  assert.equal(app.evaluate('state.workflow.status'), 'published');
+  assert.equal(app.evaluate('state.workflowDirty'), false);
+});
+
+test('failed save after auto-arrange preserves arranged canvas, keeps dirty state, and supports undo', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    switchView('flow');
+    state.workflow={id:'fail-arrange',projectId:'project-1',name:'Fail arrange',status:'draft',version:1,revision:1,
+      sandboxProfileId:'sandbox-1',nodes:[
+        {id:'a',name:'First',type:'script',script:'echo 1',position:{x:520,y:320}},
+        {id:'b',name:'Second',type:'script',script:'echo 2',position:{x:10,y:40}}
+      ],edges:[{id:'e1',source:'a',target:'b',when:'success'}]};
+    markWorkflowClean();flowHistory.clear();renderAll();
+  `);
+  app.router.put('/api/workflows', () => ({ status: 500, body: { error: 'save failed' } }));
+  await assert.rejects(() => app.evaluate('saveWorkflow()'));
+  assert.deepEqual(JSON.parse(app.evaluate('JSON.stringify(state.workflow.nodes.map(n=>n.position))')), [
+    { x: 80, y: 80 },
+    { x: 400, y: 80 },
+  ]);
+  assert.equal(app.evaluate('state.workflowDirty'), true);
+  assert.equal(app.evaluate('flowHistory.undo()'), true);
+  assert.deepEqual(JSON.parse(app.evaluate('JSON.stringify(state.workflow.nodes.map(n=>n.position))')), [
+    { x: 520, y: 320 },
+    { x: 10, y: 40 },
+  ]);
+});
+
+test('read-only workflows are not rearranged or mutated on save or publish attempts', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    switchView('flow');
+    state.workflow={id:'ro-flow',projectId:'other-project',shared:true,name:'Shared RO',status:'draft',version:1,revision:1,
+      sandboxProfileId:'sandbox-1',nodes:[
+        {id:'a',name:'First',type:'script',script:'echo 1',position:{x:520,y:320}},
+        {id:'b',name:'Second',type:'script',script:'echo 2',position:{x:10,y:40}}
+      ],edges:[{id:'e1',source:'a',target:'b',when:'success'}]};
+    markWorkflowClean();renderAll();
+  `);
+  await assert.rejects(() => app.evaluate('saveWorkflow()'), /shared LOOP is read-only/);
+  await app.evaluate('publishWorkflow()');
+  assert.deepEqual(JSON.parse(app.evaluate('JSON.stringify(state.workflow.nodes.map(n=>n.position))')), [
+    { x: 520, y: 320 },
+    { x: 10, y: 40 },
+  ]);
+  assert.equal(app.router.calls.some((c) => c.path.includes('/api/workflows')), false);
+});
+
+test('saving from check view avoids clearing check panel and fits canvas on return', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.post('/api/runs/preflight', () => ({ workflowId: 'check-arrange', responsibleUser: 'Tester', repositories: [] }));
+  app.evaluate(`
+    switchView('flow');
+    Object.defineProperties($('#canvas'), {clientWidth:{value:900}, clientHeight:{value:500}});
+    state.workflow={id:'check-arrange',projectId:'project-1',name:'Check arrange',status:'draft',version:1,revision:1,
+      sandboxProfileId:'sandbox-1',nodes:[
+        {id:'a',name:'First',type:'script',script:'echo 1',position:{x:2000,y:1200}},
+        {id:'b',name:'Second',type:'script',script:'echo 2',position:{x:100,y:40}}
+      ],edges:[{id:'e1',source:'a',target:'b',when:'success'}]};
+    state.workflowDirty=true;setFlowView('check');
+  `);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const checkHeading = app.document.querySelector('#flowCheckPanel .flow-check-heading');
+  app.router.put('/api/workflows', (call) => ({ status: 200, body: { ...call.body, revision: 2 } }));
+  await app.evaluate('saveWorkflow()');
+  assert.equal(app.document.querySelector('#flowCheckPanel .flow-check-heading'), checkHeading);
+  app.evaluate(`setFlowView('canvas')`);
+  assert.ok(app.evaluate(`
+    state.workflow.nodes.every(node=>{
+      const {x,y,zoom}=flowViewport;
+      const left=node.position.x*zoom+x,top=node.position.y*zoom+y;
+      return left>=0&&left+244*zoom<=$('#canvas').clientWidth&&top>=0&&top+132*zoom<=$('#canvas').clientHeight;
+    })
+  `), 'returning to canvas fits the newly arranged nodes');
+});
