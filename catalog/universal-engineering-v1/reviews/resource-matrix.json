@@ -9,7 +9,7 @@
       "kind": "rule",
       "source": "capability/manifest.json",
       "pointer": "lf-rule-evidence",
-      "sourceBlob": "f90eaea78ef2a4a1157846cf790cd092546bf855",
+      "sourceBlob": "280b11b3b3d7f0802ccfad97b36d12864a46e1f5",
       "reviewDomains": [
         "governance",
         "security",
@@ -38,7 +38,7 @@
       "kind": "rule",
       "source": "capability/manifest.json",
       "pointer": "lf-rule-repo-boundary",
-      "sourceBlob": "f90eaea78ef2a4a1157846cf790cd092546bf855",
+      "sourceBlob": "280b11b3b3d7f0802ccfad97b36d12864a46e1f5",
       "reviewDomains": [
         "governance",
         "security",
@@ -67,7 +67,7 @@
       "kind": "rule",
       "source": "capability/manifest.json",
       "pointer": "lf-rule-minimal-change",
-      "sourceBlob": "f90eaea78ef2a4a1157846cf790cd092546bf855",
+      "sourceBlob": "280b11b3b3d7f0802ccfad97b36d12864a46e1f5",
       "reviewDomains": [
         "governance",
         "security",
@@ -96,7 +96,7 @@
       "kind": "rule",
       "source": "capability/manifest.json",
       "pointer": "lf-rule-compatibility",
-      "sourceBlob": "f90eaea78ef2a4a1157846cf790cd092546bf855",
+      "sourceBlob": "280b11b3b3d7f0802ccfad97b36d12864a46e1f5",
       "reviewDomains": [
         "governance",
         "security",
@@ -125,7 +125,7 @@
       "kind": "rule",
       "source": "capability/manifest.json",
       "pointer": "lf-rule-dependencies",
-      "sourceBlob": "f90eaea78ef2a4a1157846cf790cd092546bf855",
+      "sourceBlob": "280b11b3b3d7f0802ccfad97b36d12864a46e1f5",
       "reviewDomains": [
         "governance",
         "security",
@@ -154,7 +154,7 @@
       "kind": "rule",
       "source": "capability/manifest.json",
       "pointer": "lf-rule-failure",
-      "sourceBlob": "f90eaea78ef2a4a1157846cf790cd092546bf855",
+      "sourceBlob": "280b11b3b3d7f0802ccfad97b36d12864a46e1f5",
       "reviewDomains": [
         "governance",
         "security",
@@ -183,7 +183,7 @@
       "kind": "rule",
       "source": "capability/manifest.json",
       "pointer": "lf-rule-secrets",
-      "sourceBlob": "f90eaea78ef2a4a1157846cf790cd092546bf855",
+      "sourceBlob": "280b11b3b3d7f0802ccfad97b36d12864a46e1f5",
       "reviewDomains": [
         "governance",
         "security",
@@ -212,7 +212,7 @@
       "kind": "rule",
       "source": "capability/manifest.json",
       "pointer": "lf-rule-least-privilege",
-      "sourceBlob": "f90eaea78ef2a4a1157846cf790cd092546bf855",
+      "sourceBlob": "280b11b3b3d7f0802ccfad97b36d12864a46e1f5",
       "reviewDomains": [
         "governance",
         "security",
@@ -241,7 +241,7 @@
       "kind": "rule",
       "source": "capability/manifest.json",
       "pointer": "lf-rule-privacy",
-      "sourceBlob": "f90eaea78ef2a4a1157846cf790cd092546bf855",
+      "sourceBlob": "280b11b3b3d7f0802ccfad97b36d12864a46e1f5",
       "reviewDomains": [
         "governance",
         "security",
@@ -270,7 +270,7 @@
       "kind": "rule",
       "source": "capability/manifest.json",
       "pointer": "lf-rule-untrusted",
-      "sourceBlob": "f90eaea78ef2a4a1157846cf790cd092546bf855",
+      "sourceBlob": "280b11b3b3d7f0802ccfad97b36d12864a46e1f5",
       "reviewDomains": [
         "governance",
         "security",
@@ -299,7 +299,7 @@
       "kind": "rule",
       "source": "capability/manifest.json",
       "pointer": "lf-rule-supply-chain",
-      "sourceBlob": "f90eaea78ef2a4a1157846cf790cd092546bf855",
+      "sourceBlob": "280b11b3b3d7f0802ccfad97b36d12864a46e1f5",
       "reviewDomains": [
         "governance",
         "security",
@@ -328,7 +328,7 @@
       "kind": "rule",
       "source": "capability/manifest.json",
       "pointer": "lf-rule-destructive",
-      "sourceBlob": "f90eaea78ef2a4a1157846cf790cd092546bf855",
+      "sourceBlob": "280b11b3b3d7f0802ccfad97b36d12864a46e1f5",
       "reviewDomains": [
         "governance",
         "security",
@@ -357,7 +357,7 @@
       "kind": "rule",
       "source": "capability/manifest.json",
       "pointer": "lf-rule-test-before-done",
-      "sourceBlob": "f90eaea78ef2a4a1157846cf790cd092546bf855",
+      "sourceBlob": "280b11b3b3d7f0802ccfad97b36d12864a46e1f5",
       "reviewDomains": [
         "governance",
         "security",
@@ -386,7 +386,7 @@
       "kind": "rule",
       "source": "capability/manifest.json",
       "pointer": "lf-rule-independent-review",
-      "sourceBlob": "f90eaea78ef2a4a1157846cf790cd092546bf855",
+      "sourceBlob": "280b11b3b3d7f0802ccfad97b36d12864a46e1f5",
       "reviewDomains": [
         "governance",
         "security",
@@ -415,7 +415,7 @@
       "kind": "rule",
       "source": "capability/manifest.json",
       "pointer": "lf-rule-honest-tests",
-      "sourceBlob": "f90eaea78ef2a4a1157846cf790cd092546bf855",
+      "sourceBlob": "280b11b3b3d7f0802ccfad97b36d12864a46e1f5",
       "reviewDomains": [
         "governance",
         "security",
@@ -444,7 +444,7 @@
       "kind": "rule",
       "source": "capability/manifest.json",
       "pointer": "lf-rule-regression",
-      "sourceBlob": "f90eaea78ef2a4a1157846cf790cd092546bf855",
+      "sourceBlob": "280b11b3b3d7f0802ccfad97b36d12864a46e1f5",
       "reviewDomains": [
         "governance",
         "security",
@@ -473,7 +473,7 @@
       "kind": "rule",
       "source": "capability/manifest.json",
       "pointer": "lf-rule-acceptance",
-      "sourceBlob": "f90eaea78ef2a4a1157846cf790cd092546bf855",
+      "sourceBlob": "280b11b3b3d7f0802ccfad97b36d12864a46e1f5",
       "reviewDomains": [
         "governance",
         "security",
@@ -502,7 +502,7 @@
       "kind": "rule",
       "source": "capability/manifest.json",
       "pointer": "lf-rule-artifact",
-      "sourceBlob": "f90eaea78ef2a4a1157846cf790cd092546bf855",
+      "sourceBlob": "280b11b3b3d7f0802ccfad97b36d12864a46e1f5",
       "reviewDomains": [
         "governance",
         "security",
@@ -531,7 +531,7 @@
       "kind": "rule",
       "source": "capability/manifest.json",
       "pointer": "lf-rule-context",
-      "sourceBlob": "f90eaea78ef2a4a1157846cf790cd092546bf855",
+      "sourceBlob": "280b11b3b3d7f0802ccfad97b36d12864a46e1f5",
       "reviewDomains": [
         "governance",
         "security",
@@ -560,7 +560,7 @@
       "kind": "rule",
       "source": "capability/manifest.json",
       "pointer": "lf-rule-role-boundary",
-      "sourceBlob": "f90eaea78ef2a4a1157846cf790cd092546bf855",
+      "sourceBlob": "280b11b3b3d7f0802ccfad97b36d12864a46e1f5",
       "reviewDomains": [
         "governance",
         "security",
@@ -589,7 +589,7 @@
       "kind": "rule",
       "source": "capability/manifest.json",
       "pointer": "lf-rule-retry",
-      "sourceBlob": "f90eaea78ef2a4a1157846cf790cd092546bf855",
+      "sourceBlob": "280b11b3b3d7f0802ccfad97b36d12864a46e1f5",
       "reviewDomains": [
         "governance",
         "security",
@@ -618,7 +618,7 @@
       "kind": "rule",
       "source": "capability/manifest.json",
       "pointer": "lf-rule-cost",
-      "sourceBlob": "f90eaea78ef2a4a1157846cf790cd092546bf855",
+      "sourceBlob": "280b11b3b3d7f0802ccfad97b36d12864a46e1f5",
       "reviewDomains": [
         "governance",
         "security",
@@ -647,7 +647,7 @@
       "kind": "rule",
       "source": "capability/manifest.json",
       "pointer": "lf-rule-uncertainty",
-      "sourceBlob": "f90eaea78ef2a4a1157846cf790cd092546bf855",
+      "sourceBlob": "280b11b3b3d7f0802ccfad97b36d12864a46e1f5",
       "reviewDomains": [
         "governance",
         "security",
@@ -676,7 +676,7 @@
       "kind": "rule",
       "source": "capability/manifest.json",
       "pointer": "lf-rule-handoff",
-      "sourceBlob": "f90eaea78ef2a4a1157846cf790cd092546bf855",
+      "sourceBlob": "280b11b3b3d7f0802ccfad97b36d12864a46e1f5",
       "reviewDomains": [
         "governance",
         "security",
@@ -4557,7 +4557,7 @@
       "kind": "skill",
       "source": "capability/skills/lf-tdd/SKILL.md",
       "pointer": null,
-      "sourceBlob": "889cf7497676b8e33f42bec23136c2097b63279b",
+      "sourceBlob": "e6fa301c00419dc331a7fc509557b6797f2c07e7",
       "reviewDomains": [
         "agent-systems",
         "QA",
