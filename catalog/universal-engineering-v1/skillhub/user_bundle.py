@@ -144,6 +144,19 @@ def archive_entries(raw, label, ignored_symlinks=()):
         return files
 
 
+def simple_prefix_scalar(value):
+    """A preceding value must end on its own line, before the identity key."""
+    value = (value or '').strip(' \t')
+    if ID.fullmatch(value) or re.fullmatch(r"'(?:[^']|'')*'", value):
+        return True
+    if value.startswith('"'):
+        try:
+            return isinstance(json.loads(value), str)
+        except json.JSONDecodeError:
+            return False
+    return False
+
+
 def skill_name(body):
     try:
         doc = body.decode('utf-8').replace('\r\n', '\n')
@@ -165,8 +178,8 @@ def skill_name(body):
         if not line.strip() or line.lstrip(' \t').startswith('#'):
             continue
         if line.startswith((' ', '\t')):
-            # A scalar continuation could change the effective YAML name.
-            if key is None or key == 'name':
+            # A continuation before or within name can hide or change it.
+            if 'name' not in fields or key == 'name':
                 raise ValueError('ambiguous SKILL.md frontmatter identity')
             continue
         match = ROOT_KEY.fullmatch(line)
@@ -175,6 +188,8 @@ def skill_name(body):
         key, value = match.groups()
         if key in fields:
             raise ValueError('duplicate SKILL.md frontmatter root key')
+        if key != 'name' and 'name' not in fields and not simple_prefix_scalar(value):
+            raise ValueError('unsupported SKILL.md frontmatter value before identity')
         fields[key] = value
     name = (fields.get('name') or '').strip()
     if name[:1] in ("'", '"') and len(name) >= 2 and name[-1] == name[0]:

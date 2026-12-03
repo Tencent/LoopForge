@@ -178,6 +178,33 @@ class UserBundleTests(unittest.TestCase):
                     self.build()
                 self.assertFalse(self.output.exists())
 
+    def test_noncanonical_values_preceding_identity_rejected(self):
+        self.setup_package()
+        cases = [
+            # A multiline quoted scalar can absorb a column-zero name line.
+            TRANS.replace(b'name: sample\ndescription: Sample',
+                          b'description: "unfinished\nname: sample\nlicense: MIT"'),
+            TRANS.replace(b'name: sample', b'id: [one]\nname: sample'),
+            TRANS.replace(b'name: sample', b'id: !str one\nname: sample'),
+            TRANS.replace(b'name: sample', b'id: &anchor one\nname: sample'),
+            TRANS.replace(b'name: sample', b'id: *alias\nname: sample'),
+            TRANS.replace(b'name: sample', b'id: >-\n  folded\nname: sample'),
+            TRANS.replace(b'name: sample', b'id: "quoted" trailing\nname: sample'),
+        ]
+        for i, body in enumerate(cases):
+            with self.subTest(body=body):
+                self.output = self.base / f'prefix-{i}'
+                self.overlay(body)
+                with self.assertRaisesRegex(ValueError, 'frontmatter'):
+                    self.build()
+                self.assertFalse(self.output.exists())
+
+    def test_simple_scalar_values_preceding_identity_accepted(self):
+        self.setup_package()
+        prefix = "id: fixture-id\ntitle: \"Tiêu đề\"\nlabel: 'It''s valid'\n".encode()
+        self.overlay(TRANS.replace(b'name: sample', prefix+b'name: sample'))
+        self.assertEqual(self.build()['candidates'][0]['edition'], 'localized')
+
     def test_legacy_malformed_description_keeps_canonical_identity(self):
         # Some supplied SKILL.md files contain invalid YAML scalar quoting;
         # the identity gate checks canonical root keys, not arbitrary values.
