@@ -42,3 +42,21 @@ func TestWriteSkillTreeReplacesSkills(t *testing.T) {
 		t.Fatal("path escape accepted")
 	}
 }
+
+func TestWriteSkillTreeDisambiguatesProjectSkillAndSharedCopy(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "skills")
+	skills := []domain.SkillDefinition{
+		{ID: "skillhub-project-pdf", RuntimeName: "pdf-tools", Content: "# Project instructions"},
+		{ID: "pdf-tools", Content: "# Shared instructions"},
+	}
+	names, err := WriteSkillTree(dir, skills, nil)
+	if err != nil || len(names) != 2 || names[0] != "pdf-tools" || names[1] == names[0] {
+		t.Fatalf("names=%v error=%v", names, err)
+	}
+	for i, want := range []string{"# Project instructions", "# Shared instructions"} {
+		body, err := os.ReadFile(filepath.Join(dir, names[i], "SKILL.md"))
+		if err != nil || !strings.Contains(string(body), "name: "+names[i]+"\n") || !strings.Contains(string(body), want) {
+			t.Fatalf("%s: %s (%v)", names[i], body, err)
+		}
+	}
+}

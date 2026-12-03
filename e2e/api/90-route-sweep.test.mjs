@@ -125,6 +125,8 @@ test('run sub-resources of an unknown run answer 404 (or 400 for body-validated 
   for (const [method, path] of notFound) {
     await status(method, path, ['GET', 'DELETE'].includes(method) ? undefined : {}, [404]);
   }
+  const siteBackend = await status('PUT', `${r}/preview/sites/1/backend`, { backendUrl: 'https://backend.example.test' }, [404]);
+  assert.match(siteBackend.data?.error ?? '', /^(run not found|preview is not enabled)$/);
   await status('POST', `${r}/refresh-sop`, {}, [400, 404]);
   await status('POST', `${r}/signals`, {}, [400]);
   // Closing a preview session that does not exist is idempotent.

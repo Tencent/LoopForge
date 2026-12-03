@@ -497,3 +497,67 @@ func TestPushSendsActionCardOnlyWhenTheBotReceivesClicks(t *testing.T) {
 		}
 	}
 }
+
+func TestAssignedApprovalPushRechecksMemberDuties(t *testing.T) {
+	svc, fake, bot := pushFixture(t, domain.BotChannelFeishu)
+	bot = verifyTarget(t, svc, bot)
+	project, ok := svc.Store.Project(bot.ProjectID)
+	if !ok {
+		t.Fatal("fixture project not found")
+	}
+	project.Members[0].Duties = []string{"testing"}
+	if err := svc.Store.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	project, _ = svc.Store.Project(bot.ProjectID)
+
+	queue := func(id string) domain.NotificationDelivery {
+		t.Helper()
+		policy := domain.ApprovalPolicy{Duties: []string{"testing"}}
+		run := domain.Run{
+			ID: id, Status: "waiting", ExecutionContext: domain.TelemetryContext{ProjectID: project.ID},
+			WorkflowSnapshot: domain.WorkflowDefinition{
+				ID: "review-flow", Name: "Review",
+				Nodes:         []domain.WorkflowNode{{ID: "review", Name: "Approval", Type: "approval", Approval: policy}},
+				Notifications: []domain.NotificationBinding{{BotID: bot.ID, Events: []string{"waiting"}}},
+			},
+			Nodes:  map[string]*domain.NodeRun{"review": {NodeID: "review", Status: "waiting_approval", Attempt: 1}},
+			Events: []domain.RunEvent{{ID: "waiting-" + id, NodeID: "review", Type: "gate.waiting", Timestamp: time.Now().UTC()}},
+		}
+		if err := svc.Store.PutRun(run); err != nil {
+			t.Fatal(err)
+		}
+		items, err := svc.Store.NotificationDeliveries(project.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range items {
+			if item.RunID == id && item.EventType == "waiting" {
+				if item.Origin != domain.NotificationOriginApproval || item.TargetID != "member-im" ||
+					item.TargetType != "single" || item.OriginUserID != 43 {
+					t.Fatalf("approval resolved to the wrong target: %+v", item)
+				}
+				return item
+			}
+		}
+		t.Fatal("approval did not queue a push")
+		return domain.NotificationDelivery{}
+	}
+
+	before := fake.count()
+	allowed := queue("allowed-approval")
+	drain(t, svc)
+	if sent, err := svc.Store.NotificationDelivery(allowed.ID); err != nil || sent.Status != "sent" || fake.count() != before+1 {
+		t.Fatalf("eligible member should receive the push: %v %+v", err, sent)
+	}
+
+	revoked := queue("revoked-approval")
+	project.Members[0].Duties = []string{}
+	if err := svc.Store.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	drain(t, svc)
+	if expired, err := svc.Store.NotificationDelivery(revoked.ID); err != nil || expired.Status != "expired" || fake.count() != before+1 {
+		t.Fatalf("queued push reached a member after the duty was revoked: %v %+v", err, expired)
+	}
+}

@@ -562,9 +562,7 @@ func (r *NotificationsRepo) enqueueRunNotifications(tx *gorm.DB, run domain.Run,
 			attempt, rework := 0, 0
 			if nr := run.Nodes[node.ID]; nr != nil {
 				result = nr.Output
-				if nr.Error != "" {
-					values["error"] = nr.Error
-				}
+				values["error"] = notificationNodeProblem(nr, values["error"])
 				attempt = nr.Attempt
 				rework = nr.ReworkCount
 			}
@@ -577,7 +575,11 @@ func (r *NotificationsRepo) enqueueRunNotifications(tx *gorm.DB, run domain.Run,
 			item := domain.NotificationDelivery{ProjectID: projectID, BotID: binding.BotID, RunID: run.ID, NodeID: nodeID, EventType: trigger, Attempt: attempt, ReworkCount: rework, SourceType: "run", SourceID: run.ID, SourceName: sourceName}
 			key := fmt.Sprintf("run:%s:%d:%s", run.ID, seq, binding.BotID)
 			context := domain.NotificationContext{Values: values, Result: result, Fallback: sourceName + "：" + values["status"] + "。请在平台查看详情。", SourceType: "run"}
-			if err := r.enqueueNotification(tx, key, binding, context, item, reminderAt); err != nil {
+			policy := domain.ApprovalPolicy{}
+			if trigger == "waiting" {
+				policy = run.ApprovalPolicy(nodeID)
+			}
+			if err := r.enqueueNotification(tx, key, binding, context, item, reminderAt, policy, seq); err != nil {
 				return err
 			}
 		}
@@ -699,9 +701,7 @@ func (r *NotificationsRepo) enqueueOriginNotification(tx *gorm.DB, run domain.Ru
 		item.NodeID, item.SourceName = event.NodeID, node.Name
 		if nr := run.Nodes[event.NodeID]; nr != nil {
 			item.Attempt, item.ReworkCount = nr.Attempt, nr.ReworkCount
-			if nr.Error != "" {
-				values["error"] = nr.Error
-			}
+			values["error"] = notificationNodeProblem(nr, values["error"])
 			if kind == "waiting" && event.Type == "gate.waiting" {
 				question = nr.Question()
 			}
@@ -731,7 +731,20 @@ func (r *NotificationsRepo) enqueueOriginNotification(tx *gorm.DB, run domain.Ru
 	item.Content, item.ContentSource, item.Status = content, source, "pending"
 	item.CreatedAt = time.Now().UTC()
 	item.NextAttemptAt = item.CreatedAt
+	if policy := run.ApprovalPolicy(event.NodeID); kind == "waiting" && policy.Restricted() {
+		return r.enqueueApprovalRecipients(tx, item, bot, policy, seq, reminderAt)
+	}
 	return saveNotificationDelivery(tx, item, reminderAt)
+}
+
+func notificationNodeProblem(node *domain.NodeRun, fallback string) string {
+	if summary, next := node.RecoverySummary(); summary != "" {
+		return summary + next
+	}
+	if node.Error != "" {
+		return node.Error
+	}
+	return fallback
 }
 
 // runNotificationBindings selects the bindings evaluated for one node of a run.
@@ -772,7 +785,7 @@ func (r *NotificationsRepo) enqueueTaskNotifications(tx *gorm.DB, sourceType, id
 		item := domain.NotificationDelivery{ProjectID: projectID, BotID: binding.BotID, EventType: trigger, SourceType: sourceType, SourceID: id, SourceName: name}
 		key := fmt.Sprintf("%s:%s:%d:%s:%s", sourceType, id, at.UTC().UnixMilli(), trigger, binding.BotID)
 		context := domain.NotificationContext{Values: values, Result: result, Fallback: name + "：" + values["status"] + "。请在平台查看详情。", SourceType: sourceType}
-		if err := r.enqueueNotification(tx, key, binding, context, item, time.Time{}); err != nil {
+		if err := r.enqueueNotification(tx, key, binding, context, item, time.Time{}, domain.ApprovalPolicy{}, 0); err != nil {
 			return err
 		}
 	}
@@ -797,7 +810,7 @@ func notificationStatus(trigger, scope string) string {
 		return "需要人工处理"
 	}
 }
-func (r *NotificationsRepo) enqueueNotification(tx *gorm.DB, key string, binding domain.NotificationBinding, context domain.NotificationContext, item domain.NotificationDelivery, reminderAt time.Time) error {
+func (r *NotificationsRepo) enqueueNotification(tx *gorm.DB, key string, binding domain.NotificationBinding, context domain.NotificationContext, item domain.NotificationDelivery, reminderAt time.Time, approval domain.ApprovalPolicy, eventSeq int64) error {
 	var row notificationBotRow
 	if err := tx.Where("id = ?", binding.BotID).First(&row).Error; err == gorm.ErrRecordNotFound {
 		return nil
@@ -808,13 +821,10 @@ func (r *NotificationsRepo) enqueueNotification(tx *gorm.DB, key string, binding
 	if err := json.Unmarshal(row.Payload, &bot); err != nil {
 		return err
 	}
-	if !bot.Enabled || bot.Target == nil || bot.ProjectID != item.ProjectID {
+	if !bot.Enabled || bot.ProjectID != item.ProjectID || (bot.Target == nil && !approval.Restricted()) {
 		return nil
 	}
 	item.ID = hexSHA256(key)
-	item.TargetID = bot.Target.ID
-	item.TargetName = bot.Target.Name
-	item.TargetType = bot.Target.Type
 	content, source, renderErr := domain.RenderNotification(binding, context)
 	item.WaitingPolicy = binding.WaitingPolicy
 	if item.WaitingPolicy == "" {
@@ -842,6 +852,10 @@ func (r *NotificationsRepo) enqueueNotification(tx *gorm.DB, key string, binding
 	}
 	item.CreatedAt = time.Now().UTC()
 	item.NextAttemptAt = item.CreatedAt
+	if approval.Restricted() {
+		return r.enqueueApprovalRecipients(tx, item, bot, approval, eventSeq, reminderAt)
+	}
+	item.TargetID, item.TargetName, item.TargetType = bot.Target.ID, bot.Target.Name, bot.Target.Type
 	return saveNotificationDelivery(tx, item, reminderAt)
 }
 func (r *NotificationsRepo) ValidateNotificationBindings(projectID string, bindings []domain.NotificationBinding, task bool) error {

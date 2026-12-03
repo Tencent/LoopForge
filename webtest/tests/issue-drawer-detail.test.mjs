@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadApp, settle } from '../lib/load-app.mjs';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { JSDOM } from 'jsdom';
+import { loadApp, settle, WEB_ROOT } from '../lib/load-app.mjs';
 
 test('discussion posts the draft through the issue API, retains it on refresh, and respects viewers', async (t) => {
   const app = await loadApp();
@@ -151,4 +154,26 @@ test('issue activity falls back to the frozen skip when run events are omitted',
   assert.match(labels[0], /Implement · 未选择此分支/);
   assert.equal(labels[1].match(/节点已跳过/g)?.length, 1);
   assert.match(labels[1], /已有跳过事件/);
+});
+
+// The attachment preview and HTML prototype modals open from inside the issue
+// drawer, so their stacking must sit above .drawer (z-index:2000); otherwise
+// the drawer covers the modal and the editor cannot be focused (see the
+// review on z-index:1200 being below the drawer).
+test('attachment preview and HTML prototype modals stack above the issue drawer', async () => {
+  const css = await readFile(path.join(WEB_ROOT, 'platform.css'), 'utf8');
+  const dom = new JSDOM(`<!doctype html><style>${css}</style><body>
+    <div id="issueDetailDrawer" class="drawer"><div class="drawer-backdrop"></div><aside class="drawer-panel"></aside></div>
+    <dialog class="modal req-asset-preview-modal" id="reqAssetPreviewModal"></dialog>
+    <div class="modal req-html-proto-modal" id="reqHtmlProtoModal"></div>
+  </body>`);
+  const { document, getComputedStyle } = dom.window;
+  const drawerZ = Number(getComputedStyle(document.querySelector('.drawer')).zIndex);
+  assert.ok(Number.isFinite(drawerZ) && drawerZ > 0, `drawer exposes a stacking z-index (got ${drawerZ})`);
+  for (const selector of ['.req-asset-preview-modal', '.req-html-proto-modal']) {
+    const modalZ = Number(getComputedStyle(document.querySelector(selector)).zIndex);
+    assert.ok(Number.isFinite(modalZ), `${selector} exposes a z-index (got ${modalZ})`);
+    assert.ok(modalZ > drawerZ, `${selector} z-index ${modalZ} must stack above the drawer (${drawerZ})`);
+  }
+  dom.window.close();
 });
