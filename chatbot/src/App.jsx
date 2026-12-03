@@ -2438,6 +2438,9 @@ export default function App() {
             follow={follow}
             loading={!chat.session && !chat.error}
             earlier={!!chat.session?.messagesPartial}
+            live={chat.live}
+            busy={chat.busy}
+            generation={chat.generation}
             renderMessage={(message, index) =>
                 isProposalTimeout(message, messages[index - 1]) ? null : confirmationCaption(message, messages[index - 1]) ? (
                   <div
