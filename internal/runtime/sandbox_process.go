@@ -265,6 +265,12 @@ func (s *processSandbox) command(ctx context.Context, command CommandSpec, base 
 	}
 	cmd.Dir = s.workspace
 	cmd.Env = appendEnvironment(base, s.profile.Environment, command.environment, command.projectCredentialEnv)
+	// The process sandbox keeps the run workspace on the host filesystem, so
+	// git started at the workspace root needs the same discovery ceiling the
+	// local driver enforces: without it git walks up to a checkout enclosing
+	// the workspaces root (dev.sh keeps workspaces inside the platform's own
+	// clone) and can operate on it with the injected credential.
+	cmd.Env = upsertEnv(cmd.Env, "GIT_CEILING_DIRECTORIES", filepath.Dir(s.workspace))
 	cmd.Stdin = command.Stdin
 	if command.WorkingDir != "" {
 		cmd.Env = upsertEnv(cmd.Env, "PWD", command.WorkingDir)

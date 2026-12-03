@@ -53,6 +53,53 @@ func TestLocalWorkspaceGitDiscoveryCannotReachParent(t *testing.T) {
 	}
 }
 
+// A process sandbox keeps the run workspace on the host filesystem, so git run
+// at the workspace root must hit the same discovery ceiling the local driver
+// enforces: without it a checkout enclosing the workspaces root (dev.sh keeps
+// workspaces inside the platform's own clone) is discovered and the injected
+// credential can operate on it.
+func TestProcessSandboxWorkspaceGitDiscoveryCannotReachParent(t *testing.T) {
+	parent := t.TempDir()
+	if out, err := exec.Command("git", "-C", parent, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+	workspace := filepath.Join(parent, "run")
+	if err := os.Mkdir(workspace, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, driver := range []string{"bwrap", "seatbelt"} {
+		t.Run(driver+" env", func(t *testing.T) {
+			sb := &processSandbox{workspace: workspace, driver: driver, binary: "sandbox-exec"}
+			cmd, err := sb.command(t.Context(), CommandSpec{Argv: []string{"git", "rev-parse", "--show-toplevel"}}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := lookupEnvSlice(cmd.Env, "GIT_CEILING_DIRECTORIES"); got != parent {
+				t.Fatalf("GIT_CEILING_DIRECTORIES = %q, want %q", got, parent)
+			}
+		})
+	}
+	t.Run("bwrap exec", func(t *testing.T) {
+		if !NativeSandboxAvailable("bwrap") {
+			t.Skip("bubblewrap user namespaces unavailable")
+		}
+		sb := &processSandbox{workspace: workspace, driver: "bwrap", binary: "bwrap"}
+		if _, err := sb.Exec(t.Context(), CommandSpec{Argv: []string{"git", "rev-parse", "--show-toplevel"}}, nil); err == nil {
+			t.Fatal("run discovered the repository enclosing the workspaces root")
+		}
+		checkout := filepath.Join(workspace, "source")
+		if err := os.Mkdir(checkout, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command("git", "-C", checkout, "init", "-q").CombinedOutput(); err != nil {
+			t.Fatalf("git init: %v %s", err, out)
+		}
+		if out, err := sb.Exec(t.Context(), CommandSpec{Argv: []string{"git", "-C", checkout, "rev-parse", "--show-toplevel"}}, nil); err != nil || strings.TrimSpace(out) != checkout {
+			t.Fatalf("child checkout unavailable: %v %s", err, out)
+		}
+	})
+}
+
 func (s *capturingSandbox) ID() string        { return "capture" }
 func (s *capturingSandbox) Workspace() string { return s.workspace }
 func (s *capturingSandbox) Driver() string    { return s.driver }
@@ -404,6 +451,24 @@ func TestExecutorRunnerInjectsCodexZDOTDIR(t *testing.T) {
 	}
 	if !containsArgPair(sb.argv, "-c", `shell_environment_policy.set.ZDOTDIR="/tmp/env/zdot"`) {
 		t.Fatalf("Codex tool shells never received ZDOTDIR: %v", sb.argv)
+	}
+}
+
+// Codex scrubs the environment of its tool shells, so the git discovery
+// ceiling must ride the shell environment policy for every driver that keeps
+// the run workspace on the host filesystem, not only the local driver.
+func TestExecutorRunnerInjectsCodexGitCeilingForHostSandboxDrivers(t *testing.T) {
+	for _, driver := range []string{"local", "bwrap", "seatbelt"} {
+		t.Run(driver, func(t *testing.T) {
+			sb := &capturingSandbox{workspace: t.TempDir(), driver: driver}
+			ex := domain.ExecutorDefinition{Kind: "codex", Binary: "codex"}
+			if _, err := NewExecutorRunner().Run(context.Background(), sb, "invoke-1", ex, domain.AgentDefinition{ID: "probe", Name: "Probe"}, domain.AgentAssetBundle{}, "probe", InvocationOptions{}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if !containsArgPair(sb.argv, "-c", `shell_environment_policy.set.GIT_CEILING_DIRECTORIES="`+filepath.Dir(sb.workspace)+`"`) {
+				t.Fatalf("Codex tool shells lost the workspace git boundary under %s: %v", driver, sb.argv)
+			}
+		})
 	}
 }
 

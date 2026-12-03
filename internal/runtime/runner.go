@@ -106,7 +106,7 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 		for key, value := range sandboxIsolationEnv(sb) {
 			overlay[key] = value
 		}
-		if driver == "local" {
+		if driver == "local" || driver == domain.SandboxDriverBwrap || driver == domain.SandboxDriverSeatbelt {
 			overlay["GIT_CEILING_DIRECTORIES"] = filepath.Dir(sb.Workspace())
 		}
 		command.Argv = withCodexIsolationEnv(command.Argv, overlay)
