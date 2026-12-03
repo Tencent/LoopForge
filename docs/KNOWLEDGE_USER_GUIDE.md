@@ -35,7 +35,7 @@
 
 | 环境变量 | 作用说明 |
 |---|---|
-| `LOOPFORGE_KNOWLEDGE_SECRET` / `AGENTFLOW_SESSION_SECRET` | 连接器凭据 AES-GCM 加密、OAuth State 签名与 `afkb1.` 代理令牌签发密钥（生产环境必填） |
+| `LOOPFORGE_KNOWLEDGE_SECRET_KEY` / `AGENTFLOW_SESSION_SECRET` | 连接器凭据 AES-GCM 加密、OAuth State 签名与 `afkb1.` 代理令牌签发密钥（生产环境必填） |
 | `LOOPFORGE_PUBLIC_BASE_URL` | 平台对外访问基准 URL（用于生成固定可信的 OAuth 回调地址 `redirect_uri`） |
 | `AGENTFLOW_PLATFORM_MCP_URL` | 平台内部/外部基准 URL，供远程或容器 Runner 访问 `/runners/knowledge/mcp` |
 
