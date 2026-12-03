@@ -317,22 +317,12 @@ func (e *Engine) cleanupCancelledRunBranches(run domain.Run) {
 		if !rc.CreateNewWorkBranch && !strings.HasPrefix(branch, domain.DefaultWorkBranchPrefix) {
 			continue
 		}
-		remote := repositoryCheckoutRemote(rc)
-		// Only a checkout that still exists can show what the platform
-		// pushed; without that the remote branch is kept (see below).
-		expected, why := "", "运行检出不在平台本机（已回收或在执行机器上），没有平台推送提交的记录"
 		if shared && ownerRoot != "" {
 			dir := ownerRoot
 			if sub := strings.TrimSpace(rc.WorkspaceDir); sub != "" {
 				dir = filepath.Join(ownerRoot, sub)
 			}
 			if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
-				// Read before the local cleanup removes the branch.
-				if sha, err := gitwork.PlatformPushedWorkBranchHead(ctx, dir, remote, branch); err == nil {
-					expected = sha
-				} else {
-					why = err.Error()
-				}
 				if deleted, err := gitwork.CleanupLocalSOPBranch(ctx, dir, branch, rc.BaseBranch); err != nil {
 					log.Printf("cleanup cancelled local branch %s in %s: %v", branch, dir, err)
 				} else if deleted {
@@ -340,39 +330,14 @@ func (e *Engine) cleanupCancelledRunBranches(run domain.Run) {
 				}
 			}
 		}
-		if remote == "" {
-			continue
-		}
-		gitCtx := e.gitContextForRepository(ctx, run.ExecutionContext.ResponsibleUserID, rc, remote)
-		if deleted, err := gitwork.DeleteRemoteWorkBranch(gitCtx, remote, branch, expected); err != nil {
-			if expected == "" {
-				err = fmt.Errorf("%w（%s）", err, why)
-			}
-			log.Printf("cleanup cancelled remote branch %s on %s: %v", branch, rc.Name, err)
-		} else if deleted {
-			log.Printf("cleaned cancelled remote branch %s on %s at %s", branch, rc.Name, expected)
-		}
+		// ponytail: this fork never deletes the remote work branch of a
+		// cancelled run (upstream #1575 does, unconditionally). Nothing
+		// records the commit the platform pushed, so a delete cannot tell the
+		// platform's branch from one somebody pushed to afterwards. Upgrade
+		// path: persist the pushed head per repository on the run, then
+		// delete with ls-remote plus --force-with-lease on that SHA.
+		log.Printf("kept remote branch %s on %s of cancelled run %s (fork keeps remote work branches)", branch, rc.Name, run.ID)
 	}
-}
-
-func (e *Engine) gitContextForRepository(ctx context.Context, userID int64, repository domain.RepositoryContext, remote string) context.Context {
-	ctx = withRepositoryGit(ctx, repository)
-	if gitwork.UsesSSH(ctx) {
-		return gitwork.WithSSHKeys(e.withSSHKnownHosts(ctx), e.repo.GitSSHKeysForRemotes(userID, []string{remote}))
-	}
-	if endpoint, ok := gitwork.GitHTTPRemoteEndpoint(remote); ok {
-		if endpoint.Scheme == "http" {
-			if allowed, err := e.repo.PlatformGitHTTPHostAuthorized(ctx, endpoint.Authority); err != nil || !allowed {
-				return ctx
-			}
-		}
-		if credential, ok := e.repo.GitHTTPCredentialForHost(ctx, userID, endpoint.Scope()); ok {
-			return gitwork.WithHTTPCredentials(ctx, map[string]gitwork.HTTPCredential{
-				endpoint.Scope(): {Username: credential.GitUsername(), Token: credential.Token},
-			})
-		}
-	}
-	return ctx
 }
 
 func (e *Engine) reclaimLocalRunWorkspace(runID string, retainCache bool) error {
