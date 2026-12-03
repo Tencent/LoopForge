@@ -241,6 +241,7 @@ func followsSOPExecutorDefault(node domain.WorkflowNode, role domain.AgentDefini
 		strings.TrimSpace(role.Model) == "" && strings.TrimSpace(role.Effort) == ""
 }
 
+
 func (e *Engine) planSOPExecutors(wf domain.WorkflowDefinition, ec domain.TelemetryContext, preflight bool) (map[string]domain.AssistantDefaults, []SOPExecutorRequirement, error) {
 	return e.planSOPExecutorSteps(wf, ec, preflight, nil)
 }
@@ -339,12 +340,35 @@ func (e *Engine) SOPExecutorRequirements(wf domain.WorkflowDefinition, userID in
 }
 
 func workflowNodeExecutor(st *repo.Store, wf domain.WorkflowDefinition, node domain.WorkflowNode, role domain.AgentDefinition) (domain.ExecutorDefinition, error) {
-	if defaults, ok := wf.ExecutorDefaults[node.ID]; ok && (followsSOPExecutorDefault(node, role) || isTemplateSOPRole(st, wf, role)) {
-		if defaults.Executor == "" {
+	if defaults, ok := wf.ExecutorDefaults[node.ID]; ok {
+		// An explicit executor on the role or the node always wins: a stale
+		// plan entry for another executor never moves it.
+		mayPin := node.ExecutorID == "" && (role.ExecutorID == "" || role.ExecutorID == "codebuddy")
+		switch {
+		case defaults.Executor != "" && mayPin && (followsSOPExecutorDefault(node, role) || isTemplateSOPRole(st, wf, role)):
+			// The plan pinned this role to another executor.
+			if strings.TrimSpace(defaults.Model) != "" {
+				role.Model = defaults.Model
+			}
+			if strings.TrimSpace(defaults.Effort) != "" {
+				role.Effort = defaults.Effort
+			}
+			role.ExecutorID = defaults.Executor
+			node.ExecutorID = ""
+		case defaults.Executor == "" && followsSOPExecutorDefault(node, role):
+			// The default was not configured when the run was queued.
 			return domain.ExecutorDefinition{}, errSOPExecutorUnconfigured
+		case defaults.Executor == "":
+			// Model/effort-only entry: keep the role's executor, honour the plan.
+			if strings.TrimSpace(defaults.Model) != "" {
+				role.Model = defaults.Model
+			}
+			if strings.TrimSpace(defaults.Effort) != "" {
+				role.Effort = defaults.Effort
+			}
 		}
-		role.ExecutorID, role.Model, role.Effort = defaults.Executor, defaults.Model, defaults.Effort
-		node.ExecutorID = ""
+		// A stale plan entry without an executor leaves the node on the
+		// executor resolved from its role and node.
 	}
 	return resolveNodeExecutor(st, node, role)
 }
@@ -383,18 +407,29 @@ func (e *Engine) resolvePlannedRoleModel(run domain.Run, node domain.WorkflowNod
 	if strings.TrimSpace(choice.Model) != "" || !isTemplateSOPRole(e.repo, run.WorkflowSnapshot, role) {
 		return run, nil
 	}
-	kind := ""
-	if ex, ok := repo.BuiltInExecutor(choice.Executor); ok {
-		kind = ex.Kind
+	model := e.executorModel(run.ExecutionContext, choice.Executor)
+	if model == "" || model == choice.Model {
+		return run, nil
 	}
-	if model := e.defaultExecutorModel(run.ExecutionContext, kind); model != "" {
-		choice.Model = model
-	}
+	choice.Model = model
 	err := e.updateRunErr(run.ID, func(current *domain.Run) {
 		current.WorkflowSnapshot.ExecutorDefaults[node.ID] = choice
 		run = *current
 	})
 	return run, err
+}
+
+// executorModel is the model an executor starts with for the responsible
+// user: the one a manual start would use. Executor IDs that are not built in
+// are resolved through their legacy provider kind first.
+func (e *Engine) executorModel(ec domain.TelemetryContext, executorID string) string {
+	kind := ""
+	if ex, ok := repo.BuiltInExecutor(executorID); ok {
+		kind = ex.Kind
+	} else if ex, ok := e.repo.Executor(executorID); ok {
+		kind = ex.Kind
+	}
+	return e.defaultExecutorModel(ec, kind)
 }
 
 // Runs can be queued before their responsible user has configured an executor.
@@ -405,34 +440,55 @@ func (e *Engine) resolveDeferredSOPExecutor(run domain.Run, node domain.Workflow
 	// refuse to start without one. Any other role is left untouched, and a role
 	// with an explicit model is never overridden.
 	defaults, pending := run.WorkflowSnapshot.ExecutorDefaults[node.ID]
-	if !pending || (defaults.Executor != "" && strings.TrimSpace(defaults.Model) != "") {
+	if !pending {
 		return run, nil
 	}
 	role, found := workflowAgent(e.repo, run.WorkflowSnapshot, node.AgentID)
 	if !found {
 		return run, nil
 	}
-	if !followsSOPExecutorDefault(node, role) {
-		// The plan pinned this template role to its own executor.
-		return e.resolvePlannedRoleModel(run, node, role, defaults)
+	// A pinned model is never overridden.
+	if strings.TrimSpace(defaults.Model) != "" {
+		return run, nil
 	}
-	selected := e.sopExecutorAccess(run.ExecutionContext).defaults()
+	access := e.sopExecutorAccess(run.ExecutionContext)
+	switch {
+	case defaults.Executor != "" && defaults.Executor != access.defaults().Executor:
+		// The plan pinned another executor than the current default, as
+		// configured when the run was queued. Whoever runs it now, the node
+		// keeps that executor and gets the model it starts with.
+		return e.resolvePlannedRoleModel(run, node, role, defaults)
+	case !followsSOPExecutorDefault(node, role):
+		// The role keeps its own executor; a stale plan entry without an
+		// executor changes nothing.
+		return run, nil
+	case defaults.Executor != "":
+		// Nothing to fill: the plan already names the current default.
+		return run, nil
+	}
+	selected := access.defaults()
 	if selected.Executor == "" {
 		return run, errSOPExecutorUnconfigured
 	}
 	// A role that only named the default executor (or that the plan left open)
 	// also gets the model that executor would start with now: OpenCode and
-	// ZCode refuse to start without one.
+	// ZCode refuse to start without one. A plan that already names the
+	// executor keeps every model it carries for the other nodes.
+	changed := false
 	fillModel := func(choice domain.AssistantDefaults) domain.AssistantDefaults {
 		if choice.Executor == "" {
 			choice = selected
-		} else if choice.Executor != selected.Executor {
+		} else if defaults.Executor != "" && choice.Executor != selected.Executor {
 			return choice
 		}
+		filled := choice
 		if ex, ok := repo.BuiltInExecutor(choice.Executor); ok && strings.TrimSpace(choice.Model) == "" {
-			choice.Model = e.defaultExecutorModel(run.ExecutionContext, ex.Kind)
+			filled.Model = e.defaultExecutorModel(run.ExecutionContext, ex.Kind)
 		}
-		return choice
+		if filled != choice {
+			changed = true
+		}
+		return filled
 	}
 	err := e.updateRunErr(run.ID, func(current *domain.Run) {
 		for id, choice := range current.WorkflowSnapshot.ExecutorDefaults {
@@ -440,5 +496,8 @@ func (e *Engine) resolveDeferredSOPExecutor(run domain.Run, node domain.Workflow
 		}
 		run = *current
 	})
+	if !changed {
+		return run, nil
+	}
 	return run, err
 }
