@@ -88,6 +88,9 @@ func (r *CatalogRepo) UpdateGenericWorkflow(workflow domain.WorkflowDefinition) 
 	if err := domain.ValidateWorkflowMetricStages(workflow); err != nil {
 		return domain.WorkflowDefinition{}, err
 	}
+	if err := domain.ValidateWorkflowApprovals(workflow); err != nil {
+		return domain.WorkflowDefinition{}, err
+	}
 	template, ok := r.GenericTemplateByWorkflow(workflow.ID)
 	if !ok {
 		return domain.WorkflowDefinition{}, errors.New("generic template not found")

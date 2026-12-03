@@ -58,6 +58,7 @@ func repositoryWorkspaceDirs(workspace string, repositories []domain.RepositoryC
 // prepareRepositories checks out every run repository into its WorkspaceDir
 // (a first-level sub-directory of the run workspace).
 func prepareRepositories(ctx context.Context, workspace string, repositories []domain.RepositoryContext, preserveCheckout ...bool) error {
+	ctx = gitwork.WithWorkspaceCheckoutRoot(ctx, workspace)
 	prepare := prepareRepository
 	if len(preserveCheckout) > 0 && preserveCheckout[0] {
 		if !gitwork.HasWorkspaceExecutor(ctx) {
@@ -285,15 +286,16 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 			return fmt.Errorf("set origin url: %w", err)
 		}
 	}
-	if shouldSeedIntegrateBranch(repository, baseBranch) {
+	// Clone and the authorized object cache already fetched this branch. The
+	// seed/fallback path may have cloned a different branch, so fetch the exact
+	// baseline refspec when its tracking ref is missing.
+	if _, ok := gitRevParse(ctx, workspace, "refs/remotes/origin/"+baseBranch); !ok {
 		if err := fetchRemoteWorkBranch(ctx, workspace, baseBranch); err != nil {
-			return err
-		}
-	}
-	for _, gitArgs := range [][]string{{"fetch", "--prune", "origin", baseBranch}, {"checkout", "--force", "-B", "agentflow-base", "origin/" + baseBranch}, {"reset", "--hard", "origin/" + baseBranch}} {
-		if _, err := gitC(ctx, workspace, gitArgs...); err != nil {
 			return fmt.Errorf("refresh base branch %s: %w", baseBranch, err)
 		}
+	}
+	if _, err := gitC(ctx, workspace, "checkout", "--force", "-B", "agentflow-base", "origin/"+baseBranch); err != nil {
+		return fmt.Errorf("checkout base branch %s: %w", baseBranch, err)
 	}
 	if repository.WorkBranch != "" {
 		if err := fetchRepositoryWorkBranch(ctx, workspace, repository); err != nil {

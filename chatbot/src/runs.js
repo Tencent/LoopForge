@@ -1,6 +1,67 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, parseReply } from "./api.js";
 
+export const loopRunStatus = {
+  succeeded: "已完成", running: "运行中", waiting: "待确认",
+  waiting_approval: "待确认", pending: "待执行", queued: "排队中",
+  failed: "失败", canceled: "已取消", cancelled: "已取消",
+  skipped: "已跳过", paused: "已暂停",
+};
+
+export function loopRunStatusLabel(item, { step = false } = {}) {
+  if (item?.pauseRequested) return loopRunStatus.paused;
+  if (step && item?.status === "waiting_approval" && item.activity?.includes("用户暂停"))
+    return loopRunStatus.paused;
+  if (step && item?.status === "succeeded")
+    return /^人工(?:通过|跳过)/.test(item.activity || "") ? "人工跳过" : "执行完成";
+  return loopRunStatus[item?.status] || item?.status;
+}
+
+export function openLoopRun(runId) {
+  if (window.parent !== window) {
+    window.parent.postMessage(
+      { type: "agentflow-chat-open-view", view: "runs", runId },
+      location.origin,
+    );
+  } else location.href = `/#/runs/${encodeURIComponent(runId)}`;
+}
+
+export function runFailureGuidance(node) {
+  if (!["failed", "waiting_approval"].includes(node?.status)) return null;
+  const error = node.error || "";
+  let kind = node.recoveryState || node.failureKind;
+  if (kind === "verification_failed" && node.status !== "failed") return null;
+  if (!kind) {
+    if (/origin differs from the frozen clone url/i.test(error)) kind = "repository_snapshot_mismatch";
+    else if (!node.gateResult && /clear submit_gate_result:/i.test(error)) kind = "node_result_storage";
+    else if (!node.gateResult && /(未收到 |未调用 )submit_gate_result|without a terminal result/i.test(error)) kind = "missing_node_result";
+    else if (!node.gateResult && /submit_gate_result /i.test(error)) kind = "invalid_node_result";
+    else if (/artifact contract:/i.test(error)) kind = "artifact_contract";
+    else if (node.status === "failed" && /verification /i.test(error)) kind = "verification_failed";
+  }
+  const checks = {
+    invalid_node_result: ["节点提交的结果未通过校验。", "请检查节点门禁配置和执行日志，修正后重试。"],
+    node_result_storage: ["工作区无法保存或更新节点结果。", "请检查工作区是否可写、执行机器是否有可用磁盘空间，修复后重试。"],
+    artifact_contract: ["节点产物没有满足流程要求。", "请对照流程的产物配置，补齐或修正产物后重试。"],
+    verification_failed: ["节点未通过自动校验。", "请查看门禁的执行日志，修复失败项后重试。"],
+  };
+  if (Object.hasOwn(checks, kind)) {
+    const [reason, next] = checks[kind];
+    return { kind, reason, next };
+  }
+  if (kind === "repository_snapshot_mismatch") return {
+    kind,
+    reason: "工作区连接的仓库地址与本次运行发起时保存的地址不同。",
+    next: "项目已更换绑定时，请按当前配置发起新运行。原运行重试或更新 LOOP 定义仍使用发起时保存的仓库。若绑定没变，请修复工作区后重试。"
+  };
+  if (kind === "missing_node_result") return {
+    kind,
+    reason: "执行器退出前没有提交可验证的节点结果，流程停在这里。",
+    next: "先查看这次执行的产物和 Worker 日志，再重试当前节点。若反复发生，请核对角色与门禁配置。"
+  };
+  return null;
+}
+
 // runProblems lists what a person has to act on: failed nodes with their
 // error and human gates with what they wait for. Mirrors assistantRunProblems
 // in internal/httpapi/assistant_run_view.go.
@@ -24,8 +85,10 @@ export function runProblems(run) {
       continue;
     const def = defs.find((n) => n.id === id) || {};
     const gate = node.gateResult || {};
+    const recovery = run.pauseRequested ? null : runFailureGuidance(node);
     let reason = "";
-    if (node.status === "failed")
+    if (recovery) reason = recovery.reason;
+    else if (node.status === "failed")
       reason =
         (node.error || "").trim() ||
         (gate.reason || "").trim() ||
@@ -42,7 +105,8 @@ export function runProblems(run) {
         (def.type === "approval"
           ? approvalWaitReason(run, id)
           : "等待人工确认");
-    const waiting = node.status === "waiting_approval";
+    const waiting = node.status === "waiting_approval" && !recovery && !run.pauseRequested;
+    if (node.status === "waiting_approval" && !waiting && !recovery) continue;
     out.push({
       key: [run.id, id, node.attempt, node.reworkCount, node.status].join(":"),
       runId: run.id,
@@ -54,6 +118,7 @@ export function runProblems(run) {
         ? { gate: def.type === "approval" ? "approval" : "agent" }
         : {}),
       reason,
+      ...(recovery ? { recovery, technicalDetail: node.error } : {}),
       expected: {
         status: node.status,
         attempt: node.attempt || 0,
@@ -75,18 +140,21 @@ export function approvalWaitReason(run, nodeId) {
   const name = (id) => `「${nodes.find((n) => n.id === id)?.name || id}」`;
   let upstream = edges
     .filter((e) => e.target === nodeId && e.source)
-    .map((e) => name(e.source));
+    .map((e) => e.source);
   let downstream = edges
     .filter((e) => e.source === nodeId && e.target)
     .map((e) => name(e.target));
   if (!edges.length) {
-    upstream = index > 0 ? [name(nodes[index - 1].id)] : [];
+    upstream = index > 0 ? [nodes[index - 1].id] : [];
     downstream = index + 1 < nodes.length ? [name(nodes[index + 1].id)] : [];
   }
+  const completedUpstream = upstream
+    .filter((id) => run?.nodes?.[id]?.status === "succeeded")
+    .map(name);
   const sop = (wf.name || "").trim() ? `LOOP「${wf.name.trim()}」` : "该 LOOP";
   let text = `${sop}在这一步设置了人工门禁`;
-  text += upstream.length
-    ? `：${upstream.join("、")}已完成，需要有权限的成员检查结果后确认`
+  text += completedUpstream.length
+    ? `：${completedUpstream.join("、")}已完成，需要有权限的成员检查结果后确认`
     : "，需要有权限的成员确认";
   text += downstream.length
     ? `，确认后继续${downstream.join("、")}`
@@ -131,7 +199,7 @@ export function conversationRunIDs(session) {
 
 // A retired 自由协作 run or a chat workspace is where the assistant edits
 // files, not a LOOP: it has no nodes and never finishes, so the panel's
-// 「LOOP 运行」 list showed it as "等待审批 · 0/0 节点" — even for a conversation
+// 「LOOP 运行」 list showed it as "待确认 · 0/0 节点" — even for a conversation
 // that is itself such a run. None of them are listed.
 export function isConversationWorkspaceRun(run) {
   return Boolean(

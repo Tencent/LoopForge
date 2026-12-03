@@ -91,7 +91,7 @@ async function projectWizardCreate(){
   const stored=await projectWizardRequest(()=>persistProject(value,'POST'),'创建失败，可修改项目名称后重试：');
   if(!stored||projectWizard!==w)return false;
   w.projectId=stored.id||value.id;
-  if(!state.projectFilter){state.projectFilter=w.projectId;localStorage.setItem('agentflow.activeProject',w.projectId)}
+  if(!state.projectFilter){state.projectFilter=w.projectId;rememberActiveProject(w.projectId)}
   projectWizardMark('basic',true);
   renderAll();
   toast(`项目已创建 · 标识 ${w.projectId} · Key ${stored.key||value.key}`,'ok');
@@ -103,7 +103,7 @@ async function projectWizardAddRepo(){
   const url=String(w.repo.url||'').trim(),info=parseGongfengRepoURL(url);
   if(!info)return projectWizardFail(url?'请输入有效的 Git HTTP(S) 链接或 Git SSH 地址。':'请先粘贴 Git 仓库地址','repoUrl');
   const transportOnly=['ssh','http','https'].includes(info.provider);
-  if(projectWizardRepos().some(r=>transportOnly?r.cloneUrl===info.cloneUrl:r.gongfengProjectId===info.project))return projectWizardFail(`仓库 ${info.project} 已经绑定到这个项目`,'repoUrl');
+  if(projectWizardRepos().some(r=>transportOnly?r.cloneUrl===info.cloneUrl:r.gongfengProjectId===info.project))return projectWizardFail(`仓库 ${repoDisplayPath(info,info.project)} 已经绑定到这个项目`,'repoUrl');
   const payload={projectId:project.id,provider:info.provider||'gongfeng',name:info.name,gongfengProjectId:transportOnly?'':info.project,webUrl:info.webUrl,cloneUrl:info.cloneUrl,defaultBranch:String(w.repo.branch||'').trim()||'main',integrateBranch:String(w.repo.integrate||'').trim(),localPath:'',repoUrl:url};
   const makeDefault=projectNeedsDefaultRepository(project);
   let defaultError='';
@@ -211,7 +211,7 @@ async function projectWizardStartIssues(){
   await closeProjectWizard({force:true,noFocus:true});
   const switcher=$('#projectSwitcher');
   if(switcher){renderProjectSwitcher();switcher.value=id;switcher.dispatchEvent(new Event('change',{bubbles:true}))}
-  else{state.projectFilter=id;localStorage.setItem('agentflow.activeProject',id)}
+  else{state.projectFilter=id;rememberActiveProject(id)}
   switchView('issues');
 }
 async function projectWizardOpenSettings(){

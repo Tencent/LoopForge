@@ -299,6 +299,9 @@ func TestEvolutionSOPAutoBatchOptimizationTriggersAtBatchSize(t *testing.T) {
 
 func TestEvolutionSOPDetectionRunsForEnabledPolicyWithoutGlobalSwitch(t *testing.T) {
 	env := newEvoTestEnv(t)
+	if _, err := env.store.UpdateUserCredentials(env.user.ID, repo.UserCredentialUpdate{CodexAPIKey: "fixture", CodeBuddyAPIKeyClear: true}); err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now().UTC()
 
 	// Do NOT enable legacy project-level SOPDetection; only enable per-SOP policy with standalone model.
@@ -470,6 +473,105 @@ func TestEvolutionSOPAutoBatchOptInSharedKeyAndViewerIsolation(t *testing.T) {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for background improver job to finish")
+	}
+}
+
+func TestEvolutionInheritedModelUsesTheActorsOwnExecutor(t *testing.T) {
+	env := newEvoTestEnv(t)
+	user, _ := env.store.User(env.user.ID)
+	project, _ := env.store.Project("evo-p")
+	project.OwnerID = user.ID
+	if err := env.store.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	role := env.agent
+	role.ExecutorID, role.Model = "codex", "fixture-model"
+	if err := env.store.PutAgent(role); err != nil {
+		t.Fatal(err)
+	}
+	want := featureDefaultModel(user, assistantEngineCodeBuddy)
+	actor, model, err := env.h.sopModelCredentials(user, "", env.wf, false)
+	if err != nil || actor.ID != user.ID || actor.CodeBuddyAPIKey != user.CodeBuddyAPIKey || model != want {
+		t.Fatalf("inherited selection resolved to %q, error %v", model, err)
+	}
+	policy := domain.EvoSOPPolicy{ProjectID: project.ID, WorkflowID: env.wf.ID, UpdatedBy: user.ID, Enabled: true}
+	if _, model, ok := env.h.resolveSOPActorUser(policy, env.wf); !ok || model != want {
+		t.Fatalf("unattended selection resolved to %q, allowed %v", model, ok)
+	}
+	policy.Model = "codex:fixture-model"
+	if _, _, ok := env.h.resolveSOPActorUser(policy, env.wf); ok {
+		t.Fatal("an explicit policy model without its credential was accepted")
+	}
+}
+
+func TestEvolutionModelKeepsSelectedExecutor(t *testing.T) {
+	env := newEvoTestEnv(t)
+	const model = "claude-code:fixture-flash"
+	user, err := env.store.UpdateUserCredentials(env.user.ID, repo.UserCredentialUpdate{
+		CodeBuddyAPIKeyClear: true, ClaudeCodeAPIKey: "fixture",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	role := env.agent
+	role.ExecutorID, role.Model = "claude", "fixture-flash"
+	if err := env.store.PutAgent(role); err != nil {
+		t.Fatal(err)
+	}
+	if got := env.h.workflowPreferredModel(env.wf); got != model {
+		t.Fatalf("inherited model = %q, want %q", got, model)
+	}
+	policy := requestJSONAuthed[domain.EvoSOPPolicy](t, env.router, user, http.MethodPut, "/api/evolution/sops/"+env.wf.ID+"/policy", map[string]any{"projectId": "evo-p", "model": model}, http.StatusOK)
+	if policy.Model != model {
+		t.Fatalf("saved policy model = %q", policy.Model)
+	}
+	if err := env.store.SetPlatformCodeBuddyKey(repo.PlatformCodeBuddyKeyUpdate{APIKey: "shared-fixture", Models: []string{"allowed-flash"}}, user.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, chosen := range []string{"codex:fixture-flash", "codebuddy:unlisted"} {
+		if _, _, err := env.h.sopModelCredentials(user, chosen, env.wf, true); err == nil {
+			t.Errorf("unexpected shared fallback for %q", chosen)
+		}
+	}
+	// A refused shared model points at personal executors, like chat does,
+	// so the UI offers executor setup instead of a CodeBuddy key.
+	if _, _, err := env.h.sopModelCredentials(user, "codebuddy:unlisted", env.wf, true); err == nil || err.Error() != errAssistantSponsoredModel([]string{"allowed-flash"}) {
+		t.Fatalf("unlisted shared model error = %v", err)
+	}
+	actor, got, err := env.h.sopModelCredentials(user, "codebuddy:allowed-flash", env.wf, true)
+	if err != nil || got != "allowed-flash" || actor.CodeBuddyAPIKey != "shared-fixture" {
+		t.Fatalf("allowed shared selection = %q, %v", got, err)
+	}
+}
+
+func TestEvolutionRefineSharedCredentialScope(t *testing.T) {
+	env := newEvoTestEnv(t)
+	user, err := env.store.UpdateUserCredentials(env.user.ID, repo.UserCredentialUpdate{CodeBuddyAPIKeyClear: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.PutProject(domain.Project{ID: "evo-p", OwnerID: user.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.SetPlatformCodeBuddyKey(repo.PlatformCodeBuddyKeyUpdate{APIKey: "shared-fixture", Models: []string{"allowed-flash"}}, user.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		workflow, model, optIn string
+		wantShared             bool
+	}{
+		{env.wf.ID, "codebuddy:allowed-flash", "false", false},
+		{env.wf.ID, "codebuddy:allowed-flash", "true", true},
+		{env.wf.ID, "codex:allowed-flash", "true", false},
+		{env.wf.ID, "codebuddy:unlisted", "true", false},
+		{"", "codebuddy:allowed-flash", "true", false},
+	} {
+		t.Setenv("AGENTFLOW_EVOLUTION_AUTO_ALLOW_SHARED_KEY", tc.optIn)
+		p := domain.EvoProposal{ProjectID: "evo-p", WorkflowID: tc.workflow, Model: tc.model, CreatedBy: user.ID}
+		actor, model, ok := env.h.resolveRefineActor(p)
+		if ok != tc.wantShared || ok && (actor.CodeBuddyAPIKey != "shared-fixture" || model != "allowed-flash") {
+			t.Errorf("workflow=%q model=%q opt-in=%s: resolved=%q ok=%t", tc.workflow, tc.model, tc.optIn, model, ok)
+		}
 	}
 }
 
@@ -740,5 +842,189 @@ func TestEvolutionSOPRollbackHashFallbackPreservesPreRollbackRuns(t *testing.T) 
 	}
 	if detail.Versions[0].Metrics.Runs != 2 || detail.Versions[1].Metrics.Runs != 0 || !detail.Versions[1].Current || detail.Versions[1].Source != domain.EvoVersionRollback {
 		t.Fatalf("P2-9: pre-rollback runs must stay on v1 and not bleed into v3 rollback row: v0=%+v v1=%+v", detail.Versions[0], detail.Versions[1])
+	}
+}
+
+// A model inherited from the LOOP's pinned role is only a preference: when
+// the policy owner lacks that CLI's credential, SOP optimization falls back
+// to the owner's default executor (or the shared key's default model)
+// instead of refusing, while an explicitly chosen model stays strict.
+func TestEvolutionSOPInheritedRoleModelFallsBack(t *testing.T) {
+	env := newEvoTestEnv(t)
+	user := env.user
+	proj, _ := env.store.Project("evo-p")
+	proj.OwnerID = user.ID
+	proj.Members = []domain.ProjectMember{{UserID: user.ID, Role: "owner"}}
+	if err := env.store.PutProject(proj); err != nil {
+		t.Fatal(err)
+	}
+	policy := domain.EvoSOPPolicy{ProjectID: "evo-p", WorkflowID: env.wf.ID, Enabled: true, BatchSize: 5, UpdatedBy: user.ID}
+	if err := env.store.PutEvoSOPPolicy(policy); err != nil {
+		t.Fatal(err)
+	}
+	pinRole := func(executor, model string) {
+		t.Helper()
+		role := env.agent
+		role.ExecutorID, role.Model = executor, model
+		if err := env.store.PutAgent(role); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reload := func() domain.User {
+		t.Helper()
+		u, ok := env.store.User(user.ID)
+		if !ok {
+			t.Fatal("user missing")
+		}
+		return u
+	}
+
+	// Personal CodeBuddy key only; roles pinned to CLIs without credentials.
+	for _, tc := range []struct{ executor, model, inherited string }{
+		{"codex", "gpt-x", "codex:gpt-x"},
+		{"claude", "sonnet", "claude-code:sonnet"},
+	} {
+		pinRole(tc.executor, tc.model)
+		if got := env.h.workflowPreferredModel(env.wf); got != tc.inherited {
+			t.Fatalf("inherited model = %q, want %q", got, tc.inherited)
+		}
+		u := reload()
+		actor, model, err := env.h.sopModelCredentials(u, "", env.wf, false)
+		if err != nil || actor.CodeBuddyAPIKey != "ck_evo_test" || !strings.HasPrefix(model, "codebuddy:") {
+			t.Fatalf("%s role: fallback = %q, key=%q, err=%v", tc.executor, model, actor.CodeBuddyAPIKey, err)
+		}
+		if _, _, ok := env.h.resolveSOPActorUser(policy, env.wf); !ok {
+			t.Fatalf("%s role: automated SOP actor must fall back to the personal CodeBuddy key", tc.executor)
+		}
+		if reason := env.h.sopActorCredentialError(u, policy, env.wf); reason != nil {
+			t.Fatalf("%s role: unexpected credential block %v", tc.executor, reason)
+		}
+		// Manual optimize passes the credential check and reaches the sample check.
+		resp := requestJSONAuthed[map[string]any](t, env.router, u, http.MethodPost, "/api/evolution/sops/"+env.wf.ID+"/optimize", map[string]any{"projectId": "evo-p"}, http.StatusConflict)
+		if msg, _ := resp["error"].(string); strings.Contains(msg, "API Key") {
+			t.Fatalf("%s role: optimize still asks for a CLI key: %q", tc.executor, msg)
+		}
+		// An explicit selection of the missing CLI stays strict.
+		if _, _, err := env.h.sopModelCredentials(u, tc.inherited, env.wf, false); err == nil {
+			t.Fatalf("%s role: explicit %q must still require its credential", tc.executor, tc.inherited)
+		}
+	}
+
+	// Explicit policy model the owner cannot run: the block reason names the
+	// actual missing credential instead of claiming no credential exists.
+	strict := policy
+	strict.Model = "codex:gpt-x"
+	reasonErr := env.h.sopActorCredentialError(reload(), strict, env.wf)
+	if reasonErr == nil || errors.Is(reasonErr, errFeatureCredentials) {
+		t.Fatalf("explicit codex policy error = %v", reasonErr)
+	}
+	if err := env.store.PutEvoSOPPolicy(strict); err != nil {
+		t.Fatal(err)
+	}
+	if reason := env.h.diagnoseSOPAutoBlockReason("evo-p", env.wf, strict, domain.EvoBudgetStatus{}, nil, nil, time.Now().UTC()); !strings.Contains(reason, "Codex") || strings.Contains(reason, "尚未配置可用的 AI 模型凭据") {
+		t.Fatalf("explicit codex policy block reason = %q", reason)
+	}
+	if err := env.store.PutEvoSOPPolicy(policy); err != nil {
+		t.Fatal(err)
+	}
+
+	// Shared key only: a role pinned to an unlisted CodeBuddy model falls back
+	// to the whitelist default, but only when shared keys are allowed.
+	if _, err := env.store.UpdateUserCredentials(user.ID, repo.UserCredentialUpdate{CodeBuddyAPIKeyClear: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.PutUser(domain.User{StaffID: 3109, LoginName: "evo-sponsor", ChineseName: "赞助"}); err != nil {
+		t.Fatal(err)
+	}
+	sponsor, _ := env.store.UserByLoginName("evo-sponsor")
+	if err := env.store.SetPlatformCodeBuddyKey(repo.PlatformCodeBuddyKeyUpdate{APIKey: "shared-fixture", Models: []string{"allowed-flash"}}, sponsor.ID); err != nil {
+		t.Fatal(err)
+	}
+	pinRole("codebuddy", "deepseek-v4-flash-ioa")
+	u := reload()
+	actor, model, err := env.h.sopModelCredentials(u, "", env.wf, true)
+	if err != nil || model != "allowed-flash" || actor.CodeBuddyAPIKey != "shared-fixture" {
+		t.Fatalf("shared fallback = %q, key=%q, err=%v", model, actor.CodeBuddyAPIKey, err)
+	}
+	if _, _, err := env.h.sopModelCredentials(u, "codebuddy:deepseek-v4-flash-ioa", env.wf, true); err == nil {
+		t.Fatal("explicit unlisted shared model must stay refused")
+	}
+	resp := requestJSONAuthed[map[string]any](t, env.router, u, http.MethodPost, "/api/evolution/sops/"+env.wf.ID+"/optimize", map[string]any{"projectId": "evo-p"}, http.StatusConflict)
+	if msg, _ := resp["error"].(string); strings.Contains(msg, "共享 CodeBuddy") {
+		t.Fatalf("manual optimize refused the inherited model: %q", msg)
+	}
+	t.Setenv("AGENTFLOW_EVOLUTION_AUTO_ALLOW_SHARED_KEY", "false")
+	if _, _, ok := env.h.resolveSOPActorUser(policy, env.wf); ok {
+		t.Fatal("automated jobs must not borrow the shared key without opt-in")
+	}
+	if reason := env.h.diagnoseSOPAutoBlockReason("evo-p", env.wf, policy, domain.EvoBudgetStatus{}, nil, nil, time.Now().UTC()); !strings.Contains(reason, "平台共享 Key") {
+		t.Fatalf("no-personal-key block reason = %q", reason)
+	}
+	t.Setenv("AGENTFLOW_EVOLUTION_AUTO_ALLOW_SHARED_KEY", "true")
+	if _, model, ok := env.h.resolveSOPActorUser(policy, env.wf); !ok || model != "allowed-flash" {
+		t.Fatalf("opted-in automated actor = %q, %t", model, ok)
+	}
+}
+
+// A rolled-back proposal keeps Canary.Status="promoted" (the gray run finished
+// and went wide before the rollback), so the gray-round table used to print a
+// raw English "promoted" for a round that had in fact been rolled back.
+func TestEvolutionSOPGrayRoundShowsRolledBack(t *testing.T) {
+	env := newEvoTestEnv(t)
+	now := time.Now().UTC()
+
+	wf := env.wf
+	wf.Version = 2
+	if err := env.store.PutWorkflow(wf); err != nil {
+		t.Fatal(err)
+	}
+	v1Prompt := env.agent.Prompt
+	v2Prompt := env.agent.Prompt + "\n修改稿 v2"
+	for _, r := range []domain.Run{
+		{ID: "rb-ctrl", WorkflowID: wf.ID, WorkflowSnapshot: wf, Status: "succeeded",
+			ExecutionContext: domain.TelemetryContext{ProjectID: "evo-p"},
+			CreatedAt:        now.Add(-3 * time.Hour), UpdatedAt: now.Add(-3 * time.Hour),
+			Usage: domain.TokenUsage{TotalTokens: 50000}, ToolCalls: 9,
+			Nodes: map[string]*domain.NodeRun{"code": {NodeID: "code", Status: "succeeded", Attempt: 1}}},
+		{ID: "rb-cand", WorkflowID: wf.ID, WorkflowSnapshot: wf, Status: "succeeded",
+			ExecutionContext: domain.TelemetryContext{ProjectID: "evo-p"},
+			CreatedAt:        now.Add(-2 * time.Hour), UpdatedAt: now.Add(-2 * time.Hour),
+			Usage: domain.TokenUsage{TotalTokens: 44000}, ToolCalls: 7,
+			Nodes: map[string]*domain.NodeRun{"code": {NodeID: "code", Status: "succeeded", Attempt: 1}}},
+	} {
+		if err := env.store.PutRun(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := env.store.PutRunAssetPins([]domain.RunAssetPin{
+		{RunID: "rb-ctrl", AssetKind: domain.EvoAssetAgent, AssetID: env.agent.ID, Version: 2, Hash: domain.ContentHash(v1Prompt), CreatedAt: now.Add(-3 * time.Hour)},
+		{RunID: "rb-cand", AssetKind: domain.EvoAssetAgent, AssetID: env.agent.ID, Version: 3, Hash: domain.ContentHash(v2Prompt), CreatedAt: now.Add(-2 * time.Hour)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.PutEvoProposal(domain.EvoProposal{
+		ID: "evp-rb", ProjectID: "evo-p", AssetKind: domain.EvoAssetAgent, AssetID: env.agent.ID,
+		AssetName: env.agent.Name, Title: "回滚的灰度", BaseContent: v1Prompt, BaseHash: domain.ContentHash(v1Prompt), BaseVersion: 2,
+		CandidateContent: v2Prompt, Status: domain.EvoProposalRolledBack,
+		Canary: &domain.EvoCanary{
+			Percent: 50, MinRuns: 5, Status: domain.EvoCanaryPromoted,
+			StartedAt: now.Add(-4 * time.Hour), EndedAt: now.Add(-1 * time.Hour),
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	detail, ok := env.h.buildSOPDetail("evo-p", wf.ID, 14)
+	if !ok {
+		t.Fatal("expected SOP detail")
+	}
+	if len(detail.GrayRounds) != 1 {
+		t.Fatalf("expected 1 gray round, got %+v", detail.GrayRounds)
+	}
+	if got := detail.GrayRounds[0].Status; got != domain.EvoProposalRolledBack {
+		t.Fatalf("a rolled-back round must report %q, got %q (raw canary status leaked)", domain.EvoProposalRolledBack, got)
+	}
+	if detail.GrayRounds[0].Published {
+		t.Fatal("a rolled-back round must not be published")
 	}
 }

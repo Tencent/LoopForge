@@ -221,6 +221,12 @@ func (r Runner) SupportsPrivilegedSandboxSettings() bool {
 	return versionAtLeast(r.RunnerVersion, RunnerVersionPrivilegedSandbox)
 }
 
+const RunnerVersionWorkspaceRootSettings = "0.13.3"
+
+func (r Runner) SupportsWorkspaceRootSettings() bool {
+	return versionAtLeast(r.RunnerVersion, RunnerVersionWorkspaceRootSettings)
+}
+
 const RunnerVersionDockerSandboxLimits = "0.12.6"
 
 const RunnerDockerSandboxLimitsUpgradeMessage = "配置了 CPU 或内存上限的 Docker 沙箱需要 Runner " + RunnerVersionDockerSandboxLimits + " 或更新版本，请先升级执行机器"
@@ -231,15 +237,26 @@ func (r Runner) SupportsDockerSandboxLimits() bool {
 	return versionAtLeast(r.RunnerVersion, RunnerVersionDockerSandboxLimits)
 }
 
-// FilterGitHTTPCredentials limits a credential snapshot to the transports the
-// runner supports. The caller's map may also be used by local execution.
+// RunnerVersionProjectSharedGitCredentials is the first runner whose Git
+// credential relay serves project-shared tokens to git only. Older runners
+// hand every relayed token to any sandbox process.
+const RunnerVersionProjectSharedGitCredentials = "0.13.4"
+
+func (r Runner) SupportsProjectSharedGitCredentials() bool {
+	return versionAtLeast(r.RunnerVersion, RunnerVersionProjectSharedGitCredentials)
+}
+
+// FilterGitHTTPCredentials limits a credential snapshot to the transports and
+// credential kinds the runner supports. The caller's map may also be used by
+// local execution.
 func (r Runner) FilterGitHTTPCredentials(credentials map[string]GitHTTPExecutionCredential) map[string]GitHTTPExecutionCredential {
-	if r.SupportsGitPlainHTTP() {
+	plainHTTP, projectShared := r.SupportsGitPlainHTTP(), r.SupportsProjectSharedGitCredentials()
+	if plainHTTP && projectShared {
 		return credentials
 	}
 	filtered := maps.Clone(credentials)
-	maps.DeleteFunc(filtered, func(scope string, _ GitHTTPExecutionCredential) bool {
-		return strings.HasPrefix(scope, "http://")
+	maps.DeleteFunc(filtered, func(scope string, credential GitHTTPExecutionCredential) bool {
+		return (!plainHTTP && strings.HasPrefix(scope, "http://")) || (!projectShared && credential.ProjectShared)
 	})
 	return filtered
 }
@@ -702,8 +719,9 @@ type RunnerInvocation struct {
 	// Artifacts are the node's artifact contracts: the runner uploads the
 	// content of each declared path when it completes, and the engine writes
 	// them into the run workspace so verification and handoff keep working.
-	Artifacts         []ArtifactContract `json:"artifacts,omitempty"`
-	ArtifactDirectory string             `json:"artifactDirectory,omitempty"`
+	Artifacts         []ArtifactContract      `json:"artifacts,omitempty"`
+	ArtifactDirectory string                  `json:"artifactDirectory,omitempty"`
+	RepositoryPreview *RepositoryPreviewBuild `json:"repositoryPreview,omitempty"`
 	// Inputs are upstream artifacts the runner writes read-only into the
 	// task workspace before the invocation (paths under .agentflow/inputs).
 	Inputs []RunnerInputFile `json:"inputs,omitempty"`
@@ -724,6 +742,7 @@ type RunnerInvocation struct {
 	CodeBuddyInternetEnvironment string   `json:"codebuddyInternetEnvironment,omitempty"`
 	CodexAPIKey                  string   `json:"codexApiKey,omitempty"`
 	CodexBaseURL                 string   `json:"codexBaseUrl,omitempty"`
+	CodexContextWindow           int64    `json:"codexContextWindow,omitempty"`
 	ClaudeCodeAPIKey             string   `json:"claudeCodeApiKey,omitempty"`
 	ClaudeCodeBaseURL            string   `json:"claudeCodeBaseUrl,omitempty"`
 	AgentCLIAPIKey               string   `json:"agentCliApiKey,omitempty"`
@@ -759,6 +778,19 @@ type RunnerInvocation struct {
 	// Repositories lists every repository the run touches (multi-repository
 	// support). Each entry checks out into its Dir under the task workspace.
 	Repositories []RunnerRepository `json:"repositories,omitempty"`
+}
+
+// SetGitExecutionCredentials stamps an ephemeral Git credential snapshot on a
+// dispatched invocation. Older runners must also keep shared GitHub tokens
+// out of MCP bindings intended for a personal token.
+func (inv *RunnerInvocation) SetGitExecutionCredentials(credentials map[string]GitHTTPExecutionCredential) {
+	inv.GitHTTPCredentials = credentials
+	if !credentials["github.com"].ProjectShared {
+		return
+	}
+	usesPersonalGitHub := func(server MCPServerDefinition) bool { return server.AuthType == "github-token" }
+	inv.Assets.MCPServers = slices.DeleteFunc(slices.Clone(inv.Assets.MCPServers), usesPersonalGitHub)
+	inv.MCPCallServers = slices.DeleteFunc(slices.Clone(inv.MCPCallServers), usesPersonalGitHub)
 }
 
 // RunnerRepository describes the checkout a runner machine should create.
@@ -829,6 +861,7 @@ type RunnerInputFile struct {
 // RunnerTaskOutputs is what a runner reports about the task workspace after
 // an invocation or script.
 type RunnerTaskOutputs struct {
+	RecoveryState string `json:"recoveryState,omitempty"`
 	// Files maps a workspace-relative OutputFiles path to its content. Missing
 	// files and non-regular files are absent; oversized ones are in TooLarge.
 	Files      map[string]string       `json:"files,omitempty"`
@@ -841,6 +874,9 @@ type RunnerTaskOutputs struct {
 	// Recovered lists "path ← source" moves made for RecoverOutputs.
 	Recovered []string              `json:"recovered,omitempty"`
 	Facts     *RunnerWorkspaceFacts `json:"facts,omitempty"`
+	// RepositoryPreview is ready after the runner has verified the sites and
+	// written their index, or skipped when its checkouts contain no frontend.
+	RepositoryPreview string `json:"repositoryPreview,omitempty"`
 }
 
 // RunnerWorkspaceFacts are workspace properties the control plane used to

@@ -23,7 +23,11 @@ func GitPreparationFallbackPrompt(repositories []domain.RepositoryContext, failu
 		if base == "" {
 			base = r.DefaultBranch
 		}
-		fmt.Fprintf(&b, "- clone URL: %q; 目录: %q; 基线: %q; 工作分支: %q; 必须继续已有远端分支: %t\n", r.CloneURL, r.WorkspaceDir, base, r.WorkBranch, r.RequireExistingWorkBranch)
+		workspaceDir := r.WorkspaceDir
+		if strings.TrimSpace(workspaceDir) == "" {
+			workspaceDir = "."
+		}
+		fmt.Fprintf(&b, "- clone URL: %q; 目录: %q; 基线: %q; 工作分支: %q; 必须继续已有远端分支: %t\n", r.CloneURL, workspaceDir, base, r.WorkBranch, r.RequireExistingWorkBranch)
 		if r.CreateNewWorkBranch {
 			b.WriteString("  新建工作分支前须确认远端没有同名分支。若远端已存在同名分支或无法确认，以 fail 结束并报告原因。\n")
 		}
@@ -48,7 +52,7 @@ func VerifyGitPreparation(ctx context.Context, workspace string, repositories []
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return fmt.Errorf("repository %s: invalid checkout directory", r.Name)
 		}
-		top, err := gitwork.C(ctx, dir, "rev-parse", "--show-toplevel")
+		top, err := gitwork.C(ctx, dir, "-c", "safe.directory=*", "rev-parse", "--show-toplevel")
 		if err != nil {
 			return fmt.Errorf("repository %s: checkout is missing: %w", r.Name, err)
 		}
@@ -65,9 +69,9 @@ func VerifyGitPreparation(ctx context.Context, workspace string, repositories []
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return fmt.Errorf("repository %s: checkout escapes the workspace", r.Name)
 		}
-		origin, err := gitwork.C(ctx, dir, "config", "--local", "--get", "remote.origin.url")
+		origin, err := gitwork.C(ctx, dir, "-c", "safe.directory=*", "config", "--local", "--get", "remote.origin.url")
 		if err != nil || domain.URLHasCredentials(origin) || canonicalGitRemote(origin) != canonicalGitRemote(r.CloneURL) {
-			return fmt.Errorf("repository %s: origin differs from the frozen clone URL", r.Name)
+			return domain.WithRunRecovery(fmt.Errorf("repository %s: origin differs from the frozen clone URL", r.Name), domain.RunRecoveryRepositoryMismatch)
 		}
 		branch := r.WorkBranch
 		if branch == "" {
@@ -83,19 +87,19 @@ func VerifyGitPreparation(ctx context.Context, workspace string, repositories []
 		if base == "" {
 			base = r.DefaultBranch
 		}
-		baseTip, err := gitwork.C(ctx, dir, "rev-parse", "--verify", "refs/remotes/origin/"+base+"^{commit}")
+		baseTip, err := gitwork.C(ctx, dir, "-c", "safe.directory=*", "rev-parse", "--verify", "refs/remotes/origin/"+base+"^{commit}")
 		if err != nil {
 			return fmt.Errorf("repository %s: frozen remote base branch is missing: %w", r.Name, err)
 		}
 		if r.RequireExistingWorkBranch {
-			remoteTip, err := gitwork.C(ctx, dir, "rev-parse", "--verify", "refs/remotes/origin/"+branch+"^{commit}")
+			remoteTip, err := gitwork.C(ctx, dir, "-c", "safe.directory=*", "rev-parse", "--verify", "refs/remotes/origin/"+branch+"^{commit}")
 			if err != nil {
 				return fmt.Errorf("repository %s: required existing remote work branch is missing: %w", r.Name, err)
 			}
-			if _, err := gitwork.C(ctx, dir, "merge-base", "--is-ancestor", remoteTip, "HEAD"); err != nil {
+			if _, err := gitwork.C(ctx, dir, "-c", "safe.directory=*", "merge-base", "--is-ancestor", remoteTip, "HEAD"); err != nil {
 				return fmt.Errorf("repository %s: HEAD does not contain the required remote work branch origin/%s: %w", r.Name, branch, err)
 			}
-		} else if _, err := gitwork.C(ctx, dir, "merge-base", "--is-ancestor", baseTip, "HEAD"); err != nil {
+		} else if _, err := gitwork.C(ctx, dir, "-c", "safe.directory=*", "merge-base", "--is-ancestor", baseTip, "HEAD"); err != nil {
 			return fmt.Errorf("repository %s: HEAD does not contain the frozen remote base branch origin/%s: %w", r.Name, base, err)
 		}
 		if err := gitwork.RecordBaselineContext(ctx, dir, base); err != nil {

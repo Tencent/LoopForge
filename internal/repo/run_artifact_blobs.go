@@ -17,10 +17,11 @@ import (
 const artifactBlobChunkBytes = 4 << 20
 
 type runArtifactBlobRow struct {
-	RunID  string `gorm:"primaryKey;size:64"`
-	ID     string `gorm:"primaryKey;size:64"`
-	Size   int64
-	Digest string `gorm:"size:64"`
+	RunID     string `gorm:"primaryKey;size:64"`
+	ID        string `gorm:"primaryKey;size:64"`
+	Size      int64
+	Digest    string `gorm:"size:64"`
+	ObjectKey string `gorm:"size:128"`
 }
 
 func (runArtifactBlobRow) TableName() string { return "run_artifact_blobs" }
@@ -35,6 +36,13 @@ type runArtifactBlobChunk struct {
 func (runArtifactBlobChunk) TableName() string { return "run_artifact_blob_chunks" }
 
 func (r *RunsRepo) SaveArtifactBlob(ctx context.Context, runID, id string, source io.Reader) (domain.ArtifactBlob, error) {
+	if r.artifactObjects != nil {
+		return r.saveArtifactWithObjectStorage(ctx, runID, id, source)
+	}
+	return r.saveArtifactChunks(ctx, runID, id, source)
+}
+
+func (r *RunsRepo) saveArtifactChunks(ctx context.Context, runID, id string, source io.Reader) (domain.ArtifactBlob, error) {
 	var blob domain.ArtifactBlob
 	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
@@ -103,9 +111,17 @@ func (r *RunsRepo) ArtifactBlob(ctx context.Context, runID, id string) (domain.A
 }
 
 func (r *RunsRepo) OpenArtifactBlob(ctx context.Context, runID, id string) (domain.ArtifactBlob, io.ReadCloser, error) {
-	blob, err := r.ArtifactBlob(ctx, runID, id)
-	if err != nil {
-		return blob, nil, err
+	var row runArtifactBlobRow
+	if err := r.DB.WithContext(ctx).Where("run_id = ? AND id = ?", runID, id).Take(&row).Error; err != nil {
+		return row.blob(), nil, err
+	}
+	blob := row.blob()
+	if row.ObjectKey != "" {
+		if r.artifactObjects == nil {
+			return blob, nil, errors.New("artifact object storage is not configured")
+		}
+		body, err := r.artifactObjects.Open(ctx, row.ObjectKey, blob.Size)
+		return blob, body, err
 	}
 	rows, err := r.DB.WithContext(ctx).Model(&runArtifactBlobChunk{}).Select("data").
 		Where("run_id = ? AND blob_id = ?", runID, id).Order("sequence").Rows()
