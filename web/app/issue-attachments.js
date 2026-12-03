@@ -179,12 +179,22 @@ async function openReqAssetPreview(item) {
   const modal = ensureReqAssetPreviewModal();
   if (!reqAssetPreviewEscBound) {
     reqAssetPreviewEscBound = true;
+    // Capture phase: the global Esc handler in app.js runs on bubble and would
+    // otherwise close the composer/drawer and drop the draft before this fires.
     document.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && document.getElementById('reqAssetPreviewModal')?.classList.contains('open')) {
-        e.stopPropagation();
+      if (e.key !== 'Escape') return;
+      const preview = document.getElementById('reqAssetPreviewModal');
+      const composer = document.getElementById('reqHtmlProtoModal');
+      if (preview?.classList.contains('open')) {
+        e.stopImmediatePropagation();
+        e.preventDefault();
         closeReqAssetPreview();
+      } else if (composer?.classList.contains('open')) {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        composer.classList.remove('open');
       }
-    });
+    }, true);
   }
   const kind = item.kind || 'file';
   modal.querySelector('#reqAssetPreviewBadge').textContent = reqAttachmentBadgeText(item.name, kind);

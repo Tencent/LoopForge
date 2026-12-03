@@ -835,14 +835,19 @@ type dshStream struct{ failure, truncatedText string }
 
 func (d *dshStream) translate(s *ClaudeStream, raw map[string]any) []string {
 	kind := stringValue(raw["type"])
+	if kind == "thinking_delta" && (s.Finished() || s.SessionID == "" || stringValue(raw["sessionId"]) != s.SessionID || stringValue(raw["block"]) == "") {
+		return nil
+	}
 	var out []string
-	if d.truncatedText != "" && (kind == "thinking" || kind == "text" || kind == "tool_call" || kind == "tool_result") {
+	if d.truncatedText != "" && (kind == "thinking_delta" || kind == "thinking" || kind == "text" || kind == "tool_call" || kind == "tool_result") {
 		out = s.Text(d.truncatedText)
 		d.truncatedText = ""
 	}
 	switch kind {
 	case "session":
 		return append(out, s.Init(stringValue(raw["sessionId"]), "")...)
+	case "thinking_delta":
+		return append(out, s.Delta(stringValue(raw["block"]), "thinking", stringValue(raw["text"]))...)
 	case "thinking":
 		return append(out, s.Thinking(stringValue(raw["text"]))...)
 	case "text":

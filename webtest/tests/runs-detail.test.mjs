@@ -2,6 +2,42 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadApp, settle } from '../lib/load-app.mjs';
 
+test('a workflow card opens only its waiting runs and keeps delivered artifacts separate from retrospectives', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    const flow = state.data.workflows[0], other={...flow,id:'other-scope',name:'Other LOOP'};
+    state.data.workflows.push(other);
+    const now=new Date().toISOString();
+    const base={workflowId:flow.id,createdAt:now,updatedAt:now,executionContext:{projectId:state.projectFilter}};
+    state.data.runs=[
+      {...base,id:'scope-waiting',status:'waiting'},
+      {...base,id:'scope-running',status:'running'},
+      {...base,id:'other-waiting',workflowId:other.id,status:'waiting'}
+    ];
+    switchView('sops');
+  `);
+  const waiting = app.document.querySelector('#sopCatalog [data-sop="flow-1"] [data-sop-waiting]');
+  assert.match(waiting.textContent, /1待确认/);
+  assert.match(waiting.closest('article').textContent, /1执行中/);
+  waiting.click();
+  assert.equal(app.document.querySelector('#runWorkflowFilter').value, 'flow-1');
+  assert.equal(app.document.querySelector('[data-run-filter="waiting"]').getAttribute('aria-selected'), 'true');
+  assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id), ['scope-waiting']);
+  const html = app.evaluate(`nodeArtifactsHTML([
+    {id:'final',name:'Report',path:'report.md',attempt:2},
+    {id:'old',name:'Report',path:'report.md',attempt:1,stale:true},
+    {id:'retro',name:'loop-retro',path:'.agentflow/loop-retro-build.md',attempt:2},
+  ],{attempt:2,status:'succeeded'})`);
+  const artifacts=app.document.createElement('div');
+  artifacts.innerHTML=html;
+  assert.match(artifacts.querySelector('[data-artifact="final"]').textContent,/最终版/);
+  assert.equal(artifacts.querySelector('[data-artifact="old"]').closest('details').dataset.artifactGroup,'history');
+  assert.equal(artifacts.querySelector('[data-artifact="retro"]').closest('details').dataset.artifactGroup,'retrospectives');
+  assert.match(app.evaluate(`traceArtifactPreviewHTML({runId:'scope-waiting',category:'artifact',
+      name:'artifact.published',attributes:{artifactId:'final'}})`),/data-review-artifact="final"/);
+});
+
 test('run detail loads logs, telemetry, preview, workspace, evaluation, and child runs', async (t) => {
   const app = await loadApp();
   t.after(app.close);
@@ -9,6 +45,7 @@ test('run detail loads logs, telemetry, preview, workspace, evaluation, and chil
     ...app.evaluate('structuredClone(state.data.runs[0])'), status: 'succeeded',
     finishedAt: '2026-10-21T10:05:00Z', artifactCount: 1,
     usage: { totalTokens: 2400, inputTokens: 1600, outputTokens: 800, costUsd: 0.24 },
+    executionContext: {projectId:'project-1',clarificationInput:{status:'included',revision:'clarification-0123'}},
     workflowSnapshot: app.evaluate('structuredClone(state.data.workflows[0])'),
     nodes: {
       'node-1': { status: 'succeeded', attempt: 2, output: 'Implemented', startedAt: '2026-10-21T10:00:00Z',
@@ -60,6 +97,7 @@ test('run detail loads logs, telemetry, preview, workspace, evaluation, and chil
     await settle(2);
   }
   assert.match(app.document.querySelector('#runsView').textContent, /Implemented|Strong result|Report|2400|2\.4k/i);
+  assert.match(app.document.querySelector('.run-clarification-evidence').textContent,/本次运行已携带澄清结论.*clarification-0123/s);
 });
 
 for (const entry of ['showRunDetail', 'applyRunPayload']) {
@@ -256,6 +294,35 @@ test('run filtering, paging, status actions, and list/detail transitions remain 
   assert.match(app.document.querySelector('#runsView').textContent, /共 28 条|运行记录/);
 });
 
+test('run search counts respect the keyword while project totals stay cumulative', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    const project=state.data.projects[0].id, flow=state.data.workflows[0].id;
+    const template={workflowId:flow,executionContext:{projectId:project},input:'验收',createdAt:new Date().toISOString()};
+    state.projectFilter=project;
+    state.data.runs=[
+      {...template,id:'pending-review',status:'waiting',usage:{totalTokens:12}},
+      {...template,id:'ready',input:'安排发布',status:'succeeded',usage:{totalTokens:30}},
+    ];
+    state.runFilter='waiting';
+    state.runWorkflowFilter=flow;
+    state.runQuery='发布';
+    document.querySelector('#runSearch').value='发布';
+    renderRuns();
+  `);
+  const total = app.document.querySelector('#runOverview').textContent;
+  assert.match(total, /本项目累计.*Token42/);
+  assert.match(app.document.querySelector('#runFilterScope').textContent, /当前搜索结果/);
+  assert.equal(app.document.querySelector('[data-run-filter="waiting"] .sliding-tab-count').textContent, '0');
+  app.document.querySelector('#clearRunSearch').click();
+  assert.equal(app.document.querySelector('#runSearch').value, '');
+  assert.equal(app.evaluate('state.runFilter'), 'waiting');
+  assert.equal(app.evaluate('state.runWorkflowFilter === state.data.workflows[0].id'), true);
+  assert.equal(app.document.querySelector('[data-run-filter="waiting"] .sliding-tab-count').textContent, '1');
+  assert.equal(app.document.querySelector('#runOverview').textContent, total);
+});
+
 test('conversation workspaces stay out of LOOP run lists and counts but keep their requirement', async (t) => {
   const app = await loadApp();
   t.after(app.close);
@@ -290,8 +357,65 @@ test('conversation workspaces stay out of LOOP run lists and counts but keep the
   assert.ok(out.row.includes('对话工作区'), JSON.stringify(out.row));
   assert.equal(out.palette, 1);
   // A direct link from the conversation still opens the workspace detail.
-  const detail = app.evaluate(`showRunDetail('ws-review');document.querySelector('#runDetail')?.textContent||''`);
-  assert.match(detail, /对话工作区/);
+  app.router.get('/api/runs/ws-review', app.evaluate("structuredClone(state.data.runs.find(r=>r.id==='ws-review'))"));
+  app.evaluate(`showRunDetail('ws-review')`);
+  await settle(8);
+  assert.match(app.document.querySelector('#runDetail').textContent, /对话工作区/);
+});
+
+test('run detail waits for an authoritative response and reacts to a failure while sibling work changes', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const workflow = app.evaluate('structuredClone(state.data.workflows[0])');
+  const run = {id:'run-loading',workflowId:workflow.id,workflowSnapshot:workflow,
+    revision:3,status:'running',createdAt:new Date().toISOString(),executionContext:{projectId:'project-1'},
+    nodes:{'node-1':{status:'failed',error:'exit 1'},'node-2':{status:'succeeded',attempt:1}}};
+  let release;
+  app.router.get('/api/runs/run-loading',()=>new Promise(resolve=>{release=resolve}));
+  app.evaluate(`state.data.runs=[${JSON.stringify({...run,revision:2,nodes:{},workflowSnapshot:{id:workflow.id,name:workflow.name}})}];
+    switchView('runs');showRunDetail('run-loading');`);
+  const host = app.document.querySelector('#runDetail');
+  assert.match(host.querySelector('[role="status"]').textContent,/正在读取运行详情/);
+  assert.equal(host.querySelector('.run-detail-header'),null);
+  release(run);
+  await settle(8);
+  assert.match(host.querySelector('.run-header-main .status').textContent,/节点失败，正在收尾/);
+  assert.equal(host.querySelector('[data-pause-run],[data-cancel-run]'),null);
+  assert.match(host.querySelector('[data-run-node="node-2"]').textContent,/执行完成/);
+  assert.ok(host.querySelector('[data-run-node="node-2"] .run-step-done'));
+  app.evaluate(`applyRunPayload(${JSON.stringify({...run,revision:4,nodes:{...run.nodes,'node-2':{status:'running',attempt:2}}})})`);
+  assert.match(host.querySelector('.run-header-main .status').textContent,/运行中 · 有节点失败/);
+  assert.ok(host.querySelector('[data-pause-run]'));
+  assert.ok(host.querySelector('[data-cancel-run]'));
+});
+
+test('a failed script override requires opening advanced recovery and confirming the exact attempt', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const workflow=app.evaluate('structuredClone(state.data.workflows[0])');
+  workflow.nodes[0].type='script';
+  const run={id:'run-script-recovery',workflowId:workflow.id,workflowSnapshot:workflow,status:'failed',createdAt:new Date().toISOString(),
+    nodes:{'node-1':{status:'failed',error:'exit status 1',attempt:3,reworkCount:1}}};
+  app.router.get('/api/runs/run-script-recovery',run);
+  app.router.post('/api/runs/run-script-recovery/pass',{ok:true});
+  app.evaluate(`switchView('runs');showRunDetail('run-script-recovery');
+    var overrideConfirmed=false,overrideDialog=null;
+    afConfirm=async options=>{overrideDialog=options;return overrideConfirmed}`);
+  await settle(8);
+  const host=app.document.querySelector('#runDetail');
+  assert.equal(host.querySelector('.run-detail-header [data-pass-node], [data-approve]'),null);
+  const advance=host.querySelector('.run-advanced-recovery');
+  assert.equal(advance.open,false);
+  advance.open=true;
+  const pass=advance.querySelector('[data-pass-node]');
+  await pass.onclick();
+  assert.equal(app.router.calls.some(c=>c.path==='/api/runs/run-script-recovery/pass'),false);
+  assert.equal(app.evaluate('overrideDialog.isDanger'),true);
+  app.evaluate('overrideConfirmed=true');
+  await pass.onclick();
+  const call=app.router.calls.find(c=>c.path==='/api/runs/run-script-recovery/pass');
+  assert.equal(call.body.nodeId,'node-1');
+  assert.deepEqual(call.body.expected,{status:'failed',attempt:3,reworkCount:1});
 });
 
 test('run detail topology shows each stage time window beside its stage label', async (t) => {

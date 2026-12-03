@@ -31,6 +31,7 @@ func TestConversationWorkspaceStartupRecovery(t *testing.T) {
 		{name: "CLI install timeout in saved workspace", startError: "准备 codebuddy 原生CLI失败：context deadline exceeded", errorCode: domain.WorkspaceErrorConversationSetup},
 		{name: "runner upgrade required", runnerVersion: domain.RunnerVersionConversationWorkspace, wantFailure: "EXECUTION_MACHINE_UPDATE_REQUIRED"},
 		{name: "shared runner process setup failure", startError: "原生工具审批需要 Python3", errorCode: domain.WorkspaceErrorConversationProcess, wantFailure: "GENERATION_FAILED"},
+		{name: "runner without the conversation CLI", startError: "执行机器未安装 CLI opencode", errorCode: domain.WorkspaceErrorConversationProcess, wantFailure: "EXECUTION_MACHINE_CLI_MISSING"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, user, target, workspaceID := workspaceStartupFixture(t, tc.runnerVersion)

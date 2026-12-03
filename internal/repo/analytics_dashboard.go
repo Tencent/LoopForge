@@ -62,6 +62,11 @@ func (r *AnalyticsRepo) analyticsDashboard(filter domain.AnalyticsFilter, runs [
 		date := bucket(run.CreatedAt)
 		point(date).SOPRuns++
 		switch run.Status {
+		case "waiting":
+			if analyticsWaitsForApproval(run) {
+				d.AwaitingApprovalRuns++
+				point(date).AwaitingApprovalRuns++
+			}
 		case "succeeded":
 			d.SucceededRuns++
 			point(date).SucceededRuns++
@@ -70,6 +75,8 @@ func (r *AnalyticsRepo) analyticsDashboard(filter domain.AnalyticsFilter, runs [
 			point(date).FailedRuns++
 		}
 		if run.Status == "succeeded" || run.Status == "failed" || run.Status == "cancelled" {
+			d.Performance.FinishedRuns++
+			point(date).Performance.FinishedRuns++
 			if elapsed := runExecutionDuration(run); elapsed > 0 {
 				durations = append(durations, elapsed)
 				periodDurations[date] = append(periodDurations[date], elapsed)
@@ -100,6 +107,15 @@ func (r *AnalyticsRepo) analyticsDashboard(filter domain.AnalyticsFilter, runs [
 		point(date).Performance.ToolCallsFailed += signal.toolFailed
 		if signal.interventions > 0 {
 			affected[root.ID] = true
+		}
+		for duty, counts := range signal.byDuty {
+			if d.HumanDecisionsByDuty == nil {
+				d.HumanDecisionsByDuty = map[string]domain.AnalyticsHumanCounts{}
+			}
+			total := d.HumanDecisionsByDuty[duty]
+			total.Approvals += counts.Approvals
+			total.Rejections += counts.Rejections
+			d.HumanDecisionsByDuty[duty] = total
 		}
 		for nodeID, counts := range signal.byNode {
 			key := run.WorkflowID + "/" + nodeID

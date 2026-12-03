@@ -202,6 +202,12 @@ function assertFooterLayout(step){
   assert.equal(requests[0].body.cloneUrl,"https://git.example.com/example/api-service.git");
   W().repo.url="https://git.example.com/example/api-service";
   assert.equal(await ctx.projectWizardAddRepo(),false,"duplicate repository");
+  assert.match(html(),/仓库 git\.example\.com\/example\/api-service 已经绑定到这个项目/);
+  // A GitHub duplicate names the repository as the user typed it, not the stored github: key.
+  W().repo.url="https://github.com/example/web-console";
+  assert.equal(await ctx.projectWizardAddRepo(),false,"duplicate GitHub repository");
+  assert.match(html(),/仓库 github\.com\/example\/web-console 已经绑定到这个项目/);
+  assert.doesNotMatch(html(),/github:example/);
   W().repo.url="";
   requests.length=0;
   await ctx.projectWizardNext();

@@ -32,6 +32,7 @@ type SharedScheduleVersion struct {
 	Model             string                `json:"model"`
 	Cron              string                `json:"cron"`
 	IntervalSec       int                   `json:"intervalSec"`
+	TimeoutMinutes    int                   `json:"timeoutMinutes,omitempty"`
 	Parameters        []ScheduleParameter   `json:"parameters"`
 	ChangeNote        string                `json:"changeNote"`
 	CreatedAt         time.Time             `json:"createdAt"`

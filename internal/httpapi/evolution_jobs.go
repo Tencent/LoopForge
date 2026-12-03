@@ -388,7 +388,7 @@ func (h *evolutionHandlers) proposalPreferences(p domain.EvoProposal) []string {
 
 // resolveRefineActor re-authorizes the original initiator (or SOP policy owner)
 // and resolves model credentials before launching an automatic reflection round.
-func (h *evolutionHandlers) resolveRefineActor(p domain.EvoProposal) (domain.User, bool) {
+func (h *evolutionHandlers) resolveRefineActor(p domain.EvoProposal) (domain.User, string, bool) {
 	var wf domain.WorkflowDefinition
 	if strings.TrimSpace(p.WorkflowID) != "" {
 		if loaded, ok := h.repo.Workflow(p.WorkflowID); ok {
@@ -398,25 +398,24 @@ func (h *evolutionHandlers) resolveRefineActor(p domain.EvoProposal) (domain.Use
 	if p.CreatedBy > 0 {
 		user, ok := h.repo.User(p.CreatedBy)
 		if !ok {
-			return domain.User{}, false
+			return domain.User{}, "", false
 		}
 		isAdmin := strings.TrimSpace(user.LoginName) != "" && h.repo.IsPlatformAdmin(strings.TrimSpace(user.LoginName))
 		if !isAdmin && !h.projectMemberWrites(p.ProjectID, user.ID) {
-			return domain.User{}, false
+			return domain.User{}, "", false
 		}
-		resolvedUser, _, credOK := h.applySOPModelCredentials(context.Background(), user, p.Model, wf, evoAutoAllowSharedKey())
-		if !credOK {
-			return domain.User{}, false
-		}
-		return resolvedUser, true
+		allowShared := p.WorkflowID != "" && evoAutoAllowSharedKey()
+		actor, model, err := h.sopModelCredentials(user, p.Model, wf, allowShared)
+		return actor, model, err == nil
 	}
 	if strings.TrimSpace(p.WorkflowID) != "" {
 		pol := h.repo.EvoSOPPolicy(p.ProjectID, p.WorkflowID)
-		if u, _, ok := h.resolveSOPActorUser(pol, wf); ok {
-			return u, true
+		if p.Model != "" {
+			pol.Model = p.Model
 		}
+		return h.resolveSOPActorUser(pol, wf)
 	}
-	return domain.User{}, false
+	return domain.User{}, "", false
 }
 
 // refineProposalJob runs one bounded reflection-and-refinement iteration after
@@ -944,7 +943,8 @@ func (h *evolutionHandlers) sweepProposal(p domain.EvoProposal, now time.Time) d
 			if budget := h.projectBudgetStatus(p.ProjectID, now); budget.Exceeded {
 				p.Status = domain.EvoProposalFailed
 				p.Error = summary.Verdict + "（" + budget.Reason + "，已跳过自动反思修正）"
-			} else if actor, ok := h.resolveRefineActor(p); ok {
+			} else if actor, model, ok := h.resolveRefineActor(p); ok {
+				p.Model = model
 				p.RefineHistory = append(p.RefineHistory, domain.EvoRefineAttempt{
 					Round:            p.RefineRound + 1,
 					Title:            p.Title,
@@ -996,9 +996,9 @@ func (h *evolutionHandlers) sweepProposal(p domain.EvoProposal, now time.Time) d
 			}
 		}
 		if shouldSemanticJudge {
-			if actor, ok := h.resolveRefineActor(p); ok {
+			if actor, model, ok := h.resolveRefineActor(p); ok {
 				replaysCopy := append([]domain.EvoReplay(nil), replays...)
-				go h.attachSemanticJudge(p.ID, replaysCopy, actor)
+				go h.attachSemanticJudge(p.ID, replaysCopy, actor, model)
 			}
 		}
 	}
