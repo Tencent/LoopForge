@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {createHash,randomBytes} from 'node:crypto';
 import {spawn,spawnSync,execFileSync} from 'node:child_process';
-import {buildObservationBarrierScript,parseObservationBarrierScript,registerObservationWorkflow,assertObservationGate} from '../lib/uec-observation-barrier.mjs';
+import * as observation from '../lib/uec-observation-barrier.mjs';
+const {buildObservationBarrierScript,parseObservationBarrierScript,registerObservationWorkflow,assertObservationGate}=observation;
 import {buildTddSnapshotScript,buildTddCollectScript} from '../lib/uec-tdd-terminal-scripts.mjs';
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const nonce=()=>randomBytes(16).toString('hex');
@@ -113,6 +114,38 @@ test('exact cleanup may await only its legitimate first claim; terminal cleanup 
   assert.throws(()=>gate(proof,[row,invalid]),e=>e.code!=='UEC_OBSERVATION_CLEANUP_PENDING');
  assert.throws(()=>gate(proof,[{...row,maxAttempts:2},cleanup]));
 });
+// Test-only deterministic clock. The failure motivating this test is actual
+// R76 isolation remaining idle for 12.513s with no cleanup row, before the
+// previous 10s driver deadline. Engine reconciliation is every 20s.
+const clock=()=>{let ms=0;return {now:()=>ms,sleep:async n=>{ms+=n;}}};
+test('full and official driver-only preflight are explicit, mutually exclusive, and fail closed on invalid flags',()=>{
+ const mode=observation.selectTddObservationMode;
+ assert.equal(mode(undefined,undefined),'disabled');assert.equal(mode('0','0'),'disabled');
+ assert.equal(mode('1','0'),'full');assert.equal(mode('0','1'),'preflight');
+ assert.equal(mode('1',undefined),'full');assert.equal(mode(undefined,'1'),'preflight');
+ for(const flags of [['1','1'],['true','0'],['0','yes'],['2',undefined],[undefined,'2']])assert.throws(()=>mode(...flags));
+});
+test('driver gate waits past a 20s Engine sweep for the same first-attempt cleanup without weakening validation',async()=>{
+ const c=clock();let calls=0;
+ const passed=await observation.waitForObservationGate(()=>{calls++;return gate(proof,c.now()<21000?[row]:[row,cleanup]);},c);
+ assert.equal(passed,true);assert.equal(c.now(),21000);assert.ok(calls>1);
+});
+test('only typed cleanup pending is polled; sticky, failed, retry or malformed results fail immediately',async()=>{
+ for(const check of [()=>gate({...proof,dockerObservationErrors:1},[row]),()=>gate(proof,[row,{...cleanup,status:'failed',exitCode:1}]),()=>gate(proof,[row,{...cleanup,attempt:2}]),()=>null,()=>{throw new Error('private provider payload');}]){
+  const c=clock();let calls=0;
+  await assert.rejects(async()=>observation.waitForObservationGate(()=>{calls++;return check()},c));
+  assert.equal(calls,1);assert.equal(c.now(),0);
+ }
+});
+test('driver cleanup wait is finite and emits only allowlisted diagnostic category',async()=>{
+ const c=clock();let calls=0;
+ await assert.rejects(async()=>observation.waitForObservationGate(()=>{calls++;return gate(proof,[row])},c),e=>e.code==='UEC_OBSERVATION_CLEANUP_TIMEOUT'&&observation.observationFailureKind(e)==='cleanup-timeout');
+ assert.equal(c.now(),45000);assert.ok(calls<=226);
+ assert.equal(observation.observationFailureKind(new Error('secret/API error body')),'unexpected');
+ let rejected;try{gate({...proof,dockerObservationErrors:1})}catch(e){rejected=e}
+ assert.equal(observation.observationFailureKind(rejected),'gate-rejected');
+});
+
 test('exported actual snapshot and collect builders retain exact fixture and artifact behavior',t=>{
  const d=makeTmp(t),repo=path.join(d,'repo');fs.mkdirSync(repo);fs.mkdirSync(path.join(repo,'src'));fs.mkdirSync(path.join(repo,'test'));
  fs.writeFileSync(path.join(repo,'src/service.mjs'),'export const n=1;\n');fs.writeFileSync(path.join(repo,'test/smoke.test.mjs'),'// smoke\n');
