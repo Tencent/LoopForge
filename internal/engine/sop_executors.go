@@ -463,8 +463,11 @@ func (e *Engine) resolveDeferredSOPExecutor(run domain.Run, node domain.Workflow
 		// executor changes nothing.
 		return run, nil
 	case defaults.Executor != "":
-		// Nothing to fill: the plan already names the current default.
-		return run, nil
+		// The plan names the current default without a model. OpenCode and
+		// ZCode refuse to start like that, so the node gets the model a
+		// manual start on the same executor picks; a model the plan already
+		// carries stays in fillModel below.
+		break
 	}
 	selected := access.defaults()
 	if selected.Executor == "" {
