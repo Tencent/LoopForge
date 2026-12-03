@@ -1229,7 +1229,11 @@ function updateCredentialEditorDirty(form){
   const baseChanged=baseUrl&&baseUrl.value.trim()!==baseUrl.defaultValue;
   const authMode=form.querySelector('select[name="authMode"]');
   const authChanged=authMode&&authMode.value!==form.dataset.originalAuthMode;
-  if(save&&!save.dataset.busy)save.disabled=!secret&&!baseChanged&&!authChanged&&!form.dataset.legacy&&!(extra&&extra.value.trim()!==(form.dataset.original||''))&&!(protocol&&protocol.value!==(form.dataset.originalProtocol||''))&&!credentialCatalogDirty(form.querySelector('[data-credential-catalog]'));
+  // A connection's name is an edit on its own, so renaming alone has to enable
+  // the save button; the other fields only cover the credential behind it.
+  const name=form.querySelector('[name="connectionName"]');
+  const nameChanged=name&&name.value.trim()!==name.defaultValue.trim();
+  if(save&&!save.dataset.busy)save.disabled=!secret&&!baseChanged&&!nameChanged&&!authChanged&&!form.dataset.legacy&&!(extra&&extra.value.trim()!==(form.dataset.original||''))&&!(protocol&&protocol.value!==(form.dataset.originalProtocol||''))&&!credentialCatalogDirty(form.querySelector('[data-credential-catalog]'));
 }
 function setCredentialHint(scope,name,text,tone=''){
   const hint=scope.querySelector(`[data-credential-hint="${name}"]`),box=scope.querySelector(`[name="${name}"]`)?.closest('.credential-input');
@@ -1395,7 +1399,12 @@ function credentialRowAction(action,row,button){
     if(kind?.agentCli){
       const choice=credentialConnectionChoice(kind,credentialUser()),name=choice.conn?.name||choice.conn?.id;
       const pane=row.querySelector('[data-credential-pane="confirm"] div');
-      if(pane&&name&&choice.list.length)pane.textContent=lfT(`删除连接「${name}」？正在用它跑的机器会先被拦下，角色和会话里引用它的模型需要另行修改。`,`Delete connection "${name}"? Machines running it are refused first; roles and sessions that reference it need editing separately.`);
+      if(pane&&name&&choice.list.length){
+        // The last connection is the whole credential: say so before removing it.
+        pane.textContent=choice.list.length===1
+          ?lfT(`删除连接「${name}」？这是 ${kind.name} 唯一的连接，删除后它的 API Key 与模型目录会一起移除。`,`Delete connection "${name}"? It is the only connection for ${kind.name}, so its API Key and model catalog are removed with it.`)
+          :lfT(`删除连接「${name}」？正在用它跑的机器会先被拦下，角色和会话里引用它的模型需要另行修改。`,`Delete connection "${name}"? Machines running it are refused first; roles and sessions that reference it need editing separately.`);
+      }
     }
     return showCredentialPane(row,'confirm');
   }

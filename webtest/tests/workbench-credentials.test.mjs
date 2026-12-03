@@ -359,3 +359,41 @@ test('Git token verification rejects invalid tokens before save and accepts vali
   assert.equal(invalid.saved, false);
   assert.equal(valid.saved, true);
 });
+
+test('renaming one connection is an edit on its own and keeps the other connection', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    state.data.users[0].id=1;
+    state.currentUser={...state.data.users[0],id:1,isGuest:false,
+      agentCliConnections:{dsh:[
+        {id:'dsh-1',name:'api.deepseek.com',default:true,apiKeyConfigured:true,protocol:'chat',models:[{id:'deepseek-v4-pro'}]},
+        {id:'dsh-2',name:'备份 Key',apiKeyConfigured:true,protocol:'chat',models:[]}
+      ]},
+      agentCliCredentials:{dsh:{apiKeyConfigured:true,protocol:'chat',models:[]}}};
+    state.data.users[0]=state.currentUser;
+  `);
+  app.router.put('/api/users/1/credentials', ({ body }) => ({ id: 1, ...body }));
+  app.evaluate(`renderPersonalSettings();toggleCredentialRow('agentCli.dsh',true)`);
+  await settle();
+  const row = app.document.querySelector('[data-credential-row="agentCli.dsh"]');
+  const save = row.querySelector('[data-credential-act="save"]');
+  assert.equal(save.disabled, true, 'opening a stored connection is not a change');
+  row.querySelector('[data-credential-connection="dsh-2"]').click();
+  await settle(4);
+  const second = app.document.querySelector('[data-credential-row="agentCli.dsh"]');
+  const name = second.querySelector('[name="connectionName"]');
+  assert.equal(name.value, '备份 Key');
+  name.value = '备份 Key 改名';
+  name.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  const saveSecond = second.querySelector('[data-credential-act="save"]');
+  assert.equal(saveSecond.disabled, false, 'a renamed connection can be saved without retyping the key');
+  saveSecond.click();
+  await settle();
+  const body = app.router.calls.find((call) => call.method === 'PUT').body;
+  assert.deepEqual(body.agentCliConnections.dsh.map((entry) => [entry.id, entry.name]), [
+    ['dsh-1', 'api.deepseek.com'],
+    ['dsh-2', '备份 Key 改名'],
+  ]);
+  assert.equal('apiKey' in body.agentCliConnections.dsh[1], false, 'the stored key is not resent or cleared');
+});
