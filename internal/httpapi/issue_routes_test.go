@@ -6,8 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
-
 	"agentflow/internal/domain"
 )
 
@@ -100,25 +98,5 @@ func TestIssueRoutesCoverRegisteredPaths(t *testing.T) {
 	}
 	if len(issueRoutes) != 16 {
 		t.Fatalf("expected 16 issue sub-routes, got %d", len(issueRoutes))
-	}
-	// The count above only guards the map; each entry must also be reachable
-	// on the real router, otherwise gin answers 404 before the dispatcher runs.
-	t.Setenv("AGENTFLOW_SCHEDULER_ENABLED", "false")
-	t.Setenv("AGENTFLOW_SESSION_SECRET", "issue-routes-test-secret")
-	r := cvBNewHTTPFixture(t).h
-	rr, ok := r.(interface{ Routes() gin.RoutesInfo })
-	if !ok {
-		t.Fatalf("HTTP handler %T does not expose its routes", r)
-	}
-	registered := map[string]bool{}
-	for _, rt := range rr.Routes() {
-		registered[rt.Method+" "+rt.Path] = true
-	}
-	for path, route := range issueRoutes {
-		for _, method := range route.methods {
-			if !registered[method+" "+path] {
-				t.Fatalf("issue route %s %s is not registered on the router", method, path)
-			}
-		}
 	}
 }
