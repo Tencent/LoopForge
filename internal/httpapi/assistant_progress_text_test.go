@@ -225,9 +225,9 @@ if [ -f '` + counter + `' ]; then read -r n < '` + counter + `'; fi
 n=$((n + 1))
 echo "$n" > '` + counter + `'
 if [ "$n" -gt 1 ]; then
-cat <<'JSON'
+cat <<JSON
 {"type":"assistant","message":{"content":[{"type":"text","text":"项目里有四个 LOOP，均在正常运行。"}]}}
-{"type":"result","result":"项目里有四个 LOOP，均在正常运行。"}
+{"type":"result","result":"项目里有四个 LOOP，均在正常运行。","session_id":"session-%[2]d"}
 JSON
 exit 0
 fi
@@ -362,6 +362,37 @@ func TestAssistantProgressOnlyRequiresPlanLines(t *testing.T) {
 		{"我先看一下仓库。\n目标：把登录修好。", true},
 		{"我先跑测试。\n测试都通过，可以合并。", false},
 		{"我先跑测试。\n单测都通过。", false},
+		// A step whose clause reads like a plan but reports a result is the
+		// answer: verdicts, outcomes without a word list, and a second line
+		// that reports the outcome of the step above it.
+		{"我先看一下。\n然后确认是端口冲突。", false},
+		{"我先看一下。\n再跑一遍也报错。", false},
+		{"我先看一下。\n然后定位到超时配置太短。", false},
+		{"我先看一下。\n然后全绿。", false},
+		{"我先看一下。\n重跑失败的测试。\n还是红。", false},
+		{"我先看一下。\n重跑失败的测试，再跑一遍也报错。", false},
+		{"我先看一下。\n重跑失败的测试，再跑一遍超时。", false},
+		{"我先看一下。\n重跑失败的测试，然后全绿。", false},
+		// The rest of crispinhu27's 2026-11-30T16:02Z table (r4741834293).
+		{"我先看一下。\n重跑失败的用例，然后检查出是依赖版本不对。", false},
+		{"我先看一下。\n重跑失败的用例，再检查一遍全部正常。", false},
+		{"我先看一下。\n重跑失败的测试，然后定位原因为端口冲突。", false},
+		{"我先看一下。\n重跑失败的测试，然后排查原因：端口冲突。", false},
+		{"我先看一下。\n重跑失败的测试，再查看日志：端口冲突。", false},
+		{"我先看一下。\n重跑失败的测试，然后检查日志没有异常。", false},
+		{"我先看一下。\n重跑失败的测试，然后检查端口已释放。", false},
+		{"我先看一下。\n重跑失败的测试，然后全绿。", false},
+		{"我先看一下。\n重跑失败的测试，然后报错消失。", false},
+		{"我先看一下。\n重跑失败的测试，再跑结果相同。", false},
+		// A second line that reports the outcome of the step above it.
+		{"我先看一下。\n重跑失败的测试，再查看日志。\n端口被占用。", false},
+		{"我先看一下。\n重跑失败的测试。\n然后查看日志。\n还是红。", false},
+		// The steps themselves still plan work.
+		{"我先看一下。\n再确认一下配置。", true},
+		{"我先看一下。\n然后检查端口。", true},
+		{"我先看一下。\n然后查看日志中是否有异常。", true},
+		{"我先看一下。\n然后对比修复前后的日志。", true},
+		{"我先确认环境。\n然后检查端口。", true},
 		// The verdict's subject is not a check intent of its own.
 		{"我先看一下仓库。\n检查通过，工作区干净。", false},
 		{"我先看一下仓库。\n校验通过。", false},

@@ -1195,8 +1195,145 @@ func assistantProgressOnly(message string, messages []assistantMessage) bool {
 		if !assistantProgressSentence(line) && !assistantPlanStep(line) && !assistantPlanProse(line) {
 			return false
 		}
+		if assistantPlanStepReportsOutcome(line) {
+			return false
+		}
 	}
 	return opened
+}
+
+// assistantStepActionVerbs are the actions a plan step is made of. A step
+// that reports its result puts it after the action ("定位到超时配置太短",
+// "排查出依赖版本不对"), so the longer verbs come first.
+var assistantStepActionVerbs = []string{"排查", "定位", "确认", "验证", "检查", "核对", "对比", "查看", "看", "查", "跑", "运行", "执行", "测试", "修改", "修复", "实现", "整理", "汇总", "分析", "复现", "梳理"}
+
+// A word after the action reports how the step ended, as in "定位到超时配置太短",
+// "排查出依赖版本不对" or "检查下来没问题".
+var assistantStepOutcomeSuffix = regexp.MustCompile(`^(?:到|出|下来)(?:是|为)?[^，,。.；;！!]{1,12}[。.！!]?$`)
+
+// A step that found the answer to its question names it: "排查出依赖版本不对".
+var assistantStepFoundAnswer = regexp.MustCompile(`^[^，,。.；;！!]{1,10}(?:不对|不一致|冲突|不可用)[。.！!]?$`)
+
+// A word in a step that states a result rather than planning the work:
+// "检查日志没有异常" reports it; in front of the action ("再看看有没有异常")
+// it modifies it and stays a plan.
+const (
+	assistantStepOutcomeNoWord    = "没有"
+	assistantStepOutcomeCauseWord = "原因"
+)
+
+// 已 states a result after the action ("确认端口已释放"), but in front of the
+// action it modifies it ("再确认已有的测试用例" plans a check).
+func assistantStepReportsAlreadyDone(clause string) bool {
+	i := strings.Index(clause, "已")
+	if i < 0 {
+		return false
+	}
+	for _, verb := range assistantStepActionVerbs {
+		if j := strings.Index(clause, verb); j >= 0 && j < i {
+			return true
+		}
+	}
+	return false
+}
+
+// A state the step ends in rather than an action to take: "然后全绿",
+// "然后报错消失".
+var assistantStepStateVerb = regexp.MustCompile(`(?:全绿|变绿|报错消失|消失|恢复正常)[。.！!]?$`)
+
+// The result of running the step written without a verb: "再跑一遍也报错",
+// "再跑一遍超时".
+var assistantStepReportMark = []string{"报错", "报红", "超时", "卡住"}
+
+// A step that names the cause ("是端口冲突", "是依赖版本不对") reports it.
+var assistantStepCauseSubject = []string{"端口冲突", "依赖", "超时"}
+
+func assistantStepReportsOutcome(clause string) bool {
+	clause = strings.TrimRight(clause, "。.！!；;")
+	if assistantStepStateVerb.MatchString(clause) || assistantStepReportsAlreadyDone(clause) ||
+		containsAny(clause, assistantStepReportMark) || strings.Contains(clause, assistantStepOutcomeCauseWord) ||
+		assistantStepClauseStatesOutcome(clause) {
+		return true
+	}
+	if i := strings.Index(clause, "是"); i >= 0 && i+len("是") < len(clause) {
+		for _, subject := range assistantStepCauseSubject {
+			if strings.HasPrefix(clause[i+len("是"):], subject) {
+				return true
+			}
+		}
+	}
+	if i := strings.Index(clause, assistantStepOutcomeNoWord); i >= 0 {
+		// 没有 before the action modifies it ("再看看有没有异常").
+		for _, verb := range assistantStepActionVerbs {
+			if j := strings.Index(clause, verb); j >= 0 && j < i {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// A clause after a comma that names a state instead of an action reports how
+// the step before it ended: "结果全部正常", "端口被占用".
+var assistantStepClauseState = []string{"全部正常", "都正常", "都通", "全通", "被占用", "占用了", "又挂了", "挂了"}
+
+func assistantStepClauseStatesOutcome(clause string) bool {
+	return containsAny(clause, assistantStepClauseState)
+}
+
+func containsAny(text string, words []string) bool {
+	for _, word := range words {
+		if strings.Contains(text, word) {
+			return true
+		}
+	}
+	return false
+}
+
+// assistantPlanStepReportsOutcome reports whether a step line ("然后…",
+// "再…", a list item) states how the work it names ended instead of planning
+// it. "重跑失败的测试，再跑一遍也报错。" reports the result of the rerun and
+// must be delivered as the answer.
+func assistantPlanStepReportsOutcome(line string) bool {
+	line = strings.TrimSpace(line)
+	rest, ok := cutAssistantListMarker(line)
+	if !ok {
+		for _, prefix := range []string{"然后", "接着", "随后", "之后", "再"} {
+			if r, found := strings.CutPrefix(line, prefix); found {
+				rest, ok = r, true
+				break
+			}
+		}
+	}
+	if !ok || rest == "" {
+		return false
+	}
+	for _, clause := range strings.Split(rest, "，") {
+		clause = strings.TrimSpace(clause)
+		if clause == "" {
+			continue
+		}
+		if assistantStepReportsOutcome(clause) || assistantStepClauseStatesOutcome(clause) {
+			return true
+		}
+		if !assistantNamesActionFrom(clause, assistantStepActionVerbs) {
+			continue
+		}
+		for _, verb := range assistantStepActionVerbs {
+			i := strings.Index(clause, verb)
+			if i < 0 {
+				continue
+			}
+			// "定位到超时配置太短", "验证下来是端口冲突": the action found its
+			// answer.
+			if after := clause[i+len(verb):]; assistantStepOutcomeSuffix.MatchString(after) {
+				return true
+			}
+			break
+		}
+	}
+	return false
 }
 
 // assistantProgressSentence reports whether a line announces what the model
@@ -1401,7 +1538,11 @@ func assistantPlanResultStart(line string, counts bool) int {
 
 // assistantPlanNamesAction reports whether text names a step to take.
 func assistantPlanNamesAction(text string) bool {
-	for _, verb := range assistantPlanVerb {
+	return assistantNamesActionFrom(text, assistantPlanVerb)
+}
+
+func assistantNamesActionFrom(text string, verbs []string) bool {
+	for _, verb := range verbs {
 		if strings.Contains(text, verb) {
 			return true
 		}
