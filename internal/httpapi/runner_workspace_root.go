@@ -44,13 +44,11 @@ func (h *runnersHandlers) runnerWorkspaceRoot(c *gin.Context) {
 		WorkspaceRootOwnerID: user.ID,
 	}
 	if c.Request.Method == http.MethodPut {
-		var input struct {
-			Path string `json:"path"`
-		}
-		if !decode(c, &input) {
+		settings := new(domain.RunnerWorkspaceRootSettings)
+		if !decode(c, settings) {
 			return
 		}
-		request.WorkspaceRootSettings = &domain.RunnerWorkspaceRootSettings{Path: input.Path}
+		request.WorkspaceRootSettings = settings
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 	defer cancel()

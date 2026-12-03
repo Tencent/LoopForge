@@ -18,6 +18,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/observability"
 
+	"github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 )
 
@@ -140,13 +141,17 @@ func (r *RunsRepo) RunSummariesWithEventsFor(filter domain.AnalyticsFilter, issu
 }
 
 func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string) ([]domain.Run, map[string][]domain.RunEvent, error) {
-	if filter.ProjectIDs != nil && len(filter.ProjectIDs) == 0 {
+	if filter.ProjectIDs != nil && len(filter.ProjectIDs) == 0 && filter.PersonalOwnerID <= 0 {
 		return []domain.Run{}, nil, nil
 	}
 	q := r.DB
 	if filter.ProjectIDs != nil {
 		expr := r.sqlExecutionContextJSONText("projectId")
-		q = q.Where(expr+" IN ? OR "+expr+" IS NULL OR "+expr+" = ''", filter.ProjectIDs)
+		if len(filter.ProjectIDs) == 0 {
+			q = q.Where(expr + " IS NULL OR " + expr + " = ''")
+		} else {
+			q = q.Where(expr+" IN ? OR "+expr+" IS NULL OR "+expr+" = ''", filter.ProjectIDs)
+		}
 	}
 	if filter.WorkflowID != "" {
 		q = q.Where("workflow_id = ?", filter.WorkflowID)
@@ -174,12 +179,10 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 	// Keep the frozen LOOP identity, collaboration mode, and publication metadata
 	// used in analytics. The graph, scripts, and commands stay in the database.
 	snapshotExpr := `json_object('id', json_extract(snapshot, '$.id'), 'name', json_extract(snapshot, '$.name'),
-		'projectId', json_extract(snapshot, '$.projectId'),
 		'collaborationMode', json_extract(snapshot, '$.collaborationMode'), 'status', json_extract(snapshot, '$.status'),
 		'version', json_extract(snapshot, '$.version'), 'publishedRevision', json_extract(snapshot, '$.publishedRevision')) AS snapshot`
 	if r.isMySQL() {
 		snapshotExpr = `JSON_OBJECT('id', JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.id')), 'name', JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.name')),
-			'projectId', JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.projectId')),
 			'collaborationMode', JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.collaborationMode')), 'status', JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.status')),
 			'version', JSON_EXTRACT(snapshot, '$.version'), 'publishedRevision', JSON_EXTRACT(snapshot, '$.publishedRevision')) AS snapshot`
 	}
@@ -206,8 +209,8 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 		candidates = append(candidates, run)
 	}
 	candidates = r.FilterRunsByProject(candidates, filter.ProjectID)
-	if filter.ProjectIDs != nil {
-		candidates = r.filterRunsByProjects(candidates, filter.ProjectIDs)
+	if filter.ProjectIDs != nil || filter.PersonalOwnerID != 0 {
+		candidates = r.filterRunsByScope(candidates, filter)
 	}
 	if strings.TrimSpace(filter.UserID) != "" {
 		candidates = r.filterRunsByResponsibleUser(candidates, filter.UserID)
@@ -448,28 +451,8 @@ func (r *RunsRepo) RunView(id string) (domain.Run, bool) {
 				return domain.Run{}, false
 			}
 		}
-		if err := r.loadRunViewApprovalEvents(&run); err != nil {
-			return domain.Run{}, false
-		}
 	}
 	return run, true
-}
-
-// loadRunViewApprovalEvents adds the gate decisions that name their approver,
-// which the detail view shows as each node's approval history.
-func (r *RunsRepo) loadRunViewApprovalEvents(run *domain.Run) error {
-	var rows []runEventRow
-	if err := r.DB.Select("payload").Where("run_id = ? AND type IN ?", run.ID, []string{domain.RunEventGateApproved, domain.RunEventGateRejected}).
-		Order("seq").Find(&rows).Error; err != nil {
-		return err
-	}
-	for _, row := range rows {
-		var event domain.RunEvent
-		if json.Unmarshal(row.Payload, &event) == nil && event.Approver != nil {
-			run.Events = append(run.Events, event)
-		}
-	}
-	return nil
 }
 
 func (r *RunsRepo) loadRunViewEvent(run *domain.Run, kind, order string) error {
@@ -757,7 +740,6 @@ func (r *RunsRepo) runNodeSummaries(ids []string) (map[string]map[string]*domain
 	byRun := map[string]map[string]*domain.NodeRun{}
 	projection := `JSON_OBJECT(
 		'reworkCount', JSON_EXTRACT(payload, '$.reworkCount'),
-		'approval', JSON_EXTRACT(payload, '$.approval'),
 		'provider', JSON_EXTRACT(payload, '$.provider'),
 		'model', JSON_EXTRACT(payload, '$.model'),
 		'recoveryState', JSON_EXTRACT(payload, '$.recoveryState'),
@@ -798,8 +780,8 @@ func summarizeNode(node domain.NodeRun, nodeID, status string, attempt int) doma
 	summary := domain.NodeRun{
 		NodeID: nodeID, Status: status, Attempt: attempt,
 		ReworkCount: node.ReworkCount, Provider: node.Provider, Model: node.Model, RecoveryState: node.RecoveryState,
-		ChildRunID: node.ChildRunID, Approval: node.Approval,
-		Usage: node.Usage, ToolCalls: node.ToolCalls,
+		ChildRunID: node.ChildRunID,
+		Usage:      node.Usage, ToolCalls: node.ToolCalls,
 		StartedAt: node.StartedAt, FinishedAt: node.FinishedAt,
 	}
 	if len(node.Error) > 160 {
@@ -1028,11 +1010,10 @@ func (r *RunsRepo) FilterRunsByProject(runs []domain.Run, projectID string) []do
 }
 
 func (r *RunsRepo) filterRunsByProjects(runs []domain.Run, projectIDs []string) []domain.Run {
-	allowed := make(map[string]bool, len(projectIDs))
-	for _, id := range projectIDs {
-		allowed[id] = true
-	}
+	return r.filterRunsByScope(runs, domain.AnalyticsFilter{ProjectIDs: projectIDs})
+}
 
+func (r *RunsRepo) filterRunsByScope(runs []domain.Run, filter domain.AnalyticsFilter) []domain.Run {
 	issueIDs := map[string]struct{}{}
 	for _, run := range runs {
 		if strings.TrimSpace(run.ExecutionContext.ProjectID) == "" && run.ExecutionContext.IssueID != "" {
@@ -1053,7 +1034,8 @@ func (r *RunsRepo) filterRunsByProjects(runs []domain.Run, projectIDs []string) 
 	}
 	out := make([]domain.Run, 0, len(runs))
 	for _, run := range runs {
-		if allowed[domain.RunProjectID(run, issueProject[run.ExecutionContext.IssueID])] {
+		projectID := domain.RunProjectID(run, issueProject[run.ExecutionContext.IssueID])
+		if filter.MatchesPersonalRun(projectID, run.IsWorkspace(), run.ExecutionContext.ResponsibleUserID) {
 			out = append(out, run)
 		}
 	}
@@ -1256,9 +1238,6 @@ func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error
 			if err := r.notifications.enqueueRunNotifications(tx, run, ev, i); err != nil {
 				return err
 			}
-			if err := r.assistant.recordRunCompletion(tx, run, ev, i); err != nil {
-				return err
-			}
 			if err := upsert(tx, "run_events", map[string]any{
 				"run_id": run.ID, "seq": i, "event_id": ev.ID, "node_id": ev.NodeID,
 				"type": ev.Type, "message": ev.Message, "payload": mustJSON(ev), "ts": timePtr(ev.Timestamp),
@@ -1312,27 +1291,43 @@ func writeRunArtifacts(tx *gorm.DB, run domain.Run) error {
 		if stored[id] {
 			continue
 		}
-		if art.BlobID == "" && (len(art.Content) > domain.MaxInlineRunnerArtifactBytes || !utf8.ValidString(art.Content)) {
-			blob, err := saveArtifactBlob(tx, run.ID, id, strings.NewReader(art.Content))
-			if err != nil {
-				return fmt.Errorf("save artifact %s: %w", art.Name, err)
-			}
-			art.BlobID, art.Size, art.SHA256 = blob.ID, blob.Size, blob.SHA256
-		}
-		if art.BlobID != "" {
-			art.Content = ""
-		}
-		if err := upsert(tx, "run_artifacts", map[string]any{
-			"id": id, "run_id": run.ID, "node_id": clipUTF8Column(art.NodeID, 64), "attempt": art.Attempt,
-			"name": clipUTF8Column(art.Name, 128), "path": clipUTF8Column(art.Path, 512), "media_type": clipUTF8Column(art.MediaType, 128),
-			"size_bytes": art.Size, "sha256": clipUTF8Column(art.SHA256, 64), "repository_dir": clipUTF8Column(art.RepositoryDir, 128),
-			"content": art.Content, "blob_id": clipUTF8Column(art.BlobID, 64), "created_at": timePtr(art.CreatedAt),
-		}); err != nil {
+		if err := writeRunArtifact(tx, run.ID, id, art); err != nil {
 			return err
 		}
 		stored[id] = true
 	}
 	return nil
+}
+
+func writeRunArtifact(tx *gorm.DB, runID, id string, art domain.Artifact) error {
+	values := map[string]any{
+		"id": id, "run_id": runID, "node_id": clipUTF8Column(art.NodeID, 64), "attempt": art.Attempt,
+		"name": clipUTF8Column(art.Name, 128), "path": clipUTF8Column(art.Path, 512), "media_type": clipUTF8Column(art.MediaType, 128),
+		"size_bytes": art.Size, "sha256": clipUTF8Column(art.SHA256, 64), "repository_dir": clipUTF8Column(art.RepositoryDir, 128),
+		"content": "", "blob_id": clipUTF8Column(art.BlobID, 64), "created_at": timePtr(art.CreatedAt),
+	}
+	if art.BlobID != "" {
+		return upsert(tx, "run_artifacts", values)
+	}
+	if len(art.Content) <= domain.MaxInlineRunnerArtifactBytes && utf8.ValidString(art.Content) {
+		values["content"] = art.Content
+		err := upsert(tx, "run_artifacts", values)
+		const mysqlDataTooLong = 1406
+		var sqlErr *mysql.MySQLError
+		if art.Content == "" || !errors.As(err, &sqlErr) || sqlErr.Number != mysqlDataTooLong ||
+			!strings.Contains(sqlErr.Message, "'content'") {
+			return err
+		}
+		// Old MySQL TEXT columns reject inline bodies over 65,535 bytes.
+		// The failed statement leaves the transaction usable for chunk storage.
+		values["content"] = ""
+	}
+	blob, err := saveArtifactBlob(tx, runID, id, strings.NewReader(art.Content))
+	if err != nil {
+		return fmt.Errorf("save artifact %s: %w", art.Name, err)
+	}
+	values["blob_id"], values["size_bytes"], values["sha256"] = blob.ID, blob.Size, blob.SHA256
+	return upsert(tx, "run_artifacts", values)
 }
 
 func normalizeArtifactID(id, runID, nodeID string, attempt int, name string) string {
@@ -1380,9 +1375,6 @@ func (r *RunsRepo) DeleteRun(id string) error {
 			if inUse {
 				return fmt.Errorf("工作区仍有关联的 LOOP 运行：%w", ErrWorkspaceInUse)
 			}
-		}
-		if err := retireArtifactObjects(tx, id); err != nil {
-			return err
 		}
 		for _, table := range []string{"run_nodes", "run_events", "run_telemetry", "run_logs", "run_artifacts", "run_artifact_blob_chunks", "run_artifact_blobs", "run_evals", "run_workspace_checkpoint_chunks", "run_workspace_checkpoints"} {
 			if err := tx.Table(table).Where("run_id = ?", id).Delete(nil).Error; err != nil {
@@ -1466,6 +1458,21 @@ func (r *RunsRepo) ReleaseRunLease(runID, instanceID string, generation int) err
 		return ErrRunLeaseLost
 	}
 	return nil
+}
+
+// ParkRunForApproval applies a scheduler's waiting decision only to the
+// snapshot that still owns the lease and has not changed since the check.
+func (r *RunsRepo) ParkRunForApproval(run domain.Run) (bool, error) {
+	now := time.Now().UTC()
+	res := r.DB.Model(&runRow{}).
+		Where("id = ? AND status = ? AND revision = ? AND execution_generation = ? AND owner_instance_id = ? AND lease_until > ?",
+			run.ID, "running", run.Revision, run.Generation, run.OwnerInstanceID, now).
+		Updates(map[string]any{
+			"status":     "waiting",
+			"revision":   gorm.Expr("revision + 1"),
+			"updated_at": now,
+		})
+	return res.RowsAffected == 1, res.Error
 }
 
 func (r *RunsRepo) BindRunWorkspace(runID, instanceID string, generation int, host, root string) (bool, error) {
