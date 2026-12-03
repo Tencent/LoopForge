@@ -54,16 +54,18 @@ func (r *EvolutionRepo) assetTx(kind, id string, fn func(*EvolutionRepo) error) 
 	if !domain.ValidEvoAssetKind(kind) || strings.TrimSpace(id) == "" {
 		return errors.New("invalid evolution asset")
 	}
-	return r.DB.Transaction(func(tx *gorm.DB) error {
-		row := evoAssetGateRow{AssetKind: kind, AssetID: id}
-		if _, err := insertIgnore(tx, "evo_asset_gates", map[string]any{"asset_kind": kind, "asset_id": id}); err != nil {
+	return RetryDeadlock(func() error {
+		if _, err := insertIgnore(r.DB, "evo_asset_gates", map[string]any{"asset_kind": kind, "asset_id": id}); err != nil {
 			return err
 		}
-		if err := r.locking(tx.Where("asset_kind = ? AND asset_id = ?", kind, id)).Take(&row).Error; err != nil {
-			return err
-		}
-		return fn(&EvolutionRepo{deps: &deps{DB: tx}, catalog: r.catalog})
-	}, r.admissionTxOptions()...)
+		return r.DB.Transaction(func(tx *gorm.DB) error {
+			row := evoAssetGateRow{AssetKind: kind, AssetID: id}
+			if err := r.locking(tx.Where("asset_kind = ? AND asset_id = ?", kind, id)).Take(&row).Error; err != nil {
+				return err
+			}
+			return fn(&EvolutionRepo{deps: &deps{DB: tx}, catalog: r.catalog})
+		}, r.admissionTxOptions()...)
+	})
 }
 
 func (r *EvolutionRepo) currentAssetProposal(kind, id string) (domain.EvoProposal, bool, error) {

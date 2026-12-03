@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
+	mysqldriver "github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 )
 
@@ -563,16 +565,13 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 		return out.RunTraces[i].CreatedAt.After(out.RunTraces[j].CreatedAt)
 	})
 	// Coverage counts adapter/level distributions over the included runs. On
-	// MySQL the generated columns make this an indexed GROUP BY; other
-	// dialects (tests) compute the same numbers from the payloads.
+	// MySQL the generated columns make this an indexed GROUP BY; when migration
+	// 001 has not been applied or on other dialects (tests), derive the same
+	// counts from the JSON payloads.
 	if !overview && len(includedRunIDs) > 0 {
-		if r.isMySQL() {
-			if adapters, levels, err := queryAnalyticsCoverage(r.DB, includedRunIDs); err == nil {
-				out.Coverage.AdapterEvents = adapters
-				out.Coverage.LogLevels = levels
-			}
-		} else {
-			r.computeAnalyticsCoverage(includedRunIDs, &out.Coverage)
+		if err := r.loadAnalyticsCoverage(includedRunIDs, &out.Coverage); err != nil {
+			out.DataErrors = append(out.DataErrors, "观测覆盖统计读取失败")
+			return out
 		}
 	}
 
@@ -847,66 +846,75 @@ func analyticsRunError(run domain.Run) (string, string) {
 	return ids[0], normalizeFailure(node.Error)
 }
 
-// computeAnalyticsCoverage derives adapter/level coverage from raw payloads
-// for dialects without the generated columns (test sqlite databases).
-func (r *AnalyticsRepo) computeAnalyticsCoverage(runIDs []string, coverage *domain.AnalyticsCoverage) {
-	for _, runID := range runIDs {
-		telemetry, err := r.runs.loadRunTelemetryAll(runID)
-		if err != nil {
-			continue
+// coverageGeneratedColumnMissing reports whether MySQL rejected the
+// generated-column GROUP BY because migration 001 has not been applied, as
+// opposed to a transient or structural read failure.
+func coverageGeneratedColumnMissing(err error) bool {
+	var sqlErr *mysqldriver.MySQLError
+	return errors.As(err, &sqlErr) && sqlErr.Number == 1054
+}
+
+func (r *AnalyticsRepo) loadAnalyticsCoverage(runIDs []string, coverage *domain.AnalyticsCoverage) error {
+	if r.isMySQL() {
+		adapters, levels, err := queryAnalyticsCoverage(r.DB, runIDs)
+		if err == nil {
+			coverage.AdapterEvents = adapters
+			coverage.LogLevels = levels
+			return nil
 		}
-		for _, event := range telemetry {
-			adapter := event.Source.Adapter
-			if adapter == "" {
-				adapter = "unknown"
-			}
-			coverage.AdapterEvents[adapter]++
-		}
-		logs, err := r.runs.loadRunLogsAll(runID)
-		if err != nil {
-			continue
-		}
-		for _, record := range logs {
-			level := record.Level
-			if level == "" {
-				level = "info"
-			}
-			coverage.LogLevels[level]++
+		if !coverageGeneratedColumnMissing(err) {
+			return err
 		}
 	}
+	adapterExpr := "COALESCE(NULLIF(" + r.sqlPayloadJSONText("source.adapter") + ", ''), 'unknown')"
+	levelExpr := "COALESCE(NULLIF(" + r.sqlPayloadJSONText("level") + ", ''), 'info')"
+	adapters, levels, err := queryAnalyticsCoverageExpr(r.DB, runIDs, adapterExpr, levelExpr)
+	if err != nil {
+		return err
+	}
+	coverage.AdapterEvents = adapters
+	coverage.LogLevels = levels
+	return nil
 }
 
 // queryAnalyticsCoverage groups telemetry adapters and log levels using the
 // MySQL generated columns.
 func queryAnalyticsCoverage(db *gorm.DB, runIDs []string) (map[string]int, map[string]int, error) {
+	return queryAnalyticsCoverageExpr(db, runIDs, "adapter", "level")
+}
+
+func queryAnalyticsCoverageExpr(db *gorm.DB, runIDs []string, adapterExpr, levelExpr string) (map[string]int, map[string]int, error) {
 	adapters := map[string]int{}
 	levels := map[string]int{}
-	placeholders := strings.TrimRight(strings.Repeat("?,", len(runIDs)), ",")
-	args := make([]any, len(runIDs))
-	for i, id := range runIDs {
-		args[i] = id
-	}
-	coverageArgs := append(append(make([]any, 0, len(args)*2), args...), args...)
 	type coverageRow struct {
 		Kind  string `gorm:"column:kind"`
 		Value string `gorm:"column:value"`
 		Count int    `gorm:"column:count"`
 	}
-	var rows []coverageRow
-	err := db.Raw(`
-		SELECT 'adapter' AS kind, adapter AS value, COUNT(*) AS count
-		FROM run_telemetry WHERE run_id IN (`+placeholders+`) GROUP BY value
-		UNION ALL
-		SELECT 'level' AS kind, level AS value, COUNT(*) AS count
-		FROM run_logs WHERE run_id IN (`+placeholders+`) GROUP BY value`, coverageArgs...).Scan(&rows).Error
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, row := range rows {
-		if row.Kind == "adapter" {
-			adapters[row.Value] = row.Count
-		} else {
-			levels[row.Value] = row.Count
+	for start := 0; start < len(runIDs); start += 500 {
+		batch := runIDs[start:min(start+500, len(runIDs))]
+		placeholders := strings.TrimRight(strings.Repeat("?,", len(batch)), ",")
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		coverageArgs := append(append(make([]any, 0, len(args)*2), args...), args...)
+		var rows []coverageRow
+		err := db.Raw(`
+			SELECT 'adapter' AS kind, `+adapterExpr+` AS value, COUNT(*) AS count
+			FROM run_telemetry WHERE run_id IN (`+placeholders+`) GROUP BY value
+			UNION ALL
+			SELECT 'level' AS kind, `+levelExpr+` AS value, COUNT(*) AS count
+			FROM run_logs WHERE run_id IN (`+placeholders+`) GROUP BY value`, coverageArgs...).Scan(&rows).Error
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, row := range rows {
+			if row.Kind == "adapter" {
+				adapters[row.Value] += row.Count
+			} else {
+				levels[row.Value] += row.Count
+			}
 		}
 	}
 	return adapters, levels, nil
