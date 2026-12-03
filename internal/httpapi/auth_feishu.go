@@ -506,6 +506,11 @@ func (h *authHandlers) feishuCallback(c *gin.Context) {
 		feishuErrorPage(c, http.StatusInternalServerError, "创建账号失败", "请稍后再试。")
 		return
 	}
+	if user.Disabled() {
+		// Upstream account disable applies to every sign-in method.
+		feishuErrorPage(c, http.StatusForbidden, "账号已停用", accountDisabledMessage+"。")
+		return
+	}
 	authUser := domainUserToAuth(user)
 	authUser.AuthTime = time.Now().UTC()
 	if info.AvatarURL != "" {

@@ -60,6 +60,88 @@ func (d deps) projectMemberWrites(projectID string, userID int64) bool {
 	return !found || (p.OwnerID == 0 && len(p.Members) == 0) || p.HasWritableMember(userID)
 }
 
+// projectReadAllowed reports whether r may read project p and its data.
+// Platform admins, auth-disabled setups, service tokens without a user
+// identity, open projects (neither owner nor members), and project
+// owners/members (including viewers) are allowed.
+func (d deps) projectReadAllowed(r *http.Request, p domain.Project) bool {
+	if !authRequired() || d.isPlatformAdmin(r) {
+		return true
+	}
+	user, ok := d.requestUser(r, true)
+	if !ok {
+		return true
+	}
+	return (p.OwnerID == 0 && len(p.Members) == 0) || p.HasMember(user.ID)
+}
+
+// visibleProjectIDSet returns the set of project IDs readable by r and whether
+// filtering is active (false for platform admins, service tokens, or when auth
+// is disabled).
+func (d deps) visibleProjectIDSet(r *http.Request) (map[string]bool, bool) {
+	if !authRequired() || d.isPlatformAdmin(r) {
+		return nil, false
+	}
+	user, ok := d.requestUser(r, true)
+	if !ok {
+		return nil, false
+	}
+	allowed := map[string]bool{}
+	for _, p := range d.repo.Projects() {
+		if (p.OwnerID == 0 && len(p.Members) == 0) || p.HasMember(user.ID) {
+			allowed[p.ID] = true
+		}
+	}
+	return allowed, true
+}
+
+func (d deps) filterVisibleProjects(r *http.Request, projects []domain.Project) []domain.Project {
+	if !authRequired() || d.isPlatformAdmin(r) {
+		return projects
+	}
+	user, ok := d.requestUser(r, true)
+	if !ok {
+		return projects
+	}
+	out := make([]domain.Project, 0, len(projects))
+	for _, p := range projects {
+		if (p.OwnerID == 0 && len(p.Members) == 0) || p.HasMember(user.ID) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (d deps) requireProjectReader(c *gin.Context, projectIDs ...string) bool {
+	if !authRequired() || d.isPlatformAdmin(c.Request) {
+		return true
+	}
+	user, ok := d.requestUser(c.Request, true)
+	if !ok {
+		return true
+	}
+	for _, id := range projectIDs {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		p, found := d.repo.Project(id)
+		if !found || (p.OwnerID == 0 && len(p.Members) == 0) || p.HasMember(user.ID) {
+			continue
+		}
+		c.JSON(http.StatusForbidden, gin.H{"error": "只有项目成员、项目 Owner 或平台管理员可以查看该项目的内容"})
+		return false
+	}
+	return true
+}
+
+func (d deps) workflowVisible(wf domain.WorkflowDefinition, allowedProjects map[string]bool, restricted bool) bool {
+	if !restricted || wf.Generic || wf.Shared || strings.TrimSpace(wf.ProjectID) == "" {
+		return true
+	}
+	return allowedProjects[wf.ProjectID]
+}
+
 var guardedRunWrites = map[string]bool{
 	"/api/runs/:id":                    true,
 	"/api/runs/:id/approve":            true,
@@ -104,7 +186,7 @@ func (d deps) runWriteGuard() gin.HandlerFunc {
 				return
 			}
 		}
-		if run.ID == "" || c.Request.Method == http.MethodGet || !guardedRunWrites[path] {
+		if run.ID == "" {
 			c.Next()
 			return
 		}
@@ -112,7 +194,25 @@ func (d deps) runWriteGuard() gin.HandlerFunc {
 		if issue, found := d.repo.Issue(run.ExecutionContext.IssueID); found {
 			issueProject = issue.ProjectID
 		}
-		if !d.requireProjectWriter(c, domain.RunProjectID(run, issueProject)) {
+		projectID := domain.RunProjectID(run, issueProject)
+		if c.Request.Method == http.MethodGet || !guardedRunWrites[path] {
+			if !run.IsPersonalWorkspace() {
+				if projectID != "" {
+					if !d.requireProjectReader(c, projectID) {
+						c.Abort()
+						return
+					}
+				} else if path != "/api/runs/:id/preview" && path != "/api/runs/:id/preview/download" && authRequired() && !d.isPlatformAdmin(c.Request) {
+					if user, ok := d.requestUser(c.Request, true); ok && run.ExecutionContext.ResponsibleUserID != user.ID {
+						c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "只有项目成员、项目 Owner 或平台管理员可以查看该项目的内容"})
+						return
+					}
+				}
+			}
+			c.Next()
+			return
+		}
+		if !d.requireProjectWriter(c, projectID) {
 			c.Abort()
 			return
 		}
@@ -153,6 +253,7 @@ func (d deps) assetOwner(kind, id string) (project string, global bool, found bo
 	case "schedule-jobs":
 		v, ok := d.repo.ScheduleJob(id)
 		return v.ProjectID, false, ok
+	// TODO(knowledge-legacy-compat): remove with legacy /api/knowledge/submissions routes.
 	case "knowledge":
 		v, ok := d.repo.KnowledgeSubmission(id)
 		return v.ProjectID, false, ok
@@ -161,8 +262,8 @@ func (d deps) assetOwner(kind, id string) (project string, global bool, found bo
 }
 
 // assetWriteGuard applies project membership to catalog assets, project MCP
-// servers, schedule jobs and knowledge submissions, and limits platform-wide
-// assets and sync settings to administrators.
+// servers and schedule jobs, and limits platform-wide assets and sync settings
+// to administrators.
 func (d deps) assetWriteGuard() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if c.Request.Method == http.MethodGet || !authRequired() {
@@ -202,6 +303,10 @@ func (d deps) allowAssetWrite(c *gin.Context, path string) bool {
 			return d.requirePlatformAdmin(c)
 		}
 		return d.requireProjectWriter(c, strings.TrimSpace(body.ProjectID))
+	case "/api/schedule-jobs/:id", "/api/schedule-jobs/:id/run":
+		project, _, _ := d.assetOwner("schedule-jobs", c.Param("id"))
+		return d.requireProjectWriter(c, project)
+	// TODO(knowledge-legacy-compat): remove with legacy /api/knowledge/submissions routes.
 	case "/api/knowledge/submissions":
 		var body struct {
 			ProjectID string `json:"projectId"`
@@ -210,9 +315,6 @@ func (d deps) allowAssetWrite(c *gin.Context, path string) bool {
 		return d.requireProjectWriter(c, strings.TrimSpace(body.ProjectID))
 	case "/api/knowledge/submissions/:id", "/api/knowledge/submissions/:id/publish", "/api/knowledge/submissions/:id/reject":
 		project, _, _ := d.assetOwner("knowledge", c.Param("id"))
-		return d.requireProjectWriter(c, project)
-	case "/api/schedule-jobs/:id", "/api/schedule-jobs/:id/run":
-		project, _, _ := d.assetOwner("schedule-jobs", c.Param("id"))
 		return d.requireProjectWriter(c, project)
 	case "/api/skills/:id/files", "/api/skills/:id/files/*path":
 		return d.allowStoredAsset(c, "skills", c.Param("id"))
@@ -275,4 +377,56 @@ func peekJSON(c *gin.Context, v any) {
 	if err == nil {
 		_ = json.Unmarshal(raw, v)
 	}
+}
+
+// visibleSandboxes applies project read access to sandbox profiles (fork; upstream
+// lists every profile): platform profiles and the caller's projects are
+// returned as stored; another project's shared profile is listed with its
+// environment values masked; its private profiles are left out.
+func (d deps) visibleSandboxes(r *http.Request, items []domain.SandboxProfile) []domain.SandboxProfile {
+	allowed, restricted := d.visibleProjectIDSet(r)
+	if !restricted {
+		return items
+	}
+	out := make([]domain.SandboxProfile, 0, len(items))
+	for _, item := range items {
+		switch {
+		case strings.TrimSpace(item.ProjectID) == "" || allowed[item.ProjectID]:
+			out = append(out, item)
+		case item.Shared:
+			out = append(out, outsiderSandbox(item))
+		}
+	}
+	return out
+}
+
+func outsiderSandbox(item domain.SandboxProfile) domain.SandboxProfile {
+	if len(item.Environment) > 0 {
+		masked := make(map[string]string, len(item.Environment))
+		for key := range item.Environment {
+			masked[key] = domain.MaskedSecretValue
+		}
+		item.Environment = masked
+	}
+	return item
+}
+
+// visibleProjectMCPServers drops MCP servers of projects the caller cannot
+// read (fork). Servers without a project stay listed;
+// PublicMCPServer masks their headers and secret environment values.
+func (d deps) visibleProjectMCPServers(r *http.Request, items []domain.MCPServerDefinition) []domain.MCPServerDefinition {
+	allowed, restricted := d.visibleProjectIDSet(r)
+	if !restricted {
+		return items
+	}
+	out := make([]domain.MCPServerDefinition, 0, len(items))
+	for _, item := range items {
+		// Any server that names a project, whatever its scope (a PUT without a
+		// scope still stores the project), belongs to that project's readers.
+		if id := strings.TrimSpace(item.ProjectID); id != "" && !allowed[id] {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out
 }

@@ -85,8 +85,12 @@ func TestPreviewEnvHandlersAccessAndTicket(t *testing.T) {
 	if got := list("pe-viewer", h.runEnvs, "pe-run"); len(got.Items) != 1 || got.Items[0].AdminPassword != "secret-pw" || got.Enabled || got.AdminUser != "preview" {
 		t.Fatalf("viewer run list = %+v", got)
 	}
-	if got := list("pe-outsider", h.issueEnvs, "pe-issue"); len(got.Items) != 2 || got.Items[0].AdminPassword != "" {
-		t.Fatalf("outsider issue list = %+v", got)
+	if got := list("pe-viewer", h.issueEnvs, "pe-issue"); len(got.Items) != 2 || got.Items[0].AdminPassword != "secret-pw" {
+		t.Fatalf("viewer issue list = %+v", got)
+	}
+	// Project content needs membership: outsiders get 403, not a redacted list.
+	if rec := call("pe-outsider", h.issueEnvs, http.MethodGet, "pe-issue"); rec.Code != http.StatusForbidden {
+		t.Fatalf("outsider issue list = %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := call("pe-viewer", h.runEnvs, http.MethodGet, "missing"); rec.Code != http.StatusNotFound {
 		t.Fatalf("missing run = %d", rec.Code)

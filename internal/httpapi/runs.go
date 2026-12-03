@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
@@ -60,6 +61,22 @@ func (h *runsHandlers) analytics(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "origin 必须为 all、internal 或 external"})
 		return
 	}
+	if projectID := strings.TrimSpace(filter.ProjectID); projectID != "" {
+		if !h.requireProjectReader(c, projectID) {
+			return
+		}
+	} else if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
+		ids := make([]string, 0, len(allowedProjects))
+		for id := range allowedProjects {
+			ids = append(ids, id)
+		}
+		filter.ProjectIDs = ids
+	}
+	if wfID := strings.TrimSpace(filter.WorkflowID); wfID != "" {
+		if wf, ok := h.repo.Workflow(wfID); ok && !wf.Generic && !wf.Shared && !h.requireProjectReader(c, wf.ProjectID) {
+			return
+		}
+	}
 	snap := h.repo.Analytics(filter)
 	if len(snap.DataErrors) > 0 {
 		c.JSON(503, gin.H{"error": snap.DataErrors[0]})
@@ -69,7 +86,22 @@ func (h *runsHandlers) analytics(c *gin.Context) {
 }
 
 func (h *runsHandlers) workflowMetrics(c *gin.Context) {
-	c.JSON(200, h.repo.WorkflowMetricsFor(c.Query("projectId")))
+	projectID := strings.TrimSpace(c.Query("projectId"))
+	if projectID != "" && !h.requireProjectReader(c, projectID) {
+		return
+	}
+	metrics := h.repo.WorkflowMetricsFor(projectID)
+	if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
+		visible := make([]domain.WorkflowMetrics, 0, len(metrics))
+		for _, m := range metrics {
+			if wf, ok := h.repo.Workflow(m.WorkflowID); ok && !h.workflowVisible(wf, allowedProjects, true) {
+				continue
+			}
+			visible = append(visible, m)
+		}
+		metrics = visible
+	}
+	c.JSON(200, metrics)
 }
 
 func (h *runsHandlers) runs(c *gin.Context) {
@@ -90,10 +122,29 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			return
 		}
 		user, authenticated := h.requestUser(r, true)
+		allowedProjects, restricted := h.visibleProjectIDSet(r)
+		var issueProjects map[string]string
+		if restricted {
+			issueProjects = map[string]string{}
+			for _, issue := range h.repo.Issues() {
+				issueProjects[issue.ID] = issue.ProjectID
+			}
+		}
 		visible := runs[:0]
 		for _, run := range runs {
-			if run.IsPersonalWorkspace() && (!authenticated || user.ID <= 0 || user.ID != run.ExecutionContext.ResponsibleUserID) {
-				continue
+			if run.IsPersonalWorkspace() {
+				if !authenticated || user.ID <= 0 || user.ID != run.ExecutionContext.ResponsibleUserID {
+					continue
+				}
+			} else if restricted {
+				projectID := domain.RunProjectID(run, issueProjects[run.ExecutionContext.IssueID])
+				if projectID == "" {
+					if !authenticated || user.ID <= 0 || run.ExecutionContext.ResponsibleUserID != user.ID {
+						continue
+					}
+				} else if !allowedProjects[projectID] {
+					continue
+				}
 			}
 			visible = append(visible, run)
 		}
@@ -102,14 +153,23 @@ func (h *runsHandlers) runs(c *gin.Context) {
 	}
 	if r.Method == http.MethodPost {
 		var req struct {
-			WorkflowID string `json:"workflowId"`
-			Input      string `json:"input"`
-			ProjectID  string `json:"projectId"`
+			WorkflowID    string                     `json:"workflowId"`
+			Input         string                     `json:"input"`
+			ProjectID     string                     `json:"projectId"`
+			RepositoryID  *string                    `json:"repositoryId,omitempty"`
+			KnowledgeRefs *[]domain.KnowledgeRef     `json:"knowledgeRefs,omitempty"`
+			Draft         *domain.WorkflowDefinition `json:"draft,omitempty"`
 		}
 		if !decode(c, &req) {
 			return
 		}
+		preflight := c.FullPath() == "/api/runs/preflight"
+		if req.Draft != nil && !preflight {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "请先保存草稿再发起运行"})
+			return
+		}
 		req.ProjectID = strings.TrimSpace(req.ProjectID)
+		req.WorkflowID = strings.TrimSpace(req.WorkflowID)
 		var project domain.Project
 		if req.ProjectID != "" {
 			var ok bool
@@ -119,12 +179,13 @@ func (h *runsHandlers) runs(c *gin.Context) {
 				return
 			}
 		}
+		workflow, workflowFound := h.repo.Workflow(req.WorkflowID)
 		workflowProject := ""
-		if workflow, ok := h.repo.Workflow(strings.TrimSpace(req.WorkflowID)); ok && !workflow.Shared && !workflow.Generic {
+		if workflowFound && !workflow.Shared && !workflow.Generic {
 			workflowProject = workflow.ProjectID
 		}
 		scope := scheduledAssetsFrom(r.Context())
-		scopedWorkflow := scope.Version.ID != "" && scope.ProjectID == req.ProjectID && scope.Version.HasAsset("sop", strings.TrimSpace(req.WorkflowID))
+		scopedWorkflow := scope.Version.ID != "" && scope.ProjectID == req.ProjectID && scope.Version.HasAsset("sop", req.WorkflowID)
 		if scopedWorkflow {
 			if err := h.repo.ValidateSharedScheduleAssets(scope.Version); err != nil {
 				respond(c, err)
@@ -144,18 +205,52 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			c.JSON(http.StatusConflict, map[string]string{"error": "手动运行需要登录用户或已配置 Owner 的项目"})
 			return
 		}
+		var runKnowledgeRefs *[]domain.KnowledgeRef
+		if req.KnowledgeRefs != nil {
+			if err := h.validateUserKnowledgeRefs(executionContext.ResponsibleUserID, *req.KnowledgeRefs); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				return
+			}
+			copied := make([]domain.KnowledgeRef, len(*req.KnowledgeRefs))
+			copy(copied, *req.KnowledgeRefs)
+			runKnowledgeRefs = &copied
+		}
 		var repositories []domain.RepositoryContext
-		if wf, ok := h.repo.Workflow(req.WorkflowID); ok && wf.Generic && strings.TrimSpace(project.DefaultRepositoryID) != "" {
-			repositoryID := strings.TrimSpace(project.DefaultRepositoryID)
+		var repositoryID string
+		if req.RepositoryID != nil {
+			repositoryID = strings.TrimSpace(*req.RepositoryID)
+		} else if workflow.Generic {
+			repositoryID = strings.TrimSpace(project.DefaultRepositoryID)
+		}
+		if repositoryID != "" {
 			repoDef, found := h.repo.Repository(repositoryID)
-			if !found || repoDef.ProjectID != req.ProjectID {
-				c.JSON(http.StatusConflict, map[string]string{"error": "项目默认代码仓库无效，请重新绑定", "code": "repository_required"})
+			if !found || req.ProjectID == "" || repoDef.ProjectID != req.ProjectID {
+				c.JSON(http.StatusConflict, map[string]string{"error": "所选代码仓库在当前项目不可用，请重新选择", "code": "repository_required"})
 				return
 			}
 			repositories = []domain.RepositoryContext{repositoryRunContext(repoDef)}
 		}
+		executionContext.KnowledgeRefs = runKnowledgeRefs
 		if scopedWorkflow {
 			executionContext.SharedScheduleID, executionContext.SharedScheduleVersion = scope.Version.ID, scope.Version.Version
+		}
+		if preflight {
+			var check engine.SOPRunPreflight
+			var err error
+			if draft := req.Draft; draft != nil {
+				if !h.authorizePreflightDraft(c, draft, req.WorkflowID, req.ProjectID, workflow, workflowFound) {
+					return
+				}
+				check, err = h.engine.PreflightSOPDefinition(r.Context(), *draft, repositories, executionContext)
+			} else {
+				check, err = h.engine.PreflightSOPRun(r.Context(), req.WorkflowID, repositories, executionContext)
+			}
+			if err != nil {
+				check.Blocker = err.Error()
+			}
+			c.Header("Cache-Control", "private, no-store")
+			c.JSON(http.StatusOK, check)
+			return
 		}
 		v, err := h.engine.StartWithRepositories(r.Context(), req.WorkflowID, req.Input, repositories, executionContext)
 		if err != nil {
@@ -170,6 +265,45 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		return
 	}
 }
+
+func (h *runsHandlers) authorizePreflightDraft(c *gin.Context, draft *domain.WorkflowDefinition, workflowID, projectID string, stored domain.WorkflowDefinition, exists bool) bool {
+	if workflowID == "" || draft.ID != workflowID || projectID == "" ||
+		(!stored.Generic && (draft.ProjectID != projectID || (exists && stored.ProjectID != projectID))) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请选择草稿所属项目后检查运行条件"})
+		return false
+	}
+	if stored.Generic && !h.isPlatformAdmin(c.Request) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "只有平台管理员可以检查内置模板的未保存草稿"})
+		return false
+	}
+	draft.Generic, draft.Shared = stored.Generic, stored.Shared
+	if draft.Generic {
+		draft.ProjectID = stored.ProjectID
+	}
+	draft.Status = "draft"
+	if exists {
+		draft.Status = stored.Status
+	}
+	if !draft.Generic {
+		if err := h.repo.ValidateWorkflowAgentScopes(*draft); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return false
+		}
+	}
+	if !draft.AutoSelectSandbox {
+		profile, found := h.repo.Sandbox(draft.SandboxProfileID)
+		if !found || !domain.CatalogVisible(profile.ProjectID, profile.Shared, projectID) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "所选运行沙箱在当前项目不可用，请重新选择"})
+			return false
+		}
+	}
+	if err := h.repo.ValidateWorkflowSharing(*draft); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return false
+	}
+	return true
+}
+
 func (h *runsHandlers) run(c *gin.Context) {
 	id := c.Param("id")
 	switch c.FullPath() {
@@ -335,7 +469,7 @@ func (h *runsHandlers) run(c *gin.Context) {
 			if rejectBlockedIssueRun(h.deps, c, id) {
 				return
 			}
-			respond(c, h.engine.Pass(id, req.NodeID, req.Context))
+			respond(c, h.engine.Pass(id, req.NodeID, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
 		}
 	default:
 		c.Status(http.StatusNotFound)
@@ -369,6 +503,7 @@ func runSummaries(runs []domain.Run) []domain.Run {
 }
 
 func publicRun(run domain.Run, summary bool) domain.Run {
+	run.MarkStaleArtifacts()
 	if run.ArtifactCount == 0 {
 		run.ArtifactCount = len(run.Artifacts)
 	}
@@ -398,13 +533,28 @@ func publicRun(run domain.Run, summary bool) domain.Run {
 			continue
 		}
 		cp := *n
+		cp.FailureKind = n.RecoveryKind()
+		cp.RecoveryState = n.EffectiveRecoveryState()
+		cp.Error = gitwork.Redact(cp.Error)
 		if summary {
 			cp.Output = ""
+			cp.OutputTail = ""
 			cp.Error = clipRunText(cp.Error, 160)
 			cp.Feedback = ""
 			cp.Activity = ""
 		} else {
-			cp.Output = clipRunText(cp.Output, 2500)
+			cp.Output = clipRunText(n.Output, domain.RunOutputPreviewChars)
+			if cp.Status != "failed" {
+				cp.OutputTail = ""
+			} else if cp.OutputTail == "" && cp.Output != n.Output {
+				// SSE can supply the whole output instead of the SQL projection.
+				start := len(n.Output)
+				for i := 0; i < domain.RunFailureTailChars && start > 0; i++ {
+					_, size := utf8.DecodeLastRuneInString(n.Output[:start])
+					start -= size
+				}
+				cp.OutputTail = n.Output[start:]
+			}
 			cp.Error = clipRunText(cp.Error, 1200)
 			cp.Feedback = clipRunText(cp.Feedback, 800)
 			cp.Activity = clipRunText(cp.Activity, 300)
@@ -493,17 +643,9 @@ func slimWorkflowSnapshot(wf domain.WorkflowDefinition) domain.WorkflowDefinitio
 func expandedTelemetryEvent(event domain.TelemetryEvent) domain.TelemetryEvent {
 	safe := slimTelemetryEvent(event)
 	safe.Message = clipRunText(event.Message, 64<<10)
-	// The conversation needs the normalized tool identity, not arbitrary raw
-	// provider attributes. Preserve only the published file's public metadata.
+	// The conversation needs the normalized tool identity, not raw provider
+	// attributes.
 	safe.Tool = event.Tool
-	if event.Category == "artifact" && event.Name == "artifact.published" {
-		safe.Attributes = map[string]any{}
-		for _, key := range []string{"artifactId", "path", "mediaType", "size"} {
-			if value, ok := event.Attributes[key]; ok {
-				safe.Attributes[key] = value
-			}
-		}
-	}
 	return safe
 }
 
@@ -518,6 +660,24 @@ func slimTelemetryEvent(e domain.TelemetryEvent) domain.TelemetryEvent {
 		}
 		e.Attributes = safe
 		e.Source = domain.TelemetrySource{Layer: e.Source.Layer, Adapter: e.Source.Adapter, Provider: e.Source.Provider, Protocol: e.Source.Protocol}
+	} else if e.Name == "knowledge.call" {
+		safe := map[string]any{}
+		for _, key := range []string{"knowledgeReadId", "attempt", "query", "targets", "hits", "origin"} {
+			if value, ok := e.Attributes[key]; ok {
+				safe[key] = value
+			}
+		}
+		e.Attributes = safe
+		e.Source = domain.TelemetrySource{Adapter: e.Source.Adapter, Protocol: e.Source.Protocol}
+	} else if e.Category == "artifact" && e.Name == "artifact.published" {
+		safe := map[string]any{}
+		for _, key := range []string{"artifactId", "path", "mediaType", "size"} {
+			if value, ok := e.Attributes[key]; ok {
+				safe[key] = value
+			}
+		}
+		e.Attributes = safe
+		e.Source = domain.TelemetrySource{Adapter: e.Source.Adapter, Protocol: e.Source.Protocol}
 	} else {
 		e.Attributes = nil
 		e.Source = domain.TelemetrySource{Adapter: e.Source.Adapter, Protocol: e.Source.Protocol}
@@ -544,10 +704,20 @@ func logDumpNodeLabel(nodeID string) string {
 }
 
 func clipRunText(value string, n int) string {
-	if len(value) <= n {
+	if n <= 0 {
+		return ""
+	}
+	runes := []rune(value)
+	if len(runes) <= n {
 		return value
 	}
-	return value[:n] + "…"
+	clipped := string(runes[:n])
+	if openIdx := strings.LastIndex(clipped, "[[knowledge:"); openIdx >= 0 {
+		if !strings.Contains(clipped[openIdx:], "]]") {
+			clipped = strings.TrimRight(clipped[:openIdx], " \t")
+		}
+	}
+	return clipped + "…"
 }
 
 func decisionExpectation(nodeID string, expected *domain.NodeDecisionExpectation) []engine.NodeExpectation {

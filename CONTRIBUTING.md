@@ -28,7 +28,7 @@ Before each release, and whenever the pinned kiro-cli (`KiroCLIVersion` in `inte
 LOOPFORGE_KIRO_E2E=1 go test ./internal/runtime/ -run TestKiroConversationApprovalHookRealCLI -count=1 -v -timeout 15m
 ```
 
-Platform pull requests run the `core`, `browser`, and `first-run` jobs. The stable check `platform-required` fails unless all three succeed. A repository administrator has to mark `platform-required` as a required status check in GitHub branch protection. This repository does not change that GitHub setting.
+Platform pull requests run the `core`, `webtest`, `browser`, and `first-run` jobs in parallel. The stable check `platform-required` passes when all four succeed. A repository administrator has to mark `platform-required` as a required status check in GitHub branch protection. This repository does not change that GitHub setting.
 
 For LoopForge Local, work inside `local/` and follow [local agent instructions](local/AGENTS.md). Identify whether a change affects Classic, Portable or shared behavior contracts. Keep these workflow assets independent from the platform and each other. Change Portable assets in `local/skills/`; rebuild generated Classic Cursor/Claude bundles with `python3 scripts/build-classic-hosts.py --write` from `local/`. Keep workflow templates generic; optional tools under `local/tools/` are distributed separately.
 
@@ -48,3 +48,21 @@ bash scripts/scan-secrets.sh
 The [local E2E suite](local/tests/e2e/README.md) uses a fake host and recorded outputs, without model credentials. Describe the impact on each affected edition. Preserve existing permission behavior and user-file protection. Commit messages should follow Conventional Commits.
 
 Public pull requests must not contain credentials, private infrastructure, employee access defaults or production datasets. Preserve existing user files. Keep source attribution and third-party licenses. Describe the problem, resulting behavior and the validation actually performed in the PR.
+
+## Issue status labels
+
+To help external contributors tell which issues are still under evaluation versus ready to work on, the repository uses a mutually exclusive set of status labels:
+
+- `needs-triage`: Newly opened and awaiting maintainer classification.
+- `need more info`: Needs additional details or reproduction steps before triage can proceed.
+- `discussion`: Under design or roadmap discussion.
+- `pending`: On hold or blocked by prerequisite architectural changes or scheduling.
+- `accepted`: Confirmed and ready to be worked on.
+- `in progress`: A maintainer or community contributor is actively working on it.
+
+Collaboration labels can be combined with status labels:
+
+- `help wanted`: Maintainers welcome community pull requests.
+- `good first issue`: A scoped task suitable for a first contribution.
+
+External contributors should look for issues labeled `accepted` together with `help wanted` (or `good first issue`). Please leave a comment on the issue before starting implementation so maintainers can mark it `in progress` and avoid duplicated effort.

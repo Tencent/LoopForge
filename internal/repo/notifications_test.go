@@ -104,6 +104,45 @@ func TestNotificationOutboxAtomicAndIdempotent(t *testing.T) {
 		t.Fatal("current owner could not finish")
 	}
 }
+
+func TestApprovalReminderDeduplicatesAnOriginThatMatchesTheWorkflowBinding(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	bot, run := notificationFixture(t, s, "shared-recipient")
+	run.Status = "waiting"
+	run.Nodes["agent"].Status = "waiting_approval"
+	run.Events[0].Type = "gate.waiting"
+	if err := s.RecordBotChatOrigin(domain.BotChatOrigin{ConfigID: bot.ID, ProjectID: bot.ProjectID,
+		ConversationID: "conv", ChatType: bot.Target.Type, ChatID: bot.Target.ID, SenderID: "sender", RunID: run.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	run.Events = append(run.Events, domain.RunEvent{ID: "again", NodeID: "agent", Type: "approval.waiting", Timestamp: run.Events[0].Timestamp.Add(time.Second)})
+	if err := s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	items, err := s.NotificationDeliveries(bot.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var immediate, followUp int
+	for _, item := range items {
+		if item.EventType == domain.NotificationEventWaitingReminder {
+			followUp++
+		} else if item.EventType == "waiting" {
+			immediate++
+		}
+	}
+	if immediate != 2 || followUp != 1 {
+		t.Fatalf("got %d waiting notices and %d follow-ups, want 2 and 1", immediate, followUp)
+	}
+}
+
 func TestWorkflowNotificationValidation(t *testing.T) {
 	s, err := OpenTest()
 	if err != nil {

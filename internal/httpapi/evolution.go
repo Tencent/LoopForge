@@ -24,12 +24,19 @@ type evolutionHandlers struct {
 	findingsM sync.Mutex
 	healthM   sync.Mutex
 	health    map[string]evoHealthCache
-	// trial / watch sweep throttle and per-run score cache
+	// trial / watch sweep throttle and per-run score+metrics cache
 	trialM      sync.Mutex
 	trialAt     time.Time
-	trialScores map[string]int
-	sopBatchM  sync.Mutex
-	sopBatchAt time.Time
+	trialScores map[string]evoTrialRunSample
+	sopBatchM   sync.Mutex
+	sopBatchAt  time.Time
+}
+
+type evoTrialRunSample struct {
+	score  int
+	tokens int64
+	tools  int
+	durMs  int64
 }
 
 type evoHealthCache struct {
@@ -48,16 +55,22 @@ const (
 )
 
 func newEvolutionHandlers(d *deps) *evolutionHandlers {
-	return &evolutionHandlers{deps: d, jobs: make(chan struct{}, evoMaxConcurrentJobs), health: map[string]evoHealthCache{}, trialScores: map[string]int{}}
+	return &evolutionHandlers{deps: d, jobs: make(chan struct{}, evoMaxConcurrentJobs), health: map[string]evoHealthCache{}, trialScores: map[string]evoTrialRunSample{}}
 }
 
 func registerEvolutionRoutes(g *gin.Engine, h *evolutionHandlers) {
 	g.GET("/api/evolution/overview", h.overview)
 	g.POST("/api/evolution/diagnose", h.diagnose)
 	g.PUT("/api/evolution/sop-detection", h.putSOPDetection)
+	g.PUT("/api/evolution/budget", h.putBudget)
 	g.GET("/api/evolution/sops", h.listSOPs)
 	g.GET("/api/evolution/sops/:workflowId", h.sopDetail)
 	g.PUT("/api/evolution/sops/:workflowId/policy", h.putSOPPolicy)
+	g.POST("/api/evolution/sops/:workflowId/assertions/generate", h.generateSOPAssertions)
+	g.POST("/api/evolution/sops/:workflowId/assertions/suggest", h.suggestSOPAssertions)
+	g.PUT("/api/evolution/sops/:workflowId/assertions", h.putSOPAssertions)
+	g.POST("/api/evolution/sops/:workflowId/baseline/reset", h.resetSOPBaseline)
+	g.POST("/api/evolution/sops/:workflowId/wake", h.wakeSOP)
 	g.POST("/api/evolution/sops/:workflowId/optimize", h.optimizeSOP)
 	g.GET("/api/evolution/findings", h.findings)
 	g.GET("/api/evolution/findings/:id/runs", h.findingRuns)
@@ -186,6 +199,7 @@ func (h *evolutionHandlers) overview(c *gin.Context) {
 	if project, ok := h.repo.Project(projectID); ok && project.SOPDetection != nil {
 		out.SOPDetection = domain.EvoSOPDetectionSetting{Enabled: project.SOPDetection.Enabled, Model: project.SOPDetection.Model}
 	}
+	out.Budget = h.projectBudgetStatus(projectID, out.GeneratedAt)
 	out.Findings = h.repo.EvoFindings(projectID, domain.EvoFindingOpen)
 	out.Queue = h.repo.EvoQueue(projectID)
 	out.Validating = evoProposalListView(h.repo.EvoProposals(projectID, 50, domain.EvoProposalDrafting, domain.EvoProposalValidating))
@@ -246,6 +260,13 @@ func (h *evolutionHandlers) dismissFinding(c *gin.Context) {
 	if !h.requireProjectWriter(c, finding.ProjectID) {
 		return
 	}
+	// PutEvoFinding keeps the status of a finding that an open or released
+	// proposal or a queued improvement depends on. Dismissing it anyway would
+	// answer 200 while the stored finding stayed proposed, so refuse instead.
+	if reason := h.dismissBlockedReason(finding); reason != "" {
+		c.JSON(http.StatusConflict, gin.H{"error": reason})
+		return
+	}
 	finding.Status = domain.EvoFindingDismissed
 	finding.CloseNote = domain.TrimEvoText(req.Reason, 500)
 	if err := h.repo.PutEvoFinding(finding); err != nil {
@@ -253,6 +274,27 @@ func (h *evolutionHandlers) dismissFinding(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, finding)
+}
+
+// dismissBlockedReason reports why a finding cannot be dismissed yet, or ""
+// when it can. A finding linked to a proposal or to a queued improvement is
+// kept by PutEvoFinding so the work in flight still points at it.
+func (h *evolutionHandlers) dismissBlockedReason(finding domain.EvoFinding) string {
+	if finding.Status == domain.EvoFindingDismissed {
+		return ""
+	}
+	if p, ok := h.repo.EvoProposal(finding.ProposalID); ok && p.FindingID == finding.ID {
+		switch {
+		case p.Open():
+			return "该问题已进入改进流程，请先驳回或关闭对应的改进提案"
+		case p.Status == domain.EvoProposalReleased:
+			return "该问题的改进已发布，已按已解决归档，无法忽略"
+		}
+	}
+	if evoFindingQueued(h.repo.EvoQueue(finding.ProjectID), finding.ID) {
+		return "该问题已排入后续改进，请先在改进任务里取消排队"
+	}
+	return ""
 }
 
 // snoozeFinding keeps an open finding out of the active queue for a few
@@ -676,8 +718,13 @@ func (h *evolutionHandlers) createProposal(c *gin.Context) {
 		return
 	}
 	user, ok := h.repo.User(current.ID)
-	if !ok || strings.TrimSpace(user.CodeBuddyAPIKey) == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请先在个人配置中配置自己的 CodeBuddy API Key"})
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "账号不可用"})
+		return
+	}
+	model, err := resolveFeatureModel(user, req.Model)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	if finding.ID == "" {
@@ -688,7 +735,6 @@ func (h *evolutionHandlers) createProposal(c *gin.Context) {
 		}
 		finding = f
 	}
-	catalog := assistantModelsForRequest(c.Request.Context(), user, req.Model)
 	p := domain.EvoProposal{
 		ID:          "evp-" + randomID(),
 		ProjectID:   req.ProjectID,
@@ -700,7 +746,7 @@ func (h *evolutionHandlers) createProposal(c *gin.Context) {
 		BaseContent: asset.Content,
 		BaseHash:    domain.ContentHash(asset.Content),
 		Status:      domain.EvoProposalDrafting,
-		Model:       assistantAllowedModel(req.Model, catalog),
+		Model:       model,
 		CreatedBy:   user.ID,
 	}
 	p, queued, created, err := h.repo.SubmitEvoProposal(p, "evq-"+randomID(), startID)
@@ -799,6 +845,7 @@ func (h *evolutionHandlers) rejectProposal(c *gin.Context) {
 		return
 	}
 	h.cancelReplays(p)
+	h.recordSOPProposalOutcome(p, false, firstNonEmpty(p.DecisionNote, "人工打回"), p.DecidedAt)
 	stored, _ := h.repo.EvoProposal(p.ID)
 	c.JSON(http.StatusOK, evoProposalView(stored, false))
 }

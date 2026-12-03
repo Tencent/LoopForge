@@ -12,11 +12,11 @@
 # 可选参数：
 #   --name <名称>          机器显示名（默认主机名）
 #   --concurrency <N>      最大并发任务数（默认 1）
+#   --workspace <目录>     工作区根目录（绝对路径，默认 ~/.agentflow-runner/workspace）
 #   --bin-dir <目录>       二进制安装目录（默认 ~/.local/bin）
 #   --from <文件>          使用本地已编译的 agentflow-runner 二进制
 #   --download-url <URL>   从指定 URL 下载二进制（含 {os} {arch} 占位符）
 #   --source <目录>        平台未分发二进制时，从本地 AgentFlow 源码构建（需要 Go）
-#   --strict-https         禁止在 HTTPS 网络不可达时降级到 HTTP
 #   --service              安装常驻服务。macOS 用 launchd；Linux 有 systemd 时用用户服务，
 #                          没有用户会话时会先拉起 systemd 用户实例。没有 systemd 时改为后台运行。
 #   --no-start             只安装配置，不立即启动
@@ -25,11 +25,11 @@
 #   --preview-host         作为 Compose 预览主机（Linux + Docker）：准备 /srv/lfpreview，runner 启动时
 #                          自动拉起边缘 Caddy；之后由平台管理员在「执行机器」页点「设为预览主机」。
 #                          LOOPFORGE_PREVIEW_ROOT、LOOPFORGE_PREVIEW_EDGE_PORT 等变量会写进服务环境
-#   --uninstall            卸载：通知平台注销机器、停止服务、删除全部文件和配置
+#   --uninstall            卸载：通知平台注销机器、停止服务、删除 Runner 安装目录
 #
 # 默认直接从平台下载对应 OS/架构的二进制（由服务端 /runners/agentflow-runner 分发）。
 # 脚本安装 agentflow-runner 和跨沙箱 Git/MCP、Gate MCP helper、写配置并启动
-# daemon。Runner 仅向平台发起出站 HTTPS，不开放任何入站端口。
+# daemon。Runner 仅主动连接平台，不开放任何入站端口。
 
 set -euo pipefail
 
@@ -37,6 +37,7 @@ SERVER=""
 TOKEN=""
 NAME=""
 CONCURRENCY="1"
+WORKSPACE_ROOT=""
 BIN_DIR="${HOME}/.local/bin"
 LOCAL_BINARY=""
 DOWNLOAD_URL=""
@@ -46,7 +47,6 @@ INSTALL_SERVICE=0
 NO_START=0
 UNINSTALL=0
 UPGRADE=0
-STRICT_HTTPS=0
 AUTO_UPDATE=1
 PREVIEW_HOST=0
 
@@ -56,11 +56,17 @@ while [[ $# -gt 0 ]]; do
     --token) TOKEN="${2:-}"; shift 2 ;;
     --name) NAME="${2:-}"; shift 2 ;;
     --concurrency) CONCURRENCY="${2:-1}"; shift 2 ;;
+    --workspace)
+      if [[ "${2:-}" != /* || "${2:-}" == *[[:cntrl:]]* ]]; then
+        echo "[bind-cli] 错误: --workspace 需要执行机器上的绝对路径" >&2
+        exit 1
+      fi
+      WORKSPACE_ROOT="$2"; shift 2 ;;
     --bin-dir) BIN_DIR="${2:-}"; shift 2 ;;
     --from) LOCAL_BINARY="${2:-}"; shift 2 ;;
     --download-url) DOWNLOAD_URL="${2:-}"; shift 2 ;;
     --source) SOURCE_DIR="${2:-}"; shift 2 ;;
-    --strict-https) STRICT_HTTPS=1; shift ;;
+    --strict-https) shift ;; # 兼容旧命令，省略协议时固定使用 HTTPS。
     --service) INSTALL_SERVICE=1; shift ;;
     --no-start) NO_START=1; shift ;;
     --no-auto-update) AUTO_UPDATE=0; shift ;;
@@ -181,6 +187,16 @@ linux_has_systemd() {
 }
 
 shell_quote() { printf '%q' "$1"; }
+xml_escape() { printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
+
+systemd_exec_arg() {
+  local arg="$1"
+  arg="${arg//\\/\\\\}"
+  arg="${arg//\"/\\\"}"
+  arg="${arg//%/%%}"
+  arg="${arg//\$/\$\$}"
+  printf '"%s"' "$arg"
+}
 
 # 判断 pid 是不是正在执行 run-service.sh 的进程：argv[0] 就是这个脚本，或 argv[0]
 # 是 bash/sh、argv[1] 是这个脚本。PID 文件可能是重启前留下的旧值，那个 PID 已被
@@ -401,6 +417,10 @@ UNIT="${HOME}/.config/systemd/user/agentflow-runner.service"
 BACKGROUND_SCRIPT="${RUNNER_HOME}/run-service.sh"
 BACKGROUND_PID="${RUNNER_HOME}/service.pid"
 
+if [[ -n "$WORKSPACE_ROOT" && ( "$UPGRADE" == "1" || "$UNINSTALL" == "1" ) ]]; then
+  fail "--workspace 用于接入执行机器"
+fi
+
 # ---------- 卸载 ----------
 if [[ "$UNINSTALL" == "1" ]]; then
   info "停止并移除 agentflow-runner..."
@@ -485,7 +505,7 @@ if [[ "$UNINSTALL" == "1" ]]; then
     "${BIN_DIR}"/agentflow-gate-mcp-linux-arm64
   rm -rf "$RUNNER_HOME"
   info "已删除二进制 ${BINARY}"
-  info "已删除配置目录及全部工作区 ${RUNNER_HOME}"
+  info "已删除配置目录 ${RUNNER_HOME}"
   info "卸载完成。"
   exit 0
 fi
@@ -522,50 +542,23 @@ else
 fi
 [[ -n "$SERVER" ]] || fail "必须提供 --server <平台地址或主机名>"
 
-# 默认优先 HTTPS。仅连接、DNS、超时或 TLS 层失败时允许降级；如果 HTTPS
-# 已经可达但返回 HTTP 错误，则不降级，避免把服务端故障误判成网络隔离。
-probe_server() {
-  curl -fsS --connect-timeout 3 --max-time 8 "$1/runners/health" >/dev/null 2>&1
-}
+# 沿用显式指定的协议。只传主机名时，默认使用 HTTPS。
+case "$SERVER" in
+  http://*|https://*) ;;
+  *://*) fail "--server 仅支持 http://、https:// 或不带协议的主机名" ;;
+  *) SERVER="https://${SERVER}" ;;
+esac
+server_address="${SERVER#*://}"
+[[ -n "${server_address%%/*}" ]] || fail "--server 主机名不能为空"
+SERVER="${SERVER%/}"
+if [[ "$SERVER" == http://* ]]; then
+  warn "使用明文 HTTP，绑定码和任务通信仅适用于可信内网"
+fi
 
-resolve_server() {
-  local requested="${SERVER%/}" host https_url http_url status
-  case "$requested" in
-    http://*)
-      SERVER="$requested"
-      echo "[bind-cli] 警告: 使用明文 HTTP，绑定码和任务通信仅适用于可信内网" >&2
-      return
-      ;;
-    https://*) host="${requested#https://}" ;;
-    *://*) fail "--server 仅支持 http://、https:// 或不带协议的主机名" ;;
-    *) host="$requested" ;;
-  esac
-  [[ -n "$host" ]] || fail "--server 主机名不能为空"
-  https_url="https://${host}"
-  http_url="http://${host}"
-  info "探测平台连接：优先 ${https_url}"
-  if probe_server "$https_url"; then
-    SERVER="$https_url"
-    return
-  else
-    status=$?
-  fi
-  if [[ "$STRICT_HTTPS" == "1" ]]; then
-    fail "HTTPS 连接失败（curl exit ${status}），且已启用 --strict-https"
-  fi
-  case "$status" in
-    5|6|7|28|35|60) ;;
-    *) fail "HTTPS 已响应但健康检查失败（curl exit ${status}），为避免不安全降级已停止" ;;
-  esac
-  info "HTTPS 网络不可达，尝试降级到 ${http_url}"
-  if ! probe_server "$http_url"; then
-    fail "HTTPS 与 HTTP 均无法连接平台，请检查 DNS、防火墙和服务端口"
-  fi
-  SERVER="$http_url"
-  echo "[bind-cli] 警告: 已自动降级到明文 HTTP；仅应在可信隔离网络中使用" >&2
-}
-
-resolve_server
+if [[ -n "$WORKSPACE_ROOT" ]]; then
+  (umask 077; mkdir -p -- "$WORKSPACE_ROOT") || fail "无法创建工作区根目录 ${WORKSPACE_ROOT}"
+  [[ -w "$WORKSPACE_ROOT" && -x "$WORKSPACE_ROOT" ]] || fail "工作区根目录不可写入 ${WORKSPACE_ROOT}"
+fi
 
 # ---------- 0. 预检本机 CLI ----------
 info "检测本机 Agent CLI..."
@@ -970,7 +963,7 @@ if [[ "$UPGRADE" == "1" ]]; then
 fi
 
 # ---------- 2. 写入配置 ----------
-mkdir -p "$RUNNER_HOME" "$RUNNER_HOME/workspace"
+mkdir -p "$RUNNER_HOME" "${WORKSPACE_ROOT:-$RUNNER_HOME/workspace}"
 chmod 700 "$RUNNER_HOME"
 cat > "$ENV_FILE" <<EOF
 AGENTFLOW_SERVER_URL=${SERVER}
@@ -986,12 +979,18 @@ if [[ "$PREVIEW_HOST" == "1" ]]; then
     for kv in ${PREVIEW_ENV[@]+"${PREVIEW_ENV[@]}"}; do echo "$kv"; done
   } >> "$ENV_FILE"
 fi
+if [[ -n "$WORKSPACE_ROOT" ]]; then
+  printf 'AGENTFLOW_RUNNER_WORKSPACE=%s\n' "$WORKSPACE_ROOT" >> "$ENV_FILE"
+fi
 chmod 600 "$ENV_FILE"
 info "配置已写入 ${ENV_FILE}（权限 600）"
 export AGENTFLOW_GATE_MCP_BINARY="$GATE_BINARY_PATTERN"
 
 # ---------- 3. 注册 / 启动 ----------
 RUN_ARGS=(-server "$SERVER" -token "$TOKEN" -name "${NAME:-$(hostname)}" -concurrency "$CONCURRENCY" -state "$STATE_FILE")
+if [[ -n "$WORKSPACE_ROOT" ]]; then
+  RUN_ARGS+=(--workspace "$WORKSPACE_ROOT")
+fi
 if [[ "$AUTO_UPDATE" == "0" ]]; then
   RUN_ARGS+=(-auto-update=false)
 fi
@@ -1030,29 +1029,25 @@ elif [[ "$INSTALL_SERVICE" == "1" ]]; then
 <plist version="1.0"><dict>
   <key>Label</key><string>com.agentflow.runner</string>
   <key>ProgramArguments</key><array>
-    <string>${BINARY}</string>
+    <string>$(xml_escape "$BINARY")</string>
 EOF
-    for arg in "${RUN_ARGS[@]}"; do printf '    <string>%s</string>\n' "$arg" >> "$PLIST"; done
-    # plist 值需要 XML 转义（& 等）
-    ESCAPED_PATH=$(printf '%s' "$USER_PATH" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
-    ESCAPED_GATE_PATTERN=$(printf '%s' "$GATE_BINARY_PATTERN" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
-    ESCAPED_RUNNER_PATTERN=$(printf '%s' "$AGENTFLOW_RUNNER_BINARY" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
+    for arg in "${RUN_ARGS[@]}"; do printf '    <string>%s</string>\n' "$(xml_escape "$arg")" >> "$PLIST"; done
     cat >> "$PLIST" <<EOF
   </array>
   <key>EnvironmentVariables</key><dict>
-    <key>PATH</key><string>${ESCAPED_PATH}</string>
-    <key>AGENTFLOW_GATE_MCP_BINARY</key><string>${ESCAPED_GATE_PATTERN}</string>
-    <key>AGENTFLOW_RUNNER_BINARY</key><string>${ESCAPED_RUNNER_PATTERN}</string>
+    <key>PATH</key><string>$(xml_escape "$USER_PATH")</string>
+    <key>AGENTFLOW_GATE_MCP_BINARY</key><string>$(xml_escape "$GATE_BINARY_PATTERN")</string>
+    <key>AGENTFLOW_RUNNER_BINARY</key><string>$(xml_escape "$AGENTFLOW_RUNNER_BINARY")</string>
 EOF
     for kv in ${PREVIEW_ENV[@]+"${PREVIEW_ENV[@]}"}; do
-      printf '    <key>%s</key><string>%s</string>\n' "${kv%%=*}" "$(printf '%s' "${kv#*=}" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')" >> "$PLIST"
+      printf '    <key>%s</key><string>%s</string>\n' "$(xml_escape "${kv%%=*}")" "$(xml_escape "${kv#*=}")" >> "$PLIST"
     done
     cat >> "$PLIST" <<EOF
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
-  <key>StandardOutPath</key><string>${RUNNER_HOME}/runner.log</string>
-  <key>StandardErrorPath</key><string>${RUNNER_HOME}/runner.log</string>
+  <key>StandardOutPath</key><string>$(xml_escape "$RUNNER_HOME")/runner.log</string>
+  <key>StandardErrorPath</key><string>$(xml_escape "$RUNNER_HOME")/runner.log</string>
 </dict></plist>
 EOF
     launchctl unload "$PLIST" >/dev/null 2>&1 || true
@@ -1069,8 +1064,8 @@ EOF
       echo "Environment=PATH=${USER_PATH}"
       echo "Environment=AGENTFLOW_GATE_MCP_BINARY=${GATE_BINARY_PATTERN}"
       for kv in ${PREVIEW_ENV[@]+"${PREVIEW_ENV[@]}"}; do echo "Environment=${kv}"; done
-      printf 'ExecStart=%s' "$BINARY"
-      for arg in "${RUN_ARGS[@]}"; do printf ' %s' "$arg"; done
+      printf 'ExecStart=%s' "$(systemd_exec_arg "$BINARY")"
+      for arg in "${RUN_ARGS[@]}"; do printf ' %s' "$(systemd_exec_arg "$arg")"; done
       echo ""
       echo "Restart=always"
       echo "RestartSec=5"
@@ -1086,7 +1081,7 @@ EOF
   else
     start_background_runner
   fi
-  info "卸载方式：curl -fsSL ${SERVER}/runners/install.sh | bash -s -- --uninstall"
+  info "卸载方式：curl -fsSL $(shell_quote "${SERVER}/runners/install.sh") | bash -s -- --uninstall"
 else
   info "前台启动 agentflow-runner（Ctrl+C 停止；常驻请加 --service）..."
   exec "${RUNNER_LAUNCH[@]}" "${RUN_ARGS[@]}"

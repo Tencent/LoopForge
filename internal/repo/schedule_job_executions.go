@@ -253,8 +253,11 @@ func (r *CatalogRepo) ScheduleJobExecutionPage(q ScheduleJobExecutionPageQuery) 
 	// job keeps at most MaxScheduleJobExecutionsPerJob rows, so the candidates
 	// stay bounded.
 	has := wherePayloadHasFunc(r.DB) + "LOWER(" + sqlColumnText(r.DB, "payload") + "), ?) > 0"
+	for _, part := range payloadVerbatimParts(search) {
+		db = db.Where(has, part)
+	}
 	var rows []scheduleJobExecutionRow
-	if err := db.Where(has, search).Order("started_at DESC").Order("id DESC").Find(&rows).Error; err != nil {
+	if err := db.Order("started_at DESC").Order("id DESC").Find(&rows).Error; err != nil {
 		return out, 0
 	}
 	for _, e := range decode(rows) {
@@ -267,6 +270,21 @@ func (r *CatalogRepo) ScheduleJobExecutionPage(q ScheduleJobExecutionPageQuery) 
 		return []domain.ScheduleJobExecution{}, total
 	}
 	return out[offset:min(offset+limit, total)], total
+}
+
+// payloadVerbatimParts splits text into the runs that appear unchanged inside
+// a JSON string of the stored payload. Encoding escapes quotes, backslashes and
+// control characters, and Go also escapes <, > and & and U+2028/U+2029, so a
+// query holding any of them never occurs in the payload text as typed; every
+// run between them still does.
+func payloadVerbatimParts(text string) []string {
+	return strings.FieldsFunc(text, func(r rune) bool {
+		switch r {
+		case '"', '\\', '<', '>', '&', '\u2028', '\u2029':
+			return true
+		}
+		return r < 0x20
+	})
 }
 
 // CountScheduleJobExecutions counts the executions kept for jobIDs.

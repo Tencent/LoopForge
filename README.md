@@ -25,7 +25,7 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#how-loops-work">LOOPs</a> ·
   <a href="#features">Features</a> ·
-  <a href="#loopforge-local">Local (Legacy)</a> ·
+  <a href="#loopforge-local">Local (Deprecated)</a> ·
   <a href="#faq">FAQ</a> ·
   <a href="#documentation">Docs</a>
 </p>
@@ -34,7 +34,7 @@ https://github.com/user-attachments/assets/8af401d9-1aae-427c-b4bc-455c12d17beb
 
 <p align="center"><sub>80-second product tour (1080p, with sound).</sub></p>
 
-**LoopForge** is a self-hosted workspace where your team ships software with coding agents. Describe what you need to **Main Bot** in chat: it opens a Docker sandbox, checks out your repositories, delegates to project roles, and opens the PR. When a way of working proves itself, save it as a **LOOP** (a reusable delivery workflow of agents, scripts and human gates) so the next requirement is delivered the same way, with review and approval built in.
+**LoopForge** is a self-hosted workspace where your team ships software with coding agents. Describe what you need to **Main Bot** in chat: it opens a Docker sandbox, checks out your repositories, delegates to project roles, and opens the PR. When a way of working proves itself, save it as a **LOOP** (a reusable delivery workflow of agents, scripts and human gates) so the next requirement is delivered the same way, with review and approval built in. LOOPs also support [conditional routing and branch joins](docs/sop-conditional-routing.md).
 
 Coding-agent CLIs do the work: CodeBuddy, Codex, Claude Code, OpenCode, Cursor CLI, Antigravity, Kimi Code, Pi, DeepSeek Harness, ZCode and Kiro CLI. LoopForge adds the roles, sandboxes, checkpoints and history around them, all on your own infrastructure under the MIT license.
 
@@ -90,6 +90,8 @@ MIRROR=ghcr.io ./start.sh
 MIRROR=ghcr.nju.edu.cn ./start.sh pull
 ```
 
+Online installs and upgrades also prefetch the enabled browser sidecar before startup. Tagged `ghcr.io` sidecars follow `MIRROR` and keep their configured name locally.
+
 Open the address printed by the installer and create your account; the first one becomes the administrator. The service listens on `0.0.0.0:8090` by default. On a cloud host, the installer reads the public IP from the provider's metadata service and prints it; allow the port in your security group, or put an HTTPS reverse proxy in front. Restrict access to your own IP until the administrator account exists. The home page's quick-access guide walks you through adding a model key, connecting a repository and choosing a LOOP.
 
 For GitLab, Gitea, Gogs and other Git hosts, [set up Git SSH](docs/deployment.md#git-repositories-over-ssh) to check out and push branches with a personal key. PR/MR and Issue automation requires a hosting API token or a separately configured MCP.
@@ -115,7 +117,7 @@ New accounts join the **LoopForge demo project**, which includes a LOOP made onl
 
 <br>
 
-- **Executors.** Choose a CLI and model for chat, requirement clarification, Bot replies, notification reports, run evaluation, or static preview, Kiro CLI included. Each LOOP role can select its own CLI; a role without one (the built-in templates' roles) runs on the responsible user's personal default executor, else on the deployment's `AGENTFLOW_DEFAULT_EXECUTOR` (CodeBuddy when unset). An unavailable CLI is refused with what to configure instead of being replaced by CodeBuddy. Clarification, Bot replies, notification reports and run evals run on the platform server, so Kiro CLI needs `kiro-cli` and its login there; a Kiro clarification trusts only its read-only file tools and the platform MCP server, confined to the checkout. Scheduled prompts use the CLI selected on the schedule. The platform can run without a CodeBuddy installation or key once its workflows use other CLIs. [Deployment and upgrade](docs/deployment.md#choosing-an-executor)
+- **Executors.** Choose a CLI and model for chat, requirement clarification, Bot replies, notification reports, run evaluation, or static preview, Kiro CLI included. Each LOOP role can select its own CLI; a role without one, such as the built-in delivery templates' roles, inherits the responsible user's executor: their personal default, else the deployment's `AGENTFLOW_DEFAULT_EXECUTOR` (CodeBuddy when unset). An unavailable CLI is refused with what to configure instead of being replaced by CodeBuddy. Clarification, Bot replies, notification reports and run evals run on the platform server, so Kiro CLI needs `kiro-cli` and its login there; a Kiro clarification trusts only its read-only file tools and the platform MCP server, confined to the checkout. Scheduled prompts use the CLI selected on the schedule. The platform can run without a CodeBuddy installation or key once its workflows use other CLIs. [Deployment and upgrade](docs/deployment.md#choosing-an-executor)
 
   | Executor | Credentials | Installation |
   | --- | --- | --- |
@@ -200,11 +202,11 @@ Each node declares its artifacts and dependencies, and the engine starts each st
 
 ## LoopForge Local
 
-> **Legacy.** Previously published versions of LoopForge Local (`loopforge-cli`) remain available. The [Local guide](docs/local/usage.md) covers installing a fixed version and keeping existing workflows and artifacts.
+> **Deprecated — planned sunset (Local only).** LoopForge Local (`loopforge-cli`) is planned to be sunset and is no longer actively maintained (no new features or releases are planned). The self-hosted **LoopForge platform** is unaffected and continues to be actively developed. Previously published versions of `loopforge-cli` remain available for existing projects; see the [Local guide](docs/local/usage.md) for installing a fixed version and keeping existing workflows and artifacts.
 
 To use platform projects and LOOPs from a coding assistant, [connect CodeBuddy to your LoopForge instance over MCP](docs/local/usage.md#connect-to-loopforge-with-mcp). Local continues to run its built-in workflows inside the coding assistant without a LoopForge server.
 
-| | Platform | Local (Legacy) |
+| | Platform | Local (Deprecated) |
 | --- | --- | --- |
 | Best for | Teams sharing chat workspaces, LOOPs, approvals and history | One developer inside an IDE or CLI |
 | Needs | Docker + Python 3 | Node.js 20+, Python 3.8+ and a coding assistant |
@@ -237,7 +239,7 @@ New installations listen on all interfaces and target a trusted team. Read the [
 | --- | --- |
 | Deploy, manage accounts, connect execution machines | [Deployment](docs/deployment.md) |
 | Understand chat workspaces, scheduled AI tasks and token pricing | [Conversation workspaces](docs/conversation-workspaces.md) · [AI scheduled tasks](docs/ai-scheduled-task-capabilities.md) · [Token pricing](docs/token-pricing.md) |
-| Maintain an existing Local installation | [LoopForge Local](docs/local/usage.md) · [Editions](docs/local/editions.md) |
+| Maintain an existing Local installation (planned sunset) | [LoopForge Local](docs/local/usage.md) · [Editions](docs/local/editions.md) |
 | Extend the platform or use the HTTP / MCP API | [Architecture](docs/architecture.md) · [API reference](docs/api/README.md) · [Shared schedules API](docs/api/shared-schedules.md) |
 | Contribute to the UI | [Frontend design conventions](design.md) (Chinese) |
 | Check functional coverage and release readiness | [Validation record](docs/validation.md) · [Acceptance matrix](docs/testing/acceptance-matrix.md) · [Release review](docs/release-readiness.md) |

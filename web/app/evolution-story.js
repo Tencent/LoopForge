@@ -135,7 +135,7 @@ function evoStoryValidationHTML(p,filter='all'){
 }
 const EVO_STORY_SOURCES=[
   ['node_failed','alert','失败案例'],['rework','refresh','返工案例'],
-  ['user_feedback','user','用户反馈'],['eval_low','chart','评测低分'],['sop_detection','alert','SOP 自动检测']
+  ['user_feedback','user','用户反馈'],['eval_low','chart','评测低分'],['sop_detection','alert','LOOP 自动检测']
 ];
 function evoFindingPriorityHTML(finding){
   const label={high:'高',medium:'中',low:'低'}[finding?.severity];
@@ -207,10 +207,10 @@ function evoStoryReleaseHTML(m,p){
     <header class="evo-story-section-head"><h2 id="evoReleaseTitle">${evoReviewIcon('sparkles')}发布建议</h2></header>
     <div id="evoReleaseAdvice" role="status">${evoStoryReleaseAdviceHTML(m,p)}</div>
     <div class="evo-release-eval">
-      <div class="evo-release-eval-head"><b>智能评测</b>${scores?`<span>通过线 ${scores.threshold} 分</span>`:''}</div>
+      <div class="evo-release-eval-head"><b>智能评测</b>${scores?`<span>${lfT(`通过线 ${scores.threshold} 分`, `pass mark ${scores.threshold} pts`)}</span>`:''}</div>
       ${scores?`<div class="evo-release-score">
-        <span>原版 <b>${scores.before}</b></span><span aria-hidden="true">→</span><span>修改稿 <strong>${scores.after}</strong> 分</span>
-        ${kbBadge(`${delta>0?'+':''}${delta} 分`,delta>0?'ok':delta<0?'err':'')}
+        <span>原版 <b>${scores.before}</b></span><span aria-hidden="true">→</span><span>修改稿 <strong>${scores.after}</strong> ${lfT('分', 'pts')}</span>
+        ${kbBadge(lfT(`${delta>0?'+':''}${delta} 分`, `${delta>0?'+':''}${delta} pts`),delta>0?'ok':delta<0?'err':'')}
       </div>
       <details id="evoReleaseEvalDetails">
         <summary>查看评分明细</summary>

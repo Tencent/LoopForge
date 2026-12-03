@@ -100,15 +100,25 @@ func (d *assistantDiagnosticsCollector) fail(ctx context.Context, err error, use
 	if err != nil && ctx.Err() == nil {
 		_, specific = classifyAssistantFailureParts(domain.AssistantFailure{Code: "GENERATION_FAILED"}, err)
 	}
-	if !specific && (assistantFailureGeneric(f.Code) || f.Phase == "provider" || f.Phase == "connection") {
-		if candidate, ok := d.structuredFailureLocked(ctx); ok {
+	// A translated credential rejection can identify authentication while
+	// omitting the status preserved in the native error event.
+	attempts := d.report.Attempts
+	authWithoutStatus := specific && f.Code == "AUTHENTICATION_FAILED" && f.StatusCode == 0
+	if authWithoutStatus && len(attempts) > 0 {
+		attempts = attempts[len(attempts)-1:]
+	}
+	if authWithoutStatus || !specific && (assistantFailureGeneric(f.Code) || f.Phase == "provider" || f.Phase == "connection") {
+		if candidate, ok := structuredAssistantFailure(ctx, attempts); ok && (!authWithoutStatus || candidate.StatusCode == http.StatusUnauthorized || candidate.StatusCode == http.StatusForbidden) {
 			f = candidate
 		}
 	}
-	if f.Code == "AUTHENTICATION_FAILED" && len(d.report.Attempts) > 0 {
+	if len(d.report.Attempts) > 0 && (f.Code == "AUTHENTICATION_FAILED" || f.Code == "PERMISSION_DENIED" && f.StatusCode == http.StatusForbidden) {
 		engine := d.report.Attempts[len(d.report.Attempts)-1].Engine
 		if engine != assistantEngineCodeBuddy {
-			f.Message = fmt.Sprintf("%s 请求鉴权失败，请检查个人配置后重试", assistantEngineLabel(engine))
+			var credential assistantCredentialError
+			errors.As(err, &credential)
+			credential.engine, credential.status = engine, f.StatusCode
+			f.Message = credential.Error()
 		}
 	}
 	d.report.Failure = &f
@@ -119,11 +129,11 @@ func (d *assistantDiagnosticsCollector) fail(ctx context.Context, err error, use
 	return f
 }
 
-// structuredFailureLocked classifies the newest CLI error event, falling back
+// structuredAssistantFailure classifies the newest CLI error event, falling back
 // to its HTTP status when the provider text matches no known wording.
-func (d *assistantDiagnosticsCollector) structuredFailureLocked(ctx context.Context) (domain.AssistantFailure, bool) {
-	for i := len(d.report.Attempts) - 1; i >= 0; i-- {
-		attempt := d.report.Attempts[i]
+func structuredAssistantFailure(ctx context.Context, attempts []domain.AssistantCLIAttempt) (domain.AssistantFailure, bool) {
+	for i := len(attempts) - 1; i >= 0; i-- {
+		attempt := attempts[i]
 		candidates := append([]domain.AssistantDiagnosticEvent{}, attempt.Events...)
 		if attempt.FirstError != nil {
 			candidates = append([]domain.AssistantDiagnosticEvent{*attempt.FirstError}, candidates...)
@@ -133,12 +143,22 @@ func (d *assistantDiagnosticsCollector) structuredFailureLocked(ctx context.Cont
 			if e.Kind == "provider.metadata" || !(e.StatusCode >= 400 || strings.Contains(e.Kind, "error") || strings.Contains(e.Kind, "fail")) {
 				continue
 			}
-			candidate := classifyAssistantFailure(ctx, fmt.Errorf("%s %s", e.Code, e.Message))
-			if assistantFailureGeneric(candidate.Code) && e.StatusCode >= 400 {
-				candidate = classifyAssistantFailure(ctx, fmt.Errorf("http %d", e.StatusCode))
-				if assistantFailureGeneric(candidate.Code) && e.StatusCode == http.StatusNotFound {
+			text := strings.TrimSpace(e.Code + " " + e.Message)
+			httpFailure := e.StatusCode >= 400 && e.StatusCode <= 599
+			if httpFailure {
+				text = fmt.Sprintf("HTTP %d: %s", e.StatusCode, text)
+			}
+			candidate := classifyAssistantFailure(ctx, errors.New(text))
+			if assistantFailureGeneric(candidate.Code) && httpFailure {
+				if e.StatusCode == http.StatusNotFound {
 					candidate = classifyAssistantFailure(ctx, errors.New("model_not_found"))
+					candidate.StatusCode = e.StatusCode
+					return candidate, true
 				}
+				candidate.Code, candidate.Phase = "PROVIDER_HTTP_ERROR", "provider"
+				candidate.StatusCode = e.StatusCode
+				candidate.Message = fmt.Sprintf("模型服务返回 HTTP %d", e.StatusCode)
+				candidate.Suggestion = "请展开诊断查看服务返回的错误，并核对模型和 API 地址。"
 			}
 			if !assistantFailureGeneric(candidate.Code) {
 				return candidate, true

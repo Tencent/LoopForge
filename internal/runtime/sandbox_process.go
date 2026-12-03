@@ -76,6 +76,13 @@ func controlledBaseEnvironment(base []string) []string {
 		"GIT_SSH=",
 		"GIT_SSH_COMMAND=",
 		"GIT_SSH_VARIANT=",
+		// A commit identity exported for the control plane process (common in
+		// containers and CI) would override the requester's identity that
+		// bindWorkspaceGitEnvironment installs as the Git system default.
+		"GIT_AUTHOR_NAME=",
+		"GIT_AUTHOR_EMAIL=",
+		"GIT_COMMITTER_NAME=",
+		"GIT_COMMITTER_EMAIL=",
 	}
 	filtered := make([]string, 0, len(base))
 	for _, entry := range base {
@@ -189,6 +196,9 @@ func processSandboxBinary(driver, requiredOS, osName, binaryName string) (string
 }
 
 func (s *processSandbox) Exec(ctx context.Context, command CommandSpec, sink EventSink) (string, error) {
+	if command.NetworkIsolated {
+		return "", fmt.Errorf("%w: 网络隔离命令执行需要非特权 Docker 沙箱", errProcessNotStarted)
+	}
 	command, err := projectCommandEnvironment(ctx, command, s.profile.Environment)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)

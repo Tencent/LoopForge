@@ -20,7 +20,7 @@ func (d *Daemon) executePreviewArchive(ctx context.Context, task domain.RunnerTa
 	if spec == nil {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: "missing preview archive spec"}
 	}
-	root, err := filepath.Abs(d.cfg.DefaultWorkspaceRoot)
+	root, err := filepath.Abs(d.taskWorkspaceBase(task))
 	if err != nil {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("resolve workspace root: %v", err)}
 	}

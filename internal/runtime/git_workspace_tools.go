@@ -123,10 +123,7 @@ func prepareWorkspaceGitTools(ctx context.Context, sandbox Sandbox, workspace st
 		}
 		root = host
 	}
-	if err := ensureRunnerGitDir(filepath.Join(host, "bin")); err != nil {
-		return "", "", err
-	}
-	if err := installMCPCallHelperForSandbox(ctx, sandbox, host, filepath.Join(host, "bin", "agentflow-helper")); err != nil {
+	if err := installWorkspaceGitHelper(ctx, sandbox, host); err != nil {
 		return "", "", err
 	}
 	helper := filepath.Join(root, "bin", "agentflow-helper")
@@ -145,6 +142,14 @@ func prepareWorkspaceGitTools(ctx context.Context, sandbox Sandbox, workspace st
 		httpBin = filepath.Join(root, workspaceGitHTTPBin)
 	}
 	return root, httpBin, nil
+}
+
+func installWorkspaceGitHelper(ctx context.Context, sandbox Sandbox, root string) error {
+	bin := filepath.Join(root, "bin")
+	if err := ensureRunnerGitDir(bin); err != nil {
+		return err
+	}
+	return installMCPCallHelperForSandbox(ctx, sandbox, root, filepath.Join(bin, "agentflow-helper"))
 }
 
 func writeWorkspaceGitShim(root, rel, helper, command string) error {

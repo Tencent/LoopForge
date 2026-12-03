@@ -241,11 +241,6 @@ func (h *catalogHandlers) executorModels(c *gin.Context) {
 	}
 	_, kimiBaseURL := assistantEngineCredential(user, runtime.AgentCLIKimi)
 	catalogs := executorModelCatalogs(kimiBaseURL, loadAssistantModels(user.CodeBuddyInternetEnvironment, user.CodeBuddyAPIKey))
-	if antigravityUsesCustomEndpoint(user) {
-		catalog := catalogs[runtime.AgentCLIAntigravity]
-		catalog.Models = []executorModelInfo{}
-		catalogs[runtime.AgentCLIAntigravity] = catalog
-	}
 	// A project SOP runs on the caller's project default machine, so the
 	// picker resolves credentials against the same machine.
 	// Without a default machine the run goes to the cloud pool, if any.
@@ -260,12 +255,16 @@ func (h *catalogHandlers) executorModels(c *gin.Context) {
 			id = "claude"
 		}
 		catalog := catalogs[id]
-		key, _ := assistantEngineCredential(user, engine)
+		key, baseURL := assistantEngineCredential(user, engine)
 		catalog.Configured = hasCredential(engine)
 		catalog.Personal = key != ""
 		catalogs[id] = catalog
 		models, _ := assistantDiscoveredModelsFor(c.Request.Context(), user, engine)
 		if len(models) == 0 {
+			if engine != assistantEngineCodeBuddy && !assistantUsesBuiltinModels(user, engine) {
+				catalog.Models = []executorModelInfo{}
+				catalogs[id] = catalog
+			}
 			continue
 		}
 		catalog.Source = "personal"
@@ -287,7 +286,7 @@ func (h *catalogHandlers) executorModels(c *gin.Context) {
 				ID:      model.ID,
 				Name:    name,
 				Family:  assistantModelFamily(model.ID, engine),
-				Efforts: effortOptions(assistantModelEffortsForBaseURL(modelID, personal, kimiBaseURL)),
+				Efforts: effortOptions(assistantModelEffortsForBaseURL(modelID, personal, baseURL)),
 			})
 		}
 		if len(catalog.Models) > 0 {

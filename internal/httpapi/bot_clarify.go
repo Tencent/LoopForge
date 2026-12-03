@@ -120,15 +120,10 @@ func (h *assistantHandlers) botClarifyMessage(ctx context.Context, bot domain.No
 	return h.botClarifyInSession(ctx, bot, conv, item, user, sess, text, control)
 }
 
-// botIssueLabel is the requirement key shown in chats (like the platform
-// list: TAPD ID, 工蜂 #iid, or <project key>-<number>).
+// botIssueLabel is the requirement key shown in chats, the same as the
+// platform list: <project key>-<number> for every source. Fork: imports take
+// the next project number (c8c6be54), so tracker issues never collide.
 func (h *assistantHandlers) botIssueLabel(issue domain.Issue) string {
-	if issue.Source == "gongfeng" && issue.ExternalRef != nil && issue.ExternalRef.ExternalIID > 0 {
-		return "#" + strconv.Itoa(issue.ExternalRef.ExternalIID)
-	}
-	if issue.Source == "tapd" && issue.ExternalRef != nil && issue.ExternalRef.ExternalID != "" {
-		return issue.ExternalRef.ExternalID
-	}
 	key := "ISS"
 	if project, ok := h.repo.Project(issue.ProjectID); ok && strings.TrimSpace(project.Key) != "" {
 		key = strings.TrimSpace(project.Key)
@@ -185,14 +180,18 @@ func (h *assistantHandlers) findBotClarifyIssue(bot domain.NotificationBot, conv
 		return issue, ""
 	}
 	project, _ := h.repo.Project(bot.ProjectID)
-	var matches []domain.Issue
+	// The displayed key is authoritative, as is a tracker issue's #iid. Looser
+	// number or title matches apply only when neither names exactly one.
+	var exact, matches []domain.Issue
 	for _, issue := range h.repo.Issues() {
 		if issue.ProjectID != bot.ProjectID {
 			continue
 		}
 		label := h.botIssueLabel(issue)
 		switch {
-		case strings.EqualFold(label, ref):
+		case strings.EqualFold(label, ref), issue.ExternalRef != nil && issue.ExternalRef.ExternalIID > 0 && ref == "#"+strconv.Itoa(issue.ExternalRef.ExternalIID):
+			// The key, or a tracker issue's own #iid (its source sub-label).
+			exact = append(exact, issue)
 		case botIssueKeyPattern.MatchString(ref) && strings.EqualFold(ref, strings.TrimSpace(project.Key)+"-"+strconv.Itoa(issue.Number)):
 		case botIssueNumPattern.MatchString(ref) && botIssueNumPattern.FindStringSubmatch(ref)[1] == strconv.Itoa(issue.Number):
 		case strings.TrimSpace(issue.Title) == ref:
@@ -200,6 +199,9 @@ func (h *assistantHandlers) findBotClarifyIssue(bot domain.NotificationBot, conv
 			continue
 		}
 		matches = append(matches, issue)
+	}
+	if len(exact) == 1 {
+		return exact[0], ""
 	}
 	if len(matches) == 1 {
 		return matches[0], ""

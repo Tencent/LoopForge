@@ -60,6 +60,11 @@ func analyticsSOPCohortRun(run domain.Run, filter domain.AnalyticsFilter, issue 
 		(!filter.RequirementsOnly || analyticsIsRequirementIssue(issue))
 }
 
+func analyticsWaitsForApproval(run domain.Run) bool {
+	return run.Status == "waiting" && !run.PauseRequested && !run.IsWorkspace() && !run.HistoricalGroup() &&
+		run.WorkflowID != "scheduled-baseline-align" && run.WorkflowSnapshot.ID != "scheduled-baseline-align"
+}
+
 // Child decisions/tool outcomes belong to the selected root LOOP even when a
 // child has another responsible actor. Their token/cost rows remain separately
 // scoped by the existing execution owner filter.

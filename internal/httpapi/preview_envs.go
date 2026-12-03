@@ -124,8 +124,13 @@ func (h *previewEnvHandlers) runEnvs(c *gin.Context) {
 
 func (h *previewEnvHandlers) issueEnvs(c *gin.Context) {
 	issueID := c.Param("id")
-	if _, ok := h.repo.Issue(issueID); !ok {
+	issue, ok := h.repo.Issue(issueID)
+	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "issue not found"})
+		return
+	}
+	// Project content needs membership (upstream #1489), like the issue itself.
+	if !h.requireProjectReader(c, issue.ProjectID) {
 		return
 	}
 	h.list(c, h.repo.PreviewEnvironmentsByIssue(issueID))

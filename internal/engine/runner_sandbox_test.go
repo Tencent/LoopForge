@@ -53,7 +53,7 @@ func TestRunnerSandboxSpecCarriesResolvedDockerAssets(t *testing.T) {
 	}
 
 	profile.Privileged = false
-	profile.CPUMillicores, profile.MemoryMiB = 750, 1536
+	profile.CPUMillicores, profile.MemoryMiB, profile.StorageMiB = 750, 1536, 8192
 	if err := s.PutSandbox(profile); err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestRunnerSandboxSpecCarriesResolvedDockerAssets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if spec.Profile.Privileged || spec.Profile.CPUMillicores != 750 || spec.Profile.MemoryMiB != 1536 {
+	if spec.Profile.Privileged || spec.Profile.CPUMillicores != 750 || spec.Profile.MemoryMiB != 1536 || spec.Profile.StorageMiB != 8192 {
 		t.Fatalf("runner sandbox spec lost Docker settings: %+v", spec.Profile)
 	}
 }
@@ -93,7 +93,7 @@ func TestRunnerSandboxSpecUsesFrozenSnapshot(t *testing.T) {
 	frozen := &domain.RunnerSandboxSpec{
 		Profile: domain.SandboxProfile{
 			ID: "docker", Name: "original", Driver: "docker", DockerfileID: "image",
-			Environment: map[string]string{"SNAPSHOT": "yes"}, CPUMillicores: 750, MemoryMiB: 1536,
+			Environment: map[string]string{"SNAPSHOT": "yes"}, CPUMillicores: 750, MemoryMiB: 1536, StorageMiB: 8192,
 		},
 		Dockerfile: &domain.DockerfileDefinition{ID: "image", Name: "original", Content: "FROM alpine:3.20\n"},
 	}
@@ -105,7 +105,7 @@ func TestRunnerSandboxSpecUsesFrozenSnapshot(t *testing.T) {
 	if spec == nil || spec.Profile.Driver != "docker" || spec.Profile.Environment["SNAPSHOT"] != "yes" || spec.Dockerfile == nil || spec.Dockerfile.Content != "FROM alpine:3.20\n" {
 		t.Fatalf("runner sandbox did not use frozen snapshot: %+v", spec)
 	}
-	if spec.Profile.CPUMillicores != 750 || spec.Profile.MemoryMiB != 1536 {
+	if spec.Profile.CPUMillicores != 750 || spec.Profile.MemoryMiB != 1536 || spec.Profile.StorageMiB != 8192 {
 		t.Fatalf("runner sandbox lost frozen limits: %+v", spec.Profile)
 	}
 }

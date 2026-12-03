@@ -200,3 +200,12 @@ test('credits never enter cost, cost trend or cost shares', async (t) => {
   assert.doesNotMatch(out.with.kpis, /¥50\.27|¥60\.27/);
   assert.doesNotMatch(out.without.kpis, /Credits/);
 });
+
+// The member ranking counts tokens only; with credit usage present it says so.
+test('member ranking notes that credit usage is not ranked', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const html = credits => app.evaluate(`state.analytics={summary:{totalCredits:${credits}},trend:[]};obsTokenMemberPanelHTML([])`);
+  assert.match(await html(3.5), /仅统计 Token/);
+  assert.doesNotMatch(await html(0), /仅统计 Token/);
+});

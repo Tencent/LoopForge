@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/knowledge"
 	"agentflow/internal/preview"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
@@ -68,6 +69,8 @@ type Engine struct {
 	// no gh/glab binary to open the MR; GitHub/Gongfeng pass through to a
 	// find-only lookup and never auto-create. Nil skips the fallback.
 	EnsureBranchMR func(projectID, sourceBranch, targetBranch string, responsibleUserID int64) (domain.DeliveryMR, bool, error)
+	// knowledgeExecutor resolves user-owned Connectors and builds L0 catalogs.
+	knowledge *knowledge.Executor
 
 	// runnerDispatchNotify wakes long-polling CLI runners when the engine
 	// queues a runner task. Wired via SetRunnerDispatchNotify (httpapi.New);
@@ -109,6 +112,7 @@ type Engine struct {
 	WorkspaceCheckpointTransport func(context.Context, domain.Run, domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error)
 	SelectSOPSandbox             func(context.Context, SOPSandboxSelection) string
 	GenerateSOPWorkBranch        func(context.Context, SOPWorkBranchRequest) (string, error)
+	ResolveGitCommitIdentity     func(ctx context.Context, userID int64, cred domain.GitHTTPCredentialSecret) (name, email string)
 	maintenanceOnce              sync.Once
 }
 
@@ -118,6 +122,39 @@ func New(s *repo.Store, sm *runtime.Manager) *Engine {
 	host, _ := os.Hostname()
 	e := &Engine{repo: s, sandboxes: sm, runner: runtime.NewExecutorRunner(), running: map[string]context.CancelFunc{}, runEnvs: map[string]*runEnvironment{}, workspaceFacts: map[string]domain.RunnerWorkspaceFacts{}, subs: map[string]map[chan domain.Run]struct{}{}, runnerTaskSubs: map[string]map[chan struct{}]struct{}{}, instanceID: fmt.Sprintf("%s-%d", host, os.Getpid()), workspaceHost: host, leaseTTL: 30 * time.Second, executeRuns: true, claimKick: make(chan struct{}, 1), obsKick: make(chan struct{}, 1)}
 	return e
+}
+
+// ConfigureKnowledge attaches the user-scoped knowledge Connector Executor.
+func (e *Engine) ConfigureKnowledge(exec *knowledge.Executor) {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	e.knowledge = exec
+	e.mu.Unlock()
+}
+
+func (e *Engine) knowledgeExecutor() *knowledge.Executor {
+	if e == nil {
+		return nil
+	}
+	e.mu.Lock()
+	exec := e.knowledge
+	e.mu.Unlock()
+	if exec != nil {
+		return exec
+	}
+	if e.repo == nil {
+		return nil
+	}
+	exec = knowledge.NewExecutor(knowledge.NewService(e.repo, nil))
+	e.mu.Lock()
+	if e.knowledge == nil {
+		e.knowledge = exec
+	}
+	exec = e.knowledge
+	e.mu.Unlock()
+	return exec
 }
 
 // StartMaintenance starts the process-lifetime background work owned by the

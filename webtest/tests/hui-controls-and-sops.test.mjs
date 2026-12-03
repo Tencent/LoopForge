@@ -172,6 +172,10 @@ test('HuiSelect supports trigger mode, inline mode, search filter, keyboard navi
   const search = api.panel.querySelector('.hui-select-search input');
   search.value = 'deepseek';
   search.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  search.focus();
+  search.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }));
+  search.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true, cancelable: true }));
+  assert.equal(api.isOpen(), true, 'IME Enter in the search box must not choose an option');
   api.panel.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   assert.equal(select.value, 'm1');
   assert.equal(api.isOpen(), false);
@@ -221,4 +225,32 @@ test('HuiSelect supports trigger mode, inline mode, search filter, keyboard navi
   const genMore = app.document.querySelector('[data-sop-menu="gen-wf"]');
   genMore?.click();
   await settle(4);
+});
+
+// Fork #44: a role without an executor follows the deployment default CLI
+// (AGENTFLOW_DEFAULT_EXECUTOR), so the card names that CLI's credential.
+// Upstream #1588 shows nothing for inherited roles instead.
+// Upstream (U2): an inherited role shows no credential chip, whatever the
+// deployment default; the server preflight checks it at start. A pinned CLI
+// still shows its requirement.
+test('custom LOOP cards show credential chips only for roles with a pinned CLI', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const chips = app.evaluate(`(() => {
+    const workflow = { id:'review', nodes:[{id:'check', type:'agent', agentId:'reviewer'}] };
+    state.data.agents = [{id:'reviewer'}];
+    state.data.defaultExecutor = 'kiro';
+    const inherited = sopRunRequirementChips(workflow);
+    state.data.defaultExecutor = 'codebuddy';
+    const inheritedCodeBuddy = sopRunRequirementChips(workflow);
+    workflow.nodes[0].executorId = 'codebuddy';
+    const explicit = sopRunRequirementChips(workflow);
+    workflow.nodes[0].executorId = 'kiro';
+    const explicitKiro = sopRunRequirementChips(workflow);
+    return { inherited, inheritedCodeBuddy, explicit, explicitKiro };
+  })()`);
+  assert.doesNotMatch(chips.inherited, /CodeBuddy|Kiro/);
+  assert.doesNotMatch(chips.inheritedCodeBuddy, /CodeBuddy|Kiro/);
+  assert.match(chips.explicit, /CodeBuddy API Key/);
+  assert.match(chips.explicitKiro, /Kiro CLI 本机登录/);
 });

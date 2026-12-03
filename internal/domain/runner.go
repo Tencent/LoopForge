@@ -197,28 +197,39 @@ func (r Runner) SupportsCodeBuddyBaseURL() bool {
 // is never mistaken for one that has them. Constants shared with upstream keep
 // upstream's numbers.
 //
-// Fork runners 0.14.0–0.14.x were built before the fork merged upstream's
-// 0.12–0.13 runner work, so a plain version comparison would credit them with
-// capabilities they lack. versionAtLeast therefore compares them as
-// forkPreSyncUpstreamBase against any threshold below 0.14.0. The first fork
-// runner with both lines is RunnerVersionUpstreamSync.
+// Fork runners numbered above upstream were each built on a fixed upstream
+// runner line, so a plain version comparison would credit them with upstream
+// capabilities added after that line. versionAtLeast therefore compares a fork
+// runner older than the current sync as its upstream base against any
+// threshold below 0.14.0 (forkRunnerUpstreamBase). The current fork runner is
+// RunnerVersionUpstreamMainSync.
 
 // RunnerVersionUpstreamSync is the fork runner that carries upstream v0.4.3's
 // runner (0.12.0–0.13.2 capabilities) on top of the fork-only 0.14.x ones.
 const RunnerVersionUpstreamSync = "0.15.0"
 
-// forkPreSyncUpstreamBase is the upstream runner version fork 0.14.x runners
-// were built on (upstream v0.4.2's RunnerVersionCodeBuddyBaseURL).
-const forkPreSyncUpstreamBase = "0.11.2"
+// RunnerVersionUpstreamMainSync is the fork runner that carries upstream
+// main's runner (through RunnerVersionWorkspaceRootSettings, 0.13.3) on top of
+// the fork-only 0.14.x ones.
+const RunnerVersionUpstreamMainSync = "0.16.0"
 
-// forkPreSyncRunner reports a fork runner numbered in the fork-only range
-// before the upstream v0.4.3 sync, which lacks upstream 0.12–0.13 features.
-// ponytail: an upstream-built 0.14.x runner would be treated the same way
-// (conservative: it loses upstream 0.12–0.13 features here). Replace version
+// forkRunnerUpstreamBase returns the upstream runner version a fork runner
+// older than RunnerVersionUpstreamMainSync was built on, or "" for any other
+// version: 0.14.x predates the v0.4.3 sync (upstream v0.4.2's 0.11.2) and
+// 0.15.x carries upstream v0.4.3 (0.13.2).
+// ponytail: an upstream-built 0.14.x/0.15.x runner would be treated the same
+// way (conservative: it loses newer upstream features here). Replace version
 // thresholds with reported capability flags if upstream ever ships 0.14.
-func forkPreSyncRunner(version string) bool {
+func forkRunnerUpstreamBase(version string) string {
 	v := strings.TrimPrefix(strings.TrimSpace(version), "v")
-	return rawVersionAtLeast(v, "0.14.0") && !rawVersionAtLeast(v, RunnerVersionUpstreamSync)
+	switch {
+	case !rawVersionAtLeast(v, "0.14.0") || rawVersionAtLeast(v, RunnerVersionUpstreamMainSync):
+		return ""
+	case rawVersionAtLeast(v, RunnerVersionUpstreamSync):
+		return RunnerVersionPrivilegedSandbox
+	default:
+		return RunnerVersionCodeBuddyBaseURL
+	}
 }
 
 // RunnerVersionFeishu is the first runner that exports the platform's Feishu
@@ -301,6 +312,12 @@ func (r Runner) ValidatePrivilegedSandboxVersion(profile SandboxProfile) error {
 
 func (r Runner) SupportsPrivilegedSandboxSettings() bool {
 	return versionAtLeast(r.RunnerVersion, RunnerVersionPrivilegedSandbox)
+}
+
+const RunnerVersionWorkspaceRootSettings = "0.13.3"
+
+func (r Runner) SupportsWorkspaceRootSettings() bool {
+	return versionAtLeast(r.RunnerVersion, RunnerVersionWorkspaceRootSettings)
 }
 
 const RunnerVersionDockerSandboxLimits = "0.12.6"
@@ -479,11 +496,11 @@ func (r Runner) SupportsReportedOutputs() bool {
 }
 
 // versionAtLeast compares dotted numeric versions; malformed input is older.
-// A pre-sync fork runner (see forkPreSyncRunner) meets upstream thresholds
+// An older fork runner (see forkRunnerUpstreamBase) meets upstream thresholds
 // below 0.14.0 only as far as its upstream base does.
 func versionAtLeast(have, want string) bool {
-	if forkPreSyncRunner(have) && !rawVersionAtLeast(want, "0.14.0") {
-		have = forkPreSyncUpstreamBase
+	if base := forkRunnerUpstreamBase(have); base != "" && !rawVersionAtLeast(want, "0.14.0") {
+		have = base
 	}
 	return rawVersionAtLeast(have, want)
 }
@@ -836,16 +853,17 @@ type RunnerInvocation struct {
 	CodeBuddyInternetEnvironment string   `json:"codebuddyInternetEnvironment,omitempty"`
 	// Feishu (lark-cli) tokens of the responsible user for an Agent node:
 	// the app's tenant token and, when connected, the user's access token.
-	FeishuAppID       string `json:"feishuAppId,omitempty"`
-	FeishuTenantToken string `json:"feishuTenantToken,omitempty"`
-	FeishuUserToken   string `json:"feishuUserToken,omitempty"`
-	CodexAPIKey       string `json:"codexApiKey,omitempty"`
-	CodexBaseURL      string `json:"codexBaseUrl,omitempty"`
-	ClaudeCodeAPIKey  string `json:"claudeCodeApiKey,omitempty"`
-	ClaudeCodeBaseURL string `json:"claudeCodeBaseUrl,omitempty"`
-	AgentCLIAPIKey    string `json:"agentCliApiKey,omitempty"`
-	AgentCLIBaseURL   string `json:"agentCliBaseUrl,omitempty"`
-	AgentCLIProtocol  string `json:"agentCliProtocol,omitempty"`
+	FeishuAppID        string `json:"feishuAppId,omitempty"`
+	FeishuTenantToken  string `json:"feishuTenantToken,omitempty"`
+	FeishuUserToken    string `json:"feishuUserToken,omitempty"`
+	CodexAPIKey        string `json:"codexApiKey,omitempty"`
+	CodexBaseURL       string `json:"codexBaseUrl,omitempty"`
+	CodexContextWindow int64  `json:"codexContextWindow,omitempty"`
+	ClaudeCodeAPIKey   string `json:"claudeCodeApiKey,omitempty"`
+	ClaudeCodeBaseURL  string `json:"claudeCodeBaseUrl,omitempty"`
+	AgentCLIAPIKey     string `json:"agentCliApiKey,omitempty"`
+	AgentCLIBaseURL    string `json:"agentCliBaseUrl,omitempty"`
+	AgentCLIProtocol   string `json:"agentCliProtocol,omitempty"`
 	// AgentCLIModels is the responsible user's saved catalog for the agent
 	// CLI; Cursor resolves the model's effort to an ID from it.
 	AgentCLIModels []CLIModel `json:"agentCliModels,omitempty"`
@@ -946,6 +964,7 @@ type RunnerInputFile struct {
 // RunnerTaskOutputs is what a runner reports about the task workspace after
 // an invocation or script.
 type RunnerTaskOutputs struct {
+	RecoveryState string `json:"recoveryState,omitempty"`
 	// Files maps a workspace-relative OutputFiles path to its content. Missing
 	// files and non-regular files are absent; oversized ones are in TooLarge.
 	Files      map[string]string       `json:"files,omitempty"`

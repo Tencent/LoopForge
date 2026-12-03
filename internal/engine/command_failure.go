@@ -27,6 +27,9 @@ const (
 type commandFailure struct {
 	err    error
 	detail string
+	// silent: the command printed nothing (upstream #1593 then keeps the
+	// node output empty so the run card shows the error alone).
+	silent bool
 }
 
 func (f *commandFailure) Error() string { return f.err.Error() }
@@ -43,11 +46,12 @@ func withCommandOutput(err error, command, output string) error {
 		fmt.Fprintf(&b, "退出码：%d\n", exitErr.ExitCode())
 	}
 	tail := outputTail(output, commandFailureTailLines, commandFailureTailBytes)
-	if tail == "" {
+	silent := tail == ""
+	if silent {
 		tail = "（无输出）"
 	}
 	b.WriteString("输出尾部：\n" + tail)
-	return &commandFailure{err: err, detail: b.String()}
+	return &commandFailure{err: err, detail: b.String(), silent: silent}
 }
 
 // failureFeedback is the failure text for people and for the next attempt:
@@ -65,7 +69,7 @@ func failureFeedback(err error) string {
 
 func commandFailureDetail(err error) (string, bool) {
 	var f *commandFailure
-	if errors.As(err, &f) {
+	if errors.As(err, &f) && !f.silent {
 		return f.detail, true
 	}
 	return "", false

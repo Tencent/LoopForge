@@ -12,12 +12,13 @@ func TestMySQLAssistantParticipantProjectionReadOnly(t *testing.T) {
 	st := serverTestStore(t)
 	r := st.AssistantRepo
 	payload := `{"messages":[{"role":"user","authorId":11,"authorName":"alice","content":"hello"},{"role":"assistant","authorId":999,"content":"AI"},{"role":"user","authorId":12,"authorName":"bob","content":"world"},{"role":"user","content":"legacy"}]}`
-	jsonType := "JSON"
+	// MySQL/MariaDB: JSON_EXTRACT(?, '$') (upstream #1608, portable to MariaDB).
+	arg := "JSON_EXTRACT(?, '$')"
 	if st.isPostgres() {
-		jsonType = "jsonb"
+		arg = "CAST(? AS jsonb)"
 	}
 	var result string
-	if err := st.DB.Raw("SELECT ("+r.assistantParticipantSummarySQL()+") FROM (SELECT CAST(? AS "+jsonType+") AS payload) AS legacy", payload).Scan(&result).Error; err != nil {
+	if err := st.DB.Raw("SELECT ("+r.assistantParticipantSummarySQL()+") FROM (SELECT "+arg+" AS payload) AS legacy", payload).Scan(&result).Error; err != nil {
 		t.Fatal(err)
 	}
 	var messages []domain.AssistantMessage

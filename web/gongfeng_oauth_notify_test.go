@@ -46,6 +46,7 @@ const code=require('node:fs').readFileSync('` + appBundlePath(t) + `','utf8');
 const state={currentUser:{id:1},data:{users:[{id:1,gitHubCredentialConfigured:false}]}};
 const userById=id=>state.data.users.find(u=>u.id===id);
 const defaultExecutorId=()=>'codebuddy',codeBuddyIsDefault=()=>true;
+const lfT=zh=>zh;
 const escapeHTML=v=>String(v),userAvatarHTML=()=>'',userDisplay=()=>'Alice',loadPersonalBotBindings=()=>{};
 const toasts=[];const toast=(message,kind)=>toasts.push({message,kind});
 let view='runs';const activeViewName=()=>view;

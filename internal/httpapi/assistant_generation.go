@@ -80,6 +80,10 @@ func (h *assistantHandlers) startGeneration(c *gin.Context) {
 	// #43: a new conversation that names no CLI starts on the deployment's
 	// default executor (AGENTFLOW_DEFAULT_EXECUTOR).
 	req.Model = assistantDefaultRequestModel(req.Executor, req.Model, old.ID == "")
+	if !restoreAssistantActivities(req.Messages, old.Messages) {
+		c.JSON(409, gin.H{"error": "会话执行记录已更新，请重新打开后发送"})
+		return
+	}
 	if !h.bindTurnExecutionTarget(c, &req, stored.ID, old) {
 		return
 	}
@@ -258,6 +262,17 @@ func (h *assistantHandlers) generation(c *gin.Context) {
 		c.JSON(403, gin.H{"error": err.Error()})
 		return
 	}
+	saved := c.Query("savedReply")
+	if c.Request.Method == "GET" && c.Query("stream") != "1" && saved != "" {
+		if status, updatedAt, found := h.repo.CompletedAssistantGeneration(ownerID, c.Param("id"), saved); found {
+			c.Header("Cache-Control", "no-store")
+			c.JSON(200, struct {
+				domain.AssistantGeneration
+				SessionUpdatedAt time.Time `json:"sessionUpdatedAt"`
+			}{status, updatedAt})
+			return
+		}
+	}
 	g, ok := h.currentGeneration(ownerID, c.Param("id"))
 	if !ok {
 		c.JSON(404, gin.H{"error": "生成不存在"})
@@ -356,6 +371,8 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 		defer close(done)
 		ticker := time.NewTicker(500 * time.Millisecond)
 		defer ticker.Stop()
+		var lastVersion uint64
+		var lastCheckpoint time.Time
 		for {
 			select {
 			case <-stopped:
@@ -365,6 +382,7 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 				if ok && old.ID == g.ID && old.Steer != nil {
 					rec.mu.Lock()
 					rec.g.Steer = old.Steer
+					rec.version++
 					rec.mu.Unlock()
 				}
 				if !ok || old.ID != g.ID {
@@ -381,8 +399,8 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 					}
 					rec.live.cancel()
 				}
-				snapshot := rec.snapshot()
-				if err := h.checkpointRunningGeneration(snapshot, rec.diagnostics); err != nil {
+				snapshot, version := rec.snapshotWithVersion()
+				if err := h.tickRunningGeneration(snapshot, version, &lastVersion, &lastCheckpoint, rec.diagnostics); err != nil {
 					rec.diagnostics.terminate("CHECKPOINT_FAILED", "保存生成检查点失败："+err.Error(), diagUser)
 					cancel()
 				}

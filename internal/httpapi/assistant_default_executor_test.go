@@ -199,8 +199,10 @@ func TestAssistantEmptyTurnFollowsTheDefaultExecutor(t *testing.T) {
 	h := &assistantHandlers{deps: &deps{repo: st}}
 
 	t.Setenv(assistantDefaultExecutorEnv, "")
-	if _, _, refusal := h.assistantTurnUser(newcomer, assistantDefaultRequestModel("", "", true), false); refusal != "请先在个人配置中配置自己的 CodeBuddy API Key" {
-		t.Fatalf("unset default must keep the CodeBuddy refusal: %q", refusal)
+	// Upstream #1588: an unset default no longer implies CodeBuddy, so the
+	// refusal asks for any CLI's credentials.
+	if _, _, refusal := h.assistantTurnUser(newcomer, assistantDefaultRequestModel("", "", true), false); refusal != errFeatureCredentials.Error() {
+		t.Fatalf("unset default refusal = %q", refusal)
 	}
 	t.Setenv(assistantDefaultExecutorEnv, "codex")
 	if _, _, refusal := h.assistantTurnUser(newcomer, assistantDefaultRequestModel("", "", true), false); refusal != assistantEngineMissingKey(assistantEngineCodex) {

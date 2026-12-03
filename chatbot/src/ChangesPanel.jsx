@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import HarnessIcon from "./HarnessIcon";
 import { IconButton } from "./ui";
 import { branchCompareUrl } from "./changes";
+import { isWorkflowDocument } from "./platform.js";
 import "./changes-panel.css";
 
 // Rendering a huge generated file line by line is slower than it is useful.
@@ -108,7 +109,7 @@ function EmptyChanges({ repository }) {
 // The "改动" view of the conversation side panel: every file the agent touched
 // in the workspace, with a line-by-line diff. The workspace git state is the
 // source of truth, so files changed by shell commands show up too.
-export default function ChangesPanel({ changes }) {
+export default function ChangesPanel({ changes, onPrepareWorkflowDraft }) {
   const [selectedPath, setSelectedPath] = useState("");
   const [patches, setPatches] = useState({});
   const [loadingPath, setLoadingPath] = useState("");
@@ -180,6 +181,12 @@ export default function ChangesPanel({ changes }) {
           <span className="changes-detail-path" title={selected.path}>
             {selected.path}
           </span>
+          {onPrepareWorkflowDraft && patch && !patch.binary && selected.status !== "D" && isWorkflowDocument(selected.path) ? (
+            <button type="button" className="changes-back" onClick={() => onPrepareWorkflowDraft({ workspacePath: selected.path })}>
+              <HarnessIcon name="workflow" size={13} />
+              <span>存为流程草稿</span>
+            </button>
+          ) : null}
         </div>
         <div className="changes-diff">
           {loadingPath === selected.path ? (

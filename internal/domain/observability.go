@@ -31,6 +31,11 @@ type TelemetryContext struct {
 	// TAPDID is the external requirement key; local IssueID may differ across imports.
 	TAPDID            string `json:"tapdId,omitempty"`
 	ResponsibleUserID int64  `json:"responsibleUserId,omitempty"`
+	// ClarificationInput records which conclusion was included when dispatch froze the run input.
+	ClarificationInput *ClarificationInput `json:"clarificationInput,omitempty"`
+	// KnowledgeRefs optionally pins the running user's connector bindings for
+	// this SOP Run (nil = follow node KnowledgeRefs / role toggle).
+	KnowledgeRefs *[]KnowledgeRef `json:"knowledgeRefs,omitempty"`
 	// ExecutionMode and ExecutionRunnerID freeze the execution target when a
 	// run starts. Retries reconnect to this target instead of following a
 	// user's later default-runner changes.
@@ -84,6 +89,11 @@ type TelemetryContext struct {
 	EvolutionCanaryIDs []string `json:"evolutionCanaryIds,omitempty"`
 }
 
+type ClarificationInput struct {
+	Status   string `json:"status"` // included, not_ready, missing
+	Revision string `json:"revision,omitempty"`
+}
+
 type MetricPoint struct {
 	Name       string            `json:"name"`
 	Value      float64           `json:"value"`
@@ -94,6 +104,7 @@ type MetricPoint struct {
 
 type ToolObservation struct {
 	Name       string `json:"name"`
+	Command    string `json:"command,omitempty"` // Shell command detail, when available.
 	Operation  string `json:"operation,omitempty"`
 	CallID     string `json:"callId,omitempty"`
 	Success    *bool  `json:"success,omitempty"`
