@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -535,6 +536,147 @@ func (r *UsersRepo) renameRunnerConnections(userID int64, renames []connectionRe
 	return nil
 }
 
+// renameConnectionReferences moves every stored name that a rename invalidates.
+// The name is the identity, so a rename that only rewrote the credential list
+// would turn each conversation, scheduled task and Studio job into one naming a
+// connection that no longer exists: they would fail instead of running on the
+// credentials they already had.
+func (r *UsersRepo) renameConnectionReferences(userID int64, renames []connectionRename) error {
+	if len(renames) == 0 {
+		return nil
+	}
+	moved := make(map[string]connectionRename, len(renames))
+	for _, rename := range renames {
+		moved[connectionKey(rename.kind, rename.from)] = rename
+	}
+	// Conversations save the CLI next to the connection, so both are in the row.
+	var sessions []connectionPayloadRow
+	if err := r.DB.Table("assistant_sessions").Select("id, payload").
+		Where("user_id = ?", userID).Find(&sessions).Error; err != nil {
+		return err
+	}
+	for _, row := range sessions {
+		fields, err := readConnectionPayload(row.Payload)
+		if err != nil {
+			continue
+		}
+		rename, ok := moved[connectionKey(fields.text("executor"), fields.text("connection"))]
+		if !ok {
+			continue
+		}
+		fields.set("connection", rename.to)
+		if err := r.writeConnectionPayload("assistant_sessions", row.ID, fields); err != nil {
+			return err
+		}
+	}
+	// A scheduled task saves the model, and its prefix names the CLI.
+	var tasks []connectionPayloadRow
+	if err := r.DB.Table("assistant_tasks").Select("id, payload").
+		Where("user_id = ?", userID).Find(&tasks).Error; err != nil {
+		return err
+	}
+	for _, row := range tasks {
+		fields, err := readConnectionPayload(row.Payload)
+		if err != nil {
+			continue
+		}
+		rename, ok := moved[connectionKey(modelCLI(fields.text("model")), fields.text("connection"))]
+		if !ok {
+			continue
+		}
+		fields.set("connection", rename.to)
+		if err := r.writeConnectionPayload("assistant_tasks", row.ID, fields); err != nil {
+			return err
+		}
+	}
+	// A Studio job belongs to a project, so the user is read from its payload.
+	var jobs []connectionPayloadRow
+	if err := r.DB.Table("schedule_jobs").Select("id, payload").Find(&jobs).Error; err != nil {
+		return err
+	}
+	for _, row := range jobs {
+		fields, err := readConnectionPayload(row.Payload)
+		if err != nil {
+			continue
+		}
+		if owner, runAs := fields.number("ownerUserId"), fields.number("runAsUserId"); owner != userID && runAs != userID {
+			continue
+		}
+		rename, ok := moved[connectionKey(modelCLI(fields.text("assistantModel")), fields.text("assistantConnection"))]
+		if !ok {
+			continue
+		}
+		fields.set("assistantConnection", rename.to)
+		if err := r.writeConnectionPayload("schedule_jobs", row.ID, fields); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// connectionKey pairs a CLI with a connection name, because names are unique per
+// CLI and two CLIs may both call a connection 备份 Key.
+func connectionKey(kind, name string) string {
+	return strings.ToLower(strings.TrimSpace(kind)) + "/" + strings.TrimSpace(name)
+}
+
+// modelCLI reads the CLI a saved model names, which is the part before the colon
+// of an `opencode:mock-model` id.
+func modelCLI(model string) string {
+	if index := strings.Index(model, ":"); index > 0 {
+		return model[:index]
+	}
+	return ""
+}
+
+type connectionPayloadRow struct {
+	ID      string `gorm:"column:id"`
+	Payload []byte `gorm:"column:payload"`
+}
+
+// connectionPayload keeps every saved field as its original bytes: a rename
+// touches one name and must not reformat the rest of a conversation.
+type connectionPayload map[string]json.RawMessage
+
+func readConnectionPayload(payload []byte) (connectionPayload, error) {
+	if len(payload) == 0 {
+		return connectionPayload{}, nil
+	}
+	fields := connectionPayload{}
+	if err := json.Unmarshal(payload, &fields); err != nil {
+		return nil, err
+	}
+	return fields, nil
+}
+
+func (f connectionPayload) text(key string) string {
+	var value string
+	if raw, ok := f[key]; ok {
+		_ = json.Unmarshal(raw, &value)
+	}
+	return strings.TrimSpace(value)
+}
+
+func (f connectionPayload) number(key string) int64 {
+	var value int64
+	if raw, ok := f[key]; ok {
+		_ = json.Unmarshal(raw, &value)
+	}
+	return value
+}
+
+func (f connectionPayload) set(key, value string) {
+	f[key] = json.RawMessage(strconv.Quote(value))
+}
+
+func (r *UsersRepo) writeConnectionPayload(table, id string, fields connectionPayload) error {
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		return err
+	}
+	return r.DB.Table(table).Where("id = ?", id).Update("payload", string(raw)).Error
+}
+
 func (r *UsersRepo) updateUserCredentials(id int64, update UserCredentialUpdate) (domain.User, error) {
 	user, ok := r.User(id)
 	if !ok {
@@ -608,6 +750,9 @@ func (r *UsersRepo) updateUserCredentials(id int64, update UserCredentialUpdate)
 	// A renamed connection keeps its key but changes its identity, so the
 	// machines that named it follow before the delete check runs.
 	if err := r.renameRunnerConnections(id, renames); err != nil {
+		return domain.User{}, err
+	}
+	if err := r.renameConnectionReferences(id, renames); err != nil {
 		return domain.User{}, err
 	}
 	warnings, err := r.assertConnectionsNotInUse(id, beforeConns, user.AgentCLIConnections, renames)
