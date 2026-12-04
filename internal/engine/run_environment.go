@@ -250,6 +250,7 @@ func (e *Engine) resolveRunCredentials(run domain.Run) runtime.RunCredentials {
 		credentials.Codex = runtime.ProviderCredential{APIKey: user.CodexAPIKey, BaseURL: user.CodexBaseURL, Models: user.CodexModels}
 		credentials.ClaudeCode = runtime.ProviderCredential{APIKey: user.ClaudeCodeAPIKey, BaseURL: user.ClaudeCodeBaseURL}
 		credentials.AgentCLI = runtime.AgentCLIUserCredentials(user)
+		credentials.AgentCLIConnections = runtime.AgentCLIConnectionCredentials(user)
 	}
 	// Replay only receives the model credentials required to produce output.
 	// Do not resolve deployment extras, Git credentials or project/personal MCPs.

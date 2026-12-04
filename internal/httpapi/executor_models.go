@@ -250,7 +250,8 @@ func userOnConnection(user domain.User, engine string, conn domain.AgentCLIConne
 // connectionModelList resolves the models one connection offers: its saved list
 // first, discovery behind its Base URL next.
 func connectionModelList(ctx context.Context, user domain.User, engine string) ([]executorModelInfo, string) {
-	models, _ := assistantDiscoveredModelsFor(ctx, user, engine)
+	discovery := assistantDiscoveredModelsFor(ctx, user, engine)
+	models := discovery.models
 	out := make([]executorModelInfo, 0, len(models))
 	personal := cliModelsOf(models)
 	_, baseURL := assistantEngineCredential(user, engine)
