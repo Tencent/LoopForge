@@ -80,12 +80,15 @@ func TestApplyAgentCLIConnectionSetsAddsAndKeepsKeys(t *testing.T) {
 	}}
 	models := []domain.CLIModel{{ID: "deepseek-v4-pro"}}
 	baseURL := "https://a.example"
-	err := applyAgentCLIConnectionSets(&user, map[string][]AgentCLIConnectionUpdate{
-		"dsh": {
-			{ID: "dsh-1", Name: "官方直连", Default: false},
-			{Name: "备用", APIKey: "sk-new", BaseURL: &baseURL, Default: true, Models: &models},
-		},
-	})
+	err := func() error {
+		_, err := applyAgentCLIConnectionSets(&user, map[string][]AgentCLIConnectionUpdate{
+			"dsh": {
+				{ID: "dsh-1", Name: "官方直连", Default: false},
+				{Name: "备用", APIKey: "sk-new", BaseURL: &baseURL, Default: true, Models: &models},
+			},
+		})
+		return err
+	}()
 	if err != nil {
 		t.Fatalf("set failed: %v", err)
 	}
@@ -111,12 +114,13 @@ func TestApplyAgentCLIConnectionSetsDeletesAndRejects(t *testing.T) {
 			{ID: "kimi-2", Name: "B", APIKey: "sk-b"},
 		},
 	}}
-	if err := applyAgentCLIConnectionSets(&user, map[string][]AgentCLIConnectionUpdate{
+	if _, err := applyAgentCLIConnectionSets(&user, map[string][]AgentCLIConnectionUpdate{
 		"kimi": {{ID: "kimi-1", Name: "A", Default: true}},
 	}); err != nil {
 		t.Fatalf("set failed: %v", err)
 	}
-	if list := user.AgentCLIConnections["kimi"]; len(list) != 1 || list[0].ID != "kimi-1" {
+	// Saving makes the name the identity, so the kept entry answers to "A".
+	if list := user.AgentCLIConnections["kimi"]; len(list) != 1 || list[0].ID != "A" || list[0].Name != "A" {
 		t.Fatalf("left-out connection not deleted: %+v", list)
 	}
 
@@ -124,15 +128,15 @@ func TestApplyAgentCLIConnectionSetsDeletesAndRejects(t *testing.T) {
 	for i := 0; i <= MaxAgentCLIConnections; i++ {
 		tooMany = append(tooMany, AgentCLIConnectionUpdate{Name: "x" + strconv.Itoa(i), APIKey: "sk"})
 	}
-	if err := applyAgentCLIConnectionSets(&user, map[string][]AgentCLIConnectionUpdate{"kimi": tooMany}); err == nil {
+	if _, err := applyAgentCLIConnectionSets(&user, map[string][]AgentCLIConnectionUpdate{"kimi": tooMany}); err == nil {
 		t.Fatal("connection limit not enforced")
 	}
-	if err := applyAgentCLIConnectionSets(&user, map[string][]AgentCLIConnectionUpdate{
-		"kimi": {{ID: "same", APIKey: "a"}, {ID: "same", APIKey: "b"}},
+	if _, err := applyAgentCLIConnectionSets(&user, map[string][]AgentCLIConnectionUpdate{
+		"kimi": {{Name: "同名", APIKey: "a"}, {Name: "同名", APIKey: "b"}},
 	}); err == nil {
-		t.Fatal("duplicate connection id accepted")
+		t.Fatal("duplicate connection name accepted")
 	}
-	if err := applyAgentCLIConnectionSets(&user, map[string][]AgentCLIConnectionUpdate{
+	if _, err := applyAgentCLIConnectionSets(&user, map[string][]AgentCLIConnectionUpdate{
 		"nope": {{APIKey: "a"}},
 	}); err == nil {
 		t.Fatal("unknown CLI accepted")
@@ -215,12 +219,12 @@ func TestDeleteConnectionRefusedWhileAMachineRunsIt(t *testing.T) {
 	}
 	if err := store.PutRunner(domain.Runner{
 		ID: "runner-mac", Name: "mac-mini", Status: "online", OwnerUserID: user.ID,
-		Runtimes: []domain.RunnerRuntime{{Provider: "agy", AuthMode: "personal", ConnectionID: "agy-2"}},
+		Runtimes: []domain.RunnerRuntime{{Provider: "agy", AuthMode: "personal", ConnectionID: "备份 Key"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// The editor submits the whole list, so a delete is "everything but that id".
-	current := []string{"agy-1", "agy-2"}
+	// Saving makes the name the identity, so the list is named, not numbered.
+	current := []string{"官方", "备份 Key"}
 	drop := func(id string) error {
 		t.Helper()
 		entries := make([]AgentCLIConnectionUpdate, 0, len(current))
@@ -242,19 +246,61 @@ func TestDeleteConnectionRefusedWhileAMachineRunsIt(t *testing.T) {
 		return err
 	}
 
-	// The machine points at agy-2, so dropping it must be refused by name.
-	if err := drop("agy-2"); err == nil || !strings.Contains(err.Error(), "mac-mini") {
+	// The machine points at 备份 Key, so dropping it must be refused by name.
+	if err := drop("备份 Key"); err == nil || !strings.Contains(err.Error(), "mac-mini") {
 		t.Fatalf("delete of a connection in use was allowed: %v", err)
 	}
 	// An unused connection is still deletable while the other one is in use.
-	if err := drop("agy-1"); err != nil {
+	if err := drop("官方"); err != nil {
 		t.Fatalf("unused connection delete refused: %v", err)
 	}
 	// Back on account login the machine no longer reads the key.
 	if err := store.SetRunnerRuntimeAuthMode("runner-mac", "agy", "local", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := drop("agy-2"); err != nil {
+	if err := drop("备份 Key"); err != nil {
 		t.Fatalf("delete refused although the machine logs in locally: %v", err)
+	}
+}
+
+func TestRenamingAConnectionMovesTheMachineWithIt(t *testing.T) {
+	store, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.PutUser(domain.User{LoginName: "conn-rename-owner"}); err != nil {
+		t.Fatal(err)
+	}
+	user, _ := store.UserByLoginName("conn-rename-owner")
+	url := "https://api.example.com"
+	save := func(entry AgentCLIConnectionUpdate) error {
+		t.Helper()
+		_, err := store.UpdateUserCredentials(user.ID, UserCredentialUpdate{AgentCLIConnections: map[string][]AgentCLIConnectionUpdate{
+			"dsh": {entry},
+		}})
+		return err
+	}
+	if err := save(AgentCLIConnectionUpdate{Name: "备份 Key", APIKey: "sk-a", BaseURL: &url, Default: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutRunner(domain.Runner{
+		ID: "runner-rename", Name: "rename-box", Status: "online", OwnerUserID: user.ID,
+		Runtimes: []domain.RunnerRuntime{{Provider: "dsh", AuthMode: "personal", ConnectionID: "备份 Key"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The editor submits the stored identity plus the new name.
+	if err := save(AgentCLIConnectionUpdate{ID: "备份 Key", Name: "公司网关", Default: true}); err != nil {
+		t.Fatalf("rename refused: %v", err)
+	}
+	runner, ok := store.Runner("runner-rename")
+	if !ok || runner.RuntimeConnectionID("dsh") != "公司网关" {
+		t.Fatalf("machine did not follow the rename: %+v", runner.Runtimes)
+	}
+	user, _ = store.User(user.ID)
+	list := user.AgentCLIConnections["dsh"]
+	if len(list) != 1 || list[0].ID != "公司网关" || list[0].APIKey != "sk-a" {
+		t.Fatalf("rename lost the identity or the key: %+v", list)
 	}
 }

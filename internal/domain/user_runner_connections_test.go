@@ -54,3 +54,32 @@ func TestWithRunnerConnectionsFallsBackOnMissingSelection(t *testing.T) {
 		t.Fatalf("a deleted selection must fall back to the default, got %q", got.AgentCLICredentials["opencode"].APIKey)
 	}
 }
+
+func TestWithConnectionPicksTheNamedConnection(t *testing.T) {
+	user := runnerConnectionsUser()
+	got, ok := user.WithConnection("opencode", "oc-1")
+	if !ok {
+		t.Fatal("a saved connection must resolve")
+	}
+	if got.AgentCLICredentials["opencode"].APIKey != "sk-a" {
+		t.Fatalf("named connection not applied, got %q", got.AgentCLICredentials["opencode"].APIKey)
+	}
+	if user.AgentCLICredentials["opencode"].APIKey != "sk-b" {
+		t.Fatalf("caller's user value was mutated")
+	}
+}
+
+func TestWithConnectionRefusesAMissingName(t *testing.T) {
+	user := runnerConnectionsUser()
+	// A name the user no longer owns must not fall back to the default: that
+	// would bill an account the request never named.
+	if _, ok := user.WithConnection("opencode", "已删除"); ok {
+		t.Fatal("a missing connection must report failure")
+	}
+	if _, ok := user.WithConnection("opencode", ""); !ok {
+		t.Fatal("an empty selection must keep the default connection")
+	}
+	if _, ok := user.WithConnection("dsh", "oc-1"); ok {
+		t.Fatal("a name from another CLI must not resolve")
+	}
+}
