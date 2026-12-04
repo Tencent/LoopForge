@@ -110,6 +110,55 @@ func TestOfficialClaudeKeyDoesNotSetGatewayBearerToken(t *testing.T) {
 	}
 }
 
+func TestClaudeCodeBearerCredentialBinding(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "host-key")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "host-token")
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "host-login")
+	workspace := t.TempDir()
+	sandbox := &localSandbox{workspace: workspace}
+	command := CommandSpec{
+		Argv:     []string{"sh", "-c", `test "$ANTHROPIC_AUTH_TOKEN" = fixture-gateway-token && test -z "$ANTHROPIC_API_KEY" && test -z "$CLAUDE_CODE_OAUTH_TOKEN"`},
+		Provider: "claude-code", CredentialBindings: []CredentialBinding{BindClaudeCode},
+	}
+	creds := RunCredentials{ClaudeCode: ProviderCredential{APIKey: " bEaReR  fixture-gateway-token ", BaseURL: "https://gateway.example/anthropic"}}
+	bound, err := bindCommand(t.Context(), sandbox, workspace, command, creds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bound.environment["ANTHROPIC_BASE_URL"] != creds.ClaudeCode.BaseURL {
+		t.Fatal("Claude gateway endpoint was lost")
+	}
+	if _, err := sandbox.Exec(t.Context(), bound, nil); err != nil {
+		t.Fatalf("subprocess did not receive exactly the personal Bearer token: %v", err)
+	}
+	if strings.Contains(compactCommand([]string{"docker", "exec", "-e", "ANTHROPIC_AUTH_TOKEN=fixture-gateway-token"}), "fixture-gateway-token") {
+		t.Fatal("process telemetry exposed the Bearer token")
+	}
+}
+
+func TestClaudeCodeExplicitCustomAPIKeyBinding(t *testing.T) {
+	workspace := t.TempDir()
+	sandbox := &localSandbox{workspace: workspace}
+	command := CommandSpec{
+		Argv:     []string{"sh", "-c", "test \"$ANTHROPIC_API_KEY\" = fixture-custom-api-key && test -z \"$ANTHROPIC_AUTH_TOKEN\" && test -z \"$CLAUDE_CODE_OAUTH_TOKEN\""},
+		Provider: "claude-code", CredentialBindings: []CredentialBinding{BindClaudeCode},
+	}
+	creds := RunCredentials{ClaudeCode: ProviderCredential{
+		APIKey:  "ApiKey fixture-custom-api-key",
+		BaseURL: "https://gateway.example/v1",
+	}}
+	bound, err := bindCommand(t.Context(), sandbox, workspace, command, creds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bound.environment["ANTHROPIC_BASE_URL"] != "https://gateway.example" {
+		t.Fatalf("custom /v1 endpoint was not normalized: %q", bound.environment["ANTHROPIC_BASE_URL"])
+	}
+	if _, err := sandbox.Exec(t.Context(), bound, nil); err != nil {
+		t.Fatalf("explicit custom API-key mode not honored: %v", err)
+	}
+}
+
 func TestClaudeCodeEndpointOnlyDisablesToolSearchForDeepSeek(t *testing.T) {
 	for _, tt := range []struct {
 		baseURL, wantURL, wantToolSearch, wantDisableBetas string

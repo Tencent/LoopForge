@@ -702,6 +702,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/runners/default", api.runners.runnerDefault)
 	g.PUT("/api/runners/default", api.runners.runnerDefaultSet)
 	g.DELETE("/api/runners/:id", api.runners.runnerRemove)
+	g.PUT("/api/runners/:id/name", api.runners.runnerNameSet)
 	g.PUT("/api/runners/platform/run-limit", api.runners.platformRunnerRunLimitSet)
 	g.PUT("/api/runners/platform/privileged-sandbox", api.runners.platformRunnerPrivilegedSandboxSet)
 	g.PUT("/api/runners/:id/run-limit", api.runners.runnerRunLimitSet)

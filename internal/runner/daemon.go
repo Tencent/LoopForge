@@ -1368,12 +1368,9 @@ func bindInvocationCredentials(inv *domain.RunnerInvocation, bindings []runtime.
 			if !personal {
 				continue
 			}
-			key := strings.TrimSpace(inv.ClaudeCodeAPIKey)
-			if key == "" {
+			if !runtime.BindClaudeCodeCredential(env, inv.ClaudeCodeAPIKey, inv.ClaudeCodeBaseURL) {
 				return nil, nil, errors.New("Claude Code 个人 API Key 未配置")
 			}
-			env["ANTHROPIC_API_KEY"] = key
-			runtime.BindClaudeCodeEndpoint(env, inv.ClaudeCodeBaseURL)
 		case runtime.BindGit, runtime.BindMCP, runtime.BindAgentCLI:
 			continue
 		}

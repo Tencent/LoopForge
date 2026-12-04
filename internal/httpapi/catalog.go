@@ -13,6 +13,7 @@ import (
 	"agentflow/internal/engine"
 	"agentflow/internal/gitwork"
 	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
 )
@@ -377,7 +378,9 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 		var v domain.AgentDefinition
 		if decode(c, &v) && v.ID != "" {
 			v.ID, v.ProjectID = strings.TrimSpace(v.ID), strings.TrimSpace(v.ProjectID)
+			var previous *domain.AgentDefinition
 			if existing, ok := h.repo.Agent(v.ID); ok {
+				previous = &existing
 				// A role without a project is platform-wide: every project can
 				// use it, so only administrators may change it, as for rules
 				// and skills (assetWriteGuard).
@@ -406,7 +409,7 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 			if !h.requireProjectWriter(c, v.ProjectID) {
 				return
 			}
-			if err := validateCatalogAgentExecutor(&v); err != nil {
+			if err := validateCatalogAgentExecutor(&v, previous); err != nil {
 				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
 			}
@@ -455,7 +458,10 @@ func (h *catalogHandlers) requireAgentWriter(c *gin.Context, agent domain.AgentD
 	return h.requireProjectWriter(c, agent.ProjectID)
 }
 
-func validateCatalogAgentExecutor(agent *domain.AgentDefinition) error {
+// validateCatalogAgentExecutor keeps historical roles editable when their
+// persisted executor/model pair is unchanged, while requiring an explicit
+// model for newly created or deliberately reconfigured fixed-model CLIs.
+func validateCatalogAgentExecutor(agent *domain.AgentDefinition, previous *domain.AgentDefinition) error {
 	agent.ExecutorID = strings.TrimSpace(agent.ExecutorID)
 	agent.Model = strings.TrimSpace(agent.Model)
 	agent.Effort = strings.TrimSpace(agent.Effort)
@@ -470,6 +476,11 @@ func validateCatalogAgentExecutor(agent *domain.AgentDefinition) error {
 	executor, ok := repo.BuiltInExecutor(agent.ExecutorID)
 	if !ok {
 		return fmt.Errorf("不支持的 CLI：%s", agent.ExecutorID)
+	}
+	if runtime.AgentCLIRequiresExplicitModel(executor.Kind) && (agent.Model == "" || agent.Model == "default") {
+		if previous == nil || strings.TrimSpace(previous.ExecutorID) != agent.ExecutorID || strings.TrimSpace(previous.Model) != agent.Model {
+			return fmt.Errorf("%s 需要指定模型", executor.Name)
+		}
 	}
 	return domain.ValidateAgentEffort(agent.Effort, executor.Kind)
 }
@@ -1622,7 +1633,14 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 		if !decode(c, &agent) {
 			return
 		}
-		if err := validateCatalogAgentExecutor(&agent); err != nil {
+		var previous *domain.AgentDefinition
+		for i := range template.Agents {
+			if template.Agents[i].ID == agent.ID {
+				previous = &template.Agents[i]
+				break
+			}
+		}
+		if err := validateCatalogAgentExecutor(&agent, previous); err != nil {
 			c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}

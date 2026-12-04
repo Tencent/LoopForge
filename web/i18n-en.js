@@ -4617,3 +4617,14 @@ Object.assign(window.LF_I18N_EN, {
   "LOOP 名称": "LOOP name",
   "＋ LOOP 名称": "+ LOOP name"
 });
+Object.assign(window.LF_I18N_EN, {
+  "重命名执行机器": "Rename execution machine",
+  "执行机器名称须为 1 到 120 个字符，且不能包含控制字符": "Use 1 to 120 characters without control characters",
+  "执行机器名称已更新": "Execution machine renamed",
+  "Claude Code 凭证": "Claude Code credential",
+  "密钥或令牌": "Key or token",
+  "请输入 API Key 或 Token": "Enter an API key or token",
+  "请输入有效的 Bearer Token": "Enter a valid Bearer token.",
+  "从模型服务商获取 API Key 或 Bearer Token": "Get an API Key or Bearer Token from the model provider",
+  "选择服务要求的认证方式，填入凭证和对应的 Base URL": "Choose the authentication method required by the service and enter its credential and Base URL",
+});

@@ -75,6 +75,7 @@ const runnerGrokAuth=new Map();
 const runnerAuthChanges=new Map();
 const runnerMaintenancePending=new Set();
 const runnerWorkspaceRootPending=new Set();
+const runnerRenamePending=new Set();
 const runnerPrivilegedSandboxPending=new Map();
 let runnerRuntimeMenu=null,runnerRuntimeTrigger=null;
 async function refreshRunners(silent){
@@ -482,6 +483,7 @@ function renderRunnersView(){
   const focusedUpdate=document.activeElement?.dataset.runnerCheckUpdate;
   const focusedShare=document.activeElement?.dataset.runnerShare;
   const focusedWorkspaceRoot=document.activeElement?.dataset.runnerWorkspaceRoot;
+  const focusedRename=document.activeElement?.dataset.runnerRename;
   const focusedPrivilege=document.activeElement?.dataset.runnerPrivilegedSandbox;
   const focusedPlatform=document.activeElement?.hasAttribute('data-runner-platform-default');
   closeRunnerRuntimeMenu();
@@ -503,6 +505,8 @@ function renderRunnersView(){
     const osLabel=runnerOSLabels[r.os]||r.os||'?';
     const defaultBlocker=runnerDefaultBlocker(r);
     const checking=runnerMaintenancePending.has(r.id);
+    const name=escapeHTML(r.name||r.id);
+    const rename=shared?'':`<button class="runner-card-rename" type="button" data-runner-rename="${escapeHTML(r.id)}" data-i18n-data title="${lfT('重命名','Rename','Đổi tên')}" aria-label="${escapeHTML(lfT(`重命名 ${r.name||r.id}`,`Rename ${r.name||r.id}`,`Đổi tên ${r.name||r.id}`))}" aria-haspopup="dialog">${huiIcon('edit')}</button>`;
     const settingsItems=[
       shared?`<span class="runner-limit-label">${runnerConcurrencyLabel(r)}</span>`:runnerRunLimitHTML(r),
       runnerPrivilegedSandboxHTML(r,!shared)
@@ -522,7 +526,7 @@ function renderRunnersView(){
       <div class="runner-card-head">
         <span class="runner-machine-icon" aria-hidden="true">${huiIcon('monitor')}</span>
         <div class="runner-card-title">
-          <div class="runner-card-name"><b title="${escapeHTML(r.name||r.id)}" data-i18n-data>${escapeHTML(r.name||r.id)}</b>${isProjectDefault?`<span class="runner-tag default">${lfT('此项目默认','Project default', "Mặc định dự án")}</span>`:isPersonalDefault?`<span class="runner-tag default">${lfT('个人默认','Personal default', "Mặc định cá nhân")}</span>`:''}${shared?`<span class="runner-tag">${lfT('项目共享','Shared with project', "Chia sẻ với dự án")}</span>`:''}</div>
+          <div class="runner-card-name"><span class="runner-card-name-line"><b title="${name}" data-i18n-skip>${name}</b>${rename}</span>${isProjectDefault?`<span class="runner-tag default">${lfT('此项目默认','Project default', "Mặc định dự án")}</span>`:isPersonalDefault?`<span class="runner-tag default">${lfT('个人默认','Personal default', "Mặc định cá nhân")}</span>`:''}${shared?`<span class="runner-tag">${lfT('项目共享','Shared with project', "Chia sẻ với dự án")}</span>`:''}</div>
           <small>${escapeHTML(osLabel)} · ${escapeHTML(r.arch||'?')} · Runner ${escapeHTML(r.runnerVersion||lfT('未知','unknown'))}</small>
           ${runnerLoadHTML(r)}
         </div>
@@ -550,6 +554,10 @@ function renderRunnersView(){
   });
   list.querySelectorAll('[data-set-project-default]').forEach(btn=>{
     btn.onclick=()=>setDefaultRunner(btn.dataset.setProjectDefault,projectId);
+  });
+  list.querySelectorAll('[data-runner-rename]').forEach(button=>{
+    button.onclick=()=>editRunnerName(runners.find(r=>r.id===button.dataset.runnerRename));
+    if(button.dataset.runnerRename===focusedRename)button.focus({preventScroll:true});
   });
   list.querySelectorAll('[data-runner-workspace-root]').forEach(button=>{
     button.onclick=()=>editRunnerWorkspaceRoot(button.dataset.runnerWorkspaceRoot);
@@ -604,6 +612,30 @@ function renderRunnersView(){
     if(!document.hidden&&activeViewName()==='runners'&&!runnerRuntimeTrigger&&!$('#confirmModal.open')&&!document.activeElement?.matches?.('[data-runner-run-limit],[data-platform-run-limit],[data-runner-auth],[data-runner-key-help]'))refreshRunners(true);
   },15000);
 }
+async function editRunnerName(runner){
+  if(!runner||runnerRenamePending.has(runner.id))return;
+  runnerRenamePending.add(runner.id);
+  const original=runner.name||runner.id;
+  let name=original;
+  let message='';
+  try{
+    for(;;){
+      const value=await afPrompt({
+        title:lfT('重命名执行机器','Rename execution machine','Đổi tên máy thực thi'),label:lfT('显示名称','Display name','Tên hiển thị'),
+        message,defaultValue:name,confirmText:lfT('保存','Save')
+      });
+      if(value===null)return;
+      name=value.trim();
+      if(name===original)return;
+      if(name&&[...name].length<=120&&!/[\x00-\x1f\x7f-\x9f]/.test(name))break;
+      message=lfT('执行机器名称须为 1 到 120 个字符，且不能包含控制字符','Use 1 to 120 characters without control characters','Tên máy thực thi phải có từ 1 đến 120 ký tự và không chứa ký tự điều khiển.');
+    }
+    await api(`/api/runners/${encodeURIComponent(runner.id)}/name`,{method:'PUT',body:JSON.stringify({name})});
+    toast(lfT('执行机器名称已更新','Execution machine renamed','Đã đổi tên máy thực thi.'),'ok');
+    await refreshRunners(true);
+  }catch(err){toast(err.message,'err',2600,{apiError:true})}
+  finally{runnerRenamePending.delete(runner.id)}
+}
 async function editRunnerWorkspaceRoot(runnerId){
   if(runnerWorkspaceRootPending.has(runnerId))return;
   runnerWorkspaceRootPending.add(runnerId);
@@ -641,7 +673,7 @@ async function editRunnerSharing(runner){
   const projects=(state.data.projects||[]).filter(runnerProjectWritable);
   const shared=new Set(runner.sharedProjectIds||[]);
   const projectIds=await afOpenDialog(modal=>{
-    $('#confirmTitle').innerHTML=`${lfT('共享','Share')} <span data-i18n-data>${escapeHTML(runner.name||runner.id)}</span>`;
+    $('#confirmTitle').innerHTML=`${lfT('共享','Share')} <span data-i18n-skip>${escapeHTML(runner.name||runner.id)}</span>`;
     $('#confirmMessage').textContent=projects.length
       ?lfT('所选项目的可写成员可以在这台机器上运行代码，执行时使用各自的凭据。','Members with write access to the selected projects can run code on this machine, each with their own credentials.', "Thành viên có quyền ghi của dự án đã chọn có thể chạy mã trên máy này bằng thông tin xác thực riêng.")
       :lfT('加入项目并获得写权限后，即可共享这台机器。','Join a project with write access to share this machine with it.', "Tham gia dự án và có quyền ghi để chia sẻ máy này.");
@@ -653,7 +685,7 @@ async function editRunnerSharing(runner){
     const fields=document.createElement('fieldset');
     fields.className='runner-share-projects';
     fields.setAttribute('aria-label',lfT('共享项目','Shared projects', "Dự án chia sẻ"));
-    fields.innerHTML=projects.map(p=>`<label><input type="checkbox" value="${escapeHTML(p.id)}" ${shared.has(p.id)?'checked':''}> <span data-i18n-data>${escapeHTML(p.name||p.id)}</span></label>`).join('');
+    fields.innerHTML=projects.map(p=>`<label><input type="checkbox" value="${escapeHTML(p.id)}" ${shared.has(p.id)?'checked':''}> <span data-i18n-skip>${escapeHTML(p.name||p.id)}</span></label>`).join('');
     if(projects.length)modal.querySelector('.confirm-modal-footer').before(fields);
     return {focus:fields.querySelector('input')||ok,value:accepted=>{
       fields.remove();

@@ -76,6 +76,27 @@ test("conversation input uses @ search, keeps structured references and removes 
   ).not.toBeInTheDocument();
 });
 
+test.each([
+  ["zh", "搜索LOOP…"],
+  ["en", "Search LOOP…"],
+  ["vi", "Tìm SOP…"],
+])("reference picker uses complete %s search placeholder after choosing LOOP", async (lang, expected) => {
+  const previous=localStorage.getItem("loopforge.lang");
+  localStorage.setItem("loopforge.lang",lang);
+  try {
+    mockReferences([{type:"sop",id:"workflow",name:"Workflow do người dùng đặt"}]);
+    render(<ConversationInput />);
+    fireEvent.click(screen.getByRole("button",{name:"引用项目资产"}));
+    const category=document.querySelector('[data-mention-type="sop"]');
+    expect(category).not.toBeNull();
+    fireEvent.click(category);
+    await waitFor(()=>expect(document.querySelector("input[data-mention-search]")).toHaveAttribute("placeholder",expected));
+  } finally {
+    if(previous===null)localStorage.removeItem("loopforge.lang");
+    else localStorage.setItem("loopforge.lang",previous);
+  }
+});
+
 test("manual references omit unsupported types from mixed search results", async () => {
   mockReferences([skill, { type: "unknown", id: "unknown", name: "未知资产" }]);
   render(<ConversationInput />);
@@ -489,5 +510,35 @@ test("mention picker stays within the clipped viewport when a resize leaves the 
     expect(bottom - height).toBeGreaterThanOrEqual(86);
   } finally {
     rect.mockRestore();
+  }
+});
+
+test("mention picker stays inside the visible parent viewport when the chat iframe overflows a short page", () => {
+  mockReferences();
+  vi.stubGlobal("innerWidth", 1200);
+  vi.stubGlobal("innerHeight", 700);
+  const parent = vi.spyOn(window, "parent", "get").mockReturnValue({
+    innerWidth: 1280, innerHeight: 400, visualViewport: null,
+  });
+  const frame = vi.spyOn(window, "frameElement", "get").mockReturnValue({
+    getBoundingClientRect: () => new DOMRect(0, 0, 1200, 700),
+  });
+  const original = HTMLElement.prototype.getBoundingClientRect;
+  const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function () {
+    if (this.tagName === "TEXTAREA") return new DOMRect(400, 330, 600, 60);
+    if (this.classList.contains("composer")) return new DOMRect(390, 300, 620, 160);
+    return original.call(this);
+  });
+  try {
+    render(<ConversationInput />);
+    fireEvent.change(screen.getByRole("textbox", { name: "消息" }), { target: { value: "@", selectionStart: 1 } });
+    const picker = screen.getByRole("dialog");
+    expect(picker.dataset.placement).toBe("above");
+    const bottom = 460 - parseFloat(picker.style.bottom);
+    expect(bottom).toBeLessThanOrEqual(392);
+  } finally {
+    rect.mockRestore();
+    frame.mockRestore();
+    parent.mockRestore();
   }
 });
