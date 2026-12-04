@@ -166,9 +166,6 @@ func (h *assistantHandlers) prepareSOPDesignerContext(c *gin.Context, req *assis
 	if old, ok := h.repo.AssistantSession(user.ID, req.SessionID); ok && old.ProjectID != req.ProjectID {
 		return fmt.Errorf("会话属于其他项目，请新建会话")
 	}
-	if len(req.Messages) > 200 {
-		return fmt.Errorf("会话过长，请开启新会话")
-	}
 	req.attachmentIDs = map[string]bool{}
 	req.attachmentOwners = map[string]int64{}
 	var b strings.Builder

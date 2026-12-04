@@ -171,6 +171,12 @@ function shellForAIWorkflow(raw) {
         Number.isFinite(raw.revision) ? raw.revision : 0
       )
     : 0;
+  const requestedSandbox = String(raw.sandboxProfileId || '').trim();
+  const autoSelectSandbox = raw.autoSelectSandbox === true
+    || (raw.autoSelectSandbox == null && !requestedSandbox && Boolean(current?.autoSelectSandbox));
+  const chosenSandbox = requestedSandbox || String(current?.sandboxProfileId || '').trim();
+  const fallbackSandbox = typeof defaultSOPSandbox === 'function' ? defaultSOPSandbox()?.id : '';
+  const sandboxProfileId = autoSelectSandbox ? '' : (chosenSandbox || fallbackSandbox || 'generic-docker');
   const shell = existing ? clone(existing) : {
     id: raw.id || uid('sop'),
     name: raw.name || 'AI 编排 LOOP',
@@ -182,7 +188,8 @@ function shellForAIWorkflow(raw) {
     owner: raw.owner || '',
     tags: Array.isArray(raw.tags) ? raw.tags : [],
     description: raw.description || '',
-    sandboxProfileId: raw.sandboxProfileId || 'local',
+    sandboxProfileId,
+    ...(autoSelectSandbox ? {autoSelectSandbox: true} : {}),
     nodes: [],
     edges: []
   };
@@ -568,6 +575,17 @@ async function completeAIBuild(build, finalRaw) {
     });
     if (finalRaw.description) state.workflow.description = finalRaw.description;
     if (finalRaw.preview) state.workflow.preview = aiClone(finalRaw.preview);
+    if (finalRaw.autoSelectSandbox === true) {
+      state.workflow.autoSelectSandbox = true;
+      state.workflow.sandboxProfileId = '';
+    } else if (typeof finalRaw.sandboxProfileId === 'string' && finalRaw.sandboxProfileId.trim()) {
+      const candidate = finalRaw.sandboxProfileId.trim();
+      const choices = typeof sopSandboxChoices === 'function' ? sopSandboxChoices() : null;
+      if (!choices || !choices.length || choices.some(s => s.id === candidate)) {
+        state.workflow.sandboxProfileId = candidate;
+        delete state.workflow.autoSelectSandbox;
+      }
+    }
   }
   if (!await validateAIBuildRoles(build)) return false;
   build.ghostHidden = true;
@@ -710,6 +728,22 @@ function mergeAIEdit(base, incoming) {
     .filter(edge => known.has(edge.source) && known.has(edge.target) && edge.source !== edge.target);
   const shell = {...(base || {}), ...(incoming || {}), nodes, edges};
   shell.name = incoming?.name || base?.name;
+  const incomingSandbox = String(incoming?.sandboxProfileId || '').trim();
+  if (incoming?.autoSelectSandbox === true) {
+    shell.autoSelectSandbox = true;
+    shell.sandboxProfileId = '';
+  } else if (incomingSandbox) {
+    shell.sandboxProfileId = incomingSandbox;
+    delete shell.autoSelectSandbox;
+  } else if (base) {
+    if (base.autoSelectSandbox) {
+      shell.autoSelectSandbox = true;
+      shell.sandboxProfileId = '';
+    } else if (base.sandboxProfileId) {
+      shell.sandboxProfileId = base.sandboxProfileId;
+      delete shell.autoSelectSandbox;
+    }
+  }
   // Preserve server revision & lifecycle metadata from the active workflow so
   // AI drafts or replayed earlier drafts never overwrite it with a stale revision.
   if (base) {
@@ -751,6 +785,7 @@ async function beginAIOrchestration() {
     name: current?.name || 'AI 编排中…',
     projectId: current?.projectId,
     sandboxProfileId: current?.sandboxProfileId,
+    autoSelectSandbox: current?.autoSelectSandbox,
     revision: current?.revision,
     version: current?.version,
     owner: current?.owner,
