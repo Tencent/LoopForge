@@ -96,8 +96,13 @@ const CREDENTIAL_KINDS=[
     impact:'以 Codex 运行的 LOOP 节点将无法执行，Base URL 与模型目录一并清空。'},
   {key:'claudeCodeApiKey',group:'model',name:'Claude Code',get short(){return lfT('Claude Code 凭证','Claude Code credential')},logo:'claude',monochrome:true,
     use:'AI 对话选择 Claude 执行器，以及以 Claude Code 运行的 LOOP 节点',
-    description:window.lfLang?.()==='vi'?'LoopForge dùng thông tin đăng nhập được lưu tại đây; không tự đọc cấu hình Claude Code ở terminal. Khi dùng OmniRoute, nhập API Key/token của gateway và Base URL để tải và chọn mô hình.':'AI 对话切换到 Claude Code 后可选用模型目录里的模型，LOOP 在执行机器上以 Claude Code 运行的节点也使用它。目录为空时，未填 Base URL 使用 Claude Code 自带模型，填写后跟随服务发布的模型；也可以自己挑选、排序和命名。',
-    guide:window.lfLang?.()==='vi'?[['Dùng token truy cập OmniRoute (không phải API Key Anthropic) khi kết nối gateway'],['Nhập Base URL của dịch vụ Anthropic tương thích, ví dụ http://localhost:20128 (không thêm /v1). Nếu LoopForge chạy trong container, localhost là container: dùng địa chỉ gateway mà máy chủ LoopForge truy cập được.'],['Lưu cấu hình, chọn Tải mô hình khả dụng hoặc thêm ID mô hình thủ công. Cài Claude Code trong terminal không tự chuyển thông tin đăng nhập vào LoopForge.']]:[['在模型服务商控制台创建 API Key'],['如走代理或私有网关，记下服务地址'],['粘贴 Key，按需填写 Base URL；保存后可在模型目录里挑选 AI 对话的模型']],
+    get description(){return lfT('AI 对话切换到 Claude Code 后可选用模型目录里的模型，LOOP 在执行机器上以 Claude Code 运行的节点也使用它。目录为空时，未填 Base URL 使用 Claude Code 自带模型，填写后跟随服务发布的模型；也可以自己挑选、排序和命名。','Chat models from the Claude Code catalog can be used in AI chat and LOOP steps on a runner. Without a Base URL, use the Claude Code models; with a custom gateway, use models published by that service, or choose, order and name them yourself.','LoopForge dùng thông tin đăng nhập được lưu tại đây; không tự đọc cấu hình Claude Code ở terminal. Khi dùng OmniRoute, nhập API Key/token của gateway và Base URL để tải và chọn mô hình.');},
+    get guide(){
+      const locale=window.lfLang?.();
+      if(locale==='vi')return [['Dùng token truy cập OmniRoute (không phải API Key Anthropic) khi kết nối gateway'],['Nhập Base URL của dịch vụ Anthropic tương thích, ví dụ http://localhost:20128 (không thêm /v1). Nếu LoopForge chạy trong container, localhost là container: dùng địa chỉ gateway mà máy chủ LoopForge truy cập được.'],['Lưu cấu hình, chọn Tải mô hình khả dụng hoặc thêm ID mô hình thủ công. Cài Claude Code trong terminal không tự chuyển thông tin đăng nhập vào LoopForge.']];
+      if(locale==='en')return [['Get an API Key or Bearer Token from the provider'],['If using a proxy or private gateway, note the Base URL. localhost inside a Docker container refers to that container, not the host service.'],['Select the required authentication method, enter the credential and Base URL, then load or add models. A local Claude Code terminal login is not automatically reused by LoopForge.']];
+      return [['在模型服务商控制台创建 API Key 或 Bearer Token'],['如走代理或私有网关，记下服务地址'],['选择服务要求的认证方式，填入凭证和对应的 Base URL']];
+    },
     authMode:'claudeCodeAuthMode',
     placeholder:'请输入 Claude Code API Key',
     extra:{name:'claudeCodeBaseUrl',label:'Base URL',placeholder:'http://localhost:20128',url:true,clearWithKey:true},
