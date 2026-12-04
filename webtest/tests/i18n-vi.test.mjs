@@ -361,6 +361,27 @@ test('Vietnamese translates previously uncatalogued settings and dashboard label
 ]) assert.equal(window.lfTranslate(source), expected, source);
 });
 
+// These labels belong to specific UI controls. Translating bare generic words such as
+// "分类" or "分支" globally can corrupt user-supplied repository or Skill names.
+// The controls instead use exact contextual keys already translated in both catalogues.
+test('static repository and Skill controls use contextual Vietnamese labels', () => {
+  const { window } = fixture('vi');
+  const html = load('index.html');
+  const controls = [
+    ['repoDrawerRename', /<button[^>]*id="repoDrawerRename"[^>]*>([^<]+)<\/button>/, '重命名', 'Đổi tên'],
+    ['repoDrawerBranchHead', /<h5[^>]*id="repoDrawerBranchHead"[^>]*>([^<]+)<\/h5>/, '仓库分支', 'Nhánh kho mã'],
+    ['skillhubCategory', /<select[^>]*id="skillhubCategory"[^>]*aria-label="([^"]+)"/, '技能分类', 'Danh mục kỹ năng'],
+    ['skillhubSort', /<select[^>]*id="skillhubSort"[^>]*aria-label="([^"]+)"/, '技能排序', 'Sắp xếp kỹ năng'],
+  ];
+  for (const [control, pattern, key, expected] of controls) {
+    const source = html.match(pattern)?.[1];
+    assert.equal(source, key, control + ' must use its contextual source label');
+    assert.ok(Object.hasOwn(window.LF_I18N_EN, source), control + ' needs English translation');
+    assert.equal(window.LF_I18N_VI[source], expected, control);
+    assert.equal(window.lfTranslate(source), expected, control);
+  }
+});
+
 // Inventory the static HTML text/attribute subset, including decoded line breaks.
 // Dynamic templates and React strings require separate tests.
 test('static console labels and attributes have Vietnamese catalogue entries', () => {
