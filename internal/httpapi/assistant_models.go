@@ -100,6 +100,33 @@ func assistantConnectionCatalogs(ctx context.Context, user domain.User, engine s
 
 func prefetchAssistantModels() {}
 
+// assistantEngineConnections lists a CLI's saved connections with the models
+// each one remembers. The chat catalog is fetched once for every CLI, so the
+// menu's grouping has to travel with it; reading the stored lists keeps that
+// request free of a second model discovery.
+func assistantEngineConnections(user domain.User, engine string) []assistantModelConnection {
+	list := user.AgentCLIConnections[engine]
+	if len(list) < 2 {
+		return nil
+	}
+	out := make([]assistantModelConnection, 0, len(list))
+	for _, conn := range list {
+		models := make([]assistantModel, 0, len(conn.Models))
+		for _, model := range conn.Models {
+			models = append(models, assistantModel{ID: model.ID, Name: model.Name, Engine: engine})
+		}
+		out = append(out, assistantModelConnection{
+			ID:       conn.ID,
+			Name:     conn.Name,
+			Default:  conn.Default,
+			BaseURL:  strings.TrimSpace(conn.BaseURL),
+			Personal: strings.TrimSpace(conn.APIKey) != "",
+			Models:   models,
+		})
+	}
+	return out
+}
+
 // CodeBuddy publishes the models available in each network environment in its
 // --help output; the list differs between international, internal and iOA.
 var (
@@ -345,6 +372,9 @@ func (h *assistantHandlers) models(c *gin.Context) {
 			invalidateAssistantEngineDiscoveryCache(user)
 		}
 		catalog.Engines = assistantEngineOptions(user, usingSharedKey)
+		for i := range catalog.Engines {
+			catalog.Engines[i].Connections = assistantEngineConnections(user, catalog.Engines[i].ID)
+		}
 		cloudPool := false
 		if h.engine != nil {
 			cloudPool, _ = h.engine.CloudPoolStatus()

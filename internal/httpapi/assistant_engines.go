@@ -64,6 +64,9 @@ type assistantEngineOption struct {
 	ExecutionTarget   *domain.AssistantExecutionTarget `json:"executionTarget,omitempty"`
 	ExecutionMachine  string                           `json:"executionMachine,omitempty"`
 	UnavailableReason string                           `json:"unavailableReason,omitempty"`
+	// Connections lets the model menu group this CLI's models by connection
+	// without asking for a second catalog.
+	Connections []assistantModelConnection `json:"connections,omitempty"`
 }
 
 // assistantEngineCredentialField is the 个人配置 field that enables a CLI.

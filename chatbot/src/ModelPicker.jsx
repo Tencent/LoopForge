@@ -137,9 +137,10 @@ export default function ModelPicker({ models, connections = [], value, connectio
     callbacks.current.onSelect(model.id, connection);
     callbacks.current.onOpenChange(false);
   }
+  // A model can be named with or without its CLI prefix; both are the same one.
+  const matchesValue = (id) => !!id && !!value && (id === value || value.endsWith(`:${id}`) || id.endsWith(`:${value}`));
   function optionFor(model, connection = "") {
-    const checked = model.id === value && (!groups || connection === activeConnection);
-    return (
+    const checked = matchesValue(model.id) && (!groups || connection === activeConnection);    return (
       <button
         type="button"
         key={`${connection}:${model.id}`}

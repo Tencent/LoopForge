@@ -19,6 +19,20 @@ import { useExecutionMachines } from "./useExecutionMachines.js";
 import { executionLocked } from "./execution-target.js";
 import { knownEffort, modelEffort } from "./effort.js";
 import { EXECUTORS, concreteModel, conversationEngine, engineModels, engineOfModel, personalEngineConfigured, validCustomModelID } from "./engines.js";
+
+// engineModels lists the default connection's models. A second connection can
+// offer models of its own, and those have to stay selectable and sendable.
+function withConnectionModels(list, connections, executor) {
+  const extra = [];
+  for (const connection of connections || []) {
+    for (const model of connection.models || []) {
+      if (!list.some((item) => item.id === model.id) && !extra.some((item) => item.id === model.id)) {
+        extra.push({ ...model, engine: model.engine || executor });
+      }
+    }
+  }
+  return extra.length ? [...list, ...extra] : list;
+}
 import { readComposerPreference, useComposerOptions, writeComposerPreference } from "./composer-preferences.js";
 import {
   enqueue,
@@ -136,7 +150,6 @@ export function useChat() {
       new URLSearchParams(location.search).get("issueId") || "",
     ),
     [models, setModels] = useState([]),
-    [connections, setConnections] = useState([]),
     [catalogEngines, setCatalogEngines] = useState([]),
     [accountDefaults, setAccountDefaults] = useState(null),
     [modelCatalogRefresh, requestModelCatalogRefresh] = useState(0),
@@ -308,8 +321,12 @@ export function useChat() {
     const selection = picked.executor === engine ? picked : stored;
     const choice = { executor: engine, model: selection.model || null, effort: selection.effort ?? "", connection: selection.connection ?? stored.connection ?? null };
     setSelection((current) => {
+      // None of these sources knows about the connection the composer just
+      // picked, so an untouched executor keeps its own.
+      const kept = choice.connection ?? (current.executor === engine ? current.connection : null);
+      const next = { ...choice, connection: kept };
       if (!preserveChoice || (locked && current.executor !== engine) ||
-          (current.executor === engine && picked.executor !== engine)) return choice;
+          (current.executor === engine && picked.executor !== engine)) return next;
       return current;
     });
     return choice;
@@ -340,7 +357,6 @@ export function useChat() {
     accountDefaultsRef.current = catalog.preferences || null;
     setAccountDefaults(accountDefaultsRef.current);
     setModels(catalog.models || []);
-    setConnections(catalog.connections || []);
     setCatalogEngines(catalog.engines || []);
     setCodeBuddyDefault({ id: catalog.default || "default", name: "默认", efforts: catalog.defaultEfforts });
     setSponsoredModels(sponsoredModelList(catalog));
@@ -830,6 +846,12 @@ export function useChat() {
     ? catalogEngines.find(item => item.id === executor && item.serverMissing)
     : undefined;
   const { model, effort } = executor === selection.executor ? selection : { model: null, effort: null };
+  // The catalog arrives once for every CLI, so a CLI's connections travel with
+  // its engine entry. That list only remembers saved models; the per-CLI
+  // catalog below replaces it once discovery has asked each connection.
+  const savedConnections = catalogEngines.find((item) => item.id === executor)?.connections || [];
+  const foundConnections = providerCatalogs[executor]?.connections || [];
+  const connections = foundConnections.length ? foundConnections : savedConnections;
   const connection = executor === selection.executor ? selection.connection || "" : "";
   function resolveComposerModel(
     { executor, model, effort }, conversation, draft,
@@ -848,7 +870,7 @@ export function useChat() {
     const providerCatalog = catalogs[catalogKey];
     const listed = runnerCatalog
       ? runnerModelEntries(personalMachine.loginModels?.[executor], executor)
-      : engineModels(models, executor);
+      : withConnectionModels(engineModels(models, executor), connections, executor);
     const usesProviderCatalog = !!executor && !codeBuddy && (!!agyAccountKey || !listed.length);
     const catalogToLoad = usesProviderCatalog && !providerCatalog ? catalogKey : "";
     const executorModels = usesProviderCatalog
@@ -932,6 +954,12 @@ export function useChat() {
     catalogRequests.current.set(key, loading);
     return loading;
   }, []);
+  useEffect(() => {
+    // A CLI with several connections needs the per-CLI catalog, because the
+    // shared one only carries what each connection had saved.
+    if (savedConnections.length < 2 || providerCatalogs[executor]) return;
+    void loadProviderCatalog(executor, executor).catch(() => {});
+  }, [savedConnections.length, executor, loadProviderCatalog, providerCatalogs]);
   useEffect(() => {
     if (!catalogToLoad) return;
     let current = true;
