@@ -97,6 +97,15 @@ func TestClaudeCodeCredentialModeDiscoversModels(t *testing.T) {
 			t.Fatalf("probe did not discover %s: %d %s", tc.model, response.Code, response.Body.String())
 		}
 	}
+	// Malformed internal authentication markers must fail before reaching a gateway.
+	beforeInvalid := requests.Load()
+	invalid, invalidResponse := workbenchContext(owner, http.MethodPost, "/", bytes.NewBufferString(
+		`{"engine":"claude-code","claudeCodeAuthMode":"api-key","apiKey":"ApiKey "}`))
+	invalid.Params = gin.Params{{Key: "id", Value: strconv.FormatInt(owner.ID, 10)}}
+	(&usersHandlers{deps: h.deps}).probeCLIModels(invalid)
+	if invalidResponse.Code != http.StatusOK || !strings.Contains(invalidResponse.Body.String(), `"error":`) || requests.Load() != beforeInvalid {
+		t.Fatalf("invalid internal API key marker reached gateway or passed validation: %d %s", invalidResponse.Code, invalidResponse.Body.String())
+	}
 	stored, _ := h.repo.User(owner.ID)
 	if stored.ClaudeCodeAPIKey != user.ClaudeCodeAPIKey {
 		t.Fatal("a credential probe changed the saved token")

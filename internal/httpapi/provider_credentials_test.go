@@ -46,11 +46,14 @@ func TestProviderCredentialAPIAuthorizationAndURLs(t *testing.T) {
 		{"auth-mode-without-credential", "provider-alice", `{"claudeCodeAuthMode":"bearer"}`, 400, ""},
 		{"valid", "provider-alice", "{\"codexApiKey\":\"codex-test-secret\",\"codexBaseUrl\":\"http://localhost:9999/v1\",\"claudeCodeApiKey\":\"claude-test-secret\",\"claudeCodeBaseUrl\":\"https://example.com/anthropic\"}", 200, "claude-test-secret"},
 		{"bearer-incomplete", "provider-alice", `{"claudeCodeApiKey":"Bearer "}`, 400, ""},
+		{"api-key-marker-incomplete", "provider-alice", `{"claudeCodeApiKey":"ApiKey "}`, 400, ""},
+		{"api-key-marker-space", "provider-alice", `{"claudeCodeApiKey":"ApiKey two values"}`, 400, ""},
 		{"bearer-internal-space", "provider-alice", `{"claudeCodeApiKey":"Bearer two values"}`, 400, ""},
 		{"bearer", "provider-alice", `{"claudeCodeApiKey":"Bearer fixture-test-secret"}`, 200, "Bearer fixture-test-secret"},
 		{"select-bearer", "provider-alice", `{"claudeCodeAuthMode":"bearer","claudeCodeApiKey":"explicit-test-secret"}`, 200, "Bearer explicit-test-secret"},
 		{"invalid-mode", "provider-alice", `{"claudeCodeAuthMode":"basic","claudeCodeApiKey":"invalid-test-secret"}`, 400, ""},
 		{"invalid-token", "provider-alice", `{"claudeCodeAuthMode":"bearer","claudeCodeApiKey":"two values"}`, 400, ""},
+		{"invalid-custom-api-key", "provider-alice", `{"claudeCodeAuthMode":"api-key","claudeCodeApiKey":"two values"}`, 400, ""},
 		{"switch-to-api-key", "provider-alice", `{"claudeCodeAuthMode":"api-key"}`, 200, "ApiKey explicit-test-secret"},
 		{"switch-to-bearer", "provider-alice", `{"claudeCodeAuthMode":"bearer","claudeCodeApiKey":""}`, 200, "Bearer explicit-test-secret"},
 		{"keep-on-url-change", "provider-alice", `{"claudeCodeBaseUrl":"https://gateway.example"}`, 200, "Bearer explicit-test-secret"},
@@ -87,11 +90,11 @@ func TestProviderCredentialAPIAuthorizationAndURLs(t *testing.T) {
 				}
 				wantMode := ""
 				if tc.wantClaude != "" {
-					wantMode = domain.ClaudeCodeAuthAPIKey
-					// Raw custom-gateway credentials predate auth-mode selection
-					// and must remain Bearer even without a prefix.
-					if strings.HasPrefix(tc.wantClaude, "Bearer ") || tc.name == "valid" {
-						wantMode = domain.ClaudeCodeAuthBearer
+					// This fixture uses custom gateways: legacy bare tokens
+					// stay Bearer, while explicit ApiKey markers select API-key mode.
+					wantMode = domain.ClaudeCodeAuthBearer
+					if strings.HasPrefix(tc.wantClaude, "ApiKey ") {
+						wantMode = domain.ClaudeCodeAuthAPIKey
 					}
 				}
 				if public.ClaudeCodeAuthMode != wantMode {
