@@ -149,3 +149,71 @@ test("the command block shows the approved payload as the server sent it", () =>
   expect(hasHiddenFields("[redacted]")).toBe(true);
   expect(hasHiddenFields("git push")).toBe(false);
 });
+
+test("Vietnamese approval card localizes generated risk and category but preserves server summary and command", () => {
+  const previous = localStorage.getItem("loopforge.lang");
+  localStorage.setItem("loopforge.lang", "vi");
+  try {
+    const item = {
+      id: "localized-write",
+      actorId: 1,
+      tool: "Bash",
+      summary: "GitHub API 写请求：规则",
+      input: { command: "gh api repos/规则/issues -X POST" },
+    };
+    const { container } = render(<NativeApprovalPanel approvals={approvals([item])} />);
+    expect(container.querySelector(".native-approval-summary").textContent).toBe(item.summary);
+    expect(container.querySelector(".native-approval-input").textContent).toBe(item.input.command);
+    expect(container.querySelector(".native-approval-kind")).toHaveTextContent("Yêu cầu ghi qua GitHub API：规则");
+    expect(container.querySelector(".native-approval-risk")).toHaveTextContent(
+      "Sẽ tạo hoặc sửa bản ghi ở kho từ xa (PR, Issue, bình luận, Release...), người khác có thể nhìn thấy.",
+    );
+    expect(container.querySelector(".native-approval-risk").textContent).not.toMatch(/[\u4e00-\u9fff]/);
+  } finally {
+    if (previous === null) localStorage.removeItem("loopforge.lang");
+    else localStorage.setItem("loopforge.lang", previous);
+  }
+});
+
+test("Vietnamese known external write kinds retain suffixes while all generated risk warnings are localized", () => {
+  const previous = localStorage.getItem("loopforge.lang");
+  localStorage.setItem("loopforge.lang", "vi");
+  try {
+    const cases = [
+      ["git push origin feature", "git push", "Sẽ đẩy commit cục bộ lên repository từ xa; không thể hoàn tác trên nền tảng sau khi push."],
+      ["HTTP 写请求：规则", "Yêu cầu ghi qua HTTP：规则", "Gửi yêu cầu ghi tới dịch vụ bên ngoài và có thể thay đổi dữ liệu từ xa."],
+      ["推送镜像：镜像组/规则", "Đẩy image：镜像组/规则", "Phát hành sản phẩm vào repository hoặc registry image bên ngoài; thường không thể thu hồi."],
+      ["集群或基础设施变更：规则", "Thay đổi cluster hoặc hạ tầng：规则", "Thay đổi tài nguyên cluster hoặc hạ tầng bên ngoài."],
+      ["TAPD · stories_update（1 个字段已隐藏：token）", "Thao tác ghi qua MCP bên ngoài", "Ghi vào hệ thống của bên thứ ba qua gateway nền tảng và ảnh hưởng dữ liệu trong dịch vụ MCP đó."],
+      ["mystery 规则", "Thao tác ghi bên ngoài", "Ghi ra hệ thống bên ngoài sandbox của cuộc trò chuyện này."],
+    ];
+    for (const [summary, kind, risk] of cases) {
+      expect(approvalKind(summary)).toEqual({ kind, risk });
+    }
+  } finally {
+    if (previous === null) localStorage.removeItem("loopforge.lang");
+    else localStorage.setItem("loopforge.lang", previous);
+  }
+});
+
+test("English approval risk and known kind labels never fall back to Chinese", () => {
+  const previous = localStorage.getItem("loopforge.lang");
+  localStorage.setItem("loopforge.lang", "en");
+  try {
+    const cases = [
+      ["git push origin feature", "git push", "Pushes local commits to the remote repository; the platform cannot undo the push."],
+      ["GitLab CLI 写操作：规则", "GitLab CLI write operation：规则", "Creates or modifies remote repository records (PRs, issues, comments, releases), visible to others."],
+      ["HTTP 写请求：规则", "HTTP write request：规则", "Sends a write request to an external service and may change remote data."],
+      ["发布软件包：规则", "Release package：规则", "Publishes artifacts to an external repository or image registry; they usually cannot be recalled."],
+      ["集群或基础设施变更：规则", "Cluster or infrastructure change：规则", "Changes external cluster or infrastructure resources."],
+      ["TAPD · stories_update", "External MCP write", "Writes through the platform gateway to a third-party system, affecting data in that MCP service."],
+      ["unknown 规则", "External write", "Writes to systems outside this conversation's sandbox."],
+    ];
+    for (const [summary, kind, risk] of cases) {
+      expect(approvalKind(summary)).toEqual({ kind, risk });
+    }
+  } finally {
+    if (previous === null) localStorage.removeItem("loopforge.lang");
+    else localStorage.setItem("loopforge.lang", previous);
+  }
+});
