@@ -31,3 +31,14 @@ test('upstream sandbox, Git HTTPS and observability labels have explicit Vietnam
   }
   assert.ok(count >= 30, 'covered the new translation surfaces');
 });
+
+
+test('Flow no-selection read-only hint is localized in Vietnamese without workflow data', () => {
+  const src = read('app/flows.js');
+  const start = src.indexOf('function flowReadOnlyReason(');
+  const end = src.indexOf('\nfunction flowStatusPill(', start);
+  assert.ok(start >= 0 && end > start);
+  const ctx = { state: { workflow: null }, result: '', lfT: (zh,en,vi) => vi ?? en ?? zh };
+  vm.runInNewContext(src.slice(start,end) + '\nresult=flowReadOnlyReason(null);', ctx);
+  assert.equal(ctx.result, 'Chọn hoặc tạo một LOOP trước');
+});

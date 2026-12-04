@@ -227,7 +227,7 @@ test('viewer read-only explanation retains ZH EN VI and denies workflow edits', 
   for (const [lang, expected] of [
     ['zh', '此项目仅可查看'],
     ['en', 'Read-only access to this project'],
-    ['vi', 'Dự án này chỉ có quyền xem'],
+    ['vi', 'Bạn chỉ có quyền xem dự án này'],
   ]) {
     ctx.lfT = (zh, en, vi) => lang === 'vi' ? vi ?? en ?? zh : lang === 'en' ? en : zh;
     assert.equal(run('flowReadOnlyReason()'), expected);
