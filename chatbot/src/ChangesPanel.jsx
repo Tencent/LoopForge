@@ -186,7 +186,7 @@ export default function ChangesPanel({ changes, onPrepareWorkflowDraft }) {
           {onPrepareWorkflowDraft && patch && !patch.binary && selected.status !== "D" && isWorkflowDocument(selected.path) ? (
             <button type="button" className="changes-back" onClick={() => onPrepareWorkflowDraft({ workspacePath: selected.path })}>
               <HarnessIcon name="workflow" size={13} />
-              <span>存为流程草稿</span>
+              <span>{chatT("存为流程草稿", "Lưu thành bản nháp quy trình", "Save as workflow draft")}</span>
             </button>
           ) : null}
         </div>
