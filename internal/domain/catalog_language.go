@@ -6,40 +6,22 @@ import (
 	"agentflow/internal/locale"
 )
 
-// LocalizedTemplate returns localized catalog copy without changing the stored
-// template or identifiers used by the graph and artifact lookup.
-func (w WorkflowDefinition) LocalizedTemplate(lang locale.Language) WorkflowDefinition {
-	if !w.Generic || lang != locale.English {
-		return w
-	}
-	w.Name = lang.Message(w.Name)
-	w.Description = lang.Message(w.Description)
+// LocalizedTemplate leaves editable template fields byte-exact. Generic is an
+// execution/listing category, not immutable proof that every field came from
+// the platform's built-in catalog; admin edits and custom node instructions
+// may exactly match a translation dictionary key.
+func (w WorkflowDefinition) LocalizedTemplate(_ locale.Language) WorkflowDefinition {
 	w.Nodes = slices.Clone(w.Nodes)
-	for i := range w.Nodes {
-		node := &w.Nodes[i]
-		node.Name = lang.Message(node.Name)
-		node.TaskPrompt = lang.Message(node.TaskPrompt)
-		node.NodePrompt = lang.Message(node.NodePrompt)
-	}
 	return w
 }
 
-// LocalizedTemplateRole is called only for roles from the built-in catalog.
-func (a AgentDefinition) LocalizedTemplateRole(lang locale.Language) AgentDefinition {
-	if lang != locale.English {
-		return a
-	}
-	a.Name = lang.Message(a.Name)
-	a.Description = lang.Message(a.Description)
-	a.Prompt = lang.Message(a.Prompt)
+// LocalizedTemplateRole leaves editable role text and verification commands
+// byte-exact, including inside generic workflows. Translation can be enabled
+// per field only after an immutable built-in provenance check exists.
+func (a AgentDefinition) LocalizedTemplateRole(_ locale.Language) AgentDefinition {
 	a.Verification = slices.Clone(a.Verification)
 	for i := range a.Verification {
-		gate := &a.Verification[i]
-		gate.Name = lang.Message(gate.Name)
-		gate.Commands = slices.Clone(gate.Commands)
-		for j, command := range gate.Commands {
-			gate.Commands[j] = lang.Message(command)
-		}
+		a.Verification[i].Commands = slices.Clone(a.Verification[i].Commands)
 	}
 	return a
 }

@@ -114,15 +114,10 @@ func materializeInvocationForDriver(workspace, invocationID string, ex domain.Ex
 		}
 	}
 	lang := locale.Language(options.Language)
-	if lang == locale.English && options.LocalizeBuiltinAssets {
-		a = a.LocalizedTemplateRole(lang)
-		assets.Rules = append([]domain.RuleDefinition(nil), assets.Rules...)
-		for i := range assets.Rules {
-			rule := &assets.Rules[i]
-			rule.Name = lang.Message(rule.Name)
-			rule.Content = lang.Message(rule.Content)
-		}
-	}
+	// A generic workflow does not prove that its bound roles and rules are
+	// platform-authored: users can replace roles and attach project/shared
+	// rules. Preserve execution-facing bytes until each asset has immutable
+	// builtin provenance. UI-only labels are localized separately.
 	ruleLines, err := materializeAgentRules(workspace, bindingRoot, assets.Rules)
 	if err != nil {
 		return compiled, err

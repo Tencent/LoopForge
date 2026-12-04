@@ -1008,10 +1008,10 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				break
 			}
 		}
+		// Replay/custom roles may share IDs and text with platform templates.
+		// Do not rewrite executable prompts or verification commands without
+		// immutable per-role provenance.
 		agent = applyReplayAgent(e.repo, agent, current)
-		if wf.Generic {
-			agent = agent.LocalizedTemplateRole(locale.Language(current.ExecutionContext.Language))
-		}
 		ex, errResolve := workflowNodeExecutor(e.repo, wf, node, agent)
 		if errResolve != nil {
 			err = errResolve
@@ -1143,7 +1143,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					warnMCPSkipped(warning)
 				}
 			}
-			options := runtime.InvocationOptions{Language: current.ExecutionContext.Language, LocalizeBuiltinAssets: wf.Generic, RunID: runID, NodeID: node.ID, ResumeSessionID: resumeSessionID, Repositories: current.RepositoryContexts()}
+			options := runtime.InvocationOptions{Language: current.ExecutionContext.Language, RunID: runID, NodeID: node.ID, ResumeSessionID: resumeSessionID, Repositories: current.RepositoryContexts()}
 			if ex.Kind == "codex" {
 				options.CodexContextWindow = runtime.CodexModelContextWindow(sb.credentialSnapshot().Codex.Models, ex.Model)
 			}

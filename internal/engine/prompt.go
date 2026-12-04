@@ -25,19 +25,9 @@ func renderPromptWithStore(st *repo.Store, wf domain.WorkflowDefinition, node do
 
 func applyPromptPlaceholders(st *repo.Store, wf domain.WorkflowDefinition, node domain.WorkflowNode, role *domain.AgentDefinition, run domain.Run) string {
 	lang := locale.Language(run.ExecutionContext.Language)
-	if wf.Generic {
-		wf = wf.LocalizedTemplate(lang)
-		for _, translated := range wf.Nodes {
-			if translated.ID == node.ID {
-				node.Name, node.TaskPrompt, node.NodePrompt = translated.Name, translated.TaskPrompt, translated.NodePrompt
-				break
-			}
-		}
-		if role != nil {
-			translated := role.LocalizedTemplateRole(lang)
-			role = &translated
-		}
-	}
+	// Generic workflow templates are editable and can bind project-owned
+	// roles. Do not translate any authored node/role instruction here: a
+	// dictionary hit alone is not immutable builtin provenance.
 	prompt := ""
 	if role != nil && strings.TrimSpace(role.Prompt) != "" {
 		prompt = compileTaskPrompt(node, role.Name, role.Prompt, role.Verification, lang)
