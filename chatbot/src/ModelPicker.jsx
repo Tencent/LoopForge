@@ -43,6 +43,10 @@ export default function ModelPicker({ models, connections = [], value, connectio
   }, [connections, query]);
   const matching = groups ? groups.reduce((total, group) => total + group.models.length, 0) : filtered.length;
   const activeConnection = selectedConnection || connections.find((connection) => connection.default)?.id || connections[0]?.id || "";
+  // Grouping already says whose credential a row runs on, so the note is only
+  // worth the line when it warns about a shared key or a machine's login.
+  const noticedCredential = credentialSource === "平台共享模型" || credentialSource === "执行机器本机登录";
+  const rowCredential = !groups || noticedCredential ? credentialSource : "";
 
   const place = useCallback(() => {
     if (!trigger.current || !panel.current) return;
@@ -154,7 +158,7 @@ export default function ModelPicker({ models, connections = [], value, connectio
         <ModelProviderIcon model={model} size={18} />
         <span className="model-option-copy">
           <strong>{model.name || model.id}</strong>
-          <ModelOptionMetadata model={model} credentialSource={unavailable(model) ? "" : credentialSource} />
+          <ModelOptionMetadata model={model} credentialSource={unavailable(model) ? "" : rowCredential} />
         </span>
         <span className="model-option-check">{checked ? <HarnessIcon name="check" size={14} motion="once" /> : null}</span>
       </button>
