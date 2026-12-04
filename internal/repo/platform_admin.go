@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+
+	"gorm.io/gorm"
 )
 
 const platformAdminsEnv = "AGENTFLOW_PLATFORM_ADMINS"
@@ -72,6 +74,28 @@ func (r *UsersRepo) IsPlatformAdmin(loginName string) bool {
 	}
 	user, ok := r.UserByLoginName(loginName)
 	return ok && domain.IsPlatformAdmin(user)
+}
+
+// ErrAuthenticatedUserMismatch means the signed actor no longer matches the
+// stored user row, which is an authorization denial rather than a DB outage.
+var ErrAuthenticatedUserMismatch = errors.New("authenticated user identity no longer matches the stored user")
+
+// lockedPlatformAdminStatus reads the database-granted role under a lock owned
+// by the caller's write transaction. RevokePlatformAdmin updates this same row,
+// so a file mutation and an admin revoke have a single serial order. Static
+// builtin/env allowlists are not revocable through the database API.
+func (r *UsersRepo) lockedPlatformAdminStatus(tx *gorm.DB, userID int64, loginName string) (bool, error) {
+	if IsAllowlistedPlatformAdmin(loginName) {
+		return true, nil
+	}
+	var row userRow
+	if err := r.locking(tx).Select("id, login_name, platform_role").Where("id = ?", userID).Take(&row).Error; err != nil {
+		return false, err
+	}
+	if !strings.EqualFold(strings.TrimSpace(row.LoginName), strings.TrimSpace(loginName)) {
+		return false, ErrAuthenticatedUserMismatch
+	}
+	return domain.IsPlatformAdmin(domain.User{PlatformRole: row.PlatformRole}), nil
 }
 
 // SetUserPlatformRole writes the platform-wide role without touching credentials.

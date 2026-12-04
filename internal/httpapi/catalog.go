@@ -859,12 +859,13 @@ func (h *catalogHandlers) skills(c *gin.Context) {
 			return item.Shared, ok
 		}, func(id string) []string { return h.agentNamesReferencing("skill", id) }, "角色", func(_ string) error {
 			var err error
-			if authRequired() && !h.isPlatformAdmin(c.Request) {
-				if user, ok := h.requestUser(c.Request, true); ok {
-					err = h.repo.DeleteSkillWhenCurrentForUser(expected, user.ID)
-				} else {
-					err = h.repo.DeleteSkillWhenCurrent(expected)
+			if authRequired() {
+				user, ok := h.requestUser(c.Request, true)
+				if !ok || user == nil || strings.TrimSpace(user.LoginName) == "" ||
+					(user.ID <= 0 && !repo.IsAllowlistedPlatformAdmin(user.LoginName)) {
+					return HTTPError{Status: http.StatusUnauthorized, Message: "authentication required"}
 				}
+				err = h.repo.DeleteSkillWhenCurrentForUser(expected, user.ID, user.LoginName)
 			} else {
 				err = h.repo.DeleteSkillWhenCurrent(expected)
 			}
@@ -912,13 +913,13 @@ func (h *catalogHandlers) skills(c *gin.Context) {
 					c.JSON(http.StatusConflict, gin.H{"error": "来自 SkillHub 的技能只读，名称和描述随版本更新，不能直接修改"})
 					return
 				}
+				writerID, writerLogin, authorized := h.skillFileWriter(c)
+				if !authorized {
+					return
+				}
 				var err error
-				if authRequired() && !h.isPlatformAdmin(c.Request) {
-					if user, ok := h.requestUser(c.Request, true); ok {
-						err = h.repo.UpdateSkillMetadataForUser(existing, v, user.ID)
-					} else {
-						err = h.repo.UpdateSkillMetadata(existing, v)
-					}
+				if writerID != nil {
+					err = h.repo.UpdateSkillMetadataForUser(existing, v, *writerID, writerLogin)
 				} else {
 					err = h.repo.UpdateSkillMetadata(existing, v)
 				}
@@ -937,13 +938,13 @@ func (h *catalogHandlers) skills(c *gin.Context) {
 			v.Attribution = nil
 			v.Files = nil
 			v.Source = nil
+			writerID, writerLogin, authorized := h.skillFileWriter(c)
+			if !authorized {
+				return
+			}
 			var err error
-			if authRequired() && !h.isPlatformAdmin(c.Request) {
-				if user, ok := h.requestUser(c.Request, true); ok {
-					err = h.repo.CreateSkillForUser(v, user.ID)
-				} else {
-					err = h.repo.CreateSkill(v)
-				}
+			if writerID != nil {
+				err = h.repo.CreateSkillForUser(v, *writerID, writerLogin)
 			} else {
 				err = h.repo.CreateSkill(v)
 			}
