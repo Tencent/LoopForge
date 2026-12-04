@@ -4,6 +4,7 @@
  */
 function skillhubVI(){return typeof window!=='undefined'&&window.lfLang?.()==='vi'}
 function skillhubText(zh,vi){return skillhubVI()?vi:zh}
+function skillhubCopy(zh,en,vi){return window.lfT?.(zh,en,vi)??skillhubText(zh,vi)}
 const SKILLHUB_CATEGORY_VI={
     "office-efficiency": "Hiệu suất văn phòng",
     "content-creation": "Sáng tạo nội dung",
@@ -453,11 +454,11 @@ function skillhubDrawerView(d){
 function skillhubDrawerActionHTML(view,st){
   if(st.state==='none'){
     const noProject=!state.projectFilter;
-    return `<button type="button" class="button primary" data-skillhub-drawer-install${noProject?' disabled title="请先选择项目"':''}>${huiIcon('plus')}安装到本项目</button>`;
+    return `<button type="button" class="button primary" data-skillhub-drawer-install${noProject?' disabled title="'+escapeHTML(skillhubCopy('请先选择项目','Select a project first','Chọn dự án trước'))+'"':''}>${huiIcon('plus')}${skillhubCopy('安装到本项目','Install into this project','Cài đặt vào dự án này')}</button>`;
   }
-  const go=`<button type="button" class="button" data-skillhub-goto="${escapeHTML(st.skill.id)}">查看技能${huiIcon('chevron-right')}</button>`;
-  if(view.latest&&st.version!==view.latest)return `${skillhubBadge('warn',`有新版本 v${view.latest}`,skillhubLamp())}${go}<button type="button" class="button primary" data-skillhub-drawer-update>${huiIcon('refresh')}${lfT('更新','Update','Cập nhật')}</button>`;
-  return `${skillhubBadge('success','已是最新版本',huiIcon('check'))}${go}`;
+  const go=`<button type="button" class="button" data-skillhub-goto="${escapeHTML(st.skill.id)}">${skillhubCopy('查看技能','View skill','Xem kỹ năng')}${huiIcon('chevron-right')}</button>`;
+  if(view.latest&&st.version!==view.latest)return `${skillhubBadge('warn',skillhubCopy(`有新版本 v${view.latest}`,`New version v${view.latest}`,`Có phiên bản mới v${view.latest}`),skillhubLamp())}${go}<button type="button" class="button primary" data-skillhub-drawer-update>${huiIcon('refresh')}${lfT('更新','Update','Cập nhật')}</button>`;
+  return `${skillhubBadge('success',skillhubCopy('已是最新版本','Up to date','Đã là phiên bản mới nhất'),huiIcon('check'))}${go}`;
 }
 // Package docs link to sibling files with relative paths. Left alone they
 // resolve against the platform origin and 404, so point them at the package
@@ -607,15 +608,22 @@ function renderSkillhubModal(){
   const list=m.versions||[];
   const versions=list.length?list:(m.version?[{version:m.version}]:[]);
   const latest=m.latest||list[0]?.version||'';
-  const opts=versions.map(v=>`<option value="${escapeHTML(v.version)}"${v.version===m.version?' selected':''}>v${escapeHTML(v.version)}${v.version===latest?' · 最新':''}${m.mode==='update'&&v.version===m.installed?' · 当前':''}</option>`).join('');
+  const opts=versions.map(v=>`<option data-i18n-skip value="${escapeHTML(v.version)}"${v.version===m.version?' selected':''}>v${escapeHTML(v.version)}${v.version===latest?skillhubCopy(' · 最新',' · Latest',' · Mới nhất'):''}${m.mode==='update'&&v.version===m.installed?skillhubCopy(' · 当前',' · Current',' · Hiện tại'):''}</option>`).join('');
   const project=skillhubProjectName(state.projectFilter);
   const name=m.mode==='install'?(m.item.name||m.slug):(m.skill.name||m.skill.id);
   const changelog=list.find(v=>v.version===m.version)?.changelog;
   const fields=m.mode==='install'
-    ?`<div class="skillhub-field"><label for="skillhubModalId">技能标识</label><input id="skillhubModalId" class="asset-input is-mono" value="${escapeHTML(m.id)}" autocomplete="off" spellcheck="false" required><div class="skillhub-field-err" data-skillhub-id-err hidden>${huiIcon('alert')}<span></span></div><div class="skillhub-field-help" data-skillhub-id-help>运行时目录名，全平台唯一。</div></div><div class="skillhub-field"><label for="skillhubModalName">名称</label><input id="skillhubModalName" class="asset-input" value="${escapeHTML(m.name)}" maxlength="100" autocomplete="off"></div>`
-    :`<div class="skillhub-field"><label>更新内容</label><div class="skillhub-changelog">${escapeHTML(changelog||(m.versions?'无更新说明':'正在加载…'))}<small>更新会整批替换文件；标识、名称、角色绑定和共享状态不变。</small></div></div>`;
-  const ok=m.mode==='install'?`${huiIcon('plus')}安装`:`${huiIcon('refresh')}更新`;
-  host.innerHTML=`<form class="skillhub-mcard" novalidate><h3 id="skillhubModalTitle">${m.mode==='install'?`安装「${escapeHTML(name)}」到本项目`:`更新「${escapeHTML(name)}」`}</h3><p class="skillhub-msub">${m.mode==='install'?`保存所选版本的快照到「${escapeHTML(project)}」，安装后可在「角色定义」里绑定。`:`当前已安装 v${escapeHTML(m.installed||'?')}，选择要更新到的版本。`}</p><div class="skillhub-field"><label for="skillhubModalVersion">版本</label><div class="skillhub-full-select"><select id="skillhubModalVersion" aria-label="版本"${versions.length?'':' disabled'}>${opts||'<option value="">正在加载版本…</option>'}</select></div>${m.versionsError?`<div class="skillhub-field-help">版本列表加载失败，将安装最新版本：${escapeHTML(m.versionsError)}</div>`:''}</div>${fields}${m.error?`<div class="skillhub-callout is-error" role="alert">${huiIcon('alert')}${escapeHTML(m.error)}</div>`:''}<div class="skillhub-mact"><button type="button" class="button" data-skillhub-modal-cancel>取消</button><button type="submit" class="button primary" data-skillhub-modal-ok>${m.busy?(m.mode==='install'?'安装中…':'更新中…'):ok}</button></div></form>`;
+    ?`<div class="skillhub-field"><label for="skillhubModalId">${skillhubCopy('技能标识','Skill ID','ID kỹ năng')}</label><input id="skillhubModalId" class="asset-input is-mono" value="${escapeHTML(m.id)}" autocomplete="off" spellcheck="false" required><div class="skillhub-field-err" data-skillhub-id-err hidden>${huiIcon('alert')}<span></span></div><div class="skillhub-field-help" data-skillhub-id-help>${skillhubCopy('运行时目录名，全平台唯一。','Unique platform-wide runtime directory name.','Tên thư mục runtime duy nhất trên toàn nền tảng.')}</div></div><div class="skillhub-field"><label for="skillhubModalName">${skillhubCopy('名称','Name','Tên')}</label><input id="skillhubModalName" class="asset-input" value="${escapeHTML(m.name)}" maxlength="100" autocomplete="off"></div>`
+    :`<div class="skillhub-field"><label>${skillhubCopy('更新内容','Update details','Nội dung cập nhật')}</label><div class="skillhub-changelog"><span data-i18n-skip>${escapeHTML(changelog||(m.versions?skillhubCopy('无更新说明','No release notes','Không có ghi chú cập nhật'):skillhubCopy('正在加载…','Loading…','Đang tải…')))}</span><small>${skillhubCopy('更新会整批替换文件；标识、名称、角色绑定和共享状态不变。','Updating replaces the whole package; the ID, name, role bindings and sharing remain unchanged.','Cập nhật sẽ thay thế toàn bộ tệp; ID, tên, liên kết vai trò và trạng thái chia sẻ không đổi.')}</small></div></div>`;
+  const ok=m.mode==='install'?`${huiIcon('plus')}${skillhubCopy('安装','Install','Cài đặt')}`:`${huiIcon('refresh')}${skillhubCopy('更新','Update','Cập nhật')}`;
+  const title=m.mode==='install'
+    ?skillhubCopy(`安装「${escapeHTML(name)}」到本项目`,`Install “${escapeHTML(name)}” into this project`,`Cài đặt “${escapeHTML(name)}” vào dự án này`)
+    :skillhubCopy(`更新「${escapeHTML(name)}」`,`Update “${escapeHTML(name)}”`,`Cập nhật “${escapeHTML(name)}”`);
+  const subtitle=m.mode==='install'
+    ?skillhubCopy(`保存所选版本的快照到「${escapeHTML(project)}」，安装后可在「角色定义」里绑定。`,`Save a snapshot of the selected version to “${escapeHTML(project)}”. After installation, bind the skill under “Role definitions”.`,`Lưu ảnh chụp phiên bản vào “${escapeHTML(project)}”. Sau khi cài đặt, có thể gắn kỹ năng tại “Định nghĩa vai trò”.`)
+    :skillhubCopy(`当前已安装 v${escapeHTML(m.installed||'?')}，选择要更新到的版本。`,`Installed v${escapeHTML(m.installed||'?')}; select a version to update to.`,`Đã cài v${escapeHTML(m.installed||'?')}; chọn phiên bản để cập nhật.`);
+  const versionError=m.versionsError?skillhubCopy('版本列表加载失败，将安装最新版本：','Could not load versions; the latest will be installed: ','Không tải được danh sách phiên bản; sẽ cài bản mới nhất: ')+escapeHTML(m.versionsError):'';
+  host.innerHTML=`<form class="skillhub-mcard" novalidate><h3 id="skillhubModalTitle" data-i18n-skip>${title}</h3><p class="skillhub-msub" data-i18n-skip>${subtitle}</p><div class="skillhub-field"><label for="skillhubModalVersion">${skillhubCopy('版本','Version','Phiên bản')}</label><div class="skillhub-full-select"><select id="skillhubModalVersion" aria-label="${skillhubCopy('版本','Version','Phiên bản')}"${versions.length?'':' disabled'}>${opts||'<option value="">'+skillhubCopy('正在加载版本…','Loading versions…','Đang tải phiên bản…')+'</option>'}</select></div>${m.versionsError?`<div class="skillhub-field-help" data-i18n-skip>${versionError}</div>`:''}</div>${fields}${m.error?`<div class="skillhub-callout is-error" role="alert" data-i18n-skip>${huiIcon('alert')}${escapeHTML(m.error)}</div>`:''}<div class="skillhub-mact"><button type="button" class="button" data-skillhub-modal-cancel>${skillhubCopy('取消','Cancel','Hủy')}</button><button type="submit" class="button primary" data-skillhub-modal-ok>${m.busy?(m.mode==='install'?skillhubCopy('安装中…','Installing…','Đang cài đặt…'):skillhubCopy('更新中…','Updating…','Đang cập nhật…')):ok}</button></div></form>`;
   host.hidden=false;host.classList.add('is-open');
   const sel=host.querySelector('#skillhubModalVersion');
   if(sel){window.enhanceSelect?.(sel);sel.addEventListener('change',()=>{m.version=sel.value;if(m.mode==='install'){m.id=$('#skillhubModalId')?.value??m.id;m.name=$('#skillhubModalName')?.value??m.name}renderSkillhubModal()})}
