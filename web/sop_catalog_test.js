@@ -93,6 +93,17 @@ const viewerGeneric = ctx.genericSOPCard(wf('gen'));
 assert.ok(viewerGeneric.includes('data-view-generic="gen"') && viewerGeneric.includes('查看模板'), viewerGeneric);
 assert.ok(viewerGeneric.includes('aria-label="查看通用模板：通用研发交付"'), viewerGeneric);
 assert.ok(!viewerGeneric.includes('data-adopt-generic') && !viewerGeneric.includes('data-sop-menu'), viewerGeneric);
+// Actual vi-VN runtime falls back to English when a dynamic phrase lacks its VI argument.
+const zhOnly = ctx.lfT;
+ctx.lfT = (zh, en, vi) => vi ?? en ?? zh;
+const viViewerGeneric = ctx.genericSOPCard(wf('gen'));
+assert.ok(viViewerGeneric.includes('aria-label="Xem mẫu chung: 通用研发交付"'), viViewerGeneric);
+assert.ok(viViewerGeneric.includes('>Xem mẫu</button>'), viViewerGeneric);
+assert.strictEqual(ctx.sopCatalogEmptyMessage('generic', false, false), 'Mẫu quy trình chung tạm thời không khả dụng.');
+assert.strictEqual(ctx.sopCatalogEmptyMessage('project', false, false), 'Dự án này chưa có LOOP nào để xem.');
+assert.strictEqual(ctx.sopCatalogEmptyMessage('project', true, true), 'Dự án này chưa có LOOP riêng. Hãy dùng LOOP mặc định phía trên hoặc sao chép một mẫu để bắt đầu.');
+ctx.lfT = zhOnly;
+
 const viewerCopy = ctx.genericSOPCard(wf('gen2'));
 assert.ok(viewerCopy.includes('data-open-sop="copy"'), viewerCopy);
 assert.match(ctx.sopCatalogEmptyMessage('project', false, true), /可以查看上方默认 LOOP/);

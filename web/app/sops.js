@@ -453,17 +453,17 @@ function genericSOPCard(w,m={},counts={active:0,waiting:0}){
     ?sopCardPrimary('data-open-sop',copy.id,'查看项目副本','eye')
     :writable
       ?sopCardPrimary('data-adopt-generic',w.id,'复制到本项目','copy','复制后归本项目所有、可自由修改，不再跟随平台更新')
-      :sopCardPrimary('data-view-generic',w.id,lfT('查看模板','View template'),'eye');
+      :sopCardPrimary('data-view-generic',w.id,lfT('查看模板','View template','Xem mẫu'),'eye');
   const label=writable
-    ?lfT(`使用通用模板：${w.name}`,`Use built-in template: ${w.name}`)
-    :lfT(`查看通用模板：${w.name}`,`View built-in template: ${w.name}`);
+    ?lfT(`使用通用模板：${sopDisplayName(w)}`,`Use built-in template: ${sopDisplayName(w)}`,`Sử dụng mẫu chung: ${sopDisplayName(w)}`)
+    :lfT(`查看通用模板：${sopDisplayName(w)}`,`View built-in template: ${sopDisplayName(w)}`,`Xem mẫu chung: ${sopDisplayName(w)}`);
   const tags=(w.tags||[]).filter(t=>!t.startsWith('generic-source:')).join(' · ')||'通用模板';
   const versions=genericVersionComparison(w,copy);
   const maintainer=w.owner||lfT('平台维护','Platform maintained');
   const description=sopCatalogDescription(w);
   const purpose=description.trim().match(/^[^。！？\n]+[。！？]|^[^\n]+?[.!?](?=\s|$)/u)?.[0]||description;
   const kpis=m.totalRuns||counts.active||counts.waiting?sopRunKpis(w,m,counts):`<div class="sop-kpis"><span><b>${nodes.length}</b>节点</span><span><b>${agentCount}</b>角色节点</span><span><b>${gates}</b>人工门禁</span><span><b>v${w.version||1}</b>版本</span></div>`;
-  return `<article class="sop-card generic" data-generic-id="${escapeHTML(w.id)}" tabindex="0" role="button" data-i18n-aria-skip aria-label="${sopCardAriaLabel(w,true)}">${sopCardHead(sopStatusBadge(w),versions,'')}${sopCardTitle(w)}<p title="${escapeHTML(description)}" data-i18n-skip>${escapeHTML(purpose)}</p>${sopStepPreview(w)}${sopRunRequirementChips(w)}${genericRequirementChips(w)}${kpis}<div class="sop-card-foot"><span class="sop-card-meta" title="${escapeHTML(`${maintainer} · ${tags}`)}"><span class="sop-card-tag">${escapeHTML(maintainer)}</span>${escapeHTML(tags)}</span>${primary}${sopCardMoreButton(w)}</div></article>`;
+  return `<article class="sop-card generic" data-generic-id="${escapeHTML(w.id)}" tabindex="0" role="button" data-i18n-aria-skip aria-label="${escapeHTML(label)}">${sopCardHead(sopStatusBadge(w),versions,'')}${sopCardTitle(w)}<p title="${escapeHTML(description)}" data-i18n-skip>${escapeHTML(purpose)}</p>${sopStepPreview(w)}${sopRunRequirementChips(w)}${genericRequirementChips(w)}${kpis}<div class="sop-card-foot"><span class="sop-card-meta" title="${escapeHTML(`${maintainer} · ${tags}`)}"><span class="sop-card-tag">${escapeHTML(maintainer)}</span>${escapeHTML(tags)}</span>${primary}${sopCardMoreButton(w)}</div></article>`;
 }
 function sopCatalogCard(w,metrics,live){
   const m=metrics.get(w.id)||{},counts=sopRunCounts(live.filter(r=>r.workflowId===w.id));
@@ -793,7 +793,7 @@ async function adoptGenericTemplate(){
   const src=(state.data?.workflows||[]).find(w=>w.id===state.genericTemplateId&&catalogGeneric(w));
   if(!src)return toast('通用模板不存在或已下架');
   if(!state.projectFilter)return toast('请先在顶部选择一个项目');
-  if(!issueProjectWritable(state.projectFilter))return toast(lfT('此项目仅可查看','Read-only access to this project'));
+  if(!issueProjectWritable(state.projectFilter))return toast(lfT('此项目仅可查看','Read-only access to this project','Dự án này chỉ có quyền xem'));
   const button=$('#confirmGenericTemplate');button.disabled=true;button.textContent='复制中…';
   try{
     const copied=await api(`/api/workflows/${encodeURIComponent(src.id)}/clone`,{method:'POST',body:JSON.stringify({id:uid('sop'),name:src.name.replace(/^通用/,''),owner:src.owner||'',projectId:state.projectFilter})});
@@ -806,17 +806,17 @@ async function adoptGenericTemplate(){
   finally{button.disabled=false;button.textContent='复制到本项目'}
 }
 function sopCatalogEmptyMessage(scope, writable, hasDefault){
-  if(scope==='generic')return lfT('通用模板暂时不可用。','Built-in templates are temporarily unavailable.');
-  if(scope==='shared')return lfT('还没有共享给当前项目的 LOOP。其他项目共享的模板会显示在这里。','No LOOPs have been shared with this project. Templates shared by other projects will appear here.');
-  if(scope==='archived')return lfT('本项目没有已归档的 LOOP。','This project has no archived LOOPs.');
+  if(scope==='generic')return lfT('通用模板暂时不可用。','Built-in templates are temporarily unavailable.','Mẫu quy trình chung tạm thời không khả dụng.');
+  if(scope==='shared')return lfT('还没有共享给当前项目的 LOOP。其他项目共享的模板会显示在这里。','No LOOPs have been shared with this project. Templates shared by other projects will appear here.','Chưa có LOOP nào được chia sẻ với dự án này. Các mẫu từ dự án khác sẽ hiển thị tại đây.');
+  if(scope==='archived')return lfT('本项目没有已归档的 LOOP。','This project has no archived LOOPs.','Dự án này chưa có LOOP lưu trữ.');
   if(!writable){
     return hasDefault
-      ?lfT('本项目没有自建或复制的 LOOP。可以查看上方默认 LOOP。','This project has no custom LOOPs. View the default LOOP above.')
-      :lfT('本项目还没有可查看的 LOOP。','This project has no LOOPs to view yet.');
+      ?lfT('本项目没有自建或复制的 LOOP。可以查看上方默认 LOOP。','This project has no custom LOOPs. View the default LOOP above.','Dự án này chưa có LOOP riêng. Bạn có thể xem LOOP mặc định phía trên.')
+      :lfT('本项目还没有可查看的 LOOP。','This project has no LOOPs to view yet.','Dự án này chưa có LOOP nào để xem.');
   }
   return hasDefault
-    ?lfT('本项目还没有自建或复制的 LOOP。可以使用上方默认 LOOP，也可以复制一个模板开始。','This project has no custom LOOPs. Use the default above or copy a template to get started.')
-    :lfT('当前项目还没有 LOOP。可以新建，或从共享模板 / 通用模板复制一份。','Create a LOOP or copy a shared or built-in template to get started.');
+    ?lfT('本项目还没有自建或复制的 LOOP。可以使用上方默认 LOOP，也可以复制一个模板开始。','This project has no custom LOOPs. Use the default above or copy a template to get started.','Dự án này chưa có LOOP riêng. Hãy dùng LOOP mặc định phía trên hoặc sao chép một mẫu để bắt đầu.')
+    :lfT('当前项目还没有 LOOP。可以新建，或从共享模板 / 通用模板复制一份。','Create a LOOP or copy a shared or built-in template to get started.','Dự án này chưa có LOOP. Hãy tạo mới hoặc sao chép từ mẫu chia sẻ hay mẫu chung.');
 }
 function renderSOPCatalog(){
   const writable=issueProjectWritable(state.projectFilter);
