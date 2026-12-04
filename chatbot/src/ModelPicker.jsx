@@ -42,6 +42,11 @@ export default function ModelPicker({ models, connections = [], value, connectio
     }));
   }, [connections, query]);
   const matching = groups ? groups.reduce((total, group) => total + group.models.length, 0) : filtered.length;
+  // A family label only earns its line when the list mixes vendors, which a
+  // gateway connection can; with one vendor the name already says it.
+  const families = new Set((groups ? groups.flatMap((group) => group.models) : filtered)
+    .map((model) => model.family).filter(Boolean));
+  const mixedFamilies = families.size > 1;
   const activeConnection = selectedConnection || connections.find((connection) => connection.default)?.id || connections[0]?.id || "";
   // Grouping already says whose credential a row runs on, so the note is only
   // worth the line when it warns about a shared key or a machine's login.
@@ -158,7 +163,7 @@ export default function ModelPicker({ models, connections = [], value, connectio
         <ModelProviderIcon model={model} size={18} />
         <span className="model-option-copy">
           <strong>{model.name || model.id}</strong>
-          <ModelOptionMetadata model={model} credentialSource={unavailable(model) ? "" : rowCredential} />
+          <ModelOptionMetadata model={model} family={mixedFamilies ? model.family : ""} credentialSource={unavailable(model) ? "" : rowCredential} />
         </span>
         <span className="model-option-check">{checked ? <HarnessIcon name="check" size={14} motion="once" /> : null}</span>
       </button>
@@ -276,8 +281,8 @@ export default function ModelPicker({ models, connections = [], value, connectio
   );
 }
 
-function ModelOptionMetadata({ model, credentialSource }) {
-  const text = [model.family, model.credits, credentialSource]
+function ModelOptionMetadata({ model, family = model.family, credentialSource }) {
+  const text = [family, model.credits, credentialSource]
     .filter((item) => item !== undefined && item !== null && String(item).trim()).join(" · ");
   return text ? <small>{text}</small> : null;
 }
