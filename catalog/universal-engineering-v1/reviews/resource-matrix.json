@@ -1,7 +1,7 @@
 {
   "format": "lf-review-matrix",
   "schemaVersion": 1,
-  "sourceRevision": "5c0cb92021f62f28d9ea7359d0864422347f40e0",
+  "sourceRevision": "072fd62e69742ee0aebacd43dde401f0c456f52e",
   "notes": "Ma trận 156 tài nguyên / 312 ca. Đợt 2026-12-03: viết lại 128 ca cho 64 Role/SOP/Pipeline theo hợp đồng chuyên môn hiện tại; mọi ca vẫn pending. Không tái sử dụng evidence từ source blob cũ. Source blob được đối chiếu trực tiếp với tệp hiện tại.",
   "resources": [
     {
@@ -4557,7 +4557,7 @@
       "kind": "skill",
       "source": "capability/skills/lf-tdd/SKILL.md",
       "pointer": null,
-      "sourceBlob": "29d3599265da88795e59cc439fcc19097593c0ea",
+      "sourceBlob": "fe278bde36b9eafc96a8635843356bfd55958214",
       "reviewDomains": [
         "agent-systems",
         "QA",
