@@ -162,6 +162,18 @@ Docker LOOP nodes using a standard CLI executor first look for the CLI on the sa
 
 Access to the Docker socket is equivalent to root on the host. Two safeguards follow from that: there is no unisolated sandbox type, so every task the platform runs itself is in a sandbox (the `AGENTFLOW_LOCAL_SANDBOX` setting is gone), and only platform administrators can point a repository at a host source path. Even so, anyone who can run LOOPs can execute code in containers on this host, so only give accounts to people you trust and do not expose the service to untrusted networks. Agent CLIs also apply a bound repository's own configuration as their native rules define, including unattended LOOP runs: `AGENTS.md`/`CLAUDE.md` instructions, `.codebuddy/`, `.claude/settings.json` (hooks and environment) and `.mcp.json` can start commands or MCP servers inside the sandbox. Bind only repositories whose contents you trust. To run without the socket, remove the `docker.sock` volume from `compose.yaml`, then connect a separate Docker-capable worker or execution machine for LOOPs, including the welcome LOOP, which now runs in `generic-docker`.
 
+#### Docker image cache compatibility
+
+Platform cache tags are scoped to the workspace root and database. API and worker processes sharing the same Docker daemon and cache namespace must share the workspace filesystem and its file locks. Use separate Docker daemons for hosts with independent workspace filesystems.
+
+During an upgrade, LoopForge can reuse an image under `agentflow-img-*` by adding a scoped tag. The legacy tag stays available to older Engines and Runners and keeps the image on disk even after the scoped tag is reclaimed. After upgrading all Engines and Runners that use the daemon and letting their old work finish, list the legacy tags on that daemon.
+
+```bash
+docker image ls --filter 'reference=agentflow-img-*:latest' --format '{{.Repository}}:{{.Tag}}'
+```
+
+For each tag to retire, set `image` to the full tag from the list. Run `docker ps -a --filter "ancestor=$image"`. After the check succeeds and shows no containers, run `docker image rm "$image"` to remove the tag. Docker keeps any layers still referenced by a scoped tag or another image.
+
 ### Privileged Docker sandboxes
 
 Sandbox editors can request privileged mode for an individual Docker profile under **Advanced settings**. In **Settings → Execution machines**, administrators can change **Allow privileged Docker sandboxes** for platform Workers and cloud pool machines. Owners can change it for their own connected Runner. The setting defaults to off. The saved choice applies to subsequent starts immediately, including after an upgrade from a deployment that used a startup variable.
