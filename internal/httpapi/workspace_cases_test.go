@@ -41,6 +41,38 @@ func cvBWrite(t *testing.T, path string, body []byte) {
 	}
 }
 
+func TestConversationCloneChangesAndDiffUseWorkspaceGit(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "ledger")
+	file := filepath.Join(dir, "README.md")
+	cvBWrite(t, file, []byte("old\n"))
+	cvBGit(t, dir, "init")
+	cvBGit(t, dir, "add", "README.md")
+	cvBGit(t, dir, "-c", "user.name=qa", "-c", "user.email=qa@example.test", "commit", "-m", "handoff")
+	cvBWrite(t, file, []byte("old\nnew receipt\n"))
+	run := domain.Run{Repositories: gitwork.UnboundWorkspaceRepositories(root)}
+	calls := 0
+	ctx := gitwork.WithWorkspaceExecutor(context.Background(), func(ctx context.Context, checkout string, cmd gitwork.WorkspaceCommand) (string, error) {
+		if checkout != dir || !cmd.StdoutOnly {
+			t.Fatalf("unexpected Git request at %q: %+v", checkout, cmd)
+		}
+		calls++
+		return gitwork.RunWorkspaceCommand(context.Background(), checkout, cmd)
+	})
+	changes, warning := collectWorkspaceChanges(ctx, root, run)
+	if warning != "" || len(changes) != 1 || changes[0].Path != "ledger/README.md" {
+		t.Fatalf("changes = %+v, warning = %q", changes, warning)
+	}
+	diff, _, err := readWorkspaceDiff(ctx, root, run, changes[0].Path)
+	if err != nil || !strings.Contains(diff, "+new receipt") {
+		t.Fatalf("diff = %q, err = %v", diff, err)
+	}
+	base, _, err := readWorkspaceBaseFile(ctx, root, run, changes[0].Path)
+	if err != nil || base != "old\n" || calls < 3 {
+		t.Fatalf("base = %q, err = %v, calls = %d", base, err, calls)
+	}
+}
+
 func TestWorkspaceMoreFilesystemGitPaths(t *testing.T) {
 	root := t.TempDir()
 	for _, name := range []string{"one", "two"} {

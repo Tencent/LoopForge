@@ -217,6 +217,22 @@ func (d *Daemon) readRunnerWorkspace(ctx context.Context, request domain.RunnerW
 		}
 	}
 
+	if request.RunKind == domain.RunKindWorkspace && request.ReadsGit() && request.Sandbox != nil && len(request.Repositories) == 0 {
+		if discovered := gitwork.UnboundWorkspaceRepositories(root); len(discovered) > 0 {
+			task, err := d.workspaceSandboxTask(root, request)
+			if err != nil {
+				return runnerWorkspaceError(err)
+			}
+			sb, release, err := d.acquireTaskSandbox(ctx, task)
+			if err != nil {
+				return runnerWorkspaceError(err)
+			}
+			defer release()
+			ctx = runtime.WithSandboxGit(ctx, sb, runtime.RunCredentials{})
+			request.Repositories = discovered
+		}
+	}
+
 	liveWorkspace := request.RunKind == domain.RunKindWorkspace && (request.RunStatus == "running" || request.RunStatus == "waiting")
 	// A person editing from the IDE only shares the workspace with running
 	// agent tasks (gate readers). Preparation, restore and checkpoints hold the

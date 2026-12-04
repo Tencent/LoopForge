@@ -3,6 +3,7 @@ package httpapi
 import (
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/preview"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 	"bytes"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestProjectContentWritesRequireMembership(t *testing.T) {
@@ -226,7 +228,9 @@ func TestProjectContentReadsRequireMembership(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
-	h := New(s, engine.New(s, runtime.NewManager(t.TempDir())), nil, "", "")
+	eng := engine.New(s, runtime.NewManager(t.TempDir()))
+	eng.SetPreview(preview.NewService(s, nil, preview.Config{SessionTTL: time.Hour}))
+	h := New(s, eng, nil, "", "")
 	session := func(login string) *http.Cookie {
 		r := httptest.NewRequest("POST", "http://localhost/api/auth/register", bytes.NewBufferString(`{"login":"`+login+`","password":"secret1"}`))
 		r.Header.Set("Content-Type", "application/json")
@@ -295,6 +299,54 @@ func TestProjectContentReadsRequireMembership(t *testing.T) {
 	if err := s.PutTask(domain.Task{ID: "t-orphan", RunID: "r-orphan", Status: "completed"}); err != nil {
 		t.Fatal(err)
 	}
+
+	t.Run("preview membership", func(t *testing.T) {
+		for _, stored := range []domain.RunPreview{
+			{ID: "preview-current", RunID: "r1", ProjectID: "p1"},
+			{ID: "preview-legacy", RunID: "r-legacy-preview", ProjectID: "p1"},
+			{ID: "preview-frozen", RunID: "r-frozen-preview"},
+		} {
+			if stored.RunID != "r1" {
+				run := domain.Run{ID: stored.RunID, Status: "succeeded"}
+				if stored.ProjectID == "" {
+					run.WorkflowSnapshot.ProjectID = "p1"
+				}
+				if err := s.PutRun(run); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stored.Status, stored.StorageKey = domain.PreviewReady, "archive"
+			if err := s.PutPreview(stored); err != nil {
+				t.Fatal(err)
+			}
+			base := "/api/runs/" + stored.RunID + "/preview"
+			for _, route := range []struct{ method, suffix string }{
+				{http.MethodGet, ""}, {http.MethodGet, "/download"},
+				{http.MethodPost, "/session"}, {http.MethodDelete, "/session/link"},
+				{http.MethodPut, "/backend"}, {http.MethodPut, "/sites/1/backend"},
+				{http.MethodDelete, ""},
+			} {
+				if w := request(other, route.method, base+route.suffix); w.Code != http.StatusForbidden {
+					t.Fatalf("non-member %s %s: got %d", route.method, base+route.suffix, w.Code)
+				}
+			}
+			if w := request(viewer, http.MethodPost, base+"/session"); w.Code != http.StatusOK {
+				t.Fatalf("viewer session %s: got %d %s", base, w.Code, w.Body.String())
+			}
+			if w := request(viewer, http.MethodPut, base+"/sites/1/backend"); w.Code != http.StatusForbidden {
+				t.Fatalf("viewer site write %s: got %d", base, w.Code)
+			}
+		}
+		if err := s.PutPreviewSession(domain.PreviewSession{ID: "preview-link", PreviewID: "preview-legacy", TokenHash: "fixture-hash"}); err != nil {
+			t.Fatal(err)
+		}
+		if w := request(owner, http.MethodDelete, "/api/runs/r1/preview/session/preview-link"); w.Code != http.StatusNotFound {
+			t.Fatalf("mismatched run session: got %d", w.Code)
+		}
+		if w := request(owner, http.MethodDelete, "/api/runs/r-legacy-preview/preview/session/preview-link"); w.Code != http.StatusOK {
+			t.Fatalf("matching run session: got %d", w.Code)
+		}
+	})
 
 	// Default /api/projects and /api/bootstrap hide unjoined projects from non-members.
 	var otherProjects []domain.Project

@@ -98,6 +98,7 @@ export default forwardRef(function MentionPicker(
     onRestoreFocus,
     editor,
     issueId,
+    issueUnavailable,
     onManageIssue,
     canManageIssue = false,
   },
@@ -264,17 +265,17 @@ export default forwardRef(function MentionPicker(
         left = Math.max(left, clip.left + 8);
         right = Math.min(right, clip.right - 8);
       }
-      // A resize can move the caret outside the visible part of the composer.
-      // Measure room from the nearest visible edge in that case.
-      const anchorTop = Math.max(top, Math.min(anchor.top, bottom));
-      const anchorBottom = Math.max(top, Math.min(anchor.bottom, bottom));
-      const above = anchorTop - top - 8, below = bottom - anchorBottom - 8;
+      // A selected chip can push the caret past the scrollport on short
+      // screens. Measure both available spaces from a visible attachment point.
+      const aboveEnd = Math.min(bottom, Math.max(top, anchor.top - 8));
+      const belowStart = Math.max(top, Math.min(bottom, anchor.bottom + 8));
+      const above = aboveEnd - top, below = bottom - belowStart;
       // Keep the picker below the active line whenever it has enough room;
       // only use the upper side when the lower side cannot show a useful list.
       const minRoom = 160;
       const up = below < minRoom && above > below;
       let room = up ? above : below,
-        y = up ? anchorTop - 8 : anchorBottom + 8;
+        y = up ? aboveEnd : belowStart;
       // On short screens the picker overlays the editor rather than escaping
       // its scroll container or shrinking the results to an unusable sliver.
       if (room < minRoom) {
@@ -320,6 +321,7 @@ export default forwardRef(function MentionPicker(
       <header>
         <HarnessIcon name="search" size={16} />
         <input
+          data-mention-search=""
           aria-label="搜索引用对象"
           placeholder={
             type
@@ -336,17 +338,21 @@ export default forwardRef(function MentionPicker(
       {onManageIssue && (type === "issue" || issueId) ? (
         <button
           type="button"
-          className="mention-issue-context"
+          className={`mention-issue-context${issueUnavailable ? " is-unavailable" : ""}`}
           disabled={!canManageIssue}
           onClick={onManageIssue}
           aria-haspopup="dialog"
         >
-          <HarnessIcon name="doc" size={16} />
+          <HarnessIcon
+            name={issueUnavailable ? "warning" : "doc"}
+            size={15}
+            interactive={false}
+          />
           <span>会话主需求</span>
           <small>
-            {issueId ? `已关联 · ${currentIssue?.name || issueId}` : "未关联"}
+            {issueUnavailable ? "关联需求不可用" : issueId ? `已关联 · ${currentIssue?.name || issueId}` : "未关联"}
           </small>
-          <HarnessIcon name="chevron-right" size={14} />
+          <HarnessIcon name="chevron-right" size={14} interactive={false} />
         </button>
       ) : null}
       <div role="listbox" aria-label="平台对象" className="mention-options">
@@ -357,6 +363,7 @@ export default forwardRef(function MentionPicker(
               type="button"
               role="option"
               aria-selected={index === active}
+              data-mention-type={option.type}
               key={option.type + ":" + (option.id || option.type)}
               onPointerMove={() => setActive(index)}
               onMouseDown={(e) => e.preventDefault()}
@@ -364,18 +371,21 @@ export default forwardRef(function MentionPicker(
             >
               <HarnessIcon name={icon} size={18} />
               <span>
-                <strong>
+                <strong data-i18n-skip={categories ? undefined : ""}>
                   {categories ? option.label : option.name || option.id}
                 </strong>
                 <small>
-                  {categories
-                    ? option.hint
-                    : [
-                        referenceTypes.find((x) => x.type === option.type)
-                          ?.label,
-                        option.projectName || "共享",
-                        option.id,
-                      ].join(" · ")}
+                  {categories ? option.hint : (
+                    <>
+                      {referenceTypes.find((x) => x.type === option.type)?.label}
+                      {" · "}
+                      <span data-i18n-skip={option.projectName ? "" : undefined}>
+                        {option.projectName || "共享"}
+                      </span>
+                      {" · "}
+                      <span data-i18n-skip="">{option.id}</span>
+                    </>
+                  )}
                 </small>
               </span>
               {categories ? (

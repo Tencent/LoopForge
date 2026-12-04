@@ -67,6 +67,22 @@ func checkouts(ctx context.Context, root string, includeNested bool) []Checkout 
 	return out
 }
 
+// UnboundWorkspaceRepositories returns relative paths for clones created by a chat
+// inside an initially empty workspace. A checkout at the root already has
+// the standard workspace label.
+func UnboundWorkspaceRepositories(root string) []domain.RepositoryContext {
+	if _, err := os.Lstat(filepath.Join(root, ".git")); !os.IsNotExist(err) {
+		return nil
+	}
+	dirs := checkoutDirs(context.Background(), root, checkoutScanDepth, false)
+	repositories := make([]domain.RepositoryContext, 0, len(dirs))
+	for _, dir := range dirs {
+		rel, _ := filepath.Rel(root, dir)
+		repositories = append(repositories, domain.RepositoryContext{WorkspaceDir: filepath.ToSlash(rel)})
+	}
+	return repositories
+}
+
 func checkoutDirs(ctx context.Context, root string, maxDepth int, includeNested bool) []string {
 	dirs := []string{}
 	visited := 0
