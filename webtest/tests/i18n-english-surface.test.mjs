@@ -113,9 +113,11 @@ test('the scheduled prompt editor translates shadow DOM even when controls are m
   assert.equal(editor.querySelector('label').textContent, 'Prompt');
   const button = window.document.createElement('button');
   button.textContent = '＋ 引用项目资产';
+  button.setAttribute('aria-label', '引用平台对象');
   editor.append(button);
   await settle(2);
   assert.equal(button.textContent, '+ Reference a project asset');
+  assert.equal(button.getAttribute('aria-label'), 'Reference a platform asset');
 });
 
 test('the chat binding and approval pages read as English and keep names as typed', async () => {

@@ -361,8 +361,11 @@ function paintScheduleEngines(selected){
   }
   select.replaceChildren(...list.map(e=>{
     const hasModel=e.id==='codebuddy'||scheduleEngineModels(e.id).length>0;
-    const label=!e.configured?`${e.name}（缺少凭据）`:hasModel?e.name:`${e.name}（暂无可选模型）`;
+    const label=!e.configured
+      ?lfT(`${e.name}（缺少凭据）`,`${e.name} (credentials missing)`)
+      :hasModel?e.name:lfT(`${e.name}（暂无可选模型）`,`${e.name} (no models available)`);
     const option=new Option(label,e.id);
+    option.setAttribute('data-i18n-skip','');
     option.disabled=!e.configured||!hasModel;
     return option;
   }));
