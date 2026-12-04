@@ -415,7 +415,7 @@ function sopCardAriaLabel(w,generic=false,readOnly=false){
   const prefix=generic&&readOnly
     ?lfT('查看通用模板：','View built-in template: ','Xem mẫu chung: ')
     :generic?lfT('使用通用模板：','Use generic template: ','Sử dụng mẫu chung: ')
-    :lfT('打开流程设计器：','Open LOOP designer: ','Mở trình thiết kế quy trình: ');
+    :lfT('打开流程设计器：','Open LOOP designer: ','Mở trình thiết kế LOOP: ');
   return escapeHTML(prefix+sopDisplayName(w));
 }
 function projectSOPCard(w,m={},counts={active:0,waiting:0}){

@@ -2,7 +2,10 @@
 
 import importlib.util
 import re
-import tomllib
+try:
+    import tomllib  # Python 3.11+
+except ModuleNotFoundError:
+    import tomli as tomllib  # Python 3.8-3.10; pinned in CI
 import unittest
 from pathlib import Path
 

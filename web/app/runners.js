@@ -327,7 +327,7 @@ function runnerCopyCommand(btn,text,message,sourceEl){
   const done=()=>{
     toast(message,'ok');
     if(!btn.classList.contains('copied'))btn.dataset.label=btn.textContent;
-    btn.textContent=lfT('已复制','Copied');btn.classList.add('copied');
+    btn.textContent=lfT('已复制','Copied','Đã sao chép');btn.classList.add('copied');
     clearTimeout(btn._copiedTimer);
     btn._copiedTimer=setTimeout(()=>{
       if(btn.dataset.label!==undefined){btn.textContent=btn.dataset.label;delete btn.dataset.label}
