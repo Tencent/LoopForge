@@ -80,7 +80,7 @@ func TestClaudeCodeApprovalUsesOnlyConfiguredAuthScheme(t *testing.T) {
 	for _, tc := range []struct{ name, credential, authorization, apiKey string }{
 		{"bearer", "Bearer fixture-gateway-token", "Bearer fixture-gateway-token", ""},
 		{"legacy-custom-bearer", "fixture-gateway-token", "Bearer fixture-gateway-token", ""},
-		{"explicit-api-key", "ApiKey fixture-gateway-token", "", "fixture-gateway-token"},
+		{"explicit-custom-api-key", "ApiKey fixture-gateway-token", "", "fixture-gateway-token"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var attempts atomic.Int32

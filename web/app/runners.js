@@ -508,7 +508,7 @@ function renderRunnersView(){
     const defaultBlocker=runnerDefaultBlocker(r);
     const checking=runnerMaintenancePending.has(r.id);
     const name=escapeHTML(r.name||r.id);
-    const rename=shared?'':`<button class="runner-card-rename" type="button" data-runner-rename="${escapeHTML(r.id)}" data-i18n-data title="${lfT('重命名','Rename','Đổi tên')}" aria-label="${escapeHTML(lfT(`重命名 ${r.name||r.id}`,`Rename ${r.name||r.id}`,`Đổi tên ${r.name||r.id}`))}" aria-haspopup="dialog">${huiIcon('edit')}</button>`;
+    const rename=shared?'':`<button class="runner-card-rename" type="button" data-runner-rename="${escapeHTML(r.id)}" data-i18n-data data-i18n-aria-skip title="${escapeHTML(lfT('重命名','Rename','Đổi tên'))}" aria-label="${escapeHTML(lfT(`重命名 ${r.name||r.id}`,`Rename ${r.name||r.id}`,`Đổi tên ${r.name||r.id}`))}" aria-haspopup="dialog">${huiIcon('edit')}</button>`;
     const settingsItems=[
       shared?`<span class="runner-limit-label">${runnerConcurrencyLabel(r)}</span>`:runnerRunLimitHTML(r),
       runnerPrivilegedSandboxHTML(r,!shared)

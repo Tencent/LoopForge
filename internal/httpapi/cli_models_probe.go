@@ -97,10 +97,10 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 	if engine == assistantEngineClaude && req.ClaudeCodeAuthMode != "" {
 		credentialValue := apiKey
 		if strings.TrimSpace(req.APIKey) != "" {
-			// Preserve the raw form for rejecting incomplete ApiKey markers.
+			// Preserve raw input to reject incomplete internal ApiKey markers.
 			credentialValue = req.APIKey
 		}
-		apiKey, err = domain.NormalizeClaudeCodeCredential(credentialValue, req.ClaudeCodeAuthMode, baseURL)
+		apiKey, err = domain.NormalizeClaudeCodeCredentialForEndpoint(credentialValue, req.ClaudeCodeAuthMode, baseURL)
 		if err != nil {
 			c.JSON(http.StatusOK, cliModelProbeResult{Error: err.Error()})
 			return

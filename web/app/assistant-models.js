@@ -236,7 +236,7 @@
           option.setAttribute('data-i18n-skip', '');
           return option;
         }));
-        if (!items.length) models.append(new Option(lfT('暂无可选模型', 'No models to choose', 'Không có mô hình để chọn'), ''));
+        if (!items.length) models.append(new Option(lfT('暂无可选模型', 'No models to choose', 'Chưa có mô hình để chọn'), ''));
         models.value = next;
         models.disabled = readOnly || current?.unavailable || !items.length;
       };
@@ -251,7 +251,7 @@
     }).catch(() => {
       if (!host.isConnected) return;
       executor.options[0].text = lfT('暂无可用执行器', 'No executor available', 'Chưa có trình thực thi');
-      models.options[0].text = lfT('暂无可选模型', 'No models to choose', 'Không có mô hình để chọn');
+      models.options[0].text = lfT('暂无可选模型', 'No models to choose', 'Chưa có mô hình để chọn');
     });
     return host.modelPickerReady;
   }

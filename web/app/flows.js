@@ -1290,14 +1290,16 @@ function renderAgentSummary(){
   const gates=(d.verification||[]).filter(x=>x.name||(x.commands||[]).length).length;
   const loopOn=f?.elements?.loopEnabled?.checked??d.loop?.enabled;
   const note=$('#agentPromptNote');
+  const localeText=(zh,en,vi)=>window.lfT?.(zh,en,vi)??(window.lfLang?.()==='vi'?vi:window.lfLang?.()==='en'?en:zh);
   if(note){
-    const parts=['角色名'],partsEn=['role name'],partsVi=['Tên vai trò'],tries=f?.elements?.loopMaxIterations?.value||d.loop?.maxIterations||3;
-    if(arts){parts.push(`${arts} 个产物`);partsEn.push(`${arts} artifact${arts===1?'':'s'}`);partsVi.push(`${arts} sản phẩm đầu ra`)}
-    if(gates){parts.push(`${gates} 条门禁`);partsEn.push(`${gates} gate${gates===1?'':'s'}`);partsVi.push(`${gates} bước kiểm tra`)}
-    parts.push(loopOn?`最多 ${tries} 轮重试`:'重试策略');
+    const partsZh=['角色名'],partsEn=['role name'],partsVi=['Tên vai trò'];
+    const tries=f?.elements?.loopMaxIterations?.value||d.loop?.maxIterations||3;
+    if(arts){partsZh.push(`${arts} 个产物`);partsEn.push(`${arts} artifact${arts===1?'':'s'}`);partsVi.push(`${arts} sản phẩm đầu ra`)}
+    if(gates){partsZh.push(`${gates} 条门禁`);partsEn.push(`${gates} gate${gates===1?'':'s'}`);partsVi.push(`${gates} bước kiểm tra`)}
+    partsZh.push(loopOn?`最多 ${tries} 轮重试`:'重试策略');
     partsEn.push(loopOn?`up to ${tries} retries`:'retry policy');
     partsVi.push(loopOn?`Tối đa ${tries} lượt thử lại`:'Chính sách thử lại');
-    note.textContent=window.lfT(`运行时自动附上：${parts.join('、')}`,`Added at run time: ${partsEn.join(', ')}`,`Tự động đính kèm khi chạy: ${partsVi.join(', ')}`);
+    note.textContent=localeText(`运行时自动附上：${partsZh.join('、')}`,`Added at run time: ${partsEn.join(', ')}`,`Tự động đính kèm khi chạy: ${partsVi.join(', ')}`);
   }
   const desc=f?.elements?.description,count=$('#agentDescCount');
   if(desc&&count)count.textContent=`${desc.value.length}/${desc.maxLength>0?desc.maxLength:160}`;

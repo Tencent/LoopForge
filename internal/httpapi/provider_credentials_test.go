@@ -90,9 +90,8 @@ func TestProviderCredentialAPIAuthorizationAndURLs(t *testing.T) {
 				}
 				wantMode := ""
 				if tc.wantClaude != "" {
-					// Every saved URL in this fixture is a custom gateway:
-					// legacy raw credentials still mean Bearer, whereas an
-					// explicit ApiKey marker must override that default.
+					// This fixture uses custom gateways: legacy bare tokens
+					// stay Bearer, while explicit ApiKey markers select API-key mode.
 					wantMode = domain.ClaudeCodeAuthBearer
 					if strings.HasPrefix(tc.wantClaude, "ApiKey ") {
 						wantMode = domain.ClaudeCodeAuthAPIKey

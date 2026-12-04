@@ -11,13 +11,13 @@ from typing import Dict
 
 ROOT = Path(__file__).resolve().parent.parent
 ROLES = {
-    "architect": "DevFlow architect: tạo thiết kế kỹ thuật và kế hoạch thực thi.",
-    "code-reviewer": "DevFlow code reviewer: kiểm tra mã, thay đổi vượt phạm vi và tiêu chí nghiệm thu.",
-    "developer": "DevFlow developer: triển khai mã theo thiết kế và lập báo cáo thay đổi.",
-    "knowledge-engineer": "DevFlow knowledge engineer: đúc kết tri thức và quyết định có thể tái sử dụng.",
-    "leader": "DevFlow leader: tạo báo cáo tổng kết cuối, tổng hợp rủi ro và đề xuất tiếp theo.",
-    "solo-developer": "DevFlow solo developer: thiết kế, triển khai, kiểm chứng và tổng kết nhiệm vụ small.",
-    "test-engineer": "DevFlow test engineer: bổ sung, chạy kiểm thử và lập báo cáo kết quả.",
+    "architect": "DevFlow architect: thiết kế giải pháp kỹ thuật và kế hoạch thực hiện.",
+    "code-reviewer": "DevFlow code reviewer: rà soát triển khai, thay đổi ngoài phạm vi và tiêu chí nghiệm thu.",
+    "developer": "DevFlow developer: thực hiện thay đổi theo thiết kế kỹ thuật và lập báo cáo.",
+    "knowledge-engineer": "DevFlow knowledge engineer: hệ thống hóa kiến thức và quyết định để tái sử dụng.",
+    "leader": "DevFlow leader: tổng hợp kết quả, rà soát rủi ro và đề xuất bước tiếp theo.",
+    "solo-developer": "DevFlow solo developer: lên phương án, triển khai, kiểm thử và tổng kết tác vụ nhỏ.",
+    "test-engineer": "DevFlow test engineer: bổ sung và chạy kiểm thử, lập báo cáo kết quả.",
 }
 HOSTS = ("cursor", "claude")
 

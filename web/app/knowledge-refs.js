@@ -6,7 +6,7 @@ window.editKnowledgeRefs = async function editKnowledgeRefs(project, refs, save)
     if (typeof window.lfT === 'function') return window.lfT(zh, en, vi);
     let lang = document.documentElement.dataset.lang;
     if (!['zh', 'en', 'vi'].includes(lang)) {
-      try { lang = localStorage.getItem('loopforge.lang'); } catch { lang = 'zh'; }
+      try { const saved = localStorage.getItem('loopforge.lang'); lang = ['zh', 'en', 'vi'].includes(saved) ? saved : 'vi'; } catch { lang = 'vi'; }
     }
     return lang === 'vi' ? vi : lang === 'en' ? en : zh;
   };

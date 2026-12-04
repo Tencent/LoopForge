@@ -459,9 +459,6 @@ func (h *catalogHandlers) requireAgentWriter(c *gin.Context, agent domain.AgentD
 	return h.requireProjectWriter(c, agent.ProjectID)
 }
 
-// validateCatalogAgentExecutor keeps historical roles editable when their
-// persisted executor/model pair is unchanged, while requiring an explicit
-// model for newly created or deliberately reconfigured fixed-model CLIs.
 func validateCatalogAgentExecutor(agent *domain.AgentDefinition, previous *domain.AgentDefinition) error {
 	agent.ExecutorID = strings.TrimSpace(agent.ExecutorID)
 	agent.Model = strings.TrimSpace(agent.Model)

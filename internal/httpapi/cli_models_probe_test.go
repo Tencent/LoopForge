@@ -97,7 +97,7 @@ func TestClaudeCodeCredentialModeDiscoversModels(t *testing.T) {
 			t.Fatalf("probe did not discover %s: %d %s", tc.model, response.Code, response.Body.String())
 		}
 	}
-	// A malformed internal marker must fail before the gateway sees a request.
+	// Malformed internal authentication markers must fail before reaching a gateway.
 	beforeInvalid := requests.Load()
 	invalid, invalidResponse := workbenchContext(owner, http.MethodPost, "/", bytes.NewBufferString(
 		`{"engine":"claude-code","claudeCodeAuthMode":"api-key","apiKey":"ApiKey "}`))

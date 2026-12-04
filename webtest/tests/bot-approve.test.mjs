@@ -156,7 +156,8 @@ test('Vietnamese approval page localizes fixed operation labels while preserving
   assert.equal(p.$('.sop strong').textContent,'原运行');
   assert.equal(p.$('.sop select option:nth-child(2)').textContent,'回放');
   assert.match(p.$('.sop select option').textContent,/LOOP mặc định của dự án \(渠道\)/);
-  assert.match(p.text(),/Lưu yêu cầu: 登录优化/);
+  assert.match(p.text(),/Lưu yêu cầu: 登录优化/, 'translate the fixed platform verb, not the user title');
+  assert.doesNotMatch(p.text(),/保存需求：登录优化/, 'fixed Chinese verb must not leak into VI');
   assert.equal(p.calls.some(c=>c.method==='POST'),false);
   p.dom.window.close();
 });
