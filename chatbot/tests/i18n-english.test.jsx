@@ -24,7 +24,11 @@ beforeAll(() => {
 });
 
 test("API requests and gateway errors use the workbench language", async () => {
-  const fetch = vi.fn(async () => new Response("Service unavailable", { status: 503 }));
+  const fetch = vi.fn(async () => ({
+    ok: false,
+    status: 503,
+    json: async () => { throw new SyntaxError("Invalid JSON"); },
+  }));
   vi.stubGlobal("fetch", fetch);
   try {
     await expect(api("/api/health")).rejects.toThrow("Request failed (HTTP 503).");
