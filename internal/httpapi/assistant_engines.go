@@ -259,6 +259,30 @@ func assistantEngineMissingKey(engine string) string {
 	return fmt.Sprintf("请先在个人配置中配置 %s API Key 后再使用 %s 模型", assistantEngineLabel(engine), assistantEngineLabel(engine))
 }
 
+// assistantTurnConnectionName keeps a conversation on the connection it started
+// with when the client sends only the model.
+func assistantTurnConnectionName(requested string, stored domain.AssistantSession) string {
+	if name := strings.TrimSpace(requested); name != "" {
+		return name
+	}
+	return strings.TrimSpace(stored.Connection)
+}
+
+// assistantTurnConnection applies the connection the composer named. A name the
+// user no longer owns fails the turn: falling back to the default would bill an
+// account the request never named.
+func assistantTurnConnection(user domain.User, engine, connection string) (domain.User, string) {
+	connection = strings.TrimSpace(connection)
+	if connection == "" {
+		return user, ""
+	}
+	resolved, ok := user.WithConnection(engine, connection)
+	if !ok {
+		return user, fmt.Sprintf("连接「%s」已被删除，请重新选择模型", connection)
+	}
+	return resolved, ""
+}
+
 // assistantTurnUser checks personal credentials or the chosen runner login.
 func (h *assistantHandlers) assistantTurnUser(stored domain.User, model string, runnerLogin bool) (domain.User, string, string) {
 	engine, id := assistantModelEngine(model)
