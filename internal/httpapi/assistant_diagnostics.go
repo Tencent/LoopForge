@@ -31,6 +31,9 @@ type assistantDiagnosticsCollector struct {
 	// checkpoint, so unchanged evidence is not rewritten every tick.
 	persisted   [sha256.Size]byte
 	persistedAt time.Time
+	// replyCommitted is set when the terminal tool is accepted; the platform
+	// then stops the CLI, so the resulting cancellation ends the turn normally.
+	replyCommitted bool
 }
 
 // assistantDiagnosticsRewriteInterval bounds how long a running turn's stored
@@ -252,11 +255,38 @@ func (a *assistantDiagnosticAttempt) phase(phase string) {
 	a.update(func(attempt *domain.AssistantCLIAttempt) { attempt.Phase = phase })
 }
 
+// commitReply records an accepted terminal tool. The CLI is stopped before it
+// can report that call's result, so its protocol-side record is closed here.
+func (d *assistantDiagnosticsCollector) commitReply() {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.replyCommitted = true
+	now := time.Now().UTC()
+	for i := range d.report.Tools {
+		t := &d.report.Tools[i]
+		if t.Source != "cli" || t.FinishedAt != nil {
+			continue
+		}
+		switch assistantSessionToolName(t.Name) {
+		case submitAssistantReplyTool, submitClarificationTool, submitNotificationReportTool:
+			t.FinishedAt, t.Status = &now, "completed"
+			d.appendTimelineLocked(domain.AssistantDiagnosticEvent{At: now, Source: "cli", Kind: "tool.completed", AttemptID: t.AttemptID, ToolID: t.ID, Tool: t.Name})
+		}
+	}
+}
+
 func (a *assistantDiagnosticAttempt) finish(err error) {
 	a.update(func(attempt *domain.AssistantCLIAttempt) {
 		now := time.Now().UTC()
 		attempt.FinishedAt = &now
 		attempt.Status = "completed"
+		if errors.Is(err, context.Canceled) && a.d.replyCommitted {
+			a.d.appendTimelineLocked(domain.AssistantDiagnosticEvent{At: now, Source: "platform", Kind: "cli.completed", AttemptID: a.id, Phase: attempt.Phase, Message: "回复已提交，平台结束 CLI 进程"})
+			return
+		}
 		if err != nil {
 			attempt.Status = "failed"
 			attempt.Error = sanitizeAssistantDiagnostic(err.Error(), a.user, 4096)

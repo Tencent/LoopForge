@@ -109,3 +109,28 @@ func TestNextRunAtFallsBackToCreatedAtForLegacyJobs(t *testing.T) {
 		t.Fatal("an invalid cron has no next run")
 	}
 }
+
+// The timer counts from whichever is later: switching the job on, or its last
+// run. A stale last run must not pull the next cron slot back to before the
+// job was switched on.
+func TestNextRunAtUsesTheLaterAnchor(t *testing.T) {
+	last := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
+	enabled := last.Add(6 * time.Hour)
+	job := domain.ScheduleJob{Enabled: true, IntervalSec: 3600, LastRunAt: last, EnabledAt: enabled}
+	if next, ok := NextRunAt(job); !ok || !next.Equal(enabled.Add(time.Hour)) {
+		t.Fatalf("switch-on wins over an older run: %s %v", next, ok)
+	}
+	job.LastRunAt = enabled.Add(2 * time.Hour)
+	if next, ok := NextRunAt(job); !ok || !next.Equal(job.LastRunAt.Add(time.Hour)) {
+		t.Fatalf("a later run wins: %s %v", next, ok)
+	}
+	job.LastRunAt = last
+	job.Cron = "0 * * * *"
+	next, ok := NextRunAt(job)
+	if !ok || !next.After(enabled) || next.Sub(enabled) > time.Hour {
+		t.Fatalf("cron next = %s ok=%v enabled=%s", next, ok, enabled)
+	}
+	if jobDue(job, enabled.Add(time.Minute)) {
+		t.Fatal("a re-enabled cron job is not due before the slot after it was switched on")
+	}
+}

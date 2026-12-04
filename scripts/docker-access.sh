@@ -18,6 +18,22 @@ docker_access_fail() {
   exit 1
 }
 
+# Preserve the existing owner's name when upgrading a single-host Compose installation.
+preserve_workspace_hostname() {
+  local container hostname
+  [[ -f .env ]] || return 0
+  if [[ -n "${LOOPFORGE_WORKSPACE_HOSTNAME:-}" ]] || grep -Eq "^[[:space:]]*(export[[:space:]]+)?LOOPFORGE_WORKSPACE_HOSTNAME=['\"]?[a-zA-Z0-9]" .env; then
+    return 0
+  fi
+  container=$(docker_access compose --profile platform ps --all --quiet platform) || return 1
+  [[ -n "$container" ]] || return 0
+  hostname=$(docker_access inspect --format '{{.Config.Hostname}}' "$container") || return 1
+  if [[ ! "$hostname" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]; then
+    docker_access_fail 'Could not determine the existing workspace hostname from the platform container.'
+  fi
+  printf '\nLOOPFORGE_WORKSPACE_HOSTNAME=%s\n' "$hostname" >> .env
+}
+
 require_sudo() {
   command -v sudo >/dev/null || docker_access_fail 'Administrator access is required for Docker. Install sudo or ask an administrator to grant Docker access.'
   if ! sudo -n true 2>/dev/null; then
