@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"agentflow/internal/runeval"
 
@@ -137,7 +138,7 @@ func (h *runsHandlers) startRunEval(c *gin.Context) {
 		c.JSON(http.StatusConflict, map[string]string{"error": "这次运行已有评测在进行"})
 		return
 	}
-	h.launchRunEval(rec, run, user)
+	h.launchRunEval(c.Request.Context(), rec, run, user)
 	c.JSON(http.StatusAccepted, rec)
 }
 
@@ -442,9 +443,9 @@ func agentIDFromRun(run domain.Run, nodeID string) string {
 	return ""
 }
 
-func (h *runsHandlers) launchRunEval(rec domain.RunEvalRecord, run domain.Run, user domain.User) {
+func (h *runsHandlers) launchRunEval(parent context.Context, rec domain.RunEvalRecord, run domain.Run, user domain.User) {
 	hub := h.evalHub()
-	ctx, cancel := context.WithTimeout(context.Background(), runEvalTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), runEvalTimeout)
 	job := &runEvalJob{
 		runID:  rec.RunID,
 		evalID: rec.ID,
@@ -473,7 +474,8 @@ func (h *runsHandlers) runEvalJob(ctx context.Context, job *runEvalJob, rec doma
 	}()
 	hub := h.evalHub()
 	emit := func(event string, payload any) { job.publish(event, payload) }
-	emitRunEvalStage(emit, "queued", "评测已提交，正在等待执行")
+	lang := locale.FromContext(ctx)
+	emitRunEvalStage(emit, "queued", lang.Text("评测已提交，正在等待执行", "Evaluation submitted and waiting to run"))
 	select {
 	case hub.tokens <- struct{}{}:
 		defer func() { <-hub.tokens }()
@@ -482,7 +484,7 @@ func (h *runsHandlers) runEvalJob(ctx context.Context, job *runEvalJob, rec doma
 		job.publish("error", map[string]string{"error": "评测排队超时"})
 		return
 	}
-	emitRunEvalStage(emit, "collecting", "正在整理本次 LOOP 轨迹")
+	emitRunEvalStage(emit, "collecting", lang.Text("正在整理本次 LOOP 轨迹", "Collecting the LOOP trace"))
 	exec := currentRunEvalExec()
 	if exec == nil {
 		exec = h.executeRunEval
@@ -516,13 +518,14 @@ func (h *runsHandlers) executeRunEval(ctx context.Context, rec domain.RunEvalRec
 	facts := runeval.BuildFacts(run, catalog)
 	rec.Facts = facts
 	_ = h.repo.PutRunEval(rec)
-	system, prompt := runeval.BuildPrompt(rec.Policy, facts)
-	emitRunEvalStage(emit, "evaluating", "正在用 "+rec.Model+" 分析并评分")
+	system, prompt := runeval.BuildPrompt(rec.Policy, facts, locale.FromContext(ctx))
+	lang := locale.FromContext(ctx)
+	emitRunEvalStage(emit, "evaluating", lang.Text("正在用 "+rec.Model+" 分析并评分", "Evaluating the run with "+rec.Model))
 	raw, _, err := runAssistantCLI(ctx, assistantCLIRequest{Prompt: prompt, Model: rec.Model, SystemPrompt: system, UserID: user.ID, ReviewOnly: true}, user, nil)
 	if err != nil {
 		return domain.RunEvalResult{}, err
 	}
-	emitRunEvalStage(emit, "validating", "正在校验评分并保存报告")
+	emitRunEvalStage(emit, "validating", lang.Text("正在校验评分并保存报告", "Validating the score and saving the report"))
 	result, err := runeval.ParseModelResult(raw, rec.Policy)
 	if err != nil {
 		return domain.RunEvalResult{}, err

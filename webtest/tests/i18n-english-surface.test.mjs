@@ -84,6 +84,42 @@ test('English mode leaves no Chinese in the static shell or the standalone pages
   }
 });
 
+test('the injected build badge localizes its title while keeping the full commit', async (t) => {
+  const window = await englishWindow();
+  t.after(() => window.close());
+  const commit = '7c7148e9524ea5571ebf1b970339e0a7ddfd5f9d';
+  const originalTitle = '镜像版本 ' + commit;
+  const badge = window.document.createElement('span');
+  badge.className = 'loopforge-build';
+  badge.title = originalTitle;
+  badge.textContent = commit.slice(0, 7);
+  const unrelated = window.document.createElement('span');
+  unrelated.title = originalTitle;
+  window.document.body.append(badge, unrelated);
+  await settle(2);
+  assert.equal(badge.title, 'Build commit ' + commit);
+  assert.equal(badge.textContent, commit.slice(0, 7));
+  assert.equal(unrelated.title, originalTitle);
+});
+
+test('the scheduled prompt editor translates shadow DOM even when controls are mounted later', async (t) => {
+  const window = await englishWindow();
+  t.after(() => window.close());
+  const host = window.document.createElement('div');
+  window.document.body.append(host);
+  const editor = host.attachShadow({ mode: 'open' });
+  editor.innerHTML = '<label>提示词</label>';
+  window.lfTranslateRoot(editor);
+  assert.equal(editor.querySelector('label').textContent, 'Prompt');
+  const button = window.document.createElement('button');
+  button.textContent = '＋ 引用项目资产';
+  button.setAttribute('aria-label', '引用平台对象');
+  editor.append(button);
+  await settle(2);
+  assert.equal(button.textContent, '+ Reference a project asset');
+  assert.equal(button.getAttribute('aria-label'), 'Reference a platform asset');
+});
+
 test('the chat binding and approval pages read as English and keep names as typed', async () => {
   const signedIn = { user: { chineseName: '李四', isGuest: false } };
   const pending = { status: 'pending', channelName: '企业微信', botName: '研发助手', projectName: '支付项目', sender: '李*', loginName: 'lisi' };
@@ -167,6 +203,30 @@ test('the manual run dialog keeps LOOP names apart in English mode', async (t) =
   window.close();
 });
 
+test('the LOOP catalog translates scope counts and keeps the name in its accessible label', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const rendered = app.evaluate(`(() => {
+    const workflow = { id: 'project-workflow', projectId: state.projectFilter, name: '新建项目', nodes: [] };
+    state.data.workflows = [workflow, { id: 'builtin-workflow', name: 'Release review', generic: true, nodes: [] }];
+    state.sopScope = 'project';
+    renderSOPCatalog();
+    const card = document.querySelector('[data-sop="project-workflow"]').outerHTML;
+    const projectCount = document.querySelector('#sopOverview .overview-metric.primary small').textContent;
+    state.sopScope = 'generic';
+    renderSOPCatalog();
+    const genericCount = document.querySelector('#sopOverview .overview-metric.primary small').textContent;
+    return { card, projectCount, genericCount };
+  })()`);
+  assert.equal(rendered.projectCount, '1 project LOOP');
+  assert.equal(rendered.genericCount, '1 built-in LOOP');
+  const window = await englishWindow();
+  t.after(() => window.close());
+  window.document.body.insertAdjacentHTML('beforeend', rendered.card);
+  await settle(2);
+  assert.equal(window.document.querySelector('[data-sop="project-workflow"]').getAttribute('aria-label'), 'Open LOOP designer: 新建项目');
+});
+
 test('every option that lists a name someone typed keeps it as typed', async () => {
   // A name in a picker must never meet a dictionary entry: two different LOOPs would read alike.
   const files = ['app/runners.js', 'app/issue-drawer.js', 'app/issues.js', 'app/evolution-home.js', 'app/sync-schedule.js', 'app/composer.js',
@@ -179,6 +239,33 @@ test('every option that lists a name someone typed keeps it as typed', async () 
     }
   }
   assert.deepEqual(unmarked, []);
+});
+
+test('a rule keeps typed LOOP names after selection and translates step counts', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const markup = app.evaluate(`(() => {
+    const host = document.createElement('div');
+    host.id = 'ruleSOPPicker';
+    host.dataset.ids = JSON.stringify(['selected']);
+    document.body.append(host);
+    runnableWorkflowOptions = () => [
+      { id: 'selected', name: '新建项目', nodes: [{}] },
+      { id: 'available', name: '查看详情', nodes: [{}, {}] },
+    ];
+    renderRuleSOPPicker();
+    return host.innerHTML;
+  })()`);
+  const window = await englishWindow();
+  t.after(() => window.close());
+  const picker = window.document.createElement('div');
+  picker.innerHTML = markup;
+  window.document.body.append(picker);
+  await settle(2);
+  const tag = picker.querySelector('[data-remove-rule-sop="selected"]');
+  assert.equal(tag.firstChild.nodeValue, '新建项目 · 1 step');
+  assert.equal(tag.title, 'Click to remove');
+  assert.equal(picker.querySelector('option[value="available"]').textContent, '查看详情 · 2 steps');
 });
 
 test('generic single words are not dictionary entries, so a name made of one stays as typed', async () => {
@@ -270,6 +357,28 @@ test('every Bot setup screen reads as English for WeCom, Feishu and DingTalk', a
     return JSON.stringify([...out]);
   })()`);
   assert.deepEqual(JSON.parse(left), []);
+  for (const channel of ['wecom', 'feishu', 'dingtalk']) {
+    const form = app.document.createElement('div');
+    form.innerHTML = app.evaluate(`botCredentialPaneHTML({channel:${JSON.stringify(channel)},name:'Ops Bot'},true)`);
+    assert.equal(form.querySelector('option[value="readonly"]').textContent, 'Read-only queries');
+    if (channel === 'wecom') assert.match(form.querySelector('#botForm .bot-hint').textContent, /Send \/new to start a new conversation\./);
+  }
+});
+
+test('English project cards and default LOOP options localize the built-in demo names', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const panel = app.document.createElement('div');
+  panel.innerHTML = app.evaluate(`(() => {
+    const seed = {id:'welcome', name:'LoopForge 体验项目', workflowId:'welcome-workflow'};
+    const user = {id:'user-project', name:'新建项目'};
+    state.data.workflows = [{id:'welcome-workflow', name:'平台验收 · 脚本与审批'}];
+    return projectCardHTML(seed) + projectCardHTML(user) + projectDefaultSOPField(seed);
+  })()`);
+  const [demo, user] = panel.querySelectorAll('.pa-card');
+  assert.equal(demo.getAttribute('aria-label'), 'Open project LoopForge demo project');
+  assert.equal(user.querySelector('h3 [data-i18n-skip]').textContent, '新建项目');
+  assert.equal(panel.querySelector('option:checked').textContent, 'Platform check · script & approval');
 });
 
 test('the model picker keeps custom display names as entered, including the opened popup', async (t) => {
