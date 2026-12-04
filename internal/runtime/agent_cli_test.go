@@ -61,7 +61,7 @@ func TestAgentCLICommandChatRestrictions(t *testing.T) {
 		t.Errorf("resumed kimi argv: %q", argv)
 	}
 	if argv := AgentCLICommand(AgentCLIDeepSeek, AgentCLICommandOptions{Prompt: "x"}).Argv; !slices.Contains(argv, "danger-full-access") {
-		t.Errorf("SOP dsh argv: %q", argv)
+		t.Errorf("LOOP dsh argv: %q", argv)
 	}
 	for _, resume := range []string{"", "native-session"} {
 		command := chat(AgentCLIPi, AgentCLICommandOptions{Workspace: true, Resume: resume})
@@ -184,7 +184,7 @@ func TestApplyAgentCLICredential(t *testing.T) {
 		t.Fatalf("agy inline settings: %s (%v)", argv[i+1], err)
 	}
 	if argv, _, _ := ApplyAgentCLICredential(AgentCLIAntigravity, ProviderCredential{APIKey: "g"}, AgentCLIOptions{}, HostAgentCLIHome(home), home, []string{"agy", "-p", "hi"}); slices.Contains(argv, "--settings") {
-		t.Fatalf("SOP agy argv carries chat settings: %q", argv)
+		t.Fatalf("LOOP agy argv carries chat settings: %q", argv)
 	}
 
 	argv, _, err = ApplyAgentCLICredential(AgentCLIDeepSeek, ProviderCredential{APIKey: "d"}, AgentCLIOptions{Model: "deepseek-v4-flash"}, HostAgentCLIHome(home), "/h", []string{"dsh", "--profile", "headless", "--json", "x"})
@@ -193,6 +193,59 @@ func TestApplyAgentCLICredential(t *testing.T) {
 	}
 	if !slices.Equal(argv[:5], []string{"dsh", "--profile", "headless", "--patch", "/h/.dsh/agentflow-model.json"}) {
 		t.Fatalf("dsh argv: %q", argv)
+	}
+}
+
+// OpenCode defaults to 32000 max output tokens. The official Zhipu endpoint
+// rejects a request above the model's own limit with a gateway 400, so the
+// generated config must carry the per-Flash-model limit DeepSeek Harness
+// already knows.
+func TestOpenCodeZhipuFlashOutputLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name, baseURL, model, protocol string
+		output                         int
+	}{
+		{"Zhipu Flash", "https://open.bigmodel.cn/api/paas/v4/", "glm-4-flash-250414", AgentCLIProtocolChat, 16384},
+		{"Zhipu 4.5 Flash", "https://open.bigmodel.cn/api/paas/v4", "glm-4.5-flash", AgentCLIProtocolChat, 98304},
+		{"Zhipu 4.5 Flash typed in mixed case", "https://open.bigmodel.cn/api/paas/v4", "GLM-4.5-Flash", AgentCLIProtocolChat, 98304},
+		{"Zhipu Z1 Flash", "https://open.bigmodel.cn/api/paas/v4", "glm-z1-flash", AgentCLIProtocolChat, 32768},
+		{"4.5 via custom gateway", "https://example.com/v1", "glm-4.5-flash", AgentCLIProtocolChat, 0},
+		{"4.5 via messages protocol", "https://open.bigmodel.cn/api/anthropic", "glm-4.5-flash", AgentCLIProtocolMessages, 0},
+		{"another model", "https://open.bigmodel.cn/api/paas/v4", "glm-4.7-flash", AgentCLIProtocolChat, 0},
+		{"custom gateway", "https://open.bigmodel.cn.example.com/v1", "glm-4-flash-250414", AgentCLIProtocolChat, 0},
+		{"different protocol", "https://open.bigmodel.cn/api/anthropic", "glm-4-flash-250414", AgentCLIProtocolMessages, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			_, env, err := ApplyAgentCLICredential(AgentCLIOpenCode, ProviderCredential{
+				APIKey: "fixture", BaseURL: tc.baseURL, Protocol: tc.protocol,
+			}, AgentCLIOptions{Model: tc.model}, HostAgentCLIHome(home), home, []string{"opencode", "run", "fixture"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var config struct {
+				Provider map[string]struct {
+					Models map[string]struct {
+						Limit struct {
+							Context int `json:"context"`
+							Output  int `json:"output"`
+						} `json:"limit"`
+					} `json:"models"`
+				} `json:"provider"`
+			}
+			if err := json.Unmarshal([]byte(env["OPENCODE_CONFIG_CONTENT"]), &config); err != nil {
+				t.Fatal(err)
+			}
+			limit := config.Provider["agentflow"].Models[tc.model].Limit
+			if limit.Output != tc.output {
+				t.Errorf("output limit = %d, want %d", limit.Output, tc.output)
+			}
+			// OpenCode requires the context alongside the output limit; the
+			// documented 128K window matches the endpoint's Flash models.
+			if tc.output != 0 && limit.Context != 131072 {
+				t.Errorf("context = %d, want %d", limit.Context, 131072)
+			}
+		})
 	}
 }
 
@@ -220,12 +273,12 @@ func TestWriteAgentCLIMCPConfigChat(t *testing.T) {
 	if server := read(home, ".cursor/mcp.json")["mcpServers"].(map[string]any)["gw"].(map[string]any); server["url"] != "http://127.0.0.1:1/mcp" {
 		t.Fatalf("cursor mcp: %v", server)
 	}
-	// An SOP invocation in the same home lifts the chat rules again.
+	// A LOOP invocation in the same home lifts the chat rules again.
 	if err := WriteAgentCLIMCPConfig(AgentCLICursor, HostAgentCLIHome(home), entries, AgentCLIMCPOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if deny := read(home, ".cursor/cli-config.json")["permissions"].(map[string]any)["deny"].([]any); len(deny) != 0 {
-		t.Fatalf("cursor SOP deny: %v", deny)
+		t.Fatalf("cursor LOOP deny: %v", deny)
 	}
 	if err := WriteAgentCLIMCPConfig(AgentCLIOpenCode, HostAgentCLIHome(home), entries, AgentCLIMCPOptions{ReadOnly: true}); err != nil {
 		t.Fatal(err)

@@ -1,5 +1,7 @@
 # LoopForge Local architecture
 
+> **计划下线（仅限 Local 版）。** LoopForge Local（`loopforge-cli`）已计划下线，后续不再维护；自主部署的 **LoopForge 平台版** 不受影响。详见 [LoopForge Local 使用指南](usage.zh-CN.md)。
+
 `local/` 包含两个明确分离的工作流实现和一个统一安装控制面。下述源码路径均相对于 `local/`，开发命令也在该目录内执行。平台架构见[总体架构](../architecture.md)。
 
 ## Classic Edition

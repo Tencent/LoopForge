@@ -33,7 +33,7 @@ function processSteps(step) {
   );
 }
 
-// SubagentSession shows one subagent like an SOP node: what Main Bot asked,
+// SubagentSession shows one subagent like a LOOP node: what Main Bot asked,
 // the model it ran on, how it worked and what it reported, once per dispatch
 // when it was resumed, plus its collected deliverables and what it published.
 export function SubagentSession({ agent, live = false, artifacts = [], onOpenArtifact }) {
@@ -141,7 +141,7 @@ export function SubagentSession({ agent, live = false, artifacts = [], onOpenArt
                 >
                   <HarnessIcon name="doc" size={17} />
                   <span>
-                    <strong>{title}</strong>
+                    <strong data-i18n-skip="">{title}</strong>
                     <small>{source}</small>
                   </span>
                   <HarnessIcon name="chevron-right" size={14} />
@@ -150,7 +150,7 @@ export function SubagentSession({ agent, live = false, artifacts = [], onOpenArt
                 <div className="artifact-row" key={`${title}-${index}`} data-missing={missing || undefined}>
                   <HarnessIcon name={missing ? "alert" : "doc"} size={17} />
                   <span>
-                    <strong>{title}</strong>
+                    <strong data-i18n-skip="">{title}</strong>
                     <small>{missing ? "缺少必需交付物" : pending ? "交付物 · 回复完成后可打开" : source}</small>
                   </span>
                 </div>

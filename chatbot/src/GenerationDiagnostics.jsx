@@ -53,6 +53,35 @@ async function copyText(text) {
   }
 }
 
+function DiagnosticEvent({ event, label }) {
+  return (
+    <div className="diagnostic-event">
+      <div>
+        {label ? <strong>{label}</strong> : null}
+        <code>{event.kind}</code>
+        {event.statusCode ? (
+          <span>HTTP {event.statusCode}</span>
+        ) : null}
+        {event.code ? <code>{event.code}</code> : null}
+        {event.retryable != null ? (
+          <span>{event.retryable ? "可重试" : "不可重试"}</span>
+        ) : null}
+      </div>
+      {event.message ? <pre>{event.message}</pre> : null}
+      {event.requestId ? (
+        <p>
+          Request ID <code>{event.requestId}</code>
+        </p>
+      ) : null}
+      {event.traceId ? (
+        <p>
+          Trace ID <code>{event.traceId}</code>
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export default function GenerationDiagnostics({
   sessionId,
   generationId,
@@ -114,6 +143,13 @@ export default function GenerationDiagnostics({
     }
   }
   const shown = failure || report?.failure;
+  const lastAttempt = report?.status === "failed" ? report.attempts?.at(-1) : null;
+  const providerEvent = lastAttempt?.status === "failed" && lastAttempt.events?.findLast(
+    (event) =>
+      event.statusCode >= 400 && event.statusCode <= 599 &&
+      /error|fail/.test(event.kind) && event.message &&
+      (!shown?.statusCode || event.statusCode === shown.statusCode),
+  );
   return (
     <section
       className={`generation-diagnostics${compact ? " compact" : " failure"}`}
@@ -172,8 +208,9 @@ export default function GenerationDiagnostics({
           {error}
         </p>
       ) : null}
-      {open && report ? (
+      {!readOnly && open && report ? (
         <div className="diagnostic-details">
+          {providerEvent ? <DiagnosticEvent event={providerEvent} label="最近一次模型服务错误" /> : null}
           {report.assessment ? (
             <div className="diagnostic-assessment">
               <strong>{report.assessment.summary}</strong>
@@ -260,10 +297,12 @@ export default function GenerationDiagnostics({
                 </p>
                 {proc ? (
                   <p className="diagnostic-attempt-meta">
-                    进程：{processStates[proc.state] || proc.state}
+                    {attempt.status === "completed" && proc.state === "not_started"
+                      ? "未记录进程启动信息"
+                      : `进程：${processStates[proc.state] || proc.state}`}
                     {proc.pid ? ` · PID ${proc.pid}` : ""}
                     {proc.signal ? ` · 信号 ${proc.signal}` : ""}
-                    {` · 输出 ${proc.stdoutLines || 0}/${proc.stderrLines || 0} 行`}
+                    {proc.state !== "not_started" ? ` · 输出 ${proc.stdoutLines || 0}/${proc.stderrLines || 0} 行` : ""}
                     {lastOut ? ` · 最近输出 ${time(lastOut)}` : ""}
                   </p>
                 ) : null}
@@ -284,31 +323,9 @@ export default function GenerationDiagnostics({
                 {attempt.error ? (
                   <pre className="diagnostic-excerpt">{attempt.error}</pre>
                 ) : null}
-                {(attempt.events || []).map((event, i) => (
-                  <div className="diagnostic-event" key={i}>
-                    <div>
-                      <code>{event.kind}</code>
-                      {event.statusCode ? (
-                        <span>HTTP {event.statusCode}</span>
-                      ) : null}
-                      {event.code ? <code>{event.code}</code> : null}
-                      {event.retryable != null ? (
-                        <span>{event.retryable ? "可重试" : "不可重试"}</span>
-                      ) : null}
-                    </div>
-                    {event.message ? <pre>{event.message}</pre> : null}
-                    {event.requestId ? (
-                      <p>
-                        Request ID <code>{event.requestId}</code>
-                      </p>
-                    ) : null}
-                    {event.traceId ? (
-                      <p>
-                        Trace ID <code>{event.traceId}</code>
-                      </p>
-                    ) : null}
-                  </div>
-                ))}
+                {(attempt.events || []).map((event, i) =>
+                  event === providerEvent ? null : <DiagnosticEvent key={i} event={event} />,
+                )}
                 {attempt.firstStderr?.length &&
                 report.dropped?.stderrLines > 0 ? (
                   <details className="diagnostic-stderr">

@@ -44,6 +44,7 @@ func prepareAssistantCodexInvocation(o assistantEngineInvocationOpts) (assistant
 	if effort := strings.TrimSpace(o.Effort); effort != "" {
 		argv = append(argv, "-c", "model_reasoning_effort="+strconv.Quote(effort))
 	}
+	argv = runtime.WithCodexContextWindow(argv, runtime.CodexModelContextWindow(o.User.Models, o.Model))
 	// BindCodex inserts its provider overrides before the last argument.
 	argv = append(argv, "--stdio")
 	stdin, input, err := os.Pipe()
@@ -60,7 +61,7 @@ func prepareAssistantCodexInvocation(o assistantEngineInvocationOpts) (assistant
 		finish: func(ok bool) {
 			server.closeInput()
 			_ = stdin.Close()
-			if server.threadID != "" && codexConfigKeyRe.MatchString(server.threadID) {
+			if !o.ReviewOnly && server.threadID != "" && codexConfigKeyRe.MatchString(server.threadID) {
 				_ = writeCodexThread(o.Root, o.SessionID, server.threadID)
 			}
 		},
@@ -222,7 +223,7 @@ func (s *codexAppServer) response(message codexRPCMessage) []string {
 		}
 		_ = json.Unmarshal(message.Result, &result)
 		s.threadID = strings.TrimSpace(result.Thread.ID)
-		if codexConfigKeyRe.MatchString(s.threadID) {
+		if !s.opts.ReviewOnly && codexConfigKeyRe.MatchString(s.threadID) {
 			if err := writeCodexThread(s.opts.Root, s.opts.SessionID, s.threadID); err != nil {
 				return s.fail("无法保存 Codex 原生会话引用")
 			}

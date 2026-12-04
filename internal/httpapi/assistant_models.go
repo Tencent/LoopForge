@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +39,7 @@ type assistantModel struct {
 
 type assistantModelCatalog struct {
 	Default        string           `json:"default"`
+	CustomModel    bool             `json:"customModel,omitempty"`
 	DefaultEfforts []string         `json:"defaultEfforts,omitempty"`
 	Models         []assistantModel `json:"models"`
 	// SponsoredModels is set when users without their own CodeBuddy API Key
@@ -56,18 +58,27 @@ func prefetchAssistantModels() {}
 // CodeBuddy publishes the models available in each network environment in its
 // --help output; the list differs between international, internal and iOA.
 var (
-	cliModelPattern   = regexp.MustCompile(`Currently supported: \(([^)]*)\)`)
-	cliModelMu        sync.Mutex
-	cliModelCache     = map[string]cliModelEntry{}
-	discoverCLIModels = discoverCodeBuddyModels
+	cliModelPattern    = regexp.MustCompile(`Currently supported: \(([^)]*)\)`)
+	cliModelMu         sync.Mutex
+	cliModelCache      = map[string]cliModelEntry{}
+	cliModelGeneration uint64
+	discoverCLIModels  = discoverCodeBuddyModels
 )
 
-const cliModelTTL = time.Hour
+const (
+	cliModelTTL = time.Hour
+	// cliModelRetryTTL bounds how long a failed discovery is remembered. The
+	// CLI may be installed a moment later, or the network may recover, and the
+	// pickers must not stay empty for a whole cliModelTTL.
+	cliModelRetryTTL = time.Minute
+)
 
 type cliModelEntry struct {
 	environment string
 	models      []string
-	at          time.Time
+	// expires is when the next read runs discovery again: cliModelTTL after a
+	// successful discovery, cliModelRetryTTL after a failed one.
+	expires time.Time
 }
 
 // cliModelCacheKey separates accounts within one environment: without a key
@@ -124,20 +135,46 @@ func parseCodeBuddyModels(help string) []string {
 }
 
 // refreshCLIModels runs discovery when the cached list is missing or stale.
+// A failed discovery keeps the last good list and is retried after
+// cliModelRetryTTL, so neither a CLI installed later nor a transient failure
+// hides the catalog for a full cliModelTTL.
 func refreshCLIModels(ctx context.Context, environment, apiKey string) {
 	environment = strings.TrimSpace(environment)
 	cacheKey := cliModelCacheKey(environment, apiKey)
 	cliModelMu.Lock()
 	entry, ok := cliModelCache[cacheKey]
+	generation := cliModelGeneration
 	cliModelMu.Unlock()
-	if ok && time.Since(entry.at) < cliModelTTL {
+	if ok && time.Now().Before(entry.expires) {
 		return
 	}
 	models := discoverCLIModels(ctx, environment, apiKey)
 	cliModelMu.Lock()
-	if models != nil || !ok {
-		cliModelCache[cacheKey] = cliModelEntry{environment: environment, models: models, at: time.Now()}
+	defer cliModelMu.Unlock()
+	if generation != cliModelGeneration {
+		return
 	}
+	entry = cliModelCache[cacheKey]
+	now := time.Now()
+	entry.environment = environment
+	if models != nil {
+		entry.models = models
+		entry.expires = now.Add(cliModelTTL)
+	} else if now.Before(entry.expires) {
+		return
+	} else {
+		entry.expires = now.Add(cliModelRetryTTL)
+	}
+	cliModelCache[cacheKey] = entry
+}
+
+// forgetCLIModels drops every discovered CodeBuddy catalog so the next read
+// asks the CLI again, e.g. right after the CLI was installed on this server.
+func forgetCLIModels() {
+	cliModelMu.Lock()
+	// An in-flight discovery from before installation must not refill the cache.
+	cliModelGeneration++
+	clear(cliModelCache)
 	cliModelMu.Unlock()
 }
 
@@ -148,7 +185,7 @@ func refreshOfficialCodeBuddyModels(ctx context.Context, user domain.User) {
 }
 
 // assistantKnownCatalog validates settings that are not tied to one user's
-// environment, such as SOP roles and notification bots.
+// environment, such as LOOP roles and notification bots.
 func assistantKnownCatalog() assistantModelCatalog {
 	catalog := assistantFixedCatalog()
 	seen := map[string]bool{}
@@ -178,41 +215,40 @@ func cachedCLIModels(environment, apiKey string) []string {
 // models returns the available CLIs and the caller's models. Public catalog
 // reads require no credential. Running a model requires a configured identity.
 func (h *assistantHandlers) models(c *gin.Context) {
+	designer := c.Query("surface") == assistantSurfaceSOPDesigner
+	projectID := strings.TrimSpace(c.Query("projectId"))
+	if designer {
+		current, ok := h.requestUser(c.Request, true)
+		if !ok {
+			c.JSON(401, gin.H{"error": "请先登录后使用编排助手"})
+			return
+		}
+		if projectID == "" || !h.workbenchProjectAllowed(c, projectID, current.ID) {
+			c.JSON(403, gin.H{"error": "请选择可访问的项目后使用编排助手"})
+			return
+		}
+	}
 	if raw := strings.TrimSpace(c.Query("executor")); raw != "" && assistantExecutor(raw) != "codebuddy" {
 		engine := assistantExecutor(raw)
-		id := engine
-		if engine == assistantEngineClaude {
-			id = "claude"
-		} else if id == "claude" {
+		if engine == "claude" {
 			engine = assistantEngineClaude
 		}
+		if !slices.Contains(assistantCLIEngines(), engine) {
+			c.JSON(400, gin.H{"error": "不支持的执行器"})
+			return
+		}
+		c.Header("Cache-Control", "private, no-store")
 		var user domain.User
-		if h.repo != nil && (engine == runtime.AgentCLIKimi || engine == runtime.AgentCLIAntigravity) {
+		if h.repo != nil && c.Query("builtin") != "1" {
 			if current, signedIn := h.requestUser(c.Request, true); signedIn {
 				user, _ = h.repo.User(current.ID)
 			}
 		}
-		_, kimiBaseURL := assistantEngineCredential(user, runtime.AgentCLIKimi)
-		catalog, ok := executorModelCatalogs(kimiBaseURL, assistantFixedCatalog())[id]
-		if !ok {
-			c.JSON(400, gin.H{"error": "不支持的执行器"})
-			return
-		}
-		result := assistantModelCatalog{Models: make([]assistantModel, 0, len(catalog.Models))}
-		if engine == runtime.AgentCLIAntigravity && antigravityUsesCustomEndpoint(user) {
-			c.Header("Cache-Control", "private, no-store")
-			c.JSON(200, result)
-			return
-		}
-		for _, item := range catalog.Models {
-			levels := make([]string, 0, len(item.Efforts))
-			for _, option := range item.Efforts {
-				levels = append(levels, option.Value)
-			}
-			result.Models = append(result.Models, assistantModel{ID: item.ID, Name: item.Name, Family: item.Family, Engine: engine, Efforts: levels})
-		}
-		if len(result.Models) > 0 {
-			result.Default = result.Models[0].ID
+		models, pending := assistantModelsForEngine(c.Request.Context(), user, engine, false)
+		key, baseURL := assistantEngineCredential(user, engine)
+		result := assistantModelCatalog{Models: models, CustomModel: key != "" && baseURL != "", CursorModelsPending: pending}
+		if len(models) > 0 {
+			result.Default = models[0].ID
 		}
 		c.JSON(200, result)
 		return
@@ -225,6 +261,9 @@ func (h *assistantHandlers) models(c *gin.Context) {
 		user, signedIn = h.repo.User(current.ID)
 	}
 	usingSharedKey := signedIn && shared && strings.TrimSpace(user.CodeBuddyAPIKey) == ""
+	if designer && key.SponsorID == user.ID {
+		usingSharedKey = false
+	}
 	switch {
 	case usingSharedKey:
 		// Chat runs on the shared key, so list what that key's environment offers.
@@ -256,6 +295,9 @@ func (h *assistantHandlers) models(c *gin.Context) {
 		if user.AssistantDefaults != (domain.AssistantDefaults{}) {
 			catalog.Preferences = &user.AssistantDefaults
 		}
+		if strings.TrimSpace(c.Query("refresh")) == "1" {
+			invalidateAssistantEngineDiscoveryCache(user)
+		}
 		catalog.Engines = assistantEngineOptions(user, usingSharedKey)
 		cloudPool := false
 		if h.engine != nil {
@@ -271,11 +313,12 @@ func (h *assistantHandlers) models(c *gin.Context) {
 			}
 		}
 		var runnerLogin map[string]bool
-		if c.Query("schedule") == "1" {
+		if !designer && c.Query("schedule") == "1" {
+			projectID := strings.TrimSpace(c.Query("projectId"))
 			runnerLogin = make(map[string]bool)
 			for i := range catalog.Engines {
 				engine := catalog.Engines[i].ID
-				if scheduleLoginRunner(h.repo, user.ID, engine).ID != "" {
+				if scheduleLoginRunner(h.repo, user.ID, projectID, engine).ID != "" {
 					runnerLogin[engine] = true
 					catalog.Engines[i].Configured = true
 				}
@@ -284,6 +327,9 @@ func (h *assistantHandlers) models(c *gin.Context) {
 		models, pending := assistantEngineModels(c.Request.Context(), user, runnerLogin)
 		catalog.Models = append(catalog.Models, models...)
 		catalog.CursorModelsPending = pending
+		if designer {
+			h.addSOPDesignerRunnerModels(c.Request.Context(), user, projectID, &catalog)
+		}
 		h.saveCursorCatalog(user)
 	}
 	c.JSON(200, catalog)

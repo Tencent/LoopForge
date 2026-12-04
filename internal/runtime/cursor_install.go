@@ -25,7 +25,7 @@ func sharedCursorCLIPath() string {
 // prepareSharedCursorCLI publishes just the distribution, not an installer's
 // HOME or the platform user's Cursor settings. Docker mounts the CLI directory
 // read-only. An existing platform install can be shared without another download.
-func prepareSharedCursorCLI(ctx context.Context, download bool) (string, error) {
+func prepareSharedCursorCLI(ctx context.Context, download bool, report CLIInstallReporter) (string, error) {
 	binary := sharedCursorCLIPath()
 	if binary == "" || fileIsExecutable(binary) {
 		return binary, nil
@@ -52,6 +52,7 @@ func prepareSharedCursorCLI(ctx context.Context, download bool) (string, error) 
 	defer os.RemoveAll(stage)
 	var stagedPackage string
 	if source != "" {
+		report.phase(CLIInstallInstalling)
 		if err := copyPreserving(stage, source); err != nil {
 			return "", fmt.Errorf("复制已安装的 Cursor CLI 失败：%w", err)
 		}
@@ -61,7 +62,7 @@ func prepareSharedCursorCLI(ctx context.Context, download bool) (string, error) 
 		if err := os.Mkdir(installHome, 0o700); err != nil {
 			return "", err
 		}
-		if _, err := installScriptCLI(ctx, onDemandCLICatalog()[AgentCLICursor], installHome); err != nil {
+		if _, err := installScriptCLI(ctx, onDemandCLICatalog()[AgentCLICursor], installHome, report); err != nil {
 			return "", err
 		}
 		stagedPackage = installedCursorPackage(installHome)
@@ -69,6 +70,7 @@ func prepareSharedCursorCLI(ctx context.Context, download bool) (string, error) 
 			return "", fmt.Errorf("未找到官方 Cursor CLI 安装包")
 		}
 	}
+	report.phase(CLIInstallVerifying)
 	if err := os.Chmod(stagedPackage, 0o755); err != nil {
 		return "", err
 	}

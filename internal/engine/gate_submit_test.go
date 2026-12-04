@@ -58,6 +58,19 @@ func TestSubmitGateInstructionExplainsReworkAvailability(t *testing.T) {
 	}
 }
 
+func TestSubmitGateRetryInstructionCoversCursor(t *testing.T) {
+	t.Parallel()
+	retry := appendSubmitGateInstruction("请从刚才中断的位置继续执行。", "", true)
+	for _, want := range []string{"agentflow-gate-submit_gate_result", "不要根据进程命令行有没有 --mcp-config 判断工具是否存在"} {
+		if !strings.Contains(retry, want) {
+			t.Fatalf("retry instruction missing %q:\n%s", want, retry)
+		}
+	}
+	if first := appendSubmitGateInstruction("task", "", false); !strings.Contains(first, "agentflow-gate-submit_gate_result") {
+		t.Fatalf("instruction missing the Cursor tool name:\n%s", first)
+	}
+}
+
 func TestReadGateResultRequiresHumanAction(t *testing.T) {
 	t.Parallel()
 	workspace := t.TempDir()
@@ -78,5 +91,11 @@ func TestReadGateResultRequiresHumanAction(t *testing.T) {
 	result, err := readGateResult(workspace, path)
 	if err != nil || result.ActionRequired == "" {
 		t.Fatalf("valid human result=%+v err=%v", result, err)
+	}
+	if err := os.WriteFile(target, []byte(`{"decision":"rework","reason":"send it back","route":"small"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readGateResult(workspace, path); err == nil || !strings.Contains(err.Error(), "route is only valid") {
+		t.Fatalf("rework route must fail validation: %v", err)
 	}
 }
