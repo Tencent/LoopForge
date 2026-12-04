@@ -22,6 +22,7 @@ export default forwardRef(function ReferenceInput(
     onError,
     editorRef,
     issueId,
+    issueUnavailable,
     canManageIssue,
     onManageIssue,
     textareaProps = {},
@@ -109,6 +110,7 @@ export default forwardRef(function ReferenceInput(
           )?.focus({ preventScroll: true })
         }
         issueId={issueId}
+        issueUnavailable={issueUnavailable}
         canManageIssue={canManageIssue}
         onManageIssue={onManageIssue}
       />
@@ -125,10 +127,11 @@ export default forwardRef(function ReferenceInput(
               ) : (
                 "@"
               )}
-              {asset.name || asset.id}
+              <span data-i18n-skip="">{asset.name || asset.id}</span>
               {!referencesReadOnly ? (
                 <button
                   type="button"
+                  data-reference-remove={`${asset.type}:${asset.id}`}
                   aria-label={`移除引用 ${asset.name || asset.id}`}
                   onClick={() => {
                     onChange({

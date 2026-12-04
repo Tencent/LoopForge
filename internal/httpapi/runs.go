@@ -65,12 +65,24 @@ func (h *runsHandlers) analytics(c *gin.Context) {
 		if !h.requireProjectReader(c, projectID) {
 			return
 		}
-	} else if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
-		ids := make([]string, 0, len(allowedProjects))
-		for id := range allowedProjects {
-			ids = append(ids, id)
+	} else {
+		if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
+			ids := make([]string, 0, len(allowedProjects))
+			for id := range allowedProjects {
+				ids = append(ids, id)
+			}
+			filter.ProjectIDs = ids
 		}
-		filter.ProjectIDs = ids
+		// Personal analytics without a projectId include the caller's own
+		// project-less personal conversations and workspaces, while never
+		// exposing another user's private project-less conversations.
+		if filter.UserID != "" {
+			if user, ok := h.requestUser(c.Request, true); ok && user.ID > 0 && filter.UserID == strconv.FormatInt(user.ID, 10) {
+				filter.PersonalOwnerID = user.ID
+			} else {
+				filter.PersonalOwnerID = -1
+			}
+		}
 	}
 	if wfID := strings.TrimSpace(filter.WorkflowID); wfID != "" {
 		if wf, ok := h.repo.Workflow(wfID); ok && !wf.Generic && !wf.Shared && !h.requireProjectReader(c, wf.ProjectID) {
