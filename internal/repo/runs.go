@@ -552,34 +552,45 @@ func (r *RunsRepo) SupersededIssueRunIDs(issueID, keepRunID string) []string {
 // before the restoration can clear the cleanup marker.
 func (r *RunsRepo) LiveSandboxRunIDs() []string {
 	var ids []string
-	leased := r.DB.Model(&WorkspaceCheckpoint{}).Select("run_id").Where("lease_until > ?", time.Now().UTC())
-	if err := r.DB.Model(&runRow{}).Select("id").Where("workspace_cleaned_at IS NULL OR id IN (?)", leased).Pluck("id", &ids).Error; err != nil {
+	if err := r.liveSandboxRuns().Pluck("id", &ids).Error; err != nil {
 		return nil
 	}
 	return ids
 }
 
+func (r *RunsRepo) liveSandboxRuns() *gorm.DB {
+	leased := r.DB.Model(&WorkspaceCheckpoint{}).Select("run_id").Where("lease_until > ?", time.Now().UTC())
+	return r.DB.Model(&runRow{}).Where("(workspace_cleaned_at IS NULL OR id IN (?))", leased)
+}
+
 // LiveSandboxDockerfiles returns the Dockerfiles frozen into runs that still
 // own a workspace. Their images must outlive catalog edits: once an idle
 // container is discarded, the retry recreates it from the same image.
-func (r *RunsRepo) LiveSandboxDockerfiles() []domain.DockerfileDefinition {
-	expr := "json_extract(snapshot, '$.sandboxSnapshot.dockerfile')"
+func (r *RunsRepo) LiveSandboxDockerfiles() ([]domain.DockerfileDefinition, error) {
+	// SQLite's json_extract unquotes strings. Preserve the JSON type so an
+	// invalid string recipe cannot be mistaken for an object or null.
+	expr := "snapshot -> '$.sandboxSnapshot.dockerfile'"
 	if r.isMySQL() {
 		expr = "JSON_EXTRACT(snapshot, '$.sandboxSnapshot.dockerfile')"
 	}
-	var raws []string
-	if err := r.DB.Model(&runRow{}).Where("workspace_cleaned_at IS NULL").
-		Where(expr+" IS NOT NULL").Pluck(expr, &raws).Error; err != nil {
-		return nil
+	var rows []struct {
+		ID         string
+		Dockerfile []byte
 	}
-	out := make([]domain.DockerfileDefinition, 0, len(raws))
-	for _, raw := range raws {
-		var dockerfile domain.DockerfileDefinition
-		if json.Unmarshal([]byte(raw), &dockerfile) == nil && strings.TrimSpace(dockerfile.Content) != "" {
-			out = append(out, dockerfile)
+	if err := r.liveSandboxRuns().Select("id, " + expr + " AS dockerfile").Where(expr + " IS NOT NULL").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]domain.DockerfileDefinition, 0, len(rows))
+	for _, row := range rows {
+		var d domain.SandboxDockerfile
+		if err := json.Unmarshal(row.Dockerfile, &d); err != nil {
+			return nil, fmt.Errorf("decode frozen Dockerfile for run %q: %w", row.ID, err)
+		}
+		if strings.TrimSpace(d.Content) != "" {
+			out = append(out, domain.DockerfileDefinition{Content: d.Content, Files: d.Files})
 		}
 	}
-	return out
+	return out, nil
 }
 
 // IdleSandboxRunIDs returns runs that may still have an idle sandbox even
