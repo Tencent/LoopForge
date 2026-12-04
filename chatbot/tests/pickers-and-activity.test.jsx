@@ -126,6 +126,30 @@ describe("pickers and activity", () => {
     expect(selectModel).toHaveBeenCalledWith("m2", "备份 Key");
   });
 
+  // The family line only earns its space when the list mixes vendors.
+  test("shows the model family only when the list mixes vendors", () => {
+    const { unmount } = render(
+      <ModelPicker
+        models={[{ id: "m1", name: "GPT-6.1 Sol", family: "gpt" }, { id: "m2", name: "GPT-5.5", family: "gpt" }]}
+        open
+        onOpenChange={vi.fn()}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText("gpt")).not.toBeInTheDocument();
+    unmount();
+    render(
+      <ModelPicker
+        models={[{ id: "m1", name: "GPT-6.1 Sol", family: "gpt" }, { id: "m3", name: "Qwen3 Coder", family: "qwen" }]}
+        open
+        onOpenChange={vi.fn()}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("gpt")).toBeInTheDocument();
+    expect(screen.getByText("qwen")).toBeInTheDocument();
+  });
+
   test("uses request approval for an unknown mode", () => {
     expect(normalizeApprovalMode("auto")).toBe("auto");
     expect(normalizeApprovalMode("bogus")).toBe("confirm");
