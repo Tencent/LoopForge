@@ -22,7 +22,7 @@ test("Vietnamese durations, artifact metadata and verified confirmation captions
     await assert.rejects(api("/fixture"), {message:"raw diagnostic",status:400});
     for (const lang of ["zh","en"]) {
       localStorage.setItem("loopforge.lang",lang);
-      assert.equal(formatElapsed(3661),"1小时1分钟1秒");
+      assert.equal(formatElapsed(3661),lang === "en" ? "1h 1m 1s" : "1小时1分钟1秒");
       assert.equal(artifactSourceLabel("交付物"),lang === "en" ? "Deliverable" : "交付物");
     }
   } finally {
