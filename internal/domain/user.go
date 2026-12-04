@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -121,11 +122,29 @@ func NormalizeClaudeCodeCredential(value, mode string) (string, error) {
 	return secret, nil
 }
 
-// ClaudeCodeOfficialEndpoint recognizes only the official Anthropic service.
-// A custom endpoint previously used bearer credentials even without a prefix.
+// ClaudeCodeOfficialEndpoint recognizes canonical Anthropic roots, optional
+// /v1, and HTTPS default port 443. Host lookalikes, userinfo, queries, and
+// custom paths are never classified as official.
 func ClaudeCodeOfficialEndpoint(baseURL string) bool {
-	endpoint := strings.TrimRight(strings.ToLower(strings.TrimSpace(baseURL)), "/")
-	return endpoint == "" || endpoint == "https://api.anthropic.com"
+	baseURL = strings.TrimSpace(baseURL)
+	if baseURL == "" {
+		return true
+	}
+	endpoint, err := url.Parse(baseURL)
+	if err != nil || endpoint.User != nil || endpoint.Opaque != "" ||
+		endpoint.ForceQuery || endpoint.RawQuery != "" ||
+		endpoint.Fragment != "" || endpoint.RawFragment != "" {
+		return false
+	}
+	if !strings.EqualFold(endpoint.Scheme, "https") ||
+		!strings.EqualFold(endpoint.Hostname(), "api.anthropic.com") {
+		return false
+	}
+	if port := endpoint.Port(); port != "" && port != "443" {
+		return false
+	}
+	path := strings.TrimRight(endpoint.EscapedPath(), "/")
+	return path == "" || path == "/v1"
 }
 
 // SplitClaudeCodeCredentialForEndpoint keeps pre-upgrade unprefixed custom

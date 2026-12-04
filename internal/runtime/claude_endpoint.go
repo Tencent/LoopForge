@@ -22,7 +22,12 @@ func BindClaudeCodeCredential(env map[string]string, credential, baseURL string)
 	} else {
 		env["ANTHROPIC_API_KEY"] = secret
 	}
-	BindClaudeCodeEndpoint(env, baseURL)
+	// Claude Code appends /v1/messages itself. Accept dashboard URLs ending
+	// in /v1 without producing a duplicate /v1/v1/messages path; do not
+	// mutate the owner's stored Base URL.
+	cliBaseURL := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	cliBaseURL = strings.TrimSuffix(cliBaseURL, "/v1")
+	BindClaudeCodeEndpoint(env, cliBaseURL)
 	return true
 }
 

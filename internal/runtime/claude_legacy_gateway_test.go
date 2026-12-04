@@ -8,6 +8,25 @@ import (
 
 // Regression: old fork persisted raw credentials for custom Anthropic-compatible
 // gateways. Upstream's API-key default must not silently override bearer auth.
+func TestBindClaudeCodeNormalizesV1BeforeCLIAppendsMessages(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw, want string
+	}{
+		{"official v1", "https://api.anthropic.com/v1/", "https://api.anthropic.com"},
+		{"custom gateway v1", "https://gateway.example/anthropic/v1/", "https://gateway.example/anthropic"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := map[string]string{}
+			if !BindClaudeCodeCredential(env, "fixture-token", tc.raw) {
+				t.Fatal("credential unexpectedly rejected")
+			}
+			if env["ANTHROPIC_BASE_URL"] != tc.want {
+				t.Fatalf("Claude Code appends /v1/messages, so base URL must be root: got %q want %q", env["ANTHROPIC_BASE_URL"], tc.want)
+			}
+		})
+	}
+}
+
 func TestBindClaudeCodeCredentialLegacyAndExplicitModes(t *testing.T) {
 	testCases := []struct {
 		name, stored, endpoint, apiKey, authToken string
@@ -15,6 +34,9 @@ func TestBindClaudeCodeCredentialLegacyAndExplicitModes(t *testing.T) {
 		{"legacy OmniRoute raw custom", "legacy-gateway-fixture", "http://127.0.0.1:20128", "", "legacy-gateway-fixture"},
 		{"official Anthropic raw", "official-fixture-key", "https://api.anthropic.com", "official-fixture-key", ""},
 		{"official Anthropic empty base URL", "official-fixture-key", "", "official-fixture-key", ""},
+		{"official Anthropic v1 base", "official-fixture-key", "https://api.anthropic.com/v1", "official-fixture-key", ""},
+		{"official Anthropic https default port", "official-fixture-key", "https://api.anthropic.com:443/v1", "official-fixture-key", ""},
+		{"spoofed Anthropic host", "spoof-fixture-key", "https://api.anthropic.com.evil.example/v1", "", "spoof-fixture-key"},
 		{"explicit gateway Bearer", "Bearer explicit-fixture-token", "https://gateway.example/anthropic", "", "explicit-fixture-token"},
 		{"explicit gateway API key", "ApiKey explicit-fixture-key", "https://gateway.example/anthropic", "explicit-fixture-key", ""},
 	}

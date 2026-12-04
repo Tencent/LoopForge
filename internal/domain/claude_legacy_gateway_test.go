@@ -18,6 +18,50 @@ func TestPublicUserLegacyClaudeGatewayUsesBearer(t *testing.T) {
 	}
 }
 
+// Official /v1 and default-port variants are valid Anthropic base URLs.
+// URL lookalikes must not silently become the official API-key path.
+func TestClaudeCodeOfficialEndpointCanonicalURLs(t *testing.T) {
+	for _, tc := range []struct {
+		baseURL  string
+		official bool
+	}{
+		{"", true},
+		{"https://api.anthropic.com", true},
+		{"https://api.anthropic.com/", true},
+		{"https://api.anthropic.com/v1", true},
+		{"https://api.anthropic.com/v1/", true},
+		{"https://api.anthropic.com:443", true},
+		{"https://API.ANTHROPIC.COM:443/v1/", true},
+		{"http://localhost:20128", false},
+		{"https://gateway.example/anthropic", false},
+		{"https://api.anthropic.com:444/v1", false},
+		{"https://api.anthropic.com.evil.example/v1", false},
+		{"https://api.anthropic.com@evil.example/v1", false},
+		{"https://evil.example@api.anthropic.com/v1", false},
+		{"https://api.anthropic.com/v1?token=x", false},
+		{"https://api.anthropic.com/v1#fragment", false},
+		{"https://api.anthropic.com/not-v1", false},
+		{"http://api.anthropic.com/v1", false},
+		{"//api.anthropic.com/v1", false},
+		{"not a URL", false},
+	} {
+		t.Run(tc.baseURL, func(t *testing.T) {
+			official := ClaudeCodeOfficialEndpoint(tc.baseURL)
+			if official != tc.official {
+				t.Fatalf("official endpoint detection for %q = %t, want %t", tc.baseURL, official, tc.official)
+			}
+			secret, mode := SplitClaudeCodeCredentialForEndpoint("raw-fixture", tc.baseURL)
+			wantMode := ClaudeCodeAuthBearer
+			if tc.official {
+				wantMode = ClaudeCodeAuthAPIKey
+			}
+			if secret != "raw-fixture" || mode != wantMode {
+				t.Fatalf("unexpected auth mode on %q: secret present=%t mode=%q", tc.baseURL, secret != "", mode)
+			}
+		})
+	}
+}
+
 func TestSplitClaudeCodeExplicitAPIKeyMarker(t *testing.T) {
 	secret, mode := SplitClaudeCodeCredential("ApiKey explicit-fixture-key")
 	if secret != "explicit-fixture-key" || mode != ClaudeCodeAuthAPIKey {
