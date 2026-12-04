@@ -1688,7 +1688,7 @@ func TestSubmitGateResumesSessionWhenResultIsMissing(t *testing.T) {
 	}
 }
 
-func TestInvalidSubmitGatePersistsInvalidResultRecovery(t *testing.T) {
+func TestInvalidSubmitGatePersistsMissingResultRecovery(t *testing.T) {
 	t.Parallel()
 	s, err := repo.OpenTest()
 	if err != nil {
@@ -1712,7 +1712,7 @@ func TestInvalidSubmitGatePersistsInvalidResultRecovery(t *testing.T) {
 	waitFor(t, s, run.ID, "waiting")
 	current, _ := s.Run(run.ID)
 	node := current.Nodes["review"]
-	if node.RecoveryState != domain.RunRecoveryInvalidResult || node.GateResult != nil {
+	if node.RecoveryState != domain.RunRecoveryMissingResult || node.GateResult != nil {
 		t.Fatalf("invalid gate persisted the wrong outcome: %+v", node)
 	}
 }
@@ -3085,10 +3085,11 @@ func TestDockerImageBuildNotice(t *testing.T) {
 	if got := dockerImageBuildLabel(snap); got != "Skillhub Backend" {
 		t.Fatalf("named label = %q", got)
 	}
-	if !dockerImageNeedsBuild(context.Background(), nil) {
+	e := &Engine{}
+	if !e.dockerImageNeedsBuild(context.Background(), nil) {
 		t.Fatal("missing snapshot must look like a first build")
 	}
-	if !dockerImageNeedsBuild(context.Background(), snap) {
+	if !e.dockerImageNeedsBuild(context.Background(), snap) {
 		t.Fatal("unknown image tag must look like a first build")
 	}
 	if formatElapsedCN(12*time.Second) != "12 秒" || formatElapsedCN(2*time.Minute) != "2 分钟" || formatElapsedCN(2*time.Minute+15*time.Second) != "2 分 15 秒" {

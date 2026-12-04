@@ -78,6 +78,7 @@ type assistantRequest struct {
 	ReferenceWorkflowIDs []string        `json:"referenceWorkflowIds,omitempty"`
 	workspaceToken       string
 	contextText          string
+	issueUnavailable     bool
 	// linkedIssueID is the issue this turn itself linked to the conversation
 	// while preparing its context (an @-mentioned issue), so starting the
 	// turn does not mistake that link for a concurrent rebinding.
@@ -87,10 +88,7 @@ type assistantRequest struct {
 	roles []roleSubagent
 	// skills are skills mentioned in the conversation, written to the CLI
 	// home with the project's skills even when they are shared.
-	skills []domain.SkillDefinition
-
-	// Skill mentions and the CLI filesystem use the same binding order.
-	conversationSkills []conversationSkillBinding
+	skills             []domain.SkillDefinition
 	attachmentIDs      map[string]bool
 	attachmentOwners   map[string]int64
 	referencedIssueIDs []string

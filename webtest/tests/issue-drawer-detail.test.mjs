@@ -177,3 +177,18 @@ test('attachment preview and HTML prototype modals stack above the issue drawer'
   }
   dom.window.close();
 });
+
+test('the activity tab selected while a requirement loads stays open', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const issue = { id: 'shift-handoff', projectId: 'project-1', title: 'Shift handoff', status: 'backlog' };
+  let finish;
+  const response = new Promise(resolve => { finish = resolve; });
+  app.router.get('/api/issues/' + issue.id, () => response);
+  const opening = app.evaluate("openIssueDetail('shift-handoff')");
+  app.document.querySelector('[data-dtab="activity"]').click();
+  finish({ issue, comments: [{ id: 'receipt', authorId: 'Owner', body: 'Read at shift change', createdAt: '2026-12-02T00:00:00Z' }] });
+  await opening;
+  assert.equal(app.evaluate('state.issueDetailTab'), 'activity');
+  assert.match(app.document.querySelector('#issueDetailBody').textContent, /Read at shift change/);
+});

@@ -169,14 +169,6 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 			return domain.Run{}, err
 		}
 	}
-	if !workspace {
-		if err := e.validateRunApprovers(wf, executionContext); err != nil {
-			return domain.Run{}, err
-		}
-		if err := e.applyWorkflowRunnerBinding(wf, &executionContext); err != nil {
-			return domain.Run{}, err
-		}
-	}
 	autoAssign := e.selectSOPExecutionTarget(&executionContext, !workspace)
 	if len(wf.ProjectCredentialIDs) > 0 {
 		if _, err := e.ResolveRunProjectCredentialEnv(context.Background(), domain.Run{WorkflowSnapshot: wf, ExecutionContext: executionContext}); err != nil {
@@ -195,7 +187,7 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		profile, sandboxSelection, err = e.selectSOPSandbox(ctx, wf, &executionContext, repositories, input, workspaceSandboxID, false)
 	default:
 		var ok bool
-		if profile, ok = e.repo.Sandbox(wf.SandboxProfileID); !ok {
+		if profile, ok = e.repo.WorkflowSandbox(wf.SandboxProfileID); !ok {
 			err = fmt.Errorf("sandbox profile %q not found", wf.SandboxProfileID)
 		}
 	}
@@ -206,12 +198,6 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 	if err != nil {
 		return domain.Run{}, err
 	}
-	if executionContext.WorkflowRunnerPinned && profile.Driver != domain.SandboxDriverDocker {
-		runner, _ := e.repo.Runner(executionContext.ExecutionRunnerID)
-		if !runner.SupportsNativeSandbox(profile.Driver) {
-			return domain.Run{}, apperr.Newf(apperr.Conflict, "绑定的执行机器不支持沙箱「%s」", profile.ID)
-		}
-	}
 	if err := e.requireRunnerSandboxVersion(executionContext.ExecutionRunnerID, profile); err != nil {
 		return domain.Run{}, err
 	}
@@ -220,7 +206,7 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 			return domain.Run{}, err
 		}
 	}
-	if wf.AutoSelectSandbox {
+	if profile.ID != "" {
 		wf.SandboxProfileID = profile.ID
 	}
 	wf.ExecutorDefaults = nil
@@ -338,7 +324,7 @@ func (e *Engine) selectSOPExecutionTarget(executionContext *domain.TelemetryCont
 	if executionContext.ParentRunID != "" && executionContext.ExecutionPool == domain.ExecutionPoolProjectAuto {
 		return false
 	}
-	if executionContext.ParentRunID == "" && !executionContext.ExecutionPinned && !executionContext.WorkflowRunnerPinned {
+	if executionContext.ParentRunID == "" && !executionContext.ExecutionPinned {
 		defaults := e.repo.ResolveRunnerDefaults(executionContext.ResponsibleUserID, executionContext.ProjectID)
 		if allowAuto && executionContext.WorkspaceRunID == "" && executionContext.ProjectID != "" &&
 			defaults.ProjectRunnerMode == domain.RunnerSelectionModeAuto {

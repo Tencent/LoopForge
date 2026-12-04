@@ -66,12 +66,24 @@ func (h *runsHandlers) analytics(c *gin.Context) {
 		if !h.requireProjectReader(c, projectID) {
 			return
 		}
-	} else if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
-		ids := make([]string, 0, len(allowedProjects))
-		for id := range allowedProjects {
-			ids = append(ids, id)
+	} else {
+		if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
+			ids := make([]string, 0, len(allowedProjects))
+			for id := range allowedProjects {
+				ids = append(ids, id)
+			}
+			filter.ProjectIDs = ids
 		}
-		filter.ProjectIDs = ids
+		// Personal analytics without a projectId include the caller's own
+		// project-less personal conversations and workspaces, while never
+		// exposing another user's private project-less conversations.
+		if filter.UserID != "" {
+			if user, ok := h.requestUser(c.Request, true); ok && user.ID > 0 && filter.UserID == strconv.FormatInt(user.ID, 10) {
+				filter.PersonalOwnerID = user.ID
+			} else {
+				filter.PersonalOwnerID = -1
+			}
+		}
 	}
 	if wfID := strings.TrimSpace(filter.WorkflowID); wfID != "" {
 		if wf, ok := h.repo.Workflow(wfID); ok && !wf.Generic && !wf.Shared && !h.requireProjectReader(c, wf.ProjectID) {
@@ -123,22 +135,15 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			return
 		}
 		user, authenticated := h.requestUser(r, true)
-		myApprovals := c.Query("approval") == "me"
-		if myApprovals && !authenticated {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录"})
-			return
-		}
 		allowedProjects, restricted := h.visibleProjectIDSet(r)
 		var issueProjects map[string]string
-		if restricted || myApprovals {
+		if restricted {
 			issueProjects = map[string]string{}
 			for _, issue := range h.repo.Issues() {
 				issueProjects[issue.ID] = issue.ProjectID
 			}
 		}
 		visible := runs[:0]
-		projectCache := make(map[string]domain.Project)
-		isAdmin := myApprovals && h.isPlatformAdmin(r)
 		for _, run := range runs {
 			if run.IsPersonalWorkspace() {
 				if !authenticated || user.ID <= 0 || user.ID != run.ExecutionContext.ResponsibleUserID {
@@ -151,20 +156,6 @@ func (h *runsHandlers) runs(c *gin.Context) {
 						continue
 					}
 				} else if !allowedProjects[projectID] {
-					continue
-				}
-			}
-			if myApprovals {
-				projectID := domain.RunProjectID(run, issueProjects[run.ExecutionContext.IssueID])
-				if projectID == "" {
-					projectID = run.WorkflowSnapshot.ProjectID
-				}
-				project, cached := projectCache[projectID]
-				if projectID != "" && !cached {
-					project, _ = h.repo.Project(projectID)
-					projectCache[projectID] = project
-				}
-				if !awaitsApprovalFrom(run, project, user.ID, isAdmin) {
 					continue
 				}
 			}
@@ -221,7 +212,7 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		executionContext := domain.TelemetryContext{ProjectID: req.ProjectID, ResponsibleUserID: project.OwnerID}
 		if current, ok := h.requestUser(r, true); ok {
 			executionContext.ResponsibleUserID = current.ID
-			executionContext.AssistantOrigin, executionContext.WorkspaceRunID = dispatchConversation(h.deps, r, current.ID, req.ProjectID)
+			executionContext.WorkspaceRunID = dispatchConversationWorkspace(h.deps, r, current.ID, req.ProjectID)
 		}
 		if executionContext.ResponsibleUserID == 0 {
 			c.JSON(http.StatusConflict, map[string]string{"error": "手动运行需要登录用户或已配置 Owner 的项目"})
@@ -463,7 +454,7 @@ func (h *runsHandlers) run(c *gin.Context) {
 			if rejectBlockedIssueRun(h.deps, c, id) {
 				return
 			}
-			respond(c, h.engine.ApproveAs(id, req.NodeID, req.Context, requestApprovalUser(h.deps, c.Request), decisionExpectation(req.NodeID, req.Expected)...))
+			respond(c, h.engine.Approve(id, req.NodeID, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
 		}
 	case "/api/runs/:id/reject":
 		var req domain.RejectRequest
@@ -471,7 +462,7 @@ func (h *runsHandlers) run(c *gin.Context) {
 			if rejectBlockedIssueRun(h.deps, c, id) {
 				return
 			}
-			respond(c, h.engine.RejectAs(id, req, requestApprovalUser(h.deps, c.Request), decisionExpectation(req.NodeID, req.Expected)...))
+			respond(c, h.engine.Reject(id, req, decisionExpectation(req.NodeID, req.Expected)...))
 		}
 	case "/api/runs/:id/retry":
 		var req domain.HumanDecision
@@ -482,14 +473,14 @@ func (h *runsHandlers) run(c *gin.Context) {
 			if h.prepareRunActivationWorkspace(c, id) {
 				return
 			}
-			respond(c, h.engine.RetryAsContext(c.Request.Context(), id, req.NodeID, req.Reason, req.Context, requestApprovalUser(h.deps, c.Request), decisionExpectation(req.NodeID, req.Expected)...))
+			respond(c, h.engine.RetryContext(c.Request.Context(), id, req.NodeID, req.Reason, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
 		}
 	case "/api/runs/:id/decline-retry":
 		var req struct {
 			NodeID string `json:"nodeId"`
 		}
 		if decode(c, &req) {
-			respond(c, h.engine.DeclineRetryAs(id, req.NodeID, requestApprovalUser(h.deps, c.Request)))
+			respond(c, h.engine.DeclineRetry(id, req.NodeID))
 		}
 	case "/api/runs/:id/cancel":
 		respond(c, h.engine.Cancel(id))
@@ -519,36 +510,6 @@ func (h *runsHandlers) run(c *gin.Context) {
 	default:
 		c.Status(http.StatusNotFound)
 	}
-}
-
-func awaitsApprovalFrom(run domain.Run, project domain.Project, userID int64, isAdmin bool) bool {
-	if !run.AcceptsApproval() || run.IsWorkspace() || run.HistoricalGroup() || run.WorkflowID == "scheduled-baseline-align" {
-		return false
-	}
-	if !isAdmin && (project.OwnerID > 0 || len(project.Members) > 0) && !project.HasWritableMember(userID) {
-		return false
-	}
-	for id, node := range run.Nodes {
-		if node == nil || node.Status != "waiting_approval" {
-			continue
-		}
-		policy := run.ApprovalPolicy(id)
-		if policy.Restricted() {
-			if isAdmin || project.MatchesApprover(policy, userID) {
-				return true
-			}
-		} else if run.Status == "waiting" && (run.ExecutionContext.ResponsibleUserID == 0 || run.ExecutionContext.ResponsibleUserID == userID) {
-			return true
-		}
-	}
-	return false
-}
-
-func requestApprovalUser(d *deps, r *http.Request) int64 {
-	if user, ok := d.requestUser(r, true); ok {
-		return user.ID
-	}
-	return 0
 }
 
 // artifactFileName names a downloaded deliverable after the file it came from,
@@ -599,7 +560,6 @@ func runSummaries(runs []domain.Run) []domain.Run {
 }
 
 func publicRun(run domain.Run, summary bool) domain.Run {
-	run.ExecutionContext.AssistantOrigin = nil
 	run.MarkStaleArtifacts()
 	if run.ArtifactCount == 0 {
 		run.ArtifactCount = len(run.Artifacts)
@@ -697,11 +657,6 @@ func publicLiveRun(run domain.Run) domain.Run {
 					run.Events = append(run.Events, events[i])
 					break
 				}
-			}
-		}
-		for _, event := range events {
-			if event.Approver != nil && (event.Type == domain.RunEventGateApproved || event.Type == domain.RunEventGateRejected) {
-				run.Events = append(run.Events, event)
 			}
 		}
 	}
