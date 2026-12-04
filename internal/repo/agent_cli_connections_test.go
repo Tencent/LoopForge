@@ -304,3 +304,135 @@ func TestRenamingAConnectionMovesTheMachineWithIt(t *testing.T) {
 		t.Fatalf("rename lost the identity or the key: %+v", list)
 	}
 }
+
+// connectionDrop submits the list minus one name, the way the editor deletes a
+// connection: the whole list, that entry left out.
+func connectionDrop(t *testing.T, store *Store, userID int64, kind string, current []string, drop string) ([]string, domain.User, error) {
+	t.Helper()
+	entries := make([]AgentCLIConnectionUpdate, 0, len(current))
+	kept := make([]string, 0, len(current))
+	for _, name := range current {
+		if name == drop {
+			continue
+		}
+		kept = append(kept, name)
+		entries = append(entries, AgentCLIConnectionUpdate{ID: name, Name: name})
+	}
+	if len(entries) > 0 {
+		entries[0].Default = true
+	}
+	saved, err := store.UpdateUserCredentials(userID, UserCredentialUpdate{AgentCLIConnections: map[string][]AgentCLIConnectionUpdate{kind: entries}})
+	if err != nil {
+		return current, saved, err
+	}
+	return kept, saved, nil
+}
+
+func TestDeleteConnectionRefusedWhileAScheduledJobRunsIt(t *testing.T) {
+	store, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.PutUser(domain.User{LoginName: "conn-job-owner"}); err != nil {
+		t.Fatal(err)
+	}
+	user, _ := store.UserByLoginName("conn-job-owner")
+	url := "https://api.example.com"
+	if _, err := store.UpdateUserCredentials(user.ID, UserCredentialUpdate{AgentCLIConnections: map[string][]AgentCLIConnectionUpdate{
+		"opencode": {
+			{ID: "官方", Name: "官方", APIKey: "sk-a", BaseURL: &url, Default: true},
+			{ID: "备份 Key", Name: "备份 Key", APIKey: "sk-b", BaseURL: &url},
+		},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	// The job names 备份 Key explicitly, the way the schedule editor saves it.
+	if err := store.PutAssistantTask(user.ID, domain.AssistantTask{
+		ID: "nightly", Name: "夜间巡检", Model: "opencode:mock-model-b", Connection: "备份 Key", IntervalSec: 3600,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	current := []string{"官方", "备份 Key"}
+
+	// The connection the job does not name stays deletable, so the guard points
+	// at the job rather than refusing every delete in the list.
+	current, _, err = connectionDrop(t, store, user.ID, "opencode", current, "官方")
+	if err != nil {
+		t.Fatalf("unused connection delete refused: %v", err)
+	}
+	// 备份 Key is the one the job runs on: refused, naming the job.
+	if _, _, err = connectionDrop(t, store, user.ID, "opencode", current, "备份 Key"); err == nil ||
+		!strings.Contains(err.Error(), "夜间巡检") || !strings.Contains(err.Error(), "备份 Key") {
+		t.Fatalf("delete of a connection a job runs on was allowed: %v", err)
+	}
+	// Once the job is back on the default it no longer holds the name.
+	if err := store.PutAssistantTask(user.ID, domain.AssistantTask{
+		ID: "nightly", Name: "夜间巡检", Model: "opencode:mock-model-b", IntervalSec: 3600,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = connectionDrop(t, store, user.ID, "opencode", current, "备份 Key"); err != nil {
+		t.Fatalf("delete refused after the job moved to the default: %v", err)
+	}
+}
+
+func TestDeleteConnectionReportsTheConversationsLeftBehind(t *testing.T) {
+	store, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.PutUser(domain.User{LoginName: "conn-chat-owner"}); err != nil {
+		t.Fatal(err)
+	}
+	user, _ := store.UserByLoginName("conn-chat-owner")
+	url := "https://api.example.com"
+	if _, err := store.UpdateUserCredentials(user.ID, UserCredentialUpdate{AgentCLIConnections: map[string][]AgentCLIConnectionUpdate{
+		"opencode": {
+			{ID: "官方", Name: "官方", APIKey: "sk-a", BaseURL: &url, Default: true},
+			{ID: "备份 Key", Name: "备份 Key", APIKey: "sk-b", BaseURL: &url},
+		},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	// Two conversations on 备份 Key, one on the default: only the explicit ones
+	// go stale, because an empty connection follows whatever the default is.
+	for _, id := range []string{"chat-a", "chat-b"} {
+		if err := store.PutAssistantSession(user.ID, domain.AssistantSession{
+			ID: id, Executor: "opencode", Model: "mock-model-b", Connection: "备份 Key",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.PutAssistantSession(user.ID, domain.AssistantSession{
+		ID: "chat-default", Executor: "opencode", Model: "mock-model",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// A conversation must not make a connection permanent, so the delete goes
+	// through and says what it left naming the old one.
+	current, saved, err := connectionDrop(t, store, user.ID, "opencode", []string{"官方", "备份 Key"}, "备份 Key")
+	if err != nil {
+		t.Fatalf("delete refused although only conversations named it: %v", err)
+	}
+	if len(current) != 1 || current[0] != "官方" {
+		t.Fatalf("delete kept the wrong list: %v", current)
+	}
+	if len(saved.ConnectionWarnings) != 1 ||
+		!strings.Contains(saved.ConnectionWarnings[0], "2 个对话") ||
+		!strings.Contains(saved.ConnectionWarnings[0], "备份 Key") {
+		t.Fatalf("wrong warning about the conversations left behind: %+v", saved.ConnectionWarnings)
+	}
+	// The conversations keep their own record; the save does not rewrite them.
+	session, ok := store.AssistantSession(user.ID, "chat-a")
+	if !ok || session.Connection != "备份 Key" {
+		t.Fatalf("the delete rewrote a conversation: %+v", session)
+	}
+	// Warnings answer that one save instead of being stored with the user.
+	reloaded, _ := store.User(user.ID)
+	if len(reloaded.ConnectionWarnings) != 0 {
+		t.Fatalf("the warning was persisted: %+v", reloaded.ConnectionWarnings)
+	}
+}
