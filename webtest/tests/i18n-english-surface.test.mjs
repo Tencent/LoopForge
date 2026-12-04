@@ -302,7 +302,7 @@ test('the generic captions are translated where they render', async (t) => {
   assert.equal(app.document.getElementById('repoDrawerRename').textContent, 'Rename');
   assert.equal(app.evaluate(`edgeConditionLabel({condition:{type:'route',values:[]}})`), 'Condition');
   assert.equal(app.evaluate(`botChannelLabel('feishu')`), 'Feishu');
-  assert.match(await readFile(path.join(WEB_ROOT, 'app/skillhub.js'), 'utf8'), /setAttribute\('aria-label',lfT\('分类','Category'\)\)[^\n]*setAttribute\('aria-label',lfT\('排序','Sort'\)\)/);
+  assert.match(await readFile(path.join(WEB_ROOT, 'app/skillhub.js'), 'utf8'), /setAttribute\('aria-label',lfT\('分类','Category','Danh mục kỹ năng'\)\)[^\n]*setAttribute\('aria-label',lfT\('排序','Sort','Sắp xếp kỹ năng'\)\)/);
   const zh = await loadApp({ lang: 'zh' });
   t.after(zh.close);
   zh.evaluate('setRepoDrawerCaptions()');
