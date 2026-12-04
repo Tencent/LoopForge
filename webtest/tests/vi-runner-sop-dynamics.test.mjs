@@ -22,6 +22,11 @@ test('SOP KPI quantities localize before DOM, without touching metric values',()
    sopCardHead:()=>'',sopHealthBadge:()=>'',sopStatusBadge:()=>'',sopCardTitle:()=>'',
    sopStepPreview:()=>'',sopRunRequirementChips:()=>'',genericRequirementChips:()=>'',sopRunKpis:()=>'',
    percent:String,escapeHTML:x=>String(x)});
+ // Load the actual catalog-ownership and seed-description helpers that the
+ // card calls. The isolated VM must exercise the same data boundary as the app.
+ const app=fs.readFileSync(new URL('../../web/app.js',import.meta.url),'utf8');
+ vm.runInContext(app.slice(app.indexOf('function catalogGeneric('),app.indexOf('function catalogWorkflows(')),c);
+ vm.runInContext(s.slice(s.indexOf('const SOP_SEED_DESCRIPTION_COPY='),s.indexOf('function sopDisplayName(')),c);
  vm.runInContext(part,c);
  const html=vm.runInContext('sopRunCardBody({id:"custom",description:"规则"},{totalRuns:0},{active:0,waiting:0})',c);
  assert.ok(html.includes('<p title="规则" data-i18n-skip>规则</p>'),html);
