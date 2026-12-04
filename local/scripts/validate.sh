@@ -5,24 +5,38 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 echo "[1/6] Checking forbidden public content"
-if rg --hidden -n \
+if ! command -v rg >/dev/null 2>&1; then
+  echo "ripgrep (rg) is required for forbidden-content checks; refusing validation." >&2
+  exit 1
+fi
+
+scan_forbidden_content() {
+  local matched_message="$1"
+  shift
+  local scan_status=0
+  "$@" || scan_status=$?
+  case "$scan_status" in
+    0) echo "$matched_message" >&2; exit 1 ;;
+    1) ;;
+    *) echo "ripgrep scan failed (exit $scan_status); refusing validation." >&2; exit 1 ;;
+  esac
+}
+
+scan_forbidden_content "Legacy public repository name found; use Tencent/LoopForge." \
+  rg --hidden -n \
   -e 'Tencent/multi-agents-dev-workflow-open-source' \
   -g '!.git/**' \
   -g '!scripts/validate.sh' \
-  "$ROOT_DIR"; then
-  echo "Legacy public repository name found; use Tencent/LoopForge." >&2
-  exit 1
-fi
-if rg --hidden -n -i \
+  "$ROOT_DIR"
+scan_forbidden_content "Credential-like content found." \
+  rg --hidden -n -i \
   -e '-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----' \
   -e '(ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|xox[baprs]-[A-Za-z0-9-]{20,})' \
   -g '!.git/**' \
   -g '!scripts/validate.sh' \
-  "$ROOT_DIR"; then
-  echo "Credential-like content found." >&2
-  exit 1
-fi
-if rg --hidden -n -i \
+  "$ROOT_DIR"
+scan_forbidden_content "Internal or credential-like content found under tools/tcmcp." \
+  rg --hidden -n -i \
   -e 'woa\.com' \
   -e '(^|[^[:alnum:]])oa\.com' \
   -e 'git\.woa' \
@@ -34,10 +48,7 @@ if rg --hidden -n -i \
   -g '!.git/**' \
   -g '!.venv/**' \
   -g '!node_modules/**' \
-  "$ROOT_DIR/tools/tcmcp"; then
-  echo "Internal or credential-like content found under tools/tcmcp." >&2
-  exit 1
-fi
+  "$ROOT_DIR/tools/tcmcp"
 
 FIND_PRUNE=(
   -not -path '*/.git/*'

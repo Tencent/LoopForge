@@ -31,6 +31,12 @@ jobs:
         with:
           node-version: "22"
       - run: python3 -m pip install pyyaml==6.0.3
+      - name: Install ripgrep for required forbidden-content scans
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ripgrep
+          rg --version
+      - run: python3 -m unittest discover -s tests -p test_validate_rg_gate.py -v
       - run: bash scripts/validate.sh
       - run: bash scripts/test-observability.sh
       - run: bash scripts/smoke-install.sh
