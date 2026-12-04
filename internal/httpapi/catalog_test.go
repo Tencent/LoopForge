@@ -663,6 +663,43 @@ func TestCloneAgentMCPServersCopiesByTargetScope(t *testing.T) {
 	}
 }
 
+func TestCloneAgentMCPServersCopiesUploadedFiles(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	if err := s.PutMCPServer(domain.MCPServerDefinition{
+		ID: "zip-source", Name: "Zip", Scope: "project", ProjectID: "source", Transport: "stdio", Command: "node",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutMCPFiles("zip-source", []repo.SkillFileInput{
+		{Path: "server.js", Content: []byte("console.log(1)\n")},
+		{Path: "dependencies.txt", Content: []byte("left-pad@1.0.0\n")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	server := &Server{deps: &deps{repo: s}}
+	server.catalog = &catalogHandlers{deps: server.deps}
+	ids, err := server.catalog.cloneAgentMCPServers([]string{"zip-source"}, "target", 0, func(projectID string) bool {
+		return projectID == "source"
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 {
+		t.Fatalf("cloned ids = %#v", ids)
+	}
+	clone, ok := s.MCPServer(ids[0])
+	if !ok || len(clone.FileRefs) != 2 {
+		t.Fatalf("cloned MCP = %+v", clone)
+	}
+	if body, ok := s.MCPFileContent(ids[0], "dependencies.txt"); !ok || string(body) != "left-pad@1.0.0\n" {
+		t.Fatalf("cloned file = %q ok=%v", body, ok)
+	}
+}
+
 func TestRunListFallsBackToIssueProject(t *testing.T) {
 	s, err := repo.OpenTest()
 	if err != nil {

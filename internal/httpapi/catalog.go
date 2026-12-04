@@ -639,6 +639,7 @@ var errPersonalMCPCloneRequiresLogin = errors.New("复制包含个人 MCP 的角
 func (h *catalogHandlers) cloneAgentMCPServers(ids []string, projectID string, userID int64, canCopyProject func(string) bool) ([]string, error) {
 	out := make([]string, 0, len(ids))
 	var changes []repo.MCPServerChange
+	var pendingFiles []mcpCloneFiles
 	for _, id := range ids {
 		source, ok := h.repo.MCPServer(id)
 		if !ok {
@@ -685,13 +686,19 @@ func (h *catalogHandlers) cloneAgentMCPServers(ids []string, projectID string, u
 			}
 			continue
 		}
-		source.ID = destinationMCPInstallID(h.repo, h.mcpInstallIDKey(), "clone-"+source.ID, "project", projectID)
+		sourceID := source.ID
+		source.ID = destinationMCPInstallID(h.repo, h.mcpInstallIDKey(), "clone-"+sourceID, "project", projectID)
 		if slices.Contains(out, source.ID) {
 			continue
 		}
 		if _, exists := h.repo.MCPServer(source.ID); !exists {
 			source.ProjectID, source.OwnerUserID = projectID, 0
 			changes = append(changes, repo.MCPServerChange{Definition: source})
+			// An uploaded stdio source tree lives in mcp_files, not in the
+			// definition payload, so it has to travel with the clone.
+			if len(source.FileRefs) > 0 {
+				pendingFiles = append(pendingFiles, mcpCloneFiles{id: source.ID, sourceID: sourceID})
+			}
 		}
 		out = append(out, source.ID)
 	}
@@ -700,7 +707,28 @@ func (h *catalogHandlers) cloneAgentMCPServers(ids []string, projectID string, u
 			return nil, err
 		}
 	}
+	for _, pending := range pendingFiles {
+		files := make([]repo.SkillFileInput, 0, len(h.repo.MCPFileRefs(pending.sourceID)))
+		contents := h.repo.MCPFileContents(pending.sourceID)
+		for _, ref := range h.repo.MCPFileRefs(pending.sourceID) {
+			body, ok := contents[ref.Path]
+			if !ok {
+				return nil, fmt.Errorf("clone MCP %s: source file %s is missing", pending.sourceID, ref.Path)
+			}
+			files = append(files, repo.SkillFileInput{Path: ref.Path, Content: body, Mode: ref.Mode})
+		}
+		if err := h.repo.PutMCPFiles(pending.id, files); err != nil {
+			return nil, err
+		}
+	}
 	return out, nil
+}
+
+// mcpCloneFiles records an uploaded stdio source tree that must be copied to
+// the cloned MCP after its definition row is saved.
+type mcpCloneFiles struct {
+	id       string
+	sourceID string
 }
 
 // normalizeGlobalRule keeps workflow bindings only while the rule is global.
