@@ -29,21 +29,34 @@
 
 .mention-picker > .mention-issue-context {
   display: flex;
-  width: calc(100% - 16px);
+  width: calc(100% - 8px);
   min-width: 0;
-  min-height: 34px;
+  min-height: 36px;
   align-items: center;
   justify-content: flex-start;
   gap: 8px;
-  margin: 8px 8px 0;
-  border-radius: 7px;
-  padding: 6px 8px;
+  margin: 8px 4px 2px;
+  border: 1px solid var(--hui-border, var(--line));
+  border-radius: 9px;
+  background: var(--hui-soft, var(--subtle));
+  padding: 7px 10px;
   text-align: left;
   color: var(--text);
   font-size: 12px;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease;
 }
 .mention-picker > .mention-issue-context:hover:not(:disabled) {
-  background: var(--subtle);
+  background: var(--hover);
+  border-color: var(--hui-border-strong, var(--line));
+}
+.mention-picker > .mention-issue-context.is-unavailable {
+  border-color: color-mix(in srgb, var(--hui-warn, #b7791f) 24%, var(--hui-border, var(--line)));
+  background: color-mix(in srgb, var(--hui-warn, #b7791f) 6%, var(--hui-surface, var(--surface)));
+}
+.mention-picker > .mention-issue-context.is-unavailable:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--hui-warn, #b7791f) 10%, var(--hui-surface, var(--surface)));
 }
 .mention-issue-context > svg,
 .mention-issue-context > span {
@@ -52,12 +65,24 @@
 .mention-issue-context > svg {
   color: var(--muted);
 }
+.mention-issue-context.is-unavailable > svg:first-child,
+.mention-issue-context.is-unavailable > small {
+  color: var(--hui-warn, #b7791f);
+}
+.mention-issue-context.is-unavailable > small {
+  font-weight: 500;
+}
 .mention-issue-context > small {
   min-width: 0;
   flex: 1;
   overflow: hidden;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mention-picker > .mention-issue-context {
+    transition: none;
+  }
 }

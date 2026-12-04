@@ -4,6 +4,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
 	"agentflow/internal/knowledge"
+	"agentflow/internal/preview"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 	"context"
@@ -12,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -250,8 +252,18 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 					})
 					continue
 				}
-				e.updateRun(runID, func(current *domain.Run) { current.Status = "waiting" })
-				return
+				e.stateMu.Lock()
+				parked, err := e.repo.ParkRunForApproval(r)
+				e.stateMu.Unlock()
+				if err != nil {
+					log.Printf("park run %s for approval: %v", runID, err)
+					time.Sleep(80 * time.Millisecond)
+				}
+				if parked {
+					e.publish(runID)
+					return
+				}
+				continue
 			}
 			if hasFailed(wf, r) {
 				e.finishAtReason(runID, generation, "failed", pipelineFailedMessage, finishFailedNode)
@@ -395,11 +407,11 @@ func dockerImageBuildLabel(snap *domain.RunnerSandboxSpec) string {
 	return "沙箱镜像"
 }
 
-func dockerImageNeedsBuild(ctx context.Context, snap *domain.RunnerSandboxSpec) bool {
+func (e *Engine) dockerImageNeedsBuild(ctx context.Context, snap *domain.RunnerSandboxSpec) bool {
 	if snap == nil || snap.Dockerfile == nil || strings.TrimSpace(snap.Dockerfile.Content) == "" {
 		return true
 	}
-	return !runtime.DockerImageCached(ctx, *snap.Dockerfile)
+	return !e.sandboxes.DockerImageCached(ctx, *snap.Dockerfile)
 }
 
 func formatElapsedCN(d time.Duration) string {
@@ -419,7 +431,7 @@ func formatElapsedCN(d time.Duration) string {
 }
 
 func (e *Engine) bindDockerWorkspace(ctx context.Context, runID, nodeID string, snap *domain.RunnerSandboxSpec, sb *runEnvironment) error {
-	building := dockerImageNeedsBuild(ctx, snap)
+	building := e.dockerImageNeedsBuild(ctx, snap)
 	if building {
 		e.observe(runID, nodeID, domain.TelemetryEvent{
 			Category:   "sandbox",
@@ -774,9 +786,11 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	artifactContext := ""
 	if runnerFound && runner.SupportsReportedOutputs() {
 		var inputs []domain.RunnerInputFile
-		artifactContext, inputs = runnerArtifactInputs(wf, node, current, runner.SupportsArtifactTransfer())
+		var staleInputs []string
+		artifactContext, inputs, staleInputs = runnerArtifactInputs(wf, node, current, runner.SupportsArtifactTransfer())
 		reported = sb.beginReportedOutputs(node.ID, inputs)
 		reported.transfer = runner.SupportsArtifactTransfer()
+		reported.staleInputs = staleInputs
 		reported.openBlob = func(id string) (io.ReadCloser, error) {
 			_, body, err := e.repo.OpenArtifactBlob(ctx, runID, id)
 			return body, err
@@ -826,7 +840,12 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			return
 		}
 	}
+	var repositoryPreview *domain.RepositoryPreviewBuild
+	var localPreviewBuild *preview.RepositoryBuild
 	if domain.IsPreviewBuildNode(node.ID) {
+		repositoryPreview = current.RepositoryPreviewBuild(executionAttempt)
+	}
+	if domain.IsPreviewBuildNode(node.ID) && repositoryPreview == nil {
 		found, evidence := false, ""
 		if facts, ok := e.RunWorkspaceFacts(runID); reported != nil && ok {
 			found, evidence = facts.Frontend, facts.FrontendEvidence
@@ -851,6 +870,17 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				return
 			}
 			repositoryFallback = preparationErr.Error()
+		}
+	}
+	if repositoryPreview != nil && runnerID == "" && repositoryFallback == "" {
+		localPreviewBuild, err = preview.InspectRepositoryBuild(sb.Workspace(), repositoryPreview)
+		if errors.Is(err, preview.ErrNoFrontendRepositories) {
+			e.completeSkippedPreviewBuild(runID, node, executionGeneration, executionAttempt, current, err.Error())
+			return
+		}
+		if err != nil {
+			failNode(err, false)
+			return
 		}
 	}
 	// The environment is ready and this node's inputs are in place; parallel
@@ -986,6 +1016,11 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			break
 		}
 		effectiveNode.ArtifactOutputs = mergeArtifactContracts(agent.ArtifactOutputs, node.ArtifactOutputs)
+		if repositoryPreview != nil {
+			agent.Prompt = preview.RepositoryBuildPrompt(repositoryPreview)
+			effectiveNode.ExecutionScope = domain.ExecutionScopeRun
+			effectiveNode.ArtifactOutputs = mergeArtifactContracts(effectiveNode.ArtifactOutputs, []domain.ArtifactContract{repositoryPreview.Artifact()})
+		}
 		gates = gates[:0]
 		for _, gate := range agent.Verification {
 			gates = append(gates, verificationRun{gate: gate, onFailure: resolveGateOnFailure(gate.OnFailure, defaultFailure)})
@@ -1033,7 +1068,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			if !hadCatalog && artifactContext != "" {
 				prompt += "\n\n# Upstream artifacts\n\n" + artifactContext
 			}
-			prompt = appendArtifactContract(prompt, effectiveNode, current.RepositoryContexts())
+			if repositoryPreview == nil {
+				prompt = appendArtifactContract(prompt, effectiveNode, current.RepositoryContexts())
+			}
 			if feedback != "" && feedback != gateMissingRetryMarker {
 				template := agent.Loop.FeedbackPrompt
 				if template == "" {
@@ -1158,6 +1195,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			return result, runErr
 		}
 	}
+	if err == nil {
+		outputs, err = trackReplayedOutputs(outputs, current, effectiveNode)
+	}
 	if err != nil {
 		failNode(err, nodeRejects(node))
 		return
@@ -1188,6 +1228,10 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		output, err = runOnce(loopFeedback)
 		if e.dropLostCLISession(runID, node.ID, output, err) {
 			output, err = runOnce("")
+		}
+		if errors.Is(err, preview.ErrNoFrontendRepositories) {
+			e.completeSkippedPreviewBuild(runID, node, executionGeneration, executionAttempt, current, err.Error())
+			return
 		}
 		if err != nil && strings.Contains(err.Error(), "without a terminal result") {
 			e.observe(runID, node.ID, domain.TelemetryEvent{Category: "orchestration", Name: "agent.loop", Phase: "finish", Message: "执行器未返回 result，按工作区产物继续门禁，不再重跑 Agent", Attributes: map[string]any{"iteration": iteration}})
@@ -1267,13 +1311,23 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		if err == nil {
 			err = completeRepositoryFallback()
 		}
+		if err == nil && repositoryPreview != nil && runnerID == "" {
+			if localPreviewBuild == nil {
+				localPreviewBuild, err = preview.InspectRepositoryBuild(sb.Workspace(), repositoryPreview)
+			}
+			if errors.Is(err, preview.ErrNoFrontendRepositories) {
+				e.completeSkippedPreviewBuild(runID, node, executionGeneration, executionAttempt, current, err.Error())
+				return
+			}
+			if err == nil {
+				err = localPreviewBuild.PublishIndex()
+			}
+		}
 		if err == nil {
 			live, _ := e.repo.RunProgress(runID)
 			var recovered []string
-			if reported != nil {
-				recovered = reported.takeRecovered()
-			} else {
-				recovered = recoverMisplacedArtifacts(sb.Workspace(), live.Repository.LocalPath, effectiveNode)
+			if reported != nil || repositoryPreview == nil {
+				recovered = recoverNodeOutputs(outputs, sb.Workspace(), live.Repository.LocalPath, effectiveNode)
 			}
 			if len(recovered) > 0 {
 				e.observe(runID, node.ID, domain.TelemetryEvent{Category: "artifact", Name: "artifact.recovered", Phase: "progress", Message: "从错误写入位置收回交付物：" + strings.Join(recovered, "；")})
@@ -1376,7 +1430,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	}
 	e.attachLoopRetro(runID, node.ID, retroWorkspace, lastIteration, err, failedAction)
 	if err != nil {
-		frozen := e.freezeAvailableArtifacts(runID, effectiveNode, sb.Workspace(), reported, output)
+		frozen := e.freezeAvailableArtifacts(runID, effectiveNode, executionAttempt, executionGeneration, sb.Workspace(), outputs, output)
 		if ctx.Err() != nil || runtime.IsSandboxInterrupt(err) {
 			if ctx.Err() == nil {
 				e.requeueInterruptedNode(runID, node.ID, executionAttempt, executionGeneration)

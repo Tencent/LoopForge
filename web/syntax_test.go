@@ -2629,19 +2629,19 @@ func TestCodexStyleLeftMiniRailLayout(t *testing.T) {
 		t.Fatal("#platformRail must sit before .platform-sidebar in DOM")
 	}
 
-	// 2. 流程模板、运行记录和其他日常页面可以从左侧小栏直达。
-	for _, view := range []string{"collaboration", "observability", "issues", "approvals", "sops", "runs", "settings"} {
+	// 2. 日常页面从左侧小栏直达；流程模板、运行记录和定时任务只在设置导航里。
+	for _, view := range []string{"collaboration", "observability", "issues", "approvals", "settings"} {
 		needle := `data-view="` + view + `"`
 		sub := page[railIdx:sidebarIdx]
 		if !strings.Contains(sub, needle) {
 			t.Fatalf("#platformRail must contain %s nav button", needle)
 		}
 	}
-	if strings.Contains(page[railIdx:sidebarIdx], `data-view="aiSchedules"`) || !strings.Contains(page[sidebarIdx:], `data-view="aiSchedules"`) {
-		t.Fatal("scheduled tasks must remain reachable from the settings navigation")
-	}
-	if !strings.Contains(page[railIdx:sidebarIdx], `data-view="sops" data-nav-match="flow"`) {
-		t.Fatal("workflow designer must keep the workflow rail entry selected")
+	for _, view := range []string{"sops", "runs", "aiSchedules"} {
+		needle := `data-view="` + view + `"`
+		if strings.Contains(page[railIdx:sidebarIdx], needle) || !strings.Contains(page[sidebarIdx:], needle) {
+			t.Fatalf("%s must be reachable from the settings navigation only", needle)
+		}
 	}
 	// 图标栏第 2 位仍是统计；需求列表紧跟其后，两者都是日常工作入口。
 	railNav := page[railIdx:sidebarIdx]
