@@ -796,6 +796,7 @@ export default function QuickAccessWizard({
       editableProjects.map((project) => ({
         value: project.id,
         label: project.name,
+        asTyped: true,
         hint: project.key || project.id,
       })),
     [editableProjects],
@@ -877,15 +878,19 @@ export default function QuickAccessWizard({
           (n) => n.type === "agent",
         ).length;
         const scopeLabel = workflow.generic
-          ? chatT("平台默认模板", "Mẫu mặc định nền tảng")
+          ? chatT("平台默认模板", "Mẫu mặc định nền tảng", "Platform default template")
           : projectMode === "existing" &&
               workflow.projectId === currentProject?.id
-            ? chatT("本项目已有 LOOP（直接复用）", "LOOP hiện có của dự án (dùng lại trực tiếp)")
-            : chatT("共享 LOOP", "LOOP dùng chung");
+            ? chatT("本项目已有 LOOP（直接复用）", "LOOP hiện có của dự án (dùng lại trực tiếp)", "Existing project LOOP (reuse directly)")
+            : chatT("共享 LOOP", "LOOP dùng chung", "Shared LOOP");
         return {
           value: workflow.id,
-          label: workflow.name,
-          hint: chatT(`${stageCount} 个阶段 · ${scopeLabel}`, `${stageCount} giai đoạn · ${scopeLabel}`),
+          label: workflow.generic && workflow.id === DEFAULT_SOP_ID &&
+            ["通用后端交付 LOOP", "LOOP bàn giao backend chung"].includes(workflow.name)
+              ? chatT("通用后端交付 LOOP", "LOOP bàn giao backend chung", "General backend delivery LOOP")
+              : workflow.name,
+          asTyped: true,
+          hint: chatT(`${stageCount} 个阶段 · ${scopeLabel}`, `${stageCount} giai đoạn · ${scopeLabel}`, `${stageCount} ${stageCount === 1 ? "stage" : "stages"} · ${scopeLabel}`),
         };
       }),
     [availableWorkflows, currentProject, projectMode],
