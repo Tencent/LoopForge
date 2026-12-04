@@ -3106,11 +3106,6 @@ export default function App() {
         </div>
         {!chat.activeId && !chat.readOnly ? (
           <section className="home-starters" aria-label="可以这样开始">
-            <div className="home-section-heading">
-              <button className="quiet-button" type="button" onClick={() => setDialog({ type: "delivery-example" })}>
-                查看交付示例
-              </button>
-            </div>
             <div className="home-starter-grid">
               {homeStarters.map((starter, index) => (
                 <button
@@ -3201,7 +3196,6 @@ export default function App() {
               edit: dialog.fork ? "创建分支" : "编辑消息",
               settings: "设置",
               advanced: "高级设置",
-              "delivery-example": "查看交付示例",
             }[dialog.type]
           }
           onClose={closeDialog}
@@ -3303,16 +3297,6 @@ export default function App() {
                   <p className="end-label">没有匹配的会话</p>
                 ) : null}
               </div>
-            </>
-          ) : dialog.type === "delivery-example" ? (
-            <>
-              <p>以产品发布为例，把“准备下周发布”拆成可核对的步骤。</p>
-              <ol>
-                <li>说明发布内容、受众及上线日期。</li>
-                <li>让流程角色起草公告和发布计划，由负责人确认。</li>
-                <li>确认后输出发布清单，列明渠道、时间、责任人和回退步骤。</li>
-              </ol>
-              <p className="muted">示例仅供查看，无需配置执行器、仓库或执行机器。</p>
             </>
           ) : dialog.type === "delete" ? (
             <p>
