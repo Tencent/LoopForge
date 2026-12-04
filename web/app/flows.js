@@ -7,6 +7,13 @@ const PREVIEW_BUILD_AGENT_ID='af-preview-builder';
 const SOP_AUTO_SANDBOX=' ';
 function sopSandboxValue(wf){return wf?.autoSelectSandbox?SOP_AUTO_SANDBOX:wf?.sandboxProfileId||''}
 function sopAutoSandboxLabel(){return lfT('由 Agent 选择','Let Agent choose')}
+function sopSandboxLabel(sandbox){
+  const name=sandbox?.name||sandbox?.id||'';
+  if(sandbox?.id==='generic-docker'&&(name==='Docker 隔离沙箱'||name==='通用后端容器沙箱')){
+    return lfT(name,'Docker sandbox');
+  }
+  return name;
+}
 function sopSandboxPendingText(workflowID){
   return (state.data?.workflows||[]).some(wf=>wf.id===workflowID&&wf.autoSelectSandbox)
     ?lfT('正在选择沙箱…','Selecting sandbox…'):'';
@@ -1549,7 +1556,7 @@ function sopSandboxOptions(choices=sopSandboxChoices()){
   return [{id:SOP_AUTO_SANDBOX,name:sopAutoSandboxLabel()},...choices];
 }
 function sopSandboxOptionsHTML(options){
-  return options.map(s=>`<option value="${escapeHTML(s.id)}" data-i18n-skip>${escapeHTML(s.name||s.id)}${catalogForeign(s.projectId)?lfT(' · 共享',' · Shared'):''}</option>`).join('');
+  return options.map(s=>`<option value="${escapeHTML(s.id)}" data-i18n-skip>${escapeHTML(sopSandboxLabel(s))}${catalogForeign(s.projectId)?lfT(' · 共享',' · Shared'):''}</option>`).join('');
 }
 function defaultSOPSandbox(choices=sopSandboxChoices(),preferredId){
   return choices.find(s=>s.id===preferredId)||choices.find(s=>catalogOwned(s.projectId))||choices[0];
@@ -1610,7 +1617,15 @@ function openSOPWizard(){
   const fallback=(state.data.workflows||[]).find(w=>!catalogGeneric(w)&&w.status==='published');
   const choices=[...generic,...recommended,...(fallback&&!recommended.some(w=>w.id===fallback.id)?[fallback]:[])];
   state.sopTemplate=choices[0]?.id||'blank';
-  $('#sopTemplateChoices').innerHTML=choices.map((w,index)=>`<label class="template-choice ${index===0?'active':''}"><input type="radio" name="template" value="${escapeHTML(w.id)}" ${index===0?'checked':''}><span class="template-icon">${catalogGeneric(w)?'通':w.id.includes('issue')?'修':w.id.includes('requirement')?'需':'▤'}</span><div><b>${escapeHTML(w.name)}</b><p>${escapeHTML(w.description||'复制生产模板')}</p><small>${catalogGeneric(w)?'通用 · 所有项目可用 · ':''}推荐 · ${w.nodes?.length||0} 个节点</small></div></label>`).join('')+`<label class="template-choice ${choices.length?'':'active'}"><input type="radio" name="template" value="blank" ${choices.length?'':'checked'}><span class="template-icon blank">＋</span><div><b>从空白开始</b><p>仅适合需要完全自定义的流程</p><small>高级方式 · 0 个节点</small></div></label>`;
+  $('#sopTemplateChoices').innerHTML=choices.map((w,index)=>`<label class="template-choice ${index===0?'active':''}">
+    <input type="radio" name="template" value="${escapeHTML(w.id)}" ${index===0?'checked':''}>
+    <span class="template-icon">${catalogGeneric(w)?'通':w.id.includes('issue')?'修':w.id.includes('requirement')?'需':'▤'}</span>
+    <div>
+      <b data-i18n-data>${escapeHTML(w.name)}</b>
+      <p data-i18n-data>${escapeHTML(w.description||'复制生产模板')}</p>
+      <small>${catalogGeneric(w)?'通用 · 所有项目可用 · ':''}推荐 · ${w.nodes?.length||0} 个节点</small>
+    </div>
+  </label>`).join('')+`<label class="template-choice ${choices.length?'':'active'}"><input type="radio" name="template" value="blank" ${choices.length?'':'checked'}><span class="template-icon blank">＋</span><div><b>从空白开始</b><p>仅适合需要完全自定义的流程</p><small>高级方式 · 0 个节点</small></div></label>`;
   $('#sopTemplateChoices').querySelectorAll('input').forEach(input=>input.onchange=()=>{$$('#sopTemplateChoices .template-choice').forEach(x=>x.classList.toggle('active',x.contains(input)));state.sopTemplate=input.value;syncSOPSandboxSelection()});
   setSOPWizardStep(1);$('#sopCreateModal').classList.add('open');setTimeout(()=>f.elements.name.focus(),0)}
 function setSOPWizardStep(step){
@@ -1629,7 +1644,15 @@ function setSOPWizardStep(step){
   if(state.sopWizardStep!==3)return;
   const template=state.data.workflows.find(w=>w.id===state.sopTemplate);
   const sandbox=sopSandboxOptions().find(s=>s.id===f.elements.sandboxProfileId.value);
-  $('#sopCreateSummary').innerHTML=`<div><span>流程名称</span><b>${escapeHTML(f.elements.name.value)}</b></div><div><span>负责人</span><b>${escapeHTML(f.elements.owner.value||'暂未指定')}</b></div><div><span>创建方式</span><b>${template?`基于「${escapeHTML(template.name)}」`:'空白流程'}</b></div><div><span>${escapeHTML(lfT('运行沙箱','Run sandbox'))}</span><b>${escapeHTML(sandbox?.name||lfT('未选择','Not selected'))}</b></div><div><span>初始结构</span><b>${template?.nodes?.length||0} 个节点 · ${template?.edges?.length||0} 条依赖</b></div>`;
+  const source=template
+    ?lfT(`基于「${template.name}」`,`Based on “${window.lfTranslateExact?.(template.name)??template.name}”`)
+    :lfT('空白流程','Blank LOOP');
+  $('#sopCreateSummary').innerHTML=`
+    <div><span>流程名称</span><b data-i18n-skip>${escapeHTML(f.elements.name.value)}</b></div>
+    <div><span>负责人</span><b data-i18n-skip>${escapeHTML(f.elements.owner.value||lfT('暂未指定','Not specified'))}</b></div>
+    <div><span>创建方式</span><b data-i18n-skip>${escapeHTML(source)}</b></div>
+    <div><span>${lfT('运行沙箱','Run sandbox')}</span><b data-i18n-skip>${escapeHTML(sopSandboxLabel(sandbox)||lfT('未选择','Not selected'))}</b></div>
+    <div><span>初始结构</span><b>${template?.nodes?.length||0} 个节点 · ${template?.edges?.length||0} 条依赖</b></div>`;
 }
 async function createSOPFromWizard(e){
   e.preventDefault();

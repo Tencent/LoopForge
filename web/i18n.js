@@ -309,6 +309,7 @@
     return out;
   }
   window.lfTranslate = translate;
+  window.lfTranslateExact = translateExact;
 
   function skipped(el) {
     return !el || SKIP.has(el.tagName) || (el.closest && el.closest(SKIP_SEL));
