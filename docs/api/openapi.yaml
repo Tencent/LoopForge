@@ -3470,6 +3470,29 @@ paths:
                 $ref: "#/components/schemas/OpenObject"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /api/runners/{runnerId}/name:
+    parameters:
+      - {name: runnerId, in: path, required: true, schema: {type: string}}
+    put:
+      tags: [Runners]
+      operationId: setRunnerDisplayName
+      summary: Rename an execution machine owned by the signed-in user
+      description: The saved display name survives Runner registration and can be set while the machine is offline.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RunnerDisplayName"}
+      responses:
+        "200":
+          description: The saved display name
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RunnerDisplayName"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
   /api/runners/{runnerId}/workspace-root:
     parameters:
       - {name: runnerId, in: path, required: true, schema: {type: string}}
@@ -6550,6 +6573,15 @@ components:
           format: date-time
         revision:
           type: integer
+    RunnerDisplayName:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: Display name after removing leading and trailing whitespace. Control characters are rejected.
     RunnerWorkspaceRoot:
       type: object
       required: [path]
