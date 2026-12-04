@@ -88,6 +88,7 @@ function renderSopCatalog(lang,scope='generic'){
     nodes['#'+id]={innerHTML:''};
   const state={sopScope:scope,projectFilter:'project-a',data:{workflowMetrics:[],workflows:[]}};
   const context={state,window:{},result:'',
+    issueProjectWritable:()=>true, // Trusted editor fixture; viewer permissions are tested separately.
     $:id=>nodes[id]||null,scopedWorkflows:()=>Array.from({length:4},(_,id)=>({
       id:String(id),status:'published',owner:'A'
     })),liveRuns:()=>[],renderCatalogScopes:()=>{},
@@ -99,6 +100,7 @@ function renderSopCatalog(lang,scope='generic'){
     lfT:(zh,en,vi)=>lang==='vi'?(vi??en??zh):lang==='en'?en:zh
   };
   runInNewContext(take(sops,'function sopRunCounts(','function sopWaitingKpi(')+
+    take(sops,'function sopCatalogEmptyMessage(','function renderSOPCatalog(){')+
     take(sops,'function renderSOPCatalog(){','async function refreshWorkflowMetrics(')+
     '\nrenderSOPCatalog();',context);
   return {overview:nodes['#sopOverview'].innerHTML,stats:nodes['#sopStats'].innerHTML};

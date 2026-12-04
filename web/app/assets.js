@@ -568,10 +568,13 @@ function renderAssetForm(a){
   if(state.assetType==='skills'&&!creating){skillUploadButtons(readonly||!!assetSkillSource(a));bindAssetSourceActions(a)}
 }
 function fmtBytes(n){n=Number(n)||0;if(n<1024)return n+' B';if(n<1024*1024)return (n/1024).toFixed(1)+' KB';return (n/1024/1024).toFixed(1)+' MB'}
-function skillFileSummary(a){
-  const refs=a.fileRefs||[];
-  const total=refs.reduce((s,r)=>s+(r.size||0),0);
-  return `<span class="chip">${refs.length} 个文件 · ${fmtBytes(total)}</span>`;
+function skillFileSummaryText(skill){
+  const refs=skill.fileRefs||[];
+  const totalBytes=refs.reduce((total,file)=>total+(file.size||0),0);
+  return `${refs.length} 个文件 · ${fmtBytes(totalBytes)}`;
+}
+function skillFileSummary(skill){
+  return `<span class="chip">${skillFileSummaryText(skill)}</span>`;
 }
 function skillFileIcon(path){
   const ext=path.toLowerCase().split('.').pop()||'';
@@ -713,6 +716,7 @@ async function uploadSkillFiles(input){
   const finishOk=data=>{
     const i=(state.data.skills||[]).findIndex(x=>x.id===id);
     if(i>=0)state.data.skills[i]=data;else state.data.skills.push(data);
+    // Success summarizes the files persisted by the server, not the uploaded ZIP.
     const refs=data.fileRefs||[];
     const savedBytes=fmtBytes(refs.reduce((sum,file)=>sum+(file.size||0),0));
     const count=refs.length;

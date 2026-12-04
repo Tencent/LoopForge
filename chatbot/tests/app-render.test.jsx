@@ -947,6 +947,12 @@ describe("App", () => {
     const view = render(<App />);
 
     expect(screen.getByText("项目快速接入")).toBeInTheDocument();
+    // LoopForge intentionally retains the localized delivery example: opening
+    // this view-only dialog must never start an agent run or send a message.
+    await user.click(screen.getByRole("button", { name: "查看交付示例" }));
+    expect(screen.getByRole("dialog", { name: "查看交付示例" })).toHaveTextContent("无需配置执行器");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(chat.send).not.toHaveBeenCalled();
     const settings = screen.queryByLabelText("设置");
     if (settings) await user.click(settings);
     fireEvent.keyDown(document, { key: "k", ctrlKey: true });

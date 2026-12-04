@@ -8510,6 +8510,7 @@ Object.assign(window.LF_I18N_VI, {
 });
 // Literal Flow Designer and Observability labels added after the upstream sync.
 Object.assign(window.LF_I18N_VI, {
+  "此项目仅可查看": "Dự án này chỉ có quyền xem",
   "未保存的工作稿": "Bản nháp chưa lưu",
   "已发布内容": "Nội dung đã phát hành",
   "已保存草稿": "Bản nháp đã lưu",

@@ -4043,14 +4043,14 @@ Object.assign(window.LF_I18N_EN, {
   "聊聊你的想法，或交给我一件事": "Share an idea, or hand me something to do",
   "告诉我接下来想做点什么": "Tell me what you want to do next",
   "可以这样开始": "Ways to start",
-  "描述任务可获得文档草稿或交付流程建议。下方接入和环境检查按需选择。": "Describe a task to get a draft or a delivery LOOP. Setup and environment checks below are optional.",
-  "输入问题即可获得建议或草稿。要检查代码仓库与交付流程，先选择项目。": "Ask a question for a suggestion or a draft. Select a project to check repositories and delivery LOOPs.",
   "查看交付示例": "See a delivery example",
   "以产品发布为例，把“准备下周发布”拆成可核对的步骤。": "A product launch, for example: “prepare next week's release” split into steps you can check.",
   "说明发布内容、受众及上线日期。": "Describe what is shipping, who it is for, and the launch date.",
   "让流程角色起草公告和发布计划，由负责人确认。": "Have the LOOP roles draft the announcement and the launch plan, then have the owner confirm them.",
   "确认后输出发布清单，列明渠道、时间、责任人和回退步骤。": "After confirmation, produce a launch checklist with channels, timing, owners and a rollback path.",
   "示例仅供查看，无需配置执行器、仓库或执行机器。": "This example is just for reading. No executor, repository or runner is required.",
+  "描述任务可获得文档草稿或交付流程建议。下方接入和环境检查按需选择。": "Describe a task to get a draft or a delivery LOOP. Setup and environment checks below are optional.",
+  "输入问题即可获得建议或草稿。要检查代码仓库与交付流程，先选择项目。": "Ask a question for a suggestion or a draft. Select a project to check repositories and delivery LOOPs.",
   "项目快速接入": "Quick project setup",
   "打算首次派发时，按需准备项目、仓库和模型，并选择默认流程。": "When you first hand work off, set up the project, repository and model, and pick a default LOOP.",
   "新建或接入项目": "Create or connect a project",
@@ -4303,6 +4303,7 @@ Object.assign(window.LF_I18N_EN, {
 });
 // Literal Flow Designer and Observability labels added after the upstream sync.
 Object.assign(window.LF_I18N_EN, {
+  "此项目仅可查看": "Read-only access to this project",
   "未保存的工作稿": "Unsaved draft",
   "已发布内容": "Published content",
   "已保存草稿": "Saved draft",
