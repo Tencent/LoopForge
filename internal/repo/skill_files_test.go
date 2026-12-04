@@ -311,3 +311,100 @@ func TestReplaceSkillFileWhenCurrentConcurrentWriters(t *testing.T) {
 		t.Fatalf("unexpected manifest: %#v", refs)
 	}
 }
+
+// Every signed-user Skill mutation must enforce current membership inside the
+// repository transaction, even if an HTTP middleware check was previously OK.
+func TestSkillMutationsRecheckProjectWriterInTransaction(t *testing.T) {
+	for _, action := range []string{"delete-file", "multipart", "delete-skill", "metadata", "create-empty", "create-file"} {
+		for _, access := range []string{"revoked", "viewer"} {
+			t.Run(action+"/"+access, func(t *testing.T) {
+				s, err := OpenTest()
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(s.Close)
+				const ownerID, writerID int64 = 813501, 813502
+				const projectID, skillID = "repo-acl-project", "repo-acl-skill"
+				if err := s.PutProject(domain.Project{
+					ID: projectID, Name: "Skill ACL transaction", OwnerID: ownerID,
+					Members: []domain.ProjectMember{{UserID: writerID, Role: domain.ProjectRoleMember}},
+				}); err != nil {
+					t.Fatal(err)
+				}
+				original := []byte("original file")
+				if err := s.PutSkillSnapshot(domain.SkillDefinition{
+					ID: skillID, ProjectID: projectID, Name: "Original",
+				}, []SkillFileInput{{Path: "SKILL.md", Content: original}}, true); err != nil {
+					t.Fatal(err)
+				}
+				before, ok := s.Skill(skillID)
+				if !ok {
+					t.Fatal("missing Skill")
+				}
+				project, ok := s.Project(projectID)
+				if !ok || !project.HasWritableMember(writerID) {
+					t.Fatal("test writer should initially be authorized")
+				}
+				project.Members = []domain.ProjectMember{}
+				if access == "viewer" {
+					project.Members = []domain.ProjectMember{{UserID: writerID, Role: domain.ProjectRoleViewer}}
+				}
+				if err := s.PutProject(project); err != nil {
+					t.Fatal(err)
+				}
+				after, ok := s.Project(projectID)
+				if !ok || after.HasWritableMember(writerID) {
+					t.Fatal("test writer still has write access")
+				}
+				attempt := func(userID int64) error {
+					switch action {
+					case "delete-file":
+						return s.DeleteSkillFileWhenCurrentForUser(before, "SKILL.md", userID)
+					case "multipart":
+						return s.PutSkillFilesWhenCurrentForUser(before, []SkillFileInput{{Path: "SKILL.md", Content: []byte("replacement")}}, userID)
+					case "delete-skill":
+						return s.DeleteSkillWhenCurrentForUser(before, userID)
+					case "metadata":
+						next := before
+						next.Name = "Changed"
+						return s.UpdateSkillMetadataForUser(before, next, userID)
+					case "create-empty":
+						return s.CreateSkillForUser(domain.SkillDefinition{
+							ID: skillID + "-new", ProjectID: projectID, Name: "New",
+						}, userID)
+					case "create-file":
+						return s.CreateSkillForUser(domain.SkillDefinition{
+							ID: skillID + "-new", ProjectID: projectID, Name: "New", Content: "# new",
+						}, userID)
+					}
+					t.Fatalf("unexpected action %q", action)
+					return nil
+				}
+				if err := attempt(writerID); !errors.Is(err, ErrSkillFileAccessDenied) {
+					t.Fatalf("non-writer %s %s = %v, want ErrSkillFileAccessDenied", access, action, err)
+				}
+				skill, ok := s.Skill(skillID)
+				if !ok || skill.Name != "Original" {
+					t.Fatal("denied mutation changed or removed Skill")
+				}
+				if content, ok := s.SkillFileContent(skillID, "SKILL.md"); !ok || string(content) != string(original) {
+					t.Fatalf("denied mutation changed SKILL.md: exists=%v content=%q", ok, content)
+				}
+				if _, ok := s.Skill(skillID + "-new"); ok {
+					t.Fatal("denied mutation created a new Skill")
+				}
+				if err := attempt(ownerID); err != nil {
+					t.Fatalf("owner %s unexpectedly denied: %v", action, err)
+				}
+				if action == "create-empty" || action == "create-file" {
+					if _, ok := s.Skill(skillID + "-new"); !ok {
+						t.Fatal("owner failed to create new Skill")
+					}
+					if err := attempt(ownerID); !errors.Is(err, ErrSkillExists) {
+						t.Fatalf("duplicate owner create = %v, want ErrSkillExists", err)
+					}
+				}
+			})
+		}
+	}
+}

@@ -213,16 +213,25 @@ func (r *CatalogRepo) PutSkill(v domain.SkillDefinition) error {
 }
 
 func (r *CatalogRepo) DeleteSkill(id string) error {
-	return r.deleteSkill(id, nil)
+	return r.deleteSkill(id, nil, nil)
 }
 
 // DeleteSkillWhenCurrent removes only the exact revision approved for deletion.
 func (r *CatalogRepo) DeleteSkillWhenCurrent(expected domain.SkillDefinition) error {
-	return r.deleteSkill(expected.ID, &expected)
+	return r.deleteSkill(expected.ID, &expected, nil)
 }
 
-func (r *CatalogRepo) deleteSkill(id string, expected *domain.SkillDefinition) error {
+// DeleteSkillWhenCurrentForUser also rechecks membership under the project
+// row lock before deleting the Skill and all its files.
+func (r *CatalogRepo) DeleteSkillWhenCurrentForUser(expected domain.SkillDefinition, userID int64) error {
+	return r.deleteSkill(expected.ID, &expected, &userID)
+}
+
+func (r *CatalogRepo) deleteSkill(id string, expected *domain.SkillDefinition, writerID *int64) error {
 	return r.DB.Transaction(func(tx *gorm.DB) error {
+		if err := r.requireSkillWriterInTx(tx, expected, writerID); err != nil {
+			return err
+		}
 		current, err := r.lockedSkill(tx, id)
 		if err != nil {
 			return err

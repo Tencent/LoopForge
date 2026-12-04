@@ -861,7 +861,19 @@ func (h *catalogHandlers) skills(c *gin.Context) {
 			expected = item
 			return item.Shared, ok
 		}, func(id string) []string { return h.agentNamesReferencing("skill", id) }, "角色", func(_ string) error {
-			err := h.repo.DeleteSkillWhenCurrent(expected)
+			var err error
+			if authRequired() && !h.isPlatformAdmin(c.Request) {
+				if user, ok := h.requestUser(c.Request, true); ok {
+					err = h.repo.DeleteSkillWhenCurrentForUser(expected, user.ID)
+				} else {
+					err = h.repo.DeleteSkillWhenCurrent(expected)
+				}
+			} else {
+				err = h.repo.DeleteSkillWhenCurrent(expected)
+			}
+			if errors.Is(err, repo.ErrSkillFileAccessDenied) {
+				return HTTPError{Status: http.StatusForbidden, Message: "只有项目成员、项目 Owner 或平台管理员可以修改该项目的内容"}
+			}
 			if errors.Is(err, repo.ErrSkillChanged) {
 				return HTTPError{Status: http.StatusConflict, Message: err.Error()}
 			}
@@ -903,7 +915,20 @@ func (h *catalogHandlers) skills(c *gin.Context) {
 					c.JSON(http.StatusConflict, gin.H{"error": "来自 SkillHub 的技能只读，名称和描述随版本更新，不能直接修改"})
 					return
 				}
-				err := h.repo.UpdateSkillMetadata(existing, v)
+				var err error
+				if authRequired() && !h.isPlatformAdmin(c.Request) {
+					if user, ok := h.requestUser(c.Request, true); ok {
+						err = h.repo.UpdateSkillMetadataForUser(existing, v, user.ID)
+					} else {
+						err = h.repo.UpdateSkillMetadata(existing, v)
+					}
+				} else {
+					err = h.repo.UpdateSkillMetadata(existing, v)
+				}
+				if errors.Is(err, repo.ErrSkillFileAccessDenied) {
+					c.JSON(http.StatusForbidden, gin.H{"error": "只有项目成员、项目 Owner 或平台管理员可以修改该项目的内容"})
+					return
+				}
 				if errors.Is(err, repo.ErrSkillChanged) {
 					c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 					return
@@ -915,7 +940,20 @@ func (h *catalogHandlers) skills(c *gin.Context) {
 			v.Attribution = nil
 			v.Files = nil
 			v.Source = nil
-			err := h.repo.CreateSkill(v)
+			var err error
+			if authRequired() && !h.isPlatformAdmin(c.Request) {
+				if user, ok := h.requestUser(c.Request, true); ok {
+					err = h.repo.CreateSkillForUser(v, user.ID)
+				} else {
+					err = h.repo.CreateSkill(v)
+				}
+			} else {
+				err = h.repo.CreateSkill(v)
+			}
+			if errors.Is(err, repo.ErrSkillFileAccessDenied) {
+				c.JSON(http.StatusForbidden, gin.H{"error": "只有项目成员、项目 Owner 或平台管理员可以修改该项目的内容"})
+				return
+			}
 			if errors.Is(err, repo.ErrSkillExists) {
 				c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 				return
