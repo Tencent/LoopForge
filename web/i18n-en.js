@@ -4442,7 +4442,7 @@ Object.assign(window.LF_I18N_EN, {
   "需要拍板": "Your call",
   "选择或新建 LOOP": "Select or create a LOOP",
   "复制到本项目并编辑": "Copy to this project and edit",
-  "搜索 SkillHub 技能，如 pdf、代码评审、周报…": "Search SkillHub skills, such as pdf, code review, weekly report…",
+  "搜索 SkillHub 技能，如 pdf、代码评审、周报…": "Search SkillHub skills, e.g. pdf, code review, weekly report…",
   "全部分类": "All categories",
   "按下载量": "Most downloaded",
   "按综合评分": "Highest rated",
@@ -4533,7 +4533,7 @@ Object.assign(window.LF_I18N_EN, {
   "图片无法加载": "Image failed to load",
   "松开即可上传图片或文件": "Drop to upload an image or file",
   "LoopForge · 聊天操作确认": "LoopForge · Confirm a chat action",
-  "确认 Bot 将要执行的操作": "Confirm what the bot is about to do",
+  "确认 Bot 将要执行的操作": "Confirm the action the Bot will execute",
   "正在检查登录状态…": "Checking whether you're signed in…",
   "LoopForge · 聊天身份关联": "LoopForge · Link your chat identity",
   "关联你的平台账号": "Link your platform account",
@@ -4851,10 +4851,10 @@ Object.assign(window.LF_I18N_EN, {
   "已放弃未保存的修改": "Unsaved changes discarded",
   "项目名称不能为空": "Project name is required",
   "项目标识不能为空": "Project identifier is required",
-  "项目 Key 不能为空": "Project key is required",
+  "项目 Key 不能为空": "Project key cannot be empty",
   "项目不存在或无权访问": "The project doesn't exist or you can't open it",
   "请选择有效的默认 LOOP": "Select a valid default LOOP",
-  "已进入项目排队，获得名额后自动启动": "Queued for this project. It starts when a slot is free.",
+  "已进入项目排队，获得名额后自动启动": "Queued in project; starts when a slot is available",
   "待选路": "Waiting for a route",
   "已选中（默认）": "Selected (default)",
   "已选中": "Selected",
@@ -4937,4 +4937,17 @@ Object.assign(window.LF_I18N_EN, {
   "仓库分支": "Repository branches",
   "技能分类": "Skill categories",
   "技能排序": "Sort Skills"
+});
+
+// Exact, contextual Runner and Claude labels; do not restore generic user-name keys.
+Object.assign(window.LF_I18N_EN, {
+  "重命名执行机器": "Rename execution machine",
+  "执行机器名称须为 1 到 120 个字符，且不能包含控制字符": "Use 1 to 120 characters without control characters",
+  "执行机器名称已更新": "Execution machine renamed",
+  "Claude Code 凭证": "Claude Code credential",
+  "密钥或令牌": "Key or token",
+  "请输入 API Key 或 Token": "Enter an API key or token",
+  "请输入有效的 Bearer Token": "Enter a valid Bearer token.",
+  "从模型服务商获取 API Key 或 Bearer Token": "Get an API Key or Bearer Token from the model provider",
+  "选择服务要求的认证方式，填入凭证和对应的 Base URL": "Choose the authentication method required by the service and enter its credential and Base URL"
 });

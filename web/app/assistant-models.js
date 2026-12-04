@@ -217,7 +217,7 @@
       executor.setAttribute('data-i18n-skip', '');
       models.setAttribute('data-i18n-skip', '');
       executor.replaceChildren(...engines.map(item => {
-        const option = new Option(item.unavailable ? lfT(`${item.name}（未配置）`, `${item.name} (not configured)`) : item.name, item.id);
+        const option = new Option(item.unavailable ? lfT(`${item.name}（未配置）`, `${item.name} (not configured)`, `${item.name} (chưa cấu hình)`) : item.name, item.id);
         // hui-select copies this per option when it paints the popup.
         option.setAttribute('data-i18n-skip', '');
         option.disabled = item.unavailable || !item.models.length;

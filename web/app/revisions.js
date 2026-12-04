@@ -18,7 +18,11 @@ function revisionPayload(rev){
 async function openRevisionHistory(kind,id,name){
   if(!id)return toast('先保存再看历史');
   state.revisionKind=kind;state.revisionEntity=id;state.revisionSelected=null;
-  const title=$('#revisionTitle');title.setAttribute?.('data-i18n-skip','');title.textContent=lfT(`${name||id} 的版本历史`,`Version history for ${name||id}`,`Lịch sử phiên bản: ${name||id}`);
+  const title=$('#revisionTitle');
+  title.setAttribute('data-i18n-skip',''); // Contains a user-defined role/LOOP name.
+  title.textContent=typeof window.lfT==='function'
+    ?window.lfT(`${name||id} 的版本历史`,`Version history for ${name||id}`,`Lịch sử phiên bản: ${name||id}`)
+    :revisionCopy(`${name||id} 的版本历史`,`Lịch sử phiên bản: ${name||id}`);
   const items=await api(kind==='workflow'?`/api/workflows/${encodeURIComponent(id)}/revisions`:`/api/agents/${encodeURIComponent(id)}/revisions`);
   state.revisionItems=items||[];
   $('#revisionList').innerHTML=items.length?items.map(r=>{

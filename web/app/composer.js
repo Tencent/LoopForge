@@ -20,16 +20,16 @@ function setReqPreview(show){
   preview.hidden=!show;
   $('#chatInput').hidden=show;
   $('#reqPreviewToggle').setAttribute('aria-pressed',String(show));
-  if(show)preview.innerHTML=renderRequirementMarkdown(reqDescription())||('<p class="req-preview-empty">' + escapeHTML(lfT("暂无文字描述", "No text description", "Chưa có mô tả bằng văn bản")) + '</p>');
+  if(show)preview.innerHTML=renderRequirementMarkdown(reqDescription())||('<p class="req-preview-empty">' + escapeHTML(lfT('暂无文字描述','Nothing to preview yet','Chưa có mô tả bằng văn bản')) + '</p>');
   else preview.replaceChildren();
 }
 function renderReqImages(){
   const list=$('#reqImages');
   list.hidden=!reqImages.length;
   list.innerHTML=reqImages.map(({file,url},index)=>{
-    const label=file.name||(typeof lfT==='function'?lfT('图片','Image'):'图片');
+    const label=file.name||(typeof lfT==='function'?lfT('图片','Image','Ảnh'):'图片');
     const name=escapeHTML(label);
-    const remove=escapeHTML(typeof lfT==='function'?lfT(`移除图片 ${file.name||'图片'}`,`Remove image ${file.name||'Image'}`):`移除图片 ${file.name||'图片'}`);
+    const remove=escapeHTML(typeof lfT==='function'?lfT(`移除图片 ${file.name||'图片'}`,`Remove image ${file.name||'Image'}`,`Xóa ảnh ${file.name||'Ảnh'}`):`移除图片 ${file.name||'图片'}`);
     return `<li><img src="${escapeHTML(url)}" alt="${name}"><button type="button" data-remove-req-image="${index}" aria-label="${remove}" data-i18n-skip-attrs="aria-label">${reqIcon('close',12)}</button></li>`;
   }).join('');
   const buttons=list.querySelectorAll('[data-remove-req-image]');

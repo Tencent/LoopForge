@@ -199,8 +199,28 @@ test('a viewer of the current project can read a LOOP but cannot edit or save it
   assert.equal(run('flowReadOnly()'), false);
 });
 
+test('repository-scope routing confirmation renders dynamic branch counts in ZH EN VI without changing routes', async () => {
+  const wf = graph();
+  wf.nodes[0].defaultTarget = 'b';
+  wf.edges[0].condition = { type: 'route', values: ['分支'] };
+  const { ctx, run } = withWorkflow(wf);
+  for (const [lang, expected] of [
+    ['zh', '仓库级脚本不能按路由标签或 JSON 产物选路，切换后会清除该节点的1 条分支条件和默认分支。'],
+    ['en', "Repository scripts can't route on labels or JSON artifacts. Switching clears 1 branch condition and the default route."],
+    ['vi', 'Tập lệnh theo từng repo không thể định tuyến bằng nhãn hoặc sản phẩm JSON. Khi chuyển sẽ xóa 1 điều kiện nhánh và nhánh mặc định của bước này.'],
+  ]) {
+    ctx.lfT = (zh, en, vi) => lang === 'vi' ? vi ?? en ?? zh : lang === 'en' ? en : zh;
+    let dialog;
+    ctx.afConfirm = (options) => { dialog = options; return Promise.resolve(false); };
+    assert.equal(await run('confirmRepositoryScopeSwitch(state.workflow.nodes[0], state.workflow.edges.filter(e => e.condition))'), false);
+    assert.equal(dialog.message, expected);
+    assert.equal(ctx.state.workflow.nodes[0].defaultTarget, 'b');
+    assert.equal(ctx.state.workflow.edges[0].condition.values[0], '分支');
+  }
+});
+
 test('viewer read-only explanation retains ZH EN VI and denies workflow edits', () => {
-  const { ctx, run } = withWorkflow({ ...graph(), status: 'draft' });
+  const { ctx, run } = withWorkflow({ ...graph(), projectId: 'p1', status: 'draft' });
   ctx.state.authRequired = true;
   ctx.state.currentUser = { id: 11 };
   ctx.state.data.projects = [{ id: 'p1', ownerId: 10, members: [{ userId: 11, role: 'viewer' }] }];

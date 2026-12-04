@@ -117,7 +117,7 @@ function renderIssueAssigneeFilter(projectIssues=[]){
       const key=String(uid);
       if(userMap.has(key))return;
       const u=userById(uid);
-      userMap.set(key, u?userDisplay(u):window.lfLang?.()==='vi'?`Người dùng ${key}`:`用户 ${key}`);
+      userMap.set(key, u?userDisplay(u):lfT(`用户 ${key}`,`User ${key}`,`Người dùng ${key}`));
     });
   });
   const owns=(i,id)=>String(i.assigneeUserId)===id||String(i.assigneeId)===id||(i.sopBindings||[]).some(b=>String(b.assigneeUserId)===id);

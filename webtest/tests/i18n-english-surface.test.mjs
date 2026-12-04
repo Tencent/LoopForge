@@ -119,7 +119,7 @@ const optionTexts = (document, selector) => [...document.querySelectorAll(`${sel
 test('the approval page keeps LOOP and repository names apart in English mode', async () => {
   const page = await approvalPage(approvalDraft(), 'en');
   const { document } = page;
-  assert.deepEqual(optionTexts(document, 'select.wf'), [['', 'Project default LOOP (Source default)'], ['w-zh', '分支'], ['w-en', 'Branch']]);
+  assert.deepEqual(optionTexts(document, 'select.wf'), [['', 'Project default LOOP (source default)'], ['w-zh', '分支'], ['w-en', 'Branch']]);
   assert.deepEqual(optionTexts(document, 'select.repo'), [['', 'Project default repository (分支)'], ['r-zh', '分支'], ['r-en', 'Branch']]);
   assert.equal(document.querySelector('ol li').textContent, 'Save requirement: 分支（仓库：分支）（LOOP：分支）');
   assert.deepEqual(leftover(document), [], 'bot-approve: pending');
@@ -181,12 +181,29 @@ test('every option that lists a name someone typed keeps it as typed', async () 
   assert.deepEqual(unmarked, []);
 });
 
-test('generic single words are not dictionary entries, so a name made of one stays as typed', async () => {
-  // A LOOP, runner, model or rule named like a caption must keep its name in every picker and filter.
-  const window = await englishWindow();
-  for (const word of ['分支', '分类', '排序', '改名', '整理', '条件', '站点', '流水线', '渠道', '返回', '飞书', '钉钉', '企业微信', '单聊', '角色名']) {
-    assert.equal(window.lfTranslate(word), word, word);
-  }
+test('generic one-word LOOP names remain raw in the actual run picker even when UI captions translate', async (t) => {
+  // Some words also name real UI captions (Branch, Category, Rename). The
+  // display boundary, not a global dictionary ban, protects arbitrary names.
+  const words = ['分支', '分类', '排序', '改名', '整理', '条件', '站点', '流水线', '渠道', '返回', '飞书', '钉钉', '企业微信', '单聊', '角色名'];
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.evaluate(`(() => {
+    const names = ${JSON.stringify(words)};
+    state.data.workflows=names.map((name,i)=>({id:'w-'+i,projectId:state.projectFilter,name,enabled:true,status:'published',nodes:[{id:'n',type:'agent'}]}));
+    runnableWorkflowOptions=()=>state.data.workflows;
+    openRunModal('w-0');
+  })()`);
+  await settle(2);
+  const markup=app.document.querySelector('#runWorkflowChoice').innerHTML;
+  const window=await englishWindow();
+  const select=window.document.createElement('select');
+  select.innerHTML=markup;
+  window.document.body.append(select);
+  await new Promise((resolve)=>setTimeout(resolve,20));
+  assert.deepEqual([...select.options].map(o=>o.textContent),words);
+  assert.ok([...select.options].every(o=>o.hasAttribute('data-i18n-skip')), 'every opaque LOOP name is protected from UI translation');
+  assert.equal(window.lfTranslate('仓库分支'),'Repository branches','contextual platform captions still translate independently');
+  assert.equal(window.lfTranslate('分支'),'分支','generic names stay untouched even outside the picker');
   window.close();
 });
 
@@ -214,7 +231,7 @@ test('notification Bot options take the chat type and state from the data', asyn
   const en = await loadApp({ lang: 'en' });
   t.after(en.close);
   assert.deepEqual(JSON.parse(en.evaluate(`JSON.stringify(${bots}.map(b=>notificationBotLabel(b,true)))`)), [
-    '值班 Bot · Group: 研发值班（停用）', 'A · 群聊：B · Direct: Alice', '旧 Bot · No chat linked (disabled)',
+    '值班 Bot · Group chat: 研发值班（停用）', 'A · 群聊：B · Direct chat: Alice', '旧 Bot · No chat linked (disabled)',
   ]);
   const zh = await loadApp({ lang: 'zh' });
   t.after(zh.close);
@@ -413,13 +430,13 @@ test('English mode translates the copy that used to survive as mixed Chinese', a
   const window = await englishWindow();
   const samples = [
     ['选择或新建 LOOP', 'Select or create a LOOP'],
-    ['搜索 SkillHub 技能，如 pdf、代码评审、周报…', 'Search SkillHub skills, such as pdf, code review, weekly report…'],
-    ['确认 Bot 将要执行的操作', 'Confirm what the bot is about to do'],
+    ['搜索 SkillHub 技能，如 pdf、代码评审、周报…', 'Search SkillHub skills, e.g. pdf, code review, weekly report…'],
+    ['确认 Bot 将要执行的操作', 'Confirm the action the Bot will execute'],
     ['创建后立即启动这个 LOOP', 'Start this LOOP right after creating it'],
     ['松开即可上传图片或文件', 'Drop to upload an image or file'],
     ['图片无法加载', 'Image failed to load'],
-    ['项目 Key 不能为空', 'Project key is required'],
-    ['已进入项目排队，获得名额后自动启动', 'Queued for this project. It starts when a slot is free.'],
+    ['项目 Key 不能为空', 'Project key cannot be empty'],
+    ['已进入项目排队，获得名额后自动启动', 'Queued in project; starts when a slot is available'],
     ['＋ 需求名称', '+ Requirement name'],
   ];
   for (const [zh, en] of samples) assert.equal(window.lfTranslate(zh), en, zh);

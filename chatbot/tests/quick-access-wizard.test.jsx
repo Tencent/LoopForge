@@ -25,7 +25,7 @@ const { project, user, apiMock, writeMock, mockState } = vi.hoisted(() => {
   if (path === "/api/users/1/git-http-credentials") return mockState.httpCredentials;
   if (path === "/api/git-http-hosts") return mockState.httpAuthorizations;
   if (path === "/api/workflows")
-    return [
+    return mockState.workflows || [
       {
         id: "generic-backend-delivery",
         name: "通用后端交付 LOOP",
@@ -37,7 +37,7 @@ const { project, user, apiMock, writeMock, mockState } = vi.hoisted(() => {
   if (path.includes("/agents")) return [];
   return [];
   });
-  const mockState = { failClone: false, unconfigured: false, sshKeys: null, httpCredentials: [], httpAuthorizations: [], savedCredentials: {}, gitVerification: null };
+  const mockState = { failClone: false, unconfigured: false, sshKeys: null, httpCredentials: [], httpAuthorizations: [], savedCredentials: {}, gitVerification: null, workflows: null };
   const writeMock = vi.fn(async (path, body) => {
     if (path === "/api/users/1/git-token/verify") return mockState.gitVerification;
     if (path === "/api/projects") return { ...project, ...body };
@@ -70,6 +70,45 @@ describe("QuickAccessWizard", () => {
     expect(sharedModelNames(["glm-5.1", "deepseek-v4.1-flash"])).toBe("glm-5.1、Deepseek-V4.1-Flash");
     expect(sharedModelNames([], "deepseek-v4.1-flash")).toBe("Deepseek-V4.1-Flash");
     expect(sharedModelNames(undefined)).toBe("");
+  });
+
+  test.each([
+    ["vi", "通用后端交付 LOOP", "LOOP bàn giao backend chung", "1 giai đoạn · Mẫu mặc định nền tảng"],
+    ["en", "LOOP bàn giao backend chung", "General backend delivery LOOP", "1 stage · Platform default template"],
+    ["zh", "LOOP bàn giao backend chung", "通用后端交付 LOOP", "1 个阶段 · 平台默认模板"],
+  ])("LOOP picker in %s localizes only canonical product names and fixed hints", async (lang, sourceName, builtin, hint) => {
+    localStorage.setItem("loopforge.lang", lang);
+    mockState.workflows = [
+      { id: "generic-backend-delivery", name: sourceName, generic: true,
+        nodes: [{ id: "build", name: "实现", type: "agent" }] },
+      { id: "workflow-custom", name: "保存", projectId: "p1", generic: false,
+        nodes: [{ id: "custom", name: "用户节点", type: "agent" }] },
+    ];
+    const userAction = userEvent.setup();
+    const view = render(<QuickAccessWizard
+      open user={user} projects={[project]} projectId="p1" sponsoredModel="m1"
+      onClose={vi.fn()} onCompleted={vi.fn()} onOpenView={vi.fn()}
+    />);
+    try {
+      await screen.findByRole("dialog");
+      await userAction.click(screen.getByRole("button", { name: /下一步|Bước tiếp theo|Next/ }));
+      await userAction.click(screen.getByRole("button", { name: /下一步|Bước tiếp theo|Next/ }));
+      const picker = screen.getByRole("combobox", { name: /默认交付 LOOP|LOOP bàn giao mặc định/ });
+      await userAction.click(picker);
+      await waitFor(() => expect([...screen.getAllByRole("option")]
+        .some((row) => row.querySelector(".qa-select-option-label")?.textContent === "保存")).toBe(true));
+      const rows = screen.getAllByRole("option");
+      const labels = rows.map((row) => row.querySelector(".qa-select-option-label")?.textContent);
+      expect(labels).toContain(builtin);
+      expect(labels).toContain("保存");
+      const canonical = rows.find((row) => row.querySelector(".qa-select-option-label")?.textContent === builtin);
+      const custom = rows.find((row) => row.querySelector(".qa-select-option-label")?.textContent === "保存");
+      expect(canonical.querySelector(".qa-select-option-hint")).toHaveTextContent(hint);
+      expect(custom.querySelector(".qa-select-option-label").hasAttribute("data-i18n-skip")).toBe(true);
+    } finally {
+      view.unmount();
+      mockState.workflows = null;
+    }
   });
 
   test("parses supported repository addresses", () => {

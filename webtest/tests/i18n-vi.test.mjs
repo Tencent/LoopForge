@@ -1298,3 +1298,25 @@ test('Vietnamese translates counted model/task nouns and generic item counts', (
   const { window } = fixture('vi');
   for (const [source, expected] of [ ['共 7 个自定义模型', '7 mô hình tùy chỉnh'], ['共 7 个模型', '7 mô hình'], ['7 个任务', '7 tác vụ'], ['每 3 次', 'Mỗi 3 lần chạy'], ['共 7 项', '7 mục'] ]) assert.equal(window.lfTranslate(source), expected, source);
 });
+
+test('Runner rename and Claude credential static labels have safe EN/VI translations', () => {
+  const { window } = fixture('vi');
+  const pairs = [
+    ['重命名执行机器', 'Rename execution machine', 'Đổi tên máy thực thi'],
+    ['执行机器名称须为 1 到 120 个字符，且不能包含控制字符', 'Use 1 to 120 characters without control characters', 'Tên máy thực thi phải có từ 1 đến 120 ký tự và không chứa ký tự điều khiển.'],
+    ['执行机器名称已更新', 'Execution machine renamed', 'Đã đổi tên máy thực thi.'],
+    ['Claude Code 凭证', 'Claude Code credential', 'Thông tin xác thực Claude Code'],
+    ['密钥或令牌', 'Key or token', 'Khóa hoặc token'],
+    ['请输入 API Key 或 Token', 'Enter an API key or token', 'Nhập API Key hoặc token'],
+    ['请输入有效的 Bearer Token', 'Enter a valid Bearer token.', 'Vui lòng nhập Bearer Token hợp lệ.'],
+    ['从模型服务商获取 API Key 或 Bearer Token', 'Get an API Key or Bearer Token from the model provider', 'Lấy API Key hoặc Bearer Token từ nhà cung cấp mô hình'],
+    ['选择服务要求的认证方式，填入凭证和对应的 Base URL', 'Choose the authentication method required by the service and enter its credential and Base URL', 'Chọn phương thức xác thực mà dịch vụ yêu cầu, rồi nhập thông tin xác thực cùng Base URL tương ứng'],
+  ];
+  for (const [source, en, vi] of pairs) {
+    assert.equal(window.LF_I18N_EN[source], en, source + ' EN');
+    assert.equal(window.LF_I18N_VI[source], vi, source + ' VI');
+  }
+  for (const generic of ['单聊', '改名', '分支', '分类', '排序', '流水线', '角色名', '返回']) {
+    assert.equal(Object.hasOwn(window.LF_I18N_EN, generic), false, 'do not translate user-defined names: ' + generic);
+  }
+});

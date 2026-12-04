@@ -18,7 +18,7 @@ function openRunModal(workflowId,{dependenciesOnly=false,projectId=state.project
   select.disabled=dependenciesOnly;
   const project=(state.data?.projects||[]).find(p=>p.id===projectId);
   const repository=$('#runRepositoryChoice');
-  repository.innerHTML=`<option value="">${lfT('使用任务工作区','Use task workspace')}</option>`+(state.data?.repositories||[]).filter(r=>r.projectId===projectId).map(r=>`<option value="${escapeHTML(r.id)}" data-i18n-skip>${escapeHTML(r.name||r.id)}</option>`).join('');
+  repository.innerHTML=`<option value="">${lfT('使用任务工作区','Use task workspace','Dùng không gian làm việc của tác vụ')}</option>`+(state.data?.repositories||[]).filter(r=>r.projectId===projectId).map(r=>`<option value="${escapeHTML(r.id)}" data-i18n-skip>${escapeHTML(r.name||r.id)}</option>`).join('');
   repository.value=repositoryId??project?.defaultRepositoryId??'';
   if(!repository.value)repository.value='';
   $('#runModalTitle').textContent=dependenciesOnly?lfT('运行依赖','Run dependencies'):lfT('发起流程运行','Start a workflow run');

@@ -1429,16 +1429,16 @@ function flowRouteOptionAllowed(n,type){
   return true;
 }
 function clearedRoutingSummary(n,conditioned){
-  const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
+  const t=(zh,en,vi)=>typeof lfT==='function'?lfT(zh,en,vi):zh;
   const parts=[];
-  if(conditioned.length)parts.push(t(`${conditioned.length} 条分支条件`,`${conditioned.length} branch condition${conditioned.length===1?'':'s'}`));
-  if(n.defaultTarget)parts.push(t('默认分支','the default route'));
-  return parts.join(t('和',' and '));
+  if(conditioned.length)parts.push(t(`${conditioned.length} 条分支条件`,`${conditioned.length} branch condition${conditioned.length===1?'':'s'}`,`${conditioned.length} điều kiện nhánh`));
+  if(n.defaultTarget)parts.push(t('默认分支','the default route','nhánh mặc định'));
+  return parts.join(t('和',' and ',' và '));
 }
 function confirmRepositoryScopeSwitch(n,conditioned){
-  const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
+  const t=(zh,en,vi)=>typeof lfT==='function'?lfT(zh,en,vi):zh;
   const summary=clearedRoutingSummary(n,conditioned);
-  return afConfirm({title:t('切换到每个代码仓库？','Switch to every repository?'),message:t(`仓库级脚本不能按路由标签或 JSON 产物选路，切换后会清除该节点的${summary}。`,`Repository scripts can't route on labels or JSON artifacts. Switching clears ${summary}.`),danger:true,confirmText:t('清除并切换','Clear and switch'),cancelText:t('保持当前范围','Keep the current scope')});
+  return afConfirm({title:t('切换到每个代码仓库？','Switch to every repository?','Chuyển sang từng repo?'),message:t(`仓库级脚本不能按路由标签或 JSON 产物选路，切换后会清除该节点的${summary}。`,`Repository scripts can't route on labels or JSON artifacts. Switching clears ${summary}.`,`Tập lệnh theo từng repo không thể định tuyến bằng nhãn hoặc sản phẩm JSON. Khi chuyển sẽ xóa ${summary} của bước này.`),danger:true,confirmText:t('清除并切换','Clear and switch','Xóa và chuyển'),cancelText:t('保持当前范围','Keep the current scope','Giữ phạm vi hiện tại')});
 }
 function clearRoutingForRepositoryScope(n,conditioned){
   conditioned.forEach(edge=>{delete edge.condition});

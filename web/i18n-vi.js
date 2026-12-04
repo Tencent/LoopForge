@@ -8824,3 +8824,16 @@ Object.assign(window.LF_I18N_VI, {
   "技能分类": "Danh mục kỹ năng",
   "技能排序": "Sắp xếp kỹ năng"
 });
+
+// Exact, contextual Runner and Claude labels; do not restore generic user-name keys.
+Object.assign(window.LF_I18N_VI, {
+  "重命名执行机器": "Đổi tên máy thực thi",
+  "执行机器名称须为 1 到 120 个字符，且不能包含控制字符": "Tên máy thực thi phải có từ 1 đến 120 ký tự và không chứa ký tự điều khiển.",
+  "执行机器名称已更新": "Đã đổi tên máy thực thi.",
+  "Claude Code 凭证": "Thông tin xác thực Claude Code",
+  "密钥或令牌": "Khóa hoặc token",
+  "请输入 API Key 或 Token": "Nhập API Key hoặc token",
+  "请输入有效的 Bearer Token": "Vui lòng nhập Bearer Token hợp lệ.",
+  "从模型服务商获取 API Key 或 Bearer Token": "Lấy API Key hoặc Bearer Token từ nhà cung cấp mô hình",
+  "选择服务要求的认证方式，填入凭证和对应的 Base URL": "Chọn phương thức xác thực mà dịch vụ yêu cầu, rồi nhập thông tin xác thực cùng Base URL tương ứng"
+});
