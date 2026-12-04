@@ -318,7 +318,7 @@ function bindAccessTokenSetup(panel,base,token,selectedId){
   return { syncPromptState, tokenSelect };
 }
 function renderAccessTokens(openCreate=false){
-  const body=$('#accessBody'),user=state.currentUser,isGuest=!user||user.isGuest,tokens=Array.isArray(state.accessTokens)?state.accessTokens:[];
+  const body=$('#accessBody'),user=state.currentUser,isGuest=!user||user.isGuest;
   if(isGuest){
     state.revealedToken='';state.revealedTokenId='';state.selectedMcpTokenId='';resetAccessViewDraft();
     body.innerHTML=`<div class="access-card access-tokens"><div class="token-empty"><b>请先登录</b><p>访问密钥必须绑定到登录用户。</p><button type="button" class="button primary" data-access-login>登录后申请</button></div></div>`;
@@ -347,7 +347,8 @@ function renderAccessTokens(openCreate=false){
     : '';
   const base = getPublicBaseURL();
   const now = Date.now();
-  const activeTokens = tokens.filter(t => !t.revokedAt && (!t.expiresAt || Date.parse(t.expiresAt) > now));
+  const tokens = (Array.isArray(state.accessTokens) ? state.accessTokens : []).filter(t => !t.revokedAt);
+  const activeTokens = tokens.filter(t => !t.expiresAt || Date.parse(t.expiresAt) > now);
   const selectableTokens = activeTokens.filter(isAccessTokenSelectable);
   let selectedId = state.selectedMcpTokenId || '';
   if(!selectableTokens.some(t => t.id === selectedId)){
@@ -357,15 +358,14 @@ function renderAccessTokens(openCreate=false){
   }
   state.selectedMcpTokenId = selectedId;
   const rows = tokens.map(t => {
-    const revoked = !!t.revokedAt;
     const expired = t.expiresAt && Date.parse(t.expiresAt) <= now;
     const expiry = t.expiresAt ? `有效至 ${new Date(t.expiresAt).toLocaleDateString()}` : '长期有效';
-    const canCopyRow = !revoked && !expired && isAccessTokenSelectable(t);
-    return `<div class="token-row${revoked || expired ? ' revoked' : ''}">
+    const canCopyRow = !expired && isAccessTokenSelectable(t);
+    return `<div class="token-row${expired ? ' revoked' : ''}">
       <span class="token-row-icon">${huiIcon('key')}</span>
       <div class="token-row-main"><b>${escapeHTML(t.name)}</b><code>${escapeHTML(t.prefix)}••••••••</code></div>
-      <div class="token-meta">创建 ${relativeTime(t.createdAt)} · ${t.lastUsedAt ? `最近使用 ${relativeTime(t.lastUsedAt)}` : '尚未使用'} · ${revoked ? '已撤销' : expired ? '已过期' : expiry}</div>
-      ${revoked || expired ? '' : `<div class="token-row-actions">
+      <div class="token-meta">创建 ${relativeTime(t.createdAt)} · ${t.lastUsedAt ? `最近使用 ${relativeTime(t.lastUsedAt)}` : '尚未使用'} · ${expired ? '已过期' : expiry}</div>
+      ${expired ? '' : `<div class="token-row-actions">
         ${canCopyRow ? `<button type="button" class="button ghost small" data-copy-token-prompt="${escapeHTML(t.id)}">${huiIcon('copy')}<span>复制提示词</span></button>` : ''}
         <button type="button" class="button danger-outline small" data-revoke-token="${escapeHTML(t.id)}">撤销</button>
       </div>`}

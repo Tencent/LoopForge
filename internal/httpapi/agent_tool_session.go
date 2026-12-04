@@ -470,6 +470,9 @@ func (s *AgentToolSession) commitFinal(result AgentTerminalResult) error {
 	default:
 	}
 	s.committed.Store(true)
+	if s.ctx != nil {
+		assistantDiagnosticsFrom(s.ctx).commitReply()
+	}
 	if s.CancelModel != nil {
 		s.CancelModel()
 	}

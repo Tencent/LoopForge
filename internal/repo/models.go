@@ -472,6 +472,7 @@ type runPreviewRow struct {
 	EntryFile         string     `gorm:"column:entry_file;size:512"`
 	SPAFallback       bool       `gorm:"column:spa_fallback"`
 	BackendURL        string     `gorm:"column:backend_url;size:1024"`
+	SiteBackends      []byte     `gorm:"column:site_backends;type:longtext"`
 	OwnerRunnerID     string     `gorm:"column:owner_runner_id;size:64"`
 	ScreenshotKey     string     `gorm:"column:screenshot_key;size:1024"`
 	ErrorText         string     `gorm:"column:error_text;type:text"`

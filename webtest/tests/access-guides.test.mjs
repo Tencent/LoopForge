@@ -403,9 +403,14 @@ test('MCP setup button copies HTTPS endpoint and new key without distinguishing 
   app.document.querySelector('[data-copy-revealed]').click();
   assert.equal(copied, 'af_live_secret');
 
-  // Revoking the newly created token clears its one-time reveal.
-  app.router.get('/api/auth/tokens', [{ id: 'tok-live', name: 'Automation', prefix: 'af_', retrievable: true, createdAt: '2026-10-20T10:00:00Z' }]);
-  app.router.delete('/api/auth/tokens/tok-live', { ok: true });
+  // The API keeps a revoked token's metadata in the list for audit.
+  const token = { id: 'tok-live', name: 'Automation', prefix: 'af_', retrievable: true, createdAt: '2026-10-20T10:00:00Z' };
+  let listedTokens = [token];
+  app.router.get('/api/auth/tokens', () => listedTokens);
+  app.router.delete('/api/auth/tokens/tok-live', () => {
+    listedTokens = [{ ...token, retrievable: false, revokedAt: '2026-10-21T10:00:00Z' }];
+    return { ok: true };
+  });
   await app.evaluate(`loadAccessTokens()`);
   await settle(2);
   app.document.querySelector('[data-revoke-token="tok-live"]').click();
@@ -413,6 +418,10 @@ test('MCP setup button copies HTTPS endpoint and new key without distinguishing 
   app.document.querySelector('#confirmOkBtn').click();
   await settle(8);
   assert.equal(app.evaluate('state.revealedToken'), '');
+  const list = app.document.querySelector('#accessBody .token-list');
+  assert.equal(list.querySelector('.token-row'), null, 'the revoked key is removed from the management list');
+  assert.ok(list.querySelector('.token-empty'), 'revoking the last key shows the empty state');
+  assert.equal(app.document.querySelector('#accessBody [data-mcp-token-select]'), null);
 });
 
 test('leaving 访问密钥 clears cached revealed token secrets', async (t) => {
