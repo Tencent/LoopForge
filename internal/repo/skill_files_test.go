@@ -245,3 +245,69 @@ func TestReplaceSkillFileWhenCurrentSizeLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Two distinct writes based on the same snapshot cannot both commit.
+func TestReplaceSkillFileWhenCurrentConcurrentWriters(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	const id = "cas-concurrent"
+	const file = "docs/reference.md"
+	putTestSkill(t, s, id)
+	if err := s.PutSkillFiles(id, []SkillFileInput{{Path: file, Content: []byte("original"), Mode: 0751}, {Path: "keep.txt", Content: []byte("sibling")}}); err != nil {
+		t.Fatal(err)
+	}
+	before, ok := s.Skill(id)
+	if !ok {
+		t.Fatal("missing skill")
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte("original")))
+	type outcome struct {
+		content string
+		err     error
+	}
+	ready := make(chan struct{}, 2)
+	start := make(chan struct{})
+	results := make(chan outcome, 2)
+	for _, value := range []string{"writer-one", "writer-two"} {
+		go func(value string) {
+			ready <- struct{}{}
+			<-start
+			_, err := s.ReplaceSkillFileWhenCurrent(before, file, digest, []byte(value))
+			results <- outcome{value, err}
+		}(value)
+	}
+	<-ready
+	<-ready
+	close(start)
+	success, conflict := 0, 0
+	var winner string
+	for i := 0; i < 2; i++ {
+		result := <-results
+		switch {
+		case result.err == nil:
+			success++
+			winner = result.content
+		case errors.Is(result.err, ErrSkillChanged) || errors.Is(result.err, ErrSkillFilePrecondition):
+			conflict++
+		default:
+			t.Fatalf("unexpected error: %v", result.err)
+		}
+	}
+	if success != 1 || conflict != 1 {
+		t.Fatalf("success=%d conflict=%d", success, conflict)
+	}
+	stored, ok := s.Skill(id)
+	if !ok {
+		t.Fatal("missing committed skill")
+	}
+	if got := s.SkillFileContents(id); string(got[file]) != winner || string(got["keep.txt"]) != "sibling" {
+		t.Fatalf("unexpected bytes: %v", got)
+	}
+	refs := s.SkillFileRefs(id)
+	if !reflect.DeepEqual(stored.FileRefs, refs) || len(refs) != 2 || refs[0].Path != file || refs[0].Mode != 0751 || refs[0].Size != int64(len(winner)) || refs[0].SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(winner))) || !reflect.DeepEqual(refs[1], before.FileRefs[1]) {
+		t.Fatalf("unexpected manifest: %#v", refs)
+	}
+}

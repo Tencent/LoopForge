@@ -489,6 +489,8 @@ func (h *catalogHandlers) validateWorkflowAgentScopes(workflow domain.WorkflowDe
 	return h.repo.ValidateWorkflowAgentScopes(workflow)
 }
 
+const catalogReadDeniedMessage = "只有项目成员、项目 Owner 或平台管理员可以查看该项目的内容"
+
 // requireCatalogReader denies orphaned private assets as well as foreign
 // projects. requireProjectReader alone permits a missing project record.
 func (h *catalogHandlers) requireCatalogReader(c *gin.Context, projectID string) bool {
@@ -499,7 +501,7 @@ func (h *catalogHandlers) requireCatalogReader(c *gin.Context, projectID string)
 	if allowed, restricted := h.visibleProjectIDSet(c.Request); !restricted || allowed[projectID] {
 		return true
 	}
-	c.JSON(http.StatusForbidden, gin.H{"error": "只有项目成员、项目 Owner 或平台管理员可以查看该项目的内容"})
+	c.JSON(http.StatusForbidden, gin.H{"error": catalogReadDeniedMessage})
 	return false
 }
 

@@ -53,9 +53,12 @@ var ErrSkillFilePrecondition = errors.New("skill file changed; download and retr
 // ErrSkillFileTooLarge indicates that a replacement exceeds the skill size limits.
 var ErrSkillFileTooLarge = errors.New("skill file replacement exceeds size limit")
 
-// ReadSkillFileSnapshot reads the definition and exact file under the same parent
-// row lock, so the HTTP layer authorizes the same snapshot whose bytes it serves.
-func (r *CatalogRepo) ReadSkillFileSnapshot(id, path string) (domain.SkillDefinition, []byte, error) {
+// ErrSkillFileAccessDenied indicates that the locked definition is not readable.
+var ErrSkillFileAccessDenied = errors.New("skill file access denied")
+
+// ReadSkillFileSnapshot authorizes the locked definition before reading the file.
+// canRead must be a pure predicate over the snapshot, with no database calls.
+func (r *CatalogRepo) ReadSkillFileSnapshot(id, path string, canRead func(domain.SkillDefinition) bool) (domain.SkillDefinition, []byte, error) {
 	var skill domain.SkillDefinition
 	var content []byte
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
@@ -63,6 +66,9 @@ func (r *CatalogRepo) ReadSkillFileSnapshot(id, path string) (domain.SkillDefini
 		skill, err = r.lockedSkill(tx, id)
 		if err != nil {
 			return err
+		}
+		if canRead == nil || !canRead(skill) {
+			return ErrSkillFileAccessDenied
 		}
 		var row skillFileRow
 		if err := tx.Where("skill_id = ? AND path = ?", id, path).Take(&row).Error; err != nil {

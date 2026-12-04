@@ -180,7 +180,18 @@ func (h *catalogHandlers) skillFile(c *gin.Context) {
 	}
 	switch c.Request.Method {
 	case http.MethodGet:
-		current, content, err := h.repo.ReadSkillFileSnapshot(skillID, filePath)
+		// Snapshot readable projects outside the transaction: the repository
+		// invokes a pure predicate on the locked skill before querying its blob.
+		allowed, restricted := h.visibleProjectIDSet(c.Request)
+		canRead := func(v domain.SkillDefinition) bool {
+			projectID := strings.TrimSpace(v.ProjectID)
+			return v.Shared || projectID == "" || !restricted || allowed[projectID]
+		}
+		current, content, err := h.repo.ReadSkillFileSnapshot(skillID, filePath, canRead)
+		if errors.Is(err, repo.ErrSkillFileAccessDenied) {
+			c.JSON(http.StatusForbidden, gin.H{"error": catalogReadDeniedMessage})
+			return
+		}
 		if errors.Is(err, repo.ErrSkillChanged) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "skill not found"})
 			return

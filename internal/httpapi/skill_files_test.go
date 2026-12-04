@@ -19,6 +19,8 @@ import (
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 	"agentflow/internal/tracker"
+
+	"gorm.io/gorm"
 )
 
 func newSkillFileServer(t *testing.T) *repo.Store {
@@ -553,5 +555,146 @@ func TestSkillFileConditionalPutACL(t *testing.T) {
 				t.Fatalf("%s on %s: status %d, want %d: %s", u.LoginName, skill.ID, rec.Code, want, rec.Body.String())
 			}
 		}
+	}
+}
+
+// Denied readers must not read the binary blob.
+func TestSkillFileDeniedReaderDoesNotLoadBlob(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	f := cvBNewHTTPFixture(t)
+	for _, login := range []string{"blob-owner", "blob-outsider"} {
+		if err := f.s.PutUser(domain.User{LoginName: login}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	owner, _ := f.s.UserByLoginName("blob-owner")
+	outsider, _ := f.s.UserByLoginName("blob-outsider")
+	if err := f.s.PutProject(domain.Project{ID: "blob-private", Name: "Private", OwnerID: owner.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.PutSkillSnapshot(domain.SkillDefinition{ID: "blob-skill", Name: "Blob", ProjectID: "blob-private"}, []repo.SkillFileInput{{Path: "private.txt", Content: []byte("secret")}}, true); err != nil {
+		t.Fatal(err)
+	}
+	blobReads := 0
+	const hook = "test:count_denied_skill_blob_reads"
+	if err := f.s.DB.Callback().Query().Before("gorm:query").Register(hook, func(tx *gorm.DB) {
+		if tx.Statement.Table == "skill_files" {
+			blobReads++
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.s.DB.Callback().Query().Remove(hook) })
+	req := authedRequest(t, httptest.NewRequest(http.MethodGet, "/api/skills/blob-skill/files/private.txt", nil), outsider)
+	rec := httptest.NewRecorder()
+	f.h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("GET = %d, want 403", rec.Code)
+	}
+	if blobReads != 0 {
+		t.Fatalf("denied reader triggered %d skill file blob reads", blobReads)
+	}
+}
+
+// A share revocation between the initial lookup and the locked snapshot
+// must be checked before the blob query, not merely before sending bytes.
+func TestSkillFileShareRevokedBeforeBlobRead(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	f := cvBNewHTTPFixture(t)
+	for _, login := range []string{"revoke-owner", "revoke-outsider"} {
+		if err := f.s.PutUser(domain.User{LoginName: login}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	owner, _ := f.s.UserByLoginName("revoke-owner")
+	outsider, _ := f.s.UserByLoginName("revoke-outsider")
+	if err := f.s.PutProject(domain.Project{ID: "revoke-private", Name: "Private", OwnerID: owner.ID}); err != nil {
+		t.Fatal(err)
+	}
+	const id = "revoke-skill"
+	if err := f.s.PutSkillSnapshot(domain.SkillDefinition{ID: id, Name: "Shared", ProjectID: "revoke-private", Shared: true}, []repo.SkillFileInput{{Path: "private.txt", Content: []byte("secret")}}, true); err != nil {
+		t.Fatal(err)
+	}
+	current, _ := f.s.Skill(id)
+	changed := false
+	var updateErr error
+	blobReads := 0
+	const hook = "test:skill_share_revoked_before_snapshot"
+	if err := f.s.DB.Callback().Query().After("gorm:query").Register(hook, func(tx *gorm.DB) {
+		if tx.Statement.Table == "skill_files" {
+			blobReads++
+		}
+		if tx.Statement.Table != "skills" || changed {
+			return
+		}
+		changed = true
+		current.Shared = false
+		updateErr = f.s.PutSkill(current)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.s.DB.Callback().Query().Remove(hook) })
+	req := authedRequest(t, httptest.NewRequest(http.MethodGet, "/api/skills/"+id+"/files/private.txt", nil), outsider)
+	rec := httptest.NewRecorder()
+	f.h.ServeHTTP(rec, req)
+	if !changed || updateErr != nil {
+		t.Fatalf("share revocation interleaving failed: changed=%v err=%v", changed, updateErr)
+	}
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("GET = %d, want 403", rec.Code)
+	}
+	if blobReads != 0 {
+		t.Fatalf("revoked share triggered %d skill file blob reads", blobReads)
+	}
+}
+
+// A newly shared skill must be readable using the locked definition.
+func TestSkillFileShareGrantedBeforeBlobRead(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	f := cvBNewHTTPFixture(t)
+	for _, login := range []string{"grant-owner", "grant-outsider"} {
+		if err := f.s.PutUser(domain.User{LoginName: login}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	owner, _ := f.s.UserByLoginName("grant-owner")
+	outsider, _ := f.s.UserByLoginName("grant-outsider")
+	if err := f.s.PutProject(domain.Project{ID: "grant-private", Name: "Private", OwnerID: owner.ID}); err != nil {
+		t.Fatal(err)
+	}
+	const id = "grant-skill"
+	if err := f.s.PutSkillSnapshot(domain.SkillDefinition{ID: id, Name: "Shared", ProjectID: "grant-private", Shared: false}, []repo.SkillFileInput{{Path: "private.txt", Content: []byte("secret")}}, true); err != nil {
+		t.Fatal(err)
+	}
+	current, _ := f.s.Skill(id)
+	changed := false
+	var updateErr error
+	blobReads := 0
+	const hook = "test:skill_share_granted_before_snapshot"
+	if err := f.s.DB.Callback().Query().After("gorm:query").Register(hook, func(tx *gorm.DB) {
+		if tx.Statement.Table == "skill_files" {
+			blobReads++
+		}
+		if tx.Statement.Table != "skills" || changed {
+			return
+		}
+		changed = true
+		current.Shared = true
+		updateErr = f.s.PutSkill(current)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.s.DB.Callback().Query().Remove(hook) })
+	req := authedRequest(t, httptest.NewRequest(http.MethodGet, "/api/skills/"+id+"/files/private.txt", nil), outsider)
+	rec := httptest.NewRecorder()
+	f.h.ServeHTTP(rec, req)
+	if !changed || updateErr != nil {
+		t.Fatalf("share grant interleaving failed: changed=%v err=%v", changed, updateErr)
+	}
+	if rec.Code != http.StatusOK || rec.Body.String() != "secret" {
+		t.Fatalf("GET = %d, want 200 and exact bytes", rec.Code)
+	}
+	if blobReads != 1 {
+		t.Fatalf("granted share triggered %d skill file blob reads, want 1", blobReads)
 	}
 }
