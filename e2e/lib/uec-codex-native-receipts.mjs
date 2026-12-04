@@ -55,6 +55,25 @@ function contextReadInfo(pin,output,exitCode){
  const matched=exitCode===0&&bytes.toString('utf8')===output&&outputBytes===pin.bytes&&outputSha256===pin.sha256;
  return {pathSha256:sha(pin.path),expectedSha256:pin.sha256,expectedBytes:pin.bytes,outputSha256,outputBytes,matched};
 }
+function testChecksumInfo(path,output,exitCode,receipts,startSeq,pendingTool){
+ const priorIndex=receipts.findLastIndex(x=>x.kind==='broker-witness-command'),prior=receipts[priorIndex];
+ const hash=prior?.witness?.snapshot?.testSha256?.[path],expectedSha256=digest(hash)?hash:null;
+ // The checksum is only an observation of bytes already pinned by the last
+ // paired host witness. No new witness, mutation or proof of test execution.
+ // A write/opaque operation (even one that completes after this command)
+ // invalidates that comparison; never fall back to an older witness.
+ const ordered=receipts.every((x,i)=>x.startSeq<x.seq&&(i===0||receipts[i-1].seq<x.startSeq))&&
+  (receipts.length===0||receipts.at(-1).seq<startSeq);
+ const unchanged=priorIndex>=0&&receipts.slice(priorIndex+1).every(x=>x.kind==='inspection'&&!x.toolError);
+ // R103's normalized literal command and trusted witness digest match the
+ // native receipt index's SHA-256 and length for canonical GNU stdout.
+ // Raw bytes were not retained; accept only that exact spacing and newline,
+ // never provider decoration or truncation.
+ const matched=exitCode===0&&!pendingTool&&ordered&&unchanged&&prior?.toolError===false&&
+  prior.witness?.provider==='codex'&&prior.exitCode===prior.witness.exitCode&&prior.seq<startSeq&&
+  expectedSha256!==null&&output===expectedSha256+'  '+path+'\n';
+ return {pathSha256:sha(path),witnessSeq:prior?.seq??null,expectedSha256,outputSha256:sha(output),outputBytes:Buffer.byteLength(output),matched};
+}
 function commandInfo(raw,expected){
  const witness=parseCodexWitnessCommand(raw,expected.repositoryId);
  if(witness&&(witness.selector==='all'||expected.testPaths.includes(witness.selector)))return {kind:'broker-witness-command',nonce:witness.nonce,selection:witness.selector,commandSha256:witness.commandSha256,payloadSha256:witness.payloadSha256};
@@ -69,6 +88,10 @@ function commandInfo(raw,expected){
  if(!payload.startsWith(prefix))return {kind:'other-command'};
  const command=payload.slice(prefix.length);
  if(inspections.has(command)||expected.repositoryPaths.some(p=>command==='cat '+p))return {kind:'inspection'};
+ // Literal selected test path only; never a generic hash command, argument
+ // list, alias, source path, traversal, shell substitution or redirection.
+ const checksumPath=expected.testPaths.find(p=>command==='sha256sum '+p);
+ if(checksumPath)return {kind:'test-checksum',checksumPath};
  // The exact parent lookup is provisional until the paired terminal output
  // matches the pre-approved immutable recovery revision. R101 observed an
  // equivalent Codex wrapper split into adjacent quoted segments HEAD''^.
@@ -230,6 +253,10 @@ export function extractCodexNativeReceipts({task,expected,events,ledger=[]}){
    }else if(kind==='context-read'){
     const contextRead=contextReadInfo(info.context,item.aggregated_output,exitCode);
     receipts.push({...base,kind:'inspection',exitCode,exitSource:'native-item.exit_code',nativeStatus,contextRead,toolError:!contextRead.matched});
+   }else if(kind==='test-checksum'){
+    const pendingTool=[...starts].some(([itemId,x])=>!done.has(itemId)&&x.info.kind!=='non-tool');
+    const testChecksum=testChecksumInfo(info.checksumPath,item.aggregated_output,exitCode,receipts,start.seq,pendingTool);
+    receipts.push({...base,kind:'inspection',exitCode,exitSource:'native-item.exit_code',nativeStatus,testChecksum,toolError:!testChecksum.matched});
    }else if(kind==='recovery-parent-lookup'){
     const recoveryRevisionMatched=exitCode===0&&(item.aggregated_output===expected.recoveryRevision||item.aggregated_output===expected.recoveryRevision+'\n');
     receipts.push({...base,kind:'inspection',exitCode,exitSource:'native-item.exit_code',nativeStatus,recoveryRevisionMatched,toolError:!recoveryRevisionMatched});
