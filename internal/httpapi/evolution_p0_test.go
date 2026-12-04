@@ -11,6 +11,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/evolution"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 )
 
@@ -242,7 +243,7 @@ func TestEvolutionP0ToolTraceAndReflectRefineLoop(t *testing.T) {
 		replays2[i].Outcome = domain.EvoOutcomeSame
 		replays2[i].ReplayMeasurements = &domain.EvoReplayMeasurements{Tokens: &tok82k, ToolCalls: &tools5, ExecutionMs: &ms60k}
 	}
-	sum2 := evolution.SummarizeWithPreferences(replays2, p2.Preferences)
+	sum2 := evolution.SummarizeWithPreferences(locale.Chinese, replays2, p2.Preferences)
 	if !sum2.Passed || !sum2.GoalMet || sum2.GoalMetric != domain.EvoPrefTokens || sum2.GoalDeltaPct >= -20 {
 		t.Fatalf("expected round 2 P1 token goal to pass strongly, got %+v", sum2)
 	}
@@ -332,7 +333,7 @@ func TestEvolutionP0CanaryGoalGate(t *testing.T) {
 		Control: domain.EvoArmStats{Runs: 3, Clean: 3, Rate: 1, AvgTokens: 100000},
 		Canary:  domain.EvoArmStats{Runs: 3, Clean: 3, Rate: 1, AvgTokens: 80000},
 	}
-	if st, _ := evolution.JudgeCanaryWithPreferences(cPass, []string{domain.EvoPrefTokens}); st != domain.EvoCanaryPassed {
+	if st, _ := evolution.JudgeCanaryWithPreferences(locale.Chinese, cPass, []string{domain.EvoPrefTokens}); st != domain.EvoCanaryPassed {
 		t.Fatalf("expected lower-token canary to pass, got %s", st)
 	}
 }

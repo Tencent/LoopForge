@@ -7,6 +7,7 @@ import MessageHistory from "../src/MessageHistory.jsx";
 import ArtifactPanel from "../src/ArtifactPanel.jsx";
 import { ReplyTimeline } from "../src/ActivityTrace.jsx";
 import { RichContent } from "../src/RichContent.jsx";
+import { api } from "../src/api.js";
 import { sessionName } from "../src/session-status.js";
 import HarnessSelect from "../src/HarnessSelect.jsx";
 
@@ -19,6 +20,19 @@ beforeAll(() => {
   document.documentElement.dataset.lang = "en";
   for (const file of ["i18n-en.js", "i18n.js"]) {
     window.eval(readFileSync(path.resolve(process.cwd(), "../web", file), "utf8"));
+  }
+});
+
+test("API requests and gateway errors use the workbench language", async () => {
+  const fetch = vi.fn(async () => new Response("Service unavailable", { status: 503 }));
+  vi.stubGlobal("fetch", fetch);
+  try {
+    await expect(api("/api/health")).rejects.toThrow("Request failed (HTTP 503).");
+    expect(fetch).toHaveBeenCalledWith("/api/health", expect.objectContaining({
+      headers: expect.objectContaining({ "X-LoopForge-Language": "en" }),
+    }));
+  } finally {
+    vi.unstubAllGlobals();
   }
 });
 

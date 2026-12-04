@@ -9,7 +9,7 @@ import (
 // LocalizedTemplate returns localized catalog copy without changing the stored
 // template or identifiers used by the graph and artifact lookup.
 func (w WorkflowDefinition) LocalizedTemplate(lang locale.Language) WorkflowDefinition {
-	if !w.Generic || lang != locale.English {
+	if lang != locale.English || (!w.Generic && w.ID != BaselineAlignWorkflowID) {
 		return w
 	}
 	w.Name = lang.Message(w.Name)
@@ -20,6 +20,9 @@ func (w WorkflowDefinition) LocalizedTemplate(lang locale.Language) WorkflowDefi
 		node.Name = lang.Message(node.Name)
 		node.TaskPrompt = lang.Message(node.TaskPrompt)
 		node.NodePrompt = lang.Message(node.NodePrompt)
+		if w.ID == BaselineAlignWorkflowID {
+			node.Script = lang.Message(node.Script)
+		}
 	}
 	return w
 }

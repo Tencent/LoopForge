@@ -110,7 +110,7 @@ function rememberSubmittedClarifyDraft(issue,msg){
     questionKey:clarifyQuestionKey(questions),
     questions:captured?.questions||[],
     extra:captured?.extra||'',
-    reply:CLARIFY_AUTO_PROMPTS.includes(reply)?'':reply
+    reply:isClarifyAutoPrompt(reply)?'':reply
   };
 }
 function clarifyAnswerDraft(issue){
@@ -126,7 +126,7 @@ function clarifyAnswerDraft(issue){
 }
 function clarifySubmittedHTML(reply){
   const text=String(reply||'').trim();
-  if(!text||CLARIFY_AUTO_PROMPTS.includes(text))return '';
+  if(!text||isClarifyAutoPrompt(text))return '';
   return `<div class="clarify-submitted"><b>本轮回答已提交</b><p data-i18n-skip>${escapeHTML(text)}</p></div>`;
 }
 function clarifyQuestionCardsHTML(questions,saved){
@@ -294,7 +294,12 @@ function setIssueClarifyTab(){
   state.issueDetailTab='clarify';
   $$('#issueDetailTabs .drawer-tab').forEach(b=>b.classList.toggle('active',b.dataset.dtab==='clarify'));
 }
-const CLARIFY_AUTO_PROMPTS=['请先检查这张工作项的描述和相关代码，告诉我还缺哪些关键信息。','请基于已有澄清结论继续检查，还有哪些重要信息需要补充？'];
+const CLARIFY_AUTO_PROMPTS=[
+  ['请先检查这张工作项的描述和相关代码，告诉我还缺哪些关键信息。',"Review the work item's description and relevant code, then identify the key information still missing."],
+  ['请基于已有澄清结论继续检查，还有哪些重要信息需要补充？','Review the existing clarification and identify any important information still missing.']
+];
+function clarifyAutoPrompt(index){return lfT(...CLARIFY_AUTO_PROMPTS[index]);}
+function isClarifyAutoPrompt(text){return CLARIFY_AUTO_PROMPTS.some(prompt=>prompt.includes(text));}
 function clarifyKickoffPending(issue){
   const c=issue?.clarification||{};
   if(c.status==='ready'||c.status==='in_progress')return false;
@@ -315,8 +320,8 @@ function openIssueClarification(autoStart=false,restart=false){
   }
   renderIssueDetailTab();
   if(autoStart&&issue.clarification.status==='analyzing')attachIssueClarifyStream(issue.id);
-  else if(autoStart&&clarifyKickoffPending(issue))void sendIssueClarification(CLARIFY_AUTO_PROMPTS[0]);
-  else if(restart)void sendIssueClarification(CLARIFY_AUTO_PROMPTS[1]);
+  else if(autoStart&&clarifyKickoffPending(issue))void sendIssueClarification(clarifyAutoPrompt(0));
+  else if(restart)void sendIssueClarification(clarifyAutoPrompt(1));
 }
 function collectIssueClarifyReply(){
   const parts=[];
@@ -325,7 +330,7 @@ function collectIssueClarifyReply(){
     const selected=[...row.querySelectorAll('.issue-clarify-option.selected')].map(x=>x.textContent.trim());
     const other=row.querySelector('.issue-clarify-other')?.value.trim();
     const answers=[...selected,...(other?[other]:[])];
-    if(answers.length)parts.push(`${question} ${answers.join('、')}`);
+    if(answers.length)parts.push(`${question} ${answers.join(lfT('、',', '))}`);
   });
   const extra=$('#issueClarifyInput')?.value.trim();
   if(extra)parts.push(extra);
@@ -334,7 +339,7 @@ function collectIssueClarifyReply(){
 function retryIssueClarifyTurn(){
   const issue=state.issueDetailData?.issue;if(!issue)return;
   const last=(issue.clarification?.history||[]).filter(h=>h.role==='user').pop();
-  sendIssueClarification(last?.content||CLARIFY_AUTO_PROMPTS[0]);
+  sendIssueClarification(last?.content||clarifyAutoPrompt(0));
 }
 function issueClarifyThinking(ev,issueId){
   const job=issueId?issueClarifyJobs.get(issueId):null;
@@ -378,7 +383,7 @@ async function attachIssueClarifyStream(issueId){
   issueClarifyJobs.set(issueId,{...job});
   renderIssues();
   try{
-    const resp=await fetch(`/api/issues/${encodeURIComponent(issueId)}/chat-clarify`,{headers:{Accept:'text/event-stream'},signal:abort.signal});
+    const resp=await fetch(`/api/issues/${encodeURIComponent(issueId)}/chat-clarify`,{headers:{Accept:'text/event-stream','X-LoopForge-Language':lfLang()},signal:abort.signal});
     if(resp.status===404){
       issueClarifyJobs.delete(issueId);
       return;
@@ -474,7 +479,7 @@ async function sendIssueClarification(initialMessage=''){
   renderIssueDetailTab();
   renderIssues();
   try{
-    const resp=await fetch(`/api/issues/${encodeURIComponent(issueId)}/chat-clarify`,{method:'POST',headers:{'Content-Type':'application/json','Accept':'text/event-stream'},body:JSON.stringify({message:msg,history,model}),signal:abort.signal});
+    const resp=await fetch(`/api/issues/${encodeURIComponent(issueId)}/chat-clarify`,{method:'POST',headers:{'Content-Type':'application/json','Accept':'text/event-stream','X-LoopForge-Language':lfLang()},body:JSON.stringify({message:msg,history,model}),signal:abort.signal});
     if(!resp.ok){let em=`HTTP ${resp.status}`;try{const d=await resp.json();em=d.error||em}catch{}throw new Error(em)}
     const data=(resp.headers.get('Content-Type')||'').includes('text/event-stream')?await consumeIssueClarifyStream(resp,issueId):await resp.json();
     await applyIssueClarifyDone(issueId,data);
@@ -618,7 +623,7 @@ function clarifyHistoryHTML(c){
       let parsed={};try{parsed=JSON.parse(content)}catch{}
       const questions=(parsed.questions||[]).map(q=>`<li>${escapeHTML(q.question||'')}</li>`).join('');
       if(questions)rows.push(`<div class="clarify-turn ai"><span>问</span><ul>${questions}</ul></div>`);
-    }else if(!CLARIFY_AUTO_PROMPTS.includes(content)){
+    }else if(!isClarifyAutoPrompt(content)){
       rows.push(`<div class="clarify-turn me"><span>答</span><p>${escapeHTML(content)}</p></div>`);
     }
   });
