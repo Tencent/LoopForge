@@ -924,6 +924,8 @@ describe("App", () => {
     const view = render(<App />);
 
     expect(screen.getByText("项目快速接入")).toBeInTheDocument();
+    // LoopForge preserves its localized onboarding example despite the upstream
+    // removal; it remains view-only and never sends a chat or starts a run.
     await user.click(screen.getByRole("button", { name: "查看交付示例" }));
     expect(screen.getByRole("dialog", { name: "查看交付示例" })).toHaveTextContent("无需配置执行器");
     fireEvent.keyDown(document, { key: "Escape" });

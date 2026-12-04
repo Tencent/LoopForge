@@ -2625,6 +2625,9 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 /* 主体内容 Body */
 .flow-settings-body {
   display: grid;
+  border: 0;
+  margin: 0;
+  min-inline-size: 0;
   grid-template-columns: 1.25fr 1fr;
   gap: 24px;
   padding: 20px 22px;

@@ -89,11 +89,18 @@ function projectWizardFail(message,focus=''){
 
 async function projectWizardCreate(){
   const w=projectWizard,d=w.draft,projects=state.data.projects||[];
-  const ident=generateProjectIdentity(d.name,projects,w.seed);
-  const value=buildProjectPayload(clone(d),{id:ident.id,key:ident.key,defaultRepositoryId:''});
+  const payload=reserved=>buildProjectPayload(clone(d),{...generateProjectIdentity(d.name,reserved,w.seed),defaultRepositoryId:''});
+  const value=payload(projects);
   const invalid=validateProjectPayload(value,{creating:true,projects,workflows:state.data.workflows||[]});
   if(invalid)return projectWizardFail(invalid.field==='id'||invalid.field==='key'?pwCopy("无法根据名称生成可用的项目标识，请换个名称重试","Không thể tạo ID dự án từ tên này. Hãy thử tên khác."):invalid.message,['name','workflowId','ownerId'].includes(invalid.field)?invalid.field:'');
-  const stored=await projectWizardRequest(()=>persistProject(value,'POST'),pwCopy("创建失败，可修改项目名称后重试：","Không thể tạo dự án. Hãy sửa tên rồi thử lại: "));
+  const stored=await projectWizardRequest(async()=>{
+    try{return await persistProject(value,'POST')}
+    catch(err){
+      if(err.code!=='project_id_conflict')throw err;
+      const directory=await api('/api/projects?scope=all',{silent:true});
+      return persistProject(payload([...projects,...directory,value]),'POST');
+    }
+  },pwCopy("创建失败，可修改项目名称后重试：","Không thể tạo dự án. Hãy sửa tên rồi thử lại: "));
   if(!stored||projectWizard!==w)return false;
   w.projectId=stored.id||value.id;
   if(!state.projectFilter){state.projectFilter=w.projectId;rememberActiveProject(w.projectId)}
