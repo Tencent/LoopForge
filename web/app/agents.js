@@ -157,7 +157,7 @@ function executorOptions(selected){
   const savedName=saved?saved.name||selected:`历史执行器 ${selected}`;
   const unavailable=selected&&!items.some(executor=>executor.id===selected)
     ?`<option value="${escapeHTML(selected)}" selected disabled>${escapeHTML(savedName)}（${executorModelCatalogRequest?'检查配置中':'未配置'}）</option>`:'';
-  return inherited+unavailable+items.map(executor=>`<option value="${escapeHTML(executor.id)}" ${executor.id===selected?'selected':''}>${escapeHTML(executor.name||executor.id)}</option>`).join('');
+  return inherited+unavailable+items.map(executor=>`<option value="${escapeHTML(executor.id)}" ${executor.id===selected?'selected':''} data-i18n-skip>${escapeHTML(executor.name||executor.id)}</option>`).join('');
 }
 function paintExecutorSelect(select,selected,readOnly=false){
   select.innerHTML=executorOptions(selected);

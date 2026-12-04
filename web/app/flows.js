@@ -265,7 +265,7 @@ function renderWorkflowMeta(){
   // Generic templates and an unsaved AI draft are not in the project LOOP list.
   // Keep the open workflow selected while it is being previewed.
   const options=wf&&!workflows.some(w=>w.id===wf.id)?[wf,...workflows]:workflows;
-  $('#workflowSelect').innerHTML=options.map(w=>`<option value="${escapeHTML(w.id)}" ${wf&&w.id===wf.id?'selected':''}>${escapeHTML(w.name)}</option>`).join('');
+  $('#workflowSelect').innerHTML=options.map(w=>`<option value="${escapeHTML(w.id)}" ${wf&&w.id===wf.id?'selected':''} data-i18n-skip>${escapeHTML(w.name)}</option>`).join('');
   if(!wf){
     $('#workflowName').value='';$('#workflowDescription').value='';$('#workflowOwner').value='';$('#workflowSandbox').innerHTML='';
     $('#workflowStatus').value='draft';$('#workflowTags').value='';$('#workflowMetricCategory').value='';$('#workflowSOPLane').value='';
@@ -1007,13 +1007,13 @@ const AGENT_PROMPT_PLACEHOLDERS=[
   {t:'{{rejectTo}}',l:'打回节点',d:'失败时打回的节点，未配置时为「上游实现节点」'},
   {t:'{{repository}}',l:'仓库',d:'仓库名、工蜂项目、基线与本次工作分支'},
   {t:'{{existingMR}}',l:'已有 MR',d:'本轮是否沿用已有分支与 MR 的说明'},
-  {t:'{{pipelineUrl}}',l:'流水线',d:'仓库绑定的流水线地址'},
+  {t:'{{pipelineUrl}}',l:'流水线',en:'Pipeline',d:'仓库绑定的流水线地址'},
 ];
 function renderAgentTaskBook(a){
   const host=$('#agentTaskBookPanel');if(!host)return;
   const d=ensureAgentDraft(a);
   host.innerHTML=`<div class="as-prompt-box">
-      <div class="as-ph-bar" role="toolbar" aria-label="插入运行时变量"><span>插入</span>${AGENT_PROMPT_PLACEHOLDERS.map(x=>`<button type="button" data-insert-ph="${x.t}" data-tip="${escapeHTML(`${x.t} · ${x.d}`)}">${x.l}</button>`).join('')}</div>
+      <div class="as-ph-bar" role="toolbar" aria-label="插入运行时变量"><span>插入</span>${AGENT_PROMPT_PLACEHOLDERS.map(x=>`<button type="button" data-insert-ph="${x.t}" data-tip="${escapeHTML(`${x.t} · ${x.d}`)}">${x.en?lfT(x.l,x.en):x.l}</button>`).join('')}</div>
       <textarea data-tp="prompt" aria-label="角色 prompt" placeholder="写清它是谁、做什么、按什么顺序、哪些事不能做。&#10;&#10;例如：你是 Issue 根因分析师，只分析不修改。读 Issue 和相关源码，把根因定位到具体文件和函数，写进 fix-plan.md。先复现，再缩小范围，最后给出修复步骤。不要改业务代码，也不要跑测试。">${escapeHTML(d.prompt||'')}</textarea>
     </div>
     <p class="as-prompt-note" id="agentPromptNote"></p>`;
@@ -1216,11 +1216,11 @@ function renderAgentSummary(){
   const loopOn=f?.elements?.loopEnabled?.checked??d.loop?.enabled;
   const note=$('#agentPromptNote');
   if(note){
-    const parts=['角色名'];
-    if(arts)parts.push(`${arts} 个产物`);
-    if(gates)parts.push(`${gates} 条门禁`);
-    parts.push(loopOn?`最多 ${f?.elements?.loopMaxIterations?.value||d.loop?.maxIterations||3} 轮重试`:'重试策略');
-    note.textContent=`运行时自动附上：${parts.join('、')}`;
+    const parts=['角色名'],partsEn=['role name'],tries=f?.elements?.loopMaxIterations?.value||d.loop?.maxIterations||3;
+    if(arts){parts.push(`${arts} 个产物`);partsEn.push(`${arts} artifact${arts===1?'':'s'}`)}
+    if(gates){parts.push(`${gates} 条门禁`);partsEn.push(`${gates} gate${gates===1?'':'s'}`)}
+    parts.push(loopOn?`最多 ${tries} 轮重试`:'重试策略');partsEn.push(loopOn?`up to ${tries} retries`:'retry policy');
+    note.textContent=lfT(`运行时自动附上：${parts.join('、')}`,`Added at run time: ${partsEn.join(', ')}`);
   }
   const desc=f?.elements?.description,count=$('#agentDescCount');
   if(desc&&count)count.textContent=`${desc.value.length}/${desc.maxLength>0?desc.maxLength:160}`;
@@ -1250,7 +1250,7 @@ function agentBindCard(n){
   // Same-named roles from different LOOPs read alike in a <select>; name the owner when names collide.
   const colliding=agentsNeedingOwnerLabel(available),referenced=agentReferenceWorkflows();
   const ownerSuffix=x=>colliding.has(normalizeRoleName(x.name))?` · ${agentOwnerLabel(x,referenced)}`:'';
-  const options=items=>items.map(x=>{const owner=projects.find(p=>p.id===x.projectId)?.name||x.projectId;return `<option value="${escapeHTML(x.id)}" ${x.id===n.agentId?'selected':''}>${escapeHTML(x.name)}${escapeHTML(ownerSuffix(x))}${!generic&&x.projectId!==projectId?` · 来自 ${escapeHTML(owner)}`:''}</option>`}).join('');
+  const options=items=>items.map(x=>{const owner=projects.find(p=>p.id===x.projectId)?.name||x.projectId;return `<option value="${escapeHTML(x.id)}" ${x.id===n.agentId?'selected':''} data-i18n-skip>${escapeHTML(x.name)}${escapeHTML(ownerSuffix(x))}${!generic&&x.projectId!==projectId?`${lfT(' · 来自 ',' · From ')}${escapeHTML(owner)}`:''}</option>`}).join('');
   const grouped=generic
     ?(available.length?`<optgroup label="通用模板角色 · ${available.length} 个">${options(available)}</optgroup>`:'')
     :(owned.length?`<optgroup label="本项目角色 · ${owned.length} 个">${options(owned)}</optgroup>`:'')+(shared.length?`<optgroup label="共享角色 · ${shared.length} 个">${options(shared)}</optgroup>`:'');
@@ -1341,13 +1341,16 @@ function flowRouteOptionAllowed(n,type){
   return true;
 }
 function clearedRoutingSummary(n,conditioned){
+  const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
   const parts=[];
-  if(conditioned.length)parts.push(`${conditioned.length} 条分支条件`);
-  if(n.defaultTarget)parts.push('默认分支');
-  return parts.join('和');
+  if(conditioned.length)parts.push(t(`${conditioned.length} 条分支条件`,`${conditioned.length} branch condition${conditioned.length===1?'':'s'}`));
+  if(n.defaultTarget)parts.push(t('默认分支','the default route'));
+  return parts.join(t('和',' and '));
 }
 function confirmRepositoryScopeSwitch(n,conditioned){
-  return afConfirm({title:'切换到每个代码仓库？',message:`仓库级脚本不能按路由标签或 JSON 产物选路，切换后会清除该节点的${clearedRoutingSummary(n,conditioned)}。`,danger:true,confirmText:'清除并切换',cancelText:'保持当前范围'});
+  const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
+  const summary=clearedRoutingSummary(n,conditioned);
+  return afConfirm({title:t('切换到每个代码仓库？','Switch to every repository?'),message:t(`仓库级脚本不能按路由标签或 JSON 产物选路，切换后会清除该节点的${summary}。`,`Repository scripts can't route on labels or JSON artifacts. Switching clears ${summary}.`),danger:true,confirmText:t('清除并切换','Clear and switch'),cancelText:t('保持当前范围','Keep the current scope')});
 }
 function clearRoutingForRepositoryScope(n,conditioned){
   conditioned.forEach(edge=>{delete edge.condition});
@@ -1383,7 +1386,7 @@ function renderProperties(){
   else{
     ensureNodeDefaults(n);
     const sopChoices=sopWorkflowChoices(state.workflow.id);
-    const sopSelect=n.type==='sop'?`<div class="fd-field"><label>要跑的 LOOP</label><select class="select" data-p="sopWorkflowId"><option value="">选择一条已有流程</option>${sopChoices.map(w=>`<option value="${escapeHTML(w.id)}" ${w.id===n.sopWorkflowId?'selected':''}>${escapeHTML(w.name)}</option>`).join('')}</select><p class="prop-hint">${escapeHTML((sopChoices.find(w=>w.id===n.sopWorkflowId)||{}).description||'这条 LOOP 会作为子流程跑完，声明的产物交给下一步。')}</p></div><div class="fd-field"><label>交给下一步的产物</label><p class="prop-hint">子 LOOP 成功后，下列文件会出现在本节点，供下一步读取。留空则收下子流程交出的全部产物。</p><div id="artifactContractRows">${artifactRowsHTML(n)}</div><button type="button" class="fd-btn ghost sm" id="addSOPHandoff">${flowPalette.icon('plus',13)}<span>增加下游产物</span></button></div>`:'';
+    const sopSelect=n.type==='sop'?`<div class="fd-field"><label>要跑的 LOOP</label><select class="select" data-p="sopWorkflowId"><option value="">选择一条已有流程</option>${sopChoices.map(w=>`<option value="${escapeHTML(w.id)}" ${w.id===n.sopWorkflowId?'selected':''} data-i18n-skip>${escapeHTML(w.name)}</option>`).join('')}</select><p class="prop-hint">${escapeHTML((sopChoices.find(w=>w.id===n.sopWorkflowId)||{}).description||'这条 LOOP 会作为子流程跑完，声明的产物交给下一步。')}</p></div><div class="fd-field"><label>交给下一步的产物</label><p class="prop-hint">子 LOOP 成功后，下列文件会出现在本节点，供下一步读取。留空则收下子流程交出的全部产物。</p><div id="artifactContractRows">${artifactRowsHTML(n)}</div><button type="button" class="fd-btn ghost sm" id="addSOPHandoff">${flowPalette.icon('plus',13)}<span>增加下游产物</span></button></div>`:'';
     const scriptLines=(n.script||'').trim()?n.script.trim().split('\n').length:0;
     const scriptCountText=scriptLines?`已编写 ${scriptLines} 行 (${n.scriptLanguage==='python'?'Python':'Shell'})`:'未配置 (点击编写)';
     const scriptPreview=scriptLines?`<div class="script-snippet-preview" id="previewScriptNodeEditor" title="点击在代码编辑器中修改"><code>${escapeHTML(n.script.slice(0, 120))}${n.script.length>120?'…':''}</code></div>`:'';
@@ -1396,7 +1399,7 @@ function renderProperties(){
     const gates=n.type==='agent'?flowFold('gates','校验顺序',`${effectiveNodeArtifacts(n,workflowAgent(n.agentId)).length} 产物 · ${roleGates(workflowAgent(n.agentId)).length} 门禁`,nodeGatePane(n),false):'';
     const wantReject=state.flowWantReject??(n.onFailure==='reject');
     const stale=n.rejectTo&&!flowRejectTargetOK(n.id,n.rejectTo)?state.workflow.nodes.find(x=>x.id===n.rejectTo):null;
-    const targets=flowRejectTargets(n).map(x=>`<option value="${escapeHTML(x.id)}" ${x.id===n.rejectTo?'selected':''}>${escapeHTML(x.name)}</option>`).join('')+(stale?`<option value="${escapeHTML(stale.id)}" selected disabled>${escapeHTML(stale.name)}（不在上游，请改选）</option>`:'');
+    const targets=flowRejectTargets(n).map(x=>`<option value="${escapeHTML(x.id)}" ${x.id===n.rejectTo?'selected':''} data-i18n-skip>${escapeHTML(x.name)}</option>`).join('')+(stale?`<option value="${escapeHTML(stale.id)}" selected disabled data-i18n-skip>${escapeHTML(stale.name)}${lfT('（不在上游，请改选）',' (not upstream, choose another)')}</option>`:'');
     const fail=`<section class="fd-sec"><div class="fd-sec-h"><span class="fd-sec-t">失败后</span></div><div class="fd-sec-b"><div class="fd-seg fd-seg-full" role="radiogroup" aria-label="失败后"><button type="button" role="radio" data-fail="fail" class="${wantReject?'':'active'}" aria-checked="${!wantReject}">${flowPalette.icon('stop',13)}<span>停下来</span></button><button type="button" role="radio" data-fail="reject" class="${wantReject?'active':''}" aria-checked="${wantReject}">${flowPalette.icon('rotate',13)}<span>打回重做</span></button></div>${wantReject?`<div class="fd-field"><label>打回到</label><select id="rejectTarget" class="select"><option value="">${flowRejectTargets(n).length?'请选择上游步骤':'没有可打回的上游步骤'}</option>${targets}</select><p class="prop-hint">只能打回到上游步骤：重置目标步骤及其下游后重跑。也可以从节点的「失败打回」出口直接拖线。</p></div>`:'<p class="prop-hint">重试用尽后标记失败；运行页可以人工通过该节点继续下游。</p>'}</div></section>`;
     const metric=n.type==='sop'?'<p class="prop-hint">子 LOOP 容器不重复计入阶段耗时；请在子流程的实际执行节点上标注统计阶段。</p>':`<div class="fd-field"><label>效能统计阶段</label><select class="select" data-p="metricStage"><option value="" ${!n.metricStage?'selected':''}>未标注（旧流程兼容推断）</option><option value="clarification" ${n.metricStage==='clarification'?'selected':''}>需求澄清</option><option value="development" ${n.metricStage==='development'?'selected':''}>研发</option><option value="testing" ${n.metricStage==='testing'?'selected':''}>测试</option><option value="none" ${n.metricStage==='none'?'selected':''}>不计入阶段耗时</option></select><p class="prop-hint">保存后的新 Run 会冻结此标记；历史 Run 不会被新配置改写。</p></div>`;
     const adv=flowFold('adv','高级','重试 · 返工 · 统计',`<div class="fd-row2"><div class="fd-field"><label>单轮最多试几次</label><input class="input" type="number" min="1" max="9" data-p="maxAttempts" value="${n.maxAttempts||1}"></div><div class="fd-field"><label>最多返工几轮</label><input class="input" type="number" min="1" max="20" data-p="maxReworks" value="${n.maxReworks||3}"></div></div><div class="fd-field"><label>返工策略</label><select class="select" data-p="retryStrategy"><option value="targeted_fix" ${n.retryStrategy!=='full_redo'?'selected':''}>只修失败项</option><option value="full_redo" ${n.retryStrategy==='full_redo'?'selected':''}>整步重做</option></select></div>${n.type==='script'?`<label class="fd-check"><input type="checkbox" data-p="runOnWorkspaceRebuild" ${n.runOnWorkspaceRebuild?'checked':''}><span>工作区重建时先执行（脚本需可重复执行）</span></label>`:''}${metric}`,false);
@@ -1546,7 +1549,7 @@ function sopSandboxOptions(choices=sopSandboxChoices()){
   return [{id:SOP_AUTO_SANDBOX,name:sopAutoSandboxLabel()},...choices];
 }
 function sopSandboxOptionsHTML(options){
-  return options.map(s=>`<option value="${escapeHTML(s.id)}">${escapeHTML(s.name||s.id)}${catalogForeign(s.projectId)?lfT(' · 共享',' · Shared'):''}</option>`).join('');
+  return options.map(s=>`<option value="${escapeHTML(s.id)}" data-i18n-skip>${escapeHTML(s.name||s.id)}${catalogForeign(s.projectId)?lfT(' · 共享',' · Shared'):''}</option>`).join('');
 }
 function defaultSOPSandbox(choices=sopSandboxChoices(),preferredId){
   return choices.find(s=>s.id===preferredId)||choices.find(s=>catalogOwned(s.projectId))||choices[0];
