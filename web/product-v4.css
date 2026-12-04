@@ -2378,6 +2378,7 @@ html[data-theme="dark"] #runnersView{--rv-term:#0a0a0b;--rv-codex:#3f3f46}
 #runnersView .runner-machine-icon .harness-icon{width:17px;height:17px}
 #runnersView .runner-card-title{flex:1;min-width:0}
 #runnersView .runner-card-name{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+#runnersView .runner-card-name-line{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:100%}
 #runnersView .runner-card-name b{max-width:100%;overflow:hidden;color:var(--rv-text);font-size:14px;font-weight:650;text-overflow:ellipsis;white-space:nowrap}
 #runnersView .runner-card-title small{display:block;margin-top:3px;color:var(--rv-muted);font-size:11.5px;line-height:1.45}
 #runnersView .runner-platform-card .runner-card-name{flex-wrap:wrap}
@@ -2424,9 +2425,10 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 #runnersView .runner-auth-tip{display:grid;place-items:center;flex:none;width:24px;height:24px;margin-right:-4px;padding:0;border:0;border-radius:6px;background:none;color:var(--rv-muted);cursor:help}
 #runnersView .runner-auth-tip span{box-sizing:border-box;display:grid;place-items:center;width:15px;height:15px;border:1px solid currentColor;border-radius:50%;font-size:10px;font-weight:700;line-height:1}
 #runnersView .runner-auth-tip:is(:hover,:focus-visible){background:var(--rv-hover);color:var(--rv-text)}
-#runnersView .runner-more{display:grid;place-items:center;width:30px;height:30px;padding:0;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--rv-muted);cursor:pointer;transition:background .16s,color .16s}
-#runnersView .runner-more:is(:hover,:focus-visible,[aria-expanded="true"]){background:var(--rv-hover);color:var(--rv-text)}
-#runnersView .runner-more .harness-icon{width:16px;height:16px}
+#runnersView :is(.runner-more,.runner-card-rename){display:grid;place-items:center;width:30px;height:30px;padding:0;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--rv-muted);cursor:pointer;transition:background .16s,color .16s}
+#runnersView .runner-card-rename{flex:none;width:24px;height:24px}
+#runnersView :is(.runner-more,.runner-card-rename):is(:hover,:focus-visible,[aria-expanded="true"]){background:var(--rv-hover);color:var(--rv-text)}
+#runnersView :is(.runner-more,.runner-card-rename) .harness-icon{width:16px;height:16px}
 #runnersView .runner-runtime-empty{padding:12px 0;color:var(--rv-muted-2);font-size:12px}
 #confirmModal .runner-model-card{box-sizing:border-box;width:min(660px,94vw)}
 #confirmModal .runner-model-editor{max-height:min(55dvh,540px);overflow:auto;margin-top:14px}

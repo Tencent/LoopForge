@@ -50,6 +50,58 @@ func TestIssuedGitTokensAreRedactedAcrossStreamDeltas(t *testing.T) {
 	}
 }
 
+func TestClaudeCodeBearerTokenIsRedactedWithoutPrefix(t *testing.T) {
+	const token = "fixture-gateway-token"
+	user := domain.User{ClaudeCodeAPIKey: "Bearer " + token}
+	for _, sanitized := range []string{
+		sanitizeAssistantDiagnostic("gateway reported "+token, user, 500),
+		redactAssistantSecrets("gateway reported "+token, user),
+	} {
+		if strings.Contains(sanitized, token) || !strings.Contains(sanitized, "redacted") {
+			t.Fatal("bare gateway token was not redacted")
+		}
+	}
+	var stream assistantSecretStream
+	var answer strings.Builder
+	for _, piece := range []string{"response ", "fixture-gateway", "-token", " done"} {
+		for _, event := range stream.push(assistantStreamEvent{Kind: "answer", Text: piece}, user) {
+			answer.WriteString(event.Text)
+		}
+	}
+	for _, event := range stream.flush(user) {
+		answer.WriteString(event.Text)
+	}
+	if answer.String() != "response [redacted] done" {
+		t.Fatal("Claude token split over streaming deltas was not redacted")
+	}
+}
+
+func TestClaudeCodeExplicitAPIKeyMarkerRedactsBareToken(t *testing.T) {
+	const token = "fixture-custom-api-token"
+	user := domain.User{ClaudeCodeAPIKey: "ApiKey " + token}
+	for _, sanitized := range []string{
+		sanitizeAssistantDiagnostic("gateway reported "+token, user, 500),
+		redactAssistantSecrets("gateway reported "+token, user),
+	} {
+		if strings.Contains(sanitized, token) || !strings.Contains(sanitized, "redacted") {
+			t.Fatal("explicit ApiKey marker allowed a bare token into diagnostics")
+		}
+	}
+	var stream assistantSecretStream
+	var answer strings.Builder
+	for _, piece := range []string{"response ", "fixture-custom", "-api-token", " done"} {
+		for _, event := range stream.push(assistantStreamEvent{Kind: "answer", Text: piece}, user) {
+			answer.WriteString(event.Text)
+		}
+	}
+	for _, event := range stream.flush(user) {
+		answer.WriteString(event.Text)
+	}
+	if answer.String() != "response [redacted] done" {
+		t.Fatalf("explicit custom API key leaked over SSE: %q", answer.String())
+	}
+}
+
 func TestSecretStreamPreservesOrdinaryPrefixesAndResets(t *testing.T) {
 	u := domain.User{GitToken: "something-secret"}
 	var stream assistantSecretStream
