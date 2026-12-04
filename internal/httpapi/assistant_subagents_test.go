@@ -412,6 +412,7 @@ func TestBackgroundSubagentsFinishOnNativeTaskOutcome(t *testing.T) {
 	}
 	consume(`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Agent","id":"cb","input":{"subagent_type":"role-qa","run_in_background":true}},{"type":"tool_use","name":"Agent","id":"cc","input":{"subagent_type":"general-purpose","run_in_background":true}},{"type":"tool_use","name":"Agent","id":"fg","input":{"subagent_type":"role-dev"}}]}}`)
 	consume(`{"type":"system","subtype":"task_started","task_id":"agent-aa","task_type":"Agent"}`)
+	consume(`{"type":"system","subtype":"task_started","task_id":"agent-fg","tool_use_id":"fg"}`)
 	deferResult := consume(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"cb","content":[{"type":"text","text":"Spawned successfully.\nagent_id: qa@team\ntask_id: agent-aa\nThe agent is running now."}]},{"type":"tool_result","tool_use_id":"fg","content":"Agent ID: agent-fg\nDone."}]}}`)
 	if len(deferResult) != 1 || deferResult[0].ID != "fg" || !session.dispatchRunning() {
 		t.Fatalf("launch receipts closed background dispatches: %+v", deferResult)

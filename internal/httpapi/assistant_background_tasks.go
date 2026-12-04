@@ -135,7 +135,9 @@ func (s *assistantBackgroundTasks) notification(event assistantTaskEvent) (assis
 	switch event.Subtype {
 	case "task_started":
 		if task != nil {
-			task.background = task.background || event.IsBackgrounded == nil || *event.IsBackgrounded
+			if event.IsBackgrounded != nil && *event.IsBackgrounded {
+				task.background = true
+			}
 			return s.bind(callID, taskID)
 		}
 	case "task_updated", "task_notification":

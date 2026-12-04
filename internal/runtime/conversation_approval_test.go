@@ -23,8 +23,9 @@ func TestNativeHookForwardsExactInputAndFailsClosed(t *testing.T) {
 	}
 	var received struct {
 		Params struct {
-			Name  string          `json:"name"`
-			Input json.RawMessage `json:"input"`
+			Name     string          `json:"name"`
+			Input    json.RawMessage `json:"input"`
+			Subagent bool            `json:"subagent"`
 		} `json:"params"`
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -37,19 +38,24 @@ func TestNativeHookForwardsExactInputAndFailsClosed(t *testing.T) {
 	if err := os.WriteFile(script, []byte(conversationApprovalPython), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, input := range []string{
-		`{"tool_name":"Bash","tool_input":{"command":"printf exact"}}`,
-		`{"toolName":"Bash","toolInput":{"command":"printf exact"}}`,
-		`{"toolCall":{"name":"Bash","args":{"command":"printf exact"}}}`,
+	for _, tc := range []struct {
+		input, provider string
+		subagent        bool
+	}{
+		{input: `{"tool_name":"Bash","tool_input":{"command":"printf exact"}}`},
+		{input: `{"toolName":"Bash","toolInput":{"command":"printf exact"}}`},
+		{input: `{"toolCall":{"name":"Bash","args":{"command":"printf exact"}}}`},
+		{input: `{"tool_name":"Bash","tool_input":{"command":"printf exact"}}`, provider: "codex"},
+		{input: `{"tool_name":"Bash","tool_input":{"command":"printf exact"},"agent_id":"child-thread"}`, provider: "codex", subagent: true},
 	} {
-		cmd := exec.Command("python3", script)
+		cmd := exec.Command("python3", script, tc.provider)
 		cmd.Env = append(os.Environ(), "AGENTFLOW_NATIVE_APPROVAL_URL="+server.URL)
-		cmd.Stdin = strings.NewReader(input)
+		cmd.Stdin = strings.NewReader(tc.input)
 		output, err := cmd.CombinedOutput()
 		if err == nil || !strings.Contains(string(output), `"permissionDecision": "deny"`) {
 			t.Fatalf("hook failed open: %s %v", output, err)
 		}
-		if received.Params.Name != "Bash" || !bytes.Contains(received.Params.Input, []byte("printf exact")) {
+		if received.Params.Name != "Bash" || !bytes.Contains(received.Params.Input, []byte("printf exact")) || received.Params.Subagent != tc.subagent {
 			t.Fatalf("lost exact input: %+v", received)
 		}
 	}

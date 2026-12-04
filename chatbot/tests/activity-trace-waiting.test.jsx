@@ -160,6 +160,8 @@ test("a folded dispatch round follows each subagent's own outcome", async () => 
     <ReplyTimeline steps={[alpha, bravo, progress]} startedAt={start} live />,
   );
   expect(screen.getByText("「Alpha」运行中、「Bravo」已完成")).toBeVisible();
+  rerender(<ReplyTimeline steps={[alpha, { ...alpha, id: "f" }, bravo, progress]} startedAt={start} live />);
+  expect(screen.getByText("「Alpha」运行中 ×2、「Bravo」已完成")).toBeVisible();
   const failedAlpha = { ...alpha, finishedAt: finish, failed: true };
   rerender(<ReplyTimeline steps={[failedAlpha, bravo, progress]} startedAt={start} live />);
   expect(screen.getByText("「Alpha」失败、「Bravo」已完成")).toBeVisible();

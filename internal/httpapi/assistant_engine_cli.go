@@ -399,7 +399,7 @@ var codexAssistantDisabledFeatures = []string{
 func codexAssistantGuardArgs(guardPath string, subagents bool) []string {
 	command := "python3 " + strconv.Quote(guardPath)
 	if subagents {
-		command += " allow-subagents"
+		command += " allow-subagents " + strings.Join(subagentBlockedTools, " ")
 	}
 	hook := "hooks.PreToolUse=[{hooks=[{type=\"command\",command=" + strconv.Quote(command) + ",timeout=5}]}]"
 	return []string{"-c", "features.hooks=true", "-c", hook}

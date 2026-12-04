@@ -108,6 +108,27 @@ func TestAssistantCodexGuard(t *testing.T) {
 	}
 }
 
+func TestAssistantCodexGuardBlocksSubagentTurnControls(t *testing.T) {
+	args := append([]string{"-c", assistantCodexGuard, "allow-subagents"}, subagentBlockedTools...)
+	for _, name := range append(append([]string{}, subagentBlockedTools...), "mcp__agentflow_session__workbench_publish_artifact") {
+		for _, agentID := range []string{"", "child-thread"} {
+			command := exec.Command("python3", args...)
+			input, _ := json.Marshal(map[string]string{"tool_name": name, "agent_id": agentID})
+			command.Stdin = bytes.NewReader(input)
+			var stderr bytes.Buffer
+			command.Stderr = &stderr
+			out, err := command.Output()
+			allowed := agentID == "" || name == "mcp__agentflow_session__workbench_publish_artifact"
+			if allowed && err != nil {
+				t.Fatalf("allowed tool %s was blocked for %q: %s (%v)", name, agentID, &stderr, err)
+			}
+			if !allowed && (err == nil || !bytes.Contains(out, []byte(`"permissionDecision": "deny"`)) || !strings.Contains(stderr.String(), "Only Main Bot")) {
+				t.Fatalf("subagent tool %s was not blocked: stdout=%s stderr=%s (%v)", name, out, &stderr, err)
+			}
+		}
+	}
+}
+
 // Opt-in, zero-cost protocol integration. Real installed CLIs use the exact
 // Main Bot command, private HOME, credentials, HTTP MCP and streamed results.
 // This is NOT verification against paid OpenAI/Anthropic services.

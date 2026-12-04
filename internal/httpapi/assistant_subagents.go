@@ -102,10 +102,10 @@ func renderRoleAgentFile(item roleSubagent, workspace bool) string {
 	// text; a write that needs the user's confirmation goes back to Main Bot.
 	b.WriteString("disallowedTools:\n")
 	for _, tool := range subagentBlockedTools {
+		if !workspace && tool == subagentPlatformModeTool {
+			continue
+		}
 		b.WriteString("  - " + tool + "\n")
-	}
-	if workspace {
-		b.WriteString("  - mcp__agentflow_session__workbench_platform_mode\n")
 	}
 	if len(item.Skills) > 0 {
 		b.WriteString("skills:\n")
@@ -158,16 +158,17 @@ func codexRoleAgentFile(item roleSubagent, workspace bool) ([]byte, error) {
 	})
 }
 
-// subagentChatNotes tells a role subagent what Main Bot's system prompt tells
-// Main Bot, which a subagent does not receive: where the code is, and that a
-// chat dispatch is not a LOOP node.
+const subagentPlatformModeTool = "mcp__agentflow_session__workbench_platform_mode"
+
 // subagentBlockedTools are Main Bot's alone: submitting the reply ends the
 // whole turn, and opening a workspace switches the one Main Bot is bound to.
 var subagentBlockedTools = []string{
 	"mcp__agentflow_session__" + submitAssistantReplyTool,
 	"mcp__agentflow_session__workbench_workspace_open",
+	subagentPlatformModeTool,
 }
 
+// subagentChatNotes gives the child the workbench context it needs to work.
 const subagentChatNotes = `## 在对话里工作
 
 - 这是对话里的派发，不是 LOOP 节点：以 Main Bot 交给你的任务为准。角色定义里要求的交付物文件照常写到工作区根目录下对应的路径（如 archive.md），你结束后平台会自动收集并展示给用户，不用再附加；只有 Main Bot 的任务明确说不要写文件时才不写。产物校验脚本、门禁命令和 {{…}} 输入输出是 LOOP 节点才有的，对话里不适用。

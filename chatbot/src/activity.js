@@ -382,20 +382,21 @@ const groupNouns = {
 };
 export function activityGroupSummary(steps = [], { active = false, live = active } = {}) {
   const parts = [];
-  const dispatches = new Set();
+  const dispatches = new Map();
   for (const step of steps) {
     if (step.kind === "thinking" || step.kind === "status") continue;
     if (isDispatch(step)) {
       const name = step.role || step.subagent;
       const { label } = subagentDispatchStatus(step, live);
-      dispatches.add(name ? `「${name}」${label}` : `子 Agent ${label}`);
+      const summary = name ? `「${name}」${label}` : `子 Agent ${label}`;
+      dispatches.set(summary, (dispatches.get(summary) || 0) + 1);
       continue;
     }
     const label = activityFace(step).done.replace(/^已/, "");
     const part = groupNouns[label] || label;
     if (!parts.includes(part)) parts.push(part);
   }
-  const labels = [...dispatches];
+  const labels = [...dispatches].map(([label, count]) => count > 1 ? `${label} ×${count}` : label);
   if (parts.length) {
     const text = parts.length > 3 ? `${parts.slice(0, 3).join("、")}等` : parts.join("、");
     labels.unshift(`${active ? "正在" : "已"}${text}`);

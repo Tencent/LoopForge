@@ -79,7 +79,7 @@ func InstallConversationApproval(root, provider string, command CommandSpec) (Co
 			return command, err
 		}
 	case "codex":
-		entry := "hooks.PreToolUse=[{hooks=[{type=\"command\",command=" + strconv.Quote(launch) + ",timeout=" + strconv.Itoa(conversationApprovalHookWatchdog) + "}]}]"
+		entry := "hooks.PreToolUse=[{hooks=[{type=\"command\",command=" + strconv.Quote(launch+" codex") + ",timeout=" + strconv.Itoa(conversationApprovalHookWatchdog) + "}]}]"
 		command.Argv = append(command.Argv[:len(command.Argv)-1], "-c", "features.hooks=true", "-c", entry, command.Argv[len(command.Argv)-1])
 	case AgentCLIKimi:
 		// Kimi blocks only on exit code 2 and allows any other exit,
@@ -145,7 +145,10 @@ try:
     event=json.load(sys.stdin)
     name=event.get("tool_name") or event.get("toolName") or event.get("tool",{}).get("name") or event.get("toolCall",{}).get("name") or event.get("hook_event_name","")
     arguments=event.get("tool_input",event.get("toolInput",event.get("input",event.get("arguments",event.get("toolCall",{}).get("args",{})))))
-    payload={"jsonrpc":"2.0","id":1,"method":"agentflow/nativeApproval","params":{"id":uuid.uuid4().hex,"name":name,"input":arguments}}
+    params={"id":uuid.uuid4().hex,"name":name,"input":arguments}
+    if len(sys.argv)>1 and sys.argv[1]=="codex":
+        params["subagent"]=bool(event.get("agent_id") or event.get("agent_type"))
+    payload={"jsonrpc":"2.0","id":1,"method":"agentflow/nativeApproval","params":params}
     url=os.environ["AGENTFLOW_NATIVE_APPROVAL_URL"]
     while True:
         remaining=deadline-time.monotonic()
