@@ -105,6 +105,7 @@
 @keyframes reqSpin { to { transform: rotate(360deg); } }
 
 /* ---------- ① Chat Composer ---------- */
+#requirementModal .req-title-field { margin-bottom: 12px; }
 #requirementModal .req-chat-composer {
   border: 1px solid color-mix(in srgb, var(--hui-border-strong) 70%, transparent);
   border-radius: 20px;
@@ -136,6 +137,49 @@
 }
 #requirementModal .req-chat-composer textarea::placeholder { color: color-mix(in srgb, var(--hui-muted) 80%, transparent); }
 #requirementModal .req-chat-composer.is-compact textarea { min-height: 64px; padding: 12px 14px 4px; font-size: 14px; }
+#requirementModal .req-markdown-preview {
+  box-sizing: border-box;
+  min-height: 148px;
+  max-height: 260px;
+  padding: 16px 18px 6px;
+  overflow: auto;
+}
+#requirementModal .req-preview-empty { color: var(--hui-muted); }
+#requirementModal .req-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
+  padding: 8px 16px;
+  list-style: none;
+}
+#requirementModal .req-images li { position: relative; }
+#requirementModal .req-images img {
+  display: block;
+  width: 74px;
+  height: 54px;
+  object-fit: contain;
+  border: 1px solid var(--hui-border);
+  border-radius: 8px;
+  background: var(--hui-canvas);
+}
+#requirementModal .req-images button {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--hui-border-strong);
+  border-radius: 50%;
+  background: var(--hui-surface);
+  color: var(--hui-text);
+  cursor: pointer;
+}
+#requirementModal .req-images button:focus-visible { outline: 2px solid var(--hui-accent); }
+#requirementModal .req-images button:disabled { opacity: .5; cursor: default; }
 #requirementModal .req-composer-toolbar {
   display: flex;
   align-items: center;
@@ -146,6 +190,8 @@
   font-size: 12px;
 }
 #requirementModal .req-toolbar-sp { flex: 1; }
+#requirementModal .req-markdown-hint { min-width: 0; }
+#requirementModal #reqPreviewToggle[aria-pressed="true"] { background: var(--hui-accent-soft); color: var(--hui-accent); }
 #requirementModal .req-count { padding-right: 6px; color: var(--hui-tertiary); font-variant-numeric: tabular-nums; }
 
 /* ghost 选择器：外层容器无边框，只有触发按钮在悬浮/展开时带一层框 */
@@ -225,6 +271,12 @@
 
 /* ---------- 表单通用 ---------- */
 #requirementModal .req-field { min-width: 0; }
+#requirementModal .req-workflow-preview { margin-top:8px; color:var(--hui-secondary); font-size:12px; }
+#requirementModal .req-workflow-preview > summary { width:fit-content; cursor:pointer; }
+#requirementModal .req-workflow-preview h3 { margin:10px 0 4px; font-size:12px; color:var(--hui-text); }
+#requirementModal .req-workflow-preview :is(ol, ul) { margin:4px 0; padding-inline-start:20px; }
+#requirementModal .req-workflow-preview p { margin:4px 0; }
+#requirementModal .req-workflow-check { margin-top:8px; }
 #requirementModal .req-f-label {
   display: flex;
   align-items: center;
@@ -349,7 +401,7 @@
   color: #fff;
 }
 #requirementModal .req-choice.is-on .req-choice-ind { border-color: var(--hui-accent); background: var(--hui-accent); }
-/* ---------- SOP 与建单位置 ---------- */
+/* ---------- LOOP 与建单位置 ---------- */
 #requirementModal .req-form { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 18px; }
 #requirementModal .req-wide { grid-column: 1 / -1; }
 #requirementModal .req-dest { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

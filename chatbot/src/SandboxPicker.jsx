@@ -3,13 +3,29 @@ import { SelectMenu } from "./ui";
 import HarnessIcon from "./HarnessIcon";
 import "./sandbox-picker.css";
 
+const SANDBOX_KINDS = ["docker", "native"];
+const SANDBOX_KIND_LABELS = {
+  docker: "Docker",
+  native: "系统轻量隔离",
+};
+
+export function sandboxDriverPresentation(driver) {
+  if (driver === "" || driver === "docker") return { label: SANDBOX_KIND_LABELS.docker, icon: "sandbox-container" };
+  if (["native", "seatbelt", "bwrap"].includes(driver)) return { label: SANDBOX_KIND_LABELS.native, icon: "sandbox-shield" };
+  return { label: driver || "未知类型", icon: "terminal" };
+}
+
+function sandboxKind(sandbox) {
+  return !sandbox.driver || sandbox.driver === "docker" ? "docker" : "native";
+}
+
 export function conversationSandboxOptions(sandboxes, project, selected = "") {
-  const available = (sandboxes || []).filter(
-    (s) => s.driver === "docker" && (s.projectId === project?.id || s.shared),
-  );
+  const available = (sandboxes || [])
+    .filter((s) => s.projectId === project?.id || s.shared)
+    .sort((a, b) => SANDBOX_KINDS.indexOf(sandboxKind(a)) - SANDBOX_KINDS.indexOf(sandboxKind(b)));
   const options = [
     { value: "", label: "由 Agent 选择" },
-    ...available.map((s) => ({ value: s.id, label: s.name || s.id })),
+    ...available.map((s) => ({ value: s.id, label: s.name || s.id, kind: sandboxKind(s) })),
   ];
   if (selected && !available.some((s) => s.id === selected)) {
     options.push({
@@ -40,7 +56,9 @@ export default function SandboxPicker({ chat, onCreate }) {
         title="任务会话使用任务的运行环境。"
       >
         <HarnessIcon name="lock" size={12} interactive={false} />
-        <span>{chat.workspaceSandbox?.name || "任务运行环境"}</span>
+        <span data-i18n-skip={chat.workspaceSandbox?.name ? "" : undefined}>
+          {chat.workspaceSandbox?.name || "任务运行环境"}
+        </span>
       </span>
     );
   }
@@ -50,19 +68,20 @@ export default function SandboxPicker({ chat, onCreate }) {
     project,
     chat.sandboxProfileId,
   );
-  const label =
-    options.find((o) => o.value === chat.sandboxProfileId)?.label ||
-    options[0].label;
+  const selected = options.find((o) => o.value === chat.sandboxProfileId);
+  const label = selected?.label || options[0].label;
+  const named = !!(selected?.value && !selected.disabled);
   const menuOptions = options
     .filter((o) => !o.disabled)
     .map((o) => ({
       id: o.value,
       label: o.label,
-      description: o.value ? "" : "按要改的代码自动选择，拿不准时用平台通用 Docker",
+      system: !o.value,
+      description: o.value ? SANDBOX_KIND_LABELS[o.kind] : "按 AI 助手设置里倾向的沙箱和任务需要自动选择",
       icon: o.value ? "terminal" : "folder",
     }));
   return (
-    <span className="menu-anchor sandbox-context" title={label}>
+    <span className="menu-anchor sandbox-context" title={label} data-i18n-skip-attrs={named ? "title" : undefined}>
       <button
         ref={trigger}
         type="button"
@@ -74,7 +93,7 @@ export default function SandboxPicker({ chat, onCreate }) {
         onClick={() => setOpen(!open)}
       >
         <HarnessIcon name="terminal" size={13} interactive={false} />
-        <span>{label}</span>
+        <span data-i18n-skip={named ? "" : undefined}>{label}</span>
         <HarnessIcon name="chevron-down" size={12} interactive={false} />
       </button>
       <SelectMenu

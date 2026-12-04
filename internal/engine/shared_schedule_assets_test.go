@@ -42,7 +42,54 @@ func TestSharedScheduleUsesNormalProjectAssetResolution(t *testing.T) {
 	check(st.PutRule(domain.RuleDefinition{ID: "target-policy", Name: "Target policy", ProjectID: "target", Content: "target policy", Global: true, WorkflowIDs: []string{"sop"}}))
 	e.appendWorkflowGlobalRules(&bundle, "target", "sop")
 	if len(bundle.Rules) != 2 || bundle.Rules[1].ID != "target-policy" {
-		t.Fatalf("missing target SOP policy: %+v", bundle.Rules)
+		t.Fatalf("missing target LOOP policy: %+v", bundle.Rules)
+	}
+}
+
+func TestSharedScheduleRunsSOPWithNewlySharedRoleInAnotherProject(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rule := domain.RuleDefinition{ID: "review-rule", Name: "Review rule", ProjectID: "source", Content: "Check the result."}
+	skill := domain.SkillDefinition{ID: "review-skill", Name: "Review skill", ProjectID: "source", Content: "# Review"}
+	role := domain.AgentDefinition{ID: "source-schedule-reviewer", Name: "Reviewer", ProjectID: "source", ExecutorID: "mock", Rules: []string{rule.ID}, Skills: []string{skill.ID}}
+	check(st.PutRule(rule))
+	check(st.PutSkill(skill))
+	check(st.PutAgent(role))
+	wf := domain.WorkflowDefinition{
+		ID: "review-sop", Name: "Review LOOP", ProjectID: "source", SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{{ID: "review", Name: "Review", Type: "agent", AgentID: role.ID}},
+	}
+	check(st.PutWorkflow(wf))
+	job := domain.ScheduleJob{
+		ID: "review-job", Name: "Scheduled review", ProjectID: "source", SkipDispatch: true,
+		AssistantPrompt: "Review the result", References: []domain.AssistantReference{{Type: "sop", ID: wf.ID}},
+	}
+	check(st.PutScheduleJob(job))
+	version, err := st.PublishSharedSchedule(job.ID, job.ProjectID, domain.SharedScheduleVersion{Name: job.Name, Prompt: job.AssistantPrompt}, 0)
+	check(err)
+	if len(version.Assets) != 1 || !version.HasAsset("sop", wf.ID) {
+		t.Fatalf("expected the schedule to reference only the LOOP, got %+v", version.Assets)
+	}
+
+	e := New(st, runtime.NewManager(t.TempDir()))
+	exec := domain.TelemetryContext{ProjectID: "subscriber", ResponsibleUserID: 42, SharedScheduleID: version.ID, SharedScheduleVersion: version.Version}
+	run, err := e.StartWithRepositoriesContext(wf.ID, job.AssistantPrompt, nil, exec)
+	check(err)
+	waitFor(t, st, run.ID, "succeeded")
+
+	assets := e.RoleAssets(role, exec.ProjectID, exec.ResponsibleUserID)
+	if len(assets.Rules) != 1 || assets.Rules[0].ID != rule.ID || len(assets.Skills) != 1 || assets.Skills[0].ID != skill.ID {
+		t.Fatalf("subscriber could not resolve the role's rule and skill: %+v", assets)
 	}
 }
 
@@ -59,9 +106,9 @@ func TestSharedScheduleNestedSOPUsesImmediateParentBinding(t *testing.T) {
 		}
 	}
 	for _, wf := range []domain.WorkflowDefinition{
-		{ID: "root", Name: "Root", ProjectID: "source", Shared: true, SandboxProfileID: "local", Nodes: []domain.WorkflowNode{{ID: "child-node", Name: "Child", Type: "sop", SOPWorkflowID: "child"}}},
-		{ID: "child", Name: "Child", ProjectID: "source", Shared: true, SandboxProfileID: "local", Nodes: []domain.WorkflowNode{{ID: "leaf-node", Name: "Leaf", Type: "sop", SOPWorkflowID: "leaf"}}},
-		{ID: "leaf", Name: "Leaf", ProjectID: "source", Shared: true, SandboxProfileID: "local", Nodes: []domain.WorkflowNode{{ID: "approve", Name: "Approve", Type: "approval"}}},
+		{ID: "root", Name: "Root", ProjectID: "source", Shared: true, SandboxProfileID: repo.TestNativeSandboxID, Nodes: []domain.WorkflowNode{{ID: "child-node", Name: "Child", Type: "sop", SOPWorkflowID: "child"}}},
+		{ID: "child", Name: "Child", ProjectID: "source", Shared: true, SandboxProfileID: repo.TestNativeSandboxID, Nodes: []domain.WorkflowNode{{ID: "leaf-node", Name: "Leaf", Type: "sop", SOPWorkflowID: "leaf"}}},
+		{ID: "leaf", Name: "Leaf", ProjectID: "source", Shared: true, SandboxProfileID: repo.TestNativeSandboxID, Nodes: []domain.WorkflowNode{{ID: "approve", Name: "Approve", Type: "approval"}}},
 	} {
 		check(st.PutWorkflow(wf))
 	}
@@ -116,13 +163,9 @@ func TestSharedScheduleRejectsPrivateNestedSOPSandboxResources(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	check(st.PutEnvironment(domain.EnvironmentDefinition{
-		ID: "private-child-env", Name: "Private child environment", ProjectID: "source",
-		Variables: map[string]string{"PRIVATE_TOKEN": "do-not-leak"}, InstallScript: "echo private-install",
-	}))
 	check(st.PutSandbox(domain.SandboxProfile{
-		ID: "private-child-sandbox", Name: "Private child sandbox", ProjectID: "source",
-		Driver: domain.SandboxDriverNative, EnvironmentID: "private-child-env",
+		ID: "private-child-sandbox", Name: "Private child sandbox", ProjectID: "source", Driver: domain.SandboxDriverNative,
+		Environment: map[string]string{"PRIVATE_MODE": "child"},
 	}))
 	check(st.PutWorkflow(domain.WorkflowDefinition{
 		ID: "shared-child", Name: "Shared child", ProjectID: "source", Shared: true,
@@ -190,8 +233,8 @@ func TestSharedScheduleRejectsPrivateNestedSOP(t *testing.T) {
 	parent, err := e.StartWithRepositoriesContext("shared-parent-for-private-child", "inspect", nil, exec)
 	check(err)
 	exec.ParentRunID, exec.ParentNodeID = parent.ID, "child"
-	if _, err := e.StartWithRepositoriesContext("private-child", "inspect", nil, exec); err == nil || !strings.Contains(err.Error(), "SOP") {
-		t.Fatalf("private nested SOP was admitted: %v", err)
+	if _, err := e.StartWithRepositoriesContext("private-child", "inspect", nil, exec); err == nil || !strings.Contains(err.Error(), "LOOP") {
+		t.Fatalf("private nested LOOP was admitted: %v", err)
 	}
 	if runs := st.Runs(); len(runs) != 1 {
 		t.Fatalf("rejected child created a run: %d runs", len(runs))
@@ -204,51 +247,6 @@ func TestSharedScheduleRejectsPrivateNestedDependencies(t *testing.T) {
 		expected   string
 		setupChild func(*repo.Store) (domain.WorkflowDefinition, error)
 	}{
-		{
-			name:     "environment behind shared sandbox",
-			expected: "环境",
-			setupChild: func(st *repo.Store) (domain.WorkflowDefinition, error) {
-				if err := st.PutEnvironment(domain.EnvironmentDefinition{
-					ID: "private-environment", Name: "Private environment", ProjectID: "source",
-					Variables: map[string]string{"PRIVATE_TOKEN": "do-not-leak"}, InstallScript: "echo private-install",
-				}); err != nil {
-					return domain.WorkflowDefinition{}, err
-				}
-				if err := st.PutSandbox(domain.SandboxProfile{
-					ID: "shared-sandbox-with-private-environment", Name: "Shared sandbox", ProjectID: "source",
-					Shared: true, Driver: domain.SandboxDriverNative, EnvironmentID: "private-environment",
-				}); err != nil {
-					return domain.WorkflowDefinition{}, err
-				}
-				return domain.WorkflowDefinition{
-					ID: "child-with-private-environment", Name: "Child with private environment", ProjectID: "source", Shared: true,
-					SandboxProfileID: "shared-sandbox-with-private-environment",
-					Nodes:            []domain.WorkflowNode{{ID: "approve", Name: "Approve", Type: "approval"}},
-				}, nil
-			},
-		},
-		{
-			name:     "docker sandbox with private dockerfile",
-			expected: "Dockerfile",
-			setupChild: func(st *repo.Store) (domain.WorkflowDefinition, error) {
-				if err := st.PutDockerfile(domain.DockerfileDefinition{
-					ID: "private-dockerfile", Name: "Private Dockerfile", ProjectID: "source", Content: "FROM scratch\n",
-				}); err != nil {
-					return domain.WorkflowDefinition{}, err
-				}
-				if err := st.PutSandbox(domain.SandboxProfile{
-					ID: "shared-docker-sandbox", Name: "Shared Docker sandbox", ProjectID: "source",
-					Shared: true, Driver: domain.SandboxDriverDocker, DockerfileID: "private-dockerfile",
-				}); err != nil {
-					return domain.WorkflowDefinition{}, err
-				}
-				return domain.WorkflowDefinition{
-					ID: "child-with-private-dockerfile", Name: "Child with private Dockerfile", ProjectID: "source", Shared: true,
-					SandboxProfileID: "shared-docker-sandbox",
-					Nodes:            []domain.WorkflowNode{{ID: "approve", Name: "Approve", Type: "approval"}},
-				}, nil
-			},
-		},
 		{
 			name:     "private role node",
 			expected: "角色",
@@ -279,6 +277,15 @@ func TestSharedScheduleRejectsPrivateNestedDependencies(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := st.PutWorkflow(child); err != nil {
+				t.Fatal(err)
+			}
+			// The source can revoke a role after sharing the child LOOP.
+			role, ok := st.Agent(child.Nodes[0].AgentID)
+			if !ok {
+				t.Fatal("missing test role")
+			}
+			role.Shared = false
+			if err := st.PutAgent(role); err != nil {
 				t.Fatal(err)
 			}
 			parent := domain.WorkflowDefinition{

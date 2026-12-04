@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"sync"
 
+	"agentflow/internal/domain"
 	"agentflow/internal/managedcli"
 	"agentflow/internal/runtime"
 )
@@ -134,13 +136,31 @@ func (e assistantCLIMissingError) Is(target error) bool {
 	return target == errAssistantCLIMissing
 }
 
-// assistantCredentialError is the authorization failure of a CLI other than CodeBuddy;
-// it matches errAssistantCredentialRejected so callers stop retrying.
-type assistantCredentialError struct{ engine string }
+// Keep the CLI and observed HTTP status without exposing provider text in
+// shared transcripts. Matching errAssistantCredentialRejected prevents retries.
+type assistantCredentialError struct {
+	engine           string
+	status           int
+	runnerLogin      bool
+	codeBuddyMessage string
+}
 
 func (e assistantCredentialError) Error() string {
 	label := assistantEngineLabel(e.engine)
-	return fmt.Sprintf("%s 拒绝了你的 API Key（401/403），请在「设置」里检查 %s API Key 和 Base URL", label, label)
+	if e.codeBuddyMessage != "" {
+		return e.codeBuddyMessage
+	}
+	switch e.status {
+	case http.StatusForbidden:
+		if e.runnerLogin {
+			return fmt.Sprintf("%s 模型服务拒绝访问（HTTP 403），请检查执行机器上登录账号的项目和模型权限", label)
+		}
+		return fmt.Sprintf("%s API Key 的请求被模型服务拒绝（HTTP 403），请检查项目和模型访问权限", label)
+	case http.StatusUnauthorized:
+		return fmt.Sprintf("%s API Key 鉴权失败（HTTP 401），请检查密钥和 Base URL", label)
+	default:
+		return fmt.Sprintf("%s 拒绝了你的 API Key，请在「设置」里检查 %s API Key 和 Base URL", label, label)
+	}
 }
 
 func (e assistantCredentialError) Is(target error) bool {
@@ -151,10 +171,30 @@ func assistantRunnerLoginError(engine string) error {
 	return fmt.Errorf("执行机器上的 %s 本机登录态无效或已过期，请检查 Runner 账户的 CLI 登录", assistantEngineLabel(engine))
 }
 
-var assistantAuthFailureRe = regexp.MustCompile(`(?i)\b(401|403)\b|unauthorized|invalid api key|invalid x-api-key|authentication_error|incorrect api key`)
+var assistantAuthFailureRe = regexp.MustCompile(`(?i)unauthorized|invalid api key|invalid x-api-key|authentication_error|incorrect api key`)
 
 func assistantAuthFailureText(text string) bool {
+	if status := assistantHTTPStatus(text); status != 0 {
+		return status == http.StatusUnauthorized || status == http.StatusForbidden
+	}
 	return assistantAuthFailureRe.MatchString(text)
+}
+
+func assistantAuthFailure(engine string, runnerLogin bool, text string) error {
+	status := assistantHTTPStatus(text)
+	if runnerLogin && status != http.StatusForbidden {
+		return assistantRunnerLoginError(engine)
+	}
+	return assistantCredentialError{engine: engine, status: status, runnerLogin: runnerLogin}
+}
+
+func codeBuddyAuthFailure(user domain.User, text string) error {
+	status := assistantHTTPStatus(text)
+	if status == 0 {
+		return assistantAuthFailure(assistantEngineCodeBuddy, false, text)
+	}
+	return assistantCredentialError{engine: assistantEngineCodeBuddy, status: status,
+		codeBuddyMessage: runtime.CodeBuddyCredentialRejectionMessage(runtime.CodeBuddyUserCredential(user), status)}
 }
 
 // Claude Code adds tools CodeBuddy does not have. Task is its subagent tool,
@@ -211,9 +251,15 @@ func prepareAssistantClaudeInvocation(o assistantEngineInvocationOpts) (assistan
 		return assistantCLIInvocation{}, err
 	}
 	sessionID := assistantClaudeSessionID(o.SessionID)
+	maxTurns := nativeAssistantUnlimitedTurns
+	settingSources := "user"
+	if o.ReviewOnly {
+		maxTurns = "1"
+		settingSources = ""
+	}
 	argv := []string{o.Bin, "-p", "--verbose", "--output-format", "stream-json", "--include-partial-messages",
-		"--max-turns", nativeAssistantUnlimitedTurns, "--system-prompt", o.SystemPrompt,
-		"--mcp-config", mcpPath, "--strict-mcp-config", "--settings", settingsPath, "--setting-sources", "user",
+		"--max-turns", maxTurns, "--system-prompt", o.SystemPrompt,
+		"--mcp-config", mcpPath, "--strict-mcp-config", "--settings", settingsPath, "--setting-sources", settingSources,
 		"--permission-mode", "bypassPermissions"}
 	if o.Model != "" {
 		argv = append(argv, "--model", o.Model)
@@ -240,7 +286,7 @@ func prepareAssistantClaudeInvocation(o assistantEngineInvocationOpts) (assistan
 		if o.RunnerLogin {
 			frameLimit = runtime.ClaudeLoginMaxInputLine
 		}
-		command, err = withAssistantStreamImageInput(command, o.Prompt, o.ImagePaths, frameLimit)
+		command, err = withAssistantStreamInput(command, o.Prompt, o.ImagePaths, frameLimit)
 		if err != nil {
 			return assistantCLIInvocation{}, err
 		}
@@ -253,7 +299,7 @@ func prepareAssistantClaudeInvocation(o assistantEngineInvocationOpts) (assistan
 	}, nil
 }
 
-func withAssistantStreamImageInput(command runtime.CommandSpec, prompt string, imagePaths []string, frameLimit int) (runtime.CommandSpec, error) {
+func withAssistantStreamInput(command runtime.CommandSpec, prompt string, imagePaths []string, frameLimit int) (runtime.CommandSpec, error) {
 	input, err := assistantStreamImageInput(prompt, imagePaths)
 	if err != nil {
 		return runtime.CommandSpec{}, err

@@ -23,6 +23,7 @@ export function Avatar({ person, className = "" }) {
     <span
       className={`human-avatar${className ? ` ${className}` : ""}`}
       aria-hidden="true"
+      data-i18n-skip=""
     >
       <span>{person.name?.[0]?.toUpperCase() || "?"}</span>
       {person.loginName ? (
@@ -137,7 +138,7 @@ export default function Participants({ session, users, compact = false }) {
         {people.map((p) => (
           <div key={p.id}>
             <Avatar person={p} />
-            <span>
+            <span data-i18n-skip="">
               {p.name}
               {p.loginName && p.name !== p.loginName ? (
                 <small>{p.loginName}</small>

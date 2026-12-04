@@ -139,13 +139,18 @@ func (h *assistantHandlers) callAssistantPlatform(ctx context.Context, user doma
 		ctx = context.Background()
 	}
 	ctx = context.WithValue(ctx, requestUserContextKey{}, domainUserToAuth(user))
+	ctx = context.WithValue(ctx, assistantEditSourceContextKey{}, domain.EvoVersionChatbot)
 	input := assistantToolInput(call)
-	if scope := scheduledAssetsFrom(ctx); scope.Version.ID != "" && op.Name == "runs_start" {
+	if op.Name == "runs_start" && projectID != "" {
 		if body, ok := input.Body.(map[string]any); ok {
-			if id, _ := body["projectId"].(string); id != "" && id != projectID {
-				return "", fmt.Errorf("只能在当前项目启动 SOP")
+			id, _ := body["projectId"].(string)
+			id = strings.TrimSpace(id)
+			if id != "" && id != projectID && scheduledAssetsFrom(ctx).Version.ID != "" {
+				return "", fmt.Errorf("只能在当前项目启动 LOOP")
 			}
-			body["projectId"] = projectID
+			if id == "" {
+				body["projectId"] = projectID
+			}
 		}
 	}
 	if op.Name == "runs_control_get" {
@@ -181,6 +186,12 @@ func (h *assistantHandlers) callAssistantPlatform(ctx context.Context, user doma
 			input.Query = map[string]string{}
 		}
 		input.Query["projectId"] = projectID
+		switch op.Name {
+		case "skills_list", "workflows_list":
+			if _, specified := input.Query["includeShared"]; !specified {
+				input.Query["includeShared"] = "true"
+			}
+		}
 	}
 	if op.Name == "issues_list" {
 		if input.Query == nil {
@@ -192,7 +203,7 @@ func (h *assistantHandlers) callAssistantPlatform(ctx context.Context, user doma
 	}
 	if !op.ReadOnly && mode.ReviewWrites {
 		// Review the final merged payload immediately before the real handler.
-		review := reviewAssistantAction(ctx, op.Name, op.Description, map[string]any{"path": input.Path, "query": input.Query, "body": input.Body})
+		review := reviewAssistantAction(withApprovalActionSource(ctx, approvalSourceBuiltinPlatform), op.Name, op.Description, map[string]any{"path": input.Path, "query": input.Query, "body": input.Body})
 		if !review.allows() {
 			return "", assistantReviewRefusal(op.Name, review)
 		}
@@ -211,7 +222,7 @@ func (h *assistantHandlers) callAssistantPlatform(ctx context.Context, user doma
 	// Conversations legitimately belong to a project other than the current one;
 	// the handler already scopes them by owner / shared run / membership.
 	if !assistantSessionReadOperation(op.Name) && !scheduledAssetRead(ctx, projectID, op.Name, input.Path["id"]) {
-		if err := assistantRejectForeignProject(projectID, result.Body); err != nil {
+		if err := assistantRejectForeignProject(projectID, result.Body, op.Name == "workflows_get"); err != nil {
 			return "", err
 		}
 	}
@@ -306,7 +317,7 @@ func assistantToolInput(call assistantMCPCall) mcpserver.ToolInput {
 	return input
 }
 
-func assistantRejectForeignProject(projectID string, body []byte) error {
+func assistantRejectForeignProject(projectID string, body []byte, allowSharedWorkflow bool) error {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" || len(body) == 0 {
 		return nil
@@ -317,6 +328,10 @@ func assistantRejectForeignProject(projectID string, body []byte) error {
 	}
 	value, ok := payload.(map[string]any)
 	if !ok {
+		return nil
+	}
+	if shared, _ := value["shared"].(bool); allowSharedWorkflow && shared {
+		// workflows_get already authorizes the current catalog definition.
 		return nil
 	}
 	if issue, ok := value["issue"].(map[string]any); ok {

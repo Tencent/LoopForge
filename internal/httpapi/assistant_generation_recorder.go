@@ -5,9 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"time"
 
 	"agentflow/internal/domain"
 )
+
+// assistantGenerationHeartbeatInterval bounds how long an idle running turn
+// goes without renewing its 45s database lease when neither stream events nor
+// diagnostic evidence changed.
+var assistantGenerationHeartbeatInterval = 10 * time.Second
 
 // assistantGenerationRecorder accumulates a running turn's stream events into
 // its generation record and publishes them to live SSE readers. Chat turns and
@@ -15,6 +21,7 @@ import (
 type assistantGenerationRecorder struct {
 	mu          sync.Mutex
 	g           domain.AssistantGeneration
+	version     uint64
 	sequence    int
 	eventBytes  int
 	projection  assistantStreamProjection
@@ -34,6 +41,7 @@ func newAssistantGenerationRecorder(g domain.AssistantGeneration, cancel ...cont
 			running := r.g.Status == "running"
 			if running {
 				r.g.CancelRequested = true
+				r.version++
 			}
 			r.mu.Unlock()
 			if running {
@@ -62,6 +70,12 @@ func (r *assistantGenerationRecorder) snapshot() domain.AssistantGeneration {
 	return r.snapshotLocked()
 }
 
+func (r *assistantGenerationRecorder) snapshotWithVersion() (domain.AssistantGeneration, uint64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.snapshotLocked(), r.version
+}
+
 // sink records one chat-protocol event ("thought", "result", "error",
 // "workspace_warning") and wakes live readers.
 func (r *assistantGenerationRecorder) sink(kind string, value any) {
@@ -71,16 +85,20 @@ func (r *assistantGenerationRecorder) sink(kind string, value any) {
 	switch kind {
 	case "runtime_mode":
 		var update struct {
-			Mode string `json:"mode"`
+			Mode           string `json:"mode"`
+			WorkspaceRunID string `json:"workspaceRunId"`
 		}
 		if json.Unmarshal(raw, &update) == nil && (update.Mode == domain.AssistantModePlatform || update.Mode == domain.AssistantModeWorkspace) {
 			r.g.RuntimeMode = update.Mode
+			r.g.WorkspaceRunID = update.WorkspaceRunID
+			r.version++
 		}
 	case "thought":
 		if len(raw) > 256<<10 {
 			return
 		}
 		r.sequence++
+		r.version++
 		r.projection.add(raw)
 		r.eventBytes += len(raw)
 		r.g.Events = append(r.g.Events, domain.AssistantGenerationEvent{Sequence: r.sequence, Data: raw})
@@ -90,8 +108,10 @@ func (r *assistantGenerationRecorder) sink(kind string, value any) {
 		}
 	case "result":
 		r.g.Reply = raw
+		r.version++
 	case "workspace_warning":
 		r.g.WorkspaceWarning = fmt.Sprint(value)
+		r.version++
 	case "error":
 		var e struct {
 			Error   string                   `json:"error"`
@@ -100,6 +120,7 @@ func (r *assistantGenerationRecorder) sink(kind string, value any) {
 		_ = json.Unmarshal(raw, &e)
 		r.g.Error = e.Error
 		r.g.Failure = e.Failure
+		r.version++
 	}
 }
 
@@ -122,4 +143,30 @@ func (h *assistantHandlers) checkpointRunningGeneration(g domain.AssistantGenera
 		return h.repo.HeartbeatAssistantGeneration(g)
 	}
 	return h.repo.CheckpointAssistantGeneration(g, report)
+}
+
+// tickRunningGeneration persists stream or diagnostic updates immediately, and
+// otherwise renews the database lease once per assistantGenerationHeartbeatInterval
+// so long-running turns (such as scheduled tasks waiting on a LOOP) do not
+// flood the database write-ahead/binlog on every 500ms poll tick.
+func (h *assistantHandlers) tickRunningGeneration(g domain.AssistantGeneration, version uint64, lastVersion *uint64, lastCheckpoint *time.Time, d *assistantDiagnosticsCollector) error {
+	now := time.Now()
+	if lastCheckpoint.IsZero() || version != *lastVersion || now.Sub(*lastCheckpoint) >= assistantGenerationHeartbeatInterval {
+		if err := h.checkpointRunningGeneration(g, d); err != nil {
+			return err
+		}
+		*lastVersion = version
+		*lastCheckpoint = now
+		return nil
+	}
+	if d != nil {
+		if report, write := d.checkpointSnapshot(g); write {
+			if err := h.repo.CheckpointAssistantGeneration(g, report); err != nil {
+				return err
+			}
+			*lastVersion = version
+			*lastCheckpoint = now
+		}
+	}
+	return nil
 }

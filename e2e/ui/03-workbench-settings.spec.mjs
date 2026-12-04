@@ -21,10 +21,11 @@ async function createBot(name, extra = {}) {
 test('AI workbench: a saved conversation is listed, opened, searched, renamed, archived and deleted', async ({ page }) => {
   const id = `af-e2e-ui-${stamp()}`;
   const title = `E2E UI 会话 ${stamp()}`;
+  const question = `UI 第一问 ${id}`;
   const renamed = `${title} 改`;
   await put(`/api/assistant/sessions/${id}`, {
     title, projectId: P,
-    messages: [{ role: 'user', content: 'UI 第一问' }, { role: 'assistant', content: 'UI 第一答' }],
+    messages: [{ role: 'user', content: question }, { role: 'assistant', content: 'UI 第一答' }],
   });
   track(`assistant session ${id}`, () => del(`/api/assistant/sessions/${id}`, { expect: [200, 404] }));
 
@@ -36,13 +37,16 @@ test('AI workbench: a saved conversation is listed, opened, searched, renamed, a
 
   await expect(row(title)).toBeVisible({ timeout: 30_000 });
   await row(title).locator('.session-link').click();
-  await expect(app.locator('.message.user').filter({ hasText: 'UI 第一问' })).toBeVisible();
+  await expect(app.locator('.message.user').filter({ hasText: question })).toBeVisible();
   await expect(app.locator('.message.assistant').filter({ hasText: 'UI 第一答' })).toBeVisible();
 
   await app.getByRole('button', { name: '搜索会话', exact: true }).click();
-  const search = dialog.getByRole('textbox', { name: '搜索会话名称' });
+  const search = dialog.getByRole('textbox', { name: '搜索会话标题、项目或消息' });
+  const result = dialog.locator('.search-results button').filter({ hasText: title });
   await search.fill(title);
-  await expect(dialog.locator('.search-results button').filter({ hasText: title })).toBeVisible();
+  await expect(result).toBeVisible();
+  await search.fill(question);
+  await expect(result).toContainText('消息正文匹配');
   await search.fill(`不存在的会话 ${stamp()}`);
   await expect(dialog.locator('.search-results')).toContainText('没有匹配的会话');
   await dialog.getByRole('button', { name: '关闭' }).click();
@@ -109,12 +113,70 @@ test('desktop settings navigation reopens on the current page', async ({ page })
     await collapse.click();
     await expect(page.locator('#settingsSidebar')).toHaveAttribute('aria-hidden', 'true');
     await expect(expand).toBeFocused();
+    await expand.evaluate(button => {
+      delete button.dataset.focusAfterClick;
+      button.addEventListener('click', () => {
+        button.dataset.focusAfterClick = document.activeElement?.id || '';
+      }, { once: true });
+    });
     await expand.press('Enter');
+    const focusAfterClick = await page.locator('#settingsSidebarExpand').getAttribute('data-focus-after-click');
+    expect(focusAfterClick).toBe('settingsSidebarToggle');
     await expect(collapse).toBeVisible();
     await expect(collapse).toBeFocused();
     await expect(page).toHaveURL(/#\/settings$/);
   }
 });
+
+test('desktop settings returns keyboard focus after the reopened button becomes visible', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await openView(page, 'settings');
+  const collapse = page.locator('#settingsSidebarToggle');
+  const expand = page.getByRole('button', { name: '展开设置导航', exact: true });
+  await expect(collapse).toBeVisible();
+  await collapse.press('Enter');
+  await expect(expand).toBeFocused();
+
+  const visibilityDelay = await page.addStyleTag({ content: '#settingsSidebarToggle { visibility: hidden !important; }' });
+  await expand.press('Enter');
+  await expect(page.locator('#settingsSidebar')).not.toHaveAttribute('aria-hidden', 'true');
+  await expect(collapse).toBeHidden();
+
+  // The sidebar can be expanded several frames before its button can take focus.
+  await page.evaluate(async () => {
+    for (let frame = 0; frame < 3; frame++) {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    }
+  });
+  await visibilityDelay.evaluate(style => style.remove());
+  await expect(collapse).toBeFocused();
+});
+
+for (const width of [900, 480]) {
+  test(`settings navigation reopens and restores keyboard focus at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openView(page, 'settings');
+
+    const sidebar = page.locator('#settingsSidebar');
+    const collapse = page.locator('#settingsSidebarToggle');
+    const expand = page.locator('#settingsSidebarExpand');
+    if (await sidebar.getAttribute('aria-hidden') === 'true') {
+      await expect(expand).toBeVisible();
+      await expand.press('Enter');
+    }
+
+    await collapse.press('Enter');
+    await expect(sidebar).toHaveAttribute('aria-hidden', 'true');
+    await expect(expand).toBeVisible();
+    await expect(expand).toBeFocused();
+
+    await expand.press('Space');
+    await expect(sidebar).not.toHaveAttribute('aria-hidden', 'true');
+    await expect(collapse).toBeFocused();
+    await expect(page).toHaveURL(/#\/settings$/);
+  });
+}
 
 test('personal credentials: the add wizard validates, saves write-only, and the row clears it', async ({ page, identity }) => {
   const me = identity.user;

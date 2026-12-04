@@ -2,6 +2,7 @@ package gitwork
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -19,7 +20,7 @@ const MaxPatchBytes = 1 << 20
 // BaselinePath is the frozen checkout SHA kept inside .git so it can never
 // leak into a worker patch.
 func BaselinePath(workspace string) string {
-	return filepath.Join(workspace, ".git", "agentflow-baseline")
+	return filepath.Join(workspace, ".git", baselineName)
 }
 
 // RecordBaseline freezes the checkout a run's patches are measured against.
@@ -27,17 +28,20 @@ func BaselinePath(workspace string) string {
 // against this frozen checkout rather than the moving HEAD. An existing
 // record is kept.
 func RecordBaseline(workspace, baseBranch string) error {
-	root, err := os.OpenRoot(workspace)
+	return RecordBaselineContext(context.Background(), workspace, baseBranch)
+}
+
+func RecordBaselineContext(ctx context.Context, workspace, baseBranch string) error {
+	root, checkout, err := openCheckoutWorkspace(ctx, workspace)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	const path = ".git/agentflow-baseline"
-	if info, err := root.Lstat(".git"); err != nil {
+	metadata, err := workspaceCheckoutMetadata(root, checkout)
+	if err != nil {
 		return err
-	} else if !info.IsDir() {
-		return fmt.Errorf("repository .git is not a real directory")
 	}
+	path := filepath.Join(metadata.dir, baselineName)
 	if info, err := root.Lstat(path); err == nil {
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("repository baseline is not a regular file")
@@ -46,7 +50,14 @@ func RecordBaseline(workspace, baseBranch string) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	sha, err := resolveBaselineSHA(workspace, baseBranch)
+	var gitArgs []string
+	if metadata.common != "" {
+		gitArgs, err = linkedWorktreeGitArgs(checkout, metadata)
+		if err != nil {
+			return err
+		}
+	}
+	sha, err := resolveBaselineSHA(ctx, workspace, baseBranch, gitArgs...)
 	if err != nil {
 		return fmt.Errorf("resolve repository baseline: %w", err)
 	}
@@ -73,7 +84,7 @@ func RecordBaseline(workspace, baseBranch string) error {
 // resolveBaselineSHA picks the first resolvable baseline candidate:
 // origin/<baseBranch> (when set), origin/master, origin/main, then HEAD.
 // When none resolves, the error of the last candidate is returned.
-func resolveBaselineSHA(workspace, baseBranch string) (string, error) {
+func resolveBaselineSHA(ctx context.Context, workspace, baseBranch string, gitArgs ...string) (string, error) {
 	var refs []string
 	if ref := strings.TrimSpace(baseBranch); ref != "" {
 		refs = append(refs, "origin/"+ref)
@@ -82,7 +93,7 @@ func resolveBaselineSHA(workspace, baseBranch string) (string, error) {
 	var err error
 	for _, ref := range refs {
 		var sha string
-		if sha, err = resolveCommitSHA(workspace, ref); err == nil {
+		if sha, err = resolveCommitSHA(ctx, workspace, ref, gitArgs...); err == nil {
 			return sha, nil
 		}
 	}
@@ -91,18 +102,17 @@ func resolveBaselineSHA(workspace, baseBranch string) (string, error) {
 
 // resolveCommitSHA resolves ref to a commit object ID. The ref travels on
 // stdin so a branch name never reaches git's argument list.
-func resolveCommitSHA(workspace, ref string) (string, error) {
+func resolveCommitSHA(ctx context.Context, workspace, ref string, gitArgs ...string) (string, error) {
 	if strings.ContainsAny(ref, "\r\n") {
 		return "", fmt.Errorf("invalid ref %q", ref)
 	}
-	cmd := exec.Command("git", "cat-file", "--batch-check=%(objectname)")
-	cmd.Dir = workspace
-	cmd.Stdin = strings.NewReader(ref + "^{commit}\n")
-	out, err := cmd.CombinedOutput()
+	out, err := RunWorkspaceCommand(ctx, workspace, WorkspaceCommand{
+		Args: append(append([]string{}, gitArgs...), "cat-file", "--batch-check=%(objectname)"), Stdin: strings.NewReader(ref + "^{commit}\n"),
+	})
 	if err != nil {
-		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(out))
 	}
-	sha := strings.TrimSpace(string(out))
+	sha := strings.TrimSpace(out)
 	if !isObjectID(sha) {
 		return "", fmt.Errorf("resolve %s: %s", ref, sha)
 	}
@@ -113,7 +123,7 @@ func resolveCommitSHA(workspace, ref string) (string, error) {
 // baseline (usually origin/integrate or origin/<base>). A run shares one git
 // workspace across nodes, so the next node reads the files there; the
 // inventory is only a filename list for the prompt. Executor-local secrets
-// and SOP deliverable markdown are excluded. Untracked source files are
+// and LOOP deliverable markdown are excluded. Untracked source files are
 // intent-added so they appear in the list. No recorded baseline yields nil.
 func PatchInventory(workspace string) ([]byte, error) {
 	// Parallel branches finishing together inventory the same checkout;
@@ -171,7 +181,7 @@ func diffAgainstBaseline(workspace, sha string, extra ...string) ([]byte, error)
 
 // nearestPatchBaseline picks the closest origin ref that is an ancestor of
 // HEAD, so a later merge of integrate/main does not turn the handoff patch
-// into "everything since SOP checkout". The recorded checkout SHA is the
+// into "everything since LOOP checkout". The recorded checkout SHA is the
 // fallback when no nearer upstream exists. The current branch tip is skipped
 // so a pushed work branch does not collapse the patch to empty.
 func nearestPatchBaseline(workspace, recorded string) string {
