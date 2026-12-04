@@ -344,10 +344,14 @@ func (r *UsersRepo) UpdateUserCredentials(id int64, update UserCredentialUpdate)
 // assertConnectionsNotInUse refuses to drop a connection one of the same user's
 // machines still points at. The machine stores a connection id, so a silent
 // delete would move that machine onto another key the user did not pick.
-func (r *UsersRepo) assertConnectionsNotInUse(userID int64, before, after map[string][]domain.AgentCLIConnection) error {
+func (r *UsersRepo) assertConnectionsNotInUse(userID int64, before, after map[string][]domain.AgentCLIConnection, renamed []connectionRename) error {
 	dropped := droppedConnections(before, after)
 	if len(dropped) == 0 {
 		return nil
+	}
+	renameSet := make(map[string]bool, len(renamed))
+	for _, rename := range renamed {
+		renameSet[rename.kind+"/"+rename.from] = true
 	}
 	var rows []runnerRow
 	if err := r.DB.Where("owner_user_id = ?", userID).Find(&rows).Error; err != nil {
@@ -371,8 +375,53 @@ func (r *UsersRepo) assertConnectionsNotInUse(userID int64, before, after map[st
 		}
 	}
 	for _, conn := range dropped {
+		if renameSet[conn.kind+"/"+conn.id] {
+			continue
+		}
 		if names := running[conn.kind+"/"+conn.id]; len(names) > 0 {
 			return fmt.Errorf("连接「%s」正在被执行机器 %s 使用，先在那台机器上换一条连接再删", conn.name, strings.Join(names, "、"))
+		}
+	}
+	return nil
+}
+
+// renameRunnerConnections moves the machines that pointed at a renamed
+// connection onto its new name. Only the user's own machines are read: a stored
+// name refers to that user's connection list.
+func (r *UsersRepo) renameRunnerConnections(userID int64, renames []connectionRename) error {
+	if len(renames) == 0 {
+		return nil
+	}
+	moved := make(map[string]string, len(renames))
+	for _, rename := range renames {
+		moved[strings.ToLower(rename.kind)+"/"+rename.from] = rename.to
+	}
+	var rows []runnerRow
+	if err := r.DB.Where("owner_user_id = ?", userID).Find(&rows).Error; err != nil {
+		return err
+	}
+	for _, row := range rows {
+		var runtimes []domain.RunnerRuntime
+		if json.Unmarshal(row.Runtimes, &runtimes) != nil {
+			continue
+		}
+		changed := false
+		for i := range runtimes {
+			key := strings.ToLower(strings.TrimSpace(runtimes[i].Provider)) + "/" + strings.TrimSpace(runtimes[i].ConnectionID)
+			if to, ok := moved[key]; ok {
+				runtimes[i].ConnectionID = to
+				changed = true
+			}
+		}
+		if !changed {
+			continue
+		}
+		raw, err := json.Marshal(runtimes)
+		if err != nil {
+			return err
+		}
+		if err := r.DB.Model(&runnerRow{}).Where("id = ?", row.ID).Update("runtimes", string(raw)).Error; err != nil {
+			return err
 		}
 	}
 	return nil
@@ -444,10 +493,16 @@ func (r *UsersRepo) updateUserCredentials(id int64, update UserCredentialUpdate)
 		user.ClaudeCodeModels = models
 	}
 	beforeConns := user.AgentCLIConnections
-	if err := applyAgentCLIConnectionSets(&user, update.AgentCLIConnections); err != nil {
+	renames, err := applyAgentCLIConnectionSets(&user, update.AgentCLIConnections)
+	if err != nil {
 		return domain.User{}, err
 	}
-	if err := r.assertConnectionsNotInUse(id, beforeConns, user.AgentCLIConnections); err != nil {
+	// A renamed connection keeps its key but changes its identity, so the
+	// machines that named it follow before the delete check runs.
+	if err := r.renameRunnerConnections(id, renames); err != nil {
+		return domain.User{}, err
+	}
+	if err := r.assertConnectionsNotInUse(id, beforeConns, user.AgentCLIConnections, renames); err != nil {
 		return domain.User{}, err
 	}
 	if err := applyAgentCLICredentialUpdates(&user, update.AgentCLICredentials); err != nil {

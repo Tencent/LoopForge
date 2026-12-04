@@ -67,24 +67,33 @@ func decodeAgentCLIConnections(raw string) map[string][]domain.AgentCLIConnectio
 	return out
 }
 
-// normalizeAgentCLIConnections drops entries a CLI could not run, fills missing
-// ids and leaves exactly one default, the first entry when none claims it.
+// normalizeAgentCLIConnections drops entries a CLI could not run, makes the
+// name the identity, repairs duplicate names and leaves exactly one default,
+// the first entry when none claims it.
 func normalizeAgentCLIConnections(kind string, list []domain.AgentCLIConnection) []domain.AgentCLIConnection {
 	kept := make([]domain.AgentCLIConnection, 0, len(list))
-	seen := make(map[string]bool, len(list))
+	taken := make(map[string]bool, len(list))
 	defaultIndex := -1
 	for _, conn := range list {
 		if conn.IsEmpty() {
 			continue
 		}
-		conn.ID = strings.TrimSpace(conn.ID)
-		if conn.ID == "" || seen[conn.ID] {
-			conn.ID = nextConnectionID(kind, seen)
+		// The name is the identity new connections are saved under. Rows written
+		// before that rule keep their stored id, so the machines pointing at
+		// them keep resolving until the editor saves them again.
+		name := strings.TrimSpace(conn.Name)
+		if name == "" {
+			name = strings.TrimSpace(conn.ID)
 		}
-		seen[conn.ID] = true
-		if strings.TrimSpace(conn.Name) == "" {
-			conn.Name = defaultConnectionName(conn, len(kept)+1)
+		if name == "" {
+			name = defaultConnectionName(conn, len(kept)+1)
 		}
+		name = uniqueConnectionName(name, taken)
+		conn.Name = name
+		if strings.TrimSpace(conn.ID) == "" {
+			conn.ID = name
+		}
+		taken[name] = true
 		if conn.Default && defaultIndex < 0 {
 			defaultIndex = len(kept)
 		}
@@ -96,12 +105,17 @@ func normalizeAgentCLIConnections(kind string, list []domain.AgentCLIConnection)
 	return kept
 }
 
-// nextConnectionID returns kind-1, kind-2 ... skipping ids already taken.
-func nextConnectionID(kind string, taken map[string]bool) string {
-	for n := len(taken) + 1; ; n++ {
-		id := kind + "-" + strconv.Itoa(n)
-		if !taken[id] {
-			return id
+// uniqueConnectionName keeps a name free by suffixing a counter. It only runs
+// when reading a stored list, where duplicates can predate the name-as-identity
+// rule; a save rejects duplicates instead.
+func uniqueConnectionName(name string, taken map[string]bool) string {
+	if !taken[name] {
+		return name
+	}
+	for n := 2; ; n++ {
+		candidate := name + " (" + strconv.Itoa(n) + ")"
+		if !taken[candidate] {
+			return candidate
 		}
 	}
 }
@@ -120,13 +134,20 @@ func defaultAgentCLIConnection(list []domain.AgentCLIConnection) (domain.AgentCL
 	return domain.AgentCLIConnection{}, false
 }
 
+// connectionRename records an identity change. The name is the identity, so a
+// rename has to move every stored reference with it; the caller rewrites the
+// machines that pointed at the old name.
+type connectionRename struct{ kind, from, to string }
+
 // applyAgentCLIConnectionSets replaces the connection list of every kind the
-// editor submitted. Entries are matched by id: an existing id keeps its stored
-// key unless the editor sends a new one, a new entry without an id is appended,
-// and a stored connection left out of the list is deleted.
-func applyAgentCLIConnectionSets(user *domain.User, sets map[string][]AgentCLIConnectionUpdate) error {
+// editor submitted. Entries are matched by the stored name: an existing entry
+// keeps its stored key unless the editor sends a new one, an entry with no
+// stored match is appended, and a stored connection left out of the list is
+// deleted. Renaming an entry changes its identity, so the rename is returned
+// for the caller to follow.
+func applyAgentCLIConnectionSets(user *domain.User, sets map[string][]AgentCLIConnectionUpdate) ([]connectionRename, error) {
 	if len(sets) == 0 {
-		return nil
+		return nil, nil
 	}
 	conns := user.AgentCLIConnections
 	if conns == nil {
@@ -141,13 +162,14 @@ func applyAgentCLIConnectionSets(user *domain.User, sets map[string][]AgentCLICo
 		}
 		conns = copied
 	}
+	var renames []connectionRename
 	for kind, entries := range sets {
 		kind = strings.TrimSpace(kind)
 		if !domain.IsAgentCLIKind(kind) {
-			return fmt.Errorf("不支持的 CLI：%s", kind)
+			return nil, fmt.Errorf("不支持的 CLI：%s", kind)
 		}
 		if len(entries) > MaxAgentCLIConnections {
-			return fmt.Errorf("%s 最多 %d 条连接", kind, MaxAgentCLIConnections)
+			return nil, fmt.Errorf("%s 最多 %d 条连接", kind, MaxAgentCLIConnections)
 		}
 		stored := make(map[string]domain.AgentCLIConnection, len(conns[kind]))
 		for _, conn := range conns[kind] {
@@ -156,13 +178,13 @@ func applyAgentCLIConnectionSets(user *domain.User, sets map[string][]AgentCLICo
 		listed := make([]domain.AgentCLIConnection, 0, len(entries))
 		taken := make(map[string]bool, len(entries))
 		for _, entry := range entries {
-			id := strings.TrimSpace(entry.ID)
-			old, known := stored[id]
-			conn := domain.AgentCLIConnection{
-				ID:      id,
-				Name:    strings.TrimSpace(entry.Name),
-				Default: entry.Default,
+			oldName := strings.TrimSpace(entry.ID)
+			old, known := stored[oldName]
+			name := strings.TrimSpace(entry.Name)
+			if name == "" && known {
+				name = old.Name
 			}
+			conn := domain.AgentCLIConnection{Name: name, Default: entry.Default}
 			if known {
 				conn.APIKey = old.APIKey
 				conn.BaseURL = old.BaseURL
@@ -182,7 +204,7 @@ func applyAgentCLIConnectionSets(user *domain.User, sets map[string][]AgentCLICo
 				conn.APIKey = value
 			}
 			if conn.Protocol != "" && domain.NormalizeAgentCLIProtocol(kind, conn.Protocol) != conn.Protocol {
-				return fmt.Errorf("%s 不支持协议 %s", kind, conn.Protocol)
+				return nil, fmt.Errorf("%s 不支持协议 %s", kind, conn.Protocol)
 			}
 			// Cursor's catalog belongs to the key's plan: a new key starts with
 			// its own list unless the editor also sends a catalog.
@@ -193,7 +215,7 @@ func applyAgentCLIConnectionSets(user *domain.User, sets map[string][]AgentCLICo
 			if entry.Models != nil {
 				models, err := normalizeCLIModels(*entry.Models)
 				if err != nil {
-					return err
+					return nil, err
 				}
 				conn.Models = models
 				conn.ModelsCustomized = kind == "cursor" && len(models) != 0
@@ -201,15 +223,20 @@ func applyAgentCLIConnectionSets(user *domain.User, sets map[string][]AgentCLICo
 			if conn.IsEmpty() {
 				continue
 			}
-			if conn.ID == "" {
-				conn.ID = nextConnectionID(kind, taken)
-			} else if taken[conn.ID] {
-				return fmt.Errorf("%s 的连接编号 %s 重复", kind, conn.ID)
+			if name == "" {
+				name = defaultConnectionName(conn, len(listed)+1)
 			}
-			taken[conn.ID] = true
-			if conn.Name == "" {
-				conn.Name = defaultConnectionName(conn, len(listed)+1)
+			if taken[name] {
+				return nil, fmt.Errorf("%s 内已有名为「%s」的连接，请换一个名字", kind, name)
 			}
+			// Saving under a name makes the name the identity, so a machine that
+			// still holds the old id has to follow.
+			if known && old.ID != name {
+				renames = append(renames, connectionRename{kind: kind, from: old.ID, to: name})
+			}
+			conn.Name = name
+			conn.ID = name
+			taken[name] = true
 			listed = append(listed, conn)
 		}
 		if listed = normalizeAgentCLIConnections(kind, listed); len(listed) == 0 {
@@ -223,7 +250,7 @@ func applyAgentCLIConnectionSets(user *domain.User, sets map[string][]AgentCLICo
 	}
 	user.AgentCLIConnections = conns
 	user.AgentCLICredentials = DefaultAgentCLICredentials(conns)
-	return nil
+	return renames, nil
 }
 
 // droppedConnection is a connection an editor submission leaves out, i.e. one

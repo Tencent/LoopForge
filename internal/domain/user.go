@@ -289,6 +289,32 @@ func (u User) WithRunnerConnections(r Runner) User {
 	return u
 }
 
+// WithConnection replaces one CLI's credential with the connection the caller
+// named, so a request runs on the account it was composed with instead of the
+// CLI's default. The second result is false when the user no longer owns that
+// connection: callers must ask for a new selection rather than fall back to
+// another key, which would bill an account the user did not pick.
+func (u User) WithConnection(engine, name string) (User, bool) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return u, true
+	}
+	engine = strings.ToLower(strings.TrimSpace(engine))
+	for _, conn := range u.AgentCLIConnections[engine] {
+		if conn.ID != name {
+			continue
+		}
+		picked := make(map[string]AgentCLICredential, len(u.AgentCLICredentials)+1)
+		for kind, cred := range u.AgentCLICredentials {
+			picked[kind] = cred
+		}
+		picked[engine] = conn.Credential()
+		u.AgentCLICredentials = picked
+		return u, true
+	}
+	return u, false
+}
+
 // IsPlatformAdmin reports whether the user holds the platform-admin role.
 func IsPlatformAdmin(u User) bool {
 	return strings.EqualFold(strings.TrimSpace(u.PlatformRole), PlatformRoleAdmin)
