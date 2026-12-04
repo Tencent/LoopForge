@@ -83,6 +83,7 @@ func (d *deps) locking(q *gorm.DB) *gorm.DB {
 type CatalogRepo struct {
 	*deps
 	projects      *ProjectsRepo
+	users         *UsersRepo
 	notifications *NotificationsRepo
 	*BotInteractionsRepo
 }
@@ -220,7 +221,7 @@ func newStore(db *gorm.DB) *Store {
 	s.TasksRepo = &TasksRepo{deps: d}
 	s.NotificationsRepo = &NotificationsRepo{deps: d, users: s.UsersRepo, projects: s.ProjectsRepo, interactions: s.BotInteractionsRepo}
 	s.AssistantRepo.notifications = s.NotificationsRepo
-	s.CatalogRepo = &CatalogRepo{deps: d, projects: s.ProjectsRepo, notifications: s.NotificationsRepo}
+	s.CatalogRepo = &CatalogRepo{deps: d, projects: s.ProjectsRepo, users: s.UsersRepo, notifications: s.NotificationsRepo}
 	s.IssuesRepo = &IssuesRepo{deps: d, projects: s.ProjectsRepo, users: s.UsersRepo, tasks: s.TasksRepo}
 	s.NotificationsRepo.issues = s.IssuesRepo
 	s.RunnersRepo = &RunnersRepo{deps: d, projects: s.ProjectsRepo}
