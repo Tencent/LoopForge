@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"strings"
@@ -147,11 +149,29 @@ func (h *scheduleHandlers) previewPublishSharedSchedule(c *gin.Context) {
 		return
 	}
 	preview, err := h.repo.PreviewSharedSchedulePublish(job.ID, job.ProjectID)
-	if err != nil {
+	if err != nil && !errors.Is(err, repo.ErrSharedScheduleReferences) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	preview.BaseVersion = h.latestSharedScheduleVersion(job.ProjectID, job.ID)
 	c.JSON(200, preview)
+}
+
+// sharedScheduleIDFor derives the shared task id of a publishing job the same
+// way PublishSharedSchedule does, so the preview can report its version.
+func sharedScheduleIDFor(projectID, jobID string) string {
+	sum := sha256.Sum256([]byte(projectID + "\x00" + jobID))
+	return "shared-" + hex.EncodeToString(sum[:16])
+}
+
+// latestSharedScheduleVersion is the version the next publish must use as its
+// base; zero before the first release.
+func (h *scheduleHandlers) latestSharedScheduleVersion(projectID, jobID string) int {
+	versions, err := h.repo.SharedScheduleVersions(sharedScheduleIDFor(projectID, jobID))
+	if err != nil || len(versions) == 0 {
+		return 0
+	}
+	return versions[0].Version
 }
 
 func (h *scheduleHandlers) publishSharedSchedule(c *gin.Context) {

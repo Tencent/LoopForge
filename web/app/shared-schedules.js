@@ -242,12 +242,15 @@ async function openSharedSchedulePublish(jobId){
     if(state.projectFilter!==projectId)throw new Error(lfT('项目已切换，请关闭后重新发布','The project changed. Close this and publish again'));
     const prior=sharedScheduleCatalog.find(v=>v.sourceJobId===job.id&&v.sourceProjectId===job.projectId);
     f.elements.sourceJobId.value=job.id;f.elements.sourceProjectId.value=job.projectId;
-    f.elements.baseVersion.value=prior?.version||0;
+    // Publish against the version the preflight was computed from, not a
+    // cached catalog copy that may predate the latest release.
+    const baseVersion=Number.isInteger(preview.baseVersion)?preview.baseVersion:(prior?.version||0);
+    f.elements.baseVersion.value=baseVersion;
     f.elements.name.value=prior?.name||job.name;f.elements.description.value=prior?.description||'';
     f.elements.prompt.value=prior?.prompt||job.assistantPrompt;f.elements.changeNote.value='';
     const references=$('#sharedSchedulePublishReferences');references.setAttribute('data-i18n-data','');references.textContent=sharedScheduleReferenceSummary(job);
     $('#sharedScheduleParameterRows').replaceChildren(...(prior?.parameters||[]).map(sharedScheduleParameterRow));
-    f.querySelector('[type="submit"]').textContent=lfT(`发布 v${(prior?.version||0)+1}`,`Publish v${(prior?.version||0)+1}`);
+    f.querySelector('[type="submit"]').textContent=lfT(`发布 v${baseVersion+1}`,`Publish v${baseVersion+1}`);
     $('#sharedSchedulePublishError').textContent='';f.inert=false;
     renderSharedSchedulePublishPreflight(preview);
     f.elements.name.focus();
@@ -276,7 +279,7 @@ async function publishSharedSchedule(e){
     if(request===sharedSchedulePublishRequest){$('#sharedSchedulePublishModal').classList.remove('open');$('#newAISchedule').focus()}
     // The English toast leaves the task name out: toast text runs through i18n.js, which would rewrite parts of a Chinese name.
     toast(lfT(`已发布 ${v.name} v${v.version}，其他项目可从「共享任务市场」订阅`,`Published version ${v.version} to the Shared task market. Other projects can subscribe to it now`));
-  }catch(err){if(request===sharedSchedulePublishRequest)$('#sharedSchedulePublishError').textContent=err.message}
+  }catch(err){if(request===sharedSchedulePublishRequest)$('#sharedSchedulePublishError').textContent=err.message;await refreshSharedScheduleCatalog().catch(()=>{})}
   finally{if(request===sharedSchedulePublishRequest)syncSharedSchedulePublishSubmit()}
 }
 function resetSharedScheduleVersionEditor(job){

@@ -67,7 +67,14 @@ type SharedSchedulePublishBlocker struct {
 // SharedSchedulePublishPreview summarizes sharing side effects and blockers
 // before PublishSharedSchedule mutates any catalog record.
 type SharedSchedulePublishPreview struct {
-	CanPublish    bool                           `json:"canPublish"`
+	CanPublish bool `json:"canPublish"`
+	// PinnedAssets is what PublishSharedSchedule pins for this version. The
+	// publish object does not carry it (the server resolves references), so
+	// the preview's answer travels back through the version being published.
+	PinnedAssets []SharedScheduleAsset `json:"-"`
+	// BaseVersion is the latest released version of this job's shared task;
+	// the publish that follows must use it as its optimistic-concurrency base.
+	BaseVersion   int                            `json:"baseVersion"`
 	AutoShared    []SharedSchedulePublishAsset   `json:"autoShared"`
 	AlreadyShared []SharedSchedulePublishAsset   `json:"alreadyShared"`
 	Blockers      []SharedSchedulePublishBlocker `json:"blockers"`

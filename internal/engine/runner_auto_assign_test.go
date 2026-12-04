@@ -688,3 +688,23 @@ func TestAutoAssignOfflineCloudPoolGracePublishesFailureAndRetries(t *testing.T)
 		t.Fatalf("retried auto-assign run did not bind to recovered pool runner: %+v", got)
 	}
 }
+
+// A run queued because every machine is full must still be promoted once a
+// slot frees: queueing keeps the pool the chosen candidate would bind, which is
+// what promotion's compatibility check walks.
+func TestAutoAssignQueuedRunKeepsACandidatePoolAndPromotes(t *testing.T) {
+	f := newAutoAssignFixture(t)
+	f.machine("cloud-pool", 0, false)
+	f.limit("", 1)
+	f.fixed("holder", "")
+	queued := f.start(f.wf.ID, f.ec)
+	if queued.Status != "queued" || queued.ExecutionContext.ExecutionPool != domain.ExecutionPoolProjectAuto {
+		t.Fatalf("queued run = %s pool=%q", queued.Status, queued.ExecutionContext.ExecutionPool)
+	}
+	f.release("holder")
+	f.e.promoteQueuedRuns()
+	bound := f.state(queued.ID, "running")
+	if bound.AdmissionState != "held" || bound.ExecutionContext.ExecutionPool != domain.ExecutionPoolProjectAuto {
+		t.Fatalf("promoted run = %+v", bound.ExecutionContext)
+	}
+}

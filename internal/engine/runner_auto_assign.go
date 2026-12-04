@@ -245,6 +245,11 @@ func (e *Engine) submitAutoAssignRun(run domain.Run, candidates []autoAssignCand
 		bound := run
 		bound.ExecutionContext = candidate.bind(run.ExecutionContext)
 		bound.WorkflowSnapshot.ExecutorDefaults = candidate.executorDefaults
+		// Queueing below keeps whichever pool this candidate would bind, and
+		// automatic promotion requires it: queueing the unbound context leaves
+		// a run that no candidate matches and nothing promotes.
+		run.ExecutionContext = bound.ExecutionContext
+		run.WorkflowSnapshot.ExecutorDefaults = candidate.executorDefaults
 		if admitted, err := e.repo.TryAdmitRunOnCandidate(bound, candidate.bucket()); err != nil || admitted {
 			return err
 		}

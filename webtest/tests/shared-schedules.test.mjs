@@ -218,3 +218,25 @@ test('publish modal surfaces unshareable blockers upfront and disables publishin
  assert.equal(form.querySelector('[type=submit]').disabled,true);
  assert.equal(app.document.querySelector('#sharedScheduleConfirmAutoShare'),null);
 });
+
+test('publish uses the version the preflight checked instead of a cached catalog copy',async t=>{
+ const app=await loadApp();t.after(app.close);
+ const source={id:'source-job',projectId:'project-1',name:'巡检',skipDispatch:true,assistantPrompt:'检查需求'};
+ app.evaluate(`state.data.scheduleJobs=${JSON.stringify([source])};renderScheduleJobs()`);
+ // The catalog still holds an older release, while the preflight saw v3.
+ app.router.get('/api/shared-schedule-tasks',[{...definition(1),sourceProjectId:'project-1',sourceJobId:'source-job'}]);
+ app.router.get('/api/schedule-jobs/source-job/publish-preview',{canPublish:true,baseVersion:3,autoShared:[{type:'rule',id:'private-rule',name:'私有规则'}],alreadyShared:[],blockers:[]});
+ app.router.post('/api/schedule-jobs/source-job/publish',call=>({...definition(),sourceProjectId:'project-1',sourceJobId:'source-job',...call.body}));
+ app.document.querySelector('[data-publish-schedule]').click();await settle(4);
+ const form=app.document.querySelector('#sharedSchedulePublishForm');
+ assert.equal(form.elements.baseVersion.value,'3');
+ assert.match(form.querySelector('[type=submit]').textContent,/v4/);
+ // A private dependency keeps publish disabled until it is acknowledged.
+ assert.equal(form.querySelector('[type=submit]').disabled,true);
+ form.querySelector('#sharedScheduleConfirmAutoShare').checked=true;
+ form.querySelector('#sharedScheduleConfirmAutoShare').dispatchEvent(new app.window.Event('change'));
+ assert.equal(form.querySelector('[type=submit]').disabled,false);
+ form.dispatchEvent(new app.window.Event('submit',{bubbles:true,cancelable:true}));await settle(5);
+ const call=app.router.calls.find(c=>c.path.endsWith('/publish')&&c.method==='POST');
+ assert.equal(call.body.baseVersion,3);
+});
