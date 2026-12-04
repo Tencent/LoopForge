@@ -225,9 +225,10 @@ func (h *runsHandlers) runWorkspace(c *gin.Context) {
 	read := domain.RunnerWorkspaceRequest{Operation: workspaceBrowseOperation(c.FullPath(), c.Query("base")), Ref: c.Query("ref")}
 	var isolatedGit, gitUnavailable bool
 	if run.IsWorkspace() && len(run.RepositoryContexts()) == 0 && read.ReadsGit() {
+		isolatedGit = true
+		browseCtx = gitwork.RequireWorkspaceExecutor(browseCtx)
 		if discovered := gitwork.UnboundWorkspaceRepositories(root); len(discovered) > 0 {
 			run.Repositories = discovered
-			isolatedGit = true
 			var err error
 			browseCtx, err = h.engine.ConversationGitReadContext(browseCtx, workspace)
 			if err == nil && read.Operation != domain.RunnerWorkspaceOperationInfo {

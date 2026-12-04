@@ -2,6 +2,7 @@ package gitwork
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os/exec"
 	"strings"
@@ -21,6 +22,13 @@ type WorkspaceCommand struct {
 type WorkspaceExecutor func(context.Context, string, WorkspaceCommand) (string, error)
 
 type workspaceExecutorKey struct{}
+type requireWorkspaceExecutorKey struct{}
+
+// RequireWorkspaceExecutor disables host fallback for unbound conversation
+// Git reads, even if a checkout appears after repository discovery.
+func RequireWorkspaceExecutor(ctx context.Context) context.Context {
+	return context.WithValue(ctx, requireWorkspaceExecutorKey{}, true)
+}
 
 func WithWorkspaceExecutor(ctx context.Context, executor WorkspaceExecutor) context.Context {
 	return context.WithValue(ctx, workspaceExecutorKey{}, executor)
@@ -38,6 +46,9 @@ func HasWorkspaceExecutor(ctx context.Context) bool { return workspaceExecutor(c
 func RunWorkspaceCommand(ctx context.Context, dir string, spec WorkspaceCommand) (string, error) {
 	if run := workspaceExecutor(ctx); run != nil {
 		return run(ctx, dir, spec)
+	}
+	if required, _ := ctx.Value(requireWorkspaceExecutorKey{}).(bool); required {
+		return "", errors.New("workspace Git executor is unavailable")
 	}
 	cmd := exec.CommandContext(ctx, "git", spec.Args...)
 	cmd.Dir, cmd.Stdin = dir, spec.Stdin
