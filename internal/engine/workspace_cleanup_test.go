@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -10,6 +12,105 @@ import (
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 )
+
+func TestIdleSandboxSweepContinuesDuringSlowCheckpoint(t *testing.T) {
+	t.Setenv("DOCKER_CONTEXT", "")
+	t.Setenv("DOCKER_HOST", "unix://"+filepath.Join(t.TempDir(), "docker.sock"))
+	e, store := newRecoveryEngine(t)
+	runner := domain.Runner{ID: "checkpoint-runner", Status: domain.RunnerStatusOnline}
+	if err := store.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	slow := domain.Run{ID: "slow-checkpoint", Status: "succeeded", ExecutionContext: domain.TelemetryContext{
+		ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: runner.ID,
+	}}
+	idle := domain.Run{ID: "idle-sandbox", Status: "succeeded"}
+	for _, run := range []domain.Run{slow, idle} {
+		if err := store.PutRun(run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().UTC()
+	nextRetry := now.Add(time.Hour)
+	checkpoint := repo.WorkspaceCheckpoint{RunID: idle.ID, LastUsedAt: now, Error: "checkpoint store unavailable", SaveFailures: 1, SaveRetryAt: &nextRetry}
+	if err := store.DB.Create(&checkpoint).Error; err != nil {
+		t.Fatal(err)
+	}
+	workspace := e.RunWorkspace(idle.ID)
+	writeSOPIdleFile(t, workspace)
+	slowClosed, idleClosed := make(chan struct{}), make(chan struct{})
+	e.runEnvs[slow.ID] = &runEnvironment{sandbox: &sweepSandbox{closed: slowClosed}}
+	e.runEnvs[idle.ID] = &runEnvironment{sandbox: &sweepSandbox{closed: idleClosed}}
+
+	started := make(chan struct{}, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	e.WorkspaceCheckpointTransport = func(_ context.Context, _ domain.Run, request domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error) {
+		if request.RunID == slow.ID && request.Operation == domain.RunnerWorkspaceOperationCheckpointExport {
+			select {
+			case started <- struct{}{}:
+			case <-ctx.Done():
+			}
+		}
+		<-ctx.Done()
+		return domain.RunnerWorkspaceResponse{}, ctx.Err()
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.sandboxSweep(ctx, 20*time.Millisecond)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("sandbox sweep did not stop")
+		}
+	})
+
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("checkpoint export did not start")
+	}
+	// Both sandboxes are now past their deadline, but the slow run holds a
+	// checkpoint lease and needs to stay open.
+	if err := store.DB.Table("runs").Where("id IN ?", []string{slow.ID, idle.ID}).Update("updated_at", now.Add(-time.Hour)).Error; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-idleClosed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("idle sandbox was not closed while checkpoint export was blocked")
+	}
+	if e.discardIdleRunContainer(ctx, slow.ID, time.Now().UTC()) {
+		t.Fatal("an active checkpoint did not prevent sandbox cleanup")
+	}
+	select {
+	case <-slowClosed:
+		t.Fatal("sandbox closed during an active checkpoint")
+	default:
+	}
+	body, err := os.ReadFile(filepath.Join(workspace, "kept.txt"))
+	run, _ := store.RunState(idle.ID)
+	meta, _ := store.WorkspaceCheckpoint(idle.ID)
+	if err != nil || string(body) != sopIdleFile || !run.WorkspaceCleanedAt.IsZero() {
+		t.Fatalf("idle sweep changed the workspace: %q, %v", body, err)
+	}
+	if meta.Error != checkpoint.Error || meta.SaveFailures != 1 || meta.SaveRetryAt == nil || !meta.SaveRetryAt.Equal(nextRetry) {
+		t.Fatal("idle sweep changed the checkpoint retry")
+	}
+}
+
+type sweepSandbox struct {
+	runtime.Sandbox
+	closed chan struct{}
+}
+
+func (s *sweepSandbox) Close(context.Context) error {
+	close(s.closed)
+	return nil
+}
 
 func TestSucceededRunnerWorkspaceQueuesImmediateDurableCleanup(t *testing.T) {
 	t.Parallel()

@@ -145,7 +145,7 @@ func TestWorkspaceCleanupHelpersAndDeleteValidation(t *testing.T) {
 	e.CancelPreviewArchive("missing")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	e.sandboxSweep(ctx)
+	e.sandboxSweep(ctx, time.Second)
 
 	local := New(st, runtime.NewManager(t.TempDir()))
 	cleanup := domain.Run{ID: "cleanup-local-more", Status: "succeeded", Nodes: map[string]*domain.NodeRun{}}
