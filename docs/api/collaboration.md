@@ -18,7 +18,7 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" "$AGENTFLOW_URL/api/projects"
 
 ### `POST|PUT /api/projects`
 
-两种方法语义相同，按 `id` 新建或整体更新。请求是 `Project`，附加可选清除开关：
+两种方法语义相同，默认按 `id` 新建或整体更新。提交 `createOnly: true` 时只创建。标识已存在时返回 `409` 和 `code: "project_id_conflict"`，原项目保留。请求是 `Project`，可附加清除开关。
 
 ```json
 {

@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"agentflow/internal/locale"
 	"strconv"
 	"strings"
 	"time"
@@ -283,6 +284,12 @@ const issueIdentityMarker = "需求身份（平台权威，禁止忽略）"
 // and the compiled task prompt. Agents must not guess a TAPD/Gongfeng ID from
 // branch names when this block is present.
 func (i Issue) IdentityBlock() string {
+	return i.IdentityBlockFor(locale.Chinese)
+}
+
+const issueEnglishIdentityMarker = "Requirement identity"
+
+func (i Issue) IdentityBlockFor(lang locale.Language) string {
 	id := strings.TrimSpace(i.ID)
 	if id == "" {
 		return ""
@@ -292,48 +299,48 @@ func (i Issue) IdentityBlock() string {
 		source = "local"
 	}
 	var b strings.Builder
-	b.WriteString(issueIdentityMarker)
-	b.WriteString("：\n")
-	b.WriteString("- 平台工作项：")
+	b.WriteString(lang.Text(issueIdentityMarker, issueEnglishIdentityMarker))
+	b.WriteString(lang.Text("：\n", ":\n"))
+	b.WriteString(lang.Text("- 平台工作项：", "- Platform work item: "))
 	b.WriteString(id)
-	b.WriteString("\n- 来源：")
+	b.WriteString(lang.Text("\n- 来源：", "\n- Source: "))
 	switch source {
 	case "tapd":
 		b.WriteString("TAPD")
 	case "gongfeng":
-		b.WriteString("工蜂")
+		b.WriteString(lang.Text("工蜂", "Gongfeng"))
 	default:
-		b.WriteString("本地")
+		b.WriteString(lang.Text("本地", "Local"))
 	}
 	b.WriteByte('\n')
 	ref := i.ExternalRef
 	if ref == nil {
 		if tapdID := i.RequirementTAPDID(); tapdID != "" {
-			b.WriteString("- 统计关联 TAPD ID：")
+			b.WriteString(lang.Text("- 统计关联 TAPD ID：", "- TAPD ID for reporting: "))
 			b.WriteString(tapdID)
-			b.WriteString("（仅用于指标归集，不代表 TAPD 同步关系）\n")
+			b.WriteString(lang.Text("（仅用于指标归集，不代表 TAPD 同步关系）\n", " (reporting only; no TAPD sync)\n"))
 		} else {
-			b.WriteString("- 外部 ID：无\n")
+			b.WriteString(lang.Text("- 外部 ID：无\n", "- External ID: None\n"))
 		}
 		return b.String()
 	}
 	if kind := strings.TrimSpace(ref.ExternalType); kind != "" {
-		b.WriteString("- 类型：")
+		b.WriteString(lang.Text("- 类型：", "- Type: "))
 		b.WriteString(kind)
 		b.WriteByte('\n')
 	}
 	if extID := strings.TrimSpace(ref.ExternalID); extID != "" {
-		b.WriteString("- 外部 ID：")
+		b.WriteString(lang.Text("- 外部 ID：", "- External ID: "))
 		b.WriteString(extID)
 		b.WriteByte('\n')
 	}
 	if ref.ExternalIID != 0 {
-		b.WriteString("- 外部编号：")
+		b.WriteString(lang.Text("- 外部编号：", "- External number: "))
 		b.WriteString(strconv.Itoa(ref.ExternalIID))
 		b.WriteByte('\n')
 	}
 	if url := strings.TrimSpace(ref.ExternalURL); url != "" {
-		b.WriteString("- 链接：")
+		b.WriteString(lang.Text("- 链接：", "- URL: "))
 		b.WriteString(url)
 		b.WriteByte('\n')
 	}
@@ -341,7 +348,7 @@ func (i Issue) IdentityBlock() string {
 }
 
 func (i Issue) HasIdentityBlock(text string) bool {
-	return strings.Contains(text, issueIdentityMarker)
+	return strings.Contains(text, issueIdentityMarker) || strings.Contains(text, issueEnglishIdentityMarker+":")
 }
 
 const (
