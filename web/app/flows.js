@@ -117,11 +117,11 @@ function flowReadOnly(wf=state.workflow){
   return catalogForeign(wf.projectId)||!issueProjectWritable(wf.projectId);
 }
 function flowReadOnlyReason(wf=state.workflow){
-  if(!wf)return '先选择或新建一条 LOOP';
+  if(!wf)return lfT('先选择或新建一条 LOOP','Select or create a LOOP first','Chọn hoặc tạo một LOOP trước');
   if(wf.status==='archived')return lfT('请从已归档列表恢复此 LOOP','Restore this LOOP from the Archived list','Khôi phục LOOP này từ danh sách đã lưu trữ');
   if(catalogGeneric(wf))return lfT('通用模板为只读，请先「复制到本项目」再修改','Copy this built-in template to your project to edit it','Mẫu LOOP chung chỉ có quyền đọc; hãy sao chép vào dự án để chỉnh sửa');
   if(catalogForeign(wf.projectId))return lfT('这是其他项目的共享 LOOP，请先复制到本项目再改','Copy this shared LOOP to your project to edit it','Đây là LOOP được chia sẻ từ dự án khác; hãy sao chép vào dự án của bạn để chỉnh sửa');
-  return lfT('此项目仅可查看','Read-only access to this project','Dự án này chỉ có quyền xem');
+  return lfT('此项目仅可查看','Read-only access to this project','Bạn chỉ có quyền xem dự án này');
 }
 function flowStatusPill(wf){
   if(wf.status==='archived')return {cls:'ro',label:lfT('已归档','Archived')};
@@ -1680,7 +1680,7 @@ function newWorkflow(){
   state.workflow={id:uid('sop'),name:'未命名 LOOP',version:1,revision:0,status:'draft',projectId:state.projectFilter||'',shared:false,owner:'',tags:[],description:'',sandboxProfileId:sandbox.id,nodes:[],edges:[]};state.selectedNode=null;rememberOpenWorkflow();renderAll();dirty();
 }
 function openSOPWizard(){
-  if(!issueProjectWritable(state.projectFilter))return toast(lfT('此项目仅可查看','Read-only access to this project'));
+  if(!issueProjectWritable(state.projectFilter))return toast(lfT('此项目仅可查看','Read-only access to this project','Bạn chỉ có quyền xem dự án này'));
   const f=$('#sopCreateForm');f.reset();delete $('#sopCreateSandbox').dataset.source;
   const importFromChat=$('#sopImportFromChat');
   importFromChat.textContent=lfT('从对话导入 SOP','Import a SOP from a conversation');
@@ -1766,7 +1766,7 @@ async function cloneWorkflow(id){
   if(!src?.id)return toast('先选择一条 LOOP');
   const projectId=state.projectFilter;
   if(!projectId)return toast(lfT('请先在顶部选择目标项目','Select the destination project at the top of the page first'));
-  if(!issueProjectWritable(projectId))return toast(lfT('此项目仅可查看','Read-only access to this project'));
+  if(!issueProjectWritable(projectId))return toast(lfT('此项目仅可查看','Read-only access to this project','Bạn chỉ có quyền xem dự án này'));
   const project=(state.data.projects||[]).find(item=>item.id===projectId);
   const destination=project?.name||projectId;
   const name=await afPrompt({
