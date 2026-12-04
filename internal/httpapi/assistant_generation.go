@@ -191,7 +191,7 @@ func (h *assistantHandlers) startGeneration(c *gin.Context) {
 	if issueID == "" && req.linkedIssueID != "" {
 		issueID = req.linkedIssueID
 	}
-	pending := assistantConversation{ExecutionTarget: req.ExecutionTarget, ID: req.SessionID, Shared: old.Shared, ProjectID: req.ProjectID, IssueID: issueID, Model: req.Model, Effort: req.Effort, Executor: req.Executor, RunID: req.RunID, Messages: req.Messages, TitleEdited: old.TitleEdited, TitleGenerated: old.TitleGenerated}
+	pending := assistantConversation{ExecutionTarget: req.ExecutionTarget, ID: req.SessionID, Shared: old.Shared, ProjectID: req.ProjectID, IssueID: issueID, Model: req.Model, Effort: req.Effort, Executor: req.Executor, Connection: req.Connection, RunID: req.RunID, Messages: req.Messages, TitleEdited: old.TitleEdited, TitleGenerated: old.TitleGenerated}
 	if req.sopDesigner() {
 		pending.Source, pending.WorkflowID = domain.AssistantSourceSOPDesigner, req.WorkflowID
 	}
