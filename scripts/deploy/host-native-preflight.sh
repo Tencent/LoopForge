@@ -156,10 +156,15 @@ grep -Fxq 'restore_ok=true' "$restore_receipt" ||
   blocked 'restore receipt has no successful restore attestation'
 
 drained_epoch="$(sed -n 's/^drained_at_epoch=//p' "$drain_receipt" | head -n 1)"
-[[ "$drained_epoch" =~ ^[0-9]+$ ]] || blocked 'drain receipt missing timestamp'
+# Canonical positive decimal seconds, no octal or signed arithmetic overflow.
+valid_epoch() {
+  [[ "$1" =~ ^[1-9][0-9]{0,9}$ ]]
+}
+valid_epoch "$drained_epoch" || blocked 'drain receipt has invalid timestamp'
 grep -Fxq 'active_runs=0' "$drain_receipt" ||
   blocked 'drain receipt does not attest zero active runs'
-now_epoch="$(date +%s)"
+now_epoch="$(date +%s)" || blocked 'unable to inspect current timestamp'
+valid_epoch "$now_epoch" || blocked 'current timestamp out of supported range'
 (( drained_epoch <= now_epoch && now_epoch - drained_epoch <= 600 )) ||
   blocked 'drain receipt too old or in future'
 

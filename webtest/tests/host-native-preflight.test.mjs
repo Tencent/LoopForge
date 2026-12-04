@@ -185,6 +185,16 @@ test('rejects stale drain receipt despite zero declared active runs', t => {
   assert.match(r.stderr, /drain receipt too old/i);
 });
 
+test('rejects malformed or overflowing drain timestamps before age arithmetic', t => {
+  const f = fixture(t);
+  for (const epoch of ['0', '0123456789', '18446744073709551616', '123abc', '-123']) {
+    writeFileSync(path.join(f.dir, 'drain.receipt'), `drained_at_epoch=${epoch}\nactive_runs=0\n`);
+    const r = f.run();
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /drain receipt has invalid timestamp/i);
+  }
+});
+
 test('fresh fixture passes read-only precheck without changing evidence files', t => {
   const f = fixture(t);
   const before = readFileSync(path.join(f.dir, 'drain.receipt'));
