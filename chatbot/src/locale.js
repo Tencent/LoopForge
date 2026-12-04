@@ -66,6 +66,7 @@ export function chatDateTime(value) {
 
 // Exact platform-owned generation/diagnostic copy; raw exports and arbitrary CLI output stay unchanged.
 const generationDiagnosticLabels = {
+  "仅普通项目会话可以选择运行环境": ["Chỉ cuộc trò chuyện dự án thông thường mới có thể chọn môi trường thực thi.", "Only regular project conversations can select an execution environment."],
   "当前无法读取 Git 变更和历史，工作区文件仍可浏览。": ["Hiện không thể đọc các thay đổi và lịch sử Git, nhưng vẫn có thể duyệt tệp workspace.", "Git changes and history cannot be read right now, but workspace files remain browsable."],
   "legacy runner workspace Git is unavailable; start a shared-workspace run on an updated Runner": ["Không thể đọc Git trong workspace của Runner cũ; hãy bắt đầu lượt chạy dùng workspace chung trên Runner đã cập nhật.", "legacy runner workspace Git is unavailable; start a shared-workspace run on an updated Runner"],
   "workspace Git reads require Runner 0.13.6 or later; upgrade the execution machine": ["Đọc Git trong workspace yêu cầu Runner 0.13.6 trở lên; hãy nâng cấp máy thực thi.", "workspace Git reads require Runner 0.13.6 or later; upgrade the execution machine"],

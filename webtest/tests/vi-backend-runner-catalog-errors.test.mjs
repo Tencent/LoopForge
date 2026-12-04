@@ -20,6 +20,9 @@ function errorText(lang) {
 }
 
 const cases = [
+  ['该记录不执行 LOOP 节点，请使用普通对话工作区或新建 LOOP 运行', 'This record does not execute LOOP steps. Use a regular conversation workspace or start a new LOOP run.', 'Bản ghi này không thực thi các bước LOOP. Hãy dùng workspace cuộc trò chuyện thông thường hoặc tạo lượt chạy LOOP mới.'],
+  ['仅普通项目会话可以选择运行环境', 'Only regular project conversations can select an execution environment.', 'Chỉ cuộc trò chuyện dự án thông thường mới có thể chọn môi trường thực thi.'],
+  ['请先升级 Runner 后再配置特权 Docker 沙箱', 'Upgrade the Runner before configuring privileged Docker sandboxes.', 'Hãy nâng cấp Runner trước khi cấu hình sandbox Docker đặc quyền.'],
   ['执行机器暂未连接，请稍后重试', 'Execution machine is not connected yet. Please try again later.', 'Máy thực thi hiện chưa kết nối. Vui lòng thử lại sau.'],
   ['执行机器离线，请启动 Runner 后重试', 'Execution machine is offline. Start Runner and try again.', 'Máy thực thi đang ngoại tuyến. Hãy khởi động Runner rồi thử lại.'],
   ['请先为该 CLI 启用账号登录', 'Enable account login for this CLI first.', 'Hãy bật đăng nhập tài khoản cho CLI này trước.'],
