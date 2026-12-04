@@ -357,6 +357,28 @@ test('every Bot setup screen reads as English for WeCom, Feishu and DingTalk', a
     return JSON.stringify([...out]);
   })()`);
   assert.deepEqual(JSON.parse(left), []);
+  for (const channel of ['wecom', 'feishu', 'dingtalk']) {
+    const form = app.document.createElement('div');
+    form.innerHTML = app.evaluate(`botCredentialPaneHTML({channel:${JSON.stringify(channel)},name:'Ops Bot'},true)`);
+    assert.equal(form.querySelector('option[value="readonly"]').textContent, 'Read-only queries');
+    if (channel === 'wecom') assert.match(form.querySelector('#botForm .bot-hint').textContent, /Send \/new to start a new conversation\./);
+  }
+});
+
+test('English project cards and default LOOP options localize the built-in demo names', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const panel = app.document.createElement('div');
+  panel.innerHTML = app.evaluate(`(() => {
+    const seed = {id:'welcome', name:'LoopForge 体验项目', workflowId:'welcome-workflow'};
+    const user = {id:'user-project', name:'新建项目'};
+    state.data.workflows = [{id:'welcome-workflow', name:'平台验收 · 脚本与审批'}];
+    return projectCardHTML(seed) + projectCardHTML(user) + projectDefaultSOPField(seed);
+  })()`);
+  const [demo, user] = panel.querySelectorAll('.pa-card');
+  assert.equal(demo.getAttribute('aria-label'), 'Open project LoopForge demo project');
+  assert.equal(user.querySelector('h3 [data-i18n-skip]').textContent, '新建项目');
+  assert.equal(panel.querySelector('option:checked').textContent, 'Platform check · script & approval');
 });
 
 test('the model picker keeps custom display names as entered, including the opened popup', async (t) => {
