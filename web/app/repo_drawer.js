@@ -4,6 +4,8 @@ function repoDrawerVI(){return typeof window!=='undefined'&&window.lfLang?.()===
 function repoDrawerCopy(zh,vi){return repoDrawerVI()?vi:zh}
 const repoDrawerState={projectId:'',repoId:'',nameTouched:false,saving:false,returnFocus:null,branchExecutorId:''};
 function repoDrawerOpen(){return !!$('#repoDrawer')?.classList.contains('open')}
+// Generic captions are set here rather than through the dictionary, where they would also rewrite a repository or LOOP named the same.
+function setRepoDrawerCaptions(){const head=$('#repoDrawerBranchHead'),rename=$('#repoDrawerRename');if(head)head.textContent=lfT('分支','Branches');if(rename)rename.textContent=lfT('改名','Rename')}
 function setRepoDrawerSwitch(on){const sw=$('#repoDrawerDefault');if(!sw)return;sw.classList.toggle('on',!!on);sw.setAttribute('aria-checked',String(!!on))}
 function repoDrawerError(show){
   const f=$('#repoDrawerForm');if(!f)return;
@@ -143,6 +145,7 @@ function openRepoDrawer(repoId=''){
   repoDrawerError(false);syncRepoDrawerDetect();
   const drawer=$('#repoDrawer');
   drawer.inert=false;drawer.setAttribute('aria-hidden','false');
+  setRepoDrawerCaptions();
   drawer.classList.add('open');$('#repoDrawerScrim').classList.add('open');
   if(typeof mountGitHubRepoPicker==='function')mountGitHubRepoPicker(drawer.querySelector('[data-github-repositories]'),repository=>{
     f.elements.repoUrl.value=repository.html_url;

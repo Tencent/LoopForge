@@ -120,7 +120,32 @@ test('approval page offers no default repository when the project has none', asy
 });
 
 
-test('Vietnamese approval page localizes product controls while preserving user-owned names and operation text', async () => {
+test('bot approval localizes only fixed operation/result prefixes across ZH EN VI', async () => {
+  const rawTitle = '<script>user-note</script> · 分支';
+  const rawDetail = '自定义<code>';
+  const draft = {
+    ...pending,
+    status: 'executed',
+    operations: [`1. 保存需求：${rawTitle}`, '2. 删除规则'],
+    results: [`已完成：保存需求：${rawTitle}`, `未完成：删除规则：${rawDetail}`],
+  };
+  const expected = [
+    ['zh', [`保存需求：${rawTitle}`, '删除规则'], [`已完成：保存需求：${rawTitle}`, `未完成：删除规则：${rawDetail}`]],
+    ['en', [`Save requirement: ${rawTitle}`, 'Delete rule'], [`Done: Save requirement: ${rawTitle}`, `Not finished: Delete rule: ${rawDetail}`]],
+    ['vi', [`Lưu yêu cầu: ${rawTitle}`, 'Xóa quy tắc'], [`Đã hoàn tất: Lưu yêu cầu: ${rawTitle}`, `Chưa hoàn tất: Xóa quy tắc: ${rawDetail}`]],
+  ];
+  for (const [lang, operations, results] of expected) {
+    const p = page({ 'GET /api/auth/current': [200, { user: { id: 43 } }], [`GET /api/bot-drafts/${id}`]: [200, draft] }, `#draft=${id}`, lang);
+    await settle();
+    const lists = p.dom.window.document.querySelectorAll('#content ol');
+    assert.deepEqual([...lists[0].querySelectorAll('li')].map((li) => li.textContent), operations, lang);
+    assert.deepEqual([...lists[1].querySelectorAll('li')].map((li) => li.textContent), results, lang);
+    assert.equal(p.$('#content script'), null, 'user-supplied markup remains escaped');
+    p.dom.window.close();
+  }
+});
+
+test('Vietnamese approval page localizes fixed operation labels while preserving user-owned names', async () => {
   const draft = {...pending, botName:'渠道',projectName:'查看完整提案',newIssues:[{index:0,title:'原运行',workflowId:'',defaultWorkflowName:'渠道'}],workflows:[{id:'wf',name:'回放'}]};
   const p = page({'GET /api/auth/current':[200,{user:{id:43}}],['GET /api/bot-drafts/'+id]:[200,draft]}, '#draft='+id, 'vi');
   await settle();
@@ -131,7 +156,7 @@ test('Vietnamese approval page localizes product controls while preserving user-
   assert.equal(p.$('.sop strong').textContent,'原运行');
   assert.equal(p.$('.sop select option:nth-child(2)').textContent,'回放');
   assert.match(p.$('.sop select option').textContent,/LOOP mặc định của dự án \(渠道\)/);
-  assert.match(p.text(),/保存需求：登录优化/);
+  assert.match(p.text(),/Lưu yêu cầu: 登录优化/);
   assert.equal(p.calls.some(c=>c.method==='POST'),false);
   p.dom.window.close();
 });
