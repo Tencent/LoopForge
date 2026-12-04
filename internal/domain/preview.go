@@ -219,6 +219,10 @@ type RunPreview struct {
 	ExpiresAt         time.Time `json:"expiresAt,omitempty"`
 	CreatedAt         time.Time `json:"createdAt"`
 	UpdatedAt         time.Time `json:"updatedAt"`
+
+	// SiteBackends overrides the session backend by archive site directory.
+	// An empty override disables backend access for that site.
+	SiteBackends map[string]string `json:"siteBackends,omitempty"`
 }
 
 func (p RunPreview) ActiveHold() bool {
@@ -259,13 +263,14 @@ func (s PreviewSession) Live(now time.Time) bool {
 // RunnerPreviewArchiveSpec is the built-in runner action payload. The bundle
 // itself is streamed to the dedicated upload endpoint, never through task JSON.
 type RunnerPreviewArchiveSpec struct {
-	PreviewID   string `json:"previewId"`
-	RunID       string `json:"runId"`
-	SourcePath  string `json:"sourcePath"`
-	IndexFile   string `json:"indexFile"`
-	SPAFallback bool   `json:"spaFallback,omitempty"`
-	MaxFiles    int    `json:"maxFiles"`
-	MaxBytes    int64  `json:"maxBytes"`
-	UploadURL   string `json:"uploadUrl,omitempty"`
-	UploadToken string `json:"uploadToken,omitempty"`
+	PreviewID      string `json:"previewId"`
+	RunID          string `json:"runId"`
+	WorkspaceRunID string `json:"workspaceRunId,omitempty"`
+	SourcePath     string `json:"sourcePath"`
+	IndexFile      string `json:"indexFile"`
+	SPAFallback    bool   `json:"spaFallback,omitempty"`
+	MaxFiles       int    `json:"maxFiles"`
+	MaxBytes       int64  `json:"maxBytes"`
+	UploadURL      string `json:"uploadUrl,omitempty"`
+	UploadToken    string `json:"uploadToken,omitempty"`
 }

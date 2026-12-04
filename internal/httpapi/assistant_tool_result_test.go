@@ -10,6 +10,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 	"agentflow/internal/tracker"
@@ -320,12 +321,12 @@ func TestAssistantPromptExplainsLargeResultsWithoutRestrictingSubAgents(t *testi
 // would read like pending work.
 func TestConversationWorkspaceDescribedByEnvironment(t *testing.T) {
 	run := domain.Run{ID: "run-ws", Kind: domain.RunKindWorkspace, Input: "对话改代码：只读解析 JSON", WorkflowSnapshot: domain.WorkflowDefinition{SandboxProfileID: "generic-docker"}}
-	got := describeConversationWorkspace(run)
+	got := describeConversationWorkspace(run, locale.Chinese)
 	if got != "对话工作区 run-ws（运行环境 generic-docker，在线）" {
 		t.Fatalf("workspace description=%s", got)
 	}
 	run.Repositories = []domain.RepositoryContext{{Name: "web"}}
-	if got := describeConversationWorkspace(run); !strings.Contains(got, "预检出仓库 web") {
+	if got := describeConversationWorkspace(run, locale.Chinese); !strings.Contains(got, "预检出仓库 web") {
 		t.Fatalf("legacy workspace description=%s", got)
 	}
 }

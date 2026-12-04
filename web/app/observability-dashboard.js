@@ -98,7 +98,7 @@ function obsVibeSpec(){
   return spec;
 }
 function obsSummaryCostCard(){
-  const view=obsScopedView(),membersView=obsTokenView()==='members';
+  const view=obsScopedView(),projectScope=obsScope()==='project',membersView=obsTokenView()==='members',showMembersPanel=membersView&&projectScope;
   const costNote=obsNoCostSamples(view)?lfT('当前范围内暂无费用样本','No cost samples in this scope')
     :!view.costKnown?lfT('部分或全部用量缺少费用归集','Cost is missing for some or all usage'):'';
   const values=obsSummaryValues([
@@ -106,17 +106,21 @@ function obsSummaryCostCard(){
     ['cost',lfT('费用（人民币）','Cost (CNY)'),obsDashboardCostText(view),'',{sub:costNote}],
   ],'obs-cost-head-kpis');
   const tabs=obsSeg('data-obs-token-view',[
-    ['members',lfT('按成员','By member')],['models',lfT('各模型','By model')],
+    ['members',projectScope?lfT('按成员','By member'):lfT('按日','Daily')],['models',lfT('各模型','By model')],
   ],obsTokenView(),true);
   const memberRows=obsTokenRows('members');
   const summaries=obsTokenMemberSummaries(memberRows);
-  if(state.obsTokenSelectedUser&&!summaries.some(m=>m.userId===state.obsTokenSelectedUser))state.obsTokenSelectedUser='';
-  const body=`<div class="obs-token-split${membersView?'':' is-models'}"><div class="obs-token-main"><div class="obs-token-caption"${membersView?'':' hidden'}>${obsTokenCaptionHTML(summaries)}</div>${obsChartSlot('dashboard-tokens',obsTokenSpec(),236)}</div><aside class="obs-member-panel"${membersView?'':' hidden'}>${obsTokenMemberPanelHTML(summaries)}</aside></div>`;
+  if(!projectScope|| (state.obsTokenSelectedUser&&!summaries.some(m=>m.userId===state.obsTokenSelectedUser)))state.obsTokenSelectedUser='';
+  const body=`<div class="obs-token-split${showMembersPanel?'':' is-models'}"><div class="obs-token-main"><div class="obs-token-caption"${membersView?'':' hidden'}>${obsTokenCaptionHTML(summaries)}</div>${obsChartSlot('dashboard-tokens',obsTokenSpec(),236)}</div><aside class="obs-member-panel"${showMembersPanel?'':' hidden'}>${showMembersPanel?obsTokenMemberPanelHTML(summaries):''}</aside></div>`;
   return obsCard('cost',lfT('用量与费用','Usage & cost'),escapeHTML(obsRangeCaption()),tabs,body,{klass:'obs-summary-cost',expand:true,headExtra:values});
 }
 function obsDashboardSeries(kind,points,metric){
   const defs=kind==='delivery'?[[lfT('LOOP 交付','LOOP deliveries'),'sopDelivered'],[lfT('Vibe Coding 交付','Vibe Coding deliveries'),'vibeDelivered']]:kind==='vibe'?[[lfT('会话','Sessions'),'sessions'],[lfT('协作会话','Collaborative sessions'),'collaborativeSessions']]:[[lfT('审批 / 放行','Approved / passed'),'approvals'],[lfT('驳回','Rejected'),'rejections'],[lfT('重试 / 拒绝续跑','Retry / declined'),'retries']];
-  return defs.map(([name,key])=>({name,key,values:points.map(p=>kind==='human'&&metric!=='count'?(p.sopRuns?Number(p[key]||0)*100/p.sopRuns:0):Number(p[key]||0))}));
+  return defs.map(([name,key])=>({name,key,values:points.map(p=>{
+    const value=Number(p[key]||0);
+    if(kind==='human'&&metric!=='count')return p.sopRuns?Math.round(value*1000/p.sopRuns)/10:0;
+    return value;
+  })}));
 }
 function obsDashboardPalette(theme){
   const css=typeof getComputedStyle==='function'?getComputedStyle(document.documentElement):null;
@@ -176,7 +180,7 @@ function obsHumanTrendCard(){
   const d=state.analytics?.dashboard;
   const nodes=d?.humanNodes||[];
   if(!nodes.some(n=>n.key===state.obsDashboardNode))state.obsDashboardNode='';
-  const node=`<select id="obsHumanNode" data-obs-select aria-label="${lfT('人工介入节点','Intervention node')}"><option value="">${lfT('全部节点','All nodes')}</option>${nodes.map(n=>`<option value="${escapeHTML(n.key)}"${n.key===state.obsDashboardNode?' selected':''}>${escapeHTML(n.name)}</option>`).join('')}</select>`;
+  const node=`<select id="obsHumanNode" data-obs-select aria-label="${lfT('人工介入节点','Intervention node')}"><option value="">${lfT('全部节点','All nodes')}</option>${nodes.map(n=>`<option value="${escapeHTML(n.key)}"${n.key===state.obsDashboardNode?' selected':''} data-i18n-skip>${escapeHTML(n.name)}</option>`).join('')}</select>`;
   const metric=obsSeg('data-obs-human-metric',[
     ['normalized',lfT('每百次运行','Per 100 runs')],['count',lfT('介入次数','Decisions')],
   ],state.obsDashboardMetric||'normalized',true);
@@ -318,6 +322,9 @@ function obsTokenMemberSummaries(rows){
   });
 }
 function obsTokenCaptionHTML(summaries){
+  if(obsScope()!=='project'){
+    return `<span class="obs-token-caption-text"><i class="obs-token-swatch"></i>${lfT('每日 Token 用量','Daily tokens')}</span>`;
+  }
   const selId=state.obsTokenSelectedUser||'';
   const sel=selId?(summaries||[]).find(m=>m.userId===selId):null;
   if(sel){
@@ -405,21 +412,21 @@ function obsTokenFallback(view,rows){
   return `<div class="obs-token-table"><table class="obs-table"><thead><tr>${headers.map(h=>`<th>${escapeHTML(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${(members?[r.date,obsUserName(r.userId),formatTokens(r.tokens)]:[r.name,formatTokens(r.tokens)]).map(v=>`<td>${escapeHTML(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 function obsTokenSpec(){
-  const view=obsTokenView(),rows=obsTokenRows(view);
-  return {empty:!rows.length,emptyText:lfT('暂无 Token 用量','No token usage'),option:(theme,reduced)=>obsTokenOption(view,rows,{theme:obsDashboardPalette(theme),reduced,selectedUser:state.obsTokenSelectedUser||''}),fallback:()=>obsTokenFallback(view,rows)};
+  const view=obsTokenView(),rows=obsTokenRows(view),selectedUser=obsScope()==='project'?(state.obsTokenSelectedUser||''):'';
+  return {empty:!rows.length,emptyText:lfT('暂无 Token 用量','No token usage'),option:(theme,reduced)=>obsTokenOption(view,rows,{theme:obsDashboardPalette(theme),reduced,selectedUser}),fallback:()=>obsTokenFallback(view,rows)};
 }
 function obsSyncTokenCard(card){
-  const membersView=obsTokenView()==='members',spec=obsTokenSpec();
+  const projectScope=obsScope()==='project',membersView=obsTokenView()==='members',showMembersPanel=membersView&&projectScope,spec=obsTokenSpec();
   const split=card.querySelector('.obs-token-split');
-  if(split)split.classList.toggle('is-models',!membersView);
+  if(split)split.classList.toggle('is-models',!showMembersPanel);
   const caption=card.querySelector('.obs-token-caption');
   const panel=card.querySelector('.obs-member-panel');
-  const summaries=membersView?obsTokenMemberSummaries(obsTokenRows('members')):[];
+  const summaries=showMembersPanel?obsTokenMemberSummaries(obsTokenRows('members')):[];
   if(caption){caption.hidden=!membersView;if(membersView)caption.innerHTML=obsTokenCaptionHTML(summaries)}
   if(panel){
-    panel.hidden=!membersView;
+    panel.hidden=!showMembersPanel;
     const list=panel.querySelector('.obs-member-list');
-    if(membersView&&list)list.innerHTML=obsTokenMemberListHTML(summaries);
+    if(showMembersPanel&&list)list.innerHTML=obsTokenMemberListHTML(summaries);
   }
   obsBindTokenMemberEvents(card);
   obsUpdatePanelChart(card,'dashboard-tokens',spec,236);
