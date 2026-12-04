@@ -3122,12 +3122,7 @@ export default function App() {
           </div>
         </div>
         {!chat.activeId && !chat.readOnly ? (
-          <section className="home-starters" aria-label={chatT("可以这样开始", "Có thể bắt đầu như sau")}>
-            <div className="home-section-heading">
-              <button className="quiet-button" type="button" onClick={() => setDialog({ type: "delivery-example" })}>
-                {chatT("查看交付示例", "Xem ví dụ bàn giao")}
-              </button>
-            </div>
+          <section className="home-starters" aria-label={chatT("可以这样开始", "Có thể bắt đầu như sau", "Ways to start")}>
             <div className="home-starter-grid">
               {homeStarters().map((starter, index) => (
                 <button
@@ -3218,7 +3213,6 @@ export default function App() {
               edit: dialog.fork ? chatT("创建分支", "Tạo nhánh", "Create branch") : chatT("编辑消息", "Chỉnh sửa tin nhắn", "Edit message"),
               settings: chatT("设置", "Cài đặt", "Settings"),
               advanced: chatT("高级设置", "Cài đặt nâng cao", "Advanced settings"),
-              "delivery-example": chatT("查看交付示例", "Xem ví dụ bàn giao"),
             }[dialog.type]
           }
           onClose={closeDialog}
@@ -3320,16 +3314,6 @@ export default function App() {
                   <p className="end-label">{chatT("没有匹配的会话", "Không có cuộc trò chuyện phù hợp")}</p>
                 ) : null}
               </div>
-            </>
-          ) : dialog.type === "delivery-example" ? (
-            <>
-              <p>{chatT("以产品发布为例，把“准备下周发布”拆成可核对的步骤。", "Ví dụ phát hành sản phẩm: chia việc “chuẩn bị phát hành tuần sau” thành các bước có thể kiểm tra.", "For a product launch, break “prepare next week's launch” into verifiable steps.")}</p>
-              <ol>
-                <li>{chatT("说明发布内容、受众及上线日期。", "Xác định nội dung phát hành, đối tượng và ngày ra mắt.", "Describe the release content, audience and launch date.")}</li>
-                <li>{chatT("让流程角色起草公告和发布计划，由负责人确认。", "Để các vai trò trong quy trình soạn thông báo và kế hoạch phát hành, sau đó người phụ trách xác nhận.", "Have workflow roles draft the announcement and release plan for the owner to approve.")}</li>
-                <li>{chatT("确认后输出发布清单，列明渠道、时间、责任人和回退步骤。", "Sau xác nhận, xuất checklist phát hành gồm kênh, thời gian, người phụ trách và bước rollback.", "After approval, produce a release checklist with channels, timing, owners and rollback steps.")}</li>
-              </ol>
-              <p className="muted">{chatT("示例仅供查看，无需配置执行器、仓库或执行机器。", "Đây chỉ là ví dụ; không cần cấu hình trình thực thi, kho mã hoặc máy thực thi.", "This is a preview only; no executor, repository or execution machine setup is needed.")}</p>
             </>
           ) : dialog.type === "delete" ? (
             <p>
