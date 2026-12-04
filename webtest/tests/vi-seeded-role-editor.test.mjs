@@ -34,8 +34,44 @@ function assetName(lang,item,type='rules'){
   return ctx.result;
 }
 
+test('actual Vietnamese public rule and sandbox SQL names localize only under canonical IDs',()=>{
+  for(const {table,id,type,names} of [
+    {table:'rules',id:'public-engineering',type:'rules',
+      names:{zh:'工程与验证约束',en:'Engineering and verification rules',vi:'Quy tắc kỹ thuật và xác minh'}},
+    {table:'sandboxes',id:'generic-docker',type:'sandboxes',
+      names:{zh:'Docker 隔离沙箱',en:'Docker sandbox',vi:'Môi trường Docker cách ly'}},
+  ]){
+    const row=seed.split('\n').find(line=>line.startsWith('INSERT IGNORE INTO '+table+' ')
+      &&line.includes("VALUES ('"+id+"',"));
+    assert.ok(row,'shipped public catalog SQL row exists: '+id);
+    const match=row.match(/VALUES \('([^']+)','([^']+)'/);
+    assert.ok(match,'valid seed name: '+id);
+    const actual={id,name:match[2]};
+    assert.equal(actual.name,names.vi,id+' has fresh canonical Vietnamese name');
+    for(const lang of ['vi','en','zh']){
+      assert.equal(assetName(lang,actual,type),names[lang],lang+' default asset '+id);
+      assert.equal(assetName(lang,{...actual,name:'Người dùng đặt tên'},type),'Người dùng đặt tên');
+      assert.equal(assetName(lang,{...actual,id:'user-'+id},type),actual.name);
+      assert.equal(assetName(lang,{...actual,projectId:'project-1'},type),actual.name);
+      assert.equal(assetName(lang,{id},type),id,'missing name must not claim a seed default');
+    }
+  }
+});
+
+test('readonly shared-asset warnings use localized copy in every mutation guard',()=>{
+  const code=pick(assets,'function assetSharedReadonlyNotice(){','function assetIsBuiltin(');
+  for(const [lang,want] of [['vi','Tài nguyên được chia sẻ chỉ có quyền đọc'],
+    ['en','Shared assets are read-only'],['zh','共享资产只读']]){
+    const ctx={result:null,lfT:(zh,en,vi)=>({zh,en,vi})[lang]};
+    runInNewContext(code+'\nresult=assetSharedReadonlyNotice();',ctx);
+    assert.equal(ctx.result,want);
+  }
+  assert.equal((assets.match(/toast\(assetSharedReadonlyNotice\(\)\)/g)||[]).length,3);
+  assert.doesNotMatch(assets,/toast\('共享资产只读'\)/);
+});
+
 test('public engineering rule name is a presentation-only exact seed match',()=>{
-  assert.match(seed,/'public-engineering','工程与验证约束'/);
+  assert.match(seed,/'public-engineering','Quy tắc kỹ thuật và xác minh'/);
   const src={id:'public-engineering',name:'工程与验证约束',content:'原始约束'};
   assert.equal(assetName('vi',src),'Quy tắc kỹ thuật và xác minh');
   assert.equal(assetName('zh',src),'工程与验证约束');
