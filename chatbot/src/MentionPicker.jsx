@@ -347,8 +347,8 @@ export default forwardRef(function MentionPicker(
           aria-label={chatT("搜索引用对象", "Tìm đối tượng tham chiếu", "Search reference objects")}
           placeholder={
             type
-              ? chatT(`搜索${referenceTypeLabel(type)}…`, `Tìm ${referenceTypeLabel(type)}…`)
-              : chatT("搜索所有对象…", "Tìm mọi đối tượng…")
+              ? chatT(`搜索${referenceTypeLabel(type)}…`, `Tìm ${referenceTypeLabel(type)}…`, `Search ${referenceTypeLabel(type)}…`)
+              : chatT("搜索所有对象…", "Tìm mọi đối tượng…", "Search all objects…")
           }
           value={query}
           onChange={(e) => setQuery(e.target.value)}

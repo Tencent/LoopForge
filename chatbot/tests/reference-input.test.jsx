@@ -521,3 +521,21 @@ test("mention picker stays inside the visible parent viewport when the chat ifra
     parent.mockRestore();
   }
 });
+
+test("English LOOP reference search placeholder separates the action and type", async () => {
+  const prior = localStorage.getItem("loopforge.lang");
+  localStorage.setItem("loopforge.lang", "en");
+  try {
+    mockReferences();
+    render(<ConversationInput />);
+    fireEvent.click(screen.getByRole("button", { name: "引用项目资产" }));
+    const sop = document.querySelector('[data-mention-type="sop"]');
+    expect(sop).not.toBeNull();
+    fireEvent.click(sop);
+    expect(screen.getByRole("textbox", { name: "Search reference objects" }))
+      .toHaveAttribute("placeholder", "Search LOOP…");
+  } finally {
+    if (prior === null) localStorage.removeItem("loopforge.lang");
+    else localStorage.setItem("loopforge.lang", prior);
+  }
+});
