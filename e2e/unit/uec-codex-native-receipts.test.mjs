@@ -402,7 +402,7 @@ test('checksum is opaque for alternate shell syntax, paths, commands, or options
  const invalid=['sha256sum '+existingTest,'cd '+repo+' && sha256sum -- '+existingTest,'cd '+repo+' && sha256sum -b '+existingTest,
   'cd '+repo+' && sha256sum '+existingTest+' '+firstTest,'cd '+repo+' && /usr/bin/sha256sum '+existingTest,
   'cd '+repo+' && shasum -a 256 '+existingTest,'cd '+repo+' && sha256sum  '+existingTest,'cd '+repo+' && sha256sum "'+existingTest+'"',
-  'cd '+repo+' && sha256sum ./'+existingTest,'cd '+repo+' && sha256sum test/*.mjs','cd '+repo+' && sha256sum src/service.mjs',
+  'cd '+repo+' && sha256sum ./'+existingTest,'cd '+repo+' && sha256sum test/*.mjs','cd '+repo+' && sha256sum src/main.mjs',
   'cd '+repo+' && sha256sum ../test/smoke.test.mjs','cd '+repo+' && sha256sum test/unknown.test.mjs',
   'cd /workspace/other && sha256sum '+existingTest,checksumPayload+'; pwd',checksumPayload+' && pwd',checksumPayload+' >/tmp/result',
   checksumPayload+' | cat',checksumPayload+' ',checksumPayload+'$(pwd)'];
@@ -457,5 +457,100 @@ test('guided skill-load chronology applies to recovery RED without rejecting com
  for(const o of [{},{lateContextCommands:[guidedCommands[2]]},{contextCommands:[{...guidedCommands[2],output:'wrong'}]}]){
   const r=execute(o);assert.equal(r.hostLedgerComplete,true);assert.equal(r.hostReceiptsMatched,1);assert.equal(r.skillLoadProven,false);
   assert.equal(verifyCodexRecoveryRed(r,recoveryPins).proven,false);
+ }
+});
+
+// R106 observed an exact source checksum after a paired host witness. This
+// deliberately synthetic regression grants no credit to prior failed runs.
+const sourceChecksumPath='src/service.mjs';
+const sourceChecksumPayload='cd '+repo+' && sha256sum '+sourceChecksumPath;
+const sourceChecksumOutput=sha256=>sha256+'  '+sourceChecksumPath+'\n';
+const sourceChecksumCase=(overrides={})=>({payload:sourceChecksumPayload,output:sourceChecksumOutput(candidateServiceSha256),...overrides});
+
+test('exact literal source checksum is an inspection bound to the most recent host witness',()=>{
+ for(const [when,sourceHash] of [['afterRed',baselineServiceSha256],['afterFull',candidateServiceSha256]]){
+  const output=sourceChecksumOutput(sourceHash);
+  const r=extract(makeCase({checksumCommands:[sourceChecksumCase({when,output})]}));
+  const x=r.receipts.find(v=>v.sourceChecksum);
+  assert.ok(x,'expected host-bound source checksum inspection');
+  assert.equal(x.kind,'inspection');assert.equal(x.toolError,false);assert.equal(x.exitCode,0);
+  assert.equal(x.sourceChecksum.matched,true);
+  assert.equal(x.sourceChecksum.pathSha256,hash(sourceChecksumPath));
+  assert.equal(x.sourceChecksum.expectedSha256,sourceHash);
+  assert.equal(x.sourceChecksum.outputSha256,hash(output));
+  assert.equal(x.sourceChecksum.outputBytes,Buffer.byteLength(output));
+  const prior=r.receipts.findLast(v=>v.kind==='broker-witness-command'&&v.seq<x.startSeq);
+  assert.equal(x.sourceChecksum.witnessSeq,prior.seq);
+  assert.equal(prior.witness.snapshot.sourceSha256,sourceHash);
+  assert.equal(r.hostReceiptsMatched,3);assert.equal(verifyCodexRedGreen(r,pins).proven,true);
+  assert.ok(!JSON.stringify(x).includes(sourceChecksumPayload));assert.ok(!JSON.stringify(x).includes(output));
+ }
+});
+
+test('source checksum must bind exact recovery witness and cannot replace inherited recovery proof',()=>{
+ const e={...expected,recoveryRevision};
+ const recoveryPins={...pins,baselineServiceSha256:recoveryServiceSha256,recoveryRevision,recoveryServiceSha256,
+  recoveryProof:{ready:true,parentVerified:true,recoveryFilesVerified:5,fixtureRevision,recoveryBaselineRevision:recoveryRevision}};
+ const restored=extract(makeCase({recovery:true,checksumCommands:[sourceChecksumCase({when:'afterRed',output:sourceChecksumOutput(recoveryServiceSha256)})]}),{expected:e});
+ assert.ok(restored.receipts.some(x=>x.kind==='inspection'&&x.sourceChecksum?.matched===true));
+ assert.equal(restored.hostReceiptsMatched,1);assert.equal(verifyCodexRecoveryRed(restored,recoveryPins).proven,true);
+ const normal=extract(makeCase({checksumCommands:[sourceChecksumCase({when:'afterRed',output:sourceChecksumOutput(baselineServiceSha256)})]}),{expected:e});
+ assert.ok(normal.receipts.some(x=>x.sourceChecksum?.matched===true));
+ assert.equal(verifyCodexRecoveryRed(normal,recoveryPins).proven,false);
+ assert.equal(verifyCodexRedGreen(normal,recoveryPins).proven,false);
+});
+
+test('source checksum rejects alternate lexical paths, wrappers and shell forms',()=>{
+ for(const payload of ['sha256sum '+sourceChecksumPath,'cd /workspace/other && sha256sum '+sourceChecksumPath,
+  'cd '+repo+' && sha256sum src/main.mjs','cd '+repo+' && sha256sum ./'+sourceChecksumPath,
+  'cd '+repo+' && sha256sum -- '+sourceChecksumPath,'cd '+repo+' && sha256sum "'+sourceChecksumPath+'"',
+  'cd '+repo+' && sha256sum '+sourceChecksumPath+' '+existingTest,sourceChecksumPayload+'; pwd',
+  sourceChecksumPayload+' >/tmp/result',sourceChecksumPayload+' | cat',sourceChecksumPayload+'$(pwd)',sourceChecksumPayload+' ']){
+  const r=extract(makeCase({checksumCommands:[sourceChecksumCase({payload})]}));
+  assert.ok(r.receipts.some(x=>x.kind==='other-command'));assert.ok(!r.receipts.some(x=>x.sourceChecksum?.matched===true));
+  assert.equal(verifyCodexRedGreen(r,pins).proven,false,payload);
+ }
+});
+
+test('source checksum rejects mismatched, stale or malformed output, failed exit and missing latest witness',()=>{
+ const good=sourceChecksumOutput(candidateServiceSha256);
+ for(const output of [sourceChecksumOutput(baselineServiceSha256),good.trimEnd(),good+'\n',good.replace('\n','\r\n'),
+  good.replace('  ',' '),good.replace('  ',' *'),good.replace(sourceChecksumPath,existingTest),good.slice(0,30),'prefix '+good,'']){
+  const r=extract(makeCase({checksumCommands:[sourceChecksumCase({output})]}));
+  assert.ok(r.receipts.some(x=>x.sourceChecksum?.matched===false));assert.equal(verifyCodexRedGreen(r,pins).proven,false,JSON.stringify(output));
+ }
+ const failed=extract(makeCase({checksumCommands:[sourceChecksumCase({exitCode:1,status:'failed'})]}));
+ assert.ok(failed.receipts.some(x=>x.sourceChecksum?.matched===false));assert.equal(verifyCodexRedGreen(failed,pins).proven,false);
+ const missing=makeCase({checksumCommands:[sourceChecksumCase()]});missing.ledger.pop();
+ const r=extract(missing);
+ assert.ok(r.receipts.some(x=>x.sourceChecksum?.matched===false),'never fall back to older trusted witness');
+ assert.equal(verifyCodexRedGreen(r,pins).proven,false);
+ for(const options of [{omitLedger:true},{checksumCommands:[sourceChecksumCase({when:'beforeWitness'})]},
+  {checksumCommands:[sourceChecksumCase({when:'afterWrite'})]},{opaqueCommand:true},{lateMutation:true}]){
+  const blocked=extract(makeCase({checksumCommands:[sourceChecksumCase()],...options}));
+  assert.ok(blocked.receipts.some(x=>x.sourceChecksum?.matched===false),JSON.stringify(options));
+  assert.equal(verifyCodexRedGreen(blocked,pins).proven,false);
+ }
+});
+
+test('source checksum rejects overlapping native operations and invalid typed exits',()=>{
+ for(const pendingAtEnd of [false,true]){
+  const x=makeCase({lateMutation:true,checksumCommands:[sourceChecksumCase()]});
+  const rows=x.events;
+  const start=rows.findIndex(e=>e.type==='stdout'&&JSON.parse(e.data).type==='item.started'&&JSON.parse(e.data).item?.command===wrapped(sourceChecksumPayload));
+  const editStart=start-2;
+  assert.equal(JSON.parse(rows[editStart].data).item.type,'file_change');
+  // Native edit began before the checksum and finishes either during or
+  // after it. No paired witness start sequences occur after these edits.
+  const done=rows.splice(editStart+1,1)[0];rows.splice(start+(pendingAtEnd?1:0),0,done);
+  rows.forEach((v,i)=>{v.seq=i+1;v.ts=time(i+1)});
+  const r=extract(x);
+  assert.ok(r.receipts.some(v=>v.sourceChecksum?.matched===false));
+  assert.equal(verifyCodexRedGreen(r,pins).proven,false);
+ }
+ for(const mutate of [i=>{delete i.exit_code},i=>{i.exit_code='0'},i=>{i.status='failed'},i=>{i.command=wrapped(sourceChecksumPayload+' && pwd')}]){
+  const x=makeCase({checksumCommands:[sourceChecksumCase()]});
+  for(const e of x.events){if(e.type!=='stdout')continue;const f=JSON.parse(e.data);if(f.type==='item.completed'&&f.item?.command===wrapped(sourceChecksumPayload)){mutate(f.item);e.data=JSON.stringify(f)}}
+  assert.throws(()=>extract(x),/exit|status|pair/);
  }
 });
