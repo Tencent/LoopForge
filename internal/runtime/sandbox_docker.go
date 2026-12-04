@@ -839,6 +839,13 @@ func dockerImageCacheKey(dockerfile domain.DockerfileDefinition) []byte {
 	return []byte(b.String())
 }
 
+// DockerImageExists reports whether the daemon already holds this image. It is
+// false without a reachable daemon, so callers must treat it as "not ready"
+// rather than "must build".
+func DockerImageExists(ctx context.Context, image string) bool {
+	return dockerImageExists(ctx, image)
+}
+
 func dockerImageExists(ctx context.Context, image string) bool {
 	if strings.TrimSpace(image) == "" || !dockerAvailable() {
 		return false
@@ -1393,7 +1400,7 @@ func prepareDockerfileBuildContext(workspace string, dockerfile domain.Dockerfil
 func ensureDockerImage(ctx context.Context, workspace string, dockerfile domain.DockerfileDefinition) (string, error) {
 	if image := isolatedRuntimeImage(dockerfile); image != "" {
 		if !dockerImageExists(ctx, image) {
-			return "", fmt.Errorf("isolated runtime image %q is not available in the sandbox Docker daemon", image)
+			return "", RuntimeImageMissingError(image)
 		}
 		return image, nil
 	}
@@ -1476,6 +1483,28 @@ func isolatedRuntimeImage(dockerfile domain.DockerfileDefinition) string {
 		return ""
 	}
 	return strings.TrimSpace(os.Getenv("AGENTFLOW_ISOLATED_IMAGE"))
+}
+
+// DockerfileReusesRuntimeImage reports whether this recipe runs on the platform
+// image (AGENTFLOW_ISOLATED_IMAGE) instead of building its own. Such a recipe
+// is never built: when the image is absent from the daemon the sandbox cannot
+// start at all, so the engine reports a configuration error instead of
+// announcing a first build that will not happen.
+func DockerfileReusesRuntimeImage(content string) bool {
+	return isBuiltInIsolatedDockerfile(domain.DockerfileDefinition{Content: content})
+}
+
+// IsolatedRuntimeImage is the platform image built-in recipes run on. It is
+// empty when the deployment did not preload one and the recipe is built.
+func IsolatedRuntimeImage() string {
+	return strings.TrimSpace(os.Getenv("AGENTFLOW_ISOLATED_IMAGE"))
+}
+
+// RuntimeImageMissingError tells the operator which image the deployment
+// promised and how to provide it, instead of reporting a failed start.
+func RuntimeImageMissingError(image string) error {
+	return fmt.Errorf("isolated runtime image %q is not available in the sandbox Docker daemon. "+
+		"该镜像由 AGENTFLOW_ISOLATED_IMAGE 指定，需先在沙箱所在主机的 Docker 中 pull 或 load（./start.sh export-images / load-images）后再重试", image)
 }
 
 const (

@@ -411,6 +411,12 @@ func dockerImageNeedsBuild(ctx context.Context, snap *domain.RunnerSandboxSpec) 
 	if snap == nil || snap.Dockerfile == nil || strings.TrimSpace(snap.Dockerfile.Content) == "" {
 		return true
 	}
+	// The built-in recipe runs on the platform image and is never built. When
+	// that image is missing from the daemon the node fails immediately, so a
+	// "first run: building" notice would be a lie.
+	if runtime.DockerfileReusesRuntimeImage(snap.Dockerfile.Content) && runtime.IsolatedRuntimeImage() != "" {
+		return false
+	}
 	return !runtime.DockerImageCached(ctx, *snap.Dockerfile)
 }
 
@@ -431,6 +437,13 @@ func formatElapsedCN(d time.Duration) string {
 }
 
 func (e *Engine) bindDockerWorkspace(ctx context.Context, runID, nodeID string, snap *domain.RunnerSandboxSpec, sb *runEnvironment) error {
+	// A built-in recipe owns no build of its own; fail with the operator hint
+	// before this node looks like it started a minutes-long image build.
+	if snap != nil && snap.Dockerfile != nil && runtime.DockerfileReusesRuntimeImage(snap.Dockerfile.Content) {
+		if image := runtime.IsolatedRuntimeImage(); image != "" && !runtime.DockerImageExists(ctx, image) {
+			return runtime.RuntimeImageMissingError(image)
+		}
+	}
 	building := dockerImageNeedsBuild(ctx, snap)
 	if building {
 		e.observe(runID, nodeID, domain.TelemetryEvent{
