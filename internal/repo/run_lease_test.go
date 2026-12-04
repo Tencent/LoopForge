@@ -25,7 +25,7 @@ func TestRunLeaseMutualExclusionAndExpiryTakeover(t *testing.T) {
 	}
 	defer s.Close()
 	r := putLeaseTestRun(t, s, "run-lease")
-	if err := s.TryAcquireRunLease(r.ID, "instance-a", r.Generation, 20*time.Millisecond); err != nil {
+	if err := s.TryAcquireRunLease(r.ID, "instance-a", r.Generation, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	owned, _ := s.RunState(r.ID)
@@ -35,7 +35,9 @@ func TestRunLeaseMutualExclusionAndExpiryTakeover(t *testing.T) {
 	if err := s.TryAcquireRunLease(r.ID, "instance-b", owned.Generation, time.Second); !errors.Is(err, ErrRunLeaseHeld) {
 		t.Fatalf("second acquire error = %v, want ErrRunLeaseHeld", err)
 	}
-	time.Sleep(30 * time.Millisecond)
+	if err := s.DB.Model(&runRow{}).Where("id = ?", r.ID).Update("lease_until", time.Now().UTC().Add(-time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := s.TryAcquireRunLease(r.ID, "instance-b", owned.Generation, time.Second); err != nil {
 		t.Fatal(err)
 	}
