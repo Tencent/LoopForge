@@ -919,13 +919,36 @@ describe("App", () => {
     }
   });
 
+  test.each([
+    ["vi", "Có thể bắt đầu như sau", "Xem ví dụ bàn giao", "Đây chỉ là ví dụ"],
+    ["en", "Ways to start", "See a delivery example", "This is a preview only"],
+    ["zh", "可以这样开始", "查看交付示例", "无需配置执行器"],
+  ])("delivery example opens without sending a chat in %s", async (locale, starters, label, intro) => {
+    const previous = localStorage.getItem("loopforge.lang");
+    localStorage.setItem("loopforge.lang", locale);
+    chat.send.mockClear();
+    const user = userEvent.setup();
+    const view = render(<App />);
+    try {
+      const region = screen.getByRole("region", { name: starters });
+      await user.click(within(region).getByRole("button", { name: label }));
+      expect(screen.getByRole("dialog", { name: label })).toHaveTextContent(intro);
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(screen.queryByRole("dialog", { name: label })).not.toBeInTheDocument();
+      expect(chat.send).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      if (previous === null) localStorage.removeItem("loopforge.lang"); else localStorage.setItem("loopforge.lang", previous);
+    }
+  });
+
   test("renders the ready empty state and opens primary controls", async () => {
     const user = userEvent.setup();
     const view = render(<App />);
 
     expect(screen.getByText("项目快速接入")).toBeInTheDocument();
-    // LoopForge preserves its localized onboarding example despite the upstream
-    // removal; it remains view-only and never sends a chat or starts a run.
+    // LoopForge intentionally retains the localized delivery example: opening
+    // this view-only dialog must never start an agent run or send a message.
     await user.click(screen.getByRole("button", { name: "查看交付示例" }));
     expect(screen.getByRole("dialog", { name: "查看交付示例" })).toHaveTextContent("无需配置执行器");
     fireEvent.keyDown(document, { key: "Escape" });

@@ -374,9 +374,8 @@ function sopRunCardBody(w,m,counts){
   return `${sopCardHead(sopHealthBadge(health),hint,sopStatusBadge(w))}${sopCardTitle(w)}<p title="${escapeHTML(description)}" data-i18n-skip>${escapeHTML(description)}</p>${sopStepPreview(w)}${sopRunRequirementChips(w)}${genericRequirementChips(w)}${sopRunKpis(w,m,counts)}`;
 }
 function openWorkflowDependencies(id,context={}){openRunModal(id,{...context,dependenciesOnly:true})}
-// Only the four immutable descriptions shipped with the opt-in public catalog are
-// UI copy. A platform admin may edit a generic template, so never translate a
-// description unless both its built-in ID and original seed text match.
+// Only the four canonical descriptions shipped with the opt-in public catalog
+// are UI copy (legacy Chinese or current Vietnamese). Preserve admin edits.
 const SOP_SEED_DESCRIPTION_COPY={
   'generic-backend-delivery': [
     '后端需求从需求定型到独立评审与交付。',
@@ -406,7 +405,7 @@ function sopCatalogDescription(w){
   const templateId=catalogGeneric(w)?w.id:tag?.slice('generic-source:'.length);
   const seed=SOP_SEED_DESCRIPTION_COPY[templateId];
   // Copied, unchanged platform descriptions are default UI copy. User edits are data.
-  return seed&&description===seed[0]?lfT(...seed):description;
+  return seed&&(description===seed[0]||description===seed[2])?lfT(...seed):description;
 }
 function sopDisplayName(w){
   // This file is also loaded in isolation by the catalogue/description harness.

@@ -37,14 +37,19 @@ function assetUserDataAttr(value){return value?' data-i18n-skip':''}
 const ASSET_SEED_NAMES={
   'rules:public-engineering':['工程与验证约束','Engineering and verification rules','Quy tắc kỹ thuật và xác minh'],
   'dockerfiles:generic-backend':['公共开发环境','Shared development environment','Môi trường phát triển dùng chung'],
-  'sandboxes:generic-docker':['Docker 隔离沙箱','Docker sandbox','Sandbox cách ly bằng Docker'],
+  'sandboxes:generic-docker':['Docker 隔离沙箱','Docker sandbox','Sandbox cách ly bằng Docker','Môi trường Docker cách ly'],
   'sandboxes:local':['本地执行（仅可信任务）','Local execution (trusted tasks only)','Thực thi cục bộ (chỉ tác vụ đáng tin cậy)']
 };
 function assetDisplayName(a,type=state.assetType){
   const seed=ASSET_SEED_NAMES[`${type}:${a?.id||''}`];
-  return seed&&(!a?.projectId||a.projectId==='platform')&&a?.name===seed[0]?window.lfT(...seed):(a?.name||a?.id||'');
+  if(seed&&(!a?.projectId||a.projectId==='platform')&&
+     (a?.name===seed[0]||a?.name===seed[2]||(seed.length>3&&a?.name===seed[3]))){
+    return window.lfT(seed[0],seed[1],a?.name===seed[3]?seed[3]:seed[2]);
+  }
+  return a?.name||a?.id||'';
 }
 
+function assetSharedReadonlyNotice(){return lfT('共享资产只读','Shared assets are read-only','Tài nguyên được chia sẻ chỉ có quyền đọc')}
 function assetIsBuiltin(a,type=state.assetType){return type==='sandboxes'&&a?.id==='generic-docker'}
 function assetStatusHTML(a){
   if(!catalogOwned(a.projectId))return `<span class="asset-status is-from"><i></i>${assetVI()?assetOwnerProjectName(a)?'Từ dự án '+assetProjectNameHTML(a):'Từ nền tảng':'来自 '+assetProjectNameHTML(a)}</span>`;
@@ -689,7 +694,7 @@ async function uploadSkillFiles(input){
   if(!files.length)return toast('没有读取到任何文件，请重新选择');
   const id=state.selectedAsset;
   if(state.selectedAsset==='__new__')return toast('先保存技能，再上传文件');
-  if(skillWriteBlocked())return toast('共享资产只读');
+  if(skillWriteBlocked())return toast(assetSharedReadonlyNotice());
   const totalBytes=files.reduce((s,f)=>s+f.size,0);
   const totalLabel=fmtBytes(totalBytes);
   skillUploadButtons(true);
@@ -711,8 +716,12 @@ async function uploadSkillFiles(input){
   const finishOk=data=>{
     const i=(state.data.skills||[]).findIndex(x=>x.id===id);
     if(i>=0)state.data.skills[i]=data;else state.data.skills.push(data);
-    const summary=`已替换为 ${skillFileSummaryText(data)}`;
-    setSkillUploadStatus(`<div class="skill-upload-ok">✓ ${summary}（${new Date().toLocaleTimeString()}）</div>`);
+    // Success summarizes the files persisted by the server, not the uploaded ZIP.
+    const refs=data.fileRefs||[];
+    const savedBytes=fmtBytes(refs.reduce((sum,file)=>sum+(file.size||0),0));
+    const count=refs.length;
+    const summary=lfT(`已替换为 ${count} 个文件 · ${savedBytes}`,`Replaced with ${count} ${count===1?'file':'files'} · ${savedBytes}`,`Đã thay thế bằng ${count} tệp · ${savedBytes}`);
+    setSkillUploadStatus(`<div class="skill-upload-ok" data-i18n-skip>✓ ${escapeHTML(summary)}（${new Date().toLocaleTimeString()}）</div>`);
     renderAssets();renderProperties();
     toast(summary,'ok');
   };
@@ -818,7 +827,7 @@ async function uploadSkillMd(input){
   if(file.size>SKILL_FILE_MAX_BYTES)return toast('SKILL.md 超过 10MB 限制','err');
   const id=state.selectedAsset;
   if(!id||id==='__new__')return toast('先保存技能，再上传文件');
-  if(skillWriteBlocked())return toast('共享资产只读');
+  if(skillWriteBlocked())return toast(assetSharedReadonlyNotice());
   const skill=(state.data.skills||[]).find(x=>x.id===id)||{};
   const extra=(skill.fileRefs||[]).length;
   const ok=await afConfirm({
@@ -912,7 +921,7 @@ async function openSkillFilePreview(skill, path, opener){
     toast(err.message,'err');
   }
 }
-async function saveAsset(e){e.preventDefault();const f=e.currentTarget,items=state.data[state.assetType]||[],projectScoped=isProjectSharedAsset(state.assetType),identity=resolveAssetSaveIdentity(items,state.selectedAsset,f.elements.id.value.trim());if(identity.error)return toast(identity.error);const existing=identity.existing;if(existing&&projectScoped&&catalogForeign(existing.projectId))return toast('共享资产只读');if(existing&&assetMetaLocked(existing))return toast('来自 SkillHub 的技能只读；如需新版本请点更新');let value={id:identity.id,name:f.elements.name.value.trim(),description:f.elements.description.value,projectId:existing?(existing.projectId||''):(state.projectFilter||''),shared:projectScoped&&!!existing?.shared};if(!value.id||!value.name)return toast('标识和名称不能为空');try{
+async function saveAsset(e){e.preventDefault();const f=e.currentTarget,items=state.data[state.assetType]||[],projectScoped=isProjectSharedAsset(state.assetType),identity=resolveAssetSaveIdentity(items,state.selectedAsset,f.elements.id.value.trim());if(identity.error)return toast(identity.error);const existing=identity.existing;if(existing&&projectScoped&&catalogForeign(existing.projectId))return toast(assetSharedReadonlyNotice());if(existing&&assetMetaLocked(existing))return toast('来自 SkillHub 的技能只读；如需新版本请点更新');let value={id:identity.id,name:f.elements.name.value.trim(),description:f.elements.description.value,projectId:existing?(existing.projectId||''):(state.projectFilter||''),shared:projectScoped&&!!existing?.shared};if(!value.id||!value.name)return toast('标识和名称不能为空');try{
   if(state.assetType==='rules'){const global=!!f.elements.global?.checked;Object.assign(value,{priority:Number(f.elements.priority.value),content:f.elements.content.value,global,workflowIds:global?selectedRuleWorkflowIds():[]})}
   if(state.assetType==='skills'){/* 文件经独立上传接口承载；此处只提交元数据。服务端会强制保留 Content/Files/FileRefs。 */}
   if(state.assetType==='sandboxes'){

@@ -17,6 +17,7 @@ function render(workflow,lang){
     result:'',
     state:{projectFilter:'project-1',data:{workflows:[]}},
     catalogGeneric:w=>!!w?.generic,
+    issueProjectWritable:()=>true, // Trusted editor fixture; viewer permissions are tested separately.
     lfT:(zh,en,vi)=>lang==='vi'?vi:lang==='en'?en:zh,
     escapeHTML,
     sopCardHead:()=>'',sopStatusBadge:()=>'',sopBadge:()=>'',sopCardTitle:()=>'',sopStepPreview:()=>'',sopRunRequirementChips:()=>'',
@@ -55,7 +56,19 @@ const originals=[
 
 for(const {id,zh,en,vi} of originals){
   test('original platform SOP '+id+' localizes its description in VI, EN, ZH',()=>{
-    assert.ok(seedSQL.includes('"description": "'+zh+'"'),'fixture must match the opt-in platform seed');
+    // Decode the actual SQL row to catch new VI seeds missed by Chinese fixtures.
+    const line=seedSQL.split('\n').find(line=>line.startsWith('INSERT IGNORE INTO generic_templates ')
+      &&line.includes("VALUES ('"+id+"',"));
+    assert.ok(line,'shipped generic template row exists: '+id);
+    const match=line.match(/VALUES \('([^']+)','([^']+)','(.*)',/);
+    assert.ok(match,'well-formed generic template payload');
+    const actual=JSON.parse(match[3].replaceAll("''","'").replaceAll('\\\\','\\')).Workflow;
+    assert.equal(actual.description,vi,'fresh opt-in platform seed must be Vietnamese');
+    for(const [lang,want] of [['vi',vi],['en',en],['zh',zh]]){
+      const html=render(actual,lang);
+      assert.ok(html.includes('<p title="'+escapeHTML(want)+'" data-i18n-skip>'+escapeHTML(want)+'</p>'),
+        lang+' actual fresh seed: '+id+' '+html);
+    }
     const workflow={id,description:zh,generic:true,nodes:[],tags:[],owner:'LoopForge'};
     const viHTML=render(workflow,'vi');
     const enHTML=render(workflow,'en');
