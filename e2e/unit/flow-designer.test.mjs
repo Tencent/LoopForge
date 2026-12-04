@@ -75,8 +75,13 @@ function load({ workflows = [], projectId = 'p1', elements = {}, groups = [], ag
       return new Set([...seen].filter(([, count]) => count > 1).map(([key]) => key));
     },
     normalizeRoleName: name => String(name || '').trim().toLowerCase(),
-    agentOwnerLabel: (agent, referenced) => {
-      const owners = (referenced || new Map()).get(agent?.id) || [];
+    // Same signature as app.js (excludeWorkflowId/includeSelf); callers in
+    // flow-palette.js pass (a, referenced, null, true) and flows.js passes
+    // (x, referenced), both of which resolve to the full owner list here.
+    agentOwnerLabel: (agent, referenced, excludeWorkflowId, includeSelf) => {
+      if (!agent) return '';
+      const all = (referenced || new Map()).get(agent.id) || [];
+      const owners = includeSelf ? all : all.filter(w => w.id !== excludeWorkflowId);
       return owners.length ? owners.map(w => w.name || w.id).join(' / ') : '未被 LOOP 引用';
     },
     // Mirrors sops.js, which the LOOP switcher calls since #1320.
