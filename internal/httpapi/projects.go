@@ -88,9 +88,8 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 				}
 			}
 		}
-		isNew := true
-		if existing, ok := h.repo.Project(v.ID); ok {
-			isNew = false
+		isNew := !exists
+		if exists {
 			if v.OwnerID == 0 {
 				v.OwnerID = existing.OwnerID
 			}
@@ -174,7 +173,11 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": "更新成员名单需要 membersVersion，请刷新项目后重试"})
 			return
 		}
-		if err := h.repo.PutProject(v); err != nil {
+		writeProject := h.repo.PutProject
+		if isNew {
+			writeProject = h.repo.CreateProject
+		}
+		if err := writeProject(v); err != nil {
 			respond(c, err)
 			return
 		}

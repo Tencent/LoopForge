@@ -176,15 +176,23 @@ func (r *ProjectsRepo) SetProjectArchived(id string, at *time.Time, by int64) er
 // PutProject preserves members when omitted. Replacing an existing roster
 // requires the MembersVersion returned by Project or Projects.
 func (r *ProjectsRepo) PutProject(v domain.Project) error {
-	return r.writeProject(v)
+	return r.writeProject(v, false)
 }
 
-func (r *ProjectsRepo) writeProject(v domain.Project) error {
+// CreateProject retries a rolled-back create and never replaces an existing ID.
+func (r *ProjectsRepo) CreateProject(v domain.Project) error {
+	return RetryDeadlock(func() error { return r.writeProject(v, true) })
+}
+
+func (r *ProjectsRepo) writeProject(v domain.Project, createOnly bool) error {
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		var current projectRow
 		err := r.locking(tx).Where("id = ?", v.ID).Take(&current).Error
 		if err != nil && err != gorm.ErrRecordNotFound {
 			return err
+		}
+		if createOnly && err == nil {
+			return apperr.New(apperr.Conflict, "项目标识已被占用，请换一个")
 		}
 		now := time.Now().UTC()
 		v.CreatedAt, v.UpdatedAt = now, now
