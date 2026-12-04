@@ -16,6 +16,8 @@ import (
 	"strings"
 	stdsync "sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
@@ -381,11 +383,36 @@ func runnerPreferenceError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, repo.ErrRunnerNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "执行机器不存在"})
-	case errors.Is(err, repo.ErrRunnerShareForbidden), errors.Is(err, repo.ErrRunnerProjectDenied):
+	case errors.Is(err, repo.ErrRunnerShareForbidden), errors.Is(err, repo.ErrRunnerProjectDenied), errors.Is(err, repo.ErrRunnerRenameForbidden):
 		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 	default:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 	}
+}
+
+// 路由: g.PUT("/api/runners/:id/name", h.runnerNameSet)
+func (h *runnersHandlers) runnerNameSet(c *gin.Context) {
+	user, ok := h.requestUser(c.Request, true)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录后管理执行机器"})
+		return
+	}
+	var input struct {
+		Name string `json:"name"`
+	}
+	if !decode(c, &input) {
+		return
+	}
+	name := strings.TrimSpace(input.Name)
+	if name == "" || utf8.RuneCountInString(name) > 120 || strings.ContainsFunc(name, unicode.IsControl) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "执行机器名称须为 1 到 120 个字符，且不能包含控制字符"})
+		return
+	}
+	if err := h.repo.SetRunnerDisplayName(strings.TrimSpace(c.Param("id")), user.ID, name); err != nil {
+		runnerPreferenceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"name": name})
 }
 
 // runnerRemove unbinds one of the caller's own offline machines, for a machine

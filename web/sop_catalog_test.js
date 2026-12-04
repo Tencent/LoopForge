@@ -1,9 +1,11 @@
 const assert = require('assert');
 const fs = require('fs');
+const path = require('node:path');
 const vm = require('vm');
 
 // argv[2]: app/sops.js, argv[3]: app/dashboards.js
 const sopsSrc = fs.readFileSync(process.argv[2], 'utf8');
+const issueModelSrc = fs.readFileSync(path.join(path.dirname(process.argv[2]), 'issue-model.js'), 'utf8');
 const dashboardsSrc = fs.readFileSync(process.argv[3], 'utf8');
 const metricHealthStart = dashboardsSrc.indexOf('function metricHealth(');
 assert.ok(metricHealthStart >= 0, 'metricHealth not found');
@@ -23,6 +25,7 @@ const ctx = {
   workflowPreviewExecutor: wf => wf?.preview?.executorId || 'codebuddy',
   catalogOwned: projectId => !!ctx.state.projectFilter && projectId === ctx.state.projectFilter,
   isPlatformAdmin: () => ctx.admin,
+  projectMemberRole: role => role,
   lfT: zh => zh,
   userById: () => ({}),
   runMatchesFilter: (run, filter) => filter === 'active' ? run.status === 'running' : run.status === filter,
@@ -32,13 +35,14 @@ const ctx = {
   performance: { now: () => ctx.clock },
 };
 vm.createContext(ctx);
+vm.runInContext(issueModelSrc, ctx);
 vm.runInContext(sopsSrc, ctx);
 vm.runInContext(metricHealthSrc, ctx);
 
 ctx.state = {
   projectFilter: 'p1',
   data: {
-    projects: [{ id: 'p1', name: '本项目' }, { id: 'p2', name: '平台基础设施' }],
+    projects: [{ id: 'p1', name: '本项目', ownerId: 1, members: [{ userId: 2, role: 'viewer' }] }, { id: 'p2', name: '平台基础设施' }],
     workflows: [
       { id: 'own', name: '研发交付', projectId: 'p1', shared: false, status: 'published', owner: 'example-owner', version: 7 },
       { id: 'own-shared', name: '已共享', projectId: 'p1', shared: true, status: 'draft' },
@@ -83,6 +87,22 @@ assert.ok(!/data-(run|edit)-generic/.test(generic), 'run / edit live in the ⋯ 
 const adopted = ctx.genericSOPCard(wf('gen2'));
 assert.ok(adopted.includes('data-open-sop="copy"') && adopted.includes('查看项目副本'), adopted);
 assert.ok(!adopted.includes('data-adopt-generic'), adopted);
+const initialState = ctx.state;
+ctx.state = { ...initialState, authRequired: true, currentUser: { id: 2 } };
+const viewerGeneric = ctx.genericSOPCard(wf('gen'));
+assert.ok(viewerGeneric.includes('data-view-generic="gen"') && viewerGeneric.includes('查看模板'), viewerGeneric);
+assert.ok(viewerGeneric.includes('aria-label="查看通用模板：通用研发交付"'), viewerGeneric);
+assert.ok(!viewerGeneric.includes('data-adopt-generic') && !viewerGeneric.includes('data-sop-menu'), viewerGeneric);
+const viewerCopy = ctx.genericSOPCard(wf('gen2'));
+assert.ok(viewerCopy.includes('data-open-sop="copy"'), viewerCopy);
+assert.match(ctx.sopCatalogEmptyMessage('project', false, true), /可以查看上方默认 LOOP/);
+assert.doesNotMatch(ctx.sopCatalogEmptyMessage('project', false, true), /可以.*复制/);
+assert.doesNotMatch(ctx.sopCatalogEmptyMessage('project', false, false), /新建|复制/);
+assert.match(ctx.sopCatalogEmptyMessage('project', true, true), /可以复制一个模板/);
+assert.match(ctx.sopCatalogEmptyMessage('project', true, false), /可以新建/);
+assert.match(ctx.sopCatalogEmptyMessage('shared', false, true), /其他项目共享的模板会显示在这里/);
+assert.doesNotMatch(ctx.sopCatalogEmptyMessage('shared', false, true), /把本项目模板设为共享/);
+ctx.state = initialState;
 
 // ---------- ⋯ menu items ----------
 const ownMenu = ctx.sopCardMenuHTML(wf('own'));
