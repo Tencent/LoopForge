@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadApp, settle } from '../lib/load-app.mjs';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { JSDOM } from 'jsdom';
+import { loadApp, settle, WEB_ROOT } from '../lib/load-app.mjs';
 
 test('discussion posts the draft through the issue API, retains it on refresh, and respects viewers', async (t) => {
   const app = await loadApp();
@@ -152,6 +155,29 @@ test('issue activity falls back to the frozen skip when run events are omitted',
   assert.equal(labels[1].match(/节点已跳过/g)?.length, 1);
   assert.match(labels[1], /已有跳过事件/);
 });
+
+// The attachment preview and HTML prototype modals open from inside the issue
+// drawer, so their stacking must sit above .drawer (z-index:2000); otherwise
+// the drawer covers the modal and the editor cannot be focused (see the
+// review on z-index:1200 being below the drawer).
+test('attachment preview and HTML prototype modals stack above the issue drawer', async () => {
+  const css = await readFile(path.join(WEB_ROOT, 'platform.css'), 'utf8');
+  const dom = new JSDOM(`<!doctype html><style>${css}</style><body>
+    <div id="issueDetailDrawer" class="drawer"><div class="drawer-backdrop"></div><aside class="drawer-panel"></aside></div>
+    <dialog class="modal req-asset-preview-modal" id="reqAssetPreviewModal"></dialog>
+    <div class="modal req-html-proto-modal" id="reqHtmlProtoModal"></div>
+  </body>`);
+  const { document, getComputedStyle } = dom.window;
+  const drawerZ = Number(getComputedStyle(document.querySelector('.drawer')).zIndex);
+  assert.ok(Number.isFinite(drawerZ) && drawerZ > 0, `drawer exposes a stacking z-index (got ${drawerZ})`);
+  for (const selector of ['.req-asset-preview-modal', '.req-html-proto-modal']) {
+    const modalZ = Number(getComputedStyle(document.querySelector(selector)).zIndex);
+    assert.ok(Number.isFinite(modalZ), `${selector} exposes a z-index (got ${modalZ})`);
+    assert.ok(modalZ > drawerZ, `${selector} z-index ${modalZ} must stack above the drawer (${drawerZ})`);
+  }
+  dom.window.close();
+});
+
 test('the activity tab selected while a requirement loads stays open', async t => {
   const app = await loadApp();
   t.after(app.close);
@@ -165,4 +191,30 @@ test('the activity tab selected while a requirement loads stays open', async t =
   await opening;
   assert.equal(app.evaluate('state.issueDetailTab'), 'activity');
   assert.match(app.document.querySelector('#issueDetailBody').textContent, /Read at shift change/);
+});
+
+test('a late attachment upload updates its own requirement', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.get('/api/issues/issue-a/attachments', []);
+  app.router.get('/api/issues/issue-b/attachments', [
+    { id: 'existing-b', name: 'brief.md', kind: 'markdown' },
+  ]);
+  let finishUpload;
+  app.router.post('/api/issues/issue-a/attachments', () => new Promise(resolve => {
+    finishUpload = resolve;
+  }), 201);
+
+  app.evaluate("setupIssueEditRichInput({id:'issue-a'})");
+  const uploading = app.evaluate("addIssueEditFiles([new File(['Design notes'], 'spec.md', {type:'text/markdown'})])");
+  await settle();
+  assert.equal(typeof finishUpload, 'function');
+
+  app.evaluate("setupIssueEditRichInput({id:'issue-b'})");
+  await settle();
+  finishUpload([{ id: 'new-a', name: 'spec.md', kind: 'markdown', size: 12 }]);
+  await uploading;
+
+  const edit = structuredClone(app.evaluate('issueEditAttachmentsState.items'));
+  assert.deepEqual(edit.map(a => a.id), ['existing-b']);
 });

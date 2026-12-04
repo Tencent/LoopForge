@@ -91,6 +91,12 @@ func (h *assistantHandlers) workbenchReference(ref domain.AssistantReference, pr
 				issueData["boundSops"] = bound
 			}
 		}
+		if atts, err := h.repo.IssueAttachments(v.ID); err == nil && len(atts) > 0 {
+			issueData["attachments"] = atts
+		}
+		if imgs, err := h.repo.IssueImages(v.ID); err == nil && len(imgs) > 0 {
+			issueData["images"] = imgs
+		}
 		data = issueData
 	case "sop":
 		v, ok := h.repo.Workflow(ref.ID)
@@ -259,6 +265,9 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 			req.issueUnavailable = true
 			context.WriteString("原关联主需求当前不可用。可根据会话历史继续对话；用户要求操作原需求时，先说明其不可用，由用户指定有效目标。\n")
 		} else {
+			if !slices.Contains(req.referencedIssueIDs, s.IssueID) {
+				req.referencedIssueIDs = append(req.referencedIssueIDs, s.IssueID)
+			}
 			context.WriteString("当前会话关联的主需求（每轮从平台读取的最新数据）：" + data + "\n这是持续的需求上下文；其他 @需求只供本条消息参考。关联不会自动创建或派发运行，也不会改变会话可见范围。\n")
 		}
 	}
@@ -369,10 +378,15 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 					mentionedSOPs = append(mentionedSOPs, wf)
 				}
 			}
-			if ref.Type == "issue" && req.ProjectID != "" {
-				if issue, ok := h.repo.Issue(ref.ID); ok && issue.ProjectID == req.ProjectID && issue.WorkflowID != "" {
-					if wf, ok := h.repo.Workflow(issue.WorkflowID); ok && (wf.Generic || wf.ProjectID == req.ProjectID || wf.Shared) {
-						issueSOPs = append(issueSOPs, wf)
+			if ref.Type == "issue" {
+				if !slices.Contains(req.referencedIssueIDs, ref.ID) {
+					req.referencedIssueIDs = append(req.referencedIssueIDs, ref.ID)
+				}
+				if req.ProjectID != "" {
+					if issue, ok := h.repo.Issue(ref.ID); ok && issue.ProjectID == req.ProjectID && issue.WorkflowID != "" {
+						if wf, ok := h.repo.Workflow(issue.WorkflowID); ok && (wf.Generic || wf.ProjectID == req.ProjectID || wf.Shared) {
+							issueSOPs = append(issueSOPs, wf)
+						}
 					}
 				}
 			}

@@ -4,9 +4,11 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/engine"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -68,6 +70,24 @@ func (h *runnersHandlers) runnerTaskInputFile(c *gin.Context) {
 	for _, input := range task.Invocation.Inputs {
 		if input.Path != path || input.ArtifactID == "" {
 			continue
+		}
+		assetID, issueAttachment := strings.CutPrefix(input.ArtifactID, engine.RunnerIssueAttachmentPrefix)
+		imageID, issueImage := strings.CutPrefix(input.ArtifactID, engine.RunnerIssueImagePrefix)
+		if issueAttachment || issueImage {
+			if issueImage {
+				assetID = imageID
+			}
+			asset, err := h.repo.RunIssueAsset(task.RunID, assetID, issueImage)
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				c.JSON(http.StatusNotFound, gin.H{"error": "task issue attachment not found"})
+				return
+			}
+			if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "read task issue attachment"})
+				return
+			}
+			c.Data(http.StatusOK, "application/octet-stream", asset.Data)
+			return
 		}
 		art, body, err := h.repo.OpenArtifactContent(c.Request.Context(), task.RunID, input.ArtifactID)
 		if err != nil {

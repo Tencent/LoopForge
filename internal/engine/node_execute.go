@@ -782,12 +782,23 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		failNode(err, false)
 		return
 	}
+	var issueAssets []repo.RunIssueAsset
+	if current.ExecutionContext.IssueID != "" {
+		issueAssets, err = e.repo.RunIssueAssets(runID)
+		if err != nil {
+			failNode(fmt.Errorf("load frozen issue attachments: %w", err), nodeRejects(node))
+			return
+		}
+	}
 	var reported *reportedOutputs
 	artifactContext := ""
 	if runnerFound && runner.SupportsReportedOutputs() {
 		var inputs []domain.RunnerInputFile
 		var staleInputs []string
 		artifactContext, inputs, staleInputs = runnerArtifactInputs(wf, node, current, runner.SupportsArtifactTransfer())
+		issueAssetCtx, issueAssetFiles := runnerIssueAssetInputs(issueAssets, runner.SupportsArtifactTransfer())
+		artifactContext = joinArtifactContexts(artifactContext, issueAssetCtx)
+		inputs = append(inputs, issueAssetFiles...)
 		reported = sb.beginReportedOutputs(node.ID, inputs)
 		reported.transfer = runner.SupportsArtifactTransfer()
 		reported.staleInputs = staleInputs
@@ -809,6 +820,12 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			failNode(fmt.Errorf("artifact handoff: %w", err), nodeRejects(node))
 			return
 		}
+		issueAssetCtx, err := materializeIssueAssets(sb.Workspace(), issueAssets)
+		if err != nil {
+			failNode(fmt.Errorf("issue attachments handoff: %w", err), nodeRejects(node))
+			return
+		}
+		artifactContext = joinArtifactContexts(artifactContext, issueAssetCtx)
 		if err := writeHumanContextFile(sb.Workspace(), current.HumanContext); err != nil {
 			failNode(fmt.Errorf("write human context: %w", err), nodeRejects(node))
 			return

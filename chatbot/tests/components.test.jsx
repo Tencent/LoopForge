@@ -282,6 +282,27 @@ describe("content and panels", () => {
     globalThis.fetch = originalFetch;
   });
 
+  test("previews an HTML prototype attachment matched by .html extension even when mimeType is text/plain", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      text: async () => "<!doctype html><html><body><button>OK</button></body></html>",
+    }));
+    render(
+      <ArtifactPreview artifact={{
+        id: "proto-ext",
+        name: "checkout-prototype.html",
+        kind: "attachment",
+        mimeType: "text/plain",
+        url: "/api/runs/r1/artifacts/proto-ext",
+      }} />,
+    );
+    const frame = await screen.findByTitle("HTML 产物预览");
+    expect(frame).toHaveAttribute("sandbox", "allow-scripts");
+    expect(frame).toHaveAttribute("src", "/chatbot/preview.html");
+    globalThis.fetch = originalFetch;
+  });
+
   test("exercises common UI primitives", async () => {
     const user = userEvent.setup();
     const close = vi.fn();
