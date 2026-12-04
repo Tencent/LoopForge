@@ -58,13 +58,12 @@ const flowPalette=(()=>{
     const model=a.model||exec?.model||exec?.name||'未选模型';
     if(catalogGeneric(state.workflow))return `${model} · 通用模板`;
     const projectId=state.workflow?.projectId||state.projectFilter||'';
-    if(a.projectId===projectId){
-      // Several LOOPs in one project can each own a role with the same name; the
-      // owner leads so the narrow palette does not cut off what tells them apart.
-      return owners?.has(a.id)?`${owners.get(a.id)} · ${model}`:`${model} · 本项目`;
-    }
+    // Same-named roles, owned here or shared in, lead with what tells them apart
+    // so the narrow palette does not cut it off.
+    const lead=owners?.has(a.id)?`${owners.get(a.id)} · `:'';
+    if(a.projectId===projectId)return lead?`${lead}${model}`:`${model} · 本项目`;
     const owner=(state.data?.projects||[]).find(p=>p.id===a.projectId)?.name||a.projectId;
-    return `${model} · 共享自 ${owner}`;
+    return `${lead}${model} · 共享自 ${owner}`;
   }
   const matches=(q,...texts)=>!q||texts.join(' ').toLowerCase().includes(q);
 

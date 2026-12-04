@@ -849,7 +849,7 @@ function agentReferenceNodes(){
 }
 // Owner label for each same-named role in one list. One LOOP can reference two
 // roles with the same name, so a label that still repeats also names the nodes
-// using the role, and finally the role ID.
+// using the role, and finally leads with the role ID so truncation keeps it.
 function agentOwnerLabels(agents,referenced){
   const referencedMap=referenced||agentReferenceWorkflows(),colliding=agentsNeedingOwnerLabel(agents),labels=new Map();
   const roles=(agents||[]).filter(a=>colliding.has(normalizeRoleName(a.name)));
@@ -864,7 +864,7 @@ function agentOwnerLabels(agents,referenced){
     const names=(nodes.get(a.id)||[]).map(n=>n.name||n.id);
     if(names.length)labels.set(a.id,`${labels.get(a.id)} / ${names.slice(0,2).join('、')}${names.length>2?` +${names.length-2}`:''}`);
   });
-  repeated().forEach(a=>labels.set(a.id,`${labels.get(a.id)} / ${a.id}`));
+  repeated().forEach(a=>labels.set(a.id,`${a.id} / ${labels.get(a.id)}`));
   return labels;
 }
 async function refreshWorkflowAgents(){
