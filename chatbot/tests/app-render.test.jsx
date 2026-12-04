@@ -178,6 +178,39 @@ describe("App", () => {
     }
   });
 
+  test.each([
+    ["vi", "Đăng nhập cục bộ trên Runner", "Quản lý mô hình trên Runner", "Chọn mô hình", "Mô hình"],
+    ["en", "Signed in locally on Runner", "Manage Runner models", "选择模型", "模型"],
+    ["zh", "执行机器本机登录", "管理执行机器模型", "选择模型", "模型"],
+  ])("Runner credential action routes to Runner management independent of %s display text", async (lang, credentialText, label, pickerLabel, menuLabel) => {
+    const saved = { executor: chat.executor, executors: chat.executors, models: chat.models, model: chat.model,
+      sponsored: chat.sponsored, modelCredentialSource: chat.modelCredentialSource,
+      modelCredentialUsesRunnerLogin: chat.modelCredentialUsesRunnerLogin, canEnterCustomModel: chat.canEnterCustomModel };
+    const previousLocale=localStorage.getItem("loopforge.lang");
+    const parent = { postMessage: vi.fn() };
+    const descriptor = Object.getOwnPropertyDescriptor(window, "parent");
+    Object.defineProperty(window, "parent", { configurable: true, get: () => parent });
+    localStorage.setItem("loopforge.lang",lang);
+    try {
+      Object.assign(chat, { executor:"codex", executors:[{id:"codex",icon:"terminal",label:"Codex"}], models:[],
+        model:"", sponsored:false, modelCredentialSource:credentialText,
+        modelCredentialUsesRunnerLogin:true, canEnterCustomModel:false });
+      const view=render(<App />);
+      await userEvent.setup().click(screen.getByRole("button",{name:pickerLabel}));
+      const menu=screen.getByRole("menu",{name:menuLabel});
+      const action=within(menu).getByRole("menuitem",{name:label});
+      expect(action).toBeInTheDocument();
+      fireEvent.click(action);
+      expect(parent.postMessage).toHaveBeenCalledWith({type:"agentflow-chat-open-view",view:"runners"},location.origin);
+      view.unmount();
+    } finally {
+      Object.assign(chat,saved);
+      if(previousLocale===null)localStorage.removeItem("loopforge.lang");else localStorage.setItem("loopforge.lang",previousLocale);
+      if(descriptor)Object.defineProperty(window,"parent",descriptor);
+    }
+  });
+
+
   test("an empty Pi model directory explains the block and links to its own credential", async () => {
     const original = { executor: chat.executor, executors: chat.executors, models: chat.models, model: chat.model, canEnterCustomModel: chat.canEnterCustomModel };
     const parent = { postMessage: vi.fn() };

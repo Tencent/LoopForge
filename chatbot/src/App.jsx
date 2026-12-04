@@ -727,10 +727,10 @@ export default function App() {
         run: () => openCredentialSettings("codeBuddyApiKey"),
       };
     } else if (!hasConcreteModel) {
-      const runnerLogin = chat.modelCredentialSource === "执行机器本机登录";
+      const runnerLogin = chat.modelCredentialUsesRunnerLogin === true;
       modelCredentialAction = {
-        label: runnerLogin ? chatT("管理执行机器模型", "Quản lý mô hình trên Runner") : chatT("去添加模型", "Thêm mô hình"),
-        hint: runnerLogin ? chatT("本机账号尚未提供具体模型。请检查 CLI 登录与账号模型目录。", "Tài khoản Runner chưa cung cấp mô hình cụ thể. Kiểm tra đăng nhập CLI và danh mục mô hình.")
+        label: runnerLogin ? chatT("管理执行机器模型", "Quản lý mô hình trên Runner", "Manage Runner models") : chatT("去添加模型", "Thêm mô hình"),
+        hint: runnerLogin ? chatT("本机账号尚未提供具体模型。请检查 CLI 登录与账号模型目录。", "Tài khoản Runner chưa cung cấp mô hình cụ thể. Kiểm tra đăng nhập CLI và danh mục mô hình.", "The Runner account has not provided a concrete model. Check CLI sign-in and the account model catalog.")
           : chat.canEnterCustomModel ? chatT("凭据尚未提供具体模型。可以输入模型 ID，或在个人配置中添加模型。", "Credentials chưa trả về mô hình cụ thể. Bạn có thể nhập ID mô hình hoặc thêm trong cấu hình cá nhân.")
             : chatT("该执行器尚未提供具体模型。请在个人配置检查凭据和模型目录。", "Runner này chưa cung cấp mô hình cụ thể. Kiểm tra credentials và danh mục mô hình trong cấu hình cá nhân."),
         run: () => runnerLogin ? navigate("runners") : openCredentialSettings(credentialFieldForEngine(chat.executor)),
