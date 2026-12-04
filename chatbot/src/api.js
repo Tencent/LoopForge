@@ -36,10 +36,12 @@ export function elapsedSeconds(startedAt, finishedAt) {
   return Math.floor((end - start) / 1000);
 }
 export function formatElapsed(seconds) {
-  if (seconds < 1) return "不到1秒";
+  const english = globalThis.document?.documentElement?.dataset?.lang === "en";
+  if (seconds < 1) return english ? "Less than 1s" : "不到1秒";
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
   const rest = seconds % 60;
+  if (english) return [hours && (hours + "h"), minutes && (minutes + "m"), rest && (rest + "s")].filter(Boolean).join(" ");
   return `${hours ? `${hours}小时` : ""}${minutes ? `${minutes}分钟` : ""}${rest || (!hours && !minutes) ? `${rest}秒` : ""}`;
 }
 export function formatFileSize(size) {
@@ -303,23 +305,25 @@ export function canManageProjectRepos(project, user) {
   return Boolean(project.ownerId) && Number(project.ownerId) === Number(user.id);
 }
 export const UNJOINED_PROJECTS_SECTION = "未加入的项目";
-// Projects the user can chat in keep their original order; the rest follow
-// under their own section without a per-row explanation.
-export function projectPickerOptions(projects, user, session) {
+// Pin the selected project if it is still available to the user.
+export function projectPickerOptions(projects, user, session, currentProjectId = session?.projectId) {
   const available = [];
   const unjoined = [];
+  let currentProject;
   const effect = {
     bind: "绑定当前会话到此项目",
     new: "在此项目新开对话",
   };
   for (const p of projects || []) {
     if (canChatInProject(p, user)) {
-      available.push({
+      const option = {
         id: p.id,
         label: p.name,
         icon: "folder",
         description: session ? effect[projectChange(session, p.id)] : undefined,
-      });
+      };
+      if (p.id === currentProjectId) currentProject = option;
+      else available.push(option);
     } else {
       unjoined.push({
         id: p.id,
@@ -331,7 +335,8 @@ export function projectPickerOptions(projects, user, session) {
     }
   }
   return [
-    { id: "", label: "个人对话", description: "不绑定项目", icon: "user" },
+    ...(currentProject ? [currentProject] : []),
+    { id: "", label: "个人对话", description: "不绑定项目", icon: "user", system: true },
     ...available,
     ...unjoined,
   ];

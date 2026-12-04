@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"strings"
 	"time"
 )
@@ -13,6 +14,7 @@ type User struct {
 	CodexBaseURL               string            `json:"codexBaseUrl,omitempty"`
 	ClaudeCodeAPIKey           string            `json:"claudeCodeApiKey,omitempty"`
 	ClaudeCodeAPIKeyConfigured bool              `json:"claudeCodeApiKeyConfigured,omitempty"`
+	ClaudeCodeAuthMode         string            `json:"claudeCodeAuthMode,omitempty"`
 	ClaudeCodeBaseURL          string            `json:"claudeCodeBaseUrl,omitempty"`
 	// CodexModels and ClaudeCodeModels are the model catalogs AI 对话 offers
 	// for that CLI, in display order. Empty follows the CLI's built-in models
@@ -43,8 +45,71 @@ type User struct {
 	CodeBuddyBaseURL             string     `json:"codeBuddyBaseUrl,omitempty"`
 	CodeBuddyInternetEnvironment string     `json:"codeBuddyInternetEnvironment,omitempty"`
 	CodeBuddyModels              []CLIModel `json:"codeBuddyModels,omitempty"`
-	CreatedAt                    time.Time  `json:"createdAt"`
-	UpdatedAt                    time.Time  `json:"updatedAt"`
+	// DisabledAt is set while a platform administrator has 停用 the account:
+	// it cannot sign in and its sessions and API tokens stop working. Its
+	// data is kept, and 启用 restores access.
+	DisabledAt *time.Time `json:"disabledAt,omitempty"`
+	DisabledBy string     `json:"disabledBy,omitempty"`
+	CreatedAt  time.Time  `json:"createdAt"`
+	UpdatedAt  time.Time  `json:"updatedAt"`
+}
+
+// Disabled reports whether the account has been 停用.
+func (u User) Disabled() bool { return u.DisabledAt != nil && !u.DisabledAt.IsZero() }
+
+const (
+	ClaudeCodeAuthAPIKey = "api-key"
+	ClaudeCodeAuthBearer = "bearer"
+)
+
+var (
+	ErrInvalidClaudeCodeAuthMode         = errors.New("请选择有效的 Claude Code 认证方式")
+	ErrInvalidClaudeCodeBearerCredential = errors.New("请填写有效的 Claude Code Bearer Token")
+	ErrClaudeCodeCredentialRequired      = errors.New("请先填写 Claude Code API Key 或 Bearer Token")
+)
+
+// SplitClaudeCodeCredential interprets an explicit Bearer prefix on a saved
+// Claude Code credential. A malformed Bearer value has no usable secret.
+func SplitClaudeCodeCredential(value string) (secret, mode string) {
+	value = strings.TrimSpace(value)
+	scheme, token, _ := strings.Cut(value, " ")
+	if !strings.EqualFold(scheme, "Bearer") {
+		return value, ClaudeCodeAuthAPIKey
+	}
+	token = strings.TrimSpace(token)
+	if strings.ContainsAny(token, " \t\r\n\x00") {
+		return "", ClaudeCodeAuthBearer
+	}
+	return token, ClaudeCodeAuthBearer
+}
+
+// NormalizeClaudeCodeCredential applies the selected scheme using the existing
+// storage format. An empty mode keeps the legacy prefix-based behavior.
+func NormalizeClaudeCodeCredential(value, mode string) (string, error) {
+	secret, currentMode := SplitClaudeCodeCredential(value)
+	if currentMode == ClaudeCodeAuthBearer && secret == "" {
+		return "", ErrInvalidClaudeCodeBearerCredential
+	}
+	switch mode {
+	case "":
+		return strings.TrimSpace(value), nil
+	case ClaudeCodeAuthAPIKey, ClaudeCodeAuthBearer:
+	default:
+		return "", ErrInvalidClaudeCodeAuthMode
+	}
+	if secret == "" {
+		return "", ErrClaudeCodeCredentialRequired
+	}
+	if mode == ClaudeCodeAuthBearer {
+		if strings.ContainsAny(secret, " \t\r\n\x00") {
+			return "", ErrInvalidClaudeCodeBearerCredential
+		}
+		return "Bearer " + secret, nil
+	}
+	if strings.EqualFold(secret, "Bearer") {
+		return "", ErrInvalidClaudeCodeBearerCredential
+	}
+	return secret, nil
 }
 
 // HasExecutorCredential reports whether the user has their own key for a CLI.
@@ -194,6 +259,10 @@ func PublicUser(u User) User {
 	u.CodexAPIKeyConfigured = strings.TrimSpace(u.CodexAPIKey) != ""
 	u.CodexAPIKey = ""
 	u.ClaudeCodeAPIKeyConfigured = strings.TrimSpace(u.ClaudeCodeAPIKey) != ""
+	u.ClaudeCodeAuthMode = ""
+	if u.ClaudeCodeAPIKeyConfigured {
+		_, u.ClaudeCodeAuthMode = SplitClaudeCodeCredential(u.ClaudeCodeAPIKey)
+	}
 	u.ClaudeCodeAPIKey = ""
 	u.GitTokenOAuth = strings.TrimSpace(u.GongfengRefreshToken) != ""
 	u.GitToken = ""
@@ -224,6 +293,7 @@ func PublicUser(u User) User {
 type CLIModel struct {
 	ID            string            `json:"id"`
 	Name          string            `json:"name,omitempty"`
+	ContextWindow int64             `json:"contextWindow,omitempty"`
 	Efforts       map[string]string `json:"efforts,omitempty"`
 	DefaultEffort string            `json:"defaultEffort,omitempty"`
 	// ReasoningEfforts is the user's override. An empty list permits only the native default.
@@ -231,6 +301,8 @@ type CLIModel struct {
 	// DiscoveredReasoningEfforts is supplied by model discovery and used in automatic mode.
 	DiscoveredReasoningEfforts *[]string `json:"discoveredReasoningEfforts,omitempty"`
 }
+
+const MaxConfiguredContextWindow = 100_000_000
 
 // AgentCLICredential is the personal configuration of one agent CLI. An
 // empty BaseURL means the CLI's official endpoint; Protocol is the wire
@@ -287,16 +359,18 @@ func PublicUsers(items []User) []User {
 }
 
 // APIToken is a user-owned credential for REST API and MCP access.
-// TokenHash is persisted but never serialized; the plaintext token is shown
-// only once when it is created.
+// TokenHash and SealedToken are persisted for verification and owner-only
+// retrieval, and are never serialized in JSON responses.
 type APIToken struct {
-	ID         string     `json:"id"`
-	UserID     int64      `json:"userId"`
-	Name       string     `json:"name"`
-	Prefix     string     `json:"prefix"`
-	TokenHash  string     `json:"-"`
-	LastUsedAt *time.Time `json:"lastUsedAt,omitempty"`
-	ExpiresAt  *time.Time `json:"expiresAt,omitempty"`
-	CreatedAt  time.Time  `json:"createdAt"`
-	RevokedAt  *time.Time `json:"revokedAt,omitempty"`
+	ID          string     `json:"id"`
+	UserID      int64      `json:"userId"`
+	Name        string     `json:"name"`
+	Prefix      string     `json:"prefix"`
+	TokenHash   string     `json:"-"`
+	SealedToken string     `json:"-"`
+	Retrievable bool       `json:"retrievable,omitempty"`
+	LastUsedAt  *time.Time `json:"lastUsedAt,omitempty"`
+	ExpiresAt   *time.Time `json:"expiresAt,omitempty"`
+	CreatedAt   time.Time  `json:"createdAt"`
+	RevokedAt   *time.Time `json:"revokedAt,omitempty"`
 }

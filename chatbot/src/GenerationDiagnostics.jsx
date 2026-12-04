@@ -34,7 +34,7 @@ const toolSources = {
   cli: "CLI 协议",
 };
 const time = (value) =>
-  value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "—";
+  value ? new Date(value).toLocaleString(document.documentElement.lang || undefined, { hour12: false }) : "—";
 
 async function copyText(text) {
   if (navigator.clipboard?.writeText)
@@ -297,10 +297,12 @@ export default function GenerationDiagnostics({
                 </p>
                 {proc ? (
                   <p className="diagnostic-attempt-meta">
-                    进程：{processStates[proc.state] || proc.state}
+                    {attempt.status === "completed" && proc.state === "not_started"
+                      ? "未记录进程启动信息"
+                      : `进程：${processStates[proc.state] || proc.state}`}
                     {proc.pid ? ` · PID ${proc.pid}` : ""}
                     {proc.signal ? ` · 信号 ${proc.signal}` : ""}
-                    {` · 输出 ${proc.stdoutLines || 0}/${proc.stderrLines || 0} 行`}
+                    {proc.state !== "not_started" ? ` · 输出 ${proc.stdoutLines || 0}/${proc.stderrLines || 0} 行` : ""}
                     {lastOut ? ` · 最近输出 ${time(lastOut)}` : ""}
                   </p>
                 ) : null}

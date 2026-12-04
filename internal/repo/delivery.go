@@ -1160,6 +1160,8 @@ func (r *DeliveryRepo) buildDeliveries(filter domain.AnalyticsFilter, now time.T
 		run := acc.latestRun
 		acc.item.RunID = run.ID
 		acc.item.RunStatus = run.Status
+		acc.item.AwaitingApproval = analyticsWaitsForApproval(run)
+		acc.item.Paused = run.Status == "waiting" && run.PauseRequested
 		acc.item.SOPSucceeded = !run.IsWorkspace() && run.Status == "succeeded"
 		acc.item.DirectDelivery = run.IsWorkspace()
 		acc.item.WorkflowID = run.WorkflowID

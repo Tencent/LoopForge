@@ -6,12 +6,16 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
 )
@@ -33,9 +37,9 @@ func TestProbeCLIModelsUsesOfficialEndpointWithoutBaseURL(t *testing.T) {
 	} {
 		t.Run(check.engine, func(t *testing.T) {
 			called := false
-			assistantEngineDiscover = func(_ context.Context, anthropic bool, key, endpoint string) ([]assistantDiscoveredModel, error) {
+			assistantEngineDiscover = func(_ context.Context, engine string, anthropic bool, key, endpoint string) ([]assistantDiscoveredModel, error) {
 				called = true
-				if anthropic != check.anthropic || endpoint != check.url || key != "fixture-key" {
+				if engine != check.engine || anthropic != check.anthropic || endpoint != check.url || key != "fixture-key" {
 					t.Fatalf("unexpected probe: Anthropic=%v endpoint=%s", anthropic, endpoint)
 				}
 				return []assistantDiscoveredModel{{ID: "official-model"}}, nil
@@ -49,6 +53,57 @@ func TestProbeCLIModelsUsesOfficialEndpointWithoutBaseURL(t *testing.T) {
 				t.Fatalf("result %d %s", w.Code, w.Body.String())
 			}
 		})
+	}
+}
+
+func TestClaudeCodeCredentialModeDiscoversModels(t *testing.T) {
+	h, owner := workbenchFixture(t)
+	var requests atomic.Int32
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.URL.Path != "/anthropic/v1/models" || r.Header.Get("anthropic-version") == "" {
+			t.Error("gateway did not receive an Anthropic model discovery request")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		switch {
+		case r.Header.Get("Authorization") == "Bearer fixture-gateway-token" && r.Header.Get("X-Api-Key") == "":
+			_, _ = io.WriteString(w, `{"data":[{"id":"bearer-model"}]}`)
+		case r.Header.Get("X-Api-Key") == "fixture-gateway-token" && r.Header.Get("Authorization") == "":
+			_, _ = io.WriteString(w, `{"data":[{"id":"api-key-model"}]}`)
+		default:
+			t.Error("gateway received unexpected credential headers")
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	defer gateway.Close()
+	baseURL := gateway.URL + "/anthropic"
+	user, err := h.repo.UpdateUserCredentials(owner.ID, repo.UserCredentialUpdate{
+		ClaudeCodeAPIKey: "Bearer fixture-gateway-token", ClaudeCodeBaseURL: &baseURL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { invalidateAssistantEngineDiscoveryCache(user) })
+	for _, tc := range []struct{ request, model string }{
+		{`{"engine":"claude-code"}`, `"id":"bearer-model"`},
+		{`{"engine":"claude-code","claudeCodeAuthMode":"api-key"}`, `"id":"api-key-model"`},
+		{`{"engine":"claude-code","claudeCodeAuthMode":"bearer","apiKey":"fixture-gateway-token"}`, `"id":"bearer-model"`},
+	} {
+		c, response := workbenchContext(owner, http.MethodPost, "/", bytes.NewBufferString(tc.request))
+		c.Params = gin.Params{{Key: "id", Value: strconv.FormatInt(owner.ID, 10)}}
+		(&usersHandlers{deps: h.deps}).probeCLIModels(c)
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), tc.model) {
+			t.Fatalf("probe did not discover %s: %d %s", tc.model, response.Code, response.Body.String())
+		}
+	}
+	stored, _ := h.repo.User(owner.ID)
+	if stored.ClaudeCodeAPIKey != user.ClaudeCodeAPIKey {
+		t.Fatal("a credential probe changed the saved token")
+	}
+	models, _ := assistantDiscoveredModelsFor(t.Context(), stored, assistantEngineClaude)
+	if len(models) != 1 || models[0].ID != "bearer-model" || requests.Load() != 4 {
+		t.Fatal("composer discovery did not use the saved token exactly once")
 	}
 }
 
@@ -70,6 +125,41 @@ func TestProbeCodeBuddyIOAModelsReportsMissingCLI(t *testing.T) {
 	(&usersHandlers{deps: h.deps}).probeCLIModels(c)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "没有安装") {
 		t.Fatalf("missing CodeBuddy CLI: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestProbeOfficialCodeBuddyConnectionUsesSelectedSite(t *testing.T) {
+	h, owner := workbenchFixture(t)
+	bin := filepath.Join(t.TempDir(), "codebuddy")
+	const fixture = `#!/bin/sh
+if [ "$CODEBUDDY_API_KEY" != "ck_fixture" ]; then exit 3; fi
+case "$CODEBUDDY_INTERNET_ENVIRONMENT" in
+  internal) printf '%s\n' '{"type":"result","is_error":true,"result":"401 Unauthorized"}' ;;
+  ioa) printf '%s\n' '{"type":"result","is_error":true,"result":"403 Forbidden"}' ;;
+  '') printf '%s\n' '{"type":"result","result":"OK"}' ;;
+esac
+`
+	if err := os.WriteFile(bin, []byte(fixture), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTFLOW_CODEBUDDY_BIN", bin)
+	for _, test := range []struct{ environment, message string }{
+		{"internal", "国内站鉴权失败（HTTP 401）"}, {"ioa", "iOA拒绝访问"}, {"", ""},
+	} {
+		body := bytes.NewBufferString(`{"engine":"codebuddy","apiKey":"ck_fixture","baseUrl":"","environment":"` + test.environment + `","connectOnly":true}`)
+		c, response := workbenchContext(owner, http.MethodPost, "/", body)
+		c.Params = gin.Params{{Key: "id", Value: strconv.FormatInt(owner.ID, 10)}}
+		(&usersHandlers{deps: h.deps}).probeCLIModels(c)
+		if response.Code != http.StatusOK || strings.Contains(response.Body.String(), "ck_fixture") {
+			t.Fatalf("invalid probe result: %d %s", response.Code, response.Body.String())
+		}
+		if test.message == "" {
+			if !strings.Contains(response.Body.String(), `"connected":true`) {
+				t.Fatalf("expected connection on International: %s", response.Body.String())
+			}
+		} else if !strings.Contains(response.Body.String(), test.message) || !strings.Contains(response.Body.String(), "credential_rejected") {
+			t.Fatalf("wrong-site rejection did not surface its scope: %s", response.Body.String())
+		}
 	}
 }
 

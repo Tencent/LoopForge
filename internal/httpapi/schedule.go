@@ -9,8 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/cronexpr"
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"agentflow/internal/schedule"
 
@@ -21,6 +23,27 @@ type scheduleHandlers struct {
 	*deps
 	notifications *notificationHandlers
 	assistant     *assistantHandlers
+}
+
+// previewScheduleCron uses the same parser and clock as the scheduler.
+func (h *scheduleHandlers) previewScheduleCron(c *gin.Context) {
+	expression := strings.TrimSpace(c.Query("cron"))
+	pattern, err := cronexpr.Parse(expression)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	next := make([]time.Time, 0, 3)
+	anchor := time.Now()
+	for range 3 {
+		at, err := pattern.Next(anchor)
+		if err != nil {
+			break
+		}
+		next = append(next, at)
+		anchor = at
+	}
+	c.JSON(http.StatusOK, gin.H{"timezone": cronexpr.Location.String(), "next": next})
 }
 
 // 路由: g.GET("/api/schedule-jobs", h.scheduleJobs)
@@ -37,6 +60,7 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 			return
 		}
 		existingJob, _ := h.repo.ScheduleJob(job.ID)
+		job.Language = string(locale.Request(c.Request))
 		if job.ProjectID == "" {
 			job.ProjectID = "platform"
 		}
@@ -56,7 +80,7 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 			return
 		}
 		if !job.SkipDispatch && strings.TrimSpace(job.Name) == "" {
-			job.Name = "触发配置"
+			job.Name = locale.Request(c.Request).Text("触发配置", "LOOP trigger")
 		}
 		if strings.TrimSpace(job.Name) == "" {
 			c.JSON(400, map[string]string{"error": "name is required"})
@@ -416,7 +440,7 @@ func (h *scheduleHandlers) scheduleJobEnabled(c *gin.Context) {
 		respond(c, err)
 		return
 	}
-	c.JSON(200, saved)
+	c.JSON(200, withScheduleNextRun(saved))
 }
 
 // scheduleJobRun starts a scheduled job on the server and returns 202 with
@@ -455,7 +479,7 @@ func (h *scheduleHandlers) dispatchScheduled(job domain.ScheduleJob, issue domai
 // dispatchScheduledRun is dispatchScheduled reporting the started run ID for
 // the execution record.
 func (h *scheduleHandlers) dispatchScheduledRun(job domain.ScheduleJob, issue domain.Issue, triggerOrigin string) (string, error) {
-	task, err := dispatchIssue(h.deps, dispatchRequest{IssueID: issue.ID, WorkflowID: job.ResolveWorkflow(issue), ScheduleJobID: job.ID, TriggerOrigin: triggerOrigin})
+	task, err := dispatchIssue(h.deps, dispatchRequest{IssueID: issue.ID, WorkflowID: job.ResolveWorkflow(issue), ScheduleJobID: job.ID, TriggerOrigin: triggerOrigin, Language: job.Language})
 	return task.RunID, err
 }
 
@@ -734,4 +758,13 @@ func (h *scheduleHandlers) cancelStaleAlignRuns(repoID string) {
 			_ = h.engine.Cancel(run.ID)
 		}
 	}
+}
+
+// withScheduleNextRun fills the computed nextRunAt shown as 下次执行 in the UI.
+func withScheduleNextRun(job domain.ScheduleJob) domain.ScheduleJob {
+	job.NextRunAt = nil
+	if next, ok := schedule.NextRunAt(job); ok && !next.IsZero() {
+		job.NextRunAt = &next
+	}
+	return job
 }

@@ -12,6 +12,7 @@ import {
   confirmationCaption,
 } from "./api";
 import { reviewedOperation, operationError } from "./operations.js";
+import { displayProjectName } from "./display-copy.js";
 import { credentialHint, credentialFieldConfigured } from "./credentials.js";
 import { cliFailureSettles, isCLIInstallNotice } from "./cli-install.jsx";
 import { useExecutionMachines } from "./useExecutionMachines.js";
@@ -900,6 +901,12 @@ export function useChat() {
     personalMachineId, agyAccountKey, catalogToLoad, codeBuddy, executorModels, canEnterCustomModel,
     sponsored, activeModelEntry, activeModel, activeEffort,
   } = composerModel;
+  let modelCredentialSource = "";
+  if (sponsored) modelCredentialSource = "平台共享模型";
+  else if (usesRunnerLogin(runner, executor)) modelCredentialSource = "执行机器本机登录";
+  else if (executor && personalEngineConfigured(user, executor)) {
+    modelCredentialSource = codeBuddy ? "个人 API Key" : "个人凭据";
+  }
   const loadProviderCatalog = useCallback((key, executor, runnerId) => {
     const existing = catalogRequests.current.get(key);
     if (existing) return existing;
@@ -1378,7 +1385,8 @@ export function useChat() {
       });
       if (currentId.current === s.id) {
         setSession((old) => old?.id === s.id ? { ...old, executionTargetLocked: true,
-          executionTarget: g.executionTarget || executionTarget } : old);
+          executionTarget: g.executionTarget || executionTarget,
+          issueUnavailable: g.issueUnavailable ?? old.issueUnavailable } : old);
         setGeneration(g);
         setGenerationKnown(s.id);
       }
@@ -1502,6 +1510,9 @@ export function useChat() {
         approvalUserId: user?.id,
       });
       if (currentId.current === stored.id) {
+        setSession((old) => old?.id === stored.id ? {
+          ...old, issueUnavailable: g.issueUnavailable ?? old.issueUnavailable,
+        } : old);
         setGeneration(g);
         setGenerationKnown(stored.id);
       }
@@ -1785,6 +1796,10 @@ export function useChat() {
         ? { ...current, messages } : current;
     });
   }, [refreshCredentials]);
+  const visibleProjects = useMemo(() => projects.map((project) => {
+    const name = displayProjectName(project.id, project.name);
+    return name === project.name ? project : { ...project, name };
+  }), [projects]);
   return {
     user,
     loadActivity,
@@ -1793,7 +1808,7 @@ export function useChat() {
     users,
     issueId: session?.issueId || (!activeId ? draftIssueId : ""),
     linkIssue,
-    projects,
+    projects: visibleProjects,
     sandboxes,
     sandboxProfileId: activeId ? session?.sandboxProfileId || "" : sandboxProfileId,
     sandboxLocked: !!session?.runId,
@@ -1812,6 +1827,7 @@ export function useChat() {
       if(currentId.current===id){sessionRef.current=saved;setSession(saved)}
     },
     models: executorModels,
+    modelCredentialSource,
     canEnterCustomModel,
     executor,
     executors: user ? availableExecutors : [],

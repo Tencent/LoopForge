@@ -132,6 +132,7 @@ function Step({ step, live, interrupted, waitingItems = [] }) {
             {target ? (
               <span
                 className={`execution-step-target ${["read", "edit"].includes(face.kind) ? "is-file" : ""}`}
+                data-i18n-skip=""
                 title={step.detail || target}
                 aria-live={pending && step.tool === "workspace_docker_build" ? "polite" : undefined}
               >
@@ -168,11 +169,11 @@ function Step({ step, live, interrupted, waitingItems = [] }) {
                   {step.tool ? (
                     <div className="execution-tool-name">{step.tool}</div>
                   ) : null}
-                  <pre className="execution-detail">
+                  <pre className="execution-detail" data-i18n-skip={step.detail || step.text ? "" : undefined}>
                     {step.detail || step.text || "未返回更多详情"}
                   </pre>
                   {step.output ? (
-                    <pre className="execution-detail execution-output">
+                    <pre className="execution-detail execution-output" data-i18n-skip="">
                       {step.output}
                     </pre>
                   ) : null}
@@ -380,6 +381,7 @@ export function ReplyTimeline({
   finishedAt,
   live = false,
   interrupted = false,
+  outcome = "",
   knowledgeReads = null,
   knowledgeSummary = null,
   citationsEnabled = false,
@@ -395,6 +397,7 @@ export function ReplyTimeline({
         finishedAt={finishedAt}
         live={live}
         interrupted={interrupted}
+        outcome={outcome}
         approvals={approvals}
         deferredActivity={deferredActivity}
         narration={traceBlocks(steps, { live })}
@@ -421,10 +424,12 @@ export default function ActivityTrace({
   finishedAt,
   live = false,
   interrupted = false,
+  outcome = "",
   approvals = [],
   narration = null,
   citationProps = null,
 }) {
+  const english = document.documentElement.dataset.lang === "en";
   const [expanded, setExpanded] = useState(false);
   const [now, setNow] = useState(Date.now);
   // Fold the trace once its turn finishes (a LOOP node keeps this instance).
@@ -452,11 +457,16 @@ export default function ActivityTrace({
     // waited on instead of claiming the model is still working.
     const waiting = approvals.length;
     const { badges, unmatched } = matchApprovalSteps(steps, approvals);
-    const waitingTitle = waiting
+    const waitingTitle = english
+      ? waiting
+        ? `Awaiting approval${waiting > 1 ? ` · ${waiting} actions` : ""}${elapsed ? ` · Elapsed${elapsed}` : ""}`
+        : `Processing${elapsed}`
+      : waiting
       ? `待审批${waiting > 1 ? ` · ${waiting} 项` : ""}${elapsed ? ` · 已用${elapsed}` : ""}`
       : `正在处理${elapsed}`;
-    const waitingLine = waiting
-      ? `待审批：${approvals[0].summary || "外部写入"}${waiting > 1 ? ` 等 ${waiting} 项` : ""}`
+    const waitingLine = waiting && english
+      ? `Awaiting approval: ${approvals[0].summary || "External write"}${waiting > 1 ? ` and ${waiting - 1} more` : ""}`
+      : waiting ? `待审批：${approvals[0].summary || "外部写入"}${waiting > 1 ? ` 等 ${waiting} 项` : ""}`
       : "";
     return (
       <div className="reply-timing execution-trace is-live">
@@ -511,6 +521,29 @@ export default function ActivityTrace({
       </div>
     );
   }
+  const outcomeLabel = {
+    completed: "回复已完成",
+    failed: "回复失败",
+    cancelled: "回复已停止",
+    interrupted: "回复未完成",
+    unfinished: "回复未完成",
+  }[outcome];
+  const total = (
+    <span className="execution-total">
+      {outcomeLabel ? <strong data-outcome={outcome}>{outcomeLabel}</strong> : null}
+      {outcomeLabel && elapsed ? " · " : ""}
+      {elapsed ? (english ? `Processed in ${elapsed}` : `已处理${elapsed}`) : ""}
+    </span>
+  );
+  if (!deferredActivity && !blocks.length) return (
+    <div className="reply-timing execution-trace">
+      <span className="execution-summary-row">
+        {total}
+        <span className="execution-empty">未保存执行过程</span>
+      </span>
+      {divider}
+    </div>
+  );
   return (
     <details
       className="reply-timing execution-trace"
@@ -521,14 +554,14 @@ export default function ActivityTrace({
     >
       <summary>
         <span className="execution-summary-row">
-          <span className="execution-total">已处理{elapsed}</span>
+          {total}
           <ChevronRight className="execution-chevron" size={14} />
         </span>
         {divider}
       </summary>
       {expanded ? (
         <div className="execution-body" aria-label="执行过程">
-          {deferredActivity ? <DeferredActivity {...deferredActivity} /> : blocks.length ? (
+          {deferredActivity ? <DeferredActivity {...deferredActivity} /> : (
             <Narration
               blocks={blocks}
               live={false}
@@ -536,8 +569,6 @@ export default function ActivityTrace({
               expandAll
               citationProps={citationProps}
             />
-          ) : (
-            <p className="execution-empty">这条历史回复未保存执行过程。</p>
           )}
         </div>
       ) : null}

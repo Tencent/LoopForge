@@ -167,8 +167,11 @@ func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExp
 		return err
 	}
 	n := r.Nodes[nodeID]
-	if n == nil || n.Status != "waiting_approval" {
+	if !r.AcceptsApproval() || n == nil || n.Status != "waiting_approval" {
 		return fmt.Errorf("node is not waiting for approval")
+	}
+	if n.RecoveryKind() != "" || n.AwaitingRetryDecision() {
+		return fmt.Errorf("节点执行失败，请先恢复执行")
 	}
 	wf := workflowForRun(e.repo, r)
 	var routeDecision *domain.RouteDecision
@@ -286,8 +289,8 @@ func (e *Engine) pass(runID, nodeID, humanContext string, expected ...NodeExpect
 	}
 	n.Status = "succeeded"
 	n.FinishedAt = time.Now().UTC()
-	n.Activity = "人工通过，未重新执行"
-	note := recordHumanContext(&r, nodeID, "人工通过该节点，继续下游", humanContext)
+	n.Activity = "人工跳过脚本，继续下游"
+	note := recordHumanContext(&r, nodeID, "人工跳过脚本，继续下游", humanContext)
 	decisionReason := "after the node failed"
 	if pausedScript {
 		decisionReason = "while the run was paused mid-execution"
@@ -297,8 +300,8 @@ func (e *Engine) pass(runID, nodeID, humanContext string, expected ...NodeExpect
 		decision += "\n" + note + "\n"
 	}
 	appendArtifact(&r, nodeID, n.Attempt, "decision", "decision.md", "text/markdown", []byte(decision))
-	e.event(&r, nodeID, "node.passed", "人工通过该节点，继续下游")
-	appendControlTelemetry(&r, nodeID, "node.passed", "人工通过该节点，继续下游")
+	e.event(&r, nodeID, "node.passed", "人工跳过脚本，继续下游")
+	appendControlTelemetry(&r, nodeID, "node.passed", "人工跳过脚本，继续下游")
 	r.CancelRequested = false
 	r.PauseRequested = false
 	r.Status = "running"

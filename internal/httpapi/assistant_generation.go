@@ -4,6 +4,7 @@ import (
 	"agentflow/internal/auth"
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/locale"
 	"agentflow/internal/runtime"
 
 	"bytes"
@@ -234,7 +235,10 @@ func (h *assistantHandlers) startGeneration(c *gin.Context) {
 		defer done()
 		h.executeGeneration(parent, req, g, current)
 	}()
-	c.JSON(http.StatusAccepted, gin.H{"id": g.ID, "sessionId": g.SessionID, "status": g.Status, "executionTarget": req.ExecutionTarget})
+	c.JSON(http.StatusAccepted, gin.H{
+		"id": g.ID, "sessionId": g.SessionID, "status": g.Status,
+		"executionTarget": req.ExecutionTarget, "issueUnavailable": req.issueUnavailable,
+	})
 }
 func (h *assistantHandlers) generation(c *gin.Context) {
 	user, ok := h.requestUser(c.Request, true)
@@ -300,6 +304,9 @@ func (h *assistantHandlers) generation(c *gin.Context) {
 	}
 	g.Events = events
 	c.Header("Cache-Control", "no-store")
+	if lang := locale.Request(c.Request); lang == locale.English {
+		g = assistantGenerationInEnglish(g)
+	}
 	c.JSON(200, g)
 }
 
@@ -318,6 +325,21 @@ func (w *generationHTTPWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 func (w *generationHTTPWriter) Flush() {}
+
+func assistantGenerationInEnglish(g domain.AssistantGeneration) domain.AssistantGeneration {
+	if g.Failure != nil {
+		failure := localizeAssistantFailure(locale.English, *g.Failure)
+		g.Failure = &failure
+		g.Error = failure.Message
+	} else if locale.ContainsHan(g.Error) {
+		if g.Status == "cancelled" {
+			g.Error = "The reply was stopped."
+		} else {
+			g.Error = englishErrorMessage(g.Error, http.StatusBadRequest)
+		}
+	}
+	return g
+}
 
 func (h *assistantHandlers) executeGeneration(parent context.Context, req assistantRequest, g domain.AssistantGeneration, actor *auth.User) {
 	ctx, cancel := context.WithCancel(parent)
@@ -404,7 +426,8 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 			if recover() != nil {
 				rec.diagnostics.terminate("SERVER_PANIC", "服务端处理生成时发生未捕获异常", diagUser)
 				failure := &domain.AssistantFailure{Code: "INTERNAL_ERROR", Phase: "server", Message: "生成异常中断，请重试", Suggestion: "请携带诊断编号联系管理员排查服务端日志。"}
-				sink("error", gin.H{"error": failure.Message, "failure": failure})
+				localized := localizeAssistantFailure(locale.FromContext(ctx), *failure)
+				sink("error", gin.H{"error": localized.Message, "failure": &localized})
 			}
 		}()
 		body, _ := json.Marshal(req)
@@ -428,7 +451,7 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 	workspaceWarning := ""
 	if req.workspaceToken != "" {
 		if result, err := h.engine.EndConversationWorkspaceUseAsync(ctx, req.RunID, req.workspaceToken); err != nil {
-			workspaceWarning = "工作区保存未完成，暂缓回收：" + err.Error()
+			workspaceWarning = locale.FromContext(ctx).Text("工作区保存未完成，暂缓回收：", "Workspace snapshot pending; reclamation is deferred: ") + err.Error()
 		} else {
 			trackAssistantWorkspaceSave(req.RunID, result)
 		}
@@ -472,6 +495,9 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 	}
 	if g.Status == "failed" && g.Failure == nil {
 		g.Failure = rec.diagnostics.failureForMessage(g.Error)
+	}
+	if locale.FromContext(ctx) == locale.English {
+		g = assistantGenerationInEnglish(g)
 	}
 	steer, finishErr := h.repo.CloseAssistantGenerationSteering(g.UserID, g.SessionID, g.ID)
 	if finishErr != nil {

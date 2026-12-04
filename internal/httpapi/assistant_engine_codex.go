@@ -44,6 +44,7 @@ func prepareAssistantCodexInvocation(o assistantEngineInvocationOpts) (assistant
 	if effort := strings.TrimSpace(o.Effort); effort != "" {
 		argv = append(argv, "-c", "model_reasoning_effort="+strconv.Quote(effort))
 	}
+	argv = runtime.WithCodexContextWindow(argv, runtime.CodexModelContextWindow(o.User.Models, o.Model))
 	// BindCodex inserts its provider overrides before the last argument.
 	argv = append(argv, "--stdio")
 	stdin, input, err := os.Pipe()

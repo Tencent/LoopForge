@@ -18,7 +18,7 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" "$AGENTFLOW_URL/api/projects"
 
 ### `POST|PUT /api/projects`
 
-两种方法语义相同，按 `id` 新建或整体更新。请求是 `Project`，附加可选清除开关：
+两种方法语义相同，默认按 `id` 新建或整体更新。提交 `createOnly: true` 时只创建。标识已存在时返回 `409` 和 `code: "project_id_conflict"`，原项目保留。请求是 `Project`，可附加清除开关。
 
 ```json
 {
@@ -205,8 +205,10 @@ curl -N -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" \
 启动绑定的 LOOP。请求体可省略；可选：
 
 ```json
-{"rerun":false}
+{"rerun":false,"workflowId":"generic-backend-delivery","clarification":"问：限流按用户还是按 IP？\n答：按用户，每分钟 10 次"}
 ```
+
+`clarification` 是在对话里和用户确认的澄清结论与逐条答复（最多 16384 字节，超出返回 `400`）。需求只保存澄清结论，不保存对话里的答复，所以只有传进来的内容才会冻结进运行输入，排在已保存的澄清结论之后。这时运行的 `executionContext.clarificationInput` 为 `{"status":"included","source":"conversation"}`。
 
 成功 `201` 返回 `Task`，含 `id`、`issueId`、`workflowId`、`runId`、`status`、`dispatchMode`、`triggerOrigin` 和冻结的 `repository`。
 

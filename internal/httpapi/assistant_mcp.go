@@ -186,6 +186,12 @@ func (h *assistantHandlers) callAssistantPlatform(ctx context.Context, user doma
 			input.Query = map[string]string{}
 		}
 		input.Query["projectId"] = projectID
+		switch op.Name {
+		case "skills_list", "workflows_list":
+			if _, specified := input.Query["includeShared"]; !specified {
+				input.Query["includeShared"] = "true"
+			}
+		}
 	}
 	if op.Name == "issues_list" {
 		if input.Query == nil {
@@ -216,7 +222,7 @@ func (h *assistantHandlers) callAssistantPlatform(ctx context.Context, user doma
 	// Conversations legitimately belong to a project other than the current one;
 	// the handler already scopes them by owner / shared run / membership.
 	if !assistantSessionReadOperation(op.Name) && !scheduledAssetRead(ctx, projectID, op.Name, input.Path["id"]) {
-		if err := assistantRejectForeignProject(projectID, result.Body); err != nil {
+		if err := assistantRejectForeignProject(projectID, result.Body, op.Name == "workflows_get"); err != nil {
 			return "", err
 		}
 	}
@@ -311,7 +317,7 @@ func assistantToolInput(call assistantMCPCall) mcpserver.ToolInput {
 	return input
 }
 
-func assistantRejectForeignProject(projectID string, body []byte) error {
+func assistantRejectForeignProject(projectID string, body []byte, allowSharedWorkflow bool) error {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" || len(body) == 0 {
 		return nil
@@ -322,6 +328,10 @@ func assistantRejectForeignProject(projectID string, body []byte) error {
 	}
 	value, ok := payload.(map[string]any)
 	if !ok {
+		return nil
+	}
+	if shared, _ := value["shared"].(bool); allowSharedWorkflow && shared {
+		// workflows_get already authorizes the current catalog definition.
 		return nil
 	}
 	if issue, ok := value["issue"].(map[string]any); ok {
@@ -433,7 +443,8 @@ func bindAssistantMCP(st *repo.Store, server domain.MCPServerDefinition, user do
 }
 
 func redactAssistantSecrets(text string, user domain.User) string {
-	for _, secret := range []string{user.CodeBuddyAPIKey, user.CodexAPIKey, user.ClaudeCodeAPIKey, user.GitToken} {
+	claudeSecret, _ := domain.SplitClaudeCodeCredential(user.ClaudeCodeAPIKey)
+	for _, secret := range []string{user.CodeBuddyAPIKey, user.CodexAPIKey, claudeSecret, user.GitToken} {
 		secret = strings.TrimSpace(secret)
 		if secret != "" {
 			text = strings.ReplaceAll(text, secret, "[redacted]")

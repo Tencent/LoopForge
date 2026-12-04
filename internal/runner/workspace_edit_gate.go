@@ -22,10 +22,8 @@ func (d *Daemon) workspaceGate(key string) *sync.RWMutex {
 
 // requestGateKey resolves the same owner runnerWorkspaceRoot resolves.
 func requestGateKey(request domain.RunnerWorkspaceRequest) string {
-	if request.WorkspaceLayout == domain.RunnerWorkspaceLayoutShared {
-		if owner := strings.TrimSpace(request.WorkspaceRunID); owner != "" {
-			return owner
-		}
+	if request.WorkspaceLayout == domain.RunnerWorkspaceLayoutShared && request.WorkspaceRunID != "" {
+		return strings.TrimSpace(request.WorkspaceRunID)
 	}
 	return strings.TrimSpace(request.RunID)
 }
@@ -38,15 +36,16 @@ func (d *Daemon) requestGate(request domain.RunnerWorkspaceRequest) *sync.RWMute
 // runs/<owner>/workspace for the shared layout, runs/<run>/<node> for legacy
 // per-node workspaces. Both resolve to the run directory a request fences.
 func (d *Daemon) taskGateKey(task domain.RunnerTask) string {
-	if root, err := filepath.Abs(d.cfg.DefaultWorkspaceRoot); err == nil {
-		if workspace, err := filepath.Abs(d.taskWorkspace(task)); err == nil {
-			if rel, err := filepath.Rel(root, workspace); err == nil {
-				parts := strings.Split(filepath.ToSlash(rel), "/")
-				if len(parts) >= 2 && parts[0] == "runs" && parts[1] != "" && parts[1] != "." && parts[1] != ".." {
-					return parts[1]
-				}
+	workspace := strings.TrimSpace(task.Workspace)
+	if filepath.IsAbs(workspace) {
+		if root, err := filepath.Abs(d.cfg.DefaultWorkspaceRoot); err == nil {
+			if relative, err := filepath.Rel(root, workspace); err == nil {
+				workspace = relative
 			}
 		}
+	}
+	if owner := relativeWorkspaceOwner(workspace); owner != "" {
+		return owner
 	}
 	return task.RunID
 }

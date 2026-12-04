@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -736,6 +737,34 @@ func TestGenericTemplateRevisionRestoreIsAdminOnlyAndRewritesTemplate(t *testing
 	}
 	restored.Description = "edited after restore"
 	requestJSONAuthed[domain.WorkflowDefinition](t, h, admin, http.MethodPut, "/api/workflows", restored, http.StatusOK)
+}
+
+func TestPutGenericTemplateAgentRequiresExplicitModel(t *testing.T) {
+	t.Setenv("AGENTFLOW_PLATFORM_ADMINS", "example-admin")
+	t.Setenv("AGENTFLOW_SESSION_SECRET", "generic-admin-session-secret")
+	h, s := newGenericTemplateServer(t)
+	if err := s.PutUser(domain.User{LoginName: "example-admin", ChineseName: "Admin"}); err != nil {
+		t.Fatal(err)
+	}
+	admin, ok := s.UserByLoginName("example-admin")
+	if !ok {
+		t.Fatal("platform administrator was not saved")
+	}
+	path := "/api/workflows/" + repo.GenericBackendDeliveryWorkflowID + "/agents"
+	role := domain.AgentDefinition{ID: repo.GenericAgentReview, Name: "Review", ExecutorID: "opencode", Model: "example-model"}
+	saved := requestJSONAuthed[domain.AgentDefinition](t, h, admin, http.MethodPut, path, role, http.StatusOK)
+	if saved.Model != role.Model {
+		t.Fatalf("saved model = %q, want %q", saved.Model, role.Model)
+	}
+
+	invalid := saved
+	invalid.Model = ""
+	errBody := requestJSONAuthed[map[string]string](t, h, admin, http.MethodPut, path, invalid, http.StatusBadRequest)
+	if !strings.Contains(errBody["error"], "需要指定模型") {
+		t.Fatalf("missing model error = %q", errBody["error"])
+	}
+	// The invalid update must not advance the version or otherwise change the role.
+	requestJSONAuthed[domain.AgentDefinition](t, h, admin, http.MethodPut, path, saved, http.StatusOK)
 }
 
 func TestGenericTemplateAgentsAreNotTheCurrentProjectCatalog(t *testing.T) {

@@ -1,3 +1,5 @@
+export const isWorkflowDocument = (name) => /\.(?:md|markdown|txt|ya?ml|json)$/i.test(name || "");
+
 export const actionNames = {
   runs_start: "启动 LOOP",
   runs_approve: "批准节点",

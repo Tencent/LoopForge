@@ -149,8 +149,8 @@
     const searchBar = el('label', 'hui-select-search');
     const search = el('input');
     search.type = 'search';
-    search.placeholder = '搜索…';
-    search.setAttribute('aria-label', '搜索选项');
+    search.placeholder = lfT('搜索…', 'Search…');
+    search.setAttribute('aria-label', lfT('搜索选项', 'Search options'));
     searchBar.appendChild(icon('search'));
     searchBar.appendChild(search);
     const list = el('div', 'hui-select-options');
