@@ -59,10 +59,9 @@ const flowPalette=(()=>{
     if(catalogGeneric(state.workflow))return `${model} · 通用模板`;
     const projectId=state.workflow?.projectId||state.projectFilter||'';
     if(a.projectId===projectId){
-      // Several LOOPs in one project can each own a role with the same name.
-      return owners?.collision.has(normalizeRoleName(a.name))
-        ?`${model} · ${agentOwnerLabel(a,owners.referenced,null,true)}`
-        :`${model} · 本项目`;
+      // Several LOOPs in one project can each own a role with the same name; the
+      // owner leads so the narrow palette does not cut off what tells them apart.
+      return owners?.has(a.id)?`${owners.get(a.id)} · ${model}`:`${model} · 本项目`;
     }
     const owner=(state.data?.projects||[]).find(p=>p.id===a.projectId)?.name||a.projectId;
     return `${model} · 共享自 ${owner}`;
@@ -73,10 +72,10 @@ const flowPalette=(()=>{
     const host=document.getElementById('flowPaletteRoles');if(!host)return;
     const input=document.getElementById('flowPaletteQ'),raw=(input?.value||'').trim(),q=raw.toLowerCase();
     const available=workflowAgents();
-    const owners={collision:agentsNeedingOwnerLabel(available),referenced:agentReferenceWorkflows()};
+    const owners=agentOwnerLabels(available);
     const roles=available.map(a=>({id:a.id,name:a.name||a.id,desc:roleDesc(a,owners)})).filter(r=>matches(q,r.name,r.desc));
     const all=available.length;
-    host.innerHTML=roles.map(r=>`<div class="fd-pal-item" role="button" tabindex="0" draggable="true" data-add="agent" data-agent-id="${escapeHTML(r.id)}" data-tip="${escapeHTML(r.name)}"><span class="fd-tile" style="--tint:${roleTint(r.id)}">${escapeHTML(initial(r.name))}</span><div class="fd-pal-text"><b>${escapeHTML(r.name)}</b><small>${escapeHTML(r.desc)}</small></div><span class="fd-grip">${icon('grip',14)}</span></div>`).join('')
+    host.innerHTML=roles.map(r=>`<div class="fd-pal-item" role="button" tabindex="0" draggable="true" data-add="agent" data-agent-id="${escapeHTML(r.id)}" data-tip="${escapeHTML(owners.has(r.id)?`${r.name} · ${r.desc}`:r.name)}"><span class="fd-tile" style="--tint:${roleTint(r.id)}">${escapeHTML(initial(r.name))}</span><div class="fd-pal-text"><b>${escapeHTML(r.name)}</b><small>${escapeHTML(r.desc)}</small></div><span class="fd-grip">${icon('grip',14)}</span></div>`).join('')
       ||(!q&&!all?`<div class="fd-pal-none">${state.workflow?'这个项目还没有角色':'先选择一条 LOOP'}${state.workflow&&!catalogGeneric(state.workflow)?'<button type="button" class="fd-link" data-pal-agents>去角色定义</button>':''}</div>`:'');
     const count=document.getElementById('flowPaletteRoleCount');if(count)count.textContent=all?String(roles.length):'';
     let shown=roles.length;

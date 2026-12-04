@@ -7,10 +7,11 @@ function renderAgents(){
   const list=$('#agentList');if(!list)return;renderCatalogScopes();
   const query=($('#agentSearch')?.value||'').trim().toLowerCase(),agents=scopedAgents().filter(a=>!query||`${a.name} ${a.id} ${a.description} ${(a.rules||[]).join(' ')} ${(a.skills||[]).join(' ')}`.toLowerCase().includes(query));
   const used=new Map();(state.data.workflows||[]).forEach(w=>(w.nodes||[]).forEach(n=>{if(n.agentId)used.set(n.agentId,(used.get(n.agentId)||0)+1)}));
-  const referenced=agentReferenceWorkflows(),colliding=agentsNeedingOwnerLabel(agents);
+  const referenced=agentReferenceWorkflows(),ownerLabels=agentOwnerLabels(agents,referenced);
   const usageLine=(a,uses)=>{
     const owners=referenced.get(a.id)||[];
     if(!uses)return '';
+    if(ownerLabels.has(a.id))return `<em title="${escapeHTML(ownerLabels.get(a.id))}">${escapeHTML(ownerLabels.get(a.id))}</em>`;
     const names=owners.slice(0,2).map(w=>w.name||w.id);
     if(owners.length>2)names.push(`+${owners.length-2}`);
     return `<em title="${escapeHTML(owners.map(w=>w.name||w.id).join('、'))}">${escapeHTML(names.join('、'))}</em>`;
@@ -21,7 +22,7 @@ function renderAgents(){
   const firstRole=sharing?lfT('共享后的角色会显示在这里，可以复制到当前项目。','Shared roles appear here and can be copied into this project.'):lfT('先为角色写一项职责，例如审查代码，再选择执行器和模型。保存后，在 LOOP 设计器的 Agent 节点选用它，或在项目对话中用 @ 引用。','Give the role a responsibility such as reviewing code, then select its executor and model. Once saved, assign it to an Agent node in the LOOP designer or mention it with @ in a project chat.');
   closeAgentRowMenu();
   state.agentUsage=used;
-  const rows=agents.map(a=>{const exec=(state.data.executors||[]).find(x=>x.id===a.executorId);const model=a.model||exec?.model||exec?.name||'';const uses=used.get(a.id)||0;return`<div class="agent-row" role="button" tabindex="0" data-agent-id="${escapeHTML(a.id)}" title="${escapeHTML(`${a.id} · v${a.version||1}`)}"><div class="agent-row-who"><div><b>${escapeHTML(a.name)}</b>${agentRowTag(a)}${agentOwnerTag(a,colliding,referenced)}<small>${escapeHTML(a.description||'未填写职责')}</small></div></div><div class="agent-row-model${model?'':' none'}">${escapeHTML(model||'未选模型')}</div><div class="agent-row-config agent-col-config">${agentConfigSummary(a)}</div><div class="agent-row-uses agent-col-uses${uses?'':' zero'}">${uses?`${uses} 个节点${usageLine(a,uses)}`:'未使用'}</div><div class="agent-row-more"><button type="button" class="agent-more-btn" data-agent-more="${escapeHTML(a.id)}" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button></div></div>`}).join('');
+  const rows=agents.map(a=>{const exec=(state.data.executors||[]).find(x=>x.id===a.executorId);const model=a.model||exec?.model||exec?.name||'';const uses=used.get(a.id)||0;return`<div class="agent-row" role="button" tabindex="0" data-agent-id="${escapeHTML(a.id)}" title="${escapeHTML(`${a.id} · v${a.version||1}`)}"><div class="agent-row-who"><div><b>${escapeHTML(a.name)}</b>${agentRowTag(a)}${agentOwnerTag(a,ownerLabels,referenced)}<small>${escapeHTML(a.description||'未填写职责')}</small></div></div><div class="agent-row-model${model?'':' none'}">${escapeHTML(model||'未选模型')}</div><div class="agent-row-config agent-col-config">${agentConfigSummary(a)}</div><div class="agent-row-uses agent-col-uses${uses?'':' zero'}">${uses?`${uses} 个节点${usageLine(a,uses)}`:'未使用'}</div><div class="agent-row-more"><button type="button" class="agent-more-btn" data-agent-more="${escapeHTML(a.id)}" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button></div></div>`}).join('');
   const head='<div class="agent-row agent-row-head" aria-hidden="true"><div>角色</div><div>模型</div><div class="agent-col-config">配置</div><div class="agent-col-uses">引用</div><div></div></div>';
   const noMatch=query&&scopedAgents().length;
   const emptyAction=noMatch
@@ -48,13 +49,14 @@ function agentRowTag(a){
   if(catalogOwned(a.projectId))return a.shared?'<span class="agent-row-tag shared">已共享</span>':'';
   return `<span class="agent-row-tag">${!a.projectId?'平台':`来自 ${escapeHTML((state.data.projects||[]).find(p=>p.id===a.projectId)?.name||a.projectId)}`}</span>`;
 }
-// Only same-named roles need an owner label; the 引用 column already names the
-// LOOPs that use a role, so this badge is reserved for the unreferenced case.
-function agentOwnerTag(a,colliding,referenced){
-  if(!a||!colliding||!colliding.has(normalizeRoleName(a.name)))return '';
-  const owners=(referenced||agentReferenceWorkflows()).get(a.id)||[];
-  if(owners.length)return '';
-  return '<span class="agent-row-tag agent-owner-tag">未被 LOOP 引用</span>';
+// Only same-named roles need an owner label. The 引用 column already names the
+// LOOPs that use a role, so the badge is reserved for the unreferenced case; a
+// narrow list hides that column and shows the owner under the name instead.
+function agentOwnerTag(a,ownerLabels,referenced){
+  if(!a||!ownerLabels?.has(a.id))return '';
+  const label=escapeHTML(ownerLabels.get(a.id));
+  if(((referenced||agentReferenceWorkflows()).get(a.id)||[]).length)return `<span class="agent-row-owner" title="${label}">${label}</span>`;
+  return `<span class="agent-row-tag agent-owner-tag">${label}</span>`;
 }
 function agentConfigSummary(a){
   const parts=[];
