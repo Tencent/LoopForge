@@ -964,6 +964,8 @@ Object.assign(window.LF_I18N_EN,{
   "定时任务信息": "Scheduled task details",
   "正在调用模型…": "Calling the model…",
   "在模型服务商控制台创建 API Key": "Create an API Key in your model provider's console",
+  "从模型服务商获取 API Key 或 Bearer Token": "Get an API key or bearer token from your model provider",
+  "选择服务要求的认证方式，填入凭证和对应的 Base URL": "Select the required authentication method and enter the credential and its Base URL",
   "粘贴 Key，按需填写 Base URL 并选择协议；保存后可在模型目录里挑选 AI 对话的模型": "Paste the key. Set the Base URL and API protocol if needed. After saving, choose a chat model in the model catalog.",
   "粘贴 Key，按需填写 Base URL；保存后可在模型目录里挑选 AI 对话的模型": "Paste the key and set the Base URL if needed. After saving, choose a chat model in the model catalog.",
   "使用官方地址时，选择 CodeBuddy 账号所在的网络环境": "When using the official address, select the CodeBuddy site where your account is registered",
