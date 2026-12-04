@@ -675,6 +675,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.POST("/api/sync/create", api.syncAPI.syncCreate)
 	g.GET("/api/shared-schedule-tasks", api.schedule.sharedScheduleTasks)
 	g.GET("/api/shared-schedule-tasks/:id/versions", api.schedule.sharedScheduleVersions)
+	g.GET("/api/schedule-jobs/:id/publish-preview", api.schedule.previewPublishSharedSchedule)
 	g.POST("/api/schedule-jobs/:id/publish", api.schedule.publishSharedSchedule)
 	g.GET("/api/schedule-jobs", api.schedule.scheduleJobs)
 	g.GET("/api/schedule-jobs/cron-preview", api.schedule.previewScheduleCron)
