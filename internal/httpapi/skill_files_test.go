@@ -3,6 +3,7 @@ package httpapi
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -394,5 +395,163 @@ func TestSkillMdUploadReplacesEntireSet(t *testing.T) {
 	}
 	if _, ok := s.SkillFileContent("md-skill", "scripts/run.sh"); ok {
 		t.Fatal("sibling scripts/run.sh should have been wiped")
+	}
+}
+
+func TestSkillFileConditionalPut(t *testing.T) {
+	s := newSkillFileServer(t)
+	skill := domain.SkillDefinition{ID: "cas-skill", Name: "CAS", ProjectID: "platform"}
+	original := []byte("original")
+	files := []repo.SkillFileInput{
+		{Path: "scripts/run.sh", Content: original, Mode: 0755},
+		{Path: "sibling.txt", Content: []byte("sibling"), Mode: 0644},
+	}
+	if err := s.PutSkillSnapshot(skill, files, true); err != nil {
+		t.Fatal(err)
+	}
+	h := skillFileHandler(t, s)
+	request := func(method, file string, tags []string, body []byte) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, "/api/skills/cas-skill/files/"+file, bytes.NewReader(body))
+		for _, tag := range tags {
+			req.Header.Add("If-Match", tag)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	file := files[0].Path
+	tag := fmt.Sprintf("\"%x\"", sha256.Sum256(original))
+	t.Run("GET strong ETag is for the exact uncompressed bytes", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/skills/cas-skill/files/"+file, nil)
+		req.Header.Set("Accept-Encoding", "gzip")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || rec.Header().Get("ETag") != tag || rec.Header().Get("Content-Encoding") != "" || !bytes.Equal(rec.Body.Bytes(), original) {
+			t.Fatalf("unexpected response: status %d, ETag %q, encoding %q", rec.Code, rec.Header().Get("ETag"), rec.Header().Get("Content-Encoding"))
+		}
+	})
+	t.Run("GET ETag", func(t *testing.T) {
+		rec := request(http.MethodGet, file, nil, nil)
+		if rec.Code != http.StatusOK || rec.Header().Get("ETag") != tag || !bytes.Equal(rec.Body.Bytes(), original) {
+			t.Fatalf("GET status %d, ETag %q, body %q", rec.Code, rec.Header().Get("ETag"), rec.Body.Bytes())
+		}
+	})
+
+	for _, tc := range []struct {
+		name string
+		path string
+		tags []string
+		body []byte
+		want int
+	}{
+		{"missing header", file, nil, nil, http.StatusPreconditionRequired},
+		{"empty header", file, []string{""}, nil, http.StatusBadRequest},
+		{"weak", file, []string{"W/" + tag}, nil, http.StatusBadRequest},
+		{"wildcard", file, []string{"*"}, nil, http.StatusBadRequest},
+		{"unquoted", file, []string{strings.Trim(tag, "\"")}, nil, http.StatusBadRequest},
+		{"uppercase", file, []string{strings.ToUpper(tag)}, nil, http.StatusBadRequest},
+		{"list", file, []string{tag + ", " + tag}, nil, http.StatusBadRequest},
+		{"duplicate headers", file, []string{tag, tag}, nil, http.StatusBadRequest},
+		{"stale", file, []string{`"` + strings.Repeat("0", 64) + `"`}, nil, http.StatusPreconditionFailed},
+		{"missing file", "absent.txt", []string{tag}, nil, http.StatusPreconditionFailed},
+		{"oversized", file, []string{tag}, make([]byte, domain.SkillFileMaxBytes+1), http.StatusRequestEntityTooLarge},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := request(http.MethodPut, tc.path, tc.tags, tc.body)
+			if rec.Code != tc.want {
+				t.Fatalf("PUT status %d, want %d: %s", rec.Code, tc.want, rec.Body.String())
+			}
+		})
+	}
+
+	t.Run("replace one file", func(t *testing.T) {
+		replacement := []byte{0, 0xff, '\n'}
+		rec := request(http.MethodPut, file, []string{tag}, replacement)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("PUT status %d: %s", rec.Code, rec.Body.String())
+		}
+		saved := decodeSkillResponse(t, rec)
+		if len(saved.FileRefs) != 2 {
+			t.Fatalf("manifest = %#v", saved.FileRefs)
+		}
+		for _, ref := range saved.FileRefs {
+			switch ref.Path {
+			case file:
+				if ref.Mode != files[0].Mode {
+					t.Fatalf("replaced file mode = %o", ref.Mode)
+				}
+			case files[1].Path:
+				if ref.Mode != files[1].Mode {
+					t.Fatalf("sibling mode = %o", ref.Mode)
+				}
+			default:
+				t.Fatalf("unexpected file %q", ref.Path)
+			}
+		}
+		for name, want := range map[string][]byte{file: replacement, files[1].Path: files[1].Content} {
+			rec := request(http.MethodGet, name, nil, nil)
+			wantTag := fmt.Sprintf("\"%x\"", sha256.Sum256(want))
+			if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), want) || rec.Header().Get("ETag") != wantTag {
+				t.Fatalf("GET %s status %d, ETag %q, body %q", name, rec.Code, rec.Header().Get("ETag"), rec.Body.Bytes())
+			}
+		}
+		rec = request(http.MethodPut, file, []string{tag}, original)
+		if rec.Code != http.StatusPreconditionFailed {
+			t.Fatalf("PUT with old ETag status %d: %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("sourced skill", func(t *testing.T) {
+		current, _ := s.Skill(skill.ID)
+		current.Source = &domain.SkillSource{Provider: "skillhub"}
+		if err := s.PutSkill(current); err != nil {
+			t.Fatal(err)
+		}
+		currentFile := request(http.MethodGet, file, nil, nil)
+		currentTag := fmt.Sprintf("\"%x\"", sha256.Sum256(currentFile.Body.Bytes()))
+		rec := request(http.MethodPut, file, []string{currentTag}, original)
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("PUT sourced skill status %d: %s", rec.Code, rec.Body.String())
+		}
+	})
+}
+
+func TestSkillFileConditionalPutACL(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	f := cvBNewHTTPFixture(t)
+	for _, login := range []string{"cas-owner", "cas-viewer", "cas-outsider"} {
+		if err := f.s.PutUser(domain.User{LoginName: login}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	owner, _ := f.s.UserByLoginName("cas-owner")
+	viewer, _ := f.s.UserByLoginName("cas-viewer")
+	outsider, _ := f.s.UserByLoginName("cas-outsider")
+	if err := f.s.PutProject(domain.Project{ID: "cas-project", Name: "CAS", OwnerID: owner.ID, Members: []domain.ProjectMember{{UserID: viewer.ID, Role: domain.ProjectRoleViewer}}}); err != nil {
+		t.Fatal(err)
+	}
+	original := []byte("original")
+	for _, skill := range []domain.SkillDefinition{
+		{ID: "private-cas", Name: "Private", ProjectID: "cas-project"},
+		{ID: "shared-cas", Name: "Shared", ProjectID: "cas-project", Shared: true},
+	} {
+		if err := f.s.PutSkillSnapshot(skill, []repo.SkillFileInput{{Path: "SKILL.md", Content: original}}, true); err != nil {
+			t.Fatal(err)
+		}
+		for _, u := range []domain.User{viewer, outsider, owner} {
+			req := httptest.NewRequest(http.MethodPut, "/api/skills/"+skill.ID+"/files/SKILL.md", bytes.NewReader([]byte("translated")))
+			req.Header.Set("If-Match", fmt.Sprintf("\"%x\"", sha256.Sum256(original)))
+			req = authedRequest(t, req, u)
+			rec := httptest.NewRecorder()
+			f.h.ServeHTTP(rec, req)
+			want := http.StatusForbidden
+			if u.ID == owner.ID {
+				want = http.StatusOK
+			}
+			if rec.Code != want {
+				t.Fatalf("%s on %s: status %d, want %d: %s", u.LoginName, skill.ID, rec.Code, want, rec.Body.String())
+			}
+		}
 	}
 }

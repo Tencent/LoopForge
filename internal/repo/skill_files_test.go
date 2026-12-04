@@ -1,6 +1,10 @@
 package repo
 
 import (
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"reflect"
 	"testing"
 
 	"agentflow/internal/domain"
@@ -126,5 +130,118 @@ func TestSkillFileModeNormalization(t *testing.T) {
 	}
 	if got := domain.NormalizeSkillFileMode(0o755); got != 0o755 {
 		t.Fatalf("unexpected mode: %o", got)
+	}
+}
+
+func TestReplaceSkillFileWhenCurrent(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	// Emulate a case-insensitive storage lookup using the local SQLite store.
+	if err := s.DB.Exec("ALTER TABLE skill_files RENAME TO original_skill_files").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB.Exec(`CREATE TABLE skill_files (
+		skill_id TEXT, path TEXT COLLATE NOCASE, content BLOB, size INTEGER,
+		sha256 TEXT, unix_mode INTEGER, updated_at DATETIME, PRIMARY KEY (skill_id, path)
+	)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	const id = "replace-skill"
+	const path = "scripts/Run.sh"
+	putTestSkill(t, s, id)
+	if err := s.PutSkillFiles(id, []SkillFileInput{
+		{Path: path, Content: []byte("old"), Mode: 0o751},
+		{Path: "keep.txt", Content: []byte("keep")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := s.Skill(id)
+	oldRef := before.FileRefs[1]
+	for _, tc := range []struct {
+		name, path, sha string
+		want            error
+	}{
+		{"wrong SHA", path, "stale", ErrSkillFilePrecondition},
+		{"missing", "missing.txt", oldRef.SHA256, ErrSkillFilePrecondition},
+		{"collation alias", "scripts/run.sh", oldRef.SHA256, ErrSkillFilePrecondition},
+		{"invalid path", "../Run.sh", oldRef.SHA256, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := s.ReplaceSkillFileWhenCurrent(before, tc.path, tc.sha, nil)
+			if err == nil || (tc.want != nil && !errors.Is(err, tc.want)) {
+				t.Fatalf("replacement error = %v, want %v", err, tc.want)
+			}
+		})
+	}
+
+	content := []byte{0, 0xff, 1, 2}
+	saved, err := s.ReplaceSkillFileWhenCurrent(before, path, oldRef.SHA256, content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, _ := s.Skill(id)
+	if !reflect.DeepEqual(saved, after) {
+		t.Fatalf("transaction snapshot differs from saved definition")
+	}
+	wantRefs := []domain.SkillFileRef{before.FileRefs[0], {
+		Path: path, Size: int64(len(content)), Mode: oldRef.Mode,
+		SHA256: fmt.Sprintf("%x", sha256.Sum256(content)), UpdatedAt: after.UpdatedAt,
+	}}
+	if !after.UpdatedAt.After(before.UpdatedAt) || !reflect.DeepEqual(after.FileRefs, wantRefs) ||
+		!reflect.DeepEqual(s.SkillFileRefs(id), wantRefs) {
+		t.Fatalf("replacement manifest = %#v, want %#v", after.FileRefs, wantRefs)
+	}
+	wantContents := map[string][]byte{path: content, "keep.txt": []byte("keep")}
+	if got := s.SkillFileContents(id); !reflect.DeepEqual(got, wantContents) {
+		t.Fatalf("contents = %v, want %v", got, wantContents)
+	}
+	// A matching file SHA alone cannot authorize a write against a stale skill.
+	if _, err := s.ReplaceSkillFileWhenCurrent(before, path, wantRefs[1].SHA256, nil); !errors.Is(err, ErrSkillChanged) {
+		t.Fatalf("stale snapshot error = %v", err)
+	}
+	after.Source = &domain.SkillSource{Provider: "skillhub"}
+	if err := s.PutSkill(after); err != nil {
+		t.Fatal(err)
+	}
+	sourced, _ := s.Skill(id)
+	if _, err := s.ReplaceSkillFileWhenCurrent(sourced, path, wantRefs[1].SHA256, nil); !errors.Is(err, ErrSkillChanged) {
+		t.Fatalf("sourced skill error = %v", err)
+	}
+}
+
+func TestReplaceSkillFileWhenCurrentSizeLimits(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	const id = "replace-limit"
+	if err := s.PutSkill(domain.SkillDefinition{ID: id, Name: id, Content: "body", Files: map[string]string{"notes": "é"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutSkillFiles(id, []SkillFileInput{{Path: "file", Content: []byte("x")}}); err != nil {
+		t.Fatal(err)
+	}
+	// Set up the stored size budget without allocating 64 MiB of blobs.
+	if err := s.DB.Create(&skillFileRow{SkillID: id, Path: "other", Size: domain.SkillTotalMaxBytes - 8}).Error; err != nil {
+		t.Fatal(err)
+	}
+	before, _ := s.Skill(id)
+	sha := before.FileRefs[0].SHA256
+	for _, size := range []int64{domain.SkillFileMaxBytes + 1, 3} {
+		if _, err := s.ReplaceSkillFileWhenCurrent(before, "file", sha, make([]byte, size)); !errors.Is(err, ErrSkillFileTooLarge) {
+			t.Fatalf("replacement of %d bytes error = %v", size, err)
+		}
+	}
+	after, _ := s.Skill(id)
+	if got, ok := s.SkillFileContent(id, "file"); !ok || string(got) != "x" || !reflect.DeepEqual(before, after) {
+		t.Fatalf("oversize replacement changed stored content or snapshot")
+	}
+	// The old row's size is subtracted before checking the inclusive limit.
+	if _, err := s.ReplaceSkillFileWhenCurrent(before, "file", sha, []byte("xx")); err != nil {
+		t.Fatal(err)
 	}
 }

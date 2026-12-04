@@ -3,6 +3,8 @@ package httpapi
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -162,8 +164,8 @@ func (h *catalogHandlers) skillFiles(c *gin.Context) {
 	c.JSON(http.StatusOK, saved)
 }
 
-// skillFile handles GET/DELETE /api/skills/:id/files/*path — download or
-// remove one binary skill file.
+// skillFile handles GET/PUT/DELETE /api/skills/:id/files/*path — download,
+// conditionally replace or remove one binary skill file.
 func (h *catalogHandlers) skillFile(c *gin.Context) {
 	skillID := strings.TrimSpace(c.Param("id"))
 	filePath := strings.TrimPrefix(c.Param("path"), "/")
@@ -178,16 +180,81 @@ func (h *catalogHandlers) skillFile(c *gin.Context) {
 	}
 	switch c.Request.Method {
 	case http.MethodGet:
-		if !skill.Shared && !h.requireCatalogReader(c, skill.ProjectID) {
+		current, content, err := h.repo.ReadSkillFileSnapshot(skillID, filePath)
+		if errors.Is(err, repo.ErrSkillChanged) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "skill not found"})
 			return
 		}
-		content, ok := h.repo.SkillFileContent(skillID, filePath)
-		if !ok {
-			c.JSON(http.StatusNotFound, map[string]string{"error": "file not found"})
+		if current.ID != "" && !current.Shared && !h.requireCatalogReader(c, current.ProjectID) {
 			return
 		}
+		if errors.Is(err, repo.ErrSkillFilePrecondition) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "file not found"})
+			return
+		}
+		if err != nil {
+			respond(c, err)
+			return
+		}
+		c.Header("ETag", fmt.Sprintf("\"%x\"", sha256.Sum256(content)))
+		c.Header("Cache-Control", "private, no-store")
 		c.Header("Content-Disposition", fmt.Sprintf("attachment; filename*=UTF-8''%s", pathEscapeRFC5987(path.Base(filePath))))
 		c.Data(http.StatusOK, "application/octet-stream", content)
+	case http.MethodPut:
+		// Authorize the exact definition passed to the transactional guard,
+		// not only the independently read asset in middleware.
+		if skill.ProjectID == "" {
+			if !h.requirePlatformAdmin(c) {
+				return
+			}
+		} else if !h.requireProjectWriter(c, skill.ProjectID) {
+			return
+		}
+		if rejectSourcedSkillWrite(c, skill) {
+			return
+		}
+		tags := c.Request.Header.Values("If-Match")
+		if len(tags) == 0 {
+			c.JSON(http.StatusPreconditionRequired, gin.H{"error": "If-Match is required"})
+			return
+		}
+		tag := tags[0]
+		if len(tags) != 1 || len(tag) != 66 || tag[0] != '"' || tag[65] != '"' {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid skill file If-Match"})
+			return
+		}
+		digest := tag[1:65]
+		if _, err := hex.DecodeString(digest); err != nil || digest != strings.ToLower(digest) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid skill file If-Match"})
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, domain.SkillFileMaxBytes)
+		content, err := io.ReadAll(c.Request.Body)
+		if err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": repo.ErrSkillFileTooLarge.Error()})
+			} else {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "could not read skill file"})
+			}
+			return
+		}
+		saved, err := h.repo.ReplaceSkillFileWhenCurrent(skill, filePath, digest, content)
+		switch {
+		case errors.Is(err, repo.ErrSkillFilePrecondition):
+			c.JSON(http.StatusPreconditionFailed, gin.H{"error": err.Error()})
+			return
+		case errors.Is(err, repo.ErrSkillChanged):
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			return
+		case errors.Is(err, repo.ErrSkillFileTooLarge):
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": err.Error()})
+			return
+		case err != nil:
+			respond(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, saved)
 	case http.MethodDelete:
 		if rejectSourcedSkillWrite(c, skill) {
 			return
