@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -188,4 +189,28 @@ func (h *assistantHandlers) switchConversationProcessMode(s *AgentToolSession, r
 		return files, fmt.Errorf("无法更新会话工具配置：%w", err)
 	}
 	return files, nil
+}
+
+// recoverReclaimedWorkspaceMode runs before the first CLI phase. The retained
+// binding lets workbench_workspace_open restore the same checkout on demand.
+func (h *assistantHandlers) recoverReclaimedWorkspaceMode(ctx context.Context, ownerID int64, saved domain.AssistantSession) (bool, error) {
+	if saved.ProjectID == "" || saved.RunID != "" || saved.WorkspaceRunID == "" {
+		return false, nil
+	}
+	run, err := h.repo.RunHeader(saved.WorkspaceRunID)
+	if err != nil {
+		log.Printf("assistant read workspace state session=%s run=%s: %v", saved.ID, saved.WorkspaceRunID, err)
+		return false, nil
+	}
+	// Live conversation workspaces also have status waiting.
+	if !run.IsWorkspace() || run.ExecutionContext.ProjectID != saved.ProjectID || run.WorkspaceCleanedAt.IsZero() {
+		return false, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if err := h.repo.SetAssistantRuntimeMode(ownerID, saved.ID, saved.ProjectID, domain.AssistantModePlatform, assistantControlScopeFrom(ctx).GenerationID); err != nil {
+		return false, err
+	}
+	return true, nil
 }
