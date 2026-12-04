@@ -64,7 +64,7 @@ func (h *scheduleHandlers) requireScheduleJob(c *gin.Context, job domain.Schedul
 	return false
 }
 func (h *scheduleHandlers) visibleScheduleJobs(r *http.Request, jobs []domain.ScheduleJob) []domain.ScheduleJob {
-	if h == nil || h.deps == nil || len(jobs) == 0 {
+	if h == nil || h.deps == nil || h.repo == nil || len(jobs) == 0 {
 		return []domain.ScheduleJob{}
 	}
 	out := make([]domain.ScheduleJob, 0, len(jobs))

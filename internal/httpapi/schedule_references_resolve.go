@@ -192,17 +192,13 @@ func (r *scheduleReferenceResolver) resolveJobReferences(projectID string, refs 
 	if len(refs) == 0 {
 		return nil
 	}
-	allowed := func(owner string, shared bool) bool { return projectID != "" && (owner == projectID || shared) }
+	projectID = strings.TrimSpace(projectID)
+	allowed := func(owner string, shared bool) bool { return shared || (projectID != "" && owner == projectID) }
 	out := make([]domain.AssistantReference, 0, len(refs))
 	for _, raw := range refs {
-		ref := domain.AssistantReference{
-			Type:        strings.TrimSpace(raw.Type),
-			ID:          strings.TrimSpace(raw.ID),
-			Name:        raw.Name,
-			ProjectID:   raw.ProjectID,
-			ProjectName: raw.ProjectName,
-			Element:     raw.Element,
-		}
+		ref := raw
+		ref.Type = strings.TrimSpace(raw.Type)
+		ref.ID = strings.TrimSpace(raw.ID)
 		ownerProject := projectID
 		found := false
 		switch ref.Type {
@@ -241,7 +237,7 @@ func (r *scheduleReferenceResolver) resolveJobReferences(projectID string, refs 
 				found = true
 			}
 		case "sop":
-			if v, ok := r.workflow(ref.ID); ok && ((v.Generic && projectID != "") || allowed(v.ProjectID, v.Shared)) {
+			if v, ok := r.workflow(ref.ID); ok && (v.Generic || allowed(v.ProjectID, v.Shared)) {
 				ref.Name = v.Name
 				if (v.Shared || v.Generic) && v.ProjectID != "" {
 					ownerProject = v.ProjectID
@@ -275,14 +271,9 @@ func (r *scheduleReferenceResolver) resolveSharedVersionReferences(v domain.Shar
 	}
 	out := make([]domain.AssistantReference, 0, len(v.References))
 	for _, raw := range v.References {
-		ref := domain.AssistantReference{
-			Type:        strings.TrimSpace(raw.Type),
-			ID:          strings.TrimSpace(raw.ID),
-			Name:        raw.Name,
-			ProjectID:   raw.ProjectID,
-			ProjectName: raw.ProjectName,
-			Element:     raw.Element,
-		}
+		ref := raw
+		ref.Type = strings.TrimSpace(raw.Type)
+		ref.ID = strings.TrimSpace(raw.ID)
 		var liveName, liveProject string
 		var liveShared, found bool
 		switch ref.Type {

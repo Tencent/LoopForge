@@ -212,3 +212,72 @@ func TestSubscribedScheduleAndCatalogResolveLiveRenamedAssets(t *testing.T) {
 		t.Fatalf("shared tasks catalog did not resolve live names/missing: %+v", tasks)
 	}
 }
+
+func TestScheduleJobsEmptyProjectIDStillResolvesSharedAssets(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "false")
+	t.Setenv("AGENTFLOW_SCHEDULER_ENABLED", "false")
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	h := New(s, engine.New(s, runtime.NewManager(t.TempDir())), nil, "", "")
+
+	if err := s.PutProject(domain.Project{ID: "proj-owner", Name: "Owner Project"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutAgent(domain.AgentDefinition{ID: "ag-shared", Name: "平台共享角色", ProjectID: "proj-owner", Shared: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutSkill(domain.SkillDefinition{ID: "sk-private", Name: "项目私有技能", ProjectID: "proj-owner", Shared: false}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutWorkflow(domain.WorkflowDefinition{ID: "wf-shared", Name: "平台共享流程", ProjectID: "proj-owner", Shared: true, AutoSelectSandbox: true}); err != nil {
+		t.Fatal(err)
+	}
+	job := domain.ScheduleJob{
+		ID:              "job-no-project",
+		ProjectID:       "",
+		Name:            "无项目任务",
+		SkipDispatch:    true,
+		AssistantPrompt: "检查",
+		IntervalSec:     3600,
+		References: []domain.AssistantReference{
+			{Type: "agent", ID: "ag-shared"},
+			{Type: "skill", ID: "sk-private"},
+			{Type: "sop", ID: "wf-shared"},
+		},
+	}
+	if err := s.PutScheduleJob(job); err != nil {
+		t.Fatal(err)
+	}
+
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/schedule-jobs", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/schedule-jobs = %d %s", w.Code, w.Body.String())
+	}
+	var jobs []domain.ScheduleJob
+	if err := json.Unmarshal(w.Body.Bytes(), &jobs); err != nil {
+		t.Fatal(err)
+	}
+	var got domain.ScheduleJob
+	for _, item := range jobs {
+		if item.ID == job.ID {
+			got = item
+			break
+		}
+	}
+	if len(got.References) != 3 {
+		t.Fatalf("expected 3 references, got %+v", got.References)
+	}
+	if got.References[0].Name != "平台共享角色" || got.References[0].Missing || got.References[0].ProjectName != "Owner Project" {
+		t.Fatalf("shared agent should resolve when job projectId is empty: %+v", got.References[0])
+	}
+	if !got.References[1].Missing {
+		t.Fatalf("private skill should still be marked missing when job projectId is empty: %+v", got.References[1])
+	}
+	if got.References[2].Name != "平台共享流程" || got.References[2].Missing {
+		t.Fatalf("shared workflow should resolve when job projectId is empty: %+v", got.References[2])
+	}
+}
