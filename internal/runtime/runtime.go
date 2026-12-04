@@ -63,6 +63,9 @@ type RunCredentials struct {
 	Codex      ProviderCredential
 	ClaudeCode ProviderCredential
 	AgentCLI   map[string]ProviderCredential
+	// AgentCLIConnections maps a CLI to the user's saved connections by name, so
+	// a command that names one runs with that account instead of the default.
+	AgentCLIConnections map[string]map[string]ProviderCredential `json:",omitempty"`
 	GitSSHKeys map[string]string `json:"-"`
 	// GitSSHHostKeys maps "host:port" to the requester's private key for a
 	// conversation workspace. It travels to the execution machine on the
