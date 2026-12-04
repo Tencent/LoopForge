@@ -199,6 +199,22 @@ test('a viewer of the current project can read a LOOP but cannot edit or save it
   assert.equal(run('flowReadOnly()'), false);
 });
 
+test('viewer read-only explanation retains ZH EN VI and denies workflow edits', () => {
+  const { ctx, run } = withWorkflow({ ...graph(), projectId: 'p1', status: 'draft' });
+  ctx.state.authRequired = true;
+  ctx.state.currentUser = { id: 11 };
+  ctx.state.data.projects = [{ id: 'p1', ownerId: 10, members: [{ userId: 11, role: 'viewer' }] }];
+  for (const [lang, expected] of [
+    ['zh', '此项目仅可查看'],
+    ['en', 'Read-only access to this project'],
+    ['vi', 'Dự án này chỉ có quyền xem'],
+  ]) {
+    ctx.lfT = (zh, en, vi) => lang === 'vi' ? vi ?? en ?? zh : lang === 'en' ? en : zh;
+    assert.equal(run('flowReadOnlyReason()'), expected);
+    assert.equal(run('flowReadOnly()'), true);
+  }
+});
+
 test('flowHistory caps at 50, merges bursts by key and resets per workflow', () => {
   const { ctx, run } = withWorkflow();
   assert.equal(run('flowHistory.limit'), 50);

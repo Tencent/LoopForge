@@ -482,7 +482,7 @@ export default function SopRunPanel({
             ariaLabel={chatT("选择会话关联运行", "Chọn lượt chạy của cuộc trò chuyện", "Select linked conversation run")}
             value={run.id}
             onChange={(e) => setRunId(e.target.value)}
-            options={runs.map((r) => ({ value: r.id, label: r.workflowSnapshot?.name || r.id }))}
+            options={runs.map((r) => ({ value: r.id, label: r.workflowSnapshot?.name || r.id, asTyped: true }))}
           />
         ) : null}
         {!nodeId ? (
