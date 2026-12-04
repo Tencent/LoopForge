@@ -194,3 +194,16 @@ test("known assistant session and persistence errors localize without changing r
     }
   }
 });
+
+
+test("conversation sandbox rejection localizes without altering unknown diagnostics", () => {
+  const raw = "仅普通项目会话可以选择运行环境";
+  for (const [lang, expected] of [
+    ["vi", "Chỉ cuộc trò chuyện dự án thông thường mới có thể chọn môi trường thực thi."],
+    ["en", "Only regular project conversations can select an execution environment."],
+    ["zh", raw],
+  ]) withLocale(lang, () => {
+    assert.equal(chatServerErrorText(raw), expected);
+    assert.equal(chatServerErrorText(raw + ": /workspace/中文"), raw + ": /workspace/中文");
+  });
+});

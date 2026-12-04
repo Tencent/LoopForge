@@ -8634,4 +8634,9 @@ Object.assign(window.LF_I18N_API_ERRORS_VI, {
   "legacy runner workspace Git is unavailable; start a shared-workspace run on an updated Runner": "Không thể đọc Git trong workspace của Runner cũ; hãy bắt đầu lượt chạy dùng workspace chung trên Runner đã cập nhật.",
   "workspace Git reads require Runner 0.13.6 or later; upgrade the execution machine": "Đọc Git trong workspace yêu cầu Runner 0.13.6 trở lên; hãy nâng cấp máy thực thi.",
 });
+Object.assign(window.LF_I18N_API_ERRORS_VI, {
+  "该记录不执行 LOOP 节点，请使用普通对话工作区或新建 LOOP 运行": "Bản ghi này không thực thi các bước LOOP. Hãy dùng workspace cuộc trò chuyện thông thường hoặc tạo lượt chạy LOOP mới.",
+  "仅普通项目会话可以选择运行环境": "Chỉ cuộc trò chuyện dự án thông thường mới có thể chọn môi trường thực thi.",
+  "请先升级 Runner 后再配置特权 Docker 沙箱": "Hãy nâng cấp Runner trước khi cấu hình sandbox Docker đặc quyền.",
+});
 Object.assign(window.LF_I18N_VI, window.LF_I18N_API_ERRORS_VI);
