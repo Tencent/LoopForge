@@ -115,6 +115,9 @@ func (r *IssuesRepo) AddIssueAttachments(issueID string, attachments []IssueAtta
 	defer r.mu.Unlock()
 	var added []IssueAttachment
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		if err := r.lockIssueAttachmentOwner(tx, issueID); err != nil {
+			return err
+		}
 		var existing []issueAttachmentRow
 		if err := tx.Select("id", "size", "position").Where("issue_id = ?", issueID).Order("position").Find(&existing).Error; err != nil {
 			return err
@@ -155,14 +158,34 @@ func (r *IssuesRepo) AddIssueAttachments(issueID string, attachments []IssueAtta
 		}
 		return nil
 	})
-	return added, err
+	if err != nil {
+		return nil, err
+	}
+	return added, nil
 }
 
 func (r *IssuesRepo) DeleteIssueAttachment(issueID, attachmentID string) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	res := r.DB.Where("issue_id = ? AND id = ?", issueID, attachmentID).Delete(&issueAttachmentRow{})
-	return res.RowsAffected > 0, res.Error
+	var deleted bool
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		if err := r.lockIssueAttachmentOwner(tx, issueID); err != nil {
+			return err
+		}
+		res := tx.Where("issue_id = ? AND id = ?", issueID, attachmentID).Delete(&issueAttachmentRow{})
+		deleted = res.RowsAffected > 0
+		return res.Error
+	})
+	return deleted && err == nil, err
+}
+
+func (r *IssuesRepo) lockIssueAttachmentOwner(tx *gorm.DB, issueID string) error {
+	var issue issueRow
+	err := r.locking(tx.Select("id").Where("id = ?", issueID)).Take(&issue).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrIssueNotFound
+	}
+	return err
 }
 
 func copyIssueAttachmentsTx(tx *gorm.DB, previousID, nextID string) error {

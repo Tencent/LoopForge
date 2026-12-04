@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"image"
 	"image/png"
@@ -15,6 +16,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
 )
 
 func TestIssueAttachmentsCRUDPreviewSecurityAndAIContext(t *testing.T) {
@@ -198,6 +200,21 @@ func TestIssueAttachmentsCRUDPreviewSecurityAndAIContext(t *testing.T) {
 	if !strings.Contains(note, "HTML 原型") || !strings.Contains(note, expectedPath) || !strings.Contains(note, "Read") {
 		t.Fatalf("conversation note missing attachment details: %s", note)
 	}
+	files, err := conversationInputFiles(cliRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remoteRoot := t.TempDir()
+	pool := &runtime.ConversationProcessPool{}
+	if _, err := pool.Handle(context.Background(), remoteRoot, "", nil, runtime.ConversationProcessRequest{
+		Operation: "sync", SourceRoot: cliRoot, Files: files,
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	remotePath := filepath.Join(remoteRoot, conversationIssueAttachmentPath(saved.ID, byName["checkout.html"].ID, "checkout.html"))
+	if got, err := os.ReadFile(remotePath); err != nil || !bytes.Equal(got, htmlBytes) {
+		t.Fatalf("conversation issue attachment missing on remote execution host: %v", err)
+	}
 
 	// Clarify summary includes Markdown and HTML prototype excerpts.
 	clarify := issueAssetsClarifySummary(f.s, saved.ID)
@@ -249,17 +266,6 @@ func TestIssueAttachmentsCRUDPreviewSecurityAndAIContext(t *testing.T) {
 		t.Fatalf("expected 400 when exceeding attachment count limit, got %d %s", tooManyRec.Code, tooManyRec.Body.String())
 	}
 
-	// Prompt summary renders both images and attachments, and returns empty for nil/missing.
-	if s := issueAssetsPromptSummary(nil, saved.ID); s != "" {
-		t.Fatalf("expected empty summary for nil store, got %q", s)
-	}
-	if s := issueAssetsPromptSummary(f.s, ""); s != "" {
-		t.Fatalf("expected empty summary for empty issue id, got %q", s)
-	}
-	promptSummary := issueAssetsPromptSummary(f.s, saved.ID)
-	if !strings.Contains(promptSummary, "需求附件材料") || !strings.Contains(promptSummary, "checkout.html") {
-		t.Fatalf("unexpected prompt summary: %s", promptSummary)
-	}
 }
 
 func TestIssueAttachmentHelpersAndSummaryTruncation(t *testing.T) {
@@ -344,9 +350,5 @@ func TestIssueAttachmentHelpersAndSummaryTruncation(t *testing.T) {
 	summary := issueAssetsClarifySummary(st, issue.ID)
 	if !strings.Contains(summary, "shot.png") || !strings.Contains(summary, "以上附件内容已截断") {
 		t.Fatalf("expected image + truncation notice in clarify summary, got len=%d", len(summary))
-	}
-	promptSummary := issueAssetsPromptSummary(st, issue.ID)
-	if !strings.Contains(promptSummary, "[图片] shot.png") || !strings.Contains(promptSummary, "big.html") {
-		t.Fatalf("expected image + attachment in prompt summary: %s", promptSummary)
 	}
 }

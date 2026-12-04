@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
@@ -140,11 +141,24 @@ func assistantStreamImageInput(prompt string, imagePaths []string) (*bytes.Buffe
 	return &input, err
 }
 
+const conversationIssueAttachmentDir = "attachments/issue-attachments"
+
 func conversationIssueAttachmentPath(issueID, id, name string) string {
 	issueDir := sanitizeAttachmentFilename(issueID)
 	attID := sanitizeAttachmentFilename(id)
 	safeName := sanitizeAttachmentFilename(name)
-	return filepath.Join("issue-attachments", issueDir, attID, safeName)
+	if len(safeName) > 255 {
+		ext := filepath.Ext(safeName)
+		if len(ext) > 16 {
+			ext = ""
+		}
+		end := 255 - len(ext)
+		for !utf8.RuneStart(safeName[end]) {
+			end--
+		}
+		safeName = safeName[:end] + ext
+	}
+	return filepath.Join(conversationIssueAttachmentDir, issueDir, attID, safeName)
 }
 
 func issueAttachmentKindLabel(kind string) string {
@@ -161,7 +175,7 @@ func issueAttachmentKindLabel(kind string) string {
 }
 
 func writeConversationIssueAttachments(root string, st *repo.Store, req assistantRequest) error {
-	dir := filepath.Join(root, "issue-attachments")
+	dir := filepath.Join(root, conversationIssueAttachmentDir)
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}

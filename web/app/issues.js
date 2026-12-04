@@ -615,7 +615,11 @@ function returnFromIssueEdit(id,saved=false){
   return !!back;
 }
 // The close button, Escape and the backdrop all cancel the editor the same way.
-function cancelIssueEdit(){$('#issueModal').classList.remove('open');returnFromIssueEdit()}
+function cancelIssueEdit(){
+  resetIssueEditAttachments();
+  $('#issueModal').classList.remove('open');
+  returnFromIssueEdit();
+}
 function openIssue(issue=null){
   if(issue&&issueManuallyClosed(issue))return toast(lfT('请先重新打开需求再编辑','Reopen the requirement before editing'),'warn');
   state.issueEditReturn=null;
@@ -669,36 +673,47 @@ function openIssue(issue=null){
   setupIssueEditRichInput(issue);
   $('#issueModal').classList.add('open');
 }
-const issueEditAttachmentsState={issueId:'',items:[]};
-function clearIssueEditPendingUrls(){
+let issueEditAttachmentsState={issueId:'',items:[]};
+function resetIssueEditAttachments(issueId=''){
   issueEditAttachmentsState.items.forEach(item=>{if(item.isPending&&item.url)URL.revokeObjectURL(item.url)});
+  issueEditAttachmentsState={issueId,items:[]};
+  return issueEditAttachmentsState;
+}
+async function updateIssueEditAttachments(issueId, update, message){
+  if(state.issueDetailData?.issue?.id===issueId){
+    state.issueDetailData.attachments=update(state.issueDetailData.attachments||[]);
+  }
+  const edit=issueEditAttachmentsState;
+  if(edit.issueId!==issueId)return;
+  await edit.loading;
+  if(edit!==issueEditAttachmentsState)return;
+  edit.items=update(edit.items).map(att=>mapServerIssueAttachment(issueId,att));
+  renderIssueEditAttachments();
+  toast(message,'ok');
 }
 function renderIssueEditAttachments(){
   const list=$('#issueEditAttachments');
   if(!list||typeof renderReqAttachmentTray!=='function')return;
-  renderReqAttachmentTray(list,issueEditAttachmentsState.items,{
+  const edit=issueEditAttachmentsState;
+  renderReqAttachmentTray(list,edit.items,{
     onRemove:async index=>{
-      const item=issueEditAttachmentsState.items[index];
+      const item=edit.items[index];
       if(!item)return;
       if(item.isPending){
         if(item.url)URL.revokeObjectURL(item.url);
-        issueEditAttachmentsState.items.splice(index,1);
+        edit.items.splice(index,1);
         renderIssueEditAttachments();
         return;
       }
       try{
-        await api(`/api/issues/${encodeURIComponent(issueEditAttachmentsState.issueId)}/attachments/${encodeURIComponent(item.id)}`,{method:'DELETE'});
-        issueEditAttachmentsState.items.splice(index,1);
-        renderIssueEditAttachments();
-        if(state.issueDetailData?.issue?.id===issueEditAttachmentsState.issueId){
-          state.issueDetailData.attachments=(state.issueDetailData.attachments||[]).filter(a=>a.id!==item.id);
-        }
-        toast('已移除附件','ok');
-      }catch(err){toast(err.message,'err')}
+        await api(`/api/issues/${encodeURIComponent(edit.issueId)}/attachments/${encodeURIComponent(item.id)}`,{method:'DELETE'});
+        await updateIssueEditAttachments(edit.issueId,items=>items.filter(a=>a.id!==item.id),'已移除附件');
+      }catch(err){if(edit===issueEditAttachmentsState)toast(err.message,'err')}
     },
     onInsertMarkdown:async item=>{
       try{
         const text=(await resolveReqAssetText(item)).trim();
+        if(edit!==issueEditAttachmentsState)return;
         if(!text)return toast('该 Markdown 文件没有文字内容');
         const ta=$('#issueForm')?.elements?.description;
         if(!ta)return;
@@ -710,7 +725,7 @@ function renderIssueEditAttachments(){
           enhanceMarkdownHtmlBlocks(prev);
         }
         toast(`已将 ${item.name} 填入说明`,'ok');
-      }catch(err){toast('读取 Markdown 失败：'+(err?.message||''),'err')}
+      }catch(err){if(edit===issueEditAttachmentsState)toast('读取 Markdown 失败：'+(err?.message||''),'err')}
     },
   });
 }
@@ -729,38 +744,32 @@ function mapServerIssueAttachment(issueId,att){
   };
 }
 async function addIssueEditFiles(files){
-  const {accepted,error}=validateReqAttachmentAddition(issueEditAttachmentsState.items,files);
+  const edit=issueEditAttachmentsState;
+  const {accepted,error}=validateReqAttachmentAddition(edit.items,files);
   if(error)toast(error,'err');
   if(!accepted.length)return;
-  const issueId=issueEditAttachmentsState.issueId;
+  const issueId=edit.issueId;
   if(issueId){
     const form=new FormData();
     accepted.forEach(item=>form.append('attachments',item.file,item.name||item.file.name||'attachment'));
     try{
-      const added=await api(`/api/issues/${encodeURIComponent(issueId)}/attachments`,{method:'POST',body:form});
-      accepted.forEach(item=>{if(item.url)URL.revokeObjectURL(item.url)});
-      const mapped=(added||[]).map(a=>mapServerIssueAttachment(issueId,a));
-      issueEditAttachmentsState.items.push(...mapped);
-      if(state.issueDetailData?.issue?.id===issueId){
-        state.issueDetailData.attachments=[...(state.issueDetailData.attachments||[]),...(added||[])];
-      }
-      renderIssueEditAttachments();
-      toast(`已上传 ${mapped.length} 个附件`,'ok');
+      const added=await api(`/api/issues/${encodeURIComponent(issueId)}/attachments`,{method:'POST',body:form})||[];
+      const addedIDs=new Set(added.map(a=>a.id));
+      await updateIssueEditAttachments(issueId,items=>[...items.filter(a=>!addedIDs.has(a.id)),...added],`已上传 ${added.length} 个附件`);
     }catch(err){
+      if(edit===issueEditAttachmentsState)toast(err.message,'err');
+    }finally{
       accepted.forEach(item=>{if(item.url)URL.revokeObjectURL(item.url)});
-      toast(err.message,'err');
     }
     return;
   }
   accepted.forEach(item=>{item.isPending=true});
-  issueEditAttachmentsState.items.push(...accepted);
+  edit.items.push(...accepted);
   renderIssueEditAttachments();
 }
 function setupIssueEditRichInput(issue){
-  clearIssueEditPendingUrls();
   const issueId=issue?.id||'';
-  issueEditAttachmentsState.issueId=issueId;
-  issueEditAttachmentsState.items=[];
+  const edit=resetIssueEditAttachments(issueId);
   const f=$('#issueForm');
   const ta=f?.elements?.description;
   const prev=$('#issueEditMarkdownPreview');
@@ -814,13 +823,15 @@ function setupIssueEditRichInput(issue){
     };
   }
   if(htmlBtn){
-    htmlBtn.onclick=()=>openHtmlPrototypeComposer(file=>void addIssueEditFiles([file]));
+    htmlBtn.onclick=()=>openHtmlPrototypeComposer(file=>{
+      if(edit===issueEditAttachmentsState)void addIssueEditFiles([file]);
+    });
   }
   renderIssueEditAttachments();
   if(issueId){
-    api(`/api/issues/${encodeURIComponent(issueId)}/attachments`,{silent:true}).then(items=>{
-      if(issueEditAttachmentsState.issueId!==issueId)return;
-      issueEditAttachmentsState.items=(items||[]).map(a=>mapServerIssueAttachment(issueId,a));
+    edit.loading=api(`/api/issues/${encodeURIComponent(issueId)}/attachments`,{silent:true}).then(items=>{
+      if(edit!==issueEditAttachmentsState)return;
+      edit.items=(items||[]).map(a=>mapServerIssueAttachment(issueId,a));
       renderIssueEditAttachments();
     }).catch(()=>{});
   }
@@ -990,7 +1001,8 @@ async function persistIssue(issue){
     if(!target)throw new Error('新建必须选择创建方式');
     payload.syncTarget=target;
   }
-  const pending=isNew?issueEditAttachmentsState.items.filter(i=>i.isPending&&i.file):[];
+  const edit=issueEditAttachmentsState;
+  const pending=isNew?edit.items.filter(i=>i.isPending&&i.file):[];
   let reqBody=JSON.stringify(payload);
   if(pending.length){
     const form=new FormData();
@@ -999,17 +1011,23 @@ async function persistIssue(issue){
     reqBody=form;
   }
   const saved=await api('/api/issues',{method:isNew?'POST':'PUT',body:reqBody});
-  if(pending.length){clearIssueEditPendingUrls();issueEditAttachmentsState.items=[]}
+  if(pending.length&&edit===issueEditAttachmentsState){
+    pending.forEach(item=>{if(item.url)URL.revokeObjectURL(item.url)});
+    edit.items=edit.items.filter(item=>!pending.includes(item));
+  }
   rememberIssue(saved, id);
   return saved;
 }
 async function saveIssue(e){
   e.preventDefault();
   const button=e.currentTarget.querySelector('button[type="submit"]');
+  const edit=issueEditAttachmentsState;
   try{
     button.disabled=true;
     button.textContent='正在保存…';
     const saved=await persistIssue(issueFromForm());
+    if(edit!==issueEditAttachmentsState)return;
+    resetIssueEditAttachments();
     state.selectedIssue=saved.id;
     $('#issueModal').classList.remove('open');
     renderIssues();

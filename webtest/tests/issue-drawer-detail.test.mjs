@@ -192,3 +192,29 @@ test('the activity tab selected while a requirement loads stays open', async t =
   assert.equal(app.evaluate('state.issueDetailTab'), 'activity');
   assert.match(app.document.querySelector('#issueDetailBody').textContent, /Read at shift change/);
 });
+
+test('a late attachment upload updates its own requirement', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.get('/api/issues/issue-a/attachments', []);
+  app.router.get('/api/issues/issue-b/attachments', [
+    { id: 'existing-b', name: 'brief.md', kind: 'markdown' },
+  ]);
+  let finishUpload;
+  app.router.post('/api/issues/issue-a/attachments', () => new Promise(resolve => {
+    finishUpload = resolve;
+  }), 201);
+
+  app.evaluate("setupIssueEditRichInput({id:'issue-a'})");
+  const uploading = app.evaluate("addIssueEditFiles([new File(['Design notes'], 'spec.md', {type:'text/markdown'})])");
+  await settle();
+  assert.equal(typeof finishUpload, 'function');
+
+  app.evaluate("setupIssueEditRichInput({id:'issue-b'})");
+  await settle();
+  finishUpload([{ id: 'new-a', name: 'spec.md', kind: 'markdown', size: 12 }]);
+  await uploading;
+
+  const edit = structuredClone(app.evaluate('issueEditAttachmentsState.items'));
+  assert.deepEqual(edit.map(a => a.id), ['existing-b']);
+});
