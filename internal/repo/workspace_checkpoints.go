@@ -269,7 +269,7 @@ func (r *RunsRepo) finishWorkspaceUse(runID, token string, now, attemptedAt time
 		return nil
 	})
 }
-func (r *RunsRepo) ClaimCheckpointWorkspaceCleanup(runID, token string, revision int, now time.Time) (bool, error) {
+func (r *RunsRepo) ClaimCheckpointWorkspaceCleanup(runID, token string, revision int, now time.Time, idleTimeout time.Duration) (bool, error) {
 	claimed := false
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		row, err := r.takeRunForUpdate(tx, runID)
@@ -294,7 +294,7 @@ func (r *RunsRepo) ClaimCheckpointWorkspaceCleanup(runID, token string, revision
 		}
 		if row.Kind != domain.RunKindWorkspace && (row.Status == "failed" || row.Status == "waiting") {
 			run := runFromRow(row)
-			if !isTopLevelSOP(run) || (run.ExecutionContext.WorkspaceRunID != "" && run.ExecutionContext.WorkspaceRunID != run.ID) || !sopWorkspaceIdleAt(run, checkpoint, now) {
+			if !isTopLevelSOP(run) || (run.ExecutionContext.WorkspaceRunID != "" && run.ExecutionContext.WorkspaceRunID != run.ID) || !sopWorkspaceIdleAt(run, checkpoint, now, idleTimeout) {
 				return nil
 			}
 			active, err := r.hasActiveSOPTree(tx, run)
@@ -302,7 +302,7 @@ func (r *RunsRepo) ClaimCheckpointWorkspaceCleanup(runID, token string, revision
 				return err
 			}
 		} else {
-			if checkpoint.FollowUp && !checkpoint.Released() && now.Before(checkpoint.LastUsedAt.Add(time.Hour)) {
+			if checkpoint.FollowUp && !checkpoint.Released() && now.Before(checkpoint.LastUsedAt.Add(idleTimeout)) {
 				return nil
 			}
 			var count int64
@@ -317,12 +317,12 @@ func (r *RunsRepo) ClaimCheckpointWorkspaceCleanup(runID, token string, revision
 	return claimed, err
 }
 
-func sopWorkspaceIdleAt(run domain.Run, checkpoint WorkspaceCheckpoint, now time.Time) bool {
+func sopWorkspaceIdleAt(run domain.Run, checkpoint WorkspaceCheckpoint, now time.Time, idleTimeout time.Duration) bool {
 	idleSince := run.UpdatedAt
 	if checkpoint.LastUsedAt.After(idleSince) {
 		idleSince = checkpoint.LastUsedAt
 	}
-	return !idleSince.IsZero() && !now.Before(idleSince.Add(time.Hour))
+	return !idleSince.IsZero() && !now.Before(idleSince.Add(idleTimeout))
 }
 
 // Recheck the node tree under the top-level row lock. Child activation takes

@@ -46,6 +46,10 @@ func makeDirectoriesOwnerWritable(path string) error {
 	if !os.SameFile(info, opened) {
 		return fmt.Errorf("%s was replaced while it was being removed", path)
 	}
+	return makeRootDirectoriesOwnerWritable(root)
+}
+
+func makeRootDirectoriesOwnerWritable(root *os.Root) error {
 	// WalkDir visits "." first, so the root itself is made writable here too.
 	return fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {

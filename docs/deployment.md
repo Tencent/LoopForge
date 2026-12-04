@@ -119,6 +119,8 @@ The Docker sandbox reuses images for identical Dockerfiles and build-context fil
 
 Set `AGENTFLOW_WORKSPACE_IDLE_TIMEOUT` to a Go duration such as `4h` when eligible workspaces should stay available longer between runs. The default is `1h`. Keep this setting consistent across API and worker instances. Checkpoint restores still recreate dependencies excluded from the checkpoint archive.
 
+When a platform-hosted LOOP has stopped and is eligible for cleanup, a failed final checkpoint keeps the checkout and schedules another save. LoopForge can release disposable Script temporary data and Git-ignored files under `.next/cache` and `node_modules/.cache` in the workspace's checkouts during this wait. Tracked files, dependencies, build outputs and CLI state remain available in the retained checkout.
+
 Enable **Keep dependency download cache** on a platform-hosted Docker sandbox profile to let the same run reuse package downloads when its workspace is restored on the same host. The cache belongs to that workspace, sandbox profile and Docker image. npm, pnpm, Yarn Berry, pip and Go can use it through their cache settings. Yarn Berry uses the mount for its global cache or download mirror and honors the project's local cache settings, including committed zero-install cache files. Environment setup runs again when Docker recreates the sandbox and can reinstall dependencies from the cached downloads. Caches live beside the workspaces and final cleanup removes them. Abandoned caches become eligible for removal after seven days. Runner-hosted tasks, remote Docker daemons, privileged, read-only and offline sandboxes, and containers with a configured storage limit use normal package downloads.
 
 ### Access and release publishing
