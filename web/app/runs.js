@@ -346,7 +346,7 @@ function renderRuns(){
   const selected=(state.data.workflows||[]).find(w=>w.id===state.runWorkflowFilter);
   if(selected&&!workflows.has(selected.id))workflows.set(selected.id,selected);
   renderRunOverview();
-  $('#runWorkflowFilter').innerHTML='<option value="">全部 LOOP</option>'+[...workflows.values()].map(w=>`<option value="${escapeHTML(w.id)}" ${state.runWorkflowFilter===w.id?'selected':''}>${escapeHTML(w.name)}</option>`).join('');
+  $('#runWorkflowFilter').innerHTML='<option value="">全部 LOOP</option>'+[...workflows.values()].map(w=>`<option value="${escapeHTML(w.id)}" ${state.runWorkflowFilter===w.id?'selected':''} data-i18n-skip>${escapeHTML(w.name)}</option>`).join('');
   let base=projectRuns;
   if(state.runWorkflowFilter)base=base.filter(r=>r.workflowId===state.runWorkflowFilter);
   if(state.runQuery)base=base.filter(r=>{const ctx=runContext(r);return `${r.id} ${r.input} ${r.workflowSnapshot?.name||''} ${ctx.issue?.title||''}`.toLowerCase().includes(state.runQuery)});

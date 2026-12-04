@@ -117,7 +117,7 @@ test('the approval page keeps LOOP and repository names apart in English mode', 
   const { document } = page;
   assert.deepEqual(optionTexts(document, 'select.wf'), [['', 'Project default LOOP (Source default)'], ['w-zh', '分支'], ['w-en', 'Branch']]);
   assert.deepEqual(optionTexts(document, 'select.repo'), [['', 'Project default repository (分支)'], ['r-zh', '分支'], ['r-en', 'Branch']]);
-  assert.equal(document.querySelector('ol li').textContent, 'Save requirement: 分支 (repository: 分支) (LOOP: 分支)');
+  assert.equal(document.querySelector('ol li').textContent, 'Save requirement: 分支（仓库：分支）（LOOP：分支）');
   assert.deepEqual(leftover(document), [], 'bot-approve: pending');
   page.close();
 });
@@ -126,7 +126,7 @@ test('the approval page translates the fixed result wording and keeps names as t
   const results = ['已完成：保存需求：分支（LOOP：分支）', '已启动：分支（运行 run-1）', '未启动：分支（没有可用的执行机器）'];
   const english = await approvalPage(approvalDraft({ status: 'executed', results }), 'en');
   assert.deepEqual([...english.document.querySelectorAll('ol')[1].children].map((li) => li.textContent), [
-    'Done: Save requirement: 分支 (LOOP: 分支)', 'Started: 分支 (run run-1)', 'Not started: 分支 (没有可用的执行机器)',
+    'Done: Save requirement: 分支（LOOP：分支）', 'Started: 分支（运行 run-1）', 'Not started: 分支（没有可用的执行机器）',
   ]);
   english.close();
   // Chinese mode prints every server line exactly as it arrived.
@@ -135,6 +135,46 @@ test('the approval page translates the fixed result wording and keeps names as t
   assert.deepEqual([...lists[0].children].map((li) => li.textContent), ['保存需求：分支（仓库：分支）（LOOP：分支）']);
   assert.deepEqual([...lists[1].children].map((li) => li.textContent), results);
   chinese.close();
+});
+
+test('a requirement title that looks like a repository note is shown as supplied', async () => {
+  const line = '1. 保存需求：修复登录（仓库：旧仓库）（仓库：新仓库）';
+  const page = await approvalPage(approvalDraft({ operations: [line] }), 'en');
+  assert.equal(page.document.querySelector('ol li').textContent, 'Save requirement: 修复登录（仓库：旧仓库）（仓库：新仓库）');
+  page.close();
+});
+
+test('the manual run dialog keeps LOOP names apart in English mode', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.evaluate(`state.data.workflows=[
+    {id:'w-zh',projectId:state.projectFilter,name:'分支',enabled:true,status:'published',nodes:[{id:'n',type:'agent'}]},
+    {id:'w-en',projectId:state.projectFilter,name:'Branch',enabled:true,status:'published',nodes:[{id:'n',type:'agent'}]}];
+    runnableWorkflowOptions=()=>state.data.workflows;openRunModal('w-zh')`);
+  await settle(2);
+  const markup = app.document.querySelector('#runWorkflowChoice').innerHTML;
+  // Move the options into a page with the real translation observer.
+  const window = await englishWindow();
+  const select = window.document.createElement('select');
+  select.innerHTML = markup;
+  window.document.body.append(select);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual([...select.options].map((o) => [o.value, o.textContent]), [['w-zh', '分支'], ['w-en', 'Branch']]);
+  window.close();
+});
+
+test('every option that lists a name someone typed keeps it as typed', async () => {
+  // A name in a picker must never meet a dictionary entry: two different LOOPs would read alike.
+  const files = ['app/runners.js', 'app/issue-drawer.js', 'app/issues.js', 'app/evolution-home.js', 'app/sync-schedule.js', 'app/composer.js',
+    'app/assets.js', 'app/observability-dashboard.js', 'evolution.js', 'app/flows.js', 'app/bots.js', 'app/projects.js', 'app/runs.js', 'app/agents.js'];
+  const unmarked = [];
+  for (const file of files) {
+    const code = await readFile(path.join(WEB_ROOT, file), 'utf8');
+    for (const m of code.matchAll(/<option\b([^>]*)>\$\{escapeHTML\((?:w|r|p|x|b|s|n|stale|executor)\??\.name/g)) {
+      if (!/data-i18n-skip/.test(m[1])) unmarked.push(`${file}: ${m[0].slice(0, 80)}`);
+    }
+  }
+  assert.deepEqual(unmarked, []);
 });
 
 test('a clarification answer is sent as the model wrote it in both languages', async (t) => {

@@ -725,7 +725,7 @@ export default function SidePanel({
                 value={workflowId}
                 ariaLabel="流程模板"
                 onChange={(e) => setWorkflowId(e.target.value)}
-                options={workflows.map((w) => ({ value: w.id, label: w.name }))}
+                options={workflows.map((w) => ({ value: w.id, label: w.name, asTyped: true }))}
               />
             </label>
             {workflowId ? (
