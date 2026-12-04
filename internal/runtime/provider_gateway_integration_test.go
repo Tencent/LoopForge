@@ -184,6 +184,10 @@ func TestNativeProviderCustomGateway(t *testing.T) {
 			creds := RunCredentials{Codex: ProviderCredential{APIKey: "local-gateway-test-key", BaseURL: server.URL + "/v1"}, ClaudeCode: ProviderCredential{APIKey: "local-gateway-test-key", BaseURL: server.URL}}
 			if tc.bearer {
 				creds.ClaudeCode.APIKey = "Bearer " + creds.ClaudeCode.APIKey
+			} else if kind == "claude-code" {
+				// Bare custom credentials intentionally retain legacy Bearer mode.
+				// The native API-key case must request the explicit scheme.
+				creds.ClaudeCode.APIKey = "ApiKey " + creds.ClaudeCode.APIKey
 			}
 			sb := &localSandbox{workspace: workspace}
 			bound, err := bindCommand(t.Context(), sb, workspace, command, creds)
