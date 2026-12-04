@@ -1,4 +1,4 @@
-import { chatT } from "./locale";
+import { chatT, chatServerErrorText } from "./locale";
 import { useEffect, useRef, useState } from "react";
 import HarnessIcon from "./HarnessIcon";
 import { IconButton } from "./ui";
@@ -195,7 +195,7 @@ export default function ChangesPanel({ changes, onPrepareWorkflowDraft }) {
             <p className="changes-note">{chatT("正在读取改动…", "Đang đọc thay đổi…")}</p>
           ) : error ? (
             <p className="changes-note is-error" role="alert">
-              {error}
+              {chatServerErrorText(error)}
             </p>
           ) : !patch ? (
             <p className="changes-note">
@@ -241,7 +241,7 @@ export default function ChangesPanel({ changes, onPrepareWorkflowDraft }) {
       {toolbar}
       {changes?.warning ? (
         <p className="changes-note is-error" role="alert">
-          {changes.warning}
+          {chatServerErrorText(changes.warning)}
         </p>
       ) : null}
       {status === "loading" ? (

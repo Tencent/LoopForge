@@ -4413,4 +4413,9 @@ window.LF_I18N_API_ERRORS_EN = {
   "workspace Git executor is unavailable": "Workspace Git executor is unavailable.",
   "workspace Git sandbox is unavailable": "Workspace Git sandbox is unavailable."
 };
+Object.assign(window.LF_I18N_API_ERRORS_EN, {
+  "当前无法读取 Git 变更和历史，工作区文件仍可浏览。": "Git changes and history cannot be read right now, but workspace files remain browsable.",
+  "legacy runner workspace Git is unavailable; start a shared-workspace run on an updated Runner": "legacy runner workspace Git is unavailable; start a shared-workspace run on an updated Runner",
+  "workspace Git reads require Runner 0.13.6 or later; upgrade the execution machine": "workspace Git reads require Runner 0.13.6 or later; upgrade the execution machine",
+});
 Object.assign(window.LF_I18N_EN, window.LF_I18N_API_ERRORS_EN);
