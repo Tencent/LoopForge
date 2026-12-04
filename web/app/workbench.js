@@ -197,9 +197,9 @@ async function submitCredentialConnections(kind,payload){
   const saved=await api(`/api/users/${credentialUser().id}/credentials`,{method:'PUT',body:JSON.stringify(payload)});
   storeCredentialUser(saved);
   notifyCredentialsChanged();
-  // A delete leaves conversations naming a connection that no longer exists.
-  // Say it here, while the user is looking at the connection, instead of on the
-  // next send in one of those conversations.
+  // A delete drops the name everywhere it was stored, so the save reports what
+  // moved back to the default. Say it here, while the user is looking at the
+  // connection, instead of leaving it to the next run to fail.
   const warnings=Array.isArray(saved?.connectionWarnings)?saved.connectionWarnings:[];
   if(warnings.length)toast(warnings.join('；'),'warn',6000,{data:true});
   return saved;
@@ -1367,6 +1367,9 @@ async function submitCredentialEditor(row,button){
 }
 async function confirmDeleteCredential(row,button){
   const key=row.dataset.credentialRow,kind=credentialKind(key);
+  // A draft is not a saved connection: deleting it means dropping the edit, not
+  // clearing the credential the CLI already has.
+  if(kind?.agentCli&&credentialConnectionChoice(kind).draft){delete credentialUI().connection[kind.key];renderCredentialPanel();return}
   setCredentialButtonBusy(button,'删除中');
   const one=kind?.agentCli?credentialDeleteConnectionPayload(kind):null;
   try{
@@ -1408,7 +1411,7 @@ function credentialRowAction(action,row,button){
         // The last connection is the whole credential: say so before removing it.
         pane.textContent=choice.list.length===1
           ?lfT(`删除连接「${name}」？这是 ${kind.name} 唯一的连接，删除后它的 API Key 与模型目录会一起移除。`,`Delete connection "${name}"? It is the only connection for ${kind.name}, so its API Key and model catalog are removed with it.`)
-          :lfT(`删除连接「${name}」？正在用它跑的机器会先被拦下，角色和会话里引用它的模型需要另行修改。`,`Delete connection "${name}"? Machines running it are refused first; roles and sessions that reference it need editing separately.`);
+          :lfT(`删除连接「${name}」？用它跑的机器、定时任务和对话会改回默认连接，角色里选过它的模型需要重新选。`,`Delete connection "${name}"? Machines, scheduled tasks and conversations on it move to the default connection; roles that picked a model on it need choosing again.`);
       }
     }
     return showCredentialPane(row,'confirm');

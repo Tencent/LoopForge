@@ -398,7 +398,7 @@ test('renaming one connection is an edit on its own and keeps the other connecti
   assert.equal('apiKey' in body.agentCliConnections.dsh[1], false, 'the stored key is not resent or cleared');
 });
 
-test('deleting a connection says which conversations still name it', async (t) => {
+test('deleting a connection says what moved back to the default', async (t) => {
   const app = await loadApp();
   t.after(app.close);
   app.evaluate(`
@@ -411,11 +411,11 @@ test('deleting a connection says which conversations still name it', async (t) =
       agentCliCredentials:{dsh:{apiKeyConfigured:true,protocol:'chat',models:[]}}};
     state.data.users[0]=state.currentUser;
   `);
-  // The server answers the delete with what it left behind: two conversations
-  // still name the connection, which keeps the delete allowed.
+  // The server answers the delete with what it moved: two conversations named the
+  // connection and now follow the default.
   app.router.put('/api/users/1/credentials', ({ body }) => ({
     id: 1, ...body,
-    connectionWarnings: ['还有 2 个对话在用连接「备份 Key」，下次在那里发消息会提示重新选择模型'],
+    connectionWarnings: ['连接「备份 Key」已删除，2 个对话改回默认连接'],
   }));
   app.evaluate(`renderPersonalSettings();toggleCredentialRow('agentCli.dsh',true)`);
   await settle();
@@ -429,6 +429,6 @@ test('deleting a connection says which conversations still name it', async (t) =
   const body = app.router.calls.find((call) => call.method === 'PUT').body;
   assert.deepEqual(body.agentCliConnections.dsh.map((entry) => entry.name), ['api.deepseek.com']);
   const messages = [...app.document.querySelectorAll('#toastContainer .toast-item-msg')].map((item) => item.textContent);
-  assert.ok(messages.some((text) => /2 个对话/.test(text) && /备份 Key/.test(text)),
-    `the delete should report the conversations it leaves behind: ${messages.join(' | ')}`);
+  assert.ok(messages.some((text) => /2 个对话/.test(text) && /备份 Key/.test(text) && /默认连接/.test(text)),
+    `the delete should report what moved to the default: ${messages.join(' | ')}`);
 });

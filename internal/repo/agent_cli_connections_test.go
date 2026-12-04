@@ -198,7 +198,7 @@ func TestDroppedConnectionsListsOnlyWhatTheSaveDeletes(t *testing.T) {
 	}
 }
 
-func TestDeleteConnectionRefusedWhileAMachineRunsIt(t *testing.T) {
+func TestDeleteConnectionMovesTheMachineBackToTheDefault(t *testing.T) {
 	store, err := OpenTest()
 	if err != nil {
 		t.Fatal(err)
@@ -225,7 +225,7 @@ func TestDeleteConnectionRefusedWhileAMachineRunsIt(t *testing.T) {
 	}
 	// Saving makes the name the identity, so the list is named, not numbered.
 	current := []string{"官方", "备份 Key"}
-	drop := func(id string) error {
+	drop := func(id string) (domain.User, error) {
 		t.Helper()
 		entries := make([]AgentCLIConnectionUpdate, 0, len(current))
 		kept := current[:0:0]
@@ -239,27 +239,48 @@ func TestDeleteConnectionRefusedWhileAMachineRunsIt(t *testing.T) {
 		if len(entries) > 0 {
 			entries[0].Default = true
 		}
-		_, err := store.UpdateUserCredentials(user.ID, UserCredentialUpdate{AgentCLIConnections: map[string][]AgentCLIConnectionUpdate{"agy": entries}})
+		saved, err := store.UpdateUserCredentials(user.ID, UserCredentialUpdate{AgentCLIConnections: map[string][]AgentCLIConnectionUpdate{"agy": entries}})
 		if err == nil {
 			current = kept
 		}
-		return err
+		return saved, err
 	}
 
-	// The machine points at 备份 Key, so dropping it must be refused by name.
-	if err := drop("备份 Key"); err == nil || !strings.Contains(err.Error(), "mac-mini") {
-		t.Fatalf("delete of a connection in use was allowed: %v", err)
+	// The machine points at 备份 Key: deleting it moves the machine onto the
+	// default instead of leaving a name that no longer exists.
+	saved, err := drop("备份 Key")
+	if err != nil {
+		t.Fatalf("delete refused although the machine can fall back: %v", err)
 	}
-	// An unused connection is still deletable while the other one is in use.
-	if err := drop("官方"); err != nil {
+	if len(saved.ConnectionWarnings) != 1 ||
+		!strings.Contains(saved.ConnectionWarnings[0], "1 台执行机器") ||
+		!strings.Contains(saved.ConnectionWarnings[0], "备份 Key") {
+		t.Fatalf("wrong warning about the machine: %+v", saved.ConnectionWarnings)
+	}
+	runner, ok := store.Runner("runner-mac")
+	if !ok || runner.RuntimeConnectionID("agy") != "" {
+		t.Fatalf("the machine did not fall back to the default: %+v", runner.Runtimes)
+	}
+	// An unused connection is deletable too.
+	if _, err := drop("官方"); err != nil {
 		t.Fatalf("unused connection delete refused: %v", err)
 	}
-	// Back on account login the machine no longer reads the key.
+	// Back on account login the machine no longer reads the key, so nothing is
+	// reported for it.
+	if _, err := store.UpdateUserCredentials(user.ID, UserCredentialUpdate{AgentCLIConnections: map[string][]AgentCLIConnectionUpdate{
+		"agy": {
+			{ID: "官方", Name: "官方", APIKey: "sk-a", BaseURL: &url, Default: true},
+			{ID: "备份 Key", Name: "备份 Key", APIKey: "sk-b", BaseURL: &url},
+		},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	current = []string{"官方", "备份 Key"}
 	if err := store.SetRunnerRuntimeAuthMode("runner-mac", "agy", "local", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := drop("备份 Key"); err != nil {
-		t.Fatalf("delete refused although the machine logs in locally: %v", err)
+	if saved, err := drop("备份 Key"); err != nil || len(saved.ConnectionWarnings) != 0 {
+		t.Fatalf("a machine on account login still counts as a holder: %v %+v", err, saved.ConnectionWarnings)
 	}
 }
 
@@ -328,7 +349,7 @@ func connectionDrop(t *testing.T, store *Store, userID int64, kind string, curre
 	return kept, saved, nil
 }
 
-func TestDeleteConnectionRefusedWhileAScheduledJobRunsIt(t *testing.T) {
+func TestDeleteConnectionMovesAScheduledJobBackToTheDefault(t *testing.T) {
 	store, err := OpenTest()
 	if err != nil {
 		t.Fatal(err)
@@ -355,29 +376,29 @@ func TestDeleteConnectionRefusedWhileAScheduledJobRunsIt(t *testing.T) {
 	}
 	current := []string{"官方", "备份 Key"}
 
-	// The connection the job does not name stays deletable, so the guard points
-	// at the job rather than refusing every delete in the list.
+	// The connection the job does not name stays deletable without a report.
 	current, _, err = connectionDrop(t, store, user.ID, "opencode", current, "官方")
 	if err != nil {
 		t.Fatalf("unused connection delete refused: %v", err)
 	}
-	// 备份 Key is the one the job runs on: refused, naming the job.
-	if _, _, err = connectionDrop(t, store, user.ID, "opencode", current, "备份 Key"); err == nil ||
-		!strings.Contains(err.Error(), "夜间巡检") || !strings.Contains(err.Error(), "备份 Key") {
-		t.Fatalf("delete of a connection a job runs on was allowed: %v", err)
+	// 备份 Key is the one the job runs on: the delete goes through, the job drops
+	// the name and runs on the default, and the save says so.
+	_, saved, err := connectionDrop(t, store, user.ID, "opencode", current, "备份 Key")
+	if err != nil {
+		t.Fatalf("delete of a connection a job runs on was refused: %v", err)
 	}
-	// Once the job is back on the default it no longer holds the name.
-	if err := store.PutAssistantTask(user.ID, domain.AssistantTask{
-		ID: "nightly", Name: "夜间巡检", Model: "opencode:mock-model-b", IntervalSec: 3600,
-	}); err != nil {
-		t.Fatal(err)
+	if len(saved.ConnectionWarnings) != 1 ||
+		!strings.Contains(saved.ConnectionWarnings[0], "1 个定时任务") ||
+		!strings.Contains(saved.ConnectionWarnings[0], "备份 Key") {
+		t.Fatalf("wrong warning about the job: %+v", saved.ConnectionWarnings)
 	}
-	if _, _, err = connectionDrop(t, store, user.ID, "opencode", current, "备份 Key"); err != nil {
-		t.Fatalf("delete refused after the job moved to the default: %v", err)
+	task, ok := store.AssistantTask(user.ID, "nightly")
+	if !ok || task.Connection != "" {
+		t.Fatalf("the job kept a deleted name: %+v", task)
 	}
 }
 
-func TestDeleteConnectionReportsTheConversationsLeftBehind(t *testing.T) {
+func TestDeleteConnectionClearsTheConversationsOnIt(t *testing.T) {
 	store, err := OpenTest()
 	if err != nil {
 		t.Fatal(err)
@@ -411,8 +432,8 @@ func TestDeleteConnectionReportsTheConversationsLeftBehind(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A conversation must not make a connection permanent, so the delete goes
-	// through and says what it left naming the old one.
+	// A conversation cannot make a connection permanent, so the delete goes
+	// through and the conversations on it drop the name.
 	current, saved, err := connectionDrop(t, store, user.ID, "opencode", []string{"官方", "备份 Key"}, "备份 Key")
 	if err != nil {
 		t.Fatalf("delete refused although only conversations named it: %v", err)
@@ -423,12 +444,18 @@ func TestDeleteConnectionReportsTheConversationsLeftBehind(t *testing.T) {
 	if len(saved.ConnectionWarnings) != 1 ||
 		!strings.Contains(saved.ConnectionWarnings[0], "2 个对话") ||
 		!strings.Contains(saved.ConnectionWarnings[0], "备份 Key") {
-		t.Fatalf("wrong warning about the conversations left behind: %+v", saved.ConnectionWarnings)
+		t.Fatalf("wrong warning about the conversations: %+v", saved.ConnectionWarnings)
 	}
-	// The conversations keep their own record; the save does not rewrite them.
+	// The conversations keep their model and their messages, and follow the
+	// default connection from now on.
 	session, ok := store.AssistantSession(user.ID, "chat-a")
-	if !ok || session.Connection != "备份 Key" {
-		t.Fatalf("the delete rewrote a conversation: %+v", session)
+	if !ok || session.Connection != "" || session.Model != "mock-model-b" {
+		t.Fatalf("the conversation kept the deleted name: %+v", session)
+	}
+	// A conversation already on the default is not touched.
+	onDefault, ok := store.AssistantSession(user.ID, "chat-default")
+	if !ok || onDefault.Connection != "" {
+		t.Fatalf("a conversation on the default was rewritten: %+v", onDefault)
 	}
 	// Warnings answer that one save instead of being stored with the user.
 	reloaded, _ := store.User(user.ID)
@@ -436,3 +463,49 @@ func TestDeleteConnectionReportsTheConversationsLeftBehind(t *testing.T) {
 		t.Fatalf("the warning was persisted: %+v", reloaded.ConnectionWarnings)
 	}
 }
+
+// The older whole-credential delete removes the connection the row shows, so the
+// conversations naming it have to be cleared in that save too.
+func TestDeletingTheWholeCredentialClearsTheConversations(t *testing.T) {
+	store, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.PutUser(domain.User{LoginName: "conn-clear-owner"}); err != nil {
+		t.Fatal(err)
+	}
+	user, _ := store.UserByLoginName("conn-clear-owner")
+	url := "https://api.example.com"
+	if _, err := store.UpdateUserCredentials(user.ID, UserCredentialUpdate{AgentCLIConnections: map[string][]AgentCLIConnectionUpdate{
+		"opencode": {
+			{ID: "官方", Name: "官方", APIKey: "sk-a", BaseURL: &url, Default: true},
+		},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutAssistantSession(user.ID, domain.AssistantSession{
+		ID: "chat-all", Executor: "opencode", Model: "mock-model", Connection: "官方",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The row's own delete sends the clear shape the credential editor uses.
+	saved, err := store.UpdateUserCredentials(user.ID, UserCredentialUpdate{AgentCLICredentials: map[string]AgentCLICredentialUpdate{
+		"opencode": {APIKeyClear: true, BaseURL: ptrOf(""), Protocol: ptrOf(""), Models: &[]domain.CLIModel{}},
+	}})
+	if err != nil {
+		t.Fatalf("clearing the credential failed: %v", err)
+	}
+	if len(saved.AgentCLIConnections["opencode"]) != 0 {
+		t.Fatalf("the credential survived the clear: %+v", saved.AgentCLIConnections["opencode"])
+	}
+	if len(saved.ConnectionWarnings) == 0 || !strings.Contains(strings.Join(saved.ConnectionWarnings, "；"), "官方") {
+		t.Fatalf("the clear did not report the conversation it moved: %+v", saved.ConnectionWarnings)
+	}
+	session, ok := store.AssistantSession(user.ID, "chat-all")
+	if !ok || session.Connection != "" {
+		t.Fatalf("the conversation kept a cleared name: %+v", session)
+	}
+}
+
+func ptrOf(value string) *string { return &value }

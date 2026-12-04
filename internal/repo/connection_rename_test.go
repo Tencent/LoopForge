@@ -117,8 +117,9 @@ func TestRenameLeavesOtherCLIConversationsAlone(t *testing.T) {
 }
 
 // A Studio job that names a connection runs unattended on it, so deleting that
-// connection has to be refused the same way a scheduled task's is.
-func TestDeleteConnectionRefusedWhileAStudioJobRunsIt(t *testing.T) {
+// connection clears the name and the job falls back to the default, reported in
+// the same save.
+func TestDeleteConnectionMovesAStudioJobBackToTheDefault(t *testing.T) {
 	store, err := OpenTest()
 	if err != nil {
 		t.Fatal(err)
@@ -143,14 +144,22 @@ func TestDeleteConnectionRefusedWhileAStudioJobRunsIt(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// 官方 is not named by the job, so it stays deletable: the guard points at
-	// the one job instead of blocking the whole list.
+	// 官方 is not named by the job, so it deletes without a report.
 	if _, _, err := connectionDrop(t, store, user.ID, "opencode", []string{"官方", "备份 Key"}, "官方"); err != nil {
 		t.Fatalf("unused connection delete refused: %v", err)
 	}
-	if _, _, err := connectionDrop(t, store, user.ID, "opencode", []string{"备份 Key"}, "备份 Key"); err == nil ||
-		!strings.Contains(err.Error(), "夜间巡检") || !strings.Contains(err.Error(), "Studio 定时任务") {
-		t.Fatalf("delete of a connection a Studio job runs on was allowed: %v", err)
+	_, saved, err := connectionDrop(t, store, user.ID, "opencode", []string{"备份 Key"}, "备份 Key")
+	if err != nil {
+		t.Fatalf("delete of a connection a Studio job runs on was refused: %v", err)
+	}
+	if len(saved.ConnectionWarnings) != 1 ||
+		!strings.Contains(saved.ConnectionWarnings[0], "1 个 Studio 定时任务") ||
+		!strings.Contains(saved.ConnectionWarnings[0], "备份 Key") {
+		t.Fatalf("wrong warning about the Studio job: %+v", saved.ConnectionWarnings)
+	}
+	job, ok := store.ScheduleJob("studio-nightly")
+	if !ok || job.AssistantConnection != "" || job.AssistantModel != "opencode:mock-model-b" {
+		t.Fatalf("the Studio job kept the deleted name: %+v", job)
 	}
 }
 
