@@ -909,7 +909,9 @@ function sopDeliveryPane(issue,data){
   const repoFacts=deliveryRepoFacts(issue,repos);
   const frozenBranches=[...new Set(frozen.map(r=>r.baseBranch).filter(Boolean))];
   const ctx=run?.executionContext;
-  const clarificationInput={
+  const clarificationInput=ctx?.clarificationInput?.status==='included'&&ctx.clarificationInput.source==='conversation'
+    ?lfT('含对话中确认的澄清结论与答复','Includes the clarification agreed in the conversation')
+    :{
     included:lfT('含本次运行的澄清结论','Includes a clarification conclusion'),
     not_ready:lfT('发起时结论尚未就绪','Conclusion was pending at launch'),
     missing:lfT('发起时没有结论','No conclusion at launch')

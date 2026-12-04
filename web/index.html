@@ -1270,6 +1270,7 @@
             <div data-schedule-reference-editor hidden>
               <div id="schedulePromptEditor"></div>
             </div>
+            <div id="scheduleReferenceWarning" class="schedule-ref-warning-banner" role="alert" hidden></div>
             <div>
               <label>调度</label>
               <div class="schedule-timing-row">
@@ -1384,6 +1385,7 @@
         <div id="sharedScheduleParameterRows" class="shared-schedule-parameter-rows"></div>
         <label>版本说明<input class="input" name="changeNote" maxlength="1000" placeholder="说明本次调整，供订阅项目决定是否升级"></label>
         <p id="sharedSchedulePublishReferences" class="schedule-field-hint"></p>
+        <div id="sharedSchedulePublishPreflight" class="shared-schedule-preflight" aria-live="polite" hidden></div>
         <p id="sharedSchedulePublishError" class="schedule-field-hint" role="status"></p>
         <div class="shared-schedule-actions"><button class="button primary" type="submit">发布 v1</button></div>
       </form>

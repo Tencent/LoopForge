@@ -332,11 +332,16 @@ func (h issuesHandlers) issueSOPs(c *gin.Context, issue domain.Issue) {
 
 func (h issuesHandlers) dispatchIssueRoute(c *gin.Context, issue domain.Issue) {
 	var request struct {
-		Rerun      bool   `json:"rerun"`
-		WorkflowID string `json:"workflowId"`
-		Reopen     bool   `json:"reopen"`
+		Rerun         bool   `json:"rerun"`
+		WorkflowID    string `json:"workflowId"`
+		Reopen        bool   `json:"reopen"`
+		Clarification string `json:"clarification"`
 	}
 	if !decodeOptional(c, &request) {
+		return
+	}
+	if len(strings.TrimSpace(request.Clarification)) > maxDispatchClarificationBytes {
+		c.JSON(http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("clarification 不能超过 %d 字节，请只保留确认的结论和答复", maxDispatchClarificationBytes)})
 		return
 	}
 	var triggerUserID int64
@@ -345,6 +350,7 @@ func (h issuesHandlers) dispatchIssueRoute(c *gin.Context, issue domain.Issue) {
 	}
 	req := dispatchRequest{
 		IssueID: issue.ID, WorkflowID: request.WorkflowID, Rerun: request.Rerun, TriggerUserID: triggerUserID,
+		Clarification:  request.Clarification,
 		WorkspaceRunID: dispatchConversationWorkspace(h.deps, c.Request, triggerUserID, issue.ProjectID),
 	}
 	if c.FullPath() == "/api/issues/:id/dispatch-preflight" {

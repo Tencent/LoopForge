@@ -78,6 +78,7 @@ type assistantRequest struct {
 	ReferenceWorkflowIDs []string        `json:"referenceWorkflowIds,omitempty"`
 	workspaceToken       string
 	contextText          string
+	issueUnavailable     bool
 	// linkedIssueID is the issue this turn itself linked to the conversation
 	// while preparing its context (an @-mentioned issue), so starting the
 	// turn does not mistake that link for a concurrent rebinding.

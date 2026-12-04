@@ -387,6 +387,38 @@ describe("content and panels", () => {
     expect(existingChat.linkIssue).toHaveBeenCalledWith("");
   });
 
+  test("falls back to unavailable status when issue lookup returns 404 and clears search", async () => {
+    const user = userEvent.setup();
+    const originalImpl = apiMock.getMockImplementation();
+    apiMock.mockImplementation(async (path) => {
+      if (path === "/api/issues/missing-issue") {
+        const err = new Error("not found");
+        err.status = 404;
+        throw err;
+      }
+      return originalImpl(path);
+    });
+    try {
+      const missingChat = {
+        ...chat,
+        activeId: "s1",
+        session: { id: "s1", projectId: "p1", issueId: "missing-issue" },
+        issueId: "missing-issue",
+        linkIssue: vi.fn(async () => true),
+      };
+      render(<IssueContext chat={missingChat} open hideTrigger onClose={vi.fn()} />);
+      expect(await screen.findByText("原关联需求已不可用。可解除关联，也可选择其他需求。")).toBeInTheDocument();
+      expect(screen.queryByRole("link")).not.toBeInTheDocument();
+      const input = screen.getByLabelText("搜索关联需求");
+      await user.type(input, "需求");
+      expect(input).toHaveValue("需求");
+      await user.click(screen.getByRole("button", { name: "清空搜索" }));
+      expect(input).toHaveValue("");
+    } finally {
+      apiMock.mockImplementation(originalImpl);
+    }
+  });
+
   test("renders side panel tabs, draft card and artifact directory", async () => {
     const user = userEvent.setup();
     const setSelected = vi.fn();
