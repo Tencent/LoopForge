@@ -708,21 +708,23 @@ func (r *RunnersRepo) ClaimRunnerTask(runnerID string, providers []string, now t
 
 // StartRunnerTask moves a leased task into running.
 func (r *RunnersRepo) StartRunnerTask(id, runnerID string, now time.Time) error {
-	return r.DB.Transaction(func(tx *gorm.DB) error {
-		row, ok := r.takeRunnerTaskForLease(tx, id, runnerID)
-		if !ok {
-			return ErrRunnerTaskLeaseLost
-		}
-		task := runnerTaskFromRow(row)
-		task.Status = domain.RunnerTaskRunning
-		if task.StartedAt == nil {
-			started := now
-			task.StartedAt = &started
-		}
-		task.UpdatedAt = now
-		return tx.Model(&runnerTaskRow{}).Where("id = ?", id).Updates(map[string]any{
-			"status": task.Status, "payload": runnerTaskPayloadBytes(task), "updated_at": now,
-		}).Error
+	return RetryDeadlock(func() error {
+		return r.DB.Transaction(func(tx *gorm.DB) error {
+			row, ok := r.takeRunnerTaskForLease(tx, id, runnerID)
+			if !ok {
+				return ErrRunnerTaskLeaseLost
+			}
+			task := runnerTaskFromRow(row)
+			task.Status = domain.RunnerTaskRunning
+			if task.StartedAt == nil {
+				started := now
+				task.StartedAt = &started
+			}
+			task.UpdatedAt = now
+			return tx.Model(&runnerTaskRow{}).Where("id = ?", id).Updates(map[string]any{
+				"status": task.Status, "payload": runnerTaskPayloadBytes(task), "updated_at": now,
+			}).Error
+		})
 	})
 }
 
