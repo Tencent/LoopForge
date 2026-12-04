@@ -103,3 +103,27 @@ func TestVietnameseMessageCatalogCoversEnglishKeysAndTemplateTokens(t *testing.T
 		}
 	}
 }
+func TestClaudeCredentialPlatformErrorsAreKnownWithoutChangingRawProviderText(t *testing.T) {
+	for _, tt := range []struct {
+		source, english, vietnamese string
+	}{
+		{"请选择有效的 Claude Code 认证方式", "Please choose a valid Claude Code authentication method.", "Vui lòng chọn phương thức xác thực Claude Code hợp lệ."},
+		{"请填写有效的 Claude Code Bearer Token", "Enter a valid Claude Code Bearer token.", "Vui lòng nhập Bearer token Claude Code hợp lệ."},
+		{"请先填写 Claude Code API Key 或 Bearer Token", "Configure a Claude Code API key or Bearer token first.", "Vui lòng nhập API key Claude Code hoặc Bearer token trước."},
+		{"请填写有效的 Claude Code API Key", "Enter a valid Claude Code API key.", "Vui lòng nhập API key Claude Code hợp lệ."},
+	} {
+		if got := English.Message(tt.source); got != tt.english {
+			t.Errorf("English credential error %q translated as %q", tt.source, got)
+		}
+		if got := Vietnamese.Message(tt.source); got != tt.vietnamese {
+			t.Errorf("Vietnamese credential error %q translated as %q", tt.source, got)
+		}
+		if got := Chinese.Message(tt.source); got != tt.source {
+			t.Errorf("Chinese credential error must keep canonical text %q, got %q", tt.source, got)
+		}
+	}
+	const providerData = "Claude provider stderr: 用户原始内容 401"
+	if got := Vietnamese.Message(providerData); got != providerData {
+		t.Fatalf("raw provider diagnostic changed: %q", got)
+	}
+}

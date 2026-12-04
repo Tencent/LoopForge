@@ -182,5 +182,9 @@
   "飞书开放平台地址（可选）": "Địa chỉ nền tảng mở Feishu (tùy chọn)",
   "请提供 projectId 和 GitHub 仓库地址 repoUrl，名称和仓库标识会自动识别": "Nhập projectId và URL kho GitHub (repoUrl). Tên và ID kho mã sẽ được nhận diện tự động.",
   "飞书知识库 / 云文档": "Kho tri thức / tài liệu đám mây Feishu",
-  "默认运行沙箱不能删除；可编辑配置或新建其他沙箱": "Không thể xóa sandbox mặc định; sửa cài đặt hoặc tạo sandbox khác."
+  "默认运行沙箱不能删除；可编辑配置或新建其他沙箱": "Không thể xóa sandbox mặc định; sửa cài đặt hoặc tạo sandbox khác.",
+  "请选择有效的 Claude Code 认证方式": "Vui lòng chọn phương thức xác thực Claude Code hợp lệ.",
+  "请填写有效的 Claude Code Bearer Token": "Vui lòng nhập Bearer token Claude Code hợp lệ.",
+  "请先填写 Claude Code API Key 或 Bearer Token": "Vui lòng nhập API key Claude Code hoặc Bearer token trước.",
+  "请填写有效的 Claude Code API Key": "Vui lòng nhập API key Claude Code hợp lệ."
 }
