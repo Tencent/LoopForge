@@ -1,6 +1,8 @@
 package runtime
 
 import (
+	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -417,6 +420,12 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 			modelConfig["attachment"] = true
 			modelConfig["modalities"] = map[string][]string{"input": {"text", "image"}, "output": {"text"}}
 		}
+		if outputLimit, ok := zhipuFlashOutputLimit(baseURL, protocol, model); ok {
+			// OpenCode defaults to 32000 max output tokens. The official Zhipu
+			// endpoint rejects a request above the model's own limit with a
+			// gateway 400, so tell OpenCode both the context and the limit.
+			modelConfig["limit"] = map[string]any{"context": zhipuFlashContext, "output": outputLimit}
+		}
 		config := map[string]any{
 			"provider": map[string]any{"agentflow": map[string]any{
 				"npm":     npm,
@@ -548,17 +557,75 @@ func agentCLIPiAPI(protocol string) string {
 	return map[string]string{AgentCLIProtocolChat: "openai-completions", AgentCLIProtocolResponses: "openai-responses", AgentCLIProtocolMessages: "anthropic-messages"}[protocol]
 }
 
+//go:embed dsh_reasoning.mjs
+var dshReasoningModule []byte
+
+// A self-contained ESM URL also works when a runner or sandbox has a different HOME.
+var dshReasoningModuleURL = "data:text/javascript;base64," + base64.StdEncoding.EncodeToString(dshReasoningModule)
+
+//go:embed dsh_project_credentials.mjs
+var dshProjectCredentialModule []byte
+
+var dshProjectCredentialModuleURL = "data:text/javascript;base64," + base64.StdEncoding.EncodeToString(dshProjectCredentialModule)
+
+// DSHGatewayModelEfforts returns the known levels for this gateway's model.
+func DSHGatewayModelEfforts(baseURL, model string) []string {
+	if model == "glm-5.3-flash" {
+		u, err := url.Parse(baseURL)
+		if err == nil && u.Scheme == "https" && strings.EqualFold(u.Hostname(), "open.bigmodel.cn") &&
+			strings.TrimRight(u.Path, "/") == "/api/paas/v4" {
+			return []string{"low", "high", "max"}
+		}
+	}
+	return nil
+}
+
+// zhipuFlashContext is the shared context window of the Zhipu Flash models
+// with a known output limit. OpenCode's model limit object requires a context
+// alongside the output limit; the value matches the endpoint's documentation.
+const zhipuFlashContext = 131072
+
+// zhipuFlashOutputLimit reports the output-token limit the official Zhipu
+// endpoint enforces for the Flash models whose limit differs from the CLI
+// defaults. Only the official https endpoint over the chat protocol carries
+// these per-model limits.
+func zhipuFlashOutputLimit(baseURL, protocol, model string) (int, bool) {
+	endpoint, err := url.Parse(baseURL)
+	if err != nil || endpoint.Scheme != "https" || !strings.EqualFold(endpoint.Hostname(), "open.bigmodel.cn") ||
+		protocol != AgentCLIProtocolChat {
+		return 0, false
+	}
+	// Zhipu model ids are case-insensitive, so a hand-typed GLM-4.5-Flash hits the same limit.
+	switch strings.ToLower(model) {
+	case "glm-4-flash-250414":
+		return 16384, true
+	case "glm-z1-flash":
+		return 32768, true
+	case "glm-4.5-flash":
+		return 98304, true
+	}
+	return 0, false
+}
+
 // applyDeepSeekCredential writes the DeepSeek Harness model patch and puts the
 // launcher --patch flags ahead of the profile's own arguments.
 func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol, model, effort string, imageInput bool, argv []string) ([]string, map[string]string, error) {
-	env := map[string]string{}
-	patch := []any{}
+	env := map[string]string{dshProjectCredentialKeysEnv: ""}
+	patch := []any{map[string]any{"insert": []map[string]string{
+		{"id": "loopforge-reasoning-stream", "name": dshReasoningModuleURL},
+		{"id": "loopforge-project-credentials", "name": dshProjectCredentialModuleURL},
+	}}}
 	selection := map[string]any{}
 	deepSeekModel := model == "deepseek-flash" || model == "deepseek-v4-pro"
 	if baseURL == "" && (deepSeekModel || model == "") && effort == "" {
 		// Headless resumes reuse the saved selection unless the patch names
 		// an effort. Restore the built-in route's default for a blank choice.
 		effort = "high"
+	}
+	// Existing roles can store "none". The official Zhipu Flash endpoint
+	// accepts its default route with no effort override.
+	if effort == "none" && protocol == AgentCLIProtocolChat && DSHGatewayModelEfforts(baseURL, model) != nil {
+		effort = ""
 	}
 	if effort != "" {
 		if err := domain.ValidateAgentEffort(effort, AgentCLIDeepSeek); err != nil {
@@ -583,12 +650,9 @@ func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol,
 		env[agentCLIKeyEnv] = key
 		provider := "agentflow"
 		modelConfig := map[string]any{"id": model}
-		// The official Zhipu Flash endpoint rejects the Harness default output
-		// limit for this model. Keep custom gateways on their own defaults.
-		if endpoint, err := url.Parse(baseURL); err == nil &&
-			endpoint.Scheme == "https" && strings.EqualFold(endpoint.Hostname(), "open.bigmodel.cn") &&
-			model == "glm-4-flash-250414" && protocol == AgentCLIProtocolChat {
-			modelConfig["maxTokens"] = 16384
+		// The official Zhipu endpoint enforces a different output limit for each Flash model.
+		if outputLimit, ok := zhipuFlashOutputLimit(baseURL, protocol, model); ok {
+			modelConfig["maxTokens"] = outputLimit
 		}
 		if imageInput {
 			modelConfig["input"] = []string{"text", "image"}
@@ -600,6 +664,18 @@ func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol,
 			modelConfig["reasoningEfforts"] = map[string]any{"off": nil, "low": "low", "high": "high", "max": "max"}
 			if api == "openai-completions" && deepSeekModel {
 				modelConfig["compat"] = map[string]any{"thinkingFormat": "deepseek"}
+			}
+			if levels := DSHGatewayModelEfforts(baseURL, model); api == "openai-completions" && levels != nil {
+				if !slices.Contains(levels, effort) {
+					return nil, nil, fmt.Errorf("%s 不支持所选思考强度 %q", model, effort)
+				}
+				// pi-ai's Z.AI defaults toggle thinking but omit the effort field.
+				wireLevels := make(map[string]string, len(levels))
+				for _, level := range levels {
+					wireLevels[level] = level
+				}
+				modelConfig["reasoningEfforts"] = wireLevels
+				modelConfig["compat"] = map[string]any{"thinkingFormat": "zai", "supportsReasoningEffort": true}
 			}
 		}
 		patch = append(patch, map[string]any{"id": "llm-pi-ai", "config": map[string]any{"providers": map[string]any{provider: map[string]any{

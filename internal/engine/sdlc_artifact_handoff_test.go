@@ -89,7 +89,7 @@ func TestSDLCParentHandoffRejectsUnsafeEvidence(t *testing.T) {
 	if len(c.Artifacts) != 1 || c.Artifacts[0].SHA256 != p.Artifacts[0].SHA256 || c.Artifacts[0].RunID != c.ID {
 		t.Fatalf("incorrect frozen artifact %+v", c.Artifacts)
 	}
-	_, files := runnerArtifactInputs(c.WorkflowSnapshot, domain.WorkflowNode{ID: "consume"}, c, true)
+	_, files, _ := runnerArtifactInputs(c.WorkflowSnapshot, domain.WorkflowNode{ID: "consume"}, c, true)
 	if len(files) != 1 || files[0].SHA256 != p.Artifacts[0].SHA256 {
 		t.Fatalf("runner missed inherited input: %+v", files)
 	}

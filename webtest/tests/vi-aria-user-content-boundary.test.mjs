@@ -20,8 +20,10 @@ test("the attribute translator protects a source-localized aria label containing
     translateExact: value => value === '规则' ? 'Quy tắc' : value,
   };
   const dataAttr = i18n.match(/const dataAttr = [^\n]+;/)?.[0];
+  const skipAttr = i18n.match(/const skipAttr = [^\n]+;/)?.[0];
   assert.ok(dataAttr);
-  const translate = vm.runInNewContext(dataAttr + "\n" + match[0] + "\ntranslateAttrs", sandbox);
+  assert.ok(skipAttr, "attribute-specific localization guard is present");
+  const translate = vm.runInNewContext(dataAttr + "\n" + skipAttr + "\n" + match[0] + "\ntranslateAttrs", sandbox);
   const element = protectedLabel => {
     const attrs = new Map([["aria-label", "Sửa quy tắc “规则”"]]);
     if (protectedLabel) attrs.set("data-i18n-aria-skip", "");

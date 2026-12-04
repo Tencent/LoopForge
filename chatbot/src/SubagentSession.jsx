@@ -142,7 +142,7 @@ export function SubagentSession({ agent, live = false, artifacts = [], onOpenArt
                 >
                   <HarnessIcon name="doc" size={17} />
                   <span>
-                    <strong>{title}</strong>
+                    <strong data-i18n-skip="">{title}</strong>
                     <small>{artifactSourceLabel(source)}</small>
                   </span>
                   <HarnessIcon name="chevron-right" size={14} />
@@ -151,7 +151,7 @@ export function SubagentSession({ agent, live = false, artifacts = [], onOpenArt
                 <div className="artifact-row" key={`${title}-${index}`} data-missing={missing || undefined}>
                   <HarnessIcon name={missing ? "alert" : "doc"} size={17} />
                   <span>
-                    <strong>{title}</strong>
+                    <strong data-i18n-skip="">{title}</strong>
                     <small>{missing ? chatT("缺少必需交付物", "Thiếu sản phẩm bàn giao bắt buộc") : pending ? chatT("交付物 · 回复完成后可打开", "Sản phẩm bàn giao · có thể mở sau khi phản hồi hoàn tất") : artifactSourceLabel(source)}</small>
                   </span>
                 </div>

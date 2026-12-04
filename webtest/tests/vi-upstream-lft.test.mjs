@@ -13,12 +13,19 @@ test('upstream sandbox, Git HTTPS and observability labels have explicit Vietnam
   const vi = context.window.LF_I18N_VI;
   let count = 0;
   for (const file of ['app/flows.js', 'app/git-http-credentials.js', 'app/observability.js', 'app/platform-https-hosts.js']) {
-    const matches = [...read(file).matchAll(/lfT\(\s*'([^']+)'\s*,\s*'([^']+)'/g)];
+    // A literal three-argument lfT call already supplies EN + VI locally;
+    // two-argument calls still require both catalog translations.
+    const matches = [...read(file).matchAll(/lfT\(\s*'([^']+)'\s*,\s*'([^']+)'(?:\s*,\s*'([^']+)')?/g)];
     assert.ok(matches.length > 0, 'expected localization calls in ' + file);
-    for (const [, zh, fallback] of matches) {
+    for (const [, zh, fallback, viLiteral] of matches) {
       if (!/[\u3400-\u9fff]/u.test(zh)) continue;
-      assert.ok(en[zh]?.trim(), 'English text: ' + file + ': ' + zh);
-      assert.ok(vi[zh]?.trim(), 'Vietnamese text: ' + file + ': ' + zh);
+      assert.ok(fallback.trim() && !/[\u3400-\u9fff]/u.test(fallback), 'English fallback: ' + file + ': ' + zh);
+      if (viLiteral !== undefined) {
+        assert.ok(viLiteral.trim() && !/[\u3400-\u9fff]/u.test(viLiteral), 'Vietnamese literal: ' + file + ': ' + zh);
+      } else {
+        assert.ok(en[zh]?.trim(), 'English text: ' + file + ': ' + zh);
+        assert.ok(vi[zh]?.trim(), 'Vietnamese text: ' + file + ': ' + zh);
+      }
       count++;
     }
   }

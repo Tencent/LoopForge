@@ -53,6 +53,69 @@ func (r *CatalogRepo) SharedScheduleTasks() ([]domain.SharedScheduleVersion, err
 	}
 	return out, nil
 }
+
+// PinnedSharedScheduleTasks returns historical shared-task versions still used
+// by saved subscriptions or nonterminal LOOP runs. A publisher may remove an
+// asset in v2, but a subscriber or already started v1 run still needs it.
+// Keep database and payload errors visible so unsharing fails closed.
+func (r *CatalogRepo) PinnedSharedScheduleTasks() ([]domain.SharedScheduleVersion, error) {
+	versions := make([]domain.SharedScheduleVersion, 0)
+	seen := make(map[string]bool)
+	addPin := func(id string, versionNumber int) error {
+		if id == "" || versionNumber < 1 {
+			return nil
+		}
+		key := fmt.Sprintf("%s-v%d", id, versionNumber)
+		if seen[key] {
+			return nil
+		}
+		version, err := r.SharedScheduleVersion(id, versionNumber)
+		if err != nil {
+			return err
+		}
+		seen[key] = true
+		versions = append(versions, version)
+		return nil
+	}
+
+	var jobs []scheduleJobRow
+	if err := r.DB.Select("payload").Find(&jobs).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range jobs {
+		var job domain.ScheduleJob
+		if err := json.Unmarshal(row.Payload, &job); err != nil {
+			return nil, err
+		}
+		if err := addPin(job.SharedTaskID, job.SharedTaskVersion); err != nil {
+			return nil, err
+		}
+	}
+
+	// A job may already be deleted or upgraded while a v1 run is still
+	// executing. Only inspect nonterminal run headers; loading all full runs
+	// would hydrate every node and artifact unnecessarily.
+	var runs []runRow
+	if err := r.DB.Select("status", "execution_context").
+		Where("status NOT IN ?", []string{"succeeded", "failed", "cancelled"}).
+		Find(&runs).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range runs {
+		if len(row.ExecutionContext) == 0 {
+			continue
+		}
+		var execution domain.TelemetryContext
+		if err := json.Unmarshal(row.ExecutionContext, &execution); err != nil {
+			return nil, err
+		}
+		if err := addPin(execution.SharedScheduleID, execution.SharedScheduleVersion); err != nil {
+			return nil, err
+		}
+	}
+	return versions, nil
+}
+
 func (r *CatalogRepo) PublishSharedSchedule(jobID, projectID string, v domain.SharedScheduleVersion, baseVersion int) (domain.SharedScheduleVersion, error) {
 	if err := v.Validate(); err != nil {
 		return v, err

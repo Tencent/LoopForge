@@ -9,21 +9,12 @@ import (
 )
 
 func readyNodes(wf domain.WorkflowDefinition, r domain.Run) []domain.WorkflowNode {
-	deps := map[string][]string{}
-	for _, e := range wf.Edges {
-		deps[e.Target] = append(deps[e.Target], e.Source)
-	}
 	out := []domain.WorkflowNode{}
 	for _, n := range wf.Nodes {
-		if r.Nodes[n.ID].Status != "pending" {
+		if r.Nodes[n.ID] == nil || r.Nodes[n.ID].Status != "pending" {
 			continue
 		}
-		ready := true
-		for _, d := range deps[n.ID] {
-			if r.Nodes[d].Status != "succeeded" {
-				ready = false
-			}
-		}
+		ready, _, _ := nodeReadiness(wf, r, n)
 		if ready {
 			out = append(out, n)
 		}
@@ -98,6 +89,15 @@ func replayUpstreamSucceeded(run domain.Run, nodeID string) bool {
 }
 
 func workflowUpstreamSucceeded(wf domain.WorkflowDefinition, run domain.Run, nodeID string) bool {
+	for _, n := range wf.Nodes {
+		if n.ID == nodeID {
+			ready, _, _ := nodeReadiness(wf, run, n)
+			if !ready {
+				return false
+			}
+			break
+		}
+	}
 	seen := map[string]bool{nodeID: true}
 	queue := []string{nodeID}
 	for len(queue) > 0 {
@@ -108,7 +108,7 @@ func workflowUpstreamSucceeded(wf domain.WorkflowDefinition, run domain.Run, nod
 				continue
 			}
 			upstream := run.Nodes[edge.Source]
-			if upstream == nil || upstream.Status != "succeeded" {
+			if upstream == nil || (upstream.Status != "succeeded" && upstream.Status != "skipped") {
 				return false
 			}
 			seen[edge.Source] = true
@@ -119,9 +119,30 @@ func workflowUpstreamSucceeded(wf domain.WorkflowDefinition, run domain.Run, nod
 }
 
 func allSucceeded(wf domain.WorkflowDefinition, r domain.Run) bool {
+	successfulSink := false
+	hasOutgoing := map[string]bool{}
+	for _, edge := range wf.Edges {
+		hasOutgoing[edge.Source] = true
+	}
 	for _, definition := range wf.Nodes {
 		n := r.Nodes[definition.ID]
-		if n == nil || n.Status != "succeeded" {
+		if n == nil || (n.Status != "succeeded" && n.Status != "skipped") {
+			return false
+		}
+		if n.Status == "succeeded" && !hasOutgoing[definition.ID] {
+			successfulSink = true
+		}
+	}
+	return len(wf.Nodes) == 0 || successfulSink
+}
+
+func allRoutingFinished(wf domain.WorkflowDefinition, r domain.Run) bool {
+	if len(wf.Nodes) == 0 {
+		return false
+	}
+	for _, node := range wf.Nodes {
+		nr := r.Nodes[node.ID]
+		if nr == nil || (nr.Status != "succeeded" && nr.Status != "skipped") {
 			return false
 		}
 	}
@@ -157,6 +178,10 @@ func hasFailed(wf domain.WorkflowDefinition, r domain.Run) bool {
 }
 
 func validate(wf domain.WorkflowDefinition) error {
+	return validateWithStore(nil, wf)
+}
+
+func validateWithStore(st *repo.Store, wf domain.WorkflowDefinition) error {
 	if err := domain.ValidateWorkflowKnowledge(wf); err != nil {
 		return err
 	}
@@ -186,6 +211,15 @@ func validate(wf domain.WorkflowDefinition) error {
 		if n.OnFailure == "reject" && n.RejectTo == "" {
 			return fmt.Errorf("node %s reject target is required", n.ID)
 		}
+	}
+	var routingErr error
+	if st != nil {
+		routingErr = ValidateWorkflowRoutingWithStore(st, wf)
+	} else {
+		routingErr = validateRouting(wf)
+	}
+	if routingErr != nil {
+		return routingErr
 	}
 	return validateDAG(ids, wf.Edges)
 }
@@ -229,6 +263,9 @@ func validateNode(workflowID string, n domain.WorkflowNode) error {
 	}
 	if n.RetryStrategy != "" && n.RetryStrategy != "targeted_fix" && n.RetryStrategy != "full_redo" {
 		return fmt.Errorf("node %s has invalid retryStrategy %q", n.ID, n.RetryStrategy)
+	}
+	if err := validateJoinRule(n); err != nil {
+		return err
 	}
 	artifactNames := map[string]bool{}
 	for _, contract := range n.ArtifactOutputs {

@@ -12,7 +12,7 @@ test('SkillHub empty state is Vietnamese and preserves raw search terms',()=>{
 test('SkillHub and shared task cards do not translate provider content or diagnostic errors',()=>{
  const s=read('skillhub.js'),t=read('shared-schedules.js');
  assert.match(s,/<h3 data-i18n-skip>/);
- assert.match(s,/asset-card-desc" data-i18n-skip/);
+ assert.match(s,/asset-card-desc"\$\{item.description\|\|item.descriptionOriginal\?' data-i18n-skip'/);
  assert.match(t,/shared-schedule-market-source" data-i18n-skip/);
- assert.match(t,/sharedScheduleCatalogError\)}<\/span>/);
+ assert.match(t,/escapeHTML\(sharedScheduleCatalogError\)}<\/span>/);
 });

@@ -25,6 +25,8 @@ type userWithConfig struct {
 	DeptID                       int        `gorm:"column:dept_id"`
 	DeptName                     string     `gorm:"column:dept_name"`
 	PlatformRole                 string     `gorm:"column:platform_role"`
+	DisabledAt                   *time.Time `gorm:"column:disabled_at"`
+	DisabledBy                   string     `gorm:"column:disabled_by"`
 	GitToken                     *string    `gorm:"column:git_token"`
 	GitSSHKeyConfigured          bool       `gorm:"column:git_ssh_key_configured"`
 	GitHTTPCredentialsConfigured bool       `gorm:"column:git_http_credentials_configured"`
@@ -48,7 +50,7 @@ type userWithConfig struct {
 }
 
 const userSelectColumns = `u.id, u.staff_id, u.login_name, u.chinese_name, u.dept_id, u.dept_name,
-	COALESCE(u.platform_role, '') AS platform_role,
+	COALESCE(u.platform_role, '') AS platform_role, u.disabled_at, COALESCE(u.disabled_by, '') AS disabled_by,
 	c.git_token, EXISTS (SELECT 1 FROM user_git_ssh_keys k WHERE k.user_id = u.id) AS git_ssh_key_configured,
 	EXISTS (SELECT 1 FROM user_git_http_credentials h WHERE h.user_id = u.id) AS git_http_credentials_configured,
 	EXISTS (SELECT 1 FROM user_git_http_credentials h WHERE h.user_id = u.id AND h.host = 'github.com') AS github_credential_configured,
@@ -62,6 +64,7 @@ func (r userWithConfig) toDomain() domain.User {
 	u := domain.User{
 		ID: r.ID, StaffID: r.StaffID, LoginName: r.LoginName, ChineseName: r.ChineseName,
 		DeptID: r.DeptID, DeptName: r.DeptName, PlatformRole: r.PlatformRole,
+		DisabledAt: r.DisabledAt, DisabledBy: r.DisabledBy,
 		CodeBuddyInternetEnvironment: r.CodeBuddyInternetEnvironment,
 		CodeBuddyModels:              decodeCLIModels(r.CodeBuddyModels),
 		GitSSHKeyConfigured:          r.GitSSHKeyConfigured,
@@ -570,6 +573,9 @@ func normalizeCLIModels(models []domain.CLIModel) ([]domain.CLIModel, error) {
 		if name == id {
 			name = ""
 		}
+		if model.ContextWindow < 0 || model.ContextWindow > domain.MaxConfiguredContextWindow {
+			return nil, fmt.Errorf("模型 %s 的上下文大小需在 1–%d Token 之间，或留空使用默认值", id, domain.MaxConfiguredContextWindow)
+		}
 		efforts, defaultEffort, err := normalizeCLIModelEfforts(model.Efforts, model.DefaultEffort)
 		if err != nil {
 			return nil, fmt.Errorf("模型 %s：%w", id, err)
@@ -583,7 +589,7 @@ func normalizeCLIModels(models []domain.CLIModel) ([]domain.CLIModel, error) {
 			return nil, fmt.Errorf("模型 %s：%w", id, err)
 		}
 		out = append(out, domain.CLIModel{
-			ID: id, Name: name, Efforts: efforts, DefaultEffort: defaultEffort,
+			ID: id, Name: name, ContextWindow: model.ContextWindow, Efforts: efforts, DefaultEffort: defaultEffort,
 			ReasoningEfforts: reasoningEfforts, DiscoveredReasoningEfforts: discoveredEfforts,
 		})
 	}

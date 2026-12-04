@@ -19,7 +19,7 @@ function render(workflow,lang){
     catalogGeneric:w=>!!w?.generic,
     lfT:(zh,en,vi)=>lang==='vi'?vi:lang==='en'?en:zh,
     escapeHTML,
-    sopCardHead:()=>'',sopStatusBadge:()=>'',sopBadge:()=>'',sopCardTitle:()=>'',sopRunRequirementChips:()=>'',
+    sopCardHead:()=>'',sopStatusBadge:()=>'',sopBadge:()=>'',sopCardTitle:()=>'',sopStepPreview:()=>'',sopRunRequirementChips:()=>'',
     genericRequirementChips:()=>'',sopCardPrimary:()=>'button',sopCardMoreButton:()=>''
   };
   runInNewContext(cardSource+'\nresult=genericSOPCard(workflow);',context);
@@ -60,9 +60,9 @@ for(const {id,zh,en,vi} of originals){
     const viHTML=render(workflow,'vi');
     const enHTML=render(workflow,'en');
     const zhHTML=render(workflow,'zh');
-    assert.ok(viHTML.includes('<p data-i18n-skip>'+vi+'</p>'),viHTML);
-    assert.ok(enHTML.includes('<p data-i18n-skip>'+en+'</p>'),enHTML);
-    assert.ok(zhHTML.includes('<p data-i18n-skip>'+zh+'</p>'),zhHTML);
+    assert.ok(viHTML.includes('<p title="'+escapeHTML(vi)+'" data-i18n-skip>'+escapeHTML(vi)+'</p>'),viHTML);
+    assert.ok(enHTML.includes('<p title="'+escapeHTML(en)+'" data-i18n-skip>'+escapeHTML(en)+'</p>'),enHTML);
+    assert.ok(zhHTML.includes('<p title="'+escapeHTML(zh)+'" data-i18n-skip>'+escapeHTML(zh)+'</p>'),zhHTML);
     assert.ok(!viHTML.includes(zh),'Chinese description leaked into VI view');
     assert.ok(!enHTML.includes(zh),'Chinese description leaked into EN view');
     assert.equal(workflow.description,zh,'the underlying data must not change');
@@ -72,19 +72,19 @@ for(const {id,zh,en,vi} of originals){
 test('an admin-edited built-in description is preserved and HTML-escaped',()=>{
   const description='Nội dung riêng <script>alert(1)</script> 设计';
   const html=render({id:'generic-backend-delivery',description,nodes:[],tags:[]},'vi');
-  assert.ok(html.includes('<p data-i18n-skip>Nội dung riêng &lt;script&gt;alert(1)&lt;/script&gt; 设计</p>'),html);
+  assert.ok(html.includes('<p title="Nội dung riêng &lt;script&gt;alert(1)&lt;/script&gt; 设计" data-i18n-skip>Nội dung riêng &lt;script&gt;alert(1)&lt;/script&gt; 设计</p>'),html);
   assert.ok(!html.includes('<script>'));
   assert.ok(!html.includes(originals[0].vi));
 });
 
 test('unrecognized template IDs do not translate user-owned text even if it matches the seed',()=>{
   const html=render({id:'custom-workflow',description:originals[0].zh,nodes:[],tags:[]},'vi');
-  assert.ok(html.includes('<p data-i18n-skip>'+originals[0].zh+'</p>'),html);
+  assert.ok(html.includes('<p title="'+originals[0].zh+'" data-i18n-skip>'+originals[0].zh+'</p>'),html);
 });
 
 test('a template without a description receives localized UI fallback',()=>{
   const blank={id:'custom-workflow',description:'',nodes:[],tags:[]};
-  assert.ok(render(blank,'vi').includes('<p data-i18n-skip>Mẫu quy trình chung do nền tảng cung cấp</p>'));
-  assert.ok(render(blank,'en').includes('<p data-i18n-skip>A general workflow template provided by the platform</p>'));
-  assert.ok(render(blank,'zh').includes('<p data-i18n-skip>平台提供的通用流程模板</p>'));
+  assert.ok(render(blank,'vi').includes('data-i18n-skip>Mẫu quy trình chung do nền tảng cung cấp</p>'));
+  assert.ok(render(blank,'en').includes('data-i18n-skip>A general workflow template provided by the platform</p>'));
+  assert.ok(render(blank,'zh').includes('data-i18n-skip>平台提供的通用流程模板</p>'));
 });

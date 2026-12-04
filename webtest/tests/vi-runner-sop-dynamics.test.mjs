@@ -12,8 +12,17 @@ test('Runner concurrency labels use Vietnamese and preserve limits',()=>{
 });
 test('SOP KPI quantities localize before DOM, without touching metric values',()=>{
  const s=source('sops.js'),part=s.slice(s.indexOf('function sopVI('),s.indexOf('function sopRunCardBody('));
- const c=vm.createContext({window:{lfLang:()=>'vi'}});
+ const c=vm.createContext({window:{lfLang:()=>'vi'},lfT:(zh,en,vi)=>vi??en??zh});
  vm.runInContext(part,c);
- const html=vm.runInContext('sopRunKpis({totalRuns:12,succeededRuns:7,failedRuns:3},2)',c);
+ const html=vm.runInContext('sopRunKpis({id:"wf",name:"Project flow"},{totalRuns:12,succeededRuns:7,failedRuns:3},{active:2,waiting:0})',c);
  assert.match(html,/12<\/b>lượt chạy/);assert.match(html,/7<\/b>thành công/);assert.match(html,/3<\/b>thất bại/);
+});test('project SOP card keeps a user-authored description exact even when it matches a dictionary key',()=>{
+ const s=source('sops.js'),part=s.slice(s.indexOf('function sopRunCardBody('),s.indexOf('function openWorkflowDependencies('));
+ const c=vm.createContext({metricHealth:()=>({key:'ok',hint:''}),lfT:(zh,en,vi)=>vi??en??zh,
+   sopCardHead:()=>'',sopHealthBadge:()=>'',sopStatusBadge:()=>'',sopCardTitle:()=>'',
+   sopStepPreview:()=>'',sopRunRequirementChips:()=>'',genericRequirementChips:()=>'',sopRunKpis:()=>'',
+   percent:String,escapeHTML:x=>String(x)});
+ vm.runInContext(part,c);
+ const html=vm.runInContext('sopRunCardBody({id:"custom",description:"规则"},{totalRuns:0},{active:0,waiting:0})',c);
+ assert.ok(html.includes('<p title="规则" data-i18n-skip>规则</p>'),html);
 });

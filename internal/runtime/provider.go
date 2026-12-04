@@ -20,6 +20,8 @@ type SandboxRequirements struct {
 	// SinglePrincipalGitSSH is local-only: only a dedicated per-node sandbox
 	// may expose a signing agent. Never deserialize it from the run snapshot.
 	SinglePrincipalGitSSH bool `json:"-"`
+	// Kept outside the replaceable checkout and set by the workspace owner.
+	dependencyCacheRoot string
 }
 
 type CLIStateRequirement struct {
@@ -37,8 +39,11 @@ type providerMaterializeContext struct {
 	Content    []byte
 	SkillPaths []string
 	MCPServers []domain.MCPServerDefinition
-	Assets     domain.AgentAssetBundle
-	Compiled   *compiledConfig
+	// GateMCP reports that the platform injected the invocation-scoped gate
+	// MCP (agentflow-gate) as the last MCP server of this invocation.
+	GateMCP  bool
+	Assets   domain.AgentAssetBundle
+	Compiled *compiledConfig
 }
 
 type providerInvocation struct {

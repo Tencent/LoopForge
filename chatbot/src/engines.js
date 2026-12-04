@@ -5,7 +5,7 @@ export const defaultEngine = "codebuddy";
 
 // Main Bot can run on any configured agent CLI.
 export const EXECUTORS = [
-  { id: "codebuddy", icon: "sparkles", label: "CodeBuddy", detail: chatT("使用 CodeBuddy 模型与个人 API Key。", "Dùng mô hình CodeBuddy và API Key cá nhân.") },
+  { id: "codebuddy", icon: "sparkles", label: "CodeBuddy", detail: chatT("可使用平台启用的共享模型，或配置自己的 CodeBuddy API Key。", "Dùng mô hình chia sẻ đã bật trên nền tảng hoặc cấu hình API Key CodeBuddy riêng.", "Use a platform-enabled shared model or configure your own CodeBuddy API Key.") },
   { id: "codex", icon: "terminal", label: "Codex", detail: chatT("使用 Codex CLI 与个人 Codex API Key。", "Dùng Codex CLI và Codex API Key cá nhân.") },
   { id: "claude-code", icon: "brain", label: "Claude Code", detail: chatT("使用 Claude Code CLI 与个人 Claude Code API Key。", "Dùng Claude Code CLI và Claude Code API Key cá nhân.") },
   { id: "grok", icon: "sparkles", label: "Grok Build", detail: chatT("使用个人 Runner 上的 Grok Build OAuth；ACP 工作区需单独启用。", "Dùng OAuth Grok Build trên Runner cá nhân; ACP workspace cần bật riêng.", "Use Grok Build OAuth on a personal Runner; ACP workspace requires opt-in.") },

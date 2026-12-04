@@ -536,7 +536,10 @@ function SelectPopover({
         onClick={() => choose(item)}
       >
         {icon ? <HarnessIcon name={icon} size={15} /> : null}
-        <span className="menu-option-label">
+        <span
+          className="menu-option-label"
+          data-i18n-skip={option && !option.system ? "" : undefined}
+        >
           {option ? (
             <Highlighted text={option.label} query={needle} />
           ) : (

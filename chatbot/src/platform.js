@@ -1,4 +1,6 @@
 import { chatT, chatLocale } from "./locale.js";
+export const isWorkflowDocument = (name) => /\.(?:md|markdown|txt|ya?ml|json)$/i.test(name || "");
+
 export const actionNames = {
   runs_start: chatT("启动 LOOP", "Khởi chạy LOOP"),
   runs_approve: chatT("批准节点", "Phê duyệt nút"),
@@ -58,6 +60,12 @@ export const actionName = (tool) => {
     : tool
       ? chatT(`执行 ${tool}`, `Thực thi ${tool}`)
       : chatT("未指定操作", "Chưa chỉ định thao tác");
+};
+// The name a draft saves. A requirement's name is its title: an issue has no
+// name field, so a "name" a model adds to an issues_* body is never stored.
+export const draftName = (draft) => {
+  const body = draft?.body || {};
+  return draft?.tool?.startsWith("issues_") ? body.title : body.name || body.title;
 };
 export const visibleSidebarArtifact = (a) =>
   !a.draft ||

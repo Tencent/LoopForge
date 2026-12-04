@@ -162,6 +162,8 @@ var guardedRunWrites = map[string]bool{
 	"/api/runs/:id/workspace/terminal": true,
 	"/api/runs/:id/preview/backend":    true,
 	"/api/runs/:id/preview":            true,
+
+	"/api/runs/:id/preview/sites/:site/backend": true,
 }
 
 // runWriteGuard limits personal workspace routes to their owner and applies
@@ -195,6 +197,19 @@ func (d deps) runWriteGuard() gin.HandlerFunc {
 			issueProject = issue.ProjectID
 		}
 		projectID := domain.RunProjectID(run, issueProject)
+		if projectID == "" && authRequired() && (path == "/api/runs/:id/preview" || strings.HasPrefix(path, "/api/runs/:id/preview/")) {
+			if stored, ok := d.repo.PreviewByRun(id); ok {
+				projectID = strings.TrimSpace(stored.ProjectID)
+			}
+			if projectID == "" {
+				projectID, err = d.repo.RunWorkflowProjectID(id)
+				if err != nil {
+					respond(c, err)
+					c.Abort()
+					return
+				}
+			}
+		}
 		if c.Request.Method == http.MethodGet || !guardedRunWrites[path] {
 			if !run.IsPersonalWorkspace() {
 				if projectID != "" {
@@ -287,7 +302,9 @@ func (d deps) allowAssetWrite(c *gin.Context, path string) bool {
 		var body struct {
 			IssueID string `json:"issueId"`
 		}
-		peekJSON(c, &body)
+		if !peekJSON(c, &body) {
+			return false
+		}
 		issue, _ := d.repo.Issue(strings.TrimSpace(body.IssueID))
 		return d.requireProjectWriter(c, issue.ProjectID)
 	case "/api/mcp-market/install", "/api/mcp-servers/custom":
@@ -295,7 +312,9 @@ func (d deps) allowAssetWrite(c *gin.Context, path string) bool {
 			Scope     string `json:"scope"`
 			ProjectID string `json:"projectId"`
 		}
-		peekJSON(c, &body)
+		if !peekJSON(c, &body) {
+			return false
+		}
 		if strings.TrimSpace(body.Scope) == "personal" {
 			return true
 		}
@@ -311,7 +330,9 @@ func (d deps) allowAssetWrite(c *gin.Context, path string) bool {
 		var body struct {
 			ProjectID string `json:"projectId"`
 		}
-		peekJSON(c, &body)
+		if !peekJSON(c, &body) {
+			return false
+		}
 		return d.requireProjectWriter(c, strings.TrimSpace(body.ProjectID))
 	case "/api/knowledge/submissions/:id", "/api/knowledge/submissions/:id/publish", "/api/knowledge/submissions/:id/reject":
 		project, _, _ := d.assetOwner("knowledge", c.Param("id"))
@@ -332,7 +353,9 @@ func (d deps) allowAssetWrite(c *gin.Context, path string) bool {
 		ID        string `json:"id"`
 		ProjectID string `json:"projectId"`
 	}
-	peekJSON(c, &body)
+	if !peekJSON(c, &body) {
+		return false
+	}
 	id, project := strings.TrimSpace(body.ID), strings.TrimSpace(body.ProjectID)
 	if kind == "sandboxes" {
 		reserved, err := d.repo.IsReservedSandboxID(id)
@@ -367,14 +390,30 @@ func (d deps) allowStoredAsset(c *gin.Context, kind, id string) bool {
 	return d.requireProjectWriter(c, project)
 }
 
-// peekJSON decodes the request body without consuming it for the handler.
-func peekJSON(c *gin.Context, v any) {
+// peekJSON decodes a bounded request body while restoring it for the handler.
+// Asset JSON handlers use decode's 2 MiB cap; large multipart file routes
+// bypass this helper. A larger body must abort before authorization or decode.
+func peekJSON(c *gin.Context, v any) bool {
 	if c.Request.Body == nil {
-		return
+		return true
 	}
-	raw, err := io.ReadAll(c.Request.Body)
+	const limit = 2 << 20
+	tooLarge := func() bool {
+		c.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, gin.H{"error": "请求体不能超过 2 MiB"})
+		return false
+	}
+	if c.Request.ContentLength > limit {
+		return tooLarge()
+	}
+	raw, err := io.ReadAll(io.LimitReader(c.Request.Body, limit+1))
+	if err != nil {
+		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "无法读取请求体"})
+		return false
+	}
+	if len(raw) > limit {
+		return tooLarge()
+	}
 	c.Request.Body = io.NopCloser(bytes.NewReader(raw))
-	if err == nil {
-		_ = json.Unmarshal(raw, v)
-	}
+	_ = json.Unmarshal(raw, v)
+	return true
 }

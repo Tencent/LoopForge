@@ -17,7 +17,7 @@ import (
 var repositoryCacheRoot atomic.Value
 
 // SetRepositoryCacheRoot uses a private host temporary directory. The cache
-// is outside the workspaces and hidden by native sandboxes. Namespacing by
+// is outside the workspaces and inaccessible to their sandboxes. Namespacing by
 // workspace root keeps repository IDs from different deployments separate.
 func SetRepositoryCacheRoot(workspaceRoot string) error {
 	repositoryCacheRoot.Store("")
@@ -61,10 +61,11 @@ func NativeSandboxDriver(driver string) bool {
 	return false
 }
 
-// WithRepositoryCacheFor lets checkouts for a workspace in driver start from
-// the host repository cache. Docker workspaces still use the remote.
+// WithRepositoryCacheFor lets host-side checkout preparation reuse a private
+// cache. A checkout explicitly executed inside a workspace keeps that
+// workspace's Git transport and network policy.
 func WithRepositoryCacheFor(ctx context.Context, driver string) context.Context {
-	if !NativeSandboxDriver(driver) {
+	if gitwork.HasWorkspaceExecutor(ctx) || (!NativeSandboxDriver(driver) && strings.TrimSpace(driver) != domain.SandboxDriverDocker) {
 		return ctx
 	}
 	return gitwork.WithRepositoryCache(ctx, RepositoryCacheRoot())

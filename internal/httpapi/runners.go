@@ -1458,6 +1458,11 @@ func validateRunnerTaskOutputs(outputs *domain.RunnerTaskOutputs) string {
 	if outputs == nil {
 		return ""
 	}
+	switch outputs.RecoveryState {
+	case "", domain.RunRecoveryNone, domain.RunRecoveryMissingResult, domain.RunRecoveryRepositoryMismatch, domain.RunRecoveryRetryDecision:
+	default:
+		return "未知的节点恢复状态"
+	}
 	if len(outputs.Files) > 64 {
 		return "单次最多上报 64 个产物文件"
 	}
@@ -1477,9 +1482,11 @@ func validateRunnerTaskOutputs(outputs *domain.RunnerTaskOutputs) string {
 			return "无效的产物错误报告"
 		}
 	}
-	for _, path := range outputs.TooLarge {
-		if !domain.SafeWorkspaceRelPath(path) {
-			return fmt.Sprintf("产物路径 %q 不合法", path)
+	for _, paths := range [][]string{outputs.TooLarge, outputs.FreshOutputFiles} {
+		for _, path := range paths {
+			if !domain.SafeWorkspaceRelPath(path) {
+				return fmt.Sprintf("产物路径 %q 不合法", path)
+			}
 		}
 	}
 	for dir, patch := range outputs.Patches {

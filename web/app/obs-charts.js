@@ -222,32 +222,18 @@ function obsHeatOption(cells,metric,opts){
 }
 
 // ---------- 交付漏斗 / 按负责人 ----------
-function obsFunnelStats(stages){
-  const list=(stages||[]).map(s=>({name:String(s.name||''),value:Number(s.value)||0,key:s.key}));
-  let worst=-1,worstRatio=Infinity;
-  list.forEach((s,i)=>{
-    if(!i){s.conv=null;return}
-    const prev=list[i-1].value;
-    s.conv=prev?s.value*100/prev:null;
-    s.drop=s.conv==null?null:Math.max(0,100-s.conv);
-    if(prev&&s.value/prev<worstRatio&&s.value<prev){worstRatio=s.value/prev;worst=i}
-  });
-  list.forEach((s,i)=>{s.worst=i===worst;s.lost=i?Math.max(0,list[i-1].value-s.value):0});
-  return {stages:list,worst};
-}
 function obsFunnelOption(stages,opts){
   const o=obsChartOpts(opts),t=o.theme;
-  const stats=obsFunnelStats(stages);
-  const list=stats.stages;
+  const list=stages||[];
   const active=opts&&opts.active!=null?opts.active:-1;
   const max=Math.max(1,...list.map(s=>s.value));
   return obsChartBase(o,{
-    grid:{left:6,right:118,top:4,bottom:4,containLabel:true},
-    tooltip:{...obsTooltipBase(t),trigger:'item',formatter:p=>{const s=list[p.dataIndex];return obsTooltipRows(s.name,[[obsL('数量','Count',"Số lượng"),String(s.value)],[obsL('转化率','Conversion',"Tỷ lệ chuyển đổi"),s.conv==null?'—':Math.round(s.conv)+'%']],s.worst?obsL('最大流失','Biggest drop',"Giảm nhiều nhất"):obsL('点击筛选明细','Click to filter the details'))}},
+    grid:{left:6,right:42,top:4,bottom:4,containLabel:true},
+    tooltip:{...obsTooltipBase(t),trigger:'item',formatter:p=>{const s=list[p.dataIndex];return obsTooltipRows(s.name,[[obsL('需求数','Requirements'),String(s.value)]],obsL('点击筛选明细','Click to filter the details'))}},
     xAxis:{type:'value',max,show:false},
     yAxis:{type:'category',inverse:true,data:list.map(s=>s.name),axisLine:{show:false},axisTick:{show:false},axisLabel:{color:t.muted,fontSize:12,formatter:(v,i)=>i===active?`{a|${v}}`:v,rich:{a:{color:t.text,fontWeight:600,fontSize:12}}}},
     series:[{type:'bar',barWidth:18,showBackground:true,backgroundStyle:{color:t.panel2,borderRadius:4},itemStyle:{borderRadius:4},
-      label:{show:true,position:'right',distance:8,formatter:p=>{const s=list[p.dataIndex];const conv=s.drop==null?'':`  {${s.worst?'w':'c'}|↓ ${Math.round(s.drop)}%${s.worst?` · ${obsL('最大流失','biggest drop',"Giảm nhiều nhất")}`:''}}`;return `{v|${s.value}}${conv}`},rich:{v:{color:t.text,fontWeight:600,fontSize:14},c:{color:t.muted2,fontSize:10.5},w:{color:t.red,fontSize:10.5,fontWeight:500}}},
+      label:{show:true,position:'right',distance:8,color:t.text,fontWeight:600,fontSize:14,formatter:p=>String(list[p.dataIndex].value)},
       data:list.map((s,i)=>({value:s.value,itemStyle:{color:i===list.length-1||i===active?t.c1:t.c2}})),
       animationDelay:obsBarDelay(o,90)}],
   });
@@ -298,10 +284,11 @@ function obsPhaseStackOption(points,opts){
       const idx=list[0]?list[0].dataIndex:-1;
       const p=points[idx];
       if(!p)return '';
-      if(sums[idx]==null)return obsTooltipRows(labels[idx],[],obsChartText("当日没有完成项样本","Không có mẫu hoàn thành trong ngày"));
+      if(sums[idx]==null)return obsTooltipRows(labels[idx],[],Number(p.deliveries)>0?obsL('完成项未采集阶段耗时','No stage timings were recorded for completed items'):obsL('该时段没有完成项样本','No completed items in this period'));
       const samples=p.samples||{};
-      const rows=OBS_PHASES.map(([key,name])=>[name,p[key]==null?obsChartText("待采集","Chưa thu thập"):fd(p[key])+(samples[key]!=null?obsChartText(`（${samples[key]} 条）`,` (${samples[key]} mẫu)`):'')]);
-      rows.push([obsChartText("三阶段均值之和","Tổng trung bình ba giai đoạn"),fd(sums[idx])],[obsChartText("已采集耗时（按条平均）","Thời lượng đã thu thập (trung bình mỗi mục)"),p.total==null?obsChartText("待采集","Chưa thu thập"):fd(p.total)],[obsChartText("完成项样本","Mẫu hoàn thành"),obsChartText(`${Number(p.deliveries)||0} 条`,`${Number(p.deliveries)||0} mẫu`)]);
+      const missing=obsL('未采集','Not recorded');
+      const rows=OBS_PHASES.map(([key,name])=>[name,p[key]==null?missing:fd(p[key])+(samples[key]!=null?` (${samples[key]})`:'')]);
+      rows.push([obsL('三阶段均值之和','Sum of mean stage durations'),fd(sums[idx])],[obsL('已采集耗时（按条平均）','Recorded duration per item'),p.total==null?missing:fd(p.total)],[obsL('完成项样本','Completed items'),String(Number(p.deliveries)||0)]);
       return obsTooltipRows(labels[idx],rows);
     }},
     xAxis:obsCategoryAxis(t,labels),

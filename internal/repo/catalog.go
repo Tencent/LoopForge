@@ -460,6 +460,31 @@ func (r *CatalogRepo) Sandboxes() []domain.SandboxProfile {
 	return profiles
 }
 
+// SandboxDockerfiles reads the catalog's build inputs for image reclamation.
+// An unreadable recipe makes the keep set incomplete and must prevent deletion.
+func (r *CatalogRepo) SandboxDockerfiles() ([]domain.DockerfileDefinition, error) {
+	var rows []sandboxRow
+	if err := r.DB.Select("id", "payload").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	dockerfiles := make([]domain.DockerfileDefinition, 0, len(rows)+1)
+	for _, row := range rows {
+		var payload struct {
+			Dockerfile *domain.SandboxDockerfile `json:"dockerfile"`
+		}
+		if err := json.Unmarshal(row.Payload, &payload); err != nil {
+			return nil, fmt.Errorf("decode sandbox %q Dockerfile: %w", row.ID, err)
+		}
+		if d := payload.Dockerfile; d != nil && strings.TrimSpace(d.Content) != "" {
+			dockerfiles = append(dockerfiles, domain.DockerfileDefinition{Content: d.Content, Files: d.Files})
+		}
+	}
+	if fallback := domain.RunnerSandbox(GenericDockerSandbox()).Dockerfile; fallback != nil {
+		dockerfiles = append(dockerfiles, *fallback)
+	}
+	return dockerfiles, nil
+}
+
 func (r *CatalogRepo) Sandbox(id string) (domain.SandboxProfile, bool) {
 	isDefault := isDefaultSandboxID(id)
 	if isDefault {
@@ -627,7 +652,15 @@ func (r *CatalogRepo) storedWorkflow(id string) (domain.WorkflowDefinition, bool
 }
 
 func (r *CatalogRepo) PutWorkflow(v domain.WorkflowDefinition) error {
-	return r.putWorkflow(v, false)
+	if !v.Shared {
+		return r.putWorkflow(v, false)
+	}
+	// Commit the shared LOOP, its direct roles and their assets together.
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		catalog := *r
+		catalog.deps = &deps{DB: tx}
+		return catalog.putWorkflow(v, false)
+	})
 }
 
 func workflowContent(v domain.WorkflowDefinition) string {
@@ -710,11 +743,37 @@ func (r *CatalogRepo) putWorkflow(v domain.WorkflowDefinition, publishing bool) 
 	}
 	now := time.Now().UTC()
 	old, ok := r.storedWorkflow(v.ID)
+	switch {
+	case !v.Shared || v.Generic:
+		v.Sharing = nil
+	case ok && old.Shared:
+		v.Sharing = old.Sharing
+	default:
+		by := ""
+		if v.Sharing != nil {
+			by = v.Sharing.By
+		}
+		v.Sharing = &domain.WorkflowSharing{By: by, At: now}
+	}
 	if ok {
 		v.ProjectID = domain.KeepCatalogProjectID(v.ProjectID, old.ProjectID)
+		v.SourceTemplateVersion = old.SourceTemplateVersion
 		if v.Revision != old.Revision {
 			return fmt.Errorf("workflow revision conflict: current revision is %d", old.Revision)
 		}
+	}
+	if v.Shared && !v.Generic {
+		roles, err := r.privateWorkflowAgents(v)
+		if err != nil {
+			return err
+		}
+		for _, id := range roles {
+			if err := r.ShareAgent(id); err != nil {
+				return fmt.Errorf("share LOOP role %q: %w", id, err)
+			}
+		}
+	}
+	if ok {
 		if !publishing && workflowContent(v) == workflowContent(old) {
 			return nil
 		}
@@ -873,6 +932,12 @@ func (r *CatalogRepo) PutScheduleJob(v domain.ScheduleJob) error {
 			v.CreatedAt = now
 		}
 		v.UpdatedAt = now
+		v.NextRunAt = nil
+		if v.Enabled && (old.ID == "" || !old.Enabled) {
+			v.EnabledAt = now
+		} else {
+			v.EnabledAt = old.EnabledAt
+		}
 		if strings.TrimSpace(v.Cron) == "" && v.IntervalSec < 30 {
 			v.IntervalSec = 30
 		}
@@ -911,8 +976,13 @@ func (r *CatalogRepo) SetScheduleJobEnabled(id string, enabled bool) (domain.Sch
 		if err := json.Unmarshal(row.Payload, &out); err != nil {
 			return err
 		}
+		now := time.Now().UTC()
+		if enabled && !out.Enabled {
+			out.EnabledAt = now
+		}
 		out.Enabled = enabled
-		out.UpdatedAt = time.Now().UTC()
+		out.UpdatedAt = now
+		out.NextRunAt = nil
 		flag := 0
 		if enabled {
 			flag = 1
@@ -1051,6 +1121,7 @@ func (r *CatalogRepo) RestoreWorkflowRevision(id string) (domain.WorkflowDefinit
 		return domain.WorkflowDefinition{}, fmt.Errorf("workflow %s not found", wf.ID)
 	}
 	wf.Revision = current.Revision
+	wf.Sharing = nil
 	// Version numbers the published releases. The restored content is a new
 	// draft on top of the latest release, so publishing it must not reuse a
 	// version number that already names different content.
@@ -1152,6 +1223,7 @@ func normalizeSandboxProfile(profile domain.SandboxProfile) domain.SandboxProfil
 	if profile.Driver != domain.SandboxDriverDocker {
 		profile.Dockerfile = nil
 		profile.Privileged = false
+		profile.DependencyCache = false
 	}
 	switch profile.Driver {
 	case domain.SandboxDriverLocal, domain.SandboxDriverNative, domain.SandboxDriverSeatbelt, domain.SandboxDriverBwrap:

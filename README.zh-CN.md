@@ -25,7 +25,7 @@
   <a href="#快速开始">快速开始</a> ·
   <a href="#loop-如何运行">LOOP</a> ·
   <a href="#功能一览">功能</a> ·
-  <a href="#loopforge-local">本地版（旧版）</a> ·
+  <a href="#loopforge-local">本地版（计划下线）</a> ·
   <a href="#常见问题">FAQ</a> ·
   <a href="#文档">文档</a>
 </p>
@@ -80,6 +80,8 @@ cd LoopForge
 
 `./start.sh` 直接拉取 `compose.yaml` 中 pin 的 GHCR 发布镜像，不在本地构建（`bash scripts/install.sh` 效果相同）。安装流程会创建 MySQL 和平台服务，生成配置与会话密钥，并导入内置沙箱、通用 LOOP 和体验项目；无需在宿主机安装 Go 或 Node.js。模型 API Key 和 GitHub 授权在启动后由用户配置。用 `./start.sh logs`、`stop`、`restart`、`pull` 管理服务；需要从源码构建时用 `./start.sh dev`。
 
+离线主机可使用 `./start.sh export-images loopforge-images.tar` 在联网机器导出同版本、同架构的镜像。把镜像包和发布源码传到目标机器，先运行 `./start.sh load-images loopforge-images.tar`，再运行 `LOOPFORGE_OFFLINE=1 ./start.sh`。安装会生成该主机自己的凭据。资源估算、升级和私有仓库配置见[部署指南](docs/deployment.md#offline-installation-and-private-registries)。
+
 国内拉取 `ghcr.io` 经常中断。`./start.sh` 和 `./start.sh pull` 会并行探测 `ghcr.io` 与南京大学镜像 [ghcr.nju.edu.cn](https://doc.nju.edu.cn/books/e1654/page/ghcr)。只有先从 ghcr.io 拿到 manifest 摘要，且南京返回同一摘要时，才按这个摘要拉取并改回 `compose.yaml` 里的原名；这表示信任该主机，因为下载结果会被标成官方镜像名。拿不到官方摘要、摘要不一致，或镜像拉取失败时，仍走 `ghcr.io`。`MIRROR=ghcr.io` 固定走官方源，`MIRROR=ghcr.nju.edu.cn` 固定走南京，选择不会写入 `.env`。发布说明里有 digest，可用 `docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/tencent/loopforge:<pin>` 核对，`@` 后面的摘要应一致。`compose.yaml` 不用改。Docker 引擎里的 `registry-mirrors`（包括 `https://docker.nju.edu.cn`）只加速 Docker Hub，不能填在 `MIRROR` 里。
 
 ```bash
@@ -87,6 +89,8 @@ cd LoopForge
 MIRROR=ghcr.io ./start.sh
 MIRROR=ghcr.nju.edu.cn ./start.sh pull
 ```
+
+在线安装和升级会在启动前预拉已启用的浏览器镜像。带 `ghcr.io` 标签的侧车也使用 `MIRROR`，拉取后在本地保留配置所用的镜像名。
 
 打开安装脚本输出的地址创建账号，第一个账号自动成为管理员。服务默认监听 `0.0.0.0:8090`；在云主机上，安装脚本会从云厂商的元数据服务读取公网 IP 并直接打印出来，放通安全组端口即可访问，或配置 HTTPS 反向代理；管理员账号创建前，建议只允许你的 IP 访问。首页的「快速接入」会带你配置模型凭据、绑定仓库并选好默认 LOOP。
 
@@ -196,11 +200,11 @@ GitLab、Gitea、Gogs 等托管可[配置 Git SSH](docs/deployment.md#git-reposi
 
 ## LoopForge Local
 
-> **旧版（Legacy）。** 已发布的 LoopForge Local（`loopforge-cli`）版本仍可安装。[Local 使用指南](docs/local/usage.zh-CN.md)介绍如何安装固定版本、继续使用既有工作流并保留产物。
+> **计划下线（仅限 Local 版）。** LoopForge Local（`loopforge-cli`）已计划下线，后续不再维护（不再新增功能或发布新版本）。自主部署的 **LoopForge 平台版** 不受影响，继续正常迭代。已发布的 `loopforge-cli` 版本仍可按固定版本供既有项目使用，安装固定版本、继续使用既有工作流并保留产物的说明见 [Local 使用指南](docs/local/usage.zh-CN.md)。
 
 要在编码 Agent 中使用平台项目和 LOOP，请[通过 MCP 将 CodeBuddy 接入 LoopForge 实例](docs/local/usage.zh-CN.md#通过-mcp-连接-loopforge)。Local 仍可在编码 Agent 中独立运行内置工作流，无需启动 LoopForge 服务端。
 
-| | 平台版 | Local（旧版） |
+| | 平台版 | Local（计划下线） |
 | --- | --- | --- |
 | 适合 | 团队共享对话工作区、LOOP、审批与运行记录 | 个人开发者在 IDE / CLI 中使用 |
 | 依赖 | Docker + Python 3 | Node.js 20+、Python 3.8+ 和一个编程助手 |
@@ -233,7 +237,7 @@ LoopForge 不替代它们，而是编排它们。每个 Agent 步骤和每轮对
 | --- | --- |
 | 部署、账号、执行机器与凭据 | [部署指南](docs/deployment.md) |
 | 对话工作区、AI 定时任务与 Token 成本口径 | [对话工作区](docs/conversation-workspaces.md) · [AI 定时任务](docs/ai-scheduled-task-capabilities.md) · [Token 成本统计](docs/token-pricing.md) |
-| 继续使用 Local 旧版工作流 | [LoopForge Local](docs/local/usage.zh-CN.md) · [版本差异](docs/local/editions.md) |
+| 继续使用 Local 旧版工作流（计划下线） | [LoopForge Local](docs/local/usage.zh-CN.md) · [版本差异](docs/local/editions.md) |
 | 扩展平台或接入 HTTP / MCP API | [架构](docs/architecture.md) · [API 参考](docs/api/README.md) · [共享定时任务 API](docs/api/shared-schedules.md) |
 | 参与前端开发 | [前端设计约定](design.md) |
 | 功能覆盖与发布就绪情况 | [实测记录](docs/validation.md) · [验收矩阵](docs/testing/acceptance-matrix.md) · [发布评审](docs/release-readiness.md) |

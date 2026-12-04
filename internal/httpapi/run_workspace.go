@@ -20,6 +20,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/gitwork"
 	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
@@ -69,6 +70,37 @@ type workspaceRepositoryDetail struct {
 	CloneURL   string `json:"cloneUrl,omitempty"`
 	BaseBranch string `json:"baseBranch,omitempty"`
 	WorkBranch string `json:"workBranch,omitempty"`
+}
+
+type workspaceLocation struct {
+	MachineName string `json:"machineName"`
+	Kind        string `json:"kind"`
+	HostPath    string `json:"hostPath,omitempty"`
+
+	showHostPath bool
+}
+
+func (h *runsHandlers) nativeWorkspaceLocation(r *http.Request, run domain.Run, runnerID string) *workspaceLocation {
+	if !h.engine.RunUsesNativeSandbox(run) {
+		return nil
+	}
+	if runnerID == "" {
+		return &workspaceLocation{MachineName: domain.PlatformRunnerName, Kind: "platform", showHostPath: h.isPlatformAdmin(r)}
+	}
+	runner, ok := h.repo.Runner(runnerID)
+	if !ok {
+		return &workspaceLocation{MachineName: runnerID, Kind: "runner"}
+	}
+	name := runner.Name
+	if strings.TrimSpace(name) == "" {
+		name = runner.ID
+	}
+	user, signedIn := h.requestUser(r, true)
+	showHostPath := signedIn && runner.OwnerUserID > 0 && user.ID == runner.OwnerUserID
+	if runner.OwnerUserID == 0 {
+		showHostPath = h.isPlatformAdmin(r)
+	}
+	return &workspaceLocation{MachineName: name, Kind: "runner", showHostPath: showHostPath}
 }
 
 func workspaceRepositoryDetails(run domain.Run) []workspaceRepositoryDetail {
@@ -166,7 +198,7 @@ func (h *runsHandlers) runWorkspace(c *gin.Context) {
 				return
 			}
 		}
-		h.respondWorkspaceUnavailable(c, run, owner, http.StatusGone, "工作区已回收；有保存的快照时可按需恢复，空闲 1 小时后再次回收", true)
+		h.respondWorkspaceUnavailable(c, run, owner, http.StatusGone, "工作区已回收。有保存的快照时可按需恢复，达到空闲时限后会再次回收", true)
 		return
 	}
 	if runnerID != "" {
@@ -200,6 +232,12 @@ func (h *runsHandlers) runWorkspace(c *gin.Context) {
 			"available": true, "readOnly": !h.workspaceWritable(c, run), "runStatus": run.Status, "pauseRequested": run.PauseRequested,
 			"changes": changes, "repositories": collectWorkspaceGitRepositories(root, run), "warning": warning,
 			"repositoryDetails": workspaceRepositoryDetails(run),
+		}
+		if location := h.nativeWorkspaceLocation(c.Request, run, ""); location != nil {
+			if location.showHostPath {
+				location.HostPath, _ = filepath.Abs(root)
+			}
+			payload["location"] = location
 		}
 		h.workspaceLifecycleInfo(c, owner, payload, true)
 		c.JSON(http.StatusOK, payload)
@@ -246,6 +284,10 @@ func (h *runsHandlers) runWorkspace(c *gin.Context) {
 		}
 		c.JSON(http.StatusOK, gin.H{"id": strings.TrimSpace(c.Query("id")), "files": files})
 	case "/api/runs/:id/workspace/diff":
+		if c.Query("base") == "recorded" {
+			c.JSON(http.StatusOK, gitwork.WorkspaceReviewDiff(c.Request.Context(), root, run.RepositoryContexts()))
+			return
+		}
 		path := strings.TrimSpace(c.Query("path"))
 		diff, truncated, err := readWorkspaceDiff(c.Request.Context(), root, run, path)
 		if err != nil {
@@ -290,7 +332,13 @@ func (h *runsHandlers) respondWorkspaceUnavailable(c *gin.Context, run, owner do
 		return
 	}
 	payload := workspaceUnavailablePayload(run, reason)
+	payload["unavailableStatus"] = status
 	if owner.ID != "" {
+		if runnerID := h.engine.RunExecutionRunner(owner); runnerID != "" || owner.WorkspaceHost != "" {
+			if location := h.nativeWorkspaceLocation(c.Request, run, runnerID); location != nil {
+				payload["location"] = location
+			}
+		}
 		h.workspaceLifecycleInfo(c, owner, payload, allowRestore)
 	}
 	c.JSON(http.StatusOK, payload)
@@ -360,6 +408,9 @@ func (h *runsHandlers) proxyRunnerWorkspace(c *gin.Context, run, owner domain.Ru
 		operation = domain.RunnerWorkspaceOperationCommit
 	case "/api/runs/:id/workspace/diff":
 		operation = domain.RunnerWorkspaceOperationDiff
+		if c.Query("base") == "recorded" {
+			operation = domain.RunnerWorkspaceOperationReviewDiff
+		}
 	case "/api/runs/:id/workspace/search":
 		operation = domain.RunnerWorkspaceOperationSearch
 	default:
@@ -378,6 +429,11 @@ func (h *runsHandlers) proxyRunnerWorkspace(c *gin.Context, run, owner domain.Ru
 		RunID: runnerWorkspaceRunID(run), RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, Operation: operation,
 		Path: path, Query: c.Query("q"), Ref: ref, Repositories: run.RepositoryContexts(),
 	}
+	var location *workspaceLocation
+	if operation == domain.RunnerWorkspaceOperationInfo {
+		location = h.nativeWorkspaceLocation(c.Request, run, runnerID)
+		request.IncludeHostPath = location != nil && location.showHostPath
+	}
 	response, status, reason := h.requestRunnerWorkspace(c.Request.Context(), runnerID, request)
 	if status == http.StatusServiceUnavailable {
 		c.JSON(status, gin.H{"error": reason})
@@ -390,7 +446,7 @@ func (h *runsHandlers) proxyRunnerWorkspace(c *gin.Context, run, owner domain.Ru
 	if response.Error != "" {
 		status := runnerWorkspaceErrorStatus(response.Status)
 		if operation == domain.RunnerWorkspaceOperationInfo && status == http.StatusNotFound {
-			c.JSON(http.StatusOK, workspaceUnavailablePayload(run, response.Error))
+			h.respondWorkspaceUnavailable(c, run, owner, status, response.Error, false)
 			return
 		}
 		c.JSON(status, map[string]string{"error": response.Error})
@@ -405,12 +461,19 @@ func (h *runsHandlers) proxyRunnerWorkspace(c *gin.Context, run, owner domain.Ru
 	}
 	if operation == domain.RunnerWorkspaceOperationInfo {
 		var payload map[string]any
-		if json.Unmarshal(response.Payload, &payload) == nil {
+		if json.Unmarshal(response.Payload, &payload) == nil && payload != nil {
 			payload["readOnly"] = !h.workspaceWritable(c, run)
 			payload["pauseRequested"] = run.PauseRequested
 			payload["repositoryDetails"] = workspaceRepositoryDetails(run)
+			delete(payload, "location")
+			if location != nil {
+				if payload["available"] == true && location.showHostPath && filepath.IsAbs(response.HostPath) {
+					location.HostPath = response.HostPath
+				}
+				payload["location"] = location
+			}
 			h.workspaceLifecycleInfo(c, owner, payload, true)
-			c.JSON(200, payload)
+			c.JSON(http.StatusOK, payload)
 			return
 		}
 	}

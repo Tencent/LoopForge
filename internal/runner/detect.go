@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"agentflow/internal/domain"
@@ -118,60 +119,75 @@ func detectRuntimes(ctx context.Context, extraBinaries map[string]string, invent
 			log.Printf("managed CLI updates disabled: %v", err)
 		}
 	}
-	out := make([]domain.RunnerRuntime, 0, len(specs)+2)
-	out = append(out, builtinRuntimes()...)
-	for _, spec := range specs {
+	// Probe independent CLIs concurrently: one slow --version response must
+	// not hide already installed providers from the initial registration.
+	// Assemble in spec order so the advertised inventory stays deterministic.
+	results := make([]*domain.RunnerRuntime, len(specs))
+	var probes sync.WaitGroup
+	for i, spec := range specs {
 		if spec.Kind == "grok" {
 			continue
 		}
-		binary, managed := inventory.BinaryFor(spec.Kind)
-		if !managed {
-			binary = spec.Binary
-		}
-		if explicit := strings.TrimSpace(extraBinaries[spec.Kind]); explicit != "" {
-			binary, managed = explicit, false
-		}
-		path, ok := lookupCLI(binary)
-		recoveredLegacy := false
-		if spec.Kind == runtime.AgentCLICursor && !managed && strings.TrimSpace(extraBinaries[spec.Kind]) == "" && (!ok || runtime.KnownCursorBinaryMismatch(path)) {
-			home, _ := os.UserHomeDir()
-			if legacy := runtime.FindLegacyCursorBinary(ctx, home); legacy != "" {
-				path, ok, recoveredLegacy = legacy, true, true
+		probes.Add(1)
+		go func(i int, spec providerSpec) {
+			defer probes.Done()
+			binary, managed := inventory.BinaryFor(spec.Kind)
+			if !managed {
+				binary = spec.Binary
 			}
+			if explicit := strings.TrimSpace(extraBinaries[spec.Kind]); explicit != "" {
+				binary, managed = explicit, false
+			}
+			path, ok := lookupCLI(binary)
+			recoveredLegacy := false
+			if spec.Kind == runtime.AgentCLICursor && !managed && strings.TrimSpace(extraBinaries[spec.Kind]) == "" && (!ok || runtime.KnownCursorBinaryMismatch(path)) {
+				home, _ := os.UserHomeDir()
+				if legacy := runtime.FindLegacyCursorBinary(ctx, home); legacy != "" {
+					path, ok, recoveredLegacy = legacy, true, true
+				}
+			}
+			if !ok {
+				return
+			}
+			if spec.Kind == runtime.AgentCLICursor && runtime.KnownCursorBinaryMismatch(path) {
+				log.Printf("Cursor CLI unavailable: configured executable resolves to Grok")
+				return
+			}
+			var env map[string]string
+			if managed {
+				env = managedcli.AutoUpdateEnvironment(spec.Kind)
+			}
+			version := probeVersion(ctx, path, spec.VersionFlags, env)
+			if spec.Kind == runtime.AgentCLICursor && strings.HasPrefix(strings.ToLower(version), "grok ") {
+				log.Printf("Cursor CLI unavailable: executable reports Grok")
+				return
+			}
+			if version == "" && len(spec.VersionFlags) > 0 {
+				return
+			}
+			capabilities := []string{"non_interactive"}
+			if managed && slices.Contains(enabledProviders, spec.Kind) {
+				capabilities = append(capabilities, domain.RuntimeCapabilityManagedUpdate)
+			} else if !managed && spec.Update != "" && !recoveredLegacy {
+				// Inspect the installed CLI's subcommands only when asked to update.
+				capabilities = append(capabilities, domain.RuntimeCapabilityNativeUpdate)
+			}
+			results[i] = &domain.RunnerRuntime{
+				Provider:     spec.Kind,
+				BinaryPath:   path,
+				Version:      version,
+				Capabilities: capabilities,
+				Status:       domain.RuntimeStatusOnline,
+			}
+		}(i, spec)
+	}
+	probes.Wait()
+	out := make([]domain.RunnerRuntime, 0, len(specs)+2)
+	out = append(out, builtinRuntimes()...)
+	for _, detected := range results {
+		if detected != nil {
+			out = append(out, *detected)
 		}
-		if !ok {
-			continue
-		}
-		if spec.Kind == runtime.AgentCLICursor && runtime.KnownCursorBinaryMismatch(path) {
-			log.Printf("Cursor CLI unavailable: configured executable resolves to Grok")
-			continue
-		}
-		var env map[string]string
-		if managed {
-			env = managedcli.AutoUpdateEnvironment(spec.Kind)
-		}
-		version := probeVersion(ctx, path, spec.VersionFlags, env)
-		if spec.Kind == runtime.AgentCLICursor && strings.HasPrefix(strings.ToLower(version), "grok ") {
-			log.Printf("Cursor CLI unavailable: executable reports Grok")
-			continue
-		}
-		if version == "" && len(spec.VersionFlags) > 0 {
-			continue
-		}
-		capabilities := []string{"non_interactive"}
-		if managed && slices.Contains(enabledProviders, spec.Kind) {
-			capabilities = append(capabilities, domain.RuntimeCapabilityManagedUpdate)
-		} else if !managed && spec.Update != "" && !recoveredLegacy {
-			// Inspect the installed CLI's subcommands only when asked to update.
-			capabilities = append(capabilities, domain.RuntimeCapabilityNativeUpdate)
-		}
-		out = append(out, domain.RunnerRuntime{
-			Provider:     spec.Kind,
-			BinaryPath:   path,
-			Version:      version,
-			Capabilities: capabilities,
-			Status:       domain.RuntimeStatusOnline,
-		})
 	}
 	if path, ok := lookupCLI("grok"); ok {
 		version := runtime.ProbeGrokBuildVersion(ctx, path)
@@ -236,6 +252,9 @@ func probeVersion(ctx context.Context, path string, flags []string, environments
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(probeCtx, path, append(append([]string{}, flags...), "--version")...)
+	// Shell-based CLIs may leave grandchildren holding stdout/stderr after
+	// the parent is killed. Bound pipe draining so startup respects its budget.
+	cmd.WaitDelay = 250 * time.Millisecond
 	if len(environments) > 0 && len(environments[0]) > 0 {
 		cmd.Env = os.Environ()
 		for key, value := range environments[0] {

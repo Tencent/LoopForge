@@ -456,6 +456,11 @@ func (h *skillhubHandlers) install(c *gin.Context) {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "项目不存在"})
 		return
 	}
+	// This endpoint does not pass through the catalog asset write guard.
+	// Authorize the destination before any SkillHub network access.
+	if !h.requireProjectWriter(c, projectID) {
+		return
+	}
 	id := strings.TrimSpace(firstNonEmpty(input.ID, slug))
 	if !skillhubSkillIDPattern.MatchString(id) {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "技能标识只能包含字母、数字、点、下划线和连字符，且以字母或数字开头（最长 64 位）"})
@@ -565,6 +570,13 @@ func (h *skillhubHandlers) update(c *gin.Context) {
 	skill, found := h.repo.Skill(skillID)
 	if !found {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "skill not found"})
+		return
+	}
+	if strings.TrimSpace(skill.ProjectID) == "" {
+		if !h.requirePlatformAdmin(c) {
+			return
+		}
+	} else if !h.requireProjectWriter(c, skill.ProjectID) {
 		return
 	}
 	if skill.Source == nil || skill.Source.Provider != domain.SkillSourceSkillHub {

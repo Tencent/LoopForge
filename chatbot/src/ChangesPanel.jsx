@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import HarnessIcon from "./HarnessIcon";
 import { IconButton } from "./ui";
 import { branchCompareUrl } from "./changes";
+import { isWorkflowDocument } from "./platform.js";
 import "./changes-panel.css";
 
 // Rendering a huge generated file line by line is slower than it is useful.
@@ -41,6 +42,7 @@ function FileRow({ file, selected, onSelect }) {
       type="button"
       className={`change-row ${selected ? "is-selected" : ""}`}
       onClick={onSelect}
+      data-i18n-skip-attrs="title"
       title={file.path}
       aria-current={selected ? "true" : undefined}
     >
@@ -48,8 +50,8 @@ function FileRow({ file, selected, onSelect }) {
         {file.status}
       </span>
       <span className="change-copy">
-        <strong>{file.name}</strong>
-        <small>{file.dir || file.repository || chatT("工作区根目录", "Thư mục gốc workspace")}</small>
+        <strong data-i18n-skip="">{file.name}</strong>
+        <small data-i18n-skip={file.dir || file.repository ? "" : undefined}>{file.dir || file.repository || chatT("工作区根目录", "Thư mục gốc workspace")}</small>
       </span>
       <span className="change-stat">
         {file.additions ? <i className="is-add">+{file.additions}</i> : null}
@@ -70,10 +72,10 @@ function BranchEntry({ repository }) {
   return (
     <>
       <small className="changes-branch">
-        {chatT("工作分支", "Nhánh làm việc")} <code>{repository.workBranch}</code>
+        {chatT("工作分支", "Nhánh làm việc")} <code data-i18n-skip="">{repository.workBranch}</code>
         {repository.baseBranch && repository.baseBranch !== repository.workBranch ? (
           <>
-            {chatT("，基线", ", baseline")} <code>{repository.baseBranch}</code>
+            {chatT("，基线", ", baseline")} <code data-i18n-skip="">{repository.baseBranch}</code>
           </>
         ) : null}
       </small>
@@ -109,7 +111,7 @@ function EmptyChanges({ repository }) {
 // The "改动" view of the conversation side panel: every file the agent touched
 // in the workspace, with a line-by-line diff. The workspace git state is the
 // source of truth, so files changed by shell commands show up too.
-export default function ChangesPanel({ changes }) {
+export default function ChangesPanel({ changes, onPrepareWorkflowDraft }) {
   const [selectedPath, setSelectedPath] = useState("");
   const [patches, setPatches] = useState({});
   const [loadingPath, setLoadingPath] = useState("");
@@ -178,9 +180,15 @@ export default function ChangesPanel({ changes }) {
             <HarnessIcon name="chevron-left" size={13} />
             <span>{chatT("返回改动列表", "Quay lại danh sách thay đổi")}</span>
           </button>
-          <span className="changes-detail-path" title={selected.path}>
+          <span className="changes-detail-path" data-i18n-skip="" title={selected.path}>
             {selected.path}
           </span>
+          {onPrepareWorkflowDraft && patch && !patch.binary && selected.status !== "D" && isWorkflowDocument(selected.path) ? (
+            <button type="button" className="changes-back" onClick={() => onPrepareWorkflowDraft({ workspacePath: selected.path })}>
+              <HarnessIcon name="workflow" size={13} />
+              <span>存为流程草稿</span>
+            </button>
+          ) : null}
         </div>
         <div className="changes-diff">
           {loadingPath === selected.path ? (
@@ -202,7 +210,7 @@ export default function ChangesPanel({ changes }) {
                   {chatT("该文件尚未纳入 git，下面是它的完整内容。", "Tệp chưa được git theo dõi, bên dưới là toàn bộ nội dung.")}
                 </p>
               ) : null}
-              <div className="diff-body">
+              <div className="diff-body" data-i18n-skip="">
                 {shown.map((row, index) =>
                   row.kind === "hunk" ? (
                     <div className="diff-hunk" key={`h${index}`}>

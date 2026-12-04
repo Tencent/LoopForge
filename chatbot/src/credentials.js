@@ -18,6 +18,14 @@ export const CREDENTIALS = {
   gitHttpCredentials: chatT("Git 访问令牌", "Token truy cập Git"),
 };
 
+export function credentialFieldForEngine(engine) {
+  if (engine === "codebuddy") return "codeBuddyApiKey";
+  if (engine === "codex") return "codexApiKey";
+  if (engine === "claude-code") return "claudeCodeApiKey";
+  const field = `agentCli.${engine}`;
+  return Object.hasOwn(CREDENTIALS, field) ? field : "executors";
+}
+
 // A CodeBuddy key only works on the edition that issued it, and the CLI
 // treats an unrecognized environment as 国际站. Keep in sync with
 // CODEBUDDY_ENVIRONMENTS in web/app/workbench.js and
@@ -145,16 +153,24 @@ export const CREDENTIAL_GUIDES = {
 // credentialGuide points the CodeBuddy link at the key page of the edition
 // the credential owner has selected.
 export function credentialGuide(field, owner) {
-  if (field === "executors") return { steps: ["在个人配置中添加要使用的执行器，再重试"] };
+  if (field === "executors") return { steps: [chatT("在个人配置中添加要使用的执行器，再重试", "Thêm trình thực thi cần dùng trong cấu hình cá nhân rồi thử lại.", "Add the required executor in Personal settings, then retry.")] };
   if (field?.startsWith("agentCli.") && Object.hasOwn(CREDENTIALS, field)) {
-    return { steps: [`到「个人配置 → ${CREDENTIALS[field]}」检查凭据，保存后重试`] };
+    return { steps: [chatT(`到「个人配置 → ${CREDENTIALS[field]}」检查凭据，保存后重试`, `Trong «Cấu hình cá nhân → ${CREDENTIALS[field]}», kiểm tra thông tin xác thực, lưu rồi thử lại.`, `Check ${CREDENTIALS[field]} in Personal settings, save and retry.`)] };
   }
   const guide = CREDENTIAL_GUIDES[field];
   if (!guide || field !== "codeBuddyApiKey") return guide || null;
+  if (owner?.codeBuddyBaseUrl) {
+    return { steps: [
+      chatT("在个人配置核对 CodeBuddy 自定义网关的 Base URL、密钥和模型权限", "Trong cấu hình cá nhân, kiểm tra Base URL, khóa và quyền truy cập mô hình của cổng CodeBuddy tùy chỉnh.", "In Personal settings, verify the custom CodeBuddy gateway's Base URL, key and model permissions."),
+      chatT("使用「测试连接」验证网关，再返回重试", "Dùng «Kiểm tra kết nối» để xác minh cổng, sau đó quay lại thử lại.", "Use “Test connection” to verify the gateway, then return and retry."),
+    ] };
+  }
   const env =
     codeBuddyEnvironmentIntent(owner?.codeBuddyInternetEnvironment) ||
     CODEBUDDY_ENVIRONMENTS[0];
-  return { ...guide, url: env.keyUrl, link: chatT(`打开 CodeBuddy ${env.label}创建 Key`, `Mở CodeBuddy ${env.label} để tạo key`) };
+  const edition = env.value === "internal" ? chatT("国内站", "Nội địa Trung Quốc", "China edition")
+    : env.value === "" ? chatT("国际站", "Quốc tế", "International edition") : env.label;
+  return { ...guide, url: env.keyUrl, link: chatT(`打开 CodeBuddy ${env.label}创建 Key`, `Mở CodeBuddy ${edition} để tạo key`, `Open CodeBuddy ${edition} to create a key`) };
 }
 
 export function credentialFieldConfigured(user, field) {
@@ -166,7 +182,7 @@ export function credentialFieldConfigured(user, field) {
 const RULES = [
   ["executors", /配置至少一个 CLI 的凭据|选择已配置个人凭据的执行器/],
   ...agentCLIFields.map(([field, name]) => [field, new RegExp(`\\b${name}[^。\\n]{0,20}API Key`, "i")]),
-  ["codexApiKey", /Codex[^。\n]{0,16}API Key/i],
+  ["codexApiKey", /Codex[^。\n]{0,64}(?:API Key|\b40[13]\b)|\b40[13]\b[^。\n]{0,64}Codex/i],
   ["claudeCodeApiKey", /Claude Code[^。\n]{0,16}API Key/i],
   [
     "codeBuddyApiKey",

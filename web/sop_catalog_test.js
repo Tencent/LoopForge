@@ -25,6 +25,7 @@ const ctx = {
   isPlatformAdmin: () => ctx.admin,
   lfT: zh => zh,
   userById: () => ({}),
+  runMatchesFilter: (run, filter) => filter === 'active' ? run.status === 'running' : run.status === filter,
   requestAnimationFrame: fn => frames.push(fn),
   setTimeout: () => 0,
   clock: 1000,
@@ -52,7 +53,7 @@ const wf = id => ctx.state.data.workflows.find(w => w.id === id);
 const count = (html, needle) => html.split(needle).length - 1;
 
 // ---------- One primary action per card ----------
-const own = ctx.projectSOPCard(wf('own'), { totalRuns: 4, succeededRuns: 3, failedRuns: 1, successRate: 75, lastRunAt: 'x' }, 0);
+const own = ctx.projectSOPCard(wf('own'), { totalRuns: 4, succeededRuns: 3, failedRuns: 1, successRate: 75, lastRunAt: 'x' });
 assert.ok(own.includes('<article class="sop-card" data-sop="own" tabindex="0" role="button"'), own);
 assert.strictEqual(count(own, 'class="sop-card-primary"'), 1, own);
 assert.ok(own.includes('data-open-sop="own"') && own.includes('>打开</button>'), own);
@@ -67,7 +68,9 @@ const foreign = ctx.sopCatalogCard(wf('foreign'), new Map(), []);
 assert.strictEqual(count(foreign, 'class="sop-card-primary"'), 1, foreign);
 assert.ok(foreign.includes('data-clone-workflow="foreign"') && foreign.includes('复制到本项目'), foreign);
 assert.ok(!foreign.includes('data-sop-menu'), 'shared cards have no ⋯');
-assert.ok(foreign.includes('<span class="sop-card-tag">来自 平台基础设施</span>'), 'source tag sits in the meta row');
+assert.match(foreign, /class="sop-share-provenance"[^>]*>来自 平台基础设施 · 分享者未记录/);
+const attributed = ctx.sharedSOPCard({...wf('foreign'),sharing:{by:'Example sharer',at:'2026-12-01'}});
+assert.match(attributed, /来自 平台基础设施 · 由 Example sharer 分享 · T/);
 assert.strictEqual(ctx.sopCardMenuItems(wf('foreign')).length, 0);
 
 const generic = ctx.genericSOPCard(wf('gen'));
@@ -85,7 +88,8 @@ assert.ok(!adopted.includes('data-adopt-generic'), adopted);
 const ownMenu = ctx.sopCardMenuHTML(wf('own'));
 assert.ok(ownMenu.includes('data-share-workflow="own"') && ownMenu.includes('共享给其他项目'), ownMenu);
 assert.ok(ownMenu.includes('class="issue-popover-item danger" data-sop-action="delete" data-delete-workflow="own"'), ownMenu);
-assert.strictEqual(count(ownMenu, 'role="menuitem"'), 2, ownMenu);
+assert.strictEqual(count(ownMenu, 'role="menuitem"'), 4, ownMenu);
+assert.ok(ownMenu.includes('data-archive-workflow="own"') && ownMenu.includes('data-workflow-dependencies="own"'));
 assert.ok(ctx.sopCardMenuHTML(wf('own-shared')).includes('取消共享'));
 ctx.admin = false;
 let genMenu = ctx.sopCardMenuHTML(wf('gen'));
@@ -100,6 +104,14 @@ const tone = (m, live = 0) => ctx.sopHealthTone(ctx.metricHealth(m, live)).tone;
 assert.strictEqual(tone({ totalRuns: 3 }, 1), 'info');
 assert.ok(ctx.sopHealthBadge(ctx.metricHealth({}, 1)).includes('sop-lamp'), 'running breathes');
 assert.strictEqual(tone({ totalRuns: 3, waitingRuns: 1 }), 'warn');
+const withLive = ctx.sopCatalogCard(wf('own'), new Map(), [
+  {workflowId:'own',status:'waiting'},
+  {workflowId:'own',status:'running'},
+  {workflowId:'foreign',status:'waiting'}
+]);
+assert.match(withLive, /<span><b>1<\/b>执行中<\/span>/);
+assert.match(withLive, /data-sop-waiting="own"[^>]*><b>1<\/b>待确认/);
+assert.ok(adopted.includes('平台版 v2') && adopted.includes('项目副本草稿'));
 assert.strictEqual(tone({ totalRuns: 3, succeededRuns: 3 }), 'success');
 assert.strictEqual(tone({ totalRuns: 3, failedRuns: 1, succeededRuns: 2, lastRunStatus: 'failed' }), 'error');
 assert.strictEqual(tone({ totalRuns: 2, cancelledRuns: 2 }), 'error');
@@ -256,6 +268,16 @@ click(moreA);
 ctx.hideSOPCardMenu();
 assert.ok(!menuOpen());
 
+// Static product buttons must be translated by the page's locale pass; only
+// surrounding user-authored hints/asset data should carry data-i18n-data.
+const indexHTML = fs.readFileSync(require('path').join(require('path').dirname(process.argv[2]), '..', 'index.html'), 'utf8');
+for (const buttonId of ['flowCopyToProject', 'sopImportFromChat']) {
+  const button = indexHTML.match(new RegExp(`<button\\b[^>]*\\bid=\"${buttonId}\"[^>]*>`));
+  assert.ok(button, `${buttonId} button is present`);
+  assert.ok(!button[0].includes('data-i18n-data'), `${buttonId} static copy must be localized`);
+}
+assert.match(indexHTML, /id="sopImportFromChatHint" data-i18n-data/, 'dynamic import hint stays untranslated');
+
 // ---------- Docker readiness follows the actual project execution route ----------
 async function testDockerRouteReadiness() {
   const saved = ctx.state;
@@ -265,7 +287,7 @@ async function testDockerRouteReadiness() {
   ctx.state = {projectFilter:'p1', currentUser:{id:7}, data:{projects:[{id:'p1'},{id:'p2'}],
     sandboxes:[{id:'dockerbox',driver:'docker'}], capabilities:{docker:false}}};
   ctx.window.lfLang = () => 'vi';
-  ctx.lfT = ctx.window.lfT = (zh,en,vi) => vi;
+  ctx.lfT = ctx.window.lfT = (zh,en,vi) => vi || en || zh;
   const workflow = {projectId:'p1', sandboxProfileId:'dockerbox'};
   const local = {runnerId:'', projectRunnerMode:'', cloudPool:{configured:false,online:0}};
   const remote = (dockerReady,status='online') => ({
@@ -349,13 +371,32 @@ async function testDockerRouteReadiness() {
     if(!elements.has(selector))elements.set(selector,new FakeEl('div'));
     return elements.get(selector);
   };
-  const modalRows=[];
-  ctx.renderGenericRequirementRows = w => modalRows.push(ctx.sopResourceRequirements(w)[0]);
+  // Upstream modal now displays server-side preflight rather than the old
+  // client-only requirement rows. Model its result container and delayed POST.
+  const requirements=ctx.$('#genericTemplateRequirements');
+  const resultHost=new FakeEl('div');
+  let preflightStatus,resolvePreflight,checkedPreflight=false;
+  resultHost.append=el=>{preflightStatus=el};
+  requirements.querySelector=selector=>selector==='[data-preflight-result]'?resultHost:null;
+  const previousAPI=ctx.api;
+  ctx.api=(path,opts)=>{
+    if(path==='/api/runs/preflight'){
+      assert.equal(opts?.method,'POST','modal calls the server preflight');
+      checkedPreflight=true;
+      return new Promise(resolve=>{resolvePreflight=resolve});
+    }
+    return previousAPI(path,opts);
+  };
   const latest=ctx.refreshWorkflowMetrics();
   const opened=ctx.openGenericTemplateModal('gen-docker');
-  assert.ok(modalRows[0]?.status,'initial modal still displays checking state');
-  pending[5].resolve(remote(true)); await latest; await opened;
-  assert.equal(modalRows.at(-1).ok,true,'modal must redraw after the readiness check even without executor requirements');
+  assert.ok(checkedPreflight,'opening a generic template must request run preflight');
+  assert.match(preflightStatus?.textContent||'',/Đang kiểm tra|Checking/,'initial modal shows checking state');
+  pending[5].resolve(remote(true)); await latest;
+  resolvePreflight({workflowId:'gen-docker',target:'runner',machine:'Docker Runner',
+    sandbox:'dockerbox',responsibleUser:'admin',repositories:[],warnings:[],steps:[]});
+  await opened;
+  assert.match(preflightStatus.innerHTML,/Đã qua|Đã cấu hình|kiểm tra|Đã kiểm tra|passed|Docker Runner/i,
+    'modal displays the server-confirmed preflight even with zero executor requirements');
 
   ctx.state=saved;
   ctx.window.lfLang=savedLang;

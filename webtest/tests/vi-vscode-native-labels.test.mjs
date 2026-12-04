@@ -44,7 +44,7 @@ test("VS Code internal copy preserves English and Chinese modes", () => {
 
 test("dynamic loader error localizes the prefix without altering its script URL", async () => {
   const first = source.indexOf("function loadScript(src)");
-  const last = source.indexOf("function loadStyle(href)", first);
+  const last = source.indexOf("let browserRequest =", first);
   assert.ok(first >= 0 && last > first, "loader code is present");
   const sourceFunction = source.slice(first, last);
   const resource = "/vscode-web/out/vs/workbench/workbench.web.main.js?v=local-1";
@@ -58,5 +58,27 @@ test("dynamic loader error localizes the prefix without altering its script URL"
     };
     const promise = vm.runInNewContext(sourceFunction + "\nloadScript(" + JSON.stringify(resource) + ")", context);
     await assert.rejects(promise, { message: prefix + resource });
+  }
+});
+
+test("VS Code chrome follows the active language, including Vietnamese", () => {
+  const first = source.indexOf("  let language = 'zh';");
+  const last = source.indexOf("  const workspaceURL =", first);
+  assert.ok(first >= 0 && last > first, "locale initialization is present");
+  const script = source.slice(first, last) + "\nresult={lang:document.documentElement.lang,copy:t('项目','Project')};";
+  for (const [lang, htmlLang, copy] of [
+    ["zh", "zh-CN", "项目"],
+    ["en", "en", "Project"],
+    ["vi", "vi", "Dự án"],
+  ]) {
+    const context = {
+      window: { lfLang: () => lang, lfT: (zh,en) => lang === "vi" ? "Dự án" : lang === "en" ? en : zh },
+      document: { documentElement: {} },
+      localStorage: { getItem: () => "zh" },
+      result: null,
+    };
+    vm.runInNewContext(script, context);
+    assert.equal(context.result.lang, htmlLang);
+    assert.equal(context.result.copy, copy);
   }
 });

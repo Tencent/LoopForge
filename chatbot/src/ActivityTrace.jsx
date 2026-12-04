@@ -133,6 +133,7 @@ function Step({ step, live, interrupted, waitingItems = [] }) {
             {target ? (
               <span
                 className={`execution-step-target ${["read", "edit"].includes(face.kind) ? "is-file" : ""}`}
+                data-i18n-skip=""
                 title={step.detail || target}
                 aria-live={pending && step.tool === "workspace_docker_build" ? "polite" : undefined}
               >
@@ -169,11 +170,11 @@ function Step({ step, live, interrupted, waitingItems = [] }) {
                   {step.tool ? (
                     <div className="execution-tool-name">{step.tool}</div>
                   ) : null}
-                  <pre className="execution-detail">
+                  <pre className="execution-detail" data-i18n-skip={step.kind !== "status" && (step.detail || step.text) ? "" : undefined}>
                     {step.kind === "status" ? (step.detail ? approvalReviewDetailText(step.detail) : approvalReviewStatusText(step.text)) : (step.detail || step.text || chatT("未返回更多详情", "Không trả thêm chi tiết"))}
                   </pre>
                   {step.output ? (
-                    <pre className="execution-detail execution-output">
+                    <pre className="execution-detail execution-output" data-i18n-skip="">
                       {step.output}
                     </pre>
                   ) : null}
@@ -381,6 +382,7 @@ export function ReplyTimeline({
   finishedAt,
   live = false,
   interrupted = false,
+  outcome = "",
   knowledgeReads = null,
   knowledgeSummary = null,
   citationsEnabled = false,
@@ -396,6 +398,7 @@ export function ReplyTimeline({
         finishedAt={finishedAt}
         live={live}
         interrupted={interrupted}
+        outcome={outcome}
         approvals={approvals}
         deferredActivity={deferredActivity}
         narration={traceBlocks(steps, { live })}
@@ -422,6 +425,7 @@ export default function ActivityTrace({
   finishedAt,
   live = false,
   interrupted = false,
+  outcome = "",
   approvals = [],
   narration = null,
   citationProps = null,
@@ -512,6 +516,29 @@ export default function ActivityTrace({
       </div>
     );
   }
+  const outcomeLabel = {
+    completed: chatT("回复已完成", "Đã hoàn tất phản hồi"),
+    failed: chatT("回复失败", "Phản hồi thất bại"),
+    cancelled: chatT("回复已停止", "Đã dừng phản hồi"),
+    interrupted: chatT("回复未完成", "Phản hồi chưa hoàn tất"),
+    unfinished: chatT("回复未完成", "Phản hồi chưa hoàn tất"),
+  }[outcome];
+  const total = (
+    <span className="execution-total">
+      {outcomeLabel ? <strong data-outcome={outcome}>{outcomeLabel}</strong> : null}
+      {outcomeLabel && elapsed ? " · " : ""}
+      {elapsed ? chatT(`已处理${elapsed}`, `Đã xử lý ${elapsed}`) : ""}
+    </span>
+  );
+  if (!deferredActivity && !blocks.length) return (
+    <div className="reply-timing execution-trace">
+      <span className="execution-summary-row">
+        {total}
+        <span className="execution-empty">{chatT("未保存执行过程", "Không lưu quá trình thực thi")}</span>
+      </span>
+      {divider}
+    </div>
+  );
   return (
     <details
       className="reply-timing execution-trace"
@@ -522,14 +549,14 @@ export default function ActivityTrace({
     >
       <summary>
         <span className="execution-summary-row">
-          <span className="execution-total">{chatT("已处理", "Đã xử lý")}{elapsed}</span>
+          {total}
           <ChevronRight className="execution-chevron" size={14} />
         </span>
         {divider}
       </summary>
       {expanded ? (
         <div className="execution-body" aria-label={chatT("执行过程", "Quá trình thực thi")}>
-          {deferredActivity ? <DeferredActivity {...deferredActivity} /> : blocks.length ? (
+          {deferredActivity ? <DeferredActivity {...deferredActivity} /> : (
             <Narration
               blocks={blocks}
               live={false}
@@ -537,8 +564,8 @@ export default function ActivityTrace({
               expandAll
               citationProps={citationProps}
             />
-          ) : (
-            <p className="execution-empty">{chatT("这条历史回复未保存执行过程。", "Phản hồi lịch sử này không lưu quá trình thực thi.")}</p>
+
+
           )}
         </div>
       ) : null}

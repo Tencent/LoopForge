@@ -20,12 +20,19 @@ const run = {
     nodes: [
       { id: 'implement', name: '开发实现', type: 'agent' },
       { id: 'test', name: '测试验证', type: 'agent' },
+      { id: 'skipped', name: '跳过的分支', type: 'agent' },
       { id: 'accept', name: '人工验收', type: 'approval', rejectTo: 'implement', taskPrompt: '只看测试报告' },
       { id: 'mr', name: '发起 MR', type: 'agent' },
     ],
-    edges: [{ source: 'implement', target: 'test' }, { source: 'test', target: 'accept' }, { source: 'accept', target: 'mr' }],
+    edges: [
+      { source: 'implement', target: 'test' }, { source: 'test', target: 'accept' },
+      { source: 'skipped', target: 'accept' }, { source: 'accept', target: 'mr' },
+    ],
   },
-  nodes: { implement: { status: 'succeeded' }, test: { status: 'succeeded' }, accept: { status: 'waiting_approval' } },
+  nodes: {
+    implement: { status: 'succeeded' }, test: { status: 'succeeded' },
+    skipped: { status: 'skipped' }, accept: { status: 'waiting_approval' },
+  },
 };
 
 async function approvalCard(lang) {
@@ -106,7 +113,8 @@ test('gate reason without neighbours or LOOP name and waiting time read naturall
   const out = app.evaluate(`(() => {
     const lone={workflowSnapshot:{nodes:[{id:'only',name:'确认',type:'approval'}],edges:[]}};
     const two={workflowSnapshot:{name:'发布',nodes:[{id:'a',name:'构建'},{id:'b',name:'评审'},{id:'g',name:'门禁',type:'approval'}],
-      edges:[{source:'a',target:'g'},{source:'b',target:'g'}]}};
+      edges:[{source:'a',target:'g'},{source:'b',target:'g'}]},
+      nodes:{a:{status:'succeeded'},b:{status:'succeeded'}}};
     const ago=s=>({events:[{type:'gate.waiting',nodeId:'g',timestamp:new Date(Date.now()-s*1000).toISOString()}]});
     return {
       lone:approvalWaitReason(lone,'only'),
