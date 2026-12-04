@@ -1156,3 +1156,33 @@ func TestExecutorModelsConfiguredFollowsTheCloudPool(t *testing.T) {
 		}
 	}
 }
+
+func TestPutAgentRequiresModelForCLIsWithoutBuiltInModel(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	if err := s.PutProject(domain.Project{ID: "gslb", Key: "GSLB", Name: "GSLB"}); err != nil {
+		t.Fatal(err)
+	}
+	h := New(s, engine.New(s, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces"))), tracker.NewService(), "", "")
+	for _, executor := range []string{"pi", "opencode", "kimi"} {
+		errBody := requestJSON[map[string]string](t, h, http.MethodPut, "/api/agents", domain.AgentDefinition{
+			ID: "no-model-" + executor, Name: "No model", Version: 1, ProjectID: "gslb", ExecutorID: executor,
+		}, http.StatusBadRequest)
+		if !strings.Contains(errBody["error"], "需要指定模型") {
+			t.Fatalf("%s error = %#v", executor, errBody)
+		}
+		saved := requestJSON[domain.AgentDefinition](t, h, http.MethodPut, "/api/agents", domain.AgentDefinition{
+			ID: "with-model-" + executor, Name: "With model", Version: 1, ProjectID: "gslb", ExecutorID: executor, Model: "provider/model",
+		}, http.StatusOK)
+		if saved.Model != "provider/model" {
+			t.Fatalf("%s saved model = %q", executor, saved.Model)
+		}
+	}
+	// A CLI that picks its own model still saves without one.
+	requestJSON[domain.AgentDefinition](t, h, http.MethodPut, "/api/agents", domain.AgentDefinition{
+		ID: "cursor-default", Name: "Cursor", Version: 1, ProjectID: "gslb", ExecutorID: "cursor",
+	}, http.StatusOK)
+}

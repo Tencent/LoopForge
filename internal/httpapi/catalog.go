@@ -13,6 +13,7 @@ import (
 	"agentflow/internal/engine"
 	"agentflow/internal/gitwork"
 	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
 )
@@ -465,6 +466,14 @@ func validateCatalogAgentExecutor(agent *domain.AgentDefinition) error {
 	executor, ok := repo.BuiltInExecutor(agent.ExecutorID)
 	if !ok {
 		return fmt.Errorf("不支持的 CLI：%s", agent.ExecutorID)
+	}
+	// These CLIs have no built-in model: without one the role saves fine and
+	// only fails when a run starts ("需要指定模型").
+	if agent.Model == "" || agent.Model == "default" {
+		switch executor.Kind {
+		case runtime.AgentCLIPi, runtime.AgentCLIOpenCode, runtime.AgentCLIKimi:
+			return fmt.Errorf("%s 需要指定模型，请在角色里选择或填写模型", executor.Name)
+		}
 	}
 	return domain.ValidateAgentEffort(agent.Effort, executor.Kind)
 }
