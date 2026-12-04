@@ -47,7 +47,7 @@ func TestRunWorkspaceBrowseIsReadOnlyAndHidesSensitiveFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
-	if err := store.PutRun(domain.Run{ID: "run-workspace", Status: "waiting", Nodes: map[string]*domain.NodeRun{}}); err != nil {
+	if err := store.PutRun(domain.Run{ID: "run-workspace", Status: "waiting", Nodes: map[string]*domain.NodeRun{}, WorkflowSnapshot: domain.WorkflowDefinition{SandboxProfileID: "test-native"}}); err != nil {
 		t.Fatal(err)
 	}
 	handler := New(store, engine.New(store, runtime.NewManager(root)), tracker.NewService(), "", "")

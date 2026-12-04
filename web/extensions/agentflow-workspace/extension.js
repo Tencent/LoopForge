@@ -15,8 +15,8 @@ async function fetchJSON(path) {
   const body = await res.json().catch(() => ({}));
   if (res.status === 401) throw vscode.FileSystemError.Unavailable(workspaceText('请先登录平台后再打开工作区','Sign in to open the workspace.'));
   if (res.status === 404) throw vscode.FileSystemError.FileNotFound();
-  if (!res.ok) throw vscode.FileSystemError.Unavailable(body.error || `HTTP ${res.status}`);
-  if (body?.gitUnavailable && !body.available) throw vscode.FileSystemError.Unavailable(body.warning);
+  if (!res.ok) throw vscode.FileSystemError.Unavailable(workspaceGitWarning(body.error || `HTTP ${res.status}`));
+  if (body?.gitUnavailable && !body.available) throw vscode.FileSystemError.Unavailable(workspaceGitWarning(body.warning));
   return body;
 }
 
@@ -36,8 +36,20 @@ function uriQuery(uri) {
   return new URLSearchParams(raw);
 }
 
-function workspaceText(zh,en) {
-  return uriQuery(vscode.workspace?.workspaceFolders?.[0]?.uri).get('lang') === 'en' ? en : zh;
+function workspaceText(zh,en,vi) {
+  const lang = uriQuery(vscode.workspace?.workspaceFolders?.[0]?.uri).get('lang');
+  return lang === 'en' ? en : lang === 'vi' ? (vi ?? zh) : zh;
+}
+
+// Translate only exact, platform-owned Git warnings at the display boundary.
+// Raw CLI/provider diagnostics and unknown server errors are preserved.
+function workspaceGitWarning(value) {
+  switch (value) {
+    case "当前无法读取 Git 变更和历史，工作区文件仍可浏览。": return workspaceText("当前无法读取 Git 变更和历史，工作区文件仍可浏览。", "Git changes and history cannot be read right now, but workspace files remain browsable.", "Hiện không thể đọc các thay đổi và lịch sử Git, nhưng vẫn có thể duyệt tệp workspace.");
+    case "legacy runner workspace Git is unavailable; start a shared-workspace run on an updated Runner": return workspaceText("legacy runner workspace Git is unavailable; start a shared-workspace run on an updated Runner", "legacy runner workspace Git is unavailable; start a shared-workspace run on an updated Runner", "Không thể đọc Git trong workspace của Runner cũ; hãy bắt đầu lượt chạy dùng workspace chung trên Runner đã cập nhật.");
+    case "workspace Git reads require Runner 0.13.6 or later; upgrade the execution machine": return workspaceText("workspace Git reads require Runner 0.13.6 or later; upgrade the execution machine", "workspace Git reads require Runner 0.13.6 or later; upgrade the execution machine", "Đọc Git trong workspace yêu cầu Runner 0.13.6 trở lên; hãy nâng cấp máy thực thi.");
+    default: return value;
+  }
 }
 
 function gitRefQuery(ref) {
@@ -539,7 +551,7 @@ async function refreshWorkspace(runId, fs, baseFs, controls, decorations, option
   const force = !!options.force;
   const gitUnavailable = Boolean(info.gitUnavailable);
   const gitStateChanged = Boolean(fs._gitUnavailable) !== gitUnavailable;
-  if (gitStateChanged && gitUnavailable) vscode.window.setStatusBarMessage(info.warning, 8000);
+  if (gitStateChanged && gitUnavailable) vscode.window.setStatusBarMessage(workspaceGitWarning(info.warning), 8000);
   fs._gitUnavailable = gitUnavailable;
   const refreshHistory = force || options.history === true || gitStateChanged;
   if (!force && !gitStateChanged && changesSignature(changes) === changesSignature(fs._changes)) {

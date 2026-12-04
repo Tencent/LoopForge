@@ -158,3 +158,19 @@ for (const [lang, runnerLabel, preflightLabel] of [
   assert.equal(last.querySelector('.toast-item-msg').textContent,preflightLabel);
   assert.ok(last.querySelector('.toast-item-action'),'repository-required action stays available');
 });
+
+test('workspace Git unavailable and version gate warnings translate exactly', () => {
+  const cases = [
+    ["当前无法读取 Git 变更和历史，工作区文件仍可浏览。","Hiện không thể đọc các thay đổi và lịch sử Git, nhưng vẫn có thể duyệt tệp workspace.","Git changes and history cannot be read right now, but workspace files remain browsable."],
+    ["legacy runner workspace Git is unavailable; start a shared-workspace run on an updated Runner","Không thể đọc Git trong workspace của Runner cũ; hãy bắt đầu lượt chạy dùng workspace chung trên Runner đã cập nhật.","legacy runner workspace Git is unavailable; start a shared-workspace run on an updated Runner"],
+    ["workspace Git reads require Runner 0.13.6 or later; upgrade the execution machine","Đọc Git trong workspace yêu cầu Runner 0.13.6 trở lên; hãy nâng cấp máy thực thi.","workspace Git reads require Runner 0.13.6 or later; upgrade the execution machine"],
+  ];
+  for (const lang of ['vi','en','zh']) {
+    const translate=localeFixture(lang).lfServerErrorText;
+    for (const [raw,vi,en] of cases) {
+      assert.equal(translate(raw),lang==='vi'?vi:lang==='en'?en:raw);
+      const foreign='git stderr: '+raw;
+      assert.equal(translate(foreign),foreign);
+    }
+  }
+});

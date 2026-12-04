@@ -219,23 +219,32 @@ func (d *Daemon) readRunnerWorkspace(ctx context.Context, request domain.RunnerW
 		return d.workspacePreviewService(ctx, root, request)
 	}
 
-	if request.RunKind == domain.RunKindWorkspace && request.ReadsGit() && len(request.Repositories) == 0 {
+	if request.ReadsGit() {
 		ctx = gitwork.RequireWorkspaceExecutor(ctx)
-		if discovered := gitwork.UnboundWorkspaceRepositories(root); len(discovered) > 0 {
+		hasCheckout := len(runnerCollectWorkspaceGitRepositories(root, request.Repositories)) > 0
+		if len(request.Repositories) == 0 {
+			if discovered := gitwork.UnboundWorkspaceRepositories(root); len(discovered) > 0 {
+				request.Repositories = discovered
+				hasCheckout = true
+			}
+		}
+		if hasCheckout {
+			if request.WorkspaceLayout != domain.RunnerWorkspaceLayoutShared {
+				return runnerWorkspaceGitUnavailable(root, request, "legacy runner workspace Git is unavailable; start a shared-workspace run on an updated Runner")
+			}
 			if request.Sandbox == nil {
-				return domain.RunnerWorkspaceResponse{Status: http.StatusServiceUnavailable, Error: "workspace Git sandbox is unavailable"}
+				return runnerWorkspaceGitUnavailable(root, request, "workspace Git sandbox is unavailable")
 			}
 			task, err := d.workspaceSandboxTask(root, request)
 			if err != nil {
-				return runnerWorkspaceError(err)
+				return runnerWorkspaceGitUnavailable(root, request, err.Error())
 			}
 			sb, release, err := d.acquireTaskSandbox(ctx, task)
 			if err != nil {
-				return runnerWorkspaceError(err)
+				return runnerWorkspaceGitUnavailable(root, request, err.Error())
 			}
 			defer release()
 			ctx = runtime.WithSandboxGit(ctx, sb, runtime.RunCredentials{})
-			request.Repositories = discovered
 		}
 	}
 
@@ -337,6 +346,9 @@ func (d *Daemon) readRunnerWorkspace(ctx context.Context, request domain.RunnerW
 		payload := map[string]any{
 			"available": true, "readOnly": true, "runStatus": request.RunStatus,
 			"changes": changes, "repositories": runnerCollectWorkspaceGitRepositories(root, request.Repositories), "warning": warning,
+		}
+		if warning != "" {
+			payload["gitUnavailable"] = true
 		}
 		response := runnerWorkspacePayload(payload)
 		if request.IncludeHostPath && response.Error == "" {
@@ -478,6 +490,22 @@ func safeWorkspaceComponent(value string) string {
 		}
 	}
 	return b.String()
+}
+
+// An unavailable Git view must not hide ordinary working files in the IDE.
+func runnerWorkspaceGitUnavailable(root string, request domain.RunnerWorkspaceRequest, warning string) domain.RunnerWorkspaceResponse {
+	if request.Operation != domain.RunnerWorkspaceOperationInfo {
+		return domain.RunnerWorkspaceResponse{Status: http.StatusServiceUnavailable, Error: warning}
+	}
+	response := runnerWorkspacePayload(map[string]any{
+		"available": true, "readOnly": true, "runStatus": request.RunStatus,
+		"changes": []runnerWorkspaceChange{}, "repositories": runnerCollectWorkspaceGitRepositories(root, request.Repositories),
+		"gitUnavailable": true, "warning": warning,
+	})
+	if request.IncludeHostPath && response.Error == "" {
+		response.HostPath = root
+	}
+	return response
 }
 
 func runnerWorkspacePayload(value any) domain.RunnerWorkspaceResponse {

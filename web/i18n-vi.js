@@ -8620,4 +8620,9 @@ window.LF_I18N_API_ERRORS_VI = {
   "workspace Git executor is unavailable": "Trình thực thi Git của workspace không khả dụng.",
   "workspace Git sandbox is unavailable": "Sandbox Git của workspace không khả dụng."
 };
+Object.assign(window.LF_I18N_API_ERRORS_VI, {
+  "当前无法读取 Git 变更和历史，工作区文件仍可浏览。": "Hiện không thể đọc các thay đổi và lịch sử Git, nhưng vẫn có thể duyệt tệp workspace.",
+  "legacy runner workspace Git is unavailable; start a shared-workspace run on an updated Runner": "Không thể đọc Git trong workspace của Runner cũ; hãy bắt đầu lượt chạy dùng workspace chung trên Runner đã cập nhật.",
+  "workspace Git reads require Runner 0.13.6 or later; upgrade the execution machine": "Đọc Git trong workspace yêu cầu Runner 0.13.6 trở lên; hãy nâng cấp máy thực thi.",
+});
 Object.assign(window.LF_I18N_VI, window.LF_I18N_API_ERRORS_VI);
