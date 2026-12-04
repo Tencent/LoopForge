@@ -29,7 +29,9 @@ test('boot.js flags the English dictionary wait', async () => {
 });
 
 test('Chinese mode does not wait', async () => {
-  const { window } = await bootPage('');
+  // boot.js follows the browser language when nothing is saved, and jsdom's
+  // default navigator is en-US, so pin the saved preference like loadApp does.
+  const { window } = await bootPage('zh');
   assert.equal(window.lfI18nWait, false);
   assert.equal(window.document.documentElement.dataset.lang, 'zh');
 });

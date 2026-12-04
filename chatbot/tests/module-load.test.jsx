@@ -40,13 +40,14 @@ describe("source modules", () => {
       import("../src/SidebarPreview.jsx"),
       import("../src/SlidingTabs.jsx"),
       import("../src/SopRunPanel.jsx"),
+      import("../src/TurnNavigator.jsx"),
       import("../src/ui.jsx"),
       import("../src/useArtifactPanelLayout.js"),
       import("../src/useChat.js"),
       import("../src/useLocalConversations.js"),
       import("../src/usePanelPresence.js"),
     ]);
-    expect(modules).toHaveLength(26);
+    expect(modules).toHaveLength(27);
     expect(modules.every(Boolean)).toBe(true);
   });
 });

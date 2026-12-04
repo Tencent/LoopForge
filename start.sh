@@ -121,6 +121,7 @@ PY
     select_docker_access || docker_access_fail 'Docker is not running, or this user cannot access it.'
     lock_compose_upgrade
     bash scripts/configure.sh --project-credential-key
+    preserve_workspace_hostname
     # An exported empty value would override the configured key in Compose.
     [[ -n "${AGENTFLOW_PROJECT_CREDENTIAL_KEY:-}" ]] || unset AGENTFLOW_PROJECT_CREDENTIAL_KEY
     if offline_install_enabled; then
@@ -157,7 +158,11 @@ PY
     ;;
   logs) compose logs -f "${@:-platform}" ;;
   stop) compose stop "$@" ;;
-  down) compose down --remove-orphans ;;
+  down)
+    select_docker_access || docker_access_fail 'Docker is not running, or this user cannot access it.'
+    preserve_workspace_hostname
+    compose down --remove-orphans
+    ;;
   restart) compose restart platform ;;
   build)
     echo 'The default start uses the published GHCR image (no local build).' >&2

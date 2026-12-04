@@ -153,6 +153,7 @@ function renderSkillHubMarket(){
   ensureSkillhubCategories();
   const kw=$('#skillhubKeyword');if(kw&&document.activeElement!==kw&&kw.value!==s.keyword)kw.value=s.keyword;
   const sort=$('#skillhubSort');if(sort&&sort.value!==s.sortBy)sort.value=s.sortBy;
+  $('#skillhubCategory')?.setAttribute('aria-label',lfT('分类','Category'));$('#skillhubSort')?.setAttribute('aria-label',lfT('排序','Sort'));
   ['#skillhubCategory','#skillhubSort'].forEach(id=>{const el=$(id);if(el)window.enhanceSelect?.(el)});
   if(!s.loaded&&!s.loading&&!s.error)return loadSkillhubMarket();
   renderSkillhubGrid();

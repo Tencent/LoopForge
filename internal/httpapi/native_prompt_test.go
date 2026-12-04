@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"agentflow/internal/locale"
 	"context"
 	"errors"
 	"strings"
@@ -14,9 +15,9 @@ func TestNativePromptsAreToolFirst(t *testing.T) {
 		clarifySystemPrompt("intro", "mcp-step", "focus"),
 		clarifyNativeRetryPrompt(),
 		assistantNativeRetryPrompt(),
-		agentToolInstructions(AgentToolClarify),
-		agentToolInstructions(AgentToolAssistant),
-		agentToolInstructions(AgentToolScheduled),
+		agentToolInstructions(AgentToolClarify, locale.Chinese),
+		agentToolInstructions(AgentToolAssistant, locale.Chinese),
+		agentToolInstructions(AgentToolScheduled, locale.Chinese),
 		clarifyResumeTurnPrompt("标题", "hello", 4),
 	}
 	forbidden := []string{
