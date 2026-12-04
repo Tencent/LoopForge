@@ -127,7 +127,7 @@ function evoHomeTasksHTML(all){
       ${section==='tasks'?`<select class="kb-input" data-evo-task-filter="status" data-evo-key="task-status" aria-label="${escapeHTML(lfT("任务状态", "Task status", "Trạng thái tác vụ"))}">${EVO_TASK_STATUSES.map(([key,label])=>
         `<option value="${key}"${evo.list.status===key?' selected':''}>${label}</option>`).join('')}</select>`:''}
       ${workflows.length?`<select class="kb-input" data-evo-task-filter="sop" data-evo-key="task-sop" aria-label="关联 LOOP"><option value="">全部 LOOP</option>${workflows.map(w=>
-        `<option value="${escapeHTML(w.id)}"${evo.list.sop===w.id?' selected':''} data-i18n-skip>${escapeHTML(w.name)}</option>`).join('')}</select>`:''}
+        `<option data-i18n-skip value="${escapeHTML(w.id)}"${evo.list.sop===w.id?' selected':''}>${escapeHTML(w.name)}</option>`).join('')}</select>`:''}
       <label class="evo-home-search">${evoReviewIcon('search')}<input class="kb-input" type="search" data-evo-task-search data-evo-key="task-search" aria-label="${escapeHTML(lfT("搜索问题、LOOP 或任务", "Search issues, LOOPs or tasks", "Tìm vấn đề, LOOP hoặc tác vụ"))}" placeholder="${escapeHTML(lfT("搜索问题、LOOP 或任务", "Search issues, LOOPs or tasks", "Tìm vấn đề, LOOP hoặc tác vụ"))}" value="${escapeHTML(evo.list.q||'')}"></label>
       ${section==='tasks'?`<select class="kb-input" data-evo-task-filter="sort" data-evo-key="task-sort" aria-label="${escapeHTML(lfT("改进任务排序", "Sort improvement tasks", "Sắp xếp tác vụ cải tiến"))}">
         <option value="impact">${escapeHTML(lfT("按影响度", "By impact", "Theo mức độ ảnh hưởng"))}</option><option value="recent"${evo.list.sort==='recent'?' selected':''}>最近更新</option></select>`:''}

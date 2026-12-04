@@ -10,7 +10,7 @@ import (
 // BindClaudeCodeCredential selects exactly one authentication variable for a
 // personal key or gateway token. A runner's local login stays independent.
 func BindClaudeCodeCredential(env map[string]string, credential, baseURL string) bool {
-	secret, mode := domain.ResolveClaudeCodeCredential(credential, baseURL)
+	secret, mode := domain.SplitClaudeCodeCredentialForEndpoint(credential, baseURL)
 	if secret == "" {
 		return false
 	}
@@ -22,7 +22,12 @@ func BindClaudeCodeCredential(env map[string]string, credential, baseURL string)
 	} else {
 		env["ANTHROPIC_API_KEY"] = secret
 	}
-	BindClaudeCodeEndpoint(env, ClaudeGatewayBaseURL(baseURL))
+	// Claude Code appends /v1/messages itself. Accept dashboard URLs ending
+	// in /v1 without producing a duplicate /v1/v1/messages path; do not
+	// mutate the owner's stored Base URL.
+	cliBaseURL := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	cliBaseURL = strings.TrimSuffix(cliBaseURL, "/v1")
+	BindClaudeCodeEndpoint(env, cliBaseURL)
 	return true
 }
 

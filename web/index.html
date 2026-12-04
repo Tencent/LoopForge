@@ -816,8 +816,8 @@
         <div id="skillhubMarket" class="skillhub-market" hidden>
           <div class="skillhub-filters">
             <label class="asset-search skillhub-search"><svg class="agent-icon harness-icon" data-icon="search" width="14" height="14" aria-hidden="true" focusable="false"></svg><input id="skillhubKeyword" type="search" maxlength="100" placeholder="搜索 SkillHub 技能，如 pdf、代码评审、周报…" aria-label="搜索 SkillHub 技能" autocomplete="off"></label>
-            <select id="skillhubCategory" data-icon="layers" aria-label="分类"><option value="">全部分类</option></select>
-            <select id="skillhubSort" data-icon="sort-descending" aria-label="排序"><option value="downloads">按下载量</option><option value="score">按综合评分</option><option value="updated_at">最近更新</option></select>
+            <select id="skillhubCategory" data-icon="layers" aria-label="技能分类"><option value="">全部分类</option></select>
+            <select id="skillhubSort" data-icon="sort-descending" aria-label="技能排序"><option value="downloads">按下载量</option><option value="score">按综合评分</option><option value="updated_at">最近更新</option></select>
           </div>
           <p class="skillhub-note"><svg class="agent-icon harness-icon" data-icon="info" width="14" height="14" aria-hidden="true" focusable="false"></svg><span>来自 <a href="https://skillhub.cn" target="_blank" rel="noopener noreferrer">skillhub.cn</a> 公开技能库。安装会保存所选版本的快照，可绑定角色、可共享；SkillHub 发布新版本后在此提示，手动更新。</span></p>
           <div id="skillhubCount" class="asset-countline" aria-live="polite"></div>
@@ -1153,7 +1153,7 @@
             <span class="pa-fmt"><code>https://github.com/owner/repo</code><code>git@gitlab.com:group/repo.git</code><code>git clone http://git.example.org/team/repo.git</code></span>
             <span class="pa-field-e" id="repoDrawerUrlError" hidden>请输入有效的 Git HTTP(S) 地址或 Git SSH 克隆地址。</span>
           </label>
-          <div class="pa-detect" id="repoDrawerDetect" hidden><span class="pa-detect-ok"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg></span><div class="pa-detect-m"><b id="repoDrawerDetectName"></b><code id="repoDrawerDetectPath"></code></div><button type="button" class="button ghost small" id="repoDrawerRename">改名</button></div>
+          <div class="pa-detect" id="repoDrawerDetect" hidden><span class="pa-detect-ok"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg></span><div class="pa-detect-m"><b id="repoDrawerDetectName"></b><code id="repoDrawerDetectPath"></code></div><button type="button" class="button ghost small" id="repoDrawerRename">重命名</button></div>
           <label class="pa-field" id="repoDrawerNameField" hidden><span class="pa-field-l">仓库名称</span><input class="pa-input mono" name="name" placeholder="留空则自动取项目路径末段"></label>
           <div id="repoDrawerSSH" hidden>
             <label class="pa-field"><span class="pa-field-l">仓库网页地址 <i>可选</i></span><input class="pa-input mono" name="webUrl" placeholder="https://gitlab.com/group/repo" autocomplete="off"></label>
@@ -1161,7 +1161,7 @@
           </div>
         </div>
         <div class="pa-fs">
-          <h5 id="repoDrawerBranchHead">分支</h5>
+          <h5 id="repoDrawerBranchHead">仓库分支</h5>
           <div class="pa-g2">
             <label class="pa-field"><span class="pa-field-l">主分支</span><input class="pa-input mono" name="defaultBranch" placeholder="main"></label>
             <label class="pa-field"><span class="pa-field-l">集成分支 <i>可选</i></span><input class="pa-input mono" name="integrateBranch" placeholder="agentflow/integration"></label>

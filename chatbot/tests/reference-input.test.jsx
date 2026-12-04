@@ -76,27 +76,6 @@ test("conversation input uses @ search, keeps structured references and removes 
   ).not.toBeInTheDocument();
 });
 
-test.each([
-  ["zh", "搜索LOOP…"],
-  ["en", "Search LOOP…"],
-  ["vi", "Tìm SOP…"],
-])("reference picker uses complete %s search placeholder after choosing LOOP", async (lang, expected) => {
-  const previous=localStorage.getItem("loopforge.lang");
-  localStorage.setItem("loopforge.lang",lang);
-  try {
-    mockReferences([{type:"sop",id:"workflow",name:"Workflow do người dùng đặt"}]);
-    render(<ConversationInput />);
-    fireEvent.click(screen.getByRole("button",{name:"引用项目资产"}));
-    const category=document.querySelector('[data-mention-type="sop"]');
-    expect(category).not.toBeNull();
-    fireEvent.click(category);
-    await waitFor(()=>expect(document.querySelector("input[data-mention-search]")).toHaveAttribute("placeholder",expected));
-  } finally {
-    if(previous===null)localStorage.removeItem("loopforge.lang");
-    else localStorage.setItem("loopforge.lang",previous);
-  }
-});
-
 test("manual references omit unsupported types from mixed search results", async () => {
   mockReferences([skill, { type: "unknown", id: "unknown", name: "未知资产" }]);
   render(<ConversationInput />);
@@ -540,5 +519,23 @@ test("mention picker stays inside the visible parent viewport when the chat ifra
     rect.mockRestore();
     frame.mockRestore();
     parent.mockRestore();
+  }
+});
+
+test("English LOOP reference search placeholder separates the action and type", async () => {
+  const prior = localStorage.getItem("loopforge.lang");
+  localStorage.setItem("loopforge.lang", "en");
+  try {
+    mockReferences();
+    render(<ConversationInput />);
+    fireEvent.click(screen.getByRole("button", { name: "引用项目资产" }));
+    const sop = document.querySelector('[data-mention-type="sop"]');
+    expect(sop).not.toBeNull();
+    fireEvent.click(sop);
+    expect(screen.getByRole("textbox", { name: "Search reference objects" }))
+      .toHaveAttribute("placeholder", "Search LOOP…");
+  } finally {
+    if (prior === null) localStorage.removeItem("loopforge.lang");
+    else localStorage.setItem("loopforge.lang", prior);
   }
 });

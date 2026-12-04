@@ -356,19 +356,15 @@ func (r *UsersRepo) updateUserCredentials(id int64, update UserCredentialUpdate)
 	}
 	if update.ClaudeCodeAPIKeyClear {
 		user.ClaudeCodeAPIKey = ""
-	} else if value := strings.TrimSpace(update.ClaudeCodeAPIKey); value != "" || update.ClaudeCodeAuthMode != "" {
+	} else if value := update.ClaudeCodeAPIKey; strings.TrimSpace(value) != "" || update.ClaudeCodeAuthMode != "" {
 		if value == "" {
 			value = user.ClaudeCodeAPIKey
-		} else {
-			// Keep the raw input until marker validation; trimming here would
-			// turn an incomplete "ApiKey " marker into a legacy raw token.
-			value = update.ClaudeCodeAPIKey
 		}
-		baseURL := user.ClaudeCodeBaseURL
+		targetBaseURL := user.ClaudeCodeBaseURL
 		if update.ClaudeCodeBaseURL != nil {
-			baseURL = strings.TrimSpace(*update.ClaudeCodeBaseURL)
+			targetBaseURL = strings.TrimSpace(*update.ClaudeCodeBaseURL)
 		}
-		credential, err := domain.NormalizeClaudeCodeCredential(value, update.ClaudeCodeAuthMode, baseURL)
+		credential, err := domain.NormalizeClaudeCodeCredentialForEndpoint(value, update.ClaudeCodeAuthMode, targetBaseURL)
 		if err != nil {
 			return domain.User{}, err
 		}

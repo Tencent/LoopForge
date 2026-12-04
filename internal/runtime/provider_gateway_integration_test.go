@@ -22,13 +22,12 @@ func TestNativeProviderCustomGateway(t *testing.T) {
 		t.Skip("set AGENTFLOW_TEST_NATIVE_PROVIDERS=1 to exercise installed CLIs")
 	}
 	for _, tc := range []struct {
-		name, kind     string
-		bearer, apiKey bool
+		name, kind string
+		bearer     bool
 	}{
 		{name: "codex", kind: "codex"},
 		{name: "claude-code", kind: "claude-code"},
 		{name: "claude-code-bearer", kind: "claude-code", bearer: true},
-		{name: "claude-code-api-key", kind: "claude-code", apiKey: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			kind := tc.kind
@@ -107,20 +106,18 @@ func TestNativeProviderCustomGateway(t *testing.T) {
 				}
 				mu.Lock()
 				requests++
-				expectedPath := "/v1/responses"
+				expectedPath, header := "/v1/responses", r.Header.Get("Authorization")
+				expectedKey := "Bearer local-gateway-test-key"
 				if kind == "claude-code" {
 					expectedPath = "/v1/messages"
-				}
-				header := r.Header.Get("Authorization")
-				expectedKey := "Bearer local-gateway-test-key"
-				if tc.apiKey {
-					header = r.Header.Get("X-Api-Key")
-					expectedKey = "local-gateway-test-key"
-					if r.Header.Get("Authorization") != "" {
-						wrong = "unexpected Bearer header in API-key mode"
+					if tc.bearer {
+						if r.Header.Get("X-Api-Key") != "" {
+							wrong = "unexpected API key header in Bearer mode"
+						}
+					} else {
+						header = r.Header.Get("X-Api-Key")
+						expectedKey = "local-gateway-test-key"
 					}
-				} else if kind == "claude-code" && r.Header.Get("X-Api-Key") != "" {
-					wrong = "unexpected API-key header in Bearer mode"
 				}
 				if r.URL.Path != expectedPath || header != expectedKey || body["model"] != "gateway-test-model" {
 					wrong = "wrong endpoint, key or model"
@@ -187,8 +184,9 @@ func TestNativeProviderCustomGateway(t *testing.T) {
 			creds := RunCredentials{Codex: ProviderCredential{APIKey: "local-gateway-test-key", BaseURL: server.URL + "/v1"}, ClaudeCode: ProviderCredential{APIKey: "local-gateway-test-key", BaseURL: server.URL}}
 			if tc.bearer {
 				creds.ClaudeCode.APIKey = "Bearer " + creds.ClaudeCode.APIKey
-			}
-			if tc.apiKey {
+			} else if kind == "claude-code" {
+				// Bare custom credentials intentionally retain legacy Bearer mode.
+				// The native API-key case must request the explicit scheme.
 				creds.ClaudeCode.APIKey = "ApiKey " + creds.ClaudeCode.APIKey
 			}
 			sb := &localSandbox{workspace: workspace}

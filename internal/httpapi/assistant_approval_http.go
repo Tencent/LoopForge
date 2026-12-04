@@ -205,8 +205,8 @@ func resolveApprovalHTTPTarget(user domain.User, model string) (approvalHTTPTarg
 	var authMode string
 	switch engine {
 	case assistantEngineClaude:
-		apiKey, authMode = domain.ResolveClaudeCodeCredential(user.ClaudeCodeAPIKey, user.ClaudeCodeBaseURL)
 		baseURL = strings.TrimSpace(user.ClaudeCodeBaseURL)
+		apiKey, authMode = domain.SplitClaudeCodeCredentialForEndpoint(user.ClaudeCodeAPIKey, baseURL)
 		protocol = runtime.AgentCLIProtocolMessages
 	case assistantEngineCodex:
 		apiKey = strings.TrimSpace(user.CodexAPIKey)

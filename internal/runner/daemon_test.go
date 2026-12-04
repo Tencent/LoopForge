@@ -50,18 +50,18 @@ func TestBindInvocationCredentials(t *testing.T) {
 			t.Fatalf("argv=%v env=%v", argv, env)
 		}
 	})
-	t.Run("personal claude legacy custom gateway uses bearer and normalizes URL", func(t *testing.T) {
-		inv := &domain.RunnerInvocation{CredentialSource: domain.RuntimeAuthPersonal, ClaudeCodeAPIKey: "claude-secret", ClaudeCodeBaseURL: "https://claude.example/v1"}
+	t.Run("personal claude legacy custom endpoint uses bearer without leaking API key", func(t *testing.T) {
+		inv := &domain.RunnerInvocation{CredentialSource: domain.RuntimeAuthPersonal, ClaudeCodeAPIKey: "claude-secret", ClaudeCodeBaseURL: "https://claude.example"}
 		_, env, err := bindInvocationCredentials(inv, []runtime.CredentialBinding{runtime.BindClaudeCode}, []string{"claude", "-p", "prompt"})
-		if err != nil || env["ANTHROPIC_AUTH_TOKEN"] != "claude-secret" || env["ANTHROPIC_API_KEY"] != "" || env["ANTHROPIC_BASE_URL"] != "https://claude.example" {
-			t.Fatalf("legacy custom Claude Bearer binding changed: %v", err)
+		if err != nil || env["ANTHROPIC_API_KEY"] != "" || env["ANTHROPIC_AUTH_TOKEN"] != "claude-secret" || env["CLAUDE_CODE_OAUTH_TOKEN"] != "" || env["ANTHROPIC_BASE_URL"] != "https://claude.example" {
+			t.Fatalf("unexpected Claude legacy gateway credential routing: %v", err)
 		}
 	})
-	t.Run("personal claude explicit API key overrides custom gateway default", func(t *testing.T) {
-		inv := &domain.RunnerInvocation{CredentialSource: domain.RuntimeAuthPersonal, ClaudeCodeAPIKey: "ApiKey fixture-custom-key", ClaudeCodeBaseURL: "https://gateway.example/v1"}
+	t.Run("personal claude official endpoint uses API key without leaking bearer", func(t *testing.T) {
+		inv := &domain.RunnerInvocation{CredentialSource: domain.RuntimeAuthPersonal, ClaudeCodeAPIKey: "claude-secret", ClaudeCodeBaseURL: "https://api.anthropic.com/v1"}
 		_, env, err := bindInvocationCredentials(inv, []runtime.CredentialBinding{runtime.BindClaudeCode}, []string{"claude", "-p", "prompt"})
-		if err != nil || env["ANTHROPIC_API_KEY"] != "fixture-custom-key" || env["ANTHROPIC_AUTH_TOKEN"] != "" || env["CLAUDE_CODE_OAUTH_TOKEN"] != "" || env["ANTHROPIC_BASE_URL"] != "https://gateway.example" {
-			t.Fatalf("explicit custom API key binding changed: %v", err)
+		if err != nil || env["ANTHROPIC_API_KEY"] != "claude-secret" || env["ANTHROPIC_AUTH_TOKEN"] != "" || env["CLAUDE_CODE_OAUTH_TOKEN"] != "" || env["ANTHROPIC_BASE_URL"] != "https://api.anthropic.com" {
+			t.Fatalf("unexpected official Claude API Key binding: %v", err)
 		}
 	})
 	t.Run("personal claude uses only the gateway token and local login stays independent", func(t *testing.T) {

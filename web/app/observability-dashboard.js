@@ -189,7 +189,7 @@ function obsHumanTrendCard(){
   const d=state.analytics?.dashboard;
   const nodes=d?.humanNodes||[];
   if(!nodes.some(n=>n.key===state.obsDashboardNode))state.obsDashboardNode='';
-  const node=`<select id="obsHumanNode" data-obs-select aria-label="${lfT('人工介入节点','Intervention node','Bước cần can thiệp')}"><option value="">${lfT('全部节点','All nodes','Tất cả các bước')}</option>${nodes.map(n=>`<option value="${escapeHTML(n.key)}"${n.key===state.obsDashboardNode?' selected':''} data-i18n-skip>${escapeHTML(n.name)}</option>`).join('')}</select>`;
+  const node=`<select id="obsHumanNode" data-obs-select aria-label="${lfT('人工介入节点','Intervention node', "Bước cần can thiệp")}"><option value="">${lfT('全部节点','All nodes', "Tất cả các bước")}</option>${nodes.map(n=>`<option data-i18n-skip value="${escapeHTML(n.key)}"${n.key===state.obsDashboardNode?' selected':''}>${escapeHTML(n.name)}</option>`).join('')}</select>`;
   const metric=obsSeg('data-obs-human-metric',[
     ['normalized',lfT('每百次运行','Per 100 runs', "Trên 100 lượt chạy")],['count',lfT('介入次数','Decisions', "Lượt can thiệp")],
   ],state.obsDashboardMetric||'normalized',true);
