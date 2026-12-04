@@ -18,12 +18,10 @@ func (m *Manager) acquireLock(ctx context.Context, id string) (*os.File, error) 
 	if err := os.MkdirAll(filepath.Join(m.root, sandboxLockDir), 0o700); err != nil {
 		return nil, err
 	}
-	m.lockNamespaceSeen.Store(true)
 	f, err := os.OpenFile(m.lockPath(id), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	m.observedLockFiles.Store(safeID(id)+".lock", struct{}{})
 	if err := flockExclusive(ctx, f); err != nil {
 		_ = f.Close()
 		return nil, err

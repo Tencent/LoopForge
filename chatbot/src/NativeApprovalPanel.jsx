@@ -18,34 +18,87 @@ export function hasHiddenFields(text) {
 }
 
 const repoWrites = [
-  "GitHub CLI 写操作",
-  "GitHub API 写请求",
-  "GitLab CLI 写操作",
-  "GitLab API 写请求",
-  "Gitea CLI 写操作",
+  ["GitHub CLI 写操作", "Thao tác ghi qua GitHub CLI", "GitHub CLI write operation"],
+  ["GitHub API 写请求", "Yêu cầu ghi qua GitHub API", "GitHub API write request"],
+  ["GitLab CLI 写操作", "Thao tác ghi qua GitLab CLI", "GitLab CLI write operation"],
+  ["GitLab API 写请求", "Yêu cầu ghi qua GitLab API", "GitLab API write request"],
+  ["Gitea CLI 写操作", "Thao tác ghi qua Gitea CLI", "Gitea CLI write operation"],
 ];
-const releases = ["发布软件包", "推送镜像"];
+const releases = [
+  ["发布软件包", "Phát hành gói phần mềm", "Release package"],
+  ["推送镜像", "Đẩy image", "Push image"],
+];
+const localizedPrefix = (text, [zh, vi, en]) =>
+  chatT(zh, vi, en) + text.slice(zh.length);
 
-// The summary the server sends names the kind of external write; this only
-// words it for the card. It never decides whether the write is allowed.
+// Keep the server's original summary and command unchanged. Only the
+// platform-generated category and risk warning are translated for the card.
 export function approvalKind(summary) {
   const text = String(summary || "").trim();
   if (text.startsWith("git push"))
-    return { kind: "git push", risk: "会把本地提交推送到远端仓库，推送后无法在平台侧撤销。" };
-  if (repoWrites.some((prefix) => text.startsWith(prefix)))
     return {
-      kind: text,
-      risk: "会创建或修改远端仓库记录（PR、Issue、评论、Release 等），对他人可见。",
+      kind: "git push",
+      risk: chatT(
+        "会把本地提交推送到远端仓库，推送后无法在平台侧撤销。",
+        "Sẽ đẩy commit cục bộ lên repository từ xa; không thể hoàn tác trên nền tảng sau khi push.",
+        "Pushes local commits to the remote repository; the platform cannot undo the push.",
+      ),
+    };
+  const repoWrite = repoWrites.find(([prefix]) => text.startsWith(prefix));
+  if (repoWrite)
+    return {
+      kind: localizedPrefix(text, repoWrite),
+      risk: chatT(
+        "会创建或修改远端仓库记录（PR、Issue、评论、Release 等），对他人可见。",
+        "Sẽ tạo hoặc sửa bản ghi ở kho từ xa (PR, Issue, bình luận, Release...), người khác có thể nhìn thấy.",
+        "Creates or modifies remote repository records (PRs, issues, comments, releases), visible to others.",
+      ),
     };
   if (text.startsWith("HTTP 写请求"))
-    return { kind: "HTTP 写请求", risk: "会向外部服务发起写请求，可能修改远端数据。" };
-  if (releases.some((prefix) => text.startsWith(prefix)))
-    return { kind: text, risk: "会把产物发布到外部仓库或镜像库，通常不可回收。" };
+    return {
+      kind: localizedPrefix(text, ["HTTP 写请求", "Yêu cầu ghi qua HTTP", "HTTP write request"]),
+      risk: chatT(
+        "会向外部服务发起写请求，可能修改远端数据。",
+        "Gửi yêu cầu ghi tới dịch vụ bên ngoài và có thể thay đổi dữ liệu từ xa.",
+        "Sends a write request to an external service and may change remote data.",
+      ),
+    };
+  const release = releases.find(([prefix]) => text.startsWith(prefix));
+  if (release)
+    return {
+      kind: localizedPrefix(text, release),
+      risk: chatT(
+        "会把产物发布到外部仓库或镜像库，通常不可回收。",
+        "Phát hành sản phẩm vào repository hoặc registry image bên ngoài; thường không thể thu hồi.",
+        "Publishes artifacts to an external repository or image registry; they usually cannot be recalled.",
+      ),
+    };
   if (text.startsWith("集群或基础设施变更"))
-    return { kind: text, risk: "会改动外部集群或基础设施资源。" };
+    return {
+      kind: localizedPrefix(text, ["集群或基础设施变更", "Thay đổi cluster hoặc hạ tầng", "Cluster or infrastructure change"]),
+      risk: chatT(
+        "会改动外部集群或基础设施资源。",
+        "Thay đổi tài nguyên cluster hoặc hạ tầng bên ngoài.",
+        "Changes external cluster or infrastructure resources.",
+      ),
+    };
   if (text.includes(" · "))
-    return { kind: "外部 MCP 写入", risk: "会通过平台网关写入第三方系统，影响该 MCP 服务中的数据。" };
-  return { kind: "外部写入", risk: "会写入本会话沙箱之外的系统。" };
+    return {
+      kind: chatT("外部 MCP 写入", "Thao tác ghi qua MCP bên ngoài", "External MCP write"),
+      risk: chatT(
+        "会通过平台网关写入第三方系统，影响该 MCP 服务中的数据。",
+        "Ghi vào hệ thống của bên thứ ba qua gateway nền tảng và ảnh hưởng dữ liệu trong dịch vụ MCP đó.",
+        "Writes through the platform gateway to a third-party system, affecting data in that MCP service.",
+      ),
+    };
+  return {
+    kind: chatT("外部写入", "Thao tác ghi bên ngoài", "External write"),
+    risk: chatT(
+      "会写入本会话沙箱之外的系统。",
+      "Ghi ra hệ thống bên ngoài sandbox của cuộc trò chuyện này.",
+      "Writes to systems outside this conversation's sandbox.",
+    ),
+  };
 }
 
 function waitedSeconds(item, now) {
