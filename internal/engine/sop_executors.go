@@ -15,6 +15,10 @@ type SOPExecutorRequirement struct {
 	Name             string `json:"name"`
 	Configured       bool   `json:"configured"`
 	CredentialSource string `json:"credentialSource,omitempty"`
+	// MissingConnection names a connection the role picked that the responsible
+	// user does not own, which a shared role hits when its author and its runner
+	// are different people.
+	MissingConnection string `json:"missingConnection,omitempty"`
 }
 
 var errSOPExecutorUnconfigured = errors.New("请在个人配置中添加当前执行环境可用的执行器，再重试此节点")
@@ -284,6 +288,14 @@ func (e *Engine) planSOPExecutorSteps(wf domain.WorkflowDefinition, ec domain.Te
 		if preflight {
 			requirement := SOPExecutorRequirement{
 				Kind: ex.Kind, Name: ex.Name, Configured: ex.Kind != "" && access.configured(ex.Kind),
+			}
+			// A role saves the connection name, not its key, so the name is checked
+			// against the user this run answers to rather than the role's author.
+			if requirement.Configured {
+				if _, ok := access.user.WithConnection(ex.Kind, ex.Connection); !ok {
+					requirement.Configured = false
+					requirement.MissingConnection = ex.Connection
+				}
 			}
 			if steps != nil {
 				if requirement.Configured {
