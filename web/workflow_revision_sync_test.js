@@ -130,6 +130,7 @@ async function testSyncWorkflowFromServerAndSaveConflict() {
     clone: (v) => JSON.parse(JSON.stringify(v)),
     catalogGeneric: () => false,
     catalogForeign: () => false,
+    issueProjectWritable: () => true,
     isPlatformAdmin: () => false,
     markWorkflowClean: () => { cleaned++; },
     renderWorkflowMeta: () => {},
@@ -147,6 +148,7 @@ async function testSyncWorkflowFromServerAndSaveConflict() {
   };
   vm.createContext(ctx);
   vm.runInContext(extractFn(flowsSrc, 'syncWorkflowFromServer'), ctx);
+  vm.runInContext(extractFn(flowsSrc, 'flowReadOnly'), ctx);
   vm.runInContext(extractFn(flowsSrc, 'saveWorkflow'), ctx);
 
   // Clean sync updates both cache and active workflow.
