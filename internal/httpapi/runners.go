@@ -822,6 +822,7 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 		MaxConcurrency         int                    `json:"maxConcurrency"`
 		Runtimes               []domain.RunnerRuntime `json:"runtimes"`
 		NativeSandboxAvailable bool                   `json:"nativeSandboxAvailable"`
+		DockerReady            *bool                  `json:"dockerReady,omitempty"`
 	}
 	if !decode(c, &input) {
 		return
@@ -845,6 +846,7 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 		Status:                 domain.RunnerStatusOnline,
 		Runtimes:               normalizeRunnerRuntimes(input.Runtimes, nil),
 		NativeSandboxAvailable: input.NativeSandboxAvailable,
+		DockerReady:            input.DockerReady,
 		OwnerUserID:            owner,
 		LastSeenAt:             &now,
 	}
@@ -930,13 +932,14 @@ func (h *runnersHandlers) runnerHeartbeat(c *gin.Context) {
 		Version                string                 `json:"version"`
 		Runtimes               []domain.RunnerRuntime `json:"runtimes"`
 		NativeSandboxAvailable bool                   `json:"nativeSandboxAvailable"`
+		DockerReady            *bool                  `json:"dockerReady,omitempty"`
 	}
 	if !decode(c, &input) {
 		return
 	}
 	now := time.Now().UTC()
 	expires := now.Add(runnerSessionTTL)
-	if err := h.repo.RunnerHeartbeat(runner.ID, input.Runtimes, strings.TrimSpace(input.Version), input.NativeSandboxAvailable, now, expires); err != nil {
+	if err := h.repo.RunnerHeartbeat(runner.ID, input.Runtimes, strings.TrimSpace(input.Version), input.NativeSandboxAvailable, input.DockerReady, now, expires); err != nil {
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}

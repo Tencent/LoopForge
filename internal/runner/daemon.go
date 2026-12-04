@@ -309,6 +309,7 @@ func (d *Daemon) registerLocked(ctx context.Context, runnerID string) error {
 	if name == "" {
 		name = "runner"
 	}
+	dockerReady := runtime.DockerReady()
 	resp, err := d.client.Register(ctx, d.cfg.BootstrapToken, RegisterRequest{
 		RunnerID:               runnerID,
 		Name:                   name,
@@ -319,6 +320,7 @@ func (d *Daemon) registerLocked(ctx context.Context, runnerID string) error {
 		MaxConcurrency:         d.cfg.MaxConcurrency,
 		Runtimes:               d.currentRuntimes(),
 		NativeSandboxAvailable: runtime.NativeSandboxAvailable(domain.SandboxDriverNative),
+		DockerReady:            &dockerReady,
 	})
 	if err != nil {
 		return fmt.Errorf("register: %w", err)
@@ -431,12 +433,14 @@ func (d *Daemon) heartbeatLoop(ctx context.Context) {
 	// presence immediately so the machine does not remain offline for a full
 	// heartbeat interval while the worker resumes its runs.
 	for ctx.Err() == nil {
+		dockerReady := runtime.DockerReady()
 		req := HeartbeatRequest{
 			Status:                 "idle",
 			RunningTasks:           int(atomic.LoadInt32(&d.running)),
 			Version:                runnerVersion,
 			Runtimes:               d.currentRuntimes(),
 			NativeSandboxAvailable: runtime.NativeSandboxAvailable(domain.SandboxDriverNative),
+			DockerReady:            &dockerReady,
 		}
 		if req.RunningTasks > 0 {
 			req.Status = "busy"

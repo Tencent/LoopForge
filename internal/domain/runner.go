@@ -302,6 +302,9 @@ type Runner struct {
 	// NativeSandboxAvailable is reported by the daemon. Older Runners leave it
 	// false so the platform does not choose native automatically for them.
 	NativeSandboxAvailable bool `json:"nativeSandboxAvailable"`
+	// DockerReady is the daemon-local Docker probe; nil means an older daemon
+	// has not reported readiness. False is an explicit negative result.
+	DockerReady *bool `json:"dockerReady,omitempty"`
 	// RunLimit caps concurrently admitted top-level LOOP runs on a personal
 	// machine, counted like the project limit. 0 means unlimited.
 	RunLimit   int             `json:"runLimit"`

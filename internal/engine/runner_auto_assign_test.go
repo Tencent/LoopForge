@@ -159,7 +159,7 @@ func (f autoAssignFixture) release(id string) {
 
 func (f autoAssignFixture) heartbeat(runner domain.Runner, at time.Time) {
 	f.t.Helper()
-	if err := f.s.RunnerHeartbeat(runner.ID, runner.Runtimes, runner.RunnerVersion, runner.NativeSandboxAvailable, at, at.Add(time.Hour)); err != nil {
+	if err := f.s.RunnerHeartbeat(runner.ID, runner.Runtimes, runner.RunnerVersion, runner.NativeSandboxAvailable, runner.DockerReady, at, at.Add(time.Hour)); err != nil {
 		f.t.Fatal(err)
 	}
 }

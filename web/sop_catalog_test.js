@@ -256,4 +256,110 @@ click(moreA);
 ctx.hideSOPCardMenu();
 assert.ok(!menuOpen());
 
-console.log('sop catalog ok');
+// ---------- Docker readiness follows the actual project execution route ----------
+async function testDockerRouteReadiness() {
+  const saved = ctx.state;
+  const savedLang = ctx.window.lfLang;
+  const savedLfT = ctx.lfT;
+  const savedWindowLfT = ctx.window.lfT;
+  ctx.state = {projectFilter:'p1', currentUser:{id:7}, data:{projects:[{id:'p1'},{id:'p2'}],
+    sandboxes:[{id:'dockerbox',driver:'docker'}], capabilities:{docker:false}}};
+  ctx.window.lfLang = () => 'vi';
+  ctx.lfT = ctx.window.lfT = (zh,en,vi) => vi;
+  const workflow = {projectId:'p1', sandboxProfileId:'dockerbox'};
+  const local = {runnerId:'', projectRunnerMode:'', cloudPool:{configured:false,online:0}};
+  const remote = (dockerReady,status='online') => ({
+    ...local, runnerId:'r1', online:status==='online', runner:{id:'r1',status,dockerReady},
+  });
+  const setRoute = (defaults,projectId='p1',userId=7,loading=false) =>
+    ctx.state.sopRunnerRoute = {projectId,userId,loading,defaults};
+  const row = () => ctx.sopResourceRequirements(workflow)[0];
+  const chips = () => ctx.sopRunRequirementChips(workflow);
+  const checkUnverified = () => {
+    assert.equal(row().ok,false);
+    assert.ok(row().status,'unknown readiness must be explicit');
+    assert.ok(chips().includes('tone-neutral') && !chips().includes('Cần: Docker'),chips());
+  };
+
+  // The API server cannot reach Docker, while the selected Runner can.
+  setRoute(remote(true));
+  assert.equal(row().ok,true,'selected online Runner readiness must override platform readiness');
+  assert.ok(chips().includes('tone-success') && !chips().includes('Cần: Docker'),chips());
+  // Conversely, a healthy API host does not help a selected Runner without Docker.
+  ctx.state.data.capabilities.docker = true;
+  setRoute(remote(false));
+  assert.equal(row().ok,false);
+  assert.ok(chips().includes('Cần: Docker') && chips().includes('tone-warn'),chips());
+  assert.ok(!row().hint.includes('scripts/install.sh'),'do not suggest installing Docker on the unrelated API host');
+  setRoute(remote(undefined)); checkUnverified();
+  setRoute(remote(true,'offline')); checkUnverified();
+  setRoute(remote(true),'p2'); checkUnverified();
+  setRoute(remote(true),'p1',8); checkUnverified();
+  setRoute(null,'p1',7,true);
+  checkUnverified();
+  assert.match(chips(),/Đang kiểm tra Docker/);
+  setRoute(null); checkUnverified();
+  setRoute({...local,projectRunnerMode:'auto'}); checkUnverified();
+  setRoute({...local,projectRunnerMode:'platform',cloudPool:{configured:true,online:1}}); checkUnverified();
+
+  setRoute(local);
+  assert.equal(row().ok,true,'platform-local route uses API Docker capability');
+  ctx.state.data.capabilities.docker = false;
+  assert.equal(row().ok,false);
+  assert.match(row().hint,/scripts\/install\.sh/);
+  delete ctx.state.data.capabilities.docker;
+  checkUnverified();
+  assert.equal(ctx.sopResourceRequirements({...workflow,autoSelectSandbox:true})[0].key,'run-sandbox');
+  assert.equal(ctx.sopResourceRequirements({...workflow,sandboxProfileId:'native'}).length,0);
+
+  // Existing refresh hook does only a scoped GET, ignores stale user/project
+  // replies, and does not silently reuse a previous route after a failed probe.
+  const pending = [];
+  ctx.projectQuery = () => '?projectId='+ctx.state.projectFilter;
+  ctx.renderSOPCatalog = () => {};
+  ctx.updateApprovalBadge = () => {};
+  ctx.api = (path,opts) => {
+    assert.equal(opts?.method,undefined,'read-only requests');
+    if(path.startsWith('/api/runners/default'))return new Promise((resolve,reject)=>pending.push({path,resolve,reject}));
+    return Promise.resolve([]);
+  };
+  const first = ctx.refreshWorkflowMetrics();
+  assert.equal(pending[0]?.path,'/api/runners/default?projectId=p1');
+  ctx.state.projectFilter = 'p2';
+  const second = ctx.refreshWorkflowMetrics();
+  assert.equal(pending[1]?.path,'/api/runners/default?projectId=p2');
+  pending[1].resolve(remote(false)); await second;
+  pending[0].resolve(remote(true)); await first;
+  assert.equal(ctx.state.sopRunnerRoute.projectId,'p2');
+  assert.equal(row().ok,false,'a slow preceding project request cannot overwrite route');
+  const third=ctx.refreshWorkflowMetrics();
+  const fourth=ctx.refreshWorkflowMetrics();
+  pending[3].resolve(remote(true)); await fourth;
+  pending[2].resolve(remote(false)); await third;
+  assert.equal(row().ok,true,'same-project out-of-order reply cannot overwrite latest readiness');
+  const failed=ctx.refreshWorkflowMetrics();
+  pending[4].reject(new Error('offline')); await failed;
+  checkUnverified();
+
+  // A generic template modal started while the project probe is pending
+  // must update even if it has zero executor requirements.
+  ctx.state.data.workflows=[{id:'gen-docker',name:'Generic Docker',generic:true,sandboxProfileId:'dockerbox',nodes:[]}];
+  const elements = new Map();
+  ctx.$ = selector => {
+    if(!elements.has(selector))elements.set(selector,new FakeEl('div'));
+    return elements.get(selector);
+  };
+  const modalRows=[];
+  ctx.renderGenericRequirementRows = w => modalRows.push(ctx.sopResourceRequirements(w)[0]);
+  const latest=ctx.refreshWorkflowMetrics();
+  const opened=ctx.openGenericTemplateModal('gen-docker');
+  assert.ok(modalRows[0]?.status,'initial modal still displays checking state');
+  pending[5].resolve(remote(true)); await latest; await opened;
+  assert.equal(modalRows.at(-1).ok,true,'modal must redraw after the readiness check even without executor requirements');
+
+  ctx.state=saved;
+  ctx.window.lfLang=savedLang;
+  ctx.lfT=savedLfT;
+  ctx.window.lfT=savedWindowLfT;
+}
+testDockerRouteReadiness().then(()=>console.log('sop catalog ok')).catch(err=>{console.error(err);process.exitCode=1});
