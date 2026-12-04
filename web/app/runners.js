@@ -254,17 +254,34 @@ function runnerLastSeen(value){
   if(seconds<3600)return lfT(`${Math.floor(seconds/60)} 分钟前`,`${Math.floor(seconds/60)} min ago`);
   return new Date(value).toLocaleString();
 }
-function runnerCopyCommand(btn,text,message){
-  const done=()=>{
-    toast(message,'ok');
-    if(!btn.dataset.label)btn.dataset.label=btn.textContent;
-    btn.textContent=lfT('已复制','Copied');btn.classList.add('copied');
-    clearTimeout(btn._copiedTimer);
-    btn._copiedTimer=setTimeout(()=>{btn.textContent=btn.dataset.label;btn.classList.remove('copied')},1400);
-  };
-  const failed=()=>toast(lfT('复制失败，请手动选择复制','Copy failed; select the text and copy it manually'));
-  if(!navigator.clipboard){failed();return}
-  navigator.clipboard.writeText(text).then(done).catch(failed);
+async function runnerCopyCommand(btn,command,message){
+  const text=command.textContent;
+  let copied=false;
+  if(window.isSecureContext&&navigator.clipboard){
+    try{
+      await navigator.clipboard.writeText(text);
+      copied=true;
+    }catch{}
+  }
+  if(!copied){
+    const restoreFocus=document.activeElement===btn;
+    copied=fallbackCopyText(text);
+    if(restoreFocus)btn.focus({preventScroll:true});
+  }
+  if(!copied){
+    const range=document.createRange();
+    range.selectNodeContents(command);
+    const selection=window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    toast(lfT('命令已选中，请按 Ctrl+C 或 ⌘+C 复制','Command selected. Press Ctrl+C or ⌘+C to copy.'));
+    return;
+  }
+  toast(message,'ok');
+  if(!btn.dataset.label)btn.dataset.label=btn.textContent;
+  btn.textContent=lfT('已复制','Copied');btn.classList.add('copied');
+  clearTimeout(btn._copiedTimer);
+  btn._copiedTimer=setTimeout(()=>{btn.textContent=btn.dataset.label;btn.classList.remove('copied')},1400);
 }
 function runnerWorkspacePathValid(path){
   return path.startsWith('/')&&!/[\x00-\x1f\x7f-\x9f]/.test(path);
@@ -323,17 +340,11 @@ function renderRunnersView(){
     workspaceInput.oninput=syncWorkspaceArg;
     syncWorkspaceArg();
   }
-  if(copyBtn)copyBtn.onclick=()=>{
-    const text=$('#bindCliCommand')?.textContent||'';
-    runnerCopyCommand(copyBtn,text,lfT('已复制，10 分钟内有效','Copied; valid for 10 minutes'));
-  };
+  if(copyBtn)copyBtn.onclick=()=>runnerCopyCommand(copyBtn,$('#bindCliCommand'),lfT('已复制，10 分钟内有效','Copied; valid for 10 minutes'));
   const uninstallInstallURL=$('#uninstallInstallURL');
   if(uninstallInstallURL)uninstallInstallURL.textContent=installerURL;
   const copyUnBtn=$('#copyUninstallCommand');
-  if(copyUnBtn)copyUnBtn.onclick=()=>{
-    const text=$('#uninstallCliCommand')?.textContent||'';
-    runnerCopyCommand(copyUnBtn,text,lfT('已复制卸载命令','Uninstall command copied'));
-  };
+  if(copyUnBtn)copyUnBtn.onclick=()=>runnerCopyCommand(copyUnBtn,$('#uninstallCliCommand'),lfT('已复制卸载命令','Uninstall command copied'));
   const project=currentProject();
   const projectId=project?.id||'';
   const projectLoaded=state.runnerProjectId===projectId;
