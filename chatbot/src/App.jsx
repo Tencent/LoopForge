@@ -3107,6 +3107,13 @@ export default function App() {
                 查看交付示例
               </button>
             </div>
+            {!chat.projectId ? (
+              <p className="home-starter-scope-hint" role="note">
+                当前是个人对话，未绑定项目，无法检查项目的机器、LOOP 和角色。
+                「检查运行环境」「选用交付流程（LOOP）」需要先在输入框旁「选择项目」才能结合项目作答，
+                也可以直接提通用问题；「项目快速接入」不受影响。
+              </p>
+            ) : null}
             <div className="home-starter-grid">
               {homeStarters.map((starter, index) => (
                 <button
