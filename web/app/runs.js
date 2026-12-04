@@ -222,7 +222,7 @@ async function refreshRuns(background=false,runsView=false){
 function runProgress(r){const nodes=Object.values(r.nodes||{}).filter(Boolean),done=nodes.filter(n=>['succeeded','skipped','failed','cancelled'].includes(n.status)).length,total=Math.max(nodes.length,done);return {done:Math.min(done,total),total,pct:total?Math.round(Math.min(done,total)*100/total):0}}
 function workflowStages(workflow){const nodes=workflow?.nodes||[],edges=workflow?.edges||[],byId=new Map(nodes.map(n=>[n.id,n])),indegree=new Map(nodes.map(n=>[n.id,0]));for(const edge of edges)if(indegree.has(edge.target)&&byId.has(edge.source))indegree.set(edge.target,indegree.get(edge.target)+1);let ready=nodes.filter(n=>indegree.get(n.id)===0).map(n=>n.id),seen=new Set(),stages=[];while(ready.length){const ids=ready,stage=ids.map(id=>byId.get(id)).filter(Boolean);stages.push(stage);ready=[];for(const id of ids){seen.add(id);for(const edge of edges.filter(e=>e.source===id)){if(!indegree.has(edge.target))continue;indegree.set(edge.target,indegree.get(edge.target)-1);if(indegree.get(edge.target)===0)ready.push(edge.target)}}}const remaining=nodes.filter(n=>!seen.has(n.id));if(remaining.length)stages.push(remaining);return stages}
 function routeEdgeKeyUI(edge,index,decision){return decision?.edgeKeyVersion?(edge.id?`id:${edge.id}`:`index:${index}`):String(index)}
-function edgeConditionLabel(edge){const c=edge?.condition;if(!c)return '';if(c.type==='route')return (c.values||[]).join(' / ')||'条件';if(c.type==='artifact')return `${c.artifact||'产物'}${c.pointer||''} = ${typeof c.equals==='string'?c.equals:JSON.stringify(c.equals)}`;return '条件'}
+function edgeConditionLabel(edge){const c=edge?.condition;if(!c)return '';if(c.type==='route')return (c.values||[]).join(' / ')||lfT('条件','Condition');if(c.type==='artifact')return `${c.artifact||'产物'}${c.pointer||''} = ${typeof c.equals==='string'?c.equals:JSON.stringify(c.equals)}`;return lfT('条件','Condition')}
 function edgeRunLabel(edge,index,r,wf){const source=r?.nodes?.[edge.source],decision=source?.routeDecision;if(source?.status==='skipped')return '已跳过';if(!decision)return '待选路';const selected=!!decision.selectedEdges?.[routeEdgeKeyUI(edge,index,decision)];return selected?(source?.defaultTarget===edge.target?'已选中（默认）':'已选中'):(r?.nodes?.[edge.target]?.status==='skipped'?'已跳过':'未选中')}
 function runFinishedAt(r){
   let end=0;
@@ -346,7 +346,7 @@ function renderRuns(){
   const selected=(state.data.workflows||[]).find(w=>w.id===state.runWorkflowFilter);
   if(selected&&!workflows.has(selected.id))workflows.set(selected.id,selected);
   renderRunOverview();
-  $('#runWorkflowFilter').innerHTML='<option value="">全部 LOOP</option>'+[...workflows.values()].map(w=>`<option value="${escapeHTML(w.id)}" ${state.runWorkflowFilter===w.id?'selected':''}>${escapeHTML(w.name)}</option>`).join('');
+  $('#runWorkflowFilter').innerHTML='<option value="">全部 LOOP</option>'+[...workflows.values()].map(w=>`<option value="${escapeHTML(w.id)}" ${state.runWorkflowFilter===w.id?'selected':''} data-i18n-skip>${escapeHTML(w.name)}</option>`).join('');
   let base=projectRuns;
   if(state.runWorkflowFilter)base=base.filter(r=>r.workflowId===state.runWorkflowFilter);
   if(state.runQuery)base=base.filter(r=>{const ctx=runContext(r);return `${r.id} ${r.input} ${r.workflowSnapshot?.name||''} ${ctx.issue?.title||''}`.toLowerCase().includes(state.runQuery)});
@@ -1605,6 +1605,18 @@ async function resolvePreviewSessionURL(rawUrl){
     const httpsCandidate=previewCandidateHttpsURL(rawUrl);
     if(httpsCandidate===rawUrl)return rawUrl;
 
+    // One TCP port serves one protocol, so an https candidate that targets
+    // the panel's own origin can never answer: that port demonstrably serves
+    // this plain-http page (including the e2e default :8090), so probing it
+    // would only log a failed request. Any other origin — a cross-host public
+    // URL that kept its port, or another port on this host — may still serve
+    // TLS, so it stays worth probing.
+    const candidate=new URL(httpsCandidate,window.location.href);
+    const portOf=u=>u.protocol==='https:'?(u.port||'443'):(u.port||'80');
+    if(candidate.hostname===window.location.hostname&&portOf(candidate)===portOf(window.location)){
+      return window.location.protocol==='https:'?httpsCandidate:rawUrl;
+    }
+
     const controller=typeof AbortController!=='undefined'?new AbortController():null;
     const timer=controller?setTimeout(()=>controller.abort(),2500):null;
     try{
@@ -2042,7 +2054,7 @@ function bindPreviewPane(run,pane){
         for(const item of event.data.sites){
           const link=previewSiteLink(item?.href,base);
           if(!link||nextSites.has(link.id))continue;
-          nextSites.set(link.id,{...link,name:String(item?.name||'站点').trim(),dir:String(item?.dir||'').trim()});
+          nextSites.set(link.id,{...link,name:String(item?.name||lfT('站点','Site')).trim(),dir:String(item?.dir||'').trim()});
         }
         const activeID=activePreviewSite(pv)?.id;
         pv.sites=[...nextSites.values()];

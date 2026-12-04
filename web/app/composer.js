@@ -18,16 +18,18 @@ function setReqPreview(show){
   preview.hidden=!show;
   $('#chatInput').hidden=show;
   $('#reqPreviewToggle').setAttribute('aria-pressed',String(show));
-  if(show)preview.innerHTML=renderRequirementMarkdown(reqDescription())||'<p class="req-preview-empty">暂无文字描述</p>';
+  if(show)preview.innerHTML=renderRequirementMarkdown(reqDescription())||`<p class="req-preview-empty">${typeof lfT==='function'?lfT('暂无文字描述','Nothing to preview yet'):'暂无文字描述'}</p>`;
   else preview.replaceChildren();
 }
 function renderReqAttachments(){
   const list=$('#reqAttachments');
   list.hidden=!reqAttachments.length;
   list.innerHTML=reqAttachments.map(({file,url})=>{
-    const name=escapeHTML(file.name||'附件');
-    const preview=url?`<img src="${escapeHTML(url)}" alt="${name}">`:`<span class="req-attachment-name" title="${name}">${name}</span>`;
-    return `<li>${preview}<button type="button" data-remove-req-attachment aria-label="移除附件 ${name}">${reqIcon('close',12)}</button></li>`;
+    const label=file.name||(typeof lfT==='function'?lfT('附件','Attachment'):'附件');
+    const name=escapeHTML(label);
+    const remove=escapeHTML(typeof lfT==='function'?lfT(`移除附件 ${file.name||'附件'}`,`Remove attachment ${file.name||'Attachment'}`):`移除附件 ${file.name||'附件'}`);
+    const preview=url?`<img src="${escapeHTML(url)}" alt="${name}">`:`<span class="req-attachment-name" title="${name}" data-i18n-skip-attrs="title">${name}</span>`;
+    return `<li>${preview}<button type="button" data-remove-req-attachment aria-label="${remove}" data-i18n-skip-attrs="aria-label">${reqIcon('close',12)}</button></li>`;
   }).join('');
   const buttons=list.querySelectorAll('[data-remove-req-attachment]');
   buttons.forEach((button,index)=>button.onclick=()=>{
@@ -119,7 +121,7 @@ function fillReqWorkflow(preferred){
   const preferredId=String(preferred||select.value||'').trim();
   const fallback=defaultSOPForIssue({projectId:state.projectFilter,kind:'requirement'});
   const selected=opts.some(w=>w.id===preferredId)?preferredId:(opts.some(w=>w.id===fallback)?fallback:(opts[0]?.id||''));
-  select.innerHTML=opts.map(w=>`<option value="${escapeHTML(w.id)}" ${w.id===selected?'selected':''}>${escapeHTML(w.name)}</option>`).join('')||'<option value="">暂无可选 LOOP</option>';
+  select.innerHTML=opts.map(w=>`<option value="${escapeHTML(w.id)}" ${w.id===selected?'selected':''} data-i18n-skip>${escapeHTML(w.name)}</option>`).join('')||'<option value="">暂无可选 LOOP</option>';
   if(selected)select.value=selected;
   window.enhanceSelect?.(select)?.refresh?.();
 }
@@ -214,7 +216,7 @@ function renderReqRepositoryPicker(){
     return `<span class="repo-picker-tag">${name}${def}<button type="button" data-remove-req-repo="${escapeHTML(id)}" aria-label="移除 ${name}">×</button></span>`;
   }).join('');
   const empty=!repos.length?'<span class="req-help">未绑定仓库</span>':(!selected.length?'<span class="req-help">未选择仓库</span>':'');
-  const add=leftover.length?`<select class="repo-picker-select" aria-label="添加仓库"><option value="">＋ 添加仓库</option>${leftover.map(r=>`<option value="${escapeHTML(r.id)}">${escapeHTML(r.name)}</option>`).join('')}</select>`:'';
+  const add=leftover.length?`<select class="repo-picker-select" aria-label="添加仓库"><option value="">＋ 添加仓库</option>${leftover.map(r=>`<option value="${escapeHTML(r.id)}" data-i18n-skip>${escapeHTML(r.name)}</option>`).join('')}</select>`:'';
   host.innerHTML=`<div class="repo-picker-field">${tags}${empty}${add}</div>`;
   host.querySelectorAll('[data-remove-req-repo]').forEach(b=>b.onclick=e=>{
     e.stopPropagation?.();

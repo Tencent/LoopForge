@@ -542,6 +542,7 @@ func (definitionRevisionRow) TableName() string { return "definition_revisions" 
 type runnerRow struct {
 	ID                     string     `gorm:"column:id;primaryKey;size:64"`
 	Name                   string     `gorm:"column:name;size:255"`
+	DisplayName            string     `gorm:"column:display_name;size:120"`
 	Status                 string     `gorm:"column:status;index:idx_runners_status;size:32"`
 	OS                     string     `gorm:"column:os;size:32"`
 	Arch                   string     `gorm:"column:arch;size:32"`

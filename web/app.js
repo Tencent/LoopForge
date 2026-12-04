@@ -807,6 +807,38 @@ function workflowAgents(){
   return (state.data?.agents||[]).filter(a=>projectWorkflowAgent(a,projectId));
 }
 function workflowAgent(id){return workflowAgents().find(a=>a.id===id)}
+// Which LOOPs reference each role. Several LOOPs in one project may each define a
+// role with the same name, so pickers need this map to say who owns a role.
+function agentReferenceWorkflows(){
+  const map=new Map();
+  (state.data?.workflows||[]).forEach(w=>{
+    if(catalogGeneric(w))return;
+    (w.nodes||[]).forEach(n=>{
+      if(!n.agentId)return;
+      const list=map.get(n.agentId)||[];
+      if(!list.some(x=>x.id===w.id))list.push(w);
+      map.set(n.agentId,list);
+    });
+  });
+  return map;
+}
+// Roles whose name collides inside one visible role list: only those need an owner label.
+function agentsNeedingOwnerLabel(agents){
+  const seen=new Map();
+  (agents||[]).forEach(a=>{const key=normalizeRoleName(a.name);seen.set(key,(seen.get(key)||0)+1)});
+  return new Set([...seen].filter(([,count])=>count>1).map(([key])=>key));
+}
+function normalizeRoleName(name){return String(name||'').trim().toLowerCase()}
+// Plain-text owner suffix for <option> labels: the LOOP that references the role,
+// or an explicit "unreferenced" marker so same-named roles never read alike.
+function agentOwnerLabel(agent,referenced,excludeWorkflowId,includeSelf){
+  if(!agent)return '';
+  const referencedMap=referenced||agentReferenceWorkflows();
+  const all=referencedMap.get(agent.id)||[];
+  const owners=includeSelf?all:all.filter(w=>w.id!==excludeWorkflowId);
+  if(owners.length)return owners.map(w=>w.name||w.id).join(' / ');
+  return lfT('未被 LOOP 引用','Not used by any LOOP');
+}
 async function refreshWorkflowAgents(){
   const wf=state.workflow;
   if(catalogGeneric(wf))return hydrateGenericWorkflowRoles(wf);
@@ -2284,7 +2316,7 @@ async function applyFlowRoute(){
   state.selectedNode=null;
   localStorage.setItem('agentflow.activeWorkflow',id);
   renderWorkflowMeta();renderCanvas();renderProperties();
-  refreshGenericWorkflowRoles();
+  refreshGenericWorkflowRoles();reloadMissingWorkflowRoles();
 }
 function runViewHash(id){return id?`#/runs/${encodeURIComponent(id)}`:'#/runs'}
 function syncRunHash(id){
@@ -2448,7 +2480,9 @@ function switchView(name){
   if(name==='platform')renderPlatformAdminPanel();
   if(name==='projects'){
     renderProjectAdmin();
-    if(!staying)refreshIssues().then(()=>{if(activeViewName()==='projects')renderProjectAdmin()});
+    if(!staying)refreshIssues().then(()=>{
+      if(activeViewName()==='projects'&&!state.projectAdminDetailId)renderProjectList();
+    });
   }
   if(name==='projectCredentials')loadProjectCredentialsPage();
   if(assetViews.includes(name)){
@@ -2463,6 +2497,6 @@ function switchView(name){
   if(name==='knowledge'&&typeof loadKnowledgeView==='function')loadKnowledgeView();
   if(name==='runners')refreshRunners();
   if(name==='guide')renderGuide();
-  if(name==='flow'){if(!state.workflow?.nodes?.some(n=>n.id===state.selectedNode))state.selectedNode=null;renderWorkflowMeta();renderCanvas();renderProperties();setFlowView('canvas');refreshGenericWorkflowRoles()}
+  if(name==='flow'){if(!state.workflow?.nodes?.some(n=>n.id===state.selectedNode))state.selectedNode=null;renderWorkflowMeta();renderCanvas();renderProperties();setFlowView('canvas');refreshGenericWorkflowRoles();reloadMissingWorkflowRoles()}
 }
 function renderAll(){renderUserBadge();renderPlatformNav();renderObsTabs();renderProjectSwitcher();renderIssues();renderSOPCatalog();renderWorkflowMeta();renderCanvas();renderProperties();renderAgents();renderAssets();renderMCPManagement();renderRuns();renderSync();renderProjectAdmin();renderDashboard();renderGuide();updateApprovalBadge();if($('#knowledgeView')?.classList.contains('active')&&typeof loadKnowledgeView==='function')loadKnowledgeView();showDirectRunButton($('#flowView').classList.contains('active'))}
