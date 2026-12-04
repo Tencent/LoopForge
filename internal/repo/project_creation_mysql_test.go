@@ -17,7 +17,8 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestMySQLConcurrentProjectCreates(t *testing.T) {
+func projectCreationTestStore(t *testing.T, isolation string) *Store {
+	t.Helper()
 	dsn := os.Getenv("AGENTFLOW_TEST_MYSQL_DSN")
 	if dsn == "" {
 		t.Skip("AGENTFLOW_TEST_MYSQL_DSN is not set")
@@ -27,6 +28,10 @@ func TestMySQLConcurrentProjectCreates(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.ParseTime = true
+	if cfg.Params == nil {
+		cfg.Params = make(map[string]string)
+	}
+	cfg.Params["transaction_isolation"] = "'" + isolation + "'"
 	db, err := gorm.Open(mysql.Open(cfg.FormatDSN()), &gorm.Config{TranslateError: true})
 	if err != nil {
 		t.Fatal(err)
@@ -36,27 +41,19 @@ func TestMySQLConcurrentProjectCreates(t *testing.T) {
 	if err := db.AutoMigrate(&projectRow{}, &projectMemberRow{}); err != nil {
 		t.Fatal(err)
 	}
-	prefix := fmt.Sprintf("project-create-%d", time.Now().UnixNano())
-	projects := []domain.Project{
-		{ID: prefix + "-a", Name: "Payments"},
-		{ID: prefix + "-b", Name: "Support"},
-	}
-	ids := []string{projects[0].ID, projects[1].ID}
-	t.Cleanup(func() {
-		if err := store.DB.Where("id IN ?", ids).Delete(&projectRow{}).Error; err != nil {
-			t.Error(err)
-		}
-	})
+	return store
+}
 
-	// Hold both first transactions after locking the same gap between project
-	// IDs. A retry must run through the normal transaction without this barrier.
+func synchronizeProjectCreateReads(t *testing.T, store *Store, ids []string) {
+	t.Helper()
+	// Coordinate only the initial reads. Retried transactions must continue normally.
 	var arrivals atomic.Int32
 	ready := make(chan struct{})
 	deadline, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	if err := store.DB.Callback().Query().After("gorm:query").Register("test:project-creation-gap", func(tx *gorm.DB) {
 		if tx.Statement.Table != "projects" || !errors.Is(tx.Error, gorm.ErrRecordNotFound) ||
-			len(tx.Statement.Vars) != 1 {
+			len(tx.Statement.Vars) == 0 {
 			return
 		}
 		id, ok := tx.Statement.Vars[0].(string)
@@ -71,12 +68,31 @@ func TestMySQLConcurrentProjectCreates(t *testing.T) {
 			select {
 			case <-ready:
 			case <-deadline.Done():
-				tx.AddError(errors.New("both project queries did not reach the locked gap"))
+				tx.AddError(errors.New("both project creations did not reach the initial read"))
 			}
 		}
 	}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestMySQLConcurrentProjectCreates(t *testing.T) {
+	store := projectCreationTestStore(t, "REPEATABLE-READ")
+	prefix := fmt.Sprintf("project-create-%d", time.Now().UnixNano())
+	projects := []domain.Project{
+		{ID: prefix + "-a", Name: "Payments"},
+		{ID: prefix + "-b", Name: "Support"},
+	}
+	ids := []string{projects[0].ID, projects[1].ID}
+	t.Cleanup(func() {
+		if err := store.DB.Where("id IN ?", ids).Delete(&projectRow{}).Error; err != nil {
+			t.Error(err)
+		}
+	})
+
+	// Hold both first transactions after locking the same gap between project
+	// IDs. A retry must run through the normal transaction without this barrier.
+	synchronizeProjectCreateReads(t, store, ids)
 
 	results := make(chan error, len(projects))
 	for _, project := range projects {
@@ -95,12 +111,56 @@ func TestMySQLConcurrentProjectCreates(t *testing.T) {
 	}
 	colliding := projects[0]
 	colliding.Name = "Attempt to replace the existing project"
-	err = store.CreateProject(colliding)
+	err := store.CreateProject(colliding)
 	if conflict, ok := apperr.As(err); !ok || conflict.Kind != apperr.Conflict {
 		t.Fatalf("creating an existing project should report conflict: %v", err)
 	}
 	original, ok := store.Project(colliding.ID)
 	if !ok || original.Name != projects[0].Name {
 		t.Fatalf("a conflicting create changed the original project: %+v", original)
+	}
+}
+
+func TestMySQLConcurrentProjectCreatesWithSameID(t *testing.T) {
+	store := projectCreationTestStore(t, "READ-COMMITTED")
+	id := fmt.Sprintf("project-create-shared-id-%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		if err := store.DB.Where("id = ?", id).Delete(&projectRow{}).Error; err != nil {
+			t.Error(err)
+		}
+	})
+	synchronizeProjectCreateReads(t, store, []string{id})
+
+	type result struct {
+		name string
+		err  error
+	}
+	names := []string{"Payments", "Support"}
+	results := make(chan result, len(names))
+	for _, name := range names {
+		go func() {
+			results <- result{name: name, err: store.CreateProject(domain.Project{ID: id, Name: name})}
+		}()
+	}
+	var created []string
+	conflicts := 0
+	for range names {
+		result := <-results
+		if result.err == nil {
+			created = append(created, result.name)
+			continue
+		}
+		conflict, ok := apperr.As(result.err)
+		if !ok || conflict.Kind != apperr.Conflict || conflict.Fields["code"] != "project_id_conflict" {
+			t.Errorf("unexpected create result for %q: %v", result.name, result.err)
+			continue
+		}
+		conflicts++
+	}
+	if len(created) != 1 || conflicts != 1 {
+		t.Fatalf("want one successful create and one conflict, got %v and %d conflicts", created, conflicts)
+	}
+	if project, ok := store.Project(id); !ok || project.Name != created[0] {
+		t.Fatalf("the stored project must match the successful create: %+v", project)
 	}
 }
