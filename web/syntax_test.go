@@ -868,6 +868,9 @@ global.state = {data: {executors: [
 global.window = {AgentFlowExecutorModels: Object.fromEntries(
   state.data.executors.slice(1, -1).map(({id}) => [id, {configured: true}])
 )};
+// Keep the isolated VM test aligned with the real locale helpers rather
+// than replacing them with a stub that cannot catch interpolation regressions.
+eval(code.slice(code.indexOf('function agentVI('), code.indexOf('function agentPublicRoleDisplayName(')));
 eval(code.slice(code.indexOf('function executorOptions('), code.indexOf('function selectAgent(')));
 for (const id of ['opencode', 'cursor', 'agy', 'kimi', 'pi', 'dsh', 'zcode']) {
   assert.ok(executorOptions(id).includes('value="' + id + '" selected'), id);
