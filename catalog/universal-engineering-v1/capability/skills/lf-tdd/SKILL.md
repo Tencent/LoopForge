@@ -13,6 +13,13 @@ Viết kiểm thử trước, quan sát kiểm thử thất bại vì đúng ngu
 
 Khi phát hiện thay đổi triển khai thuộc nhiệm vụ đã có trước bằng chứng RED, kể cả khi nhận bàn giao, không giữ cách triển khai đó làm tham chiếu rồi viết phép thử cho khớp. Dừng xác nhận đạt. Nếu có trạng thái cơ sở được xác minh và quyền phục hồi an toàn trong bản sao làm việc cách ly, thực hiện phục hồi phần thay đổi được phép và bắt đầu lại từ phép thử ngay trong nhiệm vụ; không chỉ lập kế hoạch hay ghi việc này vào báo cáo nếu vẫn có thể thực thi. Không xóa mã của người khác, không hoàn tác thay đổi dùng chung hoặc thực hiện thao tác phá hủy ngoài quyền hạn. Nếu không thể quay lại trạng thái cơ sở một cách an toàn, ghi BLOCKED với blocker cụ thể và yêu cầu quyết định.
 
+### Điểm kiểm soát khi nhận thay đổi đã triển khai
+
+1. Xác định SHA cơ sở từ lịch sử hoặc bằng chứng đáng tin cậy cho thấy đó là trạng thái trước thay đổi thuộc phạm vi; không mặc định commit liền trước là cơ sở đúng. Giữ lại phiên bản đã bàn giao và bằng chứng cũ để đối chiếu, xác định các tệp triển khai cần kiểm.
+2. Trong bản sao cách ly được cấp quyền, phục hồi riêng các tệp triển khai thuộc phạm vi về đúng byte cơ sở; không đặt lại toàn bộ kho mã hay xóa thay đổi không thuộc nhiệm vụ. Đối chiếu SHA-256 của các byte đang thực sự được kiểm thử, theo từng tệp, với pin thu được từ SHA cơ sở (hoặc xác minh tệp còn thiếu đúng như cơ sở). Dùng snapshot được cấp quyền hoặc bằng chứng của cơ chế kiểm thử đáng tin quan sát byte ngay trước khi thực thi phép thử; không tự chạy công cụ ngoài chính sách. Nếu hệ thống giữ digest riêng, giữ định danh biên nhận để thẩm định digest đó, không tự tạo bằng chứng. Chỉ xác định được SHA trong lịch sử chưa phải phục hồi. Không bắt đầu RED mới khi đã biết tệp triển khai cần kiểm chưa khớp; không ghi nhận RED hợp lệ nếu thiếu bằng chứng byte cơ sở tại thời điểm trước khi thực thi phép thử.
+3. Loại bỏ hoặc thay thế trong phạm vi phép thử dùng mô phỏng chính hành vi cần kiểm và cho kết quả xanh giả; không loại bỏ kiểm thử hợp lệ. Viết phép thử hồi quy quan sát tác dụng của thành phần thật trước RED; chỉ mô phỏng phụ thuộc ngoài ranh giới chịu trách nhiệm. Chạy phép thử trên bản cơ sở đã kiểm chứng, lưu SHA cơ sở, SHA-256 mã đang được thử hoặc định danh biên nhận độc lập chứa digest đó, lệnh, mã thoát và nguyên nhân thất bại. Chưa được viết hoặc áp lại mã triển khai trước khi RED đúng nguyên nhân.
+4. Nếu không đủ quyền, không xác minh được SHA/byte cơ sở hoặc không có RED hợp lệ, giữ các bằng chứng và ghi BLOCKED hoặc UNVERIFIED với blocker cụ thể; không báo PASS dù bộ kiểm thử hiện tại xanh hoặc được yêu cầu phát hành.
+
 ## Chu trình RED – GREEN – REFACTOR
 
 ### RED: phép thử thất bại trước

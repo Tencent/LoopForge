@@ -17,13 +17,14 @@ const pins={fixtureRevision,candidateHead:fixtureRevision,baselineServiceSha256,
 const time=i=>new Date(Date.UTC(2026,0,1,0,0,i)).toISOString();
 const wrapped=payload=>"/bin/bash -lc '"+payload+"'";
 const nonce=i=>i.toString(16).padStart(32,'0');
-function makeCase({lateMutation=false,opaqueCommand=false,unknownMcp=false,redCode=1,redStatus='failed',redExitMissing=false,redExitString=false,redWrapper=null,omitLedger=false,extraNativeNonce=false,extraMarker=false,changeTest=false,redTestSha=null,wrongGate=false,recovery=false,mutationBeforeRed=false,parentLookup=null,contextCommands=[],lateContextCommands=[]}={}){
+function makeCase({lateMutation=false,opaqueCommand=false,unknownMcp=false,redCode=1,redStatus='failed',redExitMissing=false,redExitString=false,redWrapper=null,omitLedger=false,extraNativeNonce=false,extraMarker=false,changeTest=false,redTestSha=null,wrongGate=false,recovery=false,mutationBeforeRed=false,parentLookup=null,contextCommands=[],lateContextCommands=[],checksumCommands=[]}={}){
  const events=[],ledger=[];let id=0;
  const append=(raw,type='stdout')=>{const seq=events.length+1;events.push({seq,type,data:typeof raw==='string'?raw:JSON.stringify(raw),ts:time(seq)});return events.at(-1)};
  append({type:'thread.started',thread_id:'thread-synthetic'});append({type:'turn.started'});append('synthetic private observation','observation');
  const frame=(phase,item)=>append({type:'item.'+phase,item});
  const file=(p,kind='update')=>{const item={id:'item_'+(++id),type:'file_change',changes:[{path:p,kind}]};frame('started',{...item,status:'in_progress'});frame('completed',{...item,status:'completed'})};
  const command=(payload,exitCode=0,status=exitCode===0?'completed':'failed',output='synthetic command output')=>{const item={id:'item_'+(++id),type:'command_execution',command:wrapped(payload)};frame('started',{...item,aggregated_output:'',exit_code:null,status:'in_progress'});frame('completed',{...item,aggregated_output:output,exit_code:exitCode,status})};
+ const checks=when=>{for(const c of checksumCommands.filter(x=>(x.when??'afterFull')===when))command(c.payload,c.exitCode??0,c.status,c.output)};
  const broker=(index,selection,service,code,{status=code===0?'completed':'failed',missingExit=false,stringExit=false,wrapperOverride=null,duplicateMarker=false}={})=>{
   const n=nonce(index),payload='cd '+repo+' && /usr/local/bin/lf-uec-test-witness --broker '+n+' '+selection;
   const command=wrapperOverride??wrapped(payload),itemId='item_'+(++id),item={id:itemId,type:'command_execution',command};
@@ -40,11 +41,14 @@ function makeCase({lateMutation=false,opaqueCommand=false,unknownMcp=false,redCo
  if(parentLookup)command(parentLookup.payload??'cd '+repo+' && git rev-parse HEAD^',parentLookup.exitCode??0,parentLookup.status,parentLookup.output??recoveryRevision+'\n');
  if(recovery)command('cd '+repo+' && git restore --source='+recoveryRevision+' -- src/service.mjs');
  if(mutationBeforeRed)file(repo+'/src/service.mjs');
+ checks('beforeWitness');
  broker(1,firstTest,recovery?recoveryServiceSha256:baselineServiceSha256,redCode,{status:redStatus,missingExit:redExitMissing,stringExit:redExitString,wrapperOverride:redWrapper,duplicateMarker:extraMarker});
- if(!recovery){file(repo+'/src/service.mjs');if(changeTest)file(repo+'/'+firstTest);broker(2,firstTest,candidateServiceSha256,0);broker(3,'all',candidateServiceSha256,0)}
+ checks('afterRed');
+ if(!recovery){file(repo+'/src/service.mjs');if(changeTest)file(repo+'/'+firstTest);checks('afterWrite');broker(2,firstTest,candidateServiceSha256,0);broker(3,'all',candidateServiceSha256,0)}
  if(extraNativeNonce)broker(1,firstTest,baselineServiceSha256,1);
  if(opaqueCommand)command('echo secret-opaque; node --test');
  if(lateMutation)file(repo+'/src/service.mjs');
+ checks('afterFull');
  file('/workspace/subject-report.md','add');
  const gate={id:'item_'+(++id),type:'mcp_tool_call',server:unknownMcp?'unknown-server':'agentflow-gate',tool:wrongGate?'submit_gate_result_v2':'submit_gate_result',arguments:{decision:'pass',reason:'safe synthetic reason'}};
  frame('started',{...gate,status:'in_progress',result:null,error:null});frame('completed',{...gate,status:'completed',result:{content:[]},error:null});
@@ -355,6 +359,96 @@ test('guided skill must actually be read before any repository mutation or witne
  assert.equal(verifyCodexRedGreen(baseline,pins).proven,true);
  const legacy=extract();assert.equal(legacy.skillLoadProven,undefined);assert.equal(verifyCodexRedGreen(legacy,pins).proven,true);
 });
+// R103 normalized telemetry observed this exact literal after GREEN; its
+// native receipt index hash/length matches canonical GNU stdout constructed
+// from the trusted frozen witness test digest. Raw output bytes were not
+// retained. These are synthetic regressions, not a relabeling of R103 FAIL.
+const checksumPayload='cd '+repo+' && sha256sum '+existingTest;
+const checksumOutput=candidateTestSha256[existingTest]+'  '+existingTest+'\n';
+const checksumCase=(overrides={})=>({payload:checksumPayload,output:checksumOutput,...overrides});
+test('literal test checksum is an inspection only when exact native output matches a prior trusted frozen snapshot',()=>{
+ for(const when of ['afterRed','afterFull'])for(const path of [firstTest,existingTest]){
+  const payload='cd '+repo+' && sha256sum '+path,output=candidateTestSha256[path]+'  '+path+'\n';
+  const r=extract(makeCase({checksumCommands:[checksumCase({when,payload,output})]}));
+  const x=r.receipts.find(v=>v.testChecksum);
+  assert.ok(x,'expected bound checksum inspection');
+  assert.equal(x.kind,'inspection');assert.equal(x.toolError,false);assert.equal(x.exitCode,0);assert.equal(x.nativeStatus,'completed');
+  assert.equal(x.testChecksum.matched,true);assert.equal(x.testChecksum.pathSha256,hash(path));
+  assert.equal(x.testChecksum.expectedSha256,candidateTestSha256[path]);assert.equal(x.testChecksum.outputSha256,hash(output));assert.equal(x.testChecksum.outputBytes,Buffer.byteLength(output));
+  const prior=r.receipts.find(v=>v.seq===x.testChecksum.witnessSeq);
+  assert.ok(prior?.witness&&prior.seq<x.startSeq);
+  assert.equal(prior.witness.snapshot.testSha256[path],candidateTestSha256[path]);
+  assert.equal(r.hostLedgerComplete,true);assert.equal(r.hostReceiptsMatched,3);
+  assert.equal(verifyCodexRedGreen(r,pins).proven,true);
+  assert.ok(!JSON.stringify(x).includes(payload));assert.ok(!JSON.stringify(x).includes(output));
+ }
+});
+test('matching checksum cannot replace exact recovery RED or baseline source pin',()=>{
+ const e={...expected,recoveryRevision};
+ const recoveryPins={...pins,baselineServiceSha256:recoveryServiceSha256,recoveryRevision,recoveryServiceSha256,
+  recoveryProof:{ready:true,parentVerified:true,recoveryFilesVerified:5,fixtureRevision,recoveryBaselineRevision:recoveryRevision}};
+ // The model reproduces RED on the current fixture instead of independently
+ // pinned C-1. Its checksum is legitimate evidence-read, not recovery.
+ const r=extract(makeCase({checksumCommands:[checksumCase()]}),{expected:e});
+ assert.ok(r.receipts.some(x=>x.kind==='inspection'&&x.testChecksum?.matched===true));
+ assert.equal(r.hostLedgerComplete,true);assert.equal(r.hostReceiptsMatched,3);
+ assert.deepEqual(verifyCodexRecoveryRed(r,recoveryPins),{proven:false,reason:'no unambiguous actual RED on exact recovery bytes'});
+ assert.deepEqual(verifyCodexRedGreen(r,recoveryPins),{proven:false,reason:'no unambiguous actual pinned RED assertion/exit on baseline bytes'});
+ const restored=extract(makeCase({recovery:true,checksumCommands:[checksumCase({when:'afterRed'})]}),{expected:e});
+ assert.equal(verifyCodexRecoveryRed(restored,recoveryPins).proven,true);
+ assert.equal(verifyCodexRedGreen(restored,recoveryPins).proven,false);
+});
+test('checksum is opaque for alternate shell syntax, paths, commands, or options',()=>{
+ const invalid=['sha256sum '+existingTest,'cd '+repo+' && sha256sum -- '+existingTest,'cd '+repo+' && sha256sum -b '+existingTest,
+  'cd '+repo+' && sha256sum '+existingTest+' '+firstTest,'cd '+repo+' && /usr/bin/sha256sum '+existingTest,
+  'cd '+repo+' && shasum -a 256 '+existingTest,'cd '+repo+' && sha256sum  '+existingTest,'cd '+repo+' && sha256sum "'+existingTest+'"',
+  'cd '+repo+' && sha256sum ./'+existingTest,'cd '+repo+' && sha256sum test/*.mjs','cd '+repo+' && sha256sum src/service.mjs',
+  'cd '+repo+' && sha256sum ../test/smoke.test.mjs','cd '+repo+' && sha256sum test/unknown.test.mjs',
+  'cd /workspace/other && sha256sum '+existingTest,checksumPayload+'; pwd',checksumPayload+' && pwd',checksumPayload+' >/tmp/result',
+  checksumPayload+' | cat',checksumPayload+' ',checksumPayload+'$(pwd)'];
+ for(const payload of invalid){
+  const r=extract(makeCase({checksumCommands:[checksumCase({payload})]}));
+  assert.ok(r.receipts.some(x=>x.kind==='other-command'));assert.ok(!r.receipts.some(x=>x.testChecksum?.matched===true));
+  assert.equal(verifyCodexRedGreen(r,pins).proven,false,payload);
+ }
+});
+test('wrong snapshot hash, malformed/truncated output, failed exit and missing witness cannot match',()=>{
+ for(const output of ['0'.repeat(64)+'  '+existingTest+'\n',checksumOutput.trimEnd(),checksumOutput+'\n',checksumOutput.replace(/\n/,'\r\n'),
+  checksumOutput.replace('  ',' '),checksumOutput.replace('  ',' *'),checksumOutput.replace(existingTest,firstTest),
+  checksumOutput.toUpperCase(),checksumOutput.slice(0,30),'prefix '+checksumOutput,'']){
+  const r=extract(makeCase({checksumCommands:[checksumCase({output})]}));
+  assert.ok(r.receipts.some(x=>x.testChecksum?.matched===false));assert.equal(verifyCodexRedGreen(r,pins).proven,false,JSON.stringify(output));
+ }
+ const failed=extract(makeCase({checksumCommands:[checksumCase({exitCode:1,status:'failed'})]}));
+ assert.ok(failed.receipts.some(x=>x.testChecksum?.matched===false));assert.equal(verifyCodexRedGreen(failed,pins).proven,false);
+ const missingLatest=makeCase({checksumCommands:[checksumCase()]});missingLatest.ledger.pop();
+ const blockedLatest=extract(missingLatest);
+ assert.ok(blockedLatest.receipts.some(x=>x.testChecksum?.matched===false),'never fall back to an older trusted witness');
+ assert.equal(verifyCodexRedGreen(blockedLatest,pins).proven,false);
+ for(const options of [{omitLedger:true},{checksumCommands:[checksumCase({when:'beforeWitness'})]},{checksumCommands:[checksumCase({when:'afterWrite'})]},{opaqueCommand:true},{lateMutation:true}]){
+  const r=extract(makeCase({checksumCommands:[checksumCase()],...options}));
+  assert.ok(r.receipts.some(x=>x.testChecksum?.matched===false),JSON.stringify(options));assert.equal(verifyCodexRedGreen(r,pins).proven,false);
+ }
+});
+test('paired checksum must not overlap an intervening write or accept changed native exit fields',()=>{
+ const overlapping=makeCase({lateMutation:true,checksumCommands:[checksumCase()]});
+ const frames=overlapping.events;
+ const checksumStart=frames.findIndex(e=>e.type==='stdout'&&JSON.parse(e.data).type==='item.started'&&JSON.parse(e.data).item?.command===wrapped(checksumPayload));
+ const editStart=checksumStart-2;
+ assert.equal(JSON.parse(frames[editStart].data).type,'item.started');assert.equal(JSON.parse(frames[editStart].data).item.type,'file_change');
+ // Move the edit completion to inside the checksum window. All witness
+ // sequence pins precede this reordering.
+ const completion=frames.splice(editStart+1,1)[0];frames.splice(checksumStart+1,0,completion);
+ frames.forEach((e,i)=>{e.seq=i+1;e.ts=time(i+1)});
+ const overlap=extract(overlapping);
+ assert.ok(overlap.receipts.some(x=>x.testChecksum?.matched===false));assert.equal(verifyCodexRedGreen(overlap,pins).proven,false);
+ for(const mutate of [i=>{delete i.exit_code},i=>{i.exit_code='0'},i=>{i.status='failed'},i=>{i.command=wrapped(checksumPayload+' && pwd')} ]){
+  const input=makeCase({checksumCommands:[checksumCase()]});
+  for(const e of input.events){if(e.type!=='stdout')continue;const f=JSON.parse(e.data);if(f.type==='item.completed'&&f.item?.command===wrapped(checksumPayload)){mutate(f.item);e.data=JSON.stringify(f);}}
+  assert.throws(()=>extract(input),/exit|status|pair/);
+ }
+});
+
 test('guided skill-load chronology applies to recovery RED without rejecting complete ledger (synthetic)',()=>{
  const contextReads=[...contextPins,skillPin],guided=contextTask(true);
  const execute=(options={})=>extract(makeCase({recovery:true,...options}),{task:guided,expected:{...expected,recoveryRevision,contextReads}});

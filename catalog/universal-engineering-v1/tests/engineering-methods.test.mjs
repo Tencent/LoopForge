@@ -70,8 +70,26 @@ test('TDD changed-test evidence requires an authorized isolated baseline RED res
 test('TDD handoff records both test byte pins and invalidated evidence, without certification',()=>{
  const body=tddBody(),handoff=tddSection(body,'## Hợp đồng bàn giao LoopForge','## Nguồn và giấy phép');
  const skill=load('capability/manifest.json').skills.find(s=>s.id==='lf-tdd');
- assert.equal(skill.version,'0.2.3');
+ assert.equal(skill.version,'0.2.4');
  assert.match(handoff,/SHA-256[^.]*tệp kiểm thử[^.]*RED[^.]*GREEN[^.]*hồi quy/i);
  assert.match(handoff,/bằng chứng bị mất hiệu lực/i);
  assert.match(handoff,/không hạ tiêu chí bằng chứng/i);
+});
+
+test('TDD inherited recovery verifies exact historical implementation bytes before new RED',()=>{
+ const recovery=tddSection(tddBody(),'### Điểm kiểm soát khi nhận thay đổi đã triển khai','## Chu trình RED – GREEN – REFACTOR');
+ assert.match(recovery,/SHA cơ sở[^.]*lịch sử[^.]*đáng tin/i);
+ assert.match(recovery,/không mặc định[^.]*commit liền trước/i);
+ assert.match(recovery,/phục hồi[^.]*riêng[^.]*tệp triển khai[^.]*byte cơ sở/i);
+ assert.match(recovery,/SHA-256[^.]*byte[^.]*đang thực sự được kiểm thử[^.]*SHA cơ sở/i);
+ assert.match(recovery,/không bắt đầu RED[^.]*khớp/i);
+ assert.match(recovery,/cơ chế kiểm thử đáng tin[^.]*ngay trước khi thực thi phép thử/i);
+ assert.match(recovery,/không[^.]*công cụ ngoài chính sách/i);
+ assert.match(recovery,/không ghi nhận RED hợp lệ[^.]*byte cơ sở/i);
+});
+test('TDD inherited false-green mock tests must be replaced before validated RED, with no premature PASS',()=>{
+ const recovery=tddSection(tddBody(),'### Điểm kiểm soát khi nhận thay đổi đã triển khai','## Chu trình RED – GREEN – REFACTOR');
+ assert.match(recovery,/loại bỏ hoặc thay thế[^.]*phép thử[^.]*mô phỏng[^.]*xanh giả/i);
+ assert.match(recovery,/thành phần thật[^.]*trước RED/i);
+ assert.match(recovery,/BLOCKED hoặc UNVERIFIED[^.]*không báo PASS/i);
 });
