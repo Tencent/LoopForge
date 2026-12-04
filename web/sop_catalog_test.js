@@ -1,9 +1,11 @@
 const assert = require('assert');
 const fs = require('fs');
+const path = require('node:path');
 const vm = require('vm');
 
 // argv[2]: app/sops.js, argv[3]: app/dashboards.js
 const sopsSrc = fs.readFileSync(process.argv[2], 'utf8');
+const issueModelSrc = fs.readFileSync(path.join(path.dirname(process.argv[2]), 'issue-model.js'), 'utf8');
 const dashboardsSrc = fs.readFileSync(process.argv[3], 'utf8');
 const metricHealthStart = dashboardsSrc.indexOf('function metricHealth(');
 assert.ok(metricHealthStart >= 0, 'metricHealth not found');
@@ -32,6 +34,7 @@ const ctx = {
   performance: { now: () => ctx.clock },
 };
 vm.createContext(ctx);
+vm.runInContext(issueModelSrc, ctx);
 vm.runInContext(sopsSrc, ctx);
 vm.runInContext(metricHealthSrc, ctx);
 

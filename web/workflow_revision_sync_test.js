@@ -148,7 +148,6 @@ async function testSyncWorkflowFromServerAndSaveConflict() {
   };
   vm.createContext(ctx);
   vm.runInContext(extractFn(flowsSrc, 'syncWorkflowFromServer'), ctx);
-  vm.runInContext(extractFn(flowsSrc, 'flowReadOnly'), ctx);
   vm.runInContext(extractFn(flowsSrc, 'saveWorkflow'), ctx);
 
   // Clean sync updates both cache and active workflow.
