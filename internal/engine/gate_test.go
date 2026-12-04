@@ -101,6 +101,11 @@ func TestGateExecutionScopeIsExplicit(t *testing.T) {
 func TestRunScopedGitGateDoesNotEnterCheckout(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
+	// The run root may be nested under a host Git checkout. Native sandbox
+	// command gates must not mistake that ambient repository for a run checkout.
+	if output, err := exec.Command("git", "-C", root, "init", "-q", "-b", "master").CombinedOutput(); err != nil {
+		t.Fatalf("create ambient host repository: %v: %s", err, output)
+	}
 	source := filepath.Join(root, "source")
 	if err := os.MkdirAll(source, 0o755); err != nil {
 		t.Fatal(err)
