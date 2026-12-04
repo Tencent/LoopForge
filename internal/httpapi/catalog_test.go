@@ -1247,3 +1247,46 @@ func TestExecutorModelsCatalogListsEachConnectionsModels(t *testing.T) {
 		t.Fatal("connection keys leaked into the catalog")
 	}
 }
+
+// The composer groups its picker by connection, so the chat catalog has to
+// carry each connection's models while Models stays the default's list.
+func TestAssistantModelsListsEachConnectionsModels(t *testing.T) {
+	assistant, _ := workbenchFixture(t)
+	stubCLIModelDiscovery(t)
+	user := domain.User{
+		LoginName: "composer-connections",
+		// The legacy map only exists so PutUser writes the config row.
+		AgentCLICredentials: map[string]domain.AgentCLICredential{
+			"dsh": {APIKey: "fixture-first", BaseURL: "https://api.deepseek.com"},
+		},
+		AgentCLIConnections: map[string][]domain.AgentCLIConnection{
+			"dsh": {
+				{ID: "官方", Name: "官方", Default: true, APIKey: "fixture-first",
+					BaseURL: "https://api.deepseek.com", Models: []domain.CLIModel{{ID: "deepseek-v4-pro", Name: "V4 Pro"}}},
+				{ID: "公司网关", Name: "公司网关", APIKey: "fixture-second",
+					BaseURL: "https://relay.example.com", Models: []domain.CLIModel{{ID: "relay/model-x", Name: "Relay X"}}},
+			},
+		},
+	}
+	if err := assistant.repo.PutUser(user); err != nil {
+		t.Fatal(err)
+	}
+	stored, _ := assistant.repo.UserByLoginName(user.LoginName)
+	c, rec := workbenchContext(stored, http.MethodGet, "/api/assistant/models?executor=dsh", &bytes.Buffer{})
+	assistant.models(c)
+	var catalog assistantModelCatalog
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &catalog) != nil {
+		t.Fatalf("assistant models: %d %s", rec.Code, rec.Body)
+	}
+	if len(catalog.Connections) != 2 {
+		t.Fatalf("connections = %+v", catalog.Connections)
+	}
+	if catalog.Connections[0].ID != "官方" || !catalog.Connections[0].Default ||
+		len(catalog.Connections[0].Models) != 1 || catalog.Connections[0].Models[0].ID != "deepseek-v4-pro" {
+		t.Fatalf("default connection = %+v", catalog.Connections[0])
+	}
+	if catalog.Connections[1].Name != "公司网关" || catalog.Connections[1].BaseURL != "https://relay.example.com" ||
+		len(catalog.Connections[1].Models) != 1 || catalog.Connections[1].Models[0].Name != "Relay X" {
+		t.Fatalf("second connection = %+v", catalog.Connections[1])
+	}
+}
