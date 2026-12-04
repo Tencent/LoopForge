@@ -15,7 +15,6 @@ func TestSandboxDependencyCacheSurvivesRecyclingAndFinalCleanup(t *testing.T) {
 	if err := os.MkdirAll(manager.RunWorkspace("run-a"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	seedManagedSandboxLocks(t, manager.Root(), "run-a")
 	cache, err := prepareDependencyCache(manager.dependencyCacheRoot("run-a"), "sha256:one", profile)
 	if err != nil {
 		t.Fatal(err)

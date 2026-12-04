@@ -85,7 +85,6 @@ func TestReclaimDockerSandboxesHoldsRunLockDuringDockerRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := installCleanupLockFakeDocker(t, root, "run-one", "agentflow-run-one")
-	seedManagedSandboxLocks(t, root, "run-one")
 	removed, err := NewManager(root).ReclaimDockerSandboxes(context.Background(), nil)
 	if err != nil || removed != 1 {
 		t.Fatalf("removed=%d err=%v", removed, err)
@@ -277,7 +276,6 @@ func TestReclaimExceptHoldsRunLockUntilWorkspaceTreeRemoved(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, "work-in-progress"), []byte("user work"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	seedManagedSandboxLocks(t, root, "run-old")
 	probeMarker := filepath.Join(t.TempDir(), "acquired")
 	removed, err := manager.removeMatchingWith(func(name string) bool {
 		return name == "run-old"

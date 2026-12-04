@@ -1008,7 +1008,6 @@ func TestReclaimExceptSkipsLockedWorkspace(t *testing.T) {
 	if err := os.MkdirAll(stale, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	seedManagedSandboxLocks(t, root, "persist-run-stale")
 	removed, err := m.ReclaimExcept(nil)
 	if err != nil {
 		t.Fatal(err)

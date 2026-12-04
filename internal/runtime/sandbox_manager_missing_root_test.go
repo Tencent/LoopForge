@@ -1,35 +1,15 @@
 package runtime
 
 import (
+	"agentflow/internal/domain"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 )
-
-// Legacy tests that manually materialize a checkout must also materialize the
-// two flock files normally created by AcquireRun. The cleanup path itself is
-// deliberately forbidden from creating either lock.
-func seedManagedSandboxLocks(t *testing.T, root string, names ...string) {
-	t.Helper()
-	lockDir := filepath.Join(root, sandboxLockDir)
-	if err := os.MkdirAll(lockDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range names {
-		id := safeID(name)
-		for _, lock := range []string{id + ".lock", ".workspace-use-" + id + ".lock"} {
-			f, err := os.OpenFile(filepath.Join(lockDir, lock), os.O_CREATE|os.O_RDWR, 0o600)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := f.Close(); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-}
 
 // An engine can finish a run in the background after its test owner has
 // removed the workspace root. Cleanup is not allowed to resurrect that tree:
@@ -88,23 +68,84 @@ func TestSandboxCleanupDoesNotWriteLockAfterDirectorySweep(t *testing.T) {
 	}
 }
 
-// Unknown legacy/orphan directories lack the managed run and workspace-use
-// flocks. Conservatively retain them for a controlled maintenance GC.
-func TestSandboxUntrackedLegacyWorkspaceIsRetained(t *testing.T) {
+// A checkpoint/legacy checkout may exist before any sandbox acquisition.
+// Cleanup must reclaim it under the same flocks as managed workspaces.
+func TestSandboxUntrackedLegacyWorkspaceIsReclaimed(t *testing.T) {
 	root := t.TempDir()
 	orphan := filepath.Join(root, "legacy-untracked")
 	if err := os.Mkdir(orphan, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	removed, err := NewManager(root).ReclaimExcept(nil)
-	if err != nil || removed != 0 {
-		t.Fatalf("untracked workspace must not be reaped without its flock: removed=%d err=%v", removed, err)
+	if err != nil || removed != 1 {
+		t.Fatalf("legacy workspace should be reclaimed under its flock: removed=%d err=%v", removed, err)
 	}
-	if _, err := os.Stat(orphan); err != nil {
-		t.Fatalf("legacy workspace unexpectedly deleted: %v", err)
+	if _, err := os.Stat(orphan); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy workspace was not reclaimed: %v", err)
+	}
+}
+
+// A previously managed workspace can temporarily remain linked while an owner
+// removes the lock namespace. Late cleanup cannot repopulate the swept tree.
+func TestSandboxCleanupDoesNotRecreateManagedLockNamespace(t *testing.T) {
+	root := t.TempDir()
+	m := NewManager(root)
+	sb, err := m.AcquireRun(context.Background(), "known", domain.SandboxProfile{Driver: "local"}, SandboxRequirements{}, RunCredentials{}, SandboxResources{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sb.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(root, sandboxLockDir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DestroyRun("known"); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(root, sandboxLockDir)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("untracked workspace cleanup created a lock namespace: stat err=%v", err)
+		t.Fatalf("cleanup recreated swept managed lock namespace: %v", err)
+	}
+}
+
+func TestSandboxCleanupDoesNotRecreateSweptManagedLockFile(t *testing.T) {
+	root := t.TempDir()
+	m := NewManager(root)
+	sb, err := m.AcquireRun(context.Background(), "known", domain.SandboxProfile{Driver: "local"}, SandboxRequirements{}, RunCredentials{}, SandboxResources{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sb.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	lock := m.lockPath("known")
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DestroyRun("known"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(lock); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("cleanup recreated a swept managed lock file: %v", err)
+	}
+}
+
+func TestSandboxCleanupReclaimsChildOnlySharedCheckout(t *testing.T) {
+	root := t.TempDir()
+	m := NewManager(root)
+	child, err := m.AcquireRunIn(context.Background(), "child", "parent", domain.SandboxProfile{Driver: "local"}, SandboxRequirements{}, RunCredentials{}, SandboxResources{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := m.ReclaimExcept(nil)
+	if err != nil || removed != 1 {
+		t.Fatalf("idle shared checkout should be reclaimed: removed=%d err=%v", removed, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "parent")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("shared checkout remained after the child released it: %v", err)
 	}
 }
 
@@ -140,5 +181,38 @@ func TestSandboxConcurrentCleanupDoesNotResurrectRemovedRoot(t *testing.T) {
 	wg.Wait()
 	if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("background cleanup recreated ownerless workspace root: stat err=%v", err)
+	}
+}
+
+// Docker inspection is evidence of a stale bind even after the checkout was
+// removed. The legacy container should still be reclaimed under actual flocks.
+func TestSandboxCleanupReclaimsLegacyContainerWithoutCheckout(t *testing.T) {
+	root := t.TempDir()
+	log := installCleanupLockFakeDocker(t, root, "missing-workspace", "agentflow-missing-workspace")
+	m := NewManager(root)
+	removed, err := m.ReclaimDockerSandboxes(context.Background(), nil)
+	if err != nil || removed != 1 {
+		t.Fatalf("stale container was not reclaimed: removed=%d err=%v", removed, err)
+	}
+	actions, err := os.ReadFile(log)
+	if err != nil || !strings.Contains(string(actions), "agentflow-missing-workspace") {
+		t.Fatalf("Docker container removal not reached: %q err=%v", actions, err)
+	}
+	if _, err := os.Stat(os.Getenv("CLEANUP_PROBE_ACQUIRED")); !os.IsNotExist(err) {
+		t.Fatalf("another process accessed the stale run flock during Docker removal: %v", err)
+	}
+}
+
+func TestSandboxCleanupReclaimsLegacyCacheWithoutCheckout(t *testing.T) {
+	root := t.TempDir()
+	m := NewManager(root)
+	if err := os.MkdirAll(m.dependencyCacheRoot("cache-only"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DestroyRun("cache-only"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(m.dependencyCacheRoot("cache-only")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy cache was not reclaimed: %v", err)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 )
 
@@ -18,6 +19,11 @@ type Manager struct {
 	root       string
 	slots      chan struct{}
 	imageCache dockerImageCache
+
+	// Cleanup may create locks for an existing legacy/checkpoint workspace,
+	// but must not repopulate a lock namespace its owner is tearing down.
+	lockNamespaceSeen atomic.Bool
+	observedLockFiles sync.Map // lock filename -> struct{}
 }
 
 func NewManager(root string) *Manager { return NewManagerWithLimit(root, 8) }
@@ -279,7 +285,13 @@ func (m *Manager) openWorkspaceUseLock(dir string) (*os.File, error) {
 	if err := os.MkdirAll(filepath.Join(m.root, sandboxLockDir), 0o700); err != nil {
 		return nil, err
 	}
-	return os.OpenFile(filepath.Join(m.root, sandboxLockDir, ".workspace-use-"+id+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	m.lockNamespaceSeen.Store(true)
+	name := ".workspace-use-" + id + ".lock"
+	f, err := os.OpenFile(filepath.Join(m.root, sandboxLockDir, name), os.O_CREATE|os.O_RDWR, 0o600)
+	if err == nil {
+		m.observedLockFiles.Store(name, struct{}{})
+	}
+	return f, err
 }
 
 func (m *Manager) acquireWorkspaceUse(ctx context.Context, dir string) (*os.File, error) {
@@ -294,35 +306,107 @@ func (m *Manager) acquireWorkspaceUse(ctx context.Context, dir string) (*os.File
 	return f, nil
 }
 
-// openCleanupRoot pins an existing workspace root. Cleanup opens only lock
-// files created by active sandbox acquisition; it never adds entries while
-// an owner may be concurrently removing the root. Untracked legacy workspaces
-// are retained for controlled garbage collection rather than deleted unsafely.
-func (m *Manager) openCleanupRoot() (*os.Root, error) {
+// cleanupTargetExists checks whether an unknown lock is needed for actual
+// workspace/cache data. A sandbox may use another run's checkout, so any
+// target in the lock set is sufficient, not necessarily every lock identity.
+func cleanupTargetExists(root *os.Root, names []string) (bool, error) {
+	for _, id := range names {
+		id = safeID(id)
+		if id == "" {
+			continue
+		}
+		for _, target := range []string{id, filepath.Join(dependencyCacheDirectory, id)} {
+			info, err := root.Lstat(target)
+			if err == nil && info.IsDir() {
+				return true, nil
+			}
+			if err != nil && !os.IsNotExist(err) {
+				return false, err
+			}
+		}
+	}
+	return false, nil
+}
+
+// openCleanupLockRoot pins both the existing workspace root and the lock
+// directory. Legacy/checkpoint workspaces still need missing flocks; however,
+// late cleanup must not recreate a directory already swept by the owner.
+// A Docker inventory supplies independent evidence for stale containers.
+func (m *Manager) openCleanupLockRoot(knownContainer bool, names ...string) (*os.Root, bool, error) {
 	if m == nil || strings.TrimSpace(m.root) == "" {
-		return nil, nil
+		return nil, false, nil
 	}
 	root, err := os.OpenRoot(m.root)
 	if os.IsNotExist(err) {
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return root, nil
+	defer root.Close()
+	canCreate := knownContainer
+	if !canCreate {
+		canCreate, err = cleanupTargetExists(root, names)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	locks, err := root.OpenRoot(sandboxLockDir)
+	if os.IsNotExist(err) {
+		// Never resurrect an observed namespace after its owner unlinks it.
+		// Only the first legacy cleanup or active acquisition may initialize it.
+		if !canCreate || m.lockNamespaceSeen.Load() {
+			return nil, false, nil
+		}
+		if err := root.Mkdir(sandboxLockDir, 0o700); err != nil && !os.IsExist(err) {
+			if os.IsNotExist(err) {
+				return nil, false, nil
+			}
+			return nil, false, err
+		}
+		locks, err = root.OpenRoot(sandboxLockDir)
+	}
+	if os.IsNotExist(err) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	m.lockNamespaceSeen.Store(true)
+	return locks, canCreate, nil
+}
+
+// openCleanupLock only creates an unknown identity when there is evidence of
+// reclaimable data. A vanished previously observed lock signals teardown;
+// recreating it could also split another process's flock across two inodes.
+func (m *Manager) openCleanupLock(locks *os.Root, name string, canCreate bool) (*os.File, error) {
+	f, err := locks.OpenFile(name, os.O_RDWR, 0)
+	if os.IsNotExist(err) && canCreate {
+		if _, observed := m.observedLockFiles.Load(name); !observed {
+			f, err = locks.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o600)
+		}
+	}
+	if err == nil {
+		m.observedLockFiles.Store(name, struct{}{})
+	}
+	return f, err
 }
 
 func (m *Manager) tryHoldWorkspaceUse(dir string) (release func(), held bool, err error) {
+	return m.tryHoldWorkspaceUseForTarget(dir, false)
+}
+
+func (m *Manager) tryHoldWorkspaceUseForTarget(dir string, knownContainer bool) (release func(), held bool, err error) {
 	id := safeID(dir)
 	if id == "" {
 		return nil, false, fmt.Errorf("workspace usage lock: missing workspace identity")
 	}
-	root, err := m.openCleanupRoot()
-	if err != nil || root == nil {
+	locks, canCreate, err := m.openCleanupLockRoot(knownContainer, id)
+	if err != nil || locks == nil {
 		return nil, false, err
 	}
-	defer root.Close()
-	f, err := root.OpenFile(filepath.Join(sandboxLockDir, ".workspace-use-"+id+".lock"), os.O_RDWR, 0)
+	defer locks.Close()
+	f, err := m.openCleanupLock(locks, ".workspace-use-"+id+".lock", canCreate)
 	if os.IsNotExist(err) {
 		return nil, false, nil
 	}
@@ -344,6 +428,10 @@ func (m *Manager) tryHoldWorkspaceUse(dir string) (release func(), held bool, er
 // would leave a window in which a fresh run could start in the same container.
 // Sorting the keys prevents reverse-order deadlocks between parent/child runs.
 func (m *Manager) tryHoldSandboxLocks(names ...string) (release func(), held bool, err error) {
+	return m.tryHoldSandboxLocksForTarget(false, names...)
+}
+
+func (m *Manager) tryHoldSandboxLocksForTarget(knownContainer bool, names ...string) (release func(), held bool, err error) {
 	unique := map[string]struct{}{}
 	for _, name := range names {
 		id := safeID(name)
@@ -359,11 +447,11 @@ func (m *Manager) tryHoldSandboxLocks(names ...string) (release func(), held boo
 	if len(ids) == 0 {
 		return nil, false, fmt.Errorf("sandbox cleanup: missing lock identity")
 	}
-	root, err := m.openCleanupRoot()
-	if err != nil || root == nil {
+	locks, canCreate, err := m.openCleanupLockRoot(knownContainer, ids...)
+	if err != nil || locks == nil {
 		return nil, false, err
 	}
-	defer root.Close()
+	defer locks.Close()
 	var files []*os.File
 	release = func() {
 		for i := len(files) - 1; i >= 0; i-- {
@@ -371,7 +459,7 @@ func (m *Manager) tryHoldSandboxLocks(names ...string) (release func(), held boo
 		}
 	}
 	for _, id := range ids {
-		f, err := root.OpenFile(filepath.Join(sandboxLockDir, id+".lock"), os.O_RDWR, 0)
+		f, err := m.openCleanupLock(locks, id+".lock", canCreate)
 		if os.IsNotExist(err) {
 			release()
 			return nil, false, nil
@@ -415,14 +503,14 @@ func (m *Manager) ReclaimDockerSandboxes(ctx context.Context, liveRunIDs []strin
 			continue
 		}
 		sandboxID := strings.TrimPrefix(container, dockerSandboxPrefix)
-		release, held, err := m.tryHoldSandboxLocks(sandboxID, workspace)
+		release, held, err := m.tryHoldSandboxLocksForTarget(true, sandboxID, workspace)
 		if err != nil {
 			return removed, err
 		}
 		if !held {
 			continue
 		}
-		useRelease, useHeld, err := m.tryHoldWorkspaceUse(workspace)
+		useRelease, useHeld, err := m.tryHoldWorkspaceUseForTarget(workspace, true)
 		if err != nil {
 			release()
 			return removed, err
