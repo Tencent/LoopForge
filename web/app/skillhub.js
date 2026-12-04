@@ -353,9 +353,21 @@ function skillhubPackageMarkdown(md,docPath){
     const path=skillhubResolvePackagePath(base,href);
     return path===null?href:SKILLHUB_PKG_LINK+encodeURIComponent(path);
   };
-  return String(md||'').split(/(^```[\s\S]*?^```)/m).map((part,i)=>i%2?part:part
+  let fence='';
+  return String(md||'').split('\n').map(line=>{
+    const marker=line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if(fence){
+      if(marker&&marker[1][0]===fence[0]&&marker[1].length>=fence.length&&!marker[2].trim())fence='';
+      return line;
+    }
+    if(marker){fence=marker[1];return line}
+    if(/^(?: {4}|\t)/.test(line))return line;
+    const code=[];
+    return line.replace(/(`+)[\s\S]*?\1/g,part=>{code.push(part);return `\u0000${code.length-1}\u0000`})
     .replace(/(!?)(\[[^\]\n]*\]\()(<?)([^)\s>]+)/g,(m,bang,open,lt,href)=>bang?m:open+lt+rewrite(href))
-    .replace(/^(\s{0,3}\[[^\]\n]+\]:\s*)(\S+)/gm,(m,head,href)=>head+rewrite(href))).join('');
+    .replace(/^(\s{0,3}\[[^\]\n]+\]:\s*)(\S+)/gm,(m,head,href)=>head+rewrite(href))
+    .replace(/\u0000(\d+)\u0000/g,(m,i)=>code[Number(i)]);
+  }).join('\n');
 }
 function openSkillhubPackageLink(d,path){
   if(!path)return toast('这个链接指向技能包以外，无法在预览中打开','warn');
