@@ -55,6 +55,8 @@ type AgentToolSession struct {
 	toolsMu           sync.RWMutex
 	pendingMode       string
 	modeAction        func(context.Context) error
+	knowledgeReads    []domain.KnowledgeRead
+	KnowledgeRefs     []domain.KnowledgeRef
 	SelectedMCPIDs    map[string]bool
 	ExecutionRunnerID string
 	runnerLogin       bool
@@ -468,6 +470,9 @@ func (s *AgentToolSession) commitFinal(result AgentTerminalResult) error {
 	default:
 	}
 	s.committed.Store(true)
+	if s.ctx != nil {
+		assistantDiagnosticsFrom(s.ctx).commitReply()
+	}
 	if s.CancelModel != nil {
 		s.CancelModel()
 	}

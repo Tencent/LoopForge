@@ -69,6 +69,22 @@ test('knowledge: check reports its state, search and document validate input, th
   await status('GET', '/runners/knowledge/mcp', undefined, [200, 400, 401, 405, 406, 503]);
 });
 
+test('knowledge connectors: check, reference check, oauth edges and session binding validate input', async () => {
+  const check = await post('/api/knowledge/connectors/check', {});
+  assert.equal(check.ok, false);
+  await status('GET', `/api/knowledge/connectors/${MISSING}/sources`, undefined, [404]);
+  await status('POST', '/api/knowledge/reference-check', { knowledgeRefs: [] }, [204]);
+  await status('POST', '/api/knowledge/reference-check', { knowledgeRefs: [{ connectorId: MISSING }] }, [400]);
+  await status('POST', '/api/knowledge/oauth/mcp/authorize', {}, [400]);
+  await status('POST', '/api/knowledge/oauth/mcp/authorize', { connectorId: MISSING }, [404]);
+  for (const path of ['/api/knowledge/oauth/callback', '/api/knowledge/oauth/mcp/callback']) {
+    const res = await fetch(cfg.base + path, { redirect: 'manual' });
+    await res.body?.cancel();
+    assert.equal(res.status, 303, `${path} -> ${res.status}`);
+  }
+  await status('PUT', `/api/assistant/sessions/${MISSING}/knowledge`, { knowledgeRefs: [] }, [400, 403, 404]);
+});
+
 test('MCP market install and import validate their payloads', async () => {
   await status('POST', '/api/mcp-market/install', {}, [400]);
   await status('POST', '/api/mcp-servers/import', {}, [400]);
@@ -109,6 +125,8 @@ test('run sub-resources of an unknown run answer 404 (or 400 for body-validated 
   for (const [method, path] of notFound) {
     await status(method, path, ['GET', 'DELETE'].includes(method) ? undefined : {}, [404]);
   }
+  const siteBackend = await status('PUT', `${r}/preview/sites/1/backend`, { backendUrl: 'https://backend.example.test' }, [404]);
+  assert.match(siteBackend.data?.error ?? '', /^(run not found|preview is not enabled)$/);
   await status('POST', `${r}/refresh-sop`, {}, [400, 404]);
   await status('POST', `${r}/signals`, {}, [400]);
   // Closing a preview session that does not exist is idempotent.

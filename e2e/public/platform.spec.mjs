@@ -100,7 +100,7 @@ test('real script artifacts survive UI approval and execution continues',async({
   const decision=page.locator('#runDetail .approval-callout.human');
   await expect(decision).toBeVisible();
   await decision.locator('[data-human-context]').fill('Verified the saved report');
-  await decision.locator('[data-approve="approve"]').click();
+  await decision.locator('[data-approve]').click();
   await expect.poll(async()=>(await read()).status,{timeout:30_000}).toBe('succeeded');
   detail=await read();expect(detail.nodes.finish.status).toBe('succeeded');
   expect(detail.humanContext).toBe('Verified the saved report');

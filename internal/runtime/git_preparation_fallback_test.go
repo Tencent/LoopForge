@@ -51,7 +51,9 @@ func TestGitPreparationFallbackVerifiesTheFrozenCheckout(t *testing.T) {
 	git("commit", "--allow-empty", "-m", "new branch work")
 	verify(false)
 	git("remote", "set-url", "origin", "https://unfamiliar.example.org/team/other")
-	verify(true)
+	if err := VerifyGitPreparation(ctx, root, repositories); domain.RunRecoveryForError(err) != domain.RunRecoveryRepositoryMismatch {
+		t.Fatalf("wrong origin did not produce a repository recovery state: %v", err)
+	}
 	git("remote", "set-url", "origin", repositories[0].CloneURL)
 	repositories[0].RequireExistingWorkBranch = true
 	verify(true)

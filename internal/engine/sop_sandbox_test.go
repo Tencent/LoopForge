@@ -92,7 +92,7 @@ func TestAutomaticSOPSandboxUsesCompatibleCloudRunner(t *testing.T) {
 				}
 				return repo.TestNativeSandboxID
 			}
-			sandbox, _, err := e.selectSOPSandbox(context.Background(), wf, &ec, repositories, "", "")
+			sandbox, _, err := e.selectSOPSandbox(context.Background(), wf, &ec, repositories, "", "", false)
 			if err != nil {
 				t.Fatal(err)
 			}

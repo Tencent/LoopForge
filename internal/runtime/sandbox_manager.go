@@ -4,6 +4,7 @@ import (
 	"agentflow/internal/domain"
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -91,6 +92,9 @@ func (m *Manager) open(ctx context.Context, id, dir string, profile domain.Sandb
 	if err := os.MkdirAll(workspace, 0o700); err != nil {
 		return fail(err)
 	}
+	if !ephemeral && profile.DependencyCache && profile.SupportsDependencyCache() {
+		requirements.dependencyCacheRoot = m.dependencyCacheRoot(dir)
+	}
 	sandbox, err := createDriverSandbox(ctx, "sandbox", id, workspace, profile, requirements, resources.Dockerfile)
 	if err != nil {
 		return fail(err)
@@ -102,6 +106,16 @@ func (m *Manager) open(ctx context.Context, id, dir string, profile domain.Sandb
 // git checkout and any per-node directories. Artifacts must already be in the
 // store before calling this.
 func (m *Manager) DestroyRun(runID string) error {
+	return m.removeRunWorkspace(runID, false)
+}
+
+// RecycleRun removes a checkpointed workspace while keeping its local
+// package downloads available for a later restore on this host.
+func (m *Manager) RecycleRun(runID string) error {
+	return m.removeRunWorkspace(runID, true)
+}
+
+func (m *Manager) removeRunWorkspace(runID string, retainDependencyCache bool) error {
 	if m == nil || strings.TrimSpace(m.root) == "" {
 		return nil
 	}
@@ -116,6 +130,13 @@ func (m *Manager) DestroyRun(runID string) error {
 	_, err := m.removeMatching(func(name string) bool {
 		return name == id || strings.HasPrefix(name, id+"-") || name == "persist-"+id || strings.HasPrefix(name, "persist-"+id+"-")
 	})
+	if err == nil {
+		if retainDependencyCache {
+			_ = touchDependencyCacheRoot(m.dependencyCacheRoot(id))
+		} else if cacheErr := m.DiscardRunDependencyCache(id); cacheErr != nil {
+			log.Printf("remove dependency cache for %s: %v", id, cacheErr)
+		}
+	}
 	return err
 }
 
@@ -129,6 +150,25 @@ func (m *Manager) DiscardRunContainer(ctx context.Context, runID string) {
 	if id := safeID(runID); id != "" {
 		removeDockerSandbox(ctx, dockerContainerName(id), tempDockerImageName(id))
 	}
+}
+
+// DiscardIdleRunContainer holds the workspace flock through Docker teardown.
+// A worker may acquire the sandbox after RunsWithIdleDockerSandbox lists it.
+func (m *Manager) DiscardIdleRunContainer(ctx context.Context, runID string) bool {
+	id := safeID(runID)
+	if strings.TrimSpace(m.Root()) == "" || id == "" || ctx.Err() != nil {
+		return false
+	}
+	// Attempt the flock once and let the next sweep retry a busy workspace.
+	lockCtx, cancel := context.WithTimeout(ctx, 0)
+	defer cancel()
+	lock, err := m.acquireLock(lockCtx, id)
+	if err != nil {
+		return false
+	}
+	defer unlockFile(lock)
+	m.DiscardRunContainer(ctx, runID)
+	return true
 }
 
 // RunsWithIdleDockerSandbox narrows runIDs to those that still have a sandbox
@@ -208,7 +248,7 @@ func (m *Manager) ReclaimCachedDockerImages(ctx context.Context, dockerfiles []d
 		if strings.TrimSpace(dockerfile.Content) == "" {
 			continue
 		}
-		keep[cachedDockerImageName(dockerfile)] = struct{}{}
+		keep[cachedDockerImageName(effectiveIsolatedDockerfile(dockerfile))] = struct{}{}
 	}
 	return reclaimCachedDockerImages(ctx, keep)
 }
@@ -433,7 +473,7 @@ func (s *managedSandbox) Exec(ctx context.Context, command CommandSpec, sink Eve
 	if err != nil {
 		return "", err
 	}
-	cleanup, err := bindCommandGitSSH(ctx, s.Sandbox, s.workspace, bound, credentials)
+	cleanup, err := bindCommandGitSSH(ctx, s.Sandbox, s.workspace, &bound, credentials)
 	if err != nil {
 		return "", err
 	}

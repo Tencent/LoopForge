@@ -47,3 +47,19 @@ test('recorded-only feedback explains why instead of promising a generated probl
   assert.equal(result.querySelector('img'),null);
   assert.equal(result.querySelector('button'),null);
 });
+
+test('queued findings explain why dismiss is disabled until the queue entry is removed', async (t) => {
+  const app = await loadApp(); t.after(app.close);
+  const result = app.evaluate(`(() => {
+    const f={id:'queued-finding',status:'open',assetKind:'agent',assetId:'writer',sampleRunIds:[]};
+    const row={f,title:'Finding',key:'queued-finding',c:{count:1,runs:1},runs:[]};
+    evo.overview={queue:[{findingId:f.id,status:'queued'}],findings:[f],proposals:[]};
+    const button=()=>{const host=document.createElement('div');host.innerHTML=evoProblemHTML(row);return host.querySelector('[data-evo-dismiss]')};
+    const queued=button();
+    evo.overview.queue=[];
+    return [queued.disabled,queued.title,button().disabled];
+  })()`);
+  assert.equal(result[0],true);
+  assert.match(result[1],/取消排队/);
+  assert.equal(result[2],false);
+});
