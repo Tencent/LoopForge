@@ -773,7 +773,7 @@ function setRejectTo(nodeId,targetId){
   if(targetId&&isPreviewBuildNode(nodeId)){toast('预览构建节点没有失败出口');return false}
   if(targetId===nodeId){toast('不能打回到自己');return false}
   if(targetId&&!wf.nodes.some(x=>x.id===targetId))return false;
-  if(targetId&&!flowRejectTargetOK(nodeId,targetId)){toast('失败只能打回到上游节点');return false}
+  if(targetId&&!flowRejectTargetOK(nodeId,targetId)){toast(lfT('失败只能打回到上游节点','Failures can only be routed back to an upstream node.','Chỉ có thể chuyển lỗi về bước phía trước.'));return false}
   const onFailure=targetId?'reject':'fail';
   if((n.rejectTo||'')===targetId&&n.onFailure===onFailure)return true;
   flowHistory.record();
@@ -1494,12 +1494,12 @@ function bindNodeProperties(host,n){
     row.querySelectorAll('[data-route-field]').forEach(el=>el.onchange=()=>{
       const key=el.dataset.routeField;flowHistory.record();
       if(key==='type'){
-        if(el.value==='route'&&!flowRouteOptionAllowed(n,'route')){toast('子 SOP 或仓库级脚本不能配置路由标签');renderProperties();return}
-        if(el.value==='artifact'&&!flowRouteOptionAllowed(n,'artifact')){toast('子 SOP 或仓库级脚本不能配置 JSON 产物选路');renderProperties();return}
+        if(el.value==='route'&&!flowRouteOptionAllowed(n,'route')){toast(lfT('子 SOP 或仓库级脚本不能配置路由标签','Sub-SOPs and repository-scoped scripts cannot set route labels.','SOP con hoặc script chạy theo từng kho mã không thể cấu hình nhãn định tuyến.'));renderProperties();return}
+        if(el.value==='artifact'&&!flowRouteOptionAllowed(n,'artifact')){toast(lfT('子 SOP 或仓库级脚本不能配置 JSON 产物选路','Sub-SOPs and repository-scoped scripts cannot route by JSON artifacts.','SOP con hoặc script chạy theo từng kho mã không thể định tuyến theo kết quả JSON.'));renderProperties();return}
         edge.condition=el.value?{type:el.value,...(el.value==='route'?{values:[]}:{artifact:'',pointer:'',equals:''})}:undefined;clearInvalidDefaultTargets(state.workflow);renderProperties()
       }
       else if(key==='values')edge.condition.values=el.value.split(',').map(x=>x.trim()).filter(Boolean);
-      else if(key==='equals'){try{edge.condition.equals=JSON.parse(el.value)}catch{toast('比较值需要是有效 JSON，例如 "small"');return}}
+      else if(key==='equals'){try{edge.condition.equals=JSON.parse(el.value)}catch{toast(lfT('比较值需要是有效 JSON，例如 "small"','Comparison value must be valid JSON, for example "small".','Giá trị so sánh phải là JSON hợp lệ, ví dụ "small".'));return}}
       else edge.condition[key]=el.value;
       dirty();renderCanvas();
     });
@@ -1516,7 +1516,7 @@ function bindNodeProperties(host,n){
         flowHistory.record({merge:`p:${n.id}:${key}`});
         clearRoutingForRepositoryScope(n,conditioned);
         n[key]=el.value;
-        toast('已清除该节点的分支条件：仓库级脚本不能选路');
+        toast(lfT('已清除该节点的分支条件：仓库级脚本不能选路',"Cleared this node's branch conditions: repository-scoped scripts cannot route.",'Đã xóa điều kiện nhánh của bước này: script theo từng kho mã không hỗ trợ định tuyến.'));
         dirty();renderProperties();renderCanvas();return;
       }
     }

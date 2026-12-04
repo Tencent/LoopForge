@@ -1873,7 +1873,7 @@ async function openObsSources(){
         revoking='';
         // 刚创建的明文 Token 已失效，不再留着复制入口。
         if(id===createdSourceId){createdSourceId='';dialog.querySelector('[data-token]').value='';dialog.querySelector('[data-created]').hidden=true}
-        toast('已撤销，该数据源将不再接受上报');
+        toast(lfT('已撤销，该数据源将不再接受上报','Revoked. This data source will no longer accept reports.','Đã thu hồi. Nguồn dữ liệu này sẽ không nhận báo cáo nữa.'));
         await refresh();
       }catch(err){toast(err.message);b.disabled=false}
     });
