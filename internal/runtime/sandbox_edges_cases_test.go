@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -59,6 +60,150 @@ func TestProcessSandboxFencesAmbientHostGit(t *testing.T) {
 	}
 	if got, want := lookupEnvSlice(command.Env, "GIT_CEILING_DIRECTORIES"), filepath.Dir(workspace); got != want {
 		t.Fatalf("native command may discover an ambient host Git checkout: ceiling=%q, want=%q", got, want)
+	}
+}
+
+// Git repository selectors cannot leak from the host, profile or command into
+// a native Run sandbox: they bypass ancestor discovery and its Git ceiling.
+func TestProcessSandboxRejectsInjectedGitRepositorySelectors(t *testing.T) {
+	workspace := filepath.Join(t.TempDir(), "run")
+	if err := os.MkdirAll(workspace, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	selectorKeys := []string{
+		"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+		"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+		"GIT_NAMESPACE", "GIT_PREFIX",
+	}
+	injected := map[string]string{}
+	for _, key := range selectorKeys {
+		injected[key] = "/outside/run/git"
+	}
+	injected["GIT_CEILING_DIRECTORIES"] = "/too-broad"
+	base := []string{"PATH=/usr/bin:/bin", "GIT_CONFIG_GLOBAL=/safe/gitconfig"}
+	for key, value := range injected {
+		base = append(base, key+"="+value)
+	}
+	tests := []struct {
+		name       string
+		base       []string
+		profile    map[string]string
+		commandEnv map[string]string
+		credential map[string]string
+	}{
+		{name: "host inheritance", base: base},
+		{name: "sandbox profile", base: []string{"PATH=/usr/bin:/bin"}, profile: injected},
+		{name: "command environment", base: []string{"PATH=/usr/bin:/bin"}, commandEnv: injected},
+		{name: "credential overlay", base: []string{"PATH=/usr/bin:/bin"}, credential: injected},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			sb := &processSandbox{
+				id: "gate", workspace: workspace, driver: "bwrap", binary: "bwrap",
+				profile: domain.SandboxProfile{Environment: tc.profile},
+			}
+			command, err := sb.command(context.Background(), CommandSpec{
+				Argv:        []string{"sh", "-c", "git rev-parse --is-inside-work-tree"},
+				environment: tc.commandEnv, projectCredentialEnv: tc.credential,
+			}, tc.base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, want := lookupEnvSlice(command.Env, "GIT_CEILING_DIRECTORIES"), filepath.Dir(workspace); got != want {
+				t.Fatalf("ceiling=%q want=%q", got, want)
+			}
+			for _, entry := range command.Env {
+				key, _, _ := strings.Cut(entry, "=")
+				for _, banned := range selectorKeys {
+					if key == banned {
+						t.Fatalf("unsafe repository selector survived %s: %s", tc.name, key)
+					}
+				}
+			}
+			if tc.name == "host inheritance" && lookupEnvSlice(command.Env, "GIT_CONFIG_GLOBAL") != "/safe/gitconfig" {
+				t.Fatal("non-repository Git configuration was unexpectedly removed")
+			}
+		})
+	}
+}
+
+func TestProcessSandboxBwrapGitSelectorCannotPassRunGate(t *testing.T) {
+	if !NativeSandboxAvailable("bwrap") {
+		t.Skip("native bwrap unavailable")
+	}
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git unavailable")
+	}
+	// The test binary runs inside the checkout, but the Run workspace is
+	// a nested, intentionally non-repository directory. Its ceiling is below
+	// that checkout: without explicit repository selectors Git must fail.
+	hostGitDirBytes, err := exec.Command(git, "rev-parse", "--absolute-git-dir").Output()
+	if err != nil {
+		t.Skip("test source is not a Git checkout")
+	}
+	hostRootBytes, err := exec.Command(git, "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostGitDir, hostRoot := strings.TrimSpace(string(hostGitDirBytes)), strings.TrimSpace(string(hostRootBytes))
+	workspace, err := os.MkdirTemp(".", ".native-run-git-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(workspace) })
+	workspace, err = filepath.Abs(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	injected := map[string]string{"GIT_DIR": hostGitDir, "GIT_WORK_TREE": hostRoot}
+	for _, tc := range []struct {
+		name    string
+		base    []string
+		profile map[string]string
+	}{
+		{name: "inherited", base: []string{"PATH=" + os.Getenv("PATH"), "GIT_DIR=" + hostGitDir, "GIT_WORK_TREE=" + hostRoot}},
+		{name: "profile", base: []string{"PATH=" + os.Getenv("PATH")}, profile: injected},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sb := &processSandbox{
+				id: "gate", workspace: workspace, driver: "bwrap", binary: "bwrap",
+				profile: domain.SandboxProfile{Environment: tc.profile},
+			}
+			command, err := sb.command(context.Background(), CommandSpec{
+				Argv: []string{git, "rev-parse", "--is-inside-work-tree"},
+			}, tc.base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := command.CombinedOutput()
+			if err == nil {
+				t.Fatalf("run-scope gate falsely passed on host checkout: %q", strings.TrimSpace(string(out)))
+			}
+		})
+	}
+	// The same hardening must leave a repository explicitly created under
+	// the declared run workspace discoverable without Git selector env vars.
+	checkout := filepath.Join(workspace, "repositories", "declared")
+	if err := os.MkdirAll(checkout, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(git, "init", "--quiet", checkout).CombinedOutput(); err != nil {
+		t.Fatalf("create declared checkout: %v: %s", err, out)
+	}
+	sb := &processSandbox{
+		id: "repo", workspace: workspace, driver: "bwrap", binary: "bwrap",
+		profile: domain.SandboxProfile{Environment: injected},
+	}
+	cmd, err := sb.command(context.Background(), CommandSpec{
+		Argv:       []string{git, "rev-parse", "--is-inside-work-tree"},
+		WorkingDir: checkout,
+	}, []string{"PATH=" + os.Getenv("PATH")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "true" {
+		t.Fatalf("declared repository discovery broken: %q: %v", out, err)
 	}
 }
 
