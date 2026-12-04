@@ -8834,3 +8834,8 @@ Object.assign(window.LF_I18N_VI, {
   "从模型服务商获取 API Key 或 Bearer Token": "Lấy API Key hoặc Bearer Token từ nhà cung cấp mô hình",
   "选择服务要求的认证方式，填入凭证和对应的 Base URL": "Chọn phương thức xác thực mà dịch vụ yêu cầu, rồi nhập thông tin xác thực cùng Base URL tương ứng",
 });
+Object.assign(window.LF_I18N_VI, {
+  "仓库分支": "Nhánh kho mã",
+  "技能分类": "Danh mục kỹ năng",
+  "技能排序": "Sắp xếp kỹ năng",
+});

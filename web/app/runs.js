@@ -3122,9 +3122,9 @@ function nodeArtifactCardHTML(artifact,final=false){
   return `<button type="button" class="node-artifact-card" data-artifact="${escapeHTML(artifact.id)}" title="${escapeHTML(artifact.path||name)}">
     <span class="artifact-file-icon" aria-hidden="true">${escapeHTML(extension||'FILE')}</span>
     <span class="node-artifact-info"><b data-i18n-data>${escapeHTML(name)}</b>
-      <small data-i18n-data>${final?lfT('最终版','Final')+' · ':''}${artifact.attempt?lfT('第 '+artifact.attempt+' 次执行','Attempt '+artifact.attempt)+' · ':''}${Math.max(1,Math.ceil((artifact.size||0)/1024))} KB</small>
+      <small data-i18n-data>${final?lfT('最终版','Final','Bản cuối')+' · ':''}${artifact.attempt?lfT('第 '+artifact.attempt+' 次执行','Attempt '+artifact.attempt,'Lần chạy thứ '+artifact.attempt)+' · ':''}${Math.max(1,Math.ceil((artifact.size||0)/1024))} KB</small>
     </span>
-    <span class="node-artifact-open" data-i18n-data>${lfT('预览','Preview')} ›</span>
+    <span class="node-artifact-open" data-i18n-data>${lfT('预览','Preview','Xem trước')} ›</span>
   </button>`;
 }
 function nodeArtifactsHTML(artifacts,node){

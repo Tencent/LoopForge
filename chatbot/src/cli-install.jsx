@@ -17,7 +17,8 @@ const missingCLI =
   /^(.+)（([a-z0-9-]+)）没有安装在当前服务器上。安装后即可在对话里使用。/;
 
 export function cliInstallHint(text) {
-  const match = missingCLI.exec(String(text || "").trim());
+  const value = String(text || "").trim();
+  const match = missingCLI.exec(value) || /^(.+) \(([a-z0-9-]+)\) is not installed on this server\. Install it to use it in this conversation\./.exec(value);
   if (!match) return null;
   return { label: match[1], engine: match[2] };
 }

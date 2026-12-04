@@ -12,6 +12,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/locale"
 	"agentflow/internal/runtime"
 )
 
@@ -129,9 +130,9 @@ func classifyAssistantFailure(ctx context.Context, err error) domain.AssistantFa
 	}
 	var missing assistantCLIMissingError
 	if errors.As(err, &missing) {
-		f.Code, f.Phase, f.Message = "CLI_NOT_INSTALLED", "setup", missing.Error()
+		f.Code, f.Phase, f.Message = "CLI_NOT_INSTALLED", "setup", locale.FromContext(ctx).Text(missing.Error(), missing.english())
 		if runtime.OnDemandInstallable(missing.engine) {
-			f.Suggestion = "可在对话中安装此执行器，安装后重新发送。"
+			f.Suggestion = locale.FromContext(ctx).Text("可在对话中安装此执行器，安装后重新发送。", "Install this executor from the conversation, then resend your message.")
 		}
 		return f
 	}
@@ -139,6 +140,11 @@ func classifyAssistantFailure(ctx context.Context, err error) domain.AssistantFa
 	// error itself first so unrelated stderr words (an earlier retry warning,
 	// sandbox notices) cannot outrank the real cause; stderr is the fallback.
 	f, _ = classifyAssistantFailureParts(f, err)
+	var credential assistantCredentialError
+	if lang := locale.FromContext(ctx); lang == locale.English && errors.As(err, &credential) && (f.Code == "AUTHENTICATION_FAILED" || f.Code == "PERMISSION_DENIED") {
+		f.Message = credential.english()
+		f.Suggestion = "Check the CLI's authentication settings and provider access."
+	}
 	var compacted assistantContextCompactedError
 	if f.Code == "CONTEXT_LIMIT_EXCEEDED" && errors.As(err, &compacted) {
 		f.Suggestion = "系统已尝试压缩早期历史但仍超出上限，请缩短本轮输入、切换上下文更大的模型，或开启新对话。"

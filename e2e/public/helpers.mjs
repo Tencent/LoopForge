@@ -68,7 +68,9 @@ export async function openExecutorSetup(page){
     await expect(page.getByRole('listbox',{name:addExecutorLabel})).toBeVisible();
   }else{
     await expect(notice).toContainText('CodeBuddy API Key');
-    await notice.getByRole('button',{name:'去配置',exact:true}).click();
+    // The credential hint includes the field name after the localized action.
+    // Match the action prefix, not a hardcoded EN/ZH-only exact button label.
+    await notice.getByRole('button',{name:/^(?:去配置|Đi đến cấu hình|Configure)(?:\s|$)/}).click();
     await expect(page.locator('#credentialWizard .credential-pane:not(.is-leaving) input[name="secret"]')).toBeFocused();
   }
   await expect(page).toHaveURL(/#\/settings/);

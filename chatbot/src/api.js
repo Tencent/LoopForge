@@ -37,11 +37,14 @@ export function elapsedSeconds(startedAt, finishedAt) {
   return Math.floor((end - start) / 1000);
 }
 export function formatElapsed(seconds) {
-  if (seconds < 1) return chatT("不到1秒", "Dưới 1 giây");
+  if (seconds < 1) return chatT("不到1秒", "Dưới 1 giây", "Less than 1s");
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
   const rest = seconds % 60;
-  return chatT(`${hours ? `${hours}小时` : ""}${minutes ? `${minutes}分钟` : ""}${rest || (!hours && !minutes) ? `${rest}秒` : ""}`, [hours ? `${hours} giờ` : "", minutes ? `${minutes} phút` : "", rest || (!hours && !minutes) ? `${rest} giây` : ""].filter(Boolean).join(" "));
+  const zh = `${hours ? `${hours}小时` : ""}${minutes ? `${minutes}分钟` : ""}${rest || (!hours && !minutes) ? `${rest}秒` : ""}`;
+  const vi = [hours ? `${hours} giờ` : "", minutes ? `${minutes} phút` : "", rest || (!hours && !minutes) ? `${rest} giây` : ""].filter(Boolean).join(" ");
+  const en = [hours && `${hours}h`, minutes && `${minutes}m`, rest && `${rest}s`].filter(Boolean).join(" ");
+  return chatT(zh, vi, en);
 }
 export function formatFileSize(size) {
   const n = Number(size) || 0;

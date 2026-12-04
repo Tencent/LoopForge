@@ -458,7 +458,7 @@ export default function ActivityTrace({
     const waiting = approvals.length;
     const { badges, unmatched } = matchApprovalSteps(steps, approvals);
     const waitingTitle = waiting
-      ? chatT(`待审批${waiting > 1 ? ` · ${waiting} 项` : ""}${elapsed ? ` · 已用${elapsed}` : ""}`, `Chờ phê duyệt${waiting > 1 ? ` · ${waiting} mục` : ""}${elapsed ? ` · Đã dùng${elapsed}` : ""}`, `Awaiting approval${waiting > 1 ? ` · ${waiting} items` : ""}${elapsed ? ` · Elapsed${elapsed}` : ""}`)
+      ? chatT(`待审批${waiting > 1 ? ` · ${waiting} 项` : ""}${elapsed ? ` · 已用${elapsed}` : ""}`, `Chờ phê duyệt${waiting > 1 ? ` · ${waiting} mục` : ""}${elapsed ? ` · Đã dùng${elapsed}` : ""}`, `Awaiting approval${waiting > 1 ? ` · ${waiting} actions` : ""}${elapsed ? ` · Elapsed${elapsed}` : ""}`)
       : `${chatT("正在处理", "Đang xử lý", "Processing")}${elapsed}`;
     const otherApprovals = waiting - 1;
     const waitingLine = waiting
@@ -530,7 +530,7 @@ export default function ActivityTrace({
     <span className="execution-total">
       {outcomeLabel ? <strong data-outcome={outcome}>{outcomeLabel}</strong> : null}
       {outcomeLabel && elapsed ? " · " : ""}
-      {elapsed ? chatT(`已处理${elapsed}`, `Đã xử lý ${elapsed}`) : ""}
+{elapsed ? chatT(`已处理${elapsed}`, `Đã xử lý${elapsed}`, `Processed in${elapsed}`) : ""}
     </span>
   );
   if (!deferredActivity && !blocks.length) return (

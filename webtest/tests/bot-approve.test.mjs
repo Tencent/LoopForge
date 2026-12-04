@@ -160,3 +160,22 @@ test('Vietnamese approval page localizes fixed operation labels while preserving
   assert.equal(p.calls.some(c=>c.method==='POST'),false);
   p.dom.window.close();
 });
+
+test('Vietnamese completion messages preserve repository notes typed into issue titles', async () => {
+  const userTitle = '分支（仓库：旧仓库）（仓库：新仓库）';
+  const draft = { ...pending, status: 'executed',
+    operations: [`1. 保存需求：${userTitle}`],
+    results: [`已完成：保存需求：${userTitle}`] };
+  const p = page({
+    'GET /api/auth/current': [200, { user: { id: 43 } }],
+    [`GET /api/bot-drafts/${id}`]: [200, draft],
+  }, `#draft=${id}`, 'vi');
+  try {
+    await settle();
+    const lists = p.dom.window.document.querySelectorAll('#content ol');
+    assert.equal(lists[0].textContent, `Lưu yêu cầu: ${userTitle}`);
+    assert.equal(lists[1].textContent, `Đã hoàn tất: Lưu yêu cầu: ${userTitle}`);
+    assert.match(lists[0].innerHTML, /data-i18n-skip/, 'user-owned repository notes remain opaque');
+    assert.equal(p.calls.some(call => call.method === 'POST'), false, 'rendering must never save the draft');
+  } finally { p.dom.window.close(); }
+});

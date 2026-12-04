@@ -8,6 +8,7 @@ import (
 
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
 
 // assignWorkBranches gives every repository without a branch the first
@@ -107,6 +108,9 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 			return domain.Run{}, err
 		}
 	}
+	if executionContext.Language == "" && locale.FromContext(ctx) == locale.English {
+		executionContext.Language = string(locale.English)
+	}
 	workflowID := wf.ID
 	repositories = normalizeRepositories(repositories)
 	if executionContext.ParentRunID == "" || !executionContext.ExecutionPinned || executionContext.WorkspaceRunID == "" {
@@ -152,6 +156,9 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		parent, ok = e.repo.RunState(executionContext.ParentRunID)
 		if !ok {
 			return domain.Run{}, fmt.Errorf("父 LOOP 运行不存在")
+		}
+		if executionContext.Language == "" {
+			executionContext.Language = parent.ExecutionContext.Language
 		}
 		if wf.AutoSelectSandbox {
 			workspaceSandboxID = parent.WorkflowSnapshot.SandboxProfileID
