@@ -249,7 +249,7 @@ export function DraftCard({
       >
         <Icon size={17} />
         <span>
-          <strong>{artifact.name}</strong>
+          <strong data-i18n-skip="">{artifact.name}</strong>
           <small>
             {artifact.name !== actionName(draft.tool)
               ? `${actionName(draft.tool)} · `
@@ -327,7 +327,7 @@ export function DraftCard({
                     else setSelectedRepositories(next);
                   }}
                 />
-                <span>{repository.name || repository.id}</span>
+                <span data-i18n-skip="">{repository.name || repository.id}</span>
               </label>
             ))}
             {!repositories.length ? (
@@ -672,7 +672,7 @@ export default function SidePanel({
                       <File size={19} />
                     )}
                     <span>
-                      <strong>{artifact.name}</strong>
+                      <strong data-i18n-skip="">{artifact.name}</strong>
                       <small>
                         {artifact.source}
                         {artifact.size
@@ -819,7 +819,7 @@ export default function SidePanel({
             </section>
             {openRun ? (
               <section className="panel-section">
-                <h3>{openRun.workflowSnapshot?.name || openRun.id}</h3>
+                <h3 data-i18n-skip="">{openRun.workflowSnapshot?.name || openRun.id}</h3>
                 <p className="muted">{openRun.input}</p>
                 {Object.entries(openRun.nodes || {}).map(([id, node]) => (
                   <details key={id}>

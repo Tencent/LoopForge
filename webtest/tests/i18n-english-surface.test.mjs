@@ -323,6 +323,19 @@ test('the trial-send toast keeps the recipient name as saved', async (t) => {
   window.close();
 });
 
+test('the chat side panel keeps names as typed', async () => {
+  // Names reach these through props, so the markup has to carry the mark.
+  const checks = [
+    ['SidePanel.jsx', /<strong data-i18n-skip="">\{artifact\.name\}<\/strong>/g, 2],
+    ['SidePanel.jsx', /<span data-i18n-skip="">\{repository\.name \|\| repository\.id\}<\/span>/g, 1],
+    ['SidePanel.jsx', /<h3 data-i18n-skip="">\{openRun\.workflowSnapshot\?\.name \|\| openRun\.id\}<\/h3>/g, 1],
+  ];
+  for (const [file, pattern, count] of checks) {
+    const code = await readFile(path.join(WEB_ROOT, '../chatbot/src', file), 'utf8');
+    assert.equal((code.match(pattern) || []).length, count, `${file}: ${pattern}`);
+  }
+});
+
 test('a clarification answer is sent as the model wrote it in both languages', async (t) => {
   const app = await loadApp({ dispatchReady: false });
   t.after(app.close);
