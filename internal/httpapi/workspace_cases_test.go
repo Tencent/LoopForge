@@ -587,6 +587,7 @@ func TestWorkspaceMoreEditAuthorizationAndErrors(t *testing.T) {
 func TestWorkspaceDeletedFileCancelledSearchAndTimeout(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
 	run := domain.Run{ID: "cvb-r2-workspace-edge", Status: "succeeded",
+		WorkflowSnapshot: domain.WorkflowDefinition{SandboxProfileID: "test-native"},
 		ExecutionContext: domain.TelemetryContext{ProjectID: "platform"}, Nodes: map[string]*domain.NodeRun{}}
 	if err := f.s.PutRun(run); err != nil {
 		t.Fatal(err)
