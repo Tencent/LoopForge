@@ -240,7 +240,7 @@ function projectWizardRailHTML(w){
   const cur=projectWizardStepIndex(w.step);
   const steps=projectWizardSteps().map((s,i)=>{
     const active=i===cur,done=!active&&!!w.done[s.id],skipped=!active&&!done&&!!w.skipped[s.id];
-    return `<li class="pw-step${active?' is-active':''}${done?' is-done':''}${skipped?' is-skipped':''}"${active?' aria-current="step"':''}><span class="pw-step-mark">${done?pwIcon('check',13,2.6):s.id==='done'?pwIcon('flag',13,2.2):i+1}</span><div class="pw-step-copy"><div class="pw-step-title">${s.title}</div><div class="pw-step-desc">${skipped?'<i>已跳过</i> · 可在项目设置补充':s.desc}</div></div></li>`;
+    return `<li class="pw-step${active?' is-active':''}${done?' is-done':''}${skipped?' is-skipped':''}"${active?' aria-current="step"':''}><span class="pw-step-mark">${done?pwIcon('check',13,2.6):s.id==='done'?pwIcon('flag',13,2.2):i+1}</span><div class="pw-step-copy"><div class="pw-step-title">${s.title}</div><div class="pw-step-desc">${skipped?pwText('<i>已跳过</i> · 可在项目设置补充','<i>Skipped</i> · Available in project settings'):s.desc}</div></div></li>`;
   }).join('');
   return `<aside class="pw-rail"><div class="pw-rail-head"><div class="pw-brand">${pwIcon('folder',20,1.9)}</div><h2 id="projectWizardLabel">新建项目</h2><p>只需名称即可创建，再按步骤绑定仓库、邀请成员。</p></div><ol class="pw-steps">${steps}</ol><p class="pw-rail-foot">所有配置之后都能在项目设置里修改。</p></aside>`;
 }
@@ -307,9 +307,9 @@ function projectWizardSummary(project,repos){
 function projectWizardDoneHTML(){
   const project=projectWizardProject()||{},items=projectWizardSummary(project,projectWizardRepos());
   const list=items.map(i=>`<li class="${i.ok?'is-ok':'is-warn'}" data-pw-summary="${i.key}">${pwIcon(i.ok?'check':'warn',13,i.ok?2.6:2.2)}<span><b>${i.label}</b> · ${i.value}</span></li>`).join('');
-  return `<div class="pw-success-mark">${pwIcon('check',24,2.4)}</div><h3 class="pw-title" id="projectWizardTitle" tabindex="-1">${pwText(`项目「${escapeHTML(project.name||'')}」已创建`,`Project “${escapeHTML(project.name||'')}” was created`)}</h3><p class="pw-lede">默认 LOOP 已就绪，现在就可以开始第一条需求。跳过的配置随时可以在项目设置里补充。</p>
-    <section class="pw-summary"><div class="pw-summary-title">已生效配置</div><ul class="pw-status-list">${list}</ul></section>
-    <div class="pw-actions"><button type="button" class="pw-action is-primary" data-pw-action="start"><span class="pw-action-icon">${pwIcon('play',16)}</span><span><strong>开始第一条需求</strong><small>切换到该项目，去需求列表新建或导入需求</small></span>${pwIcon('next',14,2.2)}</button><button type="button" class="pw-action" data-pw-action="settings"><span class="pw-action-icon">${pwIcon('gear',16,1.9)}</span><span><strong>进入项目设置</strong><small>修改基本信息，补充仓库、成员和 TAPD</small></span>${pwIcon('next',14,2.2)}</button></div>`;
+  return `<div class="pw-success-mark">${pwIcon('check',24,2.4)}</div><h3 class="pw-title" id="projectWizardTitle" tabindex="-1">${pwText(`项目「${escapeHTML(project.name||'')}」已创建`,`Project “${escapeHTML(project.name||'')}” was created`)}</h3><p class="pw-lede">${pwText('默认 LOOP 已就绪，现在就可以开始第一条需求。跳过的配置随时可以在项目设置里补充。','The default LOOP is ready. Create your first requirement now. You can complete skipped steps in project settings.')}</p>
+    <section class="pw-summary"><div class="pw-summary-title">${pwText('已生效配置','Current configuration')}</div><ul class="pw-status-list">${list}</ul></section>
+    <div class="pw-actions"><button type="button" class="pw-action is-primary" data-pw-action="start"><span class="pw-action-icon">${pwIcon('play',16)}</span><span><strong>${pwText('开始第一条需求','Create your first requirement')}</strong><small>${pwText('切换到该项目，去需求列表新建或导入需求','Open the project to create or import a requirement')}</small></span>${pwIcon('next',14,2.2)}</button><button type="button" class="pw-action" data-pw-action="settings"><span class="pw-action-icon">${pwIcon('gear',16,1.9)}</span><span><strong>${pwText('进入项目设置','Open project settings')}</strong><small>${pwText('修改基本信息，补充仓库、成员和 TAPD','Edit project details, repositories, members, or TAPD settings')}</small></span>${pwIcon('next',14,2.2)}</button></div>`;
 }
 function projectWizardFooterHTML(w){
   const dis=w.saving?' disabled':'';

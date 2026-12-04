@@ -1012,6 +1012,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			}
 		}
 		agent = applyReplayAgent(e.repo, agent, current)
+		if wf.Generic {
+			agent = agent.LocalizedTemplateRole(locale.Language(current.ExecutionContext.Language))
+		}
 		ex, errResolve := workflowNodeExecutor(e.repo, wf, node, agent)
 		if errResolve != nil {
 			err = errResolve

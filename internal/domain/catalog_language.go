@@ -26,8 +26,20 @@ func (w WorkflowDefinition) LocalizedTemplate(lang locale.Language) WorkflowDefi
 
 // LocalizedTemplateRole is called only for roles from the built-in catalog.
 func (a AgentDefinition) LocalizedTemplateRole(lang locale.Language) AgentDefinition {
+	if lang != locale.English {
+		return a
+	}
 	a.Name = lang.Message(a.Name)
 	a.Description = lang.Message(a.Description)
 	a.Prompt = lang.Message(a.Prompt)
+	a.Verification = slices.Clone(a.Verification)
+	for i := range a.Verification {
+		gate := &a.Verification[i]
+		gate.Name = lang.Message(gate.Name)
+		gate.Commands = slices.Clone(gate.Commands)
+		for j, command := range gate.Commands {
+			gate.Commands[j] = lang.Message(command)
+		}
+	}
 	return a
 }
