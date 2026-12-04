@@ -599,10 +599,20 @@ func TestDaemonRestartImmediatelyRestoresPresence(t *testing.T) {
 	if err := first.ensureRegistered(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	wantDockerReady := runtime.DockerReady()
+	registered, _ := s.Runner(first.runnerID())
+	if registered.DockerReady == nil || *registered.DockerReady != wantDockerReady {
+		t.Fatal("registration did not report daemon-local Docker readiness")
+	}
 	first.disconnect(context.Background())
 	before, _ := s.Runner(first.runnerID())
 	if before.Status != domain.RunnerStatusOffline {
 		t.Fatal("daemon shutdown did not mark runner offline")
+	}
+	// Simulate persisted state from an older daemon before the restart.
+	before.DockerReady = nil
+	if err := s.PutRunner(before); err != nil {
+		t.Fatal(err)
 	}
 	restarted, err := New(cfg)
 	if err != nil {
@@ -617,7 +627,8 @@ func TestDaemonRestartImmediatelyRestoresPresence(t *testing.T) {
 	t.Cleanup(func() { cancel(); <-done })
 	waitFor(t, 2*time.Second, "immediate restart heartbeat", func() bool {
 		current, _ := s.Runner(first.runnerID())
-		return current.Status == domain.RunnerStatusOnline
+		return current.Status == domain.RunnerStatusOnline &&
+			current.DockerReady != nil && *current.DockerReady == wantDockerReady
 	})
 	if restarted.runnerID() != first.runnerID() || restarted.clientSession() != first.clientSession() || len(s.Runners()) != 1 {
 		t.Fatal("restart must retain the runner identity and session")

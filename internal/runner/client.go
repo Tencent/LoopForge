@@ -135,6 +135,7 @@ type RegisterRequest struct {
 	MaxConcurrency         int                    `json:"maxConcurrency"`
 	Runtimes               []domain.RunnerRuntime `json:"runtimes,omitempty"`
 	NativeSandboxAvailable bool                   `json:"nativeSandboxAvailable"`
+	DockerReady            *bool                  `json:"dockerReady,omitempty"`
 }
 
 type RegisterResponse struct {
@@ -180,6 +181,7 @@ type HeartbeatRequest struct {
 	Version                string                 `json:"version,omitempty"`
 	Runtimes               []domain.RunnerRuntime `json:"runtimes,omitempty"`
 	NativeSandboxAvailable bool                   `json:"nativeSandboxAvailable"`
+	DockerReady            *bool                  `json:"dockerReady,omitempty"`
 }
 
 type HeartbeatResponse struct {

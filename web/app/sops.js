@@ -88,6 +88,36 @@ function genericRequirementChips(w){
   if(!rows.length)return '';
   return `<div class="sop-requirements">${rows.map(r=>sopBadge(r.label,r.ok?'success':'warn',r.ok?'check':'alert',r.hint)).join('')}</div>`;
 }
+// This preflight follows the selected project's execution route, never the
+// Docker availability of a different host. A runner's omitted flag is unknown.
+function sopDockerRequirement(){
+  const base={key:'run-docker',label:'Docker'};
+  const unknown=(status,hint)=>({...base,ok:false,status,hint});
+  const route=state.sopRunnerRoute;
+  if(!route||route.projectId!==(state.projectFilter||'')||route.userId!==(state.currentUser?.id??null)||route.loading){
+    return unknown(lfT('正在检查 Docker','Checking Docker','Đang kiểm tra Docker'),lfT('正在检查当前项目的执行机器。','Checking the selected project’s execution machine.','Đang kiểm tra máy thực thi của dự án đã chọn.'));
+  }
+  const defaults=route.defaults;
+  const unverified=()=>unknown(lfT('Docker 尚未验证','Docker not verified','Chưa xác minh Docker'),lfT('无法确认当前执行机器的 Docker 状态。刷新后重试。','Could not verify Docker on the selected execution machine. Refresh to retry.','Chưa xác minh Docker trên máy thực thi đã chọn. Hãy làm mới để thử lại.'));
+  if(!defaults||typeof defaults.runnerId!=='string')return unverified();
+  const readyHint=lfT('在隔离的 Docker 沙箱里运行，首次运行会构建镜像，需要几分钟。','Runs in an isolated Docker sandbox. Building the image on first use may take a few minutes.','Chạy trong sandbox Docker cô lập. Lần đầu có thể mất vài phút để build image.');
+  if(defaults.runnerId){
+    const runner=defaults.runner;
+    if(defaults.online!==true||runner?.id!==defaults.runnerId||runner.status!=='online'||typeof runner.dockerReady!=='boolean'){
+      return unknown(lfT('Runner Docker 尚未验证','Runner Docker not verified','Chưa xác minh Docker trên Runner'),lfT('Runner 离线或尚未报告 Docker 状态。请检查执行机器并刷新。','The Runner is offline or has not reported Docker readiness. Check that execution machine and refresh.','Runner đang ngoại tuyến hoặc chưa báo cáo trạng thái Docker. Hãy kiểm tra Runner và làm mới.'));
+    }
+    return {...base,ok:runner.dockerReady,hint:runner.dockerReady?readyHint:lfT('所选 Runner 连不上 Docker。请检查该机器上的 Docker 服务及访问权限。','The selected Runner cannot reach Docker. Check its Docker service and access permissions.','Runner đã chọn không kết nối được Docker. Hãy kiểm tra dịch vụ Docker và quyền truy cập trên Runner.')};
+  }
+  // Automatic assignment or a cloud pool may select a machine at run time.
+  // The default endpoint cannot certify the eventual execution target.
+  if(defaults.projectRunnerMode==='auto'||defaults.cloudPool?.configured===true){
+    return unknown(lfT('Docker 在运行时检查','Docker checked at run time','Docker được kiểm tra khi chạy'),lfT('启动时分配执行机器，Docker 状态尚未验证。','The execution machine is assigned at run time; Docker readiness is not yet verified.','Máy thực thi được phân bổ khi chạy; chưa xác minh trạng thái Docker.'));
+  }
+  if(defaults.cloudPool?.configured!==false||!['','platform',undefined].includes(defaults.projectRunnerMode))return unverified();
+  const docker=state.data?.capabilities?.docker;
+  if(typeof docker!=='boolean')return unverified();
+  return {...base,ok:docker,hint:docker?readyHint:lfT('平台连不上 Docker，这个 LOOP 现在跑不了。重新运行 scripts/install.sh 会自动安装并挂载 Docker。','The platform cannot reach Docker. Re-run scripts/install.sh to install and mount Docker.','Nền tảng không kết nối được Docker. Chạy lại scripts/install.sh để cài đặt và gắn Docker.')};
+}
 function sopResourceRequirements(w){
   const project=(state.data?.projects||[]).find(p=>p.id===(w?.projectId||state.projectFilter))||(state.data?.projects||[]).find(p=>p.id===state.projectFilter);
   const driver=((state.data?.sandboxes||[]).find(sb=>sb.id===w?.sandboxProfileId)||{}).driver||(/docker/i.test(w?.sandboxProfileId||'')?'docker':'');
@@ -95,7 +125,7 @@ function sopResourceRequirements(w){
   const rows=[];
   if(usesRepo)rows.push({key:'run-repo',label:'GitHub 仓库（已绑定）',ok:true,hint:'使用项目已绑定的仓库。访问私有仓库或推送代码时需要在个人配置中配置 GitHub Token；未绑定仓库时可在任务工作区直接运行。'});
   if(w?.autoSelectSandbox)rows.push({key:'run-sandbox',label:'由 Agent 选择沙箱',ok:true,hint:'启动时按项目和任务选择运行沙箱。'});
-  else if(driver==='docker')rows.push({key:'run-docker',label:'Docker',ok:state.data?.capabilities?.docker!==false,hint:state.data?.capabilities?.docker===false?'平台连不上 Docker，这个 LOOP 现在跑不了。重新运行 scripts/install.sh 会自动安装并挂载 Docker。':'在隔离的 Docker 沙箱里运行，首次运行会构建镜像，需要几分钟。'});
+  else if(driver==='docker')rows.push(sopDockerRequirement());
   return rows;
 }
 function sopRunRequirements(w){
@@ -129,7 +159,7 @@ function sopRunRequirementChips(w){
   const rows=sopRunRequirements(w);
   if(!rows.length)return '';
   const required=window.lfLang?.()==='vi'?'Cần: ':'需要 ';
-  return `<div class="sop-requirements" aria-label="运行条件">${rows.map(r=>sopBadge((r.ok?'':required)+r.label,r.ok?'success':'warn',r.ok?'check':'alert',r.hint)).join('')}</div>`;
+  return `<div class="sop-requirements" aria-label="运行条件">${rows.map(r=>sopBadge(r.status||(r.ok?'':required)+r.label,r.status?'neutral':r.ok?'success':'warn',r.status?'circle':r.ok?'check':'alert',r.hint)).join('')}</div>`;
 }
 // --- 流程模板卡片 -------------------------------------------------------------
 // Each card exposes one primary action; the rest live in the ⋯ popover.
@@ -497,13 +527,15 @@ async function openGenericTemplateModal(id){
   const needsExecutor=agentCount>0||w.preview?.enabled;
   renderGenericRequirementRows(w,needsExecutor?null:[],true);
   modal.classList.add('open');
-  if(!needsExecutor)return;
-  try{
-    const executors=await api(`/api/workflows/${encodeURIComponent(id)}/executor-requirements${projectQuery()}`,{silent:true});
-    if(request===genericRequirementRequest&&modal.classList.contains('open'))renderGenericRequirementRows(w,executors);
-  }catch{
-    if(request===genericRequirementRequest&&modal.classList.contains('open'))renderGenericRequirementRows(w,null);
+  const projectId=state.projectFilter||'',userId=state.currentUser?.id??null;
+  const routeCheck=state.sopRunnerRoute?.completion;
+  if(!needsExecutor&&!routeCheck)return;
+  let executors=needsExecutor?null:[];
+  if(needsExecutor){
+    try{executors=await api(`/api/workflows/${encodeURIComponent(id)}/executor-requirements${projectQuery()}`,{silent:true})}catch{}
   }
+  await routeCheck;
+  if(request===genericRequirementRequest&&modal.classList.contains('open')&&projectId===(state.projectFilter||'')&&userId===(state.currentUser?.id??null))renderGenericRequirementRows(w,executors);
 }
 function openGenericRequirementTarget(key){
   if(key==='run-executor'){
@@ -562,5 +594,32 @@ function renderSOPCatalog(){
   restoreSOPCatalogFocus(sopCatalog,focus);
   syncSOPCardMenu(sopCatalog);
 }
-async function refreshWorkflowMetrics(){try{const opt={silent:true};const [metrics,runs,workflows]=await Promise.all([api('/api/workflow-metrics'+projectQuery(),opt),api('/api/runs',opt),api('/api/workflows',opt).catch(()=>null)]);state.data.workflowMetrics=metrics;if(Array.isArray(workflows)){state.data.workflows=workflows;if(state.workflow?.id&&!state.workflowDirty){const fresh=workflows.find(w=>w.id===state.workflow.id);if(fresh&&(fresh.revision||0)>(state.workflow.revision||0)){state.workflow=clone(fresh);state.workflowSaved=clone(fresh)}}}state.data.runs=runs;updateApprovalBadge();renderSOPCatalog()}catch(e){toast(e.message)}}
-
+async function refreshWorkflowMetrics(){
+  const opt={silent:true},query=projectQuery();
+  const route={projectId:state.projectFilter||'',userId:state.currentUser?.id??null,loading:true,defaults:null};
+  state.sopRunnerRoute=route;
+  const current=()=>state.sopRunnerRoute===route&&route.projectId===(state.projectFilter||'')&&route.userId===(state.currentUser?.id??null);
+  // The default-machine GET is read-only. Do not call refreshRunners(), which
+  // also creates a binding code; use the same project context as the metrics.
+  const routeCheck=(route.projectId&&route.userId!=null
+    ?api('/api/runners/default'+query,opt).catch(()=>null)
+    :Promise.resolve(null)).then(defaults=>{route.loading=false;route.defaults=defaults});
+  route.completion=routeCheck;
+  try{
+    const [metrics,runs,workflows]=await Promise.all([api('/api/workflow-metrics'+query,opt),api('/api/runs',opt),api('/api/workflows',opt).catch(()=>null),routeCheck]);
+    if(!current())return;
+    state.data.workflowMetrics=metrics;
+    if(Array.isArray(workflows)){
+      state.data.workflows=workflows;
+      if(state.workflow?.id&&!state.workflowDirty){
+        const fresh=workflows.find(w=>w.id===state.workflow.id);
+        if(fresh&&(fresh.revision||0)>(state.workflow.revision||0)){state.workflow=clone(fresh);state.workflowSaved=clone(fresh)}
+      }
+    }
+    state.data.runs=runs;updateApprovalBadge();renderSOPCatalog();
+  }catch(e){
+    if(current())toast(e.message);
+    await routeCheck;
+    if(current())renderSOPCatalog();
+  }
+}

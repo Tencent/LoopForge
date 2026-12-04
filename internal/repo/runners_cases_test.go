@@ -54,7 +54,7 @@ func TestRunnerRegistryValidationRuntimeAndPreferences(t *testing.T) {
 	if err := s.SetRunnerRunLimit(runner.ID, 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RunnerHeartbeat("missing", nil, "", false, now, expires); !errors.Is(err, ErrRunnerNotFound) {
+	if err := s.RunnerHeartbeat("missing", nil, "", false, nil, now, expires); !errors.Is(err, ErrRunnerNotFound) {
 		t.Fatalf("missing heartbeat err=%v", err)
 	}
 	if err := s.SetRunnerRuntimeAuthMode(runner.ID, "codex", "bad", now); err == nil {
@@ -78,7 +78,7 @@ func TestRunnerRegistryValidationRuntimeAndPreferences(t *testing.T) {
 	if err := s.SetRunnerRuntimeStatus(runner.ID, "codex", domain.RuntimeStatusDisabled, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RunnerHeartbeat(runner.ID, []domain.RunnerRuntime{{Provider: "codex"}, {Provider: "claude-code"}, {Provider: "codebuddy"}}, " 1.2.3 ", false, now.Add(time.Minute), expires); err != nil {
+	if err := s.RunnerHeartbeat(runner.ID, []domain.RunnerRuntime{{Provider: "codex"}, {Provider: "claude-code"}, {Provider: "codebuddy"}}, " 1.2.3 ", false, nil, now.Add(time.Minute), expires); err != nil {
 		t.Fatal(err)
 	}
 	heartbeat, _ := s.Runner(runner.ID)
@@ -281,7 +281,7 @@ func TestGrokChatHeartbeatKeepsLocalAuthWithoutWorkflowDispatch(t *testing.T) {
 	if err := s.PutRunner(r); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RunnerHeartbeat(r.ID, []domain.RunnerRuntime{rt}, "99.0.0", true, now, now.Add(time.Hour)); err != nil {
+	if err := s.RunnerHeartbeat(r.ID, []domain.RunnerRuntime{rt}, "99.0.0", true, nil, now, now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	got, ok := s.Runner(r.ID)
@@ -289,7 +289,7 @@ func TestGrokChatHeartbeatKeepsLocalAuthWithoutWorkflowDispatch(t *testing.T) {
 		t.Fatal("Grok chat must use local account without enabling workflow dispatch")
 	}
 	rt.Capabilities = []string{domain.RuntimeCapabilityDetectedOnly}
-	if err := s.RunnerHeartbeat(r.ID, []domain.RunnerRuntime{rt}, "99.0.0", true, now, now.Add(time.Hour)); err != nil {
+	if err := s.RunnerHeartbeat(r.ID, []domain.RunnerRuntime{rt}, "99.0.0", true, nil, now, now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = s.Runner(r.ID)
