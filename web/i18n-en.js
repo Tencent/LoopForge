@@ -2037,7 +2037,11 @@ Object.assign(window.LF_I18N_EN, {
  "未发现需处理的运行轨迹问题": "No run trace issues to fix",
  "LOOP 检测发现效率问题": "LOOP detection found efficiency problems"
 });
+
 Object.assign(window.LF_I18N_EN, {
+  "外观": "Appearance",
+  "浅色": "Light",
+  "跟随系统": "System default",
   "会话设置": "Conversation settings",
   "需求状态": "Requirement status",
   "全部需求状态": "All requirement statuses",
@@ -2306,7 +2310,6 @@ Object.assign(window.LF_I18N_EN, {
   "完成接入": "Finish setup",
   "当前项目": "Current project",
   "浅色": "Light",
-  "跟随系统": "Use system setting",
   "在等待人工确认": "Waiting for approval",
   " · 消息正文匹配": " · Matched in the message",
   "独立评审": "Independent review",
@@ -2398,5 +2401,12 @@ Object.assign(window.LF_I18N_EN,{
   "本条消息中的需求引用已不可用。移除引用后可继续发送，也可以选择其他需求。": "A requirement referenced in this message is unavailable. Remove the reference to send, or choose another requirement.",
   "解除中…": "Unlinking…",
   "回复生成中，完成后可调整": "Available once the reply finishes",
-  "原关联需求不可用，点击重新关联或解除关联": "Linked requirement unavailable. Click to link another or unlink"
+  "原关联需求不可用，点击重新关联或解除关联": "Linked requirement unavailable. Click to link another or unlink",
+  "对话目录": "Conversation outline",
+  "对话目录列表": "Conversation outline list",
+  "正在生成回复…": "Generating reply…",
+  "暂无回复": "No reply yet",
+  "上传的文件": "Uploaded file",
+  "（空消息）": "(Empty message)",
+  "已停止，以上是停止前的内容。": "Stopped. Everything above was written before stopping."
 });

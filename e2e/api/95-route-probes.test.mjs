@@ -3,10 +3,10 @@
 // registered routes hit) reflects real suite drift instead of routes that exist
 // but are never called anywhere.
 //
-// The list comes from the platform itself: TestRouteInventoryExport writes the
-// routes this build registers ($AGENTFLOW_ROUTES_OUT), the same way the
-// route-coverage step of the browser job gets its denominator, so a route added
-// on main is probed here without editing this file.
+// The list comes from the platform itself: TestRouteInventoryExport writes every
+// registered gin route to $AGENTFLOW_ROUTES_OUT, the same inventory the
+// route-coverage step of the browser job uses as its denominator, so a route
+// added on main is probed here without editing this file.
 // AGENTFLOW_E2E_ROUTES_FILE overrides it for an ad-hoc run.
 //
 // Each request deliberately uses fixed, non-existent IDs and empty bodies: the

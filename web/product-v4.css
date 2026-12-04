@@ -3015,7 +3015,7 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 /* --- 角色定义页：单行列表 --- */
 #agentsView .agent-list-table{display:block;width:100%;margin:4px 0 0}
 #agentsView .agent-row{
-  display:grid;grid-template-columns:minmax(0,1fr) 180px 220px 76px 32px;align-items:center;gap:16px;
+  display:grid;grid-template-columns:minmax(0,1fr) 180px 180px 200px 32px;align-items:center;gap:16px;
   height:72px;padding:0 14px;border-radius:var(--hu-r);color:var(--hu-text);font-size:14px;cursor:pointer;outline:0;
   transition:background-color var(--hu-dur);
 }
@@ -3038,6 +3038,7 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 #agentsView .agent-row-config .loop{color:var(--hu-accent)}
 #agentsView .agent-row-config .empty{color:var(--hu-faint)}
 #agentsView .agent-row-uses{color:var(--hu-muted);font-size:13px;text-align:right}
+#agentsView .agent-row-uses em{display:block;margin-top:2px;color:var(--hu-faint);font-size:12px;font-style:normal;line-height:16px}
 #agentsView .agent-row-uses.zero{color:var(--hu-faint)}
 #agentsView .agent-row-more{display:flex;justify-content:flex-end;overflow:visible}
 #agentsView .agent-more-btn{

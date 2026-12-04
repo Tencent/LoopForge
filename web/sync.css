@@ -369,6 +369,11 @@
 .shared-schedule-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .shared-schedule-origin, .shared-schedule-diff small { color: var(--hui-muted); font-size: 12px; }
 .shared-schedule-origin { display: block; margin-top: 4px; }
+.schedule-ref-warning-badge { margin-left: 6px; vertical-align: middle; }
+.schedule-ref-warning-banner { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-top: 8px; padding: 10px 12px; border-radius: var(--hui-r-md, 8px); border: 1px solid var(--hui-warn-border, rgba(217, 119, 6, 0.35)); background: var(--hui-warn-soft, rgba(245, 158, 11, 0.1)); color: var(--hui-text, #111827); font-size: 12.5px; line-height: 1.5; }
+.schedule-ref-warning-banner[hidden] { display: none; }
+.schedule-ref-warning-banner b { display: block; color: var(--hui-warn, #b45309); margin-bottom: 2px; }
+.schedule-ref-warning-banner .button { flex-shrink: 0; }
 .shared-schedule-preflight { margin-top: 10px; padding: 10px 12px; border-radius: var(--hui-r-md, 8px); border: 1px solid var(--hui-border, #e5e7eb); background: var(--hui-soft, #f9fafb); font-size: 12.5px; line-height: 1.5; }
 .shared-schedule-preflight[hidden] { display: none; }
 .shared-schedule-preflight.is-warn { border-color: var(--hui-warn-border, rgba(217, 119, 6, 0.35)); background: var(--hui-warn-soft, rgba(245, 158, 11, 0.08)); }

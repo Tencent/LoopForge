@@ -178,7 +178,7 @@ func materializeInvocationForDriver(workspace, invocationID string, ex domain.Ex
 		mergedMCP = append(mergedMCP, *options.BrowserMCP)
 	}
 	compiled.HasMCP = len(mergedMCP) > 0
-	if hint := mcpUsageHint(mergedMCP); hint != "" {
+	if hint := mcpUsageHint(ex.Kind, mergedMCP); hint != "" {
 		content = append(content, []byte("\n"+hint+browserUsageHint(mergedMCP))...)
 		if err := os.WriteFile(agentSystemPath, content, 0o600); err != nil {
 			return compiled, err
@@ -506,7 +506,7 @@ func headerLookup(headers map[string]string, name string) (string, bool) {
 	return "", false
 }
 
-func mcpUsageHint(servers []domain.MCPServerDefinition) string {
+func mcpUsageHint(kind string, servers []domain.MCPServerDefinition) string {
 	var ids []string
 	hasGongfeng := false
 	for _, m := range servers {
@@ -529,7 +529,8 @@ func mcpUsageHint(servers []domain.MCPServerDefinition) string {
 	b.WriteString("本节点的平台 MCP 配置已按 Agent allowlist 严格注入：")
 	b.WriteString(strings.Join(ids, "、"))
 	b.WriteString("。别名：gongfeng-delivery=gongfeng。\n")
-	b.WriteString("这些 MCP 已写入 `--mcp-config .agentflow/config/<agent>/mcp.json`，会以原生工具出现（名称常为 mcp__<server>__*）。直接调原生工具。HTTP MCP 禁止用 curl 打网关，禁止 Bash mcporter：JSON body 容易丢，参数会被静默截断。\n")
+	b.WriteString(mcpDeliveryHint(kind))
+	b.WriteString("工具是否可用以当前工具列表为准，不要根据进程命令行有没有 `--mcp-config` 或环境变量推断（AGENTFLOW_MCP_CONFIG 只给 `agentflow mcp call` 用）。直接调原生工具。HTTP MCP 禁止用 curl 打网关，禁止 Bash mcporter：JSON body 容易丢，参数会被静默截断。\n")
 	if hasGongfeng {
 		b.WriteString("\n### 工蜂：看 MR / Checkers\n")
 		b.WriteString("真值是 commit status，不是审查报告是否 SUCCESS。\n")
@@ -540,6 +541,24 @@ func mcpUsageHint(servers []domain.MCPServerDefinition) string {
 		b.WriteString("自动代码审查类检查失败若是 401 / no permission 等鉴权错误且没有代码审查结论，记 SKIP_INFRA，不要当成业务缺陷打回。\n")
 	}
 	return b.String()
+}
+
+// mcpDeliveryHint tells the Agent where its CLI loads the MCP servers from.
+// Only Claude Code and CodeBuddy take --mcp-config.
+func mcpDeliveryHint(kind string) string {
+	switch {
+	case kind == "claude-code" || kind == "codebuddy":
+		return "这些 MCP 已写入 `--mcp-config .agentflow/config/<agent>/mcp.json`，会以原生工具出现（名称常为 mcp__<server>__*）。"
+	case kind == "codex":
+		return "这些 MCP 已通过 Codex 启动参数 `-c mcp_servers.<server>.*` 注入，会以原生工具出现。"
+	case kind == AgentCLICursor:
+		return "这些 MCP 已写入 Cursor CLI 自己读取的 `$HOME/" + agentCLIMCPPaths[kind] + "`（HOME 是平台为本 Agent 准备的私有目录）；Cursor CLI 没有 `--mcp-config` 参数，命令行里看不到属于正常情况。Cursor 按「服务 + 工具」调用 MCP，工具列表里名称形如 <server>-<tool>（例如 agentflow-gate-submit_gate_result）；没直接看到时先列出该服务的工具再调用。"
+	case IsAgentCLI(kind):
+		if rel := agentCLIMCPPaths[kind]; rel != "" {
+			return "这些 MCP 已写入 " + AgentCLILabel(kind) + " 自己读取的 `$HOME/" + rel + "`（HOME 是平台为本 Agent 准备的私有目录），该 CLI 不使用 `--mcp-config` 参数，会以原生工具出现。"
+		}
+	}
+	return "这些 MCP 已按当前执行器的原生方式注入，会以原生工具出现。"
 }
 
 var secretPlaceholder = regexp.MustCompile(`\$\{secret:([^}]+)\}`)
