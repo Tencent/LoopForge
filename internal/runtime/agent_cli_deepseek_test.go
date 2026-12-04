@@ -119,6 +119,70 @@ func TestApplyDeepSeekCredentialCustomBaseURL(t *testing.T) {
 	}
 }
 
+func TestApplyDeepSeekCredentialDefaultModel(t *testing.T) {
+	for _, tc := range []struct {
+		name, model, baseURL, effort, resume, wantEffort string
+	}{
+		{name: "official", model: "default"},
+		{name: "official with provider prefix", model: " dsh:default "},
+		{name: "official with reasoning override", model: "default", effort: "max", wantEffort: "max"},
+		{name: "official resume", model: "default", resume: "native-session", wantEffort: "high"},
+		{name: "custom gateway", model: "default", baseURL: "https://gw.example/v1"},
+		{name: "custom gateway with provider prefix", model: "dsh:default", baseURL: "https://gw.example/v1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			command := AgentCLICommand(AgentCLIDeepSeek, AgentCLICommandOptions{
+				Model: tc.model, Effort: tc.effort, Resume: tc.resume, Prompt: "fixture",
+			})
+			_, env, err := ApplyAgentCLICredential(AgentCLIDeepSeek, ProviderCredential{APIKey: "fixture", BaseURL: tc.baseURL},
+				command.AgentCLI, HostAgentCLIHome(home), home, command.Argv)
+			path := filepath.Join(home, ".dsh", "agentflow-model.json")
+			if tc.baseURL != "" {
+				if err == nil || !strings.Contains(err.Error(), "需要指定模型") {
+					t.Fatalf("custom gateway should require a model ID, got %v", err)
+				}
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Fatalf("failed binding should not write a model patch, stat error = %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if env["DEEPSEEK_API_KEY"] != "fixture" {
+				t.Fatal("official route did not bind the DeepSeek credential")
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var patch []struct {
+				ID     string         `json:"id"`
+				Config map[string]any `json:"config"`
+			}
+			if err := json.Unmarshal(data, &patch); err != nil || len(patch) == 0 {
+				t.Fatalf("invalid model patch: %s (%v)", data, err)
+			}
+			var selection map[string]any
+			for _, module := range patch {
+				if module.ID == "agent-default-model" {
+					selection = module.Config
+				}
+			}
+			if tc.wantEffort == "" {
+				if selection != nil {
+					t.Fatalf("official default should leave model selection to the CLI, got %#v", selection)
+				}
+				return
+			}
+			if selection["provider"] != "deepseek-official" || selection["model"] != "deepseek-flash" || selection["reasoningEffort"] != tc.wantEffort {
+				t.Fatalf("reasoning override should include the default model, got %#v", selection)
+			}
+		})
+	}
+}
+
 func TestApplyDeepSeekCredentialRejectsShortArgv(t *testing.T) {
 	_, _, err := ApplyAgentCLICredential(AgentCLIDeepSeek, ProviderCredential{APIKey: "k"}, AgentCLIOptions{Model: "m"}, HostAgentCLIHome(t.TempDir()), "/h", []string{"dsh"})
 	if err == nil || err.Error() != "invalid DeepSeek Harness invocation" {
