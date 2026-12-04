@@ -1352,7 +1352,7 @@ paths:
                 claudeCodeAuthMode:
                   type: string
                   enum: [api-key, bearer]
-                  description: "Send x-api-key or Authorization: Bearer. A blank key applies the mode to the saved credential. When the mode is omitted, a Bearer prefix selects Bearer authentication."
+                  description: "Select x-api-key or Authorization: Bearer. A blank key applies the mode to the saved credential. Without an explicit mode, legacy custom-gateway raw credentials use Bearer and official Anthropic credentials use x-api-key; Bearer and internal ApiKey prefixes override the default. Secret and storage markers are not returned."
                 claudeCodeBaseUrl: {type: string, description: "HTTP(S) Anthropic-compatible service URL. Omitted preserves the value; empty uses the official endpoint."}
       responses:
         "200":

@@ -2,6 +2,9 @@ package httpapi
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 
@@ -47,8 +50,28 @@ func TestAssistantEngineModelsKeepPersonalCatalogOnOfficialKey(t *testing.T) {
 	}
 
 	remote := domain.User{CodexAPIKey: "codex-key", CodexBaseURL: "https://catalog-test.example/v1"}
+	t.Cleanup(func() { invalidateAssistantEngineDiscoveryCache(remote) })
 	if got := ids(remote); !slices.Equal(got, []string{"codex:remote-model"}) || len(discovered) != 1 {
 		t.Fatalf("base url catalog: %v discovered %v", got, discovered)
+	}
+}
+
+func TestLegacyClaudeGatewayModelsUseBearerWithoutDowngrade(t *testing.T) {
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" ||
+			r.Header.Get("Authorization") != "Bearer fixture-legacy-gateway" ||
+			r.Header.Get("X-Api-Key") != "" {
+			t.Error("legacy custom model discovery sent the wrong authentication header")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":[{"id":"fixture-legacy-model"}]}`)
+	}))
+	defer gateway.Close()
+	models, err := discoverAssistantEngineModels(t.Context(), assistantEngineClaude, true,
+		"fixture-legacy-gateway", gateway.URL)
+	if err != nil || len(models) != 1 || models[0].ID != "fixture-legacy-model" {
+		t.Fatalf("legacy custom Bearer model discovery failed: %v, %+v", err, models)
 	}
 }
 
@@ -64,9 +87,10 @@ func TestClaudeGatewaySavedEndpointDiscoveryUsesRootURL(t *testing.T) {
 		return []assistantDiscoveredModel{{ID: "omniroute/model", Name: "OmniRoute Model"}}, nil
 	}
 	user := domain.User{
-		ClaudeCodeAPIKey: "omniroute-fixture-key",
+		ClaudeCodeAPIKey:  "omniroute-fixture-key",
 		ClaudeCodeBaseURL: "https://gateway.example/anthropic/v1",
 	}
+	t.Cleanup(func() { invalidateAssistantEngineDiscoveryCache(user) })
 	listed, _ := assistantDiscoveredModelsFor(context.Background(), user, assistantEngineClaude)
 	if !called || !slices.ContainsFunc(listed, func(m assistantDiscoveredModel) bool { return m.ID == "omniroute/model" }) {
 		t.Fatalf("Claude gateway catalog: %+v (discovery called=%v)", listed, called)
@@ -80,7 +104,7 @@ func TestClaudeGatewayDoesNotOfferUnverifiedOfficialModelIDs(t *testing.T) {
 		return nil, nil
 	}
 	user := domain.User{
-		ClaudeCodeAPIKey: "fixture-empty-gateway-key",
+		ClaudeCodeAPIKey:  "fixture-empty-gateway-key",
 		ClaudeCodeBaseURL: "https://gateway.invalid/v1",
 	}
 	models, _ := assistantEngineModels(context.Background(), user, nil)

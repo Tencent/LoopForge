@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { loadApp, settle } from '../lib/load-app.mjs';
 
 test('an owner can rename an offline runner and the refreshed card shows the saved name', async (t) => {
-  const app = await loadApp();
+  const app = await loadApp({ lang: 'zh' });
   t.after(app.close);
   const machines = [
     { id: 'mine', name: 'Laptop', ownerUserId: 1, status: 'offline' },
