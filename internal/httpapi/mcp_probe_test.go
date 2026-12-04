@@ -25,7 +25,7 @@ func TestMCPProbeUsesSavedDefinitionAndActor(t *testing.T) {
 		}
 	}
 	var calls atomic.Int32
-	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	remote := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		if r.Header.Get("Authorization") != "Bearer test-probe-token" {
 			t.Error("probe did not attach the saved header")

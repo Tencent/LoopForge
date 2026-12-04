@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -362,12 +363,14 @@ func (c *mcpConnector) Check(ctx context.Context) CheckResult {
 func (c *mcpConnector) toolsCacheKey() string {
 	allowed := append([]string(nil), c.spec.Config.AllowedTools...)
 	sort.Strings(allowed)
-	return fmt.Sprintf("u:%d|%s|%s|%d|%s",
+	headers, _ := json.Marshal(mcpConnectorHeaders(c.spec.Config, c.currentSecret()))
+	return fmt.Sprintf("u:%d|%s|%s|%d|%s|%x",
 		c.spec.OwnerUserID,
 		strings.TrimSpace(c.spec.ID),
 		strings.TrimSpace(c.spec.Endpoint),
 		c.spec.UpdatedAt.UTC().UnixNano(),
 		strings.Join(allowed, ","),
+		sha256.Sum256(headers),
 	)
 }
 
@@ -376,6 +379,9 @@ func (c *mcpConnector) Tools(ctx context.Context) ([]mcpclient.Tool, error) {
 }
 
 func (c *mcpConnector) tools(ctx context.Context, forceRefresh bool) ([]mcpclient.Tool, error) {
+	if _, err := c.syncSecret(ctx, false, ""); err != nil {
+		return nil, c.authError(err)
+	}
 	key := c.toolsCacheKey()
 	useCache := isReusableMCPConnectorID(c.spec.ID)
 	if useCache && !forceRefresh {
@@ -400,15 +406,19 @@ func (c *mcpConnector) tools(ctx context.Context, forceRefresh bool) ([]mcpclien
 		mcpToolsCacheMu.Unlock()
 
 		fetchCtx, fetchCancel := context.WithTimeout(context.WithoutCancel(ctx), CallTimeout)
-		tools, err := c.fetchToolsUpstream(fetchCtx)
+		snapshot, err := c.fetchToolsUpstream(fetchCtx)
+		tools := snapshot.Tools
 		fetchCancel()
 		mcpToolsCacheMu.Lock()
 		delete(mcpToolsInflight, key)
 		if err == nil {
 			evictExpiredMCPToolsLocked(time.Now())
-			mcpToolsCache[key] = mcpToolsCacheEntry{
-				tools:     append([]mcpclient.Tool(nil), tools...),
-				expiresAt: time.Now().Add(mcpToolsCacheTTL),
+			delete(mcpToolsCache, key)
+			if snapshot.Cacheable {
+				mcpToolsCache[key] = mcpToolsCacheEntry{
+					tools:     append([]mcpclient.Tool(nil), tools...),
+					expiresAt: snapshot.ExpiresAt,
+				}
 			}
 		}
 		flight.tools = append([]mcpclient.Tool(nil), tools...)
@@ -418,13 +428,17 @@ func (c *mcpConnector) tools(ctx context.Context, forceRefresh bool) ([]mcpclien
 		return tools, err
 	}
 
-	tools, err := c.fetchToolsUpstream(ctx)
+	snapshot, err := c.fetchToolsUpstream(ctx)
+	tools := snapshot.Tools
 	if useCache && err == nil {
 		mcpToolsCacheMu.Lock()
 		evictExpiredMCPToolsLocked(time.Now())
-		mcpToolsCache[key] = mcpToolsCacheEntry{
-			tools:     append([]mcpclient.Tool(nil), tools...),
-			expiresAt: time.Now().Add(mcpToolsCacheTTL),
+		delete(mcpToolsCache, key)
+		if snapshot.Cacheable {
+			mcpToolsCache[key] = mcpToolsCacheEntry{
+				tools:     append([]mcpclient.Tool(nil), tools...),
+				expiresAt: snapshot.ExpiresAt,
+			}
 		}
 		mcpToolsCacheMu.Unlock()
 	}
@@ -442,33 +456,37 @@ func evictExpiredMCPToolsLocked(now time.Time) {
 	}
 }
 
-func (c *mcpConnector) fetchToolsUpstream(ctx context.Context) ([]mcpclient.Tool, error) {
+func (c *mcpConnector) fetchToolsUpstream(ctx context.Context) (mcpclient.ToolsSnapshot, error) {
 	release, slotErr := acquireConnectorSlot(ctx, c.spec.OwnerUserID, c.spec.ID, connectorMaxConcurrency(c.spec.Config))
 	if slotErr != nil {
-		return nil, c.safeError(slotErr)
+		return mcpclient.ToolsSnapshot{}, c.safeError(slotErr)
 	}
 	defer release()
 
 	used, err := c.syncSecret(ctx, false, "")
 	if err != nil {
-		return nil, c.authError(err)
+		return mcpclient.ToolsSnapshot{}, c.authError(err)
 	}
-	var all []mcpclient.Tool
+	var snapshot mcpclient.ToolsSnapshot
 	err = c.retryReadOnly(ctx, func() error {
 		var listErr error
-		all, listErr = c.client.ListToolsContext(ctx)
+		snapshot, listErr = c.client.ListToolsSnapshotContext(ctx)
 		if listErr != nil && c.canRefresh() && isUnauthorized(listErr) {
 			if _, refreshErr := c.syncSecret(ctx, true, used.Token); refreshErr != nil {
 				return refreshErr
 			}
-			all, listErr = c.client.ListToolsContext(ctx)
+			snapshot, listErr = c.client.ListToolsSnapshotContext(ctx)
 		}
 		return listErr
 	})
 	if err != nil {
 		logKnowledgeMCPTools(c.spec, 0, 0, nil, err)
-		return nil, c.authError(err)
+		return mcpclient.ToolsSnapshot{}, c.authError(err)
 	}
+	if c.client.Info().ProtocolMode != "stateless" {
+		snapshot.ExpiresAt = time.Now().Add(mcpToolsCacheTTL)
+	}
+	all := snapshot.Tools
 	out := make([]mcpclient.Tool, 0, len(all))
 	var blocked []string
 	allowSet := buildAllowedToolSet(c.spec.Config.AllowedTools)
@@ -481,7 +499,8 @@ func (c *mcpConnector) fetchToolsUpstream(ctx context.Context) ([]mcpclient.Tool
 		}
 	}
 	logKnowledgeMCPTools(c.spec, len(all), len(out), blocked, nil)
-	return out, nil
+	snapshot.Tools = out
+	return snapshot, nil
 }
 
 func buildAllowedToolSet(allowed []string) map[string]struct{} {
@@ -819,7 +838,9 @@ func filterMCPSourcesJSON(raw string, scope SourceScope) string {
 // header onto the shared HTTP client.
 func (c *mcpConnector) syncSecret(ctx context.Context, force bool, failedToken string) (domain.KnowledgeConnectorSecret, error) {
 	if c.resolve == nil {
-		return c.currentSecret(), nil
+		secret := c.currentSecret()
+		c.client.SetHeaders(mcpConnectorHeaders(c.spec.Config, secret))
+		return secret, nil
 	}
 	secret, err := c.resolve(ctx, force, failedToken)
 	if err != nil {
@@ -862,6 +883,15 @@ func (c *mcpConnector) callTool(ctx context.Context, name string, args map[strin
 	invoke := func() error {
 		var callErr error
 		text, structured, callErr = c.client.CallToolStructuredContext(ctx, name, args)
+		// A concurrent OAuth refresh invalidates in-flight client operations.
+		// Only a read-only call may restart under this connector's new token;
+		// cancellation by the caller and writes must still reach the caller.
+		if retryable && errors.Is(callErr, context.Canceled) && ctx.Err() == nil {
+			if refreshed := c.currentSecret(); refreshed.Token != lastToken {
+				lastToken = refreshed.Token
+				text, structured, callErr = c.client.CallToolStructuredContext(ctx, name, args)
+			}
+		}
 		if callErr != nil && c.canRefresh() && isUnauthorized(callErr) {
 			refreshed, refreshErr := c.syncSecret(ctx, true, lastToken)
 			if refreshErr != nil {

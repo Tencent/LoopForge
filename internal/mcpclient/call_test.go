@@ -29,6 +29,9 @@ func (f *fakeMCP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.Unmarshal(body, &req)
 	f.auth.Store(r.Header.Get("Authorization"))
+	if rejectDiscovery(w, req.ID, req.Method) {
+		return
+	}
 	switch req.Method {
 	case "initialize":
 		f.inits.Add(1)
@@ -80,6 +83,9 @@ func TestCallToolContextCancelsInitialize(t *testing.T) {
 		var request rpcRequest
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			t.Error(err)
+		}
+		if rejectDiscovery(w, request.ID, request.Method) {
+			return
 		}
 		if request.Method != "initialize" {
 			t.Errorf("unexpected request after cancellation: %s", request.Method)

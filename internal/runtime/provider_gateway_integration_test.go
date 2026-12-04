@@ -36,7 +36,7 @@ func TestNativeProviderCustomGateway(t *testing.T) {
 			var wrong string
 			mcpMethods := map[string]int{}
 			mcpHeaders := map[string]string{"Authorization": "Bearer local-mcp-test-token", "X-Api-Key": `key="with spaces"`}
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/mcp" {
 					for name, value := range mcpHeaders {
 						if r.Header.Get(name) != value {

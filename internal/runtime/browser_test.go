@@ -26,7 +26,7 @@ func TestMaterializeInvocationInjectsBrowserMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), BrowserMCPServerID) || !strings.Contains(string(raw), "http://127.0.0.1:8931/mcp") {
+	if !strings.Contains(string(raw), BrowserMCPServerID) || !strings.Contains(string(raw), "agentflow-helper") {
 		t.Fatalf("mcp config missing browser server:\n%s", raw)
 	}
 	hinted := false

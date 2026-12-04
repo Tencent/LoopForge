@@ -120,7 +120,7 @@ func TestAssistantNativeProviderGateway(t *testing.T) {
 			var mu sync.Mutex
 			requests, calls := 0, 0
 			deniedNative := false
-			mcp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mcp := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != "POST" {
 					w.WriteHeader(405)
 					return

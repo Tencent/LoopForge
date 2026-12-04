@@ -333,7 +333,7 @@ func TestDispatchClarifyMCPCallReadOnlyTAPD(t *testing.T) {
 		t.Fatal("seed user")
 	}
 	var tools []string
-	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	gateway := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		var req struct {
 			Method string `json:"method"`

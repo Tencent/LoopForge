@@ -107,12 +107,13 @@ type AgentToolSession struct {
 	approvalReviewer assistantApprovalReviewer
 	Final            chan AgentTerminalResult
 
-	mu           sync.Mutex
-	clarifyRepos map[string]string // read-only analysis checkouts for this turn
-	catalog      []agentToolDescriptor
-	terminalOnly bool
-	runIDs       []string
-	assets       []domain.AssistantAssetRef
+	mu               sync.Mutex
+	clarifyRepos     map[string]string // read-only analysis checkouts for this turn
+	catalog          []agentToolDescriptor
+	catalogExpiresAt time.Time
+	terminalOnly     bool
+	runIDs           []string
+	assets           []domain.AssistantAssetRef
 	// replyFiles are what Main Bot handed the user this turn: browser
 	// screenshots and workspace files it attached. Tool results never reach
 	// the transcript, so the turn stores these as attachments of its reply.

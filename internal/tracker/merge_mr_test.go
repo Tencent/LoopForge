@@ -105,7 +105,7 @@ func TestEnsureAndMergeBranchMRCreatesThenMerges(t *testing.T) {
 	var mergeType, mergeMsg string
 	var createdTitle, createdTarget string
 	searches := 0
-	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	gateway := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID     int64  `json:"id"`
 			Method string `json:"method"`
@@ -173,7 +173,7 @@ func TestEnsureAndMergeBranchMRCreatesThenMerges(t *testing.T) {
 
 func TestEnsureAndMergeBranchMRReusesOpenTargetMR(t *testing.T) {
 	var created atomic.Bool
-	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	gateway := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID     int64  `json:"id"`
 			Method string `json:"method"`
@@ -230,7 +230,7 @@ func TestEnsureAndMergeBranchMRCreatesReusesAndMerges(t *testing.T) {
 		Args map[string]any
 	}
 	searches := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID     int64  `json:"id"`
 			Method string `json:"method"`
