@@ -136,6 +136,32 @@ func TestClaudeCodeBearerCredentialBinding(t *testing.T) {
 	}
 }
 
+func TestClaudeCodeExplicitCustomAPIKeyBinding(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "host-api-key")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "host-auth-token")
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "host-oauth-token")
+	workspace := t.TempDir()
+	sandbox := &localSandbox{workspace: workspace}
+	command := CommandSpec{
+		Argv:     []string{"sh", "-c", `test "$ANTHROPIC_API_KEY" = fixture-custom-api-key && test -z "$ANTHROPIC_AUTH_TOKEN" && test -z "$CLAUDE_CODE_OAUTH_TOKEN"`},
+		Provider: "claude-code", CredentialBindings: []CredentialBinding{BindClaudeCode},
+	}
+	creds := RunCredentials{ClaudeCode: ProviderCredential{
+		APIKey:  "ApiKey fixture-custom-api-key",
+		BaseURL: "https://gateway.example/v1",
+	}}
+	bound, err := bindCommand(t.Context(), sandbox, workspace, command, creds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := bound.environment["ANTHROPIC_BASE_URL"]; got != "https://gateway.example" {
+		t.Fatalf("custom /v1 endpoint was not normalized: %q", got)
+	}
+	if _, err := sandbox.Exec(t.Context(), bound, nil); err != nil {
+		t.Fatalf("explicit custom API-key mode not honored or leaked inherited host secrets: %v", err)
+	}
+}
+
 func TestClaudeCodeEndpointOnlyDisablesToolSearchForDeepSeek(t *testing.T) {
 	for _, tt := range []struct {
 		baseURL, wantURL, wantToolSearch, wantDisableBetas string

@@ -356,7 +356,7 @@ func (r *UsersRepo) updateUserCredentials(id int64, update UserCredentialUpdate)
 	}
 	if update.ClaudeCodeAPIKeyClear {
 		user.ClaudeCodeAPIKey = ""
-	} else if value := strings.TrimSpace(update.ClaudeCodeAPIKey); value != "" || update.ClaudeCodeAuthMode != "" {
+	} else if value := update.ClaudeCodeAPIKey; strings.TrimSpace(value) != "" || update.ClaudeCodeAuthMode != "" {
 		if value == "" {
 			value = user.ClaudeCodeAPIKey
 		}

@@ -72,12 +72,17 @@ var (
 // SplitClaudeCodeCredential interprets an explicit Bearer prefix on a saved
 // Claude Code credential. A malformed Bearer value has no usable secret.
 func SplitClaudeCodeCredential(value string) (secret, mode string) {
+	// A bare literal "ApiKey" can be legacy credential data. Trailing
+	// whitespace distinguishes an incomplete internal marker from that token.
+	if strings.TrimRight(value, " \t\r\n") != value && strings.EqualFold(strings.TrimSpace(value), "ApiKey") {
+		return "", ClaudeCodeAuthAPIKey
+	}
 	value = strings.TrimSpace(value)
-	scheme, token, _ := strings.Cut(value, " ")
+	scheme, token, hasSeparator := strings.Cut(value, " ")
 	// Explicit ApiKey is an internal persisted marker for newly
 	// selected API-key auth on a custom gateway. Existing unprefixed custom
 	// gateway credentials predate this setting and must keep Bearer behavior.
-	if strings.EqualFold(scheme, "ApiKey") {
+	if hasSeparator && strings.EqualFold(scheme, "ApiKey") {
 		if token == "" || strings.ContainsAny(token, " \t\r\n\x00") {
 			return "", ClaudeCodeAuthAPIKey
 		}
