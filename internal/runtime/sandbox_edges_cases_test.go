@@ -43,6 +43,25 @@ func TestProcessSandboxExecAndClose(t *testing.T) {
 	}
 }
 
+func TestProcessSandboxFencesAmbientHostGit(t *testing.T) {
+	workspace := filepath.Join(t.TempDir(), "run")
+	if err := os.MkdirAll(workspace, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// The host can set a ceiling outside the run; native commands must keep
+	// their own ceiling at the sandbox workspace parent for both gate scopes.
+	sb := &processSandbox{id: "gate", workspace: workspace, driver: "bwrap", binary: "bwrap"}
+	command, err := sb.command(context.Background(), CommandSpec{
+		Argv: []string{"sh", "-lc", "git rev-parse --is-inside-work-tree"},
+	}, []string{"PATH=/usr/bin:/bin", "GIT_CEILING_DIRECTORIES=/tmp/too-broad"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := lookupEnvSlice(command.Env, "GIT_CEILING_DIRECTORIES"), filepath.Dir(workspace); got != want {
+		t.Fatalf("native command may discover an ambient host Git checkout: ceiling=%q, want=%q", got, want)
+	}
+}
+
 func TestManagedSandboxForwardersAndDetach(t *testing.T) {
 	inner := &cvRManagedInner{workspace: t.TempDir()}
 	lock, err := os.CreateTemp(t.TempDir(), "lock")
