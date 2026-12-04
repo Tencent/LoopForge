@@ -139,7 +139,7 @@ export default function HarnessSelect({
           }
         }}
       >
-        <span className={`harness-select-value${current ? "" : " is-placeholder"}`}>{current?.label || placeholder}</span>
+        <span className={`harness-select-value${current ? "" : " is-placeholder"}`} data-i18n-skip={current?.asTyped ? "" : undefined}>{current?.label || placeholder}</span>
         <HarnessIcon name="chevron-down" size={14} className="harness-select-chevron" interactive={false} />
       </button>
       {presence.mounted
@@ -184,7 +184,7 @@ export default function HarnessSelect({
                       className={`harness-select-option${selected ? " is-selected" : ""}`}
                       onClick={() => choose(option)}
                     >
-                      <span className="harness-select-option-label">{option.label}</span>
+                      <span className="harness-select-option-label" data-i18n-skip={option.asTyped ? "" : undefined}>{option.label}</span>
                       <span className="harness-select-option-meta">
                         {option.meta}
                         {selected ? <HarnessIcon name="check" size={14} className="harness-select-check" interactive={false} /> : null}

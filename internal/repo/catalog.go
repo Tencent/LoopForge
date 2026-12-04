@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 
 	"gorm.io/gorm"
 )
@@ -974,7 +975,7 @@ func (r *CatalogRepo) PutScheduleJob(v domain.ScheduleJob) error {
 			if result == "" {
 				result = v.LastAssistantMessage
 			}
-			return r.notifications.enqueueTaskNotifications(tx, "schedule_job", v.ID, v.ProjectID, v.Name, trigger, v.LastRunAt, old.NotificationSnapshot, result, v.LastError)
+			return r.notifications.enqueueTaskNotifications(tx, "schedule_job", v.ID, v.ProjectID, v.Name, trigger, v.LastRunAt, old.NotificationSnapshot, result, v.LastError, locale.Language(v.Language))
 		}
 		return nil
 	})

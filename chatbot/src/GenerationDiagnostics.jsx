@@ -34,7 +34,7 @@ const toolSources = {
   cli: "CLI 协议",
 };
 const time = (value) =>
-  value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "—";
+  value ? new Date(value).toLocaleString(document.documentElement.lang || undefined, { hour12: false }) : "—";
 
 async function copyText(text) {
   if (navigator.clipboard?.writeText)
