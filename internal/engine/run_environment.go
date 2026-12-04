@@ -163,6 +163,15 @@ func (e *Engine) acquireRunEnvironment(ctx context.Context, run domain.Run, prof
 	if err := e.adoptForeignWorkspace(current); err != nil {
 		return nil, false, err
 	}
+	// Recording a run event takes stateMu, which idle reclamation holds while
+	// it takes runEnvMu; write it after runEnvMu is released.
+	var reclaimed string
+	defer func() {
+		if reclaimed != "" {
+			e.AppendRunEvent(run.ID, "sandbox.orphans_reclaimed", reclaimed)
+			e.observe(run.ID, "", domain.TelemetryEvent{Category: "sandbox", Name: "sandbox.orphans_reclaimed", Phase: "finish", Level: "warn", Message: reclaimed})
+		}
+	}()
 	e.runEnvMu.Lock()
 	defer e.runEnvMu.Unlock()
 	// Credentials are resolved from the responsible user on every entry. The
@@ -204,12 +213,32 @@ func (e *Engine) acquireRunEnvironment(ctx context.Context, run domain.Run, prof
 		// cleanup marker so follow-up writes and checkpoint capture can use it.
 		err = e.repo.ResetRunWorkspaceCleanup(run.ID)
 	}
+	if err == nil {
+		reclaimed, err = reclaimOrphanedWorkload(ctx, sandbox)
+	}
 	if err != nil {
 		delete(e.runEnvs, run.ID)
 		_ = env.Close(context.Background())
 		return nil, false, err
 	}
 	return env, first, nil
+}
+
+// reclaimOrphanedWorkload makes sure no agent of an earlier owner of this
+// sandbox (a worker that crashed, drained or lost its lease) still writes the
+// workspace or uses the same CLI session before this owner continues. It
+// returns the run event to record once runEnvMu is released.
+func reclaimOrphanedWorkload(ctx context.Context, sandbox runtime.Sandbox) (string, error) {
+	leftovers, err := runtime.ReclaimOrphanedWorkload(ctx, sandbox)
+	switch {
+	case err != nil:
+		return "", err
+	case leftovers > 0:
+		return fmt.Sprintf("沙箱内仍有 %d 个上一执行实例遗留的进程，已停止沙箱容器后再继续，避免旧 Agent 并发写工作区", leftovers), nil
+	case leftovers < 0:
+		return "无法确认沙箱内是否有上一执行实例遗留的进程，已停止沙箱容器后再继续", nil
+	}
+	return "", nil
 }
 
 func (e *Engine) resolveRunCredentials(run domain.Run) runtime.RunCredentials {

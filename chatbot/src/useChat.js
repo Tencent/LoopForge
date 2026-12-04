@@ -1386,7 +1386,8 @@ export function useChat() {
       });
       if (currentId.current === s.id) {
         setSession((old) => old?.id === s.id ? { ...old, executionTargetLocked: true,
-          executionTarget: g.executionTarget || executionTarget } : old);
+          executionTarget: g.executionTarget || executionTarget,
+          issueUnavailable: g.issueUnavailable ?? old.issueUnavailable } : old);
         setGeneration(g);
         setGenerationKnown(s.id);
       }
@@ -1510,6 +1511,9 @@ export function useChat() {
         approvalUserId: user?.id,
       });
       if (currentId.current === stored.id) {
+        setSession((old) => old?.id === stored.id ? {
+          ...old, issueUnavailable: g.issueUnavailable ?? old.issueUnavailable,
+        } : old);
         setGeneration(g);
         setGenerationKnown(stored.id);
       }

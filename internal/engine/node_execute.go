@@ -407,11 +407,11 @@ func dockerImageBuildLabel(snap *domain.RunnerSandboxSpec) string {
 	return "沙箱镜像"
 }
 
-func dockerImageNeedsBuild(ctx context.Context, snap *domain.RunnerSandboxSpec) bool {
+func (e *Engine) dockerImageNeedsBuild(ctx context.Context, snap *domain.RunnerSandboxSpec) bool {
 	if snap == nil || snap.Dockerfile == nil || strings.TrimSpace(snap.Dockerfile.Content) == "" {
 		return true
 	}
-	return !runtime.DockerImageCached(ctx, *snap.Dockerfile)
+	return !e.sandboxes.DockerImageCached(ctx, *snap.Dockerfile)
 }
 
 func formatElapsedCN(d time.Duration) string {
@@ -431,7 +431,7 @@ func formatElapsedCN(d time.Duration) string {
 }
 
 func (e *Engine) bindDockerWorkspace(ctx context.Context, runID, nodeID string, snap *domain.RunnerSandboxSpec, sb *runEnvironment) error {
-	building := dockerImageNeedsBuild(ctx, snap)
+	building := e.dockerImageNeedsBuild(ctx, snap)
 	if building {
 		e.observe(runID, nodeID, domain.TelemetryEvent{
 			Category:   "sandbox",
@@ -627,7 +627,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		profile = current.WorkflowSnapshot.SandboxSnapshot.Profile
 	} else {
 		var found bool
-		profile, found = e.repo.Sandbox(wf.SandboxProfileID)
+		profile, found = e.repo.WorkflowSandbox(wf.SandboxProfileID)
 		if !found {
 			failNode(fmt.Errorf("sandbox profile %q not found", wf.SandboxProfileID), nodeRejects(node))
 			return

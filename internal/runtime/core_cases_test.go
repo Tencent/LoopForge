@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -396,8 +397,12 @@ func TestProcessSandboxPathsProfilesAndCommands(t *testing.T) {
 	if _, err := sb.command(context.Background(), CommandSpec{Argv: []string{"true"}}, nil); err == nil {
 		t.Fatal("unknown driver accepted")
 	}
-	if _, err := createSeatbelt("x", workspace, domain.SandboxProfile{}, SandboxRequirements{}); err == nil {
-		t.Fatal("seatbelt unexpectedly available on linux")
+	foreignSandbox := createSeatbelt
+	if goruntime.GOOS == "darwin" {
+		foreignSandbox = createBwrap
+	}
+	if _, err := foreignSandbox("x", workspace, domain.SandboxProfile{}, SandboxRequirements{}); err == nil {
+		t.Fatal("sandbox for a different operating system unexpectedly available")
 	}
 }
 
