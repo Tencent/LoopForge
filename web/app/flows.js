@@ -111,16 +111,22 @@ function syncPreviewBuildGraph(){
   });
   sinks.forEach((n,i)=>wf.edges.push({id:'af-preview-build-edge-'+(i+1),source:n.id,target:PREVIEW_BUILD_NODE_ID,when:'success'}));
 }
-function flowReadOnly(wf=state.workflow){return !wf||wf.status==='archived'||catalogForeign(wf.projectId)||(catalogGeneric(wf)&&!isPlatformAdmin())}
+function flowReadOnly(wf=state.workflow){
+  if(!wf||wf.status==='archived')return true;
+  if(catalogGeneric(wf))return !isPlatformAdmin();
+  return catalogForeign(wf.projectId)||!issueProjectWritable(wf.projectId);
+}
 function flowReadOnlyReason(wf=state.workflow){
   if(!wf)return '先选择或新建一条 LOOP';
   if(wf.status==='archived')return lfT('请从已归档列表恢复此 LOOP','Restore this LOOP from the Archived list');
-  return catalogGeneric(wf)?'通用模板为只读，请先「复制到本项目」再修改':'这是其他项目的共享 LOOP，请先复制到本项目再改';
+  if(catalogGeneric(wf))return lfT('通用模板为只读，请先「复制到本项目」再修改','Copy this built-in template to your project to edit it');
+  if(catalogForeign(wf.projectId))return lfT('这是其他项目的共享 LOOP，请先复制到本项目再改','Copy this shared LOOP to your project to edit it');
+  return lfT('此项目仅可查看','Read-only access to this project');
 }
 function flowStatusPill(wf){
   if(wf.status==='archived')return {cls:'ro',label:lfT('已归档','Archived')};
   if(catalogGeneric(wf))return isPlatformAdmin()?{cls:'draft',label:'通用模板 · 可编辑'}:{cls:'ro',label:'只读'};
-  if(catalogForeign(wf.projectId))return {cls:'ro',label:'只读'};
+  if(flowReadOnly(wf))return {cls:'ro',label:lfT('只读','Read-only')};
   if(state.workflowDirty||!wf.revision)return {cls:'draft',label:lfT('未保存的工作稿','Unsaved draft')};
   if(!workflowNeedsPublish(wf))return {cls:'ok',label:lfT('已发布内容','Published content')};
   return {cls:'draft',label:lfT('已保存草稿','Saved draft')};
@@ -218,7 +224,14 @@ function renderFlowHeader(){
     if(label)label.textContent=wf?.autoSelectSandbox?sopAutoSandboxLabel():sb?.name||wf?.sandboxProfileId||'未设置沙箱';
   }
   const ro=flowReadOnly(wf),pending=!!(wf&&state.workflowDirty&&!ro);
-  const canCopy=Boolean(wf&&ro&&state.projectFilter&&wf.status!=='archived'&&(catalogGeneric(wf)||wf.shared));
+  const settingsFields=$('#flowSettingsFields');if(settingsFields)settingsFields.disabled=ro;
+  const settingsHint=$('#flowSettingsStatusHint');
+  if(settingsHint)settingsHint.textContent=wf&&ro?flowReadOnlyReason(wf):lfT('修改后点击右上角「保存」生效','Save your changes using the button above');
+  const canWriteProject=issueProjectWritable(state.projectFilter);
+  for(const selector of ['#newSOPFromFlow','#flowFromTemplate']){
+    const button=$(selector);if(button)button.hidden=!canWriteProject;
+  }
+  const canCopy=Boolean(wf&&ro&&state.projectFilter&&canWriteProject&&wf.status!=='archived'&&(catalogGeneric(wf)||catalogForeign(wf.projectId)&&wf.shared));
   const copyToProject=$('#flowCopyToProject');
   if(copyToProject){
     const label=lfT('复制到本项目并编辑','Copy to this project and edit');
@@ -236,7 +249,7 @@ function renderFlowHeader(){
   const label=$('#saveStateLabel');if(label)label.textContent=pending?'保存':'已保存';
   const top=$('#saveState');if(top){top.textContent=state.workflowDirty?'有未保存更改':'已同步';top.style.color=state.workflowDirty?'#e59a24':''}
   const publish=$('#publishWorkflow');
-  if(publish){publish.hidden=canCopy;publish.disabled=ro||workflowPublishing||!workflowNeedsPublish(wf);publish.dataset.tip=workflowPublishing?'正在发布':!workflowNeedsPublish(wf)?'当前内容已发布，修改后可发布新版本':'发布为新版本';publish.setAttribute('aria-busy',String(workflowPublishing))}
+  if(publish){publish.hidden=canCopy;publish.disabled=ro||workflowPublishing||!workflowNeedsPublish(wf);publish.dataset.tip=ro?flowReadOnlyReason(wf):workflowPublishing?'正在发布':!workflowNeedsPublish(wf)?'当前内容已发布，修改后可发布新版本':'发布为新版本';publish.setAttribute('aria-busy',String(workflowPublishing))}
   const quickSave=$('#flowSettingsQuickSave');if(quickSave)quickSave.disabled=ro;
   const discard=$('#discardWorkflow');if(discard)discard.hidden=!(wf&&state.workflowDirty);
   $('#flowView')?.classList.toggle('fd-readonly',!!wf&&ro);
@@ -1501,9 +1514,14 @@ async function discardWorkflow(){
   state.workflow=clone(state.workflowSaved);state.selectedNode=null;state.connectFrom=null;state.connectCursor=null;state.renamingNode=null;markWorkflowClean();flowHistory.clear();renderAll();toast('已取消修改');
 }
 async function saveWorkflow(){
-  if(catalogGeneric(state.workflow)&&!isPlatformAdmin()){toast('通用模板为只读，请先「复制到本项目」再修改');throw new Error('generic LOOP is read-only')}
-  if(catalogForeign(state.workflow?.projectId)){toast('这是其他项目的共享 LOOP，请先复制到本项目再改');throw new Error('shared LOOP is read-only')}
-  if(state.workflow?.status==='archived'){const message=typeof flowReadOnlyReason==='function'?flowReadOnlyReason(state.workflow):'已归档的 LOOP 为只读';toast(message);throw new Error('archived LOOP is read-only')}
+  if(catalogGeneric(state.workflow)&&!isPlatformAdmin()){toast(flowReadOnlyReason());throw new Error('generic LOOP is read-only')}
+  if(catalogForeign(state.workflow?.projectId)){toast(flowReadOnlyReason());throw new Error('shared LOOP is read-only')}
+  if(state.workflow?.status==='archived'){toast(flowReadOnlyReason());throw new Error('archived LOOP is read-only')}
+  if(!issueProjectWritable(state.workflow?.projectId)){
+    const message=flowReadOnlyReason();
+    toast(message);
+    throw new Error(message);
+  }
   if(state.workflow?.preview?.enabled&&workflowPreviewExecutor(state.workflow)&&state.workflow.preview.model===''){
     const workflow=state.workflow;
     await loadExecutorModelCatalogs();
@@ -1520,7 +1538,7 @@ async function saveWorkflow(){
     }
   }
   const arranged=typeof arrangeBeforeCommit==='function'&&arrangeBeforeCommit();
-  try{const saved=await api('/api/workflows',{method:'PUT',body:JSON.stringify(state.workflow)});state.workflow=clone(saved);const i=state.data.workflows.findIndex(w=>w.id===saved.id);if(i>=0)state.data.workflows[i]=clone(saved);else state.data.workflows.unshift(clone(saved));markWorkflowClean();renderWorkflowMeta();renderSOPCatalog();renderCanvas();renderProperties();toast('LOOP 草稿已保存');return saved}catch(e){if(arranged&&typeof dirty==='function')dirty();if(e.message.includes('revision conflict')){if(state.workflow?.id)void syncWorkflowFromServer(state.workflow.id,{applyIfClean:false});toast('保存冲突：其他人已更新该 LOOP，请重新选择后合并')}else if(e.message!=='shared LOOP is read-only'&&e.message!=='generic LOOP is read-only'&&e.message!=='archived LOOP is read-only')toast(e.message);throw e}}
+  try{const saved=await api('/api/workflows',{method:'PUT',body:JSON.stringify(state.workflow)});state.workflow=clone(saved);const i=state.data.workflows.findIndex(w=>w.id===saved.id);if(i>=0)state.data.workflows[i]=clone(saved);else state.data.workflows.unshift(clone(saved));markWorkflowClean();renderWorkflowMeta();renderSOPCatalog();renderCanvas();renderProperties();toast('LOOP 草稿已保存');return saved}catch(e){if(arranged&&typeof dirty==='function')dirty();if(e.message.includes('revision conflict')){if(state.workflow?.id)void syncWorkflowFromServer(state.workflow.id,{applyIfClean:false});toast('保存冲突：其他人已更新该 LOOP，请重新选择后合并')}else toast(e.message);throw e}}
 function sopSandboxChoices(){
   return (state.data.sandboxes||[]).filter(s=>s.id&&catalogVisible(s.projectId,s.shared));
 }
@@ -1570,6 +1588,7 @@ function newWorkflow(){
   state.workflow={id:uid('sop'),name:'未命名 LOOP',version:1,revision:0,status:'draft',projectId:state.projectFilter||'',shared:false,owner:'',tags:[],description:'',sandboxProfileId:sandbox.id,nodes:[],edges:[]};state.selectedNode=null;rememberOpenWorkflow();renderAll();dirty();
 }
 function openSOPWizard(){
+  if(!issueProjectWritable(state.projectFilter))return toast(lfT('此项目仅可查看','Read-only access to this project'));
   const f=$('#sopCreateForm');f.reset();delete $('#sopCreateSandbox').dataset.source;
   const importFromChat=$('#sopImportFromChat');
   importFromChat.textContent=lfT('从对话导入 SOP','Import a SOP from a conversation');
@@ -1655,6 +1674,7 @@ async function cloneWorkflow(id){
   if(!src?.id)return toast('先选择一条 LOOP');
   const projectId=state.projectFilter;
   if(!projectId)return toast(lfT('请先在顶部选择目标项目','Select the destination project at the top of the page first'));
+  if(!issueProjectWritable(projectId))return toast(lfT('此项目仅可查看','Read-only access to this project'));
   const project=(state.data.projects||[]).find(item=>item.id===projectId);
   const destination=project?.name||projectId;
   const name=await afPrompt({
@@ -1688,9 +1708,7 @@ async function deleteWorkflow(id){
   }catch(e){toast(e.message||'删除失败')}}
 async function publishWorkflow(){
   if(workflowPublishing||!workflowNeedsPublish())return;
-  if(catalogGeneric(state.workflow)&&!isPlatformAdmin())return toast('通用模板为只读，请先「复制到本项目」再发布');
-  if(catalogForeign(state.workflow?.projectId))return toast('这是其他项目的共享 LOOP，请先复制到本项目再改');
-  if(state.workflow?.status==='archived')return toast(typeof flowReadOnlyReason==='function'?flowReadOnlyReason(state.workflow):'已归档的 LOOP 为只读');
+  if(flowReadOnly())return toast(flowReadOnlyReason());
   workflowPublishing=true;renderFlowHeader();
   let arranged=false;
   const id=state.workflow.id;
