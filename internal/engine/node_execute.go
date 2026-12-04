@@ -4,6 +4,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
 	"agentflow/internal/knowledge"
+	"agentflow/internal/locale"
 	"agentflow/internal/preview"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
@@ -407,11 +408,11 @@ func dockerImageBuildLabel(snap *domain.RunnerSandboxSpec) string {
 	return "沙箱镜像"
 }
 
-func dockerImageNeedsBuild(ctx context.Context, snap *domain.RunnerSandboxSpec) bool {
+func (e *Engine) dockerImageNeedsBuild(ctx context.Context, snap *domain.RunnerSandboxSpec) bool {
 	if snap == nil || snap.Dockerfile == nil || strings.TrimSpace(snap.Dockerfile.Content) == "" {
 		return true
 	}
-	return !runtime.DockerImageCached(ctx, *snap.Dockerfile)
+	return !e.sandboxes.DockerImageCached(ctx, *snap.Dockerfile)
 }
 
 func formatElapsedCN(d time.Duration) string {
@@ -431,7 +432,7 @@ func formatElapsedCN(d time.Duration) string {
 }
 
 func (e *Engine) bindDockerWorkspace(ctx context.Context, runID, nodeID string, snap *domain.RunnerSandboxSpec, sb *runEnvironment) error {
-	building := dockerImageNeedsBuild(ctx, snap)
+	building := e.dockerImageNeedsBuild(ctx, snap)
 	if building {
 		e.observe(runID, nodeID, domain.TelemetryEvent{
 			Category:   "sandbox",
@@ -627,7 +628,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		profile = current.WorkflowSnapshot.SandboxSnapshot.Profile
 	} else {
 		var found bool
-		profile, found = e.repo.Sandbox(wf.SandboxProfileID)
+		profile, found = e.repo.WorkflowSandbox(wf.SandboxProfileID)
 		if !found {
 			failNode(fmt.Errorf("sandbox profile %q not found", wf.SandboxProfileID), nodeRejects(node))
 			return
@@ -979,19 +980,20 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				}
 			}
 			duration := time.Since(started)
-			status, level := "成功", ""
+			lang := locale.Language(current.ExecutionContext.Language)
+			status, level := lang.Text("成功", "Succeeded"), ""
 			if runErr != nil {
-				status, level = "失败", "error"
+				status, level = lang.Text("失败", "Failed"), "error"
 			}
 			sink(domain.TelemetryEvent{
 				Category: "script", Name: "script.completed", Phase: "finish", Level: level,
-				Message:    fmt.Sprintf("%s 脚本执行%s · %d ms · 输出 %d bytes", scriptLanguageLabel(language), status, duration.Milliseconds(), len(rawOutput)),
+				Message:    fmt.Sprintf(lang.Text("%s 脚本执行%s · %d ms · 输出 %d bytes", "%s script: %s · %d ms · %d output bytes"), scriptLanguageLabel(language), status, duration.Milliseconds(), len(rawOutput)),
 				Attributes: map[string]any{"language": language, "status": status, "durationMs": duration.Milliseconds(), "outputBytes": len(rawOutput)},
 			})
 			// A failed script keeps an empty output so the run card shows the
 			// error instead of a "no stdout" summary as the script's last lines.
 			if runErr == nil && strings.TrimSpace(rawOutput) == "" {
-				rawOutput = fmt.Sprintf("# 脚本执行结果\n\n- 语言：%s\n- 状态：%s\n- 耗时：%d ms\n- 标准输出：无\n", scriptLanguageLabel(language), status, duration.Milliseconds())
+				rawOutput = fmt.Sprintf(lang.Text("# 脚本执行结果\n\n- 语言：%s\n- 状态：%s\n- 耗时：%d ms\n- 标准输出：无\n", "# Script result\n\n- Language: %s\n- Status: %s\n- Duration: %d ms\n- Standard output: None\n"), scriptLanguageLabel(language), status, duration.Milliseconds())
 			}
 			return rawOutput, runErr
 		}
@@ -1010,6 +1012,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			}
 		}
 		agent = applyReplayAgent(e.repo, agent, current)
+		if wf.Generic {
+			agent = agent.LocalizedTemplateRole(locale.Language(current.ExecutionContext.Language))
+		}
 		ex, errResolve := workflowNodeExecutor(e.repo, wf, node, agent)
 		if errResolve != nil {
 			err = errResolve
@@ -1141,7 +1146,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					warnMCPSkipped(warning)
 				}
 			}
-			options := runtime.InvocationOptions{RunID: runID, NodeID: node.ID, ResumeSessionID: resumeSessionID, Repositories: current.RepositoryContexts()}
+			options := runtime.InvocationOptions{Language: current.ExecutionContext.Language, LocalizeBuiltinAssets: wf.Generic, RunID: runID, NodeID: node.ID, ResumeSessionID: resumeSessionID, Repositories: current.RepositoryContexts()}
 			if ex.Kind == "codex" {
 				options.CodexContextWindow = runtime.CodexModelContextWindow(sb.credentialSnapshot().Codex.Models, ex.Model)
 			}

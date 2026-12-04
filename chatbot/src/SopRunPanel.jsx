@@ -482,7 +482,7 @@ export default function SopRunPanel({
             ariaLabel="选择会话关联运行"
             value={run.id}
             onChange={(e) => setRunId(e.target.value)}
-            options={runs.map((r) => ({ value: r.id, label: r.workflowSnapshot?.name || r.id }))}
+            options={runs.map((r) => ({ value: r.id, label: r.workflowSnapshot?.name || r.id, asTyped: true }))}
           />
         ) : null}
         {!nodeId ? (

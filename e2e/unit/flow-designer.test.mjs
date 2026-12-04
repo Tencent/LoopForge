@@ -9,7 +9,7 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const web = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'web', 'app');
-const files = ['flow-history.js', 'flow-viewport.js', 'flow-palette.js', 'flows.js'];
+const files = ['issue-model.js', 'flow-history.js', 'flow-viewport.js', 'flow-palette.js', 'flows.js'];
 
 const fakeEl = (extra = {}) => ({
   value: '', innerHTML: '', textContent: '', hidden: false, dataset: {},
@@ -47,8 +47,12 @@ function load({ workflows = [], projectId = 'p1', elements = {}, groups = [], ag
     catalogGeneric: wf => !!wf?.generic,
     catalogVisible: () => true,
     isPlatformAdmin: () => false,
+    projectMemberRole: role => String(role || 'member').trim().toLowerCase(),
     catalogWorkflows: () => workflows.filter(w => !w.generic),
     workflowAgents: () => agents,
+    normalizeRoleName: name => String(name || "").trim().toLowerCase(),
+    agentsNeedingOwnerLabel: () => new Set(),
+    agentReferenceWorkflows: () => new Map(),
     workflowAgent: id => agents.find(a => a.id === id) || null,
     workflowStages: wf => [wf.nodes],
     // Mirrors sops.js, which the LOOP switcher calls since #1320.
@@ -56,6 +60,8 @@ function load({ workflows = [], projectId = 'p1', elements = {}, groups = [], ag
     rememberOpenWorkflow: () => {},
     renderAll: () => {},
   };
+  ctx.window = ctx;
+  ctx.lfT = zh => zh;
   vm.createContext(ctx);
   for (const f of files) vm.runInContext(fs.readFileSync(path.join(web, f), 'utf8'), ctx, { filename: f });
   const run = code => vm.runInContext(code, ctx);
@@ -152,6 +158,25 @@ test('read-only workflows reject graph edits', () => {
   assert.equal(run("duplicateNode('a')"), null);
   assert.equal(wf.nodes.length, 3);
   assert.ok(toasts.some(t => t.includes('共享')));
+});
+
+test('a viewer of the current project can read a LOOP but cannot edit or save it', async () => {
+  const wf = { ...graph(), projectId: 'p1', revision: 1, version: 1, status: 'draft' };
+  const { ctx, run, toasts } = withWorkflow(wf);
+  ctx.state.authRequired = true;
+  ctx.state.currentUser = { id: 11 };
+  const member = { userId: 11, role: 'viewer' };
+  ctx.state.data.projects = [{ id: 'p1', ownerId: 10, members: [member] }];
+
+  assert.equal(run('flowReadOnly()'), true);
+  assert.equal(run('flowStatusPill(state.workflow).label'), '只读');
+  assert.equal(run("removeNode('a')"), false);
+  await assert.rejects(run('saveWorkflow()'), /此项目仅可查看/);
+  await run('publishWorkflow()');
+  assert.ok(toasts.includes('此项目仅可查看'));
+
+  member.role = 'member';
+  assert.equal(run('flowReadOnly()'), false);
 });
 
 test('flowHistory caps at 50, merges bursts by key and resets per workflow', () => {

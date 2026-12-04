@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
@@ -30,6 +31,8 @@ import (
 
 const workbenchAttachmentLimit = 10 << 20
 const workbenchAttachmentCount = 8
+
+var errWorkbenchReferenceUnavailable = errors.New("引用对象不存在或不属于当前项目")
 
 type workbenchAttachmentRecord struct {
 	domain.AssistantAttachment
@@ -61,13 +64,17 @@ func workbenchProjectAllowsUser(p domain.Project, userID int64, platformAdmin bo
 	return false
 }
 
-func (h *assistantHandlers) workbenchReference(ref domain.AssistantReference, project string) (domain.AssistantReference, string, error) {
+func (h *assistantHandlers) workbenchReference(ref domain.AssistantReference, project string, languages ...locale.Language) (domain.AssistantReference, string, error) {
+	lang := locale.Chinese
+	if len(languages) > 0 {
+		lang = languages[0]
+	}
 	allowed := func(id string, shared bool) bool { return project != "" && (id == project || shared) }
 	var data any
 	switch ref.Type {
 	case "issue":
-		v, ok := h.repo.Issue(ref.ID)
-		if !ok || v.ProjectID != project || project == "" {
+		v, ok := h.workbenchIssue(project, ref.ID)
+		if !ok {
 			break
 		}
 		ref.Name = v.Title
@@ -82,10 +89,10 @@ func (h *assistantHandlers) workbenchReference(ref domain.AssistantReference, pr
 			if wfID := strings.TrimSpace(v.WorkflowID); wfID != "" {
 				if wf, exists := h.repo.Workflow(wfID); exists && workflowVisibleToProject(wf, project) {
 					issueData["workflowId"] = wf.ID
-					issueData["workflowName"] = wf.Name
+					issueData["workflowName"] = wf.LocalizedTemplate(lang).Name
 				}
 			}
-			if bound := h.issueBoundSOPs(v); len(bound) > 0 {
+			if bound := h.issueBoundSOPs(v, lang); len(bound) > 0 {
 				issueData["boundSops"] = bound
 			}
 		}
@@ -95,6 +102,7 @@ func (h *assistantHandlers) workbenchReference(ref domain.AssistantReference, pr
 		if !ok || !(v.Generic && project != "" || allowed(v.ProjectID, v.Shared)) {
 			break
 		}
+		v = v.LocalizedTemplate(lang)
 		ref.Name = v.Name
 		roleKB := map[string]bool{}
 		for _, n := range v.Nodes {
@@ -135,7 +143,7 @@ func (h *assistantHandlers) workbenchReference(ref domain.AssistantReference, pr
 		if !ok || v.ExecutionContext.ProjectID != project || project == "" {
 			break
 		}
-		ref.Name = v.WorkflowSnapshot.Name + " · " + v.ID
+		ref.Name = v.WorkflowSnapshot.LocalizedTemplate(lang).Name + " · " + v.ID
 		nodes := []gin.H{}
 		for id, n := range v.Nodes {
 			if n == nil {
@@ -146,7 +154,7 @@ func (h *assistantHandlers) workbenchReference(ref domain.AssistantReference, pr
 		data = gin.H{"id": v.ID, "status": v.Status, "input": v.Input, "nodes": nodes, "pauseRequested": v.PauseRequested, "cancelRequested": v.CancelRequested}
 	}
 	if data == nil {
-		return ref, "", fmt.Errorf("引用对象不存在或不属于当前项目：%s/%s", ref.Type, ref.ID)
+		return ref, "", fmt.Errorf("%w：%s/%s", errWorkbenchReferenceUnavailable, ref.Type, ref.ID)
 	}
 	raw, _ := json.Marshal(data)
 	return ref, truncateRunes(string(raw), 18000), nil
@@ -200,7 +208,7 @@ func (h *assistantHandlers) accessibleWorkbenchReference(c *gin.Context, userID 
 			resolveProject = "shared"
 		}
 	}
-	canonical, data, err := h.workbenchReference(ref, resolveProject)
+	canonical, data, err := h.workbenchReference(ref, resolveProject, locale.Request(c.Request))
 	canonical.ProjectID, canonical.ProjectName = project, ""
 	if p, ok := h.repo.Project(project); ok {
 		canonical.ProjectName = p.Name
@@ -251,24 +259,23 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 	req.attachmentIDs = map[string]bool{}
 	req.attachmentOwners = map[string]int64{}
 	var context strings.Builder
-	if s, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); ok && s.IssueID != "" && req.RunID == "" {
-		if err := h.validateSessionIssue(c, req.ProjectID, s.IssueID, user.ID); err != nil {
-			return err
-		}
-		_, data, err := h.workbenchReference(domain.AssistantReference{Type: "issue", ID: s.IssueID}, req.ProjectID)
+	if s, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); ok && s.IssueID != "" && !s.Shared && req.RunID == "" {
+		_, data, err := h.workbenchReference(domain.AssistantReference{Type: "issue", ID: s.IssueID}, req.ProjectID, req.language)
 		if err != nil {
-			return fmt.Errorf("关联需求不可用，请更换或解除关联：%w", err)
+			req.issueUnavailable = true
+			context.WriteString(req.language.Text("原关联主需求当前不可用。可根据会话历史继续对话；用户要求操作原需求时，先说明其不可用，由用户指定有效目标。\n", "The linked primary requirement is unavailable. Continue using the conversation history. If the user requests work on that requirement, explain that it is unavailable and ask for a valid target.\n"))
+		} else {
+			context.WriteString(req.language.Text("当前会话关联的主需求（每轮从平台读取的最新数据）：", "Primary requirement linked to this conversation (fresh platform data): ") + data + req.language.Text("\n这是持续的需求上下文；其他 @需求只供本条消息参考。关联不会自动创建或派发运行，也不会改变会话可见范围。\n", "\nThis is ongoing context. Other mentioned requirements are references for the current message. Linking does not start or dispatch a run or change who can see the conversation.\n"))
 		}
-		context.WriteString("当前会话关联的主需求（每轮从平台读取的最新数据）：" + data + "\n这是持续的需求上下文；其他 @需求只供本条消息参考。关联不会自动创建或派发运行，也不会改变会话可见范围。\n")
 	}
-	context.WriteString("当前任务以 runId 为准；普通会话引用只提供上下文。@角色表示让该角色作为子 Agent 来做这件事。\n")
-	context.WriteString("交付链接只用真实可访问且已核对的地址。保留示例域名（如 git.example.com）只作示例说明，不作为结果或交付入口。执行机文件用 workbench_publish_artifact 发布后再指向对话产物；已授权工作区中可预览的页面可用浏览器里核实过的工作区地址。\n")
-	context.WriteString("会话范围：未绑定项目的个人会话只对本人可见。普通项目会话及已发送附件对有项目访问权的用户可见；不含个人知识库引用的普通项目会话，其他登录用户持链接也可只读查看。LOOP 运行会话另需运行项目的访问权。区分界面的可见范围和本轮获得的上下文，不要声称已读取未提供的其他会话。\n")
+	context.WriteString(req.language.Text("当前任务以 runId 为准；普通会话引用只提供上下文。@角色表示让该角色作为子 Agent 来做这件事。\n", "Use runId to identify the current task. Ordinary conversation references only provide context. A role mention means the user wants that role to work on the request as a subagent.\n"))
+	context.WriteString(req.language.Text("交付链接只用真实可访问且已核对的地址。保留示例域名（如 git.example.com）只作示例说明，不作为结果或交付入口。执行机文件用 workbench_publish_artifact 发布后再指向对话产物；已授权工作区中可预览的页面可用浏览器里核实过的工作区地址。\n", "Share only verified, accessible delivery links. Example hosts such as git.example.com are for illustrations. Publish files from the execution machine with workbench_publish_artifact before linking to them. For a page in an authorized workspace, use its verified browser URL.\n"))
+	context.WriteString(req.language.Text("会话范围：未绑定项目的个人会话只对本人可见。普通项目会话及已发送附件对有项目访问权的用户可见；不含个人知识库引用的普通项目会话，其他登录用户持链接也可只读查看。LOOP 运行会话另需运行项目的访问权。区分界面的可见范围和本轮获得的上下文，不要声称已读取未提供的其他会话。\n", "Unassigned personal conversations are private to their owner. Project members can see project conversations and their sent attachments. For project conversations without private knowledge references, other signed-in users with the link have read-only access. A LOOP run conversation requires access to the run's project. Distinguish who can view a conversation from the context you received. Do not claim to have read other conversations.\n"))
 	if branch, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); ok && branch.ParentSessionID != "" {
-		context.WriteString("这是编辑消息后的讨论分支。原会话后续执行过的文件修改和平台变更不会回退，可能已经存在；写入前先读取真实状态，避免重复导入、创建或派发。历史 inherited 草稿仅供参考，不可认为它们在当前分支重新执行。\n")
+		context.WriteString(req.language.Text("这是编辑消息后的讨论分支。原会话后续执行过的文件修改和平台变更不会回退，可能已经存在；写入前先读取真实状态，避免重复导入、创建或派发。历史 inherited 草稿仅供参考，不可认为它们在当前分支重新执行。\n", "The edited message created a conversation branch. Later changes from the original conversation may still exist. Read the actual state before writing to avoid duplicate imports, creation, or dispatch. Inherited drafts are historical references and did not run again in this branch.\n"))
 	}
 	if req.RunID != "" {
-		_, text, err := h.workbenchReference(domain.AssistantReference{Type: "run", ID: req.RunID}, req.ProjectID)
+		_, text, err := h.workbenchReference(domain.AssistantReference{Type: "run", ID: req.RunID}, req.ProjectID, req.language)
 		if err != nil {
 			return err
 		}
@@ -276,7 +283,7 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 		if !h.projectWriterAllowed(c, domain.RunProjectID(r, ""), user.ID) {
 			return fmt.Errorf("只读成员不能在任务会话中执行 Agent 或修改工作区")
 		}
-		context.WriteString("当前 LOOP 运行：" + text + "\nLOOP 推进沿用既有暂停、审批、拒绝和重试接口。工作区工具用于停止后的修改与验证。\n")
+		context.WriteString(req.language.Text("当前 LOOP 运行：", "Current LOOP run: ") + text + req.language.Text("\nLOOP 推进沿用既有暂停、审批、拒绝和重试接口。工作区工具用于停止后的修改与验证。\n", "\nUse the existing pause, approval, rejection, and retry APIs to advance the LOOP. Use workspace tools for changes and verification once it stops.\n"))
 	}
 	var mentioned []domain.AgentDefinition
 	var mentionedSkills []domain.SkillDefinition
@@ -333,7 +340,7 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 					return err
 				}
 				m.References[j] = canonical
-				context.WriteString("引用（数据）：" + text + "\n")
+				context.WriteString(req.language.Text("引用（数据）：", "Reference (data): ") + text + "\n")
 				continue
 			}
 			if req.RunID != "" {
@@ -344,10 +351,13 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 			}
 			canonical, text, err := h.accessibleWorkbenchReference(c, user.ID, ref, req.ProjectID)
 			if err != nil {
+				if ref.Type == "issue" && errors.Is(err, errWorkbenchReferenceUnavailable) {
+					return fmt.Errorf("本条消息中的需求引用已不可用。移除引用后可继续发送，也可以选择其他需求。")
+				}
 				return err
 			}
 			m.References[j] = canonical
-			context.WriteString("引用（数据）：" + text + "\n")
+			context.WriteString(req.language.Text("引用（数据）：", "Reference (data): ") + text + "\n")
 			if ref.Type == "agent" {
 				if role, ok := h.repo.Agent(ref.ID); ok {
 					addRole(role)
@@ -362,13 +372,13 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 			}
 			if ref.Type == "sop" {
 				if wf, ok := h.repo.Workflow(ref.ID); ok {
-					mentionedSOPs = append(mentionedSOPs, wf)
+					mentionedSOPs = append(mentionedSOPs, wf.LocalizedTemplate(req.language))
 				}
 			}
 			if ref.Type == "issue" && req.ProjectID != "" {
 				if issue, ok := h.repo.Issue(ref.ID); ok && issue.ProjectID == req.ProjectID && issue.WorkflowID != "" {
 					if wf, ok := h.repo.Workflow(issue.WorkflowID); ok && (wf.Generic || wf.ProjectID == req.ProjectID || wf.Shared) {
-						issueSOPs = append(issueSOPs, wf)
+						issueSOPs = append(issueSOPs, wf.LocalizedTemplate(req.language))
 					}
 				}
 			}
@@ -392,11 +402,11 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 	}
 	prefs := h.repo.AssistantPreferences(user.ID)
 	if len(req.roles) > 0 {
-		context.WriteString("本项目的角色已作为子 Agent 提供（Agent 工具的 subagent_type=role-<角色ID>），各自带着角色的 prompt、规则和技能。")
+		context.WriteString(req.language.Text("本项目的角色已作为子 Agent 提供（Agent 工具的 subagent_type=role-<角色ID>），各自带着角色的 prompt、规则和技能。", "This project's roles are available as subagents (Agent subagent_type=role-<role ID>). Each has its own prompt, rules, and skills. "))
 		if !prefs.ProactiveRoles {
-			context.WriteString("任务明显属于某个角色的职责、或需要它的规则和技能时，可以自行派给它；简单问题自己处理。")
+			context.WriteString(req.language.Text("任务明显属于某个角色的职责、或需要它的规则和技能时，可以自行派给它；简单问题自己处理。", "Delegate work that clearly fits a role or needs its rules and skills. Answer simple questions yourself. "))
 		}
-		context.WriteString("子 Agent 看不到本对话，派发的 prompt 要写清背景、要做什么、工作区里相关的仓库和文件路径。同一角色在本对话里已经派过（前几轮，或本轮早先 Agent 结果里的 Agent ID），默认传 resume=<agent ID> 复用那个子 Agent，让它带着之前的上下文继续；只有用户要求新开、新任务与它之前做的事无关、或要与它并行时才不传 resume。resume 失败时直接新开。\n")
+		context.WriteString(req.language.Text("子 Agent 看不到本对话，派发的 prompt 要写清背景、要做什么、工作区里相关的仓库和文件路径。同一角色在本对话里已经派过（前几轮，或本轮早先 Agent 结果里的 Agent ID），默认传 resume=<agent ID> 复用那个子 Agent，让它带着之前的上下文继续；只有用户要求新开、新任务与它之前做的事无关、或要与它并行时才不传 resume。resume 失败时直接新开。\n", "Subagents cannot see this conversation. Provide the background, task, and relevant workspace repositories and file paths in the task prompt. When a role already has a subagent in this conversation or turn, reuse it with resume=<agent ID>. Start a new agent for unrelated or parallel work or when the user requests it. If resume fails, start a new agent.\n"))
 	}
 	hasSOP := false
 	for _, wf := range h.repo.Workflows() {
@@ -406,7 +416,7 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 		}
 	}
 	context.WriteString(delegationContext(req, prefs, normalizeAssistantApprovalMode(req.ApprovalMode), hasSOP))
-	context.WriteString(assistantInstructionsContext(prefs))
+	context.WriteString(assistantInstructionsContext(prefs, req.language))
 	if len(req.roles) > 0 {
 		if stored, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); ok {
 			ids := roleAgentIDs(stored.Messages)
@@ -414,34 +424,34 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 			for _, role := range req.roles {
 				name := roleSubagentName(role.Role.ID)
 				if id := ids[name]; id != "" {
-					reuse.WriteString("「" + role.Role.Name + "」subagent_type=" + name + " → agent ID " + id + "；")
+					reuse.WriteString(req.language.Text("「", "\"") + role.Role.Name + req.language.Text("」subagent_type=", "\" subagent_type=") + name + " → agent ID " + id + req.language.Text("；", "; "))
 				}
 			}
 			if reuse.Len() > 0 {
-				context.WriteString("这些角色在本对话里已有子 Agent：" + reuse.String() + "再派给这些角色时按上面的规则默认传 resume 复用。\n")
+				context.WriteString(req.language.Text("这些角色在本对话里已有子 Agent：", "These roles already have subagents in this conversation: ") + reuse.String() + req.language.Text("再派给这些角色时按上面的规则默认传 resume 复用。\n", "Reuse them with resume when delegating to the same roles.\n"))
 			}
 		}
 	}
 	if len(mentioned) > 0 {
 		var dispatch strings.Builder
 		for _, role := range mentioned {
-			dispatch.WriteString("「" + role.Name + "」→ subagent_type=" + roleSubagentName(role.ID) + "；")
+			dispatch.WriteString(req.language.Text("「", "\"") + role.Name + req.language.Text("」→ subagent_type=", "\" → subagent_type=") + roleSubagentName(role.ID) + req.language.Text("；", "; "))
 		}
-		context.WriteString("用户本轮 @ 了角色：" + dispatch.String() + "用 Agent 工具把用户要做的事派发给对应子 Agent 执行，prompt 写清任务、仓库/工作区和期望产物；多个角色互不依赖时可并行派发。子 Agent 返回后，由你核对结果并向用户汇报。\n")
+		context.WriteString(req.language.Text("用户本轮 @ 了角色：", "The user mentioned these roles: ") + dispatch.String() + req.language.Text("用 Agent 工具把用户要做的事派发给对应子 Agent 执行，prompt 写清任务、仓库/工作区和期望产物；多个角色互不依赖时可并行派发。子 Agent 返回后，由你核对结果并向用户汇报。\n", "Use Agent to delegate to the matching subagents. State the task, repository or workspace, and deliverables. Independent roles can work in parallel. Verify their results and report back.\n"))
 	}
 	if len(mentionedSkills) > 0 {
 		var use strings.Builder
 		for _, skill := range mentionedSkills {
-			use.WriteString("「" + skill.Name + "」→ skill=" + runtime.SkillName(skill.ID) + "；")
+			use.WriteString(req.language.Text("「", "\"") + skill.Name + req.language.Text("」→ skill=", "\" → skill=") + runtime.SkillName(skill.ID) + req.language.Text("；", "; "))
 		}
-		context.WriteString("用户本轮 @ 了技能：" + use.String() + "用 Skill 工具按名称调用并照它的说明完成用户要做的事；如果把这件事派给子 Agent，在派发的 prompt 里写明要用这个技能。\n")
+		context.WriteString(req.language.Text("用户本轮 @ 了技能：", "The user mentioned these skills: ") + use.String() + req.language.Text("用 Skill 工具按名称调用并照它的说明完成用户要做的事；如果把这件事派给子 Agent，在派发的 prompt 里写明要用这个技能。\n", "Invoke Skill by name and follow its instructions. When delegating, name the skill in the subagent prompt.\n"))
 	}
 	if req.RunID == "" && len(mentionedSOPs) > 0 {
 		var sops strings.Builder
 		for _, wf := range mentionedSOPs {
-			sops.WriteString("「" + wf.Name + "」(id=" + wf.ID + ")；")
+			sops.WriteString(req.language.Text("「", "\"") + wf.Name + req.language.Text("」(id=", "\" (id=") + wf.ID + req.language.Text(")；", "); "))
 		}
-		context.WriteString("用户本轮 @ 了 SOP：" + sops.String() + "若用户要求执行或触发该 SOP，必须通过 runs_start（或对已有需求调用 issues_dispatch；非完全权限模式先用 workbench_tool_schema 查参数后放入 submit_assistant_reply 的 drafts）发起真实 SOP 运行，严禁在当前对话内直接代跑 SOP（门禁与产物契约仅在 SOP 运行时装配与强制校验）。若用户只是询问、修改该 SOP 定义，或希望结合该 SOP / 角色关联的知识库做内容概述、方案评估与判断，当前用户名下已匹配的个人知识库工具已自动挂载到本对话，可先调用知识库检索/读取工具查阅真实文档后再给出判断。\n")
+		context.WriteString(req.language.Text("用户本轮 @ 了 SOP：", "The user mentioned these LOOPs: ") + sops.String() + req.language.Text("若用户要求执行或触发该 SOP，必须通过 runs_start（或对已有需求调用 issues_dispatch；非完全权限模式先用 workbench_tool_schema 查参数后放入 submit_assistant_reply 的 drafts）发起真实 SOP 运行，严禁在当前对话内直接代跑 SOP（门禁与产物契约仅在 SOP 运行时装配与强制校验）。若用户只是询问、修改该 SOP 定义，或希望结合该 SOP / 角色关联的知识库做内容概述、方案评估与判断，当前用户名下已匹配的个人知识库工具已自动挂载到本对话，可先调用知识库检索/读取工具查阅真实文档后再给出判断。\n", "To execute the LOOP, start an actual run with runs_start or issues_dispatch for an existing requirement. In confirmation mode, read the schema with workbench_tool_schema and submit a draft via submit_assistant_reply. Only a platform run enforces gates and deliverable contracts. For questions about a definition or related knowledge, search and read the attached knowledge tools before answering.\n"))
 	}
 	if req.RunID == "" && len(issueSOPs) > 0 {
 		seenSOP := make(map[string]bool, len(mentionedSOPs)+len(issueSOPs))
@@ -454,14 +464,14 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 				continue
 			}
 			seenSOP[wf.ID] = true
-			sops.WriteString("「" + wf.Name + "」(id=" + wf.ID + ")；")
+			sops.WriteString(req.language.Text("「", "\"") + wf.Name + req.language.Text("」(id=", "\" (id=") + wf.ID + req.language.Text(")；", "); "))
 		}
 		if sops.Len() > 0 {
-			context.WriteString("用户本轮 @ 的需求已绑定 SOP：" + sops.String() + "若用户要求执行、派发或推进该需求，必须通过 issues_dispatch（非完全权限模式先用 workbench_tool_schema 查参数后放入 submit_assistant_reply 的 drafts）发起真实 SOP 运行，严禁在当前对话内直接代跑 SOP（门禁与产物契约仅在 SOP 运行时装配与强制校验）。若用户只是围绕该需求提问、讨论，或希望结合关联知识库做概述与判断，该 SOP 节点/角色关联的个人知识库工具已自动挂载到本对话，先调用知识库检索/读取工具查阅真实文档后再回答。\n")
+			context.WriteString(req.language.Text("用户本轮 @ 的需求已绑定 SOP：", "The mentioned requirements already have these LOOPs: ") + sops.String() + req.language.Text("若用户要求执行、派发或推进该需求，必须通过 issues_dispatch（非完全权限模式先用 workbench_tool_schema 查参数后放入 submit_assistant_reply 的 drafts）发起真实 SOP 运行，严禁在当前对话内直接代跑 SOP（门禁与产物契约仅在 SOP 运行时装配与强制校验）。", "To execute or advance the requirement, start a real run with issues_dispatch. In confirmation mode, read the schema and use submit_assistant_reply. Only the platform run enforces gates and deliverable contracts. ") + clarificationDispatchPrompt(req.language) + req.language.Text("若用户只是围绕该需求提问、讨论，或希望结合关联知识库做概述与判断，该 SOP 节点/角色关联的个人知识库工具已自动挂载到本对话，先调用知识库检索/读取工具查阅真实文档后再回答。\n", "To discuss the requirement or evaluate its linked knowledge, use the attached knowledge search and read tools first.\n"))
 		}
 	}
 	if req.RunID == "" {
-		context.WriteString("用户要求交付 SOP 时，先说明将交付可预览的文件还是平台 LOOP 草稿。明确要求存为 LOOP 草稿时，只使用用户指定的附件、已确认的对话内容或在已授权工作区中核实过的文件。保留步骤、人工门禁和交付产物，并核对项目、角色和依赖。文件不可读或有多份来源时先请用户提供或选择，不猜路径；按当前项目提交待确认的 workflows_save 草稿，不直接发布或运行。\n")
+		context.WriteString(req.language.Text("用户要求交付 SOP 时，先说明将交付可预览的文件还是平台 LOOP 草稿。明确要求存为 LOOP 草稿时，只使用用户指定的附件、已确认的对话内容或在已授权工作区中核实过的文件。保留步骤、人工门禁和交付产物，并核对项目、角色和依赖。文件不可读或有多份来源时先请用户提供或选择，不猜路径；按当前项目提交待确认的 workflows_save 草稿，不直接发布或运行。\n", "When delivering a SOP, clarify the intended deliverable format if needed: a previewable file or a LOOP draft. When asked for a LOOP draft, use only the user's specified attachments, confirmed conversation content, or a verified file in an authorized workspace. Preserve steps, human gates, and artifacts. Check the project, roles, and prerequisites. Ask for the file or choice when there is no accessible source or several candidates. Submit a confirmation-required workflows_save draft for the current project.\n"))
 		if note := h.linkMentionedIssue(req, user); note != "" {
 			context.WriteString(note + "\n")
 		}
@@ -470,8 +480,8 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 		}
 	}
 	if req.RunID != "" {
-		context.WriteString("你是 Main Bot。先核对当前任务运行状态；LOOP 执行中只读查看，停止后才能接管工作区。需要编程时先调用 workbench_workspace_open；handoff=true 时只回复一句「好的。」并结束本阶段，不向用户解释交接等内部机制，让平台自动续接 CLI，handoff=false 时先用 runs_pause 或 runs_cancel 停下 LOOP，之后使用原生文件、补丁和命令工具修改并验证。工作区不可用时如实说明，不要假装修改成功。\n")
-		context.WriteString("当前任务有一个真实 Chromium（Agent 浏览器），用户在任务面板实时看到并可接管，阶段 Agent 也用同一个浏览器：workbench_browser_navigate 打开网页，workbench_browser_snapshot 读取页面文本和带 ref 的可交互元素，workbench_browser_click/type/press 操作，workbench_browser_screenshot 查看画面，workbench_browser_tabs 管理标签页。用户让你打开或操作网页时直接使用它们，不要声称没有浏览器，也不要用 curl 抓取代替；页面被用户改动时以最新快照为准。\n")
+		context.WriteString(req.language.Text("你是 Main Bot。先核对当前任务运行状态；LOOP 执行中只读查看，停止后才能接管工作区。需要编程时先调用 workbench_workspace_open；handoff=true 时只回复一句「好的。」并结束本阶段，不向用户解释交接等内部机制，让平台自动续接 CLI，handoff=false 时先用 runs_pause 或 runs_cancel 停下 LOOP，之后使用原生文件、补丁和命令工具修改并验证。工作区不可用时如实说明，不要假装修改成功。\n", "Read the run status first. An active LOOP is read-only. For coding, call workbench_workspace_open. If handoff=true, reply only “Okay.” and stop this phase so the platform can resume it. If handoff=false, pause or cancel the run before using native tools to change and verify files. Report when the workspace is unavailable.\n"))
+		context.WriteString(req.language.Text("当前任务有一个真实 Chromium（Agent 浏览器），用户在任务面板实时看到并可接管，阶段 Agent 也用同一个浏览器：workbench_browser_navigate 打开网页，workbench_browser_snapshot 读取页面文本和带 ref 的可交互元素，workbench_browser_click/type/press 操作，workbench_browser_screenshot 查看画面，workbench_browser_tabs 管理标签页。用户让你打开或操作网页时直接使用它们，不要声称没有浏览器，也不要用 curl 抓取代替；页面被用户改动时以最新快照为准。\n", "This run shares a live Chromium browser with the user and node agents. Use workbench_browser_navigate, workbench_browser_snapshot, workbench_browser_click/type/press, workbench_browser_screenshot, and workbench_browser_tabs. Use the browser for page requests and take a new snapshot after the user changes the page.\n"))
 	}
 	req.contextText = beijingTimestamps(context.String())
 	return nil
@@ -1582,7 +1592,11 @@ func workflowVisibleToProject(wf domain.WorkflowDefinition, project string) bool
 	return project != "" && (wf.Generic || wf.ProjectID == project || wf.Shared)
 }
 
-func (h *assistantHandlers) issueBoundSOPs(issue domain.Issue) []gin.H {
+func (h *assistantHandlers) issueBoundSOPs(issue domain.Issue, languages ...locale.Language) []gin.H {
+	lang := locale.Chinese
+	if len(languages) > 0 {
+		lang = languages[0]
+	}
 	if issue.WithoutSOP() {
 		return nil
 	}
@@ -1598,14 +1612,14 @@ func (h *assistantHandlers) issueBoundSOPs(issue domain.Issue) []gin.H {
 		}
 		item := gin.H{"workflowId": b.WorkflowID}
 		if ok && strings.TrimSpace(wf.Name) != "" {
-			item["name"] = strings.TrimSpace(wf.Name)
+			item["name"] = strings.TrimSpace(wf.LocalizedTemplate(lang).Name)
 		}
 		out = append(out, item)
 	}
 	return out
 }
 
-func (h *assistantHandlers) issueBoundSOPLabels(issue domain.Issue) []string {
+func (h *assistantHandlers) issueBoundSOPLabels(issue domain.Issue, lang locale.Language) []string {
 	if issue.WithoutSOP() {
 		return nil
 	}
@@ -1620,7 +1634,7 @@ func (h *assistantHandlers) issueBoundSOPLabels(issue domain.Issue) []string {
 			continue
 		}
 		if ok && strings.TrimSpace(wf.Name) != "" {
-			out = append(out, fmt.Sprintf("%s（%s）", strings.TrimSpace(wf.Name), b.WorkflowID))
+			out = append(out, fmt.Sprintf(lang.Text("%s（%s）", "%s (%s)"), strings.TrimSpace(wf.LocalizedTemplate(lang).Name), b.WorkflowID))
 		} else {
 			out = append(out, b.WorkflowID)
 		}
@@ -1642,51 +1656,60 @@ func (h *assistantHandlers) workspaceTurnContext(req *assistantRequest, user dom
 		current, bound := h.repo.RunState(session.WorkspaceRunID)
 		bound = bound && conversationMayBind(session, current, req.ProjectID)
 		if bound {
-			fmt.Fprintf(&b, "本对话当前绑定的工作区：%s。", describeConversationWorkspace(current))
+			fmt.Fprintf(&b, req.language.Text("本对话当前绑定的工作区：%s。", "Workspace bound to this conversation: %s. "), describeConversationWorkspace(current, req.language))
 			if !current.IsWorkspace() {
-				b.WriteString(borrowedSOPNotice(current))
+				b.WriteString(borrowedSOPNotice(current, req.language))
 			} else if req.ProjectID != "" {
-				b.WriteString("从这里派发 LOOP 会复用该工作区。如果本轮仍在使用它，派发后先结束回复，LOOP 会在工作区释放后开始。")
+				b.WriteString(req.language.Text("从这里派发 LOOP 会复用该工作区。如果本轮仍在使用它，派发后先结束回复，LOOP 会在工作区释放后开始。", "Dispatching a LOOP here reuses this workspace. If the current turn still uses it, finish the turn after dispatch so the LOOP can start when it is released."))
 			}
 			b.WriteString("\n")
 		}
 		others := []string{}
 		for _, id := range ownWorkspaceRunIDs(session) {
 			if run, ok := h.repo.RunState(id); ok && id != session.WorkspaceRunID && run.IsWorkspace() && conversationMayBind(session, run, req.ProjectID) {
-				others = append(others, "- "+describeConversationWorkspace(run))
+				others = append(others, "- "+describeConversationWorkspace(run, req.language))
 			}
 		}
 		if len(others) > 0 {
-			b.WriteString("本对话之前在其他运行环境开过的工作区（传它的 sandboxProfileId 或 workspaceRunId 切回，文件和已克隆的仓库都在）：\n" + strings.Join(others, "\n") + "\n")
+			b.WriteString(req.language.Text("本对话之前在其他运行环境开过的工作区（传它的 sandboxProfileId 或 workspaceRunId 切回，文件和已克隆的仓库都在）：\n", "Other workspaces from this conversation (pass sandboxProfileId or workspaceRunId to resume with the same files and clones):\n") + strings.Join(others, "\n") + "\n")
 		}
 	}
 	issues := []string{}
 	for _, issue := range turnIssues(h.deps, req.ProjectID, session.IssueID, lastMessageReferences(req.Messages)) {
-		line := fmt.Sprintf("- 需求 %s「%s」", issue.ID, truncateRunes(issue.Title, 60))
+		line := fmt.Sprintf(req.language.Text("- 需求 %s「%s」", "- Requirement %s: %q"), issue.ID, truncateRunes(issue.Title, 60))
 		if run, ok := issueSOPRun(h.deps, req.ProjectID, issue.ID); ok {
-			line += fmt.Sprintf("：跑过 LOOP，最近一次运行 %s（%s）", run.ID, run.Status)
+			line += fmt.Sprintf(req.language.Text("：跑过 LOOP，最近一次运行 %s（%s）", ". Latest LOOP run %s (%s)"), run.ID, run.Status)
 			if branches := sopWorkBranches(run); branches != "" {
-				line += "，工作分支 " + branches
+				line += req.language.Text("，工作分支 ", ", work branches ") + branches
 			}
 		} else {
-			line += "：没跑过 LOOP"
+			line += req.language.Text("：没跑过 LOOP", ". No prior LOOP run")
 		}
 		if issue.WithoutSOP() {
-			line += "；交付方式：不使用 LOOP（在对话里澄清并直接改代码）"
-		} else if labels := h.issueBoundSOPLabels(issue); len(labels) > 0 {
-			line += "；已绑定 LOOP：" + strings.Join(labels, " → ")
+			line += req.language.Text("；交付方式：不使用 LOOP（在对话里澄清并直接改代码）", "; delivery method: implement directly in the conversation workspace")
+		} else if labels := h.issueBoundSOPLabels(issue, req.language); len(labels) > 0 {
+			line += req.language.Text("；已绑定 LOOP：", "; bound LOOPs: ") + strings.Join(labels, " → ")
 		}
 		issues = append(issues, line)
 	}
 	if len(issues) > 0 {
-		b.WriteString("本条消息 @ 的需求和本会话关联的主需求：\n" + strings.Join(issues, "\n") + "\n")
-		b.WriteString("如果需求已绑定 LOOP，说明用户已选定按该 LOOP 交付，不要再反问用户「直接改代码还是走 LOOP」或要求重新选择交付方式；用户只 @ 需求或要求澄清/分析需求时，直接结合需求描述（需要核对代码现状时可先打开工作区查看）指出模糊点、边界条件或验收标准来澄清，若需求已足够清晰则直接给出评估，并说明可先更新需求（issues_save）或准备就绪后按已绑定的 LOOP 派发（issues_dispatch）。如果需求标记为不使用 LOOP，默认围绕澄清和在对话工作区直接实现协作，不要主动建议改走 LOOP。\n")
+		b.WriteString(req.language.Text("本条消息 @ 的需求和本会话关联的主需求：\n", "Requirements mentioned in this turn and the primary linked requirement:\n") + strings.Join(issues, "\n") + "\n")
+		b.WriteString(req.language.Text("如果需求已绑定 LOOP，说明用户已选定按该 LOOP 交付，不要再反问用户「直接改代码还是走 LOOP」或要求重新选择交付方式；用户只 @ 需求或要求澄清/分析需求时，直接结合需求描述（需要核对代码现状时可先打开工作区查看）指出模糊点、边界条件或验收标准来澄清，若需求已足够清晰则直接给出评估，并说明可先更新需求（issues_save）或准备就绪后按已绑定的 LOOP 派发（issues_dispatch）。", "A bound LOOP is the selected delivery method. For questions or clarification, read the requirement and use the workspace to check code when needed. Clarify ambiguity, boundaries, and acceptance criteria, or give an assessment if the requirement is clear. After clarification, offer to update the requirement (issues_save) or dispatch the bound LOOP (issues_dispatch) when ready. ") + clarificationDispatchPrompt(req.language) + req.language.Text("如果需求标记为不使用 LOOP，默认围绕澄清和在对话工作区直接实现协作，不要主动建议改走 LOOP。\n", "For a requirement set to direct delivery, focus on clarification and implementation in the conversation workspace.\n"))
 	}
 	if b.Len() == 0 {
 		return ""
 	}
-	b.WriteString("按用户这条消息实际要处理的事决定（@ 只是线索）：只在要看或改代码、跑命令时才进入工作区；工作区按运行环境区分，当前环境合适就直接用，需要别的语言或工具链再传 sandboxProfileId 切换。创建文件和运行命令可直接在工作区完成。需要已有仓库时在工作区内自行 git clone 和切换分支。要直接恢复并接着某次 LOOP 运行的现场继续干活（保留未推送修改和产物，或改完后回 LOOP 重跑测试节点/继续执行），打开工作区时传入该 LOOP 的 workspaceRunId（与当前对话在同一执行机器时直接复用原工作区，已回收时自动恢复快照；不在同一执行机器时如实告知用户需要在哪台执行机器下新建对话）。")
+	b.WriteString(req.language.Text("按用户这条消息实际要处理的事决定（@ 只是线索）：只在要看或改代码、跑命令时才进入工作区；工作区按运行环境区分，当前环境合适就直接用，需要别的语言或工具链再传 sandboxProfileId 切换。创建文件和运行命令可直接在工作区完成。需要已有仓库时在工作区内自行 git clone 和切换分支。要直接恢复并接着某次 LOOP 运行的现场继续干活（保留未推送修改和产物，或改完后回 LOOP 重跑测试节点/继续执行），打开工作区时传入该 LOOP 的 workspaceRunId（与当前对话在同一执行机器时直接复用原工作区，已回收时自动恢复快照；不在同一执行机器时如实告知用户需要在哪台执行机器下新建对话）。", "Follow the current request. Mentions supply context. Open the workspace when you need to read or edit code or run commands. Keep a suitable current environment or pass sandboxProfileId if a different toolchain is needed. Create files and run commands in the workspace. Clone and check out existing repositories there as needed. To continue an existing LOOP with its unpushed work and artifacts, open workspaceRunId on the same execution machine. A reclaimed workspace is restored from its snapshot. If the execution machine differs, tell the user where to start the conversation."))
 	return b.String()
+}
+
+// dispatchClarificationGuide tells Main Bot that issues_dispatch freezes only
+// what the issue stores, so answers given in the conversation must travel in
+// body.clarification.
+const dispatchClarificationGuide = "issues_dispatch 只冻结需求标题、描述和需求上已保存的澄清结论，不会带上本对话的内容；在本对话里和用户澄清过问题时，派发必须把确认的结论和用户的逐条答复写进 body.clarification（问题与答复成对写，原样保留用户给的数值、范围和取舍），没有写入就不要对用户说澄清结果已下发或已在输入中。"
+
+func clarificationDispatchPrompt(lang locale.Language) string {
+	return lang.Text(dispatchClarificationGuide, "issues_dispatch stores the requirement title, description, and saved clarification. It does not copy this conversation. When dispatching after clarification here, include the confirmed conclusions and the user's question/answer pairs in body.clarification. Preserve their exact numbers, scope, and decisions. Only say the clarification was included after verifying it. ")
 }
 
 // sopWorkBranches lists the work branches a LOOP run pushed, as repo:branch.
@@ -1700,13 +1723,13 @@ func sopWorkBranches(run domain.Run) string {
 	return strings.Join(out, "、")
 }
 
-func describeConversationWorkspace(run domain.Run) string {
+func describeConversationWorkspace(run domain.Run, lang locale.Language) string {
 	if !run.IsWorkspace() {
-		return fmt.Sprintf("需求 %s 的 LOOP 运行 %s（%s）", run.ExecutionContext.IssueID, run.ID, run.Status)
+		return fmt.Sprintf(lang.Text("需求 %s 的 LOOP 运行 %s（%s）", "Requirement %s, LOOP run %s (%s)"), run.ExecutionContext.IssueID, run.ID, run.Status)
 	}
-	state := "在线"
+	state := lang.Text("在线", "online")
 	if !run.WorkspaceCleanedAt.IsZero() {
-		state = "已回收，切回时恢复快照"
+		state = lang.Text("已回收，切回时恢复快照", "reclaimed; restore its snapshot on resume")
 	}
 	extra := ""
 	if repos := run.RepositoryContexts(); len(repos) > 0 {
@@ -1714,9 +1737,9 @@ func describeConversationWorkspace(run domain.Run) string {
 		for _, rc := range repos {
 			names = append(names, rc.Name)
 		}
-		extra = "，预检出仓库 " + strings.Join(names, "、")
+		extra = lang.Text("，预检出仓库 ", ", checked-out repositories ") + strings.Join(names, "、")
 	}
-	return fmt.Sprintf("对话工作区 %s（运行环境 %s%s，%s）", run.ID, run.WorkflowSnapshot.SandboxProfileID, extra, state)
+	return fmt.Sprintf(lang.Text("对话工作区 %s（运行环境 %s%s，%s）", "Conversation workspace %s (environment %s%s, %s)"), run.ID, run.WorkflowSnapshot.SandboxProfileID, extra, state)
 }
 
 // linkMentionedIssue links an ordinary project conversation without a
@@ -1755,5 +1778,5 @@ func (h *assistantHandlers) linkMentionedIssue(req *assistantRequest, user domai
 		return ""
 	}
 	req.linkedIssueID = issueID
-	return "需求 " + issueID + " 已设为本会话的关联主需求。"
+	return req.language.Text("需求 "+issueID+" 已设为本会话的关联主需求。", "The primary requirement for this conversation is now "+issueID+".")
 }
