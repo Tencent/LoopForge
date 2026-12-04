@@ -397,3 +397,83 @@ test('new bot form picks an executor and model and submits the concrete model', 
   const post = app.router.calls.find(c => c.method === 'POST' && c.path === '/api/notification-bots');
   assert.equal(post.body.model, 'codex:gpt-x');
 });
+
+test('feishu bot editor renders the permission checklist with copy and console link', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  await settle();
+  app.evaluate(`
+    botUI.projectId=state.projectFilter;botUI.loading=false;
+    const bot={id:'saved-feishu',projectId:state.projectFilter,name:'Feishu Bot',channel:'feishu',botId:'cli_123',enabled:true};
+    botUI.items=[bot];botOpenEditor(bot);renderBots();
+  `);
+  await settle();
+  const perms = app.document.querySelector('[data-bot-perms]');
+  assert.ok(perms, 'checklist renders for feishu bots');
+  const codes = [...perms.querySelectorAll('.bot-perm-row code')].map(el => el.textContent);
+  assert.deepEqual(codes, [
+    'im:message.p2p_msg:readonly',
+    'im:message:send_as_bot',
+    'im:message.group_at_msg:readonly',
+    'tenant:tenant:readonly',
+    'wiki:node:read',
+    'docx:document:readonly',
+  ]);
+  const rows = [...perms.querySelectorAll('.bot-perm-row')];
+  const required = rows.slice(0, 2).map(r => r.querySelector('input'));
+  for (const box of required) {
+    assert.equal(box.checked, true, 'required scopes are pre-ticked');
+    assert.equal(box.disabled, true, 'required scopes cannot be unticked');
+  }
+  const groupAt = rows[2].querySelector('input');
+  assert.equal(groupAt.checked, true, 'group-chat scope defaults to ticked');
+  const optional = rows.slice(3).map(r => r.querySelector('input'));
+  for (const box of optional) {
+    assert.equal(box.checked, false, 'optional scopes default to unticked');
+    assert.equal(box.disabled, false);
+  }
+  // The card guides credentials: it sits before the form, not after it.
+  assert.equal(perms.nextElementSibling.id, 'botForm');
+  // Selection drives what gets copied.
+  const scopeCodes = () => app.document.querySelectorAll('[data-feishu-scope]:checked').length;
+  assert.equal(scopeCodes(), 3, 'required + group-chat scopes pre-ticked by default');
+  optional[0].checked = true;
+  assert.equal(scopeCodes(), 4, 'ticking an optional scope adds it to the selection');
+  optional[1].checked = true;
+  optional[1].checked = false;
+  assert.equal(scopeCodes(), 4, 'unticking removes it from the selection');
+  const link = perms.querySelector('[data-bot-open-auth]');
+  const expectedDefault = `https://open.feishu.cn/app/cli_123/auth?q=${encodeURIComponent('im:message.p2p_msg:readonly,im:message:send_as_bot,im:message.group_at_msg:readonly')}&op_from=loopforge&token_type=tenant`;
+  assert.equal(link.getAttribute('href'), expectedDefault, 'deep link pre-ticks the default scope selection');
+  assert.ok(expectedDefault.includes('op_from=loopforge&token_type=tenant'));
+  assert.equal(link.getAttribute('target'), '_blank');
+  assert.equal(link.getAttribute('rel'), 'noopener');
+  // The console link follows the App ID field and the current tick selection.
+  const idInput = app.document.querySelector('#botForm [name=botId]');
+  idInput.value = 'cli_ab-cd_99';
+  idInput.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  await settle();
+  assert.ok(link.getAttribute('href').startsWith('https://open.feishu.cn/app/cli_ab-cd_99/auth?'));
+  optional[2].checked = true;
+  optional[2].dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  await settle();
+  assert.ok(link.getAttribute('href').includes(encodeURIComponent('docx:document:readonly')), 'ticking an optional scope adds it to the deep link');
+  groupAt.checked = false;
+  groupAt.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  await settle();
+  assert.ok(!link.getAttribute('href').includes(encodeURIComponent('im:message.group_at_msg:readonly')), 'unticking removes the scope from the deep link');
+  assert.equal(perms.querySelector('[data-bot-copy-perms]').textContent.trim(), '复制已选权限码');
+});
+
+test('wecom bot editor does not render the feishu permission checklist', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  await settle();
+  app.evaluate(`
+    botUI.projectId=state.projectFilter;botUI.loading=false;
+    const bot={id:'saved-wecom',projectId:state.projectFilter,name:'WeCom Bot',channel:'wecom',botId:'wx-9',enabled:true};
+    botUI.items=[bot];botOpenEditor(bot);renderBots();
+  `);
+  await settle();
+  assert.equal(app.document.querySelector('[data-bot-perms]'), null);
+});
