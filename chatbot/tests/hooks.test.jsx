@@ -1869,8 +1869,11 @@ describe("conversation hooks", () => {
     const real = { user: { id: 99 }, ready: true, activeId: null, sessions: [], model: "", models: [], setModel };
     const { result } = renderHook(() => useLocalConversations(real));
     await act(async () => {});
-    expect(result.current.setModel("opencode:glm-5.3-flash")).toBe(true);
+    expect(result.current.setModel("opencode:glm-5.3-flash", "备份 Key")).toBe(true);
     expect(result.current.setModel("opencode:-bad")).toBe(false);
+    // The chosen connection belongs to the choice; dropping it here would run
+    // the turn on whichever connection happens to be the default.
+    expect(setModel).toHaveBeenNthCalledWith(1, "opencode:glm-5.3-flash", "备份 Key");
     expect(setModel).toHaveBeenCalledTimes(2);
   });
 
