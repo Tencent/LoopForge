@@ -25,7 +25,7 @@ async function startRun(){
     showRunDetail(run.id);
     toast(run.status==='queued'?'已进入项目排队，获得名额后自动启动':'流水线已开始，实时事件流已连接');
   }catch(e){
-    toast(e.message);
+    toast(e.message,'info',2600,{apiError:true});
   }finally{
     button.removeAttribute('aria-busy');
     button.textContent='开始运行';
@@ -1577,7 +1577,7 @@ function workspacePaneHTML(run){
   const ws=state.runWorkspace?.runId===run.id?state.runWorkspace:null;
   if(ws?.restoring)return `<div class="workspace-loading" role="status"><span class="workspace-spinner" aria-hidden="true"></span><b>${lfT('正在恢复工作区…','Restoring workspace…')}</b></div>`;
   if(!ws||(ws.loading&&!ws.info)||ws.cleaned!==runWorkspaceWasCleaned(run))return '<div class="workspace-loading"><span class="workspace-spinner"></span><b>正在读取工作区</b><p>确认工作区是否仍可浏览…</p></div>';
-  if(ws.error)return `<div class="workspace-unavailable"><span>!</span><b>工作区加载失败</b><p>${escapeHTML(ws.error)}</p><button class="button ghost small" data-workspace-refresh>重试</button></div>`;
+  if(ws.error)return `<div class="workspace-unavailable"><span>!</span><b>工作区加载失败</b><p data-i18n-skip>${escapeHTML(window.lfServerErrorText?.(ws.error)??ws.error)}</p><button class="button ghost small" data-workspace-refresh>重试</button></div>`;
   if(!ws.info?.available||ws.restoreError)return workspaceUnavailableHTML(ws.info?.reason,ws.restoreError||ws.info?.restore?.error,workspaceCanRestore(run,ws));
   const maximized=!!ws.maximized;
   return `<section class="run-workspace vscode-embed${maximized?' maximized':''}"><iframe data-vscode-frame data-run-id="${escapeHTML(run.id)}" aria-label="VS Code" src="${escapeHTML(vscodeWorkbenchURL(run.id,{embed:true}))}" allow="clipboard-read; clipboard-write"></iframe></section>`;

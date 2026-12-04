@@ -185,14 +185,20 @@ function bindPickerFilters(root){(root||document).querySelectorAll('[data-picker
 function executorOptions(selected){
   const executors=state.data.executors||[];
   const items=executors.filter(executor=>executorConfigured(executor.id));
-  const inheritedLabel=selected||items.length?'跟随责任人默认执行器':
-    executorModelCatalogRequest?'检查配置中…':'无可用执行器';
-  const inherited=`<option value="" ${selected?'':'selected'}>${inheritedLabel}</option>`;
+  const inheritedLabel=selected||items.length
+    ?agentTr('跟随责任人默认执行器','Follow the assignee’s default executor','Dùng trình thực thi mặc định của người phụ trách')
+    :executorModelCatalogRequest
+      ?agentTr('检查配置中…','Checking configuration…','Đang kiểm tra cấu hình…')
+      :agentTr('无可用执行器','No available executor','Không có trình thực thi khả dụng');
+  const inherited=`<option value="" ${selected?'':'selected'}>${escapeHTML(inheritedLabel)}</option>`;
   const saved=executors.find(executor=>executor.id===selected);
-  const savedName=saved?saved.name||selected:`历史执行器 ${selected}`;
+  const savedName=saved?saved.name||selected:agentTr(`历史执行器 ${selected}`,`Historical executor ${selected}`,`Trình thực thi cũ ${selected}`);
+  const unavailableLabel=executorModelCatalogRequest
+    ?agentTr(`${savedName}（检查配置中）`,`${savedName} (checking configuration)`,`${savedName} (đang kiểm tra cấu hình)`)
+    :agentTr(`${savedName}（未配置）`,`${savedName} (not configured)`,`${savedName} (chưa cấu hình)`);
   const unavailable=selected&&!items.some(executor=>executor.id===selected)
-    ?`<option value="${escapeHTML(selected)}" selected disabled>${escapeHTML(savedName)}（${executorModelCatalogRequest?'检查配置中':'未配置'}）</option>`:'';
-  return inherited+unavailable+items.map(executor=>`<option value="${escapeHTML(executor.id)}" ${executor.id===selected?'selected':''}>${escapeHTML(executor.name||executor.id)}</option>`).join('');
+    ?`<option value="${escapeHTML(selected)}" selected disabled data-i18n-skip>${escapeHTML(unavailableLabel)}</option>`:'';
+  return inherited+unavailable+items.map(executor=>`<option value="${escapeHTML(executor.id)}" ${executor.id===selected?'selected':''} data-i18n-skip>${escapeHTML(executor.name||executor.id)}</option>`).join('');
 }
 function paintExecutorSelect(select,selected,readOnly=false){
   select.innerHTML=executorOptions(selected);
@@ -202,7 +208,9 @@ function paintExecutorSelect(select,selected,readOnly=false){
   const status=document.getElementById(select.getAttribute('aria-describedby'));
   if(status){
     status.hidden=loading||hasConfigured;
-    status.textContent=selected?'无可用执行器':'运行时跟随责任人默认执行器';
+    status.textContent=selected
+      ?agentTr('无可用执行器','No available executor','Không có trình thực thi khả dụng')
+      :agentTr('运行时跟随责任人默认执行器','Uses the assignee’s default executor at runtime','Dùng trình thực thi mặc định của người phụ trách khi chạy');
   }
 }
 function storedAgentExecutorId(agent){

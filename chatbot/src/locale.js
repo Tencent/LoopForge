@@ -66,6 +66,13 @@ export function chatDateTime(value) {
 
 // Exact platform-owned generation/diagnostic copy; raw exports and arbitrary CLI output stay unchanged.
 const generationDiagnosticLabels = {
+  "会话执行记录已更新，请重新打开后发送": ["Bản ghi thực thi của cuộc trò chuyện đã thay đổi. Hãy mở lại cuộc trò chuyện rồi gửi.", "The conversation execution record has changed. Reopen the conversation before sending."],
+  "共享会话已更新，请重新打开后发送": ["Cuộc trò chuyện được chia sẻ đã thay đổi. Hãy mở lại rồi gửi.", "The shared conversation has changed. Reopen it before sending."],
+  "此会话正在后台生成": ["Cuộc trò chuyện này đang tạo phản hồi ở chế độ nền.", "This conversation is generating a response in the background."],
+  "会话项目与凭据项目不一致": ["Dự án của cuộc trò chuyện không khớp với dự án của thông tin xác thực.", "The conversation project does not match the credentials project."],
+  "共享会话不可用，请重新打开": ["Cuộc trò chuyện được chia sẻ không khả dụng. Hãy mở lại.", "The shared conversation is unavailable. Reopen it."],
+  "本轮未提交回复，请再试一次": ["Lượt này chưa gửi phản hồi. Vui lòng thử lại.", "No response was submitted for this turn. Please try again."],
+  "保存对话失败，请重试": ["Không thể lưu cuộc trò chuyện. Vui lòng thử lại.", "Could not save the conversation. Please try again."],
   "已有对话正在生成，请稍后重试": ["Cuộc trò chuyện đang tạo phản hồi. Vui lòng thử lại sau.", "A conversation is already generating a response. Please try again later."],
   "执行机器未安装当前对话所选的 CLI": ["Máy thực thi chưa cài đặt CLI được chọn cho cuộc trò chuyện này.", "The execution machine does not have the CLI selected for this conversation installed."],
   "请在执行机器上安装该 CLI 并重启 Runner，或切换到这台机器已安装的执行器，或改用其他执行机器。": ["Cài đặt CLI trên máy thực thi rồi khởi động lại Runner, hoặc chọn trình thực thi đã cài đặt trên máy đó hay chuyển sang máy khác.", "Install the CLI on the execution machine and restart Runner, select an executor already installed there, or use another execution machine."],

@@ -360,7 +360,10 @@ async function renderWorkflowStartPreflight(host,workflow,options={}){
     options.onResult?.(!check.blocker&&!options.draft,check);
   }catch(error){
     if(!current())return;
-    status.innerHTML=`<p class="sop-readiness-blocker">${escapeHTML(error.message||lfT('未能检查运行条件','Could not check run requirements'))}</p><button type="button" class="button ghost small" data-check-retry>${lfT('重新检查','Check again')}</button>`;
+    const message=error.message
+      ?(window.lfServerErrorText?.(error.message)??error.message)
+      :lfT('未能检查运行条件','Could not check run requirements','Không thể kiểm tra điều kiện chạy');
+    status.innerHTML=`<p class="sop-readiness-blocker" data-i18n-skip>${escapeHTML(message)}</p><button type="button" class="button ghost small" data-check-retry>${lfT('重新检查','Check again')}</button>`;
     status.querySelector('[data-check-retry]').onclick=()=>renderWorkflowStartPreflight(host,workflow,options);
   }
 }

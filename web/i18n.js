@@ -86,6 +86,13 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startLangMotion, { once: true });
   else startLangMotion();
 
+  // Use only exact translations at server-error display boundaries. Unknown
+  // diagnostics may contain user paths or arbitrary provider output.
+  window.lfServerErrorText = value => {
+    const raw = String(value ?? '');
+    const source = lang === 'vi' ? window.LF_I18N_VI : lang === 'en' ? window.LF_I18N_EN : null;
+    return source && Object.hasOwn(source, raw) ? source[raw] : raw;
+  };
   if (lang === 'zh') return;
 
   const dict = lang === 'vi' ? {...(window.LF_I18N_EN || {}), ...(window.LF_I18N_VI || {})} : (window.LF_I18N_EN || {});
@@ -103,7 +110,8 @@
   // A component may already write a localized title containing user-owned data.
   const skipAttr = (el, name) => (el.getAttribute('data-i18n-skip-attrs') || '').split(/\s+/).includes(name);
   const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const fragments = Object.keys(dict).filter(k => k.length > 1).sort((a, b) => b.length - a.length);
+  const apiErrors = window.LF_I18N_API_ERRORS_EN || {};
+  const fragments = Object.keys(dict).filter(k => k.length > 1 && !Object.hasOwn(apiErrors, k)).sort((a, b) => b.length - a.length);
   const fragmentRE = fragments.length ? new RegExp('(?<![\\u3400-\\u9fff])(?:' + fragments.map(escape).join('|') + ')(?![\\u3400-\\u9fff])', 'g') : null;
   const sentences = fragments.filter(k => k.length >= 6 && HAN.test(k));
   const sentenceRE = sentences.length ? new RegExp(sentences.map(escape).join('|'), 'g') : null;
