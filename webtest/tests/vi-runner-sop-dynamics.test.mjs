@@ -30,4 +30,9 @@ test('SOP KPI quantities localize before DOM, without touching metric values',()
  vm.runInContext(part,c);
  const html=vm.runInContext('sopRunCardBody({id:"custom",description:"规则"},{totalRuns:0},{active:0,waiting:0})',c);
  assert.ok(html.includes('<p title="规则" data-i18n-skip>规则</p>'),html);
+ // Platform-owned and copied catalog copy is localized at the run-card boundary.
+ const seed=vm.runInContext('sopRunCardBody({id:"copied",tags:["generic-source:generic-backend-delivery"],description:"后端需求从需求定型到独立评审与交付。"},{totalRuns:0},{active:0,waiting:0})',c);
+ assert.ok(seed.includes("Đưa yêu cầu backend từ bước làm rõ đến rà soát độc lập và bàn giao."),seed);
+ const platform=vm.runInContext('sopRunCardBody({id:"generic-backend-delivery",generic:true,description:"后端需求从需求定型到独立评审与交付。"},{totalRuns:0},{active:0,waiting:0})',c);
+ assert.ok(platform.includes("Đưa yêu cầu backend từ bước làm rõ đến rà soát độc lập và bàn giao."),platform);
 });
