@@ -534,10 +534,13 @@ function renderAssetForm(a){
   if(state.assetType==='skills'&&!creating){skillUploadButtons(readonly||!!assetSkillSource(a));bindAssetSourceActions(a)}
 }
 function fmtBytes(n){n=Number(n)||0;if(n<1024)return n+' B';if(n<1024*1024)return (n/1024).toFixed(1)+' KB';return (n/1024/1024).toFixed(1)+' MB'}
-function skillFileSummary(a){
-  const refs=a.fileRefs||[];
-  const total=refs.reduce((s,r)=>s+(r.size||0),0);
-  return `<span class="chip">${refs.length} 个文件 · ${fmtBytes(total)}</span>`;
+function skillFileSummaryText(skill){
+  const refs=skill.fileRefs||[];
+  const totalBytes=refs.reduce((total,file)=>total+(file.size||0),0);
+  return `${refs.length} 个文件 · ${fmtBytes(totalBytes)}`;
+}
+function skillFileSummary(skill){
+  return `<span class="chip">${skillFileSummaryText(skill)}</span>`;
 }
 function skillFileIcon(path){
   const ext=path.toLowerCase().split('.').pop()||'';
@@ -652,9 +655,10 @@ async function uploadSkillFiles(input){
   const finishOk=data=>{
     const i=(state.data.skills||[]).findIndex(x=>x.id===id);
     if(i>=0)state.data.skills[i]=data;else state.data.skills.push(data);
-    setSkillUploadStatus(`<div class="skill-upload-ok">✓ 已替换为 ${files.length} 个文件 · ${totalLabel}（${new Date().toLocaleTimeString()}）</div>`);
+    const summary=`已替换为 ${skillFileSummaryText(data)}`;
+    setSkillUploadStatus(`<div class="skill-upload-ok">✓ ${summary}（${new Date().toLocaleTimeString()}）</div>`);
     renderAssets();renderProperties();
-    toast(`已替换为 ${files.length} 个文件`,'ok');
+    toast(summary,'ok');
   };
   const showFail=err=>{
     setSkillUploadStatus(`<div class="skill-upload-err">✕ ${escapeHTML(err.message)}。现有文件未改动。</div>`);
