@@ -249,7 +249,8 @@ export function DraftCard({
       >
         <Icon size={17} />
         <span>
-          <strong data-i18n-skip="">{artifact.name}</strong>
+          {/* A name the draft supplied stays as written; a generated action heading is product copy. */}
+          <strong data-i18n-skip={artifact.name === actionName(draft.tool) ? undefined : ""}>{artifact.name}</strong>
           <small>
             {artifact.name !== actionName(draft.tool)
               ? `${actionName(draft.tool)} · `

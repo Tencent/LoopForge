@@ -63,7 +63,12 @@ const ctx = {
   lfT: zh => zh, // boot.js fallback: the page always defines it
   console, setTimeout, clearTimeout, Promise,
   document: { addEventListener() {}, querySelectorAll: () => [], createElement },
-  Option: class Option { constructor(text, value) { this.text = text; this.value = value; } },
+  Option: class Option {
+    constructor(text, value) { this.text = text; this.value = value; this.attrs = {}; this.dataset = {}; }
+    setAttribute(name, value) { this.attrs[name] = String(value); }
+    getAttribute(name) { return this.attrs[name] ?? null; }
+    hasAttribute(name) { return name in this.attrs; }
+  },
   fetch: async () => ({
     ok: true,
     json: async () => ({

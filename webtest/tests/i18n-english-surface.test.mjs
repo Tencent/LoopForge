@@ -272,8 +272,49 @@ test('every Bot setup screen reads as English for WeCom, Feishu and DingTalk', a
   assert.deepEqual(JSON.parse(left), []);
 });
 
-test('the model picker keeps custom display names as entered', async (t) => {
+test('the model picker keeps custom display names as entered, including the opened popup', async (t) => {
   // 需求名称 is a dictionary key: as a model name it must not read like the model named "Requirement name".
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const models = [{ id: 'm-zh', name: '需求名称' }, { id: 'm-en', name: 'Requirement name' }];
+  app.router.get('/api/assistant/models', {
+    engines: [{ id: 'codex', name: 'Codex', configured: true, personal: true }],
+    models: models.map((m) => ({ ...m, engine: 'codex' })),
+  });
+  // The model <select> as the feature picker builds it, then the Harness popup opened from it.
+  app.evaluate(`(() => {
+    const host = document.createElement('div');
+    host.innerHTML = window.AgentFlowAssistantModels.featurePickerHTML('model');
+    document.body.append(host);
+    window.lfModelHost = host;
+    return window.AgentFlowAssistantModels.bindFeaturePicker(host, {});
+  })()`);
+  await settle(6);
+  app.evaluate(`(() => {
+    window.enhanceSelect(window.lfModelHost.querySelector('[data-feature-model]'));
+    window.lfModelHost.querySelector('.hui-select-trigger').click();
+  })()`);
+  await settle(3);
+
+  // The popup is appended to body; aria-controls ties it to this picker.
+  const markup = app.evaluate(`(() => {
+    const id = window.lfModelHost.querySelector('.hui-select-trigger').getAttribute('aria-controls');
+    return window.lfModelHost.innerHTML + (document.getElementById(id)?.outerHTML || '');
+  })()`);
+  const window_ = await englishWindow();
+  const host = window_.document.createElement('div');
+  host.innerHTML = markup;
+  window_.document.body.append(host);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual([...host.querySelectorAll('[data-feature-model] option')].map((o) => o.textContent),
+    ['需求名称', 'Requirement name']);
+  const popup = [...host.querySelectorAll('.hui-select-option-label')].map((n) => n.textContent);
+  assert.ok(popup.length >= 2, `popup did not render: ${popup.length}`);
+  assert.deepEqual(popup, ['需求名称', 'Requirement name']);
+  window_.close();
+});
+
+test('the model picker rows and trigger keep custom display names as entered', async (t) => {
   const app = await loadApp({ lang: 'en' });
   t.after(app.close);
   const models = `[{id:'m-zh',name:'需求名称'},{id:'m-en',name:'Requirement name'}]`;
@@ -283,9 +324,6 @@ test('the model picker keeps custom display names as entered', async (t) => {
     document.body.append(host);
     window.AgentFlowAssistantModels.renderOptions(host.querySelector('.ai-model-menu'), ${models}, 'm-zh', () => {});
     window.AgentFlowAssistantModels.paintItem(host.querySelector('.ai-model-toggle'), ${models}[0]);
-    const select = document.createElement('select');
-    select.replaceChildren(...${models}.map((m) => { const o = new Option(m.name, m.id); o.dataset.i18nSkip = ''; return o; }));
-    host.append(select);
     return host.innerHTML;
   })()`);
   const window = await englishWindow();
@@ -295,7 +333,6 @@ test('the model picker keeps custom display names as entered', async (t) => {
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.deepEqual([...host.querySelectorAll('.ai-model-name')].map((n) => n.textContent), ['需求名称', 'Requirement name']);
   assert.equal(host.querySelector('[data-model-label]').textContent, '需求名称');
-  assert.deepEqual([...host.querySelectorAll('option')].map((o) => [o.value, o.textContent]), [['m-zh', '需求名称'], ['m-en', 'Requirement name']]);
   window.close();
 });
 
@@ -323,10 +360,22 @@ test('the trial-send toast keeps the recipient name as saved', async (t) => {
   window.close();
 });
 
+test('a generated draft action heading is still translated', async () => {
+  // collectArtifacts falls back to actionName(draft.tool) when the draft has no name,
+  // so that heading is product copy and must not carry the skip mark.
+  const window = await englishWindow();
+  assert.equal(window.lfTranslate('派发 LOOP'), 'Dispatch LOOP');
+  assert.equal(window.lfTranslate('保存需求'), 'Save requirement');
+  window.close();
+  const code = await readFile(path.join(WEB_ROOT, '../chatbot/src/SidePanel.jsx'), 'utf8');
+  assert.match(code, /data-i18n-skip=\{artifact\.name === actionName\(draft\.tool\) \? undefined : ""\}/);
+});
+
 test('the chat side panel keeps names as typed', async () => {
   // Names reach these through props, so the markup has to carry the mark.
   const checks = [
-    ['SidePanel.jsx', /<strong data-i18n-skip="">\{artifact\.name\}<\/strong>/g, 2],
+    ['SidePanel.jsx', /<strong data-i18n-skip=\{artifact\.name === actionName\(draft\.tool\) \? undefined : ""\}>\{artifact\.name\}<\/strong>/g, 1],
+    ['SidePanel.jsx', /<strong data-i18n-skip="">\{artifact\.name\}<\/strong>/g, 1],
     ['SidePanel.jsx', /<span data-i18n-skip="">\{repository\.name \|\| repository\.id\}<\/span>/g, 1],
     ['SidePanel.jsx', /<h3 data-i18n-skip="">\{openRun\.workflowSnapshot\?\.name \|\| openRun\.id\}<\/h3>/g, 1],
   ];
