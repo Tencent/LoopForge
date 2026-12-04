@@ -488,12 +488,9 @@ func (r *CatalogRepo) Sandbox(id string) (domain.SandboxProfile, bool) {
 // Pre-041 workflows that still reference the removed built-in "local" default
 // fall back to DefaultSandboxProfileID only when no "local" row exists in the
 // catalog; a stored "local" row, corrupt payload, or database error is never
-// masked.
+// masked. An empty or blank id is a configuration error and stays not found.
 func (r *CatalogRepo) WorkflowSandbox(id string) (domain.SandboxProfile, bool) {
 	id = strings.TrimSpace(id)
-	if id == "" {
-		id = DefaultSandboxProfileID
-	}
 	if profile, ok := r.Sandbox(id); ok {
 		return profile, true
 	}

@@ -218,4 +218,20 @@ test('AI orchestrator never falls back to removed local sandbox and preserves au
   )`));
   assert.equal(mergedFixed.sandboxProfileId, 'proj-native');
   assert.equal(!!mergedFixed.autoSelectSandbox, false);
+
+  // An explicit sandbox in the AI edit replaces the base's automatic selection.
+  const mergedExplicit = plain(app.evaluate(`mergeAIEdit(
+    { id: 'wf-2', name: 'Auto', autoSelectSandbox: true, sandboxProfileId: '', nodes: [{ id: 'a', name: 'A', type: 'approval' }], edges: [] },
+    { nodes: [{ id: 'a', name: 'A', type: 'approval' }], edges: [], sandboxProfileId: 'proj-native' }
+  )`));
+  assert.equal(mergedExplicit.sandboxProfileId, 'proj-native');
+  assert.equal(!!mergedExplicit.autoSelectSandbox, false);
+
+  // The shell for a fresh AI LOOP follows an explicit sandbox even when the canvas was automatic.
+  const explicitShell = plain(app.evaluate(`(()=>{
+    state.workflow = { id: 'ai-explicit', name: 'Auto', autoSelectSandbox: true, sandboxProfileId: '', nodes: [], edges: [] };
+    return shellForAIWorkflow({ id: 'ai-explicit', name: 'Explicit', sandboxProfileId: 'proj-native' });
+  })()`));
+  assert.equal(explicitShell.sandboxProfileId, 'proj-native');
+  assert.equal(!!explicitShell.autoSelectSandbox, false);
 });

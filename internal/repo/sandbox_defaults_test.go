@@ -236,6 +236,11 @@ func TestWorkflowSandboxFallsBackFromLegacyLocalOnlyWhenRowMissing(t *testing.T)
 	if _, ok := s.WorkflowSandbox("missing-sandbox"); ok {
 		t.Fatal("unknown sandbox must not fall back to the default")
 	}
+	for _, blank := range []string{"", "  "} {
+		if _, ok := s.WorkflowSandbox(blank); ok {
+			t.Fatalf("WorkflowSandbox(%q) must not fall back to the default", blank)
+		}
+	}
 
 	// Trimmed lookup resolves an existing profile.
 	if profile, ok := s.Sandbox(" " + TestNativeSandboxID + " "); !ok || profile.ID != TestNativeSandboxID {

@@ -222,6 +222,14 @@ func TestLegacyLocalWorkflowStartsAndPreflightsWithDefaultSandbox(t *testing.T) 
 		t.Fatal("missing sandbox profile must still fail")
 	}
 
+	// Evolution replay's command-gate check resolves legacy "local" the same way execution does.
+	if !e.workflowSupportsIsolatedCommandGate(domain.WorkflowDefinition{SandboxProfileID: "local"}) {
+		t.Fatal("legacy local workflow must pass the isolated command gate via the default sandbox")
+	}
+	if e.workflowSupportsIsolatedCommandGate(domain.WorkflowDefinition{SandboxProfileID: "missing-box"}) {
+		t.Fatal("missing sandbox must not pass the isolated command gate")
+	}
+
 	// Auto-assign path also resolves legacy "local" workflow without returning "sandbox profile not found".
 	const poolLabel = "legacy-auto-pool"
 	e.ConfigureCloudRunnerPool(CloudRunnerPool{Label: poolLabel, Projects: []string{projectID}})
