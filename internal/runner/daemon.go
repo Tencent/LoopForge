@@ -90,8 +90,13 @@ type Config struct {
 
 type daemonState struct {
 	RunnerID     string    `json:"runnerId"`
+	ServerURL    string    `json:"serverUrl,omitempty"`
 	SessionToken string    `json:"sessionToken"`
 	ExpiresAt    time.Time `json:"expiresAt"`
+}
+
+func (st daemonState) usable() bool {
+	return st.RunnerID != "" && st.SessionToken != "" && (st.ExpiresAt.IsZero() || st.ExpiresAt.After(time.Now().Add(5*time.Minute)))
 }
 
 func DefaultStatePath() (string, error) {
@@ -107,9 +112,6 @@ func New(cfg Config) (*Daemon, error) {
 	cfg.ServerURL = trimTrailingSlash(cfg.ServerURL)
 	if cfg.ServerURL == "" {
 		return nil, errors.New("server URL is required")
-	}
-	if cfg.BootstrapToken == "" {
-		return nil, errors.New("bootstrap token is required")
 	}
 	if cfg.StatePath == "" {
 		path, err := DefaultStatePath()
@@ -146,9 +148,19 @@ func New(cfg Config) (*Daemon, error) {
 	if err := runtime.SetRepositoryCacheRoot(cfg.DefaultWorkspaceRoot); err != nil {
 		log.Printf("repository cache disabled: %v", err)
 	}
-	return &Daemon{cfg: cfg, client: NewClient(cfg.ServerURL), executor: runtime.NewExecutorRunner(),
+	d := &Daemon{cfg: cfg, client: NewClient(cfg.ServerURL), executor: runtime.NewExecutorRunner(),
 		controls: map[string]chan string{}, pendingControls: map[string]string{}, heartbeatWake: make(chan struct{}, 1),
-		workspaceRoots: roots}, nil
+		workspaceRoots: roots}
+	if cfg.BootstrapToken == "" {
+		state, err := d.loadState()
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("load runner session: %w", err)
+		}
+		if !state.usable() {
+			return nil, errors.New("a new runner binding code is required when there is no valid saved session")
+		}
+	}
+	return d, nil
 }
 
 func trimTrailingSlash(s string) string {
@@ -231,6 +243,12 @@ func (d *Daemon) loadState() (daemonState, error) {
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return daemonState{}, err
 	}
+	if st.ServerURL != "" && st.ServerURL != d.cfg.ServerURL {
+		// Return the parsed state so a caller holding a fresh binding code
+		// can rebind this machine (keeping the runner ID for renewal)
+		// instead of treating the mismatch as fatal.
+		return st, errors.New("runner state belongs to a different server; rebind with a new runner binding code or use a separate state path")
+	}
 	d.state = st
 	return st, nil
 }
@@ -299,18 +317,39 @@ func (d *Daemon) refreshSessionExpiry(expires time.Time) {
 func (d *Daemon) ensureRegistered(ctx context.Context) error {
 	d.registerMu.Lock()
 	defer d.registerMu.Unlock()
-	if d.clientSession() != "" {
+	if d.client.sessionToken() != "" {
 		return nil
 	}
-	st, _ := d.loadState()
-	if st.SessionToken != "" && (st.ExpiresAt.IsZero() || st.ExpiresAt.After(time.Now().Add(5*time.Minute))) {
+	st, err := d.loadState()
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		if d.cfg.BootstrapToken == "" {
+			return fmt.Errorf("load runner session: %w", err)
+		}
+		// A fresh binding code rebinds this machine, including to a new
+		// server address (new platform, domain change, or a different
+		// spelling of the same one). The saved session never travels to
+		// the new address: drop it, keep the runner ID so the server can
+		// renew it, and register with the binding code.
+		log.Printf("discarding saved runner session (%v); re-registering with a new binding code", err)
+		st = daemonState{RunnerID: st.RunnerID}
+	}
+	if st.usable() {
 		d.client.SetSession(st.SessionToken)
+		if st.ServerURL == "" {
+			st.ServerURL = d.cfg.ServerURL
+			if err := d.saveState(st); err != nil {
+				log.Printf("warning: persist runner server URL: %v", err)
+			}
+		}
 		return nil
 	}
 	return d.registerLocked(ctx, st.RunnerID)
 }
 
 func (d *Daemon) registerLocked(ctx context.Context, runnerID string) error {
+	if d.cfg.BootstrapToken == "" {
+		return errors.New("the saved runner session is no longer valid; generate a new runner binding code")
+	}
 	d.refreshRuntimes(ctx)
 	name := d.cfg.Name
 	if name == "" {
@@ -331,7 +370,7 @@ func (d *Daemon) registerLocked(ctx context.Context, runnerID string) error {
 		return fmt.Errorf("register: %w", err)
 	}
 	d.client.SetSession(resp.SessionToken)
-	if err := d.saveState(daemonState{RunnerID: resp.RunnerID, SessionToken: resp.SessionToken, ExpiresAt: resp.ExpiresAt}); err != nil {
+	if err := d.saveState(daemonState{RunnerID: resp.RunnerID, ServerURL: d.cfg.ServerURL, SessionToken: resp.SessionToken, ExpiresAt: resp.ExpiresAt}); err != nil {
 		log.Printf("warning: persist runner state: %v", err)
 	}
 	log.Printf("registered as %s (session expires %s)", resp.RunnerID, resp.ExpiresAt.Format(time.RFC3339))

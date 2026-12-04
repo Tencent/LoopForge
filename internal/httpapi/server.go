@@ -675,6 +675,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.POST("/api/sync/create", api.syncAPI.syncCreate)
 	g.GET("/api/shared-schedule-tasks", api.schedule.sharedScheduleTasks)
 	g.GET("/api/shared-schedule-tasks/:id/versions", api.schedule.sharedScheduleVersions)
+	g.GET("/api/schedule-jobs/:id/publish-preview", api.schedule.previewPublishSharedSchedule)
 	g.POST("/api/schedule-jobs/:id/publish", api.schedule.publishSharedSchedule)
 	g.GET("/api/schedule-jobs", api.schedule.scheduleJobs)
 	g.GET("/api/schedule-jobs/cron-preview", api.schedule.previewScheduleCron)
@@ -813,7 +814,27 @@ func serveBindCLIScript(c *gin.Context) {
 }
 
 func (s *Server) health(c *gin.Context) {
+	if c.Query("ready") == "1" {
+		s.ready(c)
+		return
+	}
 	c.JSON(http.StatusOK, map[string]any{"status": "ok", "role": "api", "pid": os.Getpid()})
+}
+
+func (s *Server) ready(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	if s.repo != nil {
+		db, err := s.repo.DB.DB()
+		if err == nil {
+			ctx, cancel := context.WithTimeout(c.Request.Context(), time.Second)
+			defer cancel()
+			if db.PingContext(ctx) == nil {
+				c.JSON(http.StatusOK, gin.H{"status": "ready"})
+				return
+			}
+		}
+	}
+	c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unavailable"})
 }
 
 func (s *Server) capabilities(c *gin.Context) {

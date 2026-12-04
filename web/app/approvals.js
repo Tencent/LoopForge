@@ -133,7 +133,9 @@ function humanGateSectionsHTML(nr){
 }
 function clarificationEvidenceHTML(run,kind='approval'){
   const clarification=run?.executionContext?.clarificationInput;
-  const label={
+  const label=clarification?.status==='included'&&clarification.source==='conversation'
+    ?lfT('本次运行已携带对话中确认的澄清结论与答复','This run included the clarification agreed in the conversation')
+    :{
     included:lfT('本次运行已携带澄清结论','This run included the clarification summary'),
     not_ready:lfT('派发时澄清还未完成','Clarification was unfinished when dispatched'),
     missing:lfT('本次运行无可用的澄清结论','No clarification summary was available for this run')
@@ -857,8 +859,8 @@ function approvalCardHTML(r){
   const nr=r.nodes?.[nodeId];
   const draftKey=nr?.status==='waiting_approval'&&runAcceptsApproval(r,nr)&&!runRecoveryKind(nr)&&!turnsExhausted(nr)
     ? JSON.stringify([r.id,nodeId,nr.attempt||0,nr.reworkCount||0]) : '';
-  return `<div class="ap-card${approvalSelectable(r)&&approvalSelection().has(approvalKey(r.id,waitingNodeId(r)))?' is-selected':''}" data-gate-draft="${escapeHTML(draftKey)}"><div class="ap-card-head">${approvalSelectBoxHTML(r)}<div class="ap-main"><div class="ap-head"><b${alignRun?'':' data-i18n-data'}>${escapeHTML(title)}</b>${approvalStatusBadgeHTML(r.pauseRequested)}</div><div class="ap-meta">${keyHTML}${sep}${approvalStepMetaHTML(r.pauseRequested,node?.name)}${sep}<span${overdue?' class="approval-overdue"':''} data-i18n-data>${waitingForText(r,nodeId)}</span></div></div><div class="ap-side">${sideButton}${!r.pauseRequested?refreshRunSOPButtonHTML(r):''}${more}</div></div>${decision?`<div class="ap-body">${decision}</div>`:''}</div>`;
-}
+  const noteKey=`${approvalKey(r.id,nodeId)}:${r.nodes?.[nodeId]?.attempt??0}:${r.pauseRequested?'paused':'waiting'}`;
+  return `<div class="ap-card${approvalSelectable(r)&&approvalSelection().has(approvalKey(r.id,waitingNodeId(r)))?' is-selected':''}" data-ap-note-key="${escapeHTML(noteKey)}" data-gate-draft="${escapeHTML(draftKey)}"><div class="ap-card-head">${approvalSelectBoxHTML(r)}<div class="ap-main"><div class="ap-head"><b${alignRun?'':' data-i18n-data'}>${escapeHTML(title)}</b>${approvalStatusBadgeHTML(r.pauseRequested)}</div><div class="ap-meta">${keyHTML}${sep}${approvalStepMetaHTML(r.pauseRequested,node?.name)}${sep}<span${overdue?' class="approval-overdue"':''} data-i18n-data>${waitingForText(r,nodeId)}</span></div></div><div class="ap-side">${sideButton}${!r.pauseRequested?refreshRunSOPButtonHTML(r):''}${more}</div></div>${decision?`<div class="ap-body">${decision}</div>`:''}</div>`;}
 function closeApprovalMoreMenus(except){
   document.querySelectorAll('#approvalsView .ap-more.is-open').forEach(more=>{
     if(more===except)return;
@@ -890,20 +892,37 @@ function bindApprovalMoreMenus(host){
   document.addEventListener('scroll',e=>{if(!(e.target instanceof Element&&e.target.closest('.ap-more-menu')))closeApprovalMoreMenus()},true);
 }
 function renderApprovalCards(host,html){
-  const fields=()=>Array.from(host.querySelectorAll('.ap-card[data-gate-draft] [data-human-context]'));
-  const key=field=>field.closest('.ap-card').dataset.gateDraft;
-  const drafts=new Map();
-  for(const field of fields()){
-    if(key(field)&&(field.value||field===document.activeElement)){
-      drafts.set(key(field),{value:field.value,focused:field===document.activeElement,start:field.selectionStart,end:field.selectionEnd});
-    }
+  // Preserve both kinds of unsent input across refreshes: the gate decision
+  // draft (#1679, keyed by run/node/attempt/rework while the node still
+  // accepts a decision) and the plain approval note (#1813, keyed by
+  // run/node/attempt/pause state). A card may carry both keys; the decision
+  // draft wins, the note key is the fallback.
+  const snapshot=new Map();
+  const capture=(prefix,card,fields)=>{
+    if(!card.dataset[prefix])return;
+    fields.forEach((field,i)=>{
+      if(!(field.value||field===document.activeElement))return;
+      snapshot.set(`${prefix}:${card.dataset[prefix]}:${i}`,{
+        value:field.value,focused:field===document.activeElement,
+        start:field.selectionStart,end:field.selectionEnd,direction:field.selectionDirection
+      });
+    });
+  };
+  for(const card of host.querySelectorAll('.ap-card')){
+    const fields=Array.from(card.querySelectorAll('[data-human-context]'));
+    if(!fields.length)continue;
+    capture('gateDraft',card,fields);
+    capture('apNoteKey',card,fields);
   }
   host.innerHTML=html;
-  for(const field of fields()){
-    const draft=drafts.get(key(field));
-    if(!draft)continue;
-    field.value=draft.value;
-    if(draft.focused){field.focus({preventScroll:true});field.setSelectionRange(draft.start,draft.end)}
+  for(const card of host.querySelectorAll('.ap-card')){
+    const fields=Array.from(card.querySelectorAll('[data-human-context]'));
+    fields.forEach((field,i)=>{
+      const draft=snapshot.get(`gateDraft:${card.dataset.gateDraft}:${i}`)||snapshot.get(`apNoteKey:${card.dataset.apNoteKey}:${i}`);
+      if(!draft)return;
+      field.value=draft.value;
+      if(draft.focused){field.focus({preventScroll:true});field.setSelectionRange(draft.start,draft.end,draft.direction)}
+    });
   }
 }
 async function renderApprovals(background=false){
