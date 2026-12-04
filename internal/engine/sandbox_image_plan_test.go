@@ -38,10 +38,11 @@ func TestDockerImagePlanDistinguishesPreloadedRuntimeImage(t *testing.T) {
 	t.Setenv("AGENTFLOW_ISOLATED_IMAGE", "loopforge-platform:tested")
 
 	fakeDocker(t)
+	e := &Engine{}
 	if !runtime.DockerfileReusesRuntimeImage(runtime.IsolatedDockerfile) {
 		t.Fatal("built-in recipe does not report the preloaded platform image")
 	}
-	if dockerImageNeedsBuild(context.Background(), isolatedSnapshot()) {
+	if e.dockerImageNeedsBuild(context.Background(), isolatedSnapshot()) {
 		t.Fatal("a missing preloaded image is a configuration error, not a build")
 	}
 	if runtime.DockerfileReusesRuntimeImage("FROM debian:bookworm\n") {
@@ -49,13 +50,13 @@ func TestDockerImagePlanDistinguishesPreloadedRuntimeImage(t *testing.T) {
 	}
 
 	fakeDocker(t, "loopforge-platform:tested")
-	if dockerImageNeedsBuild(context.Background(), isolatedSnapshot()) {
+	if e.dockerImageNeedsBuild(context.Background(), isolatedSnapshot()) {
 		t.Fatal("preloaded runtime image produces no build, so no build notice")
 	}
 
 	// A custom Dockerfile still builds even when the platform image is present.
 	custom := &domain.RunnerSandboxSpec{Dockerfile: &domain.DockerfileDefinition{ID: "custom", Content: "FROM debian:bookworm\n"}}
-	if !dockerImageNeedsBuild(context.Background(), custom) {
+	if !e.dockerImageNeedsBuild(context.Background(), custom) {
 		t.Fatal("uncached custom image must announce its build")
 	}
 }

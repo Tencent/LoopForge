@@ -407,7 +407,7 @@ func dockerImageBuildLabel(snap *domain.RunnerSandboxSpec) string {
 	return "沙箱镜像"
 }
 
-func dockerImageNeedsBuild(ctx context.Context, snap *domain.RunnerSandboxSpec) bool {
+func (e *Engine) dockerImageNeedsBuild(ctx context.Context, snap *domain.RunnerSandboxSpec) bool {
 	if snap == nil || snap.Dockerfile == nil || strings.TrimSpace(snap.Dockerfile.Content) == "" {
 		return true
 	}
@@ -417,7 +417,7 @@ func dockerImageNeedsBuild(ctx context.Context, snap *domain.RunnerSandboxSpec) 
 	if runtime.DockerfileReusesRuntimeImage(snap.Dockerfile.Content) && runtime.IsolatedRuntimeImage() != "" {
 		return false
 	}
-	return !runtime.DockerImageCached(ctx, *snap.Dockerfile)
+	return !e.sandboxes.DockerImageCached(ctx, *snap.Dockerfile)
 }
 
 func formatElapsedCN(d time.Duration) string {
@@ -444,7 +444,7 @@ func (e *Engine) bindDockerWorkspace(ctx context.Context, runID, nodeID string, 
 			return runtime.RuntimeImageMissingError(image)
 		}
 	}
-	building := dockerImageNeedsBuild(ctx, snap)
+	building := e.dockerImageNeedsBuild(ctx, snap)
 	if building {
 		e.observe(runID, nodeID, domain.TelemetryEvent{
 			Category:   "sandbox",
