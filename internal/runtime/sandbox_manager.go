@@ -8,8 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"sort"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 type Manager struct {
@@ -84,7 +86,15 @@ func (m *Manager) open(ctx context.Context, id, dir string, profile domain.Sandb
 	if err != nil {
 		return nil, fmt.Errorf("sandbox lock: %w", err)
 	}
+	// Parent and child LOOPs may share a checkout. A shared usage flock
+	// protects that directory without serializing their concurrent execution.
+	useLock, err := m.acquireWorkspaceUse(ctx, dir)
+	if err != nil {
+		_ = unlockFile(lock)
+		return nil, fmt.Errorf("workspace usage lock: %w", err)
+	}
 	fail := func(err error) (Sandbox, error) {
+		_ = unlockFile(useLock)
 		_ = unlockFile(lock)
 		return nil, err
 	}
@@ -110,7 +120,7 @@ func (m *Manager) open(ctx context.Context, id, dir string, profile domain.Sandb
 	if docker, ok := sandbox.(*dockerSandbox); ok {
 		docker.imageCache = m.imageCache
 	}
-	return &managedSandbox{Sandbox: sandbox, slots: m.slots, lock: lock, ephemeral: ephemeral, workspace: workspace, credentials: credentials}, nil
+	return &managedSandbox{Sandbox: sandbox, slots: m.slots, lock: lock, useLock: useLock, ephemeral: ephemeral, workspace: workspace, credentials: credentials}, nil
 }
 
 // DestroyRun deletes the host workspace for a finished LOOP run: the persistent
@@ -135,17 +145,54 @@ func (m *Manager) removeRunWorkspace(runID string, retainDependencyCache bool) e
 		return nil
 	}
 	// Removing the directory alone leaves the container running against a bind
-	// that no longer exists. Docker reports such a container as active, so no
-	// prune can reclaim its writable layer afterwards.
-	removeDockerSandbox(context.Background(), dockerContainerName(id), tempDockerImageName(id))
-	_, err := m.removeMatching(func(name string) bool {
+	// that no longer exists. Keep both locks through Docker teardown: retry or
+	// a child LOOP may have acquired this checkout since cleanup was requested.
+	release, held, err := m.tryHoldSandboxLocks(id)
+	if err != nil {
+		return err
+	}
+	if held {
+		useRelease, useHeld, useErr := m.tryHoldWorkspaceUse(id)
+		if useErr != nil {
+			release()
+			return useErr
+		}
+		if useHeld {
+			removeDockerSandbox(context.Background(), dockerContainerName(id), tempDockerImageName(id))
+			useRelease()
+		}
+		release()
+	}
+	_, err = m.removeMatching(func(name string) bool {
 		return name == id || strings.HasPrefix(name, id+"-") || name == "persist-"+id || strings.HasPrefix(name, "persist-"+id+"-")
 	})
 	if err == nil {
-		if retainDependencyCache {
-			_ = touchDependencyCacheRoot(m.dependencyCacheRoot(id))
-		} else if cacheErr := m.DiscardRunDependencyCache(id); cacheErr != nil {
-			log.Printf("remove dependency cache for %s: %v", id, cacheErr)
+		// A new owner takes run EX before workspace-use SH. Acquire the same
+		// lock pair, in that order, or cache finalization can race its startup.
+		// Child LOOPs hold workspace-use SH even without the parent's run lock.
+		cacheRelease, cacheHeld, lockErr := m.tryHoldSandboxLocks(id)
+		if lockErr != nil {
+			return lockErr
+		}
+		if cacheHeld {
+			useRelease, useHeld, useErr := m.tryHoldWorkspaceUse(id)
+			if useErr != nil {
+				cacheRelease()
+				return useErr
+			}
+			if useHeld {
+				func() {
+					defer cacheRelease()
+					defer useRelease()
+					if retainDependencyCache {
+						_ = touchDependencyCacheRoot(m.dependencyCacheRoot(id))
+					} else if cacheErr := removeDependencyCacheRoot(m.dependencyCacheRoot(id)); cacheErr != nil {
+						log.Printf("remove dependency cache for %s: %v", id, cacheErr)
+					}
+				}()
+			} else {
+				cacheRelease()
+			}
 		}
 	}
 	return err
@@ -155,30 +202,31 @@ func (m *Manager) removeRunWorkspace(runID string, retainDependencyCache bool) e
 // workspace. A rerun needs the existing git checkout; it does not need the
 // writable layer the previous attempt filled with installs and caches.
 func (m *Manager) DiscardRunContainer(ctx context.Context, runID string) {
-	if m == nil {
-		return
-	}
-	if id := safeID(runID); id != "" {
-		removeDockerSandbox(ctx, dockerContainerName(id), tempDockerImageName(id))
-	}
+	m.discardRunContainerIfIdle(ctx, safeID(runID))
 }
 
-// DiscardIdleRunContainer holds the workspace flock through Docker teardown.
-// A worker may acquire the sandbox after RunsWithIdleDockerSandbox lists it.
+// DiscardIdleRunContainer retains the run and shared workspace usage locks
+// across Docker teardown. A worker may acquire either lock after the idle
+// candidate list was built, so both must be checked again at deletion time.
 func (m *Manager) DiscardIdleRunContainer(ctx context.Context, runID string) bool {
-	id := safeID(runID)
-	if strings.TrimSpace(m.Root()) == "" || id == "" || ctx.Err() != nil {
+	return m.discardRunContainerIfIdle(ctx, safeID(runID))
+}
+
+func (m *Manager) discardRunContainerIfIdle(ctx context.Context, id string) bool {
+	if m == nil || strings.TrimSpace(m.root) == "" || id == "" || ctx.Err() != nil {
 		return false
 	}
-	// Attempt the flock once and let the next sweep retry a busy workspace.
-	lockCtx, cancel := context.WithTimeout(ctx, 0)
-	defer cancel()
-	lock, err := m.acquireLock(lockCtx, id)
-	if err != nil {
+	release, held, err := m.tryHoldSandboxLocks(id)
+	if err != nil || !held {
 		return false
 	}
-	defer unlockFile(lock)
-	m.DiscardRunContainer(ctx, runID)
+	defer release()
+	useRelease, useHeld, err := m.tryHoldWorkspaceUse(id)
+	if err != nil || !useHeld {
+		return false
+	}
+	defer useRelease()
+	removeDockerSandbox(ctx, dockerContainerName(id), tempDockerImageName(id))
 	return true
 }
 
@@ -220,6 +268,95 @@ func (m *Manager) RunsWithIdleDockerSandbox(ctx context.Context, runIDs []string
 	return out, nil
 }
 
+// Workspace usage is independent of the per-run execution lock: parent and
+// child LOOPs must be able to share the same checkout concurrently, but a
+// directory sweep needs exclusive access to that checkout.
+func (m *Manager) openWorkspaceUseLock(dir string) (*os.File, error) {
+	id := safeID(dir)
+	if id == "" {
+		return nil, fmt.Errorf("workspace usage lock: missing workspace identity")
+	}
+	if err := os.MkdirAll(filepath.Join(m.root, sandboxLockDir), 0o700); err != nil {
+		return nil, err
+	}
+	return os.OpenFile(filepath.Join(m.root, sandboxLockDir, ".workspace-use-"+id+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+}
+
+func (m *Manager) acquireWorkspaceUse(ctx context.Context, dir string) (*os.File, error) {
+	f, err := m.openWorkspaceUseLock(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := flock(ctx, f, syscall.LOCK_SH); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+func (m *Manager) tryHoldWorkspaceUse(dir string) (release func(), held bool, err error) {
+	f, err := m.openWorkspaceUseLock(dir)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		if err == syscall.EWOULDBLOCK || err == syscall.EAGAIN {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	return func() { _ = unlockFile(f) }, true, nil
+}
+
+// tryHoldSandboxLocks acquires all same-host flock namespaces without waiting.
+// Cleanup must keep these locks while deleting; checking workspaceInUse first
+// would leave a window in which a fresh run could start in the same container.
+// Sorting the keys prevents reverse-order deadlocks between parent/child runs.
+func (m *Manager) tryHoldSandboxLocks(names ...string) (release func(), held bool, err error) {
+	unique := map[string]struct{}{}
+	for _, name := range names {
+		id := safeID(name)
+		if id != "" {
+			unique[id] = struct{}{}
+		}
+	}
+	ids := make([]string, 0, len(unique))
+	for id := range unique {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	if len(ids) == 0 {
+		return nil, false, fmt.Errorf("sandbox cleanup: missing lock identity")
+	}
+	if err := os.MkdirAll(filepath.Join(m.root, sandboxLockDir), 0o700); err != nil {
+		return nil, false, err
+	}
+	var files []*os.File
+	release = func() {
+		for i := len(files) - 1; i >= 0; i-- {
+			_ = unlockFile(files[i])
+		}
+	}
+	for _, id := range ids {
+		f, err := os.OpenFile(m.lockPath(id), os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			release()
+			return nil, false, err
+		}
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			_ = f.Close()
+			release()
+			if err == syscall.EWOULDBLOCK || err == syscall.EAGAIN {
+				return nil, false, nil
+			}
+			return nil, false, err
+		}
+		files = append(files, f)
+	}
+	return release, true, nil
+}
+
 // ReclaimDockerSandboxes removes sandbox containers left behind by runs that no
 // longer own a workspace. It reads the live set from Docker instead of from an
 // in-process map, which is the only way to reach containers inherited from an
@@ -235,13 +372,34 @@ func (m *Manager) ReclaimDockerSandboxes(ctx context.Context, liveRunIDs []strin
 	}
 	var removed int
 	for container, workspace := range staleSandboxContainers(found, liveRunIDs) {
-		// The flock is held for as long as a sandbox is open, including by
-		// another process on this host. Reclaiming then would docker rm a
-		// container with an agent running inside it.
-		if m.workspaceInUse(workspace) {
+		// Child LOOP containers are named for the child but mount the parent
+		// workspace. Both locks must stay held through docker rm -f: a probe
+		// followed by unlock would let a new owner start before the delete.
+		if !strings.HasPrefix(container, dockerSandboxPrefix) {
 			continue
 		}
-		removeDockerSandbox(ctx, container, tempDockerImageName(workspace))
+		sandboxID := strings.TrimPrefix(container, dockerSandboxPrefix)
+		release, held, err := m.tryHoldSandboxLocks(sandboxID, workspace)
+		if err != nil {
+			return removed, err
+		}
+		if !held {
+			continue
+		}
+		useRelease, useHeld, err := m.tryHoldWorkspaceUse(workspace)
+		if err != nil {
+			release()
+			return removed, err
+		}
+		if !useHeld {
+			release()
+			continue
+		}
+		func() {
+			defer release()
+			defer useRelease()
+			removeDockerSandbox(ctx, container, tempDockerImageName(sandboxID))
+		}()
 		removed++
 	}
 	return removed, nil
@@ -312,6 +470,12 @@ func (m *Manager) ReclaimExcept(liveRunIDs []string) (int, error) {
 }
 
 func (m *Manager) removeMatching(match func(name string) bool) (int, error) {
+	return m.removeMatchingWith(match, RemoveWorkspaceTree)
+}
+
+// removeMatchingWith keeps a workspace lock across the real filesystem
+// mutation; the callback also permits a deterministic cross-process lock test.
+func (m *Manager) removeMatchingWith(match func(name string) bool, remove func(string) error) (int, error) {
 	root, err := filepath.Abs(m.root)
 	if err != nil {
 		return 0, err
@@ -338,12 +502,36 @@ func (m *Manager) removeMatching(match func(name string) bool) (int, error) {
 		if relErr != nil || rel == "." || strings.HasPrefix(rel, "..") {
 			continue
 		}
-		// A live Exec has this directory as cwd. Removing it makes Node throw
-		// "ENOENT: no such file or directory, uv_cwd" instead of a Git error.
-		if m.workspaceInUse(name) {
+		// A live Exec has this directory as cwd. Keep the flock while
+		// removing it, so a new owner cannot start during the filesystem sweep.
+		release, held, err := m.tryHoldSandboxLocks(name)
+		if err != nil {
+			if first == nil {
+				first = err
+			}
 			continue
 		}
-		if err := RemoveWorkspaceTree(dir); err != nil {
+		if !held {
+			continue
+		}
+		useRelease, useHeld, err := m.tryHoldWorkspaceUse(name)
+		if err != nil {
+			release()
+			if first == nil {
+				first = err
+			}
+			continue
+		}
+		if !useHeld {
+			release()
+			continue
+		}
+		err = func() error {
+			defer release()
+			defer useRelease()
+			return remove(dir)
+		}()
+		if err != nil {
 			if first == nil {
 				first = err
 			}
@@ -359,6 +547,7 @@ type managedSandbox struct {
 	once          sync.Once
 	slots         chan struct{}
 	lock          *os.File
+	useLock       *os.File
 	ephemeral     bool
 	workspace     string
 	credentials   RunCredentials
@@ -413,6 +602,7 @@ func (s *managedSandbox) Close(ctx context.Context) error {
 		if s.ephemeral && s.workspace != "" {
 			_ = RemoveWorkspaceTree(s.workspace)
 		}
+		_ = unlockFile(s.useLock)
 		_ = unlockFile(s.lock)
 	})
 	return err
@@ -422,6 +612,7 @@ func (s *managedSandbox) Close(ctx context.Context) error {
 // run so the next worker can reuse the same bind-mounted container.
 func (s *managedSandbox) Detach() error {
 	s.once.Do(func() {
+		_ = unlockFile(s.useLock)
 		_ = unlockFile(s.lock)
 	})
 	return nil
