@@ -528,6 +528,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.DELETE("/api/skills", api.catalog.skills)
 	g.POST("/api/skills/:id/files", api.catalog.skillFiles)
 	g.GET("/api/skills/:id/files/*path", api.catalog.skillFile)
+	g.PUT("/api/skills/:id/files/*path", api.catalog.skillFile)
 	g.DELETE("/api/skills/:id/files/*path", api.catalog.skillFile)
 	g.GET("/api/mcp-servers", api.mcp.mcpServers)
 	g.PUT("/api/mcp-servers", api.mcp.mcpServers)
