@@ -805,7 +805,8 @@ function storeSavedProject(result,value){
 async function persistProject(value,method='PUT'){
   const before=(state.data.projects||[]).find(p=>p.id===value.id),snapshot=JSON.stringify(before);
   const revision=projectCacheRevisions.get(value.id)||0;
-  const result=await api('/api/projects',{method,body:JSON.stringify(value)});
+  const body=method==='POST'?{...value,createOnly:true}:value;
+  const result=await api('/api/projects',{method,body:JSON.stringify(body)});
   const current=(state.data.projects||[]).find(p=>p.id===value.id);
   // A save response describes the write's snapshot. A roster refresh or
   // another write may already have installed a newer project while it waited.
