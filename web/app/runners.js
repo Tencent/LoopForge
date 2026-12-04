@@ -199,7 +199,7 @@ const runnerCLILabels={'claude-code':'Claude Code','codex':'Codex','codebuddy':'
 const runnerAuthLabel={get local(){return lfT('账号登录','Account login')},personal:'API Key'};
 const runnerAuthDescription={
   get local(){return lfT('Claude Code、Codex 和 Antigravity 可以使用运行 Runner 的系统账号在这台机器上的已有登录，对话与 LOOP 的 native、Docker 沙箱均可复用。共享对话中，只有机器所有者发言时会使用此登录。','Claude Code, Codex and Antigravity can reuse the login of the system user running the Runner, in both native and Docker sandboxes for chats and LOOPs. In a shared chat, that login applies to messages from the machine owner.')},
-  get personal(){return lfT('读取「个人配置」中保存的 API Key。对话使用当前发言人的 Key，LOOP 使用运行责任人的 Key。Antigravity 的 Gemini API Key 按 API 单独计费。','Uses the API Key saved in Personal settings. Chats use the current speaker\'s key; LOOPs use the run owner\'s key. Antigravity\'s Gemini API Key is billed separately per API call.')},
+  get personal(){return lfT('这台机器上无人值守的运行使用哪条连接：LOOP 节点未手动选择连接时按它取凭据；对话和定时任务未手动选择连接时仍使用该 CLI 的默认连接，已手动选择的各用各的。选「账号登录」则改用运行 Runner 的系统账号。Antigravity 的 Gemini API Key 按 API 单独计费。','Which connection unattended runs on this machine use: a LOOP node that did not choose a connection explicitly takes its credential from it; chats and scheduled jobs that did not choose one keep using the CLI default, and an explicit choice stays with its owner. Account login uses the system user running the Runner instead. Antigravity\'s Gemini API Key is billed separately per API call.')},
 };
 const runnerOSLabels={darwin:'macOS',linux:'Linux',windows:'Windows'};
 function runnerKeyDescription(provider){
@@ -237,7 +237,9 @@ function runnerAuthHTML(runtime,key,busy,shared){
   const label=lfT('认证方式','authentication');
   if(!shared&&(supportsLogin||connections.length>1)){
     // One connection per option: the machine remembers which one it runs, so
-    // the same address with another key is a separate choice.
+    // the same address with another key is a separate choice. The cell is 120px
+    // wide, so the default marker in the option text is only "· 默认" and the
+    // full "无人值守默认" reading lives in the title and the help dialog.
     const personal=connections.length>1
       ?connections.map(conn=>`<option value="personal:${escapeHTML(conn.id)}" ${mode==='personal'&&selected?.id===conn.id?'selected':''}>${escapeHTML(conn.name||conn.id)}${conn.default?` · ${lfT('默认','default')}`:''}</option>`).join('')
       :`<option value="personal" ${mode==='personal'?'selected':''}>${runnerAuthLabel.personal}</option>`;
@@ -245,7 +247,10 @@ function runnerAuthHTML(runtime,key,busy,shared){
     // connection keeps the flat "Account login / API Key" list it has today.
     const grouped=connections.length>1;
     const login=supportsLogin?`<option value="local" ${mode==='local'?'selected':''}>${runnerAuthLabel.local}</option>`:'';
-    return `<select class="runner-auth-select${mode==='personal'?' is-personal':''}" data-runner-auth="${escapeHTML(key)}" aria-label="${runnerCLILabels[runtime.provider]} ${label}"${title} ${busy?'disabled':''}>
+    const chosen=!title&&mode==='personal'&&selected
+      ?` title="${escapeHTML(`${selected.name||selected.id}${selected.default?` · ${lfT('无人值守默认','unattended default')}`:''}`)}"`
+      :title;
+    return `<select class="runner-auth-select${mode==='personal'?' is-personal':''}" data-runner-auth="${escapeHTML(key)}" aria-label="${runnerCLILabels[runtime.provider]} ${label}"${chosen} ${busy?'disabled':''}>
       ${grouped&&login?`<optgroup label="${lfT('账号登录','Account login')}">${login}</optgroup>`:login}
       ${grouped?`<optgroup label="${lfT('个人配置','Personal settings')}">${personal}</optgroup>`:personal}
     </select>`;
@@ -580,7 +585,9 @@ function renderRunnersView(){
   });
   list.querySelectorAll('[data-runner-auth-help]').forEach(btn=>btn.onclick=()=>afAlert({
     title:lfT('模型认证方式','Model authentication'),
-    message:`${runnerAuthLabel.local}\n${runnerAuthDescription.local}\n\n${runnerAuthLabel.personal}\n${runnerAuthDescription.personal}`
+    // The personal block is headed by what the choice means on a machine, not
+    // by the key it carries: this row decides the unattended default.
+    message:`${runnerAuthLabel.local}\n${runnerAuthDescription.local}\n\n${lfT('默认连接（无人值守）','Default connection (unattended)')}\n${runnerAuthDescription.personal}`
   }));
   list.querySelectorAll('[data-runner-key-help]').forEach(btn=>btn.onclick=()=>{
     const provider=btn.dataset.runnerKeyHelp;

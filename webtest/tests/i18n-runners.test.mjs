@@ -190,6 +190,10 @@ test('执行机器 auth cell groups connections when a CLI has more than one', a
   assert.deepEqual([...codex.querySelectorAll('optgroup:last-child option')].map(option => option.textContent),
     ['OpenAI 官方 · 默认', '项目专线']);
   assert.equal(codex.value, 'local', '账号登录 is still the current choice');
+  // The cell is 120px wide, so the full "unattended default" reading rides on
+  // the title instead of the option text.
+  assert.match(app.evaluate(`runnerAuthHTML({provider:'codex',authMode:'personal',connectionId:'codex-1'},'r|codex',false,false)`),
+    /title="OpenAI 官方 · 无人值守默认"/);
 
   // A CLI that cannot log in and has one connection keeps the fixed "API Key"
   // cell it has today; no list is drawn at all.
