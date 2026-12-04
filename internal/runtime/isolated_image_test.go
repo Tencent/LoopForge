@@ -14,6 +14,7 @@ func TestIsolatedRuntimeImageReusesInstalledImage(t *testing.T) {
 	t.Setenv("AGENTFLOW_ISOLATED_IMAGE", "loopforge-platform:tested")
 	t.Setenv("AGENTFLOW_SKIP_CODEBUDDY_INSTALL", "")
 	workspace := t.TempDir()
+	manager := NewManager(workspace)
 	logfile := filepath.Join(t.TempDir(), "docker.log")
 	bin := t.TempDir()
 	script := `#!/bin/sh
@@ -36,8 +37,6 @@ esac
 	// Stored recipes and frozen run snapshots can still have the pre-gh package list.
 	const oldBase = "FROM node:22-bookworm\nRUN apt-get update && apt-get install -y --no-install-recommends git openssh-client python3 ripgrep ca-certificates curl && rm -rf /var/lib/apt/lists/*\n"
 	const seed = isolatedDockerfileBase + seededIsolatedDockerfileCLIs
-	manager := NewManager(workspace)
-	cache := dockerImageCache(workspace)
 	for _, recipe := range []struct{ name, stored, current string }{
 		{"built-in", IsolatedDockerfile, IsolatedDockerfile},
 		{"seeded", seed, seed},
@@ -49,10 +48,11 @@ esac
 			if !manager.DockerImageCached(t.Context(), definition) {
 				t.Fatal("installed runtime image is incorrectly reported as requiring a build")
 			}
-			image, err := cache.ensureDockerImage(t.Context(), workspace, definition)
+			image, release, err := manager.imageCache.acquire(t.Context(), workspace, definition)
 			if err != nil || image != "loopforge-platform:tested" {
 				t.Fatalf("runtime image: %q %v", image, err)
 			}
+			release()
 			if got := effectiveIsolatedDockerfile(definition).Content; got != recipe.current {
 				t.Fatalf("standalone build recipe = %q, want %q", got, recipe.current)
 			}
@@ -83,11 +83,23 @@ esac
 	}
 	t.Run("keep the standalone image for a stored recipe", func(t *testing.T) {
 		t.Setenv("AGENTFLOW_ISOLATED_IMAGE", "")
-		t.Setenv("DOCKER_TEST_CACHED_IMAGE", cache.namespace()+cachedDockerImageName(domain.DockerfileDefinition{Content: seed}))
+		digest := dockerImageDigest(domain.DockerfileDefinition{Content: seed})
+		legacy := legacyDockerImagePrefix + digest
+		t.Setenv("DOCKER_TEST_CACHED_IMAGE", legacy)
 		stored := domain.DockerfileDefinition{Content: oldBase + seededIsolatedDockerfileCLIs}
 		if !manager.DockerImageCached(t.Context(), stored) {
 			t.Fatal("standalone image is incorrectly reported as requiring a rebuild")
 		}
+		scoped := manager.imageCache.prefix + digest
+		image, release, err := manager.imageCache.acquire(t.Context(), workspace, stored)
+		if err != nil || image != scoped {
+			t.Fatalf("legacy cache was not reused as a scoped image: %q %v", image, err)
+		}
+		release()
+		if log, err := os.ReadFile(logfile); err != nil || !strings.Contains(string(log), "tag "+legacy+" "+scoped) {
+			t.Fatalf("expected legacy image to be retagged: %s %v", log, err)
+		}
+		t.Setenv("DOCKER_TEST_CACHED_IMAGE", scoped)
 		if removed, err := manager.ReclaimCachedDockerImages(t.Context(), []domain.DockerfileDefinition{stored}); err != nil || removed != 0 {
 			t.Fatalf("cache cleanup removed %d images, error: %v", removed, err)
 		}
@@ -109,44 +121,5 @@ esac
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	if !inheritsPlatformEntrypoint(context.Background(), "derived") || inheritsPlatformEntrypoint(context.Background(), "wrapped") {
 		t.Fatal("only the inherited platform server needs a shell entrypoint")
-	}
-}
-
-func TestRunnerAdoptsLegacyCacheOutsidePlatformCollection(t *testing.T) {
-	root := t.TempDir()
-	recipe := domain.DockerfileDefinition{ID: "handoff", Content: "FROM scratch\n"}
-	legacy := cachedDockerImageName(recipe)
-	logfile := filepath.Join(root, "commands")
-	t.Setenv("LEGACY_IMAGE", legacy)
-	t.Setenv("DOCKER_TEST_LOG", logfile)
-	bin := t.TempDir()
-	script := `#!/bin/sh
-printf '%s\n' "$*" >> "$DOCKER_TEST_LOG"
-case "$1 $2" in
-  "image inspect") test "$3" = "$LEGACY_IMAGE" ;;
-  "tag $LEGACY_IMAGE") exit 0 ;;
-  *) exit 1 ;;
-esac
-`
-	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	sb, err := OpenRemoteSandbox(t.Context(), "refund", root, domain.SandboxProfile{Driver: "docker"}, SandboxRequirements{}, SandboxResources{Dockerfile: recipe})
-	if err != nil {
-		t.Fatal(err)
-	}
-	runner := sb.(*dockerSandbox)
-	image, err := runner.imageCache.ensureDockerImage(t.Context(), root, recipe)
-	if err != nil || image != "loopforge-runner/"+legacy {
-		t.Fatalf("adopted runner image = %q, err = %v", image, err)
-	}
-	collector := dockerImageCache(t.TempDir())
-	if stale := collector.staleCachedDockerImages([]string{image, legacy}, nil, nil); len(stale) != 0 {
-		t.Fatalf("platform collector claimed runner or unowned images: %v", stale)
-	}
-	commands, err := os.ReadFile(logfile)
-	if err != nil || !strings.Contains(string(commands), "tag "+legacy+" "+image+"\n") || strings.Contains(string(commands), "build ") {
-		t.Fatalf("expected warm retag without a rebuild: %s, %v", commands, err)
 	}
 }
