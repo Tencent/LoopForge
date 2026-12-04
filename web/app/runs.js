@@ -2997,23 +2997,33 @@ function childSOPPanelHTML(r,nodeId){
   const x=r?.nodes?.[nodeId];
   if(!x?.childRunId)return '';
   const child=childRunState(x.childRunId);
-  const open=`<button type="button" class="button ghost small" data-open-child-run="${escapeHTML(x.childRunId)}">打开子 LOOP 运行</button>`;
-  if(!child)return `<div class="child-sop-panel"><div class="child-sop-head"><b>子 LOOP 运行</b>${open}</div><p class="muted">正在加载子 LOOP 状态…</p></div>`;
+  const open=`<button type="button" class="button ghost small" data-open-child-run="${escapeHTML(x.childRunId)}">${lfT('打开子 LOOP 运行','Open child LOOP run','Mở lượt chạy LOOP con')}</button>`;
+  if(!child)return `<div class="child-sop-panel"><div class="child-sop-head"><b>${lfT('子 LOOP 运行','Child LOOP run','Lượt chạy LOOP con')}</b>${open}</div><p class="muted">${lfT('正在加载子 LOOP 状态…','Loading child LOOP status…','Đang tải trạng thái LOOP con…')}</p></div>`;
   const rows=(child.workflowSnapshot?.nodes||[]).map(n=>{
     const result=child.nodes?.[n.id]||{};
     const reason=runRecoveryGuidance(result)?.reason||(result.status==='failed'?String(result.error||'').slice(0,200):'');
-    return `<div class="child-sop-row"><span>${escapeHTML(n.name||n.id)}</span><span class="status ${escapeHTML(result.status||'pending')}">${runStepStatusText(result)}</span>${reason?`<small data-i18n-data>${escapeHTML(reason)}</small>`:''}</div>`;
+    return `<div class="child-sop-row"><span data-i18n-skip>${escapeHTML(n.name||n.id)}</span><span class="status ${escapeHTML(result.status||'pending')}">${runStepStatusText(result)}</span>${reason?`<small data-i18n-data>${escapeHTML(reason)}</small>`:''}</div>`;
   }).join('');
-  return `<div class="child-sop-panel"><div class="child-sop-head"><b>子 LOOP：${escapeHTML(child.workflowSnapshot?.name||child.workflowId||'')}</b><span class="status ${runDisplayStatusClass(child)}">${runDisplayStatus(child)}</span>${open}</div>${rows}</div>`;
+  const name=child.workflowSnapshot?.name||child.workflowId||'';
+  const title=lfT('子 LOOP：','Child LOOP: ','LOOP con: ')+name;
+  return `<div class="child-sop-panel"><div class="child-sop-head"><b data-i18n-data>${escapeHTML(title)}</b><span class="status ${runDisplayStatusClass(child)}">${runDisplayStatus(child)}</span>${open}</div>${rows}</div>`;
 }
 function childSOPCalloutHTML(r){
   const out=[];
+  const openLabel=lfT('查看子 LOOP 运行','View child LOOP run','Xem lượt chạy LOOP con');
   for(const [nodeId,x] of Object.entries(r?.nodes||{})){
     if(!x?.childRunId)continue;
     if(x.status!=='running'&&!(x.status==='failed'&&r.status==='failed'))continue;
     const child=childRunState(x.childRunId);
     if(!child){
-      if(x.status==='failed'){const parentName=(r.workflowSnapshot?.nodes||[]).find(n=>n.id===nodeId)?.name||nodeId;out.push(`<div class="child-sop-callout failed"><div><b>「${escapeHTML(parentName)}」里的子 LOOP 失败了</b><p>请打开子 LOOP 查看失败原因和恢复入口。恢复成功后父流程会继续。</p></div><button type="button" class="button primary small" data-open-child-run="${escapeHTML(x.childRunId)}">查看子 LOOP 运行</button></div>`);}
+      if(x.status==='failed'){
+        const parentName=(r.workflowSnapshot?.nodes||[]).find(n=>n.id===nodeId)?.name||nodeId;
+        const title=lfT(`「${parentName}」里的子 LOOP 失败了`,`Child LOOP in “${parentName}” failed`,`LOOP con trong “${parentName}” đã thất bại`);
+        const body=lfT('请打开子 LOOP 查看失败原因和恢复入口。恢复成功后父流程会继续。',
+          'Open the child LOOP to inspect the failure and recovery options. The parent continues after recovery succeeds.',
+          'Mở LOOP con để xem nguyên nhân lỗi và cách khôi phục. Sau khi khôi phục thành công, LOOP cha sẽ tiếp tục.');
+        out.push(`<div class="child-sop-callout failed"><div><b data-i18n-data>${escapeHTML(title)}</b><p data-i18n-data>${escapeHTML(body)}</p></div><button type="button" class="button primary small" data-open-child-run="${escapeHTML(x.childRunId)}">${openLabel}</button></div>`);
+      }
       continue;
     }
     const focus=childRunFocus(child);
@@ -3021,11 +3031,23 @@ function childSOPCalloutHTML(r){
     const parentName=(r.workflowSnapshot?.nodes||[]).find(n=>n.id===nodeId)?.name||nodeId,childName=child.workflowSnapshot?.name||child.workflowId||'';
     const nodeName=focus.node.name||focus.node.id,result=child.nodes?.[focus.node.id];
     const recovery=runRecoveryGuidance(result),review=focus.status==='waiting_approval'&&!recovery;
-    const title=review?`「${parentName}」里的子 LOOP 待人工确认`:`「${parentName}」里的子 LOOP 需要恢复执行`;
-    const reason=recovery?.reason||(result?.error?`失败原因 ${String(result.error).slice(0,200)}`:'');
-    const detail=review?`子 LOOP「${childName}」的节点「${nodeName}」需要人工判断，请在子 LOOP 运行里处理，处理完父流程会自动继续。`:
-      `子 LOOP「${childName}」的节点「${nodeName}」停止执行。${reason} 请打开子 LOOP 查看恢复入口。`;
-    out.push(`<div class="child-sop-callout ${focus.status}"><div><b>${escapeHTML(title)}</b><p>${escapeHTML(detail)}</p></div><button type="button" class="button primary small" data-open-child-run="${escapeHTML(x.childRunId)}">${review?'去确认':'查看子 LOOP 运行'}</button></div>`);
+    const title=review
+      ?lfT(`「${parentName}」里的子 LOOP 待人工确认`,`Child LOOP in “${parentName}” needs approval`,`LOOP con trong “${parentName}” đang chờ phê duyệt thủ công`)
+      :lfT(`「${parentName}」里的子 LOOP 需要恢复执行`,`Child LOOP in “${parentName}” needs recovery`,`LOOP con trong “${parentName}” cần khôi phục`);
+    const rawError=String(result?.error||'').slice(0,200);
+    const zhReason=recovery?.reason||(rawError?`失败原因 ${rawError}`:'');
+    const enReason=recovery?.reason||(rawError?`Failure reason: ${rawError}`:'');
+    const viReason=recovery?.reason||(rawError?`Lý do lỗi: ${rawError}`:'');
+    const detail=review
+      ?lfT(`子 LOOP「${childName}」的节点「${nodeName}」需要人工判断，请在子 LOOP 运行里处理，处理完父流程会自动继续。`,
+        `Step “${nodeName}” in child LOOP “${childName}” needs human approval. Review it in the child LOOP run; the parent continues automatically afterward.`,
+        `Bước “${nodeName}” trong LOOP con “${childName}” cần phê duyệt thủ công. Hãy xử lý trong lượt chạy LOOP con; LOOP cha sẽ tự động tiếp tục sau đó.`)
+      :lfT(`子 LOOP「${childName}」的节点「${nodeName}」停止执行。${zhReason} 请打开子 LOOP 查看恢复入口。`,
+        `Step “${nodeName}” in child LOOP “${childName}” stopped. ${enReason} Open the child LOOP to review recovery options.`,
+        `Bước “${nodeName}” trong LOOP con “${childName}” đã dừng. ${viReason} Hãy mở LOOP con để xem cách khôi phục.`);
+    const buttonLabel=review?lfT('去确认','Review','Đi xác nhận'):openLabel;
+    // Composed names, ids and provider diagnostics are opaque, even when equal to a dictionary key.
+    out.push(`<div class="child-sop-callout ${focus.status}"><div><b data-i18n-data>${escapeHTML(title)}</b><p data-i18n-data>${escapeHTML(detail)}</p></div><button type="button" class="button primary small" data-open-child-run="${escapeHTML(x.childRunId)}">${buttonLabel}</button></div>`);
   }
   return out.join('');
 }
