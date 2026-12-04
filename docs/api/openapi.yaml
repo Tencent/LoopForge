@@ -574,7 +574,14 @@ paths:
       tags: [System]
       operationId: getHealth
       summary: Check service health
+      parameters:
+        - in: query
+          name: ready
+          description: Set to 1 to also require a working database connection.
+          schema: {type: string, enum: ["1"]}
       responses:
+        "503":
+          description: Database unavailable during a readiness check
         "200":
           description: Service is healthy
           content:
@@ -2833,6 +2840,15 @@ paths:
     get:
       tags: [Assets]
       operationId: listSkills
+      parameters:
+        - name: projectId
+          in: query
+          description: Filter to skills owned by this project.
+          schema: {type: string}
+        - name: includeShared
+          in: query
+          description: With projectId, include skills shared by other projects.
+          schema: {type: boolean, default: false}
       responses:
         "200":
           $ref: "#/components/responses/AssetList"
@@ -3246,6 +3262,15 @@ paths:
     get:
       tags: [Workflows]
       operationId: listWorkflows
+      parameters:
+        - name: projectId
+          in: query
+          description: Filter to LOOPs owned by this project and generic templates.
+          schema: {type: string}
+        - name: includeShared
+          in: query
+          description: With projectId, include LOOPs shared by other projects.
+          schema: {type: boolean, default: false}
       responses:
         "200":
           $ref: "#/components/responses/WorkflowList"
@@ -5750,6 +5775,7 @@ components:
           description: Requested role while pending, granted role once approved.
         reason: {type: string}
         status: {type: string, enum: [pending, approved, rejected, withdrawn]}
+        viewerIsProjectMember: {type: boolean, description: Current membership of the caller in this project. Included in list responses.}
         reviewerId: {type: integer, format: int64}
         createdAt: {type: string, format: date-time}
         updatedAt: {type: string, format: date-time}

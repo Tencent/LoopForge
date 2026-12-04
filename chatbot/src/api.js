@@ -334,7 +334,7 @@ export function projectPickerOptions(projects, user, session, currentProjectId =
   }
   return [
     ...(currentProject ? [currentProject] : []),
-    { id: "", label: "个人对话", description: "不绑定项目", icon: "user" },
+    { id: "", label: "个人对话", description: "不绑定项目", icon: "user", system: true },
     ...available,
     ...unjoined,
   ];

@@ -87,6 +87,9 @@ func TestApplyDeepSeekCredentialCustomBaseURL(t *testing.T) {
 	if !slices.Equal(argv, wantArgv) {
 		t.Fatalf("argv = %q, want %q", argv, wantArgv)
 	}
+	if marker, ok := env[dshProjectCredentialKeysEnv]; !ok || marker != "" {
+		t.Fatal("DeepSeek model binding must clear inherited project credential keys")
+	}
 	if env[agentCLIKeyEnv] != "k" || env["DSH_HOME"] != "/h/.dsh" || env["DEEPSEEK_API_KEY"] != "" {
 		t.Fatalf("env = %v", env)
 	}
@@ -102,8 +105,10 @@ func TestApplyDeepSeekCredentialCustomBaseURL(t *testing.T) {
 	if err := json.Unmarshal(data, &patch); err != nil || len(patch) != 3 {
 		t.Fatalf("patch: %s (%v)", data, err)
 	}
-	if inserts := patch[0].Insert; len(inserts) != 1 || inserts[0].ID != "loopforge-reasoning-stream" || inserts[0].Name != dshReasoningModuleURL {
-		t.Fatal("missing live reasoning plugin in the headless profile")
+	inserts := patch[0].Insert
+	if len(inserts) != 2 || inserts[0].ID != "loopforge-reasoning-stream" || inserts[0].Name != dshReasoningModuleURL ||
+		inserts[1].ID != "loopforge-project-credentials" || inserts[1].Name != dshProjectCredentialModuleURL {
+		t.Fatal("missing LoopForge plugins in the headless profile")
 	}
 	provider := patch[1].Config["providers"].(map[string]any)["agentflow"].(map[string]any)
 	if patch[1].ID != "llm-pi-ai" || provider["api"] != "anthropic-messages" || provider["baseURL"] != "https://gw.example" {

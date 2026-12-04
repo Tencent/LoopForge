@@ -92,6 +92,9 @@ type TelemetryContext struct {
 type ClarificationInput struct {
 	Status   string `json:"status"` // included, not_ready, missing
 	Revision string `json:"revision,omitempty"`
+	// Source is "conversation" when the dispatch carried a clarification
+	// agreed in an AI workspace conversation.
+	Source string `json:"source,omitempty"`
 }
 
 type MetricPoint struct {

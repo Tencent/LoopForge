@@ -16,6 +16,7 @@ async function fetchJSON(path) {
   if (res.status === 401) throw vscode.FileSystemError.Unavailable(workspaceText('请先登录平台后再打开工作区','Sign in to open the workspace.'));
   if (res.status === 404) throw vscode.FileSystemError.FileNotFound();
   if (!res.ok) throw vscode.FileSystemError.Unavailable(body.error || `HTTP ${res.status}`);
+  if (body?.gitUnavailable && !body.available) throw vscode.FileSystemError.Unavailable(body.warning);
   return body;
 }
 
@@ -536,8 +537,12 @@ async function refreshWorkspace(runId, fs, baseFs, controls, decorations, option
   }
   const changes = Array.isArray(info.changes) ? info.changes : [];
   const force = !!options.force;
-  const refreshHistory = force || options.history === true;
-  if (!force && changesSignature(changes) === changesSignature(fs._changes)) {
+  const gitUnavailable = Boolean(info.gitUnavailable);
+  const gitStateChanged = Boolean(fs._gitUnavailable) !== gitUnavailable;
+  if (gitStateChanged && gitUnavailable) vscode.window.setStatusBarMessage(info.warning, 8000);
+  fs._gitUnavailable = gitUnavailable;
+  const refreshHistory = force || options.history === true || gitStateChanged;
+  if (!force && !gitStateChanged && changesSignature(changes) === changesSignature(fs._changes)) {
     return info;
   }
   fs.invalidate();
