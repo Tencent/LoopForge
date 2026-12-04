@@ -3,6 +3,10 @@
 基线：`Tencent/LoopForge` main `87e0b5c`（`fix(dispatch): carry clarification agreed in a conversation into the LOOP run (#1777)`）。
 测试部署：本机真实平台（MariaDB + 平台进程 + 独立 runner `sweep-local`）+ 私有仓库 `Robert0622/loopforge-sweep-20261204-1400`，真实 LLM。
 
+![修复前](shots/03-publish-preflight.png)
+![修复后](shots/after-publish-preflight.png)
+![运行列表](shots/after-runs-zh.png)
+
 ## 1. 发现并修复的问题
 
 ### 问题 A：共享定时任务发布预检与实际发布不一致（#1773 回归）
@@ -16,7 +20,7 @@
 
 **复现**：真实平台，`sweep-1400` 项目下建「共享预览探针」：角色「带私有规则的角色」（rule=带私有规则）。
 修复前预检只列 1 条（角色），修复后列 2 条（角色 + 来自该角色的规则）。
-截图：`shots/03-publish-preflight.png`（修复前） / `shots/after-publish-preflight.png`（修复后）。
+截图：`docs/verification/2026-12-04-sweep/shots/03-publish-preflight.png`（修复前） / `docs/verification/2026-12-04-sweep/shots/after-publish-preflight.png`（修复后）。
 
 **修复**：
 - 服务端在发布事务内重新解析引用并固化清单（`internal/repo/shared_schedule_assets.go`），预检与发布共用 `prepareSharedSchedulePublish`；
