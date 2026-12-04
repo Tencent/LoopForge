@@ -421,6 +421,10 @@ func (h *assistantHandlers) session(c *gin.Context) {
 		view := decorateRunSessionView(h.repo, item)
 		view.MessagesPartial = partial
 		view.MessagesOffset = offset
+		if item.IssueID != "" && item.RunID == "" && !item.Shared {
+			_, available := h.workbenchIssue(item.ProjectID, item.IssueID)
+			view.IssueUnavailable = !available
+		}
 		c.JSON(200, view)
 	case "PUT":
 		if job, ok := h.readGeneration(ownerID, id); ok && job.Status == "running" {
@@ -560,9 +564,10 @@ func (h *assistantHandlers) session(c *gin.Context) {
 			conv.Executor = oldExecutor
 		}
 		if existing.ID != "" {
+			// The dedicated issue endpoint validates new bindings. A transcript
+			// update can keep the old binding even if its target disappeared.
 			conv.IssueID = existing.IssueID
-		}
-		if err := h.validateSessionIssue(c, conv.ProjectID, conv.IssueID, current.ID); err != nil {
+		} else if err := h.validateSessionIssue(c, conv.ProjectID, conv.IssueID, current.ID); err != nil {
 			c.JSON(403, gin.H{"error": err.Error()})
 			return
 		}

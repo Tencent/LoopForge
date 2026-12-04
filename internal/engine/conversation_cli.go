@@ -1,10 +1,35 @@
 package engine
 
 import (
-	"agentflow/internal/runtime"
 	"context"
 	"fmt"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/runtime"
 )
+
+// ConversationGitReadContext inspects checkouts created during a conversation
+// in its own environment, without taking the exclusive CLI execution fence.
+func (e *Engine) ConversationGitReadContext(ctx context.Context, run domain.Run) (context.Context, error) {
+	env, err := e.acquireConversationEnvironment(ctx, run)
+	if err != nil {
+		return nil, err
+	}
+	return runtime.WithSandboxGit(ctx, env.sandbox, runtime.RunCredentials{}), nil
+}
+
+// BindConversationGitRead supplies the assigned runner with only the frozen
+// environment needed for read-only Git commands.
+func (e *Engine) BindConversationGitRead(run domain.Run, request *domain.RunnerWorkspaceRequest) error {
+	spec, err := e.runnerSandboxSpec(run)
+	if err != nil {
+		return err
+	}
+	request.RunKind = run.Kind
+	request.Sandbox = spec
+	request.Workflow = &domain.WorkflowDefinition{ID: run.WorkflowID}
+	return nil
+}
 
 // AcquireConversationCLI uses the workspace's own environment, including its
 // preparation scripts and browser. The caller also owns the durable workspace
