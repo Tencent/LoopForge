@@ -69,6 +69,7 @@ func TestEvolutionP0ToolTraceAndReflectRefineLoop(t *testing.T) {
 		ID: "evp-prior-fail", ProjectID: "evo-p", AssetKind: domain.EvoAssetAgent, AssetID: env.agent.ID,
 		AssetName: env.agent.Name, Title: "盲目删减上下文", Rationale: "去掉所有摘要说明",
 		BaseContent: env.agent.Prompt, BaseHash: domain.ContentHash(env.agent.Prompt),
+		CandidateContent: env.agent.Prompt + "\n仅输出最终结论，省去所有摘要说明。",
 		Status: domain.EvoProposalFailed, Error: "未通过：P1 省 Token 未达标",
 	}); err != nil {
 		t.Fatal(err)
