@@ -13,12 +13,15 @@ import (
 func TestStartRunnerTaskRetriesOnlyDeadlockVictimsAndKeepsLease(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
+		query       bool
 		mysqlNumber uint16
 		wantRetries int
 		wantRunning bool
 	}{
 		{name: "deadlock rolls back and retries whole task transition", mysqlNumber: 1213, wantRetries: 2, wantRunning: true},
 		{name: "lock wait timeout must propagate without retry", mysqlNumber: 1205, wantRetries: 1, wantRunning: false},
+		{name: "select deadlock retries whole transition", query: true, mysqlNumber: 1213, wantRetries: 2, wantRunning: true},
+		{name: "select lock wait timeout propagates", query: true, mysqlNumber: 1205, wantRetries: 1, wantRunning: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, err := OpenTest()
@@ -41,7 +44,7 @@ func TestStartRunnerTaskRetriesOnlyDeadlockVictimsAndKeepsLease(t *testing.T) {
 			injected := &mysqldriver.MySQLError{Number: tc.mysqlNumber, Message: "synthetic first update failed"}
 			calls := 0
 			callback := "test:start_runner_task_deadlock"
-			if err := s.DB.Callback().Update().Before("gorm:update").Register(callback, func(tx *gorm.DB) {
+			inject := func(tx *gorm.DB) {
 				if tx.Statement.Table != "runner_tasks" {
 					return
 				}
@@ -49,17 +52,28 @@ func TestStartRunnerTaskRetriesOnlyDeadlockVictimsAndKeepsLease(t *testing.T) {
 				if calls == 1 {
 					tx.AddError(injected)
 				}
-			}); err != nil {
-				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = s.DB.Callback().Update().Remove(callback) })
+			if tc.query {
+				if err := s.DB.Callback().Query().Before("gorm:query").Register(callback, inject); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := s.DB.Callback().Update().Before("gorm:update").Register(callback, inject); err != nil {
+					t.Fatal(err)
+				}
+			}
 			err = s.StartRunnerTask(task.ID, runner.ID, now)
+			if tc.query {
+				_ = s.DB.Callback().Query().Remove(callback)
+			} else {
+				_ = s.DB.Callback().Update().Remove(callback)
+			}
 			stored, ok := s.RunnerTask(task.ID)
 			if !ok {
 				t.Fatal("task missing after failed or retried transaction")
 			}
 			if calls != tc.wantRetries {
-				t.Fatalf("updates=%d want %d, error=%v", calls, tc.wantRetries, err)
+				t.Fatalf("lock or update calls=%d want %d, error=%v", calls, tc.wantRetries, err)
 			}
 			if tc.wantRunning {
 				if err != nil || stored.Status != domain.RunnerTaskRunning || stored.StartedAt == nil || stored.LeaseOwner != runner.ID {
