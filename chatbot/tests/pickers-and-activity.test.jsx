@@ -126,6 +126,32 @@ describe("pickers and activity", () => {
     expect(selectModel).toHaveBeenCalledWith("m2", "备份 Key");
   });
 
+  // A CLI without a catalog still lets the user type an id, and the id runs on
+  // the connection the menu is showing rather than on whichever is default.
+  test("puts a hand-typed model on the connection the menu shows", async () => {
+    const user = userEvent.setup();
+    const selectCustom = vi.fn(() => true);
+    render(
+      <ModelPicker
+        models={[]}
+        connections={[
+          { id: "官方", name: "官方", default: true, models: [] },
+          { id: "备份 Key", name: "备份 Key", models: [] },
+        ]}
+        value=""
+        connection="备份 Key"
+        open
+        onOpenChange={vi.fn()}
+        onSelect={vi.fn()}
+        onCustomModel={selectCustom}
+      />,
+    );
+    expect(screen.getByText("在「备份 Key」上运行")).toBeInTheDocument();
+    await user.type(screen.getByLabelText("模型 ID"), "glm-5.3-flash");
+    await user.click(screen.getByRole("menuitem", { name: /使用此模型 ID/ }));
+    expect(selectCustom).toHaveBeenCalledWith("glm-5.3-flash", "备份 Key");
+  });
+
   // The family line only earns its space when the list mixes vendors.
   test("shows the model family only when the list mixes vendors", () => {
     const { unmount } = render(

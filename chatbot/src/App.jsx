@@ -3039,7 +3039,7 @@ export default function App() {
                       label={modelLabel}
                       credentialSource={chat.modelCredentialSource}
                       credentialAction={modelCredentialAction}
-                      onCustomModel={chat.canEnterCustomModel ? (id) => chat.setModel(`${chat.executor}:${id}`) : undefined}
+                      onCustomModel={chat.canEnterCustomModel ? (id, connection = "") => chat.setModel(`${chat.executor}:${id}`, connection) : undefined}
                       open={menu?.type === "model"}
                       onOpenChange={(open) => setMenu(open ? { type: "model" } : null)}
                       onSelect={(id, connection) => {

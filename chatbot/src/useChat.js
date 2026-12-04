@@ -1035,8 +1035,11 @@ export function useChat() {
     // and the turn must not silently fall back to it.
     const chosen = selection.connection ? connections.find((item) => item.id === selection.connection) : null;
     if (selection.connection && !chosen) throw new ComposerModelError("所选连接已不存在，请重新选择模型。");
-    if (chosen && !(chosen.models || []).some((item) =>
-      unprefixedModel(selection.executor, item.id) === unprefixedModel(selection.executor, resolved.activeModel)))
+    // A model id typed by hand is in no catalog, so only a model the catalogs know
+    // is checked against the connection it picked; the provider reports the rest.
+    const bindsToKnownModel = (item) => (item.models || []).some((model) =>
+      unprefixedModel(selection.executor, model.id) === unprefixedModel(selection.executor, resolved.activeModel));
+    if (chosen && connections.some(bindsToKnownModel) && !bindsToKnownModel(chosen))
       throw new ComposerModelError("所选连接没有提供该模型，请重新选择。");
     return { model: resolved.activeModel, effort: resolved.activeEffort, connection: chosen ? chosen.id : "" };
   }

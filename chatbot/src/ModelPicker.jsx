@@ -170,7 +170,10 @@ export default function ModelPicker({ models, connections = [], value, connectio
     );
   }
   function chooseCustom() {
-    if (validCustomModelID(customID) && onCustomModel(customID)) {
+    // A typed id still runs on the connection the menu is showing; it is that
+    // connection's provider that has to know the id.
+    const target = connections.length ? activeConnection : "";
+    if (validCustomModelID(customID) && onCustomModel(customID, target)) {
       callbacks.current.onOpenChange(false);
       trigger.current?.focus({ preventScroll: true });
     }
@@ -256,7 +259,10 @@ export default function ModelPicker({ models, connections = [], value, connectio
             {manual ? (
               <button type="button" className="grasp-model-option" role="menuitem" disabled={!validCustomModelID(customID)} onClick={chooseCustom}>
                 <HarnessIcon name="check" size={16} />
-                <span className="model-option-copy"><strong>使用此模型 ID</strong></span>
+                <span className="model-option-copy">
+                  <strong>使用此模型 ID</strong>
+                  {connections.length ? <small>在「{connections.find((item) => item.id === activeConnection)?.name || activeConnection}」上运行</small> : null}
+                </span>
               </button>
             ) : groups ? (matching ? groups.filter((group) => group.models.length).map((group) => (
               <div className="grasp-model-group" key={group.id} role="group" aria-label={group.name}>
