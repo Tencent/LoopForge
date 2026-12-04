@@ -831,7 +831,7 @@ Object.assign(window.LF_I18N_EN,{
   "配置执行机器":"Configure runners",
   "Claude Code、Codex 和 Antigravity 可用账号登录":"Account login for Claude Code, Codex and Antigravity",
 });
-Object.assign(window.LF_I18N_EN,{"查看其他项目共享的技能；共享技能只读，会自动装入平台上所有对话和定时任务，也可绑定到本项目角色。": "Skills shared by other projects. Shared Skills are read-only, are installed automatically into every conversation and scheduled task on the platform, and can be bound to Roles in this project.", "共享后，这个技能会自动装入平台上所有用户的对话和定时任务（包括其他项目和无项目的对话），模型可以直接调用。继续？": "Once shared, this Skill is installed automatically into every user's conversations and scheduled tasks on the platform (including other projects and conversations without a project), and the model can call it directly. Continue?", "共享这个角色会同时共享它绑定的技能：": "Sharing this Role also shares the Skills bound to it: ", "已共享，所有对话和定时任务会自动装入": "Shared. Every conversation and scheduled task will install it automatically", "其他项目可在「共享角色」里选用；绑定的本项目技能会一起共享，并自动装入所有对话": "Other projects can pick it under Shared roles; the project Skills bound to it are shared too and installed into every conversation automatically", "共享技能": "Share Skill", "绑定技能与共享影响": "Bound skills and sharing impact"});
+Object.assign(window.LF_I18N_EN,{"查看其他项目共享的技能；共享技能只读，会自动装入平台上所有对话和定时任务，也可绑定到本项目角色。": "Skills shared by other projects. Shared Skills are read-only, are installed automatically into every conversation and scheduled task on the platform, and can be bound to Roles in this project.", "共享后，这个技能会自动装入平台上所有用户的对话和定时任务（包括其他项目和无项目的对话），模型可以直接调用。继续？": "Once shared, this Skill is installed automatically into every user's conversations and scheduled tasks on the platform (including other projects and conversations without a project), and the model can call it directly. Continue?", "共享这个角色会同时共享它绑定的技能：": "Sharing this Role also shares the Skills bound to it: ", "已共享，所有对话和定时任务会自动装入": "Shared. Every conversation and scheduled task will install it automatically", "其他项目可在「共享角色」里选用；绑定的本项目技能会一起共享，并自动装入所有对话": "Other projects can pick it under Shared roles; the project Skills bound to it are shared too and installed into every conversation automatically", "共享技能": "Share Skill"});
 Object.assign(window.LF_I18N_EN, {
   "执行超时（分钟）": "Execution timeout (minutes)",
   "默认 30 分钟。达到时限会停止本次 AI 执行，已启动的 LOOP 继续运行。": "Defaults to 30 minutes. The deadline stops the AI task. Any LOOPs it started continue running.",
@@ -2044,7 +2044,11 @@ Object.assign(window.LF_I18N_EN, {
  "未发现需处理的运行轨迹问题": "No run trace issues to fix",
  "LOOP 检测发现效率问题": "LOOP detection found efficiency problems"
 });
+
 Object.assign(window.LF_I18N_EN, {
+  "外观": "Appearance",
+  "浅色": "Light",
+  "跟随系统": "System default",
   "会话设置": "Conversation settings",
   "需求状态": "Requirement status",
   "全部需求状态": "All requirement statuses",
@@ -2122,7 +2126,6 @@ Object.assign(window.LF_I18N_EN, {
   "如果服务要求令牌，请在 Authorization 请求头填写 Bearer 加一个空格和令牌。": "If the service requires a token, set the Authorization header to Bearer, a space, and the token.",
   "其他项目可复制此角色。已绑定的本项目技能也会共享，其中的 SKILL.md 会加载到同一平台的个人对话、各项目对话和定时任务。引用或绑定技能时加载其余文件。": "Other projects can copy this role. Its attached skills from this project are also shared. Their SKILL.md files load in personal chats, project chats, and scheduled tasks across this platform. Referencing or attaching a skill loads its other files."
 });
-Object.assign(window.LF_I18N_EN,{"项目成员可在此项目中使用。个人 Git 凭据优先，项目令牌用于匹配的 HTTP(S) 仓库。":"Project members can use these in this project. Personal Git credentials take precedence; a project token serves matching HTTP(S) repositories.","项目成员运行的 Agent 能读取该令牌。请使用只授予所需仓库权限的令牌。":"Agents run by project members can read this token. Use a token limited to the repositories it needs."});
 // Chat home. The conversation frame renders its own Chinese copy; English mode
 // rewrites these strings in place. Names people typed stay out of this list.
 Object.assign(window.LF_I18N_EN, {
@@ -2133,12 +2136,6 @@ Object.assign(window.LF_I18N_EN, {
   "可以这样开始": "Ways to start",
   "描述任务可获得文档草稿或交付流程建议。下方接入和环境检查按需选择。": "Describe a task to get a draft or a delivery LOOP. Setup and environment checks below are optional.",
   "输入问题即可获得建议或草稿。要检查代码仓库与交付流程，先选择项目。": "Ask a question for a suggestion or a draft. Select a project to check repositories and delivery LOOPs.",
-  "查看交付示例": "See a delivery example",
-  "以产品发布为例，把“准备下周发布”拆成可核对的步骤。": "A product launch, for example: “prepare next week's release” split into steps you can check.",
-  "说明发布内容、受众及上线日期。": "Describe what is shipping, who it is for, and the launch date.",
-  "让流程角色起草公告和发布计划，由负责人确认。": "Have the LOOP roles draft the announcement and the launch plan, then have the owner confirm them.",
-  "确认后输出发布清单，列明渠道、时间、责任人和回退步骤。": "After confirmation, produce a launch checklist with channels, timing, owners and a rollback path.",
-  "示例仅供查看，无需配置执行器、仓库或执行机器。": "This example is just for reading. No executor, repository or runner is required.",
   "项目快速接入": "Quick project setup",
   "打算首次派发时，按需准备项目、仓库和模型，并选择默认流程。": "When you first hand work off, set up the project, repository and model, and pick a default LOOP.",
   "新建或接入项目": "Create or connect a project",
@@ -2314,7 +2311,6 @@ Object.assign(window.LF_I18N_EN, {
   "完成接入": "Finish setup",
   "当前项目": "Current project",
   "浅色": "Light",
-  "跟随系统": "Use system setting",
   "在等待人工确认": "Waiting for approval",
   " · 消息正文匹配": " · Matched in the message",
   "独立评审": "Independent review",
@@ -2397,5 +2393,21 @@ Object.assign(window.LF_I18N_EN,{
   "正在打包…": "Packaging…",
   "下载失败，请刷新页面后重试": "Download failed. Refresh the page and try again",
   "已开始下载静态文件": "Static file download started",
-  "设置后端地址失败": "Failed to set backend URL"
+  "设置后端地址失败": "Failed to set backend URL",
+  "关联需求不可用": "Linked requirement unavailable",
+  "原关联需求不可用，可以直接继续对话。": "The linked requirement is unavailable. You can keep chatting.",
+  "重新关联": "Link another requirement",
+  "主需求可选。关联后，对话会读取该需求的最新内容。": "Linking a requirement is optional. The conversation will use its latest details.",
+  "原关联需求已不可用。可解除关联，也可选择其他需求。": "The linked requirement is unavailable. Unlink it or choose another.",
+  "本条消息中的需求引用已不可用。移除引用后可继续发送，也可以选择其他需求。": "A requirement referenced in this message is unavailable. Remove the reference to send, or choose another requirement.",
+  "解除中…": "Unlinking…",
+  "回复生成中，完成后可调整": "Available once the reply finishes",
+  "原关联需求不可用，点击重新关联或解除关联": "Linked requirement unavailable. Click to link another or unlink",
+  "对话目录": "Conversation outline",
+  "对话目录列表": "Conversation outline list",
+  "正在生成回复…": "Generating reply…",
+  "暂无回复": "No reply yet",
+  "上传的文件": "Uploaded file",
+  "（空消息）": "(Empty message)",
+  "已停止，以上是停止前的内容。": "Stopped. Everything above was written before stopping."
 });

@@ -49,9 +49,6 @@ type SOPRequirementCheck struct {
 }
 
 func (e *Engine) prepareWorkflowForRun(wf domain.WorkflowDefinition) (domain.WorkflowDefinition, error) {
-	if err := domain.ValidateWorkflowRunnerBindings(wf); err != nil {
-		return wf, err
-	}
 	wf = defaultWorkflowSandboxProfile(wf)
 	wf, err := configureBaselineAlignCLI(wf)
 	if err != nil {
@@ -163,12 +160,6 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 			return out, err
 		}
 	}
-	if err := e.validateRunApprovers(wf, ec); err != nil {
-		return out, err
-	}
-	if err := e.applyWorkflowRunnerBinding(wf, &ec); err != nil {
-		return out, err
-	}
 	autoAssign := e.selectSOPExecutionTarget(&ec, true)
 	if _, err := e.ResolveRunProjectCredentialEnv(ctx, domain.Run{WorkflowSnapshot: wf, ExecutionContext: ec}); err != nil {
 		return out, err
@@ -183,7 +174,7 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 		profile, _, err = e.selectSOPSandbox(ctx, wf, &ec, repositories, "", workspaceSandboxID, true)
 	default:
 		var found bool
-		if profile, found = e.repo.Sandbox(wf.SandboxProfileID); !found {
+		if profile, found = e.repo.WorkflowSandbox(wf.SandboxProfileID); !found {
 			err = fmt.Errorf("沙箱 %q 已不可用，请在流程设置中选择可用沙箱", wf.SandboxProfileID)
 		}
 	}

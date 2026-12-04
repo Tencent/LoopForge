@@ -47,16 +47,8 @@ func readGateResultFrom(outputs nodeOutputs, path string) (*domain.GateResult, e
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}
-		return nil, domain.WithRunRecovery(err, domain.RunRecoveryResultStorage)
+		return nil, err
 	}
-	result, err := parseGateResult(raw)
-	if err != nil {
-		return nil, domain.WithRunRecovery(err, domain.RunRecoveryInvalidResult)
-	}
-	return result, nil
-}
-
-func parseGateResult(raw []byte) (*domain.GateResult, error) {
 	var result domain.GateResult
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return nil, fmt.Errorf("submit_gate_result payload is invalid: %w", err)
@@ -117,7 +109,7 @@ func applyGateResult(result *domain.GateResult, rejectTarget string) (error, str
 
 func appendSubmitGateInstruction(prompt, rejectTarget string, retry bool) string {
 	if retry {
-		return "刚才没有收到有效的节点终态。不要重复执行任务，也不要只输出文字；请立刻调用 MCP 服务 agentflow-gate 的工具 submit_gate_result（不同 CLI 中可能带服务前缀，如 mcp__agentflow-gate__submit_gate_result 或 agentflow-gate_submit_gate_result），提交 pass、rework、fail 或 human 之一以及具体 reason。选择 pass 或 human 时可在 route 中提交路由标签。选择 human 时还必须填写 actionRequired，明确需要人工确认什么。只有工具调用成功才算完成本节点。"
+		return "刚才没有收到有效的节点终态。不要重复执行任务，也不要只输出文字；请立刻调用 MCP 服务 agentflow-gate 的工具 submit_gate_result（不同 CLI 中可能带服务前缀，如 mcp__agentflow-gate__submit_gate_result、agentflow-gate_submit_gate_result 或 Cursor 中的 agentflow-gate-submit_gate_result），提交 pass、rework、fail 或 human 之一以及具体 reason。选择 pass 或 human 时可在 route 中提交路由标签。选择 human 时还必须填写 actionRequired，明确需要人工确认什么。工具列表里没直接看到时，先列出 MCP 服务 agentflow-gate 的工具再调用；不要根据进程命令行有没有 --mcp-config 判断工具是否存在，部分 CLI 从 HOME 下的配置文件加载 MCP。只有工具调用成功才算完成本节点。"
 	}
 	reworkInstruction := "- rework：存在应由上游节点返工的问题；平台会自动打回该节点；"
 	if strings.TrimSpace(rejectTarget) == "" {
@@ -129,7 +121,7 @@ func appendSubmitGateInstruction(prompt, rejectTarget string, retry bool) string
 
 # 必须提交节点终态
 
-完成任务后必须调用 MCP 服务 agentflow-gate 提供的工具 submit_gate_result（不同 CLI 中可能带服务前缀，如 mcp__agentflow-gate__submit_gate_result 或 agentflow-gate_submit_gate_result，请以当前工具列表中的实际名称为准），提交唯一终态：
+完成任务后必须调用 MCP 服务 agentflow-gate 提供的工具 submit_gate_result（不同 CLI 中可能带服务前缀，如 mcp__agentflow-gate__submit_gate_result、agentflow-gate_submit_gate_result 或 Cursor 中的 agentflow-gate-submit_gate_result，请以当前工具列表中的实际名称为准），提交唯一终态：
 - pass：任务正常完成；平台会按 route（如有）自动流转到下游节点；
 %s
 - fail：本节点无法完成或出现不可恢复错误；平台会直接标记失败，不打回上游；
