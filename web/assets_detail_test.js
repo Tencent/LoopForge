@@ -248,12 +248,12 @@ async function save(type, existing, values) {
   await ctx.saveAsset({ preventDefault() {}, currentTarget: fakeForm({ id: 'dup', name: 'N', description: '' }) });
   assert.ok(calls.some(c => c[0] === 'toast' && /该标识已存在/.test(c[1])), 'duplicate id stays on the create page');
   assert.ok(!calls.some(c => c[0] === 'api'));
-  // A ZIP is one browser file, but the success surfaces summarize the saved files.
+  // One ZIP browser input must display the backend-confirmed fileRef count and bytes.
   const uploadStatus = [];
   const statusNode = { set innerHTML(html) { uploadStatus.push(html); } };
   ctx.$ = selector => selector === '#skillUploadStatus' ? statusNode : null;
   ctx.Blob = Blob;
-  ctx.FormData = class { append() {} };
+  ctx.FormData = FormData;
   ctx.AbortController = AbortController;
   ctx.setTimeout = setTimeout;
   ctx.clearTimeout = clearTimeout;
@@ -266,16 +266,22 @@ async function save(type, existing, values) {
     ctx.lfT = (...strings) => strings[locale] ?? strings[0];
     reset('skills', { skills: [{ id: 'demo', projectId: 'p1', fileRefs: [{ path: 'previous.md', size: 42 }] }] });
     ctx.state.selectedAsset = 'demo';
-    const saved = { id: 'demo', projectId: 'p1', fileRefs: [{ path: 'SKILL.md', size: 132 }, { path: 'rules/marker.txt', size: 66 }] };
-    ctx.fetch = async () => ({ ok: true, json: async () => saved });
+    const saved = { id: 'demo', projectId: 'p1', fileRefs: [{ path: 'SKILL.md', size: 179 }, { path: 'rules/marker.txt', size: 19 }] };
+    ctx.fetch = async (url, { body }) => {
+      assert.strictEqual(url, '/api/skills/demo/files');
+      assert.strictEqual(body.get('files').size, 410, 'request contains one ZIP');
+      assert.strictEqual(body.get('paths'), 'skill.zip', 'preserve opaque uploaded file path');
+      return { ok: true, json: async () => saved };
+    };
     ctx.renderAssets = () => {};
     uploadStatus.length = 0;
     calls.length = 0;
     await ctx.uploadSkillFiles({ files: [archive] });
-    assert.ok(uploadStatus.some(html => html.includes('上传中') && html.includes('410 B')), 'progress reports input archive size');
+    assert.ok(uploadStatus.some(html => html.includes('上传中') && html.includes('410 B')), 'progress reports input ZIP bytes');
     assert.ok(ctx.state.skillUploadStatus.includes(expected), ctx.state.skillUploadStatus);
     assert.ok(calls.some(([kind, message]) => kind === 'toast' && message === expected), JSON.stringify(calls));
-    assert.strictEqual(ctx.state.data.skills[0], saved, 'saved skill replaces the previous record');
+    assert.strictEqual(ctx.state.data.skills[0], saved, 'API response replaces the previous skill record');
+    assert.ok(!ctx.state.skillUploadStatus.includes('rules/marker.txt'), 'success summary does not leak paths');
   }
   console.log('assets detail ok');
 })().catch(err => { console.error(err); process.exit(1); });
