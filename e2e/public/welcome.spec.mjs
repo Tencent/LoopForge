@@ -71,8 +71,10 @@ test('home starters prepare a question or open quick access without calling a mo
     await starter.click();
     await expect(project).toHaveAttribute('aria-expanded','true');
     await expect(input).toHaveValue('');
-    await frame.getByRole('listbox',{name:/^(?:项目|Dự án|Project)$/})
-      .getByRole('option',{name:/^(?:LoopForge 体验项目|Dự án demo LoopForge)(?:\s|$)/}).click();
+    const welcomeOption=frame.getByRole('listbox',{name:/^(?:项目|Dự án|Project)$/})
+      .getByRole('option',{name:/^(?:Dự án trải nghiệm LoopForge|LoopForge 体验项目|Dự án demo LoopForge)(?:\s|$)/});
+    await expect(welcomeOption).toBeVisible();
+    await welcomeOption.click();
     await expect(project).not.toHaveClass(/is-unset/);
   }
   await starter.click();
