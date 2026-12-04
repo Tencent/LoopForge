@@ -1,8 +1,16 @@
 // The chat iframe shares the platform's same-origin language preference.
 // Translate explicit UI labels only; never mutate React-managed DOM or chat content.
 export function chatLocale() {
-  try { const lang = localStorage.getItem("loopforge.lang"); return ["vi", "en", "zh"].includes(lang) ? lang : "vi"; }
-  catch { return "vi"; }
+  let lang = "vi";
+  try {
+    const cookie = (document.cookie || "").match(/(?:^|;\s*)loopforge_lang=(en|zh|vi)(?:;|$)/)?.[1];
+    if (cookie) lang = cookie;
+  } catch { /* A restricted cookie must not block an explicit saved preference. */ }
+  try {
+    const saved = localStorage.getItem("loopforge.lang");
+    if (["vi", "en", "zh"].includes(saved)) lang = saved;
+  } catch { /* Restricted storage still permits the platform cookie or VI default. */ }
+  return lang;
 }
 // English is explicit; untranslated UI and unknown values retain their source text.
 export const chatT = (zh, vi, en = zh) => {
