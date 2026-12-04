@@ -109,3 +109,46 @@ func TestAnalyzeAssistantDiagnosticsUserCancelWithEarlyError(t *testing.T) {
 		t.Fatalf("missing early error context on user cancel:\n%s", joined)
 	}
 }
+
+func TestAnalyzeAssistantDiagnosticsUsesFirstStderrForFailedTurn(t *testing.T) {
+	started := time.Date(2026, 12, 2, 15, 52, 0, 0, time.UTC)
+	exit := 1
+	report := AssistantDiagnostics{
+		Version: 2, GenerationID: "gen-stderr", SessionID: "sess", Status: "failed", StartedAt: started, UpdatedAt: started.Add(time.Minute),
+		Failure: &AssistantFailure{Code: "GENERATION_FAILED", Phase: "execution", Message: "生成失败"},
+		Attempts: []AssistantCLIAttempt{{
+			ID: "gen-stderr/1", Engine: "dsh", Status: "failed", ExitCode: &exit,
+			FirstStderr: []string{"400 invalid_request: reasoning_text must be passed back (request_id=req-1)"},
+		}},
+	}
+	AnalyzeAssistantDiagnostics(&report)
+	if report.Assessment.Outcome != "failure_observed" {
+		t.Fatalf("outcome = %q, want failure_observed", report.Assessment.Outcome)
+	}
+	if !strings.Contains(strings.Join(report.Assessment.Evidence, "\n"), "reasoning_text must be passed back") {
+		t.Fatalf("evidence lacks stderr: %v", report.Assessment.Evidence)
+	}
+
+	report.Attempts[0].FirstStderr = nil
+	AnalyzeAssistantDiagnostics(&report)
+	if report.Assessment.Outcome != "undetermined" {
+		t.Fatalf("without stderr outcome = %q, want undetermined", report.Assessment.Outcome)
+	}
+}
+
+func TestAnalyzeAssistantDiagnosticsSkipsStderrBannerLines(t *testing.T) {
+	exit := 1
+	report := AssistantDiagnostics{
+		Version: 2, GenerationID: "gen-banner", Status: "failed",
+		Failure: &AssistantFailure{Code: "CLI_EXIT_NONZERO", Phase: "execution", Message: "生成失败"},
+		Attempts: []AssistantCLIAttempt{{
+			ID: "gen-banner/1", Engine: "opencode", Status: "failed", ExitCode: &exit,
+			FirstStderr: []string{"opencode v2.0.28", "using config /tmp/x", "Error: 401 unauthorized"},
+		}},
+	}
+	AnalyzeAssistantDiagnostics(&report)
+	evidence := strings.Join(report.Assessment.Evidence, "\n")
+	if !strings.Contains(evidence, "Error: 401 unauthorized") || strings.Contains(evidence, "opencode v2.0.28") {
+		t.Fatalf("evidence should quote the error line, not the banner: %v", report.Assessment.Evidence)
+	}
+}
