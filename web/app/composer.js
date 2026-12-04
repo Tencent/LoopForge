@@ -18,15 +18,17 @@ function setReqPreview(show){
   preview.hidden=!show;
   $('#chatInput').hidden=show;
   $('#reqPreviewToggle').setAttribute('aria-pressed',String(show));
-  if(show)preview.innerHTML=renderRequirementMarkdown(reqDescription())||'<p class="req-preview-empty">暂无文字描述</p>';
+  if(show)preview.innerHTML=renderRequirementMarkdown(reqDescription())||`<p class="req-preview-empty">${typeof lfT==='function'?lfT('暂无文字描述','Nothing to preview yet'):'暂无文字描述'}</p>`;
   else preview.replaceChildren();
 }
 function renderReqImages(){
   const list=$('#reqImages');
   list.hidden=!reqImages.length;
   list.innerHTML=reqImages.map(({file,url},index)=>{
-    const name=escapeHTML(file.name||'图片');
-    return `<li><img src="${escapeHTML(url)}" alt="${name}"><button type="button" data-remove-req-image="${index}" aria-label="移除图片 ${name}">${reqIcon('close',12)}</button></li>`;
+    const label=file.name||(typeof lfT==='function'?lfT('图片','Image'):'图片');
+    const name=escapeHTML(label);
+    const remove=escapeHTML(typeof lfT==='function'?lfT(`移除图片 ${file.name||'图片'}`,`Remove image ${file.name||'Image'}`):`移除图片 ${file.name||'图片'}`);
+    return `<li><img src="${escapeHTML(url)}" alt="${name}"><button type="button" data-remove-req-image="${index}" aria-label="${remove}">${reqIcon('close',12)}</button></li>`;
   }).join('');
   const buttons=list.querySelectorAll('[data-remove-req-image]');
   buttons.forEach((button,index)=>button.onclick=()=>{

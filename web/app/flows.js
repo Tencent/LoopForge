@@ -1328,13 +1328,16 @@ function flowRouteOptionAllowed(n,type){
   return true;
 }
 function clearedRoutingSummary(n,conditioned){
+  const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
   const parts=[];
-  if(conditioned.length)parts.push(`${conditioned.length} 条分支条件`);
-  if(n.defaultTarget)parts.push('默认分支');
-  return parts.join('和');
+  if(conditioned.length)parts.push(t(`${conditioned.length} 条分支条件`,`${conditioned.length} branch condition${conditioned.length===1?'':'s'}`));
+  if(n.defaultTarget)parts.push(t('默认分支','the default route'));
+  return parts.join(t('和',' and '));
 }
 function confirmRepositoryScopeSwitch(n,conditioned){
-  return afConfirm({title:'切换到每个代码仓库？',message:`仓库级脚本不能按路由标签或 JSON 产物选路，切换后会清除该节点的${clearedRoutingSummary(n,conditioned)}。`,danger:true,confirmText:'清除并切换',cancelText:'保持当前范围'});
+  const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
+  const summary=clearedRoutingSummary(n,conditioned);
+  return afConfirm({title:t('切换到每个代码仓库？','Switch to every repository?'),message:t(`仓库级脚本不能按路由标签或 JSON 产物选路，切换后会清除该节点的${summary}。`,`Repository scripts can't route on labels or JSON artifacts. Switching clears ${summary}.`),danger:true,confirmText:t('清除并切换','Clear and switch'),cancelText:t('保持当前范围','Keep the current scope')});
 }
 function clearRoutingForRepositoryScope(n,conditioned){
   conditioned.forEach(edge=>{delete edge.condition});
