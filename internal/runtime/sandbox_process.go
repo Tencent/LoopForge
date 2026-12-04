@@ -236,6 +236,10 @@ func (s *processSandbox) command(ctx context.Context, command CommandSpec, base 
 			return nil, err
 		}
 		args = bwrapPrivateBinds(args, command.privateBinds, command.managedCLIInstall)
+		args, err = bwrapGitTools(args, command.environment)
+		if err != nil {
+			return nil, err
+		}
 		if command.runnerLogin != nil {
 			// Hide host sources and the private journal after all other binds.
 			// The managed CLI uses only its own private HOME and host callback.
@@ -564,6 +568,51 @@ func bwrapPrivateBinds(args, binds []string, managedInstall string) []string {
 	return append(out, "--")
 }
 
+func bwrapGitTools(args []string, environment map[string]string) ([]string, error) {
+	bins := filepath.SplitList(environment[workspaceGitBinsEnv])
+	bound := len(bins) > 0 && environment[SessionGatewayEnv] != ""
+	cache, err := nativeGitToolsRoot()
+	if err != nil {
+		if bound {
+			return nil, err
+		}
+		return args, nil
+	}
+	info, err := os.Stat(cache)
+	if os.IsNotExist(err) {
+		// Reserve the empty mount point before Sandbox startup so a later
+		// Git-bound command cannot make a new cache visible via the host root.
+		_ = ensureNativeGitToolsRoot(cache)
+		info, err = os.Stat(cache)
+	}
+	if err != nil || !info.IsDir() {
+		// An inaccessible path or a file contains no helper directory to
+		// mount. Only a command that needs the Git binding depends on it.
+		if !bound {
+			return args, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("locate Git helper directory: %w", err)
+		}
+		return nil, fmt.Errorf("Git helper path is not a directory: %s", cache)
+	}
+	// The host root is already visible read-only. Mask the Git cache even
+	// for commands without Git bindings, then expose only the selected tools.
+	out := append(args[:len(args)-1], "--tmpfs", cache)
+	if bound {
+		tools := filepath.Dir(bins[len(bins)-1])
+		rel, err := filepath.Rel(cache, tools)
+		runner, installation, inside := strings.Cut(rel, string(filepath.Separator))
+		if err != nil || !inside || !strings.HasPrefix(runner, "runner-") ||
+			(installation != "credential" && !strings.HasPrefix(installation, "git-")) ||
+			strings.ContainsRune(installation, filepath.Separator) {
+			return nil, fmt.Errorf("invalid Git tools directory: %s", tools)
+		}
+		out = append(out, "--ro-bind", tools, tools)
+	}
+	return append(out, "--remount-ro", cache, "--"), nil
+}
+
 // bwrapChdir points the sandboxed process at dir instead of the workspace.
 func bwrapChdir(args []string, dir string) []string {
 	out := append([]string{}, args...)
@@ -625,9 +674,6 @@ func bwrapArgsCommand(workspace string, requirements SandboxRequirements) ([]str
 		} else if statErr != nil && !os.IsNotExist(statErr) {
 			return nil, statErr
 		}
-	}
-	if gitTools, err := nativeGitToolsRoot(); err == nil {
-		args = append(args, "--ro-bind-try", gitTools, gitTools)
 	}
 	return append(args, "--"), nil
 }

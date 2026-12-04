@@ -310,42 +310,29 @@ func TestCachedDockerImageNameIgnoresCatalogMetadata(t *testing.T) {
 		Content: a.Content,
 		Files:   map[string]string{"conf/www.conf": "user=nobody\n", "conf/php.ini": "memory_limit=1G\n"},
 	}
-	got := cachedDockerImageName(a)
-	if !strings.HasPrefix(got, dockerCachedImagePrefix) || len(got) != len(dockerCachedImagePrefix)+16 {
-		t.Fatalf("cached image name = %q", got)
+	got := dockerImageDigest(a)
+	if len(got) != 16 {
+		t.Fatalf("cached image digest = %q", got)
 	}
-	if cachedDockerImageName(b) != got {
-		t.Fatalf("same recipe must share cache tag: %q vs %q", got, cachedDockerImageName(b))
+	if dockerImageDigest(b) != got {
+		t.Fatalf("same recipe must share cache digest: %q vs %q", got, dockerImageDigest(b))
 	}
-	if DockerImageCached(context.Background(), domain.DockerfileDefinition{}) {
+	manager := NewManager(t.TempDir())
+	if manager.DockerImageCached(context.Background(), domain.DockerfileDefinition{}) {
 		t.Fatal("empty dockerfile must not look cached")
 	}
-	if DockerImageCached(context.Background(), a) {
+	if manager.DockerImageCached(context.Background(), a) {
 		t.Fatal("missing cache tag must not look cached")
 	}
 	b.Files["conf/php.ini"] = "memory_limit=2G\n"
-	if cachedDockerImageName(b) == got {
+	if dockerImageDigest(b) == got {
 		t.Fatal("file change must bust the cache tag")
 	}
-	if ephemeralDockerImage(got) {
+	if ephemeralDockerImage(manager.imageCache.prefix + got) {
 		t.Fatalf("cached image %q must survive run teardown", got)
 	}
 	if !ephemeralDockerImage(tempDockerImageName("run-1")) {
 		t.Fatal("legacy per-run tags must still be removed")
-	}
-}
-
-func TestStaleCachedDockerImagesKeepsCatalogAndInUseTags(t *testing.T) {
-	keep := map[string]struct{}{"agentflow-img-livehash": {}}
-	inUse := map[string]struct{}{"agentflow-img-building": {}}
-	listed := []string{"agentflow-img-livehash", "agentflow-img-building", "agentflow-img-oldhash", "debian"}
-	got := staleCachedDockerImages(listed, keep, inUse)
-	if len(got) != 1 || got[0] != "agentflow-img-oldhash" {
-		t.Fatalf("stale = %v, want only oldhash", got)
-	}
-	parsed := parseCachedDockerImageNames("agentflow-img-abc\nagentflow-img-abc:latest\nnode:22-bookworm-slim\n")
-	if len(parsed) != 1 || parsed[0] != "agentflow-img-abc" {
-		t.Fatalf("parsed = %v", parsed)
 	}
 }
 

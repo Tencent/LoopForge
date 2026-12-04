@@ -446,6 +446,31 @@ func (r *CatalogRepo) Sandboxes() []domain.SandboxProfile {
 	return profiles
 }
 
+// SandboxDockerfiles reads the catalog's build inputs for image reclamation.
+// An unreadable recipe makes the keep set incomplete and must prevent deletion.
+func (r *CatalogRepo) SandboxDockerfiles() ([]domain.DockerfileDefinition, error) {
+	var rows []sandboxRow
+	if err := r.DB.Select("id", "payload").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	dockerfiles := make([]domain.DockerfileDefinition, 0, len(rows)+1)
+	for _, row := range rows {
+		var payload struct {
+			Dockerfile *domain.SandboxDockerfile `json:"dockerfile"`
+		}
+		if err := json.Unmarshal(row.Payload, &payload); err != nil {
+			return nil, fmt.Errorf("decode sandbox %q Dockerfile: %w", row.ID, err)
+		}
+		if d := payload.Dockerfile; d != nil && strings.TrimSpace(d.Content) != "" {
+			dockerfiles = append(dockerfiles, domain.DockerfileDefinition{Content: d.Content, Files: d.Files})
+		}
+	}
+	if fallback := domain.RunnerSandbox(GenericDockerSandbox()).Dockerfile; fallback != nil {
+		dockerfiles = append(dockerfiles, *fallback)
+	}
+	return dockerfiles, nil
+}
+
 func (r *CatalogRepo) Sandbox(id string) (domain.SandboxProfile, bool) {
 	isDefault := isDefaultSandboxID(id)
 	if isDefault {
@@ -613,7 +638,15 @@ func (r *CatalogRepo) storedWorkflow(id string) (domain.WorkflowDefinition, bool
 }
 
 func (r *CatalogRepo) PutWorkflow(v domain.WorkflowDefinition) error {
-	return r.putWorkflow(v, false)
+	if !v.Shared {
+		return r.putWorkflow(v, false)
+	}
+	// Commit the shared LOOP, its direct roles and their assets together.
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		catalog := *r
+		catalog.deps = &deps{DB: tx}
+		return catalog.putWorkflow(v, false)
+	})
 }
 
 func workflowContent(v domain.WorkflowDefinition) string {
@@ -714,6 +747,19 @@ func (r *CatalogRepo) putWorkflow(v domain.WorkflowDefinition, publishing bool) 
 		if v.Revision != old.Revision {
 			return fmt.Errorf("workflow revision conflict: current revision is %d", old.Revision)
 		}
+	}
+	if v.Shared && !v.Generic {
+		roles, err := r.privateWorkflowAgents(v)
+		if err != nil {
+			return err
+		}
+		for _, id := range roles {
+			if err := r.ShareAgent(id); err != nil {
+				return fmt.Errorf("share LOOP role %q: %w", id, err)
+			}
+		}
+	}
+	if ok {
 		if !publishing && workflowContent(v) == workflowContent(old) {
 			return nil
 		}

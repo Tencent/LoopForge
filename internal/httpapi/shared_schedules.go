@@ -64,18 +64,20 @@ func (h *scheduleHandlers) requireScheduleJob(c *gin.Context, job domain.Schedul
 	return false
 }
 func (h *scheduleHandlers) visibleScheduleJobs(r *http.Request, jobs []domain.ScheduleJob) []domain.ScheduleJob {
+	if h == nil || h.deps == nil || h.repo == nil || len(jobs) == 0 {
+		return []domain.ScheduleJob{}
+	}
 	out := make([]domain.ScheduleJob, 0, len(jobs))
+	resolver := newScheduleReferenceResolver(h.repo)
 	var sessionIDs []string
 	for _, job := range jobs {
 		if h.scheduleJobAllowed(r, job, false) {
 			if job.SharedTaskID != "" {
-				if version, err := h.repo.SharedScheduleVersion(job.SharedTaskID, job.SharedTaskVersion); err == nil {
-					job.References = domain.CloneAssistantReferences(version.References)
+				if version, ok := resolver.sharedVersion(job.SharedTaskID, job.SharedTaskVersion); ok {
+					job.References = resolver.resolveSharedVersionReferences(version)
 				}
-			} else if h.assistant != nil && len(job.References) > 0 {
-				if refs, err := h.assistant.scheduledMessageReferences(job.ProjectID, job.References); err == nil {
-					job.References = refs
-				}
+			} else if len(job.References) > 0 {
+				job.References = resolver.resolveJobReferences(job.ProjectID, job.References)
 			}
 			job.LastSessionGone = false
 			job = withScheduleNextRun(job)
@@ -109,6 +111,10 @@ func (h *scheduleHandlers) sharedScheduleTasks(c *gin.Context) {
 		respond(c, err)
 		return
 	}
+	resolver := newScheduleReferenceResolver(h.repo)
+	for i := range items {
+		items[i].References = resolver.resolveSharedVersionReferences(items[i])
+	}
 	c.JSON(200, items)
 }
 func (h *scheduleHandlers) sharedScheduleVersions(c *gin.Context) {
@@ -127,8 +133,37 @@ func (h *scheduleHandlers) sharedScheduleVersions(c *gin.Context) {
 		c.JSON(404, gin.H{"error": "共享任务不存在"})
 		return
 	}
+	resolver := newScheduleReferenceResolver(h.repo)
+	for i := range items {
+		items[i].References = resolver.resolveSharedVersionReferences(items[i])
+	}
 	c.JSON(200, items)
 }
+func (h *scheduleHandlers) previewPublishSharedSchedule(c *gin.Context) {
+	job, ok := h.repo.ScheduleJob(c.Param("id"))
+	if !ok {
+		c.JSON(404, gin.H{"error": "定时任务不存在"})
+		return
+	}
+	if _, exists := h.repo.Project(job.ProjectID); !exists {
+		c.JSON(http.StatusForbidden, gin.H{"error": "没有该项目的定时任务访问权限"})
+		return
+	}
+	if !h.requireScheduleProject(c, job.ProjectID, true) {
+		return
+	}
+	if !job.SkipDispatch || job.SharedTaskID != "" {
+		c.JSON(400, gin.H{"error": "仅独立 AI 定时任务可以发布共享版本"})
+		return
+	}
+	preview, err := h.repo.PreviewSharedSchedulePublish(job.ID, job.ProjectID)
+	if err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(200, preview)
+}
+
 func (h *scheduleHandlers) publishSharedSchedule(c *gin.Context) {
 	job, ok := h.repo.ScheduleJob(c.Param("id"))
 	if !ok {
