@@ -9,20 +9,51 @@
  async function request(path,method,body){const response=await fetch(path,{method:method||'GET',headers:method?{'Content-Type':'application/json'}:{},body:method?JSON.stringify(body||{}):undefined,credentials:'same-origin',cache:'no-store'});const data=await response.json().catch(()=>({}));if(!response.ok&&!data.draft)throw new Error(data.error||'请求未完成');return response.ok?data:Object.assign(data.draft,{notice:data.error});}
  function failure(error){content.innerHTML=`<p class="error">${escape(error.message)}</p><p>请回到聊天中重新发起请求。</p>`;}
  const labels={pending:'等待确认',executing:'执行中',executed:'已执行',failed:'部分或全部未完成',needs_review:'执行中断，待核对',expired:'已过期',cancelled:'已取消'};
+ // Operation and result lines arrive as fixed wording around names
+ // (internal/httpapi/bot_drafts.go). English mode rebuilds the wording and
+ // keeps every name as written; Chinese mode prints the line unchanged.
+ const english=()=>typeof window.lfLang==='function'&&window.lfLang()==='en';
+ const copy=(zh,en)=>typeof window.lfT==='function'?window.lfT(zh,en):zh;
+ const asTyped=s=>`<span data-i18n-skip>${escape(s)}</span>`;
+ const VERBS={保存:'Save',删除:'Delete',派发:'Dispatch',启动:'Start',取消:'Cancel',退回:'Send back',运行:'Run',恢复:'Restore',通过:'Approve',重试:'Retry',暂停:'Pause',继续:'Resume',重新打开:'Reopen',发布:'Publish',复制:'Copy'};
+ const RESOURCES={需求:'requirement',LOOP:'LOOP',角色:'role',项目:'project',规则:'rule',技能:'skill',定时任务:'scheduled task',运行:'run','AI 助手任务':'AI assistant task',沙箱:'sandbox',Dockerfile:'Dockerfile',环境安装脚本:'install script',业务领域:'business domain',仓库:'repository'};
+ const NOTES={仓库:'repository',LOOP:'LOOP',注意:'note'};
+ const OUTCOMES={已完成:'Done',未完成:'Not finished',未执行:'Not run',未启动:'Not started',已启动:'Started'};
+ function actionLabel(label){
+  for(const [zh,en] of Object.entries(VERBS)){
+   const resource=label.startsWith(zh)&&RESOURCES[label.slice(zh.length)];
+   if(resource)return escape(`${en} ${resource}`);
+  }
+  return escape(label);
+ }
+ function operationHTML(line){
+  let rest=String(line),tail='';
+  for(let m;(m=rest.match(/（(仓库|LOOP|注意)：([^（）]*)）$/));){tail=` (${NOTES[m[1]]}: ${asTyped(m[2])})`+tail;rest=rest.slice(0,m.index);}
+  const i=rest.indexOf('：');
+  return (i<0?actionLabel(rest):`${actionLabel(rest.slice(0,i))}: ${asTyped(rest.slice(i+1))}`)+tail;
+ }
+ function resultHTML(line){
+  const m=String(line).match(/^(已完成|未完成|未执行|未启动|已启动)：([\s\S]*)$/);
+  if(!m)return asTyped(line);
+  let body=m[2],tail='';
+  const last=body.match(m[1]==='已启动'?/（运行 ([^（）]*)）$/:/（([^（）]*)）$/);
+  if(last&&m[1]!=='已完成'){tail=m[1]==='已启动'?` (run ${asTyped(last[1])})`:` (${asTyped(last[1])})`;body=body.slice(0,last.index);}
+  return `${OUTCOMES[m[1]]}: ${m[1]==='已启动'||m[1]==='未启动'?asTyped(body):operationHTML(body)}${tail}`;
+ }
  function meta(d){const when=d.status==='pending'?new Date(d.expiresAt).toLocaleString():'';const rows=[['机器人',d.botName,true],['项目',d.projectName,true],['状态',labels[d.status]||d.status,false],['有效期至',when,false]].filter(([,v])=>v);return `<dl>${rows.map(([k,v,skip])=>`<dt>${escape(k)}</dt><dd${skip?' data-i18n-skip':''}>${escape(v)}</dd>`).join('')}</dl>`;}
  function render(d){
-  const ops=`<ol>${(d.operations||[]).map(o=>`<li data-i18n-skip>${escape(String(o).replace(/^\d+\.\s*/,''))}</li>`).join('')}</ol>`;
-  const results=d.results?.length?`<p>执行结果</p><ol>${d.results.map(r=>`<li class="${/^已(完成|启动)/.test(r)?'ok':'error'}" data-i18n-skip>${escape(r)}</li>`).join('')}</ol>`:'';
+  const ops=`<ol>${(d.operations||[]).map(o=>{const line=String(o).replace(/^\d+\.\s*/,'');return english()?`<li>${operationHTML(line)}</li>`:`<li>${escape(line)}</li>`;}).join('')}</ol>`;
+  const results=d.results?.length?`<p>执行结果</p><ol>${d.results.map(r=>`<li class="${/^已(完成|启动)/.test(r)?'ok':'error'}">${english()?resultHTML(r):escape(r)}</li>`).join('')}</ol>`:'';
   const notice=d.notice?`<p class="error">${escape(d.notice)}</p>`:d.reason?`<p class="${d.status==='needs_review'?'error':''}">${escape(d.reason)}</p>`:'';
   if(d.status==='pending'){
    // New requirements: pick the LOOP and whether to start it right away.
    // The first option is the project default (empty value), like the
    // requirement form on the platform.
-   const options=i=>`<option value="" ${i.workflowId?'':'selected'}>项目默认 LOOP（${escape(i.defaultWorkflowName||'按来源默认')}）</option>`+(d.workflows||[]).map(w=>`<option value="${escape(w.id)}" ${w.id===i.workflowId?'selected':''}>${escape(w.name)}</option>`).join('');
+   const options=i=>`<option value="" ${i.workflowId?'':'selected'} data-i18n-skip>${copy(`项目默认 LOOP（${escape(i.defaultWorkflowName||'按来源默认')}）`,`Project default LOOP (${escape(i.defaultWorkflowName||'Source default')})`)}</option>`+(d.workflows||[]).map(w=>`<option value="${escape(w.id)}" ${w.id===i.workflowId?'selected':''} data-i18n-skip>${escape(w.name)}</option>`).join('');
    // The repository: the project default first (empty value), then the
    // project's repositories. Shown when the project has any.
    const repos=d.repositories||[];
-   const repoOptions=i=>`<option value="" ${i.repositoryId?'':'selected'}>${i.defaultRepositoryName?`项目默认仓库（${escape(i.defaultRepositoryName)}）`:'不绑定仓库（项目未设默认仓库）'}</option>`+repos.map(r=>`<option value="${escape(r.id)}" ${r.id===i.repositoryId?'selected':''}>${escape(r.name)}</option>`).join('');
+   const repoOptions=i=>`<option value="" ${i.repositoryId?'':'selected'}${i.defaultRepositoryName?' data-i18n-skip':''}>${i.defaultRepositoryName?copy(`项目默认仓库（${escape(i.defaultRepositoryName)}）`,`Project default repository (${escape(i.defaultRepositoryName)})`):'不绑定仓库（项目未设默认仓库）'}</option>`+repos.map(r=>`<option value="${escape(r.id)}" ${r.id===i.repositoryId?'selected':''} data-i18n-skip>${escape(r.name)}</option>`).join('');
    const repoField=i=>repos.length?`<label>仓库<br><select class="repo">${repoOptions(i)}</select></label>`:'';
    const sops=(d.newIssues||[]).length?`<p>新需求使用的${repos.length?'仓库和 ':''}LOOP</p>${d.newIssues.map(i=>`<div class="sop" data-index="${i.index}"><strong data-i18n-skip>${escape(i.title)}</strong>${repoField(i)}<label>LOOP<br><select class="wf">${options(i)}</select></label><label><input type="checkbox"> 创建后立即启动这个 LOOP</label></div>`).join('')}`:'';
    content.innerHTML=`${meta(d)}<p>Bot 将使用你的平台账号和项目权限执行以下操作：</p>${ops}${sops}${notice}<p><button id="confirm">确认执行</button> <button class="secondary" id="cancel">取消</button></p><small>每个确认链接只能执行一次；重复点击不会重复执行。</small>`;

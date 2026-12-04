@@ -47,11 +47,11 @@ function leftover(document) {
 }
 
 // A standalone page as an English user opens it: boot.js reads the saved language.
-async function standalonePage(name, script, hash, reply) {
+async function standalonePage(name, script, hash, reply, lang = 'en') {
   const html = await readFile(path.join(WEB_ROOT, name), 'utf8');
   const dom = new JSDOM(html, { runScripts: 'outside-only', url: `http://127.0.0.1/${name}${hash}` });
   const { window } = dom;
-  window.localStorage.setItem('loopforge.lang', 'en');
+  window.localStorage.setItem('loopforge.lang', lang);
   window.fetch = async (url) => {
     const body = reply(new URL(url, 'http://127.0.0.1/').pathname);
     return { ok: true, status: 200, json: async () => body };
@@ -97,15 +97,68 @@ test('the chat binding and approval pages read as English and keep names as type
   assert.match(linked.document.getElementById('content').textContent, /now linked to lisi\./);
   assert.deepEqual(leftover(linked.document), [], 'bot-bind: linked');
   linked.close();
+});
 
-  const draft = { status: 'pending', botName: '研发助手', projectName: '支付项目', expiresAt: '2026-12-05T00:00:00Z',
-    operations: ['1. 新建需求「登录页优化」'], workflows: [], repositories: [{ id: 'r1', name: 'pay-api' }],
-    newIssues: [{ index: 0, title: '登录页优化', workflowId: '', defaultWorkflowName: '', repositoryId: '', defaultRepositoryName: 'pay-api' }] };
-  const approve = await standalonePage('bot-approve.html', 'bot-approve.js', `#draft=${'b'.repeat(32)}`,
-    (p) => (p === '/api/auth/current' ? signedIn : draft));
-  assert.deepEqual(leftover(approve.document), [], 'bot-approve: pending');
-  assert.ok([...approve.document.querySelectorAll('option')].some((o) => o.textContent === 'Project default LOOP (Source default)'));
-  approve.close();
+// The server writes these lines as fixed wording around names (internal/httpapi/bot_drafts.go).
+const approvalDraft = (overrides = {}) => ({
+  status: 'pending', botName: '研发助手', projectName: '支付项目', expiresAt: '2026-12-05T00:00:00Z',
+  operations: ['1. 保存需求：分支（仓库：分支）（LOOP：分支）'],
+  workflows: [{ id: 'w-zh', name: '分支' }, { id: 'w-en', name: 'Branch' }],
+  repositories: [{ id: 'r-zh', name: '分支' }, { id: 'r-en', name: 'Branch' }],
+  newIssues: [{ index: 0, title: '分支', workflowId: '', defaultWorkflowName: '', repositoryId: '', defaultRepositoryName: '分支' }],
+  ...overrides,
+});
+const approvalPage = (draft, lang) => standalonePage('bot-approve.html', 'bot-approve.js', `#draft=${'b'.repeat(32)}`,
+  (p) => (p === '/api/auth/current' ? { user: { isGuest: false } } : draft), lang);
+const optionTexts = (document, selector) => [...document.querySelectorAll(`${selector} option`)].map((o) => [o.value, o.textContent]);
+
+test('the approval page keeps LOOP and repository names apart in English mode', async () => {
+  const page = await approvalPage(approvalDraft(), 'en');
+  const { document } = page;
+  assert.deepEqual(optionTexts(document, 'select.wf'), [['', 'Project default LOOP (Source default)'], ['w-zh', '分支'], ['w-en', 'Branch']]);
+  assert.deepEqual(optionTexts(document, 'select.repo'), [['', 'Project default repository (分支)'], ['r-zh', '分支'], ['r-en', 'Branch']]);
+  assert.equal(document.querySelector('ol li').textContent, 'Save requirement: 分支 (repository: 分支) (LOOP: 分支)');
+  assert.deepEqual(leftover(document), [], 'bot-approve: pending');
+  page.close();
+});
+
+test('the approval page translates the fixed result wording and keeps names as typed', async () => {
+  const results = ['已完成：保存需求：分支（LOOP：分支）', '已启动：分支（运行 run-1）', '未启动：分支（没有可用的执行机器）'];
+  const english = await approvalPage(approvalDraft({ status: 'executed', results }), 'en');
+  assert.deepEqual([...english.document.querySelectorAll('ol')[1].children].map((li) => li.textContent), [
+    'Done: Save requirement: 分支 (LOOP: 分支)', 'Started: 分支 (run run-1)', 'Not started: 分支 (没有可用的执行机器)',
+  ]);
+  english.close();
+  // Chinese mode prints every server line exactly as it arrived.
+  const chinese = await approvalPage(approvalDraft({ status: 'executed', results }), 'zh');
+  const lists = chinese.document.querySelectorAll('ol');
+  assert.deepEqual([...lists[0].children].map((li) => li.textContent), ['保存需求：分支（仓库：分支）（LOOP：分支）']);
+  assert.deepEqual([...lists[1].children].map((li) => li.textContent), results);
+  chinese.close();
+});
+
+test('a clarification answer is sent as the model wrote it in both languages', async (t) => {
+  const app = await loadApp({ dispatchReady: false });
+  t.after(app.close);
+  const questions = [{ question: '需求名称怎么定？', options: ['需求名称', '分支'] }];
+  const html = app.evaluate(`clarifyQuestionCardsHTML(${JSON.stringify(questions)}, null)`);
+  const collect = app.evaluate('collectIssueClarifyReply.toString()');
+  for (const lang of ['en', 'zh']) {
+    // A page with the real translation observer running, as in the browser.
+    const dom = new JSDOM(`<!doctype html><html data-lang="${lang}"><body></body></html>`, { runScripts: 'outside-only', url: 'http://127.0.0.1/' });
+    for (const file of ['i18n-en.js', 'i18n.js']) {
+      new vm.Script(await readFile(path.join(WEB_ROOT, file), 'utf8'), { filename: file }).runInContext(dom.getInternalVMContext());
+    }
+    const host = dom.window.document.createElement('div');
+    host.innerHTML = html;
+    dom.window.document.body.append(host);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    host.querySelectorAll('.issue-clarify-option').forEach((button) => button.classList.add('selected'));
+    const reply = new vm.Script(`const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];(${collect})()`)
+      .runInContext(dom.getInternalVMContext());
+    assert.equal(reply, '1. 需求名称怎么定？ 需求名称、分支', lang);
+    dom.window.close();
+  }
 });
 
 test('English mode translates the copy that used to survive as mixed Chinese', async () => {
