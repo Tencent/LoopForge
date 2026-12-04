@@ -98,7 +98,7 @@ func TestWorkspaceCheckpointFilesRestoreReuseAndProtectPreviousArchive(t *testin
 			t.Fatal(err)
 		}
 	}
-	if err := store.PruneWorkspaceCheckpointFiles(t.Context(), time.Now()); err != nil {
+	if err := store.PruneRunStorageFiles(t.Context(), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(file); !os.IsNotExist(err) {

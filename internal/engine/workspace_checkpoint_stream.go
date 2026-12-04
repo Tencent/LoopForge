@@ -76,6 +76,8 @@ func (e *Engine) closeCheckpointTransfer(ctx context.Context, run domain.Run, id
 // responses carried WorkspaceErrorTerminalActive.
 const legacyCheckpointTerminalActive = "workspace terminal is still active"
 
+var errCheckpointExportBusy = fmt.Errorf("runner checkpoint export: %w", repo.ErrWorkspaceInUse)
+
 func workspaceCheckpointResponseError(response domain.RunnerWorkspaceResponse) error {
 	if response.Error == "" && response.Status < 400 {
 		return nil
@@ -128,6 +130,9 @@ func (e *Engine) downloadConversationCheckpoint(ctx context.Context, run domain.
 		return err
 	}
 	if err = workspaceCheckpointResponseError(response); err != nil {
+		if errors.Is(err, repo.ErrWorkspaceInUse) {
+			return errCheckpointExportBusy
+		}
 		if errors.Is(err, os.ErrNotExist) && idleSOPStatus(run) && e.defaultExecutionRunner(run) != "" {
 			// Export may also report a missing file inside the checkout. Only
 			// the Runner's direct probe can confirm that the root is absent.

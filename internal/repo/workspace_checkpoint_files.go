@@ -129,7 +129,7 @@ func (r *RunsRepo) publishWorkspaceCheckpointFile(ctx context.Context, runID, to
 			return err
 		}
 		if !reuse {
-			if err := r.installWorkspaceCheckpointFile(file.Name(), archiveID, now); err != nil {
+			if err := r.installStoredFile(file.Name(), archiveID+workspaceCheckpointFileSuffix, now); err != nil {
 				return err
 			}
 		}
@@ -147,7 +147,7 @@ func (r *RunsRepo) publishWorkspaceCheckpointFile(ctx context.Context, runID, to
 	})
 }
 
-func (r *RunsRepo) installWorkspaceCheckpointFile(staging, archiveID string, now time.Time) error {
+func (r *RunsRepo) installStoredFile(staging, name string, now time.Time) error {
 	dir, err := os.Open(r.checkpointDir)
 	if err != nil {
 		return err
@@ -156,7 +156,7 @@ func (r *RunsRepo) installWorkspaceCheckpointFile(staging, archiveID string, now
 	if err := os.Chtimes(staging, now, now); err != nil {
 		return err
 	}
-	if err := os.Rename(staging, filepath.Join(r.checkpointDir, archiveID+workspaceCheckpointFileSuffix)); err != nil {
+	if err := os.Rename(staging, filepath.Join(r.checkpointDir, name)); err != nil {
 		return err
 	}
 	// The file and directory entry must be durable before MySQL can publish
@@ -178,7 +178,11 @@ func (r *RunsRepo) workspaceCheckpointFileIntact(ctx context.Context, item Works
 }
 
 func isWorkspaceCheckpointFileID(id string) bool {
-	value, ok := strings.CutPrefix(id, workspaceCheckpointFilePrefix)
+	return isStoredFileID(id, workspaceCheckpointFilePrefix)
+}
+
+func isStoredFileID(id, prefix string) bool {
+	value, ok := strings.CutPrefix(id, prefix)
 	if !ok || len(value) != 48 {
 		return false
 	}
@@ -193,50 +197,60 @@ func (r *RunsRepo) openWorkspaceCheckpointFile(item WorkspaceCheckpoint) (io.Rea
 	if item.ArchiveBytes <= 0 || item.ArchiveBytes > workspaceCheckpointArchiveBytes || item.ArchiveChunks != 0 || len(item.SHA256) != 64 {
 		return nil, fmt.Errorf("工作区快照校验失败：invalid file manifest")
 	}
+	source, err := r.openStoredFile(item.ArchiveID+workspaceCheckpointFileSuffix, item.ArchiveBytes, item.SHA256)
+	if err != nil {
+		return nil, fmt.Errorf("工作区快照校验失败：%w", err)
+	}
+	return source, nil
+}
+
+func (r *RunsRepo) openStoredFile(name string, size int64, digest string) (io.ReadCloser, error) {
 	root, err := os.OpenRoot(r.checkpointDir)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
-	name := item.ArchiveID + workspaceCheckpointFileSuffix
 	info, err := root.Lstat(name)
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Size() != item.ArchiveBytes {
-		return nil, fmt.Errorf("工作区快照校验失败：invalid checkpoint file")
+	if !info.Mode().IsRegular() || info.Size() != size {
+		return nil, fmt.Errorf("invalid stored file size or mode")
 	}
 	file, err := root.Open(name)
 	if err != nil {
 		return nil, err
 	}
 	opened, err := file.Stat()
-	if err != nil || !os.SameFile(info, opened) || opened.Size() != item.ArchiveBytes {
+	if err != nil || !os.SameFile(info, opened) || opened.Size() != size {
 		file.Close()
-		return nil, fmt.Errorf("工作区快照校验失败：checkpoint file changed while opening")
+		return nil, fmt.Errorf("stored file changed while opening")
 	}
-	return &workspaceCheckpointFileReader{File: file, remaining: item.ArchiveBytes, checksum: sha256.New(), digest: item.SHA256}, nil
+	return &storedFileReader{file: file, remaining: size, checksum: sha256.New(), digest: digest}, nil
 }
 
-type workspaceCheckpointFileReader struct {
-	*os.File
+type storedFileReader struct {
+	file      *os.File
 	remaining int64
 	checksum  hash.Hash
 	digest    string
 	err       error
 }
 
-func (r *workspaceCheckpointFileReader) Read(p []byte) (int, error) {
+func (r *storedFileReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
 	if r.err != nil {
 		return 0, r.err
 	}
-	n, err := r.File.Read(p[:min(int64(len(p)), r.remaining)])
+	n, err := r.file.Read(p[:min(int64(len(p)), r.remaining)])
 	r.checksum.Write(p[:n])
 	r.remaining -= int64(n)
-	if r.remaining == 0 {
+	if r.remaining == 0 && (err == nil || err == io.EOF) {
 		err = io.EOF
 		if hex.EncodeToString(r.checksum.Sum(nil)) != r.digest {
-			err = fmt.Errorf("工作区快照校验失败：checkpoint checksum mismatch")
+			err = fmt.Errorf("stored file checksum mismatch")
 		}
 	} else if err == io.EOF {
 		err = io.ErrUnexpectedEOF
@@ -245,15 +259,17 @@ func (r *workspaceCheckpointFileReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+func (r *storedFileReader) Close() error { return r.file.Close() }
+
 type checkpointFileContextReader struct {
 	ctx context.Context
 	io.Reader
 }
 
-// PruneWorkspaceCheckpointFiles removes abandoned staging files and retired
-// archives. The grace period exceeds the checkpoint save and lease budgets.
+// PruneRunStorageFiles removes abandoned staging files and unreferenced
+// archives and artifacts. The age cutoff exceeds the checkpoint save and lease budgets.
 // A failed manifest query must preserve the files in that batch.
-func (r *RunsRepo) PruneWorkspaceCheckpointFiles(ctx context.Context, now time.Time) error {
+func (r *RunsRepo) PruneRunStorageFiles(ctx context.Context, now time.Time) error {
 	if r.checkpointDir == "" {
 		return nil
 	}
@@ -273,7 +289,7 @@ func (r *RunsRepo) PruneWorkspaceCheckpointFiles(ctx context.Context, now time.T
 			return err
 		}
 		entries, readErr := dir.ReadDir(256)
-		if err := r.pruneWorkspaceCheckpointFileBatch(ctx, root, entries, cutoff); err != nil {
+		if err := r.pruneRunStorageFileBatch(ctx, root, entries, cutoff); err != nil {
 			return err
 		}
 		if readErr == io.EOF {
@@ -285,12 +301,15 @@ func (r *RunsRepo) PruneWorkspaceCheckpointFiles(ctx context.Context, now time.T
 	}
 }
 
-func (r *RunsRepo) pruneWorkspaceCheckpointFileBatch(ctx context.Context, root *os.Root, entries []os.DirEntry, cutoff time.Time) error {
-	var archiveIDs, staging []string
+func (r *RunsRepo) pruneRunStorageFileBatch(ctx context.Context, root *os.Root, entries []os.DirEntry, cutoff time.Time) error {
+	var archiveIDs, artifactIDs, remove []string
 	for _, entry := range entries {
 		id, hasSuffix := strings.CutSuffix(entry.Name(), workspaceCheckpointFileSuffix)
 		archive := hasSuffix && isWorkspaceCheckpointFileID(id)
-		if !archive && !strings.HasPrefix(entry.Name(), workspaceCheckpointTempPrefix) {
+		artifactID, hasSuffix := strings.CutSuffix(entry.Name(), runArtifactFileSuffix)
+		artifact := hasSuffix && isStoredFileID(artifactID, runArtifactFilePrefix)
+		staging := strings.HasPrefix(entry.Name(), workspaceCheckpointTempPrefix) || strings.HasPrefix(entry.Name(), runArtifactTempPrefix)
+		if !archive && !artifact && !staging {
 			continue
 		}
 		info, err := entry.Info()
@@ -305,31 +324,47 @@ func (r *RunsRepo) pruneWorkspaceCheckpointFileBatch(ctx context.Context, root *
 		}
 		if archive {
 			archiveIDs = append(archiveIDs, id)
+		} else if artifact {
+			artifactIDs = append(artifactIDs, artifactID)
 		} else {
-			staging = append(staging, entry.Name())
+			remove = append(remove, entry.Name())
 		}
 	}
-	if len(archiveIDs) > 0 {
-		var referenced []string
-		if err := r.DB.WithContext(ctx).Model(&WorkspaceCheckpoint{}).Where("archive_id IN ?", archiveIDs).Pluck("archive_id", &referenced).Error; err != nil {
-			return err
-		}
-		keep := make(map[string]bool, len(referenced))
-		for _, id := range referenced {
-			keep[id] = true
-		}
-		for _, id := range archiveIDs {
-			if !keep[id] {
-				staging = append(staging, id+workspaceCheckpointFileSuffix)
-			}
-		}
+	var err error
+	remove, err = r.appendUnreferencedStorageFiles(ctx, remove, archiveIDs, &WorkspaceCheckpoint{}, "archive_id", workspaceCheckpointFileSuffix)
+	if err != nil {
+		return err
 	}
-	for _, name := range staging {
+	remove, err = r.appendUnreferencedStorageFiles(ctx, remove, artifactIDs, &runArtifactBlobRow{}, "file_id", runArtifactFileSuffix)
+	if err != nil {
+		return err
+	}
+	for _, name := range remove {
 		if err := root.Remove(name); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 	}
 	return nil
+}
+
+func (r *RunsRepo) appendUnreferencedStorageFiles(ctx context.Context, names, ids []string, model any, column, suffix string) ([]string, error) {
+	if len(ids) == 0 {
+		return names, nil
+	}
+	var referenced []string
+	if err := r.DB.WithContext(ctx).Model(model).Where(column+" IN ?", ids).Pluck(column, &referenced).Error; err != nil {
+		return nil, err
+	}
+	keep := make(map[string]bool, len(referenced))
+	for _, id := range referenced {
+		keep[id] = true
+	}
+	for _, id := range ids {
+		if !keep[id] {
+			names = append(names, id+suffix)
+		}
+	}
+	return names, nil
 }
 
 func (r checkpointFileContextReader) Read(p []byte) (int, error) {

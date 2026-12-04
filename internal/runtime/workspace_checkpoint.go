@@ -362,40 +362,7 @@ func (t *checkpointGitTracker) repoIndex(repoRel string) *checkpointGitIndex {
 	}
 	cmdCtx, cancel := context.WithTimeout(parentCtx, checkpointGitIndexTimeout)
 	defer cancel()
-	// Pin git-dir/work-tree and disable executable repo config keys, matching
-	// gitwork.checkoutGit so scanning a sandbox-controlled repo stays safe.
-	cmd := exec.CommandContext(cmdCtx, "git",
-		"--git-dir="+filepath.Join(repoAbs, ".git"),
-		"--work-tree="+repoAbs,
-		"-c", "safe.directory=*",
-		"-c", "core.fsmonitor=",
-		"-c", "core.hooksPath="+os.DevNull,
-		"-c", "core.pager=cat",
-		"-c", "core.editor=true",
-		"-c", "core.askPass=",
-		"-c", "credential.helper=",
-		"ls-files", "-z", "--",
-	)
-	cmd.WaitDelay = time.Second
-	cmd.Dir = repoAbs
-	env := make([]string, 0, len(os.Environ())+7)
-	for _, entry := range os.Environ() {
-		name, _, _ := strings.Cut(entry, "=")
-		switch name {
-		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT":
-			continue
-		}
-		env = append(env, entry)
-	}
-	cmd.Env = append(env,
-		"GIT_CONFIG_NOSYSTEM=1",
-		"GIT_CONFIG_GLOBAL="+os.DevNull,
-		"GIT_TERMINAL_PROMPT=0",
-		"GIT_OPTIONAL_LOCKS=0",
-		"GIT_PAGER=cat",
-		"GIT_ASKPASS=",
-		"SSH_ASKPASS=",
-	)
+	cmd := workspaceIndexCommand(cmdCtx, repoAbs, "ls-files", "-z", "--")
 	out := &checkpointLimitedBuffer{limit: checkpointGitOutputMaxBytes}
 	cmd.Stdout = out
 	if err := cmd.Run(); err != nil || out.overflow || out.buf.Len() == 0 {
@@ -420,6 +387,44 @@ func (t *checkpointGitTracker) repoIndex(repoRel string) *checkpointGitIndex {
 		}
 	}
 	return idx
+}
+
+func workspaceIndexCommand(ctx context.Context, repoAbs string, args ...string) *exec.Cmd {
+	// Pin git-dir/work-tree and disable executable repo config keys, matching
+	// gitwork.checkoutGit so scanning a sandbox-controlled repo stays safe.
+	prefix := []string{
+		"--git-dir=" + filepath.Join(repoAbs, ".git"),
+		"--work-tree=" + repoAbs,
+		"-c", "safe.directory=*",
+		"-c", "core.fsmonitor=",
+		"-c", "core.hooksPath=" + os.DevNull,
+		"-c", "core.pager=cat",
+		"-c", "core.editor=true",
+		"-c", "core.askPass=",
+		"-c", "credential.helper=",
+	}
+	cmd := exec.CommandContext(ctx, "git", append(prefix, args...)...)
+	cmd.WaitDelay = time.Second
+	cmd.Dir = repoAbs
+	env := make([]string, 0, len(os.Environ())+7)
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		switch name {
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT":
+			continue
+		}
+		env = append(env, entry)
+	}
+	cmd.Env = append(env,
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL="+os.DevNull,
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_OPTIONAL_LOCKS=0",
+		"GIT_PAGER=cat",
+		"GIT_ASKPASS=",
+		"SSH_ASKPASS=",
+	)
+	return cmd
 }
 
 func ensureReplaceableWorkspaceTarget(root string) (bool, error) {

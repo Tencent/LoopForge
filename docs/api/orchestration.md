@@ -24,6 +24,8 @@
 
 节点类型为 `agent|script|approval`。脚本节点通过 `scriptLanguage`（`shell|python`）和 `script` 配置；Agent 节点只引用角色定义，任务说明写在角色的 `prompt`（一段自由文本）上；运行时引擎用角色名称、产物契约、门禁和重试策略把它包成节点任务书。节点可配置制品契约、失败/重试策略和画布位置。角色的 CLI 与 `GET /api/executors` 的内置目录一致。旧的 `command` 节点在保存时会迁移为 shell 脚本节点。
 
+脚本可以用 `LOOPFORGE_NODE_TMPDIR` 存放可重建的中间文件。每次执行和重试会尝试分配独立目录，脚本退出后执行机回收。Docker 在容器的 `/tmp` 内分配目录，容量遵循沙箱限制。后续节点要读取的文件和交付产物应写到工作区的常规输出路径。使用独立 Runner 时，执行机上的 Runner 也需要支持该变量。
+
 ### `GET /api/workflows`
 
 返回全部 `WorkflowDefinition[]`，`200`，不分页。
