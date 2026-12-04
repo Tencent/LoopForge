@@ -274,6 +274,13 @@ export function processBlocks(steps = [], { live = false } = {}) {
 }
 export const isDispatch = (step) =>
   step?.kind === "tool" && /^(task|agent)$/i.test(step.tool || "");
+export function subagentDispatchStatus(step, live) {
+  if (step?.failed) return { label: "失败", tone: "failed" };
+  if (step?.finishedAt) return { label: "已完成", tone: "done" };
+  return live
+    ? { label: "运行中", tone: "running" }
+    : { label: "已中断", tone: "interrupted" };
+}
 // A resume that did not take: the CLI finished the dispatch under another
 // agent than the one Main Bot asked to continue.
 export const resumeMissed = (step) =>
@@ -373,18 +380,28 @@ const groupNouns = {
   浏览: "浏览网页",
   查看: "查看文件",
 };
-export function activityGroupSummary(steps = [], { active = false } = {}) {
+export function activityGroupSummary(steps = [], { active = false, live = active } = {}) {
   const parts = [];
+  const dispatches = new Set();
   for (const step of steps) {
     if (step.kind === "thinking" || step.kind === "status") continue;
+    if (isDispatch(step)) {
+      const name = step.role || step.subagent;
+      const { label } = subagentDispatchStatus(step, live);
+      dispatches.add(name ? `「${name}」${label}` : `子 Agent ${label}`);
+      continue;
+    }
     const label = activityFace(step).done.replace(/^已/, "");
     const part = groupNouns[label] || label;
     if (!parts.includes(part)) parts.push(part);
   }
-  if (!parts.length) return active ? "正在思考" : "已思考";
-  const text =
-    parts.length > 3 ? `${parts.slice(0, 3).join("、")}等` : parts.join("、");
-  return active ? `正在${text}` : `已${text}`;
+  const labels = [...dispatches];
+  if (parts.length) {
+    const text = parts.length > 3 ? `${parts.slice(0, 3).join("、")}等` : parts.join("、");
+    labels.unshift(`${active ? "正在" : "已"}${text}`);
+  }
+  if (!labels.length) return active ? "正在思考" : "已思考";
+  return labels.length > 3 ? `${labels.slice(0, 3).join("、")}等` : labels.join("、");
 }
 // The icon of the most frequent kind in a group.
 export function activityGroupKind(steps = []) {

@@ -16,6 +16,8 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
+
+	"github.com/pelletier/go-toml/v2"
 )
 
 func TestPersonalConversationRunsInItsOwnRootWithProjectSkills(t *testing.T) {
@@ -138,7 +140,7 @@ func TestProjectConversationIsolatesReferencesAndOffersProjectRoles(t *testing.T
 		return req, h.prepareWorkbenchContext(c, &req, u)
 	}
 	req, err := prepare("workbench")
-	if err != nil || len(req.roles) != 1 || req.roles[0].Role.ID != "dev" || !strings.Contains(req.contextText, "subagent_type=role-<角色ID>") {
+	if err != nil || len(req.roles) != 1 || req.roles[0].Role.ID != "dev" || !strings.Contains(req.contextText, "当前 CLI 的原生子 Agent 工具") {
 		t.Fatalf("project roles not offered unmentioned: %+v %v", req.roles, err)
 	}
 	for _, ref := range []domain.AssistantReference{{Type: "agent", ID: "ops"}, {Type: "issue", ID: "other-issue"}} {
@@ -398,6 +400,88 @@ func TestSubagentStreamEventsCarryTheirDispatch(t *testing.T) {
 	}
 }
 
+func TestBackgroundSubagentsFinishOnNativeTaskOutcome(t *testing.T) {
+	var tasks assistantBackgroundTasks
+	var session AgentToolSession
+	consume := func(line string) []assistantStreamEvent {
+		events := assistantStreamEventsWithTasks(line, &tasks)
+		for _, event := range events {
+			session.trackDispatch(event)
+		}
+		return events
+	}
+	consume(`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Agent","id":"cb","input":{"subagent_type":"role-qa","run_in_background":true}},{"type":"tool_use","name":"Agent","id":"cc","input":{"subagent_type":"general-purpose","run_in_background":true}},{"type":"tool_use","name":"Agent","id":"fg","input":{"subagent_type":"role-dev"}}]}}`)
+	consume(`{"type":"system","subtype":"task_started","task_id":"agent-aa","task_type":"Agent"}`)
+	deferResult := consume(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"cb","content":[{"type":"text","text":"Spawned successfully.\nagent_id: qa@team\ntask_id: agent-aa\nThe agent is running now."}]},{"type":"tool_result","tool_use_id":"fg","content":"Agent ID: agent-fg\nDone."}]}}`)
+	if len(deferResult) != 1 || deferResult[0].ID != "fg" || !session.dispatchRunning() {
+		t.Fatalf("launch receipts closed background dispatches: %+v", deferResult)
+	}
+	if receipt := consume(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"cc","content":"Worker is active."}]},"tool_use_result":{"status":"async_launched","agentId":"ae2a"}}`); len(receipt) != 0 {
+		t.Fatalf("structured launch receipt was treated as a result: %+v", receipt)
+	}
+	done := consume(`{"type":"system","subtype":"task_updated","task_id":"agent-aa","patch":{"status":"completed"}}`)
+	if len(done) != 1 || done[0].ID != "cb" || done[0].AgentID != "agent-aa" || done[0].Failed || !session.dispatchRunning() {
+		t.Fatalf("CodeBuddy terminal event was not attributed: %+v", done)
+	}
+	if duplicate := consume(`{"type":"system","subtype":"task_notification","task_id":"agent-aa","tool_use_id":"cb","status":"completed"}`); len(duplicate) != 0 {
+		t.Fatalf("duplicate terminal notification: %+v", duplicate)
+	}
+	consume(`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"TaskStop","id":"stop-cc","input":{"task_id":"ae2a"}}]}}`)
+	stopReceipt := consume(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"stop-cc","content":"Stop requested."}]}}`)
+	if len(stopReceipt) != 1 || stopReceipt[0].ID != "stop-cc" || !session.dispatchRunning() {
+		t.Fatalf("stop tool receipt closed the child instead of the stop call: %+v", stopReceipt)
+	}
+	done = consume(`{"type":"system","subtype":"task_notification","task_id":"ae2a","status":"failed","summary":"Could not read the file"}`)
+	if len(done) != 1 || done[0].ID != "cc" || done[0].AgentID != "ae2a" || !done[0].Failed || session.dispatchRunning() {
+		t.Fatalf("Claude Code terminal event was not attributed: %+v", done)
+	}
+	consume(`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Agent","id":"fast","input":{"subagent_type":"test"}}]}}`)
+	if events := consume(`{"type":"system","subtype":"task_notification","task_id":"fast-task","status":"completed","summary":"Done before receipt"}`); len(events) != 0 {
+		t.Fatalf("an unbound outcome was emitted: %+v", events)
+	}
+	done = consume(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"fast","content":"Worker launched"}]},"tool_use_result":{"isAsync":true,"agentId":"fast-task"}}`)
+	if len(done) != 1 || done[0].ID != "fast" || done[0].Output != "Done before receipt" || session.dispatchRunning() {
+		t.Fatalf("early outcome was not replayed on correlation: %+v", done)
+	}
+}
+
+func TestCodexRoleProfileStagesAsAConversationAsset(t *testing.T) {
+	h, _ := workbenchFixture(t)
+	root := t.TempDir()
+	role := roleSubagent{
+		Role:   domain.AgentDefinition{ID: "qa", Name: "测试", Prompt: "验证 {{input}}\n第二行"},
+		Rules:  []domain.RuleDefinition{{Name: "Review", Content: "核对结果"}},
+		Skills: []domain.SkillDefinition{{ID: "check", Name: "check", Content: "本地测试"}},
+	}
+	req := assistantRequest{Model: "codex:gpt-5.5", workspaceMode: true, roles: []roleSubagent{role}}
+	if err := h.writeConversationAssets(root, req, nil); err != nil {
+		t.Fatal(err)
+	}
+	files, err := conversationInputFiles(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		if file.Path != "home/.codex/agents/role-qa.toml" {
+			continue
+		}
+		var profile map[string]string
+		if err := toml.Unmarshal(file.Data, &profile); err != nil {
+			t.Fatal(err)
+		}
+		if profile["name"] != "role-qa" {
+			t.Fatalf("unexpected agent profile: %v", profile)
+		}
+		for _, want := range []string{"验证 （运行时提供）", "核对结果", "check", "同一工作区"} {
+			if !strings.Contains(profile["developer_instructions"], want) {
+				t.Fatalf("role instructions lack %q: %v", want, profile)
+			}
+		}
+		return
+	}
+	t.Fatal("Codex profile is missing from the runner assets")
+}
+
 func TestActivityLogKeepsSubagentThoughtsApart(t *testing.T) {
 	var log assistantActivityLog
 	log.add(assistantStreamEvent{Kind: "thinking", Text: "主"})
@@ -432,7 +516,7 @@ func TestRoleAgentIDsHintReuse(t *testing.T) {
 	if err := h.prepareWorkbenchContext(c, &req, u); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(req.contextText, "agent ID agent-new") || !strings.Contains(req.contextText, "resume=<agent ID>") {
+	if !strings.Contains(req.contextText, "agent ID agent-new") || !strings.Contains(req.contextText, "复用已有子 Agent") {
 		t.Fatalf("reuse hint missing: %s", req.contextText)
 	}
 }

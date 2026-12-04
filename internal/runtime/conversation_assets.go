@@ -174,7 +174,7 @@ const conversationPromptInputDir = "prompt-input"
 // Only platform-generated inputs travel to the execution host. Native
 // transcripts, session maps, locks and provider credentials never do.
 var conversationAssetTrees = append([]string{
-	"home/.codebuddy/agents", "home/.claude/agents", "attachments", conversationPromptInputDir,
+	"home/.codebuddy/agents", "home/.claude/agents", "home/.codex/agents", "attachments", conversationPromptInputDir,
 }, conversationSkillTrees...)
 
 var conversationAssetFiles = []string{

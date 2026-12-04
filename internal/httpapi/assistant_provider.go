@@ -70,8 +70,13 @@ func assistantProviderCredentials(user domain.User) runtime.RunCredentials {
 const assistantCodexGuard = `import json,sys
 event=json.load(sys.stdin)
 name=event.get("tool_name", "")
-if not name.startswith("mcp__agentflow_session__"):
-    print(json.dumps({"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Use the LoopForge session MCP tools; native tools are disabled in Main Bot."}}))
+namespace, _, tool=name.rpartition(".")
+collab_tools={"spawn_agent","wait_agent","send_input","resume_agent","close_agent","send_message","followup_task","interrupt_agent","list_agents"}
+allow_subagents="allow-subagents" in sys.argv[1:]
+subagents=allow_subagents and namespace in {"","multi_agent","collaboration"} and tool in collab_tools
+if not (subagents or name.startswith("mcp__agentflow_session__")):
+    reason="Use the tools available through the LoopForge session." if allow_subagents else "Use the LoopForge session MCP tools; native tools are disabled in Main Bot."
+    print(json.dumps({"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":reason}}))
     sys.exit(2)
 `
 

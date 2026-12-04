@@ -15,6 +15,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/pelletier/go-toml/v2"
+
 	"agentflow/internal/domain"
 	"agentflow/internal/runtime"
 )
@@ -89,22 +91,21 @@ func roleAgentFile(item roleSubagent) string {
 
 func renderRoleAgentFile(item roleSubagent, workspace bool) string {
 	role := item.Role
-	description := strings.TrimSpace(role.Description)
-	if description == "" {
-		description = role.Name
-	}
 	quote := func(v string) string {
 		raw, _ := json.Marshal(v)
 		return string(raw)
 	}
 	var b strings.Builder
 	b.WriteString("---\nname: " + roleSubagentName(role.ID) + "\n")
-	b.WriteString("description: " + quote("角色「"+role.Name+"」："+description) + "\n")
+	b.WriteString("description: " + quote(roleAgentDescription(role)) + "\n")
 	// Submitting the reply ends Main Bot's whole turn with the subagent's
 	// text; a write that needs the user's confirmation goes back to Main Bot.
 	b.WriteString("disallowedTools:\n")
 	for _, tool := range subagentBlockedTools {
 		b.WriteString("  - " + tool + "\n")
+	}
+	if workspace {
+		b.WriteString("  - mcp__agentflow_session__workbench_platform_mode\n")
 	}
 	if len(item.Skills) > 0 {
 		b.WriteString("skills:\n")
@@ -113,14 +114,48 @@ func renderRoleAgentFile(item roleSubagent, workspace bool) string {
 		}
 	}
 	b.WriteString("---\n")
-	b.WriteString("你是「" + role.Name + "」，由 Main Bot 派发来完成一项任务。按以下角色定义工作，完成后简要汇报做了什么、改了哪些文件、结果如何；做不到时如实说明原因。\n\n")
-	b.WriteString(subagentChatNotes)
-	b.WriteString(subagentRolePrompt(role.Prompt) + subagentRules(item.Rules) + "\n")
+	b.WriteString(roleAgentInstructions(item, workspace))
 	// The body is rendered by the CLI on the control plane like a skill.
 	if workspace {
 		return b.String()
 	}
 	return runtime.InertCLIText(b.String())
+}
+
+func roleAgentDescription(role domain.AgentDefinition) string {
+	description := strings.TrimSpace(role.Description)
+	if description == "" {
+		description = role.Name
+	}
+	return "角色「" + role.Name + "」：" + description
+}
+
+func roleAgentInstructions(item roleSubagent, workspace bool) string {
+	role := item.Role
+	notes := subagentChatNotes
+	if workspace {
+		notes = subagentWorkspaceNotes
+	}
+	return "你是「" + role.Name + "」，由 Main Bot 派发来完成一项任务。按以下角色定义工作，完成后简要汇报做了什么、改了哪些文件、结果如何；做不到时如实说明原因。\n\n" +
+		notes + subagentRolePrompt(role.Prompt) + subagentRules(item.Rules) + "\n"
+}
+
+// Codex discovers TOML profiles in CODEX_HOME/agents. Skills are already
+// staged in the same home and can be loaded on demand by the child.
+func codexRoleAgentFile(item roleSubagent, workspace bool) ([]byte, error) {
+	instructions := roleAgentInstructions(item, workspace)
+	if len(item.Skills) > 0 {
+		var skills []string
+		for _, skill := range item.Skills {
+			skills = append(skills, runtime.SkillName(skill.ID))
+		}
+		instructions += "\n按任务需要，用原生技能机制加载角色绑定的技能：" + strings.Join(skills, "、") + "。\n"
+	}
+	return toml.Marshal(map[string]string{
+		"name":                   roleSubagentName(item.Role.ID),
+		"description":            roleAgentDescription(item.Role),
+		"developer_instructions": instructions,
+	})
 }
 
 // subagentChatNotes tells a role subagent what Main Bot's system prompt tells
@@ -140,6 +175,8 @@ const subagentChatNotes = `## 在对话里工作
 - 写操作被拒绝、提示需要用户确认或放入 drafts 时，不要自己提交回复或草稿：在汇报里写明要做的操作和完整参数，由 Main Bot 交给用户确认。
 
 `
+
+const subagentWorkspaceNotes = "你和 Main Bot 在同一工作区，沙箱内的文件和命令直接执行。平台写入以及 git push、gh pr create 等外部写入遵守当前审批模式。由 Main Bot 回复用户、提交草稿和打开或切换工作区。需要这些操作时向 Main Bot 汇报。\n\n"
 
 // labelRoleSubagent names the role an Agent dispatch runs as, so the UI shows
 // the role instead of its subagent type.
@@ -304,7 +341,18 @@ func (h *assistantHandlers) writeConversationAssets(root string, req assistantRe
 	}
 	for _, role := range req.roles {
 		name := roleSubagentName(role.Role.ID)
-		if err := os.WriteFile(filepath.Join(agents, name+".md"), []byte(conversationRoleAgentFile(role, req.workspaceMode)), 0o644); err != nil {
+		filename := name + ".md"
+		var body []byte
+		if engine == assistantEngineCodex {
+			filename = name + ".toml"
+			body, err = codexRoleAgentFile(role, req.workspaceMode)
+			if err != nil {
+				return err
+			}
+		} else {
+			body = []byte(conversationRoleAgentFile(role, req.workspaceMode))
+		}
+		if err := os.WriteFile(filepath.Join(agents, filename), body, 0o644); err != nil {
 			return err
 		}
 	}
@@ -358,11 +406,5 @@ func (h *assistantHandlers) collectRoleDeliverables(ctx context.Context, s *Agen
 }
 
 func conversationRoleAgentFile(role roleSubagent, workspace bool) string {
-	body := renderRoleAgentFile(role, workspace)
-	if !workspace {
-		return body
-	}
-	body = strings.Replace(body, subagentChatNotes, "你和 Main Bot 在同一工作区，沙箱内的文件和命令直接执行；平台写入以及 git push、gh pr create 等写入外部系统的命令遵守当前审批模式。不能打开或切换工作区，不能切回平台模式；需要切换时向 Main Bot 汇报。\n", 1)
-	body = strings.Replace(body, "  - mcp__agentflow_session__workbench_workspace_open\n", "  - mcp__agentflow_session__workbench_workspace_open\n  - mcp__agentflow_session__workbench_platform_mode\n", 1)
-	return body
+	return renderRoleAgentFile(role, workspace)
 }

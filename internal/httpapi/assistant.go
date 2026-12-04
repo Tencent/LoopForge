@@ -1792,6 +1792,7 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 	captureClaudeText := engine == assistantEngineClaude && req.Native
 	var streamError error
 	var streamFilter assistantStreamFilter
+	var backgroundTasks assistantBackgroundTasks
 	var stderrTail []string
 	var missingSession, modelStarted bool
 	var credentialRejection string
@@ -1838,7 +1839,7 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 			streamError = failure
 		}
 		if onEvent != nil {
-			for _, ev := range assistantStreamEvents(line) {
+			for _, ev := range assistantStreamEventsWithTasks(line, &backgroundTasks) {
 				if !streamFilter.accept(ev) {
 					continue
 				}

@@ -133,7 +133,11 @@ func assistantProtocolTool(name string) bool {
 // produced carry Parent, the ID of the Agent tool call that dispatched it, so
 // the UI can show each subagent's own process apart from Main Bot's.
 func assistantStreamEvents(line string) []assistantStreamEvent {
-	events := assistantLineEvents(line)
+	return assistantStreamEventsWithTasks(line, nil)
+}
+
+func assistantStreamEventsWithTasks(line string, tasks *assistantBackgroundTasks) []assistantStreamEvent {
+	events := assistantLineEventsWithTasks(line, tasks)
 	var origin struct {
 		ParentToolUseID string `json:"parent_tool_use_id"`
 	}
@@ -148,13 +152,19 @@ func assistantStreamEvents(line string) []assistantStreamEvent {
 }
 
 func assistantLineEvents(line string) []assistantStreamEvent {
+	return assistantLineEventsWithTasks(line, nil)
+}
+
+func assistantLineEventsWithTasks(line string, tasks *assistantBackgroundTasks) []assistantStreamEvent {
 	line = strings.TrimSpace(line)
 	if line == "" || line[0] != '{' {
 		return nil
 	}
 	var evt struct {
-		Type      string `json:"type"`
-		SessionID string `json:"session_id"`
+		assistantTaskEvent
+		Type          string          `json:"type"`
+		SessionID     string          `json:"session_id"`
+		ToolUseResult json.RawMessage `json:"tool_use_result"`
 		// Set on lines a sub-agent (Agent/Task tool) produced.
 		ParentToolUseID string `json:"parent_tool_use_id"`
 		Message         struct {
@@ -220,6 +230,7 @@ func assistantLineEvents(line string) []assistantStreamEvent {
 				}
 			case "tool_use":
 				if ev, ok := assistantToolStreamEvent(block.ID, block.Name, block.Input); ok {
+					tasks.start(ev, evt.ParentToolUseID)
 					out = append(out, ev)
 				}
 			}
@@ -238,6 +249,7 @@ func assistantLineEvents(line string) []assistantStreamEvent {
 					return []assistantStreamEvent{{Kind: "draftStart", ID: strings.TrimSpace(evt.Event.ContentBlock.ID)}}
 				}
 				if ev, ok := assistantToolStreamEvent(evt.Event.ContentBlock.ID, evt.Event.ContentBlock.Name, evt.Event.ContentBlock.Input); ok {
+					tasks.start(ev, evt.ParentToolUseID)
 					return []assistantStreamEvent{ev}
 				}
 			case "thinking":
@@ -263,6 +275,11 @@ func assistantLineEvents(line string) []assistantStreamEvent {
 	case "user":
 		// 工具结果（tool_result）标记对应调用结束，前端据此移除"正在调用"行。
 		var out []assistantStreamEvent
+		var metadata json.RawMessage
+		if len(evt.Message.Content) == 1 {
+			// The message-level metadata applies to a single result.
+			metadata = evt.ToolUseResult
+		}
 		for _, block := range evt.Message.Content {
 			if block.Type == "tool_result" && strings.TrimSpace(block.ToolUseID) != "" {
 				// Forward only completion state, never tool results or draft
@@ -270,15 +287,25 @@ func assistantLineEvents(line string) []assistantStreamEvent {
 				done := assistantStreamEvent{Kind: "toolDone", ID: strings.TrimSpace(block.ToolUseID), Failed: block.IsError}
 				// An Agent result is the subagent's report to Main Bot; it is
 				// kept for the side panel, other tool results are not.
-				if report := assistantResultText(block.Content); assistantAgentIDRe.MatchString(report) {
-					done.AgentID = assistantAgentIDRe.FindStringSubmatch(report)[1]
+				report := assistantResultText(block.Content)
+				if match := assistantAgentIDRe.FindStringSubmatch(report); match != nil {
+					done.AgentID = match[1]
 					done.Output = truncateRunes(assistantAgentReport(report), 8000)
 				}
-				out = append(out, done)
+				if done, ok := tasks.result(done, report, metadata); ok {
+					out = append(out, done)
+				}
 			}
 		}
 		return out
 	case "system":
+		switch evt.Subtype {
+		case "task_started", "task_updated", "task_notification", "task_progress":
+			if event, ok := tasks.notification(evt.assistantTaskEvent); ok {
+				return []assistantStreamEvent{event}
+			}
+			return nil
+		}
 		return []assistantStreamEvent{{Kind: "status", Text: "已连接模型，开始思考…"}}
 	}
 	return nil

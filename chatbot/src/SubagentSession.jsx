@@ -3,16 +3,10 @@ import HarnessIcon from "./HarnessIcon";
 import SlidingTabs from "./SlidingTabs";
 import ActivityTrace from "./ActivityTrace";
 import { RichContent } from "./RichContent";
-import { resumeMissed } from "./activity";
+import { resumeMissed, subagentDispatchStatus } from "./activity";
 
 export function subagentStatus(agent, live) {
-  const last = agent.dispatches.at(-1);
-  if (last?.failed) return { label: "失败", tone: "failed" };
-  if (!last?.finishedAt)
-    return live
-      ? { label: "运行中", tone: "running" }
-      : { label: "已中断", tone: "interrupted" };
-  return { label: "已完成", tone: "done" };
+  return subagentDispatchStatus(agent.dispatches.at(-1), live);
 }
 
 export function subagentName(agent) {

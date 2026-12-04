@@ -7,6 +7,7 @@ import {
   traceBlocks,
   activityTarget,
   processBlocks,
+  isDispatch,
 } from "./activity";
 import { elapsedSeconds, formatElapsed } from "./api";
 import { RichContent } from "./RichContent";
@@ -84,7 +85,7 @@ function Step({ step, live, interrupted, waitingItems = [] }) {
   const Icon = icons[face.kind];
   const pending = live && !step.finishedAt;
   const duration = elapsedSeconds(step.startedAt, step.finishedAt);
-  const stopped = interrupted && !step.finishedAt;
+  const stopped = !step.finishedAt && (interrupted || (!live && isDispatch(step)));
   const waiting = pending && !stopped && !step.failed && waitingItems.length > 0;
   const badge =
     waitingItems.length > 1 ? `待审批 ${waitingItems.length} 项` : "待审批";
@@ -306,7 +307,7 @@ function ActivityGroup({ block, live, interrupted, expandAll, badges }) {
             motion={active && !waiting ? "busy" : "idle"}
           />
           <span className="execution-group-label">
-            {activityGroupSummary(steps, { active })}
+            {activityGroupSummary(steps, { active, live })}
           </span>
           {failed.length ? (
             <span className="execution-group-failed-count">
