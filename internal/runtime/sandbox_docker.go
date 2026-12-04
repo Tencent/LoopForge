@@ -1075,7 +1075,7 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	if p.ReadOnlyRootFS {
 		args = append(args, "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,size=256m")
 	}
-	if image == isolatedRuntimeImage(s.dockerfile) {
+	if image == isolatedRuntimeImage(s.dockerfile) || inheritsPlatformEntrypoint(ctx, image) {
 		args = append(args, "--entrypoint", "sh", image, "-lc", "trap : TERM INT; sleep infinity & wait")
 	} else {
 		args = append(args, image, "sh", "-lc", "trap : TERM INT; sleep infinity & wait")
@@ -1155,6 +1155,14 @@ func startExistingDockerWorkspace(ctx context.Context, name string, privileged b
 		return false
 	}
 	return !privileged || preparePrivilegedDockerCgroup(ctx, name) == nil
+}
+
+// Custom Dockerfiles can extend the installed platform image with tools or
+// project files. Its API server is not a workspace supervisor. Keep other
+// images' entrypoints, including wrappers that initialize a development image.
+func inheritsPlatformEntrypoint(ctx context.Context, image string) bool {
+	out, err := exec.CommandContext(ctx, "docker", "image", "inspect", "--format", "{{json .Config.Entrypoint}}", image).Output()
+	return err == nil && strings.TrimSpace(string(out)) == `["/app/bin/agentflow"]`
 }
 
 // A previous worker can detach its workspace before all Docker execs have

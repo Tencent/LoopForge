@@ -2033,7 +2033,11 @@ Object.assign(window.LF_I18N_EN, {
  "未发现需处理的运行轨迹问题": "No run trace issues to fix",
  "LOOP 检测发现效率问题": "LOOP detection found efficiency problems"
 });
+
 Object.assign(window.LF_I18N_EN, {
+  "外观": "Appearance",
+  "浅色": "Light",
+  "跟随系统": "System default",
   "会话设置": "Conversation settings",
   "需求状态": "Requirement status",
   "全部需求状态": "All requirement statuses",
@@ -2302,7 +2306,6 @@ Object.assign(window.LF_I18N_EN, {
   "完成接入": "Finish setup",
   "当前项目": "Current project",
   "浅色": "Light",
-  "跟随系统": "Use system setting",
   "在等待人工确认": "Waiting for approval",
   " · 消息正文匹配": " · Matched in the message",
   "独立评审": "Independent review",
