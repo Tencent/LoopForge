@@ -8618,7 +8618,16 @@ window.LF_I18N_API_ERRORS_VI = {
   "只有平台管理员可以检查内置模板的未保存草稿": "Chỉ quản trị viên nền tảng mới có thể kiểm tra bản nháp chưa lưu của mẫu tích hợp sẵn.",
   "所选运行沙箱在当前项目不可用，请重新选择": "Sandbox đã chọn không khả dụng trong dự án hiện tại. Hãy chọn lại.",
   "workspace Git executor is unavailable": "Trình thực thi Git của workspace không khả dụng.",
-  "workspace Git sandbox is unavailable": "Sandbox Git của workspace không khả dụng."
+  "workspace Git sandbox is unavailable": "Sandbox Git của workspace không khả dụng.",
+  "执行机器暂未连接，请稍后重试": "Máy thực thi hiện chưa kết nối. Vui lòng thử lại sau.",
+  "执行机器离线，请启动 Runner 后重试": "Máy thực thi đang ngoại tuyến. Hãy khởi động Runner rồi thử lại.",
+  "请先为该 CLI 启用账号登录": "Hãy bật đăng nhập tài khoản cho CLI này trước.",
+  "该角色仍被共享 LOOP 引用，不能取消共享": "Vai trò này vẫn được LOOP dùng chung tham chiếu; không thể bỏ chia sẻ.",
+  "该技能仍被共享角色或共享任务引用，不能取消共享": "Kỹ năng này vẫn được vai trò hoặc tác vụ dùng chung tham chiếu; không thể bỏ chia sẻ.",
+  "通用模板为只读，请先复制到本项目再修改": "Mẫu chung chỉ đọc. Hãy sao chép vào dự án này trước khi chỉnh sửa.",
+  "该 LOOP 还有进行中的运行，请先终止后再删除": "LOOP này còn lượt chạy đang hoạt động. Hãy dừng chúng trước khi xóa.",
+  "当前项目没有可用沙箱，请先在「沙箱管理」创建或共享一个沙箱": "Dự án hiện không có sandbox khả dụng. Hãy tạo hoặc chia sẻ sandbox trong Quản lý sandbox.",
+  "所选运行沙箱已不可用，请刷新后重新选择。": "Sandbox chạy đã chọn không còn khả dụng. Hãy làm mới và chọn lại."
 };
 Object.assign(window.LF_I18N_API_ERRORS_VI, {
   "当前无法读取 Git 变更和历史，工作区文件仍可浏览。": "Hiện không thể đọc các thay đổi và lịch sử Git, nhưng vẫn có thể duyệt tệp workspace.",
