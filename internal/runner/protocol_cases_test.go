@@ -108,6 +108,18 @@ func TestPreviewArchiveSuccessAndFailures(t *testing.T) {
 	if result.status != domain.RunnerTaskSuccess || len(uploaded) == 0 {
 		t.Fatalf("result=%+v uploaded=%d", result, len(uploaded))
 	}
+	child := task
+	child.RunID = "child-preview"
+	childSpec := *task.PreviewArchive
+	childSpec.WorkspaceRunID = task.RunID
+	child.PreviewArchive = &childSpec
+	if result = d.executePreviewArchive(context.Background(), child); result.status != domain.RunnerTaskSuccess {
+		t.Fatalf("child preview in its owner's shared checkout: %+v", result)
+	}
+	childSpec.WorkspaceRunID = "../run-preview"
+	if result = d.executePreviewArchive(context.Background(), child); result.status != domain.RunnerTaskFailed {
+		t.Fatalf("accepted unsafe workspace owner: %+v", result)
+	}
 	task.PreviewArchive = nil
 	if result = d.executePreviewArchive(context.Background(), task); result.status != domain.RunnerTaskFailed {
 		t.Fatalf("missing spec=%+v", result)
@@ -409,6 +421,82 @@ func TestExecuteBuiltinInvocation(t *testing.T) {
 	result, artifacts := d.executeInvocation(context.Background(), task)
 	if result.status != domain.RunnerTaskSuccess || artifacts != nil {
 		t.Fatalf("result=%+v artifacts=%v", result, artifacts)
+	}
+}
+
+func TestRunnerBuildsRepositoryPreviewIndexFromAllCheckouts(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(server.Close)
+	for _, test := range []struct {
+		name, status, previewStatus string
+		frontends, built            int
+	}{
+		{"skip backends", domain.RunnerTaskSuccess, domain.PreviewSkipped, 0, 0},
+		{"missing second site", domain.RunnerTaskFailed, "", 2, 1},
+		{"publish both sites", domain.RunnerTaskSuccess, domain.PreviewReady, 2, 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			workspace := t.TempDir()
+			run := domain.Run{
+				ID:               "runner-preview-build",
+				WorkflowSnapshot: domain.WorkflowDefinition{Preview: &domain.PreviewContract{Enabled: true}},
+				Repositories: []domain.RepositoryContext{
+					{Name: "storefront", WorkspaceDir: "shop"},
+					{Name: "admin", WorkspaceDir: "admin"},
+				},
+			}
+			plan := run.RepositoryPreviewBuild(1)
+			write := func(rel string) {
+				t.Helper()
+				file := filepath.Join(workspace, rel)
+				if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(file, []byte("<html>test site</html>"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for i, repo := range run.Repositories {
+				if err := os.Mkdir(filepath.Join(workspace, repo.WorkspaceDir), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if i < test.frontends {
+					write(filepath.Join(repo.WorkspaceDir, "index.html"))
+				}
+				if i < test.built {
+					write(filepath.Join(plan.SourcePath, domain.RepositoryPreviewSiteDir(i), plan.IndexFile))
+				}
+			}
+			d := &Daemon{client: NewClient(server.URL), executor: flowruntime.NewExecutorRunner()}
+			result, _ := d.executeInvocation(context.Background(), domain.RunnerTask{
+				ID: "task-preview", RunID: run.ID, Provider: "mock", Workspace: workspace,
+				Invocation: &domain.RunnerInvocation{
+					RunID: run.ID, NodeID: domain.PreviewBuildNodeID, InvocationID: "inv-preview",
+					Executor: domain.ExecutorDefinition{Kind: "mock"}, Agent: domain.PreviewBuildAgent(run.WorkflowSnapshot.Preview),
+					ReportOutputs: true, OutputFiles: []string{plan.Artifact().Path}, RepositoryPreview: plan,
+				},
+			})
+			if result.status != test.status {
+				t.Fatalf("runner result = %+v", result)
+			}
+			if test.status == domain.RunnerTaskFailed {
+				if !strings.Contains(result.errMsg, "admin") {
+					t.Fatalf("missing repository not identified: %s", result.errMsg)
+				}
+				return
+			}
+			if result.outputs == nil || result.outputs.RepositoryPreview != test.previewStatus {
+				t.Fatalf("runner preview outputs = %+v", result.outputs)
+			}
+			if test.previewStatus == domain.PreviewReady {
+				index := result.outputs.Files[plan.Artifact().Path]
+				if !strings.Contains(index, "storefront") || !strings.Contains(index, "admin") {
+					t.Fatalf("runner did not report both sites: %s", index)
+				}
+			}
+		})
 	}
 }
 

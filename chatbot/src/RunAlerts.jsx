@@ -214,11 +214,11 @@ function RunAlert({
         <span className="run-alert-lamp" aria-hidden="true" />
         <div className="run-alert-title">
           <div className="run-alert-title-row">
-            <strong>「{item.nodeName}」</strong>
+            <strong>「<span data-i18n-skip="">{item.nodeName}</span>」</strong>
             <span className="run-alert-tag">{tag}</span>
           </div>
           <span className="run-alert-meta">
-            {run.workflowSnapshot?.name || "LOOP 运行"} · <code>{run.id}</code>
+            <span data-i18n-skip={run.workflowSnapshot?.name ? "" : undefined}>{run.workflowSnapshot?.name || "LOOP 运行"}</span> · <code>{run.id}</code>
           </span>
         </div>
         <IconButton
@@ -232,7 +232,7 @@ function RunAlert({
       <div className="run-alert-body">
         <RunAlertReason text={item.reason} />
         {item.recovery ? <p className="muted">{item.recovery.next}</p> : null}
-        {item.technicalDetail ? <details><summary>技术诊断</summary><pre>{item.technicalDetail}</pre></details> : null}
+        {item.technicalDetail ? <details><summary>技术诊断</summary><pre data-i18n-skip="">{item.technicalDetail}</pre></details> : null}
         {showFix ? (
           <div className={`run-alert-fix${fixedSince ? " is-ok" : ""}`}>
             <div className="run-alert-fix-title">

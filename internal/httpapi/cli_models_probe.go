@@ -58,10 +58,11 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 		// while "" means the official endpoint.
 		BaseURL *string `json:"baseUrl"`
 		// Protocol is the agent CLI's form value; null keeps the stored one.
-		Protocol    *string `json:"protocol"`
-		Environment *string `json:"environment"`
-		ConnectOnly bool    `json:"connectOnly"`
-		Model       string  `json:"model"`
+		Protocol           *string `json:"protocol"`
+		Environment        *string `json:"environment"`
+		ConnectOnly        bool    `json:"connectOnly"`
+		Model              string  `json:"model"`
+		ClaudeCodeAuthMode string  `json:"claudeCodeAuthMode"`
 	}
 	if !decode(c, &req) {
 		return
@@ -94,6 +95,13 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 		protocol = runtime.AgentCLIProtocol(engine, *req.Protocol)
 	}
 	c.Header("Cache-Control", "private, no-store")
+	if engine == assistantEngineClaude && req.ClaudeCodeAuthMode != "" {
+		apiKey, err = domain.NormalizeClaudeCodeCredential(apiKey, req.ClaudeCodeAuthMode)
+		if err != nil {
+			c.JSON(http.StatusOK, cliModelProbeResult{Error: err.Error()})
+			return
+		}
+	}
 	if engine == assistantEngineCodeBuddy && req.Environment != nil {
 		var ok bool
 		environment, ok = domain.NormalizeCodeBuddyInternetEnvironment(*req.Environment)
@@ -149,7 +157,7 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 		}
 		models, err = discoverGeminiModels(ctx, apiKey, baseURL)
 	} else if baseURL != "" {
-		models, err = assistantEngineDiscover(ctx, anthropic, apiKey, baseURL)
+		models, err = assistantEngineDiscover(ctx, engine, anthropic, apiKey, baseURL)
 	} else {
 		c.JSON(http.StatusOK, cliModelProbeResult{Error: "请先在个人配置中填写模型服务的 Base URL"})
 		return

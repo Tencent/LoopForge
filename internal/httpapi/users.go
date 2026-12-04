@@ -104,7 +104,10 @@ func (h *usersHandlers) user(c *gin.Context) {
 	}
 	saved, err := h.repo.UpdateUserCredentials(id, body)
 	if err != nil {
-		if errors.Is(err, repo.ErrAssistantDefaultExecutorUnavailable) {
+		if errors.Is(err, repo.ErrAssistantDefaultExecutorUnavailable) ||
+			errors.Is(err, domain.ErrInvalidClaudeCodeAuthMode) ||
+			errors.Is(err, domain.ErrInvalidClaudeCodeBearerCredential) ||
+			errors.Is(err, domain.ErrClaudeCodeCredentialRequired) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
