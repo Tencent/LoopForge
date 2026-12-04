@@ -248,5 +248,34 @@ async function save(type, existing, values) {
   await ctx.saveAsset({ preventDefault() {}, currentTarget: fakeForm({ id: 'dup', name: 'N', description: '' }) });
   assert.ok(calls.some(c => c[0] === 'toast' && /该标识已存在/.test(c[1])), 'duplicate id stays on the create page');
   assert.ok(!calls.some(c => c[0] === 'api'));
+  // A ZIP is one browser file, but the success surfaces summarize the saved files.
+  const uploadStatus = [];
+  const statusNode = { set innerHTML(html) { uploadStatus.push(html); } };
+  ctx.$ = selector => selector === '#skillUploadStatus' ? statusNode : null;
+  ctx.Blob = Blob;
+  ctx.FormData = class { append() {} };
+  ctx.AbortController = AbortController;
+  ctx.setTimeout = setTimeout;
+  ctx.clearTimeout = clearTimeout;
+  ctx.setInterval = callback => { callback(); return 1; };
+  ctx.clearInterval = () => {};
+  let now = 0;
+  ctx.Date = class extends Date { static now() { return now += 1000; } };
+  const archive = { size: 410, name: 'skill.zip', async arrayBuffer() { return new ArrayBuffer(this.size); } };
+  for (const [locale, expected] of [[0, '已替换为 2 个文件 · 198 B'], [1, 'Replaced with 2 files · 198 B'], [2, 'Đã thay thế bằng 2 tệp · 198 B']]) {
+    ctx.lfT = (...strings) => strings[locale] ?? strings[0];
+    reset('skills', { skills: [{ id: 'demo', projectId: 'p1', fileRefs: [{ path: 'previous.md', size: 42 }] }] });
+    ctx.state.selectedAsset = 'demo';
+    const saved = { id: 'demo', projectId: 'p1', fileRefs: [{ path: 'SKILL.md', size: 132 }, { path: 'rules/marker.txt', size: 66 }] };
+    ctx.fetch = async () => ({ ok: true, json: async () => saved });
+    ctx.renderAssets = () => {};
+    uploadStatus.length = 0;
+    calls.length = 0;
+    await ctx.uploadSkillFiles({ files: [archive] });
+    assert.ok(uploadStatus.some(html => html.includes('上传中') && html.includes('410 B')), 'progress reports input archive size');
+    assert.ok(ctx.state.skillUploadStatus.includes(expected), ctx.state.skillUploadStatus);
+    assert.ok(calls.some(([kind, message]) => kind === 'toast' && message === expected), JSON.stringify(calls));
+    assert.strictEqual(ctx.state.data.skills[0], saved, 'saved skill replaces the previous record');
+  }
   console.log('assets detail ok');
 })().catch(err => { console.error(err); process.exit(1); });
