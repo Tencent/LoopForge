@@ -50,11 +50,11 @@ async function evoQueueAction(id,start,btn){
 async function evoAdjustTraffic(id,btn){
   const context={pid:evo.projectId,detail:evo.modal},p=context.detail?.proposal,percent=Number($('#evoTrafficPercent')?.value);
   if(!p||p.id!==id||p.status!=='canary'||p.canary?.status!=='running'||!EVO_CANARY_PERCENTS.includes(percent))return;
-  if(percent===p.canary.percent){toast('当前已使用该比例','ok');return}
+  if(percent===p.canary.percent){toast(lfT('当前已使用该比例','This percentage is already in use.','Đang sử dụng tỷ lệ này.'),'ok');return}
   if(!await afConfirm({title:'调整灰度流量',message:`将试用流量从 ${p.canary.percent}% 调整为 ${percent}%。已发生的运行和统计保留；只影响之后启动的新运行。`}))return;
   if(evo.modal!==context.detail||context.pid!==evoProjectId())return;
   btn.disabled=true;
-  try{await api(`/api/evolution/proposals/${encodeURIComponent(id)}/canary/traffic`,{method:'POST',body:JSON.stringify({percent})});toast('已调整灰度流量','ok');await evoAfterChange(id,context)}catch(err){toast(err.message,'err');if(btn.isConnected)evoSyncTraffic()}
+  try{await api(`/api/evolution/proposals/${encodeURIComponent(id)}/canary/traffic`,{method:'POST',body:JSON.stringify({percent})});toast(lfT('已调整灰度流量','Canary traffic adjusted.','Đã điều chỉnh lưu lượng thử nghiệm.'),'ok');await evoAfterChange(id,context)}catch(err){toast(err.message,'err');if(btn.isConnected)evoSyncTraffic()}
 }
 document.addEventListener('click',event=>{
   const button=event.target.closest('[data-evo-queue],[data-evo-queue-start],[data-evo-queue-reject],[data-evo-related-finding],[data-evo-traffic-apply]');if(!button||button.disabled)return;
