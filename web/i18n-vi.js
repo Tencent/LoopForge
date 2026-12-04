@@ -8819,3 +8819,8 @@ Object.assign(window.LF_I18N_VI, {
   "记录页再次发送": "Đã gửi lại từ trang lịch sử gửi",
   "会话回复已过期，记录页改用主动单聊": "Quyền trả lời phiên đã hết hạn; trang lịch sử gửi chuyển sang nhắn riêng chủ động",
 });
+Object.assign(window.LF_I18N_VI, {
+  "仓库分支": "Nhánh kho mã",
+  "技能分类": "Danh mục kỹ năng",
+  "技能排序": "Sắp xếp kỹ năng"
+});

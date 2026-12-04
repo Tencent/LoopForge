@@ -4933,3 +4933,8 @@ Object.assign(window.LF_I18N_EN, {
   "LOOP 名称": "LOOP name",
   "＋ LOOP 名称": "+ LOOP name"
 });
+Object.assign(window.LF_I18N_EN, {
+  "仓库分支": "Repository branches",
+  "技能分类": "Skill categories",
+  "技能排序": "Sort Skills"
+});
