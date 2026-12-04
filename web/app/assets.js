@@ -708,9 +708,13 @@ async function uploadSkillFiles(input){
   const finishOk=data=>{
     const i=(state.data.skills||[]).findIndex(x=>x.id===id);
     if(i>=0)state.data.skills[i]=data;else state.data.skills.push(data);
-    setSkillUploadStatus(`<div class="skill-upload-ok">✓ 已替换为 ${files.length} 个文件 · ${totalLabel}（${new Date().toLocaleTimeString()}）</div>`);
+    const refs=data.fileRefs||[];
+    const savedBytes=fmtBytes(refs.reduce((sum,file)=>sum+(file.size||0),0));
+    const count=refs.length;
+    const summary=lfT(`已替换为 ${count} 个文件 · ${savedBytes}`,`Replaced with ${count} ${count===1?'file':'files'} · ${savedBytes}`,`Đã thay thế bằng ${count} tệp · ${savedBytes}`);
+    setSkillUploadStatus(`<div class="skill-upload-ok" data-i18n-skip>✓ ${escapeHTML(summary)}（${new Date().toLocaleTimeString()}）</div>`);
     renderAssets();renderProperties();
-    toast(`已替换为 ${files.length} 个文件`,'ok');
+    toast(summary,'ok');
   };
   const showFail=err=>{
     const shown=skillUploadErrorText(err.message);
