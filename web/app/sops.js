@@ -339,11 +339,14 @@ async function renderWorkflowStartPreflight(host,workflow,options={}){
   }
   status.textContent=lfT('正在检查当前配置…','Checking current configuration…');
   try{
-    const payload={workflowId:workflow.id,projectId,repositoryId};
-    if(options.draft)payload.draft=workflow;
-    const check=options.loadCheck
-      ?await options.loadCheck()
-      :await api('/api/runs/preflight',{method:'POST',silent:true,body:JSON.stringify(payload)});
+    let check;
+    if(options.loadCheck){
+      check=await options.loadCheck();
+    }else{
+      const payload={workflowId:workflow.id,projectId,repositoryId};
+      if(options.draft)payload.draft=workflow;
+      check=await api('/api/runs/preflight',{method:'POST',silent:true,body:JSON.stringify(payload)});
+    }
     if(!current())return;
     const selected=options.draft?workflow:(state.data?.workflows||[]).find(w=>w.id===check.workflowId)||workflow;
     const stepList=host.querySelector('[data-preflight-steps]');
