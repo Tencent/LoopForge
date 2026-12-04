@@ -133,7 +133,9 @@ function humanGateSectionsHTML(nr){
 }
 function clarificationEvidenceHTML(run,kind='approval'){
   const clarification=run?.executionContext?.clarificationInput;
-  const label={
+  const label=clarification?.status==='included'&&clarification.source==='conversation'
+    ?lfT('本次运行已携带对话中确认的澄清结论与答复','This run included the clarification agreed in the conversation')
+    :{
     included:lfT('本次运行已携带澄清结论','This run included the clarification summary'),
     not_ready:lfT('派发时澄清还未完成','Clarification was unfinished when dispatched'),
     missing:lfT('本次运行无可用的澄清结论','No clarification summary was available for this run')
@@ -812,7 +814,10 @@ function approvalCardHTML(r){
   const task=(state.data.tasks||[]).find(t=>t.runId===r.id),issue=task&&(state.data.issues||[]).find(i=>i.id===task.issueId);
   const alignRun=r.workflowId==='scheduled-baseline-align'||r.workflowSnapshot?.id==='scheduled-baseline-align';
   const repoName=r.repository?.name;
-  const title=alignRun?(repoName?`${repoName} · 确认对齐基线`:'定时任务 · 确认对齐基线'):issue?.title||r.workflowSnapshot?.name||r.workflowId;
+  const title=alignRun
+    ?`${repoName||lfT('定时任务','Scheduled task')} · ${lfT('确认对齐基线','Confirm baseline alignment')}`
+    :issue?.title||r.workflowSnapshot?.name||r.workflowId;
+  const titleAttribute=issue?.title&&!alignRun?'data-i18n-data':'data-i18n-skip';
   const key=alignRun?'定时任务基线':issue?issueKeyFor(issue,(state.data.projects||[]).find(p=>p.id===issue.projectId)):'未关联需求';
   const keyHTML=issue&&!alignRun?`<code class="ap-key">${escapeHTML(key)}</code>`:`<span class="ap-key">${escapeHTML(key)}</span>`;
   const sep='<span class="ap-sep" aria-hidden="true">·</span>';
@@ -820,7 +825,8 @@ function approvalCardHTML(r){
   const more=canDecideRun(r)?`<div class="ap-more"><button type="button" class="ap-more-toggle" data-ap-more title="更多操作" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false">${huiIcon('more-horizontal')}</button><div class="ap-more-menu" role="menu" hidden><button type="button" class="ap-menu-item danger" role="menuitem" data-cancel-run="${escapeHTML(r.id)}">${huiIcon('close')}<span>取消流程</span></button></div></div>`:'';
   const decision=r.pauseRequested?(canDecideRun(r)?pausedRunPanelHTML(r):humanDecisionPanelHTML(r.id,nodeId,r.nodes?.[nodeId],node,r.workflowSnapshot?.nodes||[],r)):humanDecisionPanelHTML(r.id,nodeId,r.nodes?.[nodeId],node,r.workflowSnapshot?.nodes||[],r);
   const overdue=approvalOverdue(r,nodeId);
-  return `<div class="ap-card${approvalSelectable(r)&&approvalSelection().has(approvalKey(r.id,waitingNodeId(r)))?' is-selected':''}"><div class="ap-card-head">${approvalSelectBoxHTML(r)}<div class="ap-main"><div class="ap-head"><b${alignRun?'':' data-i18n-data'}>${escapeHTML(title)}</b>${approvalStatusBadgeHTML(r.pauseRequested)}</div><div class="ap-meta">${keyHTML}${sep}${approvalStepMetaHTML(r.pauseRequested,node?.name)}${sep}<span${overdue?' class="approval-overdue"':''} data-i18n-data>${waitingForText(r,nodeId)}</span></div></div><div class="ap-side">${sideButton}${!r.pauseRequested?refreshRunSOPButtonHTML(r):''}${more}</div></div>${decision?`<div class="ap-body">${decision}</div>`:''}</div>`;
+  const noteKey=`${approvalKey(r.id,nodeId)}:${r.nodes?.[nodeId]?.attempt??0}:${r.pauseRequested?'paused':'waiting'}`;
+  return `<div class="ap-card${approvalSelectable(r)&&approvalSelection().has(approvalKey(r.id,waitingNodeId(r)))?' is-selected':''}" data-ap-note-key="${escapeHTML(noteKey)}"><div class="ap-card-head">${approvalSelectBoxHTML(r)}<div class="ap-main"><div class="ap-head"><b ${titleAttribute}>${escapeHTML(title)}</b>${approvalStatusBadgeHTML(r.pauseRequested)}</div><div class="ap-meta">${keyHTML}${sep}${approvalStepMetaHTML(r.pauseRequested,node?.name)}${sep}<span${overdue?' class="approval-overdue"':''} data-i18n-data>${waitingForText(r,nodeId)}</span></div></div><div class="ap-side">${sideButton}${!r.pauseRequested?refreshRunSOPButtonHTML(r):''}${more}</div></div>${decision?`<div class="ap-body">${decision}</div>`:''}</div>`;
 }
 function closeApprovalMoreMenus(except){
   document.querySelectorAll('#approvalsView .ap-more.is-open').forEach(more=>{
@@ -880,7 +886,25 @@ async function renderApprovals(background=false){
   const batch=$('#approvalBatch');
   if(batch){batch.innerHTML=approvalBatchBarHTML(items);batch.hidden=!batch.innerHTML;bindApprovalBatch()}
   const host=$('#approvalList');
+  const drafts=new Map();
+  host.querySelectorAll('[data-ap-note-key]').forEach(card=>{
+    const field=card.querySelector('[data-human-context]');
+    if(field)drafts.set(card.dataset.apNoteKey,{
+      value:field.value,focused:document.activeElement===field,
+      start:field.selectionStart,end:field.selectionEnd,direction:field.selectionDirection
+    });
+  });
   host.innerHTML=items.map(approvalCardHTML).join('')||`<div class="approval-empty"><div class="empty-box"><span class="ap-empty-icon">${huiIcon('check')}</span><b>没有需要你拍板的需求</b><p>流程停在人工确认节点时会出现在这里。</p></div></div>`;
+  host.querySelectorAll('[data-ap-note-key]').forEach(card=>{
+    const draft=drafts.get(card.dataset.apNoteKey);
+    const field=card.querySelector('[data-human-context]');
+    if(!draft||!field)return;
+    field.value=draft.value;
+    if(draft.focused){
+      field.focus({preventScroll:true});
+      field.setSelectionRange(draft.start,draft.end,draft.direction);
+    }
+  });
   host.querySelectorAll('[data-open-issue]').forEach(b=>b.onclick=()=>openIssueDetail(b.dataset.openIssue,'sop'));
   host.querySelectorAll('[data-open-logs]').forEach(b=>b.onclick=()=>openRunFromId(b.dataset.openLogs,{forceRuns:true}));
   host.querySelectorAll('[data-cancel-run]').forEach(b=>b.onclick=()=>{closeApprovalMoreMenus();cancelRunFlow(b.dataset.cancelRun)});

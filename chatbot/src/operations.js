@@ -148,6 +148,7 @@ export function operationSummary(
     ["LOOP", sop],
     ["节点", nodeName],
     ["说明", body.description || body.reason],
+    ["澄清结论", draft.tool === "issues_dispatch" ? body.clarification : ""],
   ].filter(
     ([, value]) => value !== undefined && value !== null && value !== "",
   );

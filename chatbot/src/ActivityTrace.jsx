@@ -132,6 +132,7 @@ function Step({ step, live, interrupted, waitingItems = [] }) {
             {target ? (
               <span
                 className={`execution-step-target ${["read", "edit"].includes(face.kind) ? "is-file" : ""}`}
+                data-i18n-skip=""
                 title={step.detail || target}
                 aria-live={pending && step.tool === "workspace_docker_build" ? "polite" : undefined}
               >
@@ -168,11 +169,11 @@ function Step({ step, live, interrupted, waitingItems = [] }) {
                   {step.tool ? (
                     <div className="execution-tool-name">{step.tool}</div>
                   ) : null}
-                  <pre className="execution-detail">
+                  <pre className="execution-detail" data-i18n-skip={step.detail || step.text ? "" : undefined}>
                     {step.detail || step.text || "未返回更多详情"}
                   </pre>
                   {step.output ? (
-                    <pre className="execution-detail execution-output">
+                    <pre className="execution-detail execution-output" data-i18n-skip="">
                       {step.output}
                     </pre>
                   ) : null}
@@ -428,6 +429,7 @@ export default function ActivityTrace({
   narration = null,
   citationProps = null,
 }) {
+  const english = document.documentElement.dataset.lang === "en";
   const [expanded, setExpanded] = useState(false);
   const [now, setNow] = useState(Date.now);
   // Fold the trace once its turn finishes (a LOOP node keeps this instance).
@@ -455,11 +457,16 @@ export default function ActivityTrace({
     // waited on instead of claiming the model is still working.
     const waiting = approvals.length;
     const { badges, unmatched } = matchApprovalSteps(steps, approvals);
-    const waitingTitle = waiting
+    const waitingTitle = english
+      ? waiting
+        ? `Awaiting approval${waiting > 1 ? ` · ${waiting} actions` : ""}${elapsed ? ` · Elapsed${elapsed}` : ""}`
+        : `Processing${elapsed}`
+      : waiting
       ? `待审批${waiting > 1 ? ` · ${waiting} 项` : ""}${elapsed ? ` · 已用${elapsed}` : ""}`
       : `正在处理${elapsed}`;
-    const waitingLine = waiting
-      ? `待审批：${approvals[0].summary || "外部写入"}${waiting > 1 ? ` 等 ${waiting} 项` : ""}`
+    const waitingLine = waiting && english
+      ? `Awaiting approval: ${approvals[0].summary || "External write"}${waiting > 1 ? ` and ${waiting - 1} more` : ""}`
+      : waiting ? `待审批：${approvals[0].summary || "外部写入"}${waiting > 1 ? ` 等 ${waiting} 项` : ""}`
       : "";
     return (
       <div className="reply-timing execution-trace is-live">
@@ -525,7 +532,7 @@ export default function ActivityTrace({
     <span className="execution-total">
       {outcomeLabel ? <strong data-outcome={outcome}>{outcomeLabel}</strong> : null}
       {outcomeLabel && elapsed ? " · " : ""}
-      {elapsed ? `已处理${elapsed}` : ""}
+      {elapsed ? (english ? `Processed in ${elapsed}` : `已处理${elapsed}`) : ""}
     </span>
   );
   if (!deferredActivity && !blocks.length) return (

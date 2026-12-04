@@ -2,6 +2,7 @@ package repo
 
 import (
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"encoding/json"
 	"gorm.io/gorm"
 	"time"
@@ -77,7 +78,7 @@ func (r *CatalogRepo) SaveScheduleJobResult(result domain.ScheduleJob) error {
 			if content == "" {
 				content = current.LastAssistantMessage
 			}
-			return r.notifications.enqueueTaskNotifications(tx, "schedule_job", current.ID, current.ProjectID, current.Name, trigger, current.LastRunAt, current.NotificationSnapshot, content, current.LastError)
+			return r.notifications.enqueueTaskNotifications(tx, "schedule_job", current.ID, current.ProjectID, current.Name, trigger, current.LastRunAt, current.NotificationSnapshot, content, current.LastError, locale.Language(current.Language))
 		}
 		return nil
 	})
