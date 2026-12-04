@@ -56,7 +56,7 @@ func newCheckRefHandler(t *testing.T, mode string) (*knowledgeHandlers, *gin.Eng
 	}
 	t.Cleanup(func() { s.Close() })
 
-	upstream := httptest.NewServer(checkRefServer{mode: mode})
+	upstream := httptest.NewServer(legacyMCPHandler(checkRefServer{mode: mode}.ServeHTTP))
 	t.Cleanup(upstream.Close)
 
 	user := domain.User{ID: 1, LoginName: "lab"}

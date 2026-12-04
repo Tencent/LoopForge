@@ -76,6 +76,9 @@ test('custom MCP server CRUD with attached files', async () => {
   let server = list(await get('/api/mcp-servers')).find(s => s.id === id);
   assert.equal(server?.projectId, P);
   assert.equal(server.scope, 'project');
+  // A saved stdio asset cannot be probed over HTTP and must not be executed.
+  assert.deepEqual(await post(`/api/mcp-servers/${id}/probe`, {}), { code: 'transport' });
+  await api('POST', `/api/mcp-servers/${uid('missing-mcp')}/probe`, {}, { expect: 404 });
   await put('/api/mcp-servers', { ...server, timeoutSec: 45 });
   server = list(await get('/api/mcp-servers')).find(s => s.id === id);
   assert.equal(server.timeoutSec, 45);
