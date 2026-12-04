@@ -672,6 +672,11 @@ func TestAssistantProgressOnlyRequiresPlanLines(t *testing.T) {
 		{"我先看一下。\n重跑失败的测试，然后查看配置：端口、重试次数、并发上限。", true},
 		{"我先看一下。\n重跑失败的测试，然后查看日志：端口冲突、超时。", false},
 		{"我先看一下。\n重跑失败的测试，然后查看现在的配置：端口冲突、超时。", false},
+		// Every listed part naming a bare state ("报错、超时") reports what
+		// the step found; a list that names an aspect besides a state
+		// ("端口、超时", "并发、超时" above) stays part of the plan.
+		{"我先看一下。\n重跑失败的测试，然后查看日志：报错、超时。", false},
+		{"我先看一下。\n重跑失败的测试，然后核对参数：报错和超时。", false},
 		{"我先看一下。\n重跑失败的测试，然后查看现在的配置：端口已占用。", false},
 		{"我先看一下。\n重跑失败的测试，然后查看现在的配置：超时太短。", false},
 		{"我先看一下。\n重跑失败的测试，查看现在的配置：端口和超时都正常。", false},

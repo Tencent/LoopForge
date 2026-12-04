@@ -1741,8 +1741,11 @@ var assistantStepListPartState = regexp.MustCompile(`冲突|异常|占用|死锁
 // lists the parts the step covers rather than stating what it found: the
 // object ends in a scope noun and the colon is followed by two or more bare
 // names ("查看现在的配置：端口和超时", "检查现在的配置：端口、超时、并发",
-// "查看日志：端口、超时"). "再查看日志：端口冲突" and "查看现在
-// 的配置：超时太短" state a finding.
+// "查看日志：端口、超时"). "再查看日志：端口冲突", "查看现在
+// 的配置：超时太短" and a list of bare state names only ("查看日志：报
+// 错、超时") state a finding: names that all state how the run turned out
+// report it, while a list that names an aspect besides a state
+// ("核对参数：并发、超时") lists what the step goes on to check.
 func assistantStepColonLists(object, list string) bool {
 	if !assistantStepScopeNoun.MatchString(strings.TrimSpace(object)) {
 		return false
@@ -1751,12 +1754,29 @@ func assistantStepColonLists(object, list string) bool {
 	if len(parts) < 2 {
 		return false
 	}
+	bareStates := 0
 	for _, part := range parts {
-		if !assistantStepListName(strings.TrimSpace(part), true) {
+		part = strings.TrimSpace(part)
+		if !assistantStepListName(part, true) {
 			return false
 		}
+		if assistantStepBareStateName(part) {
+			bareStates++
+		}
 	}
-	return true
+	return bareStates < len(parts)
+}
+
+// assistantStepBareStateName reports whether part is a bare state word
+// ("报错", "超时", "失败") rather than an aspect of the object a colon
+// list names ("端口", "并发", "重试次数").
+func assistantStepBareStateName(part string) bool {
+	for _, word := range assistantRerunVerdictWord {
+		if part == word && assistantRerunObjectNoun(word, word) {
+			return true
+		}
+	}
+	return false
 }
 
 func assistantStepListName(part string, allowVerdictNoun bool) bool {
