@@ -696,7 +696,7 @@ export default function App() {
   const projectName =
     currentProject?.name ||
     (chat.projectId && (chat.session?.projectName || chat.projectId)) ||
-    "个人对话";
+    displayCopy("个人对话");
   const protectsKnowledge = chat.session?.knowledgeRestricted ||
     chat.session?.knowledgeRefs?.length || chat.knowledgeRefs?.length;
   const linkViewable = chat.projectId && !chat.session?.runId && !protectsKnowledge;

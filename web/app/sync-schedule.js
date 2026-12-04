@@ -593,7 +593,7 @@ function fillScheduleJobForm(job={}){
  mountNotificationEditor($('#scheduleNotificationEditor'),scheduleNotificationBindings,{sourceType:'schedule_job',projectId:job.projectId||state.projectFilter});
   const f=$('#scheduleJobForm');
   f.elements.id.value=job.id||'';
-  f.elements.name.value=job.name||((job.id?scheduleJobKind(job):scheduleEditorKind)==='assistant'?'':'触发配置');
+  f.elements.name.value=job.name||((job.id?scheduleJobKind(job):scheduleEditorKind)==='assistant'?'':lfT('触发配置','LOOP trigger'));
   const cron=String(job.cron||'').trim();
   f.elements.scheduleMode.value=cron?'cron':'interval';
   f.elements.cron.value=cron;
@@ -932,7 +932,7 @@ async function saveScheduleJob(e,{runNow=false}={}){
   }
   const payload={
     id:f.elements.id.value,
-    name:f.elements.name.value.trim()||(assistant?'':'触发配置'),
+    name:f.elements.name.value.trim()||(assistant?'':lfT('触发配置','LOOP trigger')),
     projectId:state.projectFilter||'platform',
     skipDispatch:assistant,
     notifications:assistant?notificationPayload(scheduleNotificationBindings):[],
