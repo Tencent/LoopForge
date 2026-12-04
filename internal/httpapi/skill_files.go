@@ -224,6 +224,12 @@ func (h *catalogHandlers) skillFile(c *gin.Context) {
 		if rejectSourcedSkillWrite(c, skill) {
 			return
 		}
+		var writerID *int64
+		if authRequired() && !h.isPlatformAdmin(c.Request) {
+			if user, ok := h.requestUser(c.Request, true); ok {
+				writerID = &user.ID
+			}
+		}
 		tags := c.Request.Header.Values("If-Match")
 		if len(tags) == 0 {
 			c.JSON(http.StatusPreconditionRequired, gin.H{"error": "If-Match is required"})
@@ -250,8 +256,16 @@ func (h *catalogHandlers) skillFile(c *gin.Context) {
 			}
 			return
 		}
-		saved, err := h.repo.ReplaceSkillFileWhenCurrent(skill, filePath, digest, content)
+		var saved domain.SkillDefinition
+		if writerID != nil {
+			saved, err = h.repo.ReplaceSkillFileWhenCurrentForUser(skill, filePath, digest, content, *writerID)
+		} else {
+			saved, err = h.repo.ReplaceSkillFileWhenCurrent(skill, filePath, digest, content)
+		}
 		switch {
+		case errors.Is(err, repo.ErrSkillFileAccessDenied):
+			c.JSON(http.StatusForbidden, gin.H{"error": "只有项目成员、项目 Owner 或平台管理员可以修改该项目的内容"})
+			return
 		case errors.Is(err, repo.ErrSkillFilePrecondition):
 			c.JSON(http.StatusPreconditionFailed, gin.H{"error": err.Error()})
 			return
