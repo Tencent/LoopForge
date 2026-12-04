@@ -137,10 +137,11 @@ window.editKnowledgeRefs = async function editKnowledgeRefs(project, refs, save)
       enabled.type = 'checkbox';
       const previous = (refs || []).find(r => getRefId(r) === s.id);
       enabled.checked = !!previous;
-      srvTitle.dataset.i18nData = '';
+      srvTitle.dataset.i18nSkip = '';
       srvTitle.append(enabled, document.createTextNode(s.name || s.id));
       const srvId = document.createElement('span');
       srvId.className = 'kr-service-id';
+      srvId.dataset.i18nSkip = '';
       srvId.textContent = s.typeName ? `${connectorTypeCopy(s.typeName)} · ${s.id}` : s.id;
       srvHead.append(srvTitle, srvId);
       card.append(srvHead);
@@ -181,7 +182,7 @@ window.editKnowledgeRefs = async function editKnowledgeRefs(project, refs, save)
       const sourcesInput = document.createElement('input');
       sourcesInput.className = 'kr-control';
       sourcesInput.placeholder = copy('来源 ID，以逗号分隔', 'Source IDs, separated by commas', 'ID nguồn, phân cách bằng dấu phẩy');
-      sourcesInput.dataset.i18nData = '';
+      sourcesInput.dataset.i18nSkipAttrs = 'aria-label';
       sourcesInput.setAttribute('aria-label', copy(`${s.name || s.id}允许的来源 ID`, `Allowed source IDs for ${s.name || s.id}`, `ID nguồn được phép cho ${s.name || s.id}`));
       sourcesInput.value = (previous?.sources || []).join(', ');
       adv.append(advSum, sourcesInput);
@@ -263,11 +264,11 @@ window.editKnowledgeRefs = async function editKnowledgeRefs(project, refs, save)
               box.className = 'kr-source-info';
               const nm = document.createElement('span');
               nm.className = 'kr-source-name';
-              nm.dataset.i18nData = '';
+              nm.dataset.i18nSkip = '';
               nm.textContent = info.name;
               const meta = document.createElement('span');
               meta.className = 'kr-source-meta';
-              meta.dataset.i18nData = '';
+              meta.dataset.i18nSkip = '';
               meta.textContent = info.space ? copy(`空间：${info.space}`, `Space: ${info.space}`, `Không gian: ${info.space}`) : source.id;
               box.append(nm, meta);
               row.append(cb, box);
