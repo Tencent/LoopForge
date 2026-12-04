@@ -3060,6 +3060,8 @@ export default function App() {
                     ) : null}
                     <ModelPicker
                       models={hasComposerExecutor ? chat.models : []}
+                      connections={hasComposerExecutor ? chat.connections : []}
+                      connection={chat.connection}
                       disabled={composerLoading || !hasComposerExecutor}
                       value={chat.model}
                       label={modelLabel}
@@ -3068,8 +3070,8 @@ export default function App() {
                       onCustomModel={chat.canEnterCustomModel ? (id) => chat.setModel(`${chat.executor}:${id}`) : undefined}
                       open={menu?.type === "model"}
                       onOpenChange={(open) => setMenu(open ? { type: "model" } : null)}
-                      onSelect={(id) => {
-                        chat.setModel(id);
+                      onSelect={(id, connection) => {
+                        chat.setModel(id, connection);
                         input.current?.focus();
                       }}
                     />
