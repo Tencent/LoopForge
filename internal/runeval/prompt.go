@@ -11,8 +11,13 @@ import (
 
 func BuildPrompt(policy domain.RunEvalPolicy, facts domain.RunEvalFacts, languages ...locale.Language) (system, user string) {
 	policy = domain.EffectiveRunEvalPolicy(policy)
-	if len(languages) > 0 && languages[0] == locale.English {
-		return englishPrompt(policy, facts)
+	if len(languages) > 0 {
+		switch languages[0] {
+		case locale.English:
+			return englishPrompt(policy, facts)
+		case locale.Vietnamese:
+			return vietnamesePrompt(policy, facts)
+		}
 	}
 	var b strings.Builder
 	b.WriteString("你是 AgentFlow 的 LOOP Run 评测员。根据提供的结构化 facts 和压缩 trace digest，按平台规则给这次 run 打分，并给出可落地的改进建议。\n")
