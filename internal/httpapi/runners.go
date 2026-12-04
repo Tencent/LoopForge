@@ -950,7 +950,7 @@ func (h *runnersHandlers) runnerTasksCollection(c *gin.Context) {
 		for i := range tasks {
 			tasks[i] = domain.PublicRunnerTask(tasks[i])
 			if len(tasks[i].Prompt) > 512 {
-				tasks[i].Prompt = tasks[i].Prompt[:512] + "..."
+				tasks[i].Prompt = domain.ClipUTF8(tasks[i].Prompt, 512) + "..."
 			}
 		}
 		c.JSON(http.StatusOK, tasks)

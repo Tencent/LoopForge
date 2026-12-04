@@ -446,9 +446,7 @@ func RecordWorkspacePreparation(ctx context.Context, sb Sandbox, wf domain.Workf
 	if state.Environment != epoch {
 		state = WorkspacePreparationStatus{Steps: []WorkspacePreparationStep{}, Environment: epoch}
 	}
-	if len(output) > preparationOutputLimit {
-		output = output[:preparationOutputLimit]
-	}
+	output = domain.ClipUTF8(output, preparationOutputLimit)
 	step := WorkspacePreparationStep{NodeID: nodeID, Name: selected.Name, Status: "ready", Output: output, Fingerprint: preparationFingerprint(*selected, repositories, wf.SandboxSnapshot), FinishedAt: time.Now().UTC()}
 	replaced := false
 	for i := range state.Steps {

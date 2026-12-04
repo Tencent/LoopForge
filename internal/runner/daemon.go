@@ -1572,7 +1572,7 @@ func runnerCloneWatch(repo *domain.RunnerRepository) procwatch.Options {
 func cloneOutput(out []byte, token string) string {
 	detail := gitwork.Redact(strings.TrimSpace(string(out)), token)
 	if len(detail) > 300 {
-		detail = detail[len(detail)-300:]
+		detail = domain.TailUTF8(detail, 300)
 	}
 	return detail
 }

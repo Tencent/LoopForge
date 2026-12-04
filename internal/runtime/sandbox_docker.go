@@ -598,7 +598,7 @@ func dockerInterruptExcerpt(out string) string {
 			continue
 		}
 		if len(line) > 300 {
-			return line[:300]
+			return domain.ClipUTF8(line, 300)
 		}
 		return line
 	}

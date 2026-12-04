@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"agentflow/internal/domain"
 	"agentflow/internal/managedcli"
 	"context"
 	"fmt"
@@ -332,8 +333,5 @@ LOOPFORGE_CLI_IDENTITY
 `
 
 func conversationSetupOutput(output []byte) string {
-	if len(output) > 3000 {
-		output = output[len(output)-3000:]
-	}
-	return strings.TrimSpace(string(output))
+	return strings.TrimSpace(domain.TailUTF8(string(output), 3000))
 }

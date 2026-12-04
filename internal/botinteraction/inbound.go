@@ -63,10 +63,7 @@ func interactionFromEvent(bot domain.NotificationBot, ev InboundEvent) (domain.B
 }
 
 func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n]
+	return domain.ClipUTF8(s, n)
 }
 
 // accept is the common inbound sink: validate against the current

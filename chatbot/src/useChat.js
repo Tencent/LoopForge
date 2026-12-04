@@ -1324,7 +1324,8 @@ export function useChat() {
             executionTarget: {pool: executionMachines.defaultRunnerId ? "runner" : "cloud", runnerId: executionMachines.defaultRunnerId || ""},
             ...chosen,
             executor,
-            title: text.trim().slice(0, 36) || "图片与文件",
+            // Characters, not UTF-16 units: half an emoji is stored as "�".
+            title: Array.from(text.trim()).slice(0, 36).join("") || "图片与文件",
             approvalUserId: approval.approvalUserId,
             messages: [],
           },

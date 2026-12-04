@@ -210,3 +210,21 @@ test('Ctrl+Enter hands the requirement to the chat and TAPD sync failures are re
   assert.match($('#toastContainer').textContent, /TAPD 同步失败/);
   assert.equal($('#requirementModal').classList.contains('open'), false);
 });
+
+test('a requirement title cut at 80 characters never splits an emoji', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const $ = (s) => app.document.querySelector(s);
+  app.router.post('/api/issues', (call) => ({ status: 200, body: { id: 'issue-emoji', ...call.body } }));
+  $('#newIssue').click();
+  // The emoji is the 80th character; at 79 UTF-16 units its high surrogate
+  // used to be the last unit of the title, which the server stores as "�".
+  describe(app, `${'x'.repeat(79)}😀 tail of a long first line\nbody`);
+  $('#reqCreate').click();
+  await settle(4);
+  const created = app.router.calls.find((c) => c.path === '/api/issues' && c.method === 'POST');
+  assert.ok(created, 'the requirement was created');
+  assert.equal(created.body.title, `${'x'.repeat(79)}😀`);
+  assert.equal(Array.from(created.body.title).length, 80);
+  assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(created.body.title), 'no lone surrogate');
+});
