@@ -192,11 +192,11 @@ function skillhubSafeURL(raw){
 }
 function skillhubLabelBadges(labels){
   const on=v=>String(v??'').toLowerCase()==='true';const out=[];
-  if(on(labels?.requires_api_key))out.push(['muted','需要 API Key']);
-  if(on(labels?.paid)||on(labels?.is_paid)||String(labels?.pricing||'').toLowerCase()==='paid')out.push(['warn','付费']);
+  if(on(labels?.requires_api_key))out.push(['muted',skillhubCopy('需要 API Key','Requires API key','Cần API Key')]);
+  if(on(labels?.paid)||on(labels?.is_paid)||String(labels?.pricing||'').toLowerCase()==='paid')out.push(['warn',skillhubCopy('付费','Paid','Trả phí')]);
   return out;
 }
-function skillhubBadge(tone,label,glyph=''){return `<span class="hui-badge" data-tone="${tone}" data-size="sm">${glyph}<span class="hui-badge-label">${escapeHTML(label)}</span></span>`}
+function skillhubBadge(tone,label,glyph='',raw=false){return `<span class="hui-badge" data-tone="${tone}" data-size="sm">${glyph}<span class="hui-badge-label"${raw?' data-i18n-skip':''}>${escapeHTML(label)}</span></span>`}
 function skillhubLamp(){return '<span class="hui-lamp"><i></i></span>'}
 function skillhubTile(name){const ch=Array.from(String(name||'?').trim())[0]||'?';return escapeHTML(ch.toUpperCase())}
 function skillhubCategoryName(key){if(skillhubVI()&&SKILLHUB_CATEGORY_VI[key])return SKILLHUB_CATEGORY_VI[key];return (skillhubState().categories||[]).find(c=>c.key===key)?.name||key||''}
@@ -206,40 +206,40 @@ function skillhubProjectName(id){return (state.data?.projects||[]).find(p=>p.id=
 function skillhubCardHTML(item,index){
   const st=skillhubCardState(item);
   const labels=skillhubLabelBadges(item.labels).map(([tone,label])=>skillhubBadge(tone,label)).join('');
-  const status=st.state==='installed'?skillhubBadge('success',skillhubText(`已安装 v${st.version}`,`Đã cài đặt v${st.version}`),huiIcon('check'))
-    :st.state==='update'?skillhubBadge('warn',skillhubText(`有新版本 v${item.version}`,`Có phiên bản mới v${item.version}`),skillhubLamp())
+  const status=st.state==='installed'?skillhubBadge('success',skillhubCopy(`已安装 v${st.version}`,`Installed v${st.version}`,`Đã cài đặt v${st.version}`),huiIcon('check'))
+    :st.state==='update'?skillhubBadge('warn',skillhubCopy(`有新版本 v${item.version}`,`New version v${item.version}`,`Có phiên bản mới v${item.version}`),skillhubLamp())
     :`<span class="asset-status" data-i18n-skip>${escapeHTML(item.ownerName||item.namespace||'')}</span>`;
   const noProject=!state.projectFilter;
   const action=st.state==='update'?`<button type="button" class="button ghost small" data-skillhub-update="${index}">${huiIcon('refresh')}${lfT('更新','Update','Cập nhật')}</button>`
     :st.state==='installed'?''
-    :`<button type="button" class="button ghost small" data-skillhub-install="${index}"${noProject?' disabled title="请先选择项目"':''}>${huiIcon('plus')}${lfT('安装','Install','Cài đặt')}</button>`;
+    :`<button type="button" class="button ghost small" data-skillhub-install="${index}"${noProject?' disabled title="'+escapeHTML(skillhubCopy('请先选择项目','Select a project first','Chọn dự án trước'))+'"':''}>${huiIcon('plus')}${lfT('安装','Install','Cài đặt')}</button>`;
   const details=`<button type="button" class="button small hui-btn-soft" data-skillhub-details="${index}">${lfT('查看详情','View details','Xem chi tiết')}${huiIcon('chevron-right')}</button>`;
-  return `<article class="asset-card skillhub-card" data-skillhub-open="${index}"><div class="asset-card-top"><span class="asset-tile skillhub-tile">${skillhubTile(item.name||item.slug)}</span><div class="asset-card-name"><h3 data-i18n-skip>${escapeHTML(item.name||item.slug)}</h3><code class="asset-mono">${escapeHTML(item.slug)}${item.version?` · v${escapeHTML(item.version)}`:''}</code></div></div><p class="asset-card-desc"${item.description||item.descriptionOriginal?' data-i18n-skip':''}>${escapeHTML(skillhubLocalizedDescription(item.description,item.descriptionOriginal)||skillhubText('暂无说明','Chưa có mô tả'))}</p><div class="asset-meta"><span>${huiIcon('download')}${escapeHTML(skillhubCount(item.downloads))}</span><span>${huiIcon('star')}${escapeHTML(skillhubCount(item.stars))}</span>${item.category?`<span data-i18n-skip>${huiIcon('layers')}${escapeHTML(skillhubCategoryName(item.category))}</span>`:''}${labels}</div><div class="asset-card-foot">${status}<div class="skillhub-card-actions">${action}${details}</div></div></article>`;
+  return `<article class="asset-card skillhub-card" data-skillhub-open="${index}"><div class="asset-card-top"><span class="asset-tile skillhub-tile">${skillhubTile(item.name||item.slug)}</span><div class="asset-card-name"><h3 data-i18n-skip>${escapeHTML(item.name||item.slug)}</h3><code class="asset-mono">${escapeHTML(item.slug)}${item.version?` · v${escapeHTML(item.version)}`:''}</code></div></div><p class="asset-card-desc"${item.description||item.descriptionOriginal?' data-i18n-skip':''}>${escapeHTML(skillhubLocalizedDescription(item.description,item.descriptionOriginal)||skillhubCopy('暂无说明','No description','Chưa có mô tả'))}</p><div class="asset-meta"><span>${huiIcon('download')}${escapeHTML(skillhubCount(item.downloads))}</span><span>${huiIcon('star')}${escapeHTML(skillhubCount(item.stars))}</span>${item.category?`<span data-i18n-skip>${huiIcon('layers')}${escapeHTML(skillhubCategoryName(item.category))}</span>`:''}${labels}</div><div class="asset-card-foot">${status}<div class="skillhub-card-actions">${action}${details}</div></div></article>`;
 }
 function skillhubSecurityRows(reports){
-  return Object.entries(reports||{}).map(([vendor,r])=>({vendor,status:r?.status||'',text:r?.statusText||r?.status||'未知',url:skillhubSafeURL(r?.reportUrl),safe:!!r?.safe})).sort((a,b)=>a.vendor.localeCompare(b.vendor));
+  return Object.entries(reports||{}).map(([vendor,r])=>({vendor,status:r?.status||'',text:r?.statusText||r?.status||skillhubCopy('未知','Unknown','Không rõ'),url:skillhubSafeURL(r?.reportUrl),safe:!!r?.safe})).sort((a,b)=>a.vendor.localeCompare(b.vendor));
 }
 function skillhubSecurityTone(row){if(row.safe)return 'success';return /malicious|danger|high|unsafe|risk/i.test(row.status)?'error':'warn'}
 function skillhubSecurityHTML(reports){
   const rows=skillhubSecurityRows(reports);
-  if(!rows.length)return '<p class="skillhub-none">暂无安全认证信息</p>';
-  return `<div class="skillhub-panel skillhub-sec-list">${rows.map(r=>`<div class="skillhub-sec-row"><span class="skillhub-sec-who">${escapeHTML(r.vendor)}</span>${skillhubBadge(skillhubSecurityTone(r),r.text,huiIcon(r.safe?'check':'alert'))}${r.url?`<a href="${escapeHTML(r.url)}" target="_blank" rel="noopener noreferrer">查看报告${huiIcon('globe')}</a>`:''}</div>`).join('')}</div>`;
+  if(!rows.length)return `<p class="skillhub-none">${skillhubCopy('暂无安全认证信息','No security certifications','Chưa có chứng nhận bảo mật')}</p>`;
+  return `<div class="skillhub-panel skillhub-sec-list">${rows.map(r=>`<div class="skillhub-sec-row"><span class="skillhub-sec-who" data-i18n-skip>${escapeHTML(r.vendor)}</span>${skillhubBadge(skillhubSecurityTone(r),r.text,huiIcon(r.safe?'check':'alert'),true)}${r.url?`<a href="${escapeHTML(r.url)}" target="_blank" rel="noopener noreferrer">${skillhubCopy('查看报告','View report','Xem báo cáo')}${huiIcon('globe')}</a>`:''}</div>`).join('')}</div>`;
 }
 function skillhubSecuritySummary(reports){
-  const rows=skillhubSecurityRows(reports);if(!rows.length)return skillhubBadge('muted','暂无');
+  const rows=skillhubSecurityRows(reports);if(!rows.length)return skillhubBadge('muted',skillhubCopy('暂无','None','Không có'));
   const bad=rows.filter(r=>!r.safe).length;
-  return bad?skillhubBadge('warn',`${bad} 家提示风险`,huiIcon('alert')):skillhubBadge('success',`${rows.length} 家通过`,huiIcon('gate'));
+  return bad?skillhubBadge('warn',skillhubCopy(`${bad} 家提示风险`,`${bad} provider${bad===1?'':'s'} flagged risks`,`${bad} nhà cung cấp cảnh báo rủi ro`),huiIcon('alert')):skillhubBadge('success',skillhubCopy(`${rows.length} 家通过`,`${rows.length} provider${rows.length===1?'':'s'} passed`,`${rows.length} nhà cung cấp đạt`),huiIcon('gate'));
 }
 function skillhubTraceHTML(evaluation,openKey){
-  if(!evaluation?.available)return '<p class="skillhub-none">暂无质量评测</p>';
+  if(!evaluation?.available)return `<p class="skillhub-none">${skillhubCopy('暂无质量评测','No quality evaluation','Chưa có đánh giá chất lượng')}</p>`;
   const total=skillhubTraceScore(evaluation.dimensions);
   const dims=SKILLHUB_TRACE.map(([key,label,en])=>{
     const dim=evaluation.dimensions?.[key];if(!dim)return '';
     const score=skillhubDimensionScore(dim),open=key===openKey;
-    const items=Object.entries(dim.items||{}).map(([k,x])=>{const v=skillhubScoreValue(x?.score);return `<li><span>${escapeHTML(skillhubVI()?(window.lfTranslate?.(SKILLHUB_TRACE_ITEMS[k]||k)??(SKILLHUB_TRACE_ITEMS[k]||k)):(SKILLHUB_TRACE_ITEMS[k]||k))} <small>${escapeHTML(k)}</small></span><b>${v===null?'—':v.toFixed(1)}</b><span class="skillhub-bar is-thin"><i style="width:${v===null?0:Math.max(0,Math.min(100,v/5*100))}%"></i></span>${x?.userReason?`<p>${escapeHTML(x.userReason)}</p>`:''}</li>`}).join('');
-    return `<div class="skillhub-tl-sec${open?' is-open':''}" data-trace-dim="${key}"><button type="button" class="skillhub-tl-toggle" aria-expanded="${open}">${huiIcon(score!==null&&score>=4?'check':'alert')}<strong>${skillhubVI()?(window.lfTranslate?.(label)??label):label}</strong><span class="skillhub-tl-en">${en}</span><span class="skillhub-bar"><i style="width:${score===null?0:Math.max(0,Math.min(100,score/5*100))}%"></i></span><span class="skillhub-tl-val">${score===null?'—':score.toFixed(1)}</span>${huiIcon('chevron-down')}</button><div class="skillhub-tl-fold"><div>${dim.userReason?`<p class="skillhub-tl-reason">${escapeHTML(dim.userReason)}</p>`:''}${items?`<ul class="skillhub-tl-items">${items}</ul>`:''}</div></div></div>`;
+    const items=Object.entries(dim.items||{}).map(([k,x])=>{const v=skillhubScoreValue(x?.score),label=SKILLHUB_TRACE_ITEMS[k]?(window.lfTranslate?.(SKILLHUB_TRACE_ITEMS[k])??SKILLHUB_TRACE_ITEMS[k]):k;return `<li><span data-i18n-skip>${escapeHTML(label)} <small>${escapeHTML(k)}</small></span><b>${v===null?'—':v.toFixed(1)}</b><span class="skillhub-bar is-thin"><i style="width:${v===null?0:Math.max(0,Math.min(100,v/5*100))}%"></i></span>${x?.userReason?`<p data-i18n-skip>${escapeHTML(x.userReason)}</p>`:''}</li>`}).join('');
+    return `<div class="skillhub-tl-sec${open?' is-open':''}" data-trace-dim="${key}"><button type="button" class="skillhub-tl-toggle" aria-expanded="${open}">${huiIcon(score!==null&&score>=4?'check':'alert')}<strong>${window.lfTranslate?.(label)??label}</strong><span class="skillhub-tl-en">${en}</span><span class="skillhub-bar"><i style="width:${score===null?0:Math.max(0,Math.min(100,score/5*100))}%"></i></span><span class="skillhub-tl-val">${score===null?'—':score.toFixed(1)}</span>${huiIcon('chevron-down')}</button><div class="skillhub-tl-fold"><div>${dim.userReason?`<p class="skillhub-tl-reason" data-i18n-skip>${escapeHTML(dim.userReason)}</p>`:''}${items?`<ul class="skillhub-tl-items">${items}</ul>`:''}</div></div></div>`;
   }).join('');
-  return `<div class="skillhub-panel skillhub-tl"><header class="skillhub-tl-head"><span>${huiIcon('flask')}TRACE 质量评测</span><span class="skillhub-score"><b>${total===null?'—':total.toFixed(1)}</b><small>/ 5${evaluation.updatedAt?` · ${escapeHTML(skillhubDate(evaluation.updatedAt))}`:''}</small></span></header>${evaluation.userSummary?`<p class="skillhub-tl-summary">${escapeHTML(evaluation.userSummary)}</p>`:''}${dims}</div>`;
+  return `<div class="skillhub-panel skillhub-tl"><header class="skillhub-tl-head"><span>${huiIcon('flask')}${skillhubCopy('TRACE 质量评测','TRACE Quality evaluation','TRACE Đánh giá chất lượng')}</span><span class="skillhub-score"><b>${total===null?'—':total.toFixed(1)}</b><small>/ 5${evaluation.updatedAt?` · ${escapeHTML(skillhubDate(evaluation.updatedAt))}`:''}</small></span></header>${evaluation.userSummary?`<p class="skillhub-tl-summary" data-i18n-skip>${escapeHTML(evaluation.userSummary)}</p>`:''}${dims}</div>`;
 }
 function skillhubSplitFrontMatter(text){
   const m=/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(String(text||''));
@@ -257,10 +257,16 @@ function skillhubFileWarnings(files){
 // Client-side hint only; the server re-checks ids across every project.
 function skillhubIdProblem(id,{skills=state.data?.skills}={}){
   const v=String(id||'').trim();
-  if(!v)return '请填写技能标识';
-  if(!SKILLHUB_ID_PATTERN.test(v))return '标识只能包含字母、数字、点、下划线和短横线，且以字母或数字开头';
+  if(!v)return skillhubCopy('请填写技能标识','Enter a skill ID','Nhập ID kỹ năng');
+  if(!SKILLHUB_ID_PATTERN.test(v))return skillhubCopy('标识只能包含字母、数字、点、下划线和短横线，且以字母或数字开头','Use letters, numbers, dots, underscores, or hyphens, starting with a letter or number.','Chỉ dùng chữ cái, số, dấu chấm, gạch dưới hoặc gạch nối; bắt đầu bằng chữ cái hoặc số.');
   const hit=(skills||[]).find(s=>s.id===v);
-  if(hit)return `技能标识「${v}」已被${catalogOwned(hit.projectId)?'本项目':`项目「${skillhubProjectName(hit.projectId)}」`}使用，请换一个`;
+  if(hit){
+    const own=catalogOwned(hit.projectId),projectName=own?'':skillhubProjectName(hit.projectId);
+    return skillhubCopy(
+      `技能标识「${v}」已被${own?'本项目':`项目「${projectName}」`}使用，请换一个`,
+      `Skill ID “${v}” is already used by ${own?'this project':`project “${projectName}”`}. Choose another ID.`,
+      `ID kỹ năng “${v}” đã được ${own?'dự án này':`dự án “${projectName}”`} sử dụng. Hãy chọn ID khác.`);
+  }
   return '';
 }
 
@@ -396,7 +402,7 @@ async function openSkillhubDrawer(item,opener){
   drawer?.querySelector('[data-skillhub-close]')?.focus();
   const scope=`?namespace=${encodeURIComponent(d.namespace)}`;
   const base=`/api/skillhub/skills/${encodeURIComponent(d.slug)}`;
-  const load=async(key,path)=>{try{const body=await api(base+path,{silent:true});if(state.skillhubDrawer!==d)return;d[key]=body}catch(err){if(state.skillhubDrawer!==d)return;d.errors[key]=err.message||'加载失败'}renderSkillhubDrawer()};
+  const load=async(key,path)=>{try{const body=await api(base+path,{silent:true});if(state.skillhubDrawer!==d)return;d[key]=body}catch(err){if(state.skillhubDrawer!==d)return;d.errors[key]=err.message||skillhubCopy('加载失败','Loading failed','Tải thất bại')}renderSkillhubDrawer()};
   await Promise.all([
     load('detail',scope).then(()=>{const v=d.detail?.latestVersion?.version;if(v){skillhubState().latest[skillhubKey(d.namespace||d.detail?.skill?.namespace,d.slug)]=v;if(!d.version){d.version=v;loadSkillhubFiles(d)}}}),
     load('versions',`/versions${scope}`),
@@ -412,7 +418,7 @@ async function loadSkillhubFiles(d){
     const body=await api(`/api/skillhub/skills/${encodeURIComponent(d.slug)}/files?namespace=${encodeURIComponent(d.namespace)}&version=${encodeURIComponent(version)}`,{silent:true});
     if(state.skillhubDrawer!==d||d.filesFor!==version)return;
     d.files=(body.files||[]).slice().sort((a,b)=>a.path.localeCompare(b.path));
-  }catch(err){if(state.skillhubDrawer!==d||d.filesFor!==version)return;d.errors.files=err.message||'加载失败';d.files=[]}
+  }catch(err){if(state.skillhubDrawer!==d||d.filesFor!==version)return;d.errors.files=err.message||skillhubCopy('加载失败','Loading failed','Tải thất bại');d.files=[]}
   renderSkillhubDrawer();
   const md=(d.files||[]).find(f=>f.path==='SKILL.md')||(d.files||[]).find(f=>/(^|\/)SKILL\.md$/i.test(f.path));
   if(md)await openSkillhubFile(d,md.path);
@@ -421,11 +427,11 @@ async function openSkillhubFile(d,path){
   const ref=(d.files||[]).find(f=>f.path===path);if(!ref)return;
   const version=d.version;
   d.filePath=path;d.fileMode=/\.(md|markdown)$/i.test(path)?'preview':'source';
-  if((Number(ref.size)||0)>SKILLHUB_FILE_PREVIEW_MAX){d.fileData={path,previewable:false,reason:'文件超过 1MB，不支持预览'};renderSkillhubDrawer();return}
+  if((Number(ref.size)||0)>SKILLHUB_FILE_PREVIEW_MAX){d.fileData={path,previewable:false,reason:skillhubCopy('文件超过 1MB，不支持预览','File exceeds 1 MB; preview is unavailable','Tệp lớn hơn 1 MB, không thể xem trước')};renderSkillhubDrawer();return}
   d.fileData={path,loading:true};renderSkillhubDrawer();
   let data;
   try{data=await api(`/api/skillhub/skills/${encodeURIComponent(d.slug)}/file?namespace=${encodeURIComponent(d.namespace)}&version=${encodeURIComponent(version)}&path=${encodeURIComponent(path)}`,{silent:true})}
-  catch(err){data={path,previewable:false,reason:err.message||'加载失败'}}
+  catch(err){data={path,previewable:false,reason:err.message||skillhubCopy('加载失败','Loading failed','Tải thất bại')}}
   if(state.skillhubDrawer!==d||d.version!==version)return;
   if(/(^|\/)SKILL\.md$/i.test(path)&&data.previewable)d.skillMd=data;
   if(d.filePath===path)d.fileData=data;
@@ -488,8 +494,8 @@ function skillhubPackageMarkdown(md,docPath){
     .replace(/^(\s{0,3}\[[^\]\n]+\]:\s*)(\S+)/gm,(m,head,href)=>head+rewrite(href))).join('');
 }
 function openSkillhubPackageLink(d,path){
-  if(!path)return toast('这个链接指向技能包以外，无法在预览中打开','warn');
-  if(!d.files)return toast('文件列表还在加载，请稍后再试','info');
+  if(!path)return toast(skillhubCopy('这个链接指向技能包以外，无法在预览中打开','This link points outside the skill package and cannot be opened in preview.','Liên kết này trỏ ra ngoài gói kỹ năng nên không thể mở trong phần xem trước.'),'warn');
+  if(!d.files)return toast(skillhubCopy('文件列表还在加载，请稍后再试','The file list is still loading. Try again shortly.','Danh sách tệp vẫn đang tải. Hãy thử lại sau.'),'info');
   if(!d.files.some(f=>f.path===path))return toast(lfT(`技能包里没有 ${path}`,`Skill package does not contain ${path}`,`Gói kỹ năng không có tệp ${path}`),'warn',2600,{data:true});
   d.tab='files';
   const body=$('#skillhubDrawer .skillhub-dbody');if(body)body.scrollTop=0;
@@ -502,33 +508,33 @@ function skillhubOverviewHTML(d,view){
   const md=d.skillMd?.content;
   let mdHTML;
   if(md){const {body}=skillhubSplitFrontMatter(md);mdHTML=`<div class="skillhub-panel skillhub-md markdown-body">${renderMarkdown(skillhubPackageMarkdown(body,d.skillMd?.path||'SKILL.md'))}</div>`}
-  else if(d.files&&!d.files.some(f=>/(^|\/)SKILL\.md$/i.test(f.path)))mdHTML='<p class="skillhub-none">该版本没有 SKILL.md</p>';
+  else if(d.files&&!d.files.some(f=>/(^|\/)SKILL\.md$/i.test(f.path)))mdHTML=`<p class="skillhub-none">${skillhubCopy('该版本没有 SKILL.md','This version has no SKILL.md','Phiên bản này không có SKILL.md')}</p>`;
   else mdHTML='<div class="skillhub-loading">正在加载 SKILL.md…</div>';
   const mdRef=(d.files||[]).find(f=>f.path===d.skillMd?.path);
   const tags=[view.category?skillhubCategoryName(view.category):'',...view.subCategories.map(skillhubSubCategoryName),...skillhubLabelBadges(view.labels).map(x=>x[1])].filter(Boolean);
-  return `<div class="skillhub-sec"><p class="skillhub-lead">${escapeHTML(view.summary||'暂无简介')}</p></div>
-<div class="skillhub-sec skillhub-panel skillhub-stats"><div><small>TRACE 总分</small><b class="is-accent">${trace===null?'—':trace.toFixed(1)}<em>/ 5</em></b></div><div><small>安全认证</small><b>${d.versions||d.detail?skillhubSecuritySummary(reports):'—'}</b></div><div><small>下载</small><b>${escapeHTML(skillhubCount(view.downloads))}</b></div><div><small>收藏</small><b>${escapeHTML(skillhubCount(view.stars))}</b></div></div>
+  return `<div class="skillhub-sec"><p class="skillhub-lead"${view.summary?' data-i18n-skip':''}>${escapeHTML(view.summary||skillhubCopy('暂无简介','No summary','Chưa có giới thiệu'))}</p></div>
+<div class="skillhub-sec skillhub-panel skillhub-stats"><div><small>${skillhubCopy('TRACE 总分','TRACE score','Điểm TRACE')}</small><b class="is-accent">${trace===null?'—':trace.toFixed(1)}<em>/ 5</em></b></div><div><small>${skillhubCopy('安全认证','Security certifications','Chứng nhận bảo mật')}</small><b>${d.versions||d.detail?skillhubSecuritySummary(reports):'—'}</b></div><div><small>${skillhubCopy('下载','Downloads','Lượt tải')}</small><b>${escapeHTML(skillhubCount(view.downloads))}</b></div><div><small>${skillhubCopy('收藏','Favorites','Yêu thích')}</small><b>${escapeHTML(skillhubCount(view.stars))}</b></div></div>
 <div class="skillhub-sec"><div class="skillhub-sec-title">${huiIcon('doc')}SKILL.md<span>${d.version?`v${escapeHTML(d.version)}`:''}${mdRef?` · ${escapeHTML(fmtBytes(mdRef.size))}`:''}</span></div>${mdHTML}</div>
-${tags.length?`<div class="skillhub-sec"><div class="skillhub-sec-title">${huiIcon('tag')}标签</div><div class="skillhub-tags">${tags.map(t=>skillhubBadge('muted',t)).join('')}</div></div>`:''}`;
+${tags.length?`<div class="skillhub-sec"><div class="skillhub-sec-title">${huiIcon('tag')}${skillhubCopy('标签','Tags','Nhãn')}</div><div class="skillhub-tags">${tags.map(t=>skillhubBadge('muted',t,'',true)).join('')}</div></div>`:''}`;
 }
 function skillhubFileTreeHTML(files,active){
   const root={dirs:{},files:[]};
   (files||[]).forEach(f=>{const segs=f.path.split('/');let node=root;segs.slice(0,-1).forEach(seg=>{node=node.dirs[seg]||(node.dirs[seg]={dirs:{},files:[]})});node.files.push(f)});
   const out=[];
   (function walk(node,depth){
-    node.files.forEach(f=>{const big=(Number(f.size)||0)>SKILLHUB_FILE_PREVIEW_MAX;out.push(`<button type="button" class="skillhub-frow${f.path===active?' is-active':''}${big?' is-off':''}" style="padding-left:${8+depth*16}px" data-skillhub-file="${escapeHTML(f.path)}" title="${escapeHTML(big?'超过 1MB，不支持预览':f.path)}">${huiIcon('doc')}<span>${escapeHTML(f.path.split('/').pop())}</span><small>${escapeHTML(fmtBytes(f.size))}</small></button>`)});
-    Object.keys(node.dirs).sort((a,b)=>a.localeCompare(b)).forEach(name=>{out.push(`<div class="skillhub-frow is-dir" style="padding-left:${8+depth*16}px">${huiIcon('folder')}<span>${escapeHTML(name)}</span></div>`);walk(node.dirs[name],depth+1)});
+    node.files.forEach(f=>{const big=(Number(f.size)||0)>SKILLHUB_FILE_PREVIEW_MAX;out.push(`<button type="button" class="skillhub-frow${f.path===active?' is-active':''}${big?' is-off':''}" style="padding-left:${8+depth*16}px" data-skillhub-file="${escapeHTML(f.path)}" data-i18n-skip-attrs="title" title="${escapeHTML(big?skillhubCopy('超过 1MB，不支持预览','File exceeds 1 MB; preview unavailable','Tệp lớn hơn 1 MB, không hỗ trợ xem trước'):f.path)}">${huiIcon('doc')}<span data-i18n-skip>${escapeHTML(f.path.split('/').pop())}</span><small>${escapeHTML(fmtBytes(f.size))}</small></button>`)});
+    Object.keys(node.dirs).sort((a,b)=>a.localeCompare(b)).forEach(name=>{out.push(`<div class="skillhub-frow is-dir" style="padding-left:${8+depth*16}px">${huiIcon('folder')}<span data-i18n-skip>${escapeHTML(name)}</span></div>`);walk(node.dirs[name],depth+1)});
   })(root,0);
   return out.join('');
 }
 function skillhubFilesHTML(d){
-  if(d.errors.files)return `<p class="skillhub-none">文件列表加载失败：${escapeHTML(d.errors.files)}</p>`;
-  if(!d.files)return '<div class="skillhub-loading">正在加载文件…</div>';
-  if(!d.files.length)return '<p class="skillhub-none">该版本没有文件</p>';
+  if(d.errors.files)return `<p class="skillhub-none">${skillhubCopy('文件列表加载失败：','Could not load file list: ','Không tải được danh sách tệp: ')}<span data-i18n-skip>${escapeHTML(d.errors.files)}</span></p>`;
+  if(!d.files)return `<div class="skillhub-loading">${skillhubCopy('正在加载文件…','Loading files…','Đang tải tệp…')}</div>`;
+  if(!d.files.length)return `<p class="skillhub-none">${skillhubCopy('该版本没有文件','This version has no files','Phiên bản này không có tệp')}</p>`;
   const f=d.fileData;let view;
-  if(!f)view='<p class="skillhub-none">选择左侧文件查看内容</p>';
-  else if(f.loading)view='<div class="skillhub-loading">正在加载文件…</div>';
-  else if(!f.previewable)view=`<p class="skillhub-none">${escapeHTML(f.reason||'不支持预览')}</p>`;
+  if(!f)view=`<p class="skillhub-none">${skillhubCopy('选择左侧文件查看内容','Select a file on the left to view it','Chọn tệp bên trái để xem nội dung')}</p>`;
+  else if(f.loading)view=`<div class="skillhub-loading">${skillhubCopy('正在加载文件…','Loading files…','Đang tải tệp…')}</div>`;
+  else if(!f.previewable)view=`<p class="skillhub-none" data-i18n-skip>${escapeHTML(f.reason||skillhubCopy('不支持预览','Preview unavailable','Không hỗ trợ xem trước'))}</p>`;
   else{
     const isMd=/\.(md|markdown)$/i.test(f.path);
     if(isMd&&d.fileMode==='preview'){const {front,body}=skillhubSplitFrontMatter(f.content);view=`<div class="skillhub-md markdown-body">${front?`<pre class="skillhub-front">${escapeHTML(front)}</pre>`:''}${renderMarkdown(skillhubPackageMarkdown(body,f.path))}</div>`}
@@ -536,32 +542,32 @@ function skillhubFilesHTML(d){
   }
   const isMd=/\.(md|markdown)$/i.test(d.filePath||'');
   const warn=skillhubFileWarnings(d.files).map(w=>`<div class="skillhub-callout"${skillhubVI()?' data-i18n-skip':''}>${huiIcon('alert')}${escapeHTML(w)}</div>`).join('');
-  return `<div class="skillhub-panel skillhub-files"><div class="skillhub-ftree">${skillhubFileTreeHTML(d.files,d.filePath)}</div><div class="skillhub-fview"><div class="skillhub-fbar">${huiIcon('doc')}<code>${escapeHTML(d.filePath||'')}</code><span class="skillhub-sp"></span>${isMd&&f?.previewable?`<div class="skillhub-seg"><button type="button" data-skillhub-mode="preview" class="${d.fileMode==='preview'?'is-on':''}">预览</button><button type="button" data-skillhub-mode="source" class="${d.fileMode==='source'?'is-on':''}">源码</button></div>`:''}</div><div class="skillhub-fbody">${view}</div></div></div>${warn}`;
+  return `<div class="skillhub-panel skillhub-files"><div class="skillhub-ftree">${skillhubFileTreeHTML(d.files,d.filePath)}</div><div class="skillhub-fview"><div class="skillhub-fbar">${huiIcon('doc')}<code>${escapeHTML(d.filePath||'')}</code><span class="skillhub-sp"></span>${isMd&&f?.previewable?`<div class="skillhub-seg"><button type="button" data-skillhub-mode="preview" class="${d.fileMode==='preview'?'is-on':''}">${skillhubCopy('预览','Preview','Xem trước')}</button><button type="button" data-skillhub-mode="source" class="${d.fileMode==='source'?'is-on':''}">${skillhubCopy('源码','Source','Mã nguồn')}</button></div>`:''}</div><div class="skillhub-fbody">${view}</div></div></div>${warn}`;
 }
 function skillhubQualityHTML(d,view){
   const versionRow=view.versions.find(v=>v.version===d.version);
   const reports=versionRow?.securityReports||(d.version===view.latest?d.detail?.securityReports:null);
-  const trace=d.errors.evaluation?`<p class="skillhub-none">质量评测加载失败：${escapeHTML(d.errors.evaluation)}</p>`:d.evaluation?skillhubTraceHTML(d.evaluation,d.traceOpen):'<div class="skillhub-loading">正在加载质量评测…</div>';
-  const security=d.errors.versions&&!d.detail?`<p class="skillhub-none">安全认证加载失败：${escapeHTML(d.errors.versions)}</p>`:d.versions||d.detail?skillhubSecurityHTML(reports):'<div class="skillhub-loading">正在加载安全认证…</div>';
-  return `<div class="skillhub-sec">${trace}</div><div class="skillhub-sec"><div class="skillhub-sec-title">${huiIcon('gate')}安全认证<span>${d.version?`v${escapeHTML(d.version)}`:''}</span></div>${security}</div>`;
+  const trace=d.errors.evaluation?`<p class="skillhub-none">${skillhubCopy('质量评测加载失败：','Could not load quality evaluation: ','Không tải được đánh giá chất lượng: ')}<span data-i18n-skip>${escapeHTML(d.errors.evaluation)}</span></p>`:d.evaluation?skillhubTraceHTML(d.evaluation,d.traceOpen):`<div class="skillhub-loading">${skillhubCopy('正在加载质量评测…','Loading quality evaluation…','Đang tải đánh giá chất lượng…')}</div>`;
+  const security=d.errors.versions&&!d.detail?`<p class="skillhub-none">${skillhubCopy('安全认证加载失败：','Could not load security certifications: ','Không tải được chứng nhận bảo mật: ')}<span data-i18n-skip>${escapeHTML(d.errors.versions)}</span></p>`:d.versions||d.detail?skillhubSecurityHTML(reports):`<div class="skillhub-loading">${skillhubCopy('正在加载安全认证…','Loading security certifications…','Đang tải chứng nhận bảo mật…')}</div>`;
+  return `<div class="skillhub-sec">${trace}</div><div class="skillhub-sec"><div class="skillhub-sec-title">${huiIcon('gate')}${skillhubCopy('安全认证','Security certifications','Chứng nhận bảo mật')}<span>${d.version?`v${escapeHTML(d.version)}`:''}</span></div>${security}</div>`;
 }
 function skillhubVersionsHTML(d,view,installedVersion){
-  if(d.errors.versions)return `<p class="skillhub-none">版本列表加载失败：${escapeHTML(d.errors.versions)}</p>`;
-  if(!d.versions)return '<div class="skillhub-loading">正在加载版本…</div>';
-  if(!view.versions.length)return '<p class="skillhub-none">暂无版本信息</p>';
-  return `<div class="skillhub-panel skillhub-versions">${view.versions.map(v=>{const latest=v.version===view.latest;const marks=(v.version===installedVersion?skillhubBadge('muted','本项目已安装'):'')+(latest?skillhubBadge('accent','最新'):'');return `<button type="button" class="skillhub-vrow${latest?' is-latest':''}${v.version===d.version?' is-current':''}" data-skillhub-version="${escapeHTML(v.version)}"><span class="skillhub-dot"></span><span class="skillhub-v">${escapeHTML(v.version)}</span><span class="skillhub-c">${escapeHTML(v.changelog||'无更新说明')}<small>${escapeHTML(skillhubDate(v.createdAt))}</small></span><span class="skillhub-marks">${marks}</span></button>`}).join('')}</div>`;
+  if(d.errors.versions)return `<p class="skillhub-none">${skillhubCopy('版本列表加载失败：','Could not load versions: ','Không tải được danh sách phiên bản: ')}<span data-i18n-skip>${escapeHTML(d.errors.versions)}</span></p>`;
+  if(!d.versions)return `<div class="skillhub-loading">${skillhubCopy('正在加载版本…','Loading versions…','Đang tải phiên bản…')}</div>`;
+  if(!view.versions.length)return `<p class="skillhub-none">${skillhubCopy('暂无版本信息','No version information','Chưa có thông tin phiên bản')}</p>`;
+  return `<div class="skillhub-panel skillhub-versions">${view.versions.map(v=>{const latest=v.version===view.latest;const marks=(v.version===installedVersion?skillhubBadge('muted',skillhubCopy('本项目已安装','Installed in this project','Đã cài trong dự án')):'')+(latest?skillhubBadge('accent',skillhubCopy('最新','Latest','Mới nhất')):'');return `<button type="button" class="skillhub-vrow${latest?' is-latest':''}${v.version===d.version?' is-current':''}" data-skillhub-version="${escapeHTML(v.version)}"><span class="skillhub-dot"></span><span class="skillhub-v" data-i18n-skip>${escapeHTML(v.version)}</span><span class="skillhub-c"><span${v.changelog?' data-i18n-skip':''}>${escapeHTML(v.changelog||skillhubCopy('无更新说明','No release notes','Không có ghi chú cập nhật'))}</span><small>${escapeHTML(skillhubDate(v.createdAt))}</small></span><span class="skillhub-marks">${marks}</span></button>`}).join('')}</div>`;
 }
 function renderSkillhubDrawer(){
   const d=state.skillhubDrawer,host=$('#skillhubDrawer');if(!d||!host)return;
   const view=skillhubDrawerView(d);
   const st=skillhubCardState({slug:d.slug,namespace:view.namespace,version:view.latest});
-  if(d.errors.detail&&!d.detail&&!d.item.name){host.innerHTML=`<div class="skillhub-dhead"><div class="skillhub-drow"><div class="skillhub-dtitle"><h2 id="skillhubDrawerTitle">${escapeHTML(d.slug)}</h2></div><button type="button" class="hui-icon-btn" data-skillhub-close aria-label="关闭">${huiIcon('close')}</button></div></div><div class="skillhub-dbody"><p class="skillhub-none">${escapeHTML(d.errors.detail)}</p></div>`;return}
+  if(d.errors.detail&&!d.detail&&!d.item.name){host.innerHTML=`<div class="skillhub-dhead"><div class="skillhub-drow"><div class="skillhub-dtitle"><h2 id="skillhubDrawerTitle">${escapeHTML(d.slug)}</h2></div><button type="button" class="hui-icon-btn" data-skillhub-close aria-label="${skillhubCopy('关闭','Close','Đóng')}">${huiIcon('close')}</button></div></div><div class="skillhub-dbody"><p class="skillhub-none">${escapeHTML(d.errors.detail)}</p></div>`;return}
   const body=host.querySelector('.skillhub-dbody'),scroll=body?body.scrollTop:0;
-  const versionOpts=(view.versions.length?view.versions:[{version:d.version}]).filter(v=>v.version).map(v=>`<option value="${escapeHTML(v.version)}"${v.version===d.version?' selected':''}>v${escapeHTML(v.version)}${v.version===view.latest?' · 最新':''}</option>`).join('');
-  const tabs=[['overview','概览',''],['files','文件',d.files?String(d.files.length):''],['quality','质量与安全',''],['versions','版本',d.versions?String(view.versions.length):'']];
-  const installedBadge=st.state==='none'?'':st.state==='installed'?skillhubBadge('success','本项目已安装',huiIcon('check')):skillhubBadge('accent',`本项目 v${st.version}`);
+  const versionOpts=(view.versions.length?view.versions:[{version:d.version}]).filter(v=>v.version).map(v=>`<option value="${escapeHTML(v.version)}"${v.version===d.version?' selected':''}>v${escapeHTML(v.version)}${v.version===view.latest?skillhubCopy(' · 最新',' · Latest',' · Mới nhất'):''}</option>`).join('');
+  const tabs=[['overview',skillhubCopy('概览','Overview','Tổng quan'),''],['files',skillhubCopy('文件','Files','Tệp'),d.files?String(d.files.length):''],['quality',skillhubCopy('质量与安全','Quality & security','Chất lượng & bảo mật'),''],['versions',skillhubCopy('版本','Versions','Phiên bản'),d.versions?String(view.versions.length):'']];
+  const installedBadge=st.state==='none'?'':st.state==='installed'?skillhubBadge('success',skillhubCopy('本项目已安装','Installed in this project','Đã cài trong dự án'),huiIcon('check')):skillhubBadge('accent',skillhubCopy(`本项目 v${st.version}`,`This project v${st.version}`,`Dự án này v${st.version}`));
   const panel=d.tab==='files'?skillhubFilesHTML(d):d.tab==='quality'?skillhubQualityHTML(d,view):d.tab==='versions'?skillhubVersionsHTML(d,view,st.version):skillhubOverviewHTML(d,view);
-  host.innerHTML=`<div class="skillhub-dhead"><div class="skillhub-drow"><span class="asset-tile skillhub-tile is-large">${skillhubTile(view.name)}</span><div class="skillhub-dtitle"><h2 id="skillhubDrawerTitle"><span>${escapeHTML(view.name)}</span>${installedBadge}</h2><div class="skillhub-dmeta"><code>${escapeHTML(view.namespace?`${view.namespace}/${view.slug}`:view.slug)}</code>${view.owner?`<span>作者 <b>${escapeHTML(view.owner)}</b></span>`:''}${view.category?`<span>${escapeHTML(skillhubCategoryName(view.category))}</span>`:''}${view.homepage?`<a href="${escapeHTML(view.homepage)}" target="_blank" rel="noopener noreferrer">在 SkillHub 打开${huiIcon('globe')}</a>`:''}</div></div><button type="button" class="hui-icon-btn" data-skillhub-close aria-label="关闭">${huiIcon('close')}</button></div><div class="skillhub-dacts"><div class="skillhub-ghost-select"><select id="skillhubDrawerVersion" data-icon="history" aria-label="查看的版本">${versionOpts}</select></div><span class="skillhub-sp"></span>${skillhubDrawerActionHTML(view,st)}</div></div><div class="asset-pane-tabs skillhub-dtabs" role="tablist" aria-label="技能详情">${tabs.map(([k,label,n])=>`<button type="button" role="tab" data-skillhub-tab="${k}" class="${d.tab===k?'active':''}" aria-selected="${d.tab===k}">${label}${n?`<span class="sliding-tab-count">${n}</span>`:''}</button>`).join('')}</div><div class="skillhub-dbody" role="tabpanel">${panel}</div>`;
+  host.innerHTML=`<div class="skillhub-dhead"><div class="skillhub-drow"><span class="asset-tile skillhub-tile is-large">${skillhubTile(view.name)}</span><div class="skillhub-dtitle"><h2 id="skillhubDrawerTitle"><span data-i18n-skip>${escapeHTML(view.name)}</span>${installedBadge}</h2><div class="skillhub-dmeta"><code>${escapeHTML(view.namespace?`${view.namespace}/${view.slug}`:view.slug)}</code>${view.owner?`<span>${skillhubCopy('作者','Author','Tác giả')} <b data-i18n-skip>${escapeHTML(view.owner)}</b></span>`:''}${view.category?`<span>${escapeHTML(skillhubCategoryName(view.category))}</span>`:''}${view.homepage?`<a href="${escapeHTML(view.homepage)}" target="_blank" rel="noopener noreferrer">${skillhubCopy('在 SkillHub 打开','Open in SkillHub','Mở trên SkillHub')}${huiIcon('globe')}</a>`:''}</div></div><button type="button" class="hui-icon-btn" data-skillhub-close aria-label="${skillhubCopy('关闭','Close','Đóng')}">${huiIcon('close')}</button></div><div class="skillhub-dacts"><div class="skillhub-ghost-select"><select id="skillhubDrawerVersion" data-icon="history" aria-label="${skillhubCopy('查看的版本','View version','Phiên bản đang xem')}">${versionOpts}</select></div><span class="skillhub-sp"></span>${skillhubDrawerActionHTML(view,st)}</div></div><div class="asset-pane-tabs skillhub-dtabs" role="tablist" aria-label="${skillhubCopy('技能详情','Skill details','Chi tiết kỹ năng')}">${tabs.map(([k,label,n])=>`<button type="button" role="tab" data-skillhub-tab="${k}" class="${d.tab===k?'active':''}" aria-selected="${d.tab===k}">${label}${n?`<span class="sliding-tab-count">${n}</span>`:''}</button>`).join('')}</div><div class="skillhub-dbody" role="tabpanel">${panel}</div>`;
   const sel=host.querySelector('#skillhubDrawerVersion');
   if(sel){window.enhanceSelect?.(sel);sel.addEventListener('change',()=>{d.version=sel.value;loadSkillhubFiles(d);renderSkillhubDrawer()})}
   const nextBody=host.querySelector('.skillhub-dbody');if(nextBody&&scroll)nextBody.scrollTop=scroll;
@@ -613,7 +619,7 @@ function renderSkillhubModal(){
   const name=m.mode==='install'?(m.item.name||m.slug):(m.skill.name||m.skill.id);
   const changelog=list.find(v=>v.version===m.version)?.changelog;
   const fields=m.mode==='install'
-    ?`<div class="skillhub-field"><label for="skillhubModalId">${skillhubCopy('技能标识','Skill ID','ID kỹ năng')}</label><input id="skillhubModalId" class="asset-input is-mono" value="${escapeHTML(m.id)}" autocomplete="off" spellcheck="false" required><div class="skillhub-field-err" data-skillhub-id-err hidden>${huiIcon('alert')}<span></span></div><div class="skillhub-field-help" data-skillhub-id-help>${skillhubCopy('运行时目录名，全平台唯一。','Unique platform-wide runtime directory name.','Tên thư mục runtime duy nhất trên toàn nền tảng.')}</div></div><div class="skillhub-field"><label for="skillhubModalName">${skillhubCopy('名称','Name','Tên')}</label><input id="skillhubModalName" class="asset-input" value="${escapeHTML(m.name)}" maxlength="100" autocomplete="off"></div>`
+    ?`<div class="skillhub-field"><label for="skillhubModalId">${skillhubCopy('技能标识','Skill ID','ID kỹ năng')}</label><input id="skillhubModalId" class="asset-input is-mono" value="${escapeHTML(m.id)}" autocomplete="off" spellcheck="false" required><div class="skillhub-field-err" data-skillhub-id-err hidden>${huiIcon('alert')}<span data-i18n-skip></span></div><div class="skillhub-field-help" data-skillhub-id-help>${skillhubCopy('运行时目录名，全平台唯一。','Unique platform-wide runtime directory name.','Tên thư mục runtime duy nhất trên toàn nền tảng.')}</div></div><div class="skillhub-field"><label for="skillhubModalName">${skillhubCopy('名称','Name','Tên')}</label><input id="skillhubModalName" class="asset-input" value="${escapeHTML(m.name)}" maxlength="100" autocomplete="off"></div>`
     :`<div class="skillhub-field"><label>${skillhubCopy('更新内容','Update details','Nội dung cập nhật')}</label><div class="skillhub-changelog"><span data-i18n-skip>${escapeHTML(changelog||(m.versions?skillhubCopy('无更新说明','No release notes','Không có ghi chú cập nhật'):skillhubCopy('正在加载…','Loading…','Đang tải…')))}</span><small>${skillhubCopy('更新会整批替换文件；标识、名称、角色绑定和共享状态不变。','Updating replaces the whole package; the ID, name, role bindings and sharing remain unchanged.','Cập nhật sẽ thay thế toàn bộ tệp; ID, tên, liên kết vai trò và trạng thái chia sẻ không đổi.')}</small></div></div>`;
   const ok=m.mode==='install'?`${huiIcon('plus')}${skillhubCopy('安装','Install','Cài đặt')}`:`${huiIcon('refresh')}${skillhubCopy('更新','Update','Cập nhật')}`;
   const title=m.mode==='install'
@@ -677,15 +683,15 @@ async function submitSkillhubModal(){
     const src=skillhubSourceOf(saved);
     if(src&&m.latest)skillhubState().latest[skillhubKey(src.namespace,src.slug)]=m.latest;
     m.busy=false;closeSkillhubModal();
-    if(m.mode==='install')toast(`已安装「${saved.name||saved.id}」，可在「本项目」中查看并绑定到角色`,'ok',4200);
-    else toast(`已更新到 v${src?.version||m.version}，角色绑定与共享状态不变`,'ok',4200);
+    if(m.mode==='install')toast(skillhubCopy(`已安装「${saved.name||saved.id}」，可在「本项目」中查看并绑定到角色`,`Installed “${saved.name||saved.id}”. You can find it in “This project” and bind it to a role.`,`Đã cài đặt “${saved.name||saved.id}”. Có thể xem trong “Dự án này” và gắn kỹ năng với vai trò.`),'ok',4200,{data:true});
+    else toast(skillhubCopy(`已更新到 v${src?.version||m.version}，角色绑定与共享状态不变`,`Updated to v${src?.version||m.version}; role bindings and sharing status are unchanged.`,`Đã cập nhật lên v${src?.version||m.version}; liên kết vai trò và trạng thái chia sẻ không đổi.`),'ok',4200,{data:true});
     renderAssets();
     renderSkillhubDrawer();
     if(typeof renderProperties==='function')renderProperties();
   }catch(err){
-    m.busy=false;m.error=err.message||'操作失败';
+    m.busy=false;m.error=err.message||skillhubCopy('操作失败','Operation failed','Thao tác thất bại');
     if(state.skillhubModal===m)renderSkillhubModal();
-    toast(m.error,'err',6000);
+    toast(m.error,'err',6000,{data:true});
   }
 }
 
