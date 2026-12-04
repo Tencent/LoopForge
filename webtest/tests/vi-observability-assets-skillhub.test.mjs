@@ -95,10 +95,13 @@ function renderSopCatalog(lang,scope='generic'){
     bindSOPCatalogEvents:()=>{},restoreSOPCatalogFocus:()=>{},syncSOPCardMenu:()=>{},
     huiIcon:()=>'',percent:n=>n+'%',formatTokens:String,metricHealth:()=>({key:'ok'}),
     sopCatalogCard:()=>'<article/>',runMatchesFilter:()=>false,
+    // Actual app includes issue-model.js; locale-only harness models a writable project.
+    issueProjectWritable:()=>true,
     sopUICopy:(zh,vi)=>localize(lang,zh,vi),sopVI:()=>lang==='vi',
     lfT:(zh,en,vi)=>lang==='vi'?(vi??en??zh):lang==='en'?en:zh
   };
   runInNewContext(take(sops,'function sopRunCounts(','function sopWaitingKpi(')+
+    take(sops,'function sopCatalogEmptyMessage(','function renderSOPCatalog(')+
     take(sops,'function renderSOPCatalog(){','async function refreshWorkflowMetrics(')+
     '\nrenderSOPCatalog();',context);
   return {overview:nodes['#sopOverview'].innerHTML,stats:nodes['#sopStats'].innerHTML};

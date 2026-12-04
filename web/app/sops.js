@@ -455,8 +455,8 @@ function genericSOPCard(w,m={},counts={active:0,waiting:0}){
       ?sopCardPrimary('data-adopt-generic',w.id,'复制到本项目','copy','复制后归本项目所有、可自由修改，不再跟随平台更新')
       :sopCardPrimary('data-view-generic',w.id,lfT('查看模板','View template','Xem mẫu'),'eye');
   const label=writable
-    ?lfT(`使用通用模板：${sopDisplayName(w)}`,`Use built-in template: ${sopDisplayName(w)}`,`Sử dụng mẫu chung: ${sopDisplayName(w)}`)
-    :lfT(`查看通用模板：${sopDisplayName(w)}`,`View built-in template: ${sopDisplayName(w)}`,`Xem mẫu chung: ${sopDisplayName(w)}`);
+    ?lfT(`使用通用模板：${sopDisplayName(w)}`,`Use generic template: ${sopDisplayName(w)}`,`Sử dụng mẫu chung: ${sopDisplayName(w)}`)
+    :lfT(`查看通用模板：${sopDisplayName(w)}`,`View generic template: ${sopDisplayName(w)}`,`Xem mẫu chung: ${sopDisplayName(w)}`);
   const tags=(w.tags||[]).filter(t=>!t.startsWith('generic-source:')).join(' · ')||'通用模板';
   const versions=genericVersionComparison(w,copy);
   const maintainer=w.owner||lfT('平台维护','Platform maintained');
