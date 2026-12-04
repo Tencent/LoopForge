@@ -219,7 +219,10 @@ func bindTelemetryEnvironment(env map[string]string, telemetry *InvocationOption
 	env["OTEL_RESOURCE_ATTRIBUTES"] = attributes
 }
 
-// CodexUserProviderArgv inserts a dedicated "agentflow_user" model provider
+// CodexUserProviderID identifies the provider bound to personal API credentials.
+const CodexUserProviderID = "agentflow_user"
+
+// CodexUserProviderArgv inserts the dedicated personal model provider
 // before the final argv element (the prompt). An empty baseURL falls back to
 // the OpenAI API. The key stays in the process environment as CODEX_API_KEY;
 // only its variable name is written to argv, and the dedicated provider
@@ -232,13 +235,14 @@ func CodexUserProviderArgv(argv []string, baseURL string) ([]string, error) {
 	if baseURL == "" {
 		baseURL = "https://api.openai.com/v1"
 	}
+	const providerConfig = "model_providers." + CodexUserProviderID + "."
 	config := []string{
-		"-c", `model_provider="agentflow_user"`,
-		"-c", `model_providers.agentflow_user.name="User API"`,
-		"-c", "model_providers.agentflow_user.base_url=" + strconv.Quote(baseURL),
-		"-c", `model_providers.agentflow_user.env_key="CODEX_API_KEY"`,
-		"-c", `model_providers.agentflow_user.wire_api="responses"`,
-		"-c", "model_providers.agentflow_user.requires_openai_auth=false",
+		"-c", "model_provider=" + strconv.Quote(CodexUserProviderID),
+		"-c", providerConfig + `name="User API"`,
+		"-c", providerConfig + "base_url=" + strconv.Quote(baseURL),
+		"-c", providerConfig + `env_key="CODEX_API_KEY"`,
+		"-c", providerConfig + `wire_api="responses"`,
+		"-c", providerConfig + "requires_openai_auth=false",
 	}
 	out := make([]string, 0, len(argv)+len(config))
 	out = append(out, argv[:len(argv)-1]...)

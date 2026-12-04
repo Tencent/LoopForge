@@ -57,7 +57,7 @@ func TestScheduledCodexCacheWriteUsage(t *testing.T) {
 while IFS= read -r line; do
   case "$line" in
     *'"method":"initialize"'*) echo '{"id":1,"result":{}}' ;;
-    *'"method":"thread/start"'*|*'"method":"thread/resume"'*) echo '{"id":2,"result":{"thread":{"id":"write-thread"}}}' ;;
+    *'"method":"thread/start"'*|*'"method":"thread/resume"'*) echo '{"id":2,"result":{"modelProvider":"agentflow_user","thread":{"id":"write-thread"}}}' ;;
     *'"method":"turn/start"'*)
       cat <<'JSON'
 {"method":"turn/started","params":{"threadId":"write-thread","turn":{"id":"write-turn"}}}
