@@ -15,6 +15,21 @@ const stages = [
 ];
 const seed = readFileSync(new URL('../../migrations/seed/001_public_catalog.sql', import.meta.url), 'utf8');
 
+// Read the actual shipped SQL payload, including its MySQL string escaping.
+// Exercising this payload catches locale regressions masked by older Chinese-only fixtures.
+function freshSeedTemplates() {
+  return seed.split('\n')
+    .filter(line => line.startsWith('INSERT IGNORE INTO generic_templates '))
+    .map(line => {
+      const match = line.match(/VALUES \('([^']+)','([^']+)','(.*)',/);
+      assert.ok(match, 'valid public template SQL');
+      const payload = JSON.parse(match[3].replaceAll("''", "'").replaceAll('\\\\', '\\'));
+      assert.equal(payload.Workflow.id, match[1]);
+      assert.equal(payload.Workflow.name, match[2]);
+      return payload;
+    });
+}
+
 function fixture() {
   const agents = stages.map(([stage, name]) => ({
     id: templateId + '-' + stage, name, projectId: '', executorId: 'codebuddy',
@@ -31,11 +46,62 @@ function fixture() {
 }
 
 test('the shipped default role/node IDs and names remain stable in the SQL seed', () => {
-  for (const [stage, name] of stages) {
-    assert.ok(seed.includes('"id": "' + templateId + '-' + stage + '", "name": "' + name + '"'),
-      'the role locale map must track the actual seeded role ' + stage);
-    assert.ok(seed.includes('"id": "' + stage + '", "name": "' + name + '"'),
-      'the node locale map must track the actual seeded node ' + stage);
+  for (const [stage, , vi] of stages) {
+    assert.ok(seed.includes('"id": "' + templateId + '-' + stage + '", "name": "' + vi + '"'),
+      'the fresh seed must use the Vietnamese role name for ' + stage);
+    assert.ok(seed.includes('"id": "' + stage + '", "name": "' + vi + '"'),
+      'the fresh seed must use the Vietnamese node name for ' + stage);
+  }
+});
+
+test('actual freshly shipped Vietnamese templates resolve canonical workflow, node and role names in all locales', async t => {
+  const templates = freshSeedTemplates();
+  assert.equal(templates.length, 4);
+  const names = {
+    'generic-backend-delivery': ['通用后端交付 LOOP', 'Generic backend delivery LOOP', 'LOOP bàn giao backend chung'],
+    'generic-frontend-delivery': ['通用前端交付 LOOP', 'Generic frontend delivery LOOP', 'LOOP bàn giao frontend chung'],
+    'issue-fix-production': ['通用缺陷修复 LOOP', 'Generic bug-fix LOOP', 'LOOP sửa lỗi chung'],
+    'generic-product-delivery': ['通用产品方案 LOOP', 'Generic product proposal LOOP', 'LOOP đề xuất sản phẩm chung'],
+  };
+  const stagesById = Object.fromEntries(stages.map(([id, zh, vi, en]) => [id, [zh, en, vi]]));
+  stagesById.accept = ['人工验收', 'Human acceptance', 'Nghiệm thu thủ công'];
+  for (const [lang, index] of [['zh', 0], ['en', 1], ['vi', 2]]) {
+    const app = await loadApp({ locale: lang });
+    t.after(app.close);
+    for (const { Workflow: workflow, Agents: agents } of templates) {
+      const id = workflow.id;
+      assert.equal(app.evaluate('sopSeedWorkflowDisplayName(' + JSON.stringify(workflow) + ')'),
+        names[id][index], lang + ' workflow: ' + id);
+      for (const node of workflow.nodes) {
+        assert.equal(app.evaluate('sopSeedNodeDisplayName(' + JSON.stringify(node) + ',' + JSON.stringify(workflow) + ')'),
+          stagesById[node.id][index], lang + ' node: ' + id + '/' + node.id);
+      }
+      for (const role of agents) {
+        assert.equal(app.evaluate('sopSeedRoleDisplayName(' + JSON.stringify(role) + ',' + JSON.stringify(workflow) + ')'),
+          stagesById[role.id.slice(id.length + 1)][index], lang + ' role: ' + role.id);
+      }
+      // Verified IDs alone cannot override operator-renamed content.
+      const renamed = { ...workflow, name: 'Tên riêng theo dự án' };
+      assert.equal(app.evaluate('sopSeedWorkflowDisplayName(' + JSON.stringify(renamed) + ')'), renamed.name);
+      const node = { ...workflow.nodes[0], name: 'Bước do người dùng sửa' };
+      assert.equal(app.evaluate('sopSeedNodeDisplayName(' + JSON.stringify(node) + ',' + JSON.stringify(workflow) + ')'), node.name);
+      const role = { ...agents[0], name: 'Vai trò tự sửa' };
+      assert.equal(app.evaluate('sopSeedRoleDisplayName(' + JSON.stringify(role) + ',' + JSON.stringify(workflow) + ')'), role.name);
+    }
+    const original = templates[0];
+    const clone = { ...original.Workflow, id: 'project-copy', projectId: 'project-1',
+      generic: false, tags: ['generic-source:generic-backend-delivery'], name: 'LOOP bàn giao backend' };
+    assert.equal(app.evaluate('sopSeedWorkflowDisplayName(' + JSON.stringify(clone) + ')'),
+      ['后端交付 LOOP', 'Backend delivery LOOP', 'LOOP bàn giao backend'][index]);
+    const clonedNode = original.Workflow.nodes[0];
+    const clonedRole = { ...original.Agents[0], projectId: 'project-1',
+      id: original.Agents[0].id + '-project-1' };
+    assert.equal(app.evaluate('sopSeedNodeDisplayName(' + JSON.stringify(clonedNode) + ',' + JSON.stringify(clone) + ')'),
+      stagesById.clarify[index]);
+    assert.equal(app.evaluate('sopSeedRoleDisplayName(' + JSON.stringify(clonedRole) + ',' + JSON.stringify(clone) + ')'),
+      stagesById.clarify[index]);
+    assert.equal(app.evaluate('sopSeedWorkflowDisplayName(' + JSON.stringify({...clone, name:'Tên dự án'}) + ')'),
+      'Tên dự án');
   }
 });
 
@@ -173,7 +239,7 @@ test('all shipped template names localize by ID without translating user-created
     t.after(app.close);
     for (const [id, raw, en, vi] of known) {
       const current = raw.replace('SOP','LOOP');
-      assert.ok(seed.includes('"id": "' + id + '", "name": "' + current + '"'), id + ' must still exist in seed');
+      assert.ok(seed.includes('"id": "' + id + '", "name": "' + vi.replace('SOP','LOOP') + '"'), id + ' must still exist as a Vietnamese name in seed');
       const fresh = { id, name: current, generic: true };
       assert.equal(app.evaluate('sopSeedWorkflowDisplayName(' + JSON.stringify(fresh) + ')'), { zh:current, en:en.replace('SOP','LOOP'), vi:vi.replace('SOP','LOOP') }[lang]);
       assert.equal(app.evaluate('sopSeedWorkflowDisplayName(' + JSON.stringify({...fresh,generic:false}) + ')'),current);
