@@ -66,6 +66,14 @@ export function chatDateTime(value) {
 
 // Exact platform-owned generation/diagnostic copy; raw exports and arbitrary CLI output stay unchanged.
 const generationDiagnosticLabels = {
+  "已有对话正在生成，请稍后重试": ["Cuộc trò chuyện đang tạo phản hồi. Vui lòng thử lại sau.", "A conversation is already generating a response. Please try again later."],
+  "执行机器未安装当前对话所选的 CLI": ["Máy thực thi chưa cài đặt CLI được chọn cho cuộc trò chuyện này.", "The execution machine does not have the CLI selected for this conversation installed."],
+  "请在执行机器上安装该 CLI 并重启 Runner，或切换到这台机器已安装的执行器，或改用其他执行机器。": ["Cài đặt CLI trên máy thực thi rồi khởi động lại Runner, hoặc chọn trình thực thi đã cài đặt trên máy đó hay chuyển sang máy khác.", "Install the CLI on the execution machine and restart Runner, select an executor already installed there, or use another execution machine."],
+  "模型服务拒绝访问（HTTP 403）": ["Dịch vụ mô hình từ chối truy cập (HTTP 403).", "The model service denied access (HTTP 403)."],
+  "模型服务拒绝访问": ["Dịch vụ mô hình từ chối truy cập.", "The model service denied access."],
+  "模型服务要求付款（HTTP 402）": ["Dịch vụ mô hình yêu cầu thanh toán (HTTP 402).", "The model service requires payment (HTTP 402)."],
+  "模型服务账户余额不足（HTTP 402）": ["Tài khoản dịch vụ mô hình không đủ số dư (HTTP 402).", "The model service account has insufficient balance (HTTP 402)."],
+  "请检查模型服务账户的余额和计费状态。": ["Kiểm tra số dư tài khoản và trạng thái thanh toán của dịch vụ mô hình.", "Check the model service account balance and billing status."],
   "AI 助手生成失败，具体原因见诊断信息": ["Trợ lý AI không thể tạo phản hồi. Xem thông tin chẩn đoán để biết nguyên nhân.", "AI assistant generation failed. See diagnostics for the cause."],
   "AI 助手生成失败，请稍后重试": ["Trợ lý AI không thể tạo phản hồi. Vui lòng thử lại sau.", "AI assistant generation failed. Please try again later."],
   "下载诊断信息交给管理员排查；重试前请检查已执行的操作。": ["Tải thông tin chẩn đoán để quản trị viên kiểm tra; xem lại các thao tác đã thực hiện trước khi thử lại.", "Download diagnostics for an administrator; review completed actions before retrying."],

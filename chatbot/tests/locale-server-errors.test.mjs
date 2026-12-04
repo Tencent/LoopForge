@@ -14,6 +14,36 @@ function withLocale(lang, fn) {
   }
 }
 
+test("platform-owned CLI and provider failure messages localize to VI/EN without mutating raw diagnostics", () => {
+  const cases = [
+    ["执行机器未安装当前对话所选的 CLI", "Máy thực thi chưa cài đặt CLI được chọn cho cuộc trò chuyện này.", "The execution machine does not have the CLI selected for this conversation installed."],
+    ["请在执行机器上安装该 CLI 并重启 Runner，或切换到这台机器已安装的执行器，或改用其他执行机器。", "Cài đặt CLI trên máy thực thi rồi khởi động lại Runner, hoặc chọn trình thực thi đã cài đặt trên máy đó hay chuyển sang máy khác.", "Install the CLI on the execution machine and restart Runner, select an executor already installed there, or use another execution machine."],
+    ["模型服务拒绝访问（HTTP 403）", "Dịch vụ mô hình từ chối truy cập (HTTP 403).", "The model service denied access (HTTP 403)."],
+    ["模型服务拒绝访问", "Dịch vụ mô hình từ chối truy cập.", "The model service denied access."],
+    ["模型服务要求付款（HTTP 402）", "Dịch vụ mô hình yêu cầu thanh toán (HTTP 402).", "The model service requires payment (HTTP 402)."],
+    ["模型服务账户余额不足（HTTP 402）", "Tài khoản dịch vụ mô hình không đủ số dư (HTTP 402).", "The model service account has insufficient balance (HTTP 402)."],
+    ["请检查模型服务账户的余额和计费状态。", "Kiểm tra số dư tài khoản và trạng thái thanh toán của dịch vụ mô hình.", "Check the model service account balance and billing status."],
+  ];
+  for (const [raw, vi, en] of cases) {
+    withLocale("vi", () => assert.equal(chatServerErrorText(raw), vi));
+    withLocale("en", () => assert.equal(chatServerErrorText(raw), en));
+    withLocale("zh", () => assert.equal(chatServerErrorText(raw), raw));
+  }
+  for (const lang of ["vi", "en", "zh"]) {
+    withLocale(lang, () => assert.equal(
+      chatServerErrorText("provider stderr: 模型服务拒绝访问（HTTP 403）"),
+      "provider stderr: 模型服务拒绝访问（HTTP 403）",
+    ));
+  }
+});
+
+test("concurrent generation HTTP 429 is understandable in a new Vietnamese conversation", () => {
+  const raw = "已有对话正在生成，请稍后重试";
+  withLocale("vi", () => assert.equal(chatServerErrorText(raw), "Cuộc trò chuyện đang tạo phản hồi. Vui lòng thử lại sau."));
+  withLocale("en", () => assert.equal(chatServerErrorText(raw), "A conversation is already generating a response. Please try again later."));
+  withLocale("zh", () => assert.equal(chatServerErrorText(raw), raw));
+});
+
 test("Claude Code credential errors render an entire Vietnamese sentence", () => {
   withLocale("vi", () => {
     for (const source of [
