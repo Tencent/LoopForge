@@ -4372,5 +4372,45 @@ Object.assign(window.LF_I18N_EN, {
   "暂无回复": "No reply yet",
   "上传的文件": "Uploaded file",
   "（空消息）": "(Empty message)",
-  "已停止，以上是停止前的内容。": "Stopped. Everything above was written before stopping."
+  "已停止，以上是停止前的内容。": "Stopped. Everything above was written before stopping.",
+  "标识不能超过 64 个字符": "ID must not exceed 64 characters",
+  "标识不能包含空格或 / \\ ? # % 字符": "ID must not contain spaces or any of: /, backslash (\\), question mark (?), #, %",
+  "项目标识不能超过 64 个字符": "Project ID must not exceed 64 characters",
+  "项目标识不能包含空格或 / \\ ? # % 字符": "Project ID must not contain spaces or any of: /, backslash (\\), question mark (?), #, %",
+  "放弃修改并切换项目？": "Discard changes and switch project?",
+  "当前流程有未保存修改。切换项目后将丢弃这些修改。": "The current workflow has unsaved changes. Switching projects will discard these changes."
 });
+
+// Exact platform-owned API messages: not phrase substitutions inside raw diagnostics.
+window.LF_I18N_API_ERRORS_EN = {
+  "请先登录后查看执行机器": "Sign in to view runners.",
+  "请先登录后管理执行机器": "Sign in to manage runners.",
+  "请提供 projectIds，空数组表示取消共享": "Provide projectIds; an empty array removes sharing.",
+  "只能共享给你有写权限的项目": "You may share only with projects where you have write access.",
+  "只有机器绑定人可以管理共享项目": "Only the runner owner can manage shared projects.",
+  "执行机器未向该项目共享，或你没有该项目的执行权限": "The runner is not shared with this project, or you lack permission to run tasks in it.",
+  "执行机器不存在": "Runner not found.",
+  "只能移除自己绑定的执行机器": "You may remove only runners linked to your account.",
+  "机器在线，请先在该机器上执行卸载命令，或停止后再移除": "The runner is online. Run the uninstall command on that machine, or stop it before removing it.",
+  "runLimit 需为非负整数，0 表示不限制": "runLimit must be a non-negative integer; 0 means unlimited.",
+  "只能设置自己绑定的执行机器": "You may configure only runners linked to your account.",
+  "只有平台管理员可以执行该操作": "Only platform administrators may perform this operation.",
+  "无效的项目执行模式": "Invalid project execution mode.",
+  "仅支持按项目配置执行模式": "Execution mode can only be configured per project.",
+  "执行模式与指定执行机器只能选择一项": "Choose either an execution mode or a specific runner, not both.",
+  "只能选择自己绑定的执行机器": "You may select only runners linked to your account.",
+  "runnerId 和 provider 不能为空": "runnerId and provider must not be empty.",
+  "status 和 authMode 至少提供一个": "Provide at least one of status or authMode.",
+  "只能管理自己绑定的执行机器": "You may manage only runners linked to your account.",
+  "请先登录后生成接入命令": "Sign in to generate a connect command.",
+  "生成绑定码失败": "Could not generate a binding code.",
+  "请先保存草稿再发起运行": "Save the draft before starting a run.",
+  "手动运行需要登录用户或已配置 Owner 的项目": "Manual runs require a signed-in user or a project with an Owner configured",
+  "所选代码仓库在当前项目不可用，请重新选择": "The selected repository is unavailable in this project. Choose another one.",
+  "请选择草稿所属项目后检查运行条件": "Select the draft's project before checking run requirements.",
+  "只有平台管理员可以检查内置模板的未保存草稿": "Only platform administrators can check unsaved drafts of built-in templates.",
+  "所选运行沙箱在当前项目不可用，请重新选择": "The selected runtime sandbox is unavailable in this project. Choose another one.",
+  "workspace Git executor is unavailable": "Workspace Git executor is unavailable.",
+  "workspace Git sandbox is unavailable": "Workspace Git sandbox is unavailable."
+};
+Object.assign(window.LF_I18N_EN, window.LF_I18N_API_ERRORS_EN);

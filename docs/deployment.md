@@ -2,7 +2,7 @@
 
 ## Native development
 
-`bash scripts/dev.sh` explicitly configures local secrets, starts only this checkout's MySQL service, builds the platform, provisions the `admin` account, installs the missing observability generated columns through an explicit script, applies `migrations/seed/*.sql`, and starts the server on port 8090. Existing catalog definitions are preserved by `INSERT IGNORE`. Keep `.env`, `.local/` and database volumes outside version control.
+`bash scripts/dev.sh` explicitly configures local secrets, starts only this checkout's MySQL service, builds the platform, provisions the `admin` account, installs the missing observability generated columns through an explicit script, applies `migrations/seed/*.sql`, and starts the server on port 8090. Existing catalog definitions are preserved by `INSERT IGNORE`. Fresh public catalog installs use Vietnamese execution instructions in the 25 roles bundled with the four generic LOOPs, their rules, and the welcome script artifacts. Canonical stock names and descriptions remain unchanged for exact-match VI/EN/ZH presentation and preservation of user edits. The legacy baseline-alignment prompt and MR verification command diagnostics retain their original upstream wording; existing installations are not rewritten by this seed. The private Universal Engineering Catalog and its uncertified assets are not included in the public SQL seed. Keep `.env`, `.local/` and database volumes outside version control.
 
 For a native installation, use Node.js 22+ on the API host and install the CLI you plan to use. Example with Codex:
 

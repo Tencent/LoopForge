@@ -110,7 +110,9 @@ const toastActions=new Map();
 // opts.data: the message already quotes user data (a step or LOOP name) in the
 // current language, so English mode must not re-translate pieces of it.
 function toast(message, type='info', duration=2600, opts={}){
-  const messageLocalized=opts===true || opts?.data===true;
+  const rawMessage=message;
+  if(opts?.apiError)message=window.lfServerErrorText?.(message)??message;
+  const messageLocalized=opts===true || opts?.data===true || opts?.apiError===true;
   const container=$('#artifactModal[open] #artifactToastContainer')||$('#toastContainer');
   const legacy=$('#toast');
   if(!container&&legacy){
@@ -130,7 +132,7 @@ function toast(message, type='info', duration=2600, opts={}){
   item.className=`toast-item toast-${kind}`;
   item.setAttribute('role','status');
   item.innerHTML=`<span class="toast-item-icon"><svg class="agent-icon harness-icon" data-icon="${icons[kind]}" width="16" height="16" aria-hidden="true" focusable="false"></svg></span><span class="toast-item-msg"${messageLocalized?' data-i18n-skip data-i18n-data':''}>${escapeHTML(message)}</span><button type="button" class="toast-item-close" title="关闭" aria-label="关闭"><svg class="agent-icon harness-icon" data-icon="close" width="14" height="14" aria-hidden="true" focusable="false"></svg></button>`;
-  const action=opts?.action || toastActions.get(message);
+  const action=opts?.action || toastActions.get(rawMessage);
   if(action){
     const button=document.createElement('button');button.type='button';button.className='button primary small toast-item-action';button.textContent=action.label;
     button.onclick=()=>{remove();action.run()};item.insertBefore(button,item.querySelector('.toast-item-close'));duration=Math.max(duration,8000);
@@ -675,7 +677,10 @@ function openCodeEditorModal({ title, subtitle, language='shell', value='', onSa
     const beforeCursor=text.slice(0, selStart);
     const curLine=beforeCursor.split('\n').length;
     const curCol=selStart - beforeCursor.lastIndexOf('\n');
-    stats.textContent=`行 ${curLine}，列 ${curCol} · 共 ${lineCount} 行 · ${text.length} 字符`;
+    stats.textContent=lfT(
+      `行 ${curLine}，列 ${curCol} · 共 ${lineCount} 行 · ${text.length} 字符`,
+      `Line ${curLine}, Column ${curCol} · ${lineCount} lines total · ${text.length} characters`,
+      `Dòng ${curLine}, Cột ${curCol} · Tổng ${lineCount} dòng · ${text.length} ký tự`);
     syncScroll();
   }
 

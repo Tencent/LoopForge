@@ -850,7 +850,9 @@ async function uploadSkillMd(input){
 }
 async function deleteSkillFile(path){
   if(!path)return;
-  if(!await afConfirm({title:'删除文件',message:`确定删除 ${path} 吗？此操作不可恢复。`,confirmText:'确认删除',danger:true}))return;
+  if(!await afConfirm({title:'删除文件',
+    message:lfT(`确定删除 ${path} 吗？此操作不可恢复。`,`Delete ${path}? This action cannot be undone.`,`Xóa ${path}? Thao tác này không thể hoàn tác.`),
+    messageLocalized:true,confirmText:'确认删除',danger:true}))return;
   const id=state.selectedAsset;
   try{
     const res=await fetch(`/api/skills/${encodeURIComponent(id)}/files/${path.split('/').map(encodeURIComponent).join('/')}`,{method:'DELETE'});

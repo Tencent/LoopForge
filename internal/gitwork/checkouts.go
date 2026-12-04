@@ -67,11 +67,12 @@ func checkouts(ctx context.Context, root string, includeNested bool) []Checkout 
 }
 
 // UnboundWorkspaceRepositories returns relative paths for clones created by a chat
-// inside an initially empty workspace. A checkout at the root already has
-// the standard workspace label.
+// inside an initially empty workspace. Explicitly discover a root checkout so
+// its Git commands also use the conversation's sandbox. Even unexpected root
+// Git metadata must not cause the caller to fall back to host Git.
 func UnboundWorkspaceRepositories(root string) []domain.RepositoryContext {
 	if _, err := os.Lstat(filepath.Join(root, ".git")); !os.IsNotExist(err) {
-		return nil
+		return []domain.RepositoryContext{{WorkspaceDir: "."}}
 	}
 	dirs := checkoutDirectories(root, false)
 	repositories := make([]domain.RepositoryContext, 0, len(dirs))

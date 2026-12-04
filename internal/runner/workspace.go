@@ -219,8 +219,12 @@ func (d *Daemon) readRunnerWorkspace(ctx context.Context, request domain.RunnerW
 		return d.workspacePreviewService(ctx, root, request)
 	}
 
-	if request.RunKind == domain.RunKindWorkspace && request.ReadsGit() && request.Sandbox != nil && len(request.Repositories) == 0 {
+	if request.RunKind == domain.RunKindWorkspace && request.ReadsGit() && len(request.Repositories) == 0 {
+		ctx = gitwork.RequireWorkspaceExecutor(ctx)
 		if discovered := gitwork.UnboundWorkspaceRepositories(root); len(discovered) > 0 {
+			if request.Sandbox == nil {
+				return domain.RunnerWorkspaceResponse{Status: http.StatusServiceUnavailable, Error: "workspace Git sandbox is unavailable"}
+			}
 			task, err := d.workspaceSandboxTask(root, request)
 			if err != nil {
 				return runnerWorkspaceError(err)

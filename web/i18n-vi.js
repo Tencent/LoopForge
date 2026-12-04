@@ -8579,5 +8579,45 @@ Object.assign(window.LF_I18N_VI, {
   "暂无回复": "Chưa có phản hồi",
   "上传的文件": "Tệp đã tải lên",
   "（空消息）": "(Tin nhắn trống)",
-  "已停止，以上是停止前的内容。": "Đã dừng. Nội dung phía trên được tạo trước khi dừng."
+  "已停止，以上是停止前的内容。": "Đã dừng. Nội dung phía trên được tạo trước khi dừng.",
+  "标识不能超过 64 个字符": "ID không được vượt quá 64 ký tự",
+  "标识不能包含空格或 / \\ ? # % 字符": "ID không được chứa khoảng trắng hoặc các ký tự: /, dấu gạch chéo ngược (\\), dấu hỏi (?), #, %",
+  "项目标识不能超过 64 个字符": "ID dự án không được vượt quá 64 ký tự",
+  "项目标识不能包含空格或 / \\ ? # % 字符": "ID dự án không được chứa khoảng trắng hoặc các ký tự: /, dấu gạch chéo ngược (\\), dấu hỏi (?), #, %",
+  "放弃修改并切换项目？": "Hủy thay đổi và chuyển dự án?",
+  "当前流程有未保存修改。切换项目后将丢弃这些修改。": "Quy trình hiện tại có thay đổi chưa lưu. Chuyển dự án sẽ loại bỏ các thay đổi này."
 });
+
+// Exact platform-owned API messages: not phrase substitutions inside raw diagnostics.
+window.LF_I18N_API_ERRORS_VI = {
+  "请先登录后查看执行机器": "Vui lòng đăng nhập để xem máy thực thi.",
+  "请先登录后管理执行机器": "Vui lòng đăng nhập để quản lý máy thực thi.",
+  "请提供 projectIds，空数组表示取消共享": "Cung cấp projectIds; mảng rỗng sẽ hủy chia sẻ.",
+  "只能共享给你有写权限的项目": "Chỉ có thể chia sẻ với dự án mà bạn có quyền ghi.",
+  "只有机器绑定人可以管理共享项目": "Chỉ người đã liên kết máy thực thi mới có thể quản lý dự án chia sẻ.",
+  "执行机器未向该项目共享，或你没有该项目的执行权限": "Máy thực thi chưa được chia sẻ với dự án này hoặc bạn không có quyền thực thi trong dự án.",
+  "执行机器不存在": "Máy thực thi không tồn tại.",
+  "只能移除自己绑定的执行机器": "Chỉ có thể gỡ máy thực thi do bạn liên kết.",
+  "机器在线，请先在该机器上执行卸载命令，或停止后再移除": "Máy thực thi đang trực tuyến. Hãy chạy lệnh gỡ cài đặt trên máy này hoặc dừng máy trước khi gỡ liên kết.",
+  "runLimit 需为非负整数，0 表示不限制": "runLimit phải là số nguyên không âm; 0 nghĩa là không giới hạn.",
+  "只能设置自己绑定的执行机器": "Chỉ có thể cấu hình máy thực thi do bạn liên kết.",
+  "只有平台管理员可以执行该操作": "Chỉ quản trị viên nền tảng mới có thể thực hiện thao tác này.",
+  "无效的项目执行模式": "Chế độ thực thi dự án không hợp lệ.",
+  "仅支持按项目配置执行模式": "Chỉ hỗ trợ cấu hình chế độ thực thi theo từng dự án.",
+  "执行模式与指定执行机器只能选择一项": "Chỉ được chọn một trong hai: chế độ thực thi hoặc máy thực thi cụ thể.",
+  "只能选择自己绑定的执行机器": "Chỉ có thể chọn máy thực thi do bạn liên kết.",
+  "runnerId 和 provider 不能为空": "runnerId và provider không được để trống.",
+  "status 和 authMode 至少提供一个": "Cần cung cấp ít nhất một trong hai trường status hoặc authMode.",
+  "只能管理自己绑定的执行机器": "Chỉ có thể quản lý máy thực thi do bạn liên kết.",
+  "请先登录后生成接入命令": "Vui lòng đăng nhập để tạo lệnh kết nối.",
+  "生成绑定码失败": "Không thể tạo mã liên kết.",
+  "请先保存草稿再发起运行": "Hãy lưu bản nháp trước khi bắt đầu chạy.",
+  "手动运行需要登录用户或已配置 Owner 的项目": "Lượt chạy thủ công yêu cầu người dùng đăng nhập hoặc dự án đã cấu hình Owner",
+  "所选代码仓库在当前项目不可用，请重新选择": "Kho mã đã chọn không khả dụng trong dự án hiện tại. Hãy chọn lại.",
+  "请选择草稿所属项目后检查运行条件": "Hãy chọn dự án chứa bản nháp trước khi kiểm tra điều kiện chạy.",
+  "只有平台管理员可以检查内置模板的未保存草稿": "Chỉ quản trị viên nền tảng mới có thể kiểm tra bản nháp chưa lưu của mẫu tích hợp sẵn.",
+  "所选运行沙箱在当前项目不可用，请重新选择": "Sandbox đã chọn không khả dụng trong dự án hiện tại. Hãy chọn lại.",
+  "workspace Git executor is unavailable": "Trình thực thi Git của workspace không khả dụng.",
+  "workspace Git sandbox is unavailable": "Sandbox Git của workspace không khả dụng."
+};
+Object.assign(window.LF_I18N_VI, window.LF_I18N_API_ERRORS_VI);
