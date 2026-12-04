@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -11,6 +13,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/runtime"
@@ -49,9 +52,30 @@ func (h *assistantHandlers) resolveRoleSubagent(role domain.AgentDefinition, pro
 }
 
 // roleSubagentName is the native subagent type a mentioned role runs as.
+// Pure ASCII IDs keep their readable "role-<slug>" form; IDs containing
+// non-ASCII characters (such as Chinese role IDs) or sanitizing to empty
+// include a deterministic hash of the original ID so distinct roles never
+// collide on "role-" or share the same ASCII fragment.
 func roleSubagentName(id string) string {
 	name := strings.Trim(roleSubagentUnsafe.ReplaceAllString(strings.ToLower(id), "-"), "-")
+	if name == "" || hasNonASCII(id) {
+		sum := sha256.Sum256([]byte(id))
+		digest := hex.EncodeToString(sum[:6])
+		if name == "" {
+			return "role-" + digest
+		}
+		return "role-" + name + "-" + digest
+	}
 	return "role-" + name
+}
+
+func hasNonASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return true
+		}
+	}
+	return false
 }
 
 var roleSubagentUnsafe = regexp.MustCompile(`[^a-z0-9]+`)
