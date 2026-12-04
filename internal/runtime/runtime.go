@@ -94,13 +94,15 @@ type ProviderCredential struct {
 }
 
 type InvocationOptions struct {
-	RunID              string
-	NodeID             string
-	ResumeSessionID    string
-	GateResultPath     string
-	Repositories       []domain.RepositoryContext
-	RunnerLogin        bool
-	CodexContextWindow int64
+	Language              string
+	LocalizeBuiltinAssets bool
+	RunID                 string
+	NodeID                string
+	ResumeSessionID       string
+	GateResultPath        string
+	Repositories          []domain.RepositoryContext
+	RunnerLogin           bool
+	CodexContextWindow    int64
 	// ProjectCredentialNames are resolved on the executing host. Only names
 	// belong in provider configuration; values travel via the process environment.
 	ProjectCredentialNames []string `json:"-"`

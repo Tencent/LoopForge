@@ -12,7 +12,9 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
 	"agentflow/internal/gitwork"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
 )
@@ -465,6 +467,9 @@ func validateCatalogAgentExecutor(agent *domain.AgentDefinition) error {
 	executor, ok := repo.BuiltInExecutor(agent.ExecutorID)
 	if !ok {
 		return fmt.Errorf("不支持的 CLI：%s", agent.ExecutorID)
+	}
+	if runtime.AgentCLIRequiresExplicitModel(executor.Kind) && (agent.Model == "" || agent.Model == "default") {
+		return fmt.Errorf("%s 需要指定模型", executor.Name)
 	}
 	return domain.ValidateAgentEffort(agent.Effort, executor.Kind)
 }
@@ -919,7 +924,7 @@ func (h *catalogHandlers) deleteCatalogAsset(c *gin.Context, kind, notFound stri
 		c.JSON(http.StatusNotFound, map[string]string{"error": notFound})
 		return
 	}
-	if kind == "沙箱" && (id == "local" || id == repo.GenericDockerSandboxID) {
+	if kind == "沙箱" && (strings.EqualFold(id, "local") || strings.EqualFold(id, repo.GenericDockerSandboxID)) {
 		c.JSON(http.StatusConflict, map[string]string{"error": fmt.Sprintf("内置沙箱 %s 不能删除", id)})
 		return
 	}
@@ -956,9 +961,18 @@ func (h *catalogHandlers) agentNamesReferencing(kind, id string) []string {
 }
 
 func (h *catalogHandlers) workflowNamesReferencingSandbox(id string) []string {
+	id = strings.TrimSpace(id)
+	canonicalID := id
+	if profile, ok := h.repo.Sandbox(id); ok && strings.TrimSpace(profile.ID) != "" {
+		canonicalID = strings.TrimSpace(profile.ID)
+	}
 	var names []string
 	for _, workflow := range h.repo.Workflows() {
-		if workflow.SandboxProfileID == id {
+		if workflow.AutoSelectSandbox {
+			continue
+		}
+		ref := strings.TrimSpace(workflow.SandboxProfileID)
+		if strings.EqualFold(ref, id) || strings.EqualFold(ref, canonicalID) {
 			names = append(names, workflow.Name)
 		}
 	}
@@ -1050,8 +1064,17 @@ func (h *catalogHandlers) validateEnvironmentAsset(id, name, projectID, kind str
 }
 
 func (h *catalogHandlers) sharedWorkflowUsesSandbox(id string) bool {
+	id = strings.TrimSpace(id)
+	canonicalID := id
+	if profile, ok := h.repo.Sandbox(id); ok && strings.TrimSpace(profile.ID) != "" {
+		canonicalID = strings.TrimSpace(profile.ID)
+	}
 	for _, workflow := range h.repo.Workflows() {
-		if workflow.Shared && workflow.SandboxProfileID == id {
+		if !workflow.Shared || workflow.AutoSelectSandbox {
+			continue
+		}
+		ref := strings.TrimSpace(workflow.SandboxProfileID)
+		if strings.EqualFold(ref, id) || strings.EqualFold(ref, canonicalID) {
 			return true
 		}
 	}
@@ -1080,14 +1103,18 @@ type workflowCatalogEntry struct {
 	SourceProjectName string `json:"sourceProjectName,omitempty"`
 }
 
-func workflowCatalogEntries(workflows []domain.WorkflowDefinition, projects []domain.Project) []workflowCatalogEntry {
+func workflowCatalogEntries(workflows []domain.WorkflowDefinition, projects []domain.Project, languages ...locale.Language) []workflowCatalogEntry {
+	var lang locale.Language
+	if len(languages) > 0 {
+		lang = languages[0]
+	}
 	projectNames := make(map[string]string, len(projects))
 	for _, project := range projects {
 		projectNames[project.ID] = project.Name
 	}
 	entries := make([]workflowCatalogEntry, 0, len(workflows))
 	for _, workflow := range workflows {
-		entry := workflowCatalogEntry{WorkflowDefinition: workflow}
+		entry := workflowCatalogEntry{WorkflowDefinition: workflow.LocalizedTemplate(lang)}
 		if workflow.Shared && !workflow.Generic {
 			entry.SourceProjectName = projectNames[workflow.ProjectID]
 		}
@@ -1153,9 +1180,10 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 		needle := strings.ToLower(strings.TrimSpace(c.Query("q")))
 		includeShared := c.Query("includeShared") == "true"
 		all := h.repo.Workflows()
+		lang := locale.Request(c.Request)
 		allowedProjects, restricted := h.visibleProjectIDSet(c.Request)
 		if !restricted && projectID == "" && needle == "" {
-			c.JSON(200, workflowCatalogEntries(all, h.repo.Projects()))
+			c.JSON(200, workflowCatalogEntries(all, h.repo.Projects(), lang))
 			return
 		}
 		out := make([]domain.WorkflowDefinition, 0, len(all))
@@ -1166,12 +1194,13 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 			if projectID != "" && wf.ProjectID != projectID && !wf.Generic && !(includeShared && wf.Shared) {
 				continue
 			}
-			if needle != "" && !strings.Contains(strings.ToLower(wf.ID+" "+wf.Name+" "+wf.Description), needle) {
+			view := wf.LocalizedTemplate(lang)
+			if needle != "" && !strings.Contains(strings.ToLower(view.ID+" "+view.Name+" "+view.Description), needle) {
 				continue
 			}
 			out = append(out, wf)
 		}
-		c.JSON(200, workflowCatalogEntries(out, h.repo.Projects()))
+		c.JSON(200, workflowCatalogEntries(out, h.repo.Projects(), lang))
 		return
 	}
 	if c.Request.Method == http.MethodPut {
@@ -1382,7 +1411,7 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 	switch c.FullPath() {
 	case "/api/workflows/:id":
 		if c.Request.Method == http.MethodGet {
-			entry := workflowCatalogEntry{WorkflowDefinition: v}
+			entry := workflowCatalogEntry{WorkflowDefinition: v.LocalizedTemplate(locale.Request(c.Request))}
 			if v.Shared && !v.Generic {
 				if source, ok := h.repo.Project(v.ProjectID); ok && source.ArchivedAt == nil {
 					entry.SourceProjectName = source.Name
@@ -1479,7 +1508,11 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 			return
 		}
 		if c.Request.Method == http.MethodGet {
-			c.JSON(200, template.Agents)
+			agents := make([]domain.AgentDefinition, len(template.Agents))
+			for i, agent := range template.Agents {
+				agents[i] = agent.LocalizedTemplateRole(locale.Request(c.Request))
+			}
+			c.JSON(200, agents)
 			return
 		}
 		if !h.isPlatformAdmin(c.Request) {
@@ -1585,7 +1618,7 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 			v.SandboxProfileID = h.genericTemplateSandbox(v.SandboxProfileID, req.ProjectID)
 		}
 		if v.Generic {
-			stored, err := h.adoptGenericWorkflow(v, req.ID, req.Name, req.Owner, req.ProjectID)
+			stored, err := h.adoptGenericWorkflow(v, req.ID, req.Name, req.Owner, req.ProjectID, locale.Request(c.Request))
 			if err != nil {
 				respond(c, err)
 				return

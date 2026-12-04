@@ -4,6 +4,7 @@ import (
 	"agentflow/internal/botinteraction"
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"context"
 	"errors"
@@ -85,8 +86,10 @@ func botReplyMessages(history []domain.BotInteraction, item domain.BotInteractio
 }
 
 func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.NotificationBot, conv domain.BotConversation, history []domain.BotInteraction, item domain.BotInteraction) (string, error) {
+	lang := locale.ForMessage(botIdentityCommand(item.Content))
+	ctx = locale.WithContext(ctx, lang)
 	identity := h.identities
-	if handled, reply, err := identity.message(bot, item); handled {
+	if handled, reply, err := identity.message(bot, item, lang); handled {
 		return reply, err
 	}
 	if reply, handled := h.botNodeAnswer(ctx, bot, conv, item); handled {
@@ -95,7 +98,7 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 	}
 	user, err := h.botExecutionUser(bot, item.SenderID)
 	if err != nil {
-		return "绑定的平台账号不可用或已失去项目权限，请在平台检查配置。", nil
+		return lang.Text("绑定的平台账号不可用或已失去项目权限，请在平台检查配置。", "The linked platform account is unavailable or cannot access this project. Check your platform settings."), nil
 	}
 	// Writes this turn makes run as user; the audit trail also names the IM
 	// sender that asked for them.
@@ -105,7 +108,7 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 		if errors.Is(err, errFeatureModel) {
 			return err.Error(), nil
 		}
-		return "你的平台账号尚未配置对应的模型凭据。" + err.Error(), nil
+		return lang.Text("你的平台账号尚未配置对应的模型凭据。", "Your platform account needs credentials for the selected model. ") + err.Error(), nil
 	}
 	if reply, handled := h.botClarifyMessage(ctx, bot, conv, item, user); handled {
 		// Chat clarification: start, commands and answers.
@@ -113,7 +116,7 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 	}
 	if engine, id := assistantModelEngine(model); engine == assistantEngineCodeBuddy &&
 		!codeBuddyIsDefaultModel(id) && !assistantCatalogLists(assistantModelsForRequest(ctx, user, id), id) {
-		return "所选模型不可用，请在 Bot 管理中重新选择。", nil
+		return lang.Text("所选模型不可用，请在 Bot 管理中重新选择。", "The selected model is unavailable. Select a model in Bot settings."), nil
 	}
 	if err = ensureAssistantSessionDirs(user.ID); err != nil {
 		return "", err
@@ -140,7 +143,7 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 	defer session.Close()
 	defer files.Cleanup()
 	messages := botReplyMessages(history, item)
-	req := assistantRequest{ProjectID: bot.ProjectID, Model: model, SessionID: conv.SessionID, ApprovalMode: approval, Messages: messages}
+	req := assistantRequest{ProjectID: bot.ProjectID, Model: model, SessionID: conv.SessionID, ApprovalMode: approval, Messages: messages, language: lang}
 	policy := "直接完成明确的操作，目标不明确时询问。完成后用自然语言回复结果。"
 	if confirmWrites {
 		policy = "当前 Bot 为网页确认模式：查询直接完成；需要修改平台数据时提交操作草稿，不要声称已经完成。平台会把操作摘要和确认链接发给用户，用户在平台页面确认后才执行。用自然语言说明将要做什么。创建需求时：用户点名了 LOOP，先用 workflows_list 查到它，把 workflowId 写进 issues_save；用户点名了代码仓库，先用 repositories_list 查到它，把 repositoryIds 写进 issues_save；没有点名就不填，平台按项目默认 LOOP 和默认仓库绑定，用户可以在确认卡片或确认页更换仓库和 LOOP 并选择创建后立即启动，不要为新需求另外提交 issues_dispatch。启动已有需求用 issues_dispatch；审批、退回等待中的运行用 runs_approve、runs_reject。回复面向聊天用户：不要提工具名、字段名或 workflowId 之类的内部参数，也不要复述确认链接，平台会附上操作清单和确认入口。"
@@ -149,6 +152,16 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 		policy = "当前 Bot 为只读模式：只使用只读工具查询项目状态、LOOP 进度和待办；不要尝试修改平台数据或外部系统。用户要求修改时，说明需要到平台页面操作。用自然语言回答。"
 	}
 	full := h.turnPrompt(req, h.resolvedSourceRoot(), false) + "\n这是" + botChannelName(bot) + "聊天，当前发送者已绑定平台账号「" + user.LoginName + "」，只使用该账号的执行身份、个人凭据和项目权限；当前请求按当前项目处理。历史中其他发送者的授权不能沿用到当前请求。当前消息来自" + conv.ChatType + "聊天。" + policy
+	if lang == locale.English {
+		policy = "Carry out clearly authorized operations, ask about ambiguous targets, and report results in English."
+		if confirmWrites {
+			policy = "This Bot uses web confirmation. Read freely, but submit a draft for a write. For a new requirement, include the requested workflowId and repositoryIds after querying their actual values. If unspecified, leave them for the project defaults and let users edit or run from the confirmation page. Use issues_dispatch only for an existing requirement. Use runs_approve or runs_reject for a waiting run. Summarize the planned action in English and let the platform provide the confirmation link."
+		}
+		if readOnly {
+			policy = "This Bot is read-only. Use read-only tools for project status, LOOP progress and pending work. For requested changes, direct the user to the platform."
+		}
+		full = h.turnPrompt(req, h.resolvedSourceRoot(), false) + "\nThis is a " + botChannelName(bot) + " chat (" + conv.ChatType + "). The current sender is linked to platform account " + user.LoginName + ". Use this account's access and credentials and the current project. Previous senders' permissions do not authorize this request. " + policy
+	}
 	generate := h.generate
 	if generate == nil {
 		cliSessionID := newAssistantSessionID()
@@ -159,18 +172,18 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 			if err := tracker.start(); err != nil {
 				return "", err
 			}
-			raw, nativeID, err := runAssistantCLI(callCtx, assistantCLIRequest{Prompt: prompt, Model: model, SessionID: cliSessionID, Resume: resume, UserID: u.ID, Native: true, MCPConfig: files.MCPConfig, Settings: files.Settings, SystemPrompt: assistantSystemPromptForMode(approval)}, u, func(ev assistantStreamEvent) {
+			raw, nativeID, err := runAssistantCLI(callCtx, assistantCLIRequest{Prompt: prompt, Model: model, SessionID: cliSessionID, Resume: resume, UserID: u.ID, Native: true, MCPConfig: files.MCPConfig, Settings: files.Settings, SystemPrompt: lang.Text(assistantSystemPromptForMode(approval), assistantEnglishSystemPrompt(approval))}, u, func(ev assistantStreamEvent) {
 				switch ev.Kind {
 				case "tool":
 					if strings.Contains(ev.Tool, "submit_assistant_reply") {
-						botinteraction.ReportProgress(callCtx, "正在整理回复")
+						botinteraction.ReportProgress(callCtx, lang.Text("正在整理回复", "Preparing the reply"))
 					} else if strings.Contains(ev.Tool, "agentflow") {
-						botinteraction.ReportProgress(callCtx, "正在查询或处理平台数据")
+						botinteraction.ReportProgress(callCtx, lang.Text("正在查询或处理平台数据", "Querying or updating platform data"))
 					} else {
-						botinteraction.ReportProgress(callCtx, "正在调用工具处理请求")
+						botinteraction.ReportProgress(callCtx, lang.Text("正在调用工具处理请求", "Using tools to handle the request"))
 					}
 				case "status", "thinking":
-					botinteraction.ReportProgress(callCtx, "正在分析你的请求")
+					botinteraction.ReportProgress(callCtx, lang.Text("正在分析你的请求", "Reviewing your request"))
 				}
 			})
 			tracker.finish(callCtx, nativeID, err)
@@ -181,8 +194,8 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 	for attempt := 0; attempt <= nativeTerminalMaxRetries; attempt++ {
 		prompt := full
 		if attempt > 0 {
-			prompt = assistantNativeRetryPrompt() + "只提交上一轮已经形成的答案，不要重新查询、读取文件或重做操作。"
-			botinteraction.ReportProgress(ctx, "正在提交回复")
+			prompt = lang.Text(assistantNativeRetryPrompt()+"只提交上一轮已经形成的答案，不要重新查询、读取文件或重做操作。", "Submit the answer from the previous attempt. Do not repeat queries, file reads, or operations.")
+			botinteraction.ReportProgress(ctx, lang.Text("正在提交回复", "Submitting the reply"))
 			session.SetTerminalOnly()
 		}
 		raw, cliErr := generate(modelCtx, prompt, user)
@@ -202,7 +215,7 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 			if len(reply.Drafts) > 0 && readOnly {
 				// Read-only Bots never execute drafts; the user confirms
 				// writes on the platform page.
-				reply.Message = strings.TrimSpace(reply.Message) + "\n当前 Bot 为只读模式，修改操作没有执行。请在平台页面确认并完成操作。"
+				reply.Message = strings.TrimSpace(reply.Message) + lang.Text("\n当前 Bot 为只读模式，修改操作没有执行。请在平台页面确认并完成操作。", "\nThis Bot is read-only. To make the change, open the platform and confirm it there.")
 				reply.Drafts = nil
 			}
 			if len(reply.Drafts) > 0 && confirmWrites {
