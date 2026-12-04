@@ -105,7 +105,7 @@ func applyPromptPlaceholders(st *repo.Store, wf domain.WorkflowDefinition, node 
 			replacements = append(replacements, "{{node."+id+".output}}", nodeRun.Output)
 		}
 	}
-	for _, artifact := range activeRoutingArtifacts(run) {
+	for _, artifact := range currentNodeArtifacts(run) {
 		placeholder := "{{artifact." + artifact.NodeID + "." + artifact.Name + "}}"
 		if !strings.Contains(prompt, placeholder) {
 			continue
