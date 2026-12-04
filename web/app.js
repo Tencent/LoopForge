@@ -92,8 +92,7 @@ async function api(path, options={}) {
     const request={...fetchOpts};
     if(!request.headers&&!(request.body instanceof FormData))request.headers={'Content-Type':'application/json'};
     if(typeof path==='string'&&path.startsWith('/api/')&&window.lfLang){
-      request.headers=new Headers(request.headers);
-      if(!request.headers.has('X-LoopForge-Language'))request.headers.set('X-LoopForge-Language',window.lfLang());
+      request.headers={'X-LoopForge-Language':window.lfLang(),...request.headers};
     }
     const res = await fetch(path, request);
     const body = await res.json().catch(()=>({}));
