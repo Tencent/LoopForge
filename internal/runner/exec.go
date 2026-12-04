@@ -109,6 +109,12 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 			stoppedAfterDrain = true
 			cancel()
 		case completed := <-done:
+			// The sandbox may return as its parent context is canceled; if
+			// both select cases are ready, completion must not turn a stop
+			// request into a failed task.
+			if ctx.Err() != nil && (errors.Is(completed.err, context.Canceled) || errors.Is(completed.err, context.DeadlineExceeded)) {
+				canceled = true
+			}
 			err := batcher.protocolProcessError(completed.err, stoppedAfterDrain)
 			batcher.finalizeProtocol(completed.err == nil && err == nil && !outputIncomplete.Load() && !canceled && !stalledOut && !stoppedAfterDrain && ctx.Err() == nil)
 			batcher.flush(context.Background())
