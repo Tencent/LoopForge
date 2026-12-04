@@ -316,18 +316,35 @@ function retryIssueClarifyTurn(){
 }
 function issueClarifyThinking(ev,issueId){
   const job=issueId?issueClarifyJobs.get(issueId):null;
-  if(job)job.thinking.push(ev);
+  if(job){
+    const history=job.thinking;
+    if(ev.blockId&&history.at(-1)?.blockId===ev.blockId)history[history.length-1]=ev;
+    else history.push(ev);
+  }
   const box=$('#issueClarifyThinking');if(!box)return;
-  if(job&&state.issueDetailData?.issue?.id!==issueId)return;
+  if(issueId&&state.issueDetailData?.issue?.id!==issueId)return;
+  const viewport=box.parentElement;
+  const follow=viewport.scrollHeight-viewport.clientHeight-viewport.scrollTop<=8;
   appendIssueClarifyThought(box,ev);
+  if(follow)viewport.scrollTop=viewport.scrollHeight;
 }
 function appendIssueClarifyThought(box,ev){
-  if(ev.kind!=='tool'&&clarifyThoughtShouldHide(ev&&ev.text))return;
+  const last=box.lastElementChild;
+  const sameBlock=ev.blockId&&last?.dataset.blockId===String(ev.blockId);
+  if(ev.kind!=='tool'&&clarifyThoughtShouldHide(ev.text)){
+    if(sameBlock)last.remove();
+    return;
+  }
+  if(sameBlock){
+    last.querySelector('.think-text').textContent=ev.text;
+    return;
+  }
   box.hidden=false;
   const row=document.createElement('div');
+  if(ev.blockId)row.dataset.blockId=ev.blockId;
   row.className=`think-row ${ev.kind==='tool'?'think-tool':(ev.kind==='status'?'think-status':'think-idea')}`;
   row.innerHTML=`<span class="think-icon">${ev.kind==='tool'?'🔍':(ev.kind==='status'?'⏳':'💭')}</span><span class="think-text">${escapeHTML(ev.kind==='tool'?`${clarifyToolLabel(ev.tool)}${ev.detail?' · '+ev.detail:''}`:(ev.text||''))}</span>`;
-  box.appendChild(row);box.scrollTop=box.scrollHeight;
+  box.appendChild(row);
 }
 function restoreIssueClarifyThinking(issueId){
   const job=issueClarifyJobs.get(issueId),box=$('#issueClarifyThinking');
@@ -335,6 +352,7 @@ function restoreIssueClarifyThinking(issueId){
   if(job){
     box.innerHTML='';
     job.thinking.forEach(ev=>appendIssueClarifyThought(box,ev));
+    box.parentElement.scrollTop=box.parentElement.scrollHeight;
   }
   const button=$('[data-continue-clarify]'),stop=$('[data-stop-clarify]'),hint=$('#issueClarifyHint');
   if(button){button.disabled=true;button.textContent='分析中…'}
@@ -637,7 +655,10 @@ function clarifyPane(issue,project){
   const roundNote=(!analyzing&&!c.lastError)?`已澄清 ${rounds||0} 轮。`:'';
   const nextHint=analyzing?'正在后台分析，关闭详情不会中断':(c.lastError?'上次分析未完成，可重新分析':'回答后点「继续澄清」。分析师确认够用后会给出结论；也可以随时直接触发 LOOP。');
   const composerInput=analyzing?'':`<textarea id="issueClarifyInput" rows="3" placeholder="${questions.length?'点选上面的答案，或补充说明':'补充你认为重要的信息'}">${escapeHTML(saved?.extra||'')}</textarea>`;
-  return `<div class="clarify-workspace"><div class="clarify-intro"><span>AI</span><div><b>${analyzing?'正在分析这张':'继续完善这张'}${issue.source==='gongfeng'?' Issue':'需求'}</b><small>${analyzing?'关闭详情不会中断，再打开可继续看过程':'每轮只问最关键的 1–3 个问题，只围绕这张单本身'}</small></div>${clarifyModelPickerHTML(analyzing)}</div>${clarifyVisibleSummary(c.summary)?`<div class="clarify-summary compact">${escapeHTML(clarifyVisibleSummary(c.summary))}</div>`:''}${clarifyHistoryHTML(c)}${submittedHTML}${questionHTML}${lastError}<div id="issueClarifyThinking" class="req-thinking-stream" hidden></div><div class="issue-clarify-composer">${composerInput}<div><span id="issueClarifyHint">${nextHint}${roundNote?` <span>${roundNote}</span>`:''}</span><span><button class="button ghost small" data-stop-clarify ${analyzing?'':'hidden'}>停止</button> <button class="button primary small" data-continue-clarify${analyzing?' disabled':''}>${analyzing?'分析中…':(c.lastError?'重新分析':'继续澄清')}</button></span></div></div></div>`;
+  const intro=`<div class="clarify-intro"><span>AI</span><div><b>${analyzing?'正在分析这张':'继续完善这张'}${issue.source==='gongfeng'?' Issue':'需求'}</b><small>${analyzing?'关闭详情不会中断，再打开可继续看过程':'每轮只问最关键的 1–3 个问题，只围绕这张单本身'}</small></div>${clarifyModelPickerHTML(analyzing)}</div>`;
+  const transcript=`${clarifyVisibleSummary(c.summary)?`<div class="clarify-summary compact">${escapeHTML(clarifyVisibleSummary(c.summary))}</div>`:''}${clarifyHistoryHTML(c)}${submittedHTML}${questionHTML}${lastError}<div id="issueClarifyThinking" class="req-thinking-stream" hidden></div>`;
+  const composer=`<div class="issue-clarify-composer">${composerInput}<div><span id="issueClarifyHint">${nextHint}${roundNote?` <span>${roundNote}</span>`:''}</span><span><button class="button ghost small" data-stop-clarify ${analyzing?'':'hidden'}>停止</button> <button class="button primary small" data-continue-clarify${analyzing?' disabled':''}>${analyzing?'分析中…':(c.lastError?'重新分析':'继续澄清')}</button></span></div></div>`;
+  return `<div class="clarify-workspace${analyzing?' clarify-analyzing':''}">${intro}<div class="clarify-transcript">${transcript}</div>${composer}</div>`;
 }
 function latestClarifyParsed(c){
   const rows=[...(c?.history||[])].reverse();

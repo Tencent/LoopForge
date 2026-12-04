@@ -112,6 +112,43 @@ test('issue clarification helpers handle thinking, protocol recovery, and action
   app.evaluate(`finishIssueClarifyJob('issue-1',true);closeIssueDrawer()`);
 });
 
+test('clarification updates one row per block and restores the latest text when reopened', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    const issue = {...state.data.issues[0], clarification: {status: 'analyzing'}};
+    state.issueDetailData = {issue, comments: []};
+    state.issueDetailTab = 'clarify';
+    state.drawerOpen = true;
+    issueClarifyJobs.set(issue.id, {thinking: [], attached: true});
+    renderIssueDetailTab();
+  `);
+  const send = event => app.evaluate(`issueClarifyThinking(${JSON.stringify(event)}, 'issue-1')`);
+  const box = app.document.querySelector('#issueClarifyThinking');
+  send({kind: 'thinking', blockId: 1, text: 'Read'});
+  const first = box.firstElementChild;
+  const text = 'Read the <file>\n再确认验收标准。';
+  send({kind: 'thinking', blockId: 1, text});
+  assert.equal(box.firstElementChild, first);
+  assert.equal(first.querySelector('.think-text').textContent, text);
+  assert.equal(first.querySelector('file'), null);
+  send({kind: 'tool', tool: 'read'});
+  send({kind: 'thinking', text: 'An entire unkeyed thought'});
+  send({kind: 'thinking', blockId: 2, text: 'Next'});
+  send({kind: 'thinking', blockId: 2, text: 'Next question'});
+  send({kind: 'thinking', blockId: 3, text: 'Draft'});
+  send({kind: 'thinking', blockId: 3, text: 'Draft {"summary":"done","questions":[]}'});
+  app.evaluate("issueClarifyThinking({kind:'thinking', blockId:1, text:'Another issue'}, 'issue-2')");
+  assert.equal(box.children.length, 4);
+  assert.equal(box.querySelectorAll('.think-tool').length, 1);
+  assert.equal(app.evaluate("issueClarifyJobs.get('issue-1').thinking.length"), 5);
+  const rows = () => [...app.document.querySelectorAll('#issueClarifyThinking .think-text')].map(el => el.textContent);
+  const expected = rows();
+  assert.deepEqual([expected[0], ...expected.slice(2)], [text, 'An entire unkeyed thought', 'Next question']);
+  app.evaluate("state.issueDetailTab='overview';renderIssueDetailTab();state.issueDetailTab='clarify';renderIssueDetailTab()");
+  assert.deepEqual(rows(), expected);
+});
+
 for (const [pane, verify] of [
   ['sop', body => {
     const row = body.querySelector('.node-progress-row:has(.status.skipped)');

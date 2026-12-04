@@ -516,6 +516,14 @@ func (j *clarifyJob) publish(event string, payload any) {
 	j.seq++
 	item := clarifyJobEvent{Seq: j.seq, Type: event, Payload: payload}
 	if event == "thought" || event == "open" {
+		// Retain one snapshot per thought so a long block cannot evict the
+		// tool and status history from the bounded reconnect buffer.
+		if block, ok := payload.(clarifyThinkingBlock); ok && len(j.events) > 0 {
+			last := len(j.events) - 1
+			if prev, ok := j.events[last].Payload.(clarifyThinkingBlock); ok && prev.BlockID == block.BlockID {
+				j.events = j.events[:last]
+			}
+		}
 		j.events = append(j.events, item)
 		if len(j.events) > clarifyThoughtCap {
 			j.events = j.events[len(j.events)-clarifyThoughtCap:]
