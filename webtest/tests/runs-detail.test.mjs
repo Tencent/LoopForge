@@ -38,6 +38,37 @@ test('a workflow card opens only its waiting runs and keeps delivered artifacts 
       name:'artifact.published',attributes:{artifactId:'final'}})`),/data-review-artifact="final"/);
 });
 
+test('a running LOOP stopped at a gate or with a failed step is not counted as running', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    const flow = state.data.workflows[0];
+    const now=new Date().toISOString();
+    const base={workflowId:flow.id,createdAt:now,updatedAt:now,executionContext:{projectId:state.projectFilter},status:'running'};
+    state.data.runs=[
+      {...base,id:'gate-running',nodes:{'node-1':{status:'running'},'node-2':{status:'waiting_approval'}}},
+      {...base,id:'step-failed',nodes:{'node-1':{status:'failed'},'node-2':{status:'running'}}},
+      {...base,id:'user-paused',nodes:{'node-1':{status:'running'},'node-2':{status:'waiting_approval',activity:'已由用户暂停，等待补充信息'}}}
+    ];
+    switchView('sops');
+  `);
+  const card = app.document.querySelector('#sopCatalog [data-sop="flow-1"]');
+  assert.match(card.querySelector('.sop-badge-label').textContent, /待确认/);
+  assert.match(card.querySelector('.sop-run-kpis').textContent, /1执行中/);
+  assert.match(card.querySelector('[data-sop-waiting]').textContent, /1待确认/);
+  assert.match(card.querySelector('[data-sop-failing]').textContent, /1有节点失败/);
+  const overview = app.document.querySelector('#sopOverview').textContent;
+  assert.match(overview, /执行中1/);
+  assert.match(overview, /待确认1/);
+  assert.match(overview, /另有 1 个运行中有节点失败/);
+
+  card.querySelector('[data-sop-waiting]').click();
+  assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id), ['gate-running']);
+  assert.match(app.document.querySelector('#runList [data-id="gate-running"] .hui-badge').textContent, /待确认/);
+  app.document.querySelector('[data-run-filter="active"]').click();
+  assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id).sort(), ['step-failed','user-paused']);
+});
+
 test('run detail loads logs, telemetry, preview, workspace, evaluation, and child runs', async (t) => {
   const app = await loadApp();
   t.after(app.close);
