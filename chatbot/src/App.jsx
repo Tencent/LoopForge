@@ -457,6 +457,29 @@ export default function App() {
     [],
   );
   useEffect(() => setIssueContextOpen(false), [chat.activeId, chat.projectId]);
+  const [unlinkingIssue, setUnlinkingIssue] = useState(false);
+  const activeIdRef = useRef(chat.activeId);
+  activeIdRef.current = chat.activeId;
+  useEffect(() => setUnlinkingIssue(false), [chat.activeId, chat.issueId]);
+  const issueUnavailable = chat.session?.id === chat.activeId && chat.session?.issueUnavailable;
+  const canManageIssue = !!chat.projectId && !chat.busy && (!chat.activeId || chat.session?.id === chat.activeId) && !chat.session?.shared && !chat.readOnly;
+  function manageIssue() {
+    setMention(null);
+    setIssueContextOpen(true);
+  }
+  async function unlinkIssue() {
+    if (!canManageIssue || unlinkingIssue) return;
+    const activeAtStart = activeIdRef.current;
+    setUnlinkingIssue(true);
+    try {
+      const ok = await chat.linkIssue("");
+      if (ok && activeIdRef.current === activeAtStart) {
+        requestAnimationFrame(() => input.current?.focus({ preventScroll: true }));
+      }
+    } finally {
+      if (activeIdRef.current === activeAtStart) setUnlinkingIssue(false);
+    }
+  }
   const historyReferences = useMemo(
     () => chat.session?.messages?.flatMap((message) => message.references || []) || [],
     [chat.session?.messages],
@@ -2498,64 +2521,98 @@ export default function App() {
                 </span>
               </div>
             ) : (
-              <div
-                className="composer-stack"
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  void upload([...e.dataTransfer.files]);
-                }}
-              >
-                {isWorkflowDraftRequest ? (
-                  <p className="home-starter-guidance" role="status">本条消息将生成待确认的 LOOP 草稿。核对后可保存到流程设计器。</p>
-                ) : null}
-                {!conversationStarted ? (
-                <div className="composer-context">
-                  <ExecutionMachinePicker chat={chat} onManage={() => navigate("runners")} />
-                  <ChevronRightSmall />
-                  <div className="menu-anchor">
-                    <button
-                      ref={projectPicker}
-                      className={`context-pill project-picker${chat.projectId ? "" : " is-unset"}`}
-                      title={`需求、仓库、角色和 LOOP 随项目切换。 ${conversationVisibility}`}
-                      aria-label="选择项目"
-                      aria-haspopup="listbox"
-                      aria-expanded={menu?.type === "project"}
-                      onClick={() =>
-                        setMenu(
-                          menu?.type === "project" ? null : { type: "project" },
-                        )
-                      }
-                    >
-                      <HarnessIcon name="folder" size={14} />
-                      <span data-i18n-skip={chat.projectId ? "" : undefined}>
-                        {chat.projectId
-                          ? projectName
-                          : chat.activeId
-                            ? "绑定项目"
-                            : "选择项目"}
+              <>
+                {issueUnavailable ? (
+                  <div className="linked-issue-notice">
+                    <div className="linked-issue-notice-main">
+                      <span className="linked-issue-notice-icon" aria-hidden="true">
+                        <HarnessIcon name="warning" size={14} interactive={false} />
                       </span>
-                      <HarnessIcon name="chevron-down" size={12} />
-                    </button>
-                    <SelectMenu
-                      open={menu?.type === "project"}
-                      label="项目"
-                      value={chat.projectId}
-                      options={projectOptions}
-                      onSelect={chooseProject}
-                      onClose={closeMenu}
-                      anchorRef={projectPicker}
-                      searchable
-                      emptyText="没有匹配的项目"
-                      actions={projectActions}
-                    />
+                      <span className="linked-issue-notice-text" role="status">
+                        原关联需求不可用，可以直接继续对话。
+                      </span>
+                    </div>
+                    <div className="linked-issue-notice-actions">
+                      <button
+                        type="button"
+                        className="linked-issue-unlink"
+                        disabled={!canManageIssue || unlinkingIssue}
+                        title={!canManageIssue && chat.busy ? "回复生成中，完成后可调整" : undefined}
+                        onClick={() => void unlinkIssue()}
+                      >
+                        {unlinkingIssue ? "解除中…" : "解除关联"}
+                      </button>
+                      <button
+                        type="button"
+                        className="linked-issue-relink"
+                        disabled={!canManageIssue || unlinkingIssue}
+                        title={!canManageIssue && chat.busy ? "回复生成中，完成后可调整" : undefined}
+                        onClick={manageIssue}
+                        aria-haspopup="dialog"
+                      >
+                        重新关联
+                      </button>
+                    </div>
                   </div>
-                  {showEnvironmentPicker && chat.projectId ? <ChevronRightSmall /> : null}
-                  {!chat.local && !chat.readOnly && chat.projectId && !chat.sandboxLocked ? <button className="context-pill knowledge-picker" type="button" title="关联我的知识库：会话回答时只读检索所选个人知识库连接器" aria-label="关联我的知识库" onClick={()=>window.editKnowledgeRefs(chat.projectId,chat.knowledgeRefs,chat.saveKnowledgeRefs)}><HarnessIcon name="layers" size={13} interactive={false} /><span>知识库{chat.knowledgeRefs?.length ? " · "+chat.knowledgeRefs.length : ""}</span><HarnessIcon name="chevron-down" size={12} interactive={false} /></button> : null}
-              {showEnvironmentPicker ? <SandboxPicker chat={chat} onCreate={() => navigate("sandboxes", { action: "create", projectId: chat.projectId })} /> : null}
-                </div>
                 ) : null}
-                <QueuedMessages
+                <div
+                  className="composer-stack"
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    void upload([...e.dataTransfer.files]);
+                  }}
+                >
+                  {isWorkflowDraftRequest ? (
+                    <p className="home-starter-guidance" role="status">本条消息将生成待确认的 LOOP 草稿。核对后可保存到流程设计器。</p>
+                  ) : null}
+                  {!conversationStarted ? (
+                  <div className="composer-context">
+                    <ExecutionMachinePicker chat={chat} onManage={() => navigate("runners")} />
+                    <ChevronRightSmall />
+                    <div className="menu-anchor">
+                      <button
+                        ref={projectPicker}
+                        className={`context-pill project-picker${chat.projectId ? "" : " is-unset"}`}
+                        title={`需求、仓库、角色和 LOOP 随项目切换。 ${conversationVisibility}`}
+                        aria-label="选择项目"
+                        aria-haspopup="listbox"
+                        aria-expanded={menu?.type === "project"}
+                        onClick={() =>
+                          setMenu(
+                            menu?.type === "project" ? null : { type: "project" },
+                          )
+                        }
+                      >
+                        <HarnessIcon name="folder" size={14} />
+                        <span data-i18n-skip={chat.projectId ? "" : undefined}>
+                          {chat.projectId
+                            ? projectName
+                            : chat.activeId
+                              ? "绑定项目"
+                              : "选择项目"}
+                        </span>
+                        <HarnessIcon name="chevron-down" size={12} />
+                      </button>
+                      <SelectMenu
+                        open={menu?.type === "project"}
+                        label="项目"
+                        value={chat.projectId}
+                        options={projectOptions}
+                        onSelect={chooseProject}
+                        onClose={closeMenu}
+                        anchorRef={projectPicker}
+                        searchable
+                        emptyText="没有匹配的项目"
+                        actions={projectActions}
+                      />
+                    </div>
+                    {showEnvironmentPicker && chat.projectId ? <ChevronRightSmall /> : null}
+                    {!chat.local && !chat.readOnly && chat.projectId && !chat.sandboxLocked ? <button className="context-pill knowledge-picker" type="button" title="关联我的知识库：会话回答时只读检索所选个人知识库连接器" aria-label="关联我的知识库" onClick={()=>window.editKnowledgeRefs(chat.projectId,chat.knowledgeRefs,chat.saveKnowledgeRefs)}><HarnessIcon name="layers" size={13} interactive={false} /><span>知识库{chat.knowledgeRefs?.length ? " · "+chat.knowledgeRefs.length : ""}</span><HarnessIcon name="chevron-down" size={12} interactive={false} /></button> : null}
+                {showEnvironmentPicker ? <SandboxPicker chat={chat} onCreate={() => navigate("sandboxes", { action: "create", projectId: chat.projectId })} /> : null}
+                  </div>
+                  ) : null}
+                  <QueuedMessages
                   items={chat.queue}
                   steering={chat.steering}
                   held={chat.queueHeld}
@@ -2644,11 +2701,9 @@ export default function App() {
                     }}
                     onError={(message) => chat.setError(message)}
                     issueId={chat.issueId}
-                    canManageIssue={!!chat.projectId && !chat.busy && (!chat.activeId || !!chat.session) && !chat.session?.shared && !chat.readOnly}
-                    onManageIssue={() => {
-                      setMention(null);
-                      setIssueContextOpen(true);
-                    }}
+                    issueUnavailable={issueUnavailable}
+                    canManageIssue={canManageIssue}
+                    onManageIssue={manageIssue}
                     textareaProps={{
                       "aria-label": "消息",
                       rows: 2,
@@ -2829,7 +2884,8 @@ export default function App() {
                     ) : null}
                   </footer>
                 </div>
-              </div>
+                </div>
+              </>
             )}
           </div>
         </div>

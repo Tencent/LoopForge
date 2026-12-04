@@ -93,6 +93,9 @@ type AssistantReference struct {
 	Name        string `json:"name,omitempty"`
 	ProjectID   string `json:"projectId,omitempty"`
 	ProjectName string `json:"projectName,omitempty"`
+	// Missing marks a stored schedule reference whose target asset was deleted,
+	// unshared, or is no longer visible to the schedule's project.
+	Missing bool `json:"missing,omitempty"`
 	// Element describes a page element the user picked in the native
 	// preview (Type "element"); it is the user's own context, not an object
 	// the platform looks up.
