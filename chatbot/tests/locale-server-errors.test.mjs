@@ -37,6 +37,26 @@ test("platform-owned CLI and provider failure messages localize to VI/EN without
   }
 });
 
+test("native attachment upload errors localize without rewriting unknown messages", () => {
+  const cases = [
+    ["附件不能超过 10 MB", "Tệp đính kèm không được vượt quá 10 MB.", "Attachments must not exceed 10 MB."],
+    ["请选择文件", "Vui lòng chọn một tệp.", "Select a file."],
+    ["文件尚未下载完成，请等待下载结束后再上传。", "Tệp chưa tải xuống xong. Hãy đợi tải xong rồi tải tệp lên.", "Wait for the file to finish downloading before uploading it."],
+    ["不能上传空文件", "Không thể tải lên tệp trống.", "Cannot upload an empty file."],
+    ["创建附件失败", "Không thể tạo tệp đính kèm.", "Could not create the attachment."],
+    ["保存附件失败", "Không thể lưu tệp đính kèm.", "Could not save the attachment."],
+  ];
+  const unknown = "Provider stderr: 附件不能超过 10 MB (中文.zip)";
+  for (const [raw, vi, en] of cases) {
+    withLocale("vi", () => assert.equal(chatServerErrorText(raw), vi));
+    withLocale("en", () => assert.equal(chatServerErrorText(raw), en));
+    withLocale("zh", () => assert.equal(chatServerErrorText(raw), raw));
+  }
+  for (const lang of ["vi", "en", "zh"]) {
+    withLocale(lang, () => assert.equal(chatServerErrorText(unknown), unknown));
+  }
+});
+
 test("concurrent generation HTTP 429 is understandable in a new Vietnamese conversation", () => {
   const raw = "已有对话正在生成，请稍后重试";
   withLocale("vi", () => assert.equal(chatServerErrorText(raw), "Cuộc trò chuyện đang tạo phản hồi. Vui lòng thử lại sau."));
