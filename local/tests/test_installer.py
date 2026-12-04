@@ -50,6 +50,24 @@ class InstallerTests(unittest.TestCase):
                     self.assertEqual(0, row["changed"])
                     self.assertEqual(0, row["missing"])
 
+    @unittest.skipUnless(sys.version_info >= (3, 11), "tomllib requires Python 3.11")
+    def test_classic_codex_install_embeds_role_instructions(self):
+        import tomllib
+
+        with tempfile.TemporaryDirectory() as temporary:
+            project = self.project(temporary)
+            apply_install(project, "codex", "classic")
+            for source in sorted((ROOT / ".codex/agents").glob("*.md")):
+                with self.subTest(role=source.stem):
+                    name = f"devflow-{source.stem}"
+                    role_file = project / ".codex/agents" / f"{name}.toml"
+                    role = tomllib.loads(role_file.read_text(encoding="utf-8"))
+                    body = source.read_text(encoding="utf-8").split("\n---\n", 1)[1].strip()
+                    self.assertEqual(name, role["name"])
+                    self.assertTrue(role["description"])
+                    self.assertEqual(body + "\n", role["developer_instructions"])
+                    self.assertNotIn("instructions", role)
+
     def test_untracked_user_file_conflict_is_atomic(self):
         with tempfile.TemporaryDirectory() as temporary:
             project = self.project(temporary)
