@@ -461,7 +461,9 @@ export default function ActivityTrace({
       ? chatT(`待审批${waiting > 1 ? ` · ${waiting} 项` : ""}${elapsed ? ` · 已用${elapsed}` : ""}`, `Chờ phê duyệt${waiting > 1 ? ` · ${waiting} mục` : ""}${elapsed ? ` · Đã dùng${elapsed}` : ""}`, `Awaiting approval${waiting > 1 ? ` · ${waiting} items` : ""}${elapsed ? ` · Elapsed${elapsed}` : ""}`)
       : `${chatT("正在处理", "Đang xử lý", "Processing")}${elapsed}`;
     const waitingLine = waiting
-      ? `待审批：${approvals[0].summary || "外部写入"}${waiting > 1 ? ` 等 ${waiting} 项` : ""}`
+      ? chatT("待审批：", "Chờ phê duyệt: ", "Awaiting approval: ") +
+        (approvals[0].summary || chatT("外部写入", "Thao tác ghi bên ngoài", "External write")) +
+        (waiting > 1 ? chatT(` 等 ${waiting} 项`, ` và ${waiting} mục khác`, ` and ${waiting} more items`) : "")
       : "";
     return (
       <div className="reply-timing execution-trace is-live">

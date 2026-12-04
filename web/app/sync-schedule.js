@@ -788,7 +788,8 @@ async function toggleScheduleJobEnabled(input){
     const saved=await api(`/api/schedule-jobs/${encodeURIComponent(id)}/enabled`,{method:'POST',body:JSON.stringify({enabled})});
     const at=(state.data.scheduleJobs||[]).findIndex(j=>j.id===id);
     if(at>=0)state.data.scheduleJobs[at]=saved;
-    toast(enabled?`已启用「${saved.name||jobs[idx].name}」`:`已停用「${saved.name||jobs[idx].name}」，正在运行的这次不受影响`);
+    const name=saved.name||jobs[idx].name;
+    toast(enabled?lfT(`已启用「${name}」`,`Enabled “${name}”`,`Đã bật “${name}”`):lfT(`已停用「${name}」，正在运行的这次不受影响`,`Disabled “${name}”; currently running executions are unaffected.`,`Đã tắt “${name}”; lượt chạy đang diễn ra không bị ảnh hưởng.`),'info',2600,{data:true});
   }catch(err){
     const at=(state.data.scheduleJobs||[]).findIndex(j=>j.id===id);
     if(at>=0)state.data.scheduleJobs[at]={...state.data.scheduleJobs[at],enabled:before};
@@ -1146,4 +1147,4 @@ async function saveSyncConfig(){
     toast('同步配置已保存');
   }catch(e){toast(e.message)}
 }
-async function pushIssue(target){const issueId=$('#syncPushIssue').value;if(!issueId)return toast('请先选择一个本地工作项');try{const updated=await api('/api/sync/create',{method:'POST',body:JSON.stringify({issueId,target})});const idx=state.data.issues.findIndex(i=>i.id===issueId);if(idx>=0)state.data.issues[idx]=updated;renderIssues();toast(target==='gongfeng'?`已在工蜂创建 Issue #${updated.externalRef?.externalIid}`:`已在 TAPD 创建需求 ${updated.externalRef?.externalId}`)}catch(e){toast(e.message)}}
+async function pushIssue(target){const issueId=$('#syncPushIssue').value;if(!issueId)return toast('请先选择一个本地工作项');try{const updated=await api('/api/sync/create',{method:'POST',body:JSON.stringify({issueId,target})});const idx=state.data.issues.findIndex(i=>i.id===issueId);if(idx>=0)state.data.issues[idx]=updated;renderIssues();const ref=target==='gongfeng'?updated.externalRef?.externalIid:updated.externalRef?.externalId;toast(target==='gongfeng'?lfT(`已在工蜂创建 Issue #${ref}`,`Created Gongfeng Issue #${ref}`,`Đã tạo Issue #${ref} trên Gongfeng`):lfT(`已在 TAPD 创建需求 ${ref}`,`Created TAPD requirement ${ref}`,`Đã tạo yêu cầu TAPD ${ref}`),'info',2600,{data:true})}catch(e){toast(e.message)}}
