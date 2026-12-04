@@ -132,6 +132,17 @@ func (e assistantCLIMissingError) Error() string {
 	return fmt.Sprintf("服务器没有安装 %s（%s）。请联系管理员安装后再使用。", label, e.binary)
 }
 
+func (e assistantCLIMissingError) english() string {
+	label := assistantEngineLabel(e.engine)
+	if runtime.OnDemandInstallable(e.engine) {
+		return fmt.Sprintf("%s (%s) is not installed on this server. Install it to use it in this conversation.", label, e.engine)
+	}
+	if e.engine == runtime.AgentCLIZCode {
+		return "ZCode CLI is not installed on this server. Ask an administrator to install the official CLI on the server and in any Docker workspace image you use."
+	}
+	return fmt.Sprintf("%s (%s) is not installed on this server. Ask an administrator to install it.", label, e.binary)
+}
+
 func (e assistantCLIMissingError) Is(target error) bool {
 	return target == errAssistantCLIMissing
 }
@@ -160,6 +171,21 @@ func (e assistantCredentialError) Error() string {
 		return fmt.Sprintf("%s API Key 鉴权失败（HTTP 401），请检查密钥和 Base URL", label)
 	default:
 		return fmt.Sprintf("%s 拒绝了你的 API Key，请在「设置」里检查 %s API Key 和 Base URL", label, label)
+	}
+}
+
+func (e assistantCredentialError) english() string {
+	label := assistantEngineLabel(e.engine)
+	if e.runnerLogin {
+		return fmt.Sprintf("%s rejected the credentials on the execution machine. Check the signed-in account's access to this project and model.", label)
+	}
+	switch e.status {
+	case http.StatusForbidden:
+		return fmt.Sprintf("%s API Key was denied access (HTTP 403). Check the account's project and model permissions.", label)
+	case http.StatusUnauthorized:
+		return fmt.Sprintf("%s API Key was rejected (HTTP 401). Check the key and Base URL.", label)
+	default:
+		return fmt.Sprintf("%s rejected your API Key. Check the %s API Key and Base URL in personal settings.", label, label)
 	}
 }
 

@@ -64,7 +64,7 @@ import { CLIInstallAction, isCLIInstallNotice } from "./cli-install.jsx";
 import { credentialFieldForEngine, openCredentialSettings } from "./credentials";
 import { groupSessionHistory, scheduledSession, sessionProjectName } from "./session-history.js";
 import { runSessionState, sessionName, sessionReplyStatus, sessionTooltip, sidebarReplyStatus } from "./session-status.js";
-import { displayCopy } from "./display-copy.js";
+import { displayCopy, displayProjectName } from "./display-copy.js";
 import { unreadReply, useReadReplies } from "./session-unread.js";
 import ReferenceInput from "./ReferenceInput";
 import Participants, { Avatar, authorFor } from "./Participants";
@@ -695,8 +695,8 @@ export default function App() {
   const currentProject = chat.projects.find((p) => p.id === chat.projectId);
   const projectName =
     currentProject?.name ||
-    (chat.projectId && (chat.session?.projectName || chat.projectId)) ||
-    "个人对话";
+    (chat.projectId && (displayProjectName(chat.projectId, chat.session?.projectName) || chat.projectId)) ||
+    displayCopy("个人对话");
   const protectsKnowledge = chat.session?.knowledgeRestricted ||
     chat.session?.knowledgeRefs?.length || chat.knowledgeRefs?.length;
   const linkViewable = chat.projectId && !chat.session?.runId && !protectsKnowledge;
@@ -1297,6 +1297,7 @@ export default function App() {
   const [collapsedTasks, setCollapsedTasks] = useState({});
   const [expandedTasks, setExpandedTasks] = useState({});
   const [scheduleJobs, setScheduleJobs] = useState([]);
+  const enabledPromptJobs = scheduleJobs.filter((job) => job.skipDispatch && job.enabled).length;
   const [runningScheduleId, setRunningScheduleId] = useState("");
 
   const activeSessionSummary = useMemo(
@@ -2379,7 +2380,7 @@ export default function App() {
           </div>
           {sidebarTab === "scheduled" ? (
             <div className="sidebar-bucket-footer">
-              <span>{scheduleJobs.filter((j) => j.skipDispatch && j.enabled).length} 个任务启用中</span>
+              <span>{displayCopy(`${enabledPromptJobs} 个任务启用中`)}</span>
               <button
                 type="button"
                 onClick={() => navigate("aiSchedules", { projectId: chat.projectId })}
@@ -2394,7 +2395,7 @@ export default function App() {
         className={`conversation-main ${!chat.activeId ? "empty-conversation" : ""}`}
       >
         {isViewingScheduled && activeSessionSummary?.taskId ? (
-          <div className="scheduled-context-banner" role="region" aria-label="定时任务信息">
+          <div className="scheduled-context-banner" role="region" aria-label={displayCopy("定时任务信息")}>
             <div className="scheduled-context-meta">
               <HarnessIcon name="clock" size={14} />
               <b data-i18n-skip={activeScheduleJob?.name || activeSessionSummary.title ? "" : undefined}>
@@ -2584,12 +2585,14 @@ export default function App() {
                           const file = <Attachment key={a.id} attachment={a}
                             localPreviewURL={previews.uploaded.get(a.id)} sessionId={chat.session.id} onOpen={openArtifact} />;
                           if (!canPrepareWorkflowDraft || !isWorkflowDocument(a.name)) return file;
+                          const saveDraft = displayCopy("存为流程草稿");
                           return <div key={a.id} className="workflow-document">
                             {file}
                             <button type="button" disabled={uploading || chat.busy}
-                              aria-label={`存为流程草稿 ${a.name}`} onClick={() => prepareWorkflowDraft({ attachment: a })}>
+                              data-i18n-skip-attrs="aria-label"
+                              aria-label={`${saveDraft} ${a.name}`} onClick={() => prepareWorkflowDraft({ attachment: a })}>
                               <HarnessIcon name="workflow" size={13} />
-                              存为流程草稿
+                              {saveDraft}
                             </button>
                           </div>;
                         })}
@@ -3105,11 +3108,6 @@ export default function App() {
         </div>
         {!chat.activeId && !chat.readOnly ? (
           <section className="home-starters" aria-label="可以这样开始">
-            <div className="home-section-heading">
-              <button className="quiet-button" type="button" onClick={() => setDialog({ type: "delivery-example" })}>
-                查看交付示例
-              </button>
-            </div>
             <div className="home-starter-grid">
               {homeStarters.map((starter, index) => (
                 <button
@@ -3200,7 +3198,6 @@ export default function App() {
               edit: dialog.fork ? "创建分支" : "编辑消息",
               settings: "设置",
               advanced: "高级设置",
-              "delivery-example": "查看交付示例",
             }[dialog.type]
           }
           onClose={closeDialog}
@@ -3302,16 +3299,6 @@ export default function App() {
                   <p className="end-label">没有匹配的会话</p>
                 ) : null}
               </div>
-            </>
-          ) : dialog.type === "delivery-example" ? (
-            <>
-              <p>以产品发布为例，把“准备下周发布”拆成可核对的步骤。</p>
-              <ol>
-                <li>说明发布内容、受众及上线日期。</li>
-                <li>让流程角色起草公告和发布计划，由负责人确认。</li>
-                <li>确认后输出发布清单，列明渠道、时间、责任人和回退步骤。</li>
-              </ol>
-              <p className="muted">示例仅供查看，无需配置执行器、仓库或执行机器。</p>
             </>
           ) : dialog.type === "delete" ? (
             <p>

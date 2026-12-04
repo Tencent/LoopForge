@@ -62,6 +62,22 @@ func TestProjectContentWritesRequireMembership(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	t.Run("create-only rejects a taken ID without editing the existing project", func(t *testing.T) {
+		body := `{"id":"p1","name":"A different project","createOnly":true}`
+		for _, cookie := range []*http.Cookie{owner, other} {
+			w := request(cookie, "POST", "/api/projects", body)
+			if w.Code != http.StatusConflict || !bytes.Contains(w.Body.Bytes(), []byte("project_id_conflict")) {
+				t.Fatalf("create-only should give a project ID conflict: %d %s", w.Code, w.Body.String())
+			}
+		}
+		if saved, _ := s.Project("p1"); saved.Name != "P1" || saved.OwnerID != ownerUser.ID {
+			t.Fatalf("existing project was changed: %+v", saved)
+		}
+		if code := call(other, "POST", "/api/projects", `{"id":"p2","name":"A different project","createOnly":true}`); code != http.StatusOK {
+			t.Fatalf("create-only should create a free ID: %d", code)
+		}
+	})
+
 	issue := fmt.Sprintf(`{"id":"i1","projectId":"p1","title":"Fix login","assigneeUserId":%d}`, ownerUser.ID)
 	if code := call(other, "POST", "/api/issues", issue); code != 403 {
 		t.Fatalf("non-member create issue: %d", code)
