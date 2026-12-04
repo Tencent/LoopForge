@@ -411,8 +411,11 @@ function sopDisplayName(w){
   // This file is also loaded in isolation by the catalogue/description harness.
   return typeof sopSeedWorkflowDisplayName==='function'?sopSeedWorkflowDisplayName(w):(w?.name||'');
 }
-function sopCardAriaLabel(w,generic=false){
-  const prefix=generic?lfT('使用通用模板：','Use generic template: ','Sử dụng mẫu chung: '):lfT('打开流程设计器：','Open workflow designer: ','Mở trình thiết kế quy trình: ');
+function sopCardAriaLabel(w,generic=false,readOnly=false){
+  const prefix=generic&&readOnly
+    ?lfT('查看通用模板：','View built-in template: ','Xem mẫu chung: ')
+    :generic?lfT('使用通用模板：','Use generic template: ','Sử dụng mẫu chung: ')
+    :lfT('打开流程设计器：','Open workflow designer: ','Mở trình thiết kế quy trình: ');
   return escapeHTML(prefix+sopDisplayName(w));
 }
 function projectSOPCard(w,m={},counts={active:0,waiting:0}){
@@ -432,7 +435,7 @@ function sharedSOPCard(w,m={},counts={active:0,waiting:0}){
   const provenance=[from,sharer,sharedAt].filter(Boolean).join(' · ');
   const updated=formatTimestamp(w.updatedAt);
   const meta=[maintainer,workflowVersionLabel(w),updated&&lfT(`更新于 ${updated}`,`Updated ${updated}`)].filter(Boolean).join(' · ');
-  return `<article class="sop-card" data-sop="${escapeHTML(w.id)}" tabindex="0" role="button" data-i18n-aria-skip aria-label="${sopCardAriaLabel(w)}">${sopRunCardBody(w,m,counts)}<div class="sop-share-provenance" data-i18n-data>${escapeHTML(provenance)}</div><div class="sop-card-foot"><span class="sop-card-meta" title="${escapeHTML(meta)}">${escapeHTML(meta)}</span>${sopCardPrimary('data-clone-workflow',w.id,'复制到本项目','copy')}</div></article>`;
+  return `<article class="sop-card" data-sop="${escapeHTML(w.id)}" tabindex="0" role="button" data-i18n-aria-skip aria-label="${sopCardAriaLabel(w)}">${sopRunCardBody(w,m,counts)}<div class="sop-share-provenance" data-i18n-data>${escapeHTML(provenance)}</div><div class="sop-card-foot"><span class="sop-card-meta" title="${escapeHTML(meta)}">${escapeHTML(meta)}</span>${issueProjectWritable(state.projectFilter)?sopCardPrimary('data-clone-workflow',w.id,'复制到本项目','copy'):''}</div></article>`;
 }
 function genericProjectCopy(w){return (state.data?.workflows||[]).find(x=>!catalogGeneric(x)&&x.status!=='archived'&&x.projectId===state.projectFilter&&(x.tags||[]).includes(`generic-source:${w.id}`))}
 function genericVersionComparison(w,copy=genericProjectCopy(w)){
@@ -454,16 +457,14 @@ function genericSOPCard(w,m={},counts={active:0,waiting:0}){
     :writable
       ?sopCardPrimary('data-adopt-generic',w.id,'复制到本项目','copy','复制后归本项目所有、可自由修改，不再跟随平台更新')
       :sopCardPrimary('data-view-generic',w.id,lfT('查看模板','View template','Xem mẫu'),'eye');
-  const label=writable
-    ?lfT(`使用通用模板：${sopDisplayName(w)}`,`Use generic template: ${sopDisplayName(w)}`,`Sử dụng mẫu chung: ${sopDisplayName(w)}`)
-    :lfT(`查看通用模板：${sopDisplayName(w)}`,`View generic template: ${sopDisplayName(w)}`,`Xem mẫu chung: ${sopDisplayName(w)}`);
+  const label=sopCardAriaLabel(w,true,!writable);
   const tags=(w.tags||[]).filter(t=>!t.startsWith('generic-source:')).join(' · ')||'通用模板';
   const versions=genericVersionComparison(w,copy);
   const maintainer=w.owner||lfT('平台维护','Platform maintained');
   const description=sopCatalogDescription(w);
   const purpose=description.trim().match(/^[^。！？\n]+[。！？]|^[^\n]+?[.!?](?=\s|$)/u)?.[0]||description;
   const kpis=m.totalRuns||counts.active||counts.waiting?sopRunKpis(w,m,counts):`<div class="sop-kpis"><span><b>${nodes.length}</b>节点</span><span><b>${agentCount}</b>角色节点</span><span><b>${gates}</b>人工门禁</span><span><b>v${w.version||1}</b>版本</span></div>`;
-  return `<article class="sop-card generic" data-generic-id="${escapeHTML(w.id)}" tabindex="0" role="button" data-i18n-aria-skip aria-label="${escapeHTML(label)}">${sopCardHead(sopStatusBadge(w),versions,'')}${sopCardTitle(w)}<p title="${escapeHTML(description)}" data-i18n-skip>${escapeHTML(purpose)}</p>${sopStepPreview(w)}${sopRunRequirementChips(w)}${genericRequirementChips(w)}${kpis}<div class="sop-card-foot"><span class="sop-card-meta" title="${escapeHTML(`${maintainer} · ${tags}`)}"><span class="sop-card-tag">${escapeHTML(maintainer)}</span>${escapeHTML(tags)}</span>${primary}${sopCardMoreButton(w)}</div></article>`;
+  return `<article class="sop-card generic" data-generic-id="${escapeHTML(w.id)}" tabindex="0" role="button" data-i18n-aria-skip aria-label="${label}">${sopCardHead(sopStatusBadge(w),versions,'')}${sopCardTitle(w)}<p title="${escapeHTML(description)}" data-i18n-skip>${escapeHTML(purpose)}</p>${sopStepPreview(w)}${sopRunRequirementChips(w)}${genericRequirementChips(w)}${kpis}<div class="sop-card-foot"><span class="sop-card-meta" title="${escapeHTML(`${maintainer} · ${tags}`)}"><span class="sop-card-tag">${escapeHTML(maintainer)}</span>${escapeHTML(tags)}</span>${primary}${sopCardMoreButton(w)}</div></article>`;
 }
 function sopCatalogCard(w,metrics,live){
   const m=metrics.get(w.id)||{},counts=sopRunCounts(live.filter(r=>r.workflowId===w.id));
@@ -793,7 +794,7 @@ async function adoptGenericTemplate(){
   const src=(state.data?.workflows||[]).find(w=>w.id===state.genericTemplateId&&catalogGeneric(w));
   if(!src)return toast('通用模板不存在或已下架');
   if(!state.projectFilter)return toast('请先在顶部选择一个项目');
-  if(!issueProjectWritable(state.projectFilter))return toast(lfT('此项目仅可查看','Read-only access to this project','Dự án này chỉ có quyền xem'));
+  if(!issueProjectWritable(state.projectFilter))return toast(lfT('此项目仅可查看','Read-only access to this project','Bạn chỉ có quyền xem dự án này'));
   const button=$('#confirmGenericTemplate');button.disabled=true;button.textContent='复制中…';
   try{
     const copied=await api(`/api/workflows/${encodeURIComponent(src.id)}/clone`,{method:'POST',body:JSON.stringify({id:uid('sop'),name:src.name.replace(/^通用/,''),owner:src.owner||'',projectId:state.projectFilter})});

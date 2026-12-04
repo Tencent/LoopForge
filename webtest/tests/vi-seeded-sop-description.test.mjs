@@ -17,8 +17,7 @@ function render(workflow,lang){
     result:'',
     state:{projectFilter:'project-1',data:{workflows:[]}},
     catalogGeneric:w=>!!w?.generic,
-    // The real app includes issue-model.js; this scoped rendering test uses an authorized project.
-    issueProjectWritable:()=>true,
+    issueProjectWritable:()=>true, // Trusted editor fixture; viewer permissions are tested separately.
     lfT:(zh,en,vi)=>lang==='vi'?vi:lang==='en'?en:zh,
     escapeHTML,
     sopCardHead:()=>'',sopStatusBadge:()=>'',sopBadge:()=>'',sopCardTitle:()=>'',sopStepPreview:()=>'',sopRunRequirementChips:()=>'',

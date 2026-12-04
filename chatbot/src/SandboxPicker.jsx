@@ -38,7 +38,7 @@ export function conversationSandboxOptions(sandboxes, project, selected = "") {
     .filter((s) => s.projectId === project?.id || s.shared)
     .sort((a, b) => SANDBOX_KINDS.indexOf(sandboxKind(a)) - SANDBOX_KINDS.indexOf(sandboxKind(b)));
   const options = [
-    { value: "", label: chatT("由 Agent 选择", "Để tác tử chọn") },
+    { value: "", label: chatT("由 Agent 选择", "Để tác tử chọn", "Let Agent choose") },
     ...available.map((s) => ({
       value: s.id,
       label: platformSandboxName(s),
@@ -49,7 +49,7 @@ export function conversationSandboxOptions(sandboxes, project, selected = "") {
   if (selected && !available.some((s) => s.id === selected)) {
     options.push({
       value: selected,
-      label: chatT(`环境已不可用 · ${selected}`, `Môi trường không còn khả dụng · ${selected}`),
+      label: chatT(`环境已不可用 · ${selected}`, `Môi trường không còn khả dụng · ${selected}`, `Environment unavailable · ${selected}`),
       disabled: true,
     });
   }
@@ -72,13 +72,13 @@ export default function SandboxPicker({ chat, onCreate }) {
     return (
       <span
         className="sandbox-context sandbox-fixed"
-        title={chatT("任务会话使用任务的运行环境。", "Cuộc trò chuyện tác vụ dùng môi trường thực thi của tác vụ.")}
+        title={chatT("任务会话使用任务的运行环境。", "Cuộc trò chuyện tác vụ dùng môi trường thực thi của tác vụ.", "Task conversations use the task execution environment.")}
       >
         <HarnessIcon name="lock" size={12} interactive={false} />
         <span data-i18n-skip={chat.workspaceSandbox?.name ? "" : undefined}>
           {chat.workspaceSandbox?.name
             ? platformSandboxName(chat.workspaceSandbox)
-            : chatT("任务运行环境", "Môi trường thực thi tác vụ")}
+            : chatT("任务运行环境", "Môi trường thực thi tác vụ", "Task execution environment")}
         </span>
       </span>
     );
@@ -107,7 +107,7 @@ export default function SandboxPicker({ chat, onCreate }) {
         ref={trigger}
         type="button"
         className="context-pill sandbox-picker"
-        aria-label={chatT(`运行环境：${label}`, `Môi trường thực thi: ${label}`)}
+        aria-label={chatT(`运行环境：${label}`, `Môi trường thực thi: ${label}`, `Execution environment: ${label}`)}
         aria-haspopup="listbox"
         aria-expanded={open}
         disabled={disabled}
@@ -119,7 +119,7 @@ export default function SandboxPicker({ chat, onCreate }) {
       </button>
       <SelectMenu
         open={open}
-        label={chatT("沙箱", "Sandbox")}
+        label={chatT("沙箱", "Sandbox", "Sandbox")}
         value={chat.sandboxProfileId || ""}
         options={menuOptions}
         onSelect={(id) => void chat.selectSandbox(id)}
@@ -131,7 +131,7 @@ export default function SandboxPicker({ chat, onCreate }) {
             ? [
                 {
                   id: "new-sandbox",
-                  label: chatT("新增沙箱", "Thêm sandbox"),
+                  label: chatT("新增沙箱", "Thêm sandbox", "Add sandbox"),
                   icon: "plus",
                   onSelect: onCreate,
                 },

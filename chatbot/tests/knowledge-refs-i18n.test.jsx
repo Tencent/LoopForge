@@ -105,4 +105,27 @@ describe('knowledge connector dialog in embedded chat iframe', () => {
     expect(dialog.querySelector('.kr-status').textContent).toContain('Nguồn tri thức đã hết hiệu lực hoặc chưa được cấp quyền: repo-x');
     expect(dialog.querySelector('.kr-status').textContent).not.toMatch(/[\u3400-\u9fff]/);
   });
+  it('preserves dictionary-key connector names and source IDs under the real platform translation observer', async () => {
+    fetch.mockImplementation(async url => {
+      if (String(url).includes('/sources')) return {ok:true,json:async()=>[{id:'规则',name:'规则'},{id:'custom',name:'[规则] ABC'}]};
+      return {ok:true,json:async()=>[{id:'技能',name:'规则',scoped:true}]};
+    });
+    const dialog = await open([{connectorId:'技能',mode:'allowlist',sources:['规则']}]);
+    await vi.waitFor(() => expect(dialog.querySelector('.kr-source-name')?.textContent).toBe('规则'));
+
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    window.eval(fs.readFileSync(path.resolve(process.cwd(), '../web/i18n-vi.js'), 'utf8'));
+    window.eval(fs.readFileSync(path.resolve(process.cwd(), '../web/i18n.js'), 'utf8'));
+    await vi.waitFor(() => expect(typeof window.lfTranslate).toBe('function'));
+    await new Promise(resolve => setTimeout(resolve, 10));
+
+    expect(dialog.querySelector('.kr-service-title').textContent).toBe('规则');
+    expect(dialog.querySelector('.kr-service-id').textContent).toBe('技能');
+    expect(dialog.querySelector('.kr-source-name').textContent).toBe('规则');
+    expect(dialog.querySelector('.kr-source-meta').textContent).toBe('规则');
+    expect(dialog.querySelectorAll('.kr-source-meta')[1].textContent).toBe('Không gian: 规则');
+    expect(dialog.querySelector('.kr-advanced input').value).toBe('规则');
+    expect(dialog.querySelector('.kr-advanced input').getAttribute('aria-label')).toContain('规则');
+  });
 });

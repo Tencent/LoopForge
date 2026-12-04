@@ -119,8 +119,8 @@ function flowReadOnly(wf=state.workflow){
 function flowReadOnlyReason(wf=state.workflow){
   if(!wf)return lfT('先选择或新建一条 LOOP','Select or create a LOOP first','Chọn hoặc tạo một LOOP trước');
   if(wf.status==='archived')return lfT('请从已归档列表恢复此 LOOP','Restore this LOOP from the Archived list','Khôi phục LOOP này từ danh sách đã lưu trữ');
-  if(catalogGeneric(wf))return lfT('通用模板为只读，请先「复制到本项目」再修改','Copy this built-in template to your project to edit it','Mẫu dùng chung chỉ có quyền đọc. Hãy sao chép vào dự án của bạn để chỉnh sửa');
-  if(catalogForeign(wf.projectId))return lfT('这是其他项目的共享 LOOP，请先复制到本项目再改','Copy this shared LOOP to your project to edit it','Đây là LOOP được chia sẻ từ dự án khác. Hãy sao chép vào dự án của bạn để chỉnh sửa');
+  if(catalogGeneric(wf))return lfT('通用模板为只读，请先「复制到本项目」再修改','Copy this built-in template to your project to edit it','Mẫu LOOP chung chỉ có quyền đọc; hãy sao chép vào dự án để chỉnh sửa');
+  if(catalogForeign(wf.projectId))return lfT('这是其他项目的共享 LOOP，请先复制到本项目再改','Copy this shared LOOP to your project to edit it','Đây là LOOP được chia sẻ từ dự án khác; hãy sao chép vào dự án của bạn để chỉnh sửa');
   return lfT('此项目仅可查看','Read-only access to this project','Bạn chỉ có quyền xem dự án này');
 }
 function flowStatusPill(wf){

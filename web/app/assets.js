@@ -716,11 +716,11 @@ async function uploadSkillFiles(input){
   const finishOk=data=>{
     const i=(state.data.skills||[]).findIndex(x=>x.id===id);
     if(i>=0)state.data.skills[i]=data;else state.data.skills.push(data);
+    // Success summarizes the files persisted by the server, not the uploaded ZIP.
     const refs=data.fileRefs||[];
-    const count=refs.length;
     const savedBytes=fmtBytes(refs.reduce((sum,file)=>sum+(file.size||0),0));
-    // The upload may contain a single ZIP, but report only persisted fileRefs.
-    const summary=lfT(`已替换为 ${skillFileSummaryText(data)}`,`Replaced with ${count} ${count===1?'file':'files'} · ${savedBytes}`,`Đã thay thế bằng ${count} tệp · ${savedBytes}`);
+    const count=refs.length;
+    const summary=lfT(`已替换为 ${count} 个文件 · ${savedBytes}`,`Replaced with ${count} ${count===1?'file':'files'} · ${savedBytes}`,`Đã thay thế bằng ${count} tệp · ${savedBytes}`);
     setSkillUploadStatus(`<div class="skill-upload-ok" data-i18n-skip>✓ ${escapeHTML(summary)}（${new Date().toLocaleTimeString()}）</div>`);
     renderAssets();renderProperties();
     toast(summary,'ok');
