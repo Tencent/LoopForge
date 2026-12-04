@@ -170,6 +170,13 @@
   const nword = (n, one, many) => `${n} ${n === '1' ? one : many}`;
   const spoke = (n, partial) => `${nword(n, 'person', 'people')} spoke${partial ? ', some earlier speakers were not recorded' : ''}`;
   const wrapped = [
+    [/^通知 (\d+)$/, (_, n) => `Notification ${n}`],
+    [/^(.+?) · 未绑定聊天(（停用）)?$/, (_, name, off) => `${name} · No chat linked${off ? ' (disabled)' : ''}`],
+    [/^(.+?) · 群聊：(.+?)(（停用）)?$/, (_, name, target, off) => `${name} · Group: ${target}${off ? ' (disabled)' : ''}`],
+    [/^(.+?) · 单聊：(.+?)(（停用）)?$/, (_, name, target, off) => `${name} · Direct: ${target}${off ? ' (disabled)' : ''}`],
+    [/^项目默认 LOOP（(.+)）$/, (_, name) => `Project default LOOP (${name === '按来源默认' ? 'Source default' : name})`],
+    [/^项目默认仓库（(.+)）$/, (_, name) => `Project default repository (${name})`],
+    [/^试发成功，已保存接收人 (.+)$/, (_, name) => `Trial message sent. Saved recipient ${name}`],
     // First, so a cause ending in 不存在 etc. is not taken for a reference by the rules below.
     [new RegExp(`共享任务引用资产不可用：共享 ${REF} 失败：(.+?)(?=\\s*$)`), (_, ref, cause) => `${SHARED_REF}failed to share ${ref}: ${shareCause(cause)}`],
     [new RegExp(`共享任务引用资产不可用：${REF} 不存在或尚未共享(?=\\s*$)`), (_, ref) => `${SHARED_REF}${ref} doesn't exist or isn't shared yet`],
