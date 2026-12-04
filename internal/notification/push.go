@@ -197,11 +197,7 @@ func (s *Service) processPush(ctx context.Context, item *domain.NotificationDeli
 // origin needs the confirmed enterprise.
 func (s *Service) checkDeliveryTarget(bot domain.NotificationBot, item domain.NotificationDelivery) (domain.BotUserBinding, error) {
 	if item.Origin != domain.NotificationOriginChat {
-		binding, err := s.checkPushTarget(bot, item.TargetID, true)
-		if err == nil && item.Origin == domain.NotificationOriginApproval && binding.UserID != item.OriginUserID {
-			return binding, ErrPushTargetUnverified
-		}
-		return binding, err
+		return s.checkPushTarget(bot, item.TargetID, true)
 	}
 	if item.TargetType == "group" {
 		if bot.TenantState != domain.BotTenantLocked {

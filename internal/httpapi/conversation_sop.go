@@ -43,18 +43,19 @@ func requestConversation(d *deps, r *http.Request, userID int64, projectID strin
 	return session, true
 }
 
-func dispatchConversation(d *deps, r *http.Request, userID int64, projectID string) (*domain.AssistantRunOrigin, string) {
+func dispatchConversationWorkspace(d *deps, r *http.Request, userID int64, projectID string) string {
+	if projectID == "" {
+		return ""
+	}
 	session, ok := requestConversation(d, r, userID, projectID)
-	if !ok || session.Archived {
-		return nil, ""
+	if !ok || session.WorkspaceRunID == "" || session.Archived {
+		return ""
 	}
-	origin := &domain.AssistantRunOrigin{SessionID: session.ID, OwnerID: session.UserID}
-	if projectID != "" && session.WorkspaceRunID != "" {
-		if run, ok := d.repo.RunState(session.WorkspaceRunID); ok && run.IsWorkspace() && conversationMayBind(session, run, projectID) {
-			return origin, run.ID
-		}
+	run, ok := d.repo.RunState(session.WorkspaceRunID)
+	if !ok || !run.IsWorkspace() || !conversationMayBind(session, run, projectID) {
+		return ""
 	}
-	return origin, ""
+	return run.ID
 }
 
 // linkDispatchingConversation links the conversation an issue was dispatched

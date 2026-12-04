@@ -16,7 +16,6 @@ import (
 	"syscall"
 	"time"
 
-	"agentflow/internal/artifactstore"
 	"agentflow/internal/config"
 	"agentflow/internal/credcrypt"
 	"agentflow/internal/engine"
@@ -28,6 +27,7 @@ import (
 	"agentflow/internal/runtime"
 	"agentflow/internal/tracker"
 	"github.com/gin-gonic/gin"
+	"github.com/go-sql-driver/mysql"
 )
 
 // loadDotEnv loads KEY=VALUE pairs from the first .env file found. Search
@@ -139,7 +139,11 @@ func main() {
 	if err := runtime.SetRepositoryCacheRoot(root); err != nil {
 		log.Printf("repository cache disabled: %v", err)
 	}
-	s, err := repo.Open(strings.TrimSpace(*mysqlDSN))
+	dsn := strings.TrimSpace(*mysqlDSN)
+	if dsn == "" {
+		dsn = strings.TrimSpace(os.Getenv("AGENTFLOW_MYSQL_DSN"))
+	}
+	s, err := repo.Open(dsn)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -154,22 +158,19 @@ func main() {
 		}
 		return
 	}
-	storageCtx, cancelStorage := context.WithTimeout(context.Background(), 10*time.Second)
-	artifactObjects, err := artifactstore.S3FromEnv(storageCtx)
-	cancelStorage()
-	if err != nil {
-		log.Fatal(err)
-	}
-	if artifactObjects != nil {
-		s.SetArtifactObjectStore(artifactObjects)
-	}
 	if keyring == nil {
 		log.Printf("%s is not set: stored plaintext Bot secrets stay readable, saving a new secret returns credential_key_missing", credcrypt.EnvKeys)
 	} else {
 		log.Printf("bot credential keyring current_kid=%s", keyring.CurrentKID())
 	}
 	log.Printf("storage driver=%v database=%v role=%s", s.StorageInfo()["driver"], s.StorageInfo()["database"], role)
-	e := engine.New(s, runtime.NewManagerWithLimit(root, *workerConcurrency))
+	database, err := mysql.ParseDSN(dsn)
+	if err != nil {
+		log.Fatal(err)
+	}
+	sandboxes := runtime.NewManagerWithLimit(root, *workerConcurrency)
+	sandboxes.ConfigureDockerImageCache(database.Net + "\x00" + database.Addr + "\x00" + database.DBName)
+	e := engine.New(s, sandboxes)
 	host, _ := os.Hostname()
 	instanceID := strings.TrimSpace(os.Getenv("AGENTFLOW_INSTANCE_ID"))
 	if instanceID == "" {
