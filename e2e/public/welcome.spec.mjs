@@ -131,7 +131,7 @@ test('the home composer asks a real model with one click',async({page})=>{
     await loopStarter(frame).click();
     await input.press('End');await input.pressSequentially('只介绍，不要创建或修改任何数据。');
     await frame.locator('.send-button').click();
-    await expect(frame.locator('.message.user').last()).toContainText(/LOOP|交付流程/);
+    await expect(frame.locator('.message.user .user-bubble').last()).toHaveText(/^(?:结合当前项目|Dựa trên dự án hiện tại)/);
     const reply=frame.locator('.message.assistant').last();
     await expect.poll(async()=>(await reply.innerText()).length,{timeout:240_000}).toBeGreaterThan(30);
     await expect.poll(sessionId).not.toBe('');

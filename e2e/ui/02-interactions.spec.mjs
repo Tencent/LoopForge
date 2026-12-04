@@ -7,6 +7,8 @@ import { cfg } from '../lib/env.mjs';
 import { createWorkflow, createAgent, script, approval, agentNode, startRun, trackRun } from '../lib/fixtures.mjs';
 
 test.afterAll(cleanup);
+// This legacy journey checks Chinese UI; the product default remains Vietnamese.
+test.beforeEach(async ({ page }) => page.addInitScript(() => { if (location.protocol !== 'about:') localStorage.setItem('loopforge.lang', 'zh'); }));
 
 test('requirement composer: create, find and dispatch a requirement from its drawer', async ({ page }) => {
   const errors = watchErrors(page);
