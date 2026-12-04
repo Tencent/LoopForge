@@ -1236,7 +1236,8 @@ function agentBindCard(n){
   const available=workflowAgents(),owned=available.filter(x=>!generic&&x.projectId===projectId),shared=available.filter(x=>!generic&&x.projectId!==projectId);
   // Same-named roles from different LOOPs read alike in a <select>; name the owner when names collide.
   const colliding=agentsNeedingOwnerLabel(available),referenced=agentReferenceWorkflows();
-  const ownerSuffix=x=>colliding.has(normalizeRoleName(x.name))?` · ${agentOwnerLabel(x,referenced)}`:'';
+  const usage=agentWorkflowUsage(generic?[state.workflow]:(state.data.workflows||[]).filter(w=>!catalogGeneric(w)));
+  const ownerSuffix=x=>usage.has(x.id)?" · "+[...usage.get(x.id).names].join("、"):colliding.has(normalizeRoleName(x.name))?` · ${agentOwnerLabel(x,referenced)}`:'';
   const options=items=>items.map(x=>{const owner=projects.find(p=>p.id===x.projectId)?.name||x.projectId;return `<option value="${escapeHTML(x.id)}" ${x.id===n.agentId?'selected':''}>${escapeHTML(x.name)}${escapeHTML(ownerSuffix(x))}${!generic&&x.projectId!==projectId?` · 来自 ${escapeHTML(owner)}`:''}</option>`}).join('');
   const grouped=generic
     ?(available.length?`<optgroup label="通用模板角色 · ${available.length} 个">${options(available)}</optgroup>`:'')
