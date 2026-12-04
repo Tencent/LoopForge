@@ -12,6 +12,35 @@ import (
 	"time"
 )
 
+func TestUpdateUserCredentialsRejectsIncompleteClaudeMarkerAndPreservesBareLegacyKey(t *testing.T) {
+	store, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.PutUser(domain.User{LoginName: "claude-marker-owner"}); err != nil {
+		t.Fatal(err)
+	}
+	owner, ok := store.UserByLoginName("claude-marker-owner")
+	if !ok {
+		t.Fatal("missing test owner")
+	}
+	customURL := "https://gateway.example/v1"
+	if updated, err := store.UpdateUserCredentials(owner.ID, UserCredentialUpdate{ClaudeCodeAPIKey: "ApiKey ", ClaudeCodeBaseURL: &customURL}); err == nil {
+		t.Fatalf("incomplete marker accepted, saved=%q", updated.ClaudeCodeAPIKey)
+	}
+	if saved, _ := store.User(owner.ID); saved.ClaudeCodeAPIKey != "" {
+		t.Fatal("rejected marker persisted a credential")
+	}
+	updated, err := store.UpdateUserCredentials(owner.ID, UserCredentialUpdate{ClaudeCodeAPIKey: "ApiKey", ClaudeCodeBaseURL: &customURL})
+	if err != nil || updated.ClaudeCodeAPIKey != "ApiKey" {
+		t.Fatalf("literal legacy token rejected: stored=%q err=%v", updated.ClaudeCodeAPIKey, err)
+	}
+	if public := domain.PublicUser(updated); public.ClaudeCodeAuthMode != domain.ClaudeCodeAuthBearer || !public.ClaudeCodeAPIKeyConfigured || public.ClaudeCodeAPIKey != "" {
+		t.Fatal("custom gateway must expose legacy bearer mode without leaking secret")
+	}
+}
+
 func TestAssistantDefaultsFollowCredentialChanges(t *testing.T) {
 	store, err := OpenTest()
 	if err != nil {

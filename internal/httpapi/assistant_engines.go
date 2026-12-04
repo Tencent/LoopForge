@@ -605,7 +605,7 @@ func cursorCatalogEqual(a, b []domain.CLIModel) bool {
 func discoverAssistantEngineModels(ctx context.Context, engine string, anthropic bool, apiKey, baseURL string) ([]assistantDiscoveredModel, error) {
 	var authMode string
 	if engine == assistantEngineClaude {
-		apiKey, authMode = domain.ResolveClaudeCodeCredential(apiKey, baseURL)
+		apiKey, authMode = domain.SplitClaudeCodeCredentialForEndpoint(apiKey, baseURL)
 		if authMode == domain.ClaudeCodeAuthBearer && apiKey == "" {
 			return nil, domain.ErrInvalidClaudeCodeBearerCredential
 		}

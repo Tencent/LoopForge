@@ -1,5 +1,5 @@
 function revisionVI(){return typeof window!=='undefined'&&window.lfLang?.()==='vi'}
-function revisionCopy(zh,vi){return revisionVI()?vi:zh}
+function revisionCopy(zh,vi,en){return revisionVI()?vi:(window.lfLang?.()==='en'?(en||window.lfTranslate?.(zh)||zh):zh)}
 async function importMcpJsonFile(e){
   const file=e.target.files&&e.target.files[0];if(e.target)e.target.value='';
   if(!file)return;
@@ -7,7 +7,7 @@ async function importMcpJsonFile(e){
     const data=JSON.parse(await file.text());
     const res=await api('/api/mcp-servers/import',{method:'POST',body:JSON.stringify(data)});
     (res.servers||[]).forEach(v=>{const i=(state.data.mcpServers||[]).findIndex(x=>x.id===v.id);if(i>=0)state.data.mcpServers[i]=v;else state.data.mcpServers.push(v)});
-    state.assetType='mcpServers';state.selectedAsset=res.servers?.[0]?.id||state.selectedAsset;renderAssets();toast(revisionCopy(`已导入 ${res.imported} 个 MCP`,`Đã nhập ${res.imported} MCP`),'info',2600,revisionVI());
+    state.assetType='mcpServers';state.selectedAsset=res.servers?.[0]?.id||state.selectedAsset;renderAssets();toast(revisionCopy(`已导入 ${res.imported} 个 MCP`,`Đã nhập ${res.imported} MCP`,`Imported ${res.imported} MCP servers`),'info',2600,revisionVI());
   }catch(err){toast(err.message||'JSON 无效')}
 }
 function closeRevisionHistory(){$('#revisionModal')?.classList.remove('open');state.revisionSelected=null}

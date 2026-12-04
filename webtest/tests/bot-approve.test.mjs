@@ -156,7 +156,37 @@ test('Vietnamese approval page localizes fixed operation labels while preserving
   assert.equal(p.$('.sop strong').textContent,'原运行');
   assert.equal(p.$('.sop select option:nth-child(2)').textContent,'回放');
   assert.match(p.$('.sop select option').textContent,/LOOP mặc định của dự án \(渠道\)/);
-  assert.match(p.text(),/Lưu yêu cầu: 登录优化/);
+  assert.match(p.text(),/Lưu yêu cầu: 登录优化/, 'translate the fixed platform verb, not the user title');
+  assert.doesNotMatch(p.text(),/保存需求：登录优化/, 'fixed Chinese verb must not leak into VI');
   assert.equal(p.calls.some(c=>c.method==='POST'),false);
+  p.dom.window.close();
+});
+
+test('Vietnamese approval page localizes fixed action verbs while preserving user-owned names and operation suffix', async () => {
+  const draft = {...pending, botName:'渠道',projectName:'查看完整提案',newIssues:[{index:0,title:'原运行',workflowId:'',defaultWorkflowName:'渠道'}],workflows:[{id:'wf',name:'回放'}]};
+  const p = page({'GET /api/auth/current':[200,{user:{id:43}}],['GET /api/bot-drafts/'+id]:[200,draft]}, '#draft='+id, 'vi');
+  await settle();
+  assert.equal(p.dom.window.document.documentElement.lang,'vi-VN');
+  assert.equal(p.$('#confirm').textContent,'Xác nhận thực thi');
+  assert.match(p.text(),/Chờ xác nhận/);
+  assert.equal(p.$('dd').textContent,'渠道');
+  assert.equal(p.$('.sop strong').textContent,'原运行');
+  assert.equal(p.$('.sop select option:nth-child(2)').textContent,'回放');
+  assert.match(p.$('.sop select option').textContent,/LOOP mặc định của dự án \(渠道\)/);
+  assert.match(p.text(),/Lưu yêu cầu: 登录优化/, 'translate the platform verb, not the submitted requirement title');
+  assert.doesNotMatch(p.text(),/保存需求：登录优化/, 'fixed Chinese operation label should not leak into Vietnamese UI');
+  assert.equal(p.calls.some(c=>c.method==='POST'),false);
+  p.dom.window.close();
+});
+
+test('Vietnamese Bot approval translates fixed completion wording but never rewrites repository notes inside a requirement title', async () => {
+  const title='分支（仓库：旧仓库）（仓库：新仓库）';
+  const draft={...pending,status:'executed',operations:[`1. 保存需求：${title}`],results:[`已完成：保存需求：${title}`]};
+  const p=page({'GET /api/auth/current':[200,{user:{id:43}}],['GET /api/bot-drafts/'+id]:[200,draft]}, '#draft='+id, 'vi');
+  await settle();
+  const lists=p.dom.window.document.querySelectorAll('ol');
+  assert.equal(lists[0].textContent,`Lưu yêu cầu: ${title}`);
+  assert.equal(lists[1].textContent,`Đã hoàn tất: Lưu yêu cầu: ${title}`);
+  assert.match(lists[0].innerHTML,/data-i18n-skip/, 'user-supplied text is never sent through the locale dictionary');
   p.dom.window.close();
 });

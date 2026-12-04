@@ -470,6 +470,7 @@ func writeGitAskPass(workspace, path string) error {
 }
 
 // A container's executable is resolved in its own filesystem, not the host.
+// Native Cursor bindings must not point to the known Grok launcher alias.
 func rejectKnownCursorMismatch(sandbox Sandbox, provider string, argv []string) error {
 	if provider == AgentCLICursor && len(argv) > 0 && sandboxDriver(sandbox) != "docker" && KnownCursorBinaryMismatch(argv[0]) {
 		return fmt.Errorf("Cursor CLI: cursor-agent resolves to Grok; configure the official Cursor executable")

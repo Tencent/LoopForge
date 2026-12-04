@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -65,28 +66,29 @@ const (
 var (
 	ErrInvalidClaudeCodeAuthMode         = errors.New("请选择有效的 Claude Code 认证方式")
 	ErrInvalidClaudeCodeBearerCredential = errors.New("请填写有效的 Claude Code Bearer Token")
-	ErrInvalidClaudeCodeAPIKeyCredential = errors.New("请填写有效的 Claude Code API Key")
 	ErrClaudeCodeCredentialRequired      = errors.New("请先填写 Claude Code API Key 或 Bearer Token")
 )
 
 // SplitClaudeCodeCredential interprets an explicit Bearer prefix on a saved
 // Claude Code credential. A malformed Bearer value has no usable secret.
 func SplitClaudeCodeCredential(value string) (secret, mode string) {
-	// An incomplete internal marker must not fall back to a legacy token.
-	// The literal token "ApiKey" without a separator remains valid legacy data.
+	// A bare literal "ApiKey" can be legacy credential data. Trailing
+	// whitespace distinguishes an incomplete internal marker from that token.
 	if strings.TrimRight(value, " \t\r\n") != value && strings.EqualFold(strings.TrimSpace(value), "ApiKey") {
 		return "", ClaudeCodeAuthAPIKey
 	}
 	value = strings.TrimSpace(value)
 	scheme, token, hasSeparator := strings.Cut(value, " ")
-	if !strings.EqualFold(scheme, "Bearer") {
-		if strings.EqualFold(scheme, "ApiKey") && hasSeparator {
-			token = strings.TrimSpace(token)
-			if token == "" || strings.ContainsAny(token, " \t\r\n\x00") {
-				return "", ClaudeCodeAuthAPIKey
-			}
-			return token, ClaudeCodeAuthAPIKey
+	// Explicit ApiKey is an internal persisted marker for newly
+	// selected API-key auth on a custom gateway. Existing unprefixed custom
+	// gateway credentials predate this setting and must keep Bearer behavior.
+	if hasSeparator && strings.EqualFold(scheme, "ApiKey") {
+		if token == "" || strings.ContainsAny(token, " \t\r\n\x00") {
+			return "", ClaudeCodeAuthAPIKey
 		}
+		return token, ClaudeCodeAuthAPIKey
+	}
+	if !strings.EqualFold(scheme, "Bearer") {
 		return value, ClaudeCodeAuthAPIKey
 	}
 	token = strings.TrimSpace(token)
@@ -96,35 +98,12 @@ func SplitClaudeCodeCredential(value string) (secret, mode string) {
 	return token, ClaudeCodeAuthBearer
 }
 
-// ResolveClaudeCodeCredential preserves the fork's legacy behavior: raw
-// credentials target the official API via x-api-key, but custom gateways via
-// Bearer. Explicit Bearer/ApiKey prefixes override that inferred default.
-func ResolveClaudeCodeCredential(value, baseURL string) (secret, mode string) {
-	secret, mode = SplitClaudeCodeCredential(value)
-	if mode == ClaudeCodeAuthAPIKey && secret == strings.TrimSpace(value) && !claudeCodeOfficialEndpoint(baseURL) {
-		mode = ClaudeCodeAuthBearer
-	}
-	return secret, mode
-}
-
-func claudeCodeOfficialEndpoint(baseURL string) bool {
-	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	baseURL = strings.TrimSuffix(baseURL, "/v1")
-	return baseURL == "" || strings.EqualFold(baseURL, "https://api.anthropic.com")
-}
-
 // NormalizeClaudeCodeCredential applies the selected scheme using the existing
-// storage format. An empty mode preserves legacy credentials byte for byte.
-func NormalizeClaudeCodeCredential(value, mode, baseURL string) (string, error) {
+// storage format. An empty mode keeps the legacy prefix-based behavior.
+func NormalizeClaudeCodeCredential(value, mode string) (string, error) {
 	secret, currentMode := SplitClaudeCodeCredential(value)
 	if currentMode == ClaudeCodeAuthBearer && secret == "" {
 		return "", ErrInvalidClaudeCodeBearerCredential
-	}
-	if currentMode == ClaudeCodeAuthAPIKey && secret == "" {
-		scheme, _, _ := strings.Cut(strings.TrimSpace(value), " ")
-		if strings.EqualFold(scheme, "ApiKey") {
-			return "", ErrInvalidClaudeCodeAPIKeyCredential
-		}
 	}
 	switch mode {
 	case "":
@@ -145,13 +124,69 @@ func NormalizeClaudeCodeCredential(value, mode, baseURL string) (string, error) 
 	if strings.EqualFold(secret, "Bearer") {
 		return "", ErrInvalidClaudeCodeBearerCredential
 	}
-	if !claudeCodeOfficialEndpoint(baseURL) {
-		if strings.ContainsAny(secret, " \t\r\n\x00") {
-			return "", ErrInvalidClaudeCodeAPIKeyCredential
-		}
-		return "ApiKey " + secret, nil
-	}
 	return secret, nil
+}
+
+// ClaudeCodeOfficialEndpoint recognizes canonical Anthropic roots, optional
+// /v1, and HTTPS default port 443. Host lookalikes, userinfo, queries, and
+// custom paths are never classified as official.
+func ClaudeCodeOfficialEndpoint(baseURL string) bool {
+	baseURL = strings.TrimSpace(baseURL)
+	if baseURL == "" {
+		return true
+	}
+	endpoint, err := url.Parse(baseURL)
+	if err != nil || endpoint.User != nil || endpoint.Opaque != "" ||
+		endpoint.ForceQuery || endpoint.RawQuery != "" ||
+		endpoint.Fragment != "" || endpoint.RawFragment != "" {
+		return false
+	}
+	if !strings.EqualFold(endpoint.Scheme, "https") ||
+		!strings.EqualFold(endpoint.Hostname(), "api.anthropic.com") {
+		return false
+	}
+	if port := endpoint.Port(); port != "" && port != "443" {
+		return false
+	}
+	path := strings.TrimRight(endpoint.EscapedPath(), "/")
+	return path == "" || path == "/v1"
+}
+
+// SplitClaudeCodeCredentialForEndpoint keeps pre-upgrade unprefixed custom
+// gateway tokens as bearer while honoring explicit scheme markers. This is
+// an interpretation only: it never rewrites or exposes a persisted credential.
+func SplitClaudeCodeCredentialForEndpoint(value, baseURL string) (secret, mode string) {
+	secret, mode = SplitClaudeCodeCredential(value)
+	if secret == "" || mode == ClaudeCodeAuthBearer || ClaudeCodeOfficialEndpoint(baseURL) {
+		return secret, mode
+	}
+	scheme, _, hasSpace := strings.Cut(strings.TrimSpace(value), " ")
+	if hasSpace && strings.EqualFold(scheme, "ApiKey") {
+		return secret, ClaudeCodeAuthAPIKey
+	}
+	return secret, ClaudeCodeAuthBearer
+}
+
+// NormalizeClaudeCodeCredentialForEndpoint persists an explicit custom
+// API-key selection with a reversible marker. Bare custom tokens from older
+// versions remain distinguishable as legacy bearer, without a DB migration.
+func NormalizeClaudeCodeCredentialForEndpoint(value, mode, baseURL string) (string, error) {
+	scheme, _, _ := strings.Cut(strings.TrimSpace(value), " ")
+	if strings.EqualFold(scheme, "ApiKey") {
+		secret, _ := SplitClaudeCodeCredential(value)
+		if secret == "" {
+			return "", ErrClaudeCodeCredentialRequired
+		}
+	}
+	normalized, err := NormalizeClaudeCodeCredential(value, mode)
+	if err != nil || mode != ClaudeCodeAuthAPIKey || ClaudeCodeOfficialEndpoint(baseURL) {
+		return normalized, err
+	}
+	secret, _ := SplitClaudeCodeCredential(normalized)
+	if secret == "" || strings.ContainsAny(secret, " \t\r\n\x00") {
+		return "", ErrClaudeCodeCredentialRequired
+	}
+	return "ApiKey " + secret, nil
 }
 
 // HasExecutorCredential reports whether the user has their own key for a CLI.
@@ -303,7 +338,7 @@ func PublicUser(u User) User {
 	u.ClaudeCodeAPIKeyConfigured = strings.TrimSpace(u.ClaudeCodeAPIKey) != ""
 	u.ClaudeCodeAuthMode = ""
 	if u.ClaudeCodeAPIKeyConfigured {
-		_, u.ClaudeCodeAuthMode = ResolveClaudeCodeCredential(u.ClaudeCodeAPIKey, u.ClaudeCodeBaseURL)
+		_, u.ClaudeCodeAuthMode = SplitClaudeCodeCredentialForEndpoint(u.ClaudeCodeAPIKey, u.ClaudeCodeBaseURL)
 	}
 	u.ClaudeCodeAPIKey = ""
 	u.GitTokenOAuth = strings.TrimSpace(u.GongfengRefreshToken) != ""

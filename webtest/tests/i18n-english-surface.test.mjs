@@ -202,7 +202,8 @@ test('generic one-word LOOP names remain raw in the actual run picker even when 
   await new Promise((resolve)=>setTimeout(resolve,20));
   assert.deepEqual([...select.options].map(o=>o.textContent),words);
   assert.ok([...select.options].every(o=>o.hasAttribute('data-i18n-skip')), 'every opaque LOOP name is protected from UI translation');
-  assert.equal(window.lfTranslate('分支'),'Branch','platform captions still translate independently');
+  assert.equal(window.lfTranslate('仓库分支'),'Repository branches','contextual platform captions still translate independently');
+  assert.equal(window.lfTranslate('分支'),'分支','generic names stay untouched even outside the picker');
   window.close();
 });
 
