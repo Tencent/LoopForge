@@ -22,6 +22,7 @@ export default forwardRef(function ReferenceInput(
     onError,
     editorRef,
     issueId,
+    issueUnavailable,
     canManageIssue,
     onManageIssue,
     textareaProps = {},
@@ -109,6 +110,7 @@ export default forwardRef(function ReferenceInput(
           )?.focus({ preventScroll: true })
         }
         issueId={issueId}
+        issueUnavailable={issueUnavailable}
         canManageIssue={canManageIssue}
         onManageIssue={onManageIssue}
       />

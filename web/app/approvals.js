@@ -133,7 +133,9 @@ function humanGateSectionsHTML(nr){
 }
 function clarificationEvidenceHTML(run,kind='approval'){
   const clarification=run?.executionContext?.clarificationInput;
-  const label={
+  const label=clarification?.status==='included'&&clarification.source==='conversation'
+    ?lfT('本次运行已携带对话中确认的澄清结论与答复','This run included the clarification agreed in the conversation')
+    :{
     included:lfT('本次运行已携带澄清结论','This run included the clarification summary'),
     not_ready:lfT('派发时澄清还未完成','Clarification was unfinished when dispatched'),
     missing:lfT('本次运行无可用的澄清结论','No clarification summary was available for this run')

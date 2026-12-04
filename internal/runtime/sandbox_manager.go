@@ -152,6 +152,25 @@ func (m *Manager) DiscardRunContainer(ctx context.Context, runID string) {
 	}
 }
 
+// DiscardIdleRunContainer holds the workspace flock through Docker teardown.
+// A worker may acquire the sandbox after RunsWithIdleDockerSandbox lists it.
+func (m *Manager) DiscardIdleRunContainer(ctx context.Context, runID string) bool {
+	id := safeID(runID)
+	if strings.TrimSpace(m.Root()) == "" || id == "" || ctx.Err() != nil {
+		return false
+	}
+	// Attempt the flock once and let the next sweep retry a busy workspace.
+	lockCtx, cancel := context.WithTimeout(ctx, 0)
+	defer cancel()
+	lock, err := m.acquireLock(lockCtx, id)
+	if err != nil {
+		return false
+	}
+	defer unlockFile(lock)
+	m.DiscardRunContainer(ctx, runID)
+	return true
+}
+
 // RunsWithIdleDockerSandbox narrows runIDs to those that still have a sandbox
 // container on this host and whose workspace no process currently holds open.
 func (m *Manager) RunsWithIdleDockerSandbox(ctx context.Context, runIDs []string) ([]string, error) {

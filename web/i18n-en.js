@@ -2385,5 +2385,14 @@ Object.assign(window.LF_I18N_EN,{
   "正在打包…": "Packaging…",
   "下载失败，请刷新页面后重试": "Download failed. Refresh the page and try again",
   "已开始下载静态文件": "Static file download started",
-  "设置后端地址失败": "Failed to set backend URL"
+  "设置后端地址失败": "Failed to set backend URL",
+  "关联需求不可用": "Linked requirement unavailable",
+  "原关联需求不可用，可以直接继续对话。": "The linked requirement is unavailable. You can keep chatting.",
+  "重新关联": "Link another requirement",
+  "主需求可选。关联后，对话会读取该需求的最新内容。": "Linking a requirement is optional. The conversation will use its latest details.",
+  "原关联需求已不可用。可解除关联，也可选择其他需求。": "The linked requirement is unavailable. Unlink it or choose another.",
+  "本条消息中的需求引用已不可用。移除引用后可继续发送，也可以选择其他需求。": "A requirement referenced in this message is unavailable. Remove the reference to send, or choose another requirement.",
+  "解除中…": "Unlinking…",
+  "回复生成中，完成后可调整": "Available once the reply finishes",
+  "原关联需求不可用，点击重新关联或解除关联": "Linked requirement unavailable. Click to link another or unlink"
 });
