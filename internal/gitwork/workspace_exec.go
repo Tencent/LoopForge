@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"agentflow/internal/procwatch"
@@ -50,8 +52,31 @@ func RunWorkspaceCommand(ctx context.Context, dir string, spec WorkspaceCommand)
 	if required, _ := ctx.Value(requireWorkspaceExecutorKey{}).(bool); required {
 		return "", errors.New("workspace Git executor is unavailable")
 	}
+	checkoutDir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	// Resolve symlinks before setting both cwd and ceiling; a symlinked
+	// checkout must not inherit Git metadata from its real host ancestors.
+	if resolved, resolveErr := filepath.EvalSymlinks(checkoutDir); resolveErr == nil {
+		checkoutDir = resolved
+	}
 	cmd := exec.CommandContext(ctx, "git", spec.Args...)
-	cmd.Dir, cmd.Stdin = dir, spec.Stdin
+	cmd.Dir, cmd.Stdin = checkoutDir, spec.Stdin
+	// A malformed or missing checkout may otherwise discover the host's
+	// enclosing .git directory. Never inherit an explicit repository or
+	// object-store override: these bypass Git's ancestor-search ceiling.
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		switch name {
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+			"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+			"GIT_NAMESPACE", "GIT_PREFIX", "GIT_CEILING_DIRECTORIES":
+			continue
+		}
+		cmd.Env = append(cmd.Env, entry)
+	}
+	cmd.Env = append(cmd.Env, "GIT_CEILING_DIRECTORIES="+filepath.Dir(checkoutDir))
 	output := cmd.CombinedOutput
 	if spec.StdoutOnly {
 		output = cmd.Output
