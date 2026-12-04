@@ -272,6 +272,57 @@ test('every Bot setup screen reads as English for WeCom, Feishu and DingTalk', a
   assert.deepEqual(JSON.parse(left), []);
 });
 
+test('the model picker keeps custom display names as entered', async (t) => {
+  // 需求名称 is a dictionary key: as a model name it must not read like the model named "Requirement name".
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const models = `[{id:'m-zh',name:'需求名称'},{id:'m-en',name:'Requirement name'}]`;
+  const markup = app.evaluate(`(() => {
+    const host = document.createElement('div');
+    host.innerHTML = '<div class="ai-model-toggle"><span class="ai-model-icon"></span><span data-model-label></span></div><div class="ai-model-menu"></div>';
+    document.body.append(host);
+    window.AgentFlowAssistantModels.renderOptions(host.querySelector('.ai-model-menu'), ${models}, 'm-zh', () => {});
+    window.AgentFlowAssistantModels.paintItem(host.querySelector('.ai-model-toggle'), ${models}[0]);
+    const select = document.createElement('select');
+    select.replaceChildren(...${models}.map((m) => { const o = new Option(m.name, m.id); o.dataset.i18nSkip = ''; return o; }));
+    host.append(select);
+    return host.innerHTML;
+  })()`);
+  const window = await englishWindow();
+  const host = window.document.createElement('div');
+  host.innerHTML = markup;
+  window.document.body.append(host);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual([...host.querySelectorAll('.ai-model-name')].map((n) => n.textContent), ['需求名称', 'Requirement name']);
+  assert.equal(host.querySelector('[data-model-label]').textContent, '需求名称');
+  assert.deepEqual([...host.querySelectorAll('option')].map((o) => [o.value, o.textContent]), [['m-zh', '需求名称'], ['m-en', 'Requirement name']]);
+  window.close();
+});
+
+test('the trial-send toast keeps the recipient name as saved', async (t) => {
+  // The saved name reaches the toast through lfT, so the DOM pass must not translate it again.
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const bot = { id: 'bot-1', projectId: 'project-1', ownerId: 'user-1', name: 'Ops Bot', botId: 'cli_x', channel: 'feishu',
+    enabled: true, secretConfigured: true, tenantState: 'locked',
+    target: { id: 't1', type: 'single', name: '测试通知 · st***-1', verifiedAt: '2026-12-01T00:00:00Z' } };
+  app.router.put(/\/api\/notification-bots\//, bot);
+  app.evaluate(`botUI.projectId=state.projectFilter;botUI.loading=false;botUI.items=[${JSON.stringify(bot)}];
+    botOpenEditor(botUI.items[0]);botUI.selected={...botUI.items[0],_targetChanged:true};botUI.step=3;renderBots()`);
+  await settle(2);
+  app.document.querySelector('#botSaveTarget').click();
+  await settle(6);
+  const markup = app.document.querySelector('#toastContainer').innerHTML;
+  assert.match(markup, /Trial message sent\. Saved recipient/);
+  const window = await englishWindow();
+  const host = window.document.createElement('div');
+  host.innerHTML = markup;
+  window.document.body.append(host);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(host.querySelector('.toast-item-msg').textContent, 'Trial message sent. Saved recipient 测试通知 · st***-1');
+  window.close();
+});
+
 test('a clarification answer is sent as the model wrote it in both languages', async (t) => {
   const app = await loadApp({ dispatchReady: false });
   t.after(app.close);

@@ -483,7 +483,7 @@ function bindBotEditor(host){
     saved=await put(action);
    }
    if(revision!==botUI.revision||projectId!==state.projectFilter){saved=null;return}
-   botSaveSelected(saved);toast(saved.target?(wecom?'接收会话已保存':lfT(`试发成功，已保存接收人 ${saved.target.name}`,`Trial message sent. Saved recipient ${saved.target.name}`)):(wecom?'已清除接收会话':'已清除接收人'),'ok');
+   botSaveSelected(saved);toast(saved.target?(wecom?'接收会话已保存':lfT(`试发成功，已保存接收人 ${saved.target.name}`,`Trial message sent. Saved recipient ${saved.target.name}`)):(wecom?'已清除接收会话':'已清除接收人'),'ok',2600,{data:!!saved.target&&!wecom});
    if(!wecom&&saved.target)botUI.testResult=saved.target.name;
   }catch(e){if(revision===botUI.revision)botUI.error=e.message}
   finally{botUI.busy=false;botUI.busyAction='';if(wecom&&saved?.target&&botUI.tab==='edit'&&botUI.selected?.id===saved.id&&botGoStep(3,{render:false}))botMotion('check',2);renderBots()}
