@@ -135,3 +135,20 @@ func TestAnalyzeAssistantDiagnosticsUsesFirstStderrForFailedTurn(t *testing.T) {
 		t.Fatalf("without stderr outcome = %q, want undetermined", report.Assessment.Outcome)
 	}
 }
+
+func TestAnalyzeAssistantDiagnosticsSkipsStderrBannerLines(t *testing.T) {
+	exit := 1
+	report := AssistantDiagnostics{
+		Version: 2, GenerationID: "gen-banner", Status: "failed",
+		Failure: &AssistantFailure{Code: "CLI_EXIT_NONZERO", Phase: "execution", Message: "生成失败"},
+		Attempts: []AssistantCLIAttempt{{
+			ID: "gen-banner/1", Engine: "opencode", Status: "failed", ExitCode: &exit,
+			FirstStderr: []string{"opencode v2.0.28", "using config /tmp/x", "Error: 401 unauthorized"},
+		}},
+	}
+	AnalyzeAssistantDiagnostics(&report)
+	evidence := strings.Join(report.Assessment.Evidence, "\n")
+	if !strings.Contains(evidence, "Error: 401 unauthorized") || strings.Contains(evidence, "opencode v2.0.28") {
+		t.Fatalf("evidence should quote the error line, not the banner: %v", report.Assessment.Evidence)
+	}
+}

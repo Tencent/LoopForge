@@ -3,6 +3,7 @@ package domain
 import (
 	"agentflow/internal/locale"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -55,7 +56,7 @@ func AnalyzeAssistantDiagnostics(d *AssistantDiagnostics, languages ...locale.La
 			// exposed no structured error event, so the failure is not
 			// "undetermined" just because only stderr carried the cause.
 			hasStderr = true
-			a.Evidence = append(a.Evidence, fmt.Sprintf(lang.Text("调用 %s 的 CLI 首批 stderr：%s", "First stderr from the CLI in attempt %s: %s"), attempt.ID, diagnosticSnippet(attempt.FirstStderr[0], 200)))
+			a.Evidence = append(a.Evidence, fmt.Sprintf(lang.Text("调用 %s 的 CLI 首批 stderr：%s", "First stderr from the CLI in attempt %s: %s"), attempt.ID, diagnosticSnippet(firstErrorLikeLine(attempt.FirstStderr), 200)))
 		}
 		if p := attempt.Process; p != nil {
 			if p.State == "start_failed" {
@@ -203,4 +204,18 @@ func diagnosticSnippet(line string, max int) string {
 		return string(r[:max]) + "…"
 	}
 	return line
+}
+
+var stderrErrorLine = regexp.MustCompile(`(?i)error|fail|invalid|denied|unauthori|forbidden|timed? ?out|refused|exception|panic|fatal|\b[45]\d\d\b`)
+
+// firstErrorLikeLine picks the first stderr line that looks like an error. A
+// CLI often prints a banner or warning first; fall back to line one if none
+// of the captured lines look like one.
+func firstErrorLikeLine(lines []string) string {
+	for _, line := range lines {
+		if stderrErrorLine.MatchString(line) {
+			return line
+		}
+	}
+	return lines[0]
 }
