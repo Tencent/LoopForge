@@ -75,7 +75,7 @@ func TestMySQLPublicCatalogVIUpgradePreservesCustomizationOnReplay(t *testing.T)
 	prior := read("testdata/public_catalog_pre_72553.sql")
 	mixed := read("testdata/public_catalog_before_vi.sql")
 	historical := read("../../migrations/023_role_prompt.sql")
-	migration := read("../../migrations/seed/003_public_catalog_vi_upgrade.sql")
+	migration := read("../../migrations/manual/003_public_catalog_vi_upgrade.sql")
 	reset := func() {
 		for _, table := range []string{"agents", "workflows", "generic_templates", "rules", "sandboxes"} {
 			exec("DELETE FROM " + table)
@@ -169,6 +169,40 @@ func TestMySQLPublicCatalogVIUpgradePreservesCustomizationOnReplay(t *testing.T)
 			assertStable(t)
 		})
 	}
+
+	t.Run("workflow status version revision changes block upgrade", func(t *testing.T) {
+		for _, tc := range []struct{ name, mutation string }{
+			{"status", "UPDATE workflows SET status='draft' WHERE id='welcome-workflow'"},
+			{"version", "UPDATE workflows SET version=2 WHERE id='welcome-workflow'"},
+			{"revision", "UPDATE workflows SET revision=2 WHERE id='welcome-workflow'"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				reset()
+				exec(prior)
+				exec(tc.mutation)
+				row := viPublicRows[6]
+				before := snapshot(row)
+				var beforeStatus string
+				var beforeVersion, beforeRevision int
+				if err := db.QueryRowContext(ctx, "SELECT status,version,revision FROM workflows WHERE id=?", row.id).Scan(&beforeStatus, &beforeVersion, &beforeRevision); err != nil {
+					t.Fatal(err)
+				}
+				exec(migration)
+				if after := snapshot(row); after != before {
+					t.Fatalf("changed workflow metadata must block upgrade: before=%q after=%q", before.name, after.name)
+				}
+				var afterStatus string
+				var afterVersion, afterRevision int
+				if err := db.QueryRowContext(ctx, "SELECT status,version,revision FROM workflows WHERE id=?", row.id).Scan(&afterStatus, &afterVersion, &afterRevision); err != nil {
+					t.Fatal(err)
+				}
+				if beforeStatus != afterStatus || beforeVersion != afterVersion || beforeRevision != afterRevision {
+					t.Fatal("migration unexpectedly rewrote separately stored workflow metadata")
+				}
+			})
+		}
+	})
+
 	t.Run("customized rows remain byte-for-byte unchanged", func(t *testing.T) {
 		reset()
 		exec(prior)

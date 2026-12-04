@@ -6,7 +6,8 @@
 -- Each UPDATE carries an exact historical JSON fixture, hence the intentionally large file.
 -- Replay coverage: internal/repo/public_catalog_vi_upgrade_mysql_test.go against a disposable
 -- MySQL 8 schema (AGENTFLOW_PUBLIC_CATALOG_VI_TEST_DSN); fixtures under internal/repo/testdata.
--- Execute on a reviewed database backup; application startup does not run seed upgrades.
+-- Apply manually only after reviewed backup: mysql [connection flags] < migrations/manual/003_public_catalog_vi_upgrade.sql.
+-- Neither fresh installs nor start.sh pull load this historical rewrite.
 SET NAMES utf8mb4;
 START TRANSACTION;
 UPDATE sandboxes SET name='Môi trường Docker cách ly',payload=CAST('{"id":"generic-docker","name":"Môi trường Docker cách ly","shared":true,"driver":"docker","readOnlyRootFS":false,"dockerfile":{"content":"FROM node:22-bookworm\\nRUN apt-get update && apt-get install -y --no-install-recommends gh git openssh-client python3 ripgrep ca-certificates curl && rm -rf /var/lib/apt/lists/*\\nRUN npm install -g @openai/codex @anthropic-ai/claude-code @tencent-ai/codebuddy-code\\nWORKDIR /workspace\\n"}}' AS JSON) WHERE BINARY id=BINARY 'generic-docker' AND BINARY name=BINARY 'Docker 隔离沙箱' AND payload=CAST('{"id":"generic-docker","name":"Docker 隔离沙箱","shared":true,"driver":"docker","readOnlyRootFS":false,"dockerfile":{"content":"FROM node:22-bookworm\\nRUN apt-get update && apt-get install -y --no-install-recommends gh git openssh-client python3 ripgrep ca-certificates curl && rm -rf /var/lib/apt/lists/*\\nRUN npm install -g @openai/codex @anthropic-ai/claude-code @tencent-ai/codebuddy-code\\nWORKDIR /workspace\\n"}}' AS JSON);
