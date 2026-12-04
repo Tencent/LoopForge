@@ -970,8 +970,6 @@ Object.assign(window.LF_I18N_EN,{
   "使用自定义网关时，填写网关提供的 Base URL 和 API Key": "For a custom gateway, enter the Base URL and API Key it provides",
   "登录 Cursor 控制台，在「Integrations → User API Keys」新建 Key": "Sign in to Cursor and create a key under Integrations → User API Keys",
   "前往 Cursor 创建 API Key": "Create an API Key in Cursor",
-  "开头的 Key": " prefix",
-  "复制以": "Copy the key with the ",
   "粘贴到下方保存": "Paste the key below and save",
   "OpenAI 兼容网关必填": "Required for an OpenAI-compatible gateway",
   "OpenAI 兼容网关（Chat Completions）": "OpenAI-compatible gateway (Chat Completions)",
@@ -2937,7 +2935,6 @@ Object.assign(window.LF_I18N_EN, {
   "LOOP 名称": "LOOP name",
   "＋ LOOP 名称": "+ LOOP name"
 });
-
 // Exact visible copy contributed in PR #1748.
 window.LF_I18N_EXACT_EN = {
   "重新校验": "Verify again",

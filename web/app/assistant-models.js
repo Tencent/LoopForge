@@ -218,6 +218,8 @@
       models.setAttribute('data-i18n-skip', '');
       executor.replaceChildren(...engines.map(item => {
         const option = new Option(item.unavailable ? lfT(`${item.name}（未配置）`, `${item.name} (not configured)`) : item.name, item.id);
+        // hui-select copies this per option when it paints the popup.
+        option.setAttribute('data-i18n-skip', '');
         option.disabled = item.unavailable || !item.models.length;
         return option;
       }));
@@ -229,7 +231,11 @@
       const paintModels = (current, value) => {
         const items = current?.models || [];
         const next = value || preferredFeatureModel(source, current?.id, items);
-        models.replaceChildren(...items.map(item => new Option(item.name || item.id, item.id)));
+        models.replaceChildren(...items.map(item => {
+          const option = new Option(item.name || item.id, item.id);
+          option.setAttribute('data-i18n-skip', '');
+          return option;
+        }));
         if (!items.length) models.append(new Option(lfT('暂无可选模型', 'No models to choose'), ''));
         models.value = next;
         models.disabled = readOnly || current?.unavailable || !items.length;
