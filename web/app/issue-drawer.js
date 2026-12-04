@@ -392,7 +392,7 @@ async function attachIssueClarifyStream(issueId){
       if(current?.stopping)toast('已停止本轮澄清');
       return;
     }
-    toast(`澄清失败：${err.message}`,'err');
+    toast(lfT(`澄清失败：${err.message}`,`Clarification failed: ${err.message}`,`Làm rõ yêu cầu thất bại: ${err.message}`),'err',2600,{data:true});
     setIssueClarifyLastError(issueId,err.message);
   }finally{
     finishIssueClarifyJob(issueId,abort);
@@ -485,7 +485,7 @@ async function sendIssueClarification(initialMessage=''){
       if(current?.stopping)toast('已停止本轮澄清');
       return;
     }
-    toast(`澄清失败：${err.message}`,'err');
+    toast(lfT(`澄清失败：${err.message}`,`Clarification failed: ${err.message}`,`Làm rõ yêu cầu thất bại: ${err.message}`),'err',2600,{data:true});
     setIssueClarifyLastError(issueId,err.message);
   }finally{
     finishIssueClarifyJob(issueId,abort);
@@ -500,7 +500,13 @@ async function retryIssueClarificationWriteBack(){
     if(idx>=0)state.data.issues[idx]=updated;
     renderIssueDetailTab();
     renderIssues();
-    toast(updated.clarification?.writeBackStatus==='succeeded'?'已写回原单评论，现在可以触发需求了！':updated.clarification?.writeBackStatus==='pending'?'结论已保存，尚未写回原单':`写回仍未成功：${updated.clarification?.writeBackError||'未知错误'}`,updated.clarification?.writeBackStatus==='succeeded'?'ok':'err');
+    const writeBackStatus=updated.clarification?.writeBackStatus;
+    if(writeBackStatus==='succeeded')toast('已写回原单评论，现在可以触发需求了！','ok');
+    else if(writeBackStatus==='pending')toast('结论已保存，尚未写回原单','err');
+    else{
+      const detail=updated.clarification?.writeBackError||lfT('未知错误','Unknown error','Lỗi không xác định');
+      toast(lfT(`写回仍未成功：${detail}`,`Write-back still failed: ${detail}`,`Ghi kết quả về nguồn vẫn thất bại: ${detail}`),'err',2600,{data:true});
+    }
   }catch(e){toast(e.message,'err')}
 }
 async function closeIssueById(issueId){
