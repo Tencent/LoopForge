@@ -905,8 +905,9 @@ export function useChat() {
     sponsored, activeModelEntry, activeModel, activeEffort,
   } = composerModel;
   let modelCredentialSource = "";
+  const modelCredentialUsesRunnerLogin = !sponsored && usesRunnerLogin(runner, executor);
   if (sponsored) modelCredentialSource = chatT("平台共享模型", "Mô hình dùng chung của nền tảng", "Platform-shared model");
-  else if (usesRunnerLogin(runner, executor)) modelCredentialSource = chatT("执行机器本机登录", "Đăng nhập cục bộ trên Runner", "Signed in locally on Runner");
+  else if (modelCredentialUsesRunnerLogin) modelCredentialSource = chatT("执行机器本机登录", "Đăng nhập cục bộ trên Runner", "Signed in locally on Runner");
   else if (executor && personalEngineConfigured(user, executor)) {
     modelCredentialSource = codeBuddy
       ? chatT("个人 API Key", "API Key cá nhân", "Personal API key")
@@ -1870,6 +1871,7 @@ export function useChat() {
     },
     models: executorModels,
     modelCredentialSource,
+    modelCredentialUsesRunnerLogin,
     canEnterCustomModel,
     executor,
     executors: user ? availableExecutors : [],

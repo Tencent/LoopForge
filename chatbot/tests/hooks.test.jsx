@@ -729,10 +729,12 @@ describe("conversation hooks", () => {
       const accountModelID = saved ? `${executor}:${accountID}` : accountID;
       await waitFor(() => expect(result.current.models.map(model => model.id)).toEqual([accountModelID]));
       expect(result.current.modelDetails.efforts).toEqual(["high"]);
+      expect(result.current.modelCredentialUsesRunnerLogin).toBe(true);
 
       await act(() => result.current.selectMachine(keyRunner.id));
       expect(result.current.models).toEqual([gatewayModel]);
       expect(result.current.modelDetails.efforts).toEqual(["low"]);
+      expect(result.current.modelCredentialUsesRunnerLogin).toBe(false);
       act(() => result.current.setEffort("low"));
       await act(() => result.current.selectMachine(localRunner.id));
       act(() => result.current.setEffort("high"));
@@ -1425,6 +1427,7 @@ describe("conversation hooks", () => {
       await waitFor(() => expect(result.current.ready).toBe(true));
       expect(result.current.sponsored).toBe(true);
       expect(result.current.modelCredentialSource).toBe("平台共享模型");
+      expect(result.current.modelCredentialUsesRunnerLogin).toBe(false);
       expect(result.current.sponsoredModels).toEqual(["glm-5.1", "kimi-k2.6"]);
       expect(result.current.model).toBe("glm-5.1");
       let accepted;
