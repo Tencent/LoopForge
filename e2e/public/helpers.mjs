@@ -53,18 +53,19 @@ export async function openHome(page){
   return composer(page);
 }
 
-// The first-run suite also tests the pinned release, which opens the
-// CodeBuddy wizard directly before the executor picker was introduced.
+// The executor picker is localized for a fresh install; older releases still
+// open the CodeBuddy credential wizard directly.
+export const addExecutorLabel=/^(?:新增执行器|Thêm trình thực thi|Add executor)$/;
 export async function openExecutorSetup(page){
   const {expect}=await import('@playwright/test');
   const notice=chat(page).locator('.credential-notice');
   await expect(notice).toBeVisible();
-  const add=notice.getByRole('button',{name:'新增执行器',exact:true});
+  const add=notice.getByRole('button',{name:addExecutorLabel});
   const chooser=await add.isVisible();
   if(chooser){
-    await expect(notice).toContainText('添加一个执行器即可开始对话');
+    await expect(notice).toContainText(/添加一个执行器即可开始对话|Thêm trình thực thi để bắt đầu trò chuyện|Add an executor to start chatting/);
     await add.click();
-    await expect(page.getByRole('listbox',{name:'新增执行器',exact:true})).toBeVisible();
+    await expect(page.getByRole('listbox',{name:addExecutorLabel})).toBeVisible();
   }else{
     await expect(notice).toContainText('CodeBuddy API Key');
     await notice.getByRole('button',{name:'去配置',exact:true}).click();

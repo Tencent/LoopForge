@@ -97,7 +97,7 @@ test('English approvals card shows a whole English gate reason and keeps LOOP an
 });
 
 test('Chinese approvals card keeps the original gate reason and stuck-at line', async (t) => {
-  const { app, html, reason } = await approvalCard('');
+  const { app, html, reason } = await approvalCard('zh');
   t.after(app.close);
   assert.equal(reason,
     `LOOP「${LOOP_NAME}」在这一步设置了人工门禁：「测试验证」已完成，需要有权限的成员检查结果后确认，确认后继续「发起 MR」；不通过可打回到「开发实现」重做。确认要求：只看测试报告`);

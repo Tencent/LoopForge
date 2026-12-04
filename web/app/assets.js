@@ -649,6 +649,33 @@ function skillUploadButtons(disabled){
     const el=$('#'+id); if(el)el.disabled=!!disabled;
   });
 }
+// Only platform-owned Skill upload validation wrappers are localized here.
+// Captured filenames/paths remain opaque user data and are HTML-escaped at display.
+function skillUploadErrorText(message){
+  const raw=String(message??'');
+  const local=(en,vi)=>lfT(raw,en,vi);
+  if(raw==='解压后总量超过 64MB 限制')return local('Total uncompressed size exceeds the 64 MB limit.','Tổng dung lượng sau giải nén vượt giới hạn 64 MB.');
+  if(raw==='SkillHub 来源技能的文件只读，请使用更新')return local('SkillHub skill files are read-only. Use Update.','Tệp kỹ năng từ SkillHub chỉ được đọc. Hãy dùng chức năng Cập nhật.');
+  const templates=[
+    [/^上传中存在重复路径 (.+)$/s,m=>local(`Duplicate upload path: ${m[1]}`,`Đường dẫn tải lên bị trùng: ${m[1]}`)],
+    [/^zip 内含无效路径 (.+)$/s,m=>local(`ZIP contains an invalid path: ${m[1]}`,`ZIP chứa đường dẫn không hợp lệ: ${m[1]}`)],
+    [/^zip 内文件 (.+) 超过 (\d+)MB 限制$/s,m=>local(`File ${m[1]} in ZIP exceeds the ${m[2]} MB limit.`,`Tệp ${m[1]} trong ZIP vượt giới hạn ${m[2]} MB.`)],
+    [/^zip 内含非常规文件条目 (.+)$/s,m=>local(`ZIP contains a non-regular entry: ${m[1]}`,`ZIP chứa mục không phải tệp thông thường: ${m[1]}`)],
+    [/^(.+) 不是有效的 zip 文件$/s,m=>local(`${m[1]} is not a valid ZIP file.`,`${m[1]} không phải tệp ZIP hợp lệ.`)],
+    [/^路径 (.+) 与文本附加文件冲突$/s,m=>local(`Path ${m[1]} conflicts with an attached text file.`,`Đường dẫn ${m[1]} xung đột với tệp văn bản đính kèm.`)],
+    [/^无效文件路径 (.+)$/s,m=>local(`Invalid file path: ${m[1]}`,`Đường dẫn tệp không hợp lệ: ${m[1]}`)],
+    [/^无法读取上传文件 (.+)$/s,m=>local(`Could not read uploaded file: ${m[1]}`,`Không đọc được tệp tải lên: ${m[1]}`)],
+    [/^无法读取 zip (.+)$/s,m=>local(`Could not read ZIP: ${m[1]}`,`Không đọc được ZIP: ${m[1]}`)],
+    [/^无法解压 (.+)$/s,m=>local(`Could not extract: ${m[1]}`,`Không giải nén được: ${m[1]}`)],
+    [/^文件 (.+) 超过 (\d+)MB 限制$/s,m=>local(`File ${m[1]} exceeds the ${m[2]} MB limit.`,`Tệp ${m[1]} vượt giới hạn ${m[2]} MB.`)],
+    [/^zip (.+) 中没有可用的文件$/s,m=>local(`ZIP ${m[1]} contains no usable files.`,`ZIP ${m[1]} không có tệp sử dụng được.`)],
+  ];
+  for(const [pattern,render] of templates){
+    const match=raw.match(pattern);
+    if(match)return render(match);
+  }
+  return raw;
+}
 let skillUploadLastStart=0;
 async function uploadSkillFiles(input){
   const now=Date.now();
@@ -686,8 +713,10 @@ async function uploadSkillFiles(input){
     toast(`已替换为 ${files.length} 个文件`,'ok');
   };
   const showFail=err=>{
-    setSkillUploadStatus(`<div class="skill-upload-err">✕ ${escapeHTML(err.message)}。现有文件未改动。</div>`);
-    toast(err.message,'err',8000);
+    const shown=skillUploadErrorText(err.message);
+    const unchanged=lfT('现有文件未改动。','Existing files were not changed.','Các tệp hiện có không bị thay đổi.');
+    setSkillUploadStatus(`<div class="skill-upload-err" data-i18n-skip>✕ ${escapeHTML(shown)} · ${escapeHTML(unchanged)}</div>`);
+    toast(shown,'err',8000,{data:true});
   };
 
   // ===== 方式 A：先逐文件读入内存（8 并发，单文件 3s 超时） =====

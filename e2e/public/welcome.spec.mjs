@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {signInUnconfigured, appReady, switchProject, chat, openHome, openExecutorSetup, fitsFrame} from './helpers.mjs';
+import {signInUnconfigured, appReady, switchProject, chat, openHome, openExecutorSetup, fitsFrame, addExecutorLabel} from './helpers.mjs';
 
 // Default journeys use an account with no model key, joined to the welcome
 // project. New self-registered accounts join it automatically. The real-model
@@ -98,7 +98,7 @@ test('sending without a model key is refused before any request, with a way to c
   const send=frame.locator('.send-button');
   const notice=frame.locator('.credential-notice');
   await expect(notice).toBeVisible();
-  const chooser=await notice.getByRole('button',{name:'新增执行器',exact:true}).isVisible();
+  const chooser=await notice.getByRole('button',{name:addExecutorLabel}).isVisible();
   if(chooser)await expect(send).toBeDisabled();
   else await send.click();
   await expect(input).toHaveValue(text);
