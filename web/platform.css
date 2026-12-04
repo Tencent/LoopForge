@@ -2458,6 +2458,16 @@ html[data-theme="dark"] .credential-add-panel img.hui-select-option-brand.is-mon
 .credential-logo.is-mini{width:18px;height:18px;border:0;background:none}
 .credential-logo.is-mini img{width:16px;height:16px}
 html[data-theme="dark"] .credential-logo.monochrome img{filter:invert(1)}
+@media not (forced-colors:active){
+  @supports (mask-image:url("")) or (-webkit-mask-image:url("")){
+    .credential-row.is-configured .credential-logo.has-status-mask::before{
+      content:"";width:20px;height:20px;background:var(--hui-success);
+      -webkit-mask:var(--credential-logo-mask) center/contain no-repeat;
+      mask:var(--credential-logo-mask) center/contain no-repeat;
+    }
+    .credential-row.is-configured .credential-logo.has-status-mask img{display:none}
+  }
+}
 .credential-row-who{flex:1;min-width:0}
 .credential-row-who b{display:block;overflow:hidden;color:var(--cr-text);font-size:13.5px;font-weight:500;white-space:nowrap;text-overflow:ellipsis}
 .credential-row-who b span{margin-left:8px;color:var(--cr-tertiary);font-size:12px;font-weight:400}

@@ -539,7 +539,12 @@ function credentialGlyph(name,size=16,cls=''){return `<svg class="agent-icon har
 function credentialSpinner(size=14){return credentialGlyph('arc-spinner',size,'credential-spin')}
 function credentialLogo(kind,cls=''){
   const file=kind.logo?.endsWith('.png')?kind.logo:kind.logo+'.svg';
-  return `<span class="credential-logo${kind.monochrome?' monochrome':''}${cls?' '+cls:''}">${kind.icon?credentialGlyph(kind.icon,18):`<img src="/images/credentials/${file}" alt="">`}</span>`;
+  const src=`/images/credentials/${file}`;
+  const hasStatusMask=kind.group==='model'&&kind.monochrome&&!kind.icon;
+  const classes=`credential-logo${kind.monochrome?' monochrome':''}${hasStatusMask?' has-status-mask':''}${cls?' '+cls:''}`;
+  const maskStyle=hasStatusMask?` style="--credential-logo-mask:url('${src}')"`:'';
+  const glyph=kind.icon?credentialGlyph(kind.icon,18):`<img src="${src}" alt="">`;
+  return `<span class="${classes}"${maskStyle}>${glyph}</span>`;
 }
 function hydrateCredentialIcons(root){if(root)window.AgentFlowHarnessIcons?.hydrate?.(root)}
 function credentialSecretError(kind,value){

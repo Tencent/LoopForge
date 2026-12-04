@@ -43,6 +43,42 @@ test('personal settings lists a managed Git credential even without personal Git
   assert.equal(group.querySelector('.credential-group-note').hidden, false);
 });
 
+test('personal settings uses the original glyph as the status mask for monochrome CLI logos', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  await app.evaluate(`
+    state.currentUser={
+      ...state.data.users[0],
+      id:1,
+      isGuest:false,
+      gitHubCredentialConfigured:true,
+      codeBuddyApiKeyConfigured:true,
+      codexApiKeyConfigured:true,
+      claudeCodeApiKeyConfigured:true,
+      agentCliCredentials:{cursor:{apiKeyConfigured:true}},
+    };
+    state.data.users[0]=state.currentUser;
+    renderPersonalSettings();
+  `);
+  const logo = (key) => app.document.querySelector(`[data-credential-row="${key}"] .credential-row-main .credential-logo`);
+  for (const [key, file] of [['codexApiKey', 'codex.svg'], ['claudeCodeApiKey', 'claude.svg'], ['agentCli.cursor', 'cursor.svg']]) {
+    const glyph = logo(key);
+    const src = `/images/credentials/${file}`;
+    assert.ok(glyph.classList.contains('has-status-mask'));
+    assert.equal(glyph.style.getPropertyValue('--credential-logo-mask'), `url('${src}')`);
+    assert.equal(glyph.querySelector('img').getAttribute('src'), src);
+  }
+  for (const key of ['gitToken', 'codeBuddyApiKey']) {
+    assert.ok(logo(key).querySelector('img'));
+    assert.equal(logo(key).classList.contains('has-status-mask'), false);
+  }
+  await app.evaluate('state.currentUser.agentCliCredentials={};renderPersonalSettings()');
+  assert.equal(logo('agentCli.cursor'), null);
+  const cursor = app.document.querySelector('[data-credential-add-menu="model"] option[value="agentCli.cursor"]');
+  assert.equal(cursor.getAttribute('data-brand'), 'cursor.svg');
+  assert.ok(cursor.hasAttribute('data-brand-monochrome'));
+});
+
 test('credential wizard selects a provider, validates input, saves, and finishes', async (t) => {
   const app = await loadApp();
   t.after(app.close);
