@@ -6,25 +6,32 @@ import { cfg } from '../lib/env.mjs';
 import { api } from '../lib/api.mjs';
 
 const base = cfg.base;
-// A scheduled AI job needs the owner to have a CLI credential. The browser job's
-// acceptance account has none, so this says so instead of failing on the job
-// form's own "configure a CLI credential" error.
-const hasExecutable = Boolean(cfg.token);
 const jobId = 'pr1669-ui-preflight';
 
-test.describe('shared schedule publish preflight', () => {
-  test.skip(!hasExecutable, 'AGENTFLOW_E2E_TOKEN is not set, so the suite cannot create the scheduled AI job');
-  test.beforeAll(async () => {
-    await api('POST', '/api/schedule-jobs', { id: jobId, name: '预检界面实测', projectId: cfg.projectId, skipDispatch: true, assistantPrompt: '汇总本周需求进展', cron: '0 9 * * 1' }).catch(err => {
-      if (/CLI 的凭据|model credentials/.test(err.message)) return test.skip(true, 'the signed-in account has no CLI credential, so it cannot create a scheduled AI job');
-      throw err;
-    });
+// The optional setup hint is the job form's own "configure a CLI credential"
+// refusal; the browser job's acceptance account has no model key, so the test
+// skips with that reason instead of failing in setup.
+async function createJob() {
+  const ready = await fetch(`${base}/api/schedule-jobs`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ id: jobId, name: '预检界面实测', projectId: cfg.projectId, skipDispatch: true, assistantPrompt: '汇总本周需求进展', cron: '0 9 * * 1' }),
   });
+  const text = await ready.text();
+  if (ready.status === 400 && /CLI 的凭据|model credentials/.test(text)) return false;
+  if (!ready.ok) throw new Error(`create job: ${ready.status} ${text}`);
+  return true;
+}
+
+test.describe('shared schedule publish preflight', () => {
+  let created = false;
+  test.beforeAll(async () => { created = await createJob(); });
   test.afterAll(async () => {
-    if (hasExecutable) await api('DELETE', `/api/schedule-jobs/${jobId}`, undefined, { expect: [200, 204, 404] });
+    if (created) await api('DELETE', `/api/schedule-jobs/${jobId}`, undefined, { expect: [200, 204, 404] }).catch(() => {});
   });
 
   test('the ⋯ menu opens the preflight with the server preview', async ({ page }) => {
+    test.skip(!created, 'the signed-in account has no CLI credential, so it cannot create a scheduled AI job');
     await page.goto(`${base}/#/aiSchedules`);
     await page.waitForSelector('#newAISchedule:visible');
     await page.locator('[data-ai-schedule-tab="project"]').click();
