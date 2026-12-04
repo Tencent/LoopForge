@@ -211,7 +211,10 @@ func TestAssistantNativeProviderGateway(t *testing.T) {
 				}
 				tools, _ := json.Marshal(body["tools"])
 				if provider == "codex" {
-					for _, name := range []string{"view_image", "shell_command", "exec_command", "apply_patch", "spawn_agent", "create_goal"} {
+					if !bytes.Contains(tools, []byte(`"name":"spawn_agent"`)) {
+						t.Error("native Codex dispatch tool not available")
+					}
+					for _, name := range []string{"view_image", "shell_command", "exec_command", "apply_patch", "create_goal"} {
 						if strings.Contains(string(tools), `"name":"`+name+`"`) {
 							t.Errorf("native tool exposed: %s", name)
 						}
