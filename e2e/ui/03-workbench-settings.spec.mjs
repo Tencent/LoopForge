@@ -8,6 +8,9 @@ import { cfg, uid } from '../lib/env.mjs';
 
 const P = cfg.projectId;
 test.afterAll(cleanup);
+// Keep legacy Chinese UI expectations explicit; do not change fresh-user defaults.
+const useChineseUI = page => page.addInitScript(() => { if (location.protocol !== 'about:') localStorage.setItem('loopforge.lang', 'zh'); });
+test.beforeEach(async ({ page }) => useChineseUI(page));
 
 const stamp = () => `${cfg.runTag}-${Date.now() % 100000}`;
 const userById = async id => list(await get('/api/users')).find(u => u.id === id);
@@ -300,6 +303,7 @@ test('bot page: a viewer is read-only, a member can add but not manage others\' 
   const asRole = async role => {
     const restore = await withProjectMember(userB.id, role);
     const { context, page } = await openPageAs(browser, { token: cfg.tokenB, user: userB, projectId: P });
+    await useChineseUI(page);
     try {
       const errors = watchErrors(page);
       await openView(page, 'bots');

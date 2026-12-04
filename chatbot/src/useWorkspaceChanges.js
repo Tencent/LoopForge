@@ -65,7 +65,8 @@ export function useWorkspaceChanges(runId, { active = false, interval = 6000 } =
         setState({
           status: "ready",
           reason: "",
-          warning: info?.warning || "",
+          warning: info?.warning || patch?.warning || "",
+          gitUnavailable: Boolean(info?.gitUnavailable || patch?.gitUnavailable),
           truncated: Boolean(patch?.truncated),
           files,
           // Branch names come from the run record, not the workspace: they let

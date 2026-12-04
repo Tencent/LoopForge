@@ -125,6 +125,17 @@ type GrokAccountProbeResult struct {
 	DefaultModel  string   `json:"defaultModel,omitempty"`
 }
 
+// ReadsGit distinguishes revision reads from ordinary file browsing.
+func (r RunnerWorkspaceRequest) ReadsGit() bool {
+	switch r.Operation {
+	case RunnerWorkspaceOperationInfo, RunnerWorkspaceOperationReviewDiff, RunnerWorkspaceOperationDiff, RunnerWorkspaceOperationLog, RunnerWorkspaceOperationCommit:
+		return true
+	case RunnerWorkspaceOperationFile:
+		return r.Ref != ""
+	}
+	return false
+}
+
 type RunnerWorkspaceRootSettings struct {
 	Path string `json:"path"`
 }

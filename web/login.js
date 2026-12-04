@@ -31,7 +31,7 @@ function displayLoginError(message) {
 
 // The password endpoints answer a wrong password and the rate limit in English
 // only; show them in the page language like every other message here.
-const DISABLED_MESSAGE = () => t('账号已停用，请联系平台管理员', 'This account has been disabled. Contact a platform administrator.');
+const DISABLED_MESSAGE = () => t('账号已停用，请联系平台管理员', 'This account has been disabled. Contact a platform administrator.', 'Tài khoản đã bị vô hiệu hóa. Vui lòng liên hệ quản trị viên nền tảng.');
 function authErrorMessage(status, payload, creating) {
   if (payload?.code === 'account_disabled') return DISABLED_MESSAGE();
   if (status === 429) return t('尝试次数过多，请一分钟后再试', 'Too many attempts. Try again in a minute.');

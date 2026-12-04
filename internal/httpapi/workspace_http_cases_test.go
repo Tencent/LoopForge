@@ -10,12 +10,14 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/repo"
 	afruntime "agentflow/internal/runtime"
 )
 
 func TestWorkspaceBrowseErrorAndSuccessBranches(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
-	run := domain.Run{ID: "cvb-ws", Status: "succeeded", ExecutionContext: domain.TelemetryContext{ProjectID: "platform"}, Nodes: map[string]*domain.NodeRun{}}
+	run := domain.Run{ID: "cvb-ws", Status: "succeeded", ExecutionContext: domain.TelemetryContext{ProjectID: "platform"}, Nodes: map[string]*domain.NodeRun{},
+		WorkflowSnapshot: domain.WorkflowDefinition{SandboxProfileID: repo.TestNativeSandboxID}}
 	if err := f.s.PutRun(run); err != nil {
 		t.Fatal(err)
 	}

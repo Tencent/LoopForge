@@ -34,18 +34,30 @@ for (const failure of ['server error', 'network error']) {
     await page.goto('/login.html#register');
     const contact = page.locator('#loginContact');
     await expect(contact).toBeVisible();
-    await expect(contact).toHaveText('请联系部署管理员创建账号。');
+    await expect(page.locator('html')).toHaveAttribute('lang','vi-VN');
+    await expect(contact).toHaveText('Vui lòng liên hệ quản trị viên triển khai để tạo tài khoản.');
     await expect(page.locator('#loginSwitch')).toBeHidden();
     await expect(page.locator('#setupNotice')).toBeHidden();
-    await expect(page.locator('#loginSubmit')).toHaveText('登录');
+    await expect(page.locator('#loginSubmit')).toHaveText('Đăng nhập');
   });
 }
 
-test('Chinese/English and light/dark preferences persist across reloads',async({page},info)=>{
+test('Vietnamese default, Chinese/English and light/dark preferences persist across reloads',async({page},info)=>{
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await signIn(page);
-  await page.locator('.nav[data-view="issues"]').click();
+  const requirements = page.locator('.nav[data-view="issues"]');
+  await requirements.click();
+  await expect(page.locator('html')).toHaveAttribute('lang','vi-VN');
+  await expect(requirements).toHaveAttribute('aria-label','Yêu cầu');
+  await expect(page.locator('#langToggle [data-lang-value="vi"]')).toHaveAttribute('aria-checked','true');
+  const chinese = page.locator('#langToggle [data-lang-value="zh"]');
+  await expect(chinese).toBeVisible();
+  await chinese.click();
   await expect(page.locator('html')).toHaveAttribute('lang','zh-CN');
+  await expect(requirements).toHaveAttribute('aria-label','需求列表');
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('lang','zh-CN');
+  await expect(chinese).toHaveAttribute('aria-checked','true');
   await page.screenshot({path:info.outputPath('light-zh.png'),fullPage:true});
   await page.locator('#userBadge').click();
   await page.locator('#userProfilePopover [data-theme-pref="dark"]').click();
@@ -53,11 +65,10 @@ test('Chinese/English and light/dark preferences persist across reloads',async({
   await expect(page.locator('#userProfilePopover [data-theme-pref="dark"]')).toHaveAttribute('aria-checked','true');
   await page.keyboard.press('Escape');
   await page.mouse.move(800,500);
-  // first-run installs the published image, which still has one toggle button.
-  // This checkout replaces it with a segmented 中 / EN control.
+  // All three language choices must be exposed in the current production UI.
   const english = page.locator('#langToggle [data-lang-value="en"]');
-  if (await english.count()) await english.click();
-  else await page.locator('#langToggle').click();
+  await expect(english).toBeVisible();
+  await english.click();
   await expect(page.locator('html')).toHaveAttribute('lang','en');
   await expect(page.locator('.nav[data-view="issues"]')).toHaveAttribute('aria-label','Requirements');
   await expect(page.locator('.nav[data-view="issues"]')).toHaveAttribute('data-tooltip','Requirements');
@@ -65,10 +76,9 @@ test('Chinese/English and light/dark preferences persist across reloads',async({
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-theme','dark');
   await expect(page.locator('html')).toHaveAttribute('lang','en');
-  if (await english.count()) {
-    await expect(page.locator('#langToggle').getByRole('radio',{name:'EN'})).toBeChecked();
-    await expect(page.locator('#langToggle').getByRole('radio',{name:'中'})).not.toBeChecked();
-  }
+  await expect(page.locator('#langToggle').getByRole('radio',{name:'EN'})).toBeChecked();
+  await expect(page.locator('#langToggle').getByRole('radio',{name:'中'})).not.toBeChecked();
+  await expect(page.locator('#langToggle [data-lang-value="vi"]')).toHaveAttribute('aria-checked','false');
   // Translation must leave source code, editable content and user-marked text intact.
   await page.evaluate(()=>{
     for(const tag of ['pre','textarea']){const el=document.createElement(tag);el.id='test-'+tag;el.textContent='需求列表';document.body.append(el)}

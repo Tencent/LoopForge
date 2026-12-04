@@ -92,6 +92,8 @@ describe("sending while a reply runs", () => {
     vi.clearAllMocks();
     sources.length = 0;
     localStorage.clear();
+    // Preserve the original Chinese error assertion independently of the VI default.
+    localStorage.setItem("loopforge.lang", "zh");
     history.replaceState({}, "", "/");
     state.transcript = [{ role: "user", content: "查失败节点" }];
     state.sessionSettings = {};

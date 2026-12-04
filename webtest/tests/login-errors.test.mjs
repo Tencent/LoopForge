@@ -10,12 +10,12 @@ import { WEB_ROOT, loadApp, settle } from '../lib/load-app.mjs';
 // only; the login page shows them in its own language.
 async function loginPage({ lang = 'zh', status, error, code, search = '' }) {
   const html = (await readFile(path.join(WEB_ROOT, 'login.html'), 'utf8')).replace(/<script[^>]*><\/script>/g, '');
-  const dom = new JSDOM(lang === 'en' ? html.replace('<html', '<html data-lang="en"') : html, { runScripts: 'outside-only', url: 'http://127.0.0.1/login.html' + search });
+  const dom = new JSDOM(lang ? html.replace('<html', `<html data-lang="${lang}"`) : html, { runScripts: 'outside-only', url: 'http://127.0.0.1/login.html' + search });
   const { window } = dom;
   window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   const reply = (code, body) => ({ ok: code < 400, status: code, json: async () => body });
   window.fetch = async (url) => (String(url).includes('/api/auth/setup') ? reply(200, { signupEnabled: true }) : reply(status, { error, code }));
-  for (const file of ['i18n-en.js', 'i18n.js', 'login.js']) {
+  for (const file of ['i18n-en.js', 'i18n-vi.js', 'i18n.js', 'login.js']) {
     new vm.Script(await readFile(path.join(WEB_ROOT, file), 'utf8'), { filename: file }).runInContext(dom.getInternalVMContext());
   }
   return window;
@@ -98,6 +98,14 @@ test('switching the language keeps the sign-up form and the typed user name', as
   assert.equal(window.sessionStorage.getItem('loopforge.login.draft'), null, 'the stash is used once');
   window.close();
   dom.window.close();
+});
+
+test('fresh login without saved language defaults to Vietnamese for a disabled account', async () => {
+  const window = await loginPage({ lang: '', status: 403, error: '账号已停用，请联系平台管理员', code: 'account_disabled' });
+  try {
+    assert.equal(window.lfLang(), 'vi', 'no locale preference must use the first-visit Vietnamese default');
+    assert.equal(await submit(window), 'Tài khoản đã bị vô hiệu hóa. Vui lòng liên hệ quản trị viên nền tảng.');
+  } finally { window.close(); }
 });
 
 // Issue #11: a 停用 account is told why it cannot sign in, both when the

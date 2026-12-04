@@ -1,8 +1,13 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
-import { afterEach } from "vitest";
+import { afterEach, beforeEach } from "vitest";
 
 if (typeof window !== "undefined") {
+  // Legacy snapshots import modules that call chatT at module evaluation time.
+  // Model an explicit, persisted Chinese preference before those imports run.
+  if (window.localStorage?.getItem("loopforge.lang") == null) {
+    window.localStorage?.setItem("loopforge.lang", "zh");
+  }
   Object.defineProperty(window, "matchMedia", {
     configurable: true,
     value: (query) => ({
@@ -78,6 +83,14 @@ if (typeof window !== "undefined") {
     true,
   );
 }
+
+// Existing Chinese UI snapshots deliberately model a returning user who chose
+// Chinese. Fresh/no-storage Vietnamese defaults are tested independently.
+beforeEach(() => {
+  if (typeof localStorage !== "undefined" && localStorage.getItem("loopforge.lang") === null) {
+    localStorage.setItem("loopforge.lang", "zh");
+  }
+});
 
 afterEach(() => {
   for (const id of activeTimers) nativeClearTimeout(id);

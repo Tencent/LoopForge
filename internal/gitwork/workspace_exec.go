@@ -2,6 +2,7 @@ package gitwork
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os/exec"
 	"strings"
@@ -21,6 +22,13 @@ type WorkspaceCommand struct {
 type WorkspaceExecutor func(context.Context, string, WorkspaceCommand) (string, error)
 
 type workspaceExecutorKey struct{}
+type requireWorkspaceExecutorKey struct{}
+
+// RequireWorkspaceExecutor disables host fallback for unbound conversation
+// Git reads, even if a checkout appears after repository discovery.
+func RequireWorkspaceExecutor(ctx context.Context) context.Context {
+	return context.WithValue(ctx, requireWorkspaceExecutorKey{}, true)
+}
 
 func WithWorkspaceExecutor(ctx context.Context, executor WorkspaceExecutor) context.Context {
 	return context.WithValue(ctx, workspaceExecutorKey{}, executor)
@@ -39,6 +47,9 @@ func RunWorkspaceCommand(ctx context.Context, dir string, spec WorkspaceCommand)
 	if run := workspaceExecutor(ctx); run != nil {
 		return run(ctx, dir, spec)
 	}
+	if required, _ := ctx.Value(requireWorkspaceExecutorKey{}).(bool); required {
+		return "", errors.New("workspace Git executor is unavailable")
+	}
 	cmd := exec.CommandContext(ctx, "git", spec.Args...)
 	cmd.Dir, cmd.Stdin = dir, spec.Stdin
 	output := cmd.CombinedOutput
@@ -47,6 +58,16 @@ func RunWorkspaceCommand(ctx context.Context, dir string, spec WorkspaceCommand)
 	}
 	out, err := output()
 	return string(out), err
+}
+
+// ReadWorkspaceGit preserves raw porcelain, file and diff output, including
+// NUL separators and leading or trailing whitespace. Discovered conversation
+// checkouts use the workspace's own sandbox executor.
+func ReadWorkspaceGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	out, err := RunWorkspaceCommand(ctx, dir, WorkspaceCommand{
+		Args: append([]string{"--no-optional-locks"}, args...), StdoutOnly: true,
+	})
+	return []byte(out), err
 }
 
 // WorkspaceRemote returns the expected transport endpoint for the command.

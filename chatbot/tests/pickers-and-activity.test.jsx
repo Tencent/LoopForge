@@ -101,6 +101,25 @@ describe("pickers and activity", () => {
     expect(selectPermission).toHaveBeenCalledWith("auto");
   });
 
+  test("permission mode labels follow default Vietnamese and explicit English/Chinese without remounting", () => {
+    const select = vi.fn();
+    const view = () => (
+      <PermissionPicker value="auto" open onSelect={select} onOpenChange={vi.fn()} />
+    );
+    localStorage.removeItem("loopforge.lang");
+    const { rerender } = render(view());
+    expect(screen.getByRole("menuitemradio", { name: "Toàn quyền truy cập" })).toBeInTheDocument();
+
+    localStorage.setItem("loopforge.lang", "en");
+    rerender(view());
+    expect(screen.getByRole("menuitemradio", { name: "Full access" })).toBeInTheDocument();
+
+    localStorage.setItem("loopforge.lang", "zh");
+    rerender(view());
+    expect(screen.getByRole("menuitemradio", { name: "完全权限" })).toBeInTheDocument();
+    expect(select).not.toHaveBeenCalled();
+  });
+
   test("uses request approval for an unknown mode", () => {
     expect(normalizeApprovalMode("auto")).toBe("auto");
     expect(normalizeApprovalMode("bogus")).toBe("confirm");

@@ -3,6 +3,12 @@ import {password,appReady} from './helpers.mjs';
 
 test.use({trace:'off',screenshot:'off'});
 
+// The credential chooser uses distinct Git labels from the executor chooser.
+// Match the exact accessible names in all three supported interface languages.
+const addGitConfigLabel=/^(?:新增 Git 配置|Thêm cấu hình Git|Add Git credential)$/;
+const githubTokenTabLabel=/^(?:访问令牌|Token truy cập|Access token)$/;
+const disabledLabel=/已停用|Đã tắt|Disabled/;
+
 test('GitHub authorization has a separate manual token path',async({page},info)=>{
   const errors=[],failed=[];
   page.on('pageerror',error=>errors.push(error.message));
@@ -18,7 +24,7 @@ test('GitHub authorization has a separate manual token path',async({page},info)=
   await expect(page.locator('#personalSettingsContent > .personal-settings-card')).toHaveCount(0);
   const panel=page.locator('#credentialPanel');
   await expect(panel).toBeVisible();
-  const add=panel.getByRole('button',{name:'新增 Git 配置',exact:true});
+  const add=panel.getByRole('button',{name:addGitConfigLabel});
   const chooser=await add.isVisible();
   const row=panel.locator('[data-credential-row="gitToken"]');
   if(chooser)await expect(row).toHaveCount(0);
@@ -26,7 +32,7 @@ test('GitHub authorization has a separate manual token path',async({page},info)=
   await page.screenshot({path:info.outputPath('github-settings.png'),fullPage:true});
   if(chooser){
     await add.click();
-    await page.getByRole('listbox',{name:'新增 Git 配置',exact:true}).getByRole('option',{name:'GitHub',exact:true}).click();
+    await page.getByRole('listbox',{name:addGitConfigLabel}).getByRole('option',{name:'GitHub',exact:true}).click();
   }else await row.locator('[data-credential-act="setup"]').click();
   const wizard=page.locator('#credentialWizard');
   if(capability.enabled){
@@ -34,13 +40,13 @@ test('GitHub authorization has a separate manual token path',async({page},info)=
     await expect(wizard.locator('[data-github-start]')).toBeEnabled();
   }else{
     await expect(wizard.locator('[data-github-start]')).toBeHidden();
-    await expect(wizard).toContainText('已停用');
+    await expect(wizard).toContainText(disabledLabel);
   }
   await expect(wizard.locator('input[name="secret"]')).toHaveCount(0);
   await expect(wizard.locator('.github-admin,[data-github-client]')).toHaveCount(0);
   await expect(wizard).not.toContainText('Client ID');
   await page.screenshot({path:info.outputPath('github-authorization.png'),fullPage:true});
-  await wizard.getByRole('tab',{name:'访问令牌'}).click();
+  await wizard.getByRole('tab',{name:githubTokenTabLabel}).click();
   await expect(wizard.locator('input[name="secret"]')).toBeVisible();
   await expect(wizard.locator('[data-github-connect]')).toHaveCount(0);
   await page.screenshot({path:info.outputPath('github-manual.png'),fullPage:true});
