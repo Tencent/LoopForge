@@ -38,6 +38,8 @@ elements["#reqWorkflow"].value = "sop";
 elements["#importTAPDWorkflow"].value = "sop";
 const storage = new Map(), requests = [], notices = [], opened = [], chats = [];
 const ctx = {
+  // The isolated VM exercises the ZH baseline; production provides lfT at boot.
+  lfT: (zh, en, vi) => zh,
   reqUICopy: zh=>zh,
   issuesVI:()=>false,
   issuesCopy:zh=>zh,

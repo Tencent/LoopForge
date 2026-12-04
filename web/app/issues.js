@@ -804,7 +804,8 @@ async function importTAPDStory(e){
     if(idx>=0)state.data.issues[idx]=issue;else (state.data.issues||(state.data.issues=[])).unshift(issue);
     $('#importTAPDModal').classList.remove('open');
     renderIssues();
-    toast(`已导入 TAPD 工作项：${issue.title||issue.id}`,'ok');
+    const title=issue.title||issue.id;
+    toast(lfT(`已导入 TAPD 工作项：${title}`,`Imported TAPD work item: ${title}`,`Đã nhập công việc TAPD: ${title}`),'ok',2600,{data:true});
     if(issue.id)openIssueDetail(issue.id);
   }catch(err){toast(err.message)}
   finally{if(button){button.disabled=false;button.textContent='导入'}}

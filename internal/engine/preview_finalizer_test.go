@@ -65,6 +65,18 @@ func TestPendingPreviewHoldsWorkspaceCleanup(t *testing.T) {
 	}
 }
 
+// previewReleaseNotifyingHost keeps the real cleanup path while reporting when
+// the asynchronous finalizer has finished using its workspace.
+type previewReleaseNotifyingHost struct {
+	preview.Host
+	released chan<- struct{}
+}
+
+func (h previewReleaseNotifyingHost) ReleaseWorkspace(runID string) {
+	h.Host.ReleaseWorkspace(runID)
+	h.released <- struct{}{}
+}
+
 func TestReadyPreviewReleasesWorkspaceCleanup(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -75,6 +87,8 @@ func TestReadyPreviewReleasesWorkspaceCleanup(t *testing.T) {
 	t.Cleanup(store.Close)
 	engine := New(store, runtime.NewManager(root))
 	svc := enablePreview(t, engine, store)
+	releaseFinished := make(chan struct{}, 1)
+	svc.SetHost(previewReleaseNotifyingHost{Host: engine, released: releaseFinished})
 	run := domain.Run{
 		ID: "preview-ready", Status: "succeeded",
 		WorkflowSnapshot: domain.WorkflowDefinition{Preview: &domain.PreviewContract{Enabled: true, Kind: "static", SourcePath: "dist", IndexFile: "index.html"}},
@@ -120,6 +134,14 @@ func TestReadyPreviewReleasesWorkspaceCleanup(t *testing.T) {
 	}
 	if cleaned.WorkspaceCleanedAt.IsZero() {
 		t.Fatal("ready preview should release workspace cleanup")
+	}
+	select {
+	case <-releaseFinished:
+	case <-time.After(30 * time.Second):
+		t.Fatal("preview finalizer has not completed workspace release")
+	}
+	if _, err := os.Stat(workspace); !os.IsNotExist(err) {
+		t.Fatalf("ready preview workspace still exists after release: %v", err)
 	}
 }
 
