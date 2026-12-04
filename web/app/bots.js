@@ -222,7 +222,7 @@ async function botInteractionAction(id,kind,button){
 async function botVerifySender(sender,button){
  const bot=botInteractionBots().find(b=>b.id===botUI.interactionBotId)||botInteractionBots()[0];if(!bot)return;
  button.disabled=true;
- try{await api(`/api/notification-bots/${encodeURIComponent(bot.id)}/targets/verify`,{method:'POST',body:JSON.stringify({targetId:sender})});toast('试发成功，现在可以改用主动单聊发送','ok');loadBotInteractions()}
+ try{await api(`/api/notification-bots/${encodeURIComponent(bot.id)}/targets/verify`,{method:'POST',body:JSON.stringify({targetId:sender})});toast(lfT('试发成功，现在可以改用主动单聊发送','Test message sent successfully. You can now send a proactive direct message.','Gửi thử thành công. Giờ có thể dùng tin nhắn riêng chủ động.'),'ok');loadBotInteractions()}
  catch(e){toast(e.message,'err');button.disabled=false}
 }
 function botSkeletonHTML(rows=3){return `<div class="bot-skeleton-rows" aria-hidden="true">${'<div class="bot-skeleton"></div>'.repeat(rows)}</div>`}
@@ -536,7 +536,7 @@ function bindBotRetry(host){host.querySelectorAll('[data-delivery-retry]').forEa
 async function botConfirmDelivery(id,button){
  button.disabled=true;
  try{
-  await api(`/api/notification-deliveries/${encodeURIComponent(id)}/confirm?projectId=${encodeURIComponent(state.projectFilter)}`,{method:'POST'});toast('已记录为收到','ok');
+  await api(`/api/notification-deliveries/${encodeURIComponent(id)}/confirm?projectId=${encodeURIComponent(state.projectFilter)}`,{method:'POST'});toast(lfT('已记录为收到','Marked as received.','Đã ghi nhận là đã nhận.'),'ok');
   const item=botUI.deliveries.find(d=>d.id===id);if(item){item.status='sent';item.receiptSource='manual';item.lastError='管理员已确认收到'}
   const host=$('#botsContent');if(host&&item)botPatchDeliveryRow(host,item);
  }catch(e){toast(e.message,'err');button.disabled=false}

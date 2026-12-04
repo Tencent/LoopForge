@@ -72,12 +72,14 @@ test('existing project names including Chinese are still user-owned data', () =>
 });
 
 test('only the actual public baseline-alignment role gets a localized display name', () => {
-  assert.match(seeds, /'baseline-align-resolver','基线对齐执行员'/);
-  const role = { id: 'baseline-align-resolver', name: '基线对齐执行员', shared: true };
-  assert.equal(roleName(role, 'vi'), 'Tác tử đồng bộ baseline');
-  assert.equal(roleName(role, 'en'), 'Baseline alignment executor');
-  assert.equal(roleName(role, 'zh'), '基线对齐执行员');
-  assert.equal(role.name, '基线对齐执行员', 'stored role payload must remain untouched');
+  assert.match(seeds, /'baseline-align-resolver','Tác tử đồng bộ baseline'/);
+  for (const name of ['基线对齐执行员', 'Tác tử đồng bộ baseline']) {
+    const role = { id: 'baseline-align-resolver', name, shared: true };
+    assert.equal(roleName(role, 'vi'), 'Tác tử đồng bộ baseline');
+    assert.equal(roleName(role, 'en'), 'Baseline alignment executor');
+    assert.equal(roleName(role, 'zh'), '基线对齐执行员');
+    assert.equal(role.name, name, 'stored role payload must remain untouched');
+  }
   assert.match(agents, /escapeHTML\(agentPublicRoleDisplayName\(a\)\)/, 'list display must use localized label');
   assert.match(agents, /agentPublicRoleDisplayName\(a\)\} \$\{a\.name\}/, 'search must find visible and original names');
 });

@@ -3122,10 +3122,10 @@ export default function App() {
           </div>
         </div>
         {!chat.activeId && !chat.readOnly ? (
-          <section className="home-starters" aria-label={chatT("可以这样开始", "Có thể bắt đầu như sau")}>
+          <section className="home-starters" aria-label={chatT("可以这样开始", "Có thể bắt đầu như sau", "Ways to start")}>
             <div className="home-section-heading">
               <button className="quiet-button" type="button" onClick={() => setDialog({ type: "delivery-example" })}>
-                {chatT("查看交付示例", "Xem ví dụ bàn giao")}
+                {chatT("查看交付示例", "Xem ví dụ bàn giao", "See a delivery example")}
               </button>
             </div>
             <div className="home-starter-grid">
@@ -3218,7 +3218,7 @@ export default function App() {
               edit: dialog.fork ? chatT("创建分支", "Tạo nhánh", "Create branch") : chatT("编辑消息", "Chỉnh sửa tin nhắn", "Edit message"),
               settings: chatT("设置", "Cài đặt", "Settings"),
               advanced: chatT("高级设置", "Cài đặt nâng cao", "Advanced settings"),
-              "delivery-example": chatT("查看交付示例", "Xem ví dụ bàn giao"),
+              "delivery-example": chatT("查看交付示例", "Xem ví dụ bàn giao", "See a delivery example"),
             }[dialog.type]
           }
           onClose={closeDialog}

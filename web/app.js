@@ -753,8 +753,8 @@ function catalogVisible(projectId,shared){return catalogOwned(projectId)||catalo
 function isPlatformAdmin(){return !!(state.currentUser&&!state.currentUser.isGuest&&state.currentUser.isPlatformAdmin)}
 function canEditGeneric(wf){return catalogGeneric(wf)&&isPlatformAdmin()}
 function catalogGeneric(item){return !!item?.generic}
-// The backend persists Chinese seed names. Only localize display for verified
-// template provenance, canonical stage/role IDs and unchanged seed names.
+// The backend may persist Chinese legacy names or Vietnamese public seed names.
+// Localize only verified template provenance, canonical IDs and unchanged names.
 const SOP_SEED_TEMPLATE_IDS=['generic-backend-delivery','generic-frontend-delivery',
   'issue-fix-production','generic-product-delivery'];
 const SOP_SEED_WORKFLOW_COPY={
@@ -763,9 +763,8 @@ const SOP_SEED_WORKFLOW_COPY={
   'issue-fix-production':['通用缺陷修复 SOP','Generic bug-fix SOP','SOP sửa lỗi chung'],
   'generic-product-delivery':['通用产品方案 SOP','Generic product proposal SOP','SOP đề xuất sản phẩm chung'],
 };
-// When a project adopts a public template, the server retains its original
-// Chinese copy name and adds generic-source:<id>. Translate that generated name
-// only while it still matches the untouched default; an explicit rename wins.
+// Adopted project copies carry generic-source:<id>. Translate generated Chinese
+// or Vietnamese canonical names only while still untouched; an explicit rename wins.
 const SOP_SEED_CLONE_COPY={
   'generic-backend-delivery':['后端交付 SOP','Backend delivery SOP','SOP bàn giao backend'],
   'generic-frontend-delivery':['前端交付 SOP','Frontend delivery SOP','SOP bàn giao frontend'],
@@ -776,9 +775,9 @@ function sopSeedWorkflowDisplayName(wf){
   const source=sopSeedTemplateId(wf);
   const copy=wf?.generic?SOP_SEED_WORKFLOW_COPY[source]:SOP_SEED_CLONE_COPY[source];
   if(!copy)return wf?.name||'';
-  if(wf.name===copy[0])return window.lfT(...copy);
+  if(wf.name===copy[0]||wf.name===copy[2])return window.lfT(...copy);
   const current=copy.map(name=>name.replace(/\bSOP\b/g,'LOOP'));
-  return wf.name===current[0]?window.lfT(...current):wf.name||'';
+  return wf.name===current[0]||wf.name===current[2]?window.lfT(...current):wf.name||'';
 }
 const SOP_SEED_STAGE_COPY={
   clarify:['需求定型','Requirement scoping','Chốt yêu cầu'],
@@ -794,7 +793,8 @@ const SOP_SEED_STAGE_COPY={
 // Accept aliases only alongside a verified seed ID and workflow provenance.
 const SOP_SEED_LEGACY_STAGE_NAMES={implement:['实施'],review:['独立审查']};
 function sopSeedNameMatches(stage,name){
-  return name===SOP_SEED_STAGE_COPY[stage]?.[0]||(SOP_SEED_LEGACY_STAGE_NAMES[stage]||[]).includes(name);
+  const copy=SOP_SEED_STAGE_COPY[stage];
+  return !!copy&&(name===copy[0]||name===copy[2]||(SOP_SEED_LEGACY_STAGE_NAMES[stage]||[]).includes(name));
 }
 function sopSeedTemplateId(wf){
   if(!wf)return '';
@@ -808,7 +808,7 @@ function sopSeedNodeDisplayName(n,wf=state.workflow){
   const copy=SOP_SEED_STAGE_COPY[n?.id];
   if(!copy||!sopSeedTemplateId(wf)||!sopSeedNameMatches(n.id,n.name)||
      n.type!==(n.id==='accept'?'approval':'agent'))return n?.name||'';
-  return window.lfT(n.name,copy[1],copy[2]);
+  return window.lfT(n.name===copy[2]?copy[0]:n.name,copy[1],copy[2]);
 }
 function sopSeedRoleDisplayName(a,wf=null){
   if(!a)return '';
@@ -823,7 +823,7 @@ function sopSeedRoleDisplayName(a,wf=null){
       if(roleId!==seedId&&!(a.projectId&&roleId.startsWith(seedId+'-')))continue;
       if(wf&&wf.projectId&&a.projectId!==wf.projectId)continue;
       if(wf&&wf.generic&&a.projectId)continue;
-      return window.lfT(a.name,copy[1],copy[2]);
+      return window.lfT(a.name===copy[2]?copy[0]:a.name,copy[1],copy[2]);
     }
   }
   return a.name||'';

@@ -83,11 +83,14 @@ test('SOP project copy: user-defined Chinese role survives save and reload with 
     name: customName, description: customDescription,
   });
   const id = uid('sop-locale-clone');
+  const source = await get('/api/workflows/' + templateId);
+  const sourceLabel = source.nodes.find(n => n.id === 'clarify').name;
+  expect(sourceLabel).toBe('Chốt yêu cầu');
   const copied = await post('/api/workflows/' + templateId + '/clone', {
     id, name: 'E2E SOP bản sao', projectId: cfg.projectId, sandboxProfileId: cfg.sandbox,
   });
   track('workflow ' + id, () => del('/api/workflows/' + id));
-  expect(copied.nodes.find(n => n.id === 'clarify').name).toBe('需求定型');
+  expect(copied.nodes.find(n => n.id === 'clarify').name).toBe(sourceLabel);
   await page.goto('/#/flow/' + id);
   await language(page, 'vi');
   await page.locator('#nodes .flow-node[data-id="clarify"]').click();
@@ -101,7 +104,7 @@ test('SOP project copy: user-defined Chinese role survives save and reload with 
   await page.locator('#saveWorkflow').click();
   await expect.poll(async () => (await get('/api/workflows/' + id)).nodes.find(n => n.id === 'clarify').agentId).toBe(customId);
   const saved = await get('/api/workflows/' + id);
-  expect(saved.nodes.find(n => n.id === 'clarify').name).toBe('需求定型');
+  expect(saved.nodes.find(n => n.id === 'clarify').name).toBe(sourceLabel);
   await page.reload();
   await expect(page.locator('#nodes .flow-node[data-id="clarify"] .node-title')).toHaveText('Chốt yêu cầu');
   await expect(page.locator('#nodes .flow-node[data-id="clarify"] .node-subtitle')).toHaveText(customName);
