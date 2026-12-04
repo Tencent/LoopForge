@@ -59,8 +59,11 @@ type assistantEngineOption struct {
 	Personal   bool   `json:"personal"`
 	Credential string `json:"credential"`
 	// Missing and installable are reported only for a cloud chat hosted by this platform.
-	ServerMissing     bool `json:"serverMissing,omitempty"`
-	ServerInstallable bool `json:"serverInstallable,omitempty"`
+	ServerMissing     bool                             `json:"serverMissing,omitempty"`
+	ServerInstallable bool                             `json:"serverInstallable,omitempty"`
+	ExecutionTarget   *domain.AssistantExecutionTarget `json:"executionTarget,omitempty"`
+	ExecutionMachine  string                           `json:"executionMachine,omitempty"`
+	UnavailableReason string                           `json:"unavailableReason,omitempty"`
 }
 
 // assistantEngineCredentialField is the 个人配置 field that enables a CLI.

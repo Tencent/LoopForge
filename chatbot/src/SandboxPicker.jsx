@@ -5,15 +5,28 @@ import HarnessIcon from "./HarnessIcon";
 import "./sandbox-picker.css";
 
 const SANDBOX_KINDS = ["docker", "native"];
-const SANDBOX_KIND_LABELS = {
-  docker: "Docker",
-  native: "系统轻量隔离",
+// Only render platform-owned, unchanged seed names in the current language.
+// Custom sandbox names, IDs and CLI-produced text are user data, not UI copy.
+const PLATFORM_SANDBOX_NAMES = {
+  "Docker 隔离沙箱": ["Sandbox cách ly bằng Docker", "Docker sandbox"],
+  "通用后端容器沙箱": ["Sandbox Docker cho backend dùng chung", "Shared backend Docker sandbox"],
 };
-
+function platformSandboxName(sandbox) {
+  const name = sandbox?.name || sandbox?.id || "";
+  const seed = sandbox?.id === "generic-docker" &&
+    (!sandbox.projectId || sandbox.projectId === "platform") &&
+    PLATFORM_SANDBOX_NAMES[name];
+  return seed ? chatT(name, ...seed) : name;
+}
+function sandboxKindLabel(kind) {
+  return kind === "native"
+    ? chatT("系统轻量隔离", "Cô lập nhẹ ở cấp hệ điều hành", "Lightweight system isolation")
+    : "Docker";
+}
 export function sandboxDriverPresentation(driver) {
-  if (driver === "" || driver === "docker") return { label: SANDBOX_KIND_LABELS.docker, icon: "sandbox-container" };
-  if (["native", "seatbelt", "bwrap"].includes(driver)) return { label: SANDBOX_KIND_LABELS.native, icon: "sandbox-shield" };
-  return { label: driver || "未知类型", icon: "terminal" };
+  if (driver === "" || driver === "docker") return { label: "Docker", icon: "sandbox-container" };
+  if (["native", "seatbelt", "bwrap"].includes(driver)) return { label: sandboxKindLabel("native"), icon: "sandbox-shield" };
+  return { label: driver || chatT("未知类型", "Loại chưa xác định", "Unknown type"), icon: "terminal" };
 }
 
 function sandboxKind(sandbox) {
@@ -26,7 +39,12 @@ export function conversationSandboxOptions(sandboxes, project, selected = "") {
     .sort((a, b) => SANDBOX_KINDS.indexOf(sandboxKind(a)) - SANDBOX_KINDS.indexOf(sandboxKind(b)));
   const options = [
     { value: "", label: chatT("由 Agent 选择", "Để tác tử chọn") },
-    ...available.map((s) => ({ value: s.id, label: s.name || s.id, kind: sandboxKind(s) })),
+    ...available.map((s) => ({
+      value: s.id,
+      label: platformSandboxName(s),
+      kind: sandboxKind(s),
+      system: s.id === "generic-docker" && (!s.projectId || s.projectId === "platform"),
+    })),
   ];
   if (selected && !available.some((s) => s.id === selected)) {
     options.push({
@@ -57,7 +75,11 @@ export default function SandboxPicker({ chat, onCreate }) {
         title={chatT("任务会话使用任务的运行环境。", "Cuộc trò chuyện tác vụ dùng môi trường thực thi của tác vụ.")}
       >
         <HarnessIcon name="lock" size={12} interactive={false} />
-        <span>{chat.workspaceSandbox?.name || chatT("任务运行环境", "Môi trường thực thi tác vụ")}</span>
+        <span data-i18n-skip={chat.workspaceSandbox?.name ? "" : undefined}>
+          {chat.workspaceSandbox?.name
+            ? platformSandboxName(chat.workspaceSandbox)
+            : chatT("任务运行环境", "Môi trường thực thi tác vụ")}
+        </span>
       </span>
     );
   }
@@ -67,19 +89,20 @@ export default function SandboxPicker({ chat, onCreate }) {
     project,
     chat.sandboxProfileId,
   );
-  const label =
-    options.find((o) => o.value === chat.sandboxProfileId)?.label ||
-    options[0].label;
+  const selected = options.find((o) => o.value === chat.sandboxProfileId);
+  const label = selected?.label || options[0].label;
+  const named = !!(selected?.value && !selected.disabled);
   const menuOptions = options
     .filter((o) => !o.disabled)
     .map((o) => ({
       id: o.value,
       label: o.label,
-      description: o.value ? SANDBOX_KIND_LABELS[o.kind] : chatT("按 AI 助手设置里倾向的沙箱和任务需要自动选择", "Tự chọn theo sandbox ưu tiên trong cài đặt trợ lý AI và nhu cầu tác vụ"),
+      system: !o.value || o.system,
+      description: o.value ? sandboxKindLabel(o.kind) : chatT("按 AI 助手设置里倾向的沙箱和任务需要自动选择", "Tự chọn theo sandbox ưu tiên trong cài đặt trợ lý AI và nhu cầu tác vụ", "Select automatically based on preferred sandbox and task needs"),
       icon: o.value ? "terminal" : "folder",
     }));
   return (
-    <span className="menu-anchor sandbox-context" title={label}>
+    <span className="menu-anchor sandbox-context" title={label} data-i18n-skip-attrs={named ? "title" : undefined}>
       <button
         ref={trigger}
         type="button"
@@ -91,7 +114,7 @@ export default function SandboxPicker({ chat, onCreate }) {
         onClick={() => setOpen(!open)}
       >
         <HarnessIcon name="terminal" size={13} interactive={false} />
-        <span>{label}</span>
+        <span data-i18n-skip={named ? "" : undefined}>{label}</span>
         <HarnessIcon name="chevron-down" size={12} interactive={false} />
       </button>
       <SelectMenu

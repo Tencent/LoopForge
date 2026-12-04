@@ -22,10 +22,8 @@ func (d *Daemon) workspaceGate(key string) *sync.RWMutex {
 
 // requestGateKey resolves the same owner runnerWorkspaceRoot resolves.
 func requestGateKey(request domain.RunnerWorkspaceRequest) string {
-	if request.WorkspaceLayout == domain.RunnerWorkspaceLayoutShared {
-		if owner := strings.TrimSpace(request.WorkspaceRunID); owner != "" {
-			return owner
-		}
+	if request.WorkspaceLayout == domain.RunnerWorkspaceLayoutShared && request.WorkspaceRunID != "" {
+		return strings.TrimSpace(request.WorkspaceRunID)
 	}
 	return strings.TrimSpace(request.RunID)
 }
@@ -53,6 +51,10 @@ func (d *Daemon) taskGateKey(task domain.RunnerTask) string {
 				}
 			}
 		}
+	}
+	workspace := strings.TrimSpace(task.Workspace)
+	if owner := relativeWorkspaceOwner(workspace); owner != "" {
+		return owner
 	}
 	return task.RunID
 }

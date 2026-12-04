@@ -1,4 +1,4 @@
-import { chatT, chatLocale } from "./locale.js";
+import { chatT } from "./locale.js";
 // LOOP designer surface of the chatbot. The LOOP canvas (web/orchestrate.js)
 // embeds /chatbot/?surface=sop-designer in its side panel. The canvas owns the
 // graph and its build animation; this surface owns the conversation and talks
@@ -22,7 +22,7 @@ export const CONFIGURE_ROLE = "agentflow-sop-designer-role";
 export const PLACE = "agentflow-sop-designer-place"; // {draft}
 export const RESET = "agentflow-sop-designer-reset";
 
-export const SCENARIOS = [
+export const SCENARIOS = () => [
   [chatT("需求交付 · 澄清到放行", "Bàn giao yêu cầu · làm rõ đến phát hành"), chatT("搭一条需求交付流程：需求澄清、方案设计、编码实现、代码评审、人工放行，按顺序连起来", "Tạo quy trình bàn giao yêu cầu: làm rõ, thiết kế phương án, lập trình, rà soát mã và phê duyệt phát hành thủ công, nối theo thứ tự")],
   [chatT("缺陷修复 · 定位到确认", "Sửa lỗi · xác định đến xác nhận"), chatT("搭一条缺陷修复流程：定位问题、修改代码、跑单测和 lint、人工确认", "Tạo quy trình sửa lỗi: xác định vấn đề, sửa mã, chạy kiểm thử đơn vị và lint, xác nhận thủ công")],
   [chatT("发布前检查 · 变更清单", "Kiểm tra trước phát hành · danh sách thay đổi"), chatT("搭一条发布前检查：整理变更说明、回归检查、人工批准发布", "Tạo quy trình kiểm tra trước phát hành: tổng hợp mô tả thay đổi, kiểm tra hồi quy, phê duyệt phát hành thủ công")],
@@ -34,9 +34,10 @@ export const SCENARIOS = [
 ];
 
 export function scenarioPage(page, size = 4) {
-  const pages = Math.ceil(SCENARIOS.length / size);
+  const scenarios = SCENARIOS();
+  const pages = Math.ceil(scenarios.length / size);
   const start = (((page % pages) + pages) % pages) * size;
-  return SCENARIOS.slice(start, start + size);
+  return scenarios.slice(start, start + size);
 }
 
 export function designerParams(search) {

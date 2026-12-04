@@ -71,7 +71,7 @@ func VerifyGitPreparation(ctx context.Context, workspace string, repositories []
 		}
 		origin, err := gitwork.C(ctx, dir, "-c", "safe.directory=*", "config", "--local", "--get", "remote.origin.url")
 		if err != nil || domain.URLHasCredentials(origin) || canonicalGitRemote(origin) != canonicalGitRemote(r.CloneURL) {
-			return fmt.Errorf("repository %s: origin differs from the frozen clone URL", r.Name)
+			return domain.WithRunRecovery(fmt.Errorf("repository %s: origin differs from the frozen clone URL", r.Name), domain.RunRecoveryRepositoryMismatch)
 		}
 		branch := r.WorkBranch
 		if branch == "" {

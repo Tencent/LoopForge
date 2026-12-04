@@ -154,7 +154,7 @@ reset('skills', {});
 ctx.state.selectedAsset = '__new__';
 head = ctx.assetDetailHeadHTML({ id: '', name: '' }, { creating: true });
 assert.deepStrictEqual(buttons(head), ['back', 'cancel', 'save']);
-assert.ok(head.includes('新建技能') && head.includes('创建技能') && head.includes('创建后即可上传文件'));
+assert.ok(head.includes('新建技能') && head.includes('创建技能') && head.includes('在「文件」里上传本地技能'));
 assert.ok(!head.includes('asset-badge'), 'no status badge while creating');
 
 reset('rules', { rules: [{ id: 'tapd', name: 'TAPD', projectId: 'p2', shared: true }] });
@@ -174,9 +174,11 @@ assert.strictEqual(ctx.assetViewHash('skills'), '#/skills');
 
 // ---------- Form fields and save payloads per type ----------
 function fakeForm(values) {
+  const { contextFiles = {}, ...fields } = values;
   const elements = {};
-  for (const [name, value] of Object.entries(values)) elements[name] = typeof value === 'boolean' ? { checked: value, value: '' } : { value };
-  return { elements, querySelectorAll: () => [], querySelector: () => null };
+  for (const [name, value] of Object.entries(fields)) elements[name] = typeof value === 'boolean' ? { checked: value, value: '' } : { value };
+  const rows = Object.entries(contextFiles).map(([path, content]) => ({ querySelector: name => ({ value: name === '[data-context-path]' ? path : content }) }));
+  return { elements, querySelectorAll: name => name === '[data-context-file]' ? rows : [], querySelector: () => null };
 }
 function renderedFieldNames(type, asset) {
   const form = { innerHTML: '', elements: { driver: { value: asset.driver || 'docker', form: null } }, querySelectorAll: () => [], querySelector: () => null };
@@ -201,7 +203,7 @@ async function save(type, existing, values) {
 (async () => {
   const base = { name: 'N', description: 'D' };
   const sandboxFields = [
-    'cpuCores', 'description', 'dockerfileContent', 'dockerfileFiles', 'driver',
+    'cpuCores', 'dependencyCache', 'description', 'dockerfileContent', 'driver',
     'environment', 'id', 'memoryMiB', 'name', 'privileged', 'readOnlyRootFS', 'storageMiB', 'toolchain',
   ];
   const cases = [
@@ -216,7 +218,7 @@ async function save(type, existing, values) {
     ['sandboxes', { id: 'x', projectId: 'p1', driver: 'docker', dockerfile: { content: 'FROM old' } },
       {
         id: 'x', ...base, driver: 'docker', toolchain: ' Python 3.12 ', environment: '{}',
-        dockerfileContent: 'FROM x', dockerfileFiles: '{"a":"b"}', readOnlyRootFS: true,
+        dockerfileContent: 'FROM x', contextFiles: { a: 'b' }, readOnlyRootFS: true,
         privileged: true, cpuCores: '1.25', memoryMiB: '1536', storageMiB: '8192',
       },
       {
@@ -228,7 +230,7 @@ async function save(type, existing, values) {
     ['sandboxes', { id: 'n', projectId: 'p1', driver: 'native', toolchain: 'JDK 21' },
       {
         id: 'n', ...base, driver: 'native', toolchain: '', environment: '{"JAVA_HOME":"/opt/jdk"}',
-        dockerfileContent: 'FROM x', dockerfileFiles: '{}', readOnlyRootFS: true,
+        dockerfileContent: 'FROM x', readOnlyRootFS: true,
         privileged: true, cpuCores: '1.25', memoryMiB: '1536', storageMiB: '8192',
       },
       { id: 'n', name: 'N', description: 'D', projectId: 'p1', shared: false, driver: 'native', toolchain: '', environment: { JAVA_HOME: '/opt/jdk' } },

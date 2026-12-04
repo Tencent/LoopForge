@@ -80,6 +80,16 @@ func TestGroupNotificationCardClickByAnyMember(t *testing.T) {
 			t.Fatalf("%s: %+v %v", sender, ack, err)
 		}
 	}
+	// A disabled account is refused even though it is still a member.
+	if _, err := store.SetUserDisabled(44, true, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if ack, err := svc.accept(context.Background(), bot, cardClick("ou_maint", "retry", delivery.ID, "", "e-disabled")); err != nil || ack.Accepted || !strings.Contains(ack.Toast, "已停用") {
+		t.Fatalf("disabled member click = %+v %v", ack, err)
+	}
+	if _, err := store.SetUserDisabled(44, false, "owner"); err != nil {
+		t.Fatal(err)
+	}
 	// A click from another group is not this card's.
 	foreign := cardClick("ou_member", "retry", delivery.ID, "", "e-foreign")
 	foreign.CardChatID = "oc_elsewhere"

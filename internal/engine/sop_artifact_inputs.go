@@ -85,7 +85,9 @@ func inheritParentSOPInputs(parent domain.Run, child *domain.Run) error {
 }
 
 func selectedRunInputArtifacts(run domain.Run, direct, prior map[string]bool) []domain.Artifact {
-	out := latestInputArtifacts(run.Artifacts, direct, prior)
+	// Match upstream freshness semantics: stale or failed attempts must never
+	// be handed to a child, even while retaining frozen parent SOP inputs.
+	out := latestInputArtifacts(currentNodeArtifacts(run), direct, prior)
 	if run.ExecutionContext.ParentRunID == "" {
 		return out
 	}

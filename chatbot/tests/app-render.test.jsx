@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { modelProviderFor } from "../src/ModelProviderIcon";
+import { RichContent } from "../src/RichContent";
 
 const chat = {
   user: { id: "u1", loginName: "tester", chineseName: "测试用户" },
@@ -30,6 +31,8 @@ const chat = {
   ],
   setExecutor: vi.fn(),
   sponsoredModel: "m1",
+  sponsored: false,
+  modelCredentialSource: "",
   generation: null,
   live: { answer: "", thinking: "", tools: [], activity: [] },
   error: "",
@@ -71,6 +74,54 @@ vi.mock("mermaid", () => ({
 import App from "../src/App.jsx";
 
 describe("App", () => {
+  test("new-project composer localizes project and knowledge controls in Vietnamese and English", () => {
+    const previous = localStorage.getItem("loopforge.lang");
+    const original = { projectId: chat.projectId, activeId: chat.activeId, session: chat.session, knowledgeRefs: chat.knowledgeRefs, sandboxLocked: chat.sandboxLocked, local: chat.local };
+    Object.assign(chat, { projectId: "p1", activeId: null, session: null, knowledgeRefs: [], sandboxLocked: false, local: false });
+    try {
+      for (const [locale, projectLabel, knowledgeLabel] of [
+        ["vi", "Chọn dự án", "Liên kết kho tri thức cá nhân"],
+        ["en", "Select project", "Link my knowledge base"],
+      ]) {
+        localStorage.setItem("loopforge.lang", locale);
+        const view = render(<App />);
+        expect(view.container.querySelector(".project-picker")).toHaveAttribute("aria-label", projectLabel);
+        expect(view.container.querySelector(".knowledge-picker")).toHaveAttribute("aria-label", knowledgeLabel);
+        expect(view.container.querySelector(".knowledge-picker")).not.toHaveTextContent("知识库");
+        view.unmount();
+      }
+    } finally {
+      Object.assign(chat, original);
+      if (previous === null) localStorage.removeItem("loopforge.lang"); else localStorage.setItem("loopforge.lang", previous);
+    }
+  });
+
+  test("rich markdown helper labels stay localized while preserving file URL content", () => {
+    const previous = localStorage.getItem("loopforge.lang");
+    localStorage.setItem("loopforge.lang", "vi");
+    try {
+      const view = render(<RichContent message={'`file:///tmp/generated/report.pdf`'} />);
+      expect(view.container.querySelector("code")).toHaveAttribute("title", "Mở tệp đã xuất bản trong phần đầu ra của cuộc trò chuyện");
+      expect(view.container.querySelector("code")).toHaveTextContent("file:///tmp/generated/report.pdf");
+      view.unmount();
+    } finally {
+      if (previous === null) localStorage.removeItem("loopforge.lang"); else localStorage.setItem("loopforge.lang", previous);
+    }
+  });
+
+  test("home starter copy follows Vietnamese locale after module import", () => {
+    const previous = localStorage.getItem("loopforge.lang");
+    localStorage.setItem("loopforge.lang", "vi");
+    try {
+      const view = render(<App />);
+      expect(screen.getByText("Kết nối nhanh dự án")).toBeInTheDocument();
+      expect(screen.getByText("Kiểm tra môi trường chạy")).toBeInTheDocument();
+      view.unmount();
+    } finally {
+      if (previous === null) localStorage.removeItem("loopforge.lang"); else localStorage.setItem("loopforge.lang", previous);
+    }
+  });
+
   test("Vietnamese missing server CLI notice preserves its name and explains admin installation", () => {
     const previous = localStorage.getItem("loopforge.lang");
     const original = chat.missingServerCLI;
@@ -83,6 +134,66 @@ describe("App", () => {
     } finally {
       chat.missingServerCLI = original;
       if (previous === null) localStorage.removeItem("loopforge.lang"); else localStorage.setItem("loopforge.lang", previous);
+    }
+  });
+
+  test("continues the conversation with its linked requirement unavailable", async () => {
+    const original = { activeId: chat.activeId, session: chat.session, projectId: chat.projectId, issueId: chat.issueId, busy: chat.busy };
+    const user = userEvent.setup();
+    try {
+      Object.assign(chat, {
+        activeId: "linked-chat",
+        projectId: "p1",
+        issueId: "deleted-issue",
+        session: {
+          id: "linked-chat", projectId: "p1", issueId: "deleted-issue", issueUnavailable: true,
+          messages: [{ role: "user", content: "看看这个需求" }],
+        },
+      });
+      chat.send.mockClear();
+      chat.linkIssue.mockClear();
+      chat.linkIssue.mockResolvedValue(true);
+      const { rerender } = render(<App />);
+      const notice = screen.getByText("原关联需求不可用，可以直接继续对话。").closest(".linked-issue-notice");
+      expect(notice).toBeInTheDocument();
+      expect(notice.closest(".composer-stack")).toBeNull();
+      await user.type(screen.getByRole("textbox", { name: "消息" }), "继续");
+      await user.click(within(notice).getByRole("button", { name: "重新关联" }));
+      const picker = screen.getByRole("dialog", { name: "会话主需求" });
+      expect(within(picker).getByRole("button", { name: "解除关联" })).toBeInTheDocument();
+      expect(within(picker).queryByRole("link")).not.toBeInTheDocument();
+      await user.click(within(picker).getByRole("button", { name: "关闭" }));
+      expect(screen.getByRole("textbox", { name: "消息" })).toHaveValue("继续");
+      await user.click(within(notice).getByRole("button", { name: "解除关联" }));
+      expect(chat.linkIssue).toHaveBeenCalledWith("");
+      await user.click(screen.getByRole("button", { name: "发送消息" }));
+      expect(chat.send).toHaveBeenCalledWith(expect.objectContaining({ text: "继续" }));
+
+      chat.busy = true;
+      rerender(<App />);
+      expect(within(notice).getByRole("button", { name: "解除关联" })).toBeDisabled();
+      expect(within(notice).getByRole("button", { name: "重新关联" })).toBeDisabled();
+    } finally {
+      Object.assign(chat, original);
+    }
+  });
+
+  test("an empty Pi model directory explains the block and links to its own credential", async () => {
+    const original = { executor: chat.executor, executors: chat.executors, models: chat.models, model: chat.model, canEnterCustomModel: chat.canEnterCustomModel };
+    const parent = { postMessage: vi.fn() };
+    const descriptor = Object.getOwnPropertyDescriptor(window, "parent");
+    Object.defineProperty(window, "parent", { configurable: true, get: () => parent });
+    try {
+      Object.assign(chat, { executor: "pi", executors: [{ id: "pi", icon: "terminal", label: "Pi" }], models: [], model: "", canEnterCustomModel: false });
+      render(<App />);
+      await userEvent.setup().click(screen.getByRole("button", { name: "选择模型" }));
+      const menu = await screen.findByRole("menu", { name: "模型" });
+      expect(within(menu).getByText(/尚未提供具体模型/)).toBeInTheDocument();
+      fireEvent.click(within(menu).getByRole("menuitem", { name: "去添加模型" }));
+      expect(parent.postMessage).toHaveBeenCalledWith({ type: "agentflow-chat-open-view", view: "settings", credential: "agentCli.pi" }, location.origin);
+    } finally {
+      Object.assign(chat, original);
+      if (descriptor) Object.defineProperty(window, "parent", descriptor);
     }
   });
 
@@ -777,9 +888,13 @@ describe("App", () => {
 
   test("renders the ready empty state and opens primary controls", async () => {
     const user = userEvent.setup();
-    render(<App />);
+    const view = render(<App />);
 
-    expect(screen.getByText("快速接入")).toBeInTheDocument();
+    expect(screen.getByText("项目快速接入")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "查看交付示例" }));
+    expect(screen.getByRole("dialog", { name: "查看交付示例" })).toHaveTextContent("无需配置执行器");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(chat.send).not.toHaveBeenCalled();
     const settings = screen.queryByLabelText("设置");
     if (settings) await user.click(settings);
     fireEvent.keyDown(document, { key: "k", ctrlKey: true });
@@ -790,10 +905,187 @@ describe("App", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     // With no project the picker is highlighted so newcomers notice it.
     expect(screen.getByLabelText("选择项目")).toHaveClass("is-unset");
-    await user.click(screen.getByText("接入测试环境"));
-    expect(screen.getByRole("textbox").value).toMatch(/^带我一步步接入测试环境/);
-    await user.click(screen.getByText("选用 LOOP 与角色"));
-    expect(screen.getByRole("textbox").value).toMatch(/产品、前端、后端交付 LOOP/);
+    expect(screen.queryByText(/要检查代码仓库与交付流程，先选择项目/)).not.toBeInTheDocument();
+    await user.click(screen.getByText("检查运行环境"));
+    expect(screen.getByRole("listbox", { name: "项目" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox").value).toBe("");
+    expect(screen.queryByText("接入测试环境")).not.toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    const previousProject = chat.projectId;
+    try {
+      chat.projectId = "p1";
+      view.rerender(<App />);
+      await user.click(screen.getByText("检查运行环境"));
+      expect(screen.getByRole("textbox").value).toMatch(/^帮我检查当前项目的执行机器/);
+      expect(screen.queryByText(/补充要运行的仓库和命令，再发送给助手/)).not.toBeInTheDocument();
+      await user.click(screen.getByText("选用交付流程（LOOP）"));
+      expect(screen.getByRole("textbox").value).toMatch(/产品、前端和后端交付流程/);
+      expect(chat.send).not.toHaveBeenCalled();
+    } finally {
+      chat.projectId = previousProject;
+    }
+  });
+
+  test("the CodeBuddy model menu displays the current credential source and personal settings action", async () => {
+    const saved = { ...chat };
+    const user = userEvent.setup();
+    Object.assign(chat, { sponsored: true, modelCredentialSource: "平台共享模型" });
+    try {
+      const view = render(<App />);
+      await user.click(screen.getByRole("button", { name: "选择模型" }));
+      const menu = screen.getByRole("menu", { name: "模型" });
+      expect(within(menu).getAllByText("平台共享模型")).toHaveLength(2);
+      expect(within(menu).getByRole("menuitem", { name: "配置个人 CodeBuddy Key" })).toBeInTheDocument();
+      Object.assign(chat, { user: { ...chat.user, codeBuddyApiKeyConfigured: true }, sponsored: false, modelCredentialSource: "个人 API Key" });
+      view.rerender(<App />);
+      expect(within(menu).getAllByText("个人 API Key")).toHaveLength(2);
+      expect(within(menu).getByRole("menuitem", { name: "管理个人 CodeBuddy Key" })).toBeInTheDocument();
+    } finally {
+      Object.assign(chat, saved);
+    }
+  });
+
+  test("upload skips a partial download and keeps the complete file", async () => {
+    const previous = { ...chat };
+    const originalFetch = globalThis.fetch;
+    const upload = vi.fn(async (url, options) => {
+      if (String(url).endsWith("/api/assistant/attachments")) {
+        const name = options.body.get("file").name;
+        return { ok: true, json: async () => ({ id: "complete-file", name, mimeType: "text/plain", size: 9 }) };
+      }
+      return { ok: true, json: async () => [] };
+    });
+    globalThis.fetch = upload;
+    Object.assign(chat, { activeId: null, session: null, local: false });
+    try {
+      const { container } = render(<App />);
+      fireEvent.change(container.querySelector('input[type="file"]'), {
+        target: { files: [
+          new File(["partial content"], "meeting.CRDOWNLOAD"),
+          new File(["normal content"], "meeting.crdownload.md", { type: "text/markdown" }),
+        ] },
+      });
+      expect(await screen.findByText("meeting.crdownload.md")).toBeInTheDocument();
+      const uploads = upload.mock.calls.filter(([url]) => String(url).endsWith("/api/assistant/attachments"));
+      expect(uploads).toHaveLength(1);
+      expect(uploads[0][1].body.get("file").name).toBe("meeting.crdownload.md");
+      expect(chat.setError).toHaveBeenCalledWith(expect.stringContaining("尚未下载完成"));
+    } finally {
+      globalThis.fetch = originalFetch;
+      Object.assign(chat, previous);
+    }
+  });
+
+  test("a published SOP document can be submitted for a reviewable project LOOP draft", async () => {
+    const previous = { ...chat };
+    const user = userEvent.setup();
+    const file = { id: "24cfc5281ed6b06f61a545a1758aa66c", name: "发布方案.md", mimeType: "text/markdown", size: 120 };
+    const session = { id: "sop-conversion", title: "宣发流程", projectId: "p1", messages: [
+      { role: "assistant", content: "已发布文件", attachments: [file] },
+    ] };
+    const preference = `loopforge.assistant.conversation.u1.approval.session:${JSON.stringify([session.id, session.projectId])}`;
+    localStorage.setItem(preference, JSON.stringify({ mode: "auto" }));
+    Object.assign(chat, { session, activeId: session.id, projectId: "p1", local: false, readOnly: false, busy: false });
+    try {
+      render(<App />);
+      await user.click(screen.getByRole("button", { name: "存为流程草稿 发布方案.md" }));
+      expect(screen.getByRole("textbox", { name: "消息" }).value).toContain("保留步骤、人工门禁及交付产物");
+      expect(screen.getByText(/本条消息将生成待确认的 LOOP 草稿/)).toBeInTheDocument();
+      expect(chat.send).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "发送消息" }));
+      expect(chat.send).toHaveBeenCalledWith(expect.objectContaining({
+        approvalMode: "confirm", attachments: [], text: expect.stringContaining(file.id),
+      }));
+      expect(JSON.parse(localStorage.getItem(preference)).mode).toBe("auto");
+    } finally {
+      localStorage.removeItem(preference);
+      localStorage.removeItem(`agentflow.native-chat.draft.u1.${session.id}`);
+      Object.assign(chat, previous);
+    }
+  });
+
+  test("Vietnamese workflow draft prompt preserves the original attachment name and ID", async () => {
+    const previous = { ...chat };
+    const priorLocale = localStorage.getItem("loopforge.lang");
+    const file = { id: "24cfc5281ed6b06f61a545a1758aa66c", name: "发布方案.md", mimeType: "text/markdown", size: 120 };
+    const session = { id: "sop-conversion", title: "宣发流程", projectId: "p1", messages: [
+      { role: "assistant", content: "已发布文件", attachments: [file] },
+    ] };
+    const preference = `loopforge.assistant.conversation.u1.approval.session:${JSON.stringify([session.id, session.projectId])}`;
+    localStorage.setItem("loopforge.lang", "vi");
+    localStorage.setItem(preference, JSON.stringify({ mode: "auto" }));
+    Object.assign(chat, { session, activeId: session.id, projectId: "p1", local: false, readOnly: false, busy: false });
+    try {
+      const view = render(<App />);
+      const user = userEvent.setup();
+      const draftButton = screen.getByRole("button", { name: `Lưu thành bản nháp quy trình ${file.name}` });
+      expect(draftButton).not.toBeDisabled();
+      await user.click(draftButton);
+      const editor = screen.getByRole("textbox", { name: "Tin nhắn" });
+      await waitFor(() => expect(editor.value).toContain("Hãy lưu quy trình đã xác nhận"));
+      expect(editor.value).toContain("Dùng tệp đã xuất bản");
+      expect(editor.value).toContain("发布方案.md");
+      expect(editor.value).toContain(file.id);
+      expect(editor.value).not.toContain("保留步骤、人工门禁及交付产物");
+      view.unmount();
+    } finally {
+      localStorage.removeItem(`agentflow.native-chat.draft.u1.${session.id}`);
+      localStorage.removeItem(preference);
+      Object.assign(chat, previous);
+      if (priorLocale === null) localStorage.removeItem("loopforge.lang"); else localStorage.setItem("loopforge.lang", priorLocale);
+    }
+  });
+
+  test("conversation search finds an unloaded conversation by message text", async () => {
+    const originalFetch = globalThis.fetch;
+    const user = userEvent.setup();
+    const query = "上线顺序";
+    globalThis.fetch = vi.fn(async url => {
+      const path = new URL(url, location.origin);
+      const hit = path.pathname === "/api/assistant/sessions" && path.searchParams.get("messageQuery") === query;
+      return {
+        ok: true,
+        json: async () => hit ? [{
+          id: "from-history", title: "交付讨论", projectId: "p1", updatedAt: "2026-10-21T10:00:00Z",
+        }] : [],
+      };
+    });
+    try {
+      render(<App />);
+      fireEvent.keyDown(document, { key: "k", ctrlKey: true });
+      await user.type(screen.getByLabelText("搜索会话标题、项目或消息"), query);
+      expect(await within(screen.getByRole("dialog")).findByText("交付讨论")).toBeInTheDocument();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("the shell can open the existing conversation search from another view", () => {
+    render(<App />);
+    const openSearch = (origin) => fireEvent(window, new MessageEvent("message", {
+      source: window.parent, origin, data: { type: "agentflow-chat-open-search" },
+    }));
+    openSearch("https://unrelated.test");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    openSearch(location.origin);
+    expect(screen.getByRole("dialog", { name: "搜索会话" })).toBeInTheDocument();
+  });
+
+  test("ordinary project conversations explain who can read sent files and link access", () => {
+    const previous = { ...chat };
+    const session = { id: "visibility", title: "交付跟进", projectId: "p1", messages: [] };
+    Object.assign(chat, { session, activeId: session.id, projectId: "p1", local: false });
+    try {
+      const view = render(<App />);
+      const badge = screen.getByText("项目可见");
+      expect(badge).toHaveAttribute("title", expect.stringContaining("附件"));
+      expect(badge).toHaveAttribute("title", expect.stringContaining("持链接可只读查看"));
+      chat.session = { ...session, knowledgeRestricted: true };
+      view.rerender(<App />);
+      expect(screen.getByText("项目可见").getAttribute("title")).not.toContain("持链接");
+    } finally {
+      Object.assign(chat, previous);
+    }
   });
 
   test("questions and replies show when they were sent, and the header switches project", async () => {
@@ -877,7 +1169,7 @@ describe("App", () => {
     expect(screen.getAllByText("已有会话").length).toBeGreaterThan(0);
     const textbox = screen.getByRole("textbox");
     await user.type(textbox, "继续");
-    const send = screen.queryByLabelText(/发送/);
+    const send = screen.queryByRole("button", { name: "发送消息" });
     if (send) await user.click(send);
     expect(chat.send).toHaveBeenCalled();
 
@@ -926,7 +1218,10 @@ describe("App", () => {
     await user.click(await screen.findByLabelText("筛选会话"));
     await user.click(screen.getByText("已归档"));
     await user.click(screen.getByLabelText("搜索会话"));
-    await user.type(screen.getByLabelText("搜索会话名称"), "已有");
+    await user.type(screen.getByLabelText("搜索会话标题、项目或消息"), "已有");
+    fireEvent.keyDown(document, { key: "Escape" });
+    await user.click(screen.getByLabelText("搜索会话"));
+    expect(screen.getByLabelText("搜索会话标题、项目或消息")).toHaveValue("已有");
     fireEvent.keyDown(document, { key: "Escape" });
     fireEvent.keyDown(document, { key: ",", ctrlKey: true });
     expect(screen.getByText("个人配置与模型凭据")).toBeInTheDocument();

@@ -178,6 +178,9 @@ func (h *catalogHandlers) skillFile(c *gin.Context) {
 	}
 	switch c.Request.Method {
 	case http.MethodGet:
+		if !skill.Shared && !h.requireCatalogReader(c, skill.ProjectID) {
+			return
+		}
 		content, ok := h.repo.SkillFileContent(skillID, filePath)
 		if !ok {
 			c.JSON(http.StatusNotFound, map[string]string{"error": "file not found"})

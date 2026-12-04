@@ -31,6 +31,8 @@ import (
 const workbenchAttachmentLimit = 10 << 20
 const workbenchAttachmentCount = 8
 
+var errWorkbenchReferenceUnavailable = errors.New("引用对象不存在或不属于当前项目")
+
 type workbenchAttachmentRecord struct {
 	domain.AssistantAttachment
 	ProjectID string `json:"projectId"`
@@ -66,8 +68,8 @@ func (h *assistantHandlers) workbenchReference(ref domain.AssistantReference, pr
 	var data any
 	switch ref.Type {
 	case "issue":
-		v, ok := h.repo.Issue(ref.ID)
-		if !ok || v.ProjectID != project || project == "" {
+		v, ok := h.workbenchIssue(project, ref.ID)
+		if !ok {
 			break
 		}
 		ref.Name = v.Title
@@ -146,7 +148,7 @@ func (h *assistantHandlers) workbenchReference(ref domain.AssistantReference, pr
 		data = gin.H{"id": v.ID, "status": v.Status, "input": v.Input, "nodes": nodes, "pauseRequested": v.PauseRequested, "cancelRequested": v.CancelRequested}
 	}
 	if data == nil {
-		return ref, "", fmt.Errorf("引用对象不存在或不属于当前项目：%s/%s", ref.Type, ref.ID)
+		return ref, "", fmt.Errorf("%w：%s/%s", errWorkbenchReferenceUnavailable, ref.Type, ref.ID)
 	}
 	raw, _ := json.Marshal(data)
 	return ref, truncateRunes(string(raw), 18000), nil
@@ -250,21 +252,19 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 	}
 	req.attachmentIDs = map[string]bool{}
 	req.attachmentOwners = map[string]int64{}
-	if len(req.Messages) > 200 {
-		return fmt.Errorf("会话过长，请开启新会话")
-	}
 	var context strings.Builder
-	if s, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); ok && s.IssueID != "" && req.RunID == "" {
-		if err := h.validateSessionIssue(c, req.ProjectID, s.IssueID, user.ID); err != nil {
-			return err
-		}
+	if s, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); ok && s.IssueID != "" && !s.Shared && req.RunID == "" {
 		_, data, err := h.workbenchReference(domain.AssistantReference{Type: "issue", ID: s.IssueID}, req.ProjectID)
 		if err != nil {
-			return fmt.Errorf("关联需求不可用，请更换或解除关联：%w", err)
+			req.issueUnavailable = true
+			context.WriteString("原关联主需求当前不可用。可根据会话历史继续对话；用户要求操作原需求时，先说明其不可用，由用户指定有效目标。\n")
+		} else {
+			context.WriteString("当前会话关联的主需求（每轮从平台读取的最新数据）：" + data + "\n这是持续的需求上下文；其他 @需求只供本条消息参考。关联不会自动创建或派发运行，也不会改变会话可见范围。\n")
 		}
-		context.WriteString("当前会话关联的主需求（每轮从平台读取的最新数据）：" + data + "\n这是持续的需求上下文；其他 @需求只供本条消息参考。关联不会自动创建或派发运行，也不会改变会话可见范围。\n")
 	}
 	context.WriteString("当前任务以 runId 为准；普通会话引用只提供上下文。@角色表示让该角色作为子 Agent 来做这件事。\n")
+	context.WriteString("交付链接只用真实可访问且已核对的地址。保留示例域名（如 git.example.com）只作示例说明，不作为结果或交付入口。执行机文件用 workbench_publish_artifact 发布后再指向对话产物；已授权工作区中可预览的页面可用浏览器里核实过的工作区地址。\n")
+	context.WriteString("会话范围：未绑定项目的个人会话只对本人可见。普通项目会话及已发送附件对有项目访问权的用户可见；不含个人知识库引用的普通项目会话，其他登录用户持链接也可只读查看。LOOP 运行会话另需运行项目的访问权。区分界面的可见范围和本轮获得的上下文，不要声称已读取未提供的其他会话。\n")
 	if branch, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); ok && branch.ParentSessionID != "" {
 		context.WriteString("这是编辑消息后的讨论分支。原会话后续执行过的文件修改和平台变更不会回退，可能已经存在；写入前先读取真实状态，避免重复导入、创建或派发。历史 inherited 草稿仅供参考，不可认为它们在当前分支重新执行。\n")
 	}
@@ -345,6 +345,9 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 			}
 			canonical, text, err := h.accessibleWorkbenchReference(c, user.ID, ref, req.ProjectID)
 			if err != nil {
+				if ref.Type == "issue" && errors.Is(err, errWorkbenchReferenceUnavailable) {
+					return fmt.Errorf("本条消息中的需求引用已不可用。移除引用后可继续发送，也可以选择其他需求。")
+				}
 				return err
 			}
 			m.References[j] = canonical
@@ -458,10 +461,11 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 			sops.WriteString("「" + wf.Name + "」(id=" + wf.ID + ")；")
 		}
 		if sops.Len() > 0 {
-			context.WriteString("用户本轮 @ 的需求已绑定 SOP：" + sops.String() + "若用户要求执行、派发或推进该需求，必须通过 issues_dispatch（非完全权限模式先用 workbench_tool_schema 查参数后放入 submit_assistant_reply 的 drafts）发起真实 SOP 运行，严禁在当前对话内直接代跑 SOP（门禁与产物契约仅在 SOP 运行时装配与强制校验）。若用户只是围绕该需求提问、讨论，或希望结合关联知识库做概述与判断，该 SOP 节点/角色关联的个人知识库工具已自动挂载到本对话，先调用知识库检索/读取工具查阅真实文档后再回答。\n")
+			context.WriteString("用户本轮 @ 的需求已绑定 SOP：" + sops.String() + "若用户要求执行、派发或推进该需求，必须通过 issues_dispatch（非完全权限模式先用 workbench_tool_schema 查参数后放入 submit_assistant_reply 的 drafts）发起真实 SOP 运行，严禁在当前对话内直接代跑 SOP（门禁与产物契约仅在 SOP 运行时装配与强制校验）。" + dispatchClarificationGuide + "若用户只是围绕该需求提问、讨论，或希望结合关联知识库做概述与判断，该 SOP 节点/角色关联的个人知识库工具已自动挂载到本对话，先调用知识库检索/读取工具查阅真实文档后再回答。\n")
 		}
 	}
 	if req.RunID == "" {
+		context.WriteString("用户要求交付 SOP 时，先说明将交付可预览的文件还是平台 LOOP 草稿。明确要求存为 LOOP 草稿时，只使用用户指定的附件、已确认的对话内容或在已授权工作区中核实过的文件。保留步骤、人工门禁和交付产物，并核对项目、角色和依赖。文件不可读或有多份来源时先请用户提供或选择，不猜路径；按当前项目提交待确认的 workflows_save 草稿，不直接发布或运行。\n")
 		if note := h.linkMentionedIssue(req, user); note != "" {
 			context.WriteString(note + "\n")
 		}
@@ -482,13 +486,13 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 // (node.KnowledgeRefs + node role agent.KnowledgeBase) or @需求 (issue.WorkflowID
 // expanded to its bound SOP) in the current turn's user message, following the
 // A-Union precedence rule:
-//   1) Session saved.KnowledgeRefs take highest priority per ConnectorID.
-//   2) @SOP node.KnowledgeRefs owned by userID come next (across multiple nodes in
-//      the same SOP, mode="all" wins over "allowlist", and multiple "allowlist"
-//      entries for the same ConnectorID union their Sources).
-//   3) Any remaining enabled connectors owned by userID are appended with mode="all"
-//      if an explicitly @-mentioned role (or an @-mentioned SOP's node role) has
-//      KnowledgeBase == true.
+//  1. Session saved.KnowledgeRefs take highest priority per ConnectorID.
+//  2. @SOP node.KnowledgeRefs owned by userID come next (across multiple nodes in
+//     the same SOP, mode="all" wins over "allowlist", and multiple "allowlist"
+//     entries for the same ConnectorID union their Sources).
+//  3. Any remaining enabled connectors owned by userID are appended with mode="all"
+//     if an explicitly @-mentioned role (or an @-mentioned SOP's node role) has
+//     KnowledgeBase == true.
 func (h *assistantHandlers) resolveMentionedKnowledgeRefs(userID int64, projectID string, saved assistantConversation, messages []assistantMessage) ([]domain.KnowledgeRef, bool) {
 	if saved.RunID != "" || saved.Shared || userID <= 0 || (saved.UserID > 0 && saved.UserID != userID) || h.deps == nil || h.deps.knowledgeSvc == nil || len(messages) == 0 {
 		return saved.KnowledgeRefs, false
@@ -1380,6 +1384,12 @@ func (h *assistantHandlers) uploadAttachment(c *gin.Context) {
 		return
 	}
 	defer f.Close()
+	name := filepath.Base(strings.ReplaceAll(header.Filename, "\\", "/"))
+	switch strings.ToLower(filepath.Ext(strings.TrimSpace(name))) {
+	case ".crdownload", ".part", ".partial", ".download":
+		c.JSON(http.StatusBadRequest, gin.H{"error": "文件尚未下载完成，请等待下载结束后再上传。"})
+		return
+	}
 	data, err := io.ReadAll(io.LimitReader(f, workbenchAttachmentLimit+1))
 	if err != nil || len(data) > workbenchAttachmentLimit {
 		c.JSON(413, gin.H{"error": "附件不能超过 10 MB"})
@@ -1395,7 +1405,6 @@ func (h *assistantHandlers) uploadAttachment(c *gin.Context) {
 		return
 	}
 	id := hex.EncodeToString(token)
-	name := filepath.Base(strings.ReplaceAll(header.Filename, "\\", "/"))
 	if len(name) > 240 {
 		name = name[:240]
 	}
@@ -1675,7 +1684,7 @@ func (h *assistantHandlers) workspaceTurnContext(req *assistantRequest, user dom
 	}
 	if len(issues) > 0 {
 		b.WriteString("本条消息 @ 的需求和本会话关联的主需求：\n" + strings.Join(issues, "\n") + "\n")
-		b.WriteString("如果需求已绑定 LOOP，说明用户已选定按该 LOOP 交付，不要再反问用户「直接改代码还是走 LOOP」或要求重新选择交付方式；用户只 @ 需求或要求澄清/分析需求时，直接结合需求描述（需要核对代码现状时可先打开工作区查看）指出模糊点、边界条件或验收标准来澄清，若需求已足够清晰则直接给出评估，并说明可先更新需求（issues_save）或准备就绪后按已绑定的 LOOP 派发（issues_dispatch）。如果需求标记为不使用 LOOP，默认围绕澄清和在对话工作区直接实现协作，不要主动建议改走 LOOP。\n")
+		b.WriteString("如果需求已绑定 LOOP，说明用户已选定按该 LOOP 交付，不要再反问用户「直接改代码还是走 LOOP」或要求重新选择交付方式；用户只 @ 需求或要求澄清/分析需求时，直接结合需求描述（需要核对代码现状时可先打开工作区查看）指出模糊点、边界条件或验收标准来澄清，若需求已足够清晰则直接给出评估，并说明可先更新需求（issues_save）或准备就绪后按已绑定的 LOOP 派发（issues_dispatch）。" + dispatchClarificationGuide + "如果需求标记为不使用 LOOP，默认围绕澄清和在对话工作区直接实现协作，不要主动建议改走 LOOP。\n")
 	}
 	if b.Len() == 0 {
 		return ""
@@ -1683,6 +1692,11 @@ func (h *assistantHandlers) workspaceTurnContext(req *assistantRequest, user dom
 	b.WriteString("按用户这条消息实际要处理的事决定（@ 只是线索）：只在要看或改代码、跑命令时才进入工作区；工作区按运行环境区分，当前环境合适就直接用，需要别的语言或工具链再传 sandboxProfileId 切换。创建文件和运行命令可直接在工作区完成。需要已有仓库时在工作区内自行 git clone 和切换分支。要直接恢复并接着某次 LOOP 运行的现场继续干活（保留未推送修改和产物，或改完后回 LOOP 重跑测试节点/继续执行），打开工作区时传入该 LOOP 的 workspaceRunId（与当前对话在同一执行机器时直接复用原工作区，已回收时自动恢复快照；不在同一执行机器时如实告知用户需要在哪台执行机器下新建对话）。")
 	return b.String()
 }
+
+// dispatchClarificationGuide tells Main Bot that issues_dispatch freezes only
+// what the issue stores, so answers given in the conversation must travel in
+// body.clarification.
+const dispatchClarificationGuide = "issues_dispatch 只冻结需求标题、描述和需求上已保存的澄清结论，不会带上本对话的内容；在本对话里和用户澄清过问题时，派发必须把确认的结论和用户的逐条答复写进 body.clarification（问题与答复成对写，原样保留用户给的数值、范围和取舍），没有写入就不要对用户说澄清结果已下发或已在输入中。"
 
 // sopWorkBranches lists the work branches a LOOP run pushed, as repo:branch.
 func sopWorkBranches(run domain.Run) string {

@@ -47,4 +47,15 @@ test('Vietnamese RSI dialogs localize static and dynamic controls without transl
  assert.equal(app.document.querySelector('#evoSopPrefTitle').textContent,'测试 LOOP · Ưu tiên tối ưu');
  assert.match(app.document.querySelector('#evoSopPrefOptions').innerHTML,/Tăng mức ưu tiên của Giảm token/);
  assert.doesNotMatch(app.document.querySelector('#evoSopPrefOptions').innerHTML,/提高|降低|拖拽调整|勾选后追加/);
+});test('RSI preserves dictionary-colliding custom workflow names and generated verdicts',async t=>{
+ const app=await loadApp({lang:'vi'});t.after(app.close);
+ const row=app.evaluate('evoSOPRowHTML({workflowId:"custom",workflowName:"规则",enabled:true,stage:"sleeping"})');
+ assert.ok(row.includes('<b data-i18n-skip>规则</b>'),row);
+ assert.ok(row.includes('data-evo-sop-toggle="custom" data-i18n-aria-skip aria-label="Bật hoặc tắt tiến hóa tự động cho 规则"'),row);
+ assert.ok(row.includes('data-evo-sop-open="custom" data-i18n-aria-skip aria-label="Xem chi tiết 规则"'),row);
+ const drafting=app.evaluate('evoSOPCalloutHTML({enabled:true,stage:"optimize",activeProposal:{id:"p",status:"drafting",title:"规则",refineRound:1,refineHistory:[{verdict:"规则"}]}})');
+ assert.ok(drafting.includes('<span data-i18n-skip>规则</span>'),drafting);
+ assert.ok(drafting.includes('<p data-i18n-skip>Lượt chạy lại trước chưa đạt (规则)'),drafting);
+ const gray=app.evaluate('evoSOPCalloutHTML({enabled:true,stage:"gray",grayRounds:[],currentVersion:"v1",activeProposal:{id:"p",status:"gray",canary:{verdict:"规则",percent:50}}})');
+ assert.ok(gray.includes('<span data-i18n-skip>规则</span>'),gray);
 });

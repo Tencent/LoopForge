@@ -10,6 +10,8 @@
     const current = ['en', 'vi'].includes(root.dataset.lang) ? root.dataset.lang : 'zh';
     if (value === current || root.classList.contains('lang-leaving')) return;
     try { localStorage.setItem('loopforge.lang', value); } catch { /* A blocked store keeps the previous language after reload. */ }
+    // Let forms save drafts before the language switch forces a reload.
+    try { window.dispatchEvent(new Event('loopforge:lang-leave')); } catch { /* Listeners must not block the switch. */ }
     const groups = [...document.querySelectorAll('.lang-switch')];
     for (const group of groups) {
       group.querySelectorAll('[data-lang-value]').forEach(btn => {
@@ -98,6 +100,8 @@
   // user data, for an element whose own copy must still be translated (a card
   // labelled with the asset name it shows).
   const dataAttr = (el, name) => !!el.closest(DATA_SEL) || (el.getAttribute('data-i18n-data-attrs') || '').split(/\s+/).includes(name);
+  // A component may already write a localized title containing user-owned data.
+  const skipAttr = (el, name) => (el.getAttribute('data-i18n-skip-attrs') || '').split(/\s+/).includes(name);
   const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const fragments = Object.keys(dict).filter(k => k.length > 1).sort((a, b) => b.length - a.length);
   const fragmentRE = fragments.length ? new RegExp('(?<![\\u3400-\\u9fff])(?:' + fragments.map(escape).join('|') + ')(?![\\u3400-\\u9fff])', 'g') : null;
@@ -118,6 +122,7 @@
     [counted('(?:共\\s*)?(\\d+)\\s*个模型'), (_, n) => isVi ? `${n} mô hình` : `${n} model${n === '1' ? '' : 's'}`],
     [counted('(?:共\\s*)?(\\d+)\\s*个任务'), (_, n) => isVi ? `${n} tác vụ` : `${n} task${n === '1' ? '' : 's'}`],
     [counted('每\\s*(\\d+)\\s*次'), (_, n) => isVi ? `Mỗi ${n} lần chạy` : `Every ${n} run${n === '1' ? '' : 's'}`],
+    [/每\s*(\d+)\s*分钟/g, (_, n) => sharedCopy(`Every ${n} min`, `Mỗi ${n} phút`)],
   ];
   const patterns = [
     // Dynamic provider errors must be translated before individual text fragments.
@@ -165,6 +170,12 @@
     for (const [re, rep] of shareCauses) if (re.test(cause)) return cause.replace(re, rep);
     return HAN.test(cause) ? translate(cause) : cause;
   };
+  // Patterns with a user-written name are translated atomically, before fragment
+  // rewriting could accidentally translate their names or protocol identifiers.
+  const placeholderKeys = new Set(['LoopForge 云端', '加载执行机器…', '执行机器加载失败', '由 Agent 选择', '任务运行环境']);
+  const placeholder = name => placeholderKeys.has(name) && Object.hasOwn(dict,name) ? dict[name] : name;
+  const nword = (n, enOne, enMany, vi) => isVi ? `${n} ${vi}` : `${n} ${n === '1' ? enOne : enMany}`;
+  const speakers = (n,partial) => isVi ? `${n} người đã phát biểu${partial ? ', một số người nói trước đây không có trong dữ liệu' : ''}` : `${nword(n,'person','people','người')} spoke${partial ? ', some earlier speakers were not recorded' : ''}`;
   const wrapped = [
     // First, so a cause ending in 不存在 etc. is not taken for a reference by the rules below.
     [new RegExp(`共享任务引用资产不可用：共享 ${REF} 失败：(.+?)(?=\\s*$)`), (_, ref, cause) => SHARED_REF + sharedCopy(`failed to share ${ref}: `, `không thể chia sẻ ${ref}: `) + shareCause(cause)],
@@ -176,6 +187,48 @@
     [new RegExp(`共享任务引用资产不可用：${REF} 不存在(?=\\s*$)`), (_, ref) => SHARED_REF + sharedCopy(`${ref} doesn't exist`, `${ref} không tồn tại`)],
     [/共享任务引用资产不可用：最多引用 (\d+) 个资产(?=\s*$)/, (_, n) => SHARED_REF + sharedCopy(`a task can reference up to ${n} assets`, `một tác vụ có thể tham chiếu tối đa ${n} tài nguyên`)],
     [/共享任务引用资产不可用：直接引用列表与共享版本不一致(?=\s*$)/, () => SHARED_REF + sharedCopy(`the referenced assets don't match the shared version`, 'danh sách tài nguyên tham chiếu không khớp phiên bản dùng chung')],
+    // Upstream chat/meta copy; translated as a complete wrapper, preserving each free-form slot.
+    [/^发现\s*(\d+)\s*条运行轨迹问题$/, (_, n) => sharedCopy(`Found ${n} run trace issue${n === '1' ? '' : 's'}`, `Phát hiện ${n} vấn đề trong lịch sử chạy`)],
+    [/^执行机器：(.+)$/, (_, name) => sharedCopy(`Runner: ${placeholder(name)}`, `Runner: ${placeholder(name)}`)],
+    [/^运行环境：(.+)$/, (_, name) => sharedCopy(`Environment: ${placeholder(name)}`, `Môi trường thực thi: ${placeholder(name)}`)],
+    [/^当前项目：(.+)，切换项目$/, (_, name) => sharedCopy(`Current project: ${name}. Switch project`, `Dự án hiện tại: ${name}. Chuyển dự án`)],
+    [/^当前项目：(.+)，点击切换项目$/, (_, name) => sharedCopy(`Current project: ${name}. Click to switch`, `Dự án hiện tại: ${name}. Nhấp để chuyển dự án`)],
+    [/^查看改动，共 (\d+) 个文件$/, (_, n) => sharedCopy(`View changes, ${nword(n, 'file', 'files','tệp')}`, `Xem thay đổi, tổng ${n} tệp`)],
+    [/^(\d+) 个新产物$/, (_, n) => sharedCopy(nword(n, 'new artifact', 'new artifacts', 'sản phẩm mới'), `${n} sản phẩm mới`)],
+    [/^(\d+) 条未读$/, (_, n) => sharedCopy(`${n} unread`, `${n} chưa đọc`)],
+    [/^(\d+) 个运行中$/, (_, n) => sharedCopy(`${n} running`, `${n} đang chạy`)],
+    [/^(\d+) 个失败$/, (_, n) => sharedCopy(`${n} failed`, `${n} thất bại`)],
+    [/^(\d+) 个任务启用中$/, (_, n) => sharedCopy(`${nword(n,'task','tasks','tác vụ')} enabled`, `${n} tác vụ đã bật`)],
+    [/^展开其余 (\d+) 条$/, (_, n) => sharedCopy(`Show ${n} more`, `Hiện thêm ${n}`)],
+    [/^(.+) 未安装在平台服务器上。请联系管理员安装。$/, (_, name) => sharedCopy(`${name} is not installed on the platform server. Ask an administrator to install it.`, `${name} chưa được cài trên máy chủ nền tảng. Hãy liên hệ quản trị viên để cài đặt.`)],
+    [/^(.+) 未安装在平台服务器上。$/, (_, name) => sharedCopy(`${name} is not installed on the platform server.`, `${name} chưa được cài trên máy chủ nền tảng.`)],
+    [/^本对话使用 (.+)，对话开始后不能切换 CLI；换 CLI 请新建对话$/, (_, name) => sharedCopy(`This conversation uses ${name}. The CLI can't be changed after it starts; start a new conversation to switch.`, `Cuộc trò chuyện dùng ${name}. Không thể đổi CLI sau khi bắt đầu; hãy tạo cuộc trò chuyện mới để đổi CLI.`)],
+    [/^定时任务 (.+) 的会话$/, (_, name) => sharedCopy(`Conversations for scheduled task ${name}`, `Cuộc trò chuyện của tác vụ theo lịch ${name}`)],
+    [/^立即执行 (?!一次$)(.+)$/, (_, name) => sharedCopy(`Run ${name} now`, `Chạy ngay ${name}`)],
+    [/^打开 (.+) 设置$/, (_, name) => sharedCopy(`Open settings for ${name}`, `Mở cài đặt của ${name}`)],
+    [/^(.+)的会话$/, (_, name) => sharedCopy(`${name} conversations`, `Cuộc trò chuyện của ${name}`)],
+    [/^(.+)的搜索结果$/, (_, name) => sharedCopy(`Search results in ${name}`, `Kết quả tìm kiếm trong ${name}`)],
+    [/^移除引用 (.+)$/, (_, name) => sharedCopy(`Remove reference ${name}`, `Xóa tham chiếu ${name}`)],
+    [/^已关联 · (.+)$/, (_, name) => sharedCopy(`Linked · ${name}`, `Đã liên kết · ${name}`)],
+    [/^(\d+) 人发过言(，部分历史发言人未记录)?：(.+)$/, (_, n, partial, names) => `${speakers(n,partial)}: ${names}`],
+    [/^查看会话参与人，(\d+) 人发过言(，部分历史发言人未记录)?$/, (_, n, partial) => sharedCopy(`View participants, ${speakers(n,partial)}`, `Xem người tham gia, ${speakers(n,partial)}`)],
+    [/^(\d+) 人发过言(，部分历史发言人未记录)?$/, (_, n, partial) => speakers(n,partial)],
+    [/^你不是「(.+)」的成员，不能在这个项目里对话。请项目 Owner 把你加入项目，或先用「个人对话」。$/, (_, name) => sharedCopy(`You aren't a member of “${name}”, so you can't chat in this project. Ask the owner to add you, or start from a personal chat.`, `Bạn không phải thành viên của “${name}” nên không thể trò chuyện trong dự án. Hãy nhờ Owner thêm bạn hoặc dùng trò chuyện cá nhân.`)],
+    [/^你不是「(.+)」的 Owner，不能为它绑定仓库。请新建自己的项目并绑定，或关闭「绑定仓库」继续体验。$/, (_, name) => sharedCopy(`You aren't the owner of “${name}”, so you can't link a repository to it. Create your own project and link it, or turn off “Link repository” to continue.`, `Bạn không phải Owner của “${name}” nên không thể gắn repository. Hãy tạo dự án riêng hoặc tắt “Gắn repository” để tiếp tục.`)],
+    [/^由 Runner 在所选机器上执行。会话已绑定到 (.+)。$/, (_, name) => sharedCopy(`Runs on the selected machine via Runner. This conversation is bound to ${placeholder(name)}.`, `Chạy trên máy đã chọn qua Runner. Cuộc trò chuyện đã gắn với ${placeholder(name)}.`)],
+    [/^由平台托管的执行环境运行。会话已绑定到 (.+)。$/, (_, name) => sharedCopy(`Runs in the platform-hosted environment. This conversation is bound to ${placeholder(name)}.`, `Chạy trong môi trường do nền tảng quản lý. Cuộc trò chuyện đã gắn với ${placeholder(name)}.`)],
+    [/^新建项目「(.+)」$/, (_, name) => sharedCopy(`Create the project “${name}”`, `Tạo dự án “${name}”`)],
+    [/^绑定 (.+)$/, (_, name) => sharedCopy(`Link ${name}`, `Liên kết ${name}`)],
+    [/^使用 "(.+)"$/, (_, value) => sharedCopy(`Use "${value}"`, `Sử dụng "${value}"`)],
+    [/^以本会话已发布的文件 (.+)（附件 ID (.+)）为准。$/, (_, file, id) => sharedCopy(`Use the file published in this conversation, ${file} (attachment ID ${id}).`, `Dùng tệp ${file} đã phát hành trong cuộc trò chuyện (ID tệp đính kèm ${id}).`)],
+    [/^请读取本会话当前工作区中我选定的文件，工作区相对路径为 (.+)。$/, (_, path) => sharedCopy(`Read the file I selected in this conversation's workspace. Workspace path: ${path}.`, `Đọc tệp đã chọn trong workspace cuộc trò chuyện, đường dẫn tương đối: ${path}.`)],
+    [/^使用已有项目「(.+)」$/, (_, name) => sharedCopy(`Use the existing project “${name}”`, `Sử dụng dự án có sẵn “${name}”`)],
+    [/^移除 (.+)$/, (_, name) => sharedCopy(`Remove ${name}`, `Xóa ${name}`)],
+    [/^查看图片 (.+)$/, (_, name) => sharedCopy(`View image ${name}`, `Xem ảnh ${name}`)],
+    [/^正在上传 (.+)$/, (_, name) => sharedCopy(`Uploading ${name}`, `Đang tải lên ${name}`)],
+    [/^环境已不可用 · (.+)$/, (_, name) => sharedCopy(`Environment unavailable · ${name}`, `Môi trường không còn khả dụng · ${name}`)],
+    [/^运行 (.+) 的「(.+)」节点失败了，帮我分析具体卡在哪里、原因是什么、需要谁做什么。$/, (_, run, node) => sharedCopy(`Run ${run}, node “${node}”, failed. Help me see where it is stuck, why, and who needs to do what.`, `Run ${run}, node “${node}” đã thất bại. Hãy phân tích chỗ bị kẹt, nguyên nhân và việc cần làm.`)],
+    [/^运行 (.+) 的「(.+)」节点在等待人工确认，帮我分析具体卡在哪里、原因是什么、需要谁做什么。$/, (_, run, node) => sharedCopy(`Run ${run}, node “${node}”, is waiting for approval. Help me see where it is stuck, why, and who needs to do what.`, `Run ${run}, node “${node}” đang chờ phê duyệt. Hãy phân tích chỗ bị kẹt, nguyên nhân và việc cần làm.`)],
   ];
   // Text before the wrapped error (a caller's own prefix) still goes through the usual passes.
   function translateWrapped(text) {
@@ -249,6 +302,7 @@
   function translateAttrs(el) {
     if (el.closest && el.closest(SKIP_SEL)) return;
     for (const name of ATTRS) {
+      if (el.getAttribute && skipAttr(el, name)) continue;
       // Some source-localized accessibility labels include user-owned names.
       if (name === 'aria-label' && el.hasAttribute?.('data-i18n-aria-skip')) continue;
       // Option metadata is rendered as a visible subtitle by HuiSelect.

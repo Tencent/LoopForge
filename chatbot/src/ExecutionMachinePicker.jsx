@@ -41,6 +41,7 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
   const label = known && loadError
     ? `${machineLabel} · ${chatT("需检查", "Cần kiểm tra", "Check required")}`
     : machineLabel;
+  const named = known && !!runnerId;
   const online =
     known && !loadError &&
     (runnerId
@@ -48,9 +49,20 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
       : chat.cloudPool?.configured
         ? chat.cloudPool.online > 0
         : true);
+  const location = !known ? "" : runnerId
+    ? chatT("由 Runner 在所选机器上执行", "Thực thi bằng Runner trên máy đã chọn", "Runs on the selected machine through a Runner")
+    : chatT("由平台托管的执行环境运行", "Chạy trong môi trường do nền tảng quản lý", "Runs in a platform-managed environment");
   const title = locked
-    ? loadError || chatT(`当前会话执行机器：${label}。会话已绑定，后续运行始终使用此机器。`, `Máy thực thi cuộc trò chuyện hiện tại: ${label}. Cuộc trò chuyện đã liên kết; các lượt sau luôn dùng máy này.`)
-    : chat.machineError || chatT("选择执行机器，发送首条消息后固定", "Chọn máy thực thi; cố định sau khi gửi tin nhắn đầu tiên");
+    ? loadError || chatT(
+      `${location}。会话已绑定到 ${label}。`,
+      `${location}. Cuộc trò chuyện đã gắn với ${label}.`,
+      `${location}. Conversation pinned to ${label}.`,
+    )
+    : chat.machineError || chatT(
+      `${location ? location + "。" : ""}发送首条消息后固定执行位置。`,
+      `${location ? location + ". " : ""}Vị trí thực thi được cố định sau tin nhắn đầu tiên.`,
+      `${location ? location + ". " : ""}Execution location becomes fixed after the first message.`,
+    );
   const sandbox = chat.workspaceSandbox;
   const sandboxType = sandboxDriverPresentation(sandbox?.driver);
   const sandboxLabel = sandbox?.id ? `${sandboxType.label}-${sandbox.id}` : "";
@@ -60,7 +72,7 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
       <span className={`machine-context machine-fixed${sandboxLabel ? " has-sandbox" : ""}`}>
         <span className="machine-name" title={title}>
           <HarnessIcon name="server" size={13} interactive={false} />
-          <span>{label}</span>
+          <span data-i18n-skip={named ? "" : undefined}>{label}</span>
           <HarnessIcon name="lock" size={11} interactive={false} />
         </span>
         {sandboxLabel ? (
@@ -80,11 +92,12 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
         {
           id: "",
           label: chatT("LoopForge 云端", "Đám mây LoopForge"),
+          system: true,
           icon: "server",
           description:
             chat.cloudPool?.configured && !chat.cloudPool.online
               ? chatT("暂无在线机器", "Chưa có máy trực tuyến")
-              : chatT("平台自动分配", "Nền tảng tự phân bổ"),
+              : chatT("由平台分配和托管", "Nền tảng phân bổ và quản lý", "Platform-assigned and managed"),
         },
         ...(chat.availableMachines || []).map((row) => ({
           id: row.id,
@@ -116,7 +129,7 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
         }}
       >
         <HarnessIcon name="server" size={13} interactive={false} />
-        <span>{label}</span>
+        <span data-i18n-skip={named ? "" : undefined}>{label}</span>
         <i
           className={`connection-dot${online ? " online" : ""}`}
           aria-hidden="true"

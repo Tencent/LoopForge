@@ -97,7 +97,10 @@ for (const [lang,fn,args,expected] of [
     "「项目」项目内 · alice 负责的执行"
   ]
 ]) test(`dynamic localization: ${lang} ${fn} ${JSON.stringify(args)}`,()=>{
-  const context = vm.createContext({window:{lfLang:()=>lang}});
+  // This VM executes UI helpers without the real app bootstrap, which normally
+  // installs the three-language lfT function on window and as a global.
+  const lfT=(zh,en,vi)=>lang==='vi'?(vi??en??zh):lang==='en'?(en??zh):zh;
+  const context = vm.createContext({window:{lfLang:()=>lang,lfT},lfT});
   vm.runInContext(source,context);
   assert.equal(context[fn](...args),expected);
 });

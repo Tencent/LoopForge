@@ -26,6 +26,14 @@ func (h *mcpHandlers) mcpServers(c *gin.Context) {
 		} else {
 			items = visibleMCPServersForUser(items, 0)
 		}
+		if allowed, restricted := h.visibleProjectIDSet(c.Request); restricted {
+			items = filterVisibleCatalog(items, allowed, func(item domain.MCPServerDefinition) (string, bool) {
+				if item.Scope == "project" {
+					return item.ProjectID, false
+				}
+				return "", true
+			})
+		}
 		c.JSON(200, domain.PublicMCPServers(items))
 	case http.MethodDelete:
 		id := strings.TrimSpace(c.Query("id"))

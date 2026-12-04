@@ -10,9 +10,22 @@ function syncRunModalKnowledgeSummary(){
   }
   if(reset)reset.hidden=override===null||override===undefined;
 }
-function openRunModal(workflowId){
+function openRunModal(workflowId,{dependenciesOnly=false,projectId=state.projectFilter||currentProject()?.id||'',repositoryId}={}){
   const select=$('#runWorkflowChoice'),workflows=runnableWorkflowOptions();
+  const chosen=(state.data?.workflows||[]).find(w=>w.id===workflowId)||state.workflow?.id===workflowId&&state.workflow;
+  if(chosen&&!workflows.some(w=>w.id===chosen.id)&&(dependenciesOnly||!chosen.revision))workflows.unshift(chosen);
   select.innerHTML=workflows.map(w=>`<option value="${escapeHTML(w.id)}" ${w.id===workflowId?'selected':''}>${escapeHTML(w.name)}</option>`).join('')||'<option value="">暂无可运行 LOOP</option>';
+  select.disabled=dependenciesOnly;
+  const project=(state.data?.projects||[]).find(p=>p.id===projectId);
+  const repository=$('#runRepositoryChoice');
+  repository.innerHTML=`<option value="">${lfT('使用任务工作区','Use task workspace')}</option>`+(state.data?.repositories||[]).filter(r=>r.projectId===projectId).map(r=>`<option value="${escapeHTML(r.id)}">${escapeHTML(r.name||r.id)}</option>`).join('');
+  repository.value=repositoryId??project?.defaultRepositoryId??'';
+  if(!repository.value)repository.value='';
+  $('#runModalTitle').textContent=dependenciesOnly?lfT('运行依赖','Run dependencies'):lfT('发起流程运行','Start a workflow run');
+  $('#runModalTaskFields').hidden=dependenciesOnly;
+  $('#confirmRun').hidden=dependenciesOnly;
+  state.runModalProjectId=projectId;
+  state.runModalDependenciesOnly=dependenciesOnly;
   state.runModalKnowledgeRefs=null;
   syncRunModalKnowledgeSummary();
   const refBtn=$('#runKnowledgeRefsBtn');
@@ -25,9 +38,32 @@ function openRunModal(workflowId){
   };
   const resetBtn=$('#runKnowledgeRefsResetBtn');
   if(resetBtn)resetBtn.onclick=()=>{state.runModalKnowledgeRefs=null;syncRunModalKnowledgeSummary()};
-  $('#confirmRun').disabled=!workflows.length;
   $('#runModal').classList.add('open');
-  setTimeout(()=>$('#runInput').focus(),0);
+  select.onchange=repository.onchange=syncRunModalPreflight;
+  syncRunModalPreflight();
+  setTimeout(()=>(dependenciesOnly?$('#runModal .modal-close'):$('#runInput'))?.focus(),0);
+}
+function syncRunModalPreflight(){
+  const workflowId=$('#runWorkflowChoice').value,repositoryId=$('#runRepositoryChoice').value;
+  const current=state.workflow?.id===workflowId&&$('#flowView').classList.contains('active');
+  const workflow=current?state.workflow:(state.data?.workflows||[]).find(w=>w.id===workflowId);
+  const button=$('#confirmRun'),host=$('#runWorkflowReadiness');
+  button.disabled=true;
+  if(!workflow){
+    host.workflowPreflightRequest=null;
+    host.textContent=lfT('暂无可运行 LOOP','No runnable LOOPs');
+    return;
+  }
+  renderWorkflowStartPreflight(host,workflow,{
+    projectId:state.runModalProjectId,
+    repositoryId,
+    showSteps:true,
+    draft:current&&!flowReadOnly(workflow)&&(state.workflowDirty||!workflow.revision),
+    onSaved:state.runModalDependenciesOnly?undefined:syncRunModalPreflight,
+    onResult:ready=>{
+      if(button.getAttribute('aria-busy')!=='true')button.disabled=!ready||state.runModalDependenciesOnly;
+    }
+  });
 }
 
 // ---------- 执行机器 ----------
@@ -38,6 +74,7 @@ const runnerRuntimeTests=new Set();
 const runnerGrokAuth=new Map();
 const runnerAuthChanges=new Map();
 const runnerMaintenancePending=new Set();
+const runnerWorkspaceRootPending=new Set();
 const runnerPrivilegedSandboxPending=new Map();
 let runnerRuntimeMenu=null,runnerRuntimeTrigger=null;
 async function refreshRunners(silent){
@@ -262,6 +299,9 @@ function runnerCopyCommand(btn,text,message){
   if(!navigator.clipboard){failed();return}
   navigator.clipboard.writeText(text).then(done).catch(failed);
 }
+function runnerWorkspacePathValid(path){
+  return path.startsWith('/')&&!/[\x00-\x1f\x7f-\x9f]/.test(path);
+}
 function runnerProjectWritable(project){
   const userId=Number(state.currentUser?.id)||0;
   return !!(userId>0&&project&&!project.archivedAt&&(Number(project.ownerId)===userId||
@@ -287,7 +327,7 @@ function platformRunnerCardHTML(runner,isDefault,canSetDefault){
       <span class="runner-platform-sep" aria-hidden="true"></span>
       ${limit}
       ${runnerPrivilegedSandboxHTML(runner,runner.canEditLimit,true)}
-      ${canSetDefault?`<button type="button" class="button small ${isDefault?'ghost runner-text-button':'hui-btn-soft'}" data-runner-platform-default>${isDefault?'清除项目默认':'设为项目默认'}</button>`:''}
+      ${canSetDefault?`<button type="button" class="button small ${isDefault?'ghost':'hui-btn-soft'}" data-runner-platform-default>${isDefault?'清除项目默认':'设为项目默认'}</button>`:''}
     </div>
   </article>`;
 }
@@ -301,6 +341,21 @@ function renderRunnersView(){
   const tokenSpan=$('#bindToken');
   if(tokenSpan)tokenSpan.textContent=state.runnerBindCode?.code||lfT('生成中…','Generating…');
   const copyBtn=$('#copyBindCommand');
+  const workspaceInput=$('#bindWorkspaceRoot');
+  const workspaceArg=$('#bindWorkspaceArg');
+  const workspaceError=$('#bindWorkspaceError');
+  if(workspaceInput&&workspaceArg&&workspaceError){
+    const syncWorkspaceArg=()=>{
+      const path=workspaceInput.value.trim()?workspaceInput.value:'';
+      const valid=!path||runnerWorkspacePathValid(path);
+      workspaceInput.setAttribute('aria-invalid',String(!valid));
+      workspaceError.hidden=valid;
+      workspaceArg.textContent=path&&valid?" --workspace '"+path.replaceAll("'","'\"'\"'")+"'":'';
+      if(copyBtn)copyBtn.disabled=!valid;
+    };
+    workspaceInput.oninput=syncWorkspaceArg;
+    syncWorkspaceArg();
+  }
   if(copyBtn)copyBtn.onclick=()=>{
     const text=$('#bindCliCommand')?.textContent||'';
     runnerCopyCommand(copyBtn,text,lfT('已复制，10 分钟内有效','Copied; valid for 10 minutes'));
@@ -376,6 +431,7 @@ function renderRunnersView(){
   const focusedMenu=document.activeElement?.dataset.runnerRuntimeMenu;
   const focusedUpdate=document.activeElement?.dataset.runnerCheckUpdate;
   const focusedShare=document.activeElement?.dataset.runnerShare;
+  const focusedWorkspaceRoot=document.activeElement?.dataset.runnerWorkspaceRoot;
   const focusedPrivilege=document.activeElement?.dataset.runnerPrivilegedSandbox;
   const focusedPlatform=document.activeElement?.hasAttribute('data-runner-platform-default');
   closeRunnerRuntimeMenu();
@@ -397,6 +453,21 @@ function renderRunnersView(){
     const osLabel=runnerOSLabels[r.os]||r.os||'?';
     const defaultBlocker=runnerDefaultBlocker(r);
     const checking=runnerMaintenancePending.has(r.id);
+    const settingsItems=[
+      shared?`<span class="runner-limit-label">${runnerConcurrencyLabel(r)}</span>`:runnerRunLimitHTML(r),
+      runnerPrivilegedSandboxHTML(r,!shared)
+    ].filter(Boolean).join('');
+    const toolButtons=[
+      shared?'':`<button class="button ghost small" type="button" data-runner-workspace-root="${escapeHTML(r.id)}" aria-haspopup="dialog" ${r.status==='online'?'':'disabled'}>${huiIcon('folder')}<span>${lfT('工作区目录','Workspace root')}</span></button>`,
+      shared?'':`<button class="button ghost small" type="button" data-runner-share="${escapeHTML(r.id)}" aria-haspopup="dialog">${huiIcon('users')}<span>${lfT('共享项目','Shared projects')}${r.sharedProjectIds?.length?lfT(`（${r.sharedProjectIds.length}）`,` (${r.sharedProjectIds.length})`):''}</span></button>`,
+      shared||r.status==='online'?'':`<button class="button danger-outline small" type="button" data-remove-runner="${escapeHTML(r.id)}" title="机器已不再使用时移除绑定">${huiIcon('trash')}<span>移除</span></button>`
+    ].filter(Boolean).join('');
+    const defaultButtons=[
+      isPersonalDefault?'<button class="button ghost small" type="button" data-set-default="">清除个人默认</button>':'',
+      !shared&&!isPersonalDefault?`<button class="button hui-btn-soft small" type="button" ${defaultBlocker?`disabled title="${escapeHTML(defaultBlocker)}"`:''} data-set-default="${escapeHTML(r.id)}">设为个人默认</button>`:'',
+      isProjectDefault?'<button class="button ghost small" type="button" data-set-project-default="">清除项目默认</button>':'',
+      canSetProjectDefault?`<button class="button hui-btn-soft small" type="button" ${defaultBlocker?`disabled title="${escapeHTML(defaultBlocker)}"`:''} data-set-project-default="${escapeHTML(r.id)}">设为项目默认</button>`:''
+    ].filter(Boolean).join('');
     return `<article class="runner-card panel ${isDefault?'is-default':''}">
       <div class="runner-card-head">
         <span class="runner-machine-icon" aria-hidden="true">${huiIcon('monitor')}</span>
@@ -407,20 +478,13 @@ function renderRunnersView(){
         </div>
         <div class="runner-head-actions">${runnerStatusLabel(r.status,r.lastSeenAt)}${shared?'':`<button class="button ghost runner-check-update" type="button" data-runner-check-update="${escapeHTML(r.id)}" ${r.status!=='online'?'disabled':checking?'aria-disabled="true"':''}>${huiIcon(checking?'arc-spinner':'refresh')}${checking?lfT('处理中…','Working…'):lfT('检查更新','Check for updates')}</button>`}</div>
       </div>
-      <div class="runner-runtime-list">
+      <div class="runner-runtime-list${shared?' is-shared':''}">
         ${cliRows?`<div class="runner-runtime-heading"><span>CLI</span><button class="runner-auth-help" type="button" data-runner-auth-help aria-label="${lfT('模型认证说明','Model authentication help')}" aria-haspopup="dialog">${lfT('模型认证','Model auth')} ${huiIcon('info')}</button></div>`:''}
         ${cliSection}
       </div>
-      <div class="runner-card-action">
-        ${shared?`<span class="runner-limit-label">${runnerConcurrencyLabel(r)}</span>`:runnerRunLimitHTML(r)}
-        ${runnerPrivilegedSandboxHTML(r,!shared)}
-        <span class="runner-card-spacer"></span>
-        ${shared?'':`<button class="button ghost small runner-text-button" type="button" data-runner-share="${escapeHTML(r.id)}" aria-haspopup="dialog">${lfT('共享项目','Shared projects', "Dự án chia sẻ")}${r.sharedProjectIds?.length?lfT(`（${r.sharedProjectIds.length}）`,` (${r.sharedProjectIds.length})`, ` (${r.sharedProjectIds.length})`):''}</button>`}
-        ${isPersonalDefault?'<button class="button ghost small runner-text-button" type="button" data-set-default="">清除个人默认</button>':''}
-        ${shared||r.status==='online'?'':`<button class="button ghost small runner-text-button" type="button" data-remove-runner="${escapeHTML(r.id)}" title="机器已不再使用时移除绑定">移除</button>`}
-        ${!shared&&!isPersonalDefault?`<button class="button hui-btn-soft small" type="button" ${defaultBlocker?`disabled title="${escapeHTML(defaultBlocker)}"`:''} data-set-default="${escapeHTML(r.id)}">设为个人默认</button>`:''}
-        ${isProjectDefault?'<button class="button ghost small runner-text-button" type="button" data-set-project-default="">清除项目默认</button>':''}
-        ${canSetProjectDefault?`<button class="button hui-btn-soft small" type="button" ${defaultBlocker?`disabled title="${escapeHTML(defaultBlocker)}"`:''} data-set-project-default="${escapeHTML(r.id)}">设为项目默认</button>`:''}
+      <div class="runner-card-foot">
+        <div class="runner-card-settings">${settingsItems}</div>
+        ${toolButtons||defaultButtons?`<div class="runner-card-action">${toolButtons?`<div class="runner-card-tools">${toolButtons}</div>`:''}${defaultButtons?`<div class="runner-card-defaults">${defaultButtons}</div>`:''}</div>`:''}
       </div>
     </article>`;
   }).join('');
@@ -436,6 +500,10 @@ function renderRunnersView(){
   });
   list.querySelectorAll('[data-set-project-default]').forEach(btn=>{
     btn.onclick=()=>setDefaultRunner(btn.dataset.setProjectDefault,projectId);
+  });
+  list.querySelectorAll('[data-runner-workspace-root]').forEach(button=>{
+    button.onclick=()=>editRunnerWorkspaceRoot(button.dataset.runnerWorkspaceRoot);
+    if(!button.disabled&&button.dataset.runnerWorkspaceRoot===focusedWorkspaceRoot)button.focus({preventScroll:true});
   });
   list.querySelectorAll('[data-runner-share]').forEach(btn=>{
     btn.onclick=()=>editRunnerSharing(runners.find(r=>r.id===btn.dataset.runnerShare));
@@ -485,6 +553,39 @@ function renderRunnersView(){
   if(!runnerRefreshTimer)runnerRefreshTimer=setInterval(()=>{
     if(!document.hidden&&activeViewName()==='runners'&&!runnerRuntimeTrigger&&!$('#confirmModal.open')&&!document.activeElement?.matches?.('[data-runner-run-limit],[data-platform-run-limit],[data-runner-auth],[data-runner-key-help]'))refreshRunners(true);
   },15000);
+}
+async function editRunnerWorkspaceRoot(runnerId){
+  if(runnerWorkspaceRootPending.has(runnerId))return;
+  runnerWorkspaceRootPending.add(runnerId);
+  const endpoint=`/api/runners/${encodeURIComponent(runnerId)}/workspace-root`;
+  try{
+    const {path:current}=await api(endpoint,{silent:true});
+    let value=current;
+    let message=lfT('保存后，新建工作区使用此目录。已有工作区沿用各自的路径。','New workspaces use this folder after saving. Existing workspaces keep their paths.');
+    for(;;){
+      value=await afPrompt({
+        title:lfT('更改工作区根目录','Change workspace root'),
+        label:lfT('执行机器上的绝对路径','Absolute path on the execution machine'),
+        message,defaultValue:value,confirmText:lfT('保存','Save')
+      });
+      if(value===null||value===current)return;
+      if(!runnerWorkspacePathValid(value)){
+        message=lfT('请输入执行机器上的绝对路径。','Enter an absolute path on the execution machine.');
+        continue;
+      }
+      try{
+        await api(endpoint,{method:'PUT',body:JSON.stringify({path:value}),silent:true});
+        toast(lfT('工作区根目录已更新','Workspace root updated'),'ok');
+        return;
+      }catch(err){message=err.message}
+    }
+  }catch(err){
+    toast(err.code==='runner_workspace_root_upgrade_required'
+      ?lfT('请先更新 Runner，再在线修改工作区根目录','Update the Runner to change its workspace root online')
+      :err.message,'err');
+  }finally{
+    runnerWorkspaceRootPending.delete(runnerId);
+  }
 }
 async function editRunnerSharing(runner){
   const projects=(state.data.projects||[]).filter(runnerProjectWritable);

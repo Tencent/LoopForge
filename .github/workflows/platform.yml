@@ -224,8 +224,15 @@ jobs:
         working-directory: e2e
       - run: bash ../scripts/install-playwright-deps.sh npx playwright
         working-directory: e2e
+      - name: Verify first-run install source selection
+        run: bash scripts/test-first-run-source-selection.sh
       - name: Install the pinned release, or build this checkout when the release cannot run it
         run: |
+          if [[ "${GITHUB_EVENT_NAME:-}" == "pull_request" ]]; then
+            echo "::notice::Testing this pull request from the exact checkout"
+            ./start.sh dev
+            exit 0
+          fi
           pinned=$(sed -n 's/^ *image: \${LOOPFORGE_IMAGE:-\(.*\)}$/\1/p' compose.yaml)
           tag="v${pinned##*:}"
           schema=(migrations scripts/install-schema-extensions.sh scripts/install-observability-schema.sh)

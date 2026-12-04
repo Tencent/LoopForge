@@ -15,7 +15,7 @@ import {
   credentialFieldConfigured,
   openCredentialSettings,
 } from "./credentials";
-import { runProblems } from "./runs.js";
+import { openLoopRun, runProblems } from "./runs.js";
 import { IconButton } from "./ui";
 import "./run-alerts.css";
 
@@ -29,14 +29,6 @@ function readDismissed() {
   } catch {
     return [];
   }
-}
-function openRunPage(runId) {
-  if (window.parent !== window)
-    window.parent.postMessage(
-      { type: "agentflow-chat-open-view", view: "runs", runId },
-      location.origin,
-    );
-  else location.href = `/#/runs/${encodeURIComponent(runId)}`;
 }
 const prefersReducedMotion = () =>
   !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -161,6 +153,7 @@ function RunAlert({
     [error, setError] = useState("");
   const { run } = item;
   const failed = item.kind === "failed";
+  const newRun = item.recovery?.kind === "repository_snapshot_mismatch";
   const hint = credentialHint(item.reason);
   const ownerId = run.executionContext?.responsibleUserId;
   const mine = !ownerId || ownerId === user?.id;
@@ -222,11 +215,11 @@ function RunAlert({
         <span className="run-alert-lamp" aria-hidden="true" />
         <div className="run-alert-title">
           <div className="run-alert-title-row">
-            <strong>「{item.nodeName}」</strong>
+            <strong>「<span data-i18n-skip="">{item.nodeName}</span>」</strong>
             <span className="run-alert-tag">{tag}</span>
           </div>
           <span className="run-alert-meta">
-            {run.workflowSnapshot?.name || chatT("LOOP 运行", "Lượt chạy LOOP")} · <code>{run.id}</code>
+            <span data-i18n-skip={run.workflowSnapshot?.name ? "" : undefined}>{run.workflowSnapshot?.name || chatT("LOOP 运行", "Lượt chạy LOOP")}</span> · <code data-i18n-skip="">{run.id}</code>
           </span>
         </div>
         <IconButton
@@ -239,6 +232,8 @@ function RunAlert({
       </header>
       <div className="run-alert-body">
         <RunAlertReason text={item.reason} />
+        {item.recovery ? <p className="muted">{item.recovery.next}</p> : null}
+        {item.technicalDetail ? <details><summary>技术诊断</summary><pre data-i18n-skip="">{item.technicalDetail}</pre></details> : null}
         {showFix ? (
           <div className={`run-alert-fix${fixedSince ? " is-ok" : ""}`}>
             <div className="run-alert-fix-title">
@@ -303,7 +298,7 @@ function RunAlert({
           </div>
         ) : null}
         <div className="run-alert-actions">
-          {failed && !readOnly ? (
+          {failed && !readOnly && !newRun ? (
             <button
               type="button"
               className={`run-alert-btn${retryPrimary ? " primary" : ""}${busy ? " is-spinning" : ""}`}
@@ -314,14 +309,14 @@ function RunAlert({
               {busy ? chatT("正在重试…", "Đang thử lại…") : chatT("重试节点", "Thử lại bước")}
             </button>
           ) : null}
-          {!failed ? (
+          {!failed || newRun ? (
             <button
               type="button"
               className={`run-alert-btn${readOnly ? "" : " primary"}`}
-              onClick={() => openRunPage(run.id)}
+              onClick={() => openLoopRun(run.id)}
             >
               <HarnessIcon name="arrow-right" size={14} aria-hidden="true" />
-              {chatT("去确认", "Đi đến xác nhận")}
+              {newRun ? chatT("查看恢复方式", "Xem cách khôi phục", "View recovery options") : chatT("去确认", "Đi đến xác nhận")}
             </button>
           ) : null}
           <button

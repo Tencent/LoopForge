@@ -99,6 +99,7 @@ export default forwardRef(function MentionPicker(
     onRestoreFocus,
     editor,
     issueId,
+    issueUnavailable,
     onManageIssue,
     canManageIssue = false,
   },
@@ -327,7 +328,8 @@ export default forwardRef(function MentionPicker(
       <header>
         <HarnessIcon name="search" size={16} />
         <input
-          aria-label={chatT("搜索引用对象", "Tìm đối tượng tham chiếu")}
+          data-mention-search=""
+          aria-label={chatT("搜索引用对象", "Tìm đối tượng tham chiếu", "Search reference objects")}
           placeholder={
             type
               ? chatT(`搜索${referenceTypeLabel(type)}…`, `Tìm ${referenceTypeLabel(type)}…`)
@@ -343,17 +345,21 @@ export default forwardRef(function MentionPicker(
       {onManageIssue && (type === "issue" || issueId) ? (
         <button
           type="button"
-          className="mention-issue-context"
+          className={`mention-issue-context${issueUnavailable ? " is-unavailable" : ""}`}
           disabled={!canManageIssue}
           onClick={onManageIssue}
           aria-haspopup="dialog"
         >
-          <HarnessIcon name="doc" size={16} />
-          <span>{chatT("会话主需求", "Yêu cầu chính của cuộc trò chuyện")}</span>
-          <small>
-            {issueId ? chatT(`已关联 · ${currentIssue?.name || issueId}`, `Đã liên kết · ${currentIssue?.name || issueId}`) : chatT("未关联", "Chưa liên kết")}
+          <HarnessIcon name={issueUnavailable ? "warning" : "doc"} size={15} interactive={false} />
+          <span>{chatT("会话主需求", "Yêu cầu chính của cuộc trò chuyện", "Conversation's main issue")}</span>
+          <small data-i18n-skip="">
+            {issueUnavailable
+              ? chatT("关联需求不可用", "Yêu cầu đã liên kết không còn khả dụng", "Linked issue unavailable")
+              : issueId
+                ? chatT(`已关联 · ${currentIssue?.name || issueId}`, `Đã liên kết · ${currentIssue?.name || issueId}`, `Linked · ${currentIssue?.name || issueId}`)
+                : chatT("未关联", "Chưa liên kết", "Not linked")}
           </small>
-          <HarnessIcon name="chevron-right" size={14} />
+          <HarnessIcon name="chevron-right" size={14} interactive={false} />
         </button>
       ) : null}
       <div role="listbox" aria-label={chatT("平台对象", "Đối tượng nền tảng")} className="mention-options">
@@ -364,6 +370,7 @@ export default forwardRef(function MentionPicker(
               type="button"
               role="option"
               aria-selected={index === active}
+              data-mention-type={option.type}
               key={option.type + ":" + (option.id || option.type)}
               onPointerMove={() => setActive(index)}
               onMouseDown={(e) => e.preventDefault()}
@@ -371,17 +378,21 @@ export default forwardRef(function MentionPicker(
             >
               <HarnessIcon name={icon} size={18} />
               <span>
-                <strong>
+                <strong data-i18n-skip={categories ? undefined : ""}>
                   {categories ? referenceTypeLabel(option.type) : option.name || option.id}
                 </strong>
                 <small>
-                  {categories
-                    ? referenceTypeHint(option.type)
-                    : [
-                        referenceTypeLabel(option.type),
-                        option.projectName || chatT("共享", "Dùng chung"),
-                        option.id,
-                      ].join(" · ")}
+                  {categories ? referenceTypeHint(option.type) : (
+                    <>
+                      {referenceTypeLabel(option.type)}
+                      {" · "}
+                      <span data-i18n-skip={option.projectName ? "" : undefined}>
+                        {option.projectName || chatT("共享", "Dùng chung", "Shared")}
+                      </span>
+                      {" · "}
+                      <span data-i18n-skip="">{option.id}</span>
+                    </>
+                  )}
                 </small>
               </span>
               {categories ? (

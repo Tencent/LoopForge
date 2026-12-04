@@ -27,6 +27,52 @@ describe("conversation environment selection", () => {
     expect(select).not.toHaveBeenCalled();
   });
 
+  test("localizes only verified platform sandbox seed names and native driver labels, preserving custom names", async () => {
+    const original = localStorage.getItem("loopforge.lang");
+    localStorage.setItem("loopforge.lang", "vi");
+    try {
+      const rows = [
+        { id: "generic-docker", name: "Docker 隔离沙箱", projectId: "platform", shared: true, driver: "docker" },
+        { id: "team-custom", name: "Docker 隔离沙箱", projectId: "p", driver: "docker" },
+        { id: "builtin-fallback", name: "通用后端容器沙箱", projectId: "p", driver: "docker" },
+        { id: "native", name: "Native của nhóm", projectId: "p", driver: "native" },
+      ];
+      const options = conversationSandboxOptions(rows, project);
+      expect(options.find((o) => o.value === "generic-docker").label).toBe("Sandbox cách ly bằng Docker");
+      expect(options.find((o) => o.value === "team-custom").label).toBe("Docker 隔离沙箱");
+      expect(options.find((o) => o.value === "builtin-fallback").label).toBe("通用后端容器沙箱");
+      const user = userEvent.setup();
+      render(<SandboxPicker chat={{ projectId: "p", projects: [project], sandboxes: rows,
+        sandboxProfileId: "", selectSandbox: vi.fn() }} />);
+      await user.click(screen.getByRole("button", { name: /^Môi trường thực thi:/ }));
+      const menu = screen.getByRole("listbox", { name: "Sandbox" });
+      expect(menu).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: /Sandbox cách ly bằng Docker/ })).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: /Native của nhóm.*Cô lập nhẹ ở cấp hệ điều hành/ })).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: /Docker 隔离沙箱/ })).toBeInTheDocument();
+    } finally {
+      if (original === null) localStorage.removeItem("loopforge.lang");
+      else localStorage.setItem("loopforge.lang", original);
+    }
+  });
+
+  test("localizes the platform fallback name without rewriting a matching user-owned name", () => {
+    const original = localStorage.getItem("loopforge.lang");
+    localStorage.setItem("loopforge.lang", "vi");
+    try {
+      const rows = [
+        { id: "generic-docker", name: "通用后端容器沙箱", projectId: "platform", shared: true, driver: "docker" },
+        { id: "custom", name: "通用后端容器沙箱", projectId: "p", driver: "docker" },
+      ];
+      const options = conversationSandboxOptions(rows, project);
+      expect(options.find((o) => o.value === "generic-docker").label).toBe("Sandbox Docker cho backend dùng chung");
+      expect(options.find((o) => o.value === "custom").label).toBe("通用后端容器沙箱");
+    } finally {
+      if (original === null) localStorage.removeItem("loopforge.lang");
+      else localStorage.setItem("loopforge.lang", original);
+    }
+  });
+
   test("defaults to the agent's choice and lists only accessible sandboxes", () => {
     const options = conversationSandboxOptions(sandboxes, project);
     expect(options.map((o) => o.value)).toEqual(["", "business", "shared"]);

@@ -50,7 +50,7 @@ export default function QueuedMessages({
               className="queued-message-icon"
               aria-hidden="true"
             />
-            <span className="queued-message-text" title={steering.text}>
+            <span className="queued-message-text" title={steering.text} data-i18n-skip={steering.text ? "" : undefined}>
               {steering.text || chatT("图片与文件", "Hình ảnh và tệp")}
             </span>
             <span className="queued-message-state">{chatT("正在引导", "Đang điều hướng")}</span>
@@ -68,7 +68,7 @@ export default function QueuedMessages({
                 className="queued-message-icon"
                 aria-hidden="true"
               />
-              <span className="queued-message-text" title={item.text}>
+              <span className="queued-message-text" title={item.text} data-i18n-skip={item.text ? "" : undefined}>
                 {item.text || chatT("图片与文件", "Hình ảnh và tệp")}
               </span>
               {extra ? (

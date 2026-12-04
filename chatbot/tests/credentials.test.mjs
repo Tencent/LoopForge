@@ -12,6 +12,24 @@ import {
   credentialHint,
 } from "../src/credentials.js";
 
+test("credential recovery guides localize after the module has already loaded", () => {
+  const prior = localStorage.getItem("loopforge.lang");
+  try {
+    localStorage.setItem("loopforge.lang", "vi");
+    assert.deepEqual(credentialGuide("executors").steps, ["Thêm trình thực thi cần dùng trong cấu hình cá nhân rồi thử lại."]);
+    assert.match(credentialGuide("agentCli.pi").steps[0], /Trong «Cấu hình cá nhân/);
+    assert.deepEqual(credentialGuide("codeBuddyApiKey", { codeBuddyBaseUrl: "https://example.invalid" }).steps, [
+      "Trong cấu hình cá nhân, kiểm tra Base URL, khóa và quyền truy cập mô hình của cổng CodeBuddy tùy chỉnh.",
+      "Dùng «Kiểm tra kết nối» để xác minh cổng, sau đó quay lại thử lại.",
+    ]);
+    localStorage.setItem("loopforge.lang", "en");
+    assert.match(credentialGuide("executors").steps[0], /^Add the required executor/);
+    assert.match(credentialGuide("agentCli.pi").steps[0], /^Check .* in Personal settings/);
+  } finally {
+    if (prior === null) localStorage.removeItem("loopforge.lang"); else localStorage.setItem("loopforge.lang", prior);
+  }
+});
+
 test("CodeBuddy key links follow the selected network environment", () => {
   assert.equal(codeBuddyKeyURL(""), "https://www.codebuddy.ai/profile/keys");
   assert.equal(codeBuddyKeyURL("internal"), "https://copilot.tencent.com/profile/");

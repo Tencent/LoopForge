@@ -155,6 +155,7 @@
 #approvalsView .ap-menu-item.danger:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--hui-error) 6%, var(--hui-surface)); color: var(--hui-error); }
 
 /* ---------- Body: decision panel ---------- */
+#approvalsView .approval-overdue { color: var(--hui-warn); font-weight: 600; }
 #approvalsView .human-decision { display: flex; flex-direction: column; gap: 12px; width: 100%; }
 #approvalsView .human-gate-brief,
 #approvalsView .paused-run-callout .callout-content {

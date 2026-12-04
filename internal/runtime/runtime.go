@@ -88,18 +88,19 @@ type ProviderCredential struct {
 	APIKey   string
 	BaseURL  string
 	Protocol string
-	// Models is the user's saved model catalog for an agent CLI; Cursor
-	// resolves folded families from it (CursorModelID).
+	// Models is the user's saved model catalog, including the metadata used
+	// to resolve Cursor model families and Codex context window overrides.
 	Models []domain.CLIModel
 }
 
 type InvocationOptions struct {
-	RunID           string
-	NodeID          string
-	ResumeSessionID string
-	GateResultPath  string
-	Repositories    []domain.RepositoryContext
-	RunnerLogin     bool
+	RunID              string
+	NodeID             string
+	ResumeSessionID    string
+	GateResultPath     string
+	Repositories       []domain.RepositoryContext
+	RunnerLogin        bool
+	CodexContextWindow int64
 	// BrowserMCP is resolved on the executing host, never sent to a runner.
 	BrowserMCP *domain.MCPServerDefinition `json:"-"`
 	// DisableBrowser skips automatic browser provisioning for this invocation.
@@ -151,6 +152,8 @@ type CommandSpec struct {
 	// codeBuddySOPInput is the first frame of a CodeBuddy SOP's stdin stream.
 	// The protocol observer opens and owns the pipe on the executing machine.
 	codeBuddySOPInput []byte
+	// codexSOP describes the noninteractive app-server turn for Seatbelt.
+	codexSOP *codexSOP
 	// observeOutput receives raw bytes before process telemetry splits lines.
 	observeOutput func(stream string, data []byte)
 	// privateBinds are host directories bwrap binds into this one process

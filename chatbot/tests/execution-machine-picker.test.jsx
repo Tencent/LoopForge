@@ -54,6 +54,25 @@ describe("execution machine picker", () => {
     }
   });
 
+  test("shows a Vietnamese sandbox driver description but never rewrites workspace IDs", () => {
+    const previous = localStorage.getItem("loopforge.lang");
+    localStorage.setItem("loopforge.lang", "vi");
+    try {
+      const chat = fixture({
+        session: { workspaceRunId: "workspace-vi", executionTarget: { pool: "cloud" } },
+        workspaceSandbox: { id: "sandbox-trusted", name: "Tên sandbox riêng", driver: "native" },
+      });
+      const { container } = render(<ExecutionMachinePicker chat={chat} />);
+      const element = container.querySelector(".machine-sandbox");
+      expect(element).toHaveTextContent("sandbox-trusted");
+      expect(element).toHaveAttribute("title", "Cô lập nhẹ ở cấp hệ điều hành-sandbox-trusted");
+      expect(container).not.toHaveTextContent("系统轻量隔离");
+    } finally {
+      if (previous === null) localStorage.removeItem("loopforge.lang");
+      else localStorage.setItem("loopforge.lang", previous);
+    }
+  });
+
   test("an existing empty cloud draft still offers machine selection", async () => {
     render(<ExecutionMachinePicker chat={fixture({session:{id:"draft",messages:[],executionTarget:{pool:"cloud"}}})} />);
     const { user } = await openPicker();

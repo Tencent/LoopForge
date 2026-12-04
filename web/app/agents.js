@@ -37,13 +37,27 @@ function renderAgents(){
   const list=$('#agentList');if(!list)return;renderCatalogScopes();
   const query=($('#agentSearch')?.value||'').trim().toLowerCase(),agents=scopedAgents().filter(a=>!query||`${agentPublicRoleDisplayName(a)} ${a.name} ${a.id} ${a.description} ${(a.rules||[]).join(' ')} ${(a.skills||[]).join(' ')}`.toLowerCase().includes(query));
   const used=new Map();(state.data.workflows||[]).forEach(w=>(w.nodes||[]).forEach(n=>{if(n.agentId)used.set(n.agentId,(used.get(n.agentId)||0)+1)}));
-  $('#agentCatalogStats').innerHTML=agentCopy(`<span><b>${agents.length}</b> 个${state.agentScope==='shared'?'共享':'项目'}角色</span><span><b>${agents.reduce((n,a)=>n+(a.skills?.length||0),0)}</b> 项技能绑定</span><span><b>${agents.reduce((n,a)=>n+(a.mcpServers?.length||0),0)}</b> 个 MCP 连接</span>`,`<span><b>${agents.length}</b> vai trò ${state.agentScope==='shared'?'được chia sẻ':'của dự án'}</span><span><b>${agents.reduce((n,a)=>n+(a.skills?.length||0),0)}</b> liên kết kỹ năng</span><span><b>${agents.reduce((n,a)=>n+(a.mcpServers?.length||0),0)}</b> kết nối MCP</span>`);
-  const empty=state.agentScope==='shared'?'还没有共享给当前项目的角色。':'当前项目还没有角色。可以新建，或从共享角色复制后改。';
+  $('#agentCatalogStats').innerHTML=`<span><b>${agents.length}</b> 个${state.agentScope==='shared'?'共享':'项目'}角色</span><span><b>${agents.reduce((n,a)=>n+(a.skills?.length||0),0)}</b> 项技能绑定</span><span><b>${agents.reduce((n,a)=>n+(a.mcpServers?.length||0),0)}</b> 个 MCP 连接</span>`;
+  const sharing=state.agentScope==='shared';
+  const empty=sharing?lfT('还没有共享给当前项目的角色。','No roles have been shared with this project.'):lfT('当前项目还没有角色。','This project has no roles yet.');
+  const firstRole=sharing?lfT('共享后的角色会显示在这里，可以复制到当前项目。','Shared roles appear here and can be copied into this project.'):lfT('先为角色写一项职责，例如审查代码，再选择执行器和模型。保存后，在 LOOP 设计器的 Agent 节点选用它，或在项目对话中用 @ 引用。','Give the role a responsibility such as reviewing code, then select its executor and model. Once saved, assign it to an Agent node in the LOOP designer or mention it with @ in a project chat.');
   closeAgentRowMenu();
   state.agentUsage=used;
   const rows=agents.map(a=>{const exec=(state.data.executors||[]).find(x=>x.id===a.executorId);const model=a.model||exec?.model||exec?.name||'';const uses=used.get(a.id)||0;return`<div class="agent-row" role="button" tabindex="0" data-agent-id="${escapeHTML(a.id)}" title="${escapeHTML(`${a.id} · v${a.version||1}`)}"><div class="agent-row-who"><div><b data-i18n-skip>${escapeHTML(agentPublicRoleDisplayName(a))}</b>${agentRowTag(a)}<small data-i18n-skip>${escapeHTML(a.description||window.lfT('未填写职责','No role description','Chưa mô tả trách nhiệm'))}</small></div></div><div class="agent-row-model${model?'':' none'}" data-i18n-skip>${escapeHTML(model||window.lfT('未选模型','No model','Chưa chọn mô hình'))}</div><div class="agent-row-config agent-col-config">${agentConfigSummary(a)}</div><div class="agent-row-uses agent-col-uses${uses?'':' zero'}">${uses?agentCopy(`${uses} 个节点`,`${uses} bước`):agentCopy('未使用','Chưa dùng')}</div><div class="agent-row-more"><button type="button" class="agent-more-btn" data-agent-more="${escapeHTML(a.id)}" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button></div></div>`}).join('');
   const head='<div class="agent-row agent-row-head" aria-hidden="true"><div>角色</div><div>模型</div><div class="agent-col-config">配置</div><div class="agent-col-uses">引用</div><div></div></div>';
-  list.innerHTML=rows?head+rows:(query&&scopedAgents().length?'<div class="catalog-empty"><span>AI</span><b>没有匹配的角色。</b><p>调整搜索，或新建一个角色。</p></div>':`<div class="catalog-empty"><span>AI</span><b>${empty}</b><p>调整搜索，或新建一个角色。</p></div>`);
+  const noMatch=query&&scopedAgents().length;
+  const emptyAction=noMatch
+    ? ['clear',lfT('清除搜索','Clear search')]
+    : sharing?['project',lfT('查看本项目角色','View project roles')]:['shared',lfT('浏览共享角色','Browse shared roles')];
+  list.innerHTML=rows?head+rows:`<div class="catalog-empty"><b data-i18n-data>${noMatch?lfT('没有匹配的角色','No matching roles'):empty}</b>${noMatch?'':`<p data-i18n-data>${firstRole}</p>`}<button type="button" class="button ghost small catalog-empty-action" data-agent-empty-action="${emptyAction[0]}" data-i18n-data>${emptyAction[1]}</button></div>`;
+  const emptyButton=list.querySelector('[data-agent-empty-action]');
+  if(emptyButton)emptyButton.onclick=()=>{
+    const search=$('#agentSearch');
+    if(search)search.value='';
+    if(emptyButton.dataset.agentEmptyAction==='clear'){renderAgents();search?.focus();return}
+    $('#agentsView [data-scope-for="agent"] [data-scope="'+emptyButton.dataset.agentEmptyAction+'"]')?.click();
+    $('#agentsView [data-scope-for="agent"] .active')?.focus();
+  };
   list.querySelectorAll('[data-agent-more]').forEach(btn=>btn.onclick=e=>{e.stopPropagation();openAgentRowMenu(btn,state.data.agents.find(a=>a.id===btn.dataset.agentMore))});
   list.querySelectorAll('.agent-row[data-agent-id]').forEach(row=>{
     const open=()=>openAgentWizard(state.data.agents.find(a=>a.id===row.dataset.agentId));
@@ -349,6 +363,26 @@ function selectAgent(a,rerender=true){
   syncAgentOwnershipUI(a);
   if(rerender)renderAgents();
 }
+function roleSharingImpact(role){
+  const skills=(state.data?.skills||[]).filter(skill=>skill.projectId===role.projectId&&(role.skills||[]).includes(skill.id));
+  const sharing=skills.filter(skill=>!skill.shared).map(skill=>skill.name||skill.id).join(lfT('、',', '));
+  const shared=skills.filter(skill=>skill.shared).map(skill=>skill.name||skill.id).join(lfT('、',', '));
+  const scope=lfT('其他项目可在共享角色中选用此角色。随角色共享的技能将装入平台上所有用户的对话和定时任务，包括其他项目和未选项目的对话。', 'Other projects can select this role. Sharing its skills loads them for conversations and scheduled tasks across the platform, including other projects and conversations without a project.', 'Dự án khác có thể sử dụng vai trò được chia sẻ. Kỹ năng đi cùng vai trò sẽ được nạp vào cuộc trò chuyện và tác vụ định kỳ trên toàn nền tảng, kể cả dự án khác hoặc cuộc trò chuyện không chọn dự án.');
+  const skillsToShare=sharing?lfT(`将同时共享的技能：${sharing}。`,`Skills this will share: ${sharing}.`,`Kỹ năng sẽ được chia sẻ cùng: ${sharing}.`):lfT('没有新增的随角色共享技能。','There are no additional skills to share.','Không có kỹ năng bổ sung nào được chia sẻ.');
+  const existing=shared?lfT(`已共享的绑定技能：${shared}。`,`Already shared skills: ${shared}.`,`Kỹ năng đã chia sẻ: ${shared}.`):'';
+  const unshare=lfT('撤回角色后，其他项目将不能再选用它。请检查已引用它的流程。已共享的技能仍由能力资产中的共享状态控制，技能更新影响后续载入。','Unsharing removes the role from other projects’ choices. Review workflows already using it. Shared skills follow the sharing setting in Capability assets, and updates apply the next time they load.','Bỏ chia sẻ sẽ khiến dự án khác không thể chọn vai trò này. Hãy kiểm tra các quy trình đang tham chiếu. Những kỹ năng đã chia sẻ vẫn tuân theo trạng thái chia sẻ trong Tài sản năng lực; bản cập nhật sẽ áp dụng ở lần nạp sau.');
+  return {sharing,description:[scope,skillsToShare,existing,unshare].filter(Boolean).join(' '),unshare};
+}
+function confirmRoleSharing(next,previous){
+  const impact=roleSharingImpact(next),wasShared=!!previous?.shared;
+  if(wasShared===next.shared&&(!next.shared||!impact.sharing))return true;
+  return afConfirm({
+    title:next.shared?lfT('共享角色','Share role','Chia sẻ vai trò'):lfT('撤回共享角色','Unshare role','Bỏ chia sẻ vai trò'),
+    message:next.shared?impact.description:impact.unshare,
+    messageLocalized:true,
+    confirmText:next.shared?lfT('共享','Share','Chia sẻ'):lfT('取消共享','Unshare','Bỏ chia sẻ')
+  });
+}
 function syncAgentOwnershipUI(a){
   const generic=catalogGeneric(state.workflow);
   const foreign=agentWizardForeign(a);
@@ -356,7 +390,20 @@ function syncAgentOwnershipUI(a){
   if(save)save.hidden=foreign;
   if(cloneBtn)cloneBtn.hidden=generic||!foreign;
   const share=$('#agentForm')?.elements?.shared;
-  if(share)share.disabled=foreign;
+  if(share){
+    share.disabled=foreign;
+    const form=share.form,label=share.closest('label')?.querySelector('small');
+    const refresh=()=>{
+      if(label){
+        label.setAttribute('data-i18n-skip','');
+        label.textContent=roleSharingImpact({...a,skills:[...form.querySelectorAll('input[name="skills"]:checked')].map(input=>input.value)}).description;
+      }
+    };
+    if(form.roleSharingListener)form.removeEventListener('change',form.roleSharingListener);
+    form.roleSharingListener=event=>{if(event.target.name==='skills')refresh()};
+    form.addEventListener('change',form.roleSharingListener);
+    refresh();
+  }
 }
 // 「选起点」模板：项目里直接创建，不需要平台先建共享角色再复制。
 const agentPresets=[{id:'developer',name:'开发实现',title:'研发工程师',desc:'根据任务书完成代码变更、验证和产物交付',prompt:'你是生产研发工程师。先读取规则、任务输入、上游冻结产物和相关源码；实施最小且完整的变更；运行构建、静态检查和测试；按节点产物契约提交真实证据。不得用自述代替磁盘产物和命令退码。'},{id:'reviewer',name:'独立评审',title:'独立代码审查员',desc:'独立检查正确性、安全性、兼容性和回归风险',prompt:'你是独立审查员，不是实现者。基于代码差异、上游产物和真实验证证据进行审查，明确阻断项、风险和结论；发现问题必须给出具体文件、原因与可执行修复建议。'},{id:'tester',name:'独立测试',title:'独立测试工程师',desc:'覆盖正常、边界、错误和回归路径',prompt:'你是独立测试工程师。根据需求与验收标准设计正常、边界、错误和回归用例，运行真实测试并记录命令、结果、覆盖率与数据清理证据。'},{id:'coordinator',name:'交付协调',title:'交付协调员',desc:'核对 PR、Checkers、Pipeline、验收与关闭证据',prompt:'你是交付协调员。只根据可核验的外部状态和冻结产物推进交付，确保 PR、Checkers、Pipeline、验收和关闭证据完整；任何关键事实缺失时停止并报告。'}];

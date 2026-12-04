@@ -384,6 +384,7 @@ export function HarnessSelect({
       >
         <span
           className={`qa-select-value ${isPlaceholder ? "is-placeholder" : ""}`}
+          data-i18n-skip={isPlaceholder ? undefined : ""}
         >
           {selectedLabel}
         </span>
@@ -455,7 +456,10 @@ export function HarnessSelect({
                         onMouseEnter={() => setActiveIndex(index)}
                         onClick={() => choose(row.value)}
                       >
-                        <span className="qa-select-option-label">
+                        <span
+                          className="qa-select-option-label"
+                          data-i18n-skip={row.custom ? undefined : ""}
+                        >
                           {row.label}
                         </span>
                         {row.hint ? (
@@ -1552,11 +1556,11 @@ export default function QuickAccessWizard({
                       <ul className="qa-role-list">
                         {(completedSummary?.roles || []).map((role) => (
                           <li key={role.id}>
-                            <span className="qa-avatar">
-                              {(builtinDisplay(role.name) || chatT("角", "V")).slice(0, 1)}
+                            <span className="qa-avatar" data-i18n-skip="">
+                              {(builtinDisplay(role.name) || chatT("角", "V", "R")).slice(0, 1)}
                             </span>
-                            <span>{builtinDisplay(role.name)}</span>
-                            <small>{chatT("默认角色", "Vai trò mặc định")}</small>
+                            <span data-i18n-skip="">{builtinDisplay(role.name)}</span>
+                            <small>{chatT("默认角色", "Vai trò mặc định", "Default role")}</small>
                           </li>
                         ))}
                         <li>
@@ -1605,11 +1609,16 @@ export default function QuickAccessWizard({
                         <li className="is-ok">
                           <HarnessIcon name="check" size={14} />
                           <span>
-                            {chatT("项目：", "Dự án:")}
-                            {completedSummary?.project?.name || chatT("当前项目", "Dự án hiện tại")}
-                            {completedSummary?.repository?.name
-                              ? chatT(` · 仓库 ${completedSummary.repository.name}`, ` · Kho mã ${completedSummary.repository.name}`)
-                              : chatT(" · 仓库可在运行时指定", " · Có thể chỉ định kho mã khi chạy")}
+                            {chatT("项目：", "Dự án:", "Project:")}
+                            {completedSummary?.project?.name ? (
+                              <span data-i18n-skip="">{completedSummary.project.name}</span>
+                            ) : chatT("当前项目", "Dự án hiện tại", "Current project")}
+                            {completedSummary?.repository?.name ? (
+                              <>
+                                {chatT(" · 仓库 ", " · Kho mã ", " · Repository ")}
+                                <span data-i18n-skip="">{completedSummary.repository.name}</span>
+                              </>
+                            ) : chatT(" · 仓库可在运行时指定", " · Có thể chỉ định kho mã khi chạy", " · Repository can be selected at run time")}
                           </span>
                         </li>
                       </ul>
@@ -1826,7 +1835,7 @@ export default function QuickAccessWizard({
                                     >
                                       {isDef ? chatT("默认仓库", "Kho mã mặc định") : chatT("已关联仓库", "Kho mã đã liên kết")}
                                     </span>
-                                    <strong>{repo.name}</strong>
+                                    <strong data-i18n-skip="">{repo.name}</strong>
                                     <code>
                                       {repo.provider === "github" && repo.webUrl
                                         ? repo.webUrl.replace(
@@ -1941,7 +1950,9 @@ export default function QuickAccessWizard({
                                   role="note"
                                 >
                                   <p>
-                                    {chatT(`「${currentProject?.name}」是已有项目，只有它的 Owner 或平台管理员可以绑定仓库。你可以：`, `“${currentProject?.name}” là dự án hiện có. Chỉ chủ sở hữu dự án hoặc quản trị viên nền tảng mới có thể liên kết kho mã. Bạn có thể:`)}
+                                    {chatT("「", "“", "“")}
+                                    <span data-i18n-skip="">{currentProject?.name}</span>
+                                    {chatT("」是已有项目，只有它的 Owner 或平台管理员可以绑定仓库。你可以：", "” là dự án hiện có. Chỉ Owner hoặc quản trị viên nền tảng mới có thể liên kết kho mã. Bạn có thể:", "” is an existing project. Only its Owner or a platform administrator can link a repository. You can:")}
                                   </p>
                                   <div className="qa-repo-permission-actions">
                                     <button
@@ -2106,8 +2117,8 @@ export default function QuickAccessWizard({
                                   className="qa-flow-node"
                                   style={{ "--i": index * 2 + 2 }}
                                 >
-                                  <strong>{builtinDisplay(node.name)}</strong>
-                                  <span>{chatT(`阶段 ${index + 1}`, `Giai đoạn ${index + 1}`)}</span>
+                                  <strong data-i18n-skip="">{builtinDisplay(node.name)}</strong>
+                                  <span>{chatT(`阶段 ${index + 1}`, `Giai đoạn ${index + 1}`, `Stage ${index + 1}`)}</span>
                                 </div>
                               </React.Fragment>
                             ))}
@@ -2134,10 +2145,10 @@ export default function QuickAccessWizard({
                                 className="qa-role-chip"
                                 style={{ "--i": index }}
                               >
-                                <i>{(builtinDisplay(role.name) || chatT("角", "V")).slice(0, 1)}</i>
-                                <b>{builtinDisplay(role.name)}</b>
+                                <i data-i18n-skip="">{(builtinDisplay(role.name) || chatT("角", "V", "R")).slice(0, 1)}</i>
+                                <b data-i18n-skip="">{builtinDisplay(role.name)}</b>
                                 {role.description ? (
-                                  <small>{builtinDisplay(role.description)}</small>
+                                  <small data-i18n-skip="">{builtinDisplay(role.description)}</small>
                                 ) : null}
                               </span>
                             ))}
@@ -2171,8 +2182,10 @@ export default function QuickAccessWizard({
                                   : chatT(`使用已有项目「${currentProject?.name || "当前项目"}」`, `Dùng dự án hiện có “${currentProject?.name || "Dự án hiện tại"}”`)}
                                 {" · "}
                                 {bindRepoNow && parsedRepo && !repoBindBlocked
-                                  ? chatT(`绑定 ${parsedRepo.name}`, `Liên kết ${parsedRepo.name}`)
-                                  : defaultRepo?.name || chatT("运行时指定仓库", "Chỉ định kho mã khi chạy")}
+                                  ? chatT(`绑定 ${parsedRepo.name}`, `Liên kết ${parsedRepo.name}`, `Link ${parsedRepo.name}`)
+                                  : defaultRepo?.name
+                                    ? <span data-i18n-skip="">{defaultRepo.name}</span>
+                                    : chatT("运行时指定仓库", "Chỉ định kho mã khi chạy", "Choose repository at run time")}
                               </span>
                             </dd>
                           </div>

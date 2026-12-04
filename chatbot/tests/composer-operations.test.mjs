@@ -13,6 +13,7 @@ import {
   operationReferenceProject,
 } from "../src/operations.js";
 import { actionName } from "../src/platform.js";
+import { collectArtifacts } from "../src/api.js";
 
 test("mentions replace only the active token and retain the surrounding user text", () => {
   const text = "请参考@排版继续分析";
@@ -194,6 +195,22 @@ test("a requirement saved without a LOOP says so instead of naming the LOOP it d
   assert.equal(sopOf({}), undefined);
 });
 
+test("a requirement card shows the title it saves, not a name the model added", () => {
+  // Issues have no name field: PUT /api/issues stores the title and drops "name".
+  const draft = {
+    tool: "issues_save",
+    body: { id: "sw-currency-round", name: "sw-currency-round", projectId: "p", title: "货币金额按币种精度取整" },
+  };
+  const fields = Object.fromEntries(operationSummary(draft, { projects: [] }).fields);
+  assert.equal(fields["名称"], "货币金额按币种精度取整");
+  const [card] = collectArtifacts({ messages: [{ role: "assistant", content: JSON.stringify({ message: "", drafts: [draft] }) }] })
+    .filter((a) => a.kind === "operation");
+  assert.equal(card.name, "货币金额按币种精度取整");
+  // Other resources are still named by their name field.
+  const loop = { tool: "workflows_save", body: { id: "wf", name: "后端交付", title: "ignored" } };
+  assert.equal(Object.fromEntries(operationSummary(loop, { projects: [] }).fields)["名称"], "后端交付");
+});
+
 test("confirmation cards name the LOOP, repositories and target instead of internal IDs", () => {
   const projects = [{ id: "unitkit", name: "unitkit 走查" }];
   const references = [
@@ -238,6 +255,15 @@ test("confirmation cards name the LOOP, repositories and target instead of inter
   assert.equal(
     fields({ tool: "issues_dispatch", path: { id: "issue-9" }, body: { workflowId: "sop-x" } })["LOOP"],
     "sop-x",
+  );
+  // The clarification a dispatch hands to the LOOP is shown before confirming.
+  assert.equal(
+    fields({ tool: "issues_dispatch", path: { id: "issue-9" }, body: { clarification: "问：按用户还是 IP？\n答：按用户" } })["澄清结论"],
+    "问：按用户还是 IP？\n答：按用户",
+  );
+  assert.equal(
+    fields({ tool: "issues_save", body: { title: "x", clarification: "ignored" } })["澄清结论"],
+    undefined,
   );
   // An existing project's target is its name.
   assert.equal(

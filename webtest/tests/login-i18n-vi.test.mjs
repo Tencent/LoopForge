@@ -13,11 +13,23 @@ async function exercise(source, locale, message) {
   const form = get('loginForm');
   form.elements = { login: { value: 'alice' }, password: { value: 'bad' }, confirm: { value: 'bad' } };
   const document = { getElementById: get, documentElement: { dataset: {} } };
-  const window = { lfLang: () => locale };
+  const listeners = new Map();
+  const window = {
+    lfLang: () => locale,
+    addEventListener: (name, listener) => listeners.set(name, listener),
+  };
+  const session = new Map();
+  const sessionStorage = {
+    getItem: name => session.get(name) ?? null,
+    setItem: (name, value) => session.set(name, String(value)),
+    removeItem: name => session.delete(name),
+  };
+  const location = { hash: '', pathname: '/login', search: '', replace() {} };
+  const history = { state: null, replaceState(_state, _title, path) { location.hash = path.split('#')[1] ? '#' + path.split('#')[1] : ''; } };
   const fetch = async url => url === '/api/auth/setup'
     ? { ok: true, json: async () => ({}) }
-    : { ok: false, json: async () => ({ error: message }) };
-  vm.runInNewContext(source, { document, window, fetch, location: { hash: '', replace() {} } });
+    : { ok: false, status: 400, json: async () => ({ error: message }) };
+  vm.runInNewContext(source, { document, window, fetch, location, history, sessionStorage, URLSearchParams });
   await form.onsubmit({ preventDefault() {}, currentTarget: form });
   return { message: get('loginError').textContent, disabled: get('loginSubmit').disabled };
 }

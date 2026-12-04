@@ -141,7 +141,7 @@ test('schedule form switches job kind and timing and sends validated assistant a
   assert.equal(form.elements.assistantPrompt.required, true);
   assert.equal(form.elements.intervalSec.hidden, true);
   assert.equal(form.elements.cron.hidden, false);
-  assert.match(form.querySelector('[data-schedule-hint]').textContent, /东八区 5 段/);
+  assert.match(form.querySelector('[data-schedule-hint]').textContent, /分、时、日、月、周/);
 
   form.elements.name.value = 'Morning summary';
   form.elements.assistantPrompt.value = 'Summarize failures';
@@ -842,4 +842,68 @@ test('a confirm dialog or the command palette above the AI job editor keeps its 
   esc();
   assert.equal(menu.hidden, true, 'the next Escape closes the model menu');
   assert.ok($('#scheduleModal').classList.contains('open'));
+});
+
+test('scheduled jobs show when they run next, and only while they are switched on', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const next = new Date(Date.now() + 3600e3).toISOString();
+  app.evaluate(`
+    state.projectFilter='project-1';
+    state.data.schedulerEnabled=true;
+    state.data.scheduleJobs=[
+      {id:'job-dispatch',projectId:'project-1',name:'Hourly dispatch',intervalSec:3600,enabled:true,nextRunAt:'${next}'},
+      {id:'job-new',projectId:'project-1',name:'New AI job',intervalSec:3600,skipDispatch:true,assistantPrompt:'p',enabled:true,nextRunAt:'${next}'},
+      {id:'job-off',projectId:'project-1',name:'Stopped AI job',intervalSec:3600,skipDispatch:true,assistantPrompt:'p',enabled:false},
+      {id:'job-running',projectId:'project-1',name:'Busy AI job',intervalSec:3600,skipDispatch:true,assistantPrompt:'p',enabled:true,lastStatus:'running',lastRunAt:'2026-10-30T08:00:00Z',nextRunAt:'${next}'}
+    ];
+    renderScheduleJobs();
+  `);
+  const rows = [...app.document.querySelectorAll('#aiScheduleJobList .schedule-job-item')];
+  const row = name => rows.find(r => r.textContent.includes(name));
+  const fresh = row('New AI job');
+  assert.match(fresh.textContent, /尚未运行 · 下次执行：/, 'a never-run job says when its first run is');
+  const nextEl = fresh.querySelector('.schedule-next-run');
+  assert.match(nextEl.textContent, /今天 \d{2}:\d{2} \(UTC|明天 \d{2}:\d{2} \(UTC|\d{2}-\d{2} \d{2}:\d{2} \(UTC/, 'the time and UTC offset are formatted cleanly');
+  assert.match(nextEl.getAttribute('title'), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \(UTC([+-]\d+(:\d{2})?)?\)$/, 'the hover tooltip uses a readable timestamp instead of Date.toString()');
+  assert.doesNotMatch(row('Stopped AI job').textContent, /下次执行/);
+  assert.doesNotMatch(row('Busy AI job').textContent, /下次执行/);
+  assert.match(app.document.querySelector('#aiScheduleTriggerList').textContent, /下次执行：/);
+  assert.match(app.evaluate(`scheduleNextRunHTML({enabled:true,nextRunAt:'2020-01-01T00:00:00Z'})`), /即将执行/);
+  assert.match(app.evaluate(`scheduleNextRunHTML({enabled:true,nextRunAt:new Date(2026,11,1,12,9,26).toISOString()}, new Date(2026,11,1,11,9,0))`), /下次执行：今天 12:09 \(UTC/);
+  assert.match(app.evaluate(`scheduleNextRunHTML({enabled:true,nextRunAt:new Date(2026,11,2,9,0,0).toISOString()}, new Date(2026,11,1,11,9,0))`), /下次执行：明天 09:00 \(UTC/);
+  assert.match(app.evaluate(`scheduleNextRunHTML({enabled:true,nextRunAt:new Date(2026,11,5,9,0,0).toISOString()}, new Date(2026,11,1,11,9,0))`), /下次执行：12-05 09:00 \(UTC/);
+  assert.match(app.evaluate(`scheduleNextRunHTML({enabled:true,nextRunAt:new Date(2027,0,1,9,0,0).toISOString()}, new Date(2026,11,1,11,9,0))`), /下次执行：2027-01-01 09:00 \(UTC/);
+  assert.equal(app.evaluate(`scheduleNextRunHTML({enabled:true})`), '');
+
+  // The editor's latest-run bar reuses the same readable next-run time and
+  // does not repeat 尚未运行 next to the 尚未运行 badge.
+  app.evaluate(`fillScheduleJobForm(state.data.scheduleJobs.find(j=>j.id==='job-new'))`);
+  const bar = app.document.querySelector('#scheduleLatestExecBar');
+  const barText = bar.textContent;
+  assert.equal(barText.match(/尚未运行/g)?.length, 1, '尚未运行 is only shown once in the badge');
+  assert.match(bar.querySelector('.schedule-next-run').textContent, /下次执行：(今天|明天|\d{2}-\d{2}) \d{2}:\d{2} \(UTC/);
+  assert.match(bar.querySelector('.schedule-next-run').getAttribute('title'), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \(UTC([+-]\d+(:\d{2})?)?\)$/);
+});
+
+test('schedule editor previews a new Cron using server times and puts the prompt before session options', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.get(/^\/api\/schedule-jobs\/cron-preview\?/, {
+    timezone: 'Asia/Shanghai', next: ['2026-12-02T01:00:00Z', '2026-12-03T01:00:00Z', '2026-12-04T01:00:00Z'],
+  });
+  const form = app.document.querySelector('#scheduleJobForm');
+  const prompt = form.querySelector('[data-schedule-prompt]');
+  const sessions = form.querySelector('.schedule-session-settings');
+  assert.ok(prompt.compareDocumentPosition(sessions) & app.window.Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.equal(sessions.open, false);
+  app.evaluate(`scheduleEditorKind='assistant';fillScheduleJobForm({})`);
+  assert.match(form.querySelector('#scheduleTimingPreview').textContent, /预计执行时间/);
+  form.querySelector('[data-schedule-tab="cron"]').click();
+  form.elements.cron.value = '0 9 * * 1-5';
+  form.elements.cron.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  await new Promise(resolve => setTimeout(resolve, 320));
+  assert.equal(app.router.calls.find(c => c.path.endsWith('/cron-preview'))?.url.searchParams.get('cron'), '0 9 * * 1-5');
+  assert.match(form.querySelector('#scheduleCronMeaning').textContent, /周一至周五 09:00/);
+  assert.match(form.querySelector('#scheduleTimingPreview').textContent, /Asia\/Shanghai.*09:00/);
 });

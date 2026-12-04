@@ -21,6 +21,7 @@ import {
   AgentBrowserLinks,
   agentBrowserTarget,
   remarkWorkspaceLinks,
+  reservedExampleAddress,
 } from "./agent-browser-links.js";
 import {
   buildKnowledgeSummary,
@@ -149,11 +150,11 @@ export function Diagram({ source }) {
     };
   }, [source, id]);
   return result.svg ? (
-    <div className="diagram" dangerouslySetInnerHTML={{ __html: result.svg }} />
+    <div className="diagram" data-i18n-skip="" dangerouslySetInnerHTML={{ __html: result.svg }} />
   ) : (
     <div className="diagram-loading">
       {result.error || chatT("正在绘制图表…", "Đang vẽ sơ đồ…")}
-      {result.error ? <pre>{source}</pre> : null}
+      {result.error ? <pre data-i18n-skip="">{source}</pre> : null}
     </div>
   );
 }
@@ -169,8 +170,10 @@ export function Slides({ source }) {
         className={`slide ${currentPage === 0 ? "slide-cover" : ""}`}
         aria-label={chatT(`幻灯片 ${currentPage + 1}`, `Trang chiếu ${currentPage + 1}`)}
       >
-        <div className="slide-eyebrow">{presentationTitle(source)}</div>
-        <Markdown remarkPlugins={[remarkGfm]}>{slides[currentPage]}</Markdown>
+        <div data-i18n-skip="">
+          <div className="slide-eyebrow">{presentationTitle(source)}</div>
+          <Markdown remarkPlugins={[remarkGfm]}>{slides[currentPage]}</Markdown>
+        </div>
         <small className="slide-page">
           {currentPage + 1} / {slides.length}
         </small>
@@ -371,6 +374,11 @@ function AgentBrowserLink({ target, open, children }) {
     </InsideLink.Provider>
   );
 }
+function ExampleAddress({ children }) {
+  return <InsideLink.Provider value><span className="example-address">
+    {children} <small>{chatT("示例地址", "Địa chỉ ví dụ", "Example address")}</small>
+  </span></InsideLink.Provider>;
+}
 const markdownComponents = {
   pre: ({ children }) => <>{children}</>,
   code: ({ node, className, children }) => {
@@ -387,6 +395,8 @@ const markdownComponents = {
     const rawMeta = node?.data?.meta ? String(node.data.meta).trim() : "";
     const parsed = parseCodeBlockMeta(rawLang, rawMeta);
     const hasFenceInfo = Boolean(rawLang || rawMeta);
+    if (!insideLink && !hasFenceInfo && !source.includes("\n") && reservedExampleAddress(source))
+      return <ExampleAddress><code>{source}</code></ExampleAddress>;
     const browserTarget =
       openInBrowser && !insideLink && !hasFenceInfo && !source.includes("\n")
         ? agentBrowserTarget(source)
@@ -397,6 +407,8 @@ const markdownComponents = {
           <code>{source}</code>
         </AgentBrowserLink>
       );
+    if (!insideLink && !hasFenceInfo && !source.includes("\n") && /^file:\/\//i.test(source))
+      return <code title={chatT("请在对话产物里打开已发布的文件", "Mở tệp đã xuất bản trong phần đầu ra của cuộc trò chuyện", "Open the published file in conversation artifacts")}>{source}</code>;
     const target =
       !hasFenceInfo && !source.includes("\n")
         ? assets
@@ -438,6 +450,7 @@ const markdownComponents = {
       onCitationClick,
     } = useContext(MarkdownAssets);
     const openInBrowser = useContext(AgentBrowserLinks);
+    if (!href) return <span>{children}</span>;
     if (citationsEnabled && String(href || "").startsWith(knowledgeCitePrefix)) {
       const citeId = href.slice(knowledgeCitePrefix.length);
       const hasReads = Array.isArray(knowledgeReads) && knowledgeReads.length > 0;
@@ -492,7 +505,9 @@ const markdownComponents = {
           {children}
         </AgentBrowserLink>
       );
-    if (/^file:/i.test(href || "")) return <span>{children}</span>;
+    if (reservedExampleAddress(href)) return <ExampleAddress>{children}</ExampleAddress>;
+    if (/^file:/i.test(href || ""))
+      return <span title={chatT("请在对话产物里打开已发布的文件", "Mở tệp đã xuất bản trong phần đầu ra của cuộc trò chuyện", "Open the published file in conversation artifacts")}>{children}</span>;
     return (
       <InsideLink.Provider value>
         <a href={href} target="_blank" rel="noopener noreferrer">
@@ -604,7 +619,7 @@ export function RichContent({
   );
   return (
     <MarkdownAssets.Provider value={contextValue}>
-      <div className="markdown">{markdown}</div>
+      <div className="markdown" data-i18n-skip="">{markdown}</div>
     </MarkdownAssets.Provider>
   );
 }
@@ -773,7 +788,7 @@ export function Attachment({ attachment, sessionId, onOpen, localPreviewURL }) {
         ) : (
           <>
             <FileText size={18} />
-            <span>{attachment.name}</span>
+            <span data-i18n-skip="">{attachment.name}</span>
           </>
         )}
       </button>
@@ -901,7 +916,7 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
         <div className="artifact-preview-file-row">
           <FileText size={17} />
           <div className="artifact-preview-file-identity">
-            <p className="artifact-preview-file-name" title={artifact.name}>
+            <p className="artifact-preview-file-name" data-i18n-skip="" title={artifact.name}>
               {artifact.name}
             </p>
             {artifact.source ? (
@@ -994,12 +1009,13 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
         ) : binary ? (
           <p className="muted">{chatT("此类型文件可通过右上角下载查看。","Hãy tải loại tệp này xuống bằng nút ở góc trên bên phải để xem.","Download this file type from the top right to view it.")}</p>
         ) : mode === "source" && canPreview ? (
-          <pre className="artifact-source">
+          <pre className="artifact-source" data-i18n-skip="">
             <code>{source}</code>
           </pre>
         ) : artifact.kind === "svg" ? (
           <div
             className="svg-preview"
+            data-i18n-skip=""
             dangerouslySetInnerHTML={{ __html: safeSVG(source) }}
           />
         ) : artifact.kind === "mermaid" ? (
@@ -1042,7 +1058,7 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
             ) : null}
           </>
         ) : (
-          <pre className="artifact-source">{source || chatT("正在加载…", "Đang tải…")}</pre>
+          <pre className="artifact-source" data-i18n-skip={source ? "" : undefined}>{source || chatT("正在加载…", "Đang tải…")}</pre>
         )}
       </div>
     </article>

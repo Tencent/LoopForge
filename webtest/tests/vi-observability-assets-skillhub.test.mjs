@@ -67,7 +67,7 @@ test('delivery filter chips render VI classifiers without altering counts',()=>{
 });
 
 test('Vietnamese scope copy keeps source project names, including Chinese names',()=>{
-  const context={result:'',obsUi:(zh,vi)=>vi};
+  const context={result:'',obsUi:(zh,vi)=>vi,lfT:(zh,en,vi)=>vi??en??zh};
   runInNewContext(take(obs,'function obsScopeChipText(','function obsScopeHintText(')+
     '\nresult=obsScopeChipText("project","当前项目");',context);
   assert.match(context.result,/Mọi thành viên của dự án “当前项目”/);
@@ -94,10 +94,12 @@ function renderSopCatalog(lang,scope='generic'){
     sopCatalogMotion:{snapshot:()=>null,play:()=>{}},sopCatalogFocus:()=>null,
     bindSOPCatalogEvents:()=>{},restoreSOPCatalogFocus:()=>{},syncSOPCardMenu:()=>{},
     huiIcon:()=>'',percent:n=>n+'%',formatTokens:String,metricHealth:()=>({key:'ok'}),
-    sopCatalogCard:()=>'<article/>',
-    sopUICopy:(zh,vi)=>localize(lang,zh,vi),sopVI:()=>lang==='vi'
+    sopCatalogCard:()=>'<article/>',runMatchesFilter:()=>false,
+    sopUICopy:(zh,vi)=>localize(lang,zh,vi),sopVI:()=>lang==='vi',
+    lfT:(zh,en,vi)=>lang==='vi'?(vi??en??zh):lang==='en'?en:zh
   };
-  runInNewContext(take(sops,'function renderSOPCatalog(){','async function refreshWorkflowMetrics(')+
+  runInNewContext(take(sops,'function sopRunCounts(','function sopWaitingKpi(')+
+    take(sops,'function renderSOPCatalog(){','async function refreshWorkflowMetrics(')+
     '\nrenderSOPCatalog();',context);
   return {overview:nodes['#sopOverview'].innerHTML,stats:nodes['#sopStats'].innerHTML};
 }
@@ -149,6 +151,7 @@ test('SkillHub keeps external author data and translates its own UI',()=>{
   const functions=take(skillhub,'function skillhubVI(){','const SKILLHUB_PAGE_SIZE=')+
     take(skillhub,'function skillhubCategoryName(','function skillhubSecurityRows(');
   const context={result:'',window:{lfLang:()=>'vi'},
+    lfT:(zh,en,vi)=>vi??en??zh,
     state:{projectFilter:'p1'},escapeHTML,
     skillhubState:()=>({categories:[{key:'external',name:'用户类别'}]}),
     skillhubCardState:()=>({state:'installed',version:'1.0'}),
@@ -160,7 +163,7 @@ test('SkillHub keeps external author data and translates its own UI',()=>{
   assert.match(context.result,/data-i18n-skip>作者原文/);
   assert.match(context.result,/data-i18n-skip>用户类别/);
   assert.match(context.result,/Đã cài đặt v1.0/);
-  assert.match(context.result,/data-i18n-aria-skip/);
+  assert.match(context.result,/>Xem chi tiết</);
 });
 
 test('SkillHub pagination uses VI text and accessible previous/next labels',()=>{
@@ -188,7 +191,7 @@ function renderExportedReport(lang,summary={},delivery={},projectName='当前项
     obsPlain:x=>x,costLabel:()=>'$0',escapeHTML,percent:x=>String(x??0)+'%',
     formatTokens:x=>String(x??0),duration:x=>String(x)+'ms',
     obsGrainCaption:()=>lang==='vi'?'tháng':'月'};
-  const reportSource=take(obs,'function obsCostUnknown(','function obsScopedView(){')+take(obs,'function obsDeliveryIssueKey(','function obsDeliveryTableDef(')+take(obs,'function obsReportScope(){','async function exportObsReport(){')+
+  const reportSource=take(obs,'function obsCostUnknown(','function obsScopedView(){')+take(obs,'function obsNoCostSamples(','function obsIcon(')+take(obs,'function obsDeliveryIssueKey(','function obsDeliveryTableDef(')+take(obs,'function obsReportScope(){','async function exportObsReport(){')+
     take(obs,'function buildObsReportHTML(){','function obsCanManageSources(){');
   runInNewContext(reportSource+'\nresult=buildObsReportHTML();',context);
   return context.result;
