@@ -1406,6 +1406,8 @@ function credentialRowAction(action,row,button){
     const kind=credentialKind(key);
     if(kind?.agentCli){
       const choice=credentialConnectionChoice(kind,credentialUser()),name=choice.conn?.name||choice.conn?.id;
+      // A draft was never saved, so there is nothing to delete: drop the edit.
+      if(choice.draft){delete credentialUI().connection[kind.key];renderCredentialPanel();return}
       const pane=row.querySelector('[data-credential-pane="confirm"] div');
       if(pane&&name&&choice.list.length){
         // The last connection is the whole credential: say so before removing it.

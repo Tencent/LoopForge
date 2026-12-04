@@ -432,3 +432,31 @@ test('deleting a connection says what moved back to the default', async (t) => {
   assert.ok(messages.some((text) => /2 个对话/.test(text) && /备份 Key/.test(text) && /默认连接/.test(text)),
     `the delete should report what moved to the default: ${messages.join(' | ')}`);
 });
+
+// A draft connection is not saved yet, so 删除 there drops the edit instead of
+// clearing the credential the CLI already has.
+test('deleting a draft connection only drops the draft', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    state.data.users[0].id=1;
+    state.currentUser={...state.data.users[0],id:1,isGuest:false,
+      agentCliConnections:{dsh:[
+        {id:'api.deepseek.com',name:'api.deepseek.com',default:true,apiKeyConfigured:true,protocol:'chat',models:[]},
+        {id:'备份 Key',name:'备份 Key',apiKeyConfigured:true,protocol:'chat',models:[]}
+      ]},
+      agentCliCredentials:{dsh:{apiKeyConfigured:true,protocol:'chat',models:[]}}};
+    state.data.users[0]=state.currentUser;
+  `);
+  app.evaluate(`renderPersonalSettings();toggleCredentialRow('agentCli.dsh',true)`);
+  await settle();
+  app.document.querySelector('[data-credential-row="agentCli.dsh"] [data-credential-connection="new"]').click();
+  await settle(4);
+  app.document.querySelector('[data-credential-row="agentCli.dsh"] [data-credential-act="delete"]').click();
+  await settle(6);
+  assert.equal(app.router.calls.filter((call) => call.method === 'PUT').length, 0, 'a draft delete writes nothing');
+  const row = app.document.querySelector('[data-credential-row="agentCli.dsh"]');
+  assert.equal(row.querySelector('.credential-conn-chip[data-credential-connection="new"]'), null, 'the draft chip is gone');
+  assert.deepEqual([...row.querySelectorAll('.credential-conn-chip')].map((chip) => chip.dataset.credentialConnection),
+    ['api.deepseek.com', '备份 Key'], 'both saved connections are still there');
+});
