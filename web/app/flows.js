@@ -1085,8 +1085,9 @@ function renderAgentTaskBook(a){
   const d=ensureAgentDraft(a);
   const displayPrompt=agentPublicRolePromptDisplay(a,d.prompt||'');
   const translatedSeedPrompt=displayPrompt!==(d.prompt||'');
+  const localeText=(zh,en,vi)=>window.lfT?.(zh,en,vi)??(window.lfLang?.()==='vi'?vi:window.lfLang?.()==='en'?en:zh);
   host.innerHTML=`<div class="as-prompt-box">
-      <div class="as-ph-bar" role="toolbar" aria-label="${lfT('插入运行时变量','Insert runtime variables','Chèn biến runtime')}"><span>${lfT('插入','Insert','Chèn')}</span>${AGENT_PROMPT_PLACEHOLDERS.map(x=>`<button type="button" data-insert-ph="${x.t}" data-tip="${escapeHTML(`${x.t} · ${globalThis.window?.lfLang?.()==='vi'?(window.lfTranslate?.(x.d)??x.d):x.d}`)}">${escapeHTML(lfT(x.l,x.en,x.vi))}</button>`).join('')}</div>
+      <div class="as-ph-bar" role="toolbar" aria-label="${localeText('插入运行时变量','Insert runtime variables','Chèn biến runtime')}"><span>${localeText('插入','Insert','Chèn')}</span>${AGENT_PROMPT_PLACEHOLDERS.map(x=>`<button type="button" data-insert-ph="${x.t}" data-tip="${escapeHTML(`${x.t} · ${globalThis.window?.lfLang?.()==='vi'?(window.lfTranslate?.(x.d)??x.d):x.d}`)}">${escapeHTML(localeText(x.l,x.en,x.vi))}</button>`).join('')}</div>
       <textarea data-tp="prompt" aria-label="角色 prompt" placeholder="${globalThis.window?.lfLang?.()==='vi'?'Nêu rõ vai trò, nhiệm vụ, thứ tự thực hiện và các hành động không được phép.&#10;&#10;Ví dụ: Bạn là chuyên gia phân tích nguyên nhân gốc của issue, chỉ phân tích và không chỉnh sửa. Đọc issue cùng mã nguồn liên quan, xác định nguyên nhân đến tệp và hàm cụ thể rồi ghi vào fix-plan.md. Tái hiện trước, thu hẹp phạm vi, sau đó đề xuất các bước sửa. Không sửa mã nghiệp vụ hoặc chạy kiểm thử.':'写清它是谁、做什么、按什么顺序、哪些事不能做。&#10;&#10;例如：你是 Issue 根因分析师，只分析不修改。读 Issue 和相关源码，把根因定位到具体文件和函数，写进 fix-plan.md。先复现，再缩小范围，最后给出修复步骤。不要改业务代码，也不要跑测试。'}">${escapeHTML(displayPrompt)}</textarea>
     </div>
     ${translatedSeedPrompt?'<p class="as-prompt-note" data-i18n-skip id="agentPromptSeedNote">Đang hiển thị bản tiếng Việt của prompt hệ thống. Nếu chưa chỉnh sửa, thao tác Lưu vẫn giữ nguyên prompt gốc.</p>':''}
@@ -1289,6 +1290,7 @@ function renderAgentSummary(){
   const gates=(d.verification||[]).filter(x=>x.name||(x.commands||[]).length).length;
   const loopOn=f?.elements?.loopEnabled?.checked??d.loop?.enabled;
   const note=$('#agentPromptNote');
+  const localeText=(zh,en,vi)=>window.lfT?.(zh,en,vi)??(window.lfLang?.()==='vi'?vi:window.lfLang?.()==='en'?en:zh);
   if(note){
     const partsZh=['角色名'],partsEn=['role name'],partsVi=['Tên vai trò'];
     const tries=f?.elements?.loopMaxIterations?.value||d.loop?.maxIterations||3;
@@ -1297,7 +1299,7 @@ function renderAgentSummary(){
     partsZh.push(loopOn?`最多 ${tries} 轮重试`:'重试策略');
     partsEn.push(loopOn?`up to ${tries} retries`:'retry policy');
     partsVi.push(loopOn?`Tối đa ${tries} lượt thử lại`:'Chính sách thử lại');
-    note.textContent=lfT(`运行时自动附上：${partsZh.join('、')}`,`Added at run time: ${partsEn.join(', ')}`,`Tự động đính kèm khi chạy: ${partsVi.join(', ')}`);
+    note.textContent=localeText(`运行时自动附上：${partsZh.join('、')}`,`Added at run time: ${partsEn.join(', ')}`,`Tự động đính kèm khi chạy: ${partsVi.join(', ')}`);
   }
   const desc=f?.elements?.description,count=$('#agentDescCount');
   if(desc&&count)count.textContent=`${desc.value.length}/${desc.maxLength>0?desc.maxLength:160}`;

@@ -135,7 +135,7 @@ func FindLegacyCursorBinary(ctx context.Context, home string) string {
 		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 || KnownCursorBinaryMismatch(path) {
 			continue
 		}
-		if probeHostCLIVersion(ctx, nil, AgentCLICursor, path) == entry.Name() {
+		if probeHostCLIVersion(ctx, nil, CommandSpec{Provider: AgentCLICursor, Argv: []string{path}}) == entry.Name() {
 			return path
 		}
 	}
