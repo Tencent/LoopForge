@@ -272,6 +272,7 @@ type AssistantRunNodeReview struct {
 }
 
 type AssistantTask struct {
+	Language             string                `json:"language,omitempty"`
 	Notifications        []NotificationBinding `json:"notifications,omitempty"`
 	NotificationSnapshot []NotificationBinding `json:"notificationSnapshot,omitempty"`
 	NotificationResult   string                `json:"notificationResult,omitempty"`
