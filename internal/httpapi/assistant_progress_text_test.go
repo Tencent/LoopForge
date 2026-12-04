@@ -297,6 +297,8 @@ func TestAssistantPlanOpeningWithVerdictIsTheAnswer(t *testing.T) {
 	runMultiLinePlanCase(t, "failed-rerun-log-colon-single", `我先看一下。\n重跑失败的测试，然后查看日志：端口冲突。`, "1", "端口冲突")
 	runMultiLinePlanCase(t, "failed-rerun-log-dunhao-finding", `我先看一下。\n重跑失败的测试，然后查看日志：端口冲突、超时。`, "1", "端口冲突、超时")
 	runMultiLinePlanCase(t, "failed-rerun-config-dunhao-finding", `我先看一下。\n重跑失败的测试，然后查看现在的配置：端口冲突、超时。`, "1", "端口冲突、超时")
+	runMultiLinePlanCase(t, "failed-rerun-log-colon-bare-states", `我先看一下。\n重跑失败的测试，然后查看日志：报错、超时。`, "1", "报错、超时")
+	runMultiLinePlanCase(t, "failed-rerun-params-colon-bare-states", `我先看一下。\n重跑失败的测试，然后核对参数：报错和超时。`, "1", "报错和超时")
 	runMultiLinePlanCase(t, "failed-rerun-log-dunhao-port-conflict", `我先看一下。\n重跑失败的测试，然后查看日志、端口冲突。`, "1", "端口冲突")
 	runMultiLinePlanCase(t, "failed-rerun-log-dunhao-all-green", `我先看一下。\n重跑失败的测试，然后查看日志、结果全绿。`, "1", "结果全绿")
 	runMultiLinePlanCase(t, "failed-rerun-comma-outcome", `我先看一下。\n重跑失败的测试，全部通过。`, "1", "全部通过")
