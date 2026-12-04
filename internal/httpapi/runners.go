@@ -1471,9 +1471,11 @@ func validateRunnerTaskOutputs(outputs *domain.RunnerTaskOutputs) string {
 			return "无效的产物错误报告"
 		}
 	}
-	for _, path := range outputs.TooLarge {
-		if !domain.SafeWorkspaceRelPath(path) {
-			return fmt.Sprintf("产物路径 %q 不合法", path)
+	for _, paths := range [][]string{outputs.TooLarge, outputs.FreshOutputFiles} {
+		for _, path := range paths {
+			if !domain.SafeWorkspaceRelPath(path) {
+				return fmt.Sprintf("产物路径 %q 不合法", path)
+			}
 		}
 	}
 	for dir, patch := range outputs.Patches {

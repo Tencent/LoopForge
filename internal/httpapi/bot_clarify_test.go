@@ -598,16 +598,24 @@ func TestChatClarificationEdgePaths(t *testing.T) {
 	}
 	// End while analyzing cancels the round; nothing is posted afterwards.
 	f.rounds = []map[string]any{clarifyQuestionsRound}
-	block := make(chan struct{})
+	started := make(chan struct{})
+	cancelled := make(chan struct{})
 	f.h.clarify.clarifyRun = func(ctx context.Context, issue domain.Issue, request chatClarifyRequest, emit func(string, any)) (any, string, map[string]any, error) {
+		close(started)
 		<-ctx.Done()
-		close(block)
+		close(cancelled)
 		return nil, "", nil, ctx.Err()
 	}
 	issue.Clarification.Status = domain.ClarificationInProgress
 	f.s.PutIssue(issue)
 	if reply, _ := f.say(t, "single", "oc_p2p_edge", "ou_member", "澄清 LOOP-7"); !strings.Contains(reply, "已开始澄清") {
 		t.Fatalf("restart = %q", reply)
+	}
+	// A round cancelled before entering the executor never calls the stub.
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("analysis did not start")
 	}
 	if reply, _ := f.say(t, "single", "oc_p2p_edge", "ou_member", "随便说一句"); !strings.Contains(reply, "AI 正在分析") {
 		t.Fatalf("during analysis = %q", reply)
@@ -616,7 +624,7 @@ func TestChatClarificationEdgePaths(t *testing.T) {
 		t.Fatalf("end = %q", reply)
 	}
 	select {
-	case <-block:
+	case <-cancelled:
 	case <-time.After(5 * time.Second):
 		t.Fatal("analysis not cancelled")
 	}

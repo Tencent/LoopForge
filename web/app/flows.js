@@ -111,27 +111,59 @@ function syncPreviewBuildGraph(){
   });
   sinks.forEach((n,i)=>wf.edges.push({id:'af-preview-build-edge-'+(i+1),source:n.id,target:PREVIEW_BUILD_NODE_ID,when:'success'}));
 }
-function flowReadOnly(wf=state.workflow){return !wf||wf.status==='archived'||catalogForeign(wf.projectId)||(catalogGeneric(wf)&&!isPlatformAdmin())}
+function flowReadOnly(wf=state.workflow){
+  if(!wf||wf.status==='archived')return true;
+  if(catalogGeneric(wf))return !isPlatformAdmin();
+  return catalogForeign(wf.projectId)||!issueProjectWritable(wf.projectId);
+}
 function flowReadOnlyReason(wf=state.workflow){
   if(!wf)return '先选择或新建一条 LOOP';
   if(wf.status==='archived')return lfT('请从已归档列表恢复此 LOOP','Restore this LOOP from the Archived list');
-  return catalogGeneric(wf)?'通用模板为只读，请先「复制到本项目」再修改':'这是其他项目的共享 LOOP，请先复制到本项目再改';
+  if(catalogGeneric(wf))return lfT('通用模板为只读，请先「复制到本项目」再修改','Copy this built-in template to your project to edit it');
+  if(catalogForeign(wf.projectId))return lfT('这是其他项目的共享 LOOP，请先复制到本项目再改','Copy this shared LOOP to your project to edit it');
+  return lfT('此项目仅可查看','Read-only access to this project');
 }
 function flowStatusPill(wf){
   if(wf.status==='archived')return {cls:'ro',label:lfT('已归档','Archived')};
   if(catalogGeneric(wf))return isPlatformAdmin()?{cls:'draft',label:'通用模板 · 可编辑'}:{cls:'ro',label:'只读'};
-  if(catalogForeign(wf.projectId))return {cls:'ro',label:'只读'};
+  if(flowReadOnly(wf))return {cls:'ro',label:lfT('只读','Read-only')};
   if(state.workflowDirty||!wf.revision)return {cls:'draft',label:lfT('未保存的工作稿','Unsaved draft')};
   if(!workflowNeedsPublish(wf))return {cls:'ok',label:lfT('已发布内容','Published content')};
   return {cls:'draft',label:lfT('已保存草稿','Saved draft')};
 }
 let workflowPublishing=false;
 const copiedWorkflowRoleChecks=new Map();
+function missingWorkflowRoles(workflow){
+  return (workflow?.nodes||[]).filter(node=>node.type==='agent'&&node.agentId&&!isPreviewBuildNode(node.id)
+    &&!(state.data.agents||[]).some(role=>role.id===node.agentId&&projectWorkflowAgent(role,workflow.projectId)));
+}
 function prepareWorkflowCopy(workflow,forceRefresh=false){
   replaceCatalogItem('workflow',workflow);
   const bindings=(workflow.nodes||[]).filter(node=>node.type==='agent'&&node.agentId&&!isPreviewBuildNode(node.id));
-  const hasMissing=bindings.some(node=>!(state.data.agents||[]).some(role=>role.id===node.agentId&&projectWorkflowAgent(role,workflow.projectId)));
-  if(bindings.length&&(forceRefresh||hasMissing))copiedWorkflowRoleChecks.set(workflow.id,{status:'loading'});
+  if(bindings.length&&(forceRefresh||missingWorkflowRoles(workflow).length))copiedWorkflowRoleChecks.set(workflow.id,{status:'loading'});
+}
+// A LOOP copied outside this page (by the AI assistant, in another tab or by
+// another member) binds roles created after the role catalog was loaded, and
+// the catalog list refresh brings in the LOOP but not its roles. Reload the
+// catalog before calling them unavailable; roles still missing afterwards are
+// not fetched again until the set changes.
+const workflowRoleReloads=new Map();
+function missingWorkflowRoleKey(workflow){return missingWorkflowRoles(workflow).map(node=>node.agentId).sort().join(',')}
+function workflowRolesLoading(workflow=state.workflow){
+  return copiedWorkflowRoleChecks.get(workflow?.id)?.status==='loading'||workflowRoleReloads.get(workflow?.id)==='loading';
+}
+async function reloadMissingWorkflowRoles(workflow=state.workflow){
+  if(!workflow?.id||catalogGeneric(workflow)||copiedWorkflowRoleChecks.has(workflow.id))return false;
+  const key=missingWorkflowRoleKey(workflow),previous=workflowRoleReloads.get(workflow.id);
+  if(!key||previous==='loading'||previous===key)return false;
+  workflowRoleReloads.set(workflow.id,'loading');
+  if(state.workflow?.id===workflow.id){renderCanvas();renderProperties()}
+  const loaded=await reloadCatalogAfterAdoption();
+  const current=state.workflow?.id===workflow.id?state.workflow:workflow;
+  const still=loaded?missingWorkflowRoleKey(current):'';
+  if(still)workflowRoleReloads.set(workflow.id,still);else workflowRoleReloads.delete(workflow.id);
+  if(state.workflow?.id===workflow.id){renderCanvas();renderProperties()}
+  return loaded&&!still;
 }
 async function reloadCopiedWorkflowRoles(workflow){
   if(!copiedWorkflowRoleChecks.has(workflow.id))return true;
@@ -140,8 +172,7 @@ async function reloadCopiedWorkflowRoles(workflow){
   const stored=(state.data.workflows||[]).find(item=>item.id===workflow.id)||workflow;
   const loaded=await reloadCatalogAfterAdoption(stored);
   const current=state.workflow?.id===workflow.id?state.workflow:workflow;
-  const missing=(current.nodes||[]).filter(n=>n.type==='agent'&&n.agentId&&!isPreviewBuildNode(n.id)
-    &&!(state.data.agents||[]).some(role=>role.id===n.agentId&&projectWorkflowAgent(role,current.projectId)));
+  const missing=missingWorkflowRoles(current);
   if(loaded&&!missing.length)copiedWorkflowRoleChecks.delete(workflow.id);
   else copiedWorkflowRoleChecks.set(workflow.id,{status:'failed',missing:missing.map(workflowStepLabel)});
   if(state.workflow?.id===workflow.id){renderWorkflowMeta();renderCanvas();renderProperties()}
@@ -193,7 +224,14 @@ function renderFlowHeader(){
     if(label)label.textContent=wf?.autoSelectSandbox?sopAutoSandboxLabel():sb?.name||wf?.sandboxProfileId||'未设置沙箱';
   }
   const ro=flowReadOnly(wf),pending=!!(wf&&state.workflowDirty&&!ro);
-  const canCopy=Boolean(wf&&ro&&state.projectFilter&&wf.status!=='archived'&&(catalogGeneric(wf)||wf.shared));
+  const settingsFields=$('#flowSettingsFields');if(settingsFields)settingsFields.disabled=ro;
+  const settingsHint=$('#flowSettingsStatusHint');
+  if(settingsHint)settingsHint.textContent=wf&&ro?flowReadOnlyReason(wf):lfT('修改后点击右上角「保存」生效','Save your changes using the button above');
+  const canWriteProject=issueProjectWritable(state.projectFilter);
+  for(const selector of ['#newSOPFromFlow','#flowFromTemplate']){
+    const button=$(selector);if(button)button.hidden=!canWriteProject;
+  }
+  const canCopy=Boolean(wf&&ro&&state.projectFilter&&canWriteProject&&wf.status!=='archived'&&(catalogGeneric(wf)||catalogForeign(wf.projectId)&&wf.shared));
   const copyToProject=$('#flowCopyToProject');
   if(copyToProject){
     const label=lfT('复制到本项目并编辑','Copy to this project and edit');
@@ -211,7 +249,7 @@ function renderFlowHeader(){
   const label=$('#saveStateLabel');if(label)label.textContent=pending?'保存':'已保存';
   const top=$('#saveState');if(top){top.textContent=state.workflowDirty?'有未保存更改':'已同步';top.style.color=state.workflowDirty?'#e59a24':''}
   const publish=$('#publishWorkflow');
-  if(publish){publish.hidden=canCopy;publish.disabled=ro||workflowPublishing||!workflowNeedsPublish(wf);publish.dataset.tip=workflowPublishing?'正在发布':!workflowNeedsPublish(wf)?'当前内容已发布，修改后可发布新版本':'发布为新版本';publish.setAttribute('aria-busy',String(workflowPublishing))}
+  if(publish){publish.hidden=canCopy;publish.disabled=ro||workflowPublishing||!workflowNeedsPublish(wf);publish.dataset.tip=ro?flowReadOnlyReason(wf):workflowPublishing?'正在发布':!workflowNeedsPublish(wf)?'当前内容已发布，修改后可发布新版本':'发布为新版本';publish.setAttribute('aria-busy',String(workflowPublishing))}
   const quickSave=$('#flowSettingsQuickSave');if(quickSave)quickSave.disabled=ro;
   const discard=$('#discardWorkflow');if(discard)discard.hidden=!(wf&&state.workflowDirty);
   $('#flowView')?.classList.toggle('fd-readonly',!!wf&&ro);
@@ -273,7 +311,7 @@ async function switchFlowWorkflow(id){
   if(!next){toast('LOOP 不存在或已删除');return false}
   if(state.workflowDirty&&!(await afConfirm({title:'放弃修改并切换流程？',message:'当前流程有未保存修改。切换后将丢弃这些修改。',danger:true,confirmText:'放弃修改并切换',cancelText:'继续编辑'}))){renderWorkflowMeta();return false}
   state.workflow=clone(next);state.selectedNode=null;state.connectFrom=null;state.connectCursor=null;state.renamingNode=null;
-  markWorkflowClean();flowHistory.clear();rememberOpenWorkflow();renderAll();refreshGenericWorkflowRoles();
+  markWorkflowClean();flowHistory.clear();rememberOpenWorkflow();renderAll();refreshGenericWorkflowRoles();reloadMissingWorkflowRoles();
   void syncWorkflowFromServer(id);
   return true;
 }
@@ -355,18 +393,52 @@ function duplicateNode(id){
   flowToast('已复制（不含连线）',{undo:true});
   return copy;
 }
+let flowNeedsFitId=null;
+function arrangeWorkflowNodes(wf=state.workflow,{animate=false}={}){
+  if(!wf||typeof workflowStages!=='function')return false;
+  const targets=[];
+  workflowStages(wf).forEach((column,x)=>column.forEach((node,y)=>{
+    const pos={x:80+x*320,y:80+y*190};
+    if(node.position?.x!==pos.x||node.position?.y!==pos.y)targets.push({node,pos});
+  }));
+  if(!targets.length)return false;
+  if(typeof flowHistory!=='undefined'&&flowHistory?.record)flowHistory.record();
+  targets.forEach(({node,pos})=>{
+    node.position=pos;
+    if(animate){
+      const el=flowNodeEl(node.id);
+      if(el){el.style.left=pos.x+'px';el.style.top=pos.y+'px'}
+    }
+  });
+  return true;
+}
+function fitCanvasOrDefer(){
+  if(typeof flowViewport==='undefined')return;
+  const canvas=$('#canvas');
+  if(!canvas||canvas.hidden||!canvas.clientWidth||!canvas.clientHeight){flowNeedsFitId=state.workflow?.id||null;return}
+  flowNeedsFitId=null;
+  flowViewport.fit();
+}
+function arrangeBeforeCommit(){
+  if(!state.workflow||(typeof flowReadOnly==='function'&&flowReadOnly(state.workflow)))return false;
+  if(!arrangeWorkflowNodes(state.workflow))return false;
+  if(typeof renderCanvas==='function')renderCanvas();
+  fitCanvasOrDefer();
+  return true;
+}
 function arrange(){
   if(!state.workflow)return;
   if(flowReadOnly())return toast(flowReadOnlyReason());
-  flowHistory.record();
-  const stage=$('#canvasStage');stage?.classList.add('anim','arranging');
-  workflowStages(state.workflow).forEach((column,x)=>column.forEach((node,y)=>{
-    node.position={x:80+x*320,y:80+y*190};
-    const el=flowNodeEl(node.id);if(el){el.style.left=node.position.x+'px';el.style.top=node.position.y+'px'}
-  }));
-  dirty();
-  setTimeout(()=>{stage?.classList.remove('arranging');renderCanvas();flowViewport.fit()},380);
-  flowToast('已按依赖层级整理画布',{undo:true});
+  const stage=$('#canvasStage');
+  const moved=arrangeWorkflowNodes(state.workflow,{animate:true});
+  if(moved){
+    stage?.classList.add('anim','arranging');
+    dirty();
+    setTimeout(()=>{stage?.classList.remove('arranging');renderCanvas();fitCanvasOrDefer()},380);
+  }else{
+    fitCanvasOrDefer();
+  }
+  flowToast('已按依赖层级整理画布',{undo:moved});
 }
 // Layouts saved for the narrower legacy node, or templates on a 240px column
 // pitch, overlap the 244px node: the overlap hides the ports, so no reject
@@ -407,7 +479,7 @@ function nodeMeta(n){
     const a=workflowAgent(n.agentId),generic=catalogGeneric(state.workflow);
     const e=(state.data.executors||[]).find(x=>x.id===(a?.executorId||n.executorId));
     const roleCheck=copiedWorkflowRoleChecks.get(state.workflow?.id);
-    const loading=roleCheck?.status==='loading';
+    const loading=workflowRolesLoading();
     const roleMissing=roleCheck?.status==='failed'?lfT('检查角色绑定','Check role binding'):lfT('角色不可用','Role unavailable');
     const subtitle=a?.name||(n.agentId?(loading?lfT('正在读取角色…','Loading role…'):generic?n.agentId:roleMissing):'未绑定角色');
     const tags=[];
@@ -554,6 +626,8 @@ function setFlowView(mode){
   $('#flowStageWrap')?.classList.toggle('check-mode',checking);
   if(!checking){
     flowViewport.afterRender();
+    if(flowNeedsFitId&&flowNeedsFitId===state.workflow?.id){flowNeedsFitId=null;flowViewport.fit({smooth:false})}
+    else flowNeedsFitId=null;
     if($('#flowStageWrap')?.classList.contains('ai-open'))flowViewport.fitAfterDrawerChange();
     return;
   }
@@ -1171,9 +1245,12 @@ function agentBindCard(n){
   const exec=(state.data.executors||[]).find(x=>x.id===(agent?.executorId||n.executorId));
   const generic=catalogGeneric(state.workflow);
   const projectId=state.workflow?.projectId||state.projectFilter||'',projects=state.data.projects||[];
-  const invalid=n.agentId&&!agent?'<option value="" selected disabled>当前绑定角色不可用，请重新选择</option>':'';
+  const invalid=n.agentId&&!agent?`<option value="" selected disabled>${workflowRolesLoading()?lfT('正在读取角色…','Loading role…'):'当前绑定角色不可用，请重新选择'}</option>`:'';
   const available=workflowAgents(),owned=available.filter(x=>!generic&&x.projectId===projectId),shared=available.filter(x=>!generic&&x.projectId!==projectId);
-  const options=items=>items.map(x=>{const owner=projects.find(p=>p.id===x.projectId)?.name||x.projectId;return `<option value="${escapeHTML(x.id)}" ${x.id===n.agentId?'selected':''}>${escapeHTML(x.name)}${!generic&&x.projectId!==projectId?` · 来自 ${escapeHTML(owner)}`:''}</option>`}).join('');
+  // Same-named roles from different LOOPs read alike in a <select>; name the owner when names collide.
+  const colliding=agentsNeedingOwnerLabel(available),referenced=agentReferenceWorkflows();
+  const ownerSuffix=x=>colliding.has(normalizeRoleName(x.name))?` · ${agentOwnerLabel(x,referenced)}`:'';
+  const options=items=>items.map(x=>{const owner=projects.find(p=>p.id===x.projectId)?.name||x.projectId;return `<option value="${escapeHTML(x.id)}" ${x.id===n.agentId?'selected':''}>${escapeHTML(x.name)}${escapeHTML(ownerSuffix(x))}${!generic&&x.projectId!==projectId?` · 来自 ${escapeHTML(owner)}`:''}</option>`}).join('');
   const grouped=generic
     ?(available.length?`<optgroup label="通用模板角色 · ${available.length} 个">${options(available)}</optgroup>`:'')
     :(owned.length?`<optgroup label="本项目角色 · ${owned.length} 个">${options(owned)}</optgroup>`:'')+(shared.length?`<optgroup label="共享角色 · ${shared.length} 个">${options(shared)}</optgroup>`:'');
@@ -1210,7 +1287,7 @@ function renderPreviewBuildProperties(host,n){
   host.innerHTML=`${flowDrawerHead(n,'preview','系统步骤 · 前端预览')}
     <div class="fd-db">
       <section class="fd-sec"><div class="fd-sec-h"><span class="fd-sec-t">主配置</span></div><div class="fd-sec-b">
-        <p class="prop-hint">运行到该节点时用所选模型构建静态站点，不必再手写脚本节点；Run 成功后平台归档预览。它只有成功出口。</p>
+        <p class="prop-hint">使用所选模型构建各前端仓库的静态站点。构建通过后归档，多个绑定仓库可在运行详情中按站点打开。</p>
         <div class="fd-field">
           <label for="previewNodeExecutor">执行器</label>
           <select class="select" id="previewNodeExecutor" aria-describedby="previewNodeExecutorStatus"></select>
@@ -1437,8 +1514,14 @@ async function discardWorkflow(){
   state.workflow=clone(state.workflowSaved);state.selectedNode=null;state.connectFrom=null;state.connectCursor=null;state.renamingNode=null;markWorkflowClean();flowHistory.clear();renderAll();toast('已取消修改');
 }
 async function saveWorkflow(){
-  if(catalogGeneric(state.workflow)&&!isPlatformAdmin()){toast('通用模板为只读，请先「复制到本项目」再修改');throw new Error('generic LOOP is read-only')}
-  if(catalogForeign(state.workflow?.projectId)){toast('这是其他项目的共享 LOOP，请先复制到本项目再改');throw new Error('shared LOOP is read-only')}
+  if(catalogGeneric(state.workflow)&&!isPlatformAdmin()){toast(flowReadOnlyReason());throw new Error('generic LOOP is read-only')}
+  if(catalogForeign(state.workflow?.projectId)){toast(flowReadOnlyReason());throw new Error('shared LOOP is read-only')}
+  if(state.workflow?.status==='archived'){toast(flowReadOnlyReason());throw new Error('archived LOOP is read-only')}
+  if(!issueProjectWritable(state.workflow?.projectId)){
+    const message=flowReadOnlyReason();
+    toast(message);
+    throw new Error(message);
+  }
   if(state.workflow?.preview?.enabled&&workflowPreviewExecutor(state.workflow)&&state.workflow.preview.model===''){
     const workflow=state.workflow;
     await loadExecutorModelCatalogs();
@@ -1454,7 +1537,8 @@ async function saveWorkflow(){
       workflow.preview.model=model;
     }
   }
-  try{const saved=await api('/api/workflows',{method:'PUT',body:JSON.stringify(state.workflow)});state.workflow=clone(saved);const i=state.data.workflows.findIndex(w=>w.id===saved.id);if(i>=0)state.data.workflows[i]=clone(saved);else state.data.workflows.unshift(clone(saved));markWorkflowClean();renderWorkflowMeta();renderSOPCatalog();renderCanvas();renderProperties();toast('LOOP 草稿已保存');return saved}catch(e){if(e.message.includes('revision conflict')){if(state.workflow?.id)void syncWorkflowFromServer(state.workflow.id,{applyIfClean:false});toast('保存冲突：其他人已更新该 LOOP，请重新选择后合并')}else if(e.message!=='shared LOOP is read-only'&&e.message!=='generic LOOP is read-only')toast(e.message);throw e}}
+  const arranged=typeof arrangeBeforeCommit==='function'&&arrangeBeforeCommit();
+  try{const saved=await api('/api/workflows',{method:'PUT',body:JSON.stringify(state.workflow)});state.workflow=clone(saved);const i=state.data.workflows.findIndex(w=>w.id===saved.id);if(i>=0)state.data.workflows[i]=clone(saved);else state.data.workflows.unshift(clone(saved));markWorkflowClean();renderWorkflowMeta();renderSOPCatalog();renderCanvas();renderProperties();toast('LOOP 草稿已保存');return saved}catch(e){if(arranged&&typeof dirty==='function')dirty();if(e.message.includes('revision conflict')){if(state.workflow?.id)void syncWorkflowFromServer(state.workflow.id,{applyIfClean:false});toast('保存冲突：其他人已更新该 LOOP，请重新选择后合并')}else toast(e.message);throw e}}
 function sopSandboxChoices(){
   return (state.data.sandboxes||[]).filter(s=>s.id&&catalogVisible(s.projectId,s.shared));
 }
@@ -1504,6 +1588,7 @@ function newWorkflow(){
   state.workflow={id:uid('sop'),name:'未命名 LOOP',version:1,revision:0,status:'draft',projectId:state.projectFilter||'',shared:false,owner:'',tags:[],description:'',sandboxProfileId:sandbox.id,nodes:[],edges:[]};state.selectedNode=null;rememberOpenWorkflow();renderAll();dirty();
 }
 function openSOPWizard(){
+  if(!issueProjectWritable(state.projectFilter))return toast(lfT('此项目仅可查看','Read-only access to this project'));
   const f=$('#sopCreateForm');f.reset();delete $('#sopCreateSandbox').dataset.source;
   const importFromChat=$('#sopImportFromChat');
   importFromChat.textContent=lfT('从对话导入 SOP','Import a SOP from a conversation');
@@ -1586,6 +1671,7 @@ async function cloneWorkflow(id){
   if(!src?.id)return toast('先选择一条 LOOP');
   const projectId=state.projectFilter;
   if(!projectId)return toast(lfT('请先在顶部选择目标项目','Select the destination project at the top of the page first'));
+  if(!issueProjectWritable(projectId))return toast(lfT('此项目仅可查看','Read-only access to this project'));
   const project=(state.data.projects||[]).find(item=>item.id===projectId);
   const destination=project?.name||projectId;
   const name=await afPrompt({
@@ -1619,15 +1705,17 @@ async function deleteWorkflow(id){
   }catch(e){toast(e.message||'删除失败')}}
 async function publishWorkflow(){
   if(workflowPublishing||!workflowNeedsPublish())return;
-  if(catalogGeneric(state.workflow)&&!isPlatformAdmin())return toast('通用模板为只读，请先「复制到本项目」再发布');
+  if(flowReadOnly())return toast(flowReadOnlyReason());
   workflowPublishing=true;renderFlowHeader();
+  let arranged=false;
+  const id=state.workflow.id;
   try{
-    const id=state.workflow.id;
-    if(state.workflowDirty||!state.workflow.revision)await saveWorkflow();
+    arranged=typeof arrangeBeforeCommit==='function'&&arrangeBeforeCommit();
+    if(state.workflowDirty||!state.workflow.revision||arranged)await saveWorkflow();
     const published=await api(`/api/workflows/${encodeURIComponent(id)}/publish`,{method:'POST',body:'{}'});
     const i=state.data.workflows.findIndex(w=>w.id===published.id);if(i>=0)state.data.workflows[i]=clone(published);
-    if(state.workflow?.id===id){state.workflow=clone(published);markWorkflowClean();renderWorkflowMeta()}
+    if(state.workflow?.id===id){state.workflow=clone(published);markWorkflowClean();renderWorkflowMeta();renderCanvas()}
     renderSOPCatalog();toast(`已发布 v${published.version}`);
-  }catch(e){if(!e.message.includes('revision conflict'))toast(e.message)}
+  }catch(e){if(arranged&&state.workflow?.id===id&&!state.workflowDirty&&typeof dirty==='function')dirty();if(!e.message.includes('revision conflict'))toast(e.message)}
   finally{workflowPublishing=false;renderFlowHeader()}
 }

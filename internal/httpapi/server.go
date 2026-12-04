@@ -280,6 +280,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/auth/photo/:spec/:username", api.auth.authPhoto)
 	g.GET("/api/auth/tokens", api.tokens.authTokens)
 	g.POST("/api/auth/tokens", api.tokens.authTokens)
+	g.POST("/api/auth/tokens/:id/reveal", api.tokens.authTokenReveal)
 	g.DELETE("/api/auth/tokens/:id", api.tokens.authToken)
 	g.GET("/api/users", api.users.users)
 	g.GET("/api/platform/admins", api.users.platformAdmins)
@@ -658,6 +659,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/runs/:id/preview", api.previews.runPreview)
 	g.GET("/api/runs/:id/preview/download", api.previews.downloadRunPreview)
 	g.PUT("/api/runs/:id/preview/backend", api.previews.updatePreviewBackend)
+	g.PUT("/api/runs/:id/preview/sites/:site/backend", api.previews.updatePreviewBackend)
 	g.POST("/api/runs/:id/preview/session", api.previews.runPreviewSession)
 	g.DELETE("/api/runs/:id/preview/session/:sid", api.previews.deletePreviewSession)
 	g.DELETE("/api/runs/:id/preview", api.previews.deletePreview)
@@ -673,6 +675,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.POST("/api/sync/create", api.syncAPI.syncCreate)
 	g.GET("/api/shared-schedule-tasks", api.schedule.sharedScheduleTasks)
 	g.GET("/api/shared-schedule-tasks/:id/versions", api.schedule.sharedScheduleVersions)
+	g.GET("/api/schedule-jobs/:id/publish-preview", api.schedule.previewPublishSharedSchedule)
 	g.POST("/api/schedule-jobs/:id/publish", api.schedule.publishSharedSchedule)
 	g.GET("/api/schedule-jobs", api.schedule.scheduleJobs)
 	g.GET("/api/schedule-jobs/cron-preview", api.schedule.previewScheduleCron)
@@ -811,7 +814,27 @@ func serveBindCLIScript(c *gin.Context) {
 }
 
 func (s *Server) health(c *gin.Context) {
+	if c.Query("ready") == "1" {
+		s.ready(c)
+		return
+	}
 	c.JSON(http.StatusOK, map[string]any{"status": "ok", "role": "api", "pid": os.Getpid()})
+}
+
+func (s *Server) ready(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	if s.repo != nil {
+		db, err := s.repo.DB.DB()
+		if err == nil {
+			ctx, cancel := context.WithTimeout(c.Request.Context(), time.Second)
+			defer cancel()
+			if db.PingContext(ctx) == nil {
+				c.JSON(http.StatusOK, gin.H{"status": "ready"})
+				return
+			}
+		}
+	}
+	c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unavailable"})
 }
 
 func (s *Server) capabilities(c *gin.Context) {

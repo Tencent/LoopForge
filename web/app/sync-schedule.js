@@ -244,9 +244,54 @@ function scheduleReferenceIdentities(refs){
   }
   return out;
 }
+function scheduleMissingReferences(job){
+  return (Array.isArray(job?.references)?job.references:[]).filter(ref=>ref&&ref.missing);
+}
+function scheduleReferenceTypeLabel(type){
+  const map={agent:lfT('角色','Role'),skill:lfT('技能','Skill'),sop:'LOOP',issue:lfT('需求','Requirement'),run:lfT('运行','Run'),repository:lfT('仓库','Repository')};
+  return map[type]||type||lfT('资产','Asset');
+}
+function scheduleReferenceDisplayName(ref){
+  const label=scheduleReferenceTypeLabel(ref?.type);
+  const name=String(ref?.name||'').trim(),id=String(ref?.id||'').trim();
+  return name&&name!==id?`${label}「${name}」(${id})`:`${label} ${id||name}`;
+}
+function scheduleMissingReferencesBadgeHTML(job){
+  const missing=scheduleMissingReferences(job);
+  if(!missing.length)return '';
+  const detail=missing.map(scheduleReferenceDisplayName).join(lfT('、',', '));
+  const title=lfT(`引用资产已删除或不可用：${detail}`,`Missing or unavailable references: ${detail}`);
+  const text=lfT(`引用失效 (${missing.length})`,`Missing refs (${missing.length})`);
+  return `<span class="hui-badge schedule-ref-warning-badge" data-tone="warn" data-size="sm" data-i18n-data title="${escapeHTML(title)}">${escapeHTML(text)}</span>`;
+}
+function renderScheduleReferenceWarning(){
+  const host=$('#scheduleReferenceWarning'),f=$('#scheduleJobForm');
+  if(!host||!f)return;
+  if(f.elements.jobKind.value!=='assistant'){host.hidden=true;host.replaceChildren();return}
+  const missing=scheduleMissingReferences({references:scheduleAssistantReferences});
+  if(!missing.length){host.hidden=true;host.replaceChildren();return}
+  const isShared=!!f.elements.sharedTaskId.value;
+  const items=missing.map(scheduleReferenceDisplayName).join(lfT('、',', '));
+  const title=isShared
+    ?lfT('订阅版本的共享引用已失效','Shared references in this subscription are unavailable')
+    :lfT('部分引用资产已失效','Some referenced assets are unavailable');
+  const desc=isShared
+    ?lfT(`以下共享资产已被删除或取消共享：${items}。请由来源项目恢复共享或发布新版本后再执行。`,`The following shared assets were deleted or unshared: ${items}. Ask the source project to restore sharing or publish a new version.`)
+    :lfT(`以下引用资产已删除或不可用：${items}。其余有效引用不受影响；保存前请移除或重新选择失效引用。`,`The following referenced assets are missing or unavailable: ${items}. Other valid references remain intact; remove or replace invalid references before saving.`);
+  const action=isShared?'':`<button type="button" class="button ghost small" data-remove-missing-schedule-refs>${lfT('移除已失效引用','Remove invalid references')}</button>`;
+  host.hidden=false;
+  host.innerHTML=`<div><b>${escapeHTML(title)}</b><span data-i18n-data>${escapeHTML(desc)}</span></div>${action}`;
+  const btn=host.querySelector('[data-remove-missing-schedule-refs]');
+  if(btn)btn.onclick=()=>{
+    scheduleAssistantReferences=scheduleAssistantReferences.filter(ref=>!ref?.missing);
+    syncSchedulePromptEditor();
+    renderScheduleReferenceWarning();
+  };
+}
 function syncSchedulePromptEditor(){
   const f=$('#scheduleJobForm'),host=$('#schedulePromptEditor');
-  if(!f||!host||f.elements.jobKind.value!=='assistant')return;
+  if(!f||!host||f.elements.jobKind.value!=='assistant'){renderScheduleReferenceWarning();return}
+  renderScheduleReferenceWarning();
   const mount=window.LoopForgePromptEditor?.mount;
   if(!mount){
     if(!document.getElementById('schedulePromptEditorModule')){
@@ -264,6 +309,7 @@ function syncSchedulePromptEditor(){
     if(version!==scheduleModalVersion||projectId!==state.projectFilter||f.elements.jobKind.value!=='assistant')return;
     scheduleAssistantReferences=structuredClone(draft.references||[]);
     if(!f.elements.sharedTaskId.value)f.elements.assistantPrompt.value=draft.text;
+    renderScheduleReferenceWarning();
   },onError:message=>toast(message,'err')});
   f.querySelector('[data-schedule-prompt]').hidden=true;
   f.querySelector('[data-schedule-reference-editor]').hidden=false;
@@ -814,9 +860,10 @@ function scheduleJobGroupHTML(g,rowHTML){
   const open=scheduleGroupExpanded.has(g.key);
   const running=g.jobs.filter(scheduleJobRunning).length,failed=g.jobs.filter(j=>j.lastStatus==='failed').length,enabled=g.jobs.filter(j=>j.enabled).length;
   const updates=g.jobs.filter(sharedScheduleAvailableUpdate).length;
+  const brokenRefs=g.jobs.filter(j=>scheduleMissingReferences(j).length>0).length;
   const timings=[...new Set(g.jobs.map(scheduleJobTimingLabel))];
   const last=g.jobs.map(j=>knownTime(j.lastRunAt)).filter(Boolean).sort((a,b)=>b-a)[0];
-  const summary=[timings.slice(0,3).join('、')+(timings.length>3?` 等 ${timings.length} 种`:''),`已启用 ${enabled}/${g.jobs.length}`,running?`${running} 个运行中`:'',failed?`${failed} 个失败`:'',updates?`${updates} 个待升级`:''].filter(Boolean).join(' · ');
+  const summary=[timings.slice(0,3).join('、')+(timings.length>3?` 等 ${timings.length} 种`:''),`已启用 ${enabled}/${g.jobs.length}`,running?`${running} 个运行中`:'',failed?`${failed} 个失败`:'',brokenRefs?`${brokenRefs} 个引用失效`:'',updates?`${updates} 个待升级`:''].filter(Boolean).join(' · ');
   const key=escapeHTML(g.key),id=`schedule-group-${g.jobs[0].id}`;
   return `<div class="schedule-job-group${open?' is-open':''}${running?' is-running':''}${enabled?'':' is-paused'}" data-group-for="${key}"><button type="button" class="schedule-job-group-head" data-schedule-group="${key}" aria-expanded="${open}" aria-controls="${escapeHTML(id)}"><svg class="agent-icon harness-icon schedule-job-group-chevron" data-icon="chevron-right" width="16" height="16" aria-hidden="true" focusable="false"></svg><span class="schedule-job-group-text"><b><span class="schedule-kind-tag is-assistant">AI</span><span class="schedule-job-group-name" data-i18n-skip>${escapeHTML(g.name)}</span><span class="hui-badge" data-tone="neutral" data-size="sm">${g.jobs.length} 个</span></b><span class="${running?'schedule-run-live':''}">${escapeHTML(summary)}</span><small>${last?`最近：${last.toLocaleString()}`:'尚未运行'}</small></span></button><div class="schedule-job-group-body" id="${escapeHTML(id)}" ${open?'':'hidden'}>${g.jobs.map(rowHTML).join('')}</div></div>`;
 }
@@ -843,7 +890,7 @@ function renderScheduleJobList(list,jobs,kind,canRun){
     const session=assistant&&j.sessionMode==='fixed'?' · 同一会话':'';
     const latestAction=assistant?scheduleLatestExecutionAction(j):null;
     const latestBtn=latestAction?`<button type="button" class="button ghost small schedule-latest-btn" data-tone="${escapeHTML(latestAction.tone)}" data-open-latest-schedule="${escapeHTML(j.id)}">${escapeHTML(latestAction.label)}</button>`:'';
-    return `<div class="schedule-job-item${running?' is-running':''}${assistant&&!j.enabled?' is-paused':''}"><div class="schedule-job-row"><button type="button" class="schedule-job-main" data-edit-schedule="${escapeHTML(j.id)}" title="${assistant?'编辑 AI 定时任务':'编辑触发配置'}"><b><span class="schedule-kind-tag ${assistant?'is-assistant':'is-dispatch'}">${kind}</span>${scheduleUserTextHTML(j.name)}</b>${sharedScheduleRowInfo(j)}<span>${escapeHTML(scheduleJobTimingLabel(j))}${assistant?'':` · ${j.enabled?'已启用':'已停用'}`}${assistant?session:` · 单次最多 ${escapeHTML(j.maxDispatch||10)} 个需求`}${running?' · 正在运行':''}</span><small class="${running?'schedule-run-live':''}">${(j.lastRunAt&&!String(j.lastRunAt).startsWith('0001-'))||running?`最近：${new Date(j.lastRunAt||Date.now()).toLocaleString()}${extra}${status}`:'尚未运行'}${scheduleNextRunSuffix(j)}</small></button>${sharedScheduleRowAction(j)}${latestBtn}${assistant?scheduleEnabledSwitchHTML(j):''}<button type="button" class="button ghost small" data-run-schedule="${escapeHTML(j.id)}" ${runDisabled?'disabled':''} ${runTitle?`title="${escapeHTML(runTitle)}"`:''}>${running?'运行中…':'立即运行'}</button>${scheduleRowMenuHTML(j)}</div>${assistant?'':scheduleBlockerHTML(j)}</div>`;
+    return `<div class="schedule-job-item${running?' is-running':''}${assistant&&!j.enabled?' is-paused':''}"><div class="schedule-job-row"><button type="button" class="schedule-job-main" data-edit-schedule="${escapeHTML(j.id)}" title="${assistant?'编辑 AI 定时任务':'编辑触发配置'}"><b><span class="schedule-kind-tag ${assistant?'is-assistant':'is-dispatch'}">${kind}</span>${scheduleUserTextHTML(j.name)}${assistant?scheduleMissingReferencesBadgeHTML(j):''}</b>${sharedScheduleRowInfo(j)}<span>${escapeHTML(scheduleJobTimingLabel(j))}${assistant?'':` · ${j.enabled?'已启用':'已停用'}`}${assistant?session:` · 单次最多 ${escapeHTML(j.maxDispatch||10)} 个需求`}${running?' · 正在运行':''}</span><small class="${running?'schedule-run-live':''}">${(j.lastRunAt&&!String(j.lastRunAt).startsWith('0001-'))||running?`最近：${new Date(j.lastRunAt||Date.now()).toLocaleString()}${extra}${status}`:'尚未运行'}${scheduleNextRunSuffix(j)}</small></button>${sharedScheduleRowAction(j)}${latestBtn}${assistant?scheduleEnabledSwitchHTML(j):''}<button type="button" class="button ghost small" data-run-schedule="${escapeHTML(j.id)}" ${runDisabled?'disabled':''} ${runTitle?`title="${escapeHTML(runTitle)}"`:''}>${running?'运行中…':'立即运行'}</button>${scheduleRowMenuHTML(j)}</div>${assistant?'':scheduleBlockerHTML(j)}</div>`;
   };
   list.innerHTML=scheduleJobGroups(jobs).map(g=>g.jobs.length>1?scheduleJobGroupHTML(g,rowHTML):rowHTML(g.jobs[0])).join('')||'<div class="sync-empty">当前项目还没有 AI 定时任务，点击右上角「新建 AI 定时任务」。</div>';
   list.querySelectorAll('[data-schedule-group]').forEach(b=>b.onclick=()=>{
