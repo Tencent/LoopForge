@@ -451,6 +451,11 @@ func (r *RunsRepo) RunView(id string) (domain.Run, bool) {
 				return domain.Run{}, false
 			}
 		}
+		if run.Status == "succeeded" {
+			if err := r.loadRunViewEvent(&run, domain.RunEventUndeliveredChanges, "seq DESC"); err != nil {
+				return domain.Run{}, false
+			}
+		}
 	}
 	return run, true
 }

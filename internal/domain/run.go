@@ -296,8 +296,9 @@ type TelemetryEvent struct {
 }
 
 const (
-	RunEventSandboxSelected = "sandbox.selected"
-	RunEventFailed          = "run.failed"
+	RunEventSandboxSelected    = "sandbox.selected"
+	RunEventFailed             = "run.failed"
+	RunEventUndeliveredChanges = "workspace.undelivered_changes"
 )
 
 type RunEvent struct {
