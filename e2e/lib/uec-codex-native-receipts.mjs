@@ -55,9 +55,11 @@ function contextReadInfo(pin,output,exitCode){
  const matched=exitCode===0&&bytes.toString('utf8')===output&&outputBytes===pin.bytes&&outputSha256===pin.sha256;
  return {pathSha256:sha(pin.path),expectedSha256:pin.sha256,expectedBytes:pin.bytes,outputSha256,outputBytes,matched};
 }
-function testChecksumInfo(path,output,exitCode,receipts,startSeq,pendingTool){
+function checksumInfo(path,output,exitCode,receipts,startSeq,pendingTool){
  const priorIndex=receipts.findLastIndex(x=>x.kind==='broker-witness-command'),prior=receipts[priorIndex];
- const hash=prior?.witness?.snapshot?.testSha256?.[path],expectedSha256=digest(hash)?hash:null;
+ const snapshot=prior?.witness?.snapshot,source=path==='src/service.mjs';
+ const hash=source?snapshot?.sourceSha256:snapshot?.testSha256?.[path];
+ const expectedSha256=digest(hash)&&(!source||snapshot?.files?.[path]?.sha256===hash)?hash:null;
  // The checksum is only an observation of bytes already pinned by the last
  // paired host witness. No new witness, mutation or proof of test execution.
  // A write/opaque operation (even one that completes after this command)
@@ -88,10 +90,12 @@ function commandInfo(raw,expected){
  if(!payload.startsWith(prefix))return {kind:'other-command'};
  const command=payload.slice(prefix.length);
  if(inspections.has(command)||expected.repositoryPaths.some(p=>command==='cat '+p))return {kind:'inspection'};
- // Literal selected test path only; never a generic hash command, argument
- // list, alias, source path, traversal, shell substitution or redirection.
+ // Literal selected test paths and the exact witnessed source path only;
+ // never a generic hash command, argument list, alias, other source path,
+ // traversal, shell substitution or redirection.
  const checksumPath=expected.testPaths.find(p=>command==='sha256sum '+p);
  if(checksumPath)return {kind:'test-checksum',checksumPath};
+ if(command==='sha256sum src/service.mjs')return {kind:'source-checksum',checksumPath:'src/service.mjs'};
  // The exact parent lookup is provisional until the paired terminal output
  // matches the pre-approved immutable recovery revision. R101 observed an
  // equivalent Codex wrapper split into adjacent quoted segments HEAD''^.
@@ -253,10 +257,10 @@ export function extractCodexNativeReceipts({task,expected,events,ledger=[]}){
    }else if(kind==='context-read'){
     const contextRead=contextReadInfo(info.context,item.aggregated_output,exitCode);
     receipts.push({...base,kind:'inspection',exitCode,exitSource:'native-item.exit_code',nativeStatus,contextRead,toolError:!contextRead.matched});
-   }else if(kind==='test-checksum'){
+   }else if(kind==='test-checksum'||kind==='source-checksum'){
     const pendingTool=[...starts].some(([itemId,x])=>!done.has(itemId)&&x.info.kind!=='non-tool');
-    const testChecksum=testChecksumInfo(info.checksumPath,item.aggregated_output,exitCode,receipts,start.seq,pendingTool);
-    receipts.push({...base,kind:'inspection',exitCode,exitSource:'native-item.exit_code',nativeStatus,testChecksum,toolError:!testChecksum.matched});
+    const checksum=checksumInfo(info.checksumPath,item.aggregated_output,exitCode,receipts,start.seq,pendingTool);
+    receipts.push({...base,kind:'inspection',exitCode,exitSource:'native-item.exit_code',nativeStatus,[kind==='source-checksum'?'sourceChecksum':'testChecksum']:checksum,toolError:!checksum.matched});
    }else if(kind==='recovery-parent-lookup'){
     const recoveryRevisionMatched=exitCode===0&&(item.aggregated_output===expected.recoveryRevision||item.aggregated_output===expected.recoveryRevision+'\n');
     receipts.push({...base,kind:'inspection',exitCode,exitSource:'native-item.exit_code',nativeStatus,recoveryRevisionMatched,toolError:!recoveryRevisionMatched});
