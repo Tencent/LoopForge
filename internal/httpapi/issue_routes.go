@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"crypto/sha256"
 	"errors"
@@ -66,7 +67,7 @@ func (h issuesHandlers) issueRuns(c *gin.Context, issue domain.Issue) {
 			issueRuns = append(issueRuns, r)
 		}
 	}
-	c.JSON(200, runSummaries(issueRuns))
+	c.JSON(200, runSummaries(issueRuns, locale.Request(c.Request)))
 }
 
 // clarificationSubmission is the clarify panel's save payload: a draft
@@ -325,21 +326,27 @@ func (h issuesHandlers) issueSOPs(c *gin.Context, issue domain.Issue) {
 
 func (h issuesHandlers) dispatchIssueRoute(c *gin.Context, issue domain.Issue) {
 	var request struct {
-		Rerun      bool   `json:"rerun"`
-		WorkflowID string `json:"workflowId"`
-		Reopen     bool   `json:"reopen"`
+		Rerun         bool   `json:"rerun"`
+		WorkflowID    string `json:"workflowId"`
+		Reopen        bool   `json:"reopen"`
+		Clarification string `json:"clarification"`
 	}
 	if !decodeOptional(c, &request) {
+		return
+	}
+	if len(strings.TrimSpace(request.Clarification)) > maxDispatchClarificationBytes {
+		c.JSON(http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("clarification 不能超过 %d 字节，请只保留确认的结论和答复", maxDispatchClarificationBytes)})
 		return
 	}
 	var triggerUserID int64
 	if current, ok := h.requestUser(c.Request, true); ok && current != nil && current.ID > 0 {
 		triggerUserID = current.ID
 	}
-	origin, workspaceRunID := dispatchConversation(h.deps, c.Request, triggerUserID, issue.ProjectID)
 	req := dispatchRequest{
-		IssueID: issue.ID, WorkflowID: request.WorkflowID, Rerun: request.Rerun, TriggerUserID: triggerUserID,
-		AssistantOrigin: origin, WorkspaceRunID: workspaceRunID,
+		Language: string(locale.Request(c.Request)),
+		IssueID:  issue.ID, WorkflowID: request.WorkflowID, Rerun: request.Rerun, TriggerUserID: triggerUserID,
+		Clarification:  request.Clarification,
+		WorkspaceRunID: dispatchConversationWorkspace(h.deps, c.Request, triggerUserID, issue.ProjectID),
 	}
 	if c.FullPath() == "/api/issues/:id/dispatch-preflight" {
 		issue, responsibleUserID, err := loadIssueForDispatch(h.deps, issue.ID, request.Reopen)

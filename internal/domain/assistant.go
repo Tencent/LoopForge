@@ -50,26 +50,6 @@ type AssistantActivityEvent struct {
 	Output string `json:"output,omitempty"`
 }
 
-// AssistantRunOrigin identifies the browser conversation that launched a LOOP.
-type AssistantRunOrigin struct {
-	SessionID string `json:"sessionId"`
-	OwnerID   int64  `json:"ownerId"`
-}
-
-type AssistantRunCompletion struct {
-	RunID        string    `json:"runId"`
-	RunAvailable bool      `json:"runAvailable"`
-	Sequence     int64     `json:"sequence"`
-	WorkflowName string    `json:"workflowName"`
-	Status       string    `json:"status"`
-	Completed    int       `json:"completed"`
-	Total        int       `json:"total"`
-	Skipped      int       `json:"skipped"`
-	FailedNodes  []string  `json:"failedNodes,omitempty"`
-	Result       string    `json:"result,omitempty"`
-	FinishedAt   time.Time `json:"finishedAt"`
-}
-
 type AssistantMessage struct {
 	KnowledgeReads []KnowledgeRead          `json:"knowledgeReads,omitempty"`
 	Assets         []AssistantAssetRef      `json:"assets,omitempty"`
@@ -113,6 +93,9 @@ type AssistantReference struct {
 	Name        string `json:"name,omitempty"`
 	ProjectID   string `json:"projectId,omitempty"`
 	ProjectName string `json:"projectName,omitempty"`
+	// Missing marks a stored schedule reference whose target asset was deleted,
+	// unshared, or is no longer visible to the schedule's project.
+	Missing bool `json:"missing,omitempty"`
 	// Element describes a page element the user picked in the native
 	// preview (Type "element"); it is the user's own context, not an object
 	// the platform looks up.
@@ -281,6 +264,7 @@ type AssistantProjectCredentialObservation struct {
 }
 
 type AssistantTask struct {
+	Language             string                `json:"language,omitempty"`
 	Notifications        []NotificationBinding `json:"notifications,omitempty"`
 	NotificationSnapshot []NotificationBinding `json:"notificationSnapshot,omitempty"`
 	NotificationResult   string                `json:"notificationResult,omitempty"`

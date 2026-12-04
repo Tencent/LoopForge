@@ -758,6 +758,7 @@ export default function QuickAccessWizard({
       editableProjects.map((project) => ({
         value: project.id,
         label: project.name,
+        asTyped: true,
         hint: project.key || project.id,
       })),
     [editableProjects],
@@ -847,6 +848,7 @@ export default function QuickAccessWizard({
         return {
           value: workflow.id,
           label: workflow.name,
+          asTyped: true,
           hint: `${stageCount} 个阶段 · ${scopeLabel}`,
         };
       }),
@@ -1130,9 +1132,11 @@ export default function QuickAccessWizard({
         : await api(`${userPath}/git-token/verify`);
       if (result.valid && secret) {
         const endpoint = `${userPath}/git-http-credentials`;
+        const credentials = await api(endpoint);
+        const existing = credentials.find(credential => credential.host === "github.com");
         await write(endpoint, {
-          host: "github.com", platform: "github", name: result.login ? `GitHub · ${result.login}` : "GitHub",
-          username: "x-access-token", token: secret, active: true,
+          ...(existing ? { id: existing.id } : {}),
+          host: "github.com", platform: "github", name: "GitHub", username: "x-access-token", token: secret,
         }, "PUT");
         setCredentialUser({ ...storedUser, id: userId, gitHubCredentialConfigured: true, gitHttpCredentialsConfigured: true });
         setGitToken("");

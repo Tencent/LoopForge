@@ -90,8 +90,13 @@ type Config struct {
 
 type daemonState struct {
 	RunnerID     string    `json:"runnerId"`
+	ServerURL    string    `json:"serverUrl,omitempty"`
 	SessionToken string    `json:"sessionToken"`
 	ExpiresAt    time.Time `json:"expiresAt"`
+}
+
+func (st daemonState) usable() bool {
+	return st.RunnerID != "" && st.SessionToken != "" && (st.ExpiresAt.IsZero() || st.ExpiresAt.After(time.Now().Add(5*time.Minute)))
 }
 
 func DefaultStatePath() (string, error) {
@@ -107,9 +112,6 @@ func New(cfg Config) (*Daemon, error) {
 	cfg.ServerURL = trimTrailingSlash(cfg.ServerURL)
 	if cfg.ServerURL == "" {
 		return nil, errors.New("server URL is required")
-	}
-	if cfg.BootstrapToken == "" {
-		return nil, errors.New("bootstrap token is required")
 	}
 	if cfg.StatePath == "" {
 		path, err := DefaultStatePath()
@@ -146,9 +148,19 @@ func New(cfg Config) (*Daemon, error) {
 	if err := runtime.SetRepositoryCacheRoot(cfg.DefaultWorkspaceRoot); err != nil {
 		log.Printf("repository cache disabled: %v", err)
 	}
-	return &Daemon{cfg: cfg, client: NewClient(cfg.ServerURL), executor: runtime.NewExecutorRunner(),
+	d := &Daemon{cfg: cfg, client: NewClient(cfg.ServerURL), executor: runtime.NewExecutorRunner(),
 		controls: map[string]chan string{}, pendingControls: map[string]string{}, heartbeatWake: make(chan struct{}, 1),
-		workspaceRoots: roots}, nil
+		workspaceRoots: roots}
+	if cfg.BootstrapToken == "" {
+		state, err := d.loadState()
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("load runner session: %w", err)
+		}
+		if !state.usable() {
+			return nil, errors.New("a new runner binding code is required when there is no valid saved session")
+		}
+	}
+	return d, nil
 }
 
 func trimTrailingSlash(s string) string {
@@ -231,6 +243,12 @@ func (d *Daemon) loadState() (daemonState, error) {
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return daemonState{}, err
 	}
+	if st.ServerURL != "" && st.ServerURL != d.cfg.ServerURL {
+		// Return the parsed state so a caller holding a fresh binding code
+		// can rebind this machine (keeping the runner ID for renewal)
+		// instead of treating the mismatch as fatal.
+		return st, errors.New("runner state belongs to a different server; rebind with a new runner binding code or use a separate state path")
+	}
 	d.state = st
 	return st, nil
 }
@@ -299,18 +317,39 @@ func (d *Daemon) refreshSessionExpiry(expires time.Time) {
 func (d *Daemon) ensureRegistered(ctx context.Context) error {
 	d.registerMu.Lock()
 	defer d.registerMu.Unlock()
-	if d.clientSession() != "" {
+	if d.client.sessionToken() != "" {
 		return nil
 	}
-	st, _ := d.loadState()
-	if st.SessionToken != "" && (st.ExpiresAt.IsZero() || st.ExpiresAt.After(time.Now().Add(5*time.Minute))) {
+	st, err := d.loadState()
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		if d.cfg.BootstrapToken == "" {
+			return fmt.Errorf("load runner session: %w", err)
+		}
+		// A fresh binding code rebinds this machine, including to a new
+		// server address (new platform, domain change, or a different
+		// spelling of the same one). The saved session never travels to
+		// the new address: drop it, keep the runner ID so the server can
+		// renew it, and register with the binding code.
+		log.Printf("discarding saved runner session (%v); re-registering with a new binding code", err)
+		st = daemonState{RunnerID: st.RunnerID}
+	}
+	if st.usable() {
 		d.client.SetSession(st.SessionToken)
+		if st.ServerURL == "" {
+			st.ServerURL = d.cfg.ServerURL
+			if err := d.saveState(st); err != nil {
+				log.Printf("warning: persist runner server URL: %v", err)
+			}
+		}
 		return nil
 	}
 	return d.registerLocked(ctx, st.RunnerID)
 }
 
 func (d *Daemon) registerLocked(ctx context.Context, runnerID string) error {
+	if d.cfg.BootstrapToken == "" {
+		return errors.New("the saved runner session is no longer valid; generate a new runner binding code")
+	}
 	d.refreshRuntimes(ctx)
 	name := d.cfg.Name
 	if name == "" {
@@ -331,7 +370,7 @@ func (d *Daemon) registerLocked(ctx context.Context, runnerID string) error {
 		return fmt.Errorf("register: %w", err)
 	}
 	d.client.SetSession(resp.SessionToken)
-	if err := d.saveState(daemonState{RunnerID: resp.RunnerID, SessionToken: resp.SessionToken, ExpiresAt: resp.ExpiresAt}); err != nil {
+	if err := d.saveState(daemonState{RunnerID: resp.RunnerID, ServerURL: d.cfg.ServerURL, SessionToken: resp.SessionToken, ExpiresAt: resp.ExpiresAt}); err != nil {
 		log.Printf("warning: persist runner state: %v", err)
 	}
 	log.Printf("registered as %s (session expires %s)", resp.RunnerID, resp.ExpiresAt.Format(time.RFC3339))
@@ -588,16 +627,13 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 	if task.RunID != "" && task.Action == "" {
 		workspaceErr = d.bindWorkspace(relativeWorkspaceOwner(task.Workspace), true)
 	}
-	if workspaceErr == nil {
-		workspaceErr = d.workspaceRoots.checkAccess(d.taskWorkspace(task))
-	}
 	switch {
 	case len(task.ProjectCredentialIDs) > 0 && len(task.ProjectCredentialEnv) == 0:
 		result = execResult{status: domain.RunnerTaskFailed, errMsg: "未收到任务绑定的项目凭据"}
 	case managed != nil && managed.err != nil:
 		result = execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("pin managed CLI inventory: %v", managed.err)}
 	case workspaceErr != nil:
-		result = execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("prepare workspace: %v", workspaceErr)}
+		result = execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("bind workspace: %v", workspaceErr)}
 	case task.Action == domain.RunnerTaskActionCleanupRun:
 		result = d.executeRunCleanup(ctx, task)
 	case task.Action == domain.RunnerTaskActionArchivePreview:
@@ -801,7 +837,7 @@ func (d *Daemon) taskWorkspace(task domain.RunnerTask) string {
 		return d.defaultWorkspace(task.ID)
 	}
 	if filepath.IsAbs(ws) {
-		return filepath.Clean(ws)
+		return ws
 	}
 	return filepath.Join(d.taskWorkspaceBase(task), filepath.FromSlash(ws))
 }
@@ -866,13 +902,20 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) ex
 		}
 		defer cleanup()
 	}
+	var baseline runtime.ArtifactOutputBaseline
+	if task.Invocation != nil {
+		baseline, err = runtime.SnapshotArtifactOutputs(workspace, task.Invocation.FreshOutputFiles)
+		if err != nil {
+			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("check prior outputs: %v", err)}
+		}
+	}
 	var result execResult
 	if sandbox != nil {
 		result = d.executeSandboxProcess(ctx, task, sandbox, command)
 	} else {
 		result = d.executeProcess(ctx, task, command.Argv, runtime.CommandEnvironment(command))
 	}
-	result.outputs = collectTaskOutputs(workspace, task.Invocation)
+	result.outputs = collectTaskOutputs(workspace, task.Invocation, baseline)
 	return result
 }
 
@@ -932,6 +975,10 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 			return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}, nil
 		}
 	}
+	baseline, err := runtime.SnapshotArtifactOutputs(workspace, inv.FreshOutputFiles)
+	if err != nil {
+		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("check prior outputs: %v", err)}, nil
+	}
 	finish := func(result execResult) (execResult, map[string]string) {
 		// The engine can accept a gate and its artifacts after a provider stream
 		// drops its final event. Publish the index in that case too.
@@ -951,7 +998,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 				return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error(), exitCode: 1}, nil
 			}
 		}
-		result.outputs = collectTaskOutputs(workspace, inv)
+		result.outputs = collectTaskOutputs(workspace, inv, baseline)
 		if result.status != domain.RunnerTaskSuccess {
 			return result, nil
 		}
@@ -1264,12 +1311,9 @@ func bindInvocationCredentials(inv *domain.RunnerInvocation, bindings []runtime.
 			if !personal {
 				continue
 			}
-			key := strings.TrimSpace(inv.ClaudeCodeAPIKey)
-			if key == "" {
+			if !runtime.BindClaudeCodeCredential(env, inv.ClaudeCodeAPIKey, inv.ClaudeCodeBaseURL) {
 				return nil, nil, errors.New("Claude Code 个人 API Key 未配置")
 			}
-			env["ANTHROPIC_API_KEY"] = key
-			runtime.BindClaudeCodeEndpoint(env, inv.ClaudeCodeBaseURL)
 		case runtime.BindGit, runtime.BindMCP, runtime.BindAgentCLI:
 			continue
 		}
@@ -1563,7 +1607,7 @@ func (d *Daemon) defaultWorkspace(taskID string) string {
 }
 
 // runnerVersion is reported at registration; it matches the module build.
-var runnerVersion = domain.RunnerVersionProjectSharedGitCredentials
+var runnerVersion = domain.RunnerVersionReworkArtifacts
 
 // Version returns the runner build version reported at registration.
 func Version() string { return runnerVersion }
