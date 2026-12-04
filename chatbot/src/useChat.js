@@ -33,7 +33,9 @@ function withConnectionModels(list, connections, executor) {
   }
   return extra.length ? [...list, ...extra] : list;
 }
-import { readComposerPreference, useComposerOptions, writeComposerPreference } from "./composer-preferences.js";
+import {
+  draftConnection, readComposerPreference, readModelChoice, useComposerOptions, writeComposerPreference, writeModelChoice,
+} from "./composer-preferences.js";
 import {
   enqueue,
   holdQueue,
@@ -162,7 +164,19 @@ export function useChat() {
     // the header reveals that conversation's title once it has loaded.
     [revealId, setRevealId] = useState(activeId),
     [projectId, setProjectId] = useState(initialProject),
-    [selection, setSelection] = useState(() => ({ executor: storedExecutor(), model: null, effort: null, connection: null })),
+    [selection, setSelection] = useState(() => {
+      const executor = storedExecutor();
+      return {
+        executor,
+        model: null,
+        effort: null,
+        connection: draftConnection(
+          readComposerPreference(`model.${executor}`),
+          readModelChoice(executor),
+          (value) => unprefixedModel(executor, value),
+        ),
+      };
+    }),
     [codeBuddyDefault, setCodeBuddyDefault] = useState({ id: "default", name: "默认" }),
     [sponsoredModels, setSponsoredModels] = useState([]),
     [providerCatalogs, setProviderCatalogs] = useState({}),
@@ -298,7 +312,24 @@ export function useChat() {
       setSession(null);
       executionMachines.resetMachine();
       draftExecutorPicked.current = false;
-      setSelection((options) => ({ executor: id ? options.executor : accountDefaultsRef.current?.executor || storedExecutor(), model: null, effort: null, connection: null }));
+      // A new conversation restores the model it last used, and with it the
+      // connection that served that model. A model pinned in Personal settings
+      // is a different model, so it keeps its own connection.
+      setSelection((options) => {
+        if (id) return { executor: options.executor, model: null, effort: null, connection: null };
+        const next = accountDefaultsRef.current?.executor || storedExecutor();
+        const pinned = accountDefaultsRef.current?.executor === next ? accountDefaultsRef.current?.model : "";
+        return {
+          executor: next,
+          model: null,
+          effort: null,
+          connection: draftConnection(
+            pinned || readComposerPreference(`model.${next}`),
+            readModelChoice(next),
+            (value) => unprefixedModel(next, value),
+          ),
+        };
+      });
       setSandboxProfileId("");
       setDraftKnowledgeRefs([]);
       currentId.current = id;
@@ -1047,6 +1078,9 @@ export function useChat() {
     writeComposerPreference("executor", executor);
     writeComposerPreference(`model.${executor}`, id);
     writeComposerPreference(effortPreference(executor, id), level);
+    // The connection is part of the choice, not a detail of the model: the next
+    // new conversation pre-fills from this pair.
+    writeModelChoice(executor, { model: id, effort: level, connection });
     const choice = { executor, model: id, effort: level, connection: connection || null };
     const draft = savingDraft.current;
     if (sessionRef.current?.id === activeId) saveOptions(`model.${activeId}`, choice);
