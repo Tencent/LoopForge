@@ -491,3 +491,33 @@ test("mention picker stays within the clipped viewport when a resize leaves the 
     rect.mockRestore();
   }
 });
+
+test("mention picker stays inside the visible parent viewport when the chat iframe overflows a short page", () => {
+  mockReferences();
+  vi.stubGlobal("innerWidth", 1200);
+  vi.stubGlobal("innerHeight", 700);
+  const parent = vi.spyOn(window, "parent", "get").mockReturnValue({
+    innerWidth: 1280, innerHeight: 400, visualViewport: null,
+  });
+  const frame = vi.spyOn(window, "frameElement", "get").mockReturnValue({
+    getBoundingClientRect: () => new DOMRect(0, 0, 1200, 700),
+  });
+  const original = HTMLElement.prototype.getBoundingClientRect;
+  const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function () {
+    if (this.tagName === "TEXTAREA") return new DOMRect(400, 330, 600, 60);
+    if (this.classList.contains("composer")) return new DOMRect(390, 300, 620, 160);
+    return original.call(this);
+  });
+  try {
+    render(<ConversationInput />);
+    fireEvent.change(screen.getByRole("textbox", { name: "消息" }), { target: { value: "@", selectionStart: 1 } });
+    const picker = screen.getByRole("dialog");
+    expect(picker.dataset.placement).toBe("above");
+    const bottom = 460 - parseFloat(picker.style.bottom);
+    expect(bottom).toBeLessThanOrEqual(392);
+  } finally {
+    rect.mockRestore();
+    frame.mockRestore();
+    parent.mockRestore();
+  }
+});
