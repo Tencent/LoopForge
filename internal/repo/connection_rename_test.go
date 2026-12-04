@@ -116,6 +116,44 @@ func TestRenameLeavesOtherCLIConversationsAlone(t *testing.T) {
 	}
 }
 
+// A Studio job that names a connection runs unattended on it, so deleting that
+// connection has to be refused the same way a scheduled task's is.
+func TestDeleteConnectionRefusedWhileAStudioJobRunsIt(t *testing.T) {
+	store, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.PutUser(domain.User{LoginName: "studio-conn-owner"}); err != nil {
+		t.Fatal(err)
+	}
+	user, _ := store.UserByLoginName("studio-conn-owner")
+	url := "https://api.example.com"
+	if _, err := store.UpdateUserCredentials(user.ID, UserCredentialUpdate{AgentCLIConnections: map[string][]AgentCLIConnectionUpdate{
+		"opencode": {
+			{ID: "官方", Name: "官方", APIKey: "sk-a", BaseURL: &url, Default: true},
+			{ID: "备份 Key", Name: "备份 Key", APIKey: "sk-b", BaseURL: &url},
+		},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutScheduleJob(domain.ScheduleJob{
+		ID: "studio-nightly", Name: "夜间巡检", ProjectID: "p-studio", OwnerUserID: user.ID,
+		AssistantModel: "opencode:mock-model-b", AssistantConnection: "备份 Key", IntervalSec: 3600,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 官方 is not named by the job, so it stays deletable: the guard points at
+	// the one job instead of blocking the whole list.
+	if _, _, err := connectionDrop(t, store, user.ID, "opencode", []string{"官方", "备份 Key"}, "官方"); err != nil {
+		t.Fatalf("unused connection delete refused: %v", err)
+	}
+	if _, _, err := connectionDrop(t, store, user.ID, "opencode", []string{"备份 Key"}, "备份 Key"); err == nil ||
+		!strings.Contains(err.Error(), "夜间巡检") || !strings.Contains(err.Error(), "Studio 定时任务") {
+		t.Fatalf("delete of a connection a Studio job runs on was allowed: %v", err)
+	}
+}
+
 func TestRenameConnectionWithoutReferencesIsQuiet(t *testing.T) {
 	store, err := OpenTest()
 	if err != nil {
