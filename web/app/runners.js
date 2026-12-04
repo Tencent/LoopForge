@@ -673,7 +673,7 @@ async function editRunnerSharing(runner){
   const projects=(state.data.projects||[]).filter(runnerProjectWritable);
   const shared=new Set(runner.sharedProjectIds||[]);
   const projectIds=await afOpenDialog(modal=>{
-    $('#confirmTitle').innerHTML=`${lfT('共享','Share')} <span data-i18n-data>${escapeHTML(runner.name||runner.id)}</span>`;
+    $('#confirmTitle').innerHTML=`${lfT('共享','Share')} <span data-i18n-skip>${escapeHTML(runner.name||runner.id)}</span>`;
     $('#confirmMessage').textContent=projects.length
       ?lfT('所选项目的可写成员可以在这台机器上运行代码，执行时使用各自的凭据。','Members with write access to the selected projects can run code on this machine, each with their own credentials.', "Thành viên có quyền ghi của dự án đã chọn có thể chạy mã trên máy này bằng thông tin xác thực riêng.")
       :lfT('加入项目并获得写权限后，即可共享这台机器。','Join a project with write access to share this machine with it.', "Tham gia dự án và có quyền ghi để chia sẻ máy này.");
@@ -685,7 +685,7 @@ async function editRunnerSharing(runner){
     const fields=document.createElement('fieldset');
     fields.className='runner-share-projects';
     fields.setAttribute('aria-label',lfT('共享项目','Shared projects', "Dự án chia sẻ"));
-    fields.innerHTML=projects.map(p=>`<label><input type="checkbox" value="${escapeHTML(p.id)}" ${shared.has(p.id)?'checked':''}> <span data-i18n-data>${escapeHTML(p.name||p.id)}</span></label>`).join('');
+    fields.innerHTML=projects.map(p=>`<label><input type="checkbox" value="${escapeHTML(p.id)}" ${shared.has(p.id)?'checked':''}> <span data-i18n-skip>${escapeHTML(p.name||p.id)}</span></label>`).join('');
     if(projects.length)modal.querySelector('.confirm-modal-footer').before(fields);
     return {focus:fields.querySelector('input')||ok,value:accepted=>{
       fields.remove();

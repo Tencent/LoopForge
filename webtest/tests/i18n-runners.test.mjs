@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadApp, settle } from '../lib/load-app.mjs';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import vm from 'node:vm';
+import { JSDOM } from 'jsdom';
+import { loadApp, settle, WEB_ROOT } from '../lib/load-app.mjs';
 
 const HAN = /[㐀-鿿]/;
 const ATTRS = ['placeholder', 'title', 'aria-label', 'data-tip', 'data-tooltip'];
@@ -129,9 +133,11 @@ test('English 执行机器 page keeps runner and project names as typed', async 
   await app.evaluate('refreshRunners(true)');
   await settle(6);
   const { document, window } = app;
-  // Run i18n.js over the rendered page the way its MutationObserver would.
-  const english = el => el.closest('[data-i18n-data]') ? el.textContent : window.lfTranslate(el.textContent);
+  // User-owned names are opaque to the real MutationObserver. Respect both
+  // data markers when checking the fallback translation for platform copy.
+  const english = el => el.closest('[data-i18n-data],[data-i18n-skip]') ? el.textContent : window.lfTranslate(el.textContent);
   const name = document.querySelector('#runnersList .runner-card-name b');
+  assert.equal(name.textContent, '测试 机器');
   assert.equal(english(name), '测试 机器');
   assert.equal(english(document.querySelector('#runnerPoolStatus')), 'Personal default · 测试 机器');
   assert.ok(document.querySelector('[data-runner-run-limit]').closest('[data-i18n-data]'), 'the aria-label carries the runner name');
@@ -140,6 +146,28 @@ test('English 执行机器 page keeps runner and project names as typed', async 
   assert.equal(document.querySelector('#confirmTitle').textContent, 'Share 测试 机器');
   assert.equal(english(document.querySelector('#confirmTitle span')), '测试 机器');
   assert.equal(english(document.querySelector('.runner-share-projects label span')), 'Shop 项目');
+  // Exercise the real observer with a user label that is ALSO an exact platform
+  // dictionary key. The title and project option come from runners.js itself.
+  const runnerLabel = document.querySelector('#confirmTitle span');
+  const projectLabel = document.querySelector('.runner-share-projects label span');
+  runnerLabel.textContent = 'SOP 运行';
+  projectLabel.textContent = 'SOP 运行';
+  const realDOM = new JSDOM('<html data-lang="en"><body></body></html>', {
+    runScripts: 'outside-only', url: 'http://127.0.0.1/',
+  });
+  t.after(() => realDOM.window.close());
+  for (const file of ['i18n-en.js', 'i18n.js']) {
+    new vm.Script(await readFile(path.join(WEB_ROOT, file), 'utf8'), { filename: file })
+      .runInContext(realDOM.getInternalVMContext());
+  }
+  assert.equal(realDOM.window.lfTranslate('SOP 运行'), 'SOP run');
+  const copied = realDOM.window.document.createElement('section');
+  copied.innerHTML = document.querySelector('#confirmTitle').outerHTML
+    + document.querySelector('.runner-share-projects').outerHTML;
+  realDOM.window.document.body.append(copied);
+  await settle(2);
+  assert.equal(copied.querySelector('#confirmTitle span').textContent, 'SOP 运行');
+  assert.equal(copied.querySelector('.runner-share-projects label span').textContent, 'SOP 运行');
   document.querySelector('#confirmCancelBtn').click();
   await app.evaluate('window.__share');
 });

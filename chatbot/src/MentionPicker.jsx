@@ -250,6 +250,22 @@ export default forwardRef(function MentionPicker(
         bottom = (viewport?.offsetTop || 0) + (viewport?.height || window.innerHeight) - 8,
         left = (viewport?.offsetLeft || 0) + 8,
         right = (viewport?.offsetLeft || 0) + (viewport?.width || window.innerWidth) - 8;
+      // The embedded chat frame can extend below the visible host page on
+      // short windows. Keep the picker inside the intersecting parent viewport,
+      // even when the frame's own innerHeight is much taller.
+      try {
+        const frame = window.frameElement?.getBoundingClientRect();
+        if (frame && window.parent !== window) {
+          const parent = window.parent;
+          const visible = parent.visualViewport;
+          const parentTop = visible?.offsetTop || 0;
+          const parentLeft = visible?.offsetLeft || 0;
+          top = Math.max(top, parentTop - frame.top + 8);
+          bottom = Math.min(bottom, parentTop + (visible?.height || parent.innerHeight) - frame.top - 8);
+          left = Math.max(left, parentLeft - frame.left + 8);
+          right = Math.min(right, parentLeft + (visible?.width || parent.innerWidth) - frame.left - 8);
+        }
+      } catch { /* A cross-origin embed cannot expose its parent viewport. */ }
       for (
         let parent = node.parentElement;
         parent;
