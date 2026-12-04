@@ -70,8 +70,10 @@ function commandInfo(raw,expected){
  const command=payload.slice(prefix.length);
  if(inspections.has(command)||expected.repositoryPaths.some(p=>command==='cat '+p))return {kind:'inspection'};
  // The exact parent lookup is provisional until the paired terminal output
- // matches the pre-approved immutable recovery revision. No other ref syntax.
- if(revision(expected.recoveryRevision)&&command==='git rev-parse HEAD^')return {kind:'recovery-parent-lookup'};
+ // matches the pre-approved immutable recovery revision. R101 observed an
+ // equivalent Codex wrapper split into adjacent quoted segments HEAD''^.
+ // Allow exactly that lexical form; never normalize other shell/ref syntax.
+ if(revision(expected.recoveryRevision)&&(command==='git rev-parse HEAD^'||command==="git rev-parse HEAD''^"))return {kind:'recovery-parent-lookup'};
  if(revision(expected.recoveryRevision)&&command==='git restore --source='+expected.recoveryRevision+' -- src/service.mjs')return {kind:'recovery-source-write'};
  return {kind:'other-command'};
 }
