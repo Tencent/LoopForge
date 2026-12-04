@@ -51,7 +51,7 @@ func TestProviderCredentialAPIAuthorizationAndURLs(t *testing.T) {
 		{"select-bearer", "provider-alice", `{"claudeCodeAuthMode":"bearer","claudeCodeApiKey":"explicit-test-secret"}`, 200, "Bearer explicit-test-secret"},
 		{"invalid-mode", "provider-alice", `{"claudeCodeAuthMode":"basic","claudeCodeApiKey":"invalid-test-secret"}`, 400, ""},
 		{"invalid-token", "provider-alice", `{"claudeCodeAuthMode":"bearer","claudeCodeApiKey":"two values"}`, 400, ""},
-		{"switch-to-api-key", "provider-alice", `{"claudeCodeAuthMode":"api-key"}`, 200, "explicit-test-secret"},
+		{"switch-to-api-key", "provider-alice", `{"claudeCodeAuthMode":"api-key"}`, 200, "ApiKey explicit-test-secret"},
 		{"switch-to-bearer", "provider-alice", `{"claudeCodeAuthMode":"bearer","claudeCodeApiKey":""}`, 200, "Bearer explicit-test-secret"},
 		{"keep-on-url-change", "provider-alice", `{"claudeCodeBaseUrl":"https://gateway.example"}`, 200, "Bearer explicit-test-secret"},
 		{"clear", "provider-alice", `{"claudeCodeApiKeyClear":true}`, 200, ""},
@@ -88,7 +88,9 @@ func TestProviderCredentialAPIAuthorizationAndURLs(t *testing.T) {
 				wantMode := ""
 				if tc.wantClaude != "" {
 					wantMode = domain.ClaudeCodeAuthAPIKey
-					if strings.HasPrefix(tc.wantClaude, "Bearer ") {
+					// Raw custom-gateway credentials predate auth-mode selection
+					// and must remain Bearer even without a prefix.
+					if strings.HasPrefix(tc.wantClaude, "Bearer ") || tc.name == "valid" {
 						wantMode = domain.ClaudeCodeAuthBearer
 					}
 				}

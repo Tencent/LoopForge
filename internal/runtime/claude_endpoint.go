@@ -10,7 +10,7 @@ import (
 // BindClaudeCodeCredential selects exactly one authentication variable for a
 // personal key or gateway token. A runner's local login stays independent.
 func BindClaudeCodeCredential(env map[string]string, credential, baseURL string) bool {
-	secret, mode := domain.SplitClaudeCodeCredential(credential)
+	secret, mode := domain.SplitClaudeCodeCredentialForEndpoint(credential, baseURL)
 	if secret == "" {
 		return false
 	}

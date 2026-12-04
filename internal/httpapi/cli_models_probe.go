@@ -95,7 +95,7 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "private, no-store")
 	if engine == assistantEngineClaude && req.ClaudeCodeAuthMode != "" {
-		apiKey, err = domain.NormalizeClaudeCodeCredential(apiKey, req.ClaudeCodeAuthMode)
+		apiKey, err = domain.NormalizeClaudeCodeCredentialForEndpoint(apiKey, req.ClaudeCodeAuthMode, baseURL)
 		if err != nil {
 			c.JSON(http.StatusOK, cliModelProbeResult{Error: err.Error()})
 			return

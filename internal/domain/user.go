@@ -73,6 +73,15 @@ var (
 func SplitClaudeCodeCredential(value string) (secret, mode string) {
 	value = strings.TrimSpace(value)
 	scheme, token, _ := strings.Cut(value, " ")
+	// Explicit ApiKey is an internal persisted marker for newly
+	// selected API-key auth on a custom gateway. Existing unprefixed custom
+	// gateway credentials predate this setting and must keep Bearer behavior.
+	if strings.EqualFold(scheme, "ApiKey") {
+		if token == "" || strings.ContainsAny(token, " \t\r\n\x00") {
+			return "", ClaudeCodeAuthAPIKey
+		}
+		return token, ClaudeCodeAuthAPIKey
+	}
 	if !strings.EqualFold(scheme, "Bearer") {
 		return value, ClaudeCodeAuthAPIKey
 	}
@@ -110,6 +119,50 @@ func NormalizeClaudeCodeCredential(value, mode string) (string, error) {
 		return "", ErrInvalidClaudeCodeBearerCredential
 	}
 	return secret, nil
+}
+
+// ClaudeCodeOfficialEndpoint recognizes only the official Anthropic service.
+// A custom endpoint previously used bearer credentials even without a prefix.
+func ClaudeCodeOfficialEndpoint(baseURL string) bool {
+	endpoint := strings.TrimRight(strings.ToLower(strings.TrimSpace(baseURL)), "/")
+	return endpoint == "" || endpoint == "https://api.anthropic.com"
+}
+
+// SplitClaudeCodeCredentialForEndpoint keeps pre-upgrade unprefixed custom
+// gateway tokens as bearer while honoring explicit scheme markers. This is
+// an interpretation only: it never rewrites or exposes a persisted credential.
+func SplitClaudeCodeCredentialForEndpoint(value, baseURL string) (secret, mode string) {
+	secret, mode = SplitClaudeCodeCredential(value)
+	if secret == "" || mode == ClaudeCodeAuthBearer || ClaudeCodeOfficialEndpoint(baseURL) {
+		return secret, mode
+	}
+	scheme, _, hasSpace := strings.Cut(strings.TrimSpace(value), " ")
+	if hasSpace && strings.EqualFold(scheme, "ApiKey") {
+		return secret, ClaudeCodeAuthAPIKey
+	}
+	return secret, ClaudeCodeAuthBearer
+}
+
+// NormalizeClaudeCodeCredentialForEndpoint persists an explicit custom
+// API-key selection with a reversible marker. Bare custom tokens from older
+// versions remain distinguishable as legacy bearer, without a DB migration.
+func NormalizeClaudeCodeCredentialForEndpoint(value, mode, baseURL string) (string, error) {
+	scheme, _, _ := strings.Cut(strings.TrimSpace(value), " ")
+	if strings.EqualFold(scheme, "ApiKey") {
+		secret, _ := SplitClaudeCodeCredential(value)
+		if secret == "" {
+			return "", ErrClaudeCodeCredentialRequired
+		}
+	}
+	normalized, err := NormalizeClaudeCodeCredential(value, mode)
+	if err != nil || mode != ClaudeCodeAuthAPIKey || ClaudeCodeOfficialEndpoint(baseURL) {
+		return normalized, err
+	}
+	secret, _ := SplitClaudeCodeCredential(normalized)
+	if secret == "" || strings.ContainsAny(secret, " \t\r\n\x00") {
+		return "", ErrClaudeCodeCredentialRequired
+	}
+	return "ApiKey " + secret, nil
 }
 
 // HasExecutorCredential reports whether the user has their own key for a CLI.
@@ -261,7 +314,7 @@ func PublicUser(u User) User {
 	u.ClaudeCodeAPIKeyConfigured = strings.TrimSpace(u.ClaudeCodeAPIKey) != ""
 	u.ClaudeCodeAuthMode = ""
 	if u.ClaudeCodeAPIKeyConfigured {
-		_, u.ClaudeCodeAuthMode = SplitClaudeCodeCredential(u.ClaudeCodeAPIKey)
+		_, u.ClaudeCodeAuthMode = SplitClaudeCodeCredentialForEndpoint(u.ClaudeCodeAPIKey, u.ClaudeCodeBaseURL)
 	}
 	u.ClaudeCodeAPIKey = ""
 	u.GitTokenOAuth = strings.TrimSpace(u.GongfengRefreshToken) != ""

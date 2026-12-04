@@ -360,7 +360,11 @@ func (r *UsersRepo) updateUserCredentials(id int64, update UserCredentialUpdate)
 		if value == "" {
 			value = user.ClaudeCodeAPIKey
 		}
-		credential, err := domain.NormalizeClaudeCodeCredential(value, update.ClaudeCodeAuthMode)
+		targetBaseURL := user.ClaudeCodeBaseURL
+		if update.ClaudeCodeBaseURL != nil {
+			targetBaseURL = strings.TrimSpace(*update.ClaudeCodeBaseURL)
+		}
+		credential, err := domain.NormalizeClaudeCodeCredentialForEndpoint(value, update.ClaudeCodeAuthMode, targetBaseURL)
 		if err != nil {
 			return domain.User{}, err
 		}
