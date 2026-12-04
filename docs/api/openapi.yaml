@@ -1349,6 +1349,10 @@ paths:
                 codexBaseUrl: {type: string, description: "HTTP(S) Responses API base URL. Omitted preserves the value; empty uses the official endpoint."}
                 claudeCodeApiKey: {type: string, writeOnly: true, description: "Blank preserves the stored key."}
                 claudeCodeApiKeyClear: {type: boolean}
+                claudeCodeAuthMode:
+                  type: string
+                  enum: [api-key, bearer]
+                  description: "Send x-api-key or Authorization: Bearer. A blank key applies the mode to the saved credential. When the mode is omitted, a Bearer prefix selects Bearer authentication."
                 claudeCodeBaseUrl: {type: string, description: "HTTP(S) Anthropic-compatible service URL. Omitted preserves the value; empty uses the official endpoint."}
       responses:
         "200":
@@ -5896,6 +5900,7 @@ components:
         codexApiKeyConfigured: {type: boolean, readOnly: true}
         codexBaseUrl: {type: string}
         claudeCodeApiKeyConfigured: {type: boolean, readOnly: true}
+        claudeCodeAuthMode: {type: string, enum: [api-key, bearer], readOnly: true}
         claudeCodeBaseUrl: {type: string}
         codeBuddyInternetEnvironment: {type: string}
     RepositoryInput:
