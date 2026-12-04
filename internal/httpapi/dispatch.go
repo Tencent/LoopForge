@@ -11,10 +11,12 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 )
 
 type dispatchRequest struct {
+	Language                                          string
 	IssueID, WorkflowID, ScheduleJobID, TriggerOrigin string
 	WorkspaceRunID                                    string
 	Rerun                                             bool
@@ -164,6 +166,7 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 		repositories = append(repositories, rc)
 	}
 	execution := domain.TelemetryContext{
+		Language:  req.Language,
 		ProjectID: issue.ProjectID, IssueID: issue.ID, TAPDID: issue.RequirementTAPDID(), ResponsibleUserID: runUserID, IssueNumber: issue.Number,
 		ScheduleJobID: strings.TrimSpace(req.ScheduleJobID), WorkspaceRunID: req.WorkspaceRunID,
 	}
@@ -179,10 +182,14 @@ const maxDispatchClarificationBytes = 16 << 10
 // issueRunInput freezes the requirement for a run. agreed is the
 // clarification settled in a conversation; the issue does not store it, so
 // without it the run only sees the saved summary.
-func issueRunInput(issue domain.Issue, agreed string) (string, domain.ClarificationInput) {
+func issueRunInput(issue domain.Issue, agreed string, languages ...locale.Language) (string, domain.ClarificationInput) {
+	lang := locale.Chinese
+	if len(languages) > 0 {
+		lang = languages[0]
+	}
 	description, embedded := splitClarificationDescription(issue.Description)
 	input := issue.Title + "\n\n" + description
-	if block := issue.IdentityBlock(); block != "" {
+	if block := issue.IdentityBlockFor(lang); block != "" {
 		input += "\n\n" + block
 	}
 	status := issue.Clarification.Status
@@ -241,7 +248,7 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	}
 	project, workflowID, repositories := plan.project, plan.workflowID, plan.repositories
 	scheduled := plan.execution.ScheduleJobID != ""
-	input, clarification := issueRunInput(issue, req.Clarification)
+	input, clarification := issueRunInput(issue, req.Clarification, locale.Language(req.Language))
 	// Assign workspace directories before building the prompt so the Agent
 	// sees the real per-repository directories. The engine re-assigns the
 	// same values.

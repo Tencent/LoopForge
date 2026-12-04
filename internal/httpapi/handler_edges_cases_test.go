@@ -3,6 +3,7 @@ package httpapi
 import (
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/locale"
 	"agentflow/internal/runtime"
 	"bytes"
 	"context"
@@ -280,7 +281,7 @@ func TestAgentToolRPCAndTerminalBranches(t *testing.T) {
 		t.Fatal("notification returned response")
 	}
 	for _, mode := range []AgentToolMode{AgentToolReport, AgentToolClarify, AgentToolAssistant, AgentToolScheduled, AgentToolMode("other")} {
-		if agentToolInstructions(mode) == "" {
+		if agentToolInstructions(mode, locale.Chinese) == "" {
 			t.Fatalf("empty instructions for %s", mode)
 		}
 	}

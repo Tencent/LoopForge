@@ -361,8 +361,11 @@ function paintScheduleEngines(selected){
   }
   select.replaceChildren(...list.map(e=>{
     const hasModel=e.id==='codebuddy'||scheduleEngineModels(e.id).length>0;
-    const label=!e.configured?`${e.name}（缺少凭据）`:hasModel?e.name:`${e.name}（暂无可选模型）`;
+    const label=!e.configured
+      ?lfT(`${e.name}（缺少凭据）`,`${e.name} (credentials missing)`)
+      :hasModel?e.name:lfT(`${e.name}（暂无可选模型）`,`${e.name} (no models available)`);
     const option=new Option(label,e.id);
+    option.setAttribute('data-i18n-skip','');
     option.disabled=!e.configured||!hasModel;
     return option;
   }));
@@ -593,7 +596,7 @@ function fillScheduleJobForm(job={}){
  mountNotificationEditor($('#scheduleNotificationEditor'),scheduleNotificationBindings,{sourceType:'schedule_job',projectId:job.projectId||state.projectFilter});
   const f=$('#scheduleJobForm');
   f.elements.id.value=job.id||'';
-  f.elements.name.value=job.name||((job.id?scheduleJobKind(job):scheduleEditorKind)==='assistant'?'':'触发配置');
+  f.elements.name.value=job.name||((job.id?scheduleJobKind(job):scheduleEditorKind)==='assistant'?'':lfT('触发配置','LOOP trigger'));
   const cron=String(job.cron||'').trim();
   f.elements.scheduleMode.value=cron?'cron':'interval';
   f.elements.cron.value=cron;
@@ -787,7 +790,11 @@ async function toggleScheduleJobEnabled(input){
     const saved=await api(`/api/schedule-jobs/${encodeURIComponent(id)}/enabled`,{method:'POST',body:JSON.stringify({enabled})});
     const at=(state.data.scheduleJobs||[]).findIndex(j=>j.id===id);
     if(at>=0)state.data.scheduleJobs[at]=saved;
-    toast(enabled?`已启用「${saved.name||jobs[idx].name}」`:`已停用「${saved.name||jobs[idx].name}」，正在运行的这次不受影响`);
+    const name=saved.name||jobs[idx].name;
+    const message=enabled
+      ?lfT(`已启用「${name}」`,`Enabled "${name}"`)
+      :lfT(`已停用「${name}」，正在运行的这次不受影响`,`Disabled "${name}". Any run in progress will continue.`);
+    toast(message,'info',2600,{data:true});
   }catch(err){
     const at=(state.data.scheduleJobs||[]).findIndex(j=>j.id===id);
     if(at>=0)state.data.scheduleJobs[at]={...state.data.scheduleJobs[at],enabled:before};
@@ -932,7 +939,7 @@ async function saveScheduleJob(e,{runNow=false}={}){
   }
   const payload={
     id:f.elements.id.value,
-    name:f.elements.name.value.trim()||(assistant?'':'触发配置'),
+    name:f.elements.name.value.trim()||(assistant?'':lfT('触发配置','LOOP trigger')),
     projectId:state.projectFilter||'platform',
     skipDispatch:assistant,
     notifications:assistant?notificationPayload(scheduleNotificationBindings):[],

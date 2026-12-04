@@ -28,7 +28,7 @@ function renderReqAttachments(){
     const label=file.name||(typeof lfT==='function'?lfT('附件','Attachment'):'附件');
     const name=escapeHTML(label);
     const remove=escapeHTML(typeof lfT==='function'?lfT(`移除附件 ${file.name||'附件'}`,`Remove attachment ${file.name||'Attachment'}`):`移除附件 ${file.name||'附件'}`);
-    const preview=url?`<img src="${escapeHTML(url)}" alt="${name}">`:`<span class="req-attachment-name" title="${name}" data-i18n-skip-attrs="title">${name}</span>`;
+    const preview=url?`<img src="${escapeHTML(url)}" alt="${name}">`:`<span class="req-attachment-name" title="${name}" data-i18n-skip>${name}</span>`;
     return `<li>${preview}<button type="button" data-remove-req-attachment aria-label="${remove}" data-i18n-skip-attrs="aria-label">${reqIcon('close',12)}</button></li>`;
   }).join('');
   const buttons=list.querySelectorAll('[data-remove-req-attachment]');

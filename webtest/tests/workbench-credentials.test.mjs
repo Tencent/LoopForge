@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadApp, settle } from '../lib/load-app.mjs';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { loadApp, settle, WEB_ROOT } from '../lib/load-app.mjs';
 
 test('the version notice waits for the background check only for administrators', async (t) => {
   const app = await loadApp();
@@ -71,6 +73,25 @@ test('credential wizard selects a provider, validates input, saves, and finishes
   assert.match(wizard().textContent, /已保存/);
   wizard().querySelector('[data-wizard-done]').click();
   assert.ok(app.router.calls.some((call) => call.path === '/api/users/1/credentials'));
+});
+
+test('English executor setup localizes each provider form and key guide', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const translate = await readFile(path.join(WEB_ROOT, 'i18n.js'), 'utf8');
+  app.evaluate(`state.currentUser={id:1,isGuest:false};state.data.users[0]=state.currentUser;renderPersonalSettings()`);
+  const providers = app.evaluate("CREDENTIAL_KINDS.filter(kind => kind.group === 'model').map(({key,name}) => ({key,name}))");
+  for (const { key, name } of providers) {
+    app.evaluate(`openCredentialWizard(${JSON.stringify(key)})`);
+    app.evaluate(translate);
+    const dialog = app.document.querySelector('#credentialWizard [role="dialog"]');
+    assert.equal(dialog.getAttribute('aria-label'), `Add ${name}`);
+    assert.equal(dialog.querySelector('h3').textContent, `Add ${name}`);
+    assert.equal(dialog.querySelector('[data-wizard-next]').textContent, 'Save executor');
+    assert.equal(dialog.querySelector('summary').textContent, 'How to get an API Key');
+    const copy = [dialog.textContent, ...Array.from(dialog.querySelectorAll('[placeholder]'), el => el.placeholder)];
+    assert.doesNotMatch(copy.join('\n'), /\p{Script=Han}/u, name);
+  }
 });
 
 test('Claude Code credentials show and save the chosen auth method on setup and edit', async (t) => {
