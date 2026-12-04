@@ -47,6 +47,110 @@ func (r *CatalogRepo) SkillFileContent(skillID, path string) ([]byte, bool) {
 	return row.Content, true
 }
 
+// ErrSkillFilePrecondition indicates a missing file or a mismatched content digest.
+var ErrSkillFilePrecondition = errors.New("skill file changed; download and retry")
+
+// ErrSkillFileTooLarge indicates that a replacement exceeds the skill size limits.
+var ErrSkillFileTooLarge = errors.New("skill file replacement exceeds size limit")
+
+// ErrSkillFileAccessDenied indicates that the locked definition is not readable.
+var ErrSkillFileAccessDenied = errors.New("skill file access denied")
+
+// ReadSkillFileSnapshot authorizes the locked definition before reading the file.
+// canRead must be a pure predicate over the snapshot, with no database calls.
+func (r *CatalogRepo) ReadSkillFileSnapshot(id, path string, canRead func(domain.SkillDefinition) bool) (domain.SkillDefinition, []byte, error) {
+	var skill domain.SkillDefinition
+	var content []byte
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		skill, err = r.lockedSkill(tx, id)
+		if err != nil {
+			return err
+		}
+		if canRead == nil || !canRead(skill) {
+			return ErrSkillFileAccessDenied
+		}
+		var row skillFileRow
+		if err := tx.Where("skill_id = ? AND path = ?", id, path).Take(&row).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrSkillFilePrecondition
+			}
+			return err
+		}
+		if row.Path != path || row.SkillID != skill.ID {
+			return ErrSkillFilePrecondition
+		}
+		content = row.Content
+		return nil
+	})
+	return skill, content, err
+}
+
+// ReplaceSkillFileWhenCurrent changes exactly one existing binary file, using
+// the client digest as a content precondition and the authorized definition as
+// the concurrent metadata/source guard. Other rows and modes are preserved.
+func (r *CatalogRepo) ReplaceSkillFileWhenCurrent(expected domain.SkillDefinition, path, expectedSHA string, content []byte) (domain.SkillDefinition, error) {
+	var saved domain.SkillDefinition
+	if err := domain.ValidateRelativeFilePath(path); err != nil {
+		return saved, err
+	}
+	if int64(len(content)) > domain.SkillFileMaxBytes {
+		return saved, ErrSkillFileTooLarge
+	}
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		skill, err := r.lockedSkill(tx, expected.ID)
+		if err != nil {
+			return err
+		}
+		if skill.Source != nil || !bytes.Equal(mustJSON(skill), mustJSON(expected)) {
+			return ErrSkillChanged
+		}
+		var row skillFileRow
+		if err := tx.Where("skill_id = ? AND path = ?", skill.ID, path).Take(&row).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrSkillFilePrecondition
+			}
+			return err
+		}
+		original := sha256.Sum256(row.Content)
+		if row.SkillID != skill.ID || row.Path != path || row.SHA256 != expectedSHA || hex.EncodeToString(original[:]) != expectedSHA {
+			return ErrSkillFilePrecondition
+		}
+		var total int64
+		if err := tx.Model(&skillFileRow{}).Where("skill_id = ?", skill.ID).Select("COALESCE(SUM(size),0)").Scan(&total).Error; err != nil {
+			return err
+		}
+		total += int64(len(skill.Content))
+		for _, text := range skill.Files {
+			total += int64(len(text))
+		}
+		if total-row.Size+int64(len(content)) > domain.SkillTotalMaxBytes {
+			return ErrSkillFileTooLarge
+		}
+		if bytes.Equal(row.Content, content) {
+			saved = skill
+			return nil
+		}
+		sum := sha256.Sum256(content)
+		now := time.Now().UTC()
+		result := tx.Model(&skillFileRow{}).Where("skill_id = ? AND path = ?", skill.ID, row.Path).Updates(map[string]any{
+			"content": content, "size": int64(len(content)), "sha256": hex.EncodeToString(sum[:]), "updated_at": now,
+		})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrSkillFilePrecondition
+		}
+		if err := refreshSkillFileRefs(tx, &skill, now); err != nil {
+			return err
+		}
+		saved = skill
+		return nil
+	})
+	return saved, err
+}
+
 // SkillFileContents loads every binary file of a skill (path -> bytes).
 func (r *CatalogRepo) SkillFileContents(skillID string) map[string][]byte {
 	var rows []skillFileRow
