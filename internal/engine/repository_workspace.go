@@ -504,14 +504,33 @@ func resumeRepository(ctx context.Context, workspace string, repository domain.R
 		}
 	}
 	if baseReset {
-		// Move only the agentflow-base ref. A checkout of it would switch the
-		// work branch the run just resumed and --force would drop the
-		// uncommitted files its previous node left behind.
-		if _, err := gitC(ctx, workspace, "branch", "-f", "agentflow-base", "origin/"+baseBranch); err != nil {
-			return fmt.Errorf("reset base branch %s: %w", baseBranch, err)
+		if err := moveBaseRef(ctx, workspace, baseBranch); err != nil {
+			return err
 		}
 	}
 	return gitwork.RecordBaselineContext(ctx, workspace, baseBranch)
+}
+
+// moveBaseRef points agentflow-base at the refreshed origin/<baseBranch>.
+// Moving only the ref keeps a resumed work branch checked out and its
+// uncommitted files. When the checkout is still on agentflow-base itself (a
+// read-only repository, or one without a work branch, has no other branch to
+// be on), git refuses `branch -f` on the checked-out branch; there the ref is
+// moved with a clean `reset`, which never touches files the base does not
+// change.
+func moveBaseRef(ctx context.Context, workspace, baseBranch string) error {
+	target := "origin/" + baseBranch
+	current, _ := gitC(ctx, workspace, "branch", "--show-current")
+	if strings.TrimSpace(current) == "agentflow-base" {
+		if _, err := gitC(ctx, workspace, "reset", "--quiet", target); err != nil {
+			return fmt.Errorf("reset base branch %s: %w", baseBranch, err)
+		}
+		return nil
+	}
+	if _, err := gitC(ctx, workspace, "branch", "-f", "agentflow-base", target); err != nil {
+		return fmt.Errorf("reset base branch %s: %w", baseBranch, err)
+	}
+	return nil
 }
 
 // A continued branch is user-selected work. Never apply the legacy namesake
