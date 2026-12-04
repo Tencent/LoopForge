@@ -224,11 +224,20 @@ func (h *runsHandlers) runWorkspace(c *gin.Context) {
 	browseCtx := c.Request.Context()
 	read := domain.RunnerWorkspaceRequest{Operation: workspaceBrowseOperation(c.FullPath(), c.Query("base")), Ref: c.Query("ref")}
 	var isolatedGit, gitUnavailable bool
-	if run.IsWorkspace() && len(run.RepositoryContexts()) == 0 && read.ReadsGit() {
+	if read.ReadsGit() {
 		isolatedGit = true
 		browseCtx = gitwork.RequireWorkspaceExecutor(browseCtx)
-		if discovered := gitwork.UnboundWorkspaceRepositories(root); len(discovered) > 0 {
-			run.Repositories = discovered
+		// Frozen repository metadata is not a trust boundary: the agents
+		// can edit the checkout's Git config just as in an unbound chat.
+		// Avoid starting a sandbox for a configured repo not yet cloned.
+		hasCheckout := len(collectWorkspaceGitRepositories(root, run)) > 0
+		if len(run.RepositoryContexts()) == 0 {
+			if discovered := gitwork.UnboundWorkspaceRepositories(root); len(discovered) > 0 {
+				run.Repositories = discovered
+				hasCheckout = true
+			}
+		}
+		if hasCheckout {
 			var err error
 			browseCtx, err = h.engine.ConversationGitReadContext(browseCtx, workspace)
 			if err == nil && read.Operation != domain.RunnerWorkspaceOperationInfo {
@@ -240,7 +249,7 @@ func (h *runsHandlers) runWorkspace(c *gin.Context) {
 			}
 			gitUnavailable = err != nil
 			if gitUnavailable && read.Operation != domain.RunnerWorkspaceOperationInfo {
-				respondWorkspaceGitUnavailable(c, read.Operation, run)
+				respondWorkspaceGitUnavailable(c, read.Operation, run, workspaceGitUnavailableWarning)
 				return
 			}
 		}
@@ -360,8 +369,8 @@ func (h *runsHandlers) runWorkspace(c *gin.Context) {
 
 const workspaceGitUnavailableWarning = "当前无法读取 Git 变更和历史，工作区文件仍可浏览。"
 
-func respondWorkspaceGitUnavailable(c *gin.Context, operation string, run domain.Run) {
-	payload := gin.H{"gitUnavailable": true, "warning": workspaceGitUnavailableWarning}
+func respondWorkspaceGitUnavailable(c *gin.Context, operation string, run domain.Run, warning string) {
+	payload := gin.H{"gitUnavailable": true, "warning": warning}
 	switch operation {
 	case domain.RunnerWorkspaceOperationLog:
 		payload["repository"], payload["branch"], payload["head"], payload["commits"] = c.Query("repository"), "", "", []workspaceCommit{}
@@ -370,14 +379,15 @@ func respondWorkspaceGitUnavailable(c *gin.Context, operation string, run domain
 	case domain.RunnerWorkspaceOperationDiff:
 		payload["diff"], payload["truncated"] = "", false
 	case domain.RunnerWorkspaceOperationReviewDiff:
-		sections := make([]gitwork.ReviewDiff, 0, len(run.Repositories))
-		for _, repo := range run.Repositories {
+		repositories := run.RepositoryContexts()
+		sections := make([]gitwork.ReviewDiff, 0, len(repositories))
+		for _, repo := range repositories {
 			sections = append(sections, gitwork.ReviewDiff{Repository: repo.WorkspaceDir, Problem: "diff_unavailable"})
 		}
 		c.JSON(http.StatusOK, sections)
 		return
 	default: // A Git blob has no valid substitute in the working tree.
-		payload["error"] = workspaceGitUnavailableWarning
+		payload["error"] = warning
 		c.JSON(http.StatusServiceUnavailable, payload)
 		return
 	}
@@ -430,9 +440,11 @@ func runnerWorkspaceErrorStatus(status int) int {
 }
 
 func (h *runsHandlers) probeRunnerWorkspace(ctx context.Context, owner domain.Run, runnerID string) (int, string) {
+	// Old daemons may execute host Git for Info. The files-only tree
+	// probe is sufficient to check the workspace/restore channel.
 	response, status, reason := h.requestRunnerWorkspace(ctx, runnerID, domain.RunnerWorkspaceRequest{
 		RunID: owner.ID, RunStatus: owner.Status, WorkspaceLayout: owner.ExecutionContext.RunnerWorkspaceLayout,
-		Operation: domain.RunnerWorkspaceOperationInfo,
+		Operation: domain.RunnerWorkspaceOperationTree,
 	})
 	if status != 0 {
 		return status, reason
@@ -485,17 +497,56 @@ func (h *runsHandlers) proxyRunnerWorkspace(c *gin.Context, run, owner domain.Ru
 		path = repo
 	}
 	ref := strings.TrimSpace(c.Query("ref"))
-	if ref == "" {
+	if ref == "" && operation == domain.RunnerWorkspaceOperationCommit {
 		ref = strings.TrimSpace(c.Query("id"))
 	}
 	request := domain.RunnerWorkspaceRequest{
 		RunID: runnerWorkspaceRunID(run), RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, Operation: operation,
 		Path: path, Query: c.Query("q"), Ref: ref, Repositories: run.RepositoryContexts(),
 	}
-	if run.IsWorkspace() && len(request.Repositories) == 0 && request.WorkspaceLayout == domain.RunnerWorkspaceLayoutShared && request.ReadsGit() {
-		if err := h.engine.BindConversationGitRead(run, &request); err != nil {
-			respondWorkspaceError(c, err)
-			return
+	filesOnlyWarning := ""
+	if request.ReadsGit() {
+		if request.WorkspaceLayout != domain.RunnerWorkspaceLayoutShared {
+			// Historical per-node runner workspaces cannot safely attach
+			// a shared sandbox. Never dispatch a Git read to that runner.
+			filesOnlyWarning = "legacy runner workspace Git is unavailable; start a shared-workspace run on an updated Runner"
+		} else if runner, ok := h.repo.Runner(runnerID); !ok || !runner.SupportsSandboxWorkspaceGit() {
+			// Earlier shared-layout daemons may ignore the sandbox metadata
+			// and execute workspace Git on the host.
+			filesOnlyWarning = "workspace Git reads require Runner " + domain.RunnerVersionSandboxWorkspaceGit + " or later; upgrade the execution machine"
+		} else {
+			if owner.ID != run.ID {
+				// workspaceOwner uses a light header without the frozen
+				// workflow. Never replace its sandbox with a child's
+				// snapshot or the current project default.
+				frozenOwner, ok := h.repo.RunState(owner.ID)
+				if !ok || frozenOwner.IsPersonalWorkspace() ||
+					frozenOwner.ExecutionContext.ProjectID != run.ExecutionContext.ProjectID ||
+					engine.WorkspaceRunID(frozenOwner) != owner.ID {
+					filesOnlyWarning = workspaceGitUnavailableWarning
+				} else {
+					owner = frozenOwner
+				}
+			}
+			if filesOnlyWarning == "" && owner.WorkflowSnapshot.SandboxSnapshot == nil {
+				// Legacy runs without a frozen sandbox are files-only.
+				filesOnlyWarning = workspaceGitUnavailableWarning
+			}
+			if filesOnlyWarning == "" {
+				if err := h.engine.BindConversationGitRead(owner, &request); err != nil {
+					filesOnlyWarning = workspaceGitUnavailableWarning
+				}
+			}
+		}
+		if filesOnlyWarning != "" {
+			if operation != domain.RunnerWorkspaceOperationInfo {
+				respondWorkspaceGitUnavailable(c, operation, run, filesOnlyWarning)
+				return
+			}
+			// Probe existence using a files-only operation understood by old
+			// runners. Preserve the workspace overview and file browser
+			// without sending an Info request that would invoke host Git.
+			request.Operation, request.Path, request.Ref = domain.RunnerWorkspaceOperationTree, "", ""
 		}
 	}
 	var location *workspaceLocation
@@ -531,6 +582,12 @@ func (h *runsHandlers) proxyRunnerWorkspace(c *gin.Context, run, owner domain.Ru
 	if operation == domain.RunnerWorkspaceOperationInfo {
 		var payload map[string]any
 		if json.Unmarshal(response.Payload, &payload) == nil && payload != nil {
+			if filesOnlyWarning != "" {
+				payload = map[string]any{
+					"available": true, "runStatus": run.Status, "gitUnavailable": true, "warning": filesOnlyWarning,
+					"changes": []workspaceChange{}, "repositories": []string{},
+				}
+			}
 			payload["readOnly"] = !h.workspaceWritable(c, run)
 			payload["pauseRequested"] = run.PauseRequested
 			payload["repositoryDetails"] = workspaceRepositoryDetails(run)

@@ -47,7 +47,12 @@ func TestReadRunnerWorkspaceProvidesBoundedReadOnlyViews(t *testing.T) {
 	}
 
 	d := &Daemon{cfg: Config{DefaultWorkspaceRoot: root}}
-	request := domain.RunnerWorkspaceRequest{RunID: "run-safe", RunStatus: "failed", WorkspaceLayout: domain.RunnerWorkspaceLayoutShared}
+	t.Cleanup(func() { d.closeAllRunSandboxes(context.Background()) })
+	request := domain.RunnerWorkspaceRequest{
+		RunID: "run-safe", RunStatus: "failed", WorkspaceLayout: domain.RunnerWorkspaceLayoutShared,
+		Sandbox:  &domain.RunnerSandboxSpec{Profile: domain.SandboxProfile{ID: "test-native", Driver: domain.SandboxDriverNative}},
+		Workflow: &domain.WorkflowDefinition{ID: "workspace-view"},
+	}
 
 	request.Operation = domain.RunnerWorkspaceOperationInfo
 	info := d.readRunnerWorkspace(context.Background(), request)

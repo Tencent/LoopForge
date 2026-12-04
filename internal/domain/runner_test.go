@@ -146,6 +146,14 @@ func TestRunnerSupportsConversationSOPWorkspaceWithNestedCheckouts(t *testing.T)
 	}
 }
 
+func TestRunnerSupportsSandboxWorkspaceGit(t *testing.T) {
+	for version, want := range map[string]bool{"": false, "dev": false, "0.13.5": false, "0.13.6": true, "v0.13.6": true, "0.14.0": true} {
+		if got := (Runner{RunnerVersion: version}).SupportsSandboxWorkspaceGit(); got != want {
+			t.Errorf("SupportsSandboxWorkspaceGit(%q) = %v, want %v", version, got, want)
+		}
+	}
+}
+
 func TestRunnerSupportsEvolutionReplayDisableBrowser(t *testing.T) {
 	for version, want := range map[string]bool{"": false, "dev": false, "0.13.0": false, "0.13.1": true, "v0.13.1": true, "0.14.0": true} {
 		if got := (Runner{RunnerVersion: version}).SupportsEvolutionReplayDisableBrowser(); got != want {

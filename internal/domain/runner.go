@@ -241,6 +241,14 @@ func (r Runner) SupportsDockerSandboxLimits() bool {
 // that a replay produced its own outputs.
 const RunnerVersionReworkArtifacts = "0.13.5"
 
+// RunnerVersionSandboxWorkspaceGit is the first daemon that never executes
+// workspace browse Git commands outside the run's sandbox.
+const RunnerVersionSandboxWorkspaceGit = "0.13.6"
+
+func (r Runner) SupportsSandboxWorkspaceGit() bool {
+	return versionAtLeast(r.RunnerVersion, RunnerVersionSandboxWorkspaceGit)
+}
+
 // FilterGitHTTPCredentials limits a credential snapshot to the transports the
 // runner supports. The caller's map may also be used by local execution.
 func (r Runner) FilterGitHTTPCredentials(credentials map[string]GitHTTPExecutionCredential) map[string]GitHTTPExecutionCredential {

@@ -11,6 +11,18 @@ import (
 )
 
 func TestRunWorkspaceRootCheckoutDoesNotFallBackToHostGit(t *testing.T) {
+	testRunWorkspaceGitIsolation(t, false, true)
+}
+
+func TestRunRepositoryFreeSOPCheckoutDoesNotFallBackToHostGit(t *testing.T) {
+	testRunWorkspaceGitIsolation(t, false, false)
+}
+
+func TestRunWorkspaceBoundCheckoutDoesNotFallBackToHostGit(t *testing.T) {
+	testRunWorkspaceGitIsolation(t, true, false)
+}
+
+func testRunWorkspaceGitIsolation(t *testing.T, bound, conversation bool) {
 	t.Setenv("DOCKER_CONTEXT", "")
 	t.Setenv("DOCKER_HOST", "unix://"+filepath.Join(t.TempDir(), "missing.sock"))
 	f := cvBNewHTTPFixture(t)
@@ -24,10 +36,20 @@ func TestRunWorkspaceRootCheckoutDoesNotFallBackToHostGit(t *testing.T) {
 			},
 		},
 	}
+	repoDir, label := "", "workspace"
+	if !conversation {
+		run.Kind = ""
+		run.WorkflowSnapshot.ID = "sop-run"
+	}
+	if bound {
+		repoDir, label = "configured", "configured"
+		run.Repositories = []domain.RepositoryContext{{RepositoryID: "configured", Name: "configured", WorkspaceDir: repoDir}}
+	}
+	readme := filepath.ToSlash(filepath.Join(repoDir, "README.md"))
 	if err := f.s.PutRun(run); err != nil {
 		t.Fatal(err)
 	}
-	checkout := f.e.RunWorkspace(run.ID)
+	checkout := filepath.Join(f.e.RunWorkspace(run.ID), repoDir)
 	mustWriteWorkspaceFile(t, filepath.Join(checkout, "README.md"), "old\n")
 	mustRunWorkspaceGit(t, checkout, "init", "-q")
 	mustRunWorkspaceGit(t, checkout, "add", "README.md")
@@ -67,12 +89,12 @@ func TestRunWorkspaceRootCheckoutDoesNotFallBackToHostGit(t *testing.T) {
 		Warning                   string
 	}
 	get("", http.StatusOK, &info)
-	if !info.Available || !info.GitUnavailable || info.Warning == "" || len(info.Changes) != 0 || len(info.Repositories) != 1 || info.Repositories[0] != "workspace" {
+	if !info.Available || !info.GitUnavailable || info.Warning == "" || len(info.Changes) != 0 || len(info.Repositories) != 1 || info.Repositories[0] != label {
 		t.Errorf("workspace overview = %+v", info)
 	}
 	for _, path := range []string{
-		"/log?repository=workspace", "/commit?repository=workspace&id=" + head,
-		"/diff?path=README.md",
+		"/log?repository=" + label, "/commit?repository=" + label + "&id=" + head,
+		"/diff?path=" + readme,
 	} {
 		var result struct {
 			GitUnavailable bool
@@ -86,12 +108,12 @@ func TestRunWorkspaceRootCheckoutDoesNotFallBackToHostGit(t *testing.T) {
 		}
 	}
 	var historical struct{ Error string }
-	get("/file?path=README.md&ref="+head, http.StatusServiceUnavailable, &historical)
+	get("/file?path="+readme+"&ref="+head, http.StatusServiceUnavailable, &historical)
 	if historical.Error == "" {
 		t.Error("missing historical file error")
 	}
 	var file struct{ Content string }
-	get("/file?path=README.md", http.StatusOK, &file)
+	get("/file?path="+readme, http.StatusOK, &file)
 	if file.Content != "new\n" {
 		t.Errorf("working file = %q", file.Content)
 	}
