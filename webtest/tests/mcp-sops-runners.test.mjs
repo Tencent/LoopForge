@@ -454,7 +454,7 @@ test('runner connect and uninstall copy buttons work over plain HTTP, HTTPS, and
     renderRunnersView();
   `);
   const workspace = app.document.querySelector('#bindWorkspaceRoot');
-  workspace.value = "/srv/agent's workspaces";
+  workspace.value = "/srv/agent's  workspaces";
   workspace.dispatchEvent(new app.window.Event('input'));
   app.document.querySelector('.runner-uninstall').open = true;
 
@@ -466,7 +466,7 @@ test('runner connect and uninstall copy buttons work over plain HTTP, HTTPS, and
   const expectedBind = bindPre.textContent.trim();
   const expectedUninstall = uninstallPre.textContent.trim();
   assert.match(expectedBind, /--server 'http:\/\/10\.0\.0\.8:8080' --token BIND-HTTP-99 --service/);
-  assert.ok(expectedBind.endsWith(` --workspace '/srv/agent'"'"'s workspaces'`));
+  assert.ok(expectedBind.endsWith(` --workspace '/srv/agent'"'"'s  workspaces'`));
   assert.match(expectedUninstall, /--uninstall/);
 
   // 1. Plain HTTP: isSecureContext is false and navigator.clipboard is absent.

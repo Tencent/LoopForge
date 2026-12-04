@@ -2301,7 +2301,8 @@ html[data-theme="dark"] #runnersView{--rv-term:#0a0a0b;--rv-codex:#3f3f46}
 #runnersView .runner-workspace-error{margin:0;color:var(--hui-error);font-size:12px;line-height:1.4}
 #runnersView .runner-workspace-error[hidden]{display:none}
 #runnersView .runner-command-box{display:flex;align-items:center;gap:12px;padding:6px 8px 6px 16px;border:0;border-radius:10px;background:var(--rv-term)}
-#runnersView .runner-command-box pre{flex:1;min-width:0;margin:0;padding:7px 0;overflow-x:auto;overflow-y:hidden;white-space:nowrap;word-break:normal;border:0;background:transparent;color:var(--rv-term-text);font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace}
+/* Preserve whitespace in workspace paths when the command is selected. */
+#runnersView .runner-command-box pre{flex:1;min-width:0;margin:0;padding:7px 0;overflow-x:auto;overflow-y:hidden;white-space:pre;word-break:normal;border:0;background:transparent;color:var(--rv-term-text);font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace}
 /* Chrome 121+ ignores ::-webkit-scrollbar unless standard scrollbar properties are reset to auto. */
 @supports selector(::-webkit-scrollbar){
   #runnersView .runner-command-box pre{scrollbar-width:auto;scrollbar-color:auto}
