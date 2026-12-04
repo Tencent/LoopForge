@@ -428,13 +428,13 @@ function projectSOPCard(w,m={},counts={active:0,waiting:0}){
 }
 function sharedSOPCard(w,m={},counts={active:0,waiting:0}){
   const source=w.sourceProjectName||(state.data.projects||[]).find(p=>p.id===w.projectId)?.name||w.projectId;
-  const from=source?lfT(`来自 ${source}`,`From ${source}`):lfT('平台','Platform');
-  const maintainer=w.owner?lfT(`维护人 ${w.owner}`,`Maintainer ${w.owner}`):lfT('未分配维护人','Maintainer unassigned');
-  const sharer=w.sharing?.by?lfT(`由 ${w.sharing.by} 分享`,`Shared by ${w.sharing.by}`):lfT('分享者未记录','Sharer unrecorded');
+  const from=source?lfT(`来自 ${source}`,`From ${source}`,`Từ ${source}`):lfT('平台','Platform','Nền tảng');
+  const maintainer=w.owner?lfT(`维护人 ${w.owner}`,`Maintainer ${w.owner}`,`Người phụ trách ${w.owner}`):lfT('未分配维护人','Maintainer unassigned','Chưa phân công người phụ trách');
+  const sharer=w.sharing?.by?lfT(`由 ${w.sharing.by} 分享`,`Shared by ${w.sharing.by}`,`Được ${w.sharing.by} chia sẻ`):lfT('分享者未记录','Sharer unrecorded','Chưa ghi nhận người chia sẻ');
   const sharedAt=formatTimestamp(w.sharing?.at);
   const provenance=[from,sharer,sharedAt].filter(Boolean).join(' · ');
   const updated=formatTimestamp(w.updatedAt);
-  const meta=[maintainer,workflowVersionLabel(w),updated&&lfT(`更新于 ${updated}`,`Updated ${updated}`)].filter(Boolean).join(' · ');
+  const meta=[maintainer,workflowVersionLabel(w),updated&&lfT(`更新于 ${updated}`,`Updated ${updated}`,`Cập nhật ${updated}`)].filter(Boolean).join(' · ');
   return `<article class="sop-card" data-sop="${escapeHTML(w.id)}" tabindex="0" role="button" data-i18n-aria-skip aria-label="${sopCardAriaLabel(w)}">${sopRunCardBody(w,m,counts)}<div class="sop-share-provenance" data-i18n-data>${escapeHTML(provenance)}</div><div class="sop-card-foot"><span class="sop-card-meta" title="${escapeHTML(meta)}">${escapeHTML(meta)}</span>${issueProjectWritable(state.projectFilter)?sopCardPrimary('data-clone-workflow',w.id,'复制到本项目','copy'):''}</div></article>`;
 }
 function genericProjectCopy(w){return (state.data?.workflows||[]).find(x=>!catalogGeneric(x)&&x.status!=='archived'&&x.projectId===state.projectFilter&&(x.tags||[]).includes(`generic-source:${w.id}`))}

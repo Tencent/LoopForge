@@ -530,6 +530,25 @@ func mcpUsageHint(kind string, servers []domain.MCPServerDefinition, lang locale
 	if len(ids) == 0 {
 		return ""
 	}
+	if lang == locale.Vietnamese {
+		var b strings.Builder
+		b.WriteString("## Cách dùng MCP\n\n")
+		b.WriteString("Các công cụ MCP được nền tảng cấp cho node này theo danh sách cho phép của Agent: ")
+		b.WriteString(strings.Join(ids, ", "))
+		b.WriteString(". Bí danh: gongfeng-delivery=gongfeng.\n")
+		b.WriteString(mcpDeliveryHintVietnamese(kind))
+		b.WriteString("\nChỉ dựa vào danh sách công cụ gốc của CLI để xác định công cụ nào khả dụng; không suy đoán qua đối số `--mcp-config` hoặc biến môi trường (AGENTFLOW_MCP_CONFIG chỉ dành cho `agentflow mcp call`). Gọi công cụ trực tiếp. Không dùng curl gọi HTTP MCP gateway, không dùng Bash mcporter: nội dung JSON body và tham số có thể bị mất hoặc cắt ngầm. Không tiết lộ thông tin xác thực của MCP.\n")
+		if hasGongfeng {
+			b.WriteString("\n### Gongfeng: kiểm tra MR và Checkers\n")
+			b.WriteString("Trạng thái commit mới là căn cứ xác thực; báo cáo review SUCCESS không đồng nghĩa mọi check đã đạt.\n")
+			b.WriteString("1. Đọc mr-body.md, ghi project (group/repo), IID và head SHA.\n")
+			b.WriteString("2. Dùng công cụ gốc `get_commit_combined_status` với SHA của HEAD hiện tại. Kiểm tra tối đa 20 lần, cách nhau 90 giây, đến khi các check bắt buộc kết thúc.\n")
+			b.WriteString("3. Với check thất bại, đọc `search_merge_request_notes` qua các trang để đối chiếu góp ý. `get_review_intelligent_result` chỉ cung cấp ý kiến review, không chứng minh pipeline MR xanh.\n")
+			b.WriteString("4. Tạo MR mới bằng `create_merge_request`; chỉ cập nhật MR hiện hữu của công việc này bằng `update_merge_request`; phản hồi bằng `create_merge_request_note`.\n")
+			b.WriteString("Lỗi 401 hoặc no permission của check review tự động mà không có kết luận về mã nguồn được ghi SKIP_INFRA, không coi là lỗi nghiệp vụ.\n")
+		}
+		return b.String()
+	}
 	if lang == locale.English {
 		hint := "## MCP tools\n\nEnabled tools for this node: " + strings.Join(ids, ", ") + ". Alias: gongfeng-delivery=gongfeng.\n"
 		hint += "Find and call them in your CLI's native tool list. Availability depends on that list, not launch flags or environment variables. Do not call an HTTP MCP gateway with curl or expose its credentials.\n"
@@ -562,6 +581,24 @@ Read mr-body.md for the project, IID, and head SHA. Use get_commit_combined_stat
 
 // mcpDeliveryHint tells the Agent where its CLI loads the MCP servers from.
 // Only Claude Code and CodeBuddy take --mcp-config.
+// mcpDeliveryHintVietnamese localizes only platform-authored CLI directions.
+// Tool identifiers, flags, configuration paths and provider/user IDs stay raw.
+func mcpDeliveryHintVietnamese(kind string) string {
+	switch {
+	case kind == "claude-code" || kind == "codebuddy":
+		return "MCP đã được ghi vào `--mcp-config .agentflow/config/<agent>/mcp.json` và xuất hiện dưới dạng công cụ gốc (tên thường có dạng mcp__<server>__*)."
+	case kind == "codex":
+		return "MCP đã được cấp qua tham số khởi động Codex `-c mcp_servers.<server>.*` và xuất hiện dưới dạng công cụ gốc."
+	case kind == AgentCLICursor:
+		return "MCP đã được ghi vào `$HOME/" + agentCLIMCPPaths[kind] + "` mà Cursor CLI tự đọc (HOME là thư mục riêng được nền tảng cấp cho Agent). Cursor CLI không có `--mcp-config`; không thấy đường dẫn trên dòng lệnh là bình thường. Cursor gọi MCP theo dịch vụ và công cụ, tên thường ở dạng <server>-<tool> (ví dụ agentflow-gate-submit_gate_result). Nếu chưa thấy công cụ, hãy liệt kê công cụ của dịch vụ trước."
+	case IsAgentCLI(kind):
+		if rel := agentCLIMCPPaths[kind]; rel != "" {
+			return "MCP đã được ghi vào `$HOME/" + rel + "` mà " + AgentCLILabel(kind) + " tự đọc (HOME là thư mục riêng của Agent); CLI này không dùng `--mcp-config` và hiển thị MCP dưới dạng công cụ gốc."
+		}
+	}
+	return "MCP được nền tảng cấp theo cơ chế riêng của executor hiện tại và hiển thị dưới dạng công cụ gốc."
+}
+
 func mcpDeliveryHint(kind string) string {
 	switch {
 	case kind == "claude-code" || kind == "codebuddy":

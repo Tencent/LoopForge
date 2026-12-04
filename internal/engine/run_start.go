@@ -108,8 +108,14 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 			return domain.Run{}, err
 		}
 	}
-	if executionContext.Language == "" && locale.FromContext(ctx) == locale.English {
-		executionContext.Language = string(locale.English)
+	if executionContext.Language == "" {
+		requestedLanguage := locale.FromContext(ctx)
+		// Preserve the legacy Chinese/no-header default and the existing English
+		// behavior. A child SOP inherits its parent's language before using the
+		// current request's Vietnamese preference.
+		if requestedLanguage == locale.English || (requestedLanguage == locale.Vietnamese && executionContext.ParentRunID == "") {
+			executionContext.Language = string(requestedLanguage)
+		}
 	}
 	workflowID := wf.ID
 	repositories = normalizeRepositories(repositories)

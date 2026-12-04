@@ -132,6 +132,9 @@ func unwrapSandbox(sb Sandbox) Sandbox {
 func browserUsageHint(servers []domain.MCPServerDefinition, lang locale.Language) string {
 	for _, m := range servers {
 		if m.ID == BrowserMCPServerID {
+			if lang == locale.Vietnamese {
+				return "\n### Trình duyệt Agent\nRun này có chung một trình duyệt Chromium thật (mcp__" + BrowserMCPServerID + "__* qua Playwright MCP). Hãy dùng công cụ đó để mở trang, nhấp, điền biểu mẫu và lấy ảnh chụp; không tự cài đặt hay khởi chạy trình duyệt khác. Người dùng có thể xem và trực tiếp điều khiển cùng phiên trình duyệt từ bảng run. Nếu người dùng thay đổi trang, hãy lấy snapshot mới trước khi thao tác tiếp. Lưu ảnh chụp và kết quả liên quan trong `.agentflow/browser/`.\n"
+			}
 			if lang == locale.English {
 				return "\n### Agent browser\nThis run has a shared Chromium browser (mcp__" + BrowserMCPServerID + "__* via Playwright). Use it to open pages, click, fill forms, and take screenshots. The user can watch and take control from the run panel. Use a fresh snapshot if they change the page. Put screenshots and related output in `.agentflow/browser/`.\n"
 			}
