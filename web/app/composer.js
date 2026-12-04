@@ -480,7 +480,8 @@ async function pushIssueToTAPDFromDetail(issueId){
     if(!projectTAPDReady((state.data.projects||[]).find(p=>p.id===current.projectId)))return toast('当前项目未配置 TAPD，无法同步');
     const updated=await pushExistingIssueToTAPD(current);
     renderIssues();
-    toast(window.lfLang?.()==='vi'?`Đã tạo yêu cầu TAPD ${updated.externalRef?.externalId||''}`:`已在 TAPD 创建需求 ${updated.externalRef?.externalId||''}`,'ok',2600,window.lfLang?.()==='vi');
+    const externalId=updated.externalRef?.externalId||'';
+    toast(lfT(`已在 TAPD 创建需求 ${externalId}`,`Created TAPD requirement ${externalId}`,`Đã tạo yêu cầu TAPD ${externalId}`),'ok',2600,{data:true});
     if(state.drawerOpen)openIssueDetail(updated.id);
   }catch(e){toast(e.message,'err')}
 }

@@ -54,6 +54,10 @@ Trước khi mô phỏng một phương thức, liệt kê tác dụng phụ th�
 
 Khi lập kế hoạch RED, xét các biến thể sai có thể xảy ra: đối số sai, nhánh sai, thiếu thay đổi trạng thái, trả giá trị mặc định, thiếu xác thực cho dữ liệu rỗng hoặc quyền không hợp lệ. Ít nhất một phép thử phải phát hiện mỗi biến thể phù hợp phạm vi. Nếu phát hiện thiếu bảo vệ sau RED, áp dụng quy trình khởi động lại chu kỳ ở trên, không bổ sung phép thử rồi dùng bằng chứng RED của phiên bản cũ.
 
+Giữ phép thử hồi quy và mã triển khai tương ứng trong cùng một thay đổi bàn giao. Không để phép thử cho lần bàn giao sau; người nhận phải có thể chạy phép thử trên đúng phiên bản mã được bàn giao.
+
+Có thể kiểm tra thêm độ nhạy của phép thử, nhưng chỉ khi được phép chỉnh sửa bản sao làm việc cách ly. Tạm đưa một sai lệch nhỏ, cụ thể vào mã triển khai và chạy lại phép thử mà không sửa phép thử. Xác minh phép thử thất bại vì đúng sai lệch đó. Luôn khôi phục ngay mã đúng, kể cả khi phép thử không bắt được sai lệch, rồi chạy lại để xác minh kết quả. Không đưa mã sai vào bản bàn giao. Đây là kiểm tra bổ sung, không thay thế RED bắt buộc trên phiên bản cơ sở.
+
 ## Lý do không được bỏ qua
 
 - “Đơn giản quá”: mã đơn giản vẫn có thể lỗi.
