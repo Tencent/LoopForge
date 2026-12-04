@@ -479,6 +479,9 @@ func assistantDiscoveryKey(engine, protocol, apiKey, baseURL string) string {
 func invalidateAssistantEngineDiscoveryCache(user domain.User) {
 	for _, engine := range assistantCLIEngines() {
 		key, baseURL := assistantEngineCredential(user, engine)
+		if engine == assistantEngineClaude {
+			baseURL = runtime.ClaudeGatewayBaseURL(baseURL)
+		}
 		if key == "" || baseURL == "" {
 			continue
 		}
