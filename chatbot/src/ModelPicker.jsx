@@ -9,7 +9,7 @@ import "./model-picker.css";
 const unavailable = (model) => !!(model.disabled || model.unavailable);
 const menuWidth = 240;
 
-export default function ModelPicker({ models, value, label, open: requestedOpen, disabled = false, onOpenChange, onSelect, onCustomModel, credentialSource, credentialAction }) {
+export default function ModelPicker({ models, connections = [], value, connection: selectedConnection = "", label, open: requestedOpen, disabled = false, onOpenChange, onSelect, onCustomModel, credentialSource, credentialAction }) {
   const canOpen = !disabled && (models.length > 0 || !!onCustomModel || !!credentialAction);
   const open = requestedOpen && canOpen;
   const trigger = useRef(null);
@@ -29,6 +29,20 @@ export default function ModelPicker({ models, value, label, open: requestedOpen,
     const needle = query.trim().toLocaleLowerCase();
     return models.filter((model) => [model.name, model.id, model.family].filter(Boolean).join(" ").toLocaleLowerCase().includes(needle));
   }, [models, query]);
+  // A CLI with several connections shows which connection offers which model,
+  // and the chosen connection travels with the model so the turn runs on it.
+  const groups = useMemo(() => {
+    if (connections.length < 2) return null;
+    const needle = query.trim().toLocaleLowerCase();
+    return connections.map((connection) => ({
+      id: connection.id,
+      name: connection.name || connection.id,
+      models: (connection.models || []).filter((model) =>
+        [model.name, model.id, model.family].filter(Boolean).join(" ").toLocaleLowerCase().includes(needle)),
+    }));
+  }, [connections, query]);
+  const matching = groups ? groups.reduce((total, group) => total + group.models.length, 0) : filtered.length;
+  const activeConnection = selectedConnection || connections.find((connection) => connection.default)?.id || connections[0]?.id || "";
 
   const place = useCallback(() => {
     if (!trigger.current || !panel.current) return;
@@ -118,10 +132,32 @@ export default function ModelPicker({ models, value, label, open: requestedOpen,
     };
   }, [open]);
 
-  function choose(model) {
+  function choose(model, connection = "") {
     if (!model || unavailable(model)) return;
-    callbacks.current.onSelect(model.id);
+    callbacks.current.onSelect(model.id, connection);
     callbacks.current.onOpenChange(false);
+  }
+  function optionFor(model, connection = "") {
+    const checked = model.id === value && (!groups || connection === activeConnection);
+    return (
+      <button
+        type="button"
+        key={`${connection}:${model.id}`}
+        className="grasp-model-option"
+        role="menuitemradio"
+        aria-checked={checked}
+        disabled={unavailable(model)}
+        title={model.name || model.id}
+        onClick={() => choose(model, connection)}
+      >
+        <ModelProviderIcon model={model} size={18} />
+        <span className="model-option-copy">
+          <strong>{model.name || model.id}</strong>
+          <ModelOptionMetadata model={model} credentialSource={unavailable(model) ? "" : credentialSource} />
+        </span>
+        <span className="model-option-check">{checked ? <HarnessIcon name="check" size={14} motion="once" /> : null}</span>
+      </button>
+    );
   }
   function chooseCustom() {
     if (validCustomModelID(customID) && onCustomModel(customID)) {
@@ -212,25 +248,13 @@ export default function ModelPicker({ models, value, label, open: requestedOpen,
                 <HarnessIcon name="check" size={16} />
                 <span className="model-option-copy"><strong>使用此模型 ID</strong></span>
               </button>
-            ) : filtered.length ? filtered.map((model) => (
-              <button
-                type="button"
-                key={model.id}
-                className="grasp-model-option"
-                role="menuitemradio"
-                aria-checked={model.id === value}
-                disabled={unavailable(model)}
-                title={model.name || model.id}
-                onClick={() => choose(model)}
-              >
-                <ModelProviderIcon model={model} size={18} />
-                <span className="model-option-copy">
-                  <strong>{model.name || model.id}</strong>
-                  <ModelOptionMetadata model={model} credentialSource={unavailable(model) ? "" : credentialSource} />
-                </span>
-                <span className="model-option-check">{model.id === value ? <HarnessIcon name="check" size={14} motion="once" /> : null}</span>
-              </button>
-            )) : models.length || !credentialAction?.hint ? <p className="model-picker-empty" role="status">{models.length ? "没有匹配的模型" : "暂时没有可用模型"}</p> : null}
+            ) : groups ? (matching ? groups.filter((group) => group.models.length).map((group) => (
+              <div className="grasp-model-group" key={group.id} role="group" aria-label={group.name}>
+                <p className="grasp-model-group-title">{group.name}</p>
+                {group.models.map((model) => optionFor(model, group.id))}
+              </div>
+            )) : <p className="model-picker-empty" role="status">没有匹配的模型</p>
+            ) : filtered.length ? filtered.map((model) => optionFor(model)) : models.length || !credentialAction?.hint ? <p className="model-picker-empty" role="status">{models.length ? "没有匹配的模型" : "暂时没有可用模型"}</p> : null}
           </div>
           {credentialAction ? (
             <div className="model-credential-footer">

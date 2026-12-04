@@ -97,8 +97,33 @@ describe("pickers and activity", () => {
     await user.type(screen.getByLabelText("搜索模型"), "模型一");
     await user.click(screen.getByRole("menuitemradio", { name: /模型一/ }));
     await user.click(screen.getByRole("menuitemradio", { name: "完全权限" }));
-    expect(selectModel).toHaveBeenCalledWith("m1");
+    expect(selectModel).toHaveBeenCalledWith("m1", "");
     expect(selectPermission).toHaveBeenCalledWith("auto");
+  });
+
+  // A CLI with several connections shows each connection's models under its
+  // own heading, and the chosen heading travels back with the model.
+  test("groups models by connection and carries the chosen connection", async () => {
+    const user = userEvent.setup();
+    const selectModel = vi.fn();
+    render(
+      <ModelPicker
+        models={[{ id: "m1", name: "模型一" }, { id: "m2", name: "模型二" }]}
+        connections={[
+          { id: "官方", name: "官方", default: true, models: [{ id: "m1", name: "模型一" }] },
+          { id: "备份 Key", name: "备份 Key", models: [{ id: "m2", name: "模型二" }] },
+        ]}
+        value="m1"
+        open
+        onOpenChange={vi.fn()}
+        onSelect={selectModel}
+      />,
+    );
+    expect(screen.getByText("官方")).toBeInTheDocument();
+    expect(screen.getByText("备份 Key")).toBeInTheDocument();
+    expect(screen.getByRole("menuitemradio", { name: /模型一/ })).toHaveAttribute("aria-checked", "true");
+    await user.click(screen.getByRole("menuitemradio", { name: /模型二/ }));
+    expect(selectModel).toHaveBeenCalledWith("m2", "备份 Key");
   });
 
   test("uses request approval for an unknown mode", () => {
