@@ -87,9 +87,9 @@ func TestIdleSandboxRunIDsUsesPerStatusCutoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	ids := func(failedBefore, waitingBefore time.Time) map[string]bool {
+	ids := func(terminalBefore, waitingBefore time.Time) map[string]bool {
 		got := map[string]bool{}
-		for _, id := range s.IdleSandboxRunIDs(failedBefore, waitingBefore) {
+		for _, id := range s.IdleSandboxRunIDs(terminalBefore, waitingBefore) {
 			got[id] = true
 		}
 		return got
@@ -97,11 +97,11 @@ func TestIdleSandboxRunIDsUsesPerStatusCutoff(t *testing.T) {
 	if got := ids(now.Add(-time.Hour), now.Add(-time.Hour)); len(got) != 0 {
 		t.Fatalf("runs updated just now are not idle: %v", got)
 	}
-	if got := ids(now.Add(time.Hour), now.Add(-time.Hour)); len(got) != 1 || !got["run-failed"] {
-		t.Fatalf("only the uncleaned failed run passes the failed cutoff: %v", got)
+	if got := ids(now.Add(time.Hour), now.Add(-time.Hour)); len(got) != 3 || !got["run-failed"] || !got["run-succeeded"] || !got["run-cancelled"] {
+		t.Fatalf("only uncleaned terminal runs pass the terminal cutoff: %v", got)
 	}
-	if got := ids(now.Add(time.Hour), now.Add(time.Hour)); len(got) != 2 || !got["run-failed"] || !got["run-waiting"] {
-		t.Fatalf("running and settled runs are never idle candidates: %v", got)
+	if got := ids(now.Add(time.Hour), now.Add(time.Hour)); len(got) != 4 || !got["run-failed"] || !got["run-succeeded"] || !got["run-cancelled"] || !got["run-waiting"] {
+		t.Fatalf("running and cleaned runs are never idle candidates: %v", got)
 	}
 }
 

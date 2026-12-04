@@ -31,6 +31,8 @@ import (
 const workbenchAttachmentLimit = 10 << 20
 const workbenchAttachmentCount = 8
 
+var errWorkbenchReferenceUnavailable = errors.New("引用对象不存在或不属于当前项目")
+
 type workbenchAttachmentRecord struct {
 	domain.AssistantAttachment
 	ProjectID string `json:"projectId"`
@@ -66,8 +68,8 @@ func (h *assistantHandlers) workbenchReference(ref domain.AssistantReference, pr
 	var data any
 	switch ref.Type {
 	case "issue":
-		v, ok := h.repo.Issue(ref.ID)
-		if !ok || v.ProjectID != project || project == "" {
+		v, ok := h.workbenchIssue(project, ref.ID)
+		if !ok {
 			break
 		}
 		ref.Name = v.Title
@@ -122,7 +124,7 @@ func (h *assistantHandlers) workbenchReference(ref domain.AssistantReference, pr
 			break
 		}
 		ref.Name = v.Name
-		data = workbenchSkillReferenceData(v, v.DirectoryName())
+		data = gin.H{"id": v.ID, "name": v.Name, "description": v.Description, "skill": runtime.SkillName(v.ID)}
 	case "repository":
 		v, ok := h.repo.Repository(ref.ID)
 		if !ok || v.ProjectID != project || project == "" {
@@ -146,14 +148,10 @@ func (h *assistantHandlers) workbenchReference(ref domain.AssistantReference, pr
 		data = gin.H{"id": v.ID, "status": v.Status, "input": v.Input, "nodes": nodes, "pauseRequested": v.PauseRequested, "cancelRequested": v.CancelRequested}
 	}
 	if data == nil {
-		return ref, "", fmt.Errorf("引用对象不存在或不属于当前项目：%s/%s", ref.Type, ref.ID)
+		return ref, "", fmt.Errorf("%w：%s/%s", errWorkbenchReferenceUnavailable, ref.Type, ref.ID)
 	}
 	raw, _ := json.Marshal(data)
 	return ref, truncateRunes(string(raw), 18000), nil
-}
-
-func workbenchSkillReferenceData(skill domain.SkillDefinition, name string) gin.H {
-	return gin.H{"id": skill.ID, "name": skill.Name, "description": skill.Description, "skill": name}
 }
 
 // Resolve project ownership from the stored object, never client metadata.
@@ -255,15 +253,14 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 	req.attachmentIDs = map[string]bool{}
 	req.attachmentOwners = map[string]int64{}
 	var context strings.Builder
-	if s, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); ok && s.IssueID != "" && req.RunID == "" {
-		if err := h.validateSessionIssue(c, req.ProjectID, s.IssueID, user.ID); err != nil {
-			return err
-		}
+	if s, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); ok && s.IssueID != "" && !s.Shared && req.RunID == "" {
 		_, data, err := h.workbenchReference(domain.AssistantReference{Type: "issue", ID: s.IssueID}, req.ProjectID)
 		if err != nil {
-			return fmt.Errorf("关联需求不可用，请更换或解除关联：%w", err)
+			req.issueUnavailable = true
+			context.WriteString("原关联主需求当前不可用。可根据会话历史继续对话；用户要求操作原需求时，先说明其不可用，由用户指定有效目标。\n")
+		} else {
+			context.WriteString("当前会话关联的主需求（每轮从平台读取的最新数据）：" + data + "\n这是持续的需求上下文；其他 @需求只供本条消息参考。关联不会自动创建或派发运行，也不会改变会话可见范围。\n")
 		}
-		context.WriteString("当前会话关联的主需求（每轮从平台读取的最新数据）：" + data + "\n这是持续的需求上下文；其他 @需求只供本条消息参考。关联不会自动创建或派发运行，也不会改变会话可见范围。\n")
 	}
 	context.WriteString("当前任务以 runId 为准；普通会话引用只提供上下文。@角色表示让该角色作为子 Agent 来做这件事。\n")
 	context.WriteString("交付链接只用真实可访问且已核对的地址。保留示例域名（如 git.example.com）只作示例说明，不作为结果或交付入口。执行机文件用 workbench_publish_artifact 发布后再指向对话产物；已授权工作区中可预览的页面可用浏览器里核实过的工作区地址。\n")
@@ -348,12 +345,13 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 			}
 			canonical, text, err := h.accessibleWorkbenchReference(c, user.ID, ref, req.ProjectID)
 			if err != nil {
+				if ref.Type == "issue" && errors.Is(err, errWorkbenchReferenceUnavailable) {
+					return fmt.Errorf("本条消息中的需求引用已不可用。移除引用后可继续发送，也可以选择其他需求。")
+				}
 				return err
 			}
 			m.References[j] = canonical
-			if ref.Type != "skill" {
-				context.WriteString("引用（数据）：" + text + "\n")
-			}
+			context.WriteString("引用（数据）：" + text + "\n")
 			if ref.Type == "agent" {
 				if role, ok := h.repo.Agent(ref.ID); ok {
 					addRole(role)
@@ -436,14 +434,9 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 		context.WriteString("用户本轮 @ 了角色：" + dispatch.String() + "用 Agent 工具把用户要做的事派发给对应子 Agent 执行，prompt 写清任务、仓库/工作区和期望产物；多个角色互不依赖时可并行派发。子 Agent 返回后，由你核对结果并向用户汇报。\n")
 	}
 	if len(mentionedSkills) > 0 {
-		req.conversationSkills = h.conversationSkillBindings(*req)
-		names := runtime.ResolveSkillNames(conversationSkillDefinitions(req.conversationSkills))
 		var use strings.Builder
 		for _, skill := range mentionedSkills {
-			name := names[skill.ID]
-			data, _ := json.Marshal(workbenchSkillReferenceData(skill, name))
-			context.WriteString("引用（数据）：" + truncateRunes(string(data), 18000) + "\n")
-			use.WriteString("「" + skill.Name + "」→ skill=" + name + "；")
+			use.WriteString("「" + skill.Name + "」→ skill=" + runtime.SkillName(skill.ID) + "；")
 		}
 		context.WriteString("用户本轮 @ 了技能：" + use.String() + "用 Skill 工具按名称调用并照它的说明完成用户要做的事；如果把这件事派给子 Agent，在派发的 prompt 里写明要用这个技能。\n")
 	}

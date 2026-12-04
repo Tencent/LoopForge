@@ -10,6 +10,7 @@ let sharedScheduleVersionRequest=0;
 let sharedScheduleEditorBaseVersion=0;
 let sharedScheduleEditorContext=null;
 let sharedSchedulePublishRequest=0;
+let sharedSchedulePublishPreview=null;
 function rememberSharedScheduleVersions(versions){
   for(const v of versions||[])sharedScheduleVersionCache.set(`${v.id}:${v.version}`,v);
 }
@@ -170,14 +171,77 @@ function sharedScheduleParameterRow(p={}){
   row.querySelector('[data-remove-parameter]').onclick=()=>row.remove();
   return row;
 }
+function sharedSchedulePublishAssetTypeLabel(type){
+  const map={agent:lfT('角色','Role'),skill:lfT('技能','Skill'),rule:lfT('规则','Rule'),sop:'LOOP',sandbox:lfT('沙箱','Sandbox'),issue:lfT('需求','Requirement'),repository:lfT('仓库','Repository'),run:lfT('运行','Run')};
+  return map[type]||type||lfT('资产','Asset');
+}
+function syncSharedSchedulePublishSubmit(){
+  const f=$('#sharedSchedulePublishForm');
+  const btn=f?.querySelector('[type="submit"]');
+  if(!btn)return;
+  const preview=sharedSchedulePublishPreview;
+  if(!preview||!preview.canPublish||(preview.blockers&&preview.blockers.length)){
+    btn.disabled=true;
+    return;
+  }
+  const auto=Array.isArray(preview.autoShared)?preview.autoShared:[];
+  if(auto.length){
+    const cb=$('#sharedScheduleConfirmAutoShare');
+    btn.disabled=!cb||!cb.checked;
+    return;
+  }
+  btn.disabled=false;
+}
+function renderSharedSchedulePublishPreflight(preview){
+  sharedSchedulePublishPreview=preview||null;
+  const host=$('#sharedSchedulePublishPreflight');
+  if(!host){syncSharedSchedulePublishSubmit();return}
+  host.classList.remove('is-warn','is-danger');
+  if(!preview){
+    host.hidden=true;host.replaceChildren();
+    syncSharedSchedulePublishSubmit();
+    return;
+  }
+  const blockers=Array.isArray(preview.blockers)?preview.blockers:[];
+  const autoShared=Array.isArray(preview.autoShared)?preview.autoShared:[];
+  const alreadyShared=Array.isArray(preview.alreadyShared)?preview.alreadyShared:[];
+  const sections=[];
+  if(blockers.length){
+    host.classList.add('is-danger');
+    sections.push(`<b class="shared-schedule-preflight-title">${escapeHTML(lfT(`存在 ${blockers.length} 项不可共享依赖，暂无法发布`,`${blockers.length} blocking ${blockers.length===1?'dependency prevents':'dependencies prevent'} publishing`))}</b><ul class="shared-schedule-preflight-list">${blockers.map(b=>`<li><span class="hui-badge" data-tone="danger" data-size="sm">${escapeHTML(sharedSchedulePublishAssetTypeLabel(b.type))}</span><span data-i18n-data>${escapeHTML(b.message||b.name||b.id)}</span></li>`).join('')}</ul>`);
+  }
+  if(autoShared.length){
+    if(!blockers.length)host.classList.add('is-warn');
+    const title=lfT(`以下 ${autoShared.length} 个私有资产将随本次发布自动设为全局共享：`,`The following ${autoShared.length} private ${autoShared.length===1?'asset':'assets'} will be shared globally on publish:`);
+    const items=autoShared.map(a=>`<li><span class="hui-badge" data-tone="warn" data-size="sm">${escapeHTML(sharedSchedulePublishAssetTypeLabel(a.type))}</span><span data-i18n-skip>${escapeHTML(a.name||a.id)}</span>${a.via?`<span class="shared-schedule-preflight-via" data-i18n-data>（${escapeHTML(a.via)}）</span>`:''}</li>`).join('');
+    const confirm=blockers.length?'':`<label class="schedule-check shared-schedule-confirm"><input type="checkbox" id="sharedScheduleConfirmAutoShare"><span>${escapeHTML(lfT(`我已知晓以上 ${autoShared.length} 个私有资产将自动设为全局共享，其他项目成员将可见并使用它们`,`I understand that these ${autoShared.length} private ${autoShared.length===1?'asset':'assets'} will become shared globally across projects`))}</span></label>`;
+    sections.push(`<b class="shared-schedule-preflight-title">${escapeHTML(title)}</b><ul class="shared-schedule-preflight-list">${items}</ul>${confirm}`);
+  }else if(!blockers.length&&alreadyShared.length){
+    sections.push(`<span class="shared-schedule-preflight-via">${escapeHTML(lfT(`所引用的 ${alreadyShared.length} 个资产均已共享，本次发布不会变更其他资产的共享范围。`,`All ${alreadyShared.length} referenced ${alreadyShared.length===1?'asset is':'assets are'} already shared; no additional assets will be shared.`))}</span>`);
+  }
+  if(!sections.length){
+    host.hidden=true;host.replaceChildren();
+  }else{
+    host.hidden=false;
+    host.innerHTML=sections.join('');
+    const cb=$('#sharedScheduleConfirmAutoShare');
+    if(cb)cb.onchange=()=>syncSharedSchedulePublishSubmit();
+  }
+  syncSharedSchedulePublishSubmit();
+}
 async function openSharedSchedulePublish(jobId){
   const job=(state.data.scheduleJobs||[]).find(j=>j.id===jobId);
   if(!job||job.sharedTaskId||!job.skipDispatch)return;
   const request=++sharedSchedulePublishRequest,projectId=state.projectFilter,f=$('#sharedSchedulePublishForm');
-  $('#sharedSchedulePublishModal').classList.add('open');f.inert=true;f.querySelector('[type="submit"]').disabled=false;
-  $('#sharedSchedulePublishError').textContent=lfT('正在读取发布版本…','Loading the published versions…');
+  sharedSchedulePublishPreview=null;
+  renderSharedSchedulePublishPreflight(null);
+  $('#sharedSchedulePublishModal').classList.add('open');f.inert=true;f.querySelector('[type="submit"]').disabled=true;
+  $('#sharedSchedulePublishError').textContent=lfT('正在预检发布版本与依赖资产…','Checking published versions and shared dependencies…');
   try{
-    await refreshSharedScheduleCatalog();
+    const [,preview]=await Promise.all([
+      refreshSharedScheduleCatalog(),
+      api(`/api/schedule-jobs/${encodeURIComponent(job.id)}/publish-preview`,{silent:true}),
+    ]);
     if(request!==sharedSchedulePublishRequest||!$('#sharedSchedulePublishModal').classList.contains('open'))return;
     if(state.projectFilter!==projectId)throw new Error(lfT('项目已切换，请关闭后重新发布','The project changed. Close this and publish again'));
     const prior=sharedScheduleCatalog.find(v=>v.sourceJobId===job.id&&v.sourceProjectId===job.projectId);
@@ -188,12 +252,23 @@ async function openSharedSchedulePublish(jobId){
     const references=$('#sharedSchedulePublishReferences');references.setAttribute('data-i18n-data','');references.textContent=sharedScheduleReferenceSummary(job);
     $('#sharedScheduleParameterRows').replaceChildren(...(prior?.parameters||[]).map(sharedScheduleParameterRow));
     f.querySelector('[type="submit"]').textContent=lfT(`发布 v${(prior?.version||0)+1}`,`Publish v${(prior?.version||0)+1}`);
-    $('#sharedSchedulePublishError').textContent='';f.inert=false;f.elements.name.focus();
-  }catch(err){if(request===sharedSchedulePublishRequest)$('#sharedSchedulePublishError').textContent=err.message}
+    $('#sharedSchedulePublishError').textContent='';f.inert=false;
+    renderSharedSchedulePublishPreflight(preview);
+    f.elements.name.focus();
+  }catch(err){if(request===sharedSchedulePublishRequest){$('#sharedSchedulePublishError').textContent=err.message;f.querySelector('[type="submit"]').disabled=true}}
 }
 async function publishSharedSchedule(e){
   e.preventDefault();const f=e.currentTarget,projectId=state.projectFilter,request=sharedSchedulePublishRequest;
   if(f.elements.sourceProjectId.value!==projectId)return toast(lfT('项目已切换，请重新发布','The project changed. Publish again'));
+  const preview=sharedSchedulePublishPreview;
+  if(!preview||!preview.canPublish||(preview.blockers&&preview.blockers.length)){
+    $('#sharedSchedulePublishError').textContent=lfT('请先解决上方不可共享依赖后再发布','Resolve the blocking dependencies above before publishing');
+    return;
+  }
+  if((preview.autoShared||[]).length&&!$('#sharedScheduleConfirmAutoShare')?.checked){
+    $('#sharedSchedulePublishError').textContent=lfT('请先勾选确认将自动共享的私有资产','Confirm the auto-shared private assets before publishing');
+    return;
+  }
   const parameters=[...f.querySelectorAll('.shared-schedule-parameter-row')].map(row=>Object.fromEntries([...row.querySelectorAll('[data-param-field]')].map(el=>[el.dataset.paramField,el.type==='checkbox'?el.checked:el.value.trim()])));
   const payload={name:f.elements.name.value.trim(),description:f.elements.description.value.trim(),prompt:f.elements.prompt.value.trim(),parameters,changeNote:f.elements.changeNote.value.trim(),baseVersion:Number(f.elements.baseVersion.value)};
   const button=f.querySelector('[type="submit"]');button.disabled=true;
@@ -206,7 +281,7 @@ async function publishSharedSchedule(e){
     // The English toast leaves the task name out: toast text runs through i18n.js, which would rewrite parts of a Chinese name.
     toast(lfT(`已发布 ${v.name} v${v.version}，其他项目可从「共享任务市场」订阅`,`Published version ${v.version} to the Shared task market. Other projects can subscribe to it now`));
   }catch(err){if(request===sharedSchedulePublishRequest)$('#sharedSchedulePublishError').textContent=err.message}
-  finally{if(request===sharedSchedulePublishRequest)button.disabled=false}
+  finally{if(request===sharedSchedulePublishRequest)syncSharedSchedulePublishSubmit()}
 }
 function resetSharedScheduleVersionEditor(job){
   sharedScheduleEditorBaseVersion=Number(job.sharedTaskVersion)||0;

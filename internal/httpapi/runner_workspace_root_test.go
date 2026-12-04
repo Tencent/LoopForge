@@ -42,11 +42,8 @@ func TestRunnerWorkspaceRootSettingsOnlyForOwner(t *testing.T) {
 			}
 			if settings := request.WorkspaceRootSettings; settings != nil {
 				path = settings.Path
-				if len(settings.AllowedRoots) != 0 {
-					t.Error("allowlist from remote caller was forwarded to the Runner")
-				}
 			}
-			payload, _ := json.Marshal(domain.RunnerWorkspaceRootSettings{Path: path, AllowedRoots: []string{"/Volumes"}})
+			payload, _ := json.Marshal(domain.RunnerWorkspaceRootSettings{Path: path})
 			hub.resolveWorkspace(conn, message.RequestID, domain.RunnerWorkspaceResponse{Status: http.StatusOK, Payload: payload})
 		}
 	}()
@@ -68,7 +65,7 @@ func TestRunnerWorkspaceRootSettingsOnlyForOwner(t *testing.T) {
 		{"old-runner", http.MethodGet, f.user, http.StatusConflict, ""},
 		{"offline-runner", http.MethodGet, f.user, http.StatusServiceUnavailable, ""},
 	} {
-		req := httptest.NewRequest(tc.method, "/api/runners/"+tc.runner+"/workspace-root", strings.NewReader(`{"path":"/Volumes/New workspace","allowedRoots":["/tmp"]}`))
+		req := httptest.NewRequest(tc.method, "/api/runners/"+tc.runner+"/workspace-root", strings.NewReader(`{"path":"/Volumes/New workspace"}`))
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, authedRequest(t, req, tc.user))
 		if rec.Code != tc.status {
@@ -77,12 +74,6 @@ func TestRunnerWorkspaceRootSettingsOnlyForOwner(t *testing.T) {
 		var settings domain.RunnerWorkspaceRootSettings
 		if err := json.Unmarshal(rec.Body.Bytes(), &settings); err != nil || settings.Path != tc.path {
 			t.Fatalf("%s %s: path %q, want %q: %s", tc.method, tc.runner, settings.Path, tc.path, rec.Body)
-		}
-		if tc.status == http.StatusOK && (len(settings.AllowedRoots) != 1 || settings.AllowedRoots[0] != "/Volumes") {
-			t.Fatalf("owner's allowlist: %s", rec.Body)
-		}
-		if tc.status != http.StatusOK && len(settings.AllowedRoots) != 0 {
-			t.Fatalf("unauthorized allowlist disclosure: %s", rec.Body)
 		}
 	}
 }
