@@ -100,7 +100,7 @@ async function refreshRunners(silent){
     state.minRunnerVersion=def?.minRunnerVersion||'';
     state.minPrivilegedSandboxRunnerVersion=def?.minPrivilegedSandboxRunnerVersion||'';
     renderRunnersView();
-  }catch(e){if(!silent)toast(e.message)}
+  }catch(e){if(!silent)toast(e.message,'info',2600,{apiError:true})}
 }
 // 接入命令携带一次性绑定码（10 分钟有效）：复制即用，无需先创建访问密钥。
 async function ensureRunnerBindCode(silent){
@@ -109,7 +109,7 @@ async function ensureRunnerBindCode(silent){
   try{
     const out=await api('/api/runners/bind-codes',{method:'POST',silent:true,body:'{}'});
     if(out?.code){state.runnerBindCode=out;renderRunnersView()}
-  }catch(e){if(!silent)toast(e.message)}
+  }catch(e){if(!silent)toast(e.message,'info',2600,{apiError:true})}
 }
 function runnerConcurrencyLabel(runner){
   const limit=Number(runner?.runLimit)||0;
@@ -143,7 +143,7 @@ async function saveRunnerRunLimit(runnerId,raw,platform=false){
     }
     toast(value>0?lfT(`已设置：最多同时运行 ${value} 条`,`Saved: up to ${value} concurrent ${value===1?'run':'runs'}`,`Đã thiết lập: tối đa ${value} lượt chạy đồng thời`):lfT('已设为不限','Set to unlimited','Đã bỏ giới hạn số lượt chạy đồng thời'),'ok');renderRunnersView();
     void refreshRunners(true);
-  }catch(err){toast(err.message);refreshRunners(true)}
+  }catch(err){toast(err.message,'info',2600,{apiError:true});refreshRunners(true)}
 }
 function runnerPrivilegedSandboxHTML(runner,canEdit,platform=false){
   const allowed=runner.allowPrivilegedSandbox;
@@ -174,7 +174,7 @@ async function saveRunnerPrivilegedSandbox(target,allowed){
     toast(lfT('特权 Docker 沙箱设置已保存','Privileged Docker sandbox setting saved', "Đã lưu cài đặt sandbox Docker đặc quyền"),'ok');
     await refreshRunners(true);
   }catch(err){
-    toast(err.message,'err');
+    toast(err.message,'err',2600,{apiError:true});
   }finally{
     runnerPrivilegedSandboxPending.delete(target);
     renderRunnersView();
@@ -287,17 +287,65 @@ function runnerLastSeen(value){
   if(seconds<3600)return lfT(`${Math.floor(seconds/60)} 分钟前`,`${Math.floor(seconds/60)} min ago`,`${Math.floor(seconds/60)} phút trước`);
   return new Date(value).toLocaleString();
 }
-function runnerCopyCommand(btn,text,message){
+function runnerFallbackCopyText(text,trigger){
+  if(typeof document.execCommand!=='function')return false;
+  const field=document.createElement('textarea');
+  field.value=text;
+  field.readOnly=true;
+  field.tabIndex=-1;
+  field.setAttribute('aria-hidden','true');
+  field.style.cssText='position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;opacity:0;pointer-events:none;font-size:16px';
+  const previousFocus=document.activeElement;
+  const container=trigger?.closest?.('dialog[open]')||trigger?.parentNode||document.body;
+  container.appendChild(field);
+  try{
+    field.focus({preventScroll:true});
+    field.select();
+    field.setSelectionRange?.(0,field.value.length);
+    return !!document.execCommand('copy');
+  }catch{
+    return false;
+  }finally{
+    field.remove();
+    const restore=trigger?.isConnected?trigger:previousFocus;
+    restore?.focus?.({preventScroll:true});
+  }
+}
+function runnerSelectCommand(el){
+  if(!el||!window.getSelection||!document.createRange)return;
+  try{
+    const range=document.createRange();
+    range.selectNodeContents(el);
+    const selection=window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }catch{}
+}
+function runnerCopyCommand(btn,text,message,sourceEl){
   const done=()=>{
     toast(message,'ok');
-    if(!btn.dataset.label)btn.dataset.label=btn.textContent;
+    if(!btn.classList.contains('copied'))btn.dataset.label=btn.textContent;
     btn.textContent=lfT('已复制','Copied');btn.classList.add('copied');
     clearTimeout(btn._copiedTimer);
-    btn._copiedTimer=setTimeout(()=>{btn.textContent=btn.dataset.label;btn.classList.remove('copied')},1400);
+    btn._copiedTimer=setTimeout(()=>{
+      if(btn.dataset.label!==undefined){btn.textContent=btn.dataset.label;delete btn.dataset.label}
+      btn.classList.remove('copied');
+    },1400);
   };
-  const failed=()=>toast(lfT('复制失败，请手动选择复制','Copy failed; select the text and copy it manually'));
-  if(!navigator.clipboard){failed();return}
-  navigator.clipboard.writeText(text).then(done).catch(failed);
+  const failed=()=>{
+    runnerSelectCommand(sourceEl);
+    toast(lfT('复制失败，请手动选择复制','Copy failed; select the text and copy it manually'));
+  };
+  const fallback=()=>{
+    if(runnerFallbackCopyText(text,btn)){done();return}
+    failed();
+  };
+  if(!text){failed();return}
+  if(window.isSecureContext&&navigator.clipboard?.writeText){
+    navigator.clipboard.writeText(text).then(done).catch(fallback);
+    return;
+  }
+  fallback();
 }
 function runnerWorkspacePathValid(path){
   return path.startsWith('/')&&!/[\x00-\x1f\x7f-\x9f]/.test(path);
@@ -357,15 +405,17 @@ function renderRunnersView(){
     syncWorkspaceArg();
   }
   if(copyBtn)copyBtn.onclick=()=>{
-    const text=$('#bindCliCommand')?.textContent||'';
-    runnerCopyCommand(copyBtn,text,lfT('已复制，10 分钟内有效','Copied; valid for 10 minutes'));
+    const pre=$('#bindCliCommand');
+    const text=(pre?.textContent||'').trim();
+    runnerCopyCommand(copyBtn,text,lfT('已复制，10 分钟内有效','Copied; valid for 10 minutes'),pre);
   };
   const uninstallInstallURL=$('#uninstallInstallURL');
   if(uninstallInstallURL)uninstallInstallURL.textContent=installerURL;
   const copyUnBtn=$('#copyUninstallCommand');
   if(copyUnBtn)copyUnBtn.onclick=()=>{
-    const text=$('#uninstallCliCommand')?.textContent||'';
-    runnerCopyCommand(copyUnBtn,text,lfT('已复制卸载命令','Uninstall command copied'));
+    const pre=$('#uninstallCliCommand');
+    const text=(pre?.textContent||'').trim();
+    runnerCopyCommand(copyUnBtn,text,lfT('已复制卸载命令','Uninstall command copied'),pre);
   };
   const project=currentProject();
   const projectId=project?.id||'';
@@ -615,7 +665,7 @@ async function editRunnerSharing(runner){
     await api(`/api/runners/${encodeURIComponent(runner.id)}/shared-projects`,{method:'PUT',body:JSON.stringify({projectIds})});
     toast(lfT('已更新共享项目','Shared projects updated', "Đã cập nhật dự án chia sẻ"),'ok');
     await refreshRunners(true);
-  }catch(err){toast(err.message,'err')}
+  }catch(err){toast(err.message,'err',2600,{apiError:true})}
 }
 async function removeRunner(runnerId){
   const runner=(state.runners||[]).find(r=>r.id===runnerId);
@@ -623,7 +673,7 @@ async function removeRunner(runnerId){
   try{
     await api(`/api/runners/${encodeURIComponent(runnerId)}`,{method:'DELETE'});
     toast('已移除','ok');refreshRunners(true);
-  }catch(err){toast(err.message)}
+  }catch(err){toast(err.message,'info',2600,{apiError:true})}
 }
 // Mirrors domain.Runner.DefaultSelectionBlocker so the page and
 // PUT /api/runners/default refuse the same machines with the same reason.
@@ -649,7 +699,7 @@ async function setDefaultRunner(runnerId,projectId='',mode=''){
     const query=projectId?`?projectId=${encodeURIComponent(projectId)}`:'';
     const out=await api('/api/runners/default'+query,{method:'PUT',body:JSON.stringify(mode?{mode}:{runnerId,mode})});
     toast(out?.message||'已更新','ok');await refreshRunners(true);
-  }catch(err){toast(err.message)}
+  }catch(err){toast(err.message,'info',2600,{apiError:true})}
   finally{runnerPreferenceSaving=false}
 }
 function toggleRunnerRuntime(runnerId,provider,enabled){
@@ -659,7 +709,7 @@ async function runnerRuntimeRequest(runnerId,provider,status){
   try{
     await api('/api/runners/runtimes',{method:'PUT',body:JSON.stringify({runnerId,provider,status})});
     toast(status==='online'?lfT(`${runnerCLILabels[provider]||provider} 已启用`,`${runnerCLILabels[provider]||provider} enabled`,`${runnerCLILabels[provider]||provider} đã bật`):lfT(`${runnerCLILabels[provider]||provider} 已停用`,`${runnerCLILabels[provider]||provider} disabled`,`${runnerCLILabels[provider]||provider} đã tắt`),'ok');refreshRunners(true);
-  }catch(err){toast(err.message);refreshRunners(true)}
+  }catch(err){toast(err.message,'info',2600,{apiError:true});refreshRunners(true)}
 }
 async function setRunnerRuntimeAuth(runnerId,provider,authMode){
   const key=`${runnerId}|${provider}`;
@@ -671,7 +721,7 @@ async function setRunnerRuntimeAuth(runnerId,provider,authMode){
     toast(authMode==='personal'
       ?(ready?lfT('将使用「个人配置」中的 API Key','Will use the API Key from Personal settings'):lfT('已切换，请先到「个人配置」补充该 CLI 的 API Key','Switched; add an API Key for this CLI in Personal settings'))
       :lfT('将使用这台机器上已登录的 CLI 账号','Will use the CLI account signed in on this machine'),ready||authMode!=='personal'?'ok':undefined);
-  }catch(err){toast(err.message,'err')}
+  }catch(err){toast(err.message,'err',2600,{apiError:true})}
   finally{
     await refreshRunners(true);
     runnerAuthChanges.delete(key);

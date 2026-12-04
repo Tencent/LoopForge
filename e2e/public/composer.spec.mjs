@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {password as adminPassword, signInUnconfigured, appReady, switchProject, chat, openHome, openExecutorSetup} from './helpers.mjs';
+import {password as adminPassword, signInUnconfigured, appReady, switchProject, chat, openHome, openExecutorSetup, addExecutorLabel} from './helpers.mjs';
 
 // Credential UI must never enter a Playwright trace or screenshot artifact.
 test.use({trace:'off',screenshot:'off'});
@@ -17,7 +17,7 @@ test('a user without model credentials can draft, configure credentials and retu
     let input=await openHome(page);
     await input.fill(draft);
     const chooser=await openExecutorSetup(page);
-    if(chooser)await page.getByRole('listbox',{name:'新增执行器',exact:true}).getByRole('option',{name:'ZCode',exact:true}).click();
+    if(chooser)await page.getByRole('listbox',{name:addExecutorLabel}).getByRole('option',{name:'ZCode',exact:true}).click();
     const wizard=page.locator('#credentialWizard');
     const pane=wizard.locator('.credential-pane:not(.is-leaving)');
     const next=wizard.locator('[data-wizard-next]');

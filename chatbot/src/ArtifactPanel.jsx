@@ -545,7 +545,7 @@ export default function ArtifactPanel({
               <button type="button" className="artifact-preview-back"
                 onClick={() => prepareWorkflowDraft({ attachment: selected })}>
                 <HarnessIcon name="workflow" size={13} />
-                <span>存为流程草稿</span>
+                <span>{chatT("存为流程草稿", "Lưu thành bản nháp quy trình", "Save as workflow draft")}</span>
               </button>
             ) : null}
             {nodeId ? <span className="artifact-node-title" data-i18n-skip="">{nodeDefinition?.name || nodeId}</span> : null}

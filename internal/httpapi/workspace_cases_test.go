@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/gitwork"
 
 	"github.com/gin-gonic/gin"
 )
@@ -37,6 +38,38 @@ func cvBWrite(t *testing.T, path string, body []byte) {
 	}
 	if err := os.WriteFile(path, body, 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestConversationCloneChangesAndDiffUseWorkspaceGit(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "ledger")
+	file := filepath.Join(dir, "README.md")
+	cvBWrite(t, file, []byte("old\n"))
+	cvBGit(t, dir, "init")
+	cvBGit(t, dir, "add", "README.md")
+	cvBGit(t, dir, "-c", "user.name=qa", "-c", "user.email=qa@example.test", "commit", "-m", "handoff")
+	cvBWrite(t, file, []byte("old\nnew receipt\n"))
+	run := domain.Run{Repositories: gitwork.UnboundWorkspaceRepositories(root)}
+	calls := 0
+	ctx := gitwork.WithWorkspaceExecutor(context.Background(), func(ctx context.Context, checkout string, cmd gitwork.WorkspaceCommand) (string, error) {
+		if checkout != dir || !cmd.StdoutOnly {
+			t.Fatalf("unexpected Git request at %q: %+v", checkout, cmd)
+		}
+		calls++
+		return gitwork.RunWorkspaceCommand(context.Background(), checkout, cmd)
+	})
+	changes, warning := collectWorkspaceChanges(ctx, root, run)
+	if warning != "" || len(changes) != 1 || changes[0].Path != "ledger/README.md" {
+		t.Fatalf("changes = %+v, warning = %q", changes, warning)
+	}
+	diff, _, err := readWorkspaceDiff(ctx, root, run, changes[0].Path)
+	if err != nil || !strings.Contains(diff, "+new receipt") {
+		t.Fatalf("diff = %q, err = %v", diff, err)
+	}
+	base, _, err := readWorkspaceBaseFile(ctx, root, run, changes[0].Path)
+	if err != nil || base != "old\n" || calls < 3 {
+		t.Fatalf("base = %q, err = %v, calls = %d", base, err, calls)
 	}
 }
 
@@ -184,7 +217,7 @@ func TestWorkspaceMoreRemoteProxyMatrix(t *testing.T) {
 	if err := f.s.PutRun(run); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.s.PutRunner(domain.Runner{ID: "cvb-runner", Status: domain.RunnerStatusOnline}); err != nil {
+	if err := f.s.PutRunner(domain.Runner{ID: "cvb-runner", Status: domain.RunnerStatusOnline, RunnerVersion: "0.13.5"}); err != nil {
 		t.Fatal(err)
 	}
 	hub := newRunnerControlHub()
@@ -196,6 +229,9 @@ func TestWorkspaceMoreRemoteProxyMatrix(t *testing.T) {
 		defer close(done)
 		for message := range conn.send {
 			request := message.WorkspaceRequest
+			if request.ReadsGit() {
+				t.Errorf("old Runner proxy forwarded Git read: %+v", request)
+			}
 			switch request.Query {
 			case "shared-child":
 				if request.RunID != "shared-runner-owner" || request.WorkspaceLayout != domain.RunnerWorkspaceLayoutShared {
@@ -240,6 +276,15 @@ func TestWorkspaceMoreRemoteProxyMatrix(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Errorf("%s = %d: %s", fullPath, rec.Code, rec.Body.String())
 		}
+		if fullPath == paths[0] {
+			var info struct {
+				Available, GitUnavailable bool
+				Warning                   string
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &info); err != nil || !info.Available || !info.GitUnavailable || info.Warning == "" {
+				t.Errorf("legacy files-only overview = %s: %v", rec.Body.String(), err)
+			}
+		}
 	}
 	for _, tc := range []struct {
 		path  string
@@ -264,6 +309,7 @@ func TestWorkspaceMoreRemoteProxyMatrix(t *testing.T) {
 	owner := run
 	owner.ID = "shared-runner-owner"
 	owner.ExecutionContext.RunnerWorkspaceLayout = domain.RunnerWorkspaceLayoutShared
+	owner.WorkflowSnapshot.SandboxSnapshot = domain.RunnerSandbox(domain.SandboxProfile{Driver: domain.SandboxDriverNative})
 	if err := f.s.PutRun(owner); err != nil {
 		t.Fatal(err)
 	}
@@ -282,8 +328,19 @@ func TestWorkspaceMoreRemoteProxyMatrix(t *testing.T) {
 	childPath := "/api/runs/" + child.ID + "/workspace?q=shared-child"
 	sharedResponse := httptest.NewRecorder()
 	sharedRouter.ServeHTTP(sharedResponse, httptest.NewRequest(http.MethodGet, childPath, nil))
-	if sharedResponse.Code != http.StatusOK || !strings.Contains(sharedResponse.Body.String(), "\"available\":true") {
-		t.Fatalf("completed child should reach the owner's runner: %d %s", sharedResponse.Code, sharedResponse.Body)
+	if sharedResponse.Code != http.StatusOK || !strings.Contains(sharedResponse.Body.String(), "\"available\":true") || !strings.Contains(sharedResponse.Body.String(), "\"gitUnavailable\":true") {
+		t.Fatalf("old shared Runner child should reach owner's files-only overview: %d %s", sharedResponse.Code, sharedResponse.Body)
+	}
+	sharedRouter.GET(paths[3], h.runWorkspace)
+	history := httptest.NewRecorder()
+	sharedRouter.ServeHTTP(history, httptest.NewRequest(http.MethodGet, "/api/runs/"+child.ID+"/workspace/log?repository=one", nil))
+	if history.Code != http.StatusOK || !strings.Contains(history.Body.String(), "\"gitUnavailable\":true") || !strings.Contains(history.Body.String(), "Runner 0.13.6") {
+		t.Fatalf("old shared Runner must not provide Git history: %d %s", history.Code, history.Body)
+	}
+	// The reclamation/restore availability probe is also a read-only files
+	// operation; an old daemon might still have an uncleaned checkout.
+	if status, reason := h.probeRunnerWorkspace(context.Background(), owner, "cvb-runner"); status != 0 {
+		t.Fatalf("safe cleanup probe: %d %s", status, reason)
 	}
 
 	unavailable := &runsHandlers{deps: h.deps, runnerControls: newRunnerControlHub()}
@@ -337,7 +394,7 @@ func TestNativeSharedRunnerWorkspaceLocationUsesMachineOwner(t *testing.T) {
 	const machineName = "Build Mac"
 	const hostPath = "/Volumes/LoopForge Data/runs/location-parent/workspace"
 	if err := f.s.PutRunner(domain.Runner{
-		ID: runnerID, Name: machineName, OwnerUserID: f.user.ID, Status: domain.RunnerStatusOnline,
+		ID: runnerID, Name: machineName, OwnerUserID: f.user.ID, Status: domain.RunnerStatusOnline, RunnerVersion: "0.13.6",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -347,13 +404,14 @@ func TestNativeSharedRunnerWorkspaceLocationUsesMachineOwner(t *testing.T) {
 			ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: runnerID, RunnerWorkspaceLayout: domain.RunnerWorkspaceLayoutShared,
 		},
 		WorkflowSnapshot: domain.WorkflowDefinition{
-			SandboxSnapshot: domain.RunnerSandbox(domain.SandboxProfile{Driver: domain.SandboxDriverNative}),
+			SandboxSnapshot: domain.RunnerSandbox(domain.SandboxProfile{ID: "owner-native", Driver: domain.SandboxDriverNative}),
 		},
 	}
 	child := parent
 	child.ID = "location-child"
 	child.ExecutionContext.ExecutionRunnerID = "different-runner"
 	child.ExecutionContext.WorkspaceRunID = parent.ID
+	child.WorkflowSnapshot.SandboxSnapshot = domain.RunnerSandbox(domain.SandboxProfile{ID: "child-native", Driver: domain.SandboxDriverNative}) // Git uses the owner's frozen sandbox.
 	if err := f.s.PutRun(parent); err != nil {
 		t.Fatal(err)
 	}
@@ -401,13 +459,33 @@ func TestNativeSharedRunnerWorkspaceLocationUsesMachineOwner(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := <-requests
-			if got.RunID != parent.ID || got.IncludeHostPath != (tc.wantPath != "") {
-				t.Fatalf("unexpected workspace request: %+v", got)
+			if got.RunID != parent.ID || got.IncludeHostPath != (tc.wantPath != "") || !got.ReadsGit() || got.Sandbox == nil || got.Sandbox.Profile.ID != "owner-native" || got.Sandbox.Profile.Driver != domain.SandboxDriverNative {
+				t.Fatalf("unexpected workspace request: %+v; effective=%+v", got, got.Sandbox)
 			}
 			if info.Location.MachineName != machineName || info.Location.HostPath != tc.wantPath {
 				t.Fatalf("unexpected workspace location: %+v", info.Location)
 			}
 		})
+	}
+	// A historical owner with no frozen snapshot must never inherit the
+	// child's snapshot or silently switch to today's default Docker profile.
+	parent.WorkflowSnapshot.SandboxSnapshot = nil
+	if err := f.s.PutRun(parent); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/api/runs/"+child.ID+"/workspace", nil)
+	router.ServeHTTP(rec, authedRequest(t, request, f.user))
+	var unavailable struct {
+		Available, GitUnavailable bool
+		Warning                   string
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &unavailable); err != nil || rec.Code != http.StatusOK ||
+		!unavailable.Available || !unavailable.GitUnavailable || unavailable.Warning == "" {
+		t.Fatalf("historical owner without frozen sandbox = %d %s: %v", rec.Code, rec.Body, err)
+	}
+	if got := <-requests; got.Operation != domain.RunnerWorkspaceOperationTree || got.ReadsGit() {
+		t.Fatalf("missing owner snapshot must only request files: %+v", got)
 	}
 }
 

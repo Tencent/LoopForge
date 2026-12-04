@@ -12,7 +12,7 @@ function segment(source,start,end){
 }
 function read(p){
   const source=readSource(p);
-  if(p==='app.js')return segment(source,'function catalogGeneric(item){','function sopSeedRoleDisplayName(');
+  if(p==='app.js')return segment(source,'function catalogGeneric(item){','function sopSeedRoleDisplayName(')+segment(source,'function agentReferenceWorkflows(){','async function refreshWorkflowAgents(');
   if(p==='app/flows.js')return segment(source,'function completeFlowConnect(target){','// Sets the single reject route');
   if(p==='app/issues.js')return segment(source,'function fillImportTAPDWorkflow(){','function fillImportTAPDRepository(){')+segment(source,'function openIssue(issue=null){','function issueFromForm(){');
   if(p==='app/approvals.js')return segment(source,'async function rejectRun(','function approvalStatusBadgeHTML(');

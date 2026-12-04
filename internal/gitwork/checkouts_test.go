@@ -10,6 +10,76 @@ import (
 	"testing"
 )
 
+func TestUnboundWorkspaceRepositoriesKeepRelativeClonePaths(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"receipts/.git", "teams/ledger/.git", ".agentflow/cache/.git", "drafts"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var paths []string
+	for _, repo := range UnboundWorkspaceRepositories(root) {
+		paths = append(paths, repo.WorkspaceDir)
+	}
+	if !slices.Equal(paths, []string{"receipts", "teams/ledger"}) {
+		t.Fatalf("discovered %v", paths)
+	}
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if roots := UnboundWorkspaceRepositories(root); len(roots) != 1 || roots[0].WorkspaceDir != "." {
+		t.Fatalf("root checkout must be explicitly discovered: %v", roots)
+	}
+}
+
+func TestUnboundWorkspaceRepositoriesIsolateRootGitMetadata(t *testing.T) {
+	for _, kind := range []string{"file", "symlink"} {
+		t.Run(kind, func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, ".git")
+			switch kind {
+			case "file":
+				if err := os.WriteFile(path, []byte("gitdir: ../outside\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			case "symlink":
+				if err := os.Symlink(filepath.Join(t.TempDir(), "missing"), path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if roots := UnboundWorkspaceRepositories(root); len(roots) != 1 || roots[0].WorkspaceDir != "." {
+				t.Fatalf("root Git metadata must never use host fallback: %v", roots)
+			}
+		})
+	}
+}
+
+// Simulate a checkout created between discovery and the first Git command.
+func TestRequireWorkspaceExecutorPreventsLateCheckoutHostFallback(t *testing.T) {
+	root := t.TempDir()
+	ctx := RequireWorkspaceExecutor(context.Background())
+	if got := UnboundWorkspaceRepositories(root); len(got) != 0 {
+		t.Fatalf("unexpected repositories: %v", got)
+	}
+	if out, err := exec.Command("git", "-C", root, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+	if _, err := ReadWorkspaceGit(ctx, root, "status", "--porcelain"); err == nil {
+		t.Fatal("guarded workspace unexpectedly ran host Git")
+	}
+	called := false
+	ctx = WithWorkspaceExecutor(ctx, func(_ context.Context, dir string, spec WorkspaceCommand) (string, error) {
+		called = true
+		if dir != root || !spec.StdoutOnly || !slices.Equal(spec.Args, []string{"--no-optional-locks", "status", "--porcelain"}) {
+			t.Fatalf("unexpected sandbox command: %q %+v", dir, spec)
+		}
+		return " M README.md", nil
+	})
+	if out, err := ReadWorkspaceGit(ctx, root, "status", "--porcelain"); err != nil || string(out) != " M README.md" || !called {
+		t.Fatalf("sandbox command result: %q, %v, called=%v", out, err, called)
+	}
+}
+
 func TestCheckoutsFindsClonesBelowTheWorkspace(t *testing.T) {
 	root := t.TempDir()
 	git := func(dir string, args ...string) string {

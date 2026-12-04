@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 const source=fs.readFileSync(new URL('../../web/app/agents.js',import.meta.url),'utf8');
+const appSource=fs.readFileSync(new URL('../../web/app.js',import.meta.url),'utf8');
+const ownerHelpers=appSource.slice(appSource.indexOf('function agentReferenceWorkflows(){'),appSource.indexOf('async function refreshWorkflowAgents('));
 const fragment=source.slice(0,source.indexOf('function renderAgentsLegacy(){'))+source.slice(source.indexOf('function agentRowTag('),source.indexOf('function openAgentRowMenu('));
 function fixture(locale){
  const context=vm.createContext({window:{lfLang:()=>locale},state:{data:{projects:[{id:'p',name:'项目测试'}]},agentUsage:new Map([['used',2]])},catalogOwned:()=>false,escapeHTML:x=>x});
- vm.runInContext(fragment,context);return context;
+ vm.runInContext(fragment,context);vm.runInContext(ownerHelpers,context);return context;
 }
 test('Agent catalogue localization preserves user role/project names and counter values',()=>{
  const vi=fixture('vi');

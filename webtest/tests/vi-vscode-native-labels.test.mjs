@@ -82,3 +82,47 @@ test("VS Code chrome follows the active language, including Vietnamese", () => {
     assert.equal(context.result.copy, copy);
   }
 });
+
+test("VS Code passes the active locale to the workspace extension", () => {
+  const begin=source.indexOf("query: (() => {",source.indexOf("function createWorkbench("));
+  const end=source.indexOf("})()",begin)+4;
+  assert.ok(begin>=0&&end>begin);
+  const script=source.slice(begin+"query: ".length,end);
+  for (const [language,expected] of [["vi","vi"],["en","en"],["zh","zh-CN"]]) {
+    const query=vm.runInNewContext(script,{URLSearchParams,language,english:language==="en",workspaceReadOnly:true,repositories:[],workspaceChanges:[]});
+    assert.equal(new URLSearchParams(query).get("lang"),expected);
+  }
+});
+
+test("workspace extension localizes exact Git warnings in filesystem errors and status bar", async () => {
+  const extension=readFileSync(new URL("../../web/extensions/agentflow-workspace/extension.js",import.meta.url),"utf8");
+  const cases = [
+    ["当前无法读取 Git 变更和历史，工作区文件仍可浏览。","Hiện không thể đọc các thay đổi và lịch sử Git, nhưng vẫn có thể duyệt tệp workspace.","Git changes and history cannot be read right now, but workspace files remain browsable."],
+    ["legacy runner workspace Git is unavailable; start a shared-workspace run on an updated Runner","Không thể đọc Git trong workspace của Runner cũ; hãy bắt đầu lượt chạy dùng workspace chung trên Runner đã cập nhật.","legacy runner workspace Git is unavailable; start a shared-workspace run on an updated Runner"],
+    ["workspace Git reads require Runner 0.13.6 or later; upgrade the execution machine","Đọc Git trong workspace yêu cầu Runner 0.13.6 trở lên; hãy nâng cấp máy thực thi.","workspace Git reads require Runner 0.13.6 or later; upgrade the execution machine"],
+  ];
+  for (const lang of ["vi","en","zh-CN"]) {
+    const status=[];
+    let response;
+    const vscode={
+      workspace:{workspaceFolders:[{uri:{query:"lang="+lang}}]},
+      FileSystemError:{Unavailable:message=>new Error(message), FileNotFound:()=>new Error("not found")},
+      window:{setStatusBarMessage:message=>status.push(message)}
+    };
+    const context=vm.createContext({require:()=>vscode,exports:{},URLSearchParams,result:null,self:{location:{origin:"http://example.test"}},fetch:async()=>response});
+    vm.runInContext(extension+"\nresult={fetchJSON,refreshWorkspace,workspaceText};",context);
+    const {fetchJSON,refreshWorkspace,workspaceText}=context.result;
+    for (const [raw,vi,en] of cases) {
+      const translated=lang==="vi"?vi:lang==="en"?en:raw;
+      response={ok:false,status:503,json:async()=>({error:raw})};
+      await assert.rejects(fetchJSON("/api/runs/r/workspace/blob"),{message:translated});
+      response={ok:true,status:200,json:async()=>({available:true,gitUnavailable:true,warning:raw,changes:[]})};
+      await refreshWorkspace("r",{invalidate(){}},null,[],{fire(){}},{force:true});
+      assert.equal(status.at(-1),translated);
+      const foreign="git stderr: "+raw;
+      response={ok:false,status:503,json:async()=>({error:foreign})};
+      await assert.rejects(fetchJSON("/api/runs/r/workspace/blob"),{message:foreign});
+    }
+    assert.equal(workspaceText("原文","Source"),lang==="en"?"Source":"原文","legacy unspecified VI fallback unchanged");
+  }
+});

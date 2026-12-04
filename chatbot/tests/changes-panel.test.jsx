@@ -103,6 +103,13 @@ test("prepares a workflow draft from the selected workspace text preview", async
   expect(screen.queryByRole("button", { name: "存为流程草稿" })).toBeNull();
 });
 
+test("an unavailable Git view never reports a clean working tree", () => {
+  const warning = "当前无法读取 Git 变更和历史，工作区文件仍可浏览。";
+  render(<ChangesPanel changes={readyChanges({ files: [], gitUnavailable: true, warning })} />);
+  expect(screen.getByRole("alert")).toHaveTextContent(warning);
+  expect(screen.queryByText("工作区没有未提交改动。")).toBeNull();
+});
+
 test("shows the empty state and the workspace reason", () => {
   const { rerender } = render(
     <ChangesPanel changes={readyChanges({ files: [], additions: 0, deletions: 0 })} />,
@@ -193,4 +200,23 @@ test("a reclaimed workspace still points at the work branch on the code host", (
     "href",
     "https://github.com/example/agent-flow/compare/main...feature/fix-1",
   );
+});
+
+test("Git unavailable warnings localize in the Changes panel without rewriting foreign diagnostics", () => {
+  const cases = [
+    ["当前无法读取 Git 变更和历史，工作区文件仍可浏览。","Hiện không thể đọc các thay đổi và lịch sử Git, nhưng vẫn có thể duyệt tệp workspace.","Git changes and history cannot be read right now, but workspace files remain browsable."],
+    ["legacy runner workspace Git is unavailable; start a shared-workspace run on an updated Runner","Không thể đọc Git trong workspace của Runner cũ; hãy bắt đầu lượt chạy dùng workspace chung trên Runner đã cập nhật.","legacy runner workspace Git is unavailable; start a shared-workspace run on an updated Runner"],
+    ["workspace Git reads require Runner 0.13.6 or later; upgrade the execution machine","Đọc Git trong workspace yêu cầu Runner 0.13.6 trở lên; hãy nâng cấp máy thực thi.","workspace Git reads require Runner 0.13.6 or later; upgrade the execution machine"],
+  ];
+  for (const lang of ["vi","en","zh"]) {
+    localStorage.setItem("loopforge.lang",lang);
+    for (const [raw,vi,en] of cases) {
+      const view=render(<ChangesPanel changes={readyChanges({files:[],gitUnavailable:true,warning:raw})} />);
+      expect(screen.getByRole("alert").textContent).toBe(lang==="vi"?vi:lang==="en"?en:raw);
+      const diagnostic="git stderr: "+raw;
+      view.rerender(<ChangesPanel changes={readyChanges({files:[],gitUnavailable:true,warning:diagnostic})} />);
+      expect(screen.getByRole("alert").textContent).toBe(diagnostic);
+      view.unmount();
+    }
+  }
 });

@@ -14,7 +14,9 @@ test('chat locale tracks platform language preference', ()=>{
     stored='zh';
     assert.equal(chatLocale(),'zh');
     stored='unknown';
-    assert.equal(chatLocale(),'zh');
+    assert.equal(chatLocale(),'vi');
+    stored=undefined;
+    assert.equal(chatLocale(),'vi');
   } finally {
     if (original===undefined) delete globalThis.localStorage;
     else globalThis.localStorage=original;

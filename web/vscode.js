@@ -468,7 +468,7 @@
         query: (() => {
           const params = new URLSearchParams();
           params.set('writable',workspaceReadOnly?'0':'1');
-          params.set('lang',english?'en':'zh-CN');
+          params.set('lang',language==='vi'?'vi':english?'en':'zh-CN');
           if (repositories.length) params.set('repos', JSON.stringify(repositories));
           if (workspaceChanges.length) params.set('changes', JSON.stringify(workspaceChanges));
           const encoded = params.toString();

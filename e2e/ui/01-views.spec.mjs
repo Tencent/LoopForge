@@ -3,6 +3,10 @@
 // and once in the e2e project.
 import { test, expect, watchErrors } from './fixtures.mjs';
 
+// These legacy navigation assertions intentionally check Chinese copy.
+// Fresh-visitor Vietnamese remains covered by the separate public suite.
+test.beforeEach(async ({ page }) => page.addInitScript(() => { if (location.protocol !== 'about:') localStorage.setItem('loopforge.lang', 'zh'); }));
+
 // Keep in sync with viewTitles() in web/app.js; a renamed or dropped view is
 // a visible product change the suite should notice.
 const TITLES = {
@@ -16,6 +20,12 @@ const CONDITIONAL = ['platform'];
 const ASSET_VIEWS = ['rules', 'skills', 'sandboxes'];
 const RETIRED = ['metrics', 'businessDomains', 'businessDomainManagement'];
 const projects = [process.env.AGENTFLOW_E2E_VIEW_PROJECT || 'welcome', null];
+
+test('legacy UI acceptance explicitly selects Chinese without changing the Vietnamese-first product default', async ({ page }) => {
+  await page.goto('/#/collaboration');
+  await expect(page.locator('html')).toHaveAttribute('data-lang', 'zh');
+  await expect(page.locator('#pageTitle')).toHaveText(TITLES.collaboration);
+});
 
 test('legacy routes land on their replacements', async ({ page }) => {
   const errors = watchErrors(page);

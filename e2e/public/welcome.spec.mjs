@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {signInUnconfigured, appReady, switchProject, chat, openHome, openExecutorSetup, fitsFrame} from './helpers.mjs';
+import {signInUnconfigured, appReady, switchProject, chat, openHome, openExecutorSetup, fitsFrame, addExecutorLabel} from './helpers.mjs';
 
 // Default journeys use an account with no model key, joined to the welcome
 // project. New self-registered accounts join it automatically. The real-model
@@ -71,16 +71,17 @@ test('home starters prepare a question or open quick access without calling a mo
     await starter.click();
     await expect(project).toHaveAttribute('aria-expanded','true');
     await expect(input).toHaveValue('');
-    await frame.getByRole('listbox',{name:'项目'}).getByRole('option',{name:/LoopForge 体验项目/}).click();
+    await frame.getByRole('listbox',{name:/^(?:项目|Dự án|Project)$/})
+      .getByRole('option',{name:/^(?:LoopForge 体验项目|Dự án demo LoopForge)(?:\s|$)/}).click();
     await expect(project).not.toHaveClass(/is-unset/);
   }
   await starter.click();
-  await expect(input).toHaveValue(/LOOP|交付流程/);
+  await expect(input).toHaveValue(/^(?:结合当前项目|Dựa trên dự án hiện tại)/);
   await expect(input).toBeFocused();
   await expect(frame.locator('.home-starter-guidance')).toHaveCount(0);
   await input.fill('');
-  await frame.locator('.home-starter').filter({hasText:'快速接入'}).click();
-  const wizard=frame.getByRole('dialog',{name:'快速接入'});
+  await frame.locator('[data-starter="quick-access"]').click();
+  const wizard=frame.getByRole('dialog',{name:/^(?:快速接入|Kết nối nhanh)$/});
   await expect(wizard).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(wizard).toBeHidden();
@@ -98,7 +99,7 @@ test('sending without a model key is refused before any request, with a way to c
   const send=frame.locator('.send-button');
   const notice=frame.locator('.credential-notice');
   await expect(notice).toBeVisible();
-  const chooser=await notice.getByRole('button',{name:'新增执行器',exact:true}).isVisible();
+  const chooser=await notice.getByRole('button',{name:addExecutorLabel}).isVisible();
   if(chooser)await expect(send).toBeDisabled();
   else await send.click();
   await expect(input).toHaveValue(text);
@@ -130,7 +131,7 @@ test('the home composer asks a real model with one click',async({page})=>{
     await loopStarter(frame).click();
     await input.press('End');await input.pressSequentially('只介绍，不要创建或修改任何数据。');
     await frame.locator('.send-button').click();
-    await expect(frame.locator('.message.user').last()).toContainText(/LOOP|交付流程/);
+    await expect(frame.locator('.message.user .user-bubble').last()).toHaveText(/^(?:结合当前项目|Dựa trên dự án hiện tại)/);
     const reply=frame.locator('.message.assistant').last();
     await expect.poll(async()=>(await reply.innerText()).length,{timeout:240_000}).toBeGreaterThan(30);
     await expect.poll(sessionId).not.toBe('');

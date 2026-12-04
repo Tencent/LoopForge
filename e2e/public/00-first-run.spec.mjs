@@ -27,13 +27,15 @@ test('the first visitor creates the administrator from the browser',async({page,
   expect(await request.get('/api/auth/setup').then(r=>r.json())).toEqual({needsSetup:true,signupEnabled:true});
   await page.goto('/');
   await expect(page).toHaveURL(/login\.html/);
+  expect(await page.evaluate(() => localStorage.getItem('loopforge.lang'))).toBeNull();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'vi-VN');
   await expect(page.locator('#setupNotice')).toBeVisible();
   await expect(page.locator('#loginSwitch')).toBeHidden();
   await page.locator('[name="login"]').fill(admin);
   await page.locator('[name="password"]').fill(password());
   await page.locator('[name="confirm"]').fill(password()+'x');
   await page.locator('#loginSubmit').click();
-  await expect(page.locator('#loginError')).toHaveText('两次输入的密码不一致');
+  await expect(page.locator('#loginError')).toHaveText('Mật khẩu không khớp');
   await createAccount(page,admin,password());
   await page.screenshot({path:info.outputPath('first-run-home.png')});
   const current=await page.request.get('/api/auth/current').then(r=>r.json());

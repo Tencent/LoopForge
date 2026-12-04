@@ -37,13 +37,21 @@ function renderAgents(){
   const list=$('#agentList');if(!list)return;renderCatalogScopes();
   const query=($('#agentSearch')?.value||'').trim().toLowerCase(),agents=scopedAgents().filter(a=>!query||`${agentPublicRoleDisplayName(a)} ${a.name} ${a.id} ${a.description} ${(a.rules||[]).join(' ')} ${(a.skills||[]).join(' ')}`.toLowerCase().includes(query));
   const used=new Map();(state.data.workflows||[]).forEach(w=>(w.nodes||[]).forEach(n=>{if(n.agentId)used.set(n.agentId,(used.get(n.agentId)||0)+1)}));
+  const referenced=agentReferenceWorkflows(),colliding=agentsNeedingOwnerLabel(agents);
+  const usageLine=(a,uses)=>{
+    const owners=referenced.get(a.id)||[];
+    if(!uses||!owners.length)return '';
+    const names=owners.slice(0,2).map(w=>w.name||w.id);
+    if(owners.length>2)names.push(`+${owners.length-2}`);
+    return `<em data-i18n-skip title="${escapeHTML(owners.map(w=>w.name||w.id).join('、'))}">${escapeHTML(names.join('、'))}</em>`;
+  };
   $('#agentCatalogStats').innerHTML=`<span><b>${agents.length}</b> 个${state.agentScope==='shared'?'共享':'项目'}角色</span><span><b>${agents.reduce((n,a)=>n+(a.skills?.length||0),0)}</b> 项技能绑定</span><span><b>${agents.reduce((n,a)=>n+(a.mcpServers?.length||0),0)}</b> 个 MCP 连接</span>`;
   const sharing=state.agentScope==='shared';
   const empty=sharing?lfT('还没有共享给当前项目的角色。','No roles have been shared with this project.'):lfT('当前项目还没有角色。','This project has no roles yet.');
   const firstRole=sharing?lfT('共享后的角色会显示在这里，可以复制到当前项目。','Shared roles appear here and can be copied into this project.'):lfT('先为角色写一项职责，例如审查代码，再选择执行器和模型。保存后，在 LOOP 设计器的 Agent 节点选用它，或在项目对话中用 @ 引用。','Give the role a responsibility such as reviewing code, then select its executor and model. Once saved, assign it to an Agent node in the LOOP designer or mention it with @ in a project chat.');
   closeAgentRowMenu();
   state.agentUsage=used;
-  const rows=agents.map(a=>{const exec=(state.data.executors||[]).find(x=>x.id===a.executorId);const model=a.model||exec?.model||exec?.name||'';const uses=used.get(a.id)||0;return`<div class="agent-row" role="button" tabindex="0" data-agent-id="${escapeHTML(a.id)}" title="${escapeHTML(`${a.id} · v${a.version||1}`)}"><div class="agent-row-who"><div><b data-i18n-skip>${escapeHTML(agentPublicRoleDisplayName(a))}</b>${agentRowTag(a)}<small data-i18n-skip>${escapeHTML(a.description||window.lfT('未填写职责','No role description','Chưa mô tả trách nhiệm'))}</small></div></div><div class="agent-row-model${model?'':' none'}" data-i18n-skip>${escapeHTML(model||window.lfT('未选模型','No model','Chưa chọn mô hình'))}</div><div class="agent-row-config agent-col-config">${agentConfigSummary(a)}</div><div class="agent-row-uses agent-col-uses${uses?'':' zero'}">${uses?agentCopy(`${uses} 个节点`,`${uses} bước`):agentCopy('未使用','Chưa dùng')}</div><div class="agent-row-more"><button type="button" class="agent-more-btn" data-agent-more="${escapeHTML(a.id)}" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button></div></div>`}).join('');
+  const rows=agents.map(a=>{const exec=(state.data.executors||[]).find(x=>x.id===a.executorId);const model=a.model||exec?.model||exec?.name||'';const uses=used.get(a.id)||0;return`<div class="agent-row" role="button" tabindex="0" data-agent-id="${escapeHTML(a.id)}" title="${escapeHTML(`${a.id} · v${a.version||1}`)}"><div class="agent-row-who"><div><b data-i18n-skip>${escapeHTML(agentPublicRoleDisplayName(a))}</b>${agentRowTag(a)}${agentOwnerTag(a,colliding,referenced)}<small data-i18n-skip>${escapeHTML(a.description||window.lfT('未填写职责','No role description','Chưa mô tả trách nhiệm'))}</small></div></div><div class="agent-row-model${model?'':' none'}" data-i18n-skip>${escapeHTML(model||window.lfT('未选模型','No model','Chưa chọn mô hình'))}</div><div class="agent-row-config agent-col-config">${agentConfigSummary(a)}</div><div class="agent-row-uses agent-col-uses${uses?'':' zero'}">${uses?agentCopy(`${uses} 个节点`,`${uses} bước`)+usageLine(a,uses):agentCopy('未使用','Chưa dùng')}</div><div class="agent-row-more"><button type="button" class="agent-more-btn" data-agent-more="${escapeHTML(a.id)}" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button></div></div>`}).join('');
   const head='<div class="agent-row agent-row-head" aria-hidden="true"><div>角色</div><div>模型</div><div class="agent-col-config">配置</div><div class="agent-col-uses">引用</div><div></div></div>';
   const noMatch=query&&scopedAgents().length;
   const emptyAction=noMatch
@@ -71,6 +79,14 @@ function agentRowTag(a){
   const owner=(state.data.projects||[]).find(p=>p.id===a.projectId)?.name||a.projectId;
   return `<span class="agent-row-tag" data-i18n-skip>${!a.projectId?agentTr('平台','Platform','Nền tảng'):`${agentTr('来自','From','Từ dự án')} ${escapeHTML(owner)}`}</span>`;
 }
+// Only same-named roles need an owner label; the 引用 column already names the
+// LOOPs that use a role, so this badge is reserved for the unreferenced case.
+function agentOwnerTag(a,colliding,referenced){
+  if(!a||!colliding||!colliding.has(normalizeRoleName(a.name)))return '';
+  const owners=(referenced||agentReferenceWorkflows()).get(a.id)||[];
+  if(owners.length)return '';
+  return '<span class="agent-row-tag agent-owner-tag" data-i18n-skip>'+agentCopy('未被 LOOP 引用','Chưa được LOOP tham chiếu')+'</span>';
+}
 function agentConfigSummary(a){
   const parts=[];
   if(a?.loop?.enabled)parts.push(`<span class="loop">${agentCopy(`${a.loop.maxIterations||1} 轮 Loop`,`${a.loop.maxIterations||1} lượt lặp`)}</span>`);
@@ -79,7 +95,11 @@ function agentConfigSummary(a){
 }
 function agentDeleteBlockReason(a){
   if(a.shared)return agentCopy('共享状态的角色不能删除，请先取消共享','Không thể xóa vai trò đang chia sẻ; hãy ngừng chia sẻ trước');
-  if(state.agentUsage?.get(a.id))return agentCopy('角色仍被流程引用，请先解除引用','Vai trò đang được quy trình tham chiếu; hãy gỡ liên kết trước');
+  if(state.agentUsage?.get(a.id)){
+    const owners=(agentReferenceWorkflows().get(a.id)||[]).map(w=>w.name||w.id);
+    const suffix=owners.length?' ('+owners.slice(0,2).join('、')+(owners.length>2?agentCopy(' 等 '+owners.length+' 条 LOOP',' và '+(owners.length-2)+' LOOP khác'):'')+')':'';
+    return agentCopy('角色仍被流程引用，请先解除引用','Vai trò đang được quy trình tham chiếu; hãy gỡ liên kết trước')+suffix;
+  }
   return '';
 }
 function openAgentRowMenu(btn,a){
@@ -89,8 +109,8 @@ function openAgentRowMenu(btn,a){
   if(wasOpen)return;
   const id=escapeHTML(a.id);
   if(catalogOwned(a.projectId)){
-    const why=agentDeleteBlockReason(a);
-    menu.innerHTML=`<button type="button" role="menuitem" data-agent-act="edit">编辑</button><button type="button" role="menuitem" data-agent-act="clone">复制</button><button type="button" role="menuitem" data-agent-act="share">${a.shared?'取消共享':'共享给其他项目'}</button><hr><button type="button" role="menuitem" class="danger" data-agent-act="delete" ${why?`disabled title="${why}"`:''}>删除</button>${why?`<small>${why}</small>`:''}`;
+    const why=agentDeleteBlockReason(a),safeWhy=escapeHTML(why);
+    menu.innerHTML=`<button type="button" role="menuitem" data-agent-act="edit">编辑</button><button type="button" role="menuitem" data-agent-act="clone">复制</button><button type="button" role="menuitem" data-agent-act="share">${a.shared?'取消共享':'共享给其他项目'}</button><hr><button type="button" role="menuitem" class="danger" data-agent-act="delete" ${why?`disabled title="${safeWhy}"`:''}>删除</button>${why?`<small>${safeWhy}</small>`:''}`;
   }else{
     menu.innerHTML=`<button type="button" role="menuitem" data-agent-act="edit">查看</button><button type="button" role="menuitem" data-agent-act="clone">复制到本项目</button>`;
   }
@@ -165,14 +185,20 @@ function bindPickerFilters(root){(root||document).querySelectorAll('[data-picker
 function executorOptions(selected){
   const executors=state.data.executors||[];
   const items=executors.filter(executor=>executorConfigured(executor.id));
-  const inheritedLabel=selected||items.length?'跟随责任人默认执行器':
-    executorModelCatalogRequest?'检查配置中…':'无可用执行器';
-  const inherited=`<option value="" ${selected?'':'selected'}>${inheritedLabel}</option>`;
+  const inheritedLabel=selected||items.length
+    ?agentTr('跟随责任人默认执行器','Follow the assignee’s default executor','Dùng trình thực thi mặc định của người phụ trách')
+    :executorModelCatalogRequest
+      ?agentTr('检查配置中…','Checking configuration…','Đang kiểm tra cấu hình…')
+      :agentTr('无可用执行器','No available executor','Không có trình thực thi khả dụng');
+  const inherited=`<option value="" ${selected?'':'selected'}>${escapeHTML(inheritedLabel)}</option>`;
   const saved=executors.find(executor=>executor.id===selected);
-  const savedName=saved?saved.name||selected:`历史执行器 ${selected}`;
+  const savedName=saved?saved.name||selected:agentTr(`历史执行器 ${selected}`,`Historical executor ${selected}`,`Trình thực thi cũ ${selected}`);
+  const unavailableLabel=executorModelCatalogRequest
+    ?agentTr(`${savedName}（检查配置中）`,`${savedName} (checking configuration)`,`${savedName} (đang kiểm tra cấu hình)`)
+    :agentTr(`${savedName}（未配置）`,`${savedName} (not configured)`,`${savedName} (chưa cấu hình)`);
   const unavailable=selected&&!items.some(executor=>executor.id===selected)
-    ?`<option value="${escapeHTML(selected)}" selected disabled>${escapeHTML(savedName)}（${executorModelCatalogRequest?'检查配置中':'未配置'}）</option>`:'';
-  return inherited+unavailable+items.map(executor=>`<option value="${escapeHTML(executor.id)}" ${executor.id===selected?'selected':''}>${escapeHTML(executor.name||executor.id)}</option>`).join('');
+    ?`<option value="${escapeHTML(selected)}" selected disabled data-i18n-skip>${escapeHTML(unavailableLabel)}</option>`:'';
+  return inherited+unavailable+items.map(executor=>`<option value="${escapeHTML(executor.id)}" ${executor.id===selected?'selected':''} data-i18n-skip>${escapeHTML(executor.name||executor.id)}</option>`).join('');
 }
 function paintExecutorSelect(select,selected,readOnly=false){
   select.innerHTML=executorOptions(selected);
@@ -182,7 +208,9 @@ function paintExecutorSelect(select,selected,readOnly=false){
   const status=document.getElementById(select.getAttribute('aria-describedby'));
   if(status){
     status.hidden=loading||hasConfigured;
-    status.textContent=selected?'无可用执行器':'运行时跟随责任人默认执行器';
+    status.textContent=selected
+      ?agentTr('无可用执行器','No available executor','Không có trình thực thi khả dụng')
+      :agentTr('运行时跟随责任人默认执行器','Uses the assignee’s default executor at runtime','Dùng trình thực thi mặc định của người phụ trách khi chạy');
   }
 }
 function storedAgentExecutorId(agent){

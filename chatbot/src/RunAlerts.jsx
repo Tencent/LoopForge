@@ -233,7 +233,7 @@ function RunAlert({
       <div className="run-alert-body">
         <RunAlertReason text={item.reason} />
         {item.recovery ? <p className="muted">{item.recovery.next}</p> : null}
-        {item.technicalDetail ? <details><summary>技术诊断</summary><pre data-i18n-skip="">{item.technicalDetail}</pre></details> : null}
+        {item.technicalDetail ? <details><summary>{chatT("技术诊断", "Chẩn đoán kỹ thuật", "Technical diagnostics")}</summary><pre data-i18n-skip="">{item.technicalDetail}</pre></details> : null}
         {showFix ? (
           <div className={`run-alert-fix${fixedSince ? " is-ok" : ""}`}>
             <div className="run-alert-fix-title">

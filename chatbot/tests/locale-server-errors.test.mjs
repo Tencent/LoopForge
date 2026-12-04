@@ -14,6 +14,36 @@ function withLocale(lang, fn) {
   }
 }
 
+test("platform-owned CLI and provider failure messages localize to VI/EN without mutating raw diagnostics", () => {
+  const cases = [
+    ["执行机器未安装当前对话所选的 CLI", "Máy thực thi chưa cài đặt CLI được chọn cho cuộc trò chuyện này.", "The execution machine does not have the CLI selected for this conversation installed."],
+    ["请在执行机器上安装该 CLI 并重启 Runner，或切换到这台机器已安装的执行器，或改用其他执行机器。", "Cài đặt CLI trên máy thực thi rồi khởi động lại Runner, hoặc chọn trình thực thi đã cài đặt trên máy đó hay chuyển sang máy khác.", "Install the CLI on the execution machine and restart Runner, select an executor already installed there, or use another execution machine."],
+    ["模型服务拒绝访问（HTTP 403）", "Dịch vụ mô hình từ chối truy cập (HTTP 403).", "The model service denied access (HTTP 403)."],
+    ["模型服务拒绝访问", "Dịch vụ mô hình từ chối truy cập.", "The model service denied access."],
+    ["模型服务要求付款（HTTP 402）", "Dịch vụ mô hình yêu cầu thanh toán (HTTP 402).", "The model service requires payment (HTTP 402)."],
+    ["模型服务账户余额不足（HTTP 402）", "Tài khoản dịch vụ mô hình không đủ số dư (HTTP 402).", "The model service account has insufficient balance (HTTP 402)."],
+    ["请检查模型服务账户的余额和计费状态。", "Kiểm tra số dư tài khoản và trạng thái thanh toán của dịch vụ mô hình.", "Check the model service account balance and billing status."],
+  ];
+  for (const [raw, vi, en] of cases) {
+    withLocale("vi", () => assert.equal(chatServerErrorText(raw), vi));
+    withLocale("en", () => assert.equal(chatServerErrorText(raw), en));
+    withLocale("zh", () => assert.equal(chatServerErrorText(raw), raw));
+  }
+  for (const lang of ["vi", "en", "zh"]) {
+    withLocale(lang, () => assert.equal(
+      chatServerErrorText("provider stderr: 模型服务拒绝访问（HTTP 403）"),
+      "provider stderr: 模型服务拒绝访问（HTTP 403）",
+    ));
+  }
+});
+
+test("concurrent generation HTTP 429 is understandable in a new Vietnamese conversation", () => {
+  const raw = "已有对话正在生成，请稍后重试";
+  withLocale("vi", () => assert.equal(chatServerErrorText(raw), "Cuộc trò chuyện đang tạo phản hồi. Vui lòng thử lại sau."));
+  withLocale("en", () => assert.equal(chatServerErrorText(raw), "A conversation is already generating a response. Please try again later."));
+  withLocale("zh", () => assert.equal(chatServerErrorText(raw), raw));
+});
+
 test("Claude Code credential errors render an entire Vietnamese sentence", () => {
   withLocale("vi", () => {
     for (const source of [
@@ -143,5 +173,24 @@ test("Runner-local CLI login failures localize known providers without rewriting
   ];
   for (const lang of ["vi", "en", "zh"]) for (const raw of custom) {
     withLocale(lang, () => assert.equal(chatServerErrorText(raw), raw));
+  }
+});
+
+test("known assistant session and persistence errors localize without changing raw diagnostics", () => {
+  const cases = [
+    ["会话执行记录已更新，请重新打开后发送","Bản ghi thực thi của cuộc trò chuyện đã thay đổi. Hãy mở lại cuộc trò chuyện rồi gửi.","The conversation execution record has changed. Reopen the conversation before sending."],
+    ["共享会话已更新，请重新打开后发送","Cuộc trò chuyện được chia sẻ đã thay đổi. Hãy mở lại rồi gửi.","The shared conversation has changed. Reopen it before sending."],
+    ["此会话正在后台生成","Cuộc trò chuyện này đang tạo phản hồi ở chế độ nền.","This conversation is generating a response in the background."],
+    ["会话项目与凭据项目不一致","Dự án của cuộc trò chuyện không khớp với dự án của thông tin xác thực.","The conversation project does not match the credentials project."],
+    ["共享会话不可用，请重新打开","Cuộc trò chuyện được chia sẻ không khả dụng. Hãy mở lại.","The shared conversation is unavailable. Reopen it."],
+    ["本轮未提交回复，请再试一次","Lượt này chưa gửi phản hồi. Vui lòng thử lại.","No response was submitted for this turn. Please try again."],
+    ["保存对话失败，请重试","Không thể lưu cuộc trò chuyện. Vui lòng thử lại.","Could not save the conversation. Please try again."],
+  ];
+  for (const [raw, vi, en] of cases) {
+    for (const lang of ["vi","en","zh"]) {
+      withLocale(lang, () => assert.equal(chatServerErrorText(raw), lang === "vi" ? vi : lang === "en" ? en : raw));
+      const diagnostic = "provider stderr: " + raw + " — 原始日志";
+      withLocale(lang, () => assert.equal(chatServerErrorText(diagnostic), diagnostic));
+    }
   }
 });
