@@ -994,13 +994,13 @@ const AGENT_PROMPT_PLACEHOLDERS=[
   {t:'{{rejectTo}}',l:'打回节点',d:'失败时打回的节点，未配置时为「上游实现节点」'},
   {t:'{{repository}}',l:'仓库',d:'仓库名、工蜂项目、基线与本次工作分支'},
   {t:'{{existingMR}}',l:'已有 MR',d:'本轮是否沿用已有分支与 MR 的说明'},
-  {t:'{{pipelineUrl}}',l:'流水线',d:'仓库绑定的流水线地址'},
+  {t:'{{pipelineUrl}}',l:'流水线',en:'Pipeline',d:'仓库绑定的流水线地址'},
 ];
 function renderAgentTaskBook(a){
   const host=$('#agentTaskBookPanel');if(!host)return;
   const d=ensureAgentDraft(a);
   host.innerHTML=`<div class="as-prompt-box">
-      <div class="as-ph-bar" role="toolbar" aria-label="插入运行时变量"><span>插入</span>${AGENT_PROMPT_PLACEHOLDERS.map(x=>`<button type="button" data-insert-ph="${x.t}" data-tip="${escapeHTML(`${x.t} · ${x.d}`)}">${x.l}</button>`).join('')}</div>
+      <div class="as-ph-bar" role="toolbar" aria-label="插入运行时变量"><span>插入</span>${AGENT_PROMPT_PLACEHOLDERS.map(x=>`<button type="button" data-insert-ph="${x.t}" data-tip="${escapeHTML(`${x.t} · ${x.d}`)}">${x.en?lfT(x.l,x.en):x.l}</button>`).join('')}</div>
       <textarea data-tp="prompt" aria-label="角色 prompt" placeholder="写清它是谁、做什么、按什么顺序、哪些事不能做。&#10;&#10;例如：你是 Issue 根因分析师，只分析不修改。读 Issue 和相关源码，把根因定位到具体文件和函数，写进 fix-plan.md。先复现，再缩小范围，最后给出修复步骤。不要改业务代码，也不要跑测试。">${escapeHTML(d.prompt||'')}</textarea>
     </div>
     <p class="as-prompt-note" id="agentPromptNote"></p>`;
@@ -1203,11 +1203,11 @@ function renderAgentSummary(){
   const loopOn=f?.elements?.loopEnabled?.checked??d.loop?.enabled;
   const note=$('#agentPromptNote');
   if(note){
-    const parts=['角色名'];
-    if(arts)parts.push(`${arts} 个产物`);
-    if(gates)parts.push(`${gates} 条门禁`);
-    parts.push(loopOn?`最多 ${f?.elements?.loopMaxIterations?.value||d.loop?.maxIterations||3} 轮重试`:'重试策略');
-    note.textContent=`运行时自动附上：${parts.join('、')}`;
+    const parts=['角色名'],partsEn=['role name'],tries=f?.elements?.loopMaxIterations?.value||d.loop?.maxIterations||3;
+    if(arts){parts.push(`${arts} 个产物`);partsEn.push(`${arts} artifact${arts===1?'':'s'}`)}
+    if(gates){parts.push(`${gates} 条门禁`);partsEn.push(`${gates} gate${gates===1?'':'s'}`)}
+    parts.push(loopOn?`最多 ${tries} 轮重试`:'重试策略');partsEn.push(loopOn?`up to ${tries} retries`:'retry policy');
+    note.textContent=lfT(`运行时自动附上：${parts.join('、')}`,`Added at run time: ${partsEn.join(', ')}`);
   }
   const desc=f?.elements?.description,count=$('#agentDescCount');
   if(desc&&count)count.textContent=`${desc.value.length}/${desc.maxLength>0?desc.maxLength:160}`;

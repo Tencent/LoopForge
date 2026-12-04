@@ -28,7 +28,7 @@ function renderReqImages(){
     const label=file.name||(typeof lfT==='function'?lfT('图片','Image'):'图片');
     const name=escapeHTML(label);
     const remove=escapeHTML(typeof lfT==='function'?lfT(`移除图片 ${file.name||'图片'}`,`Remove image ${file.name||'Image'}`):`移除图片 ${file.name||'图片'}`);
-    return `<li><img src="${escapeHTML(url)}" alt="${name}"><button type="button" data-remove-req-image="${index}" aria-label="${remove}">${reqIcon('close',12)}</button></li>`;
+    return `<li><img src="${escapeHTML(url)}" alt="${name}"><button type="button" data-remove-req-image="${index}" aria-label="${remove}" data-i18n-skip-attrs="aria-label">${reqIcon('close',12)}</button></li>`;
   }).join('');
   const buttons=list.querySelectorAll('[data-remove-req-image]');
   buttons.forEach((button,index)=>button.onclick=()=>{

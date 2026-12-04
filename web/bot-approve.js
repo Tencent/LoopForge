@@ -28,6 +28,8 @@
   return '';
  }
  function operationHTML(line){
+  const whole=actionLabel(String(line));
+  if(whole)return escape(whole);
   const i=String(line).indexOf('：'),label=i<0?'':actionLabel(line.slice(0,i));
   return label?`${escape(label)}: ${asTyped(line.slice(i+1))}`:asTyped(line);
  }

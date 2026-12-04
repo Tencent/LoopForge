@@ -22,10 +22,14 @@ async function englishWindow() {
   return dom.window;
 }
 
+// Generic captions the component sets in the page language when it renders or opens
+// (setRepoDrawerCaptions, the SkillHub toolbar); a dictionary entry would rewrite names.
+const COMPONENT_CAPTIONS = '#repoDrawerBranchHead,#repoDrawerRename,#skillhubCategory,#skillhubSort';
+
 function leftover(document) {
   const left = [];
   // pre and .markdown-body are skipped by i18n.js on purpose: commands, diffs and rendered Markdown stay as written.
-  const skip = '[data-i18n-skip],script,style,noscript,pre,.markdown-body';
+  const skip = '[data-i18n-skip],script,style,noscript,pre,.markdown-body,' + COMPONENT_CAPTIONS;
   const walk = (node) => {
     if (node.nodeType === 8) return;
     if (node.nodeType === 3) {
@@ -177,6 +181,97 @@ test('every option that lists a name someone typed keeps it as typed', async () 
   assert.deepEqual(unmarked, []);
 });
 
+test('generic single words are not dictionary entries, so a name made of one stays as typed', async () => {
+  // A LOOP, runner, model or rule named like a caption must keep its name in every picker and filter.
+  const window = await englishWindow();
+  for (const word of ['分支', '分类', '排序', '改名', '整理', '条件', '站点', '流水线', '渠道', '返回', '飞书', '钉钉', '企业微信', '单聊', '角色名']) {
+    assert.equal(window.lfTranslate(word), word, word);
+  }
+  window.close();
+});
+
+test('the generic captions are translated where they render', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.evaluate('setRepoDrawerCaptions()');
+  assert.equal(app.document.getElementById('repoDrawerBranchHead').textContent, 'Branches');
+  assert.equal(app.document.getElementById('repoDrawerRename').textContent, 'Rename');
+  assert.equal(app.evaluate(`edgeConditionLabel({condition:{type:'route',values:[]}})`), 'Condition');
+  assert.equal(app.evaluate(`botChannelLabel('feishu')`), 'Feishu');
+  assert.match(await readFile(path.join(WEB_ROOT, 'app/skillhub.js'), 'utf8'), /setAttribute\('aria-label',lfT\('分类','Category'\)\)[^\n]*setAttribute\('aria-label',lfT\('排序','Sort'\)\)/);
+  const zh = await loadApp({ lang: 'zh' });
+  t.after(zh.close);
+  zh.evaluate('setRepoDrawerCaptions()');
+  assert.equal(zh.document.getElementById('repoDrawerBranchHead').textContent, '分支');
+  assert.equal(zh.evaluate(`botChannelLabel('feishu')`), '飞书');
+});
+
+test('notification Bot options take the chat type and state from the data', async (t) => {
+  const bots = `[
+    {id:'a',name:'值班 Bot',enabled:true,target:{type:'group',name:'研发值班（停用）'}},
+    {id:'b',name:'A · 群聊：B',enabled:true,target:{type:'single',name:'Alice'}},
+    {id:'c',name:'旧 Bot',enabled:false,target:null}]`;
+  const en = await loadApp({ lang: 'en' });
+  t.after(en.close);
+  assert.deepEqual(JSON.parse(en.evaluate(`JSON.stringify(${bots}.map(b=>notificationBotLabel(b,true)))`)), [
+    '值班 Bot · Group: 研发值班（停用）', 'A · 群聊：B · Direct: Alice', '旧 Bot · No chat linked (disabled)',
+  ]);
+  const zh = await loadApp({ lang: 'zh' });
+  t.after(zh.close);
+  // Chinese keeps the exact label the editor always rendered.
+  assert.deepEqual(JSON.parse(zh.evaluate(`JSON.stringify(${bots}.map(b=>notificationBotLabel(b,true)))`)), [
+    '值班 Bot · 群聊：研发值班（停用）', 'A · 群聊：B · 单聊：Alice', '旧 Bot · 未绑定聊天（停用）',
+  ]);
+});
+
+test('each image removal button announces its own file name', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.evaluate(`reqImages.push({file:{name:'分支.png'},url:'blob:a'},{file:{name:'Branch.png'},url:'blob:b'});renderReqImages()`);
+  const markup = app.document.getElementById('reqImages').innerHTML;
+  const window = await englishWindow();
+  const list = window.document.createElement('ul');
+  list.innerHTML = markup;
+  window.document.body.append(list);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual([...list.querySelectorAll('button')].map((b) => b.getAttribute('aria-label')), ['Remove image 分支.png', 'Remove image Branch.png']);
+  window.close();
+});
+
+test('a complete action label on the approval page is translated on its own', async () => {
+  const page = await approvalPage(approvalDraft({ status: 'executed', operations: ['1. 保存仓库'], results: ['已完成：保存仓库'] }), 'en');
+  const lists = page.document.querySelectorAll('ol');
+  assert.equal(lists[0].textContent, 'Save repository');
+  assert.equal(lists[1].textContent, 'Done: Save repository');
+  page.close();
+});
+
+test('every Bot setup screen reads as English for WeCom, Feishu and DingTalk', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const panes = ['botCredentialPaneHTML', 'botTenantPaneHTML', 'botDingTalkTenantPaneHTML', 'botTargetPaneHTML', 'botPushTargetPaneHTML', 'botTestPaneHTML', 'botRowHTML', 'botCredentialPreparationHTML', 'botCorpFieldHTML', 'botChannelFieldHTML', 'botWriteFieldHTML'];
+  const left = app.evaluate(`(() => {
+    const HAN = /[\u3400-\u9fff]/, out = new Set();
+    // Commands the bot has to receive as written.
+    const commands = /“(绑定账号|开启新会话)”/g;
+    for (const channel of ['wecom', 'feishu', 'dingtalk']) for (const tenantState of ['awaiting_confirmation', 'locked', 'conflict']) for (const fn of ${JSON.stringify(panes)}) {
+      botUI.sessions = [];
+      botUI.selected = {id:'b1',projectId:state.projectFilter,ownerId:'user-1',name:'Ops Bot',botId:'x',channel,enabled:true,tenantState,tenantExpected:'ding123',
+        tenantCandidate:{tenantKey:'t1',conflict:'t2',receivedAt:'2026-12-01T00:00:00Z'},tenantName:'某企业',tenantKey:'t1',
+        target:{id:'t',type:'single',name:'Alice',verifiedAt:'2026-12-01'},secretConfigured:true,health:'ready',connection:'connected'};
+      const host = document.createElement('div');
+      host.innerHTML = window[fn](botUI.selected, true) || '';
+      for (const el of [host, ...host.querySelectorAll('*')]) {
+        if (el.closest('[data-i18n-skip],[data-i18n-data],code,pre')) continue;
+        for (const n of el.childNodes) if (n.nodeType === 3 && HAN.test(window.lfTranslate(n.nodeValue).replace(commands, ''))) out.add(fn + ': ' + n.nodeValue.trim());
+        for (const a of ['placeholder', 'title', 'aria-label']) { const v = el.getAttribute(a); if (v && HAN.test(window.lfTranslate(v))) out.add(fn + ': ' + a + '=' + v); }
+      }
+    }
+    return JSON.stringify([...out]);
+  })()`);
+  assert.deepEqual(JSON.parse(left), []);
+});
+
 test('a clarification answer is sent as the model wrote it in both languages', async (t) => {
   const app = await loadApp({ dispatchReady: false });
   t.after(app.close);
@@ -212,11 +307,7 @@ test('English mode translates the copy that used to survive as mixed Chinese', a
     ['图片无法加载', 'Image failed to load'],
     ['项目 Key 不能为空', 'Project key is required'],
     ['已进入项目排队，获得名额后自动启动', 'Queued for this project. It starts when a slot is free.'],
-    ['Helper · 未绑定聊天', 'Helper · No chat linked'],
-    ['Helper · 群聊：研发群', 'Helper · Group: 研发群'],
-    ['通知 2', 'Notification 2'],
     ['＋ 需求名称', '+ Requirement name'],
-    ['代码审查 · 未绑定聊天', '代码审查 · No chat linked'],
   ];
   for (const [zh, en] of samples) assert.equal(window.lfTranslate(zh), en, zh);
   assert.equal(window.lfTranslate('走查账号'), '走查账号');
@@ -245,7 +336,7 @@ test('rendered English views leave no Chinese product copy', async (t) => {
   const left = app.evaluate(`(() => {
     const HAN = /[㐀-鿿]/;
     const translate = window.lfTranslate;
-    const skip = '[data-i18n-skip],[data-i18n-data],script,style,noscript,.monaco-editor,.xterm,.log-line,.run-log,.markdown-body,[contenteditable="true"]';
+    const skip = '[data-i18n-skip],[data-i18n-data],script,style,noscript,.monaco-editor,.xterm,.log-line,.run-log,.markdown-body,[contenteditable="true"],${COMPONENT_CAPTIONS}';
     const left = [];
     for (const el of document.querySelectorAll('body *')) {
       if (!(el instanceof Element) || el.closest(skip)) continue;
