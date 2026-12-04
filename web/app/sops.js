@@ -247,20 +247,20 @@ function workflowStepGroups(w){
   if(pending.size)groups.push([...pending.values()]);
   return groups;
 }
-function workflowStepLabel(node){
-  const name=node.name||node.id||lfT('未命名步骤','Unnamed step');
+function workflowStepLabel(node,workflow){
+  const name=(typeof sopSeedNodeDisplayName==='function'?sopSeedNodeDisplayName(node,workflow):node.name)||node.id||lfT('未命名步骤','Unnamed step');
   return node.type==='approval'?`${name} (${lfT('人工确认','human confirmation','xác nhận thủ công')})`:name;
 }
 function sopStepPreview(w){
   const steps=workflowStepGroups(w).flat();
   if(!steps.length)return '';
-  const text=steps.slice(0,3).map(workflowStepLabel).join(' · ')+(steps.length>3?` · ${lfT(`等 ${steps.length} 步`,`${steps.length} steps total`,`tổng cộng ${steps.length} bước`)}`:'');
+  const text=steps.slice(0,3).map(node=>workflowStepLabel(node,w)).join(' · ')+(steps.length>3?` · ${lfT(`等 ${steps.length} 步`,`${steps.length} steps total`,`tổng cộng ${steps.length} bước`)}`:'');
   return `<div class="sop-step-preview" data-i18n-skip title="${escapeHTML(text)}">${escapeHTML(text)}</div>`;
 }
 function workflowStepsHTML(workflow){
   const groups=workflowStepGroups(workflow);
   if(!groups.length)return `<p>${lfT('还没有步骤','No steps yet')}</p>`;
-  return `<ol class="sop-readiness-steps">${groups.map(group=>`<li data-i18n-skip>${escapeHTML(group.map(workflowStepLabel).join(lfT('、',', ')))}${group.length>1?` <small>${lfT('同一阶段','same stage')}</small>`:''}</li>`).join('')}</ol>`;
+  return `<ol class="sop-readiness-steps">${groups.map(group=>`<li data-i18n-skip>${escapeHTML(group.map(node=>workflowStepLabel(node,workflow)).join(lfT('、',', ')))}${group.length>1?` <small>${lfT('同一阶段','same stage')}</small>`:''}</li>`).join('')}</ol>`;
 }
 function workflowReadinessDetails(workflow,check){
   const target={automatic:lfT('项目自动分配','Project automatic assignment'),runner:check.machine,cloud:lfT('平台端','Platform server'),cloud_pool:lfT('平台执行机器池','Platform execution machine pool')}[check.target];
@@ -300,7 +300,7 @@ function workflowReadinessDetails(workflow,check){
   const stepDetails=(check.steps||[]).filter(step=>step.type==='agent').map(step=>{
     const executor=step.executor?.name||step.executor?.kind||lfT('责任人的默认执行器','Responsible user’s default executor');
     const status=step.executor?(step.executor.configured?configuredText:missingText):pendingText;
-    return `<li data-i18n-skip>${escapeHTML([workflowStepLabel(step),step.role,executor,status,credentialLabel(step.executor)].filter(Boolean).join(' · '))}</li>`;
+    return `<li data-i18n-skip>${escapeHTML([workflowStepLabel(step,workflow),step.role,executor,status,credentialLabel(step.executor)].filter(Boolean).join(' · '))}</li>`;
   });
   const pending=warnings.length||requirements.some(row=>row.status!=='configured')||!check.responsibleUser;
   return `${check.blocker?`<p class="sop-readiness-blocker"><b>${lfT('无法启动','Cannot start')}</b> ${escapeHTML(check.blocker)}</p>`:`<p><b>${pending?lfT('可以发起，仍有条件待核对','Can start with conditions to verify'):lfT('已通过运行前配置检查','Pre-run configuration check passed')}</b></p>`}
@@ -350,7 +350,7 @@ async function renderWorkflowStartPreflight(host,workflow,options={}){
     if(!current())return;
     const selected=options.draft?workflow:(state.data?.workflows||[]).find(w=>w.id===check.workflowId)||workflow;
     const stepList=host.querySelector('[data-preflight-steps]');
-    if(stepList)stepList.innerHTML=workflowStepsHTML(Array.isArray(check.steps)?{nodes:check.steps,edges:check.edges}:selected);
+    if(stepList)stepList.innerHTML=workflowStepsHTML(Array.isArray(check.steps)?{...selected,nodes:check.steps,edges:check.edges}:selected);
     status.innerHTML=workflowReadinessDetails(selected,check);
     status.querySelectorAll('[data-fix-requirement]').forEach(button=>button.onclick=()=>{
       const modal=button.closest('#genericTemplateModal,#runModal');
@@ -370,7 +370,7 @@ async function renderWorkflowStartPreflight(host,workflow,options={}){
 function sopRunCardBody(w,m,counts){
   const health=metricHealth(m,counts.active,counts.waiting);
   const hint=m.totalRuns&&!['active','waiting'].includes(health.key)?lfT(`${percent(m.successRate)} 成功率`,`${percent(m.successRate)} success rate`):health.hint;
-  const description=w.description||lfT('暂无流程说明','No workflow description');
+  const description=w.description?sopCatalogDescription(w):lfT('暂无流程说明','No workflow description');
   return `${sopCardHead(sopHealthBadge(health),hint,sopStatusBadge(w))}${sopCardTitle(w)}<p title="${escapeHTML(description)}" data-i18n-skip>${escapeHTML(description)}</p>${sopStepPreview(w)}${sopRunRequirementChips(w)}${genericRequirementChips(w)}${sopRunKpis(w,m,counts)}`;
 }
 function openWorkflowDependencies(id,context={}){openRunModal(id,{...context,dependenciesOnly:true})}
