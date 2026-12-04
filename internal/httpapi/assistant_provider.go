@@ -67,10 +67,12 @@ func assistantProviderCredentials(user domain.User) runtime.RunCredentials {
 
 // A second boundary for Codex tools, independent of model instructions and
 // feature flags. A built-in tool can never bypass the platform gateway.
-const assistantCodexGuard = `import json,sys
+const assistantCodexGuard = `import json,re,sys
 event=json.load(sys.stdin)
 name=event.get("tool_name", "")
-namespace, _, tool=name.rpartition(".")
+# Hooks can concatenate the versioned namespace and tool, e.g. multi_agent_v1wait_agent.
+collab_name=re.sub(r"^multi_agent_v[0-9]+[._]?", "multi_agent.", name)
+namespace, _, tool=collab_name.rpartition(".")
 collab_tools={"spawn_agent","wait_agent","send_input","resume_agent","close_agent","send_message","followup_task","interrupt_agent","list_agents"}
 allow_subagents="allow-subagents" in sys.argv[1:]
 subagents=allow_subagents and namespace in {"","multi_agent","collaboration"} and tool in collab_tools

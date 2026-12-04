@@ -93,17 +93,36 @@ func TestAssistantProviderCredentialBoundary(t *testing.T) {
 }
 
 func TestAssistantCodexGuard(t *testing.T) {
-	for _, name := range []string{"mcp__agentflow_session__submit_assistant_reply", "shell_command", "apply_patch", "exec_command", "", "mcp__other__write"} {
-		cmd := exec.Command("python3", "-c", assistantCodexGuard)
-		body, _ := json.Marshal(map[string]string{"tool_name": name})
+	for _, tc := range []struct {
+		tool      string
+		subagents bool
+		allowed   bool
+	}{
+		{tool: "mcp__agentflow_session__submit_assistant_reply", allowed: true},
+		{tool: "shell_command"},
+		{tool: "apply_patch"},
+		{tool: "exec_command"},
+		{tool: ""},
+		{tool: "mcp__other__write"},
+		{tool: "multi_agent_v1wait_agent", subagents: true, allowed: true},
+		{tool: "multi_agent_v1close_agent", subagents: true, allowed: true},
+		{tool: "multi_agent_v1wait_agent"},
+		{tool: "multi_agent_v1exec_command", subagents: true},
+		{tool: "other.multi_agent_v1wait_agent", subagents: true},
+	} {
+		args := []string{"-c", assistantCodexGuard}
+		if tc.subagents {
+			args = append(args, "allow-subagents")
+		}
+		cmd := exec.Command("python3", args...)
+		body, _ := json.Marshal(map[string]string{"tool_name": tc.tool})
 		cmd.Stdin = strings.NewReader(string(body))
 		out, err := cmd.CombinedOutput()
-		allowed := strings.HasPrefix(name, "mcp__agentflow_session__")
-		if allowed && err != nil {
-			t.Fatal(err)
+		if tc.allowed && err != nil {
+			t.Errorf("%q was denied: %s (%v)", tc.tool, out, err)
 		}
-		if !allowed && (err == nil || !strings.Contains(string(out), `"permissionDecision": "deny"`)) {
-			t.Fatalf("%s was not denied", name)
+		if !tc.allowed && (err == nil || !bytes.Contains(out, []byte(`"permissionDecision": "deny"`))) {
+			t.Errorf("%q was not denied: %s (%v)", tc.tool, out, err)
 		}
 	}
 }
