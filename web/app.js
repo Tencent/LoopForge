@@ -2279,7 +2279,7 @@ async function applyFlowRoute(){
   state.selectedNode=null;
   localStorage.setItem('agentflow.activeWorkflow',id);
   renderWorkflowMeta();renderCanvas();renderProperties();
-  refreshGenericWorkflowRoles();
+  refreshGenericWorkflowRoles();reloadMissingWorkflowRoles();
 }
 function runViewHash(id){return id?`#/runs/${encodeURIComponent(id)}`:'#/runs'}
 function syncRunHash(id){
@@ -2458,6 +2458,6 @@ function switchView(name){
   if(name==='knowledge'&&typeof loadKnowledgeView==='function')loadKnowledgeView();
   if(name==='runners')refreshRunners();
   if(name==='guide')renderGuide();
-  if(name==='flow'){if(!state.workflow?.nodes?.some(n=>n.id===state.selectedNode))state.selectedNode=null;renderWorkflowMeta();renderCanvas();renderProperties();setFlowView('canvas');refreshGenericWorkflowRoles()}
+  if(name==='flow'){if(!state.workflow?.nodes?.some(n=>n.id===state.selectedNode))state.selectedNode=null;renderWorkflowMeta();renderCanvas();renderProperties();setFlowView('canvas');refreshGenericWorkflowRoles();reloadMissingWorkflowRoles()}
 }
 function renderAll(){renderUserBadge();renderPlatformNav();renderObsTabs();renderProjectSwitcher();renderIssues();renderSOPCatalog();renderWorkflowMeta();renderCanvas();renderProperties();renderAgents();renderAssets();renderMCPManagement();renderRuns();renderSync();renderProjectAdmin();renderDashboard();renderGuide();updateApprovalBadge();if($('#knowledgeView')?.classList.contains('active')&&typeof loadKnowledgeView==='function')loadKnowledgeView();showDirectRunButton($('#flowView').classList.contains('active'))}
