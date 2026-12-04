@@ -1,6 +1,6 @@
 ---
 name: devflow-test-engineer
-description: "devflow 测试角色。TASK-04：根据实际变更和目标项目现有测试体系补充、执行并报告必要测试。"
+description: "Vai trò kiểm thử DevFlow. TASK-04: bổ sung, chạy và báo cáo các kiểm thử cần thiết dựa trên thay đổi thực tế và hệ thống kiểm thử sẵn có của dự án."
 model: inherit
 readonly: false
 ---

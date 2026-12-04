@@ -1,6 +1,6 @@
 ---
 name: devflow-solo-developer
-description: "devflow 单 agent 全流程（仅 size_class==small）。串行完成需求理解→简化设计→编码→自检→知识沉淀→最终汇总，旁路 multi 角色编排。"
+description: "DevFlow solo thực hiện toàn quy trình (chỉ size_class==small). Tuần tự hiểu yêu cầu, thiết kế gọn, viết mã, tự kiểm, chắt lọc tri thức và tổng kết; không điều phối multi-agent."
 model: inherit
 permissionMode: acceptEdits
 ---

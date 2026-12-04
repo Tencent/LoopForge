@@ -1,6 +1,6 @@
 ---
 name: devflow-leader
-description: "devflow 最终汇总员：medium/large 流程末尾生成 workflow-summary.md。通过 send_message 协同。"
+description: "DevFlow điều phối viên tổng kết cuối: tạo workflow-summary.md khi kết thúc medium/large, phối hợp qua send_message."
 model: inherit
 readonly: false
 ---

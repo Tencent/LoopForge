@@ -1,6 +1,6 @@
 ---
 name: devflow-developer
-description: "devflow 开发角色。TASK-03：按 execution-plan 并行 dispatch sub-developer 落地代码，汇总 change-report.md。"
+description: "Vai trò developer DevFlow. TASK-03: điều phối song song sub-developer theo execution-plan, triển khai mã và tổng hợp change-report.md."
 model: inherit
 readonly: false
 ---

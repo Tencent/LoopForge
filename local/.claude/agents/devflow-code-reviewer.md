@@ -1,6 +1,6 @@
 ---
 name: devflow-code-reviewer
-description: "devflow 代码审查。CODE-REVIEW 阶段：对 TASK-03 产出的代码进行规范、安全、性能、SQL 等全方位审查，产物为 review-report.md。"
+description: "Vai trò review mã DevFlow. Giai đoạn CODE-REVIEW: kiểm tra mã từ TASK-03 về quy tắc, bảo mật, hiệu năng, SQL; tạo review-report.md."
 model: inherit
 permissionMode: acceptEdits
 ---

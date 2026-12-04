@@ -1,6 +1,6 @@
 ---
 name: devflow-knowledge-engineer
-description: "devflow 知识沉淀角色。TASK-05：调用 knowledge-distillation skill，输出到 {ARTIFACTS_ROOT}/knowledge/{task_slug}.md。"
+description: "Vai trò chắt lọc tri thức DevFlow. TASK-05: gọi skill knowledge-distillation, xuất ra {ARTIFACTS_ROOT}/knowledge/{task_slug}.md."
 model: inherit
 permissionMode: acceptEdits
 ---

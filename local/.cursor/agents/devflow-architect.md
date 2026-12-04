@@ -1,6 +1,6 @@
 ---
 name: devflow-architect
-description: "devflow 架构师。TASK-02 技术方案 + 执行计划双产物：tech-design.md + execution-plan.md。"
+description: "Kiến trúc sư DevFlow. TASK-02 tạo hai sản phẩm thiết kế kỹ thuật và kế hoạch thực thi: tech-design.md + execution-plan.md."
 model: inherit
 readonly: false
 ---
