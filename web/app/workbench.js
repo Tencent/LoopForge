@@ -104,7 +104,8 @@ const CREDENTIAL_KINDS=[
       return [['在模型服务商控制台创建 API Key 或 Bearer Token'],['如走代理或私有网关，记下服务地址'],['选择服务要求的认证方式，填入凭证和对应的 Base URL']];
     },
     authMode:'claudeCodeAuthMode',
-    placeholder:'请输入 Claude Code API Key',
+    get secretLabel(){return lfT('密钥或令牌','Key or token','Khóa hoặc token')},
+    get placeholder(){return lfT('请输入 API Key 或 Token','Enter an API key or token','Nhập API Key hoặc token')},
     extra:{name:'claudeCodeBaseUrl',label:'Base URL',placeholder:'http://localhost:20128',url:true,clearWithKey:true},
     models:{name:'claudeCodeModels',engine:'claude-code',endpoint:'/v1/models'},
     impact:'以 Claude Code 运行的 LOOP 节点将无法执行，Base URL 与模型目录一并清空。'},
@@ -163,7 +164,7 @@ function credentialAuthModeLabel(value){
   return CLAUDE_CODE_AUTH_OPTIONS.find(([id])=>id===value)?.[1]||'';
 }
 function credentialAuthModeHTML(value){
-  const label=escapeHTML(lfT('认证方式','Authentication method'));
+  const label=escapeHTML(lfT('认证方式','Authentication method','Phương thức xác thực'));
   const options=CLAUDE_CODE_AUTH_OPTIONS.map(([id,name,header])=>`<option value="${id}"${id===value?' selected':''}>${name} (${header})</option>`).join('');
   return `<label class="credential-field"><span>${label}</span><div class="credential-input is-plain is-select"><select name="authMode" aria-label="${label}">${options}</select></div></label>`;
 }
@@ -603,7 +604,7 @@ function credentialSecretError(kind,value,authMode){
     const prefixed=/^Bearer(?: |$)/i.test(text);
     const token=prefixed?text.replace(/^Bearer/i,'').trim():text;
     if((prefixed||authMode==='bearer')&&!/^[^ \t\r\n\0]+$/.test(token))
-      return lfT('请输入有效的 Bearer Token','Enter a valid Bearer token.');
+      return lfT('请输入有效的 Bearer Token','Enter a valid Bearer token.','Vui lòng nhập Bearer Token hợp lệ.');
   }
   return '';
 }
@@ -1526,7 +1527,7 @@ function credentialWizardStepThreeHTML(kind){
   if(wizard.done)return `<div class="credential-saved"><span class="credential-check-big"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg></span><h4>${escapeHTML(kind.short)} 已保存</h4><p>下一次运行你负责的任务时生效，可随时在列表中展开编辑。</p></div>`;
   const extra=kind.extra&&wizard.extra!==CODEBUDDY_SITE_UNSELECTED?`<dt>${escapeHTML(kind.extra.label)}</dt><dd${kind.extra.url?' class="credential-mono"':''}>${escapeHTML(credentialExtraLabel(kind,wizard.extra))}</dd>`:'';
   const base=kind.baseURL&&wizard.baseUrl?`<dt>Base URL</dt><dd class="credential-mono">${escapeHTML(wizard.baseUrl)}</dd>`:'';
-  const authMode=kind.authMode?`<dt>${escapeHTML(lfT('认证方式','Authentication method'))}</dt><dd>${credentialAuthModeLabel(wizard.authMode)}</dd>`:'';
+  const authMode=kind.authMode?`<dt>${escapeHTML(lfT('认证方式','Authentication method','Phương thức xác thực'))}</dt><dd>${credentialAuthModeLabel(wizard.authMode)}</dd>`:'';
   const warning=credentialSecretWarning(kind,wizard.secret,wizard.baseUrl);
   const line=wizard.error?`<p class="credential-vline is-err" role="alert">${credentialGlyph('alert',13)}${escapeHTML(wizard.error)}</p>`
     :wizard.saving&&kind.key==='gitToken'?`<p class="credential-vline is-info" role="status">${credentialSpinner(13)}正在校验令牌有效性与权限…</p>`

@@ -506,7 +506,7 @@ function renderRunnersView(){
     const defaultBlocker=runnerDefaultBlocker(r);
     const checking=runnerMaintenancePending.has(r.id);
     const name=escapeHTML(r.name||r.id);
-    const rename=shared?'':`<button class="runner-card-rename" type="button" data-runner-rename="${escapeHTML(r.id)}" data-i18n-data title="${escapeHTML(lfT('重命名','Rename','Đổi tên'))}" aria-label="${escapeHTML(lfT(`重命名 ${r.name||r.id}`,`Rename ${r.name||r.id}`,`Đổi tên ${r.name||r.id}`))}" aria-haspopup="dialog">${huiIcon('edit')}</button>`;
+    const rename=shared?'':`<button class="runner-card-rename" type="button" data-runner-rename="${escapeHTML(r.id)}" data-i18n-data data-i18n-aria-skip title="${escapeHTML(lfT('重命名','Rename','Đổi tên'))}" aria-label="${escapeHTML(lfT(`重命名 ${r.name||r.id}`,`Rename ${r.name||r.id}`,`Đổi tên ${r.name||r.id}`))}" aria-haspopup="dialog">${huiIcon('edit')}</button>`;
     const settingsItems=[
       shared?`<span class="runner-limit-label">${runnerConcurrencyLabel(r)}</span>`:runnerRunLimitHTML(r),
       runnerPrivilegedSandboxHTML(r,!shared)
@@ -526,7 +526,7 @@ function renderRunnersView(){
       <div class="runner-card-head">
         <span class="runner-machine-icon" aria-hidden="true">${huiIcon('monitor')}</span>
         <div class="runner-card-title">
-          <div class="runner-card-name"><span class="runner-card-name-line"><b title="${name}" data-i18n-data>${name}</b>${rename}</span>${isProjectDefault?`<span class="runner-tag default">${lfT('此项目默认','Project default', "Mặc định dự án")}</span>`:isPersonalDefault?`<span class="runner-tag default">${lfT('个人默认','Personal default', "Mặc định cá nhân")}</span>`:''}${shared?`<span class="runner-tag">${lfT('项目共享','Shared with project', "Chia sẻ với dự án")}</span>`:''}</div>
+          <div class="runner-card-name"><span class="runner-card-name-line"><b title="${name}" data-i18n-skip>${name}</b>${rename}</span>${isProjectDefault?`<span class="runner-tag default">${lfT('此项目默认','Project default', "Mặc định dự án")}</span>`:isPersonalDefault?`<span class="runner-tag default">${lfT('个人默认','Personal default', "Mặc định cá nhân")}</span>`:''}${shared?`<span class="runner-tag">${lfT('项目共享','Shared with project', "Chia sẻ với dự án")}</span>`:''}</div>
           <small>${escapeHTML(osLabel)} · ${escapeHTML(r.arch||'?')} · Runner ${escapeHTML(r.runnerVersion||lfT('未知','unknown'))}</small>
           ${runnerLoadHTML(r)}
         </div>
@@ -621,19 +621,19 @@ async function editRunnerName(runner){
   try{
     for(;;){
       const value=await afPrompt({
-        title:lfT('重命名执行机器','Rename execution machine'),label:lfT('显示名称','Display name'),
+        title:lfT('重命名执行机器','Rename execution machine','Đổi tên máy thực thi'),label:lfT('显示名称','Display name','Tên hiển thị'),
         message,defaultValue:name,confirmText:lfT('保存','Save')
       });
       if(value===null)return;
       name=value.trim();
       if(name===original)return;
       if(name&&[...name].length<=120&&!/[\x00-\x1f\x7f-\x9f]/.test(name))break;
-      message=lfT('执行机器名称须为 1 到 120 个字符，且不能包含控制字符','Use 1 to 120 characters without control characters');
+      message=lfT('执行机器名称须为 1 到 120 个字符，且不能包含控制字符','Use 1 to 120 characters without control characters','Tên máy thực thi phải có từ 1 đến 120 ký tự và không chứa ký tự điều khiển.');
     }
     await api(`/api/runners/${encodeURIComponent(runner.id)}/name`,{method:'PUT',body:JSON.stringify({name})});
-    toast(lfT('执行机器名称已更新','Execution machine renamed'),'ok');
+    toast(lfT('执行机器名称已更新','Execution machine renamed','Đã đổi tên máy thực thi.'),'ok');
     await refreshRunners(true);
-  }catch(err){toast(err.message,'err')}
+  }catch(err){toast(err.message,'err',2600,{apiError:true})}
   finally{runnerRenamePending.delete(runner.id)}
 }
 async function editRunnerWorkspaceRoot(runnerId){
