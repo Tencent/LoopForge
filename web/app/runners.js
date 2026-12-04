@@ -279,7 +279,7 @@ function runnerFallbackCopyText(text,trigger){
     restore?.focus?.({preventScroll:true});
   }
 }
-function runnerSelectCommand(el){
+function runnerSelectCommand(el,text){
   if(!el||!window.getSelection||!document.createRange)return false;
   try{
     const range=document.createRange();
@@ -287,7 +287,7 @@ function runnerSelectCommand(el){
     const selection=window.getSelection();
     selection.removeAllRanges();
     selection.addRange(range);
-    return selection.rangeCount>0;
+    return selection.toString().trim()===text;
   }catch{return false}
 }
 function runnerCopyCommand(btn,text,message,sourceEl){
@@ -302,7 +302,7 @@ function runnerCopyCommand(btn,text,message,sourceEl){
     },1400);
   };
   const failed=()=>{
-    const selected=text&&runnerSelectCommand(sourceEl);
+    const selected=text&&runnerSelectCommand(sourceEl,text);
     toast(selected?lfT('命令已选中，请按 Ctrl+C 或 ⌘+C 复制','Command selected. Press Ctrl+C or ⌘+C to copy.')
       :lfT('复制失败，请手动选择复制','Copy failed. Select the text and copy it manually.'));
   };

@@ -462,6 +462,7 @@ test('runner connect and uninstall copy buttons work over plain HTTP, HTTPS, and
   const bindBtn = app.document.querySelector('#copyBindCommand');
   const uninstallPre = app.document.querySelector('#uninstallCliCommand');
   const uninstallBtn = app.document.querySelector('#copyUninstallCommand');
+  const toastContainer = app.document.querySelector('#toastContainer');
   const expectedBind = bindPre.textContent.trim();
   const expectedUninstall = uninstallPre.textContent.trim();
   assert.match(expectedBind, /--server 'http:\/\/10\.0\.0\.8:8080' --token BIND-HTTP-99 --service/);
@@ -512,12 +513,14 @@ test('runner connect and uninstall copy buttons work over plain HTTP, HTTPS, and
     button.textContent = label;
     delete button.dataset.label;
     button.focus();
+    const toastCount = toastContainer.childElementCount;
     button.click();
     assert.equal(button.textContent, label);
     assert.equal(button.classList.contains('copied'), false);
     assert.equal(app.document.activeElement, button);
     assert.equal(app.window.getSelection().toString().trim(), command);
-    assert.match(app.document.querySelector('#toastContainer').textContent, /命令已选中，请按 Ctrl\+C 或 ⌘\+C 复制/);
+    assert.equal(toastContainer.childElementCount, toastCount + 1);
+    assert.equal(toastContainer.lastElementChild.querySelector('.toast-item-msg').textContent, '命令已选中，请按 Ctrl+C 或 ⌘+C 复制');
   }
 
   // 3. Secure context uses navigator.clipboard.writeText, and falls back to execCommand if writeText rejects.
@@ -551,4 +554,33 @@ test('runner connect and uninstall copy buttons work over plain HTTP, HTTPS, and
   assert.equal(execCalls.length, beforeFallback + 1);
   assert.equal(execCalls.at(-1).value, expectedUninstall);
   assert.equal(uninstallBtn.textContent, '已复制');
+});
+
+test('runner copy reports failure when the uninstall command is hidden before the clipboard fallback', async (t) => {
+  const app = await loadApp({ origin: 'https://runner.test' });
+  t.after(app.close);
+  app.evaluate('renderRunnersView()');
+  const details = app.document.querySelector('.runner-uninstall');
+  const button = app.document.querySelector('#copyUninstallCommand');
+  const toasts = app.document.querySelector('#toastContainer');
+  details.open = true;
+  let rejectClipboard;
+  const clipboardResult = new Promise((_, reject) => { rejectClipboard = reject; });
+  Object.defineProperty(app.window, 'isSecureContext', { value: true });
+  Object.defineProperty(app.window.navigator, 'clipboard', { value: { writeText: () => clipboardResult } });
+  app.document.execCommand = () => false;
+
+  // jsdom does not filter hidden text from the selection as Chromium does.
+  const selection = app.window.getSelection();
+  const selectionText = selection.toString.bind(selection);
+  selection.toString = () => details.open ? selectionText() : '';
+
+  const toastCount = toasts.childElementCount;
+  button.click();
+  details.open = false;
+  rejectClipboard(new app.window.DOMException('Clipboard denied', 'NotAllowedError'));
+  await settle();
+
+  assert.equal(toasts.childElementCount, toastCount + 1);
+  assert.equal(toasts.lastElementChild.querySelector('.toast-item-msg').textContent, '复制失败，请手动选择复制');
 });
