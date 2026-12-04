@@ -315,7 +315,7 @@ func TestReplaceSkillFileWhenCurrentConcurrentWriters(t *testing.T) {
 // Every signed-user Skill mutation must enforce current membership inside the
 // repository transaction, even if an HTTP middleware check was previously OK.
 func TestSkillMutationsRecheckProjectWriterInTransaction(t *testing.T) {
-	for _, action := range []string{"delete-file", "multipart", "delete-skill", "metadata"} {
+	for _, action := range []string{"delete-file", "multipart", "delete-skill", "metadata", "create-empty", "create-file"} {
 		for _, access := range []string{"revoked", "viewer"} {
 			t.Run(action+"/"+access, func(t *testing.T) {
 				s, err := OpenTest()
@@ -368,6 +368,14 @@ func TestSkillMutationsRecheckProjectWriterInTransaction(t *testing.T) {
 						next := before
 						next.Name = "Changed"
 						return s.UpdateSkillMetadataForUser(before, next, userID)
+					case "create-empty":
+						return s.CreateSkillForUser(domain.SkillDefinition{
+							ID: skillID + "-new", ProjectID: projectID, Name: "New",
+						}, userID)
+					case "create-file":
+						return s.CreateSkillForUser(domain.SkillDefinition{
+							ID: skillID + "-new", ProjectID: projectID, Name: "New", Content: "# new",
+						}, userID)
 					}
 					t.Fatalf("unexpected action %q", action)
 					return nil
@@ -382,8 +390,19 @@ func TestSkillMutationsRecheckProjectWriterInTransaction(t *testing.T) {
 				if content, ok := s.SkillFileContent(skillID, "SKILL.md"); !ok || string(content) != string(original) {
 					t.Fatalf("denied mutation changed SKILL.md: exists=%v content=%q", ok, content)
 				}
+				if _, ok := s.Skill(skillID + "-new"); ok {
+					t.Fatal("denied mutation created a new Skill")
+				}
 				if err := attempt(ownerID); err != nil {
 					t.Fatalf("owner %s unexpectedly denied: %v", action, err)
+				}
+				if action == "create-empty" || action == "create-file" {
+					if _, ok := s.Skill(skillID + "-new"); !ok {
+						t.Fatal("owner failed to create new Skill")
+					}
+					if err := attempt(ownerID); !errors.Is(err, ErrSkillExists) {
+						t.Fatalf("duplicate owner create = %v, want ErrSkillExists", err)
+					}
 				}
 			})
 		}

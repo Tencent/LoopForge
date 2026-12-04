@@ -431,3 +431,123 @@ func TestSkillAssetRevokedAfterAssetMiddleware(t *testing.T) {
 		})
 	}
 }
+
+// A newly created Skill also needs project ACL revalidation under the project
+// lock: there is no existing Skill row to serve as a stale-write guard.
+func TestSkillCreateRevokedAfterAssetMiddleware(t *testing.T) {
+	for _, withBody := range []bool{false, true} {
+		name := "no-content"
+		if withBody {
+			name = "with-content"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+			f := cvBNewHTTPFixture(t)
+			for _, login := range []string{"create-race-owner", "create-race-writer"} {
+				if err := f.s.PutUser(domain.User{LoginName: login}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			owner, _ := f.s.UserByLoginName("create-race-owner")
+			writer, _ := f.s.UserByLoginName("create-race-writer")
+			const projectID, skillID = "create-race-project", "create-race-skill"
+			if err := f.s.PutProject(domain.Project{
+				ID: projectID, Name: "Create revocation race", OwnerID: owner.ID,
+				Members: []domain.ProjectMember{{UserID: writer.ID, Role: domain.ProjectRoleMember}},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			body := []byte(`{"id":"create-race-skill","projectId":"create-race-project","name":"New Skill"}`)
+			if withBody {
+				body = []byte(`{"id":"create-race-skill","projectId":"create-race-project","name":"New Skill","content":"# created"}`)
+			}
+			d := &deps{repo: f.s}
+			gatePassed, resume := make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(resume) })
+			var gateOnce sync.Once
+			router := gin.New()
+			router.Use((&tokenHandlers{deps: d}).userAccessAuth())
+			router.Use(d.assetWriteGuard())
+			router.Use(func(c *gin.Context) {
+				gateOnce.Do(func() { close(gatePassed) })
+				<-resume
+				c.Next()
+			})
+			router.PUT("/api/skills", (&catalogHandlers{deps: d}).skills)
+			request := func(user domain.User) *http.Request {
+				req := httptest.NewRequest(http.MethodPut, "/api/skills", bytes.NewReader(body))
+				req.Header.Set("Content-Type", "application/json")
+				return authedRequest(t, req, user)
+			}
+
+			rec, completed := httptest.NewRecorder(), make(chan struct{})
+			go func() {
+				defer close(completed)
+				router.ServeHTTP(rec, request(writer))
+			}()
+			t.Cleanup(func() {
+				unblock()
+				select {
+				case <-completed:
+				case <-time.After(5 * time.Second):
+					t.Error("Skill create handler did not complete after test")
+				}
+			})
+			select {
+			case <-gatePassed:
+			case <-time.After(5 * time.Second):
+				t.Fatal("Skill create did not pass middleware while authorized")
+			}
+			p, ok := f.s.Project(projectID)
+			if !ok || !p.HasWritableMember(writer.ID) {
+				t.Fatal("writer must be authorized before revocation")
+			}
+			p.Members = []domain.ProjectMember{}
+			if err := f.s.PutProject(p); err != nil {
+				t.Fatal(err)
+			}
+			after, _ := f.s.Project(projectID)
+			if after.HasWritableMember(writer.ID) {
+				t.Fatal("writer membership was not revoked")
+			}
+			unblock()
+			select {
+			case <-completed:
+			case <-time.After(5 * time.Second):
+				t.Fatal("Skill create did not complete after revocation")
+			}
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("revoked writer created Skill: status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			if _, exists := f.s.Skill(skillID); exists {
+				t.Fatal("revoked writer created Skill after ACL revoke")
+			}
+
+			ownerRec := httptest.NewRecorder()
+			router.ServeHTTP(ownerRec, request(owner))
+			if ownerRec.Code != http.StatusOK {
+				t.Fatalf("owner Skill create status=%d body=%s", ownerRec.Code, ownerRec.Body.String())
+			}
+			created, ok := f.s.Skill(skillID)
+			if !ok || created.Name != "New Skill" {
+				t.Fatal("owner could not create Skill")
+			}
+			if withBody {
+				if stored, ok := f.s.SkillFileContent(skillID, "SKILL.md"); !ok || string(stored) != "# created" {
+					t.Fatal("owner Skill creation lost SKILL.md content")
+				}
+			}
+			// PUT is an upsert: a repeated request updates the same Skill.
+			repeatRec := httptest.NewRecorder()
+			router.ServeHTTP(repeatRec, request(owner))
+			if repeatRec.Code != http.StatusOK {
+				t.Fatalf("repeated owner PUT status=%d want200", repeatRec.Code)
+			}
+			if withBody {
+				if stored, ok := f.s.SkillFileContent(skillID, "SKILL.md"); !ok || string(stored) != "# created" {
+					t.Fatal("repeated PUT changed the existing binary Skill body")
+				}
+			}
+		})
+	}
+}

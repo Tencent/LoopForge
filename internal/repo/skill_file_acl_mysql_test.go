@@ -158,7 +158,7 @@ func TestMySQLSkillMutationsRevocationWinsProjectLock(t *testing.T) {
 		t.Fatalf("open disposable MySQL failed (%T); DSN omitted", err)
 	}
 	t.Cleanup(s.Close)
-	for _, action := range []string{"delete-file", "multipart", "delete-skill", "metadata"} {
+	for _, action := range []string{"delete-file", "multipart", "delete-skill", "metadata", "create-empty", "create-file"} {
 		t.Run(action, func(t *testing.T) {
 			key := fmt.Sprintf("skill-race-%s-%d", action, time.Now().UnixNano())
 			const ownerID, writerID int64 = 914501, 914502
@@ -177,6 +177,7 @@ func TestMySQLSkillMutationsRevocationWinsProjectLock(t *testing.T) {
 			}
 			t.Cleanup(func() {
 				_ = s.DeleteSkill(skillID)
+				_ = s.DeleteSkill(skillID + "-new")
 				_ = s.DB.Where("project_id = ?", projectID).Delete(&projectMemberRow{}).Error
 				_ = s.DB.Where("id = ?", projectID).Delete(&projectRow{}).Error
 			})
@@ -196,6 +197,14 @@ func TestMySQLSkillMutationsRevocationWinsProjectLock(t *testing.T) {
 					next := expected
 					next.Name = "Changed"
 					return s.UpdateSkillMetadataForUser(expected, next, userID)
+				case "create-empty":
+					return s.CreateSkillForUser(domain.SkillDefinition{
+						ID: skillID + "-new", ProjectID: projectID, Name: "New",
+					}, userID)
+				case "create-file":
+					return s.CreateSkillForUser(domain.SkillDefinition{
+						ID: skillID + "-new", ProjectID: projectID, Name: "New", Content: "# new",
+					}, userID)
 				}
 				return fmt.Errorf("unknown action %s", action)
 			}
@@ -254,6 +263,9 @@ func TestMySQLSkillMutationsRevocationWinsProjectLock(t *testing.T) {
 			}
 			if content, ok := s.SkillFileContent(skillID, "SKILL.md"); !ok || !bytes.Equal(content, original) {
 				t.Fatalf("revoked mutation changed bytes: present=%v bytes=%q", ok, content)
+			}
+			if _, ok := s.Skill(skillID + "-new"); ok {
+				t.Fatal("revoked mutation created a new Skill")
 			}
 		})
 	}

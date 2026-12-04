@@ -928,7 +928,20 @@ func (h *catalogHandlers) skills(c *gin.Context) {
 			v.Attribution = nil
 			v.Files = nil
 			v.Source = nil
-			err := h.repo.CreateSkill(v)
+			var err error
+			if authRequired() && !h.isPlatformAdmin(c.Request) {
+				if user, ok := h.requestUser(c.Request, true); ok {
+					err = h.repo.CreateSkillForUser(v, user.ID)
+				} else {
+					err = h.repo.CreateSkill(v)
+				}
+			} else {
+				err = h.repo.CreateSkill(v)
+			}
+			if errors.Is(err, repo.ErrSkillFileAccessDenied) {
+				c.JSON(http.StatusForbidden, gin.H{"error": "只有项目成员、项目 Owner 或平台管理员可以修改该项目的内容"})
+				return
+			}
 			if errors.Is(err, repo.ErrSkillExists) {
 				c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 				return

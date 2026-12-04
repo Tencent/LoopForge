@@ -270,14 +270,33 @@ var ErrSkillExists = errors.New("skill id already exists")
 
 // CreateSkill stores an optional initial body as SKILL.md in the file table.
 func (r *CatalogRepo) CreateSkill(v domain.SkillDefinition) error {
+	return r.createSkill(v, nil)
+}
+
+// CreateSkillForUser serializes creation with project membership revocation.
+// No Skill row exists yet, so both empty and file-backed creation must lock
+// the authorizing Project before inserting a unique Skill ID.
+func (r *CatalogRepo) CreateSkillForUser(v domain.SkillDefinition, userID int64) error {
+	return r.createSkill(v, &userID)
+}
+
+func (r *CatalogRepo) createSkill(v domain.SkillDefinition, writerID *int64) error {
 	v.FileRefs = nil
 	if v.Content == "" {
 		v.UpdatedAt = time.Now().UTC()
-		return insertSkill(r.DB, v)
+		if writerID == nil {
+			return insertSkill(r.DB, v)
+		}
+		return r.DB.Transaction(func(tx *gorm.DB) error {
+			if err := r.requireSkillWriterInTx(tx, &v, writerID); err != nil {
+				return err
+			}
+			return insertSkill(tx, v)
+		})
 	}
 	body := []byte(v.Content)
 	v.Content = ""
-	return r.PutSkillSnapshot(v, []SkillFileInput{{Path: "SKILL.md", Content: body}}, true)
+	return r.putSkillSnapshot(v, []SkillFileInput{{Path: "SKILL.md", Content: body}}, true, writerID)
 }
 
 func insertSkill(tx *gorm.DB, v domain.SkillDefinition) error {
@@ -399,6 +418,10 @@ func (r *CatalogRepo) UpdateSkillSnapshot(expected domain.SkillDefinition, versi
 // half-replaced files. With create=true the id must not exist yet. Otherwise
 // the caller must hold the current revision.
 func (r *CatalogRepo) PutSkillSnapshot(v domain.SkillDefinition, files []SkillFileInput, create bool) error {
+	return r.putSkillSnapshot(v, files, create, nil)
+}
+
+func (r *CatalogRepo) putSkillSnapshot(v domain.SkillDefinition, files []SkillFileInput, create bool, writerID *int64) error {
 	if v.ID == "" || v.Name == "" {
 		return errors.New("skill id and name are required")
 	}
@@ -408,6 +431,9 @@ func (r *CatalogRepo) PutSkillSnapshot(v domain.SkillDefinition, files []SkillFi
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		now := time.Now().UTC()
 		if create {
+			if err := r.requireSkillWriterInTx(tx, &v, writerID); err != nil {
+				return err
+			}
 			v.UpdatedAt = now
 			if err := insertSkill(tx, v); err != nil {
 				return err
