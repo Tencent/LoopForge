@@ -164,6 +164,16 @@ const generationDiagnosticLabels = {
   "CLI 未暴露的内部网络等待、死锁或上游账号状态无法从本文件确认。": ["Không thể xác nhận từ tệp này các chờ mạng nội bộ, deadlock hoặc trạng thái tài khoản upstream mà CLI không công bố.", "Internal network waits, deadlocks, or upstream account state not exposed by the CLI cannot be established from this file."],
 };
 
+// Exact native attachment upload responses; do not rewrite arbitrary filenames or diagnostics.
+const attachmentUploadLabels = {
+  "附件不能超过 10 MB": ["Tệp đính kèm không được vượt quá 10 MB.", "Attachments must not exceed 10 MB."],
+  "请选择文件": ["Vui lòng chọn một tệp.", "Select a file."],
+  "文件尚未下载完成，请等待下载结束后再上传。": ["Tệp chưa tải xuống xong. Hãy đợi tải xong rồi tải tệp lên.", "Wait for the file to finish downloading before uploading it."],
+  "不能上传空文件": ["Không thể tải lên tệp trống.", "Cannot upload an empty file."],
+  "创建附件失败": ["Không thể tạo tệp đính kèm.", "Could not create the attachment."],
+  "保存附件失败": ["Không thể lưu tệp đính kèm.", "Could not save the attachment."],
+};
+
  // Translate recognized platform errors only where the UI displays an error.
  // Never translate chat messages, prompts, logs, user names or unknown diagnostics.
  export function chatServerErrorText(value) {
@@ -191,6 +201,7 @@ const generationDiagnosticLabels = {
    const grokTranslation = Object.hasOwn(grokErrors, text) ? grokErrors[text] : undefined;
    if (grokTranslation) return grokTranslation[lang === "en" ? 1 : lang === "vi" ? 2 : 0];
    if (lang === "zh") return text;
+   if (Object.hasOwn(attachmentUploadLabels, text)) return attachmentUploadLabels[text][lang === "en" ? 1 : 0];
    const diagnosticLabel = Object.hasOwn(generationDiagnosticLabels, text) ? generationDiagnosticLabels[text] : undefined;
    if (diagnosticLabel) return diagnosticLabel[lang === "en" ? 1 : 0];
    // Diagnostic assessment templates are emitted by the platform, not the CLI.
