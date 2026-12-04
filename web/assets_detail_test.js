@@ -232,5 +232,23 @@ async function save(type, existing, values) {
   await ctx.saveAsset({ preventDefault() {}, currentTarget: fakeForm({ id: 'dup', name: 'N', description: '' }) });
   assert.ok(calls.some(c => c[0] === 'toast' && /该标识已存在/.test(c[1])), 'duplicate id stays on the create page');
   assert.ok(!calls.some(c => c[0] === 'api'));
+
+  const skill = { id: 'zip-skill', projectId: 'p1' };
+  const savedSkill = { ...skill, fileRefs: [{ path: 'SKILL.md', size: 179 }, { path: 'rules/marker.txt', size: 19 }] };
+  reset('skills', { skills: [skill] });
+  ctx.state.selectedAsset = skill.id;
+  Object.assign(ctx, {
+    AbortController, Blob, FormData, setTimeout, clearTimeout, setInterval, clearInterval,
+    fetch: async (url, { body }) => {
+      assert.strictEqual(url, '/api/skills/zip-skill/files');
+      assert.strictEqual(body.get('files').size, 410, 'request contains one ZIP');
+      return { ok: true, json: async () => savedSkill };
+    },
+  });
+  calls.length = 0;
+  await ctx.uploadSkillFiles({ files: [{ name: 'skill.zip', size: 410, arrayBuffer: async () => new ArrayBuffer(410) }] });
+  assert.strictEqual(ctx.state.data.skills[0], savedSkill);
+  assert.match(ctx.state.skillUploadStatus, /已替换为 2 个文件 · 198 B/);
+  assert.ok(calls.some(c => c[0] === 'toast' && c[1] === '已替换为 2 个文件 · 198 B'));
   console.log('assets detail ok');
 })().catch(err => { console.error(err); process.exit(1); });

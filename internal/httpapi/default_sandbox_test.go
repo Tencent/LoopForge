@@ -18,7 +18,7 @@ func TestProjectEnvironmentAssetsIncludeSharedGlobalDefaults(t *testing.T) {
 		{ID: "global-shared", Shared: true},
 		{ID: "global-private"},
 	}
-	visible := filterEnvironmentAssets(profiles, "project", func(profile domain.SandboxProfile) (string, bool) {
+	visible := filterProjectCatalog(profiles, "project", func(profile domain.SandboxProfile) (string, bool) {
 		return profile.ProjectID, profile.Shared
 	})
 	var ids []string

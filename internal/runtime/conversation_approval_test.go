@@ -419,3 +419,53 @@ assert.equal(denied.block,true);assert.match(denied.reason,/native write denied/
 		t.Fatalf("wrong concrete approvals: %v", tools)
 	}
 }
+
+func TestOpenCodeApprovalSupportsBothPluginContracts(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node unavailable")
+	}
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "home"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallConversationApproval(root, AgentCLIOpenCode, CommandSpec{}); err != nil {
+		t.Fatal(err)
+	}
+	source, err := os.ReadFile(filepath.Join(root, "home", ".config", "opencode", "plugins", "loopforge-approval.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plugin := filepath.Join(root, "approval.mjs")
+	if err := os.WriteFile(plugin, source, 0600); err != nil {
+		t.Fatal(err)
+	}
+	probe := `import assert from 'node:assert/strict';
+const calls=[];
+globalThis.fetch=async (_url, options)=>{
+  const {name,input}=JSON.parse(options.body).params;
+  calls.push({name,input});
+  return Response.json({result:{allow:false,reason:'fixture tool denied'}});
+};
+
+const args={filePath:'fixture.read'};
+process.env.AGENTFLOW_OPENCODE_APPROVAL_VERSION='1';
+const {default:legacyPlugin}=await import('./approval.mjs?version=1');
+const legacy=await legacyPlugin();
+await assert.rejects(legacy['tool.execute.before']({tool:'read'},{args}), /fixture tool denied/);
+
+let current;
+process.env.AGENTFLOW_OPENCODE_APPROVAL_VERSION='2';
+const {default:currentPlugin}=await import('./approval.mjs?version=2');
+await currentPlugin.setup({tool:{hook:(name,callback)=>{assert.equal(name,'execute.before'); current=callback;}}});
+await assert.rejects(current({tool:'read',input:args}), /fixture tool denied/);
+assert.deepEqual(calls,[{name:'read',input:args},{name:'read',input:args}]);
+`
+	path := filepath.Join(root, "probe.mjs")
+	if err := os.WriteFile(path, []byte(probe), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "node", path)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("OpenCode approval: %s: %v", output, err)
+	}
+}

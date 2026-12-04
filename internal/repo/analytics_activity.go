@@ -71,13 +71,19 @@ func (r *AnalyticsRepo) analyticsActivity(filter domain.AnalyticsFilter, issues 
 	q := r.DB.Table("assistant_sessions").Select(assistantSessionMetadataColumns)
 	if filter.ProjectID != "" {
 		q = q.Where("project_id = ?", filter.ProjectID)
-	}
-	if filter.ProjectIDs != nil {
-		if len(filter.ProjectIDs) == 0 {
+	} else if filter.ProjectIDs != nil {
+		switch {
+		case len(filter.ProjectIDs) == 0 && filter.PersonalOwnerID > 0:
+			q = q.Where("project_id = '' AND user_id = ?", filter.PersonalOwnerID)
+		case len(filter.ProjectIDs) == 0:
 			q = q.Where("1 = 0")
-		} else {
+		case filter.PersonalOwnerID > 0:
+			q = q.Where("project_id IN ? OR (project_id = '' AND user_id = ?)", filter.ProjectIDs, filter.PersonalOwnerID)
+		default:
 			q = q.Where("project_id IN ?", filter.ProjectIDs)
 		}
+	} else if filter.PersonalOwnerID < 0 {
+		q = q.Where("project_id <> ''")
 	}
 	var rows []assistantSessionRow
 	if err := q.Find(&rows).Error; err != nil {
@@ -98,7 +104,7 @@ func (r *AnalyticsRepo) analyticsActivity(filter domain.AnalyticsFilter, issues 
 			session.CreatedAt = row.Created.UTC()
 		}
 		if session.Shared || session.RunID != "" || strings.HasPrefix(session.ID, "sop-") ||
-			!filter.MatchesProject(session.ProjectID) {
+			!filter.MatchesPersonalSession(session.ProjectID, session.UserID) {
 			continue
 		}
 		if filter.WorkflowID != "" || filter.IssueSource != "" || filter.RequirementsOnly {

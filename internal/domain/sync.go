@@ -58,6 +58,8 @@ type ScheduleJobBlocker struct {
 }
 
 type ScheduleJob struct {
+	// Language records the locale in which the schedule was saved.
+	Language             string                `json:"language,omitempty"`
 	SharedTaskID         string                `json:"sharedTaskId,omitempty"`
 	SharedTaskVersion    int                   `json:"sharedTaskVersion,omitempty"`
 	ParameterValues      map[string]string     `json:"parameterValues,omitempty"`
