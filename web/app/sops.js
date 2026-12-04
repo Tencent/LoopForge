@@ -721,8 +721,19 @@ async function adoptGenericTemplate(){
   }catch(e){toast(e.message||'复制通用模板失败')}
   finally{button.disabled=false;button.textContent='复制到本项目'}
 }
+function projectSOPEmptyMessage(writable, hasDefault){
+  if(!writable){
+    return hasDefault
+      ?lfT('本项目没有自建或复制的 LOOP。可以查看上方默认 LOOP。','This project has no custom LOOPs. View the default LOOP above.')
+      :lfT('本项目还没有可查看的 LOOP。','This project has no LOOPs to view yet.');
+  }
+  return hasDefault
+    ?lfT('本项目还没有自建或复制的 LOOP。可以使用上方默认 LOOP，也可以复制一个模板开始。','This project has no custom LOOPs. Use the default above or copy a template to get started.')
+    :lfT('当前项目还没有 LOOP。可以新建，或从共享模板 / 通用模板复制一份。','Create a LOOP or copy a shared or built-in template to get started.');
+}
 function renderSOPCatalog(){
-  const create=$('#newSOP');if(create)create.hidden=!issueProjectWritable(state.projectFilter);
+  const writable=issueProjectWritable(state.projectFilter);
+  const create=$('#newSOP');if(create)create.hidden=!writable;
   renderCatalogScopes();
   let workflows=scopedWorkflows();
   const metrics=new Map((state.data.workflowMetrics||[]).map(m=>[m.workflowId,m]));
@@ -749,7 +760,7 @@ function renderSOPCatalog(){
     defaultHost.textContent=projectDefault?lfT(`项目默认 LOOP · ${projectDefault.name}`,`Project default LOOP · ${projectDefault.name}`):'';
     defaultHost.onclick=()=>catalogGeneric(projectDefault)?openGenericTemplateModal(projectDefault.id):openSOPDesigner(projectDefault.id);
   }
-  const empty=state.sopScope==='generic'?'通用模板暂时不可用。它们由平台维护、与项目无关，所有项目都能复制使用。':state.sopScope==='shared'?'还没有共享给当前项目的 LOOP。把本项目模板设为共享后，其他项目会在这里看到。':state.sopScope==='archived'?lfT('本项目没有已归档的 LOOP。','This project has no archived LOOPs.'):projectDefault?lfT('本项目还没有自建或复制的 LOOP。可以使用上方默认 LOOP，也可以复制一个模板开始。','This project has no custom LOOPs. Use the default above or copy a template to get started.'):'当前项目还没有 LOOP。可以新建，或从共享模板 / 通用模板复制一份。';
+  const empty=state.sopScope==='generic'?'通用模板暂时不可用。它们由平台维护、与项目无关，所有项目都能复制使用。':state.sopScope==='shared'?'还没有共享给当前项目的 LOOP。把本项目模板设为共享后，其他项目会在这里看到。':state.sopScope==='archived'?lfT('本项目没有已归档的 LOOP。','This project has no archived LOOPs.'):projectSOPEmptyMessage(writable, !!projectDefault);
   const emptyText=filter!=='all'&&scopedWorkflows().length?'当前筛选下没有 LOOP。可以切换健康状态查看全部。':empty;
   const sopCatalog=$('#sopCatalog');
   bindSOPCatalogEvents(sopCatalog);
