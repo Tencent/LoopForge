@@ -289,9 +289,3 @@ test('SkillHub asynchronous loader fallbacks localize without altering raw provi
     assert.equal(details?.querySelector('[data-i18n-skip]')?.textContent,raw,lang);
   }
 });
-
-
-
-
-
-
