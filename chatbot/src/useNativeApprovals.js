@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, sessionPath, write } from "./api";
+import { chatT } from "./locale.js";
 
 // The one poll both the approval cards, the reply status and the tool rows
 // read. One request per second per open conversation, only while a turn can
@@ -66,7 +67,7 @@ export function useNativeApprovals(chat) {
         setItems((old) => (isSame(old, mine) ? old : mine));
         setLoadError("");
       } catch (e) {
-        if (activeTurn.current === turn) setLoadError(e.message || "获取待审批操作失败");
+        if (activeTurn.current === turn) setLoadError(e?.message || chatT("获取待审批操作失败", "Không tải được thao tác chờ phê duyệt", "Could not load pending approvals"));
       }
     }
     void refresh();
@@ -95,10 +96,10 @@ export function useNativeApprovals(chat) {
         if (e?.status === 409) {
           // The turn this card belonged to is over; the approval cannot apply.
           turn.decidedAt.set(item.id, Date.now());
-          setExpired(e.message || "本轮已结束，审批已失效");
+          setExpired(e.message || chatT("本轮已结束，审批已失效", "Lượt này đã kết thúc; phê duyệt không còn hiệu lực", "This turn has ended; the approval expired"));
           setItems((old) => old.filter((row) => row.id !== item.id));
         } else {
-          setDecideError(e?.message || "审批失败，请重试");
+          setDecideError(e?.message || chatT("审批失败，请重试", "Không thể phê duyệt, hãy thử lại", "Approval failed. Please try again."));
         }
       } finally {
         if (activeTurn.current === turn) {

@@ -58,7 +58,7 @@ function effortPreference(executor, model) {
 }
 
 const runnerLoginExecutors = ["codex", "claude-code", "agy", "grok"];
-const historyPendingMessage = "正在补齐更早的对话，请稍候再操作。";
+const historyPendingMessage = () => chatT("正在补齐更早的对话，请稍候再操作。", "Đang tải phần trước của cuộc trò chuyện, vui lòng chờ rồi thao tác.", "Earlier messages are still loading. Please wait before continuing.");
 
 function usesRunnerLogin(machine, executor) {
   return runnerLoginExecutors.includes(executor) &&
@@ -905,10 +905,12 @@ export function useChat() {
     sponsored, activeModelEntry, activeModel, activeEffort,
   } = composerModel;
   let modelCredentialSource = "";
-  if (sponsored) modelCredentialSource = "平台共享模型";
-  else if (usesRunnerLogin(runner, executor)) modelCredentialSource = "执行机器本机登录";
+  if (sponsored) modelCredentialSource = chatT("平台共享模型", "Mô hình dùng chung của nền tảng", "Platform-shared model");
+  else if (usesRunnerLogin(runner, executor)) modelCredentialSource = chatT("执行机器本机登录", "Đăng nhập cục bộ trên Runner", "Signed in locally on Runner");
   else if (executor && personalEngineConfigured(user, executor)) {
-    modelCredentialSource = codeBuddy ? "个人 API Key" : "个人凭据";
+    modelCredentialSource = codeBuddy
+      ? chatT("个人 API Key", "API Key cá nhân", "Personal API key")
+      : chatT("个人凭据", "Thông tin xác thực cá nhân", "Personal credentials");
   }
   const loadProviderCatalog = useCallback((key, executor, runnerId) => {
     const existing = catalogRequests.current.get(key);
@@ -1238,7 +1240,7 @@ export function useChat() {
       return false;
     }
     if (historyPending()) {
-      setError("正在补齐更早的对话，请稍候再发送。");
+      setError(chatT("正在补齐更早的对话，请稍候再发送。", "Đang tải phần trước của cuộc trò chuyện, vui lòng chờ rồi gửi lại.", "Earlier messages are still loading. Please wait before sending."));
       return false;
     }
     if (!executor || missingServerCLI) return false;
@@ -1471,7 +1473,7 @@ export function useChat() {
   }
   async function edit(index, content, fork = false) {
     if (historyPending()) {
-      setError(historyPendingMessage);
+      setError(historyPendingMessage());
       return null;
     }
     try {
@@ -1532,7 +1534,7 @@ export function useChat() {
     }
   }
   async function applyDraft(messageIndex, draftIndex, review = {}) {
-    if (historyPending()) throw Error(historyPendingMessage);
+    if (historyPending()) throw Error(historyPendingMessage());
     const id = activeId;
     const key = `${id}:${messageIndex}:${draftIndex}`;
     if (applyingRef.current.has(key)) throw Error(chatT("这项操作正在执行，请稍候。", "Thao tác này đang thực thi, vui lòng thử lại sau."));
@@ -1646,7 +1648,7 @@ export function useChat() {
   // Answers an assistant proposal card. Declining work the assistant had not
   // started continues with the turn the server returns.
   async function decideProposal(messageIndex, draftIndex, decision, approvalMode = "confirm") {
-    if (historyPending()) throw Error(historyPendingMessage);
+    if (historyPending()) throw Error(historyPendingMessage());
     const id = activeId;
     if (generation?.status === "running")
       throw Error(chatT("请等待回复结束后再处理建议。", "Chờ phản hồi kết thúc trước khi xử lý đề xuất."));
