@@ -575,16 +575,19 @@ func (e *Engine) reclaimSandboxes() {
 	if containers > 0 {
 		log.Printf("reclaimed %d finished sandbox container(s)", containers)
 	}
-	keep := e.repo.LiveSandboxDockerfiles()
-	for _, profile := range e.repo.Sandboxes() {
-		if spec := domain.RunnerSandbox(profile); spec.Dockerfile != nil {
-			keep = append(keep, *spec.Dockerfile)
-		}
+	liveDockerfiles, err := e.repo.LiveSandboxDockerfiles()
+	if err != nil {
+		log.Printf("skip cached docker image cleanup: load run Dockerfiles: %v", err)
+		return
 	}
-	images, err := e.sandboxes.ReclaimCachedDockerImages(context.Background(), keep)
+	catalogDockerfiles, err := e.repo.SandboxDockerfiles()
+	if err != nil {
+		log.Printf("skip cached docker image cleanup: load catalog Dockerfiles: %v", err)
+		return
+	}
+	images, err := e.sandboxes.ReclaimCachedDockerImages(context.Background(), append(liveDockerfiles, catalogDockerfiles...))
 	if err != nil {
 		log.Printf("reclaim cached docker images: %v", err)
-		return
 	}
 	if images > 0 {
 		log.Printf("reclaimed %d unused docker image cache tag(s)", images)
