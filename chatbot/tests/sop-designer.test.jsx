@@ -108,6 +108,9 @@ describe("SopDesigner", () => {
 
   beforeEach(() => {
     localStorage.clear();
+    // These workflow assertions intentionally use the original Chinese UI copy.
+    // Default-Vietnamese behavior is covered by the explicit locale test above.
+    localStorage.setItem("loopforge.lang", "zh");
     frame = document.createElement("iframe");
     document.body.append(frame);
     canvas = frame.contentWindow;

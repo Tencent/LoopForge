@@ -574,7 +574,14 @@ paths:
       tags: [System]
       operationId: getHealth
       summary: Check service health
+      parameters:
+        - in: query
+          name: ready
+          description: Set to 1 to also require a working database connection.
+          schema: {type: string, enum: ["1"]}
       responses:
+        "503":
+          description: Database unavailable during a readiness check
         "200":
           description: Service is healthy
           content:
@@ -5772,6 +5779,7 @@ components:
           description: Requested role while pending, granted role once approved.
         reason: {type: string}
         status: {type: string, enum: [pending, approved, rejected, withdrawn]}
+        viewerIsProjectMember: {type: boolean, description: Current membership of the caller in this project. Included in list responses.}
         reviewerId: {type: integer, format: int64}
         createdAt: {type: string, format: date-time}
         updatedAt: {type: string, format: date-time}

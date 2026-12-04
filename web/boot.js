@@ -3,10 +3,10 @@
 window.lfT = window.lfT || ((zh) => zh);
 (() => {
   const root = document.documentElement;
-  let lang = 'zh';
+  let lang = 'vi';
   try {
     const saved = localStorage.getItem('loopforge.lang');
-    lang = ['zh', 'en', 'vi'].includes(saved) ? saved : 'zh';
+    lang = ['zh', 'en', 'vi'].includes(saved) ? saved : 'vi';
   } catch (_) { /* Restricted storage still permits the default interface. */ }
   root.dataset.lang = lang;
   root.lang = lang === 'vi' ? 'vi-VN' : lang === 'en' ? 'en' : 'zh-CN';

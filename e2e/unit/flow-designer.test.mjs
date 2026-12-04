@@ -18,6 +18,10 @@ const seedStart = appSource.indexOf('const SOP_SEED_TEMPLATE_IDS=');
 const seedEnd = appSource.indexOf('function agentWizardSubject()', seedStart);
 assert.ok(seedStart >= 0 && seedEnd > seedStart, 'seed display helper source is missing');
 const seedHelpers = appSource.slice(seedStart, seedEnd);
+const ownersStart = appSource.indexOf('function agentReferenceWorkflows()');
+const ownersEnd = appSource.indexOf('async function refreshWorkflowAgents(', ownersStart);
+assert.ok(ownersStart >= 0 && ownersEnd > ownersStart, 'role ownership helper source is missing');
+const ownershipHelpers = appSource.slice(ownersStart, ownersEnd);
 const localeSource = fs.readFileSync(path.join(web, '..', 'i18n.js'), 'utf8');
 
 const fakeEl = (extra = {}) => ({
@@ -70,9 +74,11 @@ function load({ workflows = [], projectId = 'p1', elements = {}, groups = [], ag
     renderAll: () => {},
   };
   ctx.window = ctx;
+  ctx.lfT = zh => zh;
   vm.createContext(ctx);
   vm.runInContext(localeSource, ctx, { filename: 'i18n.js' });
   vm.runInContext(seedHelpers, ctx, { filename: 'app.js (seed display helpers)' });
+  vm.runInContext(ownershipHelpers, ctx, { filename: 'app.js (role ownership helpers)' });
   for (const f of files) vm.runInContext(fs.readFileSync(path.join(web, f), 'utf8'), ctx, { filename: f });
   const run = code => vm.runInContext(code, ctx);
   // vm objects live in another realm; compare plain JSON copies.
@@ -256,6 +262,33 @@ test('the node library search filters roles and built-in items and shows an empt
   assert.match(roles.innerHTML, /role="button" tabindex="0"/, 'library items are keyboard focusable');
   assert.equal(empty.hidden, true);
   assert.deepEqual([...control, ...collab].map(i => i.hidden), [false, false, false, false]);
+});
+
+test('same-named roles in the node library show their owning LOOP without changing role identities', () => {
+  const q = fakeEl(), roles = fakeEl(), empty = fakeEl(), count = fakeEl();
+  const elements = { flowPaletteQ: q, flowPaletteRoles: roles, flowPaletteEmpty: empty, flowPaletteRoleCount: count, flowPalette: fakeEl() };
+  const agents = [
+    {id: 'role-alpha', name: 'Developer', projectId: 'p1', model: 'Model A'},
+    {id: 'role-beta', name: 'Developer', projectId: 'p1', model: 'Model B'},
+    {id: 'role-new', name: 'Developer', projectId: 'p1', model: 'Model C'},
+  ];
+  const workflows = [
+    {id: 'wf-alpha', projectId: 'p1', name: 'LOOP Alpha', nodes: [{type: 'agent', agentId: 'role-alpha'}]},
+    {id: 'wf-beta', projectId: 'p1', name: 'LOOP Beta', nodes: [{type: 'agent', agentId: 'role-beta'}]},
+  ];
+  const {ctx, run} = load({workflows, agents, elements});
+  ctx.state.workflow = workflows[0];
+  ctx.state.data.agents = agents;
+  run('flowPalette.render()');
+  assert.match(roles.innerHTML, /data-agent-id="role-alpha"[\s\S]*LOOP Alpha/);
+  assert.match(roles.innerHTML, /data-agent-id="role-beta"[\s\S]*LOOP Beta/);
+  assert.match(roles.innerHTML, /data-agent-id="role-new"[\s\S]*未被 LOOP 引用/);
+  assert.equal(count.textContent, '3');
+  q.value = 'LOOP Beta';
+  run('flowPalette.render()');
+  assert.match(roles.innerHTML, /data-agent-id="role-beta"/);
+  assert.doesNotMatch(roles.innerHTML, /data-agent-id="role-alpha"/);
+  assert.doesNotMatch(roles.innerHTML, /data-agent-id="role-new"/);
 });
 
 test('the LOOP switcher query filters by name or id and reports no match', () => {

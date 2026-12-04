@@ -444,3 +444,99 @@ test('platform runner card and auto assignment respect project and admin permiss
   assert.match(card().textContent, /不限同时运行数/);
   assert.equal(card().querySelector('.runner-status').textContent, '离线');
 });
+
+test('runner connect and uninstall copy buttons work over plain HTTP, HTTPS, and manual-copy fallback', async (t) => {
+  const app = await loadApp({ origin: 'http://10.0.0.8:8080' });
+  t.after(app.close);
+  app.evaluate(`
+    state.currentUser={id:1,loginName:'owner'};
+    state.runnerBindCode={code:'BIND-HTTP-99',expiresAt:'2099-01-01T00:00:00Z'};
+    renderRunnersView();
+  `);
+
+  const bindPre = app.document.querySelector('#bindCliCommand');
+  const bindBtn = app.document.querySelector('#copyBindCommand');
+  const uninstallPre = app.document.querySelector('#uninstallCliCommand');
+  const uninstallBtn = app.document.querySelector('#copyUninstallCommand');
+  const expectedBind = bindPre.textContent.trim();
+  const expectedUninstall = uninstallPre.textContent.trim();
+  assert.match(expectedBind, /--server 'http:\/\/10\.0\.0\.8:8080' --token BIND-HTTP-99 --service/);
+  assert.match(expectedUninstall, /--uninstall/);
+
+  // 1. Plain HTTP: isSecureContext is false and navigator.clipboard is absent.
+  Object.defineProperty(app.window, 'isSecureContext', { configurable: true, value: false });
+  Object.defineProperty(app.window.navigator, 'clipboard', { configurable: true, value: undefined });
+  const execCalls = [];
+  let execResult = true;
+  app.document.execCommand = (command) => {
+    const active = app.document.activeElement;
+    execCalls.push({
+      command,
+      value: active?.value,
+      selected: active?.value?.slice(active.selectionStart, active.selectionEnd),
+      inBox: !!active?.closest?.('.runner-command-box'),
+    });
+    return execResult;
+  };
+
+  bindBtn.focus();
+  bindBtn.click();
+  assert.deepEqual(execCalls, [{ command: 'copy', value: expectedBind, selected: expectedBind, inBox: true }]);
+  assert.equal(bindBtn.textContent, '已复制');
+  assert.equal(bindBtn.classList.contains('copied'), true);
+  assert.equal(app.document.querySelector('#runnersView textarea'), null);
+  assert.equal(app.document.activeElement, bindBtn);
+  assert.match(app.document.querySelector('#toastContainer').textContent, /已复制，10 分钟内有效/);
+
+  uninstallBtn.focus();
+  uninstallBtn.click();
+  assert.equal(execCalls.length, 2);
+  assert.equal(execCalls[1].value, expectedUninstall);
+  assert.equal(execCalls[1].selected, expectedUninstall);
+  assert.equal(uninstallBtn.textContent, '已复制');
+  assert.equal(app.document.activeElement, uninstallBtn);
+  assert.match(app.document.querySelector('#toastContainer').textContent, /已复制卸载命令/);
+
+  // 2. When the browser also refuses execCommand('copy'), select the command text and prompt manual copy.
+  execResult = false;
+  bindBtn.classList.remove('copied');
+  bindBtn.textContent = '复制命令';
+  delete bindBtn.dataset.label;
+  bindBtn.click();
+  assert.equal(bindBtn.textContent, '复制命令');
+  assert.equal(bindBtn.classList.contains('copied'), false);
+  assert.equal(app.window.getSelection().toString().trim(), expectedBind);
+  assert.match(app.document.querySelector('#toastContainer').textContent, /复制失败，请手动选择复制/);
+
+  // 3. Secure context uses navigator.clipboard.writeText, and falls back to execCommand if writeText rejects.
+  execResult = true;
+  const clipboardWrites = [];
+  let rejectClipboard = false;
+  Object.defineProperty(app.window, 'isSecureContext', { configurable: true, value: true });
+  Object.defineProperty(app.window.navigator, 'clipboard', {
+    configurable: true,
+    value: {
+      writeText: async (value) => {
+        if (rejectClipboard) throw new Error('NotAllowedError');
+        clipboardWrites.push(value);
+      },
+    },
+  });
+
+  bindBtn.click();
+  await settle(4);
+  assert.deepEqual(clipboardWrites, [expectedBind]);
+  assert.equal(bindBtn.textContent, '已复制');
+  assert.equal(bindBtn.classList.contains('copied'), true);
+
+  rejectClipboard = true;
+  const beforeFallback = execCalls.length;
+  uninstallBtn.classList.remove('copied');
+  uninstallBtn.textContent = '复制';
+  delete uninstallBtn.dataset.label;
+  uninstallBtn.click();
+  await settle(4);
+  assert.equal(execCalls.length, beforeFallback + 1);
+  assert.equal(execCalls.at(-1).value, expectedUninstall);
+  assert.equal(uninstallBtn.textContent, '已复制');
+});

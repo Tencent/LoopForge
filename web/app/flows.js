@@ -127,11 +127,37 @@ function flowStatusPill(wf){
 }
 let workflowPublishing=false;
 const copiedWorkflowRoleChecks=new Map();
+function missingWorkflowRoles(workflow){
+  return (workflow?.nodes||[]).filter(node=>node.type==='agent'&&node.agentId&&!isPreviewBuildNode(node.id)
+    &&!(state.data.agents||[]).some(role=>role.id===node.agentId&&projectWorkflowAgent(role,workflow.projectId)));
+}
 function prepareWorkflowCopy(workflow,forceRefresh=false){
   replaceCatalogItem('workflow',workflow);
   const bindings=(workflow.nodes||[]).filter(node=>node.type==='agent'&&node.agentId&&!isPreviewBuildNode(node.id));
-  const hasMissing=bindings.some(node=>!(state.data.agents||[]).some(role=>role.id===node.agentId&&projectWorkflowAgent(role,workflow.projectId)));
-  if(bindings.length&&(forceRefresh||hasMissing))copiedWorkflowRoleChecks.set(workflow.id,{status:'loading'});
+  if(bindings.length&&(forceRefresh||missingWorkflowRoles(workflow).length))copiedWorkflowRoleChecks.set(workflow.id,{status:'loading'});
+}
+// A LOOP copied outside this page (by the AI assistant, in another tab or by
+// another member) binds roles created after the role catalog was loaded, and
+// the catalog list refresh brings in the LOOP but not its roles. Reload the
+// catalog before calling them unavailable; roles still missing afterwards are
+// not fetched again until the set changes.
+const workflowRoleReloads=new Map();
+function missingWorkflowRoleKey(workflow){return missingWorkflowRoles(workflow).map(node=>node.agentId).sort().join(',')}
+function workflowRolesLoading(workflow=state.workflow){
+  return copiedWorkflowRoleChecks.get(workflow?.id)?.status==='loading'||workflowRoleReloads.get(workflow?.id)==='loading';
+}
+async function reloadMissingWorkflowRoles(workflow=state.workflow){
+  if(!workflow?.id||catalogGeneric(workflow)||copiedWorkflowRoleChecks.has(workflow.id))return false;
+  const key=missingWorkflowRoleKey(workflow),previous=workflowRoleReloads.get(workflow.id);
+  if(!key||previous==='loading'||previous===key)return false;
+  workflowRoleReloads.set(workflow.id,'loading');
+  if(state.workflow?.id===workflow.id){renderCanvas();renderProperties()}
+  const loaded=await reloadCatalogAfterAdoption();
+  const current=state.workflow?.id===workflow.id?state.workflow:workflow;
+  const still=loaded?missingWorkflowRoleKey(current):'';
+  if(still)workflowRoleReloads.set(workflow.id,still);else workflowRoleReloads.delete(workflow.id);
+  if(state.workflow?.id===workflow.id){renderCanvas();renderProperties()}
+  return loaded&&!still;
 }
 async function reloadCopiedWorkflowRoles(workflow){
   if(!copiedWorkflowRoleChecks.has(workflow.id))return true;
@@ -140,8 +166,7 @@ async function reloadCopiedWorkflowRoles(workflow){
   const stored=(state.data.workflows||[]).find(item=>item.id===workflow.id)||workflow;
   const loaded=await reloadCatalogAfterAdoption(stored);
   const current=state.workflow?.id===workflow.id?state.workflow:workflow;
-  const missing=(current.nodes||[]).filter(n=>n.type==='agent'&&n.agentId&&!isPreviewBuildNode(n.id)
-    &&!(state.data.agents||[]).some(role=>role.id===n.agentId&&projectWorkflowAgent(role,current.projectId)));
+  const missing=missingWorkflowRoles(current);
   if(loaded&&!missing.length)copiedWorkflowRoleChecks.delete(workflow.id);
   else copiedWorkflowRoleChecks.set(workflow.id,{status:'failed',missing:missing.map(workflowStepLabel)});
   if(state.workflow?.id===workflow.id){renderWorkflowMeta();renderCanvas();renderProperties()}
@@ -277,7 +302,7 @@ async function switchFlowWorkflow(id){
   if(!next){toast('LOOP 不存在或已删除');return false}
   if(state.workflowDirty&&!(await afConfirm({title:'放弃修改并切换流程？',message:'当前流程有未保存修改。切换后将丢弃这些修改。',danger:true,confirmText:'放弃修改并切换',cancelText:'继续编辑'}))){renderWorkflowMeta();return false}
   state.workflow=clone(next);state.selectedNode=null;state.connectFrom=null;state.connectCursor=null;state.renamingNode=null;
-  markWorkflowClean();flowHistory.clear();rememberOpenWorkflow();renderAll();refreshGenericWorkflowRoles();
+  markWorkflowClean();flowHistory.clear();rememberOpenWorkflow();renderAll();refreshGenericWorkflowRoles();reloadMissingWorkflowRoles();
   void syncWorkflowFromServer(id);
   return true;
 }
@@ -449,7 +474,7 @@ function nodeMeta(n){
     const a=workflowAgent(n.agentId),generic=catalogGeneric(state.workflow);
     const e=(state.data.executors||[]).find(x=>x.id===(a?.executorId||n.executorId));
     const roleCheck=copiedWorkflowRoleChecks.get(state.workflow?.id);
-    const loading=roleCheck?.status==='loading';
+    const loading=workflowRolesLoading();
     const roleMissing=roleCheck?.status==='failed'?lfT('检查角色绑定','Check role binding'):lfT('角色不可用','Role unavailable');
     const subtitle=a?.name||(n.agentId?(loading?lfT('正在读取角色…','Loading role…'):generic?n.agentId:roleMissing):'未绑定角色');
     const tags=[];
@@ -1282,9 +1307,12 @@ function agentBindCard(n){
   const exec=(state.data.executors||[]).find(x=>x.id===(agent?.executorId||n.executorId));
   const generic=catalogGeneric(state.workflow);
   const projectId=state.workflow?.projectId||state.projectFilter||'',projects=state.data.projects||[];
-  const invalid=n.agentId&&!agent?'<option value="" selected disabled>当前绑定角色不可用，请重新选择</option>':'';
+  const invalid=n.agentId&&!agent?`<option value="" selected disabled>${workflowRolesLoading()?lfT('正在读取角色…','Loading role…','Đang tải vai trò…'):'当前绑定角色不可用，请重新选择'}</option>`:'';
   const available=workflowAgents(),owned=available.filter(x=>!generic&&x.projectId===projectId),shared=available.filter(x=>!generic&&x.projectId!==projectId);
-  const options=items=>items.map(x=>{const owner=projects.find(p=>p.id===x.projectId)?.name||x.projectId;return `<option data-i18n-skip value="${escapeHTML(x.id)}" ${x.id===n.agentId?'selected':''}>${escapeHTML(sopSeedRoleDisplayName(x,state.workflow))}${!generic&&x.projectId!==projectId?` · ${window.lfT('来自','from','từ')} ${escapeHTML(owner)}`:''}</option>`}).join('');
+  // Disambiguate same-named roles without replacing translated or user-authored names.
+  const colliding=agentsNeedingOwnerLabel(available),referenced=agentReferenceWorkflows();
+  const ownerSuffix=x=>colliding.has(normalizeRoleName(x.name))?` · ${agentOwnerLabel(x,referenced)}`:'';
+  const options=items=>items.map(x=>{const owner=projects.find(p=>p.id===x.projectId)?.name||x.projectId;return `<option data-i18n-skip value="${escapeHTML(x.id)}" ${x.id===n.agentId?'selected':''}>${escapeHTML(sopSeedRoleDisplayName(x,state.workflow))}${escapeHTML(ownerSuffix(x))}${!generic&&x.projectId!==projectId?` · ${window.lfT('来自','from','từ')} ${escapeHTML(owner)}`:''}</option>`}).join('');
   const grouped=generic
     ?(available.length?`<optgroup label="${window.lfT('通用模板角色','Starter-template roles','Vai trò của mẫu chung')} · ${available.length} ${window.lfT('个角色','roles','vai trò')}">${options(available)}</optgroup>`:'')
     :(owned.length?`<optgroup label="${window.lfT('本项目角色','Project roles','Vai trò của dự án')} · ${owned.length} ${window.lfT('个角色','roles','vai trò')}">${options(owned)}</optgroup>`:'')+(shared.length?`<optgroup label="${window.lfT('共享角色','Shared roles','Vai trò dùng chung')} · ${shared.length} ${window.lfT('个角色','roles','vai trò')}">${options(shared)}</optgroup>`:'');

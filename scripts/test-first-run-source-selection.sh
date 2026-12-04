@@ -9,7 +9,7 @@ fixture_dir="$(mktemp -d)"
 trap 'rm -rf "$fixture_dir"' EXIT
 
 awk '
-  /^      - name: Install the pinned release, or build this checkout when the release cannot run it$/ { found=1; next }
+  /^      - name: Build and start the exact CI checkout$/ { found=1; next }
   found && /^        run: \|$/ { body=1; next }
   body && /^      - / { exit }
   body { sub(/^          /,""); print }
@@ -84,10 +84,16 @@ run_case() {
 # On PRs, never use an old published release: test this exact code checkout.
 run_case 'PR builds checkout without querying release' pull_request 0 0 0 dev 0
 run_case 'PR still builds checkout if remote commands would fail' pull_request 2 2 2 dev 0
-# Existing release smoke and schema fallback must retain their semantics.
-run_case 'push tests published release when compatible' push 0 0 0 -d 3
-run_case 'push builds checkout when image is missing' push 1 0 0 dev 1
-run_case 'push uses published release if tag comparison unavailable' push 0 1 0 -d 2
-run_case 'push builds checkout when schema diverged' push 0 0 1 dev 3
+# Every main push must test the exact checkout, not an older published image.
+# Published-image smoke is independently enforced by the tagged release workflow.
+run_case 'main push builds checkout even if pinned image exists' push 0 0 0 dev 0
+run_case 'main push never depends on registry availability' push 1 0 0 dev 0
+run_case 'main push never fetches a missing old release tag' push 0 1 0 dev 0
+run_case 'main push does not test stale schema or UI from pinned image' push 0 0 1 dev 0
+if ! grep -q 'Smoke-test the published image by digest' "$repo_root/.github/workflows/release.yml" ||
+   ! grep -q './start.sh -d' "$repo_root/.github/workflows/release.yml"; then
+  echo 'FAIL: independent published-image release smoke must remain enforced' >&2
+  exit 1
+fi
 
 echo "PASS: $case_count first-run install decisions verified with isolated mocks"

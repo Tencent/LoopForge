@@ -4365,5 +4365,12 @@ Object.assign(window.LF_I18N_EN, {
   "交付阶段": "Delivery stages",
   "选择阶段以筛选下方需求": "Select a stage to filter the requirements below",
   "全部项目（含个人对话）": "All projects & personal chats",
-  "可见项目": "Visible projects"
+  "可见项目": "Visible projects",
+  "对话目录": "Conversation outline",
+  "对话目录列表": "Conversation outline list",
+  "正在生成回复…": "Generating reply…",
+  "暂无回复": "No reply yet",
+  "上传的文件": "Uploaded file",
+  "（空消息）": "(Empty message)",
+  "已停止，以上是停止前的内容。": "Stopped. Everything above was written before stopping."
 });

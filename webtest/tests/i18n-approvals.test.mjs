@@ -290,7 +290,7 @@ test('bulk approve failures keep the LOOP name and translate the server error in
 });
 
 test('bulk approve failures stay in Chinese in Chinese mode', async (t) => {
-  const app = await loadApp({ lang: '' });
+  const app = await loadApp({ lang: 'zh' });
   t.after(app.close);
   app.router.post('/api/runs/run-a/approve', { status: 409, body: { error: '工作项已交付闭环，请先重新打开后再触发 LOOP' } });
   const runs = [{ ...run, id: 'run-a', events: [] }];

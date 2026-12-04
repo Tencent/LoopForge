@@ -3,11 +3,11 @@
 // using the zh→en dictionary in i18n-en.js. Vietnamese falls back to English for future missing entries; Chinese mode is a no-op.
 (() => {
   const root = document.documentElement;
-  const lang = ['en', 'vi'].includes(root.dataset.lang) ? root.dataset.lang : 'zh';
+  const lang = ['zh', 'en', 'vi'].includes(root.dataset.lang) ? root.dataset.lang : 'vi';
   window.lfLang = () => lang;
   window.lfSetLang = next => {
-    const value = ['en', 'vi'].includes(next) ? next : 'zh';
-    const current = ['en', 'vi'].includes(root.dataset.lang) ? root.dataset.lang : 'zh';
+    const value = ['zh', 'en', 'vi'].includes(next) ? next : 'vi';
+    const current = ['zh', 'en', 'vi'].includes(root.dataset.lang) ? root.dataset.lang : 'vi';
     if (value === current || root.classList.contains('lang-leaving')) return;
     try { localStorage.setItem('loopforge.lang', value); } catch { /* A blocked store keeps the previous language after reload. */ }
     // Let forms save drafts before the language switch forces a reload.
@@ -38,7 +38,7 @@
   window.lfT = (zh, en, vi) => lang === 'vi' ? (vi ?? window.LF_I18N_VI?.[zh] ?? en ?? zh) : (lang === 'en' ? en : zh);
 
   function bindLangSwitch() {
-    const current = ['en', 'vi'].includes(root.dataset.lang) ? root.dataset.lang : 'zh';
+    const current = ['zh', 'en', 'vi'].includes(root.dataset.lang) ? root.dataset.lang : 'vi';
     document.querySelectorAll('.lang-switch').forEach(group => {
       group.querySelectorAll('[data-lang-value]').forEach(btn => {
         const on = btn.dataset.langValue === current;

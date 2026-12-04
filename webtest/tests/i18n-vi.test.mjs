@@ -41,7 +41,7 @@ test('existing English and Chinese preferences still work', () => {
   const zh = fixture('zh');
   assert.equal(zh.root.lang, 'zh-CN');
   assert.equal(zh.window.lfT('登录', 'Sign in'), '登录');
-  assert.equal(fixture('invalid').root.lang, 'zh-CN');
+  assert.equal(fixture('invalid').root.lang, 'vi-VN');
 });
 test('Vietnamese catalogue only contains real source keys and nonempty translations', () => {
   const { window } = fixture('vi');
@@ -50,6 +50,24 @@ test('Vietnamese catalogue only contains real source keys and nonempty translati
     assert.ok(value.trim(), key);
   }
   assert.deepEqual(Object.keys(window.LF_I18N_VI).sort(), Object.keys(window.LF_I18N_EN).sort());
+});
+
+test('new conversation-outline upstream keys are fully mapped in English and Vietnamese', () => {
+  const { window } = fixture('vi');
+  const added = [
+    ['对话目录', 'Conversation outline', 'Mục lục cuộc trò chuyện'],
+    ['对话目录列表', 'Conversation outline list', 'Danh sách mục lục cuộc trò chuyện'],
+    ['正在生成回复…', 'Generating reply…', 'Đang tạo phản hồi…'],
+    ['暂无回复', 'No reply yet', 'Chưa có phản hồi'],
+    ['上传的文件', 'Uploaded file', 'Tệp đã tải lên'],
+    ['（空消息）', '(Empty message)', '(Tin nhắn trống)'],
+    ['已停止，以上是停止前的内容。', 'Stopped. Everything above was written before stopping.', 'Đã dừng. Nội dung phía trên được tạo trước khi dừng.'],
+  ];
+  for (const [zh, en, vi] of added) {
+    assert.equal(window.LF_I18N_EN[zh], en, zh);
+    assert.equal(window.LF_I18N_VI[zh], vi, zh);
+    assert.equal(window.lfTranslate(zh), vi, zh);
+  }
 });
 
 test('Vietnamese dynamic messages preserve values and localize units', () => {

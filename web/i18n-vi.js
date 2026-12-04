@@ -8572,5 +8572,12 @@ Object.assign(window.LF_I18N_VI, {
   "交付阶段": "Các giai đoạn bàn giao",
   "选择阶段以筛选下方需求": "Chọn giai đoạn để lọc các yêu cầu bên dưới",
   "全部项目（含个人对话）": "Tất cả dự án (bao gồm hội thoại cá nhân)",
-  "可见项目": "Các dự án có quyền xem"
+  "可见项目": "Các dự án có quyền xem",
+  "对话目录": "Mục lục cuộc trò chuyện",
+  "对话目录列表": "Danh sách mục lục cuộc trò chuyện",
+  "正在生成回复…": "Đang tạo phản hồi…",
+  "暂无回复": "Chưa có phản hồi",
+  "上传的文件": "Tệp đã tải lên",
+  "（空消息）": "(Tin nhắn trống)",
+  "已停止，以上是停止前的内容。": "Đã dừng. Nội dung phía trên được tạo trước khi dừng."
 });
