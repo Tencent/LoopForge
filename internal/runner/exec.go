@@ -361,6 +361,7 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("workspace %s: %v", dir, err)}
 	}
 
+	command = flowruntime.PrepareHostOpenCodeCommand(ctx, dir, command)
 	argv := command.Argv
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = dir

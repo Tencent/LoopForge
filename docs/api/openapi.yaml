@@ -1349,6 +1349,10 @@ paths:
                 codexBaseUrl: {type: string, description: "HTTP(S) Responses API base URL. Omitted preserves the value; empty uses the official endpoint."}
                 claudeCodeApiKey: {type: string, writeOnly: true, description: "Blank preserves the stored key."}
                 claudeCodeApiKeyClear: {type: boolean}
+                claudeCodeAuthMode:
+                  type: string
+                  enum: [api-key, bearer]
+                  description: "Send x-api-key or Authorization: Bearer. A blank key applies the mode to the saved credential. When the mode is omitted, a Bearer prefix selects Bearer authentication."
                 claudeCodeBaseUrl: {type: string, description: "HTTP(S) Anthropic-compatible service URL. Omitted preserves the value; empty uses the official endpoint."}
       responses:
         "200":
@@ -3481,6 +3485,29 @@ paths:
                 $ref: "#/components/schemas/OpenObject"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /api/runners/{runnerId}/name:
+    parameters:
+      - {name: runnerId, in: path, required: true, schema: {type: string}}
+    put:
+      tags: [Runners]
+      operationId: setRunnerDisplayName
+      summary: Rename an execution machine owned by the signed-in user
+      description: The saved display name survives Runner registration and can be set while the machine is offline.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RunnerDisplayName"}
+      responses:
+        "200":
+          description: The saved display name
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RunnerDisplayName"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
   /api/runners/{runnerId}/workspace-root:
     parameters:
       - {name: runnerId, in: path, required: true, schema: {type: string}}
@@ -5877,6 +5904,7 @@ components:
         codexApiKeyConfigured: {type: boolean, readOnly: true}
         codexBaseUrl: {type: string}
         claudeCodeApiKeyConfigured: {type: boolean, readOnly: true}
+        claudeCodeAuthMode: {type: string, enum: [api-key, bearer], readOnly: true}
         claudeCodeBaseUrl: {type: string}
         codeBuddyInternetEnvironment: {type: string}
     RepositoryInput:
@@ -6575,6 +6603,15 @@ components:
           format: date-time
         revision:
           type: integer
+    RunnerDisplayName:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: Display name after removing leading and trailing whitespace. Control characters are rejected.
     RunnerWorkspaceRoot:
       type: object
       required: [path]

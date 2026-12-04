@@ -796,6 +796,7 @@ export default function QuickAccessWizard({
       editableProjects.map((project) => ({
         value: project.id,
         label: project.name,
+        asTyped: true,
         hint: project.key || project.id,
       })),
     [editableProjects],
@@ -885,7 +886,8 @@ export default function QuickAccessWizard({
         return {
           value: workflow.id,
           label: workflow.name,
-          hint: chatT(`${stageCount} 个阶段 · ${scopeLabel}`, `${stageCount} giai đoạn · ${scopeLabel}`),
+          asTyped: true,
+          hint: chatT(`${stageCount} 个阶段 · ${scopeLabel}`, `${stageCount} giai đoạn · ${scopeLabel}`, `${stageCount} stages · ${scopeLabel}`),
         };
       }),
     [availableWorkflows, currentProject, projectMode],

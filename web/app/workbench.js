@@ -94,10 +94,11 @@ const CREDENTIAL_KINDS=[
     extra:{name:'codexBaseUrl',label:'Base URL',placeholder:'https://api.openai.com/v1',url:true,clearWithKey:true},
     models:{name:'codexModels',engine:'codex',endpoint:'/models'},
     impact:'以 Codex 运行的 LOOP 节点将无法执行，Base URL 与模型目录一并清空。'},
-  {key:'claudeCodeApiKey',group:'model',name:'Claude Code',short:'Claude Code API Key',logo:'claude',monochrome:true,
+  {key:'claudeCodeApiKey',group:'model',name:'Claude Code',get short(){return lfT('Claude Code 凭证','Claude Code credential')},logo:'claude',monochrome:true,
     use:'AI 对话选择 Claude 执行器，以及以 Claude Code 运行的 LOOP 节点',
     description:window.lfLang?.()==='vi'?'LoopForge dùng thông tin đăng nhập được lưu tại đây; không tự đọc cấu hình Claude Code ở terminal. Khi dùng OmniRoute, nhập API Key/token của gateway và Base URL để tải và chọn mô hình.':'AI 对话切换到 Claude Code 后可选用模型目录里的模型，LOOP 在执行机器上以 Claude Code 运行的节点也使用它。目录为空时，未填 Base URL 使用 Claude Code 自带模型，填写后跟随服务发布的模型；也可以自己挑选、排序和命名。',
     guide:window.lfLang?.()==='vi'?[['Dùng token truy cập OmniRoute (không phải API Key Anthropic) khi kết nối gateway'],['Nhập Base URL của dịch vụ Anthropic tương thích, ví dụ http://localhost:20128 (không thêm /v1). Nếu LoopForge chạy trong container, localhost là container: dùng địa chỉ gateway mà máy chủ LoopForge truy cập được.'],['Lưu cấu hình, chọn Tải mô hình khả dụng hoặc thêm ID mô hình thủ công. Cài Claude Code trong terminal không tự chuyển thông tin đăng nhập vào LoopForge.']]:[['在模型服务商控制台创建 API Key'],['如走代理或私有网关，记下服务地址'],['粘贴 Key，按需填写 Base URL；保存后可在模型目录里挑选 AI 对话的模型']],
+    authMode:'claudeCodeAuthMode',
     placeholder:'请输入 Claude Code API Key',
     extra:{name:'claudeCodeBaseUrl',label:'Base URL',placeholder:'http://localhost:20128',url:true,clearWithKey:true},
     models:{name:'claudeCodeModels',engine:'claude-code',endpoint:'/v1/models'},
@@ -147,6 +148,19 @@ function credentialProtocol(kind,user){
 }
 function credentialProtocolHTML(kind,value){
   return `<label class="credential-field"><span>接口协议<em>Base URL 提供的 API</em></span><div class="credential-input is-plain is-select"><select name="protocol" aria-label="接口协议">${kind.protocol.options.map(([id,label])=>`<option value="${id}"${id===value?' selected':''}>${escapeHTML(label)}</option>`).join('')}</select></div></label>`;
+}
+const CLAUDE_CODE_AUTH_OPTIONS=[['api-key','API Key','x-api-key'],['bearer','Bearer Token','Authorization: Bearer']];
+function credentialAuthMode(kind,user){
+  if(!kind?.authMode)return '';
+  return credentialValue(user,kind.authMode)==='bearer'?'bearer':'api-key';
+}
+function credentialAuthModeLabel(value){
+  return CLAUDE_CODE_AUTH_OPTIONS.find(([id])=>id===value)?.[1]||'';
+}
+function credentialAuthModeHTML(value){
+  const label=escapeHTML(lfT('认证方式','Authentication method'));
+  const options=CLAUDE_CODE_AUTH_OPTIONS.map(([id,name,header])=>`<option value="${id}"${id===value?' selected':''}>${name} (${header})</option>`).join('');
+  return `<label class="credential-field"><span>${label}</span><div class="credential-input is-plain is-select"><select name="authMode" aria-label="${label}">${options}</select></div></label>`;
 }
 // The model list behind an Anthropic-style Base URL sits under /v1.
 function credentialModelsEndpoint(kind,protocol){
@@ -427,15 +441,16 @@ function credentialProbeDisplayError(error,kind,baseURL){
     return 'Hãy nhập API Key hoặc token của nhà cung cấp trong Cấu hình cá nhân.';
   return text;
 }
-function requestCredentialProbe(kind,{secret='',baseUrl,protocol,environment,connectOnly=false}){
+function requestCredentialProbe(kind,{secret='',baseUrl,protocol,authMode,environment,connectOnly=false}){
   return api(`/api/users/${state.currentUser.id}/cli-models/probe`,{method:'POST',body:JSON.stringify({
-    engine:kind.models.engine,apiKey:secret,baseUrl,protocol,
-    environment:environment===CODEBUDDY_SITE_UNSELECTED?undefined:environment,...(connectOnly?{connectOnly:true}:{})
+    engine:kind.models.engine,apiKey:secret,baseUrl,protocol,claudeCodeAuthMode:authMode,
+    authMode,environment:environment===CODEBUDDY_SITE_UNSELECTED?undefined:environment,...(connectOnly?{connectOnly:true}:{})
   }),silent:true});
 }
 async function probeCredentialCatalog(row,catalog,button,connectOnly=false){
   const kind=credentialKind(row.dataset.credentialRow),form=row.querySelector('.credential-editor-form'),panel=catalog.querySelector('[data-catalog-probe]');
   const extra=form?.querySelector('input[name="baseUrl"], input[name="extra"]'),secret=form?.querySelector('[name="secret"]')?.value.trim()||'',protocol=form?.querySelector('select[name="protocol"]')?.value,environment=form?.querySelector('select[name="extra"]')?.value;
+  const authMode=form?.querySelector('select[name="authMode"]')?.value;
   const extraError=extra?(extra.name==='baseUrl'?credentialBaseURLError(extra.value):credentialExtraError(kind,extra.value,protocol)):'';
   if(extraError){toast(extraError,'err');extra.focus();return}
   const token=(catalog.probeToken||0)+1;catalog.probeToken=token;catalog.probe=null;
@@ -446,7 +461,7 @@ async function probeCredentialCatalog(row,catalog,button,connectOnly=false){
   const started=performance.now();
   let result;
   try{
-    result=catalog.probeModels?await catalog.probeModels():await requestCredentialProbe(kind,{secret,baseUrl:extra?.value.trim(),protocol,environment,connectOnly});
+    result=catalog.probeModels?await catalog.probeModels():await requestCredentialProbe(kind,{secret,baseUrl:extra?.value.trim(),protocol,authMode,environment,connectOnly});
   }
   catch(err){result={error:err.message}}
   finally{setCredentialButtonBusy(button,'')}
@@ -577,7 +592,14 @@ function credentialLogo(kind,cls=''){
   return `<span class="credential-logo${kind.monochrome?' monochrome':''}${cls?' '+cls:''}">${kind.icon?credentialGlyph(kind.icon,18):`<img src="/images/credentials/${file}" alt="">`}</span>`;
 }
 function hydrateCredentialIcons(root){if(root)window.AgentFlowHarnessIcons?.hydrate?.(root)}
-function credentialSecretError(kind,value){
+function credentialSecretError(kind,value,authMode){
+  const text=String(value||'').trim();
+  if(kind?.authMode&&text){
+    const prefixed=/^Bearer(?: |$)/i.test(text);
+    const token=prefixed?text.replace(/^Bearer/i,'').trim():text;
+    if((prefixed||authMode==='bearer')&&!/^[^ \t\r\n\0]+$/.test(token))
+      return lfT('请输入有效的 Bearer Token','Enter a valid Bearer token.');
+  }
   return '';
 }
 // Advisory only: a third-party model key is accepted here but CodeBuddy answers it with 401.
@@ -644,6 +666,7 @@ function credentialSavePayload(kind,values={}){
     return {agentCliCredentials:{[kind.agentCli]:entry}};
   }
   const payload={[kind.key]:String(values.secret||'').trim()};
+  if(kind.authMode&&values.authMode!==undefined)payload[kind.authMode]=values.authMode;
   if(kind.extra&&values.extra!==undefined&&values.extra!==CODEBUDDY_SITE_UNSELECTED)payload[kind.extra.name]=String(values.extra||'').trim()||(kind.extra.fallback||'');
   if(kind.baseURL&&values.baseUrl!==undefined)payload[kind.baseURL]=String(values.baseUrl||'').trim();
   if(kind.models&&values.models!==undefined)payload[kind.models.name]=credentialCatalogStored(values.models);
@@ -699,7 +722,8 @@ function credentialSubline(kind,user){
   if(kind.extra){
     const models=kind.models&&credentialCatalogModels(credentialValue(user,kind.models.name)).length,baseUrl=credentialValue(user,kind.extra.name);
     const protocol=kind.protocol?kind.protocol.options.find(([id])=>id===credentialProtocol(kind,user))?.[1]:'';
-    return `<span>${escapeHTML(baseUrl||'官方服务')}${protocol?` · ${escapeHTML(protocol)}`:''}${models?` · ${models} 个自定义模型`:''}</span>`;
+    const authMode=credentialAuthModeLabel(credentialAuthMode(kind,user));
+    return `<span>${authMode?`${authMode} · `:''}${escapeHTML(baseUrl||'官方服务')}${protocol?` · ${escapeHTML(protocol)}`:''}${models?` · ${models} 个自定义模型`:''}</span>`;
   }
   return use;
 }
@@ -758,9 +782,11 @@ function credentialEditorHTML(kind,user){
     :credentialFieldHTML({label:kind.extra.label,note:kind.extra.note||(kind.extra.url?'留空使用官方地址':''),name:'extra',type:kind.extra.url?'url':'text',value:extraValue,placeholder:kind.extra.placeholder,hint:null});
   const protocolValue=kind.protocol?credentialProtocol(kind,user):'';
   const protocolField=kind.protocol?credentialProtocolHTML(kind,protocolValue):'';
+  const authMode=credentialAuthMode(kind,user);
   const legacy=!!(kind.extra?.options&&codeBuddyEnvironmentLegacy(user[kind.extra.name]));
-  return `<div class="credential-editor-form${kind.models?' has-catalog':''}"${kind.extra?` data-original="${escapeHTML(extraValue)}"`:''}${kind.protocol?` data-original-protocol="${escapeHTML(protocolValue)}"`:''}${legacy?' data-legacy="true"':''}>
-    ${credentialFieldHTML({label:kind.short,note:'已配置 · 留空则不改',name:'secret',placeholder:'输入新值以替换',hint:kind.hint||''})}
+  return `<div class="credential-editor-form${kind.models?' has-catalog':''}"${kind.extra?` data-original="${escapeHTML(extraValue)}"`:''}${kind.protocol?` data-original-protocol="${escapeHTML(protocolValue)}"`:''}${authMode?` data-original-auth-mode="${authMode}"`:''}${legacy?' data-legacy="true"':''}>
+    ${authMode?credentialAuthModeHTML(authMode):''}
+    ${credentialFieldHTML({label:kind.secretLabel||kind.short,note:'已配置 · 留空则不改',name:'secret',placeholder:'输入新值以替换',hint:kind.hint||''})}
     ${extraField}
     ${kind.baseURL?credentialBaseURLFieldHTML(credentialValue(user,kind.baseURL)):''}
     ${protocolField}
@@ -1110,6 +1136,7 @@ function resetCredentialEditor(row){
   if(baseUrl){baseUrl.value=baseUrl.defaultValue;setCredentialHint(form,'baseUrl','')}
   if(extra?.tagName==='SELECT')refreshCredentialEnvironmentLinks(form,extra.value);
   const protocol=form.querySelector('select[name="protocol"]');if(protocol)protocol.value=form.dataset.originalProtocol||'';
+  const authMode=form.querySelector('select[name="authMode"]');if(authMode)authMode.value=form.dataset.originalAuthMode;
   resetCredentialCatalog(row);
   if(row.dataset.credentialRow==='gitToken'){
     const line=form.querySelector('[data-git-verify-line]');if(line){line.classList.remove('is-err');line.innerHTML=''}
@@ -1135,7 +1162,9 @@ function updateCredentialEditorDirty(form){
   const secret=form.querySelector('[name="secret"]')?.value.trim()||'',extra=form.querySelector('[name="extra"]'),protocol=form.querySelector('select[name="protocol"]'),save=form.querySelector('[data-credential-act="save"]');
   const baseUrl=form.querySelector('[name="baseUrl"]');
   const baseChanged=baseUrl&&baseUrl.value.trim()!==baseUrl.defaultValue;
-  if(save&&!save.dataset.busy)save.disabled=!secret&&!baseChanged&&!form.dataset.legacy&&!(extra&&extra.value.trim()!==(form.dataset.original||''))&&!(protocol&&protocol.value!==(form.dataset.originalProtocol||''))&&!credentialCatalogDirty(form.querySelector('[data-credential-catalog]'));
+  const authMode=form.querySelector('select[name="authMode"]');
+  const authChanged=authMode&&authMode.value!==form.dataset.originalAuthMode;
+  if(save&&!save.dataset.busy)save.disabled=!secret&&!baseChanged&&!authChanged&&!form.dataset.legacy&&!(extra&&extra.value.trim()!==(form.dataset.original||''))&&!(protocol&&protocol.value!==(form.dataset.originalProtocol||''))&&!credentialCatalogDirty(form.querySelector('[data-credential-catalog]'));
 }
 function setCredentialHint(scope,name,text,tone=''){
   const hint=scope.querySelector(`[data-credential-hint="${name}"]`),box=scope.querySelector(`[name="${name}"]`)?.closest('.credential-input');
@@ -1230,7 +1259,8 @@ function credentialSaved(key,message){
 async function submitCredentialEditor(row,button){
   const key=row.dataset.credentialRow,kind=credentialKind(key),form=row.querySelector('.credential-editor-form');
   const secret=form.querySelector('[name="secret"]').value.trim(),extra=form.querySelector('[name="extra"]'),protocol=form.querySelector('[name="protocol"]');
-  const secretError=credentialSecretError(kind,secret),extraError=extra?credentialExtraError(kind,extra.value,protocol?.value):'';
+  const authMode=form.querySelector('select[name="authMode"]')?.value;
+  const secretError=credentialSecretError(kind,secret,authMode),extraError=extra?credentialExtraError(kind,extra.value,protocol?.value):'';
   const baseUrl=form.querySelector('[name="baseUrl"]'),baseValue=baseUrl?.value.trim(),baseError=credentialBaseURLError(baseValue);
   if(secretError){setCredentialHint(form,'secret',secretError,'err');return}
   if(extraError){toast(extraError,'err');extra.focus();return}
@@ -1251,7 +1281,8 @@ async function submitCredentialEditor(row,button){
       credentialSaved(key,'Git Token 校验通过，已保存');
       return;
     }
-    await saveCredential(key,{secret,extra:extra?.value,baseUrl:baseValue!==baseUrl?.defaultValue?baseValue:undefined,protocol:protocol?.value,models});
+    const authChanged=authMode!==form.dataset.originalAuthMode;
+    await saveCredential(key,{secret,extra:extra?.value,baseUrl:baseValue!==baseUrl?.defaultValue?baseValue:undefined,protocol:protocol?.value,authMode:secret||authChanged?authMode:undefined,models});
     credentialSaved(key,`${kind.name} 配置已保存`);
   }catch(err){toast(err.message,'err');setCredentialButtonBusy(button,'')}
 }
@@ -1339,13 +1370,14 @@ function bindCredentialPanel(panel){
       syncCredentialCatalogEfforts(event.target.closest('[data-catalog-row]'));
     }
     if(['extra','baseUrl','protocol'].includes(event.target.name)){const catalogBox=form.querySelector('[data-credential-catalog]');if(catalogBox)syncCredentialCatalog(catalogBox)}
-    if(['secret','extra','baseUrl'].includes(event.target.name)&&form.closest('[data-credential-row]')?.dataset.credentialRow==='codeBuddyApiKey'){
+    if(event.target.name==='authMode'||(['secret','extra','baseUrl'].includes(event.target.name)&&form.closest('[data-credential-row]')?.dataset.credentialRow==='codeBuddyApiKey')){
       const catalogBox=form.querySelector('[data-credential-catalog]');
       if(catalogBox&&!catalogBox.querySelector('[data-catalog-probe]').hidden)closeCredentialCatalogProbe(catalogBox);
     }
-    if(event.target.name==='secret'||event.target.name==='baseUrl'){
+    if(['secret','baseUrl','authMode'].includes(event.target.name)){
       const kind=credentialKind(form.closest('[data-credential-row]').dataset.credentialRow),secret=form.querySelector('[name="secret"]').value,baseUrl=form.querySelector('[name="baseUrl"]')?.value;
-      const error=credentialSecretError(kind,secret),warning=credentialSecretWarning(kind,secret,baseUrl);
+      const authMode=form.querySelector('select[name="authMode"]')?.value;
+      const error=credentialSecretError(kind,secret,authMode),warning=credentialSecretWarning(kind,secret,baseUrl);
       setCredentialHint(form,'secret',error||warning||(kind.key==='gitToken'?GIT_TOKEN_REPLACE_HINT:kind.hint||''),error?'err':warning?'warn':'');
     }
     if(event.target.name==='baseUrl'){
@@ -1386,7 +1418,7 @@ function openCredentialWizard(key){
   const kind=preset||CREDENTIAL_RECOMMENDED.map(credentialKind).find(k=>!credentialConfigured(k,user))||null;
   if(credentialWizard)closeCredentialWizard(true);
   credentialUI().open&&toggleCredentialRow(credentialUI().open,false);
-  credentialWizard={step:preset?2:1,kind:kind?.key||null,direct:!!preset,secret:'',extra:credentialWizardDefaults(kind,user),baseUrl:credentialValue(user,kind?.baseURL)||'',protocol:credentialProtocol(kind||{},user),saving:false,error:'',done:false,guide:{},returnFocus:document.activeElement};
+  credentialWizard={step:preset?2:1,kind:kind?.key||null,direct:!!preset,secret:'',extra:credentialWizardDefaults(kind,user),baseUrl:credentialValue(user,kind?.baseURL)||'',protocol:credentialProtocol(kind||{},user),authMode:credentialAuthMode(kind,user),saving:false,error:'',done:false,guide:{},returnFocus:document.activeElement};
   let scrim=$('#credentialWizard');
   if(scrim?.closeTimer){clearTimeout(scrim.closeTimer);scrim.closeTimer=0}
   if(!scrim){
@@ -1428,14 +1460,14 @@ function closeCredentialWizard(immediate=false){
 }
 function credentialWizardValid(wizard=credentialWizard){
   const kind=credentialKind(wizard.kind);if(!kind)return {ok:false};
-  const secret=String(wizard.secret||'').trim(),error=credentialSecretError(kind,secret)||(kind.extra?credentialExtraError(kind,wizard.extra,wizard.protocol):'');
+  const secret=String(wizard.secret||'').trim(),error=credentialSecretError(kind,secret,wizard.authMode)||(kind.extra?credentialExtraError(kind,wizard.extra,wizard.protocol):'');
   const baseError=kind.baseURL?credentialBaseURLError(wizard.baseUrl):'';
   const siteError=kind.key==='codeBuddyApiKey'&&!String(wizard.baseUrl||'').trim()&&wizard.extra===CODEBUDDY_SITE_UNSELECTED
     ?lfT('请选择签发 Key 的站点','Choose the site that issued the key') : '';
   return {ok:!!secret&&!error&&!baseError&&!siteError,error,baseError,siteError};
 }
 function credentialWizardSecretHint(kind,wizard,validity=credentialWizardValid(wizard)){
-  const error=credentialSecretError(kind,wizard.secret);if(error)return {text:error,tone:'err'};
+  const error=credentialSecretError(kind,wizard.secret,wizard.authMode);if(error)return {text:error,tone:'err'};
   const warning=credentialSecretWarning(kind,wizard.secret,wizard.baseUrl);if(warning)return {text:warning,tone:'warn'};
   return validity.ok?{text:'格式正确',tone:'ok'}:{text:kind.hint||'只在你负责的任务运行时注入，保存后不再明文展示',tone:''};
 }
@@ -1460,7 +1492,7 @@ function credentialWizardStepTwoHTML(kind){
   if(github&&!manual)return `<div class="credential-question">${credentialLogo(kind,'is-mini')}<span>连接 GitHub</span><small class="credential-description">连接后可选择仓库，用于克隆代码、创建分支和推送交付产物。</small></div>${methods}${credentialOAuthHTML('用工蜂授权','')}`;
   const validity=credentialWizardValid();
   const {text:secretHint,tone:secretTone}=credentialWizardSecretHint(kind,wizard,validity);
-  const secretField=credentialFieldHTML({label:github?'个人访问令牌（PAT）':kind.short,name:'secret',id:'credentialWizardSecret',placeholder:kind.placeholder,hint:secretHint,hintTone:secretTone});
+  const secretField=credentialFieldHTML({label:github?'个人访问令牌（PAT）':kind.secretLabel||kind.short,name:'secret',id:'credentialWizardSecret',placeholder:kind.placeholder,hint:secretHint,hintTone:secretTone});
   const extraField=!kind.extra?''
     :kind.extra.options?credentialSelectFieldHTML(kind,wizard.extra)
     :credentialFieldHTML({label:kind.extra.label,note:kind.extra.note||(kind.extra.url?'可选 · 留空使用官方地址':''),name:'extra',type:kind.extra.url?'url':'text',value:wizard.extra,placeholder:kind.extra.placeholder,hint:''});
@@ -1468,7 +1500,8 @@ function credentialWizardStepTwoHTML(kind){
   // The network environment decides where the key comes from, so it is chosen first.
   const baseField=kind.baseURL?credentialBaseURLFieldHTML(wizard.baseUrl):'';
   const connection=kind.key==='codeBuddyApiKey'?`<div class="credential-replace-acts"><button type="button" class="credential-btn secondary" data-wizard-test${!validity.ok?' disabled':''}>${lfT('测试连接','Test connection')}</button><button type="button" class="credential-btn ghost" data-wizard-source hidden>${lfT('检查配置','Check configuration')}</button></div><p role="status" data-wizard-test-result class="credential-vline" hidden></p>`:'';
-  const fields=(kind.extra?.options?extraField+secretField:secretField+extraField+protocolField)+baseField+connection;
+  const authField=kind.authMode?credentialAuthModeHTML(wizard.authMode):'';
+  const fields=authField+(kind.extra?.options?extraField+secretField:secretField+extraField+protocolField)+baseField+connection;
   const runtimeNotice=kind.agentCli==='zcode'?`<div class="credential-note credential-runtime-note" data-credential-runtime role="status">
     ${credentialGlyph('info',14)}<span><b>${escapeHTML(lfT("需要预装 ZCode CLI", "ZCode CLI must be installed in advance", "Cần cài đặt trước ZCode CLI"))}</b><span>${escapeHTML(lfT("请确认所选执行机器或 Docker 工作区镜像已安装官方 CLI。", "Ensure the official CLI is installed on the selected execution machine or Docker workspace image.", "Đảm bảo CLI chính thức đã được cài trên máy thực thi hoặc image workspace Docker đã chọn."))}</span></span>
   </div>`:'';
@@ -1488,12 +1521,13 @@ function credentialWizardStepThreeHTML(kind){
   if(wizard.done)return `<div class="credential-saved"><span class="credential-check-big"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg></span><h4>${escapeHTML(kind.short)} 已保存</h4><p>下一次运行你负责的任务时生效，可随时在列表中展开编辑。</p></div>`;
   const extra=kind.extra&&wizard.extra!==CODEBUDDY_SITE_UNSELECTED?`<dt>${escapeHTML(kind.extra.label)}</dt><dd${kind.extra.url?' class="credential-mono"':''}>${escapeHTML(credentialExtraLabel(kind,wizard.extra))}</dd>`:'';
   const base=kind.baseURL&&wizard.baseUrl?`<dt>Base URL</dt><dd class="credential-mono">${escapeHTML(wizard.baseUrl)}</dd>`:'';
+  const authMode=kind.authMode?`<dt>${escapeHTML(lfT('认证方式','Authentication method'))}</dt><dd>${credentialAuthModeLabel(wizard.authMode)}</dd>`:'';
   const warning=credentialSecretWarning(kind,wizard.secret,wizard.baseUrl);
   const line=wizard.error?`<p class="credential-vline is-err" role="alert">${credentialGlyph('alert',13)}${escapeHTML(wizard.error)}</p>`
     :wizard.saving&&kind.key==='gitToken'?`<p class="credential-vline is-info" role="status">${credentialSpinner(13)}正在校验令牌有效性与权限…</p>`
     :kind.key==='gitToken'?`<p class="credential-vline git-token-verify-status">${credentialGlyph('lock',13)}保存前会先校验令牌有效性与权限</p>`
     :warning?`<p class="credential-vline is-warn" role="status">${credentialGlyph('alert',13)}${escapeHTML(warning)}</p>`:'';
-  return `<div class="credential-question">${credentialGlyph('check',16)}<span>确认并保存</span><small>密钥只在任务运行时注入，不写入 Agent 资产</small></div><div class="credential-summary"><div>${credentialGlyph('key',14)}${escapeHTML(kind.name)}</div><dl><dt>凭证</dt><dd>${escapeHTML(kind.short)}</dd><dt>密钥</dt><dd class="credential-mask">已填写 ••••••••</dd>${extra}${base}<dt>生效</dt><dd>下一次任务</dd></dl></div>${line}`;
+  return `<div class="credential-question">${credentialGlyph('check',16)}<span>确认并保存</span><small>密钥只在任务运行时注入，不写入 Agent 资产</small></div><div class="credential-summary"><div>${credentialGlyph('key',14)}${escapeHTML(kind.name)}</div><dl><dt>凭证</dt><dd>${escapeHTML(kind.short)}</dd>${authMode}<dt>密钥</dt><dd class="credential-mask">已填写 ••••••••</dd>${extra}${base}<dt>生效</dt><dd>下一次任务</dd></dl></div>${line}`;
 }
 function credentialWizardFootHTML(){
   const wizard=credentialWizard;
@@ -1584,6 +1618,7 @@ function credentialWizardInput(event){
   if(input.name==='extra')wizard.extra=input.value;
   if(input.name==='baseUrl')wizard.baseUrl=input.value;
   if(input.name==='protocol')wizard.protocol=input.value;
+  if(input.name==='authMode')wizard.authMode=input.value;
   if(input.name==='secret')wizard.secret=input.value;
   wizard.connection=null;
   const valid=credentialWizardValid(),hint=credentialWizardSecretHint(kind,wizard,valid);
@@ -1636,6 +1671,7 @@ function selectCredentialWizardKind(key){
   wizard.extra=credentialWizardDefaults(credentialKind(key),credentialUser());
   wizard.baseUrl=credentialValue(credentialUser(),credentialKind(key)?.baseURL)||'';
   wizard.protocol=credentialProtocol(credentialKind(key),credentialUser());
+  wizard.authMode=credentialAuthMode(credentialKind(key),credentialUser());
 }
 function credentialWizardClick(event){
   const wizard=credentialWizard,target=event.target;if(!wizard)return;
@@ -1689,7 +1725,7 @@ async function advanceCredentialWizard(){
     if(kind.key==='gitToken'){
       const outcome=await verifyAndSaveGitToken(secret);
       if(!outcome.saved){wizard.error=`${gitTokenFailure(outcome.result)||'Git Token 校验未通过'}（未保存）`;return}
-    }else await saveCredential(kind.key,{secret,extra:wizard.extra,baseUrl:wizard.baseUrl,protocol:wizard.protocol});
+    }else await saveCredential(kind.key,{secret,extra:wizard.extra,baseUrl:wizard.baseUrl,protocol:wizard.protocol,authMode:wizard.authMode});
     wizard.done=true;wizard.secret='';
     if(kind.group==='platform')renderCredentialGitGroup();else renderCredentialPanel();
     toast(kind.key==='gitToken'?'Git Token 校验通过，已保存':`${kind.name} 配置已保存`,'ok');

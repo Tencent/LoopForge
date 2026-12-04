@@ -8,6 +8,7 @@ import ArtifactPanel from "../src/ArtifactPanel.jsx";
 import { ReplyTimeline } from "../src/ActivityTrace.jsx";
 import { RichContent } from "../src/RichContent.jsx";
 import { sessionName } from "../src/session-status.js";
+import HarnessSelect from "../src/HarnessSelect.jsx";
 
 // Each name and message below is also a dictionary key, so only the chat's
 // markup keeps it as typed.
@@ -118,4 +119,20 @@ test("the missing CLI notice keeps the CLI name and spaces both sentences", () =
     "保存 is not installed on the platform server. Ask an administrator to install it.",
   );
   expect(window.lfTranslate("保存 未安装在平台服务器上。")).toBe("保存 is not installed on the platform server.");
+});
+
+test("a picker keeps a LOOP name as typed while its fixed hint is translated", async () => {
+  // 保存 is a dictionary key: as a LOOP name it must not read like the LOOP named "Save".
+  const options = [
+    { value: "w-zh", label: "保存", asTyped: true, meta: "取消" },
+    { value: "w-en", label: "Save", asTyped: true },
+  ];
+  const { container } = render(<HarnessSelect value="w-zh" options={options} onChange={() => {}} />);
+  await settle();
+  expect(container.querySelector(".harness-select-value").textContent).toBe("保存");
+  container.querySelector(".harness-select").click();
+  await settle();
+  const labels = [...document.querySelectorAll(".harness-select-option-label")].map((node) => node.textContent);
+  expect(labels).toEqual(["保存", "Save"]);
+  expect(document.querySelector(".harness-select-option-meta").textContent).toBe("Cancel");
 });

@@ -1061,14 +1061,14 @@ function insertAgentPlaceholder(host, token){
 // Placeholders the engine replaces when it renders a node's task brief
 // (internal/engine/prompt.go applyPromptPlaceholders, node_execute.go).
 const AGENT_PROMPT_PLACEHOLDERS=[
-  {t:'{{input}}',l:'任务输入',d:'本次运行的输入；不写时自动附在末尾'},
-  {t:'{{artifacts}}',l:'上游产物',d:'上游节点交付的产物清单；不写时自动附在末尾'},
-  {t:'{{upstream}}',l:'上游结论',d:'直接上游节点的输出；不写时自动附在末尾'},
-  {t:'{{feedback}}',l:'打回反馈',d:'本节点上一轮被打回或门禁失败的原因，首轮为空'},
-  {t:'{{rejectTo}}',l:'打回节点',d:'失败时打回的节点，未配置时为「上游实现节点」'},
-  {t:'{{repository}}',l:'仓库',d:'仓库名、工蜂项目、基线与本次工作分支'},
-  {t:'{{existingMR}}',l:'已有 MR',d:'本轮是否沿用已有分支与 MR 的说明'},
-  {t:'{{pipelineUrl}}',l:'流水线',d:'仓库绑定的流水线地址'},
+  {t:'{{input}}',l:'任务输入',en:'Task input',vi:'Đầu vào tác vụ',d:'本次运行的输入；不写时自动附在末尾'},
+  {t:'{{artifacts}}',l:'上游产物',en:'Upstream artifacts',vi:'Sản phẩm upstream',d:'上游节点交付的产物清单；不写时自动附在末尾'},
+  {t:'{{upstream}}',l:'上游结论',en:'Upstream output',vi:'Kết quả upstream',d:'直接上游节点的输出；不写时自动附在末尾'},
+  {t:'{{feedback}}',l:'打回反馈',en:'Rejection feedback',vi:'Phản hồi trả lại',d:'本节点上一轮被打回或门禁失败的原因，首轮为空'},
+  {t:'{{rejectTo}}',l:'打回节点',en:'Reject target',vi:'Node nhận trả lại',d:'失败时打回的节点，未配置时为「上游实现节点」'},
+  {t:'{{repository}}',l:'仓库',en:'Repository',vi:'Kho mã nguồn',d:'仓库名、工蜂项目、基线与本次工作分支'},
+  {t:'{{existingMR}}',l:'已有 MR',en:'Existing MR',vi:'MR hiện có',d:'本轮是否沿用已有分支与 MR 的说明'},
+  {t:'{{pipelineUrl}}',l:'流水线',en:'Pipeline',vi:'Pipeline',d:'仓库绑定的流水线地址'},
 ];
 // Present the original, unchanged platform prompt in Vietnamese only when
 // both the seed role identity and the complete original prompt still match.
@@ -1086,7 +1086,7 @@ function renderAgentTaskBook(a){
   const displayPrompt=agentPublicRolePromptDisplay(a,d.prompt||'');
   const translatedSeedPrompt=displayPrompt!==(d.prompt||'');
   host.innerHTML=`<div class="as-prompt-box">
-      <div class="as-ph-bar" role="toolbar" aria-label="插入运行时变量"><span>插入</span>${AGENT_PROMPT_PLACEHOLDERS.map(x=>`<button type="button" data-insert-ph="${x.t}" data-tip="${escapeHTML(`${x.t} · ${globalThis.window?.lfLang?.()==='vi'?(window.lfTranslate?.(x.d)??x.d):x.d}`)}">${x.l}</button>`).join('')}</div>
+      <div class="as-ph-bar" role="toolbar" aria-label="${lfT('插入运行时变量','Insert runtime variables','Chèn biến runtime')}"><span>${lfT('插入','Insert','Chèn')}</span>${AGENT_PROMPT_PLACEHOLDERS.map(x=>`<button type="button" data-insert-ph="${x.t}" data-tip="${escapeHTML(`${x.t} · ${globalThis.window?.lfLang?.()==='vi'?(window.lfTranslate?.(x.d)??x.d):x.d}`)}">${escapeHTML(lfT(x.l,x.en,x.vi))}</button>`).join('')}</div>
       <textarea data-tp="prompt" aria-label="角色 prompt" placeholder="${globalThis.window?.lfLang?.()==='vi'?'Nêu rõ vai trò, nhiệm vụ, thứ tự thực hiện và các hành động không được phép.&#10;&#10;Ví dụ: Bạn là chuyên gia phân tích nguyên nhân gốc của issue, chỉ phân tích và không chỉnh sửa. Đọc issue cùng mã nguồn liên quan, xác định nguyên nhân đến tệp và hàm cụ thể rồi ghi vào fix-plan.md. Tái hiện trước, thu hẹp phạm vi, sau đó đề xuất các bước sửa. Không sửa mã nghiệp vụ hoặc chạy kiểm thử.':'写清它是谁、做什么、按什么顺序、哪些事不能做。&#10;&#10;例如：你是 Issue 根因分析师，只分析不修改。读 Issue 和相关源码，把根因定位到具体文件和函数，写进 fix-plan.md。先复现，再缩小范围，最后给出修复步骤。不要改业务代码，也不要跑测试。'}">${escapeHTML(displayPrompt)}</textarea>
     </div>
     ${translatedSeedPrompt?'<p class="as-prompt-note" data-i18n-skip id="agentPromptSeedNote">Đang hiển thị bản tiếng Việt của prompt hệ thống. Nếu chưa chỉnh sửa, thao tác Lưu vẫn giữ nguyên prompt gốc.</p>':''}
@@ -1290,11 +1290,14 @@ function renderAgentSummary(){
   const loopOn=f?.elements?.loopEnabled?.checked??d.loop?.enabled;
   const note=$('#agentPromptNote');
   if(note){
-    const parts=[agentCopy('角色名','Tên vai trò')];
-    if(arts)parts.push(agentCopy(`${arts} 个产物`,`${arts} sản phẩm đầu ra`));
-    if(gates)parts.push(agentCopy(`${gates} 条门禁`,`${gates} bước kiểm tra`));
-    parts.push(loopOn?agentCopy(`最多 ${f?.elements?.loopMaxIterations?.value||d.loop?.maxIterations||3} 轮重试`,`Tối đa ${f?.elements?.loopMaxIterations?.value||d.loop?.maxIterations||3} lượt thử lại`):agentCopy('重试策略','Chính sách thử lại'));
-    note.textContent=agentCopy(`运行时自动附上：${parts.join('、')}`,`Tự động đính kèm khi chạy: ${parts.join(', ')}`);
+    const partsZh=['角色名'],partsEn=['role name'],partsVi=['Tên vai trò'];
+    const tries=f?.elements?.loopMaxIterations?.value||d.loop?.maxIterations||3;
+    if(arts){partsZh.push(`${arts} 个产物`);partsEn.push(`${arts} artifact${arts===1?'':'s'}`);partsVi.push(`${arts} sản phẩm đầu ra`)}
+    if(gates){partsZh.push(`${gates} 条门禁`);partsEn.push(`${gates} gate${gates===1?'':'s'}`);partsVi.push(`${gates} bước kiểm tra`)}
+    partsZh.push(loopOn?`最多 ${tries} 轮重试`:'重试策略');
+    partsEn.push(loopOn?`up to ${tries} retries`:'retry policy');
+    partsVi.push(loopOn?`Tối đa ${tries} lượt thử lại`:'Chính sách thử lại');
+    note.textContent=lfT(`运行时自动附上：${partsZh.join('、')}`,`Added at run time: ${partsEn.join(', ')}`,`Tự động đính kèm khi chạy: ${partsVi.join(', ')}`);
   }
   const desc=f?.elements?.description,count=$('#agentDescCount');
   if(desc&&count)count.textContent=`${desc.value.length}/${desc.maxLength>0?desc.maxLength:160}`;
@@ -1424,13 +1427,16 @@ function flowRouteOptionAllowed(n,type){
   return true;
 }
 function clearedRoutingSummary(n,conditioned){
+  const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
   const parts=[];
-  if(conditioned.length)parts.push(`${conditioned.length} 条分支条件`);
-  if(n.defaultTarget)parts.push('默认分支');
-  return parts.join('和');
+  if(conditioned.length)parts.push(t(`${conditioned.length} 条分支条件`,`${conditioned.length} branch condition${conditioned.length===1?'':'s'}`));
+  if(n.defaultTarget)parts.push(t('默认分支','the default route'));
+  return parts.join(t('和',' and '));
 }
 function confirmRepositoryScopeSwitch(n,conditioned){
-  return afConfirm({title:'切换到每个代码仓库？',message:`仓库级脚本不能按路由标签或 JSON 产物选路，切换后会清除该节点的${clearedRoutingSummary(n,conditioned)}。`,danger:true,confirmText:'清除并切换',cancelText:'保持当前范围'});
+  const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
+  const summary=clearedRoutingSummary(n,conditioned);
+  return afConfirm({title:t('切换到每个代码仓库？','Switch to every repository?'),message:t(`仓库级脚本不能按路由标签或 JSON 产物选路，切换后会清除该节点的${summary}。`,`Repository scripts can't route on labels or JSON artifacts. Switching clears ${summary}.`),danger:true,confirmText:t('清除并切换','Clear and switch'),cancelText:t('保持当前范围','Keep the current scope')});
 }
 function clearRoutingForRepositoryScope(n,conditioned){
   conditioned.forEach(edge=>{delete edge.condition});
@@ -1630,7 +1636,7 @@ function sopSandboxOptions(choices=sopSandboxChoices()){
   return [{id:SOP_AUTO_SANDBOX,name:sopAutoSandboxLabel()},...choices];
 }
 function sopSandboxOptionsHTML(options){
-  return options.map(s=>`<option value="${escapeHTML(s.id)}">${escapeHTML(s.name||s.id)}${catalogForeign(s.projectId)?lfT(' · 共享',' · Shared'):''}</option>`).join('');
+  return options.map(s=>`<option value="${escapeHTML(s.id)}" data-i18n-skip>${escapeHTML(s.name||s.id)}${catalogForeign(s.projectId)?lfT(' · 共享',' · Shared'):''}</option>`).join('');
 }
 function defaultSOPSandbox(choices=sopSandboxChoices(),preferredId){
   return choices.find(s=>s.id===preferredId)||choices.find(s=>catalogOwned(s.projectId))||choices[0];
