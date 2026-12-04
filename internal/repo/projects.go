@@ -192,7 +192,7 @@ func (r *ProjectsRepo) writeProject(v domain.Project, createOnly bool) error {
 			return err
 		}
 		if createOnly && err == nil {
-			return apperr.New(apperr.Conflict, "项目标识已被占用，请换一个")
+			return apperr.New(apperr.Conflict, "项目标识已被占用，请换一个").With("code", "project_id_conflict")
 		}
 		now := time.Now().UTC()
 		v.CreatedAt, v.UpdatedAt = now, now

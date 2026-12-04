@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
 	"errors"
@@ -37,7 +38,8 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 	if r.Method == http.MethodPut || r.Method == http.MethodPost {
 		var body struct {
 			domain.Project
-			TAPDClear bool `json:"tapdClear"`
+			TAPDClear  bool `json:"tapdClear"`
+			CreateOnly bool `json:"createOnly"`
 		}
 		if !decode(c, &body) {
 			return
@@ -61,7 +63,7 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 		if exists {
 			v.BusinessDomainID = existing.BusinessDomainID
 		}
-		if exists && existing.ArchivedAt != nil {
+		if exists && existing.ArchivedAt != nil && !body.CreateOnly {
 			c.JSON(http.StatusConflict, gin.H{"error": "项目「" + existing.Name + "」已删除，标识 " + existing.ID + " 仍被占用；请换一个标识，或先恢复该项目"})
 			return
 		}
@@ -72,7 +74,7 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 				c.JSON(401, gin.H{"error": "请先登录"})
 				return
 			}
-			if !h.isPlatformAdmin(r) {
+			if !h.isPlatformAdmin(r) && (!exists || !body.CreateOnly) {
 				if exists && existing.OwnerID != user.ID {
 					c.JSON(403, gin.H{"error": "只有项目 Owner 或平台管理员可以修改项目设置"})
 					return
@@ -87,6 +89,10 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 					}
 				}
 			}
+		}
+		if exists && body.CreateOnly {
+			respond(c, apperr.New(apperr.Conflict, "项目标识已被占用，请换一个").With("code", "project_id_conflict"))
+			return
 		}
 		isNew := !exists
 		if exists {
