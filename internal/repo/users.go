@@ -348,6 +348,7 @@ func (r *UsersRepo) UpdateUserCredentials(id int64, update UserCredentialUpdate)
 type connectionReferences struct {
 	machines map[string][]string
 	jobs     map[string][]string
+	studio   map[string][]string
 	sessions map[string]int
 }
 
@@ -364,6 +365,7 @@ func (refs connectionReferences) forConnection(kind, id, name string) connection
 		seen[key] = true
 		out.machines = append(out.machines, refs.machines[key]...)
 		out.jobs = append(out.jobs, refs.jobs[key]...)
+		out.studio = append(out.studio, refs.studio[key]...)
 		out.sessions += refs.sessions[key]
 	}
 	return out
@@ -373,6 +375,7 @@ func (refs connectionReferences) forConnection(kind, id, name string) connection
 type connectionReference struct {
 	machines []string
 	jobs     []string
+	studio   []string
 	sessions int
 }
 
@@ -413,6 +416,9 @@ func (r *UsersRepo) assertConnectionsNotInUse(userID int64, before, after map[st
 		if len(ref.jobs) > 0 {
 			holders = append(holders, "定时任务「"+strings.Join(ref.jobs, "、")+"」")
 		}
+		if len(ref.studio) > 0 {
+			holders = append(holders, "Studio 定时任务「"+strings.Join(ref.studio, "、")+"」")
+		}
 		if len(holders) > 0 {
 			return nil, fmt.Errorf("连接「%s」正在被%s 使用，先换成别的连接再删", conn.name, strings.Join(holders, "、"))
 		}
@@ -429,6 +435,7 @@ func (r *UsersRepo) connectionReferences(userID int64) (connectionReferences, er
 	refs := connectionReferences{
 		machines: make(map[string][]string),
 		jobs:     make(map[string][]string),
+		studio:   make(map[string][]string),
 		sessions: make(map[string]int),
 	}
 	var rows []runnerRow
@@ -490,6 +497,44 @@ func (r *UsersRepo) connectionReferences(userID int64) (connectionReferences, er
 			continue
 		}
 		refs.sessions[session.Kind+"/"+session.Name] = session.Total
+	}
+	// Studio jobs belong to a project, so their payload says whose connection
+	// they run on rather than the row carrying a user column. A job saved before
+	// these fields existed reads as empty and names no connection.
+	var studio []struct {
+		Name       string
+		OwnerUser  string
+		RunAsUser  string
+		Model      string
+		Connection string
+	}
+	field := func(path, empty string) string {
+		return "COALESCE(CAST(" + r.sqlPayloadJSONText(path) + " AS TEXT), " + empty + ")"
+	}
+	studioQuery := "name AS name, " + field("ownerUserId", "'0'") + " AS owner_user, " +
+		field("runAsUserId", "'0'") + " AS run_as_user, " +
+		field("assistantModel", "''") + " AS model, " +
+		field("assistantConnection", "''") + " AS connection"
+	if err := r.DB.Table("schedule_jobs").Select(studioQuery).Scan(&studio).Error; err != nil {
+		return refs, err
+	}
+	for _, job := range studio {
+		owner, _ := strconv.ParseInt(job.OwnerUser, 10, 64)
+		runAs, _ := strconv.ParseInt(job.RunAsUser, 10, 64)
+		if owner != userID && runAs != userID {
+			continue
+		}
+		engine := job.Model
+		if at := strings.Index(engine, ":"); at > 0 {
+			engine = engine[:at]
+		} else {
+			continue
+		}
+		if job.Connection == "" {
+			continue
+		}
+		key := strings.ToLower(engine) + "/" + job.Connection
+		refs.studio[key] = append(refs.studio[key], job.Name)
 	}
 	return refs, nil
 }
