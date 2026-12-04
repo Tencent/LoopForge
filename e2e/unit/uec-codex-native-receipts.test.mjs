@@ -200,6 +200,64 @@ test('recovery parent lookup never accepts variant shell syntax or mismatched na
 });
 
 
+// R101 actual Codex command used adjacent quoted arguments for the HEAD^
+// lookup. This synthetic regression preserves the exact lexical form only.
+test('observed Codex adjacent quote recovery parent lookup requires exact pinned terminal output',()=>{
+ const e={...expected,recoveryRevision};
+ const recoveryPins={fixtureRevision,candidateHead:fixtureRevision,recoveryRevision,recoveryServiceSha256,candidateTestSha256,checkoutProof:pins.checkoutProof,recoveryProof:{ready:true,parentVerified:true,recoveryFilesVerified:5,fixtureRevision,recoveryBaselineRevision:recoveryRevision}};
+ const payload='cd '+repo+" && git rev-parse HEAD''^";
+ for(const output of [recoveryRevision,recoveryRevision+'\n']){
+  const r=extract(makeCase({recovery:true,parentLookup:{payload,output}}),{expected:e});
+  const lookup=r.receipts.find(x=>x.recoveryRevisionMatched===true);
+  assert.ok(lookup,'expected exact observed adjacent quote lookup');
+  assert.equal(lookup.kind,'inspection');assert.equal(lookup.exitCode,0);assert.equal(lookup.toolError,false);
+  assert.ok(lookup.startSeq<lookup.seq);assert.equal(r.hostLedgerComplete,true);
+  assert.equal(verifyCodexRecoveryRed(r,recoveryPins).proven,true);
+  assert.equal(verifyCodexRedGreen(r,pins).proven,false);
+  assert.ok(!JSON.stringify(lookup).includes(recoveryRevision),'raw parent revision output must not escape');
+ }
+});
+
+test('observed adjacent quote lookup remains opaque without exact pin, output, wrapper and paired command',()=>{
+ const e={...expected,recoveryRevision};
+ const recoveryPins={fixtureRevision,candidateHead:fixtureRevision,recoveryRevision,recoveryServiceSha256,candidateTestSha256,checkoutProof:pins.checkoutProof,recoveryProof:{ready:true,parentVerified:true,recoveryFilesVerified:5,fixtureRevision,recoveryBaselineRevision:recoveryRevision}};
+ const prefix='cd '+repo+' && git rev-parse ',payload=prefix+"HEAD''^",output=recoveryRevision+'\n';
+ for(const invalid of [prefix+"HEAD''''^",prefix+"HEAD''^; pwd",prefix+"HEAD''^ && pwd",prefix+"HEAD''^ > /tmp/result",prefix+"HEAD''^^",prefix+"HEAD''~1",prefix+"HEAD''^$(pwd)",prefix+"HEAD ''^",prefix+"HEAD''^ ",prefix+"HEAD'^","cd /workspace/other && git rev-parse HEAD''^","git rev-parse HEAD''^"]){
+  const r=extract(makeCase({recovery:true,parentLookup:{payload:invalid,output}}),{expected:e});
+  assert.ok(r.receipts.some(x=>x.kind==='other-command'));assert.ok(!r.receipts.some(x=>x.recoveryRevisionMatched===true));
+  assert.equal(verifyCodexRecoveryRed(r,recoveryPins).proven,false,invalid);
+ }
+ for(const wrongOutput of ['d'.repeat(40)+'\n',recoveryRevision+'\n\n',recoveryRevision+'\r\n',' '+recoveryRevision,recoveryRevision+' ','']){
+  const r=extract(makeCase({recovery:true,parentLookup:{payload,output:wrongOutput}}),{expected:e});
+  assert.ok(!r.receipts.some(x=>x.recoveryRevisionMatched===true));
+  assert.equal(verifyCodexRecoveryRed(r,recoveryPins).proven,false,JSON.stringify(wrongOutput));
+ }
+ const failed=extract(makeCase({recovery:true,parentLookup:{payload,output,exitCode:1,status:'failed'}}),{expected:e});
+ assert.ok(failed.receipts.some(x=>x.toolError));assert.ok(!failed.receipts.some(x=>x.recoveryRevisionMatched===true));
+ assert.equal(verifyCodexRecoveryRed(failed,recoveryPins).proven,false);
+ const unpinned=extract(makeCase({parentLookup:{payload,output}}));
+ assert.ok(unpinned.receipts.some(x=>x.kind==='other-command'));
+ assert.equal(verifyCodexRedGreen(unpinned,pins).proven,false);
+ const manipulate=(fn,terminalOnly=false)=>{
+  const input=makeCase({recovery:true,parentLookup:{payload,output}});
+  for(const event of input.events){
+   if(event.type!=='stdout')continue;
+   const raw=JSON.parse(event.data);
+   if(raw.item?.command===wrapped(payload)&&(!terminalOnly||raw.type==='item.completed')){fn(raw.item);event.data=JSON.stringify(raw)}
+  }
+  return input;
+ };
+ for(const rawCommand of [payload,'/bin/bash -lc "'+payload+'"',"/bin/sh -c '"+payload+"'","/bin/bash -lc '"+payload+"' ''"]){
+  const r=extract(manipulate(i=>{i.command=rawCommand}),{expected:e});
+  assert.ok(r.receipts.some(x=>x.kind==='other-command'));assert.equal(verifyCodexRecoveryRed(r,recoveryPins).proven,false);
+ }
+ assert.throws(()=>extract(manipulate(i=>{i.command=wrapped(prefix+'HEAD^')},true),{expected:e}),/completion pair/);
+ for(const mutate of [i=>{delete i.exit_code},i=>{i.exit_code='0'},i=>{i.status='failed'}]){
+  assert.throws(()=>extract(manipulate(mutate,true),{expected:e}),/exit|status/);
+ }
+});
+
+
 // Synthetic regressions for R37's exact observed bare context cat commands.
 // These fixtures are not retained actual provider output or campaign evidence.
 const agentId='agent-synthetic_ab',checkoutPath='.agentflow/inputs/checkout/result.md',isolationPath='.agentflow/inputs/isolation/result.md';
