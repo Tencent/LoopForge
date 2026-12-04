@@ -278,6 +278,10 @@ type AssistantTask struct {
 	Prompt               string                `json:"prompt"`
 	References           []AssistantReference  `json:"references,omitempty"`
 	Model                string                `json:"model,omitempty"`
+	// Connection is the saved connection of the model's CLI this job runs on.
+	// Empty keeps the default; a name the user deleted fails the run instead of
+	// billing another key while nobody is watching.
+	Connection           string                `json:"connection,omitempty"`
 	ProjectID            string                `json:"projectId,omitempty"`
 	SessionID            string                `json:"sessionId,omitempty"`
 	Cron                 string                `json:"cron,omitempty"`
