@@ -97,12 +97,18 @@ type BotDraftSOP struct {
 	RepositoryID          string              `json:"repositoryId,omitempty"`
 	DefaultRepositoryName string              `json:"defaultRepositoryName,omitempty"`
 	Repositories          []BotDraftSOPOption `json:"repositories,omitempty"`
+	// RepositoryNames lists the repositories when the model named more
+	// than one. A card drop-down picks a single repository, so the card
+	// then shows them and the repositories are changed on the platform
+	// page only.
+	RepositoryNames []string `json:"repositoryNames,omitempty"`
 }
 
-// AllowsRepository reports whether a repository may be chosen (the
-// project default always may).
+// AllowsRepository reports whether a repository may be chosen on the card
+// (the project default always may), never when the requirement has several
+// repositories: one pick would drop the others.
 func (s *BotDraftSOP) AllowsRepository(id string) bool {
-	if s == nil {
+	if s == nil || len(s.RepositoryNames) > 1 {
 		return false
 	}
 	if id == BotDraftDefaultSOP {
