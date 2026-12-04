@@ -82,11 +82,19 @@ func (e *Engine) ReleaseWorkspace(runID string) {
 func (e *Engine) sandboxSweep(ctx context.Context) {
 	ticker := time.NewTicker(20 * time.Second)
 	defer ticker.Stop()
+	archives := time.NewTicker(15 * time.Minute)
+	defer archives.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			e.checkpointTransfers.Close()
 			return
+		case now := <-archives.C:
+			pruneCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			if err := e.repo.PruneWorkspaceCheckpointFiles(pruneCtx, now); err != nil && ctx.Err() == nil {
+				log.Printf("prune workspace checkpoint files: %v", err)
+			}
+			cancel()
 		case <-ticker.C:
 			e.checkpointTransfers.Sweep(time.Now())
 			if e.preview != nil {
@@ -417,12 +425,9 @@ func (e *Engine) liveSandboxRunIDs() []string {
 			seen[run.ID] = true
 		}
 	}
-	for _, id := range e.repo.CheckpointWorkspaceRunIDs() {
+	for _, id := range e.repo.LiveCheckpointWorkspaceRunIDs() {
 		if !seen[id] {
-			if run, ok := e.repo.RunState(id); ok && run.WorkspaceCleanedAt.IsZero() {
-				ids = append(ids, id)
-				seen[id] = true
-			}
+			ids = append(ids, id)
 		}
 	}
 	return ids

@@ -158,6 +158,9 @@ func main() {
 		}
 		return
 	}
+	if err := s.ConfigureWorkspaceCheckpointDirectory(os.Getenv("AGENTFLOW_WORKSPACE_CHECKPOINT_DIR"), root); err != nil {
+		log.Fatalf("configure workspace checkpoint directory: %v", err)
+	}
 	if keyring == nil {
 		log.Printf("%s is not set: stored plaintext Bot secrets stay readable, saving a new secret returns credential_key_missing", credcrypt.EnvKeys)
 	} else {

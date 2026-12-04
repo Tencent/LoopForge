@@ -17,7 +17,7 @@ import (
 )
 
 type WorkspaceCheckpoint struct {
-	ArchiveID      string     `gorm:"size:64" json:"-"`
+	ArchiveID      string     `gorm:"size:64;index:idx_workspace_checkpoints_archive_id" json:"-"`
 	ArchiveBytes   int64      `json:"-"`
 	ArchiveChunks  int        `json:"-"`
 	SaveFailures   int        `json:"-"`
@@ -387,6 +387,14 @@ func (r *RunsRepo) RestoreCheckpointWorkspaceBinding(runID, token, host, root st
 func (r *RunsRepo) CheckpointWorkspaceRunIDs() []string {
 	var ids []string
 	r.DB.Model(&WorkspaceCheckpoint{}).Pluck("run_id", &ids)
+	return ids
+}
+
+func (r *RunsRepo) LiveCheckpointWorkspaceRunIDs() []string {
+	var ids []string
+	r.DB.Model(&runRow{}).
+		Joins("JOIN run_workspace_checkpoints ON run_workspace_checkpoints.run_id = runs.id").
+		Where("runs.workspace_cleaned_at IS NULL").Pluck("runs.id", &ids)
 	return ids
 }
 

@@ -142,6 +142,7 @@ type RunsRepo struct {
 	catalog       *CatalogRepo
 	runners       *RunnersRepo
 	notifications *NotificationsRepo
+	checkpointDir string
 	*BotInteractionsRepo
 }
 
