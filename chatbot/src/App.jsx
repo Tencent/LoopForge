@@ -64,7 +64,7 @@ import { CLIInstallAction, isCLIInstallNotice } from "./cli-install.jsx";
 import { credentialFieldForEngine, openCredentialSettings } from "./credentials";
 import { groupSessionHistory, scheduledSession, sessionProjectName } from "./session-history.js";
 import { runSessionState, sessionName, sessionReplyStatus, sessionTooltip, sidebarReplyStatus } from "./session-status.js";
-import { displayCopy } from "./display-copy.js";
+import { displayCopy, displayProjectName } from "./display-copy.js";
 import { unreadReply, useReadReplies } from "./session-unread.js";
 import ReferenceInput from "./ReferenceInput";
 import Participants, { Avatar, authorFor } from "./Participants";
@@ -695,7 +695,7 @@ export default function App() {
   const currentProject = chat.projects.find((p) => p.id === chat.projectId);
   const projectName =
     currentProject?.name ||
-    (chat.projectId && (chat.session?.projectName || chat.projectId)) ||
+    (chat.projectId && (displayProjectName(chat.projectId, chat.session?.projectName) || chat.projectId)) ||
     displayCopy("个人对话");
   const protectsKnowledge = chat.session?.knowledgeRestricted ||
     chat.session?.knowledgeRefs?.length || chat.knowledgeRefs?.length;
@@ -1297,6 +1297,7 @@ export default function App() {
   const [collapsedTasks, setCollapsedTasks] = useState({});
   const [expandedTasks, setExpandedTasks] = useState({});
   const [scheduleJobs, setScheduleJobs] = useState([]);
+  const enabledPromptJobs = scheduleJobs.filter((job) => job.skipDispatch && job.enabled).length;
   const [runningScheduleId, setRunningScheduleId] = useState("");
 
   const activeSessionSummary = useMemo(
@@ -2379,7 +2380,7 @@ export default function App() {
           </div>
           {sidebarTab === "scheduled" ? (
             <div className="sidebar-bucket-footer">
-              <span>{scheduleJobs.filter((j) => j.skipDispatch && j.enabled).length} 个任务启用中</span>
+              <span>{displayCopy(`${enabledPromptJobs} 个任务启用中`)}</span>
               <button
                 type="button"
                 onClick={() => navigate("aiSchedules", { projectId: chat.projectId })}
@@ -2394,7 +2395,7 @@ export default function App() {
         className={`conversation-main ${!chat.activeId ? "empty-conversation" : ""}`}
       >
         {isViewingScheduled && activeSessionSummary?.taskId ? (
-          <div className="scheduled-context-banner" role="region" aria-label="定时任务信息">
+          <div className="scheduled-context-banner" role="region" aria-label={displayCopy("定时任务信息")}>
             <div className="scheduled-context-meta">
               <HarnessIcon name="clock" size={14} />
               <b data-i18n-skip={activeScheduleJob?.name || activeSessionSummary.title ? "" : undefined}>

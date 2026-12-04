@@ -32,14 +32,21 @@ func Request(r *http.Request) Language {
 		}
 	}
 	tags, _, err := language.ParseAcceptLanguage(r.Header.Get("Accept-Language"))
-	if err != nil || len(tags) == 0 {
+	if err != nil {
 		return FromContext(r.Context())
 	}
-	base, _ := tags[0].Base()
-	if base.String() == "zh" {
-		return Chinese
+	for _, tag := range tags {
+		base, _, _ := tag.Raw()
+		switch base.String() {
+		case "mul", "und": // Wildcards and unspecified languages carry no preference.
+			continue
+		case "zh":
+			return Chinese
+		default:
+			return English
+		}
 	}
-	return English
+	return FromContext(r.Context())
 }
 
 func WithContext(ctx context.Context, lang Language) context.Context {

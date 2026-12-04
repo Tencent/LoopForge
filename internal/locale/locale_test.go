@@ -17,6 +17,10 @@ func TestRequestLanguage(t *testing.T) {
 		{name: "saved preference", accept: "zh-CN", preference: "en", want: English},
 		{name: "API override", accept: "en-US", preference: "en", override: "zh", want: Chinese},
 		{name: "legacy integration", want: Chinese},
+		{name: "fetch without a language preference", accept: "*", want: Chinese},
+		{name: "wildcard before explicit English", accept: "*,en-US;q=0.8", want: English},
+		{name: "wildcard before explicit Chinese", accept: "*,zh-TW;q=0.8", want: Chinese},
+		{name: "unspecified language", accept: "und", want: Chinese},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -38,5 +42,9 @@ func TestInternalRequestsCarryLocaleWithoutBrowserHeaders(t *testing.T) {
 	req = req.WithContext(WithContext(req.Context(), English))
 	if got := Request(req); got != English {
 		t.Fatalf("locale = %q, want English", got)
+	}
+	req.Header.Set("Accept-Language", "*")
+	if got := Request(req); got != English {
+		t.Fatalf("locale with wildcard = %q, want English", got)
 	}
 }

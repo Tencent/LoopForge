@@ -328,7 +328,9 @@
       if (el.getAttribute && skipAttr(el, name)) continue;
       const value = el.getAttribute && el.getAttribute(name);
       if (value && HAN.test(value)) {
-        const next = dataAttr(el, name) ? translateExact(value) : translate(value);
+        const buildTitle = name === 'title' && el.classList.contains('loopforge-build');
+        const next = buildTitle ? value.replace(/^镜像版本 /, 'Build commit ')
+          : dataAttr(el, name) ? translateExact(value) : translate(value);
         if (next !== value) el.setAttribute(name, next);
       }
     }
@@ -353,10 +355,14 @@
       else if (r.type === 'attributes') translateAttrs(r.target);
     }
   });
+  window.lfTranslateRoot = node => {
+    if (node.nodeType === 11) node.childNodes.forEach(walk);
+    else walk(node);
+    observer.observe(node, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ATTRS});
+  };
   function start() {
-    walk(document.body);
+    window.lfTranslateRoot(document.body);
     translateTitle();
-    observer.observe(document.body, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ATTRS});
     const title = document.querySelector('title');
     if (title) new MutationObserver(translateTitle).observe(title, {childList: true, characterData: true, subtree: true});
   }

@@ -88,6 +88,7 @@
   "开发实现": "Implement",
   "开启后按 OAuth 2.0 / MCP OAuth 2.1 完成授权，访问令牌到期自动刷新": "Authorize via OAuth 2.0 / MCP OAuth 2.1 with automatic access token refresh before expiry",
   "开放填写题设为 true 且 options=[]；默认是选择题，options 至少提供两个不同的可操作选项": "Set true with options=[] for a free-text question. A choice question requires at least two distinct options.",
+  "当前没有进行中的回复": "There is no reply in progress.",
   "当前用户不可用": "The current user account is unavailable.",
   "必填：本草稿要执行的写入工具名称，如 issues_save、issues_dispatch；不要省略，不带 mcp__ 前缀": "Required write tool name, such as issues_save or issues_dispatch, without the mcp__ prefix.",
   "思源服务地址": "SiYuan Service URL",
@@ -136,7 +137,9 @@
   "耗时与等待": "Time and waiting",
   "节点打回返工": "Node rework",
   "节点执行失败": "Step failed",
+  "知识库未接入：请在「知识库 → 接入配置」填写地址和 Token 并启用": "The knowledge base is disconnected. In Knowledge Base → Connection Settings, enter the URL and token, then enable the connection.",
   "补充信息，重跑当前节点": "Add context and rerun this step",
+  "该轮次没有可用的诊断记录": "No diagnostics are available for this reply.",
   "触发 LOOP": "LOOP triggered",
   "触发配置": "LOOP trigger",
   "评测得分偏低": "Low evaluation score",
@@ -177,6 +180,7 @@
   "面向用户的简短分析结论": "Short summary for the user",
   "飞书 / Lark": "Feishu / Lark",
   "飞书开放平台地址（可选）": "Feishu Open API URL (Optional)",
+  "请提供 projectId 和 GitHub 仓库地址 repoUrl，名称和仓库标识会自动识别": "Enter projectId and the GitHub repository URL (repoUrl). The repository name and ID are detected automatically.",
   "飞书知识库 / 云文档": "Feishu Wiki / Docs",
   "默认运行沙箱不能删除；可编辑配置或新建其他沙箱": "The default sandbox cannot be deleted; edit its settings or create another sandbox."
 }

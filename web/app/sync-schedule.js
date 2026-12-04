@@ -787,7 +787,11 @@ async function toggleScheduleJobEnabled(input){
     const saved=await api(`/api/schedule-jobs/${encodeURIComponent(id)}/enabled`,{method:'POST',body:JSON.stringify({enabled})});
     const at=(state.data.scheduleJobs||[]).findIndex(j=>j.id===id);
     if(at>=0)state.data.scheduleJobs[at]=saved;
-    toast(enabled?`已启用「${saved.name||jobs[idx].name}」`:`已停用「${saved.name||jobs[idx].name}」，正在运行的这次不受影响`);
+    const name=saved.name||jobs[idx].name;
+    const message=enabled
+      ?lfT(`已启用「${name}」`,`Enabled "${name}"`)
+      :lfT(`已停用「${name}」，正在运行的这次不受影响`,`Disabled "${name}". Any run in progress will continue.`);
+    toast(message,'info',2600,{data:true});
   }catch(err){
     const at=(state.data.scheduleJobs||[]).findIndex(j=>j.id===id);
     if(at>=0)state.data.scheduleJobs[at]={...state.data.scheduleJobs[at],enabled:before};

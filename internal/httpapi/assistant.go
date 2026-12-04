@@ -497,7 +497,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 			}
 			forward(kind, value)
 		}
-		emit("thought", assistantStreamEvent{Kind: "status", Text: "正在调用模型…"})
+		emit("thought", assistantStreamEvent{Kind: "status", Text: req.language.Text("正在调用模型…", "Calling the model…")})
 	}
 	fail := func(status int, msg string) {
 		payload := gin.H{"error": msg}
