@@ -2,6 +2,7 @@ package repo
 
 import (
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"gorm.io/gorm"
 	"time"
 )
@@ -37,7 +38,7 @@ func (r *AssistantRepo) SaveAssistantTaskResult(userID int64, result domain.Assi
 			if content == "" {
 				content = current.LastMessage
 			}
-			return r.notifications.enqueueTaskNotifications(tx, "assistant_task", current.ID, current.ProjectID, current.Name, trigger, current.LastRunAt, current.NotificationSnapshot, content, current.LastError)
+			return r.notifications.enqueueTaskNotifications(tx, "assistant_task", current.ID, current.ProjectID, current.Name, trigger, current.LastRunAt, current.NotificationSnapshot, content, current.LastError, locale.Language(current.Language))
 		}
 		return nil
 	})

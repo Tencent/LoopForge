@@ -140,7 +140,10 @@ func assistantWorkspaceSystemPromptForRequest(req assistantRequest) string {
 
 func assistantSystemPromptForRequest(req assistantRequest, mode string) string {
 	if req.sopDesigner() {
-		return assistantSOPDesignerSystemPrompt + assistantResponseLanguageInstruction(req.ResponseLanguage)
+		return req.language.Text(assistantSOPDesignerSystemPrompt, assistantEnglishDesignerSystem) + assistantResponseLanguageInstruction(req.ResponseLanguage)
+	}
+	if req.language == "en" {
+		return withSpaceDeliverable(req, assistantEnglishSystemPrompt(mode))
 	}
 	return withSpaceDeliverable(req, assistantSystemPromptForMode(mode)) + assistantResponseLanguageInstruction(req.ResponseLanguage)
 }

@@ -76,8 +76,9 @@ test('Vietnamese default, Chinese/English and light/dark preferences persist acr
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-theme','dark');
   await expect(page.locator('html')).toHaveAttribute('lang','en');
-  await expect(page.locator('#langToggle').getByRole('radio',{name:'EN'})).toBeChecked();
-  await expect(page.locator('#langToggle').getByRole('radio',{name:'中'})).not.toBeChecked();
+  // English may render as "EN" or "English"; keep VI as a real third choice.
+  await expect(page.locator('#langToggle').getByRole('radio',{name:/^(EN|English)$/})).toBeChecked();
+  await expect(page.locator('#langToggle').getByRole('radio',{name:/^(中|Chinese)$/})).not.toBeChecked();
   await expect(page.locator('#langToggle [data-lang-value="vi"]')).toHaveAttribute('aria-checked','false');
   // Translation must leave source code, editable content and user-marked text intact.
   await page.evaluate(()=>{

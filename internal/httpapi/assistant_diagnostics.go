@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"github.com/gin-gonic/gin"
 )
 
@@ -92,7 +93,7 @@ func (d *assistantDiagnosticsCollector) fail(ctx context.Context, err error, use
 		f.Message = sanitizeAssistantDiagnostic(f.Message, user, 2048)
 	}
 	if d == nil {
-		return f
+		return localizeAssistantFailure(locale.FromContext(ctx), f)
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -124,6 +125,7 @@ func (d *assistantDiagnosticsCollector) fail(ctx context.Context, err error, use
 			f.Message = credential.Error()
 		}
 	}
+	f = localizeAssistantFailure(locale.FromContext(ctx), f)
 	d.report.Failure = &f
 	if err != nil {
 		d.report.Error = sanitizeAssistantDiagnostic(err.Error(), user, 4096)
@@ -520,6 +522,14 @@ func (h *assistantHandlers) generationDiagnostics(c *gin.Context) {
 		if l.diagnostics != nil {
 			report = l.diagnostics()
 		}
+	}
+	if lang := locale.Request(c.Request); lang == locale.English {
+		if report.Failure != nil {
+			failure := localizeAssistantFailure(lang, *report.Failure)
+			report.Failure = &failure
+			report.Error = failure.Message
+		}
+		domain.AnalyzeAssistantDiagnostics(&report, lang)
 	}
 	c.Header("Cache-Control", "no-store")
 	if c.Query("download") == "1" {

@@ -5,8 +5,8 @@ import {loadApp} from '../lib/load-app.mjs';
 const workflow={id:'custom-user-workflow-aria',name:'规则',projectId:'project-1',
   description:'Tài liệu do người dùng tạo',status:'published',nodes:[],edges:[],tags:[]};
 const labels={
-  vi:['Mở trình thiết kế quy trình: 规则','Sử dụng mẫu chung: 规则'],
-  en:['Open workflow designer: 规则','Use generic template: 规则'],
+  vi:['Mở trình thiết kế LOOP: 规则','Sử dụng mẫu chung: 规则'],
+  en:['Open LOOP designer: 规则','Use generic template: 规则'],
   zh:['打开流程设计器：规则','使用通用模板：规则'],
 };
 

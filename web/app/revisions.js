@@ -1,5 +1,5 @@
 function revisionVI(){return typeof window!=='undefined'&&window.lfLang?.()==='vi'}
-function revisionCopy(zh,vi,en){return revisionVI()?vi:(window.lfLang?.()==='en'?(en||window.lfTranslate?.(zh)||zh):zh)}
+function revisionCopy(zh,vi,en){return revisionVI()?vi:(window.lfLang?.()==='en'?(en??zh):zh)}
 async function importMcpJsonFile(e){
   const file=e.target.files&&e.target.files[0];if(e.target)e.target.value='';
   if(!file)return;
@@ -22,7 +22,7 @@ async function openRevisionHistory(kind,id,name){
   title.setAttribute('data-i18n-skip',''); // Contains a user-defined role/LOOP name.
   title.textContent=typeof window.lfT==='function'
     ?window.lfT(`${name||id} 的版本历史`,`Version history for ${name||id}`,`Lịch sử phiên bản: ${name||id}`)
-    :revisionCopy(`${name||id} 的版本历史`,`Lịch sử phiên bản: ${name||id}`);
+    :revisionCopy(`${name||id} 的版本历史`,`Lịch sử phiên bản: ${name||id}`,`Version history for ${name||id}`);
   const items=await api(kind==='workflow'?`/api/workflows/${encodeURIComponent(id)}/revisions`:`/api/agents/${encodeURIComponent(id)}/revisions`);
   state.revisionItems=items||[];
   $('#revisionList').innerHTML=items.length?items.map(r=>{

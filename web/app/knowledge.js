@@ -1095,7 +1095,6 @@
   function callerPillLabel(label, kind) {
     const text = String(label || '').trim();
     if (!text || (kind !== 'sop' && text === (CALLER_KIND_ZH[kind] || CALLER_KIND_ZH.chat))) return formatUsageCallerKindLabel(kind);
-    if (kind === 'sop' && text === 'SOP 运行') return lfT('SOP 运行', 'SOP run');
     return text;
   }
 
@@ -1410,11 +1409,11 @@
       <div class="kb-notice">
         <div class="kb-notice-item">
           <span class="kb-notice-icon" aria-hidden="true"><svg class="agent-icon harness-icon" data-icon="lock" width="15" height="15" aria-hidden="true" focusable="false"></svg></span>
-          <span>${lfT('<strong>个人隔离</strong>：连接器与凭据仅归属当前账号，其他成员无法查看或调用。', '<strong>Private to you</strong>: connectors and credentials belong to your account only; other members cannot view or use them.')}</span>
+          <span>${lfT('<strong>个人隔离</strong>：连接器与凭据仅归属当前账号，其他成员无法查看或调用。', '<strong>Private to you</strong>: connectors and credentials belong to your account only; other members cannot view or use them.', '<strong>Riêng tư cho bạn</strong>: các trình kết nối và thông tin xác thực chỉ thuộc tài khoản của bạn; thành viên khác không thể xem hoặc sử dụng.')}</span>
         </div>
         <div class="kb-notice-item">
           <span class="kb-notice-icon" aria-hidden="true"><svg class="agent-icon harness-icon" data-icon="gate" width="15" height="15" aria-hidden="true" focusable="false"></svg></span>
-          <span>${lfT('<strong>只读安全代理</strong>：密钥 AES-GCM 加密托管，沙箱通过无状态代理检索并标注出处，支持按工具白名单精准放行只读工具。', '<strong>Read-only secure proxy</strong>: keys are stored with AES-GCM encryption; the sandbox searches through a stateless proxy that labels every source, and a tool allowlist can admit only the read-only tools you choose.')}</span>
+          <span>${lfT('<strong>只读安全代理</strong>：密钥 AES-GCM 加密托管，沙箱通过无状态代理检索并标注出处，支持按工具白名单精准放行只读工具。', '<strong>Read-only secure proxy</strong>: keys are stored with AES-GCM encryption; the sandbox searches through a stateless proxy that labels every source, and a tool allowlist can admit only the read-only tools you choose.', '<strong>Proxy chỉ đọc an toàn</strong>: khóa được lưu với mã hóa AES-GCM; sandbox tìm kiếm qua proxy không lưu trạng thái có ghi nguồn, và danh sách cho phép công cụ chỉ mở những công cụ chỉ đọc bạn chọn.')}</span>
         </div>
       </div>
     `;

@@ -77,10 +77,10 @@ const goSources = [
   "internal/httpapi/workspace_restore.go",
   "internal/httpapi/run_workspace.go",
 ].map(read);
-function catalogue(locale) {
+function catalogue(locale, exact = false) {
   const window = {};
   vm.runInNewContext(read("web/i18n-" + locale + ".js"), {window});
-  return window["LF_I18N_" + locale.toUpperCase()];
+  return window["LF_I18N_" + (exact ? "EXACT_" : "") + locale.toUpperCase()];
 }
 function translator(locale) {
   const window = { confirm() {}, alert() {}, prompt() {} };
@@ -92,7 +92,11 @@ function translator(locale) {
 }
 test("Go-origin run/workspace messages have Vietnamese and English display translations", () => {
   const vi = catalogue("vi"), en = catalogue("en");
-  assert.equal(Object.keys(vi).length, Object.keys(en).length);
+  // Exact-only platform copy bridges keys deliberately excluded from broad fragments.
+  const exact = catalogue("vi", true);
+  const bridged = Object.keys(en).filter(key => !Object.hasOwn(vi, key));
+  assert.equal(bridged.length, 13);
+  for (const key of bridged) assert.ok(typeof exact[key] === "string" && exact[key].trim(), "missing trusted exact VI: " + key);
   // Preserve translations for legacy API messages even when newer handlers no longer emit them.
   const legacyAliases = new Set(["项目默认代码仓库无效，请重新绑定", "工作区已回收；有保存的快照时可按需恢复，空闲 1 小时后再次回收"]);
   for (const [source, english, vietnamese] of expected) {

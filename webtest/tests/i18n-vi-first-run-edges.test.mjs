@@ -17,12 +17,12 @@ function localeFixture(lang) {
 test('resource ID validation and unsaved project switch messages have complete translations', () => {
   const vi = localeFixture('vi'), en = localeFixture('en');
   const messages = [
-    ['标识不能超过 64 个字符', 'ID không được vượt quá 64 ký tự', 'ID must not exceed 64 characters'],
+    ['标识不能超过 64 个字符', 'ID không được vượt quá 64 ký tự', 'The identifier cannot exceed 64 characters'],
     ['标识不能包含空格或 / \\ ? # % 字符', 'ID không được chứa khoảng trắng hoặc các ký tự: /, dấu gạch chéo ngược (\\), dấu hỏi (?), #, %', 'ID must not contain spaces or any of: /, backslash (\\), question mark (?), #, %'],
     ['项目标识不能超过 64 个字符', 'ID dự án không được vượt quá 64 ký tự', 'Project ID must not exceed 64 characters'],
     ['项目标识不能包含空格或 / \\ ? # % 字符', 'ID dự án không được chứa khoảng trắng hoặc các ký tự: /, dấu gạch chéo ngược (\\), dấu hỏi (?), #, %', 'Project ID must not contain spaces or any of: /, backslash (\\), question mark (?), #, %'],
-    ['放弃修改并切换项目？', 'Hủy thay đổi và chuyển dự án?', 'Discard changes and switch project?'],
-    ['当前流程有未保存修改。切换项目后将丢弃这些修改。', 'Quy trình hiện tại có thay đổi chưa lưu. Chuyển dự án sẽ loại bỏ các thay đổi này.', 'The current workflow has unsaved changes. Switching projects will discard these changes.'],
+    ['放弃修改并切换项目？', 'Hủy thay đổi và chuyển dự án?', 'Discard changes and switch projects?'],
+    ['当前流程有未保存修改。切换项目后将丢弃这些修改。', 'Quy trình hiện tại có thay đổi chưa lưu. Chuyển dự án sẽ loại bỏ các thay đổi này.', 'The current flow has unsaved changes. Switching projects discards them.'],
   ];
   for (const [source, translatedVI, translatedEN] of messages) {
     assert.equal(vi.lfTranslate(source), translatedVI, source);

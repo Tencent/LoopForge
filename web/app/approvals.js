@@ -8,8 +8,8 @@ function turnsExhausted(nr){
   return /max turns|轮次用尽|是否重试/i.test(`${nr?.error||''} ${nr?.activity||''}`);
 }
 function humanContextFieldHTML(question=false){
-  const label=question?lfT('你的答复（可选）','Your answer (optional)'):lfT('给后续步骤的说明（可选）','Notes for the next steps (optional)');
-  const placeholder=question?lfT('逐项回答上面的问题，可附约束或验收标准','Answer the items above and include any constraints or acceptance criteria'):lfT('例如：补齐性能数据后再继续','Example: add the performance data before continuing');
+  const label=question?lfT('你的答复（可选）','Your answer (optional)','Câu trả lời của bạn (không bắt buộc)'):lfT('给后续步骤的说明（可选）','Notes for the next steps (optional)','Ghi chú cho các bước tiếp theo (không bắt buộc)');
+  const placeholder=question?lfT('逐项回答上面的问题，可附约束或验收标准','Answer the items above and include any constraints or acceptance criteria','Trả lời từng mục ở trên; có thể nêu ràng buộc hoặc tiêu chí nghiệm thu'):lfT('例如：补齐性能数据后再继续','Example: add the performance data before continuing','Ví dụ: bổ sung dữ liệu hiệu năng rồi tiếp tục');
   return `<label class="human-context-field"><span class="human-context-label" data-i18n-data>${escapeHTML(label)}</span><textarea data-human-context rows="3" data-i18n-data-attrs="placeholder" placeholder="${escapeHTML(placeholder)}"></textarea></label>`;
 }
 function readHumanContext(fromEl){
@@ -105,7 +105,7 @@ function approvalArtifactLinksHTML(run,node) {
 function approvalReviewLinksHTML(run,node){
   const artifacts=approvalArtifactLinksHTML(run,node);
   const hasRepositories=(run?.repositories||[]).length||run?.repository?.repositoryId||run?.repository?.name;
-  const diff=hasRepositories?`<button type="button" class="button ghost small" data-review-diff="${escapeHTML(run.id)}" data-i18n-data>${huiIcon('doc')}${lfT('查看已提交的代码变更','Review committed code changes')}</button>`:'';
+  const diff=hasRepositories?`<button type="button" class="button ghost small" data-review-diff="${escapeHTML(run.id)}" data-i18n-data>${huiIcon('doc')}${lfT('查看已提交的代码变更','Review committed code changes','Xem thay đổi mã đã commit')}</button>`:'';
   return artifacts||diff?`<div class="approval-review-links">${artifacts}${diff}</div>`:'';
 }
 function bindReviewArtifactActions(root,run) {
@@ -130,24 +130,24 @@ function humanGateSectionsHTML(nr){
   const sections=[];
   const reason=String(gate?.reason||nr?.error||nr?.feedback||'').trim();
   if(reason&&reason!==String(gate?.summary||'').trim()){
-    const label=gate?.reason?lfT('Agent 判断依据','Agent assessment'):lfT('执行信息','Execution details');
+    const label=gate?.reason?lfT('Agent 判断依据','Agent assessment','Căn cứ đánh giá của Agent'):lfT('执行信息','Execution details','Thông tin thực thi');
     sections.push(`<div class="callout-section"><strong class="callout-label" data-i18n-data>${label}</strong><p class="callout-text" data-i18n-data>${escapeHTML(reason)}</p></div>`);
   }
   const findings=(gate?.findings||[]).filter(f=>String(f.evidence||'').trim());
   if(findings.length){
-    const items=findings.map(f=>`<li><b>${escapeHTML(f.title||lfT('待确认项','Item to review'))}</b><p>${escapeHTML(f.evidence)}</p></li>`).join('');
-    sections.push(`<div class="callout-section"><strong class="callout-label" data-i18n-data>${lfT('逐项证据','Evidence by item')}</strong><ul class="callout-findings" data-i18n-data>${items}</ul></div>`);
+    const items=findings.map(f=>`<li><b>${escapeHTML(f.title||lfT('待确认项','Item to review','Mục cần xác nhận'))}</b><p>${escapeHTML(f.evidence)}</p></li>`).join('');
+    sections.push(`<div class="callout-section"><strong class="callout-label" data-i18n-data>${lfT('逐项证据','Evidence by item','Bằng chứng theo từng mục')}</strong><ul class="callout-findings" data-i18n-data>${items}</ul></div>`);
   }
-  return sections.length?`<details class="approval-evidence"><summary data-i18n-data>${lfT('查看判断依据','Review the evidence')}</summary><div class="approval-evidence-content">${sections.join('')}</div></details>`:'';
+  return sections.length?`<details class="approval-evidence"><summary data-i18n-data>${lfT('查看判断依据','Review the evidence','Xem căn cứ đánh giá')}</summary><div class="approval-evidence-content">${sections.join('')}</div></details>`:'';
 }
 function clarificationEvidenceHTML(run,kind='approval'){
   const clarification=run?.executionContext?.clarificationInput;
   const label=clarification?.status==='included'&&clarification.source==='conversation'
-    ?lfT('本次运行已携带对话中确认的澄清结论与答复','This run included the clarification agreed in the conversation')
+    ?lfT('本次运行已携带对话中确认的澄清结论与答复','This run included the clarification agreed in the conversation','Lượt chạy này có kết luận và câu trả lời đã xác nhận trong hội thoại')
     :{
-    included:lfT('本次运行已携带澄清结论','This run included the clarification summary'),
-    not_ready:lfT('派发时澄清还未完成','Clarification was unfinished when dispatched'),
-    missing:lfT('本次运行无可用的澄清结论','No clarification summary was available for this run')
+    included:lfT('本次运行已携带澄清结论','This run included the clarification summary','Lượt chạy này có kết luận làm rõ yêu cầu'),
+    not_ready:lfT('派发时澄清还未完成','Clarification was unfinished when dispatched','Việc làm rõ yêu cầu chưa hoàn tất khi giao tác vụ'),
+    missing:lfT('本次运行无可用的澄清结论','No clarification summary was available for this run','Lượt chạy này chưa có kết luận làm rõ yêu cầu')
   }[clarification?.status];
   if(!label)return '';
   const cls=kind==='run'?'run-meta-chip run-clarification-evidence':'approval-clarification';
@@ -157,25 +157,25 @@ function approvalQuestionHTML(nr,run,node){
   const gate=nr?.gateResult;
   const requested=String(gate?.actionRequired||'').trim();
   const exhausted=turnsExhausted(nr);
-  const question=exhausted?lfT('是否重试当前节点？','Retry this step?'):requested;
+  const question=exhausted?lfT('是否重试当前节点？','Retry this step?','Thử lại bước hiện tại?'):requested;
   const summary=String(gate?.summary||'').trim();
   const items=(gate?.findings||[]).map(f=>String(f.title||'').trim()).filter(Boolean);
   const why=!question&&!summary&&!items.length&&node?.type==='approval'?approvalWaitReason(run,node.id):'';
   return `<div class="approval-question">
-    ${question?`<b data-i18n-data>${lfT('需要你确认','Your decision is needed')}</b><p data-i18n-data>${escapeHTML(question)}</p>`:''}
-    ${summary&&summary!==question?`<div class="approval-summary"><b data-i18n-data>${lfT('结果摘要','Result summary')}</b><p data-i18n-data>${escapeHTML(summary)}</p></div>`:''}
-    ${items.length?`<div><b data-i18n-data>${lfT('待答事项','Items to answer')}</b><ul class="callout-findings" data-i18n-data>${items.map(item=>`<li>${escapeHTML(item)}</li>`).join('')}</ul></div>`:''}
-    ${why?`<div class="callout-section"><strong class="callout-label" data-i18n-data>${lfT('为什么需要人工确认','Why approval is needed')}</strong><p class="callout-text" data-i18n-data>${escapeHTML(why)}</p></div>`:''}
-    ${!question&&!summary&&!items.length&&!why?`<p data-i18n-data>${lfT('请核对交付物和依据，再决定下一步。','Review the deliverables and evidence before deciding how to continue.')}</p>`:''}
+    ${question?`<b data-i18n-data>${lfT('需要你确认','Your decision is needed','Cần bạn xác nhận')}</b><p data-i18n-data>${escapeHTML(question)}</p>`:''}
+    ${summary&&summary!==question?`<div class="approval-summary"><b data-i18n-data>${lfT('结果摘要','Result summary','Tóm tắt kết quả')}</b><p data-i18n-data>${escapeHTML(summary)}</p></div>`:''}
+    ${items.length?`<div><b data-i18n-data>${lfT('待答事项','Items to answer','Các mục cần trả lời')}</b><ul class="callout-findings" data-i18n-data>${items.map(item=>`<li>${escapeHTML(item)}</li>`).join('')}</ul></div>`:''}
+    ${why?`<div class="callout-section"><strong class="callout-label" data-i18n-data>${lfT('为什么需要人工确认','Why approval is needed','Vì sao cần xác nhận thủ công')}</strong><p class="callout-text" data-i18n-data>${escapeHTML(why)}</p></div>`:''}
+    ${!question&&!summary&&!items.length&&!why?`<p data-i18n-data>${lfT('请核对交付物和依据，再决定下一步。','Review the deliverables and evidence before deciding how to continue.','Hãy kiểm tra sản phẩm bàn giao và bằng chứng trước khi quyết định bước tiếp theo.')}</p>`:''}
     ${clarificationEvidenceHTML(run)}
   </div>`;
 }
 function approvalActionScopeHTML(nr,node){
   const note=turnsExhausted(nr)
-    ? lfT('重试会重新执行此步骤。选择不重试会将其标记为失败。','Retry runs this step again. Declining marks it as failed.')
+    ? lfT('重试会重新执行此步骤。选择不重试会将其标记为失败。','Retry runs this step again. Declining marks it as failed.','Thử lại sẽ chạy lại bước này. Chọn không thử lại sẽ đánh dấu bước là thất bại.')
     : isScriptWorkflowNode(node)
-      ? lfT('通过后继续后续步骤。重试会重新执行当前脚本。','Approving continues the workflow. Retrying runs the current script again.')
-      : lfT('通过后继续后续步骤。重试会把答复附到当前步骤并重新执行。','Approving continues the workflow. Retrying includes your answer and runs the current step again.');
+      ? lfT('通过后继续后续步骤。重试会重新执行当前脚本。','Approving continues the workflow. Retrying runs the current script again.','Phê duyệt sẽ tiếp tục các bước sau. Thử lại sẽ chạy lại tập lệnh hiện tại.')
+      : lfT('通过后继续后续步骤。重试会把答复附到当前步骤并重新执行。','Approving continues the workflow. Retrying includes your answer and runs the current step again.','Phê duyệt sẽ tiếp tục các bước sau. Thử lại sẽ đính kèm câu trả lời và chạy lại bước hiện tại.');
   return `<p class="approval-action-scope" data-i18n-data>${note}</p>`;
 }
 // The server rejects write actions from readers; hide the controls so a
@@ -391,8 +391,8 @@ function canRecoverScript(run,node){
 }
 function advancedScriptRecoveryHTML(run,node){
   if(!canRecoverScript(run,node))return '';
-  const label=run.pauseRequested?lfT('跳过已暂停的脚本','Skip paused script'):lfT('跳过失败脚本','Skip failed script');
-  return `<details class="run-advanced-recovery"><summary data-i18n-data>${lfT('高级恢复','Advanced recovery')}</summary><p data-i18n-data>${lfT('仅在你已独立核对脚本要求的结果时使用。此操作会记录一次人工跳过，并立即继续下游步骤。','Use this only after independently verifying the script’s required results. The override is recorded and downstream steps continue immediately.')}</p><button type="button" class="button danger-outline small" data-pass-node="${escapeHTML(run.id)}" data-node="${escapeHTML(node.id)}" data-i18n-data>${label}</button></details>`;
+  const label=run.pauseRequested?lfT('跳过已暂停的脚本','Skip paused script','Bỏ qua script đã tạm dừng'):lfT('跳过失败脚本','Skip failed script','Bỏ qua script thất bại');
+  return `<details class="run-advanced-recovery"><summary data-i18n-data>${lfT('高级恢复','Advanced recovery','Khôi phục nâng cao')}</summary><p data-i18n-data>${lfT('仅在你已独立核对脚本要求的结果时使用。此操作会记录一次人工跳过，并立即继续下游步骤。','Use this only after independently verifying the script’s required results. The override is recorded and downstream steps continue immediately.','Chỉ dùng sau khi bạn đã tự kiểm tra kết quả bắt buộc của script. Hành động này ghi nhận một lần bỏ qua thủ công và tiếp tục ngay các bước phía sau.')}</p><button type="button" class="button danger-outline small" data-pass-node="${escapeHTML(run.id)}" data-node="${escapeHTML(node.id)}" data-i18n-data>${label}</button></details>`;
 }
 function runAcceptsApproval(run){
   return !run||(['running','waiting'].includes(run.status)&&!run.pauseRequested&&!run.cancelRequested);
@@ -424,7 +424,7 @@ function runRecoveryGuidance(result){
   }
 }
 function failureDiagnosticsHTML(reason){
-  return reason?`<details class="run-failure-diagnostics"><summary data-i18n-data>${lfT('技术诊断','Technical diagnostics')}</summary><pre class="callout-error-pre" data-i18n-data>${escapeHTML(reason)}</pre></details>`:'';
+  return reason?`<details class="run-failure-diagnostics"><summary data-i18n-data>${lfT('技术诊断','Technical diagnostics','Chẩn đoán kỹ thuật')}</summary><pre class="callout-error-pre" data-i18n-data>${escapeHTML(reason)}</pre></details>`:'';
 }
 function restartWithCurrentConfigButtonHTML(run){
   const issueId=run.executionContext?.issueId||issueIdForRun(run.id);
@@ -752,11 +752,11 @@ function approvalBatchBarHTML(items){
   return `<label class="ap-batch-check ap-batch-all"><input type="checkbox" data-ap-select-all${all?' checked':''}>${lfT(`全选可审批的 ${selectable.length} 条`,`Select all ${selectable.length} approvable`,`Chọn tất cả ${selectable.length} lượt đang chờ phê duyệt`)}</label><span class="ap-batch-count" data-ap-batch-count>${approvalBatchCountText(chosen.length)}</span><span class="ap-batch-tip">${lfT('逐条执行原有审批，结果会汇总','Each run is approved in turn; results are summed up','Phê duyệt lần lượt; kết quả được tổng hợp')}</span><span class="ap-batch-actions"><button type="button" class="button ghost small" data-ap-batch-reject${disabled}>${lfT('批量退回上游','Send back upstream','Trả lại bước trước')}</button><button type="button" class="button primary small" data-ap-batch-approve${disabled}>${lfT('批量通过','Approve selected','Phê duyệt các mục đã chọn')}</button></span>`;
 }
 function approvalBatchCountText(n){return lfT(`已选 ${n} 条`,`${n} selected`,`Đã chọn ${n} mục`)}
-// A bulk failure line pairs the LOOP name (user data, kept as typed) with the server error. The
-// summary toast is marked as user data, so in English the error is translated here on its own.
+// Only the separator is platform copy. LOOP names and server/provider errors are opaque
+// data: translating an arbitrary message would corrupt a user's exact error text.
 function approvalFailureLine(run,err){
   const name=run?.workflowSnapshot?.name||run?.id||'',msg=String(err?.message||err||'');
-  return lfT(`${name}：${msg}`,`${name}: ${typeof window.lfTranslate==='function'?window.lfTranslate(msg):msg}`,`${name}: ${typeof window.lfTranslate==='function'?window.lfTranslate(msg):msg}`);
+  return lfT(`${name}：${msg}`,`${name}: ${msg}`,`${name}: ${msg}`);
 }
 function refreshApprovalBatchUI(){
   const items=state.approvalItems||[],chosen=approvalSelectedRuns(items),selectable=items.filter(approvalSelectable);
@@ -830,7 +830,10 @@ function approvalCardHTML(r){
   const task=(state.data.tasks||[]).find(t=>t.runId===r.id),issue=task&&(state.data.issues||[]).find(i=>i.id===task.issueId);
   const alignRun=r.workflowId==='scheduled-baseline-align'||r.workflowSnapshot?.id==='scheduled-baseline-align';
   const repoName=r.repository?.name;
-  const title=alignRun?(repoName?`${repoName} · 确认对齐基线`:'定时任务 · 确认对齐基线'):issue?.title||r.workflowSnapshot?.name||r.workflowId;
+  const title=alignRun
+    ?`${repoName||lfT('定时任务','Scheduled task')} · ${lfT('确认对齐基线','Confirm baseline alignment')}`
+    :issue?.title||r.workflowSnapshot?.name||r.workflowId;
+  const titleAttribute=issue?.title&&!alignRun?'data-i18n-data':'data-i18n-skip';
   const key=alignRun?'定时任务基线':issue?issueKeyFor(issue,(state.data.projects||[]).find(p=>p.id===issue.projectId)):'未关联需求';
   const keyHTML=issue&&!alignRun?`<code class="ap-key">${escapeHTML(key)}</code>`:`<span class="ap-key">${escapeHTML(key)}</span>`;
   const sep='<span class="ap-sep" aria-hidden="true">·</span>';
@@ -839,7 +842,7 @@ function approvalCardHTML(r){
   const decision=r.pauseRequested?(canDecideRun(r)?pausedRunPanelHTML(r):humanDecisionPanelHTML(r.id,nodeId,r.nodes?.[nodeId],node,r.workflowSnapshot?.nodes||[],r)):humanDecisionPanelHTML(r.id,nodeId,r.nodes?.[nodeId],node,r.workflowSnapshot?.nodes||[],r);
   const overdue=approvalOverdue(r,nodeId);
   const noteKey=`${approvalKey(r.id,nodeId)}:${r.nodes?.[nodeId]?.attempt??0}:${r.pauseRequested?'paused':'waiting'}`;
-  return `<div class="ap-card${approvalSelectable(r)&&approvalSelection().has(approvalKey(r.id,waitingNodeId(r)))?' is-selected':''}" data-ap-note-key="${escapeHTML(noteKey)}"><div class="ap-card-head">${approvalSelectBoxHTML(r)}<div class="ap-main"><div class="ap-head"><b${alignRun?'':' data-i18n-data'}>${escapeHTML(title)}</b>${approvalStatusBadgeHTML(r.pauseRequested)}</div><div class="ap-meta">${keyHTML}${sep}${approvalStepMetaHTML(r.pauseRequested,node?.name)}${sep}<span${overdue?' class="approval-overdue"':''} data-i18n-data>${waitingForText(r,nodeId)}</span></div></div><div class="ap-side">${sideButton}${!r.pauseRequested?refreshRunSOPButtonHTML(r):''}${more}</div></div>${decision?`<div class="ap-body">${decision}</div>`:''}</div>`;
+  return `<div class="ap-card${approvalSelectable(r)&&approvalSelection().has(approvalKey(r.id,waitingNodeId(r)))?' is-selected':''}" data-ap-note-key="${escapeHTML(noteKey)}"><div class="ap-card-head">${approvalSelectBoxHTML(r)}<div class="ap-main"><div class="ap-head"><b ${titleAttribute}>${escapeHTML(title)}</b>${approvalStatusBadgeHTML(r.pauseRequested)}</div><div class="ap-meta">${keyHTML}${sep}${approvalStepMetaHTML(r.pauseRequested,node?.name)}${sep}<span${overdue?' class="approval-overdue"':''} data-i18n-data>${waitingForText(r,nodeId)}</span></div></div><div class="ap-side">${sideButton}${!r.pauseRequested?refreshRunSOPButtonHTML(r):''}${more}</div></div>${decision?`<div class="ap-body">${decision}</div>`:''}</div>`;
 }
 function closeApprovalMoreMenus(except){
   document.querySelectorAll('#approvalsView .ap-more.is-open').forEach(more=>{

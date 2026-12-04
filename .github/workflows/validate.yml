@@ -30,7 +30,7 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "22"
-      - run: python3 -m pip install pyyaml==6.0.3
+      - run: python3 -m pip install pyyaml==6.0.3 'tomli==2.2.1; python_version < "3.11"'
       - name: Install ripgrep for required forbidden-content scans
         run: |
           sudo apt-get update

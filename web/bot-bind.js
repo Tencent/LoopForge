@@ -10,7 +10,7 @@
  if(location.hash||location.search){history.replaceState(null,'',location.pathname);}
  if(linked){sessionStorage.setItem('wecomBindingToken',linked);}
  async function request(path,body){const response=await fetch(path,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined,credentials:'same-origin',cache:'no-store'});const data=await response.json();if(!response.ok)throw new Error(data.error||'请求未完成');return data;}
- function failure(error){content.innerHTML=`<p class="error">${escape(error.message)}</p><p>请回到聊天中，向机器人发送“绑定账号”获取新链接。</p>`;}
+ function failure(error){content.innerHTML=`<p class="error">${escape(error.message)}</p><p>${copy('请回到聊天中，向机器人发送“绑定账号”获取新链接。','Go back to the chat and send /bind to the bot to request a new link.')}</p>`;}
  // Shows what is being bound: channel, Bot, project and the masked sender.
  const copy=(zh,en)=>typeof window.lfT==='function'?window.lfT(zh,en):zh;
  function summary(data){const rows=[[copy('渠道','Channel'),data.channelName],['机器人',data.botName],['项目',data.projectName],['发送者',data.sender]].filter(([,v])=>v);return rows.length?`<dl id="binding-meta">${rows.map(([k,v])=>`<dt>${escape(k)}</dt><dd data-i18n-skip>${escape(v)}</dd>`).join('')}</dl>`:'';}

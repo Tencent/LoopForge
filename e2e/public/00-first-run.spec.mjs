@@ -8,7 +8,7 @@ import {password, appReady, chat, composer, openHome, openExecutorSetup} from '.
 // database because it consumes the one-time administrator setup.
 test.describe.configure({mode:'serial'});
 test.skip(process.env.LOOPFORGE_FRESH_INSTALL!=='1','Set LOOPFORGE_FRESH_INSTALL=1 against an installation with no accounts');
-test.use({trace:'off',screenshot:'off'});
+test.use({locale:'en-US',trace:'off',screenshot:'off'});
 
 const admin=process.env.LOOPFORGE_TEST_USER||'admin';
 const member=process.env.LOOPFORGE_UNCONFIGURED_USER||'first-run-member';
@@ -27,6 +27,8 @@ test('the first visitor creates the administrator from the browser',async({page,
   expect(await request.get('/api/auth/setup').then(r=>r.json())).toEqual({needsSetup:true,signupEnabled:true});
   await page.goto('/');
   await expect(page).toHaveURL(/login\.html/);
+  // The fork starts in Vietnamese even when the browser requests en-US.
+  // English remains selectable and is covered by the language-switch test.
   expect(await page.evaluate(() => localStorage.getItem('loopforge.lang'))).toBeNull();
   await expect(page.locator('html')).toHaveAttribute('lang', 'vi-VN');
   await expect(page.locator('#setupNotice')).toBeVisible();

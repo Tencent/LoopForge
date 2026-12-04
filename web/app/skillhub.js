@@ -127,7 +127,7 @@ function skillhubLocalizedDescription(chinesePreferred, original){
 }
 const SKILLHUB_PAGE_SIZE=24;
 const SKILLHUB_SORTS=[['downloads',skillhubText('按下载量','Theo lượt tải')],['score',skillhubText('按综合评分','Theo điểm tổng hợp')],['updated_at',skillhubText('最近更新','Cập nhật gần đây')]];
-const SKILLHUB_TRACE=[['trust','可信度','Trust'],['reliability','可靠性','Reliability'],['adaptability','适应性','Adaptability'],['convention','规范性','Convention'],['effectiveness','有效性','Effectiveness']];
+const SKILLHUB_TRACE=[['trust','可信度','Trust','Độ tin cậy'],['reliability','可靠性','Reliability','Tính ổn định'],['adaptability','适应性','Adaptability','Khả năng thích ứng'],['convention','规范性','Convention','Tuân thủ quy chuẩn'],['effectiveness','有效性','Effectiveness','Hiệu quả']];
 const SKILLHUB_TRACE_ITEMS={scan:'安全扫描',domestic:'国内可用',stability:'稳定性',func:'功能',errorHandling:'错误处理',boundary:'边界',trigger:'触发',progressive:'渐进披露',structure:'结构',docQuality:'文档质量',antiPatternFaq:'反模式 / FAQ',accuracy:'准确性',completeness:'完整性',usability:'易用性',creativity:'创造性'};
 const SKILLHUB_ID_PATTERN=/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const SKILLHUB_FILE_PREVIEW_MAX=1024*1024;
@@ -233,11 +233,11 @@ function skillhubSecuritySummary(reports){
 function skillhubTraceHTML(evaluation,openKey){
   if(!evaluation?.available)return `<p class="skillhub-none">${skillhubCopy('暂无质量评测','No quality evaluation','Chưa có đánh giá chất lượng')}</p>`;
   const total=skillhubTraceScore(evaluation.dimensions);
-  const dims=SKILLHUB_TRACE.map(([key,label,en])=>{
+  const dims=SKILLHUB_TRACE.map(([key,label,en,vi])=>{
     const dim=evaluation.dimensions?.[key];if(!dim)return '';
     const score=skillhubDimensionScore(dim),open=key===openKey;
     const items=Object.entries(dim.items||{}).map(([k,x])=>{const v=skillhubScoreValue(x?.score),label=SKILLHUB_TRACE_ITEMS[k]?(window.lfTranslate?.(SKILLHUB_TRACE_ITEMS[k])??SKILLHUB_TRACE_ITEMS[k]):k;return `<li><span data-i18n-skip>${escapeHTML(label)} <small>${escapeHTML(k)}</small></span><b>${v===null?'—':v.toFixed(1)}</b><span class="skillhub-bar is-thin"><i style="width:${v===null?0:Math.max(0,Math.min(100,v/5*100))}%"></i></span>${x?.userReason?`<p data-i18n-skip>${escapeHTML(x.userReason)}</p>`:''}</li>`}).join('');
-    return `<div class="skillhub-tl-sec${open?' is-open':''}" data-trace-dim="${key}"><button type="button" class="skillhub-tl-toggle" aria-expanded="${open}">${huiIcon(score!==null&&score>=4?'check':'alert')}<strong>${window.lfTranslate?.(label)??label}</strong><span class="skillhub-tl-en">${en}</span><span class="skillhub-bar"><i style="width:${score===null?0:Math.max(0,Math.min(100,score/5*100))}%"></i></span><span class="skillhub-tl-val">${score===null?'—':score.toFixed(1)}</span>${huiIcon('chevron-down')}</button><div class="skillhub-tl-fold"><div>${dim.userReason?`<p class="skillhub-tl-reason" data-i18n-skip>${escapeHTML(dim.userReason)}</p>`:''}${items?`<ul class="skillhub-tl-items">${items}</ul>`:''}</div></div></div>`;
+    return `<div class="skillhub-tl-sec${open?' is-open':''}" data-trace-dim="${key}"><button type="button" class="skillhub-tl-toggle" aria-expanded="${open}">${huiIcon(score!==null&&score>=4?'check':'alert')}<strong>${escapeHTML(skillhubCopy(label,en,vi))}</strong><span class="skillhub-tl-en">${en}</span><span class="skillhub-bar"><i style="width:${score===null?0:Math.max(0,Math.min(100,score/5*100))}%"></i></span><span class="skillhub-tl-val">${score===null?'—':score.toFixed(1)}</span>${huiIcon('chevron-down')}</button><div class="skillhub-tl-fold"><div>${dim.userReason?`<p class="skillhub-tl-reason" data-i18n-skip>${escapeHTML(dim.userReason)}</p>`:''}${items?`<ul class="skillhub-tl-items">${items}</ul>`:''}</div></div></div>`;
   }).join('');
   return `<div class="skillhub-panel skillhub-tl"><header class="skillhub-tl-head"><span>${huiIcon('flask')}${skillhubCopy('TRACE 质量评测','TRACE Quality evaluation','TRACE Đánh giá chất lượng')}</span><span class="skillhub-score"><b>${total===null?'—':total.toFixed(1)}</b><small>/ 5${evaluation.updatedAt?` · ${escapeHTML(skillhubDate(evaluation.updatedAt))}`:''}</small></span></header>${evaluation.userSummary?`<p class="skillhub-tl-summary" data-i18n-skip>${escapeHTML(evaluation.userSummary)}</p>`:''}${dims}</div>`;
 }
@@ -288,7 +288,7 @@ function renderSkillHubMarket(){
   ensureSkillhubCategories();
   const kw=$('#skillhubKeyword');if(kw&&document.activeElement!==kw&&kw.value!==s.keyword)kw.value=s.keyword;
   const sort=$('#skillhubSort');if(sort&&sort.value!==s.sortBy)sort.value=s.sortBy;
-  $('#skillhubCategory')?.setAttribute('aria-label',lfT('分类','Category'));$('#skillhubSort')?.setAttribute('aria-label',lfT('排序','Sort'));
+  $('#skillhubCategory')?.setAttribute('aria-label',lfT('分类','Category','Danh mục kỹ năng'));$('#skillhubSort')?.setAttribute('aria-label',lfT('排序','Sort','Sắp xếp kỹ năng'));
   ['#skillhubCategory','#skillhubSort'].forEach(id=>{const el=$(id);if(el)window.enhanceSelect?.(el)});
   if(!s.loaded&&!s.loading&&!s.error)return loadSkillhubMarket();
   renderSkillhubGrid();

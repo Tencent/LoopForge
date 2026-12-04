@@ -1061,14 +1061,14 @@ function insertAgentPlaceholder(host, token){
 // Placeholders the engine replaces when it renders a node's task brief
 // (internal/engine/prompt.go applyPromptPlaceholders, node_execute.go).
 const AGENT_PROMPT_PLACEHOLDERS=[
-  {t:'{{input}}',l:'任务输入',en:'Task input',vi:'Đầu vào tác vụ',d:'本次运行的输入；不写时自动附在末尾'},
-  {t:'{{artifacts}}',l:'上游产物',en:'Upstream artifacts',vi:'Sản phẩm upstream',d:'上游节点交付的产物清单；不写时自动附在末尾'},
-  {t:'{{upstream}}',l:'上游结论',en:'Upstream output',vi:'Kết quả upstream',d:'直接上游节点的输出；不写时自动附在末尾'},
-  {t:'{{feedback}}',l:'打回反馈',en:'Rejection feedback',vi:'Phản hồi trả lại',d:'本节点上一轮被打回或门禁失败的原因，首轮为空'},
-  {t:'{{rejectTo}}',l:'打回节点',en:'Reject target',vi:'Node nhận trả lại',d:'失败时打回的节点，未配置时为「上游实现节点」'},
-  {t:'{{repository}}',l:'仓库',en:'Repository',vi:'Kho mã nguồn',d:'仓库名、工蜂项目、基线与本次工作分支'},
-  {t:'{{existingMR}}',l:'已有 MR',en:'Existing MR',vi:'MR hiện có',d:'本轮是否沿用已有分支与 MR 的说明'},
-  {t:'{{pipelineUrl}}',l:'流水线',en:'Pipeline',vi:'Pipeline',d:'仓库绑定的流水线地址'},
+  {t:'{{input}}',l:'任务输入',en:'Task input',vi:'Đầu vào tác vụ',d:'本次运行的输入；不写时自动附在末尾',de:'Input for this run; appended at the end if omitted',dv:'Đầu vào của lượt chạy này; nếu bỏ trống sẽ tự thêm vào cuối'},
+  {t:'{{artifacts}}',l:'上游产物',en:'Upstream artifacts',vi:'Sản phẩm upstream',d:'上游节点交付的产物清单；不写时自动附在末尾',de:'Artifacts delivered by upstream nodes; appended at the end if omitted',dv:'Danh sách sản phẩm từ các node upstream; nếu bỏ trống sẽ tự thêm vào cuối'},
+  {t:'{{upstream}}',l:'上游结论',en:'Upstream output',vi:'Kết quả upstream',d:'直接上游节点的输出；不写时自动附在末尾',de:'Output from directly upstream nodes; appended at the end if omitted',dv:'Kết quả từ các node upstream trực tiếp; nếu bỏ trống sẽ tự thêm vào cuối'},
+  {t:'{{feedback}}',l:'打回反馈',en:'Rejection feedback',vi:'Phản hồi trả lại',d:'本节点上一轮被打回或门禁失败的原因，首轮为空',de:'Why this node was rejected or failed a gate in the previous round; empty on the first round',dv:'Lý do node này bị trả lại hoặc không qua kiểm tra ở lượt trước; trống ở lượt đầu'},
+  {t:'{{rejectTo}}',l:'打回节点',en:'Reject target',vi:'Node nhận trả lại',d:'失败时打回的节点，未配置时为「上游实现节点」',de:'Node to return to on failure; defaults to the upstream implementation node',dv:'Node nhận trả lại khi thất bại; mặc định là node triển khai upstream'},
+  {t:'{{repository}}',l:'仓库',en:'Repository',vi:'Kho mã nguồn',d:'仓库名、工蜂项目、基线与本次工作分支',de:'Repository name, Gongfeng project, baseline and current working branch',dv:'Tên kho mã nguồn, dự án Gongfeng, baseline và nhánh làm việc hiện tại'},
+  {t:'{{existingMR}}',l:'已有 MR',en:'Existing MR',vi:'MR hiện có',d:'本轮是否沿用已有分支与 MR 的说明',de:'Whether this run reuses an existing branch and merge request',dv:'Lượt chạy này có dùng lại nhánh và merge request hiện có hay không'},
+  {t:'{{pipelineUrl}}',l:'流水线',en:'Pipeline',vi:'Pipeline',d:'仓库绑定的流水线地址',de:'URL of the pipeline linked to the repository',dv:'Địa chỉ pipeline liên kết với kho mã nguồn'},
 ];
 // Present the original, unchanged platform prompt in Vietnamese only when
 // both the seed role identity and the complete original prompt still match.
@@ -1087,7 +1087,7 @@ function renderAgentTaskBook(a){
   const translatedSeedPrompt=displayPrompt!==(d.prompt||'');
   const localeText=(zh,en,vi)=>window.lfT?.(zh,en,vi)??(window.lfLang?.()==='vi'?vi:window.lfLang?.()==='en'?en:zh);
   host.innerHTML=`<div class="as-prompt-box">
-      <div class="as-ph-bar" role="toolbar" aria-label="${localeText('插入运行时变量','Insert runtime variables','Chèn biến runtime')}"><span>${localeText('插入','Insert','Chèn')}</span>${AGENT_PROMPT_PLACEHOLDERS.map(x=>`<button type="button" data-insert-ph="${x.t}" data-tip="${escapeHTML(`${x.t} · ${globalThis.window?.lfLang?.()==='vi'?(window.lfTranslate?.(x.d)??x.d):x.d}`)}">${escapeHTML(localeText(x.l,x.en,x.vi))}</button>`).join('')}</div>
+      <div class="as-ph-bar" role="toolbar" aria-label="${localeText('插入运行时变量','Insert runtime variables','Chèn biến runtime')}"><span>${localeText('插入','Insert','Chèn')}</span>${AGENT_PROMPT_PLACEHOLDERS.map(x=>`<button type="button" data-insert-ph="${x.t}" data-tip="${escapeHTML(`${x.t} · ${localeText(x.d,x.de,x.dv)}`)}">${escapeHTML(localeText(x.l,x.en,x.vi))}</button>`).join('')}</div>
       <textarea data-tp="prompt" aria-label="角色 prompt" placeholder="${globalThis.window?.lfLang?.()==='vi'?'Nêu rõ vai trò, nhiệm vụ, thứ tự thực hiện và các hành động không được phép.&#10;&#10;Ví dụ: Bạn là chuyên gia phân tích nguyên nhân gốc của issue, chỉ phân tích và không chỉnh sửa. Đọc issue cùng mã nguồn liên quan, xác định nguyên nhân đến tệp và hàm cụ thể rồi ghi vào fix-plan.md. Tái hiện trước, thu hẹp phạm vi, sau đó đề xuất các bước sửa. Không sửa mã nghiệp vụ hoặc chạy kiểm thử.':'写清它是谁、做什么、按什么顺序、哪些事不能做。&#10;&#10;例如：你是 Issue 根因分析师，只分析不修改。读 Issue 和相关源码，把根因定位到具体文件和函数，写进 fix-plan.md。先复现，再缩小范围，最后给出修复步骤。不要改业务代码，也不要跑测试。'}">${escapeHTML(displayPrompt)}</textarea>
     </div>
     ${translatedSeedPrompt?'<p class="as-prompt-note" data-i18n-skip id="agentPromptSeedNote">Đang hiển thị bản tiếng Việt của prompt hệ thống. Nếu chưa chỉnh sửa, thao tác Lưu vẫn giữ nguyên prompt gốc.</p>':''}

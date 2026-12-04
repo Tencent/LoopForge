@@ -312,21 +312,22 @@ function runnerFallbackCopyText(text,trigger){
     restore?.focus?.({preventScroll:true});
   }
 }
-function runnerSelectCommand(el){
-  if(!el||!window.getSelection||!document.createRange)return;
+function runnerSelectCommand(el,text){
+  if(!el||!window.getSelection||!document.createRange)return false;
   try{
     const range=document.createRange();
     range.selectNodeContents(el);
     const selection=window.getSelection();
     selection.removeAllRanges();
     selection.addRange(range);
-  }catch{}
+    return selection.toString().trim()===text;
+  }catch{return false}
 }
 function runnerCopyCommand(btn,text,message,sourceEl){
   const done=()=>{
     toast(message,'ok');
     if(!btn.classList.contains('copied'))btn.dataset.label=btn.textContent;
-    btn.textContent=lfT('已复制','Copied');btn.classList.add('copied');
+    btn.textContent=lfT('已复制','Copied','Đã sao chép');btn.classList.add('copied');
     clearTimeout(btn._copiedTimer);
     btn._copiedTimer=setTimeout(()=>{
       if(btn.dataset.label!==undefined){btn.textContent=btn.dataset.label;delete btn.dataset.label}
@@ -334,8 +335,9 @@ function runnerCopyCommand(btn,text,message,sourceEl){
     },1400);
   };
   const failed=()=>{
-    runnerSelectCommand(sourceEl);
-    toast(lfT('复制失败，请手动选择复制','Copy failed; select the text and copy it manually'));
+    const selected=text&&runnerSelectCommand(sourceEl,text);
+    toast(selected?lfT('命令已选中，请按 Ctrl+C 或 ⌘+C 复制','Command selected. Press Ctrl+C or ⌘+C to copy.','Đã chọn lệnh. Nhấn Ctrl+C hoặc ⌘+C để sao chép.')
+      :lfT('复制失败，请手动选择复制','Copy failed. Select the text and copy it manually.','Sao chép thất bại. Hãy chọn văn bản và sao chép thủ công.'));
   };
   const fallback=()=>{
     if(runnerFallbackCopyText(text,btn)){done();return}

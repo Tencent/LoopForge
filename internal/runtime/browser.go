@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
 
 //go:embed browser_assets/Dockerfile browser_assets/entrypoint.sh browser_assets/cdp-relay.mjs
@@ -128,9 +129,15 @@ func unwrapSandbox(sb Sandbox) Sandbox {
 	return nil
 }
 
-func browserUsageHint(servers []domain.MCPServerDefinition) string {
+func browserUsageHint(servers []domain.MCPServerDefinition, lang locale.Language) string {
 	for _, m := range servers {
 		if m.ID == BrowserMCPServerID {
+			if lang == locale.Vietnamese {
+				return "\n### Trình duyệt Agent\nRun này có chung một trình duyệt Chromium thật (mcp__" + BrowserMCPServerID + "__* qua Playwright MCP). Hãy dùng công cụ đó để mở trang, nhấp, điền biểu mẫu và lấy ảnh chụp; không tự cài đặt hay khởi chạy trình duyệt khác. Người dùng có thể xem và trực tiếp điều khiển cùng phiên trình duyệt từ bảng run. Nếu người dùng thay đổi trang, hãy lấy snapshot mới trước khi thao tác tiếp. Lưu ảnh chụp và kết quả liên quan trong `.agentflow/browser/`.\n"
+			}
+			if lang == locale.English {
+				return "\n### Agent browser\nThis run has a shared Chromium browser (mcp__" + BrowserMCPServerID + "__* via Playwright). Use it to open pages, click, fill forms, and take screenshots. The user can watch and take control from the run panel. Use a fresh snapshot if they change the page. Put screenshots and related output in `.agentflow/browser/`.\n"
+			}
 			return "\n### Agent 浏览器\n本运行自带一个真实 Chromium（mcp__" + BrowserMCPServerID + "__*，Playwright MCP）。打开网页、点击、填表、截图都用它，不要自己安装或启动浏览器。用户能在任务面板实时看到并接管同一个浏览器；看到页面被用户改动时以当前快照为准。截图等输出写在 `.agentflow/browser/`。\n"
 		}
 	}

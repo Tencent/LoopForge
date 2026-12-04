@@ -6,14 +6,19 @@ import { loadApp } from '../lib/load-app.mjs';
 
 const source = name => readFileSync(new URL('../../web/' + name, import.meta.url), 'utf8');
 
-function bootAndTranslate(saved, { denyStorage = false } = {}) {
+function bootAndTranslate(saved, { denyStorage = false, cookie = '' } = {}) {
   const root = { dataset: {}, classList: { contains: () => false } };
   const values = new Map();
   if (saved !== undefined) values.set('loopforge.lang', saved);
-  const window = { confirm: () => true, alert() {}, prompt: () => null };
+  let writtenCookie = '';
+  const window = { confirm: () => true, alert() {}, prompt: () => null, location: { protocol: 'https:' } };
+  const document = { documentElement: root, readyState: 'loading', addEventListener() {}, querySelectorAll: () => [],
+    get cookie() { return writtenCookie || cookie; },
+    set cookie(value) { writtenCookie = value; },
+  };
   const context = createContext({
     window,
-    document: { documentElement: root, readyState: 'loading', addEventListener() {}, querySelectorAll: () => [] },
+    document,
     localStorage: {
       getItem(key) {
         if (denyStorage) throw new Error('storage denied');
@@ -29,8 +34,21 @@ function bootAndTranslate(saved, { denyStorage = false } = {}) {
   for (const file of ['boot.js', 'i18n-en.js', 'i18n-vi.js', 'i18n.js']) {
     runInContext(source(file), context, { filename: file });
   }
-  return { root, window, values };
+  return { root, window, values, getCookie: () => writtenCookie };
 }
+
+test('language boot preserves default Vietnamese and tri-locale explicit copy with cookie preferences', () => {
+  const fresh = bootAndTranslate();
+  assert.equal(fresh.window.lfT('保存', 'Save', 'Lưu'), 'Lưu');
+  assert.match(fresh.getCookie(), /loopforge_lang=vi/);
+  const cookieEn = bootAndTranslate(undefined, {cookie: 'session=foo; loopforge_lang=en'});
+  assert.equal(cookieEn.window.lfLang(), 'en');
+  assert.equal(cookieEn.window.lfT('保存', 'Save', 'Lưu'), 'Save');
+  const savedZh = bootAndTranslate('zh', {cookie: 'loopforge_lang=en'});
+  assert.equal(savedZh.window.lfLang(), 'zh', 'explicit storage overrides stale cookie');
+  assert.equal(savedZh.window.lfT('保存', 'Save', 'Lưu'), '保存');
+  assert.match(savedZh.getCookie(), /loopforge_lang=zh/);
+});
 
 test('a first-time visitor sees Vietnamese before first paint without an existing language preference', () => {
   const { root, window, values } = bootAndTranslate();
