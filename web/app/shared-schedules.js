@@ -127,7 +127,11 @@ function fillSharedScheduleForm(job){
   f.querySelector('[type="submit"]').disabled=false;
   if(!bound){scheduleSharedPrompt='';section.replaceChildren();return}
   const v=sharedScheduleDefinition(job.sharedTaskId,job.sharedTaskVersion);
-  scheduleAssistantReferences=structuredClone(v?.references||[]);
+  const pinnedRefs=Array.isArray(v?.references)?v.references:[];
+  const liveRefsMatch=Array.isArray(job.references)&&job.references.length===pinnedRefs.length&&pinnedRefs.every((ref,i)=>job.references[i]?.type===ref.type&&job.references[i]?.id===ref.id);
+  const sameVersion=!sharedScheduleEditorContext||!v||v.version===sharedScheduleEditorBaseVersion;
+  scheduleAssistantReferences=structuredClone(sameVersion&&liveRefsMatch?job.references:pinnedRefs);
+  if(typeof renderScheduleReferenceWarning==='function')renderScheduleReferenceWarning();
   if(!v){
     section.innerHTML=`<p class="schedule-field-hint" role="status">${lfT('正在读取订阅版本…','Loading the subscribed version…')}</p>`;
     f.querySelector('[type="submit"]').disabled=true;
@@ -357,7 +361,7 @@ async function openSharedScheduleVersions(id,editing){
 // Both summaries mix product words with labels and asset names the user typed:
 // render them with data-i18n-data so only the product words follow the language.
 function sharedScheduleParameterSummary(v){return (v.parameters||[]).map(p=>`${p.label} (${p.name}, ${p.type}${p.required?lfT(', 必填',', required'):''}${p.default?lfT(`, 默认 ${p.default}`,`, default ${p.default}`):''})`).join(lfT('；','; '))||lfT('无业务参数','No parameters')}
-function sharedScheduleReferenceSummary(v){return (v.references||[]).length?lfT('随版本共享的引用资产：','Assets shared with this version: ')+v.references.map(ref=>`${ref.name||ref.id} (${ref.type})`).join(lfT('、',', ')):lfT('此版本没有引用资产','This version references no assets')}
+function sharedScheduleReferenceSummary(v){return (v.references||[]).length?lfT('随版本共享的引用资产：','Assets shared with this version: ')+v.references.map(ref=>`${ref.name||ref.id} (${ref.type}${ref.missing?lfT(', 已失效',', missing'):''})`).join(lfT('、',', ')):lfT('此版本没有引用资产','This version references no assets')}
 function sharedScheduleParameterCount(n){return lfT(`${n} 个参数`,`${n} ${n===1?'parameter':'parameters'}`)}
 function bindSharedScheduleUI(){
   $$('[data-ai-schedule-tab]').forEach(b=>b.onclick=()=>selectAIScheduleTab(b.dataset.aiScheduleTab));
