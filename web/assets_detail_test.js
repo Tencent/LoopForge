@@ -258,6 +258,7 @@ async function save(type, existing, values) {
     fetch: async (url, { body }) => {
       assert.strictEqual(url, '/api/skills/zip-skill/files');
       assert.strictEqual(body.get('files').size, 410, 'request contains one ZIP');
+      assert.strictEqual(body.get('paths'), 'skill.zip', 'preserve the opaque uploaded filename');
       return { ok: true, json: async () => savedSkill };
     },
   });
@@ -295,6 +296,7 @@ async function save(type, existing, values) {
     assert.ok(ctx.state.skillUploadStatus.includes(expected), ctx.state.skillUploadStatus);
     assert.ok(calls.some(([kind, message]) => kind === 'toast' && message === expected), JSON.stringify(calls));
     assert.strictEqual(ctx.state.data.skills[0], saved, 'saved skill replaces the previous record');
+    assert.ok(!ctx.state.skillUploadStatus.includes('rules/marker.txt'), 'success summary must not leak user paths');
   }
   console.log('assets detail ok');
 })().catch(err => { console.error(err); process.exit(1); });

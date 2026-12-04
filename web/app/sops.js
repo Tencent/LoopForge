@@ -807,17 +807,17 @@ async function adoptGenericTemplate(){
   finally{button.disabled=false;button.textContent='复制到本项目'}
 }
 function sopCatalogEmptyMessage(scope, writable, hasDefault){
-  if(scope==='generic')return lfT('通用模板暂时不可用。','Built-in templates are temporarily unavailable.');
-  if(scope==='shared')return lfT('还没有共享给当前项目的 LOOP。其他项目共享的模板会显示在这里。','No LOOPs have been shared with this project. Templates shared by other projects will appear here.');
-  if(scope==='archived')return lfT('本项目没有已归档的 LOOP。','This project has no archived LOOPs.');
+  if(scope==='generic')return lfT('通用模板暂时不可用。','Built-in templates are temporarily unavailable.','Mẫu quy trình chung tạm thời không khả dụng.');
+  if(scope==='shared')return lfT('还没有共享给当前项目的 LOOP。其他项目共享的模板会显示在这里。','No LOOPs have been shared with this project. Templates shared by other projects will appear here.','Chưa có LOOP nào được chia sẻ với dự án này. Các mẫu từ dự án khác sẽ hiển thị tại đây.');
+  if(scope==='archived')return lfT('本项目没有已归档的 LOOP。','This project has no archived LOOPs.','Dự án này chưa có LOOP lưu trữ.');
   if(!writable){
     return hasDefault
-      ?lfT('本项目没有自建或复制的 LOOP。可以查看上方默认 LOOP。','This project has no custom LOOPs. View the default LOOP above.')
-      :lfT('本项目还没有可查看的 LOOP。','This project has no LOOPs to view yet.');
+      ?lfT('本项目没有自建或复制的 LOOP。可以查看上方默认 LOOP。','This project has no custom LOOPs. View the default LOOP above.','Dự án này chưa có LOOP riêng. Bạn có thể xem LOOP mặc định phía trên.')
+      :lfT('本项目还没有可查看的 LOOP。','This project has no LOOPs to view yet.','Dự án này chưa có LOOP nào để xem.');
   }
   return hasDefault
-    ?lfT('本项目还没有自建或复制的 LOOP。可以使用上方默认 LOOP，也可以复制一个模板开始。','This project has no custom LOOPs. Use the default above or copy a template to get started.')
-    :lfT('当前项目还没有 LOOP。可以新建，或从共享模板 / 通用模板复制一份。','Create a LOOP or copy a shared or built-in template to get started.');
+    ?lfT('本项目还没有自建或复制的 LOOP。可以使用上方默认 LOOP，也可以复制一个模板开始。','This project has no custom LOOPs. Use the default above or copy a template to get started.','Dự án này chưa có LOOP riêng. Hãy dùng LOOP mặc định phía trên hoặc sao chép một mẫu để bắt đầu.')
+    :lfT('当前项目还没有 LOOP。可以新建，或从共享模板 / 通用模板复制一份。','Create a LOOP or copy a shared or built-in template to get started.','Dự án này chưa có LOOP. Hãy tạo mới hoặc sao chép từ mẫu chia sẻ hay mẫu chung.');
 }
 function renderSOPCatalog(){
   const writable=issueProjectWritable(state.projectFilter);
