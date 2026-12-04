@@ -6,6 +6,11 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115.0",
+    # fastapi 0.165.1 still passes version and logger_provider to
+    # opentelemetry._logs.get_logger positionally; opentelemetry-api 1.46.0
+    # makes them keyword-only and every request raises TypeError. Stay on
+    # 1.45.x until fastapi ships the keyword call.
+    "opentelemetry-api<1.46",
     "uvicorn[standard]>=0.32.0",
     "pydantic>=2.10.0",
     "jinja2>=3.1.4",
