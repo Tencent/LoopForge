@@ -105,6 +105,7 @@ func TestAgentStateMountsAndDockerManagerReclaim(t *testing.T) {
 		t.Fatalf("docker identity=%q err=%v", dockerIdentity, err)
 	}
 	m := NewManager(filepath.Dir(workspace))
+	seedManagedSandboxLocks(t, m.Root(), "run-one", "cvr")
 	idle, err := m.RunsWithIdleDockerSandbox(context.Background(), []string{filepath.Base(workspace), "absent"})
 	if err != nil || len(idle) != 1 {
 		t.Fatalf("idle=%v err=%v", idle, err)

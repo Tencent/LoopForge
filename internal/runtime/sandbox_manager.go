@@ -294,8 +294,38 @@ func (m *Manager) acquireWorkspaceUse(ctx context.Context, dir string) (*os.File
 	return f, nil
 }
 
+// openCleanupRoot pins an existing workspace root. Cleanup opens only lock
+// files created by active sandbox acquisition; it never adds entries while
+// an owner may be concurrently removing the root. Untracked legacy workspaces
+// are retained for controlled garbage collection rather than deleted unsafely.
+func (m *Manager) openCleanupRoot() (*os.Root, error) {
+	if m == nil || strings.TrimSpace(m.root) == "" {
+		return nil, nil
+	}
+	root, err := os.OpenRoot(m.root)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return root, nil
+}
+
 func (m *Manager) tryHoldWorkspaceUse(dir string) (release func(), held bool, err error) {
-	f, err := m.openWorkspaceUseLock(dir)
+	id := safeID(dir)
+	if id == "" {
+		return nil, false, fmt.Errorf("workspace usage lock: missing workspace identity")
+	}
+	root, err := m.openCleanupRoot()
+	if err != nil || root == nil {
+		return nil, false, err
+	}
+	defer root.Close()
+	f, err := root.OpenFile(filepath.Join(sandboxLockDir, ".workspace-use-"+id+".lock"), os.O_RDWR, 0)
+	if os.IsNotExist(err) {
+		return nil, false, nil
+	}
 	if err != nil {
 		return nil, false, err
 	}
@@ -329,9 +359,11 @@ func (m *Manager) tryHoldSandboxLocks(names ...string) (release func(), held boo
 	if len(ids) == 0 {
 		return nil, false, fmt.Errorf("sandbox cleanup: missing lock identity")
 	}
-	if err := os.MkdirAll(filepath.Join(m.root, sandboxLockDir), 0o700); err != nil {
+	root, err := m.openCleanupRoot()
+	if err != nil || root == nil {
 		return nil, false, err
 	}
+	defer root.Close()
 	var files []*os.File
 	release = func() {
 		for i := len(files) - 1; i >= 0; i-- {
@@ -339,7 +371,11 @@ func (m *Manager) tryHoldSandboxLocks(names ...string) (release func(), held boo
 		}
 	}
 	for _, id := range ids {
-		f, err := os.OpenFile(m.lockPath(id), os.O_CREATE|os.O_RDWR, 0o600)
+		f, err := root.OpenFile(filepath.Join(sandboxLockDir, id+".lock"), os.O_RDWR, 0)
+		if os.IsNotExist(err) {
+			release()
+			return nil, false, nil
+		}
 		if err != nil {
 			release()
 			return nil, false, err
