@@ -18,7 +18,7 @@ const BOT_LIVE_STATES=['pending','sending','connecting','reconnecting','queued',
 const BOT_CONNECTION={connected:['已连接','success'],connecting:['连接中','info'],reconnecting:['重连中','info'],error:['连接异常','error'],offline:['未连接','neutral']};
 const BOT_MESSAGE={queued:['等待处理','info'],running:['处理中','info'],ready:['等待回复','info'],sending:['发送中','info'],replied:['已回复','success'],reply_failed:['回复失败','error'],reply_unknown:['送达待核对','warn'],cancelled:['已取消','neutral']};
 const BOT_TERMINAL_REASON={undelivered_exhausted:'多次发送未成功',rejected:'平台拒绝',delivery_unknown:'平台未确认送达',window_expired:'超过平台去重窗口',route_expired:'会话回复授权已过期',bot_disabled:'机器人已停用',bot_deleted:'机器人已删除',bot_disabled_during_send:'发送中停用',bot_deleted_during_send:'发送中删除'};
-function botTypeLabel(type){const zh=type==='group'?'群聊':'单聊';if(typeof lfT!=='function')return zh;return lfT(zh,type==='group'?'Group chat':'Direct chat')}
+function botTypeLabel(type){const zh=type==='group'?'群聊':'单聊';if(typeof lfT!=='function')return zh;return lfT(zh,type==='group'?'Group chat':'Direct chat',type==='group'?'Trò chuyện nhóm':'Trò chuyện riêng')}
 function botHealthLabel(health){return ({ready:'消息权限可用',unchecked:'待验证',error:'连接异常',awaiting_authorization:'需要重新授权'})[health]||'待验证'}
 // The delivery row compares the rendered badge with this label, so English mode must return the English text it shows.
 function botStatusLabel(status){const zh=({pending:'等待发送',sending:'发送中',sent:'已发送',failed:'发送失败',send_unknown:'送达待核对',awaiting_authorization:'等待授权',target_unavailable:'会话不可用',cancelled:'已取消',expired:'已过期'})[status];if(!zh||typeof lfT!=='function')return zh||status;return lfT(zh,({pending:'Waiting to send',sending:'Sending',sent:'Sent',failed:'Send failed',send_unknown:'Delivery not confirmed',awaiting_authorization:'Waiting for authorization',target_unavailable:'Chat unavailable',cancelled:'Cancelled',expired:'Expired'})[status])}
@@ -479,7 +479,7 @@ function bindBotEditor(host){
    catch(e){
     if(e.code!=='pending_deliveries')throw e;
     // Queued notifications of the previous recipient need an explicit choice.
-    const action=await afConfirm({title:'原接收人还有待发通知',message:e.message+'。改发后这些通知会发给新接收人。',confirmText:'改发到新接收人',cancelText:'不改发'})?'migrate':await afConfirm({danger:true,title:'取消待发通知',message:'不改发时，原接收人的待发通知会被取消，并在发送记录中注明原因。',confirmText:'取消这些通知并切换',cancelText:lfT('返回','Back')})?'cancel':'';
+    const action=await afConfirm({title:'原接收人还有待发通知',message:e.message+'。改发后这些通知会发给新接收人。',confirmText:'改发到新接收人',cancelText:'不改发'})?'migrate':await afConfirm({danger:true,title:'取消待发通知',message:'不改发时，原接收人的待发通知会被取消，并在发送记录中注明原因。',confirmText:'取消这些通知并切换',cancelText:lfT('返回','Back','Quay lại')})?'cancel':'';
     if(!action)return;
     saved=await put(action);
    }
