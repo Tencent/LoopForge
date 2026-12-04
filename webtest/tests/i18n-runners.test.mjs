@@ -187,8 +187,12 @@ test('执行机器 auth cell groups connections when a CLI has more than one', a
 
   const codex = document.querySelector('[data-runner-auth$="|codex"]');
   assert.deepEqual([...codex.querySelectorAll('optgroup')].map(group => group.label), ['账号登录', '个人配置']);
-  assert.deepEqual([...codex.querySelectorAll('optgroup:last-child option')].map(option => option.textContent),
+  assert.deepEqual([...codex.querySelectorAll('optgroup:last-of-type option')].map(option => option.textContent),
     ['OpenAI 官方 · 默认', '项目专线']);
+  // Editing the list stays in Personal settings, so the cell carries one entry
+  // that opens it instead of a second form.
+  assert.equal(codex.querySelector('[data-runner-auth-manage]')?.textContent, '管理连接…');
+  assert.equal(codex.options[codex.options.length - 1].value, 'manage');
   assert.equal(codex.value, 'local', '账号登录 is still the current choice');
   // The cell is 120px wide, so the full "unattended default" reading rides on
   // the title instead of the option text.
@@ -215,6 +219,7 @@ test('English 执行机器 auth cell groups connections in English', async (t) =
   await settle(6);
   const codex = document.querySelector('[data-runner-auth$="|codex"]');
   assert.deepEqual([...codex.querySelectorAll('optgroup')].map(group => group.label), ['Account login', 'Personal settings']);
-  assert.deepEqual([...codex.querySelectorAll('optgroup:last-child option')].map(option => option.textContent),
+  assert.deepEqual([...codex.querySelectorAll('optgroup:last-of-type option')].map(option => option.textContent),
     ['Official · default', 'Gateway']);
+  assert.equal(codex.querySelector('[data-runner-auth-manage]')?.textContent, 'Manage connections…');
 });

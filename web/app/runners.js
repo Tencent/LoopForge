@@ -253,6 +253,7 @@ function runnerAuthHTML(runtime,key,busy,shared){
     return `<select class="runner-auth-select${mode==='personal'?' is-personal':''}" data-runner-auth="${escapeHTML(key)}" aria-label="${runnerCLILabels[runtime.provider]} ${label}"${chosen} ${busy?'disabled':''}>
       ${grouped&&login?`<optgroup label="${lfT('账号登录','Account login')}">${login}</optgroup>`:login}
       ${grouped?`<optgroup label="${lfT('个人配置','Personal settings')}">${personal}</optgroup>`:personal}
+      <option value="manage" data-runner-auth-manage>${lfT('管理连接…','Manage connections…')}</option>
     </select>`;
   }
   const keyHelp=supportsLogin?'':`<button class="runner-auth-tip" type="button" data-runner-key-help="${runtime.provider}" aria-label="${runnerCLILabels[runtime.provider]} ${lfT('API Key 说明','API Key help')}" aria-haspopup="dialog" title="${escapeHTML(runnerKeyDescription(runtime.provider))}"><span aria-hidden="true">?</span></button>`;
@@ -578,10 +579,39 @@ function renderRunnersView(){
       if(input.dataset.runnerPrivilegedSandbox===focusedPrivilege&&!input.disabled)input.focus({preventScroll:true});
     });
   }
-  list.querySelectorAll('[data-runner-auth]').forEach(select=>select.onchange=()=>{
-    const [runnerId,provider]=select.dataset.runnerAuth.split('|'),value=select.value;
-    if(value.startsWith('personal:'))setRunnerRuntimeAuth(runnerId,provider,'personal',value.slice('personal:'.length));
-    else setRunnerRuntimeAuth(runnerId,provider,value,'');
+  // The last entry edits the connections instead of choosing one: the list is
+  // owned by Personal settings, so the cell opens it rather than growing a
+  // second form. The cell keeps showing the connection it runs on.
+  const openConnectionSettings=()=>{
+    if(typeof switchView!=='function')return;
+    switchView('settings');
+    // The settings view mounts after the drawer transition, so the section is
+    // looked up a few frames before giving up on scrolling to it.
+    let tries=0;
+    const reveal=()=>{
+      const group=document.querySelector('#personalSettingsContent [data-credential-group="model"]');
+      if(group)group.scrollIntoView({block:'nearest',behavior:'instant'});
+      else if(tries++<40)requestAnimationFrame(reveal);
+    };
+    requestAnimationFrame(reveal);
+  };
+  list.querySelectorAll('[data-runner-auth]').forEach(select=>{
+    select.onfocus=()=>{select.dataset.runnerAuthAt=String(select.selectedIndex)};
+    select.onchange=()=>{
+      const [runnerId,provider]=select.dataset.runnerAuth.split('|'),value=select.value;
+      if(value==='manage'){
+        // Put the cell back on the choice it had: the entry only navigates.
+        if(select.dataset.runnerAuthAt!==undefined)select.selectedIndex=Number(select.dataset.runnerAuthAt);
+        else{
+          const current=select.querySelector('option[selected]');
+          if(current)select.value=current.value;
+        }
+        openConnectionSettings();
+        return;
+      }
+      if(value.startsWith('personal:'))setRunnerRuntimeAuth(runnerId,provider,'personal',value.slice('personal:'.length));
+      else setRunnerRuntimeAuth(runnerId,provider,value,'');
+    };
   });
   list.querySelectorAll('[data-runner-auth-help]').forEach(btn=>btn.onclick=()=>afAlert({
     title:lfT('模型认证方式','Model authentication'),
