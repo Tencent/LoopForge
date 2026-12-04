@@ -86,22 +86,53 @@ func (r *CatalogRepo) ReadSkillFileSnapshot(id, path string, canRead func(domain
 	return skill, content, err
 }
 
-// requireSkillWriterInTx serializes a signed user's mutation with project
-// membership changes by locking project before Skill. Call it before
-// lockedSkill in every conditional Skill mutation to avoid ACL TOCTOU.
-// A nil writer denotes the existing trusted admin/service/legacy route.
+// requireSkillWriterInTx keeps existing project-member guards for general
+// Skill creation/metadata/deletion callers that do not carry actor identity.
 func (r *CatalogRepo) requireSkillWriterInTx(tx *gorm.DB, expected *domain.SkillDefinition, writerID *int64) error {
-	if writerID == nil || expected == nil || expected.ProjectID == "" {
+	return r.requireSkillFileActorInTx(tx, expected, writerID, "")
+}
+
+// requireSkillFileActorInTx serializes conditional file writes with project ACL
+// and DB-granted admin revocation. Lock order is project -> user -> Skill.
+// An empty login is the legacy member-only path; nil actor denotes an existing
+// trusted no-auth/service/legacy operation, never a signed-in DB admin.
+func (r *CatalogRepo) requireSkillFileActorInTx(tx *gorm.DB, expected *domain.SkillDefinition, writerID *int64, writerLogin string) error {
+	if writerID == nil || (writerLogin == "" && (expected == nil || expected.ProjectID == "")) {
 		return nil
 	}
-	if r.projects == nil {
+	if expected == nil {
 		return ErrSkillFileAccessDenied
 	}
-	if err := r.projects.lockProjectInTx(tx, expected.ProjectID); err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+	if expected.ProjectID != "" {
+		if r.projects == nil {
 			return ErrSkillFileAccessDenied
 		}
-		return err
+		if err := r.projects.lockProjectInTx(tx, expected.ProjectID); err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrSkillFileAccessDenied
+			}
+			return err
+		}
+	}
+	admin := false
+	if writerLogin != "" {
+		if r.users == nil {
+			return ErrSkillFileAccessDenied
+		}
+		var err error
+		admin, err = r.users.lockedPlatformAdminStatus(tx, *writerID, writerLogin)
+		if errors.Is(err, gorm.ErrRecordNotFound) || errors.Is(err, ErrAuthenticatedUserMismatch) {
+			return ErrSkillFileAccessDenied
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if admin {
+		return nil
+	}
+	if expected.ProjectID == "" {
+		return ErrSkillFileAccessDenied
 	}
 	project, err := r.projects.projectWithMembersInTx(tx, expected.ProjectID)
 	if err != nil {
@@ -117,16 +148,21 @@ func (r *CatalogRepo) requireSkillWriterInTx(tx *gorm.DB, expected *domain.Skill
 // the client digest as a content precondition and the authorized definition as
 // the concurrent metadata/source guard. Other rows and modes are preserved.
 func (r *CatalogRepo) ReplaceSkillFileWhenCurrent(expected domain.SkillDefinition, path, expectedSHA string, content []byte) (domain.SkillDefinition, error) {
-	return r.replaceSkillFileWhenCurrent(expected, path, expectedSHA, content, nil)
+	return r.replaceSkillFileWhenCurrent(expected, path, expectedSHA, content, nil, "")
 }
 
-// ReplaceSkillFileWhenCurrentForUser also validates live project write access
-// under the project row lock, serializing with membership changes.
-func (r *CatalogRepo) ReplaceSkillFileWhenCurrentForUser(expected domain.SkillDefinition, path, expectedSHA string, content []byte, userID int64) (domain.SkillDefinition, error) {
-	return r.replaceSkillFileWhenCurrent(expected, path, expectedSHA, content, &userID)
+// ReplaceSkillFileWhenCurrentForUser also checks the live DB-admin role when
+// loginName is supplied by an authenticated HTTP request. The optional login
+// preserves member-only repository clients already passing userID alone.
+func (r *CatalogRepo) ReplaceSkillFileWhenCurrentForUser(expected domain.SkillDefinition, path, expectedSHA string, content []byte, userID int64, loginName ...string) (domain.SkillDefinition, error) {
+	login := ""
+	if len(loginName) > 0 {
+		login = loginName[0]
+	}
+	return r.replaceSkillFileWhenCurrent(expected, path, expectedSHA, content, &userID, login)
 }
 
-func (r *CatalogRepo) replaceSkillFileWhenCurrent(expected domain.SkillDefinition, path, expectedSHA string, content []byte, writerID *int64) (domain.SkillDefinition, error) {
+func (r *CatalogRepo) replaceSkillFileWhenCurrent(expected domain.SkillDefinition, path, expectedSHA string, content []byte, writerID *int64, writerLogin string) (domain.SkillDefinition, error) {
 	var saved domain.SkillDefinition
 	if err := domain.ValidateRelativeFilePath(path); err != nil {
 		return saved, err
@@ -135,7 +171,7 @@ func (r *CatalogRepo) replaceSkillFileWhenCurrent(expected domain.SkillDefinitio
 		return saved, ErrSkillFileTooLarge
 	}
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
-		if err := r.requireSkillWriterInTx(tx, &expected, writerID); err != nil {
+		if err := r.requireSkillFileActorInTx(tx, &expected, writerID, writerLogin); err != nil {
 			return err
 		}
 		skill, err := r.lockedSkill(tx, expected.ID)
@@ -219,22 +255,26 @@ func (r *CatalogRepo) SkillFileTotalBytes(skillID string) int64 {
 // before the new ones are inserted, all inside one transaction. The skill
 // payload manifest is refreshed from the resulting rows.
 func (r *CatalogRepo) PutSkillFiles(skillID string, files []SkillFileInput) error {
-	return r.putSkillFiles(skillID, files, nil, nil)
+	return r.putSkillFiles(skillID, files, nil, nil, "")
 }
 
 // PutSkillFilesWhenCurrent guards an ordinary catalog upload against a replaced
 // or newly sourced skill while its multipart body was being read.
 func (r *CatalogRepo) PutSkillFilesWhenCurrent(expected domain.SkillDefinition, files []SkillFileInput) error {
-	return r.putSkillFiles(expected.ID, files, &expected, nil)
+	return r.putSkillFiles(expected.ID, files, &expected, nil, "")
 }
 
-// PutSkillFilesWhenCurrentForUser additionally guards against project
-// membership revocation while a multipart upload body is being read.
-func (r *CatalogRepo) PutSkillFilesWhenCurrentForUser(expected domain.SkillDefinition, files []SkillFileInput, userID int64) error {
-	return r.putSkillFiles(expected.ID, files, &expected, &userID)
+// PutSkillFilesWhenCurrentForUser also guards live DB-admin status when the
+// authenticated login is supplied; legacy callers retain member-only checks.
+func (r *CatalogRepo) PutSkillFilesWhenCurrentForUser(expected domain.SkillDefinition, files []SkillFileInput, userID int64, loginName ...string) error {
+	login := ""
+	if len(loginName) > 0 {
+		login = loginName[0]
+	}
+	return r.putSkillFiles(expected.ID, files, &expected, &userID, login)
 }
 
-func (r *CatalogRepo) putSkillFiles(skillID string, files []SkillFileInput, expected *domain.SkillDefinition, writerID *int64) error {
+func (r *CatalogRepo) putSkillFiles(skillID string, files []SkillFileInput, expected *domain.SkillDefinition, writerID *int64, writerLogin string) error {
 	if skillID == "" {
 		return errors.New("skill id is required")
 	}
@@ -242,7 +282,7 @@ func (r *CatalogRepo) putSkillFiles(skillID string, files []SkillFileInput, expe
 		return errors.New("no skill files to store")
 	}
 	return r.DB.Transaction(func(tx *gorm.DB) error {
-		if err := r.requireSkillWriterInTx(tx, expected, writerID); err != nil {
+		if err := r.requireSkillFileActorInTx(tx, expected, writerID, writerLogin); err != nil {
 			return err
 		}
 		skill, err := r.lockedSkill(tx, skillID)
@@ -270,17 +310,21 @@ var ErrSkillExists = errors.New("skill id already exists")
 
 // CreateSkill stores an optional initial body as SKILL.md in the file table.
 func (r *CatalogRepo) CreateSkill(v domain.SkillDefinition) error {
-	return r.createSkill(v, nil)
+	return r.createSkill(v, nil, "")
 }
 
 // CreateSkillForUser serializes creation with project membership revocation.
 // No Skill row exists yet, so both empty and file-backed creation must lock
 // the authorizing Project before inserting a unique Skill ID.
-func (r *CatalogRepo) CreateSkillForUser(v domain.SkillDefinition, userID int64) error {
-	return r.createSkill(v, &userID)
+func (r *CatalogRepo) CreateSkillForUser(v domain.SkillDefinition, userID int64, loginName ...string) error {
+	login := ""
+	if len(loginName) > 0 {
+		login = loginName[0]
+	}
+	return r.createSkill(v, &userID, login)
 }
 
-func (r *CatalogRepo) createSkill(v domain.SkillDefinition, writerID *int64) error {
+func (r *CatalogRepo) createSkill(v domain.SkillDefinition, writerID *int64, writerLogin string) error {
 	v.FileRefs = nil
 	if v.Content == "" {
 		v.UpdatedAt = time.Now().UTC()
@@ -288,7 +332,7 @@ func (r *CatalogRepo) createSkill(v domain.SkillDefinition, writerID *int64) err
 			return insertSkill(r.DB, v)
 		}
 		return r.DB.Transaction(func(tx *gorm.DB) error {
-			if err := r.requireSkillWriterInTx(tx, &v, writerID); err != nil {
+			if err := r.requireSkillFileActorInTx(tx, &v, writerID, writerLogin); err != nil {
 				return err
 			}
 			return insertSkill(tx, v)
@@ -296,7 +340,7 @@ func (r *CatalogRepo) createSkill(v domain.SkillDefinition, writerID *int64) err
 	}
 	body := []byte(v.Content)
 	v.Content = ""
-	return r.putSkillSnapshot(v, []SkillFileInput{{Path: "SKILL.md", Content: body}}, true, writerID)
+	return r.putSkillSnapshot(v, []SkillFileInput{{Path: "SKILL.md", Content: body}}, true, writerID, writerLogin)
 }
 
 func insertSkill(tx *gorm.DB, v domain.SkillDefinition) error {
@@ -347,21 +391,25 @@ func writeExistingSkill(tx *gorm.DB, v domain.SkillDefinition) error {
 // validating ownership/sharing. Only the locked current row supplies protected
 // source and file fields; stale metadata edits cannot roll back a snapshot.
 func (r *CatalogRepo) UpdateSkillMetadata(expected, next domain.SkillDefinition) error {
-	return r.updateSkillMetadata(expected, next, nil)
+	return r.updateSkillMetadata(expected, next, nil, "")
 }
 
 // UpdateSkillMetadataForUser revalidates the authorizing project membership
 // under the project row lock before changing a Skill's metadata.
-func (r *CatalogRepo) UpdateSkillMetadataForUser(expected, next domain.SkillDefinition, userID int64) error {
-	return r.updateSkillMetadata(expected, next, &userID)
+func (r *CatalogRepo) UpdateSkillMetadataForUser(expected, next domain.SkillDefinition, userID int64, loginName ...string) error {
+	login := ""
+	if len(loginName) > 0 {
+		login = loginName[0]
+	}
+	return r.updateSkillMetadata(expected, next, &userID, login)
 }
 
-func (r *CatalogRepo) updateSkillMetadata(expected, next domain.SkillDefinition, writerID *int64) error {
+func (r *CatalogRepo) updateSkillMetadata(expected, next domain.SkillDefinition, writerID *int64, writerLogin string) error {
 	if expected.ID == "" || next.ID != expected.ID {
 		return ErrSkillChanged
 	}
 	return r.DB.Transaction(func(tx *gorm.DB) error {
-		if err := r.requireSkillWriterInTx(tx, &expected, writerID); err != nil {
+		if err := r.requireSkillFileActorInTx(tx, &expected, writerID, writerLogin); err != nil {
 			return err
 		}
 		current, err := r.lockedSkill(tx, expected.ID)
@@ -418,10 +466,10 @@ func (r *CatalogRepo) UpdateSkillSnapshot(expected domain.SkillDefinition, versi
 // half-replaced files. With create=true the id must not exist yet. Otherwise
 // the caller must hold the current revision.
 func (r *CatalogRepo) PutSkillSnapshot(v domain.SkillDefinition, files []SkillFileInput, create bool) error {
-	return r.putSkillSnapshot(v, files, create, nil)
+	return r.putSkillSnapshot(v, files, create, nil, "")
 }
 
-func (r *CatalogRepo) putSkillSnapshot(v domain.SkillDefinition, files []SkillFileInput, create bool, writerID *int64) error {
+func (r *CatalogRepo) putSkillSnapshot(v domain.SkillDefinition, files []SkillFileInput, create bool, writerID *int64, writerLogin string) error {
 	if v.ID == "" || v.Name == "" {
 		return errors.New("skill id and name are required")
 	}
@@ -431,7 +479,7 @@ func (r *CatalogRepo) putSkillSnapshot(v domain.SkillDefinition, files []SkillFi
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		now := time.Now().UTC()
 		if create {
-			if err := r.requireSkillWriterInTx(tx, &v, writerID); err != nil {
+			if err := r.requireSkillFileActorInTx(tx, &v, writerID, writerLogin); err != nil {
 				return err
 			}
 			v.UpdatedAt = now
@@ -491,27 +539,31 @@ func writeSkillFileRow(tx *gorm.DB, skillID string, file SkillFileInput, now tim
 
 // DeleteSkillFile removes one binary file and refreshes the manifest.
 func (r *CatalogRepo) DeleteSkillFile(skillID, path string) error {
-	return r.deleteSkillFile(skillID, path, nil, nil)
+	return r.deleteSkillFile(skillID, path, nil, nil, "")
 }
 
 // DeleteSkillFileWhenCurrent enforces the same revision and source guard for
 // a regular catalog file deletion.
 func (r *CatalogRepo) DeleteSkillFileWhenCurrent(expected domain.SkillDefinition, path string) error {
-	return r.deleteSkillFile(expected.ID, path, &expected, nil)
+	return r.deleteSkillFile(expected.ID, path, &expected, nil, "")
 }
 
 // DeleteSkillFileWhenCurrentForUser serializes deletion with project member
 // revocation and revalidates live write access inside the same transaction.
-func (r *CatalogRepo) DeleteSkillFileWhenCurrentForUser(expected domain.SkillDefinition, path string, userID int64) error {
-	return r.deleteSkillFile(expected.ID, path, &expected, &userID)
+func (r *CatalogRepo) DeleteSkillFileWhenCurrentForUser(expected domain.SkillDefinition, path string, userID int64, loginName ...string) error {
+	login := ""
+	if len(loginName) > 0 {
+		login = loginName[0]
+	}
+	return r.deleteSkillFile(expected.ID, path, &expected, &userID, login)
 }
 
-func (r *CatalogRepo) deleteSkillFile(skillID, path string, expected *domain.SkillDefinition, writerID *int64) error {
+func (r *CatalogRepo) deleteSkillFile(skillID, path string, expected *domain.SkillDefinition, writerID *int64, writerLogin string) error {
 	if skillID == "" || path == "" {
 		return errors.New("skill id and path are required")
 	}
 	return r.DB.Transaction(func(tx *gorm.DB) error {
-		if err := r.requireSkillWriterInTx(tx, expected, writerID); err != nil {
+		if err := r.requireSkillFileActorInTx(tx, expected, writerID, writerLogin); err != nil {
 			return err
 		}
 		skill, err := r.lockedSkill(tx, skillID)

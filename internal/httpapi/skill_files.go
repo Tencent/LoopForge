@@ -46,11 +46,9 @@ func (h *catalogHandlers) skillFiles(c *gin.Context) {
 	if rejectSourcedSkillWrite(c, skill) {
 		return
 	}
-	var writerID *int64
-	if authRequired() && !h.isPlatformAdmin(c.Request) {
-		if user, ok := h.requestUser(c.Request, true); ok {
-			writerID = &user.ID
-		}
+	writerID, writerLogin, ok := h.skillFileWriter(c)
+	if !ok {
+		return
 	}
 
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, skillUploadBodyLimit)
@@ -166,7 +164,7 @@ func (h *catalogHandlers) skillFiles(c *gin.Context) {
 	}
 
 	if writerID != nil {
-		err = h.repo.PutSkillFilesWhenCurrentForUser(skill, inputs, *writerID)
+		err = h.repo.PutSkillFilesWhenCurrentForUser(skill, inputs, *writerID, writerLogin)
 	} else {
 		err = h.repo.PutSkillFilesWhenCurrent(skill, inputs)
 	}
@@ -245,11 +243,9 @@ func (h *catalogHandlers) skillFile(c *gin.Context) {
 		if rejectSourcedSkillWrite(c, skill) {
 			return
 		}
-		var writerID *int64
-		if authRequired() && !h.isPlatformAdmin(c.Request) {
-			if user, ok := h.requestUser(c.Request, true); ok {
-				writerID = &user.ID
-			}
+		writerID, writerLogin, ok := h.skillFileWriter(c)
+		if !ok {
+			return
 		}
 		tags := c.Request.Header.Values("If-Match")
 		if len(tags) == 0 {
@@ -279,7 +275,7 @@ func (h *catalogHandlers) skillFile(c *gin.Context) {
 		}
 		var saved domain.SkillDefinition
 		if writerID != nil {
-			saved, err = h.repo.ReplaceSkillFileWhenCurrentForUser(skill, filePath, digest, content, *writerID)
+			saved, err = h.repo.ReplaceSkillFileWhenCurrentForUser(skill, filePath, digest, content, *writerID, writerLogin)
 		} else {
 			saved, err = h.repo.ReplaceSkillFileWhenCurrent(skill, filePath, digest, content)
 		}
@@ -314,13 +310,13 @@ func (h *catalogHandlers) skillFile(c *gin.Context) {
 		if rejectSourcedSkillWrite(c, skill) {
 			return
 		}
+		writerID, writerLogin, ok := h.skillFileWriter(c)
+		if !ok {
+			return
+		}
 		var err error
-		if authRequired() && !h.isPlatformAdmin(c.Request) {
-			if user, ok := h.requestUser(c.Request, true); ok {
-				err = h.repo.DeleteSkillFileWhenCurrentForUser(skill, filePath, user.ID)
-			} else {
-				err = h.repo.DeleteSkillFileWhenCurrent(skill, filePath)
-			}
+		if writerID != nil {
+			err = h.repo.DeleteSkillFileWhenCurrentForUser(skill, filePath, *writerID, writerLogin)
 		} else {
 			err = h.repo.DeleteSkillFileWhenCurrent(skill, filePath)
 		}
@@ -340,6 +336,23 @@ func (h *catalogHandlers) skillFile(c *gin.Context) {
 	default:
 		c.JSON(http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 	}
+}
+
+// skillFileWriter identifies every authenticated file writer, including
+// platform administrators. A missing identity must never select the trusted
+// repository path when the HTTP API requires authentication. Builtin/env
+// allowlisted logins may legitimately have no stored user ID.
+func (h *catalogHandlers) skillFileWriter(c *gin.Context) (*int64, string, bool) {
+	if !authRequired() {
+		return nil, "", true
+	}
+	user, ok := h.requestUser(c.Request, true)
+	if !ok || user == nil || strings.TrimSpace(user.LoginName) == "" ||
+		(user.ID <= 0 && !repo.IsAllowlistedPlatformAdmin(user.LoginName)) {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
+		return nil, "", false
+	}
+	return &user.ID, user.LoginName, true
 }
 
 // rejectSourcedSkillWrite answers 409 when the skill files are a market
