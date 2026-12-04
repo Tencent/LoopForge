@@ -26,6 +26,7 @@ const ctx = {
   lfT: zh => zh,
   userById: () => ({}),
   runMatchesFilter: (run, filter) => filter === 'active' ? run.status === 'running' : run.status === filter,
+  runLiveState: run => run.status === 'waiting' ? 'waiting' : run.failing ? 'failing' : run.status === 'running' ? 'active' : '',
   requestAnimationFrame: fn => frames.push(fn),
   setTimeout: () => 0,
   clock: 1000,
@@ -111,6 +112,16 @@ const withLive = ctx.sopCatalogCard(wf('own'), new Map(), [
 ]);
 assert.match(withLive, /<span><b>1<\/b>执行中<\/span>/);
 assert.match(withLive, /data-sop-waiting="own"[^>]*><b>1<\/b>待确认/);
+assert.ok(!withLive.includes('data-sop-failing'), 'no failed-step entry without such runs');
+const withFailing = ctx.sopCatalogCard(wf('own'), new Map(), [
+  {workflowId:'own',status:'running',failing:true},
+  {workflowId:'own',status:'running'}
+]);
+assert.match(withFailing, /<span><b>1<\/b>执行中<\/span>/);
+assert.match(withFailing, /data-sop-failing="own"[^>]*><b>1<\/b>有节点失败/);
+assert.match(withFailing, /sop-badge tone-error[^"]*"[^>]*>.*有节点失败/);
+assert.strictEqual(ctx.metricHealth({ totalRuns: 2 }, 1, 0, 1).key, 'failing');
+assert.strictEqual(ctx.metricHealth({ totalRuns: 2 }, 1, 1, 1).key, 'waiting', 'a human decision comes first');
 assert.ok(adopted.includes('平台版 v2') && adopted.includes('项目副本草稿'));
 assert.strictEqual(tone({ totalRuns: 3, succeededRuns: 3 }), 'success');
 assert.strictEqual(tone({ totalRuns: 3, failedRuns: 1, succeededRuns: 2, lastRunStatus: 'failed' }), 'error');

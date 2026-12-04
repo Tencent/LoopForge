@@ -24,11 +24,17 @@ function load(context, names) {
 }
 async function flush() { for (let i=0; i<12; i++) await Promise.resolve(); }
 async function main() {
-  const statuses = load({}, ['runStatus','runFailurePhase','runDisplayStatus','runDisplayStatusClass','runControlSignature','runControlToast']);
+  const statuses = load({}, ['runStatus','runFailurePhase','runIsGroupMode','runAwaitsConfirmation','runDisplayStatus','runDisplayStatusClass','runControlSignature','runControlToast']);
   assert.equal(statuses.runStatus('queued'), '排队中');
   assert.equal(statuses.runDisplayStatusClass({status:'queued'}), 'queued');
   assert.match(statuses.runControlToast({status:'queued'},'continued'), /排队/);
   assert.notEqual(statuses.runControlSignature({status:'queued'}), statuses.runControlSignature({status:'running'}));
+  const parallelGate={status:'running',nodes:{gate:{status:'waiting_approval'},build:{status:'running'}}};
+  assert.equal(statuses.runDisplayStatus(parallelGate), '运行中 · 有节点待确认');
+  assert.equal(statuses.runDisplayStatusClass(parallelGate), 'waiting');
+  assert.notEqual(statuses.runControlSignature(parallelGate), statuses.runControlSignature({status:'running',nodes:{build:{status:'running'}}}));
+  assert.equal(statuses.runAwaitsConfirmation({status:'running',nodes:{gate:{status:'waiting_approval',activity:'已由用户暂停，等待补充信息'}}}), false, 'a user pause is not a confirmation');
+  assert.equal(statuses.runAwaitsConfirmation({status:'running',cancelRequested:true,nodes:{gate:{status:'waiting_approval'}}}), false);
   const host={dataset:{runId:'r',controlSignature:statuses.runControlSignature({status:'queued'})},querySelectorAll:()=>[],querySelector:()=>null};
   const paint=load({$:()=>host,runControlSignature:statuses.runControlSignature,runPreviewDeclared:()=>false},['shouldPatchRunLive']);
   assert.equal(paint.shouldPatchRunLive({id:'r',status:'queued'}),true);
@@ -52,7 +58,7 @@ async function main() {
 
   const calls=[],messages=[],run={id:'run/1',status:'waiting',pauseRequested:true,admissionState:'released',workspaceCleanedAt:'2026-11-25T00:00:00Z'};
   const control={state:{selectedRun:run.id,activeRun:run,data:{runs:[run],issues:[]},issueDetailData:{run}},api:async(path,opts)=>{calls.push([path,opts?.method||'GET']);return{id:run.id,status:'queued',pauseRequested:false,admissionState:'queued'};},toast:m=>messages.push(m),readHumanContext:()=>'',refreshIssues:async()=>{},refreshRuns:async()=>{},startLiveRun:id=>calls.push(['stream',id]),stopLiveRun:()=>{},renderRunDetail:()=>{},renderRuns:()=>{},renderIssueDetailTab:()=>{}};
-  load(control,['cachedRun','queuedRunActionBlocked','patchCachedRun','paintRunControl','runStatus','runFailurePhase','runDisplayStatus','runControlToast','sortRunsDescending','syncRunControlState','resumePausedRun']);
+  load(control,['cachedRun','queuedRunActionBlocked','patchCachedRun','paintRunControl','runStatus','runFailurePhase','runIsGroupMode','runAwaitsConfirmation','runDisplayStatus','runControlToast','sortRunsDescending','syncRunControlState','resumePausedRun']);
   control.$=()=>null;
   vm.runInContext('const runActivationRequests=new Map();',control);
   load(control,['paintRunActivationProgress','requestRunActivation']);
