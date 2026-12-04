@@ -17,12 +17,15 @@ func requestLanguage() gin.HandlerFunc {
 		lang := locale.Request(c.Request)
 		c.Request = c.Request.WithContext(locale.WithContext(c.Request.Context(), lang))
 		if strings.HasPrefix(c.Request.URL.Path, "/api/") {
-			c.Header("Content-Language", lang.Text("zh-CN", "en"))
+			c.Header("Content-Language", lang.Text("zh-CN", "en", "vi"))
 			for _, header := range []string{"Accept-Language", "Cookie", "X-LoopForge-Language"} {
 				c.Writer.Header().Add("Vary", header)
 			}
-			if lang == locale.English {
+			switch lang {
+			case locale.English:
 				c.Writer = englishErrorWriter{ResponseWriter: c.Writer}
+			case locale.Vietnamese:
+				c.Writer = vietnameseErrorWriter{ResponseWriter: c.Writer}
 			}
 		}
 		c.Next()
@@ -56,6 +59,41 @@ func (w englishErrorWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// Only a recognized platform error is localized. Unknown Chinese text may be
+// a provider diagnostic or user-supplied value and must remain unchanged.
+type vietnameseErrorWriter struct{ gin.ResponseWriter }
+
+func (w vietnameseErrorWriter) Write(p []byte) (int, error) {
+	status := w.Status()
+	if status < 400 || !strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") {
+		return w.ResponseWriter.Write(p)
+	}
+	var body map[string]json.RawMessage
+	var message string
+	if json.Unmarshal(p, &body) != nil || json.Unmarshal(body["error"], &message) != nil {
+		return w.ResponseWriter.Write(p)
+	}
+	localized := locale.Vietnamese.Message(message)
+	if match := missingVietnameseCredentialMessage.FindStringSubmatch(message); match != nil {
+		localized = "Hãy cấu hình API Key " + match[1] + " trong cài đặt cá nhân trước khi dùng mô hình " + match[2] + "."
+	}
+	if localized == message {
+		return w.ResponseWriter.Write(p)
+	}
+	body["error"], _ = json.Marshal(localized)
+	out, err := json.Marshal(body)
+	if err != nil {
+		return 0, err
+	}
+	w.Header().Del("Content-Length")
+	_, err = w.ResponseWriter.Write(out)
+	if err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+var missingVietnameseCredentialMessage = regexp.MustCompile(`^请先在个人配置中配置 (.+?) API Key 后再使用 (.+?) 模型$`)
 var missingCredentialMessage = regexp.MustCompile(`^请先在个人配置中配置 (.+?) API Key 后再使用 .+ 模型$`)
 
 func englishErrorMessage(message string, status int) string {
@@ -89,6 +127,11 @@ func englishErrorMessage(message string, status int) string {
 }
 
 func localizeAssistantFailure(lang locale.Language, failure domain.AssistantFailure) domain.AssistantFailure {
+	if lang == locale.Vietnamese {
+		failure.Message = lang.Message(failure.Message)
+		failure.Suggestion = lang.Message(failure.Suggestion)
+		return failure
+	}
 	if lang != locale.English {
 		return failure
 	}

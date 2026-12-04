@@ -13,9 +13,10 @@ import (
 type Language string
 
 const (
-	English Language = "en"
-	Chinese Language = "zh"
-	Cookie           = "loopforge_lang"
+	English    Language = "en"
+	Chinese    Language = "zh"
+	Vietnamese Language = "vi"
+	Cookie              = "loopforge_lang"
 )
 
 type languageKey struct{}
@@ -23,11 +24,11 @@ type languageKey struct{}
 // Request uses a browser's explicit preference before its negotiated language.
 // Calls without a language retain the legacy default used by integrations.
 func Request(r *http.Request) Language {
-	if explicit := Language(r.Header.Get("X-LoopForge-Language")); explicit == English || explicit == Chinese {
+	if explicit := Language(r.Header.Get("X-LoopForge-Language")); explicit == English || explicit == Chinese || explicit == Vietnamese {
 		return explicit
 	}
 	if cookie, err := r.Cookie(Cookie); err == nil {
-		if explicit := Language(cookie.Value); explicit == English || explicit == Chinese {
+		if explicit := Language(cookie.Value); explicit == English || explicit == Chinese || explicit == Vietnamese {
 			return explicit
 		}
 	}
@@ -42,6 +43,8 @@ func Request(r *http.Request) Language {
 			continue
 		case "zh":
 			return Chinese
+		case "vi":
+			return Vietnamese
 		default:
 			return English
 		}
@@ -54,17 +57,32 @@ func WithContext(ctx context.Context, lang Language) context.Context {
 }
 
 func FromContext(ctx context.Context) Language {
-	if lang, _ := ctx.Value(languageKey{}).(Language); lang == English {
-		return English
+	lang, _ := ctx.Value(languageKey{}).(Language)
+	switch lang {
+	case English, Vietnamese:
+		return lang
+	default:
+		return Chinese
 	}
-	return Chinese
 }
 
-func (l Language) Text(zh, en string) string {
-	if l == English {
+// Text keeps the historic two-argument callers and permits Vietnamese copy.
+// If a caller has not supplied Vietnamese text yet, English is preferred.
+func (l Language) Text(zh, en string, vi ...string) string {
+	switch l {
+	case English:
 		return en
+	case Vietnamese:
+		if len(vi) > 0 && vi[0] != "" {
+			return vi[0]
+		}
+		if translated, ok := VietnameseMessage(zh); ok {
+			return translated
+		}
+		return en
+	default:
+		return zh
 	}
-	return zh
 }
 
 // ForMessage is used for integrations such as chat bots which have no browser.

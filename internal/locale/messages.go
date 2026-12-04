@@ -8,11 +8,15 @@ import (
 //go:embed messages.en.json
 var englishJSON []byte
 
-var englishMessages = loadEnglishMessages()
+//go:embed messages.vi.json
+var vietnameseJSON []byte
 
-func loadEnglishMessages() map[string]string {
+var englishMessages = loadMessages(englishJSON)
+var vietnameseMessages = loadMessages(vietnameseJSON)
+
+func loadMessages(raw []byte) map[string]string {
 	var messages map[string]string
-	if err := json.Unmarshal(englishJSON, &messages); err != nil {
+	if err := json.Unmarshal(raw, &messages); err != nil {
 		panic(err)
 	}
 	return messages
@@ -25,10 +29,25 @@ func EnglishMessage(message string) (string, bool) {
 	return translated, ok
 }
 
-// Message translates recognized platform copy and preserves unknown text.
+// VietnameseMessage translates only known platform copy; a new English key
+// remains available while its Vietnamese translation is being prepared.
+func VietnameseMessage(text string) (string, bool) {
+	if translated, ok := vietnameseMessages[text]; ok {
+		return translated, true
+	}
+	return EnglishMessage(text)
+}
+
+// Message translates recognized platform copy and preserves unknown provider
+// diagnostics and user-authored text byte for byte.
 func (l Language) Message(text string) string {
-	if l == English {
+	switch l {
+	case English:
 		if translated, ok := EnglishMessage(text); ok {
+			return translated
+		}
+	case Vietnamese:
+		if translated, ok := VietnameseMessage(text); ok {
 			return translated
 		}
 	}
