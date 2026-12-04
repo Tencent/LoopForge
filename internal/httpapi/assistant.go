@@ -81,6 +81,7 @@ type assistantRequest struct {
 	ReferenceWorkflowIDs []string        `json:"referenceWorkflowIds,omitempty"`
 	workspaceToken       string
 	contextText          string
+	issueUnavailable     bool
 	// linkedIssueID is the issue this turn itself linked to the conversation
 	// while preparing its context (an @-mentioned issue), so starting the
 	// turn does not mistake that link for a concurrent rebinding.
@@ -90,15 +91,12 @@ type assistantRequest struct {
 	roles []roleSubagent
 	// skills are skills mentioned in the conversation, written to the CLI
 	// home with the project's skills even when they are shared.
-	skills []domain.SkillDefinition
-
-	// Skill mentions and the CLI filesystem use the same binding order.
-	conversationSkills []conversationSkillBinding
-	attachmentIDs      map[string]bool
-	attachmentOwners   map[string]int64
-	workspaceMode      bool
-	MCPServerIDs       []string           `json:"mcpServerIds,omitempty"`
-	Messages           []assistantMessage `json:"messages"`
+	skills           []domain.SkillDefinition
+	attachmentIDs    map[string]bool
+	attachmentOwners map[string]int64
+	workspaceMode    bool
+	MCPServerIDs     []string           `json:"mcpServerIds,omitempty"`
+	Messages         []assistantMessage `json:"messages"`
 }
 type assistantHandlers struct {
 	runnerControls        *runnerControlHub
@@ -1338,17 +1336,8 @@ func assistantRerunPlanClauses(rest string) bool {
 	return true
 }
 
-// assistantRerunPlanClause reports whether one comma clause of a rerun plan
-// names a next step: it opens with a step verb, has no result complement,
-// and states no verdict except one it asks about. The enumeration comma 、
-// joins parallel steps of the same clause ("查看日志、修复报错"), so every
-// 、-separated part of the object is judged as a clause of its own: a part
-// that opens with a step verb and states no verdict is another step, while
-// a part without one states a finding ("查看日志、端口冲突", "查看日志、
-// 结果全绿") and ends the plan. The parts a colon already announced stay
-// within the clause: assistantStepColonLists vetted them as bare names, so
-// they are exempt from the part checks ("检查现在的配置：端口、超时、并
-// 发").
+// assistantRerunPlanClause recognizes a step followed by further actions or
+// a list of objects. A finding such as "查看日志、端口冲突" ends the plan.
 func assistantRerunPlanClause(clause string) bool {
 	loc := assistantRerunPlanVerb.FindStringIndex(clause)
 	if loc == nil {
@@ -1379,9 +1368,6 @@ func assistantRerunPlanClause(clause string) bool {
 			object = object[:i]
 		}
 	}
-	// What 、 joins is judged part by part: the verb's own object first,
-	// then every further part as a clause of its own, so a finding joined
-	// by 、 ends the plan while a parallel step does not.
 	for i, part := range strings.Split(object, "、") {
 		part = strings.TrimSpace(part)
 		part = assistantRerunStepConnector.ReplaceAllString(part, "")
@@ -1396,7 +1382,11 @@ func assistantRerunPlanClause(clause string) bool {
 			}
 			continue
 		}
-		if !assistantRerunPlanClause(part) {
+		if assistantRerunPlanVerb.MatchString(part) {
+			if !assistantRerunPlanClause(part) {
+				return false
+			}
+		} else if !assistantStepListName(part, false) {
 			return false
 		}
 	}
@@ -1762,22 +1752,28 @@ func assistantStepColonLists(object, list string) bool {
 		return false
 	}
 	for _, part := range parts {
-		if part == "" || utf8.RuneCountInString(part) > assistantStepListPartMax || assistantStepStateWord.MatchString(part) ||
-			strings.ContainsAny(part, "，,。；;：:") || assistantPlanStatement.MatchString(part) ||
-			assistantStepListPartState.MatchString(part) {
+		if !assistantStepListName(strings.TrimSpace(part), true) {
 			return false
 		}
-		for _, word := range assistantRerunVerdictWord {
-			// 报错, 超时 and 失败 also name a setting or a kind of
-			// error in such a list ("端口和超时").
-			if strings.Contains(part, word) && !(strings.HasSuffix(part, word) && assistantRerunObjectNoun(word, word)) {
-				return false
-			}
+	}
+	return true
+}
+
+func assistantStepListName(part string, allowVerdictNoun bool) bool {
+	if part == "" || utf8.RuneCountInString(part) > assistantStepListPartMax ||
+		assistantStepStateWord.MatchString(part) || assistantRerunOutcome.MatchString(part) ||
+		strings.ContainsAny(part, "，,。；;：:") || assistantPlanStatement.MatchString(part) ||
+		assistantStepListPartState.MatchString(part) {
+		return false
+	}
+	for _, word := range assistantRerunVerdictWord {
+		if strings.Contains(part, word) && !(allowVerdictNoun && strings.HasSuffix(part, word) && assistantRerunObjectNoun(word, word)) {
+			return false
 		}
-		for _, word := range assistantRerunOutcomeWord {
-			if strings.Contains(part, word) {
-				return false
-			}
+	}
+	for _, word := range assistantRerunOutcomeWord {
+		if strings.Contains(part, word) {
+			return false
 		}
 	}
 	return true
