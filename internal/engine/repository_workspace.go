@@ -516,13 +516,18 @@ func resumeRepository(ctx context.Context, workspace string, repository domain.R
 // uncommitted files. When the checkout is still on agentflow-base itself (a
 // read-only repository, or one without a work branch, has no other branch to
 // be on), git refuses `branch -f` on the checked-out branch; there the ref is
-// moved with a clean `reset`, which never touches files the base does not
-// change.
+// moved with a hard `reset`. The reset has to be hard: without it the tree
+// stays on the previous base (files the moved base adds are missing, changed
+// files keep the old content) and status reports them as deleted or modified.
+// A read-only repository never commits, and a repository without a work branch
+// has no work of its own on the base, so there are no base changes to keep;
+// untracked files survive the reset, exactly as they survive the
+// `checkout --force -B` this replaces.
 func moveBaseRef(ctx context.Context, workspace, baseBranch string) error {
 	target := "origin/" + baseBranch
 	current, _ := gitC(ctx, workspace, "branch", "--show-current")
 	if strings.TrimSpace(current) == "agentflow-base" {
-		if _, err := gitC(ctx, workspace, "reset", "--quiet", target); err != nil {
+		if _, err := gitC(ctx, workspace, "reset", "--quiet", "--hard", target); err != nil {
 			return fmt.Errorf("reset base branch %s: %w", baseBranch, err)
 		}
 		return nil
