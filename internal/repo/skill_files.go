@@ -90,6 +90,16 @@ func (r *CatalogRepo) ReadSkillFileSnapshot(id, path string, canRead func(domain
 // the client digest as a content precondition and the authorized definition as
 // the concurrent metadata/source guard. Other rows and modes are preserved.
 func (r *CatalogRepo) ReplaceSkillFileWhenCurrent(expected domain.SkillDefinition, path, expectedSHA string, content []byte) (domain.SkillDefinition, error) {
+	return r.replaceSkillFileWhenCurrent(expected, path, expectedSHA, content, nil)
+}
+
+// ReplaceSkillFileWhenCurrentForUser also validates live project write access
+// under the project row lock, serializing with membership changes.
+func (r *CatalogRepo) ReplaceSkillFileWhenCurrentForUser(expected domain.SkillDefinition, path, expectedSHA string, content []byte, userID int64) (domain.SkillDefinition, error) {
+	return r.replaceSkillFileWhenCurrent(expected, path, expectedSHA, content, &userID)
+}
+
+func (r *CatalogRepo) replaceSkillFileWhenCurrent(expected domain.SkillDefinition, path, expectedSHA string, content []byte, writerID *int64) (domain.SkillDefinition, error) {
 	var saved domain.SkillDefinition
 	if err := domain.ValidateRelativeFilePath(path); err != nil {
 		return saved, err
@@ -98,6 +108,27 @@ func (r *CatalogRepo) ReplaceSkillFileWhenCurrent(expected domain.SkillDefinitio
 		return saved, ErrSkillFileTooLarge
 	}
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		if writerID != nil && expected.ProjectID != "" {
+			if r.projects == nil {
+				return ErrSkillFileAccessDenied
+			}
+			// Project roster mutations also lock this row first. Lock before
+			// reading the current owner and members so a revoke cannot
+			// commit between authorization and the file update.
+			if err := r.projects.lockProjectInTx(tx, expected.ProjectID); err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return ErrSkillFileAccessDenied
+				}
+				return err
+			}
+			project, err := r.projects.projectWithMembersInTx(tx, expected.ProjectID)
+			if err != nil {
+				return err
+			}
+			if (project.OwnerID != 0 || len(project.Members) > 0) && !project.HasWritableMember(*writerID) {
+				return ErrSkillFileAccessDenied
+			}
+		}
 		skill, err := r.lockedSkill(tx, expected.ID)
 		if err != nil {
 			return err
